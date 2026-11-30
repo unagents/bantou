@@ -88,7 +88,7 @@ const SIDECAR_HOST: &str = "127.0.0.1";
 /// The center treats only those calls as coming from the place that started it (the center's `launcher.ts`): they may read
 /// and write the center-internal settings (extra MCP servers, external memory). A pasted remote center never gets the key.
 pub const LAUNCHER_KEY_ENV: &str = "BANTOU_CENTER_LAUNCHER_KEY";
-const LAUNCHER_HEADER: &str = "x-bantou-launcher";
+pub(crate) const LAUNCHER_HEADER: &str = "x-bantou-launcher";
 /// The URL our running sidecar answers on (set when it is started, cleared when it is stopped).
 static LAUNCHER_URL: Mutex<Option<String>> = Mutex::new(None);
 
@@ -501,7 +501,7 @@ pub struct CenterConnection {
 
 const NO_TARGET: &str = "接続先が無い（center を有効にするか、別ホストの接続設定を貼る）";
 
-fn target(app: &tauri::AppHandle) -> CmdResult<Target> {
+pub(crate) fn target(app: &tauri::AppHandle) -> CmdResult<Target> {
     select_target(&load_settings(app)?).ok_or_else(|| CommandError::other(NO_TARGET))
 }
 
@@ -519,7 +519,8 @@ pub async fn center_call(
         .map_err(CommandError::Other)
 }
 
-/// Where the webview's GraphQL client sends its documents: `<origin of the MCP url>/graphql` and the Bearer header of the center in use.
+/// Where the GraphQL documents of the screens go: `<origin of the MCP url>/graphql` and the Bearer header of the center in use.
+/// Only the Rust side holds it (`center_graphql.rs` sends the requests): the webview never sees the token.
 #[derive(PartialEq, Serialize)]
 pub struct GraphqlTarget {
     pub url: String,
@@ -547,20 +548,33 @@ pub(crate) fn graphql_target_of(t: &Target) -> Result<GraphqlTarget, String> {
     Ok(GraphqlTarget { url: url.to_string(), headers })
 }
 
-#[tauri::command]
-pub fn center_graphql_target(app: tauri::AppHandle) -> CmdResult<GraphqlTarget> {
-    graphql_target_of(&target(&app)?).map_err(CommandError::Other)
-}
-
 /// Which center the desktop talks to now (own sidecar / pasted remote). Err: no target.
 pub(crate) fn current_source(app: &tauri::AppHandle) -> CmdResult<TargetSource> {
     select_target(&load_settings(app)?).map(|t| t.source).ok_or_else(|| CommandError::other(NO_TARGET))
 }
 
-/// Where the desktop is connecting to and whether the center answers right now.
+/// What `center_connection` says about `t`: the MCP ping, and then a GraphQL document through the same code that carries the
+/// screens' data. A center that answers the ping but not GraphQL is not "connected": the screens would show no data.
+pub(crate) async fn connection_of(mcp: &CenterClient, graphql: &reqwest::Client, t: Target) -> CenterConnection {
+    let mut connected = mcp.probe(&t.url, t.token.as_deref()).await.is_ok();
+    let mut last_error = mcp.last_error();
+    if connected {
+        let checked = match graphql_target_of(&t) {
+            Ok(g) => crate::center_graphql::probe(graphql, &g).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = checked {
+            log::warn!("center graphql probe: {e}");
+            connected = false;
+            last_error = Some(format!("MCP は応答するが、画面のデータ取得 (GraphQL) に失敗: {e}"));
+        }
+    }
+    CenterConnection { url: Some(t.url), source: Some(t.source), connected, last_error }
+}
+
+/// Where the desktop is connecting to and whether the center answers right now (MCP and GraphQL).
 #[tauri::command]
 pub async fn center_connection(app: tauri::AppHandle) -> CmdResult<CenterConnection> {
-    let client = app.state::<CenterClient>();
     let Some(t) = select_target(&load_settings(&app)?) else {
         return Ok(CenterConnection {
             url: None,
@@ -569,13 +583,8 @@ pub async fn center_connection(app: tauri::AppHandle) -> CmdResult<CenterConnect
             last_error: Some(NO_TARGET.to_string()),
         });
     };
-    let connected = client.probe(&t.url, t.token.as_deref()).await.is_ok();
-    Ok(CenterConnection {
-        url: Some(t.url),
-        source: Some(t.source),
-        connected,
-        last_error: client.last_error(),
-    })
+    let graphql = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
+    Ok(connection_of(&app.state::<CenterClient>(), &graphql, t).await)
 }
 
 #[cfg(test)]
@@ -710,6 +719,7 @@ mod tests {
     // -- mock center -----------------------------------------------------------------
 
     struct MockReq {
+        path: String,
         headers: HashMap<String, String>,
         body: Value,
     }
@@ -720,6 +730,8 @@ mod tests {
     struct MockState {
         /// When set, every request must carry `Authorization: Bearer <this>` (401 otherwise).
         required_token: Option<String>,
+        /// What `POST /graphql` answers (status, body). None: the center has no GraphQL endpoint (404).
+        graphql: Option<(u16, String)>,
         sessions: HashSet<String>,
         issued: u32,
         log: Vec<MockReq>,
@@ -740,6 +752,7 @@ mod tests {
             let url = format!("http://{}/mcp", listener.local_addr().unwrap());
             let state = Arc::new(Mutex::new(MockState {
                 required_token: token.map(str::to_string),
+                graphql: Some((200, r#"{"data":{"centerInfo":{"launcher":false}}}"#.to_string())),
                 ..MockState::default()
             }));
             let st = state.clone();
@@ -787,6 +800,7 @@ mod tests {
             }
         };
         let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+        let path = head.lines().next()?.split_whitespace().nth(1)?.to_string();
         let headers: HashMap<String, String> = head
             .lines()
             .skip(1)
@@ -802,7 +816,7 @@ mod tests {
             buf.extend_from_slice(&chunk[..n]);
         }
         let body = serde_json::from_slice(&buf[head_end..head_end + len]).unwrap_or(Value::Null);
-        Some(MockReq { headers, body })
+        Some(MockReq { path, headers, body })
     }
 
     fn respond(conn: &mut TcpStream, status: u16, headers: &[(&str, String)], body: &str) {
@@ -829,6 +843,16 @@ mod tests {
             g.log.push(req);
             drop(g);
             respond(&mut conn, 401, &[("www-authenticate", "Bearer".into())], "unauthorized");
+            return;
+        }
+        if req.path == "/graphql" {
+            let answer = g.graphql.clone();
+            g.log.push(req);
+            drop(g);
+            match answer {
+                Some((status, body)) => respond(&mut conn, status, &[("content-type", "application/json".into())], &body),
+                None => respond(&mut conn, 404, &[], "Not Found"),
+            }
             return;
         }
         let known = sid.as_ref().is_some_and(|s| g.sessions.contains(s));
@@ -944,6 +968,55 @@ mod tests {
         let mock = Mock::start();
         client.probe(&mock.url, None).await.unwrap();
         assert_eq!(client.last_error(), None);
+    }
+
+    // -- the connection shown: the ping and GraphQL both have to answer ----------------
+
+    fn target_of(mock: &Mock) -> Target {
+        Target { url: mock.url.clone(), token: None, source: TargetSource::Remote }
+    }
+
+    #[tokio::test]
+    async fn connected_when_the_ping_and_graphql_both_answer() {
+        let mock = Mock::start();
+        let c = connection_of(&CenterClient::default(), &crate::center_graphql::build_client(), target_of(&mock)).await;
+        assert!(c.connected, "{:?}", c.last_error);
+        assert_eq!(c.last_error, None);
+        assert_eq!(c.source, Some(TargetSource::Remote));
+        let g = mock.state.lock().unwrap();
+        assert_eq!(g.log.iter().filter(|r| r.path == "/graphql").count(), 1);
+    }
+
+    #[tokio::test]
+    async fn not_connected_when_the_ping_answers_but_graphql_fails() {
+        for (graphql, expect) in [
+            (Some((500, "boom".to_string())), "500"),
+            (Some((401, "unauthorized".to_string())), "401"),
+            (Some((200, r#"{"errors":[{"message":"guard said no"}]}"#.to_string())), "guard said no"),
+            (None, "404"),
+        ] {
+            let mock = Mock::start();
+            mock.state.lock().unwrap().graphql = graphql;
+            let mcp = CenterClient::default();
+            let c = connection_of(&mcp, &crate::center_graphql::build_client(), target_of(&mock)).await;
+            assert!(!c.connected, "{expect}");
+            let e = c.last_error.unwrap();
+            assert!(e.contains("GraphQL") && e.contains(expect), "{e}");
+            // the ping itself was fine: the url and source are still shown
+            assert_eq!(c.url.as_deref(), Some(mock.url.as_str()));
+        }
+    }
+
+    #[tokio::test]
+    async fn not_connected_and_graphql_not_asked_when_the_ping_fails() {
+        let dead = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            format!("http://{}/mcp", l.local_addr().unwrap())
+        };
+        let t = Target { url: dead, token: None, source: TargetSource::Remote };
+        let c = connection_of(&CenterClient::default(), &crate::center_graphql::build_client(), t).await;
+        assert!(!c.connected);
+        assert!(c.last_error.unwrap().contains("接続できない"));
     }
 
     #[tokio::test]

@@ -3,6 +3,7 @@ mod agent;
 mod broker;
 mod center;
 mod center_events;
+mod center_graphql;
 mod center_mcp;
 mod center_snippet;
 mod error;
@@ -91,6 +92,7 @@ pub fn run() {
         .manage(os_events::OsEvents::default())
         .manage(center::Center::default())
         .manage(center_mcp::CenterClient::default())
+        .manage(center_graphql::GraphqlFetches::default())
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             workspace::pick_directory,
@@ -129,7 +131,8 @@ pub fn run() {
             center_snippet::center_parse_connect,
             center_mcp::center_call,
             center_mcp::center_connection,
-            center_mcp::center_graphql_target,
+            center_graphql::center_graphql_fetch,
+            center_graphql::center_graphql_cancel,
             terminal::session_output_start,
             terminal::session_output_stop,
             terminal::session_input,

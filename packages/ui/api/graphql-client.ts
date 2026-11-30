@@ -6,6 +6,8 @@
 export interface GraphqlTarget {
   url: string;
   headers?: Record<string, string>;
+  /** Send this target's requests with this `fetch` instead of the webview's (desktop: the host app does the request, see `channel-fetch.ts`). */
+  fetch?: typeof fetch;
 }
 
 export interface GraphqlClientOptions {
@@ -37,6 +39,9 @@ interface GraphqlResult<T> {
   errors?: { message?: string; extensions?: { code?: string } }[];
 }
 
+/** An answer that is a redirect: `opaqueredirect` from a real `fetch`, or a 3xx status from a host app's `fetch` (it cannot make an opaque one). */
+const isRedirect = (res: Response) => res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400);
+
 function errorOf(r: GraphqlResult<unknown>, status?: number): GraphqlError {
   const first = r.errors?.[0];
   return new GraphqlError(first?.message ?? (status ? `HTTP ${status}` : "GraphQL error"), first?.extensions?.code, status);
@@ -60,13 +65,12 @@ export interface GraphqlClient {
 }
 
 export function createGraphqlClient(opts: GraphqlClientOptions): GraphqlClient {
-  const doFetch = (...a: Parameters<typeof fetch>) => (opts.fetch ?? fetch)(...a);
   const delayOf = opts.reconnectDelayMs ?? defaultReconnectDelayMs;
 
   async function post(query: string, variables: Record<string, unknown> | undefined, accept: string, signal?: AbortSignal): Promise<Response> {
     const t = await opts.target();
     try {
-      return await doFetch(t.url, {
+      return await (t.fetch ?? opts.fetch ?? fetch)(t.url, {
         method: "POST",
         headers: { "content-type": "application/json", accept, ...t.headers },
         body: JSON.stringify({ query, variables: variables ?? {} }),
@@ -83,7 +87,7 @@ export function createGraphqlClient(opts: GraphqlClientOptions): GraphqlClient {
 
   async function request<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
     const res = await post(query, variables, "application/json");
-    if (res.type === "opaqueredirect") throw new GraphqlError("ログインが必要", undefined, 0);
+    if (isRedirect(res)) throw new GraphqlError("ログインが必要", undefined, 0);
     const text = await res.text();
     let json: GraphqlResult<T> | undefined;
     try {
@@ -121,8 +125,8 @@ export function createGraphqlClient(opts: GraphqlClientOptions): GraphqlClient {
         retry(e instanceof Error ? e.message : String(e));
         return;
       }
-      if (res.type === "opaqueredirect" || res.status === 401 || res.status === 403) {
-        h.onStatus?.("rejected", res.type === "opaqueredirect" ? "ログインが必要" : `HTTP ${res.status}`);
+      if (isRedirect(res) || res.status === 401 || res.status === 403) {
+        h.onStatus?.("rejected", isRedirect(res) ? "ログインが必要" : `HTTP ${res.status}`);
         return;
       }
       if (!res.ok || !res.body) {
