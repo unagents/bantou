@@ -168,15 +168,74 @@ pub(crate) async fn probe(client: &reqwest::Client, g: &GraphqlTarget) -> Result
     }
 }
 
-/// The client of every GraphQL request (no redirect following) and the requests in flight, so one can be stopped.
+/// The requests in flight, so one can be stopped. The webview numbers its requests itself (a counter per page that starts
+/// again at 1 on a reload), and every `workspace-*` window is a page of its own, so an id means something only together with
+/// the label of the webview that sent it: the key is `(label, id)`.
+#[derive(Default)]
+struct Tasks {
+    map: HashMap<(String, u64), (u64, tauri::async_runtime::JoinHandle<()>)>,
+    /// Told to each registration, so a task that ends removes its own entry and not a later one that took its key.
+    seq: u64,
+}
+
+impl Tasks {
+    fn next_seq(&mut self) -> u64 {
+        self.seq += 1;
+        self.seq
+    }
+
+    /// An entry with the same key is a request of a page that has been reloaded: nobody can ask for it any more, stop it.
+    fn insert(&mut self, label: &str, id: u64, seq: u64, task: tauri::async_runtime::JoinHandle<()>) {
+        if let Some((_, old)) = self.map.insert((label.to_string(), id), (seq, task)) {
+            old.abort();
+        }
+    }
+
+    fn cancel(&mut self, label: &str, id: u64) {
+        if let Some((_, task)) = self.map.remove(&(label.to_string(), id)) {
+            task.abort();
+        }
+    }
+
+    /// The request ended by itself. Only the registration `seq` is removed.
+    fn finish(&mut self, label: &str, id: u64, seq: u64) {
+        let key = (label.to_string(), id);
+        if self.map.get(&key).is_some_and(|(s, _)| *s == seq) {
+            self.map.remove(&key);
+        }
+    }
+
+    fn abort_window(&mut self, label: &str) {
+        self.map.retain(|(l, _), (_, task)| {
+            let keep = l != label;
+            if !keep {
+                task.abort();
+            }
+            keep
+        });
+    }
+}
+
+/// The client of every GraphQL request (no redirect following) and the requests in flight.
 pub struct GraphqlFetches {
     pub(crate) client: reqwest::Client,
-    tasks: Mutex<HashMap<u64, tauri::async_runtime::JoinHandle<()>>>,
+    tasks: Mutex<Tasks>,
 }
 
 impl Default for GraphqlFetches {
     fn default() -> Self {
-        Self { client: build_client(), tasks: Mutex::new(HashMap::new()) }
+        Self { client: build_client(), tasks: Mutex::new(Tasks::default()) }
+    }
+}
+
+impl GraphqlFetches {
+    fn tasks(&self) -> std::sync::MutexGuard<'_, Tasks> {
+        self.tasks.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Stop every request of the webview `label` (its page is loading again, or its window is gone).
+    pub(crate) fn abort_window(&self, label: &str) {
+        self.tasks().abort_window(label);
     }
 }
 
@@ -201,10 +260,11 @@ async fn run(app: &tauri::AppHandle, client: &reqwest::Client, body: String, acc
 }
 
 /// Send one GraphQL document to the center in use. The answer arrives on `on_event`; the command itself returns at once.
-/// `id` is chosen by the webview, to stop the request with `center_graphql_cancel`.
+/// `id` is chosen by the webview (per page), to stop the request with `center_graphql_cancel`.
 #[tauri::command]
 pub fn center_graphql_fetch(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     fetches: tauri::State<'_, GraphqlFetches>,
     id: u64,
     body: String,
@@ -212,22 +272,23 @@ pub fn center_graphql_fetch(
     on_event: Channel<FetchEvent>,
 ) {
     let client = fetches.client.clone();
+    let label = webview.label().to_string();
     // Held until the task is registered: a task that ends at once must find its entry to remove.
-    let mut tasks = fetches.tasks.lock().unwrap_or_else(|e| e.into_inner());
+    let mut tasks = fetches.tasks();
+    let seq = tasks.next_seq();
+    let task_label = label.clone();
     let task = tauri::async_runtime::spawn(async move {
         run(&app, &client, body, accept, &on_event).await;
         let fetches = app.state::<GraphqlFetches>();
-        fetches.tasks.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        fetches.tasks().finish(&task_label, id, seq);
     });
-    tasks.insert(id, task);
+    tasks.insert(&label, id, seq, task);
 }
 
-/// Stop request `id` (its connection is closed). Nothing happens for one that has finished.
+/// Stop request `id` of the calling webview (its connection is closed). Nothing happens for one that has finished.
 #[tauri::command]
-pub fn center_graphql_cancel(fetches: tauri::State<'_, GraphqlFetches>, id: u64) {
-    if let Some(task) = fetches.tasks.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
-        task.abort();
-    }
+pub fn center_graphql_cancel(webview: tauri::Webview, fetches: tauri::State<'_, GraphqlFetches>, id: u64) {
+    fetches.tasks().cancel(webview.label(), id);
 }
 
 #[cfg(test)]
@@ -468,6 +529,90 @@ mod tests {
         })
         .await;
         assert_eq!(got, 2);
+    }
+
+    // -- the requests in flight ---------------------------------------------------------
+
+    /// A task that never ends by itself; `dropped` turns true when it is stopped (its future is dropped).
+    fn parked() -> (tauri::async_runtime::JoinHandle<()>, Arc<std::sync::atomic::AtomicBool>) {
+        struct Flag(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Flag {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = Flag(dropped.clone());
+        let task = tauri::async_runtime::spawn(async move {
+            let _flag = flag;
+            std::future::pending::<()>().await;
+        });
+        (task, dropped)
+    }
+
+    async fn stopped(flag: &Arc<std::sync::atomic::AtomicBool>) -> bool {
+        for _ in 0..100 {
+            if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn two_windows_using_the_same_id_neither_overwrite_nor_cancel_each_other() {
+        let mut tasks = Tasks::default();
+        let (a, a_stopped) = parked();
+        let (b, b_stopped) = parked();
+        let seq = tasks.next_seq();
+        tasks.insert("main", 1, seq, a);
+        let seq = tasks.next_seq();
+        tasks.insert("workspace-2", 1, seq, b);
+        assert_eq!(tasks.map.len(), 2);
+        assert!(!stopped(&a_stopped).await && !stopped(&b_stopped).await, "inserting did not stop the other window's request");
+
+        tasks.cancel("workspace-2", 1);
+        assert!(stopped(&b_stopped).await);
+        assert!(!a_stopped.load(std::sync::atomic::Ordering::SeqCst), "main's request 1 survives workspace-2's cancel of 1");
+        assert!(tasks.map.contains_key(&("main".to_string(), 1)));
+
+        tasks.cancel("main", 1);
+        assert!(stopped(&a_stopped).await);
+        assert!(tasks.map.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reused_id_after_a_reload_stops_the_old_request_and_the_old_ending_leaves_the_new_entry() {
+        let mut tasks = Tasks::default();
+        let (old, old_stopped) = parked();
+        let old_seq = tasks.next_seq();
+        tasks.insert("main", 1, old_seq, old);
+        let (new, new_stopped) = parked();
+        let new_seq = tasks.next_seq();
+        tasks.insert("main", 1, new_seq, new);
+        assert!(stopped(&old_stopped).await, "the page was reloaded: the request it can no longer cancel is stopped");
+        tasks.finish("main", 1, old_seq); // the old task ending late must not take the new entry
+        assert!(tasks.map.contains_key(&("main".to_string(), 1)));
+        assert!(!new_stopped.load(std::sync::atomic::Ordering::SeqCst));
+        tasks.finish("main", 1, new_seq);
+        assert!(tasks.map.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_window_loading_again_stops_all_of_its_requests_and_only_those() {
+        let mut tasks = Tasks::default();
+        let (a1, a1_stopped) = parked();
+        let (a2, a2_stopped) = parked();
+        let (b1, b1_stopped) = parked();
+        for (label, id, t) in [("main", 1, a1), ("main", 7, a2), ("workspace-2", 1, b1)] {
+            let seq = tasks.next_seq();
+            tasks.insert(label, id, seq, t);
+        }
+        tasks.abort_window("main");
+        assert!(stopped(&a1_stopped).await && stopped(&a2_stopped).await);
+        assert!(!b1_stopped.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(tasks.map.len(), 1);
     }
 
     // -- probe -----------------------------------------------------------------------

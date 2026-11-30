@@ -141,11 +141,18 @@ pub fn run() {
             attachment::session_attach_paths,
             attachment::session_attach_pick,
         ])
+        .on_page_load(|webview, payload| {
+            // A page that loads again (reload) numbers its GraphQL requests from 1 again: the old ones cannot be cancelled any more.
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                webview.state::<center_graphql::GraphqlFetches>().abort_window(webview.label());
+            }
+        })
         .on_window_event(|window, event| {
             // `Destroyed` (not `CloseRequested`) is the right hook:
             // `CloseRequested` can be cancelled by `prevent_close()`.
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<AppState>().remove_window(window.label());
+                window.state::<center_graphql::GraphqlFetches>().abort_window(window.label());
                 #[cfg(target_os = "macos")]
                 workspace::deregister_traffic_light_window(window);
             }
