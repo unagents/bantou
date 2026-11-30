@@ -122,7 +122,8 @@ test.describe("message drawer", () => {
       await page.getByTestId("message-drawer-close").click();
       await expect(drawer(page)).toHaveAttribute("data-open", "false");
       await noScroll("reclosed");
-      expect(Math.round(await gridRight())).toBe(Math.round(closedRight));
+      // the terminal is fitted again on a later frame (TerminalView's ResizeObserver): wait for the grid to be back
+      await expect.poll(async () => Math.round(await gridRight())).toBe(Math.round(closedRight));
     });
   }
 

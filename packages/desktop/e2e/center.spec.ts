@@ -95,14 +95,14 @@ const agent = (kind: "cap" | "worker", id: string, state: string, extra: Record<
 });
 
 /** `remote_list` shaped as docs of stream-liveness design chapter 4. */
-const remotes = (workerState: string) => [
+const remotes = (workerState: string, capState: "running" | "stopped" = "running") => [
   {
     remote_id: "c-0a1b2c3d4e-careery",
     session: "careery",
     owners: ["careery"],
     server: "p-7c1d",
     serverName: "bantou-server",
-    state: "running",
+    state: capState,
     model: "opus",
     createdAt: "2026-10-29T00:57:00.000Z",
     result: "整理した",
@@ -148,7 +148,9 @@ const seedRemotes = (page: Page, list: unknown[]) =>
 test.describe("remotes of a session (the center dialog no longer lists them)", () => {
   test.use({ seed: boardSeed });
 
-  test("a session's remotes show each cap and worker with state, task and time since the last output", async ({ page }) => {
+  // The remotes of the GraphQL schema (`RemoteRecord`) are one cap per session × server with its server, model and state: the
+  // rows have no worker / agent lines (the v1 activity is not in the schema).
+  test("a session's remotes show each cap with its server, model and state", async ({ page }) => {
     await page.goto("/");
     await mock(page, { enabled: true });
     await seedRemotes(page, remotes("running"));
@@ -156,30 +158,27 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
 
     await expect(page.getByTestId("session-remote")).toHaveCount(1);
     const first = page.getByTestId("session-remote").nth(0);
-    const agents = first.getByTestId("session-remote-agent");
-    await expect(agents).toHaveCount(4);
-    await expect(agents.nth(0)).toHaveAttribute("data-kind", "cap");
-    await expect(agents.nth(0)).toHaveAttribute("data-state", "idle");
-    await expect(agents.nth(0).getByTestId("session-remote-agent-state")).toHaveText("待機");
-    await expect(agents.nth(0).getByTestId("session-remote-elapsed")).toContainText("最終出力 1分前");
-    await expect(agents.nth(1).getByTestId("session-remote-agent-state")).toHaveText("動作中");
-    await expect(agents.nth(1).getByTestId("session-remote-task")).toHaveText("task of w-1f2e3d4c5b");
-    await expect(agents.nth(1).getByTestId("session-remote-last")).toHaveText("Bash 実行中 60s");
-    await expect(agents.nth(1).getByTestId("session-remote-elapsed")).toContainText(/最終出力 \d+秒前/);
-    await expect(agents.nth(2).getByTestId("session-remote-agent-state")).toHaveText("停滞");
-    await expect(agents.nth(2).getByTestId("session-remote-elapsed")).toContainText("最終出力 6分前");
-    await expect(agents.nth(3).getByTestId("session-remote-agent-state")).toHaveText("消失");
-    await expect(agents.nth(3)).toContainText("signal SIGKILL で終了");
-
+    await expect(first).toHaveAttribute("data-remote-id", "c-0a1b2c3d4e-careery");
+    await expect(first).toContainText("c-0a1b2c3d4e-careery");
+    await expect(first).toContainText("p-7c1d");
     await expect(first.getByTestId("session-remote-model")).toHaveText("opus");
-    await expect(agents.nth(0).getByTestId("session-remote-agent-model")).toHaveText("opus");
-    await expect(agents.nth(1).getByTestId("session-remote-agent-model")).toHaveText("claude-sonnet-5-5");
-    await expect(agents.nth(2).getByTestId("session-remote-agent-model")).toHaveCount(0);
-    await expect(first.getByTestId("session-remote-stale")).toHaveCount(0);
-    await expect(first.getByTestId("session-remote-waiting")).toHaveCount(0);
+    await expect(first.getByTestId("session-remote-state")).toHaveText("running");
+    // the owning session is named in the center-wide list only
+    await expect(first.getByTestId("session-remote-session")).toHaveCount(0);
+    await expect(page.getByTestId("session-remotes-none")).toHaveCount(0);
+    await expect(page.getByTestId("session-remotes-error")).toHaveCount(0);
+
+    // a cap created without a model has no model label
+    await pickSession(page, "agent-messenger");
+    await expect(page.getByTestId("session-remote")).toHaveCount(0);
+    await seedRemotes(page, [{ remote_id: "c-9z-agent-messenger", session: "agent-messenger", owners: ["agent-messenger"], server: "p-7c1d", state: "stopped", createdAt: "2026-10-29T00:57:00.000Z", finishedAt: "2026-10-29T01:10:00.000Z" }]);
+    const other = page.getByTestId("session-remote").nth(0);
+    await expect(other).toHaveAttribute("data-remote-id", "c-9z-agent-messenger", { timeout: 5_000 });
+    await expect(other.getByTestId("session-remote-state")).toHaveText("stopped");
+    await expect(other.getByTestId("session-remote-model")).toHaveCount(0);
   });
 
-  test("one row per server: cap state, head of the latest result and workers. No history, no old-format badge, no list of finished records", async ({ page }) => {
+  test("one row per server: only the session's own caps. No history, no old-format badge, no list of finished records", async ({ page }) => {
     await page.goto("/");
     await mock(page, { enabled: true });
     await seedRemotes(page, remotes("running"));
@@ -189,8 +188,10 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
     const rows = page.getByTestId("session-remote");
     await expect(rows).toHaveCount(1);
     const first = rows.nth(0);
-    await expect(first.getByTestId("session-remote-result")).toHaveText("整理した");
-    await expect(first.getByTestId("session-remote-agent").nth(0).getByTestId("session-remote-agent-state")).toHaveText("待機");
+    await expect(first).toHaveAttribute("data-remote-id", "c-0a1b2c3d4e-careery");
+    await expect(first.getByTestId("session-remote-state")).toHaveText("running");
+    await expect(page.getByText("c-0a1b2c3d4e-bantou-pm")).toHaveCount(0);
+    await expect(page.getByText("p-8e2f")).toHaveCount(0);
     await expect(page.getByText("other-server")).toHaveCount(0);
     await expect(page.getByTestId("session-remote-history")).toHaveCount(0);
     await expect(page.getByTestId("session-remote-history-item")).toHaveCount(0);
@@ -203,11 +204,11 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
     await mock(page, { enabled: true });
     await seedRemotes(page, remotes("running"));
     await pickSession(page, "careery");
-    const worker = page.getByTestId("session-remote").nth(0).getByTestId("session-remote-agent").nth(1);
-    await expect(worker).toHaveAttribute("data-state", "running");
+    const state = page.getByTestId("session-remote").nth(0).getByTestId("session-remote-state");
+    await expect(state).toHaveText("running");
 
-    await seedRemotes(page, remotes("lost"));
-    await expect(worker).toHaveAttribute("data-state", "lost", { timeout: 5_000 });
+    await seedRemotes(page, remotes("running", "stopped"));
+    await expect(state).toHaveText("stopped", { timeout: 5_000 });
   });
 
   const withTask = () => {

@@ -184,7 +184,9 @@ test.describe("session activity", () => {
     await expect(mark(page, "stroke-board")).toHaveAttribute("title", /worker の質問に未返答 3 件/);
     // careery (thread waiting) + stroke-board (remote ask) = 2 sessions
     await expect(count(page, "needs-input")).toHaveAttribute("data-count", "2");
-    await expect(count(page, "progress")).toHaveAttribute("data-count", "0");
+    // work in progress is a separate axis (`sessionProgress`): the remote task that still runs is counted there as well
+    await expect(progressMark(page, "stroke-board")).toHaveAttribute("title", /^作業進行中: .*remote の作業 1 件/);
+    await expect(count(page, "progress")).toHaveAttribute("data-count", "1");
   });
 
   test("priority of the cap's state: claude needs-input > remote waitingReply > remote trouble > claude working / idle (work in progress is a separate mark); stopped keeps its own display", async ({ page }) => {

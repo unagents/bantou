@@ -16,6 +16,7 @@ type Mock = {
   centerDrop: (name: string) => void;
   centerSessionsChanged: (reason?: string | null, name?: string | null) => void;
   centerRunning: () => void;
+  subscribed: (op: string) => boolean;
   osWake: () => void;
   osNetworkChanged: () => void;
 };
@@ -202,6 +203,10 @@ test.describe("center on", () => {
     // no click, no key: the start-up retry (every 2 s) picks it up
     await expect(sideRow(page, "careery")).toBeVisible({ timeout: 8000 });
     await expect(page.getByTestId("side-unreachable")).toHaveCount(0);
+    // the center's change stream opens again by itself, and every open of it reads the list once (a trigger of its own).
+    // When that read is the one that showed the list, the start-up retry still has its last tick to come (within 2 s).
+    await expect.poll(() => withMock(page, (m) => m.subscribed("SessionsChanged")), { timeout: 15_000 }).toBe(true);
+    await page.waitForTimeout(2300);
     // answered: the retry stops (no more reads without a trigger)
     const n = await refreshCount(page);
     await page.waitForTimeout(2600);

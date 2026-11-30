@@ -300,7 +300,6 @@ test.describe("reference folders (--add-dir)", () => {
     await page.goto("/");
     await mock(page, (m) => {
       m.centerSettings.careery = { addDirs: ["/srv/docs"] };
-      (m as unknown as { centerCanPick: boolean; pickedDirectory: string | null }).centerCanPick = true;
       (m as unknown as { pickedDirectory: string | null }).pickedDirectory = "/Users/me/shared";
     });
     await page.locator('[data-testid=session-settings-open][data-name="careery"]').click();
@@ -348,14 +347,24 @@ test.describe("reference folders (--add-dir)", () => {
     expect(await mock(page, (m) => m.centerSettings)).toEqual({});
   });
 
-  test("without this PC's folder dialog (remote center) only typed rows are offered (blank row, editable text)", async ({ page }) => {
+  // The rows show for the own center only (settings-remote-center.spec.ts), where the folder dialog applies: typed rows are
+  // what is left once the dialog cannot be opened.
+  test("once this PC's folder dialog cannot be opened only typed rows are offered (blank row, editable text)", async ({ page }) => {
     await page.goto("/");
+    await mock(page, (m) => {
+      (m as unknown as { pickError: string | null }).pickError = "no dialog";
+    });
     await page.locator('[data-testid=session-settings-open][data-name="careery"]').click();
     const dlg = page.getByTestId("settings-dialog");
     await expect(dlg.getByTestId("settings-add-dir-add")).toBeVisible();
+    // the failed dialog adds no row and turns the button into "type a path"
+    await dlg.getByTestId("settings-add-dir-add").click();
+    await expect(dlg.getByTestId("settings-add-dir-add")).toHaveText("パスを入力して追加");
+    await expect(dlg.getByTestId("settings-add-dir")).toHaveCount(0);
     await expect(dlg.getByTestId("settings-add-dir-row-pick")).toHaveCount(0);
     await dlg.getByTestId("settings-add-dir-add").click();
     await dlg.getByTestId("settings-add-dir-add").click();
+    await expect(dlg.getByTestId("settings-add-dir-row-pick")).toHaveCount(0);
     await expect(dlg.getByTestId("settings-add-dir")).toHaveCount(2);
     await expect(dlg.getByTestId("settings-add-dir").first()).not.toHaveAttribute("readonly", "");
     // a blank row and a duplicate are dropped on save, a relative path blocks the save
@@ -374,7 +383,6 @@ test.describe("reference folders (--add-dir)", () => {
   test("a failing folder dialog turns the add button into typed rows (blank row, typed, saved)", async ({ page }) => {
     await page.goto("/");
     await mock(page, (m) => {
-      (m as unknown as { centerCanPick: boolean }).centerCanPick = true;
       (m as unknown as { pickError: string | null }).pickError = "no dialog";
     });
     await page.locator('[data-testid=session-settings-open][data-name="careery"]').click();
@@ -416,8 +424,12 @@ test.describe("reference folders (--add-dir)", () => {
     await page.goto("/");
     await page.getByTestId("open-add-session").click();
     await page.getByTestId("add-name").fill("pm-dirs");
+    // the own center: the folder comes from this PC's folder dialog
+    await mock(page, (m) => {
+      (m as unknown as { pickedDirectory: string | null }).pickedDirectory = "/data/one";
+    });
     await page.getByTestId("add-add-dir-add").click();
-    await page.getByTestId("add-add-dir").first().fill("/data/one");
+    await expect(page.getByTestId("add-add-dir").first()).toHaveValue("/data/one");
     await page.getByTestId("add-create").click();
     await expect(page.getByTestId("add-dialog")).toBeHidden();
     const call = await mock(page, (m) => m.calls.find((c) => c.cmd === "create_session"));

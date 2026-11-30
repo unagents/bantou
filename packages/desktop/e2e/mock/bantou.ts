@@ -55,7 +55,7 @@ export class MockBantou {
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
   /** Open GraphQL subscriptions (SSE streams) by request id: what `centerSessionsChanged` / `sessionOutput` … feed. */
-  private graphqlSubs = new Map<number, { op: string; session?: string; send: (event: string, data: unknown) => void }>();
+  private graphqlSubs = new Map<number, { op: string; session?: string; send: (event: string, data: unknown) => void; end: () => void }>();
   centerRc = [
     { project: "alpha", path: "/ws/alpha", state: "connected", pid: 4301, sessionUrl: "https://claude.ai/code/session_mock", restarts: 0 },
     { project: "beta", path: "/ws/beta", state: "stopped", pid: null, sessionUrl: null, restarts: 2 },
@@ -84,8 +84,6 @@ export class MockBantou {
   centerSessionUpdateError: string | null = null;
   /** The center's `workspace` (`center_info`; `session_path_hints`). null: not set / an older center. */
   centerWorkspace: string | null = "/mock/ws";
-  /** `session_path_hints.canPick`: this PC's folder dialog applies (own center on macOS / Windows). */
-  centerCanPick = false;
   /** What the folder dialog (`pick_directory`) returns (null: cancelled). */
   pickedDirectory: string | null = null;
   /** When set, the folder dialog (`pick_directory`) fails with this message (no dialog on this OS). */
@@ -269,8 +267,11 @@ export class MockBantou {
   private feedSubs(op: string, data: unknown, session?: string, complete = false) {
     for (const sub of this.graphqlSubs.values()) {
       if (sub.op !== op || (session !== undefined && sub.session !== session)) continue;
-      if (complete) sub.send("complete", undefined);
-      else sub.send("next", { data });
+      if (complete) {
+        // The server ends the operation: `complete`, then the response body ends (the client opens the stream again).
+        sub.send("complete", undefined);
+        sub.end();
+      } else sub.send("next", { data });
     }
   }
 
@@ -364,6 +365,11 @@ export class MockBantou {
     return e;
   }
 
+  /** Whether a GraphQL subscription of `op` is open now (e.g. "SessionsChanged"). */
+  subscribed(op: string) {
+    return [...this.graphqlSubs.values()].some((s) => s.op === op);
+  }
+
   listenerIds(event: string) {
     return this.listeners.get(event) ?? [];
   }
@@ -437,7 +443,7 @@ export class MockBantou {
       case "CreateSession":
         return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null })) };
       case "UpdateSession":
-        return { updateSession: this.gqlSession(await this.invoke("session_update", { name, newName: v.newName ?? null, path: v.path ?? null, move: v.move ?? null })) };
+        return { updateSession: this.gqlSession(await this.invoke("session_update", { name, newName: v.newName ?? null, path: v.path ?? null, moveDir: v.move ?? null })) };
       case "SleepSession": {
         const s = (await this.invoke("session_sleep", { name })) as Session;
         // The mock sleeps at once (the center would answer `pending` and report the sleep as `sessionsChanged`).
@@ -468,7 +474,8 @@ export class MockBantou {
       case "AttachToSession": {
         // The clipboard image: saved on the center, answers its path; the ui then types it (`terminalInput`), so nothing is typed here.
         const session = v.session as string;
-        const size = Math.floor(((v.dataB64 as string).length * 3) / 4);
+        const b64 = v.dataB64 as string;
+        const size = Math.floor((b64.length * 3) / 4) - (b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0);
         this.attachCalls.push({ cmd: "session_attach_bytes", session, bytes: size });
         if (size > 20 * 1024 * 1024) throw new Error("20MB を超えている（1 枚 20MB まで）");
         const ext = String(v.type).replace(/^image\//, "").replace("jpeg", "jpg");
@@ -492,7 +499,9 @@ export class MockBantou {
         if (this.pickError) throw new Error(this.pickError);
         return this.pickedDirectory;
       case "session_path_hints":
-        return { workspace: this.centerWorkspace, canPick: this.centerCanPick };
+        // Only `workspace` is read (the `CenterInfo` query). Whether this PC's folder dialog applies is decided by the ui from
+        // `center_connection` (source "sidecar" = the own center), not answered here.
+        return { workspace: this.centerWorkspace };
       case "list_workspace_history":
         return this.dir ? [this.dir] : [];
       case "list_tasks":
@@ -524,6 +533,8 @@ export class MockBantou {
         const kept = Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== null && v !== ""));
         if (Object.keys(kept).length) this.centerSettings[name] = kept;
         this.readList();
+        // The center reports the new session when it lists it, before `createSession` answers (`sessions.ts` publish "created").
+        this.feedSubs("SessionsChanged", { sessionsChanged: { reason: "created", name } });
         if (this.centerSessionCreateDelayMs > 0) {
           return new Promise((done) => setTimeout(() => done(structuredClone(s)), this.centerSessionCreateDelayMs));
         }
@@ -537,6 +548,7 @@ export class MockBantou {
         );
         const s = this.toSession(e);
         this.readList();
+        this.feedSubs("SessionsChanged", { sessionsChanged: { reason: "updated", name: s.name } });
         if (this.centerSessionUpdateDelayMs > 0) {
           return new Promise((done) => setTimeout(() => done(structuredClone(s)), this.centerSessionUpdateDelayMs));
         }
@@ -551,6 +563,8 @@ export class MockBantou {
         Object.assign(e, sleeping ? { sleeping: true, state: "stopped", pid: null } : { sleeping: false, state: "connected", pid: 4300 });
         const s = this.toSession(e);
         this.readList();
+        // Falling asleep and waking are both reported with the reason "sleep" (`sessions.ts`).
+        this.feedSubs("SessionsChanged", { sessionsChanged: { reason: "sleep", name } });
         return structuredClone(s);
       }
       case "session_get_settings": {
@@ -721,7 +735,12 @@ export class MockBantou {
             const vars = variables ?? {};
             const emit = (event: string, data: unknown) =>
               send({ kind: "chunk", text: `event: ${event}\n${data === undefined ? "" : `data: ${JSON.stringify(data)}\n`}\n` });
-            this.graphqlSubs.set(id, { op, session: vars.session as string | undefined, send: emit });
+            const end = () => {
+              if (!this.graphqlSubs.delete(id)) return;
+              this.graphqlLive.delete(id);
+              send({ kind: "end" });
+            };
+            this.graphqlSubs.set(id, { op, session: vars.session as string | undefined, send: emit, end });
             if (op === "TerminalOutput") this.invoke("session_output_start", { session: vars.session, after: vars.after ?? null });
             send({ kind: "head", status: 200, contentType: "text/event-stream" });
             return;

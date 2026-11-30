@@ -32,8 +32,9 @@ test.describe("settings dialog: overwriting the saved connection target", () => 
     const paste = page.getByTestId("center-remote-paste");
     // no select-all: the caret goes to the end of the saved text and the clipboard is pasted
     await paste.click();
-    await page.keyboard.press("Control+End");
-    await page.keyboard.press("Control+V");
+    // (set by script: the key for "end of the text" differs per OS)
+    await paste.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
+    await page.keyboard.press("ControlOrMeta+V");
     await expect(page.getByTestId("center-remote-error")).toHaveCount(0);
     await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://new-host:7910/mcp");
     await expect(paste).not.toHaveValue(/old-host/);
@@ -59,7 +60,7 @@ test.describe("settings dialog: overwriting the saved connection target", () => 
       el.setSelectionRange(i, i + "a-host".length);
     });
     await page.evaluate((t) => navigator.clipboard.writeText(t), "b-host");
-    await page.keyboard.press("Control+V");
+    await page.keyboard.press("ControlOrMeta+V");
     await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://b-host:7910/mcp");
   });
 });
