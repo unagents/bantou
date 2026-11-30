@@ -1,10 +1,10 @@
 import type { Page } from "@playwright/test";
 
 import { expect, pickSession, test } from "./fixtures";
-import { boardSeed } from "./seed";
+import { remoteBoardSeed } from "./seed";
 
 type Mock = {
-  centerCanPick: boolean;
+  center: { enabled: boolean };
   centerSessions: Record<string, unknown>[];
   centerSettings: Record<string, Record<string, unknown>>;
   centerSessionUpdateError: string | null;
@@ -26,7 +26,8 @@ const updateCalls = (page: Page) =>
 const openGear = (page: Page, name: string) => page.locator(`[data-testid=session-settings-open][data-name=${name}]`).click();
 
 test.describe("session rename / move", () => {
-  test.use({ seed: boardSeed });
+  // Another host's center: the folder is a path on that host and is typed (the own center's folder dialog is in session-path.spec.ts).
+  test.use({ seed: remoteBoardSeed });
 
   test("rename: session_update gets newName only, the list and the selection follow", async ({ page }) => {
     await page.goto("/");
@@ -160,13 +161,15 @@ test.describe("session rename / move", () => {
     await expect(dlg.getByTestId("settings-path-note")).toHaveCount(0);
   });
 
-  test("the folder dialog button shows only for the own center on macOS / Windows", async ({ page }) => {
+  test("the folder dialog button shows only for the own center", async ({ page }) => {
     await page.goto("/");
     await openGear(page, "careery");
+    await expect(page.getByTestId("settings-path")).toHaveValue(/careery/);
     await expect(page.getByTestId("settings-path-pick")).toHaveCount(0);
     await page.keyboard.press("Escape");
+    // the own center is started: the connection is the sidecar, the folder is on this PC
     await mock(page, (m) => {
-      m.centerCanPick = true;
+      m.center.enabled = true;
     });
     await openGear(page, "careery");
     await expect(page.getByTestId("settings-path-pick")).toBeVisible();

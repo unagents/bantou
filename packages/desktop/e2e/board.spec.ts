@@ -44,7 +44,7 @@ test("the selection is not kept across a reload (first session again)", async ({
 test("waiting icon opens close-up modal with timeline on the right", async ({ page }) => {
   await page.goto("/");
   await pickSession(page, "careery");
-  await page.getByRole("button", { name: "返答待ち" }).click();
+  await page.getByRole("button", { name: "返答待ち", exact: true }).click();
   const dlg = page.locator('[role="dialog"]');
   await expect(dlg).toContainText("スキルシート xlsx 取込の列マッピング");
   const timeline = dlg.getByTestId("timeline");
@@ -60,7 +60,7 @@ test("waiting icon opens close-up modal with timeline on the right", async ({ pa
 test("chat with bantou, then answer with an option → relayed to the session", async ({ page }) => {
   await page.goto("/");
   await pickSession(page, "careery");
-  await page.getByRole("button", { name: "返答待ち" }).click();
+  await page.getByRole("button", { name: "返答待ち", exact: true }).click();
   const dlg = page.locator('[role="dialog"]');
   await dlg.getByPlaceholder("bantou に質問・相談").fill("どれが無難？");
   await dlg.getByPlaceholder("bantou に質問・相談").press("Enter");
@@ -79,7 +79,7 @@ test("chat with bantou, then answer with an option → relayed to the session", 
 test("free-text answer when no option fits", async ({ page }) => {
   await page.goto("/");
   await pickSession(page, "careery");
-  await page.getByRole("button", { name: "返答待ち" }).click();
+  await page.getByRole("button", { name: "返答待ち", exact: true }).click();
   const dlg = page.locator('[role="dialog"]');
   await dlg.getByPlaceholder("どれにも当てはまらない場合は自由入力").fill("一旦保留、先にズーム修正");
   await dlg.getByRole("button", { name: "回答を送る" }).click();
@@ -103,7 +103,7 @@ test("a tag that is not a session of the center is not listed", async ({ page })
 test("IME conversion Enter does not send; plain Enter does", async ({ page }) => {
   await page.goto("/");
   await pickSession(page, "careery");
-  await page.getByRole("button", { name: "返答待ち" }).click();
+  await page.getByRole("button", { name: "返答待ち", exact: true }).click();
   const dlg = page.locator('[role="dialog"]');
   const input = dlg.getByPlaceholder("bantou に質問・相談");
   const timeline = dlg.getByTestId("timeline");
