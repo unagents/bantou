@@ -54,6 +54,8 @@ export class MockBantou {
   centerReachable = true;
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
+  /** Open GraphQL subscriptions (SSE streams) by request id: what `centerSessionsChanged` / `sessionOutput` … feed. */
+  private graphqlSubs = new Map<number, { op: string; session?: string; send: (event: string, data: unknown) => void }>();
   centerRc = [
     { project: "alpha", path: "/ws/alpha", state: "connected", pid: 4301, sessionUrl: "https://claude.ai/code/session_mock", restarts: 0 },
     { project: "beta", path: "/ws/beta", state: "stopped", pid: null, sessionUrl: null, restarts: 2 },
@@ -233,26 +235,43 @@ export class MockBantou {
     let bin = "";
     for (const b of bytes) bin += String.fromCharCode(b);
     this.emitter("session-output", { session, id, data: btoa(bin), reset: false });
+    this.feedSubs("TerminalOutput", { terminalOutput: { type: "output", id, data: btoa(bin), status: null } }, session);
   }
 
   /** The center sent `reset` (the held position is too old): the view clears and repaints from what follows. */
   sessionReset(session: string) {
     this.emitter("session-output", { session, id: 0, data: "", reset: true });
+    this.feedSubs("TerminalOutput", { terminalOutput: { type: "reset", id: null, data: null, status: null } }, session);
   }
 
   /** Connection state of the output stream. */
   sessionOutputStatus(session: string, state: "connected" | "retrying" | "rejected", message: string | null = null) {
     this.emitter("session-output-status", { session, state, message });
+    // The GraphQL stream: a `status` event is shown as "retrying"; "connected" is what a reopened stream reports, so end it (the
+    // client reconnects after its first back-off and reports it). "rejected" has no mid-stream form and is not mocked.
+    if (state === "retrying") this.feedSubs("TerminalOutput", { terminalOutput: { type: "status", id: null, data: null, status: "end" } }, session);
+    else if (state === "connected") this.feedSubs("TerminalOutput", undefined, session, true);
   }
 
   /** The center's `GET /events` reported a session change (forwarded by the Rust side). */
   centerSessionsChanged(reason: string | null = "created", name: string | null = null) {
     this.emitter("center-sessions-changed", { reason, name });
+    this.feedSubs("SessionsChanged", { sessionsChanged: { reason: reason ?? "changed", name: name ?? "" } });
   }
 
   /** The center's `GET /events` reported a session's last message of a turn (forwarded by the Rust side). */
   centerSessionMessage(session: string, text: string, at = new Date().toISOString()) {
     this.emitter("center-session-message", { session, text, at });
+    this.feedSubs("SessionMessage", { sessionMessage: { session, text, at } });
+  }
+
+  /** Push `data` (or, with `complete`, the end of the stream) to the open GraphQL subscriptions of `op` (and of `session`, when given). */
+  private feedSubs(op: string, data: unknown, session?: string, complete = false) {
+    for (const sub of this.graphqlSubs.values()) {
+      if (sub.op !== op || (session !== undefined && sub.session !== session)) continue;
+      if (complete) sub.send("complete", undefined);
+      else sub.send("next", { data });
+    }
   }
 
   /** The own sidecar center was started (Rust `center::CENTER_RUNNING_EVENT`). */
@@ -370,6 +389,94 @@ export class MockBantou {
       const ext = /\.(png|jpe?g|gif|webp)$/i.exec(name)?.[1]?.toLowerCase().replace("jpeg", "jpg") ?? null;
       return { name, ext, big: name.includes("big") };
     });
+  }
+
+  /** A `center_call` (MCP tool) of the old mock: its parsed result; a tool error (`isError`) throws its message. */
+  private async centerTool(name: string, toolArgs: Record<string, unknown> = {}): Promise<any> {
+    const r = (await this.invoke("center_call", { name, arguments: toolArgs })) as { content: { text: string }[]; isError?: boolean };
+    const parsed = JSON.parse(r.content[0].text);
+    if (r.isError) throw new Error(typeof parsed?.error === "string" ? parsed.error : r.content[0].text);
+    return parsed;
+  }
+
+  /** A `Session` as the GraphQL schema answers it: the enum value cannot hold a `-` (`needs-input` → `needs_input`). */
+  private gqlSession(s: unknown): unknown {
+    const x = structuredClone(s) as Record<string, unknown>;
+    if (x.activity === "needs-input") x.activity = "needs_input";
+    return x;
+  }
+
+  /** The answer's `data` of one GraphQL query / mutation (`ui/api/graphql-docs.ts`), by operation name. A refusal throws (it becomes `errors`). */
+  private async graphqlOperation(op: string, v: Record<string, unknown>): Promise<unknown> {
+    const name = v.name as string;
+    switch (op) {
+      case "Sessions": {
+        const l = (await this.invoke("refresh_sessions", {})) as SessionList;
+        return { sessions: { reachable: l.reachable, reason: l.reason, sessions: l.sessions.map((s) => this.gqlSession(s)) } };
+      }
+      case "SessionSettings":
+        return { sessionSettings: await this.invoke("session_get_settings", { name }) };
+      case "CenterInfo":
+        return { centerInfo: { workspace: ((await this.invoke("session_path_hints", {})) as { workspace: string | null }).workspace } };
+      case "CenterLauncher":
+        return { centerInfo: { launcher: this.isLauncher() } };
+      case "CenterSettings": {
+        const r = await this.centerTool("center_settings_get");
+        return { centerSettings: r.settings, centerInfo: { launcher: r.launcher } };
+      }
+      case "UpdateCenterSettings":
+        return { updateCenterSettings: (await this.centerTool("center_settings_update", { settings: v.settings }) ).settings };
+      case "Remotes":
+        return { remotes: (await this.centerTool("remote_list")).map((r: Record<string, unknown>) => ({ session: null, model: null, finishedAt: null, ...r })) };
+      case "Servers":
+        return {
+          servers: (await this.centerTool("server_list")).map((s: Record<string, unknown>) => ({ name: s.name, host: s.host ?? null, protocol: s.protocol ?? null, lastSeen: s.last_seen ?? null })),
+        };
+      case "RcStatus":
+        return { rcStatus: (await this.centerTool("rc_list")).map((r: Record<string, unknown>) => ({ lastError: null, ...r })) };
+      case "CreateSession":
+        return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null })) };
+      case "UpdateSession":
+        return { updateSession: this.gqlSession(await this.invoke("session_update", { name, newName: v.newName ?? null, path: v.path ?? null, move: v.move ?? null })) };
+      case "SleepSession": {
+        const s = (await this.invoke("session_sleep", { name })) as Session;
+        // The mock sleeps at once (the center would answer `pending` and report the sleep as `sessionsChanged`).
+        return { sleepSession: { name: s.name, state: s.state, accepted: true, sleeping: s.sleeping, pending: false } };
+      }
+      case "WakeSession":
+        return { wakeSession: this.gqlSession(await this.invoke("session_wake", { name })) };
+      case "UpdateSessionSettings":
+        return { updateSessionSettings: await this.invoke("session_update_settings", { name, settings: v.settings }) };
+      case "StartSessionLogin":
+        return { startSessionLogin: await this.centerTool("session_login", { name }) };
+      case "SubmitSessionLoginCode": {
+        // A failed login is an `isError` result of the old tool; the schema answers it as data (`ok: false`).
+        const r = (await this.invoke("center_call", { name: "session_login_code", arguments: { name, code: v.code } })) as { content: { text: string }[] };
+        return { submitSessionLoginCode: JSON.parse(r.content[0].text) };
+      }
+      case "RestartSession": {
+        await this.centerTool("rc_stop", { project: name });
+        await this.centerTool("rc_start", { project: name, resume: true });
+        return { restartSession: true };
+      }
+      case "TerminalInput":
+        await this.invoke("session_input", { session: v.session, dataB64: v.dataB64 });
+        return { terminalInput: true };
+      case "TerminalResize":
+        await this.invoke("session_resize", { session: v.session, cols: v.cols, rows: v.rows });
+        return { terminalResize: true };
+      case "AttachToSession": {
+        // The clipboard image: saved on the center, answers its path; the ui then types it (`terminalInput`), so nothing is typed here.
+        const session = v.session as string;
+        const size = Math.floor(((v.dataB64 as string).length * 3) / 4);
+        this.attachCalls.push({ cmd: "session_attach_bytes", session, bytes: size });
+        if (size > 20 * 1024 * 1024) throw new Error("20MB を超えている（1 枚 20MB まで）");
+        const ext = String(v.type).replace(/^image\//, "").replace("jpeg", "jpg");
+        return { attachToSession: { path: `/ws/${session}/attachments/20261104-024500-${String(++this.attachSeq).padStart(2, "0")}.${ext}`, bytes: size } };
+      }
+      default:
+        throw new Error(`unknown GraphQL operation: ${op}`);
+    }
   }
 
   invoke(cmd: string, raw: unknown, options?: { headers?: Record<string, string> }): unknown {
@@ -596,23 +703,52 @@ export class MockBantou {
       }
       case "center_graphql_fetch": {
         // The webview's GraphQL goes through this command (`src/tauri/transport.ts`): the answer comes on the Channel
-        // (`onEvent`), in the order head, chunk, end; an unreachable center is one `failed`. The body is not interpreted:
-        // the screens that need real data are fed by `center_call`, this only has to answer like a center that is up.
-        const { id, onEvent } = args as unknown as { id: number; onEvent: { onmessage?: (e: unknown) => void } };
+        // (`onEvent`), in the order head, chunk, end; an unreachable center is one `failed`. The document is told by its
+        // operation name (`ui/api/graphql-docs.ts`) and answered with what the old `center_call` / command mocks returned.
+        const { id, body, onEvent } = args as unknown as { id: number; body: string; accept?: string; onEvent: { onmessage?: (e: unknown) => void } };
         this.graphqlLive.add(id);
-        queueMicrotask(() => {
-          if (!this.graphqlLive.delete(id)) return; // cancelled before the answer
-          const send = (e: unknown) => onEvent.onmessage?.(e);
-          if (!this.centerReachable) return send({ kind: "failed", message: "center に接続できない: mock" });
+        const send = (e: unknown) => onEvent.onmessage?.(e);
+        queueMicrotask(async () => {
+          if (!this.graphqlLive.has(id)) return; // cancelled before the answer
+          if (!this.centerReachable) {
+            this.graphqlLive.delete(id);
+            return send({ kind: "failed", message: "center に接続できない: mock" });
+          }
+          const { query, variables } = JSON.parse(body) as { query: string; variables?: Record<string, unknown> };
+          const m = /^\s*(query|mutation|subscription)\s+(\w+)/.exec(query);
+          const [kind, op] = [m?.[1], m?.[2] ?? ""];
+          if (kind === "subscription") {
+            const vars = variables ?? {};
+            const emit = (event: string, data: unknown) =>
+              send({ kind: "chunk", text: `event: ${event}\n${data === undefined ? "" : `data: ${JSON.stringify(data)}\n`}\n` });
+            this.graphqlSubs.set(id, { op, session: vars.session as string | undefined, send: emit });
+            if (op === "TerminalOutput") this.invoke("session_output_start", { session: vars.session, after: vars.after ?? null });
+            send({ kind: "head", status: 200, contentType: "text/event-stream" });
+            return;
+          }
+          let result: { data: unknown } | { errors: { message: string }[] };
+          try {
+            result = { data: await this.graphqlOperation(op, variables ?? {}) };
+          } catch (e) {
+            result = { errors: [{ message: e instanceof Error ? e.message : String(e) }] };
+          }
+          if (!this.graphqlLive.delete(id)) return; // cancelled while answering
           send({ kind: "head", status: 200, contentType: "application/json" });
-          send({ kind: "chunk", text: '{"data":{}}' });
+          send({ kind: "chunk", text: JSON.stringify(result) });
           send({ kind: "end" });
         });
         return null;
       }
-      case "center_graphql_cancel":
-        this.graphqlLive.delete((args as { id: number }).id);
+      case "center_graphql_cancel": {
+        const id = (args as { id: number }).id;
+        this.graphqlLive.delete(id);
+        const sub = this.graphqlSubs.get(id);
+        if (sub) {
+          this.graphqlSubs.delete(id);
+          if (sub.op === "TerminalOutput") this.invoke("session_output_stop", { session: sub.session });
+        }
         return null;
+      }
       case "center_call": {
         const text = (v: unknown) => ({ content: [{ type: "text", text: JSON.stringify(v, null, 2) }] });
         switch (args.name) {
