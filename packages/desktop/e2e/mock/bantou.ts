@@ -52,6 +52,8 @@ export class MockBantou {
   centerBindFailed = false;
   /** Whether the mocked center answers (center_connection). */
   centerReachable = true;
+  /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
+  graphqlLive = new Set<number>();
   centerRc = [
     { project: "alpha", path: "/ws/alpha", state: "connected", pid: 4301, sessionUrl: "https://claude.ai/code/session_mock", restarts: 0 },
     { project: "beta", path: "/ws/beta", state: "stopped", pid: null, sessionUrl: null, restarts: 2 },
@@ -592,6 +594,25 @@ export class MockBantou {
           ? { url, source, connected: true }
           : { url, source, connected: false, lastError: `${url} に接続できない: mock` };
       }
+      case "center_graphql_fetch": {
+        // The webview's GraphQL goes through this command (`src/tauri/transport.ts`): the answer comes on the Channel
+        // (`onEvent`), in the order head, chunk, end; an unreachable center is one `failed`. The body is not interpreted:
+        // the screens that need real data are fed by `center_call`, this only has to answer like a center that is up.
+        const { id, onEvent } = args as unknown as { id: number; onEvent: { onmessage?: (e: unknown) => void } };
+        this.graphqlLive.add(id);
+        queueMicrotask(() => {
+          if (!this.graphqlLive.delete(id)) return; // cancelled before the answer
+          const send = (e: unknown) => onEvent.onmessage?.(e);
+          if (!this.centerReachable) return send({ kind: "failed", message: "center に接続できない: mock" });
+          send({ kind: "head", status: 200, contentType: "application/json" });
+          send({ kind: "chunk", text: '{"data":{}}' });
+          send({ kind: "end" });
+        });
+        return null;
+      }
+      case "center_graphql_cancel":
+        this.graphqlLive.delete((args as { id: number }).id);
+        return null;
       case "center_call": {
         const text = (v: unknown) => ({ content: [{ type: "text", text: JSON.stringify(v, null, 2) }] });
         switch (args.name) {
