@@ -8,16 +8,16 @@
 
 | | (a) desktop 専用 | (b) server |
 |---|---|---|
-| 起こす物 | `bantou.app` の設定「center を起動する」 | `bantou-center.app`（窓なし。menu bar に項目） |
+| 起こす物 | `bantou.app` の設定「center を起動する」 | `bantou-center.app`（Dock に出ない常駐。menu bar に項目。窓は設定の画面だけ） |
 | 寿命 | desktop と同じ（desktop を閉じると止まる） | launchd の agent `jp.grrow.bantou-center`（login で起動、異常終了で再起動） |
-| 設定の file | `~/.local/share/bantou/center.json`（desktop が起動のたびに書く） | `~/.local/share/bantou/center-server.json`（menu bar「設定の file を開く」） |
-| port | desktop の設定の port（`center.json` の `port` に書く。既定 7910） | `center-server.json` の `port`（既定 7910） |
+| 設定の file | `~/.local/share/bantou/center.json`（desktop が起動のたびに書く） | `~/.local/share/bantou/center-server.json`（menu bar「設定」の画面で変える。下の「設定を変える（(b)）」） |
+| port | desktop の設定の port（`center.json` の `port` に書く。既定 7910） | 既定 7910。別の port にする時だけ、menu bar「設定」の port に入れる（`center-server.json` の `port`） |
 | client の認証 | desktop が渡す token | center が初回の接続で渡す鍵（`keyRanges` の範囲の接続元だけ）。config に `token` が在ればそれも通る |
 | 状態（session・remote・引継ぎ・`center-id`） | `~/.local/share/bantou/`（同じ場所） | `~/.local/share/bantou/`（同じ場所） |
 
 **(b) を使う Mac の desktop の標準の形: 「center を起動する」を OFF にし、「server の center に接続」の IP に `127.0.0.1` を入れる。** ON のままでも動く（下の `attached`）が、それは 2 つ動かさない為の守りで、常用する形ではない。
 
-**port を合わせる。** 0.1.68 以前の desktop が書いた `center.json` には `port` が無い。desktop の port を 7910 以外にしている時は、切り替えの前に、この版以降の desktop を 1 度起動して `center.json` に port を書かせるか、`center-server.json` の `port` を desktop と同じ値にする。port が違うと、2 つの center が同時に動いて状態を奪い合う。
+**port を合わせる。** 0.1.68 以前の desktop が書いた `center.json` には `port` が無い。desktop の port を 7910 以外にしている時は、切り替えの前に、この版以降の desktop を 1 度起動して `center.json` に port を書かせるか、menu bar「設定」の port を desktop と同じ値にする。port が違うと、2 つの center が同時に動いて状態を奪い合う。
 
 状態の置き場が同じなので、同じ Mac で 2 つを同時に動かさない。守りは 3 つある。
 
@@ -42,20 +42,40 @@
 2. session の作業が止まってよい時に行う。切り替えで center が起動し直され、session の claude は 1 度止まって `--continue` で戻る。
 3. desktop を終了する（center が止まり、port が空く）。
 4. `bantou-center.app` を起動する。
-   - `center-server.json` が無ければ、`center.json` から次を引き継いで作る（0600。既に在る file は書き換えない）: `workspace`、`remoteControl`（claude の path）、`publicHost`、`port`、`token`。**`token` を引き継ぐかは未決（設計の #37）。今の実装は引き継ぐ。**
+   - `center-server.json` が無ければ、`center.json` から次を引き継いで作る（0600。既に在る file は書き換えない）: `workspace`、`remoteControl`（claude の path）、`publicHost`、`port`（既定の 7910 の時は書かない）、`token`。**`token` を引き継ぐかは未決（設計の #37）。今の実装は引き継ぐ。**
    - launchd に登録され、以後は login のたびに起動する。log は `~/.local/share/bantou/center-app.log`。center を動かすのは launchd が起こした instance で、Finder から起動した instance は登録と確認だけをして終わる（下の「止める・起動し直す」）。
-5. menu bar「設定の file を開く」で `center-server.json` の `keyRanges` に `127.0.0.1` を足し、center を起動し直す（menu bar「止める」→ `bantou-center.app` を起動）。
+5. menu bar「設定」を開き、「鍵を渡す IP の範囲」に `127.0.0.1` を足して「保存して center を起動し直す」を押す。
 6. desktop を起動し、「center を起動する」を OFF にして「server の center に接続」の IP に `127.0.0.1` を入れて保存する（標準の形。鍵でつながる）。
    - ON のままにした時は、起動前の確認で center が見つかり、起こさずにつなぐ（状態 `attached`。上の節）。token を引き継いでいるので、そのままつながる。
 
-引き継いだ `token` の意味（未決 #37。決定ではない）: 設計は (b) の認証を鍵に置き換えるとしているが、今の実装は切り替えで接続を切らない為に引き継ぐ。token は `keyRanges` に関係なくどの接続元からも通り、消すまで残る。動いている remote-cap の worker の接続先と、以前の版の接続設定（別 host の desktop に貼った URL + token、`claude mcp add` で登録した物）が、切り替えの後もそのまま通る。token を使う client が無くなったら、`center-server.json` から `token` を消して center を起動し直すと、center は自分用の token を `internal-token` に作り、client は鍵だけでつながる形になる。
+引き継いだ `token` の意味（未決 #37。決定ではない）: 設計は (b) の認証を鍵に置き換えるとしているが、今の実装は切り替えで接続を切らない為に引き継ぐ。token は `keyRanges` に関係なくどの接続元からも通り、消すまで残る。動いている remote-cap の worker の接続先と、以前の版の接続設定（別 host の desktop に貼った URL + token、`claude mcp add` で登録した物）が、切り替えの後もそのまま通る。token を使う client が無くなったら、menu bar「設定」で「token を消す」を選んで「保存して center を起動し直す」を押すと、center は自分用の token を `internal-token` に作り、client は鍵だけでつながる形になる。
 
-`center-server.json` を先に作ってしまっていた場合（0.1.67 / 0.1.68 の bantou-center を起動した事がある）: 引き継ぎは走らない。`center.json` の `workspace`・`remoteControl`・`publicHost`・`port`（・`token`）を手で写す。
+`center-server.json` を先に作ってしまっていた場合（0.1.67 / 0.1.68 の bantou-center を起動した事がある）: 引き継ぎは走らない。`center.json` の `workspace`・claude の path・`publicHost`・`port`（・`token`）を、menu bar「設定」の画面に手で写す。
+
+## 設定を変える（(b)）
+
+center の設定は、center の側（menu bar の bantou-center の「設定」）で変える。desktop（`bantou.app`）の画面からは変えない（利用者の決定、2026-12-02）。
+
+| 項目 | 入れる物 | 空にした時 |
+|---|---|---|
+| workspace | session の置き場所の親。絶対 path | 設定しない |
+| claude の path | claude の実行 file | center が自動で探す |
+| port | 1〜65535。**空が普通** | 既定の 7910 |
+| 鍵を渡す IP の範囲 | 1 行に 1 つ。IP か CIDR（例 `192.168.1.0/24`） | 鍵を渡さない |
+| publicHost | worker から center へ届く address を手で足す | 設定しない |
+| token | 12 文字以上。画面には値を出さない（設定済みかどうかだけ）。変える時だけ新しい値を入れる。「token を消す」で消せる | 今のまま |
+
+- 「保存」: `center-server.json` に書くだけ。**反映には center の起動し直しが要る**（center は起動の時にだけ読む）。
+- 「保存して center を起動し直す」: 確認が 1 回出る。**session が全部 一度止まって戻る**（`--continue`）ので、止めてよい時に押す。app は終わらず、center だけが起動し直る。
+- 入力が通らない時は、項目ごとに理由が出て、保存されない。
+- 画面に無い項目（`brokerUrl` など）は「設定の file を開く」で file を直接直す（画面の保存は、画面に無い項目に触らない）。file が JSON として読めない時は、画面は理由だけを出して書き換えない。file を直してから開き直す。
+- port を変える時は、同じ Mac の desktop の port と合わせる（上の「port を合わせる」）。
 
 ## 止める・起動し直す（(b)）
 
 - **止める**: menu bar「止める」。center が止まり、app は正常終了する。launchd は起こし直さない（job は launchd に載ったまま、止まっている）。
-- **起動し直す**: `bantou-center.app` を開く。開いた instance は、launchd の instance が動いているかを見て、動いていなければ `launchctl kickstart` で起こして終わる（log に「launchd の instance が動いていない。launchctl kickstart で起こした」、続いて「start（launchd の instance）」「center を起動した」）。手で `launchctl` を打つ必要は無い。
+- **設定を変えた後の起動し直し**: 設定の画面の「保存して center を起動し直す」（上の節）。
+- **止めた後に起動し直す**: `bantou-center.app` を開く。開いた instance は、launchd の instance が動いているかを見て、動いていなければ `launchctl kickstart` で起こして終わる（log に「launchd の instance が動いていない。launchctl kickstart で起こした」、続いて「start（launchd の instance）」「center を起動した」）。手で `launchctl` を打つ必要は無い。
 - 既に動いている時に開いても何も起きない（log に「launchd の instance が動いている。任せて終わる」）。
 - 設定の port に別の center（desktop の center など）が居る時は、起こさずに終わる（log に「port … に center が居る。起こさずに終わる」）。その center を止めてから、もう 1 度開く。
 - kickstart が出来なかった時は、理由が log に出て、開いた instance が自分で center を動かす（launchd の再起動は効かない形。次の login からは launchd の instance が動く）。
@@ -70,9 +90,9 @@
 
 ## 別の PC の desktop からつなぐ
 
-1. center の host で、menu bar「設定の file を開く」から `center-server.json` の `keyRanges` に、つなぐ PC の IP か範囲を足す（例: `["127.0.0.1", "192.168.1.0/24"]`）。保存して center を起動し直す（menu bar「止める」→ `bantou-center.app` を起動）。
+1. center の host で、menu bar「設定」を開き、「鍵を渡す IP の範囲」に、つなぐ PC の IP か範囲を足す（1 行に 1 つ。例: `127.0.0.1` と `192.168.1.0/24`）。「保存して center を起動し直す」を押す。
 2. つなぐ PC の desktop の設定で「center を起動する」を OFF にし、「server の center に接続」の IP に center の host の IP を入れて保存する。port は center 側で 7910 から変えた時だけ入れる。
-3. 初めてつないだ時に center が鍵を渡し、desktop が覚える。保存先は `~/Library/Application Support/jp.grrow.bantou/settings.json` の `centerKeys`（平文。自分の center の token と同じ file）。鍵を返す command は無く、設定画面にも出さない。範囲の外だと、設定画面と center の状態画面に「center が鍵を渡さない」と理由が出る（`keyRanges` を直した後は、理由の横の更新ボタンか設定の保存で、すぐ取り直す）。
+3. 初めてつないだ時に center が鍵を渡し、desktop が覚える。保存先は `~/Library/Application Support/jp.grrow.bantou/settings.json` の `centerKeys`（平文。自分の center の token と同じ file）。鍵を返す command は無く、設定画面にも出さない。範囲の外だと、設定画面と center の状態画面に「center が鍵を渡さない」と理由が出る（center の側で範囲を直した後は、理由の横の更新ボタンか設定の保存で、すぐ取り直す）。
 
 以前の版の「接続設定の貼り付け」（URL + token）は、保存済みの物も新しく貼る物も今までどおり動く。IP と両方がある時は IP の方につなぐ。
 
@@ -102,6 +122,9 @@
 - [ ] 上の移行の 3〜5 を通し、`center-server.json` に引き継いだ項目が入り、desktop の session 一覧が切り替えの前と同じに出る。session が `--continue` で戻る。
 - [ ] 「center を起動する」ON のままの desktop が `attached` になり、設定画面に説明が出て、port などの欄が無効になる。menu bar「止める」の後、状態に「つないでいた center が居ない」と出て、desktop は自分の center を起こさない。bantou-center を起動し直すと、そのままつながる。
 - [ ] desktop を強制終了して（center が残る）すぐ起動し直した時、残った center が終わった後に desktop が自分の center を起こす。
+- [ ] menu bar「設定」で window が前面に出て、文字の入力（日本語を含む）と貼り付け（⌘V）が出来る。Dock には出ない。window を閉じても center は動いたまま（`pgrep -fl bantou-center`）。もう 1 度「設定」を押すと開き直る。
+- [ ] 設定の画面で「保存」: `center-server.json` の該当の key だけが変わり（他の key・順はそのまま、mode は 600）、「反映には center の起動し直しが要る」と出る。入力の誤り（port に 0 など）は項目の下に理由が出て、file は変わらない。
+- [ ] 設定の画面で「保存して center を起動し直す」: 確認が 1 回出る。押すと `center-app.log` に「center を起動し直す」「center を止める」「center を起動した」が出て、app（menu bar の項目）は残り、center の pid が変わり、session が `--continue` で戻る。launchd は app を起こし直していない（log に `start` が増えない）。
 - [ ] 別の PC の desktop から IP でつなぎ、`keyRanges` の中なら鍵を取ってつながる。外なら理由が出る。
 - [ ] logout / login・Mac の再起動の後に center が起動し、claude の認証が通る（login keychain）。
 - [ ] `bantou.app` を更新（updater）しても (b) の center が止まらない。`bantou-center.app` は updater では更新されない（cask の upgrade で入れ替わる）。入れ替えの後、menu bar「止める」→ 起動で新しい版になる。

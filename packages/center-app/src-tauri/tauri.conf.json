@@ -3,7 +3,11 @@
   "productName": "bantou-center",
   "version": "../package.json",
   "identifier": "jp.grrow.bantou-center",
+  "build": {
+    "frontendDist": "../ui"
+  },
   "app": {
+    "withGlobalTauri": true,
     "windows": [],
     "security": {
       "csp": null
