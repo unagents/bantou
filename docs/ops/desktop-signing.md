@@ -1,6 +1,8 @@
 # desktop の署名 identity（ローカルネットワーク許可を更新で失わないために）
 
-- 更新: 2026-11-10
+- 更新: 2026-12-02（署名の今の実態、§9 を追加）。初版 2026-11-10
+- **今の実態（2026-11-24 の commit 51d6a8b 以降）: `bantou.app` と `bantou-center.app` は、`tauri.conf.json` の `bundle.macOS.signingIdentity: "bantou code signing"`（自己署名の証明書）で署名する。ad-hoc 署名ではない。** 下の §2〜§7 のうち ad-hoc を前提にした記述は、切り替え前の経緯として残してある。
+- **更新の直後に LAN 宛ての通信が落ちる件は、署名とは別の原因（更新後の再起動の仕方）が在った。§9。**
 - 対象: mac200 の koube で行う release（`packages/desktop/scripts/release.sh`）。
 - この手順は **Linux host では検証できていない**（mac で未実施）。「未確認」と書いた点は、最初の release で実機確認する。
 
@@ -17,7 +19,8 @@
   https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy
 - Apple TN3127「Ad hoc signed code … has a DR but it's tied to that specific version of the code. … macOS can't reliably track the identity of the code.」DR（designated requirement）は更新をまたいで同じ app と見なす基準。
   https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements
-- bantou は `signingIdentity: "-"`（ad-hoc）なので、版ごとに code identity が変わり、前の版への許可が引き継がれない（上の 2 文からの帰結。0.1.44 の実機症状と一致）。
+- 当時（51d6a8b より前）の bantou は `signingIdentity: "-"`（ad-hoc）で、版ごとに code identity が変わり、前の版への許可が引き継がれなかった（上の 2 文からの帰結。0.1.44 の実機症状と一致）。今は自己署名「bantou code signing」。
+- 自己署名にした後（0.1.67→0.1.68、0.1.68→0.1.69）も、更新の直後に同じ症状が出た。こちらの原因は §9。
 
 ## 3. 方針
 
@@ -49,18 +52,18 @@ https://developer.apple.com/library/archive/documentation/Security/Conceptual/Co
 Tauri は環境変数 `APPLE_SIGNING_IDENTITY` を読み、`tauri.conf.json` の `bundle.macOS.signingIdentity` を**上書き**する。
 - Tauri docs（環境変数）: 「APPLE_SIGNING_IDENTITY: The identity used to code sign. Overwrites `tauri.conf.json > bundle > macOS > signingIdentity`.」 https://v2.tauri.app/reference/environment-variables/
 - 実装: tauri-cli `interface/rust.rs` が `std::env::var_os("APPLE_SIGNING_IDENTITY")` を先に見て、無ければ `config.macos.signing_identity` を使う。https://github.com/tauri-apps/tauri/blob/dev/crates/tauri-cli/src/interface/rust.rs
-- よって **`tauri.conf.json` は変えない**（`"-"` のまま＝証明書が無い環境は今までどおり ad-hoc で build できる）。
+- 今の `tauri.conf.json`（desktop・center-app の両方）は `signingIdentity: "bantou code signing"`（51d6a8b）。環境変数が無ければこの名前の証明書で署名するので、**その証明書が keychain に無い環境では、署名の段で build が止まる**（ad-hoc で build するなら `APPLE_SIGNING_IDENTITY=-` を渡す）。
 - `tauri.conf.json` 内で `${VAR}` のような環境変数の展開が使えるかは、Tauri v2 の docs（config reference・環境変数）に記述が見つからず未確認。使わず、上の環境変数による上書きで行う。
 - 未確認: Tauri が identity 付きで codesign する時の timestamp（`--timestamp`）の有無と hardened runtime（`--options runtime`、`hardenedRuntime` 既定 true）の挙動。tauri-macos-sign のソースは `codesign --force -s <identity> [--options runtime]` を呼ぶが、自己署名 identity で実際に署名が通り app が起動するか（sidecar の bun 製 center を含む）は mac で未確認。
 
-`release.sh` は、`~/.config/bantou/signing-identity`（証明書の名前。例 `bantou dev signing`）があれば、最初の「空でも `#` 始まりでもない行」（CRLF・前後の空白は除く）を `APPLE_SIGNING_IDENTITY` として `tauri build` に渡す。有効な行が無ければ中断する。ファイルが無ければ従来どおり ad-hoc（環境に `APPLE_SIGNING_IDENTITY` があればそれを使う）。
+`release.sh` は、`~/.config/bantou/signing-identity`（証明書の名前。例 `bantou dev signing`）があれば、最初の「空でも `#` 始まりでもない行」（CRLF・前後の空白は除く）を `APPLE_SIGNING_IDENTITY` として `tauri build` に渡す。有効な行が無ければ中断する。ファイルが無ければ、環境の `APPLE_SIGNING_IDENTITY`、それも無ければ `tauri.conf.json` の「bantou code signing」で署名する（`release.sh` の中の「無ければ ad-hoc」という comment は 51d6a8b より前の物）。
 
 ```
 mkdir -p ~/.config/bantou
 printf '%s\n' 'bantou dev signing' > ~/.config/bantou/signing-identity
 ```
 
-release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表示する。identity を指定した（`-` 以外）のに DR が読めない、または `cdhash` のまま（＝ ad-hoc のまま）なら止まる。identity 無し・`-` は検査しない（従来どおり）。
+release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表示する。identity を指定した（`-` 以外）のに DR が読めない、または `cdhash` のまま（＝ ad-hoc のまま）なら止まる。identity 無し・`-` は検査しない（`tauri.conf.json` の identity だけで署名した時も、この検査は通らない＝検査されない）。
 
 ## 6. 更新後の確認（初回は実機確認が必要）
 
@@ -73,9 +76,49 @@ release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表�
 
 - アプリ更新の検証（tauri-plugin-updater）は minisign の鍵（`TAURI_SIGNING_PRIVATE_KEY` / `tauri.conf.json` の `plugins.updater.pubkey`）で行い、macOS の code signing identity とは別。Tauri docs「Tauri's updater needs a signature to verify that the update is from a trusted source. This cannot be disabled.」https://v2.tauri.app/plugin/updater/
 - docs は両者が独立と明記してはいない（未確認）。ただし bantou の build は署名 identity と updater 鍵を別の入力（`APPLE_SIGNING_IDENTITY` / `TAURI_SIGNING_PRIVATE_KEY`）で渡しており、identity を変えても updater の鍵・pubkey は変わらない。
-- 旧版（ad-hoc）から自己署名版への最初の更新は、updater の検証（minisign）は通る。許可は、ad-hoc 版には引き継がれる元が無いので、**最初の 1 回だけ**許可の操作（OFF→ON）が要る、と**推論**している（Apple の文書に自己署名への切り替え時の挙動は無く、未確認）。
+- （経緯）旧版（ad-hoc）から自己署名版への最初の更新は、updater の検証（minisign）は通る。許可は、ad-hoc 版には引き継がれる元が無いので、**最初の 1 回だけ**許可の操作（OFF→ON）が要る、と**推論**している（Apple の文書に自己署名への切り替え時の挙動は無く、未確認）。
 
 ## 8. notarization・Developer ID
 
 - Tauri docs: 「Notarization is required when using a Developer ID Application certificate.」「A signing certificate is only valid if associated with your Apple ID.」自己署名は notarize できない。https://v2.tauri.app/distribute/sign/macos/
 - Developer ID を取る場合は `APPLE_SIGNING_IDENTITY` を `Developer ID Application: …` にし、notarize 用の `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID` を release の環境に足す。この文書の範囲外。
+
+## 9. 更新後の再起動で LAN 宛ての通信が落ちる件（責任元の process）
+
+署名を自己署名に変えた後も、更新のたび（0.1.67→0.1.68、0.1.68→0.1.69）に、更新直後だけ app 配下の process の LAN 宛ての通信が `EHOSTUNREACH` になった。Dock から app を起動し直すと直る。
+
+### 原因
+
+- Apple TN3179（macOS の節）: 「When a process performs a local network operation, macOS tries to track down the responsible code. For example, if your app spawns a helper tool and the helper tool performs a local network operation, macOS considers the app to be the responsible code.」macOS は責任元の code を、許可の alert に出す名前と、利用者の選択を app 全体に記録する事に使う、と続く。子の process（center・node・bun）の通信は、それを起こした app の物として扱われる。
+  https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy
+- LaunchServices（Finder・Dock・`open`）が起こした app は、自分自身が責任元になる。process が別の実行 file を直接 spawn すると、子は親の責任元を引き継ぐ（TN3179 の文面には無い。この Mac での実測: app の子孫の process の `responsibility_get_pid_responsible_for_pid` は app の pid を返す）。
+- Tauri の `relaunch()`（`tauri` の `src/process.rs` の `restart_macos_app`）は、新しい app の実行 file を **旧 app の子として直接 spawn** してから exit する。新しい app と、その子・孫（center・pty-wrapper・claude・node・bun）の責任元は、**終了済みの旧 app の pid** になる。
+- macOS は責任元を引けず、署名の rule を持たない子の binary（node・bun）の LAN 宛ての通信を黙って落とす（system の log と Tauri の code での確認。責任元が居ない時にこう扱う、という記述は TN3179 には無く、挙動からの判断）。
+
+### 直し（この節を足した版から）
+
+1. **更新後の再起動を LaunchServices 経由にした。** `packages/desktop/src/tauri/platform.ts` の `relaunch()` は、Tauri の process plugin ではなく自前の command `relaunch_app`（`src-tauri/src/launch.rs`）を呼ぶ。center を止めた後（single-instance の socket は plugin が終了の最初に消している）に `/usr/bin/open -n <bantou.app の path> --env BANTOU_RELAUNCHED=1 [--args …]` を起こして終わる。bundle でない時（dev build）は今までどおり Tauri の restart。`open` が失敗した時は、今までどおり実行 file を直接起こす（app が居なくなるよりよい）。
+2. **起動時の自己修復。** 再起動を行うのは旧版の code なので、1 だけでは「この版への更新」には効かない。app は起動の最初（Tauri の app を作る前）に自分の責任元の pid を見る（`responsibility_get_pid_responsible_for_pid`。libSystem の非公開の関数で、`dlsym` で引く。無ければ何もしない）。条件に合えば、上と同じ `open -n` で自分を起動し直して終わる。
+
+   | 実行 file | 責任元 | その他 | 動き |
+   |---|---|---|---|
+   | bundle の外（dev build・test） | 何でも | | 何もしない |
+   | bundle の中 | 自分、または取れない | | 何もしない（Finder・Dock・`open` からの起動） |
+   | bundle の中 | 別の process | 責任元がもう居ない | 起動し直す（旧 app が直接 spawn して終わった） |
+   | bundle の中 | 別の process | 責任元 = 自分の直接の親 | 起動し直す（旧 app がまだ終わり切っていない。**旧 app に限らず、app が実行 file を直接 spawn した時も 1 度 起動し直す**） |
+   | bundle の中 | 別の process | 親が launchd（pid 1） | 起動し直す（旧 app が exit 済みで未回収の間は「居る」と見え、pid が再利用された時も同じなので、親で見る。Terminal から `nohup` で起こして shell を閉じた時もここに入り、1 度 起動し直す。害は無い） |
+   | bundle の中 | 別の process（生きている） | 親がそれ以外（shell など） | 何もしない（Terminal から起動。責任元 = Terminal の app） |
+
+   - 起動し直しは 1 回だけ: 起動し直された instance は環境変数 `BANTOU_RELAUNCHED` を持ち（読んだ直後に消すので子には渡らない）、表の「起動し直す」に当たっても二度目はせず、3 の表示に倒れる。
+   - `open --env` は macOS 15 の `open` で確認した。`--env` の無い版では `open` が失敗する。その時は終わらずにそのまま動き、3 の表示に倒れる（起動し直しの loop にも、app が居なくなる事にもならない）。
+   - `open` が成功を返すのは、LaunchServices が依頼を受けた時点。**その直後に起こされた instance が落ちると、元の instance は既に終わっているので app が居なくなる。** その時は手で開き直す。
+   - 起動し直さなかった時で、責任元が自分でない時は、判定に使った値を `bantou.log` に出す（`launch: 責任元が自分でないが起動し直さない（bundle=… pid=… parent=… responsible=… alive=…）`）。
+3. **効かなかった時の表示。** 起動し直した後も責任元が居ない時、`open` が失敗した時は、header の messenger の表示が黄色になり、カーソルを載せると「更新後の再起動で LAN 宛ての通信が遮断されている。bantou を終了して起動し直す」と出る（workspace を開いていない窓でも出る）。`bantou.log` に `launch:` で始まる行が出る。
+4. `Info.plist` に `NSLocalNetworkUsageDescription` を足した（`bantou.app`・`bantou-center.app`。`src-tauri/Info.plist` は Tauri が bundle の Info.plist に merge する）。macOS が許可を尋ねる時の説明文。
+
+### 確かめ方（実機）
+
+- この版への更新（旧版の code が再起動する）: 「アップデートして再起動」の後、app が 1 回起動し直る（窓が出る前に終わるので、見た目は起動が少し遅いだけ）。`~/Library/Logs/jp.grrow.bantou/bantou.log` に `launch: LaunchServices 経由で起動し直された instance` が出る。許可を触らずに、remote の server の session・messenger（LAN の broker）がつながる。
+- この版からの次の更新（新しい code が再起動する）: `bantou.log` に `launch:` の行は出ない（最初から LaunchServices 経由）。同じく LAN がつながる。
+- 責任元の確認: `ps -o pid,ppid,comm -p <bantou の pid>` の親が 1 で、app の子（`bantou-center`）からの LAN 宛ての `curl` 相当が通る事。
+- それでも落ちる時は §1 の「直し方」（許可の OFF→ON）と、header の表示を見る。

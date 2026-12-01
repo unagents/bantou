@@ -43,7 +43,7 @@
 3. desktop を終了する（center が止まり、port が空く）。
 4. `bantou-center.app` を起動する。
    - `center-server.json` が無ければ、`center.json` から次を引き継いで作る（0600。既に在る file は書き換えない）: `workspace`、`remoteControl`（claude の path）、`publicHost`、`port`、`token`。**`token` を引き継ぐかは未決（設計の #37）。今の実装は引き継ぐ。**
-   - launchd に登録され、以後は login のたびに起動する。log は `~/.local/share/bantou/center-app.log`。
+   - launchd に登録され、以後は login のたびに起動する。log は `~/.local/share/bantou/center-app.log`。center を動かすのは launchd が起こした instance で、Finder から起動した instance は登録と確認だけをして終わる（下の「止める・起動し直す」）。
 5. menu bar「設定の file を開く」で `center-server.json` の `keyRanges` に `127.0.0.1` を足し、center を起動し直す（menu bar「止める」→ `bantou-center.app` を起動）。
 6. desktop を起動し、「center を起動する」を OFF にして「server の center に接続」の IP に `127.0.0.1` を入れて保存する（標準の形。鍵でつながる）。
    - ON のままにした時は、起動前の確認で center が見つかり、起こさずにつなぐ（状態 `attached`。上の節）。token を引き継いでいるので、そのままつながる。
@@ -51,6 +51,15 @@
 引き継いだ `token` の意味（未決 #37。決定ではない）: 設計は (b) の認証を鍵に置き換えるとしているが、今の実装は切り替えで接続を切らない為に引き継ぐ。token は `keyRanges` に関係なくどの接続元からも通り、消すまで残る。動いている remote-cap の worker の接続先と、以前の版の接続設定（別 host の desktop に貼った URL + token、`claude mcp add` で登録した物）が、切り替えの後もそのまま通る。token を使う client が無くなったら、`center-server.json` から `token` を消して center を起動し直すと、center は自分用の token を `internal-token` に作り、client は鍵だけでつながる形になる。
 
 `center-server.json` を先に作ってしまっていた場合（0.1.67 / 0.1.68 の bantou-center を起動した事がある）: 引き継ぎは走らない。`center.json` の `workspace`・`remoteControl`・`publicHost`・`port`（・`token`）を手で写す。
+
+## 止める・起動し直す（(b)）
+
+- **止める**: menu bar「止める」。center が止まり、app は正常終了する。launchd は起こし直さない（job は launchd に載ったまま、止まっている）。
+- **起動し直す**: `bantou-center.app` を開く。開いた instance は、launchd の instance が動いているかを見て、動いていなければ `launchctl kickstart` で起こして終わる（log に「launchd の instance が動いていない。launchctl kickstart で起こした」、続いて「start（launchd の instance）」「center を起動した」）。手で `launchctl` を打つ必要は無い。
+- 既に動いている時に開いても何も起きない（log に「launchd の instance が動いている。任せて終わる」）。
+- 設定の port に別の center（desktop の center など）が居る時は、起こさずに終わる（log に「port … に center が居る。起こさずに終わる」）。その center を止めてから、もう 1 度開く。
+- kickstart が出来なかった時は、理由が log に出て、開いた instance が自分で center を動かす（launchd の再起動は効かない形。次の login からは launchd の instance が動く）。
+- login 項目で OFF にしている・承認待ちの時は、開いた instance が自分で center を動かす（今までどおり）。
 
 ## (b) から (a) へ戻す
 
@@ -88,7 +97,8 @@
 ## 確かめる事（実機。利用者の session を支えている Mac では、止めてよい時に）
 
 - [ ] `bantou-center.app` を起動して、`center-app.log` に「launchd の登録の状態」「center を起動した」が出る。`launchctl print gui/$(id -u)/jp.grrow.bantou-center` に job が在る。
-- [ ] Finder から起動した instance が「launchd の instance に任せて終わる」と書いた後、launchd の instance が `start` を書いて center を起こす（mac200 の log には、任せて終わった後の `start` が残っていなかった。まずここを見る）。
+- [ ] 初回（未登録）: Finder から起動した instance が「launchd に登録した」の後に「…任せて終わる」と書き、launchd の instance が「start（launchd の instance）」を書いて center を起こす（0.1.69 までは、launchd の instance が single-instance の確認で `start` の前に終わる事が在った。mac200 の 2026-11-24 の log）。
+- [ ] menu bar「止める」の後に `bantou-center.app` を開くと、「launchctl kickstart で起こした」「start（launchd の instance）」「center を起動した」が出て、center が 1 つだけ動く（`pgrep -fl bantou-center`）。動いている時にもう 1 度開いても増えない。
 - [ ] 上の移行の 3〜5 を通し、`center-server.json` に引き継いだ項目が入り、desktop の session 一覧が切り替えの前と同じに出る。session が `--continue` で戻る。
 - [ ] 「center を起動する」ON のままの desktop が `attached` になり、設定画面に説明が出て、port などの欄が無効になる。menu bar「止める」の後、状態に「つないでいた center が居ない」と出て、desktop は自分の center を起こさない。bantou-center を起動し直すと、そのままつながる。
 - [ ] desktop を強制終了して（center が残る）すぐ起動し直した時、残った center が終わった後に desktop が自分の center を起こす。

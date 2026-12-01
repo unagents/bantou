@@ -92,8 +92,16 @@ pub fn port_of(config_text: &str) -> u16 {
         .unwrap_or(DEFAULT_PORT)
 }
 
+/// The port the center listens on: the config's, or (no config yet) the one the first config will carry.
+pub fn configured_port() -> u16 {
+    let dir = log::state_dir();
+    let text = fs::read_to_string(dir.join(CONFIG_NAME))
+        .unwrap_or_else(|_| initial_config(fs::read_to_string(dir.join(DESKTOP_CONFIG_NAME)).ok().as_deref()));
+    port_of(&text)
+}
+
 /// Whether something accepts connections on the configured port now (another center).
-fn port_in_use(port: u16) -> bool {
+pub fn port_in_use(port: u16) -> bool {
     use std::net::{Ipv4Addr, SocketAddr, TcpStream};
     port != 0 && TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), Duration::from_secs(1)).is_ok()
 }

@@ -8,6 +8,7 @@ mod center_mcp;
 mod center_snippet;
 mod error;
 mod frontmatter;
+mod launch;
 mod menu;
 mod os_events;
 mod security;
@@ -48,6 +49,8 @@ pub(crate) fn ensure_crypto_provider() {
 }
 
 pub fn run() {
+    // Before anything else (the single-instance socket above all): may start the app again and exit.
+    launch::check_at_start();
     ensure_crypto_provider();
     let app = tauri::Builder::default()
         // MUST be the first plugin registered (per the plugin's contract). When
@@ -122,6 +125,8 @@ pub fn run() {
             center_graphql::center_graphql_cancel,
             attachment::session_attach_paths,
             attachment::session_attach_pick,
+            launch::relaunch_app,
+            launch::launch_lan_blocked,
         ])
         .on_page_load(|webview, payload| {
             // A page that loads again (reload) numbers its GraphQL requests from 1 again: the old ones cannot be cancelled any more.
@@ -141,6 +146,9 @@ pub fn run() {
         })
         .setup(|app| {
             log::info!("bantou {} started", env!("CARGO_PKG_VERSION"));
+            if let Some(note) = launch::note() {
+                log::warn!("{note}");
+            }
             // Seed the `main` window's workspace into AppState *before* the
             // window is built, so the frontend's first `get_workspace_directory`
             // call already sees it.
@@ -190,6 +198,8 @@ pub fn run() {
             tauri::RunEvent::Exit => {
                 // SIGTERM the center so it can stop its remote-control children.
                 tauri::async_runtime::block_on(app_handle.state::<center::Center>().stop());
+                // The restart after an update: only now, with the center stopped.
+                launch::relaunch_on_exit();
             }
             _ => {}
         }

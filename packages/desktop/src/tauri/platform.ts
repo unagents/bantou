@@ -2,7 +2,6 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { watch as watchFs } from "@tauri-apps/plugin-fs";
 import { error, info, warn } from "@tauri-apps/plugin-log";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
 import { getTransport, type UnlistenFn } from "./transport";
@@ -42,7 +41,9 @@ const logWrite = { info, warn, error } as const;
 const tauriPlatform: Platform = {
   checkForUpdate: () => check(),
   downloadAndInstall: (update, onProgress) => update.downloadAndInstall(onProgress),
-  relaunch: () => relaunch(),
+  // Not the process plugin's `relaunch()`: on macOS that spawns the new app as a child of this one, and the LAN
+  // connections of the new app's children are then dropped (`src-tauri/src/launch.rs`).
+  relaunch: () => getTransport().invoke<void>("relaunch_app"),
   openExternal: (href) => getTransport().invoke<void>("plugin:shell|open", { path: href }),
   onFilesDropped: (handler) =>
     getCurrentWebview().onDragDropEvent((e) => {

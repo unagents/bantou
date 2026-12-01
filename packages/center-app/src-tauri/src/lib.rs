@@ -5,7 +5,9 @@
 //! parent of the center. launchd restarts the app after an abnormal exit (KeepAlive). When the
 //! center ends, the app ends with 0 if another center uses the configured port now (it yields,
 //! no restart loop, #16), and with 1 otherwise (launchd restarts it).
-//! An instance started from Finder, once registered, leaves the center to launchd's instance and exits 0.
+//! An instance started from Finder, once registered, leaves the center to launchd's instance and exits 0: it first
+//! looks whether that instance runs, and starts it (`launchctl kickstart`) when it does not (`login_item::handoff`).
+//! launchd's instance takes no part in the single-instance check (`login_item::uses_single_instance`).
 
 mod center;
 mod log;
@@ -16,19 +18,24 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use tauri::RunEvent;
 
 pub fn run() {
-    let app = tauri::Builder::default()
-        // Already running (launchd started it, then someone opens the app): do nothing (#16).
-        .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
-        .setup(|app| {
+    let launchd_job = login_item::is_launchd_job(std::env::var("XPC_SERVICE_NAME").ok().as_deref());
+    let mut builder = tauri::Builder::default();
+    // A second launch from Finder does nothing (#16). launchd's instance is left out: the plugin exits 0 before
+    // `setup` when another instance holds its socket, and the instance started from Finder holds it while it
+    // registers the agent. launchd's instance would end there and never be started again (KeepAlive is
+    // `SuccessfulExit: false`), with no center at all.
+    if login_item::uses_single_instance(launchd_job) {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}));
+    }
+    let app = builder
+        .setup(move |app| {
             // No Dock icon, no menu bar of its own.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            log::line("start");
+            log::line(if launchd_job { "start（launchd の instance）" } else { "start" });
             let reg = login_item::ensure_registered();
-            let launchd_job = login_item::is_launchd_job(std::env::var("XPC_SERVICE_NAME").ok().as_deref());
-            if !login_item::should_start_center(launchd_job, reg) {
-                // Registered: launchd's instance keeps the center. Not started by this (Finder's) instance, so no double start.
-                log::line("launchd の instance に任せて終わる");
+            if !login_item::should_start_center(launchd_job, reg) && hand_over_to_launchd() {
+                // launchd's instance keeps the center. Not started by this (Finder's) instance, so no double start.
                 std::process::exit(0);
             }
             tray::setup(app.handle());
@@ -56,6 +63,30 @@ pub fn run() {
     std::process::exit(EXIT_CODE.load(Ordering::SeqCst));
 }
 
+/// The instance started from Finder, with the agent registered: makes sure launchd's instance runs the center.
+/// Returns false when it could not (this instance then starts the center itself).
+fn hand_over_to_launchd() -> bool {
+    let port = center::configured_port();
+    let (done, line) = hand_over(login_item::job_running(), center::port_in_use(port), port, login_item::kickstart);
+    log::line(&line);
+    done
+}
+
+/// The handoff without launchd: whether launchd's instance has the center now, and the line for the log.
+/// `kickstart` is only called when nothing runs.
+fn hand_over(job_running: bool, port_in_use: bool, port: u16, kickstart: impl FnOnce() -> Result<(), String>) -> (bool, String) {
+    match login_item::handoff(job_running, port_in_use) {
+        login_item::Handoff::Running => (true, "launchd の instance が動いている。任せて終わる".to_string()),
+        login_item::Handoff::PortBusy => {
+            (true, format!("launchd の instance は動いていないが、port {port} に center が居る。起こさずに終わる"))
+        }
+        login_item::Handoff::Kickstart => match kickstart() {
+            Ok(()) => (true, "launchd の instance が動いていない。launchctl kickstart で起こした。任せて終わる".to_string()),
+            Err(why) => (false, format!("launchd の instance を起こせない（launchctl kickstart: {why}）。自分で center を起こす")),
+        },
+    }
+}
+
 /// The end status of the process, set by the explicit exit (`app.exit(code)`).
 static EXIT_CODE: AtomicI32 = AtomicI32::new(0);
 
@@ -69,6 +100,25 @@ fn remember_exit_code(slot: &AtomicI32, code: Option<i32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_kickstart_leaves_the_center_to_this_instance() {
+        let never = || -> Result<(), String> { panic!("no kickstart while a center runs") };
+        // launchd's instance runs, or a center holds the port: handed over, nothing started.
+        assert!(hand_over(true, false, 7910, never).0);
+        let (done, line) = hand_over(false, true, 7920, never);
+        assert!(done);
+        assert!(line.contains("port 7920"));
+        // Nothing runs: kickstart. Done = handed over (this instance exits).
+        let (done, line) = hand_over(false, false, 7910, || Ok(()));
+        assert!(done);
+        assert!(line.contains("kickstart で起こした"));
+        // Kickstart failed: not handed over (this instance starts the center), with the reason in the log.
+        let (done, line) = hand_over(false, false, 7910, || Err("exit status: 113 Could not find service".into()));
+        assert!(!done);
+        assert!(line.contains("exit status: 113 Could not find service"));
+        assert!(line.contains("自分で center を起こす"));
+    }
 
     #[test]
     fn explicit_exit_code_is_kept_for_the_process_end() {
