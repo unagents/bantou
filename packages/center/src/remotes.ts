@@ -143,7 +143,7 @@ export interface RemoteSendResult {
 export interface RemoteStopResult {
   remote_id: string;
   server: string;
-  /** stop を送ったか。false = server の名前が agent-messenger に居なくて送れなかった（控えは消した）。 */
+  /** stop を送ったか。false = server の名前が、center が今つないでいる broker の表に居なくて送れなかった（控えは消した。worker は止めていない）。 */
   sent: boolean;
   /** center の控えを消したか（控えが無かった時は false）。 */
   forgotten: boolean;
@@ -152,11 +152,12 @@ export interface RemoteStopResult {
 }
 
 /**
- * 宛先の名前が agent-messenger に居ない、という送信の失敗か（broker の文: `Peer "<宛先>" not found (no id or name matches)`）。
- * server が止まっている時と、server の名前が変わった時（機械の ID・name prefix が変わった、別の機械に入れ直した）に起きる。
+ * 宛先の名前が、center が今つないでいる broker の表に居ない、という送信の失敗か。
+ * 一致させる文 `Peer "<宛先>" not found (no id or name matches)` は broker（@unagents/messenger-broker）の実物の文。broker の文が変わると、この判定は効かなくなり、今までどおり投げる。
+ * server が止まっている時、broker から一時的に外れている時（server も worker も動いたまま）、server の名前が変わった時（機械の ID・name prefix が変わった、別の機械に入れ直した）に起きる。
  */
 export function isPeerNotFound(e: unknown): boolean {
-  return /\bPeer\b.*\bnot found\b/i.test(e instanceof Error ? e.message : String(e));
+  return /Peer ".*" not found \(no id or name matches\)/.test(e instanceof Error ? e.message : String(e));
 }
 
 export interface RemoteReplyInput {
@@ -173,7 +174,7 @@ export interface RemoteManager {
   restore(): Promise<void>;
   /** owner（session）の cap の名前を parent-id にして launch を送る。返り値は送った事だけ。 */
   send(input: RemoteSendInput): Promise<RemoteSendResult>;
-  /** stop を送り、その cap の控えを消す。server の名前が agent-messenger に居なくて送れない時は、控えだけ消す（sent: false。控えも無ければ投げる）。 */
+  /** stop を送り、その cap の控えを消す。server の名前が broker の表に居なくて送れない時は、控えだけ消す（sent: false。worker は止めていない。控えも無ければ投げる）。 */
   stop(input: { owner: string; server: string }): Promise<RemoteStopResult>;
   /** reply（answer / approve / reject）を送る。 */
   reply(input: RemoteReplyInput): Promise<{ server: string; session_id: string; order: string; sent: true }>;
@@ -294,13 +295,35 @@ export function createRemoteManager(opts: {
 
   /** 最後に知らせた（知らせようとした）center。起動時の 1 回目の前は null。 */
   let announced: CenterEndpoint | undefined | null = null;
-  /** 控えに在る server の全部へ center-info を送る。届かない server は log だけ（送り直さない。launch に center が載り、server も起動時・届かない時に聞き直す）。 */
-  const announce = (center: CenterEndpoint, why: string): void => {
+  /** 全部の送信が失敗して、次の見直しで送り直している間か（同じ log を見直しのたびに繰り返さない）。 */
+  let resending = false;
+  /**
+   * 控えに在る server の全部へ center-info を送る。届かない server は log だけ（launch に center が載り、server も起動時・届かない時に聞き直す）。
+   * 全部の送信が失敗し、宛先が居ない以外の失敗（繋がった後に broker が切れている等）が 1 つでも在れば、allFailed を呼ぶ（呼び出し側が announced を戻し、次の見直しで送り直す）。
+   * 全部が「宛先が居ない」の時は broker には届いているので、送り直さない。
+   */
+  const announce = (center: CenterEndpoint, why: string, allFailed: () => void): void => {
     const servers = [...new Set(records.map((r) => r.server))];
-    log(`center-info を送る（${why}）: ${describeEndpoint(center)} 宛先 ${servers.length} 件`);
-    for (const server of servers) {
-      void link.sendCenterInfo(server, center).catch((e: unknown) => log(`center-info を送れない: to=${server} ${e instanceof Error ? e.message : String(e)}`));
-    }
+    const quiet = resending;
+    if (!quiet) log(`center-info を送る（${why}）: ${describeEndpoint(center)} 宛先 ${servers.length} 件`);
+    void Promise.all(
+      servers.map((server) =>
+        link.sendCenterInfo(server, center).then(
+          () => undefined,
+          (e: unknown) => {
+            if (!quiet) log(`center-info を送れない: to=${server} ${e instanceof Error ? e.message : String(e)}`);
+            return { e };
+          },
+        ),
+      ),
+    ).then((results) => {
+      const failed = results.filter((r) => r !== undefined);
+      const retry = servers.length > 0 && failed.length === servers.length && failed.some((f) => !isPeerNotFound(f.e));
+      if (retry && !quiet) log("center-info は 1 通も送れなかった（broker に届かない）。次の見直しで送り直す");
+      if (!retry && quiet) log(`center-info の送り直しが済んだ: ${describeEndpoint(center)}`);
+      resending = retry;
+      if (retry) allFailed();
+    });
   };
   /** 見直しのたびに呼ぶ: 候補を集め直し、前に知らせた物と違えば知らせる。 */
   let waitingLink = false;
@@ -315,13 +338,17 @@ export function createRemoteManager(opts: {
     waitingLink = false;
     const now = opts.center();
     if (announced !== null && sameEndpoint(announced, now)) return;
-    const first = announced === null;
+    const prev = announced;
+    const first = prev === null;
     announced = now;
     if (now === undefined) {
       if (!first) log("center に届く address の候補が無くなった（center-info は送らない）");
       return;
     }
-    announce(now, first ? "起動時" : "address の変化");
+    // 全部の送信が失敗した時は announced を戻す（その間に別の値へ進んでいなければ）。次の見直しで、その時の候補を送り直す
+    announce(now, first ? "起動時" : "address の変化", () => {
+      if (announced === now) announced = prev;
+    });
   };
   link.onCenterInfoRequest((from) => {
     const center = opts.center?.();
@@ -335,23 +362,29 @@ export function createRemoteManager(opts: {
   /** launch ごとの控え用の id（外部記憶の task event の識別。protocol には出ない）。 */
   const newLaunchId = (): string => `l-${nowMs().toString(36)}-${randomBytes(3).toString("hex")}`;
 
-  /** 今 agent-messenger に登録されている server（名前と host）。名前が変わった server を host で探せるように、居ない宛先の error に添える。 */
-  const registeredNow = async (): Promise<string> => {
+  /**
+   * 今 agent-messenger に登録されている server（名前と host）。名前が変わった server を host で探せるように、居ない宛先の error に添える。
+   * owner の session に使う server の範囲（settings.servers）が在っても全件を出し、範囲外の行に印を付ける（新しい名前は範囲の外に在るので、絞ると見つけられない）。
+   */
+  const registeredNow = async (owner?: string): Promise<string> => {
     try {
       const now = await link.listServers();
-      return now.length === 0 ? "今 登録されている server は無い" : `今 登録されている server: ${now.map((s) => `${s.name}（host=${s.host ?? "不明"}）`).join(", ")}`;
+      const allowed = owner !== undefined ? opts.serversOf?.(owner) : undefined;
+      const row = (s: { name: string; host: string | null }): string =>
+        `${s.name}（host=${s.host ?? "不明"}${inRange(s.name, allowed) ? "" : "。範囲外。利用者が設定で選び直すまで送れない"}）`;
+      return now.length === 0 ? "今 登録されている server は無い" : `今 登録されている server: ${now.map(row).join(", ")}`;
     } catch (e) {
       return `今 登録されている server の一覧は取れなかった（${e instanceof Error ? e.message : String(e)}）`;
     }
   };
-  /** 宛先の server が agent-messenger に居ない失敗を、手当ての案内つきの文にする。 */
-  const goneMessage = async (server: string): Promise<string> =>
-    `server「${server}」が agent-messenger に居ない（止まっているか、名前が変わった）。${await registeredNow()}。` +
+  /** 宛先の server が broker の表に居ない失敗を、手当ての案内つきの文にする。 */
+  const goneMessage = async (server: string, owner?: string): Promise<string> =>
+    `server「${server}」が、center が今つないでいる broker（agent-messenger）の表に居ない（server が止まっている、broker から一時的に外れている、名前が変わった、のどれか）。${await registeredNow(owner)}。` +
     "名前が変わっていた時は、新しい名前を server に指す。古い名前の控えは、古い名前を指した remote_stop で消せる。settings.servers に古い名前が在る時は、設定の「使う server」で選び直す";
   /** 宛先が居ない失敗だけ、案内つきの error に替えて投げ直す。他の失敗はそのまま。 */
-  const explainGone = async (server: string, e: unknown): Promise<never> => {
+  const explainGone = async (server: string, e: unknown, owner?: string): Promise<never> => {
     if (!isPeerNotFound(e)) throw e;
-    throw new Error(await goneMessage(server), { cause: e });
+    throw new Error(await goneMessage(server, owner), { cause: e });
   };
 
   const manager: RemoteManager = {
@@ -429,25 +462,27 @@ export function createRemoteManager(opts: {
       checkServer(server);
       const rec = find(owner, server);
       const parentId = capSessionName(owner);
-      // server の名前が agent-messenger に居ない（止まっている・名前が変わった）時は stop を送れない。控えが在れば、控えだけ消す（消せないと、古い名前の控えが残り続ける）
+      // server の名前が broker の表に居ない（止まっている・broker から一時的に外れている・名前が変わった）時は stop を送れない。控えが在れば、控えだけ消す（消せないと、古い名前の控えが残り続ける）
       let note: string | undefined;
       try {
         await link.stop(server, parentId);
       } catch (e) {
-        if (!rec) await explainGone(server, e);
+        if (!rec) await explainGone(server, e, owner);
         if (!isPeerNotFound(e)) throw e;
-        note = `stop は送れなかった（控えは消した）: ${await goneMessage(server)}`;
+        note = `stop は送れなかった（控えは消した。worker は止めていない。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる）: ${await goneMessage(server, owner)}`;
       }
       let forgotten = false;
-      if (rec) {
-        records.splice(records.indexOf(rec), 1);
+      // 同じ owner・server の stop が並行すると、送信を待つ間に先の stop が控えを消している。その時は何も消さない（splice(-1, 1) は末尾の別の控えを消す）
+      const at = rec ? records.indexOf(rec) : -1;
+      if (at >= 0) {
+        records.splice(at, 1);
         forgotten = true;
         // 同じ cap の名前（同じ session）で他の server の控えが残っていなければ、ws の記録も消す
         if (!records.some((r) => parentOf(r) === parentId)) tracker.forget(parentId);
         await persist();
       }
       wake();
-      log(`remote stop: parent-id=${parentId} server=${server} forgotten=${forgotten}${note !== undefined ? " sent=false（server が agent-messenger に居ない）" : ""}`);
+      log(`remote stop: parent-id=${parentId} server=${server} forgotten=${forgotten}${note !== undefined ? " sent=false（server が broker の表に居ない）" : ""}`);
       return { remote_id: remoteIdOf(parentId, server), server, sent: note === undefined, forgotten, ...(note !== undefined ? { note } : {}) };
     },
 
@@ -549,7 +584,7 @@ export function createRemoteManager(opts: {
   };
   // launch・reply の宛先が agent-messenger に居ない時は、今 登録されている server と手当ての案内を error に付ける
   const { send, reply } = manager;
-  manager.send = (input) => send(input).catch((e: unknown) => explainGone(input.server, e));
-  manager.reply = (input) => reply(input).catch((e: unknown) => explainGone(input.server, e));
+  manager.send = (input) => send(input).catch((e: unknown) => explainGone(input.server, e, input.owner));
+  manager.reply = (input) => reply(input).catch((e: unknown) => explainGone(input.server, e, input.owner));
   return manager;
 }

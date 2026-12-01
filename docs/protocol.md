@@ -159,7 +159,7 @@ Tool outputs are JSON text. A failure sets `isError`.
 | `remote_send` | `server`, `model?`, `prompt` | `{ remote_id, server, model, sent: true }` |
 | `remote_create` | same | alias of `remote_send` (same handling) |
 | `worker_reply` | `server`, `session_id`, `order`, `content?` | `{ server, session_id, order, sent: true }` (also on `/mcp` for the desktop) |
-| `remote_stop` | `server` | `{ remote_id, server, sent: true, forgotten }` |
+| `remote_stop` | `server` | `{ remote_id, server, sent, forgotten, note? }`. `sent: false, forgotten: true` (with `note`): the server's name is not in the table of the broker the center is connected to (the server is stopped, is off the broker for a moment, or its name changed), so the stop was not sent and only the center's record was removed. The worker was not stopped; when the server is back under the same name, another `remote_stop` stops it |
 | `remote_list` | `include_out_of_scope?` (`owner?` on `/mcp`) | `RemoteView[]`: `remote_id`, `session`, `server`, `serverName`, `server_label`, `state`, `finishedAt?`, `model`, `createdAt`, `owners` |
 | `remote_wait` | `remote_id?` (`<parent-id>@<server>`), `server?`, `timeout_sec?` | the `RemoteView` |
 | `approval_request` | `question`, `options[]`, `operation`, `target?` (string map) | the new record, status `asked`. Accepts and returns at once. One waiting question per session (a second is refused with `BUSY`). `/mcp/session` only |

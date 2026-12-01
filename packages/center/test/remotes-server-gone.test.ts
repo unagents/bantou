@@ -9,18 +9,23 @@ const notFound = (to: string): string => `Failed to send: Peer "${to}" not found
 
 const OLD = "bantou-server-aaaaaaaaaa";
 const NEW = "bantou-server-bbbbbbbbbb";
+const OLD_OTHER = "bantou-server-dddddddddd";
 
 /** registered に在る名前へは届く。無い名前へは broker の「not found」で失敗する。down を立てると、どの宛先も別の失敗になる。 */
 function setup(o: { registered: ServerListEntry[]; initial?: RemoteRecord[]; servers?: string[]; listFails?: boolean }) {
   const sent: Array<{ op: string; server: string }> = [];
   let down: string | undefined;
+  /** 立てると、次の stop の送信が gate を待つ（並行の stop を作る）。 */
+  let gate: Promise<void> | undefined;
   const deliver = (op: string) => async (server: string): Promise<void> => {
+    if (op === "stop" && gate) await gate;
     if (down !== undefined) throw new Error(down);
     if (!o.registered.some((s) => s.name === server)) throw new Error(notFound(server));
     sent.push({ op, server });
   };
   const link = {
     name: "bantou-center-0123456789",
+    connected: () => true,
     launch: deliver("launch"),
     stop: deliver("stop"),
     reply: deliver("reply"),
@@ -44,10 +49,10 @@ function setup(o: { registered: ServerListEntry[]; initial?: RemoteRecord[]; ser
     now: () => 1_000_000,
     summaryCheckMs: 0,
   });
-  return { manager, sent, tracker, saved: () => saved, downWith: (m: string | undefined) => void (down = m) };
+  return { manager, sent, tracker, saved: () => saved, downWith: (m: string | undefined) => void (down = m), holdStops: (p: Promise<void> | undefined) => void (gate = p) };
 }
 
-const rec = (server: string): RemoteRecord => ({ remote_id: `pm1-cap@${server}`, session: "pm1", server, serverName: server, createdAt: "2026-12-01T00:00:00.000Z" });
+const rec = (server: string, session = "pm1"): RemoteRecord => ({ remote_id: `${session}-cap@${server}`, session, server, serverName: server, createdAt: "2026-12-01T00:00:00.000Z" });
 const entry = (name: string, host: string | null): ServerListEntry => ({ name, host, protocol: "2.0.0", last_seen: null });
 
 test("isPeerNotFound: broker の「宛先が居ない」の文だけを当てる", () => {
@@ -57,6 +62,9 @@ test("isPeerNotFound: broker の「宛先が居ない」の文だけを当てる
   assert.equal(isPeerNotFound(new Error("messenger に接続していない")), false);
   assert.equal(isPeerNotFound(new Error("Remote broker at http://10.0.0.1:7899 is not reachable")), false);
   assert.equal(isPeerNotFound(new Error("Protocol bantou@9 not found (registered versions: 2.0.0)")), false);
+  // 文の一部だけでは当てない（broker の実物の文の全体で見る）
+  assert.equal(isPeerNotFound(new Error("Peer x not found")), false);
+  assert.equal(isPeerNotFound(new Error('Failed to send: Name "bantou-server-aaaaaaaaaa" is ambiguous (2 peers)')), false);
 });
 
 test("stop: server の名前が居ない（名前が変わった）時は、stop を送れなくても控えを消す。sent: false と、今の server の名前と host を返す", async () => {
@@ -68,6 +76,9 @@ test("stop: server の名前が居ない（名前が変わった）時は、stop
   assert.equal(r.forgotten, true);
   assert.equal(r.remote_id, `pm1-cap@${OLD}`);
   assert.match(r.note ?? "", new RegExp(`${NEW}（host=proA1989）`));
+  // 「居ない」は broker の表に居ない事。worker を止めていない事と、戻った時の手当てを言う
+  assert.match(r.note ?? "", /worker は止めていない。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる/);
+  assert.match(r.note ?? "", /broker から一時的に外れている/);
   assert.deepEqual(s.sent, []);
   assert.deepEqual(s.manager.list(), []);
   assert.deepEqual(s.saved(), []);
@@ -80,7 +91,7 @@ test("stop: 居ない名前で控えも無ければ、案内つきの error（�
   const s = setup({ registered: [entry(NEW, "proA1989")], initial: [rec(NEW)] });
   await s.manager.restore();
   await assert.rejects(() => s.manager.stop({ owner: "pm1", server: "proA1989" }), (e: Error) => {
-    assert.match(e.message, /server「proA1989」が agent-messenger に居ない/);
+    assert.match(e.message, /server「proA1989」が、center が今つないでいる broker（agent-messenger）の表に居ない/);
     assert.match(e.message, new RegExp(`${NEW}（host=proA1989）`));
     assert.match(String((e.cause as Error).message), /not found/);
     return true;
@@ -108,7 +119,7 @@ test("send / reply: 宛先が居ない時は、今 登録されている server 
   const s = setup({ registered: [entry(NEW, "proA1989"), entry("bantou-server-cccccccccc", null)] });
   await s.manager.restore();
   const check = (e: Error): boolean => {
-    assert.match(e.message, new RegExp(`server「${OLD}」が agent-messenger に居ない`));
+    assert.match(e.message, new RegExp(`server「${OLD}」が、center が今つないでいる broker（agent-messenger）の表に居ない（server が止まっている、broker から一時的に外れている、名前が変わった、のどれか）`));
     assert.match(e.message, new RegExp(`今 登録されている server: ${NEW}（host=proA1989）, bantou-server-cccccccccc（host=不明）`));
     assert.match(e.message, /remote_stop/);
     assert.match(e.message, /使う server/);
@@ -140,4 +151,52 @@ test("名前が変わった後の手当ての通し: 古い名前の控えを re
   assert.equal((await s.manager.stop({ owner: "pm1", server: OLD })).forgotten, true);
   await s.manager.send({ owner: "pm1", server: NEW, prompt: "x" });
   assert.deepEqual(s.manager.list().map((r) => r.remote_id), [`pm1-cap@${NEW}`]);
+});
+
+test("send: 使う server の範囲が在っても、error の一覧は全件。範囲外の行に印が付く", async () => {
+  const s = setup({ registered: [entry(NEW, "proA1989"), entry(OLD_OTHER, "mini10")], servers: [OLD, OLD_OTHER] });
+  await s.manager.restore();
+  await assert.rejects(() => s.manager.send({ owner: "pm1", server: OLD, prompt: "x" }), (e: Error) => {
+    assert.ok(e.message.includes(`今 登録されている server: ${NEW}（host=proA1989。範囲外。利用者が設定で選び直すまで送れない）, ${OLD_OTHER}（host=mini10）`), e.message);
+    return true;
+  });
+});
+
+test("stop: 同じ名前が 2 つ在る（Name is ambiguous）失敗は、宛先が居ない失敗ではない。投げて控えを残す", async () => {
+  const s = setup({ registered: [entry(OLD, "h")], initial: [rec(OLD)] });
+  await s.manager.restore();
+  s.downWith(`Failed to send: Name "${OLD}" is ambiguous (2 peers)`);
+  await assert.rejects(() => s.manager.stop({ owner: "pm1", server: OLD }), /is ambiguous/);
+  assert.equal(s.manager.list().length, 1);
+  assert.equal(s.saved().length, 1);
+});
+
+test("控えを消した後に同じ名前が戻る: remote_stop は届き（sent: true, forgotten: false）、remote_send は控えを作り直して通る", async () => {
+  const registered: ServerListEntry[] = [];
+  const s = setup({ registered, initial: [rec(OLD)] });
+  await s.manager.restore();
+  assert.deepEqual(
+    (({ sent, forgotten }) => ({ sent, forgotten }))(await s.manager.stop({ owner: "pm1", server: OLD })),
+    { sent: false, forgotten: true },
+  );
+  // server が同じ名前で broker に戻った
+  registered.push(entry(OLD, "proA1989"));
+  assert.deepEqual(await s.manager.stop({ owner: "pm1", server: OLD }), { remote_id: `pm1-cap@${OLD}`, server: OLD, sent: true, forgotten: false });
+  assert.deepEqual(s.sent, [{ op: "stop", server: OLD }]);
+  assert.equal((await s.manager.send({ owner: "pm1", server: OLD, prompt: "x" })).sent, true);
+  assert.deepEqual(s.manager.list().map((r) => r.remote_id), [`pm1-cap@${OLD}`]);
+  assert.equal(s.saved().length, 1);
+});
+
+test("stop: 同じ owner・server の stop が並行しても、別の控え（末尾）を消さない", async () => {
+  const s = setup({ registered: [entry(OLD, "h"), entry(NEW, "h2")], initial: [rec(OLD), rec(NEW, "pm2")] });
+  await s.manager.restore();
+  let open!: () => void;
+  s.holdStops(new Promise<void>((r) => (open = r)));
+  const both = Promise.all([s.manager.stop({ owner: "pm1", server: OLD }), s.manager.stop({ owner: "pm1", server: OLD })]);
+  open();
+  const [a, b] = await both;
+  assert.deepEqual([a.forgotten, b.forgotten].sort(), [false, true]);
+  assert.deepEqual(s.manager.list().map((r) => r.remote_id), [`pm2-cap@${NEW}`], "他の session の控えは残る");
+  assert.deepEqual(s.saved().map((r) => r.remote_id), [`pm2-cap@${NEW}`]);
 });
