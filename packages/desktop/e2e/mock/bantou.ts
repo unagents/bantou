@@ -974,7 +974,7 @@ export class MockBantou {
             }
           : null;
       case "plugin:updater|download_and_install":
-      case "plugin:process|restart":
+      case "relaunch_app":
         return null;
       case "plugin:shell|open":
         return null;

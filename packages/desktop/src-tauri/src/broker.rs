@@ -239,6 +239,9 @@ pub struct BrokerStatus {
     pub broker_url: String,
     pub name: String,
     pub error: Option<String>,
+    /// This app runs under a responsible process that is gone (`launch.rs`): macOS drops the LAN connections of
+    /// its children. Filled in by `broker_status` / `broker_connect`, not stored.
+    pub lan_blocked_by_relaunch: bool,
 }
 
 /// One poller per workspace directory.
@@ -821,10 +824,15 @@ pub fn broker_connect(
 ) -> CmdResult<BrokerStatus> {
     let ws = state.require_workspace(window.label())?;
     if let Some(s) = brokers.get(&ws) {
-        return Ok(s);
+        return Ok(with_launch_state(s));
     }
     start_poller(app, ws.clone(), None);
-    brokers.get(&ws).ok_or_else(|| CommandError::other("broker state missing"))
+    brokers.get(&ws).map(with_launch_state).ok_or_else(|| CommandError::other("broker state missing"))
+}
+
+/// The status as the header reads it: the stored one plus how this app was launched.
+fn with_launch_state(s: BrokerStatus) -> BrokerStatus {
+    BrokerStatus { lan_blocked_by_relaunch: crate::launch::lan_blocked(), ..s }
 }
 
 #[tauri::command]
@@ -834,7 +842,7 @@ pub fn broker_status(
     brokers: tauri::State<'_, Brokers>,
 ) -> CmdResult<BrokerStatus> {
     let ws = state.require_workspace(window.label())?;
-    Ok(brokers.get(&ws).unwrap_or_else(|| BrokerStatus { name: CORE_NAME.into(), ..Default::default() }))
+    Ok(with_launch_state(brokers.get(&ws).unwrap_or_else(|| BrokerStatus { name: CORE_NAME.into(), ..Default::default() })))
 }
 
 /// Live ping timers of this window's workspace.

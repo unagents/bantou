@@ -60,3 +60,14 @@ test.describe("only the marker (a probe hit EHOSTUNREACH, the poller then fell b
     await expect(tip(page)).toContainText("Connection refused");
   });
 });
+
+test.describe("the app runs under a responsible process that is gone (restart after an update)", () => {
+  test.use({ seed: { ...defaultSeed, broker: { lan_blocked_by_relaunch: true } } });
+
+  test("the messenger tooltip says to quit and start again, even while the broker is connected", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("messenger-status").hover();
+    await expect(tip(page)).toContainText("更新後の再起動で LAN 宛ての通信が遮断されている。bantou を終了して起動し直す");
+    await expect(tip(page)).toContainText("bantou-core @ http://mock:7901");
+  });
+});

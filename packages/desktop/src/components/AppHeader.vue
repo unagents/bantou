@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { BrokerStatus, UpdaterState } from "#bantou-ui/types";
-import { isLocalNetworkDenied, LOCAL_NETWORK_HINT } from "~/utils/localNetwork";
+import { isLocalNetworkDenied, LOCAL_NETWORK_HINT, RELAUNCH_BLOCKED_HINT } from "~/utils/localNetwork";
 
 const props = defineProps<{
   workspacePath: string | null;
@@ -28,6 +28,13 @@ const brokerErrorText = computed(() => {
   const err = props.broker?.error;
   if (!err) return "broker を探索中…";
   return isLocalNetworkDenied(err) ? `${LOCAL_NETWORK_HINT}\n${err}` : err;
+});
+
+/** The messenger tooltip. The relaunch line comes first, connected or not: it is about every LAN connection. */
+const brokerText = computed(() => {
+  const b = props.broker;
+  const text = b?.connected ? `${b.name} @ ${b.broker_url}` : brokerErrorText.value;
+  return b?.lan_blocked_by_relaunch ? `${RELAUNCH_BLOCKED_HINT}\n${text}` : text;
 });
 
 function fmt(bytes: number): string {
@@ -60,16 +67,12 @@ function progressText(downloaded: number, total: number | null): string {
       />
       <UTooltip
         v-if="workspacePath"
-        :text="
-          broker?.connected
-            ? `${broker.name} @ ${broker.broker_url}`
-            : brokerErrorText
-        "
+        :text="brokerText"
       >
         <span class="flex items-center gap-1 text-xs" data-testid="messenger-status">
           <span
             class="size-2 rounded-full"
-            :class="broker?.connected ? 'bg-green-400' : 'bg-amber-400'"
+            :class="broker?.connected && !broker.lan_blocked_by_relaunch ? 'bg-green-400' : 'bg-amber-400'"
           />
           <span class="text-cork-muted">messenger</span>
         </span>

@@ -33,7 +33,7 @@ test.describe("update available", () => {
 
     await control.click();
     await expect.poll(() => calls(page)).toEqual(
-      expect.arrayContaining(["plugin:updater|download_and_install", "plugin:process|restart"]),
+      expect.arrayContaining(["plugin:updater|download_and_install", "relaunch_app"]),
     );
   });
 });

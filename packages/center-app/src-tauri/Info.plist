@@ -5,5 +5,8 @@
   <!-- Windowless: no Dock icon. -->
   <key>LSUIElement</key>
   <true/>
+  <!-- Shown by macOS when it asks for the Local Network privilege (docs/ops/desktop-signing.md). -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>remote の server・broker と LAN で通信する為に使います。</string>
 </dict>
 </plist>
