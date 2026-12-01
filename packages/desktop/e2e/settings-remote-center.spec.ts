@@ -307,3 +307,110 @@ test.describe("reference folders: sidecar only", () => {
     expect(await folderMock(page, (m) => m.centerCommonSettings)).toEqual({ addDirs: ["/common/other"] });
   });
 });
+
+test.describe("settings dialog: a server center named by its IP", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.center.enabled = false;
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+  });
+
+  test("the IP alone is saved (the default port is not); a changed port is saved with it", async ({ page }) => {
+    await expect(page.getByTestId("settings-save")).toBeDisabled();
+    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await page.getByTestId("center-server-port").fill("7910");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200" });
+    // saved: this desktop now runs no center of its own, like with a pasted remote
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-server-host")).toHaveValue("192.168.1.200");
+    await expect(page.getByTestId("center-server-port")).toHaveValue("");
+    await expect(page.getByTestId("center-enabled")).toHaveCount(0);
+    await expect(page.getByTestId("center-start-sidecar")).toBeVisible();
+    await page.getByTestId("center-server-port").fill("8000");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200", port: 8000 });
+    // emptying the IP removes the server
+    await page.getByTestId("open-settings").click();
+    await page.getByTestId("center-server-host").fill("");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect(await mock(page, (m) => m.center)).not.toHaveProperty("server");
+  });
+
+  test("a port out of range is not saved", async ({ page }) => {
+    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await page.getByTestId("center-server-port").fill("70000");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    expect(await mock(page, (m) => m.center)).not.toHaveProperty("server");
+  });
+
+  test("a pasted remote that does not answer shows no error under the IP field", async ({ page }) => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await mock(page, (m) => {
+      m.center.remote = { url: "http://mac200:7910/mcp", token: "tok-saved-remote-0123" };
+      (m as unknown as { centerReachable: boolean }).centerReachable = false;
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-remote-current")).toBeVisible();
+    await expect(page.getByTestId("center-server-error")).toHaveCount(0);
+  });
+
+  test("a center that hands out no key shows the reason", async ({ page }) => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await mock(page, (m) => {
+      m.center.server = { host: "192.168.1.200" };
+      (m as unknown as { centerKeyRefused: string }).centerKeyRefused = "center が鍵を渡さない: この PC の IP が範囲の外";
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-server-error")).toContainText("center が鍵を渡さない");
+  });
+});
+
+test.describe("settings dialog: attached to a center this app did not start", () => {
+  const open = async (page: Page, attached: boolean | string) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.center.enabled = true;
+    });
+    await page.evaluate((a) => {
+      (window as unknown as { __BANTOU_MOCK__: { centerAttached: boolean | string } }).__BANTOU_MOCK__.centerAttached = a;
+    }, attached);
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    await expect(page.getByTestId("center-state")).toHaveText("attached");
+  };
+
+  test("the fields of the own center are switched off, with the reason; the switch stays", async ({ page }) => {
+    await open(page, true);
+    await expect(page.getByTestId("center-attached-fields-note")).toBeVisible();
+    await expect(page.getByTestId("center-attached-note")).toBeVisible();
+    for (const id of ["center-port", "center-token", "center-token-regenerate", "center-claude-path"]) await expect(page.getByTestId(id)).toBeDisabled();
+    await expect(page.getByTestId("center-enabled")).toBeEnabled();
+  });
+
+  test("a center that does not answer shows its reason instead of the note", async ({ page }) => {
+    await open(page, "つないでいた center が居ない（port 7910 は空き）");
+    await expect(page.getByTestId("center-status-section")).toContainText("つないでいた center が居ない");
+    await expect(page.getByTestId("center-attached-note")).toHaveCount(0);
+  });
+
+  test("not attached: the fields are usable as before", async ({ page }) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.center.enabled = true;
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-state")).toHaveText("running");
+    await expect(page.getByTestId("center-attached-fields-note")).toHaveCount(0);
+    for (const id of ["center-port", "center-token", "center-token-regenerate", "center-claude-path"]) await expect(page.getByTestId(id)).toBeEnabled();
+  });
+});

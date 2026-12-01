@@ -249,14 +249,84 @@ pub(crate) fn build_client() -> reqwest::Client {
 }
 
 async fn run(app: &tauri::AppHandle, client: &reqwest::Client, body: String, accept: String, channel: &Channel<FetchEvent>) {
-    let g = match target(app).map_err(|e| e.to_string()).and_then(|t| graphql_target_of(&t)) {
+    let mut t = target(app).map_err(|e| e.to_string());
+    // A server center before its first connection: no key yet. Ask for it first (design 2.4); a refusal shows in `center_connection`.
+    if let Ok(first) = &t {
+        if first.token.is_none() && matches!(crate::center_key::recover(app, client, first, false).await, Ok(true)) {
+            t = target(app).map_err(|e| e.to_string());
+        }
+    }
+    let t = match t {
+        Ok(t) => t,
+        Err(message) => {
+            let _ = channel.send(FetchEvent::Failed { message });
+            return;
+        }
+    };
+    let g = match graphql_target_of(&t) {
         Ok(g) => g,
         Err(message) => {
             let _ = channel.send(FetchEvent::Failed { message });
             return;
         }
     };
-    fetch_graphql(client, &g, body, &accept, &mut |e| channel.send(e).is_ok()).await;
+    let may_renew = crate::center_key::applies(&t, crate::center::attached());
+    let renew = || async {
+        match crate::center_key::recover(app, client, &t, false).await {
+            Ok(true) => target(app).ok().and_then(|t| graphql_target_of(&t).ok()),
+            _ => None,
+        }
+    };
+    fetch_with_renewal(client, &g, body, &accept, may_renew, renew, &mut |e| channel.send(e).is_ok()).await;
+}
+
+/// `fetch_graphql`, and for a center that takes a key (`may_renew`) one new try after a 401: the refused answer is held
+/// back, `renew` asks for a key, and with a new one (Some: where to send now) the request is sent again once — that
+/// answer goes to `emit` whatever it is. No new key (refused, held back after a refusal): nothing is sent again and the
+/// held-back 401 goes to `emit` as it came.
+async fn fetch_with_renewal<F, Fut>(
+    client: &reqwest::Client,
+    g: &GraphqlTarget,
+    body: String,
+    accept: &str,
+    may_renew: bool,
+    renew: F,
+    emit: &mut impl FnMut(FetchEvent) -> bool,
+) where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Option<GraphqlTarget>>,
+{
+    if !may_renew {
+        return fetch_graphql(client, g, body, accept, emit).await;
+    }
+    let mut held: Vec<FetchEvent> = Vec::new();
+    let mut refused = false;
+    let mut first_event = true;
+    fetch_graphql(client, g, body.clone(), accept, &mut |e| {
+        if first_event {
+            first_event = false;
+            refused = matches!(e, FetchEvent::Head { status: 401, .. });
+        }
+        if refused {
+            held.push(e);
+            return true;
+        }
+        emit(e)
+    })
+    .await;
+    if !refused {
+        return;
+    }
+    match renew().await {
+        Some(again) => fetch_graphql(client, &again, body, accept, emit).await,
+        None => {
+            for e in held {
+                if !emit(e) {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// Send one GraphQL document to the center in use. The answer arrives on `on_event`; the command itself returns at once.
@@ -437,6 +507,115 @@ mod tests {
         })
         .await;
         events
+    }
+
+    // -- a refused key: one new try ---------------------------------------------------
+
+    impl Center {
+        /// Answers 401 to every request whose bearer is not `good`, and `{"data":…}` to the others.
+        fn start_keyed(good: &'static str) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let st = seen.clone();
+            std::thread::spawn(move || {
+                for conn in listener.incoming() {
+                    let Ok(mut conn) = conn else { break };
+                    if let Some(s) = read_request(&mut conn) {
+                        let ok = s.headers.get("authorization").map(String::as_str) == Some(&format!("Bearer {good}"));
+                        st.lock().unwrap().push(s);
+                        if ok {
+                            reply(&mut conn, 200, &[("content-type", "application/json")], r#"{"data":{"x":1}}"#);
+                        } else {
+                            reply(&mut conn, 401, &[("content-type", "application/json"), ("www-authenticate", "Bearer")], r#"{"error":"unauthorized"}"#);
+                        }
+                    }
+                }
+            });
+            Center { port, seen }
+        }
+    }
+
+    fn keyed_target(port: u16, key: &str) -> GraphqlTarget {
+        remote_target("127.0.0.1".parse().unwrap(), port, Some(key))
+    }
+
+    async fn collect_renewing(g: &GraphqlTarget, may_renew: bool, renewed: Option<GraphqlTarget>) -> (Vec<FetchEvent>, bool) {
+        let mut events = Vec::new();
+        let asked = std::cell::Cell::new(false);
+        fetch_with_renewal(
+            &build_client(),
+            g,
+            r#"{"query":"{x}"}"#.to_string(),
+            "application/json",
+            may_renew,
+            || {
+                asked.set(true);
+                async move { renewed }
+            },
+            &mut |e| {
+                events.push(e);
+                true
+            },
+        )
+        .await;
+        (events, asked.get())
+    }
+
+    const REFUSED: &str = r#"{"error":"unauthorized"}"#;
+
+    fn refused_events() -> Vec<FetchEvent> {
+        vec![FetchEvent::Head { status: 401, content_type: "application/json".into() }, FetchEvent::Chunk { text: REFUSED.into() }, FetchEvent::End]
+    }
+
+    fn data_events() -> Vec<FetchEvent> {
+        vec![FetchEvent::Head { status: 200, content_type: "application/json".into() }, FetchEvent::Chunk { text: r#"{"data":{"x":1}}"#.into() }, FetchEvent::End]
+    }
+
+    #[tokio::test]
+    async fn a_401_with_a_new_key_is_sent_again_once_and_only_the_second_answer_is_shown() {
+        let center = Center::start_keyed("new-key");
+        let (events, asked) = collect_renewing(&keyed_target(center.port, "old-key"), true, Some(keyed_target(center.port, "new-key"))).await;
+        assert!(asked);
+        assert_eq!(events, data_events());
+        let seen = center.requests();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].headers.get("authorization").map(String::as_str), Some("Bearer old-key"));
+        assert_eq!(seen[1].headers.get("authorization").map(String::as_str), Some("Bearer new-key"));
+        assert_eq!(seen[1].body, seen[0].body);
+    }
+
+    #[tokio::test]
+    async fn a_401_without_a_new_key_is_not_sent_again_and_shows_as_it_came() {
+        // the center hands out no key (403), or a refusal a moment ago holds the request back: `renew` gives nothing
+        let center = Center::start_keyed("new-key");
+        let (events, asked) = collect_renewing(&keyed_target(center.port, "old-key"), true, None).await;
+        assert!(asked);
+        assert_eq!(events, refused_events());
+        assert_eq!(center.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_key_that_is_refused_too_is_not_tried_a_third_time() {
+        let center = Center::start_keyed("new-key");
+        let (events, _) = collect_renewing(&keyed_target(center.port, "old-key"), true, Some(keyed_target(center.port, "also-wrong"))).await;
+        assert_eq!(events, refused_events());
+        assert_eq!(center.requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_center_that_takes_no_key_is_never_asked_and_an_accepted_key_is_not_renewed() {
+        // a pasted remote / our own center: the 401 shows as it is
+        let center = Center::start_keyed("new-key");
+        let (events, asked) = collect_renewing(&keyed_target(center.port, "old-key"), false, Some(keyed_target(center.port, "new-key"))).await;
+        assert!(!asked);
+        assert_eq!(events, refused_events());
+        assert_eq!(center.requests().len(), 1);
+        // the key is accepted: one request, no renewal
+        let (events, asked) = collect_renewing(&keyed_target(center.port, "new-key"), true, None).await;
+        assert!(!asked);
+        assert_eq!(events, data_events());
+        assert_eq!(center.requests().len(), 2);
     }
 
     // -- the request: a remote center that is plain http and not loopback --------------

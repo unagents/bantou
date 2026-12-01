@@ -26,7 +26,9 @@ export const centerParseConnect = (text: string) => getTransport().invoke<Center
 
 export const centerStatus = () => getTransport().invoke<CenterStatus>("center_status");
 
-export const centerConnection = () => getTransport().invoke<CenterConnection>("center_connection");
+/** `force`: the user asked (a refresh button): a center that refused a key a moment ago is asked again at once. Only the desktop takes it (the web's backend holds the token itself). */
+export const centerConnection = (force = false) =>
+  getTransport().invoke<CenterConnection>("center_connection", force && getPlatform().centerSidecar !== false ? { force: true } : undefined);
 
 /** The center-wide settings (`centerSettings`: a session's project settings without `servers`) and whether this screen started the center (`centerInfo.launcher`). */
 export async function centerCommonSettingsGet(): Promise<{ settings: CenterCommonSettings; launcher: boolean }> {

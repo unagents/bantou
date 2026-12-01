@@ -2,8 +2,8 @@ mod attachment;
 mod agent;
 mod broker;
 mod center;
-mod center_events;
 mod center_graphql;
+mod center_key;
 mod center_mcp;
 mod center_snippet;
 mod error;
@@ -11,7 +11,6 @@ mod frontmatter;
 mod menu;
 mod os_events;
 mod security;
-mod session;
 mod state;
 mod task;
 mod terminal;
@@ -88,10 +87,8 @@ pub fn run() {
         .manage(broker::Brokers::default())
         .manage(broker::Pings::default())
         .manage(agent::Agents::default())
-        .manage(session::SessionCache::default())
         .manage(os_events::OsEvents::default())
         .manage(center::Center::default())
-        .manage(center_mcp::CenterClient::default())
         .manage(center_graphql::GraphqlFetches::default())
         .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
@@ -112,15 +109,6 @@ pub fn run() {
             agent::agent_close,
             agent::agent_say,
             agent::agent_answer,
-            session::list_sessions,
-            session::refresh_sessions,
-            session::create_session,
-            session::session_update,
-            session::session_sleep,
-            session::session_wake,
-            session::session_path_hints,
-            session::session_get_settings,
-            session::session_update_settings,
             center::center_get_settings,
             center::center_set_settings,
             center::center_status,
@@ -129,15 +117,9 @@ pub fn run() {
             center::center_ip_status,
             center_snippet::center_connect_snippets,
             center_snippet::center_parse_connect,
-            center_mcp::center_call,
             center_mcp::center_connection,
             center_graphql::center_graphql_fetch,
             center_graphql::center_graphql_cancel,
-            terminal::session_output_start,
-            terminal::session_output_stop,
-            terminal::session_input,
-            terminal::session_resize,
-            attachment::session_attach_bytes,
             attachment::session_attach_paths,
             attachment::session_attach_pick,
         ])
@@ -181,8 +163,6 @@ pub fn run() {
             center::autostart(app.handle());
 
             os_events::start(app.handle());
-
-            center_events::start(app.handle());
 
             Ok(())
         })

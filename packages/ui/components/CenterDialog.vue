@@ -24,11 +24,12 @@ async function loadServers() {
   }
 }
 
-async function refresh() {
+// `force`: the refresh button (not the open of the dialog).
+async function refresh(force = false) {
   loading.value = true;
   error.value = null;
   try {
-    connection.value = await centerConnection();
+    connection.value = await centerConnection(force);
     if (!connection.value.connected) {
       rc.value = [];
       servers.value = [];
@@ -47,7 +48,7 @@ async function refresh() {
 watch(open, (v) => v && void refresh(), { immediate: true });
 
 const rcColor = { stopped: "neutral", starting: "warning", connected: "success", error: "error" } as const;
-const sourceLabel = { remote: "remote", sidecar: "sidecar" } as const;
+const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } as const;
 </script>
 
 <template>
@@ -75,7 +76,7 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar" } as const;
             label="更新"
             :loading="loading"
             data-testid="center-refresh"
-            @click="refresh"
+            @click="refresh(true)"
           />
         </div>
         <p

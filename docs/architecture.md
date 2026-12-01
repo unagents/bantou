@@ -7,7 +7,7 @@
 | 要素 | 置き場 | 役割 |
 |---|---|---|
 | desktop | `packages/desktop/` | mac / windows のネイティブアプリ。薄いユーザー向け UI。各 master-cap からの承認依頼・対話を一括管理する。アプリ設定（Cork 式 on/off）で裏に center を起動し、接続先の center を設定できる |
-| center | `packages/center/`（TypeScript、MCP server） | 素のエージェントが MCP tool 経由で cap 運用できる tool 群。project ごとの `claude remote-control`（server mode、1 project 1 本）の起動・監視・切断復帰を担当する。mac200 では desktop を MCP on で常駐させる |
+| center | `packages/center/`（TypeScript。GraphQL と MCP を持つ server） | 画面には GraphQL、素のエージェントには MCP tool を出す。project ごとの `claude remote-control`（server mode、1 project 1 本）の起動・監視・切断復帰を担当する。desktop が裏で起こす形と、`bantou-center.app`（`packages/center-app/`）が launchd に常駐する形がある |
 | server | `packages/server/`（npm package `bantou`、`npx bantou`） | リモートホストの headless 実行層。stroke 方式（`claude -p` を spawn、`--session-id` / `--resume`、path 分離、state 管理、孤児回収）を発展させる。server mode には触らない |
 | protocol | `packages/protocol/` | desktop・center・server・plugin 共通のメッセージ仕様と TS 型 |
 | plugin | `packages/plugin/bantou/` | work session に配る Claude Code plugin（bantou-protocol skill） |
@@ -31,13 +31,15 @@
 - stroke（Gitea `grrowapp/stroke`）: `server/utils/stroke/claude.ts`（`runClaude`、単独 import 可）、`invoke.ts` / `ai.ts`（retry と状態遷移）、`running.ts`（多重起動防止）、`reap*.ts` / `live-processes.ts`（孤児回収）
 - claudep（`stroke-plugin/.origin/tools/claudep`）: Agent SDK `query()` のループ、JSONL ログ、exit 判定
 
-## desktop ↔ center（確定）
+## desktop ↔ center（2026-12-02 時点。設計は `docs/design/center-graphql-server.md`）
 
-- transport は MCP（center の Streamable HTTP `/mcp`）。agent-messenger は使わない。desktop の Rust 側が MCP client を持ち（`packages/desktop/src-tauri/src/center_mcp.rs`）、webview は Tauri command（`center_call` / `center_connection`）経由でのみ center に触れる
-- 接続先: 設定 `remote`（別ホストの接続設定を貼り付けて保存した URL と token）があればその center、無ければ sidecar の center（center 有効時のみ）。旧 `remoteUrl` は廃止
-- 認証: Cork の MCP Server と同じ方式。center は `/mcp` で `Authorization: Bearer <token>` を検査し、合わない接続は 401。token は desktop が生成（32 文字 base62）して settings の `center.token` に保存し、`center.json` の `token` に書いて sidecar に渡す。再生成すると center を再起動して反映する。http で token が無い・12 文字未満なら center は起動しない
-- 接続設定の共有: 設定画面が token 入りの接続設定（`mcp.json` 形式と `claude mcp add --transport http ... --header 'Authorization: Bearer <token>'`）を出す。別ホストの desktop はそれを貼り付け、URL と token を取り出して保存し、MCP client が全リクエストに Bearer を付ける。center は常に全アドレス（`0.0.0.0`）で待ち受ける。snippet の URL のホストは設定画面で選んだ IP（この PC の IP 一覧から選ぶ。保存値が無ければ外側 IPv4 の先頭、LAN 優先。外側 IP が無い時だけ `127.0.0.1`）。保存済みの IP が今のこの PC に無い時は設定画面が報告し、前のままか新しい IP かを選ばせる
-- 待ち受けは全アドレスで、center は Host / Origin を絞らず Bearer だけで守る（TLS は無く平文）
+- center は GraphQL の endpoint（`/graphql`）を持つ backend の server。画面（desktop・web）のデータの取得・操作・通知は GraphQL（query / mutation と、SSE の subscription）だけで行う。desktop の webview は center に直接 fetch せず、Tauri command `center_graphql_fetch` / `center_graphql_cancel`（`packages/desktop/src-tauri/src/center_graphql.rs`）が center へ送る（平文 http の別 host の center に webview からは届かないため）。Rust 側の MCP client・`/events` の購読・session の cache・端末の中継は無い。
+- center の起動の形は 2 つ。(a) desktop 専用: desktop の設定「center を起動する」で、desktop が子 process として起こす（`center.rs`。port は desktop が `center.json` に書く）。(b) server: `bantou-center.app`（`packages/center-app`）が launchd の agent として常駐させる（設定は `center-server.json`）。状態の置き場はどちらも `~/.local/share/bantou/`。手順と移行は `docs/ops/center-server.md`。
+- 接続先（`center_mcp.rs::select_target`）: 「center を起動する」が ON なら自分の center（`127.0.0.1:<port>`）。OFF なら設定 `server`（(b) の center の IP。port は変えた時だけ）、それも無ければ以前の版の `remote`（貼り付けた URL と token）。
+- desktop は center を起こす前に自分の port を確かめる。center が居れば起こさずそれにつなぐ（状態 `attached`。つないだ center が止まっても、desktop は自分の center を起こさない）。center でない物が居れば、間隔を空けて試し直し、続けば理由を出して止まる。同じ Mac で center を 2 つ動かさないため。(b) を使う Mac の標準の形は、「center を起動する」OFF + `server` に `127.0.0.1`。
+- 認証: どの経路も `Authorization: Bearer <値>`。(a) は desktop が生成して `center.json` に書いた token。(b) は center が初回の接続（`POST /auth/key`。接続元が `keyRanges` の範囲の時だけ）で渡す鍵で、desktop が覚える（`center_key.rs`。settings の store の `centerKeys`、平文。鍵を返す command は無い）。center の config に `token` が在れば (b) でもそれが通る（(a) からの移行で今は引き継ぐ。引き継ぐかは設計の未決 #37）。
+- 外向けの MCP（`/mcp`）と master-cap 向けの MCP（`/mcp/session`）は center に残る（エージェントが使う入口。画面は使わない）。設定画面の接続設定（`mcp.json` 形式と `claude mcp add`）は (a) の center の `/mcp` 用に残してある。
+- 待ち受けは全アドレスで、center は Host / Origin を絞らない（TLS は無く平文）。
 
 ## web（スマホ版。`packages/web/`、5b 時点）
 
@@ -51,6 +53,6 @@
 
 ## 未決
 
-- 認証（center ↔ server）は後回し。desktop ↔ center は Bearer token（上記）
+- 認証（center ↔ server）は後回し。desktop ↔ center は Bearer（token か鍵。上記）
 - cap / worker の path 規約の詳細、state.json の schema
 - server を Nuxt（Nitro）に寄せる件は大枠合意済み。`npx bantou` の配布形（Nitro の `.output/`）は実機検証が要る

@@ -10,7 +10,7 @@
 ```
 
 - 番頭: どこにも属さず、ユーザーの面倒だけを見る。ユーザーは番頭と話し、番頭が全部を切り盛りする。PM（master-cap）を用意するのも番頭。
-- center: MCP サーバー。desktop と基本は一体。master-cap が住む場所（生存圏）で、master-cap の起動と管理を持つ。
+- center: backend の server（画面には GraphQL、エージェントには MCP を出す）。master-cap が住む場所（生存圏）で、master-cap の起動と管理を持つ。desktop が裏で起こす形と、desktop と別に常駐する形（bantou-center）がある（「今は」の実装。`docs/design/center-graphql-server.md` の決定 1・3）。
 - master-cap: プロジェクトの PM。ドメイン知識を注入され、考えて指示を出す。製造はしない。考える点を除けば、ただの中継役。
 - remote-cap: 本質的には master-cap と一体の、仕組みの上の存在。server が作って起動する。
 - worker: remote-cap が起動する作業者。

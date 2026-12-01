@@ -5,8 +5,6 @@
 //!
 //! The center URL / token are the ones of the MCP target (same as `terminal.rs`).
 
-use crate::center::load_settings;
-use crate::center_mcp::select_target;
 use crate::error::{CmdResult, CommandError};
 use crate::terminal::{clip_body, post, session_url, Terminals};
 use serde::{Deserialize, Serialize};
@@ -73,7 +71,8 @@ pub fn input_text(paths: &[String]) -> String {
 
 /// Where the images come from.
 pub enum Source {
-    /// Clipboard: bytes the webview read.
+    /// Bytes already in hand. The clipboard image no longer comes this way (the webview sends it by GraphQL): tests only.
+    #[cfg_attr(not(test), allow(dead_code))]
     Bytes { name: String, data: Vec<u8> },
     /// Dropped / picked file.
     File(PathBuf),
@@ -138,7 +137,7 @@ pub async fn upload(
 }
 
 async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>) -> CmdResult<AttachOutcome> {
-    let t = select_target(&load_settings(app)?).ok_or_else(|| CommandError::other("接続先が無い"))?;
+    let t = crate::center_mcp::target(app)?;
     let url = session_url(&t.url, session, "attachments").map_err(CommandError::Other)?;
     let client = app.state::<Terminals>().client();
     let mut out = AttachOutcome::default();
@@ -183,18 +182,6 @@ fn b64(bytes: &[u8]) -> String {
         s.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
     }
     s
-}
-
-/// Clipboard image: the webview passes the raw bytes as the request body (`x-bantou-session` header), so a 20 MB image is not turned into a JSON array.
-#[tauri::command]
-pub async fn session_attach_bytes(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> CmdResult<AttachOutcome> {
-    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
-        return Err(CommandError::other("画像のバイト列が無い"));
-    };
-    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let session = header("x-bantou-session").ok_or_else(|| CommandError::other("session が無い"))?;
-    let name = "クリップボードの画像".to_string();
-    run(&app, &session, vec![Source::Bytes { name, data: data.clone() }]).await
 }
 
 /// Dropped files (paths from the Tauri drag-drop event).

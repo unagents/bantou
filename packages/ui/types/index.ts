@@ -64,7 +64,7 @@ export interface AgentEvent {
   message: string | null;
 }
 
-/** Context usage of a session's claude (center `contextUsage`; mirror of `src-tauri/src/session.rs::ContextUsage`). */
+/** Context usage of a session's claude (center `contextUsage`; GraphQL `ContextUsage`). */
 export interface ContextUsage {
   usedTokens: number;
   /** null: the center cannot tell the model's window (then `percent` is null too). */
@@ -73,7 +73,7 @@ export interface ContextUsage {
   updatedAt: string | null;
 }
 
-/** A session of the center's `session_list` (mirror of `src-tauri/src/session.rs::Session`). */
+/** A session of the center's `session_list` (GraphQL `Session`). */
 export interface Session {
   name: string;
   state: CenterSession["state"] | null;
@@ -138,7 +138,7 @@ export interface SessionRemote {
   stopped?: RemoteIssue[];
 }
 
-/** What the add dialog needs for the folder field (mirror of `session.rs::PathHints`). */
+/** What the add dialog needs for the folder field (built in `api/sessions.ts` from `centerInfo` and the connection). */
 export interface SessionPathHints {
   /** The center's default parent folder (`<workspace>/<name>` is the default path). null: unknown / not set / an older center. */
   workspace: string | null;
@@ -182,7 +182,7 @@ export type CenterCommonSettings = Omit<ProjectSettings, "servers"> & {
   openspecUrl?: string | null;
 };
 
-/** The center's list as last fetched (mirror of `src-tauri/src/session.rs::SessionList`). Memory only. */
+/** The center's list as last fetched (built in `api/sessions.ts` from the GraphQL `sessions`). Memory only. */
 export interface SessionList {
   sessions: Session[];
   /** false: the center could not be asked at the latest read; `sessions` is the older list. */
@@ -208,8 +208,18 @@ export interface CenterSettings {
   tokenSet?: boolean;
   /** Center on another host, taken from a pasted connection snippet (used instead of the sidecar). */
   remote?: CenterRemote;
+  /** Desktop only: the center running as a server (bantou-center) this desktop connects to by IP, when its own center is off. Wins over `remote`. */
+  server?: CenterServerTarget;
   /** Web app only: which remote items the backend's env (`CENTER_URL` / `CENTER_TOKEN`) fixes; the screen cannot change them. */
   envLocks?: { remoteUrl: boolean; remoteToken: boolean };
+}
+
+/** Mirror of `src-tauri/src/center.rs::CenterServer`. The key the center hands out on the first connection stays in the host app. */
+export interface CenterServerTarget {
+  /** IP address of the center's host. */
+  host: string;
+  /** Only when the center's port was changed from the default (7910). */
+  port?: number;
 }
 
 /** Mirror of `src-tauri/src/center.rs::CenterRemote`. */
@@ -236,7 +246,8 @@ export interface CenterParsedConnect {
 
 /** Mirror of `src-tauri/src/center.rs::CenterStatus`. */
 export interface CenterStatus {
-  state: "stopped" | "running" | "restarting" | "error";
+  /** `attached`: a center already runs on this PC's port (bantou-center); none was started and the desktop is connected to that one. */
+  state: "stopped" | "running" | "restarting" | "error" | "attached";
   pid?: number;
   error?: string;
   /** Automatic restarts since the last user-driven start. */
@@ -264,7 +275,8 @@ export interface CenterIpStatus {
 export interface CenterConnection {
   /** MCP endpoint in use. Unset: no target (center disabled and no remote). */
   url?: string;
-  source?: "remote" | "sidecar";
+  /** `server`: the center named by IP in the settings (`CenterSettings.server`). */
+  source?: "remote" | "sidecar" | "server";
   connected: boolean;
   lastError?: string;
 }
