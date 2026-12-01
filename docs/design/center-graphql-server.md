@@ -102,10 +102,10 @@ center は GraphQL の endpoint を持つ backend の server。client の app（
 - #31 (a) の時の鍵の扱い: 案 B。desktop が center を起動する時に鍵を渡す（今の token・launcher 鍵と同じ流儀）。(a) では鍵を取る接続を使わない。
 - #32 (a) と (b) が同じ mac で同時に動く時: 案 A。desktop は (a) を起動する前に、同じ Mac の center が動いていないか確かめ、動いていれば (a) を起こさず、その center につなぐ。
 
-- #33 (a) の workspace・claudePath: 接続の設定ではなく、session の作業に関わる設定。(a)・(b) とも client の画面で変えられ、保存先は center の host。(a) で見せないのは起動と接続の設定（IP・port・bind・鍵・鍵を渡す IP の範囲）だけ。
+- #33 workspace・claudePath: 常駐の形（(b)）では、center の側の menu bar の設定の画面で変える。desktop の画面からは変えない（利用者の決定、2026-12-02）。(a) は今までどおり desktop の画面で変える（desktop が起こす center の設定なので）。
 - #34 「(a) を選ぶ」の入力: desktop は今どおり「center を起動」を選ぶと (a)。(b) の server につなぐ時だけ IP を入れる。(a) を選んだ時は IP を入れない。
 - #35 (a) の port の渡し方: desktop が決めた IP と port を config（`--config`。今 `write_config` が起動のたびに書く）に書き、center は設定から読む（決定済み。#24 に例外を作らない）。
-- #36 port の変更の入口: (b) の port・IP の範囲は server 側のメニューバーのみ。client は IP のみ入れ、port は変えた時だけ入れる。決定 6 の「client の上で設定の変更を全部できる」の例外は、port と IP の範囲だけ（server 側のメニューバーで指定する。決定 3・7）。
+- #36 port の変更の入口: (b) の port・IP の範囲は server 側のメニューバーのみ。手段は、メニューバーの「設定」から開く設定の画面（`packages/center-app`。2026-12-02。それまでは「設定の file を開く」で file を直接編集していた）。port は既定（7910）のままが普通で、別の port にする時だけ入れる。client は IP のみ入れ、port は変えた時だけ入れる。決定 6 の「client の上で設定の変更を全部できる」の例外は、(b) の center の設定の file に在る項目（port・IP の範囲・workspace・claudePath・publicHost・token。#33）で、server 側のメニューバーの設定の画面で変える（決定 3・7）。
 
 前の版の #29（S での IP の範囲と port の置き場）と #30（S と D で同じ設定を使うか）は無くなった（(a) は desktop が決めて見せない。(b) はメニューバー）。番号は欠番にしてある。#26〜#28 も欠番で、利用者が話に出していないので扱わない。#19 は #32 に移した（決定済み。7 節に経緯）。
 
@@ -282,21 +282,21 @@ mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBI
 - 今（【事実】）: center の `/mcp` は `Authorization: Bearer <token>`（定時間比較、欠落・不一致は 401）。token は desktop が生成して center の config に書く。web は BFF が token を持ち、前段の Cloudflare Access が守る。待ち受けは `0.0.0.0` で TLS 無し（`docs/architecture.md`）。
 - 変更後（決定 7。(b) の認証。binone の設計と同じ方式）:
   1. client の通信を 2 つに分ける。**鍵を取る接続**: 設定した IP の範囲からかどうかだけを見て鍵を渡し、client が覚える。**それ以外の通信**: 鍵が無いと受け付けない。
-  2. 「鍵を渡してよい接続元の IP の範囲」は server 側のメニューバーの設定で指定する（server 側で指定する設定はこれだけ）。bantou-center（b）は窓の無い常駐で、設定はメニューバーのメニューから開く。
+  2. 「鍵を渡してよい接続元の IP の範囲」は server 側のメニューバーの設定で指定する。bantou-center（b）は Dock に出ない常駐で、設定の画面はメニューバーのメニュー「設定」から開く（`packages/center-app` の `ui/`。2026-12-02）。同じ画面で port・workspace・claudePath・publicHost・token も変える（#33・#36）。
   3. 今の Bearer token（desktop が生成して config に書く。接続設定で貼る）は、この方式に置き換わる。
   4. (a) の時の鍵: desktop が center を起動する時に渡す（#31 の決定。案 B）。(a) は desktop が IP も port も決めて起動し、設定は利用者に見せない（決定 3）。
-  5. port・IP の範囲は server 側のメニューバーのみで指定する（#36）。client の画面からは変えない。client は IP のみ入れ、port は変えた時だけ入れる（決定 5）。
+  5. port・IP の範囲は server 側のメニューバーのみで指定する（#36。メニューバーの「設定」の画面）。client の画面からは変えない。client は IP のみ入れ、port は変えた時だけ入れる（決定 5）。
 - 「launcher 鍵」の置き換え（決定 6）: 今は desktop が sidecar を起動した事を、起動ごとの鍵で証明する。起動元だけが `memory`・`mcpServers` を読み書きでき、`projectMemory` を読める（書きは `bantou-center memory set --session`・移行・設定 file の直接編集だけ）。旧設定の `mcp`・`mcpConnections`・`mcpSecrets`・`coordinator` は誰からも MCP では書けない。守る項目は合わせて 7 つ（`CENTER_ONLY_KEYS`: `packages/center-client/src/tool-policy.ts:45`、`packages/center/src/project-settings.ts` の `LAUNCHER_KEYS` + `LEGACY_INTERNAL_KEYS` + `FILE_ONLY_KEYS`）。書きは `assertCenterOnly`、読みは `withoutLauncherKeys` が絞る（定義は `project-settings.ts`、`tools.ts`・`sessions.ts` が呼ぶ）。決定 6 で、client の app の上で、この 7 項目を含む設定の変更を全部できる形になる。起動元の証明（launcher 鍵）で client を分ける形は無くなり、見え方は (a) でも (b) でも web でも同じになる。7 項目の GraphQL 上の形は #6。
 - 鍵の種類（`approval-via-center.md` 8.1・8.2）: client の鍵は `desktop`（承認の確定・取り消しの mutation を呼べる）と `mcp`（MCP の道具として使う session 用。呼べない）の 2 種類。`POST /auth/key` は body が無ければ `desktop`、`{"kind":"mcp"}` で `mcp`。応答は `{ key, kind }`（渡した鍵の種類。desktop は `kind: "mcp"` でない応答の鍵を MCP 用に使わない＝古い center は種類を言わない）。今の token・種類の無い既存の鍵・起動元の鍵（launcher）は `desktop` として扱い、既存の接続は繋がったまま。`mcp` の鍵も `/mcp`・`/graphql`（query・subscription）には入れる。IP の範囲の外では鍵の要求は断るが、desktop の種類で認証済みの呼び出しには `mcp` の鍵だけ渡す（範囲が空の sidecar の形でも MCP 用の接続設定の鍵が得られる）。worker の ws の宛先には center の token でなく派生 token を載せる（`/ws/worker` だけで通る）。
 - 設定の保存先は center の host（今は mac200）。client が保存する接続の設定は center の IP だけ（port は変えた時だけ。決定 5・6）。client が center を MCP の server として指定する形は無くなる。「client で入れる唯一の設定は IP」は、「(b) につなぐ時に入れる接続の設定が IP だけ」の意味で、(a)/(b) の選択（#34）とは別。desktop は今どおり「center を起動」を選ぶと (a) になり、その時は IP を入れない。(b) の server につなぐ時だけ IP を入れる。
-- 設定の見え方（決定 6。#33）: (a) でも (b) でも、client の画面で見せるのは同じ。見せないのは (a) の起動と接続の設定（IP・port・bind・鍵・鍵を渡す IP の範囲）だけ。workspace・claudePath は session の作業に関わる設定なので、(a)・(b) とも client の画面で変えられ、保存先は center の host。
+- 設定の見え方（決定 6。#33）: (a) で見せないのは起動と接続の設定（IP・port・bind・鍵・鍵を渡す IP の範囲）だけで、workspace・claudePath は desktop の画面で変える。(b) の workspace・claudePath は、center の側の menu bar の設定の画面で変え、desktop の画面からは変えない（利用者の決定、2026-12-02。#33）。保存先はどちらも center の host。
 - 取り返しのつかない操作（`deleteSession`）を鍵の持ち主の中で区別する決定は無い。今は desktop だけ（web は許可 list から外す）。区別を足すかは利用者が決める（web の形は #4）。
 
 ### 2.5 client 側（desktop は何を持ち何を捨てるか。web との共有）
 
 | 部品 | 扱い |
 |---|---|
-| (a) の center の起動・監視・自動再起動・終了時の停止（`center.rs` の spawn / backoff / `Center::stop`、`lib.rs` の `RunEvent::Exit`）、同梱 binary（`externalBin`、`build-sidecar.ts`）、`center_status` / `center_set_settings` の起動の選択（`enabled`）と bind、`bantou://center-running` | **残す**（(a) は今と同じ。「center を起動」を選んだ時の裏の起動）。ただし (a) の IP・port・bind・鍵は desktop が決め、画面に出さない（決定 3）。workspace・claudePath は起動の設定ではなく、client の画面で変えられる（#33） |
+| (a) の center の起動・監視・自動再起動・終了時の停止（`center.rs` の spawn / backoff / `Center::stop`、`lib.rs` の `RunEvent::Exit`）、同梱 binary（`externalBin`、`build-sidecar.ts`）、`center_status` / `center_set_settings` の起動の選択（`enabled`）と bind、`bantou://center-running` | **残す**（(a) は今と同じ。「center を起動」を選んだ時の裏の起動）。ただし (a) の IP・port・bind・鍵は desktop が決め、画面に出さない（決定 3）。workspace・claudePath は起動の設定ではなく、(a) では desktop の画面で変えられる（#33。(b) では center の側の設定の画面） |
 | MCP client（`center_mcp.rs`）、SSE 購読（`center_events.rs`）、`SessionCache`（`session.rs`）、端末の中継（`terminal.rs`） | **捨てる**（webview が GraphQL を直接叩く。(a) の center にも (b) の center にも同じ形で繋がる。Rust の中継層が無くなる） |
 | 添付（`attachment.rs`: `session_attach_bytes` / `session_attach_paths` / `session_attach_pick`） | **分ける**。消す: center への中継（`upload` = reqwest で `POST /sessions/<n>/attachments`、`run` の接続先の選択 `select_target`・`load_settings`、保存した path を pty に打つ `post(.. "input" ..)`・`input_text`・`b64`）。webview が GraphQL（`attachToSession`・`terminalInput`）か、残す HTTP route（#7）で行う。残す: desktop の OS 側の入口 = `session_attach_pick`（file dialog、`rfd`）、`session_attach_paths`（drop された path の受け取り）、`load`（path から bytes を読む）、画像の型の見分け `sniff_type`・大きさの検査 `check_size`（`MAX_BYTES` = 20 MB。center も同じ検査をする）。この 2 つの command は「保存まで行う」から「読んだ bytes と名前を webview に返す」形に変わる（形は未決 #7）。`session_attach_bytes` は clipboard の bytes を webview が既に持つので、command ごと不要 |
 | 接続先の指定 | **(b) につなぐ時に入れるのは center の IP だけ**（固定。自動の発見は使わない。決定 4）。(a) を選んだ時は IP を入れない（#34）。port は (b) の port を変えた時だけ入れる（既定 7910。決定 5）。初めてつないだ時に center が渡す鍵を覚える（決定 7）。(a) を使う時の接続先は desktop が自分で決める（利用者に見せない。決定 3。鍵の扱いは #31）。今の `remote`（URL + token）の入力と、client が center を MCP の server として指定する形は無くなる（決定 6） |
@@ -308,7 +308,7 @@ mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBI
 | web の BFF（`center-client` + Nitro） | 未決 #4。BFF を残す（鍵をブラウザに出さない・Cloudflare Access 前提を維持）案と、薄い proxy にする案、ブラウザが直接叩く案 |
 
 - 共有: desktop と web は同じ `packages/ui` を使い、GraphQL client も 1 つにする（`packages/ui/api/*.ts` の中身が GraphQL の document になる）。desktop と web の差は `Platform` だけ（`centerSidecar` は今のまま: desktop は (a) の center を起動できる = true、web は false）。
-- 設定画面（`SettingsDialog.vue`）: 「自分の center を使う（(a)）」か「(b) の server に IP でつなぐ」かを選ぶ。今どおり「center を起動」を選ぶと (a)、(b) につなぐ時だけ IP を入れる（#34）。workspace・claudePath は (a)・(b) とも出して変えられる（#33）。(a) の起動と接続の設定（IP・port・bind・鍵）は見せない（決定 3）。「接続先」は IP の指定だけ（port は (b) の port を変えた時だけ）。port・IP の範囲は server 側のメニューバーのみ（#36）。server 側に保存する設定（7 項目を含む）は、この画面から全部変えられる（決定 6）。IP の範囲（決定 7）は server 側のメニューバーで指定する。desktop は launchd に触らないので、(b) の登録・解除の操作は設定画面に持たない（入口は #18）。(a) と (b) が同じ Mac で動く時の画面の出し方は #32。
+- 設定画面（`SettingsDialog.vue`）: 「自分の center を使う（(a)）」か「(b) の server に IP でつなぐ」かを選ぶ。今どおり「center を起動」を選ぶと (a)、(b) につなぐ時だけ IP を入れる（#34）。workspace・claudePath は (a) の時に変えられる（(b) の時は、center の側の menu bar の設定の画面で変える。desktop の画面からは変えない。#33）。(a) の起動と接続の設定（IP・port・bind・鍵）は見せない（決定 3）。「接続先」は IP の指定だけ（port は (b) の port を変えた時だけ）。port・IP の範囲は server 側のメニューバーの設定の画面のみ（#36）。server 側に保存する設定（7 項目を含む）は、この画面から全部変えられる（決定 6）。IP の範囲（決定 7）は server 側のメニューバーで指定する。desktop は launchd に触らないので、(b) の登録・解除の操作は設定画面に持たない（入口は #18）。(a) と (b) が同じ Mac で動く時の画面の出し方は #32。
 
 ### 2.6 session の claude と MCP は center に残るか
 
@@ -380,7 +380,7 @@ app が無いので bantou-center.app は使えない。配り方は未決 #21�
 
 決める事:
 
-1. (b) の port は設定で変えられる。既定は 7910（決定 8）。基本は固定で、変える時だけ設定する。設定はメニューバーから開く（決定 3）。port は server 側のメニューバーのみで変え、client の画面からは変えない（#36）。
+1. (b) の port は設定で変えられる。既定は 7910（決定 8）。基本は固定で、変える時だけ設定する。設定の画面はメニューバーの「設定」から開く（決定 3）。port の欄は空が普通（空 = 7910。値を入れた時だけ設定の file に `port` を書く）。port は server 側のメニューバーの設定の画面のみで変え、client の画面からは変えない（#36）。
 2. center は設定した port でしか起動しない。別の port に逃げない。
 3. (a) の IP と port は desktop が自分で決める。利用者に見せない（決定 3）。決め方の細部は実装の task が決める。決めた IP と port は、desktop が config に書き、center は設定から読む（#35。#24 に例外を作らない）。
 4. client は IP を入れる。(b) の port を変えた時だけ port も入れる（既定のままなら入れない）。
@@ -455,7 +455,7 @@ desktop は (a) を起動する前に、自分が決めた IP・port の状態�
 | `session_sleep` / `session_wake` | `sleepSession` / `wakeSession` | mutation `sleepSession` / `wakeSession` |
 | `session_path_hints` | `sessionPathHints`（`canPick` は client の `Platform` が決める） | query `centerInfo`（workspace）+ client 側の `canPick` |
 | `session_get_settings` / `session_update_settings` | `getSessionSettings` / `updateSessionSettings` | query `sessionSettings` / mutation `updateSessionSettings` |
-| `center_get_settings` / `center_set_settings`（center.rs） | `centerGetSettings` / `centerSetSettings`（`packages/ui/api/center.ts`） | 残す。「自分の center を使う（(a)）」か「(b) の server に IP でつなぐ」かの選択（今の `enabled`）は、今どおり「center を起動」を選ぶと (a)。(b) につなぐ時だけ IP を入れ、(a) を選んだ時は IP を入れない（#34）。(a) の IP・port・bind・鍵は desktop が決め、画面に出さない。見せないのは起動と接続の設定だけで、workspace・claudePath は session の作業に関わる設定なので、(a)・(b) とも client の画面で変えられ、保存先は center の host（決定 6。#33）。接続先は IP の指定（port は変えた時だけ）になる（`remote` の url の置き換え。2.5）。server 側に保存する設定は、client の画面から全部変えられる（決定 6、#9） |
+| `center_get_settings` / `center_set_settings`（center.rs） | `centerGetSettings` / `centerSetSettings`（`packages/ui/api/center.ts`） | 残す。「自分の center を使う（(a)）」か「(b) の server に IP でつなぐ」かの選択（今の `enabled`）は、今どおり「center を起動」を選ぶと (a)。(b) につなぐ時だけ IP を入れ、(a) を選んだ時は IP を入れない（#34）。(a) の IP・port・bind・鍵は desktop が決め、画面に出さない。見せないのは起動と接続の設定だけで、workspace・claudePath は session の作業に関わる設定で、(a) では desktop の画面で変える（(b) では center の側の menu bar の設定の画面で変え、desktop の画面からは変えない。#33）。保存先は center の host（決定 6）。接続先は IP の指定（port は変えた時だけ）になる（`remote` の url の置き換え。2.5）。server 側に保存する設定は、client の画面から全部変えられる（決定 6、#9） |
 | `center_status`（center.rs） | `centerStatus` | (a) の子 process の状態として残す。(b) の center の状態は GraphQL の `centerStatus`（2.3）で見る |
 | `center_regenerate_token` | `centerRegenerateToken` | 鍵の方式に置き換わる（2.4） |
 | `center_ip_status`（center.rs:744） | 同名 | 無くなる（下の center_snippet.rs の 3 つと同じ用途。token 入りの URL を貼る形が鍵の方式に置き換わる。2.4） |
@@ -764,8 +764,10 @@ code は書かないので、ここは実装の task が足す test と、実機
 - 付随の点（前の #19 の残りと同じ推奨）: bantou-center が port の使用中で失敗した時は、正常終了として終わり、launchd が再起動し続けないようにする（#16）。(a) が止まった後、(b) が自動で戻る仕組みは足さない（次の login か、利用者が bantou-center を起動した時に起動する）。
 - 決定: 案 A。理由: 状態 dir・`center-id`・peer 名の奪い合いが起きず、決定 3 の「desktop は (a) か (b) のどちらか」に合う。ただし desktop は (b) の port（設定で変えられる）を知らない事があり、その時の確認の仕方は実装の task で確かめる【未確認】。確認をすり抜けた時は、同じ port なら listen の失敗（2.8.2）が守る。
 
-**#33 (a) の workspace・claudePath の扱い（決定済み。master-cap の決定）**
-- 決定: workspace・claudePath は、center の起動と接続の設定（IP・port・bind・鍵・鍵を渡す IP の範囲）ではなく、session の作業に関わる設定。決定 6 のとおり、(a)・(b) とも client の画面で変えられ、保存先は center の host。(a) で見せないのは「起動と接続の設定だけ」。
+**#33 workspace・claudePath の扱い（決定済み。利用者の決定、2026-12-02 で書き換え）**
+- 決定: 常駐の形（(b)）では、center の側の menu bar の設定の画面で変える。desktop の画面からは変えない（利用者の決定、2026-12-02）。(a) では今までどおり desktop の画面で変える（workspace・claudePath は起動と接続の設定ではなく、session の作業に関わる設定。(a) で見せないのは「起動と接続の設定だけ」）。保存先はどちらも center の host。
+- 実装: `packages/center-app` の設定の画面（menu bar「設定」）。`center-server.json` の `workspace`・`remoteControl.claude` を書き、center の起動し直しで効く。
+- 以前の決定（master-cap の決定。置き換えた）: 「(a)・(b) とも client の画面で変えられる」。
 - 経緯（採らなかった案）: 案 A（(a) の起動の設定として見せない）、案 C（項目ごとに決める）。決定 3 の「起動の設定」にこれらを含める読みなら A になるが、決定 3 が挙げた例（IP・port・IP の範囲）は接続の設定で、この読みは採らない。
 
 **#34 「(a) を選ぶ」の入力は何か（決定済み。master-cap の決定）**
@@ -779,6 +781,7 @@ code は書かないので、ここは実装の task が足す test と、実機
 
 **#36 port も client から変えるか、server 側のメニューバーだけか（決定済み。master-cap の決定）**
 - 決定: (b) の port・IP の範囲は server 側のメニューバーのみ（2.4）。client は IP のみ入れ、port は変えた時だけ入れる（決定 5）。
+- 手段（2026-12-02）: メニューバーの「設定」から開く設定の画面（`packages/center-app`）。それまでは「設定の file を開く」で `center-server.json` を直接編集していた（この項目は、画面に無い項目と壊れた file の為に残してある）。port は既定（7910）を用意し、通常は指定しない。別の port にしたい時だけ画面で入れる（空 = 既定。空に戻すと file から `port` を消す。利用者の決定、2026-12-02）。変更は center の起動し直しで効く（画面の「保存して center を起動し直す」）。
 - 経緯（採らなかった案）: 案 B（client の画面から port も変える）は、変えた client 自身の接続が切れ（center の再起動が要る）、決定 3 が port をメニューバーの設定に挙げている事とも合わない。案 C は両方で変えられる形で、同じ理由で採らない。
 
 **#37 (a) から (b) への移行の時に、desktop の center の token を引き継ぐか（未決。利用者の決定待ち。2026-12-02）**

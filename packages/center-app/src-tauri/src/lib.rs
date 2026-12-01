@@ -1,8 +1,8 @@
 //! bantou-center.app: the windowless app (the "server" form (b) of the center, docs/design/center-graphql-server.md 2.7).
 //!
 //! Started, it keeps one center process running (`center.rs`) and registers itself as a launchd
-//! agent (`login_item.rs`, #14 = A). No window and no Dock icon (#15 = X): the app is only the
-//! parent of the center. launchd restarts the app after an abnormal exit (KeepAlive). When the
+//! agent (`login_item.rs`, #14 = A). No Dock icon (#15 = X): the app is the parent of the center,
+//! with a menu bar item (`tray.rs`) whose "settings" entry opens the only window (`settings_window.rs`), made on demand. launchd restarts the app after an abnormal exit (KeepAlive). When the
 //! center ends, the app ends with 0 if another center uses the configured port now (it yields,
 //! no restart loop, #16), and with 1 otherwise (launchd restarts it).
 //! An instance started from Finder, once registered, leaves the center to launchd's instance and exits 0: it first
@@ -12,6 +12,8 @@
 mod center;
 mod log;
 mod login_item;
+mod settings;
+mod settings_window;
 mod tray;
 
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -28,6 +30,11 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}));
     }
     let app = builder
+        .invoke_handler(tauri::generate_handler![
+            settings_window::settings_load,
+            settings_window::settings_save,
+            settings_window::center_restart
+        ])
         .setup(move |app| {
             // No Dock icon, no menu bar of its own.
             #[cfg(target_os = "macos")]
@@ -49,7 +56,8 @@ pub fn run() {
     // so the process would end with 0 (launchd then sees a successful exit and does not restart). The code is
     // kept here and the process ends with it after the loop (`run_return`, not `run`).
     app.run_return(|_app, event| match event {
-        // No window ever exists, so the runtime would quit on its own: only an explicit exit (`code` set) quits.
+        // No window exists most of the time (closing the settings window leaves none), so the runtime would quit on
+        // its own: only an explicit exit (`code` set) quits.
         RunEvent::ExitRequested { api, code, .. } => {
             if code.is_none() {
                 api.prevent_exit();

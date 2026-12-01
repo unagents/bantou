@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bantou-center の設定</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px/1.5 -apple-system, sans-serif; margin: 16px; }
+  .field { margin-bottom: 14px; }
+  label { display: block; font-weight: 600; }
+  input[type="text"], input[type="password"], textarea { width: 100%; box-sizing: border-box; font: inherit; }
+  textarea { font-family: ui-monospace, monospace; }
+  .note { opacity: 0.7; }
+  .error { color: #c00; }
+  .inline { display: inline; font-weight: normal; }
+  #confirm { border: 1px solid; padding: 10px; margin-bottom: 14px; }
+  [hidden] { display: none !important; }
+  @media (prefers-color-scheme: dark) { .error { color: #f66; } }
+</style>
+</head>
+<body>
+<p class="error" id="load-error" hidden></p>
+<form id="form" autocomplete="off">
+  <div class="field">
+    <label for="workspace">workspace</label>
+    <input type="text" id="workspace" spellcheck="false" autocapitalize="off">
+    <div class="note">session の置き場所の親。絶対 path。空なら設定しない。</div>
+    <div class="error" id="error-workspace" hidden></div>
+  </div>
+  <div class="field">
+    <label for="claude">claude の path</label>
+    <input type="text" id="claude" spellcheck="false" autocapitalize="off">
+    <div class="note">空なら center が自動で探す。</div>
+    <div class="error" id="error-claude" hidden></div>
+  </div>
+  <div class="field">
+    <label for="port">port</label>
+    <input type="text" id="port" inputmode="numeric" placeholder="7910" spellcheck="false">
+    <div class="note">空なら 7910。別の port にする時だけ入れる（1〜65535）。</div>
+    <div class="error" id="error-port" hidden></div>
+  </div>
+  <div class="field">
+    <label for="keyRanges">鍵を渡す IP の範囲</label>
+    <textarea id="keyRanges" rows="4" spellcheck="false" autocapitalize="off"></textarea>
+    <div class="note">1 行に 1 つ。IP か CIDR（例: 192.168.1.0/24）。空なら鍵を渡さない。</div>
+    <div class="error" id="error-keyRanges" hidden></div>
+  </div>
+  <div class="field">
+    <label for="publicHost">publicHost</label>
+    <input type="text" id="publicHost" spellcheck="false" autocapitalize="off">
+    <div class="note">worker から center へ届く address を手で足す。空なら設定しない。</div>
+    <div class="error" id="error-publicHost" hidden></div>
+  </div>
+  <div class="field">
+    <label for="token">token（<span id="token-state"></span>）</label>
+    <input type="password" id="token" spellcheck="false" autocapitalize="off" autocomplete="new-password">
+    <div class="note">変える時だけ新しい値を入れる（12 文字以上）。空のままなら今のまま。</div>
+    <div id="token-remove-row" hidden>
+      <input type="checkbox" id="token-remove"> <label class="inline" for="token-remove">token を消す</label>
+    </div>
+    <div class="error" id="error-token" hidden></div>
+  </div>
+  <div id="confirm" hidden>
+    <p>center を起動し直すと、session が全部 一度止まって戻ります。保存して起動し直しますか。</p>
+    <button type="button" id="confirm-ok">起動し直す</button>
+    <button type="button" id="confirm-cancel">やめる</button>
+  </div>
+  <div id="buttons">
+    <button type="button" id="save">保存</button>
+    <button type="button" id="save-restart">保存して center を起動し直す</button>
+  </div>
+  <p id="message" hidden></p>
+  <p class="error" id="save-error" hidden></p>
+</form>
+<script src="settings.js"></script>
+</body>
+</html>

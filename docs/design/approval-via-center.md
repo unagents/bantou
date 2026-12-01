@@ -57,7 +57,7 @@ master-cap の決定（2026-12-01。旧 未決 #3〜#10 を、推奨どおりに
 | 項目 | 内容 |
 |---|---|
 | center が持つ物 | 台帳・GraphQL・MCP・知らせだけ。center の host に画面や dialog を出す案は採らない |
-| 今の形 | 【事実】center の起動の形は 2 つ（`center-graphql-server.md` 決定 3）: (a) desktop が裏で起動する sidecar、(b) 窓の無い `bantou-center.app`（`packages/center-app`。launchd で常駐。今は menu bar の項目だけ持つ）。mac200 で今動いているのは (a)（10 節の実測 4） |
+| 今の形 | 【事実】center の起動の形は 2 つ（`center-graphql-server.md` 決定 3）: (a) desktop が裏で起動する sidecar、(b) 窓の無い `bantou-center.app`（`packages/center-app`。launchd で常駐。menu bar の項目と、そこから開く設定の画面を持つ）。mac200 で今動いているのは (a)（10 節の実測 4） |
 | desktop の居場所 | center と別の host に居てよい（(b) の center に client としてつなぐ）。承認の画面は、今の画面のデータ取得と同じ経路で動かす: 【事実】develop（0.1.68）は GraphQL を全部 Rust 経由（`center_graphql_fetch`）で送り、subscription も同じ道（10 節の実測 5） |
 | desktop が複数つながっている時 | 待ちの問いは、つながっているどの desktop にも出る。最初に押した 1 つで確定し（center は状態が `asked` の時だけ確定を受ける）、ほかの desktop は subscription で結果の表示に変わる。後から押した分は「確定済み」で断る |
 | desktop がどれもつながっていない時 | 問いは台帳で待ち、desktop がつながった時に出る。cap への戻り（`approval_get`）は「未回答」（`asked`）のまま。center は代わりの画面を出さない |

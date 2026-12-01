@@ -1,18 +1,24 @@
 # bantou-center.app
 
-窓の無い app。center を子 process として起動して常駐させ（#15 = X）、初回の起動で自分を launchd の agent に登録する（#14 = A）。設計: `docs/design/center-graphql-server.md` の 2.7。
+Dock に出ない常駐の app（窓は設定の画面だけ。menu bar から開いた時だけ作る）。center を子 process として起動して常駐させ（#15 = X）、初回の起動で自分を launchd の agent に登録する（#14 = A）。設計: `docs/design/center-graphql-server.md` の 2.7。
 
 **実機（mac）での常駐は未確認**（確かめる事は `docs/ops/center-server.md`）。desktop の center（形 (a)）からの移行の手順も同じ文書。
 
 ## 動き
 
-- 起動すると `bantou-center`（同梱の center）を `--transport http --bind 0.0.0.0 --config ~/.local/share/bantou/center-server.json` で起動する。`--port` は渡さない。port・鍵を渡す IP の範囲は config の `port`（既定 7910）・`keyRanges`（`packages/center/README.md`）。config が無ければ作る（0600。既に在る file は書き換えない）: desktop の `center.json` が同じ場所に在れば、その `workspace`・`remoteControl`（claude の path）・`publicHost`・`port`・`token` を引き継ぐ（desktop の center から移っても session の作業場所・remote の宛先・以前の接続設定がそのまま通る。`token` を引き継ぐかは設計の未決 #37 で、今は引き継ぐ）。無ければ `{}`。別の instance が同時に作った時は、その file を使う。
-- Dock に出ない（`LSUIElement`・accessory）。窓も無い。log は `~/.local/share/bantou/center-app.log`。
+- 起動すると `bantou-center`（同梱の center）を `--transport http --bind 0.0.0.0 --config ~/.local/share/bantou/center-server.json` で起動する。`--port` は渡さない。port・鍵を渡す IP の範囲は config の `port`（既定 7910。無いのが普通で、別の port にする時だけ書く）・`keyRanges`（`packages/center/README.md`）。config が無ければ作る（0600。既に在る file は書き換えない）: desktop の `center.json` が同じ場所に在れば、その `workspace`・`remoteControl`（claude の path）・`publicHost`・`port`（既定の 7910 の時は書かない）・`token` を引き継ぐ（desktop の center から移っても session の作業場所・remote の宛先・以前の接続設定がそのまま通る。`token` を引き継ぐかは設計の未決 #37 で、今は引き継ぐ）。無ければ `{}`。別の instance が同時に作った時は、その file を使う。
+- Dock に出ない（`LSUIElement`・accessory）。窓は設定の画面だけ（下）。log は `~/.local/share/bantou/center-app.log`。
 - `SMAppService.agent(plistName: "jp.grrow.bantou-center.plist")` で登録する。登録済みなら何もしない。承認待ち・無効（System Settings の Login Items）は強制せず、log に出す。
 - plist（`src-tauri/launchd/`）は bundle の `Contents/Library/LaunchAgents/` に入る（`tauri.conf.json` の `bundle.macOS.files`）。`KeepAlive` は `SuccessfulExit: false`: 異常終了だけ launchd が再起動する。
 - center が終わると、app は設定の port を別の center が今使っているかを見て終わる。使用中 = 0（譲る。launchd は再起動しない）、空き = 1（launchd が再起動する）。center の終了状態は見ない。
 - menu bar に項目が出る（#18 = A）。「止める」は center を止めて app を正常終了（0）する。KeepAlive は `SuccessfulExit: false` なので launchd は再起動しない。
-- 「設定の file を開く」は `~/.local/share/bantou/center-server.json` を既定の app で開く（`open`）。設定画面・状態の表示は無い。
+- 「設定」は設定の画面（window）を開く。必要な時だけ作り、既に在れば前面に出す。閉じても app は終わらない。center の設定はここで変える（desktop の画面からは変えない。利用者の決定、2026-12-02）。状態の表示は無い。
+  - 項目は 6 つ: `workspace`（絶対 path）、claude の path（`remoteControl.claude`）、`port`（1〜65535。空が普通 = 既定 7910）、鍵を渡す IP の範囲（`keyRanges`。1 行に 1 つ、IP か CIDR）、`publicHost`、`token`（12 文字以上。値は画面に出さず、設定済みかどうかだけ出す。新しい値を入れた時だけ書き換える。消す事も出来る）。空にした項目は file から key を消す（center の既定になる）。
+  - 「保存」は `center-server.json` に書くだけ（反映には center の起動し直しが要る。center は起動の時にだけ読む）。「保存して center を起動し直す」は、確認（session が全部 一度止まって戻る）を 1 回出してから、保存し、center を止めて同じ app の中で起こし直す（app は終わらない。launchd は関わらない）。
+  - 書き方: file を JSON の object として読み、この 6 項目だけを書き換える。他の key・`remoteControl` の他の項目・key の順は保つ。一時 file（0600）に書いて rename する。JSON として読めない file は書き換えず、画面に理由を出す（「設定の file を開く」で直す）。
+  - 検査は center の検査（`packages/center/src/config.ts`・`client-keys.ts` の `parseRange`）より緩くしない（center が起動できない値は保存しない）。入力の表は `src-tauri/src/settings_cases.json`（`cargo test` が通す。表を変えた時は、通る行の `config` を center の `configSchema` にも通して確かめる）。IPv6 の zone 付き（`fe80::1%en0`）は center の書式の検査は通るが、ここでは受けない。
+  - 画面は `ui/`（静的な HTML と JS。`tauri.conf.json` の `build.frontendDist` で binary に埋め込む。framework・npm の依存は無い）。Rust 側は `settings.rs`（読み書き・検査）、`settings_window.rs`（window と command）、`center.rs` の `restart`。
+- 「設定の file を開く」は `~/.local/share/bantou/center-server.json` を既定の app で開く（`open`）。画面に無い項目を変える時と、file が壊れた時に使う。
 - Finder から起動した instance は、launchd に登録できた（登録済みを含む）なら center を起こさず exit 0 し、launchd の instance に任せる。登録済み（enabled）でも launchd に job が実際に在るかを `launchctl print gui/<uid>/<Label>` の成否で確かめ、無ければ `SMAppService.unregister()` → `register()` で載せ直す。launchd の起動かは環境変数 `XPC_SERVICE_NAME` が plist の Label かで見る。登録に失敗した（承認待ち・無効を含む）時と、載せ直しても job が無い時だけ、自分で center を起こす。
 - 任せる前に、launchd の instance が実際に動いているかを見る（`launchctl print` の出力の最初の `state = running`）。動いていれば何もしない。動いていなくて、設定の port に center が居れば（desktop の center など）、起こさずに終わる。どちらでもなければ `launchctl kickstart gui/<uid>/<Label>` で launchd の instance を起こす（「止める」の後・port を譲った後は job が launchd に載ったまま止まっていて、launchd は自分では起こさない）。kickstart が失敗した時は理由を log に出し、自分で center を起こす。
 - Finder から二重に起動しても何もしない（single-instance）。**launchd の instance は single-instance に入らない**: plugin は `setup` より前に、socket を持つ別の instance が居ると exit 0 する。Finder の instance が登録の間 socket を持っているので、launchd の instance がそこで終わり、`SuccessfulExit: false` の為に起こし直されず、center が誰にも起こされなくなる（2026-11-24 の mac200 の log）。center が 2 つにならない事は、port で守る（後から起きた方の center は port が使用中で終わり、その app は 0 で終わる）。
@@ -21,4 +27,4 @@
 ## build
 
 - 同梱する center と pty-wrapper は desktop の `bun run build:sidecar`（`packages/desktop/src-tauri/binaries/`）を使う。`tauri.conf.json` の `externalBin` がそこを指す。
-- `cd src-tauri && cargo tauri build`（未確認）。署名は desktop と同じ自己署名の identity「bantou code signing」（`signingIdentity: "bantou code signing"`）。
+- `bun run tauri build --bundles app`（`packages/desktop/scripts/bundle-center-app.sh` が dmg に足す時に流す）。設定の画面（`ui/`）は binary に埋め込まれる（build の前段は無い）。署名は desktop と同じ自己署名の identity「bantou code signing」（`signingIdentity: "bantou code signing"`）。
