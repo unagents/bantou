@@ -66,12 +66,17 @@ test("stand-in 子 process: close すると子 process が消える", async () =
   }, {
     command: script(`console.error("pid="+process.pid);console.log(JSON.stringify({ready:true}));setInterval(()=>{},1e6)`),
   });
-  await c.connect();
-  for (let i = 0; i < 50 && !pid; i++) await new Promise((r) => setTimeout(r, 50));
-  assert.ok(pid > 0 && alive(pid));
-  await c.close();
-  for (let i = 0; i < 50 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
-  assert.equal(alive(pid), false);
+  try {
+    await c.connect();
+    for (let i = 0; i < 100 && !pid; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.ok(pid > 0 && alive(pid));
+    await c.close();
+    for (let i = 0; i < 100 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(alive(pid), false);
+  } finally {
+    // assert が落ちても子（stdin を読まず setInterval だけ）を残さない。close は 2 度呼んでも良い
+    await c.close();
+  }
 });
 
 test("evictStaleSameName: 同じ host の同名の自分以外の peer だけを broker から外す（別名・別 host・自分は外さない）", async () => {

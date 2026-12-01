@@ -149,9 +149,7 @@ const INIT = {
 };
 const MCP_HEADERS = { "content-type": "application/json", accept: "application/json, text/event-stream", ...AUTH };
 
-/** Host を差し替えて POST する（fetch は Host を上書きできない）。 */
-// server が上限超過で応答して接続を切っても、client が body を書き続けて EPIPE / ECONNRESET になる事がある
-// （OS・Node の版で起きやすさが違う）。応答を受け取れたら、その後の書き込みの error は握って応答を返す。
+/** Host を差し替えて POST する（fetch は Host を上書きできない）。応答の後の書き込みの error は握る。 */
 function postTolerant(
   opts: { port: number; path: string; headers: Record<string, string> },
   body: string | Buffer,
@@ -173,13 +171,50 @@ function postTolerant(
       res.on("close", finish);
     });
     req.on("error", (e) => {
-      if (status !== undefined) return finish(); // 応答の後の書き込み error（EPIPE / ECONNRESET）は握る
+      if (status !== undefined) return finish();
       if (!settled) {
         settled = true;
         reject(e);
       }
     });
     req.end(body);
+  });
+}
+
+/**
+ * server が body を読み切らずに応答して切断する request（上限超過の 413）用。
+ * header と、server が読み切る分の body（sent）だけを送り、request を終えずに応答を待つ。
+ * server は読み残しのある接続を閉じる（RST）。その後も client が body を書くと、書き込みが EPIPE / ECONNRESET で失敗し、
+ * Node は届いている応答を読む前に socket を捨てる（macOS でほぼ毎回。応答が失われるので、後から握る事はできない）。
+ * なので、server が読まない分は送らない。
+ */
+function postRefused(
+  opts: { port: number; path: string; headers: Record<string, string> },
+  sent?: Buffer,
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let status: number | undefined;
+    let settled = false;
+    const settle = (err?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      req.destroy();
+      if (err) reject(err);
+      else resolve({ status: status ?? 0, text: Buffer.concat(chunks).toString("utf8") });
+    };
+    const req = request({ host: "127.0.0.1", port: opts.port, path: opts.path, method: "POST", headers: opts.headers }, (res) => {
+      status = res.statusCode ?? 0;
+      res.on("data", (c: Buffer) => chunks.push(c));
+      res.on("end", () => settle());
+      res.on("error", () => settle()); // 応答は受け取り済み
+      res.on("close", () => settle());
+    });
+    const timer = setTimeout(() => settle(new Error("postRefused: server が body を読み切る前に応答しなかった")), 20_000);
+    req.on("error", (e) => settle(status === undefined ? e : undefined));
+    if (sent) req.write(sent);
+    else req.flushHeaders();
   });
 }
 
@@ -259,11 +294,12 @@ test("http: session 上限を超える initialize は 503、閉じれば再び�
 test("http: 上限超過のボディは 413（応答してから切断）", async () => {
   const { h } = await boot();
   try {
-    const big = JSON.stringify({ ...INIT, pad: "x".repeat(5 * 1024 * 1024) });
-    const r = await rawPost(h.port, { ...MCP_HEADERS, host: `127.0.0.1:${h.port}`, "content-length": String(Buffer.byteLength(big)) }, big);
+    const big = Buffer.from(JSON.stringify({ ...INIT, pad: "x".repeat(5 * 1024 * 1024) }));
+    // Content-Length が上限超過: header だけで 413（body は読まれない）
+    const r = await postRefused({ port: h.port, path: "/mcp", headers: { ...MCP_HEADERS, host: `127.0.0.1:${h.port}`, "content-length": String(big.length) } });
     assert.equal(r.status, 413);
-    // Content-Length 無し（chunked）でも 413
-    const chunked = (await postTolerant({ port: h.port, path: "/mcp", headers: { ...MCP_HEADERS, "transfer-encoding": "chunked" } }, big)).status;
+    // Content-Length 無し（chunked）でも、上限（src/http.ts の MAX_BODY_BYTES = 4MB）を 1 byte 超えた所で 413
+    const chunked = (await postRefused({ port: h.port, path: "/mcp", headers: { ...MCP_HEADERS, "transfer-encoding": "chunked" } }, big.subarray(0, 4 * 1024 * 1024 + 1))).status;
     assert.equal(chunked, 413);
   } finally {
     await h.close();
@@ -459,16 +495,21 @@ test("session token は外向け /mcp では通らない。MCP session id は窓
 
 // -- core の HTTP（SSE / input / resize） --
 
-/** SSE を読み、イベントを集める。条件を満たすまで待つ。 */
-async function readSse(res: Response, until: (evs: { id?: string; event?: string; data: string }[]) => boolean, ms = 3000) {
+/** SSE を読み、イベントを集める。条件を満たすまで待つ（ms は上限。全 test を並行で流すと遅れるので広く取る）。 */
+async function readSse(res: Response, until: (evs: { id?: string; event?: string; data: string }[]) => boolean, ms = 20_000) {
   const evs: { id?: string; event?: string; data: string }[] = [];
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
   let buf = "";
   const end = Date.now() + ms;
+  // 待ちの上限で抜ける為に read を timer と競わせる。read は 1 つを持ち越す
+  // （毎回 read() を呼び直すと、timer が先に勝った回の read に届いた chunk を捨ててしまう）
+  let pending: ReturnType<typeof reader.read> | null = null;
   while (!until(evs) && Date.now() < end) {
-    const r = await Promise.race([reader.read(), new Promise<null>((r2) => setTimeout(() => r2(null), 100))]);
+    pending ??= reader.read();
+    const r = await Promise.race([pending, new Promise<null>((r2) => setTimeout(() => r2(null), 100))]);
     if (r === null) continue;
+    pending = null;
     if (r.done) break;
     buf += dec.decode(r.value, { stream: true });
     const parts = buf.split("\n\n");
@@ -656,10 +697,10 @@ async function bootAttach(log: (m: string) => void = () => {}) {
       headers: { ...auth, ...(type ? { "content-type": type } : {}) },
       body: body as BodyInit,
     });
-  // 上限超過など、server が応答して切断する body 用。fetch は書き込み中の EPIPE / ECONNRESET で reject するので使わない
-  const postTolerantBig = async (name: string, body: Buffer, type: string): Promise<{ status: number }> =>
-    postTolerant({ port: b.h.port, path: `/sessions/${name}/attachments`, headers: { ...AUTH, "content-type": type, "content-length": String(body.length) } }, body);
-  return { ...b, ws, post, postTolerantBig, done: async () => { await b.h.close(); await rm(ws, { recursive: true, force: true }); } };
+  // Content-Length が上限超過の body 用（header だけで 413）。fetch は書き込み中の EPIPE / ECONNRESET で reject するので使わない
+  const postOverLimit = async (name: string, body: Buffer, type: string): Promise<{ status: number }> =>
+    postRefused({ port: b.h.port, path: `/sessions/${name}/attachments`, headers: { ...AUTH, "content-type": type, "content-length": String(body.length) } });
+  return { ...b, ws, post, postOverLimit, done: async () => { await b.h.close(); await rm(ws, { recursive: true, force: true }); } };
 }
 
 test("添付: 保存して {path,bytes,type} を返し、連番が進み、型ごとの拡張子になる。log に本文を残さない", async () => {
@@ -712,7 +753,7 @@ test("添付: 型違い・中身が画像でない・空・サイズ超過・未
     assert.equal((await t.post("s1", JPG, "image/png")).status, 415); // 宣言と中身が違う
     assert.equal((await t.post("s1", Buffer.alloc(0), "image/png")).status, 400);
     const big = Buffer.concat([PNG, Buffer.alloc(20 * 1024 * 1024 - PNG.length + 1)]);
-    assert.equal((await t.postTolerantBig("s1", big, "image/png")).status, 413);
+    assert.equal((await t.postOverLimit("s1", big, "image/png")).status, 413);
     const exact = Buffer.concat([PNG, Buffer.alloc(20 * 1024 * 1024 - PNG.length)]);
     assert.equal((await t.post("s1", exact, "image/png")).status, 201);
     assert.equal((await t.post("nope", PNG, "image/png")).status, 404);

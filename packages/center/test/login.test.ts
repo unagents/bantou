@@ -85,7 +85,8 @@ test("code: コードと Enter を別々に打ち、成功（auth ok）で ok: t
   const { core, inputs } = runningCore("pm1");
   const flow = createLoginFlow({ supervisor: sup, core, log: () => {}, timings });
   const p = flow.code("pm1", "AbC_-123#state");
-  await new Promise((r) => setTimeout(r, 30));
+  // 結果（auth ok）は、コードと Enter が出揃ってから現れる
+  await waitFor(() => inputs.length >= 2);
   assert.deepEqual(inputs, ["AbC_-123#state", "\r"]);
   // 成功: supervisor が ok にし URL を消す
   Object.assign(map.get("pm1")!, { auth: "ok", loginUrl: null, loginError: null });
