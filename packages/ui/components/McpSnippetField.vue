@@ -5,7 +5,7 @@ import type { CenterConnectSnippets } from "../types";
 // The connection snippet for a session that uses the center as an MCP tool (design 8.1 #11): it carries a key of the `mcp` kind,
 // which cannot resolve an approval. The key is asked from the center (`POST /auth/key`) only when the user presses the button, and
 // kept for this token: keys are not revoked, so a key is not made again for a changed IP or a reopened dialog.
-const props = defineProps<{ bind: string; port: number; token: string; /** the own center is running (the key is asked from it) */ running: boolean }>();
+const props = defineProps<{ bind: string; port: number; token: string; /** why the key cannot be asked now (the center in use is not answering, a draft is invalid); null: it can */ unavailable: string | null }>();
 const toast = useToast();
 
 // token -> the key made for it (kept while the app runs)
@@ -77,11 +77,11 @@ async function copy(text: string) {
           icon="i-lucide-key-round"
           label="MCP 用の接続設定を作る"
           :loading="busy"
-          :disabled="!running"
-          :title="running ? undefined : 'center が動いている時だけ作れる'"
+          :disabled="!!unavailable"
           data-testid="center-mcp-snippet-make"
           @click="make"
         />
+        <p v-if="unavailable" class="text-cork-muted mt-1 text-xs" data-testid="center-mcp-snippet-unavailable">{{ unavailable }}</p>
       </div>
       <template v-else>
         <UTabs v-model="tab" :items="TABS" size="sm" :content="false" class="w-full" data-testid="center-mcp-snippet-tabs" />

@@ -9,6 +9,7 @@
 use crate::center_mcp::normalize_remote;
 use serde::Serialize;
 use serde_json::{json, Value};
+use tauri::Manager;
 use std::net::{IpAddr, Ipv4Addr};
 
 /// Name the snippets register the server under.
@@ -178,29 +179,9 @@ pub fn build_snippets(host: &str, port: u32, token: &str) -> ConnectSnippets {
     }
 }
 
-/// `POST <origin>/auth/key` with `{"kind":"mcp"}`, called with the center's own token (a `desktop` kind): the center answers a key
-/// that cannot resolve an approval (docs/design/approval-via-center.md 8.1 #11, 8.2). Keys are not revoked, so this is only called
-/// when the user asks for the MCP snippet.
-async fn mint_mcp_key(origin: &str, token: &str) -> Result<String, String> {
-    let resp = crate::center_graphql::build_client()
-        .post(format!("{origin}/auth/key"))
-        .header("authorization", format!("Bearer {token}"))
-        .header("content-type", "application/json")
-        .body(r#"{"kind":"mcp"}"#)
-        .timeout(std::time::Duration::from_secs(10))
-        .send()
-        .await
-        .map_err(|e| format!("{origin} に接続できない: {}", e.without_url()))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format!("MCP 用の鍵を取れなかった: HTTP {}", status.as_u16()));
-    }
-    let v: Value = resp.json().await.map_err(|e| format!("MCP 用の鍵の応答を読めない: {}", e.without_url()))?;
-    v.get("key")
-        .and_then(Value::as_str)
-        .filter(|k| !k.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| "MCP 用の鍵の応答に key が無い".to_string())
+/// The snippets of a key minted for them: the key is kept in `key` (the screen rebuilds them for another IP from it).
+fn mcp_snippets(host: &str, port: u32, key: String) -> ConnectSnippets {
+    ConnectSnippets { key: Some(key.clone()), ..build_snippets(host, port, &key) }
 }
 
 /// What a pasted snippet yields.
@@ -379,16 +360,28 @@ pub fn center_local_ips() -> Vec<String> {
 }
 
 /// Snippets for the given draft values. The chosen IP (`bind`) is the host the snippets name; the center itself listens on all addresses.
-/// `kind` "mcp": the snippets carry a new key for a session that uses the center as an MCP tool (it cannot resolve an approval); `token` is
-/// the center's own token, used to ask for that key. Otherwise `token` goes into the snippets as it is.
+/// `kind` "mcp": the snippets carry a new key for a session that uses the center as an MCP tool (it cannot resolve an approval). That key
+/// is asked from the center this app is connected to (own center, `server`, or an earlier `remote`; `center_mcp::target`), with the
+/// credential of that connection, so `token` is not used. Otherwise `token` goes into the snippets as it is.
 #[tauri::command]
-pub async fn center_connect_snippets(bind: String, port: u32, token: String, kind: Option<String>) -> Result<ConnectSnippets, String> {
+pub async fn center_connect_snippets(
+    app: tauri::AppHandle,
+    bind: String,
+    port: u32,
+    token: String,
+    kind: Option<String>,
+) -> Result<ConnectSnippets, String> {
     let host = snippet_host(&bind, &local_ips());
     match kind.as_deref() {
         None => Ok(build_snippets(&host, port, &token)),
         Some("mcp") => {
-            let key = mint_mcp_key(&format!("http://{}:{port}", url_host(&host)), &token).await?;
-            Ok(ConnectSnippets { key: Some(key.clone()), ..build_snippets(&host, port, &key) })
+            let client = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
+            let mut t = crate::center_mcp::target(&app).map_err(|e| e.to_string())?;
+            // A center that takes a key and refuses what we carry (first connection): get our own key first.
+            if crate::center_key::recover(&app, &client, &t, false).await? {
+                t = crate::center_mcp::target(&app).map_err(|e| e.to_string())?;
+            }
+            Ok(mcp_snippets(&host, port, crate::center_key::mint_mcp(&client, &t).await?))
         }
         Some(other) => Err(format!("kind は mcp だけ: {other}")),
     }
@@ -627,62 +620,16 @@ mod tests {
         assert_eq!(shell_split("''").unwrap(), [""]);
     }
 
-    // -- the MCP key (POST /auth/key) -------------------------------------------------------
+    // -- the MCP key snippets ---------------------------------------------------------------
 
-    fn one_shot_center(answer: &'static str) -> (u16, std::sync::mpsc::Receiver<String>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 1024];
-            loop {
-                let n = conn.read(&mut chunk).unwrap();
-                buf.extend_from_slice(&chunk[..n]);
-                let text = String::from_utf8_lossy(&buf).into_owned();
-                if let Some(at) = text.find("\r\n\r\n") {
-                    let len = text[..at]
-                        .lines()
-                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
-                        .unwrap_or(0);
-                    if buf.len() >= at + 4 + len {
-                        break;
-                    }
-                }
-                if n == 0 {
-                    break;
-                }
-            }
-            tx.send(String::from_utf8_lossy(&buf).into_owned()).unwrap();
-            conn.write_all(answer.as_bytes()).unwrap();
-        });
-        (port, rx)
-    }
-
-    #[tokio::test]
-    async fn the_mcp_snippets_carry_the_minted_key_not_the_token() {
-        let (port, seen) = one_shot_center("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 21\r\nconnection: close\r\n\r\n{\"key\":\"MINTEDKEY01\"}");
-        let s = center_connect_snippets("127.0.0.1".into(), u32::from(port), TOKEN.into(), Some("mcp".into())).await.unwrap();
-        let req = seen.recv().unwrap();
-        assert!(req.starts_with("POST /auth/key "), "{req}");
-        assert!(req.to_ascii_lowercase().contains(&format!("authorization: bearer {}", TOKEN.to_ascii_lowercase())));
-        assert!(req.ends_with(r#"{"kind":"mcp"}"#), "{req}");
+    #[test]
+    fn the_mcp_snippets_carry_the_minted_key_not_the_token() {
+        let s = mcp_snippets("127.0.0.1", 7910, "MINTEDKEY01".into());
         assert_eq!(s.key.as_deref(), Some("MINTEDKEY01"));
-        assert!(s.mcp_json.contains("Bearer MINTEDKEY01") && !s.mcp_json.contains(TOKEN));
-        assert!(s.claude_code.contains("Bearer MINTEDKEY01") && !s.claude_code.contains(TOKEN));
+        assert!(s.mcp_json.contains("Bearer MINTEDKEY01") && s.claude_code.contains("Bearer MINTEDKEY01"));
         // a pasted MCP snippet still parses (the desktop reads any entry with a url)
         assert_eq!(parse_connect(&s.mcp_json).unwrap().token.as_deref(), Some("MINTEDKEY01"));
-    }
-
-    #[tokio::test]
-    async fn a_refused_key_request_is_an_error_and_no_kind_keeps_the_old_snippets() {
-        let (port, _seen) = one_shot_center("HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
-        let e = center_connect_snippets("127.0.0.1".into(), u32::from(port), TOKEN.into(), Some("mcp".into())).await.unwrap_err();
-        assert!(e.contains("403"), "{e}");
-        let plain = center_connect_snippets("10.0.0.2".into(), 7910, TOKEN.into(), None).await.unwrap();
-        assert_eq!(plain, build_snippets("10.0.0.2", 7910, TOKEN));
-        assert!(center_connect_snippets("10.0.0.2".into(), 7910, TOKEN.into(), Some("desktop".into())).await.is_err());
+        // the plain snippets carry no key field
+        assert_eq!(build_snippets("10.0.0.2", 7910, TOKEN).key, None);
     }
 }

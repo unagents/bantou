@@ -419,6 +419,15 @@ const stateColor = { stopped: "neutral", running: "success", restarting: "warnin
 // this app starts are switched off then: saving them would not change that center, and a changed port would start a
 // second center next to it.
 const attached = computed(() => status.value?.state === "attached");
+// Why the MCP snippet cannot be made now (null: it can). The key comes from the center in use (own, or the attached bantou-center
+// on this port), so it needs that center to answer.
+const mcpSnippetUnavailable = computed(() => {
+  if (portError.value || tokenError.value) return "port と token を正しく入れると作れる";
+  const s = status.value;
+  if (s?.state === "running" || (s?.state === "attached" && !s.error)) return null;
+  if (s?.state === "attached") return "つないでいる center が応えていない（接続を確かめてから）";
+  return "center が動いている時だけ作れる";
+});
 // Attached but that center does not answer us (gone, refuses the token and hands out no key): not a success.
 const stateBadgeColor = computed(() => (status.value ? (attached.value && status.value.error ? "warning" : stateColor[status.value.state]) : "neutral"));
 </script>
@@ -592,7 +601,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
               />
             </div>
           </UFormField>
-          <McpSnippetField :bind="settings.bind ?? ''" :port="Number(settings.port)" :token="settings.token" :running="status?.state === 'running' && !portError && !tokenError" />
+          <McpSnippetField :bind="settings.bind ?? ''" :port="Number(settings.port)" :token="settings.token" :unavailable="mcpSnippetUnavailable" />
         </div>
 
         <fieldset :disabled="attached" class="flex min-w-0 flex-col gap-4">
