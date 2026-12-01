@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { act, expect, pickSession, sideRow, test } from "./fixtures";
+import { expect, pickSession, sideRow, test } from "./fixtures";
 import { boardSeed } from "./seed";
 
 type Mock = { centerSessions: Record<string, unknown>[] };
@@ -27,6 +27,7 @@ const setUsage = (page: Page, name: string, usage: Usage | null) =>
     { name, usage },
   );
 /** Any click in the window re-reads the center first. */
+const act = (page: Page) => page.locator("header h1").click();
 
 const side = (page: Page, name: string) => sideRow(page, name).getByTestId("context-usage");
 const header = (page: Page, name: string) => page.locator(`section[aria-label="${name}"]`).getByTestId("context-usage");
