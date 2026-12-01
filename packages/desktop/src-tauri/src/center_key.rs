@@ -108,6 +108,9 @@ pub(crate) fn key_id(url: &str) -> Option<String> {
 
 /// Whether `t` is a center that takes a key (see the module doc).
 pub(crate) fn applies(t: &Target, attached: bool) -> bool {
+    if t.user_token {
+        return false;
+    }
     match t.source {
         TargetSource::Server => true,
         TargetSource::Sidecar => attached,
@@ -244,7 +247,7 @@ mod tests {
     use super::*;
 
     fn target(url: &str, source: TargetSource) -> Target {
-        Target { url: url.to_string(), token: None, source }
+        Target { url: url.to_string(), token: None, source, user_token: false }
     }
 
     #[test]

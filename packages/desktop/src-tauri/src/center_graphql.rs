@@ -495,7 +495,7 @@ mod tests {
     }
 
     fn remote_target(ip: IpAddr, port: u16, token: Option<&str>) -> GraphqlTarget {
-        let t = Target { url: format!("http://{ip}:{port}/mcp"), token: token.map(str::to_string), source: TargetSource::Remote };
+        let t = Target { url: format!("http://{ip}:{port}/mcp"), token: token.map(str::to_string), source: TargetSource::Remote, user_token: false };
         graphql_target_of(&t).unwrap()
     }
 

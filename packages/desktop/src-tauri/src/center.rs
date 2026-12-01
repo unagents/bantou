@@ -68,7 +68,8 @@ pub struct CenterRemote {
 }
 
 /// A center running as a server (bantou-center, form (b) of docs/design/center-graphql-server.md): named by its IP alone.
-/// The key the center hands out on the first connection is kept apart (`center_key.rs`), never in these settings.
+/// The key the center hands out on the first connection is kept apart (`center_key.rs`), never in these settings;
+/// a bearer token typed by the user is saved inside `server` (`token`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CenterServer {
@@ -77,6 +78,9 @@ pub struct CenterServer {
     /// Only when the center's port was changed from the default (7910).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u32>,
+    /// Bearer token typed in the settings; it is stored here, inside `server`. None: the key the center hands out is used (`center_key.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
 }
 
 impl CenterServer {
@@ -190,6 +194,8 @@ pub fn validate_settings(mut s: CenterSettings) -> Result<CenterSettings, String
         }
         // The default port is "not entered".
         v.port = v.port.filter(|p| *p != DEFAULT_PORT);
+        // A blank token is "none" (the center's key is used).
+        v.token = v.token.take().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     }
     Ok(s)
 }
@@ -974,12 +980,15 @@ pub(crate) fn load_settings(app: &tauri::AppHandle) -> CmdResult<CenterSettings>
         .unwrap_or_default();
     let (mut s, minted) = ensure_token(stored);
     // A saved remote url from an older version (`//mcp`, `/mcp/`) is repaired and written back.
-    let repaired = repair_remote_url(&mut s);
+    let repaired = repair_remote_url(&mut s) | tidy_server(&mut s) | migrate_remote(&mut s);
     // A saved IP is kept as is, even when this machine no longer has it (the settings dialog
     // reports that and the user chooses; see `center_ip_status`).
     if minted || repaired {
         store.set(CENTER_KEY, serde_json::to_value(&s).map_err(CommandError::other)?);
-        store.save().map_err(CommandError::other)?;
+        // A failed write-back is not fatal: the migrated settings in memory are used and the next load repeats it.
+        if let Err(e) = store.save() {
+            eprintln!("center settings: write-back of repaired/migrated settings failed: {e}");
+        }
     }
     Ok(s)
 }
@@ -992,6 +1001,40 @@ fn repair_remote_url(s: &mut CenterSettings) -> bool {
         return false;
     }
     r.url = fixed;
+    true
+}
+
+/// Trims the typed server token (blank: none), in place; whether it changed.
+fn tidy_server(s: &mut CenterSettings) -> bool {
+    let Some(v) = &mut s.server else { return false };
+    let fixed = v.token.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    if fixed == v.token {
+        return false;
+    }
+    v.token = fixed;
+    true
+}
+
+/// Moves an old `remote` into `server` (port omitted when 7910, token kept) and drops `remote`, but only when the
+/// connection stays the same: scheme http, host an IP, path `/mcp` (after `normalize_remote`), no query.
+/// Anything else (https, another path, a query, a host name) stays as `remote`, and so does everything when a
+/// `server` already exists. Whether it changed.
+fn migrate_remote(s: &mut CenterSettings) -> bool {
+    if s.server.is_some() {
+        return false;
+    }
+    let Some(r) = &s.remote else { return false };
+    let Ok(u) = reqwest::Url::parse(&crate::center_mcp::normalize_remote(&r.url)) else { return false };
+    if u.scheme() != "http" || u.path() != "/mcp" || u.query().is_some() {
+        return false;
+    }
+    let host = u.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']')).unwrap_or("");
+    let Ok(ip) = host.parse::<std::net::IpAddr>() else { return false };
+    let host = ip.to_string();
+    let port = u.port_or_known_default().filter(|p| u32::from(*p) != DEFAULT_PORT).map(u32::from);
+    let token = r.token.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+    s.server = Some(CenterServer { host, port, token });
+    s.remote = None;
     true
 }
 
@@ -1504,9 +1547,9 @@ mod tests {
 
     #[test]
     fn a_server_is_an_ip_and_the_default_port_is_not_kept() {
-        let with = |host: &str, port: Option<u32>| CenterSettings { server: Some(CenterServer { host: host.into(), port }), ..Default::default() };
+        let with = |host: &str, port: Option<u32>| CenterSettings { server: Some(CenterServer { host: host.into(), port, token: None }), ..Default::default() };
         let ok = validate_settings(with(" 192.168.1.200 ", Some(7910))).unwrap();
-        assert_eq!(ok.server, Some(CenterServer { host: "192.168.1.200".into(), port: None }));
+        assert_eq!(ok.server, Some(CenterServer { host: "192.168.1.200".into(), port: None, token: None }));
         assert_eq!(ok.server.as_ref().unwrap().port(), 7910);
         assert_eq!(validate_settings(with("192.168.1.200", Some(8000))).unwrap().server.unwrap().port(), 8000);
         assert_eq!(validate_settings(with("[::1]", None)).unwrap().server.unwrap().host, "::1");
@@ -1516,6 +1559,88 @@ mod tests {
         assert!(validate_settings(with("http://192.168.1.200", None)).is_err());
         assert!(validate_settings(with("192.168.1.200", Some(0))).is_err());
         assert!(validate_settings(with("192.168.1.200", Some(70000))).is_err());
+    }
+
+    fn srv(token: Option<&str>) -> CenterSettings {
+        CenterSettings { server: Some(CenterServer { host: "10.0.0.1".into(), port: None, token: token.map(str::to_string) }), ..Default::default() }
+    }
+
+    #[test]
+    fn a_server_token_is_trimmed_and_blank_is_none() {
+        assert_eq!(validate_settings(srv(Some("  tok  "))).unwrap().server.unwrap().token.as_deref(), Some("tok"));
+        assert_eq!(validate_settings(srv(Some("   "))).unwrap().server.unwrap().token, None);
+        assert_eq!(validate_settings(srv(None)).unwrap().server.unwrap().token, None);
+    }
+
+    #[test]
+    fn a_server_token_round_trips_and_is_not_written_when_none() {
+        let v = serde_json::to_value(srv(Some("tok"))).unwrap();
+        assert_eq!(v["server"]["token"], "tok");
+        let back: CenterSettings = serde_json::from_value(v).unwrap();
+        assert_eq!(back.server.unwrap().token.as_deref(), Some("tok"));
+        assert!(serde_json::to_value(srv(None)).unwrap()["server"].get("token").is_none());
+        let old: CenterSettings = serde_json::from_str(r#"{"server":{"host":"10.0.0.1"}}"#).unwrap();
+        assert_eq!(old.server.unwrap().token, None);
+    }
+
+    #[test]
+    fn tidy_server_trims_a_stored_token() {
+        let mut s = srv(Some(" t "));
+        assert!(tidy_server(&mut s));
+        assert_eq!(s.server.unwrap().token.as_deref(), Some("t"));
+        assert!(!tidy_server(&mut srv(Some("t"))));
+        assert!(tidy_server(&mut srv(Some(" "))));
+        assert!(!tidy_server(&mut CenterSettings::default()));
+    }
+
+    fn with_remote(url: &str, token: Option<&str>) -> CenterSettings {
+        CenterSettings { remote: Some(CenterRemote { url: url.into(), token: token.map(str::to_string) }), ..Default::default() }
+    }
+
+    #[test]
+    fn an_old_remote_with_an_ip_moves_to_server() {
+        let mut s = with_remote("http://192.168.1.200:7910/mcp", Some("rt"));
+        assert!(migrate_remote(&mut s));
+        assert_eq!(s.remote, None);
+        assert_eq!(s.server, Some(CenterServer { host: "192.168.1.200".into(), port: None, token: Some("rt".into()) }));
+        let mut s = with_remote("http://10.0.0.2:8000/mcp", None);
+        assert!(migrate_remote(&mut s));
+        assert_eq!(s.server, Some(CenterServer { host: "10.0.0.2".into(), port: Some(8000), token: None }));
+        let mut s = with_remote("http://[::1]:7910/mcp", None);
+        assert!(migrate_remote(&mut s));
+        assert_eq!(s.server.unwrap().host, "::1");
+    }
+
+    #[test]
+    fn only_a_remote_that_connects_the_same_way_moves() {
+        for url in ["https://192.168.1.2:7910/mcp", "http://192.168.1.2:7910/custom", "http://192.168.1.2:7910/mcp?x=1"] {
+            let mut s = with_remote(url, Some("rt"));
+            assert!(!migrate_remote(&mut s), "{url}");
+            assert_eq!(s.remote.as_ref().map(|r| r.url.as_str()), Some(url));
+            assert!(s.server.is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_remote_without_a_port_moves_as_port_80_and_without_a_token_has_no_token_key() {
+        let mut s = with_remote("http://10.0.0.3/mcp", None);
+        assert!(migrate_remote(&mut s));
+        assert_eq!(s.server, Some(CenterServer { host: "10.0.0.3".into(), port: Some(80), token: None }));
+        let json = serde_json::to_value(s.server.unwrap()).unwrap();
+        assert!(json.get("token").is_none(), "{json}");
+        assert_eq!(json["port"], 80);
+    }
+
+    #[test]
+    fn an_old_remote_with_a_host_name_stays_and_an_existing_server_is_not_overwritten() {
+        let mut s = with_remote("http://mac200:7910/mcp", Some("rt"));
+        assert!(!migrate_remote(&mut s));
+        assert!(s.remote.is_some() && s.server.is_none());
+        let mut s = CenterSettings { server: srv(None).server, ..with_remote("http://192.168.1.9:7910/mcp", Some("rt")) };
+        assert!(!migrate_remote(&mut s));
+        assert!(s.remote.is_some());
+        assert_eq!(s.server.unwrap().host, "10.0.0.1");
+        assert!(!migrate_remote(&mut CenterSettings::default()));
     }
 
     #[test]

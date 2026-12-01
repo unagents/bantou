@@ -812,11 +812,11 @@ export class MockBantou {
           claudeCode: `claude mcp add --transport http bantou-center ${url} \\\n  --header 'Authorization: ${auth}'`,
         };
       }
-      case "center_parse_connect":
-        return parseConnect((args as { text: string }).text);
       case "center_connection": {
         // The same order as `center_mcp.rs::select_target`: the own center, then the server (IP), then an old pasted remote.
         const server = this.center.enabled ? undefined : this.center.server;
+        // With `server.token` the center is reached with that Bearer; without it, by the key the center hands out (as before).
+        const bearer = !!server?.token;
         const remote = this.center.enabled || server ? undefined : this.center.remote;
         const url = server
           ? `http://${server.host}:${server.port ?? 7910}/mcp`
@@ -827,7 +827,7 @@ export class MockBantou {
               : undefined;
         if (!url) return { connected: false, lastError: "接続先が無い（center を起動するか、server の IP を入れる）" };
         const source = server ? "server" : remote ? "remote" : "sidecar";
-        if (server && this.centerKeyRefused) return { url, source, connected: false, lastError: this.centerKeyRefused };
+        if (server && !bearer && this.centerKeyRefused) return { url, source, connected: false, lastError: this.centerKeyRefused };
         return this.centerReachable
           ? { url, source, connected: true }
           : { url, source, connected: false, lastError: `${url} に接続できない: mock` };
@@ -1004,37 +1004,3 @@ function defaultIp(ips: string[]): string {
 }
 
 const MOCK_IPS = ["192.168.1.204", "100.64.0.9", "127.0.0.1", "fd7a::5"];
-
-/** Mock of `center_parse_connect`: mcp.json or `claude mcp add`; rejects with a message like the Rust side. */
-function parseConnect(text: string): { url: string; token?: string } {
-  const t = text.trim();
-  if (!t) throw "接続設定が空";
-  const bearer = (v: unknown) => {
-    const m = /^bearer\s+(.+)$/i.exec(String(v ?? "").trim());
-    return m ? m[1].trim() : undefined;
-  };
-  const url = (u: string) => {
-    if (!/^https?:\/\/[^/]+/.test(u)) throw `url は http(s):// で始まるホスト付きのものだけ: ${u}`;
-    return /^https?:\/\/[^/]+\/?$/.test(u) ? u.replace(/\/?$/, "/mcp") : u;
-  };
-  if (t.startsWith("{")) {
-    let v: Record<string, any>;
-    try {
-      v = JSON.parse(t);
-    } catch (e) {
-      throw `JSON として読めない: ${String(e)}`;
-    }
-    const servers = (v.mcpServers ?? v.servers ?? {}) as Record<string, any>;
-    const entry = servers["bantou-center"] ?? Object.values(servers).find((e) => e?.url) ?? (v.url ? v : undefined);
-    if (!entry?.url) throw "接続設定に url を持つサーバーが見つからない";
-    const h = Object.entries((entry.headers ?? {}) as Record<string, unknown>).find(([k]) => k.toLowerCase() === "authorization");
-    return { url: url(String(entry.url)), token: bearer(h?.[1]) };
-  }
-  if (t.startsWith("claude") || t.includes("mcp add")) {
-    const u = /https?:\/\/[^\s'"]+/.exec(t)?.[0];
-    if (!u) throw "コマンドに url（http:// か https://）が見つからない";
-    const a = /Authorization:\s*Bearer\s+([^'"\s]+)/i.exec(t);
-    return { url: url(u), token: a?.[1] };
-  }
-  throw "mcp.json 形式（{ \"mcpServers\": ... }）か claude mcp add コマンドを貼る";
-}

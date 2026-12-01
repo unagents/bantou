@@ -8,7 +8,6 @@ import {
   centerIpStatus,
   centerLocalIps,
   centerGetSettings,
-  centerParseConnect,
   centerRegenerateToken,
   centerSetSettings,
   centerStatus,
@@ -16,7 +15,7 @@ import {
 import { isRemoteOnly } from "../composables/centerRole";
 import { draftError, draftOf, emptyDraft, toCenterUpdate, type SettingsDraft } from "../composables/sessionInstructions";
 import { cloneGuardrailDraft, guardrailDraftError, guardrailDraftOf, guardrailUpdate, type GuardrailRow } from "../composables/guardrailSchemas";
-import type { CenterConnectSnippets, CenterConnection, CenterIpStatus, CenterParsedConnect, CenterSettings, CenterStatus } from "../types";
+import type { CenterConnectSnippets, CenterConnection, CenterIpStatus, CenterSettings, CenterStatus } from "../types";
 
 const open = defineModel<boolean>("open", { required: true });
 const toast = useToast();
@@ -67,13 +66,14 @@ async function load() {
   error.value = null;
   try {
     settings.value = await centerGetSettings();
+    pendingPort.value = "";
+    pendingToken.value = "";
     baseline.value = snapshot(settings.value);
     remoteOnly.value = isRemoteOnly(settings.value);
     if (webMode) {
       await refreshConnection();
       return;
     }
-    await showSavedRemote(settings.value);
   } catch (e) {
     error.value = String(e);
   }
@@ -83,8 +83,8 @@ async function load() {
   await Promise.all([refreshStatus(), loadLocalIps(), loadIpStatus(), loadCommon(), remoteOnly.value && settings.value?.server ? refreshConnection() : Promise.resolve()]);
 }
 
-// Center-wide settings (instructions, reference folders): kept by the connected center (own sidecar or the
-// pasted remote), not in this PC's settings.json, so other desktops see the same values. Read and saved
+// Center-wide settings (instructions, reference folders): kept by the connected center (own sidecar or a saved
+// old-format remote), not in this PC's settings.json, so other desktops see the same values. Read and saved
 // through the center's tools, with the same form as a session's project settings.
 const common = ref<SettingsDraft>(emptyDraft());
 const commonBaseline = ref<SettingsDraft | null>(null);
@@ -101,7 +101,7 @@ const commonDirty = computed(
 );
 // The reference folders are left out of the form (and the update) while remoteOnly: a value in the draft is neither checked nor sent.
 const commonProblem = computed(() => draftError(remoteOnly.value ? { ...common.value, addDirs: [] } : common.value) ?? guardrailDraftError(guardrail.value));
-// The folder dialog picks on this PC: right for the own sidecar, not for a pasted remote center.
+// The folder dialog picks on this PC: right for the own sidecar, not for a saved old-format remote center.
 const commonCanPick = computed(() => !!settings.value?.enabled);
 async function loadCommon() {
   commonError.value = null;
@@ -272,85 +272,33 @@ async function regenerateToken() {
 // The key is asked for by the host app on the first connection and never shown here.
 const DEFAULT_SERVER_PORT = 7910;
 const serverHost = computed(() => settings.value?.server?.host ?? "");
-const serverPort = computed(() => (settings.value?.server?.port ? String(settings.value.server.port) : ""));
-function setServer(host: string, port: string) {
+// While the IP is empty there is no `server` to hold the other two fields: what was typed waits here (not saved) and
+// joins the `server` the moment an IP is entered.
+const pendingPort = ref("");
+const pendingToken = ref("");
+const serverPort = computed(() =>
+  settings.value?.server ? (settings.value.server.port ? String(settings.value.server.port) : "") : pendingPort.value,
+);
+const serverToken = computed(() => (settings.value?.server ? (settings.value.server.token ?? "") : pendingToken.value));
+function setServer(host: string, port: string, token: string) {
   if (!settings.value) return;
   const h = host.trim();
   const p = port.trim();
-  // No IP: no server (a port alone names nothing).
-  settings.value.server = h ? { host: h, ...(p && Number(p) !== DEFAULT_SERVER_PORT ? { port: Number(p) } : {}) } : undefined;
+  const t = token.trim();
+  // No IP: no server (a port or a token alone names nothing); they are kept in the pending fields. An empty token has no key: the center's key is used.
+  pendingPort.value = h ? "" : p;
+  pendingToken.value = h ? "" : t;
+  settings.value.server = h
+    ? { host: h, ...(p && Number(p) !== DEFAULT_SERVER_PORT ? { port: Number(p) } : {}), ...(t ? { token: t } : {}) }
+    : undefined;
 }
 const serverPortError = computed(() => {
   const p = settings.value?.server?.port;
   return p === undefined || (Number.isInteger(p) && p >= 1 && p <= 65535) ? null : "port は 1〜65535";
 });
 
-// Another host's center, the form of earlier versions: a pasted connection snippet gives the URL and token.
-const pasteText = ref("");
-const parsed = ref<CenterParsedConnect | null>(null);
-const parseError = ref<string | null>(null);
-let parseSeq = 0;
-async function onPaste(text: string) {
-  pasteText.value = text;
-  const seq = ++parseSeq;
-  if (!text.trim()) {
-    parsed.value = null;
-    parseError.value = null;
-    return;
-  }
-  try {
-    const r = await centerParseConnect(text);
-    if (seq !== parseSeq) return;
-    parsed.value = r;
-    parseError.value = null;
-    if (settings.value) settings.value.remote = { url: r.url, ...(r.token ? { token: r.token } : {}) };
-  } catch (e) {
-    if (seq !== parseSeq) return;
-    parsed.value = null;
-    parseError.value = String(e);
-  }
-}
-
-// The field often holds a complete connection already (the saved remote is filled in when the dialog opens). A paste
-// with the caret in it would be inserted into that text and break the JSON, so the new connection could not be saved
-// without emptying the field first. When the text parses as a whole and nothing is selected, the paste replaces it.
-function onPasteEvent(e: ClipboardEvent) {
-  const el = e.target as HTMLTextAreaElement;
-  const text = e.clipboardData?.getData("text") ?? "";
-  if (!text.trim() || !parsed.value || el.selectionStart !== el.selectionEnd) return;
-  e.preventDefault();
-  void onPaste(text);
-}
-
-// With the center off and a saved remote, open with the paste field filled by it (mcp.json form) and parsed.
-// The saved remote stays as it is, so the draft equals the baseline and save stays disabled.
-async function showSavedRemote(s: CenterSettings) {
-  const seq = ++parseSeq;
-  parsed.value = null;
-  parseError.value = null;
-  pasteText.value = "";
-  if (s.enabled || !s.remote) return;
-  const entry = {
-    type: "http",
-    url: s.remote.url,
-    ...(s.remote.token ? { headers: { Authorization: `Bearer ${s.remote.token}` } } : {}),
-  };
-  const text = JSON.stringify({ mcpServers: { "bantou-center": entry } }, null, 2);
-  pasteText.value = text;
-  try {
-    const r = await centerParseConnect(text);
-    if (seq === parseSeq) parsed.value = r;
-  } catch (e) {
-    if (seq === parseSeq) parseError.value = String(e);
-  }
-}
-
 function clearRemote() {
   if (settings.value) settings.value.remote = undefined;
-  pasteText.value = "";
-  parsed.value = null;
-  parseError.value = null;
-  parseSeq++;
 }
 
 // The desktop talks to another host's center and runs no sidecar of its own: center off with a remote set,
@@ -531,7 +479,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         <!-- Everything below is this host's center: hidden (not reset) while it is off. -->
         <div v-if="settings.enabled" class="flex flex-col gap-4" data-testid="center-own-section">
         <p v-if="attached" class="text-cork-muted text-xs" data-testid="center-attached-fields-note">
-          今つないでいるのは bantou-center の center なので、この app が起こす center の項目（port・IP・token・workspace・claudePath）は変えられない。bantou-center の設定は、その menu bar の「設定の file を開く」で変える
+          今つないでいるのは bantou-center の center なので、この app が起こす center の項目（port・IP・token・workspace・claudePath）は変えられない。bantou-center の設定は、その menu bar の「設定」で変える
         </p>
         <fieldset :disabled="attached" class="min-w-0" data-testid="center-own-port-fields">
         <div class="flex gap-3">
@@ -616,29 +564,36 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         <div v-else class="flex flex-col gap-2" data-testid="center-remote-section">
           <span class="text-sm font-semibold">server の center（bantou-center）に接続</span>
           <p class="text-cork-muted text-xs">
-            bantou-center が動いている host の IP を入れる（同じ PC なら 127.0.0.1）。port は center 側で変えた時だけ入れる。初めてつないだ時に center が鍵を渡し、この PC が覚える（center 側の設定「鍵を渡す IP の範囲」にこの PC の IP が入っている事）
+            bantou-center が動いている host の IP を入れる（同じ PC なら 127.0.0.1）。port は center 側で変えた時だけ入れる。bearer を入れればその token で接続する。空なら、初めてつないだ時に center が鍵を渡し、この PC が覚える（center 側の設定「鍵を渡す IP の範囲」にこの PC の IP が入っている事）
           </p>
-          <div class="flex items-start gap-2">
-            <UFormField label="IP" class="flex-1">
-              <UInput
-                :model-value="serverHost"
-                placeholder="192.168.1.200"
-                class="w-full font-mono"
-                data-testid="center-server-host"
-                @update:model-value="setServer(String($event), serverPort)"
-              />
-            </UFormField>
-            <UFormField label="port（変えた時だけ）" :error="serverPortError ?? undefined">
-              <UInput
-                :model-value="serverPort"
-                :placeholder="String(DEFAULT_SERVER_PORT)"
-                class="w-28 font-mono"
-                inputmode="numeric"
-                data-testid="center-server-port"
-                @update:model-value="setServer(serverHost, String($event))"
-              />
-            </UFormField>
-          </div>
+          <UFormField label="IP">
+            <UInput
+              :model-value="serverHost"
+              placeholder="192.168.1.200"
+              class="w-full font-mono"
+              data-testid="center-server-host"
+              @update:model-value="setServer(String($event), serverPort, serverToken)"
+            />
+          </UFormField>
+          <UFormField label="bearer（空なら鍵で接続）">
+            <UInput
+              :model-value="serverToken"
+              class="w-full font-mono"
+              autocomplete="off"
+              data-testid="center-server-token"
+              @update:model-value="setServer(serverHost, serverPort, String($event))"
+            />
+          </UFormField>
+          <UFormField label="port（空なら 7910）" :error="serverPortError ?? undefined">
+            <UInput
+              :model-value="serverPort"
+              :placeholder="String(DEFAULT_SERVER_PORT)"
+              class="w-28 font-mono"
+              inputmode="numeric"
+              data-testid="center-server-port"
+              @update:model-value="setServer(serverHost, String($event), serverToken)"
+            />
+          </UFormField>
           <div v-if="remoteOnly && settings.server && connection && !connection.connected && connection.lastError" class="flex items-start gap-2">
             <p class="text-cork-danger-text flex-1 text-xs whitespace-pre-wrap" data-testid="center-server-error">{{ connection.lastError }}</p>
             <UButton
@@ -652,13 +607,6 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
               @click="refreshConnection(true)"
             />
           </div>
-          <p v-if="settings.server && settings.remote" class="text-cork-muted text-xs" data-testid="center-server-over-remote">
-            IP と下の接続設定の両方がある時は、IP の方に接続する
-          </p>
-          <span class="text-sm font-semibold">以前の形式: 接続設定の貼り付け</span>
-          <p class="text-cork-muted text-xs">
-            相手の設定画面でコピーした接続設定（mcp.json か claude mcp add）を貼る。保存すると sidecar ではなくこちらに接続する
-          </p>
           <div v-if="remoteOnly" class="flex items-center gap-2" data-testid="center-remote-only-hint">
             <UButton
               size="xs"
@@ -670,22 +618,6 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
               @click="settings.enabled = true"
             />
             <span class="text-cork-muted text-xs">この PC で center を起動する。接続先の設定は保持される（保存で起動）</span>
-          </div>
-          <UTextarea
-            :model-value="pasteText"
-            :rows="4"
-            class="w-full font-mono"
-            placeholder="{ &quot;mcpServers&quot;: ... } または claude mcp add --transport http ..."
-            data-testid="center-remote-paste"
-            @update:model-value="onPaste(String($event))"
-            @paste="onPasteEvent"
-          />
-          <p v-if="parseError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-remote-error">
-            {{ parseError }}
-          </p>
-          <div v-if="parsed" class="text-xs" data-testid="center-remote-parsed">
-            <div>URL: <span class="font-mono" data-testid="center-remote-parsed-url">{{ parsed.url }}</span></div>
-            <div data-testid="center-remote-parsed-token">token: {{ parsed.token ? "あり" : "なし（401 になる）" }}</div>
           </div>
           <div v-if="settings.remote" class="flex items-center gap-2 text-xs" data-testid="center-remote-current">
             <span class="text-cork-muted">接続先:</span>

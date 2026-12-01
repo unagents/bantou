@@ -25,7 +25,7 @@ pub enum TargetSource {
     /// The sidecar center this app starts.
     Sidecar,
     /// `server` from the settings: a center running as a server (bantou-center), named by its IP. Its credential is
-    /// the key the center hands out (`center_key.rs`).
+    /// the key the center hands out (`center_key.rs`), or the bearer typed with it.
     Server,
 }
 
@@ -35,6 +35,8 @@ pub struct Target {
     /// Bearer token to send. None: send no Authorization header.
     pub token: Option<String>,
     pub source: TargetSource,
+    /// The token was typed by the user for a `server` (bearer in the settings): the center's key is neither asked for nor used.
+    pub user_token: bool,
 }
 
 /// A connection URL in its one canonical form: repeated slashes in the path collapse to one, a
@@ -109,7 +111,7 @@ pub fn server_url(host: &str, port: u32) -> String {
 }
 
 /// Where to connect: our own sidecar when the center is enabled (a stored `server` / `remote` is kept but
-/// ignored), else the stored `server` (its key is added by `target`), else the stored `remote` of an earlier
+/// ignored), else the stored `server` (its token when it has one, else the key added by `target`), else the stored `remote` of an earlier
 /// version if any, else nowhere.
 pub fn select_target(s: &CenterSettings) -> Option<Target> {
     if s.enabled {
@@ -117,12 +119,13 @@ pub fn select_target(s: &CenterSettings) -> Option<Target> {
             url: sidecar_url(s.port),
             token: Some(s.token.clone()).filter(|t| !t.is_empty()),
             source: TargetSource::Sidecar,
+            user_token: false,
         });
     }
     if let Some(v) = &s.server {
-        return Some(Target { url: server_url(&v.host, v.port()), token: None, source: TargetSource::Server });
+        return Some(Target { url: server_url(&v.host, v.port()), token: v.token.clone(), source: TargetSource::Server, user_token: v.token.is_some() });
     }
-    s.remote.as_ref().map(|r| Target { url: normalize_remote(&r.url), token: r.token.clone(), source: TargetSource::Remote })
+    s.remote.as_ref().map(|r| Target { url: normalize_remote(&r.url), token: r.token.clone(), source: TargetSource::Remote, user_token: false })
 }
 
 #[derive(Debug, Serialize)]
@@ -250,7 +253,7 @@ mod tests {
         // LAUNCHER_URL is process-wide: a parallel test that records this very URL as the own sidecar would add the
         // launcher header here, so hold the lock those tests take (none of them leaves the URL set).
         let _g = LAUNCHER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let t = Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("tok".into()), source: TargetSource::Sidecar };
+        let t = Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("tok".into()), source: TargetSource::Sidecar, user_token: false };
         let g = graphql_target_of(&t).unwrap();
         assert_eq!(g.url, "http://127.0.0.1:7920/graphql");
         assert_eq!(g.headers.get("authorization").map(String::as_str), Some("Bearer tok"));
@@ -260,7 +263,7 @@ mod tests {
 
     #[test]
     fn graphql_target_debug_does_not_show_the_header_values() {
-        let t = Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("tok-SECRET".into()), source: TargetSource::Sidecar };
+        let t = Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("tok-SECRET".into()), source: TargetSource::Sidecar, user_token: false };
         let shown = format!("{:?}", graphql_target_of(&t).unwrap());
         assert!(!shown.contains("tok-SECRET") && !shown.contains("Bearer"), "{shown}");
         assert!(shown.contains("authorization") && shown.contains("/graphql"), "{shown}");
@@ -269,7 +272,7 @@ mod tests {
     #[test]
     fn graphql_target_carries_the_launcher_key_only_for_the_own_sidecar() {
         let _g = LAUNCHER_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let own = Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("tok".into()), source: TargetSource::Sidecar };
+        let own = Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("tok".into()), source: TargetSource::Sidecar, user_token: false };
         let other = Target { url: "http://10.0.0.2:7920/mcp".into(), ..own.clone() };
         set_launcher_url(Some(own.url.clone()));
         let a = graphql_target_of(&own).unwrap();
@@ -290,7 +293,7 @@ mod tests {
         let t = select_target(&CenterSettings { port: 7920, ..settings(true, None) }).unwrap();
         assert_eq!(
             t,
-            Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("sidecar-token-123".into()), source: TargetSource::Sidecar }
+            Target { url: "http://127.0.0.1:7920/mcp".into(), token: Some("sidecar-token-123".into()), source: TargetSource::Sidecar, user_token: false }
         );
     }
 
@@ -327,7 +330,7 @@ mod tests {
     fn target_server_is_the_ip_with_the_default_or_the_changed_port_and_carries_no_token() {
         use crate::center::CenterServer;
         let with = |enabled: bool, host: &str, port: Option<u32>, remote: Option<&str>| CenterSettings {
-            server: Some(CenterServer { host: host.into(), port }),
+            server: Some(CenterServer { host: host.into(), port, token: None }),
             ..settings(enabled, remote)
         };
         let t = select_target(&with(false, "192.168.1.200", None, None)).unwrap();
@@ -341,6 +344,24 @@ mod tests {
         assert_eq!(select_target(&with(false, "10.0.0.1", None, Some("http://other:7910/mcp"))).unwrap().source, TargetSource::Server);
         assert_eq!(select_target(&with(true, "10.0.0.1", None, None)).unwrap().source, TargetSource::Sidecar);
         assert_eq!(serde_json::to_value(TargetSource::Server).unwrap(), "server");
+    }
+
+    #[test]
+    fn a_server_with_a_token_uses_it_as_the_bearer_and_skips_the_key() {
+        use crate::center::CenterServer;
+        let with = |token: Option<&str>| CenterSettings {
+            server: Some(CenterServer { host: "10.0.0.1".into(), port: None, token: token.map(str::to_string) }),
+            ..settings(false, None)
+        };
+        let t = select_target(&with(Some("typed"))).unwrap();
+        assert_eq!((t.source, t.token.as_deref(), t.user_token), (TargetSource::Server, Some("typed"), true));
+        assert!(!crate::center_key::applies(&t, false) && !crate::center_key::applies(&t, true));
+        let t = select_target(&with(None)).unwrap();
+        assert_eq!((t.token.as_deref(), t.user_token), (None, false));
+        assert!(crate::center_key::applies(&t, false));
+        // the own center still wins
+        let on = CenterSettings { enabled: true, ..with(Some("typed")) };
+        assert_eq!(select_target(&on).unwrap().source, TargetSource::Sidecar);
     }
 
     #[test]

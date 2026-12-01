@@ -220,6 +220,8 @@ export interface CenterServerTarget {
   host: string;
   /** Only when the center's port was changed from the default (7910). */
   port?: number;
+  /** Bearer token of the center. Trimmed; absent when empty (the key the center hands out is used then). */
+  token?: string;
 }
 
 /** Mirror of `src-tauri/src/center.rs::CenterRemote`. */
@@ -236,12 +238,6 @@ export interface CenterConnectSnippets {
   url: string;
   mcpJson: string;
   claudeCode: string;
-}
-
-/** Mirror of `src-tauri/src/center_snippet.rs::ParsedConnect`. */
-export interface CenterParsedConnect {
-  url: string;
-  token?: string;
 }
 
 /** Mirror of `src-tauri/src/center.rs::CenterStatus`. */
