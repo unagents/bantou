@@ -190,7 +190,7 @@ test("subscription remotesChanged: 実の RemoteManager・tracker につなぐ�
   const { h, events, active, url } = await boot();
   let t = 1_000_000;
   const tracker = createWorkerTracker({ now: () => t, silentMs: 60_000 });
-  const link = { launch: async () => {}, requestServerInfo: async () => {} } as unknown as ServerLink;
+  const link = { launch: async () => {}, requestServerInfo: async () => {}, sendCenterInfo: async () => {}, onCenterInfoRequest: () => {} } as unknown as ServerLink;
   const manager = createRemoteManager({
     link,
     store: { load: async () => [], save: async () => {} },

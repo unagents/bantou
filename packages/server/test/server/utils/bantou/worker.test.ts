@@ -280,3 +280,93 @@ test("worker: reply の起こし直しは state.json の session / cap / ws / mo
     await r.cleanup();
   }
 });
+
+// -- protocol 2.1.0: center の居場所（候補）を tracker に渡す ---------------------------------
+
+const CENTER_A = { hosts: ["192.168.1.200", "fd00::5"], port: 7910, token: "derived a" };
+const CENTER_B = { hosts: ["10.0.0.5"], port: 7910, token: "derived a" };
+
+test("worker 2.1.0: tracker の候補は、繋ぐたびに「覚えている最新の center → launch の時の center → 無ければ空（ws 1 個）」。state.json に center の名前とその時の center を持つ", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const book = new Map<string, typeof CENTER_A>();
+    const reached: string[] = [];
+    const unreachable: string[] = [];
+    r.deps.centers = { get: (n) => book.get(n), reached: (n) => void reached.push(n), unreachable: (n) => void unreachable.push(n) };
+    await createWorkerJob(r.deps, { ...r.input, centerName: "center-1", center: CENTER_A }, "launch").start();
+    const o = r.trackers[0]!.opts;
+    assert.equal(o.ws, "ws://127.0.0.1:1/center", "ws 1 個も渡す（候補が無い時の唯一の候補）");
+    // 覚えが無い間は launch の時の center（IPv6 は []、token は encode）
+    assert.deepEqual(o.urls?.(), ["ws://192.168.1.200:7910/ws/worker?token=derived%20a", "ws://[fd00::5]:7910/ws/worker?token=derived%20a"]);
+    // center-info で覚えが置き換わると、次に引いた時から新しい候補
+    book.set("center-1", CENTER_B);
+    assert.deepEqual(o.urls?.(), ["ws://10.0.0.5:7910/ws/worker?token=derived%20a"]);
+    // 繋がった・全部に繋げない は、center の名前で daemon へ知らせる
+    o.onOpen?.();
+    o.onUnreachable?.();
+    assert.deepEqual([reached, unreachable], [["center-1"], ["center-1"]]);
+    const st = await readState(r.input.dir);
+    assert.equal(st?.center_name, "center-1");
+    assert.deepEqual(st?.center, CENTER_A);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker 2.1.0: center の無い launch（旧い center）は候補が空 = ws 1 個で今までどおり。全部に繋げなくても center へは聞き直さない", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const unreachable: string[] = [];
+    r.deps.centers = { get: () => undefined, unreachable: (n) => void unreachable.push(n) };
+    await createWorkerJob(r.deps, { ...r.input, centerName: "old-center" }, "launch").start();
+    const o = r.trackers[0]!.opts;
+    assert.deepEqual(o.urls?.(), []);
+    assert.equal(o.ws, "ws://127.0.0.1:1/center");
+    o.onUnreachable?.();
+    assert.deepEqual(unreachable, []);
+    const st = await readState(r.input.dir);
+    assert.equal(st?.center_name, "old-center");
+    assert.equal(st?.center, undefined);
+    // centers を渡さない deps（覚え無し）でも動く
+    delete r.deps.centers;
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    assert.deepEqual(r.trackers[1]!.opts.urls?.(), []);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker 2.1.0: reply の起こし直しは state の center の名前と center を引き継ぎ、覚えている最新の候補で繋ぐ。旧い state（center の名前が無い）は reply の送り主を center の名前にする", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const book = new Map<string, typeof CENTER_A>();
+    r.deps.centers = { get: (n) => book.get(n) };
+    await createWorkerJob(r.deps, { ...r.input, centerName: "center-1", center: CENTER_A }, "launch").start();
+    // 起こし直しの前に center の address が変わった（center-info で覚えが置き換わった）
+    book.set("center-1", CENTER_B);
+    const again = await resumeInput(r.input.dir, "A案で", "someone-else");
+    assert.equal(again?.centerName, "center-1", "state の center の名前が勝つ");
+    assert.deepEqual(again?.center, CENTER_A);
+    await createWorkerJob(r.deps, again!, "reply").start();
+    assert.deepEqual(r.trackers[1]!.opts.urls?.(), ["ws://10.0.0.5:7910/ws/worker?token=derived%20a"], "launch の時の宛先ではなく、最新の候補");
+
+    // 旧い版が書いた state（ws だけ）
+    const old = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+    try {
+      await createWorkerJob(old.deps, old.input, "launch").start();
+      const a1 = await resumeInput(old.input.dir, "x");
+      assert.equal(a1?.centerName, undefined);
+      assert.equal(a1?.center, undefined);
+      const a2 = await resumeInput(old.input.dir, "x", "center-9");
+      assert.equal(a2?.centerName, "center-9");
+      old.deps.centers = { get: (n) => (n === "center-9" ? CENTER_B : undefined) };
+      await createWorkerJob(old.deps, a2!, "reply").start();
+      assert.deepEqual(old.trackers[1]!.opts.urls?.(), ["ws://10.0.0.5:7910/ws/worker?token=derived%20a"]);
+      assert.equal(old.trackers[1]!.opts.ws, "ws://127.0.0.1:1/center");
+    } finally {
+      await old.cleanup();
+    }
+  } finally {
+    await r.cleanup();
+  }
+});

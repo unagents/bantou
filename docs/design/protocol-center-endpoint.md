@@ -1,6 +1,6 @@
 # 設計: worker が状況を書く時の「center の居場所」の解き方（bantou protocol 2.1.0 案）
 
-- 状態: 設計案（実装前）。未決は 8 章。
+- 状態: 決定済み（2026-12-02。8 章）。実装は branch `feat/protocol-center-endpoint`。2〜4 章の「未決」「推奨」の語は案の時点の物で、決定は 8 章が正。
 - 基準: `origin/develop` 70e14b2。行番号はこの commit の物。
 - 変えない事（利用者の決定）: worker の状況の書き込みは center の `/ws/worker` へ直接。agent-messenger には流さない。
 
@@ -161,17 +161,41 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 | `packages/ui` | 画面の部品の追加は要らない。`SettingsDialog.vue` の説明文だけ（「接続設定の IP」は接続設定の host にだけ効く、と書く） |
 | docs | `docs/protocol.md`（版・`ws` の段）、`packages/center/README.md`、`packages/protocol/README.md`、`packages/server` の README |
 
-## 8. 未決（利用者が決める点）
+## 8. 決定（2026-12-02）
 
-| # | 点 | 案 | 推奨 |
+利用者は「推奨の形で実装に進める」と承諾した。Q1〜Q10 は下の通りに決まった（master-cap が推奨どおりに決定）。
+
+| # | 点 | 決定 | 実装での形 |
 |---|---|---|---|
-| Q1 | どの案にするか | 案 1 / 案 2 / 案 3（2.3） | 案 2（launch にも `center` を載せる） |
-| Q2 | 候補の試し方 | A. 同時に試して最初に開いた 1 本 / B. 順に試す（1 個あたりの待ちの上限の値を決める必要が在る） | A（新しい値が要らない） |
-| Q3 | server からの聞き直し（案 3 の要素）を足すか | 足す: 覚えている候補の全部に届かない時、server が center へ `center-info` を聞く（項目無し）。center は `center` 入りで答える / 足さない: center からの知らせ直しだけ | 足す。center が知らせ直せなかった場合（server が止まっていた間の変化）を server の側から直せる。聞き直す頻度を絞る値が要るなら、その値は別に決める |
-| Q4 | center の設定の `publicHost` を残すか | 残す（手で足す候補。NAT の外側の address や DNS 名を書ける）/ 消す | 残す。desktop は書かない。DNS 名は利用者が自分で書いた時だけ使う |
-| Q5 | 旧い server 向けの `ws` 1 個の host | `publicHost` が在ればそれ、無ければ候補の先頭 / 常に候補の先頭 | 前者。旧い server は 1 個しか試せないので、届かない時に利用者が直せる手段を残す |
-| Q6 | token を URL に載せない形（5 章）を今回入れるか | 入れる（ws の受け口と tracker の両方を変える。旧い server 向けに今の形も残す）/ 今回は入れない | 今回は入れない。漏れた時に出来る事が 1 行の書き込みに限られる。別の件として扱う |
-| Q7 | launch の `schema` の URL（H5）を同じ仕組みで直すか | 今回は直さない（host は Q5 と同じ決め方）/ 直す | 今回は直さない。URL を使うのは openspec の server で、bantou の server と別の機械に居うる。誰が解くかから決め直す必要が在る |
-| Q8 | center が自分の address の変化を見つける方法 | 既存の 5 秒の見直し（`remotes.ts:23`）に相乗りして interface を比べる / launch の時だけ集める（変化の知らせ直しは無し）/ 新しい間隔を決める | 相乗り（新しい値が要らない） |
-| Q9 | `center-info` を送る相手 | 控え（`remotes.json`）に在る server / broker に居る protocol `bantou` の server 全部 | 控えに在る server。worker を起こした事の無い server には要らない |
-| Q10 | 届かない事を見えるようにするか（H2） | log だけ（server: 候補の全部に届かない。center: 繋がれた時に受けた側の address）/ 画面にも出す（「1 回も届いていない」を「止まった」と分ける） | 今回は log だけ。画面は別の件 |
+| Q1 | どの案にするか | 案 2。launch にも `center` を載せる | launch の任意項目 `center`（`hosts`・`port`・`token`）と、message `center-info`（center → server）。server は center の名前（送り主）ごとに最新の `center` を 1 個覚える |
+| Q2 | 候補の試し方 | A。候補の全部へ同時に繋ぎ、最初に開いた 1 本を使う。1 個あたりの待ちの値は足さない | tracker は開いた 1 本以外を閉じる。開けなかった候補は、既存の繋ぎ直しの間隔（5 秒）で試し直す。OS の待ちで返らない候補は、その試行が終わるまで重ねて開かない |
+| Q3 | server からの聞き直し | 足す。頻度を絞る値は足さない。契機は値の要らない 2 つだけ | server が `center-info`（`center` 無し）を center へ送る。契機は (1) server の起動時（覚えている center の全部へ 1 回ずつ）、(2) 覚えている候補の全部に繋げなかった時に 1 回（その center に 1 回繋がるか、覚えている候補が変わるまで、聞き直さない）。center は、控え（`remotes.json`）に在る server にだけ `center` 入りで答える |
+| Q4 | center の設定の `publicHost` | 残す（手で足す候補） | 在れば候補の先頭に足す。無くても動く。DNS 名は利用者が自分で書いた時だけ入る。desktop が `publicHost` を書かなくする変更は別のまとまり（desktop / ui） |
+| Q5 | 旧い server 向けの `ws` 1 個の host | `publicHost` が在ればそれ、無ければ候補の先頭 | `workerHostOf`（`ws` と launch の `schema` の URL の host） |
+| Q6 | token を URL に載せない形 | 今回は入れない | 変更なし。別の件 |
+| Q7 | launch の `schema` の URL（H5） | 今回は直さない | host は Q5 と同じ決め方（1 個）。**限界として残る**: `schema` の URL は候補を試さないので、その 1 個に届かない所からは schema server に届かない。`publicHost` を書けば、その host に固定できる |
+| Q8 | address の変化の見つけ方 | 既存の 5 秒の見直し（`remotes.ts` の `SUMMARY_CHECK_MS`）に相乗り | 見直しのたびに候補を集め直し、前に知らせた物と違えば `center-info` を送る |
+| Q9 | `center-info` を送る相手 | 控え（`remotes.json`）に在る server | center の起動時（控えを読んだ後）と、address の変化の時 |
+| Q10 | 届かない事の見せ方（H2） | log だけ | server: 「候補の全部に繋げない」と候補の host・port。center: 繋がれた時に、受けた側の address。画面は別の件 |
+
+### 8.1 実装で決めた細部（設計の範囲の中）
+
+| 事 | 形 |
+|---|---|
+| 形の数 | 7 → 9（`center-info` の知らせ、`center-info` の聞き直し） |
+| `center` の形が崩れた launch | launch と見なさない（`schema` と同じ扱い） |
+| `center` の無い launch を、`center` を覚えている center から受けた時 | その center の覚えを消す（旧い center に戻った。`ws` 1 個で動く） |
+| 旧い `state.json`（center の名前が無い）の起こし直し | answer / approve / reject の送り主の名前を center の名前として使う（覚えが在れば新しい候補で繋ぐ。無ければ `ws` 1 個） |
+| server の覚えの保存 | `<workspace>/centers.json`（0600。`state.json`・`pending-jobs.json` と同じ流儀で、派生 token が生で入る） |
+| `hosts` の IPv6 | `[]` を付けない IP の文字列で運ぶ。URL を組む側（server）が `[]` を付ける |
+| 版の違いの警告行 | 版が違う組（2.0.0 と 2.1.0）で、server が受ける本文に警告行が付かない事を、実 broker の test で固定した（`packages/server/test/server/utils/bantou/protocol-compat.test.ts`） |
+
+### 8.2 残した事（今回入れていない）
+
+| 事 | 理由 |
+|---|---|
+| desktop が `publicHost` を書かなくする・「接続設定の IP」を変えても center を再起動しない・設定画面の説明文 | desktop / ui のまとまり（別の branch）。それまでは、desktop の center は「接続設定の IP」が `publicHost` として候補の先頭に入る（他の候補も一緒に渡るので、H1 は直る） |
+| center が知らせ直せなかった `center-info` の送り直し | 間隔・回数の値が要る。launch に `center` が載る事と、server からの聞き直し（Q3）で補う |
+| 届かない事の画面への表示（H2） | Q10 |
+| token を URL に載せない形 | Q6 |
+| `schema` の URL の解き直し | Q7 |

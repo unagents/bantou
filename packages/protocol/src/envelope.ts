@@ -24,6 +24,33 @@ export interface SchemaDiscovery {
   headers: { Authorization: string };
 }
 
+/**
+ * Where the center is (protocol 2.1.0). The center declares it; the server keeps the latest one per center name (the sender).
+ * The worker's tracker opens `ws://<host>:<port>/ws/worker?token=<token>` (WORKER_WS_PATH) on every host at once and uses the first that opens.
+ */
+export interface CenterEndpoint {
+  /** Candidate addresses of the center, in the center's order. IP strings (IPv6 without brackets); a DNS name only when the user wrote one. At least one, each non-empty. */
+  hosts: string[];
+  /** The center's http port (1-65535). */
+  port: number;
+  /** Token of the worker ws (the derived token; the same value as in `ws`). Non-empty. */
+  token: string;
+}
+
+/** Path of the center's worker ws. Fixed by the protocol (not a field). */
+export const WORKER_WS_PATH = "/ws/worker" as const;
+
+/** The ws URL of one candidate host of `center`. An IPv6 address gets brackets. */
+export function centerWsUrl(center: Pick<CenterEndpoint, "port" | "token">, host: string): string {
+  const h = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `ws://${h}:${center.port}${WORKER_WS_PATH}?token=${encodeURIComponent(center.token)}`;
+}
+
+/** The ws URLs of all candidate hosts of `center`, in order, without duplicates. */
+export function centerWsUrls(center: CenterEndpoint): string[] {
+  return [...new Set(center.hosts.map((h) => centerWsUrl(center, h)))];
+}
+
 /** center -> server: start a worker for the cap `parent-id`. */
 export interface LaunchMessage extends MessageBase {
   callType: "invoke";
@@ -34,8 +61,10 @@ export interface LaunchMessage extends MessageBase {
   model?: string;
   /** The work to do. Non-empty. */
   prompt: string;
-  /** Destination of the center's ws. Non-empty. */
+  /** Destination of the center's ws: one URL. Required (a 2.0.0 server uses only this). A 2.1.0 server uses it only when `center` is absent. Non-empty. */
   ws: string;
+  /** Where the center is (2.1.0). Optional; absent in a launch of a 2.0.0 center. */
+  center?: CenterEndpoint;
   /** Where the center's schema server is. Optional. */
   schema?: SchemaDiscovery;
 }
@@ -88,6 +117,19 @@ export interface ServerInfoReply extends MessageBase {
   version: string;
 }
 
+/** center -> server (2.1.0): where the center is now. Sent when the center starts, when its addresses change, and as the answer to CenterInfoRequest. No answer. */
+export interface CenterInfoMessage extends MessageBase {
+  callType: "status";
+  order: "center-info";
+  center: CenterEndpoint;
+}
+
+/** server -> center (2.1.0): ask where the center is. The center answers with CenterInfoMessage. */
+export interface CenterInfoRequest extends MessageBase {
+  callType: "status";
+  order: "center-info";
+}
+
 /** Messages a server receives (center -> server). */
 export type ServerMessage =
   | LaunchMessage
@@ -95,10 +137,11 @@ export type ServerMessage =
   | AnswerMessage
   | ApproveMessage
   | RejectMessage
-  | ServerInfoMessage;
+  | ServerInfoMessage
+  | CenterInfoMessage;
 
-/** All 7 messages of the protocol. */
-export type BantouMessage = ServerMessage | ServerInfoReply;
+/** All 9 messages of the protocol. */
+export type BantouMessage = ServerMessage | ServerInfoReply | CenterInfoRequest;
 
 // -- ping ---------------------------------------------------------------------
 

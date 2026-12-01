@@ -69,3 +69,25 @@ test("findWorkerBySession: session-id の worker を workers/ から引く（壊
     await rm(ws, { recursive: true, force: true });
   }
 });
+
+test("state: center の名前と center（protocol 2.1.0）を持ち越す。旧い版の state（どちらも無い）もそのまま読める。形が崩れた center は不正", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-state-test-"));
+  try {
+    const center = { hosts: ["192.168.1.200", "fd00::5"], port: 7910, token: "derived" };
+    const st: WorkerState = { ...sample("w-1", "s-1"), center_name: "bantou-center-0123456789", center };
+    await writeState(dir, st);
+    assert.deepEqual(await readState(dir), st);
+    assert.equal((await stat(join(dir, "state.json"))).mode & 0o777, 0o600);
+    // 旧い版が書いた形
+    await writeState(dir, sample("w-1", "s-1"));
+    const old = await readState(dir);
+    assert.equal(old?.center_name, undefined);
+    assert.equal(old?.center, undefined);
+    await writeFile(join(dir, "state.json"), JSON.stringify({ ...sample("w-1", "s-1"), center: { hosts: [], port: 7910, token: "t" } }));
+    await assert.rejects(() => readState(dir), /state の形が不正/);
+    await writeFile(join(dir, "state.json"), JSON.stringify({ ...sample("w-1", "s-1"), center_name: "" }));
+    await assert.rejects(() => readState(dir), /state の形が不正/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

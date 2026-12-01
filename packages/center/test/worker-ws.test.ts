@@ -79,22 +79,34 @@ test("tokenMatches: 一致だけ通す。無い・違う・長さの違うもの
   assert.equal(tokenMatches(`${TOKEN}x`, TOKEN), false);
 });
 
-test("workerHostOf: ws と同じ元（publicHost 優先、無ければ loopback・wildcard 以外の bind、IPv6 は []）", () => {
-  assert.equal(workerHostOf({ bind: "127.0.0.1", publicHost: "10.0.0.5" }), "10.0.0.5");
-  assert.equal(workerHostOf({ bind: "192.168.1.9" }), "192.168.1.9");
-  assert.equal(workerHostOf({ bind: "0.0.0.0" }), undefined);
-  assert.equal(workerHostOf({ bind: "::1", publicHost: "fd00::5" }), "[fd00::5]");
+// interface の差し替え（この機械の実際の address に依らない）
+const NO_IFACES = () => ({});
+const IFACES = () => ({
+  lo0: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
+  utun4: [{ address: "100.64.0.9", family: "IPv4", internal: false }],
+  en0: [{ address: "192.168.1.200", family: "IPv4", internal: false }, { address: "fe80::1", family: "IPv6", internal: false }],
 });
 
-test("workerWsUrl: publicHost 優先。無ければ bind（loopback・wildcard 以外）。どちらも無ければ undefined。IPv6 は []、token は encode", () => {
-  assert.equal(workerWsUrl({ bind: "127.0.0.1", port: 7910, token: "t", publicHost: "10.0.0.5" }), `ws://10.0.0.5:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
-  assert.equal(workerWsUrl({ bind: "192.168.1.9", port: 7910, token: "a b" }), `ws://192.168.1.9:7910${WORKER_WS_PATH}?token=${workerTokenOf("a b")}`);
-  assert.equal(workerWsUrl({ bind: "127.0.0.1", port: 7910, token: "t" }), undefined);
-  assert.equal(workerWsUrl({ bind: "localhost", port: 7910, token: "t" }), undefined);
-  assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t" }), undefined);
-  assert.equal(workerWsUrl({ bind: "::", port: 7910, token: "t" }), undefined);
-  assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t", publicHost: "center.example" }), `ws://center.example:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
-  assert.equal(workerWsUrl({ bind: "::1", port: 7910, token: "t", publicHost: "fd00::5" }), `ws://[fd00::5]:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
+test("workerHostOf: publicHost が在ればそれ、無ければ候補の先頭（特定の bind はその 1 個、wildcard は interface の LAN の address が先）。候補が 0 個は undefined。IPv6 は []", () => {
+  assert.equal(workerHostOf({ bind: "127.0.0.1", publicHost: "10.0.0.5", interfaces: IFACES }), "10.0.0.5");
+  assert.equal(workerHostOf({ bind: "192.168.1.9", interfaces: IFACES }), "192.168.1.9");
+  assert.equal(workerHostOf({ bind: "0.0.0.0", interfaces: NO_IFACES }), undefined);
+  assert.equal(workerHostOf({ bind: "0.0.0.0", interfaces: IFACES }), "192.168.1.200", "publicHost が無ければ候補の先頭（LAN が先）");
+  assert.equal(workerHostOf({ bind: "0.0.0.0", publicHost: "100.64.0.9", interfaces: IFACES }), "100.64.0.9", "publicHost が在ればそれ");
+  assert.equal(workerHostOf({ bind: "127.0.0.1", interfaces: IFACES }), undefined, "loopback で待ち受けていれば interface の address は使わない");
+  assert.equal(workerHostOf({ bind: "::1", publicHost: "fd00::5", interfaces: IFACES }), "[fd00::5]");
+});
+
+test("workerWsUrl: host は workerHostOf（旧い server 向けの 1 個）。決まらなければ undefined。IPv6 は []、token は encode", () => {
+  assert.equal(workerWsUrl({ bind: "127.0.0.1", port: 7910, token: "t", publicHost: "10.0.0.5", interfaces: IFACES }), `ws://10.0.0.5:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
+  assert.equal(workerWsUrl({ bind: "192.168.1.9", port: 7910, token: "a b", interfaces: IFACES }), `ws://192.168.1.9:7910${WORKER_WS_PATH}?token=${workerTokenOf("a b")}`);
+  assert.equal(workerWsUrl({ bind: "127.0.0.1", port: 7910, token: "t", interfaces: IFACES }), undefined);
+  assert.equal(workerWsUrl({ bind: "localhost", port: 7910, token: "t", interfaces: IFACES }), undefined);
+  assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t", interfaces: NO_IFACES }), undefined);
+  assert.equal(workerWsUrl({ bind: "::", port: 7910, token: "t", interfaces: NO_IFACES }), undefined);
+  assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t", interfaces: IFACES }), `ws://192.168.1.200:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
+  assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t", publicHost: "center.example", interfaces: IFACES }), `ws://center.example:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
+  assert.equal(workerWsUrl({ bind: "::1", port: 7910, token: "t", publicHost: "fd00::5", interfaces: IFACES }), `ws://[fd00::5]:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
 });
 
 test("ws の口: token が合えば接続でき、1 行 = 1 text frame（連続も）で書かれた parent-id の最後の書き込みを記録する", async () => {
@@ -133,6 +145,46 @@ test("ws の口: Authorization: Bearer でも通る。token が違う・無い�
     await until(() => s.tracker.stateOf("pm1-cap") === "running");
     bearer.close();
   } finally {
+    await s.close();
+  }
+});
+
+// -- protocol 2.1.0: server の tracker（packages/server の実物）と ws の口をつなぐ ------------------
+// 新しい server × 新しい center（center の候補・派生 token）、新しい server × 旧い center（ws 1 個・派生 token）、旧い形の token（center の token そのまま）。
+
+test("互換: server の tracker が、center の候補（届かない候補 + 届く候補）・ws 1 個（派生 token）・旧い形の token のどれでも ws の口に書ける。token が違えば開かない", async () => {
+  const { createTracker } = (await import("../../server/server/utils/bantou/tracker")) as typeof import("../../server/server/utils/bantou/tracker");
+  const { centerWsUrls } = await import("@agent-hand/bantou-protocol");
+  const s = await start();
+  const trackers: Array<{ close(): void }> = [];
+  try {
+    const derived = workerTokenOf(TOKEN);
+    const legacyWs = `ws://127.0.0.1:${s.port}${WORKER_WS_PATH}`;
+    const write = async (parentId: string, o: { ws: string; urls?: () => string[] }): Promise<void> => {
+      const t = createTracker({ parentId, intervalMs: 20, reconnectMs: 50, ...o });
+      trackers.push(t);
+      const timer = setInterval(() => t.touch(), 10);
+      try {
+        await until(() => s.tracker.stateOf(parentId) === "running", 5000);
+      } finally {
+        clearInterval(timer);
+      }
+    };
+    // 新しい server × 新しい center: 候補の先頭は届かない（名前が引けない）。届く候補で開く。ws 1 個（届かない物）は使わない
+    await write("new-new-cap", { ws: "ws://127.0.0.1:1/none", urls: () => centerWsUrls({ hosts: ["no-such-host.invalid", "127.0.0.1"], port: s.port, token: derived }) });
+    // 新しい server × 旧い center: center の無い launch。ws 1 個（派生 token）が唯一の候補
+    await write("new-old-cap", { ws: `${legacyWs}?token=${derived}`, urls: () => [] });
+    // 旧い形の token（center の token そのまま）の ws も受ける
+    await write("legacy-token-cap", { ws: `${legacyWs}?token=${TOKEN}` });
+    // token が違う候補は開かない（別の機械が同じ IP に居ても使わない）。全部に繋げない事を知らせる
+    let unreachable = 0;
+    const bad = createTracker({ parentId: "bad-cap", ws: "ws://127.0.0.1:1/none", urls: () => centerWsUrls({ hosts: ["127.0.0.1"], port: s.port, token: "wrong-token-123456" }), intervalMs: 20, reconnectMs: 50, onUnreachable: () => void unreachable++ });
+    trackers.push(bad);
+    bad.touch();
+    await until(() => unreachable === 1, 5000);
+    assert.equal(s.tracker.stateOf("bad-cap"), "stopped");
+  } finally {
+    for (const t of trackers) t.close();
     await s.close();
   }
 });

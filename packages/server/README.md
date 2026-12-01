@@ -103,6 +103,8 @@ npx bantou --config <path>
   config.json                        root 構成の config（`workspace` 省略時。明示指定の構成では別の場所）
   server.log / server.lock / server.ready / server.exit / update.json  常駐の記録と更新の状態
   broker.json                        broker の状態ファイル
+  centers.json                       center の居場所の覚え（center の名前ごとの最新の候補。0600）
+  pending-jobs.json                  自己更新の再起動をまたぐ queue の待ち（在る時だけ。0600）
   workers/<worker-id>/               worker の path。構成は cap と同じ
 ```
 
@@ -119,7 +121,7 @@ npx bantou --config <path>
 
 ## protocol 登録
 
-- 接続後に `setProtocol(<protocol dir>)` で bantou protocol（name `bantou`、version は `packages/protocol/messenger/protocol.json` の通り）を登録する。ログ: `protocol 登録: bantou@1.2.0 hash=...`。終了時に `unsetProtocol`（`protocol 解除`）。
+- 接続後に `setProtocol(<protocol dir>)` で bantou protocol（name `bantou`、version は `packages/protocol/messenger/protocol.json` の通り）を登録する。ログ: `protocol 登録: bantou@2.1.0 hash=...`。終了時に `unsetProtocol`（`protocol 解除`）。
 - protocol dir は npm package の `protocol/`（`scripts/copy-protocol.mjs` が `../protocol/messenger/` をコピー。build / dev / e2e / prepack の先頭で実行、`packages/server/protocol` は git 管理外）。`bin/bantou.mjs` が `NUXT_BANTOU_PROTOCOL_DIR`（runtimeConfig `bantou.protocolDir`）に設定する。
 - 登録に失敗しても致命にしない。ログに出して従来の名前待受（peer `bantou-server`）で続ける。
 - 受信 message の `meta.protocol` が `bantou` なら処理、meta 無しは旧形式として処理、他 protocol は無視（`無視(他 protocol)`）。返信は送信元の peer id へ `meta: {protocol: "bantou", version}` 付きで返す。
@@ -142,6 +144,15 @@ npx bantou --config <path>
   - symlink は辿らず link 自体を消す。親が範囲外を指す symlink は拒否。dir は `recursive: true` の時だけ消し、再帰削除でも symlink は辿らない。削除の直前に lstat と親の realpath を取り直す（検査の後で変わっていたら消さない）。
   - 前提（認証）: 呼び出し元は header `x-bantou-worker-id` だけで識別し、認証は無い（MCP の認証は全体で後回し）。127.0.0.1 の `/mcp` に curl できる worker が `worker_id` を偽ると、その worker の path を `bash` の `rm` で消せる。偽装でも `logs/` と `state.json` は消せない（範囲の判定で常に拒否）。将来 MCP に起動ごとの token を入れる時は `bash` も対象にする。
   - `TMPDIR`: 起動のたび（resume でも）に `<path>/tmp` を無ければ mode 700 で作り（在れば何もしない。symlink・file なら消して作り直す）、claude の env `TMPDIR` に渡す（`session.env` では上書きできない）。`tmp` は `bash` の `rm` の範囲内。
+
+## center の居場所（worker の tracker の宛先）
+
+worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書く。宛先は center が申告する（bantou protocol 2.1.0 の `center` = `hosts`・`port`・`token`。設計は `docs/design/protocol-center-endpoint.md`）。
+
+- 覚え方: center の名前（message の送り主）ごとに最新の `center` を 1 個（`<workspace>/centers.json`。再起動をまたぐ）。launch の `center` と `center-info` のどちらで来ても置き換える。`center` の無い launch（旧い center）を受けたら、その center の覚えを消す。
+- 繋ぎ方: tracker は繋ぐたびに「覚えている最新の候補 → その worker の `state.json` の候補 → 無ければ launch の `ws` 1 個」を使う。候補の全部へ同時に ws を開き、最初に開いた 1 本を使って残りを閉じる。開けなかった候補は 5 秒ごとに試し直す（上限は無い）。動いている worker も、次の繋ぎ直しから新しい候補を使う。answer / approve / reject の起こし直しも同じ（旧い `state.json` は、reply の送り主を center の名前として使う）。
+- 聞き直し: server は center へ `center-info`（`center` 無し）を送って最新の居場所を聞く。契機は「server の起動時（覚えている center の全部へ）」と「覚えている候補の全部に繋げなかった時」だけ。1 回聞いた center には、その center に繋がるか、覚えている候補が変わるまで聞き直さない。`ws` 1 個だけの旧い center には聞かない。
+- log: `center の居場所を覚えた: center=<名前> hosts=[…] port=…`、`tracker: ws が開いた: ws://<host>:<port>/ws/worker?***`、`tracker: center の候補の全部に繋げない: …`、`center-info を聞いた（起動時 / 候補の全部に繋げない）: to=<名前>`。token は出さない。
 
 ## state.json
 

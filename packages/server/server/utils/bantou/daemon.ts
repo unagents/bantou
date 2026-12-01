@@ -10,8 +10,10 @@ import {
   PROTOCOL_NAME,
   SERVER_VERSION_PATTERN,
   parseServerMessage,
+  type CenterEndpoint,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
+import { describeCenter, loadCenterBook } from "./centers";
 import { availableCpus, loadConfig } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
@@ -52,7 +54,7 @@ export function brokerUrl(bind: string, port: number): string {
 export function describeMessage(msg: ServerMessage): string {
   switch (msg.order) {
     case "launch":
-      return `parent-id=${msg["parent-id"]} model=${msg.model ?? "(指定なし)"} ws=${redactUrl(msg.ws)}${msg.schema !== undefined ? ` schema=${redactUrl(msg.schema.url)}` : ""} prompt=${ignoreText(msg.prompt).slice(0, 80)}`;
+      return `parent-id=${msg["parent-id"]} model=${msg.model ?? "(指定なし)"} ws=${redactUrl(msg.ws)}${msg.center !== undefined ? ` center=${describeCenter(msg.center)}` : ""}${msg.schema !== undefined ? ` schema=${redactUrl(msg.schema.url)}` : ""} prompt=${ignoreText(msg.prompt).slice(0, 80)}`;
     case "stop":
       return `parent-id=${msg["parent-id"]}`;
     case "answer":
@@ -60,6 +62,8 @@ export function describeMessage(msg: ServerMessage): string {
     case "approve":
     case "reject":
       return `session-id=${msg["session-id"]}`;
+    case "center-info":
+      return `center=${describeCenter(msg.center)}`;
     default:
       return "";
   }
@@ -75,6 +79,14 @@ export interface DispatchDeps {
   queue: Pick<WorkQueue, "submit" | "stop">;
   /** worker の実行を Job にする（onSettled は Job が終わった・外された時に 1 回呼ぶ）。 */
   makeJob: (input: WorkerRunInput, kind: "launch" | "reply", onSettled: () => void) => Job;
+  /**
+   * center の居場所の覚え（center の名前 = message の送り主ごと）。launch の `center` と center-info で置き換え、`center` の無い launch で消す。
+   * 省略時は覚えない（launch の時の物だけで動く）。
+   */
+  centers?: {
+    set(name: string, center: CenterEndpoint): void;
+    forget(name: string): void;
+  };
   /** protocol の message（meta 付き）を、送ってきた名前へ返す。 */
   replyToSender: (to: string, text: string) => Promise<void>;
   log: (msg: string) => void;
@@ -104,11 +116,18 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
     switch (msg.order) {
       case "launch": {
         const workerId = newWorkerId();
+        // center の居場所: launch に `center` が在れば覚えを置き換える。無ければ旧い center（2.0.0）なので覚えを消し、ws 1 個で動く
+        if (sender) {
+          if (msg.center !== undefined) d.centers?.set(sender, msg.center);
+          else d.centers?.forget(sender);
+        }
         const input: WorkerRunInput = {
           workerId,
           dir: workerDir(d.workspace, workerId),
           parentId: msg["parent-id"],
           ws: msg.ws,
+          ...(sender ? { centerName: sender } : {}),
+          ...(msg.center !== undefined ? { center: msg.center } : {}),
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           mode: "new",
@@ -132,12 +151,17 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           d.log(`無視(session-id の worker が無い): session-id=${sessionId}`);
           return;
         }
-        const input = await resumeInput(found.dir, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined));
+        const input = await resumeInput(found.dir, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined), sender);
         if (!input) {
           d.log(`無視(state が無い): session-id=${sessionId}`);
           return;
         }
         d.queue.submit(d.makeJob(input, "reply", () => {}));
+        return;
+      }
+      case "center-info": {
+        // center の居場所の知らせ（center の起動時・address の変化・聞き直しの答え）。動いている worker の tracker は次の繋ぎ直しから新しい候補を使う。答えない
+        if (sender) d.centers?.set(sender, msg.center);
         return;
       }
       case "server-info": {
@@ -240,8 +264,29 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   let protocolSet = false;
   let closing = false;
 
+  // center の居場所の覚え（center の名前ごと。再起動をまたぐ: <workspace>/centers.json）
+  const centers = await loadCenterBook(config.workspace, log);
+  /**
+   * center への聞き直し（center-info、center 無し）。頻度を絞る値は持たない: 契機は「server の起動時」と「覚えている候補の全部に繋げなかった時」だけで、
+   * 1 回聞いた center には、その center に繋がるか、覚えている候補が変わるまで聞き直さない。
+   */
+  const asked = new Set<string>();
+  const askCenter = (to: string, why: string): void => {
+    if (closing || asked.has(to)) return;
+    asked.add(to);
+    client.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "push", REPLY_META).then(
+      () => log(`center-info を聞いた（${why}）: to=${to}`),
+      (e: unknown) => log(`center-info を聞けない（${why}）: to=${to} ${e instanceof Error ? e.message : String(e)}`),
+    );
+  };
+
   const workerDeps: WorkerDeps = {
     config,
+    centers: {
+      get: (n) => centers.get(n),
+      reached: (n) => void asked.delete(n),
+      unreachable: (n) => askCenter(n, "候補の全部に繋げない"),
+    },
     runner: deps.runner ?? cliRunner,
     mcpUrl: () => mcpUrl,
     // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は push
@@ -257,6 +302,17 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     serverVersion,
     queue,
     makeJob,
+    centers: {
+      set: (n, c) => {
+        if (centers.set(n, c)) {
+          asked.delete(n);
+          log(`center の居場所を覚えた: center=${n} ${describeCenter(c)}`);
+        }
+      },
+      forget: (n) => {
+        if (centers.forget(n)) log(`center の居場所の覚えを消した（center の無い launch）: center=${n}`);
+      },
+    },
     // center へは、送ってきた名前に返す（meta 付き）
     replyToSender: async (to, text) => {
       await client.send(to, text, "push", REPLY_META);
@@ -300,6 +356,9 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     throw e;
   }
   setBashWorkspace(config.workspace);
+
+  // 起動時の聞き直し: 止まっている間に center の address が変わっていても、覚えている center から最新の居場所を受け直す（queue の待ちを続ける前に送る）
+  for (const n of centers.names()) askCenter(n, "起動時");
 
   // 自己更新の再起動の前に file に持った、queue の待ち（launch / reply）を続ける
   const pending = await takePending(config.workspace).catch((e: unknown) => {
@@ -348,6 +407,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       // 上の待ちの間に届いた指示も file に持ち直す（client を閉じる前の最後）
       await Promise.allSettled([...inflight]);
       await updater?.flush();
+      await centers.flush();
       await client.close();
       await mcp.close();
       log("mcp 停止");

@@ -258,9 +258,12 @@ test("launchSchemaOf: host は ws と同じ元、port は http の port、認証
   // token が無い
   assert.equal(launchSchemaOf({ bind: "192.168.1.9", port: 7910, token: undefined }), undefined);
   assert.equal(launchSchemaOf({ bind: "192.168.1.9", port: 7910, token: "" }), undefined);
-  // host が決まらない（loopback / wildcard の bind で publicHost 無し）
+  // host が決まらない（loopback の bind で publicHost 無し / wildcard の bind で interface に候補が無い）
   assert.equal(launchSchemaOf({ bind: "127.0.0.1", port: 7910, token: TOKEN }), undefined);
-  assert.equal(launchSchemaOf({ bind: "0.0.0.0", port: 7910, token: TOKEN }), undefined);
+  assert.equal(launchSchemaOf({ bind: "0.0.0.0", port: 7910, token: TOKEN, interfaces: () => ({}) }), undefined);
+  // wildcard の bind で publicHost 無し: launch の ws と同じ 1 個（候補の先頭）
+  const interfaces = () => ({ en0: [{ address: "192.168.1.200", family: "IPv4", internal: false }] });
+  assert.deepEqual(launchSchemaOf({ bind: "0.0.0.0", port: 7910, token: TOKEN, interfaces }), want(`http://192.168.1.200:7910${SCHEMA_MCP_PATH}`));
 });
 
 test("discovery: launch の schema（schemaDiscoveryOf）は header の値と同じ中身で、専用の認証の値（center の token ではない）", () => {

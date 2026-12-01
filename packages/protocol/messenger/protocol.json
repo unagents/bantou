@@ -1,7 +1,7 @@
 {
   "name": "bantou",
-  "version": "2.0.0",
-  "description": "bantou protocol v2. center to server: launch, stop (callType invoke), answer, approve, reject (callType reply), server-info (callType status). server to the sender of server-info: server-info with the version. Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
+  "version": "2.1.0",
+  "description": "bantou protocol v2. center to server: launch, stop (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version (to the sender of server-info), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
   "messages": {
     "launch": {
       "type": "object",
@@ -14,7 +14,18 @@
         "parent-id": { "type": "string", "minLength": 1, "description": "Name of the cap." },
         "model": { "type": "string", "pattern": "^[A-Za-z0-9._\\[\\]][A-Za-z0-9._\\[\\]-]*$", "description": "Model of the worker. Optional; when absent the server does not pass --model." },
         "prompt": { "type": "string", "minLength": 1, "description": "The work to do." },
-        "ws": { "type": "string", "minLength": 1, "description": "Destination of the center's ws." },
+        "ws": { "type": "string", "minLength": 1, "description": "Destination of the center's ws: one URL. Required. Used only when `center` is absent." },
+        "center": {
+          "type": "object",
+          "description": "Optional. Where the center is. The worker ws of a host is ws://<host>:<port>/ws/worker?token=<token>; the tracker opens all candidates at once and uses the first that opens.",
+          "required": ["hosts", "port", "token"],
+          "properties": {
+            "hosts": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Candidate addresses of the center (IP strings, IPv6 without brackets; a DNS name only when the user configured one)." },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "The center's http port." },
+            "token": { "type": "string", "minLength": 1, "description": "Token of the worker ws." }
+          },
+          "additionalProperties": true
+        },
         "schema": {
           "type": "object",
           "description": "Optional. Where the center's schema server (/mcp/schemas) is. The JSON object that goes as-is in the x-schema-discovery header of openspec-mcp.",
@@ -91,6 +102,39 @@
         "protocol": { "const": "bantou" },
         "callType": { "const": "status" },
         "order": { "const": "server-info" }
+      },
+      "additionalProperties": true
+    },
+    "center-info": {
+      "type": "object",
+      "description": "center to server. Where the center is now. Sent when the center starts, when its addresses change, and as the answer to center-info_request. The server keeps the latest per center name and does not answer.",
+      "required": ["protocol", "callType", "order", "center"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "status" },
+        "order": { "const": "center-info" },
+        "center": {
+          "type": "object",
+          "description": "Where the center is.",
+          "required": ["hosts", "port", "token"],
+          "properties": {
+            "hosts": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "Candidate addresses of the center (IP strings, IPv6 without brackets; a DNS name only when the user configured one)." },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "The center's http port." },
+            "token": { "type": "string", "minLength": 1, "description": "Token of the worker ws." }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "center-info_request": {
+      "type": "object",
+      "description": "server to center. Ask where the center is: same callType and order as center-info, without `center`. Sent when the server starts and when it could not connect to any candidate. The center answers with center-info.",
+      "required": ["protocol", "callType", "order"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "status" },
+        "order": { "const": "center-info" }
       },
       "additionalProperties": true
     },

@@ -3,6 +3,9 @@ import type {
   AnswerMessage,
   ApproveMessage,
   BantouMessage,
+  CenterEndpoint,
+  CenterInfoMessage,
+  CenterInfoRequest,
   LaunchMessage,
   RejectMessage,
   SchemaDiscovery,
@@ -40,6 +43,21 @@ export function isSchemaDiscovery(v: unknown): v is SchemaDiscovery {
   );
 }
 
+/** `center`: { hosts: [non-empty string, ...] (at least one), port: 1-65535, token: non-empty string }. Other keys are allowed. */
+export function isCenterEndpoint(v: unknown): v is CenterEndpoint {
+  return (
+    isRecord(v) &&
+    Array.isArray(v.hosts) &&
+    v.hosts.length > 0 &&
+    v.hosts.every((h) => nonEmpty(h)) &&
+    typeof v.port === "number" &&
+    Number.isInteger(v.port) &&
+    v.port >= 1 &&
+    v.port <= 65535 &&
+    nonEmpty(v.token)
+  );
+}
+
 export function isLaunchMessage(v: unknown): v is LaunchMessage {
   return (
     isRecord(v) &&
@@ -48,7 +66,8 @@ export function isLaunchMessage(v: unknown): v is LaunchMessage {
     (v.model === undefined || isValidModel(v.model)) &&
     nonEmpty(v.prompt) &&
     nonEmpty(v.ws) &&
-    (v.schema === undefined || isSchemaDiscovery(v.schema))
+    (v.schema === undefined || isSchemaDiscovery(v.schema)) &&
+    (v.center === undefined || isCenterEndpoint(v.center))
   );
 }
 
@@ -87,6 +106,16 @@ export function isServerInfoReply(v: unknown): v is ServerInfoReply {
   );
 }
 
+/** center -> server: center-info with `center`. */
+export function isCenterInfoMessage(v: unknown): v is CenterInfoMessage {
+  return isRecord(v) && isBase(v, "status", "center-info") && isCenterEndpoint(v.center);
+}
+
+/** server -> center: center-info without `center` (the question). */
+export function isCenterInfoRequest(v: unknown): v is CenterInfoRequest {
+  return isRecord(v) && isBase(v, "status", "center-info") && v.center === undefined;
+}
+
 /** A message a server receives (center -> server). Anything else, including `callType: "exec"`, is not a message: ignore it. */
 export function isServerMessage(v: unknown): v is ServerMessage {
   return (
@@ -95,16 +124,17 @@ export function isServerMessage(v: unknown): v is ServerMessage {
     isAnswerMessage(v) ||
     isApproveMessage(v) ||
     isRejectMessage(v) ||
-    isServerInfoMessage(v)
+    isServerInfoMessage(v) ||
+    isCenterInfoMessage(v)
   );
 }
 
-/** Any of the 7 messages. */
+/** Any of the 9 messages. */
 export function isBantouMessage(v: unknown): v is BantouMessage {
-  return isServerMessage(v) || isServerInfoReply(v);
+  return isServerMessage(v) || isServerInfoReply(v) || isCenterInfoRequest(v);
 }
 
-/** Parse message text as a server message; `undefined` for non-JSON or anything that is not one of the 6. */
+/** Parse message text as a server message; `undefined` for non-JSON or anything that is not one of the 7. */
 export function parseServerMessage(text: string): ServerMessage | undefined {
   try {
     const v: unknown = JSON.parse(text.trim());
@@ -119,6 +149,16 @@ export function parseServerInfoReply(text: string): ServerInfoReply | undefined 
   try {
     const v: unknown = JSON.parse(text.trim());
     return isServerInfoReply(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Parse message text as the server's center-info question; `undefined` for non-JSON or anything else. */
+export function parseCenterInfoRequest(text: string): CenterInfoRequest | undefined {
+  try {
+    const v: unknown = JSON.parse(text.trim());
+    return isCenterInfoRequest(v) ? v : undefined;
   } catch {
     return undefined;
   }

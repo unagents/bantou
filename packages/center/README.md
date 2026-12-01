@@ -95,6 +95,18 @@ stdout は MCP の通信路。ログは全て stderr に出る。
 | `port` | 0〜65535 の整数 | `7910` | http の待受ポート（起動時に読む。`--port` があればそちらが優先）。窓の無い起動（bantou-center）はこの値でだけ待ち受ける |
 | `brokerUrl` | URL（`http://192.168.1.203:7901`） | なし（通常の解決: env → config → UDP 発見 → ローカル fallback） | messenger の broker の URL（起動時に読む）。在れば discovery を使わずそれに繋ぐ（env の `AGENT_MESSENGER_HOST` より優先）。届かない間は起動を止めず 30 秒ごとに繋ぎ直す（繋がるまで remote の送受信は出来ない。`/graphql`・`/mcp` は動く）。対象は center 自身の接続。session 側の messenger client には効かない |
 | `keyRanges` | IP / CIDR の配列（`192.168.1.0/24`・`10.0.0.5`・`fd00::/8`） | なし（誰にも鍵を渡さない） | 鍵を渡してよい接続元の IP の範囲（起動時に読む）。範囲内の接続元が `POST /auth/key`（認証なし）で client の鍵（`{ "key": "…" }`）を受け取り、以後 `Authorization: Bearer <鍵>` で `/mcp`・`/events`・`/graphql`・`/sessions/*` を使う。鍵は state dir の `client-keys.json`（hash のみ・0600）に覚える。失効は扱わない |
+| `publicHost` | host（IP か DNS 名） | なし | worker から center へ届く address を手で足す（任意）。下の「worker の宛先（center の居場所）」。無くても動く |
+
+### worker の宛先（center の居場所）
+
+server の worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書く。その宛先は、center が自分で申告する（bantou protocol 2.1.0 の `center`。設計は `docs/design/protocol-center-endpoint.md`）。
+
+- 候補（`center.hosts`）: center が自分の interface から集めた address。loopback・link-local は除く。`--bind 0.0.0.0` は IPv4 だけ、`--bind ::` は両方。`--bind` が特定の address ならその 1 個。並びは LAN の private address が先、その他（Tailscale など）が後。`publicHost` が在れば先頭に足す（他の候補は消さない）。
+- 知らせ方: launch に `center`（候補の全部・port・`/ws/worker` 用の派生 token）を載せる。center の起動時と、address が変わった時（remote の集計の 5 秒の見直しに相乗りで見る）に、控え（`remotes.json`）に在る server へ `center-info` を送る。server からの聞き直し（`center-info`、`center` 無し）には、控えに在る server にだけ答える。
+- server の側: 候補の全部へ同時に繋ぎ、最初に開いた 1 本を使う。別の PC の desktop 用の「接続設定の IP」とは別の物で、server ごとに届く network が違っても、届く候補が 1 個在れば繋がる。
+- 旧い server（protocol 2.0.0）向け: launch の `ws` 1 個は今までどおり載せる。host は `publicHost` が在ればそれ、無ければ候補の先頭。旧い server に届かない時は `publicHost` に届く address を書く。launch の `schema` の URL の host も同じ 1 個（候補は試さない）。
+- 候補が 0 個（loopback で待ち受けていて `publicHost` も無い）の時だけ、`remote_send` は error。
+- log: 送った時は `center-info を送る（起動時 / address の変化）: hosts=[…] port=…`、worker が繋いだ時は `worker ws: 接続 local=<受けた address> from=<相手>`。token は出さない。
 
 `token` を書かない http 起動（bantou-center）は、center 自身が使う token を state dir の `internal-token`（0600）に 1 度作って使う（統括の MCP・worker の ws 用。client には渡さない）。
 
@@ -437,7 +449,7 @@ session（`session_create` で作った wrapper 経由の claude。config 由来
 ## master-cap の起動（wrapper）
 
 - `session_create` の session は `bantou-pty-wrapper --cols N --rows N -- claude --remote-control <name> --permission-mode <m> --mcp-config '<JSON>' [--continue]` で起動する。wrapper は `dirname(process.execPath)/bantou-pty-wrapper`、env `BANTOU_PTY_WRAPPER` で上書き。config の `projects`（`rc_*`）は従来の `claude remote-control` のまま。supervisor は 1 つで、entry ごとに起動方式を選ぶ（再起動・`--continue`・素の起動への fallback・ログ・有効化確認への自動応答は共通）。
-- `--mcp-config` の JSON には `bantou`（http、`/mcp/session`。窓口が無い時は付けない）と `bantou-messenger`（stdio、agent-messenger）が入る。`bantou-messenger` は `npx -y @unagents/messenger@0.12.2 mcp` を env `AGENT_MESSENGER_NAME=<session 名>-cap` で起動し、`<session 名>-cap` を messenger の peer 名にする（`claude --remote-control` の名前も同じ。project 名が `-cap` で終わる時は重ねない。内部の識別子（key・cap_id・log・memory の agent ID・X-Bantou-Session）は session 名のまま）。受信は Claude Code の inbox socket 経由で会話に現れる（pty への書き込みではない）。broker は client が env → config → UDP 発見で解決する（center は指名しない）。再起動・`--continue` でも同じ名前で登録し直す。center の子プロセスの PATH に `npx` が要る（center が起動時に PATH を補う。「PATH の補完」参照）。
+- `--mcp-config` の JSON には `bantou`（http、`/mcp/session`。窓口が無い時は付けない）と `bantou-messenger`（stdio、agent-messenger）が入る。`bantou-messenger` は `npx -y @unagents/messenger@0.12.3 mcp` を env `AGENT_MESSENGER_NAME=<session 名>-cap` で起動し、`<session 名>-cap` を messenger の peer 名にする（`claude --remote-control` の名前も同じ。project 名が `-cap` で終わる時は重ねない。内部の識別子（key・cap_id・log・memory の agent ID・X-Bantou-Session）は session 名のまま）。受信は Claude Code の inbox socket 経由で会話に現れる（pty への書き込みではない）。broker は client が env → config → UDP 発見で解決する（center は指名しない）。再起動・`--continue` でも同じ名前で登録し直す。center の子プロセスの PATH に `npx` が要る（center が起動時に PATH を補う。「PATH の補完」参照）。
 - **permission（bantou 自身の MCP tool の許可）**: center は `--settings` に `permissions.allow` を足し、auto mode の分類器に止められないようにする。入れる rule は `mcp__bantou-messenger__*`（常に）、`mcp__bantou__*`（窓口がある時だけ）、`mcp__memory__*`（外部記憶がある session だけ）。書式は公式 docs（permissions の MCP 節）の `mcp__<server>__*`（server の全 tool）で、server 名は `--mcp-config` の entry 名と同じ。
   - 利用者の設定との関係: `permissions.allow` は他の scope の設定と**連結**される（公式 docs「Lists merge instead of overriding」）。利用者の allow は消えない。deny は全 scope の allow より先に評価される（公式 docs）ので、利用者が `mcp__bantou__remote_stop` などを deny していればそれが勝つ。center は deny を書かない。
   - config 由来の project（`claude remote-control` 直起動）は `--settings` も `--mcp-config` も渡さず bantou の MCP が付かないので、allow も付けない。
