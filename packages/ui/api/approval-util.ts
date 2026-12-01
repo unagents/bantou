@@ -85,3 +85,29 @@ export function isLedgerMissing(e: unknown): boolean {
   const x = e as { code?: string; message?: string } | null;
   return x?.code === "GRAPHQL_VALIDATION_FAILED" || /Cannot query field "(pendingApprovals|approvals|approvalsChanged)"/.test(x?.message ?? String(e));
 }
+
+/**
+ * Reads a whole snapshot without letting it overwrite a newer change. `touched()` is called by each event that changes the list by itself:
+ * a read that an event overtook is read again, and a read that a newer read overtook is dropped.
+ */
+export function createSnapshotReader<T>(read: () => Promise<T>, apply: (v: T) => void): { load: () => Promise<boolean>; touched: () => void } {
+  let eventSeq = 0;
+  let readSeq = 0;
+  return {
+    touched: () => {
+      eventSeq++;
+    },
+    /** true: applied; false: dropped (a newer read took over). Throws what `read` throws. */
+    async load() {
+      const mine = ++readSeq;
+      for (;;) {
+        const seen = eventSeq;
+        const v = await read();
+        if (mine !== readSeq) return false;
+        if (seen !== eventSeq) continue;
+        apply(v);
+        return true;
+      }
+    },
+  };
+}

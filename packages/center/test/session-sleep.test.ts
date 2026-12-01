@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -778,6 +778,10 @@ test("delete: 承認の台帳へ「session が消えた」印を付ける（onDe
   await assert.rejects(m2.delete("pm2"), /印を書けない/);
   // create も、印を書けない時は作らずに失敗する（残った件を新しい session に届かせない）
   await assert.rejects(m2.create({ name: "pm3" }), /印を書けない/);
+  // 印を書けずに失敗した時は、空の dir も残さない
+  const dirPm4 = join(dir, "pm4-dir");
+  await assert.rejects(m2.create({ name: "pm4", path: dirPm4 }), /印を書けない/);
+  await assert.rejects(stat(dirPm4), /ENOENT/);
 });
 
 test("create: その名前の残りの件に「session が消えた」印を付ける（印を書けずに残った件・config から外れて消えた session の件。冪等）", async () => {

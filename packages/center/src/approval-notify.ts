@@ -57,7 +57,7 @@ export function createApprovalNotifier(deps: {
   };
 
   const unsub = approvals.subscribe((c: ApprovalChange) => {
-    if (NOTIFY_STATUSES.includes(c.reason)) void send(c.approval);
+    if ((NOTIFY_STATUSES as readonly string[]).includes(c.reason)) void send(c.approval);
   });
 
   const pendingOf = (session: string): ApprovalRecord[] => (deps.exists(session) ? approvals.list({ session, status: ["approved", "rejected", "revoked"] }).filter((r) => r.sessionGoneAt === undefined && needsNotice(r)) : []);

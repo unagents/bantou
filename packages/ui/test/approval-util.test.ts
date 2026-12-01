@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { byAsked, canRevoke, declineReasonText, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, isUnacked, needsAttention, STATUS_LABEL, targetLines, timeText, upsert } from "../api/approval-util";
+import { byAsked, createSnapshotReader, canRevoke, declineReasonText, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, isUnacked, needsAttention, STATUS_LABEL, targetLines, timeText, upsert } from "../api/approval-util";
 import { Q_APPROVALS, S_APPROVALS_CHANGED } from "../api/approval-docs";
 import type { Approval } from "../types/approval";
 
@@ -115,5 +115,54 @@ describe("documents", () => {
   test("the read asks for the waiting questions and the history; the stream asks for every field the screen shows", () => {
     assert.ok(Q_APPROVALS.includes("pendingApprovals") && Q_APPROVALS.includes("approvals {"));
     for (const f of ["question", "options", "operation", "target", "resolvedBy", "ackedAt", "declineReason", "revokedBy", "sessionGoneAt"]) assert.ok(S_APPROVALS_CHANGED.includes(f), f);
+  });
+});
+
+describe("createSnapshotReader", () => {
+  const gate = <T>() => {
+    let resolve!: (v: T) => void;
+    const promise = new Promise<T>((r) => (resolve = r));
+    return { promise, resolve };
+  };
+
+  test("an event that arrives during a read: the read is done again, so the old snapshot does not overwrite the event", async () => {
+    const reads = [gate<string[]>(), gate<string[]>()];
+    let n = 0;
+    let state: string[] = [];
+    const r = createSnapshotReader(() => reads[n++]!.promise, (v) => (state = v));
+    const p = r.load();
+    state = ["event"];
+    r.touched();
+    reads[0]!.resolve(["old"]);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(state, ["event"], "the stale snapshot was not applied");
+    reads[1]!.resolve(["event", "fresh"]);
+    assert.equal(await p, true);
+    assert.deepEqual(state, ["event", "fresh"]);
+    assert.equal(n, 2);
+  });
+
+  test("no event: applied once", async () => {
+    let state: number[] = [];
+    const r = createSnapshotReader(async () => [1], (v) => (state = v));
+    assert.equal(await r.load(), true);
+    assert.deepEqual(state, [1]);
+  });
+
+  test("a read that a newer read overtook is dropped", async () => {
+    const g1 = gate<number>();
+    const g2 = gate<number>();
+    const gs = [g1, g2];
+    let n = 0;
+    let state = 0;
+    const r = createSnapshotReader(() => gs[n++]!.promise, (v) => (state = v));
+    const first = r.load();
+    const second = r.load();
+    g2.resolve(2);
+    assert.equal(await second, true);
+    g1.resolve(1);
+    assert.equal(await first, false);
+    assert.equal(state, 2);
   });
 });

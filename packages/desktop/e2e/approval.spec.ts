@@ -128,11 +128,13 @@ test("history: who asked, what was chosen, when, by which client, and the cap's 
   await expect(header(page)).toContainText("要確認 1");
 });
 
-test("a key that cannot resolve (mcp kind): FORBIDDEN turns the buttons into a read-only view, not an error", async ({ page }) => {
+test("an older center that does not say the key's kind: the press is refused with FORBIDDEN, which turns the buttons into a read-only view, not an error", async ({ page }) => {
   await page.goto("/");
   await ask(page, "a1", "master-cap", "merge してよいか", ["する", "しない"]);
-  await withMock(page, (m) => { m.approvalKeyKind = "mcp"; }, undefined);
+  // no `clientKind` to read first: the buttons are shown, and only the center's FORBIDDEN on a press tells
+  await withMock(page, (m) => { m.clientKindUnsupported = true; m.approvalKeyKind = "mcp"; }, undefined);
   await openDialog(page);
+  await expect(page.getByTestId("approval-readonly-banner")).toHaveCount(0);
   await item(page, "a1").locator('[data-testid=approval-option][data-option="する"]').click();
   await expect(page.getByTestId("approval-readonly-banner")).toBeVisible();
   await expect(item(page, "a1").getByTestId("approval-buttons")).toHaveCount(0);
@@ -155,6 +157,8 @@ test("after the stream drops and reopens the ledger is read again (nothing is re
 
 const resolvedEntry = { status: "approved", option: "する", resolvedAt: "2026-12-01T10:00:00.000Z", resolvedBy: { kind: "desktop", id: "mock-desktop" } };
 const toasts = (page: Page) => page.getByText(/承認の依頼が(確定|却下|取り消)/);
+// the toast's title only (the aria-live region repeats the text, which would match twice)
+const toastTitle = (page: Page, text: string) => page.locator('[data-slot="title"]', { hasText: text });
 
 test("with two rows the press sends the id and the option of the row that was pressed", async ({ page }) => {
   await page.goto("/");
@@ -167,14 +171,15 @@ test("with two rows the press sends the id and the option of the row that was pr
   await expect(item(page, "a1").getByTestId("approval-buttons")).toBeVisible();
 });
 
-test("Enter right after the dialog opens does not decide anything", async ({ page }) => {
+test("Enter right after the dialog opens does not decide anything (the focus is on Close: the dialog closes, no mutation is sent)", async ({ page }) => {
   await page.goto("/");
   await ask(page, "a1", "master-cap", "merge してよいか", ["する", "しない"]);
   await openDialog(page);
   await page.keyboard.press("Enter");
   await page.waitForTimeout(300);
   expect(await calls(page)).toEqual([]);
-  await expect(item(page, "a1").getByTestId("approval-status")).toHaveText("確定待ち");
+  // whatever the Enter did to the dialog, the question is still waiting
+  await expect(header(page)).toHaveAttribute("data-count", "1");
 });
 
 test("a question with HTML in it is shown as text", async ({ page }) => {
@@ -223,9 +228,9 @@ test("another client's decision raises a toast; this screen's own press does not
   await expect(toasts(page)).toHaveCount(0);
   // someone else decides the other one, and later revokes the one pressed here (own is forgotten once the answer came)
   await withMock(page, (m, a) => m.approvalSet("a2", a), { status: "rejected", resolvedAt: new Date().toISOString(), resolvedBy: { kind: "desktop", id: "other" } });
-  await expect(page.getByText("承認の依頼が却下された（careery）")).toBeVisible();
+  await expect(toastTitle(page, "承認の依頼が却下された（careery）")).toBeVisible();
   await withMock(page, (m) => m.approvalSet("a1", { status: "revoked", revokedAt: new Date().toISOString(), revokedBy: { kind: "desktop", id: "other" } }), undefined);
-  await expect(page.getByText("承認の依頼が取り消された（master-cap）")).toBeVisible();
+  await expect(toastTitle(page, "承認の依頼が取り消された（master-cap）")).toBeVisible();
 });
 
 test("a revoke that lost to another client's revoke shows the result, not an error; the waiting list has no revoke button", async ({ page }) => {
@@ -248,6 +253,8 @@ test("an entry of a deleted session is not counted or highlighted, says so, and 
   await page.goto("/");
   await ask(page, "g1", "gone-session", "merge してよいか", ["する"]);
   await ask(page, "g2", "gone-session", "別の問い", ["する"]);
+  await ask(page, "k1", "alive-session", "生きている session の問い", ["する"]);
+  await withMock(page, (m, a) => m.approvalSet("k1", a), { ...resolvedEntry, ackedAt: "2026-12-01T10:00:00.000Z" });
   await withMock(page, (m, a) => m.approvalSet("g1", a), { ...resolvedEntry });
   await expect(header(page)).toContainText("要確認 1");
   await withMock(page, (m) => {
@@ -261,6 +268,8 @@ test("an entry of a deleted session is not counted or highlighted, says so, and 
   const g1 = item(page, "g1");
   await expect(g1.getByTestId("approval-session-gone")).toContainText("session は削除済み");
   await expect(g1.getByTestId("approval-revoke")).toHaveCount(0);
+  // the others in the history do have it (the absence above is not a button that is never shown)
+  await expect(item(page, "k1").getByTestId("approval-revoke")).toHaveCount(1);
   await expect(g1.getByTestId("approval-unacked")).toHaveCount(0);
   await expect(page.getByTestId("approval-pending").getByTestId("approval-item")).toHaveCount(0);
 });
@@ -320,7 +329,7 @@ test.describe("the MCP connection snippet", () => {
     expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(1);
   });
 
-  test("the button is disabled while the center is not running; a changed IP does not make a new key; an answer without kind mcp is refused", async ({ page }) => {
+  test("a changed IP gives the same key in the new URL, not a new key", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("open-settings").click();
     await page.getByTestId("center-mcp-snippet-make").click();

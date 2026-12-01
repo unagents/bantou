@@ -76,8 +76,8 @@ export class ApprovalError extends Error {
 }
 
 export interface ApprovalChange {
-  /** asked = 問いが増えた。ほかは増えた時の新しい状態。 */
-  reason: ApprovalStatus;
+  /** asked = 問いが増えた。ほかは増えた時の新しい状態。renamed = session の改名で件が付け替わった（状態は変わっていない。notifier は無視する）。 */
+  reason: ApprovalStatus | "renamed";
   approval: ApprovalRecord;
 }
 
@@ -257,7 +257,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
     await appendFile(file, `${needNewline ? "\n" : ""}${JSON.stringify(e)}\n`, { mode: 0o600 });
     needNewline = false;
   };
-  const emit = (reason: ApprovalStatus, r: ApprovalRecord): void => {
+  const emit = (reason: ApprovalChange["reason"], r: ApprovalRecord): void => {
     for (const l of [...listeners]) {
       try {
         l({ reason, approval: clone(r) });
@@ -393,8 +393,16 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
       exclusive(async () => {
         for (const r of [...records.values()]) {
           if (r.session !== session || r.sessionGoneAt !== undefined) continue;
-          if (r.status === "asked") await commit({ type: "withdrawn", at: stamp(), id: r.id });
-          await commit({ type: "session_gone", at: stamp(), id: r.id });
+          if (r.status === "asked") {
+            await commit({ type: "withdrawn", at: stamp(), id: r.id });
+            // withdrawn は書けたが session_gone を書けなかった時も、書けた分は知らせる
+            try {
+              await commit({ type: "session_gone", at: stamp(), id: r.id });
+            } catch (e) {
+              emit(r.status, r);
+              throw e;
+            }
+          } else await commit({ type: "session_gone", at: stamp(), id: r.id });
           // 印を付けた件ごとに知らせる（画面は「session は削除済み」へ変える。待ちだった件は withdrawn として届く）
           emit(r.status, r);
         }
@@ -406,7 +414,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         for (const r of [...records.values()]) {
           if (r.session !== from || r.sessionGoneAt !== undefined) continue;
           await commit({ type: "session_renamed", at: stamp(), id: r.id, to });
-          emit(r.status, r);
+          emit("renamed", r);
         }
       }),
 

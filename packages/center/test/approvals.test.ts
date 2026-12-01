@@ -439,6 +439,31 @@ test("subscription: 問いの増減・状態の変化が approvalsChanged で届
 
 // ---- 知らせ ----
 
+test("知らせ: 改名で件が付け替わっても、cap への知らせは増えない（付け替えは状態の変化ではない）", async () => {
+  const dir = await tmp();
+  try {
+    const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+    const sent: string[] = [];
+    const n = createApprovalNotifier({ approvals: a, notify: async (session) => (sent.push(session), { ok: true }), exists: () => true, core: { input: () => true }, log: () => {}, submitDelayMs: 1 });
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    const r1 = await a.request("old", REQ);
+    await a.resolve(r1.id, "merge する", DESKTOP);
+    const r2 = await a.request("old", { ...REQ, operation: "publish" });
+    await a.reject(r2.id, DESKTOP);
+    await tick();
+    assert.deepEqual(sent, ["old", "old"]);
+    const reasons: string[] = [];
+    a.subscribe((c) => reasons.push(c.reason));
+    await a.sessionRenamed("old", "new");
+    await tick();
+    assert.deepEqual(reasons, ["renamed", "renamed"], "画面の購読には届く");
+    assert.deepEqual(sent, ["old", "old"], "新しい名前の session へ、動きがあるとは知らせない");
+    n.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("知らせ: 確定・却下・取り消しだけ cap へ知らせる。文面は承認ではなく、状態の名前を書かず approval_get を指す。着手後の取り消しも知らせる", async () => {
   const dir = await tmp();
   try {
@@ -855,7 +880,7 @@ test("台帳: session の改名は、消された印の無い件だけを新し�
     assert.equal(a.byId(approved.id)!.session, "new");
     assert.equal(a.byId(waiting.id)!.session, "new");
     assert.equal(a.byId(gone.id)!.session, "older", "消された session の件は付け替えない");
-    assert.deepEqual(seen, [`${approved.id}:approved`, `${waiting.id}:asked`]);
+    assert.deepEqual(seen, [`${approved.id}:renamed`, `${waiting.id}:renamed`], "付け替えは状態の変化ではない（reason = renamed）");
     assert.equal(a.check("new", { operation: "merge", target: REQ.target, option: "merge する" }).length, 1);
     assert.equal(a.check("old", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
     assert.throws(() => a.get("old"), (e: unknown) => (e as ApprovalError).code === "NOT_FOUND");

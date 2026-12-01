@@ -651,6 +651,14 @@ export function createSessionManager(opts: {
         const rc = opts.remoteNameConflict?.(name, "create");
         if (rc) throw new Error(rc);
         checkSettings(input.settings, "session");
+        // この名前の残りの承認の件（印を書けずに残った件・config から外して消えた session の件）を、新しい session に届かせない（冪等。dir を作る前に呼ぶ: 失敗しても空の dir が残らない）
+        if (opts.onDeleted) {
+          try {
+            await opts.onDeleted(name);
+          } catch (e) {
+            throw new Error(`承認の台帳に印を書けない: ${name} ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         await mkdir(path, { recursive: true });
         const settings = input.settings ? mergeSettings(undefined, input.settings) : undefined;
         const rec: SavedSession = {
@@ -660,14 +668,6 @@ export function createSessionManager(opts: {
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
-        // この名前の残りの承認の件（印を書けずに残った件・config から外して消えた session の件）を、新しい session に届かせない（冪等）
-        if (opts.onDeleted) {
-          try {
-            await opts.onDeleted(name);
-          } catch (e) {
-            throw new Error(`承認の台帳に印を書けない: ${name} ${e instanceof Error ? e.message : String(e)}`);
-          }
-        }
         supervisor.add(toProject(rec), { wrapper: true, ...instrOpt(rec.settings) });
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
@@ -864,6 +864,8 @@ export function createSessionManager(opts: {
           if (wasSleeping) notifySleep(name, false);
           const st = await supervisor.start(newName, { resume: true });
           opts.events?.publish({ reason: "updated", name: newName });
+          const updated = info(await settle(newName, st));
+          // 改名が確定した後（失敗して巻き戻る道が無くなってから）台帳の件を付け替える
           if (renaming && opts.onRenamed) {
             try {
               await opts.onRenamed(name, newName);
@@ -872,7 +874,7 @@ export function createSessionManager(opts: {
             }
           }
           log(`session 更新: ${name} -> ${newName} (${oldRec.path} -> ${newPath}${doMove ? ", フォルダ移動" : ""})`);
-          return info(await settle(newName, st));
+          return updated;
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e);
           log(`session 更新失敗、元に戻す: ${name} ${why}`);

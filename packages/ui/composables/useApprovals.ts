@@ -1,6 +1,6 @@
 import { getTransport } from "~/tauri";
 import { approvalsCanResolve, clientKind, listApprovals, onApprovalsChanged, rejectApproval, resolveApproval, restartApprovalsStream, revokeApproval, type StreamState } from "../api/approvals";
-import { byAsked, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, needsAttention, upsert } from "../api/approval-util";
+import { byAsked, createSnapshotReader, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, needsAttention, upsert } from "../api/approval-util";
 import { CENTER_RUNNING_EVENT, OS_WAKE_EVENT } from "../api/sessions";
 import type { Approval, ApprovalChange } from "../types/approval";
 
@@ -24,10 +24,14 @@ const LEDGER_MISSING = "この center は承認の台帳を持たない版（cen
 let users = 0;
 let stop: (() => void) | undefined;
 
+const snapshot = createSnapshotReader(listApprovals, (list) => {
+  approvals.value = list;
+});
+
 async function reload(force = false) {
   if (ledgerMissing.value && !force) return;
   try {
-    approvals.value = await listApprovals();
+    if (!(await snapshot.load())) return;
     loadError.value = null;
     ledgerMissing.value = false;
   } catch (e) {
@@ -86,6 +90,7 @@ export function useApprovals() {
       return;
     }
     announce(c);
+    snapshot.touched();
     approvals.value = upsert(approvals.value, c.approval);
   }
 

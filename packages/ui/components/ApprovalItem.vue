@@ -5,7 +5,7 @@ import type { Approval } from "../types/approval";
 // One entry of the ledger. Waiting (`asked`) with a client that can resolve: one button per option and a reject button; one
 // press decides (no confirmation, no input). Anything else: the result, as the center's ledger has it. The question, the options and
 // the target are shown as the center sends them.
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   approval: Approval;
   /** Why the buttons are not shown (the client cannot resolve); null: they are. */
   readOnlyReason: string | null;
@@ -14,7 +14,7 @@ const props = defineProps<{
   attention: boolean;
   /** Whether a revoke button may be shown here. Not in the waiting list: a row that was just decided stays in place there, and a press must not land on it by mistake (revoke is in the history). */
   revocable?: boolean;
-}>();
+}>(), { revocable: true });
 const emit = defineEmits<{
   choose: [option: string];
   reject: [];
@@ -100,7 +100,7 @@ const statusColor = computed(() => {
       <p v-if="a.status === 'revoked'" data-testid="approval-revoked">
         取り消した（{{ timeText(a.revokedAt) }}<template v-if="a.revokedBy"> ・ {{ clientText(a.revokedBy) }}</template>）
       </p>
-      <div v-if="revocable !== false && canRevoke(a) && !readOnlyReason" class="mt-1">
+      <div v-if="revocable && canRevoke(a) && !readOnlyReason" class="mt-1">
         <UButton size="xs" color="neutral" variant="outline" label="取り消す" :disabled="busy" data-testid="approval-revoke" @click="emit('revoke')" />
       </div>
     </div>
