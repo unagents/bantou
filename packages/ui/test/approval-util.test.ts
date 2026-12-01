@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { byAsked, createSnapshotReader, canRevoke, declineReasonText, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, isUnacked, needsAttention, STATUS_LABEL, targetLines, timeText, upsert } from "../api/approval-util";
+import { byAsked, createSnapshotReader, canRevoke, declineReasonText, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, isOthersChange, isUnacked, needsAttention, STATUS_LABEL, targetLines, timeText, upsert } from "../api/approval-util";
 import { Q_APPROVALS, S_APPROVALS_CHANGED } from "../api/approval-docs";
 import type { Approval } from "../types/approval";
 
@@ -125,27 +125,99 @@ describe("createSnapshotReader", () => {
     return { promise, resolve };
   };
 
-  test("an event that arrives during a read: the read is done again, so the old snapshot does not overwrite the event", async () => {
-    const reads = [gate<string[]>(), gate<string[]>()];
+  const add = (v: string[], e: string) => (v.includes(e) ? v : [...v, e]);
+
+  test("events that arrive during a read are put on its result again: one read, and the old snapshot does not lose them", async () => {
+    const g = gate<string[]>();
     let n = 0;
     let state: string[] = [];
-    const r = createSnapshotReader(() => reads[n++]!.promise, (v) => (state = v));
+    const r = createSnapshotReader<string[], string>(() => (n++, g.promise), (v) => (state = v), add);
     const p = r.load();
-    state = ["event"];
-    r.touched();
-    reads[0]!.resolve(["old"]);
-    await Promise.resolve();
-    await Promise.resolve();
-    assert.deepEqual(state, ["event"], "the stale snapshot was not applied");
-    reads[1]!.resolve(["event", "fresh"]);
+    for (const e of ["e1", "e2"]) {
+      state = add(state, e);
+      r.touched(e);
+    }
+    g.resolve(["old"]);
     assert.equal(await p, true);
-    assert.deepEqual(state, ["event", "fresh"]);
-    assert.equal(n, 2);
+    assert.deepEqual(state, ["old", "e1", "e2"]);
+    assert.equal(n, 1, "not read again");
+  });
+
+  test("events that keep coming faster than a read do not hold the result back, and no read is repeated", async () => {
+    const g = gate<string[]>();
+    let n = 0;
+    let applied = 0;
+    const r = createSnapshotReader<string[], string>(() => (n++, g.promise), () => applied++, add);
+    const p = r.load();
+    for (let i = 0; i < 50; i++) {
+      r.touched(`e${i}`);
+      await Promise.resolve();
+    }
+    g.resolve([]);
+    r.touched("late");
+    assert.equal(await p, true);
+    assert.equal(applied, 1);
+    assert.equal(n, 1);
+  });
+
+  test("an event from before the read started, or from an earlier read, is not put on a later result", async () => {
+    let state: string[] = [];
+    const gs = [gate<string[]>(), gate<string[]>()];
+    let n = 0;
+    const r = createSnapshotReader<string[], string>(() => gs[n++]!.promise, (v) => (state = v), add);
+    r.touched("before");
+    const first = r.load();
+    r.touched("during-1");
+    gs[0]!.resolve(["s1"]);
+    assert.equal(await first, true);
+    assert.deepEqual(state, ["s1", "during-1"]);
+    const second = r.load();
+    gs[1]!.resolve(["s2"]);
+    assert.equal(await second, true);
+    assert.deepEqual(state, ["s2"]);
+  });
+
+  test("two reads at once: the newer one gets only the events since it started", async () => {
+    let state: string[] = [];
+    const gs = [gate<string[]>(), gate<string[]>()];
+    let n = 0;
+    const r = createSnapshotReader<string[], string>(() => gs[n++]!.promise, (v) => (state = v), add);
+    const first = r.load();
+    r.touched("a");
+    const second = r.load();
+    r.touched("b");
+    gs[0]!.resolve(["old"]);
+    assert.equal(await first, false);
+    gs[1]!.resolve(["new"]);
+    assert.equal(await second, true);
+    assert.deepEqual(state, ["new", "b"]);
+  });
+
+  test("a read that a newer read overtook and that fails afterwards is dropped: its error does not come out", async () => {
+    const g1 = gate<number>();
+    let fail!: (e: Error) => void;
+    const failing = new Promise<number>((_, rej) => (fail = rej));
+    const ps = [failing, g1.promise];
+    let n = 0;
+    let state = 0;
+    const r = createSnapshotReader<number, never>(() => ps[n++]!, (v) => (state = v), (v) => v);
+    const first = r.load();
+    const second = r.load();
+    g1.resolve(2);
+    assert.equal(await second, true);
+    fail(new Error("old read failed"));
+    assert.equal(await first, false);
+    assert.equal(state, 2);
+  });
+
+  test("the newest read's failure is thrown", async () => {
+    const r = createSnapshotReader<number, never>(async () => Promise.reject(new Error("down")), () => {}, (v) => v);
+    await assert.rejects(r.load(), /down/);
   });
 
   test("no event: applied once", async () => {
     let state: number[] = [];
-    const r = createSnapshotReader(async () => [1], (v) => (state = v));
+    const r = createSnapshotReader<number[], never>(async () => [1], (v) => (state = v), (v) => v);
     assert.equal(await r.load(), true);
     assert.deepEqual(state, [1]);
   });
@@ -156,7 +228,7 @@ describe("createSnapshotReader", () => {
     const gs = [g1, g2];
     let n = 0;
     let state = 0;
-    const r = createSnapshotReader(() => gs[n++]!.promise, (v) => (state = v));
+    const r = createSnapshotReader<number, never>(() => gs[n++]!.promise, (v) => (state = v), (v) => v);
     const first = r.load();
     const second = r.load();
     g2.resolve(2);
@@ -164,5 +236,24 @@ describe("createSnapshotReader", () => {
     g1.resolve(1);
     assert.equal(await first, false);
     assert.equal(state, 2);
+  });
+});
+
+describe("isOthersChange (the toast for a change by another client)", () => {
+  const approved = { id: "a", status: "approved" as const };
+
+  test("before the ledger was read once nothing is announced, whether the list has the entry or not (a rename's event carries the current status)", () => {
+    assert.equal(isOthersChange(approved, [], false, false), false);
+    assert.equal(isOthersChange(approved, [{ id: "a", status: "asked" }], false, false), false);
+  });
+
+  test("after the first read: a resolve of an entry the list does not have, or has in another status, is announced", () => {
+    assert.equal(isOthersChange(approved, [], true, false), true);
+    assert.equal(isOthersChange(approved, [{ id: "a", status: "asked" }], true, false), true);
+  });
+
+  test("a status the list already has (a rename, an ack) and this screen's own press are not announced", () => {
+    assert.equal(isOthersChange(approved, [{ id: "a", status: "approved" }], true, false), false);
+    assert.equal(isOthersChange(approved, [{ id: "a", status: "asked" }], true, true), false);
   });
 });

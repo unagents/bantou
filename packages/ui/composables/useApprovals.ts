@@ -1,6 +1,6 @@
 import { getTransport } from "~/tauri";
 import { approvalsCanResolve, clientKind, listApprovals, onApprovalsChanged, rejectApproval, resolveApproval, restartApprovalsStream, revokeApproval, type StreamState } from "../api/approvals";
-import { byAsked, createSnapshotReader, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, needsAttention, upsert } from "../api/approval-util";
+import { byAsked, createSnapshotReader, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, isOthersChange, needsAttention, upsert } from "../api/approval-util";
 import { CENTER_RUNNING_EVENT, OS_WAKE_EVENT } from "../api/sessions";
 import type { Approval, ApprovalChange } from "../types/approval";
 
@@ -24,9 +24,17 @@ const LEDGER_MISSING = "この center は承認の台帳を持たない版（cen
 let users = 0;
 let stop: (() => void) | undefined;
 
-const snapshot = createSnapshotReader(listApprovals, (list) => {
-  approvals.value = list;
-});
+/** The ledger was read at least once: before that no change is announced (see `isOthersChange`). */
+let loaded = false;
+
+const snapshot = createSnapshotReader<Approval[], Approval>(
+  listApprovals,
+  (list) => {
+    approvals.value = list;
+    loaded = true;
+  },
+  upsert,
+);
 
 async function reload(force = false) {
   if (ledgerMissing.value && !force) return;
@@ -72,10 +80,10 @@ function renew() {
 export function useApprovals() {
   const toast = useToast();
 
-  /** A change by someone else: toast. Not for this screen's own press (the answer is the result), and not for a state this list already has. */
+  /** A change by someone else: toast. Not for this screen's own press (the answer is the result), not for a state this list already has, and not before the first read. */
   function announce(c: ApprovalChange) {
     const a = c.approval;
-    if (!a || own.has(a.id) || approvals.value.find((x) => x.id === a.id)?.status === a.status) return;
+    if (!a || !isOthersChange(a, approvals.value, loaded, own.has(a.id))) return;
     if (c.reason === "approved" || c.reason === "rejected" || c.reason === "revoked") {
       const what = c.reason === "rejected" ? "却下された" : c.reason === "revoked" ? "取り消された" : "確定された";
       toast.add({ title: `承認の依頼が${what}（${a.session}）`, description: a.option ?? a.question, color: "info" });
@@ -90,7 +98,7 @@ export function useApprovals() {
       return;
     }
     announce(c);
-    snapshot.touched();
+    snapshot.touched(c.approval);
     approvals.value = upsert(approvals.value, c.approval);
   }
 

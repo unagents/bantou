@@ -43,6 +43,63 @@ pub(crate) fn held_back(since: Duration, force: bool) -> bool {
     !force && since < RETRY_AFTER
 }
 
+/// The refusal that still holds back a request for the key of center `id`: what to show meanwhile.
+fn held_back_now(id: &str, force: bool) -> Option<String> {
+    let failures = LAST_FAILURE.lock().unwrap();
+    let (at, message) = failures.as_ref()?.get(id)?;
+    held_back(at.elapsed(), force).then(|| message.clone())
+}
+
+fn remember_failure(id: &str, message: &str) {
+    LAST_FAILURE.lock().unwrap().get_or_insert_with(HashMap::new).insert(id.to_string(), (Instant::now(), message.to_string()));
+}
+
+fn forget_failure(id: &str) {
+    if let Some(failures) = LAST_FAILURE.lock().unwrap().as_mut() {
+        failures.remove(id);
+    }
+}
+
+/// The order of a request for the key of center `id` (`recover`, without the store and the network):
+/// - `newer_key`: a key other than the one the caller carries is stored (another request got it) → Ok(true).
+/// - A refusal a moment ago → its reason, at once and **without the gate**: while there is no key every request of the
+///   screens comes here, and none of them waits behind the one that is asking the center (up to `REQUEST_TIMEOUT`).
+/// - Else through the gate, one at a time, and both are looked at again (the one before us may have got a key, or been
+///   refused): only one that still has to ask runs `ask` (Ok(true): a key was stored, Ok(false): the center does not refuse us).
+async fn one_at_a_time<F, Fut>(id: &str, force: bool, newer_key: impl Fn() -> bool, ask: F) -> Result<bool, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<bool, String>>,
+{
+    if newer_key() {
+        return Ok(true);
+    }
+    if let Some(message) = held_back_now(id, force) {
+        return Err(message);
+    }
+    let gate = gate(id);
+    let _one = gate.lock().await;
+    // Another request got a key, or was refused, while this one waited: use that.
+    if newer_key() {
+        return Ok(true);
+    }
+    if let Some(message) = held_back_now(id, force) {
+        return Err(message);
+    }
+    match ask().await {
+        Ok(got) => {
+            if got {
+                forget_failure(id);
+            }
+            Ok(got)
+        }
+        Err(e) => {
+            remember_failure(id, &e);
+            Err(e)
+        }
+    }
+}
+
 /// `host:port` of the center `url` points at: the name its key is kept under.
 pub(crate) fn key_id(url: &str) -> Option<String> {
     let u = reqwest::Url::parse(url).ok()?;
@@ -159,40 +216,27 @@ pub(crate) async fn recover(app: &tauri::AppHandle, client: &reqwest::Client, t:
         return Ok(false);
     }
     let Some(id) = key_id(&t.url) else { return Ok(false) };
-    let gate = gate(&id);
-    let _one = gate.lock().await;
-    // Another request got a key while this one waited: use that one.
-    if let Some(k) = load(app, &id) {
-        if t.token.as_deref() != Some(k.as_str()) {
-            return Ok(true);
+    let newer_key = || load(app, &id).is_some_and(|k| t.token.as_deref() != Some(k.as_str()));
+    one_at_a_time(&id, force, newer_key, || async {
+        if !refused(client, t).await {
+            return Ok(false);
         }
-    }
-    if let Some((at, message)) = LAST_FAILURE.lock().unwrap().get_or_insert_with(HashMap::new).get(&id) {
-        if held_back(at.elapsed(), force) {
-            return Err(message.clone());
+        let got = match request(client, t).await {
+            Ok(key) => save(app, &id, &key),
+            Err(e) => Err(e),
+        };
+        match got {
+            Ok(()) => {
+                log::info!("center {id} から鍵を受け取った");
+                Ok(true)
+            }
+            Err(e) => {
+                log::warn!("center {id} の鍵: {e}");
+                Err(e)
+            }
         }
-    }
-    if !refused(client, t).await {
-        return Ok(false);
-    }
-    let got = match request(client, t).await {
-        Ok(key) => save(app, &id, &key),
-        Err(e) => Err(e),
-    };
-    let mut failures = LAST_FAILURE.lock().unwrap();
-    let failures = failures.get_or_insert_with(HashMap::new);
-    match got {
-        Ok(()) => {
-            failures.remove(&id);
-            log::info!("center {id} から鍵を受け取った");
-            Ok(true)
-        }
-        Err(e) => {
-            log::warn!("center {id} の鍵: {e}");
-            failures.insert(id, (Instant::now(), e.clone()));
-            Err(e)
-        }
-    }
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -231,6 +275,73 @@ mod tests {
     fn requests_for_one_center_share_a_gate() {
         assert!(std::sync::Arc::ptr_eq(&gate("10.0.0.1:7910"), &gate("10.0.0.1:7910")));
         assert!(!std::sync::Arc::ptr_eq(&gate("10.0.0.1:7910"), &gate("10.0.0.2:7910")));
+    }
+
+    fn within<T>(f: impl std::future::Future<Output = T>) -> impl std::future::Future<Output = Result<T, tokio::time::error::Elapsed>> {
+        tokio::time::timeout(Duration::from_secs(5), f)
+    }
+
+    #[tokio::test]
+    async fn a_request_held_back_does_not_wait_at_the_gate() {
+        let id = "test-held-back:1";
+        remember_failure(id, "refused a moment ago");
+        // another request is asking the center (it holds the gate for up to the request's timeout)
+        let gate = gate(id);
+        let _asking = gate.lock().await;
+        let asked = std::cell::Cell::new(false);
+        let got = within(one_at_a_time(id, false, || false, || async {
+            asked.set(true);
+            Ok(true)
+        }))
+        .await
+        .expect("answered while the gate is held");
+        assert_eq!(got, Err("refused a moment ago".to_string()));
+        assert!(!asked.get(), "the center is not asked");
+        forget_failure(id);
+    }
+
+    #[tokio::test]
+    async fn a_stored_newer_key_is_used_without_the_gate() {
+        let id = "test-newer-key:1";
+        let gate = gate(id);
+        let _asking = gate.lock().await;
+        let got = within(one_at_a_time(id, false, || true, || async { Err("not asked".to_string()) })).await.expect("answered while the gate is held");
+        assert_eq!(got, Ok(true));
+    }
+
+    #[tokio::test]
+    async fn a_request_not_held_back_waits_for_the_one_asking_and_takes_its_refusal() {
+        let id = "test-waits:1";
+        let gate = gate(id);
+        let asking = gate.lock().await;
+        let asked = std::cell::Cell::new(0);
+        let waiting = one_at_a_time(id, false, || false, || async {
+            asked.set(asked.get() + 1);
+            Ok(true)
+        });
+        tokio::pin!(waiting);
+        assert!(tokio::time::timeout(Duration::from_millis(50), &mut waiting).await.is_err(), "waits at the gate");
+        // the one asking is refused and leaves the gate
+        remember_failure(id, "refused");
+        drop(asking);
+        assert_eq!(within(&mut waiting).await.unwrap(), Err("refused".to_string()));
+        assert_eq!(asked.get(), 0, "only the one that still has to ask goes to the center");
+        forget_failure(id);
+    }
+
+    #[tokio::test]
+    async fn the_user_asking_is_never_held_back_and_a_result_is_remembered() {
+        let id = "test-force:1";
+        remember_failure(id, "old refusal");
+        assert_eq!(one_at_a_time(id, true, || false, || async { Err("refused again".to_string()) }).await, Err("refused again".to_string()));
+        assert_eq!(held_back_now(id, false).as_deref(), Some("refused again"));
+        assert_eq!(held_back_now(id, true), None);
+        // a key: the refusal is forgotten
+        assert_eq!(one_at_a_time(id, true, || false, || async { Ok(true) }).await, Ok(true));
+        assert_eq!(held_back_now(id, false), None);
+        // the center does not refuse us: nothing to remember
+        assert_eq!(one_at_a_time(id, false, || false, || async { Ok(false) }).await, Ok(false));
+        assert_eq!(held_back_now(id, false), None);
     }
 
     #[test]

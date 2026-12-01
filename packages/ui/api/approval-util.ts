@@ -87,27 +87,45 @@ export function isLedgerMissing(e: unknown): boolean {
 }
 
 /**
- * Reads a whole snapshot without letting it overwrite a newer change. `touched()` is called by each event that changes the list by itself:
- * a read that an event overtook is read again, and a read that a newer read overtook is dropped.
+ * Reads a whole snapshot without letting it overwrite a newer change. `touched(e)` is called by each event that changes the list by itself:
+ * the events that arrived during a read are put on its result again (`replay`, in the order they came) before it is applied, so the read
+ * is not repeated however often events come. A read that a newer read overtook is dropped, its failure too.
  */
-export function createSnapshotReader<T>(read: () => Promise<T>, apply: (v: T) => void): { load: () => Promise<boolean>; touched: () => void } {
-  let eventSeq = 0;
+export function createSnapshotReader<T, E>(read: () => Promise<T>, apply: (v: T) => void, replay: (v: T, e: E) => T): { load: () => Promise<boolean>; touched: (e: E) => void } {
   let readSeq = 0;
+  /** Reads on their way, and the events that came since the oldest of them started. */
+  let reading = 0;
+  let during: E[] = [];
   return {
-    touched: () => {
-      eventSeq++;
+    touched: (e) => {
+      if (reading > 0) during.push(e);
     },
-    /** true: applied; false: dropped (a newer read took over). Throws what `read` throws. */
+    /** true: applied; false: dropped (a newer read took over). Throws what `read` throws, unless it was overtaken. */
     async load() {
       const mine = ++readSeq;
-      for (;;) {
-        const seen = eventSeq;
+      const from = during.length;
+      reading++;
+      try {
         const v = await read();
         if (mine !== readSeq) return false;
-        if (seen !== eventSeq) continue;
-        apply(v);
+        apply(during.slice(from).reduce(replay, v));
         return true;
+      } catch (e) {
+        if (mine !== readSeq) return false;
+        throw e;
+      } finally {
+        if (--reading === 0) during = [];
       }
     },
   };
+}
+
+/**
+ * Whether a change is announced as "someone else resolved it" (the toast). Not before the ledger was read once (`loaded`): until then
+ * the list cannot tell a change from a state it would have had (the center also sends a session's rename as an event carrying the
+ * entry's current status). Not for this screen's own press (`own`), and not for a status the list already has.
+ * After the first read, a resolve of an entry the list does not have is announced.
+ */
+export function isOthersChange(a: Pick<Approval, "id" | "status">, list: readonly Pick<Approval, "id" | "status">[], loaded: boolean, own: boolean): boolean {
+  return loaded && !own && list.find((x) => x.id === a.id)?.status !== a.status;
 }

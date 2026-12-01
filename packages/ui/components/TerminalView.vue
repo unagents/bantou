@@ -13,6 +13,7 @@ import {
   type AttachOutcome,
 } from "../api";
 import { encodeBase64 } from "../composables/terminalBuffer";
+import { createTerminalSendQueue } from "../composables/terminalSendQueue";
 import { terminalKeyBytes } from "../composables/terminalKeys";
 import type { CenterAuthState } from "../types";
 
@@ -44,14 +45,21 @@ function report(e: unknown) {
   error.value = String(e);
 }
 
-function sendInput(session: string, b64: string) {
-  sessionInput(session, b64).then(
-    () => (error.value = null),
-    (e) => {
-      logWebview("warn", `terminal input failed [${session}]: ${String(e)}`);
-      report(e);
-    },
-  );
+// Inputs and resizes go to the center one request at a time, in order; inputs made close together go as one (`terminalSendQueue`).
+const outbox = createTerminalSendQueue({
+  send: (it) => (it.kind === "input" ? sessionInput(it.session, encodeBase64(it.bytes)) : sessionResize(it.session, it.cols, it.rows)),
+  onSent: (it) => {
+    if (it.kind === "input") error.value = null;
+  },
+  onError: (it, e) => {
+    if (it.kind === "input") logWebview("warn", `terminal input failed [${it.session}] (${it.bytes.length} bytes): ${String(e)}`);
+    else logWebview("warn", `terminal resize failed [${it.session}] (${it.cols}x${it.rows}): ${String(e)}`);
+    report(e);
+  },
+});
+
+function sendInput(session: string, bytes: Uint8Array) {
+  outbox.push({ kind: "input", session, bytes });
 }
 
 // Runs one attachment request; the Rust side already typed the saved paths into the pty.
@@ -127,10 +135,7 @@ function sendSize(session: string) {
   const rows = clampSize(term.rows);
   if (lastSent && lastSent.session === session && lastSent.cols === cols && lastSent.rows === rows) return;
   lastSent = { session, cols, rows };
-  sessionResize(session, cols, rows).catch((e) => {
-    logWebview("warn", `terminal resize failed [${session}] (${cols}x${rows}): ${String(e)}`);
-    report(e);
-  });
+  outbox.push({ kind: "resize", session, cols, rows });
 }
 
 // Fit bursts (layout, window drag) are collapsed into one send.
@@ -181,7 +186,7 @@ onMounted(async () => {
     (u) => (unlistenDrop = u),
     () => {}, // plain browser: no drag-drop events
   );
-  term.onData((d) => current && sendInput(current, encodeBase64(new TextEncoder().encode(d))));
+  term.onData((d) => current && sendInput(current, new TextEncoder().encode(d)));
   // Keys xterm would send differently from what the TUI wants (shift+enter): send our bytes on keydown and stop
   // xterm's own handling for the whole keydown / keypress / keyup sequence (else it also sends a plain "\r").
   host.value!.addEventListener("compositionstart", () => (composing = true), true);
@@ -191,14 +196,14 @@ onMounted(async () => {
     if (bytes === null) return true;
     if (ev.type === "keydown") {
       ev.preventDefault();
-      if (current) sendInput(current, encodeBase64(new TextEncoder().encode(bytes)));
+      if (current) sendInput(current, new TextEncoder().encode(bytes));
     }
     return false;
   });
   // Mouse reports and similar arrive as a Latin-1 string, one byte per char.
   term.onBinary((d) => {
     if (!current) return;
-    sendInput(current, btoa(d));
+    sendInput(current, Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff));
   });
   term.onResize(() => current && scheduleSize());
   // Fit on the next frame: fitting inside the observer callback re-triggers it ("ResizeObserver loop").
