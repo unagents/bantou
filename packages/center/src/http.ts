@@ -227,15 +227,25 @@ export async function startHttpServer(opts: {
 
   /** 鍵を取る接続の body から鍵の種類を読む。body が無ければ desktop（今の呼び方のまま）。不正なら undefined（400 を返し済み）。 */
   const readKeyKind = async (req: IncomingMessage, res: ServerResponse): Promise<KeyKind | undefined> => {
-    const chunks: Buffer[] = [];
-    let size = 0;
-    for await (const c of req) {
-      size += (c as Buffer).length;
-      if (size > 1024) {
-        sendJson(res, 413, { error: "ボディが大きすぎる" }, { connection: "close" });
-        return undefined;
-      }
-      chunks.push(c as Buffer);
+    // 技術上の上限（鍵の種類を言う小さな JSON だけを読む。設計の数値ではない。approval-via-center.md 8.2）。超えたら読むのをやめて 413（readJson と同じ扱い）
+    const chunks = await new Promise<Buffer[] | undefined>((resolve, reject) => {
+      const acc: Buffer[] = [];
+      let size = 0;
+      req.on("data", (c: Buffer) => {
+        size += c.length;
+        if (size > 1024) {
+          req.removeAllListeners("data");
+          resolve(undefined);
+          return;
+        }
+        acc.push(c);
+      });
+      req.on("end", () => resolve(acc));
+      req.on("error", reject);
+    });
+    if (!chunks) {
+      sendJson(res, 413, { error: "ボディが大きすぎる" }, { connection: "close" });
+      return undefined;
     }
     const text = Buffer.concat(chunks).toString("utf8").trim();
     if (text === "") return "desktop";
@@ -261,9 +271,16 @@ export async function startHttpServer(opts: {
       return;
     }
     const remote = req.socket.remoteAddress;
+    const inRange = opts.keyRange!(remote);
+    // 範囲の外で Authorization が無い呼び出しは、body を読まずに今までどおり 403
+    if (!inRange && !req.headers.authorization) {
+      log(`鍵を渡さない: 接続元 ${remote ?? "?"} は設定した IP の範囲の外`);
+      sendJson(res, 403, { error: "forbidden" });
+      return;
+    }
     const kind = await readKeyKind(req, res);
     if (!kind) return;
-    if (!opts.keyRange!(remote)) {
+    if (!inRange) {
       // 範囲の外でも、desktop の種類で認証済みの呼び出し（今の token・desktop の鍵・起動元）には、権限の低い mcp の鍵だけ渡す
       // （範囲が空の sidecar の形でも desktop が MCP 用の snippet の鍵を得られる。何も広げず、利用者の操作も足さない。approval-via-center.md 8.2）
       if (kind === "mcp" && externalAuthOk(req) && clientIdentityOf(req)?.kind === "desktop") {

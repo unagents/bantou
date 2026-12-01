@@ -7,6 +7,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { ApprovalError, createApprovals, digestOf, type ApprovalClient } from "../src/approvals.js";
 import { createApprovalNotifier, noticeText } from "../src/approval-notify.js";
+import { createRestartChecker, RESTART_CHECK_TEXT } from "../src/restart-check.js";
+import { WebSocket } from "ws";
+import { createWorkerTracker, workerTokenOf, WORKER_WS_PATH } from "../src/worker-ws.js";
 import { createClientKeys, createRangeCheck, KEY_PATH } from "../src/client-keys.js";
 import { parseConfig } from "../src/config.js";
 import { createCore } from "../src/core.js";
@@ -14,6 +17,7 @@ import { createEventHub } from "../src/events.js";
 import type { GraphqlServices } from "../src/graphql/context.js";
 import { createGraphqlHandler } from "../src/graphql/server.js";
 import { startHttpServer } from "../src/http.js";
+import { mutationResolvers } from "../src/graphql/resolvers/mutation.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import { createCenterServer, createSessionMcpServer } from "../src/server.js";
 
@@ -151,7 +155,7 @@ test("台帳: 壊れた行は飛ばして読む。要約値が合わない件は
     const b = await createApprovals(file, (m) => logs.push(m));
     assert.ok(logs.some((l) => l.includes("読めない")));
     assert.throws(() => b.get("pm", r.id), (e: unknown) => (e as ApprovalError).code === "CORRUPT");
-    assert.equal(b.check("pm", { operation: "merge", target: { ...REQ.target, commit: "tampered" } }).length, 0);
+    assert.equal(b.check("pm", { operation: "merge", target: { ...REQ.target, commit: "tampered" }, option: "merge する" }).length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -162,26 +166,25 @@ test("台帳: check は操作と対象が全部同じ承認済み（approved / a
   try {
     const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
     const r = await a.request("pm", REQ);
-    assert.equal(a.check("pm", { operation: "merge", target: REQ.target }).length, 0, "asked は合わない");
+    assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0, "asked は合わない");
     await a.resolve(r.id, "merge する", DESKTOP);
-    assert.equal(a.check("pm", { operation: "merge", target: REQ.target }).length, 1);
     assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "merge する" }).length, 1);
     assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "しない" }).length, 0);
-    assert.equal(a.check("pm", { operation: "publish", target: REQ.target }).length, 0);
-    assert.equal(a.check("pm", { operation: "merge", target: { ...REQ.target, commit: "zzz" } }).length, 0);
-    assert.equal(a.check("pm", { operation: "merge", target: { repo: REQ.target.repo } }).length, 0, "項目が足りない");
-    assert.equal(a.check("pm", { operation: "merge", target: { ...REQ.target, extra: "1" } }).length, 0, "項目が多い");
-    assert.equal(a.check("other", { operation: "merge", target: REQ.target }).length, 0);
+    assert.equal(a.check("pm", { operation: "publish", target: REQ.target, option: "merge する" }).length, 0);
+    assert.equal(a.check("pm", { operation: "merge", target: { ...REQ.target, commit: "zzz" }, option: "merge する" }).length, 0);
+    assert.equal(a.check("pm", { operation: "merge", target: { repo: REQ.target.repo }, option: "merge する" }).length, 0, "項目が足りない");
+    assert.equal(a.check("pm", { operation: "merge", target: { ...REQ.target, extra: "1" }, option: "merge する" }).length, 0, "項目が多い");
+    assert.equal(a.check("other", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
     await a.ack("pm", r.id, { ack: "acted" });
-    assert.equal(a.check("pm", { operation: "merge", target: REQ.target }).length, 1, "着手後も合う");
+    assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "merge する" }).length, 1, "着手後も合う");
     await a.revoke(r.id, DESKTOP);
-    assert.equal(a.check("pm", { operation: "merge", target: REQ.target }).length, 0);
+    assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
 
     const r2 = await a.request("pm", REQ);
     await a.resolve(r2.id, "merge する", DESKTOP);
     await a.ack("pm", r2.id, { ack: "declined", reason: "mismatch" });
     assert.equal(a.byId(r2.id)!.declineReason, "mismatch");
-    assert.equal(a.check("pm", { operation: "merge", target: REQ.target }).length, 0);
+    assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -189,7 +192,7 @@ test("台帳: check は操作と対象が全部同じ承認済み（approved / a
 
 // ---- 鍵の種類・GraphQL・MCP ----
 
-async function boot(dir: string, opts: { keyFile?: boolean } = {}) {
+async function boot(dir: string, opts: { launcherKey?: string } = {}) {
   const approvals = await createApprovals(join(dir, "approvals.jsonl"), () => {});
   const clientKeys = await createClientKeys(join(dir, "client-keys.json"), () => {});
   const tokens = createSessionTokens();
@@ -201,7 +204,8 @@ async function boot(dir: string, opts: { keyFile?: boolean } = {}) {
     createServer: () => createCenterServer({ config, supervisor: services.supervisor, link: services.link as never, sessions: services.sessions, remotes: services.remotes, approvals }),
     createSessionServer: (owner) => createSessionMcpServer({ remotes: services.remotes, owner, approvals }),
     sessionAuth: tokens,
-    graphql: createGraphqlHandler(services, () => {}),
+    graphql: createGraphqlHandler(services, () => {}, opts.launcherKey ? { launcherKey: opts.launcherKey } : {}),
+    ...(opts.launcherKey ? { launcherKey: opts.launcherKey } : {}),
     clientKeys,
     keyRange: createRangeCheck(["127.0.0.0/8"]),
     core,
@@ -217,8 +221,8 @@ async function boot(dir: string, opts: { keyFile?: boolean } = {}) {
     assert.equal(r.status, 200);
     return ((await r.json()) as { key: string }).key;
   };
-  const gql = async (auth: string | undefined, query: string, variables: Record<string, unknown> = {}) => {
-    const r = await fetch(`${base}/graphql`, { method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${auth}` } : {}) }, body: JSON.stringify({ query, variables }) });
+  const gql = async (auth: string | undefined, query: string, variables: Record<string, unknown> = {}, extra: Record<string, string> = {}) => {
+    const r = await fetch(`${base}/graphql`, { method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: `Bearer ${auth}` } : {}), ...extra }, body: JSON.stringify({ query, variables }) });
     return { status: r.status, body: (r.status === 200 ? await r.json() : null) as { data?: any; errors?: { message: string; extensions: { code: string } }[] } | null };
   };
   const sessionClient = async (name: string): Promise<Client> => {
@@ -226,7 +230,7 @@ async function boot(dir: string, opts: { keyFile?: boolean } = {}) {
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp/session`), { requestInit: { headers: { authorization: `Bearer ${tokens.issue(name)}`, "X-Bantou-Session": name } } }));
     return c;
   };
-  return { h, base, approvals, clientKeys, tokens, issue, gql, sessionClient };
+  return { h, base, approvals, clientKeys, tokens, issue, gql, sessionClient, core };
 }
 
 const RESOLVE = `mutation($id:String!,$o:String!){ resolveApproval(id:$id, option:$o){ id status option resolvedBy{ kind id } } }`;
@@ -342,9 +346,11 @@ test("session 向けの MCP: request → (desktop が確定) → get / ack / che
     assert.equal(got.resolvedBy.kind, "desktop");
     assert.equal(got.digest, digestOf(REQ as never));
 
-    assert.deepEqual(jsonOf(await pm.callTool({ name: "approval_check", arguments: { operation: "merge", target: REQ.target } })).found, true);
-    assert.equal(jsonOf(await pm.callTool({ name: "approval_check", arguments: { operation: "merge", target: { ...REQ.target, commit: "x" } } })).found, false);
-    assert.equal(jsonOf(await other.callTool({ name: "approval_check", arguments: { operation: "merge", target: REQ.target } })).found, false);
+    assert.deepEqual(jsonOf(await pm.callTool({ name: "approval_check", arguments: { operation: "merge", target: REQ.target, option: "merge する" } })).found, true);
+    assert.equal(jsonOf(await pm.callTool({ name: "approval_check", arguments: { operation: "merge", target: REQ.target, option: "しない" } })).found, false);
+    assert.equal((await pm.callTool({ name: "approval_check", arguments: { operation: "merge", target: REQ.target } })).isError, true, "option は必須");
+    assert.equal(jsonOf(await pm.callTool({ name: "approval_check", arguments: { operation: "merge", target: { ...REQ.target, commit: "x" }, option: "merge する" } })).found, false);
+    assert.equal(jsonOf(await other.callTool({ name: "approval_check", arguments: { operation: "merge", target: REQ.target, option: "merge する" } })).found, false);
 
     // 拒む理由は種類だけ。経路は選べない
     assert.equal((await pm.callTool({ name: "approval_ack", arguments: { id: req.id, action: "decline", reason: "経路が違う" } })).isError, true);
@@ -433,14 +439,12 @@ test("subscription: 問いの増減・状態の変化が approvalsChanged で届
 
 // ---- 知らせ ----
 
-test("知らせ: 承認済み・却下・取り消しだけ cap へ知らせる。文面は承認ではなく approval_get を指す。知らせ済みは再送しない", async () => {
+test("知らせ: 確定・却下・取り消しだけ cap へ知らせる。文面は承認ではなく、状態の名前を書かず approval_get を指す。着手後の取り消しも知らせる", async () => {
   const dir = await tmp();
   try {
     const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
     const sent: { session: string; text: string }[] = [];
-    let ok = true;
-    const inputs: string[] = [];
-    const n = createApprovalNotifier({ approvals: a, notify: async (session, text) => (sent.push({ session, text }), { ok }), core: { input: (_s, d) => (inputs.push(d.toString()), true) }, log: () => {}, submitDelayMs: 1 });
+    const n = createApprovalNotifier({ approvals: a, notify: async (session, text) => (sent.push({ session, text }), { ok: true }), exists: () => true, core: { input: () => true }, log: () => {}, submitDelayMs: 1 });
     const tick = () => new Promise((r) => setTimeout(r, 20));
     const r1 = await a.request("pm", REQ);
     await tick();
@@ -451,36 +455,101 @@ test("知らせ: 承認済み・却下・取り消しだけ cap へ知らせる�
     assert.equal(sent[0].session, "pm");
     assert.match(sent[0].text, /approval_get/);
     assert.match(sent[0].text, /この文は承認ではない/);
-    assert.ok(!/承認済み/.test(sent[0].text));
-    assert.equal(sent[0].text, noticeText({ id: r1.id, status: "approved" }));
+    assert.equal(sent[0].text, noticeText({ id: r1.id }));
     assert.equal(a.byId(r1.id)!.notifiedStatus, "approved");
-    // ack 前は知らせ直しの対象（ack の無い承認済み）。ack 後は対象外
-    assert.ok(n.suffixFor("pm"));
     await a.ack("pm", r1.id, { ack: "acted" });
-    assert.equal(n.suffixFor("pm"), undefined);
-    // 知らせに失敗した却下は、知らせ済みにならず知らせ直される
-    ok = false;
+    await a.revoke(r1.id, DESKTOP); // 着手後の取り消しも cap へ
+    await tick();
+    assert.equal(sent.length, 2);
+    assert.equal(a.byId(r1.id)!.notifiedStatus, "revoked");
     const r2 = await a.request("pm", REQ);
     await a.reject(r2.id, DESKTOP);
     await tick();
-    assert.equal(a.byId(r2.id)!.notifiedStatus, undefined);
-    assert.ok(n.suffixFor("pm")?.includes(r2.id));
-    ok = true;
-    sent.length = 0;
-    await n.renotifyAll();
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 3);
+    // どの知らせの文面にも状態の名前・「承認済み」が無い
+    for (const m of sent) assert.doesNotMatch(m.text, /approved|rejected|revoked|acted|declined|asked|承認済み/);
+    n.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("知らせ直し: 知らせに失敗した件は suffix の対象。送れた最初の入力で確定・取り消しは知らせ済みになり再送されない。承認済みは ack まで対象。消された session は対象外", async () => {
+  const dir = await tmp();
+  try {
+    const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+    const inputs: string[] = [];
+    let exists = true;
+    const n = createApprovalNotifier({ approvals: a, notify: async () => ({ ok: false }), exists: () => exists, core: { input: (_s, d) => (inputs.push(d.toString()), true) }, log: () => {}, submitDelayMs: 1 });
+    const tick = (ms = 30) => new Promise((r) => setTimeout(r, ms));
+    const r1 = await a.request("pm", REQ);
+    await a.resolve(r1.id, "merge する", DESKTOP);
+    await tick();
+    assert.equal(a.byId(r1.id)!.notifiedStatus, undefined, "知らせに失敗");
+    const s1 = n.suffixFor("pm")!;
+    assert.ok(s1.text.includes(r1.id));
+    s1.sent();
+    await tick();
+    assert.ok(n.suffixFor("pm"), "承認済みは ack が付くまで知らせ直しの対象");
+    await a.ack("pm", r1.id, { ack: "acted" });
+    assert.equal(n.suffixFor("pm"), undefined);
+    const r2 = await a.request("pm", REQ);
+    await a.reject(r2.id, DESKTOP);
+    await tick();
+    const s2 = n.suffixFor("pm")!;
+    assert.ok(s2.text.includes(r2.id));
+    s2.sent();
+    await tick();
     assert.equal(a.byId(r2.id)!.notifiedStatus, "rejected");
-    // 起動し直した session（他の最初の入力が無い）には単独で知らせる。他が引き受ける時は送らない
-    const r3 = await a.request("pm", REQ);
+    assert.equal(n.suffixFor("pm"), undefined, "送れた後の再送は無い");
+    // 消された session の件は知らせ直さない
+    const r3 = await a.request("gone", REQ);
     await a.resolve(r3.id, "しない", DESKTOP);
+    exists = false;
+    assert.equal(n.suffixFor("gone"), undefined);
+    exists = true;
+    // 起動し直した session（他の最初の入力が無い）には単独で送り、送れたら知らせ済み。他が引き受ける時・startup / resume 以外は送らない
+    const r4 = await a.request("pm", REQ);
+    await a.reject(r4.id, DESKTOP);
     await tick();
     n.onHook("pm", { hook_event_name: "SessionStart", source: "startup" }, true);
+    n.onHook("pm", { hook_event_name: "SessionStart", source: "compact" }, false);
     await tick();
     assert.equal(inputs.length, 0);
+    n.onHook("pm", { hook_event_name: "SessionStart", source: "resume" }, false);
+    await tick(60);
+    assert.ok(inputs[0]?.includes(r4.id));
+    assert.equal(a.byId(r4.id)!.notifiedStatus, "rejected");
     n.onHook("pm", { hook_event_name: "SessionStart", source: "startup" }, false);
-    await new Promise((r) => setTimeout(r, 30));
-    assert.ok(inputs[0]?.includes(r3.id));
-    n.onHook("pm", { hook_event_name: "SessionStart", source: "compact" }, false);
+    await tick();
+    assert.equal(inputs.length, 2, "2 回目は送らない（bracketed paste + Enter の 2 つで 1 回分）");
+    n.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("app 再起動の確認と承認の知らせ直し: 確認が引き受ける時は同じ最初の入力に足され、承認の知らせだけの別の入力は送らない", async () => {
+  const dir = await tmp();
+  try {
+    const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+    const inputs: string[] = [];
+    const core = { input: (_s: string, d: Buffer) => (inputs.push(d.toString()), true) };
+    const n = createApprovalNotifier({ approvals: a, notify: async () => ({ ok: false }), exists: () => true, core, log: () => {}, submitDelayMs: 1 });
+    const rc = createRestartChecker({ core, resessionPending: () => false, log: () => {}, submitDelayMs: 1, suffix: (s) => n.suffixFor(s) });
+    const r = await a.request("pm", REQ);
+    await a.reject(r.id, DESKTOP);
+    await new Promise((x) => setTimeout(x, 20));
+    rc.arm("pm");
+    const payload = { hook_event_name: "SessionStart", source: "startup" };
+    // daemon.ts の hook と同じ順: 引き受けの判定を先に（onHook が印を消す）
+    const owned = rc.pending("pm");
+    n.onHook("pm", payload, owned);
+    rc.onHook("pm", payload);
+    await new Promise((x) => setTimeout(x, 60));
+    assert.equal(inputs.length, 2);
+    assert.ok(inputs[0].includes(RESTART_CHECK_TEXT) && inputs[0].includes(r.id));
+    assert.equal(a.byId(r.id)!.notifiedStatus, "rejected");
     n.close();
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -511,6 +580,190 @@ test("範囲が空の center（sidecar の形）: 鍵の要求は 403 のまま�
     assert.equal((await post({ kind: "mcp" }, key)).status, 403);
   } finally {
     await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ---- review の指摘（M1・T1〜T6・T10） ----
+
+test("起動元の header: mcp の鍵 + 正しい header は desktop として確定でき resolvedBy は launcher。header が違えば FORBIDDEN。header だけで Bearer 無しは 401", async () => {
+  const dir = await tmp();
+  const LK = "launcher-key-0123456789abcdef";
+  const t = await boot(dir, { launcherKey: LK });
+  try {
+    const mcpKey = await t.issue("mcp");
+    const q = await t.approvals.request("pm", REQ);
+    const bad = await t.gql(mcpKey, RESOLVE, { id: q.id, o: "しない" }, { "x-bantou-launcher": "wrong-launcher-key-0123456789" });
+    assert.equal(bad.body!.errors![0].extensions.code, "FORBIDDEN");
+    assert.equal((await t.gql(undefined, RESOLVE, { id: q.id, o: "しない" }, { "x-bantou-launcher": LK })).status, 401);
+    assert.equal(t.approvals.byId(q.id)!.status, "asked");
+    const ok = await t.gql(mcpKey, RESOLVE, { id: q.id, o: "しない" }, { "x-bantou-launcher": LK });
+    assert.equal(ok.body!.errors, undefined);
+    assert.equal(ok.body!.data.resolveApproval.resolvedBy.kind, "desktop");
+    assert.equal(ok.body!.data.resolveApproval.resolvedBy.id, "launcher");
+  } finally {
+    await t.h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("素性の無い呼び出しは FORBIDDEN（resolver を直接呼ぶ・context に client が無い）。OPTIONS（preflight）は何も実行しない", async () => {
+  const dir = await tmp();
+  const t = await boot(dir);
+  try {
+    const q = await t.approvals.request("pm", REQ);
+    const ctx = { services: { approvals: t.approvals }, launcher: false } as never;
+    for (const [name, args] of [["resolveApproval", { id: q.id, option: "しない" }], ["rejectApproval", { id: q.id }], ["revokeApproval", { id: q.id }]] as const) {
+      await assert.rejects(Promise.resolve(mutationResolvers[name]({}, args, ctx)), (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code === "FORBIDDEN", name);
+    }
+    const pre = await fetch(`${t.base}/graphql`, { method: "OPTIONS", headers: { origin: "http://localhost", "access-control-request-method": "POST" } });
+    assert.ok(pre.status < 300);
+    assert.equal(t.approvals.byId(q.id)!.status, "asked");
+  } finally {
+    await t.h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("鍵の要求（範囲の外）: desktop の鍵（token でなく）が {kind:mcp} で 200。壊れた JSON は 400、大きい body は 413、Authorization 無しは body を読まず 403", async () => {
+  const dir = await tmp();
+  const clientKeys = await createClientKeys(join(dir, "client-keys.json"), () => {});
+  const desktopKey = await clientKeys.issue("desktop");
+  const mcpKey = await clientKeys.issue("mcp");
+  const h = await startHttpServer({ createServer: () => { throw new Error("unused"); }, graphql: async (_q, r) => void r.end("{}"), clientKeys, keyRange: createRangeCheck([]), port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {} });
+  const post = (auth: string | undefined, body?: string) => fetch(`http://127.0.0.1:${h.port}${KEY_PATH}`, { method: "POST", ...(auth ? { headers: { authorization: `Bearer ${auth}` } } : {}), ...(body !== undefined ? { body } : {}) });
+  try {
+    const ok = await post(desktopKey, JSON.stringify({ kind: "mcp" }));
+    assert.equal(ok.status, 200);
+    assert.equal(clientKeys.identify(`Bearer ${((await ok.json()) as { key: string }).key}`)?.kind, "mcp");
+    assert.equal((await post(desktopKey, "{broken")).status, 400);
+    assert.equal((await post(desktopKey, JSON.stringify({ kind: "root" }))).status, 400);
+    assert.equal((await post(desktopKey, JSON.stringify({ kind: "mcp", pad: "x".repeat(2000) }))).status, 413);
+    assert.equal((await post(undefined, JSON.stringify({ kind: "mcp" }))).status, 403);
+    assert.equal((await post(mcpKey, JSON.stringify({ kind: "mcp" }))).status, 403, "mcp の鍵では取れない");
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("mcp の鍵・kind の無い既存の鍵: terminalInput（既存の動き。#8 は未決）と subscription は今までどおり通る（FORBIDDEN にならない）", async () => {
+  const dir = await tmp();
+  const { createHash } = await import("node:crypto");
+  const oldKey = "old-key-0123456789abcdef0123456789abcdef";
+  await writeFile(join(dir, "client-keys.json"), JSON.stringify([{ hash: createHash("sha256").update(oldKey).digest("hex"), issuedAt: "2026-01-01T00:00:00Z" }]));
+  const t = await boot(dir);
+  try {
+    t.core.register("pm");
+    const mcpKey = await t.issue("mcp");
+    for (const key of [mcpKey, oldKey]) {
+      const r = await t.gql(key, `mutation{ terminalInput(session:"nothing", dataB64:"YQ==") }`);
+      assert.equal(r.status, 200);
+      assert.notEqual(r.body!.errors?.[0]?.extensions.code, "FORBIDDEN");
+      const sub = await fetch(`${t.base}/graphql`, { method: "POST", headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${key}` }, body: JSON.stringify({ query: "subscription{ sessionsChanged{ name } }" }), signal: AbortSignal.timeout(300) }).catch(() => null);
+      assert.equal(sub?.status, 200);
+    }
+  } finally {
+    await t.h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("台帳の読み込み: 末尾に改行の無い行は最初の追記の前に改行を足す。形の違う行・知らない type は飛ばして query が全体で落ちない。acked・withdrawn は再起動後に再生される。確定・取り消しの行に要約値が残る", async () => {
+  const dir = await tmp();
+  const file = join(dir, "approvals.jsonl");
+  try {
+    const a = await createApprovals(file, () => {});
+    const r1 = await a.request("pm", REQ);
+    await a.resolve(r1.id, "merge する", DESKTOP);
+    await a.ack("pm", r1.id, { ack: "declined", reason: "safety" });
+    const r2 = await a.request("pm", REQ);
+    await a.withdraw("pm", r2.id);
+    const r3 = await a.request("pm", REQ);
+    await a.resolve(r3.id, "merge する", DESKTOP);
+    await a.revoke(r3.id, DESKTOP);
+    const lines = (await readFile(file, "utf8")).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    for (const l of lines.filter((x) => x.type === "resolved" || x.type === "revoked")) assert.equal(typeof l.digest, "string");
+    assert.equal(lines.find((x) => x.type === "resolved").digest, a.byId(r1.id)!.digest);
+
+    // 形の違う行・知らない type・途中で切れた末尾（改行無し）を足す
+    const bad = [JSON.stringify({ type: "asked", at: "2026-01-01T00:00:00Z", id: "x" }), JSON.stringify({ type: "mystery", at: "t", id: "y" }), "[1,2]", '{"type":"withdrawn","at":"2026-01-01T00:00:00Z","id":"zz"}'];
+    await writeFile(file, `${(await readFile(file, "utf8"))}${bad.join("\n")}`);
+    const logs: string[] = [];
+    const b = await createApprovals(file, (m) => logs.push(m));
+    assert.ok(logs.filter((l) => l.includes("読めない")).length >= 3);
+    assert.equal(b.byId(r1.id)!.status, "declined");
+    assert.equal(b.byId(r1.id)!.declineReason, "safety");
+    assert.equal(b.byId(r2.id)!.status, "withdrawn");
+    assert.equal(b.byId(r3.id)!.status, "revoked");
+    assert.equal(b.list().length, 3, "形の違う行は件を作らない");
+    // 末尾に改行が無かったので、追記は新しい行から始まる
+    const r4 = await b.request("pm", REQ);
+    const c = await createApprovals(file, () => {});
+    assert.equal(c.byId(r4.id)!.status, "asked");
+    // 確定の行の要約値が件と合わなければ get・check は断る
+    const txt = (await readFile(file, "utf8")).replace(new RegExp(`("type":"resolved","at":"[^"]*","id":"${r1.id}","digest":")[0-9a-f]{64}`), "$1" + "0".repeat(64));
+    await writeFile(file, txt);
+    const d = await createApprovals(file, () => {});
+    assert.throws(() => d.get("pm", r1.id), (e: unknown) => (e as ApprovalError).code === "CORRUPT");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("M1: worker の ws の派生 token は /ws/worker だけで通り、/graphql の確定・/mcp・/auth/key・/events では通らない。旧い形（center の token）の ws は当面通る", async () => {
+  const dir = await tmp();
+  const t = await boot(dir);
+  const tracker = createWorkerTracker();
+  const clientKeys = await createClientKeys(join(dir, "ck2.json"), () => {});
+  const h = await startHttpServer({
+    createServer: () => { throw new Error("unused"); },
+    graphql: createGraphqlHandler({ approvals: t.approvals, core: createCore(), events: createEventHub(), log: () => {} } as unknown as GraphqlServices, () => {}),
+    workerTracker: tracker,
+    events: createEventHub(),
+    clientKeys,
+    keyRange: createRangeCheck(["127.0.0.0/8"]),
+    port: 0,
+    bind: "127.0.0.1",
+    token: TOKEN,
+    log: () => {},
+  });
+  const base = `http://127.0.0.1:${h.port}`;
+  const derived = workerTokenOf(TOKEN);
+  const open = (token: string) =>
+    new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${h.port}${WORKER_WS_PATH}?token=${encodeURIComponent(token)}`);
+      ws.once("open", () => resolve(ws));
+      ws.once("error", reject);
+      ws.once("unexpected-response", (_q, res) => reject(new Error(`HTTP ${res.statusCode}`)));
+    });
+  try {
+    assert.notEqual(derived, TOKEN);
+    const q = await t.approvals.request("pm", REQ);
+    // 派生 token で ws は通る。launch の URL に載るのは派生 token（center の token ではない）
+    const w1 = await open(derived);
+    w1.send(JSON.stringify({ "parent-id": "pm-cap", at: new Date().toISOString() }));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(tracker.stateOf("pm-cap"), "running");
+    w1.close();
+    // 旧い形（center の token そのまま）も ws だけは通る
+    (await open(TOKEN)).close();
+    await assert.rejects(open("wrong-token-123456"), /HTTP 401/);
+    // 派生 token は他の口では通らない
+    const auth = { authorization: `Bearer ${derived}` };
+    const g = await fetch(`${base}/graphql`, { method: "POST", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify({ query: RESOLVE, variables: { id: q.id, o: "しない" } }) });
+    assert.equal(g.status, 401);
+    assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: auth, body: "{}" })).status, 401);
+    assert.equal((await fetch(`${base}${KEY_PATH}`, { method: "POST", headers: auth, body: JSON.stringify({ kind: "mcp" }) })).status, 200, "範囲の中の接続元には誰にでも渡る（今のまま）");
+    assert.equal((await fetch(`${base}/events`, { headers: auth })).status, 401);
+    assert.equal(t.approvals.byId(q.id)!.status, "asked");
+    // 範囲の外では、派生 token では鍵が取れない
+    const out = await startHttpServer({ createServer: () => { throw new Error("unused"); }, graphql: async (_a, r) => void r.end("{}"), clientKeys, keyRange: createRangeCheck([]), port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {} });
+    assert.equal((await fetch(`http://127.0.0.1:${out.port}${KEY_PATH}`, { method: "POST", headers: auth, body: JSON.stringify({ kind: "mcp" }) })).status, 403);
+    await out.close();
+  } finally {
+    await h.close();
+    await t.h.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

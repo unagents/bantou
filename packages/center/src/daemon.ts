@@ -242,9 +242,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     memoryEvents,
   });
 
-  // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の push）。起動後に、知らせが要る件を 1 度知らせ直す
-  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), core, log });
-  void approvalNotifier.renotifyAll().catch((e: unknown) => log(`承認の知らせ直しに失敗: ${e instanceof Error ? e.message : String(e)}`));
+  // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の push）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
+  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), core, log });
 
   let closing = false;
   let http: HttpHandle | null = null;

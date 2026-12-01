@@ -2,7 +2,7 @@
 
 - 作成: 2026-12-01。改訂: 2026-12-01（決定 A1・A2 と前提 P1・P2 の反映、実測 1・4・5 の結果）
 - 基点: `develop` 7cb3614（実測は efb5556 と、mac200 で動いている 0.1.68）
-- 範囲: 設計だけ。code・test・設定・指示文は変えていない。
+- 範囲: 設計。center の実装は `feat/approval-center`（台帳・session の MCP・GraphQL・鍵の種類・知らせ。9 節）。desktop / ui の画面・指示文の部品・関門の script・protocol の型は後のまとまり。
 - 書き方: 【事実】は repo の code / docs を開いて、または実測で確かめた事。【推測】は確かめていない解釈。【未確認】は実測が要る事。決まった点は「決定」の節、決まっていない点は「未決 #N」（8 節）。
 - 関係する設計: `docs/design/center-graphql-server.md`（決定 7 = client の鍵、決定 9、2.3 の mutation）、`docs/design/sleep-resession.md`（center が状態で操作を断り、受理して即返す前例。U2・U3）、`docs/design/system-instructions.md`（指示文の部品）、`docs/concept.md`、`docs/architecture.md`。
 
@@ -277,6 +277,8 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 | session の token（`/mcp/session`） | 確定・取り消しの入口には届かない（`/graphql` は session の token を通さない）。台帳の道具は session 名に束縛した token の窓口だけ |
 | `/mcp`・`/graphql` に入れるか | `mcp` の鍵も入れる（既存の接続を狭めない）。`/graphql` では query・subscription は通り、確定・取り消しの mutation だけ `FORBIDDEN` で断る。`/mcp` に確定の道具は作らない |
 | 範囲が空の center（sidecar の形。`keyRanges` 未設定） | `POST /auth/key` は範囲の外へ 403 のままだが、**desktop の種類で認証済みの呼び出し**（今の token・desktop の鍵・起動元の鍵）が `{"kind":"mcp"}` を要求した時だけ、範囲に関わらず `mcp` の鍵を渡す。権限の低い鍵だけを渡すので何も広げず、利用者の操作も足さない。`desktop` の鍵は、範囲の中の接続元にだけ渡す（今のまま） |
+| 鍵を取る要求の body | `kind` を言う小さな JSON だけを読む。技術上の上限として 1024 byte を超える body は 413（設計の数値ではない）。範囲の外で `Authorization` が無い要求は、body を読まずに 403 |
+| worker の ws の token | 【事実】launch に載る ws の宛先は別 host の server・worker へ渡る。center の token（desktop の種類）をそのまま載せると、別 host の物が確定を呼べてしまい 2 節・4.4 に反する。launch の宛先には center の token から HMAC で作った派生 token（`workerTokenOf`。`schemaTokenOf` と同じ形）を載せる。派生 token は `/ws/worker` だけで通り、`/mcp`・`/graphql`・`/events`・`/auth/key` では通らない。旧い版の server・worker が持つ center の token そのままの接続は、当面 `/ws/worker` だけ受ける（移行。受け口は ws だけ）。protocol の message の形・`packages/server` は変えない |
 | snippet の出し分け | center 側は、2 種類の鍵を渡せる所まで。desktop の画面が出す snippet の出し分けは次のまとまり |
 
 ### 8.3 台帳の細部（実装の前に決めた事。設計の 3.1・5 節の読み）
@@ -288,8 +290,8 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 | 同時 1 件（決定 9） | session ごとに状態が `asked` の件が 1 件を超えない。2 件目の `approval_request` は断る。承認済みで ack の無い件は数えない（待つ問いではない） |
 | 確定 | 選択肢を 1 つ選ぶ = `approved`（選んだ選択肢を記録）、却下 = `rejected`。状態が `asked` の時だけ受ける。後から来た確定は「既に決まっている」で断る |
 | 要約値 | 問い・選択肢・対象（操作の種類と対象の項目）の正規化した JSON の SHA-256。`approval_get` は台帳から取り直して照合した値を返す |
-| 照合（`approval_check`） | 操作・対象（項目と値が全部同じ）に合い、状態が `approved` か `acted` の件があるか。選択肢の指定があればそれも合う件だけ。`revoked`・`declined`・`rejected`・`withdrawn` は合わない。期限は置かない（決定 5） |
-| 知らせ | 承認済み・却下・取り消しを cap の peer へ 1 行で知らせる。文面に「承認」とは書かず、`approval_get` を呼ぶ事だけを書く。ack の無い件・知らせ済みでない件は、center の起動後・session の起動し直し（`SessionStart`）の最初の入力の後ろに足して知らせ直す（resession の最初の入力と同じ手順 `submitFirstInput`。重ねて別の入力は送らない） |
+| 照合（`approval_check`） | 操作・対象（項目と値が全部同じ）と、**進める側の選択肢（`option`。必須）** が選ばれた、状態が `approved` か `acted` の件があるか。どの選択肢を選んでも状態は `approved` になる（「しない」を選ぶ答えも）ので、選択肢まで合わせない照合は「しない」でも通ってしまう。`approval_get` の戻り値も、status が `approved` で、選ばれた option が進める側の時だけ承認として扱う。`revoked`・`declined`・`rejected`・`withdrawn` は合わない。期限は置かない（決定 5） |
+| 知らせ | 承認済み・却下・取り消しを cap の peer へ 1 行で知らせる。文面に状態（approved など）も「承認済み」も書かず、件の id と `approval_get` を呼ぶ事だけを書く。確定・取り消しの知らせが送れなかった件は、session の起動し直し（`SessionStart` の startup・resume）の最初の入力の後ろに足して知らせ直す。送れたら知らせ済みにする（承認済みは ack が付くまで対象のまま）。center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer が居ない。center の再起動は全 session を起動し直すので最初の入力で足りる）。知らせ直しは今ある session の件だけ。 |
 | 外向け（`/mcp`） | `approval_list`（待ちの問いの一覧と状態の読み取りだけ）。確定・取り消し・取り下げ・ack の道具は作らない |
 
 ## 9. 影響（項目だけ）
@@ -309,6 +311,9 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 | protocol（`docs/protocol.md`・`packages/protocol`） | center tools の表に道具を足す。台帳の記録の型。messenger の protocol `bantou`（center ↔ server）は変えない |
 | docs | `center-graphql-server.md` の 2.3・2.4 に追記。`architecture.md` の desktop の役割（承認依頼の一括管理）との対応 |
 | 関門の手順 | merge・公開の script に台帳の照合を足す（決定 4） |
+
+- このまとまり（`feat/approval-center`）は center まで。protocol の型・指示文の部品（`packages/center/instructions/`）・desktop / ui・関門の script は後のまとまり。
+- 未決（実装で残った）: 同じ名前で作り直した session に、前の session の承認済みで ack の無い件が届く。session の作り直しを見分ける印（台帳の件に session の世代を持たせるか、消した時に件を `withdrawn` にするか）が設計に無いので実装していない。
 
 ## 10. 実測と確認（2026-12-01、mac200 = center が動いている host）
 

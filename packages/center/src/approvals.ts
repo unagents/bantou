@@ -54,8 +54,8 @@ export interface ApprovalRecord {
 /** 台帳の 1 行。 */
 type LedgerEvent =
   | { type: "asked"; at: string; id: string; session: string; question: string; options: string[]; operation: string; target: Record<string, string>; digest: string }
-  | { type: "resolved"; at: string; id: string; decision: "approved" | "rejected"; option?: string; by: ApprovalClient }
-  | { type: "revoked"; at: string; id: string; by: ApprovalClient }
+  | { type: "resolved"; at: string; id: string; digest: string; decision: "approved" | "rejected"; option?: string; by: ApprovalClient }
+  | { type: "revoked"; at: string; id: string; digest: string; by: ApprovalClient }
   | { type: "withdrawn"; at: string; id: string }
   | { type: "acked"; at: string; id: string; ack: "acted" | "declined"; reason?: DeclineReason }
   | { type: "notified"; at: string; id: string; status: ApprovalStatus };
@@ -87,7 +87,8 @@ export interface ApprovalRequestInput {
 export interface ApprovalCheckInput {
   operation: string;
   target?: Record<string, string>;
-  option?: string;
+  /** 進める側の選択肢。選択肢のどれを選んでも状態は approved になるので、照合は選ばれた選択肢まで合わせる。 */
+  option: string;
 }
 
 export interface Approvals {
@@ -133,6 +134,39 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
   const records = new Map<string, ApprovalRecord>();
   const listeners = new Set<(c: ApprovalChange) => void>();
 
+  /** 1 行の形の検査（必須の項目が欠けた行・型の違う行は throw して、読み込みが飛ばす）。 */
+  const isStr = (v: unknown): v is string => typeof v === "string" && v !== "";
+  const isClient = (v: unknown): v is ApprovalClient => typeof v === "object" && v !== null && ((v as ApprovalClient).kind === "desktop" || (v as ApprovalClient).kind === "mcp") && isStr((v as ApprovalClient).id);
+  const validate = (e: unknown): LedgerEvent => {
+    const o = e as Record<string, unknown> | null;
+    if (typeof o !== "object" || o === null || !isStr(o.type) || !isStr(o.at) || !isStr(o.id)) throw new Error("形が違う（type・at・id）");
+    const ok = (c: boolean): LedgerEvent => {
+      if (!c) throw new Error(`形が違う（${String(o.type)}）`);
+      return o as unknown as LedgerEvent;
+    };
+    switch (o.type) {
+      case "asked":
+        return ok(
+          isStr(o.session) && isStr(o.question) && Array.isArray(o.options) && o.options.length > 0 && o.options.every(isStr) && isStr(o.operation) && isStr(o.digest) &&
+            typeof o.target === "object" && o.target !== null && !Array.isArray(o.target) && Object.values(o.target).every((v) => typeof v === "string"),
+        );
+      case "resolved":
+        return ok((o.decision === "approved" || o.decision === "rejected") && isClient(o.by) && (o.decision === "rejected" || isStr(o.option)) && (o.digest === undefined || isStr(o.digest)));
+      case "revoked":
+        return ok(isClient(o.by) && (o.digest === undefined || isStr(o.digest)));
+      case "withdrawn":
+        return ok(true);
+      case "acked":
+        return ok((o.ack === "acted" || (o.ack === "declined" && (DECLINE_REASONS as readonly unknown[]).includes(o.reason))));
+      case "notified":
+        return ok(isStr(o.status) && (APPROVAL_STATUSES as readonly string[]).includes(o.status));
+      default:
+        throw new Error(`知らない type: ${String(o.type)}`);
+    }
+  };
+  /** 要約値が、確定・取り消しの行に残した値と合わない件（台帳の改ざん）。get・check は断る。 */
+  const mismatched = new Set<string>();
+
   /** 1 行を状態へ反映する（起動時の読み込みと、追記の後の反映で同じ関数を使う）。 */
   const apply = (e: LedgerEvent): ApprovalRecord | undefined => {
     if (e.type === "asked") {
@@ -142,6 +176,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
     }
     const r = records.get(e.id);
     if (!r) return undefined;
+    if ((e.type === "resolved" || e.type === "revoked") && e.digest !== undefined && e.digest !== r.digest) mismatched.add(e.id);
     switch (e.type) {
       case "resolved":
         r.status = e.decision;
@@ -171,14 +206,17 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
   };
 
   // 起動時: 全行を読む（壊れた行は飛ばして log に残す。file は直さない）
+  /** 読み込んだ file の末尾が改行で終わっていない（最後の追記が途中で切れた）時、最初の追記の前に改行を足す。 */
+  let needNewline = false;
   try {
     const raw = await readFile(file, "utf8");
+    needNewline = raw.length > 0 && !raw.endsWith("\n");
     let n = 0;
     for (const line of raw.split("\n")) {
       if (line.trim() === "") continue;
       n++;
       try {
-        apply(JSON.parse(line) as LedgerEvent);
+        apply(validate(JSON.parse(line)));
       } catch (e) {
         log(`承認の台帳の行を読めない（飛ばす）: ${file} 行=${n} ${(e as Error).message}`);
       }
@@ -198,7 +236,8 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
   const append = async (e: LedgerEvent): Promise<void> => {
     dirReady ??= mkdir(dirname(file), { recursive: true });
     await dirReady;
-    await appendFile(file, `${JSON.stringify(e)}\n`, { mode: 0o600 });
+    await appendFile(file, `${needNewline ? "\n" : ""}${JSON.stringify(e)}\n`, { mode: 0o600 });
+    needNewline = false;
   };
   const emit = (reason: ApprovalStatus, r: ApprovalRecord): void => {
     for (const l of [...listeners]) {
@@ -227,7 +266,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
     if (!r) throw new ApprovalError("NOT_FOUND", `承認の件が無い: ${id}`);
     return r;
   };
-  const intact = (r: ApprovalRecord): boolean => digestOf(r) === r.digest;
+  const intact = (r: ApprovalRecord): boolean => digestOf(r) === r.digest && !mismatched.has(r.id);
   const settled = (r: ApprovalRecord): ApprovalError => new ApprovalError("ALREADY_RESOLVED", `既に決まっている: ${r.id}（状態 ${r.status}）`);
 
   return {
@@ -240,7 +279,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         if (new Set(input.options).size !== input.options.length) throw new ApprovalError("BAD_INPUT", "選択肢が重複している");
         if (input.operation.trim() === "") throw new ApprovalError("BAD_INPUT", "operation が空");
         const open = [...records.values()].find((r) => r.session === session && r.status === "asked");
-        if (open) throw new ApprovalError("BUSY", `この session には待ちの問いが既にある（id=${open.id}）。同時に待てるのは 1 件。答えを待つか、approval_withdraw で取り下げる`);
+        if (open) throw new ApprovalError("BUSY", `この session には待ちの問いが既にある（id=${open.id}）。同時に待てるのは 1 件。答えを待つ`);
         const target = input.target ?? {};
         const e: LedgerEvent = {
           type: "asked",
@@ -298,7 +337,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
             intact(r) &&
             r.operation === input.operation &&
             sameTarget(r.target, target) &&
-            (input.option === undefined || r.option === input.option),
+            r.option === input.option,
         )
         .map(clone);
     },
@@ -308,7 +347,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         const r = existing(id);
         if (r.status !== "asked") throw settled(r);
         if (!r.options.includes(option)) throw new ApprovalError("BAD_INPUT", `選択肢に無い: ${option}`);
-        await commit({ type: "resolved", at: stamp(), id, decision: "approved", option, by });
+        await commit({ type: "resolved", at: stamp(), id, digest: r.digest, decision: "approved", option, by });
         emit("approved", r);
         return clone(r);
       }),
@@ -317,7 +356,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
       exclusive(async () => {
         const r = existing(id);
         if (r.status !== "asked") throw settled(r);
-        await commit({ type: "resolved", at: stamp(), id, decision: "rejected", by });
+        await commit({ type: "resolved", at: stamp(), id, digest: r.digest, decision: "rejected", by });
         emit("rejected", r);
         return clone(r);
       }),
@@ -326,7 +365,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
       exclusive(async () => {
         const r = existing(id);
         if (r.status !== "approved" && r.status !== "acted") throw new ApprovalError("BAD_STATE", `取り消せるのは承認済み（着手後を含む）の件だけ（状態 ${r.status}）`);
-        await commit({ type: "revoked", at: stamp(), id, by });
+        await commit({ type: "revoked", at: stamp(), id, digest: r.digest, by });
         emit("revoked", r);
         return clone(r);
       }),

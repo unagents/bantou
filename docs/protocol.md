@@ -142,13 +142,15 @@ Tool outputs are JSON text. A failure sets `isError`.
 | `approval_request` | `question`, `options[]`, `operation`, `target?` (string map) | the new record, status `asked`. Accepts and returns at once. One waiting question per session (a second is refused with `BUSY`). `/mcp/session` only |
 | `approval_get` | `id?` (default: the session's latest) | the record `{ id, status, option?, resolvedBy?, resolvedAt?, digest, ... }`, re-verified against the ledger. Does not wait. The only thing a cap treats as an approval is `status: "approved"` here. `/mcp/session` only (own records) |
 | `approval_ack` | `id`, `action` (`act` \| `decline`), `reason?` (`mismatch` \| `superseded` \| `unclear` \| `safety` \| `blocked`; required for `decline`) | the record, status `acted` or `declined`. `/mcp/session` only |
-| `approval_check` | `operation`, `target?`, `option?` | `{ found, approvals: [{ id, option, resolvedAt, digest }] }`: approved (or acted) records of this session whose operation and target match exactly. `/mcp/session` only |
+| `approval_check` | `operation`, `target?`, `option` (required: the option that means "go ahead") | `{ found, approvals: [{ id, option, resolvedAt, digest }] }`: approved (or acted) records of this session whose operation and target match exactly. `/mcp/session` only |
 | `approval_withdraw` | `id` | the record, status `withdrawn` (only while `asked`). `/mcp/session` only |
 | `approval_list` | `status[]?` (default `asked`), `session?` | the ledger records. Read only; `/mcp` (every key kind). There is no tool to confirm or revoke: that is the GraphQL mutations `resolveApproval` / `rejectApproval` / `revokeApproval`, callable only with a `desktop` key |
 
 Approval ledger record: `id`, `session`, `question`, `options`, `operation`, `target`, `digest` (SHA-256 of question, options, operation, target), `status` (`asked` → `approved` / `rejected` → `acted` / `declined`; `withdrawn`; `revoked`), `askedAt`, and when set `option`, `resolvedBy` (`{ kind: desktop | mcp, id }`), `resolvedAt`, `revokedBy`, `revokedAt`, `withdrawnAt`, `ackedAt`, `declineReason`. The ledger is `approvals.jsonl` in the center's state dir (append only). See `docs/design/approval-via-center.md`.
 
-Client keys have a kind: `POST /auth/key` with no body (or `{"kind":"desktop"}`) issues a `desktop` key, `{"kind":"mcp"}` an `mcp` key. The configured token and keys issued before kinds existed are `desktop`.
+The `ws` in a launch carries a token derived from the center token (HMAC, valid on `/ws/worker` only); the raw center token is still accepted on `/ws/worker` for older servers and workers.
+
+Client keys have a kind: `POST /auth/key` with no body (or `{"kind":"desktop"}`) issues a `desktop` key, `{"kind":"mcp"}` an `mcp` key. The configured token and keys issued before kinds existed are `desktop`. Outside the configured IP range the request is refused, except that a caller authenticated as `desktop` may obtain an `mcp` key.
 
 Remote-control record:
 

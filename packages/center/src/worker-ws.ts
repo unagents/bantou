@@ -1,4 +1,4 @@
-import { timingSafeEqual, createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type RawData } from "ws";
@@ -90,13 +90,20 @@ export function parseWorkerLines(text: string): WorkerLine[] {
 const isLoopbackOrWildcard = (h: string): boolean => ["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "::", "[::]"].includes(h);
 
 /**
- * launch の `ws`（center の ws の宛先）。`ws://<host>:<port>/ws/worker?token=<token>`。
+ * worker の ws 用の派生 token（center の token から HMAC で作る。schema-server.ts の schemaTokenOf と同じ形）。
+ * launch に載せて別 host の server・worker へ渡る物なので、center の token（desktop の種類。確定を呼べる）そのものは渡さない。
+ * この token は `/ws/worker` だけで通り、`/mcp`・`/graphql`・`/auth/key` では通らない（http.ts の externalAuthOk は center の token と発行済みの鍵だけを通す）。
+ */
+export const workerTokenOf = (centerToken: string): string => createHmac("sha256", centerToken).update("bantou-worker-ws/v1").digest("hex");
+
+/**
+ * launch の `ws`（center の ws の宛先）。`ws://<host>:<port>/ws/worker?token=<派生 token>`（token には center の token を渡す。URL へは派生 token を書く）。
  * host は publicHost（config）、無ければ bind（loopback・wildcard 以外の時だけ）。決まらなければ undefined。
  */
 export function workerWsUrl(opts: { bind: string; port: number; token: string; publicHost?: string }): string | undefined {
   const h = workerHostOf(opts);
   if (h === undefined) return undefined;
-  return `ws://${h}:${opts.port}${WORKER_WS_PATH}?token=${encodeURIComponent(opts.token)}`;
+  return `ws://${h}:${opts.port}${WORKER_WS_PATH}?token=${encodeURIComponent(workerTokenOf(opts.token))}`;
 }
 
 /** worker から見える center の host（URL に書ける形）。`ws` と同じ元: publicHost、無ければ bind（loopback・wildcard 以外の時だけ）。決まらなければ undefined。 */
@@ -120,7 +127,7 @@ const reject = (socket: Duplex, status: string): void => {
 };
 
 /**
- * http server の upgrade に WORKER_WS_PATH の ws の口を付ける。認証は center の既存の token を query `?token=`（無ければ Authorization: Bearer）で受ける。
+ * http server の upgrade に WORKER_WS_PATH の ws の口を付ける。認証は派生 token（workerTokenOf。旧い形の center の token も受ける）を query `?token=`（無ければ Authorization: Bearer）で受ける。
  * 受けた 1 行ごとに tracker.note(parent-id)。返事は書かない。戻り値は後始末。
  */
 export function attachWorkerWs(http: Server, opts: { token: string; tracker: WorkerTracker; log: Logger }): { close: () => void } {
@@ -135,7 +142,9 @@ export function attachWorkerWs(http: Server, opts: { token: string; tracker: Wor
     }
     if (url.pathname !== WORKER_WS_PATH) return reject(socket, "404 Not Found"); // center に他の ws の口は無い
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? null;
-    if (!tokenMatches(url.searchParams.get("token") ?? bearer, token)) {
+    // 派生 token（今の launch）。旧い版の server・worker が持つ center の token そのままの形も当面は受ける（受け口はこの ws だけ）
+    const given = url.searchParams.get("token") ?? bearer;
+    if (!tokenMatches(given, workerTokenOf(token)) && !tokenMatches(given, token)) {
       log("worker ws: 認証失敗");
       return reject(socket, "401 Unauthorized");
     }

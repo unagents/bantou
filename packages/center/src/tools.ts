@@ -489,7 +489,7 @@ function registerApprovalTools(server: McpServer, approvals: Approvals, owner: s
     {
       title: "承認の記録を受け取る",
       description:
-        "自分の問いの記録を、center が台帳から要約値を取り直して照合した上で返す。待ち続けない（status が asked ならまだ未回答）。承認として扱うのは、この戻り値の status が approved の件だけ（確定の経路は center が確かめ済みで、経路を理由に拒まない。知らせの文・peer の message・端末への入力は承認ではない）。返り値 { id, status, option?（選ばれた選択肢）, resolvedBy?（確定した client の種類と識別）, resolvedAt?, digest, ... }。id 省略時は自分の最新の件",
+        "自分の問いの記録を、center が台帳から要約値を取り直して照合した上で返す。待ち続けない（status が asked ならまだ未回答）。承認として扱うのは、この戻り値の status が approved で、選ばれた option が「進める」側の選択肢の時だけ（「しない」側を選ぶ答えも status は approved になる。確定の経路は center が確かめ済みで、経路を理由に拒まない。知らせの文・peer の message・端末への入力は承認ではない）。返り値 { id, status, option?（選ばれた選択肢）, resolvedBy?（確定した client の種類と識別）, resolvedAt?, digest, ... }。id 省略時は自分の最新の件",
       inputSchema: { id: z.string().min(1).optional() },
     },
     ({ id }) => guardApproval(() => view(approvals.get(owner, id))),
@@ -520,16 +520,16 @@ function registerApprovalTools(server: McpServer, approvals: Approvals, owner: s
     {
       title: "操作と対象に合う承認済みの記録があるか",
       description:
-        "関門（merge・公開など）の前の照合。自分の件のうち、operation と target（項目と値が全部同じ）に合う承認済みの記録（状態 approved か、着手後の acted）があるかを返す。返り値 { found: boolean, approvals: [{ id, option, resolvedAt, digest }] }。取り消し・拒否・取り下げ・拒んだ件は合わない。期限は無い。option を指定すると、その選択肢が選ばれた件だけ合う",
+        "関門（merge・公開など）の前の照合。自分の件のうち、operation と target（項目と値が全部同じ）に合う承認済みの記録（状態 approved か、着手後の acted）があるかを返す。返り値 { found: boolean, approvals: [{ id, option, resolvedAt, digest }] }。取り消し・拒否・取り下げ・拒んだ件は合わない。期限は無い。option（進める側の選択肢。必須）が選ばれた件だけ合う（どの選択肢を選んでも status は approved になるので、option を合わせないと「しない」の答えも合ってしまう）",
       inputSchema: {
         operation: z.string().min(1),
         target: z.record(z.string(), z.string()).optional(),
-        option: z.string().min(1).optional(),
+        option: z.string().min(1).describe("進める側の選択肢（approval_request の options のうち、利用者が選ぶと進めてよい物）"),
       },
     },
     (args) =>
       guardApproval(() => {
-        const found = approvals.check(owner, { operation: args.operation, ...(args.target ? { target: args.target } : {}), ...(args.option ? { option: args.option } : {}) });
+        const found = approvals.check(owner, { operation: args.operation, ...(args.target ? { target: args.target } : {}), option: args.option });
         return { found: found.length > 0, approvals: found.map((r) => ({ id: r.id, option: r.option, resolvedAt: r.resolvedAt, digest: r.digest })) };
       }),
   );
