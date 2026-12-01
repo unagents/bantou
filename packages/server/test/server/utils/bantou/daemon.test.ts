@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -465,7 +465,7 @@ else result({ lastType: "report", status: "success", content: "done: " + prompt 
 `;
 
 test("daemon 通し: launch → ask（message）→ answer → success（report）、server-info、stop、名前", { timeout: 120_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-e2e-"));
+  const dir = await mkdtemp(join(realpathSync(tmpdir()), "bantou-daemon-e2e-"));
   const brokerPort = await freePort();
   const saved = { ...process.env };
   process.env.AGENT_MESSENGER_HOST = "127.0.0.1";
