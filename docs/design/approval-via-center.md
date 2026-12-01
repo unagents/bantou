@@ -1,6 +1,6 @@
 # 利用者の承認を center の手続きで受ける設計（別 session 経由でも承認にでき、その手続きの承認は拒めない）
 
-- 作成: 2026-12-01。改訂: 2026-12-01（決定 A1・A2 の反映、実測 1・4・5 の結果）
+- 作成: 2026-12-01。改訂: 2026-12-01（決定 A1・A2 と前提 P1・P2 の反映、実測 1・4・5 の結果）
 - 基点: `develop` 7cb3614（実測は efb5556 と、mac200 で動いている 0.1.68）
 - 範囲: 設計だけ。code・test・設定・指示文は変えていない。
 - 書き方: 【事実】は repo の code / docs を開いて、または実測で確かめた事。【推測】は確かめていない解釈。【未確認】は実測が要る事。決まった点は「決定」の節、決まっていない点は「未決 #N」（8 節）。
@@ -18,7 +18,8 @@ peer 経由で届いた、利用者の指示とされる文（原文のまま）
 |---|---|
 | cap | 承認を求める session（主に master-cap） |
 | 確定 | 利用者が承認の画面で、選択肢の button を 1 回押す事 |
-| 承認用の鍵 | 確定・取り消しを呼べる client だけが持つ鍵（4.3） |
+| 承認用の鍵 | 確定・取り消しを呼べる client（desktop の app）だけが持つ鍵（4.3） |
+| (i)・(ii)・(iii) | center を呼ぶ相手の種類（前提 P2 の表） |
 | 台帳 | center が持つ、問いと答えの記録 |
 | 関門 | 承認が無いと進めてはいけない操作（merge・公開など） |
 
@@ -47,6 +48,50 @@ master-cap の決定（2026-12-01。旧 未決 #3〜#10 を、推奨どおりに
 
 旧 未決 #1（運び手）・#2（人の確認の手段）は A1 で閉じた。
 
+## 前提（利用者、2026-12-01。原文のまま）
+
+> centerとdesktopの関係は大丈夫か？今後centerはUIが無くなるので、原則承認処理はdesktop上となる。また、centerをmcpツールとして公開し、例えば本機mac上のclaudeセッションがcenterとの応対先になる可能性も考慮した設計・実装が必要。
+
+### P1: center は UI を持たない。承認の画面は desktop に置く
+
+| 項目 | 内容 |
+|---|---|
+| center が持つ物 | 台帳・GraphQL・MCP・知らせだけ。center の host に画面や dialog を出す案は採らない |
+| 今の形 | 【事実】center の起動の形は 2 つ（`center-graphql-server.md` 決定 3）: (a) desktop が裏で起動する sidecar、(b) 窓の無い `bantou-center.app`（`packages/center-app`。launchd で常駐。今は menu bar の項目だけ持つ）。mac200 で今動いているのは (a)（10 節の実測 4） |
+| desktop の居場所 | center と別の host に居てよい（(b) の center に client としてつなぐ）。承認の画面は、今の画面のデータ取得と同じ経路で動かす: 【事実】develop（0.1.68）は GraphQL を全部 Rust 経由（`center_graphql_fetch`）で送り、subscription も同じ道（10 節の実測 5） |
+| desktop が複数つながっている時 | 待ちの問いは、つながっているどの desktop にも出る。最初に押した 1 つで確定し（center は状態が `asked` の時だけ確定を受ける）、ほかの desktop は subscription で結果の表示に変わる。後から押した分は「確定済み」で断る |
+| desktop がどれもつながっていない時 | 問いは台帳で待ち、desktop がつながった時に出る。cap への戻り（`approval_get`）は「未回答」（`asked`）のまま。center は代わりの画面を出さない |
+
+### P2: center は MCP の道具として公開され、desktop 以外も応対先になりうる
+
+center を呼ぶ相手の種類と、今の入口:
+
+| 種類 | 相手 | 今の入口と鍵 |
+|---|---|---|
+| (i) | center が起動した session（master-cap など） | 【事実】`/mcp/session`。session 名に束縛した、起動ごとの token（`session-auth.ts`・`http.ts`）。道具は session 向けの物だけ |
+| (ii) | desktop の app | 【事実】`/graphql` と `/mcp`。config の token か client の鍵（`http.ts` の `externalAuthOk`）。自分の sidecar には、起動ごとの鍵（`launcher.ts`）を header に足す |
+| (iii) | center の MCP を道具として使う、外の Claude の session（例: center と同じ Mac の session） | 【事実】`/mcp`。(ii) と同じ token か client の鍵で入る。desktop の設定画面が、この token 入りの接続設定（`mcp.json` 形式・`claude mcp add`）を出す（`center_snippet.rs`、`docs/architecture.md`）。道具は外向けの全部（`session_create`・`session_delete`・`center_settings_update`・`worker_reply` など。`tools.ts`）。同じ token で `/graphql` も通る。【未確認】mac200 で (iii) の session が実際に登録されているか |
+
+- 【事実】今の code では (ii) と (iii) は同じ鍵で入り、center は見分けられない（見分けは、自分の sidecar への起動ごとの鍵だけ）。
+- `center-graphql-server.md` 決定 6 の「client が center を MCP の server として指定する形は無くなる」は desktop の app の話で、`/mcp` の入口そのものは残っている【事実】。P2 はこの入口を (iii) に使う前提。
+
+承認の操作を、どの種類に開くか:
+
+| 操作 | (i) | (ii) | (iii) |
+|---|---|---|---|
+| 問いの登録・取り下げ（仮 `approval_request`） | 開く（自分の問いだけ） | — | 開かない（未決 #13） |
+| 結果の取得・ack・関門の照合（仮 `approval_get`・`approval_ack`・`approval_check`） | 開く（自分の問いだけ） | — | 開かない |
+| 台帳の読み取り（待ちの問いの一覧・状態。仮 `approval_list`） | 開く（自分の問いだけ） | 開く（全部。画面） | 開く（全部。読むだけ）。応対先の session が「何が承認待ちか」を利用者に伝えられる |
+| 確定（ok / ng）・取り消し | 呼べない | **承認の画面だけ**（GraphQL の mutation。承認用の鍵） | 呼べない。MCP の道具としては作らない |
+
+(iii) の session 自身が center に操作をさせる時:
+
+| 場合 | この手続き |
+|---|---|
+| 今、鍵だけで通っている操作（session の作成・停止・スリープ、一覧、設定の読み取りなど） | 要らない。利用者がその session に直接指示した物で、要らない操作に承認を足さない（決定 A2・決定 3） |
+| 関門に当たる、center を通る操作（center の設定・権限の変更など） | 未決 #13 |
+| center を通らない操作（その session が自分で行う `git push` など） | この手続きの外。台帳では止められない（2 節） |
+
 ## 1. 今の形と、起きた事
 
 | 項目 | 内容 |
@@ -64,9 +109,9 @@ master-cap の決定（2026-12-01。旧 未決 #3〜#10 を、推奨どおりに
 
 | 線 | 内容 |
 |---|---|
-| 仕組みで守れる（L1 まで） | session 向けの token と、session が取れる鍵（IP の範囲で渡る client の鍵）では、確定の mutation を呼べない事。答えが問い・対象と結び付いている事。どの client が・いつ確定したかの記録と、画面の履歴。cap が拒んだ事が利用者に見える事 |
-| 仕組みで守れない（A1 で受け入れた限界） | center と同じ host・同じ OS user の AI が、鍵の file を読んで確定を呼ぶ事。【事実】mac200 の session は center と同じ OS user で動き、今 `/graphql` を通る token の file を読み書きできる（10 節の実測 1）。【推測】承認用の鍵を分けても、同じ user が届く所（file・process の env）に在る限り同じ。ほかに、関門の操作を AI が center を通さず直接行う事（自分の認証情報で `git push`・publish する事） |
-| 信用に頼る | 同じ host の session が、確定の入口を自分で呼ばない事（指示文に書く）。cap が関門の前に台帳を照合する事。cap が A2 を守る事 |
+| 仕組みで守れる（L1 まで） | (i) の token と、(iii) の鍵（`/mcp` を道具として使う session に渡す鍵）、IP の範囲で渡る普通の client の鍵では、確定の mutation を呼べない事。確定が MCP の道具に無い事。答えが問い・対象と結び付いている事。どの client が・いつ確定したかの記録と、画面の履歴。cap が拒んだ事が利用者に見える事 |
+| 仕組みで守れない（A1 で受け入れた限界） | center と同じ host・同じ OS user の AI が、鍵の file を読んで確定を呼ぶ事。【事実】mac200 の session は center と同じ OS user で動き、今 `/graphql` を通る token の file を読み書きできる（10 節の実測 1）。【推測】承認用の鍵を分けても、desktop がそれを置く所（file・process の env）は同じ user が届くので同じ。**(iii)（center と同じ host の Claude の session）は、この限界がそのまま当たる相手**: 仕組みは「(iii) の鍵からは確定を呼べない」まで。(iii) が desktop の鍵の file を読んで確定を呼ぶ事は止まらない。ほかに、関門の操作を AI が center を通さず直接行う事（自分の認証情報で `git push`・publish する事） |
+| 信用に頼る | 同じ host の session が、確定の入口を自分で呼ばない事（(i) は指示文に書く。(iii) は center の指示文が届かない相手で、道具の説明に書く所まで）。cap が関門の前に台帳を照合する事。cap が A2 を守る事 |
 | 気付く為の物 | 確定の記録と画面の履歴・知らせ（4.3）。止める物ではなく、利用者が「自分が押していない確定」に気付いて取り消せる為の物 |
 
 ## 3. 形
@@ -114,20 +159,20 @@ master-cap の決定（2026-12-01。旧 未決 #3〜#10 を、推奨どおりに
 | 手段 | AI の session に出せるか | 採否 |
 |---|---|---|
 | desktop の承認の画面の button（鍵の種類分けなし） | 出せる（同じ鍵で同じ mutation を呼べる） | button は採る（決定 A1）。鍵は下の種類分けと合わせる |
-| 鍵の種類を分ける（承認用の鍵は、session が取れる鍵と別） | 別 host の session・worker には出せない。center と同じ host・同じ OS user の session には、鍵に届けば出せる | 採る（L1） |
+| 鍵の種類を分ける（承認用の鍵は、(i) の token・(iii) の鍵と別） | 別 host の session・worker には出せない。center と同じ host・同じ OS user の session（(i)・(iii)）には、desktop の鍵に届けば出せる | 採る（L1） |
 | 利用者が自分で打つ CLI（認証なし） | 出せる（session の Bash が同じ command を打てる。端末かどうかの検査も、session は pty の中なので通る） | 未決 #12 |
 | OS の認証（Touch ID / login の password。確定のたびに求める） | 出せない | 採らない（決定 A1） |
 | 管理者の認証を要る CLI（`sudo`） | 出せない（【事実】この環境の AI は sudo・管理者ダイアログを通せない。運用の記録） | 採らない（決定 A1） |
 | 一回限りの code | code を見られなければ出せない | 採らない（決定 A1） |
 | TOTP（認証 app） | 秘密が center の host の file に在れば出せる | 採らない（決定 A1） |
-| 別の端末（スマホの web 版）の承認の画面 | その端末の login を持たなければ出せない | 入口としては採る（6 節。確定は button 1 回）。web の backend から「本人が確かめられた」印を center に渡す形は作らない |
+| 別の端末（スマホの web 版）の承認の画面 | その端末の login を持たなければ出せない | 入口としては採る（6 節。確定は button 1 回。web 版も (ii) の client の 1 つ）。web の backend から「本人が確かめられた」印を center に渡す形は作らない |
 
 ### 4.3 L1 の中の守り（利用者の操作を増やさない物だけ）
 
 | 守り | 内容 | 限界 |
 |---|---|---|
-| 鍵の種類分け | 確定・取り消しの mutation は、承認用の鍵だけが呼べる。session 向けの token、IP の範囲で渡る client の鍵、config の token では呼べない | 同じ host・同じ OS user の AI が承認用の鍵に届けば呼べる |
-| 確定できる client を desktop の app に限る | 自分の sidecar につなぐ desktop は、起動ごとの乱数の鍵で見分ける。【事実】この流儀は既に在る（`launcher.ts`。file に置かず、session の子 process には渡さない）。別の client への渡し方は未決 #11 | 【事実】この鍵の名前は、center の process の初期 env に、同じ user の `ps` で見える（10 節の実測 1。値は見ていない）。【推測】env でなく pipe で渡せば狭まるが、同じ user の AI を止め切る物ではない |
+| 鍵の種類分け | 確定・取り消しの mutation は、承認用の鍵だけが呼べる。(i) の token、(iii) に渡す鍵、IP の範囲で渡る普通の client の鍵では呼べない。確定は `/mcp` の道具に作らない。【事実】今は (ii) と (iii) が同じ token を使う（前提 P2）ので、(iii) に渡す鍵を別の種類にする変更が要る | 同じ host・同じ OS user の AI が承認用の鍵に届けば呼べる |
+| 確定できる client を desktop の app に限る | (a)（desktop が起動する center）: desktop が center を起動する時に渡す鍵で見分ける。【事実】起動ごとの乱数の鍵の流儀が既に在る（`launcher.ts`。file に置かず、session の子 process には渡さない）。(b)（窓の無い center）と別 host の desktop・web 版: center に画面が無い（P1）ので、渡し方は未決 #11 | 【事実】この鍵の名前は、center の process の初期 env に、同じ user の `ps` で見える（10 節の実測 1。値は見ていない）。【推測】env でなく pipe で渡せば狭まるが、同じ user の AI を止め切る物ではない |
 | 問いの原文は center から | 承認の画面は、問い・選択肢・対象を center の台帳から出す。session の文から出さない | — |
 | 消せない記録 | 台帳は追記だけ。確定ごとに request id・要約値・選択・確定した client・時刻を残す。center に、消す・書き換える入口を作らない | 【事実】状態 dir の file は同じ OS user が書き換えられる（10 節の実測 1）。file を直接書き換える AI は止まらない |
 | 画面の履歴と知らせ | 承認の画面に、確定・取り消し・依頼の履歴を出す。確定が入った時、desktop に知らせを出す（自分が押していない確定に気付ける） | 気付く為の物。止める物ではない |
@@ -139,7 +184,7 @@ master-cap の決定（2026-12-01。旧 未決 #3〜#10 を、推奨どおりに
 
 | 段 | 内容 | 止まる相手 | 止まらない相手 | 採否 |
 |---|---|---|---|---|
-| L1 | 鍵の種類分け + 台帳 + 画面の表示（4.3） | 別 host の AI、誤用 | center と同じ host・同じ OS user の AI（2 節） | 採る（決定 6） |
+| L1 | 鍵の種類分け + 台帳 + 画面の表示（4.3） | 別 host の AI、誤用。(i)・(iii) が自分の鍵で確定を呼ぶ事 | center と同じ host・同じ OS user の AI（(i)・(iii)）が、desktop の鍵に届いて確定を呼ぶ事（2 節） | 採る（決定 6） |
 | L2 | 確定に OS の認証（または別の端末）を求め、center が確かめる | 上に加え、同じ host の AI が正規の入口から確定する事 | 台帳の file を直接書き換える AI | 採らない（決定 A1） |
 | L3 | 確定のたびに、利用者の在席を条件にした鍵で署名する | 上に加え、台帳の書き換え | 関門を通らずに操作する AI | 採らない（決定 A1） |
 
@@ -179,12 +224,13 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 
 | 入口 | 形 | 備考 |
 |---|---|---|
-| desktop の承認の panel | session の端末とは別の画面 | 【事実】0.1.67 の不具合では、端末も他の画面も同じ道（webview の fetch による GraphQL）に乗っていて一緒に止まり、Rust の command 経由の道（接続の確認・設定）は動いていた（10 節の実測 5）。panel が端末の不具合と独立に動くのは、端末と別の道（panel 専用の Tauri の command）で center につなぐ時だけ |
+| desktop の承認の panel | session の端末とは別の画面。center へは、ほかの画面と同じ道（Rust 経由の GraphQL）でつなぐ（P1） | 端末の表示・入力だけの不具合なら、panel は動く。【事実】道そのものの不具合では一緒に止まる: 0.1.67 では端末も他の画面も同じ道（webview の fetch による GraphQL）に乗っていて全部止まった（10 節の実測 5）。その時は下の入口を使う |
 | 別の client の desktop（別の Mac） | 同じ center につなぎ、承認の画面で押す | 承認用の鍵の渡し方は未決 #11 |
 | web 版（スマホ）の承認の画面 | web 版に承認の画面。確定は button 1 回 | 【事実】`packages/web` と守りの設計は在る。承認用の鍵の渡し方は未決 #11 |
-| center の host の CLI | center の binary の subcommand（仮 `bantou-center approval list / approve / reject / revoke`） | 採るかは未決 #12。認証なしでは人の証明にならない（session の Bash も同じ command を打てる）。【事実】つなぐ方法は在る（10 節の実測 4） |
+| center の host の CLI | center の binary の subcommand（仮 `bantou-center approval list / approve / reject / revoke`） | 採るかは未決 #12。認証なしでは人の証明にならない（(i)・(iii) の session の Bash も同じ command を打てる）。決定 A1 の「承認の画面」でもない。【事実】つなぐ方法は在る（10 節の実測 4） |
 
-- どの入口も使えない時は確定できず、止まる。その間は 7 節の手順。
+- center の host に画面は出さない（P1）。(iii) の session は、待ちの問いを利用者に伝える所まで（台帳の読み取り）で、確定の入口ではない（P2）。
+- どの入口も使えない時は確定できず、問いは台帳で待つ。その間は 7 節の手順。
 
 ## 7. 仕組みがまだ無い間の暫定の手順
 
@@ -208,19 +254,22 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 | # | 点 | 案 | 推奨と理由 |
 |---|---|---|---|
 | 8 | 端末への入力（`terminalInput`）の出所 | A: この設計の外（今のまま）。B: session が取れる鍵では他の session の端末に入力できないようにし、入力の出所を記録する | B を別 task で。同じ穴（1 節）で、鍵の種類分けを共有できる |
-| 11 | 承認用の鍵を、別の client（別の Mac の desktop・web 版）にどう渡すか | A: 渡さない（確定できるのは、center を起動した desktop だけ）。B: center を起動した desktop の画面で 1 回だけ許可した client に渡す。C: IP の範囲で渡る今の鍵でも確定できる（種類分けなし） | B。6 節の入口（desktop が壊れた時の別の client）は、先に許可してあって初めて成り立つ。許可は client ごとに 1 回で、確定ごとの操作は増えない。C は別 host の AI も止まらない |
+| 11 | 承認用の鍵を desktop の app にどう渡すか（(a) は起動の時に渡せる。問題は (b) の center と、別 host の desktop・web 版。center に画面は無い） | A: 鍵を取る接続で、client が「desktop」と名乗れば渡す（操作は増えない。IP の範囲に居る AI も名乗れる）。B: 最初につないだ desktop に渡し、2 台目からは、承認用の鍵を持つ desktop の画面で 1 回押して許可する。C: 種類分けなし（IP の範囲で渡る今の鍵でも確定できる） | B。許可は client ごとに 1 回で、確定ごとの操作は増えない。A・C は、同じ LAN・同じ host の AI が正規の入口から確定できる。B も、desktop より先に AI がつなげば取れる（最初の 1 台を信じる形） |
 | 12 | center の host の CLI を確定の入口に採るか | A: 採らない。B: 採る（認証なし） | A。同じ host の session が同じ command を打てるので、鍵の種類分けを崩す入口になる。desktop が壊れた時は、別の client・web 版・7 節の手 1 で足りる |
+| 13 | (iii)（center の MCP を道具として使う外の session）が、関門に当たる center の操作（center の設定・権限の変更など）を呼んだ時 | A: (iii) からは断る（その変更は desktop の画面で行う。(iii) に問いの登録は開かない）。B: (iii) にも問いの登録を開き、desktop の画面で確定されたら通す。C: 今のまま（鍵だけで通す） | A。依頼の口を増やさない（決定 A2）。B は、(iii) の問いを「どの session の物か」見分ける鍵の登録が要る。どの操作を関門にするかの一覧は、実装の task で決定 3 から起こす |
 
 ## 9. 影響（項目だけ）
 
 | 所 | 要る変更 |
 |---|---|
-| center: session 向けの MCP | `approval_request`・`approval_get`・`approval_ack`・`approval_check`（名前は仮）。取り下げ。同時 1 件の制限（決定 9） |
-| center: GraphQL | query（待ちの問い・台帳の履歴）、mutation（確定・却下・取り消し）、subscription（問いの増減・確定の知らせ）。mutation の許可: 承認用の鍵だけ |
-| center: 認証 | 鍵の種類分け（承認用）。起動元の desktop の見分け（`launcher.ts` の流儀）。別の client への渡し方は未決 #11 |
+| center: session 向けの MCP（(i)） | `approval_request`・`approval_get`・`approval_ack`・`approval_check`（名前は仮）。取り下げ。同時 1 件の制限（決定 9） |
+| center: 外向けの MCP（`/mcp`。(iii)） | 台帳を読むだけの道具（仮 `approval_list`）。確定・取り消しの道具は作らない。(iii) に渡す鍵を、desktop の鍵と別の種類にする（接続設定の出し方 `center_snippet.rs` も変わる） |
+| center: GraphQL（(ii)） | query（待ちの問い・台帳の履歴）、mutation（確定・却下・取り消し）、subscription（問いの増減・確定の知らせ）。mutation の許可: 承認用の鍵だけ。確定は状態が `asked` の時だけ受ける（複数の desktop で最初の 1 つ） |
+| center: 認証 | 入口と鍵の種類分け: (i) session の token、(ii) 承認用の鍵、(iii) 道具用の鍵、普通の client の鍵。(a) は desktop が起動の時に渡す。(b) と別 host への渡し方は未決 #11 |
+| center-app（`bantou-center.app`。(b)） | 画面・dialog は足さない（P1）。台帳は同じ状態 dir。承認用の鍵の渡し方（未決 #11）が決まれば、その受け口 |
 | center: 記録 | 台帳（問い・対象・要約値・確定した client・ack・取り消し）。追記だけ。状態 dir に置き、center の再起動をまたいで残す |
 | center: 知らせ | 承認済み・却下・取り消しを cap に知らせる。ack の無い件の知らせ直し |
-| desktop / ui | 承認の panel（端末と別。center へは panel 専用の Tauri の command でつなぐ。6 節）。問いの原文・選択肢の button・履歴・拒まれた件・ack の無い件の表示。確定が入った時の知らせ |
+| desktop / ui | 承認の panel（端末と別の画面。center へは、ほかの画面と同じ Rust 経由の GraphQL・subscription。remote の center でも同じ）。問いの原文・選択肢の button・履歴・拒まれた件・ack の無い件の表示。ほかの desktop が確定した時の、結果の表示への切り替え。確定が入った時の知らせ。承認用の鍵の保持 |
 | web | 承認の画面（未決 #11 で渡すと決めた時） |
 | 指示文の部品 | `master-cap-role` か新しい部品: 手続きの使い方、承認として扱うのは `approval_get` の戻り値だけ、経路を理由に拒まない、拒んでよい理由の種類と「同じ件を出し直さない」、依頼は最後の段だけ（決定 A2）、確定の入口を自分で呼ばない、手続きの外は承認にしない（今の決まりを部品に入れる）。版を上げる |
 | protocol（`docs/protocol.md`・`packages/protocol`） | center tools の表に道具を足す。台帳の記録の型。messenger の protocol `bantou`（center ↔ server）は変えない |
@@ -245,5 +294,5 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 5. desktop の不具合の時に、端末と別の画面が動いたか（`git log` と code から判断。画面は動かしていない）。
    - 【事実】0.1.67（1526134）の ui は、端末の入出力（`terminalInput`・`terminalOutput`）も session の一覧も、webview の fetch による GraphQL に乗っていた（`packages/ui/api/graphql-docs.ts`・`terminal.ts`）。直した commit 20742e0 の説明: WKWebView が `tauri://localhost` から loopback でない http への fetch を止め（mixed content）、Rust の MCP の ping は通るので「接続済み」と出るが data が来なかった。つまり Rust の command 経由の画面（接続の状態・center の設定）は動き、GraphQL に乗る画面は端末も含めて全部止まった。
    - 【事実】develop は GraphQL を全部 Rust 経由（`center_graphql_fetch`）で送る。端末も他の画面も同じ 1 本の道に乗る。
-   - 判断: 承認の panel を共有の GraphQL の client に乗せると、端末と同じ原因で一緒に止まる。独立にするには、panel 専用の Tauri の command で center につなぐ（6 節・9 節）。
+   - 判断: 承認の panel は、ほかの画面と同じ道に乗せる（P1）ので、道そのものの不具合では端末と一緒に止まる。端末の表示・入力だけの不具合なら動く。道が止まった時の入口は、別の client の desktop・web 版（6 節）。
    - 残る未確認: 利用者が入力できなくなった時の実際の画面の様子（記録が repo に無い）。当時 承認の panel は無いので、動いたかどうかの実測は無い。
