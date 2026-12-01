@@ -14,7 +14,9 @@
 - menu bar に項目が出る（#18 = A）。「止める」は center を止めて app を正常終了（0）する。KeepAlive は `SuccessfulExit: false` なので launchd は再起動しない。
 - 「設定の file を開く」は `~/.local/share/bantou/center-server.json` を既定の app で開く（`open`）。設定画面・状態の表示は無い。
 - Finder から起動した instance は、launchd に登録できた（登録済みを含む）なら center を起こさず exit 0 し、launchd の instance に任せる。登録済み（enabled）でも launchd に job が実際に在るかを `launchctl print gui/<uid>/<Label>` の成否で確かめ、無ければ `SMAppService.unregister()` → `register()` で載せ直す。launchd の起動かは環境変数 `XPC_SERVICE_NAME` が plist の Label かで見る。登録に失敗した（承認待ち・無効を含む）時と、載せ直しても job が無い時だけ、自分で center を起こす。
-- 二重に起動しても何もしない（single-instance）。SIGTERM（launchd の停止）では center を止めてから終わる（最大 15 秒）。
+- 任せる前に、launchd の instance が実際に動いているかを見る（`launchctl print` の出力の最初の `state = running`）。動いていれば何もしない。動いていなくて、設定の port に center が居れば（desktop の center など）、起こさずに終わる。どちらでもなければ `launchctl kickstart gui/<uid>/<Label>` で launchd の instance を起こす（「止める」の後・port を譲った後は job が launchd に載ったまま止まっていて、launchd は自分では起こさない）。kickstart が失敗した時は理由を log に出し、自分で center を起こす。
+- Finder から二重に起動しても何もしない（single-instance）。**launchd の instance は single-instance に入らない**: plugin は `setup` より前に、socket を持つ別の instance が居ると exit 0 する。Finder の instance が登録の間 socket を持っているので、launchd の instance がそこで終わり、`SuccessfulExit: false` の為に起こし直されず、center が誰にも起こされなくなる（2026-11-24 の mac200 の log）。center が 2 つにならない事は、port で守る（後から起きた方の center は port が使用中で終わり、その app は 0 で終わる）。
+- SIGTERM（launchd の停止）では center を止めてから終わる（最大 15 秒）。
 
 ## build
 

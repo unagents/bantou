@@ -2,6 +2,7 @@
 import { useElementSize, useIntervalFn } from "@vueuse/core";
 import { brokerConnect, brokerStatus } from "#bantou-ui/api";
 import type { BrokerStatus, Task } from "#bantou-ui/types";
+import { getTransport } from "~/tauri";
 
 const { dir, loaded, load, pickAndOpen } = useWorkspace();
 const board = useBoard(dir);
@@ -48,6 +49,16 @@ const { state: updaterState, checkManually, installAndRestart } = useUpdater();
 useWorkspaceWatcher(dir, () => void refresh());
 
 const broker = ref<BrokerStatus | null>(null);
+
+// How this app was launched does not change while it runs, and it is not about a workspace: asked once.
+const lanBlocked = ref(false);
+onMounted(async () => {
+  try {
+    lanBlocked.value = (await getTransport().invoke<boolean | null>("launch_lan_blocked")) === true;
+  } catch {
+    lanBlocked.value = false;
+  }
+});
 
 async function enterWorkspace() {
   await refresh();
@@ -105,6 +116,7 @@ watch(modalOpen, (v) => {
       :approval-count="approvalsStore.pending.value.length"
       :approval-attention="approvalsStore.attentionCount.value"
       :broker="broker"
+      :lan-blocked="lanBlocked"
       :add-session-disabled-reason="addSessionDisabledReason"
       :updater="updaterState"
       @open="pickAndOpen"

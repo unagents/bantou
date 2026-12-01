@@ -78,20 +78,99 @@ pub fn should_start_center(launchd_job: bool, reg: Registration) -> bool {
     launchd_job || reg == Registration::NotLaunchd
 }
 
+/// Whether this instance takes part in the single-instance check. launchd's instance does not: the plugin makes a
+/// later instance exit 0 before its `setup`, and launchd does not start a job again after a successful exit.
+pub fn uses_single_instance(launchd_job: bool) -> bool {
+    !launchd_job
+}
+
+/// What the instance started from Finder does once the agent is registered.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Handoff {
+    /// launchd's instance runs: nothing to do.
+    Running,
+    /// launchd's instance does not run, but a center listens on the configured port (the desktop's own one, or an
+    /// instance that started the center itself): starting another would only end at once.
+    PortBusy,
+    /// The job is in launchd but not running (after "stop", after it yielded the port, after a successful exit):
+    /// launchd will not start it by itself, so start it (`launchctl kickstart`).
+    Kickstart,
+}
+
+pub fn handoff(job_running: bool, port_in_use: bool) -> Handoff {
+    if job_running {
+        Handoff::Running
+    } else if port_in_use {
+        Handoff::PortBusy
+    } else {
+        Handoff::Kickstart
+    }
+}
+
+/// Whether the output of `launchctl print gui/<uid>/<label>` says the job runs: its first `state = ` line.
+/// (Sub-sections further down have `state` lines of their own; the job's is the first.)
+pub fn running_in_print(output: &str) -> bool {
+    output.lines().map(str::trim).find_map(|l| l.strip_prefix("state = ")).map(str::trim) == Some("running")
+}
+
+#[cfg(target_os = "macos")]
+fn launchd_target() -> String {
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    format!("gui/{uid}/{}", PLIST_NAME.trim_end_matches(".plist"))
+}
+
 /// Whether launchd has the job: only the exit status of `launchctl print gui/<uid>/<label>` (output unused).
 #[cfg(target_os = "macos")]
 fn job_in_launchd() -> bool {
     use std::process::{Command, Stdio};
-    // SAFETY: getuid has no preconditions.
-    let uid = unsafe { libc::getuid() };
-    let target = format!("gui/{uid}/{}", PLIST_NAME.trim_end_matches(".plist"));
     Command::new("launchctl")
-        .args(["print", &target])
+        .args(["print", &launchd_target()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
+}
+
+/// Whether launchd's instance runs now. Anything unreadable counts as not running: the kickstart that follows
+/// does nothing to a job that runs.
+#[cfg(target_os = "macos")]
+pub fn job_running() -> bool {
+    use std::process::{Command, Stdio};
+    Command::new("launchctl")
+        .args(["print", &launchd_target()])
+        .stderr(Stdio::null())
+        .output()
+        .map(|o| o.status.success() && running_in_print(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(false)
+}
+
+/// Starts launchd's instance now (`launchctl kickstart`, without `-k`: a running job is left alone).
+/// `Err` is the reason for the log.
+#[cfg(target_os = "macos")]
+pub fn kickstart() -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new("launchctl")
+        .args(["kickstart", &launchd_target()])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("launchctl を実行できない: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    Err(format!("{} {}", out.status, text.trim()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn job_running() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn kickstart() -> Result<(), String> {
+    Err("macOS 以外".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -184,6 +263,38 @@ mod tests {
         assert!(!is_launchd_job(Some("application.jp.grrow.bantou-center.123.456")));
         assert!(!is_launchd_job(Some("0")));
         assert!(!is_launchd_job(None));
+    }
+
+    #[test]
+    fn launchd_instance_is_outside_the_single_instance_check() {
+        // launchd's instance must reach `setup` even while the instance started from Finder is alive.
+        assert!(!uses_single_instance(true));
+        assert!(uses_single_instance(false));
+    }
+
+    #[test]
+    fn finder_instance_starts_launchd_instance_only_when_no_center_runs() {
+        assert_eq!(handoff(true, true), Handoff::Running);
+        assert_eq!(handoff(true, false), Handoff::Running);
+        // Not running, but a center holds the port: a second one is not started.
+        assert_eq!(handoff(false, true), Handoff::PortBusy);
+        // After "stop" (exit 0, the job stays in launchd): opening the app starts it again.
+        assert_eq!(handoff(false, false), Handoff::Kickstart);
+    }
+
+    #[test]
+    fn running_is_read_from_the_first_state_line() {
+        let running = "gui/501/jp.grrow.bantou-center = {\n\tactive count = 1\n\tstate = running\n\tpid = 4242\n\tendpoints = {\n\t\tstate = not running\n\t}\n}\n";
+        assert!(running_in_print(running));
+        let stopped = "gui/501/jp.grrow.bantou-center = {\n\tactive count = 0\n\tstate = not running\n\tlast exit code = 0\n\tsub = {\n\t\tstate = running\n\t}\n}\n";
+        assert!(!running_in_print(stopped));
+        // The shape of the real output: the job's own lines are indented with one tab, and its `state` is the
+        // first `state = ` line (after `active count`, `path`, `type`).
+        let real = "gui/501/jp.grrow.bantou-center = {\n\tactive count = 1\n\tpath = /Applications/bantou-center.app/Contents/Library/LaunchAgents/jp.grrow.bantou-center.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = /Applications/bantou-center.app/Contents/MacOS/bantou-center-app\n\tdefault environment = {\n\t\tPATH => /usr/bin:/bin:/usr/sbin:/sbin\n\t}\n\n\tdomain = gui/501 [100003]\n\trunning = 1\n\tpid = 4242\n\timmediate reason = speculative\n\tforks = 1\n\texecs = 1\n\tspawn type = background (5)\n\n\tproperties = keepalive | runatload | inferred program\n}\n";
+        assert!(running_in_print(real));
+        assert!(!running_in_print(&real.replace("\tstate = running", "\tstate = not running")));
+        assert!(!running_in_print("\tstate = spawn scheduled\n"));
+        assert!(!running_in_print(""));
     }
 
     #[test]

@@ -322,7 +322,7 @@ mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBI
 【事実】今の関係部品:
 - 同梱の仕組み: `packages/desktop/src-tauri/tauri.conf.json` の `bundle.externalBin`（`binaries/bantou-center`・`binaries/bantou-pty-wrapper`）。build は `packages/desktop/scripts/build-sidecar.ts`（target triple の suffix 付きで置き、bundle 時に外れる）。desktop が (a) の時に起動する物と同じ binary を、bantou-center.app も持つことになる。
 - 配り: Homebrew cask `packages/desktop/Casks/bantou.rb`（arm64 の macOS、`auto_updates true`、`app "bantou.app"` の 1 つだけ、`zap trash` は `~/Library/Application Support/jp.grrow.bantou` と `~/Library/Caches/jp.grrow.bantou`。**launchd の登録を外す stanza は無い**）。app 自身の更新は `tauri_plugin_updater`（1.6。bantou.app の bundle を置き換える物）。
-- 署名: ad-hoc 署名（`signingIdentity: "-"`）で、版ごとに code identity が変わる（`docs/ops/desktop-signing.md`。Local Network の許可が更新で失われる問題の記録）。bantou-center.app も別の code identity を持つので、LAN への接続の許可（Local Network）を別に受ける必要が出うる【未確認】。
+- 署名: 自己署名の identity「bantou code signing」（`signingIdentity: "bantou code signing"`。2026-11-24 の commit 51d6a8b 以降。それより前は ad-hoc 署名 `"-"` で、版ごとに code identity が変わった）。経緯と、更新後に LAN 宛ての通信が落ちる件の記録は `docs/ops/desktop-signing.md`。bantou-center.app は bantou.app と別の code identity（identifier が違う）を持つので、LAN への接続の許可（Local Network）を別に受ける必要が出うる【未確認】。
 
 #### 2.7.1 実体（app の作り方）
 
@@ -688,7 +688,7 @@ code は書かないので、ここは実装の task が足す test と、実機
 - 案 B: `SMAppService.mainApp`（ログイン項目）。login 時に app が起動するだけで、launchd の `KeepAlive` は無い。
 - 案 C: app が `~/Library/LaunchAgents/<label>.plist` を書き、`launchctl bootstrap gui/<uid>` を実行する。OS の承諾の画面は無い。
 - 案 D: LaunchDaemon（管理者権限が要る。#2）。
-- 推奨: A（利用者の挙げた SMAppService に沿い、OS の画面で利用者が見て止められる。`KeepAlive` が使える）。ただし ad-hoc 署名・自己署名の app で `SMAppService` の登録が通るかは【未確認】（`docs/ops/desktop-signing.md`）で、実測する。通らなければ C（今の `center.rs` が `kill(1)` を `std::process::Command` で呼ぶのと同じ流儀）。Rust から `SMAppService`（Objective-C / Swift の API）を呼ぶ方法（objc2 など）も実装の task が確かめる。
+- 推奨: A（利用者の挙げた SMAppService に沿い、OS の画面で利用者が見て止められる。`KeepAlive` が使える）。ただし自己署名（「bantou code signing」。この節を書いた時は ad-hoc 署名）の app で `SMAppService` の登録が通るかは【未確認】（`docs/ops/desktop-signing.md`）で、実測する。通らなければ C（今の `center.rs` が `kill(1)` を `std::process::Command` で呼ぶのと同じ流儀）。Rust から `SMAppService`（Objective-C / Swift の API）を呼ぶ方法（objc2 など）も実装の task が確かめる。
 
 **#15 bantou-center.app の実体（窓の無い app の作り方）**
 - 案 X: Tauri の窓の無い app（macOS の activation policy を accessory にして Dock に出さない）が、center を子 process として起動する。(a) の `center.rs`（spawn・backoff・停止）をほぼ流用できる。launchd が見るのは app、app が見るのは center の 2 段。
@@ -792,7 +792,7 @@ code は書かないので、ここは実装の task が足す test と、実機
 
 1. 利用者が決める未決: #25（`/graphql` の Host の検査）。（#31〜#36 は master-cap が決めた。7 節）#2・#3・#14・#15（bantou-center の作り方・登録）、#4（web の BFF）・#7（端末・添付）。#11 は進行中の 2 branch の merge の前に決める。
 2. 段階 A の worker を、query / mutation / subscription に分けて並行で出す（schema の合意、2.3 を先に固める）。段階 A3（鍵の方式）は #31 の決定（済）に沿って進める。
-3. 並行して段階 C の実測（`SMAppService` の登録が ad-hoc 署名の app で通るか、launchd 下で center が `claude` の認証を通すか、窓無し app の Local Network の許可）を行う。結果で #2・#14・#15 が決まる。
+3. 並行して段階 C の実測（`SMAppService` の登録が自己署名（当時は ad-hoc 署名）の app で通るか、launchd 下で center が `claude` の認証を通すか、窓無し app の Local Network の許可）を行う。結果で #2・#14・#15 が決まる。
 
 ## 9. 実装の注記（2026-12-02。設計が決めていない数値と判断。決定ではない）
 

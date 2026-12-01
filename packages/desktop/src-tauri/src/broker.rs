@@ -827,6 +827,7 @@ pub fn broker_connect(
     brokers.get(&ws).ok_or_else(|| CommandError::other("broker state missing"))
 }
 
+
 #[tauri::command]
 pub fn broker_status(
     window: tauri::WebviewWindow,
