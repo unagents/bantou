@@ -408,9 +408,25 @@ pub fn start_own_when_gone(origin: StartOrigin, since_attach: Duration) -> bool 
     origin == StartOrigin::Startup && since_attach < ATTACH_STARTUP_WINDOW
 }
 
+/// Whether a save has something to stop although no center of ours runs: attached to another center, or waiting for a
+/// scheduled restart, and the new settings say "off". Without this the watcher / the restart would outlive the switch.
+pub fn stop_without_child(state_is_pending: bool, enabled: bool) -> bool {
+    state_is_pending && !enabled
+}
+
+/// Why a save is refused while attached: it would start a second center on another port next to the one we are
+/// connected to (both use the same state dir). None: the save is fine. `attached_port`: the port of the center we
+/// are attached to (None: not attached).
+pub fn refuse_port_change(attached_port: Option<u32>, new: &CenterSettings) -> Option<String> {
+    let port = attached_port?;
+    (new.enabled && new.port != port).then(|| {
+        format!("今は port {port} の center（bantou-center）につないでいるので、port は変えられない（別の port で center が 2 つ動いてしまう）。先に bantou-center を止めるか、「center を起動する」を OFF にする")
+    })
+}
+
 /// The reason shown while attached and the center is gone.
 pub fn attached_gone_message(port: u32) -> String {
-    format!("つないでいた center が居ない（port {port} は空き）。bantou-center.app を起動する。この app の center を使うなら、この app を起動し直す")
+    format!("つないでいた center が居ない（port {port} は空き）。この app の center を使うなら、この app を起動し直す。bantou-center を使うなら、bantou-center.app を起動する")
 }
 
 /// Set while the desktop is connected to a center it did not start (`RunState::Attached`).
@@ -596,6 +612,12 @@ impl Center {
             last_exit: g.last_exit.clone(),
             logs: g.logs.iter().cloned().collect(),
         }
+    }
+
+    /// The port of the center we are attached to (None: not attached).
+    fn attached_port(&self) -> Option<u32> {
+        let g = self.inner.lock().unwrap();
+        if g.state == RunState::Attached { g.desired.as_ref().map(|s| s.port) } else { None }
     }
 
     fn set_error(&self, msg: String) {
@@ -869,6 +891,11 @@ impl Center {
                     }
                 }
             };
+            // In the startup window only the port is watched: the check below can take longer than the window, and a
+            // leftover center that ends meanwhile must be seen in time.
+            if start_own_when_gone(origin, since.elapsed()) {
+                continue;
+            }
             // Outside the lifecycle lock (this can take the probe's timeout): does it answer us, with our token or a key?
             let conn = crate::center_mcp::check_connection(app, false).await;
             let note = (!conn.is_connected()).then(|| format!("port {port} の center につながらない: {}", conn.reason().unwrap_or("理由不明")));
@@ -888,6 +915,15 @@ impl Center {
             let g = self.inner.lock().unwrap();
             if g.child.is_some() { g.started_with.clone() } else { None }
         };
+        let pending = {
+            let g = self.inner.lock().unwrap();
+            g.child.is_none() && matches!(g.state, RunState::Attached | RunState::Restarting)
+        };
+        if stop_without_child(pending, s.enabled) {
+            // Off while attached / while a restart is scheduled: end the watcher and the scheduled restart too.
+            self.stop_locked().await;
+            return;
+        }
         if !needs_restart(running_with.as_ref(), s) {
             // No restart, but the center re-reads center.json whenever it starts a session:
             // keep the file in step with the saved settings.
@@ -1013,6 +1049,9 @@ pub async fn center_set_settings(
     settings: CenterSettings,
 ) -> CmdResult<CenterSettings> {
     let (s, _) = ensure_token(validate_settings(settings).map_err(CommandError::Other)?);
+    if let Some(reason) = refuse_port_change(app.state::<Center>().attached_port(), &s) {
+        return Err(CommandError::Other(reason));
+    }
     // A save is the user trying again: a key refused a moment ago is asked for again at once.
     crate::center_key::forget_failures();
     let store = app.store(SETTINGS_FILE).map_err(CommandError::other)?;
@@ -1372,6 +1411,58 @@ mod tests {
         // found at a settings save or after our own center ended: never replaced
         assert!(!start_own_when_gone(StartOrigin::Later, Duration::from_secs(1)));
         assert!(attached_gone_message(7910).contains("bantou-center.app"));
+    }
+
+    #[test]
+    fn switching_off_while_attached_or_waiting_for_a_restart_stops_it() {
+        // attached / restart scheduled (no child of ours) and the save says off: stop
+        assert!(stop_without_child(true, false));
+        // still on: the usual path decides (probe again / keep waiting)
+        assert!(!stop_without_child(true, true));
+        // nothing pending: nothing extra to stop
+        assert!(!stop_without_child(false, false));
+        // and the stop ends both states, drops the settings to start with and makes the watcher's epoch stale
+        for state in [RunState::Attached, RunState::Restarting] {
+            let center = Center::default();
+            let before = {
+                let mut g = center.inner.lock().unwrap();
+                g.state = state;
+                g.desired = Some(CenterSettings { enabled: true, ..Default::default() });
+                g.epoch
+            };
+            tauri::async_runtime::block_on(center.stop());
+            let g = center.inner.lock().unwrap();
+            assert_eq!(g.state, RunState::Stopped);
+            assert!(g.desired.is_none());
+            assert!(g.epoch > before);
+        }
+    }
+
+    #[test]
+    fn a_port_change_is_refused_only_while_attached_and_on() {
+        let with = |enabled: bool, port: u32| CenterSettings { enabled, port, ..Default::default() };
+        // attached on 7910: another port would start a second center
+        assert!(refuse_port_change(Some(7910), &with(true, 7920)).unwrap().contains("7910"));
+        // the same port, or switching off (even with another port typed in), is fine
+        assert_eq!(refuse_port_change(Some(7910), &with(true, 7910)), None);
+        assert_eq!(refuse_port_change(Some(7910), &with(false, 7920)), None);
+        // not attached: any port
+        assert_eq!(refuse_port_change(None, &with(true, 7920)), None);
+        // the port asked about is the attached center's
+        let center = Center::default();
+        assert_eq!(center.attached_port(), None);
+        {
+            let mut g = center.inner.lock().unwrap();
+            g.state = RunState::Attached;
+            g.desired = Some(with(true, 8000));
+        }
+        assert_eq!(center.attached_port(), Some(8000));
+    }
+
+    #[test]
+    fn the_gone_message_names_this_app_first() {
+        let m = attached_gone_message(7910);
+        assert!(m.find("この app を起動し直す").unwrap() < m.find("bantou-center.app を起動する").unwrap());
     }
 
     #[test]
