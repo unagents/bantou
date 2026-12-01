@@ -21,5 +21,9 @@ export const queryTypeDefs = /* GraphQL */ `
     rcStatus: [RcStatus!]!
     """ 端末の出力の取り直し（GET /sessions/<n>/output?after=）。通常は subscription terminalOutput を使う。 """
     terminalOutputSince(session: String!, after: Int): TerminalOutputSince!
+    """ 待ちの問い（状態が asked の件）。承認の画面の一覧。 """
+    pendingApprovals: [Approval!]!
+    """ 承認の台帳（追記の履歴から作った今の状態）。session・status で絞れる。 """
+    approvals(session: String, status: [ApprovalStatus!]): [Approval!]!
   }
 `;

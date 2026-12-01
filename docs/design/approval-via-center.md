@@ -249,14 +249,47 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 
 ## 8. 未決（利用者が決める点）
 
-旧 #1・#2 は決定 A1 で閉じた。旧 #3〜#7・#9・#10 は「決定」の節に移した。
+旧 #1・#2 は決定 A1 で閉じた。旧 #3〜#7・#9・#10 は「決定」の節に移した。#11・#12 は 8.1 に決定として移した。#8・#13 は未決のまま（`feat/approval-center` の実装の範囲では扱わない）。
 
 | # | 点 | 案 | 推奨と理由 |
 |---|---|---|---|
 | 8 | 端末への入力（`terminalInput`）の出所 | A: この設計の外（今のまま）。B: session が取れる鍵では他の session の端末に入力できないようにし、入力の出所を記録する | B を別 task で。同じ穴（1 節）で、鍵の種類分けを共有できる |
-| 11 | 承認用の鍵を desktop の app にどう渡すか（(a) は起動の時に渡せる。問題は (b) の center と、別 host の desktop・web 版。center に画面は無い） | A: 鍵を取る接続で、client が「desktop」と名乗れば渡す（操作は増えない。IP の範囲に居る AI も名乗れる）。B: 最初につないだ desktop に渡し、2 台目からは、承認用の鍵を持つ desktop の画面で 1 回押して許可する。C: 種類分けなし（IP の範囲で渡る今の鍵でも確定できる） | B。許可は client ごとに 1 回で、確定ごとの操作は増えない。A・C は、同じ LAN・同じ host の AI が正規の入口から確定できる。B も、desktop より先に AI がつなげば取れる（最初の 1 台を信じる形） |
-| 12 | center の host の CLI を確定の入口に採るか | A: 採らない。B: 採る（認証なし） | A。同じ host の session が同じ command を打てるので、鍵の種類分けを崩す入口になる。desktop が壊れた時は、別の client・web 版・7 節の手 1 で足りる |
 | 13 | (iii)（center の MCP を道具として使う外の session）が、関門に当たる center の操作（center の設定・権限の変更など）を呼んだ時 | A: (iii) からは断る（その変更は desktop の画面で行う。(iii) に問いの登録は開かない）。B: (iii) にも問いの登録を開き、desktop の画面で確定されたら通す。C: 今のまま（鍵だけで通す） | A。依頼の口を増やさない（決定 A2）。B は、(iii) の問いを「どの session の物か」見分ける鍵の登録が要る。どの操作を関門にするかの一覧は、実装の task で決定 3 から起こす |
+
+### 8.1 決定（master-cap、2026-12-01。未決 #11・#12。`feat/approval-center` の実装の前提）
+
+| # | 点 | 決定 |
+|---|---|---|
+| 11 | 承認用の鍵の渡し方 | 新しい利用者の操作を足さない。接続設定（今ある、貼り付けて繋ぐ snippet）を 2 種類に分ける。**desktop 用の snippet** は確定・取り消しを呼べる種類（`desktop`）の鍵、**MCP の道具として使う session 用の snippet** は確定を呼べない種類（`mcp`）の鍵。sidecar の形（(a)。desktop が center を起動）は、起動の時に渡す鍵（`launcher.ts`）で `desktop` の種類として扱う。2 台目の desktop も desktop 用の snippet を貼るだけで、既存の desktop での許可の操作は足さない（旧案 B の「許可」は採らない） |
+| 12 | center の host の CLI | 確定の入口に採らない（旧案 A）。`bantou-center approval ...` の subcommand は作らない |
+
+- 限界（変わらない）: 鍵を取る接続（`POST /auth/key`）は、設定した IP の範囲の接続元なら種類を問わず渡す（種類は要求の body で選ぶ）。範囲の中の AI が `desktop` の種類を要求する事は止まらない。これは 2 節の限界と同じ（A1 で受け入れた）。種類分けが止めるのは、MCP の道具として渡した `mcp` の鍵・session の token から確定を呼ぶ事まで。
+
+### 8.2 鍵の種類と移行（実装の前に決めた事）
+
+| 項目 | 決定 |
+|---|---|
+| 種類 | `desktop`（確定・取り消しを呼べる）と `mcp`（呼べない）の 2 つ。ほかの種類は足さない |
+| 今の token（config の `token`・`internal-token`） | `desktop` の種類として扱う。既存の接続（desktop の貼り付けた接続設定・sidecar）はそのまま繋がり、確定を呼べる |
+| 今の client の鍵（`client-keys.json`） | `kind` の項目が無い記録は `desktop` として読む。file の書式は上位互換（`kind` を足すだけ。読む側が `kind` 無しを許す）。再発行は要らない |
+| `POST /auth/key` | body が無い・`kind` が無い要求は `desktop`（今の client の呼び方のまま）。`{"kind":"mcp"}` は `mcp` の鍵を渡す。IP の範囲の判定は同じ。鍵の hash の記録に `kind` を足す |
+| 起動元の鍵（`launcher.ts` の header） | 一致した呼び出しは、認証に使った鍵の種類に関わらず `desktop` として扱う（(a) の sidecar） |
+| session の token（`/mcp/session`） | 確定・取り消しの入口には届かない（`/graphql` は session の token を通さない）。台帳の道具は session 名に束縛した token の窓口だけ |
+| `/mcp`・`/graphql` に入れるか | `mcp` の鍵も入れる（既存の接続を狭めない）。`/graphql` では query・subscription は通り、確定・取り消しの mutation だけ `FORBIDDEN` で断る。`/mcp` に確定の道具は作らない |
+| snippet の出し分け | center 側は、2 種類の鍵を渡せる所まで。desktop の画面が出す snippet の出し分けは次のまとまり |
+
+### 8.3 台帳の細部（実装の前に決めた事。設計の 3.1・5 節の読み）
+
+| 項目 | 決定 |
+|---|---|
+| 置き場 | center の状態 dir の `approvals.jsonl`。1 行 1 事象の追記だけ。起動時に全行を読んで状態を作り直す。消す・書き換える入口は作らない |
+| 状態の遷移 | `asked` → `approved` / `rejected`（確定）、`asked` → `withdrawn`（cap）、`approved` → `acted` / `declined`（cap の ack）、`approved`・`acted` → `revoked`（利用者の取り消し。着手後は cap に知らせるだけで巻き戻さない。決定 7）。それ以外の遷移は断る |
+| 同時 1 件（決定 9） | session ごとに状態が `asked` の件が 1 件を超えない。2 件目の `approval_request` は断る。承認済みで ack の無い件は数えない（待つ問いではない） |
+| 確定 | 選択肢を 1 つ選ぶ = `approved`（選んだ選択肢を記録）、却下 = `rejected`。状態が `asked` の時だけ受ける。後から来た確定は「既に決まっている」で断る |
+| 要約値 | 問い・選択肢・対象（操作の種類と対象の項目）の正規化した JSON の SHA-256。`approval_get` は台帳から取り直して照合した値を返す |
+| 照合（`approval_check`） | 操作・対象（項目と値が全部同じ）に合い、状態が `approved` か `acted` の件があるか。選択肢の指定があればそれも合う件だけ。`revoked`・`declined`・`rejected`・`withdrawn` は合わない。期限は置かない（決定 5） |
+| 知らせ | 承認済み・却下・取り消しを cap の peer へ 1 行で知らせる。文面に「承認」とは書かず、`approval_get` を呼ぶ事だけを書く。ack の無い件・知らせ済みでない件は、center の起動後・session の起動し直し（`SessionStart`）の最初の入力の後ろに足して知らせ直す（resession の最初の入力と同じ手順 `submitFirstInput`。重ねて別の入力は送らない） |
+| 外向け（`/mcp`） | `approval_list`（待ちの問いの一覧と状態の読み取りだけ）。確定・取り消し・取り下げ・ack の道具は作らない |
 
 ## 9. 影響（項目だけ）
 

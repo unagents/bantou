@@ -1,3 +1,5 @@
+import type { Approvals } from "../approvals.js";
+import type { ClientIdentity } from "../client-identity.js";
 import type { Config } from "../config.js";
 import type { Core } from "../core.js";
 import type { EventHub } from "../events.js";
@@ -29,6 +31,8 @@ export interface GraphqlServices {
   events: EventHub;
   /** 添付の置き場の親（config の workspace。無ければ添付は断る）。 */
   workspace?: string;
+  /** 承認の台帳。 */
+  approvals: Approvals;
   log: Logger;
 }
 
@@ -37,4 +41,6 @@ export interface GraphqlContext {
   services: GraphqlServices;
   /** 呼び出し元が center を起動した所か（launcher.ts の鍵が header と合う）。画面の出し分けにだけ使う。 */
   launcher: boolean;
+  /** 呼び出し元の鍵の種類（http.ts の認証の結果）。無ければ確定・取り消しは断る。 */
+  client?: ClientIdentity;
 }

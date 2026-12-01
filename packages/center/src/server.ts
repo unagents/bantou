@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Config } from "./config.js";
 import type { Logger } from "./log.js";
 import type { LoginFlow } from "./login.js";
+import type { Approvals } from "./approvals.js";
 import type { Resessioner } from "./resession.js";
 import type { RemoteManager } from "./remotes.js";
 import type { RemoteControlSupervisor } from "./remote-control.js";
@@ -30,15 +31,17 @@ export function createCenterServer(deps: {
   launcher?: boolean;
   /** session_sleep の入口（引継ぎを書かせてから眠らせる）。省略時は sessions.sleep をそのまま呼ぶ。 */
   resession?: Pick<Resessioner, "requestSleep">;
+  /** 承認の台帳（approval_list。読み取りだけ）。 */
+  approvals?: Pick<Approvals, "list">;
 }): McpServer {
   const server = new McpServer({ name: "bantou-center", version: packageVersion() });
-  registerTools(server, { ...(deps.resession ? { requestSleep: (name: string) => deps.resession!.requestSleep(name) } : {}), systemInstructions: deps.systemInstructions ?? describeSystemInstructions(), supervisor: deps.supervisor, ...(deps.link ? { link: deps.link } : {}), sessions: deps.sessions, remotes: deps.remotes, login: deps.login, workspace: deps.config.workspace, launcher: deps.launcher === true, ...(deps.log ? { log: deps.log } : {}) });
+  registerTools(server, { ...(deps.resession ? { requestSleep: (name: string) => deps.resession!.requestSleep(name) } : {}), systemInstructions: deps.systemInstructions ?? describeSystemInstructions(), supervisor: deps.supervisor, ...(deps.link ? { link: deps.link } : {}), sessions: deps.sessions, remotes: deps.remotes, login: deps.login, workspace: deps.config.workspace, launcher: deps.launcher === true, ...(deps.approvals ? { approvals: deps.approvals } : {}), ...(deps.log ? { log: deps.log } : {}) });
   return server;
 }
 
 /** session 向け窓口（/mcp/session）の MCP server。owner = 認証済みの呼び出し元 session 名。 */
-export function createSessionMcpServer(deps: { remotes: RemoteManager; link?: Pick<ServerLink, "serverVersionOf">; owner: string; resession?: Resessioner }): McpServer {
+export function createSessionMcpServer(deps: { remotes: RemoteManager; link?: Pick<ServerLink, "serverVersionOf">; owner: string; resession?: Resessioner; approvals?: Approvals }): McpServer {
   const server = new McpServer({ name: "bantou-center-session", version: packageVersion() });
-  registerSessionTools(server, { remotes: deps.remotes, owner: deps.owner, ...(deps.link ? { link: deps.link } : {}), ...(deps.resession ? { resession: deps.resession } : {}) });
+  registerSessionTools(server, { remotes: deps.remotes, owner: deps.owner, ...(deps.link ? { link: deps.link } : {}), ...(deps.resession ? { resession: deps.resession } : {}), ...(deps.approvals ? { approvals: deps.approvals } : {}) });
   return server;
 }

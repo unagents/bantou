@@ -251,6 +251,18 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
 | `terminalInput(session, dataB64)` / `terminalResize(session, cols, rows)` | 端末の入力・サイズ | `POST /sessions/<n>/input|resize` |
 | `attachToSession(session, …)` | 画像の添付。bytes を GraphQL に載せるか、既存の HTTP route を残すかは未決 #7 | `POST /sessions/<n>/attachments` |
 
+**承認の台帳（`approval-via-center.md`。center の実装は `feat/approval-center`）**
+
+| 種別 | 名前 | 内容 |
+|---|---|---|
+| Query | `pendingApprovals` | 待ちの問い（状態 `asked`）。承認の画面の一覧 |
+| Query | `approvals(session?, status?)` | 台帳（追記の履歴から作った今の状態） |
+| Mutation | `resolveApproval(id, option)` / `rejectApproval(id)` | 確定（`approved` / `rejected`）。承認用の鍵（desktop の種類）だけ。状態が `asked` の時だけ受け、決まっていれば `ALREADY_RESOLVED`（複数の desktop では最初の 1 つ） |
+| Mutation | `revokeApproval(id)` | 取り消し（`revoked`）。同じく desktop の種類だけ |
+| Subscription | `approvalsChanged` | 問いの増減・状態の変化（`reason` = `asked` か、変わった後の状態と `approval`） |
+
+mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBIDDEN` で断る。session の token は `/graphql` に入れない（401）。
+
 **Subscription**
 
 | 名前 | 内容 | 今の元 |
@@ -274,6 +286,7 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
   4. (a) の時の鍵: desktop が center を起動する時に渡す（#31 の決定。案 B）。(a) は desktop が IP も port も決めて起動し、設定は利用者に見せない（決定 3）。
   5. port・IP の範囲は server 側のメニューバーのみで指定する（#36）。client の画面からは変えない。client は IP のみ入れ、port は変えた時だけ入れる（決定 5）。
 - 「launcher 鍵」の置き換え（決定 6）: 今は desktop が sidecar を起動した事を、起動ごとの鍵で証明する。起動元だけが `memory`・`mcpServers` を読み書きでき、`projectMemory` を読める（書きは `bantou-center memory set --session`・移行・設定 file の直接編集だけ）。旧設定の `mcp`・`mcpConnections`・`mcpSecrets`・`coordinator` は誰からも MCP では書けない。守る項目は合わせて 7 つ（`CENTER_ONLY_KEYS`: `packages/center-client/src/tool-policy.ts:45`、`packages/center/src/project-settings.ts` の `LAUNCHER_KEYS` + `LEGACY_INTERNAL_KEYS` + `FILE_ONLY_KEYS`）。書きは `assertCenterOnly`、読みは `withoutLauncherKeys` が絞る（定義は `project-settings.ts`、`tools.ts`・`sessions.ts` が呼ぶ）。決定 6 で、client の app の上で、この 7 項目を含む設定の変更を全部できる形になる。起動元の証明（launcher 鍵）で client を分ける形は無くなり、見え方は (a) でも (b) でも web でも同じになる。7 項目の GraphQL 上の形は #6。
+- 鍵の種類（`approval-via-center.md` 8.1・8.2）: client の鍵は `desktop`（承認の確定・取り消しの mutation を呼べる）と `mcp`（MCP の道具として使う session 用。呼べない）の 2 種類。`POST /auth/key` は body が無ければ `desktop`、`{"kind":"mcp"}` で `mcp`。今の token・種類の無い既存の鍵・起動元の鍵（launcher）は `desktop` として扱い、既存の接続は繋がったまま。`mcp` の鍵も `/mcp`・`/graphql`（query・subscription）には入れる。
 - 設定の保存先は center の host（今は mac200）。client が保存する接続の設定は center の IP だけ（port は変えた時だけ。決定 5・6）。client が center を MCP の server として指定する形は無くなる。「client で入れる唯一の設定は IP」は、「(b) につなぐ時に入れる接続の設定が IP だけ」の意味で、(a)/(b) の選択（#34）とは別。desktop は今どおり「center を起動」を選ぶと (a) になり、その時は IP を入れない。(b) の server につなぐ時だけ IP を入れる。
 - 設定の見え方（決定 6。#33）: (a) でも (b) でも、client の画面で見せるのは同じ。見せないのは (a) の起動と接続の設定（IP・port・bind・鍵・鍵を渡す IP の範囲）だけ。workspace・claudePath は session の作業に関わる設定なので、(a)・(b) とも client の画面で変えられ、保存先は center の host。
 - 取り返しのつかない操作（`deleteSession`）を鍵の持ち主の中で区別する決定は無い。今は desktop だけ（web は許可 list から外す）。区別を足すかは利用者が決める（web の形は #4）。

@@ -2,7 +2,8 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { KEY_PATH, type ClientKeys } from "./client-keys.js";
+import { KEY_KINDS, KEY_PATH, type ClientKeys, type KeyKind } from "./client-keys.js";
+import { setClientIdentity, type ClientIdentity } from "./client-identity.js";
 import { LAUNCHER_HEADER, launcherMatches } from "./launcher.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -211,9 +212,43 @@ export async function startHttpServer(opts: {
   let pending = 0;
   let allowed = allowedHostsFor(opts.bind, opts.port);
 
-  /** 外向けの経路の認証: token か、発行済みの client の鍵。 */
-  const externalAuthOk = (req: IncomingMessage): boolean =>
-    bearerMatches(req.headers.authorization, token) || (opts.clientKeys?.verify(req.headers.authorization) ?? false);
+  /**
+   * 外向けの経路の認証: token か、発行済みの client の鍵。通ったら、鍵の種類を request に結び付ける（GraphQL の context が読む）。
+   * 今の token は desktop の種類（既存の接続を壊さない。docs/design/approval-via-center.md 8.2）。起動元の鍵（launcher）が合えば、鍵の種類に関わらず desktop。
+   */
+  const externalAuthOk = (req: IncomingMessage): boolean => {
+    const who: ClientIdentity | undefined = bearerMatches(req.headers.authorization, token)
+      ? { kind: "desktop", id: "token" }
+      : opts.clientKeys?.identify(req.headers.authorization);
+    if (!who) return false;
+    setClientIdentity(req, launcherMatches(req.headers[LAUNCHER_HEADER], opts.launcherKey) ? { kind: "desktop", id: "launcher" } : who);
+    return true;
+  };
+
+  /** 鍵を取る接続の body から鍵の種類を読む。body が無ければ desktop（今の呼び方のまま）。不正なら undefined（400 を返し済み）。 */
+  const readKeyKind = async (req: IncomingMessage, res: ServerResponse): Promise<KeyKind | undefined> => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of req) {
+      size += (c as Buffer).length;
+      if (size > 1024) {
+        sendJson(res, 413, { error: "ボディが大きすぎる" }, { connection: "close" });
+        return undefined;
+      }
+      chunks.push(c as Buffer);
+    }
+    const text = Buffer.concat(chunks).toString("utf8").trim();
+    if (text === "") return "desktop";
+    try {
+      const kind = (JSON.parse(text) as { kind?: unknown }).kind;
+      if (kind === undefined) return "desktop";
+      if (typeof kind === "string" && (KEY_KINDS as readonly string[]).includes(kind)) return kind as KeyKind;
+    } catch {
+      // 下で 400
+    }
+    sendJson(res, 400, { error: `kind は ${KEY_KINDS.join(" / ")} のいずれか` });
+    return undefined;
+  };
 
   /** 鍵を取る接続（認証なし）。接続元が設定した IP の範囲に入る時だけ鍵を渡す。 */
   const handleKeyIssue = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -231,8 +266,10 @@ export async function startHttpServer(opts: {
       sendJson(res, 403, { error: "forbidden" });
       return;
     }
-    const key = await opts.clientKeys!.issue();
-    log(`鍵を渡した: 接続元 ${remote ?? "?"}`);
+    const kind = await readKeyKind(req, res);
+    if (!kind) return;
+    const key = await opts.clientKeys!.issue(kind);
+    log(`鍵を渡した: 接続元 ${remote ?? "?"} 種類=${kind}`);
     sendJson(res, 200, { key }, { "cache-control": "no-store" });
   };
 
