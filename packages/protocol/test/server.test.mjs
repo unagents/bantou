@@ -113,11 +113,11 @@ test("model pattern", () => {
 
 const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
 
-test("messenger/protocol.json matches MESSENGER_PROTOCOL and the 7 messages", () => {
+test("messenger/protocol.json matches MESSENGER_PROTOCOL and the 9 messages", () => {
   assert.equal(manifest.name, MESSENGER_PROTOCOL.protocol);
   assert.equal(manifest.version, MESSENGER_PROTOCOL.version);
-  assert.equal(manifest.version, "2.0.0");
-  assert.deepEqual(Object.keys(manifest.messages).sort(), ["answer", "approve", "launch", "reject", "server-info", "server-info_reply", "stop"]);
+  assert.equal(manifest.version, "2.1.0");
+  assert.deepEqual(Object.keys(manifest.messages).sort(), ["answer", "approve", "center-info", "center-info_request", "launch", "reject", "server-info", "server-info_reply", "stop"]);
   for (const [k, schema] of Object.entries(manifest.messages)) {
     assert.equal(schema.type, "object", k);
     assert.equal(schema.properties.protocol.const, "bantou", k);
@@ -157,4 +157,65 @@ test("isProtocolCompatible: 形が崩れた版は互換でない（どちらの�
     assert.equal(isProtocolCompatible("2.0.0", bad), false, String(bad));
   }
   assert.equal(isProtocolCompatible("", ""), false);
+});
+
+// -- 2.1.0: center / center-info ---------------------------------------------------
+
+const center = { hosts: ["192.168.1.200", "100.64.0.1", "fd00::5"], port: 7910, token: "tok" };
+const centerInfo = { protocol: "bantou", callType: "status", order: "center-info", center };
+const centerInfoRequest = { protocol: "bantou", callType: "status", order: "center-info" };
+
+test("2.1.0: launch の center は任意。形が崩れていても launch のまま（受ける側が isCenterEndpoint で見て、通らなければ center 無しとして ws で動かす）。ws は必須のまま", async () => {
+  const { isCenterEndpoint } = await import("../dist/index.js");
+  assert.ok(isLaunchMessage({ ...launch, center }));
+  assert.ok(isLaunchMessage({ ...launch, center: { ...center, extra: 1 } }) && isCenterEndpoint({ ...center, extra: 1 }), "知らない key は通す（将来 center に項目が足されても 2.1.0 の server は読める）");
+  assert.ok(isLaunchMessage(launch), "center の無い launch（2.0.0 の center）も launch");
+  const { ws: _ws, ...noWs } = launch;
+  assert.equal(isLaunchMessage({ ...noWs, center }), false, "ws の無い launch は launch ではない（center が在っても）");
+  for (const bad of [null, "x", [], {}, { ...center, hosts: [] }, { ...center, hosts: "192.168.1.200" }, { ...center, hosts: ["a", ""] }, { ...center, hosts: ["a", 1] }, { ...center, port: 0 }, { ...center, port: 65536 }, { ...center, port: 1.5 }, { ...center, port: "7910" }, { ...center, token: "" }, { hosts: ["a"], port: 1 }]) {
+    assert.equal(isCenterEndpoint(bad), false, JSON.stringify(bad));
+    assert.equal(isLaunchMessage({ ...launch, center: bad }), true, JSON.stringify(bad));
+    assert.equal(parseServerMessage(JSON.stringify({ ...launch, center: bad }))?.order, "launch");
+  }
+  assert.ok(isCenterEndpoint(center));
+});
+
+test("2.1.0: center-info（center → server は center 入り、server → center は center 無し）", async () => {
+  const { isCenterInfoMessage, isCenterInfoRequest, parseCenterInfoRequest } = await import("../dist/index.js");
+  assert.ok(isCenterInfoMessage(centerInfo) && !isCenterInfoRequest(centerInfo));
+  assert.ok(isCenterInfoRequest(centerInfoRequest) && !isCenterInfoMessage(centerInfoRequest));
+  assert.ok(isServerMessage(centerInfo), "server が受ける");
+  assert.ok(!isServerMessage(centerInfoRequest), "聞き直しは server が受ける物ではない");
+  assert.ok(isBantouMessage(centerInfo) && isBantouMessage(centerInfoRequest));
+  assert.deepEqual(parseServerMessage(JSON.stringify(centerInfo)), centerInfo);
+  assert.deepEqual(parseCenterInfoRequest(JSON.stringify(centerInfoRequest)), centerInfoRequest);
+  assert.equal(parseCenterInfoRequest(JSON.stringify(centerInfo)), undefined);
+  assert.equal(parseCenterInfoRequest("x"), undefined);
+  // center の形が崩れた物は、知らせでも聞き直しでもない
+  const broken = { ...centerInfo, center: { ...center, hosts: [] } };
+  assert.ok(!isCenterInfoMessage(broken) && !isCenterInfoRequest(broken) && !isBantouMessage(broken));
+  // server-info とは混ざらない
+  assert.ok(!isServerInfoMessage(centerInfo) && !isServerInfoMessage(centerInfoRequest) && !isServerInfoReply(centerInfo));
+});
+
+test("2.1.0: centerWsUrl / centerWsUrls（path は固定、IPv6 は []、token は encode、重複は 1 個）", async () => {
+  const { centerWsUrl, centerWsUrls, WORKER_WS_PATH } = await import("../dist/index.js");
+  assert.equal(WORKER_WS_PATH, "/ws/worker");
+  assert.equal(centerWsUrl({ port: 7910, token: "a b" }, "10.0.0.5"), "ws://10.0.0.5:7910/ws/worker?token=a%20b");
+  assert.equal(centerWsUrl({ port: 1, token: "t" }, "fd00::5"), "ws://[fd00::5]:1/ws/worker?token=t");
+  assert.equal(centerWsUrl({ port: 1, token: "t" }, "[fd00::5]"), "ws://[fd00::5]:1/ws/worker?token=t");
+  assert.deepEqual(centerWsUrls({ hosts: ["a", "b", "a"], port: 2, token: "t" }), ["ws://a:2/ws/worker?token=t", "ws://b:2/ws/worker?token=t"]);
+});
+
+test("2.1.0: protocol.json に launch.center・center-info・center-info_request が在り、型と揃う", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
+  assert.equal(manifest.version, "2.1.0");
+  assert.ok(manifest.messages.launch.required.includes("ws"), "ws は必須のまま");
+  assert.ok(!manifest.messages.launch.required.includes("center"), "center は任意");
+  for (const c of [manifest.messages.launch.properties.center, manifest.messages["center-info"].properties.center]) {
+    assert.deepEqual(c.required, ["hosts", "port", "token"]);
+    assert.equal(c.properties.hosts.minItems, 1);
+  }
+  assert.deepEqual(manifest.messages["center-info"].required, ["protocol", "callType", "order", "center"]);
+  assert.deepEqual(manifest.messages["center-info_request"].required, ["protocol", "callType", "order"]);
 });

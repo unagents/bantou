@@ -157,6 +157,40 @@ test("launch: 宛先は server の名前そのまま。本文は 1 つの JSON�
   await link.close();
 });
 
+test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は 2.1.0", async () => {
+  const { link, client } = setup();
+  await link.connect();
+  const center = { hosts: ["192.168.1.200", "fd00::5"], port: 7910, token: "derived" };
+  await link.launch("srv", { parentId: "pm1-cap", prompt: "do it", ws: "ws://192.168.1.200:7910/ws/worker?token=derived", center });
+  await link.sendCenterInfo("srv", center);
+  const [launch, info] = client.sent.map((x) => ({ ...x, body: JSON.parse(x.text) as Record<string, unknown> }));
+  assert.deepEqual(launch!.body, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "pm1-cap", prompt: "do it", ws: "ws://192.168.1.200:7910/ws/worker?token=derived", center });
+  assert.ok(isLaunchMessage(launch!.body));
+  assert.deepEqual(info!.body, { protocol: "bantou", callType: "status", order: "center-info", center });
+  assert.ok(isServerMessage(info!.body));
+  assert.equal(info!.to, "srv");
+  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.1.0" });
+  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.1.0" });
+  await link.close();
+});
+
+test("2.1.0: server からの center-info の聞き直し（center 無し）で、置いた関数を送り主の名前で呼ぶ。警告行が付いても読める。server-info の答え・他の message では呼ばない", async () => {
+  const { link, client } = setup();
+  const asked: string[] = [];
+  link.onCenterInfoRequest((from) => void asked.push(from));
+  await link.connect();
+  const ask = JSON.stringify({ protocol: "bantou", callType: "status", order: "center-info" });
+  client.inbound({ text: ask });
+  client.inbound({ from_name: "bantou-server-bbbbbbbbbb", text: `[agent-messenger warning] protocol bantou version mismatch\n${ask}` });
+  client.inbound({ text: JSON.stringify({ protocol: "bantou", callType: "status", order: "server-info", version: "0.7.0" }) });
+  client.inbound({ text: JSON.stringify({ protocol: "bantou", callType: "status", order: "center-info", center: { hosts: ["a"], port: 1, token: "t" } }) });
+  client.inbound({ text: "hello" });
+  client.inbound({ text: ask, mode: "ping" });
+  assert.deepEqual(asked, ["bantou-server-aaaaaaaaaa", "bantou-server-bbbbbbbbbb"]);
+  assert.equal(link.serverVersionOf("bantou-server-aaaaaaaaaa"), "0.7.0");
+  await link.close();
+});
+
 test("stop / reply（answer・approve・reject）/ server-info: protocol の guard を通る本文で送る", async () => {
   const { link, client } = setup();
   await link.connect();

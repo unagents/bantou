@@ -15,6 +15,7 @@ import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ErrorCode, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, McpError, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { readCached } from "./mcp-source.js";
+import type { Interfaces } from "./center-endpoint.js";
 import { workerHostOf } from "./worker-ws.js";
 import { GUARDRAIL_SCHEMA_NAME, guardrailSchemasOf, type GuardrailSchema } from "./project-settings.js";
 
@@ -67,12 +68,13 @@ export function schemaDiscoveryValue(url: string, centerToken: string): string {
 }
 
 /**
- * launch の `schema`（center の schema server /mcp/schemas の指し先と認証）を組み立てる。host は ws と同じ元（publicHost か、loopback・wildcard 以外の bind）、port は http の port。
+ * launch の `schema`（center の schema server /mcp/schemas の指し先と認証）を組み立てる。host は launch の `ws` と同じ 1 個（workerHostOf: publicHost が在ればそれ、無ければ候補の先頭）、port は http の port。
+ * `center` の候補のようには試さない（設計 docs/design/protocol-center-endpoint.md の Q7。その 1 個に届かない所からは schema server に届かない）。
  * http で待ち受けていない（port が null）・token が無い・host が決まらない時は undefined（launch に入れない）。
  */
-export function launchSchemaOf(o: { bind: string; publicHost?: string; port: number | null; token: string | undefined }): SchemaDiscovery | undefined {
+export function launchSchemaOf(o: { bind: string; publicHost?: string; port: number | null; token: string | undefined; interfaces?: Interfaces }): SchemaDiscovery | undefined {
   if (o.port === null || !o.token) return undefined;
-  const host = workerHostOf({ bind: o.bind, ...(o.publicHost ? { publicHost: o.publicHost } : {}) });
+  const host = workerHostOf({ bind: o.bind, ...(o.publicHost ? { publicHost: o.publicHost } : {}), ...(o.interfaces ? { interfaces: o.interfaces } : {}) });
   return host === undefined ? undefined : schemaDiscoveryOf(`http://${host}:${o.port}${SCHEMA_MCP_PATH}`, o.token);
 }
 

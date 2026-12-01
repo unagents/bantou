@@ -1,0 +1,66 @@
+// 版の違う組の互換（設計 docs/design/protocol-center-endpoint.md の 3.2）。
+// 「旧い server」は 2.0.0 の時点の build（test/fixtures/v2.0.0/。origin/develop cb09a78 の dist をそのまま置いた物）で読む。
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import * as now from "../dist/index.js";
+import * as old from "./fixtures/v2.0.0/guards.js";
+import { MESSENGER_PROTOCOL as OLD_PROTOCOL } from "./fixtures/v2.0.0/server.js";
+
+const center = { hosts: ["192.168.1.200", "100.64.0.1"], port: 7910, token: "derived" };
+const ws = now.centerWsUrl(center, center.hosts[0]);
+const base = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "pm1-cap", prompt: "do it", ws };
+const newLaunch = { ...base, center, schema: { type: "http", url: "http://192.168.1.200:7910/mcp/schemas", headers: { Authorization: "Bearer x" } } };
+
+test("fixture は 2.0.0 の定義そのもの（hash が versions.json の 2.0.0 と一致する）", () => {
+  const dir = new URL("./fixtures/v2.0.0/", import.meta.url);
+  const manifest = JSON.parse(readFileSync(new URL("protocol.json", dir), "utf8"));
+  const doc = readFileSync(new URL("PROTOCOL.md", dir), "utf8");
+  const canonical = (v) => (v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`);
+  const hash = createHash("sha256").update(canonical({ manifest, doc })).digest("hex");
+  const versions = JSON.parse(readFileSync(new URL("../messenger/versions.json", import.meta.url), "utf8"));
+  assert.equal(OLD_PROTOCOL.version, "2.0.0");
+  assert.equal(hash, versions["2.0.0"]);
+});
+
+test("旧い server（2.0.0）× 新しい center（2.1.0）: center 入りの launch を launch として読み、ws 1 個で動く。center-info は知らない形として無視する", () => {
+  const got = old.parseServerMessage(JSON.stringify(newLaunch));
+  assert.ok(got && old.isLaunchMessage(got), "2.0.0 の server は center 入りの launch を launch と見なす");
+  assert.equal(got.ws, ws, "2.0.0 の server が使うのは ws 1 個");
+  // 2.0.0 の定義の必須項目が全部在る（ws を含む）
+  const manifest = JSON.parse(readFileSync(new URL("./fixtures/v2.0.0/protocol.json", import.meta.url), "utf8"));
+  for (const k of manifest.messages.launch.required) assert.ok(k in newLaunch, k);
+  // center-info（知らせ）: 2.0.0 の server は message と見なさない（log 1 行で捨てる）
+  const info = { protocol: "bantou", callType: "status", order: "center-info", center };
+  assert.equal(old.parseServerMessage(JSON.stringify(info)), undefined);
+  assert.equal(old.isBantouMessage(info), false);
+  // 残りの message は 2.0.0 と同じ形のまま
+  for (const m of [
+    { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": "pm1-cap" },
+    { protocol: "bantou", callType: "reply", order: "answer", "session-id": "s", content: "a" },
+    { protocol: "bantou", callType: "reply", order: "approve", "session-id": "s" },
+    { protocol: "bantou", callType: "reply", order: "reject", "session-id": "s" },
+    { protocol: "bantou", callType: "status", order: "server-info" },
+  ]) {
+    assert.ok(old.isServerMessage(m) && now.isServerMessage(m), m.order);
+  }
+});
+
+test("新しい server（2.1.0）× 旧い center（2.0.0）: center の無い launch を launch として読む（ws だけで動く）。旧い center は聞き直しを server-info の答えと取り違えない", () => {
+  const got = now.parseServerMessage(JSON.stringify(base));
+  assert.ok(got && now.isLaunchMessage(got));
+  assert.equal(got.center, undefined);
+  assert.equal(got.ws, ws);
+  // 2.0.0 の center が読むのは server-info の答えだけ。center-info の聞き直しは答えではない
+  const ask = { protocol: "bantou", callType: "status", order: "center-info" };
+  assert.equal(old.parseServerInfoReply(JSON.stringify(ask)), undefined);
+  // server-info の答えは両方の版で同じ
+  const reply = { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.0" };
+  assert.ok(old.parseServerInfoReply(JSON.stringify(reply)) && now.parseServerInfoReply(JSON.stringify(reply)));
+});
+
+test("版の互換の判定: 2.0.0 と 2.1.0 は isProtocolCompatible では別（minor が違う）。判定を使う所は無く、形の互換は上の test が持つ", () => {
+  assert.equal(now.isProtocolCompatible("2.0.0", "2.1.0"), false);
+  assert.equal(now.MESSENGER_PROTOCOL.version, "2.1.0");
+});

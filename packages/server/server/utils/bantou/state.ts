@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isSchemaDiscovery, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import { isCenterEndpoint, isSchemaDiscovery, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { isValidWorkerId, stateFile, workerDir } from "./paths";
 
 /**
@@ -13,8 +13,12 @@ export interface WorkerState {
   session_id: string;
   /** 起こした cap の名前（launch の parent-id）。 */
   parent_id: string;
-  /** launch の ws。 */
+  /** launch の ws（宛先 1 個。center の候補が無い時の唯一の候補）。 */
   ws: string;
+  /** 起こした center の名前（launch の送り主）。center の居場所の覚え（centers.ts）を引く鍵。旧い版が書いた state には無い。 */
+  center_name?: string;
+  /** 起こした時点の center の居場所（覚えが無い時の候補。ws と同じく派生 token が生で入る。log には出さない）。center が `center` を載せなかった launch には無い。 */
+  center?: CenterEndpoint;
   /** launch の schema（reply の起こし直しで openspec に渡す。ws と同じく生のまま持つ。log には出さない）。 */
   schema?: SchemaDiscovery;
   /** launch の model。省略されたら無し（--model を付けない）。 */
@@ -49,6 +53,8 @@ export async function readState(dir: string): Promise<WorkerState | undefined> {
     !isString(o.session_id) ||
     !isString(o.parent_id) ||
     !isString(o.ws) ||
+    (o.center_name !== undefined && !isString(o.center_name)) ||
+    (o.center !== undefined && !isCenterEndpoint(o.center)) ||
     (o.model !== undefined && !isString(o.model)) ||
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
     !isNullableString(o.last_started_at) ||
@@ -61,6 +67,8 @@ export async function readState(dir: string): Promise<WorkerState | undefined> {
     session_id: o.session_id,
     parent_id: o.parent_id,
     ws: o.ws,
+    ...(o.center_name !== undefined ? { center_name: o.center_name } : {}),
+    ...(o.center !== undefined ? { center: o.center } : {}),
     ...(o.schema !== undefined ? { schema: o.schema } : {}),
     ...(o.model !== undefined ? { model: o.model } : {}),
     last_started_at: o.last_started_at,

@@ -1,8 +1,8 @@
 import { hostname } from "node:os";
 import { createMessengerClient, loadConfig as loadMessengerConfig } from "@unagents/messenger-client";
 import type { ClientConfig } from "@unagents/messenger-client";
-import { MESSENGER_PROTOCOL, parseServerInfoReply } from "@agent-hand/bantou-protocol";
-import type { AnswerMessage, ApproveMessage, LaunchMessage, RejectMessage, SchemaDiscovery, ServerInfoMessage, StopMessage } from "@agent-hand/bantou-protocol";
+import { MESSENGER_PROTOCOL, parseCenterInfoRequest, parseServerInfoReply } from "@agent-hand/bantou-protocol";
+import type { AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, RejectMessage, SchemaDiscovery, ServerInfoMessage, StopMessage } from "@agent-hand/bantou-protocol";
 import type { Logger } from "./log.js";
 
 /** messenger の meta（protocol 名と version）。 */
@@ -69,6 +69,8 @@ export interface LaunchInput {
   model?: string;
   prompt: string;
   ws: string;
+  /** center の居場所（候補の全部）。省略すると launch に center を入れない。 */
+  center?: CenterEndpoint;
   /** 省略すると launch に schema を入れない。 */
   schema?: SchemaDiscovery;
 }
@@ -99,6 +101,12 @@ export interface ServerLink {
   reply(server: string, input: ReplyInput): Promise<void>;
   /** server-info を送る（答えは onMessage で受け、serverVersionOf に控える）。 */
   requestServerInfo(server: string): Promise<void>;
+  /** messenger に繋がっているか（connectKeeping が繋ぎ直している間は false）。 */
+  connected(): boolean;
+  /** center-info（center の居場所の知らせ）を送る。server は答えない。 */
+  sendCenterInfo(server: string, center: CenterEndpoint): Promise<void>;
+  /** server からの center-info の聞き直し（center 無し）を受けた時に呼ぶ関数を置く（1 個。置き直すと入れ替わる）。引数は送り主の名前。 */
+  onCenterInfoRequest(fn: (from: string) => void): void;
   /** server-info の答えで控えた、server（名前）の npm bantou の版。未取得は undefined。 */
   serverVersionOf(server: string): string | undefined;
   /**
@@ -217,7 +225,9 @@ export function createServerLink(opts: {
   const bridged = new Set<string>();
   const bridgedNames = new Set<string>();
 
-  const body = (b: LaunchMessage | StopMessage | AnswerMessage | ApproveMessage | RejectMessage | ServerInfoMessage): string => JSON.stringify(b);
+  let centerInfoRequested: ((from: string) => void) | undefined;
+
+  const body = (b: LaunchMessage | StopMessage | AnswerMessage | ApproveMessage | RejectMessage | ServerInfoMessage | CenterInfoMessage): string => JSON.stringify(b);
 
   const clientOrThrow = (): LinkClient => {
     if (closed) throw new Error("center 終了");
@@ -269,10 +279,17 @@ export function createServerLink(opts: {
           log(`移行の橋: 返事 from=${m.from_name} ${legacy}`);
           return;
         }
-        const info = parseServerInfoReply(stripWarning(m.text));
+        const text = stripWarning(m.text);
+        const info = parseServerInfoReply(text);
         if (info) {
           versions.set(m.from_name, info.version);
           log(`server-info: ${m.from_name} version=${info.version}`);
+          return;
+        }
+        // server からの聞き直し（protocol 2.1.0）。答えるかは受け手（remotes: 控えに在る server だけ）が決める
+        if (parseCenterInfoRequest(text)) {
+          log(`center-info の聞き直し: from=${m.from_name}`);
+          centerInfoRequested?.(m.from_name);
         }
       });
       try {
@@ -302,13 +319,18 @@ export function createServerLink(opts: {
       };
       await attempt();
     },
-    launch: (server, i) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.schema !== undefined ? { schema: i.schema } : {}) }),
+    launch: (server, i) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}) }),
     stop: (server, parentId) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": parentId }),
     reply: (server, i) =>
       i.order === "answer"
         ? sendTo(server, { protocol: "bantou", callType: "reply", order: "answer", "session-id": i.sessionId, content: i.content ?? "" })
         : sendTo(server, { protocol: "bantou", callType: "reply", order: i.order, "session-id": i.sessionId }),
     requestServerInfo: (server) => sendTo(server, { protocol: "bantou", callType: "status", order: "server-info" }),
+    connected: () => client !== null && !closed,
+    sendCenterInfo: (server, center) => sendTo(server, { protocol: "bantou", callType: "status", order: "center-info", center }),
+    onCenterInfoRequest(fn) {
+      centerInfoRequested = fn;
+    },
     serverVersionOf: (server) => versions.get(server),
     async listServers() {
       const c = clientOrThrow();

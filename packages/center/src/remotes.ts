@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
-import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import { describeEndpoint, sameEndpoint } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
 import type { ServerLink } from "./server-link.js";
 import type { JsonListStore } from "./store.js";
@@ -19,7 +20,10 @@ export const OWNER_PATTERN = /^[A-Za-z0-9_-]+$/;
 /** remote_wait の既定・上限（秒）。 */
 export const WAIT_DEFAULT_SEC = 600;
 export const WAIT_MAX_SEC = 1800;
-/** 集計の変化（running の件数）を見直す間隔（ms）。60 秒の無音で「止まっている」へ変わる時は、書き込みの event が無い。 */
+/**
+ * 集計の変化（running の件数）を見直す間隔（ms）。60 秒の無音で「止まっている」へ変わる時は、書き込みの event が無い。
+ * center の address の変化（`center` の候補）も、この見直しに相乗りで見る（別の間隔は持たない）。
+ */
 export const SUMMARY_CHECK_MS = 5_000;
 
 /** running = ws の最後の書き込みから 60 秒以内 / stopped = 止まっている（60 秒無音）。 */
@@ -51,6 +55,15 @@ export interface RemoteSummary {
   unreachable?: RemoteIssue[];
   lost?: RemoteIssue[];
   stopped?: RemoteStopIssue[];
+}
+
+/** URL の host（log 用。query の token は出さない）。読めなければ "?"。 */
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "?";
+  }
 }
 
 /** 控えの remote_id: parent-id（cap の名前）と server の名前の組 `<parent-id>@<server>`（session × server の 1 件で一意）。 */
@@ -195,8 +208,13 @@ export function createRemoteManager(opts: {
   store: JsonListStore<RemoteRecord>;
   log: Logger;
   tracker: WorkerTracker;
-  /** launch の `ws`（center の ws の宛先）。決まらない（bind が loopback で publicHost が無い等）時は undefined。 */
+  /** launch の `ws`（center の ws の宛先 1 個。旧い server 向け）。決まらない（候補が 0 個: loopback で待ち受けていて publicHost も無い等）時は undefined。 */
   wsUrl: () => string | undefined;
+  /**
+   * center の居場所（launch の `center` と `center-info` の中身）。呼ぶたびに今の interface から集め直した物を返す。決まらない時・省略時は undefined（launch に入れず、center-info も送らない）。
+   * 控えに在る server へ、起動時（restore の後）と、見直し（summaryCheckMs）で前に知らせた物から変わった時に center-info を送る。server からの聞き直しには、控えに在る server にだけ答える。
+   */
+  center?: () => CenterEndpoint | undefined;
   /** launch の `schema`（center の schema server の指し先と認証）。決まらない時・省略時は undefined（launch に入れない）。 */
   schema?: () => SchemaDiscovery | undefined;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
@@ -274,6 +292,44 @@ export function createRemoteManager(opts: {
     if (allowed !== undefined && !inRange(server, allowed)) throw new Error(notInServers(server, allowed, owner));
   };
 
+  /** 最後に知らせた（知らせようとした）center。起動時の 1 回目の前は null。 */
+  let announced: CenterEndpoint | undefined | null = null;
+  /** 控えに在る server の全部へ center-info を送る。届かない server は log だけ（送り直さない。launch に center が載り、server も起動時・届かない時に聞き直す）。 */
+  const announce = (center: CenterEndpoint, why: string): void => {
+    const servers = [...new Set(records.map((r) => r.server))];
+    log(`center-info を送る（${why}）: ${describeEndpoint(center)} 宛先 ${servers.length} 件`);
+    for (const server of servers) {
+      void link.sendCenterInfo(server, center).catch((e: unknown) => log(`center-info を送れない: to=${server} ${e instanceof Error ? e.message : String(e)}`));
+    }
+  };
+  /** 見直しのたびに呼ぶ: 候補を集め直し、前に知らせた物と違えば知らせる。 */
+  let waitingLink = false;
+  const checkCenter = (): void => {
+    if (opts.center === undefined) return;
+    // messenger に繋がっていない間は送れない。知らせた事にせず、繋がった後の見直しで 1 回送る（起動時に broker に届かなかった時）
+    if (!link.connected()) {
+      if (!waitingLink) log("center-info は messenger に繋がってから送る（今は繋がっていない）");
+      waitingLink = true;
+      return;
+    }
+    waitingLink = false;
+    const now = opts.center();
+    if (announced !== null && sameEndpoint(announced, now)) return;
+    const first = announced === null;
+    announced = now;
+    if (now === undefined) {
+      if (!first) log("center に届く address の候補が無くなった（center-info は送らない）");
+      return;
+    }
+    announce(now, first ? "起動時" : "address の変化");
+  };
+  link.onCenterInfoRequest((from) => {
+    const center = opts.center?.();
+    if (center === undefined) return log(`center-info の聞き直しに答えない（候補が無い）: from=${from}`);
+    if (!records.some((r) => r.server === from)) return log(`center-info の聞き直しに答えない（控えに無い server）: from=${from}`);
+    void link.sendCenterInfo(from, center).catch((e: unknown) => log(`center-info を送れない: to=${from} ${e instanceof Error ? e.message : String(e)}`));
+  });
+
   const find = (session: string, server: string): RemoteRecord | undefined => records.find((r) => r.session === session && r.server === server);
 
   /** launch ごとの控え用の id（外部記憶の task event の識別。protocol には出ない）。 */
@@ -326,8 +382,13 @@ export function createRemoteManager(opts: {
       log(`remote の控えを読込: ${records.length} 件${dropped > 0 ? `（旧 1.x の形式の ${dropped} 件は捨てた）` : ""}`);
       if (dropped > 0) await persist();
       const every = opts.summaryCheckMs ?? SUMMARY_CHECK_MS;
+      // center の起動時の知らせ（控えに在る server へ）。以後は見直しのたびに address の変化を見る
+      checkCenter();
       if (timer === undefined && every > 0) {
-        timer = setInterval(() => wake(), every);
+        timer = setInterval(() => {
+          wake();
+          checkCenter();
+        }, every);
         timer.unref?.();
       }
     },
@@ -340,10 +401,13 @@ export function createRemoteManager(opts: {
       if (model !== undefined && !MODEL_PATTERN.test(model)) throw new Error("model が不正: 英数字と . _ [ ] - のみ（先頭は - 不可）");
       checkScope(input.owner, input.server);
       const ws = opts.wsUrl();
-      if (ws === undefined) throw new Error("launch を送れない: center の ws の宛先が決まらない（bind が loopback で、config の publicHost が無い。server から届く宛先を publicHost に書く）");
+      if (ws === undefined) throw new Error("launch を送れない: center の ws の宛先が決まらない（center に届く address の候補が 0 個。loopback で待ち受けていて、別の機械から届く address が無い）");
       const parentId = capSessionName(input.owner);
       const schema = opts.schema?.();
-      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(schema !== undefined ? { schema } : {}) });
+      const center = opts.center?.();
+      // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
+      if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
+      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}) });
       let rec = find(input.owner, input.server);
       if (!rec) {
         rec = { remote_id: remoteIdOf(parentId, input.server), session: input.owner, server: input.server, serverName: input.server, ...(model !== undefined ? { model } : {}), createdAt: new Date(nowMs()).toISOString() };

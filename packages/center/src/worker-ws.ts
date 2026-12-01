@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type RawData } from "ws";
+import { collectHosts, type Interfaces } from "./center-endpoint.js";
 import type { Logger } from "./log.js";
 
 /** worker の ws の口の path。server の worker の tracker が launch の `ws` の宛先（`ws://<host>:<port>/ws/worker?token=<token>`）に繋ぐ。 */
@@ -87,8 +88,6 @@ export function parseWorkerLines(text: string): WorkerLine[] {
   return out;
 }
 
-const isLoopbackOrWildcard = (h: string): boolean => ["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "::", "[::]"].includes(h);
-
 /**
  * worker の ws 用の派生 token（center の token から HMAC で作る。schema-server.ts の schemaTokenOf と同じ形）。
  * launch に載せて別 host の server・worker へ渡る物なので、center の token（desktop の種類。確定を呼べる）そのものは渡さない。
@@ -97,18 +96,21 @@ const isLoopbackOrWildcard = (h: string): boolean => ["127.0.0.1", "localhost", 
 export const workerTokenOf = (centerToken: string): string => createHmac("sha256", centerToken).update("bantou-worker-ws/v1").digest("hex");
 
 /**
- * launch の `ws`（center の ws の宛先）。`ws://<host>:<port>/ws/worker?token=<派生 token>`（token には center の token を渡す。URL へは派生 token を書く）。
- * host は publicHost（config）、無ければ bind（loopback・wildcard 以外の時だけ）。決まらなければ undefined。
+ * launch の `ws`（center の ws の宛先 1 個。旧い 2.0.0 の server はこれだけを使う）。`ws://<host>:<port>/ws/worker?token=<派生 token>`（token には center の token を渡す。URL へは派生 token を書く）。
+ * host は workerHostOf。決まらなければ undefined。
  */
-export function workerWsUrl(opts: { bind: string; port: number; token: string; publicHost?: string }): string | undefined {
+export function workerWsUrl(opts: { bind: string; port: number; token: string; publicHost?: string; interfaces?: Interfaces }): string | undefined {
   const h = workerHostOf(opts);
   if (h === undefined) return undefined;
   return `ws://${h}:${opts.port}${WORKER_WS_PATH}?token=${encodeURIComponent(workerTokenOf(opts.token))}`;
 }
 
-/** worker から見える center の host（URL に書ける形）。`ws` と同じ元: publicHost、無ければ bind（loopback・wildcard 以外の時だけ）。決まらなければ undefined。 */
-export function workerHostOf(opts: { bind: string; publicHost?: string }): string | undefined {
-  const host = opts.publicHost ?? (isLoopbackOrWildcard(opts.bind) ? undefined : opts.bind);
+/**
+ * worker から見える center の host 1 個（URL に書ける形）。launch の `ws` と `schema` の URL に使う。
+ * publicHost（config）が在ればそれ、無ければ候補（center-endpoint.ts の collectHosts）の先頭。候補が 0 個なら undefined。
+ */
+export function workerHostOf(opts: { bind: string; publicHost?: string; interfaces?: Interfaces }): string | undefined {
+  const host = collectHosts(opts)[0];
   if (host === undefined) return undefined;
   return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 }
@@ -149,7 +151,8 @@ export function attachWorkerWs(http: Server, opts: { token: string; tracker: Wor
       return reject(socket, "401 Unauthorized");
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
-      log("worker ws: 接続");
+      // 届いた事の記録: どの address で受けたか（local）と相手（from）。届かない時に、どの候補が使われたかを log で追える
+      log(`worker ws: 接続 local=${req.socket.localAddress ?? "?"} from=${req.socket.remoteAddress ?? "?"}`);
       ws.on("message", (data: RawData, isBinary: boolean) => {
         if (isBinary) return;
         for (const l of parseWorkerLines(data.toString("utf8"))) tracker.note(l["parent-id"]);
