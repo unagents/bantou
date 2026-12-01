@@ -2,28 +2,49 @@
 
 ## UI の置き場所
 
-- 画面の共有部品（components / composables / types / api / assets）は `packages/ui/`（Nuxt layer）にある。desktop は `nuxt.config.ts` の `extends: ["../ui"]` で取り込む。共有部品の変更も下の Review check（e2e）の対象。
+- 画面の共有部品（components / composables / types / api / assets）は `packages/ui/`（Nuxt layer）にある。desktop は `nuxt.config.ts` の `extends: ["../ui"]` で取り込む。共有部品の変更も下の E2E・Review check の対象。
 - `packages/ui/` の file は Tauri の package を import しない。`~/tauri`（desktop では `src/tauri/`）経由にする。`@tauri-apps` を import してよいのは `src/tauri/` だけ。
 - desktop 側の file から ui の file を参照する時は alias `#bantou-ui` を使う（例: `#bantou-ui/api`）。ui 内では `~/` が利用側 project 基準になるため、ui 内の相対 import に `~/` を使わない（`~/tauri` を除く）。
 - `pages/index.vue` の選択・フィルタ・ダイアログ管理は `packages/ui/composables/useSessionBoard.ts`。3 カラムの配置は `pages/index.vue` に残る。
 
+## E2E（Playwright）
+
+Nuxt の dev server + browser 内の Tauri IPC mock で流す（Rust の build・broker・claude は要らない）。browser は Playwright の test 用 browser（chromium）。system の Google Chrome は使わない。
+
+- **流す場所は remote の host（Linux）が標準**。center が動いている Mac（利用者が使っている Mac）で全件や重い処理を流さない。Mac で流してよいのは、軽い spec 1 file を `--workers=1` で確かめる程度。
+- **e2e は 1 つの host で 1 本だけ**（同時に 2 本流さない）。同じ host の別の作業 tree と重なる時は `E2E_PORT` を変える。port が塞がっていれば、他の tree の server を掴まずに error で止まる（`reuseExistingServer: false`）。
+- ssh で他の host に入って流さない。remote の host での実行は、その host の worker（remote-cap）に預ける。
+
+準備と呼び方（repo の root から）:
+
+1. `bun install` → `(cd packages/protocol && npm run build)` → `bun install`
+2. `cd packages/desktop`
+3. `bunx playwright install chromium`（user の cache に download。入っていれば何もしない。`bun run e2e` の前段 `pree2e` も同じ物を呼ぶ）
+   - **Linux の host は、先に 1 回 system の依存が要る**: 設置者が `sudo bunx playwright install-deps chromium`（sudo が要るので script からは呼ばない）。足りない時は、`playwright install` の警告と、browser 起動時の error（足りない library 名）がそのまま出る。
+4. `bun run e2e`（全件）/ `bun run e2e e2e/settings.spec.ts`（file 指定）/ `bun run e2e --last-failed`（前回落ちた物だけ）
+
+env（`playwright.config.ts`）:
+
+| env | 既定 | 意味 |
+| --- | --- | --- |
+| `E2E_PORT` | 1420 | dev server の port（`nuxt.config.ts` も読む。Tauri の dev は 1420 のまま） |
+| `E2E_CHANNEL` | 無し | `chrome` で system の Google Chrome を使う。無しは test 用 chromium |
+| `E2E_TIMEOUT` | 60000 | 1 test の上限（ms） |
+| `E2E_RETRIES` | 0 | 失敗の再試行の回数。0 = 失敗はそのまま失敗 |
+| `E2E_MAX_FAILURES` | 5 | この数だけ落ちたら打ち切る（0 = 打ち切らない） |
+| `E2E_WORKERS` | 1 | 並行数 |
+
+出力は tree ごと: `packages/desktop/node_modules/.cache/bantou-e2e/`（`shots/*.png`、`test-results/`）。spec は共有の path（`/tmp` など）に書かない。
+
 ## Review check (before release)
 
-Run E2E on mac200, never on this Mac.
-
-1. Sync the whole repo (run from the repo root, not `packages/desktop/`):
-   `rsync -a --delete --exclude node_modules --exclude target --exclude .nuxt --exclude .output --exclude .git --exclude src-tauri/binaries ./ claude-cli@192.168.1.200:work/bantou-mono/`
-2. Build and install there:
-   `ssh claude-cli@192.168.1.200 'cd work/bantou-mono/packages/protocol && npm run build'`
-   `ssh claude-cli@192.168.1.200 'cd work/bantou-mono && bun install'`
-3. Run the tests there (in `packages/desktop/`):
-   `ssh claude-cli@192.168.1.200 'cd work/bantou-mono/packages/desktop && bun run e2e'`
-   Chrome launch failures show as `flaky` and are absorbed by retries. Only `failed` counts.
-4. Copy the screenshots back and look at them yourself before reporting:
-   `scp claude-cli@192.168.1.200:work/bantou-mono/packages/desktop/node_modules/.cache/bantou-e2e/shots/board.png /tmp/claude/`
-   Other shots: `modal.png`, `answered.png`, `session-added.png`.
-5. Rust (in `packages/desktop/`): `cd src-tauri && cargo test`.
-   sidecar binary が無いとビルドが失敗する。先に `bun run build:sidecar`（`src-tauri/binaries/bantou-center-<triple>`）。
+- **e2e の全件は review の 1 回だけ**（利用者の決定、2026-12-02）。実装中と再 review は、関係する spec だけ（file 名の指定、`--last-failed`）。
+- 公開前は、review で通った物と同じ中身（同じ commit / 同じ tree）なら e2e を流し直さない。
+- 共有部品（`packages/ui/`）の変更も対象。
+- 画面を変えた時は、`shots/` の画像（`board.png`、`modal.png`、`answered.png`、`session-added.png` など）を自分で見てから report する。
+- `bun run typecheck`（`packages/desktop/`）。
+- Rust: `bun run build:sidecar`（sidecar binary `src-tauri/binaries/bantou-center-<triple>` が無いと build が失敗する）→ `cd src-tauri && cargo test`。
+- center の test は期限つきで流す（止まった test で待ち続けない）: `cd packages/center && env -u BANTOU_SESSION_TOKEN node --import tsx --test --test-timeout=120000 test/*.test.ts`（`--test-timeout` は file の前に置く。後ろに置くと効かない）。
 
 ## center sidecar
 
@@ -33,16 +54,20 @@ Run E2E on mac200, never on this Mac.
 
 ## Release / deploy
 
-Do it without asking once the review check passes. The release runs on mac200 (claude-cli) with `packages/desktop/scripts/release.sh`.
+公開は master-cap が、この Mac（koube。bun / cargo / gh / npm / updater の鍵が揃っている）で、手順を 1 本の script にして background で流す。ssh・sudo は使わない。`scripts/release.sh` は mac200 に ssh で入っていた頃の物（clone の中で e2e 全件も流す）で、今は入口にしない。手順の参照だけ。
 
-0. When `packages/protocol/messenger/` (`protocol.json` / `PROTOCOL.md`) changed: the protocol `version` must be raised and `versions.json` extended (`packages/protocol/test/versions.test.mjs` checks it). The center only talks to servers on the exact same protocol version, so publish the server first (step 1), then release the desktop.
-1. When `packages/server/` changed: the desktop embeds `packages/server/package.json`'s version as its paired server version (`build-sidecar.ts`). Bump `packages/server/package.json` on develop; otherwise centers ask servers for an unpublished version and show `failed`. The script runs the server tests and publishes the server to npm (before pushing) when that version is not on npm yet. npm on mac200 (claude-cli) is logged in.
-2. Sync the repo to mac200 (review check step 1), then run the script there:
-   `ssh claude-cli@192.168.1.200 work/bantou-mono/packages/desktop/scripts/release.sh <ver>` (`release.sh --dry-run <ver>` stops before any push or publish).
-   It clones develop into `/tmp/bantou-rel-<ver>`, runs e2e and `cargo test` (and the server tests when the server is published), bumps `bun.lock`, `package.json`, `Cargo.toml` and `Cargo.lock`, builds signed, writes `latest.json`, pushes develop and fast-forwards main, creates the GitHub release (dmg, `bantou.app.tar.gz`, `.sig`, `latest.json`), publishes the cask (`publish-cask.sh`), commits the cask, removes the clone, and swaps and restarts the app on mac200.
-   The updater key (`~/.tauri/bantou-updater.key`, no password) is on this Mac and on mac200 (claude-cli) only; never copy it anywhere else. gh on mac200 (claude-cli) is logged in to GitHub. Gitea `gitea` is a read-only pull mirror, never push there.
+0. `packages/protocol/messenger/`（`protocol.json` / `PROTOCOL.md`）を変えた時: protocol の `version` を上げ、`versions.json` を足す（`packages/protocol/test/versions.test.mjs` が見る）。center は同じ protocol version の server としか話さないので、server の公開（1）が先、desktop が後。
+1. `packages/server/` を変えた時: desktop は `packages/server/package.json` の version を対の server 版として埋め込む（`build-sidecar.ts`）。develop で `packages/server/package.json` を上げ、`cd packages/server && npm publish` してから desktop を出す（npm に無い版を埋め込むと、center が server に無い版を求めて `failed` になる）。
+2. script の中身（develop の新しい clone で）:
+   - `bun install` → `(cd packages/protocol && npm run build)` → `bun install` → `git checkout -- bun.lock`
+   - `packages/desktop`: `bun run build:sidecar` → `bun run typecheck` → `(cd src-tauri && cargo test)`。center の test（上の期限つきの形）。**e2e は、review で通った物と同じ中身なら流さない**（中身が違う時は、remote の host で流してから）。
+   - 版上げ（`packages/desktop/package.json`、`bun.lock` の `packages/desktop` 欄、`src-tauri/Cargo.toml`、`Cargo.lock`）→ commit `bantou X.Y.Z`
+   - 署名 build: `TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/bantou-updater.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" CI=true bun run tauri build` → `scripts/make-latest-json.sh`
+   - develop を push、main を同じ commit へ、GitHub release（dmg、`bantou.app.tar.gz`、`.sig`、`latest.json`）
+   - `scripts/publish-cask.sh X.Y.Z <sha256>` → `Casks/bantou.rb` を commit `bantou X.Y.Z cask` → push
+   - clone と成果物を消す
+   The updater key (`~/.tauri/bantou-updater.key`, no password) は鍵を持つ Mac の外に copy しない。Gitea `gitea` is a read-only pull mirror, never push there.
    `publish-cask.sh` aborts when the tap file differs by more than version/sha256. When `Casks/bantou.rb` itself changed (lines added or removed), run it by hand with `--force` and check the printed diff.
-3. This Mac (tap `unagents/tap`): `/opt/homebrew/bin/brew update` and `/opt/homebrew/bin/brew upgrade --cask bantou`. Use `/opt/homebrew/bin/brew`, never `/usr/local/bin/brew`.
-4. Restart the app: `pgrep -fl 'bantou.app/Contents/MacOS'`, `kill <pid>` (by PID only), `open -a /Applications/bantou.app`. Check `CFBundleShortVersionString` in `/Applications/bantou.app/Contents/Info.plist`.
+3. app の入れ替えは master-cap はしない（自分を止める事になる）。利用者が app の「アップデートを確認」、または `/opt/homebrew/bin/brew update` → `/opt/homebrew/bin/brew upgrade --cask bantou`（tap `unagents/tap`。`/usr/local/bin/brew` は使わない）。版は `/Applications/bantou.app/Contents/Info.plist` の `CFBundleShortVersionString`。
 
-Network commands (ssh, rsync, curl, cargo build, brew) need the Bash sandbox off.
+Network commands (curl, cargo build, brew, gh, npm publish) need the Bash sandbox off.

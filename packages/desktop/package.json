@@ -12,6 +12,7 @@
     "build:sidecar": "bun scripts/build-sidecar.ts",
     "tauri": "tauri",
     "typecheck": "nuxt typecheck",
+    "pree2e": "playwright install chromium",
     "e2e": "playwright test"
   },
   "dependencies": {
