@@ -4,7 +4,6 @@
 export {
   centerCommonSettingsGet,
   centerCommonSettingsUpdate,
-  centerLauncher,
   openExternalUrl,
   rcList,
   remoteList,

@@ -9,7 +9,6 @@ import { boardSeed } from "./seed";
 
 type Mock = {
   center: { enabled: boolean; remote?: { url: string; token?: string } };
-  centerLauncher: boolean | null;
   centerCommonSettings: Record<string, unknown>;
   centerSettings: Record<string, Record<string, unknown>>;
   calls: { cmd: string; args?: Record<string, unknown> }[];
@@ -156,20 +155,26 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
 });
 
 test.describe("settings: a desktop connected to another host's center", () => {
-  test("has no MCP server / memory fields (center-wide and per session) and sends neither", async ({ page }) => {
+  test.use({ seed: boardSeed });
+
+  test("shows the MCP server / memory fields (center-wide and per session) and saves them like the own sidecar", async ({ page }) => {
     await page.goto("/");
     await mock(page, (m) => {
       m.center.enabled = false;
       m.center.remote = { url: "http://other-host:7910/mcp", token: "tok-other-0123456" };
-      m.centerCommonSettings = { mcpServers: { web: { type: "http", url: "https://x/mcp", headers: { Authorization: "Bearer HIDDEN-1" } } } };
+      m.centerCommonSettings = { mcpServers: { web: { type: "http", url: "https://x/mcp", headers: { Authorization: "Bearer SHOWN-1" } } } };
     });
-    await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-common-instructions")).toBeVisible();
-    for (const id of ["center-common-mcp-servers", "center-common-memory"]) await expect(page.getByTestId(id)).toHaveCount(0);
-    expect(await page.getByTestId("settings-dialog").innerHTML()).not.toContain("HIDDEN-1");
-    await page.getByTestId("center-common-instructions").fill("共通");
-    await page.getByTestId("settings-save").click();
-    await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    expect(await mock(page, (m) => m.centerCommonSettings)).toEqual({ mcpServers: { web: { type: "http", url: "https://x/mcp", headers: { Authorization: "Bearer HIDDEN-1" } } }, instructions: "共通" });
+    await openCommon(page);
+    for (const id of ["center-common-section-mcp-servers", "center-common-section-memory", "center-common-mcp-servers", "center-common-memory"]) await expect(page.getByTestId(id)).toBeVisible();
+    expect(JSON.parse(await page.getByTestId("center-common-mcp-servers").inputValue())).toEqual({ mcpServers: { web: { type: "http", url: "https://x/mcp", headers: { Authorization: "Bearer SHOWN-1" } } } });
+    await page.getByTestId("center-common-mcp-servers").fill(asText({ mcpServers: { tools: STDIO } }));
+    await page.getByTestId("center-common-memory").fill(asText(MEMORY));
+    await saveAndClose(page);
+    expect(await mock(page, (m) => m.centerCommonSettings)).toEqual({ mcpServers: { tools: STDIO }, memory: MEMORY });
+    await openSession(page, "careery");
+    await expect(page.getByTestId("settings-memory")).toBeVisible();
+    await page.getByTestId("settings-mcp-servers").fill(asText({ mcpServers: { web: HTTP } }));
+    await saveAndClose(page);
+    expect(await mock(page, (m) => m.centerSettings.careery?.mcpServers)).toEqual({ web: HTTP });
   });
 });

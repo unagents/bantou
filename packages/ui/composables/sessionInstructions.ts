@@ -108,8 +108,8 @@ export const cleanDirs = (dirs: string[]): string[] => {
 
 /**
  * The form values as an update body: a blank item is `null` (the center removes it).
- * `mcpServers` / `memory` (launcher only) are sent only when `base` (the saved values) is given and the text changed: an item
- * left out is unchanged on the center, so a form that does not show them never touches them.
+ * `mcpServers` / `memory` are sent only when `base` (the saved values) is given and the text changed: an item
+ * left out is unchanged on the center, so a form that leaves them alone never touches them.
  */
 export const toUpdate = (d: SettingsDraft, opts: { base?: SettingsDraft } = {}): ProjectSettings => {
   const dirs = cleanDirs(d.addDirs);
@@ -137,9 +137,9 @@ export const toCenterUpdate = (d: SettingsDraft, opts: { base?: SettingsDraft } 
   return rest;
 };
 
-/** The form values for `session_create`: only the items that are set (a `null` item means none, so it is left out). */
+/** The form values for `session_create`: only the items that are set (mcpServers / memory too, when filled in) (a `null` item means none, so it is left out). */
 export const toCreate = (d: SettingsDraft): ProjectSettings =>
-  Object.fromEntries(Object.entries(toUpdate(d)).filter(([, v]) => v !== null)) as ProjectSettings;
+  Object.fromEntries(Object.entries(toUpdate(d, { base: emptyDraft() })).filter(([, v]) => v !== null)) as ProjectSettings;
 
 /** An absolute path on the center's host (POSIX `/…`, or Windows `C:\\…` / `\\\\server\\…`). */
 const isAbsolutePath = (p: string): boolean => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(p);

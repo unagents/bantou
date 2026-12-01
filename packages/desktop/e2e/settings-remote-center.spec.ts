@@ -56,6 +56,8 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
     for (const id of CONNECTED_CENTER) await expect(dlg.getByTestId(id)).toBeVisible();
     // the reference folders are paths for the own sidecar only (see "reference folders: sidecar only")
     await expect(dlg.getByTestId("center-common-section-add-dirs")).toHaveCount(0);
+    // memory / mcpServers are center-wide settings kept on the center's host: shown and saved on every screen, remote included
+    for (const id of ["center-common-section-mcp-servers", "center-common-mcp-servers", "center-common-section-memory", "center-common-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
     // the connection (URL, token) and the way back to the sidecar stay
     await expect(dlg.getByTestId("center-remote-section")).toBeVisible();
     await expect(dlg.getByTestId("center-remote-current")).toContainText("http://mac200:7910/mcp");
@@ -200,6 +202,7 @@ test.describe("reference folders: sidecar only", () => {
     await expect(dlg.getByTestId("settings-instructions")).toHaveValue("");
     await expect(dlg.getByTestId("settings-section-add-dirs")).toHaveCount(0);
     await expect(dlg.getByTestId("settings-add-dir-add")).toHaveCount(0);
+    for (const id of ["settings-mcp-servers", "settings-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
     await dlg.getByTestId("settings-instructions").fill("remote の session の指示");
     await dlg.getByTestId("settings-save").click();
     await expect(dlg).toBeHidden();
