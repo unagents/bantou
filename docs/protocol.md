@@ -121,7 +121,9 @@ Changing the definition needs a new protocol
   center strips such lines before parsing. The text a server receives is not
   prefixed (`packages/server/test/server/utils/bantou/protocol-compat.test.ts`
   checks it against a real broker with the bundled client 0.10.0; the same
-  scenario gave the same result with client and broker 0.12.3 on 2026-12-02).
+  scenario gave the same result with client and broker 0.12.3 on 2026-12-02,
+  run once by hand and not kept as a test; rerun the test when the messenger
+  libraries are upgraded).
 
 ### 2.1.0: where the center is (`center`, `center-info`)
 
@@ -130,12 +132,13 @@ Design and decisions: `docs/design/protocol-center-endpoint.md`. 2.1.0 only adds
 | item | meaning |
 |---|---|
 | launch `ws` | Required, unchanged: one URL of the center's worker ws. A 2.0.0 server uses only this. A 2.1.0 server uses it only when `center` is absent. Its host is the center's `publicHost` when set, otherwise the first candidate |
-| launch `center` (optional) | `{ hosts, port, token }`: every address the center can be reached at (IP strings; IPv6 without brackets), the center's http port, and the token of the worker ws (the derived token, the same value as in `ws`). The ws URL of a host is `ws://<host>:<port>/ws/worker?token=<token>`; the path is fixed |
+| launch `center` (optional) | A `center` with another shape does not drop the launch: the server logs one line and handles it as a launch without `center` (uses `ws`). `{ hosts, port, token }`: every address the center can be reached at (IP strings; IPv6 without brackets), the center's http port, and the token of the worker ws (the derived token, the same value as in `ws`). The ws URL of a host is `ws://<host>:<port>/ws/worker?token=<token>`; the path is fixed |
 | `center-info` (center → server) | `{protocol, callType: "status", order: "center-info", center}`. Sent to the servers in the center's records (`remotes.json`) when the center starts and when its addresses change, and as the answer to the question below. No answer |
 | `center-info` (server → center) | The same without `center`: the server asks where the center is. Sent when the server starts (to every center it remembers) and when it could not connect to any candidate (once, until it connects again or the candidates change). The center answers only servers in its records |
 
 - The server keeps the latest `center` per center name (the sender of the message) in `<workspace>/centers.json`. A launch with `center` and a `center-info` replace it; a launch without `center` removes it.
-- Each time the worker's tracker connects, it opens the ws on all candidates at once, uses the first that opens and closes the others. Running workers and workers resumed by `answer` / `approve` / `reject` use the latest candidates too.
+- Each time the worker's tracker connects, it opens the ws on all candidates at once, uses the first that opens and closes the others. Running workers and workers resumed by `answer` / `approve` / `reject` use the latest candidates too: when the kept `center` is replaced and the URL in use is not among the new candidates, the tracker closes that connection and reconnects at once.
+- A sender without a name is not remembered (its `center` is used for that launch only).
 - Compatibility: a 2.0.0 server ignores `center` and `center-info` and writes to `ws`; a 2.1.0 server with a 2.0.0 center uses `ws` as the only candidate. Servers of both versions register side by side on one broker and both appear in `server_list`.
 - Not changed: the `schema` URL of a launch has one host (the same as `ws`) and is not resolved through the candidates.
 

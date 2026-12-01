@@ -63,8 +63,11 @@ export interface LaunchMessage extends MessageBase {
   prompt: string;
   /** Destination of the center's ws: one URL. Required (a 2.0.0 server uses only this). A 2.1.0 server uses it only when `center` is absent. Non-empty. */
   ws: string;
-  /** Where the center is (2.1.0). Optional; absent in a launch of a 2.0.0 center. */
-  center?: CenterEndpoint;
+  /**
+   * Where the center is (2.1.0). Optional; absent in a launch of a 2.0.0 center. isLaunchMessage does not check its shape:
+   * the receiver checks it with isCenterEndpoint and handles the launch as one without `center` when it does not pass.
+   */
+  center?: unknown;
   /** Where the center's schema server is. Optional. */
   schema?: SchemaDiscovery;
 }

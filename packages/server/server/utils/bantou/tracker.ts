@@ -5,6 +5,8 @@
  *
  * 宛先（bantou protocol 2.1.0）: 繋ぐたびに「今の候補」（urls）を引き、全部へ同時に ws を開いて、最初に開いた 1 本を使う（残りは閉じる）。
  * 開けなかった候補は、繋ぎ直しの間隔で試し直す（1 個あたりの待ちの上限は持たない。OS の待ちで返らない候補は、その試行が終わるまで重ねて開かない）。
+ * 「全部に繋げない」は、1 巡（1 回の openAll）で開いた試行が全部終わった時点で見る（前の巡から返っていない試行は待たない）。
+ * 候補が置き換わった時（refresh）、使っている 1 本が新しい候補に無ければ閉じて繋ぎ直す。
  * 候補が無い（旧い center の launch）時は ws 1 個が唯一の候補。
  */
 import { redactIn, redactUrl } from "./log";
@@ -48,6 +50,8 @@ export interface TrackerOptions {
 export interface Tracker {
   /** stdout に出力が在った。 */
   touch(): void;
+  /** 候補が置き換わった。使っている 1 本・待っている試行が新しい候補に無ければ閉じ、新しい候補で繋ぎ直す。 */
+  refresh(): void;
   /** timer を止めて ws を閉じる。 */
   close(): void;
 }
@@ -96,10 +100,21 @@ export function createTracker(o: TrackerOptions): Tracker {
     retry.unref?.();
   };
 
-  /** 試行の区切り: 繋がっておらず、待っている試行も無ければ「全部に繋げない」。どちらにせよ試し直しを予約する。 */
-  const settle = (): void => {
+  /** 1 巡（1 回の openAll）で開いた試行。tried = 開こうとした数（connect が投げた物も数える）、socks = まだ終わっていない試行。 */
+  interface Round {
+    tried: number;
+    socks: Set<TrackerSocket>;
+  }
+  let latest: Round | undefined;
+
+  /**
+   * 試行の区切り: 繋がっておらず、「最新の巡で開いた試行が全部終わった」か「待っている試行が 1 本も無い」なら「全部に繋げない」。どちらにせよ試し直しを予約する。
+   * 前の巡から返っていない試行（OS の待ち）は待たない: すぐ失敗する候補と混ざっていても、次の巡で知らせが立つ。
+   */
+  const settle = (round: Round | undefined): void => {
     if (closed || active !== undefined) return;
-    if (pending.size === 0 && !reported) {
+    const roundDone = round !== undefined && round === latest && round.tried > 0 && round.socks.size === 0;
+    if ((roundDone || pending.size === 0) && !reported) {
       reported = true;
       log(`tracker: center の候補の全部に繋げない: ${candidates().map(redactUrl).join(", ")}`);
       try {
@@ -136,7 +151,8 @@ export function createTracker(o: TrackerOptions): Tracker {
   };
 
   /** s が終わった（切れた・開けなかった）。使っている 1 本なら繋ぎ直しへ、試行なら区切りへ。 */
-  const ended = (url: string, s: TrackerSocket): void => {
+  const ended = (url: string, s: TrackerSocket, round: Round): void => {
+    round.socks.delete(s);
     if (active?.sock === s) {
       active = undefined;
       schedule();
@@ -144,18 +160,21 @@ export function createTracker(o: TrackerOptions): Tracker {
     }
     if (pending.get(url) !== s) return;
     pending.delete(url);
-    if (!opening) settle();
+    if (!opening) settle(round);
   };
 
   /** openAll が候補を順に開いている間（その間に終わった試行の区切りは、最後にまとめて見る）。 */
   let opening = false;
   const openAll = (): void => {
     const urls = candidates();
+    const round: Round = { tried: 0, socks: new Set() };
+    latest = round;
     opening = true;
     try {
       for (const url of urls) {
         if (active !== undefined) break;
         if (pending.has(url)) continue; // 前の試行がまだ返っていない
+        round.tried++;
         let s: TrackerSocket;
         try {
           s = connect(url);
@@ -164,20 +183,27 @@ export function createTracker(o: TrackerOptions): Tracker {
           continue;
         }
         pending.set(url, s);
+        round.socks.add(s);
         let errored = false;
-        s.addEventListener("open", () => promote(url, s));
+        s.addEventListener("open", () => {
+          round.socks.delete(s);
+          promote(url, s);
+        });
         s.addEventListener("error", () => {
           if (!errored && !closed && (pending.get(url) === s || active?.sock === s)) log(`tracker: ws の接続エラー: ${redactUrl(url)}`);
           errored = true;
-          ended(url, s);
+          ended(url, s, round);
         });
-        s.addEventListener("close", () => ended(url, s));
-        if (s.readyState === OPEN) promote(url, s);
+        s.addEventListener("close", () => ended(url, s, round));
+        if (s.readyState === OPEN) {
+          round.socks.delete(s);
+          promote(url, s);
+        }
       }
     } finally {
       opening = false;
     }
-    settle();
+    settle(round);
   };
   openAll();
 
@@ -201,6 +227,29 @@ export function createTracker(o: TrackerOptions): Tracker {
   return {
     touch() {
       output = true;
+    },
+    refresh() {
+      if (closed) return;
+      const urls = candidates();
+      // 新しい候補に無い試行は捨てる
+      for (const [url, s] of [...pending]) {
+        if (urls.includes(url)) continue;
+        pending.delete(url);
+        closeQuietly(s);
+      }
+      if (active !== undefined) {
+        if (urls.includes(active.url)) return;
+        // 使っている 1 本が新しい候補に無い（center の address が変わった）: 旧い接続が黙って死ぬのを待たずに閉じて、新しい候補で繋ぎ直す
+        const old = active;
+        active = undefined;
+        log(`tracker: 候補が置き換わったので繋ぎ直す: ${redactUrl(old.url)} は新しい候補に無い`);
+        closeQuietly(old.sock);
+      }
+      // 新しい候補なので、「全部に繋げない」の知らせもやり直す
+      reported = false;
+      if (retry !== undefined) clearTimeout(retry);
+      retry = undefined;
+      openAll();
     },
     close() {
       if (closed) return;

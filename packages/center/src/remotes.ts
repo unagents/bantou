@@ -57,6 +57,15 @@ export interface RemoteSummary {
   stopped?: RemoteStopIssue[];
 }
 
+/** URL の host（log 用。query の token は出さない）。読めなければ "?"。 */
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "?";
+  }
+}
+
 /** 控えの remote_id: parent-id（cap の名前）と server の名前の組 `<parent-id>@<server>`（session × server の 1 件で一意）。 */
 export const remoteIdOf = (parentId: string, server: string): string => `${parentId}@${server}`;
 
@@ -283,8 +292,16 @@ export function createRemoteManager(opts: {
     }
   };
   /** 見直しのたびに呼ぶ: 候補を集め直し、前に知らせた物と違えば知らせる。 */
+  let waitingLink = false;
   const checkCenter = (): void => {
     if (opts.center === undefined) return;
+    // messenger に繋がっていない間は送れない。知らせた事にせず、繋がった後の見直しで 1 回送る（起動時に broker に届かなかった時）
+    if (!link.connected()) {
+      if (!waitingLink) log("center-info は messenger に繋がってから送る（今は繋がっていない）");
+      waitingLink = true;
+      return;
+    }
+    waitingLink = false;
     const now = opts.center();
     if (announced !== null && sameEndpoint(announced, now)) return;
     const first = announced === null;
@@ -358,6 +375,8 @@ export function createRemoteManager(opts: {
       const parentId = capSessionName(input.owner);
       const schema = opts.schema?.();
       const center = opts.center?.();
+      // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
+      if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
       await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}) });
       let rec = find(input.owner, input.server);
       if (!rec) {

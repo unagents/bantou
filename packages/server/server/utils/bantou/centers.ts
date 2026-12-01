@@ -78,3 +78,54 @@ export async function loadCenterBook(workspace: string, log: (msg: string) => vo
 
 /** log 用: 候補の host と port（token は出さない）。 */
 export const describeCenter = (c: CenterEndpoint): string => `hosts=[${c.hosts.join(", ")}] port=${c.port}`;
+
+/**
+ * center への聞き直し（center-info、center 無し）と、覚えの置き換わりの知らせ。頻度を絞る値は持たない:
+ * 聞く契機は「server の起動時」と「覚えている候補の全部に繋げなかった時」だけで、1 回聞いた center には、その center に繋がる（reached）か、
+ * 覚えている候補が変わる（changed）まで聞き直さない。
+ */
+export interface CenterAsker {
+  /** 聞く（前に聞いてから reached / changed が無ければ何もしない）。 */
+  ask(name: string, why: string): void;
+  /** その center に繋がった。 */
+  reached(name: string): void;
+  /** 覚えが置き換わった・消えた。その center の worker の tracker（watch した物）に知らせる。 */
+  changed(name: string): void;
+  /** 覚えの置き換わりを受ける（動いている worker の tracker）。戻り値で外す。 */
+  watch(name: string, fn: () => void): () => void;
+}
+
+export function createCenterAsker(o: { send: (to: string) => Promise<unknown>; log: (msg: string) => void }): CenterAsker {
+  const asked = new Set<string>();
+  const watchers = new Map<string, Set<() => void>>();
+  return {
+    ask(name, why) {
+      if (asked.has(name)) return;
+      asked.add(name);
+      o.send(name).then(
+        () => o.log(`center-info を聞いた（${why}）: to=${name}`),
+        (e: unknown) => o.log(`center-info を聞けない（${why}）: to=${name} ${e instanceof Error ? e.message : String(e)}`),
+      );
+    },
+    reached: (name) => void asked.delete(name),
+    changed(name) {
+      asked.delete(name);
+      for (const fn of [...(watchers.get(name) ?? [])]) {
+        try {
+          fn();
+        } catch {
+          // 知らせの失敗は握る
+        }
+      }
+    },
+    watch(name, fn) {
+      let set = watchers.get(name);
+      if (!set) watchers.set(name, (set = new Set()));
+      set.add(fn);
+      return () => {
+        set.delete(fn);
+        if (set.size === 0) watchers.delete(name);
+      };
+    },
+  };
+}

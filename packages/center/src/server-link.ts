@@ -101,6 +101,8 @@ export interface ServerLink {
   reply(server: string, input: ReplyInput): Promise<void>;
   /** server-info を送る（答えは onMessage で受け、serverVersionOf に控える）。 */
   requestServerInfo(server: string): Promise<void>;
+  /** messenger に繋がっているか（connectKeeping が繋ぎ直している間は false）。 */
+  connected(): boolean;
   /** center-info（center の居場所の知らせ）を送る。server は答えない。 */
   sendCenterInfo(server: string, center: CenterEndpoint): Promise<void>;
   /** server からの center-info の聞き直し（center 無し）を受けた時に呼ぶ関数を置く（1 個。置き直すと入れ替わる）。引数は送り主の名前。 */
@@ -324,6 +326,7 @@ export function createServerLink(opts: {
         ? sendTo(server, { protocol: "bantou", callType: "reply", order: "answer", "session-id": i.sessionId, content: i.content ?? "" })
         : sendTo(server, { protocol: "bantou", callType: "reply", order: i.order, "session-id": i.sessionId }),
     requestServerInfo: (server) => sendTo(server, { protocol: "bantou", callType: "status", order: "server-info" }),
+    connected: () => client !== null && !closed,
     sendCenterInfo: (server, center) => sendTo(server, { protocol: "bantou", callType: "status", order: "center-info", center }),
     onCenterInfoRequest(fn) {
       centerInfoRequested = fn;

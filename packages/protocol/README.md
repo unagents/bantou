@@ -11,7 +11,7 @@ bantou の work session ↔ bantou メッセージの共通 TypeScript 型。
 
 - `envelope.ts`: v2 の 9 種の型（`LaunchMessage` / `StopMessage` / `AnswerMessage` / `ApproveMessage` / `RejectMessage` / `ServerInfoMessage` / `ServerInfoReply` / `CenterInfoMessage` / `CenterInfoRequest`）、center の居場所 `CenterEndpoint`（launch の任意項目 `center` と `center-info` の中身）と `centerWsUrl` / `centerWsUrls` / `WORKER_WS_PATH`、ping の仕様、reply の見出し定数と `formatReply`。
 - `paths.ts`: 保存先規約（`~/.local/share/bantou/<workspace-key>/...`）。`workspaceKey` は `/` を `-` に置換。
-- `guards.ts`: 9 種のガード（`isLaunchMessage` ほか、`isCenterEndpoint` / `isServerMessage` / `isBantouMessage`）と `parseServerMessage` / `parseServerInfoReply` / `parseCenterInfoRequest`。通らない物（旧 1.x の message、`callType: "exec"` を含む）は無視する。
+- `guards.ts`: 9 種のガード（`isLaunchMessage` ほか、`isCenterEndpoint`（launch の `center` は `isLaunchMessage` では見ない。受ける側がこれで見て、通らなければ `center` 無しとして扱う）/ `isServerMessage` / `isBantouMessage`）と `parseServerMessage` / `parseServerInfoReply` / `parseCenterInfoRequest`。通らない物（旧 1.x の message、`callType: "exec"` を含む）は無視する。
 - `server.ts`: `MESSENGER_PROTOCOL`、`MODEL_PATTERN` / `isValidModel`、`isProtocolCompatible`。
 
 - `messenger/`: agent-messenger の protocol 定義（`protocol.json` と `PROTOCOL.md`、name `bantou`）。`server.ts` の型と一致させる（`MESSENGER_PROTOCOL` と test で確認）。server が `setProtocol` で登録し、npm package `bantou` に同梱される（`packages/server/scripts/copy-protocol.mjs`）。

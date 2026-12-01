@@ -10,10 +10,11 @@ import {
   PROTOCOL_NAME,
   SERVER_VERSION_PATTERN,
   parseServerMessage,
+  isCenterEndpoint,
   type CenterEndpoint,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
-import { describeCenter, loadCenterBook } from "./centers";
+import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
 import { availableCpus, loadConfig } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
@@ -54,7 +55,7 @@ export function brokerUrl(bind: string, port: number): string {
 export function describeMessage(msg: ServerMessage): string {
   switch (msg.order) {
     case "launch":
-      return `parent-id=${msg["parent-id"]} model=${msg.model ?? "(指定なし)"} ws=${redactUrl(msg.ws)}${msg.center !== undefined ? ` center=${describeCenter(msg.center)}` : ""}${msg.schema !== undefined ? ` schema=${redactUrl(msg.schema.url)}` : ""} prompt=${ignoreText(msg.prompt).slice(0, 80)}`;
+      return `parent-id=${msg["parent-id"]} model=${msg.model ?? "(指定なし)"} ws=${redactUrl(msg.ws)}${isCenterEndpoint(msg.center) ? ` center=${describeCenter(msg.center)}` : msg.center !== undefined ? " center=(形が不正)" : ""}${msg.schema !== undefined ? ` schema=${redactUrl(msg.schema.url)}` : ""} prompt=${ignoreText(msg.prompt).slice(0, 80)}`;
     case "stop":
       return `parent-id=${msg["parent-id"]}`;
     case "answer":
@@ -113,21 +114,27 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
     }
     d.log(`指示受信: ${msg.callType}/${msg.order} from=${from} ${describeMessage(msg)}`.trimEnd());
     const sender = m.from_name || m.from_id;
+    // center の居場所の覚えの鍵は、送り主の名前だけ（名前が空の送り主の id は登録し直しで変わるので、覚えない）
+    const centerName = m.from_name ? m.from_name : undefined;
     switch (msg.order) {
       case "launch": {
         const workerId = newWorkerId();
-        // center の居場所: launch に `center` が在れば覚えを置き換える。無ければ旧い center（2.0.0）なので覚えを消し、ws 1 個で動く
-        if (sender) {
-          if (msg.center !== undefined) d.centers?.set(sender, msg.center);
-          else d.centers?.forget(sender);
+        // center の居場所: launch に `center` が在れば覚えを置き換える。無ければ旧い center（2.0.0）なので覚えを消し、ws 1 個で動く。
+        // 形が崩れた `center` は launch を捨てない: log を出して `center` 無しとして扱う（必須の ws で動かす。覚えも、center の無い launch と同じく消す）。
+        // 名前の無い送り主（centerName が無い）の `center` は覚えない（消えない項目を溜めない）。launch は ws・その launch の center で動かす
+        const center = isCenterEndpoint(msg.center) ? msg.center : undefined;
+        if (msg.center !== undefined && center === undefined) d.log(`launch の center の形が不正（center 無しとして扱い、ws で動かす）: from=${from} parent-id=${msg["parent-id"]}`);
+        if (centerName !== undefined) {
+          if (center !== undefined) d.centers?.set(centerName, center);
+          else d.centers?.forget(centerName);
         }
         const input: WorkerRunInput = {
           workerId,
           dir: workerDir(d.workspace, workerId),
           parentId: msg["parent-id"],
           ws: msg.ws,
-          ...(sender ? { centerName: sender } : {}),
-          ...(msg.center !== undefined ? { center: msg.center } : {}),
+          ...(centerName !== undefined ? { centerName } : {}),
+          ...(center !== undefined ? { center } : {}),
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           mode: "new",
@@ -151,7 +158,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           d.log(`無視(session-id の worker が無い): session-id=${sessionId}`);
           return;
         }
-        const input = await resumeInput(found.dir, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined), sender);
+        const input = await resumeInput(found.dir, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined), centerName);
         if (!input) {
           d.log(`無視(state が無い): session-id=${sessionId}`);
           return;
@@ -161,7 +168,8 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
       }
       case "center-info": {
         // center の居場所の知らせ（center の起動時・address の変化・聞き直しの答え）。動いている worker の tracker は次の繋ぎ直しから新しい候補を使う。答えない
-        if (sender) d.centers?.set(sender, msg.center);
+        if (centerName !== undefined) d.centers?.set(centerName, msg.center);
+        else d.log(`center-info を覚えない（送り主の名前が無い）: from=${from}`);
         return;
       }
       case "server-info": {
@@ -266,26 +274,19 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
 
   // center の居場所の覚え（center の名前ごと。再起動をまたぐ: <workspace>/centers.json）
   const centers = await loadCenterBook(config.workspace, log);
-  /**
-   * center への聞き直し（center-info、center 無し）。頻度を絞る値は持たない: 契機は「server の起動時」と「覚えている候補の全部に繋げなかった時」だけで、
-   * 1 回聞いた center には、その center に繋がるか、覚えている候補が変わるまで聞き直さない。
-   */
-  const asked = new Set<string>();
-  const askCenter = (to: string, why: string): void => {
-    if (closing || asked.has(to)) return;
-    asked.add(to);
-    client.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "push", REPLY_META).then(
-      () => log(`center-info を聞いた（${why}）: to=${to}`),
-      (e: unknown) => log(`center-info を聞けない（${why}）: to=${to} ${e instanceof Error ? e.message : String(e)}`),
-    );
-  };
+  // center への聞き直し（center-info、center 無し）と、覚えの置き換わりの知らせ（centers.ts の createCenterAsker。値は持たない）
+  const asker = createCenterAsker({
+    send: (to) => (closing ? Promise.reject(new Error("停止中")) : client.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "push", REPLY_META)),
+    log,
+  });
 
   const workerDeps: WorkerDeps = {
     config,
     centers: {
       get: (n) => centers.get(n),
-      reached: (n) => void asked.delete(n),
-      unreachable: (n) => askCenter(n, "候補の全部に繋げない"),
+      reached: (n) => asker.reached(n),
+      unreachable: (n) => asker.ask(n, "候補の全部に繋げない"),
+      watch: (n, fn) => asker.watch(n, fn),
     },
     runner: deps.runner ?? cliRunner,
     mcpUrl: () => mcpUrl,
@@ -305,12 +306,16 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     centers: {
       set: (n, c) => {
         if (centers.set(n, c)) {
-          asked.delete(n);
           log(`center の居場所を覚えた: center=${n} ${describeCenter(c)}`);
+          // 動いている worker の tracker: 使っている宛先が新しい候補に無ければ、閉じて繋ぎ直す
+          asker.changed(n);
         }
       },
       forget: (n) => {
-        if (centers.forget(n)) log(`center の居場所の覚えを消した（center の無い launch）: center=${n}`);
+        if (centers.forget(n)) {
+          log(`center の居場所の覚えを消した（center の無い launch）: center=${n}`);
+          asker.changed(n);
+        }
       },
     },
     // center へは、送ってきた名前に返す（meta 付き）
@@ -358,7 +363,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   setBashWorkspace(config.workspace);
 
   // 起動時の聞き直し: 止まっている間に center の address が変わっていても、覚えている center から最新の居場所を受け直す（queue の待ちを続ける前に送る）
-  for (const n of centers.names()) askCenter(n, "起動時");
+  for (const n of centers.names()) asker.ask(n, "起動時");
 
   // 自己更新の再起動の前に file に持った、queue の待ち（launch / reply）を続ける
   const pending = await takePending(config.workspace).catch((e: unknown) => {

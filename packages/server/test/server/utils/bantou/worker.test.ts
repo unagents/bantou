@@ -16,7 +16,7 @@ interface Rig {
   ws: string;
   runs: ClaudeRunOptions[];
   sent: Array<{ to: string; body: CapMessage | CapReport }>;
-  trackers: Array<{ opts: TrackerOptions; touched: number; closed: boolean }>;
+  trackers: Array<{ opts: TrackerOptions; touched: number; closed: boolean; refreshed: number }>;
   deps: WorkerDeps;
   input: WorkerRunInput;
   cleanup(): Promise<void>;
@@ -49,9 +49,9 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
       sent.push({ to, body });
     },
     makeTracker: (opts): Tracker => {
-      const t = { opts, touched: 0, closed: false };
+      const t = { opts, touched: 0, closed: false, refreshed: 0 };
       trackers.push(t);
-      return { touch: () => void t.touched++, close: () => void (t.closed = true) };
+      return { touch: () => void t.touched++, refresh: () => void t.refreshed++, close: () => void (t.closed = true) };
     },
     log: () => {},
   };
@@ -366,6 +366,38 @@ test("worker 2.1.0: reply の起こし直しは state の center の名前と ce
     } finally {
       await old.cleanup();
     }
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker 2.1.0: 動いている間だけ、center の覚えの置き換わり（watch）で tracker に繋ぎ直しを頼む。終わったら外す", async () => {
+  let fire: (() => void) | undefined;
+  let watching = 0;
+  let during = -1;
+  const r = await rig(async () => {
+    fire?.();
+    fire?.();
+    during = watching;
+    return okResult({ lastType: "report", status: "success", content: "x" });
+  });
+  try {
+    r.deps.centers = {
+      get: () => CENTER_A,
+      watch: (name, fn) => {
+        assert.equal(name, "center-1");
+        fire = fn;
+        watching++;
+        return () => void watching--;
+      },
+    };
+    await createWorkerJob(r.deps, { ...r.input, centerName: "center-1", center: CENTER_A }, "launch").start();
+    assert.equal(during, 1);
+    assert.equal(r.trackers[0]!.refreshed, 2);
+    assert.equal(watching, 0, "終わったら外す");
+    // center の名前が無い worker（旧い state・名前の無い送り主）は watch しない
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    assert.equal(watching, 0);
   } finally {
     await r.cleanup();
   }

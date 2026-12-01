@@ -58,6 +58,7 @@ export function isCenterEndpoint(v: unknown): v is CenterEndpoint {
   );
 }
 
+/** `center` is not checked here: a launch whose `center` has another shape is still a launch (the receiver checks it with isCenterEndpoint and falls back to `ws`). */
 export function isLaunchMessage(v: unknown): v is LaunchMessage {
   return (
     isRecord(v) &&
@@ -66,8 +67,7 @@ export function isLaunchMessage(v: unknown): v is LaunchMessage {
     (v.model === undefined || isValidModel(v.model)) &&
     nonEmpty(v.prompt) &&
     nonEmpty(v.ws) &&
-    (v.schema === undefined || isSchemaDiscovery(v.schema)) &&
-    (v.center === undefined || isCenterEndpoint(v.center))
+    (v.schema === undefined || isSchemaDiscovery(v.schema))
   );
 }
 

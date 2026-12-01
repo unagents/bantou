@@ -149,8 +149,8 @@ npx bantou --config <path>
 
 worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書く。宛先は center が申告する（bantou protocol 2.1.0 の `center` = `hosts`・`port`・`token`。設計は `docs/design/protocol-center-endpoint.md`）。
 
-- 覚え方: center の名前（message の送り主）ごとに最新の `center` を 1 個（`<workspace>/centers.json`。再起動をまたぐ）。launch の `center` と `center-info` のどちらで来ても置き換える。`center` の無い launch（旧い center）を受けたら、その center の覚えを消す。
-- 繋ぎ方: tracker は繋ぐたびに「覚えている最新の候補 → その worker の `state.json` の候補 → 無ければ launch の `ws` 1 個」を使う。候補の全部へ同時に ws を開き、最初に開いた 1 本を使って残りを閉じる。開けなかった候補は 5 秒ごとに試し直す（上限は無い）。動いている worker も、次の繋ぎ直しから新しい候補を使う。answer / approve / reject の起こし直しも同じ（旧い `state.json` は、reply の送り主を center の名前として使う）。
+- 覚え方: center の名前（message の送り主）ごとに最新の `center` を 1 個（`<workspace>/centers.json`。再起動をまたぐ）。launch の `center` と `center-info` のどちらで来ても置き換える。`center` の無い launch（旧い center）を受けたら、その center の覚えを消す。形が崩れた `center` の launch は捨てず、log を 1 行出して、`center` の無い launch と同じに扱う（`ws` で動かす）。名前が空の送り主の物は覚えない。
+- 繋ぎ方: tracker は繋ぐたびに「覚えている最新の候補 → その worker の `state.json` の候補 → 無ければ launch の `ws` 1 個」を使う。候補の全部へ同時に ws を開き、最初に開いた 1 本を使って残りを閉じる。開けなかった候補は 5 秒ごとに試し直す（上限は無い）。覚えが置き換わると、動いている worker の tracker は、使っている宛先が新しい候補に無ければその接続を閉じて、すぐ新しい候補で繋ぎ直す（log: `tracker: 候補が置き換わったので繋ぎ直す`）。「全部に繋げない」は、1 巡で開いた試行が全部終わった時点で見る（返らない候補の OS の待ちは待たない）。answer / approve / reject の起こし直しも同じ（旧い `state.json` は、reply の送り主を center の名前として使う）。
 - 聞き直し: server は center へ `center-info`（`center` 無し）を送って最新の居場所を聞く。契機は「server の起動時（覚えている center の全部へ）」と「覚えている候補の全部に繋げなかった時」だけ。1 回聞いた center には、その center に繋がるか、覚えている候補が変わるまで聞き直さない。`ws` 1 個だけの旧い center には聞かない。
 - log: `center の居場所を覚えた: center=<名前> hosts=[…] port=…`、`tracker: ws が開いた: ws://<host>:<port>/ws/worker?***`、`tracker: center の候補の全部に繋げない: …`、`center-info を聞いた（起動時 / 候補の全部に繋げない）: to=<名前>`。token は出さない。
 

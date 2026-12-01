@@ -165,16 +165,17 @@ const center = { hosts: ["192.168.1.200", "100.64.0.1", "fd00::5"], port: 7910, 
 const centerInfo = { protocol: "bantou", callType: "status", order: "center-info", center };
 const centerInfoRequest = { protocol: "bantou", callType: "status", order: "center-info" };
 
-test("2.1.0: launch の center は任意。在れば形を見る（崩れていれば launch ではない）。ws は必須のまま", async () => {
+test("2.1.0: launch の center は任意。形が崩れていても launch のまま（受ける側が isCenterEndpoint で見て、通らなければ center 無しとして ws で動かす）。ws は必須のまま", async () => {
   const { isCenterEndpoint } = await import("../dist/index.js");
   assert.ok(isLaunchMessage({ ...launch, center }));
-  assert.ok(isLaunchMessage({ ...launch, center: { ...center, extra: 1 } }), "知らない key は通す");
+  assert.ok(isLaunchMessage({ ...launch, center: { ...center, extra: 1 } }) && isCenterEndpoint({ ...center, extra: 1 }), "知らない key は通す（将来 center に項目が足されても 2.1.0 の server は読める）");
   assert.ok(isLaunchMessage(launch), "center の無い launch（2.0.0 の center）も launch");
   const { ws: _ws, ...noWs } = launch;
   assert.equal(isLaunchMessage({ ...noWs, center }), false, "ws の無い launch は launch ではない（center が在っても）");
   for (const bad of [null, "x", [], {}, { ...center, hosts: [] }, { ...center, hosts: "192.168.1.200" }, { ...center, hosts: ["a", ""] }, { ...center, hosts: ["a", 1] }, { ...center, port: 0 }, { ...center, port: 65536 }, { ...center, port: 1.5 }, { ...center, port: "7910" }, { ...center, token: "" }, { hosts: ["a"], port: 1 }]) {
     assert.equal(isCenterEndpoint(bad), false, JSON.stringify(bad));
-    assert.equal(isLaunchMessage({ ...launch, center: bad }), false, JSON.stringify(bad));
+    assert.equal(isLaunchMessage({ ...launch, center: bad }), true, JSON.stringify(bad));
+    assert.equal(parseServerMessage(JSON.stringify({ ...launch, center: bad }))?.order, "launch");
   }
   assert.ok(isCenterEndpoint(center));
 });

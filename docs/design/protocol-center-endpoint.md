@@ -64,6 +64,7 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 | B. 順に試す | 申告順に 1 個ずつ。届かない address は OS の TCP の待ちが長く、60 秒の判定を超えうるので、1 個あたりの待ちの上限が要る | **要る（利用者が決めていない値）** |
 
 - 「開いた」= ws の upgrade が通った（token が合った）事。別の機械が同じ IP で居ても、token が合わなければ開かない。
+- 限界: 候補の IP・port で、token を見ずに何でも受ける ws server が居ると、tracker はそこへ繋がり、書き続ける（center には届かない）。敵意の無い機械では起きない。無くすには Q6 の形（center が先に自分を証明する）が要る。
 
 ### 2.3 案の比較
 
@@ -137,6 +138,7 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 | `center-info` の送り主 | server は「message の送り主の名前」で center を見分ける。同じ broker に入れる者は今でも launch を送れる（worker を起こせる）ので、信頼の境界は変わらない。broker の token が守る |
 | 保存 | `state.json`・`pending-jobs.json` に `center`（token 入り）を持つ。今も `ws`（token 入り）を生で持っている。mode は今と同じ扱い |
 | log | 候補の host と port は出す。token は出さない（今の `redactUrl` と同じ扱い） |
+| 旧い server の log | 旧い server（2.0.0）は、知らない形の message の本文の先頭 120 文字を「無視」の log に出す。`center-info` は `center` の中身が本文の後ろに在るので、候補が 1 個で短い時、派生 token の先頭の数文字が旧い server の `server.log` に入りうる（全部は入らない。出来る事は 1 行の書き込みだけ） |
 
 ## 6. agent-messenger の基盤の生かし方
 
@@ -183,7 +185,12 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 | 事 | 形 |
 |---|---|
 | 形の数 | 7 → 9（`center-info` の知らせ、`center-info` の聞き直し） |
-| `center` の形が崩れた launch | launch と見なさない（`schema` と同じ扱い） |
+| `center` の形が崩れた launch | launch は捨てない。server は log を 1 行出し、`center` 無しの launch として扱う（必須の `ws` で動かす。その center の覚えも、`center` の無い launch と同じく消す）。guard（`isLaunchMessage`）は `center` の形を見ず、受ける側が `isCenterEndpoint` で見る。理由: 捨てると center には送れた事だけが返り、worker が起きない理由が見えない。将来 `center` に項目を足した時に 2.1.0 の server が launch を全部捨てる事も避ける（知らない key は通す） |
+| 名前が空の送り主 | その `center`・`center-info` は覚えない（peer の id は登録し直しで変わるので、`centers.json` に消えない項目が溜まる）。launch 自体は、その launch の `center`・`ws` で動かす |
+| 覚えが置き換わった時の、動いている worker | tracker に知らせる。使っている 1 本の URL が新しい候補に無ければ、その接続を閉じて、間隔を待たずに新しい候補で繋ぎ直す（旧い TCP が黙って死ぬのを待たない）。新しい候補に在れば何もしない |
+| 「全部に繋げない」の判定 | 1 巡（1 回の繋ぎ直し）で開いた試行が全部終わった時点。前の巡から返っていない試行（OS の待ち）は待たない。返らない候補しか無い時は、その試行が終わった時点 |
+| center が messenger に繋がっていない時の起動時の知らせ | 送らず、知らせた事にもしない。繋がった後の見直し（5 秒）で 1 回送る |
+| launch に使った host の log | 候補が 2 個以上の時、`ws`・`schema` が使う host（`publicHost`、無ければ候補の先頭）を center の log に 1 行出す |
 | `center` の無い launch を、`center` を覚えている center から受けた時 | その center の覚えを消す（旧い center に戻った。`ws` 1 個で動く） |
 | 旧い `state.json`（center の名前が無い）の起こし直し | answer / approve / reject の送り主の名前を center の名前として使う（覚えが在れば新しい候補で繋ぐ。無ければ `ws` 1 個） |
 | server の覚えの保存 | `<workspace>/centers.json`（0600。`state.json`・`pending-jobs.json` と同じ流儀で、派生 token が生で入る） |
@@ -199,3 +206,11 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 | 届かない事の画面への表示（H2） | Q10 |
 | token を URL に載せない形 | Q6 |
 | `schema` の URL の解き直し | Q7 |
+| 旧い server（2.0.0）へ `center-info` を送らない最適化 | 入れていない。旧い server は log 1 行で無視するだけで、宛先の版を見る仕組みを足すほどの害が無い |
+| address の揺れ（interface が短い間に出たり消えたりする）を均す仕組み | 入れていない。均すには待ちの値が要る。今は、変わるたびに `center-info` が 1 通ずつ出る事を許容する |
+
+### 8.3 messenger の版を上げる時
+
+- 「版の違う組で、server が受ける本文に警告行が付かない」事は、repo の test（`packages/server/test/server/utils/bantou/protocol-compat.test.ts`）が、repo の依存の版（今は client・broker とも 0.10.0）で確かめる。
+- 0.12.3 の client・broker で同じ結果だった事（`docs/protocol.md`）は、2026-12-02 に手で 1 回流した記録で、test としては残っていない。
+- center・server が使う library（`@unagents/messenger-client`・`@unagents/messenger-broker`）の版を上げる時は、この test を流し直す。落ちたら、警告行の付き方が変わっている。

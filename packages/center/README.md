@@ -105,6 +105,9 @@ server の worker の tracker は、状況の 1 行を center の `/ws/worker` �
 - 知らせ方: launch に `center`（候補の全部・port・`/ws/worker` 用の派生 token）を載せる。center の起動時と、address が変わった時（remote の集計の 5 秒の見直しに相乗りで見る）に、控え（`remotes.json`）に在る server へ `center-info` を送る。server からの聞き直し（`center-info`、`center` 無し）には、控えに在る server にだけ答える。
 - server の側: 候補の全部へ同時に繋ぎ、最初に開いた 1 本を使う。別の PC の desktop 用の「接続設定の IP」とは別の物で、server ごとに届く network が違っても、届く候補が 1 個在れば繋がる。
 - 旧い server（protocol 2.0.0）向け: launch の `ws` 1 個は今までどおり載せる。host は `publicHost` が在ればそれ、無ければ候補の先頭。旧い server に届かない時は `publicHost` に届く address を書く。launch の `schema` の URL の host も同じ 1 個（候補は試さない）。
+- `publicHost` が無い時の候補の先頭は保証しない。並びは「LAN の private address が先」で、同じ組の中は OS が返す interface の並びのままなので、docker・VM の bridge の address が先頭になりうる。新しい server は全部を試すので困らないが、旧い server の `ws` と `schema` の URL はその先頭を使う。届かない時は `publicHost` に届く address を書く。候補が 2 個以上の時、launch のたびに `launch の ws・schema の host: <host>（候補 N 個: …）` を log に出す。
+- `--bind ::` では IPv6 の一時 address（privacy extension）も候補に入る。一時 address が入れ替わるたびに `center-info` が 1 通出る。
+- 起動時に messenger に繋がっていなければ、`center-info` は繋がった後の見直しで 1 回送る（log: `center-info は messenger に繋がってから送る`）。
 - 候補が 0 個（loopback で待ち受けていて `publicHost` も無い）の時だけ、`remote_send` は error。
 - log: 送った時は `center-info を送る（起動時 / address の変化）: hosts=[…] port=…`、worker が繋いだ時は `worker ws: 接続 local=<受けた address> from=<相手>`。token は出さない。
 

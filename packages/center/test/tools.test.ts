@@ -39,6 +39,7 @@ async function connect(link: Partial<ServerLink> = {}, mgrs: { sessions?: Partia
     stop: async () => {},
     reply: async () => {},
     requestServerInfo: async () => {},
+    connected: () => true,
     sendCenterInfo: async () => {},
     onCenterInfoRequest: () => {},
     serverVersionOf: () => undefined,

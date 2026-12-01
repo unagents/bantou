@@ -195,14 +195,64 @@ test("dispatcher 2.1.0: launch の center は、送り主（center の名前）�
     assert.equal(r.jobs.length, 2);
     assert.deepEqual(r.replies, []);
     assert.deepEqual(ops, ["set:center-name:192.168.1.200,100.64.0.9", "forget:center-name", "set:center-2:10.0.0.5"]);
-    // center の形が崩れた launch・center-info は無視（覚えも job も変わらない）
-    await d.handle(msg({ ...launchBody, center: { ...CENTER, hosts: [] } }));
+    // center の形が崩れた center-info は無視。server → center の向きの聞き直し（center 無し）が server に届いても、何もしない
     await d.handle(msg({ protocol: "bantou", callType: "status", order: "center-info", center: { hosts: ["a"] } }));
-    // server → center の向きの聞き直し（center 無し）が server に届いても、何もしない
     await d.handle(msg({ protocol: "bantou", callType: "status", order: "center-info" }));
     assert.equal(r.jobs.length, 2);
     assert.equal(ops.length, 3);
     assert.deepEqual(r.replies, []);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("dispatcher 2.1.0: center の形が崩れた launch は捨てない。log を 1 行出し、center 無しの launch として ws で動かす（覚えも center の無い launch と同じく消す）", async () => {
+  const r = await drig();
+  try {
+    const ops: string[] = [];
+    const logs: string[] = [];
+    r.d.centers = { set: (n) => void ops.push(`set:${n}`), forget: (n) => void ops.push(`forget:${n}`) };
+    r.d.log = (m) => void logs.push(m);
+    const d = createDispatcher(r.d);
+    for (const bad of [{ ...CENTER, hosts: [] }, { hosts: ["a"] }, "x", null, { ...CENTER, port: "7910" }]) {
+      await d.handle(msg({ ...launchBody, center: bad }, { meta: { protocol: "bantou", version: "2.1.0" } }));
+    }
+    assert.equal(r.jobs.length, 5, "worker は起きる");
+    for (const j of r.jobs) {
+      assert.equal(j.input.ws, "ws://c/ws");
+      assert.equal("center" in j.input, false);
+      assert.equal(j.input.centerName, "center-name");
+    }
+    assert.deepEqual(ops, Array(5).fill("forget:center-name"));
+    ops.length = 0;
+    assert.equal(logs.filter((l) => l.includes("launch の center の形が不正")).length, 5);
+    assert.ok(logs.every((l) => !l.includes("DERIVEDSECRET")), "token は log に出さない");
+    // 将来 center に項目が足された形（知らない key）は、今の項目が正しければそのまま使う
+    await d.handle(msg({ ...launchBody, center: { ...CENTER, future: { a: 1 } } }));
+    assert.deepEqual(ops, ["set:center-name"]);
+    assert.deepEqual(r.jobs[5]!.input.center, { ...CENTER, future: { a: 1 } });
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("dispatcher 2.1.0: 名前が空の送り主の center・center-info は覚えない（launch は、その launch の center・ws で動かす）", async () => {
+  const r = await drig();
+  try {
+    const ops: string[] = [];
+    r.d.centers = { set: (n) => void ops.push(`set:${n}`), forget: (n) => void ops.push(`forget:${n}`) };
+    const d = createDispatcher(r.d);
+    await d.handle(msg({ ...launchBody, center: CENTER }, { from_name: "" }));
+    await d.handle(msg(launchBody, { from_name: "" }));
+    await d.handle(msg({ protocol: "bantou", callType: "status", order: "center-info", center: CENTER }, { from_name: "" }));
+    assert.deepEqual(ops, []);
+    assert.equal(r.jobs.length, 2);
+    assert.equal(r.jobs[0]!.input.centerName, undefined);
+    assert.deepEqual(r.jobs[0]!.input.center, CENTER);
+    assert.equal(r.jobs[1]!.input.centerName, undefined);
+    // server-info の答えは今までどおり id へ返す
+    await d.handle(msg({ protocol: "bantou", callType: "status", order: "server-info" }, { from_name: "" }));
+    assert.deepEqual(r.replies.map((x) => x.to), ["id-center"]);
   } finally {
     await r.cleanup();
   }
@@ -233,6 +283,8 @@ test("describeMessage 2.1.0: center は host と port だけを log に出す（
   const i = describeMessage({ protocol: "bantou", callType: "status", order: "center-info", center: CENTER });
   assert.equal(i, "center=hosts=[192.168.1.200, 100.64.0.9] port=7910");
   assert.ok(!l.includes("DERIVEDSECRET") && !i.includes("DERIVEDSECRET"));
+  const broken = describeMessage({ ...launchBody, callType: "invoke", order: "launch", protocol: "bantou", center: { hosts: [], token: "DERIVEDSECRET" } } as never);
+  assert.ok(broken.includes("center=(形が不正)") && !broken.includes("DERIVEDSECRET"), broken);
 });
 
 test("dispatcher: stop は parent-id で queue.stop。返事は無い", async () => {

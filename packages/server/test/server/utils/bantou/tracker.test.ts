@@ -374,3 +374,85 @@ test("tracker 候補: 実 WebSocket で、届かない候補（閉じた port）
     await new Promise<void>((r) => http.close(() => r()));
   }
 });
+
+test("tracker 候補: 返らない候補とすぐ失敗する候補が混ざった時、「全部に繋げない」は次の巡で開いた試行が全部終わった時点で立つ（返らない候補の OS の待ちを待たない）", async () => {
+  const net = fakeNet();
+  let unreachable = 0;
+  const logs: string[] = [];
+  const t = createTracker({ parentId: "c", ws: "ws://x", urls: () => ["ws://hang/ws", "ws://refused/ws"], intervalMs: 20, reconnectMs: 30, connect: net.connect, onUnreachable: () => void unreachable++, log: (m) => logs.push(m) });
+  // 1 巡目: 2 本を開く。片方は返らない。もう片方が失敗しても、同じ巡の試行が残っているので「全部」ではない
+  net.of("ws://refused/ws")[0]!.emit("error");
+  assert.equal(unreachable, 0);
+  // 2 巡目（繋ぎ直しの間隔の後）: 返った候補だけを開き直す。それが終われば、この巡で開いた試行は全部終わった
+  await sleep(50);
+  assert.equal(net.of("ws://refused/ws").length, 2);
+  assert.equal(net.of("ws://hang/ws").length, 1);
+  assert.equal(unreachable, 0, "2 巡目の試行が終わるまでは立てない");
+  net.of("ws://refused/ws")[1]!.emit("error");
+  assert.equal(unreachable, 1);
+  assert.equal(logs.filter((l) => l.includes("候補の全部に繋げない")).length, 1);
+  // 以後の巡で失敗が続いても 1 回だけ
+  await sleep(50);
+  net.of("ws://refused/ws").at(-1)!.emit("error");
+  assert.equal(unreachable, 1);
+  // 返らない候補だけの時（どの巡でも新しく開く物が無い）は、その試行が終わるまで立てない
+  const net2 = fakeNet();
+  let u2 = 0;
+  const t2 = createTracker({ parentId: "c", ws: "ws://x", urls: () => ["ws://hang/ws"], intervalMs: 20, reconnectMs: 20, connect: net2.connect, onUnreachable: () => void u2++ });
+  await sleep(70);
+  assert.equal(u2, 0);
+  assert.equal(net2.opened.length, 1);
+  net2.opened[0]!.sock.emit("error");
+  assert.equal(u2, 1);
+  t.close();
+  t2.close();
+});
+
+test("tracker 候補: 候補が置き換わった時（refresh）、使っている 1 本が新しい候補に無ければ閉じて、待たずに新しい候補で繋ぎ直す。新しい候補に在れば何もしない", async () => {
+  const net = fakeNet();
+  let urls = ["ws://old/ws?token=T", "ws://keep/ws?token=T"];
+  const logs: string[] = [];
+  let opens = 0;
+  let unreachable = 0;
+  const t = createTracker({ parentId: "c", ws: "ws://x", urls: () => urls, intervalMs: 20, reconnectMs: 10_000, connect: net.connect, onOpen: () => void opens++, onUnreachable: () => void unreachable++, log: (m) => logs.push(m) });
+  const old = net.of("ws://old/ws?token=T")[0]!;
+  old.emit("open");
+  // 使っている URL が新しい候補にも在る: そのまま
+  urls = ["ws://keep/ws?token=T", "ws://old/ws?token=T", "ws://more/ws?token=T"];
+  t.refresh();
+  assert.ok(!old.closed);
+  assert.equal(net.opened.length, 2, "繋がっている間は新しく開かない");
+  // center の address が変わった: 使っている URL が新しい候補に無い
+  urls = ["ws://new-1/ws?token=T", "ws://new-2/ws?token=T"];
+  t.refresh();
+  assert.ok(old.closed, "旧い接続は閉じる（黙って死ぬのを待たない）");
+  assert.equal(net.of("ws://new-1/ws?token=T").length, 1, "繋ぎ直しの間隔を待たずに新しい候補を開く");
+  assert.equal(net.of("ws://new-2/ws?token=T").length, 1);
+  assert.ok(logs.some((l) => l.includes("候補が置き換わったので繋ぎ直す: ws://old/ws?***")));
+  // 閉じた旧い接続へは書かない。新しい 1 本へ書く
+  t.touch();
+  await sleep(40);
+  assert.deepEqual(old.sent, []);
+  net.of("ws://new-2/ws?token=T")[0]!.emit("open");
+  assert.equal(opens, 2);
+  t.touch();
+  await sleep(40);
+  assert.equal(net.of("ws://new-2/ws?token=T")[0]!.sent.length, 1);
+  assert.ok(logs.every((l) => !l.includes("token=T")));
+  // 繋がっていない時の置き換わり: 旧い候補の試行は捨て、新しい候補をすぐ試す。「全部に繋げない」の知らせもやり直す
+  const net2 = fakeNet();
+  let urls2 = ["ws://a/ws"];
+  let u2 = 0;
+  const t2 = createTracker({ parentId: "c", ws: "ws://x", urls: () => urls2, intervalMs: 20, reconnectMs: 10_000, connect: net2.connect, onUnreachable: () => void u2++ });
+  net2.of("ws://a/ws")[0]!.emit("error");
+  assert.equal(u2, 1);
+  urls2 = ["ws://b/ws"];
+  t2.refresh();
+  assert.equal(net2.of("ws://b/ws").length, 1);
+  net2.of("ws://b/ws")[0]!.emit("error");
+  assert.equal(u2, 2);
+  t.close();
+  t2.refresh();
+  t2.close();
+  assert.equal(unreachable, 0);
+});

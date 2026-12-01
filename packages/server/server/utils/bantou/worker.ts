@@ -33,6 +33,8 @@ export interface WorkerDeps {
     get(name: string): CenterEndpoint | undefined;
     reached?(name: string): void;
     unreachable?(name: string): void;
+    /** その center の覚えが置き換わった時に fn を呼ぶ（動いている worker の tracker が、旧い宛先の接続を閉じて繋ぎ直す）。戻り値で外す。 */
+    watch?(name: string, fn: () => void): () => void;
   };
   /** tracker の作り方（テストで差し替える）。 */
   makeTracker?: (o: TrackerOptions) => Tracker;
@@ -108,6 +110,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       },
       log,
     });
+    const unwatch = centerName !== undefined ? deps.centers?.watch?.(centerName, () => tracker.refresh()) : undefined;
     let state: WorkerState | undefined;
     try {
       const startedAt = new Date().toISOString();
@@ -185,6 +188,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       log(`worker の実行に失敗: worker_id=${input.workerId} ${errMsg(e)}`);
       if (!aborted) await send({ status: "failed", content: `server が worker を起こせなかった: ${errMsg(e)}` });
     } finally {
+      unwatch?.();
       tracker.close();
       onSettled?.();
     }
