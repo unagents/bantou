@@ -20,13 +20,13 @@ const AUTH = { authorization: `Bearer ${TOKEN}` };
 
 /** 設計書 3.1〜3.3 の表（変更後の名前）。schema がこれを漏れなく持つ事を確かめる。 */
 const QUERY_FIELDS = [
-  "sessions", "session", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "rcStatus", "terminalOutputSince",
+  "sessions", "session", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode",
-  "restartSession", "replyWorker","terminalInput", "terminalResize", "attachToSession",
+  "restartSession", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval",
 ];
-const SUBSCRIPTION_FIELDS = ["sessionsChanged", "sessionMessage", "terminalOutput", "remotesChanged", "centerStatus"];
+const SUBSCRIPTION_FIELDS = ["sessionsChanged", "sessionMessage", "terminalOutput", "remotesChanged", "centerStatus", "approvalsChanged"];
 
 async function boot(extra: { bind?: string; withGraphql?: boolean } = {}) {
   const config = parseConfig({}, "/tmp/c.json");

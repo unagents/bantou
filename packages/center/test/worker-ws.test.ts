@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WebSocket } from "ws";
-import { attachWorkerWs, createWorkerTracker, parseWorkerLines, tokenMatches, workerHostOf, workerWsUrl, WORKER_WS_PATH, SILENT_MS } from "../src/worker-ws.js";
+import { attachWorkerWs, createWorkerTracker, parseWorkerLines, tokenMatches, workerHostOf, workerTokenOf, workerWsUrl, WORKER_WS_PATH, SILENT_MS } from "../src/worker-ws.js";
 
 const TOKEN = "test-token-123456";
 
@@ -87,14 +87,14 @@ test("workerHostOf: ws と同じ元（publicHost 優先、無ければ loopback�
 });
 
 test("workerWsUrl: publicHost 優先。無ければ bind（loopback・wildcard 以外）。どちらも無ければ undefined。IPv6 は []、token は encode", () => {
-  assert.equal(workerWsUrl({ bind: "127.0.0.1", port: 7910, token: "t", publicHost: "10.0.0.5" }), `ws://10.0.0.5:7910${WORKER_WS_PATH}?token=t`);
-  assert.equal(workerWsUrl({ bind: "192.168.1.9", port: 7910, token: "a b" }), `ws://192.168.1.9:7910${WORKER_WS_PATH}?token=a%20b`);
+  assert.equal(workerWsUrl({ bind: "127.0.0.1", port: 7910, token: "t", publicHost: "10.0.0.5" }), `ws://10.0.0.5:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
+  assert.equal(workerWsUrl({ bind: "192.168.1.9", port: 7910, token: "a b" }), `ws://192.168.1.9:7910${WORKER_WS_PATH}?token=${workerTokenOf("a b")}`);
   assert.equal(workerWsUrl({ bind: "127.0.0.1", port: 7910, token: "t" }), undefined);
   assert.equal(workerWsUrl({ bind: "localhost", port: 7910, token: "t" }), undefined);
   assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t" }), undefined);
   assert.equal(workerWsUrl({ bind: "::", port: 7910, token: "t" }), undefined);
-  assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t", publicHost: "center.example" }), `ws://center.example:7910${WORKER_WS_PATH}?token=t`);
-  assert.equal(workerWsUrl({ bind: "::1", port: 7910, token: "t", publicHost: "fd00::5" }), `ws://[fd00::5]:7910${WORKER_WS_PATH}?token=t`);
+  assert.equal(workerWsUrl({ bind: "0.0.0.0", port: 7910, token: "t", publicHost: "center.example" }), `ws://center.example:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
+  assert.equal(workerWsUrl({ bind: "::1", port: 7910, token: "t", publicHost: "fd00::5" }), `ws://[fd00::5]:7910${WORKER_WS_PATH}?token=${workerTokenOf("t")}`);
 });
 
 test("ws の口: token が合えば接続でき、1 行 = 1 text frame（連続も）で書かれた parent-id の最後の書き込みを記録する", async () => {

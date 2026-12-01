@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { GraphQLError } from "graphql";
 import { createYoga } from "graphql-yoga";
+import { clientIdentityOf } from "../client-identity.js";
 import { GRAPHQL_PATH } from "../http.js";
 import { LAUNCHER_HEADER, launcherMatches } from "../launcher.js";
 import type { Logger } from "../log.js";
@@ -29,7 +30,10 @@ export function createGraphqlHandler(services: GraphqlServices, log: Logger, opt
     graphiql: false,
     landingPage: false,
     // token の検査は http.ts が済ませている。起動元かどうかは /mcp と同じ鍵の比較（launcher.ts）
-    context: ({ req }) => ({ services, launcher: launcherMatches(req.headers[LAUNCHER_HEADER], opts.launcherKey) }),
+    context: ({ req }) => {
+      const client = clientIdentityOf(req);
+      return { services, launcher: launcherMatches(req.headers[LAUNCHER_HEADER], opts.launcherKey), ...(client ? { client } : {}) };
+    },
     // yoga 自身の log は使わない（console に出る）。想定外の error は mask する時に center の log へ残す
     logging: false,
     maskedErrors: {

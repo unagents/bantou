@@ -42,6 +42,8 @@ import { createResessioner } from "./resession.js";
 import { cancelOnSessionEvents, createRestartChecker } from "./restart-check.js";
 import { createCenterMemoryEvents } from "./memory-events.js";
 import { expandEnvRefs } from "./mcp-server-def.js";
+import { createApprovals } from "./approvals.js";
+import { createApprovalNotifier } from "./approval-notify.js";
 import { capSessionName } from "./session-name.js";
 
 /** 強制終了の猶予に足す余裕（stop は SIGTERM 待ち stopGraceMs の後、SIGKILL 待ちで最大 5 秒）。 */
@@ -149,16 +151,20 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     ...(config.remoteControl.model ? { model: config.remoteControl.model } : {}),
     log,
   });
+  // 承認の台帳（状態 dir の approvals.jsonl。追記だけ。再起動をまたいで残る）。知らせは link の準備ができてから使う（呼ばれる時に参照する）
+  const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
+  let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
   const resessionPending = (name: string): boolean => resession.pending(name);
-  const restartCheck = createRestartChecker({ core, resessionPending, log });
+  const restartCheck = createRestartChecker({ core, resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
   // 印を付けたまま止まった・眠った・消えた・リセッションで起動し直した session の印を外す（U2 の A）
   cancelOnSessionEvents(events, restartCheck);
   const sessions = createSessionManager({
     config,
     events,
     // app 再起動後の状況確認: restore() が起こす直前に印を付け、起動に失敗したら外す（設計は docs/design/app-restart-check.md）
+    onDeleted: (name) => approvals.sessionRemoved(name),
     onRestoreStart: (name) => restartCheck.arm(name),
     onRestoreFail: (name) => restartCheck.cancel(name),
     activity: (name, startedAt, running) => activityTracker.get(name, startedAt, running),
@@ -218,6 +224,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       return vals.filter((v) => v.length >= 4);
     },
     core,
+    firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
     dir: join(stateDir, "handoffs"),
     log,
   });
@@ -235,6 +242,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     serversOf: (owner) => sessions.serversOf(owner),
     memoryEvents,
   });
+
+  // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の push）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
+  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), core, log });
 
   let closing = false;
   let http: HttpHandle | null = null;
@@ -282,7 +292,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   process.stderr.on("error", () => {});
   process.stdout.on("error", () => {});
 
-  const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession });
+  const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession, approvals });
   if (args.transport === "http") {
     // config に token が無い起動（bantou-center の本番。client は鍵で繋ぐ）は、center 自身が使う token を state dir に 1 度作って使う。client には渡さない
     if (!config.token) config.token = await ensureInternalToken(join(stateDir, "internal-token"));
@@ -298,7 +308,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       createServer: (launcher) => makeServer(launcher === true),
       ...(launcherKey ? { launcherKey } : {}),
       schemas: schemaSourceFromFile(join(stateDir, "center-settings.json"), log),
-      createSessionServer: (owner) => createSessionMcpServer({ remotes, link, owner, resession }),
+      createSessionServer: (owner) => createSessionMcpServer({ remotes, link, owner, resession, approvals }),
       sessionAuth: sessionTokens,
       workerTracker: tracker,
       onStatusLine: (name, payload) => {
@@ -313,6 +323,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         // 外部記憶へ（応答を待たない。キューに積むだけ）
         if (s && (s.state === "starting" || s.state === "connected")) memoryEvents.onHook(name, payload);
         // app 再起動後の状況確認の最初の入力。リセッションの deliver は印を同期で消すので、必ず resession より先に呼ぶ
+        // 他の最初の入力（app 再起動の確認・リセッション）が引き受ける時は、承認の知らせ直しはその入力に足される。引き受けが無い起動し直しだけ、ここで単独で知らせる（先に判定する。onHook が印を消す）
+        const firstInputOwned = restartCheck.pending(name) || resession.pending(name);
+        if (s && (s.state === "starting" || s.state === "connected")) approvalNotifier?.onHook(name, payload, firstInputOwned);
         if (s && (s.state === "starting" || s.state === "connected")) restartCheck.onHook(name, payload);
         // リセッション待ちの session の Stop で再起動、起動し直した SessionStart で最初の入力（Stop の応答は先に返る。実行は次の tick）
         if (s && (s.state === "starting" || s.state === "connected")) resession.onHook(name, payload);
@@ -320,7 +333,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       core,
       events,
       graphql: createGraphqlHandler(
-        { config, supervisor, link, sessions, resession, remotes, login, core, events, ...(config.workspace ? { workspace: config.workspace } : {}), log },
+        { config, supervisor, link, sessions, resession, remotes, login, core, events, approvals, ...(config.workspace ? { workspace: config.workspace } : {}), log },
         log,
         launcherKey ? { launcherKey } : {},
       ),

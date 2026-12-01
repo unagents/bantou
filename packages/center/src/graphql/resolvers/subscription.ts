@@ -110,6 +110,9 @@ const fields: Record<string, SubscriptionField> = {
         }),
       ),
   },
+  approvalsChanged: {
+    subscribe: (_p, _a, { services }) => listen((emit) => services.approvals.subscribe(emit)),
+  },
   // center 自身の状態。購読した時点の状態を 1 つ返し、以降は client が切るまで開いておく（center が止まれば接続が切れる）。
   // authRequired は center 単位の認証状態を持たないので null（nullable）。
   centerStatus: {

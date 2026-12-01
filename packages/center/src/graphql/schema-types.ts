@@ -273,4 +273,55 @@ export const typeDefs = /* GraphQL */ `
     running: Boolean!
     authRequired: Boolean
   }
+
+  """ 承認の状態（docs/design/approval-via-center.md 3.1）。asked → approved / rejected → acted / declined。withdrawn = cap が取り下げ。revoked = 利用者が取り消し。 """
+  enum ApprovalStatus {
+    asked
+    approved
+    rejected
+    acted
+    declined
+    withdrawn
+    revoked
+  }
+
+  """ 確定・取り消しをした client。kind = 鍵の種類（desktop / mcp）、id = 鍵の識別（鍵そのものではない）。 """
+  type ApprovalClient {
+    kind: String!
+    id: String!
+  }
+
+  """ 承認の台帳の 1 件。問い・選択肢・対象は center の台帳の原文（画面はこれを出す）。 """
+  type Approval {
+    id: String!
+    """ 問いを出した session。 """
+    session: String!
+    question: String!
+    options: [String!]!
+    """ 操作の種類（merge・publish など）。 """
+    operation: String!
+    """ 対象（repo・branch・commit など。値は文字列）。 """
+    target: JSON!
+    """ 問い・選択肢・操作・対象の要約値（SHA-256）。 """
+    digest: String!
+    status: ApprovalStatus!
+    askedAt: String!
+    """ 確定で選ばれた選択肢。 """
+    option: String
+    resolvedBy: ApprovalClient
+    resolvedAt: String
+    revokedBy: ApprovalClient
+    revokedAt: String
+    withdrawnAt: String
+    """ cap の ack（着手 / 拒む）の時刻。 """
+    ackedAt: String
+    """ cap が拒んだ理由の種類（mismatch / superseded / unclear / safety / blocked）。 """
+    declineReason: String
+  }
+
+  """ 問いの増減・状態の変化。reason = 増えた時は asked、ほかは変わった後の状態。 """
+  type ApprovalChange {
+    reason: ApprovalStatus!
+    approval: Approval!
+  }
 `;

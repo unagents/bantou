@@ -11,5 +11,7 @@ export const subscriptionTypeDefs = /* GraphQL */ `
     remotesChanged: SessionsChanged!
     """ center 自身の状態。 """
     centerStatus: CenterStatus!
+    """ 承認の問いの増減・状態の変化（asked・approved・rejected・acted・declined・withdrawn・revoked）。 """
+    approvalsChanged: ApprovalChange!
   }
 `;

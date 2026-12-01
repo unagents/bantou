@@ -28,6 +28,8 @@ export interface RestartCheckDeps {
   /** リセッション待ちか（`resession.pending`）。true なら確認は送らない。 */
   resessionPending: (session: string) => boolean;
   log: Logger;
+  /** 最初の入力の後ろに足す文（承認の台帳の知らせ直し。approval-notify.ts）。1 行にして足す。 */
+  suffix?: (session: string) => { text: string; sent: () => void } | undefined;
   /** 本文を送ってから Enter を送るまでの間（ms）。既定 400（リセッションと同じ）。 */
   submitDelayMs?: number;
 }
@@ -45,7 +47,9 @@ export function createRestartChecker(deps: RestartCheckDeps): RestartChecker {
       return;
     }
     try {
-      await submitFirstInput(core, session, RESTART_CHECK_TEXT, submitDelayMs);
+      const extra = deps.suffix?.(session);
+      await submitFirstInput(core, session, extra ? `${RESTART_CHECK_TEXT} ${extra.text.replace(/\s*\n\s*/g, " ")}` : RESTART_CHECK_TEXT, submitDelayMs);
+      extra?.sent();
       log(`app 再起動の確認の最初の入力を送った: session=${session}`);
     } catch (e) {
       log(`app 再起動の確認の最初の入力を送れない: session=${session} ${e instanceof Error ? e.message : String(e)}`);

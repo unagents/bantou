@@ -21,5 +21,11 @@ export const mutationTypeDefs = /* GraphQL */ `
     terminalResize(session: String!, cols: Int!, rows: Int!): Boolean!
     """ 画像の添付（#7 の形が決まるまでの仮の入力。dataB64 + type）。 """
     attachToSession(session: String!, type: String!, dataB64: String!): AttachmentResult!
+    """ 承認の確定: 選択肢を 1 つ選ぶ（approved）。承認用の鍵（desktop の種類）だけが呼べる（mcp の種類の鍵は FORBIDDEN）。状態が asked の時だけ受け、決まっていれば ALREADY_RESOLVED（複数の desktop では最初の 1 つで決まる）。 """
+    resolveApproval(id: String!, option: String!): Approval!
+    """ 承認の確定: 却下（rejected）。呼べる鍵・状態の条件は resolveApproval と同じ。 """
+    rejectApproval(id: String!): Approval!
+    """ 承認済み（着手後を含む）の取り消し（revoked）。呼べる鍵は resolveApproval と同じ。着手前なら止まる。着手後は cap に知らせるだけで、巻き戻しは cap が改めて問う。 """
+    revokeApproval(id: String!): Approval!
   }
 `;

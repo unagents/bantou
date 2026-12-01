@@ -1,4 +1,5 @@
 import { GraphQLError } from "graphql";
+import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
 import { packageVersion } from "../../server.js";
 import { SESSION_NAME } from "../../sessions.js";
@@ -82,4 +83,12 @@ export const queryResolvers: Record<string, Resolver> = {
     unsub();
     return { chunks, reset };
   },
+
+  pendingApprovals: (_p, _a, { services }) => services.approvals.list({ status: ["asked"] }),
+
+  approvals: (_p, args, { services }) =>
+    services.approvals.list({
+      ...(typeof args.session === "string" ? { session: args.session } : {}),
+      ...(Array.isArray(args.status) ? { status: args.status as ApprovalStatus[] } : {}),
+    }),
 };

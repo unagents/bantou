@@ -130,6 +130,8 @@ export interface ResessionDeps {
   cancelRestartCheck?: (session: string) => void;
   /** 最初の入力の本文を送ってから Enter を送るまでの間（ms）。既定 400。 */
   submitDelayMs?: number;
+  /** 最初の入力の後ろに足す文（承認の台帳の知らせ直し。approval-notify.ts）。無ければ足さない。別の入力は送らない。 */
+  firstInputSuffix?: (session: string) => { text: string; sent: () => void } | undefined;
   /** 再起動を始めるまでの間。既定は setImmediate（Stop の応答を返した後）。 */
   defer?: (fn: () => void) => void;
 }
@@ -251,9 +253,11 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     const result = await (mark.fetched ?? fetchHandoff(session, mark));
     const what = mark.kind === "wake" ? "スリープの起床" : "リセッション";
     if (!result.ok) log(`${what}の引継ぎを取り出せない: session=${session} id=${mark.id} stored=${mark.stored} ${result.reason}`);
-    const text = firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(session), result, kind: mark.kind });
+    const suffix = deps.firstInputSuffix?.(session);
+    const text = firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(session), result, kind: mark.kind }) + (suffix ? `\n${suffix.text}` : "");
     try {
       await submitFirstInput(deps.core, session, text, submitDelayMs);
+      suffix?.sent();
       const rec = records.get(session);
       if (result.ok && rec && rec.id === mark.id) {
         const done = { ...rec, deliveredAt: new Date(now()).toISOString() };

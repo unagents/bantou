@@ -489,6 +489,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     now: () => state.clock,
     submitDelayMs: 1,
     defer: (fn) => fn(),
+    ...(over.firstInputSuffix ? { firstInputSuffix: over.firstInputSuffix } : {}),
   });
   return { res, state, logs, inputs, saves, restarts: () => restarts };
 }
@@ -1128,4 +1129,21 @@ test("firstInputText: kind=wake は先頭の語が「スリープから起こし
   assert.ok(ok.includes("スリープから起こした") && ok.includes("--- 引継ぎ ---\n本文\n--- ここまで ---") && !ok.includes("リセッションで"));
   const ng = firstInputText({ id: "c1:x", stored: "file", session: "s", file: "/d/s.json", result: { ok: false, reason: "R" }, kind: "wake" });
   assert.ok(ng.includes("スリープから起こした") && ng.includes("取り出せなかった: R") && !ng.includes("\n"));
+});
+
+test("firstInputSuffix: リセッションの最初の入力の後ろに足され（別の入力は送らない）、送れた後に sent が呼ばれる", async () => {
+  let sent = 0;
+  const u = unit({ firstInputSuffix: () => ({ text: "[bantou] 承認の台帳に動きがある（id=x）", sent: () => void sent++ }) });
+  await u.res.request("pm1", HANDOFF);
+  u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
+  u.res.onHook("pm1", hookOf("Stop"));
+  await until(() => u.restarts() === 1);
+  assert.equal(sent, 0);
+  u.res.onHook("pm1", hookOf("SessionStart", { source: "startup" }));
+  await until(() => u.inputs.length === 2);
+  assert.ok(u.inputs[0]!.includes("仕掛かり: x") && u.inputs[0]!.includes("承認の台帳に動きがある（id=x）"));
+  assert.equal(u.inputs[1], "\r");
+  await until(() => sent === 1);
+  await sleep(30);
+  assert.equal(u.inputs.length, 2, "知らせのための別の入力は送らない");
 });

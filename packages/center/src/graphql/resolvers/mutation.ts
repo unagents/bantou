@@ -1,5 +1,6 @@
 import { GraphQLError } from "graphql";
 import { z } from "zod";
+import { ApprovalError, type ApprovalClient, type ApprovalErrorCode } from "../../approvals.js";
 import { ATTACHMENT_TYPES, AttachmentError, MAX_ATTACHMENT_BYTES, matchesMagic, mediaType, saveAttachment } from "../../attachments.js";
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
@@ -180,4 +181,33 @@ export const mutationResolvers: Record<string, Resolver> = {
         throw new Error("保存に失敗した");
       }
     }),
+
+  // 承認の確定・取り消し。承認用の鍵（desktop の種類）だけ。session の token は /graphql を通らず、mcp の種類の鍵はここで断る
+  resolveApproval: (_p, args, ctx) =>
+    approvalCall(ctx, (client) => ctx.services.approvals.resolve(String(args.id), String(args.option), client)),
+  rejectApproval: (_p, args, ctx) => approvalCall(ctx, (client) => ctx.services.approvals.reject(String(args.id), client)),
+  revokeApproval: (_p, args, ctx) => approvalCall(ctx, (client) => ctx.services.approvals.revoke(String(args.id), client)),
 };
+
+const APPROVAL_CODES: Record<ApprovalErrorCode, string> = {
+  NOT_FOUND: "NOT_FOUND",
+  ALREADY_RESOLVED: "ALREADY_RESOLVED",
+  BAD_STATE: "OPERATION_FAILED",
+  BUSY: "OPERATION_FAILED",
+  BAD_INPUT: "BAD_USER_INPUT",
+  CORRUPT: "OPERATION_FAILED",
+};
+
+/** 確定・取り消しの入口。鍵の種類が desktop でなければ断る（素性が無い時も断る）。台帳の error は理由つきで返す。 */
+async function approvalCall(ctx: GraphqlContext, fn: (client: ApprovalClient) => Promise<unknown>): Promise<unknown> {
+  const client = ctx.client;
+  if (!client || client.kind !== "desktop") {
+    throw new GraphQLError("承認の確定・取り消しは承認用の鍵（desktop の種類）だけが呼べる", { extensions: { code: "FORBIDDEN" } });
+  }
+  try {
+    return await fn({ kind: client.kind, id: client.id });
+  } catch (e) {
+    if (e instanceof ApprovalError) throw new GraphQLError(e.message, { extensions: { code: APPROVAL_CODES[e.code] } });
+    throw e;
+  }
+}

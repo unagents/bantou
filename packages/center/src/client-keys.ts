@@ -63,16 +63,24 @@ export async function ensureInternalToken(file: string): Promise<string> {
   return t;
 }
 
+/** 鍵の種類（docs/design/approval-via-center.md 8.1・8.2）。desktop = 承認の確定・取り消しを呼べる。mcp = MCP の道具として使う session 用（呼べない）。 */
+export type KeyKind = "desktop" | "mcp";
+export const KEY_KINDS: readonly KeyKind[] = ["desktop", "mcp"];
+
 export interface ClientKeys {
-  /** 新しい鍵を発行して覚える（鍵そのものは返り値だけ。保存するのは hash）。 */
-  issue(): Promise<string>;
+  /** 新しい鍵を発行して覚える（鍵そのものは返り値だけ。保存するのは hash）。kind を省くと desktop（今の呼び方のまま）。 */
+  issue(kind?: KeyKind): Promise<string>;
   /** `Authorization: Bearer <鍵>` が発行済みの鍵か。 */
   verify(header: string | undefined): boolean;
+  /** 発行済みの鍵なら種類と識別（hash の先頭。鍵そのものではない）。無ければ undefined。 */
+  identify(header: string | undefined): { kind: KeyKind; id: string } | undefined;
 }
 
 interface KeyRecord {
   hash: string;
   issuedAt: string;
+  /** 無い記録（この項目を足す前に発行した鍵）は desktop として読む。 */
+  kind?: KeyKind;
 }
 
 const hashOf = (s: string): string => createHash("sha256").update(s).digest("hex");
@@ -81,25 +89,29 @@ const hashOf = (s: string): string => createHash("sha256").update(s).digest("hex
 export async function createClientKeys(file: string, log: Logger): Promise<ClientKeys> {
   const store = createJsonListStore<KeyRecord>(file, log);
   const records = (await store.load()).filter((r) => typeof r?.hash === "string");
-  const hashes = new Set(records.map((r) => r.hash));
+  const kinds = new Map<string, KeyKind>(records.map((r) => [r.hash, r.kind === "mcp" ? "mcp" : "desktop"]));
   let chain: Promise<unknown> = Promise.resolve();
+  const identify = (header: string | undefined): { kind: KeyKind; id: string } | undefined => {
+    if (!header?.startsWith("Bearer ")) return undefined;
+    const hash = hashOf(header.slice("Bearer ".length));
+    const kind = kinds.get(hash);
+    return kind ? { kind, id: `key-${hash.slice(0, 8)}` } : undefined;
+  };
   return {
-    issue() {
+    issue(kind = "desktop") {
       const key = randomBytes(32).toString("hex");
       const hash = hashOf(key);
       // 保存に成功してから鍵を渡す（渡した鍵が再起動で消えない）。書込は順番に行う
       const done = chain.then(async () => {
-        records.push({ hash, issuedAt: new Date().toISOString() });
+        records.push({ hash, issuedAt: new Date().toISOString(), kind });
         await store.save(records);
-        hashes.add(hash);
+        kinds.set(hash, kind);
         return key;
       });
       chain = done.catch(() => {});
       return done;
     },
-    verify(header) {
-      if (!header?.startsWith("Bearer ")) return false;
-      return hashes.has(hashOf(header.slice("Bearer ".length)));
-    },
+    verify: (header) => identify(header) !== undefined,
+    identify,
   };
 }
