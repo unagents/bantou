@@ -484,7 +484,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         <!-- Everything below is this host's center: hidden (not reset) while it is off. -->
         <div v-if="settings.enabled" class="flex flex-col gap-4" data-testid="center-own-section">
         <p v-if="attached" class="text-cork-muted text-xs" data-testid="center-attached-fields-note">
-          今つないでいるのは bantou-center の center なので、この app が起こす center の項目（port・IP・token・workspace・claudePath）は変えられない。bantou-center の設定は、その menu bar の「設定の file を開く」で変える
+          今つないでいるのは bantou-center の center なので、この app が起こす center の項目（port・IP・token・workspace・claudePath）は変えられない。bantou-center の設定は、その menu bar の「設定」で変える
         </p>
         <fieldset :disabled="attached" class="min-w-0" data-testid="center-own-port-fields">
         <div class="flex gap-3">
