@@ -94,6 +94,12 @@ second `bantou-core` on the shared broker.
 
 ## center（sidecar）
 
+center の起動の形は 2 つある（`docs/design/center-graphql-server.md`、手順は `docs/ops/center-server.md`）。この節は desktop が裏で起こす形（(a)）。もう 1 つは `bantou-center.app` が常駐させる形（(b)。`packages/center-app/`）で、desktop は「center を起動する」を OFF にして、設定の「server の center に接続」に IP を入れてつなぐ（port は center 側で変えた時だけ。初回の接続で center が渡す鍵を desktop が覚える）。
+
+- 起動前の確認: desktop は center を起こす前に自分の port を見る。center が既に居れば（同じ Mac の bantou-center）起こさずにそれへつなぎ、状態は `attached` になる。その center が居なくなって port が 20 秒空き続ければ、自分の center を起こす。他の program が port を使っていれば、理由を出して起こさない。
+- port は `--port` ではなく `center.json` の `port` に書いて渡す。
+- 画面のデータは GraphQL だけで取る（Rust 側は `center_graphql_fetch` で center へ送るだけ）。下の項目のうち `center_call`・`session_list` の cache・`/events` の購読・端末の出力の中継など、Rust が center の MCP / HTTP を直接呼ぶ記述は以前の版の物で、今は無い。
+
 `packages/center` を `bun build --compile` した単体バイナリを sidecar（`bundle.externalBin`）として同梱し、アプリが起動・停止する。
 
 - ビルド: `bun run build:sidecar`。出力は `src-tauri/binaries/bantou-center-<rust-triple>`（git 管理外）。`--target <rust-triple>` で指定、無ければ環境変数 `TAURI_ENV_TARGET_TRIPLE`、それも無ければ `rustc -vV` の host。`tauri build` は `beforeBuildCommand` で自動実行する。

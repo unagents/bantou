@@ -9,7 +9,8 @@
 - `docs/`: 共通資料。`concept.md`（概念、設計判断の前提） / `protocol.md` / `handoff.md`。
 - `packages/memory/`: 外部記憶（Nuxt 4 + MCP server、PostgreSQL + pgvector）。設計は `docs/design/external-memory.md` / `memory-design.md`。
 - `packages/plugin/`: work session に配る Claude Code plugin `bantou`。
-- center は desktop に sidecar 同梱（packages/center を bun build --compile、packages/desktop/scripts/build-sidecar.ts）。
+- center は app に同梱（packages/center を bun build --compile、packages/desktop/scripts/build-sidecar.ts）。起動の形は 2 つ: desktop が裏で起こす形（(a)。`packages/desktop/src-tauri/src/center.rs`）と、窓の無い `bantou-center.app` が launchd に常駐する形（(b)。`packages/center-app/`）。設計は `docs/design/center-graphql-server.md`、手順と移行は `docs/ops/center-server.md`。
+- `packages/center-app/`: bantou-center.app（窓なし。center を子 process で起動し、launchd に自己登録する）。
 
 ## desktop と server の関係
 
