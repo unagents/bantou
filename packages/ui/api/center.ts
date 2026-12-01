@@ -1,7 +1,7 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, Q_CENTER_LAUNCHER, Q_CENTER_SETTINGS, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
-import type { CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterParsedConnect, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
+import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, Q_CENTER_SETTINGS, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
+import type { CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
 
