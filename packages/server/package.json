@@ -21,7 +21,7 @@
     "build": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
     "dev": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build && node bin/bantou.mjs",
     "prepack": "node scripts/copy-protocol.mjs && node scripts/gen-instructions.mjs && nuxt build",
-    "test": "node --import tsx --test \"test/**/*.test.ts\"",
+    "test": "node --import tsx --test --test-timeout=60000 \"test/**/*.test.ts\"",
     "typecheck": "nuxt prepare && tsc --noEmit -p tsconfig.json"
   },
   "engines": {

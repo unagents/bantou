@@ -15,7 +15,7 @@
     "build": "node scripts/gen-instructions.mjs && tsc",
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
     "dev": "node --import tsx src/cli.ts",
-    "test": "node --import tsx --test test/*.test.ts",
+    "test": "node --import tsx --test --test-timeout=60000 test/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "e2e": "node --import tsx scripts/e2e.ts"
   },
