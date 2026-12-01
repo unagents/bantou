@@ -163,8 +163,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const sessions = createSessionManager({
     config,
     events,
-    // app 再起動後の状況確認: restore() が起こす直前に印を付け、起動に失敗したら外す（設計は docs/design/app-restart-check.md）
     onDeleted: (name) => approvals.sessionRemoved(name),
+    onRenamed: (from, to) => approvals.sessionRenamed(from, to),
+    // app 再起動後の状況確認: restore() が起こす直前に印を付け、起動に失敗したら外す（設計は docs/design/app-restart-check.md）
     onRestoreStart: (name) => restartCheck.arm(name),
     onRestoreFail: (name) => restartCheck.cancel(name),
     activity: (name, startedAt, running) => activityTracker.get(name, startedAt, running),

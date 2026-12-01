@@ -28,6 +28,8 @@ export interface Approval {
   withdrawnAt: string | null;
   ackedAt: string | null;
   declineReason: string | null;
+  /** When the session that asked was deleted (the cap cannot answer any more). null: it exists (or the center does not say). */
+  sessionGoneAt?: string | null;
 }
 
 /** `approvalsChanged`: `reason` is `asked` for a new question, otherwise the status the entry changed to. `null` approval = read again (the stream (re)opened). */

@@ -61,7 +61,8 @@ type LedgerEvent =
   | { type: "withdrawn"; at: string; id: string }
   | { type: "acked"; at: string; id: string; ack: "acted" | "declined"; reason?: DeclineReason }
   | { type: "notified"; at: string; id: string; status: ApprovalStatus }
-  | { type: "session_gone"; at: string; id: string };
+  | { type: "session_gone"; at: string; id: string }
+  | { type: "session_renamed"; at: string; id: string; to: string };
 
 export type ApprovalErrorCode = "NOT_FOUND" | "ALREADY_RESOLVED" | "BAD_STATE" | "BUSY" | "BAD_INPUT" | "CORRUPT";
 
@@ -113,6 +114,8 @@ export interface Approvals {
   revoke(id: string, by: ApprovalClient): Promise<ApprovalRecord>;
   /** session が消された（削除）。その session の待ちの問いを withdrawn にし、全部の件に「session が消えた」印を追記する（行は消さない）。同じ名前で作り直した session には届かず、check にも合わない。 */
   sessionRemoved(session: string): Promise<void>;
+  /** session の名前が変わった。その session の件（消された印の無い物）を新しい名前へ付け替える行を追記する（行は消さない）。付け替えた後、元の名前を別の session が使っても、前の件は届かない・check に合わない（設計書 8.1）。 */
+  sessionRenamed(from: string, to: string): Promise<void>;
   /** 知らせた事を記録する（知らせ直しの判定）。 */
   markNotified(id: string, status: ApprovalStatus): Promise<void>;
   list(filter?: { session?: string; status?: readonly ApprovalStatus[] }): ApprovalRecord[];
@@ -165,6 +168,8 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         return ok((o.ack === "acted" || (o.ack === "declined" && (DECLINE_REASONS as readonly unknown[]).includes(o.reason))));
       case "session_gone":
         return ok(true);
+      case "session_renamed":
+        return ok(isStr(o.to));
       case "notified":
         return ok(isStr(o.status) && (APPROVAL_STATUSES as readonly string[]).includes(o.status));
       default:
@@ -210,6 +215,9 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         break;
       case "session_gone":
         r.sessionGoneAt = e.at;
+        break;
+      case "session_renamed":
+        r.session = e.to;
         break;
     }
     return r;
@@ -385,11 +393,20 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
       exclusive(async () => {
         for (const r of [...records.values()]) {
           if (r.session !== session || r.sessionGoneAt !== undefined) continue;
-          if (r.status === "asked") {
-            await commit({ type: "withdrawn", at: stamp(), id: r.id });
-            emit("withdrawn", r);
-          }
+          if (r.status === "asked") await commit({ type: "withdrawn", at: stamp(), id: r.id });
           await commit({ type: "session_gone", at: stamp(), id: r.id });
+          // 印を付けた件ごとに知らせる（画面は「session は削除済み」へ変える。待ちだった件は withdrawn として届く）
+          emit(r.status, r);
+        }
+      }),
+
+    sessionRenamed: (from, to) =>
+      exclusive(async () => {
+        if (from === to) return;
+        for (const r of [...records.values()]) {
+          if (r.session !== from || r.sessionGoneAt !== undefined) continue;
+          await commit({ type: "session_renamed", at: stamp(), id: r.id, to });
+          emit(r.status, r);
         }
       }),
 

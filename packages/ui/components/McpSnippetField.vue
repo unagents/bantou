@@ -4,7 +4,7 @@ import type { CenterConnectSnippets } from "../types";
 
 // The connection snippet for a session that uses the center as an MCP tool (design 8.1 #11): it carries a key of the `mcp` kind,
 // which cannot resolve an approval. The key is asked from the center (`POST /auth/key`) only when the user presses the button, and
-// kept for this token: keys are not revoked, so a key is not made again for a changed IP or a reopened dialog.
+// kept for this token while the app runs (in memory; an app restart makes a new one): keys are not revoked, so a key is not made again for a changed IP or a reopened dialog.
 const props = defineProps<{ bind: string; port: number; token: string; /** why the key cannot be asked now (the center in use is not answering, a draft is invalid); null: it can */ unavailable: string | null }>();
 const toast = useToast();
 
@@ -66,7 +66,7 @@ async function copy(text: string) {
 <template>
   <UFormField
     label="MCP 用の接続設定"
-    description="center を MCP の道具として使う session（Claude Code など）に貼る。承認の確定はできない鍵。作った鍵は失効できない"
+    description="center を MCP の道具として使う session（Claude Code など）に貼る。承認の確定はできない鍵。作った鍵は失効できない。app を起動し直すと作り直しになる"
   >
     <div class="flex flex-col gap-2" data-testid="center-mcp-snippet-field">
       <div v-if="!snippets">

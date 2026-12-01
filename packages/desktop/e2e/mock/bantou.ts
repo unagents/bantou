@@ -133,6 +133,16 @@ export class MockBantou {
   private approvalRace = new Map<string, string>();
   /** Keys minted by `center_connect_snippets` with kind "mcp" (`POST /auth/key`). */
   mcpKeysMinted = 0;
+  /** The `kind` the center's answer to a request for an `mcp` key carries (`POST /auth/key` → `{ key, kind }`). null: none (a center before it); the host app then refuses the key. */
+  mcpKeyAnswerKind: string | null = "mcp";
+  /** The center has no approval ledger (a version before it): the documents fail GraphQL validation. */
+  approvalsUnsupported = false;
+  /** The center does not say the kind of the caller's key (`centerInfo.clientKind`, a version before it). */
+  clientKindUnsupported = false;
+  /** `approvalsChanged` was subscribed to while `approvalsUnsupported` / refused: how many times a stream was opened. */
+  approvalStreamOpens = 0;
+  /** Ids whose next revoke loses to another client (it revoked first): the press answers an error and the ledger says `revoked`. */
+  private revokeRace = new Set<string>();
   /** Merged into the `broker_status` result (seed.broker). */
   brokerOverride: Partial<BrokerStatus> = {};
   sent: { to: string; text: string }[] = [];
@@ -287,6 +297,7 @@ export class MockBantou {
       withdrawnAt: null,
       ackedAt: null,
       declineReason: null,
+      sessionGoneAt: null,
       ...a,
     };
     this.approvals.push(entry);
@@ -304,6 +315,11 @@ export class MockBantou {
   /** The next press on `id` loses: another desktop chose `option` first, without the stream telling this one yet. */
   approvalRaceOnce(id: string, option: string) {
     this.approvalRace.set(id, option);
+  }
+
+  /** The next revoke of `id` loses: another client revoked it first, without the stream telling this one yet. */
+  approvalRevokeRaceOnce(id: string) {
+    this.revokeRace.add(id);
   }
 
   /** The approval stream drops and reconnects (the client reads the ledger again when it reopens). */
@@ -541,7 +557,12 @@ export class MockBantou {
         const ext = String(v.type).replace(/^image\//, "").replace("jpeg", "jpg");
         return { attachToSession: { path: `/ws/${session}/attachments/20261104-024500-${String(++this.attachSeq).padStart(2, "0")}.${ext}`, bytes: size } };
       }
+      case "ApprovalClientKind": {
+        if (this.clientKindUnsupported) throw new MockGqlError('Cannot query field "clientKind" on type "CenterInfo".', "GRAPHQL_VALIDATION_FAILED");
+        return { centerInfo: { clientKind: this.approvalKeyKind } };
+      }
       case "Approvals": {
+        if (this.approvalsUnsupported) throw new MockGqlError('Cannot query field "pendingApprovals" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         const all = structuredClone(this.approvals);
         return { pendingApprovals: all.filter((a) => a.status === "asked"), approvals: all };
       }
@@ -561,6 +582,10 @@ export class MockBantou {
           throw new MockGqlError(`既に決まっている: ${id}（状態 approved）`, "ALREADY_RESOLVED");
         }
         const me = { kind: "desktop", id: "mock-desktop" };
+        if (op === "RevokeApproval" && this.revokeRace.delete(id)) {
+          Object.assign(e, { status: "revoked", revokedAt: now, revokedBy: { kind: "desktop", id: "other-desktop" } });
+          throw new MockGqlError(`取り消せるのは承認済み（着手後を含む）の件だけ（状態 revoked）`, "OPERATION_FAILED");
+        }
         if (op === "RevokeApproval") {
           if (e.status !== "approved" && e.status !== "acted") throw new MockGqlError(`取り消せない状態: ${String(e.status)}`, "OPERATION_FAILED");
           Object.assign(e, { status: "revoked", revokedAt: now, revokedBy: me });
@@ -784,6 +809,8 @@ export class MockBantou {
       case "center_connect_snippets": {
         const { bind, port, token, kind } = args as { bind: string; port: number; token: string; kind?: string };
         // kind "mcp": the center makes a key of the `mcp` kind (`POST /auth/key`) and the snippets carry it, not the token.
+        // A center that does not say `kind: "mcp"` is an old one (it ignored the body): the host app refuses its key.
+        if (kind === "mcp" && this.mcpKeyAnswerKind !== "mcp") throw "center の版が古い: MCP 用の鍵（kind: mcp）として出した鍵か確かめられない。center を新しい版にしてから、もう一度作る";
         const key = kind === "mcp" ? `mock-mcp-key-${String(++this.mcpKeysMinted).padStart(20, "0")}` : undefined;
         const host = bind.replace(/^\[|\]$/g, "");
         const url = `http://${host.includes(":") ? `[${host}]` : host}:${port}/mcp`;

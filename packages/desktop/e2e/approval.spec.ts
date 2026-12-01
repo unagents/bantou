@@ -11,6 +11,10 @@ type Mock = {
   approvalSet: (id: string, patch: Record<string, unknown>) => void;
   approvalRaceOnce: (id: string, option: string) => void;
   approvalStreamReopen: () => void;
+  approvalRevokeRaceOnce: (id: string) => void;
+  approvalsUnsupported: boolean;
+  clientKindUnsupported: boolean;
+  mcpKeyAnswerKind: string | null;
   approvalKeyKind: "desktop" | "mcp";
   approvalCalls: { op: string; id: string; option?: string }[];
   approvals: Record<string, unknown>[];
@@ -149,6 +153,148 @@ test("after the stream drops and reopens the ledger is read again (nothing is re
   await expect(header(page)).toHaveAttribute("data-count", "1", { timeout: 15_000 });
 });
 
+const resolvedEntry = { status: "approved", option: "する", resolvedAt: "2026-12-01T10:00:00.000Z", resolvedBy: { kind: "desktop", id: "mock-desktop" } };
+const toasts = (page: Page) => page.getByText(/承認の依頼が(確定|却下|取り消)/);
+
+test("with two rows the press sends the id and the option of the row that was pressed", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "a1", "master-cap", "一つ目", ["する", "しない"]);
+  await ask(page, "a2", "careery", "二つ目", ["公開する", "保留"]);
+  await openDialog(page);
+  await item(page, "a2").locator('[data-testid=approval-option][data-option="保留"]').click();
+  await expect(item(page, "a2").getByTestId("approval-chosen")).toHaveText("保留");
+  expect(await calls(page)).toEqual([{ op: "ResolveApproval", id: "a2", option: "保留" }]);
+  await expect(item(page, "a1").getByTestId("approval-buttons")).toBeVisible();
+});
+
+test("Enter right after the dialog opens does not decide anything", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "a1", "master-cap", "merge してよいか", ["する", "しない"]);
+  await openDialog(page);
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  expect(await calls(page)).toEqual([]);
+  await expect(item(page, "a1").getByTestId("approval-status")).toHaveText("確定待ち");
+});
+
+test("a question with HTML in it is shown as text", async ({ page }) => {
+  await page.goto("/");
+  const q = '<img src=x onerror="window.__xss=1"> <b>太字</b> & <script>1</script>';
+  await ask(page, "a1", "master-cap", q, ["<i>する</i>"]);
+  await openDialog(page);
+  await expect(item(page, "a1").getByTestId("approval-question")).toHaveText(q);
+  await expect(item(page, "a1").locator("img, b, script, i")).toHaveCount(0);
+  await expect(item(page, "a1").getByTestId("approval-option")).toHaveText(["<i>する</i>"]);
+  expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+});
+
+test("history rows keep their places while the dialog is open (an ack or a revoke arriving does not move one)", async ({ page }) => {
+  await page.goto("/");
+  for (const [id, minute] of [["h1", "00"], ["h2", "10"], ["h3", "20"]] as const) {
+    await withMock(page, (m, a) => m.approvals.push({ id: a.id, session: `s-${a.id}`, question: "q", options: ["する"], operation: "merge", target: {}, digest: "d", status: "approved", askedAt: `2026-12-01T10:${a.minute}:00.000Z`, option: "する", resolvedBy: null, resolvedAt: null, revokedBy: null, revokedAt: null, withdrawnAt: null, ackedAt: null, declineReason: null, sessionGoneAt: null }), { id, minute });
+  }
+  await withMock(page, (m) => m.approvalStreamReopen(), undefined);
+  await openDialog(page);
+  const order = () => page.getByTestId("approval-history").getByTestId("approval-item").evaluateAll((els) => els.map((e) => e.getAttribute("data-id")));
+  await expect.poll(order).toEqual(["h3", "h2", "h1"]);
+  // the oldest gets its ack last: it must not jump to the top
+  await withMock(page, (m) => m.approvalSet("h1", { status: "acted", ackedAt: new Date().toISOString() }), undefined);
+  await expect(item(page, "h1").getByTestId("approval-status")).toHaveText("着手済み");
+  expect(await order()).toEqual(["h3", "h2", "h1"]);
+});
+
+test("a double click on an option sends one mutation", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "a1", "master-cap", "merge してよいか", ["する", "しない"]);
+  await openDialog(page);
+  await item(page, "a1").locator('[data-testid=approval-option][data-option="する"]').dblclick();
+  await expect(item(page, "a1").getByTestId("approval-chosen")).toHaveText("する");
+  expect(await calls(page)).toEqual([{ op: "ResolveApproval", id: "a1", option: "する" }]);
+});
+
+test("another client's decision raises a toast; this screen's own press does not", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "a1", "master-cap", "一つ目", ["する"]);
+  await ask(page, "a2", "careery", "二つ目", ["する"]);
+  await openDialog(page);
+  await item(page, "a1").locator('[data-testid=approval-option]').click();
+  await expect(item(page, "a1").getByTestId("approval-chosen")).toHaveText("する");
+  await page.waitForTimeout(500);
+  await expect(toasts(page)).toHaveCount(0);
+  // someone else decides the other one, and later revokes the one pressed here (own is forgotten once the answer came)
+  await withMock(page, (m, a) => m.approvalSet("a2", a), { status: "rejected", resolvedAt: new Date().toISOString(), resolvedBy: { kind: "desktop", id: "other" } });
+  await expect(page.getByText("承認の依頼が却下された（careery）")).toBeVisible();
+  await withMock(page, (m) => m.approvalSet("a1", { status: "revoked", revokedAt: new Date().toISOString(), revokedBy: { kind: "desktop", id: "other" } }), undefined);
+  await expect(page.getByText("承認の依頼が取り消された（master-cap）")).toBeVisible();
+});
+
+test("a revoke that lost to another client's revoke shows the result, not an error; the waiting list has no revoke button", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "a1", "master-cap", "merge してよいか", ["する"]);
+  await openDialog(page);
+  await item(page, "a1").locator("[data-testid=approval-option]").click();
+  await expect(item(page, "a1").getByTestId("approval-chosen")).toHaveText("する");
+  // the row decided in the waiting list stays in place without a revoke button
+  await expect(item(page, "a1").getByTestId("approval-revoke")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await openDialog(page);
+  await withMock(page, (m) => m.approvalRevokeRaceOnce("a1"), undefined);
+  await item(page, "a1").getByTestId("approval-revoke").click();
+  await expect(item(page, "a1").getByTestId("approval-status")).toHaveText("取り消し済み");
+  await expect(page.getByTestId("approval-error")).toHaveCount(0);
+});
+
+test("an entry of a deleted session is not counted or highlighted, says so, and has no revoke button; it is not in the waiting list", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "g1", "gone-session", "merge してよいか", ["する"]);
+  await ask(page, "g2", "gone-session", "別の問い", ["する"]);
+  await withMock(page, (m, a) => m.approvalSet("g1", a), { ...resolvedEntry });
+  await expect(header(page)).toContainText("要確認 1");
+  await withMock(page, (m) => {
+    m.approvalSet("g1", { sessionGoneAt: new Date().toISOString() });
+    m.approvalSet("g2", { status: "withdrawn", withdrawnAt: new Date().toISOString(), sessionGoneAt: new Date().toISOString() });
+  }, undefined);
+  await expect(header(page)).toHaveAttribute("data-count", "0");
+  await expect(header(page)).not.toContainText("要確認");
+  await openDialog(page);
+  await expect(page.getByTestId("approval-none")).toBeVisible();
+  const g1 = item(page, "g1");
+  await expect(g1.getByTestId("approval-session-gone")).toContainText("session は削除済み");
+  await expect(g1.getByTestId("approval-revoke")).toHaveCount(0);
+  await expect(g1.getByTestId("approval-unacked")).toHaveCount(0);
+  await expect(page.getByTestId("approval-pending").getByTestId("approval-item")).toHaveCount(0);
+});
+
+test("a refused entry stops being counted when the same session asks its next question", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "d1", "careery", "公開してよいか", ["公開する"]);
+  await withMock(page, (m, a) => m.approvalSet("d1", a), { status: "declined", option: "公開する", ackedAt: "2026-12-01T10:00:00.000Z", declineReason: "mismatch" });
+  await expect(header(page)).toContainText("要確認 1");
+  await ask(page, "d2", "careery", "次の問い", ["公開する"]);
+  await expect(header(page)).not.toContainText("要確認");
+  await openDialog(page);
+  await expect(item(page, "d1").getByTestId("approval-ack")).toContainText("拒んだ");
+});
+
+test("the key's kind comes from the center: an mcp key shows the read-only view without a press", async ({ page }) => {
+  await page.goto("/");
+  await ask(page, "a1", "master-cap", "merge してよいか", ["する"]);
+  await withMock(page, (m) => { m.approvalKeyKind = "mcp"; }, undefined);
+  await withMock(page, (m) => m.approvalStreamReopen(), undefined);
+  await openDialog(page);
+  await expect(page.getByTestId("approval-readonly-banner")).toBeVisible({ timeout: 15_000 });
+  await expect(item(page, "a1").getByTestId("approval-buttons")).toHaveCount(0);
+  expect(await calls(page)).toEqual([]);
+});
+
+test("a center without the approval ledger: one clear message, not the validation error", async ({ page }) => {
+  await page.goto("/");
+  await withMock(page, (m) => { m.approvalsUnsupported = true; m.clientKindUnsupported = true; }, undefined);
+  await openDialog(page);
+  await expect(page.getByTestId("approval-load-error")).toContainText("承認の台帳を持たない版");
+  await expect(page.getByTestId("approval-load-error")).not.toContainText("Cannot query field");
+});
+
 test.describe("the MCP connection snippet", () => {
   test.use({ seed: { ...defaultSeed, center: { enabled: true, bind: "127.0.0.1" } } });
 
@@ -173,4 +319,35 @@ test.describe("the MCP connection snippet", () => {
     await expect(page.getByTestId("center-mcp-snippet")).toContainText("mock-mcp-key-");
     expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(1);
   });
+
+  test("the button is disabled while the center is not running; a changed IP does not make a new key; an answer without kind mcp is refused", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("open-settings").click();
+    await page.getByTestId("center-mcp-snippet-make").click();
+    await expect(page.getByTestId("center-mcp-snippet")).toContainText("mock-mcp-key-");
+    expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(1);
+    // another IP: the same key in the new URL, no new key
+    await page.getByTestId("center-bind").click();
+    await page.getByRole("option").nth(1).click();
+    await expect(page.getByTestId("center-mcp-snippet")).toContainText("mock-mcp-key-");
+    expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(1);
+  });
+
+  test("an answer that does not say kind mcp (an old center) gives an error and no snippet", async ({ page }) => {
+    await page.goto("/");
+    await withMock(page, (m) => { m.mcpKeyAnswerKind = null; }, undefined);
+    await page.getByTestId("open-settings").click();
+    await page.getByTestId("center-mcp-snippet-make").click();
+    await expect(page.getByTestId("center-mcp-snippet-error")).toContainText("版が古い");
+    await expect(page.getByTestId("center-mcp-snippet")).toHaveCount(0);
+    expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(0);
+  });
+});
+
+test("the MCP snippet button is disabled while the center is not running", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("open-settings").click();
+  await page.getByTestId("center-enabled").click(); // enabled in the draft only: the center is still stopped
+  await expect(page.getByTestId("center-mcp-snippet-make")).toBeDisabled();
+  await expect(page.getByTestId("center-mcp-snippet-unavailable")).toBeVisible();
 });

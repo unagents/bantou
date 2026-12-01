@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { byRecent, canRevoke, declineReasonText, isAlreadyResolved, isForbidden, isUnacked, needsAttention, STATUS_LABEL, targetLines, timeText, upsert } from "../api/approval-util";
+import { byAsked, canRevoke, declineReasonText, isAlreadyResolved, isForbidden, isGone, isLedgerMissing, isUnacked, needsAttention, STATUS_LABEL, targetLines, timeText, upsert } from "../api/approval-util";
 import { Q_APPROVALS, S_APPROVALS_CHANGED } from "../api/approval-docs";
 import type { Approval } from "../types/approval";
 
@@ -33,6 +33,26 @@ describe("what stays in view", () => {
     assert.equal(isUnacked({ ...base, status: "acted" }), false);
   });
 
+  test("a refused entry stops being counted when the same session asks its next question, or when the session is deleted (it stays in the history)", () => {
+    const declined: Approval = { ...base, id: "d1", status: "declined", declineReason: "mismatch" };
+    const next = { ...base, id: "d2", askedAt: "2026-12-01T10:30:00.000Z" };
+    const other = { ...base, id: "d3", session: "careery", askedAt: "2026-12-01T10:30:00.000Z" };
+    const older = { ...base, id: "d0", askedAt: "2026-12-01T09:00:00.000Z" };
+    assert.equal(needsAttention(declined, [declined, other, older]), true, "another session's question / an older one does not end it");
+    assert.equal(needsAttention(declined, [declined, next]), false);
+    assert.equal(needsAttention({ ...declined, sessionGoneAt: "2026-12-01T11:00:00.000Z" }, [declined]), false);
+  });
+
+  test("an entry of a deleted session is not counted, not unacked and cannot be revoked", () => {
+    const gone = { ...base, status: "approved" as const, option: "する", sessionGoneAt: "2026-12-01T11:00:00.000Z" };
+    assert.equal(isGone(gone), true);
+    assert.equal(isUnacked(gone), false);
+    assert.equal(needsAttention(gone, [gone]), false);
+    assert.equal(canRevoke(gone), false);
+    assert.equal(isGone({ ...gone, sessionGoneAt: null }), false);
+    assert.equal(canRevoke({ ...gone, sessionGoneAt: null }), true);
+  });
+
   test("a revoke is offered for approved and acted entries only", () => {
     const can = (["asked", "approved", "rejected", "acted", "declined", "withdrawn", "revoked"] as const).filter((status) => canRevoke({ ...base, status }));
     assert.deepEqual(can, ["approved", "acted"]);
@@ -51,10 +71,19 @@ describe("list helpers", () => {
     assert.equal(upsert(l, { ...base, id: "b" }).length, 2);
   });
 
-  test("byRecent puts the latest event first (an ack counts)", () => {
+  test("byAsked: newest asked first, and an ack / revoke arriving later does not move a row", () => {
     const old = { ...base, id: "old", askedAt: "2026-12-01T09:00:00.000Z" };
-    const acked = { ...base, id: "acked", askedAt: "2026-12-01T08:00:00.000Z", ackedAt: "2026-12-01T12:00:00.000Z" };
-    assert.deepEqual([old, acked].sort(byRecent).map((a) => a.id), ["acked", "old"]);
+    const newer = { ...base, id: "newer", askedAt: "2026-12-01T08:00:00.000Z" };
+    assert.deepEqual([newer, old].sort(byAsked).map((a) => a.id), ["old", "newer"]);
+    const acked = { ...newer, status: "acted" as const, ackedAt: "2026-12-01T12:00:00.000Z" };
+    assert.deepEqual([acked, old].sort(byAsked).map((a) => a.id), ["old", "newer"]);
+    assert.deepEqual([{ ...base, id: "b" }, { ...base, id: "a" }].sort(byAsked).map((a) => a.id), ["a", "b"], "same time: by id");
+  });
+
+  test("a center without the ledger is told by the validation error", () => {
+    assert.equal(isLedgerMissing({ code: "GRAPHQL_VALIDATION_FAILED", message: "x" }), true);
+    assert.equal(isLedgerMissing(new Error('Cannot query field "pendingApprovals" on type "Query".')), true);
+    assert.equal(isLedgerMissing(new Error("つながらない: x")), false);
   });
 
   test("target lines: an object of strings as it is, another shape as JSON, nothing as nothing", () => {
@@ -85,6 +114,6 @@ describe("errors", () => {
 describe("documents", () => {
   test("the read asks for the waiting questions and the history; the stream asks for every field the screen shows", () => {
     assert.ok(Q_APPROVALS.includes("pendingApprovals") && Q_APPROVALS.includes("approvals {"));
-    for (const f of ["question", "options", "operation", "target", "resolvedBy", "ackedAt", "declineReason", "revokedBy"]) assert.ok(S_APPROVALS_CHANGED.includes(f), f);
+    for (const f of ["question", "options", "operation", "target", "resolvedBy", "ackedAt", "declineReason", "revokedBy", "sessionGoneAt"]) assert.ok(S_APPROVALS_CHANGED.includes(f), f);
   });
 });

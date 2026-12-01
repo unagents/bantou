@@ -132,10 +132,9 @@ test("regenerating the token changes the token field and the connection snippets
   await expect(snippet).toContainText("Bearer mock-token-00000000000000000000000000000002");
   await expect(snippet).not.toContainText("000000000000000000000001");
 
-  // the second tab is the claude mcp add command, with the same new token
-  await page.getByRole("tab", { name: "claude mcp add" }).click();
-  await expect(snippet).toContainText("claude mcp add --transport http bantou-center http://192.168.1.204:7910/mcp");
-  await expect(snippet).toContainText("Authorization: Bearer mock-token-00000000000000000000000000000002");
+  // the desktop's own field is for another PC's desktop: no `claude mcp add` tab (that one is in the MCP field, with a key that cannot resolve)
+  await expect(page.getByTestId("center-snippet-tabs")).toHaveCount(0);
+  await expect(page.getByText("desktop 用の接続設定")).toBeVisible();
 
   // the snippet follows the port draft too
   await page.getByTestId("center-port").fill("7920");
@@ -228,10 +227,6 @@ test("one IP choice is the host of the connection snippets (the center listens o
   await expect(snippet).toContainText("http://100.64.0.9:7910/mcp");
   await expect(snippet).not.toContainText("127.0.0.1");
   await expect(page.getByTestId("center-bind-warning")).toBeVisible();
-
-  // the second tab follows the same IP
-  await page.getByRole("tab", { name: "claude mcp add" }).click();
-  await expect(snippet).toContainText("claude mcp add --transport http bantou-center http://100.64.0.9:7910/mcp");
 
   // IPv6 goes into the URL in brackets
   await bind.click();

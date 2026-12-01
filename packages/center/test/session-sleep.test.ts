@@ -771,7 +771,54 @@ test("delete: 承認の台帳へ「session が消えた」印を付ける（onDe
   assert.throws(() => approvals.get("pm1"));
   assert.equal(approvals.list({ session: "pm1" }).length, 2, "行は消えない");
   // 印を書けない時は、削除したが印を書けないと分かる形で失敗する
-  const { mgr: m2 } = setup({ onDeleted: () => Promise.reject(new Error("disk")) });
+  let broken = false;
+  const { mgr: m2 } = setup({ onDeleted: () => (broken ? Promise.reject(new Error("disk")) : Promise.resolve()) });
   await m2.create({ name: "pm2" });
+  broken = true;
   await assert.rejects(m2.delete("pm2"), /印を書けない/);
+  // create も、印を書けない時は作らずに失敗する（残った件を新しい session に届かせない）
+  await assert.rejects(m2.create({ name: "pm3" }), /印を書けない/);
+});
+
+test("create: その名前の残りの件に「session が消えた」印を付ける（印を書けずに残った件・config から外れて消えた session の件。冪等）", async () => {
+  const approvals = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+  const { mgr } = setup({ onDeleted: (name) => approvals.sessionRemoved(name) });
+  const op = { question: "q", options: ["go", "no"], operation: "merge", target: { b: "x" } };
+  // 前の session の件が、削除の印の無いまま台帳に残っている
+  const left = await approvals.request("ghost", op);
+  await approvals.resolve(left.id, "go", { kind: "desktop", id: "k" });
+  assert.equal(approvals.check("ghost", { operation: "merge", target: { b: "x" }, option: "go" }).length, 1);
+  await mgr.create({ name: "ghost" });
+  assert.ok(approvals.byId(left.id)!.sessionGoneAt);
+  assert.equal(approvals.check("ghost", { operation: "merge", target: { b: "x" }, option: "go" }).length, 0);
+  // 新しい session の件には、後から作っても印は付かない
+  const mine = await approvals.request("ghost", op);
+  assert.equal(approvals.byId(mine.id)!.sessionGoneAt, undefined);
+});
+
+test("update: 名前の変更が成功したら、その session の件を新しい名前へ付け替える（行は消えない）。元の名前を別の session が使っても前の件は届かない", async () => {
+  const approvals = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+  const { mgr } = setup({ onDeleted: (name) => approvals.sessionRemoved(name), onRenamed: (a, b) => approvals.sessionRenamed(a, b) });
+  const op = { question: "q", options: ["go", "no"], operation: "merge", target: { b: "x" } };
+  await mgr.create({ name: "pm1" });
+  const r = await approvals.request("pm1", op);
+  await approvals.resolve(r.id, "go", { kind: "desktop", id: "k" });
+  await mgr.update({ name: "pm1", newName: "pm9" });
+  assert.equal(approvals.byId(r.id)!.session, "pm9");
+  assert.equal(approvals.check("pm9", { operation: "merge", target: { b: "x" }, option: "go" }).length, 1);
+  assert.equal(approvals.check("pm1", { operation: "merge", target: { b: "x" }, option: "go" }).length, 0);
+  // 元の名前を別の session が使っても、前の件は届かない
+  await mgr.create({ name: "pm1", path: join(dir, "other-pm1") });
+  assert.throws(() => approvals.get("pm1"));
+  assert.equal(approvals.get("pm9", r.id).id, r.id);
+  // 改名しない更新（path だけ）では付け替えない
+  const calls: string[] = [];
+  const { mgr: m2 } = setup({ onRenamed: (a, b) => void calls.push(`${a}>${b}`) });
+  await m2.create({ name: "q1" });
+  await m2.update({ name: "q1", newName: "q2" });
+  assert.deepEqual(calls, ["q1>q2"]);
+  // 付け替えを書けなくても、改名は成功する
+  const { mgr: m3 } = setup({ onRenamed: () => Promise.reject(new Error("disk")) });
+  await m3.create({ name: "z1" });
+  assert.equal((await m3.update({ name: "z1", newName: "z2" })).name, "z2");
 });

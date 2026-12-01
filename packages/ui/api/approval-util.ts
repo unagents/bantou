@@ -25,22 +25,27 @@ export const DECLINE_REASON_LABEL: Record<string, string> = {
 
 export const declineReasonText = (r: string): string => DECLINE_REASON_LABEL[r] ?? r;
 
-/** Resolved (`approved` / `acted`) and the cap has not answered `approval_ack` yet: shown until it does (design 5). */
-export const isUnacked = (a: Approval): boolean => a.status === "approved" && !a.ackedAt;
+/** The session that asked was deleted (the center marks the entry; nothing will answer it or be told of it). */
+export const isGone = (a: Approval): boolean => !!a.sessionGoneAt;
 
-/** What the screen keeps in view: the cap refused it, or it is approved and no ack came. */
-export const needsAttention = (a: Approval): boolean => a.status === "declined" || isUnacked(a);
+/** Approved and the cap has not answered `approval_ack` yet: shown until it does (design 5). A deleted session never will: not counted. */
+export const isUnacked = (a: Approval): boolean => a.status === "approved" && !a.ackedAt && !isGone(a);
 
-/** A revoke applies to a resolved entry the cap may still act on or has acted on (the center accepts both, design 8.3). */
-export const canRevoke = (a: Approval): boolean => a.status === "approved" || a.status === "acted";
-
-/** The last time anything happened to the entry (ISO strings sort as text; a missing one is ""). */
-export function lastAt(a: Approval): string {
-  return [a.askedAt, a.resolvedAt, a.ackedAt, a.withdrawnAt, a.revokedAt].reduce<string>((m, t) => (t && t > m ? t : m), "");
+/**
+ * What the screen keeps in view: the cap refused it (until the same session puts its next question, or the session is deleted: design 5, 8.1),
+ * or it is approved and no ack came. `all` is the ledger, to find the next question of the same session.
+ */
+export function needsAttention(a: Approval, all: readonly Approval[] = []): boolean {
+  if (isGone(a)) return false;
+  if (a.status === "declined") return !all.some((x) => x.id !== a.id && x.session === a.session && x.askedAt > a.askedAt);
+  return isUnacked(a);
 }
 
-/** Newest first. */
-export const byRecent = (a: Approval, b: Approval): number => (lastAt(a) < lastAt(b) ? 1 : lastAt(a) > lastAt(b) ? -1 : 0);
+/** A revoke applies to a resolved entry the cap may still act on or has acted on (the center accepts both, design 8.3). A deleted session's entry is not offered: nothing is left to stop. */
+export const canRevoke = (a: Approval): boolean => (a.status === "approved" || a.status === "acted") && !isGone(a);
+
+/** Newest asked first. `askedAt` never changes, so a row keeps its place when an ack or a revoke arrives (the revoke button stays under the pointer). */
+export const byAsked = (a: Approval, b: Approval): number => (a.askedAt < b.askedAt ? 1 : a.askedAt > b.askedAt ? -1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** Replace the entry with the same id, or add it. */
 export function upsert(list: readonly Approval[], a: Approval): Approval[] {
@@ -74,3 +79,9 @@ export function timeText(at: string | null | undefined): string {
 
 /** `kind id` of the client that resolved / revoked. */
 export const clientText = (c: { kind: string; id: string } | null | undefined): string => (c ? `${c.kind} ${c.id}` : "");
+
+/** The center has no approval ledger (a version before it): GraphQL's validation error names a field of it. Retrying will not help. */
+export function isLedgerMissing(e: unknown): boolean {
+  const x = e as { code?: string; message?: string } | null;
+  return x?.code === "GRAPHQL_VALIDATION_FAILED" || /Cannot query field "(pendingApprovals|approvals|approvalsChanged)"/.test(x?.message ?? String(e));
+}

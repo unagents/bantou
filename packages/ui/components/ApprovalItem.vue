@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { clientText, canRevoke, declineReasonText, isUnacked, STATUS_LABEL, targetLines, timeText } from "../api/approval-util";
+import { clientText, canRevoke, declineReasonText, isGone, isUnacked, STATUS_LABEL, targetLines, timeText } from "../api/approval-util";
 import type { Approval } from "../types/approval";
 
 // One entry of the ledger. Waiting (`asked`) with a client that can resolve: one button per option and a reject button; one
@@ -10,6 +10,10 @@ const props = defineProps<{
   /** Why the buttons are not shown (the client cannot resolve); null: they are. */
   readOnlyReason: string | null;
   busy: boolean;
+  /** Kept in view (refused by the cap, or approved with no ack); computed by the list, which knows the other entries. */
+  attention: boolean;
+  /** Whether a revoke button may be shown here. Not in the waiting list: a row that was just decided stays in place there, and a press must not land on it by mistake (revoke is in the history). */
+  revocable?: boolean;
 }>();
 const emit = defineEmits<{
   choose: [option: string];
@@ -18,11 +22,12 @@ const emit = defineEmits<{
 }>();
 
 const a = computed(() => props.approval);
-const waiting = computed(() => a.value.status === "asked");
-const attention = computed(() => a.value.status === "declined" || isUnacked(a.value));
+const waiting = computed(() => a.value.status === "asked" && !isGone(a.value));
+const gone = computed(() => isGone(a.value));
 const lines = computed(() => targetLines(a.value.target));
 const statusColor = computed(() => {
   const s = a.value.status;
+  if (gone.value) return "neutral";
   return s === "declined" ? "error" : s === "asked" || isUnacked(a.value) ? "warning" : s === "acted" ? "success" : "neutral";
 });
 </script>
@@ -30,7 +35,7 @@ const statusColor = computed(() => {
 <template>
   <li
     class="border-cork-border flex flex-col gap-2 border p-3 text-sm"
-    :class="attention ? 'border-warning bg-warning/5' : ''"
+    :class="attention && !gone ? 'border-warning bg-warning/5' : ''"
     data-testid="approval-item"
     :data-id="a.id"
     :data-status="a.status"
@@ -78,15 +83,16 @@ const statusColor = computed(() => {
 
     <!-- decided: the result -->
     <div v-else class="flex flex-col gap-0.5 text-xs" data-testid="approval-result">
-      <p v-if="a.status !== 'withdrawn'">
+      <p v-if="a.status !== 'withdrawn' && a.status !== 'asked'">
         <template v-if="a.status === 'rejected'">却下</template>
         <template v-else>選択: <span class="font-medium" data-testid="approval-chosen">{{ a.option }}</span></template>
         <span class="text-cork-muted">
           （{{ timeText(a.resolvedAt) }}<template v-if="a.resolvedBy"> ・ {{ clientText(a.resolvedBy) }}</template>）
         </span>
       </p>
-      <p v-else class="text-cork-muted" data-testid="approval-withdrawn">cap が取り下げた（{{ timeText(a.withdrawnAt) }}）</p>
+      <p v-else-if="a.status === 'withdrawn'" class="text-cork-muted" data-testid="approval-withdrawn">cap が取り下げた（{{ timeText(a.withdrawnAt) }}）</p>
       <p v-if="a.status === 'acted'" data-testid="approval-ack">cap が着手した（{{ timeText(a.ackedAt) }}）</p>
+      <p v-if="gone" class="text-cork-muted" data-testid="approval-session-gone">session は削除済み（{{ timeText(a.sessionGoneAt) }}）</p>
       <p v-if="a.status === 'declined'" class="text-cork-danger-text" data-testid="approval-ack">
         cap が拒んだ（{{ timeText(a.ackedAt) }}）<template v-if="a.declineReason"> 理由: {{ declineReasonText(a.declineReason) }}</template>
       </p>
@@ -94,7 +100,7 @@ const statusColor = computed(() => {
       <p v-if="a.status === 'revoked'" data-testid="approval-revoked">
         取り消した（{{ timeText(a.revokedAt) }}<template v-if="a.revokedBy"> ・ {{ clientText(a.revokedBy) }}</template>）
       </p>
-      <div v-if="canRevoke(a) && !readOnlyReason" class="mt-1">
+      <div v-if="revocable !== false && canRevoke(a) && !readOnlyReason" class="mt-1">
         <UButton size="xs" color="neutral" variant="outline" label="取り消す" :disabled="busy" data-testid="approval-revoke" @click="emit('revoke')" />
       </div>
     </div>

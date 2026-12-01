@@ -132,6 +132,14 @@ async fn request(client: &reqwest::Client, t: &Target) -> Result<String, String>
 pub(crate) fn read_mcp_answer(status: u16, body: &str) -> Result<String, String> {
     match status {
         401 | 403 => Err(format!("center が MCP 用の鍵を渡さない (HTTP {status}): この PC の鍵では頼めない")),
+        200 => {
+            // An old center ignores the body and answers a key of no kind (read later as `desktop`, which can resolve): never use it.
+            let kind = serde_json::from_str::<Value>(body).ok().and_then(|v| v["kind"].as_str().map(str::to_string));
+            if kind.as_deref() != Some("mcp") {
+                return Err("center の版が古い: MCP 用の鍵（kind: mcp）として出した鍵か確かめられない。center を新しい版にしてから、もう一度作る".to_string());
+            }
+            read_answer(200, body)
+        }
         s => read_answer(s, body),
     }
 }
@@ -237,11 +245,23 @@ mod tests {
 
     #[test]
     fn a_refused_mcp_key_is_not_a_keyranges_problem() {
-        assert_eq!(read_mcp_answer(200, r#"{"key":"abc"}"#).as_deref(), Ok("abc"));
+        assert_eq!(read_mcp_answer(200, r#"{"key":"abc","kind":"mcp"}"#).as_deref(), Ok("abc"));
         for s in [401, 403] {
             let e = read_mcp_answer(s, "").unwrap_err();
             assert!(e.contains(&s.to_string()) && !e.contains("keyRanges"), "{e}");
         }
         assert!(read_mcp_answer(500, "").unwrap_err().contains("500"));
+    }
+
+    #[test]
+    fn a_key_not_marked_mcp_is_never_taken_as_one() {
+        // an old center answers `{ key }` without a kind; a `desktop` kind or an unreadable answer is no better
+        for body in [r#"{"key":"abc"}"#, r#"{"key":"abc","kind":"desktop"}"#, r#"{"key":"abc","kind":null}"#, r#"{"key":"abc","kind":"MCP"}"#] {
+            let e = read_mcp_answer(200, body).unwrap_err();
+            assert!(e.contains("版が古い") && !e.contains("abc"), "{e}");
+        }
+        assert!(read_mcp_answer(200, "<html>").unwrap_err().contains("版が古い"));
+        // the first-connection answer keeps its meaning (the desktop's own key)
+        assert_eq!(read_answer(200, r#"{"key":"abc","kind":"desktop"}"#).as_deref(), Ok("abc"));
     }
 }

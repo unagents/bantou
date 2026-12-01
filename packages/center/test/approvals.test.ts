@@ -811,7 +811,7 @@ test("台帳: session を消すと、待ちの問いは withdrawn、承認済み
     assert.equal(a.byId(approved.id)!.status, "approved", "状態は書き換えない（印を足す）");
     assert.ok(a.byId(approved.id)!.sessionGoneAt);
     assert.ok(a.byId(acted.id)!.sessionGoneAt);
-    assert.deepEqual(seen, ["withdrawn"]);
+    assert.deepEqual(seen, ["approved", "withdrawn", "acted"], "印を付けた件ごとに知らせる（待ちだった件は withdrawn）");
     // 同じ名前で作り直した session: 前の件は届かず、check にも合わず、最新の件も無く、待ちの問いも出せる
     for (const name of ["pm", "pm2"]) {
       assert.equal(a.check(name, { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
@@ -835,6 +835,78 @@ test("台帳: session を消すと、待ちの問いは withdrawn、承認済み
     await a.sessionRemoved("pm2");
     assert.equal((await readFile(file, "utf8")).split("\n").filter(Boolean).length, n);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("台帳: session の改名は、消された印の無い件だけを新しい名前へ付け替える。元の名前の新しい session には届かない。行は消えず、再起動しても同じ", async () => {
+  const dir = await tmp();
+  const file = join(dir, "approvals.jsonl");
+  try {
+    const a = await createApprovals(file, () => {});
+    const approved = await a.request("old", REQ);
+    await a.resolve(approved.id, "merge する", DESKTOP);
+    const waiting = await a.request("old", { ...REQ, operation: "publish" });
+    const gone = await a.request("older", REQ);
+    await a.sessionRemoved("older");
+    const seen: string[] = [];
+    a.subscribe((c) => seen.push(`${c.approval.id}:${c.reason}`));
+    await a.sessionRenamed("old", "new");
+    assert.equal(a.byId(approved.id)!.session, "new");
+    assert.equal(a.byId(waiting.id)!.session, "new");
+    assert.equal(a.byId(gone.id)!.session, "older", "消された session の件は付け替えない");
+    assert.deepEqual(seen, [`${approved.id}:approved`, `${waiting.id}:asked`]);
+    assert.equal(a.check("new", { operation: "merge", target: REQ.target, option: "merge する" }).length, 1);
+    assert.equal(a.check("old", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
+    assert.throws(() => a.get("old"), (e: unknown) => (e as ApprovalError).code === "NOT_FOUND");
+    assert.equal((await a.request("old", REQ)).status, "asked", "元の名前の新しい session は、待ちの問いを出せる");
+    const n = (await readFile(file, "utf8")).split("\n").filter(Boolean).length;
+    await a.sessionRenamed("old", "new2"); // いま "old" の件は新しい session の物: 付け替わる（呼ぶ側が成功した改名だけで呼ぶ）
+    await a.sessionRenamed("same", "same");
+    const b = await createApprovals(file, () => {});
+    assert.equal(b.byId(approved.id)!.session, "new");
+    assert.ok((await readFile(file, "utf8")).split("\n").filter(Boolean).length > n);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("GraphQL: Approval.sessionGoneAt（消された session の件）と、消された時の approvalsChanged。centerInfo.clientKind は鍵の種類を返す", async () => {
+  const dir = await tmp();
+  const t = await boot(dir);
+  try {
+    const desktopKey = await t.issue("desktop");
+    const mcpKey = await t.issue("mcp");
+    const r = await t.approvals.request("pm", REQ);
+    await t.approvals.resolve(r.id, "merge する", DESKTOP);
+    const before = await t.gql(mcpKey, `{ approvals{ id sessionGoneAt } }`);
+    assert.equal(before.body!.data.approvals[0].sessionGoneAt, null);
+    await t.approvals.sessionRemoved("pm");
+    const after = await t.gql(mcpKey, `{ approvals{ id status sessionGoneAt } }`);
+    assert.equal(after.body!.data.approvals[0].status, "approved");
+    assert.match(after.body!.data.approvals[0].sessionGoneAt, /^\d{4}-/);
+    assert.equal((await t.gql(desktopKey, `{ centerInfo{ clientKind } }`)).body!.data.centerInfo.clientKind, "desktop");
+    assert.equal((await t.gql(mcpKey, `{ centerInfo{ clientKind } }`)).body!.data.centerInfo.clientKind, "mcp");
+    // 起動元の token（鍵ではない）は desktop の種類
+    assert.equal((await t.gql(TOKEN, `{ centerInfo{ clientKind } }`)).body!.data.centerInfo.clientKind, "desktop");
+  } finally {
+    await t.h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("鍵の発行: 応答は { key, kind }（kind は発行した種類。body なしは desktop）", async () => {
+  const dir = await tmp();
+  const t = await boot(dir);
+  try {
+    const ask = async (body?: unknown) => (await (await fetch(`${t.base}${KEY_PATH}`, { method: "POST", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })).json()) as { key: string; kind: string };
+    assert.equal((await ask({ kind: "mcp" })).kind, "mcp");
+    assert.equal((await ask({ kind: "desktop" })).kind, "desktop");
+    const none = await ask();
+    assert.equal(none.kind, "desktop");
+    assert.equal(t.clientKeys.identify(`Bearer ${none.key}`)?.kind, "desktop");
+  } finally {
+    await t.h.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

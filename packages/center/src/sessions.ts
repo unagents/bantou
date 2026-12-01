@@ -191,7 +191,9 @@ export function createSessionManager(opts: {
   remoteNameConflict?: (name: string, mode: "create" | "rename", oldName?: string) => string | null;
   /** session の使う server の範囲（settings.servers）が変わった時に、その session の master-cap へ知らせる先（messenger の push）。省略時は知らせない。失敗しても更新は成功にする。 */
   notifyServersChanged?: (name: string, text: string) => Promise<{ ok: boolean; reason?: string }>;
-  /** session を削除した後に呼ぶ（承認の台帳に「session が消えた」印を付ける。設計書 8.1）。失敗は削除の失敗として返す。 */
+  /** update で名前を変えた後に呼ぶ（承認の台帳の件を新しい名前へ付け替える。設計書 8.1）。失敗は log に残すだけ（改名は成功のまま。残った件は、元の名前で create する時の onDeleted で消された印が付く）。 */
+  onRenamed?: (oldName: string, newName: string) => Promise<unknown> | unknown;
+  /** session を削除した後と、session を作る前に呼ぶ（承認の台帳に「session が消えた」印を付ける。冪等。設計書 8.1）。失敗は削除・作成の失敗として返す。 */
   onDeleted?: (name: string) => Promise<unknown> | unknown;
   /** スリープ状態が変わった時（sleeping = 今眠っているか。restore で眠ったままの session にも呼ぶ）。messenger の身代わり peer の登録・解除に使う。失敗しても本体は成功にする。 */
   onSleepChange?: (name: string, sleeping: boolean) => void;
@@ -658,6 +660,14 @@ export function createSessionManager(opts: {
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
+        // この名前の残りの承認の件（印を書けずに残った件・config から外して消えた session の件）を、新しい session に届かせない（冪等）
+        if (opts.onDeleted) {
+          try {
+            await opts.onDeleted(name);
+          } catch (e) {
+            throw new Error(`承認の台帳に印を書けない: ${name} ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         supervisor.add(toProject(rec), { wrapper: true, ...instrOpt(rec.settings) });
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
@@ -854,6 +864,13 @@ export function createSessionManager(opts: {
           if (wasSleeping) notifySleep(name, false);
           const st = await supervisor.start(newName, { resume: true });
           opts.events?.publish({ reason: "updated", name: newName });
+          if (renaming && opts.onRenamed) {
+            try {
+              await opts.onRenamed(name, newName);
+            } catch (e) {
+              log(`改名したが、承認の台帳の件を付け替えられない: ${name} -> ${newName} ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
           log(`session 更新: ${name} -> ${newName} (${oldRec.path} -> ${newPath}${doMove ? ", フォルダ移動" : ""})`);
           return info(await settle(newName, st));
         } catch (e) {

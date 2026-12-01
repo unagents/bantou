@@ -166,6 +166,8 @@ export const typeDefs = /* GraphQL */ `
     workspace: String
     """ この呼び出し元が center を起動した所か（desktop が自分の sidecar へ渡す起動元の鍵 X-Bantou-Launcher が合う時だけ true）。画面が出す項目を決めるだけで、権限は変えない（決定 6）。 """
     launcher: Boolean!
+    """ この呼び出しの鍵の種類（desktop / mcp）。素性が無い時は null。承認を確定できるのは desktop だけ。画面が確定の button を出すかを決めるだけで、権限は変えない。 """
+    clientKind: String
     systemInstructions: [SystemInstructionPart!]!
   }
 
@@ -317,6 +319,8 @@ export const typeDefs = /* GraphQL */ `
     ackedAt: String
     """ cap が拒んだ理由の種類（mismatch / superseded / unclear / safety / blocked）。 """
     declineReason: String
+    """ 問いを出した session が消された時刻（無ければ null）。消された session の件は、cap が答える見込みが無い。 """
+    sessionGoneAt: String
   }
 
   """ 問いの増減・状態の変化。reason = 増えた時は asked、ほかは変わった後の状態。 """

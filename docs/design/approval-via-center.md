@@ -201,7 +201,7 @@ LLM の判断を仕組みで完全に縛る事はできない。できるのは�
 | 戻り値に記録を付ける | `approval_get` の戻り値は、request id・問いの要約値・選択・確定した client の種類・時刻。「承認用の鍵を持つ client からの確定である」事は center が確かめ済みで、cap は経路を判断しない |
 | 自分が呼んだ道具の戻り値で受ける | 承認は、cap 自身が呼んだ center の道具の戻り値として届く。peer の message でも端末への入力でもないので、今の決まり（伝聞は承認にしない）と衝突しない |
 | 拒む理由を種類で縛る | cap は承認済みの各件に `approval_ack` を返す。値は「着手」か「拒む + 理由の種類」。理由の種類は下の表の物だけで、「経路」「自分の session への入力でなかった」は選べない |
-| 返さない・拒んだ時に見える | 承認済みで ack の無い件、拒まれた件は、画面に理由つきで出し続ける。center は cap に知らせ直す（再起動・引継ぎの後も。最初の入力の流儀は `resession` と同じ）。利用者は拒まれた事をすぐ知り、指示を出せる |
+| 返さない・拒んだ時に見える | 承認済みで ack の無い件、拒まれた件は、画面に理由つきで出し続ける（拒まれた件を「要確認」に数えるのは、同じ session が次の問いを出す、または session が消えるまで。8.1 決定 16）。center は cap に知らせ直す（再起動・引継ぎの後も。最初の入力の流儀は `resession` と同じ）。利用者は拒まれた事をすぐ知り、指示を出せる |
 | 関門は台帳で通す | 関門は「cap が承認と考えたか」でなく「その操作と対象に合う承認済みの記録が台帳に在るか」で通す。照合は center の道具（仮 `approval_check(操作, 対象)`）が行い、公開・merge の script がこれを呼ぶ（決定 4）。center を通る操作は、center が同じ照合で断る（状態で操作を断る前例: `sleep-resession.md` の U2）。照合は、承認が要ると決まっている操作だけが行う（決定 3） |
 | 指示文に書く | `master-cap-role`（または新しい部品）に書く: この手続きで承認済みの件は利用者本人の承認。経路を理由に拒まない。手続きの外は今までどおり承認にしない。依頼は最後の段だけ（3.2） |
 
@@ -262,7 +262,9 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 |---|---|---|
 | 11 | 承認用の鍵の渡し方 | 新しい利用者の操作を足さない。接続設定（今ある、貼り付けて繋ぐ snippet）を 2 種類に分ける。**desktop 用の snippet** は確定・取り消しを呼べる種類（`desktop`）の鍵、**MCP の道具として使う session 用の snippet** は確定を呼べない種類（`mcp`）の鍵。sidecar の形（(a)。desktop が center を起動）は、起動の時に渡す鍵（`launcher.ts`）で `desktop` の種類として扱う。2 台目の desktop も desktop 用の snippet を貼るだけで、既存の desktop での許可の操作は足さない（旧案 B の「許可」は採らない） |
 | 12 | center の host の CLI | 確定の入口に採らない（旧案 A）。`bantou-center approval ...` の subcommand は作らない |
-| 14 | session を消した時の件（旧「未決（実装で残った）」。master-cap の決定、2026-12-01） | center が session を消す時（`session_delete`。削除の道はこれだけ）、その session の、終わっていない件（`asked`）を `withdrawn` にし、全部の件に「session が消えた」印（台帳の `session_gone` の行。件の `sessionGoneAt`）を追記する。行は消さない。印の付いた件は、`approval_get`・`approval_ack`・`approval_withdraw`・`approval_check`・session の最新の件のどれにも届かない（承認済みで ack の無い件・`acted` の件も `approval_check` に合わない）。同じ名前で作り直した session には前の件が届かない。知らせ・知らせ直しもしない。`approval_list`（外向け）には残る。session の起動し直し・リセッション・スリープは削除ではないので、件は残る。名前の変更（`session_update` の newName）は削除ではなく、この決定の外 |
+| 14 | session を消した時の件（旧「未決（実装で残った）」。master-cap の決定、2026-12-01） | center が session を消す時（`session_delete`。削除の道はこれだけ）、その session の、終わっていない件（`asked`）を `withdrawn` にし、全部の件に「session が消えた」印（台帳の `session_gone` の行。件の `sessionGoneAt`）を追記する。行は消さない。印の付いた件は、`approval_get`・`approval_ack`・`approval_withdraw`・`approval_check`・session の最新の件のどれにも届かない（承認済みで ack の無い件・`acted` の件も `approval_check` に合わない）。同じ名前で作り直した session には前の件が届かない。知らせ・知らせ直しもしない。`approval_list`（外向け）には残る。session の起動し直し・リセッション・スリープは削除ではないので、件は残る。名前の変更（`session_update` の newName）は削除ではない（決定 15）。`session_create` の成功にも、その名前の残りの件へ同じ処理（印の追記。冪等）を呼ぶ: 印を書けずに残った件・config から外して消えた session の件を、同じ名前の新しい session に届かせない為。`session_delete` で印を書けない時は削除の失敗として返し、`session_create` で書けない時は作らずに失敗する |
+| 15 | session の名前の変更（`session_update` の newName。master-cap の決定、2026-12-01） | 名前の変更が成功した時、その session の件（「session が消えた」印の無い物）を新しい名前へ付け替える行（台帳の `session_renamed`。件の `session` が新しい名前になる）を追記する。行は消さない。付け替えた後、元の名前を別の session が使っても、前の件は届かず、`approval_check` にも合わない。待ちの問い（`asked`）も新しい名前の件として残る。付け替えの行を書けなかった時は、改名は成功のまま log に残す（残った件は、元の名前で `session_create` する時に印が付く＝決定 14） |
+| 16 | `declined`（cap が拒んだ件）を「要確認」に数える終わり（master-cap の決定、2026-12-01） | 画面は、同じ session が次の問いを出した時、または session が消えた時（決定 14 の印）に、その件を数えるのをやめる（履歴には残す。強調は外す）。承認済みで ack の無い件も、session が消えた時は数えない（待っても ack は来ない）。期限・数の上限は置かない |
 
 - 限界（変わらない）: 鍵を取る接続（`POST /auth/key`）は、設定した IP の範囲の接続元なら種類を問わず渡す（種類は要求の body で選ぶ）。範囲の中の AI が `desktop` の種類を要求する事は止まらない。これは 2 節の限界と同じ（A1 で受け入れた）。種類分けが止めるのは、MCP の道具として渡した `mcp` の鍵・session の token から確定を呼ぶ事まで。
 
