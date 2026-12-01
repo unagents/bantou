@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 
 import type { Page } from "@playwright/test";
 
-import { expect, pickSession, sideRow, test } from "./fixtures";
+import { act, expect, openRefreshGate, pickSession, sideRow, test } from "./fixtures";
 import { SHOT_DIR } from "./paths";
 import { boardSeed } from "./seed";
 
@@ -36,7 +36,6 @@ const session = (page: Page, name: string) => page.locator(`section[aria-label="
 const refreshCount = (page: Page) =>
   withMock(page, (m) => m.calls.filter((c) => c.cmd === "refresh_sessions").length);
 /** Any click in the window re-reads the center first. */
-const act = (page: Page) => page.locator("header h1").click();
 
 /** Put a session on the center that bantou has not added. */
 const centerHas = (page: Page, name: string) =>
@@ -240,19 +239,30 @@ test.describe("center on", () => {
     await expect(sideRow(page, "stroke-board")).toBeVisible();
   });
 
-  test("the list is read again before every action in the window", async ({ page }) => {
+  test("the list is read again before an action in the window: the first after a pause, not each one of a burst", async ({ page }) => {
     await page.goto("/");
     await pickSession(page, "careery");
     const before = await refreshCount(page);
     await act(page);
     await expect.poll(() => refreshCount(page)).toBeGreaterThan(before);
+    await openRefreshGate(page);
     const mid = await refreshCount(page);
     await page.keyboard.press("Shift");
     await expect.poll(() => refreshCount(page)).toBeGreaterThan(mid);
     // a button press reads it too
+    await openRefreshGate(page);
     const last = await refreshCount(page);
     await sideRow(page, "stroke-board").click();
     await expect.poll(() => refreshCount(page)).toBeGreaterThan(last);
+    // clicks right after it (within the interval) do not read it again; the next one after a pause does
+    await page.waitForTimeout(300);
+    const settled = await refreshCount(page);
+    await page.locator("header h1").click();
+    await page.locator("header h1").click();
+    await page.waitForTimeout(300);
+    expect(await refreshCount(page)).toBe(settled);
+    await act(page);
+    await expect.poll(() => refreshCount(page)).toBeGreaterThan(settled);
   });
 
   test("a center-sessions-changed event (center GET /events) reads the list again at once", async ({ page }) => {

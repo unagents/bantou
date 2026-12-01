@@ -18,8 +18,8 @@ export const STARTUP_RETRY_CAP_MS = 60_000;
  * Keeps the side menu in step with the center's `session_list`.
  *
  * The list is read again (`api/sessions.ts` keeps the last list; unreachable is reported with it):
- * - before the user does anything in the window (pointer: capture phase, every time; key: capture phase, at most once per
- *   `KEY_REFRESH_MIN_MS`, so typing in a terminal does not read the list per key; the first key after a pause still does),
+ * - before the user does anything in the window (pointer and key: capture phase, each at most once per `KEY_REFRESH_MIN_MS`,
+ *   so typing in a terminal or clicking around does not read the list per key / per click; the first one after a pause still does),
  * - when the center reports a session change (subscription `sessionsChanged`; reason created / deleted / restored / updated / context / activity, not filtered),
  * - when the OS reports a wake from sleep (and once more shortly after) or a network change,
  * - when the own sidecar center is started (`bantou://center-running`),
@@ -78,7 +78,10 @@ export function useSessionRefresh() {
   }
 
   const keyGate = createRefreshGate(KEY_REFRESH_MIN_MS);
-  const onUserAction = () => void refreshNow();
+  const pointerGate = createRefreshGate(KEY_REFRESH_MIN_MS);
+  const onUserAction = () => {
+    if (pointerGate.pass()) void refreshNow();
+  };
   const onKey = () => {
     if (keyGate.pass()) void refreshNow();
   };

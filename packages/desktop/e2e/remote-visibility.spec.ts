@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, pickSession, sideRow, test } from "./fixtures";
+import { act, expect, pickSession, sideRow, test } from "./fixtures";
 import { boardSeed } from "./seed";
 
 type Mock = { centerSessions: Record<string, unknown>[]; centerSessionsChanged: (reason: string, name: string) => void };
@@ -26,7 +26,6 @@ const setSession = (page: Page, name: string, patch: Record<string, unknown>) =>
     { name, patch },
   );
 /** Any click in the window re-reads the center. */
-const act = (page: Page) => page.locator("header h1").click();
 const mark = (page: Page, name: string) => sideRow(page, name).getByTestId("session-activity");
 const progressMark = (page: Page, name: string) => sideRow(page, name).getByTestId("session-progress");
 const count = (page: Page, key: string) => page.getByTestId(`session-activity-summary-${key}`);

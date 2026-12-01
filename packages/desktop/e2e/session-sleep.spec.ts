@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, pickSession, sideRow, test } from "./fixtures";
+import { act, expect, pickSession, sideRow, test } from "./fixtures";
 import { boardSeed } from "./seed";
 
 type Mock = { centerSessions: Record<string, unknown>[]; calls: { cmd: string; args?: Record<string, unknown> }[] };
@@ -16,7 +16,6 @@ const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: 
 const calls = (page: Page, cmd: string) => withMock(page, (m, c) => m.calls.filter((x) => x.cmd === c).map((x) => x.args ?? {}), cmd);
 const sleepButton = (page: Page, name: string) => page.locator(`[data-testid=session-sleep][data-name=${name}]`);
 /** Any click in the window re-reads the center first. */
-const act = (page: Page) => page.locator("header h1").click();
 
 test.describe("session sleep", () => {
   test.use({ seed: boardSeed });
