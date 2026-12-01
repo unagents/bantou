@@ -29,7 +29,7 @@ Run E2E on mac200, never on this Mac.
 
 - `bun run build:sidecar` は `tauri dev` / `cargo` の前に必須。universal mac ビルドは両 darwin triple（`--target`）が要る。`tauri build` は `beforeBuildCommand` で実行する。
 - 設定は設定ダイアログ（ヘッダーの歯車）。`settings.json` の `center` キーに保存し、`~/.local/share/bantou/center.json` を書き出す。項目は README 参照。
-- center が常駐の server（`bantou-center.app`）の時は、`center.server`（IP。port は変えた時だけ）でつなぐ。center が渡した鍵は `settings.json` の `centerKeys`（webview には渡さない）。手順と移行は `docs/ops/center-server.md`。
+- center が常駐の server（`bantou-center.app`）の時は、`center.server`（IP。port は変えた時だけ）でつなぐ。center が渡した鍵は `settings.json` の `centerKeys`（平文。鍵を返す command は無い）。手順と移行は `docs/ops/center-server.md`。
 
 ## Release / deploy
 

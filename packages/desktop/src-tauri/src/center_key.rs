@@ -3,8 +3,10 @@
 //! A center running as a server (bantou-center, form (b)) hands a key to a client on its first connection
 //! (`POST /auth/key`), looking only at whether the client's IP is inside the ranges set on the server side. Every other
 //! request must carry the key (`Authorization: Bearer <key>`). The desktop asks once and remembers the key here: in
-//! the settings store under `CENTER_KEYS`, one per center (`host:port`), apart from the settings the webview reads —
-//! the key never reaches the webview.
+//! the settings store (`settings.json` of the app data dir) under `CENTER_KEYS`, one per center (`host:port`), as plain
+//! text like the own center's token next to it. No command returns the key and the settings the dialog reads
+//! (`center`) do not hold it; it is not kept away from the webview by more than that (the store plugin's file is the
+//! same one).
 //!
 //! Used for a `server` target (the IP entered in the settings) and for a center on this Mac that this app did not
 //! start (`center::attached`), when that one refuses our token.
@@ -24,6 +26,22 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The last failed attempt per center: when, and what to show meanwhile.
 static LAST_FAILURE: Mutex<Option<HashMap<String, (Instant, String)>>> = Mutex::new(None);
+/// One request for a key at a time per center: requests in flight together would each make the center issue a key.
+static IN_FLIGHT: Mutex<Option<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
+
+fn gate(id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    IN_FLIGHT.lock().unwrap().get_or_insert_with(HashMap::new).entry(id.to_string()).or_default().clone()
+}
+
+/// Drop the remembered refusals: the next `recover` asks at once (a settings save).
+pub(crate) fn forget_failures() {
+    *LAST_FAILURE.lock().unwrap() = None;
+}
+
+/// Whether a refusal `since` ago still holds back a new request (`force`: the user asked, never held back).
+pub(crate) fn held_back(since: Duration, force: bool) -> bool {
+    !force && since < RETRY_AFTER
+}
 
 /// `host:port` of the center `url` points at: the name its key is kept under.
 pub(crate) fn key_id(url: &str) -> Option<String> {
@@ -100,13 +118,22 @@ async fn request(client: &reqwest::Client, t: &Target) -> Result<String, String>
 
 /// Ask the center for a key when it refuses what `t` carries, and remember it. Ok(true): a new key is stored (read the
 /// target again). Ok(false): nothing to do (not a center that takes keys, or it does not refuse us). Err: why there is no key.
-pub(crate) async fn recover(app: &tauri::AppHandle, client: &reqwest::Client, t: &Target) -> Result<bool, String> {
+/// `force`: ask even when the center refused a moment ago.
+pub(crate) async fn recover(app: &tauri::AppHandle, client: &reqwest::Client, t: &Target, force: bool) -> Result<bool, String> {
     if !applies(t, crate::center::attached()) {
         return Ok(false);
     }
     let Some(id) = key_id(&t.url) else { return Ok(false) };
+    let gate = gate(&id);
+    let _one = gate.lock().await;
+    // Another request got a key while this one waited: use that one.
+    if let Some(k) = load(app, &id) {
+        if t.token.as_deref() != Some(k.as_str()) {
+            return Ok(true);
+        }
+    }
     if let Some((at, message)) = LAST_FAILURE.lock().unwrap().get_or_insert_with(HashMap::new).get(&id) {
-        if at.elapsed() < RETRY_AFTER {
+        if held_back(at.elapsed(), force) {
             return Err(message.clone());
         }
     }
@@ -156,6 +183,19 @@ mod tests {
         // our own center gets our token, an old pasted remote its pasted token
         assert!(!applies(&target("http://127.0.0.1:7910/mcp", TargetSource::Sidecar), false));
         assert!(!applies(&target("http://10.0.0.1:7910/mcp", TargetSource::Remote), true));
+    }
+
+    #[test]
+    fn a_refusal_holds_back_the_next_request_unless_the_user_asked() {
+        assert!(held_back(Duration::from_secs(1), false));
+        assert!(!held_back(RETRY_AFTER, false));
+        assert!(!held_back(Duration::from_secs(1), true));
+    }
+
+    #[test]
+    fn requests_for_one_center_share_a_gate() {
+        assert!(std::sync::Arc::ptr_eq(&gate("10.0.0.1:7910"), &gate("10.0.0.1:7910")));
+        assert!(!std::sync::Arc::ptr_eq(&gate("10.0.0.1:7910"), &gate("10.0.0.2:7910")));
     }
 
     #[test]

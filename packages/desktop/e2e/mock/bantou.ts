@@ -48,6 +48,8 @@ export class MockBantou {
   private tokenSeq = 1;
   /** This machine's addresses now (center_local_ips / center_ip_status); a spec can drop one to make a saved IP vanish. */
   localIps: string[] = [...MOCK_IPS];
+  /** When set, center_status reports `attached` (a center of bantou-center holds this PC's port); a string is the reason it does not answer. */
+  centerAttached: boolean | string = false;
   /** When set, center_status reports that the center could not listen. */
   centerBindFailed = false;
   /** Whether the mocked center answers (center_connection). */
@@ -665,8 +667,9 @@ export class MockBantou {
         return structuredClone(this.center);
       case "center_status":
         return {
-          state: this.center.enabled ? "running" : "stopped",
-          pid: this.center.enabled ? 4242 : undefined,
+          state: this.center.enabled ? (this.centerAttached ? "attached" : "running") : "stopped",
+          pid: this.center.enabled && !this.centerAttached ? 4242 : undefined,
+          ...(this.center.enabled && typeof this.centerAttached === "string" ? { error: this.centerAttached } : {}),
           restartCount: 0,
           bindFailed: this.centerBindFailed,
           logs: [],

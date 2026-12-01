@@ -79,7 +79,7 @@ second `bantou-core` on the shared broker.
 - 最小幅: 一覧 160px / 中央 320px / ターミナル 320px。既定: 一覧 240px / 中央 420px（右は残り）。ウィンドウが 812px（最小幅の合計＋仕切り）より狭い時は幅を詰めず、ペイン行が横スクロールする。
 - 操作: pointer events + `setPointerCapture`（ターミナル上・ウィンドウ外へ出ても追従）。ドラッグ中は選択を止め、cursor を固定する。仕切りは `role="separator"` / `aria-orientation="vertical"` / `aria-valuenow|min|max`。フォーカスして ←→ で 16px（Shift で 64px）、Home / End で最小 / 最大。
 - 保存: webview の `localStorage` の `bantou.paneWidths` に `{"v":1,"side":240,"middle":420}`（px）。ドラッグ・キー操作の終了時に書く。読めない値は既定に戻す。狭いウィンドウでは表示だけ詰め、保存値は変えない（広げると戻る）。
-- ターミナルは幅が変わると xterm の fit が走り、100ms まとめて 1 回 `session_resize` を center へ送る（ドラッグ中の連続 resize はこれで間引かれる）。e2e は `e2e/pane-resize.spec.ts`。
+- ターミナルは幅が変わると xterm の fit が走り、100ms まとめて 1 回、端末のサイズ（GraphQL の `terminalResize`）を center へ送る（ドラッグ中の連続 resize はこれで間引かれる）。e2e は `e2e/pane-resize.spec.ts`。
 
 ## 画像の添付（master-cap の session）
 
@@ -89,16 +89,18 @@ second `bantou-core` on the shared broker.
 - ドラッグ＆ドロップ: 画像ファイルをターミナル欄の上に落とす（欄の外に落としても何も起きない）。
 - 添付ボタン: ターミナル欄の見出し右端のクリップ。ファイル選択ダイアログ（複数選べる）。キャンセルは何も起きない。
 - 受ける型は png / jpeg / gif / webp、1 枚 20MB まで。型の違うもの・超えるものは、理由を見出しに赤字で出して何もしない（他の画像は進む）。送信中は見出しに「画像を送信中… N 枚」。
-- 画像は webview から直接 center に送らず、Rust 側が center へ送る（ターミナル入力と同じ接続先・token）。保存先・route・手で消す方法は `packages/center/README.md` の「添付画像」。自動では消えない。
+- clipboard の画像は webview が GraphQL（`attachToSession`）で center へ送る。drop と file 選択の画像は、Rust 側が file を読んで center へ送る（同じ接続先・同じ Bearer）。保存先・route・手で消す方法は `packages/center/README.md` の「添付画像」。自動では消えない。
 - ログ: 保存（path・bytes）・拒否・失敗は `bantou.log` に書く（画像の中身は書かない）。center 側は `center.log`。
 
 ## center（sidecar）
 
 center の起動の形は 2 つある（`docs/design/center-graphql-server.md`、手順は `docs/ops/center-server.md`）。この節は desktop が裏で起こす形（(a)）。もう 1 つは `bantou-center.app` が常駐させる形（(b)。`packages/center-app/`）で、desktop は「center を起動する」を OFF にして、設定の「server の center に接続」に IP を入れてつなぐ（port は center 側で変えた時だけ。初回の接続で center が渡す鍵を desktop が覚える）。
 
-- 起動前の確認: desktop は center を起こす前に自分の port を見る。center が既に居れば（同じ Mac の bantou-center）起こさずにそれへつなぎ、状態は `attached` になる。その center が居なくなって port が 20 秒空き続ければ、自分の center を起こす。他の program が port を使っていれば、理由を出して起こさない。
+- 起動前の確認: desktop は center を起こす前に自分の port を見る。center が既に居れば（同じ Mac の bantou-center）起こさずにそれへつなぎ、状態は `attached` になる。`attached` の間は、この app が起こす center にしか効かない欄（port・IP・token・workspace・claudePath）を無効にする。つないだ center が止まっても、desktop は自分の center を起こさない（状態に理由を出す。bantou-center を起動し直せば、そのままつながる）。例外は 1 つ: app の起動の時に見つけた center が 20 秒以内に居なくなった時だけ、自分の center を起こす（前の起動で残った自分の center が終わった時の為）。
+- port を center ではない物が使っている時（応答しない center、他の program）は、起動の失敗と同じ間隔で試し直し、5 回続けば理由を出して止まる。
+- bantou-center を使う Mac では、「center を起動する」を OFF にして、server の IP に `127.0.0.1` を入れる形を標準にする（`docs/ops/center-server.md`）。
 - port は `--port` ではなく `center.json` の `port` に書いて渡す。
-- 画面のデータは GraphQL だけで取る（Rust 側は `center_graphql_fetch` で center へ送るだけ）。下の項目のうち `center_call`・`session_list` の cache・`/events` の購読・端末の出力の中継など、Rust が center の MCP / HTTP を直接呼ぶ記述は以前の版の物で、今は無い。
+- 画面のデータは GraphQL だけで取る。webview は直接 fetch せず、Tauri command `center_graphql_fetch` / `center_graphql_cancel` が center の `/graphql` へ送る（query・mutation は 1 回の応答、subscription は SSE）。Rust 側に MCP client・`/events` の購読・session の cache・端末の出力の中継は無い。
 
 `packages/center` を `bun build --compile` した単体バイナリを sidecar（`bundle.externalBin`）として同梱し、アプリが起動・停止する。
 
@@ -131,6 +133,6 @@ center の起動の形は 2 つある（`docs/design/center-graphql-server.md`�
 
   center の `session_list[].remote` の `unreachable`（server が連続して応答しない cap）と `lost`（server が lost と通知した cap）から決める（旧 center は無し = どちらも無い）。優先順位は claude の needs-input／remote の未返答 → **到達不能 → lost → 停止（`remote.stopped`）** → claude の作業中 / 待機（人の返事待ち以外では、server に届かない・実行が失われた状態を先に見せる。作業が進行中かは上の別の印）。claude の作業状態と違い、session が connected でなくても出す（未返答の worker の質問と同じ。問題は remote 側にあり、session の状態に関わらないため）。集計 chip は「到達不能」「lost」を別の chip にし（`session-activity-summary-remote-unreachable` / `-remote-lost`、icon + 件数のみ、error 色）、該当する session がある間だけ出す（「作業進行中」「返答待ち」「待機」の 3 つの chip は常に出す）。押すとその状態に絞り込む。center は到達性・lost の出入りを `GET /events` の `reason: "remote"` で流すので、画面は polling なしで即時に変わる。
 - 再ログイン: center が session の pty から `Please run /login`（OAuth token 切れ）や `Couldn't save your login`（ホストの keychain ロック）を読むと、`session_list` の `auth` が `login_required` / `keychain_locked` になり（center の `GET /events` `reason: "changed"` で即時に取り直す）、サイドメニューの行に鍵アイコン、ターミナルのヘッダーに「要再ログイン」/「keychain ロック中」ボタンが出る。押すと `LoginDialog.vue`: 「ログイン URL を取得」（`session_login`）→ URL を表示・コピー → ブラウザで認証して得たコードを貼って「送信」（`session_login_code`）。結果は成功 / `Invalid code`（貼り直し）/ `Couldn't save your login`（ホストの keychain を解錠してから取り直し）。「再起動」は `rc_stop` → `rc_start { resume: true }`（別 session で既にログインし直した時用）。URL はダイアログの「開く」で desktop 側（この Mac）のブラウザで開く（tauri-plugin-shell の `open`、capability `shell:allow-open`、http(s) のみ）。center の host では開かない（claude が host で開こうとしても無視してよい）。center が別 host でも、認証とコードの入力は手元の Mac で完結する。「コピー」も使える。e2e は `e2e/login.spec.ts`（mock は `centerAuth` / `centerLoginUrl` / `centerLoginCodeResult` / `loginCalls`、「開く」は `plugin:shell|open` の呼び出しを `calls` で検証）。実際の `/login`（claude との往復）は実機でだけ確かめられる。
-- 接続先は center が ON なら自分の sidecar（`http://127.0.0.1:<port>/mcp`。center は全アドレスで待ち受けるので常に loopback で接続し、選んだ IP には依存しない）で、保存済み `remote` は使わない（値は消さない）。OFF なら保存済み `remote`。どちらにも Bearer token を付ける（sidecar は自分の token、remote は貼り付けた接続設定の token。token が無い remote は 401 になり「token が必要」と表示する）。どちらも無ければ「接続先が無い」を表示する。
-- desktop の Rust 側が center の MCP（Streamable HTTP）に接続する。webview は直接 fetch せず Tauri command `center_call`（tool 名と引数で呼ぶ。結果は MCP の tool result そのまま、`isError` は Err）と `center_connection`（接続先・接続可否・直近エラー）を使う。center の再起動などで session が切れても次の呼び出しで張り直す。
+- 接続先は center が ON なら自分の center（`http://127.0.0.1:<port>`。center は全アドレスで待ち受けるので常に loopback で接続し、選んだ IP には依存しない）で、保存済みの `server`・`remote` は使わない（値は消さない）。OFF なら保存済みの `server`（IP。鍵でつなぐ）、それも無ければ以前の版の `remote`（貼り付けた接続設定の URL と token）。どれにも `Authorization: Bearer` を付ける（自分の center は自分の token、`server` は center が渡した鍵、`remote` は貼り付けた token）。どれも無ければ「接続先が無い」を表示する。
+- 接続の状態は Tauri command `center_connection`（接続先・接続可否・直近エラー）で見る。center が GraphQL に答えるかで決める。鍵でつなぐ center（server の IP、`attached`）に断られた時は、ここで鍵を取りに行き、渡されなければその理由が直近エラーになる（断られた後 30 秒は聞き直さない。画面の更新ボタンと設定の保存では、すぐ聞き直す）。
 - 注意: reqwest は TLS 無し（`https://` の remote は接続できない。center 側も TLS 無しで、token は平文で流れる）。center は全アドレス（`0.0.0.0`）で待ち受け、loopback 以外の bind では Host 検査をせず Bearer だけで守る。別ホストの desktop から使うには、接続設定の IP が外側 IP（既定）であること。

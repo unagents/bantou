@@ -351,6 +351,18 @@ test.describe("settings dialog: a server center named by its IP", () => {
     expect(await mock(page, (m) => m.center)).not.toHaveProperty("server");
   });
 
+  test("a pasted remote that does not answer shows no error under the IP field", async ({ page }) => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await mock(page, (m) => {
+      m.center.remote = { url: "http://mac200:7910/mcp", token: "tok-saved-remote-0123" };
+      (m as unknown as { centerReachable: boolean }).centerReachable = false;
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-remote-current")).toBeVisible();
+    await expect(page.getByTestId("center-server-error")).toHaveCount(0);
+  });
+
   test("a center that hands out no key shows the reason", async ({ page }) => {
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
@@ -360,5 +372,45 @@ test.describe("settings dialog: a server center named by its IP", () => {
     });
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-server-error")).toContainText("center が鍵を渡さない");
+  });
+});
+
+test.describe("settings dialog: attached to a center this app did not start", () => {
+  const open = async (page: Page, attached: boolean | string) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.center.enabled = true;
+    });
+    await page.evaluate((a) => {
+      (window as unknown as { __BANTOU_MOCK__: { centerAttached: boolean | string } }).__BANTOU_MOCK__.centerAttached = a;
+    }, attached);
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    await expect(page.getByTestId("center-state")).toHaveText("attached");
+  };
+
+  test("the fields of the own center are switched off, with the reason; the switch stays", async ({ page }) => {
+    await open(page, true);
+    await expect(page.getByTestId("center-attached-fields-note")).toBeVisible();
+    await expect(page.getByTestId("center-attached-note")).toBeVisible();
+    for (const id of ["center-port", "center-token", "center-token-regenerate", "center-claude-path"]) await expect(page.getByTestId(id)).toBeDisabled();
+    await expect(page.getByTestId("center-enabled")).toBeEnabled();
+  });
+
+  test("a center that does not answer shows its reason instead of the note", async ({ page }) => {
+    await open(page, "つないでいた center が居ない（port 7910 は空き）");
+    await expect(page.getByTestId("center-status-section")).toContainText("つないでいた center が居ない");
+    await expect(page.getByTestId("center-attached-note")).toHaveCount(0);
+  });
+
+  test("not attached: the fields are usable as before", async ({ page }) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.center.enabled = true;
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-state")).toHaveText("running");
+    await expect(page.getByTestId("center-attached-fields-note")).toHaveCount(0);
+    for (const id of ["center-port", "center-token", "center-token-regenerate", "center-claude-path"]) await expect(page.getByTestId(id)).toBeEnabled();
   });
 });

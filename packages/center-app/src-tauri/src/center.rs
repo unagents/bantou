@@ -51,6 +51,11 @@ pub fn initial_config(desktop_config: Option<&str>) -> String {
     text
 }
 
+/// Whether writing the first config failed only because the file is there now (never an error: it is not rewritten).
+fn created_by_another(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::AlreadyExists
+}
+
 /// Write the first config, readable by the owner only (it can hold the token).
 fn write_new_config(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -123,6 +128,8 @@ pub fn start(app: AppHandle) {
                 config.display(),
                 if text.trim() == "{}" { "" } else { "（desktop の center.json から workspace・claude の path・publicHost・port・token を引き継いだ）" }
             )),
+            // Another instance (Finder's and launchd's start together) made it between the look and the write: use that one.
+            Err(e) if created_by_another(&e) => log::line(&format!("config は既に在る: {}", config.display())),
             Err(e) => {
                 log::line(&format!("config を作れない: {} ({e})", config.display()));
                 app.exit(1);
@@ -263,7 +270,10 @@ mod tests {
         let _ = fs::remove_file(&path);
         write_new_config(&path, "{\"port\":1}\n").unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
-        assert!(write_new_config(&path, "{}\n").is_err());
+        let again = write_new_config(&path, "{}\n").unwrap_err();
+        // the file another instance made first is not an error to stop for
+        assert!(created_by_another(&again));
+        assert!(!created_by_another(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)));
         assert_eq!(fs::read_to_string(&path).unwrap(), "{\"port\":1}\n");
         fs::remove_dir_all(&dir).unwrap();
     }

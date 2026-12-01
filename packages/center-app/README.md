@@ -6,7 +6,7 @@
 
 ## 動き
 
-- 起動すると `bantou-center`（同梱の center）を `--transport http --bind 0.0.0.0 --config ~/.local/share/bantou/center-server.json` で起動する。`--port` は渡さない。port・鍵を渡す IP の範囲は config の `port`（既定 7910）・`keyRanges`（`packages/center/README.md`）。config が無ければ作る（0600。既に在る file は書き換えない）: desktop の `center.json` が同じ場所に在れば、その `workspace`・`remoteControl`（claude の path）・`publicHost`・`port`・`token` を引き継ぐ（desktop の center から移っても session の作業場所・remote の宛先・以前の接続設定がそのまま通る）。無ければ `{}`。
+- 起動すると `bantou-center`（同梱の center）を `--transport http --bind 0.0.0.0 --config ~/.local/share/bantou/center-server.json` で起動する。`--port` は渡さない。port・鍵を渡す IP の範囲は config の `port`（既定 7910）・`keyRanges`（`packages/center/README.md`）。config が無ければ作る（0600。既に在る file は書き換えない）: desktop の `center.json` が同じ場所に在れば、その `workspace`・`remoteControl`（claude の path）・`publicHost`・`port`・`token` を引き継ぐ（desktop の center から移っても session の作業場所・remote の宛先・以前の接続設定がそのまま通る。`token` を引き継ぐかは設計の未決 #37 で、今は引き継ぐ）。無ければ `{}`。別の instance が同時に作った時は、その file を使う。
 - Dock に出ない（`LSUIElement`・accessory）。窓も無い。log は `~/.local/share/bantou/center-app.log`。
 - `SMAppService.agent(plistName: "jp.grrow.bantou-center.plist")` で登録する。登録済みなら何もしない。承認待ち・無効（System Settings の Login Items）は強制せず、log に出す。
 - plist（`src-tauri/launchd/`）は bundle の `Contents/Library/LaunchAgents/` に入る（`tauri.conf.json` の `bundle.macOS.files`）。`KeepAlive` は `SuccessfulExit: false`: 異常終了だけ launchd が再起動する。

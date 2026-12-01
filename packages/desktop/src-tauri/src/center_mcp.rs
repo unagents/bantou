@@ -190,28 +190,44 @@ pub(crate) async fn connection_of(graphql: &reqwest::Client, t: Target) -> Cente
     CenterConnection { url: Some(t.url), source: Some(t.source), connected: checked.is_ok(), last_error: checked.err() }
 }
 
-/// Where the desktop is connecting to and whether the center answers right now (GraphQL).
-#[tauri::command]
-pub async fn center_connection(app: tauri::AppHandle) -> CmdResult<CenterConnection> {
-    let Ok(t) = target(&app) else {
-        return Ok(CenterConnection {
-            url: None,
-            source: None,
-            connected: false,
-            last_error: Some(NO_TARGET.to_string()),
-        });
+impl CenterConnection {
+    pub(crate) fn is_connected(&self) -> bool {
+        self.connected
+    }
+
+    pub(crate) fn reason(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+}
+
+/// Where the desktop is connecting to and whether the center answers right now. `force`: ask for a key again even
+/// when the center refused one a moment ago (`center_key::recover`).
+pub(crate) async fn check_connection(app: &tauri::AppHandle, force: bool) -> CenterConnection {
+    let Ok(t) = target(app) else {
+        return CenterConnection { url: None, source: None, connected: false, last_error: Some(NO_TARGET.to_string()) };
     };
     let graphql = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
     let mut conn = connection_of(&graphql, t.clone()).await;
     if !conn.connected {
         // A center that takes a key and refuses us: ask for the key (first connection, design 2.4) and look again.
-        match crate::center_key::recover(&app, &graphql, &t).await {
-            Ok(true) => conn = connection_of(&graphql, target(&app)?).await,
+        match crate::center_key::recover(app, &graphql, &t, force).await {
+            Ok(true) => {
+                if let Ok(t) = target(app) {
+                    conn = connection_of(&graphql, t).await;
+                }
+            }
             Ok(false) => {}
             Err(e) => conn.last_error = Some(e),
         }
     }
-    Ok(conn)
+    conn
+}
+
+/// Where the desktop is connecting to and whether the center answers right now (GraphQL). `force` is set by the
+/// user's own "refresh" in the dialogs: a refused request for a key is then repeated at once.
+#[tauri::command]
+pub async fn center_connection(app: tauri::AppHandle, force: Option<bool>) -> CmdResult<CenterConnection> {
+    Ok(check_connection(&app, force.unwrap_or(false)).await)
 }
 
 #[cfg(test)]

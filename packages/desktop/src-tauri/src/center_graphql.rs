@@ -252,18 +252,47 @@ async fn run(app: &tauri::AppHandle, client: &reqwest::Client, body: String, acc
     let mut t = target(app).map_err(|e| e.to_string());
     // A server center before its first connection: no key yet. Ask for it first (design 2.4); a refusal shows in `center_connection`.
     if let Ok(first) = &t {
-        if first.token.is_none() && matches!(crate::center_key::recover(app, client, first).await, Ok(true)) {
+        if first.token.is_none() && matches!(crate::center_key::recover(app, client, first, false).await, Ok(true)) {
             t = target(app).map_err(|e| e.to_string());
         }
     }
-    let g = match t.and_then(|t| graphql_target_of(&t)) {
+    let t = match t {
+        Ok(t) => t,
+        Err(message) => {
+            let _ = channel.send(FetchEvent::Failed { message });
+            return;
+        }
+    };
+    let g = match graphql_target_of(&t) {
         Ok(g) => g,
         Err(message) => {
             let _ = channel.send(FetchEvent::Failed { message });
             return;
         }
     };
-    fetch_graphql(client, &g, body, &accept, &mut |e| channel.send(e).is_ok()).await;
+    // A center that takes a key and answers 401 to the one we remember (its key file is gone, …): hold the answer back,
+    // ask for a key once and send the request again. The second answer goes to the webview whatever it is.
+    let may_renew = crate::center_key::applies(&t, crate::center::attached());
+    let mut refused = false;
+    let mut first_event = true;
+    fetch_graphql(client, &g, body.clone(), &accept, &mut |e| {
+        let head_401 = first_event && matches!(e, FetchEvent::Head { status: 401, .. });
+        first_event = false;
+        if may_renew && head_401 {
+            refused = true;
+            return false;
+        }
+        channel.send(e).is_ok()
+    })
+    .await;
+    if !refused {
+        return;
+    }
+    let again = match crate::center_key::recover(app, client, &t, false).await {
+        Ok(true) => target(app).map_err(|e| e.to_string()).and_then(|t| graphql_target_of(&t)).unwrap_or(g),
+        _ => g,
+    };
+    fetch_graphql(client, &again, body, &accept, &mut |e| channel.send(e).is_ok()).await;
 }
 
 /// Send one GraphQL document to the center in use. The answer arrives on `on_event`; the command itself returns at once.

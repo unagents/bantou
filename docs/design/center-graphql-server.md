@@ -93,6 +93,7 @@ center は GraphQL の endpoint を持つ backend の server。client の app（
 ### 未決（7 節に各案と推奨）
 
 - #25 `/graphql` の Host の検査
+- #37 (a) から (b) への移行の時に token を引き継ぐか（実装は今「引き継ぐ」。利用者の決定待ち）
 
 （このほかの未決 #1〜#5・#7・#8・#10〜#18・#21 などは 7 節。#6・#9・#19・#20・#22〜#24 は決定済みまたは置き換え済みで 7 節に経緯だけ残してある。#26〜#28 は欠番。下記。）
 
@@ -767,8 +768,35 @@ code は書かないので、ここは実装の task が足す test と、実機
 - 決定: (b) の port・IP の範囲は server 側のメニューバーのみ（2.4）。client は IP のみ入れ、port は変えた時だけ入れる（決定 5）。
 - 経緯（採らなかった案）: 案 B（client の画面から port も変える）は、変えた client 自身の接続が切れ（center の再起動が要る）、決定 3 が port をメニューバーの設定に挙げている事とも合わない。案 C は両方で変えられる形で、同じ理由で採らない。
 
+**#37 (a) から (b) への移行の時に、desktop の center の token を引き継ぐか（未決。利用者の決定待ち。2026-12-02）**
+- 背景: bantou-center は `center-server.json` を初めて作る時に、desktop の `center.json` の `workspace`・`remoteControl`・`publicHost`・`port`・`token` を写す（`packages/center-app/src-tauri/src/center.rs` の `initial_config`）。このうち `token` は、決定 7・2.4 の 3・2.2 の「起動」の行・#20・#23（(b) の認証は鍵の方式で、今の Bearer token は置き換わる）と食い違う。center は config に `token` が在れば、それを外向けの経路の認証として受ける（`packages/center/src/http.ts` の `externalAuthOk`）。
+- 案 A: 引き継ぐ（今の実装）。動いている remote-cap の worker の接続先（`ws` の URL の token）、別 host の desktop に貼った以前の接続設定、`claude mcp add` の登録が、切り替えで切れない。token は「鍵を渡す IP の範囲」に関係なくどの接続元からも通り、利用者が `center-server.json` から消すまで残る。
+- 案 B: 引き継がない（決定 7 のとおり）。center は自分用の token を `internal-token` に作り、client は鍵だけでつながる。移行の時に、worker・別 host の desktop・`claude mcp add` の登録の繋ぎ直しが要る。
+- 案 C: 引き継ぐが、消す条件を決める（期限、token を使う接続が無くなった時、利用者の操作など）。条件は利用者が決める。
+- 決まるまで: code は案 A のまま（既存の接続を切らない為）。`docs/ops/center-server.md` にも未決と書いてある。
+
 ## 8. 次にやる事（推奨の順）
 
 1. 利用者が決める未決: #25（`/graphql` の Host の検査）。（#31〜#36 は master-cap が決めた。7 節）#2・#3・#14・#15（bantou-center の作り方・登録）、#4（web の BFF）・#7（端末・添付）。#11 は進行中の 2 branch の merge の前に決める。
 2. 段階 A の worker を、query / mutation / subscription に分けて並行で出す（schema の合意、2.3 を先に固める）。段階 A3（鍵の方式）は #31 の決定（済）に沿って進める。
 3. 並行して段階 C の実測（`SMAppService` の登録が ad-hoc 署名の app で通るか、launchd 下で center が `claude` の認証を通すか、窓無し app の Local Network の許可）を行う。結果で #2・#14・#15 が決まる。
+
+## 9. 実装の注記（2026-12-02。設計が決めていない数値と判断。決定ではない）
+
+`feat/center-server-complete` で、desktop の (b) への接続（2.4・2.5・2.7.8）、起動前の確認（2.8.4・#32）、port を config に書く事（#35）、Rust の中継層の削除（段階 D）、docs（段階 G）を入れた。その時に、設計に無い次の値と判断を実装が持った。変える時はここも直す。
+
+| 事 | 値・判断 | 所在 |
+|---|---|---|
+| 鍵を断られた後、聞き直さない時間 | 30 秒（画面の更新ボタンと設定の保存では抑止しない） | `packages/desktop/src-tauri/src/center_key.rs` の `RETRY_AFTER` |
+| 鍵を取る request・鍵の要否を見る request の timeout | 10 秒 | 同 `REQUEST_TIMEOUT` |
+| 鍵の request の並び | center ごとに 1 つずつ（並行の request が鍵を複数件作らない） | 同 `gate` |
+| 覚えた鍵が 401 の時 | 1 度だけ鍵を取り直して送り直す | `center_graphql.rs` の `run` |
+| 鍵の保存先 | desktop の settings の store（`settings.json`）の `centerKeys`。平文。鍵を返す command は無い | `center_key.rs` |
+| 起動前の port の確認の timeout | 3 秒。center の見分けは「鍵の無い `/graphql` に 401 と `www-authenticate: Bearer`」（center の `port-check.ts` と同じ） | `center.rs` の `port_state`・`classify_answer` |
+| port に center でない物が居る時 | 起動の失敗と同じ backoff（2 秒から倍、10 分に 5 回で断念）で試し直す | `center.rs` の `port_busy` |
+| `attached`（2.8.4 の「起こさず、それにつなぐ」）の監視の間隔 | 5 秒。center が答えるか（自分の token か鍵で GraphQL が通るか）を見て、通らなければ状態に理由を出す | `center.rs` の `ATTACH_POLL`・`watch_attached` |
+| `attached` の時の鍵 | 同じ Mac の center が自分の token を断ったら、(b) と同じ「鍵を取る接続」で鍵を取りに行く（2.7.3 は「同じ Mac でも IP を指定する」形だけを書いている。#32 の「その center につなぐ」を成り立たせる為の実装の判断） | `center_key.rs` の `applies` |
+| `attached` の相手が居なくなった時 | desktop は自分の center を起こさない。例外は、app の起動の時に見つけた center が起動から 20 秒以内に居なくなった時だけ（前の起動で残った自分の center）。center が自分の起動の形を答える項目が無く、(b) の center と残った (a) の center を見分けられない為、時間で分けた（#32 の付随の点「(a) が止まった後、(b) が自動で戻る仕組みは足さない」の逆向きも足さない） | `center.rs` の `ATTACH_STARTUP_WINDOW`・`start_own_when_gone` |
+| `attached` の間の設定画面 | (a) の center にしか効かない欄（port・IP・token・workspace・claudePath）を無効にする | `packages/ui/components/SettingsDialog.vue` |
+| 以前の「接続設定の貼り付け」（`remote` = URL + token） | 2.5 では無くなるが、今それでつないでいる desktop を更新で切らない為に、読み・保存・入力とも残した（「以前の形式」。`server` と両方在れば `server` が勝つ）。(a) の設定画面の port・IP・token・接続設定の表示も残してある（決定 3 の「見せない」は未実装。`publicHost` の選択と、外向け `/mcp` の登録の入口（#5）がそこに在る為） | `center_mcp.rs` の `select_target`、`SettingsDialog.vue` |
+| (a) から (b) への設定の引き継ぎ | `center-server.json` の初回の作成の時だけ。`token` は #37（未決） | `packages/center-app/src-tauri/src/center.rs` の `initial_config` |

@@ -64,7 +64,7 @@ export interface AgentEvent {
   message: string | null;
 }
 
-/** Context usage of a session's claude (center `contextUsage`; mirror of `src-tauri/src/session.rs::ContextUsage`). */
+/** Context usage of a session's claude (center `contextUsage`; GraphQL `ContextUsage`). */
 export interface ContextUsage {
   usedTokens: number;
   /** null: the center cannot tell the model's window (then `percent` is null too). */
@@ -73,7 +73,7 @@ export interface ContextUsage {
   updatedAt: string | null;
 }
 
-/** A session of the center's `session_list` (mirror of `src-tauri/src/session.rs::Session`). */
+/** A session of the center's `session_list` (GraphQL `Session`). */
 export interface Session {
   name: string;
   state: CenterSession["state"] | null;
@@ -138,7 +138,7 @@ export interface SessionRemote {
   stopped?: RemoteIssue[];
 }
 
-/** What the add dialog needs for the folder field (mirror of `session.rs::PathHints`). */
+/** What the add dialog needs for the folder field (built in `api/sessions.ts` from `centerInfo` and the connection). */
 export interface SessionPathHints {
   /** The center's default parent folder (`<workspace>/<name>` is the default path). null: unknown / not set / an older center. */
   workspace: string | null;
@@ -182,7 +182,7 @@ export type CenterCommonSettings = Omit<ProjectSettings, "servers"> & {
   openspecUrl?: string | null;
 };
 
-/** The center's list as last fetched (mirror of `src-tauri/src/session.rs::SessionList`). Memory only. */
+/** The center's list as last fetched (built in `api/sessions.ts` from the GraphQL `sessions`). Memory only. */
 export interface SessionList {
   sessions: Session[];
   /** false: the center could not be asked at the latest read; `sessions` is the older list. */

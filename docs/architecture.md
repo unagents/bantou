@@ -36,8 +36,8 @@
 - center は GraphQL の endpoint（`/graphql`）を持つ backend の server。画面（desktop・web）のデータの取得・操作・通知は GraphQL（query / mutation と、SSE の subscription）だけで行う。desktop の webview は center に直接 fetch せず、Tauri command `center_graphql_fetch` / `center_graphql_cancel`（`packages/desktop/src-tauri/src/center_graphql.rs`）が center へ送る（平文 http の別 host の center に webview からは届かないため）。Rust 側の MCP client・`/events` の購読・session の cache・端末の中継は無い。
 - center の起動の形は 2 つ。(a) desktop 専用: desktop の設定「center を起動する」で、desktop が子 process として起こす（`center.rs`。port は desktop が `center.json` に書く）。(b) server: `bantou-center.app`（`packages/center-app`）が launchd の agent として常駐させる（設定は `center-server.json`）。状態の置き場はどちらも `~/.local/share/bantou/`。手順と移行は `docs/ops/center-server.md`。
 - 接続先（`center_mcp.rs::select_target`）: 「center を起動する」が ON なら自分の center（`127.0.0.1:<port>`）。OFF なら設定 `server`（(b) の center の IP。port は変えた時だけ）、それも無ければ以前の版の `remote`（貼り付けた URL と token）。
-- desktop は center を起こす前に自分の port を確かめる。center が居れば起こさずそれにつなぎ（状態 `attached`）、他の program なら理由を出して起こさない。同じ Mac で center を 2 つ動かさないため。
-- 認証: どの経路も `Authorization: Bearer <値>`。(a) は desktop が生成して `center.json` に書いた token。(b) は center が初回の接続（`POST /auth/key`。接続元が `keyRanges` の範囲の時だけ）で渡す鍵で、desktop が覚える（`center_key.rs`。settings の store の `centerKeys`。webview には渡さない）。center の config に `token` が在れば (b) でもそれが通る（(a) からの移行で引き継ぐ）。
+- desktop は center を起こす前に自分の port を確かめる。center が居れば起こさずそれにつなぐ（状態 `attached`。つないだ center が止まっても、desktop は自分の center を起こさない）。center でない物が居れば、間隔を空けて試し直し、続けば理由を出して止まる。同じ Mac で center を 2 つ動かさないため。(b) を使う Mac の標準の形は、「center を起動する」OFF + `server` に `127.0.0.1`。
+- 認証: どの経路も `Authorization: Bearer <値>`。(a) は desktop が生成して `center.json` に書いた token。(b) は center が初回の接続（`POST /auth/key`。接続元が `keyRanges` の範囲の時だけ）で渡す鍵で、desktop が覚える（`center_key.rs`。settings の store の `centerKeys`、平文。鍵を返す command は無い）。center の config に `token` が在れば (b) でもそれが通る（(a) からの移行で今は引き継ぐ。引き継ぐかは設計の未決 #37）。
 - 外向けの MCP（`/mcp`）と master-cap 向けの MCP（`/mcp/session`）は center に残る（エージェントが使う入口。画面は使わない）。設定画面の接続設定（`mcp.json` 形式と `claude mcp add`）は (a) の center の `/mcp` 用に残してある。
 - 待ち受けは全アドレスで、center は Host / Origin を絞らない（TLS は無く平文）。
 

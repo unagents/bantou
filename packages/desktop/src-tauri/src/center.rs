@@ -387,9 +387,31 @@ pub enum PortState {
 
 /// While attached, the port is looked at this often.
 const ATTACH_POLL: Duration = Duration::from_secs(5);
-/// The other center is gone once the port was free this many looks in a row (20 s: longer than launchd takes to
-/// start bantou-center again, and than an orphaned center of an earlier run takes to end). Then our own center starts.
-const ATTACH_FREE_POLLS: u32 = 4;
+/// Only a center found when the app started, and gone within this long after, is replaced by our own: that is a
+/// center left over from an earlier run of this app (it ends by itself once it sees its parent is gone; 2 s plus its
+/// shutdown of up to 10 s). A center that goes away any later (bantou-center stopped from its menu bar, an update)
+/// is never replaced: the desktop cannot tell the two apart from what a center says about itself, and taking
+/// bantou-center's port would silently turn the server center into a desktop one.
+const ATTACH_STARTUP_WINDOW: Duration = Duration::from_secs(20);
+
+/// Where a start comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StartOrigin {
+    /// The app just started (`autostart`).
+    Startup,
+    /// A settings save, or the restart after our own center ended.
+    Later,
+}
+
+/// What the watcher of an attached center does when it finds the port free (see `ATTACH_STARTUP_WINDOW`).
+pub fn start_own_when_gone(origin: StartOrigin, since_attach: Duration) -> bool {
+    origin == StartOrigin::Startup && since_attach < ATTACH_STARTUP_WINDOW
+}
+
+/// The reason shown while attached and the center is gone.
+pub fn attached_gone_message(port: u32) -> String {
+    format!("つないでいた center が居ない（port {port} は空き）。bantou-center.app を起動する。この app の center を使うなら、この app を起動し直す")
+}
 
 /// Set while the desktop is connected to a center it did not start (`RunState::Attached`).
 static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -455,6 +477,8 @@ struct Inner {
     desired: Option<CenterSettings>,
     sup: Supervisor,
     last_exit: Option<String>,
+    /// The last start found another program on the port (shown like a failed listen).
+    port_busy: bool,
 }
 
 /// What the `Terminated` handler decided.
@@ -485,6 +509,7 @@ impl Inner {
             desired: None,
             sup: Supervisor::default(),
             last_exit: None,
+            port_busy: false,
         }
     }
 
@@ -563,7 +588,7 @@ impl Center {
         let g = self.inner.lock().unwrap();
         let failed_state = matches!(g.state, RunState::Restarting | RunState::Error);
         CenterStatus {
-            bind_failed: failed_state && looks_like_bind_failure(g.logs.iter().map(String::as_str)),
+            bind_failed: failed_state && (g.port_busy || looks_like_bind_failure(g.logs.iter().map(String::as_str))),
             state: g.state,
             pid: g.pid,
             error: g.error.clone(),
@@ -660,6 +685,7 @@ impl Center {
             g.started_with = Some(s.clone());
             g.desired = Some(s.clone());
             g.sup.on_started(Instant::now());
+            g.port_busy = false;
             g.state = RunState::Running;
             g.error = None;
             g.stopping = false;
@@ -716,13 +742,13 @@ impl Center {
             g.sup.note_restart();
             s
         };
-        self.start_checked(app, &settings, "自動再起動に失敗: ").await;
+        self.start_checked(app, &settings, "自動再起動に失敗: ", StartOrigin::Later).await;
     }
 
     /// Start our center unless something already holds the port (design 2.8.4): a center there is connected to
     /// instead (no second center on this Mac, #32), another program is an error. Called with `lifecycle` held.
     /// The center's own check before it listens stays the last guard for a port taken between this look and the start.
-    async fn start_checked(&self, app: &tauri::AppHandle, s: &CenterSettings, error_prefix: &str) {
+    async fn start_checked(&self, app: &tauri::AppHandle, s: &CenterSettings, error_prefix: &str, origin: StartOrigin) {
         let client = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
         match port_state(&client, s.port).await {
             PortState::Free => {
@@ -730,13 +756,46 @@ impl Center {
                     self.set_error(format!("{error_prefix}{e}"));
                 }
             }
-            PortState::Center => self.attach(app, s),
-            PortState::Other => self.set_error(port_in_use_message(s.port)),
+            PortState::Center => self.attach(app, s, origin),
+            PortState::Other => self.port_busy(app, s),
+        }
+    }
+
+    /// Something that is not a center holds the port (a center that did not answer in time, an old center without
+    /// GraphQL that is still ending, another program): try again with the same backoff as after a failed start, and
+    /// stay down with the reason only once that gave up.
+    fn port_busy(&self, app: &tauri::AppHandle, s: &CenterSettings) {
+        let msg = port_in_use_message(s.port);
+        log::warn!("{msg}");
+        let retry = {
+            let mut g = self.inner.lock().unwrap();
+            push_log(&mut g, msg.clone());
+            g.port_busy = true;
+            g.desired = Some(s.clone());
+            g.last_exit = Some(format!("port {} は使用中", s.port));
+            match g.sup.on_abnormal_exit(Instant::now()) {
+                ExitDecision::Retry(delay) => {
+                    g.state = RunState::Restarting;
+                    g.error = None;
+                    Some((g.epoch, delay))
+                }
+                ExitDecision::GiveUp => {
+                    g.state = RunState::Error;
+                    g.error = Some(msg);
+                    None
+                }
+            }
+        };
+        if let Some((epoch, delay)) = retry {
+            let h = app.clone();
+            tauri::async_runtime::spawn(async move {
+                h.state::<Center>().restart_after(&h, epoch, delay).await;
+            });
         }
     }
 
     /// A center already runs on our port: start none and connect to it.
-    fn attach(&self, app: &tauri::AppHandle, s: &CenterSettings) {
+    fn attach(&self, app: &tauri::AppHandle, s: &CenterSettings, origin: StartOrigin) {
         let line = format!("port {} で既に center が動いている: 起動せず、その center につなぐ", s.port);
         log::info!("{line}");
         let epoch = {
@@ -746,6 +805,7 @@ impl Center {
             g.pid = None;
             g.started_with = None;
             g.desired = Some(s.clone());
+            g.port_busy = false;
             push_log(&mut g, line);
             g.epoch
         };
@@ -753,46 +813,76 @@ impl Center {
         let _ = app.emit(CENTER_RUNNING_EVENT, "attached");
         let handle = app.clone();
         tauri::async_runtime::spawn(async move {
-            handle.state::<Center>().watch_attached(&handle, epoch).await;
+            handle.state::<Center>().watch_attached(&handle, epoch, origin).await;
         });
     }
 
-    /// While attached: when the other center is gone (the port stayed free), start our own. Ends when a stop /
-    /// settings change bumped the epoch.
-    async fn watch_attached(&self, app: &tauri::AppHandle, epoch: u64) {
+    /// The reason shown while attached (None: the center answers us). Nothing when no longer attached with `epoch`.
+    fn set_attached_note(&self, epoch: u64, note: Option<String>) {
+        let mut g = self.inner.lock().unwrap();
+        if g.epoch == epoch && g.state == RunState::Attached {
+            g.error = note;
+        }
+    }
+
+    /// While attached: keep the state honest. The center answers us: no note. It refuses us, does not answer, or is
+    /// gone: the reason is shown (the state is then not a success). Our own center is started in its place only for a
+    /// center found at the app's start that went away right after (`start_own_when_gone`). Ends when a stop / settings
+    /// change bumped the epoch.
+    async fn watch_attached(&self, app: &tauri::AppHandle, epoch: u64, origin: StartOrigin) {
         let client = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
-        let mut free = 0;
+        let since = Instant::now();
+        let mut first = true;
         loop {
-            tokio::time::sleep(ATTACH_POLL).await;
-            let _l = self.lifecycle.lock().await;
-            let desired = {
-                let g = self.inner.lock().unwrap();
-                if g.epoch != epoch || g.state != RunState::Attached {
-                    return;
+            // The first look comes at once (does the center take our token or a key?), the later ones every `ATTACH_POLL`.
+            if !first {
+                tokio::time::sleep(ATTACH_POLL).await;
+            }
+            first = false;
+            let port = {
+                let _l = self.lifecycle.lock().await;
+                let desired = {
+                    let g = self.inner.lock().unwrap();
+                    if g.epoch != epoch || g.state != RunState::Attached {
+                        return;
+                    }
+                    g.desired.clone()
+                };
+                let Some(s) = desired else { return };
+                match port_state(&client, s.port).await {
+                    PortState::Center => s.port,
+                    PortState::Other => {
+                        self.set_attached_note(epoch, Some(format!("port {} の center が応答しない", s.port)));
+                        continue;
+                    }
+                    PortState::Free => {
+                        if start_own_when_gone(origin, since.elapsed()) {
+                            log::info!("起動時に見つけた port {} の center が居なくなった（前の起動の残り）: 自分の center を起動する", s.port);
+                            ATTACHED.store(false, std::sync::atomic::Ordering::SeqCst);
+                            if let Err(e) = self.start_locked(app, &s) {
+                                self.set_error(e);
+                            }
+                            return;
+                        }
+                        self.set_attached_note(epoch, Some(attached_gone_message(s.port)));
+                        continue;
+                    }
                 }
-                g.desired.clone()
             };
-            let Some(s) = desired else { return };
-            if port_state(&client, s.port).await != PortState::Free {
-                free = 0;
-                continue;
-            }
-            free += 1;
-            if free < ATTACH_FREE_POLLS {
-                continue;
-            }
-            log::info!("port {} の center が居なくなった: 自分の center を起動する", s.port);
-            ATTACHED.store(false, std::sync::atomic::Ordering::SeqCst);
-            if let Err(e) = self.start_locked(app, &s) {
-                self.set_error(e);
-            }
-            return;
+            // Outside the lifecycle lock (this can take the probe's timeout): does it answer us, with our token or a key?
+            let conn = crate::center_mcp::check_connection(app, false).await;
+            let note = (!conn.is_connected()).then(|| format!("port {port} の center につながらない: {}", conn.reason().unwrap_or("理由不明")));
+            self.set_attached_note(epoch, note);
         }
     }
 
     /// Stop whatever runs, then start again if `s.enabled`. A running center that was
     /// started with equivalent settings is left alone.
     pub async fn apply(&self, app: &tauri::AppHandle, s: &CenterSettings) {
+        self.apply_from(app, s, StartOrigin::Later).await;
+    }
+
+    async fn apply_from(&self, app: &tauri::AppHandle, s: &CenterSettings, origin: StartOrigin) {
         let _l = self.lifecycle.lock().await;
         let running_with = {
             let g = self.inner.lock().unwrap();
@@ -818,7 +908,7 @@ impl Center {
         if !s.enabled {
             return;
         }
-        self.start_checked(app, s, "").await;
+        self.start_checked(app, s, "", origin).await;
     }
 }
 
@@ -897,7 +987,7 @@ pub fn autostart(app: &tauri::AppHandle) {
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
-        handle.state::<Center>().apply(&handle, &s).await;
+        handle.state::<Center>().apply_from(&handle, &s, StartOrigin::Startup).await;
     });
 }
 
@@ -923,6 +1013,8 @@ pub async fn center_set_settings(
     settings: CenterSettings,
 ) -> CmdResult<CenterSettings> {
     let (s, _) = ensure_token(validate_settings(settings).map_err(CommandError::Other)?);
+    // A save is the user trying again: a key refused a moment ago is asked for again at once.
+    crate::center_key::forget_failures();
     let store = app.store(SETTINGS_FILE).map_err(CommandError::other)?;
     store.set(CENTER_KEY, serde_json::to_value(&s).map_err(CommandError::other)?);
     store.save().map_err(CommandError::other)?;
@@ -1267,6 +1359,51 @@ mod tests {
         // anything else that answers is another program
         let other = answering("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
         assert_eq!(port_state(&client, other).await, PortState::Other);
+    }
+
+    #[test]
+    fn our_own_center_replaces_only_a_center_found_at_startup_that_went_right_away() {
+        // left over from an earlier run of this app: found at startup, gone within the window
+        assert!(start_own_when_gone(StartOrigin::Startup, Duration::from_secs(5)));
+        assert!(start_own_when_gone(StartOrigin::Startup, Duration::from_secs(15)));
+        // bantou-center stopped later (menu bar, update): never replaced, however long it stays away
+        assert!(!start_own_when_gone(StartOrigin::Startup, ATTACH_STARTUP_WINDOW));
+        assert!(!start_own_when_gone(StartOrigin::Startup, Duration::from_secs(3600)));
+        // found at a settings save or after our own center ended: never replaced
+        assert!(!start_own_when_gone(StartOrigin::Later, Duration::from_secs(1)));
+        assert!(attached_gone_message(7910).contains("bantou-center.app"));
+    }
+
+    #[test]
+    fn a_note_is_kept_only_while_attached_with_the_same_epoch() {
+        let center = Center::default();
+        {
+            let mut g = center.inner.lock().unwrap();
+            g.state = RunState::Attached;
+            g.epoch = 3;
+        }
+        center.set_attached_note(3, Some("x".into()));
+        assert_eq!(center.status().error.as_deref(), Some("x"));
+        // an attached center that does not answer is not a failed listen
+        assert!(!center.status().bind_failed);
+        center.set_attached_note(2, None);
+        assert_eq!(center.status().error.as_deref(), Some("x"));
+        center.set_attached_note(3, None);
+        assert_eq!(center.status().error, None);
+        center.inner.lock().unwrap().state = RunState::Running;
+        center.set_attached_note(3, Some("y".into()));
+        assert_eq!(center.status().error, None);
+    }
+
+    #[test]
+    fn a_busy_port_shows_like_a_failed_listen_while_retrying() {
+        let center = Center::default();
+        {
+            let mut g = center.inner.lock().unwrap();
+            g.state = RunState::Restarting;
+            g.port_busy = true;
+        }
+        assert!(center.status().bind_failed);
     }
 
     #[test]

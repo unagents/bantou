@@ -117,7 +117,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 
 ## tools
 
-概念は `docs/concept.md`。`session_*` が A（番頭が使う、center 上の master-cap）、`remote_*` が B（center が master-cap に持たせる、server への指示の道具）。`rc_*` `server_*` は従来の tool で、そのまま残している。外向け `/mcp` の tool は下の表のうち `remote_send` / `remote_create`（session 向け `/mcp/session` だけ）を除いたもの（`worker_reply` は両方にある。desktop は `center_call` で外向けの `worker_reply` を呼ぶ）。
+概念は `docs/concept.md`。`session_*` が A（番頭が使う、center 上の master-cap）、`remote_*` が B（center が master-cap に持たせる、server への指示の道具）。`rc_*` `server_*` は従来の tool で、そのまま残している。外向け `/mcp` の tool は下の表のうち `remote_send` / `remote_create`（session 向け `/mcp/session` だけ）を除いたもの（`worker_reply` は両方にある。画面は `worker_reply` を呼ばない。返答は cap が session の中で行う）。
 
 出力は全て JSON 文字列を 1 つの text content に入れて返す。例外・失敗は `isError: true`（例外は `{ "error": "..." }`）。
 
@@ -212,7 +212,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 - 除外設定（center 全体で server を外す `servers.exclude`）は**作らない**（利用者の指示）。代わりに、session ごとに「使う server の範囲」をプロジェクト設定（`settings`、`docs/design/project-settings.md`）の `servers` に持つ。center 共通の設定（`center_settings_*`）には置けない（session の設定だけ）。
 - 値: server の名前の文字列の配列（50 個以内、重複は除く）。
 - **未設定と空配列**: 未設定（`null` で削除、または項目なし）= 範囲を絞らない（全部）。**空配列 `[]` = どの server も使わない**（保存する。`addDirs` の空配列が削除と同じなのとは違う。使わない session を作れるようにするため、未設定と区別する）。
-- **合成**: session の `servers` だけを見る（center 共通の設定は見ない）。無ければ全部。`servers: []` は「使わない」。- **効き方**: `remote_send` / `remote_create`（server 省略時は範囲内の先頭を宛先にする。明示指定が範囲外ならエラー）、`worker_reply`（server 省略時は範囲内の cap だけが候補、明示指定が範囲外ならエラー）。エラー文は `この session の servers に無い: <server>（session=<名>, servers=[…]）`。範囲内に使える server が無ければ `この session の servers に無い: 使える server が無い（…）`。設定の更新は**次の呼び出しからすぐ効く**（`instructions` / `addDirs` と違い、起動し直し不要）。owner の無い呼び出し（desktop の `center_call`）は範囲の影響を受けない。
+- **合成**: session の `servers` だけを見る（center 共通の設定は見ない）。無ければ全部。`servers: []` は「使わない」。- **効き方**: `remote_send` / `remote_create`（server 省略時は範囲内の先頭を宛先にする。明示指定が範囲外ならエラー）、`worker_reply`（server 省略時は範囲内の cap だけが候補、明示指定が範囲外ならエラー）。エラー文は `この session の servers に無い: <server>（session=<名>, servers=[…]）`。範囲内に使える server が無ければ `この session の servers に無い: 使える server が無い（…）`。設定の更新は**次の呼び出しからすぐ効く**（`instructions` / `addDirs` と違い、起動し直し不要）。owner の無い呼び出し（外向け `/mcp`）は範囲の影響を受けない。
 - **置き場**: session の `servers` は center の状態 dir の `sessions.json` の各 session の `settings.servers` にある（`session_settings_get` / `session_settings_update`、desktop の session 設定ダイアログで読み書きする）。center 共通の `center-settings.json` には持たない。**config の `servers[]`（`config.json` の server の接続・`model` / `workerModel` の設定）とは別物**で、名前が同じだけ。
 - **master-cap への知らせ**: 起動時は指示文の部品 `master-cap-role` に「使う server の範囲」の節を出す（範囲の指定がある時だけ。範囲が変わったら部品の version を上げる）。範囲を変えた時（`session_settings_update`）は、その session の master-cap へ messenger の push で新旧の範囲を知らせる（指示文への反映は次の起動）。`remote_list` は範囲の指定がある時、配列の先頭に `{ scope: { servers, out_of_scope_caps, note } }` を 1 件足す。`remote_send` / `worker_reply` / `remote_stop` / `remote_list` の道具の説明にも範囲を書く。
 - **一覧**: `remote_list`（session 向け）は、範囲の指定がある時、範囲外の server の cap を**既定で出さない**（`include_out_of_scope: true` で出す。他の session の cap はどちらでも出ない）。`task_status` と外向けの `remote_list`（`/mcp`）は範囲で絞らない。desktop の session 画面は今までどおり。center 設定画面の server 一覧は center 全体の全 server を出す。
