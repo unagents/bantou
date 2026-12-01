@@ -41,6 +41,15 @@ function runningCore(name: string) {
   return { core, inputs };
 }
 
+/** 条件が揃うまで待つ（固定 sleep だと、全 test を並行で流して timer が遅れた時に先に assert してしまう） */
+async function waitFor(cond: () => boolean, ms = 10000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("waitFor: タイムアウト");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
 const timings = { escapeMs: 5, menuMs: 5, enterMs: 5, pollMs: 5, urlTimeoutMs: 500, codeTimeoutMs: 500 };
 
 test("start: Esc → /login → Enter（方法 1）の順に打ち、URL が出たら返す。前の URL / 失敗理由は先に消す", async () => {
@@ -48,10 +57,10 @@ test("start: Esc → /login → Enter（方法 1）の順に打ち、URL が出�
   map.get("pm1")!.loginUrl = "https://old";
   map.get("pm1")!.loginError = "Invalid code";
   const { core, inputs } = runningCore("pm1");
-  const flow = createLoginFlow({ supervisor: sup, core, log: () => {}, timings });
+  const flow = createLoginFlow({ supervisor: sup, core, log: () => {}, timings: { ...timings, urlTimeoutMs: 5000 } });
   const p = flow.start("pm1");
   // URL は入力が出揃ってから現れる
-  await new Promise((r) => setTimeout(r, 40));
+  await waitFor(() => inputs.length >= 3);
   assert.deepEqual(inputs, ["\u001b", "/login\r", "\r"]);
   map.get("pm1")!.loginUrl = URL;
   assert.deepEqual(await p, { name: "pm1", loginUrl: URL });
