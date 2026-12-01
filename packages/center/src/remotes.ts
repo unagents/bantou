@@ -130,9 +130,20 @@ export interface RemoteSendResult {
 export interface RemoteStopResult {
   remote_id: string;
   server: string;
-  sent: true;
+  /** stop を送ったか。false = server の名前が agent-messenger に居なくて送れなかった（控えは消した）。 */
+  sent: boolean;
   /** center の控えを消したか（控えが無かった時は false）。 */
   forgotten: boolean;
+  /** sent が false の時だけ。送れなかった訳と、今 登録されている server。 */
+  note?: string;
+}
+
+/**
+ * 宛先の名前が agent-messenger に居ない、という送信の失敗か（broker の文: `Peer "<宛先>" not found (no id or name matches)`）。
+ * server が止まっている時と、server の名前が変わった時（機械の ID・name prefix が変わった、別の機械に入れ直した）に起きる。
+ */
+export function isPeerNotFound(e: unknown): boolean {
+  return /\bPeer\b.*\bnot found\b/i.test(e instanceof Error ? e.message : String(e));
 }
 
 export interface RemoteReplyInput {
@@ -149,7 +160,7 @@ export interface RemoteManager {
   restore(): Promise<void>;
   /** owner（session）の cap の名前を parent-id にして launch を送る。返り値は送った事だけ。 */
   send(input: RemoteSendInput): Promise<RemoteSendResult>;
-  /** stop を送り、その cap の控えを消す。 */
+  /** stop を送り、その cap の控えを消す。server の名前が agent-messenger に居なくて送れない時は、控えだけ消す（sent: false。控えも無ければ投げる）。 */
   stop(input: { owner: string; server: string }): Promise<RemoteStopResult>;
   /** reply（answer / approve / reject）を送る。 */
   reply(input: RemoteReplyInput): Promise<{ server: string; session_id: string; order: string; sent: true }>;
@@ -268,7 +279,26 @@ export function createRemoteManager(opts: {
   /** launch ごとの控え用の id（外部記憶の task event の識別。protocol には出ない）。 */
   const newLaunchId = (): string => `l-${nowMs().toString(36)}-${randomBytes(3).toString("hex")}`;
 
-  return {
+  /** 今 agent-messenger に登録されている server（名前と host）。名前が変わった server を host で探せるように、居ない宛先の error に添える。 */
+  const registeredNow = async (): Promise<string> => {
+    try {
+      const now = await link.listServers();
+      return now.length === 0 ? "今 登録されている server は無い" : `今 登録されている server: ${now.map((s) => `${s.name}（host=${s.host ?? "不明"}）`).join(", ")}`;
+    } catch (e) {
+      return `今 登録されている server の一覧は取れなかった（${e instanceof Error ? e.message : String(e)}）`;
+    }
+  };
+  /** 宛先の server が agent-messenger に居ない失敗を、手当ての案内つきの文にする。 */
+  const goneMessage = async (server: string): Promise<string> =>
+    `server「${server}」が agent-messenger に居ない（止まっているか、名前が変わった）。${await registeredNow()}。` +
+    "名前が変わっていた時は、新しい名前を server に指す。古い名前の控えは、古い名前を指した remote_stop で消せる。settings.servers に古い名前が在る時は、設定の「使う server」で選び直す";
+  /** 宛先が居ない失敗だけ、案内つきの error に替えて投げ直す。他の失敗はそのまま。 */
+  const explainGone = async (server: string, e: unknown): Promise<never> => {
+    if (!isPeerNotFound(e)) throw e;
+    throw new Error(await goneMessage(server), { cause: e });
+  };
+
+  const manager: RemoteManager = {
     async restore() {
       records.length = 0;
       let dropped = 0;
@@ -335,7 +365,15 @@ export function createRemoteManager(opts: {
       checkServer(server);
       const rec = find(owner, server);
       const parentId = capSessionName(owner);
-      await link.stop(server, parentId);
+      // server の名前が agent-messenger に居ない（止まっている・名前が変わった）時は stop を送れない。控えが在れば、控えだけ消す（消せないと、古い名前の控えが残り続ける）
+      let note: string | undefined;
+      try {
+        await link.stop(server, parentId);
+      } catch (e) {
+        if (!rec) await explainGone(server, e);
+        if (!isPeerNotFound(e)) throw e;
+        note = `stop は送れなかった（控えは消した）: ${await goneMessage(server)}`;
+      }
       let forgotten = false;
       if (rec) {
         records.splice(records.indexOf(rec), 1);
@@ -345,8 +383,8 @@ export function createRemoteManager(opts: {
         await persist();
       }
       wake();
-      log(`remote stop: parent-id=${parentId} server=${server} forgotten=${forgotten}`);
-      return { remote_id: remoteIdOf(parentId, server), server, sent: true, forgotten };
+      log(`remote stop: parent-id=${parentId} server=${server} forgotten=${forgotten}${note !== undefined ? " sent=false（server が agent-messenger に居ない）" : ""}`);
+      return { remote_id: remoteIdOf(parentId, server), server, sent: note === undefined, forgotten, ...(note !== undefined ? { note } : {}) };
     },
 
     async reply({ owner, server, session_id, order, content }) {
@@ -445,4 +483,9 @@ export function createRemoteManager(opts: {
       timer = undefined;
     },
   };
+  // launch・reply の宛先が agent-messenger に居ない時は、今 登録されている server と手当ての案内を error に付ける
+  const { send, reply } = manager;
+  manager.send = (input) => send(input).catch((e: unknown) => explainGone(input.server, e));
+  manager.reply = (input) => reply(input).catch((e: unknown) => explainGone(input.server, e));
+  return manager;
 }

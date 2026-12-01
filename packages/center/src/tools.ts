@@ -407,7 +407,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     {
       title: "remote を止める",
       description:
-        "server に stop（この session の cap の名前 = parent-id の worker を止める）を送り、center の控え（その cap の記録）も消す。返り値は送った事だけ { remote_id, server, sent: true, forgotten }。server が止めた結果は cap の名前に直接届く",
+        "server に stop（この session の cap の名前 = parent-id の worker を止める）を送り、center の控え（その cap の記録）も消す。返り値は送った事だけ { remote_id, server, sent, forgotten, note }。server が止めた結果は cap の名前に直接届く。server の名前が agent-messenger に居ない時（止まっている・名前が変わった）は、stop は送れないが控えは消す（sent: false。note に訳と、今 登録されている server の名前と host）",
       inputSchema: remoteStopSchema,
     },
     ({ server: srv }) => guard(async () => json(await remotes.stop({ owner, server: srv }))),
