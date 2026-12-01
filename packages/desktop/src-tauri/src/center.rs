@@ -68,7 +68,8 @@ pub struct CenterRemote {
 }
 
 /// A center running as a server (bantou-center, form (b) of docs/design/center-graphql-server.md): named by its IP alone.
-/// The key the center hands out on the first connection is kept apart (`center_key.rs`), never in these settings.
+/// The key the center hands out on the first connection is kept apart (`center_key.rs`), never in these settings;
+/// a bearer token typed by the user is saved inside `server` (`token`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CenterServer {
@@ -77,7 +78,7 @@ pub struct CenterServer {
     /// Only when the center's port was changed from the default (7910).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u32>,
-    /// Bearer token typed in the settings. None: the key the center hands out is used (`center_key.rs`).
+    /// Bearer token typed in the settings; it is stored here, inside `server`. None: the key the center hands out is used (`center_key.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
 }
@@ -984,7 +985,10 @@ pub(crate) fn load_settings(app: &tauri::AppHandle) -> CmdResult<CenterSettings>
     // reports that and the user chooses; see `center_ip_status`).
     if minted || repaired {
         store.set(CENTER_KEY, serde_json::to_value(&s).map_err(CommandError::other)?);
-        store.save().map_err(CommandError::other)?;
+        // A failed write-back is not fatal: the migrated settings in memory are used and the next load repeats it.
+        if let Err(e) = store.save() {
+            eprintln!("center settings: write-back of repaired/migrated settings failed: {e}");
+        }
     }
     Ok(s)
 }
@@ -1011,14 +1015,19 @@ fn tidy_server(s: &mut CenterSettings) -> bool {
     true
 }
 
-/// Moves an old `remote` whose host is an IP into `server` (port omitted when 7910, token kept) and drops `remote`.
-/// A host name stays as `remote`; so does everything when a `server` already exists. Whether it changed.
+/// Moves an old `remote` into `server` (port omitted when 7910, token kept) and drops `remote`, but only when the
+/// connection stays the same: scheme http, host an IP, path `/mcp` (after `normalize_remote`), no query.
+/// Anything else (https, another path, a query, a host name) stays as `remote`, and so does everything when a
+/// `server` already exists. Whether it changed.
 fn migrate_remote(s: &mut CenterSettings) -> bool {
     if s.server.is_some() {
         return false;
     }
     let Some(r) = &s.remote else { return false };
-    let Ok(u) = reqwest::Url::parse(r.url.trim()) else { return false };
+    let Ok(u) = reqwest::Url::parse(&crate::center_mcp::normalize_remote(&r.url)) else { return false };
+    if u.scheme() != "http" || u.path() != "/mcp" || u.query().is_some() {
+        return false;
+    }
     let host = u.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']')).unwrap_or("");
     let Ok(ip) = host.parse::<std::net::IpAddr>() else { return false };
     let host = ip.to_string();
@@ -1600,6 +1609,26 @@ mod tests {
         let mut s = with_remote("http://[::1]:7910/mcp", None);
         assert!(migrate_remote(&mut s));
         assert_eq!(s.server.unwrap().host, "::1");
+    }
+
+    #[test]
+    fn only_a_remote_that_connects_the_same_way_moves() {
+        for url in ["https://192.168.1.2:7910/mcp", "http://192.168.1.2:7910/custom", "http://192.168.1.2:7910/mcp?x=1"] {
+            let mut s = with_remote(url, Some("rt"));
+            assert!(!migrate_remote(&mut s), "{url}");
+            assert_eq!(s.remote.as_ref().map(|r| r.url.as_str()), Some(url));
+            assert!(s.server.is_none(), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_remote_without_a_port_moves_as_port_80_and_without_a_token_has_no_token_key() {
+        let mut s = with_remote("http://10.0.0.3/mcp", None);
+        assert!(migrate_remote(&mut s));
+        assert_eq!(s.server, Some(CenterServer { host: "10.0.0.3".into(), port: Some(80), token: None }));
+        let json = serde_json::to_value(s.server.unwrap()).unwrap();
+        assert!(json.get("token").is_none(), "{json}");
+        assert_eq!(json["port"], 80);
     }
 
     #[test]
