@@ -4,7 +4,7 @@ import { test } from "./fixtures";
 import { startStack, type Stack } from "./stack";
 
 const CENTER_TOKEN = "e2e-center-token-0123456789";
-const CALLS_NOT_FOR_THE_WEB = ["center_status", "center_local_ips", "center_ip_status", "center_connect_snippets", "center_parse_connect", "center_regenerate_token", "center_set_settings"];
+const CALLS_NOT_FOR_THE_WEB = ["center_status", "center_local_ips", "center_ip_status", "center_connect_snippets", "center_regenerate_token", "center_set_settings"];
 
 interface Seen {
   rpc: { cmd: string; status: number }[];
@@ -60,7 +60,7 @@ test.describe("settings (web mode, design decision 14: view only)", () => {
     const seen = watch(page);
     await openSettings(page);
     await expect(page.getByTestId("web-center-state")).toBeVisible();
-    for (const id of ["center-enabled", "center-port", "center-bind", "center-ip-banner", "center-start-sidecar", "center-token", "center-snippet", "center-status-section", "center-workspace", "center-remote-paste", "settings-save", "center-common-section"]) {
+    for (const id of ["center-enabled", "center-port", "center-bind", "center-ip-banner", "center-start-sidecar", "center-token", "center-snippet", "center-status-section", "center-workspace", "center-server-host", "settings-save", "center-common-section"]) {
       await expect(page.getByTestId(id), id).toHaveCount(0);
     }
     const called = seen.rpc.map((c) => c.cmd);

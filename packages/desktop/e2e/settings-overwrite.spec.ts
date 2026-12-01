@@ -12,55 +12,44 @@ const mock = <T>(page: Page, fn: (m: Mock) => T) =>
     fn.toString(),
   ) as Promise<T>;
 
-const snippet = (url: string, token: string) =>
-  JSON.stringify({ mcpServers: { "bantou-center": { type: "http", url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
-
-test.describe("settings dialog: overwriting the saved connection target", () => {
-  test.beforeEach(async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+test.describe("settings dialog: replacing the saved connection target", () => {
+  test.beforeEach(async ({ page }) => {
     await page.goto("/");
     await mock(page, (m) => {
       m.center.enabled = false;
       m.center.remote = { url: "http://old-host:7910/mcp", token: "tok-old-remote-0123" };
     });
     await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-remote-paste")).toHaveValue(/old-host/);
+    await expect(page.getByTestId("center-remote-current")).toContainText("http://old-host:7910/mcp");
   });
 
-  test("pasting a new connection with the caret in the filled field replaces it; one save, and it shows again after reopening", async ({ page }) => {
-    await page.evaluate((t) => navigator.clipboard.writeText(t), snippet("http://new-host:7910/mcp", "tok-new-remote-4567"));
-    const paste = page.getByTestId("center-remote-paste");
-    // no select-all: the caret goes to the end of the saved text and the clipboard is pasted
-    await paste.click();
-    // (set by script: the key for "end of the text" differs per OS)
-    await paste.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
-    await page.keyboard.press("ControlOrMeta+V");
-    await expect(page.getByTestId("center-remote-error")).toHaveCount(0);
-    await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://new-host:7910/mcp");
-    await expect(paste).not.toHaveValue(/old-host/);
+  test("typing a new IP, bearer and port replaces the old target: one save, and it shows again after reopening", async ({ page }) => {
+    await page.getByTestId("center-server-host").fill("new-host");
+    await page.getByTestId("center-server-token").fill("tok-new-remote-4567");
+    await page.getByTestId("center-server-port").fill("8000");
+    // the old remote is dropped in the same save
+    await page.getByTestId("center-remote-clear").click();
     await expect(page.getByTestId("settings-save")).toBeEnabled();
     await page.getByTestId("settings-save").click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    expect(await mock(page, (m) => m.center.remote)).toEqual({ url: "http://new-host:7910/mcp", token: "tok-new-remote-4567" });
+    const center = await mock(page, (m) => m.center);
+    expect(center.server).toEqual({ host: "new-host", port: 8000, token: "tok-new-remote-4567" });
+    expect(center).not.toHaveProperty("remote");
     await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-remote-current")).toContainText("http://new-host:7910/mcp");
-    await expect(page.getByTestId("center-remote-paste")).toHaveValue(/tok-new-remote-4567/);
+    await expect(page.getByTestId("center-server-host")).toHaveValue("new-host");
+    await expect(page.getByTestId("center-server-token")).toHaveValue("tok-new-remote-4567");
+    await expect(page.getByTestId("center-server-port")).toHaveValue("8000");
+    await expect(page.getByTestId("center-remote-current")).toHaveCount(0);
     await expect(page.getByTestId("settings-save")).toBeDisabled();
   });
 
-  test("a paste over a selected part, or into a field that is not a complete connection, is inserted as usual", async ({ page }) => {
-    const paste = page.getByTestId("center-remote-paste");
-    await paste.fill("claude mcp add --transport http bantou-center http://a-host:7910/mcp");
-    await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://a-host:7910/mcp");
-    // select just the host and paste another one: normal insertion (the text is still one connection)
-    await page.evaluate(() => {
-      const el = document.querySelector<HTMLTextAreaElement>('[data-testid="center-remote-paste"]')!;
-      const i = el.value.indexOf("a-host");
-      el.focus();
-      el.setSelectionRange(i, i + "a-host".length);
-    });
-    await page.evaluate((t) => navigator.clipboard.writeText(t), "b-host");
-    await page.keyboard.press("ControlOrMeta+V");
-    await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://b-host:7910/mcp");
+  test("editing one field of a saved target keeps the others", async ({ page }) => {
+    await page.getByTestId("center-server-host").fill("a-host");
+    await page.getByTestId("center-server-token").fill("tok-a-0123");
+    await page.getByTestId("center-server-host").fill("b-host");
+    await expect(page.getByTestId("center-server-token")).toHaveValue("tok-a-0123");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "b-host", token: "tok-a-0123" });
   });
 });

@@ -147,7 +147,7 @@ test.describe("settings dialog: sidecar ON", () => {
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-enabled")).toBeVisible();
     await expect(page.getByTestId("center-state")).toHaveText("stopped");
-    await expect(page.getByTestId("center-remote-paste")).toBeVisible();
+    await expect(page.getByTestId("center-server-host")).toBeVisible();
     await expect(page.getByTestId("center-remote-only-hint")).toHaveCount(0);
   });
 });

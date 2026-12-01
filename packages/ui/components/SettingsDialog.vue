@@ -561,27 +561,15 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           <p class="text-cork-muted text-xs">
             bantou-center が動いている host の IP を入れる（同じ PC なら 127.0.0.1）。port は center 側で変えた時だけ入れる。bearer を入れればその token で接続する。空なら、初めてつないだ時に center が鍵を渡し、この PC が覚える（center 側の設定「鍵を渡す IP の範囲」にこの PC の IP が入っている事）
           </p>
-          <div class="flex items-start gap-2">
-            <UFormField label="IP" class="flex-1">
-              <UInput
-                :model-value="serverHost"
-                placeholder="192.168.1.200"
-                class="w-full font-mono"
-                data-testid="center-server-host"
-                @update:model-value="setServer(String($event), serverPort, serverToken)"
-              />
-            </UFormField>
-            <UFormField label="port（空なら 7910）" :error="serverPortError ?? undefined">
-              <UInput
-                :model-value="serverPort"
-                :placeholder="String(DEFAULT_SERVER_PORT)"
-                class="w-28 font-mono"
-                inputmode="numeric"
-                data-testid="center-server-port"
-                @update:model-value="setServer(serverHost, String($event), serverToken)"
-              />
-            </UFormField>
-          </div>
+          <UFormField label="IP">
+            <UInput
+              :model-value="serverHost"
+              placeholder="192.168.1.200"
+              class="w-full font-mono"
+              data-testid="center-server-host"
+              @update:model-value="setServer(String($event), serverPort, serverToken)"
+            />
+          </UFormField>
           <UFormField label="bearer（空なら鍵で接続）">
             <UInput
               :model-value="serverToken"
@@ -589,6 +577,16 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
               autocomplete="off"
               data-testid="center-server-token"
               @update:model-value="setServer(serverHost, serverPort, String($event))"
+            />
+          </UFormField>
+          <UFormField label="port（空なら 7910）" :error="serverPortError ?? undefined">
+            <UInput
+              :model-value="serverPort"
+              :placeholder="String(DEFAULT_SERVER_PORT)"
+              class="w-28 font-mono"
+              inputmode="numeric"
+              data-testid="center-server-port"
+              @update:model-value="setServer(serverHost, String($event), serverToken)"
             />
           </UFormField>
           <div v-if="remoteOnly && settings.server && connection && !connection.connected && connection.lastError" class="flex items-start gap-2">

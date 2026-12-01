@@ -141,66 +141,65 @@ test("regenerating the token changes the token field and the connection snippets
   await expect(snippet).toContainText("http://192.168.1.204:7920/mcp");
 });
 
-test("pasting a connection snippet shows the parsed URL and token, or a readable error", async ({ page }) => {
+test("the connection target is IP, bearer, port in that order; a bearer is saved as center.server.token, an empty one leaves no key", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("open-settings").click();
-  const paste = page.getByTestId("center-remote-paste");
+  const host = page.getByTestId("center-server-host");
+  const token = page.getByTestId("center-server-token");
+  const port = page.getByTestId("center-server-port");
 
-  await paste.fill(
-    JSON.stringify({
-      mcpServers: { "bantou-center": { type: "http", url: "http://mac200:7910/mcp", headers: { Authorization: "Bearer tok-from-json-0123" } } },
-    }),
-  );
-  await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://mac200:7910/mcp");
-  await expect(page.getByTestId("center-remote-parsed-token")).toContainText("あり");
+  // top to bottom: IP, bearer, port (port is last; it is empty normally)
+  const y = async (l: typeof host) => (await l.boundingBox())!.y;
+  const [yh, yt, yp] = [await y(host), await y(token), await y(port)];
+  expect(yh).toBeLessThan(yt);
+  expect(yt).toBeLessThan(yp);
+  await expect(port).toHaveValue("");
+  await expect(page.getByTestId("center-remote-paste")).toHaveCount(0);
 
-  await paste.fill("claude mcp add --transport http bantou-center http://mac204:7910/mcp \\\n  --header 'Authorization: Bearer tok-from-cmd-0123'");
-  await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://mac204:7910/mcp");
-  await expect(page.getByTestId("center-remote-parsed-token")).toContainText("あり");
-
-  await paste.fill("claude mcp add --transport http bantou-center http://mac204:7910");
-  await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://mac204:7910/mcp");
-  await expect(page.getByTestId("center-remote-parsed-token")).toContainText("なし");
-
-  await paste.fill("hello");
-  await expect(page.getByTestId("center-remote-error")).toContainText("貼る");
-  await expect(page.getByTestId("center-remote-parsed")).toBeHidden();
-
-  // a parsed snippet is saved as the connection target; clearing removes it
-  await paste.fill('{"url":"http://mac200:7910/mcp","headers":{"Authorization":"Bearer tok-from-json-0123"}}');
-  await expect(page.getByTestId("center-remote-current")).toContainText("http://mac200:7910/mcp");
+  const centerOf = () => page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: { center: { server?: Record<string, unknown> } } }).__BANTOU_MOCK__.center);
+  await host.fill("192.168.1.200");
+  await token.fill("tok-bearer-0123");
   await page.getByTestId("settings-save").click();
   await expect(page.getByText("設定を保存した", { exact: true })).toBeVisible();
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  expect((await centerOf()).server).toEqual({ host: "192.168.1.200", token: "tok-bearer-0123" });
+
+  // reopened: the bearer is shown; emptying it removes the key (the center's key is used)
   await page.getByTestId("open-settings").click();
-  await expect(page.getByTestId("center-remote-current")).toContainText("http://mac200:7910/mcp");
-  // clearing is a change, so save becomes enabled
-  await expect(page.getByTestId("settings-save")).toBeDisabled();
-  await page.getByTestId("center-remote-clear").click();
-  await expect(page.getByTestId("center-remote-current")).toBeHidden();
-  await expect(page.getByTestId("settings-save")).toBeEnabled();
+  await expect(token).toHaveValue("tok-bearer-0123");
+  await token.fill("");
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  const server = (await centerOf()).server!;
+  expect(server).toEqual({ host: "192.168.1.200" });
+  expect(server).not.toHaveProperty("token");
 });
 
-test("a saved remote target fills the paste field and the parsed result when the dialog opens", async ({ page }) => {
+test("the saved connection target (remote) shows with a clear button only when there is one", async ({ page }) => {
   await page.goto("/");
+  await page.getByTestId("open-settings").click();
+  await expect(page.getByTestId("center-remote-current")).toHaveCount(0);
+  await expect(page.getByTestId("center-remote-clear")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+
   await page.evaluate(() => {
     const m = (window as unknown as { __BANTOU_MOCK__: { center: Record<string, unknown> } }).__BANTOU_MOCK__;
     m.center.remote = { url: "http://mac200:7910/mcp", token: "tok-saved-remote-0123" };
   });
   await page.getByTestId("open-settings").click();
-  const paste = page.getByTestId("center-remote-paste");
-  await expect(paste).toHaveValue(/"url": "http:\/\/mac200:7910\/mcp"/);
-  await expect(paste).toHaveValue(/"Authorization": "Bearer tok-saved-remote-0123"/);
-  await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://mac200:7910/mcp");
-  await expect(page.getByTestId("center-remote-parsed-token")).toContainText("あり");
+  await expect(page.getByTestId("center-remote-current")).toContainText("http://mac200:7910/mcp");
+  await expect(page.getByTestId("center-remote-current")).toContainText("あり");
   // the same as the saved value: nothing to save
   await expect(page.getByTestId("settings-save")).toBeDisabled();
-
-  // editing the field parses again as before
-  await paste.fill("claude mcp add --transport http bantou-center http://mac204:7910/mcp");
-  await expect(page.getByTestId("center-remote-parsed-url")).toHaveText("http://mac204:7910/mcp");
-  await expect(page.getByTestId("center-remote-parsed-token")).toContainText("なし");
+  // clearing is a change; saved, it removes the remote and the section goes
+  await page.getByTestId("center-remote-clear").click();
+  await expect(page.getByTestId("center-remote-current")).toBeHidden();
   await expect(page.getByTestId("settings-save")).toBeEnabled();
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  await page.getByTestId("open-settings").click();
+  await expect(page.getByTestId("center-remote-current")).toHaveCount(0);
 });
 
 test("one IP choice is the host of the connection snippets (the center listens on all addresses)", async ({ page }) => {
@@ -251,28 +250,28 @@ test("one IP choice is the host of the connection snippets (the center listens o
   await expect(snippet).toContainText("http://100.64.0.9:7910/mcp");
 });
 
-test("center on shows this PC's token and snippets instead of paste-to-connect, off the reverse", async ({ page }) => {
+test("center on shows this PC's token and snippets instead of IP, bearer and port, off the reverse", async ({ page }) => {
   await page.goto("/");
   await page.getByTestId("open-settings").click();
   const own = ["center-own-section", "center-token", "center-snippet", "center-bind"];
-  const remote = ["center-remote-section", "center-remote-paste"];
+  const remote = ["center-remote-section", "center-server-host", "center-server-token", "center-server-port"];
 
-  // OFF: only paste-to-connect
+  // OFF: only IP, bearer and port
   for (const id of remote) await expect(page.getByTestId(id)).toBeVisible();
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
 
-  // ON: this PC's token and snippets, no paste field
+  // ON: this PC's token and snippets, no connection fields
   await page.getByTestId("center-enabled").click();
   for (const id of own) await expect(page.getByTestId(id).first()).toBeVisible();
   for (const id of remote) await expect(page.getByTestId(id)).toHaveCount(0);
 
-  // OFF again: back to paste-to-connect
+  // OFF again: back to IP, bearer and port
   await page.getByTestId("center-enabled").click();
   for (const id of remote) await expect(page.getByTestId(id)).toBeVisible();
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
-test("center off hides this host's center settings, keeps paste-to-connect, and keeps saved values", async ({ page }) => {
+test("center off hides this host's center settings, keeps IP, bearer and port, and keeps saved values", async ({ page }) => {
   await page.goto("/");
   // saved values in the backend while the center is off
   await page.evaluate(() => {
@@ -295,13 +294,13 @@ test("center off hides this host's center settings, keeps paste-to-connect, and 
     "center-snippet",
   ];
 
-  // OFF: only the toggle for this host's center, plus paste-to-connect
+  // OFF: only the toggle for this host's center, plus IP, bearer and port
   await expect(page.getByTestId("center-enabled")).toBeVisible();
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("center-remote-section")).toBeVisible();
-  await expect(page.getByTestId("center-remote-paste")).toBeVisible();
+  await expect(page.getByTestId("center-server-host")).toBeVisible();
 
-  // ON: everything shows, with the saved values (paste-to-connect gives way)
+  // ON: everything shows, with the saved values (IP, bearer and port give way)
   await page.getByTestId("center-enabled").click();
   for (const id of own) await expect(page.getByTestId(id).first()).toBeVisible();
   await expect(page.getByTestId("center-remote-section")).toHaveCount(0);
