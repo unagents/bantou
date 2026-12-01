@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
+import { createApprovals } from "../src/approvals.js";
 import { createEventHub, type SessionsEvent } from "../src/events.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
@@ -745,4 +746,32 @@ test("T10: 眠っている session 宛の message（sleep-gate）で起きる時
   assert.equal(wakes[0].callsBefore.includes("start:pm1"), true, "最初の start は create のもの。起こす start は onWake の後");
   assert.equal(calls.filter((c) => c === "start:pm1").length, 2);
   await gate.close();
+});
+
+test("delete: 承認の台帳へ「session が消えた」印を付ける（onDeleted）。sleep / wake では付かず、件は残る。同じ名前で作り直しても前の件は届かない", async () => {
+  const approvals = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+  const { mgr } = setup({ onDeleted: (name) => approvals.sessionRemoved(name) });
+  const op = { question: "q", options: ["go", "no"], operation: "merge", target: { b: "x" } };
+  await mgr.create({ name: "pm1" });
+  const r = await approvals.request("pm1", op);
+  await approvals.resolve(r.id, "go", { kind: "desktop", id: "k" });
+  const q = await approvals.request("pm1", { ...op, operation: "publish" });
+  // スリープ・起こす（起動し直し）は削除ではない
+  await mgr.sleep("pm1");
+  await mgr.wake("pm1");
+  assert.equal(approvals.byId(r.id)!.sessionGoneAt, undefined);
+  assert.equal(approvals.check("pm1", { operation: "merge", target: { b: "x" }, option: "go" }).length, 1);
+  assert.equal(approvals.byId(q.id)!.status, "asked");
+  // 削除
+  await mgr.delete("pm1");
+  assert.equal(approvals.byId(q.id)!.status, "withdrawn");
+  assert.ok(approvals.byId(r.id)!.sessionGoneAt);
+  await mgr.create({ name: "pm1" });
+  assert.equal(approvals.check("pm1", { operation: "merge", target: { b: "x" }, option: "go" }).length, 0);
+  assert.throws(() => approvals.get("pm1"));
+  assert.equal(approvals.list({ session: "pm1" }).length, 2, "行は消えない");
+  // 印を書けない時は、削除したが印を書けないと分かる形で失敗する
+  const { mgr: m2 } = setup({ onDeleted: () => Promise.reject(new Error("disk")) });
+  await m2.create({ name: "pm2" });
+  await assert.rejects(m2.delete("pm2"), /印を書けない/);
 });

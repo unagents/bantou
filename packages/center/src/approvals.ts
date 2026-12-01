@@ -49,6 +49,8 @@ export interface ApprovalRecord {
   declineReason?: DeclineReason;
   /** cap の peer へ知らせた最後の状態（知らせ直しの判定）。 */
   notifiedStatus?: ApprovalStatus;
+  /** 問いを出した session が消された時刻（設計書 8.1。session の名前では届かない・check に合わない。行は消さない）。 */
+  sessionGoneAt?: string;
 }
 
 /** 台帳の 1 行。 */
@@ -58,7 +60,8 @@ type LedgerEvent =
   | { type: "revoked"; at: string; id: string; digest: string; by: ApprovalClient }
   | { type: "withdrawn"; at: string; id: string }
   | { type: "acked"; at: string; id: string; ack: "acted" | "declined"; reason?: DeclineReason }
-  | { type: "notified"; at: string; id: string; status: ApprovalStatus };
+  | { type: "notified"; at: string; id: string; status: ApprovalStatus }
+  | { type: "session_gone"; at: string; id: string };
 
 export type ApprovalErrorCode = "NOT_FOUND" | "ALREADY_RESOLVED" | "BAD_STATE" | "BUSY" | "BAD_INPUT" | "CORRUPT";
 
@@ -108,6 +111,8 @@ export interface Approvals {
   reject(id: string, by: ApprovalClient): Promise<ApprovalRecord>;
   /** 取り消し（revoked）。approved・acted の件だけ。 */
   revoke(id: string, by: ApprovalClient): Promise<ApprovalRecord>;
+  /** session が消された（削除）。その session の待ちの問いを withdrawn にし、全部の件に「session が消えた」印を追記する（行は消さない）。同じ名前で作り直した session には届かず、check にも合わない。 */
+  sessionRemoved(session: string): Promise<void>;
   /** 知らせた事を記録する（知らせ直しの判定）。 */
   markNotified(id: string, status: ApprovalStatus): Promise<void>;
   list(filter?: { session?: string; status?: readonly ApprovalStatus[] }): ApprovalRecord[];
@@ -158,6 +163,8 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         return ok(true);
       case "acked":
         return ok((o.ack === "acted" || (o.ack === "declined" && (DECLINE_REASONS as readonly unknown[]).includes(o.reason))));
+      case "session_gone":
+        return ok(true);
       case "notified":
         return ok(isStr(o.status) && (APPROVAL_STATUSES as readonly string[]).includes(o.status));
       default:
@@ -200,6 +207,9 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         break;
       case "notified":
         r.notifiedStatus = e.status;
+        break;
+      case "session_gone":
+        r.sessionGoneAt = e.at;
         break;
     }
     return r;
@@ -258,7 +268,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
   const own = (session: string, id: string): ApprovalRecord => {
     const r = records.get(id);
     // 他の session の件は「無い」として扱う（存在も見せない）
-    if (!r || r.session !== session) throw new ApprovalError("NOT_FOUND", `承認の件が無い: ${id}`);
+    if (!r || r.session !== session || r.sessionGoneAt !== undefined) throw new ApprovalError("NOT_FOUND", `承認の件が無い: ${id}`);
     return r;
   };
   const existing = (id: string): ApprovalRecord => {
@@ -301,7 +311,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
       let r: ApprovalRecord | undefined;
       if (id !== undefined) r = own(session, id);
       else {
-        const mine = [...records.values()].filter((x) => x.session === session);
+        const mine = [...records.values()].filter((x) => x.session === session && x.sessionGoneAt === undefined);
         r = mine[mine.length - 1];
         if (!r) throw new ApprovalError("NOT_FOUND", "この session の承認の件が無い");
       }
@@ -333,6 +343,7 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         .filter(
           (r) =>
             r.session === session &&
+            r.sessionGoneAt === undefined &&
             (r.status === "approved" || r.status === "acted") &&
             intact(r) &&
             r.operation === input.operation &&
@@ -368,6 +379,18 @@ export async function createApprovals(file: string, log: Logger, now: () => Date
         await commit({ type: "revoked", at: stamp(), id, digest: r.digest, by });
         emit("revoked", r);
         return clone(r);
+      }),
+
+    sessionRemoved: (session) =>
+      exclusive(async () => {
+        for (const r of [...records.values()]) {
+          if (r.session !== session || r.sessionGoneAt !== undefined) continue;
+          if (r.status === "asked") {
+            await commit({ type: "withdrawn", at: stamp(), id: r.id });
+            emit("withdrawn", r);
+          }
+          await commit({ type: "session_gone", at: stamp(), id: r.id });
+        }
       }),
 
     markNotified: (id, status) =>

@@ -249,7 +249,7 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 
 ## 8. 未決（利用者が決める点）
 
-旧 #1・#2 は決定 A1 で閉じた。旧 #3〜#7・#9・#10 は「決定」の節に移した。#11・#12 は 8.1 に決定として移した。#8・#13 は未決のまま（`feat/approval-center` の実装の範囲では扱わない）。
+旧 #1・#2 は決定 A1 で閉じた。旧 #3〜#7・#9・#10 は「決定」の節に移した。#11・#12 は 8.1 に決定として移した（session を消した時の件は 8.1 の決定 14）。#8・#13 は未決のまま（`feat/approval-center` の実装の範囲では扱わない）。
 
 | # | 点 | 案 | 推奨と理由 |
 |---|---|---|---|
@@ -262,6 +262,7 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 |---|---|---|
 | 11 | 承認用の鍵の渡し方 | 新しい利用者の操作を足さない。接続設定（今ある、貼り付けて繋ぐ snippet）を 2 種類に分ける。**desktop 用の snippet** は確定・取り消しを呼べる種類（`desktop`）の鍵、**MCP の道具として使う session 用の snippet** は確定を呼べない種類（`mcp`）の鍵。sidecar の形（(a)。desktop が center を起動）は、起動の時に渡す鍵（`launcher.ts`）で `desktop` の種類として扱う。2 台目の desktop も desktop 用の snippet を貼るだけで、既存の desktop での許可の操作は足さない（旧案 B の「許可」は採らない） |
 | 12 | center の host の CLI | 確定の入口に採らない（旧案 A）。`bantou-center approval ...` の subcommand は作らない |
+| 14 | session を消した時の件（旧「未決（実装で残った）」。master-cap の決定、2026-12-01） | center が session を消す時（`session_delete`。削除の道はこれだけ）、その session の、終わっていない件（`asked`）を `withdrawn` にし、全部の件に「session が消えた」印（台帳の `session_gone` の行。件の `sessionGoneAt`）を追記する。行は消さない。印の付いた件は、`approval_get`・`approval_ack`・`approval_withdraw`・`approval_check`・session の最新の件のどれにも届かない（承認済みで ack の無い件・`acted` の件も `approval_check` に合わない）。同じ名前で作り直した session には前の件が届かない。知らせ・知らせ直しもしない。`approval_list`（外向け）には残る。session の起動し直し・リセッション・スリープは削除ではないので、件は残る。名前の変更（`session_update` の newName）は削除ではなく、この決定の外 |
 
 - 限界（変わらない）: 鍵を取る接続（`POST /auth/key`）は、設定した IP の範囲の接続元なら種類を問わず渡す（種類は要求の body で選ぶ）。範囲の中の AI が `desktop` の種類を要求する事は止まらない。これは 2 節の限界と同じ（A1 で受け入れた）。種類分けが止めるのは、MCP の道具として渡した `mcp` の鍵・session の token から確定を呼ぶ事まで。
 
@@ -313,7 +314,6 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 | 関門の手順 | merge・公開の script に台帳の照合を足す（決定 4） |
 
 - このまとまり（`feat/approval-center`）は center まで。protocol の型・指示文の部品（`packages/center/instructions/`）・desktop / ui・関門の script は後のまとまり。
-- 未決（実装で残った）: 同じ名前で作り直した session に、前の session の承認済みで ack の無い件が届く。session の作り直しを見分ける印（台帳の件に session の世代を持たせるか、消した時に件を `withdrawn` にするか）が設計に無いので実装していない。
 
 ## 10. 実測と確認（2026-12-01、mac200 = center が動いている host）
 

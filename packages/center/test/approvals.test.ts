@@ -721,6 +721,10 @@ test("M1: worker の ws の派生 token は /ws/worker だけで通り、/graphq
     graphql: createGraphqlHandler({ approvals: t.approvals, core: createCore(), events: createEventHub(), log: () => {} } as unknown as GraphqlServices, () => {}),
     workerTracker: tracker,
     events: createEventHub(),
+    core: createCore(),
+    sessionAuth: createSessionTokens(),
+    createSessionServer: () => { throw new Error("unused"); },
+    schemas: () => ({}),
     clientKeys,
     keyRange: createRangeCheck(["127.0.0.0/8"]),
     port: 0,
@@ -756,6 +760,10 @@ test("M1: worker の ws の派生 token は /ws/worker だけで通り、/graphq
     assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: auth, body: "{}" })).status, 401);
     assert.equal((await fetch(`${base}${KEY_PATH}`, { method: "POST", headers: auth, body: JSON.stringify({ kind: "mcp" }) })).status, 200, "範囲の中の接続元には誰にでも渡る（今のまま）");
     assert.equal((await fetch(`${base}/events`, { headers: auth })).status, 401);
+    // 派生 token は /mcp/session・/sessions/<n>/input・/mcp/schemas でも通らない
+    assert.equal((await fetch(`${base}/mcp/session`, { method: "POST", headers: { ...auth, "x-bantou-session": "pm" }, body: "{}" })).status, 401);
+    assert.equal((await fetch(`${base}/sessions/pm/input`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ data: "eA==" }) })).status, 401);
+    assert.equal((await fetch(`${base}/mcp/schemas`, { method: "POST", headers: auth, body: "{}" })).status, 401);
     assert.equal(t.approvals.byId(q.id)!.status, "asked");
     // 範囲の外では、派生 token では鍵が取れない
     const out = await startHttpServer({ createServer: () => { throw new Error("unused"); }, graphql: async (_a, r) => void r.end("{}"), clientKeys, keyRange: createRangeCheck([]), port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {} });
@@ -764,6 +772,91 @@ test("M1: worker の ws の派生 token は /ws/worker だけで通り、/graphq
   } finally {
     await h.close();
     await t.h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("台帳: 利用者が「しない」を選んだ件は、進める側の option で check しても合わない（status は approved）", async () => {
+  const dir = await tmp();
+  try {
+    const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+    const r = await a.request("pm", REQ);
+    await a.resolve(r.id, "しない", DESKTOP);
+    assert.equal(a.get("pm", r.id).status, "approved");
+    assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0, "進める側の option では found: false");
+    assert.equal(a.check("pm", { operation: "merge", target: REQ.target, option: "しない" }).length, 1, "選ばれた option そのものには合う（呼ぶ側が進める側を渡す）");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("台帳: session を消すと、待ちの問いは withdrawn、承認済み・着手後の件も get・ack・check に届かない。行は消えない。同じ名前の新しい session には届かない", async () => {
+  const dir = await tmp();
+  const file = join(dir, "approvals.jsonl");
+  try {
+    const a = await createApprovals(file, () => {});
+    const approved = await a.request("pm", REQ);
+    await a.resolve(approved.id, "merge する", DESKTOP);
+    const q = await a.request("pm", { ...REQ, operation: "publish" });
+    const acted = await a.request("pm2", REQ);
+    await a.resolve(acted.id, "merge する", DESKTOP);
+    await a.ack("pm2", acted.id, { ack: "acted" });
+    const asked2 = await a.request("other", REQ);
+    const before = (await readFile(file, "utf8")).split("\n").filter(Boolean).length;
+    const seen: string[] = [];
+    a.subscribe((c) => seen.push(c.reason));
+    await a.sessionRemoved("pm");
+    await a.sessionRemoved("pm2");
+    assert.equal(a.byId(q.id)!.status, "withdrawn");
+    assert.equal(a.byId(approved.id)!.status, "approved", "状態は書き換えない（印を足す）");
+    assert.ok(a.byId(approved.id)!.sessionGoneAt);
+    assert.ok(a.byId(acted.id)!.sessionGoneAt);
+    assert.deepEqual(seen, ["withdrawn"]);
+    // 同じ名前で作り直した session: 前の件は届かず、check にも合わず、最新の件も無く、待ちの問いも出せる
+    for (const name of ["pm", "pm2"]) {
+      assert.equal(a.check(name, { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
+      assert.throws(() => a.get(name), (e: unknown) => (e as ApprovalError).code === "NOT_FOUND");
+    }
+    assert.throws(() => a.get("pm", approved.id), (e: unknown) => (e as ApprovalError).code === "NOT_FOUND");
+    await assert.rejects(a.ack("pm", approved.id, { ack: "acted" }), (e: unknown) => (e as ApprovalError).code === "NOT_FOUND");
+    await assert.rejects(a.withdraw("pm", q.id), (e: unknown) => (e as ApprovalError).code === "NOT_FOUND");
+    assert.equal((await a.request("pm", REQ)).status, "asked");
+    // ほかの session の件は変わらない。外向けの一覧には残る
+    assert.equal(a.byId(asked2.id)!.status, "asked");
+    assert.equal(a.get("other", asked2.id).sessionGoneAt, undefined);
+    assert.ok(a.list({ session: "pm" }).some((r) => r.id === approved.id));
+    // 行は消えず、追記だけ増える。再起動しても同じ
+    assert.ok((await readFile(file, "utf8")).split("\n").filter(Boolean).length > before);
+    const b = await createApprovals(file, () => {});
+    assert.ok(b.byId(approved.id)!.sessionGoneAt);
+    assert.equal(b.check("pm", { operation: "merge", target: REQ.target, option: "merge する" }).length, 0);
+    // もう一度呼んでも何も増えない
+    const n = (await readFile(file, "utf8")).split("\n").filter(Boolean).length;
+    await a.sessionRemoved("pm2");
+    assert.equal((await readFile(file, "utf8")).split("\n").filter(Boolean).length, n);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("知らせ: 消された session の件は、知らせも知らせ直しもしない（同じ名前の新しい session に届けない）", async () => {
+  const dir = await tmp();
+  try {
+    const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+    const sent: string[] = [];
+    const n = createApprovalNotifier({ approvals: a, notify: async (s) => (sent.push(s), { ok: true }), exists: () => true, core: { input: () => true }, log: () => {} });
+    const r = await a.request("pm", REQ);
+    await a.resolve(r.id, "merge する", DESKTOP);
+    await new Promise((x) => setTimeout(x, 20));
+    assert.equal(sent.length, 1);
+    assert.ok(n.suffixFor("pm"));
+    await a.sessionRemoved("pm");
+    assert.equal(n.suffixFor("pm"), undefined, "知らせ直しの対象から外れる");
+    await a.revoke(r.id, DESKTOP);
+    await new Promise((x) => setTimeout(x, 20));
+    assert.equal(sent.length, 1, "取り消しも新しい session へは知らせない");
+    n.close();
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

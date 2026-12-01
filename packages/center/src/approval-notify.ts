@@ -45,6 +45,8 @@ export function createApprovalNotifier(deps: {
   const delay = deps.submitDelayMs ?? 400;
 
   const send = async (r: ApprovalRecord): Promise<void> => {
+    // 消された session の件は知らせない（同じ名前の新しい session に届けない）
+    if (r.sessionGoneAt !== undefined) return;
     try {
       const res = await deps.notify(r.session, noticeText(r));
       if (res.ok) await approvals.markNotified(r.id, r.status);
@@ -58,7 +60,7 @@ export function createApprovalNotifier(deps: {
     if (NOTIFY_STATUSES.includes(c.reason)) void send(c.approval);
   });
 
-  const pendingOf = (session: string): ApprovalRecord[] => (deps.exists(session) ? approvals.list({ session, status: ["approved", "rejected", "revoked"] }).filter(needsNotice) : []);
+  const pendingOf = (session: string): ApprovalRecord[] => (deps.exists(session) ? approvals.list({ session, status: ["approved", "rejected", "revoked"] }).filter((r) => r.sessionGoneAt === undefined && needsNotice(r)) : []);
 
   const suffixFor: ApprovalNotifier["suffixFor"] = (session) => {
     const items = pendingOf(session);

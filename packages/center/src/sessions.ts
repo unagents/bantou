@@ -191,6 +191,8 @@ export function createSessionManager(opts: {
   remoteNameConflict?: (name: string, mode: "create" | "rename", oldName?: string) => string | null;
   /** session の使う server の範囲（settings.servers）が変わった時に、その session の master-cap へ知らせる先（messenger の push）。省略時は知らせない。失敗しても更新は成功にする。 */
   notifyServersChanged?: (name: string, text: string) => Promise<{ ok: boolean; reason?: string }>;
+  /** session を削除した後に呼ぶ（承認の台帳に「session が消えた」印を付ける。設計書 8.1）。失敗は削除の失敗として返す。 */
+  onDeleted?: (name: string) => Promise<unknown> | unknown;
   /** スリープ状態が変わった時（sleeping = 今眠っているか。restore で眠ったままの session にも呼ぶ）。messenger の身代わり peer の登録・解除に使う。失敗しても本体は成功にする。 */
   onSleepChange?: (name: string, sleeping: boolean) => void;
   /** restore() が非スリープの session を supervisor.start(resume:true) で起こす直前に呼ぶ（app 再起動後の最初の入力の印付け）。スリープ中・wake・自動再起動・restartFresh・新規では呼ばない。失敗しても起動は続ける。 */
@@ -896,6 +898,13 @@ export function createSessionManager(opts: {
         if (wasSleeping) notifySleep(name, false);
         opts.events?.publish({ reason: "deleted", name });
         log(`session 削除: ${name}`);
+        if (opts.onDeleted) {
+          try {
+            await opts.onDeleted(name);
+          } catch (e) {
+            throw new Error(`session は削除したが、承認の台帳に印を書けない: ${name} ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         return { name, deleted: true as const };
       }),
 
