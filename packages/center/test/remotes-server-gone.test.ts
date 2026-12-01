@@ -200,3 +200,20 @@ test("stop: 同じ owner・server の stop が並行しても、別の控え（�
   assert.deepEqual(s.manager.list().map((r) => r.remote_id), [`pm2-cap@${NEW}`], "他の session の控えは残る");
   assert.deepEqual(s.saved().map((r) => r.remote_id), [`pm2-cap@${NEW}`]);
 });
+
+test("stop: 並行の stop が両方「宛先が居ない」の時、2 つ目（forgotten: false）の note は「控えは消した」と言わない", async () => {
+  const s = setup({ registered: [], initial: [rec(OLD)] });
+  await s.manager.restore();
+  let open!: () => void;
+  s.holdStops(new Promise<void>((r) => (open = r)));
+  const both = Promise.all([s.manager.stop({ owner: "pm1", server: OLD }), s.manager.stop({ owner: "pm1", server: OLD })]);
+  open();
+  const rs = await both;
+  const first = rs.find((r) => r.forgotten)!;
+  const second = rs.find((r) => !r.forgotten)!;
+  assert.equal(first.sent, false);
+  assert.equal(second.sent, false);
+  assert.match(first.note ?? "", /stop は送れなかった（控えは消した。worker は止めていない/);
+  assert.match(second.note ?? "", /stop は送れなかった（控えは、並行した先の remote_stop が消した。worker は止めていない/);
+  assert.deepEqual(s.manager.list(), []);
+});

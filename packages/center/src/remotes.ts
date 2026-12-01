@@ -160,6 +160,14 @@ export function isPeerNotFound(e: unknown): boolean {
   return /Peer ".*" not found \(no id or name matches\)/.test(e instanceof Error ? e.message : String(e));
 }
 
+/**
+ * broker が答えた上での送信の失敗か（宛先が居ない・名前の重複など）。messenger の client は、broker の答えの error を `Failed to send: <broker の文>` で投げる。
+ * これに当たらない失敗（messenger に繋がっていない・接続の error）は、broker に届かなかった失敗。
+ */
+export function isBrokerAnswer(e: unknown): boolean {
+  return /^Failed to send: /.test(e instanceof Error ? e.message : String(e));
+}
+
 export interface RemoteReplyInput {
   /** 呼び出し元 session（/mcp/session）。desktop の center_call（owner 無し）は省く = 使う server の範囲を見ない。 */
   owner?: string;
@@ -299,8 +307,8 @@ export function createRemoteManager(opts: {
   let resending = false;
   /**
    * 控えに在る server の全部へ center-info を送る。届かない server は log だけ（launch に center が載り、server も起動時・届かない時に聞き直す）。
-   * 全部の送信が失敗し、宛先が居ない以外の失敗（繋がった後に broker が切れている等）が 1 つでも在れば、allFailed を呼ぶ（呼び出し側が announced を戻し、次の見直しで送り直す）。
-   * 全部が「宛先が居ない」の時は broker には届いているので、送り直さない。
+   * 全部の送信が失敗し、broker に届かない失敗（messenger に繋がっていない・接続の error。繋がった後に broker が切れている等）が 1 つでも在れば、allFailed を呼ぶ（呼び出し側が announced を戻し、次の見直しで送り直す）。
+   * broker が答えた上での失敗（宛先が居ない・名前の重複など）だけの時は、送り直しても変わらないので、log を出して送り直さない。
    */
   const announce = (center: CenterEndpoint, why: string, allFailed: () => void): void => {
     const servers = [...new Set(records.map((r) => r.server))];
@@ -311,16 +319,24 @@ export function createRemoteManager(opts: {
         link.sendCenterInfo(server, center).then(
           () => undefined,
           (e: unknown) => {
-            if (!quiet) log(`center-info を送れない: to=${server} ${e instanceof Error ? e.message : String(e)}`);
-            return { e };
+            const line = `center-info を送れない: to=${server} ${e instanceof Error ? e.message : String(e)}`;
+            if (!quiet) log(line);
+            return { e, line };
           },
         ),
       ),
     ).then((results) => {
       const failed = results.filter((r) => r !== undefined);
-      const retry = servers.length > 0 && failed.length === servers.length && failed.some((f) => !isPeerNotFound(f.e));
-      if (retry && !quiet) log("center-info は 1 通も送れなかった（broker に届かない）。次の見直しで送り直す");
-      if (!retry && quiet) log(`center-info の送り直しが済んだ: ${describeEndpoint(center)}`);
+      const allFail = servers.length > 0 && failed.length === servers.length;
+      const retry = allFail && failed.some((f) => !isBrokerAnswer(f.e));
+      if (!quiet) {
+        if (retry) log("center-info は 1 通も送れなかった（broker に届かない）。次の見直しで送り直す");
+        else if (allFail) log("center-info は 1 通も送れなかった（broker は答えた: 宛先が居ない・名前の重複など）。送り直さない");
+      } else if (!retry) {
+        // 送り直しを終える回: 結果と、失敗した server を出す（送り直しの間は同じ log を繰り返していない）
+        log(`center-info の送り直しを終えた（成功 ${servers.length - failed.length} / 失敗 ${failed.length}）: ${describeEndpoint(center)}`);
+        for (const f of failed) log(f.line);
+      }
       resending = retry;
       if (retry) allFailed();
     });
@@ -337,11 +353,16 @@ export function createRemoteManager(opts: {
     }
     waitingLink = false;
     const now = opts.center();
-    if (announced !== null && sameEndpoint(announced, now)) return;
+    if (announced !== null && sameEndpoint(announced, now)) {
+      // 送り直しの途中で address が前に知らせた物へ戻った: 送り直す物が無くなった（次の変化の log を黙らせない）
+      resending = false;
+      return;
+    }
     const prev = announced;
     const first = prev === null;
     announced = now;
     if (now === undefined) {
+      resending = false;
       if (!first) log("center に届く address の候補が無くなった（center-info は送らない）");
       return;
     }
@@ -463,13 +484,13 @@ export function createRemoteManager(opts: {
       const rec = find(owner, server);
       const parentId = capSessionName(owner);
       // server の名前が broker の表に居ない（止まっている・broker から一時的に外れている・名前が変わった）時は stop を送れない。控えが在れば、控えだけ消す（消せないと、古い名前の控えが残り続ける）
-      let note: string | undefined;
+      let gone: string | undefined;
       try {
         await link.stop(server, parentId);
       } catch (e) {
         if (!rec) await explainGone(server, e, owner);
         if (!isPeerNotFound(e)) throw e;
-        note = `stop は送れなかった（控えは消した。worker は止めていない。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる）: ${await goneMessage(server, owner)}`;
+        gone = await goneMessage(server, owner);
       }
       let forgotten = false;
       // 同じ owner・server の stop が並行すると、送信を待つ間に先の stop が控えを消している。その時は何も消さない（splice(-1, 1) は末尾の別の控えを消す）
@@ -481,6 +502,11 @@ export function createRemoteManager(opts: {
         if (!records.some((r) => parentOf(r) === parentId)) tracker.forget(parentId);
         await persist();
       }
+      // 並行した 2 つ目の stop は、控えを自分では消していない（先の stop が消した）
+      const note =
+        gone === undefined
+          ? undefined
+          : `stop は送れなかった（${forgotten ? "控えは消した" : "控えは、並行した先の remote_stop が消した"}。worker は止めていない。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる）: ${gone}`;
       wake();
       log(`remote stop: parent-id=${parentId} server=${server} forgotten=${forgotten}${note !== undefined ? " sent=false（server が broker の表に居ない）" : ""}`);
       return { remote_id: remoteIdOf(parentId, server), server, sent: note === undefined, forgotten, ...(note !== undefined ? { note } : {}) };
