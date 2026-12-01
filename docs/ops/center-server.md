@@ -67,6 +67,24 @@
 
 以前の版の「接続設定の貼り付け」（URL + token）は、保存済みの物も新しく貼る物も今までどおり動く。IP と両方がある時は IP の方につなぐ。
 
+## 接続設定の IP と worker の宛先は別になった（protocol 2.1.0）
+
+以前は、設定画面の「接続設定の IP」（center の設定の `publicHost`）1 個が、別の PC の desktop 用の接続先と、server の worker が状況を書き込む宛先（launch の `ws`）の両方を兼ねていた。server ごとに届く network が違うと、届かない server では worker が動いていても「止まっている」に見えた。
+
+| 事 | 今の形 |
+|---|---|
+| 別の PC の desktop・MCP client の接続先 | 今までどおり、設定画面の「接続設定の IP」（snippet の host）と、`center-server.json` の `keyRanges` |
+| worker が状況を書き込む宛先 | center が自分の interface の address を全部、候補として server に知らせる（launch の `center` と `center-info`）。server は全部へ同時に繋ぎ、届いた 1 個を使う。設定は要らない |
+| center の IP が変わった・後から network が上がった | center が 5 秒の見直しで気付き、控え（`remotes.json`）に在る server へ知らせ直す。動いている worker は次の繋ぎ直しから新しい宛先を使う。center を起動し直す必要は無い |
+| `publicHost`（`center.json` / `center-server.json`） | 「手で足す候補」。在れば候補の先頭に足される（NAT の外側の address や DNS 名を書ける）。無くても動く。今の desktop は「接続設定の IP」をここに書くので、その IP が候補の先頭に入る（他の候補も一緒に渡る） |
+| 旧い server（npm `bantou` が protocol 2.0.0 の版） | 候補を読まず、launch の `ws` 1 個にだけ書く。その host は `publicHost` が在ればそれ、無ければ候補の先頭（LAN の address が先）。旧い server に届かない時は、server を更新するか、`publicHost` に届く address を書く |
+
+届いているかの見方:
+
+- center の log（`center-logs/center.log`）: `center-info を送る（起動時）: hosts=[…] port=…` に候補が出る。worker が繋ぐと `worker ws: 接続 local=<受けた address> from=<server の address>`。
+- server の log（`server.log`）: `center の居場所を覚えた: center=… hosts=[…] port=…`、`tracker: ws が開いた: ws://<host>:<port>/ws/worker?***`。届かない時は `tracker: center の候補の全部に繋げない: …` と `center-info を聞いた（候補の全部に繋げない）`。
+- 届かない事は log にだけ出る（画面の「止まっている」は、1 回も届いていない事と区別しない）。
+
 ## 確かめる事（実機。利用者の session を支えている Mac では、止めてよい時に）
 
 - [ ] `bantou-center.app` を起動して、`center-app.log` に「launchd の登録の状態」「center を起動した」が出る。`launchctl print gui/$(id -u)/jp.grrow.bantou-center` に job が在る。

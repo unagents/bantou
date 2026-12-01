@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isSchemaDiscovery } from "@agent-hand/bantou-protocol";
+import { isCenterEndpoint, isSchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { isValidWorkerId, workerDir } from "./paths";
 import type { Job } from "./queue";
 import type { WorkerRunInput } from "./worker";
@@ -24,7 +24,9 @@ function parseJob(v: unknown): PendingJob | undefined {
     !isStr(i.workerId) || !isStr(i.dir) || !isStr(i.parentId) || !isStr(i.ws) || !isStr(i.sessionId) || typeof i.prompt !== "string" ||
     (i.mode !== "new" && i.mode !== "resume") ||
     (i.model !== undefined && !isStr(i.model)) ||
-    (i.schema !== undefined && !isSchemaDiscovery(i.schema))
+    (i.schema !== undefined && !isSchemaDiscovery(i.schema)) ||
+    (i.centerName !== undefined && !isStr(i.centerName)) ||
+    (i.center !== undefined && !isCenterEndpoint(i.center))
   ) {
     return undefined;
   }

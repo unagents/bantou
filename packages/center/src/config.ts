@@ -98,9 +98,10 @@ export const configSchema = z
     /** http transport の `/mcp` が要求する Bearer token。stdio では使わない。無い・短い時は http が起動しない。 */
     token: z.string().optional(),
     /**
-     * server から届く center の宛先（host。launch の `ws` = `ws://<host>:<port>/ws/worker?token=<token>` に使う）。
-     * 指定があればそれを使う。無ければ、bind が loopback でも wildcard（0.0.0.0 / ::）でもない時だけその bind を宛先にする。
-     * どちらも無い時は launch を送らず error（remote_send）。
+     * worker から center へ届く address を手で足す（任意）。center は自分の interface の address を候補として server へ知らせる（launch の `center`・`center-info`）。
+     * ここに書いた host はその候補の先頭に足される（NAT の外側の address や DNS 名を書ける。他の候補は消さない）。
+     * 旧い server（protocol 2.0.0）向けの launch の `ws` 1 個と、launch の `schema` の URL の host は、これが在ればこれ、無ければ候補の先頭。
+     * 候補が 0 個（loopback で待ち受けていて、これも無い）の時は launch を送らず error（remote_send）。
      */
     publicHost: z.string().min(1).optional(),
     /** http の待受 port。起動時に読む。CLI の `--port` が無い起動（bantou-center の本番）はこの値で待ち受け、別の port には逃げない。無ければ DEFAULT_CENTER_PORT。 */
@@ -139,7 +140,7 @@ export interface Config {
   workspace?: string;
   /** http transport の Bearer token（未設定なら undefined）。 */
   token?: string;
-  /** server から届く center の宛先 host（未設定なら undefined）。 */
+  /** worker から center へ届く address を手で足す host（未設定なら undefined。候補は interface から集める）。 */
   publicHost?: string;
   /** http の待受 port（未設定なら undefined。既定は DEFAULT_CENTER_PORT）。 */
   port?: number;
