@@ -163,10 +163,10 @@ export interface ProjectSettings {
   /**
    * Extra MCP servers (name → one entry of Claude Code's mcp.json `mcpServers`: stdio `{ command, args?, env? }`, http / sse
    * `{ type, url, headers? }`, …). Center-wide ones go to every session; a session's entry replaces the center-wide one of the same
-   * name, `null` drops it for that session. Read and written only by the place that started the center (`launcher`).
+   * name, `null` drops it for that session.
    */
   mcpServers?: Record<string, unknown> | null;
-  /** The external memory's MCP server (one entry of the same shape). A session's value replaces the center-wide one. Launcher only. */
+  /** The external memory's MCP server (one entry of the same shape). A session's value replaces the center-wide one. */
   memory?: Record<string, unknown> | null;
 }
 

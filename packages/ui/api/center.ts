@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, Q_CENTER_LAUNCHER, Q_CENTER_SETTINGS, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, Q_CENTER_SETTINGS, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
 import type { CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterParsedConnect, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
@@ -39,15 +39,10 @@ export const centerStatus = () => getTransport().invoke<CenterStatus>("center_st
 export const centerConnection = (force = false) =>
   getTransport().invoke<CenterConnection>("center_connection", force && getPlatform().centerSidecar !== false ? { force: true } : undefined);
 
-/** The center-wide settings (`centerSettings`: a session's project settings without `servers`) and whether this screen started the center (`centerInfo.launcher`). */
-export async function centerCommonSettingsGet(): Promise<{ settings: CenterCommonSettings; launcher: boolean }> {
-  const r = await graphql.request<{ centerSettings: CenterCommonSettings; centerInfo: { launcher: boolean } }>(Q_CENTER_SETTINGS);
-  return { settings: dropNulls(r.centerSettings), launcher: r.centerInfo.launcher === true };
-}
-
-/** Whether this screen started the center (`centerInfo.launcher`). */
-export async function centerLauncher(): Promise<boolean> {
-  return (await graphql.request<{ centerInfo: { launcher: boolean } }>(Q_CENTER_LAUNCHER)).centerInfo.launcher === true;
+/** The center-wide settings (`centerSettings`: a session's project settings without `servers`). */
+export async function centerCommonSettingsGet(): Promise<{ settings: CenterCommonSettings }> {
+  const r = await graphql.request<{ centerSettings: CenterCommonSettings }>(Q_CENTER_SETTINGS);
+  return { settings: dropNulls(r.centerSettings) };
 }
 
 /** Merge `settings` into the center-wide settings (`updateCenterSettings`; `null` removes an item). Returns the whole settings after. */
