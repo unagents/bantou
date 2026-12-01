@@ -8,7 +8,7 @@
 
 ## 0. 利用者の決定（出た順。原文つき）と、この設計の言葉
 
-この節の 1〜8 を正とする。本文（1 節以降）がこの節と食い違う所は、この節に合わせて直してある。前の版（決定 1〜9）が書いていた「起動の形は S と D」「S での IP の範囲と port の置き場（旧 #29）」「S と D で同じ設定を使うか（旧 #30）」「port を入力しない（規定 port のみ）」「Bearer token 1 本」「launcher 鍵で起動元だけが設定を変えられる」「接続設定（token 入りの URL）の貼り付け」は、決定 3〜7 で置き換わった。
+この節の 1〜9 を正とする。本文（1 節以降）がこの節と食い違う所は、この節に合わせて直してある。前の版（決定 1〜9）が書いていた「起動の形は S と D」「S での IP の範囲と port の置き場（旧 #29）」「S と D で同じ設定を使うか（旧 #30）」「port を入力しない（規定 port のみ）」「Bearer token 1 本」「launcher 鍵で起動元だけが設定を変えられる」「接続設定（token 入りの URL）の貼り付け」は、決定 3〜7 で置き換わった。
 
 版の履歴: 初版（4edee56）は「app に同梱しない・sidecar をやめる」、第 2 版（8ac588a）は「app が launchd に登録する」、第 3 版（4ee5501）は S と D の 2 形、第 4 版（dc8da51）は「規定 port のみ」を書いた。01cd7d1 と ae4d942 は、これらを「出所が確認できない」として取り下げたが、利用者の決定（下の 2〜5）が出所だと分かったので、`git revert`（9bbbaae・90e4b50。通常の commit）で打ち消した。review の指摘を反映した d241443（launcher 鍵の 7 項目・添付の分け方・行番号など）は残している。前の版（91418a1）は決定 1〜9 に沿って S と D を書いた。この版は決定 1〜8 の最終形で、S と D を「(a) desktop 専用」と「(b) server」に置き換えた。
 
@@ -71,6 +71,15 @@ center は GraphQL の endpoint を持つ backend の server。client の app（
 
 - 既定の port の番号は 7910。
 - test・開発で port を変えるのは、起動の関数の引数だけ。本番の起動は設定から読む。
+
+**決定 9: 画面から worker へ利用者が直接返答する流れは無い（2026-12-01）**
+
+> 画面からworkerへユーザーが直接返答するフローは想定していない。設計としても想定なし。workerとの応対はcapの責務範囲
+>
+
+- 画面（desktop・web）は、worker の質問（ask / approve）の表示も、返答の入力欄も持たない。
+- worker との応対（質問への返答を含む）は cap の責務。cap が session の中で `worker_reply` を使って返す。
+- 2.3 の `replyWorker` と 3.2 の `worker_reply` の行は、この決定に合わせて直してある。
 
 ### この設計の言葉
 
@@ -238,7 +247,7 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
 | `deleteSession(name)` | 今の desktop の UI は使っていない（web も許可していない）。出すかは未決 #5 | `session_delete` |
 | `startSessionLogin(name)` / `submitSessionLoginCode(name, code)` | session の claude の再ログイン | `session_login` / `session_login_code` |
 | `restartSession(name)` | 再起動（今は `rc_stop` → `rc_start(resume)` の 2 手、`packages/ui/api/center.ts:118-121`）。1 つの操作にする案 | `rc_stop` + `rc_start` |
-| `replyWorker(server, sessionId, order, content?)` | worker への返答（order は answer / approve / reject） | `worker_reply` |
+| `replyWorker(server, sessionId, order, content?)` | worker への返答（order は answer / approve / reject）。画面は呼ばない（決定 9。返答は cap が session の中で `worker_reply` で行う） | `worker_reply` |
 | `terminalInput(session, dataB64)` / `terminalResize(session, cols, rows)` | 端末の入力・サイズ | `POST /sessions/<n>/input|resize` |
 | `attachToSession(session, …)` | 画像の添付。bytes を GraphQL に載せるか、既存の HTTP route を残すかは未決 #7 | `POST /sessions/<n>/attachments` |
 
@@ -454,7 +463,7 @@ desktop は (a) を起動する前に、自分が決めた IP・port の状態�
 | tool | 呼ぶ所 | 変更後 |
 |---|---|---|
 | `remote_list` | `RemoteActivity.vue:23` | query `remotes` |
-| `worker_reply` | `RemoteActivity.vue:98` | mutation `replyWorker` |
+| `worker_reply` | `RemoteActivity.vue:98` | 置き換えない。画面からの返答は無くす（決定 9） |
 | `server_list` | `CenterDialog.vue:62` | query `servers` |
 | `rc_list` | `CenterDialog.vue:61` | query `rcStatus` |
 | `rc_start` / `rc_stop`（`sessionRestart`） | `packages/ui/api/center.ts:118-121` | mutation `restartSession`（または 2 つの mutation） |
