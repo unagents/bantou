@@ -41,9 +41,10 @@ export const queryResolvers: Record<string, Resolver> = {
   centerSettings: (_p, _a, { services }) => services.sessions.getCenterSettings().settings,
 
   // center_info。launcher は画面の出し分けの印（権限ではない。決定 6）。centerSettings の中には入れない
-  centerInfo: (_p, _a, { services, launcher }) => ({
+  centerInfo: (_p, _a, { services, launcher, client }) => ({
     workspace: services.config.workspace ?? null,
     launcher,
+    clientKind: client?.kind ?? null,
     systemInstructions: describeSystemInstructions(),
   }),
 

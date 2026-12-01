@@ -28,6 +28,16 @@ export interface InvokeRecord {
 
 type Emit = (event: string, payload: unknown) => void;
 
+/** A GraphQL error with `extensions.code`, as the center's resolvers throw it. */
+class MockGqlError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+  }
+}
+
 /**
  * In-browser stand-in for the Rust backend. The responder (claude) is
  * replaced by canned replies so the UI flow can be driven without a process.
@@ -113,6 +123,26 @@ export class MockBantou {
   /** `session_login` / `session_login_code` / `rc_stop` / `rc_start` calls, in order. */
   loginCalls: { tool: string; name: string; code?: string; resume?: boolean }[] = [];
   calls: InvokeRecord[] = [];
+  /** The center's approval ledger (`approvals`, GraphQL `Approval`s). Fill it with `approvalAsk`. */
+  approvals: Record<string, unknown>[] = [];
+  /** The kind of the key this desktop calls the center with: an `mcp` key cannot resolve (the center answers FORBIDDEN). */
+  approvalKeyKind: "desktop" | "mcp" = "desktop";
+  /** `resolveApproval` / `rejectApproval` / `revokeApproval` calls, in order. */
+  approvalCalls: { op: string; id: string; option?: string }[] = [];
+  /** Entry ids for which the next press loses to another desktop (it resolved first): the press answers ALREADY_RESOLVED. */
+  private approvalRace = new Map<string, string>();
+  /** Keys minted by `center_connect_snippets` with kind "mcp" (`POST /auth/key`). */
+  mcpKeysMinted = 0;
+  /** The `kind` the center's answer to a request for an `mcp` key carries (`POST /auth/key` → `{ key, kind }`). null: none (a center before it); the host app then refuses the key. */
+  mcpKeyAnswerKind: string | null = "mcp";
+  /** The center has no approval ledger (a version before it): the documents fail GraphQL validation. */
+  approvalsUnsupported = false;
+  /** The center does not say the kind of the caller's key (`centerInfo.clientKind`, a version before it). */
+  clientKindUnsupported = false;
+  /** `approvalsChanged` was subscribed to while `approvalsUnsupported` / refused: how many times a stream was opened. */
+  approvalStreamOpens = 0;
+  /** Ids whose next revoke loses to another client (it revoked first): the press answers an error and the ledger says `revoked`. */
+  private revokeRace = new Set<string>();
   /** Merged into the `broker_status` result (seed.broker). */
   brokerOverride: Partial<BrokerStatus> = {};
   sent: { to: string; text: string }[] = [];
@@ -249,6 +279,52 @@ export class MockBantou {
     // client reconnects after its first back-off and reports it). "rejected" has no mid-stream form and is not mocked.
     if (state === "retrying") this.feedSubs("TerminalOutput", { terminalOutput: { type: "status", id: null, data: null, status: "end" } }, session);
     else if (state === "connected") this.feedSubs("TerminalOutput", undefined, session, true);
+  }
+
+  /** A cap put a question (`approval_request`): the entry is `asked` and `approvalsChanged` reports it. */
+  approvalAsk(a: { id: string; session: string; question: string; options: string[]; operation?: string; target?: Record<string, string> }) {
+    const entry = {
+      operation: "merge",
+      target: {},
+      digest: `sha256-${a.id}`,
+      status: "asked",
+      askedAt: new Date().toISOString(),
+      option: null,
+      resolvedBy: null,
+      resolvedAt: null,
+      revokedBy: null,
+      revokedAt: null,
+      withdrawnAt: null,
+      ackedAt: null,
+      declineReason: null,
+      sessionGoneAt: null,
+      ...a,
+    };
+    this.approvals.push(entry);
+    this.feedSubs("ApprovalsChanged", { approvalsChanged: { reason: "asked", approval: structuredClone(entry) } });
+  }
+
+  /** The ledger entry `id` changed on the center's side (another desktop pressed, the cap acked …): `approvalsChanged` reports it. */
+  approvalSet(id: string, patch: Record<string, unknown>) {
+    const e = this.approvals.find((x) => x.id === id);
+    if (!e) throw new Error(`no approval ${id}`);
+    Object.assign(e, patch);
+    this.feedSubs("ApprovalsChanged", { approvalsChanged: { reason: e.status, approval: structuredClone(e) } });
+  }
+
+  /** The next press on `id` loses: another desktop chose `option` first, without the stream telling this one yet. */
+  approvalRaceOnce(id: string, option: string) {
+    this.approvalRace.set(id, option);
+  }
+
+  /** The next revoke of `id` loses: another client revoked it first, without the stream telling this one yet. */
+  approvalRevokeRaceOnce(id: string) {
+    this.revokeRace.add(id);
+  }
+
+  /** The approval stream drops and reconnects (the client reads the ledger again when it reopens). */
+  approvalStreamReopen() {
+    this.feedSubs("ApprovalsChanged", undefined, undefined, true);
   }
 
   /** The center's `GET /events` reported a session change (forwarded by the Rust side). */
@@ -481,6 +557,46 @@ export class MockBantou {
         const ext = String(v.type).replace(/^image\//, "").replace("jpeg", "jpg");
         return { attachToSession: { path: `/ws/${session}/attachments/20261104-024500-${String(++this.attachSeq).padStart(2, "0")}.${ext}`, bytes: size } };
       }
+      case "ApprovalClientKind": {
+        if (this.clientKindUnsupported) throw new MockGqlError('Cannot query field "clientKind" on type "CenterInfo".', "GRAPHQL_VALIDATION_FAILED");
+        return { centerInfo: { clientKind: this.approvalKeyKind } };
+      }
+      case "Approvals": {
+        if (this.approvalsUnsupported) throw new MockGqlError('Cannot query field "pendingApprovals" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        const all = structuredClone(this.approvals);
+        return { pendingApprovals: all.filter((a) => a.status === "asked"), approvals: all };
+      }
+      case "ResolveApproval":
+      case "RejectApproval":
+      case "RevokeApproval": {
+        const id = v.id as string;
+        this.approvalCalls.push({ op, id, ...(typeof v.option === "string" ? { option: v.option } : {}) });
+        if (this.approvalKeyKind !== "desktop") throw new MockGqlError("承認の確定・取り消しは承認用の鍵（desktop の種類）だけが呼べる", "FORBIDDEN");
+        const e = this.approvals.find((x) => x.id === id);
+        if (!e) throw new MockGqlError(`承認が無い: ${id}`, "NOT_FOUND");
+        const now = new Date().toISOString();
+        const race = this.approvalRace.get(id);
+        if (race !== undefined) {
+          this.approvalRace.delete(id);
+          Object.assign(e, { status: "approved", option: race, resolvedAt: now, resolvedBy: { kind: "desktop", id: "other-desktop" } });
+          throw new MockGqlError(`既に決まっている: ${id}（状態 approved）`, "ALREADY_RESOLVED");
+        }
+        const me = { kind: "desktop", id: "mock-desktop" };
+        if (op === "RevokeApproval" && this.revokeRace.delete(id)) {
+          Object.assign(e, { status: "revoked", revokedAt: now, revokedBy: { kind: "desktop", id: "other-desktop" } });
+          throw new MockGqlError(`取り消せるのは承認済み（着手後を含む）の件だけ（状態 revoked）`, "OPERATION_FAILED");
+        }
+        if (op === "RevokeApproval") {
+          if (e.status !== "approved" && e.status !== "acted") throw new MockGqlError(`取り消せない状態: ${String(e.status)}`, "OPERATION_FAILED");
+          Object.assign(e, { status: "revoked", revokedAt: now, revokedBy: me });
+        } else {
+          if (e.status !== "asked") throw new MockGqlError(`既に決まっている: ${id}（状態 ${String(e.status)}）`, "ALREADY_RESOLVED");
+          if (op === "RejectApproval") Object.assign(e, { status: "rejected", resolvedAt: now, resolvedBy: me });
+          else Object.assign(e, { status: "approved", option: v.option, resolvedAt: now, resolvedBy: me });
+        }
+        this.feedSubs("ApprovalsChanged", { approvalsChanged: { reason: e.status, approval: structuredClone(e) } });
+        return { [op === "ResolveApproval" ? "resolveApproval" : op === "RejectApproval" ? "rejectApproval" : "revokeApproval"]: structuredClone(e) };
+      }
       default:
         throw new Error(`unknown GraphQL operation: ${op}`);
     }
@@ -691,11 +807,16 @@ export class MockBantou {
         };
       }
       case "center_connect_snippets": {
-        const { bind, port, token } = args as { bind: string; port: number; token: string };
+        const { bind, port, token, kind } = args as { bind: string; port: number; token: string; kind?: string };
+        // kind "mcp": the center makes a key of the `mcp` kind (`POST /auth/key`) and the snippets carry it, not the token.
+        // A center that does not say `kind: "mcp"` is an old one (it ignored the body): the host app refuses its key.
+        if (kind === "mcp" && this.mcpKeyAnswerKind !== "mcp") throw "center の版が古い: MCP 用の鍵（kind: mcp）として出した鍵か確かめられない。center を新しい版にしてから、もう一度作る";
+        const key = kind === "mcp" ? `mock-mcp-key-${String(++this.mcpKeysMinted).padStart(20, "0")}` : undefined;
         const host = bind.replace(/^\[|\]$/g, "");
         const url = `http://${host.includes(":") ? `[${host}]` : host}:${port}/mcp`;
-        const auth = `Bearer ${token}`;
+        const auth = `Bearer ${key ?? token}`;
         return {
+          ...(key ? { key } : {}),
           url,
           mcpJson: JSON.stringify({ mcpServers: { "bantou-center": { type: "http", url, headers: { Authorization: auth } } } }, null, 2),
           claudeCode: `claude mcp add --transport http bantou-center ${url} \\\n  --header 'Authorization: ${auth}'`,
@@ -755,7 +876,7 @@ export class MockBantou {
           try {
             result = { data: await this.graphqlOperation(op, variables ?? {}) };
           } catch (e) {
-            result = { errors: [{ message: e instanceof Error ? e.message : String(e) }] };
+            result = { errors: [{ message: e instanceof Error ? e.message : String(e), ...(e instanceof MockGqlError ? { extensions: { code: e.code } } : {}) }] };
           }
           if (!this.graphqlLive.delete(id)) return; // cancelled while answering
           send({ kind: "head", status: 200, contentType: "application/json" });

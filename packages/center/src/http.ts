@@ -293,7 +293,7 @@ export async function startHttpServer(opts: {
     }
     const key = await opts.clientKeys!.issue(kind);
     log(`鍵を渡した: 接続元 ${remote ?? "?"} 種類=${kind}`);
-    sendJson(res, 200, { key }, { "cache-control": "no-store" });
+    sendJson(res, 200, { key, kind }, { "cache-control": "no-store" });
   };
 
   /** ボディを読む。失敗時は応答済みで undefined を返す（413 は読み捨てて connection: close）。 */

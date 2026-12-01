@@ -16,6 +16,7 @@ export {
   centerIpStatus,
   centerLocalIps,
   centerConnectSnippets,
+  centerMcpSnippets,
   centerParseConnect,
   centerRegenerateToken,
   centerGetSettings,

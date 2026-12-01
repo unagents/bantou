@@ -9,6 +9,7 @@
 use crate::center_mcp::normalize_remote;
 use serde::Serialize;
 use serde_json::{json, Value};
+use tauri::Manager;
 use std::net::{IpAddr, Ipv4Addr};
 
 /// Name the snippets register the server under.
@@ -163,6 +164,9 @@ pub struct ConnectSnippets {
     pub url: String,
     pub mcp_json: String,
     pub claude_code: String,
+    /// The key the snippets carry when it was minted for them (`kind` "mcp"); the screen keeps it to rebuild them for another IP.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 pub fn build_snippets(host: &str, port: u32, token: &str) -> ConnectSnippets {
@@ -171,7 +175,13 @@ pub fn build_snippets(host: &str, port: u32, token: &str) -> ConnectSnippets {
         mcp_json: build_mcp_json(&url, token),
         claude_code: build_claude_command(&url, token),
         url,
+        key: None,
     }
+}
+
+/// The snippets of a key minted for them: the key is kept in `key` (the screen rebuilds them for another IP from it).
+fn mcp_snippets(host: &str, port: u32, key: String) -> ConnectSnippets {
+    ConnectSnippets { key: Some(key.clone()), ..build_snippets(host, port, &key) }
 }
 
 /// What a pasted snippet yields.
@@ -350,9 +360,31 @@ pub fn center_local_ips() -> Vec<String> {
 }
 
 /// Snippets for the given draft values. The chosen IP (`bind`) is the host the snippets name; the center itself listens on all addresses.
+/// `kind` "mcp": the snippets carry a new key for a session that uses the center as an MCP tool (it cannot resolve an approval). That key
+/// is asked from the center this app is connected to (own center, `server`, or an earlier `remote`; `center_mcp::target`), with the
+/// credential of that connection, so `token` is not used. Otherwise `token` goes into the snippets as it is.
 #[tauri::command]
-pub fn center_connect_snippets(bind: String, port: u32, token: String) -> ConnectSnippets {
-    build_snippets(&snippet_host(&bind, &local_ips()), port, &token)
+pub async fn center_connect_snippets(
+    app: tauri::AppHandle,
+    bind: String,
+    port: u32,
+    token: String,
+    kind: Option<String>,
+) -> Result<ConnectSnippets, String> {
+    let host = snippet_host(&bind, &local_ips());
+    match kind.as_deref() {
+        None => Ok(build_snippets(&host, port, &token)),
+        Some("mcp") => {
+            let client = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
+            let mut t = crate::center_mcp::target(&app).map_err(|e| e.to_string())?;
+            // A center that takes a key and refuses what we carry (first connection): get our own key first.
+            if crate::center_key::recover(&app, &client, &t, false).await? {
+                t = crate::center_mcp::target(&app).map_err(|e| e.to_string())?;
+            }
+            Ok(mcp_snippets(&host, port, crate::center_key::mint_mcp(&client, &t).await?))
+        }
+        Some(other) => Err(format!("kind は mcp だけ: {other}")),
+    }
 }
 
 #[tauri::command]
@@ -586,5 +618,18 @@ mod tests {
             ["a", "b c", "d \"e\"", "f g", "h"]
         );
         assert_eq!(shell_split("''").unwrap(), [""]);
+    }
+
+    // -- the MCP key snippets ---------------------------------------------------------------
+
+    #[test]
+    fn the_mcp_snippets_carry_the_minted_key_not_the_token() {
+        let s = mcp_snippets("127.0.0.1", 7910, "MINTEDKEY01".into());
+        assert_eq!(s.key.as_deref(), Some("MINTEDKEY01"));
+        assert!(s.mcp_json.contains("Bearer MINTEDKEY01") && s.claude_code.contains("Bearer MINTEDKEY01"));
+        // a pasted MCP snippet still parses (the desktop reads any entry with a url)
+        assert_eq!(parse_connect(&s.mcp_json).unwrap().token.as_deref(), Some("MINTEDKEY01"));
+        // the plain snippets carry no key field
+        assert_eq!(build_snippets("10.0.0.2", 7910, TOKEN).key, None);
     }
 }

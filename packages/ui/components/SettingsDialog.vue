@@ -20,6 +20,7 @@ import type { CenterConnectSnippets, CenterConnection, CenterIpStatus, CenterPar
 
 const open = defineModel<boolean>("open", { required: true });
 const toast = useToast();
+const { renew: renewApprovals } = useApprovals();
 
 // Web mode: the shell cannot run a center of its own (platform.centerSidecar === false). Only the target center is shown
 // (url, whether a token is set, connection); the start switch, port, IP, status and snippets are not shown and their
@@ -225,11 +226,6 @@ const bindItems = computed(() => {
 
 // Connection snippets follow the draft port / bind / token, so a regenerated token shows up at once.
 const snippets = ref<CenterConnectSnippets | null>(null);
-const snippetTab = ref<"mcpJson" | "claudeCode">("mcpJson");
-const SNIPPET_TABS = [
-  { label: "mcp.json", value: "mcpJson", },
-  { label: "claude mcp add", value: "claudeCode", },
-];
 let snippetSeq = 0;
 watch(
   () => [settings.value?.enabled, settings.value?.bind, settings.value?.port, settings.value?.token] as const,
@@ -401,6 +397,8 @@ async function save() {
     if (dirty.value) {
       try {
         settings.value = await centerSetSettings({ ...settings.value, port: Number(settings.value.port) });
+        // the connection may point at another center now: the approvals' stream is opened again (it was on the old one)
+        renewApprovals();
       } catch (e) {
         if (commonSaved) toast.add({ title: "共通の設定を保存した", color: "success" });
         error.value = `center の設定の保存に失敗した${commonSaved ? "（共通の設定は保存済み）" : ""}: ${String(e)}`;
@@ -419,6 +417,15 @@ const stateColor = { stopped: "neutral", running: "success", restarting: "warnin
 // this app starts are switched off then: saving them would not change that center, and a changed port would start a
 // second center next to it.
 const attached = computed(() => status.value?.state === "attached");
+// Why the MCP snippet cannot be made now (null: it can). The key comes from the center in use (own, or the attached bantou-center
+// on this port), so it needs that center to answer.
+const mcpSnippetUnavailable = computed(() => {
+  if (portError.value || tokenError.value) return "port と token を正しく入れると作れる";
+  const s = status.value;
+  if (s?.state === "running" || (s?.state === "attached" && !s.error)) return null;
+  if (s?.state === "attached") return "つないでいる center が応えていない（接続を確かめてから）";
+  return "center が動いている時だけ作れる";
+});
 // Attached but that center does not answer us (gone, refuses the token and hands out no key): not a success.
 const stateBadgeColor = computed(() => (status.value ? (attached.value && status.value.error ? "warning" : stateColor[status.value.state]) : "neutral"));
 </script>
@@ -572,13 +579,12 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
             </div>
           </UFormField>
           </fieldset>
-          <UFormField label="接続設定" description="MCP クライアント（別ホストの bantou desktop や Claude Code）に貼る。token 入り">
-            <UTabs v-model="snippetTab" :items="SNIPPET_TABS" size="sm" :content="false" class="w-full" data-testid="center-snippet-tabs" />
+          <UFormField label="desktop 用の接続設定" description="別の PC の bantou desktop に貼る。承認を確定できる鍵（token）入り。Claude の session には下の MCP 用を使う">
             <div v-if="snippets" class="relative">
               <pre
                 class="bg-cork-elevated max-h-48 overflow-auto p-2 pr-10 text-xs"
                 data-testid="center-snippet"
-                >{{ snippets[snippetTab] }}</pre
+                >{{ snippets.mcpJson }}</pre
               >
               <UButton
                 class="absolute top-1 right-1"
@@ -586,12 +592,13 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
                 variant="ghost"
                 color="neutral"
                 icon="i-lucide-copy"
-                aria-label="接続設定をコピー"
+                aria-label="desktop 用の接続設定をコピー"
                 data-testid="center-snippet-copy"
-                @click="copy(snippets[snippetTab], '接続設定')"
+                @click="copy(snippets.mcpJson, 'desktop 用の接続設定')"
               />
             </div>
           </UFormField>
+          <McpSnippetField :bind="settings.bind ?? ''" :port="Number(settings.port)" :token="settings.token" :unavailable="mcpSnippetUnavailable" />
         </div>
 
         <fieldset :disabled="attached" class="flex min-w-0 flex-col gap-4">

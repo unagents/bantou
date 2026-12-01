@@ -40,6 +40,9 @@ const paneRow = ref<HTMLElement | null>(null);
 const { width: paneRowWidth } = useElementSize(paneRow);
 const drawerOpen = ref(false);
 const pane = usePaneWidths(paneRowWidth, drawerOpen);
+// Approvals: the header's count is kept by the subscription while the app runs; the dialog shows the ledger.
+const approvalsStore = useApprovals();
+const approvalOpen = ref(false);
 const { state: updaterState, checkManually, installAndRestart } = useUpdater();
 
 useWorkspaceWatcher(dir, () => void refresh());
@@ -73,6 +76,10 @@ const { pause, resume } = useIntervalFn(async () => {
 onMounted(resume);
 onBeforeUnmount(pause);
 
+let stopApprovals: (() => void) | undefined;
+onMounted(() => (stopApprovals = approvalsStore.start()));
+onBeforeUnmount(() => stopApprovals?.());
+
 // --- thread modal ------------------------------------------------------------
 
 const activeTask = ref<Task | null>(null);
@@ -95,12 +102,15 @@ watch(modalOpen, (v) => {
       v-if="loaded"
       :workspace-path="dir"
       :waiting-count="waitingCount"
+      :approval-count="approvalsStore.pending.value.length"
+      :approval-attention="approvalsStore.attentionCount.value"
       :broker="broker"
       :add-session-disabled-reason="addSessionDisabledReason"
       :updater="updaterState"
       @open="pickAndOpen"
       @add-session="addSessionOpen = true"
       @center="centerOpen = true"
+      @approvals="approvalOpen = true"
       @settings="settingsOpen = true"
       @check-update="checkManually"
       @install-update="installAndRestart"
@@ -327,5 +337,6 @@ watch(modalOpen, (v) => {
     />
     <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />
     <CenterDialog v-if="centerOpen" v-model:open="centerOpen" />
+    <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
   </div>
 </template>

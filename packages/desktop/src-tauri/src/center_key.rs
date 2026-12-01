@@ -13,7 +13,7 @@
 
 use crate::center_mcp::{Target, TargetSource};
 use crate::workspace::SETTINGS_FILE;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -108,12 +108,47 @@ async fn refused(client: &reqwest::Client, t: &Target) -> bool {
     matches!(req.send().await, Ok(r) if r.status().as_u16() == 401)
 }
 
-async fn request(client: &reqwest::Client, t: &Target) -> Result<String, String> {
+/// `POST <center>/auth/key`: the first connection (no credential, no body) or, with `kind`, a key of that kind asked with the credential `t` carries.
+async fn post_key(client: &reqwest::Client, t: &Target, kind: Option<&str>) -> Result<(u16, String), String> {
     let url = crate::terminal::center_url(&t.url, &["auth", "key"])?;
-    let res = client.post(url).timeout(REQUEST_TIMEOUT).send().await.map_err(|e| format!("鍵を取る接続に失敗: {e}"))?;
+    let mut req = client.post(url).timeout(REQUEST_TIMEOUT);
+    if let Some(kind) = kind {
+        req = req.header("content-type", "application/json").body(json!({ "kind": kind }).to_string());
+        if let Some(token) = t.token.as_deref() {
+            req = req.bearer_auth(token);
+        }
+    }
+    let res = req.send().await.map_err(|e| format!("鍵を取る接続に失敗: {}", e.without_url()))?;
     let status = res.status().as_u16();
-    let body = res.text().await.unwrap_or_default();
+    Ok((status, res.text().await.unwrap_or_default()))
+}
+
+async fn request(client: &reqwest::Client, t: &Target) -> Result<String, String> {
+    let (status, body) = post_key(client, t, None).await?;
     read_answer(status, &body)
+}
+
+/// What the center's answer to a request for a key of the `mcp` kind means (design 8.1 #11, 8.2). Ok: the key.
+pub(crate) fn read_mcp_answer(status: u16, body: &str) -> Result<String, String> {
+    match status {
+        401 | 403 => Err(format!("center が MCP 用の鍵を渡さない (HTTP {status}): この PC の鍵では頼めない")),
+        200 => {
+            // An old center ignores the body and answers a key of no kind (read later as `desktop`, which can resolve): never use it.
+            let kind = serde_json::from_str::<Value>(body).ok().and_then(|v| v["kind"].as_str().map(str::to_string));
+            if kind.as_deref() != Some("mcp") {
+                return Err("center の版が古い: MCP 用の鍵（kind: mcp）として出した鍵か確かめられない。center を新しい版にしてから、もう一度作る".to_string());
+            }
+            read_answer(200, body)
+        }
+        s => read_answer(s, body),
+    }
+}
+
+/// Ask the center `t` points at for a key of the `mcp` kind (it cannot resolve an approval), as a `desktop` kind caller.
+/// Keys are not revoked: call this only when the user asks. Nothing is stored.
+pub(crate) async fn mint_mcp(client: &reqwest::Client, t: &Target) -> Result<String, String> {
+    let (status, body) = post_key(client, t, Some("mcp")).await?;
+    read_mcp_answer(status, &body)
 }
 
 /// Ask the center for a key when it refuses what `t` carries, and remember it. Ok(true): a new key is stored (read the
@@ -206,5 +241,27 @@ mod tests {
         assert!(read_answer(403, r#"{"error":"forbidden"}"#).unwrap_err().contains("keyRanges"));
         assert!(read_answer(404, "").unwrap_err().contains("404"));
         assert!(read_answer(500, "").unwrap_err().contains("500"));
+    }
+
+    #[test]
+    fn a_refused_mcp_key_is_not_a_keyranges_problem() {
+        assert_eq!(read_mcp_answer(200, r#"{"key":"abc","kind":"mcp"}"#).as_deref(), Ok("abc"));
+        for s in [401, 403] {
+            let e = read_mcp_answer(s, "").unwrap_err();
+            assert!(e.contains(&s.to_string()) && !e.contains("keyRanges"), "{e}");
+        }
+        assert!(read_mcp_answer(500, "").unwrap_err().contains("500"));
+    }
+
+    #[test]
+    fn a_key_not_marked_mcp_is_never_taken_as_one() {
+        // an old center answers `{ key }` without a kind; a `desktop` kind or an unreadable answer is no better
+        for body in [r#"{"key":"abc"}"#, r#"{"key":"abc","kind":"desktop"}"#, r#"{"key":"abc","kind":null}"#, r#"{"key":"abc","kind":"MCP"}"#] {
+            let e = read_mcp_answer(200, body).unwrap_err();
+            assert!(e.contains("版が古い") && !e.contains("abc"), "{e}");
+        }
+        assert!(read_mcp_answer(200, "<html>").unwrap_err().contains("版が古い"));
+        // the first-connection answer keeps its meaning (the desktop's own key)
+        assert_eq!(read_answer(200, r#"{"key":"abc","kind":"desktop"}"#).as_deref(), Ok("abc"));
     }
 }
