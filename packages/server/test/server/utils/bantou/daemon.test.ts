@@ -22,6 +22,9 @@ import {
 } from "../../../../server/utils/bantou/daemon";
 import { handleMcpRequest, startMcpListener } from "../../../../server/utils/bantou/mcp";
 import { buildServerName } from "../../../../server/utils/bantou/name";
+import { workerDir } from "../../../../server/utils/bantou/paths";
+import { CENTERS_FILE } from "../../../../server/utils/bantou/centers";
+import type { ClaudeRunOptions, ClaudeRunResult } from "../../../../server/utils/bantou/claude";
 import type { Job } from "../../../../server/utils/bantou/queue";
 import { APPROVE_PROMPT, REJECT_PROMPT } from "../../../../server/utils/bantou/prompts";
 import { writeState } from "../../../../server/utils/bantou/state";
@@ -167,6 +170,121 @@ test("dispatcher: launch の model は省略できる（job の input に model 
   } finally {
     await r.cleanup();
   }
+});
+
+const CENTER = { hosts: ["192.168.1.200", "100.64.0.9"], port: 7910, token: "DERIVEDSECRET" };
+
+test("dispatcher 2.1.0: launch の center は、送り主（center の名前）の覚えを置き換え、job の input に center の名前と center が渡る。center の無い launch は覚えを消し、ws 1 個のまま。center-info は覚えを置き換えるだけ（job も返事も無い）", async () => {
+  const r = await drig();
+  try {
+    const ops: string[] = [];
+    r.d.centers = { set: (n, c) => void ops.push(`set:${n}:${c.hosts.join(",")}`), forget: (n) => void ops.push(`forget:${n}`) };
+    const d = createDispatcher(r.d);
+    await d.handle(msg({ ...launchBody, center: CENTER }, { meta: { protocol: "bantou", version: "2.1.0" } }));
+    assert.equal(r.jobs.length, 1);
+    assert.equal(r.jobs[0]!.input.centerName, "center-name");
+    assert.deepEqual(r.jobs[0]!.input.center, CENTER);
+    assert.equal(r.jobs[0]!.input.ws, "ws://c/ws", "ws も input に残す");
+    // 旧い center（2.0.0）の launch: center が無い
+    await d.handle(msg(launchBody));
+    assert.equal(r.jobs.length, 2);
+    assert.equal(r.jobs[1]!.input.centerName, "center-name");
+    assert.equal("center" in r.jobs[1]!.input, false);
+    // center-info（知らせ）
+    await d.handle(msg({ protocol: "bantou", callType: "status", order: "center-info", center: { ...CENTER, hosts: ["10.0.0.5"] } }, { from_name: "center-2" }));
+    assert.equal(r.jobs.length, 2);
+    assert.deepEqual(r.replies, []);
+    assert.deepEqual(ops, ["set:center-name:192.168.1.200,100.64.0.9", "forget:center-name", "set:center-2:10.0.0.5"]);
+    // center の形が崩れた center-info は無視。server → center の向きの聞き直し（center 無し）が server に届いても、何もしない
+    await d.handle(msg({ protocol: "bantou", callType: "status", order: "center-info", center: { hosts: ["a"] } }));
+    await d.handle(msg({ protocol: "bantou", callType: "status", order: "center-info" }));
+    assert.equal(r.jobs.length, 2);
+    assert.equal(ops.length, 3);
+    assert.deepEqual(r.replies, []);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("dispatcher 2.1.0: center の形が崩れた launch は捨てない。log を 1 行出し、center 無しの launch として ws で動かす（覚えも center の無い launch と同じく消す）", async () => {
+  const r = await drig();
+  try {
+    const ops: string[] = [];
+    const logs: string[] = [];
+    r.d.centers = { set: (n) => void ops.push(`set:${n}`), forget: (n) => void ops.push(`forget:${n}`) };
+    r.d.log = (m) => void logs.push(m);
+    const d = createDispatcher(r.d);
+    for (const bad of [{ ...CENTER, hosts: [] }, { hosts: ["a"] }, "x", null, { ...CENTER, port: "7910" }]) {
+      await d.handle(msg({ ...launchBody, center: bad }, { meta: { protocol: "bantou", version: "2.1.0" } }));
+    }
+    assert.equal(r.jobs.length, 5, "worker は起きる");
+    for (const j of r.jobs) {
+      assert.equal(j.input.ws, "ws://c/ws");
+      assert.equal("center" in j.input, false);
+      assert.equal(j.input.centerName, "center-name");
+    }
+    assert.deepEqual(ops, Array(5).fill("forget:center-name"));
+    ops.length = 0;
+    assert.equal(logs.filter((l) => l.includes("launch の center の形が不正")).length, 5);
+    assert.ok(logs.every((l) => !l.includes("DERIVEDSECRET")), "token は log に出さない");
+    // 将来 center に項目が足された形（知らない key）は、今の項目が正しければそのまま使う
+    await d.handle(msg({ ...launchBody, center: { ...CENTER, future: { a: 1 } } }));
+    assert.deepEqual(ops, ["set:center-name"]);
+    assert.deepEqual(r.jobs[5]!.input.center, { ...CENTER, future: { a: 1 } });
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("dispatcher 2.1.0: 名前が空の送り主の center・center-info は覚えない（launch は、その launch の center・ws で動かす）", async () => {
+  const r = await drig();
+  try {
+    const ops: string[] = [];
+    r.d.centers = { set: (n) => void ops.push(`set:${n}`), forget: (n) => void ops.push(`forget:${n}`) };
+    const d = createDispatcher(r.d);
+    await d.handle(msg({ ...launchBody, center: CENTER }, { from_name: "" }));
+    await d.handle(msg(launchBody, { from_name: "" }));
+    await d.handle(msg({ protocol: "bantou", callType: "status", order: "center-info", center: CENTER }, { from_name: "" }));
+    assert.deepEqual(ops, []);
+    assert.equal(r.jobs.length, 2);
+    assert.equal(r.jobs[0]!.input.centerName, undefined);
+    assert.deepEqual(r.jobs[0]!.input.center, CENTER);
+    assert.equal(r.jobs[1]!.input.centerName, undefined);
+    // server-info の答えは今までどおり id へ返す
+    await d.handle(msg({ protocol: "bantou", callType: "status", order: "server-info" }, { from_name: "" }));
+    assert.deepEqual(r.replies.map((x) => x.to), ["id-center"]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("dispatcher 2.1.0: reply の起こし直しは state の center の名前を使い、旧い state では送り主を center の名前にする", async () => {
+  const r = await drig();
+  try {
+    const dir = workerDir(r.ws, "w-0000000001");
+    await writeState(dir, { worker_id: "w-0000000001", session_id: "s-old", parent_id: "cap-1", ws: "ws://c/ws", last_started_at: null, last_finished_at: null });
+    const dir2 = workerDir(r.ws, "w-0000000002");
+    await writeState(dir2, { worker_id: "w-0000000002", session_id: "s-new", parent_id: "cap-1", ws: "ws://c/ws", center_name: "center-at-launch", center: CENTER, last_started_at: null, last_finished_at: null });
+    const d = createDispatcher(r.d);
+    await d.handle(msg({ protocol: "bantou", callType: "reply", order: "approve", "session-id": "s-old" }));
+    await d.handle(msg({ protocol: "bantou", callType: "reply", order: "approve", "session-id": "s-new" }));
+    assert.equal(r.jobs[0]!.input.centerName, "center-name");
+    assert.equal(r.jobs[0]!.input.center, undefined);
+    assert.equal(r.jobs[1]!.input.centerName, "center-at-launch");
+    assert.deepEqual(r.jobs[1]!.input.center, CENTER);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("describeMessage 2.1.0: center は host と port だけを log に出す（token は出さない）", () => {
+  const l = describeMessage({ ...launchBody, callType: "invoke", order: "launch", protocol: "bantou", center: CENTER } as never);
+  assert.ok(l.includes("center=hosts=[192.168.1.200, 100.64.0.9] port=7910"), l);
+  const i = describeMessage({ protocol: "bantou", callType: "status", order: "center-info", center: CENTER });
+  assert.equal(i, "center=hosts=[192.168.1.200, 100.64.0.9] port=7910");
+  assert.ok(!l.includes("DERIVEDSECRET") && !i.includes("DERIVEDSECRET"));
+  const broken = describeMessage({ ...launchBody, callType: "invoke", order: "launch", protocol: "bantou", center: { hosts: [], token: "DERIVEDSECRET" } } as never);
+  assert.ok(broken.includes("center=(形が不正)") && !broken.includes("DERIVEDSECRET"), broken);
 });
 
 test("dispatcher: stop は parent-id で queue.stop。返事は無い", async () => {
@@ -724,6 +842,94 @@ test("daemon 自己更新: 待ちの途中で更新以外の停止が来たら�
     await assert.rejects(stat(join(dir, "ws", "update.json")));
   } finally {
     console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// -- protocol 2.1.0: daemon が center の居場所を覚え、tracker が候補で繋ぎ、center へ聞き直す ------------
+
+test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch の center を覚えて file に持ち、届く候補で ws を開く。候補の全部に繋げない時は 1 回だけ聞き直す", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-center-"));
+  // center の ws の受け口の代わり: upgrade の要求の URL を覚えて、101 を返す
+  const { createHash } = await import("node:crypto");
+  const { createServer: createHttp } = await import("node:http");
+  const upgrades: string[] = [];
+  const socks = new Set<import("node:stream").Duplex>();
+  const http = createHttp();
+  http.on("upgrade", (req, socket) => {
+    socks.add(socket);
+    upgrades.push(req.url ?? "");
+    const accept = createHash("sha1").update((req.headers["sec-websocket-key"] as string) + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    socket.on("error", () => {});
+  });
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  const livePort = (http.address() as import("node:net").AddressInfo).port;
+  const deadPort = await freePort();
+  let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  try {
+    const configPath = await daemonConfig(dir);
+    await mkdir(join(dir, "ws"), { recursive: true });
+    // 前回の起動で覚えた center（address は今は届かない物）
+    const stale = { hosts: ["127.0.0.1"], port: deadPort, token: "derived" };
+    await writeFile(join(dir, "ws", CENTERS_FILE), JSON.stringify({ centers: { "center-1": stale } }));
+    const sent: Array<{ to: string; text: string; delivery?: string; meta?: unknown }> = [];
+    let handler: ((m: InboundMessage) => void) | undefined;
+    const create = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: (h: (m: InboundMessage) => void) => void (handler = h),
+      connect: async () => {},
+      setProtocol: async () => ({ name: "bantou", version: MESSENGER_PROTOCOL.version, hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async (to: string, text: string, delivery?: string, meta?: unknown) => void sent.push({ to, text, delivery, meta }),
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    // worker は、止めるまで動き続ける（tracker が繋ぐ間を作る）
+    const finish: Array<() => void> = [];
+    const runs: ClaudeRunOptions[] = [];
+    const runner = {
+      run: (o: ClaudeRunOptions): Promise<ClaudeRunResult> => {
+        runs.push(o);
+        return new Promise((resolve) => finish.push(() => resolve({ ok: true, sessionId: o.sessionId, resultText: "", structuredOutput: { lastType: "report", status: "success", content: "x" } } as unknown as ClaudeRunResult)));
+      },
+    };
+    daemon = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: create, runner, cpus: () => 4, loadavg1: () => 0 });
+    const asks = () => sent.filter((x) => x.to === "center-1" && JSON.parse(x.text).order === "center-info");
+    const waitFor = async (f: () => boolean, what: string): Promise<void> => {
+      const end = Date.now() + 15_000;
+      while (!f()) {
+        if (Date.now() > end) throw new Error(`待ちが切れた: ${what}`);
+        await sleep(20);
+      }
+    };
+    // 1. 起動時の聞き直し（center 無しの center-info、meta 付き）
+    await waitFor(() => asks().length === 1, "起動時の聞き直し");
+    assert.deepEqual(JSON.parse(asks()[0]!.text), { protocol: "bantou", callType: "status", order: "center-info" });
+    assert.deepEqual(asks()[0]!.meta, REPLY_META);
+
+    // 2. launch（center 入り）: 届かない候補と届く候補。届く方で ws が開く。ws 1 個（旧い形）は使わない
+    const center = { hosts: ["127.0.0.1"], port: livePort, token: "derived token" };
+    const inbound = (body: unknown): void => handler!({ text: JSON.stringify(body), meta: { protocol: "bantou", version: "2.1.0" }, from_id: "id-1", from_name: "center-1", mode: "message" } as unknown as InboundMessage);
+    const launch = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "cap-1", prompt: "x", ws: `ws://127.0.0.1:${deadPort}/ws/worker?token=legacy` };
+    inbound({ ...launch, center });
+    await waitFor(() => upgrades.length === 1, "ws の接続");
+    assert.equal(upgrades[0], "/ws/worker?token=derived%20token", "path は固定、token は center の物");
+    // 覚えは file に持つ（再起動をまたぐ）
+    await waitFor(() => readFileSync(join(dir, "ws", CENTERS_FILE), "utf8").includes(String(livePort)), "centers.json");
+    assert.deepEqual(JSON.parse(await readFile(join(dir, "ws", CENTERS_FILE), "utf8")), { centers: { "center-1": center } });
+    assert.equal((await stat(join(dir, "ws", CENTERS_FILE))).mode & 0o777, 0o600);
+    assert.equal(asks().length, 1, "繋がったので聞き直さない");
+
+    // 3. center-info で覚えが届かない物に置き換わった後の launch: 候補の全部に繋げない → 1 回だけ聞き直す
+    inbound({ protocol: "bantou", callType: "status", order: "center-info", center: stale });
+    inbound({ ...launch, "parent-id": "cap-2", center: stale });
+    await waitFor(() => asks().length === 2, "届かない時の聞き直し");
+    assert.equal(upgrades.length, 1);
+    for (const f of finish) f();
+  } finally {
+    await daemon?.stop();
+    for (const s of socks) s.destroy();
+    await new Promise<void>((r) => http.close(() => r()));
     await rm(dir, { recursive: true, force: true });
   }
 });

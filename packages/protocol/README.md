@@ -9,9 +9,9 @@ bantou の work session ↔ bantou メッセージの共通 TypeScript 型。
 
 ## 内容
 
-- `envelope.ts`: v2 の 7 種の型（`LaunchMessage` / `StopMessage` / `AnswerMessage` / `ApproveMessage` / `RejectMessage` / `ServerInfoMessage` / `ServerInfoReply`）、ping の仕様、reply の見出し定数と `formatReply`。
+- `envelope.ts`: v2 の 9 種の型（`LaunchMessage` / `StopMessage` / `AnswerMessage` / `ApproveMessage` / `RejectMessage` / `ServerInfoMessage` / `ServerInfoReply` / `CenterInfoMessage` / `CenterInfoRequest`）、center の居場所 `CenterEndpoint`（launch の任意項目 `center` と `center-info` の中身）と `centerWsUrl` / `centerWsUrls` / `WORKER_WS_PATH`、ping の仕様、reply の見出し定数と `formatReply`。
 - `paths.ts`: 保存先規約（`~/.local/share/bantou/<workspace-key>/...`）。`workspaceKey` は `/` を `-` に置換。
-- `guards.ts`: 7 種のガード（`isLaunchMessage` ほか、`isServerMessage` / `isBantouMessage`）と `parseServerMessage` / `parseServerInfoReply`。通らない物（旧 1.x の message、`callType: "exec"` を含む）は無視する。
+- `guards.ts`: 9 種のガード（`isLaunchMessage` ほか、`isCenterEndpoint`（launch の `center` は `isLaunchMessage` では見ない。受ける側がこれで見て、通らなければ `center` 無しとして扱う）/ `isServerMessage` / `isBantouMessage`）と `parseServerMessage` / `parseServerInfoReply` / `parseCenterInfoRequest`。通らない物（旧 1.x の message、`callType: "exec"` を含む）は無視する。
 - `server.ts`: `MESSENGER_PROTOCOL`、`MODEL_PATTERN` / `isValidModel`、`isProtocolCompatible`。
 
 - `messenger/`: agent-messenger の protocol 定義（`protocol.json` と `PROTOCOL.md`、name `bantou`）。`server.ts` の型と一致させる（`MESSENGER_PROTOCOL` と test で確認）。server が `setProtocol` で登録し、npm package `bantou` に同梱される（`packages/server/scripts/copy-protocol.mjs`）。
@@ -25,6 +25,8 @@ bantou の work session ↔ bantou メッセージの共通 TypeScript 型。
 - 型・ガード・`docs/protocol.md` だけの変更は定義ではないので版は要らない。
 
 ## 版の互換
+
+- 2.0.0 → 2.1.0 は足すだけの変更（launch の任意項目 `center`、新しい message `center-info`）。2.0.0 の server は `center` を読まず `ws` 1 個で動き、`center-info` を知らない形として無視する。2.1.0 の server は `center` の無い launch を `ws` 1 個で動かす。`test/compat.test.mjs` が 2.0.0 の時点の build（`test/fixtures/v2.0.0/`）で確かめる。
 
 - `isProtocolCompatible(a, b)`（`src/server.ts`）: major と minor が同じなら互換、patch の差は通す。形が崩れた版（空・非数・桁欠け・先頭 `v`・pre-release 付き・`undefined`）は互換でない（false）。
 - 通信の形を変える定義の変更は minor 以上を上げる。patch は形を変えない付け直し専用（1.8.0 → 1.8.1 のような版の付け直し）。

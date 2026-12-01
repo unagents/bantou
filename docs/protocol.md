@@ -101,7 +101,7 @@ nothing into the workspace except Cork task md files.
 ## Messenger protocol `bantou`
 
 The protocol definition is `packages/protocol/messenger/protocol.json`
-and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.0.0`).
+and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.1.0`).
 Changing the definition needs a new protocol
 `version` (same name and version with other content is `PROTOCOL_CONFLICT`).
 
@@ -116,8 +116,31 @@ Changing the definition needs a new protocol
   version the discovered peer declares). The server replies to the sender with
   the same meta. The server processes messages whose `meta.protocol` is
   `bantou`.
-- If the versions differ, agent-messenger prefixes the text with a line
-  `[agent-messenger warning] ...`; the center strips such lines before parsing.
+- If the versions differ, agent-messenger prefixes the text of the server's
+  messages to the center with a line `[agent-messenger warning] ...`; the
+  center strips such lines before parsing. The text a server receives is not
+  prefixed (`packages/server/test/server/utils/bantou/protocol-compat.test.ts`
+  checks it against a real broker with the bundled client 0.10.0; the same
+  scenario gave the same result with client and broker 0.12.3 on 2026-12-02,
+  run once by hand and not kept as a test; rerun the test when the messenger
+  libraries are upgraded).
+
+### 2.1.0: where the center is (`center`, `center-info`)
+
+Design and decisions: `docs/design/protocol-center-endpoint.md`. 2.1.0 only adds to 2.0.0.
+
+| item | meaning |
+|---|---|
+| launch `ws` | Required, unchanged: one URL of the center's worker ws. A 2.0.0 server uses only this. A 2.1.0 server uses it only when `center` is absent. Its host is the center's `publicHost` when set, otherwise the first candidate |
+| launch `center` (optional) | A `center` with another shape does not drop the launch: the server logs one line and handles it as a launch without `center` (uses `ws`). `{ hosts, port, token }`: every address the center can be reached at (IP strings; IPv6 without brackets), the center's http port, and the token of the worker ws (the derived token, the same value as in `ws`). The ws URL of a host is `ws://<host>:<port>/ws/worker?token=<token>`; the path is fixed |
+| `center-info` (center → server) | `{protocol, callType: "status", order: "center-info", center}`. Sent to the servers in the center's records (`remotes.json`) when the center starts and when its addresses change, and as the answer to the question below. No answer |
+| `center-info` (server → center) | The same without `center`: the server asks where the center is. Sent when the server starts (to every center it remembers) and when it could not connect to any candidate (once, until it connects again or the candidates change). The center answers only servers in its records |
+
+- The server keeps the latest `center` per center name (the sender of the message) in `<workspace>/centers.json`. A launch with `center` and a `center-info` replace it; a launch without `center` removes it.
+- Each time the worker's tracker connects, it opens the ws on all candidates at once, uses the first that opens and closes the others. Running workers and workers resumed by `answer` / `approve` / `reject` use the latest candidates too: when the kept `center` is replaced and the URL in use is not among the new candidates, the tracker closes that connection and reconnects at once.
+- A sender without a name is not remembered (its `center` is used for that launch only).
+- Compatibility: a 2.0.0 server ignores `center` and `center-info` and writes to `ws`; a 2.1.0 server with a 2.0.0 center uses `ws` as the only candidate. Servers of both versions register side by side on one broker and both appear in `server_list`.
+- Not changed: the `schema` URL of a launch has one host (the same as `ws`) and is not resolved through the candidates.
 
 ## center tools
 
@@ -148,7 +171,7 @@ Tool outputs are JSON text. A failure sets `isError`.
 
 Approval ledger record: `id`, `session`, `question`, `options`, `operation`, `target`, `digest` (SHA-256 of question, options, operation, target), `status` (`asked` → `approved` / `rejected` → `acted` / `declined`; `withdrawn`; `revoked`), `askedAt`, and when set `option`, `resolvedBy` (`{ kind: desktop | mcp, id }`), `resolvedAt`, `revokedBy`, `revokedAt`, `withdrawnAt`, `ackedAt`, `declineReason`, `sessionGoneAt` (set when the session was deleted: the record is no longer reachable by name and never matches `approval_check`; the row stays). The ledger is `approvals.jsonl` in the center's state dir (append only). See `docs/design/approval-via-center.md`.
 
-The `ws` in a launch carries a token derived from the center token (HMAC, valid on `/ws/worker` only); the raw center token is still accepted on `/ws/worker` for older servers and workers.
+The `ws` and the `center` in a launch carry a token derived from the center token (HMAC, valid on `/ws/worker` only); the raw center token is still accepted on `/ws/worker` for older servers and workers.
 
 Client keys have a kind: `POST /auth/key` with no body (or `{"kind":"desktop"}`) issues a `desktop` key, `{"kind":"mcp"}` an `mcp` key. The configured token and keys issued before kinds existed are `desktop`. Outside the configured IP range the request is refused, except that a caller authenticated as `desktop` may obtain an `mcp` key.
 

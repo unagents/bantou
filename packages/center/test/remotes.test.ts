@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { createRemoteManager, type RemoteManager, type RemoteRecord } from "../src/remotes.js";
 import type { LaunchInput, ReplyInput, ServerLink } from "../src/server-link.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
@@ -10,6 +10,8 @@ const WS = "ws://10.0.0.5:7910/ws/worker?token=tok";
 function fakeLink() {
   const calls: Array<{ op: string; server: string; arg?: unknown }> = [];
   let fail: string | undefined;
+  let onRequest: ((from: string) => void) | undefined;
+  let linkUp = true;
   const link: ServerLink = {
     name: "bantou-center-0123456789",
     connect: async () => {},
@@ -28,12 +30,23 @@ function fakeLink() {
     requestServerInfo: async (server: string) => {
       calls.push({ op: "server-info", server });
     },
+    sendCenterInfo: async (server: string, center: CenterEndpoint) => {
+      if (fail) throw new Error(fail);
+      calls.push({ op: "center-info", server, arg: center });
+    },
+    connected: () => linkUp,
+    onCenterInfoRequest: (fn) => void (onRequest = fn),
     serverVersionOf: () => undefined,
     notifyPeer: async () => ({ ok: false, reason: "n/a" }),
+    listServers: async () => [],
+    bridgeLegacy: async () => {},
+    connectKeeping: async () => {},
     peerMarkOf: async () => null,
     close: async () => {},
   };
-  return { link, calls, failWith: (m: string | undefined) => (fail = m) };
+  /** server からの center-info の聞き直しが届いた事にする。 */
+  const request = (from: string): void => onRequest?.(from);
+  return { link, calls, failWith: (m: string | undefined) => (fail = m), request, setLinkUp: (v: boolean) => void (linkUp = v) };
 }
 
 function memStore(initial: RemoteRecord[] = []) {
@@ -44,7 +57,7 @@ function memStore(initial: RemoteRecord[] = []) {
   };
 }
 
-function setup(o: { initial?: RemoteRecord[]; servers?: Record<string, string[] | undefined>; ws?: string | undefined; schema?: SchemaDiscovery } = {}) {
+function setup(o: { initial?: RemoteRecord[]; servers?: Record<string, string[] | undefined>; ws?: string | undefined; schema?: SchemaDiscovery; center?: () => CenterEndpoint | undefined; summaryCheckMs?: number } = {}) {
   let t = 1_000_000;
   const clock = { now: () => t, advance: (ms: number) => void (t += ms) };
   const tracker = createWorkerTracker({ now: clock.now, silentMs: 60_000 });
@@ -52,20 +65,22 @@ function setup(o: { initial?: RemoteRecord[]; servers?: Record<string, string[] 
   const mem = memStore(o.initial);
   const events: string[] = [];
   const memoryCalls: string[] = [];
+  const logs: string[] = [];
   const manager: RemoteManager = createRemoteManager({
     link: fl.link,
     store: mem.store,
-    log: () => {},
+    log: (m) => void logs.push(m),
     tracker,
     wsUrl: () => ("ws" in o ? o.ws : WS),
     ...(o.schema !== undefined ? { schema: () => o.schema } : {}),
+    ...(o.center !== undefined ? { center: o.center } : {}),
     serversOf: (owner) => o.servers?.[owner],
     memoryEvents: { task: (s, x) => void memoryCalls.push(`task:${s}:${x.capId}:${x.goal}`), reply: (s, x) => void memoryCalls.push(`reply:${s}:${x.capId}:${x.workerId}:${x.text}`) },
     onSummaryChange: (s) => void events.push(s),
     now: clock.now,
-    summaryCheckMs: 0,
+    summaryCheckMs: o.summaryCheckMs ?? 0,
   });
-  return { manager, tracker, clock, ...fl, mem, events, memoryCalls };
+  return { manager, tracker, clock, ...fl, mem, events, memoryCalls, logs };
 }
 
 test("send: parent-id = cap の名前（<session>-cap）、model 省略は既定、ws を載せる。返り値は送った事だけ。控えが 1 件でき running", async () => {
@@ -127,7 +142,7 @@ test("send: 不正な入力・ws の宛先が無い・送信失敗は投げ、�
   assert.deepEqual(s.manager.list(), []);
 
   const noWs = setup({ ws: undefined });
-  await assert.rejects(() => noWs.manager.send({ owner: "pm1", server: "srv", prompt: "x" }), /ws の宛先が決まらない.*publicHost/);
+  await assert.rejects(() => noWs.manager.send({ owner: "pm1", server: "srv", prompt: "x" }), /ws の宛先が決まらない.*候補が 0 個/);
   assert.equal(noWs.calls.length, 0);
 });
 
@@ -344,4 +359,211 @@ test("restore: 今の規約の控えは復元し、旧 1.x の形式（cap_id �
   } as unknown as (typeof list)[number]);
   // 保存し直されている（旧い欄は残らない）
   assert.deepEqual(s.mem.saved(), [{ remote_id: "pm2-cap@srv-x", session: "pm2", server: "srv-x", serverName: "srv-x", model: "opus", createdAt: "2026-11-02T00:00:00.000Z" }]);
+});
+
+// -- protocol 2.1.0: center の居場所（launch の center・center-info） -----------------------
+
+const CENTER: CenterEndpoint = { hosts: ["192.168.1.200", "100.64.0.9"], port: 7910, token: "derived" };
+const rec = (session: string, server: string): RemoteRecord => ({ remote_id: `${session}-cap@${server}`, session, server, serverName: server, createdAt: "2026-12-01T00:00:00.000Z" });
+const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+test("center: launch に center（候補の全部）を載せる。ws 1 個も載せたまま。center が決まらない時・省略時は載せない", async () => {
+  const s = setup({ center: () => CENTER });
+  await s.manager.restore();
+  await s.manager.send({ owner: "pm1", server: "srv-a", prompt: "x" });
+  assert.deepEqual(s.calls.at(-1), { op: "launch", server: "srv-a", arg: { parentId: "pm1-cap", prompt: "x", ws: WS, center: CENTER } });
+
+  const none = setup({ center: () => undefined });
+  await none.manager.restore();
+  await none.manager.send({ owner: "pm1", server: "srv-a", prompt: "x" });
+  assert.deepEqual(none.calls.at(-1), { op: "launch", server: "srv-a", arg: { parentId: "pm1-cap", prompt: "x", ws: WS } });
+
+  const old = setup();
+  await old.manager.restore();
+  await old.manager.send({ owner: "pm1", server: "srv-a", prompt: "x" });
+  assert.equal("center" in (old.calls.at(-1)!.arg as object), false);
+});
+
+test("center-info: 起動時（控えを読んだ後）に、控えに在る server へ 1 回ずつ送る（同じ server の控えが複数でも 1 通）。控えが無ければ送らない", async () => {
+  const s = setup({ initial: [rec("pm1", "srv-a"), rec("pm2", "srv-a"), rec("pm1", "srv-b")], center: () => CENTER });
+  await s.manager.restore();
+  await tick();
+  assert.deepEqual(s.calls, [
+    { op: "center-info", server: "srv-a", arg: CENTER },
+    { op: "center-info", server: "srv-b", arg: CENTER },
+  ]);
+  const empty = setup({ center: () => CENTER });
+  await empty.manager.restore();
+  await tick();
+  assert.deepEqual(empty.calls, []);
+});
+
+test("center-info: address の変化は既存の見直し（summaryCheckMs）に相乗りで見つけ、変わった時だけ送り直す。送れない事は握る（log だけ）", async () => {
+  let now: CenterEndpoint | undefined = CENTER;
+  const s = setup({ initial: [rec("pm1", "srv-a")], center: () => now, summaryCheckMs: 5 });
+  try {
+    await s.manager.restore();
+    await tick();
+    assert.equal(s.calls.length, 1, "起動時の 1 通");
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.calls.length, 1, "変わらなければ送らない");
+    // 候補が増えた（後から network が上がった）
+    now = { ...CENTER, hosts: ["192.168.1.200", "100.64.0.9", "10.8.0.2"] };
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(s.calls.slice(1), [{ op: "center-info", server: "srv-a", arg: now }]);
+    // 候補が無くなった間は送らない。戻ったら送る
+    now = undefined;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.calls.length, 2);
+    s.failWith("send failed");
+    now = CENTER;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.calls.length, 2, "送れなかった分は送り直さない（値の要る送り直しは持たない）");
+  } finally {
+    s.manager.close();
+  }
+});
+
+test("center-info の聞き直し: 控えに在る server にだけ center 入りで答える。控えに無い名前・候補が無い時は答えない", async () => {
+  let now: CenterEndpoint | undefined = CENTER;
+  const s = setup({ initial: [rec("pm1", "srv-a")], center: () => now });
+  await s.manager.restore();
+  await tick();
+  s.calls.length = 0;
+  s.request("srv-a");
+  await tick();
+  assert.deepEqual(s.calls, [{ op: "center-info", server: "srv-a", arg: CENTER }]);
+  s.request("someone-else");
+  await tick();
+  assert.equal(s.calls.length, 1, "控えに無い名前には派生 token を渡さない");
+  now = undefined;
+  s.request("srv-a");
+  await tick();
+  assert.equal(s.calls.length, 1);
+});
+
+test("center-info: 起動時に messenger に繋がっていなければ送らず（知らせた事にしない）、繋がった後の見直しで 1 回だけ送る", async () => {
+  const s = setup({ initial: [rec("pm1", "srv-a")], center: () => CENTER, summaryCheckMs: 5 });
+  try {
+    s.setLinkUp(false);
+    await s.manager.restore();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(s.calls, [], "繋がっていない間は送らない");
+    assert.equal(s.logs.filter((l) => l.includes("messenger に繋がってから送る")).length, 1, "log は 1 回");
+    s.setLinkUp(true);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(s.calls, [{ op: "center-info", server: "srv-a", arg: CENTER }], "繋がった後に 1 回");
+    assert.ok(s.logs.some((l) => l.includes("center-info を送る（起動時）")));
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.calls.length, 1);
+  } finally {
+    s.manager.close();
+  }
+});
+
+test("launch の host の log: 候補が 2 個以上の時、ws・schema が使う host を 1 行出す（token は出さない）。候補が 1 個・center 無しでは出さない", async () => {
+  const s = setup({ center: () => CENTER });
+  await s.manager.restore();
+  await s.manager.send({ owner: "pm1", server: "srv-a", prompt: "x" });
+  const lines = s.logs.filter((l) => l.includes("launch の ws・schema の host"));
+  assert.equal(lines.length, 1);
+  assert.ok(lines[0]!.includes("host: 10.0.0.5（候補 2 個: 192.168.1.200, 100.64.0.9"), lines[0]);
+  assert.ok(s.logs.every((l) => !l.includes("token=") && !l.includes("derived")));
+  const one = setup({ center: () => ({ ...CENTER, hosts: ["192.168.1.200"] }) });
+  await one.manager.restore();
+  await one.manager.send({ owner: "pm1", server: "srv-a", prompt: "x" });
+  const none = setup();
+  await none.manager.restore();
+  await none.manager.send({ owner: "pm1", server: "srv-a", prompt: "x" });
+  assert.equal([...one.logs, ...none.logs].filter((l) => l.includes("launch の ws・schema の host")).length, 0);
+});
+
+// center（実物の server-link + remotes）と server（実物の覚え + 聞き直し: packages/server の centers.ts）を、messenger の代わりの配達でつないだ往復の通数。
+test("往復の通数（center の実物 × server の実物）: 起動時の聞き直し → 答え 1 通。同じ中身なら、届かないままでも聞き直さない。center の address の変化で知らせ 1 通 → server は 1 回だけ聞き直せる", async () => {
+  const { createServerLink } = await import("../src/server-link.js");
+  const { parseServerMessage } = await import("@agent-hand/bantou-protocol");
+  const { createCenterAsker, loadCenterBook } = (await import("../../server/server/utils/bantou/centers")) as typeof import("../../server/server/utils/bantou/centers");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = await mkdtemp(join(tmpdir(), "bantou-roundtrip-"));
+  const CENTER_NAME = "bantou-center-0123456789";
+  const SERVER_NAME = "bantou-server-aaaaaaaaaa";
+  // 配達の記録: [向き, order, center の有無]
+  const wire: string[] = [];
+  let toCenter: ((m: { from_name: string; text: string }) => void) | undefined;
+  const book = await loadCenterBook(dir);
+  const refreshed: number[] = [];
+  const asker = createCenterAsker({
+    // server → center（server の daemon は meta 付きの push で送る。版が違う組では先頭に警告行が付く）
+    send: async (to) => {
+      assert.equal(to, CENTER_NAME);
+      wire.push("server→center center-info ask");
+      toCenter?.({ from_name: SERVER_NAME, text: `[agent-messenger warning] protocol version mismatch\n${JSON.stringify({ protocol: "bantou", callType: "status", order: "center-info" })}` });
+    },
+    log: () => {},
+  });
+  asker.watch(CENTER_NAME, () => void refreshed.push(1));
+  // center → server の配達: server の dispatcher と同じ扱い（center-info は覚えを置き換え、変わった時だけ知らせる）
+  const client = {
+    peer: { id: "center-1" },
+    connect: async () => {},
+    close: async () => {},
+    send: async (to: string, text: string) => {
+      const m = parseServerMessage(text);
+      wire.push(`center→${to === SERVER_NAME ? "server" : to} ${m?.order}${m?.order === "center-info" ? " info" : ""}`);
+      if (m?.order === "center-info" && book.set(CENTER_NAME, m.center)) asker.changed(CENTER_NAME);
+      return {};
+    },
+    onMessage: (h: (m: { from_name: string; text: string }) => void) => {
+      toCenter = h;
+      return () => void (toCenter = undefined);
+    },
+  };
+  const link = createServerLink({ name: CENTER_NAME, log: () => {}, clientFactory: () => client });
+  let now: CenterEndpoint = CENTER;
+  const mem = memStore([rec("pm1", SERVER_NAME)]);
+  const manager = createRemoteManager({ link, store: mem.store, log: () => {}, tracker: createWorkerTracker(), wsUrl: () => WS, center: () => now, summaryCheckMs: 5 });
+  try {
+    await link.connect();
+    // server は前回の起動で旧い居場所を覚えている
+    book.set(CENTER_NAME, { ...CENTER, hosts: ["10.9.9.9"] });
+    // center の起動時の知らせ（1 通）
+    await manager.restore();
+    await tick();
+    assert.deepEqual(wire, ["center→server center-info info"]);
+    assert.deepEqual(book.get(CENTER_NAME), CENTER);
+    assert.equal(refreshed.length, 1, "覚えが変わったので、動いている tracker に知らせる");
+    // server の起動時の聞き直し → center の答え（同じ中身）
+    wire.length = 0;
+    asker.ask(CENTER_NAME, "起動時");
+    await tick();
+    assert.deepEqual(wire, ["server→center center-info ask", "center→server center-info info"]);
+    assert.equal(refreshed.length, 1, "同じ中身なので知らせない");
+    // 届かないまま（5 秒ごとの繋ぎ直しのたびに tracker が「全部に繋げない」を言っても）聞き直さない
+    wire.length = 0;
+    for (let i = 0; i < 20; i++) asker.ask(CENTER_NAME, "候補の全部に繋げない");
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(wire, [], "往復が繰り返されない");
+    // center の address が変わった → 見直しで知らせ 1 通。server は覚えを置き換え、以後 1 回だけ聞き直せる
+    now = { ...CENTER, hosts: ["192.168.50.7"] };
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(wire, ["center→server center-info info"]);
+    assert.equal(refreshed.length, 2);
+    wire.length = 0;
+    asker.ask(CENTER_NAME, "候補の全部に繋げない");
+    asker.ask(CENTER_NAME, "候補の全部に繋げない");
+    await tick();
+    assert.deepEqual(wire, ["server→center center-info ask", "center→server center-info info"]);
+    // 控えに無い server の聞き直しには答えない
+    wire.length = 0;
+    toCenter?.({ from_name: "bantou-server-zzzzzzzzzz", text: JSON.stringify({ protocol: "bantou", callType: "status", order: "center-info" }) });
+    await tick();
+    assert.deepEqual(wire, []);
+    await book.flush();
+  } finally {
+    manager.close();
+    await link.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

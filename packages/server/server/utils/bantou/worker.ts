@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import { centerWsUrls, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { killGroup, type RunMode } from "./claude";
 import { stripNpxEnv } from "./child-env";
 import type { Config } from "./config";
@@ -25,6 +25,17 @@ export interface WorkerDeps {
   mcpUrl: () => string | undefined;
   /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery push、meta 無し）。 */
   sendToCap: (to: string, body: CapMessage | CapReport) => Promise<void>;
+  /**
+   * center の居場所の覚え（center の名前ごとの最新の `center`）。tracker は繋ぐたびに get を引く。
+   * reached = その center に繋がった / unreachable = 覚えている候補の全部に繋げなかった（daemon が center へ聞き直す）。省略時は覚え無し（launch の時の物だけ）。
+   */
+  centers?: {
+    get(name: string): CenterEndpoint | undefined;
+    reached?(name: string): void;
+    unreachable?(name: string): void;
+    /** その center の覚えが置き換わった時に fn を呼ぶ（動いている worker の tracker が、旧い宛先の接続を閉じて繋ぎ直す）。戻り値で外す。 */
+    watch?(name: string, fn: () => void): () => void;
+  };
   /** tracker の作り方（テストで差し替える）。 */
   makeTracker?: (o: TrackerOptions) => Tracker;
   log: (msg: string) => void;
@@ -36,6 +47,10 @@ export interface WorkerRunInput {
   dir: string;
   parentId: string;
   ws: string;
+  /** 起こした center の名前（launch の送り主。reply の起こし直しでは state の物、無ければ reply の送り主）。 */
+  centerName?: string;
+  /** launch の center（その時点の居場所）。覚えが無い時の候補。 */
+  center?: CenterEndpoint;
   /** launch の schema。openspecUrl が在る時だけ worker の openspec に渡る。 */
   schema?: SchemaDiscovery;
   /** 省略されたら --model を付けない。 */
@@ -76,7 +91,26 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
 
   const start = async (): Promise<void> => {
     if (aborted) return onSettled?.();
-    const tracker = makeTracker({ parentId: input.parentId, ws: input.ws, log });
+    // center の居場所: 覚えている最新の物（launch・center-info で置き換わる）→ この worker の launch の時の物 → 無ければ ws 1 個（旧い center）
+    const centerName = input.centerName;
+    const centerNow = (): CenterEndpoint | undefined => (centerName !== undefined ? deps.centers?.get(centerName) : undefined) ?? input.center;
+    const tracker = makeTracker({
+      parentId: input.parentId,
+      ws: input.ws,
+      urls: () => {
+        const c = centerNow();
+        return c !== undefined ? centerWsUrls(c) : [];
+      },
+      onOpen: () => {
+        if (centerName !== undefined) deps.centers?.reached?.(centerName);
+      },
+      // 聞き直すのは `center` を知らせてくる center（2.1.0）だけ。ws 1 個の旧い center には聞かない
+      onUnreachable: () => {
+        if (centerName !== undefined && centerNow() !== undefined) deps.centers?.unreachable?.(centerName);
+      },
+      log,
+    });
+    const unwatch = centerName !== undefined ? deps.centers?.watch?.(centerName, () => tracker.refresh()) : undefined;
     let state: WorkerState | undefined;
     try {
       const startedAt = new Date().toISOString();
@@ -85,6 +119,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         session_id: input.sessionId,
         parent_id: input.parentId,
         ws: input.ws,
+        ...(centerName !== undefined ? { center_name: centerName } : {}),
+        ...(centerNow() !== undefined ? { center: centerNow() } : {}),
         ...(input.schema !== undefined ? { schema: input.schema } : {}),
         model: input.model,
         last_started_at: startedAt,
@@ -152,6 +188,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       log(`worker の実行に失敗: worker_id=${input.workerId} ${errMsg(e)}`);
       if (!aborted) await send({ status: "failed", content: `server が worker を起こせなかった: ${errMsg(e)}` });
     } finally {
+      unwatch?.();
       tracker.close();
       onSettled?.();
     }
@@ -169,9 +206,25 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
   return { kind, parentId: input.parentId, workerId: input.workerId, input, start, abort, cancelled: () => onSettled?.() };
 }
 
-/** state.json から reply の起こし直しの入力を作る。 */
-export async function resumeInput(dir: string, prompt: string): Promise<WorkerRunInput | undefined> {
+/**
+ * state.json から reply の起こし直しの入力を作る。center の名前は state の物。旧い版が書いた state（center の名前が無い）は、reply の送り主（sender）を center の名前として使う
+ * （その center の居場所を覚えていれば新しい候補で繋ぐ。覚えが無ければ state の ws 1 個）。
+ */
+export async function resumeInput(dir: string, prompt: string, sender?: string): Promise<WorkerRunInput | undefined> {
   const st = await readState(dir);
   if (st === undefined) return undefined;
-  return { workerId: st.worker_id, dir, parentId: st.parent_id, ws: st.ws, ...(st.schema !== undefined ? { schema: st.schema } : {}), ...(st.model !== undefined ? { model: st.model } : {}), mode: "resume", sessionId: st.session_id, prompt };
+  const centerName = st.center_name ?? (sender !== undefined && sender.length > 0 ? sender : undefined);
+  return {
+    workerId: st.worker_id,
+    dir,
+    parentId: st.parent_id,
+    ws: st.ws,
+    ...(centerName !== undefined ? { centerName } : {}),
+    ...(st.center !== undefined ? { center: st.center } : {}),
+    ...(st.schema !== undefined ? { schema: st.schema } : {}),
+    ...(st.model !== undefined ? { model: st.model } : {}),
+    mode: "resume",
+    sessionId: st.session_id,
+    prompt,
+  };
 }

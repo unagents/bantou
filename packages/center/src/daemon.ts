@@ -19,7 +19,8 @@ import { dirname, join, resolve } from "node:path";
 import { log, setLogFile } from "./log.js";
 import { watchParent } from "./parent-watch.js";
 import { createRemoteManager } from "./remotes.js";
-import { createWorkerTracker, workerWsUrl } from "./worker-ws.js";
+import { createWorkerTracker, workerTokenOf, workerWsUrl } from "./worker-ws.js";
+import { centerEndpointOf } from "./center-endpoint.js";
 import { createRemoteControlSupervisor } from "./remote-control.js";
 import { createContextUsageTracker } from "./context-usage.js";
 import { createLoginFlow } from "./login.js";
@@ -234,6 +235,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     tracker,
     // launch の ws（http で待ち受けていれば、実際の port を使う）。宛先の host が決まらなければ undefined（remote_send が error）
     wsUrl: () => (httpPort === null || !config.token ? undefined : workerWsUrl({ bind: args.bind, port: httpPort, token: config.token, ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),
+    // center の居場所（launch の center と center-info。候補は呼ぶたびに interface から集め直す。publicHost が在れば先頭に足す）。token は ws と同じ派生 token
+    center: () => (httpPort === null || !config.token ? undefined : centerEndpointOf({ bind: args.bind, port: httpPort, workerToken: workerTokenOf(config.token), ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),
     // launch の schema（schema server /mcp/schemas の指し先。host は ws と同じ元、port は http の port）。値は log に出さない
     schema: () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort, token: config.token }),
     store: createJsonListStore(join(stateDir, "remotes.json"), log),
