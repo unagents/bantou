@@ -4,6 +4,7 @@ mod broker;
 mod center;
 mod center_events;
 mod center_graphql;
+mod center_key;
 mod center_mcp;
 mod center_snippet;
 mod error;

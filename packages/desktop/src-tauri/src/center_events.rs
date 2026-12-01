@@ -7,8 +7,7 @@
 //! elsewhere it reconnects there. A lost connection (sleep, network change, center restart) is reopened
 //! with a growing delay; the first event after a reconnect makes the webview re-read the list.
 
-use crate::center::load_settings;
-use crate::center_mcp::{select_target, Target};
+use crate::center_mcp::Target;
 use crate::terminal::{center_url, http, reconnect_delay, stream_once, SseEvent, StreamEnd};
 use serde::Serialize;
 use serde_json::Value;
@@ -74,7 +73,7 @@ pub fn retry_delay(last: &Result<StreamEnd, String>, failures: u32) -> Duration 
 }
 
 fn current_target(app: &tauri::AppHandle) -> Option<Target> {
-    load_settings(app).ok().and_then(|s| select_target(&s))
+    crate::center_mcp::target(app).ok()
 }
 
 async fn run(app: tauri::AppHandle) {

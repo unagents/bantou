@@ -98,6 +98,8 @@ export class MockBantou {
   centerCommonSettingsError: string | null = null;
   /** When set, `session_settings_update` fails with this message (center isError / not reachable). */
   centerSettingsUpdateError: string | null = null;
+  /** When set, the server center (IP) refuses to hand out a key: center_connection reports this reason. */
+  centerKeyRefused: string | null = null;
   /** When set, center_set_settings fails with this message (a failed save). */
   centerSetSettingsError: string | null = null;
   /** sessionUrl `session_create` returns (null: not connected yet). */
@@ -699,14 +701,19 @@ export class MockBantou {
       case "center_parse_connect":
         return parseConnect((args as { text: string }).text);
       case "center_connection": {
-        const remote = this.center.enabled ? undefined : this.center.remote;
-        const url = remote
-          ? remote.url.replace(/\/?$/, "/mcp").replace(/\/mcp\/mcp$/, "/mcp")
-          : this.center.enabled
-            ? `http://127.0.0.1:${this.center.port}/mcp`
-            : undefined;
-        if (!url) return { connected: false, lastError: "接続先が無い（center を有効にするか、別ホストの接続設定を貼る）" };
-        const source = remote ? "remote" : "sidecar";
+        // The same order as `center_mcp.rs::select_target`: the own center, then the server (IP), then an old pasted remote.
+        const server = this.center.enabled ? undefined : this.center.server;
+        const remote = this.center.enabled || server ? undefined : this.center.remote;
+        const url = server
+          ? `http://${server.host}:${server.port ?? 7910}/mcp`
+          : remote
+            ? remote.url.replace(/\/?$/, "/mcp").replace(/\/mcp\/mcp$/, "/mcp")
+            : this.center.enabled
+              ? `http://127.0.0.1:${this.center.port}/mcp`
+              : undefined;
+        if (!url) return { connected: false, lastError: "接続先が無い（center を起動するか、server の IP を入れる）" };
+        const source = server ? "server" : remote ? "remote" : "sidecar";
+        if (server && this.centerKeyRefused) return { url, source, connected: false, lastError: this.centerKeyRefused };
         return this.centerReachable
           ? { url, source, connected: true }
           : { url, source, connected: false, lastError: `${url} に接続できない: mock` };

@@ -249,7 +249,14 @@ pub(crate) fn build_client() -> reqwest::Client {
 }
 
 async fn run(app: &tauri::AppHandle, client: &reqwest::Client, body: String, accept: String, channel: &Channel<FetchEvent>) {
-    let g = match target(app).map_err(|e| e.to_string()).and_then(|t| graphql_target_of(&t)) {
+    let mut t = target(app).map_err(|e| e.to_string());
+    // A server center before its first connection: no key yet. Ask for it first (design 2.4); a refusal shows in `center_connection`.
+    if let Ok(first) = &t {
+        if first.token.is_none() && matches!(crate::center_key::recover(app, client, first).await, Ok(true)) {
+            t = target(app).map_err(|e| e.to_string());
+        }
+    }
+    let g = match t.and_then(|t| graphql_target_of(&t)) {
         Ok(g) => g,
         Err(message) => {
             let _ = channel.send(FetchEvent::Failed { message });

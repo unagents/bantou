@@ -307,3 +307,58 @@ test.describe("reference folders: sidecar only", () => {
     expect(await folderMock(page, (m) => m.centerCommonSettings)).toEqual({ addDirs: ["/common/other"] });
   });
 });
+
+test.describe("settings dialog: a server center named by its IP", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/");
+    await mock(page, (m) => {
+      m.center.enabled = false;
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+  });
+
+  test("the IP alone is saved (the default port is not); a changed port is saved with it", async ({ page }) => {
+    await expect(page.getByTestId("settings-save")).toBeDisabled();
+    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await page.getByTestId("center-server-port").fill("7910");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200" });
+    // saved: this desktop now runs no center of its own, like with a pasted remote
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-server-host")).toHaveValue("192.168.1.200");
+    await expect(page.getByTestId("center-server-port")).toHaveValue("");
+    await expect(page.getByTestId("center-enabled")).toHaveCount(0);
+    await expect(page.getByTestId("center-start-sidecar")).toBeVisible();
+    await page.getByTestId("center-server-port").fill("8000");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200", port: 8000 });
+    // emptying the IP removes the server
+    await page.getByTestId("open-settings").click();
+    await page.getByTestId("center-server-host").fill("");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect(await mock(page, (m) => m.center)).not.toHaveProperty("server");
+  });
+
+  test("a port out of range is not saved", async ({ page }) => {
+    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await page.getByTestId("center-server-port").fill("70000");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    expect(await mock(page, (m) => m.center)).not.toHaveProperty("server");
+  });
+
+  test("a center that hands out no key shows the reason", async ({ page }) => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await mock(page, (m) => {
+      m.center.server = { host: "192.168.1.200" };
+      (m as unknown as { centerKeyRefused: string }).centerKeyRefused = "center が鍵を渡さない: この PC の IP が範囲の外";
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("center-server-error")).toContainText("center が鍵を渡さない");
+  });
+});

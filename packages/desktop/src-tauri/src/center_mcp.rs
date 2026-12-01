@@ -37,6 +37,9 @@ pub enum TargetSource {
     Remote,
     /// The sidecar center this app starts.
     Sidecar,
+    /// `server` from the settings: a center running as a server (bantou-center), named by its IP. Its credential is
+    /// the key the center hands out (`center_key.rs`).
+    Server,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -123,8 +126,18 @@ fn launcher_for(url: &str) -> Option<&'static str> {
     (LAUNCHER_URL.lock().unwrap().as_deref() == Some(url)).then(launcher_key)
 }
 
-/// Where to connect: our own sidecar when the center is enabled (a stored `remote` is kept but
-/// ignored), else the stored `remote` if any, else nowhere.
+/// The MCP URL of a server center at `host` (an IP) and `port`.
+pub fn server_url(host: &str, port: u32) -> String {
+    if host.contains(':') {
+        format!("http://[{host}]:{port}{MCP_PATH}")
+    } else {
+        format!("http://{host}:{port}{MCP_PATH}")
+    }
+}
+
+/// Where to connect: our own sidecar when the center is enabled (a stored `server` / `remote` is kept but
+/// ignored), else the stored `server` (its key is added by `target`), else the stored `remote` of an earlier
+/// version if any, else nowhere.
 pub fn select_target(s: &CenterSettings) -> Option<Target> {
     if s.enabled {
         return Some(Target {
@@ -132,6 +145,9 @@ pub fn select_target(s: &CenterSettings) -> Option<Target> {
             token: Some(s.token.clone()).filter(|t| !t.is_empty()),
             source: TargetSource::Sidecar,
         });
+    }
+    if let Some(v) = &s.server {
+        return Some(Target { url: server_url(&v.host, v.port()), token: None, source: TargetSource::Server });
     }
     s.remote.as_ref().map(|r| Target { url: normalize_remote(&r.url), token: r.token.clone(), source: TargetSource::Remote })
 }
@@ -499,10 +515,14 @@ pub struct CenterConnection {
     last_error: Option<String>,
 }
 
-const NO_TARGET: &str = "接続先が無い（center を有効にするか、別ホストの接続設定を貼る）";
+const NO_TARGET: &str = "接続先が無い（center を起動するか、server の IP を入れる）";
 
+/// The center in use, with the credential to send: `select_target` plus the remembered key of a center that takes one.
+/// Every request to the center goes through this.
 pub(crate) fn target(app: &tauri::AppHandle) -> CmdResult<Target> {
-    select_target(&load_settings(app)?).ok_or_else(|| CommandError::other(NO_TARGET))
+    let mut t = select_target(&load_settings(app)?).ok_or_else(|| CommandError::other(NO_TARGET))?;
+    crate::center_key::apply(app, &mut t);
+    Ok(t)
 }
 
 /// Call a center tool by name. Returns the MCP tool result as is (`{content: [...], isError?}`).
@@ -575,7 +595,7 @@ pub(crate) async fn connection_of(mcp: &CenterClient, graphql: &reqwest::Client,
 /// Where the desktop is connecting to and whether the center answers right now (MCP and GraphQL).
 #[tauri::command]
 pub async fn center_connection(app: tauri::AppHandle) -> CmdResult<CenterConnection> {
-    let Some(t) = select_target(&load_settings(&app)?) else {
+    let Ok(t) = target(&app) else {
         return Ok(CenterConnection {
             url: None,
             source: None,
@@ -584,7 +604,16 @@ pub async fn center_connection(app: tauri::AppHandle) -> CmdResult<CenterConnect
         });
     };
     let graphql = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
-    Ok(connection_of(&app.state::<CenterClient>(), &graphql, t).await)
+    let mut conn = connection_of(&app.state::<CenterClient>(), &graphql, t.clone()).await;
+    if !conn.connected {
+        // A center that takes a key and refuses us: ask for the key (first connection, design 2.4) and look again.
+        match crate::center_key::recover(&app, &graphql, &t).await {
+            Ok(true) => conn = connection_of(&app.state::<CenterClient>(), &graphql, target(&app)?).await,
+            Ok(false) => {}
+            Err(e) => conn.last_error = Some(e),
+        }
+    }
+    Ok(conn)
 }
 
 #[cfg(test)]
@@ -682,6 +711,26 @@ mod tests {
     fn target_remote_works_when_sidecar_disabled() {
         let t = select_target(&settings(false, Some("http://mac200:7910"))).unwrap();
         assert_eq!(t.url, "http://mac200:7910/mcp");
+    }
+
+    #[test]
+    fn target_server_is_the_ip_with_the_default_or_the_changed_port_and_carries_no_token() {
+        use crate::center::CenterServer;
+        let with = |enabled: bool, host: &str, port: Option<u32>, remote: Option<&str>| CenterSettings {
+            server: Some(CenterServer { host: host.into(), port }),
+            ..settings(enabled, remote)
+        };
+        let t = select_target(&with(false, "192.168.1.200", None, None)).unwrap();
+        assert_eq!(t.url, "http://192.168.1.200:7910/mcp");
+        assert_eq!(t.source, TargetSource::Server);
+        // the key is added by `target` (center_key.rs), never the sidecar's token
+        assert_eq!(t.token, None);
+        assert_eq!(select_target(&with(false, "192.168.1.200", Some(8000), None)).unwrap().url, "http://192.168.1.200:8000/mcp");
+        assert_eq!(select_target(&with(false, "::1", None, None)).unwrap().url, "http://[::1]:7910/mcp");
+        // wins over a remote pasted with an earlier version; the own center wins over both
+        assert_eq!(select_target(&with(false, "10.0.0.1", None, Some("http://other:7910/mcp"))).unwrap().source, TargetSource::Server);
+        assert_eq!(select_target(&with(true, "10.0.0.1", None, None)).unwrap().source, TargetSource::Sidecar);
+        assert_eq!(serde_json::to_value(TargetSource::Server).unwrap(), "server");
     }
 
     #[test]

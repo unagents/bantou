@@ -78,7 +78,7 @@ async function load() {
   // Web mode never calls the sidecar commands, a failed read included.
   if (webMode) return;
   ipChoice.value = null;
-  await Promise.all([refreshStatus(), loadLocalIps(), loadIpStatus(), loadCommon()]);
+  await Promise.all([refreshStatus(), loadLocalIps(), loadIpStatus(), loadCommon(), remoteOnly.value ? refreshConnection() : Promise.resolve()]);
 }
 
 // Center-wide settings (instructions, reference folders): kept by the connected center (own sidecar or the
@@ -276,7 +276,24 @@ async function regenerateToken() {
   }
 }
 
-// Another host's center: a pasted connection snippet gives the URL and token.
+// A center running as a server (bantou-center): named by its IP alone; the port only when it was changed from 7910.
+// The key is asked for by the host app on the first connection and never shown here.
+const DEFAULT_SERVER_PORT = 7910;
+const serverHost = computed(() => settings.value?.server?.host ?? "");
+const serverPort = computed(() => (settings.value?.server?.port ? String(settings.value.server.port) : ""));
+function setServer(host: string, port: string) {
+  if (!settings.value) return;
+  const h = host.trim();
+  const p = port.trim();
+  // No IP: no server (a port alone names nothing).
+  settings.value.server = h ? { host: h, ...(p && Number(p) !== DEFAULT_SERVER_PORT ? { port: Number(p) } : {}) } : undefined;
+}
+const serverPortError = computed(() => {
+  const p = settings.value?.server?.port;
+  return p === undefined || (Number.isInteger(p) && p >= 1 && p <= 65535) ? null : "port は 1〜65535";
+});
+
+// Another host's center, the form of earlier versions: a pasted connection snippet gives the URL and token.
 const pasteText = ref("");
 const parsed = ref<CenterParsedConnect | null>(null);
 const parseError = ref<string | null>(null);
@@ -364,7 +381,7 @@ const anyDirty = computed(() => dirty.value || commonDirty.value);
 // and the error says which part failed. The dialog closes only when everything changed was saved.
 async function save() {
   if (!settings.value || saving.value || !anyDirty.value) return;
-  if (portError.value || tokenError.value || commonProblem.value) return;
+  if (portError.value || tokenError.value || serverPortError.value || commonProblem.value) return;
   saving.value = true;
   error.value = null;
   commonError.value = null;
@@ -396,7 +413,7 @@ async function save() {
   }
 }
 
-const stateColor = { stopped: "neutral", running: "success", restarting: "warning", error: "error" } as const;
+const stateColor = { stopped: "neutral", running: "success", restarting: "warning", error: "error", attached: "success" } as const;
 </script>
 
 <template>
@@ -579,7 +596,38 @@ const stateColor = { stopped: "neutral", running: "success", restarting: "warnin
         </div>
 
         <div v-else class="flex flex-col gap-2" data-testid="center-remote-section">
-          <span class="text-sm font-semibold">別ホストの center に接続（貼り付け）</span>
+          <span class="text-sm font-semibold">server の center（bantou-center）に接続</span>
+          <p class="text-cork-muted text-xs">
+            bantou-center が動いている host の IP を入れる（同じ PC なら 127.0.0.1）。port は center 側で変えた時だけ入れる。初めてつないだ時に center が鍵を渡し、この PC が覚える（center 側の設定「鍵を渡す IP の範囲」にこの PC の IP が入っている事）
+          </p>
+          <div class="flex items-start gap-2">
+            <UFormField label="IP" class="flex-1">
+              <UInput
+                :model-value="serverHost"
+                placeholder="192.168.1.200"
+                class="w-full font-mono"
+                data-testid="center-server-host"
+                @update:model-value="setServer(String($event), serverPort)"
+              />
+            </UFormField>
+            <UFormField label="port（変えた時だけ）" :error="serverPortError ?? undefined">
+              <UInput
+                :model-value="serverPort"
+                :placeholder="String(DEFAULT_SERVER_PORT)"
+                class="w-28 font-mono"
+                inputmode="numeric"
+                data-testid="center-server-port"
+                @update:model-value="setServer(serverHost, String($event))"
+              />
+            </UFormField>
+          </div>
+          <p v-if="remoteOnly && connection && !connection.connected && connection.lastError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-server-error">
+            {{ connection.lastError }}
+          </p>
+          <p v-if="settings.server && settings.remote" class="text-cork-muted text-xs" data-testid="center-server-over-remote">
+            IP と下の接続設定の両方がある時は、IP の方に接続する
+          </p>
+          <span class="text-sm font-semibold">以前の形式: 接続設定の貼り付け</span>
           <p class="text-cork-muted text-xs">
             相手の設定画面でコピーした接続設定（mcp.json か claude mcp add）を貼る。保存すると sidecar ではなくこちらに接続する
           </p>
@@ -679,6 +727,9 @@ const stateColor = { stopped: "neutral", running: "success", restarting: "warnin
             最終の終了理由: {{ status.lastExit }}
           </p>
           <p v-if="status?.error" class="text-cork-danger-text text-xs whitespace-pre-wrap">{{ status.error }}</p>
+          <p v-if="status?.state === 'attached'" class="text-cork-muted text-xs" data-testid="center-attached-note">
+            この PC で既に center（bantou-center）が動いているので、起動せずにその center につないだ。その center が止まると、この app が自分の center を起動する
+          </p>
           <pre
             v-if="status?.logs.length"
             class="bg-cork-elevated max-h-40 overflow-auto p-2 text-xs"

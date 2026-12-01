@@ -208,8 +208,18 @@ export interface CenterSettings {
   tokenSet?: boolean;
   /** Center on another host, taken from a pasted connection snippet (used instead of the sidecar). */
   remote?: CenterRemote;
+  /** Desktop only: the center running as a server (bantou-center) this desktop connects to by IP, when its own center is off. Wins over `remote`. */
+  server?: CenterServerTarget;
   /** Web app only: which remote items the backend's env (`CENTER_URL` / `CENTER_TOKEN`) fixes; the screen cannot change them. */
   envLocks?: { remoteUrl: boolean; remoteToken: boolean };
+}
+
+/** Mirror of `src-tauri/src/center.rs::CenterServer`. The key the center hands out on the first connection stays in the host app. */
+export interface CenterServerTarget {
+  /** IP address of the center's host. */
+  host: string;
+  /** Only when the center's port was changed from the default (7910). */
+  port?: number;
 }
 
 /** Mirror of `src-tauri/src/center.rs::CenterRemote`. */
@@ -236,7 +246,8 @@ export interface CenterParsedConnect {
 
 /** Mirror of `src-tauri/src/center.rs::CenterStatus`. */
 export interface CenterStatus {
-  state: "stopped" | "running" | "restarting" | "error";
+  /** `attached`: a center already runs on this PC's port (bantou-center); none was started and the desktop is connected to that one. */
+  state: "stopped" | "running" | "restarting" | "error" | "attached";
   pid?: number;
   error?: string;
   /** Automatic restarts since the last user-driven start. */
@@ -264,7 +275,8 @@ export interface CenterIpStatus {
 export interface CenterConnection {
   /** MCP endpoint in use. Unset: no target (center disabled and no remote). */
   url?: string;
-  source?: "remote" | "sidecar";
+  /** `server`: the center named by IP in the settings (`CenterSettings.server`). */
+  source?: "remote" | "sidecar" | "server";
   connected: boolean;
   lastError?: string;
 }

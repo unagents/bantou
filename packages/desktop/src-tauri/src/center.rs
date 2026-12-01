@@ -67,6 +67,24 @@ pub struct CenterRemote {
     pub token: Option<String>,
 }
 
+/// A center running as a server (bantou-center, form (b) of docs/design/center-graphql-server.md): named by its IP alone.
+/// The key the center hands out on the first connection is kept apart (`center_key.rs`), never in these settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CenterServer {
+    /// IP address of the center's host (no discovery: decision 4).
+    pub host: String,
+    /// Only when the center's port was changed from the default (7910).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u32>,
+}
+
+impl CenterServer {
+    pub fn port(&self) -> u32 {
+        self.port.unwrap_or(DEFAULT_PORT)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CenterSettings {
@@ -87,6 +105,9 @@ pub struct CenterSettings {
     /// the next save writes the new shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote: Option<CenterRemote>,
+    /// The server center (b) this desktop connects to by IP (used when the own center is off; wins over an old `remote`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<CenterServer>,
 }
 
 impl Default for CenterSettings {
@@ -99,6 +120,7 @@ impl Default for CenterSettings {
             claude_path: None,
             token: String::new(),
             remote: None,
+            server: None,
         }
     }
 }
@@ -155,6 +177,20 @@ pub fn validate_settings(mut s: CenterSettings) -> Result<CenterSettings, String
         r.url = crate::center_mcp::normalize_remote(&r.url);
         r.token = r.token.take().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
     }
+    // An empty IP means "no server".
+    s.server = s.server.take().filter(|v| !v.host.trim().is_empty());
+    if let Some(v) = &mut s.server {
+        let host = v.host.trim().trim_start_matches('[').trim_end_matches(']').to_string();
+        let ip: std::net::IpAddr = host.parse().map_err(|_| format!("server は IP で指定する: {}", v.host.trim()))?;
+        v.host = ip.to_string();
+        if let Some(p) = v.port {
+            if !(1..=65535).contains(&p) {
+                return Err(format!("server の port は 1〜65535: {p}"));
+            }
+        }
+        // The default port is "not entered".
+        v.port = v.port.filter(|p| *p != DEFAULT_PORT);
+    }
     Ok(s)
 }
 
@@ -188,15 +224,16 @@ pub fn build_config(s: &CenterSettings, home: &Path) -> serde_json::Value {
     if !s.bind.is_empty() {
         cfg["publicHost"] = s.bind.clone().into();
     }
+    // The port the desktop decided goes in the config; the center reads it from there (design #35, no `--port`).
+    cfg["port"] = s.port.into();
     cfg
 }
 
-pub fn sidecar_args(s: &CenterSettings, config: &Path) -> Vec<String> {
+/// No `--port`: the center listens on the `port` of the config (`build_config`) and nowhere else.
+pub fn sidecar_args(config: &Path) -> Vec<String> {
     vec![
         "--transport".into(),
         "http".into(),
-        "--port".into(),
-        s.port.to_string(),
         "--bind".into(),
         LISTEN_BIND.into(),
         "--config".into(),
@@ -313,6 +350,9 @@ enum RunState {
     /// Exited abnormally; a restart is scheduled.
     Restarting,
     Error,
+    /// A center already runs on our port (bantou-center, form (b)): none is started, the desktop connects to that one
+    /// (design 2.8.4 / #32).
+    Attached,
 }
 
 #[derive(Debug, Serialize)]
@@ -332,6 +372,63 @@ pub struct CenterStatus {
     /// shows the same IP status as for a vanished IP.
     bind_failed: bool,
     logs: Vec<String>,
+}
+
+/// What holds our port before a start (docs/design/center-graphql-server.md 2.8.4).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PortState {
+    /// Nothing listens: start our center.
+    Free,
+    /// A center answers there: start none, connect to it.
+    Center,
+    /// Another program holds it: start none, say why.
+    Other,
+}
+
+/// While attached, the port is looked at this often.
+const ATTACH_POLL: Duration = Duration::from_secs(5);
+/// The other center is gone once the port was free this many looks in a row (20 s: longer than launchd takes to
+/// start bantou-center again, and than an orphaned center of an earlier run takes to end). Then our own center starts.
+const ATTACH_FREE_POLLS: u32 = 4;
+
+/// Set while the desktop is connected to a center it did not start (`RunState::Attached`).
+static ATTACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the center on our port is one this app did not start (it does not know our launcher key, and may not know our token).
+pub(crate) fn attached() -> bool {
+    ATTACHED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Whether the answer to a GraphQL request without a key is a center's: 401 with `www-authenticate: Bearer`
+/// (the same test as the center's own `port-check.ts`).
+pub fn classify_answer(status: u16, www_authenticate: Option<&str>) -> PortState {
+    if status == 401 && www_authenticate.is_some_and(|v| v.starts_with("Bearer")) {
+        PortState::Center
+    } else {
+        PortState::Other
+    }
+}
+
+/// Look at `port` on this machine: free, a center, or another program.
+pub(crate) async fn port_state(client: &reqwest::Client, port: u32) -> PortState {
+    let res = client
+        .post(format!("http://127.0.0.1:{port}/graphql"))
+        .header("content-type", "application/json")
+        .body(r#"{"query":"{ __typename }"}"#)
+        .timeout(Duration::from_secs(3))
+        .send()
+        .await;
+    match res {
+        Ok(r) => classify_answer(r.status().as_u16(), r.headers().get("www-authenticate").and_then(|v| v.to_str().ok())),
+        // Refused: nothing listens. Anything else (it accepted but did not answer in time, …) is a program that is not a center.
+        Err(e) if e.is_connect() && !e.is_timeout() => PortState::Free,
+        Err(_) => PortState::Other,
+    }
+}
+
+/// The reason shown when another program holds the port (design 2.8.3: which port, who, what to do next).
+pub fn port_in_use_message(port: u32) -> String {
+    format!("port {port} は使用中で center を起動できない: 他の program が使っている（center ではない応答）。その program を止める")
 }
 
 /// Whether the center's log says it could not listen (node's `listen EADDRINUSE` etc.).
@@ -497,13 +594,14 @@ impl Center {
 
     async fn stop_locked(&self) {
         crate::center_mcp::set_launcher_url(None);
+        ATTACHED.store(false, std::sync::atomic::Ordering::SeqCst);
         let pid = {
             let mut g = self.inner.lock().unwrap();
             // Cancels any scheduled restart, whether or not a process is alive.
             g.epoch += 1;
             g.desired = None;
             if g.child.is_none() {
-                if g.state == RunState::Restarting {
+                if matches!(g.state, RunState::Restarting | RunState::Attached) {
                     g.state = RunState::Stopped;
                 }
                 return;
@@ -549,7 +647,7 @@ impl Center {
             .shell()
             .sidecar(SIDECAR_NAME)
             .map_err(|e| e.to_string())?
-            .args(sidecar_args(s, &path))
+            .args(sidecar_args(&path))
             // the center counts calls carrying this key as from the place that started it (center_mcp::launcher_key)
             .env(crate::center_mcp::LAUNCHER_KEY_ENV, crate::center_mcp::launcher_key());
         let (mut rx, child) = cmd.spawn().map_err(|e| e.to_string())?;
@@ -618,8 +716,77 @@ impl Center {
             g.sup.note_restart();
             s
         };
-        if let Err(e) = self.start_locked(app, &settings) {
-            self.set_error(format!("自動再起動に失敗: {e}"));
+        self.start_checked(app, &settings, "自動再起動に失敗: ").await;
+    }
+
+    /// Start our center unless something already holds the port (design 2.8.4): a center there is connected to
+    /// instead (no second center on this Mac, #32), another program is an error. Called with `lifecycle` held.
+    /// The center's own check before it listens stays the last guard for a port taken between this look and the start.
+    async fn start_checked(&self, app: &tauri::AppHandle, s: &CenterSettings, error_prefix: &str) {
+        let client = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
+        match port_state(&client, s.port).await {
+            PortState::Free => {
+                if let Err(e) = self.start_locked(app, s) {
+                    self.set_error(format!("{error_prefix}{e}"));
+                }
+            }
+            PortState::Center => self.attach(app, s),
+            PortState::Other => self.set_error(port_in_use_message(s.port)),
+        }
+    }
+
+    /// A center already runs on our port: start none and connect to it.
+    fn attach(&self, app: &tauri::AppHandle, s: &CenterSettings) {
+        let line = format!("port {} で既に center が動いている: 起動せず、その center につなぐ", s.port);
+        log::info!("{line}");
+        let epoch = {
+            let mut g = self.inner.lock().unwrap();
+            g.state = RunState::Attached;
+            g.error = None;
+            g.pid = None;
+            g.started_with = None;
+            g.desired = Some(s.clone());
+            push_log(&mut g, line);
+            g.epoch
+        };
+        ATTACHED.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = app.emit(CENTER_RUNNING_EVENT, "attached");
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            handle.state::<Center>().watch_attached(&handle, epoch).await;
+        });
+    }
+
+    /// While attached: when the other center is gone (the port stayed free), start our own. Ends when a stop /
+    /// settings change bumped the epoch.
+    async fn watch_attached(&self, app: &tauri::AppHandle, epoch: u64) {
+        let client = app.state::<crate::center_graphql::GraphqlFetches>().client.clone();
+        let mut free = 0;
+        loop {
+            tokio::time::sleep(ATTACH_POLL).await;
+            let _l = self.lifecycle.lock().await;
+            let desired = {
+                let g = self.inner.lock().unwrap();
+                if g.epoch != epoch || g.state != RunState::Attached {
+                    return;
+                }
+                g.desired.clone()
+            };
+            let Some(s) = desired else { return };
+            if port_state(&client, s.port).await != PortState::Free {
+                free = 0;
+                continue;
+            }
+            free += 1;
+            if free < ATTACH_FREE_POLLS {
+                continue;
+            }
+            log::info!("port {} の center が居なくなった: 自分の center を起動する", s.port);
+            ATTACHED.store(false, std::sync::atomic::Ordering::SeqCst);
+            if let Err(e) = self.start_locked(app, &s) {
+                self.set_error(e);
+            }
+            return;
         }
     }
 
@@ -651,9 +818,7 @@ impl Center {
         if !s.enabled {
             return;
         }
-        if let Err(e) = self.start_locked(app, s) {
-            self.set_error(e);
-        }
+        self.start_checked(app, s, "").await;
     }
 }
 
@@ -956,6 +1121,7 @@ mod tests {
         assert_eq!(
             build_config(&s, Path::new("/home/u")),
             serde_json::json!({
+                "port": 7910,
                 "workspace": "/home/u/.bantou",
                 "remoteControl": {},
             })
@@ -1052,9 +1218,102 @@ mod tests {
         // always every address, whatever IP is picked for the connection settings
         let s = CenterSettings { port: 8000, bind: "192.168.1.50".into(), ..Default::default() };
         assert_eq!(
-            sidecar_args(&s, Path::new("/c.json")),
-            ["--transport", "http", "--port", "8000", "--bind", "0.0.0.0", "--config", "/c.json"]
+            sidecar_args(Path::new("/c.json")),
+            ["--transport", "http", "--bind", "0.0.0.0", "--config", "/c.json"]
         );
+        // the port goes in the config instead (design #35)
+        assert_eq!(build_config(&s, Path::new("/home/u"))["port"], 8000);
+    }
+
+    #[test]
+    fn only_a_401_with_bearer_is_a_center() {
+        assert_eq!(classify_answer(401, Some("Bearer")), PortState::Center);
+        assert_eq!(classify_answer(401, Some("Bearer realm=\"x\"")), PortState::Center);
+        assert_eq!(classify_answer(401, None), PortState::Other);
+        assert_eq!(classify_answer(401, Some("Basic")), PortState::Other);
+        assert_eq!(classify_answer(200, Some("Bearer")), PortState::Other);
+        assert_eq!(classify_answer(404, None), PortState::Other);
+    }
+
+    /// A listener that answers every connection with `response` (raw HTTP), and its port.
+    fn answering(response: &'static str) -> u32 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut c) = conn else { return };
+                let mut buf = [0u8; 2048];
+                let _ = c.read(&mut buf);
+                let _ = c.write_all(response.as_bytes());
+            }
+        });
+        u32::from(port)
+    }
+
+    #[tokio::test]
+    async fn the_port_is_free_a_center_or_another_program() {
+        crate::ensure_crypto_provider();
+        let client = crate::center_graphql::build_client();
+        // nothing listens
+        let free = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            u32::from(l.local_addr().unwrap().port())
+        };
+        assert_eq!(port_state(&client, free).await, PortState::Free);
+        // a center refuses a request without a key this way
+        let center = answering("HTTP/1.1 401 Unauthorized\r\nwww-authenticate: Bearer\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        assert_eq!(port_state(&client, center).await, PortState::Center);
+        // anything else that answers is another program
+        let other = answering("HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        assert_eq!(port_state(&client, other).await, PortState::Other);
+    }
+
+    #[test]
+    fn port_in_use_message_names_the_port() {
+        assert!(port_in_use_message(7910).contains("port 7910"));
+    }
+
+    #[test]
+    fn a_server_is_an_ip_and_the_default_port_is_not_kept() {
+        let with = |host: &str, port: Option<u32>| CenterSettings { server: Some(CenterServer { host: host.into(), port }), ..Default::default() };
+        let ok = validate_settings(with(" 192.168.1.200 ", Some(7910))).unwrap();
+        assert_eq!(ok.server, Some(CenterServer { host: "192.168.1.200".into(), port: None }));
+        assert_eq!(ok.server.as_ref().unwrap().port(), 7910);
+        assert_eq!(validate_settings(with("192.168.1.200", Some(8000))).unwrap().server.unwrap().port(), 8000);
+        assert_eq!(validate_settings(with("[::1]", None)).unwrap().server.unwrap().host, "::1");
+        // an empty IP is "no server"
+        assert_eq!(validate_settings(with("  ", None)).unwrap().server, None);
+        assert!(validate_settings(with("mac200.local", None)).is_err());
+        assert!(validate_settings(with("http://192.168.1.200", None)).is_err());
+        assert!(validate_settings(with("192.168.1.200", Some(0))).is_err());
+        assert!(validate_settings(with("192.168.1.200", Some(70000))).is_err());
+    }
+
+    #[test]
+    fn settings_saved_before_the_server_field_still_read() {
+        let s: CenterSettings = serde_json::from_str(r#"{"enabled":true,"port":7910,"token":"abcdefghijkl","remote":{"url":"http://h:7910/mcp","token":"t"}}"#).unwrap();
+        assert_eq!(s.server, None);
+        assert!(s.enabled);
+        assert_eq!(s.remote.unwrap().url, "http://h:7910/mcp");
+        // and a setting without a server is written without the key
+        assert!(serde_json::to_value(CenterSettings::default()).unwrap().get("server").is_none());
+    }
+
+    #[test]
+    fn stopping_while_attached_ends_stopped() {
+        let center = Center::default();
+        {
+            let mut g = center.inner.lock().unwrap();
+            g.state = RunState::Attached;
+            g.desired = Some(CenterSettings::default());
+        }
+        ATTACHED.store(true, std::sync::atomic::Ordering::SeqCst);
+        tauri::async_runtime::block_on(center.stop());
+        let g = center.inner.lock().unwrap();
+        assert_eq!(g.state, RunState::Stopped);
+        assert!(g.desired.is_none());
+        assert!(!attached());
     }
 
     fn secs(n: u64) -> Duration {

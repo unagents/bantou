@@ -5,8 +5,6 @@
 //!
 //! The center URL / token are the ones of the MCP target (same as `terminal.rs`).
 
-use crate::center::load_settings;
-use crate::center_mcp::select_target;
 use crate::error::{CmdResult, CommandError};
 use crate::terminal::{clip_body, post, session_url, Terminals};
 use serde::{Deserialize, Serialize};
@@ -138,7 +136,7 @@ pub async fn upload(
 }
 
 async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>) -> CmdResult<AttachOutcome> {
-    let t = select_target(&load_settings(app)?).ok_or_else(|| CommandError::other("接続先が無い"))?;
+    let t = crate::center_mcp::target(app)?;
     let url = session_url(&t.url, session, "attachments").map_err(CommandError::Other)?;
     let client = app.state::<Terminals>().client();
     let mut out = AttachOutcome::default();

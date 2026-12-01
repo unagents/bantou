@@ -10,8 +10,6 @@
 //!
 //! The center URL / token are the ones of the MCP target (same base URL, external Bearer token).
 
-use crate::center::load_settings;
-use crate::center_mcp::select_target;
 use crate::error::{CmdResult, CommandError};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -283,8 +281,7 @@ async fn run_stream(app: tauri::AppHandle, client: reqwest::Client, session: Str
     let mut failures = 0u32;
     loop {
         let result = async {
-            let t = select_target(&load_settings(&app).map_err(|e| e.to_string())?)
-                .ok_or_else(|| "接続先が無い".to_string())?;
+            let t = crate::center_mcp::target(&app).map_err(|_| "接続先が無い".to_string())?;
             let url = session_url(&t.url, &session, "output")?;
             let mut announced = false;
             let end = stream_once(&client, url, t.token.as_deref(), last_id, READ_TIMEOUT, |ev| {
@@ -338,7 +335,7 @@ pub fn session_output_stop(terminals: tauri::State<'_, Terminals>, session: Stri
 }
 
 pub(crate) async fn post(app: &tauri::AppHandle, session: &str, tail: &str, body: Value) -> CmdResult<()> {
-    let t = select_target(&load_settings(app)?).ok_or_else(|| CommandError::other("接続先が無い"))?;
+    let t = crate::center_mcp::target(app)?;
     let url = session_url(&t.url, session, tail).map_err(CommandError::Other)?;
     let client = app.state::<Terminals>().client();
     let mut req = client.post(url.clone()).timeout(POST_TIMEOUT).json(&body);
