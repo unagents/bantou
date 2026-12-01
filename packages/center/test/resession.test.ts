@@ -28,7 +28,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-async function until(fn: () => boolean, ms = 4000): Promise<void> {
+// 条件が揃えば直ぐ返る上限。全 test を並行で流して遅い時（T7・T14 の待ち）に誤って落ちないよう余裕を持たせる
+async function until(fn: () => boolean, ms = 20000): Promise<void> {
   const end = Date.now() + ms;
   while (!fn()) {
     if (Date.now() > end) throw new Error("until: タイムアウト");
@@ -195,7 +196,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await mem.close();
-  await rm(dir, { recursive: true, force: true });
+  // 裏の書き込み（sessions.json・handoffs）と競って rmdir が ENOTEMPTY になる事があるので再試行する
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 const hookOf = (event: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ hook_event_name: event, ...extra });
