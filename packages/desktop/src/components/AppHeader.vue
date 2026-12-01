@@ -5,6 +5,9 @@ import { isLocalNetworkDenied, LOCAL_NETWORK_HINT } from "~/utils/localNetwork";
 const props = defineProps<{
   workspacePath: string | null;
   waitingCount: number;
+  /** Questions waiting for the user's press (approvals), and entries the cap refused / has not acknowledged. */
+  approvalCount: number;
+  approvalAttention: number;
   broker: BrokerStatus | null;
   /** Why "セッション追加" is off (no center to talk to). Unset: usable. */
   addSessionDisabledReason?: string | null;
@@ -15,6 +18,7 @@ defineEmits<{
   open: [];
   addSession: [];
   center: [];
+  approvals: [];
   settings: [];
   checkUpdate: [];
   installUpdate: [];
@@ -146,6 +150,21 @@ function progressText(downloaded: number, total: number | null): string {
           />
         </span>
       </UTooltip>
+      <UButton
+        size="sm"
+        :variant="approvalCount > 0 ? 'soft' : 'ghost'"
+        :color="approvalCount > 0 ? 'warning' : 'neutral'"
+        icon="i-lucide-shield-check"
+        :label="approvalCount > 0 ? `承認待ち ${approvalCount}` : '承認'"
+        :aria-label="`承認（待ち ${approvalCount}）`"
+        data-testid="open-approvals"
+        :data-count="approvalCount"
+        @click="$emit('approvals')"
+      >
+        <template v-if="approvalAttention > 0" #trailing>
+          <UBadge color="error" variant="subtle" size="sm" :label="`要確認 ${approvalAttention}`" data-testid="approvals-attention" />
+        </template>
+      </UButton>
       <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-folder-open" @click="$emit('open')" />
       <UButton
         size="sm"

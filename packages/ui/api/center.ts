@@ -21,6 +21,14 @@ export const centerIpStatus = () => getTransport().invoke<CenterIpStatus>("cente
 export const centerConnectSnippets = (bind: string, port: number, token: string) =>
   getTransport().invoke<CenterConnectSnippets>("center_connect_snippets", { bind, port, token });
 
+/**
+ * The snippets for a session that uses the center as an MCP tool: they carry a key of the `mcp` kind (it cannot resolve an approval),
+ * asked from the center with `token` (`POST /auth/key`). Keys are not revoked, so call this only when the user asks; the answer's
+ * `key` is kept by the caller and put into `centerConnectSnippets` to name another IP.
+ */
+export const centerMcpSnippets = (bind: string, port: number, token: string) =>
+  getTransport().invoke<CenterConnectSnippets & { key?: string }>("center_connect_snippets", { bind, port, token, kind: "mcp" });
+
 /** Read a pasted connection snippet (either format) into URL and token. Rejects with a readable message. */
 export const centerParseConnect = (text: string) => getTransport().invoke<CenterParsedConnect>("center_parse_connect", { text });
 

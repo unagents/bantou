@@ -592,6 +592,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
               />
             </div>
           </UFormField>
+          <McpSnippetField :bind="settings.bind ?? ''" :port="Number(settings.port)" :token="settings.token" :running="status?.state === 'running' && !portError && !tokenError" />
         </div>
 
         <fieldset :disabled="attached" class="flex min-w-0 flex-col gap-4">
