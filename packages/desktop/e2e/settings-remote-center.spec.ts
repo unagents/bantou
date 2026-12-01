@@ -343,6 +343,22 @@ test.describe("settings dialog: a server center named by its IP", () => {
     expect(await mock(page, (m) => m.center)).not.toHaveProperty("server");
   });
 
+  test("bearer and port typed before the IP stay in their fields; the IP then joins them into one server", async ({ page }) => {
+    const token = page.getByTestId("center-server-token");
+    const port = page.getByTestId("center-server-port");
+    await token.fill("tok-first-0123");
+    await expect(token).toHaveValue("tok-first-0123");
+    await port.fill("8000");
+    await expect(port).toHaveValue("8000");
+    await expect(token).toHaveValue("tok-first-0123");
+    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await expect(token).toHaveValue("tok-first-0123");
+    await expect(port).toHaveValue("8000");
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200", port: 8000, token: "tok-first-0123" });
+  });
+
   test("a port out of range is not saved", async ({ page }) => {
     await page.getByTestId("center-server-host").fill("192.168.1.200");
     await page.getByTestId("center-server-port").fill("70000");

@@ -30,8 +30,6 @@ export const centerConnectSnippets = (bind: string, port: number, token: string)
 export const centerMcpSnippets = (bind: string, port: number, token: string) =>
   getTransport().invoke<CenterConnectSnippets & { key?: string }>("center_connect_snippets", { bind, port, token, kind: "mcp" });
 
-/** Read a pasted connection snippet (either format) into URL and token. Rejects with a readable message. */
-
 export const centerStatus = () => getTransport().invoke<CenterStatus>("center_status");
 
 /** `force`: the user asked (a refresh button): a center that refused a key a moment ago is asked again at once. Only the desktop takes it (the web's backend holds the token itself). */

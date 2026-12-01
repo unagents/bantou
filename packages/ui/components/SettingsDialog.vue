@@ -66,6 +66,8 @@ async function load() {
   error.value = null;
   try {
     settings.value = await centerGetSettings();
+    pendingPort.value = "";
+    pendingToken.value = "";
     baseline.value = snapshot(settings.value);
     remoteOnly.value = isRemoteOnly(settings.value);
     if (webMode) {
@@ -81,8 +83,8 @@ async function load() {
   await Promise.all([refreshStatus(), loadLocalIps(), loadIpStatus(), loadCommon(), remoteOnly.value && settings.value?.server ? refreshConnection() : Promise.resolve()]);
 }
 
-// Center-wide settings (instructions, reference folders): kept by the connected center (own sidecar or the
-// pasted remote), not in this PC's settings.json, so other desktops see the same values. Read and saved
+// Center-wide settings (instructions, reference folders): kept by the connected center (own sidecar or a saved
+// old-format remote), not in this PC's settings.json, so other desktops see the same values. Read and saved
 // through the center's tools, with the same form as a session's project settings.
 const common = ref<SettingsDraft>(emptyDraft());
 const commonBaseline = ref<SettingsDraft | null>(null);
@@ -99,7 +101,7 @@ const commonDirty = computed(
 );
 // The reference folders are left out of the form (and the update) while remoteOnly: a value in the draft is neither checked nor sent.
 const commonProblem = computed(() => draftError(remoteOnly.value ? { ...common.value, addDirs: [] } : common.value) ?? guardrailDraftError(guardrail.value));
-// The folder dialog picks on this PC: right for the own sidecar, not for a pasted remote center.
+// The folder dialog picks on this PC: right for the own sidecar, not for a saved old-format remote center.
 const commonCanPick = computed(() => !!settings.value?.enabled);
 // The extra MCP servers and the external memory: only the place that started the center (the center says so) shows and
 // saves them. A desktop connected to another host's center and the web do not.
@@ -275,14 +277,22 @@ async function regenerateToken() {
 // The key is asked for by the host app on the first connection and never shown here.
 const DEFAULT_SERVER_PORT = 7910;
 const serverHost = computed(() => settings.value?.server?.host ?? "");
-const serverPort = computed(() => (settings.value?.server?.port ? String(settings.value.server.port) : ""));
-const serverToken = computed(() => settings.value?.server?.token ?? "");
+// While the IP is empty there is no `server` to hold the other two fields: what was typed waits here (not saved) and
+// joins the `server` the moment an IP is entered.
+const pendingPort = ref("");
+const pendingToken = ref("");
+const serverPort = computed(() =>
+  settings.value?.server ? (settings.value.server.port ? String(settings.value.server.port) : "") : pendingPort.value,
+);
+const serverToken = computed(() => (settings.value?.server ? (settings.value.server.token ?? "") : pendingToken.value));
 function setServer(host: string, port: string, token: string) {
   if (!settings.value) return;
   const h = host.trim();
   const p = port.trim();
   const t = token.trim();
-  // No IP: no server (a port or a token alone names nothing). An empty token has no key: the center's key is used.
+  // No IP: no server (a port or a token alone names nothing); they are kept in the pending fields. An empty token has no key: the center's key is used.
+  pendingPort.value = h ? "" : p;
+  pendingToken.value = h ? "" : t;
   settings.value.server = h
     ? { host: h, ...(p && Number(p) !== DEFAULT_SERVER_PORT ? { port: Number(p) } : {}), ...(t ? { token: t } : {}) }
     : undefined;
