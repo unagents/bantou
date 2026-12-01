@@ -27,7 +27,7 @@
 ## 資料ポインタ
 
 - `packages/desktop/README.md`: bantou-desktop の概要・インストール・Dev。
-- `packages/desktop/CLAUDE.md`: E2E on mac200・Release 手順。
+- `packages/desktop/CLAUDE.md`: E2E（test 用 browser、remote の Linux host が標準）・Review check・Release 手順。
 - `docs/protocol.md`: work session と bantou のメッセージ仕様。
 - `docs/handoff.md`: 開発引き継ぎメモ（Lessons 節を含む）。
 - `packages/server/README.md`: bantou-server の概要。

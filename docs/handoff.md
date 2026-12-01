@@ -12,7 +12,7 @@ Resume notes for the session developing bantou (compact / session switch).
 
 ## Dev flow (agreed)
 
-- Implement locally. E2E (Playwright + mocked Tauri IPC) runs on mac200 only: rsync (exclude node_modules, target, .nuxt, .output, .git) to `claude-cli@192.168.1.200:work/bantou/`, then `bun run e2e`. Chrome-launch flakes absorbed by retries are known.
+- Implement locally. E2E (Playwright + mocked Tauri IPC) runs on Playwright's own chromium (`playwright install chromium`), on a remote Linux host by default, never as a full run on the Mac where the center is running; no ssh. Full run once at review, related specs otherwise, one run per host. Details and env: `packages/desktop/CLAUDE.md` (E2E).
 - Rust: `cargo test` locally. Live tests (`--ignored`) need a test broker; never register a second `bantou-core` on the shared 202 broker.
 - Release: bump `package.json` + `src-tauri/Cargo.toml`, commit develop, ff main, push, `CI=true bun run tauri build`, Gitea release with dmg, `scripts/publish-cask.sh`, then `brew upgrade --cask bantou`.
 - Web-only dev (nuxt dev on 204) was rejected: backend would be mocked.

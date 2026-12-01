@@ -235,7 +235,7 @@ test.describe("session activity", () => {
     await expect(progressMark(page, "stroke-board")).toHaveCount(1);
   });
 
-  test("screenshot", async ({ page }) => {
+  test("screenshot", async ({ page }, testInfo) => {
     await page.goto("/");
     await pickSession(page, "stroke-board");
     await setActivity(page, "stroke-board", "working");
@@ -256,6 +256,6 @@ test.describe("session activity", () => {
         })
       );
     });
-    await page.locator("nav[aria-label=セッション一覧]").screenshot({ path: process.env.SHOT ?? "/tmp/activity-side.png" });
+    await page.locator("nav[aria-label=セッション一覧]").screenshot({ path: process.env.SHOT ?? testInfo.outputPath("activity-side.png") });
   });
 });
