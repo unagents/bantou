@@ -9,6 +9,6 @@ export function isLocalNetworkDenied(error: string | null | undefined): boolean 
   return !!error && MARK.test(error);
 }
 
-/** Shown when the app runs under a responsible process that is gone (`BrokerStatus.lan_blocked_by_relaunch`). */
+/** Shown when the app runs under a responsible process that is gone (the command `launch_lan_blocked`). */
 export const RELAUNCH_BLOCKED_HINT =
   "更新後の再起動で LAN 宛ての通信が遮断されている。bantou を終了して起動し直す";

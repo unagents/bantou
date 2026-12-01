@@ -126,6 +126,7 @@ pub fn run() {
             attachment::session_attach_paths,
             attachment::session_attach_pick,
             launch::relaunch_app,
+            launch::launch_lan_blocked,
         ])
         .on_page_load(|webview, payload| {
             // A page that loads again (reload) numbers its GraphQL requests from 1 again: the old ones cannot be cancelled any more.
@@ -198,7 +199,7 @@ pub fn run() {
                 // SIGTERM the center so it can stop its remote-control children.
                 tauri::async_runtime::block_on(app_handle.state::<center::Center>().stop());
                 // The restart after an update: only now, with the center stopped.
-                launch::relaunch_on_exit(app_handle);
+                launch::relaunch_on_exit();
             }
             _ => {}
         }

@@ -97,11 +97,23 @@ release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表�
 
 ### 直し（この節を足した版から）
 
-1. **更新後の再起動を LaunchServices 経由にした。** `packages/desktop/src/tauri/platform.ts` の `relaunch()` は、Tauri の process plugin ではなく自前の command `relaunch_app`（`src-tauri/src/launch.rs`）を呼ぶ。center を止め、single-instance の socket を消した後に `/usr/bin/open -n <bantou.app の path> --env BANTOU_RELAUNCHED=1 [--args …]` を起こして終わる。bundle でない時（dev build）は今までどおり Tauri の restart。`open` が失敗した時は、今までどおり実行 file を直接起こす（app が居なくなるよりよい）。
-2. **起動時の自己修復。** 再起動を行うのは旧版の code なので、1 だけでは「この版への更新」には効かない。app は起動の最初（Tauri の app を作る前）に自分の責任元の pid を見る（`responsibility_get_pid_responsible_for_pid`。libSystem の非公開の関数で、`dlsym` で引く。無ければ何もしない）。bundle の中の実行 file で、責任元が自分でなく、かつ「責任元の process がもう居ない」か「責任元が自分の直接の親（＝旧 app が直接 spawn して、まだ終わり切っていない）」の時に、上と同じ `open -n` で自分を起動し直して終わる。
-   - 起動し直しは 1 回だけ: 起動し直された instance は環境変数 `BANTOU_RELAUNCHED` を持ち、同じ状態でも二度目はしない。
-   - Terminal から起動した時（責任元 = Terminal の app で、生きている。親は shell）、dev build、`open`・Finder・Dock から起動した時（責任元 = 自分）は、何もしない。
-3. **効かなかった時の表示。** 起動し直した後も責任元が居ない時、`open` が失敗した時は、header の messenger の表示が黄色になり、カーソルを載せると「更新後の再起動で LAN 宛ての通信が遮断されている。bantou を終了して起動し直す」と出る。`bantou.log` に `launch:` で始まる行が出る。
+1. **更新後の再起動を LaunchServices 経由にした。** `packages/desktop/src/tauri/platform.ts` の `relaunch()` は、Tauri の process plugin ではなく自前の command `relaunch_app`（`src-tauri/src/launch.rs`）を呼ぶ。center を止めた後（single-instance の socket は plugin が終了の最初に消している）に `/usr/bin/open -n <bantou.app の path> --env BANTOU_RELAUNCHED=1 [--args …]` を起こして終わる。bundle でない時（dev build）は今までどおり Tauri の restart。`open` が失敗した時は、今までどおり実行 file を直接起こす（app が居なくなるよりよい）。
+2. **起動時の自己修復。** 再起動を行うのは旧版の code なので、1 だけでは「この版への更新」には効かない。app は起動の最初（Tauri の app を作る前）に自分の責任元の pid を見る（`responsibility_get_pid_responsible_for_pid`。libSystem の非公開の関数で、`dlsym` で引く。無ければ何もしない）。条件に合えば、上と同じ `open -n` で自分を起動し直して終わる。
+
+   | 実行 file | 責任元 | その他 | 動き |
+   |---|---|---|---|
+   | bundle の外（dev build・test） | 何でも | | 何もしない |
+   | bundle の中 | 自分、または取れない | | 何もしない（Finder・Dock・`open` からの起動） |
+   | bundle の中 | 別の process | 責任元がもう居ない | 起動し直す（旧 app が直接 spawn して終わった） |
+   | bundle の中 | 別の process | 責任元 = 自分の直接の親 | 起動し直す（旧 app がまだ終わり切っていない。**旧 app に限らず、app が実行 file を直接 spawn した時も 1 度 起動し直す**） |
+   | bundle の中 | 別の process | 親が launchd（pid 1） | 起動し直す（旧 app が exit 済みで未回収の間は「居る」と見え、pid が再利用された時も同じなので、親で見る。Terminal から `nohup` で起こして shell を閉じた時もここに入り、1 度 起動し直す。害は無い） |
+   | bundle の中 | 別の process（生きている） | 親がそれ以外（shell など） | 何もしない（Terminal から起動。責任元 = Terminal の app） |
+
+   - 起動し直しは 1 回だけ: 起動し直された instance は環境変数 `BANTOU_RELAUNCHED` を持ち（読んだ直後に消すので子には渡らない）、表の「起動し直す」に当たっても二度目はせず、3 の表示に倒れる。
+   - `open --env` は macOS 15 の `open` で確認した。`--env` の無い版では `open` が失敗する。その時は終わらずにそのまま動き、3 の表示に倒れる（起動し直しの loop にも、app が居なくなる事にもならない）。
+   - `open` が成功を返すのは、LaunchServices が依頼を受けた時点。**その直後に起こされた instance が落ちると、元の instance は既に終わっているので app が居なくなる。** その時は手で開き直す。
+   - 起動し直さなかった時で、責任元が自分でない時は、判定に使った値を `bantou.log` に出す（`launch: 責任元が自分でないが起動し直さない（bundle=… pid=… parent=… responsible=… alive=…）`）。
+3. **効かなかった時の表示。** 起動し直した後も責任元が居ない時、`open` が失敗した時は、header の messenger の表示が黄色になり、カーソルを載せると「更新後の再起動で LAN 宛ての通信が遮断されている。bantou を終了して起動し直す」と出る（workspace を開いていない窓でも出る）。`bantou.log` に `launch:` で始まる行が出る。
 4. `Info.plist` に `NSLocalNetworkUsageDescription` を足した（`bantou.app`・`bantou-center.app`。`src-tauri/Info.plist` は Tauri が bundle の Info.plist に merge する）。macOS が許可を尋ねる時の説明文。
 
 ### 確かめ方（実機）

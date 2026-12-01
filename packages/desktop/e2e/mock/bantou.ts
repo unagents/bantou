@@ -17,6 +17,8 @@ export interface Seed {
   updateCheckFailures?: number;
   /** Merged into the mocked `broker_status` / `broker_connect` result. */
   broker?: Partial<BrokerStatus>;
+  /** `launch_lan_blocked` result: the app runs under a responsible process that is gone (restart after an update). */
+  lanBlockedByRelaunch?: boolean;
   /** Tauri window label reported to the app (default "main"; other labels skip the auto update check). */
   windowLabel?: string;
 }
@@ -145,6 +147,7 @@ export class MockBantou {
   private revokeRace = new Set<string>();
   /** Merged into the `broker_status` result (seed.broker). */
   brokerOverride: Partial<BrokerStatus> = {};
+  lanBlockedByRelaunch = false;
   sent: { to: string; text: string }[] = [];
   /** Terminal: `session_output_start` / `session_output_stop` calls, keystrokes (base64) and size changes sent. */
   outputStarts: { session: string; after: number | null }[] = [];
@@ -174,6 +177,7 @@ export class MockBantou {
     }
     this.sessionCache = { sessions: this.centerSessions.map((e) => this.toSession(e)), reachable: true, reason: null, rev: 0 };
     this.brokerOverride = seed.broker ?? {};
+    this.lanBlockedByRelaunch = seed.lanBlockedByRelaunch ?? false;
     this.update = seed.update;
     this.updateCheckFailures = seed.updateCheckFailures ?? 0;
     this.windowLabel = seed.windowLabel ?? "main";
@@ -976,6 +980,8 @@ export class MockBantou {
       case "plugin:updater|download_and_install":
       case "relaunch_app":
         return null;
+      case "launch_lan_blocked":
+        return this.lanBlockedByRelaunch;
       case "plugin:shell|open":
         return null;
       case "plugin:fs|watch":

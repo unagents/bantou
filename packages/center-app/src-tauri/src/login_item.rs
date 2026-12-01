@@ -288,6 +288,11 @@ mod tests {
         assert!(running_in_print(running));
         let stopped = "gui/501/jp.grrow.bantou-center = {\n\tactive count = 0\n\tstate = not running\n\tlast exit code = 0\n\tsub = {\n\t\tstate = running\n\t}\n}\n";
         assert!(!running_in_print(stopped));
+        // The shape of the real output: the job's own lines are indented with one tab, and its `state` is the
+        // first `state = ` line (after `active count`, `path`, `type`).
+        let real = "gui/501/jp.grrow.bantou-center = {\n\tactive count = 1\n\tpath = /Applications/bantou-center.app/Contents/Library/LaunchAgents/jp.grrow.bantou-center.plist\n\ttype = LaunchAgent\n\tstate = running\n\n\tprogram = /Applications/bantou-center.app/Contents/MacOS/bantou-center-app\n\tdefault environment = {\n\t\tPATH => /usr/bin:/bin:/usr/sbin:/sbin\n\t}\n\n\tdomain = gui/501 [100003]\n\trunning = 1\n\tpid = 4242\n\timmediate reason = speculative\n\tforks = 1\n\texecs = 1\n\tspawn type = background (5)\n\n\tproperties = keepalive | runatload | inferred program\n}\n";
+        assert!(running_in_print(real));
+        assert!(!running_in_print(&real.replace("\tstate = running", "\tstate = not running")));
         assert!(!running_in_print("\tstate = spawn scheduled\n"));
         assert!(!running_in_print(""));
     }

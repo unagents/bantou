@@ -48,8 +48,6 @@ export interface BrokerStatus {
   broker_url: string;
   name: string;
   error: string | null;
-  /** The app was restarted in a way that makes macOS drop the LAN connections of its children (`src-tauri/src/launch.rs`). */
-  lan_blocked_by_relaunch?: boolean;
 }
 
 /** Mirror of `src-tauri/src/broker.rs::Ping`. */

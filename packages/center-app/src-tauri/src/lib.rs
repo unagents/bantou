@@ -67,24 +67,22 @@ pub fn run() {
 /// Returns false when it could not (this instance then starts the center itself).
 fn hand_over_to_launchd() -> bool {
     let port = center::configured_port();
-    match login_item::handoff(login_item::job_running(), center::port_in_use(port)) {
-        login_item::Handoff::Running => {
-            log::line("launchd の instance が動いている。任せて終わる");
-            true
-        }
+    let (done, line) = hand_over(login_item::job_running(), center::port_in_use(port), port, login_item::kickstart);
+    log::line(&line);
+    done
+}
+
+/// The handoff without launchd: whether launchd's instance has the center now, and the line for the log.
+/// `kickstart` is only called when nothing runs.
+fn hand_over(job_running: bool, port_in_use: bool, port: u16, kickstart: impl FnOnce() -> Result<(), String>) -> (bool, String) {
+    match login_item::handoff(job_running, port_in_use) {
+        login_item::Handoff::Running => (true, "launchd の instance が動いている。任せて終わる".to_string()),
         login_item::Handoff::PortBusy => {
-            log::line(&format!("launchd の instance は動いていないが、port {port} に center が居る。起こさずに終わる"));
-            true
+            (true, format!("launchd の instance は動いていないが、port {port} に center が居る。起こさずに終わる"))
         }
-        login_item::Handoff::Kickstart => match login_item::kickstart() {
-            Ok(()) => {
-                log::line("launchd の instance が動いていない。launchctl kickstart で起こした。任せて終わる");
-                true
-            }
-            Err(why) => {
-                log::line(&format!("launchd の instance を起こせない（launchctl kickstart: {why}）。自分で center を起こす"));
-                false
-            }
+        login_item::Handoff::Kickstart => match kickstart() {
+            Ok(()) => (true, "launchd の instance が動いていない。launchctl kickstart で起こした。任せて終わる".to_string()),
+            Err(why) => (false, format!("launchd の instance を起こせない（launchctl kickstart: {why}）。自分で center を起こす")),
         },
     }
 }
@@ -102,6 +100,25 @@ fn remember_exit_code(slot: &AtomicI32, code: Option<i32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_kickstart_leaves_the_center_to_this_instance() {
+        let never = || -> Result<(), String> { panic!("no kickstart while a center runs") };
+        // launchd's instance runs, or a center holds the port: handed over, nothing started.
+        assert!(hand_over(true, false, 7910, never).0);
+        let (done, line) = hand_over(false, true, 7920, never);
+        assert!(done);
+        assert!(line.contains("port 7920"));
+        // Nothing runs: kickstart. Done = handed over (this instance exits).
+        let (done, line) = hand_over(false, false, 7910, || Ok(()));
+        assert!(done);
+        assert!(line.contains("kickstart で起こした"));
+        // Kickstart failed: not handed over (this instance starts the center), with the reason in the log.
+        let (done, line) = hand_over(false, false, 7910, || Err("exit status: 113 Could not find service".into()));
+        assert!(!done);
+        assert!(line.contains("exit status: 113 Could not find service"));
+        assert!(line.contains("自分で center を起こす"));
+    }
 
     #[test]
     fn explicit_exit_code_is_kept_for_the_process_end() {

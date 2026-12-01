@@ -9,6 +9,8 @@ const props = defineProps<{
   approvalCount: number;
   approvalAttention: number;
   broker: BrokerStatus | null;
+  /** The app runs under a responsible process that is gone (`src-tauri/src/launch.rs`): shown with or without a workspace. */
+  lanBlocked?: boolean;
   /** Why "セッション追加" is off (no center to talk to). Unset: usable. */
   addSessionDisabledReason?: string | null;
   /** State of the in-app updater; drives the single update control. */
@@ -33,8 +35,10 @@ const brokerErrorText = computed(() => {
 /** The messenger tooltip. The relaunch line comes first, connected or not: it is about every LAN connection. */
 const brokerText = computed(() => {
   const b = props.broker;
+  // Without a workspace there is no broker to report on: only the relaunch line.
+  if (!props.workspacePath) return RELAUNCH_BLOCKED_HINT;
   const text = b?.connected ? `${b.name} @ ${b.broker_url}` : brokerErrorText.value;
-  return b?.lan_blocked_by_relaunch ? `${RELAUNCH_BLOCKED_HINT}\n${text}` : text;
+  return props.lanBlocked ? `${RELAUNCH_BLOCKED_HINT}\n${text}` : text;
 });
 
 function fmt(bytes: number): string {
@@ -66,13 +70,13 @@ function progressText(downloaded: number, total: number | null): string {
         :label="`返答待ち ${waitingCount}`"
       />
       <UTooltip
-        v-if="workspacePath"
+        v-if="workspacePath || lanBlocked"
         :text="brokerText"
       >
         <span class="flex items-center gap-1 text-xs" data-testid="messenger-status">
           <span
             class="size-2 rounded-full"
-            :class="broker?.connected && !broker.lan_blocked_by_relaunch ? 'bg-green-400' : 'bg-amber-400'"
+            :class="broker?.connected && !lanBlocked ? 'bg-green-400' : 'bg-amber-400'"
           />
           <span class="text-cork-muted">messenger</span>
         </span>
