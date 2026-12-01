@@ -35,13 +35,17 @@ test("stand-in 子 process: ready で connect が済み、子が出した messag
   c.onMessage((m) => {
     got.push(m);
   });
-  await c.connect();
-  for (let i = 0; i < 50 && got.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
-  assert.equal(got.length, 1);
-  assert.equal(got[0].from_name, "other");
-  assert.equal(got[0].text, "hi");
-  assert.ok(logs.some((l) => l.includes("alpha-cap") && l.includes("note")));
-  await c.close();
+  try {
+    await c.connect();
+    // stdout の message と stderr の note は別 pipe で届く順が不定。両方を待つ。
+    for (let i = 0; i < 100 && (got.length === 0 || !logs.some((l) => l.includes("note"))); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(got.length, 1);
+    assert.equal(got[0].from_name, "other");
+    assert.equal(got[0].text, "hi");
+    assert.ok(logs.some((l) => l.includes("alpha-cap") && l.includes("note")));
+  } finally {
+    await c.close();
+  }
 });
 
 test("stand-in 子 process: ready の前に子が終了したら connect は reject する", async () => {
