@@ -486,3 +486,31 @@ test("知らせ: 承認済み・却下・取り消しだけ cap へ知らせる�
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("範囲が空の center（sidecar の形）: 鍵の要求は 403 のまま。desktop の種類で認証済みの呼び出しだけ mcp の鍵を得られ、desktop の鍵は渡さない", async () => {
+  const dir = await tmp();
+  const clientKeys = await createClientKeys(join(dir, "client-keys.json"), () => {});
+  const approvals = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+  const core = createCore();
+  const events = createEventHub();
+  const config = parseConfig({}, "/tmp/c.json");
+  const services = { config, core, events, approvals, log: () => {} } as unknown as GraphqlServices;
+  const h = await startHttpServer({ createServer: () => { throw new Error("unused"); }, graphql: createGraphqlHandler(services, () => {}), clientKeys, keyRange: createRangeCheck([]), port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {} });
+  const url = `http://127.0.0.1:${h.port}${KEY_PATH}`;
+  const post = (body?: unknown, auth?: string) => fetch(url, { method: "POST", ...(auth ? { headers: { authorization: `Bearer ${auth}` } } : {}), ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+  try {
+    assert.equal((await post({ kind: "mcp" })).status, 403, "認証なし");
+    assert.equal((await post({ kind: "mcp" }, "nope")).status, 403);
+    assert.equal((await post({ kind: "desktop" }, TOKEN)).status, 403, "desktop の鍵は範囲の外へ渡さない");
+    assert.equal((await post(undefined, TOKEN)).status, 403);
+    const r = await post({ kind: "mcp" }, TOKEN);
+    assert.equal(r.status, 200);
+    const { key } = (await r.json()) as { key: string };
+    assert.equal(clientKeys.identify(`Bearer ${key}`)?.kind, "mcp");
+    // mcp の鍵では、さらに鍵を取れない（mcp は desktop の種類ではない）
+    assert.equal((await post({ kind: "mcp" }, key)).status, 403);
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

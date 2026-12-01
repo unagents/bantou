@@ -100,7 +100,7 @@ export function registerTools(
         },
       },
       ({ status, session }) =>
-        guard(() => json(approvals.list({ status: (status ?? ["asked"]) as never, ...(session ? { session } : {}) }))),
+        guard(() => json(approvals.list({ status: (status ?? ["asked"]) as never, ...(session ? { session } : {}) }).map(({ notifiedStatus: _n, ...rest }) => rest))),
     );
   }
 

@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { KEY_KINDS, KEY_PATH, type ClientKeys, type KeyKind } from "./client-keys.js";
-import { setClientIdentity, type ClientIdentity } from "./client-identity.js";
+import { clientIdentityOf, setClientIdentity, type ClientIdentity } from "./client-identity.js";
 import { LAUNCHER_HEADER, launcherMatches } from "./launcher.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -261,13 +261,19 @@ export async function startHttpServer(opts: {
       return;
     }
     const remote = req.socket.remoteAddress;
-    if (!opts.keyRange!(remote)) {
-      log(`鍵を渡さない: 接続元 ${remote ?? "?"} は設定した IP の範囲の外`);
-      sendJson(res, 403, { error: "forbidden" });
-      return;
-    }
     const kind = await readKeyKind(req, res);
     if (!kind) return;
+    if (!opts.keyRange!(remote)) {
+      // 範囲の外でも、desktop の種類で認証済みの呼び出し（今の token・desktop の鍵・起動元）には、権限の低い mcp の鍵だけ渡す
+      // （範囲が空の sidecar の形でも desktop が MCP 用の snippet の鍵を得られる。何も広げず、利用者の操作も足さない。approval-via-center.md 8.2）
+      if (kind === "mcp" && externalAuthOk(req) && clientIdentityOf(req)?.kind === "desktop") {
+        // 下で発行する
+      } else {
+        log(`鍵を渡さない: 接続元 ${remote ?? "?"} は設定した IP の範囲の外`);
+        sendJson(res, 403, { error: "forbidden" });
+        return;
+      }
+    }
     const key = await opts.clientKeys!.issue(kind);
     log(`鍵を渡した: 接続元 ${remote ?? "?"} 種類=${kind}`);
     sendJson(res, 200, { key }, { "cache-control": "no-store" });
