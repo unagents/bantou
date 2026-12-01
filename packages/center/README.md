@@ -152,7 +152,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 | `remote_send`（session 向けのみ） | `server`, `model?`, `prompt` | `{ remote_id, server, model, sent: true }` |
 | `remote_create`（session 向けのみ） | 同上 | `remote_send` の互換の別名（同じ処理） |
 | `worker_reply` | `server`, `session_id`, `order`, `content?` | `{ server, session_id, order, sent: true }`。session 向け・外向けの両方 |
-| `remote_stop`（session 向けのみ） | `server` | `{ remote_id, server, sent: true, forgotten }` |
+| `remote_stop`（session 向けのみ） | `server` | `{ remote_id, server, sent, forgotten, note? }`。server の名前が、center が今つないでいる broker の表に居ない時（server が止まっている・broker から一時的に外れている・名前が変わった）は、stop は送れないが控えは消す（`sent: false, forgotten: true`。`note` に訳と、今 登録されている server の名前と host）。この時 worker は止めていない。server が同じ名前で戻ったら、もう一度 `remote_stop` を送れば止められる |
 | `remote_list` | `owner?`（外向け。無ければ全件）。session 向けは `include_out_of_scope?` | `RemoteView[]`: `remote_id`, `session`, `server`, `serverName`, `server_label`, `state`, `finishedAt?`, `model`, `createdAt`, `owners` |
 | `remote_wait` | `remote_id?`（`<parent-id>@<server>`）, `server?`, `timeout_sec?`（既定 600、上限 1800）, `owner?`（外向けのみ） | `RemoteView`。timeout なら `state: "running"` のまま |
 | `rc_list` | なし | `RcStatus[]` |
@@ -232,6 +232,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 - **master-cap への知らせ**: 起動時は指示文の部品 `master-cap-role` に「使う server の範囲」の節を出す（範囲の指定がある時だけ。範囲が変わったら部品の version を上げる）。範囲を変えた時（`session_settings_update`）は、その session の master-cap へ messenger の push で新旧の範囲を知らせる（指示文への反映は次の起動）。`remote_list` は範囲の指定がある時、配列の先頭に `{ scope: { servers, out_of_scope_caps, note } }` を 1 件足す。`remote_send` / `worker_reply` / `remote_stop` / `remote_list` の道具の説明にも範囲を書く。
 - **一覧**: `remote_list`（session 向け）は、範囲の指定がある時、範囲外の server の cap を**既定で出さない**（`include_out_of_scope: true` で出す。他の session の cap はどちらでも出ない）。`task_status` と外向けの `remote_list`（`/mcp`）は範囲で絞らない。desktop の session 画面は今までどおり。center 設定画面の server 一覧は center 全体の全 server を出す。
 - **server が見つからない時**: 候補は範囲内の server だけ（`server が見つからない: <指定>（範囲内の候補: …）`）。範囲が 1 つなら `remote_send` は `server` を省ける。
+- **server の名前が変わった時**: server の名前（`bantou-server-<key>`）は、機械の ID と name prefix から毎回作る（保存しない）。server・host の再起動、npm の更新、作業 dir の作り直しでは変わらない。変わるのは、機械の ID が変わった時（OS の入れ直し、VM・container の作り直し、Linux の `/etc/machine-id` の作り直し）、`--name-prefix`（か config の `namePrefix`）を変えた時、別の機械に入れ直した時。center は、古い名前と新しい名前を同じ server として扱わない（名前で相手が決まる）。手当ては 3 つ: (1) 宛先が agent-messenger に居ない時、`remote_send` / `worker_reply` の error に、今 登録されている server の名前と host が出る。新しい名前を指して送り直す。この一覧は範囲（`servers`）で絞らず全件を出し、範囲外の行に「範囲外。利用者が設定で選び直すまで送れない」の印を付ける（新しい名前は範囲の外に在るので、絞ると見つけられない。範囲で候補を絞る他の所の例外）。(2) 古い名前の控えは、古い名前を指した `remote_stop` で消す（stop は送れないので `sent: false`。控えは消える。worker は止めていない。「居ない」は broker の表に居ない事で、server が broker から一時的に外れているだけの時も同じ。同じ名前で戻ったら、もう一度 `remote_stop` を送れば止められる）。(3) `settings.servers` に古い名前が在る時は、設定の「使う server」で外し（「今は見つかっていない」の行）、新しい名前を選ぶ。
 - **互換**: `servers` の無い旧形式の settings は未設定（全部）として読む。壊れた値（配列でない）も未設定として読み、全 server を止めない。
 
 ## claude の解決

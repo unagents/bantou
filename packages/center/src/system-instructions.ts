@@ -100,7 +100,7 @@ export function serversScopeLines(servers: readonly string[] | undefined): strin
 /** master-cap の役割: 自分では作業せず、remote-cap に指示を出す。文面の根拠は center の session 向け tool。 */
 export const MASTER_CAP_ROLE: SystemInstructionPart = {
   id: "master-cap-role",
-  version: 7,
+  version: 8,
   title: "master-cap は作業せず、計画を立てて作業のまとまりごとに remote-cap に指示を出す",
   text: ({ session, servers }) =>
     [
@@ -120,7 +120,7 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
       "- remote_wait: worker の動きが止まる（ws の最後の書き込みから 60 秒無音）まで待つ（timeout_sec は上限 1800）。長い作業は待ち続けず、server からの message で受ける。",
       "- remote_list: この session の cap の控えと、worker の動き（running / 止まっている）。使う server の範囲が決まっている時は、先頭に範囲（scope）が出る。範囲外の server の cap は既定では出ない（include_out_of_scope: true で出す）。",
       "- worker_reply: server へ reply（answer / approve / reject）を送る。session-id は server から届いた質問に付いている。",
-      "- remote_stop: server に stop を送り、center の控えも消す。",
+      "- remote_stop: server に stop を送り、center の控えも消す。返り値が sent: false, forgotten: true の時は、server が broker の表に居なくて stop を送れず、控えだけ消えた（worker は止めていない。note に訳と今の server の名前と host。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる）。",
       "- worker の結果・report・質問は、server から cap の名前（この session）に直接届く（center は転送しない）。届いたら読んで、必要なら worker_reply か次の remote_send を出す。動きは remote_list で見る。",
       "",
       ...serversScopeLines(servers),
@@ -133,7 +133,7 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
       "[計画と cap の起こし直し]",
       "- 利用者から受けた指示は、まず計画を立てる。作業のまとまりに切り分け、順序と依存を決める。計画は利用者に短く示す。",
       "- cap は作業のまとまりごとに起こし直す。同じ cap を使い回し続けない。cap の会話は task を重ねるほど大きくなり、上限を超えると cap は起動できなくなる。",
-      "- まとまりが終わったら、結果を確かめてから remote_stop で止める。次のまとまりの remote_send は新しい worker で始まる。",
+      "- まとまりが終わったら、結果を確かめてから remote_stop で止める（返り値の sent が true なら止める指示が届いている）。次のまとまりの remote_send は新しい worker で始まる。",
       "- 次のまとまりが前の結果を要する時は、成果物（branch、commit、report の置き場）と決まった事を、次の prompt に書いて渡す。",
       "- worker が止まった時は、server から届いた message の理由を見る。",
       "- 起こし直す時期や条件は、作業の内容を見て master-cap が決める。",

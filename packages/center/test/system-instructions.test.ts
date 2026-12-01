@@ -36,7 +36,10 @@ test("master-cap-role: session 名が入り、作業は remote-cap に回す旨�
   assert.ok(t.includes("動きは remote_list で見る"));
   assert.ok(t.includes("server から cap の名前（この session）に直接届く（center は転送しない）"));
   assert.ok(!t.includes("remote_delete"));
-  assert.equal(MASTER_CAP_ROLE.version, 7);
+  // v8: remote_stop の返り値 sent: false, forgotten: true の読み方（控えだけ消えた。worker は止めていない）
+  assert.ok(t.includes("sent: false, forgotten: true の時は、server が broker の表に居なくて stop を送れず、控えだけ消えた（worker は止めていない"));
+  assert.ok(t.includes("もう一度 remote_stop を送れば止められる"));
+  assert.equal(MASTER_CAP_ROLE.version, 8);
 });
 
 test("master-cap-availability: 2 つ目に並び、いつでも受けられる・remote_send・background・turn を塞がない旨がある。label は master-cap-availability@2", () => {
@@ -60,7 +63,7 @@ test("buildSystemInstructions: 出力で master-cap-availability の文面が ma
 });
 
 test("describeSystemInstructions: 既定は 6 件（base-spec, role, availability, memory, coordinator, resession の順）。memory・coordinator は条件付きだと title で分かる", () => {
-  assert.deepEqual(describeSystemInstructions().map((d) => `${d.id}@${d.version}`), ["base-spec@1", "master-cap-role@7", "master-cap-availability@2", "memory@1", "coordinator@4", "resession@3"]);
+  assert.deepEqual(describeSystemInstructions().map((d) => `${d.id}@${d.version}`), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2", "memory@1", "coordinator@4", "resession@3"]);
   assert.ok(describeSystemInstructions()[3]!.title.includes("設定がある session だけ"));
   assert.ok(describeSystemInstructions()[4]!.title.includes("統括の MCP の server"));
 });
@@ -70,9 +73,9 @@ test("memory@1: memory 設定がある session だけに付く。context / recal
   assert.ok(!MEMORY_USAGE.title.includes("\n"));
   const t = MEMORY_USAGE.text({ session: "s", memory: true });
   for (const w of ["mcp__memory__", "context", "recall", "起動した時", "判断する前", "自動で渡す", "自分では書き込み"]) assert.ok(t.includes(w), w);
-  assert.deepEqual(applicableParts({ session: "s" }).map(partLabel), ["base-spec@1", "master-cap-role@7", "master-cap-availability@2"]);
-  assert.deepEqual(applicableParts({ session: "s", memory: false }).map(partLabel), ["base-spec@1", "master-cap-role@7", "master-cap-availability@2"]);
-  assert.deepEqual(applicableParts({ session: "s", memory: true }).map(partLabel), ["base-spec@1", "master-cap-role@7", "master-cap-availability@2", "memory@1"]);
+  assert.deepEqual(applicableParts({ session: "s" }).map(partLabel), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2"]);
+  assert.deepEqual(applicableParts({ session: "s", memory: false }).map(partLabel), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2"]);
+  assert.deepEqual(applicableParts({ session: "s", memory: true }).map(partLabel), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2", "memory@1"]);
 });
 
 test("buildSystemInstructions: memory 無しの出力は base + role + availability のみ。memory ありは末尾に memory@1 が空行区切りで付く", () => {
@@ -106,8 +109,8 @@ test("buildSystemInstructions: 部品を順に空行で結合。空の部品は�
 });
 
 test("master-cap-role v3: 受けた指示の計画を立て、作業のまとまりごとに cap を起こし直す・まとまりが終わったら閉じる旨があり、数値の決まりは書かない", () => {
-  assert.equal(MASTER_CAP_ROLE.version, 7);
-  assert.equal(partLabel(MASTER_CAP_ROLE), "master-cap-role@7");
+  assert.equal(MASTER_CAP_ROLE.version, 8);
+  assert.equal(partLabel(MASTER_CAP_ROLE), "master-cap-role@8");
   const t = MASTER_CAP_ROLE.text({ session: "s" });
   for (const w of ["[計画と cap の起こし直し]", "計画を立てる", "作業のまとまりごとに起こし直す", "使い回し続けない", "remote_stop で止める", "新しい worker", "master-cap が決める"]) assert.ok(t.includes(w), w);
   const section = t.slice(t.indexOf("[計画と cap の起こし直し]"), t.indexOf("[自分でしてよいこと]"));

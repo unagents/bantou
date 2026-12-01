@@ -415,10 +415,109 @@ test("center-info: address の変化は既存の見直し（summaryCheckMs）に
     now = undefined;
     await new Promise((r) => setTimeout(r, 40));
     assert.equal(s.calls.length, 2);
+    // 全部の送信が失敗した（繋がった後に broker が切れている）時は、知らせた事にしない。送れるようになった後の見直しで送り直す
     s.failWith("send failed");
     now = CENTER;
     await new Promise((r) => setTimeout(r, 40));
-    assert.equal(s.calls.length, 2, "送れなかった分は送り直さない（値の要る送り直しは持たない）");
+    assert.equal(s.calls.length, 2, "失敗している間は届かない");
+    assert.equal(s.logs.filter((l) => l.includes("次の見直しで送り直す")).length, 1, "送り直しの間、同じ log を繰り返さない");
+    assert.equal(s.logs.filter((l) => l.includes("center-info を送れない")).length, 1);
+    s.failWith(undefined);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(s.calls.slice(2), [{ op: "center-info", server: "srv-a", arg: CENTER }], "送れるようになったら 1 回だけ送り直す");
+    assert.equal(s.logs.filter((l) => l.includes("center-info の送り直しを終えた（成功 1 / 失敗 0）")).length, 1);
+  } finally {
+    s.manager.close();
+  }
+});
+
+test("center-info: broker が答えた上での失敗（名前の重複など）が続いても送り直さない。log は 1 回", async () => {
+  const s = setup({ initial: [rec("pm1", "srv-a")], center: () => CENTER, summaryCheckMs: 5 });
+  try {
+    s.failWith('Failed to send: Name "srv-a" is ambiguous (2 peers)');
+    await s.manager.restore();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.logs.filter((l) => l.includes("center-info を送る（起動時）")).length, 1);
+    assert.equal(s.logs.filter((l) => l.includes("center-info を送れない: to=srv-a")).length, 1);
+    assert.equal(s.logs.filter((l) => l.includes("broker は答えた") && l.includes("送り直さない")).length, 1);
+    assert.equal(s.logs.filter((l) => l.includes("次の見直しで送り直す")).length, 0);
+    s.failWith(undefined);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(s.calls, [], "送り直していない");
+  } finally {
+    s.manager.close();
+  }
+});
+
+test("center-info: 送り直しを終える回が失敗（broker が答えた）なら、成功 0 / 失敗 1 と失敗した server を log に出す", async () => {
+  const s = setup({ initial: [rec("pm1", "srv-a")], center: () => CENTER, summaryCheckMs: 5 });
+  try {
+    s.failWith("fetch failed");
+    await s.manager.restore();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.logs.filter((l) => l.includes("次の見直しで送り直す")).length, 1);
+    assert.equal(s.logs.filter((l) => l.includes("center-info を送れない")).length, 1, "送り直しの間は繰り返さない");
+    s.failWith('Failed to send: Peer "srv-a" not found (no id or name matches)');
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.logs.filter((l) => l.includes("center-info の送り直しを終えた（成功 0 / 失敗 1）")).length, 1);
+    assert.equal(s.logs.filter((l) => l.includes("center-info を送れない: to=srv-a") && l.includes("not found")).length, 1);
+    assert.deepEqual(s.calls, []);
+  } finally {
+    s.manager.close();
+  }
+});
+
+test("center-info: 送り直しの途中で address が前の物へ戻る・候補が無くなると、送り直しを止める。次の変化の log は黙らない", async () => {
+  const B: CenterEndpoint = { ...CENTER, hosts: ["10.9.9.9"] };
+  const C: CenterEndpoint = { ...CENTER, hosts: ["10.7.7.7"] };
+  let now: CenterEndpoint | undefined = CENTER;
+  const s = setup({ initial: [rec("pm1", "srv-a")], center: () => now, summaryCheckMs: 5 });
+  const changes = (): number => s.logs.filter((l) => l.includes("center-info を送る（address の変化）")).length;
+  try {
+    await s.manager.restore();
+    await tick();
+    assert.equal(s.calls.length, 1);
+    // A → B が全滅（broker に届かない）→ A に戻る
+    s.failWith("fetch failed");
+    now = B;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(changes(), 1);
+    now = CENTER;
+    await new Promise((r) => setTimeout(r, 40));
+    s.failWith(undefined);
+    now = C;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(changes(), 2, "A に戻った後の変化は log に出る");
+    assert.deepEqual(s.calls.slice(1), [{ op: "center-info", server: "srv-a", arg: C }]);
+    // C → B が全滅 → 候補が無くなる → 戻る
+    s.failWith("fetch failed");
+    now = B;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(changes(), 3);
+    now = undefined;
+    await new Promise((r) => setTimeout(r, 40));
+    s.failWith(undefined);
+    now = B;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(changes(), 4, "候補が無くなった後の変化は log に出る");
+    assert.deepEqual(s.calls.slice(2), [{ op: "center-info", server: "srv-a", arg: B }]);
+  } finally {
+    s.manager.close();
+  }
+});
+
+test("center-info: 全部の失敗が「宛先が居ない」（broker には届いている）なら送り直さない", async () => {
+  let now: CenterEndpoint | undefined = CENTER;
+  const s = setup({ initial: [rec("pm1", "srv-a")], center: () => now, summaryCheckMs: 5 });
+  try {
+    s.failWith('Failed to send: Peer "srv-a" not found (no id or name matches)');
+    await s.manager.restore();
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(s.logs.filter((l) => l.includes("center-info を送る（起動時）")).length, 1, "見直しのたびに送り直さない");
+    assert.equal(s.logs.filter((l) => l.includes("次の見直しで送り直す")).length, 0);
+    s.failWith(undefined);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.deepEqual(s.calls, [], "address が変わるまで送らない");
   } finally {
     s.manager.close();
   }
