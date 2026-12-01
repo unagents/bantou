@@ -150,16 +150,41 @@ const INIT = {
 const MCP_HEADERS = { "content-type": "application/json", accept: "application/json, text/event-stream", ...AUTH };
 
 /** Host を差し替えて POST する（fetch は Host を上書きできない）。 */
-function rawPost(port: number, headers: Record<string, string>, body: string): Promise<{ status: number; text: string }> {
+// server が上限超過で応答して接続を切っても、client が body を書き続けて EPIPE / ECONNRESET になる事がある
+// （OS・Node の版で起きやすさが違う）。応答を受け取れたら、その後の書き込みの error は握って応答を返す。
+function postTolerant(
+  opts: { port: number; path: string; headers: Record<string, string> },
+  body: string | Buffer,
+): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, path: "/mcp", method: "POST", headers }, (res) => {
-      const chunks: Buffer[] = [];
+    let status: number | undefined;
+    const chunks: Buffer[] = [];
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      resolve({ status: status ?? 0, text: Buffer.concat(chunks).toString("utf8") });
+    };
+    const req = request({ host: "127.0.0.1", port: opts.port, path: opts.path, method: "POST", headers: opts.headers }, (res) => {
+      status = res.statusCode ?? 0;
       res.on("data", (c: Buffer) => chunks.push(c));
-      res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", finish);
+      res.on("error", finish); // 応答は受け取り済み。本文の途中切断は無視
+      res.on("close", finish);
     });
-    req.on("error", reject);
+    req.on("error", (e) => {
+      if (status !== undefined) return finish(); // 応答の後の書き込み error（EPIPE / ECONNRESET）は握る
+      if (!settled) {
+        settled = true;
+        reject(e);
+      }
+    });
     req.end(body);
   });
+}
+
+function rawPost(port: number, headers: Record<string, string>, body: string): Promise<{ status: number; text: string }> {
+  return postTolerant({ port, path: "/mcp", headers }, body);
 }
 
 test("http: 外部 Host / Origin は 403、正規の Host（localhost 含む）は通る", async () => {
@@ -238,18 +263,7 @@ test("http: 上限超過のボディは 413（応答してから切断）", asyn
     const r = await rawPost(h.port, { ...MCP_HEADERS, host: `127.0.0.1:${h.port}`, "content-length": String(Buffer.byteLength(big)) }, big);
     assert.equal(r.status, 413);
     // Content-Length 無し（chunked）でも 413
-    const chunked = await new Promise<number>((resolve, reject) => {
-      const req = request(
-        { host: "127.0.0.1", port: h.port, path: "/mcp", method: "POST", headers: { ...MCP_HEADERS, "transfer-encoding": "chunked" } },
-        (res) => {
-          res.resume();
-          resolve(res.statusCode ?? 0);
-        },
-      );
-      req.on("error", reject);
-      req.write(big);
-      req.end();
-    });
+    const chunked = (await postTolerant({ port: h.port, path: "/mcp", headers: { ...MCP_HEADERS, "transfer-encoding": "chunked" } }, big)).status;
     assert.equal(chunked, 413);
   } finally {
     await h.close();
@@ -642,7 +656,10 @@ async function bootAttach(log: (m: string) => void = () => {}) {
       headers: { ...auth, ...(type ? { "content-type": type } : {}) },
       body: body as BodyInit,
     });
-  return { ...b, ws, post, done: async () => { await b.h.close(); await rm(ws, { recursive: true, force: true }); } };
+  // 上限超過など、server が応答して切断する body 用。fetch は書き込み中の EPIPE / ECONNRESET で reject するので使わない
+  const postTolerantBig = async (name: string, body: Buffer, type: string): Promise<{ status: number }> =>
+    postTolerant({ port: b.h.port, path: `/sessions/${name}/attachments`, headers: { ...AUTH, "content-type": type, "content-length": String(body.length) } }, body);
+  return { ...b, ws, post, postTolerantBig, done: async () => { await b.h.close(); await rm(ws, { recursive: true, force: true }); } };
 }
 
 test("添付: 保存して {path,bytes,type} を返し、連番が進み、型ごとの拡張子になる。log に本文を残さない", async () => {
@@ -695,7 +712,7 @@ test("添付: 型違い・中身が画像でない・空・サイズ超過・未
     assert.equal((await t.post("s1", JPG, "image/png")).status, 415); // 宣言と中身が違う
     assert.equal((await t.post("s1", Buffer.alloc(0), "image/png")).status, 400);
     const big = Buffer.concat([PNG, Buffer.alloc(20 * 1024 * 1024 - PNG.length + 1)]);
-    assert.equal((await t.post("s1", big, "image/png")).status, 413);
+    assert.equal((await t.postTolerantBig("s1", big, "image/png")).status, 413);
     const exact = Buffer.concat([PNG, Buffer.alloc(20 * 1024 * 1024 - PNG.length)]);
     assert.equal((await t.post("s1", exact, "image/png")).status, 201);
     assert.equal((await t.post("nope", PNG, "image/png")).status, 404);
