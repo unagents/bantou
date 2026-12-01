@@ -1,7 +1,7 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
 import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, Q_CENTER_LAUNCHER, Q_CENTER_SETTINGS, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
-import type { CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterParsedConnect, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
+import type { CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
 
@@ -31,7 +31,6 @@ export const centerMcpSnippets = (bind: string, port: number, token: string) =>
   getTransport().invoke<CenterConnectSnippets & { key?: string }>("center_connect_snippets", { bind, port, token, kind: "mcp" });
 
 /** Read a pasted connection snippet (either format) into URL and token. Rejects with a readable message. */
-export const centerParseConnect = (text: string) => getTransport().invoke<CenterParsedConnect>("center_parse_connect", { text });
 
 export const centerStatus = () => getTransport().invoke<CenterStatus>("center_status");
 
