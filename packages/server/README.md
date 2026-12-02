@@ -91,7 +91,7 @@ npx bantou --config <path>
 
 - 手元で動く stdio の道具だけ。`command`（必須・空でない文字列）、`args`（文字列の配列、既定 `[]`）、`env`（文字列値のオブジェクト、既定 `{}`）、`targets`（`"cap"` / `"worker"` の重複なし非空配列、既定は両方）。`url` / `headers` など他のキーは拒否する。鍵を要する接続はここでは扱わない（center が持つ）。
 - `<name>` は英数字・`_`・`-` のみで `__` を含まない。`bantou`（server 自身の MCP）と同名は config の読込時に拒否する（既存を優先）。
-- `targets` に含めた側の `logs/mcp.json` にだけ載り、その側の `--allowedTools` に `mcp__<name>` を足す。含めない側には載らない。`env` を含みうるので `mcp.json` は mode 0600 で書く。
+- `targets` に含めた側の MCP の定義（`--mcp-config` に渡す JSON の文字列）にだけ載り、その側の `--allowedTools` に `mcp__<name>` を足す。含めない側には載らない。定義は file にせず起動の引数で渡すので、`env` に書いた値も引数に出て、同じ host の `ps` で読める（決定 D9 のとおり。手当ては無い）。
 - 設定を変えたら server の再起動で反映（次の cap / worker の起動から）。
 
 ## workspace レイアウト
@@ -108,12 +108,11 @@ npx bantou --config <path>
   <cap の名前>/                      cap の path（cap の名前 = launch の parent-id）
     state.json                       その cap の worker の記録（worker ごとに 1 項目。server が書く・読む。0600）
     jsonl/<worker-id>.jsonl          worker の claude の生出力（起こし直しでも同じ file に追記）
-    <worker-id>/                     worker の dir（claude の cwd。起こし直しも同じ dir）
-      logs/mcp.json                  worker の MCP 設定（0600）
-      logs/system-prompt.md          worker の system prompt
+    <worker-id>/                     worker の dir（claude の cwd。起こし直しも同じ dir。server はこの中に何も置かない）
 ```
 
 - 起動時に `<workspace>` が無ければ作る。cap の path・worker の dir・`jsonl/` は launch の時に作る。
+- worker の MCP の定義と system prompt は file にせず、起動の引数で直接渡す（`--mcp-config <JSON の文字列>`・`--append-system-prompt <文>`。新規・resume とも同じ）。
 - cap の名前（launch の `parent-id`）は `[A-Za-z0-9_-]+`。合わない launch は launch として扱わず無視する（log: `無視(parent-id が cap の名前の形でない)`）。cap の名前は重ならない前提で、重なりの手当ては無い。
 - `worker_id` は `w-<hex 10 桁>`（`[A-Za-z0-9_-]+`）。
 - server は worker に `TMPDIR` を渡さず、`tmp/` も作らない（server の env の `TMPDIR` は、他の env と同じくそのまま通る）。
