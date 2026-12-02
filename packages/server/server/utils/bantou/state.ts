@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isCenterEndpoint, isSchemaDiscovery, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { capDir, capStateFile, isValidCapName, isValidWorkerId, workerDir } from "./paths";
 
 /**
@@ -24,6 +24,8 @@ export interface WorkerState {
   schema?: SchemaDiscovery;
   /** launch の model。省略されたら無し（--model を付けない）。 */
   model?: string;
+  /** launch の workerArgs（reply の起こし直しで同じ引数を付ける）。launch に無ければ無し。 */
+  worker_args?: string[];
   last_started_at: string | null;
   last_finished_at: string | null;
 }
@@ -50,6 +52,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     (o.center_name !== undefined && !isString(o.center_name)) ||
     (o.center !== undefined && !isCenterEndpoint(o.center)) ||
     (o.model !== undefined && !isString(o.model)) ||
+    (o.worker_args !== undefined && !isWorkerArgs(o.worker_args)) ||
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
@@ -65,6 +68,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     ...(o.center !== undefined ? { center: o.center } : {}),
     ...(o.schema !== undefined ? { schema: o.schema } : {}),
     ...(o.model !== undefined ? { model: o.model } : {}),
+    ...(o.worker_args !== undefined ? { worker_args: o.worker_args } : {}),
     last_started_at: o.last_started_at,
     last_finished_at: o.last_finished_at,
   };

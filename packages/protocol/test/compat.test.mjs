@@ -9,6 +9,8 @@ import * as old from "./fixtures/v2.0.0/guards.js";
 import { MESSENGER_PROTOCOL as OLD_PROTOCOL } from "./fixtures/v2.0.0/server.js";
 import * as old21 from "./fixtures/v2.1.0/guards.js";
 import { MESSENGER_PROTOCOL as OLD21_PROTOCOL } from "./fixtures/v2.1.0/server.js";
+import * as old22 from "./fixtures/v2.2.0/guards.js";
+import { MESSENGER_PROTOCOL as OLD22_PROTOCOL } from "./fixtures/v2.2.0/server.js";
 
 const center = { hosts: ["192.168.1.200", "100.64.0.1"], port: 7910, token: "derived" };
 const ws = now.centerWsUrl(center, center.hosts[0]);
@@ -115,7 +117,55 @@ test("新しい server（2.2.0）× 旧い center（2.1.0）: Authorization つ�
   }
 });
 
-test("版: 今は 2.2.0。2.1.0 とは isProtocolCompatible では別（minor が違う）。判定を使う所は無い", () => {
-  assert.equal(now.MESSENGER_PROTOCOL.version, "2.2.0");
+test("版: 2.1.0 と 2.2.0 は isProtocolCompatible では別（minor が違う）。判定を使う所は無い", () => {
   assert.equal(now.isProtocolCompatible("2.1.0", "2.2.0"), false);
+});
+
+// 2.2.0 → 2.3.0（launch の workerArgs。利用者の決定 D60）。「旧い server」は 2.2.0 の時点の build（test/fixtures/v2.2.0/。origin/develop 3ca7580 の dist をそのまま置いた物）で読む。
+const schema22 = { type: "http", url: "http://192.168.1.200:7910/mcp/schemas" };
+const workerArgs = ["--settings", '{"a":1}', "--verbose"];
+
+test("fixture は 2.2.0 の定義そのもの（hash が versions.json の 2.2.0 と一致する）", () => {
+  const dir = new URL("./fixtures/v2.2.0/", import.meta.url);
+  const manifest = JSON.parse(readFileSync(new URL("protocol.json", dir), "utf8"));
+  const doc = readFileSync(new URL("PROTOCOL.md", dir), "utf8");
+  const canonical = (v) => (v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`);
+  const hash = createHash("sha256").update(canonical({ manifest, doc })).digest("hex");
+  const versions = JSON.parse(readFileSync(new URL("../messenger/versions.json", import.meta.url), "utf8"));
+  assert.equal(OLD22_PROTOCOL.version, "2.2.0");
+  assert.equal(hash, versions["2.2.0"]);
+});
+
+test("旧い server（2.2.0）× 新しい center（2.3.0）: workerArgs 入りの launch を launch として読む（workerArgs は使わずに捨てる）", () => {
+  const launch = { ...base, center, schema: schema22, workerArgs };
+  const got = old22.parseServerMessage(JSON.stringify(launch));
+  assert.ok(got && old22.isLaunchMessage(got), "2.2.0 の server は workerArgs 入りの launch を launch と見なす（additionalProperties: true）");
+  // 2.2.0 の定義の必須項目が全部在る
+  const manifest = JSON.parse(readFileSync(new URL("./fixtures/v2.2.0/protocol.json", import.meta.url), "utf8"));
+  for (const k of manifest.messages.launch.required) assert.ok(k in launch, k);
+  assert.equal(manifest.messages.launch.properties.workerArgs, undefined, "2.2.0 の定義は workerArgs を知らない");
+});
+
+test("新しい server（2.3.0）× 旧い center（2.2.0）: workerArgs の無い launch を launch として読み、workerArgs は無いまま。ほかの message も同じ形", () => {
+  const launch = { ...base, center, schema: schema22 };
+  assert.ok(old22.isLaunchMessage(launch));
+  const got = now.parseServerMessage(JSON.stringify(launch));
+  assert.ok(got && now.isLaunchMessage(got));
+  assert.equal(got.workerArgs, undefined);
+  for (const m of [
+    { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": "pm1-cap" },
+    { protocol: "bantou", callType: "reply", order: "answer", "session-id": "s", content: "a" },
+    { protocol: "bantou", callType: "reply", order: "approve", "session-id": "s" },
+    { protocol: "bantou", callType: "reply", order: "reject", "session-id": "s" },
+    { protocol: "bantou", callType: "status", order: "server-info" },
+    { protocol: "bantou", callType: "status", order: "center-info", center },
+    { protocol: "bantou", callType: "status", order: "center-info" },
+  ]) {
+    assert.equal(Boolean(old22.parseServerMessage(JSON.stringify(m))), Boolean(now.parseServerMessage(JSON.stringify(m))), m.order);
+  }
+});
+
+test("版: 今は 2.3.0。2.2.0 とは isProtocolCompatible では別（minor が違う）。判定を使う所は無い", () => {
+  assert.equal(now.MESSENGER_PROTOCOL.version, "2.3.0");
+  assert.equal(now.isProtocolCompatible("2.2.0", "2.3.0"), false);
 });

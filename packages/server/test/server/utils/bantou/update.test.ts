@@ -119,6 +119,23 @@ test("pending（protocol 2.2.0）: schema は headers の有無を問わず残�
   });
 });
 
+test("pending（protocol 2.3.0）: workerArgs は自己更新の再起動をまたいで残す（無い待ちは無いまま）。形の違う workerArgs の待ちは外す", async () => {
+  await withWs(async (ws) => {
+    const workerArgs = ["--settings", "{\"a\":1}"];
+    const items = [
+      { kind: "launch", input: { ...input(ws, "w-a"), workerArgs } },
+      { kind: "launch", input: input(ws, "w-b") },
+      { kind: "launch", input: { ...input(ws, "w-c"), workerArgs: "--verbose" } },
+      { kind: "launch", input: { ...input(ws, "w-d"), workerArgs: [1] } },
+    ];
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(ws, PENDING_FILE), JSON.stringify({ jobs: items }));
+    const r = await takePending(ws);
+    assert.deepEqual(r.jobs.map((j) => [j.input.workerId, j.input.workerArgs]), [["w-a", workerArgs], ["w-b", undefined]]);
+    assert.equal(r.skipped, 2);
+  });
+});
+
 test("pending: 新しい path の作り方（<workspace>/<parent-id>/<worker の id>/）で照合する。旧い workers/<id>/ の待ち・parent-id と合わない dir・不正な parent-id の待ちは捨てる", async () => {
   await withWs(async (ws) => {
     const { writeFile } = await import("node:fs/promises");

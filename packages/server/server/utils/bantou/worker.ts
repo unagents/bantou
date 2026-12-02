@@ -61,6 +61,8 @@ export interface WorkerRunInput {
   schema?: SchemaDiscovery;
   /** 省略されたら --model を付けない。 */
   model?: string;
+  /** launch の workerArgs（claude の extraArgs の後ろに付ける）。reply の起こし直しでは state の物。省略されたら付けない。 */
+  workerArgs?: string[];
   mode: RunMode;
   /** new はこの id で作る。resume はこの id を --resume する。 */
   sessionId: string;
@@ -130,6 +132,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         ...(centerNow() !== undefined ? { center: centerNow() } : {}),
         ...(input.schema !== undefined ? { schema: input.schema } : {}),
         model: input.model,
+        ...(input.workerArgs !== undefined ? { worker_args: input.workerArgs } : {}),
         last_started_at: startedAt,
         last_finished_at: null,
       };
@@ -161,6 +164,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         disallowedTools: config.session.disallowedTools,
         capBashSandbox: config.session.capBashSandbox,
         extraArgs: config.session.extraArgs,
+        ...(input.workerArgs !== undefined ? { workerArgs: input.workerArgs } : {}),
         model: input.model,
         timeoutMs: config.session.timeoutMs,
         // 起こし直しでも同じ file に追記する（cap の path の jsonl/<worker の id>.jsonl）
@@ -225,6 +229,8 @@ export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): Wo
     ...(st.center !== undefined ? { center: st.center } : {}),
     ...(st.schema !== undefined ? { schema: st.schema } : {}),
     ...(st.model !== undefined ? { model: st.model } : {}),
+    // 起こし直しでも launch の時の workerArgs を付ける（launch の後に画面の値を変えても、その worker の引数は変えない）
+    ...(st.worker_args !== undefined ? { workerArgs: st.worker_args } : {}),
     mode: "resume",
     sessionId: st.session_id,
     prompt,

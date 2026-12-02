@@ -71,6 +71,11 @@ export interface LaunchMessage extends MessageBase {
   center?: unknown;
   /** Where the center's schema server is. Optional. */
   schema?: SchemaDiscovery;
+  /**
+   * Arguments the server adds to the worker's claude (2.3.0), as-is, after its own extraArgs and before `--model`,
+   * `--session-id` / `--resume` and `--`. Optional; absent means none (a 2.2.0 center). Each item is one argument.
+   */
+  workerArgs?: string[];
 }
 
 /** center -> server: stop the workers of the cap `parent-id`. */

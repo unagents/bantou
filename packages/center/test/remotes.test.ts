@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CenterEndpoint, SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { createRemoteManager, type RemoteManager, type RemoteRecord } from "../src/remotes.js";
+import { launchWorkerArgsOf } from "../src/worker-args.js";
 import type { LaunchInput, ReplyInput, ServerLink } from "../src/server-link.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
 
@@ -57,7 +58,7 @@ function memStore(initial: RemoteRecord[] = []) {
   };
 }
 
-function setup(o: { initial?: RemoteRecord[]; servers?: Record<string, string[] | undefined>; ws?: string | undefined; schema?: SchemaDiscovery; center?: () => CenterEndpoint | undefined; summaryCheckMs?: number } = {}) {
+function setup(o: { initial?: RemoteRecord[]; servers?: Record<string, string[] | undefined>; ws?: string | undefined; schema?: SchemaDiscovery; center?: () => CenterEndpoint | undefined; workerArgs?: () => string[] | undefined; summaryCheckMs?: number } = {}) {
   let t = 1_000_000;
   const clock = { now: () => t, advance: (ms: number) => void (t += ms) };
   const tracker = createWorkerTracker({ now: clock.now, silentMs: 60_000 });
@@ -74,6 +75,7 @@ function setup(o: { initial?: RemoteRecord[]; servers?: Record<string, string[] 
     wsUrl: () => ("ws" in o ? o.ws : WS),
     ...(o.schema !== undefined ? { schema: () => o.schema } : {}),
     ...(o.center !== undefined ? { center: o.center } : {}),
+    ...(o.workerArgs !== undefined ? { workerArgs: o.workerArgs } : {}),
     serversOf: (owner) => o.servers?.[owner],
     memoryEvents: { task: (s, x) => void memoryCalls.push(`task:${s}:${x.capId}:${x.goal}`), reply: (s, x) => void memoryCalls.push(`reply:${s}:${x.capId}:${x.workerId}:${x.text}`) },
     onSummaryChange: (s) => void events.push(s),
@@ -114,6 +116,35 @@ test("send: schema の指し先が在れば launch に載せる（無ければ s
   await n.manager.restore();
   await n.manager.send({ owner: "pm1", server: "bantou-server-aaaaaaaaaa", prompt: "do it" });
   assert.equal("schema" in (n.calls.find((c) => c.op === "launch") as { arg: object }).arg, false);
+});
+
+test("send（protocol 2.3.0）: center 共通の設定の workerArgs（引数に分けた物）を launch に載せる。無ければ載せない。launch ごとに引き直す。分けられない値は launch を送らず error", async () => {
+  let value: string | undefined = "--settings '{\"a\":1}' --verbose";
+  const s = setup({ workerArgs: () => launchWorkerArgsOf(value) });
+  await s.manager.restore();
+  await s.manager.send({ owner: "pm1", server: "bantou-server-aaaaaaaaaa", prompt: "do it" });
+  const launches = () => s.calls.filter((c) => c.op === "launch") as Array<{ arg: Record<string, unknown> }>;
+  assert.deepEqual(launches()[0]!.arg, { parentId: "pm1-cap", prompt: "do it", ws: WS, workerArgs: ["--settings", "{\"a\":1}", "--verbose"] });
+  // 設定を変えれば、次の launch から変わる（server を出し直さない）
+  value = "--add-dir \"/a b\"";
+  await s.manager.send({ owner: "pm1", server: "bantou-server-aaaaaaaaaa", prompt: "do it" });
+  assert.deepEqual(launches()[1]!.arg.workerArgs, ["--add-dir", "/a b"]);
+  // 空・空白だけ・無しは項目ごと載せない
+  for (const v of ["", "   ", undefined]) {
+    value = v;
+    await s.manager.send({ owner: "pm1", server: "bantou-server-aaaaaaaaaa", prompt: "do it" });
+    assert.equal("workerArgs" in launches().at(-1)!.arg, false, JSON.stringify(v));
+  }
+  // 閉じていない引用符は launch を送らない
+  value = "--settings '{";
+  const before = launches().length;
+  await assert.rejects(s.manager.send({ owner: "pm1", server: "bantou-server-aaaaaaaaaa", prompt: "do it" }), /workerArgs/);
+  assert.equal(launches().length, before);
+  // workerArgs を渡さない manager（省略）は載せない
+  const n = setup();
+  await n.manager.restore();
+  await n.manager.send({ owner: "pm1", server: "bantou-server-aaaaaaaaaa", prompt: "do it" });
+  assert.equal("workerArgs" in (n.calls.find((c) => c.op === "launch") as { arg: object }).arg, false);
 });
 
 test("send: 同じ session × server は 1 件のまま（model は最後の launch の値）。別 server は別の控え", async () => {

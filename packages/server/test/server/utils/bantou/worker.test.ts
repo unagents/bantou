@@ -569,3 +569,43 @@ test("worker: 同じ cap の worker を並行に起こしても、cap の state.
     await r.cleanup();
   }
 });
+
+test("worker（protocol 2.3.0）: launch の workerArgs を claude に渡し、state.json に持ち、reply の起こし直しでも同じ workerArgs を付ける", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "1 回目" }), { extraArgs: ["--x"] });
+  try {
+    const workerArgs = ["--settings", "{\"a\":1}", "--add-dir", "/a b"];
+    await createWorkerJob(r.deps, { ...r.input, workerArgs }, "launch").start();
+    const first = r.runs[0] as ClaudeRunOptions;
+    assert.deepEqual(first.extraArgs, ["--x"]);
+    assert.deepEqual(first.workerArgs, workerArgs);
+    assert.deepEqual((await readState(r.input))?.worker_args, workerArgs);
+    const again = await resumeOf(r.input, "A案で");
+    assert.ok(again);
+    assert.deepEqual(again.workerArgs, workerArgs);
+    await createWorkerJob(r.deps, again, "reply").start();
+    const second = r.runs[1] as ClaudeRunOptions;
+    assert.equal(second.mode, "resume");
+    assert.deepEqual(second.workerArgs, workerArgs);
+    assert.deepEqual(second.extraArgs, ["--x"]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker（protocol 2.3.0）: workerArgs の無い launch（旧い center）は今までどおり。claude に workerArgs を渡さず、state.json にも起こし直しにも無い", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "1 回目" }));
+  try {
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    assert.equal((r.runs[0] as ClaudeRunOptions).workerArgs, undefined);
+    const st = await readState(r.input);
+    assert.ok(st);
+    assert.equal("worker_args" in st, false);
+    const again = await resumeOf(r.input, "続き");
+    assert.ok(again);
+    assert.equal("workerArgs" in again, false);
+    await createWorkerJob(r.deps, again, "reply").start();
+    assert.equal((r.runs[1] as ClaudeRunOptions).workerArgs, undefined);
+  } finally {
+    await r.cleanup();
+  }
+});

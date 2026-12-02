@@ -141,6 +141,20 @@ test("launch: schema があれば本文に入る（guard を通る）。無け�
   await link.close();
 });
 
+test("launch（protocol 2.3.0）: workerArgs があれば本文に文字の配列のまま入る（guard を通る）。無ければ workerArgs を入れない", async () => {
+  const { link, client } = setup();
+  await link.connect();
+  const workerArgs = ["--settings", "{\"a\":1}", ""];
+  await link.launch("srv", { parentId: "pm1-cap", prompt: "p", ws: "ws://h/ws/worker", workerArgs });
+  await link.launch("srv", { parentId: "pm1-cap", prompt: "p", ws: "ws://h/ws/worker" });
+  const a: unknown = JSON.parse(client.sent[0]!.text);
+  const b = JSON.parse(client.sent[1]!.text) as Record<string, unknown>;
+  assert.ok(isLaunchMessage(a));
+  assert.deepEqual((a as { workerArgs: unknown }).workerArgs, workerArgs);
+  assert.equal("workerArgs" in b, false);
+  await link.close();
+});
+
 test("launch: 宛先は server の名前そのまま。本文は 1 つの JSON（invoke / launch）で、meta = bantou protocol", async () => {
   const { link, client } = setup();
   await link.connect();
@@ -157,7 +171,7 @@ test("launch: 宛先は server の名前そのまま。本文は 1 つの JSON�
   await link.close();
 });
 
-test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.2.0）", async () => {
+test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.3.0）", async () => {
   const { link, client } = setup();
   await link.connect();
   const center = { hosts: ["192.168.1.200", "fd00::5"], port: 7910, token: "derived" };
@@ -169,8 +183,8 @@ test("2.1.0: launch に center を載せる（ws は載せたまま）。center-
   assert.deepEqual(info!.body, { protocol: "bantou", callType: "status", order: "center-info", center });
   assert.ok(isServerMessage(info!.body));
   assert.equal(info!.to, "srv");
-  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.2.0" });
-  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.2.0" });
+  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.3.0" });
+  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.3.0" });
   await link.close();
 });
 

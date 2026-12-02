@@ -1,6 +1,6 @@
 {
   "name": "bantou",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "bantou protocol v2. center to server: launch, stop (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version (to the sender of server-info), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
   "messages": {
     "launch": {
@@ -40,6 +40,11 @@
             }
           },
           "additionalProperties": true
+        },
+        "workerArgs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional. Arguments the server adds to the worker's claude as-is (each item is one argument), after the server's own extra arguments and before --model, --session-id / --resume and --. Absent means none."
         }
       },
       "additionalProperties": true

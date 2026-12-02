@@ -20,7 +20,7 @@ const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers mem
 
 export const Q_SESSIONS = `query Sessions { sessions { reachable reason sessions { ${SESSION_FIELDS} } } }`;
 export const Q_SESSION_SETTINGS = `query SessionSettings($name: String!) { sessionSettings(name: $name) { ${SETTINGS_FIELDS} } }`;
-const CENTER_SETTINGS_FIELDS = "instructions addDirs outputStyle guardrailSchemas openspecUrl mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
+const CENTER_SETTINGS_FIELDS = "instructions addDirs outputStyle guardrailSchemas openspecUrl workerArgs mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
 
 export const Q_CENTER_INFO = "query CenterInfo { centerInfo { workspace } }";
 export const Q_CENTER_SETTINGS = `query CenterSettings { centerSettings { ${CENTER_SETTINGS_FIELDS} } }`;

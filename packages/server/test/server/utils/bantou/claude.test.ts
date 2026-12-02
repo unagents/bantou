@@ -442,3 +442,49 @@ process.stdout.write(JSON.stringify({type:"result",subtype:"success",is_error:fa
     }
   });
 });
+
+test("claude: workerArgs（launch の画面の引数）は extraArgs の直後、--model・--session-id / --resume・-- の前に付く（new / resume）", () => {
+  const S = "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}";
+  for (const mode of ["new", "resume"] as const) {
+    const args = buildClaudeArgs({
+      ...base,
+      mode,
+      mcpConfig: "{}",
+      jsonSchema: "{}",
+      extraArgs: ["--x", "1"],
+      workerArgs: ["--settings", "{\"a\":1}", "--verbose"],
+      model: "opus",
+    });
+    assert.deepEqual(args, [
+      "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
+      "--settings", S, "--setting-sources", "project,local",
+      "--mcp-config", "{}", "--json-schema", "{}",
+      "--x", "1",
+      "--settings", "{\"a\":1}", "--verbose",
+      "--model", "opus",
+      mode === "new" ? "--session-id" : "--resume", "sid-1", "--", "do it",
+    ]);
+    // 後勝ち: 値を 1 つしか持てない --settings は、画面の値（後ろ）が server の値（前）より後に在る
+    const settings = args.flatMap((a, i) => (a === "--settings" ? [i] : []));
+    assert.equal(settings.length, 2);
+    assert.equal(args[settings[1] + 1], "{\"a\":1}");
+    assert.ok(settings[1] > args.indexOf("--x"), "extraArgs の後ろ");
+    // --model は workerArgs の後ろ（launch の model が勝つ）。-- の後ろには何も付けない
+    assert.ok(args.indexOf("--model") > args.lastIndexOf("--verbose"));
+    assert.deepEqual(args.slice(args.indexOf("--") + 1), ["do it"]);
+  }
+});
+
+test("claude: workerArgs の --model は launch の model に負ける（launch の model が後ろ）。model が無ければ workerArgs の --model が残る", () => {
+  const withModel = buildClaudeArgs({ ...base, workerArgs: ["--model", "sonnet"], model: "opus" });
+  const ms = withModel.flatMap((a, i) => (a === "--model" ? [withModel[i + 1]] : []));
+  assert.deepEqual(ms, ["sonnet", "opus"]);
+  const noModel = buildClaudeArgs({ ...base, workerArgs: ["--model", "sonnet"] });
+  assert.deepEqual(noModel.flatMap((a, i) => (a === "--model" ? [noModel[i + 1]] : [])), ["sonnet"]);
+});
+
+test("claude: workerArgs が無い・空の配列なら、今までと同じ引数", () => {
+  const before = buildClaudeArgs({ ...base, extraArgs: ["--x"], model: "m" });
+  assert.deepEqual(buildClaudeArgs({ ...base, extraArgs: ["--x"], model: "m", workerArgs: [] }), before);
+  assert.deepEqual(buildClaudeArgs({ ...base, extraArgs: ["--x"], model: "m", workerArgs: undefined }), before);
+});

@@ -130,6 +130,8 @@ export const typeDefs = /* GraphQL */ `
     guardrailSchemas: JSON
     """ openspec-mcp の URL。あれば全 session に openspec の MCP を自動で渡す。 """
     openspecUrl: String
+    """ worker の claude に足す引数（1 行の文字のまま）。launch の時に center が空白で分け（'…'・"…" の囲みは 1 つの引数）、server は extraArgs の後ろに付ける。 """
+    workerArgs: String
     mcpServers: JSON
     memory: JSON
     projectMemory: JSON
@@ -145,6 +147,8 @@ export const typeDefs = /* GraphQL */ `
     outputStyle: String
     """ openspec-mcp の URL（http / https の絶対 URL）。"" または null で消す。 """
     openspecUrl: String
+    """ worker の claude に足す引数（1 行の文字のまま）。"" または null で消す。閉じていない引用符は error。 """
+    workerArgs: String
     """ 名前ごとにマージ（定義は丸ごと置き換え）。名前の値 null でその schema を消し、guardrailSchemas 自体が null で全部消す。 """
     guardrailSchemas: JSON
     mcpServers: JSON

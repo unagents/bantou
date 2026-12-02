@@ -72,6 +72,7 @@ npx bantou --config <path>
 | `session.allowedTools` | 任意 | `[]` | 空でなければ `--allowedTools` に渡す。文字列の配列 |
 | `session.disallowedTools` | 任意 | `[]` | 空でなければ `--disallowedTools` に渡す。文字列の配列 |
 | `session.extraArgs` | 任意 | `[]` | `--` の前にそのまま付ける追加引数。文字列の配列。`--settings` の後ろに並ぶため、同じ指定が重なれば extraArgs が後勝ち。server は worker の起動に `--settings` を 1 つ付ける（remember の plugin を無効・sandbox の設定。`session.capBashSandbox` の行）。extraArgs に別の `--settings` を入れると、後に在る方が効き、server が付けた設定は効かなくなる（server は extraArgs の中身を見ない。弾きも混ぜもしない）。この「後に在る `--settings` が効き、前の物は効かない」は確かめていない |
+| （launch の `workerArgs`） | — | — | 設定 file の項目ではない。center の画面（center 共通の設定「worker の claude に足す引数」）で書いた引数が、launch の `workerArgs`（protocol 2.3.0、文字の配列）で届く。extraArgs の直後、`--model`・`--session-id` / `--resume`・`--` の前に付く（同じ指定が重なれば workerArgs が extraArgs に後勝ちし、launch の model が workerArgs の `--model` に後勝ちする）。reply の起こし直しでも、その worker を launch した時の workerArgs を付ける（cap の `state.json` の `worker_args`）。server は中身を見ない（弾きも混ぜもしない）。2.2.0 までの center の launch には無く、その時は付けない |
 | `session.capBashSandbox` | 任意 | `false` | server が起こす worker の `claude -p` の Bash sandbox。`false` は `--settings` に `{"sandbox":{"enabled":false}}` を入れて切る（新規・resume とも）。`true` は入れず、sandbox は project・local の設定のまま（user の settings.json の sandbox は読まれず効かない。sandbox が有効だと、sandbox 下の Bash が起動した子は、その Bash を持つ claude の終了で消える。この実測は server が cap を起こしていた時の物で、worker で同じ事が起きるかは実測していない）。真偽値。どちらの時も `--settings` には `{"enabledPlugins":{"remember@claude-plugins-official":false}}` が入り、worker に remember の plugin（cwd に `.remember/` を書く）を効かせない（D54。worker の起動に `--setting-sources project,local` を付けるので、user の設定（`CLAUDE_CONFIG_DIR` の settings.json）の plugin・hook・設定は worker に効かない。project と local の設定の値は file のまま効く） |
 | `session.env` | 任意 | `{}` | spawn する claude に追加で渡す環境変数。文字列値のオブジェクト。bantou-server 自身の環境変数に上書きで合成する |
 | `extraMcp` | 任意 | `{}` | cap / worker に追加で載せる手元の stdio MCP の道具。`{ "<name>": { "command", "args", "env", "targets" } }`（下記「追加の MCP（extraMcp）」） |
@@ -130,7 +131,7 @@ npx bantou --config <path>
 
 ## protocol 登録
 
-- 接続後に `setProtocol(<protocol dir>)` で bantou protocol（name `bantou`、version は `packages/protocol/messenger/protocol.json` の通り）を登録する。ログ: `protocol 登録: bantou@2.2.0 hash=...`。終了時に `unsetProtocol`（`protocol 解除`）。
+- 接続後に `setProtocol(<protocol dir>)` で bantou protocol（name `bantou`、version は `packages/protocol/messenger/protocol.json` の通り）を登録する。ログ: `protocol 登録: bantou@2.3.0 hash=...`。終了時に `unsetProtocol`（`protocol 解除`）。
 - protocol dir は npm package の `protocol/`（`scripts/copy-protocol.mjs` が `../protocol/messenger/` をコピー。build / dev / e2e / prepack の先頭で実行、`packages/server/protocol` は git 管理外）。`bin/bantou.mjs` が `NUXT_BANTOU_PROTOCOL_DIR`（runtimeConfig `bantou.protocolDir`）に設定する。
 - 登録に失敗しても致命にしない。ログに出して従来の名前待受（peer `bantou-server`）で続ける。
 - 受信 message の `meta.protocol` が `bantou` なら処理、meta 無しは旧形式として処理、他 protocol は無視（`無視(他 protocol)`）。返信は送信元の peer id へ `meta: {protocol: "bantou", version}` 付きで返す。

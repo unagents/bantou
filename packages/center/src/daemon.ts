@@ -46,6 +46,7 @@ import { expandEnvRefs } from "./mcp-server-def.js";
 import { createApprovals } from "./approvals.js";
 import { createApprovalNotifier } from "./approval-notify.js";
 import { capSessionName } from "./session-name.js";
+import { launchWorkerArgsOf } from "./worker-args.js";
 
 /** 強制終了の猶予に足す余裕（stop は SIGTERM 待ち stopGraceMs の後、SIGKILL 待ちで最大 5 秒）。 */
 const HARD_EXIT_MARGIN_MS = 5_000;
@@ -239,6 +240,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     center: () => (httpPort === null || !config.token ? undefined : centerEndpointOf({ bind: args.bind, port: httpPort, workerToken: workerTokenOf(config.token), ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),
     // launch の schema（schema server /mcp/schemas の指し先。host は ws と同じ元、port は http の port）。値は log に出さない
     schema: () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort }),
+    // launch の workerArgs（center 共通の設定 workerArgs を引数に分けた物。launch ごとに引くので、画面で変えれば server を出し直さずに次の launch から効く）
+    workerArgs: () => launchWorkerArgsOf(sessions.getCenterSettings().settings.workerArgs),
     store: createJsonListStore(join(stateDir, "remotes.json"), log),
     log,
     onSummaryChange: (name) => events.publish({ reason: "remote", name }),
