@@ -50,3 +50,8 @@ export function buildServerName(machineId: string, prefix?: string): string {
   if (prefix === undefined) return base;
   return `${assertNamePrefix(prefix, "name prefix")}-${base}`;
 }
+
+/** 登録する名前を決める。prefix は起動 option（--name-prefix）が config の namePrefix より優先。機械の ID が読めない・prefix が不正なら投げる（起動しない）。 */
+export function resolveServerName(opts: { machineId?: () => string; optionPrefix?: string; configPrefix?: string }): string {
+  return buildServerName((opts.machineId ?? readMachineId)(), opts.optionPrefix ?? opts.configPrefix);
+}

@@ -1,10 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { hostname, loadavg } from "node:os";
-import { join } from "node:path";
-import { startBroker } from "@unagents/messenger-broker";
-import { createMessengerClient } from "@unagents/messenger-client";
-import type { InboundMessage, MessengerClient } from "@unagents/messenger-client";
+import { loadavg } from "node:os";
+import type { InboundMessage } from "@unagents/messenger-client";
 import {
   MESSENGER_PROTOCOL,
   PROTOCOL_NAME,
@@ -19,7 +16,7 @@ import { availableCpus, loadConfig } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
 import { type McpListener } from "./mcp";
-import { buildServerName, readMachineId } from "./name";
+import type { MessengerPort } from "./messenger";
 import { isValidCapName, workerDir } from "./paths";
 import { replyPrompt } from "./prompts";
 import { clearPending, takePending } from "./pending";
@@ -192,7 +189,10 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
   return { handle };
 }
 
-/** 起動済みの daemon。stop は実行中の claude・peer・broker を止める（プロセス終了は呼び出し側）。 */
+/**
+ * 起動済みの daemon。stop は実行中の claude を止め、記録を書き、protocol を外し、受信を外し、/mcp を閉じる。
+ * agent-messenger の登録の解除（client の close）と broker の停止は、口と broker の持ち主が stop の後に行う（プロセス終了も呼び出し側）。
+ */
 export interface Daemon {
   stop(): Promise<void>;
   /** process の終了コード。 */
@@ -203,22 +203,18 @@ export interface Daemon {
 
 /** daemon が使う外部資源。/mcp の listener は Nitro の h3App が要るので plugin から渡す。 */
 export interface DaemonDeps {
+  /** agent-messenger の口（名前・送信・protocol・受信・接続の状態）。client と broker の持ち主は呼び出し側。 */
+  messenger: MessengerPort;
   /** bantou protocol 定義（protocol.json を含む dir）。空なら protocol 登録を行わず名前待受のみ。 */
   protocolDir?: string;
   startMcp: (opts: { port: number; bind: string }) => Promise<McpListener>;
   /** 自分の npm 版（server-info の答え）。未指定は "unknown"（答えない）。 */
   serverVersion?: string;
-  /** 名前の prefix（起動 option --name-prefix）。config の namePrefix より優先する。 */
-  namePrefix?: string;
-  /** 機械の ID の読み方（テストで差し替える）。 */
-  machineId?: () => string;
   /** CPU 数と 1 分の負荷平均（テストで差し替える）。 */
   cpus?: () => number;
   loadavg1?: () => number;
   /** claude の実行（テストで差し替える）。 */
   runner?: WorkerDeps["runner"];
-  /** agent-messenger の client の作り方（テストで差し替える）。 */
-  createClient?: typeof createMessengerClient;
   /** 自己更新の入れ替えのための終了を頼む（plugin の shutdown）。未指定なら自己更新は動かさない。 */
   requestExit?: (reason: string) => void;
   /** 最新版の見方（テストで差し替える。既定は npx）。 */
@@ -230,34 +226,14 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   log("起動");
   const config = await loadConfig(configPath, deps.cpus?.());
   log(`設定読込: ${configPath} (workspace=${config.workspace})`);
-  // 名前: 機械の ID が読めなければ起動しない
-  const prefix = deps.namePrefix ?? config.namePrefix;
-  const name = buildServerName((deps.machineId ?? readMachineId)(), prefix);
+  const messenger = deps.messenger;
+  const name = messenger.name;
   log(`名前: ${name}`);
   await mkdir(config.workspace, { recursive: true });
   // worker の記録（cap ごとの state.json）。この process の daemon・worker・bash の道具が同じ物を使う
   const states = stateStore(config.workspace, log);
 
-  const { port: wantPort, bind, discovery, token } = config.broker;
-  const broker = await startBroker({
-    port: wantPort,
-    bind,
-    token,
-    discovery: discovery === "on",
-    stateFile: join(config.workspace, "broker.json"),
-  });
-  log(`broker 起動: port=${broker.port} bind=${bind} discovery=${discovery} token=${token ? "有" : "無"} id=${broker.id}`);
-  if (!["127.0.0.1", "::1", "localhost"].includes(bind) && token === "") {
-    log(`警告: token 無しで ${bind} に bind。LAN から誰でも指示を送れる`);
-  }
-
-  let mcp: McpListener;
-  try {
-    mcp = await deps.startMcp(config.mcp);
-  } catch (e) {
-    await broker.close().catch(() => {});
-    throw e;
-  }
+  const mcp: McpListener = await deps.startMcp(config.mcp);
   const mcpUrl = `${brokerUrl(config.mcp.bind, mcp.port)}/mcp`;
   log(`mcp 起動: url=${mcpUrl} bind=${config.mcp.bind}`);
 
@@ -265,7 +241,6 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const queue = createWorkQueue({ maxParallel: config.session.maxParallel, cpus, loadavg1: deps.loadavg1 ?? (() => loadavg()[0] ?? 0), log });
   log(`worker の同時実行の上限: ${config.session.maxParallel}（cpus=${cpus()}、負荷平均が cpus を超えている間は新しく起こさない）`);
   const serverVersion = deps.serverVersion ?? "unknown";
-  let client!: MessengerClient;
   let protocolSet = false;
   let closing = false;
 
@@ -273,7 +248,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const centers = await loadCenterBook(config.workspace, log);
   // center への聞き直し（center-info、center 無し）と、覚えの置き換わりの知らせ（centers.ts の createCenterAsker。値は持たない）
   const asker = createCenterAsker({
-    send: (to) => (closing ? Promise.reject(new Error("停止中")) : client.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "pull", REPLY_META)),
+    send: (to) => (closing ? Promise.reject(new Error("停止中")) : messenger.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "pull", REPLY_META)),
     log,
   });
 
@@ -289,7 +264,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     mcpUrl: () => mcpUrl,
     // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は pull（本文は受け手が check_messages で読む。push は本文の長さに上限があるので使わない）
     sendToCap: async (to, body) => {
-      await client.send(to, JSON.stringify(body), "pull");
+      await messenger.send(to, JSON.stringify(body), "pull");
     },
     log,
   };
@@ -317,23 +292,17 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     },
     // center へは、送ってきた名前に返す（meta 付き）
     replyToSender: async (to, text) => {
-      await client.send(to, text, "pull", REPLY_META);
+      await messenger.send(to, text, "pull", REPLY_META);
     },
     log,
   });
 
   // 実行中の指示。claude の実行は数分かかるので全体は直列にしない
   const inflight = new Set<Promise<void>>();
+  let offMessage: (() => void) | undefined;
   try {
-    // 接続先は agent-messenger の通常の解決（env → config → UDP 発見 → ローカル fallback）に任せる。
-    // 同じ名前の登録で error が返ったら、別の名前にせず起動しない（connect / setProtocol の例外はそのまま起動失敗）
-    client = (deps.createClient ?? createMessengerClient)({
-      name,
-      summary: `${hostname()} ${config.workspace}`,
-      autoStartBroker: false,
-      log: (m) => log(`messenger: ${m}`),
-    });
-    client.onMessage((m) => {
+    // 受信を付けるのは dispatcher が出来てから（それより前に届いた物は broker / client に残り、付けた後に受ける）
+    offMessage = messenger.onMessage((m) => {
       // 入れ替えのための終了中（updater が restarting）は、届いた指示を捨てずに queue へ入れる（stop が file に持ち直す）。それ以外の停止中は受けない
       if (closing && !updater?.restarting()) return;
       const p: Promise<void> = dispatcher
@@ -342,19 +311,19 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
         .finally(() => inflight.delete(p));
       inflight.add(p);
     });
-    await client.connect();
-    log(`peer 登録: name=${name} id=${client.peer.id}`);
+    // 接続（broker の解決と名前の登録）は口の持ち主が行う。繋がらなければ起動しない（例外はそのまま起動失敗）
+    const via = await messenger.waitConnected();
+    log(`peer 登録: name=${name} ${via}`);
     if (deps.protocolDir) {
-      const info = await client.setProtocol(deps.protocolDir);
+      const info = await messenger.setProtocol(deps.protocolDir);
       protocolSet = true;
       log(`protocol 登録: ${info.name}@${info.version} hash=${info.hash} dir=${deps.protocolDir}`);
     } else {
       log("protocol 未指定のため登録しない（名前待受のみ）");
     }
   } catch (e) {
-    await client?.close().catch(() => {});
+    offMessage?.();
     await mcp.close().catch(() => {});
-    await broker.close().catch(() => {});
     throw e;
   }
   setBashWorkspace(config.workspace);
@@ -401,21 +370,24 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       await updater?.flush();
       await removeReadyFile(config.workspace).catch(() => {});
       if (protocolSet) {
-        await client.unsetProtocol().then(
+        await messenger.unsetProtocol().then(
           () => log("protocol 解除"),
           (e: unknown) => log(`protocol 解除失敗: ${e instanceof Error ? e.message : String(e)}`),
         );
       }
-      // 上の待ちの間に届いた指示も file に持ち直す（client を閉じる前の最後）
+      // 上の待ちの間に届いた指示も file に持ち直す（受信を外す前の最後）
+      await Promise.allSettled([...inflight]);
+      await updater?.flush();
+      // 受信を外す。この後の登録の解除（client の close）と broker の停止は口の持ち主が行う
+      offMessage?.();
+      offMessage = undefined;
+      // 外す直前に受けた分も持ち直す
       await Promise.allSettled([...inflight]);
       await updater?.flush();
       await centers.flush();
       await states.flush();
-      await client.close();
       await mcp.close();
       log("mcp 停止");
-      await broker.close();
-      log("broker 停止");
     } catch (e) {
       log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);
     }

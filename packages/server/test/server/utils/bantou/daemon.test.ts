@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toNodeListener, createApp, defineEventHandler, toWebRequest } from "h3";
-import type { InboundMessage } from "@unagents/messenger-client";
+import { createMessengerClient, type InboundMessage } from "@unagents/messenger-client";
 import { MESSENGER_PROTOCOL } from "@agent-hand/bantou-protocol";
 import {
   REPLY_META,
@@ -21,7 +21,9 @@ import {
   type DispatchDeps,
 } from "../../../../server/utils/bantou/daemon";
 import { handleMcpRequest, startMcpListener } from "../../../../server/utils/bantou/mcp";
-import { buildServerName } from "../../../../server/utils/bantou/name";
+import { startOwnBroker } from "../../../../server/utils/bantou/broker";
+import { clientPort, type MessengerPort } from "../../../../server/utils/bantou/messenger";
+import { buildServerName, resolveServerName } from "../../../../server/utils/bantou/name";
 import { workerDir } from "../../../../server/utils/bantou/paths";
 import { CENTERS_FILE } from "../../../../server/utils/bantou/centers";
 import type { ClaudeRunOptions, ClaudeRunResult } from "../../../../server/utils/bantou/claude";
@@ -525,12 +527,10 @@ else result({ lastType: "report", status: "success", content: "done: " + prompt 
 test("daemon 通し: launch → ask（message）→ answer → success（report）、server-info、stop、名前", { timeout: 120_000 }, async () => {
   const dir = await mkdtemp(join(realpathSync(tmpdir()), "bantou-daemon-e2e-"));
   const brokerPort = await freePort();
-  const saved = { ...process.env };
-  process.env.AGENT_MESSENGER_HOST = "127.0.0.1";
-  process.env.AGENT_MESSENGER_PORT = String(brokerPort);
-  process.env.AGENT_MESSENGER_DISCOVERY = "off";
   const peers: Peer[] = [];
   let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined;
+  let broker: Awaited<ReturnType<typeof startOwnBroker>> | undefined;
+  let client: ReturnType<typeof createMessengerClient> | undefined;
   try {
     const ws = join(dir, "ws");
     await mkdir(ws, { recursive: true });
@@ -550,11 +550,14 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
       }),
     );
     const app = createApp().use("/mcp", defineEventHandler((e) => handleMcpRequest(toWebRequest(e))));
+    // 口の持ち主（plugin の役）: 内蔵 broker を立て、名前で client を作って繋ぐ
+    broker = await startOwnBroker({ workspace: ws, broker: { port: brokerPort, bind: "127.0.0.1", discovery: "off", token: "" } }, () => {});
+    const portName = resolveServerName({ machineId: () => "machine-e2e", optionPrefix: "e2e" });
+    client = createMessengerClient({ env: { AGENT_MESSENGER_DISCOVERY: "off" }, name: portName, brokers: [`http://127.0.0.1:${brokerPort}`], autoStartBroker: false, log: () => {} });
     daemon = await startDaemon(configPath, {
+      messenger: clientPort(client, portName, client.connect()),
       protocolDir,
       serverVersion: "0.7.1",
-      namePrefix: "e2e",
-      machineId: () => "machine-e2e",
       cpus: () => 4,
       loadavg1: () => 0,
       startMcp: (o) => startMcpListener(toNodeListener(app), o),
@@ -678,54 +681,54 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
   } finally {
     for (const p of peers) await p.stop();
     await daemon?.stop();
-    process.env = saved;
+    await client?.close();
+    await broker?.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("daemon: 機械の ID を読めなければ起動しない（broker も立てない）", async () => {
+test("daemon: 名前は口の物を使い、broker は立てない（broker と登録は口の持ち主の物）", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-noid-"));
   try {
-    const configPath = join(dir, "config.json");
-    await writeFile(configPath, JSON.stringify({ workspace: join(dir, "ws"), broker: { port: 0, bind: "127.0.0.1", discovery: "off" }, mcp: { port: 0, bind: "127.0.0.1" } }));
-    await assert.rejects(
-      startDaemon(configPath, {
-        machineId: () => {
-          throw new Error("機械の ID を読めない（テスト）");
-        },
-        startMcp: async () => {
-          throw new Error("呼ばれない");
-        },
-      }),
-      /機械の ID を読めない/,
-    );
+    const f = fakePort({ name: "x-bantou-server-0123456789" });
+    const d = await startDaemon(await daemonConfig(dir), { messenger: f.port, startMcp: stubMcp });
+    assert.equal(d.name, "x-bantou-server-0123456789");
+    await d.stop();
     await assert.rejects(stat(join(dir, "ws", "broker.json")));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-/** agent-messenger の client の差し替え。connect が connectError を投げれば、同名の登録で error が返った時の形。 */
-function fakeClientFactory(opts: { connectError?: Error }): { create: NonNullable<DaemonDeps["createClient"]>; names: string[]; closed: () => boolean } {
-  const names: string[] = [];
-  let closed = false;
-  const create = ((o: { name?: string }) => {
-    names.push(o.name ?? "");
-    return {
-      peer: { id: "fake-id" },
-      onMessage: () => {},
-      connect: async () => {
-        if (opts.connectError) throw opts.connectError;
-      },
-      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
-      unsetProtocol: async () => {},
-      send: async () => {},
-      close: async () => {
-        closed = true;
-      },
-    };
-  }) as unknown as NonNullable<DaemonDeps["createClient"]>;
-  return { create, names, closed: () => closed };
+/** agent-messenger の口の差し替え。connectError を渡すと waitConnected が投げる（繋がらない時の形）。 */
+function fakePort(opts: { connectError?: Error; name?: string } = {}): {
+  port: MessengerPort;
+  handlers: Array<(m: InboundMessage) => void>;
+  sent: Array<{ to: string; text: string; delivery?: string; meta?: unknown }>;
+  offs: () => number;
+} {
+  const handlers: Array<(m: InboundMessage) => void> = [];
+  const sent: Array<{ to: string; text: string; delivery?: string; meta?: unknown }> = [];
+  let offs = 0;
+  const port: MessengerPort = {
+    name: opts.name ?? "bantou-server-test",
+    onMessage: (h) => {
+      handlers.push(h);
+      return () => {
+        offs++;
+        const i = handlers.indexOf(h);
+        if (i !== -1) handlers.splice(i, 1);
+      };
+    },
+    waitConnected: async () => {
+      if (opts.connectError) throw opts.connectError;
+      return "fake";
+    },
+    setProtocol: async () => ({ name: "bantou", version: MESSENGER_PROTOCOL.version, hash: "h" }),
+    unsetProtocol: async () => {},
+    send: async (to, text, delivery, meta) => void sent.push({ to, text, delivery, meta }),
+  };
+  return { port, handlers, sent, offs: () => offs };
 }
 
 async function daemonConfig(dir: string, extra: Record<string, unknown> = {}): Promise<string> {
@@ -739,39 +742,48 @@ async function daemonConfig(dir: string, extra: Record<string, unknown> = {}): P
 
 const stubMcp: DaemonDeps["startMcp"] = async () => ({ port: 1, close: async () => {} });
 
-test("daemon: 同じ名前の登録で error が返ったら起動しない（別の名前にしない・常駐しない）", async () => {
+test("daemon: broker に繋がらなければ起動しない（受信を外し、ready の合図を書かない）", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-dup-"));
   try {
-    const f = fakeClientFactory({ connectError: new Error("name already registered (テスト)") });
+    const f = fakePort({ connectError: new Error("broker に繋がらない (テスト)") });
+    let mcpClosed = false;
     await assert.rejects(
-      startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: f.create }),
-      /name already registered/,
+      startDaemon(await daemonConfig(dir), { messenger: f.port, startMcp: async () => ({ port: 1, close: async () => void (mcpClosed = true) }) }),
+      /broker に繋がらない/,
     );
-    assert.equal(f.names.length, 1, "名前を変えて作り直さない");
-    assert.ok(f.closed(), "client を閉じる");
+    assert.equal(f.handlers.length, 0, "受信を外す");
+    assert.ok(mcpClosed, "/mcp を閉じる");
     await assert.rejects(stat(join(dir, "ws", "server.ready")), "ready の合図は書かない");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("daemon: name-prefix は起動 option（deps.namePrefix）が設定 file より優先、どちらも無ければ prefix 無し", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-prefix-"));
+test("名前: name-prefix は起動 option が設定 file より優先、どちらも無ければ prefix 無し。機械の ID が読めなければ投げる", () => {
   const key = buildServerName("m", undefined);
+  assert.equal(resolveServerName({ machineId: () => "m", optionPrefix: "opt", configPrefix: "cfg" }), `opt-${key}`);
+  assert.equal(resolveServerName({ machineId: () => "m", configPrefix: "cfg" }), `cfg-${key}`);
+  assert.equal(resolveServerName({ machineId: () => "m" }), key);
+  assert.throws(
+    () =>
+      resolveServerName({
+        machineId: () => {
+          throw new Error("機械の ID を読めない（テスト）");
+        },
+      }),
+    /機械の ID を読めない/,
+  );
+});
+
+test("daemon: stop は受信を外す（登録の解除と broker の停止は口の持ち主が後で行う）", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-prefix-"));
   try {
-    const run = async (extra: Record<string, unknown>, namePrefix: string | undefined): Promise<string> => {
-      const f = fakeClientFactory({});
-      const d = await startDaemon(await daemonConfig(dir, extra), { machineId: () => "m", startMcp: stubMcp, createClient: f.create, ...(namePrefix !== undefined ? { namePrefix } : {}) });
-      try {
-        assert.deepEqual(f.names, [d.name]);
-        return d.name;
-      } finally {
-        await d.stop();
-      }
-    };
-    assert.equal(await run({ namePrefix: "cfg" }, "opt"), `opt-${key}`);
-    assert.equal(await run({ namePrefix: "cfg" }, undefined), `cfg-${key}`);
-    assert.equal(await run({}, undefined), key);
+    const f = fakePort({});
+    const d = await startDaemon(await daemonConfig(dir), { messenger: f.port, startMcp: stubMcp });
+    assert.equal(f.handlers.length, 1, "起動で受信を付ける");
+    await d.stop();
+    assert.equal(f.handlers.length, 0);
+    assert.equal(f.offs(), 1);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -785,19 +797,8 @@ test("daemon 自己更新: 新しい版を見て新しい launch を取り出さ
     console.log = (m?: unknown) => {
       logs.push(String(m));
     };
-    const handlers: Array<(m: unknown) => void> = [];
-    const clientFor = ((): NonNullable<DaemonDeps["createClient"]> =>
-      (() => ({
-        peer: { id: "fake-id" },
-        onMessage: (h: (m: unknown) => void) => {
-          handlers.push(h);
-        },
-        connect: async () => {},
-        setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
-        unsetProtocol: async () => {},
-        send: async () => {},
-        close: async () => {},
-      })) as unknown as NonNullable<DaemonDeps["createClient"]>)();
+    const f = fakePort({});
+    const handlers = f.handlers as unknown as Array<(m: unknown) => void>;
     const fail = { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
     const prompts1: string[] = [];
     let release!: () => void;
@@ -812,9 +813,8 @@ test("daemon 自己更新: 新しい版を見て新しい launch を取り出さ
     const exits: string[] = [];
     const configPath = await daemonConfig(dir, { session: { maxParallel: 1 }, update: { checkIntervalMs: 1000, maxWaitMs: 60_000 } });
     const d1 = await startDaemon(configPath, {
-      machineId: () => "m",
+      messenger: f.port,
       startMcp: stubMcp,
-      createClient: clientFor,
       serverVersion: "0.7.0",
       runner: runner1 as unknown as DaemonDeps["runner"],
       loadavg1: () => 0,
@@ -828,12 +828,13 @@ test("daemon 自己更新: 新しい版を見て新しい launch を取り出さ
         from_id: "c1",
         from_name: "center",
       });
-    send(handlers[0]!, "A");
+    const h0 = handlers[0]!;
+    send(h0, "A");
     for (let i = 0; i < 200 && prompts1.length === 0; i++) await sleep(50);
     assert.deepEqual(prompts1, ["A"]);
     // 更新の確認は 1 間隔（1 秒）の後。待ちに入った後に来た launch は取り出されない
     while (!logs.some((l) => l.includes("待っている（worker 1）"))) await sleep(50);
-    send(handlers[0]!, "B");
+    send(h0, "B");
     await sleep(150);
     assert.deepEqual(prompts1, ["A"]);
     assert.deepEqual(exits, []);
@@ -841,7 +842,7 @@ test("daemon 自己更新: 新しい版を見て新しい launch を取り出さ
     while (exits.length === 0) await sleep(50);
     // 入れ替えのための終了中に届いた launch も捨てず、file に持つ
     const stopping = d1.stop();
-    send(handlers[0]!, "C");
+    send(h0, "C");
     await stopping;
     console.log = origLog;
 
@@ -859,7 +860,7 @@ test("daemon 自己更新: 新しい版を見て新しい launch を取り出さ
         return fail;
       },
     };
-    const d2 = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: clientFor, serverVersion: "0.8.0", runner: runner2 as unknown as DaemonDeps["runner"], loadavg1: () => 0 });
+    const d2 = await startDaemon(configPath, { messenger: fakePort({}).port, startMcp: stubMcp, serverVersion: "0.8.0", runner: runner2 as unknown as DaemonDeps["runner"], loadavg1: () => 0 });
     while (prompts2.length < 2) await sleep(50);
     assert.deepEqual(prompts2, ["B", "C"]);
     await assert.rejects(stat(join(dir, "ws", "pending-jobs.json")));
@@ -878,27 +879,16 @@ test("daemon 自己更新: 待ちの途中で更新以外の停止が来たら�
     console.log = (m?: unknown) => {
       logs.push(String(m));
     };
-    const handlers: Array<(m: unknown) => void> = [];
-    const create = (() => ({
-      peer: { id: "fake-id" },
-      onMessage: (h: (m: unknown) => void) => {
-        handlers.push(h);
-      },
-      connect: async () => {},
-      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
-      unsetProtocol: async () => {},
-      send: async () => {},
-      close: async () => {},
-    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const f = fakePort({});
+    const handlers = f.handlers as unknown as Array<(m: unknown) => void>;
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const runner = { run: async () => (await gate, { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 }) };
     const exits: string[] = [];
     const configPath = await daemonConfig(dir, { update: { checkIntervalMs: 1000, maxWaitMs: 60_000 } });
     const d = await startDaemon(configPath, {
-      machineId: () => "m",
+      messenger: f.port,
       startMcp: stubMcp,
-      createClient: create,
       serverVersion: "0.7.0",
       runner: runner as unknown as DaemonDeps["runner"],
       loadavg1: () => 0,
@@ -953,17 +943,8 @@ test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch 
     // 前回の起動で覚えた center（address は今は届かない物）
     const stale = { hosts: ["127.0.0.1"], port: deadPort, token: "derived" };
     await writeFile(join(dir, "ws", CENTERS_FILE), JSON.stringify({ centers: { "center-1": stale } }));
-    const sent: Array<{ to: string; text: string; delivery?: string; meta?: unknown }> = [];
-    let handler: ((m: InboundMessage) => void) | undefined;
-    const create = (() => ({
-      peer: { id: "fake-id" },
-      onMessage: (h: (m: InboundMessage) => void) => void (handler = h),
-      connect: async () => {},
-      setProtocol: async () => ({ name: "bantou", version: MESSENGER_PROTOCOL.version, hash: "h" }),
-      unsetProtocol: async () => {},
-      send: async (to: string, text: string, delivery?: string, meta?: unknown) => void sent.push({ to, text, delivery, meta }),
-      close: async () => {},
-    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const f = fakePort({});
+    const sent = f.sent;
     // worker は、止めるまで動き続ける（tracker が繋ぐ間を作る）
     const finish: Array<() => void> = [];
     const runs: ClaudeRunOptions[] = [];
@@ -973,7 +954,7 @@ test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch 
         return new Promise((resolve) => finish.push(() => resolve({ ok: true, sessionId: o.sessionId, resultText: "", structuredOutput: { lastType: "report", status: "success", content: "x" } } as unknown as ClaudeRunResult)));
       },
     };
-    daemon = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: create, runner, cpus: () => 4, loadavg1: () => 0 });
+    daemon = await startDaemon(configPath, { messenger: f.port, startMcp: stubMcp, runner, cpus: () => 4, loadavg1: () => 0 });
     const asks = () => sent.filter((x) => x.to === "center-1" && JSON.parse(x.text).order === "center-info");
     const waitFor = async (f: () => boolean, what: string): Promise<void> => {
       const end = Date.now() + 15_000;
@@ -990,7 +971,7 @@ test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch 
 
     // 2. launch（center 入り）: 届かない候補と届く候補。届く方で ws が開く。ws 1 個（旧い形）は使わない
     const center = { hosts: ["127.0.0.1"], port: livePort, token: "derived token" };
-    const inbound = (body: unknown): void => handler!({ text: JSON.stringify(body), meta: { protocol: "bantou", version: "2.1.0" }, from_id: "id-1", from_name: "center-1", mode: "message" } as unknown as InboundMessage);
+    const inbound = (body: unknown): void => f.handlers[0]!({ text: JSON.stringify(body), meta: { protocol: "bantou", version: "2.1.0" }, from_id: "id-1", from_name: "center-1", mode: "message" } as unknown as InboundMessage);
     const launch = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "cap-1", prompt: "x", ws: `ws://127.0.0.1:${deadPort}/ws/worker?token=legacy` };
     inbound({ ...launch, center });
     await waitFor(() => upgrades.length === 1, "ws の接続");
@@ -1042,8 +1023,7 @@ test("daemon: 起動時に孤児の回収をしない（記録の session の cl
     dropStateStore(ws);
     const logs: string[] = [];
     console.log = (m?: unknown) => void logs.push(String(m));
-    const f = fakeClientFactory({});
-    d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: f.create });
+    d = await startDaemon(await daemonConfig(dir), { messenger: fakePort({}).port, startMcp: stubMcp });
     await sleep(300);
     console.log = origLog;
     for (const p of procs) assert.ok(alive(p.pid), `pid=${p.pid} は止めない`);
@@ -1067,7 +1047,7 @@ test("daemon: 起動時に孤児の回収をしない（記録の session の cl
 test("daemon: 新しい workspace には旧い workers/ を作らない", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-noworkers-"));
   try {
-    const d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: fakeClientFactory({}).create });
+    const d = await startDaemon(await daemonConfig(dir), { messenger: fakePort({}).port, startMcp: stubMcp });
     await d.stop();
     assert.ok((await stat(join(dir, "ws"))).isDirectory());
     await assert.rejects(access(join(dir, "ws", "workers")));
