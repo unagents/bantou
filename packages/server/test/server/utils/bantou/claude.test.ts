@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   buildClaudeArgs,
   buildWorkerSettings,
+  WORKER_SETTING_SOURCES,
   readResultDetails,
   readResultEnvelope,
   runClaude,
@@ -28,7 +29,7 @@ const base: ClaudeRunOptions = {
 test("claude: buildClaudeArgs new（ツール指定なし）", () => {
   assert.deepEqual(buildClaudeArgs(base), [
     "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
-    "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}",
+    "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}", "--setting-sources", "project,local",
     "--session-id", "sid-1", "--", "do it",
   ]);
 });
@@ -68,8 +69,24 @@ test("claude: --settings は new / resume とも既定で付き、id と -- の�
     });
     assert.ok(i < args.indexOf(mode === "new" ? "--session-id" : "--resume"));
     assert.ok(i < args.indexOf("--"));
-    // 値の直後は次のフラグ（extraArgs）で、可変長引数に飲まれない
-    assert.equal(args[i + 2], "--model");
+    // 値の直後は次のフラグ（--setting-sources、その後に extraArgs）で、可変長引数に飲まれない
+    assert.equal(args[i + 2], "--setting-sources");
+    assert.equal(args[i + 4], "--model");
+  }
+});
+
+test("claude: --setting-sources project,local は new / resume とも 1 つ付き、値は 1 要素。--settings の後・extraArgs の前", () => {
+  for (const mode of ["new", "resume"] as const) {
+    const args = buildClaudeArgs({ ...base, mode, allowedTools: ["Bash"], extraArgs: ["--model", "m"] });
+    assert.equal(args.filter((a) => a === "--setting-sources").length, 1);
+    const i = args.indexOf("--setting-sources");
+    assert.equal(args[i + 1], "project,local");
+    assert.equal(args[i + 1], WORKER_SETTING_SOURCES);
+    assert.equal(args.filter((a) => a === "--settings").length, 1);
+    assert.ok(args.indexOf("--settings") < i);
+    assert.ok(i < args.indexOf("--model"));
+    assert.ok(i < args.indexOf(mode === "new" ? "--session-id" : "--resume"));
+    assert.ok(i < args.indexOf("--"));
   }
 });
 
@@ -85,7 +102,7 @@ test("claude: buildClaudeArgs resume + ツール + extraArgs", () => {
     [
       "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
       "--allowedTools", "Bash", "Read", "--disallowedTools", "Edit",
-      "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}", "--model", "m",
+      "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}", "--setting-sources", "project,local", "--model", "m",
       "--resume", "sid-1", "--", "do it",
     ],
   );
@@ -284,7 +301,7 @@ test("claude: mcp-config（JSON の文字列）/ append-system-prompt（文）/ 
   assert.deepEqual(args, [
     "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
     "--allowedTools", "Bash", "mcp__bantou__report",
-    "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}",
+    "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}", "--setting-sources", "project,local",
     "--mcp-config", mcpConfig,
     "--append-system-prompt", prompt,
     "--model", "m",

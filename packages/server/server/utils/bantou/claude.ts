@@ -79,6 +79,9 @@ const SESSION_MISSING = "No conversation found with session ID";
 /** worker に効かせない plugin（D54。remember は cwd に .remember/ を書く）。他の plugin は file の設定のまま。 */
 export const WORKER_DISABLED_PLUGINS = { "remember@claude-plugins-official": false } as const;
 
+/** worker の `--setting-sources` の値（user を外す）。 */
+export const WORKER_SETTING_SOURCES = "project,local";
+
 /**
  * worker の `--settings` の値（JSON 1 つを argv の 1 要素として渡す）。
  * --settings は user・project・local の設定より上（managed より下）で、指定しない key は file の値のまま。
@@ -107,6 +110,9 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
     // --settings は値 1 つ。可変長引数（--allowedTools 等）の後でも次のフラグで区切れる。extraArgs の前に置き、同じ指定が extraArgs にあればそちらを後勝ちにする
     "--settings",
     buildWorkerSettings(o.capBashSandbox),
+    // user の設定（CLAUDE_CONFIG_DIR の settings.json）を読まない。project と local の設定、--settings の値は効く。値は 1 つ（"project,local"）
+    "--setting-sources",
+    WORKER_SETTING_SOURCES,
     // --mcp-config は可変長（<configs...>）。値の直後には必ず次のフラグ（--append-system-prompt / --json-schema / extraArgs / --model / --session-id）が来るので、そこで区切れる
     ...(o.mcpConfig ? ["--mcp-config", o.mcpConfig] : []),
     ...(o.appendSystemPrompt ? ["--append-system-prompt", o.appendSystemPrompt] : []),

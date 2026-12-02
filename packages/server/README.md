@@ -115,6 +115,7 @@ npx bantou --config <path>
 
 - 起動時に `<workspace>` が無ければ作る。cap の path・worker の dir・`jsonl/` は launch の時に作る。
 - worker の MCP の定義と system prompt は file にせず、起動の引数で直接渡す（`--mcp-config <JSON の文字列>`・`--append-system-prompt <文>`。新規・resume とも同じ）。
+- worker の claude には `--setting-sources project,local` を付ける（新規・resume とも。値は引数 1 つ。`--settings` の後、`session.extraArgs` の前）。worker は user の設定（`CLAUDE_CONFIG_DIR` の `settings.json`。既定は `~/.claude/settings.json`）を読まない。その為、user の設定に書いた plugin（`enabledPlugins`）・hook・`permissions`・`env`・`model` 等は worker に効かない。worker の cwd の project と local の設定、server が付ける `--settings` の値（sandbox・remember の plugin を切る設定）、`--permission-mode` 等の引数は今どおり効く。
 - cap の名前（launch の `parent-id`）は `[A-Za-z0-9_-]+`。合わない launch は launch として扱わず無視する（log: `無視(parent-id が cap の名前の形でない)`）。cap の名前は重ならない前提で、重なりの手当ては無い。
 - `worker_id` は `w-<hex 10 桁>`（`[A-Za-z0-9_-]+`）。
 - worker の dir は空で起こす。worker は最初に `prepare_workspace`（MCP）で作業の環境を用意する（下の「prepare_workspace（MCP）」）。
