@@ -35,10 +35,11 @@ after(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-/** worker を 1 つ作る（dir・logs/ と、cap の state.json の記録）。 */
+/** worker を 1 つ作る（dir・worktree の .git（file）・logs/ と、cap の state.json の記録）。 */
 async function addWorker(cap: string, id: string): Promise<void> {
   const d = join(ws, cap, id);
   await mkdir(join(d, "logs"), { recursive: true });
+  await writeFile(join(d, ".git"), `gitdir: ${join(ws, cap, "origin", ".git", "worktrees", id)}\n`);
   await writeFile(join(d, "logs", "mcp.json"), "{}");
   await writeFile(join(d, "logs", "owner.json"), "{}");
   await stateStore(ws).put({ worker_id: id, session_id: `s-${id}`, parent_id: cap, ws: "ws://c/ws", last_started_at: null, last_finished_at: null });
@@ -86,14 +87,21 @@ test("rm: 絶対パス・.. ・空文字・自分の dir そのもの・~ は拒
   assert.match(r.skipped[4]!.reason, /dir そのもの/);
 });
 
-test("rm: logs/ は回避形（./ ・ 末尾 / ・ logs/../ ・ 大文字小文字 ・ 配下）でも拒否", async () => {
+test("rm: .git は回避形（./ ・ 末尾 / ・ .git/../ ・ 大文字小文字 ・ 配下）でも拒否", async () => {
   await fresh();
-  const paths = ["logs", "./logs", "logs/", "LOGS", "Logs/", "logs/mcp.json", "logs/../logs", "x/../logs", "logs/./", "./logs/owner.json"];
+  const paths = [".git", "./.git", ".git/", ".GIT", ".Git/", ".git/x", ".git/../.git", "x/../.git", ".git/./", "./.git/config"];
   const r = await rmPaths(w1, paths, true);
   assert.deepEqual(r.removed, []);
   assert.equal(r.skipped.length, paths.length);
-  assert.ok(await exists(join(w1dir(), "logs", "mcp.json")));
-  assert.ok(await exists(join(w1dir(), "logs", "owner.json")));
+  assert.ok(await exists(join(w1dir(), ".git")));
+});
+
+test("rm: logs/ はもう守る対象でない（KEEP_ENTRIES は .git だけ）。下の階層の .git は消せる", async () => {
+  await fresh();
+  await put(join(w1dir(), "sub", ".git"), "x");
+  const r = await rmPaths(w1, ["logs", "sub/.git"], true);
+  assert.deepEqual(r, { removed: ["logs", "sub/.git"], skipped: [] });
+  assert.ok(await exists(join(w1dir(), ".git")));
 });
 
 test("rm: dir は recursive: true の時だけ消す", async () => {
@@ -137,17 +145,18 @@ test("rm: 親 dir が範囲外を指す symlink 経由は拒否（脱出防止�
   assert.ok(await exists(join(ws, "cap-a", "w2", "keep.txt")));
 });
 
-test("rm: 自分の dir 内の別名 symlink 経由で logs/ を消そうとしても拒否", async () => {
+test("rm: 自分の dir 内の別名 symlink 経由で .git を消そうとしても拒否", async () => {
   await fresh();
-  await symlink(join(w1dir(), "logs"), join(w1dir(), "alias"));
-  const r = await rmPaths(w1, ["alias/mcp.json", "alias/owner.json"], true);
+  await symlink(w1dir(), join(w1dir(), "self"));
+  const r = await rmPaths(w1, ["self/.git", "self/./.git"], true);
   assert.deepEqual(r.removed, []);
-  assert.match(r.skipped[0]!.reason, /logs/);
-  assert.ok(await exists(join(w1dir(), "logs", "mcp.json")));
-  // alias 自体（link）は消せる
+  assert.match(r.skipped[0]!.reason, /\.git/);
+  assert.ok(await exists(join(w1dir(), ".git")));
+  // link 自体は消せる
+  await symlink(join(w1dir(), ".git"), join(w1dir(), "alias"));
   const r2 = await rmPaths(w1, ["alias"]);
   assert.deepEqual(r2.removed, ["alias"]);
-  assert.ok(await exists(join(w1dir(), "logs", "mcp.json")));
+  assert.ok(await exists(join(w1dir(), ".git")));
 });
 
 test("rm: recursive 削除は dir 内の symlink を辿らない（link だけ消え、指す先は残る）", async () => {
@@ -213,7 +222,7 @@ function rpc(url: string, body: object, headers: Record<string, string>): Promis
 const callBash = (args: unknown) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "bash", arguments: args } });
 type ToolReply = { result?: { content: Array<{ text: string }>; isError?: boolean }; error?: unknown };
 
-test("mcp bash: worker にだけ載り（道具は bash だけ）、返り値・isError の規則に従う", async () => {
+test("mcp bash: worker にだけ載り（道具は bash と prepare_workspace）、返り値・isError の規則に従う", async () => {
   await fresh();
   setBashWorkspace(ws);
   await put(join(w1dir(), "a.txt"));
@@ -225,7 +234,7 @@ test("mcp bash: worker にだけ載り（道具は bash だけ）、返り値・
     const hw = { "x-bantou-worker-id": "w1" };
     const names = async (h: Record<string, string>): Promise<string[]> =>
       ((await (await rpc(url, { jsonrpc: "2.0", id: 1, method: "tools/list" }, h)).json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((t) => t.name);
-    assert.deepEqual(await names(hw), ["bash"]);
+    assert.deepEqual(await names(hw), ["bash", "prepare_workspace"]);
     // header 無しには道具が載らない（tools/list 自体が成り立たない）
     await assert.rejects(names({}));
 
@@ -238,7 +247,7 @@ test("mcp bash: worker にだけ載り（道具は bash だけ）、返り値・
     assert.ok(await exists(join(w1dir(), "keep", "b.txt")));
 
     // 全部拒否でも isError でない
-    const all = (await (await rpc(url, callBash({ action: "rm", paths: ["logs", "state.json"] }), hw)).json()) as ToolReply;
+    const all = (await (await rpc(url, callBash({ action: "rm", paths: [".git", "state.json"] }), hw)).json()) as ToolReply;
     assert.ok(!all.result!.isError);
     assert.equal((JSON.parse(all.result!.content[0]!.text) as BashResult).skipped.length, 2);
 
@@ -296,11 +305,11 @@ test("rm: prefix 兄弟 dir（w-1 と w-10）を指す symlink 経由は範囲�
   assert.deepEqual((await rmPaths(caller, ["sib"])).removed, ["sib"]);
 });
 
-test("rm: LOGS / Logs/x は大文字小文字違いでも保護の文言で拒否", async () => {
+test("rm: .GIT / .Git/x は大文字小文字違いでも保護の文言で拒否", async () => {
   await fresh();
-  const r = await rmPaths(w1, ["LOGS", "Logs/x"], true);
+  const r = await rmPaths(w1, [".GIT", ".Git/x"], true);
   assert.deepEqual(r.removed, []);
-  assert.deepEqual(reasons(r), Array(2).fill("logs/ は server の記録なので消せない"));
+  assert.deepEqual(reasons(r), Array(2).fill(".git は worktree の記録（cap の origin を指す）なので消せない"));
 });
 
 test("rm: 範囲は <workspace>/<cap の名前>/<worker の id>/。worker の dir の state.json は server の記録ではない（作られていれば消せる）", async () => {

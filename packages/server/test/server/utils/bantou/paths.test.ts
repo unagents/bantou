@@ -24,8 +24,8 @@ test("paths: state.json は cap の path に 1 つ、jsonl は cap の jsonl/ �
   assert.throws(() => jsonlFile("/ws/cap-1", "../x"), /worker_id が不正/);
 });
 
-test("paths: bash の rm が守るのは logs だけ（state.json は worker の dir に無い）", () => {
-  assert.deepEqual([...KEEP_ENTRIES], ["logs"]);
+test("paths: bash の rm が守るのは worktree の root の .git だけ（logs・state.json は worker の dir に無い）", () => {
+  assert.deepEqual([...KEEP_ENTRIES], [".git"]);
 });
 
 for (const id of ["../x", "a b", "", "a/b", "..", "."]) {

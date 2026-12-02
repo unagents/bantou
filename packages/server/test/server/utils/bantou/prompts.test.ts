@@ -24,6 +24,12 @@ test("prompts: worker は report 道具ではなく最後の返答の JSON（las
   assert.ok(WORKER_GUIDE.includes(WORKER_TEXT));
 });
 
+test("prompts: [作業の環境] は最初に mcp__bantou__prepare_workspace で用意し、自分で clone しない事を案内する（[一時物] の前）", () => {
+  const line = "[作業の環境]\n作業の環境は、最初に mcp__bantou__prepare_workspace で用意する。自分で clone しない。\n";
+  assert.ok(WORKER_GUIDE.includes(line));
+  assert.ok(WORKER_GUIDE.indexOf(line) < WORKER_GUIDE.indexOf("[一時物]"));
+});
+
 test("prompts: [一時物] は作業 dir の中の削除の 1 文だけ（$TMPDIR・tmp/ を案内しない）。[終わる時] に使い捨ての物の削除の結果は無い", () => {
   assert.ok(WORKER_GUIDE.includes("[一時物]\n自分の作業 dir の中の削除は、Bash の rm でなく mcp__bantou__bash の rm を使う。\n"));
   assert.equal(WORKER_GUIDE.includes("TMPDIR"), false);

@@ -72,6 +72,20 @@ test("claude: buildClaudeArgs resume + ツール + extraArgs", () => {
   );
 });
 
+test("claude: extraAllowedTools・extraDisallowedTools は config の値の後ろに足す。config が空でも付く", () => {
+  const args = buildClaudeArgs({
+    ...base,
+    allowedTools: [],
+    disallowedTools: ["Edit"],
+    extraAllowedTools: ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"],
+    extraDisallowedTools: ["Bash(git clone:*)"],
+  });
+  const i = args.indexOf("--allowedTools");
+  assert.deepEqual(args.slice(i, i + 6), ["--allowedTools", "mcp__bantou__bash", "mcp__bantou__prepare_workspace", "--disallowedTools", "Edit", "Bash(git clone:*)"]);
+  const only = buildClaudeArgs({ ...base, disallowedTools: [], extraDisallowedTools: ["Bash(git clone:*)"] });
+  assert.deepEqual(only.slice(only.indexOf("--disallowedTools"), only.indexOf("--disallowedTools") + 2), ["--disallowedTools", "Bash(git clone:*)"]);
+});
+
 test("claude: jsonSchema は --json-schema <値 1 つ> で、-- の前・session id の前に付く。無ければ付けない", () => {
   const schema = '{"type":"object"}';
   for (const mode of ["new", "resume"] as const) {

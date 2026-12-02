@@ -43,7 +43,7 @@ export function getBashWorkspace(): string | undefined {
 
 // -- rm ----------------------------------------------------------------------------
 
-const PROTECTED_MSG = "logs/ は server の記録なので消せない";
+const PROTECTED_MSG = ".git は worktree の記録（cap の origin を指す）なので消せない";
 
 const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException).code;
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -58,7 +58,7 @@ type Rejected = { reason: string };
  *  1. 文字列の検査（NUL・絶対パス・~・drive・バックスラッシュ）
  *  2. 範囲の決定（自分の worker の dir。server の記録（cap の state.json）から引く）
  *  3. 字面の正規化（`.` と空を落とし、`..` は拒否）。何も残らない = path そのもの → 拒否
- *  4. 先頭要素が logs（大文字小文字を区別しない）なら拒否
+ *  4. 先頭要素が KEEP_ENTRIES（.git。大文字小文字を区別しない）なら拒否
  *  5. 親を realpath で解決し、範囲の realpath の中か確認（symlink 経由の脱出を拒否）。解決後の先頭要素も 4 と同じ検査
  *  6. 対象を lstat（symlink は辿らない）。dir は recursive: true の時だけ
  *  7. 削除の直前に lstat と親の realpath を取り直し、5・6 の結果と同じか確認（TOCTOU の窓を狭める）

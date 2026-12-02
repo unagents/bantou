@@ -110,7 +110,9 @@ test("worker: launch の worker を起こし、report（success）を parent-id 
     assert.equal(o.prompt, "やること");
     assert.equal(o.cwd, r.input.dir);
     assert.equal(o.jsonSchema, WORKER_SCHEMA_JSON);
-    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash"], "report 道具は無い。bash だけ");
+    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"], "report 道具は無い。bash と prepare_workspace だけ");
+    // 作業の環境は prepare_workspace 経由でだけ用意する（git clone は Bash の command の形で禁止する）。config の disallowedTools はそのまま
+    assert.deepEqual(o.extraDisallowedTools, ["Bash(git clone:*)"]);
     // TMPDIR は server が渡さない（server の env の物がそのまま通るだけ）。tmp/ も作らない
     assert.equal(o.env?.TMPDIR, process.env.TMPDIR);
     assert.equal(await exists(join(r.input.dir, "tmp")), false);
@@ -158,7 +160,7 @@ test("worker: config の extraMcp（worker 向けの stdio）は bantou と同�
     const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, unknown> };
     assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou", "fetch"]);
     assert.deepEqual(mcp.mcpServers.fetch, { type: "stdio", command: "npx", args: ["-y", "some-mcp"], env: { API_KEY: "v1" } });
-    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__fetch"]);
+    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace", "mcp__fetch"]);
     assert.deepEqual(await readdir(r.input.dir), []);
   } finally {
     await r.cleanup();
@@ -201,7 +203,7 @@ test("worker: launch の schema と config の openspecUrl が両方在れば、
     assert.equal(mcp.mcpServers.openspec?.type, "http");
     assert.equal(mcp.mcpServers.openspec?.url, "http://127.0.0.1:9000/mcp");
     assert.deepEqual(mcp.mcpServers.openspec?.headers, { "x-schema-discovery": JSON.stringify(SCHEMA) });
-    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__openspec__*"]);
+    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace", "mcp__openspec__*"]);
     assert.deepEqual((await readState(r.input))?.schema, SCHEMA);
     assert.ok(!logs.join("\n").includes("SECRETTOKEN"), "schema の認証の値は log に出ない");
   } finally {
@@ -238,7 +240,7 @@ test("worker: openspecUrl が無い、または launch に schema が無けれ�
       const o = r.runs[0] as ClaudeRunOptions;
       const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, unknown> };
       assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou"]);
-      assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash"]);
+      assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"]);
     } finally {
       await r.cleanup();
     }

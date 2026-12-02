@@ -4,6 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { MAX_BASH_PATHS, MAX_BASH_PATH_LENGTH, getBashWorkspace, runBash } from "./bash";
+import { PrepareError, prepareWorkspace } from "./workspace";
 
 export const WORKER_ID_HEADER = "x-bantou-worker-id";
 
@@ -14,12 +15,15 @@ const fail = (e: unknown) => json({ error: e instanceof Error ? e.message : Stri
 
 /**
  * /mcp の 1 リクエストを処理する（stateless、JSON 応答）。
- * 道具は `bash` だけ。呼び出し元の worker は header の worker_id で判定する（header 無しには載せない）。
+ * 道具は `bash` と `prepare_workspace`。呼び出し元の worker は header の worker_id で判定する（header 無しには載せない）。
  */
 export async function handleMcpRequest(req: Request): Promise<Response> {
   const workerId = req.headers.get(WORKER_ID_HEADER) ?? "";
   const server = new McpServer({ name: "bantou", version: "0.2.0" });
-  if (workerId) registerBashTool(server, workerId);
+  if (workerId) {
+    registerBashTool(server, workerId);
+    registerPrepareWorkspaceTool(server, workerId);
+  }
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -35,7 +39,7 @@ function registerBashTool(server: McpServer, workerId: string): void {
       description:
         "Server-guaranteed file operations inside your own path (no shell string). Use it instead of Bash rm to delete temporary things. " +
         "action: 'rm' (only). rm deletes paths relative to your own path (<workspace>/<cap name>/<worker_id>/, your working directory). " +
-        "Absolute paths, '..', anything resolving (realpath) outside, your path itself and logs/ are refused (listed in skipped, not an error). " +
+        "Absolute paths, '..', anything resolving (realpath) outside, your path itself and .git (the worktree's link to the cap's origin) are refused (listed in skipped, not an error). " +
         "Symlinks are never followed: the link itself is removed. A directory needs recursive: true. " +
         "Returns {removed: string[], skipped: [{path, reason}]}.",
       inputSchema: {
@@ -51,6 +55,39 @@ function registerBashTool(server: McpServer, workerId: string): void {
         return json(await runBash(ws, { workerId }, args));
       } catch (e) {
         return fail(e);
+      }
+    },
+  );
+}
+
+/** clone する repo の URL の長さの上限。 */
+export const MAX_REPO_LENGTH = 2048;
+
+function registerPrepareWorkspaceTool(server: McpServer, workerId: string): void {
+  server.registerTool(
+    "prepare_workspace",
+    {
+      description:
+        "Prepare your working environment. Call this first, before any other work; do not git clone yourself. " +
+        "The server makes your own path (<workspace>/<cap name>/<worker_id>/, your working directory; it must be empty) a git worktree " +
+        "of the cap's shared repo (<workspace>/<cap name>/origin/) on a new branch bantou/<worker_id>. " +
+        "If the cap has no origin yet, the server clones `repo` (https://, http://, ssh:// URL or user@host:path) or, without `repo`, " +
+        "creates an empty repo with one empty commit. An existing origin is used as is (no fetch); a different `repo` is refused. " +
+        "Calling again after success changes nothing and returns the same shape. " +
+        "Returns {path, branch, origin: 'cloned'|'initialized'|'existing', head}. " +
+        "Errors (isError) are {error: kind, message} with kind not_empty, invalid_repo, repo_mismatch, clone_failed or git_failed.",
+      inputSchema: {
+        repo: z.string().max(MAX_REPO_LENGTH).optional(),
+      },
+    },
+    async (args) => {
+      const ws = getBashWorkspace();
+      if (!ws) return json({ error: "git_failed", message: "server が起動中のため受け付けられない" }, true);
+      try {
+        return json(await prepareWorkspace(ws, workerId, args.repo));
+      } catch (e) {
+        if (e instanceof PrepareError) return json({ error: e.kind, message: e.message }, true);
+        return json({ error: "git_failed", message: e instanceof Error ? e.message : String(e) }, true);
       }
     },
   );

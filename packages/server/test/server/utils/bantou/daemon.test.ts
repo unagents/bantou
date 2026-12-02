@@ -624,10 +624,15 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     assert.equal(jsonl.filter((l) => l.includes('"type":"result"')).length, 2, "launch と起こし直しの 2 回分");
     await assert.rejects(access(join(calls[0]!.cwd, "state.json")));
     await assert.rejects(access(join(ws, "workers")));
-    // 道具の許可は bash だけ（report 道具は無い）
+    // 道具の許可は bash と prepare_workspace（report 道具は無い）。git clone は禁止に入る
     const from = calls[0]!.argv.indexOf("--allowedTools") + 1;
     const allowed = calls[0]!.argv.slice(from, calls[0]!.argv.findIndex((a, i) => i >= from && a.startsWith("--")));
     assert.ok(allowed.includes("mcp__bantou__bash"));
+    assert.ok(allowed.includes("mcp__bantou__prepare_workspace"));
+    const dfrom = calls[0]!.argv.indexOf("--disallowedTools") + 1;
+    assert.ok(dfrom > 0, "--disallowedTools が付く");
+    const disallowed = calls[0]!.argv.slice(dfrom, calls[0]!.argv.findIndex((a, i) => i >= dfrom && a.startsWith("--")));
+    assert.ok(disallowed.includes("Bash(git clone:*)"));
     assert.ok(!allowed.some((t) => t.includes("report") || t.includes("worker_")));
 
     // 3. server-info → 送ってきた名前に版だけ返る（meta 付き）

@@ -38,6 +38,8 @@ export interface ClaudeRunOptions {
   jsonSchema?: string;
   /** allowedTools に足す。 */
   extraAllowedTools?: string[];
+  /** disallowedTools に足す。 */
+  extraDisallowedTools?: string[];
   /** 子の exit から close（stdout / stderr が閉じる）を待つ上限 ms。既定 CLOSE_GRACE_MS。 */
   closeGraceMs?: number;
 }
@@ -80,6 +82,7 @@ export const BASH_SANDBOX_OFF_SETTINGS = JSON.stringify({ sandbox: { enabled: fa
 /** claude の引数を組み立てる。 */
 export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   const allowed = [...o.allowedTools, ...(o.extraAllowedTools ?? [])];
+  const disallowed = [...o.disallowedTools, ...(o.extraDisallowedTools ?? [])];
   return [
     "-p",
     "--output-format",
@@ -88,7 +91,7 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
     "--permission-mode",
     o.permissionMode,
     ...(allowed.length > 0 ? ["--allowedTools", ...allowed] : []),
-    ...(o.disallowedTools.length > 0 ? ["--disallowedTools", ...o.disallowedTools] : []),
+    ...(disallowed.length > 0 ? ["--disallowedTools", ...disallowed] : []),
     // --settings は値 1 つ。可変長引数（--allowedTools 等）の後でも次のフラグで区切れる。extraArgs の前に置き、同じ指定が extraArgs にあればそちらを後勝ちにする
     ...(o.capBashSandbox === true ? [] : ["--settings", BASH_SANDBOX_OFF_SETTINGS]),
     // --mcp-config は可変長（<configs...>）。値の直後には必ず次のフラグ（--append-system-prompt / --json-schema / extraArgs / --model / --session-id）が来るので、そこで区切れる

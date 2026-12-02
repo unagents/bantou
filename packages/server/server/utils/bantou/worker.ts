@@ -18,6 +18,12 @@ import type { Job } from "./queue";
 /** 止める時、SIGTERM の後に SIGKILL を送るまでの猶予（ms）。 */
 export const STOP_GRACE_MS = 3000;
 
+/** worker の起動で server が必ず許可に足す道具（bantou の MCP）。 */
+export const SERVER_ALLOWED_TOOLS: readonly string[] = ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"];
+
+/** worker の起動で server が必ず禁止に足す道具。作業の環境は mcp__bantou__prepare_workspace で用意する（Bash の command の形での照合）。 */
+export const SERVER_DISALLOWED_TOOLS: readonly string[] = ["Bash(git clone:*)"];
+
 export interface WorkerDeps {
   config: Config;
   runner: AgentRunner;
@@ -163,7 +169,9 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         mcpConfig,
         appendSystemPrompt: WORKER_GUIDE,
         jsonSchema: WORKER_SCHEMA_JSON,
-        extraAllowedTools: ["mcp__bantou__bash", ...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])],
+        extraAllowedTools: [...SERVER_ALLOWED_TOOLS, ...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])],
+        // 作業の環境は prepare_workspace 経由でだけ用意する（自分で clone させない）
+        extraDisallowedTools: [...SERVER_DISALLOWED_TOOLS],
         onSpawn: (c) => {
           child = c;
           // spawn の間に stop が来ていた

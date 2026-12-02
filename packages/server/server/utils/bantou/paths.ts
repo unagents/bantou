@@ -56,5 +56,5 @@ export function runLogDir(dir: string): string {
   return join(dir, "logs");
 }
 
-/** worker の dir の直下で、bash の rm が消さないもの（server の記録）。 */
-export const KEEP_ENTRIES: readonly string[] = ["logs"];
+/** worker の dir の直下で、bash の rm が消さないもの（worktree の root の .git。cap の origin の中の記録を指す file）。 */
+export const KEEP_ENTRIES: readonly string[] = [".git"];
