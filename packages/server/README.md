@@ -118,7 +118,7 @@ npx bantou --config <path>
 - `worker_id` は `w-<hex 10 桁>`（`[A-Za-z0-9_-]+`）。
 - server は worker に `TMPDIR` を渡さず、`tmp/` も作らない（server の env の `TMPDIR` は、他の env と同じくそのまま通る）。
 - 旧い配置（`<workspace>/workers/<worker-id>/`）の worker は新しい配置へ移さない。その worker への reply は「session-id の worker が無い」として無視し、`pending-jobs.json` の旧い path の待ちは捨てる。旧い `workers/` は消さない。
-- `repo` を指定した指示では、path を git repo として扱う。path が無ければ clone、`.git` があれば fetch、`.git` が無い既存 path はエラー。clone 後は `.git/info/exclude` に `state.json`・`logs/`・`tmp/` を追記する。
+- `repo` を指定した指示では、path を git repo として扱う。path が無ければ clone、`.git` があれば fetch、`.git` が無い既存 path はエラー。
 - 既存の `.git` がある場合は `fetch` だけ行う。`repo` / `branch` の違いは検知しない。
 
 ## 内蔵 broker と peer
