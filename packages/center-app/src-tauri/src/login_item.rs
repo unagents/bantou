@@ -276,9 +276,9 @@ fn watch(
 /// After the app was replaced, the first spawn always fails (Launch Constraint Violation: the BTM item still has the
 /// old binary's constraint); launchd then asks BTM to repair it (`needs LWCR update`). The repair runs at the next
 /// spawn (about 10 s later) and the job keeps the old item, so the second reload waits `repair_wait` after the sign,
-/// and then the start is waited for (up to `second_window`). If the job runs (or exited with 0) after the repair
-/// wait, launchd started it by itself and it is not reloaded again (a bootout would stop it). At most 2 reloads; after
-/// the second, nothing more (the log says why).
+/// and then the start is waited for (up to `second_window`). If, after the repair wait, the job runs on two looks in a
+/// row (`poll` apart) or exited with 0, launchd started it by itself and it is not reloaded again (a bootout would
+/// stop it). At most 2 reloads; after the second, nothing more (the log says why).
 pub fn reload_and_verify(
     timing: ReloadTiming,
     print: &mut dyn FnMut() -> Option<String>,
@@ -301,9 +301,10 @@ pub fn reload_and_verify(
             ));
             sleep(timing.repair_wait);
             // launchd may have started the job by itself during the wait (not seen on mac200, possible on other
-            // macOS versions): a bootout now would stop a running center, so look once before the second reload.
-            let health = job_health(print().as_deref());
-            if matches!(health, JobHealth::Running | JobHealth::ExitedOk) {
+            // macOS versions): a bootout now would stop a running center, so look before the second reload. As in
+            // the watch, one `running` alone is not a start (the failing spawn can show it for a moment): a running
+            // job is looked at once more after `poll`; exit 0 is enough at once.
+            if started_after_repair_wait(timing.poll, print, sleep) {
                 log("修復を待つ間に job が起動した。2 回目の載せ直しはしない");
                 return ReloadResult { reregistered: true, started: true, attempts: 1 };
             }
@@ -330,6 +331,26 @@ pub fn reload_and_verify(
         summary_of(out.as_deref())
     ));
     ReloadResult { reregistered: true, started: false, attempts: 2 }
+}
+
+/// The look after the repair wait: started only when `watch_step` says so (exit 0 on the first look, or running on
+/// two looks in a row, `poll` apart).
+fn started_after_repair_wait(
+    poll: Duration,
+    print: &mut dyn FnMut() -> Option<String>,
+    sleep: &mut dyn FnMut(Duration),
+) -> bool {
+    let out = print();
+    let health = job_health(out.as_deref());
+    match watch_step(None, health, out.as_deref()) {
+        Watch::Started => true,
+        _ if health == JobHealth::Running => {
+            sleep(poll);
+            let again = print();
+            watch_step(Some(health), job_health(again.as_deref()), again.as_deref()) == Watch::Started
+        }
+        _ => false,
+    }
 }
 
 fn summary_of(print: Option<&str>) -> String {
@@ -808,20 +829,45 @@ mod tests {
 
     #[test]
     fn a_job_started_during_the_repair_wait_is_not_reloaded_again() {
-        // launchd started the job by itself while the repair was waited for: no bootout of the running center.
-        let mut r = Replay::new(vec![Some(broken_print()), running()], vec![]);
+        // launchd started the job by itself while the repair was waited for (running on two looks in a row): no
+        // bootout of the running center.
+        let mut r = Replay::new(vec![Some(broken_print()), running(), running()], vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 1 });
         assert_eq!(r.reload_count, 1);
-        assert_eq!(r.slept, LWCR_REPAIR_WAIT);
+        // The repair wait, then one poll between the two looks.
+        assert_eq!(r.slept, LWCR_REPAIR_WAIT + RELOAD_TIMING.poll);
         assert_eq!(r.lines.len(), 2);
         assert!(r.lines[0].contains("LWCR の修復を求めた"));
         assert!(r.lines[1].contains("2 回目の載せ直しはしない"));
         assert_eq!(registration_after_reload(true, true), Registration::Launchd);
         // Exited with 0 during the wait (it yielded the port to another center): the same.
         let exited_ok = Some(print_of("not running", "\tlast exit code = 0\n", "keepalive | runatload"));
-        let mut r = Replay::new(vec![Some(broken_print()), exited_ok], vec![]);
+        let mut r = Replay::new(vec![Some(broken_print()), exited_ok, Some(broken_print())], vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 1 });
         assert_eq!(r.reload_count, 1);
+        // Exit 0 is enough on one look: no second look, no poll.
+        assert_eq!(r.slept, LWCR_REPAIR_WAIT);
+    }
+
+    #[test]
+    fn a_running_seen_once_after_the_repair_wait_is_still_reloaded() {
+        // The failing spawn shows running for one look right after the repair wait, then fails: not a start, so the
+        // second reload is still done (otherwise nobody would start the center).
+        let spawn_failed = Some(print_of("not running", "\tjob state = spawn failed\n", "keepalive"));
+        let prints = vec![Some(broken_print()), running(), spawn_failed, None, running()];
+        let mut r = Replay::new(prints, vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
+        assert_eq!(r.reload_count, 2);
+        // The second reload comes after the repair wait and the one poll to look at running again.
+        assert_eq!(r.slept_at_reloads, vec![Duration::ZERO, LWCR_REPAIR_WAIT + RELOAD_TIMING.poll]);
+        assert!(r.lines.iter().all(|l| !l.contains("2 回目の載せ直しはしない")));
+        assert!(r.lines.last().unwrap().contains("2 回目の載せ直しで job が起動した"));
+        // The same when the second look is the repair sign or no job at all.
+        for second_look in [Some(broken_print()), None] {
+            let mut r = Replay::new(vec![Some(broken_print()), running(), second_look, running()], vec![]);
+            assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
+            assert_eq!(r.reload_count, 2);
+        }
     }
 
     /// mac200, 2026-12-02 17:57, replayed on a clock: the violation right after the register, the sign right after
