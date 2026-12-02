@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { createServer as createHttpServer, request as httpRequest, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
@@ -7,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { isSchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { startHttpServer } from "../src/http.js";
 import { buildSessionMcp } from "../src/mcp-session.js";
@@ -24,7 +26,6 @@ import {
   schemaDiscoveryOf,
   schemaDiscoveryValue,
   schemaSourceFromFile,
-  schemaTokenOf,
 } from "../src/schema-server.js";
 
 const TOKEN = "test-token-0123456789";
@@ -43,7 +44,8 @@ async function boot(initial: Record<string, GuardrailSchema>) {
     log: () => {},
   });
   const url = `http://127.0.0.1:${h.port}${SCHEMA_MCP_PATH}`;
-  const auth = { authorization: `Bearer ${schemaTokenOf(TOKEN)}` };
+  // protocol 2.2.0: /mcp/schemas は Authorization を求めない（付けない要求で使う）
+  const auth: Record<string, string> = {};
   return { h, schemas, url, auth, port: h.port };
 }
 
@@ -58,18 +60,26 @@ async function rpc(url: string, headers: Record<string, string>, method: string,
   return { status: r.status, type: r.headers.get("content-type") ?? "", sid: r.headers.get("mcp-session-id"), json: text ? (JSON.parse(text) as Record<string, any>) : undefined };
 }
 
-test("schema server: 認証は schema 用の token だけ。center の token・無し・別の値は 401。GET・DELETE は 405", async () => {
-  const { h, url, auth } = await boot({ a: def("A") });
+test("schema server（protocol 2.2.0）: Bearer を検査しない。token 無し・2.1.0 の schema の token つき・別の値のどれも通す。GET・DELETE は 405", async () => {
+  const { h, url } = await boot({ a: def("A") });
+  // 2.1.0 の center が launch に載せていた値（center の token からの HMAC）。2.1.0 の center から launch を受けた worker の openspec はこれを付けてくる
+  const oldAuth = { authorization: `Bearer ${createHmac("sha256", TOKEN).update("bantou-schema-server/v1").digest("hex")}` };
   try {
-    assert.equal((await rpc(url, {}, "resources/list")).status, 401);
-    assert.equal((await rpc(url, { authorization: `Bearer ${TOKEN}` }, "resources/list")).status, 401, "center の token では入れない");
-    assert.equal((await rpc(url, { authorization: "Bearer nope" }, "resources/list")).status, 401);
-    assert.equal((await rpc(url, auth, "resources/list")).status, 200);
-    assert.equal((await fetch(url, { headers: auth })).status, 405);
-    assert.equal((await fetch(url, { method: "DELETE", headers: auth })).status, 405);
-    // schema 用の token では /mcp は使えない
-    const r = await fetch(`http://127.0.0.1:${h.port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: ACCEPT, ...auth }, body: "{}" });
-    assert.equal(r.status, 401);
+    const none = await rpc(url, {}, "resources/list");
+    assert.equal(none.status, 200, "token 無しで通る");
+    assert.deepEqual(none.json!.result.resources.map((r: { name: string }) => r.name), ["a"]);
+    const withOld = await rpc(url, oldAuth, "resources/list");
+    assert.equal(withOld.status, 200, "2.1.0 の schema の token つきでも通る");
+    assert.deepEqual(withOld.json, none.json);
+    assert.equal((await rpc(url, { authorization: "Bearer nope" }, "resources/list")).status, 200);
+    assert.equal((await rpc(url, { authorization: `Bearer ${TOKEN}` }, "resources/read", { uri: "schema:///schemas/a" })).status, 200);
+    assert.equal((await fetch(url)).status, 405);
+    assert.equal((await fetch(url, { method: "DELETE", headers: oldAuth })).status, 405);
+    // /mcp の認証は変わらない（token 無し・2.1.0 の schema の token では 401）
+    for (const headers of [{}, oldAuth]) {
+      const r = await fetch(`http://127.0.0.1:${h.port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: ACCEPT, ...headers }, body: "{}" });
+      assert.equal(r.status, 401);
+    }
   } finally {
     await h.close();
   }
@@ -192,7 +202,7 @@ test("schema server: 足した・消した定義が center の再起動なしで
   const src = schemaSourceFromFile(file, (m) => lines.push(m));
   const h = await startHttpServer({ createServer: () => new McpServer({ name: "x", version: "0" }), schemas: src, port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {} });
   const url = `http://127.0.0.1:${h.port}${SCHEMA_MCP_PATH}`;
-  const auth = { authorization: `Bearer ${schemaTokenOf(TOKEN)}` };
+  const auth: Record<string, string> = {};
   const list = async () => ((await rpc(url, auth, "resources/list")).json!.result.resources as { name: string }[]).map((r) => r.name);
   const read = async (n: string) => (await rpc(url, auth, "resources/read", { uri: `schema:///schemas/${n}` })).json!;
   try {
@@ -235,53 +245,44 @@ test("schema server: 本物の MCP client（SDK）で listResources / readResour
   }
 });
 
-test("discovery: x-schema-discovery の値は JSON 1 本 { type: http, url, headers }。値は ASCII のみで、center の token そのものは入らない", () => {
-  const v = schemaDiscoveryValue("http://127.0.0.1:9/mcp/schemas", TOKEN);
+test("discovery: x-schema-discovery の値は JSON 1 本 { type: http, url }（protocol 2.2.0: headers・Authorization は無い）。値は ASCII のみ", () => {
+  const v = schemaDiscoveryValue("http://127.0.0.1:9/mcp/schemas");
   assert.equal(SCHEMA_DISCOVERY_HEADER, "x-schema-discovery");
-  const j = JSON.parse(v) as { type: string; url: string; headers: Record<string, string> };
-  assert.deepEqual(Object.keys(j).sort(), ["headers", "type", "url"]);
-  assert.equal(j.type, "http");
-  assert.equal(j.url, "http://127.0.0.1:9/mcp/schemas");
-  assert.deepEqual(j.headers, { Authorization: `Bearer ${schemaTokenOf(TOKEN)}` });
+  const j = JSON.parse(v) as Record<string, unknown>;
+  assert.deepEqual(j, { type: "http", url: "http://127.0.0.1:9/mcp/schemas" });
   assert.ok(/^[\x20-\x7e]*$/.test(v));
-  assert.ok(!v.includes(TOKEN));
-  assert.notEqual(schemaTokenOf(TOKEN), schemaTokenOf(TOKEN + "x"));
 });
 
-test("launchSchemaOf: host は ws と同じ元、port は http の port、認証は専用の値。port が null・token 無し（undefined・空）・host 未決定は undefined", () => {
-  const want = (url: string) => schemaDiscoveryOf(url, TOKEN);
-  assert.deepEqual(launchSchemaOf({ bind: "127.0.0.1", publicHost: "10.0.0.5", port: 7910, token: TOKEN }), want(`http://10.0.0.5:7910${SCHEMA_MCP_PATH}`));
-  assert.deepEqual(launchSchemaOf({ bind: "192.168.1.9", port: 7910, token: TOKEN }), want(`http://192.168.1.9:7910${SCHEMA_MCP_PATH}`));
-  assert.deepEqual(launchSchemaOf({ bind: "0.0.0.0", publicHost: "fd00::5", port: 1, token: TOKEN }), want(`http://[fd00::5]:1${SCHEMA_MCP_PATH}`));
+test("launchSchemaOf: host は ws と同じ元、port は http の port、headers（Authorization）は無い。port が null・host 未決定は undefined", () => {
+  const want = (url: string) => ({ type: "http", url });
+  assert.deepEqual(launchSchemaOf({ bind: "127.0.0.1", publicHost: "10.0.0.5", port: 7910 }), want(`http://10.0.0.5:7910${SCHEMA_MCP_PATH}`));
+  assert.deepEqual(launchSchemaOf({ bind: "192.168.1.9", port: 7910 }), want(`http://192.168.1.9:7910${SCHEMA_MCP_PATH}`));
+  assert.deepEqual(launchSchemaOf({ bind: "0.0.0.0", publicHost: "fd00::5", port: 1 }), want(`http://[fd00::5]:1${SCHEMA_MCP_PATH}`));
   // http で待ち受けていない（port 未確定）
-  assert.equal(launchSchemaOf({ bind: "192.168.1.9", port: null, token: TOKEN }), undefined);
-  // token が無い
-  assert.equal(launchSchemaOf({ bind: "192.168.1.9", port: 7910, token: undefined }), undefined);
-  assert.equal(launchSchemaOf({ bind: "192.168.1.9", port: 7910, token: "" }), undefined);
+  assert.equal(launchSchemaOf({ bind: "192.168.1.9", port: null }), undefined);
   // host が決まらない（loopback の bind で publicHost 無し / wildcard の bind で interface に候補が無い）
-  assert.equal(launchSchemaOf({ bind: "127.0.0.1", port: 7910, token: TOKEN }), undefined);
-  assert.equal(launchSchemaOf({ bind: "0.0.0.0", port: 7910, token: TOKEN, interfaces: () => ({}) }), undefined);
+  assert.equal(launchSchemaOf({ bind: "127.0.0.1", port: 7910 }), undefined);
+  assert.equal(launchSchemaOf({ bind: "0.0.0.0", port: 7910, interfaces: () => ({}) }), undefined);
   // wildcard の bind で publicHost 無し: launch の ws と同じ 1 個（候補の先頭）
   const interfaces = () => ({ en0: [{ address: "192.168.1.200", family: "IPv4", internal: false }] });
-  assert.deepEqual(launchSchemaOf({ bind: "0.0.0.0", port: 7910, token: TOKEN, interfaces }), want(`http://192.168.1.200:7910${SCHEMA_MCP_PATH}`));
+  assert.deepEqual(launchSchemaOf({ bind: "0.0.0.0", port: 7910, interfaces }), want(`http://192.168.1.200:7910${SCHEMA_MCP_PATH}`));
 });
 
-test("discovery: launch の schema（schemaDiscoveryOf）は header の値と同じ中身で、専用の認証の値（center の token ではない）", () => {
-  const o = schemaDiscoveryOf("http://10.0.0.5:7910/mcp/schemas", TOKEN);
-  assert.equal(JSON.stringify(o), schemaDiscoveryValue("http://10.0.0.5:7910/mcp/schemas", TOKEN));
-  assert.deepEqual(o, { type: "http", url: "http://10.0.0.5:7910/mcp/schemas", headers: { Authorization: `Bearer ${schemaTokenOf(TOKEN)}` } });
-  assert.ok(!JSON.stringify(o).includes(TOKEN));
+test("discovery: launch の schema（schemaDiscoveryOf）は header の値と同じ中身で、headers を持たない（protocol 2.2.0）", () => {
+  const o = schemaDiscoveryOf("http://10.0.0.5:7910/mcp/schemas");
+  assert.equal(JSON.stringify(o), schemaDiscoveryValue("http://10.0.0.5:7910/mcp/schemas"));
+  assert.deepEqual(o, { type: "http", url: "http://10.0.0.5:7910/mcp/schemas" });
+  assert.ok(isSchemaDiscovery(o), "2.2.0 の guard を通る");
 });
 
 test("discovery の env: http で待ち受けている時だけ置く。host・port は center が組み立てる", () => {
   const env: Record<string, string> = {};
-  applySchemaDiscoveryEnv(env, { host: "127.0.0.1", port: null, token: TOKEN });
-  applySchemaDiscoveryEnv(env, { host: "127.0.0.1", port: 8123, token: undefined });
-  applySchemaDiscoveryEnv(env, { host: "127.0.0.1", port: 8123, token: "" });
+  applySchemaDiscoveryEnv(env, { host: "127.0.0.1", port: null });
   assert.deepEqual(env, {});
-  applySchemaDiscoveryEnv(env, { host: "10.0.0.5", port: 8123, token: TOKEN });
+  applySchemaDiscoveryEnv(env, { host: "10.0.0.5", port: 8123 });
   assert.deepEqual(Object.keys(env), [SCHEMA_DISCOVERY_ENV]);
-  assert.equal(JSON.parse(env[SCHEMA_DISCOVERY_ENV]!).url, `http://10.0.0.5:8123${SCHEMA_MCP_PATH}`);
+  // master-cap の session に渡す値にも Authorization は無い（protocol 2.2.0）
+  assert.deepEqual(JSON.parse(env[SCHEMA_DISCOVERY_ENV]!), { type: "http", url: `http://10.0.0.5:8123${SCHEMA_MCP_PATH}` });
 });
 
 /** 偽の openspec-mcp: x-schema-discovery の header を読み、そこに書かれた url・headers で schema の MCP server に問い合わせて、読んだ schema を返す。 */
@@ -319,11 +320,11 @@ test("つなぎ（偽の openspec-mcp）: mcpServers の 1 件の headers に ${
   try {
     const { data } = connectionsFromSettings({ mcpServers: { openspec: { type: "http", url: fake.url, headers: { [SCHEMA_DISCOVERY_HEADER]: "${" + SCHEMA_DISCOVERY_ENV + "}", "X-Other": "keep" } } } }, []);
     const mcp = buildSessionMcp(data, { get: () => undefined }, "s1");
-    applySchemaDiscoveryEnv(mcp.env, { host: "127.0.0.1", port: center.port, token: TOKEN });
+    applySchemaDiscoveryEnv(mcp.env, { host: "127.0.0.1", port: center.port });
     const entry = mcp.servers.openspec as { url: string; headers: Record<string, string> };
-    // --mcp-config には参照のままで、実値（token を含む JSON）は載らない
+    // --mcp-config には参照のままで、実値の JSON は載らない
     assert.equal(entry.headers[SCHEMA_DISCOVERY_HEADER], "${" + SCHEMA_DISCOVERY_ENV + "}");
-    assert.ok(!JSON.stringify(mcp.servers).includes(schemaTokenOf(TOKEN)));
+    assert.ok(!JSON.stringify(mcp.servers).includes(SCHEMA_MCP_PATH));
     // claude の起動時の展開と同じ（子の env から）
     const sent = Object.fromEntries(Object.entries(entry.headers).map(([k, v]) => [k, expandEnvRefs(v, mcp.env)]));
     assert.equal(sent["X-Other"] !== undefined, true);
@@ -344,21 +345,21 @@ test("つなぎ（偽の openspec-mcp）: mcpServers の 1 件の headers に ${
 });
 
 test("applyOpenspec: openspecUrl があれば session の MCP 設定に openspec が入り、header の中身は launchSchemaOf と同じ。allow に mcp__openspec__* が入る", () => {
-  const schema = launchSchemaOf({ bind: "192.168.1.9", port: 7910, token: TOKEN });
+  const schema = launchSchemaOf({ bind: "192.168.1.9", port: 7910 });
   const mcp = buildSessionMcp(connectionsFromSettings({}, []).data, { get: () => undefined }, "s1");
   applyOpenspec(mcp, { openspecUrl: "http://10.0.0.7:8080/mcp", schema });
   const entry = mcp.servers[OPENSPEC_SERVER_KEY] as { type: string; url: string; headers: Record<string, string> };
   assert.equal(entry.type, "http");
   assert.equal(entry.url, "http://10.0.0.7:8080/mcp");
   assert.ok(mcp.allow.includes("mcp__openspec__*"));
-  // 展開した header の値 = launch の schema の JSON（認証の実値は argv に出さず env で渡す）
+  // 展開した header の値 = launch の schema の JSON（argv に出さず env で渡す）
   const value = expandEnvRefs(entry.headers[SCHEMA_DISCOVERY_HEADER]!, mcp.env);
   assert.deepEqual(JSON.parse(value), schema);
   assert.ok(!JSON.stringify(mcp.servers).includes(TOKEN));
 });
 
 test("applyOpenspec: openspecUrl が無ければ入らない。schema が決まらない時は header 無しで url だけ", () => {
-  const schema = launchSchemaOf({ bind: "192.168.1.9", port: 7910, token: TOKEN });
+  const schema = launchSchemaOf({ bind: "192.168.1.9", port: 7910 });
   const none = buildSessionMcp(connectionsFromSettings({}, []).data, { get: () => undefined }, "s1");
   applyOpenspec(none, { openspecUrl: undefined, schema });
   applyOpenspec(none, { openspecUrl: "", schema });
@@ -366,7 +367,7 @@ test("applyOpenspec: openspecUrl が無ければ入らない。schema が決ま�
   assert.deepEqual(none.allow, []);
   assert.deepEqual(none.env, {});
   const noSchema = buildSessionMcp(connectionsFromSettings({}, []).data, { get: () => undefined }, "s1");
-  applyOpenspec(noSchema, { openspecUrl: "http://10.0.0.7:8080/mcp", schema: launchSchemaOf({ bind: "127.0.0.1", port: 7910, token: TOKEN }) });
+  applyOpenspec(noSchema, { openspecUrl: "http://10.0.0.7:8080/mcp", schema: launchSchemaOf({ bind: "127.0.0.1", port: 7910 }) });
   assert.deepEqual(noSchema.servers[OPENSPEC_SERVER_KEY], { type: "http", url: "http://10.0.0.7:8080/mcp" });
   assert.ok(noSchema.allow.includes("mcp__openspec__*"));
   assert.equal(SCHEMA_DISCOVERY_ENV in noSchema.env, false);

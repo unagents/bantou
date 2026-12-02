@@ -7,6 +7,8 @@ import { readFileSync } from "node:fs";
 import * as now from "../dist/index.js";
 import * as old from "./fixtures/v2.0.0/guards.js";
 import { MESSENGER_PROTOCOL as OLD_PROTOCOL } from "./fixtures/v2.0.0/server.js";
+import * as old21 from "./fixtures/v2.1.0/guards.js";
+import { MESSENGER_PROTOCOL as OLD21_PROTOCOL } from "./fixtures/v2.1.0/server.js";
 
 const center = { hosts: ["192.168.1.200", "100.64.0.1"], port: 7910, token: "derived" };
 const ws = now.centerWsUrl(center, center.hosts[0]);
@@ -62,5 +64,58 @@ test("新しい server（2.1.0）× 旧い center（2.0.0）: center の無い l
 
 test("版の互換の判定: 2.0.0 と 2.1.0 は isProtocolCompatible では別（minor が違う）。判定を使う所は無く、形の互換は上の test が持つ", () => {
   assert.equal(now.isProtocolCompatible("2.0.0", "2.1.0"), false);
-  assert.equal(now.MESSENGER_PROTOCOL.version, "2.1.0");
+});
+
+// 2.1.0 → 2.2.0（schema の token を無くす。利用者の決定 D8）。「旧い server」は 2.1.0 の時点の build（test/fixtures/v2.1.0/。48f04cb の dist をそのまま置いた物）で読む。
+// 版の照合で送る・送らないを決める仕組みは作らない（利用者の決定）。下の 1 つ目は、新しい center と旧い server の組で起きる事の記録。
+const schemaNoAuth = { type: "http", url: "http://192.168.1.200:7910/mcp/schemas" };
+const schemaWithAuth = { ...schemaNoAuth, headers: { Authorization: "Bearer x" } };
+
+test("fixture は 2.1.0 の定義そのもの（hash が versions.json の 2.1.0 と一致する）", () => {
+  const dir = new URL("./fixtures/v2.1.0/", import.meta.url);
+  const manifest = JSON.parse(readFileSync(new URL("protocol.json", dir), "utf8"));
+  const doc = readFileSync(new URL("PROTOCOL.md", dir), "utf8");
+  const canonical = (v) => (v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`);
+  const hash = createHash("sha256").update(canonical({ manifest, doc })).digest("hex");
+  const versions = JSON.parse(readFileSync(new URL("../messenger/versions.json", import.meta.url), "utf8"));
+  assert.equal(OLD21_PROTOCOL.version, "2.1.0");
+  assert.equal(hash, versions["2.1.0"]);
+});
+
+test("旧い server（2.1.0）× 新しい center（2.2.0）: Authorization の無い schema 入りの launch は launch と見なされず捨てられる（起きる事の記録）", () => {
+  const launch = { ...base, center, schema: schemaNoAuth };
+  assert.equal(old21.isLaunchMessage(launch), false, "2.1.0 の server は headers.Authorization の無い schema の launch を launch と見なさない");
+  assert.equal(old21.parseServerMessage(JSON.stringify(launch)), undefined, "2.1.0 の server は message として読まない（捨てる）");
+  // 2.1.0 の定義でも、schema が無ければ launch（新しい center が schema を載せない時は通る）
+  const { schema: _drop, ...noSchema } = launch;
+  assert.ok(old21.isLaunchMessage(noSchema));
+  // 新しい server は同じ launch を launch として読み、schema をそのまま持つ
+  const got = now.parseServerMessage(JSON.stringify(launch));
+  assert.ok(got && now.isLaunchMessage(got));
+  assert.deepEqual(got.schema, schemaNoAuth);
+});
+
+test("新しい server（2.2.0）× 旧い center（2.1.0）: Authorization つきの schema 入りの launch を launch として読み、schema をそのまま持つ", () => {
+  const launch = { ...base, center, schema: schemaWithAuth };
+  assert.ok(old21.isLaunchMessage(launch), "2.1.0 の center が作る形（2.1.0 の定義で launch）");
+  const got = now.parseServerMessage(JSON.stringify(launch));
+  assert.ok(got && now.isLaunchMessage(got));
+  assert.deepEqual(got.schema, schemaWithAuth);
+  // schema 以外の message は 2.1.0 と同じ形のまま
+  for (const m of [
+    { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": "pm1-cap" },
+    { protocol: "bantou", callType: "reply", order: "answer", "session-id": "s", content: "a" },
+    { protocol: "bantou", callType: "reply", order: "approve", "session-id": "s" },
+    { protocol: "bantou", callType: "reply", order: "reject", "session-id": "s" },
+    { protocol: "bantou", callType: "status", order: "server-info" },
+    { protocol: "bantou", callType: "status", order: "center-info", center },
+    { protocol: "bantou", callType: "status", order: "center-info" },
+  ]) {
+    assert.equal(Boolean(old21.parseServerMessage(JSON.stringify(m))), Boolean(now.parseServerMessage(JSON.stringify(m))), m.order);
+  }
+});
+
+test("版: 今は 2.2.0。2.1.0 とは isProtocolCompatible では別（minor が違う）。判定を使う所は無い", () => {
+  assert.equal(now.MESSENGER_PROTOCOL.version, "2.2.0");
+  assert.equal(now.isProtocolCompatible("2.1.0", "2.2.0"), false);
 });

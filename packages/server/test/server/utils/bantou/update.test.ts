@@ -102,6 +102,23 @@ test("pending: 待ちの launch / reply を 0600 の file に持ち、読むと�
   });
 });
 
+test("pending（protocol 2.2.0）: schema は headers の有無を問わず残す。形の違う schema の待ちは外す", async () => {
+  await withWs(async (ws) => {
+    const noAuth = { type: "http", url: "http://c:1/mcp/schemas" };
+    const withAuth = { ...noAuth, headers: { Authorization: "Bearer x" } };
+    const items = [
+      { kind: "launch", input: { ...input(ws, "w-a"), schema: noAuth } },
+      { kind: "launch", input: { ...input(ws, "w-b"), schema: withAuth } },
+      { kind: "launch", input: { ...input(ws, "w-c"), schema: { type: "http", url: "" } } },
+    ];
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(ws, PENDING_FILE), JSON.stringify({ jobs: items }));
+    const r = await takePending(ws);
+    assert.deepEqual(r.jobs.map((j) => [j.input.workerId, j.input.schema]), [["w-a", noAuth], ["w-b", withAuth]]);
+    assert.equal(r.skipped, 1);
+  });
+});
+
 test("pending: 新しい path の作り方（<workspace>/<parent-id>/<worker の id>/）で照合する。旧い workers/<id>/ の待ち・parent-id と合わない dir・不正な parent-id の待ちは捨てる", async () => {
   await withWs(async (ws) => {
     const { writeFile } = await import("node:fs/promises");

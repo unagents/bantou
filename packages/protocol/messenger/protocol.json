@@ -1,6 +1,6 @@
 {
   "name": "bantou",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "bantou protocol v2. center to server: launch, stop (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version (to the sender of server-info), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
   "messages": {
     "launch": {
@@ -29,14 +29,13 @@
         "schema": {
           "type": "object",
           "description": "Optional. Where the center's schema server (/mcp/schemas) is. The JSON object that goes as-is in the x-schema-discovery header of openspec-mcp.",
-          "required": ["type", "url", "headers"],
+          "required": ["type", "url"],
           "properties": {
             "type": { "const": "http" },
             "url": { "type": "string", "minLength": 1, "description": "URL of the center's /mcp/schemas." },
             "headers": {
               "type": "object",
-              "required": ["Authorization"],
-              "properties": { "Authorization": { "type": "string", "minLength": 1 } },
+              "description": "Optional. HTTP headers for the schema server. The center does not require any.",
               "additionalProperties": true
             }
           },

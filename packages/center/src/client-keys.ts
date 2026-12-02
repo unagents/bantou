@@ -47,7 +47,7 @@ export function createRangeCheck(ranges: readonly string[]): (remote: string | u
 }
 
 /**
- * center 自身が使う token（統括の MCP の子・worker の ws・schema server）。config に `token` が無い起動（bantou-center の本番）で使う。
+ * center 自身が使う token（統括の MCP の子・worker の ws）。config に `token` が無い起動（bantou-center の本番）で使う。
  * file（0600）に 1 度だけ作り、以後は同じ値を読む（再起動しても worker の ws の宛先が変わらない）。client には渡さない。
  */
 export async function ensureInternalToken(file: string): Promise<string> {

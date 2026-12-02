@@ -109,12 +109,12 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       if (problems.length) log(`MCP の接続の設定に不正な項目がある（捨てた。名前だけ）: ${problems.join(", ")}`);
       const mcp = buildSessionMcp(data, mcpSecrets, name, coordState);
       // schema の MCP server（schema-discovery）の指し先を env に置く。openspec-mcp の接続の headers に `"x-schema-discovery": "${BANTOU_SCHEMA_DISCOVERY}"` と書くと claude の起動時に展開される。http で待ち受けていなければ置かない
-      applySchemaDiscoveryEnv(mcp.env, { host: centerHostOf(args.bind), port: httpPort, token: config.token });
+      applySchemaDiscoveryEnv(mcp.env, { host: centerHostOf(args.bind), port: httpPort });
       // center 共通の設定 openspecUrl があれば、openspec-mcp を schema-discovery の header 付きで自動で足す（master-cap・統括の session とも）
       const openspecUrl = sessions.getCenterSettings().settings.openspecUrl;
       applyOpenspec(mcp, {
         openspecUrl: typeof openspecUrl === "string" ? openspecUrl : undefined,
-        schema: launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort, token: config.token }),
+        schema: launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort }),
       });
       return mcp;
     },
@@ -238,7 +238,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // center の居場所（launch の center と center-info。候補は呼ぶたびに interface から集め直す。publicHost が在れば先頭に足す）。token は ws と同じ派生 token
     center: () => (httpPort === null || !config.token ? undefined : centerEndpointOf({ bind: args.bind, port: httpPort, workerToken: workerTokenOf(config.token), ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),
     // launch の schema（schema server /mcp/schemas の指し先。host は ws と同じ元、port は http の port）。値は log に出さない
-    schema: () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort, token: config.token }),
+    schema: () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort }),
     store: createJsonListStore(join(stateDir, "remotes.json"), log),
     log,
     onSummaryChange: (name) => events.publish({ reason: "remote", name }),

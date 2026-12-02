@@ -785,10 +785,10 @@ test("M1: worker の ws の派生 token は /ws/worker だけで通り、/graphq
     assert.equal((await fetch(`${base}/mcp`, { method: "POST", headers: auth, body: "{}" })).status, 401);
     assert.equal((await fetch(`${base}${KEY_PATH}`, { method: "POST", headers: auth, body: JSON.stringify({ kind: "mcp" }) })).status, 200, "範囲の中の接続元には誰にでも渡る（今のまま）");
     assert.equal((await fetch(`${base}/events`, { headers: auth })).status, 401);
-    // 派生 token は /mcp/session・/sessions/<n>/input・/mcp/schemas でも通らない
+    // 派生 token は /mcp/session・/sessions/<n>/input でも通らない（/mcp/schemas は protocol 2.2.0 から Bearer を検査しないので 401 にならない）
     assert.equal((await fetch(`${base}/mcp/session`, { method: "POST", headers: { ...auth, "x-bantou-session": "pm" }, body: "{}" })).status, 401);
     assert.equal((await fetch(`${base}/sessions/pm/input`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ data: "eA==" }) })).status, 401);
-    assert.equal((await fetch(`${base}/mcp/schemas`, { method: "POST", headers: auth, body: "{}" })).status, 401);
+    assert.notEqual((await fetch(`${base}/mcp/schemas`, { method: "POST", headers: auth, body: "{}" })).status, 401);
     assert.equal(t.approvals.byId(q.id)!.status, "asked");
     // 範囲の外では、派生 token では鍵が取れない
     const out = await startHttpServer({ createServer: () => { throw new Error("unused"); }, graphql: async (_a, r) => void r.end("{}"), clientKeys, keyRange: createRangeCheck([]), port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {} });

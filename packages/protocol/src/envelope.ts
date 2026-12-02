@@ -21,7 +21,8 @@ export interface SchemaDiscovery {
   type: "http";
   /** URL of the center's `/mcp/schemas`. Non-empty. */
   url: string;
-  headers: { Authorization: string };
+  /** Optional (2.2.0: no `Authorization` is required; a 2.1.0 center sends `{ Authorization }`). */
+  headers?: Record<string, unknown>;
 }
 
 /**

@@ -89,7 +89,7 @@ export function parseWorkerLines(text: string): WorkerLine[] {
 }
 
 /**
- * worker の ws 用の派生 token（center の token から HMAC で作る。schema-server.ts の schemaTokenOf と同じ形）。
+ * worker の ws 用の派生 token（center の token から HMAC で作る）。
  * launch に載せて別 host の server・worker へ渡る物なので、center の token（desktop の種類。確定を呼べる）そのものは渡さない。
  * この token は `/ws/worker` だけで通り、`/mcp`・`/graphql`・`/auth/key` では通らない（http.ts の externalAuthOk は center の token と発行済みの鍵だけを通す）。
  */

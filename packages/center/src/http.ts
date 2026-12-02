@@ -8,7 +8,7 @@ import { LAUNCHER_HEADER, launcherMatches } from "./launcher.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { MIN_TOKEN_LEN } from "./config.js";
-import { createSchemaServer, SCHEMA_MCP_PATH, schemaTokenOf, type SchemaSource } from "./schema-server.js";
+import { createSchemaServer, SCHEMA_MCP_PATH, type SchemaSource } from "./schema-server.js";
 import type { Core } from "./core.js";
 import type { EventHub } from "./events.js";
 import type { SessionTokens } from "./session-auth.js";
@@ -177,7 +177,7 @@ export async function startHttpServer(opts: {
   onStatusLine?: (name: string, payload: unknown) => void;
   /** session の claude の hook が渡した JSON（POST /sessions/<name>/hook、session token 認証）。渡すと提供する。sessionAuth と一緒に渡す。 */
   onHook?: (name: string, payload: unknown) => void;
-  /** guardrail の schema 定義の元。渡すと SCHEMA_MCP_PATH（schema の MCP server。stateless・JSON 応答の POST だけ。認証は schemaTokenOf の Bearer）を提供する。 */
+  /** guardrail の schema 定義の元。渡すと SCHEMA_MCP_PATH（schema の MCP server。stateless・JSON 応答の POST だけ。Bearer の検査は無い: Authorization の有無を問わず通す。protocol 2.2.0）を提供する。 */
   schemas?: SchemaSource;
   /** セッション増減の通知。渡すと GET /events（外向け token）を提供する。 */
   events?: EventHub;
@@ -516,11 +516,7 @@ export async function startHttpServer(opts: {
       }
       owner = name;
     } else if (path === SCHEMA_MCP_PATH && opts.schemas) {
-      // schema の MCP server（schema-discovery）。session 無し・JSON 応答の POST だけ。center の token とは別の読み取り専用の token で守る
-      if (!bearerMatches(req.headers.authorization, schemaTokenOf(token))) {
-        sendJson(res, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" });
-        return;
-      }
+      // schema の MCP server（schema-discovery）。session 無し・JSON 応答の POST だけ。Bearer は検査しない（Authorization の有無を問わず通す。protocol 2.2.0）
       if (allowed && !allowed.hosts.includes(req.headers.host ?? "")) {
         sendJson(res, 403, { error: "forbidden host" });
         return;

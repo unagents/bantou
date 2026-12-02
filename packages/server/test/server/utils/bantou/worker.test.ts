@@ -167,6 +167,26 @@ test("worker: launch の schema と config の openspecUrl が両方在れば、
   }
 });
 
+test("worker（protocol 2.2.0）: headers の無い schema も受け、x-schema-discovery には受けた schema をそのまま入れる（state.json・reply の起こし直しでも同じ）", async () => {
+  const noAuth = { type: "http" as const, url: "http://10.0.0.5:7910/mcp/schemas" };
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    r.deps.config.openspecUrl = "http://127.0.0.1:9000/mcp";
+    await createWorkerJob(r.deps, { ...r.input, schema: noAuth }, "launch").start();
+    const read = async (i: number) => (JSON.parse(await readFile((r.runs[i] as ClaudeRunOptions).mcpConfigFile as string, "utf8")) as { mcpServers: Record<string, { headers: Record<string, string> }> }).mcpServers;
+    const first = await read(0);
+    assert.deepEqual(first.openspec?.headers, { "x-schema-discovery": JSON.stringify(noAuth) });
+    assert.deepEqual(JSON.parse(first.openspec!.headers["x-schema-discovery"]!), { type: "http", url: "http://10.0.0.5:7910/mcp/schemas" });
+    assert.deepEqual((await readState(r.input))?.schema, noAuth);
+    const again = await resumeOf(r.input, "続き");
+    assert.deepEqual(again?.schema, noAuth);
+    await createWorkerJob(r.deps, again as WorkerRunInput, "reply").start();
+    assert.deepEqual((await read(1)).openspec?.headers, { "x-schema-discovery": JSON.stringify(noAuth) });
+  } finally {
+    await r.cleanup();
+  }
+});
+
 test("worker: openspecUrl が無い、または launch に schema が無ければ openspec を足さない", async () => {
   for (const [openspecUrl, schema] of [[undefined, SCHEMA], ["http://127.0.0.1:9000/mcp", undefined]] as const) {
     const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));

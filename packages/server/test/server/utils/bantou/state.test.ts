@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStateStore, dropStateStore, stateStore, type WorkerState } from "../../../../server/utils/bantou/state";
+import { createStateStore, dropStateStore, parseWorkerState, stateStore, type WorkerState } from "../../../../server/utils/bantou/state";
 
 const sample = (id: string, session: string, cap = "cap-1"): WorkerState => ({
   worker_id: id,
@@ -57,6 +57,18 @@ test("state: state.json は 0600（ws の token・schema の認証の値が生�
     await s.put({ ...sample("w-2", "s-2"), schema });
     assert.equal((await stat(join(ws, "cap-1", "state.json"))).mode & 0o777, 0o600);
     assert.deepEqual((await createStateStore(ws).findBySession("s-2"))?.state.schema, schema);
+  });
+});
+
+test("state（protocol 2.2.0）: headers の無い schema も記録して読み戻せる。形の違う schema の記録は読まない", async () => {
+  await withWs(async (ws) => {
+    const s = createStateStore(ws);
+    const noAuth = { type: "http" as const, url: "http://c:1/mcp/schemas" };
+    await s.put({ ...sample("w-1", "s-1"), schema: noAuth });
+    assert.deepEqual((await createStateStore(ws).findBySession("s-1"))?.state.schema, noAuth);
+    assert.deepEqual(parseWorkerState({ ...sample("w-1", "s-1"), schema: noAuth })?.schema, noAuth);
+    assert.equal(parseWorkerState({ ...sample("w-1", "s-1"), schema: { type: "http", url: "" } }), undefined);
+    assert.equal(parseWorkerState({ ...sample("w-1", "s-1"), schema: { ...noAuth, headers: "x" } }), undefined);
   });
 });
 

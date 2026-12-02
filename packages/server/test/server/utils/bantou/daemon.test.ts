@@ -165,6 +165,11 @@ test("dispatcher: launch の schema は job の input に渡る（無ければ i
     assert.equal("schema" in r.jobs[1]!.input, false);
     await createDispatcher(r.d).handle(msg({ ...launchBody, schema: { type: "http", url: "" } }));
     assert.equal(r.jobs.length, 2);
+    // protocol 2.2.0: headers（Authorization）の無い schema（新しい center）も受け、そのまま input に渡す。旧い center の Authorization つきは上で受けている
+    const noAuth = { type: "http", url: "http://c:1/mcp/schemas" };
+    await createDispatcher(r.d).handle(msg({ ...launchBody, schema: noAuth }, { meta: { protocol: "bantou", version: "2.2.0" } }));
+    assert.equal(r.jobs.length, 3);
+    assert.deepEqual(r.jobs[2]!.input.schema, noAuth);
   } finally {
     await r.cleanup();
   }

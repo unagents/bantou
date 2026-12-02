@@ -12,11 +12,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startBroker } from "@unagents/messenger-broker";
 import { createMessengerClient } from "@unagents/messenger-client";
-import { MESSENGER_PROTOCOL, centerWsUrl, parseCenterInfoRequest, parseServerInfoReply, parseServerMessage } from "@agent-hand/bantou-protocol";
+import { centerWsUrl, parseCenterInfoRequest, parseServerInfoReply, parseServerMessage } from "@agent-hand/bantou-protocol";
 // 2.0.0 の時点の build（origin/develop cb09a78 の dist。型定義は無い）
 import * as v200 from "../../../../../protocol/test/fixtures/v2.0.0/guards.js";
 
-const dirNew = fileURLToPath(new URL("../../../../../protocol/messenger", import.meta.url));
+// 「新しい server」は 2.1.0 の定義（packages/protocol/test/fixtures/v2.1.0/。今の版 2.2.0 は 2.1.0 の schema の必須を外しただけで、この test の組には関わらない）
+const dirNew = fileURLToPath(new URL("../../../../../protocol/test/fixtures/v2.1.0", import.meta.url));
 const dirOld = fileURLToPath(new URL("../../../../../protocol/test/fixtures/v2.0.0", import.meta.url));
 const old = v200 as { parseServerMessage(t: string): Record<string, unknown> | undefined; parseServerInfoReply(t: string): unknown };
 
@@ -84,7 +85,6 @@ test("互換: 旧い server（2.0.0）と新しい server（2.1.0）を同じ br
     // (1) 別の版は別の定義として並ぶ（PROTOCOL_CONFLICT にならない）
     assert.equal(oldServer.protocol?.version, "2.0.0");
     assert.equal(newServer.protocol?.version, "2.1.0");
-    assert.equal(newServer.protocol?.version, MESSENGER_PROTOCOL.version);
     assert.notEqual(oldServer.protocol?.hash, newServer.protocol?.hash);
     // (4) center の一覧（protocol 絞り）は版を見ない: 両方出る
     await lister.connect();

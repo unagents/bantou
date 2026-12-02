@@ -64,16 +64,20 @@ test("guards reject invalid input", () => {
   assert.equal(isServerInfoReply({ ...serverInfoReply, version: 1 }), false);
 });
 
-test("launch schema is optional and must be { type: http, url, headers.Authorization }", () => {
-  const schema = { type: "http", url: "http://c:1/mcp/schemas", headers: { Authorization: "Bearer x" } };
+test("launch schema is optional and must be { type: http, url, headers? } (2.2.0: headers and Authorization are optional)", () => {
+  const schema = { type: "http", url: "http://c:1/mcp/schemas" };
+  const withAuth = { ...schema, headers: { Authorization: "Bearer x" } };
   assert.equal(isLaunchMessage({ ...launch, schema }), true);
+  assert.equal(isLaunchMessage({ ...launch, schema: withAuth }), true, "a 2.1.0 center's schema (with Authorization) is still a launch");
+  assert.equal(isLaunchMessage({ ...launch, schema: { ...schema, headers: {} } }), true);
   assert.equal(isLaunchMessage({ ...launch, schema: undefined }), true);
   assert.equal(isLaunchMessage({ ...launch, schema: { ...schema, extra: 1 } }), true);
   for (const bad of [null, "x", [], {}, { ...schema, type: "sse" }, { ...schema, url: "" }, { ...schema, url: undefined },
-    { ...schema, headers: undefined }, { ...schema, headers: {} }, { ...schema, headers: { Authorization: "" } }, { ...schema, headers: { Authorization: 1 } }]) {
+    { ...schema, headers: null }, { ...schema, headers: "x" }, { ...schema, headers: [] }]) {
     assert.equal(isLaunchMessage({ ...launch, schema: bad }), false, JSON.stringify(bad));
   }
   assert.deepEqual(parseServerMessage(JSON.stringify({ ...launch, schema })).schema, schema);
+  assert.deepEqual(parseServerMessage(JSON.stringify({ ...launch, schema: withAuth })).schema, withAuth);
 });
 
 test("callType exec is not a message; an unknown order is ignored", () => {
@@ -116,7 +120,7 @@ const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", i
 test("messenger/protocol.json matches MESSENGER_PROTOCOL and the 9 messages", () => {
   assert.equal(manifest.name, MESSENGER_PROTOCOL.protocol);
   assert.equal(manifest.version, MESSENGER_PROTOCOL.version);
-  assert.equal(manifest.version, "2.1.0");
+  assert.equal(manifest.version, "2.2.0");
   assert.deepEqual(Object.keys(manifest.messages).sort(), ["answer", "approve", "center-info", "center-info_request", "launch", "reject", "server-info", "server-info_reply", "stop"]);
   for (const [k, schema] of Object.entries(manifest.messages)) {
     assert.equal(schema.type, "object", k);
@@ -207,9 +211,9 @@ test("2.1.0: centerWsUrl / centerWsUrls（path は固定、IPv6 は []、token �
   assert.deepEqual(centerWsUrls({ hosts: ["a", "b", "a"], port: 2, token: "t" }), ["ws://a:2/ws/worker?token=t", "ws://b:2/ws/worker?token=t"]);
 });
 
-test("2.1.0: protocol.json に launch.center・center-info・center-info_request が在り、型と揃う", () => {
+test("2.1.0 から: protocol.json に launch.center・center-info・center-info_request が在り、型と揃う", () => {
   const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
-  assert.equal(manifest.version, "2.1.0");
+  assert.equal(manifest.version, "2.2.0");
   assert.ok(manifest.messages.launch.required.includes("ws"), "ws は必須のまま");
   assert.ok(!manifest.messages.launch.required.includes("center"), "center は任意");
   for (const c of [manifest.messages.launch.properties.center, manifest.messages["center-info"].properties.center]) {
@@ -218,4 +222,13 @@ test("2.1.0: protocol.json に launch.center・center-info・center-info_request
   }
   assert.deepEqual(manifest.messages["center-info"].required, ["protocol", "callType", "order", "center"]);
   assert.deepEqual(manifest.messages["center-info_request"].required, ["protocol", "callType", "order"]);
+});
+
+test("2.2.0: protocol.json の launch.schema は type と url が必須、headers は任意で Authorization を求めない", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
+  const schema = manifest.messages.launch.properties.schema;
+  assert.deepEqual(schema.required, ["type", "url"]);
+  assert.equal(schema.properties.headers.type, "object");
+  assert.equal(schema.properties.headers.required, undefined);
+  assert.ok(!JSON.stringify(schema).includes("Authorization"));
 });
