@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboundMessage } from "@unagents/messenger-client";
-import { nitroPort, type MessengerApiLike } from "../../../../server/utils/bantou/messenger";
+import { nitroPort, unreceivableReason, type MessengerApiLike } from "../../../../server/utils/bantou/messenger";
 import { BROKER_HANDLE, DEFAULT_BROKER, loadBrokerModule, parseBrokerConfig, readBrokerConfig } from "../../../../bin/broker.mjs";
 import { DEFAULT_BROKER as CONFIG_DEFAULT_BROKER, loadConfig } from "../../../../server/utils/bantou/config";
 
@@ -12,7 +12,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const msg = (id: number, text = `t${id}`): InboundMessage => ({ id, text, from_id: "c", from_name: "center", meta: null, mode: "pull" }) as unknown as InboundMessage;
 
 /** hook `messenger:message` と useMessenger の差し替え。 */
-function fakeNitro(opts: { connectAfter?: number; pending?: InboundMessage[] } = {}) {
+function fakeNitro(opts: { connectAfter?: number; pending?: InboundMessage[]; version?: () => string } = {}) {
   const listeners: Array<(m: InboundMessage) => void> = [];
   const t0 = Date.now();
   let checks = 0;
@@ -26,7 +26,7 @@ function fakeNitro(opts: { connectAfter?: number; pending?: InboundMessage[] } =
     },
     getBroker: async () => {
       if (Date.now() - t0 < (opts.connectAfter ?? 0)) throw new Error("Not connected to broker yet");
-      return { url: "http://127.0.0.1:1", id: "b" };
+      return { url: "http://127.0.0.1:1", id: "b", version: opts.version?.() ?? "0.13.1" };
     },
   };
   return {
@@ -68,7 +68,7 @@ test("nitroPort: waitConnected は繋がるまで聞き直し、上限を越え�
   assert.match(await p1.waitConnected(), /broker=http:\/\/127\.0\.0\.1:1/);
   const ng = fakeNitro({ connectAfter: 60_000 });
   const p2 = nitroPort({ name: "x", api: () => ng.api, listen: ng.listen, log: () => {}, retryMs: 10, connectTimeoutMs: 50 });
-  await assert.rejects(p2.waitConnected(), /broker に繋がらない.*Not connected to broker yet/);
+  await assert.rejects(p2.waitConnected(), /受け取れる broker に繋がらない.*Not connected to broker yet/);
   // module の plugin がまだ無い（useMessenger が投げる）間も聞き直す
   let ready = false;
   const p3 = nitroPort({
@@ -83,6 +83,32 @@ test("nitroPort: waitConnected は繋がるまで聞き直し、上限を越え�
   });
   setTimeout(() => (ready = true), 30);
   assert.match(await p3.waitConnected(), /broker=/);
+});
+
+test("unreceivableReason: 0.13.0 以上は受け取れる。0.12 以下・版の分からない broker は訳を返す", () => {
+  for (const v of ["0.13.0", "0.13.1", "0.14.0", "1.0.0", "0.13.1-beta.1"]) assert.equal(unreceivableReason(v), null, v);
+  for (const v of ["0.12.4", "0.10.0", "0.1.0", "", "x"]) assert.notEqual(unreceivableReason(v), null, v);
+  assert.match(unreceivableReason("0.12.4")!, /\/events が無い/);
+});
+
+test("nitroPort: waitConnected は受け取れない broker（0.12 以下）に繋がっている間は ready にせず、URL と版と訳を log に 1 行出し、上限で投げる", async () => {
+  const old = fakeNitro({ version: () => "0.12.4" });
+  const logs: string[] = [];
+  const p = nitroPort({ name: "x", api: () => old.api, listen: old.listen, log: (m) => logs.push(m), retryMs: 10, connectTimeoutMs: 80 });
+  await assert.rejects(p.waitConnected(), /受け取れる broker に繋がらない（80ms）: broker=http:\/\/127\.0\.0\.1:1 version=0\.12\.4: .*\/events が無い/);
+  assert.equal(logs.length, 1, "同じ broker の間は 1 行だけ");
+  assert.match(logs[0]!, /受け取れない broker に繋がっている: broker=http:\/\/127\.0\.0\.1:1 version=0\.12\.4: broker が古い/);
+});
+
+test("nitroPort: waitConnected は受け取れない broker から 0.13 以上の broker に移った時に繋がったとする", async () => {
+  let version = "0.10.0";
+  const n = fakeNitro({ version: () => version });
+  const logs: string[] = [];
+  const p = nitroPort({ name: "x", api: () => n.api, listen: n.listen, log: (m) => logs.push(m), retryMs: 10 });
+  setTimeout(() => (version = "0.13.1"), 40);
+  assert.match(await p.waitConnected(), /broker=http:\/\/127\.0\.0\.1:1 id=b version=0\.13\.1/);
+  assert.equal(logs.length, 1);
+  assert.match(logs[0]!, /version=0\.10\.0/);
 });
 
 test("bin/broker.mjs: broker の設定の検証は config.ts と同じ物（既定も同じ）", async () => {

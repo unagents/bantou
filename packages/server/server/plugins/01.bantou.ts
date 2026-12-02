@@ -5,6 +5,7 @@ import { startDaemon, type Daemon } from "../utils/bantou/daemon";
 import { fatalLine, log } from "../utils/bantou/log";
 import { startMcpListener } from "../utils/bantou/mcp";
 import { nitroPort } from "../utils/bantou/messenger";
+import { stopInOrder } from "../utils/bantou/shutdown";
 // @unagents/messenger-nuxt が server の auto-import に足す物（Nitro の #imports から明示して読む）
 import { useMessenger } from "#imports";
 
@@ -24,13 +25,19 @@ export default defineNitroPlugin((nitro) => {
   let daemon: Daemon | undefined;
   let stopping = false;
 
-  /** 登録の解除（module の close の hook）の後に broker を止める。 */
-  const closeMessenger = async (): Promise<void> => {
-    await nitro.hooks.callHook("close");
-    if (broker) {
-      await broker.close();
-      log("broker 停止");
-    }
+  /** 終了の段（順は stopInOrder: daemon.stop → close の hook（module が登録を解除）→ broker の停止）。 */
+  const steps = {
+    callClose: async (): Promise<void> => {
+      await nitro.hooks.callHook("close");
+    },
+    ...(broker
+      ? {
+          closeBroker: async (): Promise<void> => {
+            await broker.close();
+            log("broker 停止");
+          },
+        }
+      : {}),
   };
 
   const shutdown = (signal: string): void => {
@@ -43,8 +50,8 @@ export default defineNitroPlugin((nitro) => {
     }, 5000);
     void (async () => {
       try {
-        await daemon?.stop();
-        await closeMessenger();
+        const d = daemon;
+        await stopInOrder({ ...steps, ...(d ? { stopDaemon: () => d.stop() } : {}) });
       } catch (e) {
         log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -75,7 +82,7 @@ export default defineNitroPlugin((nitro) => {
     });
   })().catch(async (e: unknown) => {
     console.error(fatalLine(e instanceof Error ? e.message : String(e)));
-    await closeMessenger().catch(() => {});
+    await stopInOrder(steps).catch(() => {});
     process.exit(1);
   });
 });

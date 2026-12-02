@@ -27,3 +27,14 @@ export function prepareServe(opts) {
 export function messengerEnv(prep) {
   return { NUXT_MESSENGER_NAME: prep.name, NUXT_MESSENGER_SUMMARY: prep.summary };
 }
+
+/**
+ * 内蔵 broker を立ててから Nitro を import する（順を縛る）。
+ * @unagents/messenger-nuxt の client は plugin の起動の瞬間に接続を始め、close の hook での登録の解除にも broker が要るので、
+ * broker の handle（publish）は Nitro の import より前に置く。startBroker が投げたら Nitro を import しない。
+ */
+export async function startBrokerThenNitro(steps) {
+  const broker = await steps.startBroker();
+  steps.publish(broker);
+  await steps.importNitro();
+}

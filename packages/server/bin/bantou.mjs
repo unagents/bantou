@@ -131,7 +131,7 @@ if (args.supervise) {
   }
   // agent-messenger に登録する名前（bin/name.mjs）。Nitro を起こす前に決め、runtimeConfig の messenger.name / summary へ env で渡す。
   // 機械の ID が読めない・prefix が不正なら起動しない。--name-prefix（launcher から子まで BANTOU_NAME_PREFIX で渡る）が config の namePrefix より優先
-  const { prepareServe, messengerEnv } = await import("./serve.mjs");
+  const { prepareServe, messengerEnv, startBrokerThenNitro } = await import("./serve.mjs");
   let prep;
   try {
     prep = prepareServe({ configPath, workspace, optionPrefix: process.env.BANTOU_NAME_PREFIX || undefined });
@@ -140,29 +140,36 @@ if (args.supervise) {
     process.exit(1);
   }
   Object.assign(process.env, messengerEnv(prep));
-  // 内蔵 broker を、Nitro（@unagents/messenger-nuxt の client は plugin の起動の瞬間に接続を始める）を import する前に立てる。
-  // client が接続を始める時には自分の broker が在るので、別の broker（UDP 発見・ローカル fallback）と取り合わない。broker の解決の仕方は変えない（指名しない）
+  // 内蔵 broker を、Nitro（@unagents/messenger-nuxt の client は plugin の起動の瞬間に接続を始める）を import する前に立てる（startBrokerThenNitro が順を縛る）。
+  // broker の解決の仕方は変えない（自分の broker を指名しない。自分の broker を優先する段も無いので、config.json の brokers 等が先に選ばれる事がある）
   const brokerLib = await import("./broker.mjs");
   const blog = (m) => console.log(`${new Date().toISOString()} bantou: ${m.replace(/[\r\n]+/g, " ")}`);
-  try {
-    const broker = await brokerLib.startOwnBroker({
-      startBroker: (await brokerLib.loadBrokerModule(join(binDir, "..", ".output", "server"))).startBroker,
-      broker: brokerLib.readBrokerConfig(configPath),
-      workspace,
-      log: blog,
-    });
+  await startBrokerThenNitro({
+    startBroker: async () => {
+      try {
+        return await brokerLib.startOwnBroker({
+          startBroker: (await brokerLib.loadBrokerModule(join(binDir, "..", ".output", "server"))).startBroker,
+          broker: brokerLib.readBrokerConfig(configPath),
+          workspace,
+          log: blog,
+        });
+      } catch (e) {
+        console.error(`${new Date().toISOString()} bantou: ${e instanceof Error ? e.message : String(e)}`);
+        process.exit(1);
+      }
+    },
     // 止めるのは plugin（登録の解除 = close の hook の後）
-    globalThis[brokerLib.BROKER_HANDLE] = broker;
-  } catch (e) {
-    console.error(`${new Date().toISOString()} bantou: ${e instanceof Error ? e.message : String(e)}`);
-    process.exit(1);
-  }
-  // config の中身（token 等）は env に載せない。パスだけを Nitro の runtimeConfig へ渡す
-  process.env.NUXT_BANTOU_CONFIG_PATH = configPath;
-  // 常駐本体へ自分の npm 版を渡す（status の server-info の答えの version）
-  process.env.NUXT_BANTOU_SERVER_VERSION = packageVersion();
-  // npm package に同梱した protocol 定義（packages/server/protocol/、scripts/copy-protocol.mjs が作る）
-  process.env.NUXT_BANTOU_PROTOCOL_DIR = join(binDir, "..", "protocol");
-  const entry = join(binDir, "..", ".output", "server", "index.mjs");
-  await import(entry);
+    publish: (broker) => {
+      globalThis[brokerLib.BROKER_HANDLE] = broker;
+    },
+    importNitro: async () => {
+      // config の中身（token 等）は env に載せない。パスだけを Nitro の runtimeConfig へ渡す
+      process.env.NUXT_BANTOU_CONFIG_PATH = configPath;
+      // 常駐本体へ自分の npm 版を渡す（status の server-info の答えの version）
+      process.env.NUXT_BANTOU_SERVER_VERSION = packageVersion();
+      // npm package に同梱した protocol 定義（packages/server/protocol/、scripts/copy-protocol.mjs が作る）
+      process.env.NUXT_BANTOU_PROTOCOL_DIR = join(binDir, "..", "protocol");
+      await import(join(binDir, "..", ".output", "server", "index.mjs"));
+    },
+  });
 }

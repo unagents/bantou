@@ -22,7 +22,7 @@ export interface MessengerPort {
   unsetProtocol(): Promise<void>;
   /** 受信を付ける。外す関数を返す。handler は早く返す（処理は daemon が裏で進める）。 */
   onMessage(handler: (m: InboundMessage) => void): () => void;
-  /** broker に繋がるまで待つ（繋がっていれば即）。繋がらなければ投げる。答えは log 用の broker の説明。 */
+  /** message を受け取れる broker に繋がるまで待つ（繋がっていれば即）。繋がらなければ投げる。答えは log 用の broker の説明。 */
   waitConnected(): Promise<string>;
 }
 
@@ -54,7 +54,24 @@ export interface MessengerApiLike {
   setProtocol(repo: string): Promise<ProtocolRegistration>;
   unsetProtocol(name?: string): Promise<void>;
   checkMessages(): Promise<InboundMessage[]>;
-  getBroker(): Promise<{ url: string; id: string }>;
+  /** version は broker の /health の版（答えが無ければ ""）。 */
+  getBroker(): Promise<{ url: string; id: string; version: string }>;
+}
+
+/** message を受け取れる broker の最低の版（/events が在る版。client 0.13 はこれより古い broker から受け取らない）。 */
+export const MIN_RECEIVABLE_BROKER = "0.13.0";
+
+/**
+ * 繋がった broker から受け取れない訳（受け取れるなら null）。
+ * client 0.13 は /events の無い broker（0.12 以下）に登録までは通るが、message を取りに行かない。
+ */
+export function unreceivableReason(version: string): string | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!m) return version === "" ? "broker の版が分からない（/health が答えない）" : `broker の版が読めない（${version}）`;
+  const [min0, min1, min2] = MIN_RECEIVABLE_BROKER.split(".").map(Number) as [number, number, number];
+  const v = [Number(m[1]), Number(m[2]), Number(m[3])] as const;
+  const older = v[0] !== min0 ? v[0] < min0 : v[1] !== min1 ? v[1] < min1 : v[2] < min2;
+  return older ? `broker が古い（/events が無い。${MIN_RECEIVABLE_BROKER} 以上が要る）ので message を受け取れない` : null;
 }
 
 export interface NitroPortOptions {
@@ -65,7 +82,7 @@ export interface NitroPortOptions {
   /** hook `messenger:message` に付ける。外す関数を返す（nitro.hooks.hook）。 */
   listen: (handler: (m: InboundMessage) => void) => () => void;
   log: (m: string) => void;
-  /** 接続を待つ上限（ms）。越えたら waitConnected が投げる（起動しない）。 */
+  /** 受け取れる broker に繋がるのを待つ上限（ms）。越えたら waitConnected が投げる（起動しない）。 */
   connectTimeoutMs?: number;
   /** 繋がっていない時に聞き直す間（ms）。 */
   retryMs?: number;
@@ -91,15 +108,24 @@ export function nitroPort(o: NitroPortOptions): MessengerPort {
     connected ??= (async () => {
       const end = Date.now() + timeoutMs;
       let last = "";
+      let logged = "";
       for (;;) {
         try {
           // useMessenger は繋がるまで待つ（module の ready。10 秒で "Not connected to broker yet" を投げる）
           const b = await o.api().getBroker();
-          return `broker=${b.url} id=${b.id}`;
+          // 登録が通っても、受け取れない broker（/events の無い 0.12 以下）なら繋がったとしない（ready にしない）。
+          // client は受け取れない broker から別の broker を探し直すので、上限まで聞き直す
+          const why = unreceivableReason(b.version);
+          if (why === null) return `broker=${b.url} id=${b.id} version=${b.version}`;
+          last = `broker=${b.url} version=${b.version || "?"}: ${why}`;
+          if (last !== logged) {
+            o.log(`受け取れない broker に繋がっている: ${last}`);
+            logged = last;
+          }
         } catch (e) {
           last = e instanceof Error ? e.message : String(e);
         }
-        if (Date.now() >= end) throw new Error(`broker に繋がらない（${timeoutMs}ms）: ${last}`);
+        if (Date.now() >= end) throw new Error(`受け取れる broker に繋がらない（${timeoutMs}ms）: ${last}`);
         await new Promise((r) => setTimeout(r, retryMs));
       }
     })();
