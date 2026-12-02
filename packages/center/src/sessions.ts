@@ -189,7 +189,7 @@ export function createSessionManager(opts: {
   renameRemoteSession?: (oldName: string, newName: string) => Promise<unknown> | unknown;
   /** name が remote の記録と衝突する理由（無ければ null）。create / update の newName の検証に使う。省略時は検査しない。 */
   remoteNameConflict?: (name: string, mode: "create" | "rename", oldName?: string) => string | null;
-  /** session の使う server の範囲（settings.servers）が変わった時に、その session の master-cap へ知らせる先（messenger の push）。省略時は知らせない。失敗しても更新は成功にする。 */
+  /** session の使う server の範囲（settings.servers）が変わった時に、その session の master-cap へ知らせる先（messenger の message。pull）。省略時は知らせない。失敗しても更新は成功にする。 */
   notifyServersChanged?: (name: string, text: string) => Promise<{ ok: boolean; reason?: string }>;
   /** update で名前を変えた後に呼ぶ（承認の台帳の件を新しい名前へ付け替える。設計書 8.1）。失敗は log に残すだけ（改名は成功のまま。残った件は、元の名前で create する時の onDeleted で消された印が付く）。 */
   onRenamed?: (oldName: string, newName: string) => Promise<unknown> | unknown;

@@ -34,7 +34,7 @@ export function createSleepGate(opts: {
   clientFactory: (peerName: string) => LinkClient;
   /** session を起こす（SessionManager.wake。resume）。 */
   wake: (name: string) => Promise<unknown>;
-  /** 起きた session の claude の peer へ text を push で渡す（link.notifyPeer）。 */
+  /** 起きた session の claude の peer へ text を messenger（pull）で渡す（link.notifyPeer）。 */
   deliver: (name: string, text: string, mark?: PeerMark) => Promise<{ ok: boolean; reason?: string }>;
   /**
    * 起こす前の印（失敗は null）。起きた後の送りは、この印より後に登録された peer（新しい claude）だけに送る。

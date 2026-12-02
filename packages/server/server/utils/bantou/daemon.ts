@@ -276,7 +276,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const centers = await loadCenterBook(config.workspace, log);
   // center への聞き直し（center-info、center 無し）と、覚えの置き換わりの知らせ（centers.ts の createCenterAsker。値は持たない）
   const asker = createCenterAsker({
-    send: (to) => (closing ? Promise.reject(new Error("停止中")) : client.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "push", REPLY_META)),
+    send: (to) => (closing ? Promise.reject(new Error("停止中")) : client.send(to, JSON.stringify({ protocol: PROTOCOL_NAME, callType: "status", order: "center-info" }), "pull", REPLY_META)),
     log,
   });
 
@@ -290,9 +290,9 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     },
     runner: deps.runner ?? cliRunner,
     mcpUrl: () => mcpUrl,
-    // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は push
+    // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は pull（本文は受け手が check_messages で読む。push は本文の長さに上限があるので使わない）
     sendToCap: async (to, body) => {
-      await client.send(to, JSON.stringify(body), "push");
+      await client.send(to, JSON.stringify(body), "pull");
     },
     log,
   };
@@ -320,7 +320,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     },
     // center へは、送ってきた名前に返す（meta 付き）
     replyToSender: async (to, text) => {
-      await client.send(to, text, "push", REPLY_META);
+      await client.send(to, text, "pull", REPLY_META);
     },
     log,
   });

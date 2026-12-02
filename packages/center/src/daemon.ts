@@ -188,7 +188,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // remotes は sessions の後に作るので、呼ばれる時に参照する
     renameRemoteSession: (oldName, newName) => remotes.renameSession(oldName, newName),
     remoteNameConflict: (name, mode, oldName) => remotes.conflictsWith(name, mode, oldName),
-    // 範囲の変更を master-cap へ知らせる（完了通知と同じ messenger の push）
+    // 範囲の変更を master-cap へ知らせる（完了通知と同じ messenger の message。pull）
     notifyServersChanged: (name, text) => link.notifyPeer(capSessionName(name), text),
     // スリープの出入りで messenger の身代わり peer を置く・外す（gate は sessions の後に作るので、呼ばれる時に参照する）
     onSleepChange: (name, sleeping) => sleepGate.sync(name, sleeping),
@@ -247,7 +247,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     memoryEvents,
   });
 
-  // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の push）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
+  // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
   approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), core, log });
 
   let closing = false;
