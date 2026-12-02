@@ -10,6 +10,9 @@ import { WORKER_SCHEMA_JSON, type CapMessage, type CapReport } from "../../../..
 import type { AgentRunner } from "../../../../server/utils/bantou/runner";
 import { dropStateStore, stateStore, type WorkerState } from "../../../../server/utils/bantou/state";
 import type { Tracker, TrackerOptions } from "../../../../server/utils/bantou/tracker";
+import type { InboundMessage } from "@unagents/messenger-client";
+import { createDispatcher } from "../../../../server/utils/bantou/daemon";
+import { createWorkQueue } from "../../../../server/utils/bantou/queue";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
 
 interface Rig {
@@ -228,6 +231,47 @@ test("worker: 準備で失敗（mcp 未起動）しても failed を返し、que
     assert.equal(r.sent[0]?.body.status, "failed");
     assert.equal(r.trackers[0]?.closed, true);
     assert.equal(settled, 1);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: launch の parent-id が名前の形に合うが長すぎる（path の 1 要素の上限を超える）時、worker の dir の mkdir の失敗を cap へ failed で返す（dispatcher → queue → job を通す）", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const logs: string[] = [];
+    r.deps.log = (m) => void logs.push(m);
+    const parentId = "c".repeat(300);
+    let settle!: () => void;
+    const settled = new Promise<void>((res) => (settle = res));
+    const queue = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 0 });
+    const d = createDispatcher({
+      workspace: r.ws,
+      serverVersion: "0.0.0",
+      queue,
+      makeJob: (input, kind) => createWorkerJob(r.deps, input, kind, settle),
+      replyToSender: async () => {},
+      log: (m) => void logs.push(m),
+    });
+    await d.handle({
+      text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", "parent-id": parentId, prompt: "やる", ws: "ws://c/ws" }),
+      meta: { protocol: "bantou", version: "2.0.0" },
+      from_id: "id-center",
+      from_name: "center-name",
+      mode: "message" as InboundMessage["mode"],
+    });
+    await settled;
+    queue.close();
+    assert.equal(r.runs.length, 0);
+    assert.equal(r.sent.length, 1);
+    assert.equal(r.sent[0]!.to, parentId);
+    const body = r.sent[0]!.body;
+    assert.equal(body.status, "failed");
+    assert.ok(!("session-id" in body));
+    assert.match(body.content, /^server が worker を起こせなかった: ENAMETOOLONG/);
+    assert.ok(logs.some((l) => l.startsWith("worker の実行に失敗: ")));
+    assert.ok(logs.some((l) => l.startsWith(`cap へ返信: to=${parentId} `) && l.endsWith("report status=failed")));
+    assert.equal(r.trackers[0]?.closed, true);
   } finally {
     await r.cleanup();
   }

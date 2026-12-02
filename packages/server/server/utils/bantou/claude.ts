@@ -74,7 +74,7 @@ export type ClaudeRunResult =
 /** claude が継続先 session を見つけられない時の文言（実測）。 */
 const SESSION_MISSING = "No conversation found with session ID";
 
-/** cap の Bash sandbox を切る `--settings` の値（空白を含めない。argv の " -- " 分割に影響しない）。 */
+/** cap の Bash sandbox を切る `--settings` の値（JSON 1 つを argv の 1 要素として渡す）。 */
 export const BASH_SANDBOX_OFF_SETTINGS = JSON.stringify({ sandbox: { enabled: false } });
 
 /** claude の引数を組み立てる。 */
