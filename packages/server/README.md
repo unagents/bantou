@@ -168,8 +168,8 @@ npx bantou --config <path>
   4. origin が既に在る: 用意し直さず、fetch もしない。`repo` が origin の元（`remote.origin.url`。insteadOf で書き換える前の、clone の時に渡した値と文字列で比べる）と違えば `repo_mismatch`（git init した origin に `repo` を渡した時も）。
   5. `git -C origin worktree add -b bantou/<worker_id> <worker の dir> <起点>`。起点は、clone した origin では `origin/HEAD`、git init した origin では `HEAD`。
 - `repo` の検査（合わなければ `invalid_repo`）: `https://`・`http://`・`ssh://` で始まる URL か `<user>@<host>:<path>` の形だけ。`-` で始まらない。NUL・改行・空白を含まない。local の path・`file://`・`ext::`・`git://` は受けない。
-- git は shell を通さず引数の列で起こし、`GIT_TERMINAL_PROMPT=0`・stdin を閉じて端末への問いを切る。1 回の上限は 10 分（越えたら失敗として返し、cap の順番を止めない）。clone・空の commit は server の OS user の git の設定と認証で行う（空の commit の作者は git の設定の身元。身元を決められない host では `git_failed`）。
-- 失敗は `isError` で `{"error":"<種類>","message":"<1 行の文>"}`。種類は `not_empty`・`invalid_repo`・`repo_mismatch`・`clone_failed`（git の error の最後の行を添える。URL の `scheme://user:pass@` の認証の値は `***` に伏せる）・`git_failed`（記録の無い worker、server の起動中を含む）。
+- git は shell を通さず引数の列で起こし、`GIT_TERMINAL_PROMPT=0`・stdin を閉じて端末への問いを切る。1 回の上限は 10 分（越えたら失敗として返し、cap の順番を止めない）。clone・空の commit は server の OS user の git の設定と認証で行う（repo 無しの空の commit だけは `-c user.name=bantou -c user.email=bantou@localhost` を付けて作るので、git の身元の無い host でも作られ、作者は `bantou <bantou@localhost>`。origin の config には書かず、worker の commit には効かない）。
+- 失敗は `isError` で `{"error":"<種類>","message":"<1 行の文>"}`。種類は `not_empty`・`invalid_repo`・`repo_mismatch`・`clone_failed`（git の error の最後の行を添える。URL の認証の値（`scheme://user:pass@` の userinfo、query・fragment）は `***` に伏せる）・`git_failed`（記録の無い worker、server の起動中を含む）。
 - 範囲の外: origin の削除、worker の dir を消す事、git の使い方（fetch・merge・push）。道具の役目は origin と worktree を用意する所まで。
 - 前提: git 2.36.1（仕様の実測）・2.43.0（実装の test）で上の手順（clone、init + 空の commit、checkout --detach、既に在る空の dir への `worktree add -b`、同じ branch を 2 つの worktree で出せない事）を確かめた。
 

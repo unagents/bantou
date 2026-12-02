@@ -55,9 +55,22 @@ export function checkRepo(repo: string): string | undefined {
   return "repo は https://・http://・ssh:// の URL か <user>@<host>:<path> の形だけを受ける";
 }
 
-/** 文の中の URL の認証の値（scheme://user:pass@ の user:pass、scheme://token@ の token）を伏せる。 */
+/**
+ * 文の中の URL の認証の値を伏せる。URL は scheme:// から空白・引用符・<> の手前まで（git の文の `'<url>/'` の形を含む）。
+ * userinfo（scheme://user:pass@ の user:pass、scheme://token@ の token）は `***@` に、
+ * query と fragment（?access_token=… や #… から URL の終わりまで）は `?***` に伏せる。
+ */
 export function redactCredentials(s: string): string {
-  return s.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, "$1***@");
+  return s.replace(/([a-z][a-z0-9+.-]*:\/\/)([^\s'"<>]*)/gi, (_m, scheme: string, rest: string) => {
+    const cut = rest.search(/[?#]/);
+    const head = cut === -1 ? rest : rest.slice(0, cut);
+    const mark = cut === -1 ? "" : "?***";
+    // authority（最初の / の手前）に @ が在れば、最後の @ までを伏せる
+    const slash = head.indexOf("/");
+    const authority = slash === -1 ? head : head.slice(0, slash);
+    const at = authority.lastIndexOf("@");
+    return scheme + (at === -1 ? head : `***${head.slice(at)}`) + mark;
+  });
 }
 
 // -- git -----------------------------------------------------------------------------

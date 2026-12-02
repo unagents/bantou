@@ -251,6 +251,37 @@ test("redactCredentials: scheme://user:pass@ と scheme://token@ の値を伏せ
   assert.equal(redactCredentials("git@github.com:a/b.git https://h/x"), "git@github.com:a/b.git https://h/x");
 });
 
+test("prepare_workspace: clone_failed の文に URL の query の token（?access_token=…・&token=…）と userinfo の値が残らない（git の文の '<url>/' の形を含む）", async () => {
+  await fresh();
+  await addWorker("cap-a", "w1");
+  const cases: [string, string[]][] = [
+    ["http://127.0.0.1:1/x.git?access_token=SECRETQ", ["SECRETQ"]],
+    ["http://127.0.0.1:1/x.git?a=1&token=SECRETAMP", ["SECRETAMP"]],
+    ["http://127.0.0.1:1/x.git#frag=SECRETFRAG", ["SECRETFRAG"]],
+    ["http://USERX:SECRETPW@127.0.0.1:1/x.git", ["USERX", "SECRETPW"]],
+    ["http://USERY:SECRETPW2@127.0.0.1:1/x.git?access_token=SECRETQ2&token=SECRETAMP2", ["USERY", "SECRETPW2", "SECRETQ2", "SECRETAMP2"]],
+  ];
+  for (const [url, secrets] of cases) {
+    const f = await failKind(prepareWorkspace(ws, "w1", url));
+    assert.equal(f.kind, "clone_failed", url);
+    assert.match(f.message, /git clone/);
+    assert.match(f.message, /127\.0\.0\.1:1/, f.message);
+    for (const v of secrets) assert.equal(f.message.includes(v), false, `${url}: ${f.message}`);
+  }
+});
+
+test("redactCredentials: URL の query・fragment は ?*** に伏せる（引用符で囲まれた物、末尾に / が付いた物を含む）。userinfo と両方が在る形も伏せる", () => {
+  assert.equal(
+    redactCredentials("fatal: unable to access 'http://127.0.0.1:1/x.git?access_token=SECRETQ/': Failed"),
+    "fatal: unable to access 'http://127.0.0.1:1/x.git?***': Failed",
+  );
+  assert.equal(redactCredentials("https://h/x?a=1&token=T1 next"), "https://h/x?*** next");
+  assert.equal(redactCredentials('"https://h/x#tok=F1"'), '"https://h/x?***"');
+  assert.equal(redactCredentials("'https://u:p@h/x.git?access_token=Q&token=R/'"), "'https://***@h/x.git?***'");
+  assert.equal(redactCredentials("https://u:p@ss@h/x"), "https://***@h/x");
+  assert.equal(redactCredentials("https://h/a@b/c"), "https://h/a@b/c");
+});
+
 test("prepare_workspace: 2 回目の呼び出しは何も変えず、1 回目と同じ形の結果を返す（origin は existing）。違う repo は repo_mismatch", async () => {
   await fresh();
   const d = await addWorker("cap-a", "w1");
