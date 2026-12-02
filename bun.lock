@@ -106,7 +106,7 @@
     },
     "packages/server": {
       "name": "bantou",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "bin": {
         "bantou": "bin/bantou.mjs",
       },
