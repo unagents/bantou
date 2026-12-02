@@ -1,8 +1,7 @@
-import { chmod, writeFile } from "node:fs/promises";
 import { RESERVED_MCP_NAMES, normalizeMcpName, type Config } from "./config";
 
 export interface ExtraMcpResult {
-  /** mcp.json の mcpServers に足す stdio 定義。 */
+  /** `--mcp-config` に渡す JSON の mcpServers に足す stdio 定義。 */
   servers: Record<string, { type: "stdio"; command: string; args: string[]; env?: Record<string, string> }>;
   /** `--allowedTools` に足す（server 単位 `mcp__<name>`）。 */
   allowedTools: string[];
@@ -32,11 +31,3 @@ export function buildExtraMcp(extra: NonNullable<Config["extraMcp"]>, kind: "cap
   return { servers, allowedTools };
 }
 
-/**
- * mcp.json を書く。env を含みうるので本人だけが読める 0600 にする。
- * writeFile の mode は新規作成時にしか効かないので、既存 file（0644 など）も毎回 chmod する。
- */
-export async function writeMcpConfigFile(path: string, config: unknown): Promise<void> {
-  await writeFile(path, JSON.stringify(config) + "\n", { mode: 0o600 });
-  await chmod(path, 0o600);
-}

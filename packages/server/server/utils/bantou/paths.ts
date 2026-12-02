@@ -3,7 +3,7 @@ import { join } from "node:path";
 /**
  * 置き場（<workspace> の下）:
  *   <cap の名前>/                 cap の path（cap の名前 = launch の parent-id）
- *   <cap の名前>/<worker の id>/   worker の dir（claude の cwd。logs/ を含む）
+ *   <cap の名前>/<worker の id>/   worker の dir（claude の cwd。server はこの中に何も置かない）
  *   <cap の名前>/state.json       その cap の worker の記録（server が書く・読む。1 cap に 1 file）
  *   <cap の名前>/jsonl/           claude の出力（worker の id ごとに 1 file）
  */
@@ -51,7 +51,7 @@ export function jsonlFile(cap: string, workerId: string): string {
   return join(jsonlDir(cap), `${workerId}.jsonl`);
 }
 
-/** 実行ログのディレクトリ（worker の dir の下。mcp.json・system-prompt.md）。 */
+/** 実行ログのディレクトリ（worker の dir の下）。worker の起動では作らない（MCP の定義と指示文は起動の引数で渡す）。 */
 export function runLogDir(dir: string): string {
   return join(dir, "logs");
 }

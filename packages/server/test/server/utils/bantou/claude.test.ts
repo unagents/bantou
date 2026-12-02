@@ -237,24 +237,31 @@ test("killGroup: pid 無しの子は child.kill に落ちる。実プロセス�
   assert.throws(() => process.kill(grand, 0), /ESRCH/);
 });
 
-test("claude: mcp-config / append-system-prompt-file / extraAllowedTools の並び", () => {
+test("claude: mcp-config（JSON の文字列）/ append-system-prompt（文）/ extraAllowedTools の並び。file の path の option は使わない", () => {
+  const mcpConfig = JSON.stringify({ mcpServers: { bantou: { type: "http", url: "http://127.0.0.1:1/mcp", headers: { "x-bantou-worker-id": "w-1" } } } });
+  const prompt = "あなたは bantou の worker。\n- 1 行目\n-- で始まる行";
   const args = buildClaudeArgs({
     ...base,
     allowedTools: ["Bash"],
     extraAllowedTools: ["mcp__bantou__report"],
-    mcpConfigFile: "/w/logs/mcp.json",
-    appendSystemPromptFile: "/w/logs/system-prompt.md",
+    mcpConfig,
+    appendSystemPrompt: prompt,
     extraArgs: ["--model", "m"],
   });
   assert.deepEqual(args, [
     "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
     "--allowedTools", "Bash", "mcp__bantou__report",
     "--settings", "{\"sandbox\":{\"enabled\":false}}",
-    "--mcp-config", "/w/logs/mcp.json",
-    "--append-system-prompt-file", "/w/logs/system-prompt.md",
+    "--mcp-config", mcpConfig,
+    "--append-system-prompt", prompt,
     "--model", "m",
     "--session-id", "sid-1", "--", "do it",
   ]);
+  assert.ok(!args.includes("--append-system-prompt-file"));
+  // resume も同じ形（--resume だけが違う）
+  const resumed = buildClaudeArgs({ ...base, mode: "resume", mcpConfig, appendSystemPrompt: prompt });
+  assert.deepEqual(resumed.slice(resumed.indexOf("--mcp-config"), resumed.indexOf("--mcp-config") + 4), ["--mcp-config", mcpConfig, "--append-system-prompt", prompt]);
+  assert.deepEqual(resumed.slice(-4), ["--resume", "sid-1", "--", "do it"]);
   // 追加の許可だけでも --allowedTools が付く
   assert.deepEqual(
     buildClaudeArgs({ ...base, extraAllowedTools: ["a"] }).slice(6, 9),

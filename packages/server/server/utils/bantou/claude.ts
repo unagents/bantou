@@ -30,10 +30,10 @@ export interface ClaudeRunOptions {
   onSpawn?: (child: ChildProcess) => void;
   /** stdout の空でない 1 行ごとに呼ぶ（activity 用）。例外は握る。 */
   onLine?: (line: string) => void;
-  /** `--mcp-config <file>`。 */
-  mcpConfigFile?: string;
-  /** `--append-system-prompt-file <file>`。 */
-  appendSystemPromptFile?: string;
+  /** `--mcp-config <JSON の文字列>`（`{"mcpServers":{...}}` を file にせず直接渡す）。 */
+  mcpConfig?: string;
+  /** `--append-system-prompt <文>`（file にせず直接渡す）。 */
+  appendSystemPrompt?: string;
   /** `--json-schema <schema>`（最後の result の structured_output がこの形になる）。 */
   jsonSchema?: string;
   /** allowedTools に足す。 */
@@ -91,8 +91,9 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
     ...(o.disallowedTools.length > 0 ? ["--disallowedTools", ...o.disallowedTools] : []),
     // --settings は値 1 つ。可変長引数（--allowedTools 等）の後でも次のフラグで区切れる。extraArgs の前に置き、同じ指定が extraArgs にあればそちらを後勝ちにする
     ...(o.capBashSandbox === true ? [] : ["--settings", BASH_SANDBOX_OFF_SETTINGS]),
-    ...(o.mcpConfigFile ? ["--mcp-config", o.mcpConfigFile] : []),
-    ...(o.appendSystemPromptFile ? ["--append-system-prompt-file", o.appendSystemPromptFile] : []),
+    // --mcp-config は可変長（<configs...>）。値の直後には必ず次のフラグ（--append-system-prompt / --json-schema / extraArgs / --model / --session-id）が来るので、そこで区切れる
+    ...(o.mcpConfig ? ["--mcp-config", o.mcpConfig] : []),
+    ...(o.appendSystemPrompt ? ["--append-system-prompt", o.appendSystemPrompt] : []),
     ...(o.jsonSchema ? ["--json-schema", o.jsonSchema] : []),
     ...o.extraArgs,
     ...(o.model ? ["--model", o.model] : []),

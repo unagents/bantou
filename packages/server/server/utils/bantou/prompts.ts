@@ -1,5 +1,5 @@
 /**
- * worker の system prompt（--append-system-prompt-file で渡す）と、reply の起こし直しの prompt。
+ * worker の system prompt（--append-system-prompt で直接渡す）と、reply の起こし直しの prompt。
  */
 import { COMMON_MD, WORKER_MD } from "./instructions.generated";
 

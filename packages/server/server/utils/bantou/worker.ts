@@ -1,13 +1,13 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 import { centerWsUrls, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { killGroup, type RunMode } from "./claude";
 import { stripNpxEnv } from "./child-env";
 import type { Config } from "./config";
-import { buildExtraMcp, writeMcpConfigFile } from "./extra-mcp";
+import { buildExtraMcp } from "./extra-mcp";
 import { WORKER_ID_HEADER } from "./mcp";
-import { jsonlFile, runLogDir } from "./paths";
+import { jsonlFile } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
 import { WORKER_SCHEMA_JSON, interpretResult, type CapMessage, type CapReport } from "./result";
 import type { AgentRunner } from "./runner";
@@ -43,7 +43,7 @@ export interface WorkerDeps {
 
 export interface WorkerRunInput {
   workerId: string;
-  /** worker の dir（<workspace>/<cap の名前>/<worker の id>/。claude の cwd。logs/ もここ）。記録は cap の state.json、claude の出力は cap の jsonl/ に置く。 */
+  /** worker の dir（<workspace>/<cap の名前>/<worker の id>/。claude の cwd。server はこの中に何も置かない）。記録は cap の state.json、claude の出力は cap の jsonl/ に置く。 */
   dir: string;
   parentId: string;
   ws: string;
@@ -131,10 +131,6 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       await states.put(state);
       const url = deps.mcpUrl();
       if (!url) throw new Error("mcp が未起動");
-      const logs = runLogDir(input.dir);
-      await mkdir(logs, { recursive: true });
-      const mcpConfigFile = join(logs, "mcp.json");
-      const appendSystemPromptFile = join(logs, "system-prompt.md");
       const extra = buildExtraMcp(config.extraMcp ?? {}, "worker", log);
       // schema（launch）と openspecUrl（config）が両方在る時だけ openspec を足す。schema の値は header に入れるだけで log には出さない
       const openspec = config.openspecUrl !== undefined && input.schema !== undefined;
@@ -143,9 +139,9 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         ...extra.servers,
         ...(openspec ? { openspec: { type: "http", url: config.openspecUrl, headers: { "x-schema-discovery": JSON.stringify(input.schema) } } } : {}),
       };
-      // extraMcp の env を含みうるので本人だけが読める mode で書く
-      await writeMcpConfigFile(mcpConfigFile, { mcpServers });
-      await writeFile(appendSystemPromptFile, WORKER_GUIDE + "\n");
+      // MCP の定義と指示文は file にせず、起動の引数で直接渡す（worker の dir に何も置かない）。
+      // extraMcp の env に値が書いてあれば、その値も引数に出て ps で読める（利用者の決定 D9 で受け入れ済み）
+      const mcpConfig = JSON.stringify({ mcpServers });
       if (aborted) return;
       log(`claude 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} mode=${input.mode} session=${input.sessionId} cwd=${input.dir}`);
       const result = await deps.runner.run({
@@ -164,8 +160,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         // 起こし直しでも同じ file に追記する（cap の path の jsonl/<worker の id>.jsonl）
         logFile: jsonlFile(dirname(input.dir), input.workerId),
         env: { ...stripNpxEnv(process.env), ...config.session.env },
-        mcpConfigFile,
-        appendSystemPromptFile,
+        mcpConfig,
+        appendSystemPrompt: WORKER_GUIDE,
         jsonSchema: WORKER_SCHEMA_JSON,
         extraAllowedTools: ["mcp__bantou__bash", ...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])],
         onSpawn: (c) => {
