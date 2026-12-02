@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { assertNamePrefix } from "../../../bin/name.mjs";
 
 export const DEFAULT_BROKER = {
   port: 7901,
@@ -25,8 +26,8 @@ export const DEFAULT_UPDATE = {
   maxWaitMs: 1_800_000,
 } as const;
 
-/** 名前の prefix（英小文字・数字 1〜16 文字）。 */
-export const NAME_PREFIX_PATTERN = /^[a-z0-9]{1,16}$/;
+/** 名前の prefix（英小文字・数字 1〜16 文字）と、その検証。正本は bin/name.mjs（bin の --name-prefix と同じ物）。 */
+export { NAME_PREFIX_PATTERN, assertNamePrefix } from "../../../bin/name.mjs";
 
 /** `claude --permission-mode` の選択肢。 */
 export const PERMISSION_MODES = [
@@ -167,14 +168,6 @@ function parseUpdate(v: unknown, path: string): Config["update"] {
     throw new Error(`config の update.maxWaitMs は正の整数: ${path}`);
   }
   return { spec, checkIntervalMs, maxWaitMs };
-}
-
-/** namePrefix（config の項目と起動 option で同じ検証）。不正なら投げる。 */
-export function assertNamePrefix(v: unknown, where: string): string {
-  if (typeof v !== "string" || !NAME_PREFIX_PATTERN.test(v)) {
-    throw new Error(`${where} は英小文字・数字 1〜16 文字: ${String(v)}`);
-  }
-  return v;
 }
 
 /** 名前の衝突判定用。- と _ を同一視し、大小を区別しない。 */

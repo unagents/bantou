@@ -19,5 +19,10 @@ export default defineNuxtConfig({
       // NUXT_BANTOU_SERVER_VERSION（bin wrapper が設定）で上書きされる。この server の npm 版（package.json の version）
       serverVersion: "",
     },
+    messenger: {
+      // NUXT_MESSENGER_NAME / NUXT_MESSENGER_SUMMARY（bin wrapper が bin/serve.mjs で決めて設定）で上書きされる
+      name: "",
+      summary: "",
+    },
   },
 });

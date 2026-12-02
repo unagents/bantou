@@ -1,4 +1,3 @@
-import { hostname } from "node:os";
 import { toNodeListener } from "h3";
 import { defineNitroPlugin, useRuntimeConfig } from "nitropack/runtime";
 import { createMessengerClient, type MessengerClient } from "@unagents/messenger-client";
@@ -8,7 +7,6 @@ import { startDaemon, type Daemon } from "../utils/bantou/daemon";
 import { fatalLine, log } from "../utils/bantou/log";
 import { startMcpListener } from "../utils/bantou/mcp";
 import { clientPort } from "../utils/bantou/messenger";
-import { resolveServerName } from "../utils/bantou/name";
 
 /**
  * bantou-server の常駐本体。broker・peer 登録・指示（launch / stop / reply / server-info）の処理を 1 つの plugin で async 直列に起動する。
@@ -16,7 +14,10 @@ import { resolveServerName } from "../utils/bantou/name";
  * signal と exit はここで握る。終了は daemon.stop（受信を外す）→ client の close（登録の解除）→ broker の停止 の順。
  */
 export default defineNitroPlugin((nitro) => {
-  const { configPath, protocolDir, serverVersion } = useRuntimeConfig().bantou;
+  const rc = useRuntimeConfig();
+  const { configPath, protocolDir, serverVersion } = rc.bantou;
+  // 名前と summary は bin（--serve の経路、bin/serve.mjs）が決めて NUXT_MESSENGER_NAME / NUXT_MESSENGER_SUMMARY で渡す
+  const { name, summary } = rc.messenger;
   let daemon: Daemon | undefined;
   let client: MessengerClient | undefined;
   let broker: OwnBroker | undefined;
@@ -50,14 +51,13 @@ export default defineNitroPlugin((nitro) => {
   process.on("SIGINT", () => shutdown("SIGINT"));
 
   void (async () => {
+    if (!name) throw new Error("agent-messenger の名前が無い（bin が NUXT_MESSENGER_NAME を渡していない）");
     const config = await loadConfig(configPath);
-    // 名前: 機械の ID が読めなければ起動しない。起動 option --name-prefix（bin wrapper が launcher から子まで env で渡す）が config の namePrefix より優先
-    const name = resolveServerName({ optionPrefix: process.env.BANTOU_NAME_PREFIX || undefined, configPrefix: config.namePrefix });
     broker = await startOwnBroker(config, log);
     // 接続先は agent-messenger の通常の解決（env → config → UDP 発見 → ローカル fallback）に任せる
     const c = createMessengerClient({
       name,
-      summary: `${hostname()} ${config.workspace}`,
+      summary,
       autoStartBroker: false,
       log: (m) => log(`messenger: ${m}`),
     });

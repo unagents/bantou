@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveDefaultConfig } from "./default-config.mjs";
+import { NAME_PREFIX_PATTERN } from "./name.mjs";
 
 // --config 省略時: $BANTOU_HOME（無ければ $HOME）の config.json。無ければ旧既定 ~/.config/bantou/config.json（default-config.mjs）
 const DEFAULT_CONFIG = resolveDefaultConfig();
@@ -46,9 +47,6 @@ function parseArgs(argv) {
   if (serve && supervise) return null;
   return { config, serve, supervise, version, handoffProtocol, namePrefix };
 }
-
-/** 名前の prefix（英小文字・数字 1〜16 文字。server/utils/bantou/config.ts NAME_PREFIX_PATTERN と同じ）。 */
-const NAME_PREFIX_PATTERN = /^[a-z0-9]{1,16}$/;
 
 const args = parseArgs(process.argv.slice(2));
 if (!args) {
@@ -123,12 +121,25 @@ if (args.supervise) {
   process.exit(code);
 } else {
   // 子（常駐本体）。supervisor 経由でない手起動による二重起動を防ぐ
+  let workspace;
   try {
-    supervisor.assertServeAllowed(supervisor.readWorkspace(configPath));
+    workspace = supervisor.readWorkspace(configPath);
+    supervisor.assertServeAllowed(workspace);
   } catch (e) {
     console.error(`${new Date().toISOString()} bantou: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
+  // agent-messenger に登録する名前（bin/name.mjs）。Nitro を起こす前に決め、runtimeConfig の messenger.name / summary へ env で渡す。
+  // 機械の ID が読めない・prefix が不正なら起動しない。--name-prefix（launcher から子まで BANTOU_NAME_PREFIX で渡る）が config の namePrefix より優先
+  const { prepareServe, messengerEnv } = await import("./serve.mjs");
+  let prep;
+  try {
+    prep = prepareServe({ configPath, workspace, optionPrefix: process.env.BANTOU_NAME_PREFIX || undefined });
+  } catch (e) {
+    console.error(`${new Date().toISOString()} bantou: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+  Object.assign(process.env, messengerEnv(prep));
   // config の中身（token 等）は env に載せない。パスだけを Nitro の runtimeConfig へ渡す
   process.env.NUXT_BANTOU_CONFIG_PATH = configPath;
   // 常駐本体へ自分の npm 版を渡す（status の server-info の答えの version）
