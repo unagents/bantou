@@ -386,6 +386,74 @@ test("prepare_workspace: 同じ cap の worker が同時に呼び、先の呼び
   }
 });
 
+test("prepare_workspace: 同じ cap の worker が同時に呼び、先の呼び出しが clone の後の段で失敗した時、先の rm は自分の作った origin だけを消し、後の呼び出しが作った origin と worktree は残る", async () => {
+  // 中身の無い repo を clone させる。clone は通るが、その後の checkout --detach が「branch yet to be born」で失敗する。
+  // git clone 自身の後始末（clone が失敗した時に clone 先を消す）は走らないので、作りかけの origin を消すのは prepare_workspace の catch の rm だけになる
+  const EMPTY = "https://example.invalid/empty.git";
+  const empty = join(base, `empty-${Math.random().toString(36).slice(2)}`);
+  g(["init", "-q", "-b", "main", empty]);
+  const keys = ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  Object.assign(process.env, { GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: `url.file://${empty}.insteadOf`, GIT_CONFIG_VALUE_2: EMPTY });
+  try {
+    for (const [later, want] of [[REPO, "cloned"], [undefined, "initialized"]] as const) {
+      await fresh();
+      const d1 = await addWorker("cap-a", "w1");
+      const d2 = await addWorker("cap-a", "w2");
+      // w1 が先に cap の順番に入るよう、w2 の記録の引きの結果を w1 の引きの後に渡す（上の test と同じ仕掛け）
+      const store = stateStore(ws);
+      const findByWorkerId = store.findByWorkerId;
+      let w1Lookup: Promise<unknown> | undefined;
+      store.findByWorkerId = (id) => {
+        const p = findByWorkerId(id);
+        if (id === "w1") w1Lookup = p;
+        if (id !== "w2") return p;
+        assert.ok(w1Lookup !== undefined, "w1 の引きが w2 より先に始まっている");
+        return w1Lookup.then(() => p);
+      };
+      let settled: [PromiseSettledResult<PrepareResult>, PromiseSettledResult<PrepareResult>];
+      try {
+        settled = (await Promise.allSettled([prepareWorkspace(ws, "w1", EMPTY), prepareWorkspace(ws, "w2", later)])) as typeof settled;
+      } finally {
+        store.findByWorkerId = findByWorkerId;
+      }
+      const [a, b] = settled;
+      // w1 は clone の後の段（checkout --detach）で失敗した
+      assert.equal(a.status, "rejected");
+      assert.ok(a.reason instanceof PrepareError);
+      assert.equal(a.reason.kind, "git_failed");
+      assert.match(a.reason.message, /origin の HEAD を branch から外せない/);
+      // w2 は w1 の作った origin を既存として使わず、自分で origin を作った
+      assert.equal(b.status, "fulfilled", b.status === "rejected" ? String(b.reason) : "");
+      assert.deepEqual({ ...b.value, head: undefined }, { path: d2, branch: "bantou/w2", origin: want, head: undefined });
+      assert.equal(originUrlOf(origin("cap-a")), later, "origin の元は w2 の repo（w1 の中身の無い repo ではない）");
+      // w2 の origin と worktree は、w1 の rm の後も残り、使える
+      assert.equal(g(["-C", origin("cap-a"), "rev-parse", "--abbrev-ref", "HEAD"]), "HEAD", "origin は branch から外れている");
+      assert.equal(g(["-C", d2, "rev-parse", "--abbrev-ref", "HEAD"]), "bantou/w2");
+      assert.equal(g(["-C", d2, "rev-parse", "HEAD"]), b.value.head);
+      assert.equal(g(["-C", d2, "rev-parse", "--show-toplevel"]), d2);
+      if (later === REPO) {
+        assert.equal(b.value.head, srcHead);
+        assert.equal(await readFile(join(d2, "README"), "utf8"), "hello\n");
+      }
+      await writeFile(join(d2, "work.txt"), "w");
+      g(["-C", d2, "add", "work.txt"]);
+      g(["-C", d2, "commit", "-q", "-m", "w2"]);
+      assert.equal(g(["-C", origin("cap-a"), "log", "-1", "--format=%s", "bantou/w2"]), "w2", "w2 の commit が origin の branch に載る");
+      // w1 の dir は空のままで、origin の worktree は w2 の 1 つだけ
+      assert.deepEqual(await readdir(d1), []);
+      assert.equal(g(["-C", origin("cap-a"), "worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).length, 2);
+      // w1 はその後の呼び出しで、w2 の origin を既存として使える
+      assert.equal((await prepareWorkspace(ws, "w1", later)).origin, "existing");
+    }
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
 test("prepare_workspace: 同じ branch は 2 つの worktree で出せない（git の前提の確認）", async () => {
   await fresh();
   await addWorker("cap-a", "w1");
