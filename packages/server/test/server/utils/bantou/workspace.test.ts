@@ -1,7 +1,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { toNodeListener, createApp, defineEventHandler, toWebRequest } from "h3";
 import { setBashWorkspace } from "../../../../server/utils/bantou/bash";
@@ -107,6 +107,34 @@ test("prepare_workspace: repo 無し・origin 無し → git init と空の comm
   assert.equal(g(["-C", origin("cap-a"), "diff-tree", "--no-commit-id", "-r", "--name-only", "HEAD"]), "", "空の commit");
   assert.equal(g(["-C", d, "rev-parse", "--abbrev-ref", "HEAD"]), "bantou/w1");
   assert.deepEqual(await readdir(d), [".git"]);
+});
+
+test("prepare_workspace: repo 無しの空の commit は git の identity が無い host でも作れる（author・committer は bantou <bantou@localhost>）。origin の config に user.* は書かず、worker の commit には効かない", async () => {
+  await fresh();
+  const d = await addWorker("cap-a", "w1");
+  // identity の無い host を作る: env の名前を消し、useConfigOnly で host 名からの推測も止める
+  const keys = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"];
+  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+  for (const k of ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"]) delete process.env[k];
+  Object.assign(process.env, { GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "user.useConfigOnly", GIT_CONFIG_VALUE_2: "true" });
+  try {
+    const r = await prepareWorkspace(ws, "w1");
+    assert.equal(r.origin, "initialized");
+    assert.equal(g(["-C", origin("cap-a"), "log", "-1", "--format=%an <%ae>|%cn <%ce>"]), "bantou <bantou@localhost>|bantou <bantou@localhost>");
+    // origin の .git/config（worktree と共有）に user.* が無い
+    assert.equal((await readFile(join(origin("cap-a"), ".git", "config"), "utf8")).includes("[user]"), false);
+    assert.throws(
+      () => execFileSync("git", ["-C", origin("cap-a"), "config", "--local", "--get-regexp", "^user\\."], { stdio: "pipe" }),
+      (e: { status?: number }) => e.status === 1,
+    );
+    // worker の commit には効かない（identity の無いままなので失敗する）
+    assert.throws(() => execFileSync("git", ["-C", d, "commit", "--allow-empty", "-m", "w"], { stdio: "pipe" }));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });
 
 test("prepare_workspace: origin が既に在れば clone も fetch もせず worktree だけを作る（clone した origin は origin/HEAD、init した origin は今の commit）", async () => {

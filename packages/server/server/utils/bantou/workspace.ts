@@ -209,8 +209,11 @@ export async function prepareWorkspace(ws: string, workerId: string, repo?: stri
           base = "origin/HEAD";
         } else {
           await step("git init に失敗", () => git(["init", "--", origin]));
-          // commit の無い repo からは worktree を作れないので、空の commit を 1 個作る
-          await step("空の commit を作れない", () => git(["-C", origin, "commit", "--allow-empty", "-m", "bantou: init"]));
+          // commit の無い repo からは worktree を作れないので、空の commit を 1 個作る。
+          // git の identity が無い host でも通るよう、この 1 回だけ -c で名前を渡す（origin の config には書かない。worker の commit には効かない）
+          await step("空の commit を作れない", () =>
+            git(["-C", origin, "-c", "user.name=bantou", "-c", "user.email=bantou@localhost", "commit", "--allow-empty", "-m", "bantou: init"]),
+          );
           kind = "initialized";
           base = "HEAD";
         }
