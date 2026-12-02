@@ -211,6 +211,6 @@ center が自分の居場所を申告する object。どの案でも同じ形を
 
 ### 8.3 messenger の版を上げる時
 
-- 「版の違う組で、server が受ける本文に警告行が付かない」事は、repo の test（`packages/server/test/server/utils/bantou/protocol-compat.test.ts`）が、repo の依存の版（今は client・broker とも 0.10.0）で確かめる。
+- 「版の違う組で、server が受ける本文に警告行が付かない」事は、repo の test（`packages/server/test/server/utils/bantou/protocol-compat.test.ts`）が、repo の依存の版（今は server の client・broker とも 0.13.1。center の client は 0.10.0）で確かめる。
 - 0.12.3 の client・broker で同じ結果だった事（`docs/protocol.md`）は、2026-12-02 に手で 1 回流した記録で、test としては残っていない。
 - center・server が使う library（`@unagents/messenger-client`・`@unagents/messenger-broker`）の版を上げる時は、この test を流し直す。落ちたら、警告行の付き方が変わっている。

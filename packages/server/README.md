@@ -24,7 +24,7 @@ npx bantou --config <path>
 - `npx bantou --version` は package.json の版を 1 行出して exit 0。
 - `npx bantou --handoff-protocol` は引き継ぎ対応版であることを示す `1` を出して exit 0（旧 supervisor が引き継ぐ前に確かめる）。内部用に `--supervise` / `--serve` もある。
 - それ以外の引数は exit 2。実行時エラーは exit 1。
-- SIGTERM / SIGINT で実行中の claude を止め、peer 解除・broker 停止して exit 0（5 秒で打ち切り）。
+- SIGTERM / SIGINT で実行中の claude を止め、protocol 解除 → 受信を外す → peer 解除（Nitro の close の hook。@unagents/messenger-nuxt が unregister する）→ broker 停止 の順に止めて exit 0（5 秒で打ち切り）。
 - `<workspace>/server.retired` がある workspace では起動せず exit 75（退役済みの印）。
 
 ### launcher・supervisor と自己更新
@@ -124,13 +124,16 @@ npx bantou --config <path>
 
 ## 内蔵 broker と peer
 
-- 起動時に broker を `broker.port` / `broker.bind` で立てる。discovery と token は config の通り。
-- server 自身の messenger client は、自前 broker の URL を指名せず、agent-messenger の通常の解決（env `AGENT_MESSENGER_HOST` → `~/.agent-messenger/config.json` → UDP 発見 → ローカル fallback）でつないだ broker に peer `bantou-server` として登録する。LAN の常設 broker があればそれで動き、自前 broker には依存しない。どの broker にどの段階でつないだかは、ログの `messenger: ... broker=... (..., via ...)` に出る。
+- 起動時に broker（`@unagents/messenger-broker` 0.13.1）を `broker.port` / `broker.bind` で立てる。discovery と token は config の通り。立てるのは bin（`--serve` の経路、`bin/broker.mjs`）で、Nitro を import する**前**に立てる。messenger の client（下）は Nitro の plugin の起動の瞬間に接続を始めるので、その時には自分の broker が既に在り、別の broker と取り合わない。broker の本体は `nuxt build` が `.output/server/node_modules` に置いた物を読む（`nuxt.config.ts` の `nitro.externals.traceInclude`）。
+- server 自身の messenger client は nuxt module `@unagents/messenger-nuxt`（0.13.1。1 Nitro server = 1 peer）が持つ。`autoStartBroker: false`。自前 broker の URL を指名せず、agent-messenger の通常の解決（env `AGENT_MESSENGER_HOST` → saved broker → UDP 発見 → ローカル fallback）でつないだ broker に登録する。LAN の常設 broker があればそれで動き、自前 broker には依存しない。接続に失敗すると module が 5 秒ごとに試し直す。daemon は 60 秒繋がらなければ起動しない（exit 1）。どの broker にどの段階でつないだかは、ログの `[agent-messenger] ... broker=... (..., via ...)` と `peer 登録: name=... broker=...` に出る。
+- 名前は `[<prefix>-]bantou-server-<key>`（key = sha256(`bantou-name/v1:` + 機械の ID) の先頭 10 桁。prefix は `--name-prefix`、無ければ config の `namePrefix`）。bin が `bin/name.mjs`（算法の正本。server の TS 側も同じ物を使う）で決め、env `NUXT_MESSENGER_NAME`（summary は `NUXT_MESSENGER_SUMMARY`）で module に渡す。機械の ID が読めない・prefix が不正なら起動しない（exit 1）。
+- 受信は hook `messenger:message`。hook は daemon が受けられる様になってから付ける。それまでに届いた物は module が ack せずに残す（pull）ので、hook を付けて繋がった後に `checkMessages` で取り出して処理する（同じ message id は 1 回だけ）。入れ替え中に届いた物を捨てずに持ち直すのと同じ考え。
+- 送信・protocol の登録と解除は `useMessenger()`。daemon は小さな口（`server/utils/bantou/messenger.ts` の `MessengerPort`）だけを使う。
 - 前回異常終了で残った自分の peer の解除は行わない（つないだ broker が heartbeat 切れの peer を自分で掃除する）。
 
 ## protocol 登録
 
-- 接続後に `setProtocol(<protocol dir>)` で bantou protocol（name `bantou`、version は `packages/protocol/messenger/protocol.json` の通り）を登録する。ログ: `protocol 登録: bantou@2.2.0 hash=...`。終了時に `unsetProtocol`（`protocol 解除`）。
+- 接続の後（module の接続を待ってから）に `setProtocol(<protocol dir>)` で bantou protocol（name `bantou`、version は `packages/protocol/messenger/protocol.json` の通り）を登録する。ログ: `protocol 登録: bantou@2.2.0 hash=...`。終了時に `unsetProtocol`（`protocol 解除`）。
 - protocol dir は npm package の `protocol/`（`scripts/copy-protocol.mjs` が `../protocol/messenger/` をコピー。build / dev / e2e / prepack の先頭で実行、`packages/server/protocol` は git 管理外）。`bin/bantou.mjs` が `NUXT_BANTOU_PROTOCOL_DIR`（runtimeConfig `bantou.protocolDir`）に設定する。
 - 登録に失敗しても致命にしない。ログに出して従来の名前待受（peer `bantou-server`）で続ける。
 - 受信 message の `meta.protocol` が `bantou` なら処理、meta 無しは旧形式として処理、他 protocol は無視（`無視(他 protocol)`）。返信は送信元の peer id へ `meta: {protocol: "bantou", version}` 付きで返す。
@@ -232,7 +235,7 @@ worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書
 
 ## 開発
 
-依存は `@unagents/messenger-broker` / `@unagents/messenger-client`（0.10.0、npmjs）と、monorepo の workspace `packages/protocol` の `@agent-hand/bantou-protocol`（devDependencies `^0.2.0`、bun の workspace がリンクする）。
+依存は `@unagents/messenger-broker` / `@unagents/messenger-client` / `@unagents/messenger-nuxt`（0.13.1、npmjs。client 0.13 は `/events` の無い broker 0.10 には繋がらない（`BROKER_TOO_OLD`）ので、broker と同じ版に揃える。node は module の求める `^22.19.0` 以上）と、monorepo の workspace `packages/protocol` の `@agent-hand/bantou-protocol`（devDependencies `^0.2.0`、bun の workspace がリンクする）。
 repo root で `bun install` し、`packages/protocol` を先にビルドする（`npm install` は使わない。root の `node_modules` は bun のもの）。npm publish はプロトコル package の公開まで保留している。
 
 ```
@@ -246,7 +249,7 @@ npm run dev -- --config <path>
 ```
 
 - server は Nuxt 4（Nitro のみ、UI なし、preset `node-listener`）。`npm run build`（`nuxt build`）が `.output/server/index.mjs` を作り、`bin/bantou.mjs` がそれを import して起動する（Nitro は listen しない）。
-- 実装は `server/utils/bantou/`（Nitro 非依存の純 TS）と `server/plugins/01.bantou.ts`（起動・signal・exit）。
+- 実装は `server/utils/bantou/`（Nitro 非依存の純 TS）と `server/plugins/01.bantou.ts`（起動・signal・exit）。`--serve` の前段（名前・内蔵 broker）は `bin/serve.mjs`・`bin/name.mjs`・`bin/broker.mjs`（node 組み込みのみ）。
 - `--config` は `bin/bantou.mjs` が解釈し、パスだけを `NUXT_BANTOU_CONFIG_PATH`（runtimeConfig `bantou.configPath`）へ渡す。config の中身は env に載せない。
 - `npm pack` は `prepack` で build し、`bin` と `.output` を同梱する。runtime 依存は `.output/server/node_modules` に含まれる。
 - test は `node --import tsx --test`。Node >=22 のみで動き、bun を要しない。unit test は claude もネットワークも使わない。

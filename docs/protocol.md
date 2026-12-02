@@ -120,10 +120,10 @@ Changing the definition needs a new protocol
   messages to the center with a line `[agent-messenger warning] ...`; the
   center strips such lines before parsing. The text a server receives is not
   prefixed (`packages/server/test/server/utils/bantou/protocol-compat.test.ts`
-  checks it against a real broker with the bundled client 0.10.0; the same
-  scenario gave the same result with client and broker 0.12.3 on 2026-12-02,
-  run once by hand and not kept as a test; rerun the test when the messenger
-  libraries are upgraded).
+  checks it against a real broker with the server's client and broker 0.13.1;
+  it passed with 0.10.0 before, and the same scenario gave the same result with
+  client and broker 0.12.3 on 2026-12-02, run once by hand; rerun the test when
+  the messenger libraries are upgraded).
 
 ### 2.1.0: where the center is (`center`, `center-info`)
 
