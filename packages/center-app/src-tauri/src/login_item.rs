@@ -276,8 +276,9 @@ fn watch(
 /// After the app was replaced, the first spawn always fails (Launch Constraint Violation: the BTM item still has the
 /// old binary's constraint); launchd then asks BTM to repair it (`needs LWCR update`). The repair runs at the next
 /// spawn (about 10 s later) and the job keeps the old item, so the second reload waits `repair_wait` after the sign,
-/// and then the start is waited for (up to `second_window`). At most 2 reloads; after the second, nothing more (the
-/// log says why).
+/// and then the start is waited for (up to `second_window`). If the job runs (or exited with 0) after the repair
+/// wait, launchd started it by itself and it is not reloaded again (a bootout would stop it). At most 2 reloads; after
+/// the second, nothing more (the log says why).
 pub fn reload_and_verify(
     timing: ReloadTiming,
     print: &mut dyn FnMut() -> Option<String>,
@@ -299,6 +300,13 @@ pub fn reload_and_verify(
                 timing.repair_wait.as_secs()
             ));
             sleep(timing.repair_wait);
+            // launchd may have started the job by itself during the wait (not seen on mac200, possible on other
+            // macOS versions): a bootout now would stop a running center, so look once before the second reload.
+            let health = job_health(print().as_deref());
+            if matches!(health, JobHealth::Running | JobHealth::ExitedOk) {
+                log("修復を待つ間に job が起動した。2 回目の載せ直しはしない");
+                return ReloadResult { reregistered: true, started: true, attempts: 1 };
+            }
         }
         Watch::Wait => log(&format!(
             "載せ直した job が {} 秒の内に起動しない（{}）。もう 1 度載せ直す",
@@ -721,6 +729,8 @@ mod tests {
         let violation = Some(print_of("spawn scheduled", "\tlast exit code = (never exited)\n", "keepalive | runatload"));
         let mut prints = vec![violation; 10];
         prints.push(Some(broken_print()));
+        // The look after the repair wait: still the sign.
+        prints.push(Some(broken_print()));
         prints.push(None);
         prints.push(running());
         let mut r = Replay::new(prints, vec![]);
@@ -737,7 +747,8 @@ mod tests {
     fn a_running_seen_once_is_not_a_start() {
         // The failing spawn shows running for one look, then the repair sign: still reloaded a second time.
         let spawn_failed = Some(print_of("not running", "\tjob state = spawn failed\n", "keepalive"));
-        let prints = vec![running(), spawn_failed.clone(), running(), spawn_failed, Some(broken_print()), running()];
+        let prints =
+            vec![running(), spawn_failed.clone(), running(), spawn_failed, Some(broken_print()), Some(broken_print()), running()];
         let mut r = Replay::new(prints, vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
         assert_eq!(r.reload_count, 2);
@@ -773,7 +784,8 @@ mod tests {
     fn the_second_reload_comes_20_seconds_after_the_repair_sign() {
         // Exit 78 for 3 looks, then the sign: the second reload comes 20 s after the sign was seen, not before.
         let exit_78 = Some(print_of("not running", "\tlast exit code = 78: EX_CONFIG\n", "keepalive | runatload"));
-        let prints = vec![exit_78.clone(), exit_78.clone(), exit_78, Some(broken_print()), running()];
+        // The fifth look (after the repair wait) still sees the sign.
+        let prints = vec![exit_78.clone(), exit_78.clone(), exit_78, Some(broken_print()), Some(broken_print()), running()];
         let mut r = Replay::new(prints, vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
         assert_eq!(r.slept_at_reloads, vec![Duration::ZERO, Duration::from_secs(3) + LWCR_REPAIR_WAIT]);
@@ -783,7 +795,8 @@ mod tests {
     #[test]
     fn the_second_watch_waits_for_running_past_the_repair_sign() {
         // After the second reload the old sign is still there for a while; the watch does not end on it.
-        let mut prints = vec![Some(broken_print()); 8];
+        // 1 look in the first watch, 1 after the repair wait, 7 in the second watch.
+        let mut prints = vec![Some(broken_print()); 9];
         prints.push(running());
         let mut r = Replay::new(prints, vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
@@ -791,6 +804,24 @@ mod tests {
         // First watch: 1 look (the sign). Second watch: 7 looks with the sign, running, running.
         assert_eq!(r.slept, LWCR_REPAIR_WAIT + Duration::from_secs(7 + 1));
         assert!(r.lines[1].contains("2 回目の載せ直しで job が起動した"));
+    }
+
+    #[test]
+    fn a_job_started_during_the_repair_wait_is_not_reloaded_again() {
+        // launchd started the job by itself while the repair was waited for: no bootout of the running center.
+        let mut r = Replay::new(vec![Some(broken_print()), running()], vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 1 });
+        assert_eq!(r.reload_count, 1);
+        assert_eq!(r.slept, LWCR_REPAIR_WAIT);
+        assert_eq!(r.lines.len(), 2);
+        assert!(r.lines[0].contains("LWCR の修復を求めた"));
+        assert!(r.lines[1].contains("2 回目の載せ直しはしない"));
+        assert_eq!(registration_after_reload(true, true), Registration::Launchd);
+        // Exited with 0 during the wait (it yielded the port to another center): the same.
+        let exited_ok = Some(print_of("not running", "\tlast exit code = 0\n", "keepalive | runatload"));
+        let mut r = Replay::new(vec![Some(broken_print()), exited_ok], vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 1 });
+        assert_eq!(r.reload_count, 1);
     }
 
     /// mac200, 2026-12-02 17:57, replayed on a clock: the violation right after the register, the sign right after
