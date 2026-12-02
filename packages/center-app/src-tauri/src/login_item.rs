@@ -78,8 +78,7 @@ pub struct JobPrint {
 pub const NEEDS_LWCR_UPDATE: &str = "needs LWCR update";
 
 /// `last exit code = 78: EX_CONFIG`: how a spawn that launchd refused ends (Launch Constraint Violation after the app
-/// was replaced). It comes before `spawn failed` and `needs LWCR update` (about 10 s later), so it is a broken sign
-/// on its own.
+/// was replaced). It can be seen before `spawn failed` and `needs LWCR update`, so it is a broken sign on its own.
 pub const EX_CONFIG: i64 = 78;
 
 impl JobPrint {
@@ -177,24 +176,36 @@ pub fn job_health(print: Option<&str>) -> JobHealth {
     }
 }
 
-/// The waits of `reload_and_verify`. launchd asks BTM for the repair about 10 s after the first failed spawn.
+/// How long to wait, after `needs LWCR update` is first seen, before the bootout and the new register.
+///
+/// mac200 (2026-12-02, macOS 15.7.3, system log): launchd sets `needs LWCR update` right after the Launch Constraint
+/// Violation, but BTM writes the repaired item (a new UUID) only at the next spawn, about 10 s later. The job keeps
+/// the old UUID (`copy_bundle_path(<old UUID>) error 0x6f`, exit 78) until it is booted out and registered again,
+/// and a register before the repair gets the old item again (17:57: 3 s after the sign, the repair came at 17:57:26
+/// with nobody to register after it; 13:18: bootout + register after the repair started). 20 s = the 10 s seen in
+/// the log, twice over for margin. A fixed value: nothing in `launchctl print` says the repair is done.
+pub const LWCR_REPAIR_WAIT: Duration = Duration::from_secs(20);
+
+/// The waits of `reload_and_verify`.
 #[derive(Debug, Clone, Copy)]
 pub struct ReloadTiming {
     /// Between two `launchctl print`.
     pub poll: Duration,
     /// How long the first reload is watched (for the start, or for `needs LWCR update`).
     pub first_window: Duration,
-    /// After `needs LWCR update` is seen, before the second reload: BTM writes the new item.
-    pub settle: Duration,
-    /// How long the second reload is watched.
+    /// After `needs LWCR update` is seen, before the second reload: BTM repairs the item (`LWCR_REPAIR_WAIT`).
+    pub repair_wait: Duration,
+    /// How long the second reload is watched for the start (`needs LWCR update` does not end it).
     pub second_window: Duration,
 }
 
+/// Worst case (the setup of the Finder's instance is held for it): the repair sign at the end of the first window,
+/// then the repair wait and the whole second window: 30 + 20 + 30 = 80 s (plus the `launchctl` calls).
 pub const RELOAD_TIMING: ReloadTiming = ReloadTiming {
     poll: Duration::from_secs(1),
     first_window: Duration::from_secs(30),
-    settle: Duration::from_secs(3),
-    second_window: Duration::from_secs(20),
+    repair_wait: LWCR_REPAIR_WAIT,
+    second_window: Duration::from_secs(30),
 };
 
 /// What one look at the job after a reload says.
@@ -230,10 +241,12 @@ pub struct ReloadResult {
     pub attempts: u8,
 }
 
-/// Watches the job for `window`: the end state and the last output.
+/// Watches the job for `window`: the end state and the last output. With `until_started`, `needs LWCR update` does
+/// not end the watch (after the second reload the old sign can still be there until the job starts).
 fn watch(
     window: Duration,
     poll: Duration,
+    until_started: bool,
     print: &mut dyn FnMut() -> Option<String>,
     sleep: &mut dyn FnMut(Duration),
 ) -> (Watch, Option<String>) {
@@ -244,7 +257,12 @@ fn watch(
         let health = job_health(out.as_deref());
         let step = watch_step(prev, health, out.as_deref());
         prev = Some(health);
-        if step != Watch::Wait || waited >= window {
+        let done = match step {
+            Watch::Started => true,
+            Watch::RepairRequested => !until_started,
+            Watch::Wait => false,
+        };
+        if done || waited >= window {
             return (step, out);
         }
         sleep(poll);
@@ -256,8 +274,10 @@ fn watch(
 /// `launchctl print` (`None` = failed), `reload` is bootout + unregister + register (`Err` = register failed)).
 ///
 /// After the app was replaced, the first spawn always fails (Launch Constraint Violation: the BTM item still has the
-/// old binary's constraint); launchd then asks BTM to repair it (`needs LWCR update`), but keeps the old item, so
-/// only one more reload uses the repaired one. At most 2 reloads; after the second, nothing more (the log says why).
+/// old binary's constraint); launchd then asks BTM to repair it (`needs LWCR update`). The repair runs at the next
+/// spawn (about 10 s later) and the job keeps the old item, so the second reload waits `repair_wait` after the sign,
+/// and then the start is waited for (up to `second_window`). At most 2 reloads; after the second, nothing more (the
+/// log says why).
 pub fn reload_and_verify(
     timing: ReloadTiming,
     print: &mut dyn FnMut() -> Option<String>,
@@ -269,16 +289,16 @@ pub fn reload_and_verify(
         log(&format!("launchd に載せ直せない: {why}"));
         return ReloadResult { reregistered: false, started: false, attempts: 1 };
     }
-    let (first, out) = watch(timing.first_window, timing.poll, print, sleep);
+    let (first, out) = watch(timing.first_window, timing.poll, false, print, sleep);
     match first {
         Watch::Started => return ReloadResult { reregistered: true, started: true, attempts: 1 },
         Watch::RepairRequested => {
             log(&format!(
-                "載せ直した job が起動しない（{}）。launchd が BTM に LWCR の修復を求めた。{} 秒待って、もう 1 度載せ直す",
+                "載せ直した job が起動しない（{}）。launchd が BTM に LWCR の修復を求めた。修復を {} 秒待って、もう 1 度載せ直す",
                 summary_of(out.as_deref()),
-                timing.settle.as_secs()
+                timing.repair_wait.as_secs()
             ));
-            sleep(timing.settle);
+            sleep(timing.repair_wait);
         }
         Watch::Wait => log(&format!(
             "載せ直した job が {} 秒の内に起動しない（{}）。もう 1 度載せ直す",
@@ -290,14 +310,15 @@ pub fn reload_and_verify(
         log(&format!("launchd に載せ直せない（2 回目）: {why}"));
         return ReloadResult { reregistered: false, started: false, attempts: 2 };
     }
-    let (second, out) = watch(timing.second_window, timing.poll, print, sleep);
+    let (second, out) = watch(timing.second_window, timing.poll, true, print, sleep);
     if second == Watch::Started {
         log("2 回目の載せ直しで job が起動した");
         return ReloadResult { reregistered: true, started: true, attempts: 2 };
     }
     log(&format!(
-        "2 回載せ直しても launchd の job が起動しない（{}）。原因は launch constraint の不一致（Launch Constraint Violation。\
+        "2 回載せ直しても launchd の job が {} 秒の内に起動しない（{}）。原因は launch constraint の不一致（Launch Constraint Violation。\
          BTM の項目が入れ替える前の binary の物のまま）と見る。これ以上は載せ直さない",
+        timing.second_window.as_secs(),
         summary_of(out.as_deref())
     ));
     ReloadResult { reregistered: true, started: false, attempts: 2 }
@@ -634,19 +655,22 @@ mod tests {
         reloads: Vec<Result<(), String>>,
         reload_count: usize,
         slept: Duration,
+        /// The time slept so far at each reload.
+        slept_at_reloads: Vec<Duration>,
         lines: Vec<String>,
     }
 
     impl Replay {
         fn new(prints: Vec<Option<String>>, reloads: Vec<Result<(), String>>) -> Self {
-            Replay { prints, reloads, reload_count: 0, slept: Duration::ZERO, lines: vec![] }
+            Replay { prints, reloads, reload_count: 0, slept: Duration::ZERO, slept_at_reloads: vec![], lines: vec![] }
         }
 
         fn run(&mut self) -> ReloadResult {
             let prints = std::cell::RefCell::new(std::mem::take(&mut self.prints).into_iter());
             let last = std::cell::RefCell::new(None::<String>);
             let reloads = std::mem::take(&mut self.reloads);
-            let (mut count, mut slept, mut lines) = (0usize, Duration::ZERO, vec![]);
+            let (mut count, slept, mut lines) = (0usize, std::cell::Cell::new(Duration::ZERO), vec![]);
+            let mut slept_at_reloads = vec![];
             let result = reload_and_verify(
                 RELOAD_TIMING,
                 // After the listed prints, the last one stays (launchd does not change any more).
@@ -659,13 +683,15 @@ mod tests {
                 },
                 &mut || {
                     count += 1;
+                    slept_at_reloads.push(slept.get());
                     reloads.get(count - 1).cloned().unwrap_or(Ok(()))
                 },
-                &mut |d| slept += d,
+                &mut |d| slept.set(slept.get() + d),
                 &mut |l| lines.push(l.to_string()),
             );
             self.reload_count = count;
-            self.slept = slept;
+            self.slept = slept.get();
+            self.slept_at_reloads = slept_at_reloads;
             self.lines = lines;
             result
         }
@@ -700,8 +726,8 @@ mod tests {
         let mut r = Replay::new(prints, vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
         assert_eq!(r.reload_count, 2);
-        // 10 polls, the settle, 2 polls (missing, running, running).
-        assert_eq!(r.slept, Duration::from_secs(10 + 3 + 2));
+        // 10 polls, the repair wait, 2 polls (missing, running, running).
+        assert_eq!(r.slept, Duration::from_secs(10 + 20 + 2));
         assert!(r.lines[0].contains("LWCR の修復を求めた"));
         assert!(r.lines[0].contains("last exit code = 78"));
         assert!(r.lines[1].contains("2 回目の載せ直しで job が起動した"));
@@ -723,13 +749,104 @@ mod tests {
         let mut r = Replay::new(vec![Some(broken_print())], vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: false, attempts: 2 });
         assert_eq!(r.reload_count, 2);
-        // No wait for the window: the repair sign ends each watch at once (settle only).
-        assert_eq!(r.slept, RELOAD_TIMING.settle);
+        // The repair sign ends the first watch at once; the second one waits its whole window for the start.
+        assert_eq!(r.slept, RELOAD_TIMING.repair_wait + RELOAD_TIMING.second_window);
+        assert_eq!(r.slept_at_reloads, vec![Duration::ZERO, RELOAD_TIMING.repair_wait]);
         let last = r.lines.last().unwrap();
         assert!(last.contains("Launch Constraint Violation"));
         assert!(last.contains("needs LWCR update"));
         assert!(last.contains("これ以上は載せ直さない"));
         assert_eq!(registration_after_reload(true, false), Registration::NotLaunchd);
+    }
+
+    #[test]
+    fn the_repair_wait_is_20_seconds_from_the_sign() {
+        assert_eq!(LWCR_REPAIR_WAIT, Duration::from_secs(20));
+        assert_eq!(RELOAD_TIMING.repair_wait, LWCR_REPAIR_WAIT);
+        assert_eq!(RELOAD_TIMING.second_window, Duration::from_secs(30));
+        // Worst case held in the setup: the sign at the end of the first window, the repair wait, the second window.
+        let worst = RELOAD_TIMING.first_window + RELOAD_TIMING.repair_wait + RELOAD_TIMING.second_window;
+        assert_eq!(worst, Duration::from_secs(80));
+    }
+
+    #[test]
+    fn the_second_reload_comes_20_seconds_after_the_repair_sign() {
+        // Exit 78 for 3 looks, then the sign: the second reload comes 20 s after the sign was seen, not before.
+        let exit_78 = Some(print_of("not running", "\tlast exit code = 78: EX_CONFIG\n", "keepalive | runatload"));
+        let prints = vec![exit_78.clone(), exit_78.clone(), exit_78, Some(broken_print()), running()];
+        let mut r = Replay::new(prints, vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
+        assert_eq!(r.slept_at_reloads, vec![Duration::ZERO, Duration::from_secs(3) + LWCR_REPAIR_WAIT]);
+        assert!(r.lines[0].contains("修復を 20 秒待って"));
+    }
+
+    #[test]
+    fn the_second_watch_waits_for_running_past_the_repair_sign() {
+        // After the second reload the old sign is still there for a while; the watch does not end on it.
+        let mut prints = vec![Some(broken_print()); 8];
+        prints.push(running());
+        let mut r = Replay::new(prints, vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
+        assert_eq!(r.reload_count, 2);
+        // First watch: 1 look (the sign). Second watch: 7 looks with the sign, running, running.
+        assert_eq!(r.slept, LWCR_REPAIR_WAIT + Duration::from_secs(7 + 1));
+        assert!(r.lines[1].contains("2 回目の載せ直しで job が起動した"));
+    }
+
+    /// mac200, 2026-12-02 17:57, replayed on a clock: the violation right after the register, the sign right after
+    /// it, the BTM repair at the next spawn (about 10 s later). A register before the repair keeps the old item
+    /// (exit 78, the sign, `copy_bundle_path(<old UUID>) error 0x6f`); one after it starts the job.
+    #[test]
+    fn the_17_57_sequence_starts_on_the_register_after_the_repair() {
+        use std::cell::Cell;
+        let clock = Cell::new(Duration::ZERO);
+        let repair_at = Cell::new(None::<Duration>);
+        let reloaded_at = Cell::new(Duration::ZERO);
+        let new_item_used = Cell::new(false);
+        let reload_times = std::cell::RefCell::new(vec![]);
+        let exit_78 = print_of("not running", "\tlast exit code = 78: EX_CONFIG\n", "keepalive | runatload");
+        let lines = std::cell::RefCell::new(vec![]);
+        let result = reload_and_verify(
+            RELOAD_TIMING,
+            &mut || {
+                let now = clock.get();
+                let since = now - reloaded_at.get();
+                if new_item_used.get() {
+                    // Launched from the repaired item.
+                    return if since >= Duration::from_secs(1) { running() } else { None };
+                }
+                if since < Duration::from_secs(1) {
+                    return Some(print_of("spawn scheduled", "", "keepalive | runatload"));
+                }
+                if since < Duration::from_secs(2) {
+                    // The violation: exit 78 before the sign.
+                    return Some(exit_78.clone());
+                }
+                // The sign right after; the repair at the next spawn, about 10 s after the violation.
+                if repair_at.get().is_none() {
+                    repair_at.set(Some(reloaded_at.get() + Duration::from_secs(1 + 10)));
+                }
+                Some(broken_print())
+            },
+            &mut || {
+                let now = clock.get();
+                reload_times.borrow_mut().push(now);
+                reloaded_at.set(now);
+                // Only a bootout + register after the repair uses the new item.
+                new_item_used.set(repair_at.get().map(|t| now >= t).unwrap_or(false));
+                Ok(())
+            },
+            &mut |d| clock.set(clock.get() + d),
+            &mut |l| lines.borrow_mut().push(l.to_string()),
+        );
+        assert_eq!(result, ReloadResult { reregistered: true, started: true, attempts: 2 });
+        let times = reload_times.borrow();
+        let repair = repair_at.get().unwrap();
+        assert_eq!(times.len(), 2);
+        assert!(times[1] >= repair, "second register {:?} before the repair {:?}", times[1], repair);
+        // The sign is seen at 2 s; the second register 20 s after it.
+        assert_eq!(times[1], Duration::from_secs(2) + LWCR_REPAIR_WAIT);
+        assert!(lines.borrow().last().unwrap().contains("2 回目の載せ直しで job が起動した"));
     }
 
     #[test]
