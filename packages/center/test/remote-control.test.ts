@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, test } from "node:test";
+import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/claude-parent-env.js";
 import { parseConfig, type Config } from "../src/config.js";
 import { resolveSessionPath } from "../src/path-env.js";
 import {
@@ -408,6 +409,21 @@ test("mergeChildEnv: base < remoteControl.env < project.env、API キーと TMUX
     { C: "proj", E: "proj" },
   );
   assert.deepEqual(env, { A: "base", B: "rc", C: "proj", D: "rc", E: "proj" });
+});
+
+test("mergeChildEnv: center の env から引き継いだ Claude Code の親の session の印は外し、設定で書いた値は残す", () => {
+  const base: NodeJS.ProcessEnv = { A: "base", CLAUDE_CONFIG_DIR: "/cfg", CLAUDE_CODE_USE_BEDROCK: "1" };
+  for (const n of CLAUDE_PARENT_SESSION_ENV_NAMES) base[n] = "parent";
+  const env = mergeChildEnv(base, { BANTOU_X: "rc" }, { CLAUDE_EFFORT: "high" });
+  for (const n of CLAUDE_PARENT_SESSION_ENV_NAMES) if (n !== "CLAUDE_EFFORT") assert.equal(env[n], undefined, n);
+  assert.equal(env.CLAUDE_EFFORT, "high");
+  assert.equal(env.A, "base");
+  assert.equal(env.CLAUDE_CONFIG_DIR, "/cfg");
+  assert.equal(env.CLAUDE_CODE_USE_BEDROCK, "1");
+  assert.equal(env.BANTOU_X, "rc");
+  // 元の env は変えない
+  assert.equal(base.CLAUDE_CODE_CHILD_SESSION, "parent");
+  for (const n of ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"]) assert.ok(CLAUDE_PARENT_SESSION_ENV_NAMES.includes(n), n);
 });
 
 test("子プロセスには remoteControl.env と project.env が合成されて渡る", async () => {

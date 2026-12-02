@@ -123,6 +123,38 @@ pub fn center_args(config: &str) -> Vec<String> {
     ["--transport", "http", "--bind", "0.0.0.0", "--config", config].iter().map(|s| s.to_string()).collect()
 }
 
+/// The marks Claude Code puts on the env of its child processes to say "this runs inside my session". When this app
+/// is opened from (or inherits the env of) a Claude Code session, they are in the app's env; passed on to the center
+/// they reach the session claudes the center starts, which then take themselves for children of that other session
+/// and, for one, stop saving their transcripts ("Transcript saving is off — inherited CLAUDE_CODE_CHILD_SESSION marker").
+/// The center drops them too (packages/center/src/claude-parent-env.ts, the same list with the reason of each); the
+/// app drops them already so the center itself does not run with them. Variables the app or a user sets on purpose
+/// (CLAUDE_CONFIG_DIR, BANTOU_*, ...) are not in the list.
+pub const CLAUDE_PARENT_SESSION_ENV: [&str; 14] = [
+    "CLAUDE_CODE_CHILD_SESSION",                   // the child mark: an interactive session with it saves no transcript
+    "CLAUDECODE",                                  // "runs inside Claude Code": the claude takes itself for a nested start
+    "CLAUDE_CODE_SESSION_ID",                      // the parent session's id: recorded as derived from that session
+    "CLAUDE_CODE_SESSION_ATTENDED",                // whether a person attends the parent session
+    "CLAUDE_PID",                                  // the parent claude's pid
+    "CLAUDE_CODE_CHILD_NOTES_DIR",                 // the parent session's dir for its children's notes
+    "CLAUDE_CODE_LAUNCHED_BY_SESSION_IDS",         // the ids of the sessions that started it: recorded as derived
+    "CLAUDE_CODE_STARTER_MAY_HOLD_CONNECTOR_FILE", // a state of the parent session
+    "CLAUDE_CODE_MESSAGING_SOCKET",                // the parent session's messaging socket
+    "CLAUDE_CODE_MESSAGING_TOKEN",                 // the parent session's messaging key
+    "CLAUDE_CODE_ENTRYPOINT",                      // how the parent was started (sdk-cli, ...): not how the session is
+    "CLAUDE_CODE_EXECPATH",                        // the parent claude's executable
+    "CLAUDE_EFFORT",                               // the parent session's effort
+    "AI_AGENT",                                    // put by Claude Code on the children of its agents
+];
+
+/// Drops `CLAUDE_PARENT_SESSION_ENV` from the env the command starts with (the rest of this app's env is kept).
+pub fn drop_claude_parent_markers(cmd: &mut Command) -> &mut Command {
+    for name in CLAUDE_PARENT_SESSION_ENV {
+        cmd.env_remove(name);
+    }
+    cmd
+}
+
 /// The port of the center when its config has none.
 const DEFAULT_PORT: u16 = 7910;
 
@@ -226,7 +258,8 @@ fn spawn(app: &AppHandle) -> Result<(), String> {
         Ok((a, b)) => (Stdio::from(a), Stdio::from(b)),
         Err(_) => (Stdio::null(), Stdio::null()),
     };
-    let mut child = Command::new(&sidecar)
+    let mut cmd = Command::new(&sidecar);
+    let mut child = drop_claude_parent_markers(&mut cmd)
         .args(center_args(&config.to_string_lossy()))
         .stdin(Stdio::null())
         .stdout(stdout)
@@ -324,6 +357,27 @@ mod tests {
         let a = center_args("/c.json");
         assert!(!a.iter().any(|x| x == "--port"));
         assert_eq!(a, ["--transport", "http", "--bind", "0.0.0.0", "--config", "/c.json"]);
+    }
+
+    #[test]
+    fn the_center_starts_without_the_claude_parent_session_marks() {
+        let mut cmd = Command::new("true");
+        cmd.env("BANTOU_KEEP", "1");
+        drop_claude_parent_markers(&mut cmd);
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        for name in CLAUDE_PARENT_SESSION_ENV {
+            assert!(envs.contains(&(name.to_string(), None)), "{name} is not removed");
+        }
+        for name in ["CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"] {
+            assert!(CLAUDE_PARENT_SESSION_ENV.contains(&name), "{name}");
+        }
+        // only the marks: what is set on purpose stays, and the rest of the env is inherited (not cleared)
+        assert!(envs.contains(&("BANTOU_KEEP".to_string(), Some("1".to_string()))));
+        assert!(!CLAUDE_PARENT_SESSION_ENV.contains(&"CLAUDE_CONFIG_DIR"));
+        assert_eq!(envs.len(), CLAUDE_PARENT_SESSION_ENV.len() + 1);
     }
 
     #[test]

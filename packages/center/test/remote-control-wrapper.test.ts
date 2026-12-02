@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createCore, type CoreEvent } from "../src/core.js";
 import { createRemoteControlSupervisor, redactSessionArgs, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
+import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/claude-parent-env.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 import { buildSessionMcp, memoryEntry } from "../src/mcp-session.js";
@@ -1159,4 +1160,37 @@ test("接続の配線: 鍵が無い・claude に渡せない設定（toolPrefix�
   for (const n of ["nokey", "pfx", "alw", "bantou"]) assert.ok(l.includes(n), n);
   assert.ok(!l.includes("x.example"));
   await sup2.shutdown();
+});
+
+test("wrapper 起動: center の env に在る Claude Code の親の session の印は session の claude に渡さず、center が渡す変数は残す", async () => {
+  const saved: Record<string, string | undefined> = {};
+  const inherited: Record<string, string> = { KEEP_ME: "base", CLAUDE_CONFIG_DIR: "/cfg" };
+  for (const n of CLAUDE_PARENT_SESSION_ENV_NAMES) inherited[n] = "parent";
+  for (const [k, v] of Object.entries(inherited)) {
+    saved[k] = process.env[k];
+    process.env[k] = v;
+  }
+  try {
+    const { sup } = make();
+    await sup.start("pm1");
+    const env = launches[0].env;
+    for (const n of CLAUDE_PARENT_SESSION_ENV_NAMES) assert.equal(env[n], undefined, n);
+    assert.equal(env.CLAUDE_CODE_CHILD_SESSION, undefined);
+    assert.equal(env.CLAUDECODE, undefined);
+    assert.equal(env.KEEP_ME, "base");
+    assert.equal(env.CLAUDE_CONFIG_DIR, "/cfg");
+    assert.ok(env.BANTOU_SESSION_TOKEN);
+    // messenger の名前・版は --mcp-config の env で渡る（session の claude の env の印を外しても変わらない）
+    const mcp = JSON.parse(valueOf(launches[0].args, "--mcp-config")!) as { mcpServers: Record<string, { env?: Record<string, string> }> };
+    const names = Object.values(mcp.mcpServers).map((s) => s.env?.AGENT_MESSENGER_NAME).filter(Boolean);
+    assert.deepEqual(names, ["pm1-cap"]);
+    // 印は process.env（center 自身）からは消さない
+    assert.equal(process.env.CLAUDE_CODE_CHILD_SESSION, "parent");
+    await sup.stop("pm1");
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });
