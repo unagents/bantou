@@ -1,56 +1,60 @@
-import { chmod, lstat, mkdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 
-/** worker の id。作業 dir の名前になる（server が作る）。 */
-export const WORKER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+/**
+ * 置き場（<workspace> の下）:
+ *   <cap の名前>/                 cap の path（cap の名前 = launch の parent-id）
+ *   <cap の名前>/<worker の id>/   worker の dir（claude の cwd。server はこの中に何も置かない）
+ *   <cap の名前>/state.json       その cap の worker の記録（server が書く・読む。1 cap に 1 file）
+ *   <cap の名前>/jsonl/           claude の出力（worker の id ごとに 1 file）
+ */
+
+/** 名前の形（英数字・`_`・`-` だけ）。worker の id と cap の名前に使う（`/`・`..` を path にしない）。 */
+export const NAME_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/** worker の id。worker の dir の名前になる（server が作る）。 */
+export const WORKER_ID_PATTERN = NAME_PATTERN;
 
 export function isValidWorkerId(v: unknown): v is string {
   return typeof v === "string" && WORKER_ID_PATTERN.test(v);
 }
 
-/** worker の作業ディレクトリ。id が不正なら投げる。 */
-export function workerDir(workspace: string, id: string): string {
+/** cap の名前（launch の parent-id）。cap の path の名前になる。 */
+export function isValidCapName(v: unknown): v is string {
+  return typeof v === "string" && NAME_PATTERN.test(v);
+}
+
+/** cap の path。名前が不正なら投げる。 */
+export function capDir(workspace: string, capName: string): string {
+  if (!isValidCapName(capName)) throw new Error(`cap の名前が不正: ${capName}`);
+  return join(workspace, capName);
+}
+
+/** worker の dir（<workspace>/<cap の名前>/<worker の id>/）。名前・id が不正なら投げる。 */
+export function workerDir(workspace: string, capName: string, id: string): string {
   if (!isValidWorkerId(id)) throw new Error(`worker_id が不正: ${id}`);
-  return join(workspace, "workers", id);
+  return join(capDir(workspace, capName), id);
 }
 
-/** 状態ファイル。 */
-export function stateFile(dir: string): string {
-  return join(dir, "state.json");
+/** cap の state.json（その cap の worker の記録を並べる）。 */
+export function capStateFile(cap: string): string {
+  return join(cap, "state.json");
 }
 
-/** 実行ログのディレクトリ。 */
+/** cap の jsonl/（claude の出力の置き場）。 */
+export function jsonlDir(cap: string): string {
+  return join(cap, "jsonl");
+}
+
+/** worker の claude の出力（<cap の path>/jsonl/<worker の id>.jsonl）。起こし直しでも同じ file に追記する。 */
+export function jsonlFile(cap: string, workerId: string): string {
+  if (!isValidWorkerId(workerId)) throw new Error(`worker_id が不正: ${workerId}`);
+  return join(jsonlDir(cap), `${workerId}.jsonl`);
+}
+
+/** 実行ログのディレクトリ（worker の dir の下）。worker の起動では作らない（MCP の定義と指示文は起動の引数で渡す）。 */
 export function runLogDir(dir: string): string {
   return join(dir, "logs");
 }
 
-/** 掃除しても残すもの（dir 直下）。bash の rm もこれを消さない。 */
-export const KEEP_ENTRIES: readonly string[] = ["logs", "state.json"];
-
-/** worker の TMPDIR（dir 直下の tmp/）。 */
-export function tmpDir(dir: string): string {
-  return join(dir, "tmp");
-}
-
-/**
- * tmp/ を無ければ mode 700 で作る（在れば何もしない。mode は保つ）。
- * tmp が dir でない（symlink・file）時は TMPDIR が自分の path の外を指しうるので、それ自体を消して作り直す。
- * 返り値は tmp/ の path。
- */
-export async function ensureTmpDir(dir: string): Promise<string> {
-  const tmp = tmpDir(dir);
-  try {
-    if ((await lstat(tmp)).isDirectory()) return tmp;
-    await unlink(tmp);
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-  }
-  try {
-    await mkdir(tmp, { mode: 0o700 });
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST" || !(await lstat(tmp)).isDirectory()) throw e;
-    return tmp;
-  }
-  await chmod(tmp, 0o700); // umask に左右されない
-  return tmp;
-}
+/** worker の dir の直下で、bash の rm が消さないもの（worktree の root の .git。cap の origin の中の記録を指す file）。 */
+export const KEEP_ENTRIES: readonly string[] = [".git"];

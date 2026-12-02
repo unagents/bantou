@@ -28,7 +28,7 @@ host ごとに server 専用の OS ユーザー（既定名 `bantou`）を 1 つ
 ## 2. 事前条件（設置者が host に入れておくもの）
 
 - Linux(systemd) または macOS。root（sudo）で入れる設置者。
-- node 22 以上と npm/npx、git を **system 全体**に（`/usr/bin/node` 等。bantou ユーザーが実行できる場所）。**NVM など人の HOME 配下の node は不可**（bantou から実行できない。script は `sudo -u bantou test -x <node>` で検査して die する）。
+- node 22 以上と npm/npx、git を **system 全体**に（`/usr/bin/node` 等。bantou ユーザーが実行できる場所）。git は worker の作業の環境（cap の origin と worktree。`prepare_workspace`）の用意に使う。`git worktree add` と `rev-parse --path-format=absolute`（git 2.31 以上）を使い、2.36.1（仕様の実測）・2.43.0（実装の test）で確かめてある。**NVM など人の HOME 配下の node は不可**（bantou から実行できない。script は `sudo -u bantou test -x <node>` で検査して die する）。
   Ubuntu 24.04 での node 22（NodeSource。[nodesource/distributions](https://github.com/nodesource/distributions) の手順）:
   ```bash
   sudo apt install -y curl git

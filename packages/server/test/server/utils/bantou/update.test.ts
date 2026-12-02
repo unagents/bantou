@@ -21,7 +21,7 @@ async function withWs<T>(fn: (ws: string) => Promise<T>): Promise<T> {
 }
 
 function input(ws: string, id: string, over: Partial<WorkerRunInput> = {}): WorkerRunInput {
-  return { workerId: id, dir: workerDir(ws, id), parentId: "cap-1", ws: "ws://h:7910/ws/worker?token=SECRET", mode: "new", sessionId: `s-${id}`, prompt: "p", ...over };
+  return { workerId: id, dir: workerDir(ws, "cap-1", id), parentId: "cap-1", ws: "ws://h:7910/ws/worker?token=SECRET", mode: "new", sessionId: `s-${id}`, prompt: "p", ...over };
 }
 
 /** 手で終わらせられる job（input 付き）。 */
@@ -99,6 +99,47 @@ test("pending: 待ちの launch / reply を 0600 の file に持ち、読むと�
     const r = await takePending(ws);
     assert.deepEqual(r.jobs.map((j) => j.input.workerId), ["w-ok"]);
     assert.equal(r.skipped, 2);
+  });
+});
+
+test("pending（protocol 2.2.0）: schema は headers の有無を問わず残す。形の違う schema の待ちは外す", async () => {
+  await withWs(async (ws) => {
+    const noAuth = { type: "http", url: "http://c:1/mcp/schemas" };
+    const withAuth = { ...noAuth, headers: { Authorization: "Bearer x" } };
+    const items = [
+      { kind: "launch", input: { ...input(ws, "w-a"), schema: noAuth } },
+      { kind: "launch", input: { ...input(ws, "w-b"), schema: withAuth } },
+      { kind: "launch", input: { ...input(ws, "w-c"), schema: { type: "http", url: "" } } },
+    ];
+    const { writeFile } = await import("node:fs/promises");
+    await writeFile(join(ws, PENDING_FILE), JSON.stringify({ jobs: items }));
+    const r = await takePending(ws);
+    assert.deepEqual(r.jobs.map((j) => [j.input.workerId, j.input.schema]), [["w-a", noAuth], ["w-b", withAuth]]);
+    assert.equal(r.skipped, 1);
+  });
+});
+
+test("pending: 新しい path の作り方（<workspace>/<parent-id>/<worker の id>/）で照合する。旧い workers/<id>/ の待ち・parent-id と合わない dir・不正な parent-id の待ちは捨てる", async () => {
+  await withWs(async (ws) => {
+    const { writeFile } = await import("node:fs/promises");
+    const items = [
+      { kind: "launch", input: input(ws, "w-new") },
+      { kind: "reply", input: input(ws, "w-new2", { mode: "resume", parentId: "cap-2", dir: join(ws, "cap-2", "w-new2") }) },
+      // 旧い path（移さない）
+      { kind: "launch", input: input(ws, "w-old", { dir: join(ws, "workers", "w-old") }) },
+      // 別の cap の dir
+      { kind: "launch", input: input(ws, "w-mis", { dir: join(ws, "cap-2", "w-mis") }) },
+      // parent-id が cap の名前の形でない（path に .. を作らせない）
+      { kind: "launch", input: input(ws, "w-bad", { parentId: "..", dir: join(ws, "..", "w-bad") }) },
+      { kind: "launch", input: input(ws, "w-bad2", { parentId: "a/b", dir: join(ws, "a", "b", "w-bad2") }) },
+    ];
+    await writeFile(join(ws, PENDING_FILE), JSON.stringify({ jobs: items }));
+    const r = await takePending(ws);
+    assert.deepEqual(r.jobs.map((j) => [j.kind, j.input.workerId, j.input.dir]), [
+      ["launch", "w-new", join(ws, "cap-1", "w-new")],
+      ["reply", "w-new2", join(ws, "cap-2", "w-new2")],
+    ]);
+    assert.equal(r.skipped, 4);
   });
 });
 

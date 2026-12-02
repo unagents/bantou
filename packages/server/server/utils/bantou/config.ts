@@ -70,7 +70,7 @@ export interface SessionConfig {
   disallowedTools: string[];
   /** `--` の前にそのまま付ける追加引数。 */
   extraArgs: string[];
-  /** true なら cap の Bash sandbox を claude の設定のまま（有効なら worker が cap と共に死ぬ）。false（既定）は `--settings {"sandbox":{"enabled":false}}` を付けて切る。 */
+  /** true なら worker の `claude -p` の Bash sandbox を claude の設定のまま（有効だと、sandbox 下の Bash が起動した子は、その Bash を持つ claude の終了で消える。server が cap を起こしていた時の実測で、worker では未計測）。false（既定）は `--settings` に `{"sandbox":{"enabled":false}}` を入れて切る。どちらでも `--settings` に remember の plugin を切る enabledPlugins が入る。 */
   capBashSandbox: boolean;
   /** 同時に動かす worker の数（reply の起こし直しも数える）。既定は CPU 数 − 1（最低 1）。 */
   maxParallel: number;

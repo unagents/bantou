@@ -224,7 +224,7 @@ export function createRemoteManager(opts: {
    * 控えに在る server へ、起動時（restore の後）と、見直し（summaryCheckMs）で前に知らせた物から変わった時に center-info を送る。server からの聞き直しには、控えに在る server にだけ答える。
    */
   center?: () => CenterEndpoint | undefined;
-  /** launch の `schema`（center の schema server の指し先と認証）。決まらない時・省略時は undefined（launch に入れない）。 */
+  /** launch の `schema`（center の schema server の指し先）。決まらない時・省略時は undefined（launch に入れない）。 */
   schema?: () => SchemaDiscovery | undefined;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
   serversOf?: (owner: string) => string[] | undefined;

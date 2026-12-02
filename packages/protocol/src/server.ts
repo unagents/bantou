@@ -4,7 +4,7 @@
  * agent-messenger protocol registration (messenger/protocol.json) used in `meta` of send / listPeers.
  * Keep in sync with messenger/protocol.json.
  */
-export const MESSENGER_PROTOCOL = { protocol: "bantou", version: "2.1.0" } as const;
+export const MESSENGER_PROTOCOL = { protocol: "bantou", version: "2.2.0" } as const;
 
 /**
  * Are two messenger protocol versions compatible? Same major and same minor = compatible (a patch difference is passed:

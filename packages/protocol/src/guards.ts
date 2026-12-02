@@ -32,14 +32,13 @@ function isBase(v: Record<string, unknown>, callType: string, order: string): bo
   return v.protocol === PROTOCOL_NAME && v.callType === callType && v.order === order;
 }
 
-/** The `schema` of launch: { type: "http", url, headers: { Authorization } }. Other keys are allowed. */
+/** The `schema` of launch: { type: "http", url, headers? }. `headers` is optional (2.2.0); when present it is an object. Other keys are allowed. */
 export function isSchemaDiscovery(v: unknown): v is SchemaDiscovery {
   return (
     isRecord(v) &&
     v.type === "http" &&
     nonEmpty(v.url) &&
-    isRecord(v.headers) &&
-    nonEmpty(v.headers.Authorization)
+    (v.headers === undefined || isRecord(v.headers))
   );
 }
 

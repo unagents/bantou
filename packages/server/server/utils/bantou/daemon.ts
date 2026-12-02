@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { hostname, loadavg } from "node:os";
 import { join } from "node:path";
 import { startBroker } from "@unagents/messenger-broker";
@@ -20,15 +20,14 @@ import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
 import { type McpListener } from "./mcp";
 import { buildServerName, readMachineId } from "./name";
-import { isValidWorkerId, workerDir } from "./paths";
-import { listLiveProcesses, matchesSession } from "./processes";
+import { isValidCapName, workerDir } from "./paths";
 import { replyPrompt } from "./prompts";
 import { clearPending, takePending } from "./pending";
 import { createWorkQueue, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
 import { cliRunner } from "./runner";
-import { findWorkerBySession, readState } from "./state";
+import { stateStore } from "./state";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "./worker";
 
 /** center へ返す protocol の message に付ける messenger の meta（bantou protocol の登録と同じ値）。 */
@@ -70,7 +69,7 @@ export function describeMessage(msg: ServerMessage): string {
   }
 }
 
-/** worker の id（作業 dir の名前）。 */
+/** worker の id（worker の dir の名前）。 */
 export const newWorkerId = (): string => `w-${randomBytes(5).toString("hex")}`;
 
 export interface DispatchDeps {
@@ -118,6 +117,11 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
     const centerName = m.from_name ? m.from_name : undefined;
     switch (msg.order) {
       case "launch": {
+        // parent-id は cap の path の名前になる。英数字・_・- だけでない物は launch として扱わない（形に合わない物と同じく無視する。center の覚えも変えない）
+        if (!isValidCapName(msg["parent-id"])) {
+          d.log(`無視(parent-id が cap の名前の形でない): from=${from} parent-id=${ignoreText(msg["parent-id"])}`);
+          return;
+        }
         const workerId = newWorkerId();
         // center の居場所: launch に `center` が在れば覚えを置き換える。無ければ旧い center（2.0.0）なので覚えを消し、ws 1 個で動く。
         // 形が崩れた `center` は launch を捨てない: log を出して `center` 無しとして扱う（必須の ws で動かす。覚えも、center の無い launch と同じく消す）。
@@ -130,7 +134,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
         }
         const input: WorkerRunInput = {
           workerId,
-          dir: workerDir(d.workspace, workerId),
+          dir: workerDir(d.workspace, msg["parent-id"], workerId),
           parentId: msg["parent-id"],
           ws: msg.ws,
           ...(centerName !== undefined ? { centerName } : {}),
@@ -153,16 +157,13 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
       case "approve":
       case "reject": {
         const sessionId = msg["session-id"];
-        const found = await findWorkerBySession(d.workspace, sessionId);
+        // 全部の cap の state.json から探す（旧い workers/ の worker は見ない）
+        const found = await stateStore(d.workspace, d.log).findBySession(sessionId);
         if (!found) {
           d.log(`無視(session-id の worker が無い): session-id=${sessionId}`);
           return;
         }
-        const input = await resumeInput(found.dir, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined), centerName);
-        if (!input) {
-          d.log(`無視(state が無い): session-id=${sessionId}`);
-          return;
-        }
+        const input = resumeInput(found, replyPrompt(msg.order, msg.order === "answer" ? msg.content : undefined), centerName);
         d.queue.submit(d.makeJob(input, "reply", () => {}));
         return;
       }
@@ -233,13 +234,9 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const prefix = deps.namePrefix ?? config.namePrefix;
   const name = buildServerName((deps.machineId ?? readMachineId)(), prefix);
   log(`名前: ${name}`);
-  await mkdir(join(config.workspace, "workers"), { recursive: true });
-  // 前回の server が残した claude（detached）を、指示を受け付ける前に止める
-  const reaped = await reapOrphans(config.workspace).catch((e: unknown) => {
-    log(`孤児回収に失敗: ${e instanceof Error ? e.message : String(e)}`);
-    return [] as string[];
-  });
-  log(`孤児回収: killed=${reaped.length}`);
+  await mkdir(config.workspace, { recursive: true });
+  // worker の記録（cap ごとの state.json）。この process の daemon・worker・bash の道具が同じ物を使う
+  const states = stateStore(config.workspace, log);
 
   const { port: wantPort, bind, discovery, token } = config.broker;
   const broker = await startBroker({
@@ -413,6 +410,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       await Promise.allSettled([...inflight]);
       await updater?.flush();
       await centers.flush();
+      await states.flush();
       await client.close();
       await mcp.close();
       log("mcp 停止");
@@ -428,40 +426,4 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   );
   log(`常駐開始: name=${name} version=${serverVersion}`);
   return { stop, exitCode: () => 0, name };
-}
-
-/**
- * 起動時: workers/ の state.json の session で、まだ生きている claude -p を止める。
- * 戻り値は止めた worker の cap の名前（worker ごとに 1 つ）。
- */
-export async function reapOrphans(workspace: string): Promise<string[]> {
-  const procs = await listLiveProcesses();
-  if (procs === null) return [];
-  let names: string[];
-  try {
-    names = await readdir(join(workspace, "workers"));
-  } catch {
-    return [];
-  }
-  const killed: string[] = [];
-  for (const name of names) {
-    if (!isValidWorkerId(name)) continue;
-    const st = await readState(workerDir(workspace, name)).catch(() => undefined);
-    if (st === undefined) continue;
-    const hit = procs.filter((p) => matchesSession(p.argv, st.session_id));
-    if (hit.length === 0) continue;
-    for (const p of hit) {
-      try {
-        process.kill(-p.pid, "SIGKILL");
-      } catch {
-        try {
-          process.kill(p.pid, "SIGKILL");
-        } catch {
-          // すでに終わっている
-        }
-      }
-    }
-    killed.push(st.parent_id);
-  }
-  return killed;
 }

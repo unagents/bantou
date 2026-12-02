@@ -101,7 +101,7 @@ nothing into the workspace except Cork task md files.
 ## Messenger protocol `bantou`
 
 The protocol definition is `packages/protocol/messenger/protocol.json`
-and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.1.0`).
+and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.2.0`).
 Changing the definition needs a new protocol
 `version` (same name and version with other content is `PROTOCOL_CONFLICT`).
 
@@ -141,6 +141,15 @@ Design and decisions: `docs/design/protocol-center-endpoint.md`. 2.1.0 only adds
 - A sender without a name is not remembered (its `center` is used for that launch only).
 - Compatibility: a 2.0.0 server ignores `center` and `center-info` and writes to `ws`; a 2.1.0 server with a 2.0.0 center uses `ws` as the only candidate. Servers of both versions register side by side on one broker and both appear in `server_list`.
 - Not changed: the `schema` URL of a launch has one host (the same as `ws`) and is not resolved through the candidates.
+
+### 2.2.0: `schema` without the token
+
+2.2.0 only drops a requirement of 2.1.0.
+
+- launch `schema` is `{type: "http", url, headers?}`: `type` and `url` are required, `headers` is optional (an object when present). `headers.Authorization` is no longer required.
+- The center no longer puts `headers.Authorization` in the `schema` of a launch or in the discovery value it gives the master-cap session (`BANTOU_SCHEMA_DISCOVERY`), and its `/mcp/schemas` accepts requests with or without `Authorization`.
+- The server accepts `schema` with or without `headers` and puts the received `schema` as-is in the `x-schema-discovery` header of openspec.
+- Compatibility: a 2.1.0 server does not take a launch whose `schema` has no `headers.Authorization` as a launch and drops it (`packages/protocol/test/compat.test.mjs`). A 2.2.0 server takes a launch from a 2.1.0 center (`schema` with `Authorization`).
 
 ## center tools
 
