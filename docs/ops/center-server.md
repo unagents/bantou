@@ -93,6 +93,7 @@ center の設定は、center の側（menu bar の bantou-center の「設定」
 1. center の host で、menu bar「設定」を開き、「鍵を渡す IP の範囲」に、つなぐ PC の IP か範囲を足す（1 行に 1 つ。例: `127.0.0.1` と `192.168.1.0/24`）。「保存して center を起動し直す」を押す。
 2. つなぐ PC の desktop の設定で「center を起動する」を OFF にし、「server の center に接続」の IP に center の host の IP を入れて保存する。port は center 側で 7910 から変えた時だけ入れる。
 3. 初めてつないだ時に center が鍵を渡し、desktop が覚える。保存先は `~/Library/Application Support/jp.grrow.bantou/settings.json` の `centerKeys`（平文。自分の center の token と同じ file）。鍵を返す command は無く、設定画面にも出さない。範囲の外だと、設定画面と center の状態画面に「center が鍵を渡さない」と理由が出る（center の側で範囲を直した後は、理由の横の更新ボタンか設定の保存で、すぐ取り直す）。
+4. 鍵を受け取った後は、IP の欄を範囲の外の物（例: Tailscale の `100.x.y.z`）に替えても、同じ center ならその鍵で入れる（鍵は IP でなく設定の server に結び付けて覚える）。範囲の外からは鍵を受け取れないので、最初は範囲の内の IP（例: LAN の `192.168.1.200`）でつなぐ。別の center の IP に替えると、その center の範囲の内でだけ鍵を取り直し、前の鍵と置き換える。
 
 以前の版の「接続設定の貼り付け」（URL + token）は、保存済みの物も新しく貼る物も今までどおり動く。IP と両方がある時は IP の方につなぐ。
 

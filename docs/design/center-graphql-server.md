@@ -807,7 +807,7 @@ code は書かないので、ここは実装の task が足す test と、実機
 | 鍵を取る request・鍵の要否を見る request の timeout | 10 秒 | 同 `REQUEST_TIMEOUT` |
 | 鍵の request の並び | center ごとに 1 つずつ（並行の request が鍵を複数件作らない） | 同 `gate` |
 | 覚えた鍵が 401 の時 | 1 度だけ鍵を取り直して送り直す。鍵が取れなかった時は送り直さず、その 401 をそのまま画面に返す | `center_graphql.rs` の `fetch_with_renewal` |
-| 鍵の保存先 | desktop の settings の store（`settings.json`）の `centerKeys`。平文。鍵を返す command は無い | `center_key.rs` |
+| 鍵の保存先 | desktop の settings の store（`settings.json`）の `centerKeys`。平文。鍵を返す command は無い。設定の `server` の鍵は IP・port でなく `server` の 1 つの枠（`centerKeys.server`）に置き、IP を替えても（LAN → Tailscale）同じ鍵を送る。別の center に替えて 401 なら鍵を取り直し（範囲の内でだけ通る）、枠の鍵を置き換える。`attached` の鍵は今までどおり `host:port`。前の版が `host:port` で置いた `server` の鍵は、今の IP の物か、別の host の鍵が 1 つだけならそれを枠に引き継ぐ | `center_key.rs` の `slot`・`pick` |
 | 起動前の port の確認の timeout | 3 秒。center の見分けは「鍵の無い `/graphql` に 401 と `www-authenticate: Bearer`」（center の `port-check.ts` と同じ） | `center.rs` の `port_state`・`classify_answer` |
 | port に center でない物が居る時 | 起動の失敗と同じ backoff（2 秒から倍、10 分に 5 回で断念）で試し直す | `center.rs` の `port_busy` |
 | `attached`（2.8.4 の「起こさず、それにつなぐ」）の監視の間隔 | 5 秒。center が答えるか（自分の token か鍵で GraphQL が通るか）を見て、通らなければ状態に理由を出す | `center.rs` の `ATTACH_POLL`・`watch_attached` |
