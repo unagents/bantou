@@ -16,7 +16,7 @@ export interface ClaudeRunOptions {
   permissionMode: string;
   allowedTools: string[];
   disallowedTools: string[];
-  /** true なら `--settings` に sandbox を入れない（claude の sandbox 設定のまま）。省略は false = sandbox を切る。どちらでも `--settings` は付き、remember の plugin を切る。 */
+  /** true なら `--settings` を足さない（claude の sandbox 設定のまま）。省略は false = sandbox を切る。 */
   capBashSandbox?: boolean;
   /** `--` の前にそのまま付ける。 */
   extraArgs: string[];
@@ -30,16 +30,14 @@ export interface ClaudeRunOptions {
   onSpawn?: (child: ChildProcess) => void;
   /** stdout の空でない 1 行ごとに呼ぶ（activity 用）。例外は握る。 */
   onLine?: (line: string) => void;
-  /** `--mcp-config <JSON の文字列>`（`{"mcpServers":{...}}` を file にせず直接渡す）。 */
-  mcpConfig?: string;
-  /** `--append-system-prompt <文>`（file にせず直接渡す）。 */
-  appendSystemPrompt?: string;
+  /** `--mcp-config <file>`。 */
+  mcpConfigFile?: string;
+  /** `--append-system-prompt-file <file>`。 */
+  appendSystemPromptFile?: string;
   /** `--json-schema <schema>`（最後の result の structured_output がこの形になる）。 */
   jsonSchema?: string;
   /** allowedTools に足す。 */
   extraAllowedTools?: string[];
-  /** disallowedTools に足す。 */
-  extraDisallowedTools?: string[];
   /** 子の exit から close（stdout / stderr が閉じる）を待つ上限 ms。既定 CLOSE_GRACE_MS。 */
   closeGraceMs?: number;
 }
@@ -76,28 +74,12 @@ export type ClaudeRunResult =
 /** claude が継続先 session を見つけられない時の文言（実測）。 */
 const SESSION_MISSING = "No conversation found with session ID";
 
-/** worker に効かせない plugin（D54。remember は cwd に .remember/ を書く）。他の plugin は file の設定のまま。 */
-export const WORKER_DISABLED_PLUGINS = { "remember@claude-plugins-official": false } as const;
-
-/** worker の `--setting-sources` の値（user を外す）。 */
-export const WORKER_SETTING_SOURCES = "project,local";
-
-/**
- * worker の `--settings` の値（JSON 1 つを argv の 1 要素として渡す）。
- * --settings は user・project・local の設定より上（managed より下）で、指定しない key は file の値のまま。
- * enabledPlugins は常に入れ、sandbox は capBashSandbox が true でない時だけ切る。
- */
-export function buildWorkerSettings(capBashSandbox?: boolean): string {
-  return JSON.stringify({
-    ...(capBashSandbox === true ? {} : { sandbox: { enabled: false } }),
-    enabledPlugins: WORKER_DISABLED_PLUGINS,
-  });
-}
+/** cap の Bash sandbox を切る `--settings` の値（空白を含めない。argv の " -- " 分割に影響しない）。 */
+export const BASH_SANDBOX_OFF_SETTINGS = JSON.stringify({ sandbox: { enabled: false } });
 
 /** claude の引数を組み立てる。 */
 export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
   const allowed = [...o.allowedTools, ...(o.extraAllowedTools ?? [])];
-  const disallowed = [...o.disallowedTools, ...(o.extraDisallowedTools ?? [])];
   return [
     "-p",
     "--output-format",
@@ -106,16 +88,12 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
     "--permission-mode",
     o.permissionMode,
     ...(allowed.length > 0 ? ["--allowedTools", ...allowed] : []),
-    ...(disallowed.length > 0 ? ["--disallowedTools", ...disallowed] : []),
+    ...(o.disallowedTools.length > 0 ? ["--disallowedTools", ...o.disallowedTools] : []),
     // --settings は値 1 つ。可変長引数（--allowedTools 等）の後でも次のフラグで区切れる。extraArgs の前に置き、同じ指定が extraArgs にあればそちらを後勝ちにする
-    "--settings",
-    buildWorkerSettings(o.capBashSandbox),
-    // user の設定（CLAUDE_CONFIG_DIR の settings.json）を読まない。project と local の設定、--settings の値は効く。値は 1 つ（"project,local"）
-    "--setting-sources",
-    WORKER_SETTING_SOURCES,
-    // --mcp-config は可変長（<configs...>）。値の直後には必ず次のフラグ（--append-system-prompt / --json-schema / extraArgs / --model / --session-id）が来るので、そこで区切れる
-    ...(o.mcpConfig ? ["--mcp-config", o.mcpConfig] : []),
-    ...(o.appendSystemPrompt ? ["--append-system-prompt", o.appendSystemPrompt] : []),
+    ...(o.capBashSandbox === true ? [] : ["--settings", BASH_SANDBOX_OFF_SETTINGS]),
+    // 本文を argv に直書きすると " -- " を含む時に孤児回収（matchesSession）が照合できなくなるのでファイルで渡す
+    ...(o.mcpConfigFile ? ["--mcp-config", o.mcpConfigFile] : []),
+    ...(o.appendSystemPromptFile ? ["--append-system-prompt-file", o.appendSystemPromptFile] : []),
     ...(o.jsonSchema ? ["--json-schema", o.jsonSchema] : []),
     ...o.extraArgs,
     ...(o.model ? ["--model", o.model] : []),

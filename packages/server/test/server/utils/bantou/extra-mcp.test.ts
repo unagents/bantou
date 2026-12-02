@@ -1,10 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile, chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, type Config } from "../../../../server/utils/bantou/config";
-import { buildExtraMcp } from "../../../../server/utils/bantou/extra-mcp";
+import { buildExtraMcp, writeMcpConfigFile } from "../../../../server/utils/bantou/extra-mcp";
 
 async function load(extraMcp: unknown) {
   const dir = await mkdtemp(join(tmpdir(), "bantou-extra-mcp-test-"));
@@ -110,4 +110,22 @@ test("config: 予約名 bantou は大小違いも拒否（ban-tou は別名と�
 test("buildExtraMcp: 予約名は大小違いも捨てる", () => {
   const r = buildExtraMcp({ BANTOU: { command: "x", args: [], env: {}, targets: ["cap", "worker"] } }, "cap");
   assert.deepEqual(r.servers, {});
+});
+
+test("writeMcpConfigFile: 既存の 0644 の file も書き直しで 0600 になる", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-mcpjson-test-"));
+  try {
+    const p = join(dir, "mcp.json");
+    await writeFile(p, "old\n");
+    await chmod(p, 0o644);
+    assert.equal((await stat(p)).mode & 0o777, 0o644);
+    await writeMcpConfigFile(p, { mcpServers: {} });
+    assert.equal((await stat(p)).mode & 0o777, 0o600);
+    // 新規作成も 0600
+    const q = join(dir, "new.json");
+    await writeMcpConfigFile(q, { a: 1 });
+    assert.equal((await stat(q)).mode & 0o777, 0o600);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

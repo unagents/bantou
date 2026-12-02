@@ -1,18 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { access, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ClaudeRunOptions, ClaudeRunResult } from "../../../../server/utils/bantou/claude";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 import { WORKER_GUIDE } from "../../../../server/utils/bantou/prompts";
 import { WORKER_SCHEMA_JSON, type CapMessage, type CapReport } from "../../../../server/utils/bantou/result";
 import type { AgentRunner } from "../../../../server/utils/bantou/runner";
-import { dropStateStore, stateStore, type WorkerState } from "../../../../server/utils/bantou/state";
+import { readState } from "../../../../server/utils/bantou/state";
 import type { Tracker, TrackerOptions } from "../../../../server/utils/bantou/tracker";
-import type { InboundMessage } from "@unagents/messenger-client";
-import { createDispatcher } from "../../../../server/utils/bantou/daemon";
-import { createWorkQueue } from "../../../../server/utils/bantou/queue";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
 
 interface Rig {
@@ -24,18 +21,6 @@ interface Rig {
   input: WorkerRunInput;
   cleanup(): Promise<void>;
 }
-
-/** input の worker の記録（<workspace>/<cap>/state.json から）。 */
-const readState = async (input: WorkerRunInput): Promise<WorkerState | undefined> =>
-  (await stateStore(dirname(dirname(input.dir))).findByWorkerId(input.workerId))?.state;
-
-/** input の worker の記録から reply の起こし直しの入力を作る（daemon と同じく記録を引いてから resumeInput）。 */
-const resumeOf = async (input: WorkerRunInput, prompt: string, sender?: string): Promise<WorkerRunInput | undefined> => {
-  const hit = await stateStore(dirname(dirname(input.dir))).findByWorkerId(input.workerId);
-  return hit !== undefined ? resumeInput(hit, prompt, sender) : undefined;
-};
-
-const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false);
 
 async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over: Partial<Config["session"]> = {}): Promise<Rig> {
   const ws = await mkdtemp(join(tmpdir(), "bantou-worker-test-"));
@@ -72,7 +57,7 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
   };
   const input: WorkerRunInput = {
     workerId: "w-test1",
-    dir: join(ws, "cap-main", "w-test1"),
+    dir: join(ws, "workers", "w-test1"),
     parentId: "cap-main",
     ws: "ws://127.0.0.1:1/center",
     model: "sonnet",
@@ -80,10 +65,7 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
     sessionId: "11111111-1111-4111-8111-111111111111",
     prompt: "やること",
   };
-  return { ws, runs, sent, trackers, deps, input, cleanup: async () => {
-    dropStateStore(ws);
-    await rm(ws, { recursive: true, force: true });
-  } };
+  return { ws, runs, sent, trackers, deps, input, cleanup: () => rm(ws, { recursive: true, force: true }) };
 }
 
 const okResult = (so: unknown, sessionId = "22222222-2222-4222-8222-222222222222"): ClaudeRunResult => ({
@@ -110,20 +92,14 @@ test("worker: launch の worker を起こし、report（success）を parent-id 
     assert.equal(o.prompt, "やること");
     assert.equal(o.cwd, r.input.dir);
     assert.equal(o.jsonSchema, WORKER_SCHEMA_JSON);
-    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"], "report 道具は無い。bash と prepare_workspace だけ");
-    // 作業の環境は prepare_workspace 経由でだけ用意する（git clone は Bash の command の形で禁止する）。config の disallowedTools はそのまま
-    assert.deepEqual(o.extraDisallowedTools, ["Bash(git clone:*)"]);
-    // TMPDIR は server が渡さない（server の env の物がそのまま通るだけ）。tmp/ も作らない
-    assert.equal(o.env?.TMPDIR, process.env.TMPDIR);
-    assert.equal(await exists(join(r.input.dir, "tmp")), false);
-    // claude の出力は cap の jsonl/ に worker の id を名前に入れて置く
-    assert.equal(o.logFile, join(r.ws, "cap-main", "jsonl", "w-test1.jsonl"));
+    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash"], "report 道具は無い。bash だけ");
+    assert.equal(o.env?.TMPDIR, join(r.input.dir, "tmp"));
+    assert.ok((await lstat(join(r.input.dir, "tmp"))).isDirectory());
     // mcp 設定は bash（header で worker を判定）だけ
-    const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, { headers: Record<string, string> }> };
+    const mcp = JSON.parse(await readFile(o.mcpConfigFile as string, "utf8")) as { mcpServers: Record<string, { headers: Record<string, string> }> };
     assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou"]);
     assert.deepEqual(mcp.mcpServers.bantou?.headers, { "x-bantou-worker-id": "w-test1" });
-    // 指示文は file でなく文のまま渡す
-    assert.equal(o.appendSystemPrompt, WORKER_GUIDE);
+    assert.equal(await readFile(o.appendSystemPromptFile as string, "utf8"), WORKER_GUIDE + "\n");
     // 返し先・中身
     assert.deepEqual(r.sent, [{ to: "cap-main", body: { status: "success", content: "できた" } }]);
     // tracker は session ごとに付き、出力で touch され、終わりで閉じる
@@ -132,57 +108,12 @@ test("worker: launch の worker を起こし、report（success）を parent-id 
     assert.equal(r.trackers[0]?.touched, 1);
     assert.equal(r.trackers[0]?.closed, true);
     assert.equal(settled, 1);
-    const st = await readState(r.input);
+    const st = await readState(r.input.dir);
     assert.equal(st?.parent_id, "cap-main");
     assert.equal(st?.ws, "ws://127.0.0.1:1/center");
     assert.equal(st?.model, "sonnet");
     assert.equal(st?.session_id, "22222222-2222-4222-8222-222222222222");
     assert.ok(st?.last_finished_at);
-    // 記録は cap の state.json（0600）。worker の dir には置かない
-    assert.equal((await stat(join(r.ws, "cap-main", "state.json"))).mode & 0o777, 0o600);
-    assert.equal(await exists(join(r.input.dir, "state.json")), false);
-    // server は worker の dir に何も置かない（logs/mcp.json・logs/system-prompt.md を作らない）
-    assert.deepEqual(await readdir(r.input.dir), []);
-  } finally {
-    await r.cleanup();
-  }
-});
-
-test("worker: config の extraMcp（worker 向けの stdio）は bantou と同じ --mcp-config の JSON に入り、mcp__<name> を許可に足す。cap 向けだけの物は入らない", async () => {
-  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
-  try {
-    r.deps.config.extraMcp = {
-      fetch: { command: "npx", args: ["-y", "some-mcp"], env: { API_KEY: "v1" }, targets: ["worker"] },
-      caponly: { command: "x", args: [], env: {}, targets: ["cap"] },
-    };
-    await createWorkerJob(r.deps, r.input, "launch").start();
-    const o = r.runs[0] as ClaudeRunOptions;
-    const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, unknown> };
-    assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou", "fetch"]);
-    assert.deepEqual(mcp.mcpServers.fetch, { type: "stdio", command: "npx", args: ["-y", "some-mcp"], env: { API_KEY: "v1" } });
-    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace", "mcp__fetch"]);
-    assert.deepEqual(await readdir(r.input.dir), []);
-  } finally {
-    await r.cleanup();
-  }
-});
-
-test("worker: reply の起こし直し（resume）も同じ形（--mcp-config の JSON の文字列と指示文）で渡し、worker の dir に何も作らない", async () => {
-  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
-  try {
-    r.deps.config.extraMcp = { fetch: { command: "npx", args: [], env: {}, targets: ["worker"] } };
-    await createWorkerJob(r.deps, r.input, "launch").start();
-    const again = await resumeOf(r.input, "続き");
-    await createWorkerJob(r.deps, again as WorkerRunInput, "reply").start();
-    const [first, second] = r.runs as [ClaudeRunOptions, ClaudeRunOptions];
-    assert.equal(second.mode, "resume");
-    assert.equal(second.cwd, r.input.dir);
-    assert.equal(second.mcpConfig, first.mcpConfig);
-    assert.deepEqual(Object.keys((JSON.parse(second.mcpConfig as string) as { mcpServers: Record<string, unknown> }).mcpServers), ["bantou", "fetch"]);
-    assert.equal(second.appendSystemPrompt, WORKER_GUIDE);
-    assert.deepEqual(second.extraAllowedTools, first.extraAllowedTools);
-    assert.deepEqual(await readdir(r.input.dir), []);
-    assert.equal(await exists(join(r.input.dir, "logs")), false);
   } finally {
     await r.cleanup();
   }
@@ -198,34 +129,14 @@ test("worker: launch の schema と config の openspecUrl が両方在れば、
     r.deps.log = (m) => void logs.push(m);
     await createWorkerJob(r.deps, { ...r.input, schema: SCHEMA }, "launch").start();
     const o = r.runs[0] as ClaudeRunOptions;
-    const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, { type: string; url: string; headers: Record<string, string> }> };
+    const mcp = JSON.parse(await readFile(o.mcpConfigFile as string, "utf8")) as { mcpServers: Record<string, { type: string; url: string; headers: Record<string, string> }> };
     assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou", "openspec"]);
     assert.equal(mcp.mcpServers.openspec?.type, "http");
     assert.equal(mcp.mcpServers.openspec?.url, "http://127.0.0.1:9000/mcp");
     assert.deepEqual(mcp.mcpServers.openspec?.headers, { "x-schema-discovery": JSON.stringify(SCHEMA) });
-    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace", "mcp__openspec__*"]);
-    assert.deepEqual((await readState(r.input))?.schema, SCHEMA);
+    assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__openspec__*"]);
+    assert.deepEqual((await readState(r.input.dir))?.schema, SCHEMA);
     assert.ok(!logs.join("\n").includes("SECRETTOKEN"), "schema の認証の値は log に出ない");
-  } finally {
-    await r.cleanup();
-  }
-});
-
-test("worker（protocol 2.2.0）: headers の無い schema も受け、x-schema-discovery には受けた schema をそのまま入れる（state.json・reply の起こし直しでも同じ）", async () => {
-  const noAuth = { type: "http" as const, url: "http://10.0.0.5:7910/mcp/schemas" };
-  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
-  try {
-    r.deps.config.openspecUrl = "http://127.0.0.1:9000/mcp";
-    await createWorkerJob(r.deps, { ...r.input, schema: noAuth }, "launch").start();
-    const read = async (i: number) => (JSON.parse((r.runs[i] as ClaudeRunOptions).mcpConfig as string) as { mcpServers: Record<string, { headers: Record<string, string> }> }).mcpServers;
-    const first = await read(0);
-    assert.deepEqual(first.openspec?.headers, { "x-schema-discovery": JSON.stringify(noAuth) });
-    assert.deepEqual(JSON.parse(first.openspec!.headers["x-schema-discovery"]!), { type: "http", url: "http://10.0.0.5:7910/mcp/schemas" });
-    assert.deepEqual((await readState(r.input))?.schema, noAuth);
-    const again = await resumeOf(r.input, "続き");
-    assert.deepEqual(again?.schema, noAuth);
-    await createWorkerJob(r.deps, again as WorkerRunInput, "reply").start();
-    assert.deepEqual((await read(1)).openspec?.headers, { "x-schema-discovery": JSON.stringify(noAuth) });
   } finally {
     await r.cleanup();
   }
@@ -238,9 +149,9 @@ test("worker: openspecUrl が無い、または launch に schema が無けれ�
       if (openspecUrl !== undefined) r.deps.config.openspecUrl = openspecUrl;
       await createWorkerJob(r.deps, { ...r.input, ...(schema !== undefined ? { schema } : {}) }, "launch").start();
       const o = r.runs[0] as ClaudeRunOptions;
-      const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, unknown> };
+      const mcp = JSON.parse(await readFile(o.mcpConfigFile as string, "utf8")) as { mcpServers: Record<string, unknown> };
       assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou"]);
-      assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"]);
+      assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash"]);
     } finally {
       await r.cleanup();
     }
@@ -252,11 +163,11 @@ test("worker: reply の起こし直し（resumeInput）も state.json の schema
   try {
     r.deps.config.openspecUrl = "http://127.0.0.1:9000/mcp";
     await createWorkerJob(r.deps, { ...r.input, schema: SCHEMA }, "launch").start();
-    const again = await resumeOf(r.input, "続き");
+    const again = await resumeInput(r.input.dir, "続き");
     assert.deepEqual(again?.schema, SCHEMA);
     await createWorkerJob(r.deps, again as WorkerRunInput, "reply").start();
     const o = r.runs[1] as ClaudeRunOptions;
-    const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, unknown> };
+    const mcp = JSON.parse(await readFile(o.mcpConfigFile as string, "utf8")) as { mcpServers: Record<string, unknown> };
     assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou", "openspec"]);
   } finally {
     await r.cleanup();
@@ -295,47 +206,6 @@ test("worker: 準備で失敗（mcp 未起動）しても failed を返し、que
     assert.equal(r.sent[0]?.body.status, "failed");
     assert.equal(r.trackers[0]?.closed, true);
     assert.equal(settled, 1);
-  } finally {
-    await r.cleanup();
-  }
-});
-
-test("worker: launch の parent-id が名前の形に合うが長すぎる（path の 1 要素の上限を超える）時、worker の dir の mkdir の失敗を cap へ failed で返す（dispatcher → queue → job を通す）", async () => {
-  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
-  try {
-    const logs: string[] = [];
-    r.deps.log = (m) => void logs.push(m);
-    const parentId = "c".repeat(300);
-    let settle!: () => void;
-    const settled = new Promise<void>((res) => (settle = res));
-    const queue = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 0 });
-    const d = createDispatcher({
-      workspace: r.ws,
-      serverVersion: "0.0.0",
-      queue,
-      makeJob: (input, kind) => createWorkerJob(r.deps, input, kind, settle),
-      replyToSender: async () => {},
-      log: (m) => void logs.push(m),
-    });
-    await d.handle({
-      text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", "parent-id": parentId, prompt: "やる", ws: "ws://c/ws" }),
-      meta: { protocol: "bantou", version: "2.0.0" },
-      from_id: "id-center",
-      from_name: "center-name",
-      mode: "message" as InboundMessage["mode"],
-    });
-    await settled;
-    queue.close();
-    assert.equal(r.runs.length, 0);
-    assert.equal(r.sent.length, 1);
-    assert.equal(r.sent[0]!.to, parentId);
-    const body = r.sent[0]!.body;
-    assert.equal(body.status, "failed");
-    assert.ok(!("session-id" in body));
-    assert.match(body.content, /^server が worker を起こせなかった: ENAMETOOLONG/);
-    assert.ok(logs.some((l) => l.startsWith("worker の実行に失敗: ")));
-    assert.ok(logs.some((l) => l.startsWith(`cap へ返信: to=${parentId} `) && l.endsWith("report status=failed")));
-    assert.equal(r.trackers[0]?.closed, true);
   } finally {
     await r.cleanup();
   }
@@ -389,7 +259,7 @@ test("worker: reply の起こし直しは state.json の session / cap / ws / mo
   const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "1 回目" }));
   try {
     await createWorkerJob(r.deps, r.input, "launch").start();
-    const again = await resumeOf(r.input, "A案で");
+    const again = await resumeInput(r.input.dir, "A案で");
     assert.ok(again);
     assert.equal(again.mode, "resume");
     assert.equal(again.sessionId, "22222222-2222-4222-8222-222222222222");
@@ -405,10 +275,7 @@ test("worker: reply の起こし直しは state.json の session / cap / ws / mo
     assert.equal(o.cwd, r.input.dir);
     assert.equal(o.prompt, "A案で");
     assert.equal(r.sent.length, 2);
-    // 起こし直しでも同じ jsonl の file（claude.ts が追記で開く）
-    assert.equal(o.logFile, (r.runs[0] as ClaudeRunOptions).logFile);
-    assert.equal(o.logFile, join(r.ws, "cap-main", "jsonl", "w-test1.jsonl"));
-    assert.equal(await resumeOf({ ...r.input, workerId: "w-none" }, "x"), undefined);
+    assert.equal(await resumeInput(join(r.ws, "workers", "none"), "x"), undefined);
   } finally {
     await r.cleanup();
   }
@@ -438,7 +305,7 @@ test("worker 2.1.0: tracker の候補は、繋ぐたびに「覚えている最�
     o.onOpen?.();
     o.onUnreachable?.();
     assert.deepEqual([reached, unreachable], [["center-1"], ["center-1"]]);
-    const st = await readState(r.input);
+    const st = await readState(r.input.dir);
     assert.equal(st?.center_name, "center-1");
     assert.deepEqual(st?.center, CENTER_A);
   } finally {
@@ -457,7 +324,7 @@ test("worker 2.1.0: center の無い launch（旧い center）は候補が空 = 
     assert.equal(o.ws, "ws://127.0.0.1:1/center");
     o.onUnreachable?.();
     assert.deepEqual(unreachable, []);
-    const st = await readState(r.input);
+    const st = await readState(r.input.dir);
     assert.equal(st?.center_name, "old-center");
     assert.equal(st?.center, undefined);
     // centers を渡さない deps（覚え無し）でも動く
@@ -477,7 +344,7 @@ test("worker 2.1.0: reply の起こし直しは state の center の名前と ce
     await createWorkerJob(r.deps, { ...r.input, centerName: "center-1", center: CENTER_A }, "launch").start();
     // 起こし直しの前に center の address が変わった（center-info で覚えが置き換わった）
     book.set("center-1", CENTER_B);
-    const again = await resumeOf(r.input, "A案で", "someone-else");
+    const again = await resumeInput(r.input.dir, "A案で", "someone-else");
     assert.equal(again?.centerName, "center-1", "state の center の名前が勝つ");
     assert.deepEqual(again?.center, CENTER_A);
     await createWorkerJob(r.deps, again!, "reply").start();
@@ -487,10 +354,10 @@ test("worker 2.1.0: reply の起こし直しは state の center の名前と ce
     const old = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
     try {
       await createWorkerJob(old.deps, old.input, "launch").start();
-      const a1 = await resumeOf(old.input, "x");
+      const a1 = await resumeInput(old.input.dir, "x");
       assert.equal(a1?.centerName, undefined);
       assert.equal(a1?.center, undefined);
-      const a2 = await resumeOf(old.input, "x", "center-9");
+      const a2 = await resumeInput(old.input.dir, "x", "center-9");
       assert.equal(a2?.centerName, "center-9");
       old.deps.centers = { get: (n) => (n === "center-9" ? CENTER_B : undefined) };
       await createWorkerJob(old.deps, a2!, "reply").start();
@@ -536,35 +403,18 @@ test("worker 2.1.0: 動いている間だけ、center の覚えの置き換わ�
   }
 });
 
-test("worker: server の env に TMPDIR が無ければ、claude の env にも TMPDIR は無い（server は TMPDIR を足さない）", async () => {
-  const saved = process.env.TMPDIR;
+// 0.1.74 の center は headers の無い schema（{ type: "http", url }）を launch に付ける（protocol 2.2.0）。それでも openspec を足して起こす
+test("worker: headers の無い schema（2.2.0 の center の形）でも openspec を足し、state.json に残す", async () => {
+  const bare = { type: "http" as const, url: "http://10.0.0.5:7910/mcp/schemas" };
   const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
   try {
-    delete process.env.TMPDIR;
-    await createWorkerJob(r.deps, r.input, "launch").start();
+    r.deps.config.openspecUrl = "http://127.0.0.1:9000/mcp";
+    await createWorkerJob(r.deps, { ...r.input, schema: bare }, "launch").start();
     const o = r.runs[0] as ClaudeRunOptions;
-    assert.equal(Object.hasOwn(o.env ?? {}, "TMPDIR"), false);
-    assert.equal(await exists(join(r.input.dir, "tmp")), false);
-  } finally {
-    if (saved !== undefined) process.env.TMPDIR = saved;
-    await r.cleanup();
-  }
-});
-
-test("worker: 同じ cap の worker を並行に起こしても、cap の state.json に全部の記録が残る", async () => {
-  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
-  try {
-    const inputs = ["w-p1", "w-p2", "w-p3", "w-p4", "w-p5"].map((id, i) => ({
-      ...r.input,
-      workerId: id,
-      dir: join(r.ws, "cap-main", id),
-      sessionId: `00000000-0000-4000-8000-00000000000${i}`,
-    }));
-    await Promise.all(inputs.map((i) => createWorkerJob(r.deps, i, "launch").start()));
-    dropStateStore(r.ws);
-    const f = JSON.parse(await readFile(join(r.ws, "cap-main", "state.json"), "utf8")) as { workers: WorkerState[] };
-    assert.deepEqual(f.workers.map((w) => w.worker_id).sort(), inputs.map((i) => i.workerId));
-    assert.ok(f.workers.every((w) => w.last_finished_at !== null));
+    const mcp = JSON.parse(await readFile(o.mcpConfigFile as string, "utf8")) as { mcpServers: Record<string, { headers: Record<string, string> }> };
+    assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou", "openspec"]);
+    assert.deepEqual(mcp.mcpServers.openspec?.headers, { "x-schema-discovery": JSON.stringify(bare) });
+    assert.deepEqual((await readState(r.input.dir))?.schema, bare);
   } finally {
     await r.cleanup();
   }

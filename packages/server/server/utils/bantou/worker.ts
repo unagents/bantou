@@ -1,28 +1,22 @@
 import type { ChildProcess } from "node:child_process";
-import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { centerWsUrls, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { killGroup, type RunMode } from "./claude";
 import { stripNpxEnv } from "./child-env";
 import type { Config } from "./config";
-import { buildExtraMcp } from "./extra-mcp";
+import { buildExtraMcp, writeMcpConfigFile } from "./extra-mcp";
 import { WORKER_ID_HEADER } from "./mcp";
-import { jsonlFile } from "./paths";
+import { ensureTmpDir, runLogDir } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
 import { WORKER_SCHEMA_JSON, interpretResult, type CapMessage, type CapReport } from "./result";
 import type { AgentRunner } from "./runner";
-import { stateStore, type WorkerHit, type WorkerState } from "./state";
+import { readState, writeState, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
 import type { Job } from "./queue";
 
 /** 止める時、SIGTERM の後に SIGKILL を送るまでの猶予（ms）。 */
 export const STOP_GRACE_MS = 3000;
-
-/** worker の起動で server が必ず許可に足す道具（bantou の MCP）。 */
-export const SERVER_ALLOWED_TOOLS: readonly string[] = ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"];
-
-/** worker の起動で server が必ず禁止に足す道具。作業の環境は mcp__bantou__prepare_workspace で用意する（Bash の command の形での照合）。 */
-export const SERVER_DISALLOWED_TOOLS: readonly string[] = ["Bash(git clone:*)"];
 
 export interface WorkerDeps {
   config: Config;
@@ -49,7 +43,7 @@ export interface WorkerDeps {
 
 export interface WorkerRunInput {
   workerId: string;
-  /** worker の dir（<workspace>/<cap の名前>/<worker の id>/。claude の cwd。server はこの中に何も置かない）。記録は cap の state.json、claude の出力は cap の jsonl/ に置く。 */
+  /** worker の作業 dir（claude の cwd。state.json・logs/ もここ）。 */
   dir: string;
   parentId: string;
   ws: string;
@@ -73,7 +67,6 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "launch" | "reply", onSettled?: () => void): Job {
   const { config, log } = deps;
   const makeTracker = deps.makeTracker ?? createTracker;
-  const states = stateStore(config.workspace, log);
   let aborted = false;
   let child: ChildProcess | undefined;
 
@@ -134,9 +127,15 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         last_finished_at: null,
       };
       await mkdir(input.dir, { recursive: true });
-      await states.put(state);
+      await writeState(input.dir, state);
+      const tmp = await ensureTmpDir(input.dir);
       const url = deps.mcpUrl();
       if (!url) throw new Error("mcp が未起動");
+      // 引数に本文を直書きすると " -- " を含む時に孤児回収が照合できなくなるのでファイルで渡す（claude.ts）
+      const logs = runLogDir(input.dir);
+      await mkdir(logs, { recursive: true });
+      const mcpConfigFile = join(logs, "mcp.json");
+      const appendSystemPromptFile = join(logs, "system-prompt.md");
       const extra = buildExtraMcp(config.extraMcp ?? {}, "worker", log);
       // schema（launch）と openspecUrl（config）が両方在る時だけ openspec を足す。schema の値は header に入れるだけで log には出さない
       const openspec = config.openspecUrl !== undefined && input.schema !== undefined;
@@ -145,9 +144,9 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         ...extra.servers,
         ...(openspec ? { openspec: { type: "http", url: config.openspecUrl, headers: { "x-schema-discovery": JSON.stringify(input.schema) } } } : {}),
       };
-      // MCP の定義と指示文は file にせず、起動の引数で直接渡す（worker の dir に何も置かない）。
-      // extraMcp の env に値が書いてあれば、その値も引数に出て ps で読める（利用者の決定 D9 で受け入れ済み）
-      const mcpConfig = JSON.stringify({ mcpServers });
+      // extraMcp の env を含みうるので本人だけが読める mode で書く
+      await writeMcpConfigFile(mcpConfigFile, { mcpServers });
+      await writeFile(appendSystemPromptFile, WORKER_GUIDE + "\n");
       if (aborted) return;
       log(`claude 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} mode=${input.mode} session=${input.sessionId} cwd=${input.dir}`);
       const result = await deps.runner.run({
@@ -163,15 +162,13 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         extraArgs: config.session.extraArgs,
         model: input.model,
         timeoutMs: config.session.timeoutMs,
-        // 起こし直しでも同じ file に追記する（cap の path の jsonl/<worker の id>.jsonl）
-        logFile: jsonlFile(dirname(input.dir), input.workerId),
-        env: { ...stripNpxEnv(process.env), ...config.session.env },
-        mcpConfig,
-        appendSystemPrompt: WORKER_GUIDE,
+        logFile: join(logs, "claude.jsonl"),
+        // TMPDIR は config.session.env でも上書きさせない（自分の path の tmp/ だけ）
+        env: { ...stripNpxEnv(process.env), ...config.session.env, TMPDIR: tmp },
+        mcpConfigFile,
+        appendSystemPromptFile,
         jsonSchema: WORKER_SCHEMA_JSON,
-        extraAllowedTools: [...SERVER_ALLOWED_TOOLS, ...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])],
-        // 作業の環境は prepare_workspace 経由でだけ用意する（自分で clone させない）
-        extraDisallowedTools: [...SERVER_DISALLOWED_TOOLS],
+        extraAllowedTools: ["mcp__bantou__bash", ...extra.allowedTools, ...(openspec ? ["mcp__openspec__*"] : [])],
         onSpawn: (c) => {
           child = c;
           // spawn の間に stop が来ていた
@@ -181,7 +178,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       });
       child = undefined;
       state = { ...state, ...(result.ok ? { session_id: result.sessionId } : {}), last_finished_at: new Date().toISOString() };
-      await states.put(state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
+      await writeState(input.dir, state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
       if (aborted) {
         log(`stop で止めた worker の結果は cap へ送らない: worker_id=${input.workerId} parent_id=${input.parentId}`);
         return;
@@ -210,16 +207,17 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
 }
 
 /**
- * cap の state.json の記録から reply の起こし直しの入力を作る。center の名前は記録の物。旧い版が書いた記録（center の名前が無い）は、reply の送り主（sender）を center の名前として使う
- * （その center の居場所を覚えていれば新しい候補で繋ぐ。覚えが無ければ記録の ws 1 個）。
+ * state.json から reply の起こし直しの入力を作る。center の名前は state の物。旧い版が書いた state（center の名前が無い）は、reply の送り主（sender）を center の名前として使う
+ * （その center の居場所を覚えていれば新しい候補で繋ぐ。覚えが無ければ state の ws 1 個）。
  */
-export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): WorkerRunInput {
-  const st = hit.state;
+export async function resumeInput(dir: string, prompt: string, sender?: string): Promise<WorkerRunInput | undefined> {
+  const st = await readState(dir);
+  if (st === undefined) return undefined;
   const centerName = st.center_name ?? (sender !== undefined && sender.length > 0 ? sender : undefined);
   return {
     workerId: st.worker_id,
-    dir: hit.dir,
-    parentId: hit.capName,
+    dir,
+    parentId: st.parent_id,
     ws: st.ws,
     ...(centerName !== undefined ? { centerName } : {}),
     ...(st.center !== undefined ? { center: st.center } : {}),

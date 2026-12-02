@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { matchesSession } from "../../../../server/utils/bantou/processes";
 import {
+  BASH_SANDBOX_OFF_SETTINGS,
   buildClaudeArgs,
-  buildWorkerSettings,
-  WORKER_SETTING_SOURCES,
   readResultDetails,
   readResultEnvelope,
   runClaude,
@@ -29,31 +29,15 @@ const base: ClaudeRunOptions = {
 test("claude: buildClaudeArgs new（ツール指定なし）", () => {
   assert.deepEqual(buildClaudeArgs(base), [
     "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
-    "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}", "--setting-sources", "project,local",
+    "--settings", "{\"sandbox\":{\"enabled\":false}}",
     "--session-id", "sid-1", "--", "do it",
   ]);
 });
 
-test("claude: capBashSandbox true は --settings に sandbox を入れず、remember の plugin は切る（new / resume）", () => {
+test("claude: capBashSandbox true は --settings を付けない（new / resume）", () => {
   for (const mode of ["new", "resume"] as const) {
     const args = buildClaudeArgs({ ...base, mode, capBashSandbox: true });
-    assert.equal(args.filter((a) => a === "--settings").length, 1);
-    const i = args.indexOf("--settings");
-    assert.deepEqual(JSON.parse(args[i + 1]), { enabledPlugins: { "remember@claude-plugins-official": false } });
-    assert.ok(i < args.indexOf(mode === "new" ? "--session-id" : "--resume"));
-  }
-});
-
-test("claude: --settings の enabledPlugins は remember だけを false にする（sandbox を切る時・切らない時、new / resume）", () => {
-  for (const capBashSandbox of [undefined, false, true]) {
-    for (const mode of ["new", "resume"] as const) {
-      const args = buildClaudeArgs({ ...base, mode, capBashSandbox });
-      assert.equal(args.filter((a) => a === "--settings").length, 1);
-      const v = JSON.parse(args[args.indexOf("--settings") + 1]);
-      assert.deepEqual(v.enabledPlugins, { "remember@claude-plugins-official": false });
-      assert.deepEqual(v.sandbox, capBashSandbox === true ? undefined : { enabled: false });
-      assert.deepEqual(Object.keys(v).sort(), capBashSandbox === true ? ["enabledPlugins"] : ["enabledPlugins", "sandbox"]);
-    }
+    assert.equal(args.includes("--settings"), false);
   }
 });
 
@@ -62,31 +46,14 @@ test("claude: --settings は new / resume とも既定で付き、id と -- の�
     const args = buildClaudeArgs({ ...base, mode, allowedTools: ["Bash"], extraArgs: ["--model", "m"] });
     const i = args.indexOf("--settings");
     assert.ok(i > 0);
-    assert.equal(args[i + 1], buildWorkerSettings(false));
-    assert.deepEqual(JSON.parse(args[i + 1]), {
-      sandbox: { enabled: false },
-      enabledPlugins: { "remember@claude-plugins-official": false },
-    });
+    assert.equal(args[i + 1], BASH_SANDBOX_OFF_SETTINGS);
+    assert.deepEqual(JSON.parse(args[i + 1]), { sandbox: { enabled: false } });
     assert.ok(i < args.indexOf(mode === "new" ? "--session-id" : "--resume"));
     assert.ok(i < args.indexOf("--"));
-    // 値の直後は次のフラグ（--setting-sources、その後に extraArgs）で、可変長引数に飲まれない
-    assert.equal(args[i + 2], "--setting-sources");
-    assert.equal(args[i + 4], "--model");
-  }
-});
-
-test("claude: --setting-sources project,local は new / resume とも 1 つ付き、値は 1 要素。--settings の後・extraArgs の前", () => {
-  for (const mode of ["new", "resume"] as const) {
-    const args = buildClaudeArgs({ ...base, mode, allowedTools: ["Bash"], extraArgs: ["--model", "m"] });
-    assert.equal(args.filter((a) => a === "--setting-sources").length, 1);
-    const i = args.indexOf("--setting-sources");
-    assert.equal(args[i + 1], "project,local");
-    assert.equal(args[i + 1], WORKER_SETTING_SOURCES);
-    assert.equal(args.filter((a) => a === "--settings").length, 1);
-    assert.ok(args.indexOf("--settings") < i);
-    assert.ok(i < args.indexOf("--model"));
-    assert.ok(i < args.indexOf(mode === "new" ? "--session-id" : "--resume"));
-    assert.ok(i < args.indexOf("--"));
+    // 値の直後は次のフラグ（extraArgs）で、可変長引数に飲まれない
+    assert.equal(args[i + 2], "--model");
+    // 孤児回収の argv 照合に影響しない
+    assert.equal(matchesSession(["claude", ...args].join(" "), "sid-1"), true);
   }
 });
 
@@ -102,24 +69,10 @@ test("claude: buildClaudeArgs resume + ツール + extraArgs", () => {
     [
       "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
       "--allowedTools", "Bash", "Read", "--disallowedTools", "Edit",
-      "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}", "--setting-sources", "project,local", "--model", "m",
+      "--settings", "{\"sandbox\":{\"enabled\":false}}", "--model", "m",
       "--resume", "sid-1", "--", "do it",
     ],
   );
-});
-
-test("claude: extraAllowedTools・extraDisallowedTools は config の値の後ろに足す。config が空でも付く", () => {
-  const args = buildClaudeArgs({
-    ...base,
-    allowedTools: [],
-    disallowedTools: ["Edit"],
-    extraAllowedTools: ["mcp__bantou__bash", "mcp__bantou__prepare_workspace"],
-    extraDisallowedTools: ["Bash(git clone:*)"],
-  });
-  const i = args.indexOf("--allowedTools");
-  assert.deepEqual(args.slice(i, i + 6), ["--allowedTools", "mcp__bantou__bash", "mcp__bantou__prepare_workspace", "--disallowedTools", "Edit", "Bash(git clone:*)"]);
-  const only = buildClaudeArgs({ ...base, disallowedTools: [], extraDisallowedTools: ["Bash(git clone:*)"] });
-  assert.deepEqual(only.slice(only.indexOf("--disallowedTools"), only.indexOf("--disallowedTools") + 2), ["--disallowedTools", "Bash(git clone:*)"]);
 });
 
 test("claude: jsonSchema は --json-schema <値 1 つ> で、-- の前・session id の前に付く。無ければ付けない", () => {
@@ -132,6 +85,7 @@ test("claude: jsonSchema は --json-schema <値 1 つ> で、-- の前・session
     assert.equal(args[i + 2], "--model");
     assert.ok(i < args.indexOf("--"));
     assert.ok(i < args.indexOf(mode === "new" ? "--session-id" : "--resume"));
+    assert.equal(matchesSession(["claude", ...args].join(" "), "sid-1"), true);
   }
   assert.equal(buildClaudeArgs(base).includes("--json-schema"), false);
 });
@@ -287,36 +241,31 @@ test("killGroup: pid 無しの子は child.kill に落ちる。実プロセス�
   assert.throws(() => process.kill(grand, 0), /ESRCH/);
 });
 
-test("claude: mcp-config（JSON の文字列）/ append-system-prompt（文）/ extraAllowedTools の並び。file の path の option は使わない", () => {
-  const mcpConfig = JSON.stringify({ mcpServers: { bantou: { type: "http", url: "http://127.0.0.1:1/mcp", headers: { "x-bantou-worker-id": "w-1" } } } });
-  const prompt = "あなたは bantou の worker。\n- 1 行目\n-- で始まる行";
+test("claude: mcp-config / append-system-prompt-file / extraAllowedTools の並び", () => {
   const args = buildClaudeArgs({
     ...base,
     allowedTools: ["Bash"],
     extraAllowedTools: ["mcp__bantou__report"],
-    mcpConfig,
-    appendSystemPrompt: prompt,
+    mcpConfigFile: "/w/logs/mcp.json",
+    appendSystemPromptFile: "/w/logs/system-prompt.md",
     extraArgs: ["--model", "m"],
   });
   assert.deepEqual(args, [
     "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
     "--allowedTools", "Bash", "mcp__bantou__report",
-    "--settings", "{\"sandbox\":{\"enabled\":false},\"enabledPlugins\":{\"remember@claude-plugins-official\":false}}", "--setting-sources", "project,local",
-    "--mcp-config", mcpConfig,
-    "--append-system-prompt", prompt,
+    "--settings", "{\"sandbox\":{\"enabled\":false}}",
+    "--mcp-config", "/w/logs/mcp.json",
+    "--append-system-prompt-file", "/w/logs/system-prompt.md",
     "--model", "m",
     "--session-id", "sid-1", "--", "do it",
   ]);
-  assert.ok(!args.includes("--append-system-prompt-file"));
-  // resume も同じ形（--resume だけが違う）
-  const resumed = buildClaudeArgs({ ...base, mode: "resume", mcpConfig, appendSystemPrompt: prompt });
-  assert.deepEqual(resumed.slice(resumed.indexOf("--mcp-config"), resumed.indexOf("--mcp-config") + 4), ["--mcp-config", mcpConfig, "--append-system-prompt", prompt]);
-  assert.deepEqual(resumed.slice(-4), ["--resume", "sid-1", "--", "do it"]);
   // 追加の許可だけでも --allowedTools が付く
   assert.deepEqual(
     buildClaudeArgs({ ...base, extraAllowedTools: ["a"] }).slice(6, 9),
     ["--allowedTools", "a", "--settings"],
   );
+  // 孤児回収の argv 照合に影響しない（本文を argv に載せない）
+  assert.equal(matchesSession(["claude", ...args].join(" "), "sid-1"), true);
 });
 
 test("runClaude: onLine は空でない行ごとに呼ばれ、例外は握る。ログ・結果は変わらない", async () => {

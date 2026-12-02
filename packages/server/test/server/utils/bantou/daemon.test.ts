@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,7 +27,7 @@ import { CENTERS_FILE } from "../../../../server/utils/bantou/centers";
 import type { ClaudeRunOptions, ClaudeRunResult } from "../../../../server/utils/bantou/claude";
 import type { Job } from "../../../../server/utils/bantou/queue";
 import { APPROVE_PROMPT, REJECT_PROMPT } from "../../../../server/utils/bantou/prompts";
-import { dropStateStore, stateStore, type WorkerState } from "../../../../server/utils/bantou/state";
+import { writeState } from "../../../../server/utils/bantou/state";
 import type { WorkerRunInput } from "../../../../server/utils/bantou/worker";
 
 const protocolDir = fileURLToPath(new URL("../../../../../protocol/messenger", import.meta.url));
@@ -106,17 +106,7 @@ async function drig(serverVersion = "0.7.0"): Promise<DRig> {
   // queue.submit が makeJob の結果を受けた形にして、submit の回数も見えるようにする
   const submitted: Job[] = [];
   d.queue = { submit: (j) => void submitted.push(j), stop: d.queue.stop };
-  return {
-    jobs,
-    stops,
-    replies,
-    d,
-    ws,
-    cleanup: async () => {
-      dropStateStore(ws);
-      await rm(ws, { recursive: true, force: true });
-    },
-  };
+  return { jobs, stops, replies, d, ws, cleanup: () => rm(ws, { recursive: true, force: true }) };
 }
 
 const msg = (body: unknown, over: Partial<Pick<InboundMessage, "meta" | "from_id" | "from_name" | "mode">> = {}) => ({
@@ -143,8 +133,7 @@ test("dispatcher: launch は新しい worker（session-id を自前で作る）�
     assert.equal(j.input.prompt, "やる");
     assert.equal(j.input.ws, "ws://c/ws");
     assert.match(j.input.workerId, /^w-[0-9a-f]{10}$/);
-    // worker の dir は <workspace>/<cap の名前（parent-id）>/<worker の id>/
-    assert.equal(j.input.dir, join(r.ws, "cap-1", j.input.workerId));
+    assert.equal(j.input.dir, join(r.ws, "workers", j.input.workerId));
     assert.match(j.input.sessionId, /^[0-9a-f-]{36}$/);
     assert.deepEqual(r.replies, []);
     // launch ごとに別の worker
@@ -165,11 +154,6 @@ test("dispatcher: launch の schema は job の input に渡る（無ければ i
     assert.equal("schema" in r.jobs[1]!.input, false);
     await createDispatcher(r.d).handle(msg({ ...launchBody, schema: { type: "http", url: "" } }));
     assert.equal(r.jobs.length, 2);
-    // protocol 2.2.0: headers（Authorization）の無い schema（新しい center）も受け、そのまま input に渡す。旧い center の Authorization つきは上で受けている
-    const noAuth = { type: "http", url: "http://c:1/mcp/schemas" };
-    await createDispatcher(r.d).handle(msg({ ...launchBody, schema: noAuth }, { meta: { protocol: "bantou", version: "2.2.0" } }));
-    assert.equal(r.jobs.length, 3);
-    assert.deepEqual(r.jobs[2]!.input.schema, noAuth);
   } finally {
     await r.cleanup();
   }
@@ -277,8 +261,10 @@ test("dispatcher 2.1.0: 名前が空の送り主の center・center-info は覚�
 test("dispatcher 2.1.0: reply の起こし直しは state の center の名前を使い、旧い state では送り主を center の名前にする", async () => {
   const r = await drig();
   try {
-    await stateStore(r.ws).put({ worker_id: "w-0000000001", session_id: "s-old", parent_id: "cap-1", ws: "ws://c/ws", last_started_at: null, last_finished_at: null });
-    await stateStore(r.ws).put({ worker_id: "w-0000000002", session_id: "s-new", parent_id: "cap-1", ws: "ws://c/ws", center_name: "center-at-launch", center: CENTER, last_started_at: null, last_finished_at: null });
+    const dir = workerDir(r.ws, "w-0000000001");
+    await writeState(dir, { worker_id: "w-0000000001", session_id: "s-old", parent_id: "cap-1", ws: "ws://c/ws", last_started_at: null, last_finished_at: null });
+    const dir2 = workerDir(r.ws, "w-0000000002");
+    await writeState(dir2, { worker_id: "w-0000000002", session_id: "s-new", parent_id: "cap-1", ws: "ws://c/ws", center_name: "center-at-launch", center: CENTER, last_started_at: null, last_finished_at: null });
     const d = createDispatcher(r.d);
     await d.handle(msg({ protocol: "bantou", callType: "reply", order: "approve", "session-id": "s-old" }));
     await d.handle(msg({ protocol: "bantou", callType: "reply", order: "approve", "session-id": "s-new" }));
@@ -335,7 +321,7 @@ test("dispatcher: exec・guard に通らない物・他 protocol・ping・非 JS
 });
 
 async function seedWorker(ws: string, id: string, session: string): Promise<void> {
-  await stateStore(ws).put({
+  await writeState(join(ws, "workers", id), {
     worker_id: id,
     session_id: session,
     parent_id: "cap-1",
@@ -366,8 +352,7 @@ test("dispatcher: reply（answer / approve / reject）は session-id の worker 
         ["reply", "resume", "w-c", "sess-c", REJECT_PROMPT, "cap-1", "ws://c/ws", "sonnet"],
       ],
     );
-    assert.equal(r.jobs[0]!.input.dir, join(r.ws, "cap-1", "w-a"));
-    assert.equal(r.jobs[0]!.input.dir, workerDir(r.ws, "cap-1", "w-a"));
+    assert.equal(r.jobs[0]!.input.dir, join(r.ws, "workers", "w-a"));
   } finally {
     await r.cleanup();
   }
@@ -383,47 +368,6 @@ test("dispatcher: reply の session-id が無ければログして無視。あ�
     assert.equal(r.jobs.length, 0);
     await dsp.handle(ans("sess-a"));
     assert.equal(r.jobs.length, 1);
-  } finally {
-    await r.cleanup();
-  }
-});
-
-test("dispatcher: 旧い <workspace>/workers/<id>/state.json の worker への reply は「session-id の worker が無い」扱いで無視（新しい配置へ移さない）", async () => {
-  const r = await drig();
-  try {
-    const logs: string[] = [];
-    r.d.log = (m) => void logs.push(m);
-    const legacy: WorkerState = { worker_id: "w-legacy", session_id: "sess-legacy", parent_id: "cap-1", ws: "ws://c/ws", last_started_at: null, last_finished_at: null };
-    await mkdir(join(r.ws, "workers", "w-legacy"), { recursive: true });
-    await writeFile(join(r.ws, "workers", "w-legacy", "state.json"), JSON.stringify(legacy));
-    await createDispatcher(r.d).handle(msg({ protocol: "bantou", callType: "reply", order: "answer", "session-id": "sess-legacy", content: "x" }));
-    assert.equal(r.jobs.length, 0);
-    assert.ok(logs.some((l) => l.includes("無視(session-id の worker が無い)")));
-    // 旧い workers/ は消さない・移さない
-    assert.deepEqual(await readdir(join(r.ws, "workers", "w-legacy")), ["state.json"]);
-  } finally {
-    await r.cleanup();
-  }
-});
-
-test("dispatcher: launch の parent-id が英数字・_・- だけでなければ launch として扱わない（job を作らず、center の覚えも変えない）", async () => {
-  const r = await drig();
-  try {
-    const logs: string[] = [];
-    const ops: string[] = [];
-    r.d.log = (m) => void logs.push(m);
-    r.d.centers = { set: (n) => void ops.push(`set:${n}`), forget: (n) => void ops.push(`forget:${n}`) };
-    const d = createDispatcher(r.d);
-    const bad = ["a/b", "..", "../x", "cap.1", "a b", "~cap", "キャップ", "/abs"];
-    for (const p of bad) await d.handle(msg({ ...launchBody, "parent-id": p, center: CENTER }));
-    assert.deepEqual(r.jobs, []);
-    assert.deepEqual(ops, []);
-    assert.deepEqual(r.replies, []);
-    assert.equal(logs.filter((l) => l.includes("無視(parent-id が cap の名前の形でない)")).length, bad.length);
-    // 形に合う物は通る
-    for (const p of ["cap_1", "Master-Cap-2"]) await d.handle(msg({ ...launchBody, "parent-id": p }));
-    const jobs = r.jobs as DRig["jobs"];
-    assert.deepEqual(jobs.map((j) => j.input.dir), [join(r.ws, "cap_1", jobs[0]!.input.workerId), join(r.ws, "Master-Cap-2", jobs[1]!.input.workerId)]);
   } finally {
     await r.cleanup();
   }
@@ -609,30 +553,12 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     assert.ok(calls[1]!.argv.includes("--resume") && calls[1]!.argv.includes("--json-schema"));
     assert.equal(calls[1]!.sessionId, sessionId);
     assert.equal(calls[1]!.cwd, calls[0]!.cwd, "同じ cwd で起こし直す");
-    // worker の dir は <workspace>/<cap の名前>/<worker の id>/
-    const workerId = calls[0]!.cwd.slice(join(ws, "cap-e2e").length + 1);
-    assert.equal(calls[0]!.cwd, join(ws, "cap-e2e", workerId));
-    assert.match(workerId, /^w-[0-9a-f]{10}$/);
-    // TMPDIR は server が渡さない（server の env の物がそのまま通るだけ）。tmp/ も作らない
-    assert.equal(calls[0]!.tmpdir, process.env.TMPDIR);
-    await assert.rejects(access(join(calls[0]!.cwd, "tmp")));
-    // 記録は cap の state.json（0600）、claude の出力は cap の jsonl/<worker の id>.jsonl（起こし直しでも同じ file に追記）。旧い workers/ は作らない
-    assert.equal((await stat(join(ws, "cap-e2e", "state.json"))).mode & 0o777, 0o600);
-    const recs = (JSON.parse(await readFile(join(ws, "cap-e2e", "state.json"), "utf8")) as { workers: WorkerState[] }).workers;
-    assert.deepEqual(recs.map((w) => [w.worker_id, w.session_id, w.parent_id]), [[workerId, sessionId, "cap-e2e"]]);
-    const jsonl = (await readFile(join(ws, "cap-e2e", "jsonl", `${workerId}.jsonl`), "utf8")).trim().split("\n");
-    assert.equal(jsonl.filter((l) => l.includes('"type":"result"')).length, 2, "launch と起こし直しの 2 回分");
-    await assert.rejects(access(join(calls[0]!.cwd, "state.json")));
-    await assert.rejects(access(join(ws, "workers")));
-    // 道具の許可は bash と prepare_workspace（report 道具は無い）。git clone は禁止に入る
+    assert.ok(calls[0]!.cwd.startsWith(join(ws, "workers")));
+    assert.equal(calls[0]!.tmpdir, join(calls[0]!.cwd, "tmp"));
+    // 道具の許可は bash だけ（report 道具は無い）
     const from = calls[0]!.argv.indexOf("--allowedTools") + 1;
     const allowed = calls[0]!.argv.slice(from, calls[0]!.argv.findIndex((a, i) => i >= from && a.startsWith("--")));
     assert.ok(allowed.includes("mcp__bantou__bash"));
-    assert.ok(allowed.includes("mcp__bantou__prepare_workspace"));
-    const dfrom = calls[0]!.argv.indexOf("--disallowedTools") + 1;
-    assert.ok(dfrom > 0, "--disallowedTools が付く");
-    const disallowed = calls[0]!.argv.slice(dfrom, calls[0]!.argv.findIndex((a, i) => i >= dfrom && a.startsWith("--")));
-    assert.ok(disallowed.includes("Bash(git clone:*)"));
     assert.ok(!allowed.some((t) => t.includes("report") || t.includes("worker_")));
 
     // 3. server-info → 送ってきた名前に版だけ返る（meta 付き）
@@ -1016,63 +942,16 @@ test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch 
   }
 });
 
-test("daemon: 起動時に孤児の回収をしない（記録の session の claude -p が生きていても止めない。旧い workers/ を作らない・消さない）", { timeout: 30_000 }, async () => {
-  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-noreap-"));
-  const sid = "44444444-4444-4444-8444-444444444444";
-  const legacySid = "55555555-5555-4555-8555-555555555555";
-  // argv が前の server の claude -p（--session-id / --resume）に見える、長く生きる process
-  const procs = [sid, legacySid].map((s, i) =>
-    spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "claude", "-p", i === 0 ? "--session-id" : "--resume", s, "--", "x"], { stdio: "ignore", detached: true }),
-  );
-  const alive = (pid: number | undefined): boolean => {
-    try {
-      process.kill(pid as number, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  let d: Awaited<ReturnType<typeof startDaemon>> | undefined;
-  const origLog = console.log;
+// 0.1.74 の center が送る形: headers の無い schema（protocol 2.2.0 で headers は任意）
+test("dispatcher: headers の無い schema の launch も guard を通り、worker の job になる", async () => {
+  const r = await drig();
   try {
-    const ws = join(dir, "ws");
-    await stateStore(ws).put({ worker_id: "w-0000000001", session_id: sid, parent_id: "cap-1", ws: "ws://c/ws", last_started_at: null, last_finished_at: null });
-    await mkdir(join(ws, "workers", "w-legacy"), { recursive: true });
-    await writeFile(join(ws, "workers", "w-legacy", "state.json"), JSON.stringify({ worker_id: "w-legacy", session_id: legacySid, parent_id: "cap-1", ws: "ws://c/ws", last_started_at: null, last_finished_at: null }));
-    dropStateStore(ws);
-    const logs: string[] = [];
-    console.log = (m?: unknown) => void logs.push(String(m));
-    const f = fakeClientFactory({});
-    d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: f.create });
-    await sleep(300);
-    console.log = origLog;
-    for (const p of procs) assert.ok(alive(p.pid), `pid=${p.pid} は止めない`);
-    assert.equal(logs.some((l) => l.includes("孤児")), false, logs.join("\n"));
-    assert.deepEqual(await readdir(join(ws, "workers", "w-legacy")), ["state.json"]);
+    const schema = { type: "http", url: "http://c:1/mcp/schemas" };
+    await createDispatcher(r.d).handle(msg({ ...launchBody, schema }, { meta: { protocol: "bantou", version: "2.2.0" } }));
+    assert.equal(r.jobs.length, 1);
+    assert.equal(r.jobs[0]!.kind, "launch");
+    assert.deepEqual(r.jobs[0]!.input.schema, schema);
   } finally {
-    console.log = origLog;
-    await d?.stop();
-    for (const p of procs) {
-      try {
-        process.kill(-(p.pid as number), "SIGKILL");
-      } catch {
-        p.kill("SIGKILL");
-      }
-    }
-    dropStateStore(join(dir, "ws"));
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("daemon: 新しい workspace には旧い workers/ を作らない", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-noworkers-"));
-  try {
-    const d = await startDaemon(await daemonConfig(dir), { machineId: () => "m", startMcp: stubMcp, createClient: fakeClientFactory({}).create });
-    await d.stop();
-    assert.ok((await stat(join(dir, "ws"))).isDirectory());
-    await assert.rejects(access(join(dir, "ws", "workers")));
-  } finally {
-    dropStateStore(join(dir, "ws"));
-    await rm(dir, { recursive: true, force: true });
+    await r.cleanup();
   }
 });
