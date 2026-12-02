@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "node --test test/settings.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.11.4"

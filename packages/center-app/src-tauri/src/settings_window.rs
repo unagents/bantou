@@ -42,7 +42,7 @@ pub fn settings_load() -> Result<Value, String> {
     settings::load(&center::config_path())
 }
 
-/// Saves the six items. The error is `{ fields: { <field>: <message> } }` (the input) or `{ message }` (the file).
+/// Saves the items the screen sends (the changed ones). The error is `{ fields: { <field>: <message> } }` (the input) or `{ message }` (the file).
 #[tauri::command]
 pub fn settings_save(input: Value) -> Result<(), Value> {
     let input = settings::Input::from_value(&input).map_err(|message| json!({ "message": message }))?;

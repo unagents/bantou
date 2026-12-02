@@ -6,6 +6,9 @@
   const FIELDS = ["workspace", "claude", "port", "keyRanges", "publicHost", "token"];
   const TEXT_FIELDS = ["workspace", "claude", "port", "keyRanges", "publicHost"];
   const $ = (id) => document.getElementById(id);
+  // What each text field held right after the last load: a field still holding it is not sent, so the save leaves
+  // that item of the file as it is (also a value the screen cannot show, e.g. a port written as a string).
+  let shown = {};
 
   function show(id, text) {
     const el = $(id);
@@ -25,6 +28,9 @@
 
   function fill(values) {
     for (const f of TEXT_FIELDS) $(f).value = values[f] || "";
+    // Read back from the fields: what the user sees (an <input> drops line breaks, for one).
+    shown = {};
+    for (const f of TEXT_FIELDS) shown[f] = $(f).value;
     $("token").value = "";
     $("token-remove").checked = false;
     $("token-state").textContent = values.tokenSet ? "設定済み" : "未設定";
@@ -43,9 +49,12 @@
     }
   }
 
+  // Only the fields the user changed (an emptied field is sent as "": the item is removed).
   function input() {
     const out = {};
-    for (const f of TEXT_FIELDS) out[f] = $(f).value;
+    for (const f of TEXT_FIELDS) {
+      if ($(f).value !== shown[f]) out[f] = $(f).value;
+    }
     const token = $("token").value;
     if ($("token-remove").checked) {
       out.tokenAction = "remove";

@@ -1,10 +1,11 @@
 //! The settings screen's reading and writing of the center's config (`center-server.json`).
 //!
 //! Six items only: `workspace`, `remoteControl.claude`, `port`, `keyRanges`, `publicHost`, `token`. The file is read
-//! as a JSON object and only these are set or removed: unknown keys, the other items of `remoteControl` and the
-//! order of the keys stay. The checks are never looser than the center's own (`packages/center/src/config.ts`,
-//! `client-keys.ts` `parseRange`): a value the center would not start with is not saved. `settings_cases.json` is
-//! the table of inputs the tests go through.
+//! as a JSON object and only the items the screen sends (the ones the user changed) are set or removed: the items it
+//! does not send stay exactly as they are (also values the screen cannot show, e.g. a `port` written as a string),
+//! as do unknown keys, the other items of `remoteControl` and the order of the keys. The checks of the sent items are
+//! never looser than the center's own (`packages/center/src/config.ts`, `client-keys.ts` `parseRange`): a value the
+//! center would not start with is not saved. `settings_cases.json` is the table of inputs the tests go through.
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -17,33 +18,36 @@ use std::sync::Mutex;
 pub const MIN_TOKEN_LEN: usize = 12;
 
 /// What to do with the token: the screen never gets its value, so "unchanged" is a choice of its own.
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
 pub enum TokenChange {
+    #[default]
     Keep,
     Set(String),
     Remove,
 }
 
-/// What the screen sends: the text of every field, as typed.
-#[derive(Debug, PartialEq, Eq, Clone)]
+/// What the screen sends: the text of the fields the user changed, as typed. `None`: not changed (the item in the
+/// file is not touched); `Some("")` (or only blanks): the key is removed.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
 pub struct Input {
-    pub workspace: String,
-    pub claude: String,
-    pub port: String,
+    pub workspace: Option<String>,
+    pub claude: Option<String>,
+    pub port: Option<String>,
     /// One range per line (commas separate too).
-    pub key_ranges: String,
-    pub public_host: String,
+    pub key_ranges: Option<String>,
+    pub public_host: Option<String>,
     pub token: TokenChange,
 }
 
-/// The checked values. `None` / empty: the key is removed (the center's default applies).
+/// The checked values. Outer `None`: not changed (not touched). `Some(None)` / `Some(empty)`: the key is removed
+/// (the center's default applies).
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Changes {
-    pub workspace: Option<String>,
-    pub claude: Option<String>,
-    pub port: Option<u16>,
-    pub key_ranges: Vec<String>,
-    pub public_host: Option<String>,
+    pub workspace: Option<Option<String>>,
+    pub claude: Option<Option<String>>,
+    pub port: Option<Option<u16>>,
+    pub key_ranges: Option<Vec<String>>,
+    pub public_host: Option<Option<String>>,
     pub token: TokenChange,
 }
 
@@ -59,18 +63,19 @@ pub enum SaveError {
 }
 
 impl Input {
-    /// From the object the screen sends (`{workspace, claude, port, keyRanges, publicHost, tokenAction, token}`).
+    /// From the object the screen sends (`{workspace?, claude?, port?, keyRanges?, publicHost?, tokenAction, token?}`).
+    /// A field that is missing (or `null`) is not changed.
     pub fn from_value(v: &Value) -> Result<Input, String> {
-        let text = |k: &str| -> Result<String, String> {
+        let text = |k: &str| -> Result<Option<String>, String> {
             match v.get(k) {
-                None | Some(Value::Null) => Ok(String::new()),
-                Some(Value::String(s)) => Ok(s.clone()),
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(s)) => Ok(Some(s.clone())),
                 Some(_) => Err(format!("{k} が文字列でない")),
             }
         };
         let token = match v.get("tokenAction").and_then(|a| a.as_str()).unwrap_or("keep") {
             "keep" => TokenChange::Keep,
-            "set" => TokenChange::Set(text("token")?),
+            "set" => TokenChange::Set(text("token")?.unwrap_or_default()),
             "remove" => TokenChange::Remove,
             other => return Err(format!("tokenAction が不正: {other}")),
         };
@@ -118,16 +123,17 @@ fn non_empty(s: &str) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-/// Checks the input. Every field is trimmed; an empty field means "remove the key".
+/// Checks the fields that were sent (the others are not looked at). Every sent field is trimmed; an empty field
+/// means "remove the key".
 pub fn validate(input: &Input) -> Result<Changes, FieldErrors> {
     let mut errors = FieldErrors::new();
 
-    let workspace = non_empty(&input.workspace);
-    if workspace.as_deref().is_some_and(|w| !w.starts_with('/')) {
+    let workspace = input.workspace.as_deref().map(non_empty);
+    if workspace.as_ref().and_then(|w| w.as_deref()).is_some_and(|w| !w.starts_with('/')) {
         errors.insert("workspace", "絶対 path で入れる（/ で始まる）".to_string());
     }
 
-    let port = match non_empty(&input.port) {
+    let port = input.port.as_deref().map(|p| match non_empty(p) {
         None => None,
         Some(p) => {
             let n = if p.bytes().all(|b| b.is_ascii_digit()) { p.parse::<u32>().ok() } else { None };
@@ -139,13 +145,17 @@ pub fn validate(input: &Input) -> Result<Changes, FieldErrors> {
                 }
             }
         }
-    };
+    });
 
-    let key_ranges: Vec<String> =
-        input.key_ranges.split(|c| c == '\n' || c == ',').filter_map(non_empty).collect();
-    let bad: Vec<&str> = key_ranges.iter().map(|s| s.as_str()).filter(|s| !is_range(s)).collect();
-    if !bad.is_empty() {
-        errors.insert("keyRanges", format!("IP か CIDR で入れる（例: 192.168.1.0/24）: {}", bad.join("、")));
+    let key_ranges: Option<Vec<String>> = input
+        .key_ranges
+        .as_deref()
+        .map(|k| k.split(|c| c == '\n' || c == ',').filter_map(non_empty).collect());
+    if let Some(ranges) = &key_ranges {
+        let bad: Vec<&str> = ranges.iter().map(|s| s.as_str()).filter(|s| !is_range(s)).collect();
+        if !bad.is_empty() {
+            errors.insert("keyRanges", format!("IP か CIDR で入れる（例: 192.168.1.0/24）: {}", bad.join("、")));
+        }
     }
 
     let token = match &input.token {
@@ -164,10 +174,10 @@ pub fn validate(input: &Input) -> Result<Changes, FieldErrors> {
     }
     Ok(Changes {
         workspace,
-        claude: non_empty(&input.claude),
+        claude: input.claude.as_deref().map(non_empty),
         port,
         key_ranges,
-        public_host: non_empty(&input.public_host),
+        public_host: input.public_host.as_deref().map(non_empty),
         token,
     })
 }
@@ -185,10 +195,34 @@ fn set_or_remove(obj: &mut Map<String, Value>, key: &str, value: Option<Value>) 
     }
 }
 
-/// Sets / removes the six items in the config object. Everything else stays as it is.
+/// Sets / removes the changed items in the config object. Everything else (the items not changed too) stays as it is.
 pub fn apply(obj: &mut Map<String, Value>, c: &Changes) -> Result<(), String> {
-    set_or_remove(obj, "workspace", c.workspace.clone().map(Value::String));
-    match (&c.claude, obj.get_mut("remoteControl")) {
+    if let Some(workspace) = &c.workspace {
+        set_or_remove(obj, "workspace", workspace.clone().map(Value::String));
+    }
+    if let Some(claude) = &c.claude {
+        apply_claude(obj, claude)?;
+    }
+    if let Some(port) = c.port {
+        set_or_remove(obj, "port", port.map(|p| json!(p)));
+    }
+    if let Some(ranges) = &c.key_ranges {
+        set_or_remove(obj, "keyRanges", (!ranges.is_empty()).then(|| json!(ranges)));
+    }
+    if let Some(host) = &c.public_host {
+        set_or_remove(obj, "publicHost", host.clone().map(Value::String));
+    }
+    match &c.token {
+        TokenChange::Keep => {}
+        TokenChange::Set(t) => set_or_remove(obj, "token", Some(Value::String(t.clone()))),
+        TokenChange::Remove => set_or_remove(obj, "token", None),
+    }
+    Ok(())
+}
+
+/// Sets / removes `remoteControl.claude` (the other items of `remoteControl` stay).
+fn apply_claude(obj: &mut Map<String, Value>, claude: &Option<String>) -> Result<(), String> {
+    match (claude, obj.get_mut("remoteControl")) {
         (Some(claude), Some(Value::Object(rc))) => {
             rc.insert("claude".to_string(), Value::String(claude.clone()));
         }
@@ -200,14 +234,6 @@ pub fn apply(obj: &mut Map<String, Value>, c: &Changes) -> Result<(), String> {
             rc.shift_remove("claude");
         }
         (None, _) => {}
-    }
-    set_or_remove(obj, "port", c.port.map(|p| json!(p)));
-    set_or_remove(obj, "keyRanges", (!c.key_ranges.is_empty()).then(|| json!(c.key_ranges)));
-    set_or_remove(obj, "publicHost", c.public_host.clone().map(Value::String));
-    match &c.token {
-        TokenChange::Keep => {}
-        TokenChange::Set(t) => set_or_remove(obj, "token", Some(Value::String(t.clone()))),
-        TokenChange::Remove => set_or_remove(obj, "token", None),
     }
     Ok(())
 }
@@ -276,7 +302,7 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     written
 }
 
-/// Checks the input and writes the six items into the config. A file that is not a JSON object is not touched.
+/// Checks the input and writes the changed items into the config. A file that is not a JSON object is not touched.
 pub fn save(path: &Path, input: &Input) -> Result<(), SaveError> {
     let changes = validate(input).map_err(SaveError::Fields)?;
     let _guard = SAVING.lock().unwrap_or_else(|e| e.into_inner());
@@ -373,6 +399,117 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A file with values the screen cannot show (a port as a string, ranges that are not strings), values with blanks
+    /// around them and unknown keys.
+    const ODD: &str = r#"{
+  "zeta": [1, {"x": null}],
+  "workspace": "  /w  ",
+  "remoteControl": { "claude": " /c ", "model": "m" },
+  "port": "7910",
+  "keyRanges": ["10.0.0.0/8", 5, null, {"a": 1}, " 127.0.0.1 "],
+  "publicHost": " h.example ",
+  "token": "abcdefghijklmnop",
+  "alpha": true
+}"#;
+
+    #[test]
+    fn the_items_not_changed_stay_as_they_were() {
+        let dir = test_dir("unchanged");
+        let path = dir.join("center-server.json");
+        let before: Value = serde_json::from_str(ODD).unwrap();
+        let keys = |v: &Value| -> Vec<String> { v.as_object().unwrap().keys().cloned().collect() };
+
+        // one field changed: only that one is written
+        fs::write(&path, ODD).unwrap();
+        save(&path, &input(json!({"publicHost": "new.example", "tokenAction": "keep"}))).unwrap();
+        let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut want = before.clone();
+        want["publicHost"] = json!("new.example");
+        assert_eq!(after, want);
+        assert_eq!(keys(&after), keys(&before));
+
+        // each field alone: the other five items stay exactly as they were
+        let changed = [
+            ("workspace", json!({"workspace": "/x"}), "workspace", json!("/x")),
+            ("claude", json!({"claude": "/x/claude"}), "remoteControl", json!({"claude": "/x/claude", "model": "m"})),
+            ("port", json!({"port": "7920"}), "port", json!(7920)),
+            ("keyRanges", json!({"keyRanges": "192.168.1.0/24"}), "keyRanges", json!(["192.168.1.0/24"])),
+            ("token", json!({"tokenAction": "set", "token": "qrstuvwxyz012345"}), "token", json!("qrstuvwxyz012345")),
+        ];
+        for (name, sent, key, value) in changed {
+            fs::write(&path, ODD).unwrap();
+            save(&path, &input(sent)).unwrap();
+            let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let mut want = before.clone();
+            want[key] = value;
+            assert_eq!(after, want, "{name}");
+            assert_eq!(keys(&after), keys(&before), "{name}");
+        }
+
+        // nothing changed (the token kept): every value, the order and the unknown keys stay
+        for sent in [json!({"tokenAction": "keep"}), json!({}), json!({"workspace": null, "port": null, "tokenAction": "keep"})] {
+            fs::write(&path, ODD).unwrap();
+            save(&path, &input(sent.clone())).unwrap();
+            let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(after, before, "{sent}");
+            assert_eq!(keys(&after), keys(&before), "{sent}");
+        }
+
+        // removing one item leaves the others
+        fs::write(&path, ODD).unwrap();
+        save(&path, &input(json!({"port": "", "tokenAction": "remove"}))).unwrap();
+        let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut want = before.as_object().unwrap().clone();
+        want.shift_remove("port");
+        want.shift_remove("token");
+        assert_eq!(after, Value::Object(want));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_the_sent_fields_are_checked() {
+        let dir = test_dir("checked");
+        let path = dir.join("center-server.json");
+        // values in the file the check would refuse do not stop a save of another field, and stay
+        let odd = r#"{"workspace":"relative","port":"0","keyRanges":["not a range"],"remoteControl":"x"}"#;
+        fs::write(&path, odd).unwrap();
+        save(&path, &input(json!({"publicHost": "h", "tokenAction": "keep"}))).unwrap();
+        let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after, json!({"workspace": "relative", "port": "0", "keyRanges": ["not a range"], "remoteControl": "x", "publicHost": "h"}));
+        // a sent field is checked as before: nothing is written
+        fs::write(&path, ODD).unwrap();
+        for (sent, field) in [
+            (json!({"port": "0"}), "port"),
+            (json!({"port": "70000"}), "port"),
+            (json!({"workspace": "rel"}), "workspace"),
+            (json!({"keyRanges": "10.0.0.0/8\nbad"}), "keyRanges"),
+            (json!({"tokenAction": "set", "token": "short"}), "token"),
+        ] {
+            match save(&path, &input(sent.clone())) {
+                Err(SaveError::Fields(e)) => assert_eq!(e.keys().copied().collect::<Vec<_>>(), [field], "{sent}"),
+                other => panic!("{sent}: {other:?}"),
+            }
+            assert_eq!(fs::read_to_string(&path).unwrap(), ODD, "{sent}");
+        }
+        // a sent value is trimmed as before
+        save(&path, &input(json!({"workspace": "  /n  "}))).unwrap();
+        let after: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after["workspace"], "/n");
+        assert_eq!(after["publicHost"], " h.example ");
+        assert_eq!(after["port"], "7910");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_field_not_sent_is_not_changed() {
+        assert_eq!(input(json!({})), Input::default());
+        assert_eq!(input(json!({"port": null})), Input::default());
+        assert_eq!(input(json!({"port": ""})), Input { port: Some(String::new()), ..Input::default() });
+        assert!(Input::from_value(&json!({"port": 7910})).is_err());
+        let c = validate(&Input::default()).unwrap();
+        assert_eq!(c, Changes { workspace: None, claude: None, port: None, key_ranges: None, public_host: None, token: TokenChange::Keep });
+    }
+
     #[test]
     fn the_token_changes_only_when_asked() {
         let mut obj = parse_object(Some(r#"{"token":"abcdefghijklmnop"}"#)).unwrap();
@@ -413,7 +550,7 @@ mod tests {
         let ok = input(json!({"workspace": "/w", "claude": "", "port": "", "keyRanges": "", "publicHost": "", "tokenAction": "keep"}));
         for broken in ["{ \"port\": 79", "", "[1, 2]", "\"text\"", r#"{"remoteControl": "x"}"#] {
             fs::write(&path, broken).unwrap();
-            let with_claude = Input { claude: "/c".to_string(), ..ok.clone() };
+            let with_claude = Input { claude: Some("/c".to_string()), ..ok.clone() };
             assert!(matches!(save(&path, &with_claude), Err(SaveError::File(_))), "{broken}");
             assert_eq!(fs::read_to_string(&path).unwrap(), broken);
         }
@@ -422,7 +559,7 @@ mod tests {
         assert!(load(&path).unwrap_err().contains("JSON として不正"));
         // an input that does not pass writes nothing either
         fs::write(&path, "{}").unwrap();
-        let bad = Input { port: "0".to_string(), ..ok.clone() };
+        let bad = Input { port: Some("0".to_string()), ..ok.clone() };
         assert!(matches!(save(&path, &bad), Err(SaveError::Fields(_))));
         assert_eq!(fs::read_to_string(&path).unwrap(), "{}");
         // nothing left next to it
