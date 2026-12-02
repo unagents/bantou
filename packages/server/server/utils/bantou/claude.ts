@@ -91,7 +91,6 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
     ...(o.disallowedTools.length > 0 ? ["--disallowedTools", ...o.disallowedTools] : []),
     // --settings は値 1 つ。可変長引数（--allowedTools 等）の後でも次のフラグで区切れる。extraArgs の前に置き、同じ指定が extraArgs にあればそちらを後勝ちにする
     ...(o.capBashSandbox === true ? [] : ["--settings", BASH_SANDBOX_OFF_SETTINGS]),
-    // 本文を argv に直書きすると " -- " を含む時に孤児回収（matchesSession）が照合できなくなるのでファイルで渡す
     ...(o.mcpConfigFile ? ["--mcp-config", o.mcpConfigFile] : []),
     ...(o.appendSystemPromptFile ? ["--append-system-prompt-file", o.appendSystemPromptFile] : []),
     ...(o.jsonSchema ? ["--json-schema", o.jsonSchema] : []),

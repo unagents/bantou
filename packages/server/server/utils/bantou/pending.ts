@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isCenterEndpoint, isSchemaDiscovery } from "@agent-hand/bantou-protocol";
-import { isValidWorkerId, workerDir } from "./paths";
+import { isValidCapName, isValidWorkerId, workerDir } from "./paths";
 import type { Job } from "./queue";
 import type { WorkerRunInput } from "./worker";
 
@@ -62,8 +62,9 @@ export async function takePending(workspace: string): Promise<{ jobs: PendingJob
   }
   const jobs = list.flatMap((x) => {
     const j = parseJob(x);
-    // dir は worker id から導いた物だけ（file が書き換えられても workspace の外を作業 dir にしない）
-    return j && isValidWorkerId(j.input.workerId) && j.input.dir === workerDir(workspace, j.input.workerId) ? [j] : [];
+    // dir は cap の名前（parent-id）と worker id から今の作り方で導いた物だけ（file が書き換えられても workspace の外を worker の dir にしない。
+    // 旧い作り方（<workspace>/workers/<id>/）の待ちは合わないので捨てる）
+    return j && isValidCapName(j.input.parentId) && isValidWorkerId(j.input.workerId) && j.input.dir === workerDir(workspace, j.input.parentId, j.input.workerId) ? [j] : [];
   });
   return { jobs, skipped: list.length - jobs.length };
 }

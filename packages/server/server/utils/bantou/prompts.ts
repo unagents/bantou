@@ -20,7 +20,7 @@ export const WORKER_GUIDE = [
   WORKER_TEXT,
   "",
   "[一時物]",
-  "一時物は作業 dir の中に置く。$TMPDIR（自分の path の tmp/）を使い、/tmp 直書きはしない。一時物の削除は Bash の rm でなく mcp__bantou__bash の rm（action: rm、paths は自分の path からの相対、dir は recursive: true）を使う。",
+  "自分の作業 dir の中の削除は、Bash の rm でなく mcp__bantou__bash の rm を使う。",
   "",
   "[常設の制約]",
   "bantou-server / bantou-center を install・起動・停止・再起動しない。必要なら最後の返答（lastType: message）で報告するだけにする。",

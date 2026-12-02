@@ -2,20 +2,21 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isCenterEndpoint, isSchemaDiscovery, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
-import { isValidWorkerId, stateFile, workerDir } from "./paths";
+import { capDir, capStateFile, isValidCapName, isValidWorkerId, workerDir } from "./paths";
 
 /**
- * worker の dir の state.json。reply（session-id で起こし直す）が、その worker の dir・cap の名前・ws・model を引くための記録。
+ * worker の記録。cap ごとに 1 file（<workspace>/<cap の名前>/state.json）に並べる。書くのも読むのも server。
+ * reply（session-id で起こし直す）が、その worker の dir・cap の名前・ws・model を引くための記録。
  * cap へ返す message の session-id はここからは取らない（最後の result から取る）。
  */
 export interface WorkerState {
   worker_id: string;
   session_id: string;
-  /** 起こした cap の名前（launch の parent-id）。 */
+  /** 起こした cap の名前（launch の parent-id）。記録を持つ file の cap と同じ。 */
   parent_id: string;
   /** launch の ws（宛先 1 個。center の候補が無い時の唯一の候補）。 */
   ws: string;
-  /** 起こした center の名前（launch の送り主）。center の居場所の覚え（centers.ts）を引く鍵。旧い版が書いた state には無い。 */
+  /** 起こした center の名前（launch の送り主）。center の居場所の覚え（centers.ts）を引く鍵。旧い版が書いた記録には無い。 */
   center_name?: string;
   /** 起こした時点の center の居場所（覚えが無い時の候補。ws と同じく派生 token が生で入る。log には出さない）。center が `center` を載せなかった launch には無い。 */
   center?: CenterEndpoint;
@@ -27,29 +28,22 @@ export interface WorkerState {
   last_finished_at: string | null;
 }
 
+/** 引いた worker（記録・cap の名前・worker の dir）。dir は file の cap と記録の worker_id から作る（記録の中の文字列を path にしない）。 */
+export interface WorkerHit {
+  capName: string;
+  dir: string;
+  state: WorkerState;
+}
+
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === "string";
 
-/** state.json を読む。無ければ undefined、壊れていれば path 付きで投げる。 */
-export async function readState(dir: string): Promise<WorkerState | undefined> {
-  const path = stateFile(dir);
-  let raw: string;
-  try {
-    raw = await readFile(path, "utf8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Error(`state を読めない: ${path} (${(e as Error).message})`);
-  }
-  let d: unknown;
-  try {
-    d = JSON.parse(raw);
-  } catch (e) {
-    throw new Error(`state が JSON として不正: ${path} (${(e as Error).message})`);
-  }
+/** 記録 1 つの形を確かめる。合わなければ undefined。 */
+export function parseWorkerState(d: unknown): WorkerState | undefined {
   const o = d as Record<string, unknown> | null;
   if (
     typeof o !== "object" || o === null || Array.isArray(o) ||
-    !isString(o.worker_id) ||
+    !isString(o.worker_id) || !isValidWorkerId(o.worker_id) ||
     !isString(o.session_id) ||
     !isString(o.parent_id) ||
     !isString(o.ws) ||
@@ -60,7 +54,7 @@ export async function readState(dir: string): Promise<WorkerState | undefined> {
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
   ) {
-    throw new Error(`state の形が不正: ${path}`);
+    return undefined;
   }
   return {
     worker_id: o.worker_id,
@@ -76,34 +70,155 @@ export async function readState(dir: string): Promise<WorkerState | undefined> {
   };
 }
 
-/** state.json を原子的に書く（tmp に書いて rename）。 */
-export async function writeState(dir: string, state: WorkerState): Promise<void> {
-  await mkdir(dir, { recursive: true });
-  const tmp = join(dir, `.state.json.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
-  try {
-    // ws の token・schema の認証の値が生で入るので本人だけが読める mode（rename しても mode は残る）
-    await writeFile(tmp, JSON.stringify(state, null, 2) + "\n", { mode: 0o600 });
-    await rename(tmp, stateFile(dir));
-  } catch (e) {
-    await unlink(tmp).catch(() => {});
-    throw e;
-  }
+/** 1 cap 分の記録（メモリ）と、書き込みの順番（前の書き込みが終わってから次を書く）。 */
+interface CapBook {
+  records: Map<string, WorkerState>;
+  chain: Promise<void>;
 }
 
-/** session-id の worker を、workers/ 配下の state.json から探す。無ければ undefined（壊れた state は読み飛ばす）。 */
-export async function findWorkerBySession(workspace: string, sessionId: string): Promise<{ dir: string; state: WorkerState } | undefined> {
-  let names: string[];
-  try {
-    names = await readdir(join(workspace, "workers"));
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw e;
+/**
+ * workspace 1 つ分の記録。cap ごとに、初めて使う時に file から読み、以後はメモリを正とする（書くのは server の 1 process だけ）。
+ * worker ごとの処理は並行に走るので、書く時は cap ごとに順に書く（centers.json と同じ「メモリに持ち、順に書く」形。file の lock は使わない）。
+ */
+export interface StateStore {
+  /** worker の記録を置き換えて、その cap の file を書く。返り値はこの書き込みが file に届いた時に解ける（書けなければ reject）。 */
+  put(state: WorkerState): Promise<void>;
+  /** その cap の記録（読めた分だけ）。 */
+  list(capName: string): Promise<WorkerState[]>;
+  /** session-id の worker を、全部の cap の file から探す。 */
+  findBySession(sessionId: string): Promise<WorkerHit | undefined>;
+  /** worker の id の worker を、全部の cap の file から探す。 */
+  findByWorkerId(workerId: string): Promise<WorkerHit | undefined>;
+  /** 書き込みが終わるのを待つ（停止時・テスト用）。 */
+  flush(): Promise<void>;
+}
+
+export function createStateStore(workspace: string, log: (msg: string) => void = () => {}): StateStore {
+  const books = new Map<string, Promise<CapBook>>();
+
+  const loadBook = async (capName: string): Promise<CapBook> => {
+    const path = capStateFile(capDir(workspace, capName));
+    const records = new Map<string, WorkerState>();
+    let raw: string | undefined;
+    try {
+      raw = await readFile(path, "utf8");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`state を読めない: ${path} (${(e as Error).message})`);
+    }
+    if (raw !== undefined) {
+      let list: unknown[] = [];
+      try {
+        const d = JSON.parse(raw) as { workers?: unknown } | null;
+        if (d !== null && typeof d === "object" && Array.isArray(d.workers)) list = d.workers;
+        else log(`state の形が不正（記録無しとして扱う）: ${path}`);
+      } catch (e) {
+        log(`state が JSON として不正（記録無しとして扱う）: ${path} ${(e as Error).message}`);
+      }
+      let skipped = 0;
+      for (const x of list) {
+        const st = parseWorkerState(x);
+        // 他の cap の記録は持たない（この file の cap の worker だけ）
+        if (st === undefined || st.parent_id !== capName) {
+          skipped++;
+          continue;
+        }
+        records.set(st.worker_id, st);
+      }
+      if (skipped > 0) log(`state の壊れた項目を読み飛ばした: ${path} ${skipped} 件`);
+    }
+    return { records, chain: Promise.resolve() };
+  };
+
+  /** cap の記録を引く。同じ cap の読み込みは 1 回だけ（並行に呼ばれても同じ promise を返す）。読めなければ覚えずに投げる（次に読み直す）。 */
+  const book = (capName: string): Promise<CapBook> => {
+    let p = books.get(capName);
+    if (p === undefined) {
+      p = loadBook(capName);
+      books.set(capName, p);
+      p.catch(() => books.delete(capName));
+    }
+    return p;
+  };
+
+  const write = async (capName: string, text: string): Promise<void> => {
+    const dir = capDir(workspace, capName);
+    const path = capStateFile(dir);
+    const tmp = join(dir, `.state.json.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
+    try {
+      await mkdir(dir, { recursive: true });
+      // ws の token・schema の認証の値が生で入るので本人だけが読める mode（rename しても mode は残る）
+      await writeFile(tmp, text, { mode: 0o600 });
+      await rename(tmp, path);
+    } catch (e) {
+      await unlink(tmp).catch(() => {});
+      throw e;
+    }
+  };
+
+  /** workspace 直下の、cap の名前の形の dir。 */
+  const capNames = async (): Promise<string[]> => {
+    try {
+      const ents = await readdir(workspace, { withFileTypes: true });
+      return ents.filter((e) => e.isDirectory() && isValidCapName(e.name)).map((e) => e.name);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw e;
+    }
+  };
+
+  const find = async (pred: (st: WorkerState) => boolean): Promise<WorkerHit | undefined> => {
+    const names = new Set([...(await capNames()), ...books.keys()]);
+    for (const capName of names) {
+      // 読めない cap の file は読み飛ばす（他の cap の記録は使える）
+      const b = await book(capName).catch((e: unknown) => {
+        log(e instanceof Error ? e.message : String(e));
+        return undefined;
+      });
+      if (b === undefined) continue;
+      for (const st of b.records.values()) {
+        if (pred(st)) return { capName, dir: workerDir(workspace, capName, st.worker_id), state: st };
+      }
+    }
+    return undefined;
+  };
+
+  return {
+    async put(state) {
+      if (!isValidCapName(state.parent_id)) throw new Error(`cap の名前が不正: ${state.parent_id}`);
+      if (!isValidWorkerId(state.worker_id)) throw new Error(`worker_id が不正: ${state.worker_id}`);
+      const capName = state.parent_id;
+      const b = await book(capName);
+      b.records.set(state.worker_id, { ...state });
+      // 書く中身は、置き換えた時点のメモリの写し（後の put の写しが後に書かれる）
+      const text = JSON.stringify({ workers: [...b.records.values()] }, null, 2) + "\n";
+      const p = b.chain.then(() => write(capName, text));
+      b.chain = p.catch(() => {});
+      return p;
+    },
+    async list(capName) {
+      return [...(await book(capName)).records.values()];
+    },
+    findBySession: (sessionId) => find((st) => st.session_id === sessionId),
+    findByWorkerId: (workerId) => (isValidWorkerId(workerId) ? find((st) => st.worker_id === workerId) : Promise.resolve(undefined)),
+    async flush() {
+      await Promise.all([...books.values()].map((p) => p.then((b) => b.chain, () => {})));
+    },
+  };
+}
+
+/** workspace ごとの記録（1 process に 1 つ。daemon・worker・bash の道具が同じ物を使う）。 */
+const stores = new Map<string, StateStore>();
+
+export function stateStore(workspace: string, log?: (msg: string) => void): StateStore {
+  let s = stores.get(workspace);
+  if (s === undefined) {
+    s = createStateStore(workspace, log);
+    stores.set(workspace, s);
   }
-  for (const name of names) {
-    if (!isValidWorkerId(name)) continue;
-    const dir = workerDir(workspace, name);
-    const state = await readState(dir).catch(() => undefined);
-    if (state !== undefined && state.session_id === sessionId) return { dir, state };
-  }
-  return undefined;
+  return s;
+}
+
+/** workspace の記録をメモリから外す（テストで server の再起動を真似る時）。 */
+export function dropStateStore(workspace: string): void {
+  stores.delete(workspace);
 }

@@ -34,9 +34,9 @@ function registerBashTool(server: McpServer, workerId: string): void {
     {
       description:
         "Server-guaranteed file operations inside your own path (no shell string). Use it instead of Bash rm to delete temporary things. " +
-        "action: 'rm' (only). rm deletes paths relative to your own path (<workspace>/workers/<worker_id>/). " +
-        "Absolute paths, '..', anything resolving (realpath) outside, your path itself, state.json and logs/ are refused (listed in skipped, not an error). " +
-        "Symlinks are never followed: the link itself is removed. A directory needs recursive: true. $TMPDIR is <your path>/tmp, so 'tmp' (recursive: true) clears it. " +
+        "action: 'rm' (only). rm deletes paths relative to your own path (<workspace>/<cap name>/<worker_id>/, your working directory). " +
+        "Absolute paths, '..', anything resolving (realpath) outside, your path itself and logs/ are refused (listed in skipped, not an error). " +
+        "Symlinks are never followed: the link itself is removed. A directory needs recursive: true. " +
         "Returns {removed: string[], skipped: [{path, reason}]}.",
       inputSchema: {
         action: z.string().min(1).max(32),

@@ -1,17 +1,17 @@
 import type { ChildProcess } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { centerWsUrls, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { killGroup, type RunMode } from "./claude";
 import { stripNpxEnv } from "./child-env";
 import type { Config } from "./config";
 import { buildExtraMcp, writeMcpConfigFile } from "./extra-mcp";
 import { WORKER_ID_HEADER } from "./mcp";
-import { ensureTmpDir, runLogDir } from "./paths";
+import { jsonlFile, runLogDir } from "./paths";
 import { WORKER_GUIDE } from "./prompts";
 import { WORKER_SCHEMA_JSON, interpretResult, type CapMessage, type CapReport } from "./result";
 import type { AgentRunner } from "./runner";
-import { readState, writeState, type WorkerState } from "./state";
+import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
 import type { Job } from "./queue";
 
@@ -43,7 +43,7 @@ export interface WorkerDeps {
 
 export interface WorkerRunInput {
   workerId: string;
-  /** worker の作業 dir（claude の cwd。state.json・logs/ もここ）。 */
+  /** worker の dir（<workspace>/<cap の名前>/<worker の id>/。claude の cwd。logs/ もここ）。記録は cap の state.json、claude の出力は cap の jsonl/ に置く。 */
   dir: string;
   parentId: string;
   ws: string;
@@ -67,6 +67,7 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "launch" | "reply", onSettled?: () => void): Job {
   const { config, log } = deps;
   const makeTracker = deps.makeTracker ?? createTracker;
+  const states = stateStore(config.workspace, log);
   let aborted = false;
   let child: ChildProcess | undefined;
 
@@ -127,11 +128,9 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         last_finished_at: null,
       };
       await mkdir(input.dir, { recursive: true });
-      await writeState(input.dir, state);
-      const tmp = await ensureTmpDir(input.dir);
+      await states.put(state);
       const url = deps.mcpUrl();
       if (!url) throw new Error("mcp が未起動");
-      // 引数に本文を直書きすると " -- " を含む時に孤児回収が照合できなくなるのでファイルで渡す（claude.ts）
       const logs = runLogDir(input.dir);
       await mkdir(logs, { recursive: true });
       const mcpConfigFile = join(logs, "mcp.json");
@@ -162,9 +161,9 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         extraArgs: config.session.extraArgs,
         model: input.model,
         timeoutMs: config.session.timeoutMs,
-        logFile: join(logs, "claude.jsonl"),
-        // TMPDIR は config.session.env でも上書きさせない（自分の path の tmp/ だけ）
-        env: { ...stripNpxEnv(process.env), ...config.session.env, TMPDIR: tmp },
+        // 起こし直しでも同じ file に追記する（cap の path の jsonl/<worker の id>.jsonl）
+        logFile: jsonlFile(dirname(input.dir), input.workerId),
+        env: { ...stripNpxEnv(process.env), ...config.session.env },
         mcpConfigFile,
         appendSystemPromptFile,
         jsonSchema: WORKER_SCHEMA_JSON,
@@ -178,7 +177,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       });
       child = undefined;
       state = { ...state, ...(result.ok ? { session_id: result.sessionId } : {}), last_finished_at: new Date().toISOString() };
-      await writeState(input.dir, state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
+      await states.put(state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
       if (aborted) {
         log(`stop で止めた worker の結果は cap へ送らない: worker_id=${input.workerId} parent_id=${input.parentId}`);
         return;
@@ -207,17 +206,16 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
 }
 
 /**
- * state.json から reply の起こし直しの入力を作る。center の名前は state の物。旧い版が書いた state（center の名前が無い）は、reply の送り主（sender）を center の名前として使う
- * （その center の居場所を覚えていれば新しい候補で繋ぐ。覚えが無ければ state の ws 1 個）。
+ * cap の state.json の記録から reply の起こし直しの入力を作る。center の名前は記録の物。旧い版が書いた記録（center の名前が無い）は、reply の送り主（sender）を center の名前として使う
+ * （その center の居場所を覚えていれば新しい候補で繋ぐ。覚えが無ければ記録の ws 1 個）。
  */
-export async function resumeInput(dir: string, prompt: string, sender?: string): Promise<WorkerRunInput | undefined> {
-  const st = await readState(dir);
-  if (st === undefined) return undefined;
+export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): WorkerRunInput {
+  const st = hit.state;
   const centerName = st.center_name ?? (sender !== undefined && sender.length > 0 ? sender : undefined);
   return {
     workerId: st.worker_id,
-    dir,
-    parentId: st.parent_id,
+    dir: hit.dir,
+    parentId: hit.capName,
     ws: st.ws,
     ...(centerName !== undefined ? { centerName } : {}),
     ...(st.center !== undefined ? { center: st.center } : {}),

@@ -1,13 +1,14 @@
 import { lstat, realpath, rm, unlink } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { KEEP_ENTRIES, workerDir } from "./paths";
+import { KEEP_ENTRIES } from "./paths";
+import { stateStore } from "./state";
 
 /**
  * MCP tool `bash`。任意のシェル文字列は受けず、action ごとの handler 表にある操作だけを、
  * 呼び出し元の自分の path の範囲に限って行う。今の action は rm のみ（足す時は HANDLERS に 1 つ足す）。
  */
 
-/** 呼び出し元（MCP の header から決まる）。worker は workerId の path が範囲。 */
+/** 呼び出し元（MCP の header から決まる）。worker は workerId の worker の dir（<workspace>/<cap の名前>/<worker の id>/。cap の名前は server の記録から引く）が範囲。 */
 export interface BashCaller {
   workerId: string;
 }
@@ -42,7 +43,7 @@ export function getBashWorkspace(): string | undefined {
 
 // -- rm ----------------------------------------------------------------------------
 
-const PROTECTED_MSG = "logs/ と state.json は server の記録なので消せない";
+const PROTECTED_MSG = "logs/ は server の記録なので消せない";
 
 const errCode = (e: unknown): string | undefined => (e as NodeJS.ErrnoException).code;
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -55,27 +56,20 @@ type Rejected = { reason: string };
 /**
  * path 1 つを消す。判定の順序:
  *  1. 文字列の検査（NUL・絶対パス・~・drive・バックスラッシュ）
- *  2. 範囲の決定（自分の worker の path）
+ *  2. 範囲の決定（自分の worker の dir。server の記録（cap の state.json）から引く）
  *  3. 字面の正規化（`.` と空を落とし、`..` は拒否）。何も残らない = path そのもの → 拒否
- *  4. 先頭要素が logs / state.json（大文字小文字を区別しない）なら拒否
+ *  4. 先頭要素が logs（大文字小文字を区別しない）なら拒否
  *  5. 親を realpath で解決し、範囲の realpath の中か確認（symlink 経由の脱出を拒否）。解決後の先頭要素も 4 と同じ検査
  *  6. 対象を lstat（symlink は辿らない）。dir は recursive: true の時だけ
  *  7. 削除の直前に lstat と親の realpath を取り直し、5・6 の結果と同じか確認（TOCTOU の窓を狭める）
  *  8. 非 dir は unlink（symlink は link 自体）、dir は rm recursive（node の rm は symlink を辿らない）
  */
-async function rmOne(ws: string, caller: BashCaller, raw: string, recursive: boolean): Promise<Rejected | null> {
+async function rmOne(rootDir: string, raw: string, recursive: boolean): Promise<Rejected | null> {
   if (raw.includes("\0")) return { reason: "NUL 文字は不可" };
   if (raw.startsWith("/")) return { reason: "絶対パスは不可（自分の path からの相対で指定する）" };
   if (raw.startsWith("~")) return { reason: "~ は不可" };
   if (/^[A-Za-z]:/.test(raw)) return { reason: "drive 指定は不可" };
   if (raw.includes("\\")) return { reason: "バックスラッシュは不可" };
-
-  let rootDir: string;
-  try {
-    rootDir = workerDir(ws, caller.workerId);
-  } catch (e) {
-    return { reason: errMsg(e) };
-  }
 
   const segs = raw.split("/").filter((s) => s !== "" && s !== ".");
   if (segs.includes("..")) return { reason: ".. は不可" };
@@ -117,8 +111,10 @@ async function rmOne(ws: string, caller: BashCaller, raw: string, recursive: boo
 
 async function actionRm(ws: string, caller: BashCaller, args: BashArgs): Promise<BashResult> {
   const out: BashResult = { removed: [], skipped: [] };
+  // 自分の worker の dir。記録に無い worker（旧い workers/ の worker を含む）は範囲が決まらないので全部断る
+  const hit = await stateStore(ws).findByWorkerId(caller.workerId);
   for (const p of args.paths) {
-    const rejected = await rmOne(ws, caller, p, args.recursive === true);
+    const rejected = hit === undefined ? { reason: `worker の記録が無い: ${caller.workerId}` } : await rmOne(hit.dir, p, args.recursive === true);
     if (rejected === null) out.removed.push(p);
     else out.skipped.push({ path: p, reason: rejected.reason });
   }
