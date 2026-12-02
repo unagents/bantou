@@ -110,7 +110,7 @@ export interface ServerLink {
   /** server-info の答えで控えた、server（名前）の npm bantou の版。未取得は undefined。 */
   serverVersionOf(server: string): string | undefined;
   /**
-   * name の名前を持つ messenger peer（master-cap の session）へ text を push で送る。
+   * name の名前を持つ messenger peer（master-cap の session）へ text を pull で送る（受け手には未読の知らせが出て、本文は check_messages で読む。push は本文の長さに上限があるので使わない）。
    * peer が見つからない・送れない時は ok:false と理由を返す（投げない）。bantou protocol の message ではない。
    */
   notifyPeer(name: string, text: string, opts?: { mark?: PeerMark }): Promise<{ ok: true; to: string } | { ok: false; reason: string }>;
@@ -249,7 +249,7 @@ export function createServerLink(opts: {
       bridged.add(p.id);
       bridgedNames.add(p.name);
       try {
-        await c.send(p.id, legacyUpdateBody(version), "push", LEGACY_BRIDGE_META);
+        await c.send(p.id, legacyUpdateBody(version), "pull", LEGACY_BRIDGE_META);
         log(`移行の橋: update_server を送った to=${p.name} version=${version}`);
       } catch (e) {
         log(`移行の橋: 送れない to=${p.name} ${e instanceof Error ? e.message : String(e)}`);
@@ -372,7 +372,7 @@ export function createServerLink(opts: {
         // session の再起動直後は、止まった client の古い登録が heartbeat 失効（60 秒）まで残り同名が並ぶ。最後に登録した peer を選ぶ
         hits.sort((a, b) => (b.registered_at ?? "").localeCompare(a.registered_at ?? ""));
         if (hits.length > 1) log(`通知先の peer が複数: name=${peerName} ${hits.map((p) => p.id).join(",")} -> ${hits[0].id}（最新の登録）`);
-        await c.send(hits[0].id, text, "push");
+        await c.send(hits[0].id, text, "pull");
         return { ok: true, to: hits[0].id };
       } catch (e) {
         return { ok: false, reason: `送信失敗: ${e instanceof Error ? e.message : String(e)}` };

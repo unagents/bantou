@@ -217,7 +217,7 @@ for (const [label, gaps] of [
       await c.connect();
       const total = gaps.length + 1;
       const send = async (n: number): Promise<void> => {
-        const r = await post("/send-message", { to: "alpha-cap", from_id: sender, from_name: "sender", text: `m${n}`, mode: "push" });
+        const r = await post("/send-message", { to: "alpha-cap", from_id: sender, from_name: "sender", text: `m${n}`, mode: "pull" });
         assert.equal(r.ok, true, `m${n} を送れた: ${r.error ?? ""}`);
       };
       await send(1);

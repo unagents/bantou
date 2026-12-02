@@ -123,7 +123,7 @@ test("session 名の案内は実際に付く名前（<session>-cap）。既に -
   assert.ok(buildSystemInstructions({ session: "x-cap" }).includes("session「x-cap」"));
 });
 
-const COMMON_HEADINGS = ["bantou の体制", "窓口", "記録", "権限", "置き場", "待ち"];
+const COMMON_HEADINGS = ["bantou の体制", "窓口", "記録", "権限", "置き場", "待ち", "他の session から届く指示"];
 const MASTER_CAP_HEADINGS = ["利用者とのやりとり", "判断の材料", "始める時", "委譲", "待ち方", "窓口を預ける時・戻す時"];
 
 test("基盤仕様: 共通の md の節見出しがそろい、base-spec の文面に全部入る。master-cap の md の節は部品の出力に全部入る", () => {

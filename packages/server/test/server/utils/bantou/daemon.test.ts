@@ -466,6 +466,8 @@ interface Got {
   from_name: string;
   text: string;
   meta: { protocol: string; version: string } | null;
+  /** broker が付けた delivery（pull / push / ping）。 */
+  mode: string | null;
 }
 
 interface Peer {
@@ -581,6 +583,7 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     await send({ ...base, callType: "invoke", order: "launch", "parent-id": "cap-e2e", model: "sonnet", prompt: "ASK please", ws: "ws://127.0.0.1:9/none" });
     const ask = await waitFor(() => capGot[0], "ask");
     assert.ok(ask.meta === null || ask.meta === undefined, "cap への message に meta.protocol は付けない");
+    assert.equal(ask.mode, "pull", "cap への message は pull（push は本文の長さに上限がある）");
     const askBody = JSON.parse(ask.text) as Record<string, unknown>;
     assert.deepEqual(Object.keys(askBody).sort(), ["content", "session-id", "status"]);
     assert.equal(askBody.status, "ask");
@@ -594,6 +597,7 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     await send({ ...base, callType: "reply", order: "answer", "session-id": sessionId, content: "A案で" });
     const done = await waitFor(() => capGot[1], "report");
     assert.deepEqual(JSON.parse(done.text), { status: "success", content: "done: A案で" });
+    assert.equal(done.mode, "pull", "cap への report は pull");
     const calls = (await readFile(fakeLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { argv: string[]; prompt: string; sessionId: string; cwd: string; tmpdir: string });
     assert.equal(calls.length, 2);
     assert.ok(calls[0]!.argv.includes("--session-id") && calls[0]!.argv.includes("--json-schema") && calls[0]!.argv.includes("--model"));
@@ -627,6 +631,7 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     assert.deepEqual(JSON.parse(info.text), { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1" });
     assert.equal(info.meta?.protocol, "bantou");
     assert.equal(info.from_name, name);
+    assert.equal(info.mode, "pull", "center への返事は pull");
 
     // 4. exec・知らない形・別 protocol は無視（何も起きない）
     const before = capGot.length;
@@ -641,6 +646,7 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     await send({ ...base, callType: "invoke", order: "launch", "parent-id": "cap-e2e", model: "sonnet", prompt: "BROKEN", ws: "ws://127.0.0.1:9/none" });
     const broken = await waitFor(() => capGot[2], "failed");
     assert.equal((JSON.parse(broken.text) as { status: string }).status, "failed");
+    assert.equal(broken.mode, "pull");
 
     // 6. stop: 動いている worker を止め、結果は cap へ送らない
     await send({ ...base, callType: "invoke", order: "launch", "parent-id": "cap-e2e", model: "sonnet", prompt: "SLEEP", ws: "ws://127.0.0.1:9/none" });
@@ -970,6 +976,7 @@ test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch 
     await waitFor(() => asks().length === 1, "起動時の聞き直し");
     assert.deepEqual(JSON.parse(asks()[0]!.text), { protocol: "bantou", callType: "status", order: "center-info" });
     assert.deepEqual(asks()[0]!.meta, REPLY_META);
+    assert.equal(asks()[0]!.delivery, "pull", "center への聞き直しは pull");
 
     // 2. launch（center 入り）: 届かない候補と届く候補。届く方で ws が開く。ws 1 個（旧い形）は使わない
     const center = { hosts: ["127.0.0.1"], port: livePort, token: "derived token" };
@@ -989,6 +996,7 @@ test("daemon 2.1.0: 起動時に覚えている center へ聞き直す。launch 
     inbound({ ...launch, "parent-id": "cap-2", center: stale });
     await waitFor(() => asks().length === 2, "届かない時の聞き直し");
     assert.equal(upgrades.length, 1);
+    assert.deepEqual(sent.filter((x) => x.delivery !== "pull"), [], "push で送らない");
     for (const f of finish) f();
   } finally {
     await daemon?.stop();

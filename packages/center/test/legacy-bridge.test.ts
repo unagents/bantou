@@ -56,8 +56,8 @@ test("bridgeLegacy: protocol 1.x の peer にだけ固定の形で update_server
   await link.connect();
   await link.bridgeLegacy();
   assert.deepEqual(client.sent, [
-    { to: "a", text: BODY, delivery: "push", meta: META_1X },
-    { to: "d", text: BODY, delivery: "push", meta: META_1X },
+    { to: "a", text: BODY, delivery: "pull", meta: META_1X },
+    { to: "d", text: BODY, delivery: "pull", meta: META_1X },
   ]);
   await link.close();
 });

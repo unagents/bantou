@@ -1,7 +1,7 @@
 /**
  * 承認の台帳の動きを cap（session）へ知らせる（docs/design/approval-via-center.md 3.1 の 4・5 節、8.3）。
  *
- * 知らせは既存の流儀（完了の通知と同じ messenger の push。ServerLink.notifyPeer）。文面は承認ではない
+ * 知らせは既存の流儀（完了の通知と同じ messenger の message（pull）。ServerLink.notifyPeer）。文面は承認ではない
  * （承認として扱うのは approval_get の戻り値だけ）ので、状態（approved など）を書かず、id と approval_get を呼ぶ事だけを書く。
  * 知らせ直し: ack の無い承認済みの件・知らせ済みでない件を、session が起動し直した時の最初の入力（resession・app 再起動の確認と同じ submitFirstInput）で知らせる。
  * center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer がまだ居ない。center の再起動は全 session を起動し直すので、最初の入力で足りる）。

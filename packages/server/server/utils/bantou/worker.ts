@@ -23,7 +23,7 @@ export interface WorkerDeps {
   runner: AgentRunner;
   /** worker の bash 道具の URL（/mcp）。未起動なら undefined。 */
   mcpUrl: () => string | undefined;
-  /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery push、meta 無し）。 */
+  /** cap（parent-id の名前）へ、ふつうの agent-messenger の message を送る（delivery pull、meta 無し）。 */
   sendToCap: (to: string, body: CapMessage | CapReport) => Promise<void>;
   /**
    * center の居場所の覚え（center の名前ごとの最新の `center`）。tracker は繋ぐたびに get を引く。
