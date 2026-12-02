@@ -190,7 +190,7 @@ pub const RELOAD_TIMING: ReloadTiming = ReloadTiming {
 /// What one look at the job after a reload says.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Watch {
-    /// Running, or exited with 0 (launchd's instance yielded the port to another center): done.
+    /// Running on two looks in a row, or exited with 0 (launchd's instance yielded the port to another center): done.
     Started,
     /// `needs LWCR update`: launchd asked BTM to repair the item; only a new bootout + register uses it.
     RepairRequested,
@@ -198,9 +198,12 @@ pub enum Watch {
     Wait,
 }
 
-pub fn watch_step(health: JobHealth, print: Option<&str>) -> Watch {
+/// `prev` is the health of the look before. One `running` alone is not taken as started: the failing spawn is a
+/// real process (xpcproxy) until the codesigning check kills it, so launchd can show it running for a moment.
+pub fn watch_step(prev: Option<JobHealth>, health: JobHealth, print: Option<&str>) -> Watch {
     match health {
-        JobHealth::Running | JobHealth::ExitedOk => Watch::Started,
+        JobHealth::ExitedOk => Watch::Started,
+        JobHealth::Running if prev == Some(JobHealth::Running) => Watch::Started,
         _ if print.map(|o| parse_print(o).needs_lwcr_update()).unwrap_or(false) => Watch::RepairRequested,
         _ => Watch::Wait,
     }
@@ -225,9 +228,12 @@ fn watch(
     sleep: &mut dyn FnMut(Duration),
 ) -> (Watch, Option<String>) {
     let mut waited = Duration::ZERO;
+    let mut prev = None;
     loop {
         let out = print();
-        let step = watch_step(job_health(out.as_deref()), out.as_deref());
+        let health = job_health(out.as_deref());
+        let step = watch_step(prev, health, out.as_deref());
+        prev = Some(health);
         if step != Watch::Wait || waited >= window {
             return (step, out);
         }
@@ -646,7 +652,8 @@ mod tests {
         let mut r = Replay::new(vec![None, running()], vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 1 });
         assert_eq!(r.reload_count, 1);
-        assert_eq!(r.slept, Duration::from_secs(1));
+        // Missing, running, running again (the second look confirms it).
+        assert_eq!(r.slept, Duration::from_secs(2));
         assert!(r.lines.is_empty());
         // Exited with 0 (launchd's instance yielded the port to another center): started, no second reload.
         let mut r = Replay::new(vec![Some(print_of("not running", "\tlast exit code = 0\n", "keepalive"))], vec![]);
@@ -665,11 +672,22 @@ mod tests {
         let mut r = Replay::new(prints, vec![]);
         assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
         assert_eq!(r.reload_count, 2);
-        // 10 polls, the settle, 1 poll.
-        assert_eq!(r.slept, Duration::from_secs(10 + 3 + 1));
+        // 10 polls, the settle, 2 polls (missing, running, running).
+        assert_eq!(r.slept, Duration::from_secs(10 + 3 + 2));
         assert!(r.lines[0].contains("LWCR の修復を求めた"));
         assert!(r.lines[0].contains("last exit code = 78"));
         assert!(r.lines[1].contains("2 回目の載せ直しで job が起動した"));
+    }
+
+    #[test]
+    fn a_running_seen_once_is_not_a_start() {
+        // The failing spawn shows running for one look, then the repair sign: still reloaded a second time.
+        let spawn_failed = Some(print_of("not running", "\tjob state = spawn failed\n", "keepalive"));
+        let prints = vec![running(), spawn_failed.clone(), running(), spawn_failed, Some(broken_print()), running()];
+        let mut r = Replay::new(prints, vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
+        assert_eq!(r.reload_count, 2);
+        assert!(r.lines[0].contains("LWCR の修復を求めた"));
     }
 
     #[test]
@@ -714,14 +732,17 @@ mod tests {
     #[test]
     fn watch_step_of_each_state() {
         let b = broken_print();
-        assert_eq!(watch_step(JobHealth::Running, None), Watch::Started);
-        assert_eq!(watch_step(JobHealth::ExitedOk, None), Watch::Started);
-        assert_eq!(watch_step(JobHealth::Broken, Some(&b)), Watch::RepairRequested);
+        // Running counts only on the second look in a row.
+        assert_eq!(watch_step(None, JobHealth::Running, None), Watch::Wait);
+        assert_eq!(watch_step(Some(JobHealth::Broken), JobHealth::Running, None), Watch::Wait);
+        assert_eq!(watch_step(Some(JobHealth::Running), JobHealth::Running, None), Watch::Started);
+        assert_eq!(watch_step(None, JobHealth::ExitedOk, None), Watch::Started);
+        assert_eq!(watch_step(None, JobHealth::Broken, Some(&b)), Watch::RepairRequested);
         // spawn failed without the repair sign: wait for it (launchd asks for it about 10 s later).
         let failed = print_of("not running", "\tjob state = spawn failed\n", "keepalive");
-        assert_eq!(watch_step(job_health(Some(&failed)), Some(&failed)), Watch::Wait);
-        assert_eq!(watch_step(JobHealth::Missing, None), Watch::Wait);
-        assert_eq!(watch_step(JobHealth::Other, Some("")), Watch::Wait);
+        assert_eq!(watch_step(None, job_health(Some(&failed)), Some(&failed)), Watch::Wait);
+        assert_eq!(watch_step(None, JobHealth::Missing, None), Watch::Wait);
+        assert_eq!(watch_step(None, JobHealth::Other, Some("")), Watch::Wait);
     }
 
     #[test]
