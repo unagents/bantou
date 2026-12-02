@@ -12,7 +12,11 @@ export interface ClientIdentity {
   id: string;
 }
 
-const identities = new WeakMap<IncomingMessage, ClientIdentity>();
+// 書くのは Nitro の側（http-handlers.ts の認証）、読むのは GraphQL の handler。両者は別々に bundle された写しで動く事がある
+// （test が src から作った handler を、.output の route が呼ぶ）ので、表は process で 1 つ（Symbol.for の key で globalThis に置く）
+const IDENTITIES_KEY = Symbol.for("bantou.center.clientIdentities");
+const g = globalThis as unknown as Record<symbol, WeakMap<IncomingMessage, ClientIdentity> | undefined>;
+const identities: WeakMap<IncomingMessage, ClientIdentity> = (g[IDENTITIES_KEY] ??= new WeakMap<IncomingMessage, ClientIdentity>());
 
 export const setClientIdentity = (req: IncomingMessage, who: ClientIdentity): void => void identities.set(req, who);
 export const clientIdentityOf = (req: IncomingMessage): ClientIdentity | undefined => identities.get(req);

@@ -15,7 +15,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { parseConfig, type Config } from "../src/config.js";
 import { createCore } from "../src/core.js";
-import { startHttpServer } from "../src/http.js";
+import { startHttpServer } from "./helpers/nitro-http.js";
 import { LAUNCHER_HEADER, LAUNCHER_KEY_ENV, launcherMatches, takeLauncherKey } from "../src/launcher.js";
 import { createMcpSource } from "../src/mcp-source.js";
 import { buildSessionMcp } from "../src/mcp-session.js";

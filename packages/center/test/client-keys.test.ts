@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createClientKeys, createRangeCheck, ensureInternalToken, KEY_PATH, parseRange } from "../src/client-keys.js";
 import { parseConfig } from "../src/config.js";
-import { startHttpServer } from "../src/http.js";
+import { startHttpServer } from "./helpers/nitro-http.js";
 import { assertPortFree, PortInUseError } from "../src/port-check.js";
 
 const TOKEN = "t".repeat(16);

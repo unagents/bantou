@@ -1,7 +1,10 @@
 import { createServer } from "node:net";
 
 /** 待受 port が使用中で、起動を止める時の error。cli.ts が見分ける。 */
-export class PortInUseError extends Error {}
+export class PortInUseError extends Error {
+  // 入口（cli.ts）と daemon（Nitro の .output）は別々に bundle される。入口は instanceof でなく name で見分ける
+  override name = "PortInUseError";
+}
 
 /** その port で動いている相手が center か。center の /graphql は鍵の無い呼び出しに 401 と www-authenticate: Bearer を返す。 */
 async function looksLikeCenter(port: number, timeoutMs: number): Promise<"center" | "other" | "silent"> {

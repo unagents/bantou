@@ -8,7 +8,7 @@ import { createCore } from "../src/core.js";
 import { createEventHub } from "../src/events.js";
 import type { GraphqlContext, GraphqlServices } from "../src/graphql/context.js";
 import { createGraphqlHandler } from "../src/graphql/server.js";
-import { startHttpServer } from "../src/http.js";
+import { startHttpServer } from "./helpers/nitro-http.js";
 import { createCenterServer } from "../src/server.js";
 import { MAX_ATTACHMENT_BYTES } from "../src/attachments.js";
 import { SLEEP_REFUSED_PREFIX } from "../src/resession.js";

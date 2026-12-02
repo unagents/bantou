@@ -17,7 +17,7 @@ import {
 } from "../src/coordinator-mcp.js";
 import { createCore } from "../src/core.js";
 import { createEventHub } from "../src/events.js";
-import { startHttpServer } from "../src/http.js";
+import { startHttpServer } from "./helpers/nitro-http.js";
 import { assertCenterOnly, readCenterSettings, readCoordinator } from "../src/project-settings.js";
 import type { RemoteManager } from "../src/remotes.js";
 import { createSessionMcpServer } from "../src/server.js";
