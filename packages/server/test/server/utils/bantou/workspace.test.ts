@@ -348,7 +348,26 @@ test("prepare_workspace: 同じ cap の worker が同時に呼び、先の呼び
     await fresh();
     const d1 = await addWorker("cap-a", "w1");
     const d2 = await addWorker("cap-a", "w2");
-    const [a, b] = await Promise.allSettled([prepareWorkspace(ws, "w1", BAD), prepareWorkspace(ws, "w2", later)]);
+    // prepareWorkspace は記録の引き（findByWorkerId）を cap の順番（serial）の外で待つので、そのままでは w2 が先に順番に入る事がある。
+    // w1 が先に順番に入るよう、w2 の引きの結果を w1 の引きの後に渡す。w1 の prepareWorkspace は w2 より先に w1 の引きを await しているので、
+    // w1 の引きが済むと w1 の続き（serial に入る所まで同期で進む）が w2 の続きより先に走る（promise の反応は登録の順。時間の待ちは使わない）
+    const store = stateStore(ws);
+    const findByWorkerId = store.findByWorkerId;
+    let w1Lookup: Promise<unknown> | undefined;
+    store.findByWorkerId = (id) => {
+      const p = findByWorkerId(id);
+      if (id === "w1") w1Lookup = p;
+      if (id !== "w2") return p;
+      assert.ok(w1Lookup !== undefined, "w1 の引きが w2 より先に始まっている");
+      return w1Lookup.then(() => p);
+    };
+    let settled: [PromiseSettledResult<PrepareResult>, PromiseSettledResult<PrepareResult>];
+    try {
+      settled = (await Promise.allSettled([prepareWorkspace(ws, "w1", BAD), prepareWorkspace(ws, "w2", later)])) as typeof settled;
+    } finally {
+      store.findByWorkerId = findByWorkerId;
+    }
+    const [a, b] = settled;
     assert.equal(a.status, "rejected");
     assert.ok(a.reason instanceof PrepareError);
     assert.equal(a.reason.kind, "clone_failed");
