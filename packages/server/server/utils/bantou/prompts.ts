@@ -1,6 +1,5 @@
 /**
  * worker の system prompt（--append-system-prompt-file で渡す）と、reply の起こし直しの prompt。
- * 本文に " -- " を含めない（ファイル渡しなので必須ではないが、argv 照合の前提としてテストで固定する）。
  */
 import { COMMON_MD, WORKER_MD } from "./instructions.generated";
 

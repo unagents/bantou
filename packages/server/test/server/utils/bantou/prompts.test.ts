@@ -15,11 +15,6 @@ import {
 
 const read = (rel: string): string => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 
-test("prompts: 本文に ' -- ' を含めない", () => {
-  assert.equal(WORKER_GUIDE.includes(" -- "), false);
-  assert.ok(WORKER_GUIDE.length > 0);
-});
-
 test("prompts: worker は report 道具ではなく最後の返答の JSON（lastType / status / content）を案内する", () => {
   assert.equal(WORKER_GUIDE.includes("mcp__bantou__report"), false);
   for (const k of ["lastType", "status", "content", "message", "report", "ask", "request_approve", "success", "failed", "mcp__bantou__bash"]) {

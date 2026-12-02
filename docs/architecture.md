@@ -8,7 +8,7 @@
 |---|---|---|
 | desktop | `packages/desktop/` | mac / windows のネイティブアプリ。薄いユーザー向け UI。各 master-cap からの承認依頼・対話を一括管理する。アプリ設定（Cork 式 on/off）で裏に center を起動し、接続先の center を設定できる |
 | center | `packages/center/`（TypeScript。GraphQL と MCP を持つ server） | 画面には GraphQL、素のエージェントには MCP tool を出す。project ごとの `claude remote-control`（server mode、1 project 1 本）の起動・監視・切断復帰を担当する。desktop が裏で起こす形と、`bantou-center.app`（`packages/center-app/`）が launchd に常駐する形がある |
-| server | `packages/server/`（npm package `bantou`、`npx bantou`） | リモートホストの headless 実行層。stroke 方式（`claude -p` を spawn、`--session-id` / `--resume`、path 分離、state 管理、孤児回収）を発展させる。server mode には触らない |
+| server | `packages/server/`（npm package `bantou`、`npx bantou`） | リモートホストの headless 実行層。stroke 方式（`claude -p` を spawn、`--session-id` / `--resume`、path 分離、state 管理）を発展させる。server mode には触らない |
 | protocol | `packages/protocol/` | desktop・center・server・plugin 共通のメッセージ仕様と TS 型 |
 | plugin | `packages/plugin/bantou/` | work session に配る Claude Code plugin（bantou-protocol skill） |
 
@@ -24,11 +24,11 @@
 3. center ↔ server は agent-messenger 0.10.0 の protocol 方式でつなぐ。server は起動時に `setProtocol` で bantou protocol（定義は `packages/protocol/messenger/protocol.json` と `PROTOCOL.md`、npm package に同梱）の待受として登録し、終了時に `unsetProtocol` する。center は `listPeers("all", {protocol: "bantou"})` で server を発見し（center も server も普通の agent-messenger client として通常の解決 env → config → UDP 発見 → ローカル fallback で broker につなぐ。broker の URL は指名しない。config の `servers` は name のみ、peer 名は自動発見。`servers[].peer` で名前指定も可）、`meta: {protocol: "bantou", version}` 付きで送る。server の返信にも meta が付く。meta 無しの旧形式も当面受ける。登録に失敗しても名前待受で継続する。仕様の正本は `unagents/agent-messenger` の `docs/design/protocol.md`。center から「起動する cap の情報」を含む protocol メッセージが届く。server は「どの cap が、どの center（送信元 peer）の依頼で動いているか」を state で管理する
 4. cap の起動と resume は stroke 方式。cap 用の path（`<workspace>/caps/<cap-id>/`）を作り、そこで `claude -p --session-id|--resume <id> -- <prompt>` を実行し、stream-json の stdout で結果を受ける
 5. cap の `claude -p` は Bash の sandbox を既定で切って起動する（新規・resume とも `--settings {"sandbox":{"enabled":false}}`。config `session.capBashSandbox`、既定 false、true で従来どおり claude の設定のまま）。理由: 204 の既定は `sandbox.enabled: true` で、sandbox 下の cap の Bash が起動した子は setsid しても cap の終了で消える。worker は server が起動するので、この影響は受けない。cap の Bash が起動する子の生存のために切る
-6. 状態は path ごとの state.json に保存する。起動時に `ps` 照合で孤児プロセスを回収する。cap と worker の持ち主（worker → cap）は `logs/owner.json`、cap を依頼した center は `logs/center.json`
+6. 状態は cap ごとの state.json（`<workspace>/<cap の名前>/state.json`、cap ごと 1 file）に保存する。worker の dir は `<workspace>/<cap の名前>/<worker の id>/`、claude の出力は `<workspace>/<cap の名前>/jsonl/<worker の id>.jsonl`。worker ごとの `tmp/` と `TMPDIR` は無い。起動時の孤児プロセスの回収はしない。`logs/mcp.json`・`logs/system-prompt.md` は worker の dir の `logs/` に残る。cap と worker の持ち主（worker → cap）は `logs/owner.json`、cap を依頼した center は `logs/center.json`
 
 ## 参考実装
 
-- stroke（Gitea `grrowapp/stroke`）: `server/utils/stroke/claude.ts`（`runClaude`、単独 import 可）、`invoke.ts` / `ai.ts`（retry と状態遷移）、`running.ts`（多重起動防止）、`reap*.ts` / `live-processes.ts`（孤児回収）
+- stroke（Gitea `grrowapp/stroke`）: `server/utils/stroke/claude.ts`（`runClaude`、単独 import 可）、`invoke.ts` / `ai.ts`（retry と状態遷移）、`running.ts`（多重起動防止）、`reap*.ts` / `live-processes.ts`（孤児回収。bantou-server は回収しない）
 - claudep（`stroke-plugin/.origin/tools/claudep`）: Agent SDK `query()` のループ、JSONL ログ、exit 判定
 
 ## desktop ↔ center（2026-12-02 時点。設計は `docs/design/center-graphql-server.md`）
