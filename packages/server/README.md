@@ -118,8 +118,6 @@ npx bantou --config <path>
 - `worker_id` は `w-<hex 10 桁>`（`[A-Za-z0-9_-]+`）。
 - server は worker に `TMPDIR` を渡さず、`tmp/` も作らない（server の env の `TMPDIR` は、他の env と同じくそのまま通る）。
 - 旧い配置（`<workspace>/workers/<worker-id>/`）の worker は新しい配置へ移さない。その worker への reply は「session-id の worker が無い」として無視し、`pending-jobs.json` の旧い path の待ちは捨てる。旧い `workers/` は消さない。
-- `repo` を指定した指示では、path を git repo として扱う。path が無ければ clone、`.git` があれば fetch、`.git` が無い既存 path はエラー。
-- 既存の `.git` がある場合は `fetch` だけ行う。`repo` / `branch` の違いは検知しない。
 
 ## 内蔵 broker と peer
 
@@ -184,7 +182,7 @@ worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書
 ```
 
 - 書くのも読むのも server（1 process）。worker ごとの処理は並行に走るので、cap ごとにメモリに持ち、順に書く（`centers.json` と同じ形。file の lock は使わない）。cap の file は初めて使う時に 1 回だけ読む。
-- 書き込みは tmp ファイルへ書いて rename する。mode は 0600（ws の token・schema の認証の値が生で入る）。
+- 書き込みは tmp ファイルへ書いて rename する。mode は 0600（ws の token が生で入る。2.1.0 の center から来た launch では、schema の `Authorization` の値も生で入る）。
 - 壊れた項目（形の不正・別の cap の記録）は読み飛ばし、他の worker の記録は使う。file 全体が読めない形なら、その cap は記録無しとして扱う（log を出す）。
 - reply（session-id だけを持つ）は、全部の cap の `state.json` から worker を探す。
 
@@ -205,7 +203,7 @@ worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書
 
 起動 / broker 起動 / mcp 起動 / peer 登録 / 指示受信 / claude 起動 / claude 終了 / 再試行 / 返信 / エラー / 終了処理 が出る。
 
-- `指示受信` は prompt の先頭 80 文字だけを出す。repo URL の userinfo は伏せる。
+- `指示受信` は prompt の先頭 80 文字だけを出す。launch の `ws` と `schema` の URL は query・fragment・userinfo を伏せて出す。
 - claude の生出力は `<workspace>/<cap の名前>/jsonl/<worker_id>.jsonl` に追記する。1 回の実行ごとに `# <ISO> mode=<mode> session=<id>` の見出し行が付く。
 
 ## 開発

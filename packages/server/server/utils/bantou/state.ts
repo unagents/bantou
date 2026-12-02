@@ -146,7 +146,7 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
     const tmp = join(dir, `.state.json.tmp-${process.pid}-${randomBytes(4).toString("hex")}`);
     try {
       await mkdir(dir, { recursive: true });
-      // ws の token・schema の認証の値が生で入るので本人だけが読める mode（rename しても mode は残る）
+      // ws の token（2.1.0 の center から来た launch では schema の Authorization の値も）が生で入るので本人だけが読める mode（rename しても mode は残る）
       await writeFile(tmp, text, { mode: 0o600 });
       await rename(tmp, path);
     } catch (e) {

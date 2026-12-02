@@ -21,10 +21,10 @@
 ## server の実行モデル（stroke 方式の発展）
 
 1. 人の操作は不要（tmux に attach する運用は想定しない）。全エージェントは headless（`claude -p`）
-3. center ↔ server は agent-messenger 0.10.0 の protocol 方式でつなぐ。server は起動時に `setProtocol` で bantou protocol（定義は `packages/protocol/messenger/protocol.json` と `PROTOCOL.md`、npm package に同梱）の待受として登録し、終了時に `unsetProtocol` する。center は `listPeers("all", {protocol: "bantou"})` で server を発見し（center も server も普通の agent-messenger client として通常の解決 env → config → UDP 発見 → ローカル fallback で broker につなぐ。broker の URL は指名しない。config の `servers` は name のみ、peer 名は自動発見。`servers[].peer` で名前指定も可）、`meta: {protocol: "bantou", version}` 付きで送る。server の返信にも meta が付く。meta 無しの旧形式も当面受ける。登録に失敗しても名前待受で継続する。仕様の正本は `unagents/agent-messenger` の `docs/design/protocol.md`。center から「起動する cap の情報」を含む protocol メッセージが届く。server は worker ごとの記録（cap ごとの state.json の 1 項目。起こした cap の名前 `parent_id` と、依頼した center の名前 `center_name` を持つ）で、どの worker が、どの cap と center（送信元 peer）の依頼で動いているかを管理する
-4. server が起こすのは worker。worker の起動と resume は stroke 方式。worker の dir（`<workspace>/<cap の名前>/<worker の id>/`）を作り、そこで `claude -p --session-id|--resume <id> -- <prompt>` を実行し、stream-json の stdout で結果を受ける
-5. cap の `claude -p` は Bash の sandbox を既定で切って起動する（新規・resume とも `--settings {"sandbox":{"enabled":false}}`。config `session.capBashSandbox`、既定 false、true で従来どおり claude の設定のまま）。理由: 204 の既定は `sandbox.enabled: true` で、sandbox 下の cap の Bash が起動した子は setsid しても cap の終了で消える。worker は server が起動するので、この影響は受けない。cap の Bash が起動する子の生存のために切る
-6. 状態は cap ごとの state.json（`<workspace>/<cap の名前>/state.json`、cap ごと 1 file）に保存する。worker の dir は `<workspace>/<cap の名前>/<worker の id>/`、claude の出力は `<workspace>/<cap の名前>/jsonl/<worker の id>.jsonl`。worker ごとの `tmp/` と `TMPDIR` は無い。起動時の孤児プロセスの回収はしない。`logs/mcp.json`・`logs/system-prompt.md` は worker の dir の `logs/` に残る
+2. center ↔ server は agent-messenger 0.10.0 の protocol 方式でつなぐ。server は起動時に `setProtocol` で bantou protocol（定義は `packages/protocol/messenger/protocol.json` と `PROTOCOL.md`、npm package に同梱）の待受として登録し、終了時に `unsetProtocol` する。center は `listPeers("all", {protocol: "bantou"})` で server を発見し（center も server も普通の agent-messenger client として通常の解決 env → config → UDP 発見 → ローカル fallback で broker につなぐ。broker の URL は指名しない。config の `servers` は name のみ、peer 名は自動発見。`servers[].peer` で名前指定も可）、`meta: {protocol: "bantou", version}` 付きで送る。server の返信にも meta が付く。meta 無しの旧形式も当面受ける。登録に失敗しても名前待受で継続する。仕様の正本は `unagents/agent-messenger` の `docs/design/protocol.md`。center から worker を起こす依頼（launch。`parent-id` は依頼した cap の名前）が protocol メッセージで届く。server は worker ごとの記録（cap ごとの state.json の 1 項目。起こした cap の名前 `parent_id` と、依頼した center の名前 `center_name` を持つ）で、どの worker が、どの cap と center（送信元 peer）の依頼で動いているかを管理する
+3. server が起こすのは worker。worker の起動と resume は stroke 方式。worker の dir（`<workspace>/<cap の名前>/<worker の id>/`）を作り、そこで `claude -p --session-id|--resume <id> -- <prompt>` を実行し、stream-json の stdout で結果を受ける
+4. server が起こす worker の `claude -p` は Bash の sandbox を既定で切って起動する（新規・resume とも `--settings {"sandbox":{"enabled":false}}`。config `session.capBashSandbox`、既定 false、true で claude の設定のまま）。理由: 204 の既定は `sandbox.enabled: true` で、sandbox 下の Bash が起動した子は setsid しても、その Bash を持つ claude の終了で消える（実測は server が cap を起こしていた時の cap の Bash の物）
+5. 状態は cap ごとの state.json（`<workspace>/<cap の名前>/state.json`、cap ごと 1 file）に保存する。worker の dir は `<workspace>/<cap の名前>/<worker の id>/`、claude の出力は `<workspace>/<cap の名前>/jsonl/<worker の id>.jsonl`。worker ごとの `tmp/` と `TMPDIR` は無い。起動時の孤児プロセスの回収はしない。`logs/mcp.json`・`logs/system-prompt.md` は worker の dir の `logs/` に残る。配置と state.json の形は `packages/server/README.md`（「workspace レイアウト」「state.json」）
 
 ## 参考実装
 
@@ -54,5 +54,4 @@
 ## 未決
 
 - 認証（center ↔ server）は後回し。desktop ↔ center は Bearer（token か鍵。上記）
-- cap / worker の path 規約の詳細、state.json の schema
 - server を Nuxt（Nitro）に寄せる件は大枠合意済み。`npx bantou` の配布形（Nitro の `.output/`）は実機検証が要る

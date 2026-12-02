@@ -196,7 +196,7 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
 
 - client は center の GraphQL だけを見る。desktop は (a) か (b) のどちらかを使う: (a) 自分の center を使う（「center を起動」を選ぶと、desktop が裏で center を起動する）。(b) の server に IP でつなぐ。(b) の center は desktop と無関係に動く（desktop を閉じても、起動していなくても動く）。desktop は launchd に触らない。
 - (a) は desktop 専用で、IP と port は desktop が自分で決め、center の起動と接続の設定は利用者に見せない（決定 3）。(b) の port は設定で変えられ、既定は 7910 で、基本は固定（2.8）。
-- client から server を見つける方法は IP の指定だけ。port は (b) の port を変えた時だけ入れる（2.8）。mDNS・broadcast などの自動の発見は使わない。なお center が remote の server を見つける仕組み（agent-messenger の broker 経由。`docs/architecture.md` の server の項 3、`packages/center/src/server-link.ts`）は desktop ↔ center の話ではなく、変えない。
+- client から server を見つける方法は IP の指定だけ。port は (b) の port を変えた時だけ入れる（2.8）。mDNS・broadcast などの自動の発見は使わない。なお center が remote の server を見つける仕組み（agent-messenger の broker 経由。`docs/architecture.md` の server の項 2、`packages/center/src/server-link.ts`）は desktop ↔ center の話ではなく、変えない。
 - web は今の BFF の位置づけを未決 #4 で決める。
 - `docs/concept.md` の原則 3（desktop にとって center や server がどこにあるかは関心事ではない）・原則 6（共有できる物は center が持つ）に沿う。(b) の center は desktop から独立して常駐するので、`docs/concept.md` の「desktop と基本は一体」・`docs/architecture.md`・`CLAUDE.md` の「sidecar 同梱」の文の改訂が要る（4 節の段階 G）。
 

@@ -33,7 +33,7 @@ function parseJob(v: unknown): PendingJob | undefined {
   return { kind: o.kind, input: i as unknown as WorkerRunInput };
 }
 
-/** 待っている Job を file に書く（原子的）。ws の token・schema の認証の値が生で入るので本人だけが読める mode（0600）。 */
+/** 待っている Job を file に書く（原子的）。ws の token（2.1.0 の center から来た launch では schema の Authorization の値も）が生で入るので本人だけが読める mode（0600）。 */
 export async function writePending(workspace: string, jobs: Job[]): Promise<number> {
   const items: PendingJob[] = jobs.flatMap((j) => (j.input !== undefined ? [{ kind: j.kind, input: j.input }] : []));
   const path = join(workspace, PENDING_FILE);

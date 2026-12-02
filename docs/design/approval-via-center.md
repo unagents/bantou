@@ -281,7 +281,7 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 | `/mcp`・`/graphql` に入れるか | `mcp` の鍵も入れる（既存の接続を狭めない）。`/graphql` では query・subscription は通り、確定・取り消しの mutation だけ `FORBIDDEN` で断る。`/mcp` に確定の道具は作らない |
 | 範囲が空の center（sidecar の形。`keyRanges` 未設定） | `POST /auth/key` は範囲の外へ 403 のままだが、**desktop の種類で認証済みの呼び出し**（今の token・desktop の鍵・起動元の鍵）が `{"kind":"mcp"}` を要求した時だけ、範囲に関わらず `mcp` の鍵を渡す。権限の低い鍵だけを渡すので何も広げず、利用者の操作も足さない。`desktop` の鍵は、範囲の中の接続元にだけ渡す（今のまま） |
 | 鍵を取る要求の body | `kind` を言う小さな JSON だけを読む。技術上の上限として 1024 byte を超える body は 413（設計の数値ではない）。範囲の外で `Authorization` が無い要求は、body を読まずに 403 |
-| worker の ws の token | 【事実】launch に載る ws の宛先は別 host の server・worker へ渡る。center の token（desktop の種類）をそのまま載せると、別 host の物が確定を呼べてしまい 2 節・4.4 に反する。launch の宛先には center の token から HMAC で作った派生 token（`workerTokenOf`。`schemaTokenOf` と同じ形）を載せる。派生 token は `/ws/worker` だけで通り、`/mcp`・`/graphql`・`/events`・`/auth/key` では通らない。旧い版の server・worker が持つ center の token そのままの接続は、当面 `/ws/worker` だけ受ける（移行。受け口は ws だけ）。protocol の message の形・`packages/server` は変えない |
+| worker の ws の token | 【事実】launch に載る ws の宛先は別 host の server・worker へ渡る。center の token（desktop の種類）をそのまま載せると、別 host の物が確定を呼べてしまい 2 節・4.4 に反する。launch の宛先には center の token から HMAC で作った派生 token（`workerTokenOf`。protocol 2.2.0 で消した `schemaTokenOf` と同じ形だった）を載せる。派生 token は `/ws/worker` だけで通り、`/mcp`・`/graphql`・`/events`・`/auth/key` では通らない。旧い版の server・worker が持つ center の token そのままの接続は、当面 `/ws/worker` だけ受ける（移行。受け口は ws だけ）。protocol の message の形・`packages/server` は変えない |
 | snippet の出し分け | center 側は、2 種類の鍵を渡せる所まで。desktop の画面が出す snippet の出し分けは次のまとまり |
 
 ### 8.3 台帳の細部（実装の前に決めた事。設計の 3.1・5 節の読み）
