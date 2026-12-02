@@ -7,6 +7,7 @@
 //! (Login Items) it stays off: the app only logs that (#17: no new notification).
 
 use crate::log;
+use std::time::Duration;
 
 /// The plist inside the bundle (`launchd/jp.grrow.bantou-center.plist`; its Label is the same without `.plist`).
 pub const PLIST_NAME: &str = "jp.grrow.bantou-center.plist";
@@ -32,29 +33,264 @@ pub fn action_for(status: isize) -> Action {
 }
 
 /// What to do for an agent whose status is enabled: SMAppService can say enabled while launchd has no job
-/// (after `launchctl bootout`), and then nothing would run the center.
+/// (after `launchctl bootout`), or while launchd's job can no longer be spawned (after the app was replaced by
+/// another version, see `JobHealth::Broken`). In both cases nothing would run the center.
 #[derive(Debug, PartialEq, Eq)]
 pub enum EnabledAction {
-    /// The job is in launchd: leave it to launchd's instance.
+    /// The job is in launchd and not broken: leave it to launchd's instance.
     Keep,
-    /// No job in launchd: unregister, then register again to put it back.
+    /// No job in launchd, or a broken one: bootout, unregister, then register again to put it back.
     Reload,
 }
 
-pub fn action_for_enabled(job_in_launchd: bool) -> EnabledAction {
-    if job_in_launchd {
-        EnabledAction::Keep
-    } else {
-        EnabledAction::Reload
+pub fn action_for_enabled(health: &JobHealth) -> EnabledAction {
+    match health {
+        JobHealth::Missing | JobHealth::Broken => EnabledAction::Reload,
+        JobHealth::Running | JobHealth::ExitedOk | JobHealth::Other => EnabledAction::Keep,
     }
 }
 
-/// After the re-register: launchd only runs the center when the job is in it now.
-pub fn registration_after_reload(reregistered: bool, job_in_launchd: bool) -> Registration {
-    if reregistered && job_in_launchd {
+/// After the re-register: launchd only runs the center when the job is in it now and started.
+pub fn registration_after_reload(reregistered: bool, job_started: bool) -> Registration {
+    if reregistered && job_started {
         Registration::Launchd
     } else {
         Registration::NotLaunchd
+    }
+}
+
+/// The job's own lines of `launchctl print gui/<uid>/<label>` (the first level inside the outer `{ }`; the
+/// sub-sections such as `endpoints = { … }` have `state` lines of their own and are skipped).
+#[derive(Debug, Default, PartialEq, Eq, Clone)]
+pub struct JobPrint {
+    /// `state = running` / `not running` / `spawn scheduled` / `spawn failed` …
+    pub state: Option<String>,
+    /// `job state = spawn failed` (a separate line launchd adds when the spawn failed).
+    pub job_state: Option<String>,
+    /// The number of `last exit code = 78: EX_CONFIG`; `None` for `(never exited)` or no line.
+    pub last_exit_code: Option<i64>,
+    /// The items of `properties = keepalive | runatload | needs LWCR update`.
+    pub properties: Vec<String>,
+}
+
+/// The property launchd sets when the job's launch constraint (LWCR) no longer fits the binary and it asked BTM to
+/// repair it (2026-12-02, mac200, macOS 15.7.3: after the app was replaced, the job keeps the old BTM item).
+pub const NEEDS_LWCR_UPDATE: &str = "needs LWCR update";
+
+impl JobPrint {
+    pub fn needs_lwcr_update(&self) -> bool {
+        self.properties.iter().any(|p| p == NEEDS_LWCR_UPDATE)
+    }
+
+    pub fn spawn_failed(&self) -> bool {
+        self.state.as_deref() == Some("spawn failed") || self.job_state.as_deref() == Some("spawn failed")
+    }
+
+    /// One line for the log.
+    pub fn summary(&self) -> String {
+        let code = self.last_exit_code.map(|c| c.to_string()).unwrap_or_else(|| "-".to_string());
+        format!(
+            "state = {}, job state = {}, last exit code = {code}, properties = {}",
+            self.state.as_deref().unwrap_or("-"),
+            self.job_state.as_deref().unwrap_or("-"),
+            if self.properties.is_empty() { "-".to_string() } else { self.properties.join(" | ") }
+        )
+    }
+}
+
+pub fn parse_print(output: &str) -> JobPrint {
+    let mut job = JobPrint::default();
+    let mut depth = 0usize;
+    for line in output.lines().map(str::trim) {
+        if line.starts_with('}') {
+            depth = depth.saturating_sub(1);
+            continue;
+        }
+        if depth == 1 {
+            if let Some((key, value)) = line.split_once(" = ") {
+                let value = value.trim();
+                match key.trim() {
+                    "state" if job.state.is_none() => job.state = Some(value.to_string()),
+                    "job state" if job.job_state.is_none() => job.job_state = Some(value.to_string()),
+                    "last exit code" if job.last_exit_code.is_none() => {
+                        let digits: String = value
+                            .chars()
+                            .enumerate()
+                            .take_while(|(i, c)| c.is_ascii_digit() || (*i == 0 && *c == '-'))
+                            .map(|(_, c)| c)
+                            .collect();
+                        job.last_exit_code = digits.parse().ok();
+                    }
+                    "properties" if job.properties.is_empty() => {
+                        job.properties = value.split('|').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if line.ends_with('{') {
+            depth += 1;
+        }
+    }
+    job
+}
+
+/// How launchd's job is, from `launchctl print` (`None`: the print failed, the job is not in launchd).
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum JobHealth {
+    /// Not in launchd.
+    Missing,
+    /// `state = running`.
+    Running,
+    /// Not running, `last exit code = 0` (after "stop", after it yielded the port).
+    ExitedOk,
+    /// `needs LWCR update` in the properties, or `spawn failed`: launchd cannot spawn the binary (Launch Constraint
+    /// Violation after the app was replaced) and does not recover by itself.
+    Broken,
+    /// Anything else (spawn scheduled, an exit code other than 0, never exited, output not readable): left as today.
+    Other,
+}
+
+/// Precedence: running wins over everything; then the broken signs (even with `last exit code = 0`, the next spawn
+/// would fail); then exit 0. Output that can not be read is `Other` (not reloaded on a guess).
+pub fn job_health(print: Option<&str>) -> JobHealth {
+    let Some(output) = print else { return JobHealth::Missing };
+    let job = parse_print(output);
+    if job.state.as_deref() == Some("running") {
+        JobHealth::Running
+    } else if job.needs_lwcr_update() || job.spawn_failed() {
+        JobHealth::Broken
+    } else if job.last_exit_code == Some(0) {
+        JobHealth::ExitedOk
+    } else {
+        JobHealth::Other
+    }
+}
+
+/// The waits of `reload_and_verify`. launchd asks BTM for the repair about 10 s after the first failed spawn.
+#[derive(Debug, Clone, Copy)]
+pub struct ReloadTiming {
+    /// Between two `launchctl print`.
+    pub poll: Duration,
+    /// How long the first reload is watched (for the start, or for `needs LWCR update`).
+    pub first_window: Duration,
+    /// After `needs LWCR update` is seen, before the second reload: BTM writes the new item.
+    pub settle: Duration,
+    /// How long the second reload is watched.
+    pub second_window: Duration,
+}
+
+pub const RELOAD_TIMING: ReloadTiming = ReloadTiming {
+    poll: Duration::from_secs(1),
+    first_window: Duration::from_secs(30),
+    settle: Duration::from_secs(3),
+    second_window: Duration::from_secs(20),
+};
+
+/// What one look at the job after a reload says.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Watch {
+    /// Running, or exited with 0 (launchd's instance yielded the port to another center): done.
+    Started,
+    /// `needs LWCR update`: launchd asked BTM to repair the item; only a new bootout + register uses it.
+    RepairRequested,
+    /// Not yet; look again (until the window ends).
+    Wait,
+}
+
+pub fn watch_step(health: JobHealth, print: Option<&str>) -> Watch {
+    match health {
+        JobHealth::Running | JobHealth::ExitedOk => Watch::Started,
+        _ if print.map(|o| parse_print(o).needs_lwcr_update()).unwrap_or(false) => Watch::RepairRequested,
+        _ => Watch::Wait,
+    }
+}
+
+/// The result of `reload_and_verify`.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct ReloadResult {
+    /// The (last) register succeeded.
+    pub reregistered: bool,
+    /// The job started (running, or exited with 0).
+    pub started: bool,
+    /// How many reloads were done (1 or 2).
+    pub attempts: u8,
+}
+
+/// Watches the job for `window`: the end state and the last output.
+fn watch(
+    window: Duration,
+    poll: Duration,
+    print: &mut dyn FnMut() -> Option<String>,
+    sleep: &mut dyn FnMut(Duration),
+) -> (Watch, Option<String>) {
+    let mut waited = Duration::ZERO;
+    loop {
+        let out = print();
+        let step = watch_step(job_health(out.as_deref()), out.as_deref());
+        if step != Watch::Wait || waited >= window {
+            return (step, out);
+        }
+        sleep(poll);
+        waited += poll;
+    }
+}
+
+/// The reload of a missing or broken job, and the check that launchd starts it (without launchd: `print` is
+/// `launchctl print` (`None` = failed), `reload` is bootout + unregister + register (`Err` = register failed)).
+///
+/// After the app was replaced, the first spawn always fails (Launch Constraint Violation: the BTM item still has the
+/// old binary's constraint); launchd then asks BTM to repair it (`needs LWCR update`), but keeps the old item, so
+/// only one more reload uses the repaired one. At most 2 reloads; after the second, nothing more (the log says why).
+pub fn reload_and_verify(
+    timing: ReloadTiming,
+    print: &mut dyn FnMut() -> Option<String>,
+    reload: &mut dyn FnMut() -> Result<(), String>,
+    sleep: &mut dyn FnMut(Duration),
+    log: &mut dyn FnMut(&str),
+) -> ReloadResult {
+    if let Err(why) = reload() {
+        log(&format!("launchd に載せ直せない: {why}"));
+        return ReloadResult { reregistered: false, started: false, attempts: 1 };
+    }
+    let (first, out) = watch(timing.first_window, timing.poll, print, sleep);
+    match first {
+        Watch::Started => return ReloadResult { reregistered: true, started: true, attempts: 1 },
+        Watch::RepairRequested => {
+            log(&format!(
+                "載せ直した job が起動しない（{}）。launchd が BTM に LWCR の修復を求めた。{} 秒待って、もう 1 度載せ直す",
+                summary_of(out.as_deref()),
+                timing.settle.as_secs()
+            ));
+            sleep(timing.settle);
+        }
+        Watch::Wait => log(&format!(
+            "載せ直した job が {} 秒の内に起動しない（{}）。もう 1 度載せ直す",
+            timing.first_window.as_secs(),
+            summary_of(out.as_deref())
+        )),
+    }
+    if let Err(why) = reload() {
+        log(&format!("launchd に載せ直せない（2 回目）: {why}"));
+        return ReloadResult { reregistered: false, started: false, attempts: 2 };
+    }
+    let (second, out) = watch(timing.second_window, timing.poll, print, sleep);
+    if second == Watch::Started {
+        log("2 回目の載せ直しで job が起動した");
+        return ReloadResult { reregistered: true, started: true, attempts: 2 };
+    }
+    log(&format!(
+        "2 回載せ直しても launchd の job が起動しない（{}）。原因は launch constraint の不一致（Launch Constraint Violation。\
+         BTM の項目が入れ替える前の binary の物のまま）と見る。これ以上は載せ直さない",
+        summary_of(out.as_deref())
+    ));
+    ReloadResult { reregistered: true, started: false, attempts: 2 }
+}
+
+fn summary_of(print: Option<&str>) -> String {
+    match print {
+        Some(o) => parse_print(o).summary(),
+        None => "launchd に job が無い".to_string(),
     }
 }
 
@@ -120,17 +356,28 @@ fn launchd_target() -> String {
     format!("gui/{uid}/{}", PLIST_NAME.trim_end_matches(".plist"))
 }
 
-/// Whether launchd has the job: only the exit status of `launchctl print gui/<uid>/<label>` (output unused).
+/// The output of `launchctl print gui/<uid>/<label>`; `None` when it fails (launchd has no such job).
 #[cfg(target_os = "macos")]
-fn job_in_launchd() -> bool {
+fn print_job() -> Option<String> {
     use std::process::{Command, Stdio};
-    Command::new("launchctl")
-        .args(["print", &launchd_target()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    let out = Command::new("launchctl").args(["print", &launchd_target()]).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `launchctl bootout gui/<uid>/<label>`: takes the job out of launchd (in the user's own gui domain, no
+/// authentication). `Err` is the reason for the log (also when the job was not there).
+#[cfg(target_os = "macos")]
+fn bootout() -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let out = Command::new("launchctl")
+        .args(["bootout", &launchd_target()])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("launchctl を実行できない: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!("{} {}", out.status, String::from_utf8_lossy(&out.stderr).trim()))
 }
 
 /// Whether launchd's instance runs now. Anything unreadable counts as not running: the kickstart that follows
@@ -185,26 +432,36 @@ pub fn ensure_registered() -> Registration {
     log::line(&format!("launchd の登録の状態: {status:?}"));
     match action_for(status.0) {
         Action::Nothing => {
-            if action_for_enabled(job_in_launchd()) == EnabledAction::Keep {
+            let health = job_health(print_job().as_deref());
+            if action_for_enabled(&health) == EnabledAction::Keep {
                 log::line("launchd に登録済み");
                 return Registration::Launchd;
             }
-            log::line("launchd に job が無い。登録を外して載せ直す");
-            if let Err(e) = unsafe { service.unregisterAndReturnError() } {
-                log::line(&format!("launchd の登録を外せない: {}", e.localizedDescription()));
-            }
-            let reregistered = match unsafe { service.registerAndReturnError() } {
-                Ok(()) => true,
-                Err(e) => {
-                    log::line(&format!("launchd に載せ直せない: {}", e.localizedDescription()));
-                    false
-                }
-            };
-            let reg = registration_after_reload(reregistered, job_in_launchd());
+            log::line(if health == JobHealth::Missing {
+                "launchd に job が無い。登録を外して載せ直す"
+            } else {
+                "launchd の job が壊れている（needs LWCR update か spawn failed）。bootout して載せ直す"
+            });
+            let result = reload_and_verify(
+                RELOAD_TIMING,
+                &mut print_job,
+                &mut || {
+                    if let Err(why) = bootout() {
+                        log::line(&format!("launchctl bootout: {why}"));
+                    }
+                    if let Err(e) = unsafe { service.unregisterAndReturnError() } {
+                        log::line(&format!("launchd の登録を外せない: {}", e.localizedDescription()));
+                    }
+                    unsafe { service.registerAndReturnError() }.map_err(|e| e.localizedDescription().to_string())
+                },
+                &mut std::thread::sleep,
+                &mut |l: &str| log::line(l),
+            );
+            let reg = registration_after_reload(result.reregistered, result.started);
             if reg == Registration::Launchd {
                 log::line("launchd に載せ直した");
             } else {
-                log::line("launchd に job が無いまま。自分で center を起こす");
+                log::line("launchd の job が動かないまま。自分で center を起こす");
             }
             reg
         }
@@ -245,8 +502,226 @@ mod tests {
 
     #[test]
     fn enabled_agent_without_a_launchd_job_is_reloaded() {
-        assert_eq!(action_for_enabled(true), EnabledAction::Keep);
-        assert_eq!(action_for_enabled(false), EnabledAction::Reload);
+        assert_eq!(action_for_enabled(&JobHealth::Missing), EnabledAction::Reload);
+        assert_eq!(action_for_enabled(&JobHealth::Broken), EnabledAction::Reload);
+        // A job that works is left alone (as before): running, or exited with 0 (stopped, yielded the port).
+        assert_eq!(action_for_enabled(&JobHealth::Running), EnabledAction::Keep);
+        assert_eq!(action_for_enabled(&JobHealth::ExitedOk), EnabledAction::Keep);
+        assert_eq!(action_for_enabled(&JobHealth::Other), EnabledAction::Keep);
+    }
+
+    /// The job's part of `launchctl print`, shaped like the real output (one tab per level, sub-sections in braces).
+    fn print_of(state: &str, extra: &str, properties: &str) -> String {
+        format!(
+            "gui/501/jp.grrow.bantou-center = {{\n\tactive count = 0\n\tpath = /Applications/bantou-center.app/Contents/Library/LaunchAgents/jp.grrow.bantou-center.plist\n\ttype = LaunchAgent\n\tstate = {state}\n\n\tprogram = /Applications/bantou-center.app/Contents/MacOS/bantou-center-app\n\tdefault environment = {{\n\t\tPATH => /usr/bin:/bin:/usr/sbin:/sbin\n\t}}\n\tendpoints = {{\n\t\tstate = running\n\t\tjob state = running\n\t}}\n{extra}\n\tdomain = gui/501 [100003]\n\tspawn type = background (5)\n\n\tproperties = {properties}\n}}\n"
+        )
+    }
+
+    /// What mac200 showed after the app was replaced (2026-12-02, macOS 15.7.3): spawn failed, exit 78, needs LWCR update.
+    fn broken_print() -> String {
+        print_of(
+            "not running",
+            "\tjob state = spawn failed\n\tlast exit code = 78: EX_CONFIG\n",
+            "keepalive | runatload | inferred program | needs LWCR update",
+        )
+    }
+
+    #[test]
+    fn print_is_read_from_the_job_s_own_lines() {
+        let job = parse_print(&broken_print());
+        assert_eq!(job.state.as_deref(), Some("not running"));
+        // Not the `job state = running` of the endpoints section.
+        assert_eq!(job.job_state.as_deref(), Some("spawn failed"));
+        assert_eq!(job.last_exit_code, Some(78));
+        assert!(job.needs_lwcr_update());
+        assert!(job.spawn_failed());
+        assert!(job.summary().contains("last exit code = 78"));
+        assert!(job.summary().contains("needs LWCR update"));
+
+        let ok = parse_print(&print_of("not running", "\tlast exit code = 0\n", "keepalive | runatload | inferred program"));
+        assert_eq!(ok.last_exit_code, Some(0));
+        assert_eq!(ok.job_state, None);
+        assert!(!ok.needs_lwcr_update());
+        assert_eq!(ok.properties, vec!["keepalive", "runatload", "inferred program"]);
+
+        let never = parse_print(&print_of("spawn scheduled", "\tlast exit code = (never exited)\n", "runatload"));
+        assert_eq!(never.last_exit_code, None);
+        assert_eq!(never.state.as_deref(), Some("spawn scheduled"));
+        // A sub-section's `state = running` under a job that does not run.
+        assert_eq!(parse_print(&print_of("not running", "", "keepalive")).state.as_deref(), Some("not running"));
+        // Only exactly `needs LWCR update` counts.
+        assert!(!parse_print(&print_of("not running", "", "keepalive | needs LWCR updates")).needs_lwcr_update());
+    }
+
+    #[test]
+    fn broken_or_empty_output_reads_as_nothing() {
+        assert_eq!(parse_print(""), JobPrint::default());
+        assert_eq!(parse_print("Could not find service \"jp.grrow.bantou-center\" in domain for user gui: 501\n"), JobPrint::default());
+        // Lines outside any `{ }` are not the job's.
+        assert_eq!(parse_print("\tstate = spawn failed\n\tproperties = needs LWCR update\n"), JobPrint::default());
+        // Cut off in the middle: what was read is kept, nothing more.
+        let cut = parse_print("gui/501/jp.grrow.bantou-center = {\n\tstate = not running\n\tlast exit code = 7");
+        assert_eq!(cut.state.as_deref(), Some("not running"));
+        assert_eq!(cut.last_exit_code, Some(7));
+        assert_eq!(parse_print("gui/501/x = {\n\tlast exit code = EX_CONFIG\n}\n").last_exit_code, None);
+        assert_eq!(job_health(Some("garbage")), JobHealth::Other);
+        assert_eq!(job_health(Some("")), JobHealth::Other);
+    }
+
+    #[test]
+    fn health_of_each_combination() {
+        assert_eq!(job_health(None), JobHealth::Missing);
+        // The state seen on mac200, and each sign on its own.
+        assert_eq!(job_health(Some(&broken_print())), JobHealth::Broken);
+        assert_eq!(job_health(Some(&print_of("not running", "", "keepalive | needs LWCR update"))), JobHealth::Broken);
+        assert_eq!(job_health(Some(&print_of("not running", "\tjob state = spawn failed\n", "keepalive"))), JobHealth::Broken);
+        assert_eq!(job_health(Some(&print_of("spawn failed", "", "keepalive"))), JobHealth::Broken);
+        // Exit 78 alone (without the signs) is not taken as broken.
+        assert_eq!(job_health(Some(&print_of("not running", "\tlast exit code = 78: EX_CONFIG\n", "keepalive"))), JobHealth::Other);
+        // Working jobs.
+        assert_eq!(job_health(Some(&print_of("running", "\tpid = 4242\n", "keepalive | runatload"))), JobHealth::Running);
+        assert_eq!(job_health(Some(&print_of("not running", "\tlast exit code = 0\n", "keepalive"))), JobHealth::ExitedOk);
+        // Running wins over the signs; the signs win over exit 0 (the next spawn would fail).
+        assert_eq!(
+            job_health(Some(&print_of("running", "\tjob state = spawn failed\n", "keepalive | needs LWCR update"))),
+            JobHealth::Running
+        );
+        assert_eq!(
+            job_health(Some(&print_of("not running", "\tlast exit code = 0\n", "keepalive | needs LWCR update"))),
+            JobHealth::Broken
+        );
+        assert_eq!(job_health(Some(&print_of("not running", "\tlast exit code = 1\n", "keepalive"))), JobHealth::Other);
+        assert_eq!(job_health(Some(&print_of("spawn scheduled", "\tlast exit code = (never exited)\n", "runatload"))), JobHealth::Other);
+    }
+
+    /// Replays a sequence of `launchctl print` results through `reload_and_verify`, without launchd.
+    struct Replay {
+        prints: Vec<Option<String>>,
+        reloads: Vec<Result<(), String>>,
+        reload_count: usize,
+        slept: Duration,
+        lines: Vec<String>,
+    }
+
+    impl Replay {
+        fn new(prints: Vec<Option<String>>, reloads: Vec<Result<(), String>>) -> Self {
+            Replay { prints, reloads, reload_count: 0, slept: Duration::ZERO, lines: vec![] }
+        }
+
+        fn run(&mut self) -> ReloadResult {
+            let prints = std::cell::RefCell::new(std::mem::take(&mut self.prints).into_iter());
+            let last = std::cell::RefCell::new(None::<String>);
+            let reloads = std::mem::take(&mut self.reloads);
+            let (mut count, mut slept, mut lines) = (0usize, Duration::ZERO, vec![]);
+            let result = reload_and_verify(
+                RELOAD_TIMING,
+                // After the listed prints, the last one stays (launchd does not change any more).
+                &mut || match prints.borrow_mut().next() {
+                    Some(p) => {
+                        *last.borrow_mut() = p.clone();
+                        p
+                    }
+                    None => last.borrow().clone(),
+                },
+                &mut || {
+                    count += 1;
+                    reloads.get(count - 1).cloned().unwrap_or(Ok(()))
+                },
+                &mut |d| slept += d,
+                &mut |l| lines.push(l.to_string()),
+            );
+            self.reload_count = count;
+            self.slept = slept;
+            self.lines = lines;
+            result
+        }
+    }
+
+    fn running() -> Option<String> {
+        Some(print_of("running", "\tpid = 4242\n", "keepalive | runatload"))
+    }
+
+    #[test]
+    fn a_reload_that_starts_is_done_once() {
+        let mut r = Replay::new(vec![None, running()], vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 1 });
+        assert_eq!(r.reload_count, 1);
+        assert_eq!(r.slept, Duration::from_secs(1));
+        assert!(r.lines.is_empty());
+        // Exited with 0 (launchd's instance yielded the port to another center): started, no second reload.
+        let mut r = Replay::new(vec![Some(print_of("not running", "\tlast exit code = 0\n", "keepalive"))], vec![]);
+        assert_eq!(r.run().attempts, 1);
+        assert_eq!(r.reload_count, 1);
+    }
+
+    #[test]
+    fn after_the_lwcr_repair_the_job_is_reloaded_once_more() {
+        // mac200: the first spawn fails, about 10 s later launchd asks for the repair, the second reload starts.
+        let violation = Some(print_of("spawn scheduled", "\tlast exit code = (never exited)\n", "keepalive | runatload"));
+        let mut prints = vec![violation; 10];
+        prints.push(Some(broken_print()));
+        prints.push(None);
+        prints.push(running());
+        let mut r = Replay::new(prints, vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: true, attempts: 2 });
+        assert_eq!(r.reload_count, 2);
+        // 10 polls, the settle, 1 poll.
+        assert_eq!(r.slept, Duration::from_secs(10 + 3 + 1));
+        assert!(r.lines[0].contains("LWCR の修復を求めた"));
+        assert!(r.lines[0].contains("last exit code = 78"));
+        assert!(r.lines[1].contains("2 回目の載せ直しで job が起動した"));
+    }
+
+    #[test]
+    fn a_second_failure_ends_with_the_cause_in_the_log() {
+        let mut r = Replay::new(vec![Some(broken_print())], vec![]);
+        assert_eq!(r.run(), ReloadResult { reregistered: true, started: false, attempts: 2 });
+        assert_eq!(r.reload_count, 2);
+        // No wait for the window: the repair sign ends each watch at once (settle only).
+        assert_eq!(r.slept, RELOAD_TIMING.settle);
+        let last = r.lines.last().unwrap();
+        assert!(last.contains("Launch Constraint Violation"));
+        assert!(last.contains("needs LWCR update"));
+        assert!(last.contains("これ以上は載せ直さない"));
+        assert_eq!(registration_after_reload(true, false), Registration::NotLaunchd);
+    }
+
+    #[test]
+    fn a_job_that_never_starts_is_reloaded_once_more_after_the_window_and_then_left() {
+        // No sign at all, the job never comes back: both windows are waited out, 2 reloads, no more.
+        let mut r = Replay::new(vec![None], vec![]);
+        let result = r.run();
+        assert_eq!(result, ReloadResult { reregistered: true, started: false, attempts: 2 });
+        assert_eq!(r.reload_count, 2);
+        assert_eq!(r.slept, RELOAD_TIMING.first_window + RELOAD_TIMING.second_window);
+        assert!(r.lines[0].contains("30 秒の内に起動しない"));
+        assert!(r.lines[0].contains("launchd に job が無い"));
+        assert!(r.lines[1].contains("これ以上は載せ直さない"));
+    }
+
+    #[test]
+    fn a_failed_register_is_not_retried() {
+        let mut r = Replay::new(vec![running()], vec![Err("Operation not permitted".into())]);
+        assert_eq!(r.run(), ReloadResult { reregistered: false, started: false, attempts: 1 });
+        assert_eq!(r.reload_count, 1);
+        assert!(r.lines[0].contains("Operation not permitted"));
+        // The second register fails.
+        let mut r = Replay::new(vec![Some(broken_print())], vec![Ok(()), Err("denied".into())]);
+        assert_eq!(r.run(), ReloadResult { reregistered: false, started: false, attempts: 2 });
+        assert!(r.lines.last().unwrap().contains("2 回目"));
+    }
+
+    #[test]
+    fn watch_step_of_each_state() {
+        let b = broken_print();
+        assert_eq!(watch_step(JobHealth::Running, None), Watch::Started);
+        assert_eq!(watch_step(JobHealth::ExitedOk, None), Watch::Started);
+        assert_eq!(watch_step(JobHealth::Broken, Some(&b)), Watch::RepairRequested);
+        // spawn failed without the repair sign: wait for it (launchd asks for it about 10 s later).
+        let failed = print_of("not running", "\tjob state = spawn failed\n", "keepalive");
+        assert_eq!(watch_step(job_health(Some(&failed)), Some(&failed)), Watch::Wait);
+        assert_eq!(watch_step(JobHealth::Missing, None), Watch::Wait);
+        assert_eq!(watch_step(JobHealth::Other, Some("")), Watch::Wait);
     }
 
     #[test]
