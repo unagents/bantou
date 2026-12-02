@@ -5,7 +5,8 @@
 
 /**
  * 1 行の文字を引数の配列に分ける。
- * - 空白（スペース・タブ・改行）で区切る。続く空白は 1 つの区切り。
+ * - 空白（スペース・タブ・改行。shell と同じく ASCII の space・tab・LF・CR だけ）で区切る。続く空白は 1 つの区切り。
+ *   全角の空白（U+3000）・NBSP 等は区切りでなく引数の中の文字（`--append-system-prompt あ　い` → ["--append-system-prompt", "あ　い"]）。
  * - '…' と "…" で囲んだ所は、中の空白ともう一方の引用符をそのまま含めて 1 つの引数の一部にする（`--settings '{"a":1}'` → ["--settings", "{\"a\":1}"]）。
  *   囲みの前後に空白無しで続く文字は同じ引数につながる（`--x="a b"` → ["--x=a b"]）。`''`・`""` は空の引数 1 つ。
  * - `\` は特別扱いしない（そのままの文字）。
@@ -28,7 +29,7 @@ export function splitWorkerArgs(text: string): string[] {
     if (ch === "'" || ch === '"') {
       quote = ch;
       started = true;
-    } else if (/\s/.test(ch)) {
+    } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
       if (started) out.push(cur);
       cur = "";
       started = false;

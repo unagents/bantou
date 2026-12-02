@@ -10,6 +10,15 @@ test("splitWorkerArgs: 空白（スペース・タブ・改行、続く空白）
   assert.deepEqual(splitWorkerArgs("  --a 1\t--b\n2   --c  "), ["--a", "1", "--b", "2", "--c"]);
 });
 
+test("splitWorkerArgs: 区切りは ASCII の空白（space・tab・LF・CR）だけ。全角の空白（U+3000）・NBSP は引数の中の文字として残る", () => {
+  assert.deepEqual(splitWorkerArgs("--a\r\n1\r--b"), ["--a", "1", "--b"]);
+  assert.deepEqual(splitWorkerArgs("--append-system-prompt あ\u3000い"), ["--append-system-prompt", "あ\u3000い"]);
+  assert.deepEqual(splitWorkerArgs("--x a\u00a0b"), ["--x", "a\u00a0b"]);
+  assert.deepEqual(splitWorkerArgs("\u3000"), ["\u3000"]);
+  assert.deepEqual(splitWorkerArgs("\u00a0 \u2003"), ["\u00a0", "\u2003"]);
+  assert.deepEqual(splitWorkerArgs("a\u000bb\u000cc"), ["a\u000bb\u000cc"]);
+});
+
 test("splitWorkerArgs: '…'・\"…\" で囲んだ所は 1 つの引数（中の空白・もう一方の引用符はそのまま）。`--settings '{\"a\":1}'` は値 1 つ", () => {
   assert.deepEqual(splitWorkerArgs(`--settings '{"a":1}'`), ["--settings", `{"a":1}`]);
   assert.deepEqual(splitWorkerArgs(`--settings '{"a": 1, "b": [1, 2]}' --verbose`), ["--settings", `{"a": 1, "b": [1, 2]}`, "--verbose"]);
