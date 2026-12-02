@@ -10,8 +10,8 @@ claude を headless（`claude -p`）で起動する常駐プロセス。messenge
 - bantou-desktop（`../desktop/`）など任意の messenger peer からの指示を受ける。
 - 実行モデルの全体は [`../../docs/architecture.md`](../../docs/architecture.md)。要約は次の通り。
   - 同一 worker への指示は直列。別の worker は並行して走る。
-  - 状態は path 直下の `state.json` に残す。
-  - 起動時に、前回の実行が残した孤児 claude プロセスを回収する。
+  - worker の記録は cap ごとの `state.json`（`<workspace>/<cap の名前>/state.json`）に残す。
+  - 起動時に、前回の実行が残した claude プロセスの回収はしない。
   - 実行方式は差し替え口（`AgentRunner`）で抽象化。claudep 方式（Agent SDK）は interface のみで未実装。
 
 ## 起動方法
@@ -105,11 +105,19 @@ npx bantou --config <path>
   broker.json                        broker の状態ファイル
   centers.json                       center の居場所の覚え（center の名前ごとの最新の候補。0600）
   pending-jobs.json                  自己更新の再起動をまたぐ queue の待ち（在る時だけ。0600）
-  workers/<worker-id>/               worker の path。構成は cap と同じ
+  <cap の名前>/                      cap の path（cap の名前 = launch の parent-id）
+    state.json                       その cap の worker の記録（worker ごとに 1 項目。server が書く・読む。0600）
+    jsonl/<worker-id>.jsonl          worker の claude の生出力（起こし直しでも同じ file に追記）
+    <worker-id>/                     worker の dir（claude の cwd。起こし直しも同じ dir）
+      logs/mcp.json                  worker の MCP 設定（0600）
+      logs/system-prompt.md          worker の system prompt
 ```
 
-- 起動時に `<workspace>/caps` と `<workspace>/workers` が無ければ作る。
-- `worker_id` は `[A-Za-z0-9_-]+`。
+- 起動時に `<workspace>` が無ければ作る。cap の path・worker の dir・`jsonl/` は launch の時に作る。
+- cap の名前（launch の `parent-id`）は `[A-Za-z0-9_-]+`。合わない launch は launch として扱わず無視する（log: `無視(parent-id が cap の名前の形でない)`）。cap の名前は重ならない前提で、重なりの手当ては無い。
+- `worker_id` は `w-<hex 10 桁>`（`[A-Za-z0-9_-]+`）。
+- server は worker に `TMPDIR` を渡さず、`tmp/` も作らない（server の env の `TMPDIR` は、他の env と同じくそのまま通る）。
+- 旧い配置（`<workspace>/workers/<worker-id>/`）の worker は新しい配置へ移さない。その worker への reply は「session-id の worker が無い」として無視し、`pending-jobs.json` の旧い path の待ちは捨てる。旧い `workers/` は消さない。
 - `repo` を指定した指示では、path を git repo として扱う。path が無ければ clone、`.git` があれば fetch、`.git` が無い既存 path はエラー。clone 後は `.git/info/exclude` に `state.json`・`logs/`・`tmp/` を追記する。
 - 既存の `.git` がある場合は `fetch` だけ行う。`repo` / `branch` の違いは検知しない。
 
@@ -139,38 +147,46 @@ npx bantou --config <path>
 |---|---|---|
 | `bash` | `action`（今は `rm` のみ）、`paths`（1..100 件、各 1024 文字まで）、`recursive?` | `{"removed":["..."],"skipped":[{"path":"...","reason":"..."}]}` |
 - `bash`（cap と worker の両方に載る。cap / worker の起動時に `--allowedTools mcp__bantou__bash` も付く）: Bash の `rm -rf` が permission 分類器に止まる問題を、範囲を server が保証する tool で避ける。任意のシェル文字列は受けず、`action` は handler 表（今は `rm`）で引く。未知の `action` と引数の形の不正（件数・長さ・型）だけ `isError`。全部拒否でも `isError` にせず `skipped` に理由を返す。
-  - 範囲: 呼び出し元の自分の path 配下だけ（worker は `workers/<worker_id>/`）。`paths` は自分の path からの相対。
-  - 拒否: 絶対パス・`~`・`..`・バックスラッシュ・NUL、path そのもの（`.` や空）、`state.json` と `logs/`（`./`・末尾 `/`・大文字小文字違いも。symlink を解決した後も判定）、realpath が範囲外のもの、他の cap の worker、worker から `worker:` 接頭辞。
+  - 範囲: 呼び出し元の worker の dir（`<workspace>/<cap の名前>/<worker_id>/`）配下だけ。worker の dir は、header の `worker_id` で cap の `state.json` の記録を引いて決める（記録の無い worker は全部拒否）。`paths` は worker の dir からの相対。cap の `state.json`・`jsonl/` は worker の dir の外なので消せない。
+  - 拒否: 絶対パス・`~`・`..`・バックスラッシュ・NUL、path そのもの（`.` や空）、`logs/`（`./`・末尾 `/`・大文字小文字違いも。symlink を解決した後も判定）、realpath が範囲外のもの、他の worker の dir、worker から `worker:` 接頭辞。
   - symlink は辿らず link 自体を消す。親が範囲外を指す symlink は拒否。dir は `recursive: true` の時だけ消し、再帰削除でも symlink は辿らない。削除の直前に lstat と親の realpath を取り直す（検査の後で変わっていたら消さない）。
-  - 前提（認証）: 呼び出し元は header `x-bantou-worker-id` だけで識別し、認証は無い（MCP の認証は全体で後回し）。127.0.0.1 の `/mcp` に curl できる worker が `worker_id` を偽ると、その worker の path を `bash` の `rm` で消せる。偽装でも `logs/` と `state.json` は消せない（範囲の判定で常に拒否）。将来 MCP に起動ごとの token を入れる時は `bash` も対象にする。
-  - `TMPDIR`: 起動のたび（resume でも）に `<path>/tmp` を無ければ mode 700 で作り（在れば何もしない。symlink・file なら消して作り直す）、claude の env `TMPDIR` に渡す（`session.env` では上書きできない）。`tmp` は `bash` の `rm` の範囲内。
+  - 前提（認証）: 呼び出し元は header `x-bantou-worker-id` だけで識別し、認証は無い（MCP の認証は全体で後回し）。127.0.0.1 の `/mcp` に curl できる worker が `worker_id` を偽ると、その worker の path を `bash` の `rm` で消せる。偽装でも `logs/` と cap の `state.json` は消せない（範囲の判定で常に拒否）。将来 MCP に起動ごとの token を入れる時は `bash` も対象にする。
 
 ## center の居場所（worker の tracker の宛先）
 
 worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書く。宛先は center が申告する（bantou protocol 2.1.0 の `center` = `hosts`・`port`・`token`。設計は `docs/design/protocol-center-endpoint.md`）。
 
 - 覚え方: center の名前（message の送り主）ごとに最新の `center` を 1 個（`<workspace>/centers.json`。再起動をまたぐ）。launch の `center` と `center-info` のどちらで来ても置き換える。`center` の無い launch（旧い center）を受けたら、その center の覚えを消す。形が崩れた `center` の launch は捨てず、log を 1 行出して、`center` の無い launch と同じに扱う（`ws` で動かす）。名前が空の送り主の物は覚えない。
-- 繋ぎ方: tracker は繋ぐたびに「覚えている最新の候補 → その worker の `state.json` の候補 → 無ければ launch の `ws` 1 個」を使う。候補の全部へ同時に ws を開き、最初に開いた 1 本を使って残りを閉じる。開けなかった候補は 5 秒ごとに試し直す（上限は無い）。覚えが置き換わると、動いている worker の tracker は、使っている宛先が新しい候補に無ければその接続を閉じて、すぐ新しい候補で繋ぎ直す（log: `tracker: 候補が置き換わったので繋ぎ直す`）。「全部に繋げない」は、1 巡で開いた試行が全部終わった時点で見る（返らない候補の OS の待ちは待たない）。answer / approve / reject の起こし直しも同じ（旧い `state.json` は、reply の送り主を center の名前として使う）。
+- 繋ぎ方: tracker は繋ぐたびに「覚えている最新の候補 → cap の `state.json` のその worker の記録の候補 → 無ければ launch の `ws` 1 個」を使う。候補の全部へ同時に ws を開き、最初に開いた 1 本を使って残りを閉じる。開けなかった候補は 5 秒ごとに試し直す（上限は無い）。覚えが置き換わると、動いている worker の tracker は、使っている宛先が新しい候補に無ければその接続を閉じて、すぐ新しい候補で繋ぎ直す（log: `tracker: 候補が置き換わったので繋ぎ直す`）。「全部に繋げない」は、1 巡で開いた試行が全部終わった時点で見る（返らない候補の OS の待ちは待たない）。answer / approve / reject の起こし直しも同じ（center の名前の無い旧い記録は、reply の送り主を center の名前として使う）。
 - 聞き直し: server は center へ `center-info`（`center` 無し）を送って最新の居場所を聞く。契機は「server の起動時（覚えている center の全部へ）」と「覚えている候補の全部に繋げなかった時」だけ。1 回聞いた center には、その center に繋がるか、覚えている候補が変わるまで聞き直さない。`ws` 1 個だけの旧い center には聞かない。
 - log: `center の居場所を覚えた: center=<名前> hosts=[…] port=…`、`tracker: ws が開いた: ws://<host>:<port>/ws/worker?***`、`tracker: center の候補の全部に繋げない: …`、`center-info を聞いた（起動時 / 候補の全部に繋げない）: to=<名前>`。token は出さない。
 
 ## state.json
 
+`<workspace>/<cap の名前>/state.json`。cap ごとに 1 file で、その cap の worker の記録を並べる。
+
 ```json
 {
-  "session_id": "0b6f...-uuid",
-  "state": "idle",
-  "last_started_at": "2026-10-28T05:00:00.000Z",
-  "last_finished_at": "2026-10-28T05:01:10.000Z",
-  "retries": 0
+  "workers": [
+    {
+      "worker_id": "w-0123456789",
+      "session_id": "0b6f...-uuid",
+      "parent_id": "cap-1",
+      "ws": "ws://…",
+      "center_name": "bantou-center-…",
+      "center": { "hosts": ["…"], "port": 7910, "token": "…" },
+      "model": "sonnet",
+      "last_started_at": "2026-10-28T05:00:00.000Z",
+      "last_finished_at": "2026-10-28T05:01:10.000Z"
+    }
+  ]
 }
 ```
 
-- `state`: `idle`（待機）/ `running`（実行中）/ `failed`（直近の実行が失敗）/ `error`（孤児回収で判定できなかった時など）。
-- `last_error`: 失敗の理由。成功時は無い。
-- `retries`: 直近の実行で使った再試行回数。
-- `error` の agent は起動しない（`state=error のため起動しない`）。解除は手動で、state.json を削除するか内容を直す。
-- 書き込みは tmp ファイルへ書いて rename する。
+- 書くのも読むのも server（1 process）。worker ごとの処理は並行に走るので、cap ごとにメモリに持ち、順に書く（`centers.json` と同じ形。file の lock は使わない）。cap の file は初めて使う時に 1 回だけ読む。
+- 書き込みは tmp ファイルへ書いて rename する。mode は 0600（ws の token・schema の認証の値が生で入る）。
+- 壊れた項目（形の不正・別の cap の記録）は読み飛ばし、他の worker の記録は使う。file 全体が読めない形なら、その cap は記録無しとして扱う（log を出す）。
+- reply（session-id だけを持つ）は、全部の cap の `state.json` から worker を探す。
 
 ## retry と session 消失
 
@@ -179,24 +195,18 @@ worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書
 - 継続（`--resume`）で `No conversation found with session ID` が出たら、新しい session_id で新規実行に切り替える。1 回だけで、再試行回数には数えない。
 - それ以外の失敗（非ゼロ終了、成功として読めない応答）は再試行せず `failed`。
 
-## 起動時の孤児回収
+## 起動時の回収はしない
 
-- `state.json` が `running` の cap / worker を対象にする。前回 server が落ちた時の残りに当たる。
-- `ps` から argv に `--session-id <sid>` か `--resume <sid>` を含むプロセスを探す。
-  - 見つかれば SIGKILL して消えるのを確認し、`failed`（`起動時に孤児プロセスを回収`）にする。
-  - 見つからなければ `failed`（`前回の実行が終了しないまま server が落ちた`）にする。
-  - `ps` が使えなければ `error` にする。
-- 結果は `孤児回収: killed=<n> failed=<n> error=<n>` でログに出す。
-- 終了時（SIGTERM / SIGINT）は実行中の claude を process group ごと SIGKILL し、`failed`（`server 終了により中断`）にする。
+- 起動時に、前回の server が残した claude プロセスを探して止める事はしない。
 
 ## ログ
 
 標準出力に 1 行 1 件。
 
-起動 / 孤児回収 / broker 起動 / mcp 起動 / peer 登録 / 指示受信 / claude 起動 / claude 終了 / 再試行 / 返信 / エラー / 終了処理 が出る。
+起動 / broker 起動 / mcp 起動 / peer 登録 / 指示受信 / claude 起動 / claude 終了 / 再試行 / 返信 / エラー / 終了処理 が出る。
 
 - `指示受信` は prompt の先頭 80 文字だけを出す。repo URL の userinfo は伏せる。
-- claude の生出力は `logs/<session_id>.jsonl` に追記する。1 回の実行ごとに `# <ISO> mode=<mode> session=<id>` の見出し行が付く。
+- claude の生出力は `<workspace>/<cap の名前>/jsonl/<worker_id>.jsonl` に追記する。1 回の実行ごとに `# <ISO> mode=<mode> session=<id>` の見出し行が付く。
 
 ## 開発
 
