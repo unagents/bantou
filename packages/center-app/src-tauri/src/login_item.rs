@@ -77,6 +77,11 @@ pub struct JobPrint {
 /// repair it (2026-12-02, mac200, macOS 15.7.3: after the app was replaced, the job keeps the old BTM item).
 pub const NEEDS_LWCR_UPDATE: &str = "needs LWCR update";
 
+/// `last exit code = 78: EX_CONFIG`: how a spawn that launchd refused ends (Launch Constraint Violation after the app
+/// was replaced). It comes before `spawn failed` and `needs LWCR update` (about 10 s later), so it is a broken sign
+/// on its own.
+pub const EX_CONFIG: i64 = 78;
+
 impl JobPrint {
     pub fn needs_lwcr_update(&self) -> bool {
         self.properties.iter().any(|p| p == NEEDS_LWCR_UPDATE)
@@ -84,6 +89,10 @@ impl JobPrint {
 
     pub fn spawn_failed(&self) -> bool {
         self.state.as_deref() == Some("spawn failed") || self.job_state.as_deref() == Some("spawn failed")
+    }
+
+    pub fn exited_with_ex_config(&self) -> bool {
+        self.last_exit_code == Some(EX_CONFIG)
     }
 
     /// One line for the log.
@@ -144,10 +153,11 @@ pub enum JobHealth {
     Running,
     /// Not running, `last exit code = 0` (after "stop", after it yielded the port).
     ExitedOk,
-    /// `needs LWCR update` in the properties, or `spawn failed`: launchd cannot spawn the binary (Launch Constraint
-    /// Violation after the app was replaced) and does not recover by itself.
+    /// `needs LWCR update` in the properties, `spawn failed`, or `last exit code = 78: EX_CONFIG`: launchd cannot
+    /// spawn the binary (Launch Constraint Violation after the app was replaced) and does not recover by itself.
     Broken,
-    /// Anything else (spawn scheduled, an exit code other than 0, never exited, output not readable): left as today.
+    /// Anything else (spawn scheduled, an exit code other than 0 and 78, never exited, output not readable): left as
+    /// today.
     Other,
 }
 
@@ -158,7 +168,7 @@ pub fn job_health(print: Option<&str>) -> JobHealth {
     let job = parse_print(output);
     if job.state.as_deref() == Some("running") {
         JobHealth::Running
-    } else if job.needs_lwcr_update() || job.spawn_failed() {
+    } else if job.needs_lwcr_update() || job.spawn_failed() || job.exited_with_ex_config() {
         JobHealth::Broken
     } else if job.last_exit_code == Some(0) {
         JobHealth::ExitedOk
@@ -582,8 +592,8 @@ mod tests {
         assert_eq!(job_health(Some(&print_of("not running", "", "keepalive | needs LWCR update"))), JobHealth::Broken);
         assert_eq!(job_health(Some(&print_of("not running", "\tjob state = spawn failed\n", "keepalive"))), JobHealth::Broken);
         assert_eq!(job_health(Some(&print_of("spawn failed", "", "keepalive"))), JobHealth::Broken);
-        // Exit 78 alone (without the signs) is not taken as broken.
-        assert_eq!(job_health(Some(&print_of("not running", "\tlast exit code = 78: EX_CONFIG\n", "keepalive"))), JobHealth::Other);
+        // Exit 78 alone (before launchd adds `spawn failed` and `needs LWCR update`) is broken too.
+        assert_eq!(job_health(Some(&print_of("not running", "\tlast exit code = 78: EX_CONFIG\n", "keepalive"))), JobHealth::Broken);
         // Working jobs.
         assert_eq!(job_health(Some(&print_of("running", "\tpid = 4242\n", "keepalive | runatload"))), JobHealth::Running);
         assert_eq!(job_health(Some(&print_of("not running", "\tlast exit code = 0\n", "keepalive"))), JobHealth::ExitedOk);
@@ -598,6 +608,24 @@ mod tests {
         );
         assert_eq!(job_health(Some(&print_of("not running", "\tlast exit code = 1\n", "keepalive"))), JobHealth::Other);
         assert_eq!(job_health(Some(&print_of("spawn scheduled", "\tlast exit code = (never exited)\n", "runatload"))), JobHealth::Other);
+    }
+
+    #[test]
+    fn exit_78_before_the_other_signs_is_broken() {
+        // Right after the first spawn failed: the job is scheduled again, only the exit code tells (no mark yet).
+        let early = print_of("spawn scheduled", "\tlast exit code = 78: EX_CONFIG\n", "keepalive | runatload");
+        let job = parse_print(&early);
+        assert!(!job.needs_lwcr_update());
+        assert!(!job.spawn_failed());
+        assert_eq!(job_health(Some(&early)), JobHealth::Broken);
+        assert_eq!(action_for_enabled(&job_health(Some(&early))), EnabledAction::Reload);
+    }
+
+    #[test]
+    fn running_after_an_exit_78_stays_running() {
+        let print = print_of("running", "\tpid = 4242\n\tlast exit code = 78: EX_CONFIG\n", "keepalive | runatload");
+        assert_eq!(job_health(Some(&print)), JobHealth::Running);
+        assert_eq!(action_for_enabled(&job_health(Some(&print))), EnabledAction::Keep);
     }
 
     /// Replays a sequence of `launchctl print` results through `reload_and_verify`, without launchd.
