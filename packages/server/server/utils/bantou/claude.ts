@@ -16,7 +16,7 @@ export interface ClaudeRunOptions {
   permissionMode: string;
   allowedTools: string[];
   disallowedTools: string[];
-  /** true なら `--settings` を足さない（claude の sandbox 設定のまま）。省略は false = sandbox を切る。 */
+  /** true なら `--settings` に sandbox を入れない（claude の sandbox 設定のまま）。省略は false = sandbox を切る。どちらでも `--settings` は付き、remember の plugin を切る。 */
   capBashSandbox?: boolean;
   /** `--` の前にそのまま付ける。 */
   extraArgs: string[];
@@ -76,8 +76,20 @@ export type ClaudeRunResult =
 /** claude が継続先 session を見つけられない時の文言（実測）。 */
 const SESSION_MISSING = "No conversation found with session ID";
 
-/** worker の Bash sandbox を切る `--settings` の値（JSON 1 つを argv の 1 要素として渡す）。 */
-export const BASH_SANDBOX_OFF_SETTINGS = JSON.stringify({ sandbox: { enabled: false } });
+/** worker に効かせない plugin（D54。remember は cwd に .remember/ を書く）。他の plugin は file の設定のまま。 */
+export const WORKER_DISABLED_PLUGINS = { "remember@claude-plugins-official": false } as const;
+
+/**
+ * worker の `--settings` の値（JSON 1 つを argv の 1 要素として渡す）。
+ * --settings は user・project・local の設定より上（managed より下）で、指定しない key は file の値のまま。
+ * enabledPlugins は常に入れ、sandbox は capBashSandbox が true でない時だけ切る。
+ */
+export function buildWorkerSettings(capBashSandbox?: boolean): string {
+  return JSON.stringify({
+    ...(capBashSandbox === true ? {} : { sandbox: { enabled: false } }),
+    enabledPlugins: WORKER_DISABLED_PLUGINS,
+  });
+}
 
 /** claude の引数を組み立てる。 */
 export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
@@ -93,7 +105,8 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
     ...(allowed.length > 0 ? ["--allowedTools", ...allowed] : []),
     ...(disallowed.length > 0 ? ["--disallowedTools", ...disallowed] : []),
     // --settings は値 1 つ。可変長引数（--allowedTools 等）の後でも次のフラグで区切れる。extraArgs の前に置き、同じ指定が extraArgs にあればそちらを後勝ちにする
-    ...(o.capBashSandbox === true ? [] : ["--settings", BASH_SANDBOX_OFF_SETTINGS]),
+    "--settings",
+    buildWorkerSettings(o.capBashSandbox),
     // --mcp-config は可変長（<configs...>）。値の直後には必ず次のフラグ（--append-system-prompt / --json-schema / extraArgs / --model / --session-id）が来るので、そこで区切れる
     ...(o.mcpConfig ? ["--mcp-config", o.mcpConfig] : []),
     ...(o.appendSystemPrompt ? ["--append-system-prompt", o.appendSystemPrompt] : []),
