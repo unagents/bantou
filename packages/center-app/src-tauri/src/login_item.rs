@@ -200,7 +200,8 @@ pub struct ReloadTiming {
 }
 
 /// Worst case (the setup of the Finder's instance is held for it): the repair sign at the end of the first window,
-/// then the repair wait and the whole second window: 30 + 20 + 30 = 80 s (plus the `launchctl` calls).
+/// then the repair wait, one poll (`started_after_repair_wait` looks once more) and the whole second window:
+/// 30 + 20 + 1 + 30 = 81 s (plus the `launchctl` calls).
 pub const RELOAD_TIMING: ReloadTiming = ReloadTiming {
     poll: Duration::from_secs(1),
     first_window: Duration::from_secs(30),
@@ -796,9 +797,12 @@ mod tests {
         assert_eq!(LWCR_REPAIR_WAIT, Duration::from_secs(20));
         assert_eq!(RELOAD_TIMING.repair_wait, LWCR_REPAIR_WAIT);
         assert_eq!(RELOAD_TIMING.second_window, Duration::from_secs(30));
-        // Worst case held in the setup: the sign at the end of the first window, the repair wait, the second window.
-        let worst = RELOAD_TIMING.first_window + RELOAD_TIMING.repair_wait + RELOAD_TIMING.second_window;
-        assert_eq!(worst, Duration::from_secs(80));
+        // Worst case held in the setup: the sign at the end of the first window, the repair wait, one poll, the second window.
+        let worst = RELOAD_TIMING.first_window
+            + RELOAD_TIMING.repair_wait
+            + RELOAD_TIMING.poll
+            + RELOAD_TIMING.second_window;
+        assert_eq!(worst, Duration::from_secs(81));
     }
 
     #[test]
