@@ -10,8 +10,12 @@ import type { LinkClient, LinkInbound, PeerMark } from "./server-link.js";
 import type { Logger } from "./log.js";
 
 export interface SleepGate {
-  /** session の眠りの状態が変わった（sleeping = 今眠っている）。眠った・眠ったまま復帰 = 身代わりを置く。起きた・消えた = 外す。 */
-  sync(name: string, sleeping: boolean): void;
+  /**
+   * session の眠りの状態が変わった（sleeping = 今眠っている）。眠った・眠ったまま復帰 = 身代わりを置く。起きた・消えた = 外す。
+   * 返す Promise: 外す時は、身代わりの登録を外し終えた時（預かっていた message の受け渡しは待たない）。置く時は、最初の登録の試みが済んだ時（失敗して再試行に回った時を含む）。
+   * 呼び手は、本人の claude を起動する前に外す側の Promise を待つ（broker に同じ名前を重ねて登録しない）。投げない。
+   */
+  sync(name: string, sleeping: boolean): Promise<void>;
   /** 全部の身代わりを外す（center の終了）。 */
   close(): Promise<void>;
   /** 今身代わりを置いている（置こうとしている）session の名前。 */
@@ -27,6 +31,10 @@ interface Slot {
   /** 起こしの最中（message を取りこぼさないよう、起きるまでの間に届いた分も束ねる）。 */
   waking: boolean;
   pending: LinkInbound[];
+  /** 最初の登録の試み（connect）。置いた時に作る。 */
+  firstConnect: Promise<void> | null;
+  /** 外す処理（release）。1 度だけ走らせ、何度でも待てる。 */
+  releasing: Promise<void> | null;
 }
 
 export function createSleepGate(opts: {
@@ -62,13 +70,15 @@ export function createSleepGate(opts: {
 
   const textOf = (m: LinkInbound): string => `[スリープ中に届いた message。送り手: ${m.from_name}] ${m.text}`;
 
-  const release = async (slot: Slot): Promise<void> => {
+  const release = (slot: Slot): Promise<void> => {
+    if (slot.releasing) return slot.releasing;
     slot.gone = true;
     if (slot.timer) clearTimeout(slot.timer);
     slot.timer = null;
     const c = slot.client;
     slot.client = null;
-    if (c) await c.close().catch(() => {});
+    slot.releasing = c ? c.close().catch(() => {}) : Promise.resolve();
+    return slot.releasing;
   };
 
   const deliverAll = async (slot: Slot, messages: LinkInbound[], mark?: PeerMark): Promise<void> => {
@@ -111,7 +121,7 @@ export function createSleepGate(opts: {
         if (opts.isSleeping?.(slot.name)) {
           // 溜まった message は捨てず、置き直した身代わりへ引き継ぐ（次に起きた時に渡す）
           const kept = slot.pending.splice(0);
-          gate.sync(slot.name, true);
+          void gate.sync(slot.name, true);
           slots.get(slot.name)?.pending.unshift(...kept);
         } else {
           // もう眠っていない（消えた等）。引き継ぎ先が無いので、捨てずに全文を log に残す
@@ -148,25 +158,35 @@ export function createSleepGate(opts: {
     sync(name, sleeping) {
       const cur = slots.get(name);
       if (!sleeping) {
-        if (cur && !cur.waking) {
-          slots.delete(name);
-          // 他の経路（desktop で開く・wake）で起きる時、身代わりが預かっていた message があれば起きた claude へ渡す
-          // 身代わりは止まる前に mailbox の残りを出し切る。release が済むまでに届く分も pending に入るよう、waking にして待つ
-          cur.waking = true;
-          const markP = opts.peerMark ? opts.peerMark(name) : Promise.resolve(null);
-          void (async () => {
-            const mark = (await markP) ?? undefined;
-            await release(cur);
-            const kept = cur.pending.splice(0);
-            if (kept.length > 0) await deliverAll(cur, kept, mark);
-          })();
-        }
-        return;
+        if (!cur) return Promise.resolve();
+        // message の道（onInbound）で起こしている最中: その道が外している。外し終わりを待てるように返す
+        if (cur.waking) return cur.releasing ?? Promise.resolve();
+        slots.delete(name);
+        // 他の経路（desktop で開く・wake）で起きる時、身代わりが預かっていた message があれば起きた claude へ渡す
+        // 身代わりは止まる前に mailbox の残りを出し切る。release が済むまでに届く分も pending に入るよう、waking にして待つ
+        cur.waking = true;
+        const markP = opts.peerMark ? opts.peerMark(name).catch(() => null) : Promise.resolve(null);
+        const released = (async () => {
+          const mark = (await markP) ?? undefined;
+          await release(cur);
+          return mark;
+        })();
+        // 受け渡しは、起きた claude の peer が現れるのを待つので、外し終わりとは別に走らせる（呼び手は外し終わりだけを待ち、その後に claude を起動する）
+        void (async () => {
+          const mark = await released;
+          const kept = cur.pending.splice(0);
+          if (kept.length > 0) await deliverAll(cur, kept, mark);
+        })();
+        return released.then(
+          () => {},
+          () => {},
+        );
       }
-      if (cur || closed) return;
-      const slot: Slot = { name, client: null, timer: null, gone: false, waking: false, pending: [] };
+      if (cur || closed) return cur?.firstConnect ?? Promise.resolve();
+      const slot: Slot = { name, client: null, timer: null, gone: false, waking: false, pending: [], firstConnect: null, releasing: null };
       slots.set(name, slot);
-      void connect(slot);
+      slot.firstConnect = connect(slot).catch(() => {});
+      return slot.firstConnect;
     },
     async close() {
       closed = true;

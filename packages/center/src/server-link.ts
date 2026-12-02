@@ -123,6 +123,8 @@ export interface ServerLink {
   bridgeLegacy(): Promise<void>;
   /** 起床の直前に控える印（失敗は null）。 */
   peerMarkOf(name: string): Promise<PeerMark | null>;
+  /** name の名前の peer（自分は除く）が broker に登録されているか。未接続・列挙に非対応・失敗は null（投げない）。 */
+  hasPeer(name: string): Promise<boolean | null>;
   close(): Promise<void>;
 }
 
@@ -353,6 +355,16 @@ export function createServerLink(opts: {
         const all = (await c.listPeers("all")).filter((p) => p.id !== own);
         const since = all.map((p) => p.registered_at ?? "").sort().pop();
         return { exclude: new Set(all.filter((p) => p.name === peerName).map((p) => p.id)), ...(since ? { since } : {}) };
+      } catch {
+        return null;
+      }
+    },
+    async hasPeer(peerName) {
+      try {
+        const c = clientOrThrow();
+        if (!c.listPeers) return null;
+        const own = c.peer?.id ?? null;
+        return (await c.listPeers("all")).some((p) => p.name === peerName && p.id !== own);
       } catch {
         return null;
       }

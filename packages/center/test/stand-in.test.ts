@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { createProcessStandInClient, evictStaleSameName, shutdownStandIn } from "../src/stand-in.js";
+import { createProcessStandInClient, evictStaleSameName, shutdownStandIn, STALE_PEER_MS } from "../src/stand-in.js";
 import type { LinkInbound } from "../src/server-link.js";
 
 const node = process.execPath;
@@ -84,19 +84,46 @@ test("evictStaleSameName: 同じ host の同名の自分以外の peer だけを
   const post = async (path: string, body: Record<string, unknown>): Promise<unknown> => {
     if (path === "/list-peers") {
       // broker 0.10.0 の実際の形（配列）
+      const old = "2026-12-01T00:00:00.000Z";
       return [
-        { id: "old1", name: "alpha-cap", hostname: "h1" },
-        { id: "me", name: "alpha-cap", hostname: "h1" },
-        { id: "other", name: "beta-cap", hostname: "h1" },
-        { id: "remote", name: "alpha-cap", hostname: "h2" },
+        { id: "old1", name: "alpha-cap", hostname: "h1", last_seen: old },
+        { id: "me", name: "alpha-cap", hostname: "h1", last_seen: old },
+        { id: "other", name: "beta-cap", hostname: "h1", last_seen: old },
+        { id: "remote", name: "alpha-cap", hostname: "h2", last_seen: old },
       ];
     }
     unregistered.push(String(body.id));
     return { ok: true };
   };
-  const r = await evictStaleSameName(post, "alpha-cap", "me", "h1", () => {});
+  const r = await evictStaleSameName(post, "alpha-cap", "me", "h1", () => {}, { now: () => Date.parse("2026-12-01T00:10:00.000Z") });
   assert.deepEqual(r, ["old1"]);
   assert.deepEqual(unregistered, ["old1"]);
+});
+
+test("evictStaleSameName: 最近見えた（heartbeat が来ている）同名の peer は外さず、last_seen が STALE_PEER_MS より古い物だけを外す。last_seen が無い・読めない物も外さない", async () => {
+  const now = Date.parse("2026-12-01T00:10:00.000Z");
+  const ago = (ms: number): string => new Date(now - ms).toISOString();
+  const unregistered: string[] = [];
+  const logs: string[] = [];
+  const post = async (path: string, body: Record<string, unknown>): Promise<unknown> => {
+    if (path === "/list-peers") {
+      return [
+        { id: "live", name: "alpha-cap", hostname: "h1", last_seen: ago(5_000) },
+        { id: "edge", name: "alpha-cap", hostname: "h1", last_seen: ago(STALE_PEER_MS - 1) },
+        { id: "dead", name: "alpha-cap", hostname: "h1", last_seen: ago(STALE_PEER_MS + 1) },
+        { id: "noseen", name: "alpha-cap", hostname: "h1" },
+        { id: "bad", name: "alpha-cap", hostname: "h1", last_seen: "not-a-date" },
+      ];
+    }
+    unregistered.push(String(body.id));
+    return { ok: true };
+  };
+  const r = await evictStaleSameName(post, "alpha-cap", "me", "h1", (m) => logs.push(m), { now: () => now });
+  assert.deepEqual(r, ["dead"]);
+  assert.deepEqual(unregistered, ["dead"]);
+  assert.ok(logs.some((l) => l.includes("peer=live")), "外さなかった訳が log に残る");
+  // しきい値は heartbeat（15 秒）2 回分より長く、broker の失効（約 60 秒）より短い
+  assert.ok(STALE_PEER_MS > 30_000 && STALE_PEER_MS < 60_000);
 });
 
 test("evictStaleSameName: broker の失敗は投げない（外せなければ空）", async () => {
@@ -237,7 +264,7 @@ for (const [label, gaps] of [
   });
 }
 
-test("stand-in 子 process（実体）: 登録後・ready の前に、古い同名の peer を broker から外す（別名・別 host・自分は外さない）", async () => {
+test("stand-in 子 process（実体）: 登録後・ready の前に、古い同名の peer を broker から外す（最近見えた同名・別名・別 host・自分は外さない）", async () => {
   const host = hostname();
   const requests: string[] = [];
   const server = createServer((req, res) => {
@@ -250,12 +277,14 @@ test("stand-in 子 process（実体）: 登録後・ready の前に、古い同�
       res.setHeader("content-type", "application/json");
       if (path === "/register") res.end(JSON.stringify({ id: "me" }));
       else if (path === "/list-peers") {
-        // broker 0.10.0 の実際の形（配列）。古い同名 1 件（外す）、自分・別名・別 host の同名（外さない）
+        // broker 0.10.0 の実際の形（配列）。古い同名 1 件（外す）、最近見えた同名・自分・別名・別 host の同名（外さない）
+        const old = new Date(Date.now() - 10 * 60_000).toISOString();
         res.end(JSON.stringify([
-          { id: "old1", name: "alpha-cap", hostname: host },
-          { id: "me", name: "alpha-cap", hostname: host },
-          { id: "other", name: "beta-cap", hostname: host },
-          { id: "remote", name: "alpha-cap", hostname: `${host}-other` },
+          { id: "old1", name: "alpha-cap", hostname: host, last_seen: old },
+          { id: "live", name: "alpha-cap", hostname: host, last_seen: new Date().toISOString() },
+          { id: "me", name: "alpha-cap", hostname: host, last_seen: old },
+          { id: "other", name: "beta-cap", hostname: host, last_seen: old },
+          { id: "remote", name: "alpha-cap", hostname: `${host}-other`, last_seen: old },
         ]));
       } else if (path === "/poll-messages") res.end(JSON.stringify({ messages: [] }));
       else res.end(JSON.stringify({ ok: true, messages: [] }));

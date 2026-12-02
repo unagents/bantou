@@ -15,6 +15,7 @@ import type { JsonListStore, JsonObjectStore } from "./store.js";
 import type { ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
+import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -195,8 +196,22 @@ export function createSessionManager(opts: {
   onRenamed?: (oldName: string, newName: string) => Promise<unknown> | unknown;
   /** session を削除した後と、session を作る前に呼ぶ（承認の台帳に「session が消えた」印を付ける。冪等。設計書 8.1）。失敗は削除・作成の失敗として返す。 */
   onDeleted?: (name: string) => Promise<unknown> | unknown;
-  /** スリープ状態が変わった時（sleeping = 今眠っているか。restore で眠ったままの session にも呼ぶ）。messenger の身代わり peer の登録・解除に使う。失敗しても本体は成功にする。 */
-  onSleepChange?: (name: string, sleeping: boolean) => void;
+  /**
+   * スリープ状態が変わった時（sleeping = 今眠っているか。restore で眠ったままの session にも呼ぶ）。messenger の身代わり peer の登録・解除に使う。失敗しても本体は成功にする。
+   * Promise を返すと、wake・名前や path の変更・restartFresh は、sleeping=false の Promise（身代わりを外し終える）を待ってから claude を起動する
+   * （broker に同じ名前を重ねて登録しない。上限は standInTimeoutMs）。restartFresh は sleeping=true の Promise（身代わりの最初の登録の試み）も待つ。
+   */
+  onSleepChange?: (name: string, sleeping: boolean) => void | Promise<void>;
+  /** onSleepChange の Promise を待つ上限。既定は身代わりの stop の上限（STAND_IN_STOP_TIMEOUT_MS。過ぎると SIGKILL）+ 1 秒。過ぎたら log に残して先へ進む。 */
+  standInTimeoutMs?: number;
+  /**
+   * session の peer 名（capSessionName）の登録が broker に在るか（center 自身の peer は除く）。調べられない時は null。
+   * sleep・restartFresh で claude を止めた後、古い登録が消えるのを待つのに使う。省略時は待たない。
+   */
+  peerPresent?: (name: string) => Promise<boolean | null>;
+  /** 止めた claude の古い登録が broker から消えるのを待つ上限（既定 20 秒。過ぎたら先へ進む）と、調べ直す間隔（既定 1 秒）。 */
+  peerGoneTimeoutMs?: number;
+  peerGonePollMs?: number;
   /** restore() が非スリープの session を supervisor.start(resume:true) で起こす直前に呼ぶ（app 再起動後の最初の入力の印付け）。スリープ中・wake・自動再起動・restartFresh・新規では呼ばない。失敗しても起動は続ける。 */
   onRestoreStart?: (name: string) => void;
   /** restore() の supervisor.start が失敗した時に呼ぶ（onRestoreStart の印を外す）。 */
@@ -569,11 +584,56 @@ export function createSessionManager(opts: {
 
   const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-  const notifySleep = (name: string, sleeping: boolean): void => {
+  const notifySleep = (name: string, sleeping: boolean): Promise<void> => {
+    const fail = (e: unknown): void => log(`スリープ状態の通知に失敗: ${name} ${e instanceof Error ? e.message : String(e)}`);
     try {
-      opts.onSleepChange?.(name, sleeping);
+      return Promise.resolve(opts.onSleepChange?.(name, sleeping)).then(() => {}, fail);
     } catch (e) {
-      log(`スリープ状態の通知に失敗: ${name} ${e instanceof Error ? e.message : String(e)}`);
+      fail(e);
+      return Promise.resolve();
+    }
+  };
+
+  const standInTimeoutMs = opts.standInTimeoutMs ?? STAND_IN_STOP_TIMEOUT_MS + 1_000;
+  const peerGoneTimeoutMs = opts.peerGoneTimeoutMs ?? 20_000;
+  const peerGonePollMs = opts.peerGonePollMs ?? 1_000;
+
+  /** p を ms まで待つ。済んだら true、上限を過ぎたら false（p は投げない前提）。 */
+  const within = async (p: Promise<unknown>, ms: number): Promise<boolean> => {
+    let t: NodeJS.Timeout | undefined;
+    const r = await Promise.race([p.then(() => true), new Promise<boolean>((res) => (t = setTimeout(() => res(false), ms)))]);
+    clearTimeout(t);
+    return r;
+  };
+
+  /** 身代わりを外し終えるまで待つ（上限つき）。claude を起動する前に呼ぶ（message が届いて起こす道 sleep-gate と同じ順）。 */
+  const releaseStandIn = async (name: string): Promise<void> => {
+    if (!(await within(notifySleep(name, false), standInTimeoutMs))) log(`身代わりを外し終えるのを待ち切れない（${standInTimeoutMs} ms）。そのまま起動する: ${name}`);
+  };
+
+  /**
+   * 止めた claude の古い登録が broker から消えるのを待つ（上限つき。消えなくても先へ進む）。
+   * supervisor.stop は wrapper の exit だけを待ち、孫の messenger MCP が登録を外すのは待たない。
+   */
+  const waitPeerGone = async (name: string): Promise<void> => {
+    const present = opts.peerPresent;
+    if (!present) return;
+    const deadline = Date.now() + peerGoneTimeoutMs;
+    for (;;) {
+      const left = deadline - Date.now();
+      let r: boolean | null | "timeout" = "timeout";
+      if (left > 0) {
+        let t: NodeJS.Timeout | undefined;
+        r = await Promise.race([present(name).catch(() => null), new Promise<"timeout">((res) => (t = setTimeout(() => res("timeout"), left)))]);
+        clearTimeout(t);
+      }
+      if (r === false) return;
+      if (r === null) return; // 調べられない（broker に繋がらない等）。待っても分からないので先へ進む
+      if (r === "timeout" || Date.now() >= deadline) {
+        log(`止めた claude の古い登録が broker から消えない（${peerGoneTimeoutMs} ms 待った）。そのまま進む: ${name}`);
+        return;
+      }
+      await sleep(Math.min(peerGonePollMs, Math.max(0, deadline - Date.now())));
     }
   };
 
@@ -614,7 +674,7 @@ export function createSessionManager(opts: {
           await mkdir(s.path, { recursive: true });
           if (s.sleeping === true) {
             // 眠っていた session は起こさない（messenger の宛先になるか、開かれたら起きる）
-            notifySleep(s.name, true);
+            void notifySleep(s.name, true);
             log(`session スリープのまま復帰: ${s.name} (${s.path})`);
             continue;
           }
@@ -861,7 +921,8 @@ export function createSessionManager(opts: {
           }
           supervisor.add(toProject(newRec), { wrapper: true, ...instrOpt(newRec.settings) });
           added = true;
-          if (wasSleeping) notifySleep(name, false);
+          // 身代わりを外し終えてから起動する（broker に同じ名前を重ねて登録しない）
+          if (wasSleeping) await releaseStandIn(name);
           const st = await supervisor.start(newName, { resume: true });
           opts.events?.publish({ reason: "updated", name: newName });
           const updated = info(await settle(newName, st));
@@ -897,7 +958,7 @@ export function createSessionManager(opts: {
           if (moved) await undo("フォルダの移動を戻す", () => rename(newPath, oldRec.path));
           await undo("元の名前で起動", async () => {
             supervisor.add(toProject(oldRec), { wrapper: true, ...instrOpt(oldRec.settings) });
-            if (oldRec.sleeping === true) notifySleep(name, true);
+            if (oldRec.sleeping === true) void notifySleep(name, true);
             else await supervisor.start(name, { resume: true });
           });
           throw new Error(`session を更新できない（元に戻した）: ${why}`);
@@ -914,7 +975,7 @@ export function createSessionManager(opts: {
         const wasSleeping = saved.get(name)?.sleeping === true;
         saved.delete(name);
         await persist();
-        if (wasSleeping) notifySleep(name, false);
+        if (wasSleeping) void notifySleep(name, false);
         opts.events?.publish({ reason: "deleted", name });
         log(`session 削除: ${name}`);
         if (opts.onDeleted) {
@@ -958,7 +1019,9 @@ export function createSessionManager(opts: {
           log(`session スリープ失敗（停止できない）: ${name} ${(e as Error).message}`);
           throw e;
         }
-        notifySleep(name, true);
+        // 止めた claude の登録が broker から消えてから身代わりを置く（同じ名前を重ねて登録しない。上限つき）
+        await waitPeerGone(name);
+        void notifySleep(name, true);
         opts.events?.publish({ reason: "sleep", name });
         log(`session スリープ: ${name}`);
         return info(st);
@@ -976,8 +1039,8 @@ export function createSessionManager(opts: {
           rec.sleeping = true;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
-        // 身代わりを先に外す（外さないと、起きた claude の peer と同名が並ぶ）
-        notifySleep(name, false);
+        // 身代わりを先に外し、外し終えてから起動する（外さないと、起きた claude の peer と broker に同じ名前を重ねて登録する）
+        await releaseStandIn(name);
         // 引継ぎつきの眠りは、新しい会話で起動する（`--continue` を付けない）。最初の入力で引継ぎを渡す印は、起動の前に付ける
         if (handoff) {
           try {
@@ -1000,7 +1063,7 @@ export function createSessionManager(opts: {
             }
           }
           await persist().catch((pe) => log(`起床の取り消しを保存できない: ${name} ${(pe as Error).message}`));
-          notifySleep(name, true);
+          void notifySleep(name, true);
           opts.events?.publish({ reason: "sleep", name });
           log(`session 起床失敗（眠ったままに戻した）: ${name} ${(e as Error).message}`);
           throw e;
@@ -1023,29 +1086,29 @@ export function createSessionManager(opts: {
         const rec = savedOrThrow(name);
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
         await supervisor.stop(name);
-        // 止めてから新しい claude の接続までの間の message を身代わりが預かる
-        notifySleep(name, true);
+        // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）
+        await waitPeerGone(name);
+        // 止めてから新しい claude の start までの間の message を身代わりが預かる。最初の登録の試みが済むのを待つ（登録の途中で止めて、broker に残さない）
+        if (!(await within(notifySleep(name, true), standInTimeoutMs))) log(`身代わりの登録を待ち切れない（${standInTimeoutMs} ms）。外して進む: ${name}`);
+        // 新しい claude を start する前に身代わりを外し終える（broker に同じ名前を重ねて登録しない。預かった message は外した後に新しい claude へ渡る）
+        await releaseStandIn(name);
+        let st: RcStatus;
         try {
-          let st: RcStatus;
+          st = await supervisor.start(name);
+        } catch (e) {
+          // 新しい会話で起動できなかった。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
+          log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
           try {
-            st = await supervisor.start(name);
-          } catch (e) {
-            // 新しい会話で起動できなかった。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
-            log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
-            try {
-              await supervisor.start(name, { resume: true });
-              log(`session 元の会話で再起動した: ${name}`);
-            } catch (re) {
-              log(`session 元の会話での再起動も失敗（停止のまま。次の起動は --continue で元の会話に戻る）: ${name} ${(re as Error).message}`);
-            }
-            throw e;
+            await supervisor.start(name, { resume: true });
+            log(`session 元の会話で再起動した: ${name}`);
+          } catch (re) {
+            log(`session 元の会話での再起動も失敗（停止のまま。次の起動は --continue で元の会話に戻る）: ${name} ${(re as Error).message}`);
           }
-          opts.events?.publish({ reason: "restarted", name });
-          log(`session リセッション再起動（新しい会話）: ${name}`);
-          return info(await settle(name, st));
-        } finally {
-          notifySleep(name, false);
+          throw e;
         }
+        opts.events?.publish({ reason: "restarted", name });
+        log(`session リセッション再起動（新しい会話）: ${name}`);
+        return info(await settle(name, st));
       }),
 
     list: () => supervisor.list().map(info),

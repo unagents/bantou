@@ -17,23 +17,51 @@ import { selfCommand } from "./status-line.js";
 export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name>";
 const READY = "ready";
 
+/** 身代わりの子 process を止める上限。SIGTERM の後これだけ待って閉じなければ SIGKILL する。 */
+export const STAND_IN_STOP_TIMEOUT_MS = 10_000;
+
+/**
+ * 同名の peer を「生きていない」と見なす、最後に見えた時刻（last_seen）からの経過のしきい値。
+ * messenger の client は 15 秒ごとに heartbeat を送る。生きている peer の last_seen は通常 15 秒より新しい。
+ * heartbeat を 2 回続けて欠いた（30 秒）上に、遅延・broker と center の時計のずれの余裕 10 秒を足した 40 秒より古い物だけを古い登録とする
+ * （broker 自身は約 60 秒で失効させる。それより前に外すため 60 秒未満にする）。
+ * agent-messenger 0.14.0 の broker は同じ名前の登録を待たせ・断るので、生きている本人（起きた claude）を外すと本人の messenger が登録できなくなる。
+ */
+export const STALE_PEER_MS = 40_000;
+
 /** broker への POST の最小形（テストで偽物に差し替える）。 */
 export type BrokerPost = (path: "/list-peers" | "/unregister", body: Record<string, unknown>) => Promise<unknown>;
 
 /**
  * 眠らせた claude の古い登録を broker から外す。
  * claude が SIGKILL・強制終了などで止まると、その messenger client が登録を外せず、broker に約 60 秒残る。同名が並ぶと名前宛ての送信は
- * `Name "<name>" is ambiguous` で失敗し、身代わりに届かない。身代わりは眠っている間だけ置くので、同じ host の同名の自分以外の peer はすべて古い登録。
+ * `Name "<name>" is ambiguous` で失敗し、身代わりに届かない。
+ * 外すのは、同じ host の同名の自分以外の peer のうち、last_seen が STALE_PEER_MS より古い物だけ（生きている本人の登録は外さない）。
+ * last_seen が無い・読めない peer は、生死を判断できないので外さない。
  * 外した peer の id の一覧を返す。失敗は投げない（外せなければ従来どおり、約 60 秒後の失効に任せる）。
  */
-export async function evictStaleSameName(post: BrokerPost, name: string, ownId: string | null, host: string, log: (m: string) => void): Promise<string[]> {
+export async function evictStaleSameName(
+  post: BrokerPost,
+  name: string,
+  ownId: string | null,
+  host: string,
+  log: (m: string) => void,
+  opts: { now?: () => number; staleMs?: number } = {},
+): Promise<string[]> {
   const evicted: string[] = [];
+  const now = (opts.now ?? Date.now)();
+  const staleMs = opts.staleMs ?? STALE_PEER_MS;
   try {
-    type P = { id: string; name?: string; hostname?: string };
+    type P = { id: string; name?: string; hostname?: string; last_seen?: string };
     // broker 0.10.0 の /list-peers は peer の配列をそのまま返す
     const r = (await post("/list-peers", { scope: "all", ...(ownId ? { exclude_id: ownId } : {}) })) as P[] | { peers?: P[] };
     for (const p of Array.isArray(r) ? r : (r.peers ?? [])) {
       if (p.name !== name || p.id === ownId || (p.hostname !== undefined && p.hostname !== host)) continue;
+      const seen = p.last_seen ? Date.parse(p.last_seen) : NaN;
+      if (!Number.isFinite(seen) || now - seen < staleMs) {
+        log(`同名の登録は最近見えている（生きている）ので外さない: peer=${p.id} last_seen=${p.last_seen ?? "-"}`);
+        continue;
+      }
       try {
         await post("/unregister", { id: p.id });
         evicted.push(p.id);
@@ -158,7 +186,7 @@ export function createProcessStandInClient(
       const t = setTimeout(() => {
         c.kill("SIGKILL");
         r();
-      }, 10_000);
+      }, STAND_IN_STOP_TIMEOUT_MS);
       t.unref();
     });
     c.stdin?.end();
