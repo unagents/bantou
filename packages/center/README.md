@@ -358,10 +358,12 @@ bantou-center mcp test  <名前> [--config <path>] [--session <name>] [--json]
 ```bash
 cd packages/center
 npm run typecheck
-npm run build
-npm test          # node:test。ネットワーク・claude・実 server は不要
+npm run build     # nuxt build（.output）と tsc（dist）。test と dev の前に要る
+npm test          # node:test。ネットワーク・claude・実 server は不要。http の口の test は .output の Nitro の listener を使う
 npm run dev -- --config <path>
 ```
+
+center は Nuxt（Nitro、preset `node-listener`。`ssr: false`・`pages: false`）の上に載る。入口 `src/cli.ts` が sub command を分け、daemon の時だけ `.output/server/index.mjs` の listener を import して、自分の持つ `node:http` の server に載せる。daemon の組み立ては `server/plugins/center.ts` が入口から呼ばれて行う（`src/daemon.ts`）。http の口は `server/middleware/center.ts`（口の判定・認証・Host の検査）と `server/routes/`（中身は `src/http-handlers.ts`）。`/ws/worker` は入口が `node:http` の server の upgrade に付ける（`src/http-serve.ts`）。signal と終了の順は入口が持つ（`src/shutdown.ts`）。
 
 ## 単体バイナリ
 
@@ -369,13 +371,14 @@ npm run dev -- --config <path>
 
 ```bash
 (cd ../protocol && npm run build)
-npm run build:bin                      # dist-bin/bantou-center（実行ホスト向け）
+npm run build:bin                      # nuxt build の後に入口を固める。dist-bin/bantou-center（実行ホスト向け）
 npm run build:bin -- --target=bun-darwin-arm64 --outfile dist-bin/bantou-center-darwin-arm64
 ```
 
 - `--target`: `bun-darwin-arm64` / `bun-darwin-x64` / `bun-linux-x64` など bun の compile target。
 - `--outfile`: 既定は `dist-bin/bantou-center`。`dist-bin` は git 管理外。
 - 実行: `./dist-bin/bantou-center --transport http --port 7910 --config <path>`。
+- 固め方は `scripts/bun-compile.ts`（`--conditions=node --conditions=production`、env `NODE_ENV=production`。desktop の `scripts/build-sidecar.ts` も同じ物を使う）。`BANTOU_CENTER_BIN=<実行 file> npm test` で `test/compiled-bin.test.ts`（起動・probe・/mcp・/ws/worker・SIGTERM）も回る（無ければ skip）。
 - バイナリ内では package.json を読めないため、MCP の server version は `0.0.0` になる。
 
 ## e2e

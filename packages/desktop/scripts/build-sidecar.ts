@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { BUN_COMPILE_ENV, bunCompileArgs } from "../../center/scripts/bun-compile.ts";
 
-// Compiles `packages/center` into a single binary and builds `packages/pty-wrapper` (Rust), staging both as Tauri sidecars.
+// Builds `packages/center` (nuxt build: the Nitro `.output`), compiles its entry (`src/cli.ts`, which imports the `.output` listener) into a single binary and builds `packages/pty-wrapper` (Rust), staging both as Tauri sidecars.
 // Tauri requires the `-<target-triple>` suffix (see tauri.conf.json `bundle.externalBin`),
 // which it strips when bundling. Usage: bun scripts/build-sidecar.ts [--target <rust-triple>]
 // Triple precedence: --target, else env TAURI_ENV_TARGET_TRIPLE (set by the tauri CLI), else `rustc -vV` host.
@@ -72,6 +73,11 @@ function main() {
   console.log("Building packages/protocol...");
   execFileSync("npm", ["run", "build"], { cwd: protocolDir, stdio: "inherit" });
 
+  // The center is a Nitro (Nuxt) app; its entry imports `.output/server/index.mjs`, so build it before compiling.
+  const centerDir = join(packagesDir, "center");
+  console.log("Building packages/center (nuxt build)...");
+  execFileSync("npm", ["run", "build"], { cwd: centerDir, stdio: "inherit" });
+
   const binariesDir = join(desktopDir, "src-tauri", "binaries");
   const dest = join(binariesDir, `bantou-center-${triple}`);
   mkdirSync(binariesDir, { recursive: true });
@@ -80,17 +86,8 @@ function main() {
   console.log(`Building bantou-center (${bunTarget}), paired server version ${serverVersion}...`);
   execFileSync(
     "bun",
-    [
-      "build",
-      "--compile",
-      join(packagesDir, "center", "src", "cli.ts"),
-      "--target",
-      bunTarget,
-      "--env=BANTOU_PAIR_*",
-      "--outfile",
-      dest,
-    ],
-    { cwd: desktopDir, stdio: "inherit", env: { ...process.env, BANTOU_PAIR_SERVER_VERSION: serverVersion } },
+    bunCompileArgs({ entry: join(centerDir, "src", "cli.ts"), target: bunTarget, extra: ["--env=BANTOU_PAIR_*"], outfile: dest }),
+    { cwd: desktopDir, stdio: "inherit", env: { ...process.env, ...BUN_COMPILE_ENV, BANTOU_PAIR_SERVER_VERSION: serverVersion } },
   );
   chmodSync(dest, 0o755);
 
