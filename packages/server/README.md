@@ -109,13 +109,15 @@ npx bantou --config <path>
   <cap の名前>/                      cap の path（cap の名前 = launch の parent-id）
     state.json                       その cap の worker の記録（worker ごとに 1 項目。server が書く・読む。0600）
     jsonl/<worker-id>.jsonl          worker の claude の生出力（起こし直しでも同じ file に追記）
-    <worker-id>/                     worker の dir（claude の cwd。起こし直しも同じ dir。server はこの中に何も置かない）
+    origin/                          cap の repo（cap に 1 個。最初の prepare_workspace が clone か git init で作る。HEAD は branch から外す）
+    <worker-id>/                     worker の dir（claude の cwd。起こし直しも同じ dir。launch では空。prepare_workspace がそのまま origin の worktree にする）
 ```
 
 - 起動時に `<workspace>` が無ければ作る。cap の path・worker の dir・`jsonl/` は launch の時に作る。
 - worker の MCP の定義と system prompt は file にせず、起動の引数で直接渡す（`--mcp-config <JSON の文字列>`・`--append-system-prompt <文>`。新規・resume とも同じ）。
 - cap の名前（launch の `parent-id`）は `[A-Za-z0-9_-]+`。合わない launch は launch として扱わず無視する（log: `無視(parent-id が cap の名前の形でない)`）。cap の名前は重ならない前提で、重なりの手当ては無い。
 - `worker_id` は `w-<hex 10 桁>`（`[A-Za-z0-9_-]+`）。
+- worker の dir は空で起こす。worker は最初に `prepare_workspace`（MCP）で作業の環境を用意する（下の「prepare_workspace（MCP）」）。
 - server は worker に `TMPDIR` を渡さず、`tmp/` も作らない（server の env の `TMPDIR` は、他の env と同じくそのまま通る）。
 - 旧い配置（`<workspace>/workers/<worker-id>/`）の worker は新しい配置へ移さない。その worker への reply は「session-id の worker が無い」として無視し、`pending-jobs.json` の旧い path の待ちは捨てる。旧い `workers/` は消さない。
 
@@ -144,11 +146,32 @@ npx bantou --config <path>
 | tool | 入力 | 返り値 |
 |---|---|---|
 | `bash` | `action`（今は `rm` のみ）、`paths`（1..100 件、各 1024 文字まで）、`recursive?` | `{"removed":["..."],"skipped":[{"path":"...","reason":"..."}]}` |
+
 - `bash`（server が起こす worker に載る。worker の起動時に `--allowedTools mcp__bantou__bash` も付く。server は cap を起こさない）: Bash の `rm -rf` が permission 分類器に止まる問題を、範囲を server が保証する tool で避ける。任意のシェル文字列は受けず、`action` は handler 表（今は `rm`）で引く。未知の `action` と引数の形の不正（件数・長さ・型）だけ `isError`。全部拒否でも `isError` にせず `skipped` に理由を返す。
   - 範囲: 呼び出し元の worker の dir（`<workspace>/<cap の名前>/<worker_id>/`）配下だけ。worker の dir は、header の `worker_id` で cap の `state.json` の記録を引いて決める（記録の無い worker は全部拒否）。`paths` は worker の dir からの相対。cap の `state.json`・`jsonl/` は worker の dir の外なので消せない。
-  - 拒否: 絶対パス・`~`・`..`・バックスラッシュ・NUL、path そのもの（`.` や空）、`logs/`（`./`・末尾 `/`・大文字小文字違いも。symlink を解決した後も判定）、realpath が範囲外のもの、他の worker の dir、worker から `worker:` 接頭辞。
+  - 拒否: 絶対パス・`~`・`..`・バックスラッシュ・NUL、path そのもの（`.` や空）、worker の dir の直下の `.git`（worktree の root の、origin の中の記録を指す file。`./`・末尾 `/`・大文字小文字違い・配下も。symlink を解決した後も判定。`paths.ts` の `KEEP_ENTRIES`）、realpath が範囲外のもの、他の worker の dir、worker から `worker:` 接頭辞。
   - symlink は辿らず link 自体を消す。親が範囲外を指す symlink は拒否。dir は `recursive: true` の時だけ消し、再帰削除でも symlink は辿らない。削除の直前に lstat と親の realpath を取り直す（検査の後で変わっていたら消さない）。
-  - 前提（認証）: 呼び出し元は header `x-bantou-worker-id` だけで識別し、認証は無い（MCP の認証は全体で後回し）。127.0.0.1 の `/mcp` に curl できる worker が `worker_id` を偽ると、その worker の path を `bash` の `rm` で消せる。偽装でも `logs/` と cap の `state.json` は消せない（範囲の判定で常に拒否）。将来 MCP に起動ごとの token を入れる時は `bash` も対象にする。
+  - 前提（認証）: 呼び出し元は header `x-bantou-worker-id` だけで識別し、認証は無い（MCP の認証は全体で後回し）。127.0.0.1 の `/mcp` に curl できる worker が `worker_id` を偽ると、その worker の path を `bash` の `rm` で消せる。偽装でも worktree の root の `.git` と cap の `state.json` は消せない（範囲の判定で常に拒否）。将来 MCP に起動ごとの token を入れる時は `bash` も対象にする。
+
+## prepare_workspace（MCP）
+
+| tool | 入力 | 返り値 |
+|---|---|---|
+| `prepare_workspace` | `repo?`（clone する repo の URL。2048 文字まで） | `{"path":"<worker の dir>","branch":"bantou/<worker_id>","origin":"cloned"\|"initialized"\|"existing","head":"<commit>"}` |
+
+- worker の作業の環境（cap の origin と、worker の dir の worktree）を用意する。server が起こす worker に載り、起動時に `--allowedTools mcp__bantou__prepare_workspace` が必ず付く。worker が自分で clone しないよう、`--disallowedTools Bash(git clone:*)` も必ず付く（config の `session.disallowedTools` の後ろに足す。Bash の command の形での照合なので、`cd x && git clone` のように分けられない形や `git -C . clone` までは止めない）。worker の指示文にも「最初に prepare_workspace で用意する。自分で clone しない」を入れる。
+- 呼び出し元は `bash` と同じく header `x-bantou-worker-id` で決め、cap の名前と worker の dir は cap の `state.json` の記録から引く（worker は path を指定しない）。
+- 動き（同じ cap の呼び出しは 1 本ずつ順に行う。別の cap は並行）:
+  1. worker の dir が既にこの cap の origin の worktree なら（2 回目の呼び出し）、何も変えずに 1 回目と同じ形の結果を返す（`origin` は `existing`、`head` はその時の worktree の先頭）。
+  2. worker の dir が空でなければ `not_empty`（何も変えない）。
+  3. origin が無く `repo` が在る: `git clone -- <repo> <cap の path>/origin`。origin が無く `repo` が無い: `git init` の後、空の commit を 1 個作る（commit の無い repo からは worktree を作れない）。どちらも後で `git -C origin checkout --detach`。途中で失敗したら、この呼び出しで作りかけた origin は消す（残ると次の呼び出しで直らない）。
+  4. origin が既に在る: 用意し直さず、fetch もしない。`repo` が origin の元（`remote.origin.url`。insteadOf で書き換える前の、clone の時に渡した値と文字列で比べる）と違えば `repo_mismatch`（git init した origin に `repo` を渡した時も）。
+  5. `git -C origin worktree add -b bantou/<worker_id> <worker の dir> <起点>`。起点は、clone した origin では `origin/HEAD`、git init した origin では `HEAD`。
+- `repo` の検査（合わなければ `invalid_repo`）: `https://`・`http://`・`ssh://` で始まる URL か `<user>@<host>:<path>` の形だけ。`-` で始まらない。NUL・改行・空白を含まない。local の path・`file://`・`ext::`・`git://` は受けない。
+- git は shell を通さず引数の列で起こし、`GIT_TERMINAL_PROMPT=0`・stdin を閉じて端末への問いを切る。1 回の上限は 10 分（越えたら失敗として返し、cap の順番を止めない）。clone・空の commit は server の OS user の git の設定と認証で行う（空の commit の作者は git の設定の身元。身元を決められない host では `git_failed`）。
+- 失敗は `isError` で `{"error":"<種類>","message":"<1 行の文>"}`。種類は `not_empty`・`invalid_repo`・`repo_mismatch`・`clone_failed`（git の error の最後の行を添える。URL の `scheme://user:pass@` の認証の値は `***` に伏せる）・`git_failed`（記録の無い worker、server の起動中を含む）。
+- 範囲の外: origin の削除、worker の dir を消す事、git の使い方（fetch・merge・push）。道具の役目は origin と worktree を用意する所まで。
+- 前提: git 2.36.1（仕様の実測）・2.43.0（実装の test）で上の手順（clone、init + 空の commit、checkout --detach、既に在る空の dir への `worktree add -b`、同じ branch を 2 つの worktree で出せない事）を確かめた。
 
 ## center の居場所（worker の tracker の宛先）
 
