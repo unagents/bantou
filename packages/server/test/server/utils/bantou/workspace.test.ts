@@ -302,6 +302,40 @@ test("prepare_workspace: 同じ cap の worker が同時に呼んでも 1 本ず
   assert.equal(b.status, "fulfilled");
 });
 
+/** origin の remote origin の URL。無ければ undefined（git config --get は無い時 1 で終わる）。 */
+function originUrlOf(dir: string): string | undefined {
+  try {
+    return g(["-C", dir, "config", "--get", "remote.origin.url"]);
+  } catch {
+    return undefined;
+  }
+}
+
+test("prepare_workspace: 同じ cap の worker が同時に呼び、先の呼び出しの clone が失敗した時、後の呼び出しは先の rm が済んでから進み、自分で origin を作る（repo 在りは clone、repo 無しは init）", async () => {
+  const BAD = "http://127.0.0.1:1/x.git";
+  for (const [later, want] of [[REPO, "cloned"], [undefined, "initialized"]] as const) {
+    await fresh();
+    const d1 = await addWorker("cap-a", "w1");
+    const d2 = await addWorker("cap-a", "w2");
+    const [a, b] = await Promise.allSettled([prepareWorkspace(ws, "w1", BAD), prepareWorkspace(ws, "w2", later)]);
+    assert.equal(a.status, "rejected");
+    assert.ok(a.reason instanceof PrepareError);
+    assert.equal(a.reason.kind, "clone_failed");
+    assert.equal(b.status, "fulfilled");
+    // 後の呼び出しは、先の作りかけの origin を既存として使わず、自分で作り直した
+    assert.equal(b.value.origin, want);
+    assert.equal(b.value.path, d2);
+    assert.equal(b.value.branch, "bantou/w2");
+    assert.equal(await originUrlOf(origin("cap-a")), later, "origin の元は後の呼び出しの repo（先の失敗した URL ではない）");
+    assert.equal(g(["-C", d2, "rev-parse", "--abbrev-ref", "HEAD"]), "bantou/w2");
+    // 先の worker の dir は空のままで、origin の worktree は後の 1 つだけ
+    assert.deepEqual(await readdir(d1), []);
+    assert.equal(g(["-C", origin("cap-a"), "worktree", "list", "--porcelain"]).split("\n").filter((l) => l.startsWith("worktree ")).length, 2);
+    // 先の worker はその後の呼び出しで、後の origin を既存として使える
+    assert.equal((await prepareWorkspace(ws, "w1", later)).origin, "existing");
+  }
+});
+
 test("prepare_workspace: 同じ branch は 2 つの worktree で出せない（git の前提の確認）", async () => {
   await fresh();
   await addWorker("cap-a", "w1");
