@@ -1,14 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { parseBrokerConfig } from "../../../bin/broker.mjs";
 import { assertNamePrefix } from "../../../bin/name.mjs";
 
-export const DEFAULT_BROKER = {
-  port: 7901,
-  bind: "127.0.0.1",
-  discovery: "on",
-  token: "",
-} as const;
+/** 内蔵 broker の設定の既定と検証。正本は bin/broker.mjs（bin が --serve の経路で broker を立てる時と同じ物）。 */
+export { DEFAULT_BROKER } from "../../../bin/broker.mjs";
 
 /** worker の bash 道具の受け口（MCP）。既定は固定 port（worker は server の再起動をまたいで生きうるので、変わらない値にする）。 */
 export const DEFAULT_MCP = {
@@ -114,28 +111,6 @@ export interface Config {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function parseBroker(v: unknown, path: string): Config["broker"] {
-  if (v === undefined) return { ...DEFAULT_BROKER };
-  if (!isRecord(v)) throw new Error(`config の broker はオブジェクト: ${path}`);
-  const port = v.port ?? DEFAULT_BROKER.port;
-  if (typeof port !== "number" || !Number.isInteger(port) || port < 0 || port > 65535) {
-    throw new Error(`config の broker.port は 0..65535 の整数: ${path}`);
-  }
-  const bind = v.bind ?? DEFAULT_BROKER.bind;
-  if (typeof bind !== "string" || bind.length === 0) {
-    throw new Error(`config の broker.bind は空でない文字列: ${path}`);
-  }
-  const discovery = v.discovery ?? DEFAULT_BROKER.discovery;
-  if (discovery !== "on" && discovery !== "off") {
-    throw new Error(`config の broker.discovery は "on" か "off": ${path}`);
-  }
-  const token = v.token ?? DEFAULT_BROKER.token;
-  if (typeof token !== "string") {
-    throw new Error(`config の broker.token は文字列: ${path}`);
-  }
-  return { port, bind, discovery, token };
 }
 
 function parseMcp(v: unknown, path: string): Config["mcp"] {
@@ -327,7 +302,7 @@ export async function loadConfig(path: string, cpus: number = availableCpus()): 
   }
   return {
     workspace: ws,
-    broker: parseBroker(obj.broker, path),
+    broker: parseBrokerConfig(obj.broker, path),
     mcp: parseMcp(obj.mcp, path),
     session,
     update: parseUpdate(obj.update, path),

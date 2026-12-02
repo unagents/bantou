@@ -21,7 +21,8 @@ import {
   type DispatchDeps,
 } from "../../../../server/utils/bantou/daemon";
 import { handleMcpRequest, startMcpListener } from "../../../../server/utils/bantou/mcp";
-import { startOwnBroker } from "../../../../server/utils/bantou/broker";
+import { startBroker } from "@unagents/messenger-broker";
+import { startOwnBroker } from "../../../../bin/broker.mjs";
 import { clientPort, type MessengerPort } from "../../../../server/utils/bantou/messenger";
 import { buildServerName, resolveServerName } from "../../../../server/utils/bantou/name";
 import { workerDir } from "../../../../server/utils/bantou/paths";
@@ -551,7 +552,7 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     );
     const app = createApp().use("/mcp", defineEventHandler((e) => handleMcpRequest(toWebRequest(e))));
     // 口の持ち主（plugin の役）: 内蔵 broker を立て、名前で client を作って繋ぐ
-    broker = await startOwnBroker({ workspace: ws, broker: { port: brokerPort, bind: "127.0.0.1", discovery: "off", token: "" } }, () => {});
+    broker = await startOwnBroker({ startBroker, workspace: ws, broker: { port: brokerPort, bind: "127.0.0.1", discovery: "off", token: "" }, log: () => {} });
     const portName = resolveServerName({ machineId: () => "machine-e2e", optionPrefix: "e2e" });
     client = createMessengerClient({ env: { AGENT_MESSENGER_DISCOVERY: "off" }, name: portName, brokers: [`http://127.0.0.1:${brokerPort}`], autoStartBroker: false, log: () => {} });
     daemon = await startDaemon(configPath, {
@@ -773,6 +774,31 @@ test("名前: name-prefix は起動 option が設定 file より優先、どち�
       }),
     /機械の ID を読めない/,
   );
+});
+
+test("daemon: 受信を付けてから接続を待ち、setProtocol は接続の後に呼ぶ", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-order-"));
+  try {
+    const f = fakePort({});
+    const calls: string[] = [];
+    let connect!: () => void;
+    const connected = new Promise<void>((r) => (connect = r));
+    const port: MessengerPort = {
+      ...f.port,
+      onMessage: (h) => (calls.push("onMessage"), f.port.onMessage(h)),
+      waitConnected: async () => (calls.push("waitConnected"), await connected, calls.push("connected"), "fake"),
+      setProtocol: async (d) => (calls.push("setProtocol"), f.port.setProtocol(d)),
+    };
+    const starting = startDaemon(await daemonConfig(dir), { messenger: port, startMcp: stubMcp, protocolDir });
+    await sleep(100);
+    assert.deepEqual(calls, ["onMessage", "waitConnected"], "繋がるまで setProtocol を呼ばない");
+    connect();
+    const d = await starting;
+    assert.deepEqual(calls, ["onMessage", "waitConnected", "connected", "setProtocol"]);
+    await d.stop();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("daemon: stop は受信を外す（登録の解除と broker の停止は口の持ち主が後で行う）", async () => {

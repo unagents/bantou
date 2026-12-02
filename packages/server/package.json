@@ -34,6 +34,7 @@
     "h3": "^1.15.11",
     "@unagents/messenger-broker": "0.13.1",
     "@unagents/messenger-client": "0.13.1",
+    "@unagents/messenger-nuxt": "0.13.1",
     "nuxt": "~4.5.2",
     "tsx": "^4.19.0",
     "typescript": "~5.9.0",

@@ -140,6 +140,23 @@ if (args.supervise) {
     process.exit(1);
   }
   Object.assign(process.env, messengerEnv(prep));
+  // 内蔵 broker を、Nitro（@unagents/messenger-nuxt の client は plugin の起動の瞬間に接続を始める）を import する前に立てる。
+  // client が接続を始める時には自分の broker が在るので、別の broker（UDP 発見・ローカル fallback）と取り合わない。broker の解決の仕方は変えない（指名しない）
+  const brokerLib = await import("./broker.mjs");
+  const blog = (m) => console.log(`${new Date().toISOString()} bantou: ${m.replace(/[\r\n]+/g, " ")}`);
+  try {
+    const broker = await brokerLib.startOwnBroker({
+      startBroker: (await brokerLib.loadBrokerModule(join(binDir, "..", ".output", "server"))).startBroker,
+      broker: brokerLib.readBrokerConfig(configPath),
+      workspace,
+      log: blog,
+    });
+    // 止めるのは plugin（登録の解除 = close の hook の後）
+    globalThis[brokerLib.BROKER_HANDLE] = broker;
+  } catch (e) {
+    console.error(`${new Date().toISOString()} bantou: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
   // config の中身（token 等）は env に載せない。パスだけを Nitro の runtimeConfig へ渡す
   process.env.NUXT_BANTOU_CONFIG_PATH = configPath;
   // 常駐本体へ自分の npm 版を渡す（status の server-info の答えの version）

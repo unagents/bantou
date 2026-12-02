@@ -1,27 +1,37 @@
 import { toNodeListener } from "h3";
 import { defineNitroPlugin, useRuntimeConfig } from "nitropack/runtime";
-import { createMessengerClient, type MessengerClient } from "@unagents/messenger-client";
-import { startOwnBroker, type OwnBroker } from "../utils/bantou/broker";
-import { loadConfig } from "../utils/bantou/config";
+import { BROKER_HANDLE, type OwnBroker } from "../../bin/broker.mjs";
 import { startDaemon, type Daemon } from "../utils/bantou/daemon";
 import { fatalLine, log } from "../utils/bantou/log";
 import { startMcpListener } from "../utils/bantou/mcp";
-import { clientPort } from "../utils/bantou/messenger";
+import { nitroPort } from "../utils/bantou/messenger";
+// @unagents/messenger-nuxt が server の auto-import に足す物（Nitro の #imports から明示して読む）
+import { useMessenger } from "#imports";
 
 /**
- * bantou-server の常駐本体。broker・peer 登録・指示（launch / stop / reply / server-info）の処理を 1 つの plugin で async 直列に起動する。
+ * bantou-server の常駐本体。指示（launch / stop / reply / server-info）の処理を起こす。
+ * - 内蔵 broker は bin（--serve の経路、bin/broker.mjs）が Nitro を import する前に立てる（module の client が接続を始める前に在る）。
+ * - agent-messenger の client（broker の解決と接続・名前の登録・close の hook での解除）は @unagents/messenger-nuxt が持つ。
+ *   名前は bin が決めて NUXT_MESSENGER_NAME で渡す。daemon は口（nitroPort: useMessenger と hook `messenger:message`）だけを使う。
  * node-listener preset は listen しないので、/mcp 用の listener だけ daemon 経由で自前で立てる。
- * signal と exit はここで握る。終了は daemon.stop（受信を外す）→ client の close（登録の解除）→ broker の停止 の順。
+ * signal と exit はここで握る。終了は daemon.stop（受信を外す）→ close の hook（module が登録を解除）→ broker の停止 の順。
  */
 export default defineNitroPlugin((nitro) => {
   const rc = useRuntimeConfig();
   const { configPath, protocolDir, serverVersion } = rc.bantou;
-  // 名前と summary は bin（--serve の経路、bin/serve.mjs）が決めて NUXT_MESSENGER_NAME / NUXT_MESSENGER_SUMMARY で渡す
-  const { name, summary } = rc.messenger;
+  const { name } = rc.messenger;
+  const broker = (globalThis as Record<symbol, OwnBroker | undefined>)[BROKER_HANDLE];
   let daemon: Daemon | undefined;
-  let client: MessengerClient | undefined;
-  let broker: OwnBroker | undefined;
   let stopping = false;
+
+  /** 登録の解除（module の close の hook）の後に broker を止める。 */
+  const closeMessenger = async (): Promise<void> => {
+    await nitro.hooks.callHook("close");
+    if (broker) {
+      await broker.close();
+      log("broker 停止");
+    }
+  };
 
   const shutdown = (signal: string): void => {
     if (stopping) return;
@@ -34,10 +44,7 @@ export default defineNitroPlugin((nitro) => {
     void (async () => {
       try {
         await daemon?.stop();
-        await client?.close();
-        await broker?.close();
-        if (broker) log("broker 停止");
-        await nitro.hooks.callHook("close");
+        await closeMessenger();
       } catch (e) {
         log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -52,19 +59,14 @@ export default defineNitroPlugin((nitro) => {
 
   void (async () => {
     if (!name) throw new Error("agent-messenger の名前が無い（bin が NUXT_MESSENGER_NAME を渡していない）");
-    const config = await loadConfig(configPath);
-    broker = await startOwnBroker(config, log);
-    // 接続先は agent-messenger の通常の解決（env → config → UDP 発見 → ローカル fallback）に任せる
-    const c = createMessengerClient({
-      name,
-      summary,
-      autoStartBroker: false,
-      log: (m) => log(`messenger: ${m}`),
-    });
-    client = c;
-    const port = clientPort(c, name, c.connect());
+    if (!broker) throw new Error("内蔵 broker が無い（bin の --serve の経路を通さずに起動した）");
     daemon = await startDaemon(configPath, {
-      messenger: port,
+      messenger: nitroPort({
+        name,
+        api: () => useMessenger(),
+        listen: (handler) => nitro.hooks.hook("messenger:message", handler),
+        log: (m) => log(`messenger: ${m}`),
+      }),
       protocolDir,
       serverVersion: serverVersion || undefined,
       // 自己更新の入れ替え: update.json に restart を書いた後、ここから終了する（exit 0。supervisor が update.json を見て新しい版で起こし直す）
@@ -73,8 +75,7 @@ export default defineNitroPlugin((nitro) => {
     });
   })().catch(async (e: unknown) => {
     console.error(fatalLine(e instanceof Error ? e.message : String(e)));
-    await client?.close().catch(() => {});
-    await broker?.close().catch(() => {});
+    await closeMessenger().catch(() => {});
     process.exit(1);
   });
 });
