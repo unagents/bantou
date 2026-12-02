@@ -71,7 +71,7 @@ npx bantou --config <path>
 | `session.maxRetries` | 任意 | `1` | タイムアウト・起動失敗時の再試行回数。0 以上の整数 |
 | `session.allowedTools` | 任意 | `[]` | 空でなければ `--allowedTools` に渡す。文字列の配列 |
 | `session.disallowedTools` | 任意 | `[]` | 空でなければ `--disallowedTools` に渡す。文字列の配列 |
-| `session.extraArgs` | 任意 | `[]` | `--` の前にそのまま付ける追加引数。文字列の配列。`--settings` の後ろに並ぶため、同じ指定が重なれば extraArgs が後勝ち |
+| `session.extraArgs` | 任意 | `[]` | `--` の前にそのまま付ける追加引数。文字列の配列。`--settings` の後ろに並ぶため、同じ指定が重なれば extraArgs が後勝ち。server は worker の起動に `--settings` を 1 つ付ける（remember の plugin を無効・sandbox の設定。`session.capBashSandbox` の行）。extraArgs に別の `--settings` を入れると、後に在る方が効き、server が付けた設定は効かなくなる（server は extraArgs の中身を見ない。弾きも混ぜもしない）。この「後に在る `--settings` が効き、前の物は効かない」は確かめていない |
 | `session.capBashSandbox` | 任意 | `false` | server が起こす worker の `claude -p` の Bash sandbox。`false` は `--settings` に `{"sandbox":{"enabled":false}}` を入れて切る（新規・resume とも）。`true` は入れず claude の設定のまま（sandbox が有効だと、sandbox 下の Bash が起動した子は、その Bash を持つ claude の終了で消える。この実測は server が cap を起こしていた時の物で、worker で同じ事が起きるかは実測していない）。真偽値。どちらの時も `--settings` には `{"enabledPlugins":{"remember@claude-plugins-official":false}}` が入り、worker に remember の plugin（cwd に `.remember/` を書く）を効かせない（D54。他の plugin・hook・設定は file の値のまま） |
 | `session.env` | 任意 | `{}` | spawn する claude に追加で渡す環境変数。文字列値のオブジェクト。bantou-server 自身の環境変数に上書きで合成する |
 | `extraMcp` | 任意 | `{}` | cap / worker に追加で載せる手元の stdio MCP の道具。`{ "<name>": { "command", "args", "env", "targets" } }`（下記「追加の MCP（extraMcp）」） |
