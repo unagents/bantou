@@ -92,6 +92,7 @@ npx bantou --config <path>
 - 手元で動く stdio の道具だけ。`command`（必須・空でない文字列）、`args`（文字列の配列、既定 `[]`）、`env`（文字列値のオブジェクト、既定 `{}`）、`targets`（`"cap"` / `"worker"` の重複なし非空配列、既定は両方）。`url` / `headers` など他のキーは拒否する。鍵を要する接続はここでは扱わない（center が持つ）。
 - `<name>` は英数字・`_`・`-` のみで `__` を含まない。`bantou`（server 自身の MCP）と同名は config の読込時に拒否する（既存を優先）。
 - `targets` に含めた側の MCP の定義（`--mcp-config` に渡す JSON の文字列）にだけ載り、その側の `--allowedTools` に `mcp__<name>` を足す。含めない側には載らない。定義は file にせず起動の引数で渡すので、`env` に書いた値も引数に出て、同じ host の `ps` で読める（決定 D9 のとおり。手当ては無い）。
+- 同じ理由で、2.1.0 の center（protocol 2.2.0 より前の center）から来た launch では、schema の `headers.Authorization` の値が worker の起動の引数（`--mcp-config` の JSON の中の `openspec` の header `x-schema-discovery`）に入り、同じ host の `ps` で読める。この値は center の token そのものではなく、center の `/mcp/schemas` を読む為だけに center の token から導いた値（2.1.0 の center の `schemaTokenOf`）。center を protocol 2.2.0 の版（schema の token を無くした版）にすれば、この値は入らなくなる。
 - 設定を変えたら server の再起動で反映（次の cap / worker の起動から）。
 
 ## workspace レイアウト
