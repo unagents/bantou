@@ -276,7 +276,7 @@ test("gate: 眠った session に身代わりを置き（名前=peerName）、�
   assert.deepEqual(made.map((m) => m.name), ["pm1-cap"]);
   assert.equal(made[0].fc.state.connected, true);
   assert.deepEqual(gate.standingIn(), ["pm1"]);
-  made[0].fc.emit({ from_name: "worker-x", text: "進捗です", mode: "push" });
+  made[0].fc.emit({ from_name: "worker-x", text: "進捗です", mode: "pull" });
   await tick(50);
   // 身代わりを外してから起こす。その後に渡す
   assert.deepEqual(order, ["wake:pm1:standin-closed=true", "deliver"]);
@@ -739,7 +739,7 @@ test("T10: 眠っている session 宛の message（sleep-gate）で起きる時
   });
   gate.sync("pm1", true);
   await tick();
-  made[0].emit({ from_name: "worker-x", text: "進捗です", mode: "push" });
+  made[0].emit({ from_name: "worker-x", text: "進捗です", mode: "pull" });
   await tick(50);
   assert.equal(calls.at(-1), "start:pm1");
   assert.deepEqual(wakes.map((w) => w.ref), [REF]);

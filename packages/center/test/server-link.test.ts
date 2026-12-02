@@ -260,12 +260,12 @@ test("listServers: protocol「bantou」で絞って列挙し、自分を除い�
   await link.close();
 });
 
-test("notifyPeer: 名前が一致する peer（自分以外）へ push で送る。絞り込みは無し", async () => {
+test("notifyPeer: 名前が一致する peer（自分以外）へ pull で送る（push は使わない）。絞り込みは無し", async () => {
   const { link, client } = setup([{ id: "peer-1", name: "pm1-cap" }, { id: "center-1", name: "pm1-cap" }, { id: "sess-1", name: "pm1-cap" }]);
   await link.connect();
   const r = await link.notifyPeer("pm1-cap", "hello");
   assert.deepEqual(r, { ok: true, to: "peer-1" });
-  assert.deepEqual(client.sent, [{ to: "peer-1", text: "hello", delivery: "push" }]);
+  assert.deepEqual(client.sent, [{ to: "peer-1", text: "hello", delivery: "pull" }]);
   assert.deepEqual(client.listCalls, [{ scope: "all", filter: undefined }]);
   await link.close();
 });
@@ -278,7 +278,7 @@ test("notifyPeer: 同名 peer が複数なら最後に登録したものへ送�
   ]);
   await link.connect();
   assert.deepEqual(await link.notifyPeer("pm1-cap", "hello"), { ok: true, to: "new-1" });
-  assert.deepEqual(client.sent, [{ to: "new-1", text: "hello", delivery: "push" }]);
+  assert.deepEqual(client.sent, [{ to: "new-1", text: "hello", delivery: "pull" }]);
   assert.ok(logs.some((l) => l.includes("通知先の peer が複数")));
   await link.close();
 });
