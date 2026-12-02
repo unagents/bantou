@@ -29,6 +29,15 @@ test("prompts: worker は report 道具ではなく最後の返答の JSON（las
   assert.ok(WORKER_GUIDE.includes(WORKER_TEXT));
 });
 
+test("prompts: [一時物] は作業 dir の中の削除の 1 文だけ（$TMPDIR・tmp/ を案内しない）。[終わる時] に使い捨ての物の削除の結果は無い", () => {
+  assert.ok(WORKER_GUIDE.includes("[一時物]\n自分の作業 dir の中の削除は、Bash の rm でなく mcp__bantou__bash の rm を使う。\n"));
+  assert.equal(WORKER_GUIDE.includes("TMPDIR"), false);
+  assert.equal(WORKER_GUIDE.includes("tmp/"), false);
+  assert.equal(WORKER_GUIDE.includes("一時物は作業 dir の中に置く"), false);
+  assert.equal(WORKER_TEXT.includes("使い捨ての物の削除の結果"), false);
+  assert.ok(WORKER_TEXT.includes("生成物の置き場。途中で分かった問題と、想定と違った点。"));
+});
+
 test("prompts: 生成物 instructions.generated.ts は md と一致する（gen-instructions.mjs を回し忘れない）", () => {
   assert.equal(COMMON_MD, read("../../../../../center/instructions/common.md"));
   assert.equal(WORKER_MD, read("../../../../instructions/worker.md"));

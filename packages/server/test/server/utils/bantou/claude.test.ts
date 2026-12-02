@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { matchesSession } from "../../../../server/utils/bantou/processes";
 import {
   BASH_SANDBOX_OFF_SETTINGS,
   buildClaudeArgs,
@@ -52,8 +51,6 @@ test("claude: --settings は new / resume とも既定で付き、id と -- の�
     assert.ok(i < args.indexOf("--"));
     // 値の直後は次のフラグ（extraArgs）で、可変長引数に飲まれない
     assert.equal(args[i + 2], "--model");
-    // 孤児回収の argv 照合に影響しない
-    assert.equal(matchesSession(["claude", ...args].join(" "), "sid-1"), true);
   }
 });
 
@@ -85,7 +82,6 @@ test("claude: jsonSchema は --json-schema <値 1 つ> で、-- の前・session
     assert.equal(args[i + 2], "--model");
     assert.ok(i < args.indexOf("--"));
     assert.ok(i < args.indexOf(mode === "new" ? "--session-id" : "--resume"));
-    assert.equal(matchesSession(["claude", ...args].join(" "), "sid-1"), true);
   }
   assert.equal(buildClaudeArgs(base).includes("--json-schema"), false);
 });
@@ -264,8 +260,6 @@ test("claude: mcp-config / append-system-prompt-file / extraAllowedTools の並�
     buildClaudeArgs({ ...base, extraAllowedTools: ["a"] }).slice(6, 9),
     ["--allowedTools", "a", "--settings"],
   );
-  // 孤児回収の argv 照合に影響しない（本文を argv に載せない）
-  assert.equal(matchesSession(["claude", ...args].join(" "), "sid-1"), true);
 });
 
 test("runClaude: onLine は空でない行ごとに呼ばれ、例外は握る。ログ・結果は変わらない", async () => {

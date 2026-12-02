@@ -1,14 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { ClaudeRunOptions, ClaudeRunResult } from "../../../../server/utils/bantou/claude";
 import { DEFAULT_SESSION, DEFAULT_UPDATE, type Config } from "../../../../server/utils/bantou/config";
 import { WORKER_GUIDE } from "../../../../server/utils/bantou/prompts";
 import { WORKER_SCHEMA_JSON, type CapMessage, type CapReport } from "../../../../server/utils/bantou/result";
 import type { AgentRunner } from "../../../../server/utils/bantou/runner";
-import { readState } from "../../../../server/utils/bantou/state";
+import { dropStateStore, stateStore, type WorkerState } from "../../../../server/utils/bantou/state";
 import type { Tracker, TrackerOptions } from "../../../../server/utils/bantou/tracker";
 import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "../../../../server/utils/bantou/worker";
 
@@ -21,6 +21,18 @@ interface Rig {
   input: WorkerRunInput;
   cleanup(): Promise<void>;
 }
+
+/** input の worker の記録（<workspace>/<cap>/state.json から）。 */
+const readState = async (input: WorkerRunInput): Promise<WorkerState | undefined> =>
+  (await stateStore(dirname(dirname(input.dir))).findByWorkerId(input.workerId))?.state;
+
+/** input の worker の記録から reply の起こし直しの入力を作る（daemon と同じく記録を引いてから resumeInput）。 */
+const resumeOf = async (input: WorkerRunInput, prompt: string, sender?: string): Promise<WorkerRunInput | undefined> => {
+  const hit = await stateStore(dirname(dirname(input.dir))).findByWorkerId(input.workerId);
+  return hit !== undefined ? resumeInput(hit, prompt, sender) : undefined;
+};
+
+const exists = (p: string): Promise<boolean> => access(p).then(() => true, () => false);
 
 async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over: Partial<Config["session"]> = {}): Promise<Rig> {
   const ws = await mkdtemp(join(tmpdir(), "bantou-worker-test-"));
@@ -57,7 +69,7 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
   };
   const input: WorkerRunInput = {
     workerId: "w-test1",
-    dir: join(ws, "workers", "w-test1"),
+    dir: join(ws, "cap-main", "w-test1"),
     parentId: "cap-main",
     ws: "ws://127.0.0.1:1/center",
     model: "sonnet",
@@ -65,7 +77,10 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
     sessionId: "11111111-1111-4111-8111-111111111111",
     prompt: "やること",
   };
-  return { ws, runs, sent, trackers, deps, input, cleanup: () => rm(ws, { recursive: true, force: true }) };
+  return { ws, runs, sent, trackers, deps, input, cleanup: async () => {
+    dropStateStore(ws);
+    await rm(ws, { recursive: true, force: true });
+  } };
 }
 
 const okResult = (so: unknown, sessionId = "22222222-2222-4222-8222-222222222222"): ClaudeRunResult => ({
@@ -93,8 +108,11 @@ test("worker: launch の worker を起こし、report（success）を parent-id 
     assert.equal(o.cwd, r.input.dir);
     assert.equal(o.jsonSchema, WORKER_SCHEMA_JSON);
     assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash"], "report 道具は無い。bash だけ");
-    assert.equal(o.env?.TMPDIR, join(r.input.dir, "tmp"));
-    assert.ok((await lstat(join(r.input.dir, "tmp"))).isDirectory());
+    // TMPDIR は server が渡さない（server の env の物がそのまま通るだけ）。tmp/ も作らない
+    assert.equal(o.env?.TMPDIR, process.env.TMPDIR);
+    assert.equal(await exists(join(r.input.dir, "tmp")), false);
+    // claude の出力は cap の jsonl/ に worker の id を名前に入れて置く
+    assert.equal(o.logFile, join(r.ws, "cap-main", "jsonl", "w-test1.jsonl"));
     // mcp 設定は bash（header で worker を判定）だけ
     const mcp = JSON.parse(await readFile(o.mcpConfigFile as string, "utf8")) as { mcpServers: Record<string, { headers: Record<string, string> }> };
     assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou"]);
@@ -108,12 +126,16 @@ test("worker: launch の worker を起こし、report（success）を parent-id 
     assert.equal(r.trackers[0]?.touched, 1);
     assert.equal(r.trackers[0]?.closed, true);
     assert.equal(settled, 1);
-    const st = await readState(r.input.dir);
+    const st = await readState(r.input);
     assert.equal(st?.parent_id, "cap-main");
     assert.equal(st?.ws, "ws://127.0.0.1:1/center");
     assert.equal(st?.model, "sonnet");
     assert.equal(st?.session_id, "22222222-2222-4222-8222-222222222222");
     assert.ok(st?.last_finished_at);
+    // 記録は cap の state.json（0600）。worker の dir には置かない
+    assert.equal((await stat(join(r.ws, "cap-main", "state.json"))).mode & 0o777, 0o600);
+    assert.equal(await exists(join(r.input.dir, "state.json")), false);
+    assert.deepEqual((await readdir(r.input.dir)).sort(), ["logs"]);
   } finally {
     await r.cleanup();
   }
@@ -135,7 +157,7 @@ test("worker: launch の schema と config の openspecUrl が両方在れば、
     assert.equal(mcp.mcpServers.openspec?.url, "http://127.0.0.1:9000/mcp");
     assert.deepEqual(mcp.mcpServers.openspec?.headers, { "x-schema-discovery": JSON.stringify(SCHEMA) });
     assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__openspec__*"]);
-    assert.deepEqual((await readState(r.input.dir))?.schema, SCHEMA);
+    assert.deepEqual((await readState(r.input))?.schema, SCHEMA);
     assert.ok(!logs.join("\n").includes("SECRETTOKEN"), "schema の認証の値は log に出ない");
   } finally {
     await r.cleanup();
@@ -163,7 +185,7 @@ test("worker: reply の起こし直し（resumeInput）も state.json の schema
   try {
     r.deps.config.openspecUrl = "http://127.0.0.1:9000/mcp";
     await createWorkerJob(r.deps, { ...r.input, schema: SCHEMA }, "launch").start();
-    const again = await resumeInput(r.input.dir, "続き");
+    const again = await resumeOf(r.input, "続き");
     assert.deepEqual(again?.schema, SCHEMA);
     await createWorkerJob(r.deps, again as WorkerRunInput, "reply").start();
     const o = r.runs[1] as ClaudeRunOptions;
@@ -259,7 +281,7 @@ test("worker: reply の起こし直しは state.json の session / cap / ws / mo
   const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "1 回目" }));
   try {
     await createWorkerJob(r.deps, r.input, "launch").start();
-    const again = await resumeInput(r.input.dir, "A案で");
+    const again = await resumeOf(r.input, "A案で");
     assert.ok(again);
     assert.equal(again.mode, "resume");
     assert.equal(again.sessionId, "22222222-2222-4222-8222-222222222222");
@@ -275,7 +297,10 @@ test("worker: reply の起こし直しは state.json の session / cap / ws / mo
     assert.equal(o.cwd, r.input.dir);
     assert.equal(o.prompt, "A案で");
     assert.equal(r.sent.length, 2);
-    assert.equal(await resumeInput(join(r.ws, "workers", "none"), "x"), undefined);
+    // 起こし直しでも同じ jsonl の file（claude.ts が追記で開く）
+    assert.equal(o.logFile, (r.runs[0] as ClaudeRunOptions).logFile);
+    assert.equal(o.logFile, join(r.ws, "cap-main", "jsonl", "w-test1.jsonl"));
+    assert.equal(await resumeOf({ ...r.input, workerId: "w-none" }, "x"), undefined);
   } finally {
     await r.cleanup();
   }
@@ -305,7 +330,7 @@ test("worker 2.1.0: tracker の候補は、繋ぐたびに「覚えている最�
     o.onOpen?.();
     o.onUnreachable?.();
     assert.deepEqual([reached, unreachable], [["center-1"], ["center-1"]]);
-    const st = await readState(r.input.dir);
+    const st = await readState(r.input);
     assert.equal(st?.center_name, "center-1");
     assert.deepEqual(st?.center, CENTER_A);
   } finally {
@@ -324,7 +349,7 @@ test("worker 2.1.0: center の無い launch（旧い center）は候補が空 = 
     assert.equal(o.ws, "ws://127.0.0.1:1/center");
     o.onUnreachable?.();
     assert.deepEqual(unreachable, []);
-    const st = await readState(r.input.dir);
+    const st = await readState(r.input);
     assert.equal(st?.center_name, "old-center");
     assert.equal(st?.center, undefined);
     // centers を渡さない deps（覚え無し）でも動く
@@ -344,7 +369,7 @@ test("worker 2.1.0: reply の起こし直しは state の center の名前と ce
     await createWorkerJob(r.deps, { ...r.input, centerName: "center-1", center: CENTER_A }, "launch").start();
     // 起こし直しの前に center の address が変わった（center-info で覚えが置き換わった）
     book.set("center-1", CENTER_B);
-    const again = await resumeInput(r.input.dir, "A案で", "someone-else");
+    const again = await resumeOf(r.input, "A案で", "someone-else");
     assert.equal(again?.centerName, "center-1", "state の center の名前が勝つ");
     assert.deepEqual(again?.center, CENTER_A);
     await createWorkerJob(r.deps, again!, "reply").start();
@@ -354,10 +379,10 @@ test("worker 2.1.0: reply の起こし直しは state の center の名前と ce
     const old = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
     try {
       await createWorkerJob(old.deps, old.input, "launch").start();
-      const a1 = await resumeInput(old.input.dir, "x");
+      const a1 = await resumeOf(old.input, "x");
       assert.equal(a1?.centerName, undefined);
       assert.equal(a1?.center, undefined);
-      const a2 = await resumeInput(old.input.dir, "x", "center-9");
+      const a2 = await resumeOf(old.input, "x", "center-9");
       assert.equal(a2?.centerName, "center-9");
       old.deps.centers = { get: (n) => (n === "center-9" ? CENTER_B : undefined) };
       await createWorkerJob(old.deps, a2!, "reply").start();
@@ -398,6 +423,40 @@ test("worker 2.1.0: 動いている間だけ、center の覚えの置き換わ�
     // center の名前が無い worker（旧い state・名前の無い送り主）は watch しない
     await createWorkerJob(r.deps, r.input, "launch").start();
     assert.equal(watching, 0);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: server の env に TMPDIR が無ければ、claude の env にも TMPDIR は無い（server は TMPDIR を足さない）", async () => {
+  const saved = process.env.TMPDIR;
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    delete process.env.TMPDIR;
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    const o = r.runs[0] as ClaudeRunOptions;
+    assert.equal(Object.hasOwn(o.env ?? {}, "TMPDIR"), false);
+    assert.equal(await exists(join(r.input.dir, "tmp")), false);
+  } finally {
+    if (saved !== undefined) process.env.TMPDIR = saved;
+    await r.cleanup();
+  }
+});
+
+test("worker: 同じ cap の worker を並行に起こしても、cap の state.json に全部の記録が残る", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const inputs = ["w-p1", "w-p2", "w-p3", "w-p4", "w-p5"].map((id, i) => ({
+      ...r.input,
+      workerId: id,
+      dir: join(r.ws, "cap-main", id),
+      sessionId: `00000000-0000-4000-8000-00000000000${i}`,
+    }));
+    await Promise.all(inputs.map((i) => createWorkerJob(r.deps, i, "launch").start()));
+    dropStateStore(r.ws);
+    const f = JSON.parse(await readFile(join(r.ws, "cap-main", "state.json"), "utf8")) as { workers: WorkerState[] };
+    assert.deepEqual(f.workers.map((w) => w.worker_id).sort(), inputs.map((i) => i.workerId));
+    assert.ok(f.workers.every((w) => w.last_finished_at !== null));
   } finally {
     await r.cleanup();
   }
