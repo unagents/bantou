@@ -76,6 +76,8 @@ interface Mark {
   prompted?: boolean;
   /** 取り出し（`run` が再起動の直前に始め、`deliver` が待つ）。 */
   fetched?: Promise<Fetched>;
+  /** asking の期限の timer（印が外れた時・session の削除時に止める）。 */
+  timer?: ReturnType<typeof setTimeout>;
 }
 
 /** requestSleep の返り値。pending = 引継ぎを頼んだ（眠るのは turn の後。眠った事は events の sleep と session_list の sleeping）。すでに眠っていれば pending = false・sleeping = true。 */
@@ -103,6 +105,8 @@ export interface Resessioner {
   onHook(session: string, payload: unknown): void;
   /** リセッション待ちか（休止の判定などが見る）。 */
   pending(session: string): boolean;
+  /** session が削除された時に呼ぶ: その session の印（sleep の印・取り消し記録）と期限の timer を消す。以後その session へ sleepFailed を出さない。 */
+  forget(session: string): void;
   /** 保存した引継ぎの記録（file に保存した時だけ。memory に保存した時は無い）。無ければ undefined。 */
   record(session: string): HandoffRecord | undefined;
 }
@@ -165,7 +169,16 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   const defer = deps.defer ?? ((fn) => void setImmediate(fn));
   const marks = new Map<string, Mark>();
   const records = new Map<string, HandoffRecord>();
+  /** 期限切れで asking を外した session（その後の最初の session_resession は、取り消し済みとして断る）。次の requestSleep・UserPromptSubmit・session の削除で消す。 */
+  const cancelled = new Set<string>();
   const dirReady: { p?: Promise<void> } = {};
+
+  /** 印を外す（期限の timer も止める）。 */
+  const dropMark = (session: string): void => {
+    const m = marks.get(session);
+    if (m?.timer !== undefined) clearTimeout(m.timer);
+    marks.delete(session);
+  };
 
   const fileOf = (session: string): string => join(deps.dir, `${session}.json`);
   const writeRecord = async (r: HandoffRecord): Promise<void> => {
@@ -207,6 +220,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
 
   /** スリープに至らなかった理由を利用者の画面へ（失敗しても本線は止めない）。 */
   const notifyFailed = (session: string, reason: string): void => {
+    // 削除済みの session へは出さない
+    if (deps.info(session) === undefined) return;
     try {
       deps.notifySleepFailed?.(session, reason);
     } catch (e) {
@@ -218,7 +233,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   const expireAsking = (session: string): boolean => {
     const m = marks.get(session);
     if (!m || m.kind !== "sleep" || m.phase !== "asking" || !isStale(m)) return false;
-    marks.delete(session);
+    dropMark(session);
+    cancelled.add(session);
     log(`スリープの依頼が期限切れ（依頼の turn が始まらないまま ${ASKING_STALE_MS / 60_000} 分）: session=${session}`);
     notifyFailed(session, "依頼が session に届かず、5 分経ったので取り消した");
     return true;
@@ -241,7 +257,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     try {
       check(session, true);
     } catch (e) {
-      marks.delete(session);
+      dropMark(session);
       log(`リセッション見送り: session=${session} id=${mark.id} ${(e as Error).message}`);
       return;
     }
@@ -261,7 +277,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       await deps.restartFresh(session);
       log(`リセッション再起動: session=${session} id=${mark.id} stored=${mark.stored}`);
     } catch (e) {
-      marks.delete(session);
+      dropMark(session);
       log(`リセッションの再起動に失敗: session=${session} id=${mark.id} ${e instanceof Error ? e.message : String(e)}（引継ぎは保存済み。元の会話は残る）`);
     }
   };
@@ -274,7 +290,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   };
 
   const deliver = async (session: string, mark: Mark): Promise<void> => {
-    marks.delete(session);
+    dropMark(session);
     const result = await (mark.fetched ?? fetchHandoff(session, mark));
     const what = mark.kind === "wake" ? "スリープの起床" : "リセッション";
     if (!result.ok) log(`${what}の引継ぎを取り出せない: session=${session} id=${mark.id} stored=${mark.stored} ${result.reason}`);
@@ -307,7 +323,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     try {
       check(session, true);
     } catch (e) {
-      marks.delete(session);
+      dropMark(session);
       log(`スリープ見送り: session=${session} id=${mark.id} ${(e as Error).message}`);
       notifyFailed(session, `見送った（${(e as Error).message}）`);
       return;
@@ -320,7 +336,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       log(`スリープに失敗: session=${session} id=${mark.id} ${msg}（引継ぎは保存済み）`);
       notifyFailed(session, `停止に失敗した（${msg}）`);
     }
-    marks.delete(session);
+    dropMark(session);
   };
 
   /** 引継ぎを頼む 1 行を入力に貼る（asking にしてから）。入れられなければ印を外して投げる。 */
@@ -329,13 +345,14 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       await pasteInput(session, SLEEP_ASK_TEXT);
       log(`スリープの引継ぎを頼んだ: session=${session}`);
     } catch (e) {
-      if (marks.get(session) === mark) marks.delete(session);
+      if (marks.get(session) === mark) dropMark(session);
       throw e;
     }
   };
 
   return {
     async requestSleep(session) {
+      cancelled.delete(session);
       const s = deps.info(session);
       // 未定義・config 由来・すでに眠っている session は、今までの扱い（sleep が拒否する / 何もしない）に任せる。引継ぎは頼まない
       if (!s || s.source !== "session" || s.sleeping) {
@@ -361,8 +378,11 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       marks.set(session, mark);
       await ask(session, mark);
       // 依頼の turn が始まらないまま上限を過ぎたら外して知らせる（次のボタンを待たない。時計は now と同じ物で見る）
-      const timer = setTimeout(() => void expireAsking(session), ASKING_STALE_MS + 1000);
-      timer.unref?.();
+      // 印が外れていたら（引継ぎを受けた・流れた・削除）timer も止まっているので、立っている間だけ張る
+      if (marks.get(session) === mark) {
+        mark.timer = setTimeout(() => void expireAsking(session), ASKING_STALE_MS + 1000);
+        mark.timer.unref?.();
+      }
       log(`スリープの依頼を受理: session=${session}`);
       return { name: session, state: s.state, accepted: true, sleeping: false, pending: true };
     },
@@ -381,7 +401,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     },
 
     disarmWake(session) {
-      if (marks.get(session)?.kind === "wake") marks.delete(session);
+      if (marks.get(session)?.kind === "wake") dropMark(session);
     },
 
     async request(session, handoff) {
@@ -390,6 +410,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       if (handoff.length > MEMORY_BODY_MAX) throw new Error(`handoff が長すぎる（${MEMORY_BODY_MAX} 文字まで）。要点に絞る`);
       check(session, false);
       expireAsking(session);
+      // 期限切れで外した後の遅れた呼びは、restart の印にせず断る（最初の 1 回だけ。断ったら記録は消える）
+      if (cancelled.delete(session)) throw new Error("スリープの依頼は期限切れで取り消し済み（5 分経った）。引継ぎは受けていない。眠らない。再起動もしない。必要なら利用者が改めてスリープを依頼する");
       const cur = marks.get(session);
       // スリープの引継ぎを頼んでいる間（asking）の呼びは、眠らせる為の引継ぎとして受ける。それ以外で印があれば途中
       const asking = cur?.kind === "sleep" && cur.phase === "asking" ? cur : undefined;
@@ -419,6 +441,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       if (asking) {
         // 頼んだ印のまま（保存の間に取り消し・上書きされていない）の時だけ受ける
         if (again !== asking) throw new Error("スリープの依頼が取り消された（引継ぎは保存済み）");
+        if (asking.timer !== undefined) clearTimeout(asking.timer);
         marks.set(session, { kind: "sleep", id, stored, phase: "waiting-stop", since: at });
         log(`スリープの引継ぎを受理: session=${session} id=${id} stored=${stored} bytes=${handoff.length}`);
         return { accepted: true, handoff_id: id, stored, restart: "このあと turn を終えると center がこの session を止めて眠らせる（新しい会話はすぐには起動しない。起こした時に引継ぎが最初の入力で渡る）。短く眠ると言って turn を終える" };
@@ -434,6 +457,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
         const p = payload as Record<string, unknown>;
         const name = str(p.hook_event_name);
+        // 利用者の入力が来たら取り消し記録は役目を終える（期限切れの asking の遅れた turn は、この入力の前に外している）
+        if (name === "UserPromptSubmit") cancelled.delete(session);
         expireAsking(session);
         const mark = marks.get(session);
         if (!mark) return;
@@ -441,7 +466,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
           // 依頼の 1 行が入って turn が始まった（印）。その turn が session_resession を呼ばずに終わった（Stop）なら、依頼は流れた。印を外して次の session_sleep を受けられるようにする（期限は置かない）。入る前の Stop（前の turn の遅れた物）では外さない
           if (name === "UserPromptSubmit") mark.prompted = true;
           else if (name === "Stop" && mark.prompted) {
-            marks.delete(session);
+            dropMark(session);
             log(`スリープの依頼が流れた（引継ぎを渡さず turn が終わった）: session=${session}`);
             notifyFailed(session, "依頼が流れた（agent が引継ぎを渡さずに turn を終えた）");
           }
@@ -449,7 +474,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         }
         if (name === "UserPromptSubmit" && mark.phase === "waiting-stop") {
           // 申告の後に利用者の入力が来て会話が進んだ（Stop が来ないまま後の turn が走りうる）。古い引継ぎで再起動しないよう印を戻す（3.3 の 4 の「利用者の入力で working に戻ったら印を戻して見送る」と同じ扱い。必要なら session がもう一度申告する）
-          marks.delete(session);
+          dropMark(session);
           log(`リセッション見送り（申告の後に利用者の入力）: session=${session} id=${mark.id}`);
           if (mark.kind === "sleep") notifyFailed(session, "見送った（引継ぎの後に利用者の入力が来た）");
           return;
@@ -467,6 +492,11 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       } catch (e) {
         log(`リセッションの hook 処理で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`);
       }
+    },
+
+    forget(session) {
+      dropMark(session);
+      cancelled.delete(session);
     },
 
     pending: (session) => {

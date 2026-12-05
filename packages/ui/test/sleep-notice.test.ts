@@ -8,8 +8,9 @@ describe("sleepFailedToast", () => {
     const t = sleepFailedToast({ reason: "sleepFailed", name: "pm1", detail: "依頼が流れた（agent が引継ぎを渡さずに turn を終えた）" });
     assert.deepEqual(t, { title: "pm1 はスリープに至らなかった", description: "依頼が流れた（agent が引継ぎを渡さずに turn を終えた）", color: "error" });
   });
-  test("a missing detail gives an empty description; other events and the client's own refresh give no toast", () => {
-    assert.equal(sleepFailedToast({ reason: "sleepFailed", name: "pm1", detail: null })?.description, "");
+  test("a missing detail gives the fixed text; other events and the client's own refresh give no toast", () => {
+    assert.equal(sleepFailedToast({ reason: "sleepFailed", name: "pm1", detail: null })?.description, "スリープに至らなかった");
+    assert.equal(sleepFailedToast({ reason: "sleepFailed", name: "pm1" })?.description, "スリープに至らなかった");
     assert.equal(sleepFailedToast({ reason: "sleep", name: "pm1" }), null);
     assert.equal(sleepFailedToast({ reason: "changed", name: "" }), null);
     assert.equal(sleepFailedToast({ reason: "sleepFailed", name: "" }), null);

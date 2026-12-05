@@ -130,7 +130,17 @@ export function createGraphqlClient(opts: GraphqlClientOptions): GraphqlClient {
         return;
       }
       if (!res.ok || !res.body) {
-        retry(`HTTP ${res.status}`);
+        // A refused document (validation error) comes as a JSON body with a non-2xx status: keep its message so the caller can tell it from a drop.
+        let message = `HTTP ${res.status}`;
+        if (!res.ok) {
+          try {
+            const first = (JSON.parse(await res.text()) as GraphqlResult<unknown>).errors?.[0]?.message;
+            if (first) message = first;
+          } catch {
+            // keep the status
+          }
+        }
+        retry(message);
         return;
       }
       if (!(res.headers.get("content-type") ?? "").startsWith("text/event-stream")) {

@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
-import { afterEach, beforeEach, test } from "node:test";
+import { afterEach, beforeEach, mock, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { parseConfig, type Config } from "../src/config.js";
@@ -1226,4 +1226,110 @@ test("sleepFailed: sleepNow が失敗した時に出る。成功した時は出�
   ok.res.onHook("pm1", hookOf("Stop"));
   await sleep(20);
   assert.deepEqual(ok.failures, []);
+});
+
+// ---- 期限切れの後に遅れて来た session_resession（restart にしない）・timer・session 削除 ----
+
+const LATE = /期限切れで取り消し済み/;
+/** mock timer の下で requestSleep を通す（貼りの間の setTimeout を tick で進める）。 */
+const askUnderMock = async (u: ReturnType<typeof idleUnit>): Promise<void> => {
+  const p = u.res.requestSleep("pm1");
+  mock.timers.tick(5);
+  await p;
+};
+
+test("期限切れの後に遅れて session_resession が来ても restart の印にしない（断り、1 回だけ。保存もしない）。次の呼びは通常どおり", async () => {
+  const u = idleUnit();
+  await u.res.requestSleep("pm1");
+  u.state.clock += ASKING_STALE_MS + 1;
+  await assert.rejects(u.res.request("pm1", HANDOFF), LATE);
+  assert.equal(u.saves.length, 0);
+  assert.equal(u.res.pending("pm1"), false);
+  u.res.onHook("pm1", hookOf("Stop"));
+  await sleep(20);
+  assert.equal(u.restarts(), 0, "restart にならない");
+  // 記録は 1 回で消える: 次の申告は restart の通常の流れ
+  await u.res.request("pm1", HANDOFF);
+  u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
+  u.res.onHook("pm1", hookOf("Stop"));
+  await until(() => u.restarts() === 1);
+});
+
+test("期限切れの記録は、先に hook で期限切れを検出していても残り、次の requestSleep で消える（その後の呼びは眠る側の引継ぎとして受ける）", async () => {
+  const u = idleUnit();
+  await u.res.requestSleep("pm1");
+  u.state.clock += ASKING_STALE_MS + 1;
+  u.res.onHook("pm1", hookOf("Stop")); // 期限切れを検出（外す）
+  assert.equal(u.failures.length, 1);
+  await u.res.requestSleep("pm1"); // 記録が消える
+  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  const r = await u.res.request("pm1", HANDOFF);
+  assert.match(r.restart, /眠らせる/);
+});
+
+test("期限切れの記録は UserPromptSubmit で消える。通常の restart の流れ（記録なし）は変わらない", async () => {
+  const u = idleUnit();
+  await u.res.requestSleep("pm1");
+  u.state.clock += ASKING_STALE_MS + 1;
+  u.res.onHook("pm1", hookOf("Stop")); // 外れる
+  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "別の入力" }));
+  const r = await u.res.request("pm1", HANDOFF);
+  assert.match(r.restart, /起動し直す/);
+});
+
+test("session 削除（forget）で印・取り消し記録・期限の timer が消え、削除済みの session へ sleepFailed を出さない", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const u = idleUnit();
+    await askUnderMock(u);
+    u.res.forget("pm1");
+    assert.equal(u.res.pending("pm1"), false);
+    u.state.clock += ASKING_STALE_MS * 2;
+    mock.timers.tick(ASKING_STALE_MS + 2000);
+    assert.deepEqual(u.failures, [], "timer も止まっている");
+    // 取り消し記録も消える
+    const v = idleUnit();
+    await askUnderMock(v);
+    v.state.clock += ASKING_STALE_MS + 1;
+    v.res.onHook("pm1", hookOf("Stop"));
+    v.res.forget("pm1");
+    const r = await v.res.request("pm1", HANDOFF);
+    assert.match(r.restart, /起動し直す/);
+    // 削除済み（info が無い）session には出さない
+    const w = idleUnit();
+    await askUnderMock(w);
+    w.state.info = undefined;
+    w.state.clock += ASKING_STALE_MS + 1;
+    w.res.onHook("pm1", hookOf("Stop"));
+    assert.deepEqual(w.failures, []);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("asking の期限の timer: 5 分を超えると自分で印を外し sleepFailed を出す。引継ぎを受けて印が替わると止まる", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const u = idleUnit();
+    await askUnderMock(u);
+    mock.timers.tick(ASKING_STALE_MS - 1000);
+    assert.deepEqual(u.failures, []);
+    u.state.clock += ASKING_STALE_MS + 1; // now と timer は同じ時間で進める
+    mock.timers.tick(2000);
+    assert.equal(u.failures.length, 1);
+    assert.match(u.failures[0]!, /^pm1:.*5 分/);
+    assert.equal(u.res.pending("pm1"), false);
+    await assert.rejects(u.res.request("pm1", HANDOFF), LATE);
+    // 引継ぎを受けた後は timer が出さない
+    const v = idleUnit();
+    await askUnderMock(v);
+    v.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+    await v.res.request("pm1", HANDOFF);
+    v.state.clock += ASKING_STALE_MS * 3;
+    mock.timers.tick(ASKING_STALE_MS * 3);
+    assert.deepEqual(v.failures, []);
+    assert.equal(v.res.pending("pm1"), true);
+  } finally {
+    mock.timers.reset();
+  }
 });
