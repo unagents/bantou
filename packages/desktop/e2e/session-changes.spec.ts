@@ -119,3 +119,24 @@ for (const stale of [
     });
   });
 }
+
+test.describe("change tiles", () => {
+  test.use({
+    seed: { ...seed, sessions: [first], sessionChanges: { [first]: { names: ["tile-one", "tile-two"] } } },
+  });
+
+  test("render as rounded tiles with a gap and a single-line name (no request title: one tier)", async ({ page }) => {
+    await page.goto("/");
+    await expect(items(page)).toHaveCount(2);
+    const a = items(page).nth(0);
+    const b = items(page).nth(1);
+    expect(await a.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("6px");
+    const boxA = (await a.boundingBox())!;
+    const boxB = (await b.boundingBox())!;
+    expect(boxB.y - (boxA.y + boxA.height)).toBeGreaterThanOrEqual(4);
+    await expect(a.getByTestId("changes-item-title")).toHaveCount(0);
+    await expect(a.getByTestId("changes-item-name")).toHaveText("tile-one");
+    await expect(a.getByTestId("changes-item-name")).toHaveAttribute("title", "tile-one");
+    if (process.env.TILE_SHOT) await page.getByTestId("changes-panel").screenshot({ path: process.env.TILE_SHOT });
+  });
+});
