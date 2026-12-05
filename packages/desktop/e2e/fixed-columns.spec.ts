@@ -47,7 +47,7 @@ test("the page itself does not scroll; side menu and middle column scroll on the
   expect(sd.s).toBeGreaterThan(sd.c);
   expect(md.s).toBeGreaterThan(md.c);
 
-  const header = page.locator("header");
+  const header = page.locator('header[data-tauri-drag-region="deep"]');
   const headerTop = await top(header);
   const sideTop = await top(side(page));
   const rightTop = await top(page.getByTestId("right-col"));
@@ -75,7 +75,7 @@ test("wheel over the middle column scrolls only the middle column", async ({ pag
   await pickSession(page, "sess-00");
   const middle = page.getByTestId("middle-col");
   await expect(middle.getByText("たくさんのタスク 59")).toHaveCount(1);
-  const headerTop = await top(page.locator("header"));
+  const headerTop = await top(page.locator('header[data-tauri-drag-region="deep"]'));
   const sideTop = await top(side(page).locator("[data-testid=side-row]").first());
 
   const box = (await middle.boundingBox())!;
@@ -84,7 +84,7 @@ test("wheel over the middle column scrolls only the middle column", async ({ pag
   await expect.poll(() => middle.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
 
   expect((await docHeights(page)).y).toBe(0);
-  expect(await top(page.locator("header"))).toBe(headerTop);
+  expect(await top(page.locator('header[data-tauri-drag-region="deep"]'))).toBe(headerTop);
   expect(await top(side(page).locator("[data-testid=side-row]").first())).toBe(sideTop);
   expect(await side(page).evaluate((e) => e.scrollTop)).toBe(0);
 });

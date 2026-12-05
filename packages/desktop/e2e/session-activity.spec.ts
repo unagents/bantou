@@ -85,7 +85,7 @@ test.describe("session activity", () => {
     // no label text anywhere in the summary or on the rows' marks
     await expect(page.getByTestId("session-activity-summary")).not.toContainText(/作業進行中|返答待ち|待機/);
     // header counts threads, not sessions
-    await expect(page.locator("header")).toContainText("返答待ち 1");
+    await expect(page.locator('header[data-tauri-drag-region="deep"]')).toContainText("返答待ち 1");
   });
 
   test("the center's needs-input shows without a thread; unknown / stopped show no mark", async ({ page }) => {
