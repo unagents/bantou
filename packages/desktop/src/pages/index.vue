@@ -203,18 +203,20 @@ watch(modalOpen, (v) => {
                   data-testid="side-auth"
                   :data-auth="g.auth"
                 />
- <UBadge
+                <SessionProgressMark v-if="g.progress" :progress="g.progress" class="ml-auto" />
+                <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" :class="g.progress ? '' : 'ml-auto'" />
+                <!-- 眠っている session はコンテキスト残量が意味を持たない: 同じ位置にスリープ表示を出す -->
+                <UBadge
                   v-if="g.sleeping"
                   color="neutral"
                   variant="subtle"
                   size="sm"
                   label="スリープ"
-                  class="ml-auto shrink-0"
+                  class="shrink-0"
+                  :class="g.activity || g.progress ? '' : 'ml-auto'"
                   data-testid="side-sleeping"
                 />
-                <SessionProgressMark v-if="g.progress" :progress="g.progress" class="ml-auto" />
-                <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" :class="g.progress ? '' : 'ml-auto'" />
-                <ContextUsage :usage="g.contextUsage" percent-only :class="g.activity || g.progress ? '' : 'ml-auto'" data-scope="side" />
+                <ContextUsage v-else :usage="g.contextUsage" percent-only :class="g.activity || g.progress ? '' : 'ml-auto'" data-scope="side" />
               </button>
               <UButton
                 class="rounded-none"
