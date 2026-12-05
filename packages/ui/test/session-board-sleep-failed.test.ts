@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, test } from "node:test";
-import { mock } from "bun:test";
+import { describe, mock, test } from "node:test";
 import * as vue from "vue";
 
 // useSessionBoard uses Nuxt's auto-imports: give it the Vue ones and a recording toast.
@@ -16,15 +15,24 @@ Object.assign(globalThis, {
   useToast: () => ({ add: (t: Record<string, unknown>) => void toasts.push(t) }),
   useSessionRefresh: () => ({ refreshNow: async () => {} }),
 });
-mock.module("#bantou-ui/api", () => ({
-  centerGetSettings: async () => ({ enabled: true, remote: null }),
-  sleepSession: async () => ({}),
-  wakeSession: async () => ({}),
-  onSessionsChanged: (h: (ev: unknown) => void) => {
+// node:test's mock.module() is not implemented in Bun (the runner for `bun test`), so the
+// "#bantou-ui/api" alias is registered as a virtual module through Bun's plugin API
+// (reached via globalThis so that no bun-types are needed). The functions are node:test mocks.
+const api = {
+  centerGetSettings: mock.fn(async () => ({ enabled: true, remote: null })),
+  sleepSession: mock.fn(async () => ({})),
+  wakeSession: mock.fn(async () => ({})),
+  onSessionsChanged: mock.fn((h: (ev: unknown) => void) => {
     handler = h;
     return () => void (unsubscribed = true);
+  }),
+};
+(globalThis as unknown as { Bun: { plugin(p: { name: string; setup(b: { module(id: string, f: () => unknown): void }): void }): void } }).Bun.plugin({
+  name: "bantou-ui-api-stub",
+  setup(build) {
+    build.module("#bantou-ui/api", () => ({ exports: api, loader: "object" }));
   },
-}));
+});
 
 describe("useSessionBoard sleepFailed wiring", () => {
   test("a sleepFailed event from the subscription shows an error toast; other events do not; scope end unsubscribes", async () => {
