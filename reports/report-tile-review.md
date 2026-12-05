@@ -15,7 +15,7 @@
 - **未確認事項**: OpenSpec の requirement artifact の項目名が repo 内に定義されておらず、実サーバーの `list` 応答に `title` があるかは確認できていない（外部 server）。項目名が違う／無い場合は title が null となり、UI は 1 段表示で落ちない。実機の応答で項目名を確認してほしい。
 
 ## 追加 commit
-ハッシュは push 後の最終報告に記載（commit 自身のハッシュは report に書けないため）。
+追加 commit: cacfd46（push 済み: fix/changes-list-tile-ui）。
 変更: center/src/session-changes.ts、center schema-types.ts、center test/session-changes.test.ts、ui/api/graphql-docs.ts・sessions.ts、desktop e2e mock・session-changes.spec.ts、reports/。
 
 ## test 結果
