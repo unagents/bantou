@@ -153,6 +153,22 @@ test("subscription sessionsChanged: events の通知が届き、10 種の reason
   }
 });
 
+test("subscription sessionsChanged: sleepFailed は detail（理由）を運ぶ。ほかの reason の detail は null", async () => {
+  const { h, events, active, url } = await boot();
+  try {
+    const s = await subscribe(url, "subscription{sessionsChanged{reason name detail}}");
+    await until(() => active.events === 1, "購読が張られる");
+    events.publish({ reason: "sleepFailed", name: "a", detail: "依頼が流れた" });
+    events.publish({ reason: "sleep", name: "a" });
+    assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason: "sleepFailed", name: "a", detail: "依頼が流れた" } });
+    assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason: "sleep", name: "a", detail: null } });
+    s.abort();
+    await until(() => active.events === 0, "切断で購読が外れる");
+  } finally {
+    await h.close();
+  }
+});
+
 test("subscription sessionMessage: 最後の応答が届く。切断で購読が外れる", async () => {
   const { h, events, active, url } = await boot();
   try {

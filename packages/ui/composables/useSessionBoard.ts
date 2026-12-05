@@ -1,4 +1,5 @@
-import { centerGetSettings, sleepSession, wakeSession } from "#bantou-ui/api";
+import { centerGetSettings, onSessionsChanged, sleepSession, wakeSession } from "#bantou-ui/api";
+import { sleepFailedToast } from "./sleepNotice";
 import type { SessionGroup, useBoard } from "./useBoard";
 
 type Board = ReturnType<typeof useBoard>;
@@ -65,6 +66,12 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     }
     void refreshSessions();
   }
+  // The center says a sleep request ended without sleep (the request was lost / skipped at Stop / the stop failed / it expired): show why.
+  const offSleepFailed = onSessionsChanged((ev) => {
+    const t = sleepFailedToast(ev);
+    if (t) toast.add(t);
+  });
+  onScopeDispose(offSleepFailed);
   const waking = new Set<string>();
   /** Opening (selecting) a sleeping session wakes it: its claude starts again with the same conversation. */
   async function wakeIfSleeping(name: string | null) {
