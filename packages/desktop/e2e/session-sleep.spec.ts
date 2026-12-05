@@ -34,6 +34,27 @@ test.describe("session sleep", () => {
     await expect(sideRow(page, "stroke-board").getByTestId("side-sleeping")).toHaveCount(0);
   });
 
+  test("a sleeping row shows スリープ where the context usage is (not both); an awake row shows the context usage", async ({ page }) => {
+    await page.goto("/");
+    await pickSession(page, "stroke-board");
+    await withMock(page, (m) => {
+      for (const s of m.centerSessions) {
+        if (s.name === "agent-messenger" || s.name === "stroke-board")
+          s.contextUsage = { usedTokens: 84_000, windowTokens: 200_000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" };
+      }
+    });
+    await act(page);
+    const usage = (name: string) => sideRow(page, name).getByTestId("context-usage");
+    await expect(usage("agent-messenger")).toHaveText("42%");
+    await expect(sideRow(page, "agent-messenger").getByTestId("side-sleeping")).toHaveCount(0);
+    await sleepButton(page, "agent-messenger").click();
+    await expect(sideRow(page, "agent-messenger").getByTestId("side-sleeping")).toHaveText("スリープ");
+    await expect(usage("agent-messenger")).toHaveCount(0);
+    // the awake row is unchanged
+    await expect(usage("stroke-board")).toHaveText("42%");
+    await expect(sideRow(page, "stroke-board").getByTestId("side-sleeping")).toHaveCount(0);
+  });
+
   test("the sleep button is disabled while work is going on (same conditions the center refuses), and enabled again when idle", async ({ page }) => {
     await page.goto("/");
     await pickSession(page, "stroke-board");
