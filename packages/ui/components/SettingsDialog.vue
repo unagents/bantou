@@ -99,10 +99,10 @@ const openspecUrlBaseline = ref("");
 const commonDirty = computed(
   () => commonBaseline.value !== null && (guardrailDirty.value || openspecUrl.value !== openspecUrlBaseline.value || JSON.stringify(common.value) !== JSON.stringify(commonBaseline.value)),
 );
-// The reference folders are left out of the form (and the update) while remoteOnly: a value in the draft is neither checked nor sent.
-const commonProblem = computed(() => draftError(remoteOnly.value ? { ...common.value, addDirs: [] } : common.value) ?? guardrailDraftError(guardrail.value));
-// The folder dialog picks on this PC: right for the own sidecar, not for a saved old-format remote center.
-const commonCanPick = computed(() => !!settings.value?.enabled);
+// Reference folders are editable for every connected center; remote paths are typed, not picked on this PC.
+const commonProblem = computed(() => draftError(common.value) ?? guardrailDraftError(guardrail.value));
+// A remote draft still belongs to the center it was loaded from, even after clicking the start-sidecar button.
+const commonCanPick = computed(() => !remoteOnly.value && !!settings.value?.enabled);
 async function loadCommon() {
   commonError.value = null;
   commonBaseline.value = null;
@@ -121,8 +121,6 @@ async function loadCommon() {
 async function saveCommon() {
   // mcpServers / memory go only when changed (hidden, they equal the saved text)
   const body = toCenterUpdate(common.value, commonBaseline.value ? { base: commonBaseline.value } : {});
-  // Not sent while hidden: an item left out is unchanged on the center (null would remove it).
-  if (remoteOnly.value) delete body.addDirs;
   // Only the changed schemas go (merged by name on the center); none changed → the item is left out (unchanged).
   const schemas = guardrailUpdate(guardrail.value, guardrailBaseline.value);
   if (schemas) body.guardrailSchemas = schemas;
@@ -305,7 +303,7 @@ function clearRemote() {
 // as SAVED (the settings read when the dialog opened; enabled starts the sidecar and picks the target, see
 // center_mcp.rs::select_target). Edits in the dialog do not change it, so switching the center off or on
 // here never makes the switch vanish. Known as soon as the settings are loaded. The sidecar-only parts
-// (on/off switch, run state, restart count, logs, reference folders) are not shown then; the remote section
+// (on/off switch, run state, restart count, logs) are not shown then; the remote section
 // has a button to start this PC's center instead. Off without a remote (nothing connected yet) is not this case.
 // (`remoteOnly` itself is declared next to `settings`, which `load()` sets it from.)
 // The switch and the run state show unless remoteOnly; after "この PC の center を起動" (draft enabled) they show too,
@@ -642,7 +640,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
             つないでいる center が起動する全 session に効く。追加指示は各 session の追加指示の前に、参照フォルダは各 session のものと合わせて渡す。center に保存する
           </p>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :can-pick="commonCanPick" :hide-add-dirs="remoteOnly" @error="commonError = $event" />
+            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :can-pick="commonCanPick" @error="commonError = $event" />
           </fieldset>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
             <GuardrailSchemasField v-model="guardrail" id-prefix="center-guardrail" />
