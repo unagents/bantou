@@ -52,9 +52,12 @@ export function createGraphqlHandler(services: GraphqlServices, log: Logger, opt
     try {
       response = await yoga.handleNodeRequestAndResponse(req, res, { req, res });
     } catch (e) {
-      // yoga の requestListener と同じ扱い（handler の外へ投げられた物は 500）
+      // yoga の requestListener と同じ扱い（handler の外へ投げられた物は error.status があればそれ、無ければ 500）
       log(`graphql handler error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-      response = new Response(e instanceof Error ? (e.stack ?? e.message) : String(e), { status: 500 });
+      const status = (e as { status?: unknown } | null)?.status;
+      response = new Response(e instanceof Error ? (e.stack ?? e.message) : String(e), {
+        status: typeof status === "number" && status >= 200 && status <= 599 ? status : 500,
+      });
     }
     await sendResponse(req, res, response);
   };

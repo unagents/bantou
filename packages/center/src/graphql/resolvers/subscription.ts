@@ -145,7 +145,8 @@ const fields: Record<string, SubscriptionField> = {
           });
           return unsub;
         },
-        { maxSize: TERMINAL_BUFFER_MAX_CHARS, sizeOf: (e) => e.data?.length ?? 0 },
+        // 件数の上限は効かせない（細かい chunk でも早く reset と再生にならないよう、量だけで守る）
+        { maxItems: Infinity, maxSize: TERMINAL_BUFFER_MAX_CHARS, sizeOf: (e) => e.data?.length ?? 0 },
       );
     },
   },

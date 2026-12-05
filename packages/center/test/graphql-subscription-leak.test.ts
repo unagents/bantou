@@ -190,3 +190,56 @@ test("subscription terminalOutput: 読まれないまま上限を超えたら購
   }
   await again.return?.();
 });
+
+test("subscription terminalOutput: 細かい chunk が件数の上限（1 万）を超えて積まれても終えない（量の上限だけ）", async () => {
+  const core = createCore();
+  core.register("t");
+  const services = { core } as unknown as GraphqlServices;
+  const ctx = { services } as unknown as GraphqlContext;
+  const it = (await subscriptionResolvers.terminalOutput.subscribe(undefined, { session: "t" }, ctx))[Symbol.asyncIterator]() as AsyncIterator<{ type: string }>;
+  assert.equal((await it.next()).value.type, "reset");
+  // 1 byte の chunk を 2 万件（件数は LISTEN_MAX_ITEMS の 2 倍、量は上限よりずっと小さい）読まずに積む
+  for (let i = 0; i < 20_000; i++) core.push("t", Buffer.from("a"));
+  let outputs = 0;
+  for (let i = 0; i < 20_000; i++) {
+    const r = await it.next();
+    assert.equal(r.done, false, `${i} 件目で購読が終わった`);
+    assert.equal(r.value.type, "output");
+    outputs++;
+  }
+  assert.equal(outputs, 20_000);
+  await it.return?.();
+});
+
+test("graphql handler: handler の外へ投げられた error は error.status があればそれ、無ければ 500", async () => {
+  const services = { config: parseConfig({}, "/nonexistent/c.json"), core: createCore(), events: createEventHub(), log: () => {} } as unknown as GraphqlServices;
+  const handler = createGraphqlHandler(services, () => {});
+  const server = http.createServer((req, res) => {
+    // yoga が req を読む所で投げさせる（status 付き / 無し）
+    const status = req.url === "/with-status" ? 413 : undefined;
+    const boom = Object.assign(new Error("boom"), status ? { status } : {});
+    const bad = new Proxy(req, {
+      get(t, p, r) {
+        if (p === "method" || p === "url" || p === "headers") throw boom;
+        return Reflect.get(t, p, r);
+      },
+    });
+    void handler(bad, res);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const port = (server.address() as { port: number }).port;
+  try {
+    const get = (path: string) =>
+      new Promise<number>((resolve, reject) => {
+        http.get({ host: "127.0.0.1", port, path }, (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode ?? 0));
+        }).on("error", reject);
+      });
+    assert.equal(await get("/with-status"), 413);
+    assert.equal(await get("/no-status"), 500);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
