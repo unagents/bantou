@@ -303,7 +303,10 @@ test("subscription terminalOutput: 未登録の session は NOT_FOUND（/output 
   }
 });
 
-test("subscription: 切断・再接続を繰り返しても購読が溜まらない。server を閉じる時にも残らない", async () => {
+// bun では、SSE が開いたままだと http の closeAllConnections が接続を閉じず、h.close() が client の切断まで返らない
+// （直す前の develop でも同じ。購読の漏れとは別の、bun の node:http 互換層の挙動）。切断・再接続の繰り返しは
+// graphql-subscription-leak.test.ts が bun でも確かめる。
+test("subscription: 切断・再接続を繰り返しても購読が溜まらない。server を閉じる時にも残らない", { skip: typeof (globalThis as { Bun?: unknown }).Bun !== "undefined" && "bun: closeAllConnections が開いた SSE を閉じない" }, async () => {
   const { h, core, events, active, url } = await boot();
   core.register("t");
   for (let i = 0; i < 5; i++) {

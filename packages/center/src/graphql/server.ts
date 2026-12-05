@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { GraphQLError } from "graphql";
-import { createYoga } from "graphql-yoga";
+import { createYoga, useExecutionCancellation } from "graphql-yoga";
 import { clientIdentityOf } from "../client-identity.js";
 import { GRAPHQL_PATH } from "../http.js";
 import { LAUNCHER_HEADER, launcherMatches } from "../launcher.js";
@@ -29,6 +29,8 @@ export function createGraphqlHandler(services: GraphqlServices, log: Logger, opt
     // 画面は無い。GraphiQL・landing page は出さない
     graphiql: false,
     landingPage: false,
+    // client が切った（request の signal が abort した）時に、実行中の operation を止める
+    plugins: [useExecutionCancellation()],
     // token の検査は http.ts が済ませている。起動元かどうかは /mcp と同じ鍵の比較（launcher.ts）
     context: ({ req }) => {
       const client = clientIdentityOf(req);
@@ -46,6 +48,91 @@ export function createGraphqlHandler(services: GraphqlServices, log: Logger, opt
     },
   });
   return async (req, res) => {
-    await yoga(req, res);
+    let response: Response;
+    try {
+      response = await yoga.handleNodeRequestAndResponse(req, res, { req, res });
+    } catch (e) {
+      // yoga の requestListener と同じ扱い（handler の外へ投げられた物は 500）
+      log(`graphql handler error: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
+      response = new Response(e instanceof Error ? (e.stack ?? e.message) : String(e), { status: 500 });
+    }
+    await sendResponse(req, res, response);
   };
+}
+
+/**
+ * yoga の Response を node:http の res へ書き出す。yoga(req, res)（@whatwg-node/server の sendNodeResponse）の代わり。
+ * 訳: bun で固めた center では、client が切っても sendNodeResponse の pump が切断を見ず、書けない時に 'drain' を
+ * 永久に待つ（bun は切断後の res に 'drain' を出さない）。SSE の stream の cancel() が呼ばれず、subscription の
+ * 購読（listen() の buffer と core・events の listener）が外れないまま積もった。
+ * ここでは res の close（と req の error）で必ず reader.cancel() し、書けない時の待ちも close で抜ける。
+ */
+async function sendResponse(req: IncomingMessage, res: ServerResponse, response: Response): Promise<void> {
+  const body = response.body;
+  if (res.destroyed || res.writableEnded) {
+    await body?.cancel().catch(() => {});
+    return;
+  }
+  // 見出しは sendNodeResponse と同じ（set-cookie は複数を 1 度に）
+  let cookiesSet = false;
+  response.headers.forEach((value, key) => {
+    if (key === "set-cookie") {
+      if (cookiesSet) return;
+      cookiesSet = true;
+      const cookies = response.headers.getSetCookie?.();
+      if (cookies) {
+        res.setHeader("set-cookie", cookies);
+        return;
+      }
+    }
+    res.setHeader(key, value);
+  });
+  res.writeHead(response.status, response.statusText);
+  if (body == null) {
+    res.end();
+    return;
+  }
+  // 長く開く stream（SSE）を socket の timeout で切らない（sendNodeResponse の configureSocket と同じ）
+  req.socket?.setTimeout?.(0);
+  req.socket?.setNoDelay?.(true);
+  req.socket?.setKeepAlive?.(true);
+  const reader = body.getReader();
+  let closed = false;
+  let wake: (() => void) | null = null;
+  const onClose = () => {
+    if (closed) return;
+    closed = true;
+    wake?.();
+    // 読みかけの read() は done で返り、yoga の SSE の stream の cancel() → 購読の return() が呼ばれる
+    reader.cancel().catch(() => {});
+  };
+  res.once("close", onClose);
+  req.once("error", onClose);
+  const write = (chunk: Uint8Array) =>
+    new Promise<void>((resolve) => {
+      if (closed || res.write(chunk)) return resolve();
+      const done = () => {
+        res.off("drain", done);
+        wake = null;
+        resolve();
+      };
+      wake = done;
+      res.once("drain", done);
+    });
+  try {
+    for (;;) {
+      const r = await reader.read();
+      if (r.done || closed) break;
+      await write(r.value);
+      if (closed) break;
+    }
+    if (!closed) res.end();
+  } catch (e) {
+    // body の失敗: client の socket を閉じる（sendNodeResponse と同じ）
+    if (!res.destroyed) res.destroy(e instanceof Error ? e : undefined);
+    reader.cancel().catch(() => {});
+  } finally {
+    res.off("close", onClose);
+    req.off("error", onClose);
+  }
 }
