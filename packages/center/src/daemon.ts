@@ -34,6 +34,7 @@ import { createCore } from "./core.js";
 import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
+import { listSessionChanges } from "./session-changes.js";
 import { createSessionActivityTracker, publishLastMessage } from "./session-activity.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
@@ -85,6 +86,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const core = createCore();
   const sessionTokens = createSessionTokens();
   let httpPort: number | null = null;
+  const schemaOf = () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort });
   // 統括の道具を出す独立した MCP の server（coordinator-mcp.ts。http で待ち受ける時だけ center が子として起動する）の port と key
   let coordState: CoordinatorMcpState | null = null;
   let coordChild: CoordinatorChild | null = null;
@@ -114,7 +116,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       const openspecUrl = sessions.getCenterSettings().settings.openspecUrl;
       applyOpenspec(mcp, {
         openspecUrl: typeof openspecUrl === "string" ? openspecUrl : undefined,
-        schema: launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort }),
+        schema: schemaOf(),
       });
       return mcp;
     },
@@ -238,7 +240,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // center の居場所（launch の center と center-info。候補は呼ぶたびに interface から集め直す。publicHost が在れば先頭に足す）。token は ws と同じ派生 token
     center: () => (httpPort === null || !config.token ? undefined : centerEndpointOf({ bind: args.bind, port: httpPort, workerToken: workerTokenOf(config.token), ...(config.publicHost ? { publicHost: config.publicHost } : {}) })),
     // launch の schema（schema server /mcp/schemas の指し先。host は ws と同じ元、port は http の port）。値は log に出さない
-    schema: () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort }),
+    schema: schemaOf,
     store: createJsonListStore(join(stateDir, "remotes.json"), log),
     log,
     onSummaryChange: (name) => events.publish({ reason: "remote", name }),
@@ -337,7 +339,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       core,
       events,
       graphql: createGraphqlHandler(
-        { config, supervisor, link, sessions, resession, remotes, login, core, events, approvals, ...(config.workspace ? { workspace: config.workspace } : {}), log },
+        {
+          config, supervisor, link, sessions, resession, remotes, login, core, events, approvals, ...(config.workspace ? { workspace: config.workspace } : {}), log,
+          listSessionChanges: (session) => listSessionChanges(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() }),
+        },
         log,
         launcherKey ? { launcherKey } : {},
       ),

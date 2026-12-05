@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { listSessionChanges } from "../src/session-changes.js";
+
+const url = "http://openspec.example/mcp";
+type Fetch = NonNullable<StreamableHTTPClientTransportOptions["fetch"]>;
+
+function mockMcp(result: { content: { type: "text"; text: string }[]; isError?: boolean }) {
+  const calls: { method: string; params?: unknown }[] = [];
+  const headers: Headers[] = [];
+  const fetch: Fetch = async (input, init) => {
+    const request = new Request(input, init);
+    assert.equal(request.url, url);
+    headers.push(request.headers);
+    if (request.method === "GET") return new Response(null, { status: 405 });
+    if (request.method === "DELETE") {
+      calls.push({ method: "DELETE" });
+      return new Response(null, { status: 204 });
+    }
+    const { method, id, params } = await request.json();
+    calls.push({ method, ...(method === "tools/call" ? { params } : {}) });
+    if (method === "initialize") {
+      return Response.json({
+        jsonrpc: "2.0", id, result: {
+          protocolVersion: params.protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: { name: "openspec-mcp", version: "1" },
+        },
+      }, { headers: { "mcp-session-id": "mock-session" } });
+    }
+    if (method === "notifications/initialized") return new Response(null, { status: 202 });
+    assert.equal(method, "tools/call");
+    return Response.json({ jsonrpc: "2.0", id, result });
+  };
+  return { fetch, calls, headers };
+}
+
+const textResult = (text: string) => ({ content: [{ type: "text" as const, text }] });
+
+test("listSessionChanges calls OpenSpec list for the exact session and returns names in response order", async () => {
+  const mock = mockMcp(textResult(JSON.stringify({
+    changes: [
+      { name: "upgrade-mini10-broker", completedTasks: 0, totalTasks: 8, status: "in-progress" },
+      { name: "another-change", completedTasks: 1, totalTasks: 1 },
+    ],
+    root: { path: "/workspace", source: "nearest" },
+  })));
+  const schema = { type: "http" as const, url: "http://example.test/mcp/schemas" };
+  assert.deepEqual(await listSessionChanges("Work_1-x", { url, schema, fetch: mock.fetch }), [
+    { name: "upgrade-mini10-broker" }, { name: "another-change" },
+  ]);
+  assert.deepEqual(mock.calls, [
+    { method: "initialize" },
+    { method: "notifications/initialized" },
+    { method: "tools/call", params: { name: "list", arguments: { store: "Work_1-x", artifact: "changes" } } },
+    { method: "DELETE" },
+  ]);
+  assert.equal(mock.headers[0].get("x-schema-discovery"), JSON.stringify(schema));
+  assert.equal(mock.headers.at(-1)?.get("mcp-session-id"), "mock-session");
+});
+
+test("listSessionChanges returns an empty array for zero changes", async () => {
+  const mock = mockMcp(textResult(JSON.stringify({ changes: [], root: { path: "/workspace", source: "nearest" } })));
+  assert.deepEqual(await listSessionChanges("empty", { url, fetch: mock.fetch }), []);
+  assert.equal(mock.headers[0].has("x-schema-discovery"), false);
+});
+
+test("listSessionChanges rejects missing settings without connecting", async () => {
+  const fetch: Fetch = async () => assert.fail("unexpected connection");
+  await assert.rejects(listSessionChanges("work", { fetch }), /openspecUrl/);
+});
+
+test("listSessionChanges rejects an MCP connection failure", async () => {
+  const failure = new TypeError("fetch failed");
+  const fetch: Fetch = async () => { throw failure; };
+  await assert.rejects(listSessionChanges("work", { url, fetch }), { cause: failure });
+});
+
+test("listSessionChanges rejects tool errors and still terminates the MCP session", async () => {
+  const mock = mockMcp({ ...textResult("store is unavailable"), isError: true });
+  await assert.rejects(listSessionChanges("work", { url, fetch: mock.fetch }), /list がエラー/);
+  assert.deepEqual(mock.calls.at(-1), { method: "DELETE" });
+});
+
+test("listSessionChanges rejects malformed JSON and invalid response shapes", async () => {
+  for (const text of ["{", "{}", '{"changes":[{"name":null}]}']) {
+    const mock = mockMcp(textResult(text));
+    await assert.rejects(listSessionChanges("work", { url, fetch: mock.fetch }), /一覧を読み取れません/);
+  }
+});

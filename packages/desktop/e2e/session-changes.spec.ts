@@ -1,0 +1,121 @@
+import type { Page } from "@playwright/test";
+
+import { expect, pickSession, sideRow, test } from "./fixtures";
+import { boardSeed } from "./seed";
+
+type Mock = {
+  sessionChangesRequests: string[];
+  sessionChangesResponses: string[];
+  releaseSessionChanges: (session: string) => void;
+};
+
+const requests = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__.sessionChangesRequests);
+
+const responses = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__.sessionChangesResponses);
+
+const release = (page: Page, session: string) =>
+  page.evaluate((name) => (window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__.releaseSessionChanges(name), session);
+
+const items = (page: Page) => page.getByTestId("changes-item");
+const loading = (page: Page) => page.getByTestId("changes-loading");
+const first = "agent-messenger";
+const second = "careery";
+const seed = { ...boardSeed, sessions: [first, second] };
+
+test.describe("fetching changes by selection", () => {
+  test.use({
+    seed: {
+      ...seed,
+      sessionChanges: {
+        [first]: { names: ["z-first-change", "a-another-change"], held: true },
+        [second]: { names: ["second-session-change"], held: true },
+      },
+    },
+  });
+
+  test("automatically loads the first session, then clears its changes while loading the next session", async ({ page }) => {
+    await page.goto("/");
+    await expect(sideRow(page, first)).toHaveAttribute("aria-current", "true");
+    await expect.poll(() => requests(page)).toEqual([first]);
+    await expect(loading(page)).toBeVisible();
+    await release(page, first);
+    await expect(items(page)).toHaveText(["z-first-change", "a-another-change"]);
+
+    await pickSession(page, second);
+    await expect.poll(() => requests(page)).toEqual([first, second]);
+    await expect(loading(page)).toBeVisible();
+    await expect(items(page)).toHaveCount(0);
+    await release(page, second);
+    await expect(items(page)).toHaveText(["second-session-change"]);
+  });
+});
+
+test.describe("no sessions", () => {
+  test.use({ seed: { ...boardSeed, sessions: [] } });
+
+  test("does not request changes after the session list resolves empty", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByText("center にセッションが無い。名前を付けて作成する。")).toBeVisible();
+    await expect(page.getByRole("button", { name: "セッション追加" }).last()).toBeEnabled();
+    await expect(page.getByTestId("side-row")).toHaveCount(0);
+    expect(await requests(page)).toEqual([]);
+  });
+});
+
+test.describe("empty and failed change responses", () => {
+  test.use({
+    seed: {
+      ...seed,
+      sessionChanges: {
+        [first]: { names: [], held: true },
+        [second]: { error: "openspec unavailable", held: true },
+      },
+    },
+  });
+
+  test("shows empty and error states after their requests finish", async ({ page }) => {
+    await page.goto("/");
+    await expect.poll(() => requests(page)).toEqual([first]);
+    await expect(loading(page)).toBeVisible();
+    await release(page, first);
+    await expect(page.getByTestId("changes-empty")).toBeVisible();
+
+    await pickSession(page, second);
+    await expect.poll(() => requests(page)).toEqual([first, second]);
+    await expect(loading(page)).toBeVisible();
+    await expect(page.getByTestId("changes-empty")).toHaveCount(0);
+    await release(page, second);
+    await expect(page.getByTestId("changes-error")).toBeVisible();
+    await expect(items(page)).toHaveCount(0);
+  });
+});
+
+for (const stale of [
+  { label: "success", names: ["stale-change"] },
+  { label: "failure", error: "late error" },
+]) {
+  test.describe(`out-of-order ${stale.label}`, () => {
+    test.use({
+      seed: {
+        ...seed,
+        sessionChanges: {
+          [first]: { ...stale, held: true },
+          [second]: { names: ["current-change"] },
+        },
+      },
+    });
+
+    test("keeps the current changes when the previous request responds last", async ({ page }) => {
+      await page.goto("/");
+      await expect.poll(() => requests(page)).toEqual([first]);
+      await pickSession(page, second);
+      await expect(items(page)).toHaveText(["current-change"]);
+      await release(page, first);
+      await expect.poll(() => responses(page)).toEqual([second, first]);
+      await expect(items(page)).toHaveText(["current-change"]);
+      await expect(page.getByTestId("changes-error")).toHaveCount(0);
+    });
+  });
+}

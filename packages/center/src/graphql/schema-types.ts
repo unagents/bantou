@@ -77,6 +77,10 @@ export const typeDefs = /* GraphQL */ `
     reason: String
   }
 
+  type SessionChange {
+    name: String!
+  }
+
   """ session_sleep の応答の形（{ name, state, accepted, sleeping, pending }）。pending: true は引継ぎを頼んだ段階で、まだ眠っていない（眠った事は sessionsChanged の reason sleep と Session.sleeping で分かる）。すでに眠っていれば sleeping: true・pending: false。 """
   type SleepSessionResult {
     name: String!

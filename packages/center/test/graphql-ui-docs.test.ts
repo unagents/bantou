@@ -11,6 +11,7 @@ test("every GraphQL document of the screens is valid against the schema", () => 
   const schema = buildSchema();
   const all = Object.entries(docs).filter(([k, v]) => /^[QMS]_/.test(k) && typeof v === "string") as [string, string][];
   assert.ok(all.length >= 19, `documents found: ${all.length}`);
+  assert.ok(all.some(([name]) => name === "Q_SESSION_CHANGES"));
   for (const [name, source] of all) {
     const errors = validate(schema, parse(source));
     assert.deepEqual(

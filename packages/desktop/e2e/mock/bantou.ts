@@ -9,6 +9,8 @@ export interface Seed {
   supplement?: string;
   /** Names of the sessions the center lists (connected). */
   sessions?: string[];
+  /** Per-session SessionChanges responses. Held responses wait for releaseSessionChanges. */
+  sessionChanges?: Record<string, { names?: string[]; error?: string; held?: boolean }>;
   /** Merged into the mocked center settings. */
   center?: Partial<CenterSettings>;
   /** When set, `plugin:updater|check` reports this release as available. */
@@ -68,6 +70,10 @@ export class MockBantou {
   centerReachable = true;
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
+  sessionChangesRequests: string[] = [];
+  sessionChangesResponses: string[] = [];
+  private readonly sessionChanges: NonNullable<Seed["sessionChanges"]>;
+  private readonly heldSessionChanges = new Map<string, () => void>();
   /** Open GraphQL subscriptions (SSE streams) by request id: what `centerSessionsChanged` / `sessionOutput` … feed. */
   private graphqlSubs = new Map<number, { op: string; session?: string; send: (event: string, data: unknown) => void; end: () => void }>();
   centerRc = [
@@ -164,6 +170,7 @@ export class MockBantou {
     this.threads = new Map(seed.threads.map((t) => [t.task_id, structuredClone(t)]));
     this.statuses = seed.statuses ?? ["Todo", "Doing", "Done"];
     this.supplement = seed.supplement ?? "補足: 判断材料のモック。";
+    this.sessionChanges = seed.sessionChanges ?? {};
     if (seed.center) Object.assign(this.center, seed.center);
     for (const name of seed.sessions ?? []) {
       const e = this.centerEntry(name, "connected", "https://claude.ai/code/session_" + name);
@@ -481,6 +488,13 @@ export class MockBantou {
     return x;
   }
 
+  releaseSessionChanges(session: string) {
+    const release = this.heldSessionChanges.get(session);
+    if (!release) throw new Error(`No held SessionChanges request for ${session}`);
+    this.heldSessionChanges.delete(session);
+    release();
+  }
+
   /** The answer's `data` of one GraphQL query / mutation (`ui/api/graphql-docs.ts`), by operation name. A refusal throws (it becomes `errors`). */
   private async graphqlOperation(op: string, v: Record<string, unknown>): Promise<unknown> {
     const name = v.name as string;
@@ -488,6 +502,15 @@ export class MockBantou {
       case "Sessions": {
         const l = (await this.invoke("refresh_sessions", {})) as SessionList;
         return { sessions: { reachable: l.reachable, reason: l.reason, sessions: l.sessions.map((s) => this.gqlSession(s)) } };
+      }
+      case "SessionChanges": {
+        const session = v.session as string;
+        const reply = this.sessionChanges[session];
+        this.sessionChangesRequests.push(session);
+        if (reply?.held) await new Promise<void>((resolve) => this.heldSessionChanges.set(session, resolve));
+        this.sessionChangesResponses.push(session);
+        if (reply?.error !== undefined) throw new Error(reply.error);
+        return { sessionChanges: (reply?.names ?? []).map((name) => ({ name })) };
       }
       case "SessionSettings":
         return { sessionSettings: await this.invoke("session_get_settings", { name }) };

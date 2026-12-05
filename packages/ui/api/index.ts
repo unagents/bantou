@@ -26,6 +26,7 @@ export {
   createSession,
   sessionPathHints,
   getSessionSettings,
+  listSessionChanges,
   listSessions,
   onSessionListChanged,
   onSessionMessage,
@@ -39,6 +40,7 @@ export {
   wakeSession,
   updateSessionSettings,
   type SessionMessage,
+  type SessionChange,
   type SessionsChange,
   type SleepSessionResult,
 } from "./sessions";

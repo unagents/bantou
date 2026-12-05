@@ -30,6 +30,14 @@ export const queryResolvers: Record<string, Resolver> = {
 
   session: (_p, args, { services }) => services.sessions.list().find((s) => s.name === args.name) ?? null,
 
+  sessionChanges: async (_p, args, { services }) => {
+    try {
+      return await services.listSessionChanges(checkSessionName(String(args.session)));
+    } catch (e) {
+      return fail(e);
+    }
+  },
+
   sessionSettings: (_p, args, { services }) => {
     try {
       return services.sessions.getSettings(checkSessionName(String(args.name))).settings;

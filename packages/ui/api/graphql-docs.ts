@@ -19,6 +19,7 @@ const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers mem
 // -- query / mutation documents ---------------------------------------------------------------------------
 
 export const Q_SESSIONS = `query Sessions { sessions { reachable reason sessions { ${SESSION_FIELDS} } } }`;
+export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }";
 export const Q_SESSION_SETTINGS = `query SessionSettings($name: String!) { sessionSettings(name: $name) { ${SETTINGS_FIELDS} } }`;
 const CENTER_SETTINGS_FIELDS = "instructions addDirs outputStyle guardrailSchemas openspecUrl mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
 

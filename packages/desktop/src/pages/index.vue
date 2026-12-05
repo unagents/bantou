@@ -30,17 +30,12 @@ const {
   openSession,
 } = useSessionBoard(board);
 const toast = useToast();
-const { messages: drawerMessages } = useMessageDrawer();
-// A drawer item may name a session that is gone (deleted / renamed): keep the current screen instead of an empty one.
-function selectFromDrawer(name: string) {
-  if (sessions.value.some((g) => g.name === name)) selectedName.value = name;
-  else toast.add({ title: `${name} は center に無い`, color: "warning" });
-}
-// --- pane widths (side | middle | right; drag the dividers) ---
+const changes = useSessionChanges(() => selectedGroup.value?.name);
+// The Changes panel shares the row's horizontal scroll and keeps a fixed width.
+const changesWidth = 240;
 const paneRow = ref<HTMLElement | null>(null);
 const { width: paneRowWidth } = useElementSize(paneRow);
-const drawerOpen = ref(false);
-const pane = usePaneWidths(paneRowWidth, drawerOpen);
+const pane = usePaneWidths(computed(() => Math.max(0, paneRowWidth.value - changesWidth)));
 // Approvals: the header's count is kept by the subscription while the app runs; the dialog shows the ledger.
 const approvalsStore = useApprovals();
 const approvalOpen = ref(false);
@@ -140,10 +135,8 @@ watch(modalOpen, (v) => {
     </div>
 
     <template v-else-if="dir">
-      <!-- the message drawer sits beside the pane row: opened, it takes width from the row (the conversation narrows and re-wraps) -->
-      <div class="flex min-h-0 flex-1">
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
-      <div class="flex min-h-0 flex-1" :style="{ minWidth: `${pane.rowMin.value}px` }">
+      <div class="flex min-h-0 flex-1" :style="{ minWidth: `${pane.rowMin.value + changesWidth}px` }">
         <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `${pane.side.value}px` }">
           <UTooltip v-if="!centerList.reachable" :text="centerList.reason ?? 'center に問い合わせられなかった'">
             <UBadge
@@ -310,9 +303,8 @@ watch(modalOpen, (v) => {
             />
           </div>
         </main>
+        <SessionChangesPanel :session="selectedGroup?.name" :state="changes" :style="{ width: `${changesWidth}px` }" />
       </div>
-      </div>
-      <MessageDrawer v-model:open="drawerOpen" :messages="drawerMessages" @select="selectFromDrawer" />
       </div>
     </template>
 

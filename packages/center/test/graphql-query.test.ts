@@ -44,8 +44,8 @@ async function boot(over: Overrides = {}, configRaw: Json = {}, launcherKey?: st
     log: () => {},
   });
   const url = `http://127.0.0.1:${h.port}/graphql`;
-  const q = async (query: string, headers: Record<string, string> = {}): Promise<{ data?: Json; errors?: { message: string; extensions?: { code?: string } }[] }> =>
-    (await (await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...AUTH, ...headers }, body: JSON.stringify({ query }) })).json()) as never;
+  const q = async (query: string, headers: Record<string, string> = {}, variables?: Json): Promise<{ data?: Json; errors?: { message: string; extensions?: { code?: string } }[] }> =>
+    (await (await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...AUTH, ...headers }, body: JSON.stringify({ query, variables }) })).json()) as never;
   return { h, q, core, url };
 }
 
@@ -104,6 +104,36 @@ test("query sessionSettings: 7 項目も絞らずに返す（決定 6）。未�
     const bad = await q('{sessionSettings(name:"a b"){instructions}}');
     assert.match(bad.errors?.[0].message ?? "", /英数字と _ - のみ/);
     assert.deepEqual(asked, ["a", "none"], "不正な名前は service に渡さない");
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessionChanges passes the session name and returns changes, an empty array or a GraphQL error", async () => {
+  const calls: string[] = [];
+  const { h, q, url } = await boot({
+    listSessionChanges: async (name: string) => {
+      calls.push(name);
+      if (name === "empty") return [];
+      if (name === "unavailable") throw new Error("OpenSpec MCP の changes 一覧を取得できません");
+      return [{ name: "second" }, { name: "first" }];
+    },
+  });
+  try {
+    const query = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }";
+    const ask = (session: string) => q(query, {}, { session });
+    assert.deepEqual(await ask("Work_1-x"), { data: { sessionChanges: [{ name: "second" }, { name: "first" }] } });
+    assert.deepEqual(await ask("empty"), { data: { sessionChanges: [] } });
+    const failure = await ask("unavailable");
+    assert.equal(failure.data, null);
+    assert.equal(failure.errors?.[0].message, "OpenSpec MCP の changes 一覧を取得できません");
+    const unauthorized = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query, variables: { session: "Work_1-x" } }),
+    });
+    assert.equal(unauthorized.status, 401);
+    assert.deepEqual(calls, ["Work_1-x", "empty", "unavailable"]);
   } finally {
     await h.close();
   }

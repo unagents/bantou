@@ -9,6 +9,7 @@ import {
   M_UPDATE_SESSION_SETTINGS,
   M_WAKE_SESSION,
   Q_CENTER_INFO,
+  Q_SESSION_CHANGES,
   Q_SESSION_SETTINGS,
   Q_SESSIONS,
   S_SESSION_MESSAGE,
@@ -120,6 +121,15 @@ export const onSessionMessage = sharedStream<SessionMessage>((emit) =>
 );
 
 // -- mutations / queries ----------------------------------------------------------------------------------------------
+
+export interface SessionChange {
+  name: string;
+}
+
+export async function listSessionChanges(session: string): Promise<SessionChange[]> {
+  const result = await graphql.request<{ sessionChanges: SessionChange[] }>(Q_SESSION_CHANGES, { session });
+  return result.sessionChanges;
+}
 
 /**
  * Create a session on the center (`createSession`). `settings` is the project settings to start with;

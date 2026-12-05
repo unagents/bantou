@@ -9,6 +9,9 @@ test.use({ seed: boardSeed });
 const MIN = { side: 160, middle: 320, right: 320 };
 const DEFAULT = { side: 240, middle: 420 };
 const KEY = "bantou.paneWidths";
+// The changes panel is a fixed 240px. At the 1280px default viewport the three panes share what is left,
+// so a drag that used to fit now clamps. Width-mutation tests use a row wide enough for the dragged values.
+const WIDE = { width: 1600, height: 800 } as const;
 
 type Mock = { resizes: { session: string; cols: number; rows: number }[] };
 const resizes = (page: Page) =>
@@ -43,6 +46,13 @@ test("default layout: dividers are separators with aria values", async ({ page }
   await open(page);
   expect(await width(side(page))).toBe(DEFAULT.side);
   expect(await width(middle(page))).toBe(DEFAULT.middle);
+  const changes = page.getByTestId("changes-panel");
+  expect(await width(changes)).toBe(240);
+  const rowBox = (await page.getByTestId("pane-row").boundingBox())!;
+  const changesBox = (await changes.boundingBox())!;
+  expect(Math.abs(changesBox.x + changesBox.width - (rowBox.x + rowBox.width))).toBeLessThanOrEqual(1);
+  const rightBox = (await right(page).boundingBox())!;
+  expect(changesBox.x).toBeGreaterThanOrEqual(rightBox.x + rightBox.width - 1);
   const s0 = sep(page, 0);
   await expect(s0).toHaveAttribute("aria-orientation", "vertical");
   await expect(s0).toHaveAttribute("aria-valuenow", String(DEFAULT.side));
@@ -52,13 +62,16 @@ test("default layout: dividers are separators with aria values", async ({ page }
 });
 
 test("dragging a divider changes the widths of the neighbours only", async ({ page }) => {
+  await page.setViewportSize(WIDE);
   await open(page);
   const rightBefore = await width(right(page));
+  const changesBefore = await width(page.getByTestId("changes-panel"));
 
   await drag(page, sep(page, 0), 60);
   expect(await width(side(page))).toBe(DEFAULT.side + 60);
   expect(await width(middle(page))).toBe(DEFAULT.middle); // middle keeps its width, the terminal gives way
   expect(await width(right(page))).toBe(rightBefore - 60);
+  expect(await width(page.getByTestId("changes-panel"))).toBe(changesBefore);
 
   await drag(page, sep(page, 1), -50);
   expect(await width(middle(page))).toBe(DEFAULT.middle - 50);
@@ -113,6 +126,7 @@ test("widths never go below the minimum", async ({ page }) => {
 });
 
 test("a narrow window keeps the minimums (the row scrolls sideways) and the stored widths come back when widened", async ({ page }) => {
+  await page.setViewportSize(WIDE);
   await open(page);
   await drag(page, sep(page, 0), 100);
   await drag(page, sep(page, 1), 100);
@@ -120,13 +134,21 @@ test("a narrow window keeps the minimums (the row scrolls sideways) and the stor
   await expect.poll(() => width(right(page))).toBeGreaterThanOrEqual(MIN.right);
   expect(await width(side(page))).toBeGreaterThanOrEqual(MIN.side);
   expect(await width(middle(page))).toBeGreaterThanOrEqual(MIN.middle);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-  await page.setViewportSize({ width: 1280, height: 800 });
+  const scroll = await page.evaluate(() => {
+    const row = document.querySelector('[data-testid="pane-row"]')!;
+    const doc = document.documentElement;
+    return { rowS: row.scrollWidth, rowC: row.clientWidth, docS: doc.scrollWidth, docC: doc.clientWidth };
+  });
+  expect(scroll.rowS, "pane row scrolls sideways").toBeGreaterThan(scroll.rowC);
+  expect(scroll.docS, "document does not scroll").toBeLessThanOrEqual(scroll.docC);
+  expect(await width(page.getByTestId("changes-panel"))).toBe(240);
+  await page.setViewportSize(WIDE);
   await expect.poll(() => width(side(page))).toBe(DEFAULT.side + 100);
   expect(await width(middle(page))).toBe(DEFAULT.middle + 100);
 });
 
 test("widths are saved and restored after a reload", async ({ page }) => {
+  await page.setViewportSize(WIDE);
   await open(page);
   await drag(page, sep(page, 0), 40);
   await drag(page, sep(page, 1), 70);
