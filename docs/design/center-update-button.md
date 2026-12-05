@@ -28,11 +28,11 @@
 | C6 | 成功の判定は 5 つ全部: job が running、port の listener が job の子、版が新しい、認証なしで 401 + Bearer、token で `/graphql` が 200。上限 120 秒 | 手順 |
 | C7 | 失敗したら退避した app（`bak-<時刻>`）から戻す | 手順 |
 | C8 | 更新元は GitHub Releases の `unagents/bantou` の `vX.Y.Z`、`bantou_X.Y.Z_aarch64.dmg`（`bantou-center.app` 同梱）。`latest.json` は desktop の updater 用で、center の更新の判定には使えない（下の 2.7） | 手順・背景 |
-| C9 | 入れ替えを押せるのは center が動いている Mac の操作だけ（app を置き換えるのはその Mac のファイルシステム）。別 host の desktop から押す場合の扱いは未決 | 構造 |
+| C9 | 入れ替えの実体は center が動いている Mac のファイルシステムの操作。**別 host の desktop からの更新も可とする**（2026-12-05 改訂。center が自分の Mac の center-app に中継する。3.4） | 構造 |
 
 ### 1.3 この設計が決めない事
 
-利用者の決定は 1.1 の 3 点だけ。更新の元の絞り方（latest だけか）、確認の厳しさ、別 host からの操作、旧版からの入り方は、案として 5 節の未決に出す。
+利用者の決定は 1.1 の 3 点に、2026-12-05 の改訂で足した「別 host の center の更新も可」の 1 点。更新の元の絞り方（latest だけか）、確認の厳しさ、旧版からの入り方などの他の未決は、4 節で**推奨の案で確定**した（利用者が覆さない限りこの案で進める）。
 
 ## 2. 現状の事実
 
@@ -165,10 +165,10 @@ center が自分では入れ替えられない（C1）ので、**mutation は「
 - 認証 token の扱い:
   - `startCenterUpdate` は `desktop` の種類の鍵だけ（`mcp` の鍵・素性が無い呼び出しは `FORBIDDEN`。`resolveApproval` と同じ。`mutation.ts:205` の仕組みを使う）。**master-cap や session の agent（`mcp` の鍵）が全 session を落とす更新を押せない**ようにするのが目的。
   - helper が最後に「token で `/graphql` が 200」を確かめる（C6）ための token は、helper が center の config（`center-server.json` の `token`）か `internal-token`（center が作る自分用の token。`docs/ops/center-server.md`）から読む。【未確認】`internal-token` の置き場と、token が config に無い時（鍵だけの形）に helper が何で `/graphql` を叩くか。鍵の取得は `keyRanges` に `127.0.0.1` が要る。→ 未決 #7。
-- **別 host の center の時**（C9）:
-  - 案 A（推奨）: **更新できるのは center が動いている Mac だけ**。`centerUpdate.canUpdate` は center が center-app の子として動いている時だけ true（control socket がある）。別 host の desktop は版・最新・確認を見られ、「更新」は押せない（理由「center の host（<名前>）の menu bar から更新してください」を出す）。
-  - 案 B: 別 host の desktop からも押せる（center が自分の Mac の center-app に中継する）。利点: 手元の desktop から更新できる。欠点: 遠隔から全 session を落とせる。鍵の種類を足す必要（`desktop` の鍵は LAN の誰でも取れる。`keyRanges` 内なら）。
-  - 案 C: 別 host は版の表示だけ（「確認」も出さない）。
+- **別 host の center の時**（C9。**確定: 案 B = 別 host の desktop からも更新できる**）:
+  - 方式: desktop は接続先の center の `startCenterUpdate` を呼ぶ。center は自分が動いている Mac の center-app の control socket へ中継し、helper がその Mac で入れ替える。`centerUpdate.canUpdate` は「その center が center-app の子として動いている（control socket がある）」時に true。
+  - 安全策（遠隔から全 session を落とせるため）: (1) `desktop` の鍵だけ受け付ける（`mcp` の鍵は `FORBIDDEN`）。(2) 確認の画面に「center の host 名・現在の版 → 新しい版・作業中の session 一覧」を必ず出す。(3) `version` の一致を要求する（確認後に最新が変わっても別の版は入らない）。(4) 同時に 1 件だけ（更新中は `updating` で拒否）。(5) 鍵が `keyRanges` の範囲外なら、他の mutation と同じく拒否される。鍵の種類を別に足すかは、実装前に再検討（4 節 #11）。
+  - 却下した案: 案 A（その Mac の menu bar だけ。利用者が別 host からも可とした）、案 C（別 host は版の表示だけ）。
   - 【事実】別 host の center は center-app の子ではないかもしれない（desktop の (a) の center、Linux の host など。`center-graphql-server.md` 2.7.9）。この場合は `canUpdate` が false（control socket が無い）。
 
 ### 3.5 (e) 全 session が起き直す事の見せ方
@@ -238,66 +238,68 @@ center が自分では入れ替えられない（C1）ので、**mutation は「
 
 ## 4. 未決（番号つき）
 
-**#1 更新の確認の時機**（3.1）
+> 2026-12-05 改訂: #11 は利用者の方針（別 host の更新を可）で案 B に確定。#1〜#10・#12・#13 は各項の「推奨」の案で確定した。実測が要る物（#3・#7）は、推奨の文面どおり「段 0 で実測 → 結果次第で案を切り替える」を条件つきの確定とする。
+
+**#1 更新の確認の時機**（3.1）【確定: 推奨の案】
 - 案 A: 「更新を確認」を押した時だけ GitHub に聞く。利点: 通信が利用者の操作でだけ起きる。決定 1・3 と同じ向き。欠点: 新しい版があるかを、押すまで知れない。
 - 案 B: menu / 画面を開いた時に聞く。利点: 開けば最新が分かる。欠点: 開くたびに通信（API の rate limit は未認証で 1 時間 60 回）。
 - 案 C: 定期（6 時間ごと）。利点: 通知できる。欠点: 自動の通信。
 - 推奨: A。理由: 利用者の「自動にしない」を、通信にも適用する最小の解釈。B・C は後から足せる（足すのは仕様の変更として利用者に出す）。
 
-**#2 helper の実体**（3.2）
+**#2 helper の実体**（3.2）【確定: 推奨の案】
 - 案 A: shell script（`update-center.sh`。今の `.command` を引き継ぐ）。利点: 今の手順がそのまま。mac200 の実績。fixture で test しやすい。欠点: 失敗の扱いが書きにくい。
 - 案 B: Rust の別 binary（center-app と同じ crate の `[[bin]]`）。利点: 型・test。欠点: 同梱・署名・展開の手間が増える。bundle の binary が増える。
 - 推奨: A（初版）。理由: 判定の項目が既に script で決まっている。実績を崩さない。
 
-**#3 helper を launchd の bootout から切り離す方法**（3.2）
+**#3 helper を launchd の bootout から切り離す方法**（3.2）【確定: 推奨の案】
 - 案 A: `setsid` で detach して起動し、実測で bootout に巻き込まれないか確かめる。利点: 追加の plist が要らない。欠点: 巻き込まれたら成立しない【未確認。実機で最初に確かめる】。
 - 案 B: 別の LaunchAgent（updater の job）を持ち、`launchctl kickstart` で起こす。利点: 巻き込まれない。欠点: plist と Login Items の承認が増える。旧版に無い。
 - 案 C: `launchctl submit -l <label> -- <helper>` の短命の job。利点: plist 不要。欠点: `submit` は古い interface（macOS で動くかは【未確認】）。
 - 推奨: A を実測し、巻き込まれるなら B。理由: 最小の部品で始める。決め打ちで B にしない。
 
-**#4 確認の dialog の出し方**（3.3）
+**#4 確認の dialog の出し方**（3.3）【確定: 推奨の案】
 - 案 A: 設定の画面と同じ window の中の画面（`ui/`）。利点: 既存の仕組み。一覧を出せる。欠点: menu の「更新」から window が開く（1 手間）。
 - 案 B: ネイティブの dialog（NSAlert）。利点: 軽い。欠点: 一覧の表示が貧弱。依存の追加（`objc2-app-kit`）。
 - 推奨: A。理由: 作業中の session の一覧（3.5）を出すのに窓が要る。
 
-**#5 desktop の画面の置き場**（3.3）
+**#5 desktop の画面の置き場**（3.3）【確定: 推奨の案】
 - 案 A: `CenterDialog.vue`（center の画面）に版の節。利点: center の情報の場所。欠点: 【未確認】この画面がどう開くか。
 - 案 B: `SettingsDialog.vue` の center の接続の節。欠点: center の設定は desktop から変えない決定（2026-12-02）と紛らわしい。
 - 案 C: menu bar の「アップデートを確認...」（desktop 自身の更新）の隣に「center を更新...」。利点: 更新の入口が 1 か所。欠点: 版の表示・進みを出す場所が別に要る。
 - 推奨: A + C（画面に版・進み、menu に入口）。理由: desktop の updater と同じ場所に入口があると探しやすい。ただし 3.3 の通り、実装前に `CenterDialog.vue` の構成を読む。
 
-**#6 版を戻す（古い版にする）操作**（3.1）
+**#6 版を戻す（古い版にする）操作**（3.1）【確定: 推奨の案】
 - 案 A: 出さない（新しい版への更新だけ）。案 B: 版を選べる（失敗した版から戻す）。
 - 推奨: A。理由: 決定に無い。失敗時の bak からの戻し（3.6）が自動である。手で戻すのは今の `.command` の手順。
 
-**#7 helper が `/graphql` を叩く token / 鍵**（3.4・3.6）
+**#7 helper が `/graphql` を叩く token / 鍵**（3.4・3.6）【確定: 推奨の案】
 - 案 A: `center-server.json` の `token`（在る時）か `internal-token`（center が作る）を helper が読む。利点: 今の手作業と同じ（【事実】mac200 の script は token で `/graphql` 200 を見る）。欠点: token の無い構成（鍵だけの形。`docs/ops/center-server.md` #37）で `internal-token` の置き場が【未確認】。
 - 案 B: 成功の判定の 5 を「鍵を `POST /auth/key` で取って 200」に変える。利点: token の有無に依らない。欠点: `keyRanges` に `127.0.0.1` が要る（無い構成では判定できない）。仕様（今の script の判定）を変える。
 - 推奨: A（`internal-token` の置き場を実装前に確かめる）。理由: 今の判定を変えない。B は仕様変更なので、必要になったら別に利用者へ出す。
 
-**#8 作業中の session への事前の通知・引継ぎ**（3.5）
+**#8 作業中の session への事前の通知・引継ぎ**（3.5）【確定: 推奨の案】
 - 案 A: しない（一覧を出して利用者が判断するだけ）。案 B: 更新の前に作業中の session に「もうすぐ止まる」を入力する。案 C: 更新の前に全 session を `sleepSession`（引継ぎを書かせる）して、更新後に起こす。
 - 推奨: A。理由: 決定に無い。C は session の挙動を変える大きな変更（`sleep-resession.md`）で、別の設計。
 
-**#9 sha256・署名の期待値の出どころ**（3.6）
+**#9 sha256・署名の期待値の出どころ**（3.6）【確定: 推奨の案】
 - 案 A: release に `.sha256` の asset を足す（`release.sh` の変更が要る）+ 署名の identity の名前を確認。利点: 今の script の判定（sha256 + Authority）と同じ。欠点: 同じ経路なので、GitHub が破られれば両方破られる。
 - 案 B: A + 署名の証明書の指紋を center-app に埋め込む（identity が変わる時は、旧い center-app が新しい版を入れられなくなる）。利点: 偽の identity を弾く。欠点: identity の更新の手順が増える。
 - 案 C: A + 期待する sha256 を desktop が別の経路（cask の raw、`latest.json`）で取り、helper に渡す。
 - 推奨: A。理由: 今の script と同じ強さを保つ。B・C は強くなる反面、更新できなくなる場合が増える。強くするのは利用者の判断。
 
-**#10 bak の後始末**（3.6）
+**#10 bak の後始末**（3.6）【確定: 推奨の案】
 - 案 A: 直近 2 世代を残す。案 B: 全部残す。案 C: 成功したらその場で消す。
 - 推奨: A。理由: 成功した後に問題が見つかった時の手元の戻しを残しつつ、容量が増え続けない。
 
-**#11 別 host の center への「更新」**（3.4）
-- 案 A: 更新は center が動いている Mac だけ。別 host の desktop は版・最新の確認だけ見られる。案 B: 別 host の desktop からも押せる。案 C: 別 host では何も出さない。
-- 推奨: A。理由: 決定 2 は「desktop 側から操作できる」だが、更新の実体はその Mac の中の操作で、別 host の desktop から全 session を落とせる事は、鍵の種類（`desktop` の鍵は範囲内の誰でも取れる）の権限を超える。B にするなら、別の鍵の種類・確認が要るので、利用者の判断。
+**#11 別 host の center への「更新」**（3.4）【確定: 案 B】
+- 案 A: 更新は center が動いている Mac だけ。案 B: 別 host の desktop からも押せる（center が自分の Mac の center-app に中継）。案 C: 別 host では何も出さない。
+- 決定: B（利用者の方針。2026-12-05）。理由: 手元の desktop から更新できる事を優先する。リスク（遠隔から全 session が止まる）は 3.4 の安全策（確認の画面に host 名と作業中の一覧、`desktop` の鍵だけ、version 一致、同時 1 件）で抑える。鍵の種類を別に足す案は、利用者の運用で必要になった時の拡張として残す。
 
-**#12 menu の「更新」の出し方（サブメニューの内容）**（3.3）
+**#12 menu の「更新」の出し方（サブメニューの内容）**（3.3）【確定: 推奨の案】
 - 案 A: 3.3 の 4 項目（現在の版・最新・確認・更新）。案 B: 「center を更新…」1 項目だけ（押すと window で全部）。
 - 推奨: A。理由: 利用者の指示が「サブメニュー」。
 
-**#13 更新の結果の見せ方（成功・失敗の後）**（3.3・3.5）
+**#13 更新の結果の見せ方（成功・失敗の後）**（3.3・3.5）【確定: 推奨の案】
 - 案 A: menu の項目と desktop の画面に「最後の更新: 成功 / 失敗（理由）」を、次の更新まで出す。案 B: macOS の通知を出す（`UNUserNotificationCenter`。許可が要る）。
 - 推奨: A。理由: 追加の許可が要らない。
 
@@ -311,7 +313,7 @@ center が自分では入れ替えられない（C1）ので、**mutation は「
 | 1 | helper の script（`update-center.sh`）を repo に置き、fixture の test（偽 command・偽 dmg・別 Label）を通す。実機の menu・GraphQL にはまだ繋がない | 3.6 の前確認・成功の判定・戻しの全分岐が test で通る。手で実行して mac200 の script と同じ結果 | script を消す |
 | 2 | center-app: 版の確認（GitHub）、control socket、menu のサブメニュー（確認・更新）、helper の展開と起動、結果 file の読み。作業中の session の一覧は center に問い合わせる（まだ GraphQL の外の内部の経路で可） | menu から確認と更新が通る（別 Mac で実機）。作業中の一覧が出る | menu の項目を外す |
 | 3 | center の GraphQL: `centerUpdate`・`checkCenterUpdate`・`startCenterUpdate`・`centerUpdateChanged`、鍵の種類の制限、control socket の中継 | resolver の test、`mcp` の鍵の拒否 | schema を戻す（足すだけの変更） |
-| 4 | desktop の画面: 版・確認・作業中の一覧・更新中の表示・失敗の表示・center が更新の機能を持たない時の互換 | e2e（IPC の mock）。別 host の center で「更新」が押せない | 画面の節を外す |
+| 4 | desktop の画面: 版・確認・作業中の一覧・更新中の表示・失敗の表示・center が更新の機能を持たない時の互換 | e2e（IPC の mock）。別 host の center でも確認の画面（host 名・作業中の一覧）から「更新」が押せる。`canUpdate` が false の center（center-app の子でない）では押せず理由が出る | 画面の節を外す |
 | 5 | release の変更: `.sha256` の asset（未決 #9）、`docs/ops/center-server.md` の手順・確かめる事の追記、`README.md` の menu の記述 | 実機の確かめ（3.8）が止めてよい時に通る | release.sh を戻す |
 | 6 | 旧版からの最初の 1 回（3.7 案 A の手作業）を、新しい版が出た時に実施。以降はボタン | mac200 が新しい版になり、次の版からボタンで更新できる | 手作業で戻す |
 
