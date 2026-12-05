@@ -121,6 +121,8 @@ export const onSessionMessage = sharedStream<SessionMessage>((emit) =>
 
 export interface SessionChange {
   name: string;
+  /** 依頼のタイトル。center の sessionChanges が返す。無い時はタイルに change 名だけの 1 段を出す。 */
+  title?: string;
 }
 
 export async function listSessionChanges(session: string): Promise<SessionChange[]> {

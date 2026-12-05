@@ -45,12 +45,12 @@ test("listSessionChanges lists non-draft requirements and returns each change on
       { id: "b", status: "doing" },
       { id: "c", change: "", status: "plan" },
       { id: "d", change: "another-change", status: "plan" },
-      { id: "e", change: "upgrade-mini10-broker", status: "doing" },
+      { id: "e", change: "upgrade-mini10-broker", status: "doing", title: "ブローカー更新" },
     ],
   })));
   const schema = { type: "http" as const, url: "http://example.test/mcp/schemas" };
   assert.deepEqual(await listSessionChanges("Work_1-x", { url, schema, fetch: mock.fetch }), [
-    { name: "upgrade-mini10-broker" }, { name: "another-change" },
+    { name: "upgrade-mini10-broker", title: "ブローカー更新" }, { name: "another-change" },
   ]);
   assert.deepEqual(mock.calls, [
     { method: "initialize" },
