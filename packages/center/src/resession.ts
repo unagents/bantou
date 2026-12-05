@@ -27,6 +27,9 @@ export const RESESSION_DIVIDER = "\r\n\u001b[2m──────── リセ�
 /** 起動した後の `SessionStart` を待つ上限。これを過ぎた印は古い物として、次の申告で上書きできる。 */
 export const AWAIT_START_STALE_MS = 5 * 60_000;
 
+/** スリープの依頼（asking）を貼ってから、依頼の turn が始まる（UserPromptSubmit）のを待つ上限。同じ長さ。始まった後（prompted）は期限で外さない。 */
+export const ASKING_STALE_MS = AWAIT_START_STALE_MS;
+
 /** スリープから起こした時の区切りの行（RESESSION_DIVIDER と同じ形。起こす起動の前に出力キューへ積む）。 */
 export const WAKE_DIVIDER = "\r\n\u001b[2m──────── スリープから起こした: ここから新しい session。上は以前のやり取り（表示のみ） ────────\u001b[0m\r\n";
 
@@ -134,6 +137,8 @@ export interface ResessionDeps {
   firstInputSuffix?: (session: string) => { text: string; sent: () => void } | undefined;
   /** 再起動を始めるまでの間。既定は setImmediate（Stop の応答を返した後）。 */
   defer?: (fn: () => void) => void;
+  /** スリープに至らなかった事を利用者の画面へ知らせる（events の sleepFailed。session 単位・短い日本語の理由）。投げない物として呼ぶ（呼ぶ側で握る）。 */
+  notifySleepFailed?: (session: string, reason: string) => void;
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
@@ -197,7 +202,27 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     }
   };
 
-  const isStale = (m: Mark): boolean => m.phase === "awaiting-start" && now() - m.since > AWAIT_START_STALE_MS;
+  const isStale = (m: Mark): boolean =>
+    (m.phase === "awaiting-start" && now() - m.since > AWAIT_START_STALE_MS) || (m.kind === "sleep" && m.phase === "asking" && !m.prompted && now() - m.since > ASKING_STALE_MS);
+
+  /** スリープに至らなかった理由を利用者の画面へ（失敗しても本線は止めない）。 */
+  const notifyFailed = (session: string, reason: string): void => {
+    try {
+      deps.notifySleepFailed?.(session, reason);
+    } catch (e) {
+      log(`スリープの不達の知らせに失敗: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  /** 期限切れの asking（依頼の turn が始まらないまま上限を過ぎた）の印を外し、理由を出す。外したら true。 */
+  const expireAsking = (session: string): boolean => {
+    const m = marks.get(session);
+    if (!m || m.kind !== "sleep" || m.phase !== "asking" || !isStale(m)) return false;
+    marks.delete(session);
+    log(`スリープの依頼が期限切れ（依頼の turn が始まらないまま ${ASKING_STALE_MS / 60_000} 分）: session=${session}`);
+    notifyFailed(session, "依頼が session に届かず、5 分経ったので取り消した");
+    return true;
+  };
 
   /** 安全確認。通らなければ理由つきで投げる（設計 3.1 の C）。waitStop = Stop の後の見直し（idle であるべき）。 */
   const check = (session: string, atStop: boolean): void => {
@@ -284,13 +309,16 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     } catch (e) {
       marks.delete(session);
       log(`スリープ見送り: session=${session} id=${mark.id} ${(e as Error).message}`);
+      notifyFailed(session, `見送った（${(e as Error).message}）`);
       return;
     }
     try {
       await deps.sleepNow(session, { id: mark.id, stored: mark.stored });
       log(`スリープ（停止。新しい会話は起動しない）: session=${session} id=${mark.id} stored=${mark.stored}`);
     } catch (e) {
-      log(`スリープに失敗: session=${session} id=${mark.id} ${e instanceof Error ? e.message : String(e)}（引継ぎは保存済み）`);
+      const msg = e instanceof Error ? e.message : String(e);
+      log(`スリープに失敗: session=${session} id=${mark.id} ${msg}（引継ぎは保存済み）`);
+      notifyFailed(session, `停止に失敗した（${msg}）`);
     }
     marks.delete(session);
   };
@@ -319,6 +347,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       const refuse = (reason: string): never => {
         throw new Error(SLEEP_REFUSED_PREFIX + reason);
       };
+      expireAsking(session);
       const cur = marks.get(session);
       if (cur && !isStale(cur)) refuse("すでにリセッション・スリープの途中（申告済み・依頼済み）");
       // 安全確認（作業中・needs-input・remote 未完了・未返答・動いていない session は断る。理由は呼び出し元へ返る。眠らせない。Stop は待たない）
@@ -331,6 +360,9 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       const mark: Mark = { kind: "sleep", id: "", stored: "memory", phase: "asking", since: now() };
       marks.set(session, mark);
       await ask(session, mark);
+      // 依頼の turn が始まらないまま上限を過ぎたら外して知らせる（次のボタンを待たない。時計は now と同じ物で見る）
+      const timer = setTimeout(() => void expireAsking(session), ASKING_STALE_MS + 1000);
+      timer.unref?.();
       log(`スリープの依頼を受理: session=${session}`);
       return { name: session, state: s.state, accepted: true, sleeping: false, pending: true };
     },
@@ -357,6 +389,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       if (handoff.includes("\0")) throw new Error("handoff に NUL 文字を含められない");
       if (handoff.length > MEMORY_BODY_MAX) throw new Error(`handoff が長すぎる（${MEMORY_BODY_MAX} 文字まで）。要点に絞る`);
       check(session, false);
+      expireAsking(session);
       const cur = marks.get(session);
       // スリープの引継ぎを頼んでいる間（asking）の呼びは、眠らせる為の引継ぎとして受ける。それ以外で印があれば途中
       const asking = cur?.kind === "sleep" && cur.phase === "asking" ? cur : undefined;
@@ -401,6 +434,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
         const p = payload as Record<string, unknown>;
         const name = str(p.hook_event_name);
+        expireAsking(session);
         const mark = marks.get(session);
         if (!mark) return;
         if (mark.kind === "sleep" && mark.phase === "asking") {
@@ -409,6 +443,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
           else if (name === "Stop" && mark.prompted) {
             marks.delete(session);
             log(`スリープの依頼が流れた（引継ぎを渡さず turn が終わった）: session=${session}`);
+            notifyFailed(session, "依頼が流れた（agent が引継ぎを渡さずに turn を終えた）");
           }
           return;
         }
@@ -416,6 +451,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
           // 申告の後に利用者の入力が来て会話が進んだ（Stop が来ないまま後の turn が走りうる）。古い引継ぎで再起動しないよう印を戻す（3.3 の 4 の「利用者の入力で working に戻ったら印を戻して見送る」と同じ扱い。必要なら session がもう一度申告する）
           marks.delete(session);
           log(`リセッション見送り（申告の後に利用者の入力）: session=${session} id=${mark.id}`);
+          if (mark.kind === "sleep") notifyFailed(session, "見送った（引継ぎの後に利用者の入力が来た）");
           return;
         }
         if (name === "Stop" && mark.phase === "waiting-stop") {

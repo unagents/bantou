@@ -228,6 +228,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       return vals.filter((v) => v.length >= 4);
     },
     core,
+    notifySleepFailed: (name, detail) => events.publish({ reason: "sleepFailed", name, detail }),
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
     dir: join(stateDir, "handoffs"),
     log,

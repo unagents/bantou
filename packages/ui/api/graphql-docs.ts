@@ -44,7 +44,7 @@ export const M_ATTACH_TO_SESSION = "mutation AttachToSession($session: String!, 
 
 // -- subscription documents ---------------------------------------------------------------------------------
 
-export const S_SESSIONS_CHANGED = "subscription SessionsChanged { sessionsChanged { reason name } }";
+export const S_SESSIONS_CHANGED = "subscription SessionsChanged { sessionsChanged { reason name detail } }";
 export const S_SESSION_MESSAGE = "subscription SessionMessage { sessionMessage { session text at } }";
 export const S_TERMINAL_OUTPUT = "subscription TerminalOutput($session: String!, $after: Int) { terminalOutput(session: $session, after: $after) { type id data status } }";
 

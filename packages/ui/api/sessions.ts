@@ -79,6 +79,8 @@ export async function refreshSessions(): Promise<SessionList> {
 export interface SessionsChange {
   reason: string;
   name: string;
+  /** `sleepFailed` only: why the sleep request did not end in sleep (short Japanese text from the center). */
+  detail?: string | null;
 }
 
 export interface SessionMessage {
