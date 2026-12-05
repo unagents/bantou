@@ -228,7 +228,7 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
 |---|---|---|
 | `sessions` | `SessionList`（`sessions[]`、`reachable`、`reason`）。`Session` = name / state / sessionUrl / source / lastError / path / contextUsage / instructions / activity / activityAt / background / remote / auth / loginUrl / loginError / sleeping | MCP `session_list`、`list_sessions`・`refresh_sessions` |
 | `session(name)` | 1 session | 同上 |
-| `sessionChanges(session)` | session と同名の OpenSpec store にある change の一覧（`SessionChange` = name） | OpenSpec store |
+| `sessionChanges(session)` | session と同名の OpenSpec store で、status が draft でない requirement から取った change 名（出現順・重複なし。`SessionChange` = name） | OpenSpec MCP `list`（artifact `requirement`、`filter: { key: status, value: draft, not: true }`） |
 | `sessionSettings(name)` | `ProjectSettings`（instructions / addDirs / outputStyle / servers）。launcher 鍵で守っていた 7 項目（memory / mcpServers / projectMemory / mcp / mcpConnections / mcpSecrets / coordinator）も、client の画面から変えられる（決定 6。field の形は #6） | `session_settings_get` |
 | `centerSettings` | center 共通の設定（`CenterCommonSettings`）（今の `center_settings_get` は `launcher`（呼び出し元が起動元か）も返す。型は `packages/ui/api/center.ts` の `{ settings, launcher? }`。起動元で client を分ける形は無くなるので、`launcher` は不要になる見込み。決定 6） | `center_settings_get` |
 | `centerInfo` | `{ workspace, clientKind（呼び出しの鍵の種類 `desktop` / `mcp`。素性が無い時は null。画面が確定の button を出すかを決めるだけで、権限は変えない）, systemInstructions[]（id / version / title） }`（`center_info` の形。`session_path_hints` の素は workspace。今の `launcher` は上と同じ理由で不要になる見込み） | `center_info` |

@@ -5,7 +5,7 @@ export const queryTypeDefs = /* GraphQL */ `
     sessions: SessionList!
     """ 1 session（同上）。無ければ null。 """
     session(name: String!): Session
-    """ session と同名の OpenSpec store にある change の一覧。 """
+    """ session と同名の OpenSpec store で、status が draft でない requirement から取った change 名（出現順・重複なし）。 """
     sessionChanges(session: String!): [SessionChange!]!
     """ project 設定（session_settings_get）。 """
     sessionSettings(name: String!): ProjectSettings!

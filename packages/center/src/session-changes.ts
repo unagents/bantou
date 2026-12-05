@@ -4,11 +4,23 @@ import { StreamableHTTPClientTransport, type StreamableHTTPClientTransportOption
 import { z } from "zod";
 import { SCHEMA_DISCOVERY_HEADER } from "./schema-server.js";
 
-const listResponse = z.object({
-  changes: z.array(z.object({ name: z.string().min(1) })),
+const requirementList = z.object({
+  requirements: z.array(z.object({ change: z.string().optional() })),
 });
 
-export type SessionChange = z.infer<typeof listResponse>["changes"][number];
+export type SessionChange = { name: string };
+
+/** Change names in list order. A requirement with no change is not a change; the same change is kept once. */
+function changesOf(requirements: { change?: string }[]): SessionChange[] {
+  const seen = new Set<string>();
+  const changes: SessionChange[] = [];
+  for (const { change } of requirements) {
+    if (!change || seen.has(change)) continue;
+    seen.add(change);
+    changes.push({ name: change });
+  }
+  return changes;
+}
 
 export async function listSessionChanges(
   session: string,
@@ -25,9 +37,16 @@ export async function listSessionChanges(
     const result = await (async () => {
       try {
         await client.connect(transport);
-        return await client.callTool({ name: "list", arguments: { store: session, artifact: "changes" } });
+        return await client.callTool({
+          name: "list",
+          arguments: {
+            store: session,
+            artifact: "requirement",
+            filter: { key: "status", value: "draft", not: true },
+          },
+        });
       } catch (cause) {
-        throw new Error("OpenSpec MCP の changes 一覧を取得できません", { cause });
+        throw new Error("OpenSpec MCP の requirement 一覧を取得できません", { cause });
       }
     })();
     if (result.isError) throw new Error("OpenSpec MCP の list がエラーを返しました");
@@ -35,9 +54,9 @@ export async function listSessionChanges(
     const content = Array.isArray(result.content) ? result.content.find((entry) => entry.type === "text") : undefined;
     try {
       if (content?.type !== "text") throw new Error("text content is missing");
-      return listResponse.parse(JSON.parse(content.text)).changes;
+      return changesOf(requirementList.parse(JSON.parse(content.text)).requirements);
     } catch (cause) {
-      throw new Error("OpenSpec MCP の changes 一覧を読み取れません", { cause });
+      throw new Error("OpenSpec MCP の requirement 一覧を読み取れません", { cause });
     }
   } finally {
     await transport.terminateSession().catch(() => {});

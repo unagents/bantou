@@ -115,7 +115,7 @@ test("query sessionChanges passes the session name and returns changes, an empty
     listSessionChanges: async (name: string) => {
       calls.push(name);
       if (name === "empty") return [];
-      if (name === "unavailable") throw new Error("OpenSpec MCP の changes 一覧を取得できません");
+      if (name === "unavailable") throw new Error("OpenSpec MCP の requirement 一覧を取得できません");
       return [{ name: "second" }, { name: "first" }];
     },
   });
@@ -126,7 +126,7 @@ test("query sessionChanges passes the session name and returns changes, an empty
     assert.deepEqual(await ask("empty"), { data: { sessionChanges: [] } });
     const failure = await ask("unavailable");
     assert.equal(failure.data, null);
-    assert.equal(failure.errors?.[0].message, "OpenSpec MCP の changes 一覧を取得できません");
+    assert.equal(failure.errors?.[0].message, "OpenSpec MCP の requirement 一覧を取得できません");
     const unauthorized = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },

@@ -38,13 +38,15 @@ function mockMcp(result: { content: { type: "text"; text: string }[]; isError?: 
 
 const textResult = (text: string) => ({ content: [{ type: "text" as const, text }] });
 
-test("listSessionChanges calls OpenSpec list for the exact session and returns names in response order", async () => {
+test("listSessionChanges lists non-draft requirements and returns each change once, in response order", async () => {
   const mock = mockMcp(textResult(JSON.stringify({
-    changes: [
-      { name: "upgrade-mini10-broker", completedTasks: 0, totalTasks: 8, status: "in-progress" },
-      { name: "another-change", completedTasks: 1, totalTasks: 1 },
+    requirements: [
+      { id: "a", change: "upgrade-mini10-broker", status: "todo" },
+      { id: "b", status: "doing" },
+      { id: "c", change: "", status: "plan" },
+      { id: "d", change: "another-change", status: "plan" },
+      { id: "e", change: "upgrade-mini10-broker", status: "doing" },
     ],
-    root: { path: "/workspace", source: "nearest" },
   })));
   const schema = { type: "http" as const, url: "http://example.test/mcp/schemas" };
   assert.deepEqual(await listSessionChanges("Work_1-x", { url, schema, fetch: mock.fetch }), [
@@ -53,7 +55,17 @@ test("listSessionChanges calls OpenSpec list for the exact session and returns n
   assert.deepEqual(mock.calls, [
     { method: "initialize" },
     { method: "notifications/initialized" },
-    { method: "tools/call", params: { name: "list", arguments: { store: "Work_1-x", artifact: "changes" } } },
+    {
+      method: "tools/call",
+      params: {
+        name: "list",
+        arguments: {
+          store: "Work_1-x",
+          artifact: "requirement",
+          filter: { key: "status", value: "draft", not: true },
+        },
+      },
+    },
     { method: "DELETE" },
   ]);
   assert.equal(mock.headers[0].get("x-schema-discovery"), JSON.stringify(schema));
@@ -61,7 +73,7 @@ test("listSessionChanges calls OpenSpec list for the exact session and returns n
 });
 
 test("listSessionChanges returns an empty array for zero changes", async () => {
-  const mock = mockMcp(textResult(JSON.stringify({ changes: [], root: { path: "/workspace", source: "nearest" } })));
+  const mock = mockMcp(textResult(JSON.stringify({ requirements: [] })));
   assert.deepEqual(await listSessionChanges("empty", { url, fetch: mock.fetch }), []);
   assert.equal(mock.headers[0].has("x-schema-discovery"), false);
 });
@@ -84,7 +96,7 @@ test("listSessionChanges rejects tool errors and still terminates the MCP sessio
 });
 
 test("listSessionChanges rejects malformed JSON and invalid response shapes", async () => {
-  for (const text of ["{", "{}", '{"changes":[{"name":null}]}']) {
+  for (const text of ["{", "{}", '{"requirements":[{"change":null}]}', '{"requirements":[{"change":1}]}']) {
     const mock = mockMcp(textResult(text));
     await assert.rejects(listSessionChanges("work", { url, fetch: mock.fetch }), /一覧を読み取れません/);
   }
