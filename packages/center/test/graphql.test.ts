@@ -20,7 +20,7 @@ const AUTH = { authorization: `Bearer ${TOKEN}` };
 
 /** 設計書 3.1〜3.3 の表（変更後の名前）。schema がこれを漏れなく持つ事を確かめる。 */
 const QUERY_FIELDS = [
-  "sessions", "session", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals",
+  "sessions", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode",
