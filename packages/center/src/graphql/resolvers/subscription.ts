@@ -1,5 +1,5 @@
 import { GraphQLError } from "graphql";
-import type { CoreEvent } from "../../core.js";
+import { CORE_QUEUE_MAX_BYTES, type CoreEvent } from "../../core.js";
 import { packageVersion } from "../../version.js";
 import type { GraphqlContext } from "../context.js";
 
@@ -17,8 +17,27 @@ interface SubscriptionField {
  * push 型の購読（listener）を AsyncIterator にする。`attach` は元の購読を張り、解除関数を返す
  * （張れない時は null）。attach の途中（同期）で届いた物も取りこぼさず queue に積む。
  * return()（購読解除・切断）と、元が終わった（end）時に、必ず 1 度だけ解除する。
+ * 守り: 読み手が来ないまま積もった物が上限（件数、または sizeOf で量った量）を超えたら、buffer を空にして
+ * 購読を終える（stream は complete で閉じ、client は after を付けて続きから張り直す）。
+ * attach の中で同期で届いた分（core の積んである分の再生。量は core が抑えている）は上限に数えない
+ * （数えると、積んである分が多い session で張り直す度にすぐ終わる）。
  */
-function listen<T>(attach: (emit: (v: T) => void, end: () => void) => (() => void) | null): AsyncIterableIterator<T> {
+export const LISTEN_MAX_ITEMS = 10_000;
+/** terminalOutput の buffer の上限（data の base64 の文字数）。core が積んでおく量（CORE_QUEUE_MAX_BYTES）の base64 と同じ程度。 */
+export const TERMINAL_BUFFER_MAX_CHARS = Math.ceil((CORE_QUEUE_MAX_BYTES * 4) / 3);
+
+export function listen<T>(
+  attach: (emit: (v: T) => void, end: () => void) => (() => void) | null,
+  limit: { maxItems?: number; maxSize?: number; sizeOf?: (v: T) => number } = {},
+): AsyncIterableIterator<T> {
+  const maxItems = limit.maxItems ?? LISTEN_MAX_ITEMS;
+  const maxSize = limit.maxSize ?? Infinity;
+  const sizeOf = limit.sizeOf;
+  let size = 0;
+  // attach 中に積んだ分（上限に数えない）。読まれた分だけ減る
+  let replayItems = 0;
+  let replaySize = 0;
+  let attaching = true;
   const buffer: T[] = [];
   const waiting: ((r: IteratorResult<T>) => void)[] = [];
   let done = false;
@@ -37,22 +56,50 @@ function listen<T>(attach: (emit: (v: T) => void, end: () => void) => (() => voi
   const emit = (v: T) => {
     if (done) return;
     const w = waiting.shift();
-    if (w) w({ value: v, done: false });
-    else buffer.push(v);
+    if (w) {
+      w({ value: v, done: false });
+      return;
+    }
+    buffer.push(v);
+    const n = sizeOf ? sizeOf(v) : 0;
+    size += n;
+    if (attaching) {
+      replayItems++;
+      replaySize += n;
+      return;
+    }
+    if (buffer.length - replayItems > maxItems || size - replaySize > maxSize) {
+      buffer.length = 0;
+      size = 0;
+      replayItems = 0;
+      replaySize = 0;
+      finish();
+    }
   };
   // attach 中に end が同期で来ても、解除関数を受け取った後に外せるようにする
   const u = attach(emit, finish);
+  attaching = false;
   if (u === null) done = true;
   else if (done) u();
   else unsub = u;
   return {
     next() {
-      if (buffer.length > 0) return Promise.resolve({ value: buffer.shift() as T, done: false });
+      if (buffer.length > 0) {
+        const v = buffer.shift() as T;
+        const n = sizeOf ? sizeOf(v) : 0;
+        size -= n;
+        if (replayItems > 0) {
+          replayItems--;
+          replaySize = Math.max(0, replaySize - n);
+        }
+        return Promise.resolve({ value: v, done: false });
+      }
       if (done) return Promise.resolve({ value: undefined, done: true });
       return new Promise((resolve) => waiting.push(resolve));
     },
     return() {
       buffer.length = 0;
+      size = 0;
       finish();
       return Promise.resolve({ value: undefined, done: true });
     },
@@ -90,13 +137,17 @@ const fields: Record<string, SubscriptionField> = {
       const after = typeof args.after === "number" ? args.after : undefined;
       // 未登録の session は /sessions/<n>/output の 404 と同じ扱い
       if (!services.core.has(session)) throw new GraphQLError(`未定義の session: ${session}`, { extensions: { code: "NOT_FOUND" } });
-      return listen<ReturnType<typeof terminalEvent>>((emit, end) => {
-        const unsub = services.core.subscribe(session, after, (ev) => {
-          emit(terminalEvent(ev));
-          if (ev.type === "end") end();
-        });
-        return unsub;
-      });
+      return listen<ReturnType<typeof terminalEvent>>(
+        (emit, end) => {
+          const unsub = services.core.subscribe(session, after, (ev) => {
+            emit(terminalEvent(ev));
+            if (ev.type === "end") end();
+          });
+          return unsub;
+        },
+        // 件数の上限は効かせない（細かい chunk でも早く reset と再生にならないよう、量だけで守る）
+        { maxItems: Infinity, maxSize: TERMINAL_BUFFER_MAX_CHARS, sizeOf: (e) => e.data?.length ?? 0 },
+      );
     },
   },
   // 画面が remote_list を取り直す契機。reason = remote は RemoteManager の onSummaryChange（running の件数が変わった時）で、

@@ -153,6 +153,22 @@ test("subscription sessionsChanged: events の通知が届き、10 種の reason
   }
 });
 
+test("subscription sessionsChanged: sleepFailed は detail（理由）を運ぶ。ほかの reason の detail は null", async () => {
+  const { h, events, active, url } = await boot();
+  try {
+    const s = await subscribe(url, "subscription{sessionsChanged{reason name detail}}");
+    await until(() => active.events === 1, "購読が張られる");
+    events.publish({ reason: "sleepFailed", name: "a", detail: "依頼が流れた" });
+    events.publish({ reason: "sleep", name: "a" });
+    assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason: "sleepFailed", name: "a", detail: "依頼が流れた" } });
+    assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason: "sleep", name: "a", detail: null } });
+    s.abort();
+    await until(() => active.events === 0, "切断で購読が外れる");
+  } finally {
+    await h.close();
+  }
+});
+
 test("subscription sessionMessage: 最後の応答が届く。切断で購読が外れる", async () => {
   const { h, events, active, url } = await boot();
   try {
@@ -303,7 +319,10 @@ test("subscription terminalOutput: 未登録の session は NOT_FOUND（/output 
   }
 });
 
-test("subscription: 切断・再接続を繰り返しても購読が溜まらない。server を閉じる時にも残らない", async () => {
+// bun では、SSE が開いたままだと http の closeAllConnections が接続を閉じず、h.close() が client の切断まで返らない
+// （直す前の develop でも同じ。購読の漏れとは別の、bun の node:http 互換層の挙動）。切断・再接続の繰り返しは
+// graphql-subscription-leak.test.ts が bun でも確かめる。
+test("subscription: 切断・再接続を繰り返しても購読が溜まらない。server を閉じる時にも残らない", { skip: typeof (globalThis as { Bun?: unknown }).Bun !== "undefined" && "bun: closeAllConnections が開いた SSE を閉じない" }, async () => {
   const { h, core, events, active, url } = await boot();
   core.register("t");
   for (let i = 0; i < 5; i++) {

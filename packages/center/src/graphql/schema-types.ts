@@ -239,11 +239,13 @@ export const typeDefs = /* GraphQL */ `
   # ---- subscription の payload ----
 
   """ center の session 増減・状態変化（reason は events.ts の 10 種）。client は取り直す。 """
-  enum SessionsChangeReason { created deleted restored updated context activity remote changed sleep restarted }
+  enum SessionsChangeReason { created deleted restored updated context activity remote changed sleep restarted sleepFailed }
 
   type SessionsChanged {
     reason: SessionsChangeReason!
     name: String!
+    """ reason = sleepFailed の時だけ: スリープに至らなかった理由（短い日本語）。 """
+    detail: String
   }
 
   type SessionMessage {

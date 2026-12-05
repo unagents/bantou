@@ -2,6 +2,7 @@ import { getPlatform } from "~/tauri";
 import type { ProjectSettings, Session, SessionList, SessionPathHints } from "../types";
 import { centerConnection } from "./center";
 import { graphql } from "./graphql";
+import { subscribeSessionsChanged } from "./sessions-stream";
 import {
   M_CREATE_SESSION,
   M_SLEEP_SESSION,
@@ -13,7 +14,6 @@ import {
   Q_SESSION_SETTINGS,
   Q_SESSIONS,
   S_SESSION_MESSAGE,
-  S_SESSIONS_CHANGED,
   toSession,
   toSettings,
   type GqlSession,
@@ -79,6 +79,8 @@ export async function refreshSessions(): Promise<SessionList> {
 export interface SessionsChange {
   reason: string;
   name: string;
+  /** `sleepFailed` only: why the sleep request did not end in sleep (short Japanese text from the center). */
+  detail?: string | null;
 }
 
 export interface SessionMessage {
@@ -108,12 +110,7 @@ function sharedStream<T>(open: (emit: (p: T) => void) => () => void) {
  * to a new stream, and a change while the stream was down has no event: so every open of the stream (also after a drop) is
  * reported once as `{ reason: "changed", name: "" }` — read the list again.
  */
-export const onSessionsChanged = sharedStream<SessionsChange>((emit) =>
-  graphql.subscribe<{ sessionsChanged: SessionsChange }>(S_SESSIONS_CHANGED, () => ({}), {
-    onNext: (d) => emit(d.sessionsChanged),
-    onOpen: () => emit({ reason: "changed", name: "" }),
-  }),
-);
+export const onSessionsChanged = sharedStream<SessionsChange>((emit) => subscribeSessionsChanged(graphql, emit));
 
 /** A session's last message of a turn (subscription `sessionMessage`). */
 export const onSessionMessage = sharedStream<SessionMessage>((emit) =>

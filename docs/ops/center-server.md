@@ -68,7 +68,7 @@ center の設定は、center の側（menu bar の bantou-center の「設定」
 - 「保存」: `center-server.json` に書くだけ。**反映には center の起動し直しが要る**（center は起動の時にだけ読む）。
 - 「保存して center を起動し直す」: 確認が 1 回出る。**session が全部 一度止まって戻る**（`--continue`）ので、止めてよい時に押す。app は終わらず、center だけが起動し直る。
 - 入力が通らない時は、項目ごとに理由が出て、保存されない。
-- 画面に無い項目（`brokerUrl` など）は「設定の file を開く」で file を直接直す（画面の保存は、画面に無い項目に触らない）。file が JSON として読めない時は、画面は理由だけを出して書き換えない。file を直してから開き直す。
+- 画面に無い項目（`brokerUrl` など）は `~/.local/share/bantou/center-server.json` を直接直す（画面の保存は、画面に無い項目に触らない）。file が JSON として読めない時は、画面は理由だけを出して書き換えない。file を直してから開き直す。
 - port を変える時は、同じ Mac の desktop の port と合わせる（上の「port を合わせる」）。
 
 ## 止める・起動し直す（(b)）
