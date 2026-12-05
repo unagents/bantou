@@ -5,21 +5,22 @@ import { z } from "zod";
 import { SCHEMA_DISCOVERY_HEADER } from "./schema-server.js";
 
 const requirementList = z.object({
-  requirements: z.array(z.object({ change: z.string().optional() })),
+  requirements: z.array(z.object({ change: z.string().optional(), title: z.string().optional() })),
 });
 
-export type SessionChange = { name: string };
+export type SessionChange = { name: string; title?: string };
 
-/** Change names in list order. A requirement with no change is not a change; the same change is kept once. */
-function changesOf(requirements: { change?: string }[]): SessionChange[] {
-  const seen = new Set<string>();
-  const changes: SessionChange[] = [];
-  for (const { change } of requirements) {
-    if (!change || seen.has(change)) continue;
-    seen.add(change);
-    changes.push({ name: change });
+/** Change names in list order, with the request (requirement) title when the list returns one. A requirement with no change is not a change; the same change is kept once. */
+function changesOf(requirements: { change?: string; title?: string }[]): SessionChange[] {
+  const changes = new Map<string, SessionChange>();
+  for (const { change, title } of requirements) {
+    if (!change) continue;
+    const entry = changes.get(change) ?? { name: change };
+    // The request title is the first non-empty title among the requirements of the change.
+    if (title && !entry.title) entry.title = title;
+    changes.set(change, entry);
   }
-  return changes;
+  return [...changes.values()];
 }
 
 export async function listSessionChanges(

@@ -10,7 +10,7 @@ export interface Seed {
   /** Names of the sessions the center lists (connected). */
   sessions?: string[];
   /** Per-session SessionChanges responses. Held responses wait for releaseSessionChanges. */
-  sessionChanges?: Record<string, { names?: string[]; error?: string; held?: boolean }>;
+  sessionChanges?: Record<string, { names?: string[]; titles?: Record<string, string>; error?: string; held?: boolean }>;
   /** Merged into the mocked center settings. */
   center?: Partial<CenterSettings>;
   /** When set, `plugin:updater|check` reports this release as available. */
@@ -510,7 +510,7 @@ export class MockBantou {
         if (reply?.held) await new Promise<void>((resolve) => this.heldSessionChanges.set(session, resolve));
         this.sessionChangesResponses.push(session);
         if (reply?.error !== undefined) throw new Error(reply.error);
-        return { sessionChanges: (reply?.names ?? []).map((name) => ({ name })) };
+        return { sessionChanges: (reply?.names ?? []).map((name) => ({ name, ...(reply?.titles?.[name] ? { title: reply.titles[name] } : {}) })) };
       }
       case "SessionSettings":
         return { sessionSettings: await this.invoke("session_get_settings", { name }) };
