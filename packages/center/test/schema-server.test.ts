@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { isSchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { startHttpServer } from "../src/http.js";
+import { startHttpServer } from "./helpers/nitro-http.js";
 import { buildSessionMcp } from "../src/mcp-session.js";
 import { connectionsFromSettings } from "../src/mcp-connections.js";
 import { expandEnvRefs } from "../src/mcp-server-def.js";

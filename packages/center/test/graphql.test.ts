@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { request } from "node:http";
 import { test } from "node:test";
 import { GraphQLObjectType } from "graphql";
-import { startHttpServer } from "../src/http.js";
+import { startHttpServer } from "./helpers/nitro-http.js";
 import { createCore } from "../src/core.js";
 import { createEventHub } from "../src/events.js";
 import { parseConfig } from "../src/config.js";

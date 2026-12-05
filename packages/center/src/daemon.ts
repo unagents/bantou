@@ -1,5 +1,5 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { DEFAULT_PORT, type CliArgs } from "./args.js";
+import { DEFAULT_PORT } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
 import { resolveClaude } from "./claude-path.js";
@@ -7,7 +7,9 @@ import { resolveSessionPath } from "./path-env.js";
 import { centerName } from "./center-name.js";
 import { loadConfig, MIN_TOKEN_LEN } from "./config.js";
 import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinatorChild, type CoordinatorChild, type CoordinatorMcpState } from "./coordinator-mcp.js";
-import { SESSION_MCP_PATH, startHttpServer, type HttpHandle } from "./http.js";
+import { SESSION_MCP_PATH } from "./http.js";
+import type { EntrySide } from "./center-bridge.js";
+import { closeDaemonParts } from "./shutdown.js";
 import { createConnectionsStore } from "./mcp-connections.js";
 import { createSecretsStore } from "./mcp-secrets.js";
 import { existsSync, renameSync } from "node:fs";
@@ -36,7 +38,6 @@ import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
 import { listSessionChanges } from "./session-changes.js";
 import { createSessionActivityTracker, publishLastMessage } from "./session-activity.js";
-import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
 import { createProcessStandInClient } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
@@ -48,14 +49,14 @@ import { createApprovals } from "./approvals.js";
 import { createApprovalNotifier } from "./approval-notify.js";
 import { capSessionName } from "./session-name.js";
 
-/** 強制終了の猶予に足す余裕（stop は SIGTERM 待ち stopGraceMs の後、SIGKILL 待ちで最大 5 秒）。 */
-const HARD_EXIT_MARGIN_MS = 5_000;
-
 /**
- * 起動して常駐する。SIGTERM / SIGINT で後始末して exit 0。
+ * center の常駐本体を組み立てて起こす（Nitro の plugin server/plugins/center.ts が、入口 src/cli.ts から呼ばれて走らせる）。
+ * signal（SIGTERM / SIGINT / SIGHUP）・例外・exit は入口が受け、entry.ready で渡した後始末を呼んで exit 0（src/shutdown.ts）。
  * stdio では stdin EOF / 切断でも終了する。http では stdin を見ず（親が /dev/null を渡しても落ちない）、親プロセスの死亡で終了する。
+ * http の待受は入口の node:http の server（entry.listen）。
  */
-export async function runDaemon(args: CliArgs): Promise<void> {
+export async function runDaemon(entry: EntrySide): Promise<void> {
+  const { args } = entry;
   // center を起動した所の鍵（desktop が sidecar に渡す。launcher.ts）。最初に読んで自分の env から消す
   // （login shell・claude の解決・session など、この後に起動するどの子 process にも渡さない。remote-control.ts でも消す）
   const launcherKey = takeLauncherKey();
@@ -134,7 +135,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // center の名前（bantou-center-<key>）。機械の ID を読めなければ起動しない。同じ名前が既に在って登録に失敗した時も起動しない（別の名前にしない）
   const name = centerName();
   log(`center の名前: ${name}`);
-  const pairServer = resolvePairServerVersion({ warn: log });
+  const pairServer = entry.pairServerVersion(log);
   const link = createServerLink({ name, log, ...(pairServer !== undefined ? { bridgeVersion: pairServer } : {}), ...(config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}) });
   // broker に届かない時は起動を止めず、30 秒ごとに繋ぎ直す（同じ名前の error だけ起動しない）
   await link.connectKeeping();
@@ -256,51 +257,15 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
   approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), core, log });
 
-  let closing = false;
-  let http: HttpHandle | null = null;
-  const shutdown = async (reason: string): Promise<void> => {
-    if (closing) return;
-    closing = true;
-    log(`終了開始: ${reason}`);
-    const hard = setTimeout(() => {
-      log("終了処理が間に合わず強制終了");
-      supervisor.killAllSync("SIGKILL");
-      process.exit(1);
-    }, config.remoteControl.stopGraceMs + HARD_EXIT_MARGIN_MS);
-    hard.unref();
-    try {
-      // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
-      remotes.close();
-      coordChild?.stop();
-      contextUsage.stop();
-      memoryEvents.close();
-      const results = await Promise.allSettled([supervisor.shutdown(), http?.close(), link.close(), sleepGate.close()]);
-      for (const r of results) {
-        if (r.status === "rejected") throw r.reason;
-      }
-    } catch (e) {
-      log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    log("終了");
-    process.exit(0);
-  };
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("SIGINT", () => void shutdown("SIGINT"));
-  process.once("SIGHUP", () => void shutdown("SIGHUP"));
-  // 例外で落ちる場合も子を残さない
-  process.on("uncaughtException", (e) => {
-    log(`uncaughtException: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-    void shutdown("uncaughtException");
+  let http: { port: number; close(): Promise<void> } | null = null;
+  const shutdown = (reason: string): void => entry.requestShutdown(reason);
+  // ここから入口が SIGTERM / SIGINT / SIGHUP・例外・exit を受け、この後始末を呼ぶ（順は shutdown.ts の closeDaemonParts）
+  entry.ready({
+    log,
+    stopGraceMs: config.remoteControl.stopGraceMs,
+    killAllSync: (signal) => supervisor.killAllSync(signal),
+    close: () => closeDaemonParts({ remotes, coordChild, contextUsage, memoryEvents, supervisor, http, link, sleepGate }),
   });
-  process.on("unhandledRejection", (e) => {
-    log(`unhandledRejection: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-    void shutdown("unhandledRejection");
-  });
-  // どの経路で exit しても、残っている子には SIGKILL を送る（最後の砦。SIGKILL された時は走らない）
-  process.on("exit", () => supervisor.killAllSync("SIGKILL"));
-  // 読み手の消えた pipe への書込（EPIPE）で落ちない
-  process.stderr.on("error", () => {});
-  process.stdout.on("error", () => {});
 
   const makeServer = (launcher: boolean) => createCenterServer({ config, supervisor, link, sessions, remotes, login, log, launcher, resession, approvals });
   if (args.transport === "http") {
@@ -312,7 +277,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // client の鍵（鍵を取る接続は keyRanges の範囲の接続元だけ。範囲が無ければ誰にも渡さない）
     const clientKeys = await createClientKeys(join(stateDir, "client-keys.json"), log);
     const keyRange = createRangeCheck(config.keyRanges ?? []);
-    http = await startHttpServer({
+    http = await entry.listen({
       clientKeys,
       keyRange,
       createServer: (launcher) => makeServer(launcher === true),
@@ -369,14 +334,14 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       coordState = null;
       log(`統括の MCP の server を起動しない: ${e instanceof Error ? e.message : String(e)}`);
     }
-    watchParent({ onOrphan: (reason) => void shutdown(reason) });
+    watchParent({ onOrphan: (reason) => shutdown(reason) });
   } else {
     // stdio は起動元（stdin / stdout の相手）だけが呼べる
     const server = makeServer(true);
     const transport = new StdioServerTransport();
-    transport.onclose = () => void shutdown("MCP stdio 切断");
+    transport.onclose = () => shutdown("MCP stdio 切断");
     // SDK の stdio transport は stdin の EOF を検知しないので自前で見る
-    process.stdin.once("end", () => void shutdown("stdin EOF"));
+    process.stdin.once("end", () => shutdown("stdin EOF"));
     await server.connect(transport);
     log("MCP stdio 接続");
   }

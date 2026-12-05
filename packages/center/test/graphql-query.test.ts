@@ -6,7 +6,7 @@ import { createCore } from "../src/core.js";
 import { createEventHub } from "../src/events.js";
 import type { GraphqlServices } from "../src/graphql/context.js";
 import { createGraphqlHandler } from "../src/graphql/server.js";
-import { startHttpServer } from "../src/http.js";
+import { startHttpServer } from "./helpers/nitro-http.js";
 import { createCenterServer, packageVersion } from "../src/server.js";
 
 const TOKEN = "test-token-0123456789";
