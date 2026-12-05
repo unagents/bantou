@@ -1,4 +1,3 @@
-import { centerGetSettings } from "../api";
 import type { CenterSettings } from "../types";
 
 /**
@@ -8,21 +7,3 @@ import type { CenterSettings } from "../types";
  * (center_mcp.rs::select_target). Off without a remote (nothing connected yet) is not this case.
  */
 export const isRemoteOnly = (s: Pick<CenterSettings, "enabled" | "remote" | "server">): boolean => !s.enabled && (!!s.remote || !!s.server);
-
-/**
- * Whether the reference-folder rows (`addDirs`) are left out of a settings form. They are paths on the
- * center's host, picked with this PC's folder dialog: meaningful for the own sidecar only.
- * Hidden until the saved settings are read (no flash of the rows); a failed read shows them (as before).
- */
-export function useHideAddDirs() {
-  const hideAddDirs = ref(true);
-  async function refresh() {
-    hideAddDirs.value = true;
-    try {
-      hideAddDirs.value = isRemoteOnly(await centerGetSettings());
-    } catch {
-      hideAddDirs.value = false;
-    }
-  }
-  return { hideAddDirs, refresh };
-}

@@ -54,8 +54,9 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
     await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
     for (const id of SIDECAR_ONLY) await expect(dlg.getByTestId(id)).toHaveCount(0);
     for (const id of CONNECTED_CENTER) await expect(dlg.getByTestId(id)).toBeVisible();
-    // the reference folders are paths for the own sidecar only (see "reference folders: sidecar only")
-    await expect(dlg.getByTestId("center-common-section-add-dirs")).toHaveCount(0);
+    // Reference folders belong to the connected center; remote paths are typed, never picked on this PC.
+    await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
+    await expect(dlg.getByTestId("center-common-add-dir-add")).toHaveText("パスを入力して追加");
     // memory / mcpServers are center-wide settings kept on the center's host: shown and saved on every screen, remote included
     for (const id of ["center-common-section-mcp-servers", "center-common-mcp-servers", "center-common-section-memory", "center-common-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
     // the connection (URL, token) and the way back to the sidecar stay
@@ -154,7 +155,7 @@ test.describe("settings dialog: sidecar ON", () => {
   });
 });
 
-// Reference folders (addDirs) are paths on the center's host picked with this PC's folder dialog: sidecar only.
+// Reference folders (addDirs) belong to the connected center: picked for the own sidecar, typed for remote centers.
 // "OFF" below = sidecar OFF + remote connection; "ON" = the sidecar on (boardSeed: enabled).
 type FolderMock = {
   center: Record<string, unknown>;
@@ -175,7 +176,7 @@ const goRemote = (page: Page) =>
   });
 const gear = (page: Page) => page.locator('[data-testid=session-settings-open][data-name="careery"]');
 
-test.describe("reference folders: sidecar only", () => {
+test.describe("reference folders: local and remote centers", () => {
   test.use({ seed: boardSeed });
 
   test("project settings (gear), sidecar ON: the folders show", async ({ page }) => {
@@ -190,7 +191,7 @@ test.describe("reference folders: sidecar only", () => {
     await expect(dlg.getByTestId("settings-add-dir").first()).toHaveValue("/srv/docs");
   });
 
-  test("project settings (gear), sidecar OFF + remote: no folders; saving keeps the saved folders", async ({ page }) => {
+  test("project settings (gear), remote: edit, add, remove and persist reference folders without a local picker", async ({ page }) => {
     await page.goto("/");
     await folderMock(page, (m) => {
       m.centerSettings.careery = { addDirs: ["/srv/docs", "/srv/more"] };
@@ -198,24 +199,33 @@ test.describe("reference folders: sidecar only", () => {
     await goRemote(page);
     await gear(page).click();
     const dlg = page.getByTestId("settings-dialog");
-    await expect(dlg.getByTestId("settings-section-instructions")).toBeVisible();
-    await expect(dlg.getByTestId("settings-instructions")).toHaveValue("");
-    await expect(dlg.getByTestId("settings-section-add-dirs")).toHaveCount(0);
-    await expect(dlg.getByTestId("settings-add-dir-add")).toHaveCount(0);
+    await expect(dlg.getByTestId("settings-section-add-dirs")).toBeVisible();
+    await expect(dlg.getByTestId("settings-add-dir").first()).not.toHaveAttribute("readonly", "");
+    await expect(dlg.getByTestId("settings-add-dir-row-pick")).toHaveCount(0);
     for (const id of ["settings-mcp-servers", "settings-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
+    await dlg.getByTestId("settings-add-dir").first().fill("/srv/changed");
+    await dlg.getByTestId("settings-add-dir-remove").nth(1).click();
+    await dlg.getByTestId("settings-add-dir-add").click();
+    await dlg.getByTestId("settings-add-dir").nth(1).fill("/srv/new folder");
     await dlg.getByTestId("settings-instructions").fill("remote の session の指示");
     await dlg.getByTestId("settings-save").click();
     await expect(dlg).toBeHidden();
-    // the folders were not sent (an item left out is unchanged), so they stay
-    const call = await folderMock(page, (m) => m.calls.find((c) => c.cmd === "update_session_settings" || c.cmd === "session_update_settings"));
-    expect(call?.args).toBeDefined();
-    expect(JSON.stringify(call?.args)).not.toContain("addDirs");
-    expect(await folderMock(page, (m) => m.centerSettings)).toEqual({
-      careery: { addDirs: ["/srv/docs", "/srv/more"], instructions: "remote の session の指示" },
+    const call = await folderMock(page, (m) => m.calls.find((c) => c.cmd === "session_update_settings"));
+    expect(call?.args).toMatchObject({ name: "careery", settings: { addDirs: ["/srv/changed", "/srv/new folder"] } });
+    expect(await folderMock(page, (m) => m.centerSettings.careery)).toEqual({
+      addDirs: ["/srv/changed", "/srv/new folder"], instructions: "remote の session の指示",
     });
+    await gear(page).click();
+    await expect(dlg.getByTestId("settings-add-dir").nth(1)).toHaveValue("/srv/new folder");
+    await dlg.getByTestId("settings-add-dir-remove").first().click();
+    await dlg.getByTestId("settings-add-dir-remove").first().click();
+    await dlg.getByTestId("settings-save").click();
+    await expect(dlg).toBeHidden();
+    expect(await folderMock(page, (m) => m.centerSettings.careery)).not.toHaveProperty("addDirs");
+    expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "pick_directory"))).toHaveLength(0);
   });
 
-  test("project settings (gear), sidecar OFF + remote: a saved relative folder does not block the save", async ({ page }) => {
+  test("project settings (gear), remote: a relative folder blocks save and restart until corrected", async ({ page }) => {
     await page.goto("/");
     await folderMock(page, (m) => {
       m.centerSettings.careery = { addDirs: ["rel/path"] };
@@ -223,13 +233,16 @@ test.describe("reference folders: sidecar only", () => {
     await goRemote(page);
     await gear(page).click();
     const dlg = page.getByTestId("settings-dialog");
-    await expect(dlg.getByTestId("settings-section-instructions")).toBeVisible();
     await dlg.getByTestId("settings-instructions").fill("x");
+    await expect(dlg.getByTestId("settings-problem")).toContainText("参照フォルダは絶対パスで指定する");
+    await expect(dlg.getByTestId("settings-save")).toBeDisabled();
+    await expect(dlg.getByTestId("settings-restart")).toBeDisabled();
+    await dlg.getByTestId("settings-add-dir").first().fill("/srv/fixed");
     await expect(dlg.getByTestId("settings-problem")).toHaveCount(0);
     await expect(dlg.getByTestId("settings-save")).toBeEnabled();
   });
 
-  test("add dialog: the folders show with the sidecar ON, not with OFF + remote (and none are sent)", async ({ page }) => {
+  test("add dialog: folders show locally and remotely; remote paths are validated and sent", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("open-add-session").click();
     await expect(page.getByTestId("add-section-instructions")).toBeVisible();
@@ -240,16 +253,25 @@ test.describe("reference folders: sidecar only", () => {
     await goRemote(page);
     await page.getByTestId("open-add-session").click();
     await expect(page.getByTestId("add-section-instructions")).toBeVisible();
-    await expect(page.getByTestId("add-section-add-dirs")).toHaveCount(0);
+    await expect(page.getByTestId("add-section-add-dirs")).toBeVisible();
     await page.getByTestId("add-name").fill("pm-remote");
-    await page.getByTestId("add-instructions").fill("指示だけ");
+    await page.getByTestId("add-instructions").fill("remote の指示");
+    await expect(page.getByTestId("add-add-dir-add")).toHaveText("パスを入力して追加");
+    await page.getByTestId("add-add-dir-add").click();
+    await page.getByTestId("add-add-dir").first().fill("rel/path");
+    await expect(page.getByTestId("add-problem")).toContainText("参照フォルダは絶対パスで指定する");
+    await expect(page.getByTestId("add-create")).toBeDisabled();
+    await page.getByTestId("add-name").press("Enter");
+    expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "create_session"))).toHaveLength(0);
+    await page.getByTestId("add-add-dir").first().fill("/srv/new ref");
     await page.getByTestId("add-create").click();
     await expect(page.getByTestId("add-dialog")).toBeHidden();
     const call = await folderMock(page, (m) => m.calls.find((c) => c.cmd === "create_session"));
-    expect(call?.args).toEqual({ name: "pm-remote", path: null, settings: { instructions: "指示だけ" } });
+    expect(call?.args).toMatchObject({ name: "pm-remote", settings: { instructions: "remote の指示", addDirs: ["/srv/new ref"] } });
+    expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "pick_directory"))).toHaveLength(0);
   });
 
-  test("center-wide settings: the folders show with the sidecar ON, not with OFF + remote; saving keeps the saved folders", async ({ page }) => {
+  test("center-wide settings: folders are editable remotely and remain typed when starting the sidecar in the draft", async ({ page }) => {
     await page.goto("/");
     await folderMock(page, (m) => {
       m.centerCommonSettings = { addDirs: ["/common/ref"] };
@@ -266,25 +288,36 @@ test.describe("reference folders: sidecar only", () => {
     await goRemote(page);
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toHaveCount(0);
+    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
+    await expect(page.getByTestId("center-common-add-dir-row-pick")).toHaveCount(0);
+    await page.getByTestId("center-common-add-dir").first().fill("rel/path");
+    await expect(page.getByTestId("center-common-problem")).toContainText("参照フォルダは絶対パスで指定する");
+    await expect(page.getByTestId("settings-save")).toBeDisabled();
+    await page.getByTestId("center-common-add-dir").first().fill("/common/remote");
+    await page.getByTestId("center-common-add-dir-add").click();
+    await page.getByTestId("center-common-add-dir").nth(1).fill("/common/new folder");
     await page.getByTestId("center-common-instructions").fill("remote の共通指示");
     await page.getByTestId("settings-save").click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     const call = await folderMock(page, (m) => m.calls.find((c) => c.cmd === "center_call" && (c.args as { name?: string }).name === "center_settings_update"));
-    expect(JSON.stringify(call?.args)).not.toContain("addDirs");
-    expect(await folderMock(page, (m) => m.centerCommonSettings)).toEqual({ addDirs: ["/common/ref"], instructions: "remote の共通指示" });
+    expect(call?.args).toMatchObject({ arguments: { settings: { addDirs: ["/common/remote", "/common/new folder"] } } });
+    expect(await folderMock(page, (m) => m.centerCommonSettings)).toEqual({ addDirs: ["/common/remote", "/common/new folder"], instructions: "remote の共通指示" });
 
-    // the dialog's own edits (start button) do not change what is hidden: the saved state decides
+    // Starting a sidecar in the draft must not enable this PC's picker for the remote center's paths.
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-common-instructions")).toHaveValue("remote の共通指示");
     await page.getByTestId("center-start-sidecar").click();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toHaveCount(0);
-    // saved as on: reopened, the folders show with their saved value
+    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
+    await expect(page.getByTestId("center-common-add-dir").first()).not.toHaveAttribute("readonly", "");
+    await expect(page.getByTestId("center-common-add-dir-row-pick")).toHaveCount(0);
+    // Saved as on: reopened, the folders use the local picker.
     await page.getByTestId("settings-save").click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
-    await expect(page.getByTestId("center-common-add-dir").first()).toHaveValue("/common/ref");
+    await expect(page.getByTestId("center-common-add-dir").first()).toHaveValue("/common/remote");
+    await expect(page.getByTestId("center-common-add-dir").first()).toHaveAttribute("readonly", "");
+    expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "pick_directory"))).toHaveLength(0);
   });
 
   test("center-wide settings, sidecar ON + remote saved: switching off in the dialog keeps the switch and the folders (checked and sent)", async ({ page }) => {
