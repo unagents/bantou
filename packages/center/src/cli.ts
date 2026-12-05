@@ -108,6 +108,16 @@ const shutdown = createShutdown({
   exit: (code) => process.exit(code),
 });
 
+// ready の前の想定外の例外は起動失敗として exit 1（Nitro の runtime も handler を付けて握りつぶすので、ここで終わらせる）。ready で外し、終了の handler に替える
+const startupFailure = (kind: string) => (e: unknown): void => {
+  console.error(fatalLine(`${kind}: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`));
+  process.exit(1);
+};
+const onStartupException = startupFailure("uncaughtException");
+const onStartupRejection = startupFailure("unhandledRejection");
+process.on("uncaughtException", onStartupException);
+process.on("unhandledRejection", onStartupRejection);
+
 nitro
   .start({
     args,
@@ -117,6 +127,8 @@ nitro
       return { port: http.port, close: () => http!.closeContext() };
     },
     ready: (c) => {
+      process.off("uncaughtException", onStartupException);
+      process.off("unhandledRejection", onStartupRejection);
       shutdown.arm(c);
       process.once("SIGTERM", () => void shutdown.run("SIGTERM"));
       process.once("SIGINT", () => void shutdown.run("SIGINT"));

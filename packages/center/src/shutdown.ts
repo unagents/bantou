@@ -43,7 +43,7 @@ export interface ShutdownDeps {
 
 /**
  * 入口の終了（SIGTERM / SIGINT / SIGHUP・例外・stdio の切断・親の死亡）。
- * daemon の後始末（DaemonControls.close）を先に行い、続けて node:http の server を閉じ、Nitro の close の hook を呼ぶ。
+ * node:http の server を閉じる事と daemon の後始末（DaemonControls.close）を並べて始め、両方を待ってから Nitro の close の hook を呼ぶ。
  * 間に合わなければ stopGraceMs + HARD_EXIT_MARGIN_MS で子に SIGKILL を送って exit 1。
  */
 export function createShutdown(deps: ShutdownDeps): { run(reason: string): Promise<void>; readonly armed: boolean; arm(c: DaemonControls): void } {
@@ -68,13 +68,13 @@ export function createShutdown(deps: ShutdownDeps): { run(reason: string): Promi
         deps.exit(1);
       }, c.stopGraceMs + HARD_EXIT_MARGIN_MS);
       hard.unref();
-      try {
-        await c.close();
-      } catch (e) {
-        c.log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);
+      // 口（node:http の server）の後始末は daemon の後始末と並べて始める（develop の http.close と同じ。待つ間も既存の接続を閉じ、新しい接続を受けない）
+      const serverClosed = deps.closeServer();
+      const results = await Promise.allSettled([c.close(), serverClosed]);
+      for (const r of results) {
+        if (r.status === "rejected") c.log(`終了処理エラー: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`);
       }
       try {
-        await deps.closeServer();
         await deps.closeNitro();
       } catch (e) {
         c.log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);

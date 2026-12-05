@@ -88,7 +88,7 @@ test("終了の順（入口）: daemon の後始末 → node:http の server →
   sd.arm(fakeControls(seen, async () => void seen.push("daemon.close")));
   await sd.run("SIGTERM");
   await sd.run("SIGINT");
-  assert.deepEqual(seen, ["log:終了開始: SIGTERM", "daemon.close", "closeServer", "closeNitro", "log:終了", "exit:0"]);
+  assert.deepEqual(seen, ["log:終了開始: SIGTERM", "closeServer", "daemon.close", "closeNitro", "log:終了", "exit:0"]);
   assert.deepEqual(timers, [1000 + HARD_EXIT_MARGIN_MS], "強制終了の timer は stopGraceMs + 5 秒");
 });
 
@@ -108,7 +108,7 @@ test("終了（入口）: daemon の後始末が失敗しても server と Nitro
     throw new Error("子が止まらない");
   }));
   await sd.run("SIGHUP");
-  assert.deepEqual(seen, ["log:終了開始: SIGHUP", "log:終了処理エラー: 子が止まらない", "closeServer", "closeNitro", "log:終了", "exit:0"]);
+  assert.deepEqual(seen, ["log:終了開始: SIGHUP", "closeServer", "log:終了処理エラー: 子が止まらない", "closeNitro", "log:終了", "exit:0"]);
 
   seen.length = 0;
   const hung = createShutdown({
@@ -124,7 +124,56 @@ test("終了（入口）: daemon の後始末が失敗しても server と Nitro
   void hung.run("SIGTERM");
   await new Promise((r) => setImmediate(r));
   fire!();
-  assert.deepEqual(seen, ["log:終了開始: SIGTERM", "log:終了処理が間に合わず強制終了", "killAllSync:SIGKILL", "exit:1"]);
+  assert.deepEqual(seen, ["log:終了開始: SIGTERM", "closeServer", "log:終了処理が間に合わず強制終了", "killAllSync:SIGKILL", "exit:1"]);
+});
+
+test("終了（入口）: 終了の途中でも既存の接続は閉じ、新しい接続は受けない。Nitro の close は daemon の後始末と server の両方を待ってから", async () => {
+  const { request } = await import("node:http");
+  const { connect } = await import("node:net");
+  const { serveCenterHttp } = await import("../src/http-serve.js");
+  const h = await serveCenterHttp((_req, res) => void res.writeHead(200).write("x"), {
+    port: 0,
+    bind: "127.0.0.1",
+    token: TOKEN,
+    log: () => {},
+  } as never);
+  const seen: string[] = [];
+  let releaseDaemon!: () => void;
+  let exited!: () => void;
+  const done = new Promise<void>((r) => (exited = r));
+  const sd = createShutdown({
+    closeServer: () => h.closeServer(),
+    closeNitro: async () => void seen.push("closeNitro"),
+    exit: (code) => {
+      seen.push(`exit:${code}`);
+      exited();
+    },
+    setTimer: () => ({ unref: () => undefined }),
+  });
+  sd.arm(fakeControls(seen, () => new Promise<void>((r) => (releaseDaemon = r))));
+  // 応答が終わらない既存の接続
+  const open = await new Promise<import("node:http").IncomingMessage>((resolve) => request({ host: "127.0.0.1", port: h.port }, resolve).end());
+  const closedConn = new Promise<void>((resolve) => {
+    open.on("close", () => resolve());
+    open.on("error", () => resolve());
+    open.resume();
+  });
+  void sd.run("SIGTERM");
+  await closedConn; // daemon の後始末は終わっていないのに、既存の接続は閉じる
+  assert.deepEqual(seen.filter((m) => m !== "log:終了開始: SIGTERM"), [], "daemon の後始末の途中で Nitro は閉じない");
+  const refused = await new Promise<boolean>((resolve) => {
+    const s = connect(h.port, "127.0.0.1");
+    s.once("connect", () => {
+      s.destroy();
+      resolve(false);
+    });
+    s.once("error", () => resolve(true));
+  });
+  assert.equal(refused, true, "終了の途中で新しい接続は受けない");
+  releaseDaemon();
+  await done;
+  assert.deepEqual(seen.slice(-3), ["closeNitro", "log:終了", "exit:0"]);
+  await h.closeContext();
 });
 
 test("入口の server: Nitro の listener を載せ、/ws/worker は入口が付けた口で受ける（派生 token で繋がり、書き込みを記録する）。知らない path は Nitro の 404 でなく前の形", async () => {

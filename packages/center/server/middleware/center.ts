@@ -1,5 +1,5 @@
 import { defineEventHandler } from "h3";
-import { guard, sendJson } from "../../src/http-handlers";
+import { guard, rpcError, sendJson } from "../../src/http-handlers";
 import { requestInfoOf } from "../../src/http-context";
 
 /**
@@ -15,6 +15,14 @@ export default defineEventHandler((event) => {
     sendJson(res, 404, { error: "not found" });
     return;
   }
-  const route = guard(info.ctx, req, res, info.path);
-  if (route) event.context.centerRoute = route;
+  // Nuxt が routeRules で /_nuxt/** に付ける cache-control（routeRules の設定では打ち消せない）を外し、develop と同じ応答 header にする
+  res.removeHeader("cache-control");
+  try {
+    const route = guard(info.ctx, req, res, info.path);
+    if (route) event.context.centerRoute = route;
+  } catch (e) {
+    // develop の口の例外と同じ（log して 500 の JSON-RPC エラー）
+    info.ctx.opts.log(`HTTP 処理エラー: ${e instanceof Error ? e.message : String(e)}`);
+    rpcError(res, 500, "internal error");
+  }
 });
