@@ -152,7 +152,7 @@ pub(crate) fn read_answer(status: u16, body: &str) -> Result<String, String> {
             .and_then(|v| v["key"].as_str().map(str::to_string))
             .filter(|k| !k.is_empty())
             .ok_or_else(|| "center の応答に鍵が無い".to_string()),
-        403 => Err("center が鍵を渡さない: この PC の IP が、center 側の「鍵を渡す IP の範囲」（設定の keyRanges）に入っていない。center の host の menu bar「設定の file を開く」で keyRanges に足し、center を起動し直す".to_string()),
+        403 => Err("center が鍵を渡さない: この PC の IP が、center 側の「鍵を渡す IP の範囲」（設定の keyRanges）に入っていない。center の host の menu bar「設定」の画面の「鍵を渡す IP の範囲」欄に足し、center を起動し直す".to_string()),
         404 | 405 => Err(format!("この center は鍵を渡す接続を持たない (HTTP {status})。center の版を確かめる")),
         s => Err(format!("鍵を取れない (HTTP {s})")),
     }

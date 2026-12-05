@@ -45,7 +45,7 @@
     } catch (e) {
       // A file that cannot be read as the config is not edited from here.
       $("form").hidden = true;
-      show("load-error", String(e) + "（「設定の file を開く」で直す）");
+      show("load-error", String(e) + "（~/.local/share/bantou/center-server.json を直接直す）");
     }
   }
 
