@@ -19,6 +19,8 @@ export interface GuardrailRow {
   schema: string;
   templates: GuardrailTemplate[];
   saved: boolean;
+  /** UI-only error for an unfinished artifact edit; never sent to the center. */
+  stepsError?: string;
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -62,6 +64,7 @@ export function guardrailDraftError(rows: GuardrailRow[]): string | null {
   const seen = new Set<string>();
   for (const r of rows) {
     const label = r.name || "（名前なし）";
+    if (r.stepsError) return `schema ${label}: 工程の YAML を修正する: ${r.stepsError}`;
     if (!GUARDRAIL_SCHEMA_NAME.test(r.name)) return `schema の名前は英数字で始まり、英数字と . _ - のみ: ${label}`;
     if (seen.has(r.name)) return `schema の名前が重なっている: ${r.name}`;
     seen.add(r.name);

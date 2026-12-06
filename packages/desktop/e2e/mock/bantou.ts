@@ -926,7 +926,15 @@ export class MockBantou {
             const next = { ...this.centerCommonSettings };
             for (const [k, v] of Object.entries((args.arguments as { settings: Record<string, unknown> }).settings)) {
               if (v === null || v === "") delete next[k];
-              else next[k] = v;
+              else if (k === "guardrailSchemas") {
+                const schemas = { ...(next[k] as Record<string, unknown> | undefined) };
+                for (const [name, definition] of Object.entries(v as Record<string, unknown>)) {
+                  if (definition === null) delete schemas[name];
+                  else Object.defineProperty(schemas, name, { value: definition, enumerable: true, configurable: true, writable: true });
+                }
+                if (Object.keys(schemas).length) next[k] = schemas;
+                else delete next[k];
+              } else next[k] = v;
             }
             this.centerCommonSettings = next;
             return text({ settings: structuredClone(next) });

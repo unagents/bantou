@@ -19,6 +19,8 @@ import type { CenterConnectSnippets, CenterConnection, CenterIpStatus, CenterSet
 
 const open = defineModel<boolean>("open", { required: true });
 const toast = useToast();
+const activeTab = ref("center");
+const settingsTabs = [{ value: "center", label: "center" }, { value: "common", label: "共通設定" }, { value: "openspec", label: "OpenSpec" }];
 const { renew: renewApprovals } = useApprovals();
 
 // Web mode: the shell cannot run a center of its own (platform.centerSidecar === false). Only the target center is shown
@@ -63,6 +65,7 @@ async function refreshStatus() {
 }
 
 async function load() {
+  activeTab.value = "center";
   error.value = null;
   try {
     settings.value = await centerGetSettings();
@@ -430,6 +433,19 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
       </div>
       <div v-else-if="settings" class="flex flex-col gap-4" data-testid="settings-dialog">
+        <div class="flex gap-2 border-b border-cork-border pb-2" role="tablist" aria-label="設定の分類">
+          <UButton
+            v-for="tab in settingsTabs" :key="tab.value"
+            :id="`settings-tab-${tab.value}`"
+            role="tab" :aria-selected="activeTab === tab.value"
+            :aria-controls="`settings-panel-${tab.value}`"
+            :variant="activeTab === tab.value ? 'solid' : 'ghost'"
+            color="neutral" :label="tab.label"
+            :data-testid="`settings-tab-${tab.value}`"
+            @click="activeTab = tab.value"
+          />
+        </div>
+        <div v-show="activeTab === 'center'" id="settings-panel-center" role="tabpanel" aria-labelledby="settings-tab-center" class="flex flex-col gap-4">
         <div
           v-if="ipBannerVisible"
           class="border-cork-border bg-cork-elevated flex flex-col gap-2 border p-3 text-xs"
@@ -634,28 +650,6 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </div>
         </div>
 
-        <section class="border-cork-border flex flex-col gap-2 border-t pt-3" data-testid="center-common-section">
-          <span class="text-sm font-semibold">全 session 共通の設定</span>
-          <p class="text-cork-muted text-xs">
-            つないでいる center が起動する全 session に効く。追加指示は各 session の追加指示の前に、参照フォルダは各 session のものと合わせて渡す。center に保存する
-          </p>
-          <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :can-pick="commonCanPick" @error="commonError = $event" />
-          </fieldset>
-          <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <GuardrailSchemasField v-model="guardrail" id-prefix="center-guardrail" />
-          </fieldset>
-          <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <UFormField label="openspec-mcp の URL">
-              <UInput v-model="openspecUrl" class="w-full font-mono" autocomplete="off" data-testid="center-openspec-url" />
-            </UFormField>
-          </fieldset>
-          <p v-if="commonProblem" class="text-cork-danger-text text-xs" data-testid="center-common-problem">{{ commonProblem }}</p>
-          <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-common-error">
-            center から読めない・保存できない: {{ commonError }}
-          </p>
-        </section>
-
         <div v-if="sidecarVisible" class="border-cork-border flex flex-col gap-2 border-t pt-3" data-testid="center-status-section">
           <div class="flex items-center gap-2">
             <span class="text-sm font-medium">状態</span>
@@ -696,13 +690,43 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           >
         </div>
 
+        </div>
+        <div v-show="activeTab === 'common'" id="settings-panel-common" role="tabpanel" aria-labelledby="settings-tab-common" class="flex flex-col gap-4">
+        <section class="border-cork-border flex flex-col gap-2 border-t pt-3" data-testid="center-common-section">
+          <span class="text-sm font-semibold">全 session 共通の設定</span>
+          <p class="text-cork-muted text-xs">
+            つないでいる center が起動する全 session に効く。追加指示は各 session の追加指示の前に、参照フォルダは各 session のものと合わせて渡す。center に保存する
+          </p>
+          <fieldset :disabled="commonBaseline === null" class="min-w-0">
+            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :can-pick="commonCanPick" @error="commonError = $event" />
+          </fieldset>
+          <p v-if="commonProblem" class="text-cork-danger-text text-xs" data-testid="center-common-problem">{{ commonProblem }}</p>
+          <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-common-error">
+            center から読めない・保存できない: {{ commonError }}
+          </p>
+        </section>
+
+        </div>
+        <section v-show="activeTab === 'openspec'" id="settings-panel-openspec" role="tabpanel" aria-labelledby="settings-tab-openspec" class="flex flex-col gap-4" data-testid="center-openspec-section">
+          <h3 class="text-sm font-semibold">OpenSpec</h3>
+          <fieldset :disabled="commonBaseline === null" class="min-w-0">
+            <GuardrailSchemasField v-model="guardrail" id-prefix="center-guardrail" />
+          </fieldset>
+          <fieldset :disabled="commonBaseline === null" class="min-w-0">
+            <UFormField label="openspec-mcp の URL">
+              <UInput v-model="openspecUrl" class="w-full font-mono" autocomplete="off" data-testid="center-openspec-url" />
+            </UFormField>
+          </fieldset>
+          <p v-if="commonProblem" class="text-cork-danger-text text-xs" data-testid="openspec-problem">{{ commonProblem }}</p>
+          <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap">center から読めない・保存できない: {{ commonError }}</p>
+        </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
         <UButton
           class="self-end"
           icon="i-lucide-save"
           label="保存"
           :loading="saving"
-          :disabled="!!portError || !!tokenError || !!commonProblem || !anyDirty"
+          :disabled="saving || !!portError || !!tokenError || !!serverPortError || !!commonProblem || !anyDirty"
           data-testid="settings-save"
           @click="save"
         />
