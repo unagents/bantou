@@ -9,6 +9,8 @@ export interface Seed {
   supplement?: string;
   /** Names of the sessions the center lists (connected). */
   sessions?: string[];
+  /** An older center: its SessionChange has no `title`, so a query asking for it fails GraphQL validation as a whole. */
+  centerWithoutChangeTitle?: boolean;
   /** Per-session SessionChanges responses. Held responses wait for releaseSessionChanges. */
   sessionChanges?: Record<string, { names?: string[]; titles?: Record<string, string>; error?: string; held?: boolean }>;
   /** Merged into the mocked center settings. */
@@ -70,6 +72,7 @@ export class MockBantou {
   centerReachable = true;
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
+  centerWithoutChangeTitle = false;
   sessionChangesRequests: string[] = [];
   sessionChangesResponses: string[] = [];
   private readonly sessionChanges: NonNullable<Seed["sessionChanges"]>;
@@ -171,6 +174,7 @@ export class MockBantou {
     this.statuses = seed.statuses ?? ["Todo", "Doing", "Done"];
     this.supplement = seed.supplement ?? "補足: 判断材料のモック。";
     this.sessionChanges = seed.sessionChanges ?? {};
+    this.centerWithoutChangeTitle = seed.centerWithoutChangeTitle ?? false;
     if (seed.center) Object.assign(this.center, seed.center);
     for (const name of seed.sessions ?? []) {
       const e = this.centerEntry(name, "connected", "https://claude.ai/code/session_" + name);
@@ -887,6 +891,9 @@ export class MockBantou {
           }
           let result: { data: unknown } | { errors: { message: string }[] };
           try {
+            if (op === "SessionChanges" && this.centerWithoutChangeTitle && /\btitle\b/.test(query)) {
+              throw new MockGqlError('Cannot query field "title" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
+            }
             result = { data: await this.graphqlOperation(op, variables ?? {}) };
           } catch (e) {
             result = { errors: [{ message: e instanceof Error ? e.message : String(e), ...(e instanceof MockGqlError ? { extensions: { code: e.code } } : {}) }] };

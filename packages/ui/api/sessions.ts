@@ -1,3 +1,4 @@
+import { fetchSessionChanges } from "./session-changes-util";
 import { getPlatform } from "~/tauri";
 import type { ProjectSettings, Session, SessionList, SessionPathHints } from "../types";
 import { centerConnection } from "./center";
@@ -10,7 +11,6 @@ import {
   M_UPDATE_SESSION_SETTINGS,
   M_WAKE_SESSION,
   Q_CENTER_INFO,
-  Q_SESSION_CHANGES,
   Q_SESSION_SETTINGS,
   Q_SESSIONS,
   S_SESSION_MESSAGE,
@@ -126,8 +126,7 @@ export interface SessionChange {
 }
 
 export async function listSessionChanges(session: string): Promise<SessionChange[]> {
-  const result = await graphql.request<{ sessionChanges: SessionChange[] }>(Q_SESSION_CHANGES, { session });
-  return result.sessionChanges;
+  return fetchSessionChanges((query) => graphql.request<{ sessionChanges: SessionChange[] }>(query, { session }));
 }
 
 /**

@@ -101,3 +101,14 @@ test("listSessionChanges rejects malformed JSON and invalid response shapes", as
     await assert.rejects(listSessionChanges("work", { url, fetch: mock.fetch }), /一覧を読み取れません/);
   }
 });
+
+test("listSessionChanges accepts a null title from the list (a null title no longer fails the whole list)", async () => {
+  const mock = mockMcp(textResult(JSON.stringify({
+    requirements: [
+      { id: "a", change: "c1", title: null, status: "todo" },
+      { id: "b", title: null, status: "todo" },
+      { id: "c", change: "c2", title: "T2", status: "doing" },
+    ],
+  })));
+  assert.deepEqual(await listSessionChanges("s", { url, fetch: mock.fetch }), [{ name: "c1" }, { name: "c2", title: "T2" }]);
+});
