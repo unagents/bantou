@@ -190,7 +190,7 @@ test("worker: reply の起こし直し（resume）も同じ形（--mcp-config �
 
 const SCHEMA = { type: "http" as const, url: "http://10.0.0.5:7910/mcp/schemas", headers: { Authorization: "Bearer SECRETTOKEN" } };
 
-test("worker: launch の schema と config の openspecUrl が両方在れば、openspec（x-schema-discovery = schema の JSON 文字列）と mcp__openspec__* を足す。state.json には schema を生のまま残す", async () => {
+test("worker: launch の schema と config の openspecUrl が両方在れば、openspec（接続 URL の query schemaSource = schema の url。x-schema-discovery の header は付けない）と mcp__openspec__* を足す。state.json には schema を生のまま残す", async () => {
   const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
   try {
     r.deps.config.openspecUrl = "http://127.0.0.1:9000/mcp";
@@ -198,11 +198,12 @@ test("worker: launch の schema と config の openspecUrl が両方在れば、
     r.deps.log = (m) => void logs.push(m);
     await createWorkerJob(r.deps, { ...r.input, schema: SCHEMA }, "launch").start();
     const o = r.runs[0] as ClaudeRunOptions;
-    const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, { type: string; url: string; headers: Record<string, string> }> };
+    const mcp = JSON.parse(o.mcpConfig as string) as { mcpServers: Record<string, { type: string; url: string; headers?: Record<string, string> }> };
     assert.deepEqual(Object.keys(mcp.mcpServers), ["bantou", "openspec"]);
     assert.equal(mcp.mcpServers.openspec?.type, "http");
-    assert.equal(mcp.mcpServers.openspec?.url, "http://127.0.0.1:9000/mcp");
-    assert.deepEqual(mcp.mcpServers.openspec?.headers, { "x-schema-discovery": JSON.stringify(SCHEMA) });
+    assert.equal(mcp.mcpServers.openspec?.url, `http://127.0.0.1:9000/mcp?schemaSource=${encodeURIComponent(SCHEMA.url)}`);
+    assert.equal("headers" in mcp.mcpServers.openspec!, false);
+    assert.ok(!o.mcpConfig!.includes("x-schema-discovery"));
     assert.deepEqual(o.extraAllowedTools, ["mcp__bantou__bash", "mcp__bantou__prepare_workspace", "mcp__openspec__*"]);
     assert.deepEqual((await readState(r.input))?.schema, SCHEMA);
     assert.ok(!logs.join("\n").includes("SECRETTOKEN"), "schema の認証の値は log に出ない");
@@ -211,21 +212,21 @@ test("worker: launch の schema と config の openspecUrl が両方在れば、
   }
 });
 
-test("worker（protocol 2.2.0）: headers の無い schema も受け、x-schema-discovery には受けた schema をそのまま入れる（state.json・reply の起こし直しでも同じ）", async () => {
+test("worker（protocol 2.2.0）: headers の無い schema も受け、schemaSource には schema の url を入れる（state.json・reply の起こし直しでも同じ）", async () => {
   const noAuth = { type: "http" as const, url: "http://10.0.0.5:7910/mcp/schemas" };
   const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
   try {
     r.deps.config.openspecUrl = "http://127.0.0.1:9000/mcp";
     await createWorkerJob(r.deps, { ...r.input, schema: noAuth }, "launch").start();
-    const read = async (i: number) => (JSON.parse((r.runs[i] as ClaudeRunOptions).mcpConfig as string) as { mcpServers: Record<string, { headers: Record<string, string> }> }).mcpServers;
+    const read = async (i: number) => (JSON.parse((r.runs[i] as ClaudeRunOptions).mcpConfig as string) as { mcpServers: Record<string, { url: string }> }).mcpServers;
     const first = await read(0);
-    assert.deepEqual(first.openspec?.headers, { "x-schema-discovery": JSON.stringify(noAuth) });
-    assert.deepEqual(JSON.parse(first.openspec!.headers["x-schema-discovery"]!), { type: "http", url: "http://10.0.0.5:7910/mcp/schemas" });
+    const want = `http://127.0.0.1:9000/mcp?schemaSource=${encodeURIComponent(noAuth.url)}`;
+    assert.equal(first.openspec?.url, want);
     assert.deepEqual((await readState(r.input))?.schema, noAuth);
     const again = await resumeOf(r.input, "続き");
     assert.deepEqual(again?.schema, noAuth);
     await createWorkerJob(r.deps, again as WorkerRunInput, "reply").start();
-    assert.deepEqual((await read(1)).openspec?.headers, { "x-schema-discovery": JSON.stringify(noAuth) });
+    assert.equal((await read(1)).openspec?.url, want);
   } finally {
     await r.cleanup();
   }

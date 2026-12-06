@@ -138,12 +138,13 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       const url = deps.mcpUrl();
       if (!url) throw new Error("mcp が未起動");
       const extra = buildExtraMcp(config.extraMcp ?? {}, "worker", log);
-      // schema（launch）と openspecUrl（config）が両方在る時だけ openspec を足す。schema の値は header に入れるだけで log には出さない
+      // schema（launch）と openspecUrl（config）が両方在る時だけ openspec を足す。openspec-mcp には接続 URL の query `schemaSource`（schema の url）で渡す（openspec-mcp 9.3.0）。x-schema-discovery の header は付けない。値は log に出さない
       const openspec = config.openspecUrl !== undefined && input.schema !== undefined;
+      const openspecUrl = openspec ? withSchemaSource(config.openspecUrl!, input.schema!.url) : undefined;
       const mcpServers = {
         bantou: { type: "http", url, headers: { [WORKER_ID_HEADER]: input.workerId } },
         ...extra.servers,
-        ...(openspec ? { openspec: { type: "http", url: config.openspecUrl, headers: { "x-schema-discovery": JSON.stringify(input.schema) } } } : {}),
+        ...(openspec ? { openspec: { type: "http", url: openspecUrl } } : {}),
       };
       // MCP の定義と指示文は file にせず、起動の引数で直接渡す（worker の dir に何も置かない）。
       // extraMcp の env に値が書いてあれば、その値も引数に出て ps で読める（利用者の決定 D9 で受け入れ済み）
@@ -229,4 +230,11 @@ export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): Wo
     sessionId: st.session_id,
     prompt,
   };
+}
+
+/** openspec-mcp の接続 URL に `schemaSource`（schema を出す MCP server の URL）を query で付ける。値全体は URLSearchParams が符号化する */
+function withSchemaSource(openspecUrl: string, schemaUrl: string): string {
+  const u = new URL(openspecUrl);
+  u.searchParams.set("schemaSource", schemaUrl);
+  return u.toString();
 }
