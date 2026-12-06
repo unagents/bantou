@@ -17,4 +17,4 @@
 - 未実施: `bun run typecheck`（この環境に vue-tsc が解決できず起動しない）、fix 無しでの新 test の失敗確認、center 全 test。
 
 ## commit
-(下記 push 後に追記)
+524f0dc (origin/fix/changes-list-fetch に push 済み)
