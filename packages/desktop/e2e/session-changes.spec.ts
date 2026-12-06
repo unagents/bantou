@@ -164,3 +164,15 @@ test.describe("change tiles with a request title", () => {
     if (process.env.TILE_SHOT) await page.getByTestId("changes-panel").screenshot({ path: process.env.TILE_SHOT });
   });
 });
+
+test.describe("a center older than the title field", () => {
+  test.use({
+    seed: { ...seed, sessions: [first], centerWithoutChangeTitle: true, sessionChanges: { [first]: { names: ["tile-one", "tile-two"] } } },
+  });
+
+  test("still lists the changes (the title query is rejected, the names-only query answers)", async ({ page }) => {
+    await page.goto("/");
+    await expect(items(page)).toHaveText(["tile-one", "tile-two"]);
+    await expect(page.getByTestId("changes-error")).toHaveCount(0);
+  });
+});

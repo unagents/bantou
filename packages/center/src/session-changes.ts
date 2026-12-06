@@ -5,13 +5,13 @@ import { z } from "zod";
 import { SCHEMA_DISCOVERY_HEADER } from "./schema-server.js";
 
 const requirementList = z.object({
-  requirements: z.array(z.object({ change: z.string().optional(), title: z.string().optional() })),
+  requirements: z.array(z.object({ change: z.string().optional(), title: z.string().nullish() })),
 });
 
 export type SessionChange = { name: string; title?: string };
 
 /** Change names in list order, with the request (requirement) title when the list returns one. A requirement with no change is not a change; the same change is kept once. */
-function changesOf(requirements: { change?: string; title?: string }[]): SessionChange[] {
+function changesOf(requirements: { change?: string; title?: string | null }[]): SessionChange[] {
   const changes = new Map<string, SessionChange>();
   for (const { change, title } of requirements) {
     if (!change) continue;
