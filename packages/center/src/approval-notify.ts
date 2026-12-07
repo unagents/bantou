@@ -42,6 +42,8 @@ export function createApprovalNotifier(deps: {
   /** session のエージェントの語（省略 = claude）。 */
   wordingOf?: (session: string) => AgentWording;
   core: { input: (name: string, data: Buffer) => boolean };
+  /** 端末へ貼らず会話へ入れる session（stand-in）なら、入れて true。false なら今まで通り最初の入力で貼る。 */
+  viaNotice?: (session: string, text: string) => boolean;
   log: Logger;
   submitDelayMs?: number;
 }): ApprovalNotifier {
@@ -85,6 +87,11 @@ export function createApprovalNotifier(deps: {
         if (owned || !events.some((e) => e.type === "ready" && (e.origin === "startup" || e.origin === "resume"))) return;
         const s = suffixFor(session);
         if (!s) return;
+        if (deps.viaNotice?.(session, s.text)) {
+          s.sent();
+          log(`承認の知らせ直しを会話へ入れる列に渡した: session=${session}`);
+          return;
+        }
         void submitFirstInput(deps.core, session, s.text, delay).then(
           () => {
             s.sent();

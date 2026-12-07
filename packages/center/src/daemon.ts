@@ -49,6 +49,7 @@ import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
 import { createProcessStandInClient } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
+import { createStandInBridge } from "./stand-in-bridge.js";
 import { createResessioner } from "./resession.js";
 import { createRestartChecker } from "./restart-check.js";
 import { createCenterMemoryEvents } from "./memory-events.js";
@@ -190,7 +191,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       resession.forget(name);
       return approvals.sessionRemoved(name);
     },
-    onRenamed: (from, to) => approvals.sessionRenamed(from, to),
+    onRenamed: async (from, to) => {
+      await standIn.onRenamed(from, to);
+      return approvals.sessionRenamed(from, to);
+    },
     // 起動の指示（引数で渡す）と入力の停止。app 再起動後の状況確認は restore() が起こす時の指示（設計は docs/design/app-restart-check.md）
     startup: startupInput,
     restoreStartup: (name) => restartCheck.prepare(name),
@@ -219,7 +223,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 範囲の変更を master-cap へ知らせる（完了通知と同じ messenger の message。pull）
     notifyServersChanged: (name, text) => link.notifyPeer(capSessionName(name), text),
     // スリープの出入りで messenger の身代わり peer を置く・外す（gate は sessions の後に作るので、呼ばれる時に参照する）
-    onSleepChange: (name, sleeping) => sleepGate.sync(name, sleeping),
+    // 受け口の無いエージェント（stand-in）の session は、起きている間も身代わりが受ける（persistent）。claude は今のまま
+    onSleepChange: (name, sleeping) => standIn.onSleepChange(name, sleeping),
     // 止めた claude の古い登録が broker から消えたか（sleep・restartFresh の後、身代わり・新しい claude の登録の前に待つ）
     peerPresent: (name) => link.hasPeer(capSessionName(name)),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
@@ -233,9 +238,21 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     deliver: (name, text, mark) => link.notifyPeer(capSessionName(name), text, { mark }),
     peerMark: (name) => link.peerMarkOf(capSessionName(name)),
     isSleeping: (name) => sessions.list().some((s) => s.name === name && s.sleeping),
+    // 起きている間の message は預かり、会話へ入れる（stand-in の session だけ。登録は persistent の時だけ）
+    deliverAwake: (name, m) => standIn.deliverAwake(name, m),
     peerName: capSessionName,
     log,
   });
+  const infoOf = (name: string) => sessions.list().find((s) => s.name === name);
+  const standIn = createStandInBridge({
+    gate: { sync: (n, sl, o) => sleepGate.sync(n, sl, o), drop: (n) => sleepGate.drop(n) },
+    isStandIn: (name) => infoOf(name)?.capabilities?.messenger === "stand-in",
+    isSleeping: (name) => infoOf(name)?.sleeping === true,
+    stateOf: (name) => infoOf(name)?.activity ?? "unknown",
+    enqueue: (name, text, state) => supervisor.enqueueNotice(name, text, state),
+    log,
+  });
+  events.subscribe((ev) => standIn.onSessionEvent(ev));
   // 外部記憶への書き込み（設定がある session だけ。非同期キュー。失敗しても session・hook・remote は止まらない）
   const memoryEvents = createCenterMemoryEvents({ memoryOf: (name) => sessions.memoryOf(name), log });
   // リセッション（引継ぎを残して新しい会話で起動し直す。設計は docs/design/resession.md）
@@ -264,6 +281,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   agentEvents.subscribe((name, evs) => {
     const s = sessions.list().find((x) => x.name === name);
     if (s && activityTracker.applyEvents(name, evs, s.startedAt)) events.publish({ reason: "activity", name });
+    // 待機中になったら、会話へ入れられなかった message を入れる（stand-in の session だけ）
+    if (s) standIn.onActivity(name);
   });
   // turn の終わりの最後の応答を desktop へ（GET /events の session-message）
   agentEvents.subscribe((name, evs) => publishLastMessage(events, name, evs));
@@ -297,7 +316,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
 
   // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
-  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, log });
+  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, viaNotice: (name, text) => standIn.notify(name, text), log });
 
   let closing = false;
   let http: HttpHandle | null = null;
@@ -361,7 +380,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       createServer: (launcher) => makeServer(launcher === true),
       ...(launcherKey ? { launcherKey } : {}),
       schemas: schemaSourceFromFile(join(stateDir, "center-settings.json"), log),
-      createSessionServer: (owner) => createSessionMcpServer({ remotes, link, owner, resession, approvals, wording: wordingFor(sessions.list().find((s) => s.name === owner)?.agent) }),
+      createSessionServer: (owner) => createSessionMcpServer({ remotes, link, owner, resession, approvals, ...(standIn.isStandIn(owner) ? { messenger: { send: (o, to, text) => sleepGate.send(o, to, text), peers: (o) => sleepGate.peers(o) } } : {}), wording: wordingFor(sessions.list().find((s) => s.name === owner)?.agent) }),
       sessionAuth: sessionTokens,
       workerTracker: tracker,
       onStatusLine: (name, payload) => {

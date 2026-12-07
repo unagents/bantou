@@ -1,0 +1,72 @@
+/**
+ * 身代わりが messenger を受ける session（capabilities.messenger = "stand-in"）の配線。
+ * - 身代わりの登録は、作る・起こす・眠る・消す・改名・center の再起動で 1 つだけ続く（sleep-gate の persistent）。
+ * - 起きている間に届いた message は notice-delivery が預かり、adapter.enqueueNotice で会話へ入れる。作業状態が待機中になった時に入れ直す（poke）。
+ * claude の session には何もしない（sleep-gate の今の道のまま）。
+ */
+import type { NoticeResult } from "./agents/types.js";
+import { createNoticeDelivery, type NoticeDelivery } from "./notice-delivery.js";
+import type { SessionActivity } from "./session-activity.js";
+import type { SessionsEvent } from "./events.js";
+import type { SleepGate } from "./sleep-gate.js";
+import type { LinkInbound } from "./server-link.js";
+import type { Logger } from "./log.js";
+
+export interface StandInBridge {
+  /** SleepGate.deliverAwake に渡す。 */
+  deliverAwake(name: string, m: LinkInbound): void;
+  /** SessionManager.onSleepChange に渡す。 */
+  onSleepChange(name: string, sleeping: boolean): Promise<void>;
+  /** session の一覧の event（created・restored・updated・deleted）。 */
+  onSessionEvent(ev: SessionsEvent): void;
+  /** 改名（旧い名前の登録と預かりを外し、新しい名前で置く）。 */
+  onRenamed(from: string, to: string): Promise<void>;
+  /** 作業状態が変わった。待機中なら預かった物を入れる。 */
+  onActivity(name: string): void;
+  /** 承認の知らせ直しなど、center 自身の知らせを会話へ入れる。stand-in の session なら true（入れる。貼らない）。 */
+  notify(name: string, text: string): boolean;
+  isStandIn(name: string): boolean;
+  delivery: NoticeDelivery;
+}
+
+export function createStandInBridge(deps: {
+  gate: Pick<SleepGate, "sync" | "drop">;
+  isStandIn: (name: string) => boolean;
+  isSleeping: (name: string) => boolean;
+  stateOf: (name: string) => SessionActivity;
+  enqueue: (name: string, text: string, state: () => SessionActivity) => Promise<NoticeResult>;
+  log: Logger;
+}): StandInBridge {
+  const { gate, log } = deps;
+  const delivery = createNoticeDelivery({ enqueue: (name, text) => deps.enqueue(name, text, () => deps.stateOf(name)), log });
+  const sync = (name: string): void => {
+    if (deps.isStandIn(name)) void gate.sync(name, deps.isSleeping(name), { persistent: true });
+  };
+  const drop = async (name: string): Promise<void> => {
+    delivery.forget(name);
+    await gate.drop(name);
+  };
+  return {
+    delivery,
+    isStandIn: deps.isStandIn,
+    deliverAwake: (name, m) => delivery.submit(name, { from: m.from_name, text: m.text }),
+    onSleepChange: (name, sleeping) => (deps.isStandIn(name) ? gate.sync(name, sleeping, { persistent: true }) : gate.sync(name, sleeping)),
+    onSessionEvent(ev) {
+      if (ev.reason === "created" || ev.reason === "restored" || ev.reason === "updated") sync(ev.name);
+      else if (ev.reason === "deleted") void drop(ev.name);
+    },
+    async onRenamed(from, to) {
+      await drop(from);
+      if (deps.isStandIn(to)) await gate.sync(to, deps.isSleeping(to), { persistent: true });
+    },
+    onActivity(name) {
+      if (!deps.isStandIn(name) || deps.stateOf(name) !== "idle") return;
+      void delivery.poke(name).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
+    },
+    notify(name, text) {
+      if (!deps.isStandIn(name)) return false;
+      delivery.submit(name, { from: "bantou", text });
+      return true;
+    },
+  };
+}

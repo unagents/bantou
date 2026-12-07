@@ -16,6 +16,12 @@ export interface SleepGate {
    * 呼び手は、本人の claude を起動する前に外す側の Promise を待つ（broker に同じ名前を重ねて登録しない）。投げない。
    */
   sync(name: string, sleeping: boolean, o?: { persistent?: boolean }): Promise<void>;
+  /** session が消えた・改名した: 身代わりを外して控えも消す（預かっていた message は捨てる）。外し終えるまで待つ。投げない。 */
+  drop(name: string): Promise<void>;
+  /** persistent の身代わりから message を送る（送り手 = 身代わりの登録名 = その session の `<session>-cap`）。身代わりが無い・送れない時は投げる。 */
+  send(name: string, to: string, text: string): Promise<void>;
+  /** persistent の身代わりから見える peer（自分は除く）。身代わりが無い時は投げる。 */
+  peers(name: string): Promise<{ name: string; hostname?: string; summary?: string }[]>;
   /** 全部の身代わりを外す（center の終了）。 */
   close(): Promise<void>;
   /** 今身代わりを置いている（置こうとしている）session の名前。 */
@@ -238,6 +244,24 @@ export function createSleepGate(opts: {
       slots.set(name, slot);
       slot.firstConnect = connect(slot).catch(() => {});
       return slot.firstConnect;
+    },
+    async drop(name) {
+      const cur = slots.get(name);
+      if (!cur) return;
+      slots.delete(name);
+      cur.pending.length = 0;
+      await release(cur).catch(() => {});
+    },
+    async send(name, to, text) {
+      const c = slots.get(name)?.client;
+      if (!c) throw new Error("この session の身代わりが動いていない");
+      await c.send(to, text, "pull");
+    },
+    async peers(name) {
+      const c = slots.get(name)?.client;
+      if (!c?.listPeers) throw new Error("この session の身代わりが動いていない");
+      const own = c.peer?.id ?? null;
+      return (await c.listPeers("all")).filter((p) => p.id !== own && p.name !== opts.peerName(name)).map((p) => ({ name: p.name, ...(p.hostname ? { hostname: p.hostname } : {}), ...(p.summary ? { summary: p.summary } : {}) }));
     },
     async close() {
       closed = true;

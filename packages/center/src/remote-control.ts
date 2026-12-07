@@ -1,6 +1,7 @@
 import { wrapperStopHow } from "./agents/stop.js";
 import { createAdapters, DEFAULT_AGENT } from "./agents/registry.js";
-import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, StopStrategy } from "./agents/types.js";
+import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
+import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
 import { createWriteStream, type WriteStream } from "node:fs";
@@ -162,6 +163,11 @@ export interface RemoteControlSupervisor {
   markReady(project: string, via: ReadyVia): void;
   /** 部品が screen-block を出した事を控える（準備完了が来ない時の印に、その種類を入れる）。 */
   noteScreenBlock(project: string, kind: string): void;
+  /**
+   * 知らせを会話へ入れる（部品の enqueueNotice。持たない部品・wrapper でない起動は queued: false）。state = 本体の作業状態（部品が読み手を最新にした後に読み直す）。
+   * 端末へ書く時は pty wrapper の入力口を使う。投げない。
+   */
+  enqueueNotice(project: string, text: string, state: () => SessionActivity): Promise<NoticeResult>;
   /** 生きている子全てへ同期で signal を送る（exit handler / 強制終了タイマー用。待たない）。 */
   killAllSync(signal: NodeJS.Signals): void;
 }
@@ -201,6 +207,9 @@ interface Entry {
   agent: AgentId;
   /** 今の起動の読み手（起動していなければ null）。 */
   signals: AgentSignals | null;
+  /** 今の起動で最初の turn が始まったか・直近が中断でその後の turn が終わっていないか（知らせを会話へ入れる口が見る）。起動のたびに戻す。 */
+  firstTurnStarted: boolean;
+  afterAbort: boolean;
   /** 部品が会話の id を決める時（conversationId: "agent-assigned"）の、今の会話の id。続きの起動（自動の再起動・center の再起動）はこの会話を指す。 */
   conversationId: string | undefined;
   /** 今の起動の止め方と、pty wrapper 経由か（起動のたびに部品の plan から決める）。 */
@@ -376,6 +385,8 @@ export function createRemoteControlSupervisor(opts: {
       stop,
       agent,
       signals: null,
+      firstTurnStarted: false,
+      afterAbort: false,
       conversationId: undefined,
       liveStop: undefined,
       livePty: false,
@@ -625,6 +636,8 @@ export function createRemoteControlSupervisor(opts: {
     const signals = adapter.createSignals({ hookUrl: () => null, log }, { ...(prompt ? { prompt } : {}), cwd: e.project.path, env, autoConsent: rc.autoConsent });
     const screen = pty ? signals.screen : (adapter.createProjectScreen?.({ autoConsent: rc.autoConsent }) ?? signals.screen);
     e.signals = signals;
+    e.firstTurnStarted = false;
+    e.afterAbort = false;
     if (prompt) e.prompt = { text: prompt, useContinue, fallback, delivered: () => signals.promptDeliveredNow?.() ?? false };
     let child: ChildLike;
     try {
@@ -688,6 +701,8 @@ export function createRemoteControlSupervisor(opts: {
       if (e.gen !== gen) return;
       const forward: AgentEvent[] = [];
       for (const ev of events) {
+        if (ev.type === "turn-started") e.firstTurnStarted = true;
+        else if (ev.type === "turn-ended") e.afterAbort = ev.outcome === "aborted";
         switch (ev.type) {
           case "ready":
             if (e.status.state === "starting") markReady(adapter.capabilities.remoteUrl ? "screen" : "event");
@@ -1106,6 +1121,37 @@ export function createRemoteControlSupervisor(opts: {
     noteScreenBlock: (name, kind) => {
       const e = entries.get(name);
       if (e && e.child) e.screenBlock = kind;
+    },
+    enqueueNotice: async (name, text, state) => {
+      try {
+        const e = entries.get(name);
+        const adapter = e ? adapterOf(e.agent) : undefined;
+        const core = opts.wrapper?.core;
+        if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
+        const configEnv = { ...rc.env, ...e.project.env };
+        const signals = e.signals;
+        return await adapter.enqueueNotice({
+          ...(e.conversationId ? { conversationId: e.conversationId } : {}),
+          text,
+          home: adapter.defaultHome({ ...process.env, ...configEnv }),
+          session: {
+            running: isActive(e) && e.child !== null && e.livePty,
+            ...(signals ? { signals } : {}),
+            refresh: async () => void (await signals?.refresh()),
+            state,
+            firstTurnStarted: e.firstTurnStarted,
+            afterAbort: e.afterAbort,
+            write: async (plan) => {
+              for (const step of plan.steps) {
+                core.input(name, step.bytes);
+                if (step.delayAfterMs > 0) await sleep(step.delayAfterMs);
+              }
+            },
+          },
+        });
+      } catch (err) {
+        return { queued: false, reason: err instanceof Error ? err.message : String(err) };
+      }
     },
     resetLogin: (name) => setAuth(get(name), { loginUrl: null, loginError: null }),
     shutdown: async () => {
