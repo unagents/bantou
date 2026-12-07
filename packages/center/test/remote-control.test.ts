@@ -596,6 +596,8 @@ test("add / remove: 実行中に project を足して起動でき、remove で�
   await sup.start("dyn");
   assert.deepEqual(children[0].args, ["remote-control", "--name", "dyn-cap", "--permission-mode", "plan"]);
   assert.equal(children[0].cwd, "/tmp/dyn");
+  // status.args は 0.1.81 と同じ（command を含まない引数列）
+  assert.deepEqual(sup.status("dyn").args, ["remote-control", "--name", "dyn-cap", "--permission-mode", "plan"]);
   await assert.rejects(sup.remove("p1"), /config 由来/);
   await sup.remove("dyn");
   assert.deepEqual(children[0].child.signals, ["SIGTERM"]);

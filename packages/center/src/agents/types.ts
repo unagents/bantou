@@ -87,7 +87,7 @@ export interface LaunchPlan {
   env: NodeJS.ProcessEnv;
   /** 起動前に部品が作った物を戻す。session 削除時に呼ぶ。 */
   cleanup?: () => Promise<void>;
-  /** status・log に出す形（secret と本文を伏せた argv）。 */
+  /** status・log に出す形（secret と本文を伏せた argv）。pty wrapper 経由は command から始める（wrapper の引数が前に付く）。pty: false は args と同じ並び（command を含まない）。 */
   display: string[];
   /** 止め方。省略 = signal（claude の今の止め方）。 */
   stop?: StopStrategy;

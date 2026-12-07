@@ -125,7 +125,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
 
     buildProjectLaunch(input, exe, baseEnv): LaunchPlan {
       const args = buildRcArgs({ name: input.name, spawn: input.spawn as never, ...(input.capacity !== undefined ? { capacity: input.capacity } : {}), permissionMode: input.permissionMode as never }, undefined, { continue: input.resume });
-      return { command: exe.path, args, env: mergeChildEnv(baseEnv, input.configEnv), display: [exe.path, ...args], pty: false };
+      return { command: exe.path, args, env: mergeChildEnv(baseEnv, input.configEnv), display: args, pty: false };
     },
 
     reapOrphans: (session, log) => reapOrphans(session, { log }),
