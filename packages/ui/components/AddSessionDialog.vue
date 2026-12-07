@@ -88,7 +88,7 @@ async function create() {
         <UFormField v-if="picker" label="エージェント">
           <URadioGroup v-model="agent" :items="agentItems" value-key="value" data-testid="add-agent" />
         </UFormField>
-        <ProjectSettingsFields v-model="draft" id-prefix="add" :agent="picker && picked ? { id: picked.id, label: picked.label, instructions: picked.capabilities?.instructions } : null" :rows="4" :can-pick="canPick" @error="actionError = $event" />
+        <ProjectSettingsFields v-model="draft" id-prefix="add" :agent="picker && picked ? { id: picked.id, label: picked.label, instructions: picked.capabilities?.instructions, outputStyle: picked.capabilities?.outputStyle } : null" :rows="4" :can-pick="canPick" @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="add-problem">{{ problem }}</p>
         <UButton
           class="self-end"

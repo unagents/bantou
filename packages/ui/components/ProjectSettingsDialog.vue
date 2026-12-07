@@ -6,7 +6,7 @@ import { draftError, draftOf, emptyDraft, toUpdate, type SettingsDraft } from ".
 
 const open = defineModel<boolean>("open", { required: true });
 const props = defineProps<{ name: string; path?: string | null; existing?: string[]; row?: Session }>();
-const agentScope = computed(() => (props.row ? { id: agentOf(props.row), label: agentName(props.row), instructions: props.row.capabilities?.instructions } : null));
+const agentScope = computed(() => (props.row ? { id: agentOf(props.row), label: agentName(props.row), instructions: props.row.capabilities?.instructions, outputStyle: props.row.capabilities?.outputStyle } : null));
 const unusable = computed(() => agentUnusable(props.row));
 const emit = defineEmits<{ renamed: [from: string, to: string]; updated: [] }>();
 

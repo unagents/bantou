@@ -3,6 +3,7 @@ import { getPlatform } from "~/tauri";
 import { isSchemaRejection } from "./session-changes-util";
 import type { ProjectSettings, Session, SessionCapabilities, SessionList, SessionPathHints } from "../types";
 import { centerConnection } from "./center";
+import { DEFAULT_AGENT } from "../composables/agentView";
 import { graphql, targetKey } from "./graphql";
 import { createSessionFieldsFallback } from "./session-fields-util";
 import { subscribeSessionsChanged } from "./sessions-stream";
@@ -140,7 +141,7 @@ export interface CenterAgent {
 
 /** The agents of a center that does not have the `agents` query (older than the agent adapters): only claude. */
 export const CLAUDE_ONLY_AGENTS: CenterAgent[] = [
-  { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch" } },
+  { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } },
 ];
 
 /** The agents the center can use. A request of its own (apart from the session list); a center without it answers with claude only. */
@@ -172,7 +173,7 @@ export async function listSessionChanges(session: string): Promise<SessionChange
  */
 export const createSession = async (name: string, settings?: ProjectSettings, path?: string, agent?: string): Promise<Session> => {
   // claude is the default: the argument is not sent for it (a center older than the agents rejects an argument it does not know)
-  const other = agent && agent !== "claude" ? agent : null;
+  const other = agent && agent !== DEFAULT_AGENT ? agent : null;
   const vars = { name, path: path?.trim() || null, settings: settings ?? null, ...(other ? { agent: other } : {}) };
   return toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSession(f, !!other), vars))).createSession);
 };

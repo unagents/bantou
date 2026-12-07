@@ -23,7 +23,7 @@ const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: 
     [fn.toString(), arg] as [string, A | undefined],
   ) as Promise<T>;
 
-const CODEX_CAPS = { label: "Codex", remoteUrl: false, backgroundCount: false, instructions: "frozen-at-conversation-start" };
+const CODEX_CAPS = { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" };
 const NOT_INSTALLED = "この center の host に codex が入っていません";
 
 /** The center can run codex. */

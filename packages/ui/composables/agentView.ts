@@ -7,25 +7,25 @@ export const DEFAULT_AGENT = "claude";
 /** The agent of a row (absent = claude). */
 export const agentOf = (s: Pick<Session, "agent"> | undefined): string => s?.agent ?? DEFAULT_AGENT;
 
-/** The picker is shown only when the center knows an agent besides claude (an older center and a center with claude only: the dialog stays as it was). */
-export const showAgentPicker = (agents: CenterAgent[]): boolean => agents.some((a) => a.id !== DEFAULT_AGENT);
+/** The picker is shown only when there is a choice (an older center and a center with one agent: the dialog stays as it was). */
+export const showAgentPicker = (agents: CenterAgent[]): boolean => agents.length > 1;
 
 /**
- * Why the session cannot be used (null: it can). A session of an agent this center cannot run has no `capabilities`
- * (the center's `lastError` has the reason). claude is always usable: its `capabilities` are also null on an older center.
+ * Why the session cannot be used (null: it can). A center that returned `agent` but no `capabilities` cannot run that agent
+ * (its `lastError` has the reason). A center that returned neither is older than the agent adapters: the session is usable.
  */
 export function agentUnusable(s: Pick<Session, "agent" | "capabilities" | "lastError"> | undefined): string | null {
-  if (!s || agentOf(s) === DEFAULT_AGENT || s.capabilities) return null;
+  if (!s || s.agent === undefined || s.capabilities) return null;
   return s.lastError || "この center では使えないエージェント";
 }
 
 /** The name to show for an agent: the center's label, else the id. */
 export const agentName = (s: Pick<Session, "agent" | "capabilities"> | undefined): string => s?.capabilities?.label ?? agentOf(s);
 
-/** The agent has no output style (only claude does). */
-export const supportsOutputStyle = (agent: string): boolean => agent === DEFAULT_AGENT;
+/** The output style can be used unless the agent's capabilities say it cannot (unknown capabilities: usable). */
+export const supportsOutputStyle = (outputStyle: boolean | undefined): boolean => outputStyle !== false;
 
-/** The short text next to the agent's mark; claude alone is not marked (a screen of claude sessions stays quiet). */
+/** The short text next to the agent's mark; the default agent alone is not marked (a screen of claude sessions stays quiet). */
 export const agentMarkText = (s: Pick<Session, "agent" | "capabilities"> | undefined): string | null =>
   agentOf(s) === DEFAULT_AGENT ? null : agentName(s);
 
@@ -34,11 +34,11 @@ export const FROZEN_NOTE = "変えた内容は、次の新しい会話から効�
 
 /** Notes for the center-wide settings: which agents a setting does not reach (empty when the center has claude only). */
 export function commonNotes(agents: CenterAgent[]): { outputStyle: string | null; instructions: string | null } {
-  const others = agents.filter((a) => a.id !== DEFAULT_AGENT);
-  const frozen = others.filter((a) => a.capabilities?.instructions === FROZEN);
+  const noStyle = agents.filter((a) => a.capabilities?.outputStyle === false);
+  const frozen = agents.filter((a) => a.capabilities?.instructions === FROZEN);
   const names = (l: CenterAgent[]) => l.map((a) => a.label).join("・");
   return {
-    outputStyle: others.length ? `${names(others)} の session では使えません` : null,
+    outputStyle: noStyle.length ? `${names(noStyle)} の session では使えません` : null,
     instructions: frozen.length ? `${names(frozen)} の session は、変えた内容が次の新しい会話から効きます` : null,
   };
 }

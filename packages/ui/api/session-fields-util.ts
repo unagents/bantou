@@ -25,7 +25,7 @@ export function rejectedSessionFields(e: unknown): (keyof SessionFieldSet)[] {
   const m = message(e);
   const out: (keyof SessionFieldSet)[] = [];
   if (/\binputLocked\b/.test(m)) out.push("inputLocked");
-  if (/"(agent|capabilities)"/.test(m)) out.push("agent");
+  if (/"(agent|capabilities|outputStyle)"/.test(m)) out.push("agent");
   return out;
 }
 

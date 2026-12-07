@@ -165,7 +165,7 @@ export class MockBantou {
   centerWithoutAgents = false;
   /** The center's `agents`. Default: claude only (the center of today). */
   centerAgents: Record<string, unknown>[] = [
-    { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch" } },
+    { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } },
   ];
   /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
   createRequests: { agent: unknown; documentHasAgent: boolean }[] = [];

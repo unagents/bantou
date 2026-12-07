@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GraphqlError } from "../api/graphql-client";
 import { mCreateSession, mUpdateSession, mWakeSession, qSessions, sessionFields, toSession, type GqlSession } from "../api/graphql-docs";
-import { createSessionFieldsFallback, isLockFieldRejection, type SessionFieldSet } from "../api/session-fields-util";
+import { createSessionFieldsFallback, isLockFieldRejection, rejectedSessionFields, type SessionFieldSet } from "../api/session-fields-util";
 import { terminalAutoRepliesOf } from "../../protocol/src/terminal-auto-reply";
 
 const rejectField = (f: string) => new GraphqlError(`Cannot query field "${f}" on type "Session".`, "GRAPHQL_VALIDATION_FAILED");
@@ -25,7 +25,7 @@ const center = (v: { inputLocked: boolean; agent: boolean }, sent: SessionFieldS
 test("every document that returns a session asks for every optional field, and leaves out a group on request", () => {
   for (const doc of [qSessions(), mCreateSession(), mUpdateSession(), mWakeSession()]) {
     assert.ok(doc.includes(sessionFields()));
-    assert.match(doc, /inputLocked agent capabilities \{ label remoteUrl backgroundCount instructions \}/);
+    assert.match(doc, /inputLocked agent capabilities \{ label remoteUrl backgroundCount outputStyle instructions \}/);
   }
   assert.ok(!qSessions({ inputLocked: false, agent: true }).includes("inputLocked"));
   assert.ok(qSessions({ inputLocked: true, agent: false }).includes("inputLocked") && !qSessions({ inputLocked: true, agent: false }).includes(" agent "));
@@ -95,12 +95,34 @@ test("a validation error for a field of neither group (or a parse error) is not 
   assert.ok(isLockFieldRejection(new GraphqlError('Cannot query field "inputLocked" on type "Session". Did you mean "sleeping"?', "GRAPHQL_VALIDATION_FAILED")));
 });
 
-test("toSession: an answer without the new fields is claude with unknown capabilities; the center's agent and capabilities are kept", () => {
+test("a center that knows agent but not capabilities.outputStyle drops the agent group; the three versions are unchanged", async () => {
+  const rejectCap = new GraphqlError('Cannot query field "outputStyle" on type "AgentCapabilities".', "GRAPHQL_VALIDATION_FAILED");
+  assert.deepEqual(rejectedSessionFields(rejectCap), ["agent"]);
+  assert.deepEqual(rejectedSessionFields(rejectField("inputLocked")), ["inputLocked"]);
+  assert.deepEqual(rejectedSessionFields(rejectField("agent")), ["agent"]);
+  assert.deepEqual(rejectedSessionFields(rejectField("capabilities")), ["agent"]);
+  assert.deepEqual(rejectedSessionFields(rejectField("name")), []);
+  // outputStyle is part of the capabilities selection of the agent group, not a group of its own
+  assert.ok(qSessions({ inputLocked: true, agent: true }).includes("outputStyle"));
+  assert.ok(!qSessions({ inputLocked: true, agent: false }).includes("outputStyle"));
+  const old = { inputLocked: true, agent: false };
+  const sent: SessionFieldSet[] = [];
+  const ask = createSessionFieldsFallback(async () => "c-cap");
+  const got = await ask(async (f) => {
+    sent.push(f);
+    if (f.agent) throw rejectCap;
+    return f;
+  });
+  assert.deepEqual(got, old);
+  assert.equal(sent.length, 2);
+});
+
+test("toSession: an answer without the new fields keeps agent and capabilities absent (older center); the center's agent and capabilities are kept", () => {
   const base = { name: "a", activity: "idle", remote: null } as unknown as GqlSession;
   const old = toSession(base);
-  assert.equal(old.agent, "claude");
+  assert.equal(old.agent, undefined);
   assert.equal(old.capabilities, null);
-  const caps = { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch" };
+  const caps = { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" };
   const now = toSession({ ...base, agent: "codex", capabilities: null } as unknown as GqlSession);
   assert.equal(now.agent, "codex");
   assert.equal(now.capabilities, null);

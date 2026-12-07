@@ -11,7 +11,7 @@ import {
   THREADS_CHANGED_EVENT,
 } from "../api";
 import { rowSleepBlock } from "./sleepButton";
-import { agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
+import { DEFAULT_AGENT, agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
 import type { ChipKey } from "./useSessionBoard";
 import { capActivity, sessionProgress, type SessionProgress } from "./sessionStatus";
 import type { CenterAuthState, ContextUsage, Ping, RemoteIssue, SessionActivity, SessionList, Task, Thread } from "../types";
@@ -158,7 +158,7 @@ export function useBoard(dir: Ref<string | null>) {
           progress: progressOf(name),
           remoteWaiting: remoteWaiting(name),
           remoteIssues: remoteIssues(name),
-          agent: "claude",
+          agent: DEFAULT_AGENT,
           agentText: null,
           agentTip: "",
           unusable: null,

@@ -15,11 +15,11 @@ const props = defineProps<{
   /** The form is a session's (an entry may be null: drops the center-wide server of that name for this session). */
   sessionScope?: boolean;
   /** The agent the form is for (a session's, or the one picked in the add dialog). Absent: claude / the center-wide form. */
-  agent?: { id: string; label: string; instructions?: string } | null;
+  agent?: { id: string; label: string; instructions?: string; outputStyle?: boolean } | null;
   /** The center-wide form: a short note on what does not reach the other agents' sessions. */
   commonNotes?: { outputStyle: string | null; instructions: string | null } | null;
 }>();
-const noOutputStyle = computed(() => !!props.agent && !supportsOutputStyle(props.agent.id));
+const noOutputStyle = computed(() => !!props.agent && !supportsOutputStyle(props.agent.outputStyle));
 const frozen = computed(() => props.agent?.instructions === FROZEN);
 const emit = defineEmits<{ error: [message: string] }>();
 
