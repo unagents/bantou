@@ -8,7 +8,8 @@ import { MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type Sess
 import type { McpServerDef } from "../../mcp-server-def.js";
 import { hookUrl, statusLineUrl } from "../../status-line.js";
 import { hookCommand, statusLineCommand, statusLineSettings } from "./settings.js";
-import { bantouAllowRules, buildWrapperArgs, mcpConfigJson, MEMORY_TOKEN_ENV, resolveWrapperPath } from "../../wrapper.js";
+import { buildWrapperArgs, MEMORY_TOKEN_ENV, resolveWrapperPath } from "../../wrapper.js";
+import { bantouAllowRules, mcpConfigJson } from "./mcp.js";
 import type { Core } from "../../core.js";
 import type { SessionTokens } from "../../session-auth.js";
 import type { StopStrategy } from "../types.js";

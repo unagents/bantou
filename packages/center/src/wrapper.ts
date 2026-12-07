@@ -61,56 +61,8 @@ export const MEMORY_SERVER_KEY = "memory";
 /** 旧版で外部記憶の token を claude の env に渡していた変数名（今は使わない。継承分を消すためだけに残す）。 */
 export const MEMORY_TOKEN_ENV = "BANTOU_MEMORY_TOKEN";
 
-/**
- * --mcp-config に渡す JSON 文字列。
- * - messenger: capSessionName(session)（`<session>-cap`）を peer 名（AGENT_MESSENGER_NAME）にした agent-messenger の stdio MCP。常に付ける。
- *   bantou の X-Bantou-Session と memory の X-Agent-Id は内部の識別子なので session 名のまま。
- *   broker は client が自分で解決する（env → config → UDP 発見）ので指名しない。
- * - bantou: token は ${BANTOU_SESSION_TOKEN} のまま（claude が環境変数から展開する）。url が無い時は付けない。
- * - extra: 保存した MCP の接続（共通 + その session の追加。鍵は ${…} の参照だけ）。名前が上の物と重なれば上の物が勝つ。
- * - memory: 外部記憶の設定がある時だけ付ける（mcp-session.ts の memoryEntry が作った entry。普通の MCP の設定の形のまま、
- *   headers・env の値は ${…} の参照にして実値は env で渡す）。
- */
-export function mcpConfigJson(url: string | null, session: string, memory?: Record<string, unknown>, extra: Record<string, unknown> = {}): string {
-  // 保存した接続（mcp-session.ts）。center の組み立てる entry と同じ名前は center の側が勝つ（下で上書きする）
-  const mcpServers: Record<string, unknown> = {
-    ...extra,
-    [MESSENGER_SERVER_KEY]: {
-      type: "stdio",
-      command: "npx",
-      args: ["-y", `@unagents/messenger@${MESSENGER_VERSION}`, "mcp"],
-      env: { AGENT_MESSENGER_NAME: capSessionName(session), AGENT_MESSENGER_CLIENT_SPEC: MESSENGER_VERSION },
-    },
-  };
-  if (url) {
-    mcpServers[BANTOU_SERVER_KEY] = {
-      type: "http",
-      url,
-      headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": session },
-    };
-  }
-  if (memory) mcpServers[MEMORY_SERVER_KEY] = memory;
-  return JSON.stringify({ mcpServers });
-}
-
 /** --mcp-config 内の bantou 窓口の entry 名（tool は mcp__bantou__*）。 */
 export const BANTOU_SERVER_KEY = "bantou";
-
-/**
- * --settings の permissions.allow に入れる、bantou 自身の MCP tool の許可。書式は公式 docs（permissions の MCP 節）の
- * `mcp__<server>__*`（server の全 tool）。server 名は --mcp-config の entry 名と同じ。
- * - bantou-messenger: 常に付ける（mcpConfigJson が常に付ける）
- * - bantou: 窓口がある時だけ（mcpConfigJson が url 無しで付けない時は入れない）
- * - memory: 外部記憶がある時だけ
- */
-export function bantouAllowRules(opts: { bantou: boolean; memory: boolean; extra?: string[] }): string[] {
-  return [
-    ...(opts.extra ?? []),
-    `mcp__${MESSENGER_SERVER_KEY}__*`,
-    ...(opts.bantou ? [`mcp__${BANTOU_SERVER_KEY}__*`] : []),
-    ...(opts.memory ? [`mcp__${MEMORY_SERVER_KEY}__*`] : []),
-  ];
-}
 
 export const DEFAULT_COLS = 120;
 export const DEFAULT_ROWS = 40;
@@ -176,3 +128,6 @@ export function findSessionUrl(win: string): string | undefined {
 export function windowConnected(win: string): boolean {
   return findSessionUrl(win) !== undefined || /\/remote-control is active/.test(win);
 }
+
+// claude の MCP の書式は agents/claude/mcp.ts へ移した。remote-control.ts がここから import している（使っていない）ので、名前だけ残す
+export { bantouAllowRules, mcpConfigJson } from "./agents/claude/mcp.js";

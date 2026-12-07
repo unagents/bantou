@@ -89,7 +89,7 @@ export function headerOf(headers: unknown, name: string): string | undefined {
 
 /** 値を env へ移す時の割り当て（変数名を払い出し、値を控える）。 */
 export interface SecretAlloc {
-  /** 値を env の変数に入れ、その変数の参照 `${名前}` を返す。 */
+  /** 値を env の変数に入れ、その変数の名前を返す（参照の書き方はエージェントごと）。 */
   put(value: string): string;
   /** 払い出した変数（名前 → 値）。 */
   env: Record<string, string>;
@@ -103,26 +103,9 @@ export function createSecretAlloc(prefix: string): SecretAlloc {
     put(value) {
       const name = `${prefix}${n++}`;
       env[name] = value;
-      return "${" + name + "}";
+      return name;
     },
   };
-}
-
-/**
- * claude の `--mcp-config` に載せる形。書いた項目はそのまま。ただし headers と env の値は、`${…}` を含まない物だけ
- * session の claude の env の変数（alloc）へ移し、`${変数}` の参照を書く（claude が起動時に展開するので、server へ届く値は書いた値と同じ。
- * argv（ps）・status・log に値を出さないため）。`${…}` を含む値は利用者が環境変数を指したものなので、そのまま渡す。
- */
-export function toClaudeEntry(def: McpServerDef, alloc: SecretAlloc): McpServerDef {
-  const out: McpServerDef = structuredClone(def);
-  for (const key of ["headers", "env"] as const) {
-    const m = out[key];
-    if (!isRec(m)) continue;
-    const next: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(m)) next[k] = typeof v === "string" && v !== "" && !v.includes("${") ? alloc.put(v) : v;
-    out[key] = next;
-  }
-  return out;
 }
 
 /**

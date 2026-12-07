@@ -15,7 +15,8 @@ import { createSessionTokens } from "../src/session-auth.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 import { buildSessionMcp, memoryEntry } from "../src/mcp-session.js";
 import { applicableParts, buildSystemInstructions, partLabel } from "../src/system-instructions.js";
-import { bantouAllowRules, buildWrapperArgs, findSessionUrl, mcpConfigJson, parseWrapperLine, resolveWrapperPath, windowConnected } from "../src/wrapper.js";
+import { bantouAllowRules, mcpConfigJson } from "../src/agents/claude/mcp.js";
+import { buildWrapperArgs, findSessionUrl, parseWrapperLine, resolveWrapperPath, windowConnected } from "../src/wrapper.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, ms = 3000): Promise<void> {

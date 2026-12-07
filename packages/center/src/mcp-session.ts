@@ -11,7 +11,8 @@
  */
 import { effectiveRaw, isPlain, validateAny, type ConnectionsData, type McpConnection } from "./mcp-connections.js";
 import { isCoordinatorEntry } from "./coordinator-mcp.js";
-import { createSecretAlloc, headerOf, isStdioDef, memoryDefOf, toClaudeEntry, type McpServerDef, type SecretAlloc } from "./mcp-server-def.js";
+import { claudeAllowRule, claudeDenyRule, claudeEnvRef, toClaudeEntry } from "./agents/claude/mcp.js";
+import { createSecretAlloc, headerOf, isStdioDef, memoryDefOf, type McpServerDef, type SecretAlloc } from "./mcp-server-def.js";
 import type { SecretsStore } from "./mcp-secrets.js";
 import { BANTOU_SERVER_KEY, MEMORY_SERVER_KEY, MESSENGER_SERVER_KEY } from "./wrapper.js";
 
@@ -63,7 +64,7 @@ export function buildSessionMcp(
     if (isPlain(c)) {
       out.servers[name] = toClaudeEntry(c, alloc);
       if (coordinator !== null && isCoordinatorEntry(c, coordinator)) out.coordinator = true;
-      out.allow.push(`mcp__${name}__*`);
+      out.allow.push(claudeAllowRule(name));
       out.attached.push(name);
       continue;
     }
@@ -81,12 +82,12 @@ export function buildSessionMcp(
         skip(name, "鍵が無い");
         continue;
       }
-      const ref = alloc.put(sec);
+      const ref = claudeEnvRef(alloc.put(sec));
       headers[conn.auth.header ?? "Authorization"] = (conn.auth.format ?? "Bearer {secret}").replace("{secret}", () => ref);
     }
     out.servers[name] = { type: "http", url: conn.url, ...(Object.keys(headers).length ? { headers } : {}) };
-    out.allow.push(`mcp__${name}__*`);
-    for (const t of conn.tools?.deny ?? []) out.deny.push(`mcp__${name}__${t.endsWith("*") ? t.slice(0, -1) + "*" : t}`);
+    out.allow.push(claudeAllowRule(name));
+    for (const t of conn.tools?.deny ?? []) out.deny.push(claudeDenyRule(name, t));
     out.attached.push(name);
   }
   return out;
