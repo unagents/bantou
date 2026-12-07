@@ -133,7 +133,7 @@ export interface RemoteControlSupervisor {
    * 本文は status・log・error に出さない。引数で渡せない長さ（canPassPromptAsArg）の時は起動せず error にする。
    * 渡した指示が送られた（transcript に書かれた）と知ると、inputLock を "released" で解く。渡ったかの結果は onPromptOutcome で 1 回だけ知らせる。
    */
-  start(project: string, opts?: { resume?: boolean; prompt?: string }): Promise<RcStatus>;
+  start(project: string, opts?: { resume?: boolean; prompt?: string; /** 会話の id を部品が決める部品（codex）の、続きの起動で指す会話。無ければ直近の会話（部品が決める）。 */ conversationId?: string }): Promise<RcStatus>;
   /**
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
@@ -201,6 +201,8 @@ interface Entry {
   agent: AgentId;
   /** 今の起動の読み手（起動していなければ null）。 */
   signals: AgentSignals | null;
+  /** 部品が会話の id を決める時（conversationId: "agent-assigned"）の、今の会話の id。続きの起動（自動の再起動・center の再起動）はこの会話を指す。 */
+  conversationId: string | undefined;
   /** 今の起動の止め方と、pty wrapper 経由か（起動のたびに部品の plan から決める）。 */
   liveStop: StopStrategy | undefined;
   livePty: boolean;
@@ -374,6 +376,7 @@ export function createRemoteControlSupervisor(opts: {
       stop,
       agent,
       signals: null,
+      conversationId: undefined,
       liveStop: undefined,
       livePty: false,
       markReady: null,
@@ -504,6 +507,13 @@ export function createRemoteControlSupervisor(opts: {
       return;
     }
     const configEnv = { ...rc.env, ...e.project.env };
+    // 続きの起動の前に部品へ確かめる。会話の記録が無ければ、起動を失敗にせず新しい会話にする
+    if (useContinue && wd && !(await adapter.canResume({ cwd: e.project.path, home: adapter.defaultHome({ ...process.env, ...configEnv }), ...(e.conversationId ? { conversationId: e.conversationId } : {}) }))) {
+      log(`続きの起動の会話が無い。新しい会話で起動: project=${name}`);
+      useContinue = false;
+      fallback = false;
+      e.conversationId = undefined;
+    }
     let plan: LaunchPlan;
     let size = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS };
     if (wd) {
@@ -514,7 +524,7 @@ export function createRemoteControlSupervisor(opts: {
       const input: LaunchInput = {
         session: name,
         cwd: e.project.path,
-        mode: useContinue ? { kind: "resume" } : { kind: "new" },
+        mode: useContinue ? { kind: "resume", ...(adapter.capabilities.conversationId === "agent-assigned" && e.conversationId ? { conversationId: e.conversationId } : {}) } : { kind: "new" },
         ...(prompt ? { startupPrompt: prompt } : {}),
         ...(rc.model ? { model: rc.model } : {}),
         ...(opts.systemInstructions && opts.adapters?.[e.agent] ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, resession: mcpUrl !== null }) } : {}),
@@ -670,6 +680,10 @@ export function createRemoteControlSupervisor(opts: {
           case "remote-url":
             e.status.sessionUrl = ev.url;
             break;
+          case "conversation":
+            e.conversationId = ev.conversationId;
+            forward.push(ev);
+            break;
           case "environment-url":
             e.status.environmentUrl = ev.url;
             break;
@@ -740,7 +754,7 @@ export function createRemoteControlSupervisor(opts: {
         if (!logStream.writableEnded) logStream.write(text);
         const tail = text.split("\n").map((l) => l.trim()).filter(Boolean).pop();
         if (tail) lastLine = tail.slice(0, 300);
-        feed(text, Buffer.from(text));
+        if (screen.input !== "raw") feed(text, Buffer.from(text));
       };
       const onMsg = (line: string): void => {
         const m = parseWrapperLine(line);
@@ -748,8 +762,11 @@ export function createRemoteControlSupervisor(opts: {
           if (line.trim()) log(`wrapper の不明な行を無視: project=${name} ${line.slice(0, 100)}`);
           return;
         }
-        if (m.t === "output") wd.core.push(name, m.data);
-        else if (m.t === "text") onText(m.data);
+        if (m.t === "output") {
+          wd.core.push(name, m.data);
+          // 端末の byte をそのまま読む部品（codex の OSC）には、output を渡す（text は escape が除かれている）
+          if (screen.input === "raw") onAgentEvents(screen.feed({ raw: m.data, text: "" }, Date.now()), "screen");
+        } else if (m.t === "text") onText(m.data);
         else if (m.t === "exit") wrapperExit = { code: m.code, signal: m.signal };
       };
       s.setEncoding("utf8");
@@ -930,7 +947,7 @@ export function createRemoteControlSupervisor(opts: {
 
   const isActive = (e: Entry): boolean => e.status.state === "starting" || e.status.state === "connected";
 
-  const start = async (name: string, startOpts: { resume?: boolean; prompt?: string } = {}): Promise<RcStatus> => {
+  const start = async (name: string, startOpts: { resume?: boolean; prompt?: string; conversationId?: string } = {}): Promise<RcStatus> => {
     const e = get(name);
     if (isActive(e) || closing) return snapshot(e);
     const stopSeq = e.stopSeq;
@@ -954,6 +971,8 @@ export function createRemoteControlSupervisor(opts: {
       return snapshot(e);
     }
     e.status.restarts = 0;
+    // 会話の id は、新しい起動（resume なし）では捨て、続きの起動では呼び手の指定（center の再起動）を使う
+    e.conversationId = startOpts.resume === true ? (startOpts.conversationId ?? e.conversationId) : undefined;
     await launch(e, startOpts.resume === true, startOpts.resume === true, startOpts.prompt ?? "");
     return snapshot(e);
   };

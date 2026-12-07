@@ -272,6 +272,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
     messages,
     refresh: () => poll(),
     screen: {
+      input: "raw",
       feed({ raw }, now) {
         const out: AgentEvent[] = [];
         for (const body of scanner.feed(raw)) {

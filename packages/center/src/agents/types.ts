@@ -189,6 +189,11 @@ export interface AgentSignals {
 
 /** 端末の出力を読む。状態を持つ（文言が chunk をまたぐ）。起動ごとに 1 つ。投げない（読めなければ event を出さない）。 */
 export interface ScreenReader {
+  /**
+   * 何を読むか。text（既定）= wrapper が escape を除いた文。raw = 端末の byte そのまま（OSC を読む部品。wrapper の output を渡す）。
+   * 本体は、どちらか片方だけを feed する（同じ出力を 2 回渡さない）。
+   */
+  input?: "text" | "raw";
   feed(chunk: { raw: Buffer; text: string }, now: number): AgentEvent[];
   /** 出力が終わった（改行で終わらない最後の行を読む部品だけ持つ）。 */
   end?(now: number): AgentEvent[];
