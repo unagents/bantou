@@ -15,6 +15,11 @@ export interface AgentCapabilities {
   instructions: "every-launch" | "frozen-at-conversation-start";
   /** 会話の id を呼び手が決められるか（agent-assigned の時は conversation event で知らせる）。 */
   conversationId: "caller-assigned" | "agent-assigned";
+  /**
+   * messenger の message を受ける所。in-session = session の中の MCP が受けて会話に出す（claude）。
+   * stand-in = 受け口が無いので、center の身代わりが起きている間も受け、enqueueNotice で会話に入れる（codex）。
+   */
+  messenger: "in-session" | "stand-in";
 }
 
 /** login の置き場。session ごとに center が決めて渡し、部品は中身を解釈しない（add-agent-logins が選ぶ。今は既定の 1 つだけ）。 */
@@ -130,11 +135,32 @@ export interface SendPlan {
 }
 
 /** 送らない理由。awaiting-user = 許可待ち（文と Enter が許可の返事になりうる）、state-unknown = 状態が分からない。 */
-export type SendRefusal = "awaiting-user" | "state-unknown";
+export type SendRefusal = "awaiting-user" | "state-unknown" | "working";
 export type SendDecision = { send: true; plan: SendPlan } | { send: false; reason: SendRefusal };
 
 /** 知らせを会話に入れた結果。queued = 部品の列に入った。delivered = 会話に届いたかどうか（届いたら true、待ち上限までに確認できなければ false）。投げない。 */
-export type NoticeResult = { queued: false; reason: string } | { queued: true; delivered: Promise<boolean> };
+export type NoticeResult =
+  | { queued: false; reason: string }
+  | {
+      queued: true;
+      delivered: Promise<boolean>;
+      /** 届いたかを、記録でもう一度だけ確かめる（列にも端末にも入れ直さない。二重に渡さない）。 */
+      recheck: () => Promise<boolean>;
+    };
+
+/** enqueueNotice を呼ぶ時の session の今の様子。center が渡す。 */
+export interface NoticeSession {
+  /** session の process が動いている（止まっている・眠っている = false。この時は入れず center が預かる）。 */
+  running: boolean;
+  /** 本体の作業状態（呼ぶ直前に読み直した物）。 */
+  state(): SessionActivity;
+  /** 最初の turn が始まった後か。 */
+  firstTurnStarted: boolean;
+  /** 直近が Esc などの中断（記録の turn_aborted）で、その後の turn がまだ終わっていない。 */
+  afterAbort: boolean;
+  /** 端末へ書く。 */
+  write(plan: SendPlan): Promise<void>;
+}
 
 export interface InteractiveAgentAdapter {
   readonly id: AgentId;
@@ -159,9 +185,9 @@ export interface InteractiveAgentAdapter {
 
   /**
    * 知らせを、端末へ書かずに会話へ入れる口（持たない部品は省く）。端末への送信（sendText）とは別。
-   * 「列に入れた」と「届いた」を分けて返す。会話の id が分からない等で入れられなければ queued: false。投げない。
+   * 「列に入れた」と「届いた」を分けて返す。入れられなければ queued: false（reason に理由。center が預かって次の機会に呼び直す）。投げない。
    */
-  enqueueNotice?(input: { conversationId: string; text: string; home: AgentHome }): Promise<NoticeResult>;
+  enqueueNotice?(input: { conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult>;
 
   /** 起動の指示の長さの検査（OS の引数の上限など）。 */
   canPassPrompt(prompt: string, platform: NodeJS.Platform): boolean;

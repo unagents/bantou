@@ -7,6 +7,7 @@ export const CLAUDE_CAPABILITIES: AgentCapabilities = {
   backgroundCount: true,
   instructions: "every-launch",
   conversationId: "caller-assigned",
+  messenger: "in-session",
 };
 
 export const DEFAULT_AGENT: AgentId = "claude";
