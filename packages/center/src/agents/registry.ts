@@ -1,4 +1,7 @@
 import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
+import { CLAUDE_WORDING } from "./claude/wording.js";
+import { CODEX_WORDING } from "./codex/wording.js";
+import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
 
 export { CLAUDE_CAPABILITIES };
@@ -28,4 +31,10 @@ export function agentAvailability(id: AgentId): AgentAvailability {
 /** この版の center の部品（session ごとに保存されている agent から選ぶ。部品を足す所はここだけ）。 */
 export function createAdapters(claude: ClaudeAdapterDeps): Map<AgentId, InteractiveAgentAdapter> {
   return new Map<AgentId, InteractiveAgentAdapter>([["claude", createClaudeAdapter(claude)]]);
+}
+
+/** 部品ごとの語（部品を足す所はここだけ）。知らない id は claude（今の動き）。 */
+const WORDINGS: Record<AgentId, AgentWording> = { claude: CLAUDE_WORDING, codex: CODEX_WORDING };
+export function wordingFor(agent: string | undefined): AgentWording {
+  return (agent !== undefined ? WORDINGS[agent] : undefined) ?? CLAUDE_WORDING;
 }

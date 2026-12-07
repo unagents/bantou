@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { noticeText } from "../src/approval-notify.js";
-import { CODEX_WORDING } from "../src/agents/wording.js";
+import { CODEX_WORDING } from "../src/agents/codex/wording.js";
 import { buildSystemInstructions } from "../src/system-instructions.js";
 import { sleepAskText, SLEEP_ASK_TEXT } from "../src/resession.js";
 import { registerSessionTools } from "../src/tools.js";

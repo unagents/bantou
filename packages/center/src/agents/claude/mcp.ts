@@ -4,7 +4,7 @@
  */
 import { capSessionName } from "../../session-name.js";
 import { BANTOU_SERVER_KEY, MEMORY_SERVER_KEY, MESSENGER_SERVER_KEY, MESSENGER_VERSION } from "../../wrapper.js";
-import { CLAUDE_WORDING } from "../wording.js";
+import { CLAUDE_WORDING } from "./wording.js";
 import type { McpServerDef, SecretAlloc } from "../../mcp-server-def.js";
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

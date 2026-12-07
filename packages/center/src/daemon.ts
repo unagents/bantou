@@ -31,7 +31,7 @@ import { createSessionManager } from "./sessions.js";
 import { createMemoryFile } from "./memory-settings.js";
 import { takeLauncherKey } from "./launcher.js";
 import { backupFileOnce, createJsonListStore, createJsonObjectStore } from "./store.js";
-import { wordingFor } from "./agents/wording.js";
+import { wordingFor } from "./agents/registry.js";
 import { applicableParts, buildSystemInstructions, partLabel } from "./system-instructions.js";
 import { createCenterServer, createSessionMcpServer } from "./server.js";
 import { appVersion, packageVersion, UNKNOWN_VERSION } from "./version.js";

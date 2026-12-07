@@ -10,6 +10,7 @@
  * - transport は Streamable HTTP の stateless・JSON 応答の POST だけ（session・SSE は無い。http.ts が 1 リクエストごとに server と transport を作る）。
  * bantou は YAML の中身を解釈しない。
  */
+import { claudeAllowRule } from "./agents/claude/mcp.js";
 import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ErrorCode, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, McpError, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -92,7 +93,7 @@ export function applyOpenspec(
 ): void {
   if (!o.openspecUrl) return;
   mcp.servers[OPENSPEC_SERVER_KEY] = { type: "http", url: withSchemaSource(o.openspecUrl, o.schema?.url) };
-  const rule = `mcp__${OPENSPEC_SERVER_KEY}__*`;
+  const rule = claudeAllowRule(OPENSPEC_SERVER_KEY);
   if (!mcp.allow.includes(rule)) mcp.allow.push(rule);
 }
 

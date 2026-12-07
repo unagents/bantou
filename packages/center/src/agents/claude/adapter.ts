@@ -143,7 +143,8 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
       return { screen, source, refresh: async () => {}, promptDeliveredNow: p.delivered };
     },
 
-    sendText: (text) => ({ send: true, plan: { steps: [{ bytes: Buffer.from(text), delayAfterMs: 300 }, { bytes: Buffer.from("\r"), delayAfterMs: 0 }] } }),
+    // 本文は bracketed paste で 1 回の貼り付けとして入れ、Enter は 400ms 置いて別に送る（resession.ts の pasteInput・approval-notify.ts と同じ間隔と列。まだ本体はこの口を通っていない）
+    sendText: (text) => ({ send: true, plan: { steps: [{ bytes: Buffer.from(`\u001b[200~${text}\u001b[201~`), delayAfterMs: 400 }, { bytes: Buffer.from("\r"), delayAfterMs: 0 }] } }),
 
     canPassPrompt: (prompt, platform) => canPassPromptAsArg(prompt, platform),
 

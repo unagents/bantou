@@ -17,25 +17,5 @@ export interface AgentWording {
   note?: string;
 }
 
-export const CLAUDE_WORDING: AgentWording = {
-  name: "claude",
-  tool: (server, name) => `mcp__${server}__${name}`,
-  localSubagent: "ローカルのサブエージェント（Agent tool）",
-  background: "background 実行（Bash の run_in_background）",
-  continueWord: "--continue",
-};
-
-/** codex の MCP の道具名は、server 名と道具名の `-` が `_` になる。 */
-export const CODEX_WORDING: AgentWording = {
-  name: "codex",
-  tool: (server, name) => `mcp__${server.replaceAll("-", "_")}__${name.replaceAll("-", "_")}`,
-  localSubagent: "codex のサブエージェント",
-  background: "codex の裏の command",
-  continueWord: "resume",
-  note: "bantou の道具は、最初の一覧に出ない事がある。探してから使う。",
-};
-
-/** エージェントの id の語。知らない id は claude（今の動き）。 */
-export function wordingFor(agent: string | undefined): AgentWording {
-  return agent === "codex" ? CODEX_WORDING : CLAUDE_WORDING;
-}
+/** 既定（claude）の語。部品を選ばない文面の既定。語そのものは agents/claude/wording.ts が持つ。 */
+export { CLAUDE_WORDING } from "./claude/wording.js";
