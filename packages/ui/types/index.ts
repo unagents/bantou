@@ -156,7 +156,7 @@ export interface SessionPathHints {
 export interface ProjectSettings {
   /** Appended to master-cap's system prompt (`claude --append-system-prompt`). */
   instructions?: string | null;
-  /** Folders master-cap may read and edit besides its own (`claude --add-dir`, one per entry; absolute paths on the center's host). */
+  /** Folders master-cap may read and edit besides its own (absolute paths on the center's host). Skills, commands, and agents in their `.claude` load too. */
   addDirs?: string[] | null;
   /** The body (markdown) of claude's output style: the center writes it into the session's folder and selects it with `--settings`. A session's value replaces the center-wide one. */
   outputStyle?: string | null;

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { SESSION_INSTRUCTIONS_MAX } from "./config.js";
 import { memoryDefIssues, memoryDefOf, type McpServerDef } from "./mcp-server-def.js";
 
-/** 参照フォルダ（`--add-dir`）の最大数（1 つの設定あたり）。 */
+/** 参照フォルダの最大数（1 つの設定あたり）。 */
 export const ADD_DIRS_MAX = 20;
 /** session が使う server の指定（`servers`）の最大数（1 つの設定あたり）。 */
 export const SERVERS_MAX = 50;
@@ -37,7 +37,7 @@ export interface MemorySetting {
 export interface ProjectSettings {
   /** master-cap の追加指示。起動のたびに `--append-system-prompt <値>` で渡す。 */
   instructions?: string;
-  /** master-cap が参照してよいフォルダ（絶対パス）。起動のたびに 1 つずつ `--add-dir <path>` で渡す。 */
+  /** master-cap が参照してよいフォルダ（絶対パス）。起動のたびに `--settings` の permissions.additionalDirectories で渡す。中の skill などは `--plugin-dir`（reference-plugins.ts）。 */
   addDirs?: string[];
   /**
    * claude の output style の本文（markdown）。起動のたびに session のフォルダの `.claude/output-styles/bantou.md` に書き、
@@ -391,7 +391,7 @@ export function readSettings(raw: unknown): ProjectSettings {
   return out;
 }
 
-/** center 共通と session の参照フォルダを 1 つにする（共通が先、重複は除く）。`--add-dir` に 1 つずつ渡す。 */
+/** center 共通と session の参照フォルダを 1 つにする（共通が先、重複は除く）。 */
 export function composeAddDirs(common: ProjectSettings | undefined, own: ProjectSettings | undefined): string[] {
   return uniqueDirs([...(readSettings(common).addDirs ?? []), ...(readSettings(own).addDirs ?? [])]);
 }

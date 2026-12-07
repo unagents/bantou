@@ -22,6 +22,7 @@ import { watchParent } from "./parent-watch.js";
 import { createRemoteManager } from "./remotes.js";
 import { createWorkerTracker, workerTokenOf, workerWsUrl } from "./worker-ws.js";
 import { centerEndpointOf } from "./center-endpoint.js";
+import { createReferencePlugins, REFERENCE_PLUGINS_DIR } from "./reference-plugins.js";
 import { createRemoteControlSupervisor } from "./remote-control.js";
 import { createContextUsageTracker } from "./context-usage.js";
 import { createLoginFlow } from "./login.js";
@@ -134,6 +135,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     log,
     claude,
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
+    referencePlugins: createReferencePlugins(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR), log),
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
     inputLock,
   });
