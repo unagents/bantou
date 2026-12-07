@@ -1,0 +1,458 @@
+import assert from "node:assert/strict";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { test, type TestContext } from "node:test";
+import { reduceActivity, viewOf, type ActivityState } from "../src/agents/activity.js";
+import { createCodexMerge, MISMATCH_GRACE_MS } from "../src/agents/codex/merge.js";
+import { parseCodexOsc } from "../src/agents/codex/osc.js";
+import { createCodexSignals } from "../src/agents/codex/signals.js";
+import type { AgentEvent } from "../src/agents/types.js";
+import { brief, loadScene, replay, sceneNames, type CodexScene, type Replayed } from "./helpers/codex-replay.js";
+
+// --- 実物の場面（材料は test/fixtures/codex）---------------------------------------------------------------------------
+
+const START = "ready | background 0/0 | conversation A | turn-started";
+const PLAIN = 'turn-ended complete "plain answer"';
+/** 場面ごとの event の列。使用量は使った数だけ、会話の id は出た順に A・B と書く。 */
+const SCENES: Record<string, string> = {
+  turn: `${START} | usage 1034 | usage 1234 | turn-ended complete "turn answer" | turn-started | ${PLAIN}`,
+  "permission-allow": `${START} | awaiting-user permission | awaiting-cleared | usage 1034 | usage 1234 | turn-ended complete "perm answer"`,
+  "permission-deny": `${START} | awaiting-user permission | awaiting-cleared | usage 1034 | turn-ended aborted null | turn-started | usage 1234 | ${PLAIN}`,
+  question: `${START} | awaiting-user question | awaiting-cleared | usage 1034 | usage 1234 | turn-ended complete "ask answer"`,
+  // 計画の後の「実行するか」の選択は、端末の列には done と出る。貼り付けて Enter を送ると、実行を選んでしまう
+  plan: `${START} | usage 1234 | turn-ended complete null | awaiting-user plan | turn-started | turn-ended complete "<proposed_plan>\\n# Plan\\n- step one\\n</proposed_plan>"`,
+  interrupt: `${START} | turn-ended aborted null`,
+  "error-429": `${START} | turn-ended error response_too_many_failed_attempts:429`,
+  "error-401": `${START} | turn-ended error http_connection_failed:401`,
+  "error-limit": `${START} | turn-ended error usage_limit_exceeded`,
+  background: `${START} | usage 1034 | background 0/1 | usage 1234 | turn-ended complete "bg answer" | background 0/0 | turn-started | ${PLAIN}`,
+  // 待っている command を中断すると、command は裏で動き続ける。終わりの行が出るまで数は分からない
+  "background-interrupt": `${START} | usage 1034 | background 0/null | turn-ended aborted null | background 0/0 | turn-started | usage 1234 | ${PLAIN}`,
+  "background-compact": `${START} | usage 1034 | background 0/1 | usage 1234 | turn-ended complete "bg answer" | turn-started | usage 7345 | turn-ended complete null | background 0/0`,
+  subagent: `${START} | usage 1034 | background 1/0 | usage 1234 | turn-ended complete "spawn answer" | background 0/0 | turn-started | ${PLAIN}`,
+  "subagent-background": `${START} | usage 1034 | background 1/0 | usage 1234 | turn-ended complete "spawnbg answer" | background 1/1 | background 0/1 | background 0/0`,
+  "subagent-v2": `${START} | usage 1034 | background 1/0 | background 0/0 | background 1/0 | usage 1234 | turn-ended complete "v2 answer" | background 0/0`,
+  "subagent-view": `${START} | usage 1034 | background 1/0 | usage 1234 | turn-ended complete "spawn answer" | background 0/0`,
+  compact: `${START} | usage 250034 | turn-ended complete "full answer" | turn-started | usage 7253 | turn-ended complete null | turn-started | usage 1234 | ${PLAIN}`,
+  "compact-auto": `${START} | usage 250034 | turn-ended complete "full answer" | turn-started | usage 7266 | usage 1234 | ${PLAIN}`,
+  new: `${START} | usage 1234 | ${PLAIN} | conversation B | usage null | turn-started | usage 1034 | usage 1234 | turn-ended complete "turn answer"`,
+  // 前の会話の裏の command は、/new の後も動き続ける
+  "new-background": `${START} | usage 1034 | background 0/1 | usage 1234 | turn-ended complete "bg answer" | background 0/0 | conversation B | usage null | turn-started | usage 1234 | ${PLAIN}`,
+  // 前の発言に戻ってやり直すと、同じ会話の id の新しい file に続く
+  rewind: `${START} | usage 1234 | ${PLAIN} | turn-started | ${PLAIN} | turn-started | ${PLAIN}`,
+  queue: `${START} | usage 1234 | turn-ended complete "short answer" | turn-started | ${PLAIN}`,
+  shell: `${START} | usage 1234 | ${PLAIN} | turn-started | turn-ended complete null`,
+  quit: `${START} | usage 1234 | ${PLAIN}`,
+  trust: `screen-block trust startup/trust | ${START} | usage 1234 | ${PLAIN}`,
+  update: "screen-block update startup/update | ready | background 0/0",
+  resume: `ready | background 0/0 | conversation A | usage 1234 | turn-started | ${PLAIN}`,
+  switch: `${START} | usage 1234 | ${PLAIN} | conversation B | usage null | usage 1234 | turn-started | usage 1034 | usage 1234 | turn-ended complete "turn answer"`,
+  "no-login": "",
+};
+
+const named = (r: Replayed): string => {
+  const ids = [...new Set(r.events.flatMap((e) => (e.type === "conversation" ? [e.conversationId] : [])))];
+  return r.briefs.map((b) => ids.reduce((s, id, i) => s.replace(id, "ABC"[i]!), b).replace(/^usage (\w+)\/.*/, "usage $1")).join(" | ");
+};
+/** b が、a から途中の状態を抜いただけの列か（行き来が増えていない）。 */
+const skips = (a: string[], b: string[]): boolean => {
+  let i = 0;
+  for (const s of b) {
+    while (i < a.length && a[i] !== s) i++;
+    if (i++ >= a.length) return false;
+  }
+  return true;
+};
+
+test("場面: 材料の全部に、event の列の期待がある", () => {
+  assert.deepEqual(sceneNames(), Object.keys(SCENES).sort());
+  for (const n of sceneNames()) assert.equal(loadScene(n).codex, "codex-cli 0.174.0");
+});
+
+for (const [name, expected] of Object.entries(SCENES)) {
+  test(`場面 ${name}: event の列`, async () => {
+    const r = await replay(loadScene(name));
+    assert.equal(named(r), expected);
+    assert.deepEqual(r.logs, []);
+    for (let i = 1; i < r.events.length; i++) assert.ok(r.events[i]!.at >= r.events[i - 1]!.at, "at が戻らない");
+  });
+
+  test(`場面 ${name}: 端末と記録のどちらが遅れても、どこで分かれて届いても、作業状態が行き来しない`, async () => {
+    const scene = loadScene(name);
+    const base = await replay(scene);
+    const turns = (r: Replayed): string[] => r.briefs.filter((b) => /^(turn-|conversation|unknown|screen-block)/.test(b));
+    for (const v of [{ phase: 70 }, { phase: 150 }, { split: 1 }, { split: 11 }, { recordDelay: 500 }, { recordDelay: 1400 }, { ttyDelay: 500 }, { ttyDelay: 1400 }]) {
+      const r = await replay(scene, v);
+      const label = `${JSON.stringify(v)}: ${r.activity.join(" > ")}`;
+      assert.deepEqual(turns(r), turns(base), label);
+      assert.ok(skips(base.activity, r.activity), `${label}（元: ${base.activity.join(" > ")}）`);
+      assert.equal(r.activity.at(-1), base.activity.at(-1), label);
+      assert.deepEqual(r.background, base.background, label);
+    }
+  });
+}
+
+test("場面: 許可待ちと質問の間は needs-input。答えると working に戻り、終わると idle", async () => {
+  for (const n of ["permission-allow", "question"]) assert.deepEqual((await replay(loadScene(n))).activity, ["unknown", "idle", "working", "needs-input", "working", "idle"], n);
+  assert.deepEqual((await replay(loadScene("plan"))).activity, ["unknown", "idle", "working", "needs-input", "working", "idle"]);
+});
+
+test("場面: 会話の id を渡した再開でも同じ。題名が出なくても結べる", async () => {
+  const scene = loadScene("resume");
+  const conversationId = /rollout-.{19}-(.{36})/.exec(scene.files[0]!.path)![1]!;
+  // id が先に分かるので、画面が出る前に結べる
+  const expected = `conversation A | usage 1234 | ready | background 0/0 | turn-started | ${PLAIN}`;
+  assert.equal(named(await replay(scene, { conversationId })), expected);
+  assert.equal(named(await replay(scene, { conversationId, tty: (s) => s.replace(/\x1b\]0;[^\x07]*\x07/g, "") })), expected);
+});
+
+test("場面: 渡した指示が記録に出たら、prompt-delivered を 1 回出す。同じでなければ出さない", async () => {
+  const count = async (prompt: string): Promise<number> => (await replay(loadScene("turn"), { prompt })).briefs.filter((b) => b === "prompt-delivered").length;
+  assert.equal(await count(" T-turn go\n"), 1);
+  assert.equal(await count("T-turn"), 0);
+});
+
+// --- 読めない時は「分からない」 ---------------------------------------------------------------------------------------
+
+const renamed = (from: string) => (l: Record<string, unknown>): string => JSON.stringify(l).replaceAll(`"${from}"`, '"from_the_future"');
+const noOsc = (s: string): string => s.replaceAll("]7501;", "]7599;");
+
+test("読めない時: turn の始まりと終わりの行の形が変わったら、待機中ではなく unknown", async () => {
+  const r = await replay(loadScene("subagent"), { line: (l) => renamed("task_started")(JSON.parse(renamed("task_complete")(l)) as typeof l) });
+  assert.deepEqual(r.activity, ["unknown", "idle", "unknown"]);
+  assert.ok(r.briefs.includes("unknown no-turn"));
+  assert.equal(r.logs.length, 1);
+  assert.doesNotMatch(r.logs.join(), /answer|T-/);
+});
+
+test("読めない時: 終わりの行の形だけが変わったら、作業中のままにせず unknown。次の turn でまた分かる", async () => {
+  const r = await replay(loadScene("turn"), { line: renamed("task_complete") });
+  assert.deepEqual(r.activity, ["unknown", "idle", "working", "unknown", "working", "unknown"]);
+  assert.equal(r.logs.length, 1);
+});
+
+test("読めない時: 全部の行が壊れている・記録が出来ない・題名に id が無い時も unknown", async () => {
+  for (const opts of [{ line: () => "{broken" }, { line: () => null }, { tty: (s: string) => s.replaceAll(" | ", " / x") }]) assert.deepEqual((await replay(loadScene("background"), opts)).activity, ["unknown", "idle", "unknown"], JSON.stringify(Object.keys(opts)));
+});
+
+test("読めない時: 分からない間の許可待ちは出し、済んだら unknown に戻る", async () => {
+  const r = await replay(loadScene("permission-allow"), { line: () => null });
+  assert.deepEqual(r.activity, ["unknown", "idle", "needs-input", "unknown"]);
+  assert.ok(!r.briefs.includes("awaiting-cleared")); // 出すと待機中に見える
+});
+
+test("読めない時: 端末の状態の列が出なくても、記録だけで turn が分かる。何も出なければ event は無い", async () => {
+  assert.deepEqual((await replay(loadScene("turn"), { tty: noOsc })).activity, ["unknown", "working", "idle", "working", "idle"]);
+  assert.deepEqual((await replay(loadScene("turn"), { tty: () => "" })).briefs, []);
+});
+
+test("知らない行が混ざっても、event の列は変わらない", async () => {
+  const noisy = (l: Record<string, unknown>): string => [JSON.stringify(l), "{broken", "", JSON.stringify({ timestamp: l.timestamp, type: "event_msg", payload: { type: "from_the_future", turn_id: "x" } }), '{"type":7}', "null"].join("\n");
+  for (const n of ["turn", "subagent-background", "rewind"]) assert.equal(named(await replay(loadScene(n), { line: noisy })), SCENES[n], n);
+});
+
+// --- 端末と記録の合わせ方 ---------------------------------------------------------------------------------------------
+
+const T0 = 1_000_000;
+/** merge に 1 つずつ渡し、出た event と作業状態を見る。 */
+function merged() {
+  const m = createCodexMerge();
+  let state: ActivityState | null = null;
+  const apply = (es: AgentEvent[]): string => {
+    state = reduceActivity(state, es, T0).state;
+    return es.map(brief).join(" | ");
+  };
+  return {
+    osc: (body: string, at = 0) => apply(m.screen(parseCodexOsc(`7501;${body}`)!, T0 + at)),
+    started: (at = 0) => apply(m.record({ type: "turn-started", at: T0 + at })),
+    ended: (at = 0) => apply(m.record({ type: "turn-ended", at: T0 + at, outcome: "complete", lastMessage: "x" })),
+    background: (subagents: number | null, tasks: number | null, at = 0) => apply(m.background({ subagents, tasks }, T0 + at)),
+    check: (at: number, view: "same" | "subagent" | "other" = "same") => m.check(T0 + at, view),
+    activity: () => viewOf(state).activity,
+  };
+}
+const ENDED = 'turn-ended complete "x"';
+
+test("合わせ方: done の後に入力して idle に戻っても、event は出ない。idle で turn を終わらせない", () => {
+  const m = merged();
+  m.osc("state=idle");
+  m.started(1);
+  assert.equal(m.osc("state=working", 2), "");
+  assert.equal(m.osc("state=idle", 3), "");
+  assert.equal(m.activity(), "working");
+  assert.equal(m.ended(4), ENDED);
+  assert.equal(m.osc("state=done", 5), "");
+  assert.equal(m.osc("state=idle", 6), "");
+  assert.equal(m.activity(), "idle");
+});
+
+test("合わせ方: 許可待ちが記録の turn より先に届いても、needs-input のまま動かない", () => {
+  const m = merged();
+  assert.equal(m.osc("state=blocked:kind=permission", 5), "ready | background 0/0 | awaiting-user permission");
+  assert.equal(m.osc("state=blocked:kind=permission", 6), "");
+  assert.equal(m.started(1), "turn-started | awaiting-user permission");
+  assert.equal(m.activity(), "needs-input");
+  assert.equal(m.osc("state=working", 7), "awaiting-cleared");
+  assert.equal(m.activity(), "working");
+});
+
+test("合わせ方: 返事が済んで作業に戻ったのに記録の turn がまだ無い間は、待機中にしない", () => {
+  const m = merged();
+  m.osc("state=blocked:kind=question", 5);
+  assert.equal(m.osc("state=working", 6), "");
+  assert.equal(m.activity(), "needs-input");
+  assert.equal(m.started(1), "turn-started");
+  assert.equal(m.activity(), "working");
+});
+
+test("合わせ方: turn が終わっても質問が残っていれば needs-input。画面が閉じたら idle", () => {
+  const m = merged();
+  m.started(1);
+  m.osc("state=blocked:kind=question", 2);
+  assert.equal(m.ended(1), `${ENDED} | awaiting-user question`);
+  assert.equal(m.activity(), "needs-input");
+  assert.equal(m.osc("state=idle", 3), "awaiting-cleared");
+  assert.equal(m.activity(), "idle");
+});
+
+test("合わせ方: 起動の確認は screen-block。閉じるまで準備完了にしない。知らない確認も id を付けて出す", () => {
+  const m = merged();
+  assert.equal(m.osc("state=blocked:kind=permission:id=startup/hooks"), "screen-block unknown startup/hooks");
+  assert.equal(m.osc("state=blocked:kind=permission:id=startup/hooks"), "");
+  assert.equal(m.osc("state=idle:app=codex"), "");
+  assert.equal(m.activity(), "unknown");
+  assert.equal(m.osc("state=clear:id=startup/hooks"), "ready | background 0/0");
+  assert.equal(m.osc("state=blocked:kind=auth"), "awaiting-user unknown");
+});
+
+test("合わせ方: 食い違いは、続いた時だけ 1 回知らせる。記録の turn で元に戻る", () => {
+  const m = merged();
+  m.osc("state=working", 0);
+  assert.equal(m.check(0), null);
+  assert.equal(m.check(MISMATCH_GRACE_MS - 1), null);
+  assert.equal(m.check(MISMATCH_GRACE_MS), "no-turn");
+  assert.equal(m.check(MISMATCH_GRACE_MS * 2), null);
+  assert.equal(m.background(1, 0, 5000), ""); // 数だけ出すと、待機中に見える
+  assert.equal(m.started(1), "turn-started | background 1/0");
+  m.osc("state=done", 6000);
+  assert.equal(m.check(6000, "subagent"), null);
+  assert.equal(m.check(20_000, "subagent"), null); // subagent の画面の状態は、会話の物ではない
+  assert.equal(m.check(20_000), null);
+  assert.equal(m.check(20_000 + MISMATCH_GRACE_MS), "no-end");
+  assert.equal(m.ended(1), `${ENDED} | background 1/0`);
+});
+
+test("合わせ方: 記録が読めなくても、許可待ちの間は needs-input のまま。済んだ後に分からなくなる", () => {
+  for (const after of ["working", "done"]) {
+    const m = merged();
+    m.osc("state=working", 0);
+    assert.equal(m.check(0), null);
+    m.osc("state=blocked:kind=permission", 100);
+    assert.equal(m.check(60_000), null);
+    assert.equal(m.osc(`state=${after}`, 60_100), "");
+    assert.equal(m.activity(), "needs-input");
+    assert.equal(m.check(60_200), "no-turn");
+  }
+});
+
+test("合わせ方: 分からない間の許可待ちが済んだら、分からない事をもう一度知らせる", () => {
+  const m = merged();
+  m.osc("state=working", 0);
+  m.check(0);
+  assert.equal(m.check(MISMATCH_GRACE_MS), "no-turn");
+  assert.equal(m.osc("state=blocked:kind=permission", 3000), "awaiting-user permission");
+  assert.equal(m.check(3100), null);
+  assert.equal(m.osc("state=done", 4000), "");
+  assert.equal(m.check(4100), "no-turn");
+  assert.equal(m.check(4200), null);
+});
+
+test("合わせ方: 端末の列より先に記録で終わった短い turn を、食い違いと見ない", () => {
+  const m = merged();
+  m.osc("state=idle");
+  m.started(10);
+  m.ended(30);
+  m.osc("state=working", 40);
+  m.osc("state=error", 50);
+  assert.equal(m.check(100), null);
+  assert.equal(m.check(60_000), null);
+});
+
+// --- 記録の読み手 -----------------------------------------------------------------------------------------------------
+
+const DAY0 = Date.parse("2026-01-02T03:04:05.000Z");
+const [A, B, KID] = [1, 2, 3].map((n) => `019b7ca9-8d38-700${n}-8000-0000${n}0000000`) as [string, string, string];
+
+/** 記録と題名を手で書く。clock を渡すと、その時計で、poll した時だけ読む。 */
+function stage(t: TestContext, clock?: { ms: number }) {
+  const dir = mkdtempSync(join(tmpdir(), "codex-stage-"));
+  const now = (): number => (clock ? DAY0 + clock.ms : Date.now());
+  const s = createCodexSignals({ host: { log: () => {} }, now, intervalMs: clock ? 2 ** 30 : 5 });
+  t.after(() => {
+    s.source.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const seen: string[] = [];
+  const write = (id: string, payload: object): void => {
+    const path = join(dir, "sessions/2026/01/02", `rollout-2026-01-02T03-04-05-${id}.jsonl`);
+    mkdirSync(dirname(path), { recursive: true });
+    appendFileSync(path, `${JSON.stringify({ timestamp: new Date(now()).toISOString(), type: "history_mode" in payload ? "session_meta" : "event_msg", payload })}\n`);
+  };
+  return {
+    s,
+    seen,
+    open: (id: string, subagent = false) => write(id, { id, history_mode: "paginated", ...(subagent ? { thread_source: "subagent" } : {}) }),
+    started: (id: string, turn: string) => write(id, { type: "task_started", turn_id: turn }),
+    ended: (id: string, turn: string) => write(id, { type: "task_complete", turn_id: turn, last_agent_message: turn }),
+    agentCall: (id: string, tool: string, to: string) => write(id, { type: "item_completed", item: { type: "CollabAgentToolCall", tool, status: "completed", receiver_thread_ids: [to] } }),
+    title: (id: string) => s.screen.feed({ raw: Buffer.from(`\x1b]0;Ready | ${id.slice(0, 29)}...\x07`), text: "" }, now()),
+    start: (onEvent = (e: AgentEvent) => void seen.push(brief(e))) => s.source.start({ session: "s", cwd: "/", home: { id: "d", env: {}, dir }, launchedAt: now() - 1000, conversationId: A, onEvent }),
+    /** 前に見た後に出た event。 */
+    next: async () => {
+      await s.poll();
+      return seen.splice(0).join(" | ");
+    },
+    until: async (n: number): Promise<void> => {
+      for (let i = 0; i < 400 && seen.length < n; i++) await sleep(5);
+    },
+  };
+}
+
+test("読み手: 会話を移る時、前の会話の最後に書かれた終わりを落とさない", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  assert.equal(await g.next(), `conversation ${A} | ready | background 0/0 | turn-started`);
+  clock.ms += 100;
+  g.ended(A, "a");
+  g.title(B);
+  g.open(B);
+  g.started(B, "b");
+  assert.equal(await g.next(), `turn-ended complete "a" | conversation ${B} | usage null/null null% | turn-started`);
+});
+
+test("読み手: 移った後も、前の会話で動いている subagent を数える。戻ったら、続きから読む", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.open(KID, true);
+  g.started(A, "a");
+  g.agentCall(A, "spawn_agent", KID);
+  g.started(KID, "k");
+  g.ended(A, "a");
+  assert.match(await g.next(), /background 1\/0 \| turn-ended complete "a"$/);
+  g.title(B);
+  g.open(B);
+  assert.equal(await g.next(), `conversation ${B} | usage null/null null%`);
+  clock.ms += 60_000;
+  g.ended(KID, "k");
+  assert.equal(await g.next(), "background 0/0");
+  g.title(A);
+  g.started(A, "a2");
+  assert.equal(await g.next(), `conversation ${A} | usage null/null null% | turn-started`);
+});
+
+test("読み手: 移った先で turn が動いていなければ、前の会話の turn を裏の作業に数える", async (t) => {
+  const g = stage(t, { ms: 0 });
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  await g.next();
+  g.title(B);
+  g.open(B);
+  assert.equal(await g.next(), `conversation ${B} | usage null/null null% | turn-ended aborted null | background 1/0`);
+  g.ended(A, "a");
+  assert.equal(await g.next(), "background 0/0");
+});
+
+test("読み手: 子の turn を先に読んだ後に指示の行が来ても、終わった子を数え続けない", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.open(KID, true);
+  g.started(A, "a");
+  g.agentCall(A, "spawn_agent", KID);
+  g.started(KID, "k1");
+  assert.match(await g.next(), /background 1\/0$/);
+  g.ended(KID, "k1");
+  g.started(KID, "k2");
+  assert.equal(await g.next(), "");
+  clock.ms += 200;
+  g.agentCall(A, "send_input", KID);
+  assert.equal(await g.next(), "");
+  g.ended(KID, "k2");
+  assert.equal(await g.next(), "background 0/0");
+});
+
+test("読み手: 始めたはずの子の記録が見つからなければ、数は分からない。見つかれば分かる", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.start();
+  g.open(A);
+  g.started(A, "a");
+  g.agentCall(A, "spawn_agent", KID);
+  assert.match(await g.next(), /background 1\/0$/);
+  clock.ms += 6000;
+  assert.equal(await g.next(), "background null/0");
+  g.open(KID, true);
+  g.started(KID, "k");
+  g.ended(KID, "k");
+  clock.ms += 6000;
+  assert.equal(await g.next(), "background 0/0");
+});
+
+test("読み手: start の後、自分で読み続ける。stop の後は、読まず・出さず、何度呼んでもよい", async (t) => {
+  const g = stage(t);
+  g.start();
+  await sleep(20); // 記録は後から出来る
+  g.open(A);
+  g.title(A);
+  await g.until(1);
+  g.started(A, "a");
+  await g.until(4);
+  g.ended(A, "a");
+  await g.until(5);
+  assert.deepEqual(g.seen, [`conversation ${A}`, "ready", "background 0/0", "turn-started", 'turn-ended complete "a"']);
+  g.s.source.ingest("hook", { broken: true });
+  g.s.source.stop();
+  g.s.source.stop();
+  g.started(A, "b");
+  await sleep(60);
+  await g.s.poll();
+  assert.equal(g.seen.length, 5);
+});
+
+test("読み手: 受け手が event の中で stop しても、残りを出さない", async (t) => {
+  const g = stage(t);
+  g.open(A);
+  g.started(A, "a");
+  g.ended(A, "a");
+  g.start((e) => {
+    g.seen.push(brief(e));
+    if (e.type === "ready") g.s.source.stop();
+  });
+  await g.until(2);
+  await sleep(40);
+  assert.deepEqual(g.seen, [`conversation ${A}`, "ready"]);
+});
+
+test("材料: 期待した以外の端末の文字・path・codex の文が残っていない", () => {
+  const allowed = /^(<removed>|T-[\w-]+( \w+)+|\w+ answer|Implement the plan\.|<proposed_plan>[\s\S]*|# Plan[\s\S]*|Process running with session ID \d+|codex-cli [\d.]+|[\w./:+-]*)$/;
+  const walk = (v: unknown, where: string): void => {
+    if (typeof v === "string") assert.match(v, allowed, where);
+    else if (typeof v === "object" && v !== null) for (const [k, x] of Object.entries(v)) walk(x, `${where}.${k}`);
+  };
+  for (const n of sceneNames()) {
+    const s: CodexScene = loadScene(n);
+    walk(s.files, n);
+    const text = Buffer.from(s.tty.map(([, x]) => x).join(""), "latin1").toString("utf8");
+    const plain = text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[P_^X][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]/g, "");
+    assert.match(plain, /^[x・\s\x00-\x1f\x7f]*$/, n);
+  }
+});
