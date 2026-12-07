@@ -26,7 +26,8 @@ import {
   TEXT_WINDOW,
   windowConnected,
 } from "./wrapper.js";
-import { canPassPromptAsArg, snapshotTranscripts, transcriptDir, TRUST_PROMPT_DROPS, TRUST_PROMPT_TEXT, watchPromptSent, type PromptWatch } from "./startup-prompt.js";
+import { canPassPromptAsArg, PROMPT_POLL_MS, PROMPT_POLL_SLOW_MS, promptWritten, SETUP_SCREENS, snapshotTranscripts, transcriptDir, watchPromptSent, type PromptWatch } from "./startup-prompt.js";
+import type { StartupOutcome } from "./startup-input.js";
 import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "./output-style.js";
 import { MCP_KEY_ENV_PREFIX, MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
@@ -139,10 +140,11 @@ export interface RemoteControlSupervisor {
   /**
    * 起動する。resume: true なら `--continue` で前回の会話に復帰を試み、接続前に早期終了したら素の起動へ fallback する
    * （claude は約 4 時間以内の記録が無いと --continue で error exit する）。
-   * prompt: この起動で渡す指示（wrapper 起動のみ。claude の引数の最後に `-- <指示文>`）。この 1 回の起こしだけ有効で、
-   * --continue の失敗で素の起動へ切り替わる時は（まだ送られていなければ）引き継ぐ。自動の再起動・次の start には付かない。
+   * prompt: この起動で渡す指示（wrapper 起動のみ。claude の引数の最後に `-- <指示文>`）。transcript に書かれるまで有効で、
+   * 書かれる前に claude が終わった時の自動の再起動と、--continue の失敗で素の起動へ切り替わる時は、同じ指示を引き継ぐ（同じ会話の指定で起こす）。
+   * 書かれた後の再起動・止めた後の start には付かない。
    * 本文は status・log・error に出さない。引数で渡せない長さ（canPassPromptAsArg）の時は起動せず error にする。
-   * 渡した指示が送られた（transcript に書かれた）と知ると、inputLock を "released" で解く。
+   * 渡した指示が送られた（transcript に書かれた）と知ると、inputLock を "released" で解く。渡ったかの結果は onPromptOutcome で 1 回だけ知らせる。
    */
   start(project: string, opts?: { resume?: boolean; prompt?: string }): Promise<RcStatus>;
   /**
@@ -230,8 +232,15 @@ export const LOGIN_INVALID_CODE_TEXT = "Invalid code";
 export const AUTH_TAIL = 400;
 /** 指示の各行を伏せる時の、行の最短の長さ（文字）。これより短い行は普通の文と区別できないので伏せない。 */
 export const PROMPT_LINE_SCRUB_MIN_CHARS = 8;
-/** login・信頼の確認で解けた後、指示が書かれるのを待つ期限（ms）。 */
+/**
+ * 入力の停止が解けた後（60 秒・login・確認の画面に返事をした後）、指示が書かれるのを待つ期限（ms）。claude が動き続けていてこの間書かれなければ、渡ったか分からない（unknown）とする。
+ * 確認の画面（SETUP_SCREENS）で止まっている間は数えない（指示がまだ送られていない事が分かっている）。
+ */
 export const PROMPT_WATCH_GRACE_MS = 10 * 60_000;
+/** remote-control が有効になった時の表示。字抜けを許して照合する（URL も空白も欠けて描かれ、完全一致では拾えない事が在る）。 */
+export const CONNECTED_TEXT = "/remote-control is active";
+/** CONNECTED_TEXT の照合で許す字抜け。 */
+export const CONNECTED_DROPS = 2;
 /** 認証 URL の照合に残す直近の text（文字数）。URL は 500 文字前後で、TUI の折返しで複数チャンクに分かれる。 */
 export const LOGIN_URL_TAIL = 2048;
 
@@ -338,6 +347,19 @@ interface Entry {
   memory: MemorySetting | null;
   /** この起こしの起動の指示の検知。止めるのは、見つかった・子の終了・stop・次の launch。 */
   promptWatch: PromptWatch | null;
+  /** まだ渡ったと分からない起動の指示。結果（released / failed / unknown）が決まったら null。claude が終わって起こし直す間も持つ。 */
+  prompt: PendingPrompt | null;
+}
+
+/** 起動の指示と、それを渡した起動の形（起こし直す時に同じ形を使う）。 */
+interface PendingPrompt {
+  text: string;
+  /** `--continue` を付けて渡したか（引継ぎは新しい会話、app 再起動の確認は元の会話）。 */
+  useContinue: boolean;
+  fallback: boolean;
+  /** transcript の dir と、起こす直前の大きさ。 */
+  dir: string;
+  before: Map<string, number>;
 }
 
 /** wrapper 経由の起動に必要なもの。 */
@@ -414,9 +436,16 @@ export function createRemoteControlSupervisor(opts: {
   onAuthChange?: (project: string, status: RcStatus) => void;
   /**
    * 起動直後の入力の停止（input-lock）。claude の終了・error・停止・削除・login が要る状態・起動の指示が送られた（released）・
-   * 信頼の確認の画面が出た（trust）で解く。--continue の失敗で素の起動へ切り替える時は解かず、60 秒を数え直す。省略時は何もしない。
+   * 信頼の確認・参照フォルダの確認の画面が出た（trust）で解く。--continue の失敗で素の起動へ切り替える時と、指示が書かれる前に終わって
+   * 同じ指示で起こし直す時は解かず、60 秒を数え直す（確認の画面で解けていた時は、起こし直す時に止め直す）。省略時は何もしない。
    */
-  inputLock?: Pick<InputLock, "unlock" | "rearm" | "isLocked">;
+  inputLock?: Pick<InputLock, "lock" | "unlock" | "rearm" | "isLocked">;
+  /**
+   * 起動の指示（start の prompt）が渡ったかの結果。1 つの指示に 1 回だけ。
+   * released = transcript に書かれた / failed = 書かれないまま claude が動かなくなった（起動の失敗・再起動の上限・停止・削除）/ unknown = 動き続けているのに PROMPT_WATCH_GRACE_MS の間書かれない。
+   * center の終了（shutdown）で止める時の failed は知らせない（次の center が、保存した記録から続ける）。
+   */
+  onPromptOutcome?: (project: string, outcome: StartupOutcome) => void;
 }): RemoteControlSupervisor {
   const { config, log } = opts;
   const spawnImpl: SpawnImpl = opts.spawnImpl ?? ((c, a, o) => nodeSpawn(c, a, o) as unknown as ChildLike);
@@ -461,6 +490,7 @@ export function createRemoteControlSupervisor(opts: {
       outputStyle,
       memory,
       promptWatch: null,
+      prompt: null,
   });
   for (const p of config.projects) entries.set(p.name, newEntry(p));
 
@@ -501,11 +531,29 @@ export function createRemoteControlSupervisor(opts: {
     return true;
   };
 
+  let closing = false;
+
+  /** 起動の指示の結果を決める（1 つの指示に 1 回だけ）。 */
+  const settlePrompt = (e: Entry, outcome: StartupOutcome): void => {
+    if (!e.prompt) return;
+    e.prompt = null;
+    e.promptWatch?.stop();
+    e.promptWatch = null;
+    if (outcome === "released") opts.inputLock?.unlock(e.project.name, "released");
+    if (outcome === "failed" && closing) return;
+    opts.onPromptOutcome?.(e.project.name, outcome);
+  };
+  /** claude が終わった時の最後の確かめ: 記録に書かれていれば渡し終え（poll の間に合わなかった分・終わる時に書き出された分）。 */
+  const checkPromptAtExit = (e: Entry): void => {
+    if (e.prompt && promptWritten(e.prompt.dir, e.prompt.text, e.prompt.before)) settlePrompt(e, "released");
+  };
+
   /** 子プロセスを 1 本起動して監視を付ける。 */
   const launch = (e: Entry, useContinue: boolean, fallback = false, prompt = ""): void => {
     const name = e.project.name;
     e.promptWatch?.stop();
     e.promptWatch = null;
+    e.prompt = null;
     // 起動の指示は wrapper 起動だけ。remote-control の起動は指示を受けない
     if (!e.wrapper) prompt = "";
     // NUL は表示されない文字で、引数に入れると spawn が本文つきの error を投げる。引数にする前に取り除く（照合も取り除いた後の文で行う）
@@ -643,6 +691,7 @@ export function createRemoteControlSupervisor(opts: {
       e.status.state = "error";
       e.status.lastError = `起動失敗: 起動の指示が長すぎて引数で渡せない（${Buffer.byteLength(prompt, "utf8")} byte）`;
       opts.inputLock?.unlock(name, "error");
+      opts.onPromptOutcome?.(name, "failed");
       log(`remote-control 起動失敗（起動の指示が長すぎる）: project=${name} bytes=${Buffer.byteLength(prompt, "utf8")}`);
       return;
     }
@@ -667,7 +716,10 @@ export function createRemoteControlSupervisor(opts: {
     logStream.on("error", (err) => log(`ログ書込失敗: project=${name} ${err.message}`));
     e.logStream = logStream;
 
-    const promptBefore = prompt ? snapshotTranscripts(transcriptDir(e.project.path, env)) : new Map<string, number>();
+    if (prompt) {
+      const tDir = transcriptDir(e.project.path, env);
+      e.prompt = { text: prompt, useContinue, fallback, dir: tDir, before: snapshotTranscripts(tDir) };
+    }
     let child: ChildLike;
     try {
       child = spawnImpl(command, args, { cwd: e.project.path, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
@@ -679,33 +731,38 @@ export function createRemoteControlSupervisor(opts: {
       logStream.end();
       e.logStream = null;
       log(`remote-control 起動失敗: project=${name} ${scrub(spawnFailure(err))}`);
+      settlePrompt(e, "failed");
       return;
     }
     e.child = child;
     // 渡した指示が transcript に書かれたら「動き始めた」。起こす直前の file の大きさを控え、増えた分だけ読む
-    let promptSeen = false;
-    const promptPending = (): boolean => prompt !== "" && !promptSeen && e.gen === gen;
-    let trustSeen = false;
+    const promptPending = (): boolean => e.prompt !== null && e.gen === gen;
+    /** 利用者の返事を待つ画面（SETUP_SCREENS）が出た。接続するまでは、その画面で止まっていて指示は送られていないと見なす。 */
+    let setupScreenSeen = false;
+    let connectedSeen = false;
+    const launchedAt = Date.now();
     let graceFrom: number | null = null;
-    if (prompt) {
-      const tDir = transcriptDir(e.project.path, env);
+    if (e.prompt) {
       e.promptWatch = watchPromptSent({
-        dir: tDir,
+        dir: e.prompt.dir,
         prompt,
-        before: promptBefore,
-        // 解けた後の検知: 60 秒・error 等で解けたら止める。login・信頼の確認で解けた時は、利用者の操作の後に指示が送られるので期限つきで続ける
+        before: e.prompt.before,
+        intervalMs: () => (setupScreenSeen && !connectedSeen && Date.now() - launchedAt > PROMPT_WATCH_GRACE_MS ? PROMPT_POLL_SLOW_MS : PROMPT_POLL_MS),
+        // 入力の停止が解けた後も見続ける（60 秒で解けても、記録が遅れて出る事が在る）。確認の画面で止まっている間は期限を数えない
         stopWhen: () => {
-          if (e.gen !== gen || !opts.inputLock) return e.gen !== gen;
-          if (opts.inputLock.isLocked(name)) return false;
-          const userStep = trustSeen || e.status.auth === "login_required" || e.status.auth === "keychain_locked";
-          if (!userStep) return true;
+          if (e.gen !== gen) return true;
+          if (!opts.inputLock) return false;
+          if (opts.inputLock.isLocked(name) || (setupScreenSeen && !connectedSeen)) {
+            graceFrom = null;
+            return false;
+          }
           graceFrom ??= Date.now();
-          return Date.now() - graceFrom > PROMPT_WATCH_GRACE_MS;
+          if (Date.now() - graceFrom <= PROMPT_WATCH_GRACE_MS) return false;
+          settlePrompt(e, "unknown");
+          return true;
         },
         onSeen: () => {
-          promptSeen = true;
-          e.promptWatch = null;
-          if (e.gen === gen) opts.inputLock?.unlock(name, "released");
+          if (e.gen === gen) settlePrompt(e, "released");
         },
       });
     }
@@ -715,8 +772,6 @@ export function createRemoteControlSupervisor(opts: {
     let resolveExited!: () => void;
     e.exited = new Promise<void>((r) => (resolveExited = r));
 
-    const launchedAt = Date.now();
-    let connectedSeen = false;
     /** 直近の非空行（stdout / stderr）。接続前に終了した時の原因表示に使う（例: Workspace not trusted）。 */
     let lastLine = "";
     const onLine = (line: string): void => {
@@ -773,17 +828,25 @@ export function createRemoteControlSupervisor(opts: {
       // 認証文言・認証 URL の照合窓。一致したら捨てる（TUI の再描画で同じ文言が繰り返し流れても一度だけ反応する）
       let authTail = "";
       let urlTail = "";
-      // フォルダの信頼の確認の画面。起動してから指示が送られるまでの間だけ見る（会話の中の同じ文で反応しない）
-      let trustTail = "";
-      const watchTrust = (text: string): void => {
-        if (!promptPending()) return;
-        const hay = (trustTail + text).replace(/\s+/g, "");
-        trustTail = hay.slice(-AUTH_TAIL);
-        if (fuzzyIndexOf(hay, TRUST_PROMPT_TEXT, TRUST_PROMPT_DROPS) >= 0) {
-          trustTail = "";
-          trustSeen = true;
+      // 利用者の返事を待つ画面（作業フォルダの信頼・参照フォルダの確認）。起動してから接続するか指示が送られるまでの間だけ見る（会話の中の同じ文で反応しない）
+      let setupTail = "";
+      const watchSetupScreen = (text: string): void => {
+        if (!promptPending() || connectedSeen) return;
+        const hay = (setupTail + text).replace(/\s+/g, "");
+        setupTail = hay.slice(-AUTH_TAIL);
+        if (SETUP_SCREENS.some((s) => fuzzyIndexOf(hay, s.text, s.drops) >= 0)) {
+          setupTail = "";
+          if (!setupScreenSeen) log(`利用者の返事を待つ画面で止まっている（フォルダの確認）: project=${name}`);
+          setupScreenSeen = true;
           opts.inputLock?.unlock(name, "trust");
         }
+      };
+      // 接続の表示（字抜けを許す照合。空白を除いた尾）
+      let connectedTail = "";
+      const sawConnected = (text: string): boolean => {
+        const hay = (connectedTail + text).replace(/\s+/g, "");
+        connectedTail = hay.slice(-AUTH_TAIL);
+        return windowConnected(win) || fuzzyIndexOf(hay, CONNECTED_TEXT, CONNECTED_DROPS) >= 0;
       };
       const watchAuth = (text: string): void => {
         // 照合は「残していた尾 + 今回の text」全体に対して行う（text が窓より大きい時に先頭を落とさない）
@@ -810,7 +873,7 @@ export function createRemoteControlSupervisor(opts: {
         const tail = text.split("\n").map((l) => l.trim()).filter(Boolean).pop();
         if (tail) lastLine = tail.slice(0, 300);
         watchAuth(text);
-        watchTrust(text);
+        watchSetupScreen(text);
         win = (win + text).slice(-TEXT_WINDOW);
         if (rc.autoConsent && !wconsent && win.includes(CONSENT_PROMPT)) {
           wconsent = true;
@@ -819,7 +882,7 @@ export function createRemoteControlSupervisor(opts: {
         }
         const url = findSessionUrl(win);
         if (url) e.status.sessionUrl = url;
-        if (e.status.state === "starting" && windowConnected(win)) {
+        if (e.status.state === "starting" && sawConnected(text)) {
           e.status.state = "connected";
           connectedSeen = true;
           log(`remote-control 接続: project=${name}`);
@@ -904,6 +967,7 @@ export function createRemoteControlSupervisor(opts: {
       e.status.lastError = scrub(`起動失敗: ${spawnFailure(err)}`);
       opts.inputLock?.unlock(name, "error");
       log(`remote-control エラー: project=${name} ${scrub(spawnFailure(err))}`);
+      settlePrompt(e, "failed");
     });
 
     const handleExit = (rawCode: number | null, rawSignal: NodeJS.Signals | null): void => {
@@ -922,28 +986,40 @@ export function createRemoteControlSupervisor(opts: {
         // 入力の停止は stop() が要求の時に解いている。ここ（exit の後始末は遅れる）で解くと、止めた直後に始めた次の起動の停止を誤って解く
         return;
       }
-      if (fallback && useContinue && !connectedSeen && Date.now() - launchedAt < CONTINUE_FALLBACK_WINDOW_MS) {
+      checkPromptAtExit(e);
+      // 確認の画面で利用者が終わらせた時は、--continue の失敗ではない（素の起動に切り替えると、元の会話に戻らない）
+      if (fallback && useContinue && !connectedSeen && !setupScreenSeen && Date.now() - launchedAt < CONTINUE_FALLBACK_WINDOW_MS) {
         log(`--continue で復帰できず早期終了、素の起動へ fallback: project=${name}`);
         // 終了と見なさず、止めたまま 60 秒を数え直す
         opts.inputLock?.rearm(name);
         // 起動の指示は、まだ送られていなければ引き継ぐ（送られた後は引き継がない）
-        launch(e, false, false, promptSeen ? "" : prompt);
+        launch(e, false, false, e.prompt?.text ?? "");
         return;
       }
-      opts.inputLock?.unlock(name, "exited");
       if (e.status.restarts < rc.maxRestarts) {
+        // 指示がまだ送られていなければ、同じ指示・同じ会話の指定で起こし直す（止めたままなら 60 秒を数え直す）
+        if (e.prompt) opts.inputLock?.rearm(name);
+        else opts.inputLock?.unlock(name, "exited");
         e.status.restarts++;
         e.status.state = "starting";
-        log(`remote-control 再起動予約: project=${name} ${e.status.restarts}/${rc.maxRestarts} delay=${rc.restartDelayMs}ms`);
+        log(`remote-control 再起動予約: project=${name} ${e.status.restarts}/${rc.maxRestarts} delay=${rc.restartDelayMs}ms${e.prompt ? "（まだ送られていない起動の指示を付ける）" : ""}`);
         e.timer = setTimeout(() => {
           e.timer = null;
-          launch(e, rc.continueOnRestart);
+          const again = e.prompt;
+          if (!again) {
+            launch(e, rc.continueOnRestart);
+            return;
+          }
+          opts.inputLock?.lock(name);
+          opts.inputLock?.rearm(name);
+          launch(e, again.useContinue, again.fallback, again.text);
         }, rc.restartDelayMs);
       } else {
         e.status.state = "error";
         opts.inputLock?.unlock(name, "error");
         e.status.lastError = e.status.lastError ? `再起動回数の上限（${e.status.lastError}）` : "再起動回数の上限";
         log(`remote-control 再起動上限: project=${name}`);
+        settlePrompt(e, "failed");
       }
     };
 
@@ -975,8 +1051,6 @@ export function createRemoteControlSupervisor(opts: {
   };
 
   const isActive = (e: Entry): boolean => e.status.state === "starting" || e.status.state === "connected";
-
-  let closing = false;
 
   const start = async (name: string, startOpts: { resume?: boolean; prompt?: string } = {}): Promise<RcStatus> => {
     const e = get(name);
@@ -1035,7 +1109,10 @@ export function createRemoteControlSupervisor(opts: {
         await Promise.race([exited, sleep(5000)]);
       }
     }
+    // 止めた: 記録に書かれていれば渡し終え、書かれていなければ渡っていない
+    checkPromptAtExit(e);
     e.status.state = "stopped";
+    settlePrompt(e, "failed");
     e.status.restarts = 0;
     return snapshot(e);
   };

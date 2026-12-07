@@ -89,7 +89,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const claude = await resolveClaude(config.remoteControl.claude, log);
   // 起動直後の利用者の入力の停止（center の memory だけ）。events は後で作るので、呼ばれる時に参照する
   const inputLock = createInputLock({ log, onChange: (name) => events.publish({ reason: "changed", name }), onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason) });
-  // 起動の指示（引数で渡す）を渡し終えたかの受け手。解けた理由で決まる（startup-input.ts）
+  // 起動の指示（引数で渡す）を渡し終えたかの受け手。結果は supervisor が決める（startup-input.ts）
   const startupInput = createStartupInput({ lock: inputLock, log });
   const core = createCore({ inputLocked: inputLock.isLocked });
   const sessionTokens = createSessionTokens();
@@ -136,6 +136,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
     inputLock,
+    onPromptOutcome: (name, outcome) => startupInput.finish(name, outcome),
   });
   const login = createLoginFlow({ supervisor, core, log });
   // center の名前（bantou-center-<key>）。機械の ID を読めなければ起動しない。同じ名前が既に在って登録に失敗した時も起動しない（別の名前にしない）
@@ -237,6 +238,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       return vals.filter((v) => v.length >= 4);
     },
     core,
+    startupPending: (name) => startupInput.pending(name),
     notifySleepFailed: (name, detail) => events.publish({ reason: "sleepFailed", name, detail }),
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
     dir: join(stateDir, "handoffs"),

@@ -36,6 +36,11 @@ export interface SavedSession {
    * 眠りは center の再起動をまたぐので、リセッションの印（process 内）と違い、保存した記録に持つ。
    */
   sleepHandoff?: SleepHandoffRef;
+  /**
+   * 引継ぎつきで起こしたが、まだ渡ったと分からない（確認の画面で止まっている等）。渡し終えた・渡せたか分からない・眠りに戻した時に外す。
+   * これが残ったまま center が終わった時は、次の center が同じ引継ぎで起こし直す（restore）。
+   */
+  waking?: boolean;
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -662,6 +667,31 @@ export function createSessionManager(opts: {
     return st;
   };
 
+  /** session ごとの、引継ぎつきの起床の番号（前の起床の結果が遅れて来ても、次の起床の印を触らない）。 */
+  const wakeNos = new Map<string, number>();
+  /**
+   * 起こした session の引継ぎが渡らないまま、claude が動かなくなった（failed）。
+   * 再起動の上限・起動の失敗（state=error）なら、眠りに戻して引継ぎの参照を残す（次に起こす時に、また渡る）。手で止めた時は、止めたまま参照だけ残す。
+   */
+  const undelivered = (name: string, wakeNo: number): Promise<void> =>
+    serial(async () => {
+      const rec = saved.get(name);
+      // 眠り直した・消えた・次の起床が始まっている・wake の失敗の道が先に戻した時は、何もしない
+      if (!rec || rec.waking !== true || wakeNos.get(name) !== wakeNo) return;
+      delete rec.waking;
+      const back = supervisor.status(name).state === "error";
+      if (back) {
+        rec.sleeping = true;
+        // 眠りの判定（state=stopped）に合わせる
+        await supervisor.stop(name).catch((e) => log(`眠りに戻す時に停止できない: ${name} ${(e as Error).message}`));
+      }
+      await persist().catch((e) => log(`引継ぎが渡らなかった事を保存できない: ${name} ${(e as Error).message}`));
+      if (!back) return;
+      void notifySleep(name, true);
+      opts.events?.publish({ reason: "sleep", name });
+      log(`引継ぎが渡らないまま claude が終わったので、眠りに戻した（引継ぎは残す）: ${name}`);
+    });
+
   const savedOrThrow = (name: string): SavedSession => {
     const rec = saved.get(name);
     if (rec) return rec;
@@ -669,7 +699,7 @@ export function createSessionManager(opts: {
     throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
   };
 
-  return {
+  const manager: SessionManager = {
     async restore() {
       let rawCommon: unknown = opts.centerStore ? await opts.centerStore.load() : undefined;
       const list = await store.load();
@@ -681,6 +711,8 @@ export function createSessionManager(opts: {
         common = readCenterSettings(rawCommon);
         if (Object.keys(common).length) log(`center 共通の設定を読んだ (項目: ${Object.keys(common).join(",")})`);
       }
+      /** 起こした後、引継ぎが渡る前に center が終わった session（眠りに戻してから、同じ引継ぎで起こす）。 */
+      const rewake: string[] = [];
       for (const s of list) {
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
@@ -688,6 +720,14 @@ export function createSessionManager(opts: {
           saved.set(s.name, s);
           opts.events?.publish({ reason: "restored", name: s.name });
           await mkdir(s.path, { recursive: true });
+          if (s.waking === true) {
+            delete s.waking;
+            if (s.sleeping !== true && s.sleepHandoff && opts.wakeStartup) {
+              s.sleeping = true;
+              rewake.push(s.name);
+              log(`引継ぎが渡る前に center が終わっていた。同じ引継ぎで起こし直す: ${s.name}`);
+            }
+          }
           if (s.sleeping === true) {
             // 眠っていた session は起こさない（messenger の宛先になるか、開かれたら起きる）
             void notifySleep(s.name, true);
@@ -707,6 +747,7 @@ export function createSessionManager(opts: {
         }
       }
       if (migrated) await persist();
+      for (const name of rewake) void manager.wake(name).catch((e) => log(`引継ぎを渡せていない session を起こし直せない（眠ったまま）: ${name} ${e instanceof Error ? e.message : String(e)}`));
     },
 
     create: (input) =>
@@ -904,6 +945,7 @@ export function createSessionManager(opts: {
         delete newRec.sleeping;
         // 名前・path の変更で起きる時は元の会話（resume）で起動する。渡さない引継ぎの参照は持ち越さない
         delete newRec.sleepHandoff;
+        delete newRec.waking;
         const doMove = moving && input.move === true;
         let renamedRemotes = false;
         let moved = false;
@@ -1011,6 +1053,7 @@ export function createSessionManager(opts: {
         // 先にフラグと引継ぎの参照を保存する（止めている途中で center が落ちても、次の起動で眠ったまま復帰し、起こす時に引継ぎを取り出せる）
         // 引継ぎ無しの眠りは、前の（渡し終えていない）参照を引き継がない
         const prevHandoff = rec.sleepHandoff;
+        delete rec.waking;
         if (sleepOpts?.handoff) rec.sleepHandoff = { id: sleepOpts.handoff.id, stored: sleepOpts.handoff.stored };
         else delete rec.sleepHandoff;
         const undo = (): void => {
@@ -1052,16 +1095,27 @@ export function createSessionManager(opts: {
         let run: StartupRun | undefined;
         if (handoff && opts.wakeStartup) {
           try {
-            run = await opts.wakeStartup(name, handoff);
+            const made = await opts.wakeStartup(name, handoff);
+            const wakeNo = (wakeNos.get(name) ?? 0) + 1;
+            wakeNos.set(name, wakeNo);
+            run = {
+              prompt: made.prompt,
+              settle: async (outcome) => {
+                await made.settle(outcome);
+                if (outcome === "failed") await undelivered(name, wakeNo);
+              },
+            };
           } catch (e) {
             log(`起床の引継ぎの指示を作れない（指示なしで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
           }
         }
         delete rec.sleeping;
+        if (run) rec.waking = true;
         try {
           await persist();
         } catch (e) {
           rec.sleeping = true;
+          delete rec.waking;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         // 身代わりを先に外し、外し終えてから起動する（外さないと、起きた claude の peer と broker に同じ名前を重ねて登録する）
@@ -1075,6 +1129,7 @@ export function createSessionManager(opts: {
         } catch (e) {
           // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）
           rec.sleeping = true;
+          delete rec.waking;
           // state=error で返った時は、眠りの判定（state=stopped）に合わせて止めた状態に戻す
           if (supervisor.status(name).state === "error") await supervisor.stop(name).catch((se) => log(`起床の失敗の後始末で停止できない: ${name} ${(se as Error).message}`));
           await persist().catch((pe) => log(`起床の取り消しを保存できない: ${name} ${(pe as Error).message}`));
@@ -1093,6 +1148,7 @@ export function createSessionManager(opts: {
         const rec = saved.get(name);
         if (!rec || rec.sleepHandoff?.id !== id) return;
         delete rec.sleepHandoff;
+        delete rec.waking;
         await persist().catch((e) => log(`スリープの引継ぎの参照を外せない: ${name} ${(e as Error).message}`));
       }),
 
@@ -1128,4 +1184,5 @@ export function createSessionManager(opts: {
 
     list: () => supervisor.list().map(info),
   };
+  return manager;
 }
