@@ -26,6 +26,7 @@
 
 ## 資料ポインタ
 
+- 基本方針: Claude Code の hooks を設計の前提にしない（例外は利用者の判断）。`docs/concept.md` の原則 7。今の使用は `docs/design/hooks-inventory.md`。
 - `packages/desktop/README.md`: bantou-desktop の概要・インストール・Dev。
 - `packages/desktop/CLAUDE.md`: E2E（test 用 browser、remote の Linux host が標準）・Review check・Release 手順。
 - `docs/protocol.md`: work session と bantou のメッセージ仕様。
