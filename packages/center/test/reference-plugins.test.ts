@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { createReferencePlugins, referencePluginNames, type ReferencePlugins } from "../src/reference-plugins.js";
+import { createReferencePlugins, referencePluginNames, type ReferencePlugins } from "../src/agents/claude/reference-plugins.js";
 
 let dir: string;
 let root: string;
@@ -186,7 +186,7 @@ test("同時の作り直し: 別の process が同じ session の置き場を作
   const b = await folder("b", [".claude/skills/s/SKILL.md"]);
   const before = await tree(join(dir, "refs"));
   const code = `
-    const { createReferencePlugins } = await import(${JSON.stringify(new URL("../src/reference-plugins.ts", import.meta.url).href)});
+    const { createReferencePlugins } = await import(${JSON.stringify(new URL("../src/agents/claude/reference-plugins.ts", import.meta.url).href)});
     const bad = [];
     const p = createReferencePlugins(${JSON.stringify(root)}, (m) => bad.push(m));
     const until = Date.now() + 700;

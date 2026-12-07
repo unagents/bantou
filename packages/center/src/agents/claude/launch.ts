@@ -13,7 +13,7 @@ import { bantouAllowRules, mcpConfigJson } from "./mcp.js";
 import type { Core } from "../../core.js";
 import type { SessionTokens } from "../../session-auth.js";
 import type { StopStrategy } from "../types.js";
-import type { ReferencePlugins } from "../../reference-plugins.js";
+import type { ReferencePlugins } from "./reference-plugins.js";
 
 export interface ClaudeWrapperLaunchInput {
   name: string;

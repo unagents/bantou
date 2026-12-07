@@ -33,7 +33,7 @@ import { canPassPromptAsArg, PROMPT_POLL_MS, PROMPT_POLL_SLOW_MS, promptWritten,
 import { SETUP_SCREENS } from "./agents/claude/setup-screens.js";
 import type { StartupOutcome } from "./startup-input.js";
 import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "./agents/claude/output-style.js";
-import type { ReferencePlugins } from "./reference-plugins.js";
+import type { ReferencePlugins } from "./agents/claude/reference-plugins.js";
 import { MCP_KEY_ENV_PREFIX, MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
 import { LAUNCHER_KEY_ENV } from "./launcher.js";

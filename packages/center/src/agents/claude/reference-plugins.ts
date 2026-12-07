@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { basename, join } from "node:path";
-import type { Logger } from "./log.js";
+import type { Logger } from "../../log.js";
 
 /** 置き場の dir の名前（center の状態 dir の下）。 */
 export const REFERENCE_PLUGINS_DIR = "reference-plugins";

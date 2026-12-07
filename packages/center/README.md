@@ -240,7 +240,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 master-cap が自分のフォルダ以外に読み書きしてよいフォルダ。wrapper 経由の session だけが対象で、変更は次の起動から効く。claude の信頼の確認（`Adding a new directory:`）は出ない。中の skill は shell の command を実行できるので、信頼できるフォルダだけを足す。
 
 - **file**: `--settings` の `permissions.additionalDirectories` に、center 共通・session の順で入れる（重複は除く。無ければ項目を付けない）。
-- **skill・command・agent**: `additionalDirectories` では読み込まれないので、参照フォルダごとに薄い plugin を作り `--plugin-dir` で渡す（`src/reference-plugins.ts`）。`.claude` の `hooks`・`settings.json` と `CLAUDE.md` は渡さない。
+- **skill・command・agent**: `additionalDirectories` では読み込まれないので、参照フォルダごとに薄い plugin を作り `--plugin-dir` で渡す（`src/agents/claude/reference-plugins.ts`）。`.claude` の `hooks`・`settings.json` と `CLAUDE.md` は渡さない。
 
 ```
 <状態 dir>/reference-plugins/<session>/ref-docs/.claude-plugin/plugin.json   {"name":"ref-docs"}

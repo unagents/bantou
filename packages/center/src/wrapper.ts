@@ -81,7 +81,7 @@ export function buildWrapperArgs(opts: {
   model?: string;
   /** claude の --append-system-prompt にそのまま渡す（argv の 1 引数。shell は通らない）。空・未指定なら付けない。 */
   appendSystemPrompt?: string;
-  /** claude の --plugin-dir に 1 つずつ渡す dir（参照フォルダの skill など。reference-plugins.ts）。空・未指定なら付けない。 */
+  /** claude の --plugin-dir に 1 つずつ渡す dir（参照フォルダの skill など。agents/claude/reference-plugins.ts）。空・未指定なら付けない。 */
   pluginDirs?: string[];
   /** この起動で渡す指示。claude の引数の最後に `-- <指示文>` で足す（入力欄を通らない）。空・未指定なら付けない。 */
   prompt?: string;
