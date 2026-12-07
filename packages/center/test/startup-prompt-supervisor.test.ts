@@ -76,6 +76,7 @@ afterEach(async () => {
 function make() {
   const logs: string[] = [];
   const reasons: string[] = [];
+  const outcomes: string[] = [];
   const base = createInputLock({ log: () => {}, timers: { set: () => 0, clear: () => {} } });
   const lock = { ...base, unlock: (n: string, r: Parameters<typeof base.unlock>[1]) => (base.isLocked(n) && reasons.push(r), base.unlock(n, r)) };
   const sup = createRemoteControlSupervisor({
@@ -83,10 +84,11 @@ function make() {
     log: (m) => logs.push(m),
     spawnImpl,
     inputLock: lock,
+    onPromptOutcome: (n, o) => outcomes.push(`${n}:${o}`),
     wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/w", mcpUrl: () => null, statusLineSelf: ["/fake/c"] },
   });
   sup.add(project, { wrapper: true });
-  return { sup, lock, logs, reasons };
+  return { sup, lock, logs, reasons, outcomes };
 }
 const promptOf = (args: string[]): string | undefined => {
   const d = args.flatMap((a, i) => (a === "--" ? [i] : []));
@@ -106,9 +108,11 @@ test("start に prompt を渡すと引数の最後に付き、status・log に�
   await sup.shutdown();
 });
 
-test("prompt 無しの start・停止後の start・自動の再起動には付かない", async () => {
-  const { sup } = make();
+test("prompt 無しの start・停止後の start・指示が書かれた後の自動の再起動には付かない", async () => {
+  const { sup, outcomes } = make();
   await sup.start("pm1", { prompt: "最初の指示" });
+  await appendFile(join(tDir, "a.jsonl"), sent("最初の指示"));
+  await until(() => outcomes.length === 1);
   launches[0].child.finish(1); // 自動の再起動へ
   await until(() => launches.length === 2);
   assert.equal(promptOf(launches[1].args), undefined);
@@ -286,63 +290,256 @@ test("修正1: 接続前に終了した時の lastLine は、指示の各行（8
   assert.ok(e.includes("short"), "短い行は伏せない: " + e);
 });
 
-test("修正2: 60 秒で解けたら検知を止める（その後に書かれても反応しない）", async () => {
-  const { sup, lock } = make();
-  await sup.start("pm1", { prompt: "p" });
-  lock.lock("pm1");
-  lock.unlock("pm1", "timeout");
-  await sleep(450);
-  lock.lock("pm1");
-  await appendFile(join(tDir, "a.jsonl"), sent("p"));
-  await sleep(500);
-  assert.equal(lock.isLocked("pm1"), true);
-  await sup.shutdown();
-});
+// ---- 参照フォルダ（--add-dir）の確認の画面・未配達の指示の引き継ぎ ----
 
-test("修正2: 信頼の確認で解けた後も検知は続き、指示が書かれたら released。10 分で止める", async () => {
-  const { sup, lock, reasons } = make();
-  await sup.start("pm1", { prompt: "p" });
-  lock.lock("pm1");
-  launches[0].child.text("❯ 1. Yes, I trust this folder\n");
-  await until(() => !lock.isLocked("pm1"));
-  await sleep(450); // 検知が回っている間
-  lock.lock("pm1");
-  await appendFile(join(tDir, "a.jsonl"), sent("p"));
-  await until(() => !lock.isLocked("pm1"));
-  assert.deepEqual(reasons, ["trust", "released"]);
-  await sup.stop("pm1");
-
-  // 期限
-  const b = make();
-  await b.sup.start("pm1", { prompt: "q" });
-  b.lock.lock("pm1");
-  launches[launches.length - 1].child.text("Yes, I trust this folder\n");
-  await until(() => !b.lock.isLocked("pm1"));
-  await sleep(450); // 期限の起点（最初の poll）を実際の時計で付けさせる
+/** 参照フォルダの確認の画面（path は例）。指示つきの起動では既定が「No, exit」。 */
+const ADD_DIR_SCREEN = [
+  "Adding a new directory:", "/work/shared-notes", "This session hasn't worked here before. Is this a directory you created or one you trust?",
+  "Claude Code'll be able to read, edit, and execute files here.", "❯ No, exit", "  Yes, add it", "Enter to confirm · Esc to exit", "",
+].join("\n");
+/** Date.now を進めた中で fn を待つ（検知の期限の確かめ）。 */
+async function later(ms: number, fn: () => Promise<void>): Promise<void> {
   const real = Date.now;
+  Date.now = () => real() + ms;
   try {
-    Date.now = () => real() + 11 * 60_000;
-    await sleep(450);
+    await fn();
   } finally {
     Date.now = real;
   }
+}
+const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+test("参照フォルダの確認の画面で、入力の停止をすぐ trust で解く（字抜け・折り返し・chunk の分割があっても）。まだ渡った事にせず、書かれたら released が 1 回", async () => {
+  for (const chunks of [[ADD_DIR_SCREEN], ["Isthis a diretoryyou\n  creatd or on", "eyou trst?"]]) {
+    launches.length = 0;
+    const { sup, lock, reasons, outcomes } = make();
+    await sup.start("pm1", { resume: true, prompt: "p" });
+    lock.lock("pm1");
+    for (const c of chunks) launches[0].child.text(c);
+    await until(() => !lock.isLocked("pm1"));
+    assert.deepEqual(reasons, ["trust"]);
+    await wait(300);
+    assert.deepEqual(outcomes, [], "画面で止まっている間は、渡ったとも渡らなかったとも決めない");
+    await appendFile(join(tDir, "a.jsonl"), sent("p"));
+    await until(() => outcomes.length > 0);
+    await wait(250);
+    assert.deepEqual(outcomes, ["pm1:released"]);
+    await sup.stop("pm1");
+    assert.deepEqual(outcomes, ["pm1:released"], "止めても二度は知らせない");
+  }
+});
+
+test("会話の中の同じ文では反応しない: 指示が書かれた後・接続した後の参照フォルダの確認の文", async () => {
+  const a = make();
+  await a.sup.start("pm1", { prompt: "p" });
+  a.lock.lock("pm1");
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  await until(() => !a.lock.isLocked("pm1"));
+  a.lock.lock("pm1");
+  launches[0].child.text(ADD_DIR_SCREEN);
+  await wait(100);
+  assert.equal(a.lock.isLocked("pm1"), true);
+  await a.sup.stop("pm1");
+
+  const b = make();
+  await b.sup.start("pm1", { prompt: "q" });
   b.lock.lock("pm1");
-  await appendFile(join(tDir, "b.jsonl"), sent("q"));
-  await sleep(500);
-  assert.equal(b.lock.isLocked("pm1"), true, "期限を過ぎたら止まっている");
+  launches[1].child.text("/remote-control is active · foo\n");
+  await until(() => b.sup.status("pm1").state === "connected");
+  launches[1].child.text(ADD_DIR_SCREEN);
+  await wait(100);
+  assert.equal(b.lock.isLocked("pm1"), true);
   await b.sup.shutdown();
 });
 
-test("修正2: login で解けた後も検知は続く（期限つき）", async () => {
-  const { sup, lock, reasons } = make();
+test("確認の画面で claude が終わった（No, exit・Enter）: 同じ指示・同じ会話の指定で起こし直し、止め直す。素の起動には切り替えない。書かれた後の起こし直しには付けない", async () => {
+  for (const resume of [true, false]) {
+    launches.length = 0;
+    const { sup, lock, reasons, outcomes } = make();
+    lock.lock("pm1");
+    await sup.start("pm1", { resume, prompt: SECRET });
+    launches[0].child.text(ADD_DIR_SCREEN);
+    await until(() => !lock.isLocked("pm1"));
+    launches[0].child.finish(1);
+    await until(() => launches.length === 2);
+    assert.equal(promptOf(launches[1].args), SECRET);
+    assert.equal(launches[1].args.includes("--continue"), resume, "app 再起動の確認は元の会話、引継ぎは新しい会話のまま");
+    assert.equal(lock.isLocked("pm1"), true, "指示を渡し直す間は止める");
+    assert.equal(sup.status("pm1").restarts, 1, "再起動の回数に数える");
+    assert.deepEqual(outcomes, []);
+    launches[1].child.text(ADD_DIR_SCREEN);
+    await until(() => !lock.isLocked("pm1"));
+    await appendFile(join(tDir, `r-${resume}.jsonl`), sent(SECRET));
+    await until(() => outcomes.length === 1);
+    launches[1].child.finish(1);
+    await until(() => launches.length === 3);
+    assert.equal(promptOf(launches[2].args), undefined, "同じ指示を 2 回送らない");
+    assert.deepEqual(outcomes, ["pm1:released"]);
+    assert.deepEqual(reasons, ["trust", "trust"]);
+    await sup.shutdown();
+  }
+});
+
+test("同じ画面で終わる事を繰り返したら、再起動の上限で止まり、failed を 1 回だけ知らせる。入力の停止は残らない", async () => {
+  const { sup, lock, outcomes, logs } = make();
+  lock.lock("pm1");
+  await sup.start("pm1", { prompt: SECRET });
+  for (let i = 0; i < 3; i++) {
+    await until(() => launches.length === i + 1);
+    launches[i].child.text(ADD_DIR_SCREEN);
+    await until(() => !lock.isLocked("pm1"));
+    assert.deepEqual(outcomes, []);
+    launches[i].child.finish(1);
+  }
+  await until(() => sup.status("pm1").state === "error");
+  await wait(100);
+  assert.equal(launches.length, 3, "maxRestarts=2 まで");
+  assert.ok(launches.every((l) => promptOf(l.args) === SECRET));
+  assert.deepEqual(outcomes, ["pm1:failed"]);
+  assert.equal(lock.isLocked("pm1"), false);
+  assert.ok(!logs.join("\n").includes("SECRET") && !JSON.stringify(sup.status("pm1")).includes("SECRET"));
+  await sup.start("pm1", { resume: true });
+  assert.equal(promptOf(launches[3].args), undefined, "次の手動の start には持ち越さない");
+  await sup.shutdown();
+});
+
+test("claude が終わる時に書き出された分も見る（poll の間に合わなくても、起こし直しに同じ指示を付けない）", async () => {
+  const { sup, lock, reasons, outcomes } = make();
+  lock.lock("pm1");
+  await sup.start("pm1", { prompt: "p" });
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  launches[0].child.finish(1);
+  await until(() => launches.length === 2);
+  assert.equal(promptOf(launches[1].args), undefined);
+  assert.deepEqual(outcomes, ["pm1:released"]);
+  assert.deepEqual(reasons, ["released"]);
+  await sup.shutdown();
+});
+
+test("60 秒で解けた後も記録を見続け、遅れて書かれたら released。書かれないまま終わったら未配達として同じ指示を付ける", async () => {
+  const a = make();
+  a.lock.lock("pm1");
+  await a.sup.start("pm1", { prompt: "p" });
+  a.lock.unlock("pm1", "timeout");
+  await wait(450);
+  await later(9 * 60_000, () => wait(450));
+  assert.deepEqual(a.outcomes, [], "10 分までは決めない");
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  await until(() => a.outcomes.length === 1);
+  assert.deepEqual(a.outcomes, ["pm1:released"]);
+  await a.sup.stop("pm1");
+
+  launches.length = 0;
+  const b = make();
+  b.lock.lock("pm1");
+  await b.sup.start("pm1", { prompt: "q" });
+  b.lock.unlock("pm1", "timeout");
+  launches[0].child.finish(1);
+  await until(() => launches.length === 2);
+  assert.equal(promptOf(launches[1].args), "q");
+  assert.deepEqual(b.outcomes, []);
+  await b.sup.shutdown();
+});
+
+test("60 秒で解けた後、claude が動き続けていて 10 分書かれなければ unknown。その後は検知も、起こし直しに付ける事もしない", async () => {
+  const { sup, lock, outcomes } = make();
+  lock.lock("pm1");
+  await sup.start("pm1", { prompt: "p" });
+  lock.unlock("pm1", "timeout");
+  await wait(450); // 期限の起点（最初の poll）を実際の時計で付けさせる
+  await later(11 * 60_000, () => until(() => outcomes.length === 1));
+  assert.deepEqual(outcomes, ["pm1:unknown"]);
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  await wait(300);
+  launches[0].child.finish(1);
+  await until(() => launches.length === 2);
+  assert.equal(promptOf(launches[1].args), undefined);
+  assert.deepEqual(outcomes, ["pm1:unknown"]);
+  await sup.shutdown();
+});
+
+test("確認の画面で止まっている間は 10 分を数えない（何時間止まっていても未配達のまま）。返事の後に書かれたら released", async () => {
+  for (const screen of [ADD_DIR_SCREEN, "❯ 1. Yes, I trust this folder\n"]) {
+    launches.length = 0;
+    const { sup, lock, outcomes } = make();
+    lock.lock("pm1");
+    await sup.start("pm1", { prompt: "p" });
+    launches[0].child.text(screen);
+    await until(() => !lock.isLocked("pm1"));
+    await wait(450);
+    await later(3 * 60 * 60_000, () => wait(450));
+    assert.deepEqual(outcomes, []);
+    await appendFile(join(tDir, "a.jsonl"), sent("p"));
+    await until(() => outcomes.length === 1);
+    assert.deepEqual(outcomes, ["pm1:released"]);
+    await sup.stop("pm1");
+  }
+});
+
+test("確認の画面の後に接続したら 10 分を数える（書かれなければ unknown）", async () => {
+  const { sup, lock, outcomes } = make();
+  lock.lock("pm1");
+  await sup.start("pm1", { prompt: "p" });
+  launches[0].child.text(ADD_DIR_SCREEN);
+  await until(() => !lock.isLocked("pm1"));
+  launches[0].child.text("/remote-control is active · foo\n");
+  await until(() => sup.status("pm1").state === "connected");
+  await wait(450);
+  await later(11 * 60_000, () => until(() => outcomes.length === 1));
+  assert.deepEqual(outcomes, ["pm1:unknown"]);
+  await sup.shutdown();
+});
+
+test("止めた時: 書かれていれば released、書かれていなければ failed。center の終了（shutdown）では failed を知らせない。起こし直しを待つ間に止めても failed", async () => {
+  const a = make();
+  await a.sup.start("pm1", { prompt: "p" });
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  await a.sup.stop("pm1");
+  assert.deepEqual(a.outcomes, ["pm1:released"]);
+
+  const b = make();
+  await b.sup.start("pm1", { prompt: "q" });
+  await b.sup.stop("pm1");
+  assert.deepEqual(b.outcomes, ["pm1:failed"]);
+
+  const c = make();
+  await c.sup.start("pm1", { prompt: "r" });
+  await c.sup.shutdown();
+  assert.deepEqual(c.outcomes, [], "次の center が、保存した記録から続ける");
+
+  launches.length = 0;
+  const d = make();
+  await d.sup.start("pm1", { prompt: "s" });
+  launches[0].child.finish(1);
+  await until(() => d.sup.status("pm1").restarts === 1);
+  await d.sup.stop("pm1");
+  await wait(80);
+  assert.equal(launches.length, 1);
+  assert.deepEqual(d.outcomes, ["pm1:failed"]);
+});
+
+test("login で解けた後も検知は続き、書かれたら released", async () => {
+  const { sup, lock, reasons, outcomes } = make();
   await sup.start("pm1", { prompt: "p" });
   lock.lock("pm1");
   launches[0].child.text("⏺ Please run /login · APIError: 401 OAuth access token has expired.\n");
   await until(() => !lock.isLocked("pm1"));
-  await sleep(450);
-  lock.lock("pm1");
+  await wait(450);
+  assert.deepEqual(outcomes, []);
   await appendFile(join(tDir, "a.jsonl"), sent("p"));
-  await until(() => !lock.isLocked("pm1"));
-  assert.deepEqual(reasons, ["login", "released"]);
+  await until(() => outcomes.length === 1);
+  assert.deepEqual(reasons, ["login"]);
+  assert.deepEqual(outcomes, ["pm1:released"]);
+  await sup.shutdown();
+});
+
+test("接続の表示が字抜けで描かれても connected になる（URL の 1 文字と空白が欠けた実際の形）。似た別の文では connected にしない", async () => {
+  const { sup } = make();
+  await sup.start("pm1");
+  launches[0].child.text("/rc connecting… /remote-control disconnected · type /remote-control to retry\n");
+  await wait(60);
+  assert.equal(sup.status("pm1").state, "starting");
+  launches[0].child.text("/emote-controlisactive·Continuehere,onyourphone,orat https://claud.ai/code/session_01AAAA✽ F");
+  await until(() => sup.status("pm1").state === "connected");
   await sup.shutdown();
 });

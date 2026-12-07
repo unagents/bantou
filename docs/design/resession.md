@@ -8,9 +8,9 @@
 - 他 branch の参照: `origin/docs/session-ondemand-design`（以下「休止の設計」。`docs/history/20261120-2240-session-ondemand-design/design.md`。develop に未 merge）の節番号で引く。行番号ではなく節番号。
 - 他 branch の参照 2: 「spec」= `origin/docs/memory-requirement-spec`（commit `270f101`）の `docs/design/memory-requirement-spec.md`。`spec:行` はその file の行。6.2 で照合した。
 
-- 改訂（2026-12）: 起動の指示（引数で渡す）の仕組み（add-startup-input-lock）: 起動し直した直後の最初の指示は、SessionStart の hook を待って pty へ貼り付ける形をやめ、claude の起動引数（`-- <指示文>`）で渡す。起動の前に利用者の入力を止め（input-lock。`packages/center/src/input-lock.ts`）、指示が transcript に user の行として書かれたら（released）解く。60 秒で自動で解ける。渡し終えた扱い（記録の deliveredAt）は released の時。部品は `startup-input.ts`（解けた理由 → released / failed / unknown）。下の本文の「SessionStart を待って最初の入力で渡す」は決定の経緯として残してあり、今の形は「引数で渡す」。
+- 改訂（2026-12）: 起動の指示（引数で渡す）の仕組み（add-startup-input-lock）: 起動し直した直後の最初の指示は、SessionStart の hook を待って pty へ貼り付ける形をやめ、claude の起動引数（`-- <指示文>`）で渡す。起動の前に利用者の入力を止め（input-lock。`packages/center/src/input-lock.ts`）、指示が transcript に user の行として書かれたら（released）解く。60 秒で自動で解ける。渡し終えた扱い（記録の deliveredAt）は released の時。部品は `startup-input.ts`（released / failed / unknown の受け手）（2026-12 改訂 2: 入力の停止が解けた事と、指示が渡った事を分けた。確認の画面・60 秒で解けても未配達のまま待ち、書かれる前に claude が終わったら同じ指示で起こし直す。状態ごとの扱いは `packages/center/README.md` の「起動直後の指示と入力の停止」の表が正）。下の本文の「SessionStart を待って最初の入力で渡す」は決定の経緯として残してあり、今の形は「引数で渡す」。
   - リセッション（C）: Stop の後、引継ぎを取り出して（外部記憶の読み口の上限 20 秒。file は即時）起動の指示にし、入力を止めて `--continue` 無しで起動する。取り出せない時・引数で渡せない長さ（Linux は 1 引数 131072 byte 未満）の時は「取り出せなかった事・理由・置き場」の文（理由だけ「長すぎて渡せなかった」）。新しい会話の起動に失敗したら元の会話を `--continue` で起こす（その起動には引継ぎも入力の停止も付けない）。
-  - 渡し終えた時点: released で deliveredAt を書く。claude が released の前に終了・起動失敗なら引継ぎ（file）は残る。released が来ないまま 60 秒で解けた時は渡し終えたか分からないので、二重に渡さない事を優先して再度は渡さない（置き場は残る。log に 1 行）。
+  - 渡し終えた時点: released で deliveredAt を書く。claude が released の前に終了・起動失敗なら引継ぎ（file）は残る。停止が解けた後も claude が動き続けていて 10 分書かれない時は渡し終えたか分からないので、二重に渡さない事を優先して再度は渡さない（置き場は残る。log に 1 行）。
   - `AWAIT_START_STALE_MS`・awaiting-start の印・`armWake`・SessionStart での deliver は無くなった。pending は申告〜再起動が済むまで。
 
 ## 0. 利用者の指示（原文）

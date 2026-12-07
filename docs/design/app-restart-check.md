@@ -6,8 +6,8 @@
 - 書き方: 【事実】は repo の code / docs を開いて確かめた事（`file:行`、repo root からの path）。【推測】は確かめていない解釈。【未確認】は実測が要る事。
 - 既存の流儀: `docs/design/resession.md`（リセッション）と同じ形（事実 → 設計 → 変更点 → 未決 → 確かめ方）。最初の入力の経路はリセッションの `deliver` と同じ形を使う。
 
-- 改訂（2026-12）: 起動の指示（引数で渡す）の仕組み（add-startup-input-lock）: 起動し直した直後の最初の指示は、SessionStart の hook を待って pty へ貼り付ける形をやめ、claude の起動引数（`-- <指示文>`）で渡す。起動の前に利用者の入力を止め（input-lock。`packages/center/src/input-lock.ts`）、指示が transcript に user の行として書かれたら（released）解く。60 秒で自動で解ける。渡し終えた扱い（承認の添え書きの sent）は released の時。部品は `startup-input.ts`（解けた理由 → released / failed / unknown）。下の本文の「SessionStart を待って最初の入力で渡す」は決定の経緯として残してあり、今の形は「引数で渡す」。
-  - app / center の再起動（A）: `sessions.restore` が、眠っていない session を起こす直前に `restartCheck.prepare` で指示（確認の本文＋承認の添え書き）を作り、入力を止めて `--continue` で起動する。「1 回だけ」は、restore の 1 回の起動にだけ付く事で保つ（届かなくても再送しない）。「リセッションと重ねない」は `resession.pending`（申告〜再起動の途中）なら指示を付けない事で保つ。`--continue` が失敗して素の起動に切り替わる時は指示を引き継ぎ、60 秒を数え直す。自動の再起動には付けない。印（arm / cancel）・`cancelOnSessionEvents`・SessionStart での送り出しは無くなった。
+- 改訂（2026-12）: 起動の指示（引数で渡す）の仕組み（add-startup-input-lock）: 起動し直した直後の最初の指示は、SessionStart の hook を待って pty へ貼り付ける形をやめ、claude の起動引数（`-- <指示文>`）で渡す。起動の前に利用者の入力を止め（input-lock。`packages/center/src/input-lock.ts`）、指示が transcript に user の行として書かれたら（released）解く。60 秒で自動で解ける。渡し終えた扱い（承認の添え書きの sent）は released の時。部品は `startup-input.ts`（released / failed / unknown の受け手）（2026-12 改訂 2: 入力の停止が解けた事と、指示が渡った事を分けた。確認の画面・60 秒で解けても未配達のまま待ち、書かれる前に claude が終わったら同じ指示で起こし直す。状態ごとの扱いは `packages/center/README.md` の「起動直後の指示と入力の停止」の表が正）。下の本文の「SessionStart を待って最初の入力で渡す」は決定の経緯として残してあり、今の形は「引数で渡す」。
+  - app / center の再起動（A）: `sessions.restore` が、眠っていない session を起こす直前に `restartCheck.prepare` で指示（確認の本文＋承認の添え書き）を作り、入力を止めて `--continue` で起動する。「1 回だけ」は、指示が書かれるまでの起動にだけ付く事で保つ（書かれる前に claude が終わった時の自動の再起動には、同じ指示を付ける。書かれた後は付けない）。「リセッションと重ねない」は `resession.pending`（申告〜再起動の途中）なら指示を付けない事で保つ。`--continue` が失敗して素の起動に切り替わる時は指示を引き継ぎ、60 秒を数え直す。印（arm / cancel）・`cancelOnSessionEvents`・SessionStart での送り出しは無くなった。
 
 ## 0. 利用者の指示と、決めてある事
 

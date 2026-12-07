@@ -46,7 +46,7 @@ import type { ConnectionsData } from "../src/mcp-connections.js";
 import { composeAddDirs, composeInstructions, composeOutputStyle, type ProjectSettings } from "../src/project-settings.js";
 import { applyOpenspec } from "../src/schema-server.js";
 import { applicableParts, buildSystemInstructions, partLabel, SYSTEM_INSTRUCTION_PARTS } from "../src/system-instructions.js";
-import { TRUST_PROMPT_DROPS, TRUST_PROMPT_TEXT } from "../src/startup-prompt.js";
+import { TRUST_PROMPT_DROPS, TRUST_PROMPT_TEXT } from "../src/agents/claude/setup-screens.js";
 import { LAUNCHER_KEY_ENV } from "../src/launcher.js";
 import { findSessionUrl, MESSENGER_VERSION, windowConnected } from "../src/wrapper.js";
 import { expectGolden } from "./helpers/golden.js";

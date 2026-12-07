@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -28,6 +28,7 @@ import { registerSessionTools } from "../src/tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyHook, onHook } from "./helpers/hook.js";
+import { transcriptDir } from "../src/startup-prompt.js";
 import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -130,7 +131,8 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     log: (m) => void logs.push(m),
     spawnImpl,
     ...(memoryDef ? { memoryOf: () => memoryDef } : {}),
-    inputLock: { unlock: (n, r) => inputLock.unlock(n, r), rearm: (n) => inputLock.rearm(n) },
+    inputLock,
+    onPromptOutcome: (n, o) => startupInput.finish(n, o),
     wrapper: { core, tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
   });
   // --continue 無しの起動（リセッションの新しい会話）だけ失敗させられる supervisor
@@ -180,6 +182,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     dir: join(dir, "handoffs"),
     log: (m) => void logs.push(m),
     submitDelayMs: 20,
+    startupPending: (n) => startupInput.pending(n),
   });
   const startedAt = (): string | null => sessions.list().find((s) => s.name === "pm1")?.startedAt ?? null;
   return {
@@ -198,7 +201,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-resession-"));
-  cfg = parseConfig({ workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 2, stopGraceMs: 200 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  cfg = parseConfig({ workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 2, stopGraceMs: 200, env: { CLAUDE_CONFIG_DIR: join(dir, "cc") } }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   launches = [];
   memDown = false;
   mem = await startFakeMemory();
@@ -427,7 +430,7 @@ test("再起動に失敗したら、元の会話（--continue）で起動し直�
   await r.res.request("pm1", HANDOFF);
   r.hook(hookOf("Stop"));
   // 新しい会話の起動が失敗 → 元の会話で起動し直す（resume: true の start）
-  await until(() => r.starts.length === 3);
+  await until(() => r.starts.length === 3 && launches.length === 2); // start を呼んだ後、起動までに間がある
   assert.equal(r.starts.length, 3);
   assert.equal(r.starts[1]!.resume, false);
   assert.ok(r.starts[1]!.prompt, "新しい会話の起動には引継ぎの指示が付く");
@@ -1118,6 +1121,73 @@ test("T14: pending は引継ぎを頼んだ間（asking）は true。起こし�
   assert.equal(r.res.pending("pm1"), false, "wake は印を持たない");
   assert.equal(r.inputLock.isLocked("pm1"), true);
   launches[1]!.child.connect("two");
+  await r.close();
+});
+
+// ---- 参照フォルダ（--add-dir）の確認の画面で止まった起床（実物の supervisor・lock・resession） ----
+
+const ADD_DIR_ASK = "This session hasn't worked here before. Is this a directory you created or one you trust?\n❯ No, exit\n  Yes, add it\n";
+const argPrompt = (args: string[]): string | undefined => {
+  const d = args.flatMap((a, i) => (a === "--" ? [i] : []));
+  return d.length >= 2 ? args[d[1]! + 1] : undefined;
+};
+/** claude が指示を transcript に書いた事にする。 */
+async function writeTranscript(r: Rig, text: string): Promise<void> {
+  const t = transcriptDir(r.sessions.list()[0]!.path, { CLAUDE_CONFIG_DIR: join(dir, "cc") });
+  await mkdir(t, { recursive: true });
+  await appendFile(join(t, "new.jsonl"), `${JSON.stringify({ type: "user", message: { role: "user", content: text } })}\n`);
+}
+
+test("起床が確認の画面で止まる: 入力はすぐ解け、引継ぎの参照は残る。Enter で終わっても同じ引継ぎで起こし直し、書かれたら参照が外れる（渡るのは 1 回）", async () => {
+  const r = await rig();
+  const ref = await sleepThrough(r, await boot(r));
+  await r.sessions.wake("pm1");
+  const text = argPrompt(launches[1]!.args)!;
+  assert.ok(text.includes(HANDOFF));
+  launches[1]!.child.say({ t: "text", data: ADD_DIR_ASK });
+  await until(() => !r.inputLock.isLocked("pm1"));
+  await sleep(50);
+  assert.deepEqual((await savedFile())[0]!.sleepHandoff, { id: ref.id, stored: "memory" }, "まだ送られていない");
+  // 止まっている間のスリープの依頼は断る（依頼の文と Enter を画面に貼らない）
+  await assert.rejects(r.res.requestSleep("pm1"), /起動の途中/);
+  assert.deepEqual(launches[1]!.child.inputs(), []);
+  launches[1]!.child.finish();
+  await until(() => launches.length === 3);
+  assert.equal(argPrompt(launches[2]!.args), text);
+  assert.ok(!launches[2]!.args.includes("--continue"), "新しい会話のまま");
+  await writeTranscript(r, text);
+  for (let i = 0; i < 200 && (await savedFile())[0]!.sleepHandoff !== undefined; i++) await sleep(10);
+  const rec = (await savedFile())[0]!;
+  assert.equal(rec.sleepHandoff, undefined);
+  assert.equal(rec.waking, undefined);
+  launches[2]!.child.finish();
+  await until(() => launches.length === 4);
+  assert.equal(argPrompt(launches[3]!.args), undefined);
+  await r.close();
+});
+
+test("起床が確認の画面で終わる事を繰り返す: 再起動の上限で眠りに戻り、引継ぎと身代わりが残る。次に起こすと同じ引継ぎが渡る", async () => {
+  const r = await rig();
+  const ref = await sleepThrough(r, await boot(r));
+  r.standIn.length = 0;
+  await r.sessions.wake("pm1");
+  for (let i = 1; i <= 3; i++) {
+    await until(() => launches.length === i + 1);
+    launches[i]!.child.say({ t: "text", data: ADD_DIR_ASK });
+    await until(() => !r.inputLock.isLocked("pm1"));
+    launches[i]!.child.finish();
+  }
+  await until(() => r.sessions.list()[0]!.sleeping);
+  await until(() => r.standIn.length === 2);
+  assert.equal(r.sessions.list()[0]!.state, "stopped");
+  const rec = (await savedFile())[0]!;
+  assert.equal(rec.sleeping, true);
+  assert.equal(rec.waking, undefined);
+  assert.deepEqual(rec.sleepHandoff, { id: ref.id, stored: "memory" });
+  assert.deepEqual(r.standIn, ["pm1:false", "pm1:true"]);
+  assert.equal(launches.length, 4, "上限の後は起こさない");
+  await r.sessions.wake("pm1");
+  assert.ok(argPrompt(launches[4]!.args)!.includes(HANDOFF));
   await r.close();
 });
 

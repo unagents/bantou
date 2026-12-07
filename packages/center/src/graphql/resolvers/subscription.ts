@@ -1,6 +1,6 @@
 import { GraphQLError } from "graphql";
 import { CORE_QUEUE_MAX_BYTES, type CoreEvent } from "../../core.js";
-import { packageVersion } from "../../version.js";
+import { appVersion } from "../../version.js";
 import type { GraphqlContext } from "../context.js";
 
 /**
@@ -174,7 +174,7 @@ const fields: Record<string, SubscriptionField> = {
   centerStatus: {
     subscribe: () =>
       listen((emit) => {
-        emit({ version: packageVersion(), running: true, authRequired: null });
+        emit({ version: appVersion() ?? null, running: true, authRequired: null });
         return () => {};
       }),
   },

@@ -244,18 +244,26 @@ test("B: 起動の失敗は眠りに戻し、引継ぎを残し、lock も残さ
   assert.ok(d.starts[1]!.prompt!.includes(BODY));
 });
 
-test("B: claude が指示の前に終了（exited）した時は引継ぎを残す。60 秒で解けた（released が来ない）時は二重に渡さない（参照を外し、log に 1 行。本文は出さない）", async () => {
+test("B: 60 秒・確認の画面・login・claude の終了で入力の停止が解けても、結果が決まるまで参照を残す。渡せたか分からない（unknown）時は二重に渡さない（参照を外し、log に 1 行。本文は出さない）", async () => {
   const d = await daemonLike([savedMk("z", { sleeping: true, sleepHandoff: REF })]);
   await d.mgr.restore();
-  await d.mgr.wake("z");
-  d.inputLock.unlock("z", "exited");
-  await sleep(30);
-  assert.deepEqual((await d.savedFile())[0]!.sleepHandoff, REF, "終了: 引継ぎを残す");
+  for (const reason of ["timeout", "trust", "login", "exited"] as const) {
+    await d.mgr.wake("z");
+    if (reason === "timeout") for (const fn of [...d.timers.values()]) fn();
+    else d.inputLock.unlock("z", reason);
+    assert.equal(d.inputLock.isLocked("z"), false);
+    await sleep(30);
+    assert.equal(d.startupInput.pending("z"), true, reason);
+    const rec = (await d.savedFile())[0]!;
+    assert.deepEqual(rec.sleepHandoff, REF, reason);
+    assert.equal(rec.waking, true, "center が終わっても、次の center が続けられる");
+    await d.mgr.sleep("z", { handoff: REF });
+    assert.equal((await d.savedFile())[0]!.waking, undefined);
+  }
 
-  // 眠らせ直して（引継ぎあり）起こす → 60 秒で解ける
-  await d.mgr.sleep("z", { handoff: REF });
+  // 起こす → 10 分書かれない
   await d.mgr.wake("z");
-  for (const fn of [...d.timers.values()]) fn();
+  d.startupInput.finish("z", "unknown");
   for (let i = 0; i < 100 && (await d.savedFile())[0]!.sleepHandoff !== undefined; i++) await sleep(5);
   assert.equal((await d.savedFile())[0]!.sleepHandoff, undefined, "次の起こしで同じ引継ぎをもう一度渡さない");
   const lines = d.logs.filter((l) => l.includes("渡せたか分からない"));
@@ -265,6 +273,44 @@ test("B: claude が指示の前に終了（exited）した時は引継ぎを残�
   await d.mgr.sleep("z");
   await d.mgr.wake("z");
   assert.equal(d.starts.at(-1)!.prompt, undefined);
+});
+
+test("B: 渡らないまま claude が動かなくなった（failed）: 上限（state=error）なら眠りに戻して引継ぎを残し、手で止めた時は止めたまま参照だけ残す", async () => {
+  const d = await daemonLike([savedMk("z", { sleeping: true, sleepHandoff: REF })]);
+  await d.mgr.restore();
+  await d.mgr.wake("z");
+  await d.supervisor.stop("z");
+  d.startupInput.finish("z", "failed");
+  for (let i = 0; i < 100 && (await d.savedFile())[0]!.waking !== undefined; i++) await sleep(5);
+  let rec = (await d.savedFile())[0]!;
+  assert.deepEqual([rec.waking, rec.sleeping, rec.sleepHandoff], [undefined, undefined, REF]);
+
+  await d.mgr.sleep("z", { handoff: REF });
+  await d.mgr.wake("z");
+  const real = d.supervisor.status;
+  let stopped = false;
+  (d.supervisor as { status: unknown }).status = (n: string) => ({ ...real(n), ...(stopped ? {} : { state: "error" }) });
+  const realStop = d.supervisor.stop;
+  (d.supervisor as { stop: unknown }).stop = async (n: string) => ((stopped = true), realStop(n));
+  d.startupInput.finish("z", "failed");
+  for (let i = 0; i < 100 && (await d.savedFile())[0]!.sleeping !== true; i++) await sleep(5);
+  rec = (await d.savedFile())[0]!;
+  assert.deepEqual([rec.waking, rec.sleeping, rec.sleepHandoff], [undefined, true, REF]);
+  assert.equal(d.mgr.list().find((x) => x.name === "z")!.sleeping, true);
+});
+
+test("B: 引継ぎが渡る前に center が終わった（waking が残っている）: 次の center は、--continue でなく同じ引継ぎで起こし直す。waking の無い古い参照は使わない", async () => {
+  const d = await daemonLike([savedMk("z", { waking: true, sleepHandoff: REF }), savedMk("old", { sleepHandoff: REF }), savedMk("done", { waking: true })]);
+  await d.mgr.restore();
+  await until(() => d.starts.length === 3);
+  const of = (n: string): Start => d.starts.find((s) => s.name === n)!;
+  assert.equal(of("z").resume, false);
+  assert.ok(of("z").prompt!.includes(BODY) && of("z").lockedAtStart);
+  for (const n of ["old", "done"]) assert.deepEqual(of(n), { name: n, resume: true, prompt: RESTART_CHECK_TEXT, lockedAtStart: true });
+  d.inputLock.unlock("z", "released");
+  for (let i = 0; i < 100 && (await d.savedFile()).find((s) => s.name === "z")!.sleepHandoff !== undefined; i++) await sleep(5);
+  const rec = (await d.savedFile()).find((s) => s.name === "z")!;
+  assert.deepEqual([rec.waking, rec.sleeping, rec.sleepHandoff], [undefined, undefined, undefined]);
 });
 
 test("B: 引継ぎの無い古い眠りの復帰は今のまま（--continue・指示も lock も無い）", async () => {
@@ -338,7 +384,7 @@ test("3 つ以外（新規作成・手で起動し直す・スリープ→引継
 test("daemon.ts: SessionStart を待つ送り出し（restartCheck.onHook・armWake・onRestoreStart）は配線に無く、指示は startup 経由で渡す", async () => {
   const src = await readFile(join(import.meta.dirname, "../src/daemon.ts"), "utf8");
   for (const gone of ["restartCheck.onHook", "cancelOnSessionEvents", "onRestoreStart", "armWake", "cancelRestartCheck"]) assert.ok(!src.includes(gone), gone);
-  for (const want of ["restoreStartup: (name) => restartCheck.prepare(name)", "wakeStartup: (name, handoff) => resession.prepareWake(name, handoff)", "restartFresh: (name, startup) => sessions.restartFresh(name, startup)", "startupInput.pending(name) || resession.pending(name)", "onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason)"]) assert.ok(src.includes(want), want);
+  for (const want of ["restoreStartup: (name) => restartCheck.prepare(name)", "wakeStartup: (name, handoff) => resession.prepareWake(name, handoff)", "restartFresh: (name, startup) => sessions.restartFresh(name, startup)", "startupInput.pending(name) || resession.pending(name)", "onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason)", "onPromptOutcome: (name, outcome) => startupInput.finish(name, outcome)", "startupPending: (name) => startupInput.pending(name)", "currentVersion: appVersion() ?? UNKNOWN_VERSION"]) assert.ok(src.includes(want), want);
 });
 
 test("修正3: start が throw せず state=error で返した時も、眠りに戻し、身代わりを戻し、引継ぎを残す。次の wake でまた渡る", async () => {

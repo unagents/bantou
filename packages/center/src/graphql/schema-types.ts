@@ -210,7 +210,7 @@ export const typeDefs = /* GraphQL */ `
     systemInstructions: [SystemInstructionPart!]!
   }
 
-  """ client が center の版を取って、自分の版と比べる（#13 案 A）。 """
+  """ client が center の版を取って、自分の版と比べる（#13 案 A）。version は center を同梱して配っている app の版。埋め込みの無い center（開発で直に動かす）は null。 """
   type CenterVersion {
     version: String
   }
@@ -323,7 +323,7 @@ export const typeDefs = /* GraphQL */ `
 
   """ center の更新の状態（docs/design/center-update-button.md 3.4）。 """
   type CenterUpdate {
-    """ 動いている center の版。 """
+    """ 動いている center の版（center を同梱して配っている app の版）。埋め込みの無い center（開発で直に動かす）は「不明」で、available は立たない。 """
     currentVersion: String!
     """ /Applications の bantou-center.app の版。 """
     appVersion: String

@@ -5,7 +5,7 @@
  *   docs/design/external-memory.md の「transcript は読まない」は記憶の素材として会話を読まない決定で、この使い方（渡した文が書かれたかの一致だけ）は当たらない。
  *   会話の本文は保存・配布・log に出さない。
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { claudeConfigDir, projectDirName } from "./context-usage.js";
@@ -61,8 +61,35 @@ export function lineMatchesPrompt(line: string, prompt: string): boolean {
   return text !== null && text.trim() === prompt.trim();
 }
 
+/**
+ * before（起こす直前の snapshotTranscripts）から増えた分に、prompt と同じ user の行が在るか（同期。claude が終わった時の最後の確かめ）。
+ * 記録が遅れて出る事が在り、claude は終わる時に残りを書き出すので、poll の間に合わなかった分をここで拾う。読めない file は飛ばす。
+ */
+export function promptWritten(dir: string, prompt: string, before: ReadonlyMap<string, number>): boolean {
+  for (const [name, size] of snapshotTranscripts(dir)) {
+    const old = before.get(name) ?? 0;
+    const from = size < old ? 0 : old; // 作り直された
+    if (size === from) continue;
+    try {
+      const fd = openSync(join(dir, name), "r");
+      try {
+        const buf = Buffer.alloc(size - from);
+        const n = readSync(fd, buf, 0, buf.length, from);
+        if (buf.subarray(0, n).toString("utf8").split("\n").some((l) => lineMatchesPrompt(l, prompt))) return true;
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      // 消えた・読めない
+    }
+  }
+  return false;
+}
+
 /** 検知の間隔の目安（ms）。fs.watch は取りこぼすので使わない。 */
 export const PROMPT_POLL_MS = 200;
+/** 利用者の返事を待つ画面で長く止まっている時の、検知の間隔（ms）。 */
+export const PROMPT_POLL_SLOW_MS = 2_000;
 
 export interface PromptWatch {
   /** 止める（冪等。止めた後は読まない）。 */
@@ -80,7 +107,8 @@ export function watchPromptSent(opts: {
   onSeen: () => void;
   /** 各 poll の頭で呼ぶ。true なら止める（onSeen は呼ばない）。 */
   stopWhen?: () => boolean;
-  intervalMs?: number;
+  /** 次の poll までの間（ms）。関数なら poll のたびに聞く。 */
+  intervalMs?: number | (() => number);
 }): PromptWatch {
   const offsets = new Map(opts.before);
   let stopped = false;
@@ -144,12 +172,15 @@ export function watchPromptSent(opts: {
       opts.onSeen();
       return;
     }
-    timer = setTimeout(() => void tick(), opts.intervalMs ?? PROMPT_POLL_MS);
+    schedule();
+  };
+  const schedule = (): void => {
+    const every = typeof opts.intervalMs === "function" ? opts.intervalMs() : opts.intervalMs;
+    timer = setTimeout(() => void tick(), every ?? PROMPT_POLL_MS);
     timer.unref();
   };
 
-  timer = setTimeout(() => void tick(), opts.intervalMs ?? PROMPT_POLL_MS);
-  timer.unref();
+  schedule();
   return {
     stop() {
       stopped = true;
@@ -158,8 +189,3 @@ export function watchPromptSent(opts: {
     },
   };
 }
-
-/** フォルダの信頼の確認の画面の文（照合は字抜けを許す。remote-control.ts の fuzzyIndexOf）。 */
-export const TRUST_PROMPT_TEXT = "Yes, I trust this folder";
-/** 信頼の確認の文の照合で許す字抜け（文言の長さの 2 割程度）。 */
-export const TRUST_PROMPT_DROPS = 4;

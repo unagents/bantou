@@ -220,19 +220,22 @@ test("restore: supervisor.start が投げたら入力の停止を解き（指示
   assert.deepEqual(outcomes, ["bad:failed"]);
 });
 
-test("restore: 起動したが claude が指示の前に終了した（exited / error）・60 秒・trust・login: 終了系は failed、60 秒・trust・login は unknown", async () => {
+test("startup-input: 入力の停止が解けただけでは結果を決めない（released だけが渡し終え）。結果は finish で 1 回だけ", async () => {
   const { startup, lock, outcomes, run } = setupStartup();
-  const cases: [string, "exited" | "error" | "stopped" | "removed" | "timeout" | "trust" | "login", string][] = [
-    ["a", "exited", "failed"], ["b", "error", "failed"], ["c", "stopped", "failed"], ["d", "removed", "failed"],
-    ["e", "timeout", "unknown"], ["f", "trust", "unknown"], ["g", "login", "unknown"],
-  ];
-  for (const [n, reason, want] of cases) {
-    startup.begin(n, run(n));
-    lock.unlock(n, reason);
-    assert.equal(outcomes.at(-1), `${n}:${want}`, reason);
-    lock.unlock(n, "released"); // 二度目は何も起きない
+  const reasons = ["exited", "error", "stopped", "removed", "timeout", "trust", "login"] as const;
+  const results = ["released", "failed", "unknown"] as const;
+  for (const [i, reason] of reasons.entries()) {
+    const want = results[i % 3]!;
+    startup.begin(reason, run(reason));
+    lock.unlock(reason, reason);
+    assert.equal(outcomes.length, i, `${reason}: まだ決めない`);
+    assert.equal(startup.pending(reason), true);
+    startup.finish(reason, want);
+    assert.equal(outcomes.at(-1), `${reason}:${want}`);
+    assert.equal(startup.pending(reason), false);
+    startup.finish(reason, "failed"); // 二度目は何も起きない
   }
-  assert.equal(outcomes.length, cases.length, "settle は 1 回だけ");
+  assert.equal(outcomes.length, reasons.length, "settle は 1 回だけ");
 });
 
 test("update（名前の変更）は止めて起動し直す操作なので、眠っていた session も起きる", async () => {
@@ -685,6 +688,52 @@ test("gate: 起こせなかった時、溜まっていた message は捨てず�
   assert.equal(delivered.length, 2);
   assert.match(delivered[0], /first/);
   assert.match(delivered[1], /second/);
+  await gate.close();
+});
+
+test("gate: 起こした後、渡す前に眠りに戻った時は、置き直した身代わり宛てに送らず（また起こさない）、次に起きた時に渡す", async () => {
+  const fcs: ReturnType<typeof fakeClient>[] = [];
+  let sleeping = true;
+  let wakes = 0;
+  let up = false;
+  const delivered: string[] = [];
+  const gate = createSleepGate({
+    clientFactory: () => {
+      const fc = fakeClient();
+      fcs.push(fc);
+      return fc.client;
+    },
+    wake: async () => {
+      wakes++;
+      sleeping = false;
+    },
+    // 名前宛ての送信は、起きた claude が居なければ、その時の同名の peer（= 置き直した身代わり）に届く
+    deliver: async (_n, t) => {
+      if (!up && !sleeping) return { ok: false, reason: "no peer" };
+      if (sleeping) fcs.at(-1)!.emit({ from_name: "loop", text: t });
+      delivered.push(t);
+      return { ok: true };
+    },
+    isSleeping: () => sleeping,
+    peerName: (n) => `${n}-cap`,
+    log: () => {},
+    deliverIntervalMs: 20,
+  });
+  gate.sync("pm1", true);
+  await tick();
+  fcs[0].emit({ from_name: "a", text: "first" });
+  await tick(30);
+  assert.equal(wakes, 1);
+  sleeping = true; // claude が起動し切れず、眠りに戻った
+  gate.sync("pm1", true);
+  await tick(80);
+  assert.equal(wakes, 1, "自分の message でまた起こさない");
+  assert.deepEqual(delivered, []);
+  up = true;
+  fcs.at(-1)!.emit({ from_name: "b", text: "second" });
+  await tick(80);
+  assert.equal(wakes, 2);
+  assert.deepEqual(delivered.map((t) => /first|second/.exec(t)![0]), ["first", "second"]);
   await gate.close();
 });
 
