@@ -544,7 +544,9 @@ master-cap の claude は center のホストで動くので、画像は center 
 session が起き直した直後の 3 つの場面（app / center の再起動での復帰・スリープからの起床・リセッションの再起動）では、center の指示（状況の確認・引継ぎ）を claude の起動引数（`-- <指示文>`）で渡す。SessionStart の hook を待って pty に貼り付ける形ではない（Claude Code の hooks への新しい依存を足さない）。
 
 - 起動の前に利用者の入力を止める（`input-lock.ts`。center の memory だけに持つ。`inputLocked` が session の一覧・通知に出る）。指示が transcript に user の行として書かれたら解く。claude の終了・error・停止・削除・login・確認の画面でも解く。60 秒たてば自動で解ける。
-- 確認の画面 = claude が入力欄を出す前に利用者の返事を待つ画面（`startup-prompt.ts` の `SETUP_SCREENS`）。作業フォルダの信頼の確認と、信頼していない参照フォルダ（`addDirs` = `--add-dir`）の確認。後者は起動のたびに出る。center は答えない（信頼は利用者の判断）。指示は返事の後に送られる。接続した後・指示が書かれた後は見ない（会話の中の同じ文で反応しない）。
+- 確認の画面 = claude が入力欄を出す前に利用者の返事を待つ画面（`startup-prompt.ts` の `SETUP_SCREENS`）。次の 2 つ。center は答えない（信頼は利用者の判断）。指示は返事の後に送られる。接続した後・指示が書かれた後は見ない（会話の中の同じ文で反応しない）。
+  - 作業フォルダの信頼の確認。
+  - `--add-dir` で渡した、信頼していないフォルダの確認（起動のたびに出る）。center は参照フォルダ（`addDirs`）を `--add-dir` では渡さない（`--settings` の `permissions.additionalDirectories` と `--plugin-dir`。「参照フォルダ（addDirs）」）ので、今の渡し方では出ない見込み。出た時（利用者が自分で `--add-dir` を使う設定・claude の変更）のために検知を残している。
 - 渡し終えた扱いは「指示が書かれた時」（記録の deliveredAt、スリープの引継ぎの参照を外す、承認の添え書きを知らせ済みにする）。入力の停止が解けただけでは決めない。決めるのは supervisor（`remote-control.ts` の `onPromptOutcome`）で、1 つの指示に 1 回だけ。
 
   | 起きた事 | 指示・引継ぎの扱い |
