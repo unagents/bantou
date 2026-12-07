@@ -3,7 +3,7 @@ import { Q_SESSION_CHANGES, Q_SESSION_CHANGES_NAMES } from "./graphql-docs";
 interface Change { name: string; title?: string | null }
 
 /** A rejected query because the center's schema lacks a requested field (an older center without `SessionChange.title`). */
-const isSchemaRejection = (e: unknown): boolean => {
+export const isSchemaRejection = (e: unknown): boolean => {
   const code = (e as { code?: unknown } | null)?.code;
   const message = e instanceof Error ? e.message : String(e);
   return code === "GRAPHQL_VALIDATION_FAILED" || /Cannot query field/i.test(message);

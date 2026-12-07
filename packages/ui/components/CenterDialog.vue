@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { getPlatform } from "~/tauri";
 import { centerConnection, rcList, serverList } from "../api";
 import type { CenterConnection, CenterRcStatus, CenterServer } from "../types";
 
@@ -10,6 +11,9 @@ const servers = ref<CenterServer[]>([]);
 const serversError = ref<string | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(false);
+
+// The web cannot start an update (no sidecar): the section is the desktop's.
+const updatable = getPlatform().centerSidecar !== false;
 
 const errorOf = (e: unknown) => String(e);
 
@@ -91,6 +95,8 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } a
         </p>
 
         <template v-if="connection?.connected">
+          <CenterUpdateSection v-if="updatable" />
+
           <div class="flex flex-col gap-2">
             <span class="text-sm font-medium">remote session</span>
             <div

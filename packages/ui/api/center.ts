@@ -1,7 +1,7 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, Q_CENTER_SETTINGS, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
-import type { CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
+import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
+import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
 
@@ -116,4 +116,19 @@ export async function remoteList(): Promise<CenterRemoteRecord[]> {
   return (await graphql.request<{ remotes: (Omit<CenterRemoteRecord, "session" | "model" | "finishedAt"> & { session: string | null; model: string | null; finishedAt: string | null })[] }>(Q_REMOTES)).remotes.map(
     (r) => dropNulls(r) as CenterRemoteRecord,
   );
+}
+
+/** The center's update state (`centerUpdate`). Throws a validation error from a center without the update feature (see `isCenterUpdateUnsupported`). */
+export async function centerUpdateGet(): Promise<CenterUpdate> {
+  return (await graphql.request<{ centerUpdate: CenterUpdate }>(Q_CENTER_UPDATE)).centerUpdate;
+}
+
+/** Ask the center to look for a newer version (`checkCenterUpdate`). Only when the user pressed the button. */
+export async function centerUpdateCheck(): Promise<CenterUpdate> {
+  return (await graphql.request<{ checkCenterUpdate: CenterUpdate }>(M_CHECK_CENTER_UPDATE)).checkCenterUpdate;
+}
+
+/** Start the replacement (`startCenterUpdate`). A refusal rejects with the reason as the message. */
+export async function centerUpdateStart(version: string): Promise<boolean> {
+  return (await graphql.request<{ startCenterUpdate: { accepted: boolean } }>(M_START_CENTER_UPDATE, { version })).startCenterUpdate.accepted;
 }

@@ -2,7 +2,8 @@
 import { useElementSize, useIntervalFn } from "@vueuse/core";
 import { brokerConnect, brokerStatus } from "#bantou-ui/api";
 import type { BrokerStatus, Task } from "#bantou-ui/types";
-import { getTransport } from "~/tauri";
+import { OPEN_CENTER_UPDATE_EVENT } from "#bantou-ui/api/updater";
+import { getPlatform, getTransport } from "~/tauri";
 
 const { dir, loaded, load, pickAndOpen } = useWorkspace();
 const board = useBoard(dir);
@@ -53,6 +54,19 @@ onMounted(async () => {
   } catch {
     lanBlocked.value = false;
   }
+});
+
+// Menu "center を更新..." (emitted to the focused window only): opens the center dialog, which holds the update section.
+let offCenterUpdate: (() => void) | null = null;
+let centerUpdateGone = false;
+onMounted(async () => {
+  const off = await getPlatform().currentWindow().listen(OPEN_CENTER_UPDATE_EVENT, () => (centerOpen.value = true));
+  if (centerUpdateGone) off();
+  else offCenterUpdate = off;
+});
+onBeforeUnmount(() => {
+  centerUpdateGone = true;
+  offCenterUpdate?.();
 });
 
 async function enterWorkspace() {

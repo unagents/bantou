@@ -357,3 +357,20 @@ export interface CenterLoginCode {
   auth: CenterAuthState;
   error: string | null;
 }
+
+export type CenterUpdateState = "idle" | "checking" | "available" | "updating" | "succeeded" | "failed";
+export type CenterUpdateWorkingState = "working" | "needs_input" | "unknown" | "remote";
+/** `centerUpdate` of the center's GraphQL. */
+export interface CenterUpdate {
+  currentVersion: string;
+  appVersion: string | null;
+  latestVersion: string | null;
+  checkedAt: string | null;
+  state: CenterUpdateState;
+  step: string | null;
+  message: string | null;
+  canUpdate: boolean;
+  canUpdateReason: string | null;
+  host: string;
+  workingSessions: { name: string; state: CenterUpdateWorkingState }[];
+}
