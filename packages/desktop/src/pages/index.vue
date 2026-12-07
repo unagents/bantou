@@ -289,7 +289,7 @@ watch(modalOpen, (v) => {
             class="min-h-0 min-w-0 overflow-hidden"
             data-testid="right-col"
           >
-            <TerminalView :session="selectedGroup.name" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
+            <TerminalView :session="selectedGroup.name" :auth="selectedGroup.auth" :input-locked="selectedGroup.inputLocked" @relogin="loginOpen = true" />
           </div>
         </main>
         <main v-else class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">
