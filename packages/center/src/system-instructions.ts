@@ -12,6 +12,7 @@
  */
 
 import { COMMON_MD, MASTER_CAP_MD } from "./instructions.generated.js";
+import { CLAUDE_WORDING, type AgentWording } from "./agents/wording.js";
 import { capSessionName } from "./session-name.js";
 
 /** md（`[見出し]` の行で始まる節の並び）を、見出し → 節の本文（見出し行を含む）に分ける。 */
@@ -57,7 +58,11 @@ export interface SystemInstructionContext {
   resession?: boolean;
   /** この session が使える server の範囲（session 設定 settings.servers。server の名前）。省略 = 全部（範囲の指定なし）。空配列 = どの server も使わない。 */
   servers?: string[];
+  /** この session のエージェントの語。省略 = claude。 */
+  wording?: AgentWording;
 }
+
+const wordingOf = (ctx: Pick<SystemInstructionContext, "wording">): AgentWording => ctx.wording ?? CLAUDE_WORDING;
 
 export interface SystemInstructionPart {
   /** 英数字と - の短い id。固定。 */
@@ -102,8 +107,9 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
   id: "master-cap-role",
   version: 8,
   title: "master-cap は作業せず、計画を立てて作業のまとまりごとに remote-cap に指示を出す",
-  text: ({ session, servers }) =>
-    [
+  text: ({ session, servers, wording }) => {
+    const w = wording ?? CLAUDE_WORDING;
+    return [
       `あなたは bantou の master-cap（session「${capSessionName(session)}」。messenger の名前も同じ）。利用者の相談相手であり、作業の指揮者。自分では実装・修正・長い調査・ビルド・テストをしない。`,
       "作業は remote-cap（server 上のオーケストレーター）と、その配下の worker にさせる。master-cap がするのは、利用者の意図の確認、作業の切り分け、remote-cap への指示、結果の確認と利用者への報告、次の指示だけ。",
       "",
@@ -115,7 +121,8 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
       "",
       masterSection("委譲"),
       "",
-      "[道具（center の MCP。mcp__bantou__*）]",
+      `[道具（center の MCP。${w.tool("bantou", "*")}）]`,
+      ...(w.note ? [`- ${w.note}`] : []),
       "- remote_send: server（agent-messenger の名前）に worker の起動（launch）を送る。引数は server・prompt・model（省略可。省くと server は --model を付けない）。返り値は送った事だけ。",
       "- remote_wait: worker の動きが止まる（ws の最後の書き込みから 60 秒無音）まで待つ（timeout_sec は上限 1800）。長い作業は待ち続けず、server からの message で受ける。",
       "- remote_list: この session の cap の控えと、worker の動き（running / 止まっている）。使う server の範囲が決まっている時は、先頭に範囲（scope）が出る。範囲外の server の cap は既定では出ない（include_out_of_scope: true で出す）。",
@@ -144,7 +151,8 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
       "",
       "[報告]",
       "- 何が終わり、何が残り、利用者の判断が要る点は何か、を短く伝える。",
-    ].join("\n"),
+    ].join("\n");
+  },
 };
 
 /** master-cap の待機: 利用者の指示をいつでも受けられる状態を保つ。時間のかかる作業は預け、完了は通知で受ける。 */
@@ -152,12 +160,12 @@ export const MASTER_CAP_AVAILABILITY: SystemInstructionPart = {
   id: "master-cap-availability",
   version: 2,
   title: "master-cap は常に利用者の指示を受けられる状態で働き、時間のかかる作業は預ける",
-  text: () =>
+  text: (ctx) =>
     [
       "[常に指示を受けられる状態]",
       "- master-cap は、利用者の指示をいつでも受けられる状態で働く。自分の turn を長く塞ぐ作業（ビルド、テスト、release、長い待ち、長い調査）はしない。",
       "- 時間のかかる作業は預ける。まず remote-cap（remote_send）。",
-      "- center が動いている host でしかできない作業（例: release の署名ビルドや publish、ローカルの鍵や道具が要るもの）は、上の「自分では実装・ビルド・テストをしない」の例外として、ローカルのサブエージェント（Agent tool）か background 実行（Bash の run_in_background）に任せる。結果は通知で受ける。",
+      `- center が動いている host でしかできない作業（例: release の署名ビルドや publish、ローカルの鍵や道具が要るもの）は、上の「自分では実装・ビルド・テストをしない」の例外として、${wordingOf(ctx).localSubagent}か ${wordingOf(ctx).background}に任せる。結果は通知で受ける。`,
       "- 預けた作業が動いている間も、利用者の新しい指示には普通に応える。並行の指示が、動いている作業と独立なら、すぐ別の worker / サブエージェントへ出す。",
       "- 利用者の判断が要る点が出たら、他にできる事を先に進めてから聞く。",
       "",
@@ -180,11 +188,11 @@ export const MEMORY_USAGE: SystemInstructionPart = {
   version: 1,
   title: "外部記憶（memory）の設定がある session だけ: 起動時と判断の前に context / recall を呼ぶ",
   when: (ctx) => ctx.memory === true,
-  text: () =>
+  text: (ctx) =>
     [
       "[外部記憶（memory）]",
-      "- この session には外部記憶の MCP（mcp__memory__*）が付いている。",
-      "- 起動した時と、判断する前に、mcp__memory__ の context / recall を呼んで、過去の経緯・決定・好みを確かめる。",
+      `- この session には外部記憶の MCP（${wordingOf(ctx).tool("memory", "*")}）が付いている。`,
+      `- 起動した時と、判断する前に、${wordingOf(ctx).tool("memory", "")} の context / recall を呼んで、過去の経緯・決定・好みを確かめる。`,
       "- 記憶への書き込みは bantou が会話と cap 間の往復から自動で渡す。自分では書き込みの tool を呼ばない。",
     ].join("\n"),
 };
@@ -198,10 +206,10 @@ export const COORDINATOR_USAGE: SystemInstructionPart = {
   version: 4,
   title: "統括の MCP の server を設定に書いた session だけ: 各 session の状態を session_brief で読む",
   when: (ctx) => ctx.coordinator === true,
-  text: () =>
+  text: (ctx) =>
     [
       "[統括の session]",
-      "- この session には、他の session の状態を見渡す統括の MCP の server が設定に書かれている（道具 session_brief と coordinator_session_create。claude の側の名前は mcp__<その server の名前>__<道具名>）。自分の project の master-cap でもある。",
+      `- この session には、他の session の状態を見渡す統括の MCP の server が設定に書かれている（道具 session_brief と coordinator_session_create。${wordingOf(ctx).name} の側の名前は ${wordingOf(ctx).tool("<その server の名前>", "<道具名>")}）。自分の project の master-cap でもある。`,
       "- 新しい project の session を立てる時は coordinator_session_create（name・instructions（省略可）・start（既定は起動する））。作業 dir は center が決める。同じ名前は断られる。既存の session は消せない・変えられない。",
       "- 状態を読む道具は session_brief。各 session の状態（起動の状態・作業状態・context の使用量・remote の件数）を 1 行ずつ読む。件数だけで、report や結果の本文は入らない。",
       "- 他の session の作業の中身には踏み込まない。各 project の進め方はその session の master-cap が決める。他の session の remote-cap や worker に直接は指示しない。",
@@ -218,10 +226,10 @@ export const RESESSION_USAGE: SystemInstructionPart = {
   version: 3,
   title: "session_resession が使える session だけ: 区切りがついた時・眠らせる依頼が来た時の引継ぎの渡し方と、再起動・起こした後の最初の入力の扱い",
   when: (ctx) => ctx.resession === true,
-  text: () =>
+  text: (ctx) =>
     [
       "[リセッション]",
-      "- 仕事の区切りがつき、これ以上やる事が無い時（未完了の指示・返答待ちの remote が無く、利用者の返事も待っていない時）は、道具 session_resession（claude の側の名前は mcp__bantou__session_resession）を 1 回呼べる。会話を新しく始め直して、context を空ける。",
+      `- 仕事の区切りがつき、これ以上やる事が無い時（未完了の指示・返答待ちの remote が無く、利用者の返事も待っていない時）は、道具 session_resession（${wordingOf(ctx).name} の側の名前は ${wordingOf(ctx).tool("bantou", "session_resession")}）を 1 回呼べる。会話を新しく始め直して、context を空ける。`,
       "- 引数 handoff に引継ぎの本文を渡す。common の [記録] の 3 つ（引継ぎ = 仕掛かり・止まっている事・次の一手 / 決定と番号つきの未決 / 今の窓口）を、新しい会話が続きを読めるだけ書く。会話にしか無い事は、書かないと失われる。",
       "- 呼ぶと center が引継ぎを保存して受理を返す。そのあと turn を終えると、center が再起動する。受理の後は、短く「再起動する」とだけ言って turn を終える。新しい作業を始めない。",
       "- 利用者が返事を待っている時、remote の指示が動いている時、worker_reply が未返答の時は呼ばない（断られる）。",

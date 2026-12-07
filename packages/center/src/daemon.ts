@@ -30,6 +30,7 @@ import { createSessionManager } from "./sessions.js";
 import { createMemoryFile } from "./memory-settings.js";
 import { takeLauncherKey } from "./launcher.js";
 import { backupFileOnce, createJsonListStore, createJsonObjectStore } from "./store.js";
+import { wordingFor } from "./agents/wording.js";
 import { applicableParts, buildSystemInstructions, partLabel } from "./system-instructions.js";
 import { createCenterServer, createSessionMcpServer } from "./server.js";
 import { packageVersion } from "./version.js";
@@ -131,7 +132,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     // sessions は supervisor の後に作るので、呼ばれる時に参照する
     serversOf: (name) => sessions.serversOf(name),
-    systemInstructions: { build: (ctx) => buildSystemInstructions(ctx), labels: (ctx) => applicableParts(ctx).map(partLabel) },
+    // 文面は session のエージェントの語で組み立てる（sessions は後で作るので、呼ばれる時に参照する）
+    systemInstructions: { build: (ctx) => buildSystemInstructions({ ...ctx, wording: wordingFor(sessions.list().find((x) => x.name === ctx.session)?.agent) }), labels: (ctx) => applicableParts({ ...ctx, wording: wordingFor(sessions.list().find((x) => x.name === ctx.session)?.agent) }).map(partLabel) },
     config,
     configPath,
     log,
@@ -290,7 +292,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
 
   // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
-  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), core, log });
+  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, log });
 
   let closing = false;
   let http: HttpHandle | null = null;
@@ -354,7 +356,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       createServer: (launcher) => makeServer(launcher === true),
       ...(launcherKey ? { launcherKey } : {}),
       schemas: schemaSourceFromFile(join(stateDir, "center-settings.json"), log),
-      createSessionServer: (owner) => createSessionMcpServer({ remotes, link, owner, resession, approvals }),
+      createSessionServer: (owner) => createSessionMcpServer({ remotes, link, owner, resession, approvals, wording: wordingFor(sessions.list().find((s) => s.name === owner)?.agent) }),
       sessionAuth: sessionTokens,
       workerTracker: tracker,
       onStatusLine: (name, payload) => {

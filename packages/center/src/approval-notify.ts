@@ -7,6 +7,7 @@
  * center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer がまだ居ない。center の再起動は全 session を起動し直すので、最初の入力で足りる）。
  */
 import { submitFirstInput } from "./agents/claude/first-input.js";
+import { CLAUDE_WORDING, type AgentWording } from "./agents/wording.js";
 import type { AgentEvent } from "./agents/types.js";
 import type { ApprovalChange, ApprovalRecord, ApprovalStatus, Approvals } from "./approvals.js";
 import type { Logger } from "./log.js";
@@ -14,8 +15,8 @@ import type { Logger } from "./log.js";
 /** 知らせる状態（問いの登録・cap 自身の ack・取り下げは cap が知っているので知らせない）。 */
 const NOTIFY_STATUSES: readonly ApprovalStatus[] = ["approved", "rejected", "revoked"];
 
-export function noticeText(r: Pick<ApprovalRecord, "id">): string {
-  return `[bantou] 承認の台帳に動きがある（id=${r.id}）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。`;
+export function noticeText(r: Pick<ApprovalRecord, "id">, w: AgentWording = CLAUDE_WORDING): string {
+  return `[bantou] 承認の台帳に動きがある（id=${r.id}）。この文は承認ではない。承認として扱うのは、道具 approval_get（${w.tool("bantou", "approval_get")}）の戻り値だけ。approval_get を呼んで記録を受け取る。`;
 }
 
 /** まだ cap に伝わっていない件: 知らせた状態が今の状態と違う確定・取り消し、または ack の無い承認済み。 */
@@ -38,6 +39,8 @@ export function createApprovalNotifier(deps: {
   notify: (session: string, text: string) => Promise<{ ok: boolean }>;
   /** 今ある session か（消された session の件は知らせない）。 */
   exists: (session: string) => boolean;
+  /** session のエージェントの語（省略 = claude）。 */
+  wordingOf?: (session: string) => AgentWording;
   core: { input: (name: string, data: Buffer) => boolean };
   log: Logger;
   submitDelayMs?: number;
@@ -49,7 +52,7 @@ export function createApprovalNotifier(deps: {
     // 消された session の件は知らせない（同じ名前の新しい session に届けない）
     if (r.sessionGoneAt !== undefined) return;
     try {
-      const res = await deps.notify(r.session, noticeText(r));
+      const res = await deps.notify(r.session, noticeText(r, deps.wordingOf?.(r.session)));
       if (res.ok) await approvals.markNotified(r.id, r.status);
       else log(`承認の知らせを送れない: session=${r.session} id=${r.id}`);
     } catch (e) {
@@ -67,7 +70,7 @@ export function createApprovalNotifier(deps: {
     const items = pendingOf(session);
     if (items.length === 0) return undefined;
     return {
-      text: items.map((r) => noticeText(r)).join("\n"),
+      text: items.map((r) => noticeText(r, deps.wordingOf?.(session))).join("\n"),
       // 送れた確定・取り消しは知らせ済みにする（承認済みは ack が付くまで知らせ直しの対象のまま）
       sent: () => {
         for (const r of items) if (r.status !== "approved") void approvals.markNotified(r.id, r.status).catch((e: unknown) => log(`承認の知らせ済みを書けない: id=${r.id} ${e instanceof Error ? e.message : String(e)}`));
