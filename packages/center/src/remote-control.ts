@@ -33,6 +33,7 @@ import { canPassPromptAsArg, PROMPT_POLL_MS, PROMPT_POLL_SLOW_MS, promptWritten,
 import { SETUP_SCREENS } from "./agents/claude/setup-screens.js";
 import type { StartupOutcome } from "./startup-input.js";
 import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "./agents/claude/output-style.js";
+import type { ReferencePlugins } from "./reference-plugins.js";
 import { MCP_KEY_ENV_PREFIX, MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
 import { LAUNCHER_KEY_ENV } from "./launcher.js";
@@ -186,7 +187,7 @@ export interface RemoteControlSupervisor {
   remove(name: string): Promise<void>;
   /** 追加指示（`--append-system-prompt` の値）を差し替える。次の起動から効く（動いている session は起動し直さない）。空で無し。 */
   setInstructions(name: string, instructions: string): void;
-  /** 参照フォルダ（`--add-dir` の値）を差し替える。次の起動から効く。空配列で無し。 */
+  /** 参照フォルダを差し替える。次の起動から効く。空配列で無し。 */
   setAddDirs(name: string, addDirs: string[]): void;
   /** 出力スタイルの本文を差し替える（次の起動から効く。空で解除）。 */
   setOutputStyle(name: string, outputStyle: string): void;
@@ -376,7 +377,7 @@ interface Entry {
   wrapper: boolean;
   /** `--append-system-prompt` に渡す追加指示。空なら付けない。再起動・--continue でも同じ値を使う。 */
   instructions: string;
-  /** `--add-dir` に 1 つずつ渡す参照フォルダ。空なら付けない。再起動・--continue でも同じ値を使う。 */
+  /** 参照フォルダ（`--settings` の permissions.additionalDirectories）。空なら付けない。再起動・--continue でも同じ値を使う。 */
   addDirs: string[];
   /** 出力スタイルの本文。起動のたびに project の `.claude/output-styles/bantou.md` に書き `--settings` で選ぶ。空なら書かず、古いファイルは消す。 */
   outputStyle: string;
@@ -473,6 +474,8 @@ export function createRemoteControlSupervisor(opts: {
    * 鍵の実値は env（子だけ）に渡し、argv・status・log には出さない。取れなければ付けずに起動する。
    */
   mcpOf?: (name: string, mcpUrl: string | null) => SessionMcp;
+  /** 参照フォルダの skill・command・agent を渡す plugin の置き場。起動のたびに作り直し、remove で片付ける。省略時は file の読み書きだけ。 */
+  referencePlugins?: ReferencePlugins;
   /** session が使える server の範囲（session 設定 settings.servers）。undefined = 全部。起動のたびに指示文へ出す。 */
   serversOf?: (name: string) => string[] | undefined;
   /** 認証状態（auth / loginUrl / loginError）が変わった時の通知。 */
@@ -667,6 +670,7 @@ export function createRemoteControlSupervisor(opts: {
         ...(rc.model ? { model: rc.model } : {}),
         instructions: e.instructions,
         addDirs: e.addDirs,
+        ...(opts.referencePlugins ? { referencePlugins: opts.referencePlugins } : {}),
         outputStyle: e.outputStyle,
         stop: e.stop,
         memory,
@@ -1195,6 +1199,7 @@ export function createRemoteControlSupervisor(opts: {
     if (opts.wrapper && entries.get(name)?.wrapper) {
       opts.wrapper.core.remove(name);
       opts.wrapper.tokens.revoke(name);
+      opts.referencePlugins?.remove(name);
     }
     entries.delete(name);
     dynamic.delete(name);

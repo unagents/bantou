@@ -293,7 +293,7 @@ test.describe("session instructions", () => {
   });
 });
 
-test.describe("reference folders (--add-dir)", () => {
+test.describe("reference folders", () => {
   test.use({ seed: boardSeed });
 
   test("the gear dialog lists the session's folders; rows are typed or picked, removed, and saved to the center without blanks or duplicates", async ({ page }) => {

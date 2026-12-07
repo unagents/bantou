@@ -114,7 +114,7 @@ async function pickAdd() {
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-add-dirs`">
       <h3 class="text-sm font-semibold">参照フォルダ</h3>
       <p class="text-cork-muted text-xs">
-        master-cap が自分のフォルダ以外に読み書きしてよいフォルダ（--add-dir。1 行 1 つ{{ props.canPick ? '。行をクリックでフォルダ選択ダイアログを開いて変更' : '、center のホスト上の絶対パス' }}）。空なら付けない
+        master-cap が自分のフォルダ以外に読み書きしてよいフォルダ（1 行 1 つ{{ props.canPick ? '。行をクリックでフォルダ選択ダイアログを開いて変更' : '、center のホスト上の絶対パス' }}）。中の .claude の skill・command・agent も使えるようになる（skill は shell の command を実行できるので、信頼できるフォルダだけを足す）。空なら付けない
       </p>
       <div v-for="(d, i) in draft.addDirs" :key="i" class="flex gap-2" :data-testid="`${idPrefix}-add-dir-row`">
         <PathField

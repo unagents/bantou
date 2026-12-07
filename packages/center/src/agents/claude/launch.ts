@@ -13,6 +13,7 @@ import { bantouAllowRules, mcpConfigJson } from "./mcp.js";
 import type { Core } from "../../core.js";
 import type { SessionTokens } from "../../session-auth.js";
 import type { StopStrategy } from "../types.js";
+import type { ReferencePlugins } from "../../reference-plugins.js";
 
 export interface ClaudeWrapperLaunchInput {
   name: string;
@@ -23,7 +24,10 @@ export interface ClaudeWrapperLaunchInput {
   prompt: string;
   model?: string;
   instructions: string;
+  /** 参照フォルダ（--settings の permissions.additionalDirectories。信頼の確認が出ない）。 */
   addDirs: string[];
+  /** 参照フォルダの skill・command・agent を plugin（--plugin-dir）で渡す置き場。無ければ plugin は作らない。 */
+  referencePlugins?: ReferencePlugins;
   outputStyle: string;
   stop?: StopStrategy;
   memory: MemorySettingDef | null;
@@ -83,6 +87,9 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
       memory = null;
     }
   }
+  // 参照フォルダは additionalDirectories（信頼の確認が出ない）。中の skill などは、それでは読み込まれないので plugin で渡す
+  const refs = i.referencePlugins?.sync(name, i.addDirs) ?? { dir: null, pluginDirs: [] };
+  const additionalDirectories = [...i.addDirs, ...(refs.dir ? [refs.dir] : [])];
   const settings = {
     // statusLine は center のものを渡す（利用者の statusLine 設定より優先される）。窓口が無い（stdio）時は付けない
     // hooks（作業状態の通知）も同じ --settings で渡す。利用者の hooks は置き換わらず足し合わされる
@@ -92,6 +99,7 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
     permissions: {
       allow: bantouAllowRules({ bantou: !!mcpUrl, memory: memory !== null, ...(mcp ? { extra: mcp.allow } : {}) }),
       ...(mcp?.deny.length ? { deny: mcp.deny } : {}),
+      ...(additionalDirectories.length ? { additionalDirectories } : {}),
     },
   };
   const args = buildWrapperArgs({
@@ -105,7 +113,7 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
     ...(i.prompt ? { prompt: i.prompt } : {}),
     ...(i.model ? { model: i.model } : {}),
     ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
-    ...(i.addDirs.length ? { addDirs: i.addDirs } : {}),
+    ...(refs.pluginDirs.length ? { pluginDirs: refs.pluginDirs } : {}),
     ...(wd.core.size(name) ?? {}),
   });
   const command = wd.path ?? resolveWrapperPath();
