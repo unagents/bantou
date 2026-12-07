@@ -482,3 +482,12 @@ master-cap の claude は center のホストで動くので、画像は center 
 - 置き場: `<workspace>/<session 名>/attachments/<yyyymmdd-HHMMSS>-<NN>.<png|jpg|gif|webp>`（時刻は center ホストのローカル時刻、`NN` は同じ秒の中の 01〜99）。dir が無ければ作る。既存のファイルは上書きしない。`workspace` は config の値（`session_create` で `path` を省いた時の親と同じ）。session を `path` 指定で作っていても、置き場は `<workspace>/<session 名>` 配下。
 - ログ（`center.log`）: 保存は `添付を保存: session=<名> bytes=<N> path=<path>`、拒否は `添付を拒否: session=<名> reason=<理由>`。本文は残さない。
 - 自動削除はしない。要らなくなったら手で消す: `find <workspace>/<session 名>/attachments -type f -delete`（その session の分を全部）、または 1 枚ずつ `rm <path>`。
+
+## 起動直後の指示と入力の停止（startup-input / input-lock）
+
+session が起き直した直後の 3 つの場面（app / center の再起動での復帰・スリープからの起床・リセッションの再起動）では、center の指示（状況の確認・引継ぎ）を claude の起動引数（`-- <指示文>`）で渡す。SessionStart の hook を待って pty に貼り付ける形ではない（Claude Code の hooks への新しい依存を足さない）。
+
+- 起動の前に利用者の入力を止める（`input-lock.ts`。center の memory だけに持つ。`inputLocked` が session の一覧・通知に出る）。指示が transcript に user の行として書かれたら解く。claude の終了・error・停止・削除・login・フォルダの信頼の確認でも解く。60 秒たてば自動で解ける。
+- 渡し終えた扱いは「指示が書かれた時」（記録の deliveredAt、スリープの引継ぎの参照を外す、承認の添え書きを知らせ済みにする）。その前に claude が終了・起動に失敗した時は引継ぎを残す。60 秒で解けるまで書かれなかった時は渡し終えたか分からないので、二重に渡さない事を優先して再度は渡さない（引継ぎの置き場は残る）。
+- 引継ぎは起動の前に取り出す（外部記憶の読み口の上限は 20 秒）。取り出せない時・引数で渡せない長さの時は「取り出せなかった事・理由・置き場」の文を渡す。
+- 上の 3 つ以外（session の作成・手での起動し直し・自動の再起動・引継ぎの無い古い眠りの復帰）は、指示を渡さず入力も止めない。リセッションで新しい会話の起動に失敗して元の会話（`--continue`）で起こし直す時も、引継ぎを渡さず入力を止めない。

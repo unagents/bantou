@@ -878,7 +878,7 @@ export function createRemoteControlSupervisor(opts: {
       log(`remote-control 終了: project=${name} code=${code ?? "null"} signal=${signal ?? "null"}`);
       if (e.stopRequested) {
         e.status.state = "stopped";
-        opts.inputLock?.unlock(name, "stopped");
+        // 入力の停止は stop() が要求の時に解いている。ここ（exit の後始末は遅れる）で解くと、止めた直後に始めた次の起動の停止を誤って解く
         return;
       }
       if (fallback && useContinue && !connectedSeen && Date.now() - launchedAt < CONTINUE_FALLBACK_WINDOW_MS) {

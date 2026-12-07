@@ -9,6 +9,7 @@ import type { McpSource } from "./mcp-source.js";
 import { memoryDefOf, validMemoryDef, type McpServerDef } from "./mcp-server-def.js";
 import type { MemoryFile, MemoryFileData, MemorySetting } from "./memory-settings.js";
 import type { Logger } from "./log.js";
+import type { StartupInput, StartupRun } from "./startup-input.js";
 import type { RcStatus, RemoteControlSupervisor } from "./remote-control.js";
 import type { EventHub } from "./events.js";
 import type { JsonListStore, JsonObjectStore } from "./store.js";
@@ -134,7 +135,7 @@ export interface SessionManager {
    */
   sleep(name: string, opts?: { handoff?: SleepHandoffRef }): Promise<SessionInfo>;
   /**
-   * スリープ中の session を起こす。記録に sleepHandoff があれば新しい会話（`--continue` 無し）で起動し、起動の前に onWake で引継ぎを渡す印を付ける。
+   * スリープ中の session を起こす。記録に sleepHandoff があれば新しい会話（`--continue` 無し）で起動し、起動の前に wakeStartup で引継ぎを取り出して起動の指示にし、入力を止めて prompt で渡す。
    * 無ければ（この仕組みの前に眠った session）`--continue` で元の会話を起こす。眠っていなければ何もしない（今の状態を返す）。
    */
   wake(name: string): Promise<SessionInfo>;
@@ -143,9 +144,9 @@ export interface SessionManager {
   /**
    * リセッションの再起動: claude を止め、`--continue` 無し（新しい会話）で起動し直す。session_create で作った session のみ。眠っている session は不可。
    * 止めてから新しい claude が接続するまでの間は、スリープと同じ messenger の身代わりを置く（取りこぼしを防ぐ。設計 U6 の A）。
-   * 起動に失敗したら、元の会話（`--continue`）での起動を試みてから投げる（身代わりは外す。それも失敗したら停止のままだが、次の起動（restore・wake）は `--continue` で元の会話に戻る）。
+   * 起動に失敗したら、元の会話（`--continue`）での起動を試みてから投げる（その起動には引継ぎを渡さず、入力も止めない。身代わりは外す。それも失敗したら停止のままだが、次の起動（restore・wake）は `--continue` で元の会話に戻る）。
    */
-  restartFresh(name: string): Promise<SessionInfo>;
+  restartFresh(name: string, startup?: StartupRun): Promise<SessionInfo>;
   list(): SessionInfo[];
 }
 
@@ -216,14 +217,12 @@ export function createSessionManager(opts: {
   /** 止めた claude の古い登録が broker から消えるのを待つ上限（既定 20 秒。過ぎたら先へ進む）と、調べ直す間隔（既定 1 秒）。 */
   peerGoneTimeoutMs?: number;
   peerGonePollMs?: number;
-  /** restore() が非スリープの session を supervisor.start(resume:true) で起こす直前に呼ぶ（app 再起動後の最初の入力の印付け）。スリープ中・wake・自動再起動・restartFresh・新規では呼ばない。失敗しても起動は続ける。 */
-  onRestoreStart?: (name: string) => void;
-  /** restore() の supervisor.start が失敗した時に呼ぶ（onRestoreStart の印を外す）。 */
-  onRestoreFail?: (name: string) => void;
-  /** 引継ぎつきの眠りを新しい会話で起こす直前（起動の前）に呼ぶ。引継ぎを最初の入力で渡す印を付ける先（SessionStart を取りこぼさないよう先に付ける）。失敗しても本体は成功にする。 */
-  onWake?: (name: string, handoff: SleepHandoffRef) => void;
-  /** 起こす起動に失敗して眠ったままに戻した時に呼ぶ（onWake で付けた印を外す）。 */
-  onWakeAbort?: (name: string) => void;
+  /** 起動の指示（引数で渡す）と入力の停止の結果の受け手（startup-input）。無ければ 3 つの場面でも指示を渡さず、入力も止めない。 */
+  startup?: StartupInput;
+  /** restore() が非スリープの session を supervisor.start(resume:true) で起こす直前に呼ぶ: app 再起動後の起動の指示（無ければ undefined = 付けない）。スリープ中・wake・自動再起動・restartFresh・新規では呼ばない。投げたら指示なしで起こす。 */
+  restoreStartup?: (name: string) => StartupRun | undefined;
+  /** 引継ぎつきの眠りを新しい会話で起こす時（起動の前）に呼ぶ: 引継ぎを取り出して起動の指示にする（投げない）。 */
+  wakeStartup?: (name: string, handoff: SleepHandoffRef) => Promise<StartupRun>;
 }): SessionManager {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
@@ -642,13 +641,22 @@ export function createSessionManager(opts: {
     }
   };
 
-  const notifyRestore = (kind: "start" | "fail", name: string): void => {
+  /**
+   * 起動の指示（run）があれば、入力を止めて prompt つきで start する。start が投げた・起動しなかった時は解く（指示は渡らなかった扱い）。
+   * run が無ければ今までの start（指示も入力の停止も無い）。
+   */
+  const startWith = async (name: string, startOpts: { resume?: boolean }, run?: StartupRun): Promise<RcStatus> => {
+    if (!run || !opts.startup) return supervisor.start(name, startOpts);
+    opts.startup.begin(name, run);
+    let st: RcStatus;
     try {
-      if (kind === "start") opts.onRestoreStart?.(name);
-      else opts.onRestoreFail?.(name);
+      st = await supervisor.start(name, { ...startOpts, prompt: run.prompt });
     } catch (e) {
-      log(`復帰の通知に失敗: ${name} ${e instanceof Error ? e.message : String(e)}`);
+      opts.startup.abort(name);
+      throw e;
     }
+    if (st.state !== "starting" && st.state !== "connected") opts.startup.abort(name);
+    return st;
   };
 
   const savedOrThrow = (name: string): SavedSession => {
@@ -683,13 +691,13 @@ export function createSessionManager(opts: {
             log(`session スリープのまま復帰: ${s.name} (${s.path})`);
             continue;
           }
-          notifyRestore("start", s.name);
+          let run: StartupRun | undefined;
           try {
-            await supervisor.start(s.name, { resume: true });
+            run = opts.restoreStartup?.(s.name);
           } catch (e) {
-            notifyRestore("fail", s.name);
-            throw e;
+            log(`app 再起動の起動の指示を作れない（指示なしで起こす）: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
           }
+          await startWith(s.name, { resume: true }, run);
           log(`session 復帰: ${s.name} (${s.path})`);
         } catch (e) {
           log(`session 復帰失敗: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
@@ -1037,6 +1045,15 @@ export function createSessionManager(opts: {
         const rec = savedOrThrow(name);
         if (rec.sleeping !== true) return info(supervisor.status(name));
         const handoff = rec.sleepHandoff;
+        // 引継ぎを取り出して起動の指示にする（身代わりを外す前に。取り出しの間も身代わりが message を預かる。取り出しの上限は memory の読み口が持つ）
+        let run: StartupRun | undefined;
+        if (handoff && opts.wakeStartup) {
+          try {
+            run = await opts.wakeStartup(name, handoff);
+          } catch (e) {
+            log(`起床の引継ぎの指示を作れない（指示なしで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         delete rec.sleeping;
         try {
           await persist();
@@ -1046,27 +1063,13 @@ export function createSessionManager(opts: {
         }
         // 身代わりを先に外し、外し終えてから起動する（外さないと、起きた claude の peer と broker に同じ名前を重ねて登録する）
         await releaseStandIn(name);
-        // 引継ぎつきの眠りは、新しい会話で起動する（`--continue` を付けない）。最初の入力で引継ぎを渡す印は、起動の前に付ける
-        if (handoff) {
-          try {
-            opts.onWake?.(name, handoff);
-          } catch (e) {
-            log(`起床の引継ぎの印を付けられない: ${name} ${e instanceof Error ? e.message : String(e)}`);
-          }
-        }
+        // 引継ぎつきの眠りは、新しい会話で起動する（`--continue` を付けない）。引継ぎは起動の指示（引数）で渡す
         let st: RcStatus;
         try {
-          st = await (handoff ? supervisor.start(name) : supervisor.start(name, { resume: true }));
+          st = await (handoff ? startWith(name, {}, run) : supervisor.start(name, { resume: true }));
         } catch (e) {
           // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）
           rec.sleeping = true;
-          if (handoff) {
-            try {
-              opts.onWakeAbort?.(name);
-            } catch (ae) {
-              log(`起床の引継ぎの印を外せない: ${name} ${ae instanceof Error ? ae.message : String(ae)}`);
-            }
-          }
           await persist().catch((pe) => log(`起床の取り消しを保存できない: ${name} ${(pe as Error).message}`));
           void notifySleep(name, true);
           opts.events?.publish({ reason: "sleep", name });
@@ -1074,7 +1077,7 @@ export function createSessionManager(opts: {
           throw e;
         }
         opts.events?.publish({ reason: "sleep", name });
-        log(`session 起床: ${name}${handoff ? "（新しい会話。引継ぎを最初の入力で渡す）" : ""}`);
+        log(`session 起床: ${name}${handoff ? "（新しい会話。引継ぎを起動の指示で渡す）" : ""}`);
         return info(await settle(name, st));
       }),
 
@@ -1086,7 +1089,7 @@ export function createSessionManager(opts: {
         await persist().catch((e) => log(`スリープの引継ぎの参照を外せない: ${name} ${(e as Error).message}`));
       }),
 
-    restartFresh: (name) =>
+    restartFresh: (name, startup) =>
       serial(async () => {
         const rec = savedOrThrow(name);
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
@@ -1099,9 +1102,9 @@ export function createSessionManager(opts: {
         await releaseStandIn(name);
         let st: RcStatus;
         try {
-          st = await supervisor.start(name);
+          st = await startWith(name, {}, startup);
         } catch (e) {
-          // 新しい会話で起動できなかった。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
+          // 新しい会話で起動できなかった（startWith が入力の停止を解いている）。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
           log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
           try {
             await supervisor.start(name, { resume: true });

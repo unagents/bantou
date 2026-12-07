@@ -15,13 +15,15 @@ import { parseConfig, type Config } from "../src/config.js";
 import { createCore } from "../src/core.js";
 import { createCenterMemoryEvents } from "../src/memory-events.js";
 import { createRemoteControlSupervisor, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
-import { ASKING_STALE_MS, AWAIT_START_STALE_MS, createResessioner, firstInputText, RESESSION_DIVIDER, SLEEP_REFUSED_PREFIX, WAKE_DIVIDER, type Resessioner, type ResessionDeps } from "../src/resession.js";
+import { ASKING_STALE_MS, createResessioner, firstInputText, RESESSION_DIVIDER, SLEEP_REFUSED_PREFIX, WAKE_DIVIDER, type Resessioner, type ResessionDeps } from "../src/resession.js";
 import { MEMORY_BODY_MAX } from "../src/memory.js";
 import type { SessionInfo } from "../src/sessions.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import { createSessionManager, type SessionManager } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
+import { createInputLock, type InputLock } from "../src/input-lock.js";
+import { createStartupInput, type StartupRun } from "../src/startup-input.js";
 import { registerSessionTools } from "../src/tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -29,7 +31,7 @@ import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 // 条件が揃えば直ぐ返る上限。全 test を並行で流して遅い時（T7・T14 の待ち）に誤って落ちないよう余裕を持たせる
-async function until(fn: () => boolean, ms = 20000): Promise<void> {
+async function until(fn: () => boolean, ms = 4000): Promise<void> {
   const end = Date.now() + ms;
   while (!fn()) {
     if (Date.now() > end) throw new Error("until: タイムアウト");
@@ -94,8 +96,10 @@ interface Rig {
   tracker: ReturnType<typeof createSessionActivityTracker>;
   remote: { running: number; waitingReply: number };
   logs: string[];
-  /** supervisor.start の呼び出し（resume の有無）。 */
-  starts: { resume: boolean }[];
+  /** supervisor.start の呼び出し（resume の有無・起動の指示）。 */
+  starts: { resume: boolean; prompt?: string }[];
+  /** 起動直後の入力の停止（実物）。transcript の検知の代わりに、test が unlock(name, "released") を呼ぶ。 */
+  inputLock: InputLock;
   /** sessions.events に流れた reason。 */
   published: string[];
   /** 次の「--continue 無しの起動」を 1 回だけ失敗させる（スリープから起こす起動の失敗の test）。 */
@@ -115,24 +119,27 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     launches.push({ args, child });
     return child;
   };
-  const core = createCore();
   const logs: string[] = [];
+  const inputLock = createInputLock({ log: (m) => void logs.push(m), onUnlocked: (n, r) => startupInput.onUnlocked(n, r) });
+  const startupInput = createStartupInput({ lock: inputLock, log: (m) => void logs.push(m) });
+  const core = createCore({ inputLocked: inputLock.isLocked });
   const memoryDef = withMemory ? { type: "http", url: mem.url, headers: { Authorization: `Bearer ${mem.token}` } } : undefined;
   const sup = createRemoteControlSupervisor({
     config: cfg,
     log: (m) => void logs.push(m),
     spawnImpl,
     ...(memoryDef ? { memoryOf: () => memoryDef } : {}),
+    inputLock: { unlock: (n, r) => inputLock.unlock(n, r), rearm: (n) => inputLock.rearm(n) },
     wrapper: { core, tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
   });
   // --continue 無しの起動（リセッションの新しい会話）だけ失敗させられる supervisor
-  const starts: { resume: boolean }[] = [];
+  const starts: { resume: boolean; prompt?: string }[] = [];
   const ctl = { failNextFresh: false };
   const published: string[] = [];
   const supervisor = {
     ...sup,
-    start: async (name: string, o?: { resume?: boolean }) => {
-      starts.push({ resume: o?.resume === true });
+    start: async (name: string, o?: { resume?: boolean; prompt?: string }) => {
+      starts.push({ resume: o?.resume === true, ...(o?.prompt !== undefined ? { prompt: o.prompt } : {}) });
       if (opts.failFresh && starts.length > 1 && o?.resume !== true) throw new Error("新しい会話で起動できない");
       if (ctl.failNextFresh && o?.resume !== true) {
         ctl.failNextFresh = false;
@@ -155,13 +162,13 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     remote: () => ({ ...remote }),
     onSleepChange: (n, sl) => void standIn.push(`${n}:${sl}`),
     // スリープの起床（daemon.ts と同じ配線）。res は後で作るので、呼ばれる時に参照する
-    onWake: (n, h) => res.armWake(n, h),
-    onWakeAbort: (n) => res.disarmWake(n),
+    startup: startupInput,
+    wakeStartup: (n, h) => res.prepareWake(n, h),
   });
   const memoryEvents = createCenterMemoryEvents({ memoryOf: () => memoryDef, log: (m) => void logs.push(m) });
   const res: Resessioner = createResessioner({
     info: (name) => sessions.list().find((x) => x.name === name),
-    restartFresh: (name) => sessions.restartFresh(name),
+    restartFresh: (name, startup) => sessions.restartFresh(name, startup),
     sleepNow: (name, ref) => sessions.sleep(name, ref ? { handoff: ref } : undefined),
     afterWakeDelivered: (name, id) => sessions.clearSleepHandoff(name, id),
     saveToMemory: (name, h) => memoryEvents.handoff(name, h, 3000),
@@ -174,7 +181,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
   });
   const startedAt = (): string | null => sessions.list().find((s) => s.name === "pm1")?.startedAt ?? null;
   return {
-    core, sessions, res, tracker, remote, logs, starts, published, standIn, startedAt, ctl,
+    core, sessions, res, tracker, remote, logs, starts, inputLock, published, standIn, startedAt, ctl,
     // daemon.ts の onHook と同じ順: 作業状態 → resession
     hook: (payload) => {
       tracker.apply("pm1", payload, startedAt());
@@ -199,6 +206,9 @@ afterEach(async () => {
   // 裏の書き込み（sessions.json・handoffs）と競って rmdir が ENOTEMPTY になる事があるので再試行する
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
+
+/** center が最後に起動へ渡した起動の指示（引数。なければ undefined）。 */
+const promptOf = (r: Rig): string | undefined => r.starts.filter((x) => x.prompt !== undefined).at(-1)?.prompt;
 
 const hookOf = (event: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ hook_event_name: event, ...extra });
 
@@ -246,28 +256,27 @@ test("流れ: 申告 → 引継ぎが memory に保存（file は書かない）
   const evs: string[] = [];
   r.core.subscribe("pm1", undefined, (e) => e.type === "chunk" && evs.push(e.data.toString()))!();
   assert.ok(evs.includes(RESESSION_DIVIDER), "区切りの行");
-  // 起動し直した claude が接続しても、SessionStart（startup）を見るまで入力は送らない
+  // 引継ぎは起動の引数で渡る。SessionStart は待たず、貼り付けの入力も無い。起動の前に入力が止まり、指示が書かれる（released）と解ける
   const w2 = launches[1]!.child;
   w2.connect("two");
-  await sleep(60);
+  assert.equal(r.inputLock.isLocked("pm1"), true);
   assert.deepEqual(w2.inputs(), []);
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => w2.inputs().length === 2);
-  const [text, enter] = w2.inputs();
-  assert.equal(enter, "\r");
+  const text = promptOf(r);
+  assert.ok(launches[1]!.args.includes(text!), "-- <指示文> で渡る");
   assert.ok(text!.includes("リセッションで再起動した"));
   assert.ok(text!.includes(got.handoff_id));
   assert.ok(text!.includes(HANDOFF), "center が memory から取り出した本文が最初の入力に入る");
   assert.ok(!text!.includes("mcp__memory__handoff"), "session に引かせない");
   // memory に保存できた時は file を書かない（U11 の A）
   await assert.rejects(readFile(join(dir, "handoffs", "pm1.json"), "utf8"), /ENOENT/);
-  // 1 回だけ: 印は消え、2 回目の SessionStart では送らない。記録に渡し済みが付く
+  // 再起動が済めば印は無い。指示が書かれた（released）で入力の停止が解け、渡し終えたと log に残る。SessionStart を送っても何も貼らない
   assert.equal(r.res.pending("pm1"), false);
+  r.inputLock.unlock("pm1", "released");
+  await until(() => r.logs.some((l) => l.includes("リセッションの起動の指示が渡った")));
   r.hook(hookOf("SessionStart", { source: "startup" }));
   await sleep(80);
-  assert.equal(w2.inputs().length, 2);
+  assert.deepEqual(w2.inputs(), []);
   assert.equal(r.res.record("pm1"), undefined, "memory に保存した時は記録を積まない");
-  assert.ok(r.logs.some((l) => l.includes("リセッションの最初の入力を送った")));
   await r.close();
 });
 
@@ -284,10 +293,10 @@ test("memory に届かない時: 引継ぎを file に残して受理し、最�
   await until(() => launches.length === 2);
   assert.equal(w1.stopped(), true);
   launches[1]!.child.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => launches[1]!.child.inputs().length === 2);
-  assert.ok(launches[1]!.child.inputs()[0]!.includes("仕掛かり: x"));
-  // 渡した後の file は残し、deliveredAt を書く（U14 の A）
+  assert.ok(promptOf(r)!.includes("仕掛かり: x"));
+  // 渡した後（released）の file は残し、deliveredAt を書く（U14 の A）。released の前は書かない
+  assert.equal(r.res.record("pm1")?.deliveredAt, undefined);
+  r.inputLock.unlock("pm1", "released");
   await until(() => r.res.record("pm1")?.deliveredAt !== undefined);
   const after = JSON.parse(await readFile(join(dir, "handoffs", "pm1.json"), "utf8")) as { body: string; deliveredAt?: string };
   assert.equal(after.body, HANDOFF);
@@ -304,9 +313,7 @@ test("memory に保存した後に memory が読めなくなった時: 取り出
   r.hook(hookOf("Stop"));
   await until(() => launches.length === 2);
   launches[1]!.child.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => launches[1]!.child.inputs().length === 2);
-  const text = launches[1]!.child.inputs()[0]!;
+  const text = promptOf(r)!;
   assert.ok(text.includes("取り出せなかった") && text.includes(got.handoff_id));
   assert.ok(text.includes("agent=pm1") && text.includes(`eventId=${got.handoff_id}`));
   assert.ok(!text.includes("仕掛かり: x"), "本文は渡していない");
@@ -419,7 +426,11 @@ test("再起動に失敗したら、元の会話（--continue）で起動し直�
   r.hook(hookOf("Stop"));
   // 新しい会話の起動が失敗 → 元の会話で起動し直す（resume: true の start）
   await until(() => r.starts.length === 3);
-  assert.deepEqual(r.starts, [{ resume: false }, { resume: false }, { resume: true }]);
+  assert.equal(r.starts.length, 3);
+  assert.equal(r.starts[1]!.resume, false);
+  assert.ok(r.starts[1]!.prompt, "新しい会話の起動には引継ぎの指示が付く");
+  assert.deepEqual(r.starts[2], { resume: true }, "元の会話の起動には引継ぎを渡さない");
+  assert.equal(r.inputLock.isLocked("pm1"), false, "入力も止めない");
   assert.equal(w1.stopped(), true);
   assert.equal(launches.length, 2, "元の会話の claude が 1 つ起動している");
   assert.ok(launches[1]!.args.includes("--continue"), "元の会話（--continue）");
@@ -480,9 +491,10 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
   const saves: string[] = [];
   const failures: string[] = [];
   let restarts = 0;
+  const startups: StartupRun[] = [];
   const res = createResessioner({
     info: () => state.info,
-    restartFresh: over.restartFresh ?? (async () => void restarts++),
+    restartFresh: over.restartFresh ?? (async (_n, startup) => void (restarts++, startup && startups.push(startup))),
     saveToMemory: over.saveToMemory ?? (async (_s, h) => (saves.push(h.id), "memory")),
     readFromMemory: over.readFromMemory ?? (async () => ({ body: HANDOFF })),
     ...(over.secretsOf ? { secretsOf: over.secretsOf } : {}),
@@ -496,7 +508,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     notifySleepFailed: (n, reason) => void failures.push(`${n}:${reason}`),
     ...(over.firstInputSuffix ? { firstInputSuffix: over.firstInputSuffix } : {}),
   });
-  return { res, state, logs, inputs, saves, failures, restarts: () => restarts };
+  return { res, state, logs, inputs, saves, failures, startups, restarts: () => restarts };
 }
 
 test("安全確認: session_create で作った session（source=session）以外・存在しない session は断る。保存しない", async () => {
@@ -575,40 +587,31 @@ test("file にも書けない時: memory に届かなければ断る（引継ぎ
   assert.ok(!ok.logs.some((l) => l.includes("file を書けない")), "memory に保存できた時は file に触らない");
 });
 
-test("SessionStart は source=startup の時だけ最初の入力を送る（resume / compact・別の起動では送らない）。送る時は bracketed paste で包み、Enter は別に送る", async () => {
+test("再起動は SessionStart を待たず、起動の指示（prompt）を restartFresh へ渡す。貼り付けの入力は送らない。再起動が済めば印は無い（pending = false）", async () => {
   const u = unit();
   await u.res.request("pm1", HANDOFF);
   u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo; // turn が終わった
   u.res.onHook("pm1", hookOf("Stop"));
   await until(() => u.restarts() === 1);
-  assert.equal(u.res.pending("pm1"), true, "起動し直した後は SessionStart を待つ");
-  for (const source of ["resume", "compact", "clear", undefined]) {
-    u.res.onHook("pm1", hookOf("SessionStart", source === undefined ? {} : { source }));
-  }
+  await until(() => u.res.pending("pm1") === false);
+  for (const source of ["startup", "resume", "compact"]) u.res.onHook("pm1", hookOf("SessionStart", { source }));
   await sleep(30);
-  assert.deepEqual(u.inputs, []);
-  assert.equal(u.res.pending("pm1"), true, "startup 以外では印を消さない");
-  u.res.onHook("pm1", hookOf("SessionStart", { source: "startup" }));
-  await until(() => u.inputs.length === 2);
-  assert.ok(u.inputs[0]!.startsWith("\u001b[200~") && u.inputs[0]!.endsWith("\u001b[201~"), "bracketed paste で包む");
-  assert.ok(u.inputs[0]!.includes("仕掛かり: x") && !u.inputs[0]!.includes("mcp__memory__handoff"));
-  assert.equal(u.inputs[1], "\r");
+  assert.deepEqual(u.inputs, [], "SessionStart を待つ送り出しは無い");
+  assert.equal(u.startups.length, 1);
+  assert.ok(u.startups[0]!.prompt.includes("仕掛かり: x") && !u.startups[0]!.prompt.includes("mcp__memory__handoff"));
 });
 
-test("awaiting-start は 5 分で古い物になる: それまでは申告を断り、過ぎたら pending でなくなり新しい申告で上書きできる", async () => {
-  const u = unit();
+test("再起動の途中（取り出し〜起動）は pending = true。済めば false。再起動が投げても印は残らない", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const u = unit({ restartFresh: async () => { await gate; throw new Error("起動できない"); } });
   await u.res.request("pm1", HANDOFF);
-  u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo; // turn が終わった
+  u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
   u.res.onHook("pm1", hookOf("Stop"));
-  await until(() => u.restarts() === 1);
-  u.state.clock += AWAIT_START_STALE_MS; // ちょうどは古くない
+  await sleep(20);
   assert.equal(u.res.pending("pm1"), true);
-  await assert.rejects(u.res.request("pm1", HANDOFF + "2"), /途中/);
-  u.state.clock += 1;
-  assert.equal(u.res.pending("pm1"), false);
-  const got = await u.res.request("pm1", HANDOFF + "2");
-  assert.equal(got.accepted, true);
-  assert.equal(u.saves.length, 2);
+  release();
+  await until(() => u.res.pending("pm1") === false);
 });
 
 // ---- 保存・取り出し・渡し方（設計 10.2〜10.4。単体） ----
@@ -622,7 +625,7 @@ async function toRestart(u: ReturnType<typeof unit>, body = HANDOFF, beforeStop?
   await until(() => u.restarts() === 1);
   return got.handoff_id;
 }
-const start = (u: ReturnType<typeof unit>): void => u.res.onHook("pm1", hookOf("SessionStart", { source: "startup" }));
+const promptOf1 = (u: ReturnType<typeof unit>): string => u.startups.at(-1)!.prompt;
 const unitFile = (name = "pm1"): string => join(dir, "unit-handoffs", `${name}.json`);
 
 test("保存: memory に受理されたら file を書かない・記録を積まない。memory が none / 投げる時は本文入りで file に書く", async () => {
@@ -657,12 +660,10 @@ test("取り出し（memory）: 印に本文を持ち越さず、memory から�
   const calls: string[] = [];
   const u = unit({ readFromMemory: async (s, id) => (calls.push(`${s}|${id}`), { body: "MEMORY の本文" }) });
   const id = await toRestart(u);
-  start(u);
-  await until(() => u.inputs.length === 2);
   assert.deepEqual(calls, [`pm1|${id}`]);
-  assert.ok(u.inputs[0]!.includes("MEMORY の本文"));
-  assert.ok(!u.inputs[0]!.includes("仕掛かり: x"), "request 時の本文は使わない");
-  assert.ok(u.inputs[0]!.includes(`id=${id}`) && u.inputs[0]!.includes("common の [記録] の順"));
+  assert.ok(promptOf1(u).includes("MEMORY の本文"));
+  assert.ok(!promptOf1(u).includes("仕掛かり: x"), "request 時の本文は使わない");
+  assert.ok(promptOf1(u).includes(`id=${id}`) && promptOf1(u).includes("common の [記録] の順"));
 });
 
 test("取り出せなかった（memory）: none / 無い / 投げる / 空。置き場は保存した方（memory）を先に、file は保存していないと書く。file に同じ id があっても読まない（U11 の A）。url・token は理由に出さない", async () => {
@@ -678,9 +679,7 @@ test("取り出せなかった（memory）: none / 無い / 投げる / 空。�
     // 同じ id の file が置き場にあっても、stored = memory の時は読まない
     await mkdir(join(dir, "unit-handoffs"), { recursive: true });
     await writeFile(unitFile(), JSON.stringify({ id, session: "pm1", at: "x", stored: "file", body: "FILE の本文" }));
-    start(u);
-    await until(() => u.inputs.length === 2);
-    const t = u.inputs[0]!;
+    const t = promptOf1(u);
     assert.ok(t.includes("取り出せなかった"), c.name);
     assert.match(t, c.reason, c.name);
     assert.ok(!t.includes("FILE の本文") && !t.includes("仕掛かり: x") && !t.includes("--- 引継ぎ ---"), `${c.name}: 本文は渡さない`);
@@ -699,9 +698,9 @@ test("取り出し（file）: file を読む。process 内の本文には頼ら�
     const f = JSON.parse(await readFile(unitFile(), "utf8")) as Record<string, unknown>;
     await writeFile(unitFile(), JSON.stringify({ ...f, body: "差し替えた本文" }));
   });
-  start(u);
-  await until(() => u.inputs.length === 2);
-  assert.ok(u.inputs[0]!.includes("差し替えた本文") && !u.inputs[0]!.includes("仕掛かり: x"));
+  assert.ok(promptOf1(u).includes("差し替えた本文") && !promptOf1(u).includes("仕掛かり: x"));
+  assert.equal(u.res.record("pm1")?.deliveredAt, undefined, "released の前は渡し終えにしない");
+  await u.startups[0]!.settle("released");
   await until(() => u.res.record("pm1")?.deliveredAt !== undefined);
   const after = JSON.parse(await readFile(unitFile(), "utf8")) as { id: string; body: string; deliveredAt?: string };
   assert.equal(after.id, id);
@@ -722,47 +721,41 @@ test("取り出せなかった（file）: id が違う file・読めない file�
       if (content === null) await rm(unitFile());
       else await writeFile(unitFile(), content);
     });
-    start(u);
-    await until(() => u.inputs.length === 2);
-    const t = u.inputs[0]!;
+    const t = promptOf1(u);
     assert.match(t, v.reason, v.name);
     assert.ok(t.includes("取り出せなかった") && !t.includes("古い引継ぎ") && !t.includes("仕掛かり: x"), v.name);
     const place = t.slice(t.indexOf("置き場:"));
     assert.ok(place.indexOf(`file ${unitFile()}`) < place.indexOf("外部記憶（agent=pm1、eventId="), v.name);
     assert.ok(place.includes("には保存していない"), v.name);
-    await sleep(10);
+    await u.startups[0]!.settle("released");
     assert.equal(u.res.record("pm1")?.deliveredAt, undefined, `${v.name}: 本文を渡していない`);
     await rm(join(dir, "unit-handoffs"), { recursive: true, force: true });
   }
 });
 
-test("取り出しは再起動を待たせない。SessionStart の後、取り出しの結果が来てから最初の入力を送る。1 回だけ", async () => {
+test("取り出しの結果が来てから起動する（起動の指示は取り出しの後に作る）。取り出しは 1 回。渡し終えは released で 1 回", async () => {
   let release: (b: { body: string }) => void = () => {};
   const gate = new Promise<{ body: string }>((r) => (release = r));
   const reads: string[] = [];
   const u = unit({ readFromMemory: async (_s, id) => (reads.push(id), gate) });
-  await toRestart(u); // 取り出しが終わらなくても restartFresh は完了している
-  assert.equal(reads.length, 1, "再起動の直前に取り出しを始める");
-  start(u);
+  const got = await u.res.request("pm1", HANDOFF, );
+  u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
+  u.res.onHook("pm1", hookOf("Stop"));
+  await until(() => reads.length === 1);
   await sleep(40);
-  assert.deepEqual(u.inputs, [], "取り出しの結果を待つ");
+  assert.equal(u.restarts(), 0, "取り出しの結果を待つ（上限は memory の読み口が持つ）");
+  assert.equal(u.res.pending("pm1"), true);
   release({ body: "遅れて届いた本文" });
-  await until(() => u.inputs.length === 2);
-  assert.ok(u.inputs[0]!.includes("遅れて届いた本文"));
-  start(u);
-  await sleep(30);
-  assert.equal(u.inputs.length, 2, "2 回目の SessionStart では送らない");
+  await until(() => u.restarts() === 1);
+  assert.ok(promptOf1(u).includes("遅れて届いた本文") && promptOf1(u).includes(got.handoff_id));
   assert.equal(reads.length, 1, "取り出しは 1 回");
-  assert.equal(u.res.pending("pm1"), false);
+  await until(() => u.res.pending("pm1") === false);
 });
 
-test("取り出しは投げない: 読む口が例外でも最初の入力は送られ、失敗の旨が入る。区切りの行・再起動は妨げられない", async () => {
+test("取り出しは投げない: 読む口が例外でも起動の指示は作られ、失敗の旨が入る。再起動は妨げられない", async () => {
   const u = unit({ readFromMemory: async () => { throw new Error("接続が詰まった"); } });
   await toRestart(u);
-  start(u);
-  await until(() => u.inputs.length === 2);
-  assert.ok(u.inputs[0]!.includes("取り出せなかった: 接続が詰まった"));
-  assert.equal(u.inputs[1], "\r");
+  assert.ok(promptOf1(u).includes("取り出せなかった: 接続が詰まった"));
   assert.ok(u.logs.some((l) => l.includes("引継ぎを取り出せない")));
 });
 
@@ -958,30 +951,31 @@ test("T4: 見直し（Stop の後の check）が通らない時は止めない�
   await r.close();
 });
 
-test("T5/T9: 起こすと --continue 無しの新しい会話で起動し、SessionStart(startup) の最初の入力に引継ぎの本文が入る（paste → Enter。入力は合計 2 回 = 状況確認の別の入力は無い）。渡した後は sleepHandoff が外れ、区切りの行が積まれる", async () => {
+test("T5/T9: 起こすと入力を止め、--continue 無しの新しい会話を、引継ぎの本文入りの起動の指示（引数）で起動する。released で渡し終えとなり sleepHandoff が外れ、区切りの行が積まれる。貼り付けの入力は無い", async () => {
   const r = await rig();
   const w1 = await boot(r);
   const ref = await sleepThrough(r, w1);
   await r.sessions.wake("pm1");
-  assert.deepEqual(r.starts.at(-1), { resume: false });
+  assert.equal(r.starts.at(-1)!.resume, false);
   assert.ok(!launches[1]!.args.includes("--continue"));
-  assert.equal(r.res.pending("pm1"), true, "起こす起動の前に印が付く");
+  assert.equal(r.inputLock.isLocked("pm1"), true, "起こす起動の前に入力が止まる");
   const w2 = launches[1]!.child;
   const evs: string[] = [];
   r.core.subscribe("pm1", undefined, (e) => e.type === "chunk" && evs.push(e.data.toString()))!();
   w2.connect("two");
   await sleep(60);
-  assert.deepEqual(wakeInputs(w2), [], "SessionStart を見るまで送らない");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => w2.inputs().length === 2);
-  const [text, enter] = w2.inputs();
-  assert.equal(enter, "\r");
+  assert.deepEqual(wakeInputs(w2), [], "貼り付けの入力は送らない");
+  const text = promptOf(r);
+  assert.ok(launches[1]!.args.includes(text!), "-- <指示文> で渡る");
+  assert.equal((await savedFile())[0]!.sleepHandoff?.id, ref.id, "released の前は参照を残す");
+  r.inputLock.unlock("pm1", "released");
+  await until(() => r.logs.some((l) => l.includes("スリープの起床の起動の指示が渡った")));
   assert.ok(text!.includes("スリープから起こした") && !text!.includes("リセッションで再起動した"));
   assert.ok(text!.includes(ref.id) && text!.includes(HANDOFF));
-  await sleep(120);
-  assert.equal(w2.inputs().length, 2, "状況確認の別の入力は送らない");
+  assert.deepEqual(w2.inputs(), [], "状況確認の別の入力は送らない");
   assert.equal(r.res.pending("pm1"), false);
   // 渡した後は参照が外れる
+  for (let i = 0; i < 100 && (await savedFile())[0]!.sleepHandoff !== undefined; i++) await sleep(10);
   assert.equal((await savedFile())[0]!.sleepHandoff, undefined);
   assert.ok(evs.includes(WAKE_DIVIDER), "区切りの行");
   assert.equal((await savedFile())[0]!.sleeping, undefined);
@@ -995,8 +989,7 @@ test("T9: 渡した後の 2 回目の眠り（引継ぎ無し）→ 起こしで
   await r.sessions.wake("pm1");
   const w2 = launches[1]!.child;
   w2.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => w2.inputs().length === 2);
+  r.inputLock.unlock("pm1", "released");
   await sleep(50);
   r.hook(hookOf("Stop"));
   await r.sessions.sleep("pm1");
@@ -1005,8 +998,8 @@ test("T9: 渡した後の 2 回目の眠り（引継ぎ無し）→ 起こしで
   assert.deepEqual(r.starts.at(-1), { resume: true }, "引継ぎが無い眠りは今までどおり --continue");
   assert.ok(launches[2]!.args.includes("--continue"));
   launches[2]!.child.connect("three");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await sleep(120);
+  assert.equal(r.inputLock.isLocked("pm1"), false, "引継ぎの無い復帰は入力を止めない");
+  await sleep(60);
   assert.deepEqual(launches[2]!.child.inputs(), [], "古い引継ぎを渡さない");
   await r.close();
 });
@@ -1019,9 +1012,8 @@ test("T6: 取り出せない時（memory が読めない）は本文を渡さず
   await r.sessions.wake("pm1");
   const w2 = launches[1]!.child;
   w2.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => w2.inputs().length === 2);
-  const text = w2.inputs()[0]!;
+  const text = promptOf(r)!;
+  r.inputLock.unlock("pm1", "released");
   assert.ok(text.includes("スリープから起こした") && text.includes("取り出せなかった") && text.includes(ref.id));
   assert.ok(text.includes("agent=pm1") && text.includes(`eventId=${ref.id}`), "置き場");
   assert.ok(!text.includes("仕掛かり: x") && !text.includes(mem.token) && !text.includes(mem.url));
@@ -1040,9 +1032,7 @@ test("T6: file の保存で id が違う時も、本文を渡さず理由を書�
   await r.sessions.wake("pm1");
   const w2 = launches[1]!.child;
   w2.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => w2.inputs().length === 2);
-  assert.ok(w2.inputs()[0]!.includes("id が違う") && !w2.inputs()[0]!.includes("古い本文"));
+  assert.ok(promptOf(r)!.includes("id が違う") && !promptOf(r)!.includes("古い本文"));
   await r.close();
 });
 
@@ -1056,15 +1046,16 @@ test("T7: 起こす起動に失敗したら眠ったままに戻る（sleeping�
   const rec = (await savedFile())[0]!;
   assert.equal(rec.sleeping, true);
   assert.deepEqual(rec.sleepHandoff, { id: ref.id, stored: "memory" });
-  assert.equal(r.res.pending("pm1"), false, "印は外れる");
+  assert.equal(r.inputLock.isLocked("pm1"), false, "入力の停止は外れる");
   assert.deepEqual(r.standIn, ["pm1:true", "pm1:false", "pm1:true"]);
   // もう一度起こすと渡せる
   await r.sessions.wake("pm1");
   const w2 = launches.at(-1)!.child;
   w2.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => w2.inputs().length === 2);
-  assert.ok(w2.inputs()[0]!.includes(HANDOFF));
+  assert.ok(promptOf(r)!.includes(HANDOFF));
+  r.inputLock.unlock("pm1", "released");
+  for (let i = 0; i < 100 && (await savedFile())[0]!.sleepHandoff !== undefined; i++) await sleep(10);
+  assert.equal((await savedFile())[0]!.sleepHandoff, undefined);
   await r.close();
 });
 
@@ -1078,8 +1069,9 @@ test("T11: この仕組みの前に眠った session（sleepHandoff 無し）は
   assert.ok(launches[1]!.args.includes("--continue"));
   assert.equal(r.res.pending("pm1"), false);
   launches[1]!.child.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await sleep(100);
+  assert.equal(r.inputLock.isLocked("pm1"), false);
+  assert.equal(r.starts.at(-1)!.prompt, undefined);
+  await sleep(60);
   assert.deepEqual(launches[1]!.child.inputs(), []);
   await r.close();
 });
@@ -1107,7 +1099,7 @@ test("T13: リセッション（restart の印）は今までどおり再起動�
   await r.close();
 });
 
-test("T14: pending は引継ぎを頼んだ間（asking）・起こした後の最初の入力待ち（wake）でも true。終われば false", async () => {
+test("T14: pending は引継ぎを頼んだ間（asking）は true。起こした後は印を持たない（false。入力の停止が見る）", async () => {
   const r = await rig();
   const w1 = await boot(r);
   assert.equal(r.res.pending("pm1"), false);
@@ -1121,11 +1113,9 @@ test("T14: pending は引継ぎを頼んだ間（asking）・起こした後の�
   await until(() => r.sessions.list()[0]!.sleeping);
   assert.equal(r.res.pending("pm1"), false);
   await r.sessions.wake("pm1");
-  assert.equal(r.res.pending("pm1"), true, "wake");
+  assert.equal(r.res.pending("pm1"), false, "wake は印を持たない");
+  assert.equal(r.inputLock.isLocked("pm1"), true);
   launches[1]!.child.connect("two");
-  r.hook(hookOf("SessionStart", { source: "startup" }));
-  await until(() => launches[1]!.child.inputs().length === 2);
-  assert.equal(r.res.pending("pm1"), false);
   await r.close();
 });
 
@@ -1136,7 +1126,7 @@ test("firstInputText: kind=wake は先頭の語が「スリープから起こし
   assert.ok(ng.includes("スリープから起こした") && ng.includes("取り出せなかった: R") && !ng.includes("\n"));
 });
 
-test("firstInputSuffix: リセッションの最初の入力の後ろに足され（別の入力は送らない）、送れた後に sent が呼ばれる", async () => {
+test("firstInputSuffix: リセッションの起動の指示の後ろに足され（別の入力は送らない）、released の後に sent が呼ばれる", async () => {
   let sent = 0;
   const u = unit({ firstInputSuffix: () => ({ text: "[bantou] 承認の台帳に動きがある（id=x）", sent: () => void sent++ }) });
   await u.res.request("pm1", HANDOFF);
@@ -1144,13 +1134,12 @@ test("firstInputSuffix: リセッションの最初の入力の後ろに足さ�
   u.res.onHook("pm1", hookOf("Stop"));
   await until(() => u.restarts() === 1);
   assert.equal(sent, 0);
-  u.res.onHook("pm1", hookOf("SessionStart", { source: "startup" }));
-  await until(() => u.inputs.length === 2);
-  assert.ok(u.inputs[0]!.includes("仕掛かり: x") && u.inputs[0]!.includes("承認の台帳に動きがある（id=x）"));
-  assert.equal(u.inputs[1], "\r");
-  await until(() => sent === 1);
-  await sleep(30);
-  assert.equal(u.inputs.length, 2, "知らせのための別の入力は送らない");
+  assert.ok(promptOf1(u).includes("仕掛かり: x") && promptOf1(u).includes("承認の台帳に動きがある（id=x）"));
+  await sleep(20);
+  assert.equal(sent, 0, "released の前は知らせ済みにしない");
+  await u.startups[0]!.settle("released");
+  assert.equal(sent, 1);
+  assert.deepEqual(u.inputs, [], "知らせのための別の入力は送らない");
 });
 
 // ---- スリープに至らなかった時の知らせ（events の sleepFailed）と、asking の期限 ----

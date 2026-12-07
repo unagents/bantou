@@ -7,6 +7,9 @@
 - 並行 task: `origin/feat/app-restart-check`（`docs/design/app-restart-check.md`、399c5b0）と同じ file を触る。関係は 6 節。
 - 既存の流儀: `docs/design/resession.md`（リセッション）と同じ形。保存・取り出し・最初の入力はリセッションの部品をそのまま使う。
 
+- 改訂（2026-12）: 起動の指示（引数で渡す）の仕組み（add-startup-input-lock）: 起動し直した直後の最初の指示は、SessionStart の hook を待って pty へ貼り付ける形をやめ、claude の起動引数（`-- <指示文>`）で渡す。起動の前に利用者の入力を止め（input-lock。`packages/center/src/input-lock.ts`）、指示が transcript に user の行として書かれたら（released）解く。60 秒で自動で解ける。渡し終えた扱い（sleepHandoff を外す）は released の時。部品は `startup-input.ts`（解けた理由 → released / failed / unknown）。下の本文の「SessionStart を待って最初の入力で渡す」は決定の経緯として残してあり、今の形は「引数で渡す」。
+  - 起床（B）: `sessions.wake` が引継ぎを取り出して起動の指示にし（`resession.prepareWake`。身代わりを外す前）、入力を止めて `--continue` 無しで起動する。2.2 の 5・6・U5 は次のとおり: released で sleepHandoff を外す。released の前に claude が終了・起動に失敗したら引継ぎ（参照）を残す（起動の失敗は眠りに戻す）。released が来ないまま 60 秒で解けた時（信頼の確認・login が要る時も同じ）は、二重に渡さない事を優先して参照を外す（置き場は残る。log に 1 行、本文は出さない）。引継ぎの無い古い眠りの復帰は今のまま（`--continue`・指示も入力の停止も無い）。眠らせる時の依頼（asking）は今のまま pty への貼り付け。
+
 ## 0. 利用者の指示と、決めてある事
 
 利用者の指示（原文）:

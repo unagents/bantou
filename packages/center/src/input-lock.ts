@@ -59,6 +59,8 @@ export function createInputLock(opts: {
   log: Logger;
   /** 止まった・解けた時（状態が変わった時だけ）。 */
   onChange?: (session: string, locked: boolean) => void;
+  /** 解けた時（理由つき。止まっていた時だけ）。startup-input が、指示が送られた（released）かを見るのに使う。 */
+  onUnlocked?: (session: string, reason: InputUnlockReason) => void;
   timeoutMs?: number;
   timers?: InputLockTimers;
 }): InputLock {
@@ -72,6 +74,7 @@ export function createInputLock(opts: {
     locked.delete(session);
     opts.log(`入力の停止を解除: session=${session} reason=${reason}`);
     opts.onChange?.(session, false);
+    opts.onUnlocked?.(session, reason);
   };
   return {
     lock(session) {
