@@ -99,6 +99,14 @@ test("場面: 許可待ちと質問の間は needs-input。答えると working 
   assert.deepEqual((await replay(loadScene("plan"))).activity, ["unknown", "idle", "working", "needs-input", "working", "idle"]);
 });
 
+test("場面: 記録が 2.1 秒遅れても（負荷が高い時の実測）、分からないと言わない", async () => {
+  for (const n of ["turn", "permission-deny", "background", "error-401"]) {
+    const r = await replay(loadScene(n), { recordDelay: 2100 });
+    assert.ok(!r.briefs.some((b) => b.startsWith("unknown")), `${n}: ${r.briefs.join(" | ")}`);
+    assert.equal(r.activity.at(-1), "idle", n);
+  }
+});
+
 test("場面: 会話の id を渡した再開でも同じ。題名が出なくても結べる", async () => {
   const scene = loadScene("resume");
   const conversationId = /rollout-.{19}-(.{36})/.exec(scene.files[0]!.path)![1]!;
@@ -128,7 +136,7 @@ test("読めない時: turn の始まりと終わりの行の形が変わった�
 });
 
 test("読めない時: 終わりの行の形だけが変わったら、作業中のままにせず unknown。次の turn でまた分かる", async () => {
-  const r = await replay(loadScene("turn"), { line: renamed("task_complete") });
+  const r = await replay(loadScene("background"), { line: renamed("task_complete") });
   assert.deepEqual(r.activity, ["unknown", "idle", "working", "unknown", "working", "unknown"]);
   assert.equal(r.logs.length, 1);
 });
@@ -262,11 +270,11 @@ test("合わせ方: 分からない間の許可待ちが済んだら、分から
   m.osc("state=working", 0);
   m.check(0);
   assert.equal(m.check(MISMATCH_GRACE_MS), "no-turn");
-  assert.equal(m.osc("state=blocked:kind=permission", 3000), "awaiting-user permission");
-  assert.equal(m.check(3100), null);
-  assert.equal(m.osc("state=done", 4000), "");
-  assert.equal(m.check(4100), "no-turn");
-  assert.equal(m.check(4200), null);
+  assert.equal(m.osc("state=blocked:kind=permission", 5000), "awaiting-user permission");
+  assert.equal(m.check(5100), null);
+  assert.equal(m.osc("state=done", 6000), "");
+  assert.equal(m.check(6100), "no-turn");
+  assert.equal(m.check(6200), null);
 });
 
 test("合わせ方: 端末の列より先に記録で終わった短い turn を、食い違いと見ない", () => {

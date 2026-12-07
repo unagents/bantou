@@ -4,7 +4,7 @@
 
 ## 取り直し方
 
-codex の版を上げた時は、取り直して `test/agents-codex-*.test.ts` を流す。会話の圧縮の後の使用量（`compact` など）は codex の見積もりなので、取り直すと少し変わる。
+codex の版を上げた時は、取り直して `test/agents-codex-*.test.ts` を流す。会話の圧縮の後の使用量（`compact` など）は codex の見積もりなので、取り直すと少し変わる。負荷の高い時に取ると、待つ時間の決まった操作（`wait`）がずれて、期待と違う列になる事がある。
 
 ```sh
 W=$(mktemp -d)

@@ -14,10 +14,10 @@ type ScreenBlockKind = Extract<AgentEvent, { type: "screen-block" }>["kind"];
 export type UnknownReason = "no-turn" | "no-end";
 
 /**
- * 端末と記録の食い違いを、読み取りの遅れと見なす時間。記録の行は端末の 0.1 秒以内（負荷が高い時の実測で 0.7 秒）に書かれ、読む間隔は 0.2 秒。
- * これより遅れて届いても、届いた時に分かる状態に戻る。
+ * 端末と記録の食い違いを、読み取りの遅れと見なす時間。記録の行は、ふつう端末の 0.1 秒以内、負荷が高い時の実測で 2.1 秒後に書かれ、読む間隔は 0.2 秒。
+ * 長くすると、記録を読めない時に待機中と見える時間が延びる。これより遅れて届いた時は、いったん「分からない」になり、届いた時に分かる状態に戻る。
  */
-export const MISMATCH_GRACE_MS = 2000;
+export const MISMATCH_GRACE_MS = 3000;
 
 /** 記録の turn を読んだ後のこの間に届いた「作業中」は、その turn の物と見る（短い turn は、端末の列が届く前に記録で終わっている事がある）。 */
 const SAME_TURN_MS = 2000;

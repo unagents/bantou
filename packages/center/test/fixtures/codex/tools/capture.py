@@ -228,7 +228,7 @@ def trust(s):
 def update(s):
     os.makedirs(f"{W}/home/{s}")
     json.dump({"latest_version": "0.999.0", "last_checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, open(f"{W}/home/{s}/version.json", "w"))
-    return codex(s, [], [("until", "startup/update"), wait(1.5), ("key", "\x1b"), wait(2)], update=True)  # Esc = 今はしない
+    return codex(s, [], [("until", "startup/update"), wait(1.5), ("key", "\x1b"), ("until", IDLE), wait(1)], update=True)  # Esc = 今はしない
 
 
 def resume(s):
