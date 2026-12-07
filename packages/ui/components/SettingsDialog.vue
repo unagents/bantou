@@ -562,7 +562,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
         <div v-else class="flex flex-col gap-2" data-testid="center-remote-section">
           <span class="text-sm font-semibold">server の center（bantou-center）に接続</span>
           <p class="text-cork-muted text-xs">
-            bantou-center が動いている host の IP を入れる（同じ PC なら 127.0.0.1）。port は center 側で変えた時だけ入れる。bearer を入れればその token で接続する。空なら、初めてつないだ時に center が鍵を渡し、この PC が覚える（center 側の設定「鍵を渡す IP の範囲」にこの PC の IP が入っている事）
+            bantou-center が動いている host の IP を入れる（同じ PC なら 127.0.0.1）。port は center 側で変えた時だけ入れる。bearer を入れればその token で接続する。空なら、初めてつないだ時に center が鍵を渡し、この PC が覚える（center 側の設定「鍵を渡す IP の範囲」にこの PC の IP が入っている事）。鍵を受け取った後は、IP を範囲の外の物（例: Tailscale の IP）に替えても、同じ center ならその鍵で入れる。範囲の外からは鍵を受け取れないので、最初は範囲の内の IP（例: 同じ LAN の IP）でつなぐ
           </p>
           <UFormField label="IP">
             <UInput
