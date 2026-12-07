@@ -9,9 +9,10 @@ type Fetch = NonNullable<StreamableHTTPClientTransportOptions["fetch"]>;
 function mockMcp(result: { content: { type: "text"; text: string }[]; isError?: boolean }) {
   const calls: { method: string; params?: unknown }[] = [];
   const headers: Headers[] = [];
+  const urls: string[] = [];
   const fetch: Fetch = async (input, init) => {
     const request = new Request(input, init);
-    assert.equal(request.url, url);
+    urls.push(request.url);
     headers.push(request.headers);
     if (request.method === "GET") return new Response(null, { status: 405 });
     if (request.method === "DELETE") {
@@ -33,7 +34,7 @@ function mockMcp(result: { content: { type: "text"; text: string }[]; isError?: 
     assert.equal(method, "tools/call");
     return Response.json({ jsonrpc: "2.0", id, result });
   };
-  return { fetch, calls, headers };
+  return { fetch, calls, headers, urls };
 }
 
 const textResult = (text: string) => ({ content: [{ type: "text" as const, text }] });
@@ -68,14 +69,22 @@ test("listSessionChanges lists non-draft requirements and returns each change on
     },
     { method: "DELETE" },
   ]);
-  assert.equal(mock.headers[0].get("x-schema-discovery"), JSON.stringify(schema));
+  assert.equal(mock.headers[0].has("x-schema-discovery"), false);
+  assert.equal(mock.urls[0], `${url}?schemaSource=${encodeURIComponent(schema.url)}`);
   assert.equal(mock.headers.at(-1)?.get("mcp-session-id"), "mock-session");
 });
 
 test("listSessionChanges returns an empty array for zero changes", async () => {
   const mock = mockMcp(textResult(JSON.stringify({ requirements: [] })));
   assert.deepEqual(await listSessionChanges("empty", { url, fetch: mock.fetch }), []);
-  assert.equal(mock.headers[0].has("x-schema-discovery"), false);
+  assert.equal(mock.urls[0], url);
+});
+
+test("listSessionChanges: openspecUrl の見本の schemaSource は center の URL で置き換わる", async () => {
+  const mock = mockMcp(textResult(JSON.stringify({ requirements: [] })));
+  const schema = { type: "http" as const, url: "http://10.0.0.5:7910/mcp/schemas" };
+  await listSessionChanges("s", { url: `${url}?schemaSource=http://localhost:4100/mcp`, schema, fetch: mock.fetch });
+  assert.deepEqual(new URL(mock.urls[0]!).searchParams.getAll("schemaSource"), [schema.url]);
 });
 
 test("listSessionChanges rejects missing settings without connecting", async () => {

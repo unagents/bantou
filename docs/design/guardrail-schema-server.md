@@ -6,6 +6,8 @@
 - 書き方: 【事実】は repo の code / docs を開いて確かめた事（`file:行`。repo root からの path）。【推測】は確かめていない解釈。【未確認】は実測・他 project の決定が要る事。決まっていない点は「未決 #N」（6 節）。
 - 関係する設計: `docs/design/center-graphql-server.md`（`origin/docs/center-graphql-server`。進行中の center の設計。設定は全部 client から変えて center の host に保存する。この設計はそれに合わせる）、`docs/design/project-settings.md`。
 
+> **更新（2026-12-07）: 取得元の渡し方は header から接続 URL の query に変わった。** openspec-mcp 10.0.0 は schema の取得元を接続 URL の query `?schemaSource=<center の /mcp/schemas の URL>` で受ける。`x-schema-discovery` の header と env `BANTOU_SCHEMA_DISCOVERY` は廃止（併存しない。両方を渡すと openspec-mcp がエラーにする）。center は session の mcp-config の openspec の接続と、center 自身の changes 一覧の接続の両方に schemaSource を付ける（`openspecUrl` に書いてあった schemaSource は center の値で置き換える。host 未決定なら付けない）。以下の本文の「header」「discovery の値」の記述は、この変更の前の設計の経緯であり、今の仕様ではない（原文の引用と経緯はそのまま残す）。
+
 ## 0. 利用者の指示（原文）と、この設計の範囲
 
 > openspec-mcp自体をhttp streamで単独起動出来るようにする。openspec-mcpに対して、schema-discoveryをヘッダー情報として設定を受け入れるようにする。schema-discoveryはmcp-serverの設定を入れられる形でプロトコルを設計。schema-discoveryのプロトコルとして、/schemas/[schema-name]で、schemaの中身を問い合わせ出来る形にする。

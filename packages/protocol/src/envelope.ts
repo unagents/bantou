@@ -16,7 +16,7 @@ export interface MessageBase {
   order: string;
 }
 
-/** `schema` of launch: the JSON object put as-is in the `x-schema-discovery` header of openspec-mcp. */
+/** `schema` of launch: the center's schema server (`url` = its /mcp/schemas). openspec-mcp receives only `url`, as the `schemaSource` query of its connection URL. */
 export interface SchemaDiscovery {
   type: "http";
   /** URL of the center's `/mcp/schemas`. Non-empty. */

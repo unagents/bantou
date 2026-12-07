@@ -66,7 +66,7 @@ export interface ProjectSettings {
    * schema は schema.yaml の文字列、templates は templates/ からの相対 path → 中身の文字列。bantou は YAML も中身も解釈しない（そのまま保存して返す）。
    */
   guardrailSchemas?: Record<string, GuardrailSchema>;
-  /** openspec-mcp の URL。center 共通の設定だけで持つ（任意。既定なし）。あれば全 session に openspec の MCP を schema-discovery の header 付きで自動で渡す。 */
+  /** openspec-mcp の URL。center 共通の設定だけで持つ（任意。既定なし）。あれば全 session に openspec の MCP を 接続 URL の query schemaSource 付きで自動で渡す。 */
   openspecUrl?: string;
   [key: string]: unknown;
 }

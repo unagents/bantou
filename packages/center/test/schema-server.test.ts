@@ -18,13 +18,10 @@ import type { GuardrailSchema } from "../src/project-settings.js";
 import {
   applyOpenspec,
   OPENSPEC_SERVER_KEY,
-  applySchemaDiscoveryEnv,
-  SCHEMA_DISCOVERY_ENV,
-  SCHEMA_DISCOVERY_HEADER,
   SCHEMA_MCP_PATH,
   launchSchemaOf,
   schemaDiscoveryOf,
-  schemaDiscoveryValue,
+  withSchemaSource,
   schemaSourceFromFile,
 } from "../src/schema-server.js";
 
@@ -245,14 +242,6 @@ test("schema server: 本物の MCP client（SDK）で listResources / readResour
   }
 });
 
-test("discovery: x-schema-discovery の値は JSON 1 本 { type: http, url }（protocol 2.2.0: headers・Authorization は無い）。値は ASCII のみ", () => {
-  const v = schemaDiscoveryValue("http://127.0.0.1:9/mcp/schemas");
-  assert.equal(SCHEMA_DISCOVERY_HEADER, "x-schema-discovery");
-  const j = JSON.parse(v) as Record<string, unknown>;
-  assert.deepEqual(j, { type: "http", url: "http://127.0.0.1:9/mcp/schemas" });
-  assert.ok(/^[\x20-\x7e]*$/.test(v));
-});
-
 test("launchSchemaOf: host は ws と同じ元、port は http の port、headers（Authorization）は無い。port が null・host 未決定は undefined", () => {
   const want = (url: string) => ({ type: "http", url });
   assert.deepEqual(launchSchemaOf({ bind: "127.0.0.1", publicHost: "10.0.0.5", port: 7910 }), want(`http://10.0.0.5:7910${SCHEMA_MCP_PATH}`));
@@ -268,40 +257,42 @@ test("launchSchemaOf: host は ws と同じ元、port は http の port、header
   assert.deepEqual(launchSchemaOf({ bind: "0.0.0.0", port: 7910, interfaces }), want(`http://192.168.1.200:7910${SCHEMA_MCP_PATH}`));
 });
 
-test("discovery: launch の schema（schemaDiscoveryOf）は header の値と同じ中身で、headers を持たない（protocol 2.2.0）", () => {
+test("discovery: launch の schema（schemaDiscoveryOf）は { type: http, url } で、headers を持たない（protocol 2.2.0）", () => {
   const o = schemaDiscoveryOf("http://10.0.0.5:7910/mcp/schemas");
-  assert.equal(JSON.stringify(o), schemaDiscoveryValue("http://10.0.0.5:7910/mcp/schemas"));
   assert.deepEqual(o, { type: "http", url: "http://10.0.0.5:7910/mcp/schemas" });
   assert.ok(isSchemaDiscovery(o), "2.2.0 の guard を通る");
 });
 
-test("discovery の env: http で待ち受けている時だけ置く。host・port は center が組み立てる", () => {
-  const env: Record<string, string> = {};
-  applySchemaDiscoveryEnv(env, { host: "127.0.0.1", port: null });
-  assert.deepEqual(env, {});
-  applySchemaDiscoveryEnv(env, { host: "10.0.0.5", port: 8123 });
-  assert.deepEqual(Object.keys(env), [SCHEMA_DISCOVERY_ENV]);
-  // master-cap の session に渡す値にも Authorization は無い（protocol 2.2.0）
-  assert.deepEqual(JSON.parse(env[SCHEMA_DISCOVERY_ENV]!), { type: "http", url: `http://10.0.0.5:8123${SCHEMA_MCP_PATH}` });
+test("withSchemaSource: query schemaSource を付ける。既に在れば center の値で置き換える。取得元が無ければ付けない", () => {
+  const src = "http://10.0.0.5:7910/mcp/schemas";
+  const got = new URL(withSchemaSource("http://10.0.0.7:8080/mcp", src));
+  assert.equal(got.origin + got.pathname, "http://10.0.0.7:8080/mcp");
+  assert.equal(got.searchParams.get("schemaSource"), src);
+  // 利用者の設定の見本の値
+  const sample = new URL(withSchemaSource("http://127.0.0.1:3000/mcp?schemaSource=http://localhost:4100/mcp&x=1", src));
+  assert.deepEqual(sample.searchParams.getAll("schemaSource"), [src]);
+  assert.equal(sample.searchParams.get("x"), "1");
+  assert.equal(withSchemaSource("http://10.0.0.7:8080/mcp?schemaSource=http://localhost:4100/mcp", undefined), "http://10.0.0.7:8080/mcp?schemaSource=http://localhost:4100/mcp");
 });
 
-/** 偽の openspec-mcp: x-schema-discovery の header を読み、そこに書かれた url・headers で schema の MCP server に問い合わせて、読んだ schema を返す。 */
-async function fakeOpenspec(): Promise<{ server: HttpServer; url: string; calls: string[] }> {
+/** 偽の openspec-mcp: 接続 URL の query schemaSource を読み、その url の schema の MCP server に問い合わせて、読んだ schema を返す。 */
+async function fakeOpenspec(): Promise<{ server: HttpServer; url: string; calls: string[]; headers: Record<string, string | string[] | undefined>[] }> {
   const calls: string[] = [];
+  const headers: Record<string, string | string[] | undefined>[] = [];
   const server = createHttpServer((req, res) => {
-    const raw = req.headers[SCHEMA_DISCOVERY_HEADER];
+    const u = new URL(req.url ?? "/", "http://x");
+    const src = u.searchParams.get("schemaSource");
+    headers.push(req.headers);
     void (async () => {
-      if (typeof raw !== "string" || raw === "") {
+      if (src === null) {
         res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ discovery: false }));
         return;
       }
-      calls.push(raw);
-      const d = JSON.parse(raw) as { type: string; url: string; headers?: Record<string, string> };
+      calls.push(src);
       const client = new Client({ name: "fake-openspec", version: "0" });
       try {
-        await client.connect(new StreamableHTTPClientTransport(new URL(d.url), { requestInit: { headers: d.headers ?? {} } }));
-        const name = new URL(req.url ?? "/", "http://x").searchParams.get("name") ?? "";
-        const out = await client.readResource({ uri: `schema:///schemas/${name}` });
+        await client.connect(new StreamableHTTPClientTransport(new URL(src)));
+        const out = await client.readResource({ uri: `schema:///schemas/${u.searchParams.get("name") ?? ""}` });
         res.writeHead(200, { "content-type": "application/json" }).end((out.contents[0] as { text: string }).text);
       } catch (e) {
         res.writeHead(502, { "content-type": "application/json" }).end(JSON.stringify({ error: String(e) }));
@@ -311,54 +302,44 @@ async function fakeOpenspec(): Promise<{ server: HttpServer; url: string; calls:
     })();
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, calls };
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, calls, headers };
 }
 
-test("つなぎ（偽の openspec-mcp）: mcpServers の 1 件の headers に ${BANTOU_SCHEMA_DISCOVERY} と書くと、session の起動の env と --mcp-config から x-schema-discovery が届き、そこから schema を読める", async () => {
+test("つなぎ（偽の openspec-mcp）: applyOpenspec が作る接続 URL の schemaSource から schema を読める。利用者の設定の見本の値（?schemaSource=http://localhost:4100/mcp）のままでも center の URL になる。x-schema-discovery の header・env は無い", async () => {
   const center = await boot({ "spec-driven": def("name: spec-driven\n", { "proposal.md": "P" }) });
   const fake = await fakeOpenspec();
   try {
-    const { data } = connectionsFromSettings({ mcpServers: { openspec: { type: "http", url: fake.url, headers: { [SCHEMA_DISCOVERY_HEADER]: "${" + SCHEMA_DISCOVERY_ENV + "}", "X-Other": "keep" } } } }, []);
-    const mcp = buildSessionMcp(data, { get: () => undefined }, "s1");
-    applySchemaDiscoveryEnv(mcp.env, { host: "127.0.0.1", port: center.port });
-    const entry = mcp.servers.openspec as { url: string; headers: Record<string, string> };
-    // --mcp-config には参照のままで、実値の JSON は載らない
-    assert.equal(entry.headers[SCHEMA_DISCOVERY_HEADER], "${" + SCHEMA_DISCOVERY_ENV + "}");
-    assert.ok(!JSON.stringify(mcp.servers).includes(SCHEMA_MCP_PATH));
-    // claude の起動時の展開と同じ（子の env から）
-    const sent = Object.fromEntries(Object.entries(entry.headers).map(([k, v]) => [k, expandEnvRefs(v, mcp.env)]));
-    assert.equal(sent["X-Other"] !== undefined, true);
-    assert.deepEqual(JSON.parse(sent[SCHEMA_DISCOVERY_HEADER]!).url, `http://127.0.0.1:${center.port}${SCHEMA_MCP_PATH}`);
-    const r = await fetch(`${entry.url}?name=spec-driven`, { headers: { [SCHEMA_DISCOVERY_HEADER]: sent[SCHEMA_DISCOVERY_HEADER]! } });
+    const mcp = buildSessionMcp(connectionsFromSettings({}, []).data, { get: () => undefined }, "s1");
+    const schema = schemaDiscoveryOf(`http://127.0.0.1:${center.port}${SCHEMA_MCP_PATH}`);
+    applyOpenspec(mcp, { openspecUrl: `${fake.url.slice(0, -1)}/mcp?schemaSource=http://localhost:4100/mcp`, schema });
+    const entry = mcp.servers[OPENSPEC_SERVER_KEY] as { type: string; url: string; headers?: unknown };
+    assert.equal(entry.headers, undefined);
+    assert.equal(new URL(entry.url).searchParams.get("schemaSource"), schema.url);
+    assert.ok(!JSON.stringify(mcp).toLowerCase().includes("x-schema-discovery"));
+    assert.ok(!("BANTOU_SCHEMA_DISCOVERY" in (mcp as { env?: Record<string, string> }).env!));
+    const r = await fetch(`${entry.url}&name=spec-driven`);
     assert.equal(r.status, 200);
     assert.deepEqual(await r.json(), { name: "spec-driven", schema: "name: spec-driven\n", templates: { "proposal.md": "P" } });
-    assert.equal(fake.calls.length, 1);
-    // header を付けない接続（参照を書かない）は、bantou の側で何も足さない
-    const plain = buildSessionMcp(connectionsFromSettings({ mcpServers: { openspec: { type: "http", url: fake.url } } }, []).data, { get: () => undefined }, "s1");
-    assert.deepEqual(plain.servers.openspec, { type: "http", url: fake.url });
-    const r2 = await fetch(`${fake.url}?name=spec-driven`);
-    assert.deepEqual(await r2.json(), { discovery: false });
+    assert.deepEqual(fake.calls, [schema.url]);
+    assert.equal(fake.headers[0]!["x-schema-discovery"], undefined);
   } finally {
     await new Promise<void>((r) => fake.server.close(() => r()));
     await center.h.close();
   }
 });
 
-test("applyOpenspec: openspecUrl があれば session の MCP 設定に openspec が入り、header の中身は launchSchemaOf と同じ。allow に mcp__openspec__* が入る", () => {
+test("applyOpenspec: openspecUrl があれば session の MCP 設定に openspec が入り、接続 URL の schemaSource は launchSchemaOf の url。allow に mcp__openspec__* が入る", () => {
   const schema = launchSchemaOf({ bind: "192.168.1.9", port: 7910 });
   const mcp = buildSessionMcp(connectionsFromSettings({}, []).data, { get: () => undefined }, "s1");
   applyOpenspec(mcp, { openspecUrl: "http://10.0.0.7:8080/mcp", schema });
-  const entry = mcp.servers[OPENSPEC_SERVER_KEY] as { type: string; url: string; headers: Record<string, string> };
+  const entry = mcp.servers[OPENSPEC_SERVER_KEY] as { type: string; url: string };
   assert.equal(entry.type, "http");
-  assert.equal(entry.url, "http://10.0.0.7:8080/mcp");
+  assert.equal(new URL(entry.url).searchParams.get("schemaSource"), `http://192.168.1.9:7910${SCHEMA_MCP_PATH}`);
   assert.ok(mcp.allow.includes("mcp__openspec__*"));
-  // 展開した header の値 = launch の schema の JSON（argv に出さず env で渡す）
-  const value = expandEnvRefs(entry.headers[SCHEMA_DISCOVERY_HEADER]!, mcp.env);
-  assert.deepEqual(JSON.parse(value), schema);
   assert.ok(!JSON.stringify(mcp.servers).includes(TOKEN));
 });
 
-test("applyOpenspec: openspecUrl が無ければ入らない。schema が決まらない時は header 無しで url だけ", () => {
+test("applyOpenspec: openspecUrl が無ければ入らない。schema が決まらない時は schemaSource を付けない（設定の値のまま）", () => {
   const schema = launchSchemaOf({ bind: "192.168.1.9", port: 7910 });
   const none = buildSessionMcp(connectionsFromSettings({}, []).data, { get: () => undefined }, "s1");
   applyOpenspec(none, { openspecUrl: undefined, schema });
@@ -370,5 +351,13 @@ test("applyOpenspec: openspecUrl が無ければ入らない。schema が決ま�
   applyOpenspec(noSchema, { openspecUrl: "http://10.0.0.7:8080/mcp", schema: launchSchemaOf({ bind: "127.0.0.1", port: 7910 }) });
   assert.deepEqual(noSchema.servers[OPENSPEC_SERVER_KEY], { type: "http", url: "http://10.0.0.7:8080/mcp" });
   assert.ok(noSchema.allow.includes("mcp__openspec__*"));
-  assert.equal(SCHEMA_DISCOVERY_ENV in noSchema.env, false);
+  assert.deepEqual(noSchema.env, {});
+});
+
+test("旧い参照: 利用者の mcpServers に ${BANTOU_SCHEMA_DISCOVERY} が残っていても、center は落ちない（env は置かない。参照はそのまま通り、center 側の展開は空文字）", () => {
+  const { data, problems } = connectionsFromSettings({ mcpServers: { openspec: { type: "http", url: "http://10.0.0.7:8080/mcp", headers: { "x-schema-discovery": "${BANTOU_SCHEMA_DISCOVERY}" } } } }, []);
+  assert.deepEqual(problems, []);
+  const mcp = buildSessionMcp(data, { get: () => undefined }, "s1");
+  assert.equal("BANTOU_SCHEMA_DISCOVERY" in mcp.env, false);
+  assert.equal(expandEnvRefs("${BANTOU_SCHEMA_DISCOVERY}", mcp.env), "");
 });

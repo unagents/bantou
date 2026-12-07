@@ -2,7 +2,7 @@ import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, type StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { SCHEMA_DISCOVERY_HEADER } from "./schema-server.js";
+import { withSchemaSource } from "./schema-server.js";
 
 const requirementList = z.object({
   requirements: z.array(z.object({ change: z.string().optional(), title: z.string().nullish() })),
@@ -30,9 +30,8 @@ export async function listSessionChanges(
   if (!url) throw new Error("OpenSpec MCP の URL（openspecUrl）が未設定です");
 
   const client = new Client({ name: "bantou-center", version: "1" });
-  const transport = new StreamableHTTPClientTransport(new URL(url), {
+  const transport = new StreamableHTTPClientTransport(new URL(withSchemaSource(url, schema?.url)), {
     fetch,
-    requestInit: { headers: schema ? { [SCHEMA_DISCOVERY_HEADER]: JSON.stringify(schema) } : {} },
   });
   try {
     const result = await (async () => {

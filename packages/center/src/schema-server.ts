@@ -27,10 +27,6 @@ export const SCHEMA_URI_TEMPLATE = `${SCHEMA_URI_PREFIX}{name}`;
 export const SCHEMA_MIME_TYPE = "application/json";
 /** プロトコルの「無い時」の JSON-RPC error の code（MCP の resource not found）。 */
 export const RESOURCE_NOT_FOUND = -32002;
-/** center が openspec-mcp に渡す discovery header の名前。 */
-export const SCHEMA_DISCOVERY_HEADER = "x-schema-discovery";
-/** discovery header の値（JSON）を session の子 process の env に渡す変数名。`${BANTOU_SCHEMA_DISCOVERY}` と書いた header の値が claude の起動時に展開される。 */
-export const SCHEMA_DISCOVERY_ENV = "BANTOU_SCHEMA_DISCOVERY";
 
 /** 今の schema 定義（名前 → 中身）を返す関数。呼ぶたびに今の値を返す（center の再起動なしで足した・消した定義が反映される）。読めなければ空。 */
 export type SchemaSource = () => Record<string, GuardrailSchema>;
@@ -55,11 +51,6 @@ export function schemaSourceFromFile(settingsPath: string, log: (m: string) => v
   };
 }
 
-/** `x-schema-discovery` header の値（プロトコルの JSON 1 本。値は ASCII のみ）。 */
-export function schemaDiscoveryValue(url: string): string {
-  return JSON.stringify(schemaDiscoveryOf(url));
-}
-
 /**
  * launch の `schema`（center の schema server /mcp/schemas の指し先。認証の header は付けない: protocol 2.2.0）を組み立てる。host は launch の `ws` と同じ 1 個（workerHostOf: publicHost が在ればそれ、無ければ候補の先頭）、port は http の port。
  * `center` の候補のようには試さない（設計 docs/design/protocol-center-endpoint.md の Q7。その 1 個に届かない所からは schema server に届かない）。
@@ -77,13 +68,14 @@ export function schemaDiscoveryOf(url: string): SchemaDiscovery {
 }
 
 /**
- * session の子 process の env に discovery header の値を置く（SCHEMA_DISCOVERY_ENV）。openspec-mcp の接続（設定の mcpServers の 1 件）の
- * headers に `"x-schema-discovery": "${BANTOU_SCHEMA_DISCOVERY}"` と書くと、claude の起動時にこの値へ展開される。
- * center が http で待ち受けていない時（port が null）は置かない。url は center が session から見える host と port で組み立てる。
+ * openspec-mcp の接続 URL に、schema の取得元（center の /mcp/schemas の URL）を query `schemaSource` で付ける（openspec-mcp 10.0.0）。
+ * openspecUrl に既に schemaSource が在っても center の値で置き換える。取得元が決まらない（undefined）時は openspecUrl のまま。
  */
-export function applySchemaDiscoveryEnv(env: Record<string, string>, o: { host: string; port: number | null }): void {
-  if (o.port === null) return;
-  env[SCHEMA_DISCOVERY_ENV] = schemaDiscoveryValue(`http://${o.host}:${o.port}${SCHEMA_MCP_PATH}`);
+export function withSchemaSource(openspecUrl: string, schemaUrl: string | undefined): string {
+  if (schemaUrl === undefined) return openspecUrl;
+  const u = new URL(openspecUrl);
+  u.searchParams.set("schemaSource", schemaUrl);
+  return u.toString();
 }
 
 /** session に自動で足す openspec-mcp の entry 名（tool は mcp__openspec__*）。 */
@@ -91,21 +83,15 @@ export const OPENSPEC_SERVER_KEY = "openspec";
 
 /**
  * center 共通の設定 `openspecUrl` があれば、session の MCP 設定に `openspec`（type: http）を足し、allow に `mcp__openspec__*` を足す。
- * header `x-schema-discovery` の中身は launch の `schema`（launchSchemaOf）と同じ JSON。値は argv に出さないよう env（SCHEMA_DISCOVERY_ENV）に置き、
- * header には `${BANTOU_SCHEMA_DISCOVERY}` の参照だけを書く（claude が起動時に展開する）。schema が決まらない（host 未決定）時は header を付けず url だけ。
+ * 接続 URL の query `schemaSource` に launch の `schema` と同じ url（center の /mcp/schemas）を付ける（withSchemaSource）。schema が決まらない（host 未決定）時は付けない。
  * 設定に同じ名前の接続があれば center のこの entry が勝つ。
  */
 export function applyOpenspec(
-  mcp: { servers: Record<string, unknown>; env: Record<string, string>; allow: string[] },
+  mcp: { servers: Record<string, unknown>; allow: string[] },
   o: { openspecUrl: string | undefined; schema: SchemaDiscovery | undefined },
 ): void {
   if (!o.openspecUrl) return;
-  const entry: Record<string, unknown> = { type: "http", url: o.openspecUrl };
-  if (o.schema) {
-    mcp.env[SCHEMA_DISCOVERY_ENV] = JSON.stringify(o.schema);
-    entry.headers = { "x-schema-discovery": `\${${SCHEMA_DISCOVERY_ENV}}` };
-  }
-  mcp.servers[OPENSPEC_SERVER_KEY] = entry;
+  mcp.servers[OPENSPEC_SERVER_KEY] = { type: "http", url: withSchemaSource(o.openspecUrl, o.schema?.url) };
   const rule = `mcp__${OPENSPEC_SERVER_KEY}__*`;
   if (!mcp.allow.includes(rule)) mcp.allow.push(rule);
 }

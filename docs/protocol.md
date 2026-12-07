@@ -147,8 +147,8 @@ Design and decisions: `docs/design/protocol-center-endpoint.md`. 2.1.0 only adds
 2.2.0 only drops a requirement of 2.1.0.
 
 - launch `schema` is `{type: "http", url, headers?}`: `type` and `url` are required, `headers` is optional (an object when present). `headers.Authorization` is no longer required.
-- The center no longer puts `headers.Authorization` in the `schema` of a launch or in the discovery value it gives the master-cap session (`BANTOU_SCHEMA_DISCOVERY`), and its `/mcp/schemas` accepts requests with or without `Authorization`.
-- The server accepts `schema` with or without `headers` and passes only the `url` of the received `schema` to openspec as the `schemaSource` query of its connection URL (openspec-mcp 9.3.0). It no longer sets the `x-schema-discovery` header, and `schema.headers` is not forwarded.
+- The center no longer puts `headers.Authorization` in the `schema` of a launch and its `/mcp/schemas` accepts requests with or without `Authorization`.
+- The server accepts `schema` with or without `headers` and passes only the `url` of the received `schema` to openspec as the `schemaSource` query of its connection URL (openspec-mcp 10.0.0). `schema.headers` is not forwarded. The old `x-schema-discovery` header is removed everywhere (openspec-mcp 10.0.0 no longer reads it, and sending both is an error); the center gives openspec the same `schemaSource` query on the connection URL it puts in a session's mcp-config and on its own connection for the change list. A `schemaSource` already written in `openspecUrl` is replaced by the center's value, and none is added when the center's host is not decided.
 - Compatibility: a 2.1.0 server does not take a launch whose `schema` has no `headers.Authorization` as a launch and drops it (`packages/protocol/test/compat.test.mjs`). A 2.2.0 server takes a launch from a 2.1.0 center (`schema` with `Authorization`).
 
 ## center tools

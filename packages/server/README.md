@@ -75,7 +75,7 @@ npx bantou --config <path>
 | `session.capBashSandbox` | 任意 | `false` | server が起こす worker の `claude -p` の Bash sandbox。`false` は `--settings` に `{"sandbox":{"enabled":false}}` を入れて切る（新規・resume とも）。`true` は入れず、sandbox は project・local の設定のまま（user の settings.json の sandbox は読まれず効かない。sandbox が有効だと、sandbox 下の Bash が起動した子は、その Bash を持つ claude の終了で消える。この実測は server が cap を起こしていた時の物で、worker で同じ事が起きるかは実測していない）。真偽値。どちらの時も `--settings` には `{"enabledPlugins":{"remember@claude-plugins-official":false}}` が入り、worker に remember の plugin（cwd に `.remember/` を書く）を効かせない（D54。worker の起動に `--setting-sources project,local` を付けるので、user の設定（`CLAUDE_CONFIG_DIR` の settings.json）の plugin・hook・設定は worker に効かない。project と local の設定の値は file のまま効く） |
 | `session.env` | 任意 | `{}` | spawn する claude に追加で渡す環境変数。文字列値のオブジェクト。bantou-server 自身の環境変数に上書きで合成する |
 | `extraMcp` | 任意 | `{}` | cap / worker に追加で載せる手元の stdio MCP の道具。`{ "<name>": { "command", "args", "env", "targets" } }`（下記「追加の MCP（extraMcp）」） |
-| `openspecUrl` | 任意 | なし | openspec-mcp の URL（query は付けない）。launch の schema が在る時、worker の mcp-config には `?schemaSource=<schema の url>` を足して渡す（openspec-mcp 9.3.0 の接続 URL 方式。`x-schema-discovery` の header は付けない）。無ければ openspec を足さない |
+| `openspecUrl` | 任意 | なし | openspec-mcp の URL（query は付けない）。launch の schema が在る時、worker の mcp-config には `?schemaSource=<schema の url>` を足して渡す（openspec-mcp 10.0.0 の接続 URL 方式。`x-schema-discovery` の header は付けない）。無ければ openspec を足さない |
 
 - `broker` / `mcp` / `session` / `update` は省略可。書く場合はオブジェクト。
 - LAN に公開するには `broker.bind`（例 `0.0.0.0`）を明示する。その場合は `broker.token` の設定を推奨する。
