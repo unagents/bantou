@@ -181,27 +181,62 @@ test("sync: 作った後に置き場へ入れ替えられない時も同じ。�
   assert.deepEqual(await tree(join(dir, "refs")), before);
 });
 
+/** 別の process を procs 個起こし、それぞれ session s1 の置き場を ms の間、作り直し続ける。process ごとの参照フォルダは sets[i % sets.length]。 */
+async function hammer(sets: string[][], procs: number, ms: number): Promise<{ n: number; bad: string[] }[]> {
+  const code = `
+    const { createReferencePlugins } = await import(${JSON.stringify(new URL("../src/reference-plugins.ts", import.meta.url).href)});
+    const sets = JSON.parse(process.argv[1]);
+    const mine = sets[Number(process.argv[2]) % sets.length];
+    const bad = [];
+    const p = createReferencePlugins(${JSON.stringify(root)}, (m) => bad.push(m));
+    const until = Date.now() + ${ms};
+    let n = 0;
+    while (Date.now() < until) { n++; if (p.sync("s1", mine).pluginDirs.length !== mine.length) bad.push("no plugin"); }
+    console.log(JSON.stringify({ n, bad: bad.slice(0, 3) }));`;
+  const run = promisify(execFile);
+  const cwd = fileURLToPath(new URL("..", import.meta.url));
+  const out = await Promise.all(
+    Array.from({ length: procs }, (_, i) => run(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code, JSON.stringify(sets), String(i)], { cwd })),
+  );
+  return out.map(({ stdout }) => JSON.parse(stdout) as { n: number; bad: string[] });
+}
+
 test("同時の作り直し: 別の process が同じ session の置き場を作り直し続けても、どれも失敗せず、最後は揃った 1 つだけが残る", async () => {
   const a = await folder("a", [".claude/skills/s/SKILL.md"]);
   const b = await folder("b", [".claude/skills/s/SKILL.md"]);
   const before = await tree(join(dir, "refs"));
-  const code = `
-    const { createReferencePlugins } = await import(${JSON.stringify(new URL("../src/reference-plugins.ts", import.meta.url).href)});
-    const bad = [];
-    const p = createReferencePlugins(${JSON.stringify(root)}, (m) => bad.push(m));
-    const until = Date.now() + 700;
-    let n = 0;
-    while (Date.now() < until) { n++; if (p.sync("s1", ${JSON.stringify([a, b])}).pluginDirs.length !== 2) bad.push("no plugin"); }
-    console.log(JSON.stringify({ n, bad: bad.slice(0, 3) }));`;
-  const run = promisify(execFile);
-  const cwd = fileURLToPath(new URL("..", import.meta.url));
-  const out = await Promise.all([1, 2, 3].map(() => run(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], { cwd })));
-  for (const { stdout } of out) {
-    const r = JSON.parse(stdout) as { n: number; bad: string[] };
+  for (const r of await hammer([[a, b]], 6, 700)) {
     assert.ok(r.n > 1);
     assert.deepEqual(r.bad, []);
   }
   assert.deepEqual(await readdir(root), ["s1"]);
   assert.deepEqual((await readdir(join(root, "s1"))).sort(), ["ref-a", "ref-b"]);
   assert.deepEqual(await tree(join(dir, "refs")), before);
+});
+
+test("同時の作り直し: 参照フォルダが違う process が重なっても、どれも失敗せず、最後はどちらかの揃った 1 つだけが残る", async () => {
+  const a = await folder("a", [".claude/skills/s/SKILL.md"]);
+  const b = await folder("b", [".claude/skills/s/SKILL.md"]);
+  const before = await tree(join(dir, "refs"));
+  for (const r of await hammer([[a, b], [b]], 6, 700)) {
+    assert.ok(r.n > 1);
+    assert.deepEqual(r.bad, []);
+  }
+  assert.deepEqual(await readdir(root), ["s1"]);
+  const names = (await readdir(join(root, "s1"))).sort();
+  assert.ok(names.join() === "ref-a,ref-b" || names.join() === "ref-b", names.join());
+  for (const n of names) assert.deepEqual(await readdir(join(root, "s1", n)).then((l) => l.sort()), [".claude-plugin", "skills"]);
+  assert.deepEqual(await tree(join(dir, "refs")), before);
+});
+
+test("同じ中身の置き場は、作り直さない（動いている claude の足元を入れ替えない）", async () => {
+  const a = await folder("a", [".claude/skills/s/SKILL.md"]);
+  const p = make();
+  p.sync("s1", [a]);
+  const ino = (await lstat(join(root, "s1"))).ino;
+  p.sync("s1", [a]);
+  assert.equal((await lstat(join(root, "s1"))).ino, ino);
+  await writeFile(join(root, "s1", "ref-a", "extra"), "x");
+  p.sync("s1", [a]);
+  assert.deepEqual((await readdir(join(root, "s1", "ref-a"))).sort(), [".claude-plugin", "skills"]);
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync, type Stats } from "node:fs";
 import { basename, join } from "node:path";
 import type { Logger } from "./log.js";
 
@@ -18,8 +18,11 @@ const NAME_PREFIX = "ref";
 /** フォルダの名前から採る長さ（文字）。plugin の名前は dir の名前にもなる（255 byte まで）。 */
 const NAME_MAX_CHARS = 48;
 
-/** 置き場を入れ替える時、別の process の入れ替えと重なった時のやり直しの回数。 */
-const SWAP_TRIES = 10;
+/** 置き場を入れ替える時、別の process の入れ替えと重なった時のやり直しの回数（間は乱数で散らす）。 */
+const SWAP_TRIES = 50;
+
+/** やり直しの前に待つ長さ（ミリ秒）の上限。回ごとに倍にして、この値で止める。 */
+const SWAP_WAIT_MAX_MS = 40;
 
 /** plugin の名前に使わない文字（claude は `@` `:` 空白・path の区切り・見えない文字を拒む）。 */
 const NOT_NAME = /[^\p{L}\p{N}\p{M}._-]|\p{Default_Ignorable_Code_Point}/gu;
@@ -66,6 +69,33 @@ const isDir = (p: string): boolean => {
 
 /** symlink をたどらずに見る。無ければ undefined。 */
 const lstat = (p: string): Stats | undefined => lstatSync(p, { throwIfNoEntry: false });
+
+const sleepMs = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+interface PlannedPlugin {
+  name: string;
+  folder: string;
+  parts: readonly (typeof PARTS)[number][];
+}
+
+const pluginJson = (name: string): string => `${JSON.stringify({ name })}\n`;
+
+/** dir が、plugins から作る形と同じ中身か（余分な物が無い事も含む）。読めない・途中で消えた時は false。 */
+function matches(dir: string, plugins: PlannedPlugin[]): boolean {
+  try {
+    if (!lstat(dir)?.isDirectory()) return false;
+    if (readdirSync(dir).sort().join("\0") !== plugins.map((p) => p.name).sort().join("\0")) return false;
+    return plugins.every((p) => {
+      const plugin = join(dir, p.name);
+      if (readdirSync(plugin).sort().join("\0") !== [".claude-plugin", ...p.parts].sort().join("\0")) return false;
+      if (readdirSync(join(plugin, ".claude-plugin")).join("\0") !== "plugin.json") return false;
+      if (readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8") !== pluginJson(p.name)) return false;
+      return p.parts.every((part) => lstat(join(plugin, part))?.isSymbolicLink() && readlinkSync(join(plugin, part)) === join(p.folder, ".claude", part));
+    });
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 置き場を消す。消すのは center が作る形の物（symlink・plugin.json・空になった dir）だけで、symlink の先には触らない。
@@ -128,6 +158,9 @@ export function createReferencePlugins(root: string, log: Logger): ReferencePlug
       retire(dir);
       return { dir: null, pluginDirs: [] };
     }
+    const result = { dir, pluginDirs: plugins.map((p) => join(dir, p.name)) };
+    // 中身が同じなら置き直さない（動いている claude の足元を入れ替えず、別の process とも重ならない）
+    if (matches(dir, plugins)) return result;
     mkdirSync(root, { recursive: true, mode: 0o700 });
     const tmp = mkdtempSync(join(root, ".new-"));
     try {
@@ -135,7 +168,7 @@ export function createReferencePlugins(root: string, log: Logger): ReferencePlug
         const plugin = join(tmp, p.name);
         mkdirSync(join(plugin, ".claude-plugin"), { recursive: true });
         // skills などの場所は書かない（書くと claude が plugin の外への symlink として error にする）
-        writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), `${JSON.stringify({ name: p.name })}\n`);
+        writeFileSync(join(plugin, ".claude-plugin", "plugin.json"), pluginJson(p.name));
         for (const part of p.parts) symlinkSync(join(p.folder, ".claude", part), join(plugin, part), "dir");
       }
       for (let i = 1; ; i++) {
@@ -144,8 +177,14 @@ export function createReferencePlugins(root: string, log: Logger): ReferencePlug
           renameSync(tmp, dir);
           break;
         } catch (err) {
-          // 外してから置くまでの間に、別の process が置いた
-          if (i >= SWAP_TRIES || (codeOf(err) !== "ENOTEMPTY" && codeOf(err) !== "EEXIST")) throw err;
+          // 外してから置くまでの間に、別の process が置いた。同じ中身ならそれを使う（外し合いを続けない）。違えば、間を乱数で散らしてやり直す
+          if (codeOf(err) !== "ENOTEMPTY" && codeOf(err) !== "EEXIST") throw err;
+          if (matches(dir, plugins)) {
+            removeOwned(tmp);
+            break;
+          }
+          if (i >= SWAP_TRIES) throw err;
+          sleepMs(Math.random() * Math.min(SWAP_WAIT_MAX_MS, 2 ** i));
         }
       }
     } catch (err) {
@@ -156,7 +195,7 @@ export function createReferencePlugins(root: string, log: Logger): ReferencePlug
       }
       throw err;
     }
-    return { dir, pluginDirs: plugins.map((p) => join(dir, p.name)) };
+    return result;
   };
 
   return {
