@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { parseConfig, type ProjectConfig } from "../src/config.js";
+import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
+import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { createJsonListStore } from "../src/store.js";
+import { listAgents } from "../src/agents/registry.js";
+
+function fakeSupervisor() {
+  const map = new Map<string, RcStatus>();
+  const calls: string[] = [];
+  const mk = (p: ProjectConfig): RcStatus => ({
+    project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null,
+    restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" },
+    auth: "ok", loginUrl: null, loginError: null,
+  });
+  const sup = {
+    add: (p: ProjectConfig) => {
+      calls.push(`add:${p.name}`);
+      map.set(p.name, mk(p));
+    },
+    remove: async (n: string) => void map.delete(n),
+    start: async (n: string) => {
+      calls.push(`start:${n}`);
+      const s = map.get(n)!;
+      s.state = "connected";
+      return { ...s };
+    },
+    setInstructions: () => {},
+    setAddDirs: () => {},
+    setOutputStyle: () => {},
+    setMemory: () => {},
+    status: (n: string) => ({ ...map.get(n)! }),
+    list: () => [...map.values()].map((s) => ({ ...s })),
+  } as unknown as RemoteControlSupervisor;
+  return { sup, calls };
+}
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "center-agent-store-"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+const rec = (name: string, extra: Partial<SavedSession> = {}): SavedSession => ({ name, path: join(dir, name), permissionMode: "auto", createdAt: "2026-01-01T00:00:00.000Z", ...extra });
+const setup = () => {
+  const config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
+  const fs = fakeSupervisor();
+  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0 });
+  return { ...fs, mgr };
+};
+const raw = (f: string) => readFile(join(dir, f), "utf8");
+
+test("項目の無い保存は claude として読め、起こされ、保存は書き換わらない", async () => {
+  const body = `${JSON.stringify([rec("old")], null, 2)}\n`;
+  await writeFile(join(dir, "sessions.json"), body);
+  const { mgr, calls } = setup();
+  await mgr.restore();
+  assert.deepEqual(calls, ["add:old", "start:old"]);
+  const [s] = mgr.list();
+  assert.equal(s.agent, "claude");
+  assert.equal(s.capabilities?.label, "Claude");
+  assert.equal(await raw("sessions.json"), body);
+});
+
+test("claude の session を作っても、claude の記録に agent の項目は書かない。agent-sessions.json も作らない", async () => {
+  const { mgr } = setup();
+  await mgr.create({ name: "a", agent: "claude" });
+  const saved = JSON.parse(await raw("sessions.json")) as SavedSession[];
+  assert.deepEqual(Object.keys(saved[0]).sort(), ["createdAt", "name", "path", "permissionMode"]);
+  await assert.rejects(raw("agent-sessions.json"));
+});
+
+test("この版で使えないエージェントの session（agent-sessions.json と sessions.json の両方）は起こさず、一覧に出し、消さない", async () => {
+  const cx = rec("cx", { agent: "codex", agentConfig: { x: 1 }, conversationId: "c-1" });
+  const mainOdd = rec("odd", { agent: "future" });
+  const agentBody = `${JSON.stringify([cx], null, 2)}\n`;
+  await writeFile(join(dir, "agent-sessions.json"), agentBody);
+  await writeFile(join(dir, "sessions.json"), `${JSON.stringify([rec("cl"), mainOdd], null, 2)}\n`);
+  const { mgr, calls } = setup();
+  await mgr.restore();
+  assert.deepEqual(calls, ["add:cl", "start:cl"]);
+  const byName = Object.fromEntries(mgr.list().map((s) => [s.name, s]));
+  assert.equal(byName.cx.agent, "codex");
+  assert.equal(byName.cx.capabilities, null);
+  assert.equal(byName.cx.state, "stopped");
+  assert.match(byName.cx.lastError ?? "", /使えないエージェント/);
+  assert.equal(byName.odd.agent, "future");
+  assert.equal(byName.cl.agent, "claude");
+  // 保存: claude の session を作っても、使えない物は残る（sessions.json では元の場所、agent-sessions.json は触らない）
+  await mgr.create({ name: "new" });
+  const main = JSON.parse(await raw("sessions.json")) as SavedSession[];
+  assert.deepEqual(main.map((r) => r.name).sort(), ["cl", "new", "odd"]);
+  assert.equal(main.find((r) => r.name === "odd")?.agent, "future");
+  assert.equal(await raw("agent-sessions.json"), agentBody);
+});
+
+test("使えないエージェントの session と同じ名前は作れない。使えない agent の create は理由つきで断り、何も保存しない", async () => {
+  await writeFile(join(dir, "agent-sessions.json"), `${JSON.stringify([rec("cx", { agent: "codex" })])}\n`);
+  const { mgr, calls } = setup();
+  await mgr.restore();
+  await assert.rejects(mgr.create({ name: "cx" }), /既に使われている/);
+  await assert.rejects(mgr.create({ name: "n2", agent: "codex" }), /codex は使えない: この版の center では使えないエージェント/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(raw("sessions.json"));
+});
+
+test("agents の一覧は今は claude だけ（使える・理由なし・できる事つき）", () => {
+  const a = listAgents();
+  assert.deepEqual(a.map((x) => [x.id, x.available, x.reason]), [["claude", true, null]]);
+  assert.equal(a[0].capabilities?.remoteUrl, true);
+});

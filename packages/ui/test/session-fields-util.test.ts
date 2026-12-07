@@ -1,86 +1,110 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GraphqlError } from "../api/graphql-client";
-import {
-  M_CREATE_SESSION,
-  M_CREATE_SESSION_NO_LOCK,
-  M_UPDATE_SESSION,
-  M_UPDATE_SESSION_NO_LOCK,
-  M_WAKE_SESSION,
-  M_WAKE_SESSION_NO_LOCK,
-  Q_SESSIONS,
-  Q_SESSIONS_NO_LOCK,
-  SESSION_FIELDS,
-  SESSION_FIELDS_NO_LOCK,
-} from "../api/graphql-docs";
-import { createLockFieldFallback } from "../api/session-fields-util";
+import { mCreateSession, mUpdateSession, mWakeSession, qSessions, sessionFields, toSession, type GqlSession } from "../api/graphql-docs";
+import { createSessionFieldsFallback, isLockFieldRejection, type SessionFieldSet } from "../api/session-fields-util";
 import { terminalAutoRepliesOf } from "../../protocol/src/terminal-auto-reply";
 
-const reject = () => new GraphqlError('Cannot query field "inputLocked" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
+const rejectField = (f: string) => new GraphqlError(`Cannot query field "${f}" on type "Session".`, "GRAPHQL_VALIDATION_FAILED");
 const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
-test("every document that returns a session asks for inputLocked, and has a twin without it", () => {
-  for (const [w, wo] of [
-    [Q_SESSIONS, Q_SESSIONS_NO_LOCK],
-    [M_CREATE_SESSION, M_CREATE_SESSION_NO_LOCK],
-    [M_UPDATE_SESSION, M_UPDATE_SESSION_NO_LOCK],
-    [M_WAKE_SESSION, M_WAKE_SESSION_NO_LOCK],
-  ] as const) {
-    assert.ok(w.includes(SESSION_FIELDS) && w.includes("inputLocked"));
-    assert.ok(wo.includes(SESSION_FIELDS_NO_LOCK) && !wo.includes("inputLocked"));
-    assert.equal(w.replace(" inputLocked", ""), wo);
+/** What each version of the center knows (0.1.80: neither, 0.1.81: inputLocked only, newer: both). */
+const VERSIONS = {
+  "0.1.80": { inputLocked: false, agent: false },
+  "0.1.81": { inputLocked: true, agent: false },
+  new: { inputLocked: true, agent: true },
+};
+/** A center of that version: validation-rejects (in document order) the first field it does not know; otherwise answers. */
+const center = (v: { inputLocked: boolean; agent: boolean }, sent: SessionFieldSet[]) => async (f: SessionFieldSet) => {
+  sent.push(f);
+  if (f.inputLocked && !v.inputLocked) throw rejectField("inputLocked");
+  if (f.agent && !v.agent) throw rejectField("agent");
+  return f;
+};
+
+test("every document that returns a session asks for every optional field, and leaves out a group on request", () => {
+  for (const doc of [qSessions(), mCreateSession(), mUpdateSession(), mWakeSession()]) {
+    assert.ok(doc.includes(sessionFields()));
+    assert.match(doc, /inputLocked agent capabilities \{ label remoteUrl backgroundCount instructions \}/);
+  }
+  assert.ok(!qSessions({ inputLocked: false, agent: true }).includes("inputLocked"));
+  assert.ok(qSessions({ inputLocked: true, agent: false }).includes("inputLocked") && !qSessions({ inputLocked: true, agent: false }).includes(" agent "));
+  const none = qSessions({ inputLocked: false, agent: false });
+  assert.ok(!/\b(inputLocked|agent|capabilities)\b/.test(none));
+});
+
+test("every version of the center answers the list, with the fields it knows, and the calls are as few as the unknown groups", async () => {
+  const expected = { "0.1.80": 3, "0.1.81": 2, new: 1 } as const;
+  for (const [name, v] of Object.entries(VERSIONS)) {
+    const ask = createSessionFieldsFallback(async () => `c-${name}`);
+    const sent: SessionFieldSet[] = [];
+    const got = await ask(center(v, sent));
+    assert.deepEqual(got, v, name);
+    assert.equal(sent.length, expected[name as keyof typeof expected], name);
+    // remembered: the next call sends the reduced one at once
+    sent.length = 0;
+    assert.deepEqual(await ask(center(v, sent)), v);
+    assert.equal(sent.length, 1);
   }
 });
 
-test("asks again without the field only on a validation error, once, and remembers it", async () => {
-  const ask = createLockFieldFallback(async () => "center-a");
-  const sent: string[] = [];
-  const send = async (d: "with" | "without") => {
-    sent.push(d);
-    if (d === "with") throw reject();
-    return "ok";
-  };
-  assert.equal(await ask(send), "ok");
-  assert.deepEqual(sent, ["with", "without"]);
-  assert.equal(await ask(send), "ok");
-  assert.deepEqual(sent, ["with", "without", "without"]); // not tried with the field again
-});
-
-test("a center that was switched to is tried with the field again", async () => {
+test("a center that was switched to is tried with every field again; the same URL after forget() too", async () => {
   let key = "old";
-  const ask = createLockFieldFallback(async () => key);
-  const sent: string[] = [];
-  const send = async (d: "with" | "without") => {
-    sent.push(`${key}:${d}`);
-    if (key === "old" && d === "with") throw reject();
-    return d;
-  };
-  await ask(send);
+  const ask = createSessionFieldsFallback(async () => key);
+  const sent: SessionFieldSet[] = [];
+  await ask(center(VERSIONS["0.1.80"], sent));
+  assert.equal(sent.length, 3);
   key = "new";
-  await ask(send);
+  assert.deepEqual(await ask(center(VERSIONS.new, sent)), VERSIONS.new);
   key = "old";
-  await ask(send);
-  assert.deepEqual(sent, ["old:with", "old:without", "new:with", "old:without"]);
+  sent.length = 0;
+  await ask(center(VERSIONS["0.1.80"], sent));
+  assert.equal(sent.length, 1); // remembered for the old one
+  ask.forget(); // the stream reopened: the center at the same URL may be newer now
+  sent.length = 0;
+  assert.deepEqual(await ask(center(VERSIONS.new, sent)), VERSIONS.new);
+  assert.equal(sent.length, 1);
 });
 
 test("any other error is thrown as it is and never sent twice (a mutation may have run)", async () => {
   for (const e of [new GraphqlError("down", "OPERATION_FAILED"), new GraphqlError("HTTP 500", undefined, 500), new GraphqlError("つながらない: x"), new Error("boom")]) {
-    const ask = createLockFieldFallback(async () => "c");
+    const ask = createSessionFieldsFallback(async () => "c");
     let n = 0;
     await assert.rejects(ask(async () => { n++; throw e; }), e);
     assert.equal(n, 1);
-    // and nothing was remembered: the next call still tries the field
-    const sent: string[] = [];
-    await ask(async (d) => { sent.push(d); return 1; });
-    assert.deepEqual(sent, ["with"]);
+    const sent: SessionFieldSet[] = [];
+    await ask(async (f) => { sent.push(f); return 1; });
+    assert.deepEqual(sent, [{ inputLocked: true, agent: true }]); // nothing was remembered
   }
 });
 
-test("a failure of the second send is thrown, not sent a third time", async () => {
-  const ask = createLockFieldFallback(async () => "c");
+test("a failure after the reduced send is thrown, not sent again", async () => {
+  const ask = createSessionFieldsFallback(async () => "c");
   let n = 0;
-  await assert.rejects(ask(async (d) => { n++; throw d === "with" ? reject() : new GraphqlError("down", "OPERATION_FAILED"); }), /down/);
+  await assert.rejects(ask(async (f) => { n++; throw f.agent ? rejectField("agent") : new GraphqlError("down", "OPERATION_FAILED"); }), /down/);
   assert.equal(n, 2);
+});
+
+test("a validation error for a field of neither group (or a parse error) is not asked again", async () => {
+  const ask = createSessionFieldsFallback(async () => "c");
+  let n = 0;
+  const other = new GraphqlError('Cannot query field "title" on type "Session". Did you mean "name"?', "GRAPHQL_VALIDATION_FAILED");
+  await assert.rejects(ask(async () => { n++; throw other; }), other);
+  assert.equal(n, 1);
+  assert.ok(!isLockFieldRejection(new GraphqlError("Syntax Error: Expected Name, found <EOF>.", "GRAPHQL_PARSE_FAILED")));
+  assert.ok(isLockFieldRejection(new GraphqlError('Cannot query field "inputLocked" on type "Session". Did you mean "sleeping"?', "GRAPHQL_VALIDATION_FAILED")));
+});
+
+test("toSession: an answer without the new fields is claude with unknown capabilities; the center's agent and capabilities are kept", () => {
+  const base = { name: "a", activity: "idle", remote: null } as unknown as GqlSession;
+  const old = toSession(base);
+  assert.equal(old.agent, "claude");
+  assert.equal(old.capabilities, null);
+  const caps = { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch" };
+  const now = toSession({ ...base, agent: "codex", capabilities: null } as unknown as GqlSession);
+  assert.equal(now.agent, "codex");
+  assert.equal(now.capabilities, null);
+  assert.deepEqual(toSession({ ...base, agent: "claude", capabilities: caps } as unknown as GqlSession).capabilities, caps);
 });
 
 test("while input is held only the auto-replies are picked out (what the terminal view sends)", () => {
@@ -94,16 +118,3 @@ test("while input is held only the auto-replies are picked out (what the termina
   assert.equal(out("ab\x1b[12;5Rcd"), "\x1b[12;5R");
 });
 
-test("修正6: inputLocked を除いて問い直すのは、message に inputLocked が出ている validation error だけ。他の項目の validation error は問い直さない", async () => {
-  const other = new GraphqlError('Cannot query field "title" on type "Session". Did you mean "name"?', "GRAPHQL_VALIDATION_FAILED");
-  const ask = createLockFieldFallback(async () => "c");
-  let n = 0;
-  await assert.rejects(ask(async () => { n++; throw other; }), other);
-  assert.equal(n, 1);
-  // a "Did you mean" tail and a parse error: the real shapes of the center (graphql-yoga: HTTP 200, extensions.code)
-  const withHint = new GraphqlError('Cannot query field "inputLocked" on type "Session". Did you mean "sleeping"?', "GRAPHQL_VALIDATION_FAILED");
-  const sent: string[] = [];
-  await ask(async (d) => { sent.push(d); if (d === "with") throw withHint; return 1; });
-  assert.deepEqual(sent, ["with", "without"]);
-  assert.ok(!(await import("../api/session-fields-util")).isLockFieldRejection(new GraphqlError("Syntax Error: Expected Name, found <EOF>.", "GRAPHQL_PARSE_FAILED")));
-});

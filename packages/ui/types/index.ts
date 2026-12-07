@@ -102,6 +102,19 @@ export interface Session {
   sleeping: boolean;
   /** The center holds the user's input right after the session was woken (false: not held, or an older center). While true, `terminalInput` is refused except terminal auto-replies. */
   inputLocked: boolean;
+  /** The agent of the session (`claude`, …). Absent from a screen's fixture = claude; a center older than the agents answers claude. */
+  agent?: string;
+  /** What the agent can do; null when unknown (an older center) or when this center cannot run that agent (`lastError` has the reason). */
+  capabilities?: SessionCapabilities | null;
+}
+
+/** The agent's abilities the screens use (`Session.capabilities`). */
+export interface SessionCapabilities {
+  label: string;
+  remoteUrl: boolean;
+  backgroundCount: boolean;
+  /** `every-launch` | `frozen-at-conversation-start` */
+  instructions: string;
 }
 
 /** `session_list[].background` of the center: subagents and background runs (shell / monitor / workflow …) still going on in the session. */

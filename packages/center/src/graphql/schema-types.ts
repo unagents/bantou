@@ -70,6 +70,31 @@ export const typeDefs = /* GraphQL */ `
     sleeping: Boolean!
     """ 起動直後の入力の停止中か。true の間、terminalInput は端末の自動応答の列以外を理由つきの error（OPERATION_FAILED）で断る。変わった時は sessionsChanged の reason changed で知らせる。 """
     inputLocked: Boolean!
+    """ エージェントの種類（claude など）。 """
+    agent: String!
+    """ そのエージェントのできる事。この版の center が使えないエージェントの session は null（理由は lastError）。 """
+    capabilities: AgentCapabilities
+  }
+
+  """ エージェントのできる事のうち画面が使う物。 """
+  type AgentCapabilities {
+    label: String!
+    """ 遠隔の URL を持つか。 """
+    remoteUrl: Boolean!
+    """ 裏の作業の数を出せるか。 """
+    backgroundCount: Boolean!
+    """ 常設の指示をいつ変えられるか: every-launch / frozen-at-conversation-start。 """
+    instructions: String!
+  }
+
+  """ center が使えるエージェントの 1 件。 """
+  type AgentInfo {
+    id: String!
+    label: String!
+    available: Boolean!
+    """ 使えない理由。使える時は null。 """
+    reason: String
+    capabilities: AgentCapabilities
   }
 
   type SessionList {
