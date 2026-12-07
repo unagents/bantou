@@ -149,6 +149,7 @@ test("やめる closes the window and starts nothing", async () => {
 test("a session that began to work meanwhile is shown and has to be confirmed", async () => {
   const refuse = () => Promise.reject({ again: true, message: "もう 1 度確かめる" });
   const { els, started } = await screen({ views: [IDLE, WORKING], start: refuse });
+  els["stop-ok"].checked = true; // left over from before (a reload can keep it): it does not answer the new list
   await els.start.click();
   assert.equal(started().length, 1);
   assert.equal(els.error.textContent, "もう 1 度確かめる");

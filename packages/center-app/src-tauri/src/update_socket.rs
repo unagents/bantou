@@ -337,6 +337,8 @@ report succeeded "$2"
         wait_for("the check to begin", || updater.status()["checking"] == true);
         // both are in: the second waits for the first
         std::thread::sleep(Duration::from_millis(100));
+        // enough for two questions, so that a second one is counted below and does not hang the test
+        go.send(()).unwrap();
         go.send(()).unwrap();
         for c in checks {
             assert_eq!(c.join().unwrap()["status"]["latestVersion"], "0.1.81");
