@@ -63,6 +63,10 @@ export interface CenterUpdateView {
   canUpdateReason: string | null;
   host: string;
   workingSessions: WorkingSession[];
+  /** 今の版より新しい版が分かっている（state が failed / succeeded でも立つ。画面は結果と並べて更新の口を出す）。 */
+  available: boolean;
+  /** 結果（succeeded / failed）の時刻（status.json の updatedAt。無ければ startedAt。結果が無ければ null）。 */
+  resultAt: string | null;
 }
 
 /** socket の拒否（{ok:false}）。code は center-app が返した物（busy / not_checked / version_mismatch / not_newer / failed / bad_request）。 */
@@ -144,16 +148,51 @@ export function isNewer(latest: string | null, current: string): boolean {
 const RUN_ACTIVE = new Set(["downloading", "checking", "staging", "stopping", "replacing", "starting", "verifying", "rolling_back"]);
 const RUN_FAILED = new Set(["failed", "rolled_back", "rollback_failed"]);
 
+/** 入れ替え役が生きているかの見方（test で差し替える）。 */
+export interface RunProbe {
+  /** pid の process が居るか。 */
+  alive(pid: number): boolean;
+  now(): number;
+}
+
+/** process.kill(pid, 0)。EPERM（他の user の process）は生きている。 */
+export const DEFAULT_PROBE: RunProbe = {
+  alive(pid) {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "EPERM";
+    }
+  },
+  now: () => Date.now(),
+};
+
+/** 入れ替えの途中の state のまま updatedAt がこれより古ければ、止まったと見なす（入れ替え役の一番長い待ちは 120 秒、戻しを含めても数分）。pid の使い回しの備え。 */
+export const STALE_RUN_MS = 10 * 60 * 1000;
+
+/** run が結果の時刻として持つ値（updatedAt、無ければ startedAt）。 */
+const runTime = (run: UpdateRun): string | null => str(run.updatedAt) ?? str(run.startedAt);
+
+/** 途中の state のまま入れ替え役が居ない run か。pid が読めれば生死を見る。updatedAt が古ければ pid が生きていても止まったと見なす。どちらも分からなければ止まったとは言わない。 */
+export function isStalledRun(run: UpdateRun, probe: RunProbe = DEFAULT_PROBE): boolean {
+  if (!RUN_ACTIVE.has(run.state)) return false;
+  if (typeof run.pid === "number" && Number.isInteger(run.pid) && run.pid > 0 && !probe.alive(run.pid)) return true;
+  const at = Date.parse(runTime(run) ?? "");
+  return Number.isFinite(at) && probe.now() - at > STALE_RUN_MS;
+}
+
 /** 状態の決め方（設計書 3.4）。 */
-export function decideState(s: SocketStatus, currentVersion: string): CenterUpdateState {
+export function decideState(s: SocketStatus, currentVersion: string, probe: RunProbe = DEFAULT_PROBE): CenterUpdateState {
   const run = s.run;
-  if (run && RUN_ACTIVE.has(run.state)) return "updating";
+  const stalled = !!run && isStalledRun(run, probe);
+  if (run && RUN_ACTIVE.has(run.state) && !stalled) return "updating";
   if (s.checking) return "checking";
-  if (run && (run.state === "succeeded" || RUN_FAILED.has(run.state))) {
-    // 結果の後に新しく調べた時は、調べた結果を優先する
-    const ranAt = Date.parse(run.updatedAt ?? "");
+  if (run && (run.state === "succeeded" || RUN_FAILED.has(run.state) || stalled)) {
+    // 結果の後に新しく調べた時は、調べた結果を優先する（結果の時刻が分からない時は、結果を残す）
+    const ranAt = Date.parse(runTime(run) ?? "");
     const checkedAt = Date.parse(s.checkedAt ?? "");
-    const rechecked = Number.isFinite(checkedAt) && (!Number.isFinite(ranAt) || checkedAt > ranAt);
+    const rechecked = Number.isFinite(checkedAt) && Number.isFinite(ranAt) && checkedAt > ranAt;
     if (!rechecked) return run.state === "succeeded" ? "succeeded" : "failed";
   }
   return isNewer(s.latestVersion, currentVersion) ? "available" : "idle";
@@ -206,6 +245,8 @@ export interface CenterUpdateOptions {
   startTimeoutMs?: number;
   checkTimeoutMs?: number;
   pollMs?: number;
+  /** 入れ替え役の生死の見方（test 用）。 */
+  probe?: RunProbe;
 }
 
 export interface CenterUpdate {
@@ -213,8 +254,8 @@ export interface CenterUpdate {
   view(): Promise<CenterUpdateView>;
   /** center-app に調べさせる（通信する）。結果を返す。失敗は CenterUpdateRefused / CenterUpdateUnavailable。 */
   check(): Promise<CenterUpdateView>;
-  /** 入れ替えを始めさせる（受理だけ）。拒否は CenterUpdateRefused、つながらなければ CenterUpdateUnavailable。 */
-  start(version: string): Promise<void>;
+  /** 入れ替えを始めさせる（受理だけ）。host が自分と違う、または今の作業中に acknowledgedSessions に無い session が在れば、socket に送らず断る。拒否は CenterUpdateRefused、つながらなければ CenterUpdateUnavailable。 */
+  start(version: string, host: string, acknowledgedSessions: string[]): Promise<void>;
   /** 購読。最初に 1 回、以降は変わった時だけ emit する。返す関数で外す。 */
   subscribe(emit: (v: CenterUpdateView) => void): () => void;
 }
@@ -226,22 +267,29 @@ export function createCenterUpdate(opts: CenterUpdateOptions): CenterUpdate {
   const startMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
   const checkMs = opts.checkTimeoutMs ?? CHECK_TIMEOUT_MS;
   const pollMs = opts.pollMs ?? POLL_MS;
+  const probe = opts.probe ?? DEFAULT_PROBE;
   const notifiers = new Set<() => void>();
   const notify = () => notifiers.forEach((f) => f());
 
-  const build = (s: SocketStatus): CenterUpdateView => ({
-    currentVersion: opts.currentVersion,
-    appVersion: s.appVersion,
-    latestVersion: s.latestVersion,
-    checkedAt: s.checkedAt,
-    state: decideState(s, opts.currentVersion),
-    step: s.run?.state ?? null,
-    message: str(s.run?.message),
-    canUpdate: true,
-    canUpdateReason: null,
-    host,
-    workingSessions: opts.working(),
-  });
+  const build = (s: SocketStatus): CenterUpdateView => {
+    const state = decideState(s, opts.currentVersion, probe);
+    const stalled = !!s.run && isStalledRun(s.run, probe);
+    return {
+      currentVersion: opts.currentVersion,
+      appVersion: s.appVersion,
+      latestVersion: s.latestVersion,
+      checkedAt: s.checkedAt,
+      state,
+      step: s.run?.state ?? null,
+      message: stalled ? `更新が途中で止まりました（段階: ${s.run?.state}）` : str(s.run?.message),
+      canUpdate: true,
+      canUpdateReason: null,
+      host,
+      workingSessions: opts.working(),
+      available: isNewer(s.latestVersion, opts.currentVersion),
+      resultAt: s.run && (state === "succeeded" || state === "failed") ? runTime(s.run) : null,
+    };
+  };
   const unavailable = (reason: string): CenterUpdateView => ({
     currentVersion: opts.currentVersion,
     appVersion: null,
@@ -254,6 +302,8 @@ export function createCenterUpdate(opts: CenterUpdateOptions): CenterUpdate {
     canUpdateReason: reason,
     host,
     workingSessions: opts.working(),
+    available: false,
+    resultAt: null,
   });
 
   async function view(): Promise<CenterUpdateView> {
@@ -271,8 +321,12 @@ export function createCenterUpdate(opts: CenterUpdateOptions): CenterUpdate {
       notify();
       return v;
     },
-    async start(version) {
-      const res = await socketRequest(path, { op: "start", version, workingSessions: opts.working().map((w) => w.name) }, startMs);
+    async start(version, askedHost, acknowledged) {
+      if (askedHost !== host) throw new CenterUpdateRefused("host_mismatch", "つないでいる center が替わりました。もう一度確かめてください");
+      const working = opts.working().map((w) => w.name);
+      const extra = working.filter((n) => !acknowledged.includes(n));
+      if (extra.length > 0) throw new CenterUpdateRefused("sessions_changed", `確かめた後に作業中の session が増えました: ${extra.join(", ")}。もう一度確かめてください`);
+      const res = await socketRequest(path, { op: "start", version, workingSessions: working }, startMs);
       if (res.ok !== true) throw new CenterUpdateRefused(str(res.code) ?? "failed", str(res.message) ?? "center-app が開始を断った");
       notify();
     },

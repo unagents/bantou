@@ -10,6 +10,8 @@ type M = {
   centerUpdateStartRefusal: string | null;
   centerUpdateStartResult: Record<string, unknown>;
   centerUpdateCalls: string[];
+  centerUpdateReadDelayMs: number;
+  centerUpdateStartArgs: { version: string; host: string; acknowledgedSessions: string[] }[];
   centerReachable: boolean;
   center: { enabled: boolean };
 };
@@ -83,6 +85,86 @@ test("confirm with working sessions: re-read on open, needs the checkbox", async
   await expect(page.getByTestId("center-update-go")).toBeEnabled();
 });
 
+const working = [{ name: "alpha", state: "working" }, { name: "beta", state: "needs_input" }];
+
+test("the confirm: 更新する cannot be pressed until the list was read again", async ({ page }) => {
+  await open(page, available);
+  await mock(page, (m) => { m.centerUpdateReadDelayMs = 1200; });
+  await page.getByTestId("center-update-start").click();
+  await expect(page.getByTestId("center-update-confirm")).toBeVisible();
+  await expect(page.getByTestId("center-update-go")).toBeDisabled();
+  await expect(page.getByTestId("center-update-go")).toBeEnabled({ timeout: 4000 });
+});
+
+test("the checkbox is cleared when the list, the version or the host changes", async ({ page }) => {
+  await open(page, { ...available, workingSessions: working });
+  await page.getByTestId("center-update-start").click();
+  const tick = async () => { await page.getByTestId("center-update-ack").click(); await expect(page.getByTestId("center-update-go")).toBeEnabled(); };
+  await tick();
+  await mock(page, (m) => { m.centerUpdate.workingSessions = [...(m.centerUpdate.workingSessions as unknown[]), { name: "gamma", state: "working" }]; });
+  await page.getByTestId("center-update-check").click();
+  await expect(page.getByTestId("center-update-working-row")).toHaveCount(3);
+  await expect(page.getByTestId("center-update-go")).toBeDisabled();
+  await tick();
+  await mock(page, (m) => { m.centerUpdateCheckResult = { latestVersion: "0.1.80" }; });
+  await page.getByTestId("center-update-check").click();
+  await expect(page.getByTestId("center-update-confirm-versions")).toHaveText("0.1.78 → 0.1.80");
+  await expect(page.getByTestId("center-update-go")).toBeDisabled();
+});
+
+test("the center behind the connection changed (another host): the confirm closes", async ({ page }) => {
+  await open(page, available);
+  await page.getByTestId("center-update-start").click();
+  await expect(page.getByTestId("center-update-confirm")).toBeVisible();
+  await mock(page, (m) => { m.centerUpdate.host = "other-host"; });
+  await page.getByTestId("center-update-check").click();
+  await expect(page.getByTestId("center-update-confirm")).toHaveCount(0);
+  await expect(page.getByTestId("center-update-notice")).toContainText("つないでいる center が替わりました");
+  expect((await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__.centerUpdateStartArgs))).toEqual([]);
+});
+
+test("the confirm sends the host and the names it showed", async ({ page }) => {
+  await open(page, { ...available, workingSessions: working });
+  await page.getByTestId("center-update-start").click();
+  await page.getByTestId("center-update-ack").click();
+  await page.getByTestId("center-update-go").click();
+  await expect(page.getByTestId("center-update-step")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__.centerUpdateStartArgs)).toEqual([{ version: "0.1.79", host: "mock-host", acknowledgedSessions: ["alpha", "beta"] }]);
+});
+
+test("a session started working after the confirm opened: refused, and the confirm is shown again with the new list", async ({ page }) => {
+  await open(page, { ...available, workingSessions: working });
+  await page.getByTestId("center-update-start").click();
+  await page.getByTestId("center-update-ack").click();
+  await mock(page, (m) => { m.centerUpdate.workingSessions = [...(m.centerUpdate.workingSessions as unknown[]), { name: "gamma", state: "working" }]; });
+  await page.getByTestId("center-update-go").click();
+  await expect(page.getByTestId("center-update-refused")).toContainText("gamma");
+  await expect(page.getByTestId("center-update-working-row")).toHaveCount(3);
+  await expect(page.getByTestId("center-update-go")).toBeDisabled();
+  await page.getByTestId("center-update-ack").click();
+  await page.getByTestId("center-update-go").click();
+  await expect(page.getByTestId("center-update-step")).toBeVisible();
+});
+
+test("a failure result with its time, and the update button beside it when a newer version is known", async ({ page }) => {
+  const t = new Date(2026, 11, 8, 3, 10).toISOString();
+  await open(page, { state: "failed", step: "rolled_back", message: "検査で落ちた", resultAt: t, available: true, latestVersion: "0.1.79", checkedAt: "2026-12-01T00:00:00.000Z" });
+  await expect(page.getByTestId("center-update-outcome")).toContainText("12/8 3:10 に更新に失敗し、前の版に戻りました");
+  await expect(page.getByTestId("center-update-start")).toHaveText("0.1.79 に更新");
+  await expect(page.getByTestId("center-update-start")).toBeEnabled();
+});
+
+test("a success result with its time", async ({ page }) => {
+  await open(page, { state: "succeeded", step: "succeeded", currentVersion: "0.1.79", resultAt: new Date(2026, 11, 8, 3, 10).toISOString() });
+  await expect(page.getByTestId("center-update-outcome")).toHaveText("12/8 3:10 に0.1.79 に更新しました");
+});
+
+test("an update that stopped midway (the center says failed with the stage)", async ({ page }) => {
+  await open(page, { state: "failed", step: "stopping", message: "更新が途中で止まりました（段階: stopping）", resultAt: "2026-12-07T00:04:30.000Z" });
+  await expect(page.getByTestId("center-update-reason")).toHaveText("更新が途中で止まりました（段階: stopping）");
+  await expect(page.getByTestId("center-update-check")).toBeEnabled();
+});
+
 test("a refusal shows its reason and stays in the confirm", async ({ page }) => {
   await open(page, available);
   await mock(page, (m) => { m.centerUpdateStartRefusal = "別の更新が進んでいる"; });
@@ -115,6 +197,28 @@ test("updating: the step in Japanese; the connection drops and comes back with t
 
   await mock(page, (m) => { Object.assign(m.centerUpdate, { state: "succeeded", step: "succeeded", currentVersion: "0.1.79" }); });
   await expect(page.getByTestId("center-update-outcome")).toContainText("0.1.79 に更新しました", { timeout: 6000 });
+});
+
+test("the connection really drops while updating: the dialog says disconnected but keeps the section, waits, and shows the result when it is back", async ({ page }) => {
+  await open(page, { state: "updating", step: "stopping" });
+  await expect(page.getByTestId("center-conn-state")).toHaveText("connected");
+  await mock(page, (m) => { m.centerReachable = false; });
+  await expect(page.getByTestId("center-conn-state")).toHaveText("disconnected", { timeout: 8000 });
+  await expect(page.getByTestId("center-update")).toBeVisible();
+  await expect(page.getByTestId("center-update-waiting")).toHaveText("center の再起動を待っています");
+  await expect(page.getByTestId("center-update-check")).toHaveCount(0);
+  await mock(page, (m) => { m.centerReachable = true; Object.assign(m.centerUpdate, { state: "succeeded", step: "succeeded", currentVersion: "0.1.79", resultAt: "2026-12-07T00:04:30.000Z" }); });
+  await expect(page.getByTestId("center-update-outcome")).toContainText("0.1.79 に更新しました", { timeout: 8000 });
+  await expect(page.getByTestId("center-conn-state")).toHaveText("connected");
+  await expect(page.getByTestId("center-update")).toBeVisible();
+});
+
+test("not updating: a drop of the connection removes the section as before", async ({ page }) => {
+  await open(page, available);
+  await mock(page, (m) => { m.centerReachable = false; });
+  await page.getByTestId("center-refresh").click();
+  await expect(page.getByTestId("center-conn-state")).toHaveText("disconnected");
+  await expect(page.getByTestId("center-update")).toHaveCount(0);
 });
 
 test("the wait over 3 minutes adds the pointer to the host's menu bar and keeps waiting", async ({ page }) => {

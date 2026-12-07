@@ -128,7 +128,10 @@ export async function centerUpdateCheck(): Promise<CenterUpdate> {
   return (await graphql.request<{ checkCenterUpdate: CenterUpdate }>(M_CHECK_CENTER_UPDATE)).checkCenterUpdate;
 }
 
-/** Start the replacement (`startCenterUpdate`). A refusal rejects with the reason as the message. */
-export async function centerUpdateStart(version: string): Promise<boolean> {
-  return (await graphql.request<{ startCenterUpdate: { accepted: boolean } }>(M_START_CENTER_UPDATE, { version })).startCenterUpdate.accepted;
+/**
+ * Start the replacement (`startCenterUpdate`). `host` and `acknowledgedSessions` are what the user was shown and agreed to:
+ * the center refuses when it is another host or when a session is working that was not listed. A refusal rejects with the reason as the message.
+ */
+export async function centerUpdateStart(version: string, host: string, acknowledgedSessions: string[]): Promise<boolean> {
+  return (await graphql.request<{ startCenterUpdate: { accepted: boolean } }>(M_START_CENTER_UPDATE, { version, host, acknowledgedSessions })).startCenterUpdate.accepted;
 }

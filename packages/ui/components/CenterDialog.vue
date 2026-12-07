@@ -15,6 +15,19 @@ const loading = ref(false);
 // The web cannot start an update (no sidecar): the section is the desktop's.
 const updatable = getPlatform().centerSidecar !== false;
 
+// The update section reports whether an update is going on. The section stays through a drop of the connection only then
+// (the center is restarting); otherwise a disconnected dialog is as it always was.
+const updateActive = ref(false);
+/** The url of the center last seen connected: another center remounts the section (its confirm is closed). */
+const sectionKey = ref("");
+const updateWaiting = ref(false);
+function onUpdateState(s: { active: boolean; waiting: boolean }) {
+  updateActive.value = s.active;
+  updateWaiting.value = s.waiting;
+}
+// The connection is read again when the drop is noticed and when the update ended (the section needs `connected` again to stay).
+watch([updateWaiting, updateActive], () => void refresh());
+
 const errorOf = (e: unknown) => String(e);
 
 /** The servers registered on the broker with protocol "bantou" (`server_list`). */
@@ -40,6 +53,7 @@ async function refresh(force = false) {
       serversError.value = null;
       return;
     }
+    sectionKey.value = connection.value.url ?? "";
     void loadServers();
     rc.value = await rcList();
   } catch (e) {
@@ -49,7 +63,10 @@ async function refresh(force = false) {
   }
 }
 
-watch(open, (v) => v && void refresh(), { immediate: true });
+watch(open, (v) => {
+  if (v) void refresh();
+  else updateActive.value = updateWaiting.value = false;
+}, { immediate: true });
 
 const rcColor = { stopped: "neutral", starting: "warning", connected: "success", error: "error" } as const;
 const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } as const;
@@ -94,8 +111,9 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } a
           {{ error }}
         </p>
 
+        <CenterUpdateSection v-if="updatable && (connection?.connected || (connection && updateActive))" :key="sectionKey" @state="onUpdateState" />
+
         <template v-if="connection?.connected">
-          <CenterUpdateSection v-if="updatable" />
 
           <div class="flex flex-col gap-2">
             <span class="text-sm font-medium">remote session</span>

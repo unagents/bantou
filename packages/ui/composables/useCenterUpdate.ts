@@ -87,10 +87,10 @@ export function useCenterUpdate(opts: { pollMs?: number; giveUpMs?: number } = {
   }
 
   /** Returns the refusal's reason (or null when accepted). */
-  async function start(version: string): Promise<string | null> {
+  async function start(version: string, host: string, acknowledgedSessions: string[]): Promise<string | null> {
     busy.value = true;
     try {
-      const ok = await centerUpdateStart(version);
+      const ok = await centerUpdateStart(version, host, acknowledgedSessions);
       if (!ok) return "更新を始められなかった";
       if (info.value) info.value = { ...info.value, state: "updating", step: null, message: null };
       schedule();
@@ -108,5 +108,8 @@ export function useCenterUpdate(opts: { pollMs?: number; giveUpMs?: number } = {
     clearTimeout(giveUpTimer);
   });
 
-  return { info, unsupported, error, busy, waiting, waitedTooLong, load, check, start };
+  /** The center is replacing itself, or its connection dropped during that. */
+  const active = computed(() => info.value?.state === "updating" || waiting.value);
+
+  return { info, unsupported, error, busy, waiting, waitedTooLong, active, load, check, start };
 }

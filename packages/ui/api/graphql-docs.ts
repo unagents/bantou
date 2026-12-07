@@ -105,7 +105,7 @@ export function toRc(g: Omit<CenterRcStatus, "lastError"> & { lastError: string 
 }
 
 // -- center update (kept apart from every list query: an older center rejects these documents, and that must not touch the others) --
-const CENTER_UPDATE_FIELDS = "currentVersion appVersion latestVersion checkedAt state step message canUpdate canUpdateReason host workingSessions { name state }";
+const CENTER_UPDATE_FIELDS = "currentVersion appVersion latestVersion checkedAt state step message canUpdate canUpdateReason host workingSessions { name state } available resultAt";
 export const Q_CENTER_UPDATE = `query CenterUpdate { centerUpdate { ${CENTER_UPDATE_FIELDS} } }`;
 export const M_CHECK_CENTER_UPDATE = `mutation CheckCenterUpdate { checkCenterUpdate { ${CENTER_UPDATE_FIELDS} } }`;
-export const M_START_CENTER_UPDATE = "mutation StartCenterUpdate($version: String!) { startCenterUpdate(version: $version) { accepted } }";
+export const M_START_CENTER_UPDATE = "mutation StartCenterUpdate($version: String!, $host: String!, $acknowledgedSessions: [String!]!) { startCenterUpdate(version: $version, host: $host, acknowledgedSessions: $acknowledgedSessions) { accepted } }";

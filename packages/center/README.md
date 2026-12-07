@@ -240,7 +240,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 常駐の bantou-center.app の子として動く時だけ、画面から新しい版へ入れ替えられる。center は自分では入れ替えられないので、GraphQL の要求を親の center-app の control socket（`~/.local/share/bantou/center-update/control.sock`）へ中継する。自動では調べない（調べるのは押した時だけ）。
 
 - `centerUpdate`（query）/ `centerUpdateChanged`（subscription）: socket の status を読むだけ。外へ通信しない。socket が無い時は `canUpdate: false`（「この center は常駐の bantou-center.app の下で動いていないので、画面から更新できない」）。
-- `checkCenterUpdate` / `startCenterUpdate(version)`（mutation）: desktop の種類の鍵だけ。`startCenterUpdate` は受理して即返す。実行は center-app 側の入れ替え役で、center は止まり全 session が切れる。
+- `checkCenterUpdate` / `startCenterUpdate(version, host, acknowledgedSessions)`（mutation）: desktop の種類の鍵だけ。`startCenterUpdate` は、host が自分と違う・始める瞬間の作業中に `acknowledgedSessions` に無い session が在る時は断り（後者は名前を理由に入れる）、受理したら即返す。途中で止まった入れ替え（run の pid が居ない・updatedAt が 10 分より古い）は `failed`（段階つきの message）にする。実行は center-app 側の入れ替え役で、center は止まり全 session が切れる。
 - socket を待つ上限: status 2 秒、start 10 秒、check 60 秒。つながらない・応答しない・壊れた応答でも center は落ちない。
 
 詳細は `docs/design/center-graphql-server.md`・`docs/design/center-update-button.md`。

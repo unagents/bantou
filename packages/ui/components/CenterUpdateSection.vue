@@ -1,33 +1,66 @@
 <script setup lang="ts">
-import { canConfirm, checkedText, controlsOf, outcomeOf, stepLabel, WORKING_LABELS } from "../api/center-update-util";
+import { canConfirm, checkedText, confirmKey, controlsOf, newlyWorking, outcomeOf, stepLabel, WORKING_LABELS } from "../api/center-update-util";
 
-const { info, unsupported, error, busy, waiting, waitedTooLong, load, check, start } = useCenterUpdate();
+const { info, unsupported, error, busy, waiting, waitedTooLong, active, load, check, start } = useCenterUpdate();
+
+// The dialog keeps this section while the connection is down only when an update is going on.
+const emit = defineEmits<{ state: [s: { active: boolean; waiting: boolean }] }>();
+watch([active, waiting], () => emit("state", { active: active.value, waiting: waiting.value }), { immediate: true });
 
 const confirming = ref(false);
 const ticked = ref(false);
 const startError = ref<string | null>(null);
+/** The list was read again after the confirm opened (until then 更新する cannot be pressed). */
+const fresh = ref(false);
+/** The host the confirm was opened for. */
+let confirmHost = "";
+/** Said outside the confirm (the confirm may be gone). */
+const notice = ref<string | null>(null);
 
 // Reading the state is not a check: `checkCenterUpdate` runs only from the button.
 onMounted(() => void load());
 
 const controls = computed(() => controlsOf(info.value, busy.value));
 const outcome = computed(() => outcomeOf(info.value));
-const updating = computed(() => info.value?.state === "updating" || waiting.value);
+const updating = computed(() => active.value);
 const working = computed(() => info.value?.workingSessions ?? []);
 
 async function openConfirm() {
   ticked.value = false;
   startError.value = null;
+  notice.value = null;
+  fresh.value = false;
+  confirmHost = info.value?.host ?? "";
   confirming.value = true;
-  await load(); // the list of sessions is read again when the confirm opens
+  const ok = await load(); // the list of sessions is read again when the confirm opens
+  if (confirming.value) fresh.value = ok;
 }
 
+// What the confirm showed changed (sessions, version, host): the tick no longer holds. Another center: the confirm is closed.
+watch(
+  () => confirmKey(info.value),
+  () => {
+    ticked.value = false;
+    if (confirming.value && info.value && info.value.host !== confirmHost) {
+      confirming.value = false;
+      notice.value = "つないでいる center が替わりました。もう一度確かめてください";
+    }
+  },
+);
+
 async function confirm() {
-  const v = info.value?.latestVersion;
-  if (!v) return;
-  const reason = await start(v);
-  if (reason) startError.value = reason;
-  else confirming.value = false;
+  const u = info.value;
+  if (!u?.latestVersion) return;
+  const shown = u.workingSessions.map((w) => w.name);
+  const reason = await start(u.latestVersion, u.host, shown);
+  if (!reason) return void (confirming.value = false);
+  startError.value = reason;
+  // Refused: the list may have grown (or the center changed). Read it again and ask again with the new list.
+  fresh.value = false;
+  const ok = await load();
+  if (!confirming.value) return void (notice.value = reason);
+  if (newlyWorking(info.value?.workingSessions ?? [], shown).length > 0) ticked.value = false;
+  fresh.value = ok;
 }
 </script>
 
@@ -58,12 +91,13 @@ async function confirm() {
         <span v-if="'reason' in outcome && outcome.reason" class="text-cork-danger-text whitespace-pre-wrap" data-testid="center-update-reason">{{ outcome.reason }}</span>
       </div>
 
+      <p v-if="notice" class="text-cork-danger-text text-xs" data-testid="center-update-notice">{{ notice }}</p>
       <p v-if="!info.canUpdate" class="text-cork-muted text-xs" data-testid="center-update-cannot">{{ info.canUpdateReason }}</p>
       <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-update-error">{{ error }}</p>
 
       <div v-if="!updating" class="flex items-center gap-2">
         <UButton size="xs" variant="outline" color="neutral" label="更新を確認" :loading="busy || info.state === 'checking'" :disabled="!controls.canCheck" data-testid="center-update-check" @click="check" />
-        <UButton v-if="info.state === 'available' && info.latestVersion" size="xs" :label="controls.updateLabel" :disabled="!controls.canUpdate" data-testid="center-update-start" @click="openConfirm" />
+        <UButton v-if="controls.showUpdate" size="xs" :label="controls.updateLabel" :disabled="!controls.canUpdate" data-testid="center-update-start" @click="openConfirm" />
       </div>
 
       <div v-if="confirming && !updating" class="border-cork-border flex flex-col gap-2 rounded border p-3 text-xs" data-testid="center-update-confirm">
@@ -76,7 +110,7 @@ async function confirm() {
         <UCheckbox v-if="working.length" v-model="ticked" label="作業中の session が止まってよい" data-testid="center-update-ack" />
         <p v-if="startError" class="text-cork-danger-text whitespace-pre-wrap" data-testid="center-update-refused">{{ startError }}</p>
         <div class="flex items-center gap-2">
-          <UButton size="xs" label="更新する" :loading="busy" :disabled="!canConfirm(working.length, ticked, busy)" data-testid="center-update-go" @click="confirm" />
+          <UButton size="xs" label="更新する" :loading="busy" :disabled="!canConfirm(working.length, ticked, busy, fresh)" data-testid="center-update-go" @click="confirm" />
           <UButton size="xs" variant="ghost" color="neutral" label="やめる" data-testid="center-update-cancel" @click="confirming = false" />
         </div>
       </div>

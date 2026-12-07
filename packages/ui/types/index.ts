@@ -373,4 +373,8 @@ export interface CenterUpdate {
   canUpdateReason: string | null;
   host: string;
   workingSessions: { name: string; state: CenterUpdateWorkingState }[];
+  /** A version newer than this center's is known (also while `state` is failed / succeeded: the result and the update button go side by side). */
+  available: boolean;
+  /** When the result (`state` succeeded / failed) was written (ISO8601); null while there is no result. */
+  resultAt: string | null;
 }

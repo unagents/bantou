@@ -305,6 +305,10 @@ export const typeDefs = /* GraphQL */ `
     """ center の host 名。 """
     host: String!
     workingSessions: [CenterUpdateWorkingSession!]!
+    """ 今の版より新しい版が分かっている。state が failed / succeeded でも立つ（結果と並べて更新の口を出す）。 """
+    available: Boolean!
+    """ 結果（state が succeeded / failed）の時刻（ISO8601）。結果が無ければ null。 """
+    resultAt: String
   }
 
   type CenterUpdateStart {

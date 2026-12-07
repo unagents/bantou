@@ -32,15 +32,25 @@ export const isUpdating = (u: CenterUpdate | null): boolean => !!u && u.state ==
 
 export type UpdateOutcome = { kind: "succeeded"; text: string } | { kind: "failed" | "rolled_back" | "rollback_failed"; text: string; reason: string | null };
 
+/** "12/8 3:10" (no year, 24-hour, local time); the raw text when it is not a date, null when there is none. */
+export function shortTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 /** The result to show once the update ended (`succeeded` / `failed`), or null while it has not. */
 export function outcomeOf(u: CenterUpdate | null): UpdateOutcome | null {
   if (!u) return null;
-  if (u.state === "succeeded") return { kind: "succeeded", text: `${u.currentVersion} に更新しました` };
+  const at = shortTime(u.resultAt);
+  const when = at ? `${at} に` : "";
+  if (u.state === "succeeded") return { kind: "succeeded", text: `${when}${u.currentVersion} に更新しました` };
   if (u.state !== "failed") return null;
   const reason = u.message;
-  if (u.step === "rolled_back") return { kind: "rolled_back", text: "更新に失敗し、前の版に戻りました", reason };
-  if (u.step === "rollback_failed") return { kind: "rollback_failed", text: "更新に失敗し、前の版に戻せませんでした", reason };
-  return { kind: "failed", text: "更新に失敗しました（center は動いたままです）", reason };
+  if (u.step === "rolled_back") return { kind: "rolled_back", text: `${when}更新に失敗し、前の版に戻りました`, reason };
+  if (u.step === "rollback_failed") return { kind: "rollback_failed", text: `${when}更新に失敗し、前の版に戻せませんでした`, reason };
+  return { kind: "failed", text: `${when}更新に失敗しました（center は動いたままです）`, reason };
 }
 
 /** The label of the "check" button and whether each button can be pressed. */
@@ -48,7 +58,9 @@ export function controlsOf(u: CenterUpdate | null, busy: boolean) {
   const free = !!u && u.canUpdate && !busy && u.state !== "updating" && u.state !== "checking";
   return {
     canCheck: free,
-    canUpdate: free && u.state === "available" && !!u.latestVersion,
+    canUpdate: free && u.available && !!u.latestVersion,
+    /** The update button is shown whenever a newer version is known, also beside a failure result. */
+    showUpdate: !!u && u.available && !!u.latestVersion && u.state !== "updating",
     updateLabel: u?.latestVersion ? `${u.latestVersion} に更新` : "更新",
   };
 }
@@ -60,5 +72,14 @@ export function checkedText(u: CenterUpdate): string {
   return Number.isNaN(d.getTime()) ? u.checkedAt : d.toLocaleString("ja-JP");
 }
 
-/** The confirm dialog's "更新する" can be pressed: no working session, or the user ticked the box. */
-export const canConfirm = (working: number, ticked: boolean, busy: boolean): boolean => !busy && (working === 0 || ticked);
+/**
+ * The confirm dialog's "更新する" can be pressed: the list was read again since it opened (`fresh`), no working session or the
+ * user ticked the box.
+ */
+export const canConfirm = (working: number, ticked: boolean, busy: boolean, fresh = true): boolean => fresh && !busy && (working === 0 || ticked);
+
+/** What the confirm was shown for. When it changes under the open confirm, the tick is no longer about this. */
+export const confirmKey = (u: CenterUpdate | null): string => (u ? JSON.stringify([u.host, u.latestVersion, u.workingSessions]) : "");
+
+/** Names in `current` that the user did not see in `acknowledged`. */
+export const newlyWorking = (current: { name: string }[], acknowledged: string[]): string[] => current.map((w) => w.name).filter((n) => !acknowledged.includes(n));

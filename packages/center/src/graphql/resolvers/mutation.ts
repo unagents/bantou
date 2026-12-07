@@ -193,8 +193,11 @@ export const mutationResolvers: Record<string, Resolver> = {
   checkCenterUpdate: (_p, _a, ctx) => updateCall(ctx, () => ctx.services.centerUpdate.check()),
   startCenterUpdate: (_p, args, ctx) =>
     updateCall(ctx, async () => {
-      const { version } = parse({ version: z.string().min(1).max(64) }, args);
-      await ctx.services.centerUpdate.start(version);
+      const { version, host, acknowledgedSessions } = parse(
+        { version: z.string().min(1).max(64), host: z.string().max(256), acknowledgedSessions: z.array(z.string().max(256)).max(1000) },
+        args,
+      );
+      await ctx.services.centerUpdate.start(version, host, acknowledgedSessions);
       return { accepted: true };
     }),
 };
