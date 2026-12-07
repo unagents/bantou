@@ -17,10 +17,10 @@ export const CODEX_TOOL_HINT =
   "bantou の道具は、最初の道具の一覧に出ない事がある。探してから使う。道具の名前は、server 名と道具名の `-` が `_` になる（例: server `bantou-messenger` の `send_message` は `mcp__bantou_messenger` の `send_message`）。";
 
 /**
- * codex を止める時の既定: 端末へ `/quit` を書いて待つ。signal を送ると裏で動いている command が孤児で残る。
- * 終わらなければ呼ぶ側が signal へ進む（agents/stop.ts）。
+ * codex を止める時の既定: wrapper に pty を閉じさせて待つ。signal を送ると裏で動いている command が孤児で残る。
+ * 終わらなければ wrapper が signal の順へ進む（agents/stop.ts）。
  */
-export const CODEX_STOP: StopStrategy = { kind: "close-pty", quitInput: "/quit\r", quitGraceMs: 5000 };
+export const CODEX_STOP: StopStrategy = { kind: "close-pty" };
 
 /** codex は `!` で始まる指示を shell の command として実行する。先頭に空白を 1 つ足して、指示として渡す。 */
 export const guardPrompt = (p: string): string => (p.startsWith("!") ? ` ${p}` : p);

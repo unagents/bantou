@@ -1,3 +1,5 @@
+import { wrapperStopHow } from "./agents/stop.js";
+import type { StopStrategy } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
@@ -136,6 +138,10 @@ export function redactSessionArgs(args: string[]): string[] {
   return out;
 }
 
+/** wrapper が pty を閉じて待つ猶予（5 秒）+ SIGTERM の猶予（3 秒）。close-pty の時、center の SIGKILL はこの後に送る。 */
+export const WRAPPER_CLOSE_FALLBACK_MS = 8000;
+const SWEEP_GRACE_MS = 2000;
+
 /** 子へ signal を送る。既定は process group ごと（孫まで止める）。 */
 export type KillImpl = (child: ChildLike, signal: NodeJS.Signals) => void;
 
@@ -170,7 +176,7 @@ export interface RemoteControlSupervisor {
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
    */
-  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting }): void;
+  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy }): void;
   /** add で足した project を停止して外す。config 由来の project は外せない。 */
   remove(name: string): Promise<void>;
   /** 追加指示（`--append-system-prompt` の値）を差し替える。次の起動から効く（動いている session は起動し直さない）。空で無し。 */
@@ -364,6 +370,8 @@ interface Entry {
   outputStyle: string;
   /** 外部記憶（session の値か共通の値）。あれば起動のたびに --mcp-config に memory を足す（headers・env の値は env BANTOU_MEMORY_SECRET_n で渡す）。 */
   memory: MemorySetting | null;
+  /** 止め方（LaunchPlan.stop）。省略 = signal（claude と同じ）。 */
+  stop?: StopStrategy;
   /** この起こしの起動の指示の検知。止めるのは、見つかった・子の終了・stop・次の launch。 */
   promptWatch: PromptWatch | null;
   /** 今の起動の準備完了の口（起動していなければ null）。 */
@@ -463,7 +471,7 @@ export function createRemoteControlSupervisor(opts: {
   const entries = new Map<string, Entry>();
   /** add() で足した project の名前（remove できるのはこれだけ）。 */
   const dynamic = new Set<string>();
-  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null): Entry => ({
+  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy): Entry => ({
       project: p,
       status: {
         project: p.name,
@@ -494,6 +502,7 @@ export function createRemoteControlSupervisor(opts: {
       addDirs,
       outputStyle,
       memory,
+      stop,
       promptWatch: null,
       markReady: null,
       screenBlock: null,
@@ -646,6 +655,7 @@ export function createRemoteControlSupervisor(opts: {
         },
       };
       args = buildWrapperArgs({
+        stop: e.stop,
         claudePath: claude.path,
         name,
         permissionMode: e.project.permissionMode,
@@ -1062,6 +1072,27 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
+  /** 止めた後に process group に残った物（裏の command など）を、SIGTERM → 猶予 → SIGKILL で片付ける。実 spawn の時だけ。 */
+  const sweepGroup = async (name: string, child: ChildLike): Promise<void> => {
+    if (opts.spawnImpl || child.pid === undefined || child.pid <= 1) return;
+    const groupAlive = (): boolean => {
+      try {
+        process.kill(-child.pid!, 0);
+        return true;
+      } catch (err) {
+        return (err as NodeJS.ErrnoException).code === "EPERM";
+      }
+    };
+    if (!groupAlive()) return;
+    log(`remote-control 残った process を片付ける: project=${name} SIGTERM`);
+    killImpl(child, "SIGTERM");
+    for (let i = 0; i < SWEEP_GRACE_MS / 100 && groupAlive(); i++) await sleep(100);
+    if (groupAlive()) {
+      log(`remote-control 残った process を片付ける: project=${name} SIGKILL`);
+      killImpl(child, "SIGKILL");
+    }
+  };
+
   const stop = async (name: string): Promise<RcStatus> => {
     const e = get(name);
     e.stopRequested = true;
@@ -1077,29 +1108,33 @@ export function createRemoteControlSupervisor(opts: {
     if (child && e.exited) {
       const exited = e.exited;
       if (e.wrapper) {
-        // wrapper には stop メッセージで子（claude）を止めさせる（wrapper が SIGTERM → SIGKILL を扱う）
-        log(`remote-control 停止要求: project=${name} stop メッセージ`);
-        child.stdin?.write(encodeStop(), () => {});
+        // wrapper には stop メッセージで子を止めさせる（signal なら wrapper が SIGTERM → SIGKILL、close-pty なら pty を閉じて待つ）
+        const how = wrapperStopHow(e.stop);
+        log(`remote-control 停止要求: project=${name} stop メッセージ${how ? `（${how}）` : ""}`);
+        child.stdin?.write(encodeStop(how), () => {});
       } else {
         log(`remote-control 停止要求: project=${name} SIGTERM`);
         killImpl(child, "SIGTERM");
       }
-      const graceful = await Promise.race([exited.then(() => true), sleep(rc.stopGraceMs).then(() => false)]);
+      // pty を閉じて止める時は、wrapper の側が「閉じて待つ → SIGTERM → SIGKILL」の順で進む。その分を待ってから最後の SIGKILL を送る
+      const graceMs = e.wrapper && e.stop?.kind === "close-pty" ? rc.stopGraceMs + WRAPPER_CLOSE_FALLBACK_MS : rc.stopGraceMs;
+      const graceful = await Promise.race([exited.then(() => true), sleep(graceMs).then(() => false)]);
       if (!graceful) {
-        log(`remote-control SIGKILL: project=${name} (${rc.stopGraceMs}ms 以内に終了せず)`);
+        log(`remote-control SIGKILL: project=${name} (${graceMs}ms 以内に終了せず)`);
         killImpl(child, "SIGKILL");
         await Promise.race([exited, sleep(5000)]);
       }
+      await sweepGroup(name, child);
     }
     e.status.state = "stopped";
     e.status.restarts = 0;
     return snapshot(e);
   };
 
-  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting } = {}): void => {
+  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy } = {}): void => {
     if (entries.has(project.name)) throw new Error(`project が既に存在: ${project.name}`);
     if (addOpts.wrapper && !opts.wrapper) throw new Error("wrapper の設定が無いので wrapper 起動の project は足せない");
-    entries.set(project.name, newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null));
+    entries.set(project.name, newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null, addOpts.stop));
     if (addOpts.wrapper) opts.wrapper?.core.register(project.name);
     dynamic.add(project.name);
   };
@@ -1157,8 +1192,9 @@ export function createRemoteControlSupervisor(opts: {
         if (!e.child) continue;
         try {
           // wrapper 経由の子（claude）は wrapper に止めさせる。signal だけでは pty 側が残り得る
-          if (e.wrapper) e.child.stdin?.write(encodeStop());
-          killImpl(e.child, signal);
+          if (e.wrapper) e.child.stdin?.write(encodeStop(wrapperStopHow(e.stop)));
+          // pty を閉じて止める部品は signal を直接送ると裏の command が残るので送らない（wrapper が閉じた後に signal の順へ進む）
+          if (!(e.wrapper && e.stop?.kind === "close-pty")) killImpl(e.child, signal);
         } catch {
           // 既に終了している等。最後の砦なので握りつぶす
         }

@@ -221,3 +221,96 @@ impl WaitOut for Child {
         String::from_utf8_lossy(&o.stdout).to_string()
     }
 }
+
+// ---- stop how=close: close the pty (child gets HUP + EOF), no signal during the grace ----
+
+fn tmp(name: &str) -> std::path::PathBuf {
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("close-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// A child that records which of EOF / TERM it saw, and what bytes it received on stdin.
+fn recorder(dir: &std::path::Path) -> String {
+    let d = dir.display();
+    format!(
+        "trap 'echo term >> {d}/seen' TERM; trap 'echo hup >> {d}/seen; exit 0' HUP; echo ready; cat > {d}/input; echo eof >> {d}/seen"
+    )
+}
+
+fn wait_ready(r: &mut Run) {
+    r.wait_for(5, |m| m.iter().any(|v| v["t"] == "text" && v["data"].as_str().unwrap().contains("ready")));
+}
+
+fn seen(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join("seen")).unwrap_or_default()
+}
+
+#[test]
+fn stop_close_ends_child_with_eof_and_no_signal() {
+    let dir = tmp("a");
+    let mut r = spawn(&[], &["sh", "-c", &recorder(&dir)]);
+    wait_ready(&mut r);
+    let t = Instant::now();
+    r.send(r#"{"t":"stop","how":"close"}"#);
+    r.wait_exit();
+    assert!(t.elapsed() < Duration::from_secs(3), "close should end the child at once: {:?}", t.elapsed());
+    let s = seen(&dir);
+    assert!(!s.contains("term"), "no SIGTERM while closing: {s}");
+    assert!(s.contains("hup") || s.contains("eof"), "child must see HUP or EOF: {s}");
+    // nothing was typed into the terminal (a permission prompt would take it as an answer)
+    assert_eq!(std::fs::read(dir.join("input")).unwrap_or_default().len(), 0);
+}
+
+#[test]
+fn stop_close_falls_back_to_term_then_kill() {
+    let dir = tmp("b");
+    let d = dir.display();
+    // ignores HUP and EOF; dies on TERM only after recording it
+    let script = format!("trap '' HUP; trap 'echo term >> {d}/seen; exit 0' TERM; echo ready; while :; do sleep 1; done");
+    let mut r = spawn(&[], &["sh", "-c", &script]);
+    wait_ready(&mut r);
+    let t = Instant::now();
+    r.send(r#"{"t":"stop","how":"close"}"#);
+    r.wait_exit();
+    let el = t.elapsed();
+    assert!(el >= Duration::from_secs(4), "no signal during the close grace, got {el:?}");
+    assert!(seen(&dir).contains("term"));
+}
+
+#[test]
+fn stop_without_how_unchanged_term_first() {
+    let dir = tmp("c");
+    let d = dir.display();
+    let script = format!("trap 'echo term >> {d}/seen; exit 0' TERM; echo ready; while :; do sleep 1; done");
+    let mut r = spawn(&[], &["sh", "-c", &script]);
+    wait_ready(&mut r);
+    r.send(r#"{"t":"stop"}"#);
+    r.wait_exit();
+    assert!(seen(&dir).contains("term"));
+}
+
+#[test]
+fn stdin_eof_with_stop_close_flag_closes_pty() {
+    let dir = tmp("d");
+    let mut r = spawn(&["--stop", "close"], &["sh", "-c", &recorder(&dir)]);
+    wait_ready(&mut r);
+    drop(r.stdin.take());
+    r.wait_exit();
+    let s = seen(&dir);
+    assert!(!s.contains("term"), "{s}");
+    assert!(s.contains("hup") || s.contains("eof"), "{s}");
+}
+
+#[test]
+fn stdin_eof_without_flag_still_sends_term() {
+    let dir = tmp("e");
+    let d = dir.display();
+    let script = format!("trap 'echo term >> {d}/seen; exit 0' TERM; echo ready; while :; do sleep 1; done");
+    let mut r = spawn(&[], &["sh", "-c", &script]);
+    wait_ready(&mut r);
+    drop(r.stdin.take());
+    r.wait_exit();
+    assert!(seen(&dir).contains("term"));
+}

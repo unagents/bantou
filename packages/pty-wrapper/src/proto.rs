@@ -27,7 +27,15 @@ impl Out {
 pub enum In {
     Input { data: String },
     Resize { cols: u16, rows: u16 },
-    Stop,
+    /// `how` absent = signal (SIGTERM -> grace -> SIGKILL). `"close"` = close the pty first, see main.rs.
+    Stop { #[serde(default)] how: Option<StopHow> },
+}
+
+#[derive(Deserialize, Debug, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum StopHow {
+    Signal,
+    Close,
 }
 
 pub fn parse_in(line: &str) -> Result<In, String> {
@@ -62,7 +70,10 @@ mod tests {
     fn parse_in_messages() {
         assert_eq!(parse_in(r#"{"t":"input","data":"aGk="}"#), Ok(In::Input { data: "aGk=".into() }));
         assert_eq!(parse_in(r#"{"t":"resize","cols":100,"rows":30}"#), Ok(In::Resize { cols: 100, rows: 30 }));
-        assert_eq!(parse_in(r#"{"t":"stop"}"#), Ok(In::Stop));
+        assert_eq!(parse_in(r#"{"t":"stop"}"#), Ok(In::Stop { how: None }));
+        assert_eq!(parse_in(r#"{"t":"stop","how":"close"}"#), Ok(In::Stop { how: Some(StopHow::Close) }));
+        assert_eq!(parse_in(r#"{"t":"stop","how":"signal"}"#), Ok(In::Stop { how: Some(StopHow::Signal) }));
+        assert!(parse_in(r#"{"t":"stop","how":"x"}"#).is_err());
     }
 
     #[test]

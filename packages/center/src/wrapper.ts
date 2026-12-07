@@ -1,4 +1,6 @@
 import { dirname, join } from "node:path";
+import { wrapperStopArgs } from "./agents/stop.js";
+import type { StopStrategy } from "./agents/types.js";
 import { capSessionName } from "./session-name.js";
 
 /** wrapper（bantou-pty-wrapper）の場所。env BANTOU_PTY_WRAPPER で上書き、無ければ center の実行ファイルと同じ dir。 */
@@ -45,7 +47,7 @@ export function parseWrapperLine(line: string): WrapperMessage | null {
 /** center -> wrapper の 1 行（末尾の改行込み）。 */
 export const encodeInput = (data: Buffer): string => `${JSON.stringify({ t: "input", data: data.toString("base64") })}\n`;
 export const encodeResize = (cols: number, rows: number): string => `${JSON.stringify({ t: "resize", cols, rows })}\n`;
-export const encodeStop = (): string => `${JSON.stringify({ t: "stop" })}\n`;
+export const encodeStop = (how?: "close"): string => `${JSON.stringify(how ? { t: "stop", how } : { t: "stop" })}\n`;
 
 /** session に足す agent-messenger の MCP（plugin `messenger` の .mcp.json と同じ npx 起動）の版。 */
 export const MESSENGER_VERSION = "0.12.3";
@@ -133,12 +135,15 @@ export function buildWrapperArgs(opts: {
   prompt?: string;
   cols?: number;
   rows?: number;
+  /** 止め方（LaunchPlan.stop）。close-pty の時だけ wrapper に `--stop close` を渡す。 */
+  stop?: StopStrategy;
 }): string[] {
   return [
     "--cols",
     String(opts.cols ?? DEFAULT_COLS),
     "--rows",
     String(opts.rows ?? DEFAULT_ROWS),
+    ...wrapperStopArgs(opts.stop),
     "--",
     opts.claudePath,
     "--remote-control",

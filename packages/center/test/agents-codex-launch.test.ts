@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { stopAgent } from "../src/agents/stop.js";
+import { wrapperStopArgs, wrapperStopHow } from "../src/agents/stop.js";
+import { encodeStop } from "../src/wrapper.js";
 import { buildCodexLaunch, CODEX_STOP, guardPrompt } from "../src/agents/codex/launch.js";
 import { toCodexMcp } from "../src/agents/codex/mcp.js";
 import { parseCodexVersion, resolveCodex, versionAtLeast, type CodexResolveDeps } from "../src/agents/codex/path.js";
@@ -174,7 +175,14 @@ describe("偽の codex で確かめる（4.4: 鍵が MCP に届き、引数と l
   });
 });
 
-describe("止め方（4.1: 裏の command が残らない）", () => {
+describe("止め方（4.1: 裏の command が残らない。wrapper を通す）", () => {
+  const wrapperPath = process.env.BANTOU_PTY_WRAPPER ?? join(here, "..", "..", "pty-wrapper", "target", "debug", "bantou-pty-wrapper");
+  before(() => {
+    if (!existsSync(wrapperPath)) {
+      const r = spawnSync("cargo", ["build", "--manifest-path", join(here, "..", "..", "pty-wrapper", "Cargo.toml")], { stdio: "inherit" });
+      assert.equal(r.status, 0, "wrapper を build できない");
+    }
+  });
   const alive = (pid: number): boolean => {
     try {
       process.kill(pid, 0);
@@ -183,34 +191,57 @@ describe("止め方（4.1: 裏の command が残らない）", () => {
       return false;
     }
   };
-  const run = async (strategy: typeof CODEX_STOP | undefined, tag: string): Promise<{ pid: number; outcome: string }> => {
+  const settle = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  /** wrapper 経由で偽の codex を起こし、止め方を実行して、裏の command が生きているかを返す。 */
+  const run = async (tag: string, how: (stdin: NodeJS.WritableStream, child: ReturnType<typeof spawn>) => void, wrapperArgs: string[] = []): Promise<{ pid: number; log: string; ms: number }> => {
     const bg = join(work, `bg-${tag}`);
-    const child = spawn(fake, [], { env: { ...process.env, FAKE_CODEX_BG: bg }, stdio: ["pipe", "pipe", "ignore"] });
+    const logf = join(work, `log-${tag}`);
+    const child = spawn(wrapperPath, [...wrapperArgs, "--", fake], { env: { ...process.env, FAKE_CODEX_BG: bg, FAKE_CODEX_LOG: logf }, stdio: ["pipe", "pipe", "ignore"] });
     const exited = new Promise((r) => child.on("exit", r));
-    await new Promise((r) => child.stdout.once("data", r));
+    let seen = "";
+    await new Promise<void>((r) => child.stdout!.on("data", (d) => ((seen += String(d)), seen.includes(Buffer.from("ready").toString("base64").slice(0, 6)) || /"t":"text"/.test(seen) ? r() : undefined)));
     const pid = Number(readFileSync(bg, "utf8"));
     assert.ok(alive(pid));
-    const outcome = await stopAgent(strategy, {
-      write: (s) => void child.stdin.write(s),
-      requestStop: () => void child.kill("SIGTERM"),
-      forceKill: () => void child.kill("SIGKILL"),
-      exited,
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-      signalGraceMs: 2000,
-    });
-    return { pid, outcome };
+    const t = Date.now();
+    how(child.stdin!, child);
+    await exited;
+    const ms = Date.now() - t;
+    await settle(150);
+    return { pid, log: existsSync(logf) ? readFileSync(logf, "utf8") : "", ms };
   };
-  it("close-pty（/quit）: 裏の command も止まる", async () => {
-    const { pid, outcome } = await run({ ...CODEX_STOP, quitGraceMs: 3000 }, "q");
-    assert.equal(outcome, "quit");
-    await new Promise((r) => setTimeout(r, 100));
-    assert.equal(alive(pid), false);
+  const reap = (pid: number): void => {
+    try {
+      process.kill(pid, "SIGKILL"); // 自分が起こした物だけ片付ける
+    } catch {}
+  };
+  it("LaunchPlan.stop（close-pty）→ stop メッセージ how=close: 裏の command も止まり、端末へは何も書かない", async () => {
+    assert.equal(wrapperStopHow(CODEX_STOP), "close");
+    const { pid, log, ms } = await run("c", (stdin) => stdin.write(encodeStop(wrapperStopHow(CODEX_STOP))));
+    assert.equal(alive(pid), false, "裏の command が残った");
+    assert.ok(ms < 3000, `${ms}ms`);
+    assert.match(log, /EOF|EIO/);
+    assert.ok(!log.includes("SIGTERM") && !log.includes("input:"), `signal・入力は無い: ${log}`);
   });
-  it("signal だけだと裏の command が残る（test が止め方の違いを見分けられる事の確認）", async () => {
-    const { pid, outcome } = await run(undefined, "s");
-    assert.equal(outcome, "signal");
-    assert.equal(alive(pid), true);
-    process.kill(pid, "SIGKILL"); // 自分が起こした物だけ片付ける
+  it("center が落ちた（wrapper の stdin が閉じた）時も、--stop close なら裏の command が残らない", async () => {
+    assert.deepEqual(wrapperStopArgs(CODEX_STOP), ["--stop", "close"]);
+    const { pid, log } = await run("e", (stdin) => stdin.end(), wrapperStopArgs(CODEX_STOP));
+    assert.equal(alive(pid), false);
+    assert.ok(!log.includes("SIGTERM"));
+  });
+  it("signal の止め方（指定なし）だと裏の command が残る（test が違いを見分けられる事の確認）", async () => {
+    assert.equal(wrapperStopHow(undefined), undefined);
+    const { pid, log } = await run("s", (stdin) => stdin.write(encodeStop()));
+    const left = alive(pid);
+    reap(pid);
+    assert.ok(log.includes("SIGTERM"));
+    assert.equal(left, true);
+  });
+  it("stdin が閉じた時の既定（--stop 無し）は今のまま SIGTERM で、裏の command が残る", async () => {
+    const { pid, log } = await run("n", (stdin) => stdin.end());
+    const left = alive(pid);
+    reap(pid);
+    assert.ok(log.includes("SIGTERM"));
+    assert.equal(left, true);
   });
 });
 

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, test } from "node:test";
+import type { StopStrategy } from "../src/agents/types.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createCore, type CoreEvent } from "../src/core.js";
 import { createInputLock } from "../src/input-lock.js";
@@ -100,7 +101,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function make(opts: { mcpUrl?: string | null; configPath?: string; logs?: string[]; instructions?: string; addDirs?: string[]; outputStyle?: string; path?: string; system?: string; memory?: Record<string, unknown>; realSystem?: boolean; memoryOf?: (name: string) => Record<string, unknown> | undefined } = {}) {
+function make(opts: { mcpUrl?: string | null; configPath?: string; logs?: string[]; instructions?: string; addDirs?: string[]; outputStyle?: string; path?: string; system?: string; memory?: Record<string, unknown>; realSystem?: boolean; memoryOf?: (name: string) => Record<string, unknown> | undefined; stop?: StopStrategy } = {}) {
   const core = createCore();
   const tokens = createSessionTokens();
   const url = opts.mcpUrl === undefined ? "http://127.0.0.1:4567/mcp/session" : opts.mcpUrl;
@@ -122,6 +123,7 @@ function make(opts: { mcpUrl?: string | null; configPath?: string; logs?: string
       ...(opts.addDirs ? { addDirs: opts.addDirs } : {}),
       ...(opts.outputStyle !== undefined ? { outputStyle: opts.outputStyle } : {}),
       ...(opts.memory ? { memory: opts.memory } : {}),
+      ...(opts.stop ? { stop: opts.stop } : {}),
     },
   );
   return { sup, core, tokens };
@@ -513,6 +515,42 @@ test("stop: wrapper へ stop メッセージを送って終了を待つ。stoppe
   assert.equal(launches.length, 1);
   await sup.remove("pm1");
   assert.equal(core.has("pm1"), false);
+});
+
+test("stop（close-pty）: 手で止める・眠らせる・リセッション・削除は全部 stop で、how=close を送り、signal も入力も送らない", async () => {
+  const { sup } = make({ stop: { kind: "close-pty" } });
+  await sup.start("pm1");
+  const w = launches[0].child;
+  assert.deepEqual(launches[0].args.slice(launches[0].args.indexOf("--stop"), launches[0].args.indexOf("--stop") + 2), ["--stop", "close"]);
+  await sup.stop("pm1");
+  assert.deepEqual(w.lines, [{ t: "stop", how: "close" }]);
+  assert.deepEqual(w.signals, []);
+  await sup.remove("pm1");
+});
+
+test("stop（close-pty）: center の終了（全部を同時に止める所）も how=close で、signal を直接送らない", async () => {
+  const { sup } = make({ stop: { kind: "close-pty" } });
+  await sup.start("pm1");
+  const w = launches[0].child;
+  await sup.shutdown();
+  assert.deepEqual(w.lines, [{ t: "stop", how: "close" }]);
+  assert.deepEqual(w.signals, []);
+});
+
+test("stop（close-pty）: 同期の最後の砦（killAllSync）も how=close。signal 指定なし（claude）は今まで通り signal も送る", async () => {
+  const a = make({ stop: { kind: "close-pty" } });
+  await a.sup.start("pm1");
+  a.sup.killAllSync("SIGKILL");
+  assert.deepEqual(launches[0].child.lines, [{ t: "stop", how: "close" }]);
+  assert.deepEqual(launches[0].child.signals, []);
+});
+
+test("stop（signal・省略）: 今まで通り how 無しの stop と、killAllSync の signal", async () => {
+  const { sup } = make();
+  await sup.start("pm1");
+  sup.killAllSync("SIGKILL");
+  assert.deepEqual(launches[0].child.lines, [{ t: "stop" }]);
+  assert.ok(!launches[0].args.includes("--stop"));
 });
 
 test("stop: wrapper が stop に応じなければ猶予後に SIGKILL", async () => {

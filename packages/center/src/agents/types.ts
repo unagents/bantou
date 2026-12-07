@@ -56,10 +56,11 @@ export interface LaunchInput {
 
 /**
  * 部品の止め方。既定（省略）は今の claude と同じ（wrapper の stop メッセージ = SIGTERM → 猶予 → SIGKILL）。
- * close-pty = 部品自身の終了の入力（codex の `/quit`）を端末へ書いて待ち、終わらなかった時だけ signal へ進む。
- * （codex は process へ signal を送ると、裏の command が孤児で残る。pty を閉じる・`/quit` では一緒に止まる。）
+ * close-pty = wrapper に pty を閉じさせて待つ（{"t":"stop","how":"close"}。子には HUP と EOF が届く）。猶予の間は signal を送らず、
+ * 終わらなければ wrapper が signal の順へ進む。端末へは何も書かない（codex は許可待ちの画面で文と Enter を受けると、その操作を許可してしまう）。
+ * （codex は process へ signal を送ると、裏の command が孤児で残る。pty を閉じると一緒に止まる。）
  */
-export type StopStrategy = { kind: "signal" } | { kind: "close-pty"; quitInput: string; quitGraceMs: number };
+export type StopStrategy = { kind: "signal" } | { kind: "close-pty" };
 
 export interface LaunchPlan {
   command: string;

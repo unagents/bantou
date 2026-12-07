@@ -29,17 +29,24 @@ for (let i = 0; i < argv.length - 1; i++) {
 }
 
 // 裏の command（新しい session で動く。親へ signal を送っても止まらない）
+// 実測の codex と同じ: SIGTERM・SIGHUP・SIGINT は裏の command を残したまま終わる（または無視する）。
+// 端末が閉じた時（stdin の EOF・EIO）だけ、裏の command を片付けて終わる。
 if (process.env.FAKE_CODEX_BG) {
   const bg = spawn("sleep", ["300"], { detached: true, stdio: "ignore" });
   bg.unref();
   writeFileSync(process.env.FAKE_CODEX_BG, String(bg.pid));
-  process.on("SIGTERM", () => process.exit(143)); // 孤児が残る（実測の codex と同じ）
-  process.stdin.on("data", (d) => {
-    if (String(d).includes("/quit")) {
-      try { process.kill(bg.pid, "SIGKILL"); } catch {}
-      process.exit(0);
-    }
-  });
+  const log = (w) => process.env.FAKE_CODEX_LOG && appendFileSync(process.env.FAKE_CODEX_LOG, `${w}\n`);
+  process.on("SIGTERM", () => (log("SIGTERM"), process.exit(143))); // 孤児が残る
+  process.on("SIGINT", () => (log("SIGINT"), process.exit(130))); // 孤児が残る
+  process.on("SIGHUP", () => log("SIGHUP")); // 端末が閉じた時にも届く。ここでは片付けない（閉じたかどうかは入力の終わりで見る）
+  const closed = (why) => {
+    log(why);
+    try { process.kill(bg.pid, "SIGKILL"); } catch {}
+    process.exit(0);
+  };
+  process.stdin.on("data", (d) => log(`input:${JSON.stringify(String(d))}`)); // 許可待ちの時に何かを書かれていないかを見る
+  process.stdin.on("end", () => closed("EOF"));
+  process.stdin.on("error", () => closed("EIO"));
   process.stdout.write("ready\n");
   setInterval(() => {}, 1000);
 } else {
