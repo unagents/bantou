@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, test } from "node:test";
-import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/claude-parent-env.js";
+import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
 import { parseConfig, type Config } from "../src/config.js";
 import { resolveSessionPath } from "../src/path-env.js";
 import {

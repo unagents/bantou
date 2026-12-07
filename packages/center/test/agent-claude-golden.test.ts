@@ -40,7 +40,7 @@ import {
   type RcStatus,
   type SpawnImpl,
 } from "../src/remote-control.js";
-import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/claude-parent-env.js";
+import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
 import { buildSessionMcp } from "../src/mcp-session.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 import { composeAddDirs, composeInstructions, composeOutputStyle, type ProjectSettings } from "../src/project-settings.js";

@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { listProcesses } from "../src/reap.js";
+import { listProcesses } from "../src/agents/claude/reap.js";
 import { capSessionName } from "../src/session-name.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));

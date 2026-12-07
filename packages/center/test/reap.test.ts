@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listProcesses, matchOrphan, matchesRc, parsePs, reapOrphans, type ProcInfo } from "../src/reap.js";
+import { listProcesses, matchOrphan, matchesRc, parsePs, reapOrphans, type ProcInfo } from "../src/agents/claude/reap.js";
 
 const proc = (o: Partial<ProcInfo> & { command: string }): ProcInfo => ({ pid: 500, ppid: 1, pgid: 400, ...o });
 const RC = "claude remote-control --name proj-a --permission-mode auto --continue";

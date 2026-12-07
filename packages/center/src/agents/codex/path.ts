@@ -1,6 +1,6 @@
 /** codex 実行ファイルの確かめ。探し方は claude-path.ts と共用（名前だけ替える）。 */
 import { execFile } from "node:child_process";
-import { defaultClaudeResolveDeps, findInPath, findViaLoginShell, type ClaudeResolveDeps } from "../../claude-path.js";
+import { defaultClaudeResolveDeps, findInPath, findViaLoginShell, type ClaudeResolveDeps } from "../claude/path.js";
 import type { Logger } from "../../log.js";
 
 export type CodexSource = "config" | "PATH" | "login-shell";

@@ -10,7 +10,7 @@ import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createCore, type CoreEvent } from "../src/core.js";
 import { createInputLock } from "../src/input-lock.js";
 import { createRemoteControlSupervisor, redactSessionArgs, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
-import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/claude-parent-env.js";
+import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 import { buildSessionMcp, memoryEntry } from "../src/mcp-session.js";

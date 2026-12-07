@@ -2,7 +2,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { resolveClaude } from "./claude-path.js";
+import { resolveClaude } from "./agents/claude/path.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";

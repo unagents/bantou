@@ -3,7 +3,7 @@ import { access, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
-import type { Logger } from "./log.js";
+import type { Logger } from "../../log.js";
 
 /** claude 実行ファイルをどこから決めたか。 */
 export type ClaudeSource = "config" | "login-shell" | "fallback-path" | "PATH";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveClaude, type ClaudeResolveDeps } from "../src/claude-path.js";
+import { resolveClaude, type ClaudeResolveDeps } from "../src/agents/claude/path.js";
 
 const HOME = "/home/u";
 const LOCAL = "/home/u/.local/bin/claude";

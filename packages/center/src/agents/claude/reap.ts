@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import type { Logger } from "./log.js";
-import { capSessionName } from "./session-name.js";
+import type { Logger } from "../../log.js";
+import { capSessionName } from "../../session-name.js";
 
 export interface ProcInfo {
   pid: number;
