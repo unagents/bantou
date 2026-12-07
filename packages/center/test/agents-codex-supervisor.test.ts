@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingHttpHeaders } from "node:http";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -57,7 +58,7 @@ interface Rig {
   close: () => Promise<void>;
 }
 
-function rig(name: string, scene: string): Rig {
+function rig(name: string, scene: string, extra: Partial<Parameters<typeof createRemoteControlSupervisor>[0]> = {}, mcpUrl: string | null = null): Rig {
   const dir = mkdtempSync(join(work, `${name}-`));
   const home = join(dir, "home");
   const proj = join(dir, "proj");
@@ -84,10 +85,11 @@ function rig(name: string, scene: string): Rig {
     log: (m) => logs.push(m),
     adapters: { codex: createCodexAdapter({ intervalMs: 40, log: (m) => logs.push(m) }) },
     executables: { codex: { path: fake, source: "test" } },
-    wrapper: { core, tokens: createSessionTokens(), path: wrapperPath, mcpUrl: () => null },
+    wrapper: { core, tokens: createSessionTokens(), path: wrapperPath, mcpUrl: () => mcpUrl },
     inputLock: lock,
     onAgentEvents: (n, es) => hub.publish(n, es),
     onPromptOutcome: (_n, o) => outcomes.push(o),
+    ...extra,
   });
   sup.add({ name, path: proj, spawn: "same-dir", permissionMode: "default", autostart: false }, { wrapper: true, agent: "codex" });
   return {
@@ -194,5 +196,66 @@ test("codex: 子が落ちたら自動で再起動し、いまの会話の id を
     assert.deepEqual(r.record().argv.slice(0, 2), ["resume", SCENE_ID]);
   } finally {
     await r.close();
+  }
+});
+
+test("codex: MCP と system 指示を codex の形で渡す。鍵は環境変数だけで渡り、引数・log・status に出ない。bantou-messenger は付けない", async () => {
+  const seen: { url: string; headers: IncomingHttpHeaders }[] = [];
+  const srv = createServer((req, res) => {
+    seen.push({ url: req.url ?? "", headers: req.headers });
+    req.resume();
+    res.end("{}");
+  });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}`;
+  const USER_KEY = "user-key-5f3a91";
+  const MEM_KEY = "mem-key-77c2d0";
+  const r = rig(
+    "s5",
+    "turn",
+    {
+      mcpOf: () => ({
+        servers: {
+          "user-x": { type: "http", url: `${base}/user`, headers: { "X-Key": "${BANTOU_MCP_SECRET_0}" } },
+          "bantou-messenger": { type: "stdio", command: "npx", args: ["messenger"] },
+        },
+        env: { BANTOU_MCP_SECRET_0: USER_KEY },
+        allow: [],
+        deny: [],
+        coordinator: false,
+        attached: [],
+        skipped: [],
+      }),
+      memoryOf: () => ({ type: "http", url: `${base}/memory`, headers: { Authorization: `Bearer ${MEM_KEY}` } }),
+      systemInstructions: { build: (c) => `SYSTEM-TEXT for ${c.session} memory=${c.memory} resession=${c.resession}`, labels: [] },
+    },
+    `${base}/mcp/session`,
+  );
+  try {
+    await r.sup.start("s5", { prompt: "P5" });
+    await until(() => seen.length >= 3, "MCP への接続");
+    const rec = r.record();
+    const token = rec.env.BANTOU_SESSION_TOKEN;
+    assert.ok(token && token.length > 8);
+    const by = (u: string) => seen.find((x) => x.url === u)?.headers;
+    assert.equal(by("/mcp/session")?.authorization, `Bearer ${token}`);
+    assert.equal(by("/mcp/session")?.["x-bantou-session"], "s5");
+    assert.equal(by("/memory")?.authorization, `Bearer ${MEM_KEY}`);
+    assert.equal(by("/memory")?.["x-agent-id"], "s5");
+    assert.equal(by("/user")?.["x-key"], USER_KEY);
+    const argv = rec.argv.join("\n");
+    for (const secret of [token, USER_KEY, MEM_KEY]) {
+      assert.ok(!argv.includes(secret), "引数に鍵が出ない");
+      assert.ok(!JSON.stringify(r.sup.status("s5")).includes(secret), "status に鍵が出ない");
+      assert.ok(!r.logs.join("\n").includes(secret), "log に鍵が出ない");
+    }
+    assert.ok(!/mcp_servers\.bantou[-_]messenger/.test(argv), "bantou-messenger は付けない");
+    for (const n of ["bantou", "memory", "user-x"]) assert.ok(argv.includes(`mcp_servers.${n}=`), n);
+    // system 指示は会話を作る時に、developer_instructions として渡す。status には本文を出さない
+    assert.ok(argv.includes("SYSTEM-TEXT for s5 memory=true resession=true"));
+    assert.ok(!JSON.stringify(r.sup.status("s5").args).includes("SYSTEM-TEXT"));
+  } finally {
+    await r.close();
+    srv.close();
   }
 });

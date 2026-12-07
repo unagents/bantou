@@ -13,10 +13,10 @@ import type { InputLock } from "./input-lock.js";
 import type { Logger } from "./log.js";
 import type { Core } from "./core.js";
 import type { SessionTokens } from "./session-auth.js";
-import { buildWrapperPrefix, DEFAULT_COLS, DEFAULT_ROWS, encodeInput, encodeResize, encodeStop, parseWrapperLine, resolveWrapperPath } from "./wrapper.js";
+import { BANTOU_SERVER_KEY, buildWrapperPrefix, DEFAULT_COLS, DEFAULT_ROWS, encodeInput, encodeResize, encodeStop, parseWrapperLine, resolveWrapperPath, MEMORY_SERVER_KEY } from "./wrapper.js";
 import type { StartupOutcome } from "./startup-input.js";
 import type { ReferencePlugins } from "./agents/claude/reference-plugins.js";
-import { MCP_KEY_ENV_PREFIX, type SessionMcp } from "./mcp-session.js";
+import { MCP_KEY_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
 import { LAUNCHER_KEY_ENV } from "./launcher.js";
 /** 外部記憶の設定（普通の MCP の設定の形。Claude Code の mcp.json の mcpServers の値）。 */
@@ -520,14 +520,31 @@ export function createRemoteControlSupervisor(opts: {
       wd.core.register(name);
       size = { ...size, ...(wd.core.size(name) ?? {}) };
       const mcpUrl = wd.mcpUrl();
-      const mcp = e.agent === DEFAULT_AGENT || !opts.mcpOf ? undefined : safeMcp(name, mcpUrl);
+      // claude 以外の部品には、center が組む MCP（bantou・外部記憶）と保存した接続（統括・openspec・利用者の MCP）を、同じ定義の形で渡す。
+      // claude は自分の部品が組む。bantou-messenger は付けない（受け口の無い部品は、center の身代わりが受ける）。鍵の実値は env だけで渡す
+      const saved = e.agent === DEFAULT_AGENT ? undefined : safeMcp(name, mcpUrl);
+      const mcp = e.agent === DEFAULT_AGENT ? undefined : { servers: { ...(saved?.servers ?? {}) } as Record<string, unknown>, env: { ...(saved?.env ?? {}) }, coordinator: saved?.coordinator === true };
+      if (mcp) {
+        if (mcpUrl) mcp.servers[BANTOU_SERVER_KEY] = { type: "http", url: mcpUrl, headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": name } };
+        if (memory) {
+          try {
+            const m = memoryEntry(memory, name);
+            mcp.servers[MEMORY_SERVER_KEY] = m.entry;
+            Object.assign(mcp.env, m.env);
+          } catch (err) {
+            log(`外部記憶の設定を載せられない（付けずに起動）: project=${name} ${err instanceof Error ? err.name : "error"}`);
+            memory = null;
+          }
+        }
+        if (saved?.skipped.length) log(`載せなかった MCP の接続: project=${name} ${saved.skipped.map((k) => `${k.name}(${k.reason})`).join(", ")}`);
+      }
       const input: LaunchInput = {
         session: name,
         cwd: e.project.path,
         mode: useContinue ? { kind: "resume", ...(adapter.capabilities.conversationId === "agent-assigned" && e.conversationId ? { conversationId: e.conversationId } : {}) } : { kind: "new" },
         ...(prompt ? { startupPrompt: prompt } : {}),
         ...(rc.model ? { model: rc.model } : {}),
-        ...(opts.systemInstructions && opts.adapters?.[e.agent] ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, resession: mcpUrl !== null }) } : {}),
+        ...(opts.systemInstructions && e.agent !== DEFAULT_AGENT ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
         permissionMode: e.project.permissionMode,
         userInstructions: e.instructions,
         addDirs: e.addDirs,
