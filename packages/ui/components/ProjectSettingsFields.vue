@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { pickDirectory, serverList } from "../api";
+import { FROZEN, FROZEN_NOTE, supportsOutputStyle } from "../composables/agentView";
 import { INSTRUCTIONS_NOTE, type SettingsDraft } from "../composables/sessionInstructions";
 
 // One section per project-settings item. A future item (skills, output style) is another section here.
@@ -13,7 +14,13 @@ const props = defineProps<{
   noServers?: boolean;
   /** The form is a session's (an entry may be null: drops the center-wide server of that name for this session). */
   sessionScope?: boolean;
+  /** The agent the form is for (a session's, or the one picked in the add dialog). Absent: claude / the center-wide form. */
+  agent?: { id: string; label: string; instructions?: string; outputStyle?: boolean } | null;
+  /** The center-wide form: a short note on what does not reach the other agents' sessions. */
+  commonNotes?: { outputStyle: string | null; instructions: string | null } | null;
 }>();
+const noOutputStyle = computed(() => !!props.agent && !supportsOutputStyle(props.agent.outputStyle));
+const frozen = computed(() => props.agent?.instructions === FROZEN);
 const emit = defineEmits<{ error: [message: string] }>();
 
 function addDir(path = "") {
@@ -101,6 +108,8 @@ async function pickAdd() {
         :data-testid="`${idPrefix}-instructions`"
       />
       <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-note`">{{ INSTRUCTIONS_NOTE }}</p>
+      <p v-if="frozen" class="text-warning text-xs" data-testid="settings-frozen-note">{{ FROZEN_NOTE }}</p>
+      <p v-if="commonNotes?.instructions" class="text-cork-muted text-xs" data-testid="common-instructions-agent-note">{{ commonNotes.instructions }}</p>
     </section>
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-add-dirs`">
       <h3 class="text-sm font-semibold">参照フォルダ</h3>
@@ -142,7 +151,10 @@ async function pickAdd() {
       <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-add-dirs-note`">{{ INSTRUCTIONS_NOTE }}</p>
     </section>
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-output-style`">
-      <h3 class="text-sm font-semibold">出力スタイル</h3>
+      <h3 class="flex items-center gap-2 text-sm font-semibold">
+        出力スタイル
+        <UBadge v-if="noOutputStyle" color="neutral" variant="subtle" size="sm" :label="`${agent?.label} では使えません`" data-testid="output-style-unavailable" />
+      </h3>
       <p class="text-cork-muted text-xs">
         claude の output style の本文（markdown。`~/.claude/output-styles/*.md` の中身を貼る。frontmatter の name は center が差し替え、他の key は残る）。session の値があれば共通の値は使わない。空なら claude の既定
       </p>
@@ -152,8 +164,10 @@ async function pickAdd() {
         autoresize
         :maxrows="18"
         class="w-full font-mono text-xs"
+        :disabled="noOutputStyle"
         :data-testid="`${idPrefix}-output-style`"
       />
+      <p v-if="commonNotes?.outputStyle" class="text-cork-muted text-xs" data-testid="common-output-style-agent-note">{{ commonNotes.outputStyle }}</p>
       <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-output-style-note`">{{ INSTRUCTIONS_NOTE }}</p>
     </section>
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-mcp-servers`">

@@ -85,6 +85,8 @@ export const typeDefs = /* GraphQL */ `
     remoteUrl: Boolean!
     """ 裏の作業の数を出せるか。 """
     backgroundCount: Boolean!
+    """ output style を使えるか。 """
+    outputStyle: Boolean!
     """ 常設の指示をいつ変えられるか: every-launch / frozen-at-conversation-start。 """
     instructions: String!
   }

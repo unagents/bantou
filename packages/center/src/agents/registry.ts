@@ -5,6 +5,7 @@ export const CLAUDE_CAPABILITIES: AgentCapabilities = {
   label: "Claude",
   remoteUrl: true,
   backgroundCount: true,
+  outputStyle: true,
   instructions: "every-launch",
   conversationId: "caller-assigned",
 };

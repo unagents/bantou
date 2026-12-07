@@ -6,14 +6,23 @@ const name = computed(() => String(route.params.name ?? ""));
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
 useSessionRefresh();
 const { centerList } = useBoard(ref<string | null>(null));
-const inputLocked = computed(() => centerList.value.sessions.find((x) => x.name === name.value)?.inputLocked === true);
+const row = computed(() => centerList.value.sessions.find((x) => x.name === name.value));
+const inputLocked = computed(() => row.value?.inputLocked === true);
+const unusable = computed(() => agentUnusable(row.value));
+const agentText = computed(() => agentMarkText(row.value));
+const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 </script>
 
 <template>
   <div class="bg-default text-default flex h-dvh flex-col overflow-hidden">
     <WebHeader :title="name" back="/" />
     <main class="min-h-0 flex-1" data-testid="terminal-page">
-      <TerminalView :key="name" :session="name" :input-locked="inputLocked" />
+      <div v-if="unusable" class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" role="status" data-testid="session-unusable">
+        <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+        <p class="font-semibold">このセッションは開けません（{{ agentText }}）</p>
+        <p class="whitespace-pre-wrap" data-testid="session-unusable-reason">{{ unusable }}</p>
+      </div>
+      <TerminalView v-else :key="name" :session="name" :input-locked="inputLocked" :agent-text="agentText" :agent-tip="tip" />
     </main>
   </div>
 </template>

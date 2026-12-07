@@ -9,7 +9,7 @@ import type { CenterRcStatus, CenterServer, ProjectSettings, Session, SessionCap
 
 const ISSUE = "server remoteId lastOkAt at kind taskId detail";
 
-const CAPABILITIES_FIELDS = "label remoteUrl backgroundCount instructions";
+const CAPABILITIES_FIELDS = "label remoteUrl backgroundCount outputStyle instructions";
 
 /** The Session fields to ask for; a group a center does not know is left out (see `session-fields-util.ts`). */
 export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name state sessionUrl source lastError path
@@ -39,7 +39,9 @@ export const Q_REMOTES = "query Remotes { remotes { remote_id session server sta
 export const Q_REMOTES_SERVERS = "query Servers { servers { name host protocol lastSeen } }";
 export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid sessionUrl restarts lastError } }";
 
-export const mCreateSession = (f?: SessionFieldSet) => `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { ${sessionFields(f)} } }`;
+/** `withAgent`: the request names an agent (`agent: String`); a center older than the agents does not know the argument, so it is left out for claude. */
+export const mCreateSession = (f?: SessionFieldSet, withAgent = false) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}) { ${sessionFields(f)} } }`;
 export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 export const M_SLEEP_SESSION = "mutation SleepSession($name: String!) { sleepSession(name: $name) { name state accepted sleeping pending } }";
 export const mWakeSession = (f?: SessionFieldSet) => `mutation WakeSession($name: String!) { wakeSession(name: $name) { ${sessionFields(f)} } }`;
@@ -91,9 +93,10 @@ export function toSession(g: GqlSession): Session {
       }
     : null;
   // absent means false (a center older than `inputLocked`: the document was asked again without it)
-  // `agent` absent means claude (a center older than the agent adapters); `capabilities` absent / null = unknown or an agent this center cannot run
+  // `agent` and `capabilities` are kept as the center sent them: both absent = a center older than the agent adapters;
+  // `agent` returned with `capabilities` null = an agent this center cannot run
   const a = g as { agent?: string; capabilities?: SessionCapabilities | null };
-  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true, agent: a.agent ?? "claude", capabilities: a.capabilities ?? null } as Session;
+  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true, agent: a.agent, capabilities: a.capabilities ?? null } as Session;
 }
 
 // `lastOkAt` is allowed to be null in the screens' type (none answered yet); the others are absent when not sent

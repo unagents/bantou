@@ -108,6 +108,8 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-2 pr-3 pl-3" data-testid="side-link">
             <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
             <span class="truncate">{{ g.name }}</span>
+            <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
+            <UBadge v-if="g.unusable" color="warning" variant="subtle" size="sm" label="使えない" class="shrink-0" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
             <UIcon
               v-if="g.auth === 'login_required' || g.auth === 'keychain_locked'"
               name="i-lucide-key-round"

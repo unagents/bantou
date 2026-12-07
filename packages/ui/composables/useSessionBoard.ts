@@ -76,7 +76,8 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
   /** Opening (selecting) a sleeping session wakes it: its claude starts again with the same conversation. */
   async function wakeIfSleeping(name: string | null) {
     if (name === null || waking.has(name)) return;
-    if (!sessions.value.find((g) => g.name === name)?.sleeping) return;
+    const g = sessions.value.find((x) => x.name === name);
+    if (!g?.sleeping || g.unusable) return;
     waking.add(name);
     try {
       await wakeSession(name);

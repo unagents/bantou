@@ -200,6 +200,18 @@ watch(modalOpen, (v) => {
               >
                 <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
                 <span class="truncate">{{ g.name }}</span>
+                <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
+                <UBadge
+                  v-if="g.unusable"
+                  color="warning"
+                  variant="subtle"
+                  size="sm"
+                  label="使えない"
+                  class="shrink-0"
+                  :title="g.unusable"
+                  :aria-label="`使えない: ${g.unusable}`"
+                  data-testid="side-unusable"
+                />
                 <UIcon
                   v-if="g.instructions"
                   name="i-lucide-scroll-text"
@@ -217,7 +229,7 @@ watch(modalOpen, (v) => {
                   data-testid="side-auth"
                   :data-auth="g.auth"
                 />
-                <SessionProgressMark v-if="g.progress" :progress="g.progress" class="ml-auto" />
+                <SessionProgressMark v-if="g.progress" :progress="g.progress" :background-known="g.backgroundKnown" class="ml-auto" />
                 <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" :class="g.progress ? '' : 'ml-auto'" />
                 <!-- 眠っている session はコンテキスト残量が意味を持たない: 同じ位置にスリープ表示を出す -->
                 <UBadge
@@ -303,7 +315,25 @@ watch(modalOpen, (v) => {
             class="min-h-0 min-w-0 overflow-hidden"
             data-testid="right-col"
           >
-            <TerminalView :session="selectedGroup.name" :auth="selectedGroup.auth" :input-locked="selectedGroup.inputLocked" @relogin="loginOpen = true" />
+            <div
+              v-if="selectedGroup.unusable"
+              class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm"
+              role="status"
+              data-testid="session-unusable"
+            >
+              <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+              <p class="font-semibold">このセッションは開けません（{{ selectedGroup.agentText ?? selectedGroup.agent }}）</p>
+              <p class="whitespace-pre-wrap" data-testid="session-unusable-reason">{{ selectedGroup.unusable }}</p>
+            </div>
+            <TerminalView
+              v-else
+              :session="selectedGroup.name"
+              :auth="selectedGroup.auth"
+              :input-locked="selectedGroup.inputLocked"
+              :agent-text="selectedGroup.agentText"
+              :agent-tip="selectedGroup.agentTip"
+              @relogin="loginOpen = true"
+            />
           </div>
         </main>
         <main v-else class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">
@@ -343,6 +373,7 @@ watch(modalOpen, (v) => {
       v-model:open="settingsDialogOpen"
       :name="settingsFor"
       :path="centerList.sessions.find((s) => s.name === settingsFor)?.path ?? null"
+      :row="centerList.sessions.find((s) => s.name === settingsFor)"
       :existing="centerList.sessions.map((s) => s.name)"
       @renamed="onSessionRenamed"
       @updated="onSessionUpdated"

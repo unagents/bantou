@@ -13,6 +13,8 @@ export interface AgentCapabilities {
   backgroundCount: boolean;
   /** 常設の指示を、いつ変えられるか。 */
   instructions: "every-launch" | "frozen-at-conversation-start";
+  /** 出力の style（output style）を使えるか（false の部品の session では画面が項目を無効にする）。 */
+  outputStyle: boolean;
   /** 会話の id を呼び手が決められるか（agent-assigned の時は conversation event で知らせる）。 */
   conversationId: "caller-assigned" | "agent-assigned";
 }
