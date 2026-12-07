@@ -40,7 +40,7 @@ Dock に出ない常駐の app（窓は設定の画面と、更新の確かめ�
 | file | 中身 |
 |---|---|
 | `update-center.sh`（0700） | 入れ替え役の写し。始めるたびに写し直す |
-| `status.json` | 段階と結果。script が書き、app と center が読む。途中の段階なのに `pid` が生きていないか、`updatedAt` が 10 分より古ければ「途中で止まった」と扱う |
+| `status.json` | 段階と結果。script が書き、app と center が読む。途中の段階の間は、script が 1 分ごとに `updatedAt` を新しくする。途中の段階なのに `pid` が生きていないか、`updatedAt` が 10 分より古ければ「途中で止まった」と扱う |
 | `log`・`bak/`・他 | script の物（`scripts/update-center.sh`） |
 | `control.sock`（0600） | center（子 process）が頼む口。app が起動の時に作る |
 

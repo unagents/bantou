@@ -384,17 +384,41 @@ group("a rollback that fails is told, with the way to do it by hand", [
 
 const stateIs = (w, state) => () => existsSync(join(w.update, "status.json")) && w.status().state === state;
 
-group("SIGTERM to the script", [
-  ["before the stop: failed, the center untouched", async (w) => {
-    w.set("curl-hold");
+const isAlive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+group("a signal to the script", [
+  ...["SIGTERM", "SIGHUP"].map((signal) => [`${signal} in the download: failed at once, curl ended, the center untouched`, async (w) => {
+    w.set("curl-hold"); // curl does not end by itself
     const run = w.start();
-    await until("the download", () => w.read("curl-started"));
-    run.kill("SIGTERM");
-    w.unset("curl-hold");
-    assert.equal((await run.done).code, 130);
+    await until("the download", () => w.read("curl-started").trim());
+    const curl = Number(w.read("curl-started"));
+    assert.ok(isAlive(curl));
+    run.kill(signal);
+    let end;
+    run.done.then((r) => (end = r));
+    await until("the end", () => end, 8000);
+    assert.equal(end.code, 130);
+    assert.ok(!isAlive(curl), "curl is not left running");
     assert.equal(w.status().state, "failed");
     assert.match(w.status().message, /途中で止められた/);
     assertUntouched(w);
+    assertClean(w);
+  }]),
+  ["while the dmg is being mounted: waits for the mount and takes it off", async (w) => {
+    w.set("slow", "checking hdiutil 1\n");
+    const run = w.start();
+    await until("the mount", () => w.calls("hdiutil").length);
+    run.kill("SIGTERM");
+    assert.equal((await run.done).code, 130);
+    assert.equal(w.status().state, "failed");
+    assert.deepEqual(w.calls("hdiutil").map((c) => c[2].split(" ")[0]), ["attach", "detach"]);
     assertClean(w);
   }],
   ["after the stop: rolled back, also when it comes again", async (w) => {
@@ -407,6 +431,81 @@ group("SIGTERM to the script", [
     run.kill("SIGTERM");
     assert.equal((await run.done).code, 130);
     assertRolledBack(w, /途中で止められた/);
+  }],
+]);
+
+// ---- updatedAt while a step takes long ----
+// The center and the app call a run stopped when updatedAt is older than 10 minutes.
+
+// Reads status.json all the time while the script runs: every different text, in order (a half-written one throws).
+async function watch(w, run) {
+  const seen = [];
+  let end;
+  run.done.then((r) => (end = r));
+  while (!end) {
+    const text = w.read("share/center-update/status.json");
+    if (text && text !== seen.at(-1)?.text) seen.push({ text, ...JSON.parse(text) });
+    await new Promise((r) => setTimeout(r, 4));
+  }
+  return { code: end.code, seen };
+}
+const runsOf = (list) => list.filter((x, i) => x !== list[i - 1]);
+const ORDER = [...UP_TO_VERIFY, "rolling_back", "succeeded", "rolled_back"];
+
+// `times`: how often updatedAt was renewed within a state, at least. Nothing else of the report changes with it.
+function assertBeats(seen, times) {
+  const order = runsOf(seen.map((s) => s.state)).map((s) => ORDER.indexOf(s));
+  assert.deepEqual(order, [...new Set(order)].sort((a, b) => a - b), "the state never goes back");
+  const at = seen.map((s) => Date.parse(s.updatedAt));
+  assert.deepEqual(at, [...at].sort((a, b) => a - b));
+  for (const [state, n] of Object.entries(times)) {
+    const in_ = seen.filter((s) => s.state === state);
+    assert.ok(in_.length - 1 >= n, `${state}: renewed ${in_.length - 1} times`);
+    assert.equal(new Set(in_.map(({ text, updatedAt, ...rest }) => JSON.stringify(rest))).size, 1);
+  }
+}
+
+group("updatedAt is renewed while a step takes long", [
+  ["the download, the checks, the copy and the wait for the new center; the state never goes back", async (w) => {
+    w.env.BANTOU_UPDATE_BEAT = "1";
+    w.env.BANTOU_UPDATE_TIMEOUT = "30";
+    w.args.working = "alpha,beta";
+    w.set("slow", "downloading curl 3.5\nchecking hdiutil 2.5\nchecking codesign 1.5\nstaging ditto 2.5\n");
+    w.set(`start.${NEW}`, "late");
+    w.set("late-looks", "25");
+    const { code, seen } = await watch(w, w.start());
+    assert.equal(code, 0);
+    assertBeats(seen, { downloading: 2, checking: 2, staging: 1, verifying: 1 });
+  }],
+  ["the rollback, with its reason", async (w) => {
+    w.env.BANTOU_UPDATE_BEAT = "1";
+    w.env.BANTOU_UPDATE_TIMEOUT = "20";
+    w.set("open-fails", NEW);
+    w.set("slow", "rolling_back codesign 1.5\n");
+    w.set(`start.${OLD}`, "late");
+    w.set("late-looks", "25");
+    const { code, seen } = await watch(w, w.start());
+    assert.equal(code, 1);
+    assertBeats(seen, { rolling_back: 2 });
+    assert.match(seen.find((s) => s.state === "rolling_back").message, /open できない/);
+    assert.equal(seen.at(-1).state, "rolled_back");
+    assert.equal(seen.filter((s) => s.state === "rolled_back").length, 1);
+  }],
+  ["not after the result: its time stays while the messenger is waited for", async (w) => {
+    w.env.BANTOU_UPDATE_BEAT = "1";
+    w.env.BANTOU_UPDATE_TIMEOUT = "4";
+    w.set("messenger", "none");
+    const { code, seen } = await watch(w, w.start());
+    assert.equal(code, 0);
+    assert.equal(seen.filter((s) => s.state === "succeeded").length, 1);
+  }],
+  ["once a minute when no other interval is given; a step that ends is not waited for", async (w) => {
+    w.set("slow", "downloading curl 2.5\n");
+    const t0 = Date.now();
+    const { code, seen } = await watch(w, w.start());
+    assert.equal(code, 0);
+    assert.ok(Date.now() - t0 < 40000);
+    assert.equal(seen.filter((s) => s.state === "downloading").length, 1);
   }],
 ]);
 
@@ -518,6 +617,7 @@ test("without the test variables, the script works on the real center", () => {
     'STATE_DIR="${BANTOU_UPDATE_STATE_DIR:-${HOME}/.local/share/bantou/center-update}"',
     'PORT="${BANTOU_UPDATE_PORT:-}"',
     'TIMEOUT="${BANTOU_UPDATE_TIMEOUT:-120}"',
+    'BEAT="${BANTOU_UPDATE_BEAT:-60}"',
     "|| PORT=7910",
   ]) assert.ok(text.includes(line), line);
   const code = text.split("\n").filter((l) => !/^\s*(#|say )/.test(l)).join("\n");

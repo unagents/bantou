@@ -41,6 +41,7 @@ CONFIG="${BANTOU_UPDATE_CONFIG:-${HOME}/.local/share/bantou/center-server.json}"
 STATE_DIR="${BANTOU_UPDATE_STATE_DIR:-${HOME}/.local/share/bantou/center-update}"
 PORT="${BANTOU_UPDATE_PORT:-}" # 空なら CONFIG の port（無ければ 7910）
 TIMEOUT="${BANTOU_UPDATE_TIMEOUT:-120}"
+BEAT="${BANTOU_UPDATE_BEAT:-60}" # 途中の state の間、updatedAt を新しくする間隔（秒）
 
 AUTHORITY="bantou code signing"
 BUNDLE_ID="$LABEL" # app の identifier と job の label は同じ
@@ -98,15 +99,28 @@ sessions_json() {
   printf '[%s]' "$out"
 }
 
-# put_status <state> [message]: status.json を一時 file からの rename で書く。
-put_status() {
+# write_status: 今の STATE と MESSAGE を、status.json に一時 file からの rename で書く。
+write_status() {
   local tmp="${STATUS}.tmp.$$"
-  say "state: ${1}${2:+（${2}）}"
+  WROTE_AT="$SECONDS"
   {
-    printf '{"schema":1,"state":%s,"from":%s,"to":%s,' "$(json_str "$1")" "$(json_str "$OLD_VERSION")" "$(json_str "$NEW_VERSION")"
+    printf '{"schema":1,"state":%s,"from":%s,"to":%s,' "$(json_str "$STATE")" "$(json_str "$OLD_VERSION")" "$(json_str "$NEW_VERSION")"
     printf '"startedAt":"%s","updatedAt":"%s","pid":%s,' "$STARTED_AT" "$(now_iso)" "$$"
-    printf '"message":%s,"workingSessions":%s}\n' "$(json_str "${2:-}")" "$WORKING_JSON"
+    printf '"message":%s,"workingSessions":%s}\n' "$(json_str "$MESSAGE")" "$WORKING_JSON"
   } >"$tmp" && /bin/mv -f "$tmp" "$STATUS"
+}
+# put_status <state> [message]: state を変える。
+put_status() {
+  STATE="$1"
+  MESSAGE="${2:-}"
+  say "state: ${STATE}${MESSAGE:+（${MESSAGE}）}"
+  write_status
+}
+# beat: 途中の state の間、最後に書いてから BEAT 秒たっていれば updatedAt だけを新しくする。center と center-app は、updatedAt が
+# 10 分より古い途中の state を「途中で止まった」と見る。待つ所（wait_for と slow）から呼ぶ。別の process から書かない
+# （state を変える書き込みと前後して、古い state に戻さない）。
+beat() {
+  if [ "$FINAL" = 0 ] && [ $((SECONDS - WROTE_AT)) -ge "$BEAT" ]; then write_status; fi
 }
 # finish <state> [message]: 最後の state を書く。
 finish() {
@@ -190,7 +204,30 @@ wait_for() {
   while :; do
     if "$@" >/dev/null 2>&1; then return 0; fi
     [ "$(/bin/date +%s)" -ge "$end" ] && return 1
+    beat
     sleep 1
+  done
+}
+
+# slow <command...>: 長くかかり得る command を子で動かし、終わるまで beat する。終了 code は command の物。
+slow() {
+  local pid
+  CHILD_NAME="$1"
+  "$@" &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    beat
+    sleep 0.2
+  done
+  wait "$pid"
+}
+# stop_child: signal で止められた時に、slow の子を残さない。hdiutil だけは終わるのを待つ（途中で止めると、後から mount され得る）。
+# 子は bash の job の表から取る（signal は、子を起こしてから pid を変数に入れるまでの間にも来る）。
+stop_child() {
+  local p
+  for p in $(jobs -pr); do
+    if [ "$CHILD_NAME" != hdiutil ]; then kill -TERM "$p" 2>/dev/null; fi
+    wait "$p" 2>/dev/null
   done
 }
 
@@ -198,7 +235,7 @@ wait_for() {
 sig_ok() {
   local info
   SIG_ERR=""
-  if ! codesign --verify --deep --strict "$1" >/dev/null 2>&1; then
+  if ! slow codesign --verify --deep --strict "$1" >/dev/null 2>&1; then
     SIG_ERR="codesign --verify --deep --strict が通らない"
     return 1
   fi
@@ -507,6 +544,7 @@ manual_hint() {
 recover() {
   trap '' INT TERM HUP
   exec >>"$LOG" 2>&1 # signal は wait_for の中（出力は /dev/null）でも来る
+  stop_child
   if [ "$STOPPED" = 0 ]; then
     drop_dl
     rm -rf "$STAGE"
@@ -575,6 +613,10 @@ INTERNAL_TOKEN="$(dirname "$CONFIG")/internal-token"
 STARTED_AT="$(now_iso)"
 OLD_VERSION="$(version_of "$APP")"
 WORKING_JSON="$(sessions_json "$WORKING")"
+STATE=""
+MESSAGE=""
+WROTE_AT=0
+CHILD_NAME="" # slow の子の command
 STOPPED=0 # 1 = bootout を始めた。ここから後の失敗は戻す
 DONE=0
 FINAL=0
@@ -612,6 +654,7 @@ say "==== center の更新: ${OLD_VERSION:-不明} → ${NEW_VERSION}（pid $$�
 
 # ---- 取得 ----
 
+if ! [[ "$BEAT" =~ ^[1-9][0-9]{0,4}$ ]]; then BEAT=60; fi
 put_status downloading || fail "status.json を書けない"
 [ -z "$ARG_ERR" ] || fail "$ARG_ERR"
 is_version "$NEW_VERSION" || fail "版の形が X.Y.Z でない: ${NEW_VERSION}"
@@ -641,15 +684,16 @@ detach_dmg || fail "前の更新の dmg を外せない: ${MNT}"
 rm -rf "$DL"
 mkdir -p "$MNT" || fail "dmg の置き場を作れない: ${DL}"
 say "  取る: ${URL}"
-curl -q -fsSL --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+slow curl -q -fsSL --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
   --max-time 1800 --retry 2 -o "$DMG" "$URL" || fail "dmg を取れない（curl の exit $?）"
 
 # ---- 検査（center はまだ動いている。1 つでも通らなければ止めない） ----
 
 put_status checking || fail "status.json を書けない"
-SUM="$(/usr/bin/shasum -a 256 "$DMG" | awk '{print $1}')"
+slow /usr/bin/shasum -a 256 "$DMG" >"${DL}/sum"
+SUM="$(awk '{print $1}' "${DL}/sum")"
 [ "$SUM" = "$SHA256" ] || fail "dmg の sha256 が違う（${SUM:-不明}。期待 ${SHA256}）"
-hdiutil attach "$DMG" -readonly -nobrowse -noautoopen -mountpoint "$MNT" >/dev/null 2>&1 || fail "dmg を mount できない"
+slow hdiutil attach "$DMG" -readonly -nobrowse -noautoopen -mountpoint "$MNT" >/dev/null 2>&1 || fail "dmg を mount できない"
 mount | grep -F " on ${MNT} (" | grep -q 'read-only' || fail "dmg が読み取り専用で mount されていない"
 SRC="${MNT}/bantou-center.app"
 [ -d "$SRC" ] || fail "dmg に bantou-center.app が無い"
@@ -693,7 +737,7 @@ put_status staging || fail "status.json を書けない"
 rm -rf "$STAGE"
 mkdir "$STAGE" || fail "stage を作れない: ${STAGE}"
 mkdir -p "$BAK_DIR" && mkdir "$BAK" || fail "退避の置き場を作れない: ${BAK}"
-ditto "$SRC" "$STAGE/bantou-center.app" || fail "dmg から copy できない"
+slow ditto "$SRC" "$STAGE/bantou-center.app" || fail "dmg から copy できない"
 xattr -dr com.apple.quarantine "$STAGE/bantou-center.app" 2>/dev/null
 xattr -r "$STAGE/bantou-center.app" 2>/dev/null | grep -q 'com.apple.quarantine' && fail "quarantine を外せない"
 V="$(version_of "$STAGE/bantou-center.app")"

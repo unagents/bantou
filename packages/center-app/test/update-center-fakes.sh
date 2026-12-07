@@ -17,6 +17,10 @@ state="$(sed -n 's/.*"state":"\([a-z_]*\)".*/\1/p' "$UPDATE/status.json" 2>/dev/
 printf '%s|%s|%s\n' "${state:-none}" "$CMD" "$*" >>"$W/trace"
 
 setting() { cat "$W/set/$1" 2>/dev/null; }
+# set/slow: "<state> <command> <seconds>", one per line: the command takes that long in that state
+while read -r s c sec; do
+  if [ "$s $c" = "$state $CMD" ]; then sleep "$sec"; fi
+done < <(setting slow)
 version_of() { /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$1/Contents/Info.plist" 2>/dev/null; }
 app_log() { printf '[1700000000] %s\n' "$1" >>"$(dirname "$CONFIG")/center-app.log"; }
 procs() {
@@ -49,7 +53,7 @@ start_app() {
       echo "spawn scheduled|" >"$W/job"
       return
       ;;
-    late) echo 4 >"$W/late" ;; # the first spawns fail, the app registers again
+    late) setting late-looks >"$W/late" || echo 4 >"$W/late" ;; # the first spawns fail, the app registers again
     other-version) /usr/libexec/PlistBuddy -c 'Set CFBundleShortVersionString 9.9.9' "$1/Contents/Info.plist" ;;
   esac
   echo "running|$app" >"$W/job"
@@ -155,7 +159,7 @@ case "$CMD" in
     url="$(last "$@")"
     case "$url" in
       https://github.com/*)
-        echo started >"$W/curl-started"
+        echo "$$" >"$W/curl-started"
         while [ -f "$W/set/curl-hold" ]; do sleep 0.1; done
         [ -f "$W/set/curl-fails" ] && exit 22
         WANT=-o
