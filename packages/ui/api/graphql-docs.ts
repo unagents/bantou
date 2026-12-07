@@ -39,7 +39,9 @@ export const Q_REMOTES = "query Remotes { remotes { remote_id session server sta
 export const Q_REMOTES_SERVERS = "query Servers { servers { name host protocol lastSeen } }";
 export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid sessionUrl restarts lastError } }";
 
-export const mCreateSession = (f?: SessionFieldSet) => `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { ${sessionFields(f)} } }`;
+/** `withAgent`: the request names an agent (`agent: String`); a center older than the agents does not know the argument, so it is left out for claude. */
+export const mCreateSession = (f?: SessionFieldSet, withAgent = false) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}) { ${sessionFields(f)} } }`;
 export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 export const M_SLEEP_SESSION = "mutation SleepSession($name: String!) { sleepSession(name: $name) { name state accepted sleeping pending } }";
 export const mWakeSession = (f?: SessionFieldSet) => `mutation WakeSession($name: String!) { wakeSession(name: $name) { ${sessionFields(f)} } }`;

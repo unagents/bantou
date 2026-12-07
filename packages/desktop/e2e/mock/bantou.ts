@@ -161,6 +161,14 @@ export class MockBantou {
   mcpKeyAnswerKind: string | null = "mcp";
   /** An older center: its Session has no `inputLocked`, so a document asking for it fails GraphQL validation as a whole. */
   centerWithoutInputLock = false;
+  /** An older center (before the agent adapters): no `agents` query, no `Session.agent` / `capabilities`, no `agent` argument. */
+  centerWithoutAgents = false;
+  /** The center's `agents`. Default: claude only (the center of today). */
+  centerAgents: Record<string, unknown>[] = [
+    { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch" } },
+  ];
+  /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
+  createRequests: { agent: unknown; documentHasAgent: boolean }[] = [];
   /** Session documents the mock was sent (operation name, and whether it asked for `inputLocked`), validation failures included. */
   sessionDocs: { op: string; withLock: boolean }[] = [];
   /** Inputs the mock center refused because the session's input is held. */
@@ -272,6 +280,8 @@ export class MockBantou {
       loginError: (e.loginError as string | undefined) ?? null,
       sleeping: (e.sleeping as boolean | undefined) ?? false,
       inputLocked: (e.inputLocked as boolean | undefined) ?? false,
+      ...(e.agent !== undefined ? { agent: e.agent as string } : {}),
+      ...(e.capabilities !== undefined ? { capabilities: e.capabilities as Session["capabilities"] } : {}),
     };
   }
 
@@ -446,7 +456,7 @@ export class MockBantou {
   }
 
   /** `session_create` on the center: validates, appends to its list and returns the new entry. */
-  private createCenterSession(name: string, path?: string | null): Record<string, unknown> {
+  private createCenterSession(name: string, path?: string | null, agent?: string | null): Record<string, unknown> {
     this.fetchCenterList();
     if (this.centerSessionCreateError) throw new Error(this.centerSessionCreateError);
     if (!/^[A-Za-z0-9_-]+$/.test(name)) throw new Error("name は英数字と _ - のみ");
@@ -455,6 +465,11 @@ export class MockBantou {
     const clash = path ? this.centerSessions.find((s) => s.path === path) : undefined;
     if (clash) throw new Error(`path が既に使われている: ${path}（${clash.name as string}）`);
     const e = this.centerEntry(name, this.centerSessionUrl ? "connected" : "starting", this.centerSessionUrl);
+    if (agent) {
+      const a = this.centerAgents.find((x) => x.id === agent);
+      if (!a || a.available !== true) throw new Error(`使えないエージェント: ${agent}`);
+      Object.assign(e, { agent, capabilities: a.capabilities });
+    }
     if (path) e.path = path;
     else if (this.centerWorkspace) e.path = `${this.centerWorkspace}/${name}`;
     this.centerSessions.push(e);
@@ -532,6 +547,10 @@ export class MockBantou {
     const x = structuredClone(s) as Record<string, unknown>;
     if (x.activity === "needs-input") x.activity = "needs_input";
     if (this.centerWithoutInputLock) delete x.inputLocked;
+    if (this.centerWithoutAgents) {
+      delete x.agent;
+      delete x.capabilities;
+    }
     return x;
   }
 
@@ -599,8 +618,13 @@ export class MockBantou {
         };
       case "RcStatus":
         return { rcStatus: (await this.centerTool("rc_list")).map((r: Record<string, unknown>) => ({ lastError: null, ...r })) };
+      case "Agents":
+        if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        return { agents: structuredClone(this.centerAgents) };
       case "CreateSession":
-        return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null })) };
+        this.createRequests.push({ agent: v.agent, documentHasAgent: "agent" in v });
+        if (this.centerWithoutAgents && "agent" in v) throw new MockGqlError('Unknown argument "agent" on field "Mutation.createSession".', "GRAPHQL_VALIDATION_FAILED");
+        return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null, agent: v.agent ?? null })) };
       case "UpdateSession":
         return { updateSession: this.gqlSession(await this.invoke("session_update", { name, newName: v.newName ?? null, path: v.path ?? null, moveDir: v.move ?? null })) };
       case "SleepSession": {
@@ -728,7 +752,7 @@ export class MockBantou {
         return structuredClone(this.readList());
       case "create_session": {
         const name = (args.name as string).trim();
-        const s = this.toSession(this.createCenterSession(name, args.path as string | null | undefined));
+        const s = this.toSession(this.createCenterSession(name, args.path as string | null | undefined, args.agent as string | null | undefined));
         const settings = (args.settings as Record<string, unknown> | null | undefined) ?? {};
         const kept = Object.fromEntries(Object.entries(settings).filter(([, v]) => v !== null && v !== ""));
         if (Object.keys(kept).length) this.centerSettings[name] = kept;

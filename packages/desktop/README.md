@@ -129,6 +129,15 @@ center の起動の形は 2 つある（`docs/design/center-graphql-server.md`�
 5. 結果は、成功 / 失敗（center は動いたまま）/ 前の版に戻った / 戻せなかった、を分けて出し、時刻を付ける（「12/8 3:10 に X.Y.Z に更新しました」）。失敗の結果が在っても、新しい版が分かっていれば「X.Y.Z に更新」は並べて出す。
 6. canUpdate が false の center は押せず、理由が出る。更新の機能を持たない古い center では「この版の center は画面から更新できません」とだけ出る。
 
+### エージェント（claude / codex）の選択と表示
+
+- セッション追加（`AddSessionDialog.vue`）: center の `agents` が claude 以外も返す時だけ「エージェント」の選択を出す（既定は claude）。入っていないエージェントは選べず、center の理由をそのまま添える。claude を選んだ時は `createSession` に `agent` を付けない（古い center は引数を知らない）。center が claude しか返さない時と古い center では、欄を出さず今までの画面。
+- 一覧と端末: claude 以外の session にだけ、エージェントの名前の小さな枠（`AgentMark.vue`、`data-testid="agent-mark"`。文字で示し、`aria-label` に「エージェント: 名前」）。全部 claude の時は何も増えない。
+- この center で使えないエージェントの session（`capabilities` が null）: 一覧に「使えない」（理由は `title`）、開くと端末の代わりに理由、スリープ・再起動は押せない（起こしもしない）。
+- 設定: そのエージェントに無い設定（今は出力スタイル）は「○○ では使えません」を出して押せなくする。`frozen-at-conversation-start` のエージェントは追加指示の欄に「変えた内容は、次の新しい会話から効きます」。全 session 共通の設定には、claude 以外のエージェントがある時だけ短い注記。
+- 裏の作業の数が分からないエージェント（`backgroundCount` が false）は、数を 0 と出さず「裏の作業の数は分かりません」と添える。
+- e2e: `e2e/agents.spec.ts`（mock の `centerAgents` / `centerWithoutAgents` / `createRequests`）。
+
 ### center 状態画面と接続先
 
 - ヘッダーのサーバーアイコンから開く。接続状態（接続先 URL と remote / sidecar の別、接続可否、直近エラー）、`rc_list`（project ごとの remote session の状態）、server 一覧（`server_list`。broker に protocol「bantou」で登録されている peer）を表示する。「更新」で再取得する。各行は name・host・protocol の版だけ（`center-server-name` / `center-server-host` / `center-server-version`）。cap / worker の行は出さない。操作は無い（退役のボタンも無い）。e2e は `e2e/mock/bantou.ts` の `centerServers`。center 設定画面の一覧は center 全体の server を今までどおり全部出す（session ごとの範囲 `servers` は一覧を絞らない）。session のプロジェクト設定ダイアログ（歯車・追加）だけに `servers`（この session が使う server）の編集欄があり（center 共通設定には無い。`center_settings_update` も `servers` を受け付けない）、`server_list` の server から選ぶチェックと server の名前の手入力で編集する（「使う server を選ぶ」のチェックがオフ = 未設定で全部。オンで 1 つも選ばずに保存すると「どの server も使わない」。詳細は `docs/design/project-settings.md`）。

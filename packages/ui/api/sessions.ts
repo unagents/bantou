@@ -168,9 +168,14 @@ export async function listSessionChanges(session: string): Promise<SessionChange
 /**
  * Create a session on the center (`createSession`). `settings` is the project settings to start with;
  * `path` is the folder on the center's host (blank / omitted: not sent, the center uses `<workspace>/<name>`).
+ * `agent` is the agent to run (omitted / claude: not sent).
  */
-export const createSession = async (name: string, settings?: ProjectSettings, path?: string): Promise<Session> =>
-  toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSession(f), { name, path: path?.trim() || null, settings: settings ?? null }))).createSession);
+export const createSession = async (name: string, settings?: ProjectSettings, path?: string, agent?: string): Promise<Session> => {
+  // claude is the default: the argument is not sent for it (a center older than the agents rejects an argument it does not know)
+  const other = agent && agent !== "claude" ? agent : null;
+  const vars = { name, path: path?.trim() || null, settings: settings ?? null, ...(other ? { agent: other } : {}) };
+  return toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSession(f, !!other), vars))).createSession);
+};
 
 /**
  * Rename and / or change the folder of a session on the center (`updateSession`). `move` counts with `path` only:

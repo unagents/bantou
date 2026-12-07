@@ -27,6 +27,8 @@ export {
 export { GraphqlError } from "./graphql";
 export {
   createSession,
+  fetchAgents,
+  type CenterAgent,
   sessionPathHints,
   getSessionSettings,
   listSessionChanges,

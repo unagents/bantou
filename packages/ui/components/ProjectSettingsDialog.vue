@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { getSessionSettings, sessionPathHints, sessionRestart, updateSession, updateSessionSettings } from "../api";
+import type { Session } from "../types";
+import { agentName, agentOf, agentUnusable } from "../composables/agentView";
 import { draftError, draftOf, emptyDraft, toUpdate, type SettingsDraft } from "../composables/sessionInstructions";
 
 const open = defineModel<boolean>("open", { required: true });
-const props = defineProps<{ name: string; path?: string | null; existing?: string[] }>();
+const props = defineProps<{ name: string; path?: string | null; existing?: string[]; row?: Session }>();
+const agentScope = computed(() => (props.row ? { id: agentOf(props.row), label: agentName(props.row), instructions: props.row.capabilities?.instructions } : null));
+const unusable = computed(() => agentUnusable(props.row));
 const emit = defineEmits<{ renamed: [from: string, to: string]; updated: [] }>();
 
 const NAME_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -145,7 +149,7 @@ async function saveAndRestart() {
           description="OFF なら新しいフォルダを作るだけ（中身は移らない）。移動してもしなくても、以前の会話は引き継がれず新しい会話で始まる"
           data-testid="settings-path-move"
         />
-        <ProjectSettingsFields v-model="draft" id-prefix="settings" :can-pick="canPick" session-scope @error="actionError = $event" />
+        <ProjectSettingsFields v-model="draft" id-prefix="settings" :can-pick="canPick" session-scope :agent="agentScope" @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="settings-problem">{{ problem }}</p>
         <div class="flex items-center justify-end gap-2">
           <p class="text-cork-muted mr-auto text-xs">追加指示・参照フォルダ・出力スタイルは次の起動から効く。「再起動」で会話を保ったまま（--continue）すぐ効かせる</p>
@@ -155,7 +159,8 @@ async function saveAndRestart() {
             icon="i-lucide-rotate-cw"
             :label="dirty ? '保存して再起動' : '再起動'"
             :loading="restarting"
-            :disabled="!loaded || busy || !!problem || !!nameError"
+            :disabled="!loaded || busy || !!problem || !!nameError || !!unusable"
+            :title="unusable ? `使えない: ${unusable}` : undefined"
             data-testid="settings-restart"
             @click="saveAndRestart"
           />

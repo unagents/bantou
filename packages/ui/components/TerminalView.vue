@@ -27,6 +27,9 @@ const props = defineProps<{
   auth?: CenterAuthState | null;
   /** The center holds the user's input right after the session was woken (the center's `inputLocked`). Auto-replies still go; nothing else does. */
   inputLocked?: boolean;
+  /** The agent's name when it is not claude (shown next to the link state). */
+  agentText?: string | null;
+  agentTip?: string;
 }>();
 const emit = defineEmits<{ relogin: [] }>();
 
@@ -305,6 +308,7 @@ const link = computed(() => status[props.session]);
         label="接続できない"
         data-testid="terminal-rejected"
       />
+      <AgentMark v-if="agentText" :text="agentText" :tip="agentTip ?? agentText" />
       <!-- The center read `Please run /login` (or a failed save) from the pty: the user re-logs in from here. -->
       <UTooltip
         v-if="auth === 'login_required' || auth === 'keychain_locked'"

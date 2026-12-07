@@ -11,6 +11,7 @@ import {
   THREADS_CHANGED_EVENT,
 } from "../api";
 import { rowSleepBlock } from "./sleepButton";
+import { agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
 import type { ChipKey } from "./useSessionBoard";
 import { capActivity, sessionProgress, type SessionProgress } from "./sessionStatus";
 import type { CenterAuthState, ContextUsage, Ping, RemoteIssue, SessionActivity, SessionList, Task, Thread } from "../types";
@@ -47,6 +48,16 @@ export interface SessionGroup {
   sleeping: boolean;
   /** Why the sleep button cannot be pressed (null: it can). Same conditions as the center's refusal (`sleepBlock`). */
   sleepBlock: string | null;
+  /** The agent of the session (`claude`, `codex`, …). */
+  agent: string;
+  /** The agent's name to mark the row with (null: claude, which is not marked). */
+  agentText: string | null;
+  /** The agent mark's tooltip. */
+  agentTip: string;
+  /** Why this center cannot run the session's agent (null: it can). Such a session has no terminal and cannot be woken or put to sleep. */
+  unusable: string | null;
+  /** The agent can report the number of background runs (false: not known, so none is counted). */
+  backgroundKnown: boolean;
   /** The claude's auth state as the center reports it (null: not reported). */
   auth: CenterAuthState | null;
   /** The center holds the user's input right after the session was woken (the center's `inputLocked`; false on an older center). */
@@ -147,6 +158,11 @@ export function useBoard(dir: Ref<string | null>) {
           progress: progressOf(name),
           remoteWaiting: remoteWaiting(name),
           remoteIssues: remoteIssues(name),
+          agent: "claude",
+          agentText: null,
+          agentTip: "",
+          unusable: null,
+          backgroundKnown: true,
           sleeping: false,
           sleepBlock: null,
           auth: null,
@@ -164,6 +180,11 @@ export function useBoard(dir: Ref<string | null>) {
     for (const r of centerList.value.sessions) {
       const g = group(r.name);
       g.sleeping = r.sleeping === true;
+      g.agent = agentOf(r);
+      g.agentText = agentMarkText(r);
+      g.agentTip = agentTip(r);
+      g.unusable = agentUnusable(r);
+      g.backgroundKnown = r.capabilities?.backgroundCount !== false;
       g.auth = r.auth ?? null;
       g.loginError = r.loginError ?? null;
       g.inputLocked = r.inputLocked === true;
@@ -182,7 +203,7 @@ export function useBoard(dir: Ref<string | null>) {
       }
     }
     // After the thread ask above: a waiting thread makes the row needs-input, which the center also refuses.
-    for (const g of map.values()) g.sleepBlock = rowSleepBlock(find(g.name), centerList.value.reachable, g.activity);
+    for (const g of map.values()) g.sleepBlock = g.unusable ? `使えない: ${g.unusable}` : rowSleepBlock(find(g.name), centerList.value.reachable, g.activity);
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
   });
 

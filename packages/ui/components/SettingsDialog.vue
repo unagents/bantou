@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { getPlatform } from "~/tauri";
 import {
+  fetchAgents,
   centerCommonSettingsGet,
   centerConnection,
   centerCommonSettingsUpdate,
@@ -12,6 +13,7 @@ import {
   centerSetSettings,
   centerStatus,
 } from "../api";
+import { commonNotes } from "../composables/agentView";
 import { isRemoteOnly } from "../composables/centerRole";
 import { draftError, draftOf, emptyDraft, toCenterUpdate, type SettingsDraft } from "../composables/sessionInstructions";
 import { cloneGuardrailDraft, guardrailDraftError, guardrailDraftOf, guardrailUpdate, type GuardrailRow } from "../composables/guardrailSchemas";
@@ -102,6 +104,15 @@ const commonDirty = computed(
 // Reference folders are editable for every connected center; remote paths are typed, not picked on this PC.
 const commonProblem = computed(() => draftError(common.value) ?? guardrailDraftError(guardrail.value));
 // A remote draft still belongs to the center it was loaded from, even after clicking the start-sidecar button.
+// The agents besides claude: which common settings do not reach their sessions (a short note beside the item).
+const agentNotes = ref<ReturnType<typeof commonNotes> | null>(null);
+onMounted(async () => {
+  try {
+    agentNotes.value = commonNotes(await fetchAgents());
+  } catch {
+    // the notes only help
+  }
+});
 const commonCanPick = computed(() => !remoteOnly.value && !!settings.value?.enabled);
 async function loadCommon() {
   commonError.value = null;
@@ -640,7 +651,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
             つないでいる center が起動する全 session に効く。追加指示は各 session の追加指示の前に、参照フォルダは各 session のものと合わせて渡す。center に保存する
           </p>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :can-pick="commonCanPick" @error="commonError = $event" />
+            <ProjectSettingsFields v-model="common" id-prefix="center-common" :rows="4" no-servers :common-notes="agentNotes" :can-pick="commonCanPick" @error="commonError = $event" />
           </fieldset>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
             <GuardrailSchemasField v-model="guardrail" id-prefix="center-guardrail" />

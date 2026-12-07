@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { createSession, sessionPathHints } from "../api";
+import { createSession, fetchAgents, sessionPathHints, type CenterAgent } from "../api";
+import { DEFAULT_AGENT, showAgentPicker } from "../composables/agentView";
 import { draftError, emptyDraft, toCreate } from "../composables/sessionInstructions";
 
 const open = defineModel<boolean>("open", { required: true });
@@ -14,6 +15,13 @@ const workspace = ref<string | null>(null);
 const canPick = ref(false);
 const draft = ref(emptyDraft());
 const problem = computed(() => draftError(draft.value));
+const agents = ref<CenterAgent[]>([]);
+const agent = ref(DEFAULT_AGENT);
+const picker = computed(() => showAgentPicker(agents.value));
+const agentItems = computed(() =>
+  agents.value.map((a) => ({ label: a.label, value: a.id, disabled: !a.available, description: a.available ? undefined : (a.reason ?? "この center では使えません") })),
+);
+const picked = computed(() => agents.value.find((a) => a.id === agent.value));
 const busy = ref(false);
 const actionError = ref<string | null>(null);
 
@@ -34,6 +42,7 @@ const folderPlaceholder = computed(() => {
 });
 
 onMounted(async () => {
+  fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = []));
   try {
     const h = await sessionPathHints();
     workspace.value = h.workspace;
@@ -48,7 +57,7 @@ async function create() {
   busy.value = true;
   actionError.value = null;
   try {
-    await createSession(trimmed.value, toCreate(draft.value), folder.value);
+    await createSession(trimmed.value, toCreate(draft.value), folder.value, picker.value ? agent.value : undefined);
     emit("done", trimmed.value);
     open.value = false;
   } catch (e) {
@@ -76,7 +85,10 @@ async function create() {
         >
           <PathField v-model="folder" :can-pick="canPick" :placeholder="folderPlaceholder" testid="add-folder" @enter="create" @error="actionError = $event" />
         </UFormField>
-        <ProjectSettingsFields v-model="draft" id-prefix="add" :rows="4" :can-pick="canPick" @error="actionError = $event" />
+        <UFormField v-if="picker" label="エージェント">
+          <URadioGroup v-model="agent" :items="agentItems" value-key="value" data-testid="add-agent" />
+        </UFormField>
+        <ProjectSettingsFields v-model="draft" id-prefix="add" :agent="picker && picked ? { id: picked.id, label: picked.label, instructions: picked.capabilities?.instructions } : null" :rows="4" :can-pick="canPick" @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="add-problem">{{ problem }}</p>
         <UButton
           class="self-end"
