@@ -120,15 +120,15 @@ export function buildWrapperArgs(opts: {
   name: string;
   permissionMode: string;
   mcpConfig: string | null;
-  /** claude の --settings にそのまま渡す JSON 文字列（statusLine のみ）。無ければ付けない。 */
+  /** claude の --settings にそのまま渡す JSON 文字列（statusLine・hooks・outputStyle・permissions）。無ければ付けない。 */
   settings?: string | null;
   resume: boolean;
   /** claude の --model にそのまま渡す。無ければ付けない。 */
   model?: string;
   /** claude の --append-system-prompt にそのまま渡す（argv の 1 引数。shell は通らない）。空・未指定なら付けない。 */
   appendSystemPrompt?: string;
-  /** claude の --add-dir に 1 つずつ渡す参照フォルダ（絶対パス）。空・未指定なら付けない。 */
-  addDirs?: string[];
+  /** claude の --plugin-dir に 1 つずつ渡す dir（参照フォルダの skill など。reference-plugins.ts）。空・未指定なら付けない。 */
+  pluginDirs?: string[];
   /** この起動で渡す指示。claude の引数の最後に `-- <指示文>` で足す（入力欄を通らない）。空・未指定なら付けない。 */
   prompt?: string;
   cols?: number;
@@ -147,7 +147,7 @@ export function buildWrapperArgs(opts: {
     opts.permissionMode,
     ...(opts.model ? ["--model", opts.model] : []),
     ...(opts.appendSystemPrompt ? ["--append-system-prompt", opts.appendSystemPrompt] : []),
-    ...(opts.addDirs ?? []).flatMap((d) => ["--add-dir", d]),
+    ...(opts.pluginDirs ?? []).flatMap((d) => ["--plugin-dir", d]),
     ...(opts.mcpConfig ? ["--mcp-config", opts.mcpConfig] : []),
     ...(opts.settings ? ["--settings", opts.settings] : []),
     ...(opts.resume ? ["--continue"] : []),

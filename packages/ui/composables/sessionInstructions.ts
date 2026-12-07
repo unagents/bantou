@@ -25,7 +25,7 @@ const SERVER_REF = /^(?:[A-Za-z0-9_-]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,252})$/;
  */
 export interface SettingsDraft {
   instructions: string;
-  /** Reference folders (`--add-dir`), one per row; blank rows are dropped on save. */
+  /** Reference folders, one per row; blank rows are dropped on save. */
   addDirs: string[];
   /** The body of claude's output style (markdown). */
   outputStyle: string;

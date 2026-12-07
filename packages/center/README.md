@@ -190,14 +190,14 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
   - 名前を変えると remote-control 名・messenger の peer 名・ログ名（`<name>.log`）・statusLine の URL も新しい名前になる。旧名前宛ての messenger 通知は届かない。
 - `session_delete`: `session_create` で作ったものだけ。remote-control を停止（SIGTERM → `stopGraceMs` 後 SIGKILL）して監視と保存から外す。path は消さない。config 由来の project は拒否。
 - `session_list`: config の project と session の全部。`source` が `config` / `session`。`instructions`（真偽。その session を起動した時に `--append-system-prompt`（session の `instructions`）を付けたか。本文は出さない。`rc_status` の `instructions` と同じで、`rc_status` の `args` でも値は `<N 文字>` に伏せる）が付く。`contextUsage`（`{ usedTokens, windowTokens, percent, updatedAt, model? }`。`model` は statusLine 由来の時だけ。まだ分からない時は `null`）が付く。取得の仕組みは「context 使用量」。
-- プロジェクト設定（`settings`、設計は `docs/design/project-settings.md`）: session ごとの設定。`{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }`。外部記憶は含まれない（下記「外部記憶の設定」）。`servers` は下記「session ごとの使う server（servers）」。`addDirs` は master-cap が参照してよいフォルダ（center のホスト上の絶対パス、20 個以内、重複は除く）で、起動のたびに 1 つずつ `claude --add-dir <path>` で渡す（空配列は削除と同じ）。`session_create` の `settings` で作成時に渡し、`session_settings_get` で読み、`session_settings_update` でマージ更新する（`settings` に書いた項目だけ変わる・省略した項目は変わらない・`null` で項目を削除・未知の項目は保持して返す）。`sessions.json` の各 session の `settings` に保存する。config 由来の project は更新できない（get は `{}`）。更新は次の起動から効く（動いている session は起動し直さない）。
+- プロジェクト設定（`settings`、設計は `docs/design/project-settings.md`）: session ごとの設定。`{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }`。外部記憶は含まれない（下記「外部記憶の設定」）。`servers` は下記「session ごとの使う server（servers）」。`addDirs` は master-cap が参照してよいフォルダ（center のホスト上の絶対パス、20 個以内、重複は除く）で、空配列は削除と同じ（渡し方は下記「参照フォルダ（addDirs）」）。`session_create` の `settings` で作成時に渡し、`session_settings_get` で読み、`session_settings_update` でマージ更新する（`settings` に書いた項目だけ変わる・省略した項目は変わらない・`null` で項目を削除・未知の項目は保持して返す）。`sessions.json` の各 session の `settings` に保存する。config 由来の project は更新できない（get は `{}`）。更新は次の起動から効く（動いている session は起動し直さない）。
 - `settings.instructions`（追加指示、16000 文字以内、空文字は削除と同じ）: session を起動するたび（新規・再起動・`--continue`・resume 失敗後の素の起動・center 再起動後の復元）に、値があれば claude へ `--append-system-prompt <値>` を足す。argv の 1 引数で渡し、shell は通さない（複数行・引用符・`$` もそのまま届く）。center の config（`center.json`）の `remoteControl.sessionInstructions` は廃止: 残っていても無視し、起動時の読み込みで `center.log` に warning を 1 行出す（値は出さない）。
 - `settings.outputStyle`（claude の output style の本文、32000 文字以内、空文字は削除と同じ。`src/output-style.ts`）: session を起動するたびに、値があれば session のフォルダ（`path`）の `.claude/output-styles/bantou.md` に書き（frontmatter の `name` は center が `bantou` に差し替え、`description` / `keep-coding-instructions` など他の key は残す。frontmatter が無ければ name と description を付ける）、`--settings` の JSON に `"outputStyle":"bantou"` を足す（statusLine / hooks と同じ JSON。MCP 窓口が無い stdio でも付ける）。値が無ければファイルを消し `outputStyle` を付けない。書けない時は `center.log` に出して style 無しで起動する。session の値があれば center 共通の値は使わない（1 つしか選べないので連結しない）。2026-11-11 に足した（実測: project の `.claude/output-styles/` の style は `--settings {"outputStyle":<name>}` で選べる）。
 - **外部記憶（memory）と追加の MCP の server（mcpServers）は center を起動した所だけが読み書きする**: 起動元は、desktop が sidecar を起動する時に渡す鍵（環境変数 `BANTOU_CENTER_LAUNCHER_KEY`。起動ごとの乱数）を header `X-Bantou-Launcher` に付けて `/mcp` を呼んだ MCP session（`src/launcher.ts`。比較は定時間。center は起動の最初に鍵を env から消し、login shell・claude の解決・session などどの子 process にも渡さない。desktop は sidecar が止まった時・自分で落ちた時に鍵を送るのをやめる）と、stdio の起動元。起動元は `session_create` の `settings`・`session_settings_update`・`center_settings_update` で `memory` / `mcpServers` を書け、`session_settings_get` / `center_settings_get` と update の応答で読める（`center_settings_get` / `center_settings_update` / `center_info` の `launcher: true`）。起動元でない呼び出し元（別 host の center に繋いでいる desktop・web・鍵の無い他の MCP client）は、含めると（`null` も）error「…center を起動した所…でだけ変えられる…」を返して他の項目も保存せず、読みの応答から 2 つを除く（`launcher: false`）。旧設定の項目（`mcp`・`mcpConnections`・`mcpSecrets`・`coordinator`）は誰からも受けない。master-cap の session 向け窓口 `/mcp/session` には設定の tool 自体が無い。置き場は普通の設定（下記「外部記憶の設定」「追加の MCP の server」）。
 - 外部記憶（設定の `memory`。設計は `docs/design/external-memory.md`）: 普通の MCP の設定（Claude Code の mcp.json の `mcpServers` の値）1 件。例 `{ "type": "http", "url": "https://memory.example/mcp", "headers": { "Authorization": "Bearer <値>" } }`。stdio・sse なども書ける。値があれば session を起動するたびに `--mcp-config` の `mcpServers` に `memory` として足し（`bantou-messenger` / `bantou` と並ぶ。tool は `mcp__memory__*`）、system-instructions に部品 `memory@1` を付ける。url の server で `X-Agent-Id` を書いていなければ session 名を足す。書いた項目はそのまま渡すが、`headers` と `env` の値（`${…}` を含まない物）は `${BANTOU_MEMORY_SECRET_n}` の参照に置き換えて実値は claude の環境変数だけで渡す（claude が展開するので server へ届く値は書いた値と同じ。argv・log・status・`session_list` に値を出さないため）。session の値があれば center 共通の値は使わない（`outputStyle` と同じ。項目ごとの合成はしない）。memory（mcp-config の `memory` と `memory@1`）は session_create で作った session（wrapper 経由）にだけ付き、config の `projects` を従来の `claude remote-control` で起動する rc 直起動には付かない。反映は次の起動から。旧形式 `{ url, token?, agentId? }` は `{ type: "http", url, headers: { Authorization: "Bearer <token>", "X-Agent-Id": <agentId> } }` として読む（起動時に設定も書き換える）。
 - 外部記憶への書き込み（`src/memory-events.ts`、設計は `docs/design/external-memory.md` の「書き込み」）: 外部記憶の設定（session の値か共通の値）がある session について、center が MCP client（Streamable HTTP。設定の `headers` をそのまま付ける（`${VAR}` は center の環境変数で展開）。`X-Agent-Id` は設定の値か session 名）として memory の `event` tool を呼ぶ。center が書けるのは `type: "http"` の外部記憶だけ（stdio・sse などは session の道具としてだけ載り、center からの書き込みはしない。log に 1 度出す）。LLM での抽出・要約はしない。**master-cap の記憶**（agent = session）に書くもの: 利用者の発言（hook `UserPromptSubmit` の `prompt` → `user_prompt`）、master-cap の応答（hook `Stop` の `last_assistant_message` → `assistant_message`。`StopFailure` は error 文なので使わない。transcript・pty の text は読まない）。hook は center が activity 用に全 session へ既に付けているもの（`/sessions/<name>/hook`）を使い回し、memory のために hook は増えない。送信は非同期（キューと body 整形は `src/memory.ts`。Node 固有の digest（sha256）と MCP client は `src/memory-events.ts` が注入する）で、hook の処理（`onHook`）はキューに積むだけで即 return する（memory の応答を待たない）。キューは session（+ memory の url / agentId）ごとの FIFO: 順序保持、失敗は 1s から倍々で最大 60s の backoff で再試行、1000 件を超えたら古い分から捨てて log、memory が `isError`（入力検証違反）で返したものは log して捨てる。memory が落ちていても session の起動・hook・remote は今までどおり動く。log は `eventId` と理由のみ（本文・token・url は出さない）。eventId は `c1:<session>:<種別>:<部品…>`（128 文字以内。長ければ末尾を digest）: 発言は `u|a:<prompt_id か ->:<hook の発火時刻 ms>:<本文の digest8>`。同じ hook 呼び出し・同じ通知の再送は同じ id（memory が `duplicate` で弾く）、同じ内容の別の発言は発火時刻（と prompt_id）が違うので別の id。body は NUL を除き 65536 文字で切る（切ったら末尾に `…[truncated]`）。`at` は hook の発火時刻で、未来すぎれば受けた時刻。session の改名で agentId 未設定の X-Agent-Id は変わる。cap の記憶（agent = cap_id）は書かない。server も書かない（理由: 今の目的は master-cap の記憶で、cap の記憶は抽出 LLM の呼び出しを増やすだけ。将来 cap の記憶が要る時に足す）。center の hook 記録は呼ぶ時点の live な memory 設定を引くため、動いている session でも設定の追加・解除が次の hook から反映される（`--mcp-config` の memory は次の起動から）。
 - システム埋め込み指示（`src/system-instructions.ts`、設計は `docs/design/system-instructions.md`）: master-cap の起動のたびに `--append-system-prompt` の先頭に付ける bantou 側の決まり文（今は `master-cap-role@1`: 自分では作業せず cap に指示を出す運用、`master-cap-availability@1`: 常に利用者の指示を受けられる状態で働き、時間のかかる作業は cap かローカルのサブエージェント / background に預ける）。利用者の追加指示とは別管理で、設定画面には出さない。部品は id と version を持ち、起動した session の status の `systemInstructions` と `center_info.systemInstructions` で分かる。部品 `memory@1`（外部記憶の設定がある session だけに付く。起動時と判断の前に context / recall を呼ぶ。書き込みは bantou が自動で渡す）は `when` で条件付き。memory 無しの session は従来と同じ出力。`--no-chrome` は付けない（2026-11-04 に外した。Chrome 拡張の確認が出た時はターミナルから答える）。
-- center 共通の設定（`center_settings_get` / `center_settings_update`）: 全 session に効く設定で、形は session の `settings` と同じ（`{ instructions?: string, addDirs?: string[], outputStyle?: string, … }`、instructions は 16000 文字以内、未知の項目は保持。`servers` は無い＝session の設定だけ。null 以外を渡すと error「servers は center 共通の設定では持てない…」で、他の項目も保存しない。`servers: null` は無害。`center-settings.json` に `servers` が残っていても読み捨て、次の保存で消える）。`outputStyle` は session に無い時だけ全 session に効く（session の値が優先。連結しない）。`addDirs` は全 session の `--add-dir` に 1 つずつ付き（共通が先）、session 自身の `addDirs` はその後ろ（重複は除く）。`instructions` は全 session の `--append-system-prompt` の値の先頭に付き、session 自身の `instructions` は空行 1 つを挟んでその後ろ（どちらも無ければ付けない）。config と同じ dir の `center-settings.json` に保存し（object 1 つ。壊れた・無いファイルは未設定として読む）、更新は保存済みの全 session に次の起動から効く（動いている session は起動し直さない）。`sessions.json` の各 session の `settings` には混ぜない。desktop の設定ダイアログ（ヘッダーの歯車）の「共通の追加指示」がこの tool で読み書きする。
+- center 共通の設定（`center_settings_get` / `center_settings_update`）: 全 session に効く設定で、形は session の `settings` と同じ（`{ instructions?: string, addDirs?: string[], outputStyle?: string, … }`、instructions は 16000 文字以内、未知の項目は保持。`servers` は無い＝session の設定だけ。null 以外を渡すと error「servers は center 共通の設定では持てない…」で、他の項目も保存しない。`servers: null` は無害。`center-settings.json` に `servers` が残っていても読み捨て、次の保存で消える）。`outputStyle` は session に無い時だけ全 session に効く（session の値が優先。連結しない）。`addDirs` は全 session に付き（共通が先）、session 自身の `addDirs` はその後ろ（重複は除く）。`instructions` は全 session の `--append-system-prompt` の値の先頭に付き、session 自身の `instructions` は空行 1 つを挟んでその後ろ（どちらも無ければ付けない）。config と同じ dir の `center-settings.json` に保存し（object 1 つ。壊れた・無いファイルは未設定として読む）、更新は保存済みの全 session に次の起動から効く（動いている session は起動し直さない）。`sessions.json` の各 session の `settings` には混ぜない。desktop の設定ダイアログ（ヘッダーの歯車）の「共通の追加指示」がこの tool で読み書きする。
 - 保存: config と同じ dir の `sessions.json`（`name`, `path`, `permissionMode`, `settings`（あれば）, `createdAt`）。config の projects には書かない。center 起動時に復元して `--continue` で起動する。`--continue` で接続前に 30 秒以内に終了した場合（約 4 時間以内の記録が無い、など）は、素の起動へ fallback する（再起動回数は増やさない）。
 - 新規 path の trust: **trust プロンプトは出ず、remote-control が `Error: Workspace not trusted. Please run `claude` in <path> first ...` で即 exit 1 する**（claude 2.1.312 で実測）。親 dir が trust 済みなら配下は通る（実測: trust 済みの repo 配下の dir で `connected`）。そのため、未 trust の path では `session_create` は `state: starting` と `lastError`（`接続前に終了: Error: Workspace not trusted...`）を返し、supervisor は再起動を繰り返して上限で `error` になる。対処は、workspace（または path の親）で一度 `claude` を起動して trust を承認しておくこと。center が claude の設定ファイルを書き換えて trust を付けることはしない（今は）。
 - 同じ folder を別の `claude remote-control` が直前まで握っていると、`This folder is already served by a terminal \`claude remote-control\` on this device. Stop it first.` で約 1 分待たされて終了する（実測、直前の center を強制終了した後など）。
@@ -234,6 +234,50 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 - **server が見つからない時**: 候補は範囲内の server だけ（`server が見つからない: <指定>（範囲内の候補: …）`）。範囲が 1 つなら `remote_send` は `server` を省ける。
 - **server の名前が変わった時**: server の名前（`bantou-server-<key>`）は、機械の ID と name prefix から毎回作る（保存しない）。server・host の再起動、npm の更新、作業 dir の作り直しでは変わらない。変わるのは、機械の ID が変わった時（OS の入れ直し、VM・container の作り直し、Linux の `/etc/machine-id` の作り直し）、`--name-prefix`（か config の `namePrefix`）を変えた時、別の機械に入れ直した時。center は、古い名前と新しい名前を同じ server として扱わない（名前で相手が決まる）。手当ては 3 つ: (1) 宛先が agent-messenger に居ない時、`remote_send` / `worker_reply` の error に、今 登録されている server の名前と host が出る。新しい名前を指して送り直す。この一覧は範囲（`servers`）で絞らず全件を出し、範囲外の行に「範囲外。利用者が設定で選び直すまで送れない」の印を付ける（新しい名前は範囲の外に在るので、絞ると見つけられない。範囲で候補を絞る他の所の例外）。(2) 古い名前の控えは、古い名前を指した `remote_stop` で消す（stop は送れないので `sent: false`。控えは消える。worker は止めていない。「居ない」は broker の表に居ない事で、server が broker から一時的に外れているだけの時も同じ。同じ名前で戻ったら、もう一度 `remote_stop` を送れば止められる）。(3) `settings.servers` に古い名前が在る時は、設定の「使う server」で外し（「今は見つかっていない」の行）、新しい名前を選ぶ。
 - **互換**: `servers` の無い旧形式の settings は未設定（全部）として読む。壊れた値（配列でない）も未設定として読み、全 server を止めない。
+
+## 参照フォルダ（addDirs）
+
+master-cap が自分のフォルダ以外に読み書きしてよいフォルダ。wrapper 経由の session だけが対象で、変更は次の起動から効く。claude の信頼の確認（`Adding a new directory:`）は出ない。中の skill は shell の command を実行できるので、信頼できるフォルダだけを足す。
+
+- **file**: `--settings` の `permissions.additionalDirectories` に、center 共通・session の順で入れる（重複は除く。無ければ項目を付けない）。
+- **skill・command・agent**: `additionalDirectories` では読み込まれないので、参照フォルダごとに薄い plugin を作り `--plugin-dir` で渡す（`src/reference-plugins.ts`）。`.claude` の `hooks`・`settings.json` と `CLAUDE.md` は渡さない。
+
+```
+<状態 dir>/reference-plugins/<session>/ref-docs/.claude-plugin/plugin.json   {"name":"ref-docs"}
+<状態 dir>/reference-plugins/<session>/ref-docs/skills    -> <参照フォルダ>/.claude/skills
+<状態 dir>/reference-plugins/<session>/ref-docs/commands  -> <参照フォルダ>/.claude/commands
+<状態 dir>/reference-plugins/<session>/ref-docs/agents    -> <参照フォルダ>/.claude/agents
+```
+
+- **置き場**: `.claude` に在る物だけ symlink を作る。起動のたびに作り直し、`session_delete` と改名の時に片付ける（消すのは center が作った symlink と file だけ。参照フォルダには触らない）。skill が自分の dir の file を読めるように `reference-plugins/<session>` も `additionalDirectories` に入る。claude が書ける場所なので、他の物を置かない。session 名の大文字は、置き場の名前では `+` と小文字にする。
+- **plugin の名前**: `ref-<フォルダの名前>`。使えない文字は `-` にし、空になる時と重なる時は番号を付ける（`ref-1`、`ref-docs-2`）。`ref-` を付けるのは、`--plugin-dir` の plugin が、同じ名前の install 済みの plugin を黙って置き換えるため。
+- **呼び方**:
+  - skill は `/<skill>` のままで呼べる（正式な名前は `/ref-docs:<skill>`）。同じ名前の skill が 2 つの参照フォルダに在る時、`/<skill>` は先のフォルダの物になり、master-cap が自分で呼ぶには正式な名前が要る。
+  - command と agent は、`/ref-docs:<command>`、`ref-docs:<agent>` のように plugin の名前を付ける。
+  - 許可の規則に skill の名前を書く時も、`Skill(ref-docs:<skill>)` にする。
+- **会話の途中の変更**: 参照フォルダの skill・command・agent を変えた時は、次の起動か `/reload-plugins` で効く。
+- **作れない時**: 置き場を作れない（書けない、symlink を作れない OS など）時は、skill・command・agent 無しで起動し、理由を center.log に 1 行残す。file の読み書きはできる。
+
+### claude の版を上げる時に確かめる事
+
+plugin の外への symlink は、claude の docs では拒む物とされている（2.1.337 では、plugin.json に場所を書かない既定の `skills`・`commands`・`agents` は読み込まれる）。塞がれると skill だけが使えなくなるので、版を上げる時に確かめる。login 済みの claude で、次を流す。
+
+```sh
+T=$(mktemp -d "$HOME/ref-check.XXXXXX")
+mkdir -p "$T/work" "$T/docs/.claude/skills/ref-check" "$T/wrap/ref-docs/.claude-plugin"
+git -C "$T/docs" init -q    # 親フォルダの信頼が及ばないように、別の repo にする
+printf -- '---\nname: ref-check\ndescription: ref check\n---\nRead note.md next to this file and reply with its content.\n' > "$T/docs/.claude/skills/ref-check/SKILL.md"
+echo REF-OK > "$T/docs/.claude/skills/ref-check/note.md"
+echo '{"name":"ref-docs"}' > "$T/wrap/ref-docs/.claude-plugin/plugin.json"
+ln -s "$T/docs/.claude/skills" "$T/wrap/ref-docs/skills"
+cd "$T/work"
+claude --strict-mcp-config --plugin-dir "$T/wrap/ref-docs" --settings "{\"permissions\":{\"additionalDirectories\":[\"$T/docs\",\"$T/wrap\"]}}"
+```
+
+1. `work` の信頼の確認に答えた後、`Adding a new directory:` の確認が出ない。
+2. `/ref-check` で、許可の確認が出ずに `REF-OK` が返る（skill の読み込みと、skill の dir の file）。
+3. `docs` の中に file を作らせると、普通の編集の確認だけで書ける。
+4. 終わったら `$T` を消す。
 
 ## center の更新（GraphQL）
 
@@ -470,6 +514,7 @@ session（`session_create` で作った wrapper 経由の claude。config 由来
   - config 由来の project（`claude remote-control` 直起動）は `--settings` も `--mcp-config` も渡さず bantou の MCP が付かないので、allow も付けない。
   - 実機で session に permission の確認が出なくなるかは未検証。
 - wrapper との間は 1 行 1 JSON（wrapper の stdout: `started` / `output`（base64）/ `text`（制御文字を除いた文字列）/ `exit`、stdin: `input` / `resize` / `stop`）。session URL と接続状態は `text` の直近 16 KiB の窓に対して照合する（行単位ではない）。有効化確認への自動応答は `input`（`y\r`）。
+- 参照フォルダがあれば、`--settings` の `permissions.additionalDirectories` と `--plugin-dir` で渡す（「参照フォルダ（addDirs）」）。
 - `--settings` で center の statusLine を渡す（引数の順は `--mcp-config` の後、`--continue` の前）。利用者の statusLine 設定より center のものが優先される（「context 使用量」の「statusLine 方式」）。
 - 停止は wrapper へ `stop` を送って待ち、`stopGraceMs` 内に終わらなければ SIGKILL。
 

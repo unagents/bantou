@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createCore, type CoreEvent } from "../src/core.js";
 import { createInputLock } from "../src/input-lock.js";
+import { createReferencePlugins } from "../src/reference-plugins.js";
 import { createRemoteControlSupervisor, redactSessionArgs, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
 import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/claude-parent-env.js";
 import { createSessionTokens } from "../src/session-auth.js";
@@ -100,7 +101,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-function make(opts: { mcpUrl?: string | null; configPath?: string; logs?: string[]; instructions?: string; addDirs?: string[]; outputStyle?: string; path?: string; system?: string; memory?: Record<string, unknown>; realSystem?: boolean; memoryOf?: (name: string) => Record<string, unknown> | undefined } = {}) {
+function make(opts: { mcpUrl?: string | null; configPath?: string; logs?: string[]; instructions?: string; addDirs?: string[]; referencePlugins?: string; outputStyle?: string; path?: string; system?: string; memory?: Record<string, unknown>; realSystem?: boolean; memoryOf?: (name: string) => Record<string, unknown> | undefined } = {}) {
   const core = createCore();
   const tokens = createSessionTokens();
   const url = opts.mcpUrl === undefined ? "http://127.0.0.1:4567/mcp/session" : opts.mcpUrl;
@@ -110,6 +111,7 @@ function make(opts: { mcpUrl?: string | null; configPath?: string; logs?: string
     log: (m) => void opts.logs?.push(m),
     spawnImpl,
     ...(opts.memoryOf ? { memoryOf: opts.memoryOf } : {}),
+    ...(opts.referencePlugins ? { referencePlugins: createReferencePlugins(opts.referencePlugins, (m) => void opts.logs?.push(m)) } : {}),
     wrapper: { core, tokens, path: "/fake/bantou-pty-wrapper", mcpUrl: () => url, statusLineSelf: ["/fake/bantou-center"] },
     ...(opts.realSystem ? { systemInstructions: { build: (ctx: { session: string; memory?: boolean; coordinator?: boolean }) => buildSystemInstructions(ctx), labels: (ctx: { session: string; memory?: boolean; coordinator?: boolean }) => applicableParts(ctx).map(partLabel) } } : {}),
     ...(opts.system !== undefined ? { systemInstructions: { build: ({ session }: { session: string }) => opts.system!.replace("{session}", session), labels: ["t@1"] } } : {}),
@@ -216,32 +218,77 @@ test("wrapper 起動: --continue が失敗して素の起動へ fallback して�
   await sup.shutdown();
 });
 
-test("buildWrapperArgs: addDirs は --add-dir <path> を 1 つずつ、--append-system-prompt の後・--mcp-config の前。空・未指定は付けない", () => {
+test("buildWrapperArgs: pluginDirs は --plugin-dir <path> を 1 つずつ、--append-system-prompt の後・--mcp-config の前。空・未指定は付けない", () => {
   const base = { claudePath: "c", name: "n", permissionMode: "auto", mcpConfig: "{}", resume: false };
-  const a = buildWrapperArgs({ ...base, appendSystemPrompt: "x", addDirs: ["/d one", "/d2"] });
-  const i = a.indexOf("--add-dir");
-  assert.deepEqual(a.slice(i, i + 4), ["--add-dir", "/d one", "--add-dir", "/d2"]);
+  const a = buildWrapperArgs({ ...base, appendSystemPrompt: "x", pluginDirs: ["/p one", "/p2"] });
+  const i = a.indexOf("--plugin-dir");
+  assert.deepEqual(a.slice(i, i + 4), ["--plugin-dir", "/p one", "--plugin-dir", "/p2"]);
   assert.ok(a.indexOf("--append-system-prompt") < i && i < a.indexOf("--mcp-config"));
-  assert.ok(!buildWrapperArgs({ ...base, addDirs: [] }).includes("--add-dir"));
-  assert.ok(!buildWrapperArgs(base).includes("--add-dir"));
+  assert.ok(!buildWrapperArgs({ ...base, pluginDirs: [] }).includes("--plugin-dir"));
+  assert.ok(!buildWrapperArgs(base).includes("--plugin-dir"));
 });
 
-test("wrapper 起動: addDirs は --add-dir で付き、setAddDirs は次の起動（再起動・resume）から効く", async () => {
+type LaunchSettings = { permissions: { allow: string[]; additionalDirectories?: string[] } } & Record<string, unknown>;
+const launchSettings = (args: string[]): LaunchSettings => JSON.parse(valueOf(args, "--settings")!) as LaunchSettings;
+const pluginDirsOf = (args: string[]): string[] => args.flatMap((a, i) => (a === "--plugin-dir" ? [args[i + 1]] : []));
+
+test("wrapper 起動: 参照フォルダは --settings の permissions.additionalDirectories で付き（--add-dir は無い）、setAddDirs は次の起動（再起動・resume）から効く。他の settings は変わらない", async () => {
   const { sup } = make({ addDirs: ["/ref/a"] });
   await sup.start("pm1");
-  const dirsOf = (args: string[]) => args.flatMap((a, i) => (a === "--add-dir" ? [args[i + 1]] : []));
-  assert.deepEqual(dirsOf(launches[0].args), ["/ref/a"]);
-  assert.deepEqual(dirsOf(sup.status("pm1").args!), ["/ref/a"]); // 本文の伏せ字は不要（path は status に出る）
+  assert.deepEqual(launchSettings(launches[0].args).permissions.additionalDirectories, ["/ref/a"]);
   sup.setAddDirs("pm1", ["/ref/b", "/ref/c"]);
-  assert.deepEqual(dirsOf(sup.status("pm1").args!), ["/ref/a"]); // 動いている間は変わらない
+  assert.deepEqual(launchSettings(sup.status("pm1").args!).permissions.additionalDirectories, ["/ref/a"]); // 動いている間は変わらない
   await sup.stop("pm1");
   await sup.start("pm1", { resume: true });
-  assert.deepEqual(dirsOf(launches[1].args), ["/ref/b", "/ref/c"]);
+  assert.deepEqual(launchSettings(launches[1].args).permissions.additionalDirectories, ["/ref/b", "/ref/c"]);
   assert.ok(launches[1].args.includes("--continue"));
   sup.setAddDirs("pm1", []);
   await sup.stop("pm1");
   await sup.start("pm1");
-  assert.ok(!launches[2].args.includes("--add-dir"));
+  const none = launchSettings(launches[2].args);
+  assert.ok(!("additionalDirectories" in none.permissions)); // 無い時は項目ごと付けない
+  // 参照フォルダの有無で変わるのは additionalDirectories だけ
+  const { additionalDirectories: _, ...permissions } = launchSettings(launches[0].args).permissions;
+  assert.deepEqual({ ...launchSettings(launches[0].args), permissions }, none);
+  for (const key of ["statusLine", "hooks"]) assert.ok(key in none, key);
+  for (const l of launches) assert.ok(!l.args.includes("--add-dir"));
+  await sup.stop("pm1");
+});
+
+test("wrapper 起動: 参照フォルダの .claude は --plugin-dir で渡し、置き場も additionalDirectories の最後に入れる。--continue でも同じ path。remove で片付け、参照フォルダは残る", async () => {
+  const [a, b, work, root] = ["a", "b", "work", "reference-plugins"].map((p) => join(dir, p));
+  await mkdir(join(a, ".claude", "skills", "s"), { recursive: true });
+  await writeFile(join(a, ".claude", "skills", "s", "SKILL.md"), "x");
+  await mkdir(b);
+  await mkdir(work);
+  const logs: string[] = [];
+  const { sup } = make({ addDirs: [a, b], path: work, logs, referencePlugins: root });
+  await sup.start("pm1");
+  assert.deepEqual(pluginDirsOf(launches[0].args), [join(root, "pm1", "ref-a")]); // b には .claude が無い
+  assert.deepEqual(launchSettings(launches[0].args).permissions.additionalDirectories, [a, b, join(root, "pm1")]);
+  await sup.stop("pm1");
+  await sup.start("pm1", { resume: true });
+  assert.deepEqual(pluginDirsOf(launches[1].args), pluginDirsOf(launches[0].args));
+  assert.deepEqual(await readdir(work), []);
+  await sup.remove("pm1");
+  assert.deepEqual(await readdir(root), []);
+  assert.equal(await readFile(join(a, ".claude", "skills", "s", "SKILL.md"), "utf8"), "x");
+  assert.deepEqual(logs.filter((l) => l.includes("plugin の")), []);
+});
+
+test("wrapper 起動: plugin の置き場が作れない時も起動する。additionalDirectories は付き、--plugin-dir は無く、log に理由が 1 行", async () => {
+  const a = join(dir, "a");
+  await mkdir(join(a, ".claude", "skills"), { recursive: true });
+  await writeFile(join(dir, "file"), "");
+  const logs: string[] = [];
+  const { sup } = make({ addDirs: [a], logs, referencePlugins: join(dir, "file", "reference-plugins") });
+  await sup.start("pm1");
+  assert.equal(launches.length, 1);
+  assert.deepEqual(pluginDirsOf(launches[0].args), []);
+  assert.deepEqual(launchSettings(launches[0].args).permissions.additionalDirectories, [a]);
+  const lines = logs.filter((l) => l.includes("plugin の置き場を作れない"));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /project=pm1 ENOTDIR/);
   await sup.stop("pm1");
 });
 
