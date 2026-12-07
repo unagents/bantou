@@ -17,6 +17,8 @@ import type { ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
+import { agentAvailability, CLAUDE_CAPABILITIES, DEFAULT_AGENT } from "./agents/registry.js";
+import type { AgentCapabilities } from "./agents/types.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -36,6 +38,15 @@ export interface SavedSession {
    * 眠りは center の再起動をまたぐので、リセッションの印（process 内）と違い、保存した記録に持つ。
    */
   sleepHandoff?: SleepHandoffRef;
+  /**
+   * エージェントの種類（無い = claude。claude の記録には書かない）。claude 以外の session は sessions.json でなく agent-sessions.json に置く
+   * （前の版の center は sessions.json の全件を claude として起こすので、claude 以外をそこに置くと前の版に戻した時に誤って起こされる）。
+   */
+  agent?: string;
+  /** エージェントごとの設定（中身は部品が決める。本体は解釈しない）。 */
+  agentConfig?: Record<string, unknown>;
+  /** 会話の id（部品が知らせた物。無ければ「その dir の直近」）。 */
+  conversationId?: string;
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -77,6 +88,10 @@ export interface SessionInfo {
   auth: RcStatus["auth"];
   loginUrl: string | null;
   loginError: string | null;
+  /** エージェントの種類（claude など）。 */
+  agent: string;
+  /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
+  capabilities: AgentCapabilities | null;
 }
 
 export const sessionCreateSchema = {
@@ -106,7 +121,7 @@ export interface SessionManager {
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -158,6 +173,8 @@ export function createSessionManager(opts: {
   config: Config;
   supervisor: RemoteControlSupervisor;
   store: JsonListStore<SavedSession>;
+  /** claude 以外の session の保存先（agent-sessions.json）。省略時は読まない。この版の center が使えないエージェントの記録は起こさず、書き換えもしない。 */
+  agentStore?: JsonListStore<SavedSession>;
   /** center 共通の設定の保存先（center-settings.json）。省略時は共通の設定なし（更新は保存されない）。 */
   centerStore?: JsonObjectStore<ProjectSettings>;
   /**
@@ -227,6 +244,9 @@ export function createSessionManager(opts: {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
   const saved = new Map<string, SavedSession>();
+  /** この版の center が使えないエージェントの session の記録（起こさない・消さない。一覧には出す）。mainFile = sessions.json にあった物（保存の時はそこへ戻す）。 */
+  const foreign = new Map<string, SavedSession>();
+  const foreignInMain = new Set<string>();
   /** center 共通の設定（restore で読む）。 */
   let common: ProjectSettings = {};
   /** 同時の create / delete を直列にする（重複判定と保存を競合させない）。 */
@@ -277,7 +297,7 @@ export function createSessionManager(opts: {
   /** 記録を保存する。adopt = 先に設定 file の mcpServers / memory を写す（更新の保存では、更新の前に写してから false で呼ぶ）。 */
   const persist = (adopt = true): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
-    return store.save([...saved.values()]);
+    return store.save([...saved.values(), ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))]);
   };
 
   /** 設定の更新の memory・mcpServers の検査（誤りなら投げる。値は出さない）。 */
@@ -305,6 +325,33 @@ export function createSessionManager(opts: {
     auth: s.auth,
     loginUrl: s.loginUrl,
     loginError: s.loginError,
+    agent: saved.get(s.project)?.agent ?? DEFAULT_AGENT,
+    capabilities: CLAUDE_CAPABILITIES,
+  });
+
+  /** 使えないエージェントの session の一覧用の形（起動していない。理由を lastError に入れる）。 */
+  const foreignInfo = (r: SavedSession): SessionInfo => ({
+    name: r.name,
+    path: r.path,
+    state: "stopped",
+    sleeping: r.sleeping === true,
+    pid: null,
+    sessionUrl: null,
+    startedAt: null,
+    source: "session",
+    lastError: agentAvailability(r.agent ?? DEFAULT_AGENT).reason ?? `使えないエージェント: ${r.agent}`,
+    contextUsage: null,
+    activity: "unknown",
+    activityAt: null,
+    background: { subagents: 0, tasks: 0 },
+    remote: { running: 0, waitingReply: 0 },
+    inputLocked: false,
+    instructions: false,
+    auth: "ok",
+    loginUrl: null,
+    loginError: null,
+    agent: r.agent ?? DEFAULT_AGENT,
+    capabilities: null,
   });
 
   const toProject = (s: SavedSession): ProjectConfig =>
@@ -681,7 +728,20 @@ export function createSessionManager(opts: {
         common = readCenterSettings(rawCommon);
         if (Object.keys(common).length) log(`center 共通の設定を読んだ (項目: ${Object.keys(common).join(",")})`);
       }
+      const agentList = opts.agentStore ? await opts.agentStore.load() : [];
+      // claude 以外の記録: この版で使えない物は起こさず、消さず、一覧に出す（使える物はまだ無い）
+      const holdForeign = (s: SavedSession, inMain: boolean): boolean => {
+        const agent = s.agent ?? DEFAULT_AGENT;
+        if (inMain && agent === DEFAULT_AGENT) return false;
+        if (typeof s.name !== "string" || foreign.has(s.name)) return true;
+        foreign.set(s.name, s);
+        if (inMain) foreignInMain.add(s.name);
+        log(`session は使えないエージェントのまま保持（起こさない）: ${s.name} (${agent})`);
+        return true;
+      };
+      for (const s of agentList) holdForeign(s, false);
       for (const s of list) {
+        if (holdForeign(s, true)) continue;
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
           supervisor.add(toProject(s), { wrapper: true, ...instrOpt(s.settings) });
@@ -713,6 +773,10 @@ export function createSessionManager(opts: {
       serial(async () => {
         const { name } = input;
         if (!SESSION_NAME.test(name)) throw new Error("name は英数字と _ - のみ");
+        const agent = input.agent ?? DEFAULT_AGENT;
+        const av = agentAvailability(agent);
+        if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
+        if (foreign.has(name)) throw new Error(`name が既に使われている（使えないエージェントの session）: ${name}`);
         const existing = supervisor.list();
         if (existing.some((s) => s.project === name)) throw new Error(`name が既に使われている: ${name}`);
         let path = input.path;
@@ -1126,6 +1190,6 @@ export function createSessionManager(opts: {
         return info(await settle(name, st));
       }),
 
-    list: () => supervisor.list().map(info),
+    list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
 }

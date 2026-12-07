@@ -187,6 +187,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     contextUsage: (name) => contextUsage.get(name),
     supervisor,
     store: createJsonListStore(join(stateDir, "sessions.json"), log),
+    // claude 以外の session の置き場（前の版の center は読まない file。理由は sessions.ts の SavedSession.agent）
+    agentStore: createJsonListStore(join(stateDir, "agent-sessions.json"), log),
     centerStore: createJsonObjectStore(join(stateDir, "center-settings.json"), log),
     memoryFile,
     // 旧設定 mcp-connections.json（M1 の CLI が書いた物）は起動時に普通の設定へ移し、移せたら .migrated に退ける

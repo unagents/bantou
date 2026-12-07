@@ -2,29 +2,30 @@
 // (`packages/ui/types`). Pure (no Tauri / Nuxt import), so it is tested on its own. Document names follow
 // docs/design/center-graphql-server.md 3.1 / 3.2; fields follow packages/center/src/graphql/schema-*.ts.
 
-import type { CenterRcStatus, CenterServer, ProjectSettings, Session, SessionRemote } from "../types";
+import { ALL_SESSION_FIELDS, type SessionFieldSet } from "./session-fields-util";
+import type { CenterRcStatus, CenterServer, ProjectSettings, Session, SessionCapabilities, SessionRemote } from "../types";
 
 // -- fields ---------------------------------------------------------------------------------------------
 
 const ISSUE = "server remoteId lastOkAt at kind taskId detail";
 
-const sessionFields = (withInputLocked: boolean) => `name state sessionUrl source lastError path
+const CAPABILITIES_FIELDS = "label remoteUrl backgroundCount instructions";
+
+/** The Session fields to ask for; a group a center does not know is left out (see `session-fields-util.ts`). */
+export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name state sessionUrl source lastError path
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${withInputLocked ? " inputLocked" : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent capabilities { ${CAPABILITIES_FIELDS} }` : ""}`;
 
-export const SESSION_FIELDS = sessionFields(true);
-/** Without `inputLocked`: for a center older than the one that has it (its schema rejects the field, which fails the whole document). */
-export const SESSION_FIELDS_NO_LOCK = sessionFields(false);
-
+export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
 
 // -- query / mutation documents ---------------------------------------------------------------------------
 
-const qSessions = (f: string) => `query Sessions { sessions { reachable reason sessions { ${f} } } }`;
-export const Q_SESSIONS = qSessions(SESSION_FIELDS);
-export const Q_SESSIONS_NO_LOCK = qSessions(SESSION_FIELDS_NO_LOCK);
+export const qSessions = (f?: SessionFieldSet) => `query Sessions { sessions { reachable reason sessions { ${sessionFields(f)} } } }`;
+/** The agents the center can use (its own request: apart from the session list, so an older center's rejection of it touches nothing else). */
+export const Q_AGENTS = `query Agents { agents { id label available reason capabilities { ${CAPABILITIES_FIELDS} } } }`;
 export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title } }";
 /** Same without `title`: for a center older than the one that returns the title (its schema rejects the field, which fails the whole query). */
 export const Q_SESSION_CHANGES_NAMES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }";
@@ -38,16 +39,10 @@ export const Q_REMOTES = "query Remotes { remotes { remote_id session server sta
 export const Q_REMOTES_SERVERS = "query Servers { servers { name host protocol lastSeen } }";
 export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid sessionUrl restarts lastError } }";
 
-const mCreateSession = (f: string) => `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { ${f} } }`;
-export const M_CREATE_SESSION = mCreateSession(SESSION_FIELDS);
-export const M_CREATE_SESSION_NO_LOCK = mCreateSession(SESSION_FIELDS_NO_LOCK);
-const mUpdateSession = (f: string) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${f} } }`;
-export const M_UPDATE_SESSION = mUpdateSession(SESSION_FIELDS);
-export const M_UPDATE_SESSION_NO_LOCK = mUpdateSession(SESSION_FIELDS_NO_LOCK);
+export const mCreateSession = (f?: SessionFieldSet) => `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { ${sessionFields(f)} } }`;
+export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 export const M_SLEEP_SESSION = "mutation SleepSession($name: String!) { sleepSession(name: $name) { name state accepted sleeping pending } }";
-const mWakeSession = (f: string) => `mutation WakeSession($name: String!) { wakeSession(name: $name) { ${f} } }`;
-export const M_WAKE_SESSION = mWakeSession(SESSION_FIELDS);
-export const M_WAKE_SESSION_NO_LOCK = mWakeSession(SESSION_FIELDS_NO_LOCK);
+export const mWakeSession = (f?: SessionFieldSet) => `mutation WakeSession($name: String!) { wakeSession(name: $name) { ${sessionFields(f)} } }`;
 export const M_UPDATE_SESSION_SETTINGS = `mutation UpdateSessionSettings($name: String!, $settings: ProjectSettingsInput!) { updateSessionSettings(name: $name, settings: $settings) { ${SETTINGS_FIELDS} } }`;
 export const M_START_SESSION_LOGIN = "mutation StartSessionLogin($name: String!) { startSessionLogin(name: $name) { name loginUrl } }";
 export const M_SUBMIT_SESSION_LOGIN_CODE = "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error } }";
@@ -96,7 +91,9 @@ export function toSession(g: GqlSession): Session {
       }
     : null;
   // absent means false (a center older than `inputLocked`: the document was asked again without it)
-  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true } as Session;
+  // `agent` absent means claude (a center older than the agent adapters); `capabilities` absent / null = unknown or an agent this center cannot run
+  const a = g as { agent?: string; capabilities?: SessionCapabilities | null };
+  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true, agent: a.agent ?? "claude", capabilities: a.capabilities ?? null } as Session;
 }
 
 // `lastOkAt` is allowed to be null in the screens' type (none answered yet); the others are absent when not sent

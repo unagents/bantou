@@ -63,11 +63,11 @@ const notRunning = (): GraphQLError => new GraphQLError("session が実行中で
 export const mutationResolvers: Record<string, Resolver> = {
   createSession: (_p, args, { services }) =>
     run(async () => {
-      const { name, path, settings } = parse(
-        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional() },
+      const { name, path, settings, agent } = parse(
+        { name: sessionName, path: z.string().min(1).optional(), settings: projectSettingsPatchSchema.optional(), agent: z.string().min(1).optional() },
         dropNull(args),
       );
-      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}) });
+      return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}) });
     }),
 
   updateSession: (_p, args, { services }) =>

@@ -326,3 +326,41 @@ test("query terminalOutputSince: after より後のチャンク（base64）。�
     await h.close();
   }
 });
+
+test("query agents: center が使えるエージェントの一覧（今は claude だけ）。sessions とは別の要求", async () => {
+  const { h, q } = await boot();
+  try {
+    const r = await q("{agents{id label available reason capabilities{label remoteUrl backgroundCount instructions}}}");
+    assert.deepEqual(r.data, { agents: [{ id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch" } }] });
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessions: agent と capabilities が返る。使えないエージェントの session は capabilities が null で理由が lastError に出る。古い desktop の項目だけの問い合わせも通る", async () => {
+  const { h, q } = await boot({
+    sessions: {
+      list: () => [
+        session("a", { inputLocked: false, agent: "claude", capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch", conversationId: "caller-assigned" } }),
+        session("x", { inputLocked: false, agent: "codex", capabilities: null, state: "stopped", lastError: "この版の center では使えないエージェント: codex" }),
+      ],
+    },
+  });
+  try {
+    const r = await q("{sessions{sessions{name agent lastError capabilities{label remoteUrl backgroundCount instructions}}}}");
+    assert.equal(r.errors, undefined);
+    assert.deepEqual(r.data, {
+      sessions: {
+        sessions: [
+          { name: "a", agent: "claude", lastError: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, instructions: "every-launch" } },
+          { name: "x", agent: "codex", lastError: "この版の center では使えないエージェント: codex", capabilities: null },
+        ],
+      },
+    });
+    // 古い desktop（agent・capabilities を知らない問い合わせ）は今までどおり
+    const old = await q("{sessions{reachable sessions{name state inputLocked sleeping}}}");
+    assert.equal(old.errors, undefined);
+  } finally {
+    await h.close();
+  }
+});

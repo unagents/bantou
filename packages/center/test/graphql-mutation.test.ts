@@ -503,3 +503,17 @@ test("attachToSession: 20MB を超える bytes は resolver が断る（yoga の
     await rm(ws, { recursive: true, force: true });
   }
 });
+
+test("createSession: agent は任意。渡した時だけ sessions.create に届き、無ければ項目ごと渡さない（= claude）", async () => {
+  const t = await boot();
+  try {
+    const r = await t.call(`mutation{ a: createSession(name:"a", agent:"claude"){ name } b: createSession(name:"b"){ name } c: createSession(name:"c", agent:null){ name } }`);
+    assert.equal(r.errors, undefined);
+    const c = only(t.calls, "create");
+    assert.deepEqual(c[0][1], { name: "a", agent: "claude" });
+    assert.deepEqual(c[1][1], { name: "b" });
+    assert.deepEqual(c[2][1], { name: "c" });
+  } finally {
+    await t.close();
+  }
+});
