@@ -14,6 +14,8 @@ export const typeDefs = /* GraphQL */ `
   """ needs-input は GraphQL の名前に使えないので needs_input（内部の値は resolvers/enums.ts で写す）。 """
   enum SessionActivityState { working needs_input idle unknown }
   enum AuthState { ok login_required keychain_locked }
+  """ 再ログインの失敗の理由の種類（invalid_code = コード不正 / save_failed = ログインを保存できない / other）。 """
+  enum LoginFailureKind { invalid_code save_failed other }
   """ running = worker の ws の最後の書き込みから 60 秒以内 / stopped = 止まっている（60 秒無音）。remote_list の state と同じ 2 値。 """
   enum RemoteState { running stopped }
   enum RemoteIssueKind { failed no_result }
@@ -261,6 +263,8 @@ export const typeDefs = /* GraphQL */ `
     ok: Boolean!
     auth: AuthState!
     error: String
+    """ 失敗の理由の種類。ok の時は null。 """
+    reason: LoginFailureKind
   }
 
   """ 添付の保存結果（POST /sessions/<n>/attachments の 201。#7 の形が決まるまでの仮の形）。 """

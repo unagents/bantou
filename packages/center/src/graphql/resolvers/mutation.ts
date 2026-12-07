@@ -116,7 +116,9 @@ export const mutationResolvers: Record<string, Resolver> = {
     run(async () => {
       const { name, code } = parse({ name: sessionName, code: z.string().regex(LOGIN_CODE, "英数字と # _ - のみ（512 文字まで）") }, args);
       if (!services.login) throw new Error("再ログインは使えない（pty 入力が無い）");
-      return services.login.code(name, code);
+      const r = await services.login.code(name, code);
+      // GraphQL の enum の値は `_`（invalid_code / save_failed）。部品の種類は `-`
+      return { ...r, reason: r.reason === undefined || r.reason === null ? null : r.reason.replace("-", "_") };
     }),
 
   // 今の `rc_stop` → `rc_start(resume)` の 2 手と同じ（スリープ中は起こす）

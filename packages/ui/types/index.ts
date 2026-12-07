@@ -373,7 +373,11 @@ export interface CenterLoginCode {
   ok: boolean;
   auth: CenterAuthState;
   error: string | null;
+  /** Why it failed (null when `ok`). Absent on a center that does not return it: then compare `error`. */
+  reason?: CenterLoginFailureKind | null;
 }
+
+export type CenterLoginFailureKind = "invalid_code" | "save_failed" | "other";
 
 export type CenterUpdateState = "idle" | "checking" | "available" | "updating" | "succeeded" | "failed";
 export type CenterUpdateWorkingState = "working" | "needs_input" | "unknown" | "remote";

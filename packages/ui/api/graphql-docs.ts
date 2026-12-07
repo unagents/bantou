@@ -48,6 +48,8 @@ export const mWakeSession = (f?: SessionFieldSet) => `mutation WakeSession($name
 export const M_UPDATE_SESSION_SETTINGS = `mutation UpdateSessionSettings($name: String!, $settings: ProjectSettingsInput!) { updateSessionSettings(name: $name, settings: $settings) { ${SETTINGS_FIELDS} } }`;
 export const M_START_SESSION_LOGIN = "mutation StartSessionLogin($name: String!) { startSessionLogin(name: $name) { name loginUrl } }";
 export const M_SUBMIT_SESSION_LOGIN_CODE = "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error } }";
+/** Same with the failure kind. An older center rejects the field: `sessionLoginCode` then falls back to the document above. */
+export const M_SUBMIT_SESSION_LOGIN_CODE_KIND = "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error reason } }";
 export const M_RESTART_SESSION = "mutation RestartSession($name: String!) { restartSession(name: $name) }";
 export const M_TERMINAL_INPUT = "mutation TerminalInput($session: String!, $dataB64: String!) { terminalInput(session: $session, dataB64: $dataB64) }";
 export const M_TERMINAL_RESIZE = "mutation TerminalResize($session: String!, $cols: Int!, $rows: Int!) { terminalResize(session: $session, cols: $cols, rows: $rows) }";

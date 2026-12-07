@@ -79,7 +79,7 @@ async function boot(over: Partial<Record<string, unknown>> = {}, workspace?: str
   const remotes = { reply: rec("reply", async (i: unknown) => ({ ...(i as object), sent: true })) };
   const login = {
     start: rec("loginStart", async (n: unknown) => ({ name: n, loginUrl: "https://login.example/x" })),
-    code: rec("loginCode", async (n: unknown, c: unknown) => ({ name: n, ok: c === "good", auth: c === "good" ? "ok" : "login_required", error: c === "good" ? null : "Invalid code" })),
+    code: rec("loginCode", async (n: unknown, c: unknown) => ({ name: n, ok: c === "good", auth: c === "good" ? "ok" : "login_required", reason: c === "good" ? null : "invalid-code", error: c === "good" ? null : "Invalid code" })),
   };
   const services = {
     config,
@@ -298,9 +298,9 @@ test("startSessionLogin / submitSessionLoginCode: login に渡す。コード不
     assert.deepEqual(s.data!.startSessionLogin, { name: "a", loginUrl: "https://login.example/x" });
     const ok = await t.call(`mutation{ submitSessionLoginCode(name:"a", code:"good"){ ok auth error } }`);
     assert.deepEqual(ok.data!.submitSessionLoginCode, { ok: true, auth: "ok", error: null });
-    const ng = await t.call(`mutation{ submitSessionLoginCode(name:"a", code:"bad"){ ok auth error } }`);
+    const ng = await t.call(`mutation{ submitSessionLoginCode(name:"a", code:"bad"){ ok auth error reason } }`);
     assert.equal(ng.errors, undefined);
-    assert.deepEqual(ng.data!.submitSessionLoginCode, { ok: false, auth: "login_required", error: "Invalid code" });
+    assert.deepEqual(ng.data!.submitSessionLoginCode, { ok: false, auth: "login_required", error: "Invalid code", reason: "invalid_code" });
     // コードの形が違えば断る
     const bad = await t.call(`mutation{ submitSessionLoginCode(name:"a", code:"a b"){ ok } }`);
     assert.equal(bad.errors![0].extensions.code, "BAD_USER_INPUT");

@@ -90,7 +90,7 @@ test("code: コードと Enter を別々に打ち、成功（auth ok）で ok: t
   assert.deepEqual(inputs, ["AbC_-123#state", "\r"]);
   // 成功: supervisor が ok にし URL を消す
   Object.assign(map.get("pm1")!, { auth: "ok", loginUrl: null, loginError: null });
-  assert.deepEqual(await p, { name: "pm1", ok: true, auth: "ok", error: null });
+  assert.deepEqual(await p, { name: "pm1", ok: true, auth: "ok", error: null, reason: null });
 });
 
 test("code: Invalid code / keychain ロックは ok: false と理由。形式違いのコードと時間切れは投げる", async () => {
@@ -101,12 +101,12 @@ test("code: Invalid code / keychain ロックは ok: false と理由。形式違
   const bad = flow.code("pm1", "wrong#s");
   await new Promise((r) => setTimeout(r, 20));
   map.get("pm1")!.loginError = "Invalid code";
-  assert.deepEqual(await bad, { name: "pm1", ok: false, auth: "login_required", error: "Invalid code" });
+  assert.deepEqual(await bad, { name: "pm1", ok: false, auth: "login_required", error: "Invalid code", reason: "invalid-code" });
 
   const locked = flow.code("pm1", "right#s");
   await new Promise((r) => setTimeout(r, 20));
   Object.assign(map.get("pm1")!, { auth: "keychain_locked", loginError: "Couldn't save your login" });
-  assert.deepEqual(await locked, { name: "pm1", ok: false, auth: "keychain_locked", error: "Couldn't save your login" });
+  assert.deepEqual(await locked, { name: "pm1", ok: false, auth: "keychain_locked", error: "Couldn't save your login", reason: "save-failed" });
 
   await assert.rejects(flow.code("pm1", "a b"), /code は/);
   await assert.rejects(flow.code("pm1", ""), /code は/);

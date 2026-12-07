@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isSaveFailedText, loginFailureKind } from "../api/login-failure";
 import { openExternalUrl, sessionLogin, sessionLoginCode, sessionRestart } from "../api";
 import type { CenterAuthState } from "../types";
 
@@ -30,12 +31,7 @@ const codeError = computed(() => {
 
 /** The failure of this dialog's own last attempt (shown at once; the center's list catches up on the next read). */
 const lastFailure = ref<string | null>(null);
-const keychainLocked = computed(
-  () =>
-    props.auth === "keychain_locked" ||
-    props.loginError === "Couldn't save your login" ||
-    lastFailure.value === "Couldn't save your login",
-);
+const keychainLocked = computed(() => props.auth === "keychain_locked" || isSaveFailedText(props.loginError) || lastFailure.value === "save_failed");
 
 async function start() {
   step.value = "starting";
@@ -87,14 +83,15 @@ async function send() {
       return;
     }
     // Invalid code: the same URL is still usable, keep the code step. Keychain locked: start over after unlocking.
-    lastFailure.value = r.error;
+    const kind = loginFailureKind(r);
+    lastFailure.value = kind;
     actionError.value =
-      r.error === "Couldn't save your login"
+      kind === "save_failed"
         ? "ログインを保存できなかった。ホスト（center の Mac）の keychain を解錠してから、もう一度「ログイン URL を取得」から"
-        : r.error === "Invalid code"
+        : kind === "invalid_code"
           ? "コードが受け付けられなかった。ブラウザの表示を全部コピーして貼り直す"
           : (r.error ?? "ログインできなかった");
-    step.value = r.error === "Couldn't save your login" ? "idle" : "code";
+    step.value = kind === "save_failed" ? "idle" : "code";
   } catch (e) {
     actionError.value = String(e);
     step.value = "code";

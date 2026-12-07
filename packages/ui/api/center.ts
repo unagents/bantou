@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
@@ -93,7 +93,13 @@ export const sessionLogin = async (name: string): Promise<CenterLoginStart> =>
  * the login failed (`ok: false`, `error` says why); rejects only when the call itself failed (timeout, no pty).
  */
 export async function sessionLoginCode(name: string, code: string): Promise<CenterLoginCode> {
-  return (await graphql.request<{ submitSessionLoginCode: CenterLoginCode }>(M_SUBMIT_SESSION_LOGIN_CODE, { name, code })).submitSessionLoginCode;
+  try {
+    return (await graphql.request<{ submitSessionLoginCode: CenterLoginCode }>(M_SUBMIT_SESSION_LOGIN_CODE_KIND, { name, code })).submitSessionLoginCode;
+  } catch (e) {
+    // An older center rejects the `reason` field (validation error, nothing was run): ask again without it.
+    if (!/reason/.test(e instanceof Error ? e.message : String(e))) throw e;
+    return (await graphql.request<{ submitSessionLoginCode: CenterLoginCode }>(M_SUBMIT_SESSION_LOGIN_CODE, { name, code })).submitSessionLoginCode;
+  }
 }
 
 /** Stop the session's claude and start it again with `--continue` (`restartSession`). */
