@@ -339,6 +339,22 @@ test("peerMarkOf: since は全 peer の最新の登録時刻、同名 peer の i
   assert.equal(await n.link.peerMarkOf("pm1-cap"), null);
 });
 
+test("hasPeer: 同名の peer（自分は除く）が在れば true、無ければ false、列挙できなければ null", async () => {
+  const { link } = setup([
+    { id: "a", name: "pm1-cap" },
+    { id: "center-1", name: "pm2-cap" },
+  ]);
+  await link.connect();
+  assert.equal(await link.hasPeer("pm1-cap"), true);
+  assert.equal(await link.hasPeer("pm2-cap"), false, "自分（center の peer）は数えない");
+  assert.equal(await link.hasPeer("pm3-cap"), false);
+  await link.close();
+
+  const n = setup(null);
+  await n.link.connect();
+  assert.equal(await n.link.hasPeer("pm1-cap"), null);
+});
+
 test("close 後の送信は投げる", async () => {
   const { link } = setup();
   await link.connect();

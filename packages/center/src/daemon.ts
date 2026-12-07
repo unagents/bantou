@@ -197,6 +197,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     notifyServersChanged: (name, text) => link.notifyPeer(capSessionName(name), text),
     // スリープの出入りで messenger の身代わり peer を置く・外す（gate は sessions の後に作るので、呼ばれる時に参照する）
     onSleepChange: (name, sleeping) => sleepGate.sync(name, sleeping),
+    // 止めた claude の古い登録が broker から消えたか（sleep・restartFresh の後、身代わり・新しい claude の登録の前に待つ）
+    peerPresent: (name) => link.hasPeer(capSessionName(name)),
     // 引継ぎつきの眠りを新しい会話で起こす時: 起動の前に引継ぎを最初の入力で渡す印を付ける（失敗したら外す）。resession は後で作るので、呼ばれる時に参照する
     onWake: (name, handoff) => resession.armWake(name, handoff),
     onWakeAbort: (name) => resession.disarmWake(name),

@@ -42,6 +42,7 @@ function fakeLink() {
     bridgeLegacy: async () => {},
     connectKeeping: async () => {},
     peerMarkOf: async () => null,
+    hasPeer: async () => null,
     close: async () => {},
   };
   /** server からの center-info の聞き直しが届いた事にする。 */

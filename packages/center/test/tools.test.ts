@@ -46,6 +46,7 @@ async function connect(link: Partial<ServerLink> = {}, mgrs: { sessions?: Partia
     notifyPeer: async () => ({ ok: false, reason: "n/a" }),
     listServers: async () => [],
     peerMarkOf: async () => null,
+    hasPeer: async () => null,
     close: async () => {},
     ...link,
   };

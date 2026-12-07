@@ -225,6 +225,186 @@ test("delete: 眠っている session を消すと身代わりが外れる", asy
   assert.deepEqual(changes, ["pm1:true", "pm1:false"]);
 });
 
+// ---- 身代わりと本人の claude を broker に同じ名前で重ねて登録しない順（agent-messenger 0.14.0 の broker は同じ名前の登録を断る） ----
+
+/** onSleepChange(false)（身代わりを外す）を手で済ませられる setup。ev に onSleepChange と supervisor の呼びを順に残す。 */
+const setupGated = (extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) => {
+  const ev: string[] = [];
+  const releases: (() => void)[] = [];
+  const logs: string[] = [];
+  let callsRef: string[] = [];
+  let seenCalls = 0;
+  /** supervisor の呼びを ev へ写す（onSleepChange との前後が分かるように）。 */
+  const flush = (): void => {
+    for (; seenCalls < callsRef.length; seenCalls++) ev.push(callsRef[seenCalls]!);
+  };
+  const s = setup({
+    log: (m) => void logs.push(m),
+    onSleepChange: (n, sl) => {
+      flush();
+      ev.push(`${n}:${sl}`);
+      if (sl) return;
+      return new Promise<void>((r) => {
+        releases.push(() => {
+          flush();
+          ev.push(`released:${n}`);
+          r();
+        });
+      });
+    },
+    ...extra,
+  });
+  callsRef = s.calls;
+  return { ...s, ev, releases, logs, flush };
+};
+
+test("wake: 身代わりを外し終える（onSleepChange(false) の Promise が済む）までは supervisor.start を呼ばない", async () => {
+  const g = setupGated();
+  await g.mgr.create({ name: "pm1" });
+  await g.mgr.sleep("pm1");
+  const p = g.mgr.wake("pm1");
+  await tick();
+  assert.equal(g.releases.length, 1);
+  assert.ok(!g.calls.includes("start:pm1:resume"), "身代わりの close が終わる前に start しない");
+  g.releases[0]!();
+  await p;
+  g.flush();
+  assert.deepEqual(g.ev, ["add:pm1", "start:pm1", "stop:pm1", "pm1:true", "pm1:false", "released:pm1", "start:pm1:resume"]);
+});
+
+test("wake: 身代わりを外し終えるのを待つのは上限（standInTimeoutMs）まで。過ぎたら log に残して起動する", async () => {
+  const g = setupGated({ standInTimeoutMs: 30 });
+  await g.mgr.create({ name: "pm1" });
+  await g.mgr.sleep("pm1");
+  await g.mgr.wake("pm1"); // releases は呼ばない
+  assert.ok(g.calls.includes("start:pm1:resume"));
+  assert.ok(g.logs.some((l) => l.includes("身代わりを外し終えるのを待ち切れない")));
+});
+
+test("update（名前の変更）: 眠っていた session は、身代わりを外し終えるまで新しい名前の supervisor.start を呼ばない", async () => {
+  const g = setupGated();
+  await g.mgr.create({ name: "pm1" });
+  await g.mgr.sleep("pm1");
+  const p = g.mgr.update({ name: "pm1", newName: "pm2" });
+  await tick();
+  assert.equal(g.releases.length, 1);
+  assert.ok(!g.calls.includes("start:pm2:resume"), "身代わりの close が終わる前に start しない");
+  g.releases[0]!();
+  await p;
+  g.flush();
+  const i = g.ev.indexOf("released:pm1");
+  assert.ok(i >= 0 && g.ev.indexOf("start:pm2:resume") > i, g.ev.join(","));
+});
+
+test("restartFresh: 止めた後に身代わりを置き、外し終えてから新しい claude を start する（start の後に身代わりを外さない）", async () => {
+  const g = setupGated();
+  await g.mgr.create({ name: "pm1" });
+  const p = g.mgr.restartFresh("pm1");
+  await tick();
+  assert.equal(g.releases.length, 1);
+  assert.equal(g.calls.filter((c) => c === "start:pm1").length, 1, "身代わりが外れる前に新しい claude を start しない");
+  g.releases[0]!();
+  await p;
+  g.flush();
+  assert.deepEqual(g.ev, ["add:pm1", "start:pm1", "stop:pm1", "pm1:true", "pm1:false", "released:pm1", "start:pm1"]);
+});
+
+test("restartFresh: 新しい会話の起動に失敗しても、身代わりは start の前に外れている（後から置き直さない）", async () => {
+  const g = setupGated();
+  await g.mgr.create({ name: "pm1" });
+  const orig = g.sup.start.bind(g.sup);
+  g.sup.start = (async (n: string, o?: { resume?: boolean }) => {
+    if (!o?.resume) throw new Error("起動できない");
+    return orig(n, o);
+  }) as typeof g.sup.start;
+  const p = g.mgr.restartFresh("pm1");
+  await tick();
+  g.releases[0]!();
+  await assert.rejects(p, /起動できない/);
+  g.flush();
+  assert.deepEqual(g.ev.filter((e) => e.startsWith("pm1:") || e.startsWith("released:")), ["pm1:true", "pm1:false", "released:pm1"]);
+});
+
+test("sleep: 止めた claude の古い登録が broker から消えてから身代わりを置く", async () => {
+  const order: string[] = [];
+  let present = 3;
+  const g = setupGated({
+    peerPresent: async () => {
+      order.push(`present:${present > 0}`);
+      return present-- > 0;
+    },
+    peerGonePollMs: 5,
+  });
+  const orig = g.sup.stop.bind(g.sup);
+  g.sup.stop = (async (n: string) => {
+    order.push("stop");
+    return orig(n);
+  }) as typeof g.sup.stop;
+  await g.mgr.create({ name: "pm1" });
+  const prev = g.changes.length;
+  await g.mgr.sleep("pm1");
+  assert.equal(prev, 0);
+  assert.deepEqual(order, ["stop", "present:true", "present:true", "present:true", "present:false"]);
+  // 身代わり（onSleepChange true）は、消えたのを見た後
+  assert.deepEqual(g.ev.slice(-1), ["pm1:true"]);
+});
+
+test("sleep: 古い登録が消えなくても、上限（peerGoneTimeoutMs）で抜けて身代わりを置く（止まらない）", async () => {
+  let asked = 0;
+  const g = setupGated({
+    peerPresent: async () => {
+      asked++;
+      return true;
+    },
+    peerGoneTimeoutMs: 60,
+    peerGonePollMs: 10,
+  });
+  await g.mgr.create({ name: "pm1" });
+  const t0 = Date.now();
+  await g.mgr.sleep("pm1");
+  assert.ok(Date.now() - t0 < 2_000);
+  assert.ok(asked >= 2);
+  assert.ok(g.ev.includes("pm1:true"));
+  assert.ok(g.logs.some((l) => l.includes("古い登録が broker から消えない")));
+});
+
+test("sleep: 登録を調べられない（peerPresent が null・投げる）時は待たずに進む。peerPresent が返らない時も上限で抜ける", async () => {
+  const a = setupGated({ peerPresent: async () => null });
+  await a.mgr.create({ name: "pm1" });
+  await a.mgr.sleep("pm1");
+  assert.ok(a.ev.includes("pm1:true"));
+  const b = setupGated({ peerPresent: async () => { throw new Error("down"); } });
+  await b.mgr.create({ name: "pm1" });
+  await b.mgr.sleep("pm1");
+  assert.ok(b.ev.includes("pm1:true"));
+  const c = setupGated({ peerPresent: () => new Promise<boolean>(() => {}), peerGoneTimeoutMs: 40 });
+  await c.mgr.create({ name: "pm1" });
+  await c.mgr.sleep("pm1");
+  assert.ok(c.ev.includes("pm1:true"));
+});
+
+test("restartFresh: 止めた claude の古い登録が消えるのを待ち（上限で抜ける）、その後に身代わりを置き、外してから start する", async () => {
+  const order: string[] = [];
+  const g = setupGated({
+    peerPresent: async () => {
+      order.push("present");
+      return true;
+    },
+    peerGoneTimeoutMs: 50,
+    peerGonePollMs: 10,
+  });
+  await g.mgr.create({ name: "pm1" });
+  const p = g.mgr.restartFresh("pm1");
+  await tick(200);
+  assert.ok(order.length >= 2);
+  assert.equal(g.releases.length, 1, "上限で抜けて身代わりを置き、外しに入る");
+  g.releases[0]!();
+  await p;
+  g.flush();
+  assert.deepEqual(g.ev, ["add:pm1", "start:pm1", "stop:pm1", "pm1:true", "pm1:false", "released:pm1", "start:pm1"]);
+  assert.ok(g.logs.some((l) => l.includes("古い登録が broker から消えない")));
+});
+
 // ---- 身代わり peer（sleep-gate.ts） ----
 
 function fakeClient(opts: { failConnect?: () => boolean } = {}) {
@@ -612,6 +792,43 @@ test("gate: 他の経路で起きる時、身代わりが外れる間（close �
   assert.equal(delivered.length, 2);
   assert.match(delivered[0], /drained-1/);
   assert.match(delivered[1], /drained-2/);
+  await gate.close();
+});
+
+test("gate: sync(false) の Promise は身代わりの close（子 process の停止）が済むまで解けない。預かった message の受け渡しは待たない", async () => {
+  let finishClose!: () => void;
+  const fcs: ReturnType<typeof fakeClient>[] = [];
+  const gate = createSleepGate({
+    clientFactory: () => {
+      const fc = fakeClient();
+      const close = fc.client.close.bind(fc.client);
+      fc.client.close = async () => {
+        fc.emit({ from_name: "a", text: "drained" });
+        await new Promise<void>((r) => (finishClose = r));
+        await close();
+      };
+      fcs.push(fc);
+      return fc.client;
+    },
+    wake: async () => {},
+    // 起きた claude の peer はまだ居ない（受け渡しは再試行で待ち続ける）
+    deliver: async () => ({ ok: false, reason: "まだ居ない" }),
+    peerName: (n) => `${n}-cap`,
+    log: () => {},
+    deliverIntervalMs: 5,
+    deliverTimeoutMs: 200,
+  });
+  await gate.sync("pm1", true);
+  assert.equal(fcs[0].state.connected, true, "sync(true) の Promise は最初の登録の試みの後に解ける");
+  let done = false;
+  const p = gate.sync("pm1", false).then(() => void (done = true));
+  await tick();
+  assert.equal(done, false, "close が済むまで解けない");
+  finishClose();
+  await p;
+  assert.equal(fcs[0].state.closed, true);
+  // 外した後、もう一度 sync(false) しても即座に解ける
+  await gate.sync("pm1", false);
   await gate.close();
 });
 
