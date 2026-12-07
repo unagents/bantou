@@ -25,6 +25,8 @@ export type InputUnlockReason =
   | "removed"
   /** login が要る状態になった（login_required / keychain_locked）。 */
   | "login"
+  /** フォルダの信頼の確認の画面が出た（利用者の返事が要る。起動の指示は返事の後に送られる）。 */
+  | "trust"
   /** 呼び出し側が解いた（エージェントが動き始めた等）。 */
   | "released";
 

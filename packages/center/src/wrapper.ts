@@ -129,6 +129,8 @@ export function buildWrapperArgs(opts: {
   appendSystemPrompt?: string;
   /** claude の --add-dir に 1 つずつ渡す参照フォルダ（絶対パス）。空・未指定なら付けない。 */
   addDirs?: string[];
+  /** この起動で渡す指示。claude の引数の最後に `-- <指示文>` で足す（入力欄を通らない）。空・未指定なら付けない。 */
+  prompt?: string;
   cols?: number;
   rows?: number;
 }): string[] {
@@ -149,6 +151,8 @@ export function buildWrapperArgs(opts: {
     ...(opts.mcpConfig ? ["--mcp-config", opts.mcpConfig] : []),
     ...(opts.settings ? ["--settings", opts.settings] : []),
     ...(opts.resume ? ["--continue"] : []),
+    // wrapper（Rust の parse_args）は最初の `--` 以降をそのまま program に渡すので、claude 側の `--` はここで衝突しない
+    ...(opts.prompt ? ["--", opts.prompt] : []),
   ];
 }
 

@@ -26,6 +26,7 @@ import {
   TEXT_WINDOW,
   windowConnected,
 } from "./wrapper.js";
+import { canPassPromptAsArg, snapshotTranscripts, transcriptDir, TRUST_PROMPT_DROPS, TRUST_PROMPT_TEXT, watchPromptSent, type PromptWatch } from "./startup-prompt.js";
 import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "./output-style.js";
 import { MCP_KEY_ENV_PREFIX, MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
@@ -100,9 +101,11 @@ function redactMcpConfig(value: string): string {
   }
 }
 
-/** status / log 用の引数列。`--append-system-prompt` は「<N 文字>」、`--mcp-config` は接続の名前だけに置き換える。 */
+/** status / log 用の引数列。`--append-system-prompt` と起動の指示（2 つ目の `--` の次）は「<N 文字>」、`--mcp-config` は接続の名前だけに置き換える。 */
 export function redactSessionArgs(args: string[]): string[] {
   const out = [...args];
+  const dashes = out.flatMap((a, i) => (a === "--" ? [i] : []));
+  if (dashes.length >= 2 && dashes[1] + 1 < out.length) out[dashes[1] + 1] = `<${out[dashes[1] + 1].length} 文字>`;
   for (let i = 0; i + 1 < out.length; i++) {
     if (out[i] === "--append-system-prompt") out[i + 1] = `<${out[i + 1].length} 文字>`;
     else if (out[i] === "--mcp-config") out[i + 1] = redactMcpConfig(out[i + 1]);
@@ -134,8 +137,12 @@ export interface RemoteControlSupervisor {
   /**
    * 起動する。resume: true なら `--continue` で前回の会話に復帰を試み、接続前に早期終了したら素の起動へ fallback する
    * （claude は約 4 時間以内の記録が無いと --continue で error exit する）。
+   * prompt: この起動で渡す指示（wrapper 起動のみ。claude の引数の最後に `-- <指示文>`）。この 1 回の起こしだけ有効で、
+   * --continue の失敗で素の起動へ切り替わる時は（まだ送られていなければ）引き継ぐ。自動の再起動・次の start には付かない。
+   * 本文は status・log・error に出さない。引数で渡せない長さ（canPassPromptAsArg）の時は起動せず error にする。
+   * 渡した指示が送られた（transcript に書かれた）と知ると、inputLock を "released" で解く。
    */
-  start(project: string, opts?: { resume?: boolean }): Promise<RcStatus>;
+  start(project: string, opts?: { resume?: boolean; prompt?: string }): Promise<RcStatus>;
   /**
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
@@ -323,6 +330,8 @@ interface Entry {
   outputStyle: string;
   /** 外部記憶（session の値か共通の値）。あれば起動のたびに --mcp-config に memory を足す（headers・env の値は env BANTOU_MEMORY_SECRET_n で渡す）。 */
   memory: MemorySetting | null;
+  /** この起こしの起動の指示の検知。止めるのは、見つかった・子の終了・stop・次の launch。 */
+  promptWatch: PromptWatch | null;
 }
 
 /** wrapper 経由の起動に必要なもの。 */
@@ -397,7 +406,10 @@ export function createRemoteControlSupervisor(opts: {
   serversOf?: (name: string) => string[] | undefined;
   /** 認証状態（auth / loginUrl / loginError）が変わった時の通知。 */
   onAuthChange?: (project: string, status: RcStatus) => void;
-  /** 起動直後の入力の停止（input-lock）。claude の終了・error・停止・削除・login が要る状態で解く。--continue の失敗で素の起動へ切り替える時は解かず、60 秒を数え直す。省略時は何もしない。 */
+  /**
+   * 起動直後の入力の停止（input-lock）。claude の終了・error・停止・削除・login が要る状態・起動の指示が送られた（released）・
+   * 信頼の確認の画面が出た（trust）で解く。--continue の失敗で素の起動へ切り替える時は解かず、60 秒を数え直す。省略時は何もしない。
+   */
   inputLock?: Pick<InputLock, "unlock" | "rearm">;
 }): RemoteControlSupervisor {
   const { config, log } = opts;
@@ -442,6 +454,7 @@ export function createRemoteControlSupervisor(opts: {
       addDirs,
       outputStyle,
       memory,
+      promptWatch: null,
   });
   for (const p of config.projects) entries.set(p.name, newEntry(p));
 
@@ -483,8 +496,14 @@ export function createRemoteControlSupervisor(opts: {
   };
 
   /** 子プロセスを 1 本起動して監視を付ける。 */
-  const launch = (e: Entry, useContinue: boolean, fallback = false): void => {
+  const launch = (e: Entry, useContinue: boolean, fallback = false, prompt = ""): void => {
     const name = e.project.name;
+    e.promptWatch?.stop();
+    e.promptWatch = null;
+    // 起動の指示は wrapper 起動だけ。remote-control の起動は指示を受けない
+    if (!e.wrapper) prompt = "";
+    /** 起動の指示の本文は status・log・error に出さない（長さだけ）。 */
+    const scrub = (t: string): string => (prompt ? t.split(prompt).join(`<${prompt.length} 文字>`) : t);
     const rc = currentRc(name);
     const wd = e.wrapper ? opts.wrapper : undefined;
     // 外部記憶は起動のたびに取り直す（CLI で変えた設定が次の起動から効く）。取れなければ add / setMemory の値
@@ -569,6 +588,7 @@ export function createRemoteControlSupervisor(opts: {
         mcpConfig: mcpConfigJson(mcpUrl, name, mem?.entry, mcp?.servers),
         settings: Object.keys(settings).length ? JSON.stringify(settings) : null,
         resume: useContinue,
+        ...(prompt ? { prompt } : {}),
         ...(rc.model ? { model: rc.model } : {}),
         ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
         ...(e.addDirs.length ? { addDirs: e.addDirs } : {}),
@@ -590,6 +610,14 @@ export function createRemoteControlSupervisor(opts: {
     const shownArgs = redactSessionArgs(args);
     e.stopRequested = false;
     const gen = ++e.gen;
+    if (prompt && !canPassPromptAsArg(prompt)) {
+      wd?.tokens.revoke(name);
+      e.status.state = "error";
+      e.status.lastError = `起動失敗: 起動の指示が長すぎて引数で渡せない（${Buffer.byteLength(prompt, "utf8")} byte）`;
+      opts.inputLock?.unlock(name, "error");
+      log(`remote-control 起動失敗（起動の指示が長すぎる）: project=${name} bytes=${Buffer.byteLength(prompt, "utf8")}`);
+      return;
+    }
     e.status = {
       ...e.status,
       state: "starting",
@@ -610,13 +638,14 @@ export function createRemoteControlSupervisor(opts: {
     logStream.on("error", (err) => log(`ログ書込失敗: project=${name} ${err.message}`));
     e.logStream = logStream;
 
+    const promptBefore = prompt ? snapshotTranscripts(transcriptDir(e.project.path, env)) : new Map<string, number>();
     let child: ChildLike;
     try {
       child = spawnImpl(command, args, { cwd: e.project.path, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
     } catch (err) {
       wd?.tokens.revoke(name);
       e.status.state = "error";
-      e.status.lastError = `起動失敗: ${(err as Error).message}`;
+      e.status.lastError = scrub(`起動失敗: ${(err as Error).message}`);
       opts.inputLock?.unlock(name, "error");
       logStream.end();
       e.logStream = null;
@@ -624,6 +653,22 @@ export function createRemoteControlSupervisor(opts: {
       return;
     }
     e.child = child;
+    // 渡した指示が transcript に書かれたら「動き始めた」。起こす直前の file の大きさを控え、増えた分だけ読む
+    let promptSeen = false;
+    const promptPending = (): boolean => prompt !== "" && !promptSeen && e.gen === gen;
+    if (prompt) {
+      const tDir = transcriptDir(e.project.path, env);
+      e.promptWatch = watchPromptSent({
+        dir: tDir,
+        prompt,
+        before: promptBefore,
+        onSeen: () => {
+          promptSeen = true;
+          e.promptWatch = null;
+          if (e.gen === gen) opts.inputLock?.unlock(name, "released");
+        },
+      });
+    }
     e.status.pid = child.pid ?? null;
     log(`remote-control 起動: project=${name} pid=${child.pid ?? "?"} args=${shownArgs.join(" ")}`);
 
@@ -688,6 +733,17 @@ export function createRemoteControlSupervisor(opts: {
       // 認証文言・認証 URL の照合窓。一致したら捨てる（TUI の再描画で同じ文言が繰り返し流れても一度だけ反応する）
       let authTail = "";
       let urlTail = "";
+      // フォルダの信頼の確認の画面。起動してから指示が送られるまでの間だけ見る（会話の中の同じ文で反応しない）
+      let trustTail = "";
+      const watchTrust = (text: string): void => {
+        if (!promptPending()) return;
+        const hay = (trustTail + text).replace(/\s+/g, "");
+        trustTail = hay.slice(-AUTH_TAIL);
+        if (fuzzyIndexOf(hay, TRUST_PROMPT_TEXT, TRUST_PROMPT_DROPS) >= 0) {
+          trustTail = "";
+          opts.inputLock?.unlock(name, "trust");
+        }
+      };
       const watchAuth = (text: string): void => {
         // 照合は「残していた尾 + 今回の text」全体に対して行う（text が窓より大きい時に先頭を落とさない）
         const ev = detectAuthEvent(authTail + text);
@@ -713,6 +769,7 @@ export function createRemoteControlSupervisor(opts: {
         const tail = text.split("\n").map((l) => l.trim()).filter(Boolean).pop();
         if (tail) lastLine = tail.slice(0, 300);
         watchAuth(text);
+        watchTrust(text);
         win = (win + text).slice(-TEXT_WINDOW);
         if (rc.autoConsent && !wconsent && win.includes(CONSENT_PROMPT)) {
           wconsent = true;
@@ -768,6 +825,10 @@ export function createRemoteControlSupervisor(opts: {
       if (done) return false;
       done = true;
       if (e.gen === gen) {
+        e.promptWatch?.stop();
+        e.promptWatch = null;
+      }
+      if (e.gen === gen) {
         e.child = null;
         e.status.pid = null;
         if (wd) {
@@ -799,7 +860,7 @@ export function createRemoteControlSupervisor(opts: {
       closeLog();
       if (e.gen !== gen) return;
       e.status.state = "error";
-      e.status.lastError = `起動失敗: ${err.message}`;
+      e.status.lastError = scrub(`起動失敗: ${err.message}`);
       opts.inputLock?.unlock(name, "error");
       log(`remote-control エラー: project=${name} ${err.message}`);
     });
@@ -813,7 +874,7 @@ export function createRemoteControlSupervisor(opts: {
         return;
       }
       e.status.lastExit = { code, signal: signal ?? null, at: new Date().toISOString() };
-      if (!connectedSeen && !e.stopRequested && lastLine) e.status.lastError = `接続前に終了: ${lastLine}`;
+      if (!connectedSeen && !e.stopRequested && lastLine) e.status.lastError = scrub(`接続前に終了: ${lastLine}`);
       log(`remote-control 終了: project=${name} code=${code ?? "null"} signal=${signal ?? "null"}`);
       if (e.stopRequested) {
         e.status.state = "stopped";
@@ -824,7 +885,8 @@ export function createRemoteControlSupervisor(opts: {
         log(`--continue で復帰できず早期終了、素の起動へ fallback: project=${name}`);
         // 終了と見なさず、止めたまま 60 秒を数え直す
         opts.inputLock?.rearm(name);
-        launch(e, false);
+        // 起動の指示は、まだ送られていなければ引き継ぐ（送られた後は引き継がない）
+        launch(e, false, false, promptSeen ? "" : prompt);
         return;
       }
       opts.inputLock?.unlock(name, "exited");
@@ -875,7 +937,7 @@ export function createRemoteControlSupervisor(opts: {
 
   let closing = false;
 
-  const start = async (name: string, startOpts: { resume?: boolean } = {}): Promise<RcStatus> => {
+  const start = async (name: string, startOpts: { resume?: boolean; prompt?: string } = {}): Promise<RcStatus> => {
     const e = get(name);
     if (isActive(e) || closing) return snapshot(e);
     const stopSeq = e.stopSeq;
@@ -899,7 +961,7 @@ export function createRemoteControlSupervisor(opts: {
       return snapshot(e);
     }
     e.status.restarts = 0;
-    launch(e, startOpts.resume === true, startOpts.resume === true);
+    launch(e, startOpts.resume === true, startOpts.resume === true, startOpts.prompt ?? "");
     return snapshot(e);
   };
 
@@ -907,6 +969,8 @@ export function createRemoteControlSupervisor(opts: {
     const e = get(name);
     e.stopRequested = true;
     e.stopSeq++;
+    e.promptWatch?.stop();
+    e.promptWatch = null;
     opts.inputLock?.unlock(name, "stopped");
     if (e.timer) {
       clearTimeout(e.timer);
