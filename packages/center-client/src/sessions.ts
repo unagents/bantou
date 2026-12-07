@@ -110,6 +110,7 @@ export function parseSession(v: unknown): Session {
     loginUrl: optStr(v, "loginUrl"),
     loginError: optStr(v, "loginError"),
     sleeping: v.sleeping === true,
+    inputLocked: v.inputLocked === true,
   };
 }
 

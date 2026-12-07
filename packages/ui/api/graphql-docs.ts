@@ -8,17 +8,23 @@ import type { CenterRcStatus, CenterServer, ProjectSettings, Session, SessionRem
 
 const ISSUE = "server remoteId lastOkAt at kind taskId detail";
 
-export const SESSION_FIELDS = `name state sessionUrl source lastError path
+const sessionFields = (withInputLocked: boolean) => `name state sessionUrl source lastError path
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping`;
+  auth loginUrl loginError sleeping${withInputLocked ? " inputLocked" : ""}`;
+
+export const SESSION_FIELDS = sessionFields(true);
+/** Without `inputLocked`: for a center older than the one that has it (its schema rejects the field, which fails the whole document). */
+export const SESSION_FIELDS_NO_LOCK = sessionFields(false);
 
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
 
 // -- query / mutation documents ---------------------------------------------------------------------------
 
-export const Q_SESSIONS = `query Sessions { sessions { reachable reason sessions { ${SESSION_FIELDS} } } }`;
+const qSessions = (f: string) => `query Sessions { sessions { reachable reason sessions { ${f} } } }`;
+export const Q_SESSIONS = qSessions(SESSION_FIELDS);
+export const Q_SESSIONS_NO_LOCK = qSessions(SESSION_FIELDS_NO_LOCK);
 export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title } }";
 /** Same without `title`: for a center older than the one that returns the title (its schema rejects the field, which fails the whole query). */
 export const Q_SESSION_CHANGES_NAMES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }";
@@ -32,10 +38,16 @@ export const Q_REMOTES = "query Remotes { remotes { remote_id session server sta
 export const Q_REMOTES_SERVERS = "query Servers { servers { name host protocol lastSeen } }";
 export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid sessionUrl restarts lastError } }";
 
-export const M_CREATE_SESSION = `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { ${SESSION_FIELDS} } }`;
-export const M_UPDATE_SESSION = `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${SESSION_FIELDS} } }`;
+const mCreateSession = (f: string) => `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput) { createSession(name: $name, path: $path, settings: $settings) { ${f} } }`;
+export const M_CREATE_SESSION = mCreateSession(SESSION_FIELDS);
+export const M_CREATE_SESSION_NO_LOCK = mCreateSession(SESSION_FIELDS_NO_LOCK);
+const mUpdateSession = (f: string) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${f} } }`;
+export const M_UPDATE_SESSION = mUpdateSession(SESSION_FIELDS);
+export const M_UPDATE_SESSION_NO_LOCK = mUpdateSession(SESSION_FIELDS_NO_LOCK);
 export const M_SLEEP_SESSION = "mutation SleepSession($name: String!) { sleepSession(name: $name) { name state accepted sleeping pending } }";
-export const M_WAKE_SESSION = `mutation WakeSession($name: String!) { wakeSession(name: $name) { ${SESSION_FIELDS} } }`;
+const mWakeSession = (f: string) => `mutation WakeSession($name: String!) { wakeSession(name: $name) { ${f} } }`;
+export const M_WAKE_SESSION = mWakeSession(SESSION_FIELDS);
+export const M_WAKE_SESSION_NO_LOCK = mWakeSession(SESSION_FIELDS_NO_LOCK);
 export const M_UPDATE_SESSION_SETTINGS = `mutation UpdateSessionSettings($name: String!, $settings: ProjectSettingsInput!) { updateSessionSettings(name: $name, settings: $settings) { ${SETTINGS_FIELDS} } }`;
 export const M_START_SESSION_LOGIN = "mutation StartSessionLogin($name: String!) { startSessionLogin(name: $name) { name loginUrl } }";
 export const M_SUBMIT_SESSION_LOGIN_CODE = "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error } }";
@@ -83,7 +95,8 @@ export function toSession(g: GqlSession): Session {
         ...(r.stopped ? { stopped: r.stopped.map(issue) } : {}),
       }
     : null;
-  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote } as Session;
+  // absent means false (a center older than `inputLocked`: the document was asked again without it)
+  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true } as Session;
 }
 
 // `lastOkAt` is allowed to be null in the screens' type (none answered yet); the others are absent when not sent

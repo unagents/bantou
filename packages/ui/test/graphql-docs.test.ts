@@ -92,3 +92,10 @@ describe("attachment helpers", () => {
     assert.equal(inputText(["/a/1.png", "/a/2.jpg"]), " /a/1.png /a/2.jpg ");
   });
 });
+
+describe("toSession inputLocked", () => {
+  test("a center answer without inputLocked (SESSION_FIELDS does not ask for it yet) is false; true stays true", () => {
+    assert.equal(toSession(base).inputLocked, false);
+    assert.equal(toSession({ ...base, inputLocked: true } as never).inputLocked, true);
+  });
+});

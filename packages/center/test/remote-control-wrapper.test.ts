@@ -7,6 +7,7 @@ import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createCore, type CoreEvent } from "../src/core.js";
+import { createInputLock } from "../src/input-lock.js";
 import { createRemoteControlSupervisor, redactSessionArgs, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
 import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/claude-parent-env.js";
 import { createSessionTokens } from "../src/session-auth.js";
@@ -1193,4 +1194,120 @@ test("wrapper 起動: center の env に在る Claude Code の親の session の
       else process.env[k] = v;
     }
   }
+});
+
+// ---- 起動直後の入力の停止（input-lock）を解く条件 ----
+
+function makeLocked() {
+  const lock = createInputLock({ log: () => {}, timeoutMs: 60_000, timers: { set: () => 0, clear: () => {} } });
+  const core = createCore();
+  const sup = createRemoteControlSupervisor({
+    config: cfg,
+    log: () => {},
+    spawnImpl,
+    inputLock: lock,
+    wrapper: { core, tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => null, statusLineSelf: ["/fake/bantou-center"] },
+  });
+  sup.add(project, { wrapper: true });
+  return { sup, lock };
+}
+
+test("入力の停止: claude が終了したら解ける（自動の再起動でも解ける）", async () => {
+  const { sup, lock } = makeLocked();
+  await sup.start("pm1");
+  lock.lock("pm1");
+  launches[0].child.text("/remote-control is active https://claude.ai/code/session_a\n");
+  await until(() => sup.status("pm1").state === "connected");
+  assert.equal(lock.isLocked("pm1"), true); // 接続しても解けない
+  launches[0].child.finish(1, null);
+  await until(() => launches.length === 2);
+  assert.equal(lock.isLocked("pm1"), false);
+  await sup.shutdown();
+});
+
+test("入力の停止: 再起動の上限で error になったら解ける", async () => {
+  const { sup, lock } = makeLocked();
+  await sup.start("pm1");
+  for (let i = 0; i < 3; i++) {
+    await until(() => launches.length === i + 1);
+    launches[i].child.text("/remote-control is active https://claude.ai/code/session_a\n");
+    await until(() => sup.status("pm1").state === "connected");
+    if (i === 2) lock.lock("pm1");
+    launches[i].child.finish(1, null);
+  }
+  await until(() => sup.status("pm1").state === "error");
+  assert.equal(lock.isLocked("pm1"), false);
+  await sup.shutdown();
+});
+
+test("入力の停止: 手で止めた（stop・眠る）と解け、project を外しても解ける", async () => {
+  const { sup, lock } = makeLocked();
+  await sup.start("pm1");
+  lock.lock("pm1");
+  await sup.stop("pm1");
+  assert.equal(lock.isLocked("pm1"), false);
+  sup.add({ ...project, name: "pm2", path: "/tmp/pm2" }, { wrapper: true });
+  lock.lock("pm2");
+  await sup.remove("pm2");
+  assert.equal(lock.isLocked("pm2"), false);
+});
+
+test("入力の停止: login が要る状態（login_required・keychain_locked）になったら解ける。ok への変化では解けない", async () => {
+  for (const [text, auth] of [["Please run /login\n", "login_required"], ["Couldn't save your login. If your Mac's keychain is locked\n", "keychain_locked"]] as const) {
+    launches.length = 0;
+    const { sup, lock } = makeLocked();
+    await sup.start("pm1");
+    lock.lock("pm1");
+    launches[0].child.text("Login successful\n");
+    await sleep(50);
+    assert.equal(lock.isLocked("pm1"), true);
+    launches[0].child.text(text);
+    await until(() => sup.status("pm1").auth === auth);
+    assert.equal(lock.isLocked("pm1"), false);
+    await sup.stop("pm1");
+  }
+});
+
+test("入力の停止: 起動に失敗（spawn の error）したら解ける", async () => {
+  const lock = createInputLock({ log: () => {}, timers: { set: () => 0, clear: () => {} } });
+  const sup = createRemoteControlSupervisor({
+    config: cfg,
+    log: () => {},
+    spawnImpl: () => {
+      throw new Error("boom");
+    },
+    inputLock: lock,
+    wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/w", mcpUrl: () => null, statusLineSelf: ["/fake/c"] },
+  });
+  sup.add(project, { wrapper: true });
+  lock.lock("pm1");
+  await sup.start("pm1");
+  assert.equal(sup.status("pm1").state, "error");
+  assert.equal(lock.isLocked("pm1"), false);
+});
+
+test("入力の停止: --continue が失敗して素の起動へ切り替わる時は解けず、60 秒を数え直す", async () => {
+  const rearmed: string[] = [];
+  const base = createInputLock({ log: () => {}, timers: { set: () => 0, clear: () => {} } });
+  const lock = { ...base, rearm: (n: string) => (rearmed.push(n), base.rearm(n)) };
+  const sup = createRemoteControlSupervisor({
+    config: cfg,
+    log: () => {},
+    spawnImpl,
+    inputLock: lock,
+    wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/w", mcpUrl: () => null, statusLineSelf: ["/fake/c"] },
+  });
+  sup.add(project, { wrapper: true });
+  await sup.start("pm1", { resume: true });
+  lock.lock("pm1");
+  launches[0].child.text("No conversation found to continue\n");
+  launches[0].child.finish(1, null);
+  await until(() => launches.length === 2);
+  assert.ok(!launches[1].args.includes("--continue"));
+  assert.equal(lock.isLocked("pm1"), true);
+  assert.deepEqual(rearmed, ["pm1"]);
+  // その後の素の起動が終了すれば解ける
+  launches[1].child.finish(1, null);
+  await until(() => !lock.isLocked("pm1"));
+  await sup.shutdown();
 });

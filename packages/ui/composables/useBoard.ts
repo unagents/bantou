@@ -49,6 +49,8 @@ export interface SessionGroup {
   sleepBlock: string | null;
   /** The claude's auth state as the center reports it (null: not reported). */
   auth: CenterAuthState | null;
+  /** The center holds the user's input right after the session was woken (the center's `inputLocked`; false on an older center). */
+  inputLocked: boolean;
   /** Why the last `/login` failed (center's `loginError`). */
   loginError: string | null;
   /** In-progress tasks (statuses between the first and the last). */
@@ -148,6 +150,7 @@ export function useBoard(dir: Ref<string | null>) {
           sleeping: false,
           sleepBlock: null,
           auth: null,
+          inputLocked: false,
           loginError: null,
           working: [],
           queued: [],
@@ -163,6 +166,7 @@ export function useBoard(dir: Ref<string | null>) {
       g.sleeping = r.sleeping === true;
       g.auth = r.auth ?? null;
       g.loginError = r.loginError ?? null;
+      g.inputLocked = r.inputLocked === true;
     }
     const reg = new Set(centerList.value.sessions.map((r) => r.name));
     // Only the center's sessions are rows; tags of other tasks are not sessions.

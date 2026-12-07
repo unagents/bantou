@@ -159,6 +159,12 @@ export class MockBantou {
   mcpKeysMinted = 0;
   /** The `kind` the center's answer to a request for an `mcp` key carries (`POST /auth/key` → `{ key, kind }`). null: none (a center before it); the host app then refuses the key. */
   mcpKeyAnswerKind: string | null = "mcp";
+  /** An older center: its Session has no `inputLocked`, so a document asking for it fails GraphQL validation as a whole. */
+  centerWithoutInputLock = false;
+  /** Session documents the mock was sent (operation name, and whether it asked for `inputLocked`), validation failures included. */
+  sessionDocs: { op: string; withLock: boolean }[] = [];
+  /** Inputs the mock center refused because the session's input is held. */
+  refusedInputs: string[] = [];
   /** The center has no approval ledger (a version before it): the documents fail GraphQL validation. */
   approvalsUnsupported = false;
   /** The center does not say the kind of the caller's key (`centerInfo.clientKind`, a version before it). */
@@ -265,7 +271,24 @@ export class MockBantou {
       loginUrl: (e.loginUrl as string | undefined) ?? null,
       loginError: (e.loginError as string | undefined) ?? null,
       sleeping: (e.sleeping as boolean | undefined) ?? false,
+      inputLocked: (e.inputLocked as boolean | undefined) ?? false,
     };
+  }
+
+  /** The center holds (or releases) the input of `name`. `notify` false: the screen is not told (the hold reached the center first). */
+  centerInputLock(name: string, locked: boolean, notify = true) {
+    const s = this.centerSessions.find((e) => e.name === name);
+    if (s) s.inputLocked = locked;
+    if (notify) this.centerSessionsChanged("changed", name);
+  }
+
+  /** The center's refusal of an input while the session's input is held (terminal auto-replies pass). */
+  private checkInputLock(session: string, dataB64: string) {
+    if (this.centerSessions.find((e) => e.name === session)?.inputLocked !== true) return;
+    const data = atob(dataB64);
+    if (/^(\x1b\[\?[0-9;]*c)+$/.test(data)) return;
+    this.refusedInputs.push(data);
+    throw new Error("center が指示を送っています。エージェントが動き始めると入力できます");
   }
 
   /** The center read an auth change from the session's pty: set it and report it like `GET /events` does. */
@@ -508,6 +531,7 @@ export class MockBantou {
   private gqlSession(s: unknown): unknown {
     const x = structuredClone(s) as Record<string, unknown>;
     if (x.activity === "needs-input") x.activity = "needs_input";
+    if (this.centerWithoutInputLock) delete x.inputLocked;
     return x;
   }
 
@@ -601,6 +625,7 @@ export class MockBantou {
         return { restartSession: true };
       }
       case "TerminalInput":
+        this.checkInputLock(v.session as string, v.dataB64 as string);
         await this.invoke("session_input", { session: v.session, dataB64: v.dataB64 });
         return { terminalInput: true };
       case "TerminalResize":
@@ -934,6 +959,10 @@ export class MockBantou {
           try {
             if (op === "SessionChanges" && this.centerWithoutChangeTitle && /\btitle\b/.test(query)) {
               throw new MockGqlError('Cannot query field "title" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
+            }
+            if (/\binputLocked\b/.test(query) || /\bsleeping\b/.test(query)) this.sessionDocs.push({ op, withLock: /\binputLocked\b/.test(query) });
+            if (this.centerWithoutInputLock && /\binputLocked\b/.test(query)) {
+              throw new MockGqlError('Cannot query field "inputLocked" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
             }
             result = { data: await this.graphqlOperation(op, variables ?? {}) };
           } catch (e) {

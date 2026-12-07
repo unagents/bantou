@@ -15,12 +15,18 @@ import {
 import { encodeBase64 } from "../composables/terminalBuffer";
 import { createTerminalSendQueue } from "../composables/terminalSendQueue";
 import { terminalKeyBytes } from "../composables/terminalKeys";
+// The terminal's auto-replies are picked out with the protocol package's pure function (the same one the center lets through
+// while input is held). Imported by path: it has no imports of its own, and the protocol package's `dist` is not built where the
+// desktop / web build runs, nor is the package a dependency of this layer.
+import { terminalAutoRepliesOf } from "../../protocol/src/terminal-auto-reply";
 import type { CenterAuthState } from "../types";
 
 const props = defineProps<{
   session: string;
   /** The claude's auth state as the center reports it (null / `ok`: nothing to show). */
   auth?: CenterAuthState | null;
+  /** The center holds the user's input right after the session was woken (the center's `inputLocked`). Auto-replies still go; nothing else does. */
+  inputLocked?: boolean;
 }>();
 const emit = defineEmits<{ relogin: [] }>();
 
@@ -41,7 +47,23 @@ let observer: ResizeObserver | null = null;
 let current: string | null = null;
 let composing = false; // IME composition in progress (compositionstart..end)
 
+// The center refused an input because it holds it (the lock reached the center before it reached this screen): not an error of
+// the terminal, the same meaning as the band. Shown until the lock is lifted or an input goes through.
+const LOCK_REFUSAL = "center が指示を送っています";
+const refused = ref(false);
+const locked = () => props.inputLocked === true;
+const loginNeeded = computed(() => props.auth === "login_required" || props.auth === "keychain_locked");
+const lockShown = computed(() => (props.inputLocked === true || refused.value) && !loginNeeded.value);
+watch(
+  () => props.inputLocked,
+  () => (refused.value = false),
+);
+
 function report(e: unknown) {
+  if (String(e).includes(LOCK_REFUSAL)) {
+    refused.value = true;
+    return;
+  }
   error.value = String(e);
 }
 
@@ -49,7 +71,10 @@ function report(e: unknown) {
 const outbox = createTerminalSendQueue({
   send: (it) => (it.kind === "input" ? sessionInput(it.session, encodeBase64(it.bytes)) : sessionResize(it.session, it.cols, it.rows)),
   onSent: (it) => {
-    if (it.kind === "input") error.value = null;
+    if (it.kind === "input") {
+      error.value = null;
+      refused.value = false;
+    }
   },
   onError: (it, e) => {
     if (it.kind === "input") logWebview("warn", `terminal input failed [${it.session}] (${it.bytes.length} bytes): ${String(e)}`);
@@ -58,7 +83,12 @@ const outbox = createTerminalSendQueue({
   },
 });
 
+// While input is held only the terminal's own auto-replies go (xterm's `disableStdin` would stop those too); the rest is dropped, not kept for later.
 function sendInput(session: string, bytes: Uint8Array) {
+  if (locked()) {
+    bytes = terminalAutoRepliesOf(bytes);
+    if (bytes.length === 0) return;
+  }
   outbox.push({ kind: "input", session, bytes });
 }
 
@@ -90,6 +120,7 @@ function onPaste(ev: ClipboardEvent) {
   if (files.length === 0) return;
   ev.preventDefault();
   ev.stopPropagation();
+  if (locked()) return;
   for (const f of files) {
     if (!IMAGE_TYPES.includes(f.type)) {
       error.value = `画像の型が違う（${f.type}。png / jpeg / gif / webp のみ）`;
@@ -107,7 +138,7 @@ function onPaste(ev: ClipboardEvent) {
 function onDrop(paths: string[], pos: { x: number; y: number }) {
   const session = current;
   const r = pane.value?.getBoundingClientRect();
-  if (!session || !r || paths.length === 0) return;
+  if (!session || !r || paths.length === 0 || locked()) return;
   const x = pos.x / window.devicePixelRatio;
   const y = pos.y / window.devicePixelRatio;
   if (x < r.left || x > r.right || y < r.top || y > r.bottom) return;
@@ -116,7 +147,7 @@ function onDrop(paths: string[], pos: { x: number; y: number }) {
 
 function pick() {
   const session = current;
-  if (session) void sendAttachment(session, 1, () => sessionAttachPick(session));
+  if (session && !locked()) void sendAttachment(session, 1, () => sessionAttachPick(session));
 }
 
 let unlistenDrop: (() => void) | null = null;
@@ -145,6 +176,15 @@ function scheduleSize() {
     sizeTimer = null;
     if (current) sendSize(current);
   }, RESIZE_DEBOUNCE_MS);
+}
+
+// Held input shows in the cursor: no blink, a thin grey underline (a held terminal is not one to type in). Focus stays where it is.
+function showLock(on: boolean) {
+  if (!term) return;
+  term.options.cursorBlink = !on;
+  term.options.cursorStyle = on ? "underline" : "block";
+  term.options.theme = { background: "#020617", ...(on ? { cursor: "#64748b" } : {}) };
+  host.value?.classList.toggle("cursor-not-allowed", on);
 }
 
 async function open(session: string) {
@@ -196,7 +236,7 @@ onMounted(async () => {
     if (bytes === null) return true;
     if (ev.type === "keydown") {
       ev.preventDefault();
-      if (current) sendInput(current, new TextEncoder().encode(bytes));
+      if (current && !locked()) sendInput(current, new TextEncoder().encode(bytes));
     }
     return false;
   });
@@ -206,6 +246,7 @@ onMounted(async () => {
     sendInput(current, Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff));
   });
   term.onResize(() => current && scheduleSize());
+  watch(() => props.inputLocked === true, showLock, { immediate: true });
   // Fit on the next frame: fitting inside the observer callback re-triggers it ("ResizeObserver loop").
   observer = new ResizeObserver(() => {
     if (fitFrame) return;
@@ -291,9 +332,20 @@ const link = computed(() => status[props.session]);
         title="画像を添付（png / jpeg / gif / webp、1 枚 20MB まで）"
         class="shrink-0"
         :class="{ 'ml-auto': sending === 0 && !error }"
+        :disabled="inputLocked === true"
         data-testid="terminal-attach"
         @click="pick"
       />
+    </div>
+    <!-- The center is handing the session its instructions: input is held (auto-replies still go). Not shown while a login is needed (that comes first). -->
+    <div
+      v-if="lockShown"
+      class="bg-cork-elevated border-cork-border text-cork-muted flex items-center gap-2 border-b px-3 py-1 text-xs"
+      role="status"
+      data-testid="terminal-lock"
+    >
+      <UIcon name="i-lucide-lock" class="size-4 shrink-0" />
+      <span class="truncate">center が指示を送っています。エージェントが動き始めると入力できます</span>
     </div>
     <div ref="host" class="min-h-0 flex-1 overflow-hidden bg-[#020617] p-2" data-testid="terminal" />
   </div>

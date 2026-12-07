@@ -11,11 +11,14 @@ import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createSleepGate } from "../src/sleep-gate.js";
 import type { LinkClient, LinkInbound, PeerMark } from "../src/server-link.js";
 import { createJsonListStore } from "../src/store.js";
+import { createInputLock } from "../src/input-lock.js";
+import { createStartupInput, type StartupOutcome, type StartupRun } from "../src/startup-input.js";
 
 /** supervisor の偽物（stop を持つ）。 */
 function fakeSupervisor(initial: ProjectConfig[]) {
   const map = new Map<string, RcStatus>();
   const calls: string[] = [];
+  const starts: { name: string; resume: boolean; prompt?: string }[] = [];
   const mk = (p: ProjectConfig): RcStatus => ({
     project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null,
     restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" },
@@ -31,11 +34,13 @@ function fakeSupervisor(initial: ProjectConfig[]) {
       calls.push(`remove:${n}`);
       map.delete(n);
     },
-    start: async (n: string, o?: { resume?: boolean }) => {
+    start: async (n: string, o?: { resume?: boolean; prompt?: string }) => {
       calls.push(`start:${n}${o?.resume ? ":resume" : ""}`);
+      starts.push({ name: n, resume: o?.resume === true, ...(o?.prompt !== undefined ? { prompt: o.prompt } : {}) });
       const s = map.get(n)!;
       s.state = "connected";
       s.pid = 4242;
+      s.startedAt = `t${starts.length}`; // 起動を始めた印（startWith が見分ける）
       s.sessionUrl = `https://claude.ai/code/session_${n}`;
       return { ...s };
     },
@@ -53,7 +58,7 @@ function fakeSupervisor(initial: ProjectConfig[]) {
     status: (n: string) => ({ ...map.get(n)! }),
     list: () => [...map.values()].map((s) => ({ ...s })),
   } as unknown as RemoteControlSupervisor;
-  return { sup, calls, map };
+  return { sup, calls, map, starts };
 }
 
 let dir: string;
@@ -167,42 +172,67 @@ test("restore: 眠っていた session は起動せず眠ったまま復帰し�
 
 const savedMk = (name: string, sleeping?: boolean): SavedSession => ({ name, path: join(dir, name), permissionMode: "auto", createdAt: "2026-11-21T00:00:00Z", ...(sleeping ? { sleeping } : {}) });
 
-test("restore: onRestoreStart は非スリープ・成功の session にだけ、supervisor.start(resume) の直前に呼ぶ（T15・T2）", async () => {
+/** 起動の指示と入力の停止を実物で組んだ setup（daemon.ts と同じ配線）。 */
+const setupStartup = (extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) => {
+  const outcomes: string[] = [];
+  const lock = createInputLock({ log: () => {}, onUnlocked: (n, r) => startup.onUnlocked(n, r) });
+  const startup = createStartupInput({ lock, log: () => {} });
+  const run = (name: string): StartupRun => ({ prompt: `P:${name}`, settle: (o: StartupOutcome) => void outcomes.push(`${name}:${o}`) });
+  return { ...setup({ startup, restoreStartup: (n) => run(n), ...extra }), lock, outcomes, startup, run };
+};
+
+test("restore: 起動の指示は非スリープ・成功の session にだけ。lock してから supervisor.start(resume・prompt)。released で解け、渡し終えになる（A）", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([savedMk("zzz", true), savedMk("awake")]));
-  const order: string[] = [];
-  const { mgr, sup } = setup({ onRestoreStart: (n) => order.push(`arm:${n}`), onRestoreFail: (n) => order.push(`fail:${n}`) });
-  const realStart = sup.start;
-  (sup as unknown as { start: unknown }).start = async (n: string, o?: { resume?: boolean }) => {
-    order.push(`start:${n}${o?.resume ? ":resume" : ""}`);
-    return realStart.call(sup, n, o);
-  };
+  const { mgr, starts, lock, outcomes } = setupStartup();
   await mgr.restore();
-  assert.deepEqual(order, ["arm:awake", "start:awake:resume"]);
+  assert.deepEqual(starts, [{ name: "awake", resume: true, prompt: "P:awake" }]);
+  assert.equal(lock.isLocked("awake"), true, "指示が書かれるまで入力を止める");
+  assert.equal(lock.isLocked("zzz"), false);
+  lock.unlock("awake", "released");
+  assert.deepEqual(outcomes, ["awake:released"]);
+  assert.equal(lock.isLocked("awake"), false);
 });
 
-test("restore: スリープ中の session は wake しても onRestoreStart を呼ばない。新規・sleep→wake でも呼ばない（T2）", async () => {
-  await writeFile(join(dir, "sessions.json"), JSON.stringify([savedMk("zzz", true)]));
-  const armed: string[] = [];
-  const { mgr } = setup({ onRestoreStart: (n) => armed.push(n) });
+test("restore: 起動の指示を作らない（リセッション待ち等）session は指示も入力の停止も無い。新規・手で起動し直す・スリープ→wake（引継ぎ無し）・自動の再起動の経路にも無い（A・3 つ以外）", async () => {
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([savedMk("zzz", true), savedMk("busy")]));
+  const { mgr, starts, lock } = setupStartup({ restoreStartup: () => undefined });
   await mgr.restore();
   await mgr.wake("zzz");
   await mgr.create({ name: "fresh" });
   await mgr.sleep("fresh");
   await mgr.wake("fresh");
-  assert.deepEqual(armed, []);
+  assert.ok(starts.length >= 4);
+  assert.ok(starts.every((x) => x.prompt === undefined), "prompt が付くのは 3 つの場面だけ");
+  for (const n of ["zzz", "busy", "fresh"]) assert.equal(lock.isLocked(n), false, n);
 });
 
-test("restore: supervisor.start が投げたら onRestoreFail を呼び、次の session へ進む。成功した session には呼ばない（T9）", async () => {
+test("restore: supervisor.start が投げたら入力の停止を解き（指示は渡らなかった扱い）、次の session へ進む", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([savedMk("bad"), savedMk("good")]));
-  const order: string[] = [];
-  const { mgr, sup } = setup({ onRestoreStart: (n) => order.push(`arm:${n}`), onRestoreFail: (n) => order.push(`fail:${n}`) });
+  const { mgr, sup, lock, outcomes } = setupStartup();
   const realStart = sup.start;
   (sup as unknown as { start: unknown }).start = async (n: string, o?: { resume?: boolean }) => {
     if (n === "bad") throw new Error("start 失敗");
     return realStart.call(sup, n, o);
   };
   await mgr.restore();
-  assert.deepEqual(order, ["arm:bad", "fail:bad", "arm:good"]);
+  assert.equal(lock.isLocked("bad"), false);
+  assert.equal(lock.isLocked("good"), true);
+  assert.deepEqual(outcomes, ["bad:failed"]);
+});
+
+test("restore: 起動したが claude が指示の前に終了した（exited / error）・60 秒・trust・login: 終了系は failed、60 秒・trust・login は unknown", async () => {
+  const { startup, lock, outcomes, run } = setupStartup();
+  const cases: [string, "exited" | "error" | "stopped" | "removed" | "timeout" | "trust" | "login", string][] = [
+    ["a", "exited", "failed"], ["b", "error", "failed"], ["c", "stopped", "failed"], ["d", "removed", "failed"],
+    ["e", "timeout", "unknown"], ["f", "trust", "unknown"], ["g", "login", "unknown"],
+  ];
+  for (const [n, reason, want] of cases) {
+    startup.begin(n, run(n));
+    lock.unlock(n, reason);
+    assert.equal(outcomes.at(-1), `${n}:${want}`, reason);
+    lock.unlock(n, "released"); // 二度目は何も起きない
+  }
+  assert.equal(outcomes.length, cases.length, "settle は 1 回だけ");
 });
 
 test("update（名前の変更）は止めて起動し直す操作なので、眠っていた session も起きる", async () => {
@@ -836,17 +866,22 @@ test("gate: sync(false) の Promise は身代わりの close（子 process の�
 
 const REF = { id: "c1:handoff-1", stored: "memory" as const };
 
-/** onWake / onWakeAbort を記録する setup。onWake の時点までに supervisor に来ていた呼びも残す（起動の前に呼ぶ事の確認）。 */
+/** wakeStartup（起動の指示を作る）を記録する setup。呼ばれた時点までに supervisor に来ていた呼びも残す（起動の前に呼ぶ事の確認）。 */
 const setupWake = () => {
   const wakes: { name: string; ref: unknown; callsBefore: string[] }[] = [];
-  const aborts: string[] = [];
   let callsRef: string[] = [];
+  const outcomes: StartupOutcome[] = [];
+  const lock = createInputLock({ log: () => {}, onUnlocked: (n, r) => startup.onUnlocked(n, r) });
+  const startup = createStartupInput({ lock, log: () => {} });
   const s = setup({
-    onWake: (name, ref) => void wakes.push({ name, ref, callsBefore: [...callsRef] }),
-    onWakeAbort: (name) => void aborts.push(name),
+    startup,
+    wakeStartup: async (name, ref) => {
+      wakes.push({ name, ref, callsBefore: [...callsRef] });
+      return { prompt: `WAKE:${(ref as { id: string }).id}`, settle: (o) => void outcomes.push(o) };
+    },
   });
   callsRef = s.calls;
-  return { ...s, wakes, aborts };
+  return { ...s, wakes, outcomes, lock };
 };
 
 test("T1: sleep(handoff) は sleeping と sleepHandoff を保存して止める", async () => {
@@ -882,14 +917,19 @@ test("sleep(handoff 無し) は前の（渡し終えていない）参照を引�
   assert.equal((await savedOf())[0].sleepHandoff, undefined);
 });
 
-test("T5/T9: 引継ぎつきの眠りの wake は resume 無しで起動し、起動の前に onWake が参照つきで呼ばれる。clearSleepHandoff は id が一致する時だけ参照を外す", async () => {
-  const { mgr, calls, wakes } = setupWake();
+test("T5/T9: 引継ぎつきの眠りの wake は入力を止めて resume 無し・prompt つきで起動し、起動の前に wakeStartup が参照つきで呼ばれる。released で渡し終え。clearSleepHandoff は id が一致する時だけ参照を外す", async () => {
+  const { mgr, calls, wakes, starts, lock, outcomes } = setupWake();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1", { handoff: REF });
   await mgr.wake("pm1");
   assert.equal(calls.at(-1), "start:pm1", "--continue（resume）を付けない");
+  assert.deepEqual(starts.at(-1), { name: "pm1", resume: false, prompt: `WAKE:${REF.id}` });
+  assert.equal(lock.isLocked("pm1"), true);
+  assert.deepEqual(outcomes, []);
+  lock.unlock("pm1", "released");
+  assert.deepEqual(outcomes, ["released"]);
   assert.deepEqual(wakes.map((w) => [w.name, w.ref]), [["pm1", REF]]);
-  assert.equal(wakes[0].callsBefore.filter((c) => c === "start:pm1").length, 1, "onWake の時点で起動はまだ 1 回（create のもの）= 起動の前");
+  assert.equal(wakes[0].callsBefore.filter((c) => c === "start:pm1").length, 1, "wakeStartup の時点で起動はまだ 1 回（create のもの）= 起動の前");
   assert.equal(wakes[0].callsBefore.at(-1), "stop:pm1");
   assert.deepEqual((await savedOf())[0].sleepHandoff, REF, "渡し終えるまで参照は残る");
   await mgr.clearSleepHandoff("pm1", "別の id");
@@ -898,8 +938,8 @@ test("T5/T9: 引継ぎつきの眠りの wake は resume 無しで起動し、�
   assert.equal((await savedOf())[0].sleepHandoff, undefined);
 });
 
-test("T7: 引継ぎつきの wake で起動が失敗したら眠ったままに戻る（sleepHandoff が残る）。onWakeAbort が呼ばれ、次の wake でまた起動できる", async () => {
-  const { mgr, sup, aborts, wakes, calls } = setupWake();
+test("T7: 引継ぎつきの wake で起動が失敗したら眠ったままに戻る（sleepHandoff が残る）。入力の停止は解け、指示は failed。次の wake でまた起動できる", async () => {
+  const { mgr, sup, outcomes, lock, wakes, calls } = setupWake();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1", { handoff: REF });
   let fail = true;
@@ -909,16 +949,15 @@ test("T7: 引継ぎつきの wake で起動が失敗したら眠ったままに�
     return realStart.call(sup, n, o);
   };
   await assert.rejects(mgr.wake("pm1"), /start 失敗/);
-  assert.deepEqual(aborts, ["pm1"]);
+  assert.deepEqual(outcomes, ["failed"]);
+  assert.equal(lock.isLocked("pm1"), false);
   const rec = (await savedOf())[0];
   assert.equal(rec.sleeping, true);
   assert.deepEqual(rec.sleepHandoff, REF);
   fail = false;
   await mgr.wake("pm1");
-  assert.equal(wakes.length, 2, "次の起こしでもう一度印を付ける");
+  assert.equal(wakes.length, 2, "次の起こしでもう一度引継ぎを渡す");
   assert.equal(calls.at(-1), "start:pm1");
-  // 引継ぎの無い眠りの wake の失敗では onWakeAbort は呼ばない
-  assert.deepEqual(aborts, ["pm1"]);
 });
 
 test("T8: center の再起動（新しい manager + restore）: 眠ったままで起こされず、sleepHandoff が残り、その後の wake で渡る（resume 無し）", async () => {
@@ -937,7 +976,7 @@ test("T8: center の再起動（新しい manager + restore）: 眠ったまま�
   assert.deepEqual(second.wakes.map((w) => w.ref), [REF]);
 });
 
-test("T10: 眠っている session 宛の message（sleep-gate）で起きる時も、新しい会話（resume 無し）で起動し、起動の前に onWake が呼ばれる", async () => {
+test("T10: 眠っている session 宛の message（sleep-gate）で起きる時も、新しい会話（resume 無し）で起動し、起動の前に wakeStartup が呼ばれる", async () => {
   const { mgr, calls, wakes } = setupWake();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1", { handoff: REF });
@@ -960,7 +999,7 @@ test("T10: 眠っている session 宛の message（sleep-gate）で起きる時
   await tick(50);
   assert.equal(calls.at(-1), "start:pm1");
   assert.deepEqual(wakes.map((w) => w.ref), [REF]);
-  assert.equal(wakes[0].callsBefore.includes("start:pm1"), true, "最初の start は create のもの。起こす start は onWake の後");
+  assert.equal(wakes[0].callsBefore.includes("start:pm1"), true, "最初の start は create のもの。起こす start は wakeStartup の後");
   assert.equal(calls.filter((c) => c === "start:pm1").length, 2);
   await gate.close();
 });

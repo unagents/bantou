@@ -27,6 +27,9 @@ const TOOLS = [
   "session_create", "session_delete", "session_list", "session_login", "session_login_code", "session_settings_get", "session_settings_update", "session_sleep", "session_update", "session_wake", "worker_reply",
 ];
 
+/** 起動直後の入力の停止中の session（test が入れる）。 */
+const inputLocked = new Set<string>();
+
 async function boot(
   extra: { sessionIdleTtlMs?: number; sweepIntervalMs?: number; maxSessions?: number; bind?: string; token?: string; keepAliveMs?: number; workspace?: string; log?: (msg: string) => void; onStatusLine?: (name: string, payload: unknown) => void; onHook?: (name: string, payload: unknown) => void } = {},
 ) {
@@ -43,7 +46,7 @@ async function boot(
     send: async (i: { owner: string }) => ({ remote_id: "pm-cap", server: "s", model: "sonnet", sent: true, owner: i.owner }),
   } as unknown as RemoteManager;
   const tokens = createSessionTokens();
-  const core = createCore();
+  const core = createCore({ inputLocked: (n) => inputLocked.has(n) });
   const events = createEventHub();
   const created: unknown[] = [];
   const remotes2 = {
@@ -582,6 +585,30 @@ test("core SSE: 古すぎる after（キューから落ちた分）は reset + �
     assert.deepEqual(evs.filter((e) => e.event === "output").map((e) => e.id), ["3", "4"]);
     assert.ok(evs.some((e) => e.event === "comment:ka"));
   } finally {
+    await h.close();
+  }
+});
+
+test("core POST input: 停止中は 409 と理由の文で届けない。自動応答だけは通り、解けば届く", async () => {
+  const { h, core, base } = await boot();
+  core.register("s1");
+  const got: string[] = [];
+  core.attach("s1", { input: (d) => got.push(d.toString()), resize: () => {} });
+  const post = (data: string) =>
+    fetch(`${base}/sessions/s1/input`, { method: "POST", headers: { "content-type": "application/json", ...AUTH }, body: JSON.stringify({ data: b64(data) }) });
+  inputLocked.add("s1");
+  try {
+    const r = await post("hi\r");
+    assert.equal(r.status, 409);
+    assert.deepEqual(await r.json(), { error: "center が指示を送っています。エージェントが動き始めると入力できます" });
+    assert.deepEqual(got, []);
+    assert.equal((await post("\x1b[?62;22c")).status, 204);
+    assert.deepEqual(got, ["\x1b[?62;22c"]);
+    inputLocked.delete("s1");
+    assert.equal((await post("hi\r")).status, 204);
+    assert.deepEqual(got, ["\x1b[?62;22c", "hi\r"]);
+  } finally {
+    inputLocked.clear();
     await h.close();
   }
 });

@@ -45,6 +45,9 @@ export function sessionProgress(r: Session | undefined, reachable: boolean): Ses
   return cap || subagents > 0 || tasks > 0 || remote > 0 ? { cap, subagents, tasks, remote } : null;
 }
 
+/** Same wording as the center's refusal (`INPUT_LOCKED_SLEEP_REASON`). */
+export const SLEEP_BLOCK_INPUT_LOCKED = "起動の途中なので、エージェントが動き始めてからもう一度";
+
 /**
  * Why the sleep button cannot be pressed (null: it can). Sleep writes a handoff first, so it is refused (never "wait for Stop")
  * whenever the session cannot write one: design `sleep-resession.md` U2 A. The same conditions as the center's safety check
@@ -56,6 +59,7 @@ export function sleepBlock(r: Session | undefined, reachable: boolean, needsInpu
   if (!reachable || !r) return null;
   if (r.sleeping) return "スリープ中（開くと起きる）";
   if (r.state !== "connected" && r.state !== "starting") return `動いていない（${r.state}）`;
+  if (r.inputLocked) return SLEEP_BLOCK_INPUT_LOCKED;
   if (needsInput || r.activity === "needs-input") return "利用者の入力待ちの間は眠らせられない";
   const p = sessionProgress(r, reachable);
   if (p) return "作業中は眠らせられない（終わってから）";

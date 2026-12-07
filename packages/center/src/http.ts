@@ -10,6 +10,7 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { MIN_TOKEN_LEN } from "./config.js";
 import { createSchemaServer, SCHEMA_MCP_PATH, type SchemaSource } from "./schema-server.js";
 import type { Core } from "./core.js";
+import { INPUT_LOCKED_MESSAGE } from "./input-lock.js";
 import type { EventHub } from "./events.js";
 import type { SessionTokens } from "./session-auth.js";
 import { attachWorkerWs, type WorkerTracker } from "./worker-ws.js";
@@ -469,8 +470,9 @@ export async function startHttpServer(opts: {
         sendJson(res, 400, { error: "data は base64 文字列" });
         return;
       }
-      if (!core.input(name, Buffer.from(b.data, "base64"))) {
-        sendJson(res, 409, { error: "session が実行中でない" });
+      const result = core.userInput(name, Buffer.from(b.data, "base64"));
+      if (result !== "ok") {
+        sendJson(res, 409, { error: result === "locked" ? INPUT_LOCKED_MESSAGE : "session が実行中でない" });
         return;
       }
     } else {

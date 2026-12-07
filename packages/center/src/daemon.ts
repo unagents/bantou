@@ -33,6 +33,8 @@ import { applicableParts, buildSystemInstructions, partLabel } from "./system-in
 import { createCenterServer, createSessionMcpServer } from "./server.js";
 import { packageVersion } from "./version.js";
 import { createCore } from "./core.js";
+import { createInputLock } from "./input-lock.js";
+import { createStartupInput } from "./startup-input.js";
 import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
@@ -43,7 +45,7 @@ import { createServerLink } from "./server-link.js";
 import { createProcessStandInClient } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
 import { createResessioner } from "./resession.js";
-import { cancelOnSessionEvents, createRestartChecker } from "./restart-check.js";
+import { createRestartChecker } from "./restart-check.js";
 import { createCenterMemoryEvents } from "./memory-events.js";
 import { expandEnvRefs } from "./mcp-server-def.js";
 import { createApprovals } from "./approvals.js";
@@ -85,7 +87,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // GUI 起動（macOS の bantou.app の sidecar）は PATH が最小。center 自身と、子（session・MCP の npx 等）が継承する PATH をここで補う
   process.env.PATH = (await resolveSessionPath(log)).path;
   const claude = await resolveClaude(config.remoteControl.claude, log);
-  const core = createCore();
+  // 起動直後の利用者の入力の停止（center の memory だけ）。events は後で作るので、呼ばれる時に参照する
+  const inputLock = createInputLock({ log, onChange: (name) => events.publish({ reason: "changed", name }), onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason) });
+  // 起動の指示（引数で渡す）を渡し終えたかの受け手。解けた理由で決まる（startup-input.ts）
+  const startupInput = createStartupInput({ lock: inputLock, log });
+  const core = createCore({ inputLocked: inputLock.isLocked });
   const sessionTokens = createSessionTokens();
   let httpPort: number | null = null;
   const schemaOf = () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort });
@@ -129,6 +135,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     claude,
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
+    inputLock,
   });
   const login = createLoginFlow({ supervisor, core, log });
   // center の名前（bantou-center-<key>）。機械の ID を読めなければ起動しない。同じ名前が既に在って登録に失敗した時も起動しない（別の名前にしない）
@@ -160,9 +167,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const activityTracker = createSessionActivityTracker();
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
   const resessionPending = (name: string): boolean => resession.pending(name);
-  const restartCheck = createRestartChecker({ core, resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
-  // 印を付けたまま止まった・眠った・消えた・リセッションで起動し直した session の印を外す（U2 の A）
-  cancelOnSessionEvents(events, restartCheck);
+  const restartCheck = createRestartChecker({ resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
   const sessions = createSessionManager({
     config,
     events,
@@ -171,9 +176,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       return approvals.sessionRemoved(name);
     },
     onRenamed: (from, to) => approvals.sessionRenamed(from, to),
-    // app 再起動後の状況確認: restore() が起こす直前に印を付け、起動に失敗したら外す（設計は docs/design/app-restart-check.md）
-    onRestoreStart: (name) => restartCheck.arm(name),
-    onRestoreFail: (name) => restartCheck.cancel(name),
+    // 起動の指示（引数で渡す）と入力の停止。app 再起動後の状況確認は restore() が起こす時の指示（設計は docs/design/app-restart-check.md）
+    startup: startupInput,
+    restoreStartup: (name) => restartCheck.prepare(name),
+    inputLocked: inputLock.isLocked,
     activity: (name, startedAt, running) => activityTracker.get(name, startedAt, running),
     remote: (name) => remotes.summary(name),
     contextUsage: (name) => contextUsage.get(name),
@@ -199,9 +205,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     onSleepChange: (name, sleeping) => sleepGate.sync(name, sleeping),
     // 止めた claude の古い登録が broker から消えたか（sleep・restartFresh の後、身代わり・新しい claude の登録の前に待つ）
     peerPresent: (name) => link.hasPeer(capSessionName(name)),
-    // 引継ぎつきの眠りを新しい会話で起こす時: 起動の前に引継ぎを最初の入力で渡す印を付ける（失敗したら外す）。resession は後で作るので、呼ばれる時に参照する
-    onWake: (name, handoff) => resession.armWake(name, handoff),
-    onWakeAbort: (name) => resession.disarmWake(name),
+    // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
+    wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
     log,
   });
   // スリープ中の session 宛の message で、その session を起こす（身代わり peer。link は messenger の broker 1 つに繋がる）
@@ -218,9 +223,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const memoryEvents = createCenterMemoryEvents({ memoryOf: (name) => sessions.memoryOf(name), log });
   // リセッション（引継ぎを残して新しい会話で起動し直す。設計は docs/design/resession.md）
   const resession = createResessioner({
-    cancelRestartCheck: (name) => restartCheck.cancel(name),
     info: (name) => sessions.list().find((x) => x.name === name),
-    restartFresh: (name) => sessions.restartFresh(name),
+    restartFresh: (name, startup) => sessions.restartFresh(name, startup),
     // スリープ: 引継ぎを受けた後に会話を止める（新しい会話は起動しない）。ref 無しは引継ぎの無い眠り
     sleepNow: (name, ref) => sessions.sleep(name, ref ? { handoff: ref } : undefined),
     afterWakeDelivered: (name, id) => sessions.clearSleepHandoff(name, id),
@@ -334,12 +338,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         if (s && (s.state === "starting" || s.state === "connected")) publishLastMessage(events, name, payload);
         // 外部記憶へ（応答を待たない。キューに積むだけ）
         if (s && (s.state === "starting" || s.state === "connected")) memoryEvents.onHook(name, payload);
-        // app 再起動後の状況確認の最初の入力。リセッションの deliver は印を同期で消すので、必ず resession より先に呼ぶ
-        // 他の最初の入力（app 再起動の確認・リセッション）が引き受ける時は、承認の知らせ直しはその入力に足される。引き受けが無い起動し直しだけ、ここで単独で知らせる（先に判定する。onHook が印を消す）
-        const firstInputOwned = restartCheck.pending(name) || resession.pending(name);
+        // 起動の指示（app 再起動の確認・リセッション・起床）を引数で渡している起動は、承認の知らせ直しがその指示に足されている。引き受けが無い起動し直しだけ、ここで単独で知らせる
+        const firstInputOwned = startupInput.pending(name) || resession.pending(name);
         if (s && (s.state === "starting" || s.state === "connected")) approvalNotifier?.onHook(name, payload, firstInputOwned);
-        if (s && (s.state === "starting" || s.state === "connected")) restartCheck.onHook(name, payload);
-        // リセッション待ちの session の Stop で再起動、起動し直した SessionStart で最初の入力（Stop の応答は先に返る。実行は次の tick）
+        // リセッション待ちの session の Stop で再起動（Stop の応答は先に返る。実行は次の tick）
         if (s && (s.state === "starting" || s.state === "connected")) resession.onHook(name, payload);
       },
       core,

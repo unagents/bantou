@@ -100,6 +100,8 @@ export interface Session {
   loginError: string | null;
   /** The session is asleep (its claude is stopped, the conversation is kept; it wakes when opened). false: awake, or an older center. */
   sleeping: boolean;
+  /** The center holds the user's input right after the session was woken (false: not held, or an older center). While true, `terminalInput` is refused except terminal auto-replies. */
+  inputLocked: boolean;
 }
 
 /** `session_list[].background` of the center: subagents and background runs (shell / monitor / workflow …) still going on in the session. */

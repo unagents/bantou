@@ -2,17 +2,22 @@ import { fetchSessionChanges } from "./session-changes-util";
 import { getPlatform } from "~/tauri";
 import type { ProjectSettings, Session, SessionList, SessionPathHints } from "../types";
 import { centerConnection } from "./center";
-import { graphql } from "./graphql";
+import { graphql, targetKey } from "./graphql";
+import { createLockFieldFallback } from "./session-fields-util";
 import { subscribeSessionsChanged } from "./sessions-stream";
 import {
   M_CREATE_SESSION,
+  M_CREATE_SESSION_NO_LOCK,
   M_SLEEP_SESSION,
   M_UPDATE_SESSION,
+  M_UPDATE_SESSION_NO_LOCK,
   M_UPDATE_SESSION_SETTINGS,
   M_WAKE_SESSION,
+  M_WAKE_SESSION_NO_LOCK,
   Q_CENTER_INFO,
   Q_SESSION_SETTINGS,
   Q_SESSIONS,
+  Q_SESSIONS_NO_LOCK,
   S_SESSION_MESSAGE,
   toSession,
   toSettings,
@@ -25,6 +30,9 @@ export const OS_WAKE_EVENT = "bantou://os-wake";
 export const CENTER_RUNNING_EVENT = "bantou://center-running";
 /** A network interface or address changed (emitted by the Rust side). */
 export const OS_NETWORK_EVENT = "bantou://os-network-changed";
+
+/** Every document that returns a session asks for `inputLocked`; a center that does not know it is asked again without (and remembered). */
+const askSession = createLockFieldFallback(targetKey);
 
 // -- the session list: the last answer is kept here (the screens read it without asking the center) -----------------
 
@@ -66,7 +74,7 @@ export const onSessionListChanged = (handler: () => void): (() => void) => listC
 /** Ask the center for `sessions` again. When it cannot be asked, the last list comes back with `reachable: false`. */
 export async function refreshSessions(): Promise<SessionList> {
   try {
-    const r = await graphql.request<{ sessions: { reachable: boolean; reason: string | null; sessions: GqlSession[] } }>(Q_SESSIONS);
+    const r = await askSession((d) => graphql.request<{ sessions: { reachable: boolean; reason: string | null; sessions: GqlSession[] } }>(d === "with" ? Q_SESSIONS : Q_SESSIONS_NO_LOCK));
     return keep({ sessions: r.sessions.sessions.map(toSession), reachable: r.sessions.reachable, reason: r.sessions.reason });
   } catch (e) {
     return keep({ sessions: lastList.sessions, reachable: false, reason: e instanceof Error ? e.message : String(e) });
@@ -134,7 +142,7 @@ export async function listSessionChanges(session: string): Promise<SessionChange
  * `path` is the folder on the center's host (blank / omitted: not sent, the center uses `<workspace>/<name>`).
  */
 export const createSession = async (name: string, settings?: ProjectSettings, path?: string): Promise<Session> =>
-  toSession((await graphql.request<{ createSession: GqlSession }>(M_CREATE_SESSION, { name, path: path?.trim() || null, settings: settings ?? null })).createSession);
+  toSession((await askSession((d) => graphql.request<{ createSession: GqlSession }>(d === "with" ? M_CREATE_SESSION : M_CREATE_SESSION_NO_LOCK, { name, path: path?.trim() || null, settings: settings ?? null }))).createSession);
 
 /**
  * Rename and / or change the folder of a session on the center (`updateSession`). `move` counts with `path` only:
@@ -143,12 +151,14 @@ export const createSession = async (name: string, settings?: ProjectSettings, pa
 export const updateSession = async (name: string, change: { newName?: string; path?: string; move?: boolean }): Promise<Session> =>
   toSession(
     (
-      await graphql.request<{ updateSession: GqlSession }>(M_UPDATE_SESSION, {
-        name,
-        newName: change.newName?.trim() || null,
-        path: change.path?.trim() || null,
-        move: change.path?.trim() ? (change.move ?? null) : null,
-      })
+      await askSession((d) =>
+        graphql.request<{ updateSession: GqlSession }>(d === "with" ? M_UPDATE_SESSION : M_UPDATE_SESSION_NO_LOCK, {
+          name,
+          newName: change.newName?.trim() || null,
+          path: change.path?.trim() || null,
+          move: change.path?.trim() ? (change.move ?? null) : null,
+        }),
+      )
     ).updateSession,
   );
 
@@ -167,7 +177,7 @@ export const sleepSession = async (name: string): Promise<SleepSessionResult> =>
 
 /** Wake a sleeping session (`wakeSession`): its claude starts as a new conversation and the center hands it the sleep handoff. Called when the session is opened. */
 export const wakeSession = async (name: string): Promise<Session> =>
-  toSession((await graphql.request<{ wakeSession: GqlSession }>(M_WAKE_SESSION, { name })).wakeSession);
+  toSession((await askSession((d) => graphql.request<{ wakeSession: GqlSession }>(d === "with" ? M_WAKE_SESSION : M_WAKE_SESSION_NO_LOCK, { name }))).wakeSession);
 
 /**
  * For the add dialog's folder field: the center's default parent folder (`centerInfo.workspace`) and whether this PC's folder

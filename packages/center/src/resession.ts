@@ -2,33 +2,31 @@
  * リセッション（session の自律的な後始末と再起動）。設計は docs/design/resession.md。
  *
  * 流れ: session が tool `session_resession` で引継ぎを渡す（request: 安全確認 → 保存 → 印を付けて即返す）→ 次の `Stop` hook の応答を返した後に
- * 区切りの行を出力キューへ積み、`--continue` 無しで起動し直す（restartFresh）→ 新しい claude の `SessionStart`（startup）を受けたら、
- * 最初の入力で引継ぎの本文を渡す。本文は center が保存先（外部記憶または file）から取り出す（10.3。保存した時の本文は持ち越さない）。
- * 取り出せなかった時は、その事・理由・置き場を最初の入力に書く（10.4）。新しい session が自分で引きに行く形は採らない。
- * 印は center の process の中だけに持つ（U8 の B）。
+ * 区切りの行を出力キューへ積み、引継ぎの本文を取り出し、入力を止めて `--continue` 無しで起動し直す（restartFresh）。引継ぎは claude の引数（起動の指示）で渡す。
+ * SessionStart の hook は待たない。本文は center が保存先（外部記憶または file）から取り出す（10.3。保存した時の本文は持ち越さない）。
+ * 取り出せなかった時（引数で渡せない長さの時も）は、その事・理由・置き場を指示に書く（10.4）。新しい session が自分で引きに行く形は採らない。
+ * 渡し終えた（記録に deliveredAt）のは、指示が transcript に書かれて入力の停止が解けた時（released）。印は center の process の中だけに持つ（U8 の B）。
  *
  * スリープ（docs/design/sleep-resession.md）は同じ部品を使う「起動しないリセッション」: requestSleep が引継ぎを頼む 1 行を入力に貼り（kind = sleep）、
- * agent が session_resession で引継ぎを渡すと保存し、次の `Stop` で再起動でなく停止（sleepNow）する。起こす時は armWake で印（kind = wake）を付けて新しい会話で起動し、
- * `SessionStart` で最初の入力に引継ぎを渡す（deliver）。起こした時に別の状況確認の入力は送らない。
+ * agent が session_resession で引継ぎを渡すと保存し、次の `Stop` で再起動でなく停止（sleepNow）する。起こす時は prepareWake で引継ぎを取り出して起動の指示にし、
+ * 入力を止めて新しい会話で起動する（引数で渡す）。起こした時に別の状況確認の入力は送らない。
  */
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { submitFirstInput } from "./first-input.js";
 import { digest8 as digest8With, makeEventId as makeEventIdWith, MEMORY_BODY_MAX, redactReason } from "./memory.js";
 import type { SessionInfo, SleepHandoffRef } from "./sessions.js";
 import type { Logger } from "./log.js";
+import { canPassPromptAsArg } from "./startup-prompt.js";
+import type { StartupRun } from "./startup-input.js";
 
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
 /** 区切りの行（出力キューに 1 chunk 積む。これより上は以前のやり取りの表示だけ）。 */
 export const RESESSION_DIVIDER = "\r\n\u001b[2m──────── リセッション: ここから新しい session。上は以前のやり取り（表示のみ） ────────\u001b[0m\r\n";
 
-/** 起動した後の `SessionStart` を待つ上限。これを過ぎた印は古い物として、次の申告で上書きできる。 */
-export const AWAIT_START_STALE_MS = 5 * 60_000;
-
-/** スリープの依頼（asking）を貼ってから、依頼の turn が始まる（UserPromptSubmit）のを待つ上限。同じ長さ。始まった後（prompted）は期限で外さない。 */
-export const ASKING_STALE_MS = AWAIT_START_STALE_MS;
+/** スリープの依頼（asking）を貼ってから、依頼の turn が始まる（UserPromptSubmit）のを待つ上限。始まった後（prompted）は期限で外さない。 */
+export const ASKING_STALE_MS = 5 * 60_000;
 
 /** スリープから起こした時の区切りの行（RESESSION_DIVIDER と同じ形。起こす起動の前に出力キューへ積む）。 */
 export const WAKE_DIVIDER = "\r\n\u001b[2m──────── スリープから起こした: ここから新しい session。上は以前のやり取り（表示のみ） ────────\u001b[0m\r\n";
@@ -59,10 +57,14 @@ export interface ResessionResult {
 /** requestSleep が依頼を断った時の理由の頭。統括の道具（coordinator_session_sleep）は、この頭の付いた理由を（文の中身を見ずに）そのまま呼び手へ返す。 */
 export const SLEEP_REFUSED_PREFIX = "スリープを断った: ";
 
-/** asking = スリープの引継ぎを頼んだ（session_resession を待つ）。 */
-type Phase = "asking" | "waiting-stop" | "restarting" | "awaiting-start";
-/** restart = リセッション / sleep = スリープ（止めるだけ）/ wake = スリープから起こした後の最初の入力待ち。 */
-type Kind = "restart" | "sleep" | "wake";
+/** 起動の指示を渡している間（入力の停止中）にスリープ・リセッションの依頼が来た時の断る理由。依頼の文が起動中の claude に貼られるのを避ける。 */
+export const INPUT_LOCKED_SLEEP_REASON = "起動の途中なので、エージェントが動き始めてからもう一度";
+
+/** asking = スリープの引継ぎを頼んだ（session_resession を待つ）。restarting = 再起動の途中（取り出し・停止・起動）。 */
+type Phase = "asking" | "waiting-stop" | "restarting";
+/** restart = リセッション / sleep = スリープ（止めるだけ）。起こす時（wake）は印を持たない（prepareWake が起動の指示を作る）。 */
+type Kind = "restart" | "sleep";
+type Kind2 = Kind | "wake";
 /** 取り出しの結果。取り出しは投げず、失敗はこの形で `deliver` へ渡す。 */
 type Fetched = { ok: true; body: string } | { ok: false; reason: string };
 interface Mark {
@@ -74,8 +76,6 @@ interface Mark {
   since: number;
   /** asking の間、依頼の 1 行が入って turn が始まった（UserPromptSubmit を見た）。 */
   prompted?: boolean;
-  /** 取り出し（`run` が再起動の直前に始め、`deliver` が待つ）。 */
-  fetched?: Promise<Fetched>;
   /** asking の期限の timer（印が外れた時・session の削除時に止める）。 */
   timer?: ReturnType<typeof setTimeout>;
 }
@@ -95,13 +95,14 @@ export interface Resessioner {
    * 動いている session は安全確認を通し、引継ぎを頼む 1 行を入力に貼る。作業中（turn・subagent・background が動いている）を含め、通らなければ Stop を待たず理由つきで投げる（眠らせない。待ちの上限は置かない）。
    */
   requestSleep(session: string): Promise<SleepRequestResult>;
-  /** 眠っている session を新しい会話で起こす起動の前に呼ぶ: 最初の入力で引継ぎを渡す印を付け、取り出しを始め、区切りの行を積む。 */
-  armWake(session: string, handoff: SleepHandoffRef): void;
-  /** armWake の印を外す（起こす起動に失敗した時）。 */
-  disarmWake(session: string): void;
+  /**
+   * 眠っている session を新しい会話で起こす起動の前に呼ぶ: 区切りの行を積み、引継ぎを取り出して起動の指示にする（投げない。取り出せなければその旨の文）。
+   * 渡し終えた（released）時に記録へ deliveredAt を書き、スリープの引継ぎの参照を外す。
+   */
+  prepareWake(session: string, handoff: SleepHandoffRef): Promise<StartupRun>;
   /** session が自分のリセッションを申告する（tool session_resession）。安全確認を通らなければ投げる。 */
   request(session: string, handoff: string): Promise<ResessionResult>;
-  /** hook の payload を見る（Stop で再起動、SessionStart で最初の入力）。同期で戻り、投げない。 */
+  /** hook の payload を見る（Stop で再起動）。同期で戻り、投げない。 */
   onHook(session: string, payload: unknown): void;
   /** リセッション待ちか（休止の判定などが見る）。 */
   pending(session: string): boolean;
@@ -114,10 +115,11 @@ export interface Resessioner {
 export interface ResessionDeps {
   /** session の今の状態（無ければ undefined）。 */
   info: (session: string) => SessionInfo | undefined;
-  restartFresh: (session: string) => Promise<unknown>;
+  /** startup = 起動の指示（引継ぎ）。sessions.restartFresh が入力を止めて prompt で起動する。 */
+  restartFresh: (session: string, startup?: StartupRun) => Promise<unknown>;
   /** 会話を止めて眠らせる（`sessions.sleep`）。ref 無しは引継ぎの無い眠り（眠っている・config 由来の session の扱いもここで決まる）。新しい会話は起動しない。 */
   sleepNow: (session: string, ref?: SleepHandoffRef) => Promise<unknown>;
-  /** 引継ぎを渡し終えた時（スリープから起こした時だけ）。記録の sleepHandoff を外す先（`sessions.clearSleepHandoff`）。 */
+  /** 引継ぎを渡し終えた（released）・渡せたか分からない（60 秒で解けた等）時（スリープから起こした時だけ）。記録の sleepHandoff を外す先（`sessions.clearSleepHandoff`）。 */
   afterWakeDelivered?: (session: string, id: string) => Promise<unknown> | unknown;
   /** 引継ぎを memory に書き受理を待つ。memory の設定が無ければ "none"、届かなければ投げる。 */
   saveToMemory: (session: string, h: { id: string; body: string }) => Promise<"memory" | "none">;
@@ -133,11 +135,9 @@ export interface ResessionDeps {
   dir: string;
   log: Logger;
   now?: () => number;
-  /** 再起動（restartFresh）の直前に、app 再起動後の状況確認の印を外す（確認と引継ぎを重ねない。2.3 の 2）。 */
-  cancelRestartCheck?: (session: string) => void;
-  /** 最初の入力の本文を送ってから Enter を送るまでの間（ms）。既定 400。 */
+  /** スリープの依頼の本文を送ってから Enter を送るまでの間（ms）。既定 400。 */
   submitDelayMs?: number;
-  /** 最初の入力の後ろに足す文（承認の台帳の知らせ直し。approval-notify.ts）。無ければ足さない。別の入力は送らない。 */
+  /** 起動の指示の後ろに足す文（承認の台帳の知らせ直し。approval-notify.ts）。無ければ足さない。別の入力は送らない。 */
   firstInputSuffix?: (session: string) => { text: string; sent: () => void } | undefined;
   /** 再起動を始めるまでの間。既定は setImmediate（Stop の応答を返した後）。 */
   defer?: (fn: () => void) => void;
@@ -148,8 +148,8 @@ export interface ResessionDeps {
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** 最初の入力の本文。取り出せた時だけ引継ぎの本文（改行を含む）が入る。取り出せなかった時は 1 行（10.4）。 */
-export function firstInputText(r: { id: string; stored: "memory" | "file"; session: string; file: string; result: Fetched; kind?: Kind }): string {
+/** 起動の指示の本文。取り出せた時だけ引継ぎの本文（改行を含む）が入る。取り出せなかった時は 1 行（10.4）。 */
+export function firstInputText(r: { id: string; stored: "memory" | "file"; session: string; file: string; result: Fetched; kind?: Kind2 }): string {
   // 先頭の語だけ kind で変える（リセッションの再起動 / スリープから起こした）。状況の確認の別の入力は付けない（引継ぎを読む事がその確認）
   const lead = r.kind === "wake" ? "スリープから起こした" : "リセッションで再起動した";
   if (r.result.ok) {
@@ -190,7 +190,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   };
 
   /** 保存先（stored）の側 1 つから本文を取り出す（10.3）。投げない。process 内に持った本文には頼らない。 */
-  const fetchHandoff = async (session: string, mark: Mark): Promise<Fetched> => {
+  const fetchHandoff = async (session: string, mark: { id: string; stored: "memory" | "file" }): Promise<Fetched> => {
     try {
       if (mark.stored === "memory") {
         const r = await deps.readFromMemory(session, mark.id);
@@ -215,8 +215,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     }
   };
 
-  const isStale = (m: Mark): boolean =>
-    (m.phase === "awaiting-start" && now() - m.since > AWAIT_START_STALE_MS) || (m.kind === "sleep" && m.phase === "asking" && !m.prompted && now() - m.since > ASKING_STALE_MS);
+  const isStale = (m: Mark): boolean => m.kind === "sleep" && m.phase === "asking" && !m.prompted && now() - m.since > ASKING_STALE_MS;
 
   /** スリープに至らなかった理由を利用者の画面へ（失敗しても本線は止めない）。 */
   const notifyFailed = (session: string, reason: string): void => {
@@ -246,6 +245,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     if (!s) throw new Error(`未定義の session: ${session}`);
     if (s.source !== "session") throw new Error("session_create で作った session だけがリセッションできる");
     if (s.sleeping || (s.state !== "starting" && s.state !== "connected")) throw new Error(`session が動いていない（state=${s.state}）`);
+    if (s.inputLocked) throw new Error(INPUT_LOCKED_SLEEP_REASON);
     if (s.activity === "needs-input") throw new Error("利用者の入力待ち（needs-input）の間はリセッションしない");
     if (atStop && s.activity !== "idle") throw new Error(`turn が終わっていない（activity=${s.activity}）`);
     if (s.remote.running > 0) throw new Error(`未完了の remote の指示が ${s.remote.running} 件ある。終わってから申告する`);
@@ -267,19 +267,62 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     } catch (e) {
       log(`リセッションの区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
     }
-    // 起動し直す間に届く SessionStart を取りこぼさないよう、先に待ちの状態にする
-    mark.phase = "awaiting-start";
-    mark.since = now();
-    // 取り出しは再起動と並行して進める（再起動は待たない）。結果は deliver が待つ
-    mark.fetched = fetchHandoff(session, mark);
     try {
-      deps.cancelRestartCheck?.(session);
-      await deps.restartFresh(session);
+      // 引継ぎを取り出して起動の指示にし、入力を止めて起動し直す（restartFresh の中で lock → start に prompt）。取り出しの上限は memory の読み口（readHandoff の 20 秒）が持つ
+      const startup = await buildStartup(session, mark, "restart");
+      await deps.restartFresh(session, startup);
       log(`リセッション再起動: session=${session} id=${mark.id} stored=${mark.stored}`);
     } catch (e) {
-      dropMark(session);
       log(`リセッションの再起動に失敗: session=${session} id=${mark.id} ${e instanceof Error ? e.message : String(e)}（引継ぎは保存済み。元の会話は残る）`);
+    } finally {
+      // 再起動が済んだ（成功も失敗も）。印を外す。以後の「渡し終えた」は起動の指示の結果（released）で決まる
+      if (marks.get(session) === mark) dropMark(session);
     }
+  };
+
+  /**
+   * 引継ぎを取り出して起動の指示を作る（投げない）。取り出せなければ、その事・理由・置き場の文。引数で渡せない長さなら、同じ置き場の文で理由だけ「長すぎて渡せなかった」。
+   * 結果（settle）: released = 渡し終えた（deliveredAt・スリープの参照を外す）。unknown = 渡せたか分からない（二重に渡さない為、スリープの参照だけ外す。置き場は残る）。failed = 何もしない（引継ぎは残る）。
+   */
+  const buildStartup = async (session: string, mark: { id: string; stored: "memory" | "file" }, kind: "restart" | "wake"): Promise<StartupRun> => {
+    let result = await fetchHandoff(session, mark);
+    const what = kind === "wake" ? "スリープの起床" : "リセッション";
+    if (!result.ok) log(`${what}の引継ぎを取り出せない: session=${session} id=${mark.id} stored=${mark.stored} ${result.reason}`);
+    const suffix = deps.firstInputSuffix?.(session);
+    const textOf = (r: Fetched): string => firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(session), result: r, kind }) + (suffix ? `\n${suffix.text}` : "");
+    let prompt = textOf(result);
+    if (!canPassPromptAsArg(prompt)) {
+      result = { ok: false, reason: "長すぎて渡せなかった" };
+      log(`${what}の引継ぎが長すぎて引数で渡せない: session=${session} id=${mark.id} bytes=${Buffer.byteLength(prompt, "utf8")}`);
+      prompt = textOf(result);
+    }
+    const delivered = result.ok;
+    return {
+      prompt,
+      settle: async (outcome) => {
+        if (outcome === "failed") {
+          log(`${what}の起動の指示は渡らなかった（引継ぎは残す）: session=${session} id=${mark.id}`);
+          return;
+        }
+        if (outcome === "released") {
+          suffix?.sent();
+          const rec = records.get(session);
+          if (delivered && rec && rec.id === mark.id) {
+            const done = { ...rec, deliveredAt: new Date(now()).toISOString() };
+            await writeRecord(done).then(() => void records.set(session, done), () => {});
+          }
+          log(`${what}の起動の指示が渡った: session=${session} id=${mark.id} stored=${mark.stored} fetched=${delivered}`);
+        }
+        // 渡し終えた（取り出せなかった時も。U5 の B）。渡せたか分からない時も、二重に渡さない為に外す。スリープの引継ぎの参照を記録から外す
+        if (kind === "wake") {
+          try {
+            await deps.afterWakeDelivered?.(session, mark.id);
+          } catch (e) {
+            log(`スリープの引継ぎの参照を外せない: session=${session} id=${mark.id} ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+      },
+    };
   };
 
   /** 本文は bracketed paste で 1 回の貼り付けとして入れ、Enter は少し置いて別に送る（改行で途中の確定をさせない）。入れられなければ投げる。 */
@@ -287,35 +330,6 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     if (!deps.core.input(session, Buffer.from(`\u001b[200~${text}\u001b[201~`))) throw new Error("session が実行中でない");
     await sleep(submitDelayMs);
     if (!deps.core.input(session, Buffer.from("\r"))) throw new Error("session が実行中でない");
-  };
-
-  const deliver = async (session: string, mark: Mark): Promise<void> => {
-    dropMark(session);
-    const result = await (mark.fetched ?? fetchHandoff(session, mark));
-    const what = mark.kind === "wake" ? "スリープの起床" : "リセッション";
-    if (!result.ok) log(`${what}の引継ぎを取り出せない: session=${session} id=${mark.id} stored=${mark.stored} ${result.reason}`);
-    const suffix = deps.firstInputSuffix?.(session);
-    const text = firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(session), result, kind: mark.kind }) + (suffix ? `\n${suffix.text}` : "");
-    try {
-      await submitFirstInput(deps.core, session, text, submitDelayMs);
-      suffix?.sent();
-      const rec = records.get(session);
-      if (result.ok && rec && rec.id === mark.id) {
-        const done = { ...rec, deliveredAt: new Date(now()).toISOString() };
-        await writeRecord(done).then(() => void records.set(session, done), () => {});
-      }
-      log(`${what}の最初の入力を送った: session=${session} id=${mark.id} stored=${mark.stored} fetched=${result.ok}`);
-    } catch (e) {
-      log(`${what}の最初の入力を送れない: session=${session} id=${mark.id} ${e instanceof Error ? e.message : String(e)}`);
-    }
-    // 渡し終えた（取り出せなかった時も。U5 の B）。スリープの引継ぎの参照を記録から外す
-    if (mark.kind === "wake") {
-      try {
-        await deps.afterWakeDelivered?.(session, mark.id);
-      } catch (e) {
-        log(`スリープの引継ぎの参照を外せない: session=${session} id=${mark.id} ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
   };
 
   /** 眠らせる側の Stop 後の実行。見直し（check(true)）→ 停止（新しい会話は起動しない）。 */
@@ -387,21 +401,14 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       return { name: session, state: s.state, accepted: true, sleeping: false, pending: true };
     },
 
-    armWake(session, handoff) {
-      const mark: Mark = { kind: "wake", id: handoff.id, stored: handoff.stored, phase: "awaiting-start", since: now() };
-      // 起動の前に印と取り出しを始める（SessionStart を取りこぼさない。取り出しは起動と並行）
-      mark.fetched = fetchHandoff(session, mark);
-      marks.set(session, mark);
+    async prepareWake(session, handoff) {
       try {
         deps.core.push(session, Buffer.from(WAKE_DIVIDER));
       } catch (e) {
         log(`起床の区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
       }
-      log(`スリープの起床を待つ: session=${session} id=${handoff.id} stored=${handoff.stored}`);
-    },
-
-    disarmWake(session) {
-      if (marks.get(session)?.kind === "wake") dropMark(session);
+      log(`スリープの起床の引継ぎを取り出す: session=${session} id=${handoff.id} stored=${handoff.stored}`);
+      return buildStartup(session, handoff, "wake");
     },
 
     async request(session, handoff) {
@@ -485,9 +492,6 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
           const exec = mark.kind === "sleep" ? runSleep : run;
           defer(() => void exec(session, mark).catch((e) => log(`${mark.kind === "sleep" ? "スリープ" : "リセッション"}の実行で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`)));
           return;
-        }
-        if (name === "SessionStart" && mark.phase === "awaiting-start" && str(p.source) === "startup") {
-          void deliver(session, mark);
         }
       } catch (e) {
         log(`リセッションの hook 処理で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`);

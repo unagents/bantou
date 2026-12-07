@@ -554,26 +554,26 @@ test("知らせ直し: 知らせに失敗した件は suffix の対象。送れ�
   }
 });
 
-test("app 再起動の確認と承認の知らせ直し: 確認が引き受ける時は同じ最初の入力に足され、承認の知らせだけの別の入力は送らない", async () => {
+test("app 再起動の確認と承認の知らせ直し: 確認が引き受ける時は同じ起動の指示に足され、released の後に知らせ済みにする。承認の知らせだけの別の入力は送らない", async () => {
   const dir = await tmp();
   try {
     const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
     const inputs: string[] = [];
     const core = { input: (_s: string, d: Buffer) => (inputs.push(d.toString()), true) };
     const n = createApprovalNotifier({ approvals: a, notify: async () => ({ ok: false }), exists: () => true, core, log: () => {}, submitDelayMs: 1 });
-    const rc = createRestartChecker({ core, resessionPending: () => false, log: () => {}, submitDelayMs: 1, suffix: (s) => n.suffixFor(s) });
+    const rc = createRestartChecker({ resessionPending: () => false, log: () => {}, suffix: (s) => n.suffixFor(s) });
     const r = await a.request("pm", REQ);
     await a.reject(r.id, DESKTOP);
     await new Promise((x) => setTimeout(x, 20));
-    rc.arm("pm");
-    const payload = { hook_event_name: "SessionStart", source: "startup" };
-    // daemon.ts の hook と同じ順: 引き受けの判定を先に（onHook が印を消す）
-    const owned = rc.pending("pm");
-    n.onHook("pm", payload, owned);
-    rc.onHook("pm", payload);
-    await new Promise((x) => setTimeout(x, 60));
-    assert.equal(inputs.length, 2);
-    assert.ok(inputs[0].includes(RESTART_CHECK_TEXT) && inputs[0].includes(r.id));
+    const run = rc.prepare("pm")!;
+    assert.ok(run.prompt.includes(RESTART_CHECK_TEXT) && run.prompt.includes(r.id));
+    // 引き受けている起動（owned）では、SessionStart の hook は単独で知らせない
+    n.onHook("pm", { hook_event_name: "SessionStart", source: "startup" }, true);
+    await new Promise((x) => setTimeout(x, 40));
+    assert.deepEqual(inputs, []);
+    assert.equal(a.byId(r.id)!.notifiedStatus, undefined, "released の前は知らせ済みにしない");
+    await run.settle("released");
+    await new Promise((x) => setTimeout(x, 20));
     assert.equal(a.byId(r.id)!.notifiedStatus, "rejected");
     n.close();
   } finally {

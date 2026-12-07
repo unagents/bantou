@@ -73,3 +73,13 @@ describe("unknown state leaves the decision to the center (documented in the des
     assert.equal(sleepBlock(undefined, true), null);
   });
 });
+
+test("修正4: while the center holds the input (inputLocked: starting up) the sleep button is disabled with the center's reason", () => {
+  const g = row({ inputLocked: true });
+  assert.equal(g.sleepBlock, "起動の途中なので、エージェントが動き始めてからもう一度");
+  assert.deepEqual(sleepButtonState(g), { disabled: true, title: g.sleepBlock });
+  let called = 0;
+  clickSleep(g, () => void called++);
+  assert.equal(called, 0);
+  assert.equal(row({ inputLocked: false }).sleepBlock, null);
+});

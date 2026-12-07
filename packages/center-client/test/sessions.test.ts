@@ -33,6 +33,7 @@ const entry = (name: string, state: string): Session => ({
   remote: null,
   auth: "ok" as Session["auth"],
   loginUrl: null,
+  inputLocked: false,
   loginError: null,
   sleeping: false,
 });
@@ -292,4 +293,10 @@ test("parseSession reads `sleeping` (true only when the center says true; missin
   assert.equal(parseSession({ name: "a", state: "stopped", sleeping: true }).sleeping, true);
   assert.equal(parseSession({ name: "a", state: "stopped" }).sleeping, false);
   assert.equal(parseSession({ name: "a", state: "stopped", sleeping: "yes" }).sleeping, false);
+});
+
+test("parseSession: inputLocked は true の時だけ true（古い center の応答に項目が無ければ false）", () => {
+  assert.equal(parseSession({ name: "a", inputLocked: true }).inputLocked, true);
+  assert.equal(parseSession({ name: "a", inputLocked: false }).inputLocked, false);
+  assert.equal(parseSession({ name: "a" }).inputLocked, false);
 });
