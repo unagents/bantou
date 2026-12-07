@@ -8,6 +8,14 @@ if (argv.includes("--version")) {
   process.stdout.write(`codex-cli ${process.env.FAKE_CODEX_VERSION ?? "0.174.0"}\n`);
   process.exit(0);
 }
+// `codex queue --thread <id> --message <文>`: 引数を FAKE_CODEX_QUEUE_LOG に 1 行で記録し、FAKE_CODEX_QUEUE_EXIT（既定 0）で終わる。
+// 実測: 最初の turn の前は exit 1（no rollout found）、無い id は exit 1
+if (argv[0] === "queue") {
+  if (process.env.FAKE_CODEX_QUEUE_LOG) appendFileSync(process.env.FAKE_CODEX_QUEUE_LOG, `${JSON.stringify({ argv, codexHome: process.env.CODEX_HOME ?? null })}\n`);
+  const code = Number(process.env.FAKE_CODEX_QUEUE_EXIT ?? 0);
+  if (code !== 0) process.stderr.write("no rollout found\n");
+  process.exit(code);
+}
 const rec = process.env.FAKE_CODEX_RECORD;
 if (rec) writeFileSync(rec, JSON.stringify({ argv, env: process.env, cwd: process.cwd() }));
 

@@ -15,7 +15,7 @@ export interface SleepGate {
    * 返す Promise: 外す時は、身代わりの登録を外し終えた時（預かっていた message の受け渡しは待たない）。置く時は、最初の登録の試みが済んだ時（失敗して再試行に回った時を含む）。
    * 呼び手は、本人の claude を起動する前に外す側の Promise を待つ（broker に同じ名前を重ねて登録しない）。投げない。
    */
-  sync(name: string, sleeping: boolean): Promise<void>;
+  sync(name: string, sleeping: boolean, o?: { persistent?: boolean }): Promise<void>;
   /** 全部の身代わりを外す（center の終了）。 */
   close(): Promise<void>;
   /** 今身代わりを置いている（置こうとしている）session の名前。 */
@@ -33,6 +33,10 @@ interface Slot {
   pending: LinkInbound[];
   /** 最初の登録の試み（connect）。置いた時に作る。 */
   firstConnect: Promise<void> | null;
+  /** 起きている間も身代わりを続ける（messenger の受け口が無いエージェント）。眠る・起きるで登録を付け外ししない。 */
+  persistent: boolean;
+  /** persistent で、今起きている（message は起こさず deliverAwake へ）。 */
+  awake: boolean;
   /** 外す処理（release）。1 度だけ走らせ、何度でも待てる。 */
   releasing: Promise<void> | null;
 }
@@ -49,6 +53,8 @@ export function createSleepGate(opts: {
    * 眠らせた claude の登録は broker に最大約 60 秒残る。絞らないと、起床直後の送りが新しい claude の peer の登録前に古い peer へ届き（ok になり）消える。
    */
   peerMark?: (name: string) => Promise<PeerMark | null>;
+  /** persistent の session で、起きている時（と起こした後）に届いた message を会話へ入れる。投げない。 */
+  deliverAwake?: (name: string, m: LinkInbound) => void;
   /** 起こせなかった後、まだ眠っているか（眠っているなら身代わりを置き直す）。省略時は置き直さない。 */
   isSleeping?: (name: string) => boolean;
   /** session 名 → messenger の peer 名（capSessionName）。 */
@@ -105,7 +111,33 @@ export function createSleepGate(opts: {
     }
   };
 
+  const flushAwake = (slot: Slot): void => {
+    for (const m of slot.pending.splice(0)) opts.deliverAwake?.(slot.name, m);
+  };
+
   const onInbound = (slot: Slot, m: LinkInbound): void => {
+    if (slot.persistent && opts.deliverAwake) {
+      if (slot.awake) {
+        opts.deliverAwake(slot.name, m);
+        return;
+      }
+      // 眠っている: 起こす。身代わりは外さない（同じ身代わりが続けて受ける）
+      slot.pending.push(m);
+      if (slot.waking) return;
+      slot.waking = true;
+      log(`スリープ中の session 宛の message を受けた。起こす: session=${slot.name} from=${m.from_name}`);
+      void opts
+        .wake(slot.name)
+        .then(() => {
+          slot.awake = true;
+          flushAwake(slot);
+        })
+        .catch((e) => log(`スリープ中の session を起こせなかった（message は預かったまま）: session=${slot.name} ${e instanceof Error ? e.message : String(e)}`))
+        .finally(() => {
+          slot.waking = false;
+        });
+      return;
+    }
     if (slot.waking) {
       slot.pending.push(m);
       return;
@@ -161,8 +193,21 @@ export function createSleepGate(opts: {
   };
 
   const gate: SleepGate = {
-    sync(name, sleeping) {
+    sync(name, sleeping, o) {
       const cur = slots.get(name);
+      if (o?.persistent) {
+        if (closed) return Promise.resolve();
+        if (cur) {
+          cur.persistent = true;
+          cur.awake = !sleeping;
+          if (!sleeping) flushAwake(cur);
+          return cur.firstConnect ?? Promise.resolve();
+        }
+        const slot: Slot = { name, client: null, timer: null, gone: false, waking: false, pending: [], firstConnect: null, releasing: null, persistent: true, awake: !sleeping };
+        slots.set(name, slot);
+        slot.firstConnect = connect(slot).catch(() => {});
+        return slot.firstConnect;
+      }
       if (!sleeping) {
         if (!cur) return Promise.resolve();
         // message の道（onInbound）で起こしている最中: その道が外している。外し終わりを待てるように返す
@@ -189,7 +234,7 @@ export function createSleepGate(opts: {
         );
       }
       if (cur || closed) return cur?.firstConnect ?? Promise.resolve();
-      const slot: Slot = { name, client: null, timer: null, gone: false, waking: false, pending: [], firstConnect: null, releasing: null };
+      const slot: Slot = { name, client: null, timer: null, gone: false, waking: false, pending: [], firstConnect: null, releasing: null, persistent: false, awake: false };
       slots.set(name, slot);
       slot.firstConnect = connect(slot).catch(() => {});
       return slot.firstConnect;

@@ -10,7 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { hostname } from "node:os";
 import { createBrokerClient, createMessengerClient, loadConfig, resolveBroker } from "@unagents/messenger-client";
-import type { LinkClient, LinkInbound } from "./server-link.js";
+import type { LinkClient, LinkInbound, LinkPeer } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { selfCommand } from "./status-line.js";
 
@@ -159,6 +159,22 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
       emit,
     }).finally(() => process.exit(0));
   };
+  // 親からの命令（1 行の JSON）。送り手の名前は、この身代わりの登録名（= <session>-cap）で、命令では決められない
+  createInterface({ input: process.stdin }).on("line", (line) => {
+    let c: { id?: number; send?: { to: string; text: string }; peers?: boolean };
+    try {
+      c = JSON.parse(line) as typeof c;
+    } catch {
+      return;
+    }
+    const reply = (r: Record<string, unknown>): void => io.out(JSON.stringify({ reply: { id: c.id, ...r } }));
+    if (c.send) client.send(c.send.to, c.send.text, "pull").then(() => reply({ ok: true }), (e) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    else if (c.peers) {
+      const lp = (client as unknown as { listPeers?: LinkClient["listPeers"] }).listPeers;
+      if (!lp) reply({ ok: false, error: "列挙に対応していない" });
+      else lp.call(client, "all").then((peers) => reply({ ok: true, peers }), (e) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
+    }
+  });
   process.stdin.on("end", done);
   process.stdin.on("close", done);
   process.stdin.resume();
@@ -175,6 +191,25 @@ export function createProcessStandInClient(
 ): LinkClient {
   let child: ChildProcess | null = null;
   const handlers = new Set<(m: LinkInbound) => void | Promise<void>>();
+  const waiting = new Map<number, { resolve: (r: { peers?: LinkPeer[] }) => void; reject: (e: Error) => void }>();
+  let seq = 0;
+  /** 子へ命令を送り、返事を待つ（送り手は子の登録名になる）。 */
+  const ask = (cmd: Record<string, unknown>): Promise<{ peers?: LinkPeer[] }> =>
+    new Promise((resolve, reject) => {
+      const stdin = child?.stdin;
+      if (!stdin) return reject(new Error("身代わりが動いていない"));
+      const id = ++seq;
+      waiting.set(id, { resolve, reject });
+      stdin.write(`${JSON.stringify({ id, ...cmd })}\n`, (e) => {
+        if (e) {
+          waiting.delete(id);
+          reject(e);
+        }
+      });
+      setTimeout(() => {
+        if (waiting.delete(id)) reject(new Error("身代わりの返事がない"));
+      }, 15_000).unref();
+    });
   /** 子を止める。子は止まる前に mailbox の message を出し切る。子の stdio が閉じてから返す（上限あり）。 */
   const stop = (): Promise<void> => {
     const c = child;
@@ -216,13 +251,17 @@ export function createProcessStandInClient(
           for (const l of d.toString("utf8").split("\n")) if (l.trim()) log(`messenger(${peerName} 身代わり): ${l.trim()}`);
         });
         createInterface({ input: c.stdout! }).on("line", (line) => {
-          let v: { ready?: boolean; message?: LinkInbound };
+          let v: { ready?: boolean; message?: LinkInbound; reply?: { id: number; ok: boolean; error?: string; peers?: LinkPeer[] } };
           try {
             v = JSON.parse(line) as typeof v;
           } catch {
             return;
           }
-          if (v.ready) settle();
+          if (v.reply) {
+            const w = waiting.get(v.reply.id);
+            waiting.delete(v.reply.id);
+            if (w) v.reply.ok ? w.resolve(v.reply) : w.reject(new Error(v.reply.error ?? "失敗"));
+          } else if (v.ready) settle();
           else if (v.message) for (const h of handlers) void Promise.resolve(h(v.message)).catch((e) => log(`身代わり peer の受信処理が失敗: ${e instanceof Error ? e.message : String(e)}`));
         });
         c.once("error", (e) => settle(new Error(`身代わりの子 process を起動できない: ${e.message}`)));
@@ -236,9 +275,10 @@ export function createProcessStandInClient(
       // 子が最後に出した行を readline が渡し終えるのを待つ
       await new Promise<void>((r) => setImmediate(r));
     },
-    send: async () => {
-      throw new Error("身代わり peer は送信しない");
+    send: async (to, text) => {
+      await ask({ send: { to, text } });
     },
+    listPeers: async () => (await ask({ peers: true })).peers ?? [],
     onMessage: (h) => {
       handlers.add(h);
       return () => handlers.delete(h);

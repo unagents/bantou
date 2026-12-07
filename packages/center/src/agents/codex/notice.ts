@@ -1,0 +1,84 @@
+/**
+ * codex への端末送信（sendText）と、知らせを会話へ入れる口（enqueueNotice）。codex-cli 0.174.0 の実測に基づく。
+ *
+ * - 許可待ちの画面に文と Enter を送ると、その操作を許可してしまい、文は消える → 許可待ち・質問・状態不明は端末に書かない。
+ * - 作業中の Enter は今の turn への割り込み → 作業中も書かない。書くのは待機中だけ。
+ * - 送信は bracketed paste（ESC[200~ … ESC[201~）に続けて `\r`。文字と `\r` を 1 回で書くと送信されない。
+ * - `!` で始まる文は端末では shell の command になる → 先頭に空白を 1 つ足す（queue は文のまま届く）。
+ * - `codex queue --thread <id> --message <文>`（同じ CODEX_HOME。-c と --no-daemon は付けない）。exit 0 は「列に入れた」だけで、届いた印ではない。
+ *   届いた事は会話の記録（利用者の発言の行）で確かめる（確かめる部品は deps.confirm で受け取る）。
+ */
+import type { AgentHome, NoticeResult, NoticeSession, SendDecision, SendPlan } from "../types.js";
+import type { SessionActivity } from "../../session-activity.js";
+
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/** paste の後、Enter を書くまでの間（paste の取り込みを待つ）。 */
+export const PASTE_ENTER_DELAY_MS = 150;
+
+/**
+ * 届いたかを待つ上限。待機中の queue は 6〜9 秒で始まる（実測）ので、その 10 倍強の余裕を見て 90 秒。
+ * 作業中・許可待ちの時は今の turn の後になり、これを超えうる。超えたら log に 1 行残し、次に待機中になった時に記録をもう一度確かめる（入れ直さない）。
+ */
+export const NOTICE_DELIVERY_TIMEOUT_MS = 90_000;
+
+/** 端末へ文を送る手順。待機中だけ送る。 */
+export function codexSendText(text: string, state: SessionActivity): SendDecision {
+  if (state === "needs-input") return { send: false, reason: "awaiting-user" };
+  if (state === "unknown") return { send: false, reason: "state-unknown" };
+  if (state === "working") return { send: false, reason: "working" };
+  const body = (text.startsWith("!") ? ` ${text}` : text).split(PASTE_END).join("");
+  const plan: SendPlan = {
+    steps: [
+      { bytes: Buffer.from(`${PASTE_START}${body}${PASTE_END}`, "utf8"), delayAfterMs: PASTE_ENTER_DELAY_MS },
+      { bytes: Buffer.from("\r"), delayAfterMs: 0 },
+    ],
+  };
+  return { send: true, plan };
+}
+
+export interface CodexNoticeDeps {
+  /** `codex queue` を走らせる（CODEX_HOME は home.env で渡す）。投げたら失敗として扱う。 */
+  runQueue(args: string[], env: Record<string, string>): Promise<{ code: number }>;
+  /** この文の利用者の発言が会話の記録に出たら true。timeoutMs までに出なければ false。記録の読み手が実装する。 */
+  confirm(input: { conversationId: string; text: string; timeoutMs: number; /** begin が返した印。これより後に出た行だけを見る（同じ文が前にも在る時の取り違えを避ける）。 */ since?: number }): Promise<boolean>;
+  /** 入れる前に呼ぶ。記録に今ある同じ文の数を数えて印にする（confirm の since）。記録の読み手が実装する。 */
+  begin?(input: { conversationId: string; text: string }): Promise<number> | number;
+  log(msg: string): void;
+  timeoutMs?: number;
+}
+
+export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
+  const timeoutMs = deps.timeoutMs ?? NOTICE_DELIVERY_TIMEOUT_MS;
+  return async function enqueueNotice(input: { conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult> {
+    const { session, text, conversationId } = input;
+    try {
+      if (!session.running) return { queued: false, reason: "not-running" };
+      // 状態は入れる直前に、読み手を最新にしてから読み直す（端末に出た入力待ちの画面を、記録の読みが追い越す前に見落とさない）
+      await session.refresh?.();
+      const state = session.state();
+      const viaTerminal = conversationId === undefined || !session.firstTurnStarted || (session.afterAbort && state === "idle");
+      const since = conversationId !== undefined && deps.begin ? await deps.begin({ conversationId, text }) : undefined;
+      if (viaTerminal) {
+        // 最初の turn の前と中断の後は、queue が使えない・始まらない。待機中の時だけ端末へ（許可待ち・作業中・不明は書かない）
+        const d = codexSendText(text, state);
+        if (!d.send) return { queued: false, reason: d.reason };
+        await session.write(d.plan);
+      } else {
+        const r = await deps.runQueue(["queue", "--thread", conversationId, "--message", text], input.home.env);
+        if (r.code !== 0) return { queued: false, reason: `queue-exit-${r.code}` };
+      }
+      // 端末で送った時は、会話の id が分かるまで記録で確かめられない
+      if (conversationId === undefined) return { queued: true, delivered: Promise.resolve(false), recheck: async () => false };
+      const check = (ms: number): Promise<boolean> => deps.confirm({ conversationId, text, timeoutMs: ms, ...(since !== undefined ? { since } : {}) }).catch(() => false);
+      return {
+        queued: true,
+        delivered: check(timeoutMs),
+        recheck: () => check(0),
+      };
+    } catch (e) {
+      return { queued: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+  };
+}

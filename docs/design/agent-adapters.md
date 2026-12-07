@@ -199,10 +199,8 @@ export interface InteractiveAgentAdapter {
   /** 起動・再起動・resume のたびに呼ぶ。投げない（渡せない物は plan.refuse に理由を入れる）。 */
   buildLaunch(input: LaunchInput, exe: { path: string }, baseEnv: NodeJS.ProcessEnv): Promise<LaunchPlan>;
 
-  /** 起動のたびに 1 つ作る。 */
-  createScreenReader(): ScreenReader;
-  /** 起動のたびに 1 つ作る。 */
-  createSignalSource(host: AgentHost): SignalSource;
+  /** 端末の読み手と画面以外の読み手を、組で作る（起動のたびに 1 組。会話の id を分け合うため）。refresh = 送信の直前に読み手を最新にする。 */
+  createSignals(host: AgentHost, opts?: { prompt?: string }): AgentSignals;
 
   /**
    * 端末へ文を送る手順を返す。呼ぶ側が state（本体の作業状態）を渡す。
@@ -253,8 +251,8 @@ export interface InteractiveAgentAdapter {
 | `validateOptions` | 作成・更新 | 正規化した options | 理由つきで投げる（作成・更新の error になる） |
 | `buildLaunch` | 起動・再起動・resume・wake・リセッションのたび（`launch`） | `LaunchPlan` | 投げない。渡せない物は `refuse` に理由（本文は入れない）。`launch` は `state = "error"`・`lastError` に出す（`remote-control.ts:641-642` と同じ） |
 | `translateMcp` | `buildLaunch` の中 | 引数・env・許可規則 | 変換できない定義は含めず、理由を log（今の `buildSessionMcp` の「取れなければ付けずに起動」と同じ） |
-| `createScreenReader` | 起動のたび（状態を持つので 1 起動 1 つ） | `ScreenReader` | 投げない。読めなければ event を出さない |
-| `createSignalSource` + `start` | 起動の直後 | event を `onEvent` で出す | 投げない。file が無い・読めないは「まだ」として再試行（起動直後は file が無い。codex は最初の turn まで rollout が無い）。永続の失敗は log に 1 回だけ出し、event を出さない（状態は「不明」） |
+| `createSignals`（`screen`・`source`・`refresh`） | 起動のたび（状態を持つので 1 起動 1 組） | `AgentSignals` | 投げない。読めなければ event を出さない |
+| `source.start` | 起動の直後 | 1 回の通知で出た event を、1 つのまとまりで `onEvents` に渡す | 投げない。file が無い・読めないは「まだ」として再試行（起動直後は file が無い。codex は最初の turn まで rollout が無い）。永続の失敗は log に 1 回だけ出し、event を出さない（状態は「不明」） |
 | `ingest` | hook・statusLine の POST の受け口（`/sessions/<name>/hook`）が呼ぶ | なし | 壊れた本文は捨てる（今も `activityFromHook` は null） |
 | `sendText` | 最初の入力・知らせ・login のコード | 送信の手順 | 本体が `core.input` で書く。書けなければ本体が「session が実行中でない」を投げる（`first-input.ts:6-9`） |
 | `login.*` | `session_login` 系の操作 | URL・結果 | 待ち上限で `null` → 理由つき error |

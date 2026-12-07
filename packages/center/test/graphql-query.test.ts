@@ -347,7 +347,7 @@ test("query sessions: agent と capabilities が返る。使えないエージ�
   const { h, q } = await boot({
     sessions: {
       list: () => [
-        session("a", { inputLocked: false, agent: "claude", capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch", conversationId: "caller-assigned" } }),
+        session("a", { inputLocked: false, agent: "claude", capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch", conversationId: "caller-assigned", messenger: "in-session" } }),
         session("x", { inputLocked: false, agent: "codex", capabilities: null, state: "stopped", lastError: "この版の center では使えないエージェント: codex" }),
       ],
     },

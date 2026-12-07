@@ -68,11 +68,12 @@ export function buildCodexArgs(input: LaunchInput, baseEnv: NodeJS.ProcessEnv): 
   return { args, display, mcpEnv: mcp.env, skipped: mcp.skipped };
 }
 
-export async function buildCodexLaunch(input: LaunchInput, exe: { path: string }, baseEnv: NodeJS.ProcessEnv): Promise<LaunchPlan> {
+/** platform = 指示を引数で渡せる長さの上限を決める OS（既定は今の OS。test が両方を確かめる）。 */
+export async function buildCodexLaunch(input: LaunchInput, exe: { path: string }, baseEnv: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): Promise<LaunchPlan> {
   const refuse = (reason: string): LaunchPlan => ({ command: exe.path, args: [], env: {}, display: [], refuse: reason });
   const bad = Object.keys(input.secretEnv).find((k) => !k.startsWith("BANTOU_"));
   if (bad) return refuse(`鍵の環境変数の名前が BANTOU_ で始まらない（model の shell から隠せない）: ${bad}`);
-  if (input.startupPrompt && !canPassPromptAsArg(guardPrompt(input.startupPrompt))) return refuse("起動の指示が長すぎて引数で渡せない");
+  if (input.startupPrompt && !canPassPromptAsArg(guardPrompt(input.startupPrompt), platform)) return refuse("起動の指示が長すぎて引数で渡せない");
   const { args, display, mcpEnv, skipped } = buildCodexArgs(input, baseEnv);
   for (const s of skipped) input.host.log(`codex に渡さない MCP: ${s.name}（${s.reason}）`);
   return {

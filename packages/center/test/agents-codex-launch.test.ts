@@ -92,8 +92,13 @@ describe("codex の起動の組み立て（golden）", () => {
     const a = await buildCodexLaunch(input({ secretEnv: { FOO: "v" } }), { path: "c" }, {});
     assert.match(a.refuse ?? "", /BANTOU_/);
     assert.ok(!JSON.stringify(a).includes('"v"'));
-    const b = await buildCodexLaunch(input({ startupPrompt: "x".repeat(200_000) }), { path: "c" }, {});
-    assert.ok(b.refuse);
+    // 上限は OS ごと（linux は 1 つの引数 128 KiB 未満、darwin は 800,000 byte 以下）。どちらの OS でも、上限の内と外を確かめる
+    for (const [platform, ok, over] of [["linux", 100_000, 200_000], ["darwin", 700_000, 900_000]] as const) {
+      const fits = await buildCodexLaunch(input({ startupPrompt: "x".repeat(ok) }), { path: "c" }, {}, platform);
+      assert.equal(fits.refuse, undefined, `${platform} ${ok}`);
+      const b = await buildCodexLaunch(input({ startupPrompt: "x".repeat(over) }), { path: "c" }, {}, platform);
+      assert.match(b.refuse ?? "", /長すぎ/, `${platform} ${over}`);
+    }
   });
 });
 
