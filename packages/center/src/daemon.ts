@@ -252,6 +252,12 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   // turn の終わりの最後の応答を desktop へ（GET /events の session-message）
   agentEvents.subscribe((name, evs) => publishLastMessage(events, name, evs));
+  // 準備完了が来ない時の印に、部品が出した screen-block の種類を控える。
+  // `ready` event は state を変えない: claude の準備完了は画面の読み取りが決め（外から見える時刻を変えない）、hook の SessionStart はその後に来ても先に来ても無視する。
+  // 遠隔の URL を持たない部品は、`ready` で supervisor.markReady(name, "event") を呼ぶ（その部品を足す task で配線する）
+  agentEvents.subscribe((name, evs) => {
+    for (const ev of evs) if (ev.type === "screen-block") supervisor.noteScreenBlock(name, ev.kind);
+  });
   // 外部記憶へ（応答を待たない。キューに積むだけ）
   agentEvents.subscribe((name, evs) => memoryEvents.onEvents(name, evs));
   // 起動の指示（app 再起動の確認・リセッション・起床）を引数で渡している起動は、承認の知らせ直しがその指示に足されている。引き受けが無い起動し直しだけ、ここで単独で知らせる

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createEventHub } from "../src/events.js";
+import { applyHook, onHook } from "./helpers/hook.js";
 import { createInputLock } from "../src/input-lock.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createResessioner } from "../src/resession.js";
@@ -131,8 +132,8 @@ async function daemonLike(saved: SavedSession[], over: { read?: () => Promise<"n
   });
   const savedFile = async (): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
   const hook = (n: string, p: Record<string, unknown>): void => {
-    tracker.apply(n, p, mgr.list().find((x) => x.name === n)?.startedAt ?? null);
-    res.onHook(n, p);
+    applyHook(tracker, n, p, mgr.list().find((x) => x.name === n)?.startedAt ?? null);
+    onHook(res, n, p);
   };
   return { mgr, res, hook, inputLock, startupInput, starts, ctl, logs, inputs, timers, savedFile, supervisor };
 }

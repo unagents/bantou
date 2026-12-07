@@ -4,6 +4,7 @@ import { createEventHub, type SessionMessage } from "../src/events.js";
 import { createSessionActivityTracker, publishLastMessage as publishEvents } from "../src/session-activity.js";
 import { HOOK_EVENTS } from "../src/agents/claude/hook-config.js";
 import { eventsFromHook } from "../src/agents/claude/hook-events.js";
+import { applyHook } from "./helpers/hook.js";
 import { reduceActivity, viewOf } from "../src/agents/activity.js";
 
 // 旧 activityFromHook / lastMessageFromHook / publishLastMessage(payload) は消した。同じ確かめを「hook → event → reducer」の口で行う（下の 3 つは test の道具）
@@ -42,28 +43,29 @@ test("activityFromHook: 未対応の event・壊れた入力は null", () => {
 });
 
 test("tracker: 状態が変わった時だけ true。running でない・起動し直し・hook 無しは unknown", () => {
-  const t = createSessionActivityTracker({ now: () => Date.parse("2026-11-09T00:00:00Z") });
+  const now = () => Date.parse("2026-11-09T00:00:00Z");
+  const t = createSessionActivityTracker({ now });
   assert.deepEqual(t.get("a", "S1", true), { activity: "unknown", activityAt: null, background: { subagents: 0, tasks: 0 } });
-  assert.equal(t.apply("a", ev("UserPromptSubmit"), "S1"), true);
-  assert.equal(t.apply("a", ev("PostToolUse"), "S1"), false, "同じ状態");
+  assert.equal(applyHook(t, "a", ev("UserPromptSubmit"), "S1", now), true);
+  assert.equal(applyHook(t, "a", ev("PostToolUse"), "S1", now), false, "同じ状態");
   assert.deepEqual(t.get("a", "S1", true), { activity: "working", activityAt: "2026-11-09T00:00:00.000Z", background: { subagents: 0, tasks: 0 } });
-  assert.equal(t.apply("a", ev("Stop"), "S1"), true);
+  assert.equal(applyHook(t, "a", ev("Stop"), "S1", now), true);
   assert.equal(t.get("a", "S1", true).activity, "idle");
   assert.equal(t.get("a", "S1", false).activity, "unknown", "停止中は unknown");
   assert.equal(t.get("a", "S2", true).activity, "unknown", "起動し直したら捨てる");
   assert.equal(t.get("b", "S1", true).activity, "unknown", "別 session");
-  assert.equal(t.apply("a", ev("Stop"), null), false, "startedAt 無しは反映しない");
-  assert.equal(t.apply("a", ev("Foo"), "S1"), false);
+  assert.equal(applyHook(t, "a", ev("Stop"), null, now), false, "startedAt 無しは反映しない");
+  assert.equal(applyHook(t, "a", ev("Foo"), "S1", now), false);
 });
 
 test("tracker: 発火時刻が古い event は捨てる（到着順の入れ替わり）", () => {
   const t = createSessionActivityTracker();
-  t.apply("a", { ...ev("Stop"), bantou_ts: 2000 }, "S1");
-  assert.equal(t.apply("a", { ...ev("PostToolUse"), bantou_ts: 1000 }, "S1"), false);
+  applyHook(t, "a", { ...ev("Stop"), bantou_ts: 2000 }, "S1");
+  assert.equal(applyHook(t, "a", { ...ev("PostToolUse"), bantou_ts: 1000 }, "S1"), false);
   assert.equal(t.get("a", "S1", true).activity, "idle");
-  assert.equal(t.apply("a", { ...ev("UserPromptSubmit"), bantou_ts: 3000 }, "S1"), true);
+  assert.equal(applyHook(t, "a", { ...ev("UserPromptSubmit"), bantou_ts: 3000 }, "S1"), true);
   // 起動し直した後は ts を比べない
-  assert.equal(t.apply("a", { ...ev("SessionStart", { source: "startup" }), bantou_ts: 10 }, "S2"), true);
+  assert.equal(applyHook(t, "a", { ...ev("SessionStart", { source: "startup" }), bantou_ts: 10 }, "S2"), true);
 });
 
 test("hook の設定: 全 event に async の center コマンド。statusLine と hooks のキーだけ。token は含まない", () => {
@@ -141,71 +143,71 @@ test("hook の設定に SubagentStart / SubagentStop が入る（Stop 系だけ�
 
 test("(A) subagent: Start で background.subagents が立ち、Stop（本体の turn 終了）後も、SubagentStop まで続く。cap は idle", () => {
   const t = fresh();
-  t.apply("a", ev("UserPromptSubmit"), "S1");
-  assert.equal(t.apply("a", ev("SubagentStart", { agent_id: "ag1", agent_type: "Explore" }), "S1"), true, "background の変化は通知する");
+  applyHook(t, "a", ev("UserPromptSubmit"), "S1");
+  assert.equal(applyHook(t, "a", ev("SubagentStart", { agent_id: "ag1", agent_type: "Explore" }), "S1"), true, "background の変化は通知する");
   assert.deepEqual(view(t).background, { subagents: 1, tasks: 0 });
   assert.equal(view(t).activity, "working");
   // 本体の turn が終わる。background の subagent は Stop の background_tasks にも居る
-  t.apply("a", ev("Stop", { background_tasks: [{ id: "ag1", type: "subagent", status: "running", agent_type: "Explore" }] }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [{ id: "ag1", type: "subagent", status: "running", agent_type: "Explore" }] }), "S1");
   assert.equal(view(t).activity, "idle", "cap は待機（作業の進行に左右されない）");
   assert.deepEqual(view(t).background, { subagents: 1, tasks: 0 }, "subagent が動いている間は進行中");
   // subagent が終わるまで idle_prompt が来ても進行中は消えない
-  t.apply("a", ev("Notification", { notification_type: "idle_prompt" }), "S1");
+  applyHook(t, "a", ev("Notification", { notification_type: "idle_prompt" }), "S1");
   assert.deepEqual(view(t).background, { subagents: 1, tasks: 0 });
-  assert.equal(t.apply("a", ev("SubagentStop", { agent_id: "ag1", agent_type: "Explore", background_tasks: [] }), "S1"), true);
+  assert.equal(applyHook(t, "a", ev("SubagentStop", { agent_id: "ag1", agent_type: "Explore", background_tasks: [] }), "S1"), true);
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 0 });
   assert.equal(view(t).activity, "idle");
 });
 
 test("(A) background の subagent が tool を使っても、cap（本体）は待機のまま", () => {
   const t = fresh();
-  t.apply("a", ev("Stop", { background_tasks: [{ id: "ag1", type: "subagent", status: "running" }] }), "S1");
-  assert.equal(t.apply("a", ev("PreToolUse", { tool_name: "Bash", agent_id: "ag1" }), "S1"), false);
-  assert.equal(t.apply("a", ev("PostToolUse", { tool_name: "Bash", agent_id: "ag1" }), "S1"), false);
+  applyHook(t, "a", ev("Stop", { background_tasks: [{ id: "ag1", type: "subagent", status: "running" }] }), "S1");
+  assert.equal(applyHook(t, "a", ev("PreToolUse", { tool_name: "Bash", agent_id: "ag1" }), "S1"), false);
+  assert.equal(applyHook(t, "a", ev("PostToolUse", { tool_name: "Bash", agent_id: "ag1" }), "S1"), false);
   assert.equal(view(t).activity, "idle");
   assert.deepEqual(view(t).background, { subagents: 1, tasks: 0 });
 });
 
 test("(A) background の shell / monitor: Stop の background_tasks の件数が続く間、進行中。次の Stop で空になれば消える", () => {
   const t = fresh();
-  t.apply("a", ev("UserPromptSubmit"), "S1");
-  t.apply("a", ev("Stop", { background_tasks: [{ id: "t1", type: "shell", status: "running", command: "sleep 600" }, { id: "t2", type: "monitor", status: "running" }], session_crons: [] }), "S1");
+  applyHook(t, "a", ev("UserPromptSubmit"), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [{ id: "t1", type: "shell", status: "running", command: "sleep 600" }, { id: "t2", type: "monitor", status: "running" }], session_crons: [] }), "S1");
   assert.equal(view(t).activity, "idle");
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 2 });
   // 完了の通知で claude が起きて turn が走り、また終わる
-  t.apply("a", ev("UserPromptSubmit"), "S1");
+  applyHook(t, "a", ev("UserPromptSubmit"), "S1");
   assert.equal(view(t).activity, "working");
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 2 }, "turn の間も進行中は残る");
-  t.apply("a", ev("Stop", { background_tasks: [] }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [] }), "S1");
   assert.deepEqual(view(t), { activity: "idle", activityAt: view(t).activityAt, background: { subagents: 0, tasks: 0 } });
 });
 
 test("(A) background_tasks の無い Stop（古い claude）は background を変えない。SessionStart で捨てる。起動し直しでも捨てる", () => {
   const t = fresh();
-  t.apply("a", ev("SubagentStart", { agent_id: "ag1" }), "S1");
-  t.apply("a", ev("Stop"), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "ag1" }), "S1");
+  applyHook(t, "a", ev("Stop"), "S1");
   assert.deepEqual(view(t).background, { subagents: 1, tasks: 0 });
-  t.apply("a", ev("SessionStart", { source: "resume" }), "S1");
+  applyHook(t, "a", ev("SessionStart", { source: "resume" }), "S1");
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 0 });
-  t.apply("a", ev("SubagentStart", { agent_id: "ag2" }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "ag2" }), "S1");
   assert.deepEqual(t.get("a", "S2", true).background, { subagents: 0, tasks: 0 }, "起動し直し");
 });
 
 test("(A) Stop の snapshot が正: SubagentStop を取りこぼした subagent は、次の Stop で数え直される", () => {
   const t = fresh();
-  t.apply("a", ev("SubagentStart", { agent_id: "lost" }), "S1");
-  t.apply("a", ev("Stop", { background_tasks: [] }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "lost" }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [] }), "S1");
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 0 });
 });
 
 test("(A) 並行する subagent は全部終わるまで進行中", () => {
   const t = fresh();
-  t.apply("a", ev("SubagentStart", { agent_id: "x" }), "S1");
-  t.apply("a", ev("SubagentStart", { agent_id: "y" }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "x" }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "y" }), "S1");
   assert.equal(view(t).background.subagents, 2);
-  t.apply("a", ev("SubagentStop", { agent_id: "x" }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "x" }), "S1");
   assert.equal(view(t).background.subagents, 1);
-  t.apply("a", ev("SubagentStop", { agent_id: "y" }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "y" }), "S1");
   assert.equal(view(t).background.subagents, 0);
 });
 
@@ -214,36 +216,36 @@ test("(B) cap の 3 状態: 返答待ち / 待機 / 本体が実行中（入力�
   for (const withBackground of [false, true]) {
     const t = fresh();
     const extra = withBackground ? bg : {};
-    t.apply("a", ev("Stop", extra), "S1");
+    applyHook(t, "a", ev("Stop", extra), "S1");
     assert.equal(view(t).activity, "idle", "待機");
-    t.apply("a", ev("UserPromptSubmit"), "S1");
+    applyHook(t, "a", ev("UserPromptSubmit"), "S1");
     assert.equal(view(t).activity, "working", "本体が実行中");
-    t.apply("a", ev("PermissionRequest", { tool_name: "Bash" }), "S1");
+    applyHook(t, "a", ev("PermissionRequest", { tool_name: "Bash" }), "S1");
     assert.equal(view(t).activity, "needs-input", "返答待ち");
-    t.apply("a", ev("PostToolUse", { tool_name: "Bash" }), "S1");
+    applyHook(t, "a", ev("PostToolUse", { tool_name: "Bash" }), "S1");
     assert.equal(view(t).activity, "working", "返答が済んで実行に戻る");
-    t.apply("a", ev("PreToolUse", { tool_name: "AskUserQuestion" }), "S1");
+    applyHook(t, "a", ev("PreToolUse", { tool_name: "AskUserQuestion" }), "S1");
     assert.equal(view(t).activity, "needs-input");
-    t.apply("a", ev("Stop", extra), "S1");
+    applyHook(t, "a", ev("Stop", extra), "S1");
     assert.equal(view(t).activity, "idle");
   }
 });
 
 test("(B) subagent の許可待ちは返答待ち。返答が済んで subagent の tool が動けば、本体の状態に戻る", () => {
   const t = fresh();
-  t.apply("a", ev("UserPromptSubmit"), "S1");
-  t.apply("a", ev("PermissionRequest", { tool_name: "Bash", agent_id: "ag1" }), "S1");
+  applyHook(t, "a", ev("UserPromptSubmit"), "S1");
+  applyHook(t, "a", ev("PermissionRequest", { tool_name: "Bash", agent_id: "ag1" }), "S1");
   assert.equal(view(t).activity, "needs-input");
-  t.apply("a", ev("PostToolUse", { tool_name: "Bash", agent_id: "ag1" }), "S1");
+  applyHook(t, "a", ev("PostToolUse", { tool_name: "Bash", agent_id: "ag1" }), "S1");
   assert.equal(view(t).activity, "working", "本体の turn は続いている");
 });
 
 test("tracker: SessionStart の compact は何も変えない。壊れた入力・未対応 event は false", () => {
   const t = fresh();
-  t.apply("a", ev("UserPromptSubmit"), "S1");
-  assert.equal(t.apply("a", ev("SessionStart", { source: "compact" }), "S1"), false);
+  applyHook(t, "a", ev("UserPromptSubmit"), "S1");
+  assert.equal(applyHook(t, "a", ev("SessionStart", { source: "compact" }), "S1"), false);
   assert.equal(view(t).activity, "working");
-  for (const v of [null, "x", [], 1, ev("SessionEnd"), ev("Foo")]) assert.equal(t.apply("a", v, "S1"), false);
+  for (const v of [null, "x", [], 1, ev("SessionEnd"), ev("Foo")]) assert.equal(applyHook(t, "a", v, "S1"), false);
 });
 
 // --- subagent の数え方: Stop / SubagentStop の background_tasks が正本、Start / Stop は agent_id 単位の補助 ---------------
@@ -252,63 +254,63 @@ const subTask = (id: string) => ({ id, type: "subagent", status: "running", agen
 
 test("(a) Stop の snapshot に居る subagent に、別の SubagentStart / SubagentStop が重なっても、先に動いていた subagent は数え続ける", () => {
   const t = fresh();
-  t.apply("a", ev("Stop", { background_tasks: [subTask("X")] }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [subTask("X")] }), "S1");
   assert.equal(view(t).background.subagents, 1);
-  t.apply("a", ev("SubagentStart", { agent_id: "a", agent_type: "Explore" }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "a", agent_type: "Explore" }), "S1");
   assert.equal(view(t).background.subagents, 2, "snapshot の 1 + 後から始まった 1");
   // a が終わる。snapshot には X だけが残る
-  t.apply("a", ev("SubagentStop", { agent_id: "a", agent_type: "Explore", background_tasks: [subTask("X")] }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "a", agent_type: "Explore", background_tasks: [subTask("X")] }), "S1");
   assert.equal(view(t).background.subagents, 1, "X が動いているので進行中のまま");
   // snapshot が終わった subagent 自身（agent_id と同じ id）を含んでいても数えない
-  t.apply("a", ev("SubagentStart", { agent_id: "b" }), "S1");
-  t.apply("a", ev("SubagentStop", { agent_id: "b", background_tasks: [subTask("X"), subTask("b")] }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "b" }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "b", background_tasks: [subTask("X"), subTask("b")] }), "S1");
   assert.equal(view(t).background.subagents, 1);
   // snapshot の無い SubagentStop（古い claude）でも、Start を見ていない agent の Stop は X を減らさない
-  t.apply("a", ev("SubagentStop", { agent_id: "ghost" }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "ghost" }), "S1");
   assert.equal(view(t).background.subagents, 1);
 });
 
 test("(b) SubagentStart だけで SubagentStop が来なくても（resume・teammate の message 処理）、次の Stop / SubagentStop の snapshot で数え直される", () => {
   const t = fresh();
-  t.apply("a", ev("SubagentStart", { agent_id: "teammate", agent_type: "teammate" }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "teammate", agent_type: "teammate" }), "S1");
   assert.equal(view(t).background.subagents, 1, "Stop が来るまでは動いているとみなす");
-  t.apply("a", ev("Stop", { background_tasks: [] }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [] }), "S1");
   assert.equal(view(t).background.subagents, 0, "Stop の snapshot が正");
-  t.apply("a", ev("SubagentStart", { agent_id: "resumed" }), "S1");
-  t.apply("a", ev("SubagentStart", { agent_id: "other" }), "S1");
-  t.apply("a", ev("SubagentStop", { agent_id: "other", background_tasks: [] }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "resumed" }), "S1");
+  applyHook(t, "a", ev("SubagentStart", { agent_id: "other" }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "other", background_tasks: [] }), "S1");
   assert.equal(view(t).background.subagents, 0, "SubagentStop の snapshot（親 session 全体の in-flight）が正");
 });
 
 test("(c) Start の無い SubagentStop（内部 agent: prompt suggestions・/btw）は、動いている他の subagent の数を減らさない", () => {
   const t = fresh();
-  t.apply("a", ev("Stop", { background_tasks: [subTask("X"), subTask("Y")] }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [subTask("X"), subTask("Y")] }), "S1");
   assert.equal(view(t).background.subagents, 2);
   // 内部 agent の SubagentStop。snapshot には X・Y が居る / 古い claude では snapshot が無い
-  t.apply("a", ev("SubagentStop", { agent_id: "internal", agent_type: "", background_tasks: [subTask("X"), subTask("Y")] }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "internal", agent_type: "", background_tasks: [subTask("X"), subTask("Y")] }), "S1");
   assert.equal(view(t).background.subagents, 2);
-  t.apply("a", ev("SubagentStop", { agent_id: "internal2", agent_type: "" }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "internal2", agent_type: "" }), "S1");
   assert.equal(view(t).background.subagents, 2);
   assert.equal(view(t).activity, "idle");
 });
 
 test("(c) background の shell も、subagent の SubagentStop の snapshot で置き換わる（subagent の数は変えない）", () => {
   const t = fresh();
-  t.apply("a", ev("Stop", { background_tasks: [subTask("X"), { id: "sh", type: "shell", status: "running" }] }), "S1");
-  t.apply("a", ev("SubagentStop", { agent_id: "internal", background_tasks: [subTask("X")] }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [subTask("X"), { id: "sh", type: "shell", status: "running" }] }), "S1");
+  applyHook(t, "a", ev("SubagentStop", { agent_id: "internal", background_tasks: [subTask("X")] }), "S1");
   assert.deepEqual(view(t).background, { subagents: 1, tasks: 0 }, "shell が終わった後の snapshot");
 });
 
 test("hook 設定が起動時に作られる既存 session（SubagentStart / Stop が来ない）でも、Stop の snapshot で作業進行中が分かる", () => {
   // hook の設定は claude の起動時に `--settings` で渡される。center を更新した後も、動いたままの session は旧 event の組（SubagentStart / Stop 無し）のまま
   const t = fresh();
-  t.apply("a", ev("UserPromptSubmit"), "S1");
-  t.apply("a", ev("PostToolUse", { tool_name: "Agent" }), "S1");
-  t.apply("a", ev("Stop", { background_tasks: [subTask("X"), { id: "sh", type: "shell", status: "running" }] }), "S1");
+  applyHook(t, "a", ev("UserPromptSubmit"), "S1");
+  applyHook(t, "a", ev("PostToolUse", { tool_name: "Agent" }), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [subTask("X"), { id: "sh", type: "shell", status: "running" }] }), "S1");
   assert.equal(view(t).activity, "idle");
   assert.deepEqual(view(t).background, { subagents: 1, tasks: 1 }, "Stop の snapshot だけで進行中");
   // 次の turn が終わって空になれば消える
-  t.apply("a", ev("UserPromptSubmit"), "S1");
-  t.apply("a", ev("Stop", { background_tasks: [] }), "S1");
+  applyHook(t, "a", ev("UserPromptSubmit"), "S1");
+  applyHook(t, "a", ev("Stop", { background_tasks: [] }), "S1");
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 0 });
 });

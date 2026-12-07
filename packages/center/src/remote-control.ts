@@ -35,7 +35,24 @@ import { LAUNCHER_KEY_ENV } from "./launcher.js";
 type MemorySetting = McpServerDef;
 import { hookCommand, hookUrl, statusLineCommand, statusLineSettings, statusLineUrl } from "./status-line.js";
 
+/**
+ * session の state。`connected` = 準備完了（入力を受けて働ける）。遠隔の URL が在る事ではない（URL は sessionUrl、無ければ null）。
+ * 値の名前は GraphQL・保存と同じまま（段 1 では変えない）。
+ */
 export type RcState = "stopped" | "starting" | "connected" | "error";
+
+/** 準備完了を知らせた元。screen = 画面の読み取り（claude の「接続」）、event = 部品の event `ready`（遠隔の URL が無い部品）。 */
+export type ReadyVia = "screen" | "event";
+
+/** 準備完了までの上限（起動直後の入力の停止と同じ）。 */
+export const READY_TIMEOUT_MS = 60_000;
+
+/** 準備完了が上限までに来なかった印（center の中だけ。画面には出さない）。 */
+export interface StartupStall {
+  at: string;
+  /** 部品が screen-block を出していた時のその種類。 */
+  block?: string;
+}
 
 /**
  * claude の認証状態（wrapper 経由の pty 出力から判定）。
@@ -57,6 +74,10 @@ export interface RcStatus {
   startedAt: string | null;
   /** 起動を始めた回数（started の度に増える。startedAt が同じ ms でも起動の有無を見分ける。memory だけ）。 */
   startSeq?: number;
+  /** 準備完了か（state が connected になった起動か）。起動ごとに false から始まる。 */
+  ready?: boolean;
+  /** 準備完了が来ないまま上限を過ぎた印。準備完了か次の起動で消える。 */
+  startupStall?: StartupStall;
   args: string[] | null;
   /** この起動で利用者の追加指示（center 共通・session の instructions）を付けたか。本文は持たない。システム埋め込み指示は数えない。 */
   instructions: boolean;
@@ -166,6 +187,13 @@ export interface RemoteControlSupervisor {
   /** `/login` を始める前に loginUrl / loginError を消す（auth は変えない）。 */
   resetLogin(project: string): void;
   shutdown(): Promise<void>;
+  /**
+   * 準備完了を知らせる（部品の event `ready` など、画面の読み取り以外の元）。starting の時だけ state を connected にする。遠隔の URL は要らない。
+   * claude は使わない（画面の読み取りが先に決める。hook の ready は state を変えない）。
+   */
+  markReady(project: string, via: ReadyVia): void;
+  /** 部品が screen-block を出した事を控える（準備完了が来ない時の印に、その種類を入れる）。 */
+  noteScreenBlock(project: string, kind: string): void;
   /** 生きている子全てへ同期で signal を送る（exit handler / 強制終了タイマー用。待たない）。 */
   killAllSync(signal: NodeJS.Signals): void;
 }
@@ -338,6 +366,10 @@ interface Entry {
   memory: MemorySetting | null;
   /** この起こしの起動の指示の検知。止めるのは、見つかった・子の終了・stop・次の launch。 */
   promptWatch: PromptWatch | null;
+  /** 今の起動の準備完了の口（起動していなければ null）。 */
+  markReady: ((via: ReadyVia) => void) | null;
+  /** 今の起動で部品が出した screen-block の種類。 */
+  screenBlock: string | null;
 }
 
 /** wrapper 経由の起動に必要なもの。 */
@@ -417,6 +449,8 @@ export function createRemoteControlSupervisor(opts: {
    * 信頼の確認の画面が出た（trust）で解く。--continue の失敗で素の起動へ切り替える時は解かず、60 秒を数え直す。省略時は何もしない。
    */
   inputLock?: Pick<InputLock, "unlock" | "rearm" | "isLocked">;
+  /** 準備完了が来ない印を付けるまでの時間（既定 READY_TIMEOUT_MS。検証用に短くできる）。 */
+  readyTimeoutMs?: number;
 }): RemoteControlSupervisor {
   const { config, log } = opts;
   const spawnImpl: SpawnImpl = opts.spawnImpl ?? ((c, a, o) => nodeSpawn(c, a, o) as unknown as ChildLike);
@@ -461,6 +495,8 @@ export function createRemoteControlSupervisor(opts: {
       outputStyle,
       memory,
       promptWatch: null,
+      markReady: null,
+      screenBlock: null,
   });
   for (const p of config.projects) entries.set(p.name, newEntry(p));
 
@@ -661,6 +697,9 @@ export function createRemoteControlSupervisor(opts: {
         : {}),
     };
     delete e.status.lastError;
+    e.status.ready = false;
+    delete e.status.startupStall;
+    e.screenBlock = null;
     setAuth(e, { auth: "ok", loginUrl: null, loginError: null });
 
     const logStream = createWriteStream(join(config.logDir, `${name}.log`), { flags: "a" });
@@ -717,6 +756,28 @@ export function createRemoteControlSupervisor(opts: {
 
     const launchedAt = Date.now();
     let connectedSeen = false;
+    let stallTimer: NodeJS.Timeout | null = null;
+    /** 準備完了にする。state が starting の時だけ connected にする（外から見える変化はここだけ）。 */
+    const markReady = (via: ReadyVia): void => {
+      if (e.gen !== gen) return;
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = null;
+      e.status.ready = true;
+      delete e.status.startupStall;
+      connectedSeen = true;
+      if (e.status.state === "starting") {
+        e.status.state = "connected";
+        log(`remote-control 接続: project=${name}${via === "event" ? " (event ready)" : ""}`);
+      }
+    };
+    e.markReady = markReady;
+    stallTimer = setTimeout(() => {
+      stallTimer = null;
+      if (e.gen !== gen || e.status.ready || e.status.state !== "starting" || e.child === null) return;
+      e.status.startupStall = { at: new Date().toISOString(), ...(e.screenBlock ? { block: e.screenBlock } : {}) };
+      log(`起動の途中で止まっている（準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない）: project=${name}${e.screenBlock ? ` block=${e.screenBlock}` : ""}`);
+    }, opts.readyTimeoutMs ?? READY_TIMEOUT_MS);
+    stallTimer.unref();
     /** 直近の非空行（stdout / stderr）。接続前に終了した時の原因表示に使う（例: Workspace not trusted）。 */
     let lastLine = "";
     const onLine = (line: string): void => {
@@ -724,11 +785,7 @@ export function createRemoteControlSupervisor(opts: {
       const urls = extractUrls(clean);
       if (urls.sessionUrl) e.status.sessionUrl = urls.sessionUrl;
       if (urls.environmentUrl) e.status.environmentUrl = urls.environmentUrl;
-      if (e.status.state === "starting" && detectConnected(clean)) {
-        e.status.state = "connected";
-        connectedSeen = true;
-        log(`remote-control 接続: project=${name}`);
-      }
+      if (e.status.state === "starting" && detectConnected(clean)) markReady("screen");
     };
     // stdin は子の生存中ずっと開けておく（閉じると確認待ちで固まる）。EPIPE は無視する
     child.stdin?.on("error", () => {});
@@ -819,11 +876,7 @@ export function createRemoteControlSupervisor(opts: {
         }
         const url = findSessionUrl(win);
         if (url) e.status.sessionUrl = url;
-        if (e.status.state === "starting" && windowConnected(win)) {
-          e.status.state = "connected";
-          connectedSeen = true;
-          log(`remote-control 接続: project=${name}`);
-        }
+        if (e.status.state === "starting" && windowConnected(win)) markReady("screen");
       };
       const onMsg = (line: string): void => {
         const m = parseWrapperLine(line);
@@ -869,8 +922,11 @@ export function createRemoteControlSupervisor(opts: {
         e.promptWatch?.stop();
         e.promptWatch = null;
       }
+      if (stallTimer) clearTimeout(stallTimer);
+      stallTimer = null;
       if (e.gen === gen) {
         e.child = null;
+        e.markReady = null;
         e.status.pid = null;
         if (wd) {
           wd.core.detach(name);
@@ -1086,6 +1142,11 @@ export function createRemoteControlSupervisor(opts: {
     stop,
     status: (name) => snapshot(get(name)),
     list: () => [...entries.values()].map(snapshot),
+    markReady: (name, via) => entries.get(name)?.markReady?.(via),
+    noteScreenBlock: (name, kind) => {
+      const e = entries.get(name);
+      if (e && e.child) e.screenBlock = kind;
+    },
     resetLogin: (name) => setAuth(get(name), { loginUrl: null, loginError: null }),
     shutdown: async () => {
       closing = true;

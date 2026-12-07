@@ -8,6 +8,7 @@ export const typeDefs = /* GraphQL */ `
   """ 任意の JSON 値（mcpServers・memory のような開いた形の設定、ui の Record<string, unknown>）。 """
   scalar JSON
 
+  """ connected = 準備完了（入力を受けて働ける）。遠隔の URL が在る事ではない（URL は sessionUrl、無ければ null）。値の名前は変えない。 """
   enum SessionState { stopped starting connected error }
   enum SessionSource { config session }
   """ needs-input は GraphQL の名前に使えないので needs_input（内部の値は resolvers/enums.ts で写す）。 """
@@ -16,6 +17,7 @@ export const typeDefs = /* GraphQL */ `
   """ running = worker の ws の最後の書き込みから 60 秒以内 / stopped = 止まっている（60 秒無音）。remote_list の state と同じ 2 値。 """
   enum RemoteState { running stopped }
   enum RemoteIssueKind { failed no_result }
+  """ connected = 準備完了（入力を受けて働ける）。遠隔の URL が在る事ではない。 """
   enum RcState { stopped starting connected error }
   enum CenterRunState { stopped running restarting error }
 

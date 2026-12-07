@@ -4,6 +4,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { createMemoryQueue, MEMORY_BODY_MAX, MEMORY_TRUNCATED_MARK, type MemorySink } from "../src/memory.js";
 import { createCenterMemoryEvents, createCenterMemorySink, type CenterMemoryEvents } from "../src/memory-events.js";
 import type { MemorySetting } from "../src/project-settings.js";
+import { onHook } from "./helpers/hook.js";
 import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
 
 let mem: FakeMemory;
@@ -42,8 +43,8 @@ const stop = (text: string, extra: Record<string, unknown> = {}) => ({ hook_even
 
 test("hook: UserPromptSubmit の prompt → user_prompt、Stop の last_assistant_message → assistant_message。header は Bearer と X-Agent-Id（既定は session 名）", async () => {
   const m = mk();
-  m.onHook("pm1", prompt("こんにちは", { prompt_id: "p-1", bantou_ts: 1_700_000_000_000 }));
-  m.onHook("pm1", stop("やあ", { prompt_id: "p-1", bantou_ts: 1_700_000_001_000 }));
+  onHook(m, "pm1", prompt("こんにちは", { prompt_id: "p-1", bantou_ts: 1_700_000_000_000 }));
+  onHook(m, "pm1", stop("やあ", { prompt_id: "p-1", bantou_ts: 1_700_000_001_000 }));
   await waitFor(() => mem.recorded().length === 2);
   const [a, b] = mem.recorded();
   assert.equal(a.kind, "user_prompt");
@@ -59,21 +60,21 @@ test("hook: UserPromptSubmit の prompt → user_prompt、Stop の last_assistan
 
 test("hook: agentId があれば X-Agent-Id はそれ。token が無ければ Authorization なし（fake は 401 → 届かない）", async () => {
   setting = { url: mem.url, token: mem.token, agentId: "fixed-agent" };
-  mk().onHook("pm1", prompt("x", { bantou_ts: 1 }));
+  onHook(mk(), "pm1", prompt("x", { bantou_ts: 1 }));
   await waitFor(() => mem.recorded().length === 1);
   assert.equal(mem.recorded()[0].agentId, "fixed-agent");
 });
 
 test("hook: 対象外の event・本文なし・空白だけは何も積まない（StopFailure の last_assistant_message は error 文なので使わない）", async () => {
   const m = mk();
-  m.onHook("pm1", { hook_event_name: "StopFailure", last_assistant_message: "API Error: Rate limit reached" });
-  m.onHook("pm1", { hook_event_name: "PreToolUse", prompt: "x" });
-  m.onHook("pm1", { hook_event_name: "UserPromptSubmit" });
-  m.onHook("pm1", prompt("   \n"));
-  m.onHook("pm1", prompt(""));
-  m.onHook("pm1", "string");
-  m.onHook("pm1", null);
-  m.onHook("pm1", []);
+  onHook(m, "pm1", { hook_event_name: "StopFailure", last_assistant_message: "API Error: Rate limit reached" });
+  onHook(m, "pm1", { hook_event_name: "PreToolUse", prompt: "x" });
+  onHook(m, "pm1", { hook_event_name: "UserPromptSubmit" });
+  onHook(m, "pm1", prompt("   \n"));
+  onHook(m, "pm1", prompt(""));
+  onHook(m, "pm1", "string");
+  onHook(m, "pm1", null);
+  onHook(m, "pm1", []);
   assert.equal(await m.drain(500), true);
   assert.equal(mem.calls.length, 0);
 });
@@ -81,7 +82,7 @@ test("hook: 対象外の event・本文なし・空白だけは何も積まな�
 test("memory 無効（設定なし）の session では何もしない・投げない", async () => {
   setting = undefined;
   const m = mk();
-  m.onHook("pm1", prompt("hi", { bantou_ts: 1 }));
+  onHook(m, "pm1", prompt("hi", { bantou_ts: 1 }));
   m.task("pm1", { capId: "c", taskId: "t", goal: "g" });
   assert.equal(await m.drain(300), true);
   assert.equal(mem.calls.length, 0);
@@ -90,11 +91,11 @@ test("memory 無効（設定なし）の session では何もしない・投げ�
 test("eventId: 同じ hook 呼び出しの再送は同じ id（memory が duplicate で弾く）、同じ内容の別の発言は別の id", async () => {
   const m = mk();
   const p = prompt("ok", { prompt_id: "p-1", bantou_ts: 1000 });
-  m.onHook("pm1", p);
-  m.onHook("pm1", { ...p }); // 再送
-  m.onHook("pm1", prompt("ok", { prompt_id: "p-2", bantou_ts: 2000 })); // 同じ本文の別の発言
-  m.onHook("pm1", prompt("ok", { bantou_ts: 3000 })); // prompt_id 無し（ts で区別）
-  m.onHook("pm1", prompt("ok", { bantou_ts: 3001 }));
+  onHook(m, "pm1", p);
+  onHook(m, "pm1", { ...p }); // 再送
+  onHook(m, "pm1", prompt("ok", { prompt_id: "p-2", bantou_ts: 2000 })); // 同じ本文の別の発言
+  onHook(m, "pm1", prompt("ok", { bantou_ts: 3000 })); // prompt_id 無し（ts で区別）
+  onHook(m, "pm1", prompt("ok", { bantou_ts: 3001 }));
   await waitFor(() => mem.calls.length === 5);
   const ids = mem.calls.map((c) => c.args.eventId);
   assert.equal(ids[0], ids[1]);
@@ -105,7 +106,7 @@ test("eventId: 同じ hook 呼び出しの再送は同じ id（memory が duplic
 
 test("body: NUL を除き、65536 で切って末尾に印。切っても memory の検証を通る（invalid にならない）", async () => {
   const m = mk();
-  m.onHook("pm1", prompt("a\u0000b" + "x".repeat(MEMORY_BODY_MAX + 100), { bantou_ts: 5 }));
+  onHook(m, "pm1", prompt("a\u0000b" + "x".repeat(MEMORY_BODY_MAX + 100), { bantou_ts: 5 }));
   await waitFor(() => mem.calls.length === 1);
   const c = mem.calls[0];
   assert.equal(c.status, "recorded");
@@ -117,7 +118,7 @@ test("body: NUL を除き、65536 で切って末尾に印。切っても memory
 
 test("at: hook の発火時刻。未来すぎる値は受けた時刻に直す（memory は +1 日までしか受けない）", async () => {
   const m = mk({ now: () => Date.parse("2026-11-11T00:00:00Z") });
-  m.onHook("pm1", prompt("far", { bantou_ts: Date.parse("2030-01-01T00:00:00Z") }));
+  onHook(m, "pm1", prompt("far", { bantou_ts: Date.parse("2030-01-01T00:00:00Z") }));
   await waitFor(() => mem.calls.length === 1);
   assert.equal(mem.calls[0].status, "recorded");
   assert.equal(mem.calls[0].args.at, "2026-11-11T00:00:00.000Z");
@@ -127,7 +128,7 @@ test("再試行: memory が落ちている間は積み、戻れば順序どお�
   mem.setDown(true);
   const m = mk();
   const t0 = Date.now();
-  for (let i = 1; i <= 3; i++) m.onHook("pm1", prompt(`secret-body-${i}`, { bantou_ts: i }));
+  for (let i = 1; i <= 3; i++) onHook(m, "pm1", prompt(`secret-body-${i}`, { bantou_ts: i }));
   assert.ok(Date.now() - t0 < 100, "onHook は同期で戻る");
   await new Promise((r) => setTimeout(r, 80));
   assert.equal(mem.recorded().length, 0);
@@ -144,7 +145,7 @@ test("再試行: memory が落ちている間は積み、戻れば順序どお�
 test("到達不能な endpoint でも onHook は投げず、log に token が出ない", async () => {
   setting = { url: "http://127.0.0.1:9/mcp", token: "TOP-SECRET-TOKEN" };
   const m = mk();
-  m.onHook("pm1", prompt("x", { bantou_ts: 1 }));
+  onHook(m, "pm1", prompt("x", { bantou_ts: 1 }));
   await new Promise((r) => setTimeout(r, 150));
   assert.ok(logs.length > 0);
   assert.ok(!logs.join("\n").includes("TOP-SECRET-TOKEN"));
@@ -154,7 +155,7 @@ test("キュー上限: 1000 件を超えたら古い分から捨てて log（sin
   const sink: MemorySink = { send: () => new Promise(() => {}) };
   const m = createCenterMemoryEvents({ memoryOf: () => setting, log: (l) => void logs.push(l), sink });
   ev = m;
-  for (let i = 0; i < 1005; i++) m.onHook("pm1", prompt(`p${i}`, { bantou_ts: i + 1 }));
+  for (let i = 0; i < 1005; i++) onHook(m, "pm1", prompt(`p${i}`, { bantou_ts: i + 1 }));
   assert.equal(logs.filter((l) => l.includes("キューが 1000 件を超えた")).length, 5);
 });
 
@@ -188,10 +189,10 @@ test("task event: parentRequirementId を渡した時だけ event に載る", as
 
 test("eventId: ts と prompt_id が同じでも本文が違う発言は別の eventId（user_prompt / assistant_message。digest を外すと同じ id になる）", async () => {
   const m = mk();
-  m.onHook("pm1", prompt("one", { prompt_id: "p-1", bantou_ts: 1000 }));
-  m.onHook("pm1", prompt("two", { prompt_id: "p-1", bantou_ts: 1000 }));
-  m.onHook("pm1", stop("answer A", { prompt_id: "p-1", bantou_ts: 2000 }));
-  m.onHook("pm1", stop("answer B", { prompt_id: "p-1", bantou_ts: 2000 }));
+  onHook(m, "pm1", prompt("one", { prompt_id: "p-1", bantou_ts: 1000 }));
+  onHook(m, "pm1", prompt("two", { prompt_id: "p-1", bantou_ts: 1000 }));
+  onHook(m, "pm1", stop("answer A", { prompt_id: "p-1", bantou_ts: 2000 }));
+  onHook(m, "pm1", stop("answer B", { prompt_id: "p-1", bantou_ts: 2000 }));
   await waitFor(() => mem.calls.length === 4);
   const ids = mem.calls.map((c) => c.args.eventId);
   assert.equal(new Set(ids).size, 4);
@@ -216,11 +217,11 @@ test("hang する memory（接続は受けるが応答しない）でも onHook 
       return performance.now() - t;
     };
     // 1 件目で接続が張られて応答待ちのまま固まる。その後の呼び出しも待たされない
-    assert.ok(timed(() => m.onHook("pm1", prompt("first", { bantou_ts: 1 }))) < 100);
+    assert.ok(timed(() => onHook(m, "pm1", prompt("first", { bantou_ts: 1 }))) < 100);
     await new Promise((r) => setTimeout(r, 50));
     for (const f of [
-      () => m.onHook("pm1", prompt("second", { bantou_ts: 2 })),
-      () => m.onHook("pm1", stop("answer", { bantou_ts: 3 })),
+      () => onHook(m, "pm1", prompt("second", { bantou_ts: 2 })),
+      () => onHook(m, "pm1", stop("answer", { bantou_ts: 3 })),
       () => m.task("pm1", { capId: "c", taskId: "t", goal: "g" }),
       () => m.reply("pm1", { capId: "c", workerId: "w", text: "x" }),
     ]) assert.ok(timed(f) < 100);
@@ -292,10 +293,10 @@ test("readHandoff: 応答が来ない memory は timeoutMs で投げる（理由
 
 test("idle_prompt（待機中と分かっただけ）・turn の途中の hook・StopFailure は外部記憶に書かない。UserPromptSubmit の prompt_id が無ければ id の部品は '-'", async () => {
   const m = mk();
-  m.onHook("pm1", { hook_event_name: "Notification", notification_type: "idle_prompt", last_assistant_message: "x", prompt: "y", bantou_ts: 1 });
-  m.onHook("pm1", { hook_event_name: "PostToolUse", prompt: "y", bantou_ts: 2 });
-  m.onHook("pm1", { hook_event_name: "StopFailure", last_assistant_message: "API Error", bantou_ts: 3 });
-  m.onHook("pm1", prompt("本物", { bantou_ts: 4 }));
+  onHook(m, "pm1", { hook_event_name: "Notification", notification_type: "idle_prompt", last_assistant_message: "x", prompt: "y", bantou_ts: 1 });
+  onHook(m, "pm1", { hook_event_name: "PostToolUse", prompt: "y", bantou_ts: 2 });
+  onHook(m, "pm1", { hook_event_name: "StopFailure", last_assistant_message: "API Error", bantou_ts: 3 });
+  onHook(m, "pm1", prompt("本物", { bantou_ts: 4 }));
   await waitFor(() => mem.recorded().length === 1);
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(mem.recorded().length, 1);

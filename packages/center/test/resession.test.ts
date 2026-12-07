@@ -27,6 +27,7 @@ import { createStartupInput, type StartupRun } from "../src/startup-input.js";
 import { registerSessionTools } from "../src/tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { applyHook, onHook } from "./helpers/hook.js";
 import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -185,8 +186,8 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     core, sessions, res, tracker, remote, logs, starts, inputLock, published, standIn, startedAt, ctl,
     // daemon.ts の onHook と同じ順: 作業状態 → resession
     hook: (payload) => {
-      tracker.apply("pm1", payload, startedAt());
-      res.onHook("pm1", payload);
+      applyHook(tracker, "pm1", payload, startedAt());
+      onHook(res, "pm1", payload);
     },
     close: async () => {
       memoryEvents.close();
@@ -357,7 +358,7 @@ test("Stop の後、止める直前に利用者の入力で working に戻って
   await r.res.request("pm1", HANDOFF);
   // Stop を受けた直後・実行（次の tick）の前に利用者の発言が来た
   r.hook(hookOf("Stop"));
-  r.tracker.apply("pm1", hookOf("UserPromptSubmit"), r.startedAt());
+  applyHook(r.tracker, "pm1", hookOf("UserPromptSubmit"), r.startedAt());
   await sleep(100);
   assert.equal(launches.length, 1, "再起動しない");
   assert.equal(r.res.pending("pm1"), false);
@@ -592,10 +593,10 @@ test("再起動は SessionStart を待たず、起動の指示（prompt）を re
   const u = unit();
   await u.res.request("pm1", HANDOFF);
   u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo; // turn が終わった
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await until(() => u.restarts() === 1);
   await until(() => u.res.pending("pm1") === false);
-  for (const source of ["startup", "resume", "compact"]) u.res.onHook("pm1", hookOf("SessionStart", { source }));
+  for (const source of ["startup", "resume", "compact"]) onHook(u.res, "pm1", hookOf("SessionStart", { source }));
   await sleep(30);
   assert.deepEqual(u.inputs, [], "SessionStart を待つ送り出しは無い");
   assert.equal(u.startups.length, 1);
@@ -608,7 +609,7 @@ test("再起動の途中（取り出し〜起動）は pending = true。済め�
   const u = unit({ restartFresh: async () => { await gate; throw new Error("起動できない"); } });
   await u.res.request("pm1", HANDOFF);
   u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await sleep(20);
   assert.equal(u.res.pending("pm1"), true);
   release();
@@ -622,7 +623,7 @@ async function toRestart(u: ReturnType<typeof unit>, body = HANDOFF, beforeStop?
   const got = await u.res.request("pm1", body);
   await beforeStop?.(got.handoff_id);
   u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await until(() => u.restarts() === 1);
   return got.handoff_id;
 }
@@ -741,7 +742,7 @@ test("取り出しの結果が来てから起動する（起動の指示は取�
   const u = unit({ readFromMemory: async (_s, id) => (reads.push(id), gate) });
   const got = await u.res.request("pm1", HANDOFF, );
   u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await until(() => reads.length === 1);
   await sleep(40);
   assert.equal(u.restarts(), 0, "取り出しの結果を待つ（上限は memory の読み口が持つ）");
@@ -1132,7 +1133,7 @@ test("firstInputSuffix: リセッションの起動の指示の後ろに足さ�
   const u = unit({ firstInputSuffix: () => ({ text: "[bantou] 承認の台帳に動きがある（id=x）", sent: () => void sent++ }) });
   await u.res.request("pm1", HANDOFF);
   u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await until(() => u.restarts() === 1);
   assert.equal(sent, 0);
   assert.ok(promptOf1(u).includes("仕掛かり: x") && promptOf1(u).includes("承認の台帳に動きがある（id=x）"));
@@ -1168,7 +1169,7 @@ test("asking の期限: 依頼の turn が始まらないまま 5 分過ぎた�
 test("asking の期限: 依頼の turn が始まった後（prompted）は期限で外れない", async () => {
   const u = idleUnit();
   await u.res.requestSleep("pm1");
-  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
   u.state.clock += ASKING_STALE_MS * 10;
   assert.equal(u.res.pending("pm1"), true);
   await assert.rejects(u.res.requestSleep("pm1"), /すでに.*途中/);
@@ -1179,10 +1180,10 @@ test("asking の期限: 依頼の turn が始まった後（prompted）は期限
 test("sleepFailed: 依頼が流れた（引継ぎを渡さず turn が終わった）時に出る。依頼の turn の前の Stop では出ない", async () => {
   const u = idleUnit();
   await u.res.requestSleep("pm1");
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   assert.deepEqual(u.failures, []);
-  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  onHook(u.res, "pm1", hookOf("Stop"));
   assert.equal(u.failures.length, 1);
   assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
 });
@@ -1191,10 +1192,10 @@ test("sleepFailed: Stop で見送った（idle でない）時に出る。sleepN
   let slept = 0;
   const u = idleUnit({ sleepNow: async () => void slept++ });
   await u.res.requestSleep("pm1");
-  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
   await u.res.request("pm1", HANDOFF);
   u.state.info = { ...u.state.info!, activity: "working" } as SessionInfo;
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await sleep(20);
   assert.equal(slept, 0);
   assert.equal(u.failures.length, 1);
@@ -1204,16 +1205,16 @@ test("sleepFailed: Stop で見送った（idle でない）時に出る。sleepN
 test("sleepFailed: sleepNow が失敗した時に出る。成功した時は出ない", async () => {
   const u = idleUnit({ sleepNow: async () => Promise.reject(new Error("stop できない")) });
   await u.res.requestSleep("pm1");
-  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
   await u.res.request("pm1", HANDOFF);
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await until(() => u.failures.length === 1);
   assert.match(u.failures[0]!, /^pm1:停止に失敗した（stop できない）/);
   const ok = idleUnit();
   await ok.res.requestSleep("pm1");
-  ok.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  onHook(ok.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
   await ok.res.request("pm1", HANDOFF);
-  ok.res.onHook("pm1", hookOf("Stop"));
+  onHook(ok.res, "pm1", hookOf("Stop"));
   await sleep(20);
   assert.deepEqual(ok.failures, []);
 });
@@ -1235,13 +1236,13 @@ test("期限切れの後に遅れて session_resession が来ても restart の�
   await assert.rejects(u.res.request("pm1", HANDOFF), LATE);
   assert.equal(u.saves.length, 0);
   assert.equal(u.res.pending("pm1"), false);
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await sleep(20);
   assert.equal(u.restarts(), 0, "restart にならない");
   // 記録は 1 回で消える: 次の申告は restart の通常の流れ
   await u.res.request("pm1", HANDOFF);
   u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
-  u.res.onHook("pm1", hookOf("Stop"));
+  onHook(u.res, "pm1", hookOf("Stop"));
   await until(() => u.restarts() === 1);
 });
 
@@ -1249,10 +1250,10 @@ test("期限切れの記録は、先に hook で期限切れを検出してい�
   const u = idleUnit();
   await u.res.requestSleep("pm1");
   u.state.clock += ASKING_STALE_MS + 1;
-  u.res.onHook("pm1", hookOf("Stop")); // 期限切れを検出（外す）
+  onHook(u.res, "pm1", hookOf("Stop")); // 期限切れを検出（外す）
   assert.equal(u.failures.length, 1);
   await u.res.requestSleep("pm1"); // 記録が消える
-  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
   const r = await u.res.request("pm1", HANDOFF);
   assert.match(r.restart, /眠らせる/);
 });
@@ -1261,8 +1262,8 @@ test("期限切れの記録は UserPromptSubmit で消える。通常の restart
   const u = idleUnit();
   await u.res.requestSleep("pm1");
   u.state.clock += ASKING_STALE_MS + 1;
-  u.res.onHook("pm1", hookOf("Stop")); // 外れる
-  u.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "別の入力" }));
+  onHook(u.res, "pm1", hookOf("Stop")); // 外れる
+  onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "別の入力" }));
   const r = await u.res.request("pm1", HANDOFF);
   assert.match(r.restart, /起動し直す/);
 });
@@ -1281,7 +1282,7 @@ test("session 削除（forget）で印・取り消し記録・期限の timer �
     const v = idleUnit();
     await askUnderMock(v);
     v.state.clock += ASKING_STALE_MS + 1;
-    v.res.onHook("pm1", hookOf("Stop"));
+    onHook(v.res, "pm1", hookOf("Stop"));
     v.res.forget("pm1");
     const r = await v.res.request("pm1", HANDOFF);
     assert.match(r.restart, /起動し直す/);
@@ -1290,7 +1291,7 @@ test("session 削除（forget）で印・取り消し記録・期限の timer �
     await askUnderMock(w);
     w.state.info = undefined;
     w.state.clock += ASKING_STALE_MS + 1;
-    w.res.onHook("pm1", hookOf("Stop"));
+    onHook(w.res, "pm1", hookOf("Stop"));
     assert.deepEqual(w.failures, []);
   } finally {
     mock.timers.reset();
@@ -1313,7 +1314,7 @@ test("asking の期限の timer: 5 分を超えると自分で印を外し sleep
     // 引継ぎを受けた後は timer が出さない
     const v = idleUnit();
     await askUnderMock(v);
-    v.res.onHook("pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+    onHook(v.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
     await v.res.request("pm1", HANDOFF);
     v.state.clock += ASKING_STALE_MS * 3;
     mock.timers.tick(ASKING_STALE_MS * 3);

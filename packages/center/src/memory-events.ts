@@ -21,7 +21,6 @@ import {
   type McpSdkLike,
   type MemoryTarget,
 } from "./memory.js";
-import { eventsFromHook } from "./agents/claude/hook-events.js";
 import type { AgentEvent } from "./agents/types.js";
 import { expandEnvRefs, headerOf, memoryDefOf, type McpServerDef } from "./mcp-server-def.js";
 import type { Logger } from "./log.js";
@@ -41,8 +40,6 @@ export function createCenterMemorySink(): MemorySink {
 export interface CenterMemoryEvents {
   /** 正規化 event（利用者の発言で始まった turn の本文 / turn の終わりの最後の応答）を外部記憶の event にして積む。 */
   onEvents(session: string, events: readonly AgentEvent[]): void;
-  /** 検証用: claude の hook の payload を event にして onEvents に渡す。 */
-  onHook(session: string, payload: unknown): void;
   /** remote_send の送信（kind: task）。 */
   task(session: string, t: { capId: string; taskId: string; goal: string; repo?: string; branch?: string; constraints?: string[]; parentRequirementId?: string; at?: number }): void;
   /** worker_reply（reply の answer / approve / reject）の送信（kind: reply）。 */
@@ -146,10 +143,6 @@ export function createCenterMemoryEvents(opts: {
           });
         });
       }
-    },
-
-    onHook(session, payload) {
-      this.onEvents(session, eventsFromHook(payload, now));
     },
 
     task(session, t) {

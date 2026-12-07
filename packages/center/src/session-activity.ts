@@ -1,6 +1,5 @@
 import type { EventHub } from "./events.js";
 import { reduceActivity, viewOf, type ActivityState, type BackgroundCount } from "./agents/activity.js";
-import { eventsFromHook } from "./agents/claude/hook-events.js";
 import type { AgentEvent } from "./agents/types.js";
 
 /** session の作業状態。 */
@@ -31,8 +30,6 @@ export interface SessionActivityTracker {
    * 見える状態（activity・background）が変わったら true。
    */
   applyEvents(name: string, events: readonly AgentEvent[], startedAt: string | null): boolean;
-  /** 検証用: claude の hook の payload を event にして反映する（本番の配線は applyEvents）。 */
-  apply(name: string, payload: unknown, startedAt: string | null): boolean;
   /** running でない・起動し直した・まだ event が来ていない時は unknown。 */
   get(name: string, startedAt: string | null, running: boolean): SessionActivityView;
   forget(name: string): void;
@@ -53,7 +50,6 @@ export function createSessionActivityTracker(opts: { now?: () => number } = {}):
   };
   return {
     applyEvents,
-    apply: (name, payload, startedAt) => applyEvents(name, eventsFromHook(payload, now), startedAt),
     get(name, startedAt, running) {
       const h = held.get(name);
       if (!running || !h || h.startedAt !== startedAt) return { activity: "unknown", activityAt: null, background: { subagents: 0, tasks: 0 } };

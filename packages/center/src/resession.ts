@@ -11,7 +11,6 @@
  * agent が session_resession で引継ぎを渡すと保存し、次の `Stop` で再起動でなく停止（sleepNow）する。起こす時は prepareWake で引継ぎを取り出して起動の指示にし、
  * 入力を止めて新しい会話で起動する（引数で渡す）。起こした時に別の状況確認の入力は送らない。
  */
-import { eventsFromHook } from "./agents/claude/hook-events.js";
 import type { AgentEvent } from "./agents/types.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -106,8 +105,6 @@ export interface Resessioner {
   request(session: string, handoff: string): Promise<ResessionResult>;
   /** event を見る（turn の終わりで再起動）。同期で戻り、投げない。待機中と分かっただけの event（idle）では動かさない。 */
   onEvents(session: string, events: readonly AgentEvent[]): void;
-  /** 検証用: claude の hook の payload を event にして onEvents に渡す。 */
-  onHook(session: string, payload: unknown): void;
   /** リセッション待ちか（休止の判定などが見る）。 */
   pending(session: string): boolean;
   /** session が削除された時に呼ぶ: その session の印（sleep の印・取り消し記録）と期限の timer を消す。以後その session へ sleepFailed を出さない。 */
@@ -500,10 +497,6 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       marks.set(session, { kind: "restart", id, stored, phase: "waiting-stop", since: at });
       log(`リセッション申告を受理: session=${session} id=${id} stored=${stored} bytes=${handoff.length}`);
       return { accepted: true, handoff_id: id, stored, restart: "このあと turn を終えると center が新しい会話で起動し直す。短く再起動すると言って turn を終える" };
-    },
-
-    onHook(session, payload) {
-      this.onEvents(session, eventsFromHook(payload, Date.now));
     },
 
     onEvents(session, events) {

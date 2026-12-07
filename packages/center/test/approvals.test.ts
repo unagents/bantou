@@ -1,3 +1,4 @@
+import { onHook } from "./helpers/hook.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -537,15 +538,15 @@ test("知らせ直し: 知らせに失敗した件は suffix の対象。送れ�
     const r4 = await a.request("pm", REQ);
     await a.reject(r4.id, DESKTOP);
     await tick();
-    n.onHook("pm", { hook_event_name: "SessionStart", source: "startup" }, true);
-    n.onHook("pm", { hook_event_name: "SessionStart", source: "compact" }, false);
+    onHook(n, "pm", { hook_event_name: "SessionStart", source: "startup" }, true);
+    onHook(n, "pm", { hook_event_name: "SessionStart", source: "compact" }, false);
     await tick();
     assert.equal(inputs.length, 0);
-    n.onHook("pm", { hook_event_name: "SessionStart", source: "resume" }, false);
+    onHook(n, "pm", { hook_event_name: "SessionStart", source: "resume" }, false);
     await tick(60);
     assert.ok(inputs[0]?.includes(r4.id));
     assert.equal(a.byId(r4.id)!.notifiedStatus, "rejected");
-    n.onHook("pm", { hook_event_name: "SessionStart", source: "startup" }, false);
+    onHook(n, "pm", { hook_event_name: "SessionStart", source: "startup" }, false);
     await tick();
     assert.equal(inputs.length, 2, "2 回目は送らない（bracketed paste + Enter の 2 つで 1 回分）");
     n.close();
@@ -568,7 +569,7 @@ test("app 再起動の確認と承認の知らせ直し: 確認が引き受け�
     const run = rc.prepare("pm")!;
     assert.ok(run.prompt.includes(RESTART_CHECK_TEXT) && run.prompt.includes(r.id));
     // 引き受けている起動（owned）では、SessionStart の hook は単独で知らせない
-    n.onHook("pm", { hook_event_name: "SessionStart", source: "startup" }, true);
+    onHook(n, "pm", { hook_event_name: "SessionStart", source: "startup" }, true);
     await new Promise((x) => setTimeout(x, 40));
     assert.deepEqual(inputs, []);
     assert.equal(a.byId(r.id)!.notifiedStatus, undefined, "released の前は知らせ済みにしない");

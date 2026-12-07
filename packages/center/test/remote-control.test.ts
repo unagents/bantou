@@ -676,3 +676,92 @@ test("rc 直起動（buildRcArgs）は --settings / --mcp-config を渡さない
   assert.ok(!args.includes("--settings"));
   assert.ok(!args.includes("--mcp-config"));
 });
+
+// ---- 準備完了（connected）と遠隔の URL を分ける: 遠隔の URL を出さない偽のエージェント ----
+
+test("遠隔の URL が無くても markReady（event）で準備完了になる（sessionUrl は null のまま）", async () => {
+  const lines: string[] = [];
+  const sup = createRemoteControlSupervisor({ config: cfg, log: (m) => lines.push(m), spawnImpl });
+  await sup.start("p1");
+  children[0].child.stdout.write("codex ready (no remote url)\n");
+  await sleep(30);
+  assert.equal(sup.status("p1").state, "starting", "画面に準備完了の印が無ければ進まない");
+  assert.equal(sup.status("p1").ready, false);
+  sup.markReady("p1", "event");
+  const st = sup.status("p1");
+  assert.equal(st.state, "connected");
+  assert.equal(st.ready, true);
+  assert.equal(st.sessionUrl, null);
+  assert.ok(lines.some((l) => l.includes("接続") && l.includes("event ready")));
+  await sup.shutdown();
+});
+
+test("遠隔の URL が無い agent: 準備完了の後の終了は「再開の失敗」と判定せず、--continue のまま通常の再起動（lastError も付けない）", async () => {
+  const sup = make();
+  await sup.start("p1", { resume: true });
+  sup.markReady("p1", "event");
+  children[0].child.die(1);
+  await until(() => children.length === 2);
+  assert.ok(children[1].args.includes("--continue"), "素の起動へ fallback しない");
+  assert.equal(sup.status("p1").restarts, 1);
+  assert.equal(sup.status("p1").lastError, undefined);
+  await sup.shutdown();
+});
+
+test("準備完了が来ないまま終了したら、今までどおり再開の失敗として素の起動へ fallback", async () => {
+  const sup = make();
+  await sup.start("p1", { resume: true });
+  children[0].child.stderr.write("some failure\n");
+  await sleep(10);
+  children[0].child.die(1);
+  await until(() => children.length === 2);
+  assert.ok(!children[1].args.includes("--continue"));
+  assert.equal(sup.status("p1").restarts, 0, "fallback は再起動回数を増やさない");
+  await sup.shutdown();
+});
+
+test("markReady は起動していない session・終了後の古い起動には何もしない", async () => {
+  const sup = make();
+  sup.markReady("p1", "event");
+  assert.equal(sup.status("p1").state, "stopped");
+  assert.equal(sup.status("p1").ready, undefined);
+  await sup.shutdown();
+});
+
+test("準備完了が上限まで来ない: startupStall を持つ（state は starting のまま）。screen-block の種類も入る。準備完了で消える", async () => {
+  const lines: string[] = [];
+  const sup = createRemoteControlSupervisor({ config: cfg, log: (m) => lines.push(m), spawnImpl, readyTimeoutMs: 60 });
+  await sup.start("p1");
+  sup.noteScreenBlock("p1", "trust");
+  await until(() => sup.status("p1").startupStall !== undefined);
+  const st = sup.status("p1");
+  assert.equal(st.state, "starting");
+  assert.equal(st.startupStall?.block, "trust");
+  assert.equal(lines.filter((l) => l.includes("起動の途中で止まっている")).length, 1);
+  sup.markReady("p1", "event");
+  assert.equal(sup.status("p1").startupStall, undefined);
+  await sup.shutdown();
+});
+
+test("準備完了が間に合えば startupStall は付かない", async () => {
+  const sup = createRemoteControlSupervisor({ config: cfg, log: () => {}, spawnImpl, readyTimeoutMs: 60 });
+  await sup.start("p1");
+  children[0].child.stdout.write("Remote Control: Connected\n");
+  await until(() => sup.status("p1").state === "connected");
+  await sleep(120);
+  assert.equal(sup.status("p1").startupStall, undefined);
+  await sup.shutdown();
+});
+
+test("遠隔の URL が無い agent: 準備完了の後、event から作業状態（working）が出る", async () => {
+  const { createSessionActivityTracker } = await import("../src/session-activity.js");
+  const tracker = createSessionActivityTracker();
+  const sup = make();
+  const st0 = await sup.start("p1");
+  sup.markReady("p1", "event");
+  const st = sup.status("p1");
+  assert.equal(st.state, "connected");
+  tracker.applyEvents("p1", [{ type: "turn-started", at: 1 }], st0.startedAt);
+  assert.equal(tracker.get("p1", st.startedAt, st.state === "starting" || st.state === "connected").activity, "working");
+  await sup.shutdown();
+});
