@@ -82,10 +82,16 @@ export function createSleepGate(opts: {
   };
 
   const deliverAll = async (slot: Slot, messages: LinkInbound[], mark?: PeerMark): Promise<void> => {
-    for (const m of messages) {
+    for (const [i, m] of messages.entries()) {
       const deadline = Date.now() + deliverTimeoutMs;
       let last = "";
       for (;;) {
+        // 起こした後、渡す前に眠りに戻った（claude が起動し切れなかった）: 置き直した身代わり宛てに送ると、また起こしてしまう。次に起きた時に渡すよう引き継ぐ
+        const next = slots.get(slot.name);
+        if (next && next !== slot && !next.waking && opts.isSleeping?.(slot.name)) {
+          next.pending.unshift(...messages.slice(i));
+          return;
+        }
         const r = await opts.deliver(slot.name, textOf(m), mark);
         if (r.ok) break;
         last = r.reason ?? "";

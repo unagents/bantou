@@ -25,7 +25,7 @@ export type InputUnlockReason =
   | "removed"
   /** login が要る状態になった（login_required / keychain_locked）。 */
   | "login"
-  /** フォルダの信頼の確認の画面が出た（利用者の返事が要る。起動の指示は返事の後に送られる）。 */
+  /** フォルダの信頼の確認・参照フォルダの確認の画面が出た（利用者の返事が要る。起動の指示は返事の後に送られる）。 */
   | "trust"
   /** 呼び出し側が解いた（エージェントが動き始めた等）。 */
   | "released";
@@ -59,7 +59,7 @@ export function createInputLock(opts: {
   log: Logger;
   /** 止まった・解けた時（状態が変わった時だけ）。 */
   onChange?: (session: string, locked: boolean) => void;
-  /** 解けた時（理由つき。止まっていた時だけ）。startup-input が、指示が送られた（released）かを見るのに使う。 */
+  /** 解けた時（理由つき。止まっていた時だけ）。startup-input が、指示が送られた（released）かを見るのに使う（他の理由で解けても、渡ったかは決まらない）。 */
   onUnlocked?: (session: string, reason: InputUnlockReason) => void;
   timeoutMs?: number;
   timers?: InputLockTimers;

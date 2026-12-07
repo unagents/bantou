@@ -8,6 +8,7 @@ import type { GraphqlServices } from "../src/graphql/context.js";
 import { createGraphqlHandler } from "../src/graphql/server.js";
 import { startHttpServer } from "../src/http.js";
 import { createCenterServer, packageVersion } from "../src/server.js";
+import { appVersion } from "../src/version.js";
 
 const TOKEN = "test-token-0123456789";
 const AUTH = { authorization: `Bearer ${TOKEN}` };
@@ -208,7 +209,8 @@ test("query centerSettings: guardrailSchemas（center_settings_get と同じ形�
   }
 });
 
-test("query centerInfo / centerVersion: workspace・システム埋め込み指示の一覧・center の版", async () => {
+test("query centerInfo / centerVersion: workspace・システム埋め込み指示の一覧・app の版（埋め込みが無ければ null。package.json の版で代えない）", async () => {
+  delete process.env.BANTOU_PAIR_APP_VERSION;
   const withWs = await boot({}, { workspace: "/ws" });
   try {
     const r = await withWs.q("{centerInfo{workspace systemInstructions{id version title}} centerVersion{version}}");
@@ -221,9 +223,13 @@ test("query centerInfo / centerVersion: workspace・システム埋め込み指�
       assert.equal(typeof p.version, "number");
     }
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-    assert.equal(d.centerVersion.version, pkg.version);
     assert.equal(packageVersion(), pkg.version);
+    assert.equal(d.centerVersion.version, null);
+    process.env.BANTOU_PAIR_APP_VERSION = "0.1.81";
+    assert.equal(appVersion(), "0.1.81");
+    assert.deepEqual((await withWs.q("{centerVersion{version}}")).data, { centerVersion: { version: "0.1.81" } });
   } finally {
+    delete process.env.BANTOU_PAIR_APP_VERSION;
     await withWs.h.close();
   }
   const noWs = await boot();

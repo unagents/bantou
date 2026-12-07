@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { startHttpServer } from "../src/http.js";
 import { createCore } from "../src/core.js";
@@ -268,18 +267,22 @@ test("subscription remotesChanged: 実の RemoteManager・tracker につなぐ�
 });
 
 test("subscription centerStatus: 購読した時点の状態を返し、切断で購読を残さない", async () => {
+  process.env.BANTOU_PAIR_APP_VERSION = "0.1.81";
   const { h, url } = await boot();
   try {
     const s = await subscribe(url, "subscription{centerStatus{version running authRequired}}");
     const first = (await s.next())?.data.centerStatus;
     assert.equal(first.running, true);
     assert.equal(first.authRequired, null);
-    assert.match(first.version, /^\d+\.\d+\.\d+/);
-    // package.json の version と同じ（0.0.0 の取得失敗値ではない。compile した binary でも同じ取得元 = version.ts）
-    assert.equal(first.version, (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version);
-    assert.notEqual(first.version, "0.0.0");
+    // 配っている app の版（sidecar の build が埋め込む。version.ts）
+    assert.equal(first.version, "0.1.81");
     s.abort();
+    delete process.env.BANTOU_PAIR_APP_VERSION;
+    const dev = await subscribe(url, "subscription{centerStatus{version}}");
+    assert.equal((await dev.next())?.data.centerStatus.version, null, "埋め込みが無ければ分からない");
+    dev.abort();
   } finally {
+    delete process.env.BANTOU_PAIR_APP_VERSION;
     await h.close();
   }
 });

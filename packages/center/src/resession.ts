@@ -131,6 +131,8 @@ export interface ResessionDeps {
   /** 取り出せなかった理由の文から除く値（外部記憶の url・token・header の値）。無ければ空。 */
   secretsOf?: (session: string) => string[];
   core: { push: (name: string, data: Buffer) => unknown; input: (name: string, data: Buffer) => boolean };
+  /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
+  startupPending?: (session: string) => boolean;
   /** 引継ぎの記録を置く dir（center の状態 dir の下）。 */
   dir: string;
   log: Logger;
@@ -282,7 +284,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
 
   /**
    * 引継ぎを取り出して起動の指示を作る（投げない）。取り出せなければ、その事・理由・置き場の文。引数で渡せない長さなら、同じ置き場の文で理由だけ「長すぎて渡せなかった」。
-   * 結果（settle）: released = 渡し終えた（deliveredAt・スリープの参照を外す）。unknown = 渡せたか分からない（二重に渡さない為、スリープの参照だけ外す。置き場は残る）。failed = 何もしない（引継ぎは残る）。
+   * 結果（settle）: released = 渡し終えた（deliveredAt・スリープの参照を外す）。unknown = 渡せたか分からない（二重に渡さない為、スリープの参照だけ外す。置き場は残る）。failed = 何もしない（引継ぎは残る。起床なら sessions.wake が眠りに戻す）。
    */
   const buildStartup = async (session: string, mark: { id: string; stored: "memory" | "file" }, kind: "restart" | "wake"): Promise<StartupRun> => {
     let result = await fetchHandoff(session, mark);
@@ -387,6 +389,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       } catch (e) {
         refuse(e instanceof Error ? e.message : String(e));
       }
+      // 確認の画面で止まっている claude に依頼の文と Enter を貼ると、画面の既定の選択（終わる）を選んでしまう
+      if (deps.startupPending?.(session)) refuse(INPUT_LOCKED_SLEEP_REASON);
       if (s.activity === "working" || s.background.subagents > 0 || s.background.tasks > 0) refuse("作業中は眠らせられない（turn・subagent・background が動いている。終わってから）");
       const mark: Mark = { kind: "sleep", id: "", stored: "memory", phase: "asking", since: now() };
       marks.set(session, mark);

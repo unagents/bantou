@@ -241,6 +241,7 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 
 - `centerUpdate`（query）/ `centerUpdateChanged`（subscription）: socket の status を読むだけ。外へ通信しない。socket が無い時は `canUpdate: false`（「この center は常駐の bantou-center.app の下で動いていないので、画面から更新できない」）。
 - `checkCenterUpdate` / `startCenterUpdate(version, host, acknowledgedSessions)`（mutation）: desktop の種類の鍵だけ。`startCenterUpdate` は、host が自分と違う・始める瞬間の作業中に `acknowledgedSessions` に無い session が在る時は断り（後者は名前を理由に入れる）、受理したら即返す。途中で止まった入れ替え（run の pid が居ない・updatedAt が 10 分より古い）は `failed`（段階つきの message）にする。実行は center-app 側の入れ替え役で、center は止まり全 session が切れる。
+- `currentVersion` と「新しい版が在る」（`available`）の判定は、center を同梱して配っている app の版（release の tag と同じ番号）で行う。sidecar の build（`packages/desktop/scripts/build-sidecar.ts`）が `packages/desktop/package.json` の版を `BANTOU_PAIR_APP_VERSION` として埋め込む（`version.ts` の `appVersion`）。`packages/center/package.json` の版は別の番号で、ここには使わない。埋め込みの無い center（開発で直に動かす・`build:bin`）は「不明」で、`available` は立たない。`centerVersion`・`centerStatus` の `version` も同じ値（不明は null）。
 - socket を待つ上限: status 2 秒、start 10 秒、check 60 秒。つながらない・応答しない・壊れた応答でも center は落ちない。
 
 詳細は `docs/design/center-graphql-server.md`・`docs/design/center-update-button.md`。
@@ -497,7 +498,19 @@ master-cap の claude は center のホストで動くので、画像は center 
 
 session が起き直した直後の 3 つの場面（app / center の再起動での復帰・スリープからの起床・リセッションの再起動）では、center の指示（状況の確認・引継ぎ）を claude の起動引数（`-- <指示文>`）で渡す。SessionStart の hook を待って pty に貼り付ける形ではない（Claude Code の hooks への新しい依存を足さない）。
 
-- 起動の前に利用者の入力を止める（`input-lock.ts`。center の memory だけに持つ。`inputLocked` が session の一覧・通知に出る）。指示が transcript に user の行として書かれたら解く。claude の終了・error・停止・削除・login・フォルダの信頼の確認でも解く。60 秒たてば自動で解ける。
-- 渡し終えた扱いは「指示が書かれた時」（記録の deliveredAt、スリープの引継ぎの参照を外す、承認の添え書きを知らせ済みにする）。その前に claude が終了・起動に失敗した時は引継ぎを残す。60 秒で解けるまで書かれなかった時は渡し終えたか分からないので、二重に渡さない事を優先して再度は渡さない（引継ぎの置き場は残る）。
+- 起動の前に利用者の入力を止める（`input-lock.ts`。center の memory だけに持つ。`inputLocked` が session の一覧・通知に出る）。指示が transcript に user の行として書かれたら解く。claude の終了・error・停止・削除・login・確認の画面でも解く。60 秒たてば自動で解ける。
+- 確認の画面 = claude が入力欄を出す前に利用者の返事を待つ画面（`startup-prompt.ts` の `SETUP_SCREENS`）。作業フォルダの信頼の確認と、信頼していない参照フォルダ（`addDirs` = `--add-dir`）の確認。後者は起動のたびに出る。center は答えない（信頼は利用者の判断）。指示は返事の後に送られる。接続した後・指示が書かれた後は見ない（会話の中の同じ文で反応しない）。
+- 渡し終えた扱いは「指示が書かれた時」（記録の deliveredAt、スリープの引継ぎの参照を外す、承認の添え書きを知らせ済みにする）。入力の停止が解けただけでは決めない。決めるのは supervisor（`remote-control.ts` の `onPromptOutcome`）で、1 つの指示に 1 回だけ。
+
+  | 起きた事 | 指示・引継ぎの扱い |
+  |---|---|
+  | 指示が transcript に書かれた（60 秒で解けた後に遅れて書かれた・claude が終わる時に書き出された時も） | 渡し終え（`released`） |
+  | 確認の画面で止まっている | 未配達のまま待つ（期限なし。引継ぎの参照は残る）。スリープの依頼は断る |
+  | 書かれる前に claude が終わった（確認の画面で「No, exit」・Enter など） | 未配達。自動の再起動に、同じ指示を同じ会話の指定（`--continue` の有無）で付ける |
+  | 書かれないまま再起動の上限・起動の失敗 | 渡っていない（`failed`）。スリープからの起床なら眠りに戻し、引継ぎの参照を残す（次に起こすとまた渡る） |
+  | 書かれないまま手で止めた | 渡っていない（`failed`）。止めたまま、参照を残す |
+  | スリープからの起床で、渡る前に center が終わった | 次の center が同じ引継ぎで起こし直す（`sessions.json` の `waking`） |
+  | 確認の画面でなく、停止が解けた後も claude が動き続けていて 10 分書かれない | 渡ったか分からない（`unknown`）。二重に渡さない事を優先して参照を外す（引継ぎの置き場は残る） |
+
 - 引継ぎは起動の前に取り出す（外部記憶の読み口の上限は 20 秒）。取り出せない時・引数で渡せない長さの時は「取り出せなかった事・理由・置き場」の文を渡す。
-- 上の 3 つ以外（session の作成・手での起動し直し・自動の再起動・引継ぎの無い古い眠りの復帰）は、指示を渡さず入力も止めない。リセッションで新しい会話の起動に失敗して元の会話（`--continue`）で起こし直す時も、引継ぎを渡さず入力を止めない。
+- 上の 3 つ以外（session の作成・手での起動し直し・指示が書かれた後の自動の再起動・引継ぎの無い古い眠りの復帰）は、指示を渡さず入力も止めない。リセッションで新しい会話の起動に失敗して元の会話（`--continue`）で起こし直す時も、引継ぎを渡さず入力を止めない。
