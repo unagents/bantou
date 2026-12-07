@@ -235,6 +235,16 @@ center は wrapper 経由の session（master-cap）を起動するたび（新�
 - **server の名前が変わった時**: server の名前（`bantou-server-<key>`）は、機械の ID と name prefix から毎回作る（保存しない）。server・host の再起動、npm の更新、作業 dir の作り直しでは変わらない。変わるのは、機械の ID が変わった時（OS の入れ直し、VM・container の作り直し、Linux の `/etc/machine-id` の作り直し）、`--name-prefix`（か config の `namePrefix`）を変えた時、別の機械に入れ直した時。center は、古い名前と新しい名前を同じ server として扱わない（名前で相手が決まる）。手当ては 3 つ: (1) 宛先が agent-messenger に居ない時、`remote_send` / `worker_reply` の error に、今 登録されている server の名前と host が出る。新しい名前を指して送り直す。この一覧は範囲（`servers`）で絞らず全件を出し、範囲外の行に「範囲外。利用者が設定で選び直すまで送れない」の印を付ける（新しい名前は範囲の外に在るので、絞ると見つけられない。範囲で候補を絞る他の所の例外）。(2) 古い名前の控えは、古い名前を指した `remote_stop` で消す（stop は送れないので `sent: false`。控えは消える。worker は止めていない。「居ない」は broker の表に居ない事で、server が broker から一時的に外れているだけの時も同じ。同じ名前で戻ったら、もう一度 `remote_stop` を送れば止められる）。(3) `settings.servers` に古い名前が在る時は、設定の「使う server」で外し（「今は見つかっていない」の行）、新しい名前を選ぶ。
 - **互換**: `servers` の無い旧形式の settings は未設定（全部）として読む。壊れた値（配列でない）も未設定として読み、全 server を止めない。
 
+## center の更新（GraphQL）
+
+常駐の bantou-center.app の子として動く時だけ、画面から新しい版へ入れ替えられる。center は自分では入れ替えられないので、GraphQL の要求を親の center-app の control socket（`~/.local/share/bantou/center-update/control.sock`）へ中継する。自動では調べない（調べるのは押した時だけ）。
+
+- `centerUpdate`（query）/ `centerUpdateChanged`（subscription）: socket の status を読むだけ。外へ通信しない。socket が無い時は `canUpdate: false`（「この center は常駐の bantou-center.app の下で動いていないので、画面から更新できない」）。
+- `checkCenterUpdate` / `startCenterUpdate(version)`（mutation）: desktop の種類の鍵だけ。`startCenterUpdate` は受理して即返す。実行は center-app 側の入れ替え役で、center は止まり全 session が切れる。
+- socket を待つ上限: status 2 秒、start 10 秒、check 60 秒。つながらない・応答しない・壊れた応答でも center は落ちない。
+
+詳細は `docs/design/center-graphql-server.md`・`docs/design/center-update-button.md`。
+
 ## claude の解決
 
 `remoteControl.claude` 未指定なら、center 起動時に次の順で解決する（GUI 起動の app は PATH が最小のため）。

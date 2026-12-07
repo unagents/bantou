@@ -277,6 +277,40 @@ export const typeDefs = /* GraphQL */ `
     reset: Boolean!
   }
 
+  enum CenterUpdateState { idle checking available updating succeeded failed }
+  enum CenterUpdateWorkingState { working needs_input unknown remote }
+
+  """ 更新すると切れる作業中の session。 """
+  type CenterUpdateWorkingSession {
+    name: String!
+    state: CenterUpdateWorkingState!
+  }
+
+  """ center の更新の状態（docs/design/center-update-button.md 3.4）。 """
+  type CenterUpdate {
+    """ 動いている center の版。 """
+    currentVersion: String!
+    """ /Applications の bantou-center.app の版。 """
+    appVersion: String
+    latestVersion: String
+    """ 最後に調べた時刻（ISO8601）。 """
+    checkedAt: String
+    state: CenterUpdateState!
+    """ 入れ替えの段階（status.json の state そのまま。無ければ null）。 """
+    step: String
+    message: String
+    canUpdate: Boolean!
+    """ canUpdate が false の理由。 """
+    canUpdateReason: String
+    """ center の host 名。 """
+    host: String!
+    workingSessions: [CenterUpdateWorkingSession!]!
+  }
+
+  type CenterUpdateStart {
+    accepted: Boolean!
+  }
+
   """ center 自身の状態。 """
   type CenterStatus {
     version: String

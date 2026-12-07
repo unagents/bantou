@@ -2,6 +2,7 @@ import { GraphQLError } from "graphql";
 import { z } from "zod";
 import { ApprovalError, type ApprovalClient, type ApprovalErrorCode } from "../../approvals.js";
 import { ATTACHMENT_TYPES, AttachmentError, MAX_ATTACHMENT_BYTES, matchesMagic, mediaType, saveAttachment } from "../../attachments.js";
+import { CenterUpdateRefused, CenterUpdateUnavailable } from "../../center-update.js";
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
 import { workerReplySchema } from "../../remotes.js";
@@ -187,7 +188,32 @@ export const mutationResolvers: Record<string, Resolver> = {
     approvalCall(ctx, (client) => ctx.services.approvals.resolve(String(args.id), String(args.option), client)),
   rejectApproval: (_p, args, ctx) => approvalCall(ctx, (client) => ctx.services.approvals.reject(String(args.id), client)),
   revokeApproval: (_p, args, ctx) => approvalCall(ctx, (client) => ctx.services.approvals.revoke(String(args.id), client)),
+
+  // center の更新。全 session を落とす操作なので、承認と同じく desktop の種類の鍵だけ（session の agent の鍵・鍵なしは断る）
+  checkCenterUpdate: (_p, _a, ctx) => updateCall(ctx, () => ctx.services.centerUpdate.check()),
+  startCenterUpdate: (_p, args, ctx) =>
+    updateCall(ctx, async () => {
+      const { version } = parse({ version: z.string().min(1).max(64) }, args);
+      await ctx.services.centerUpdate.start(version);
+      return { accepted: true };
+    }),
 };
+
+/** center の更新の入口。desktop の種類の鍵だけ。center-app の拒否・不通は理由つきの error にする。 */
+async function updateCall(ctx: GraphqlContext, fn: () => Promise<unknown>): Promise<unknown> {
+  if (!ctx.client || ctx.client.kind !== "desktop") {
+    throw new GraphQLError("center の更新は desktop の種類の鍵だけが呼べる", { extensions: { code: "FORBIDDEN" } });
+  }
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof CenterUpdateRefused) {
+      throw new GraphQLError(e.message, { extensions: { code: e.code === "bad_request" ? "BAD_USER_INPUT" : "OPERATION_FAILED", updateCode: e.code } });
+    }
+    if (e instanceof CenterUpdateUnavailable) throw new GraphQLError(e.message, { extensions: { code: "OPERATION_FAILED" } });
+    throw e;
+  }
+}
 
 const APPROVAL_CODES: Record<ApprovalErrorCode, string> = {
   NOT_FOUND: "NOT_FOUND",

@@ -25,6 +25,8 @@ export const queryTypeDefs = /* GraphQL */ `
     terminalOutputSince(session: String!, after: Int): TerminalOutputSince!
     """ 待ちの問い（状態が asked の件）。承認の画面の一覧。 """
     pendingApprovals: [Approval!]!
+    """ center の更新の今の状態。常駐の center-app の control socket の status だけを読み、外へ通信しない（調べるのは checkCenterUpdate だけ）。socket が無い時も error にせず canUpdate: false で返す。 """
+    centerUpdate: CenterUpdate!
     """ 承認の台帳（追記の履歴から作った今の状態）。session・status で絞れる。 """
     approvals(session: String, status: [ApprovalStatus!]): [Approval!]!
   }

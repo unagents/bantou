@@ -93,6 +93,9 @@ export const queryResolvers: Record<string, Resolver> = {
     return { chunks, reset };
   },
 
+  // 常駐の center-app の socket の status だけ（外へ通信しない。socket の不調は canUpdate: false で返し、投げない）
+  centerUpdate: (_p, _a, { services }) => services.centerUpdate.view(),
+
   pendingApprovals: (_p, _a, { services }) => services.approvals.list({ status: ["asked"] }),
 
   approvals: (_p, args, { services }) =>

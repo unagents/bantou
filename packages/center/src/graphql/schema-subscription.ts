@@ -13,5 +13,7 @@ export const subscriptionTypeDefs = /* GraphQL */ `
     centerStatus: CenterStatus!
     """ 承認の問いの増減・状態の変化（asked・approved・rejected・acted・declined・withdrawn・revoked）。 """
     approvalsChanged: ApprovalChange!
+    """ center の更新の状態の変化。購読した時に今の状態を 1 回出し、以降は変わった時だけ。入れ替えの最中は center が止まって切れる（client は戻ってから centerUpdate を取り直す）。 """
+    centerUpdateChanged: CenterUpdate!
   }
 `;

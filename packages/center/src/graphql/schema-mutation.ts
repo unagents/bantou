@@ -27,5 +27,9 @@ export const mutationTypeDefs = /* GraphQL */ `
     rejectApproval(id: String!): Approval!
     """ 承認済み（着手後を含む）の取り消し（revoked）。呼べる鍵は resolveApproval と同じ。着手前なら止まる。着手後は cap に知らせるだけで、巻き戻しは cap が改めて問う。 """
     revokeApproval(id: String!): Approval!
+    """ center-app に新しい版を調べさせる（ここだけ外へ通信する）。結果を返す。desktop の種類の鍵だけ（他は FORBIDDEN）。 """
+    checkCenterUpdate: CenterUpdate!
+    """ center の入れ替えを始めさせる（受理して即返す。実行は非同期で、center は止まって全 session が切れる）。version は checkCenterUpdate で確認した版。desktop の種類の鍵だけ（他は FORBIDDEN）。center-app が断った時は理由の文つきの error（OPERATION_FAILED、version の形の誤りは BAD_USER_INPUT。extensions.updateCode = center-app の code）。 """
+    startCenterUpdate(version: String!): CenterUpdateStart!
   }
 `;

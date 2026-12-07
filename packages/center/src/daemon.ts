@@ -4,6 +4,7 @@ import { createClientKeys, createRangeCheck, ensureInternalToken } from "./clien
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
 import { resolveClaude } from "./claude-path.js";
 import { resolveSessionPath } from "./path-env.js";
+import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
 import { loadConfig, MIN_TOKEN_LEN } from "./config.js";
 import { centerHostOf, coordinatorEntry, ensureCoordinatorState, startCoordinatorChild, type CoordinatorChild, type CoordinatorMcpState } from "./coordinator-mcp.js";
@@ -30,6 +31,7 @@ import { takeLauncherKey } from "./launcher.js";
 import { backupFileOnce, createJsonListStore, createJsonObjectStore } from "./store.js";
 import { applicableParts, buildSystemInstructions, partLabel } from "./system-instructions.js";
 import { createCenterServer, createSessionMcpServer } from "./server.js";
+import { packageVersion } from "./version.js";
 import { createCore } from "./core.js";
 import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
@@ -346,7 +348,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       events,
       graphql: createGraphqlHandler(
         {
-          config, supervisor, link, sessions, resession, remotes, login, core, events, approvals, ...(config.workspace ? { workspace: config.workspace } : {}), log,
+          config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
+          centerUpdate: createCenterUpdate({ currentVersion: packageVersion(), working: () => workingSessionsOf(sessions.list()) }),
+          ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: (session) => listSessionChanges(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() }),
         },
         log,
