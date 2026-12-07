@@ -142,6 +142,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
     referencePlugins: createReferencePlugins(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR), log),
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
+    onAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     inputLock,
     onPromptOutcome: (name, outcome) => startupInput.finish(name, outcome),
   });

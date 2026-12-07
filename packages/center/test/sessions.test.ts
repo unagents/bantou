@@ -477,7 +477,7 @@ test("update: 名前と path を同時に変更。settings（instructions / addD
   const np = join(dir, "both");
   const r = await mgr.update({ name: "pm1", newName: "pm2", path: np, move: true });
   assert.equal(r.name, "pm2");
-  assert.deepEqual(opts.add.pm2, { wrapper: true, instructions: "日本語で", addDirs: ["/ref/x"] });
+  assert.deepEqual(opts.add.pm2, { wrapper: true, agent: "claude", instructions: "日本語で", addDirs: ["/ref/x"] });
   assert.deepEqual(mgr.getSettings("pm2").settings, { instructions: "日本語で", addDirs: ["/ref/x"] });
   assert.deepEqual((await savedOf()).map((s) => s.name), ["a", "pm2", "z"]);
 });

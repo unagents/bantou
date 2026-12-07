@@ -18,7 +18,8 @@
  */
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { transcriptDir } from "../src/agents/claude/transcript.js";
 import { join, resolve } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { test } from "node:test";
@@ -121,7 +122,7 @@ interface Scn {
   openspec?: "schema" | "noschema";
   servers?: string[];
   /** 1 回目の起動の後の動き。restart = 異常終了 → 自動の再起動、fallback = --continue が早期終了 → 素の起動。 */
-  after?: "restart" | "fallback";
+  after?: "restart" | "fallback" | "restart-after-written";
 }
 
 const OUT = "<json>";
@@ -188,7 +189,14 @@ async function run(scn: Scn): Promise<Result> {
     if (scn.model) cfg.remoteControl.model = scn.model;
     supervisor.add(project, { wrapper: true, ...(instr ? { instructions: instr } : {}), ...(dirs.length ? { addDirs: dirs } : {}), ...(style ? { outputStyle: style } : {}) });
     await supervisor.start("pm1", { ...(scn.resume ? { resume: true } : {}), ...(scn.prompt ? { prompt: scn.prompt } : {}) });
-    if (scn.after === "restart") {
+    if (scn.after === "restart-after-written") {
+      // 指示が記録に書かれた後に終わった: 起こし直しに指示は付かない
+      const tdir = transcriptDir(projectPath, ls[0]!.env);
+      await mkdir(tdir, { recursive: true });
+      await writeFile(join(tdir, "t.jsonl"), `${JSON.stringify({ type: "user", message: { content: scn.prompt } })}\n`);
+      ls[0]!.child.finish(1);
+      await until(() => ls.length >= 2);
+    } else if (scn.after === "restart") {
       ls[0]!.child.finish(1);
       await until(() => ls.length >= 2);
     } else if (scn.after === "fallback") {
@@ -263,7 +271,8 @@ matrix.push({ id: "real system + instructions both", system: "real", common: { i
 matrix.push({ ...RC_BASE, id: "fallback: --continue early exit -> plain start", resume: true, after: "fallback" });
 matrix.push({ ...RC_BASE, id: "fallback with prompt (prompt carried over)", resume: true, prompt: "引き継ぐ指示", after: "fallback" });
 matrix.push({ ...RC_BASE, id: "auto restart (new conversation, continueOnRestart default)", after: "restart" });
-matrix.push({ ...RC_BASE, id: "auto restart: prompt not carried", prompt: "一回だけの指示", after: "restart" });
+matrix.push({ ...RC_BASE, id: "auto restart: unwritten prompt is carried over", prompt: "一回だけの指示", after: "restart" });
+matrix.push({ ...RC_BASE, id: "auto restart after the prompt was written: prompt not carried", prompt: "一回だけの指示", after: "restart-after-written" });
 // 全部入り
 matrix.push({
   id: "everything",
@@ -293,7 +302,7 @@ test("golden 1: claude の起動の command と引数の全部（組み合わせ
   }
   expectGolden("claude/args.md", out.join("\n"));
   // 組み合わせの数を固定する（matrix の増減に気づく）
-  assert.equal(matrix.length, 24 + 2 + 4 + 3 + 8 + 2 + 1 + 4 + 1);
+  assert.equal(matrix.length, 24 + 2 + 4 + 3 + 8 + 2 + 1 + 4 + 2);
 });
 
 // ---- 2. 子の環境変数 ----

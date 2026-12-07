@@ -331,7 +331,7 @@ export function createSessionManager(opts: {
     loginUrl: s.loginUrl,
     loginError: s.loginError,
     agent: saved.get(s.project)?.agent ?? DEFAULT_AGENT,
-    capabilities: CLAUDE_CAPABILITIES,
+    capabilities: agentAvailability(saved.get(s.project)?.agent ?? DEFAULT_AGENT).capabilities ?? CLAUDE_CAPABILITIES,
   });
 
   /** 使えないエージェントの session の一覧用の形（起動していない。理由を lastError に入れる）。 */
@@ -375,7 +375,9 @@ export function createSessionManager(opts: {
     let st = first;
     const deadline = Date.now() + waitMs;
     // 一度でも終了したら（trust 未承認などの即死）待たずに、原因（lastError）付きで返す
-    while (Date.now() < deadline && (st.state === "starting" || st.state === "connected") && !st.sessionUrl && !st.lastExit) {
+    // 遠隔の URL を持たない部品は、URL を待たず、準備完了（starting でなくなる）まで待つ
+    const needsUrl = agentAvailability(saved.get(name)?.agent ?? DEFAULT_AGENT).capabilities?.remoteUrl !== false;
+    while (Date.now() < deadline && (st.state === "starting" || (needsUrl && st.state === "connected")) && (!needsUrl || !st.sessionUrl) && !st.lastExit) {
       await sleep(200);
       st = supervisor.status(name);
     }
@@ -776,7 +778,7 @@ export function createSessionManager(opts: {
         if (holdForeign(s, true)) continue;
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
-          supervisor.add(toProject(s), { wrapper: true, ...instrOpt(s.settings) });
+          supervisor.add(toProject(s), { wrapper: true, agent: s.agent ?? DEFAULT_AGENT, ...instrOpt(s.settings) });
           saved.set(s.name, s);
           opts.events?.publish({ reason: "restored", name: s.name });
           await mkdir(s.path, { recursive: true });
@@ -849,7 +851,7 @@ export function createSessionManager(opts: {
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
-        supervisor.add(toProject(rec), { wrapper: true, ...instrOpt(rec.settings) });
+        supervisor.add(toProject(rec), { wrapper: true, agent: rec.agent ?? DEFAULT_AGENT, ...instrOpt(rec.settings) });
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
         saved.set(name, rec);
@@ -1041,7 +1043,7 @@ export function createSessionManager(opts: {
             renamedRemotes = true;
             await opts.renameRemoteSession(name, newName);
           }
-          supervisor.add(toProject(newRec), { wrapper: true, ...instrOpt(newRec.settings) });
+          supervisor.add(toProject(newRec), { wrapper: true, agent: newRec.agent ?? DEFAULT_AGENT, ...instrOpt(newRec.settings) });
           added = true;
           // 身代わりを外し終えてから起動する（broker に同じ名前を重ねて登録しない）
           if (wasSleeping) await releaseStandIn(name);
@@ -1079,7 +1081,7 @@ export function createSessionManager(opts: {
           }
           if (moved) await undo("フォルダの移動を戻す", () => rename(newPath, oldRec.path));
           await undo("元の名前で起動", async () => {
-            supervisor.add(toProject(oldRec), { wrapper: true, ...instrOpt(oldRec.settings) });
+            supervisor.add(toProject(oldRec), { wrapper: true, agent: oldRec.agent ?? DEFAULT_AGENT, ...instrOpt(oldRec.settings) });
             if (oldRec.sleeping === true) void notifySleep(name, true);
             else await supervisor.start(name, { resume: true });
           });

@@ -1132,7 +1132,7 @@ args:
 status.args: ["--cols","120","--rows","40","--","fake-claude","--remote-control","pm1-cap","--permission-mode","plan","--append-system-prompt","<8 文字>","--mcp-config","<mcp: bantou-messenger, bantou>","--settings","{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}","--continue"]
 status.instructions: false  systemInstructions: ["fake@1"]
 
-## auto restart: prompt not carried
+## auto restart: unwritten prompt is carried over
 launch 1: command=/fake/bantou-pty-wrapper cwd=<PROJECT>
 args:
   "--cols"
@@ -1174,6 +1174,49 @@ args:
   "--"
   "一回だけの指示"
 status.args: ["--cols","120","--rows","40","--","fake-claude","--remote-control","pm1-cap","--permission-mode","plan","--append-system-prompt","<8 文字>","--mcp-config","<mcp: bantou-messenger, bantou>","--settings","{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}","--","<7 文字>"]
+status.instructions: false  systemInstructions: ["fake@1"]
+
+## auto restart after the prompt was written: prompt not carried
+launch 1: command=/fake/bantou-pty-wrapper cwd=<PROJECT>
+args:
+  "--cols"
+  "120"
+  "--rows"
+  "40"
+  "--"
+  "fake-claude"
+  "--remote-control"
+  "pm1-cap"
+  "--permission-mode"
+  "plan"
+  "--append-system-prompt"
+  "SYS[pm1]"
+  "--mcp-config"
+  <json>
+  "--settings"
+  <json>
+  "--"
+  "一回だけの指示"
+launch 2: command=/fake/bantou-pty-wrapper cwd=<PROJECT>
+args:
+  "--cols"
+  "120"
+  "--rows"
+  "40"
+  "--"
+  "fake-claude"
+  "--remote-control"
+  "pm1-cap"
+  "--permission-mode"
+  "plan"
+  "--append-system-prompt"
+  "SYS[pm1]"
+  "--mcp-config"
+  <json>
+  "--settings"
+  <json>
+  "--continue"
+status.args: ["--cols","120","--rows","40","--","fake-claude","--remote-control","pm1-cap","--permission-mode","plan","--append-system-prompt","<8 文字>","--mcp-config","<mcp: bantou-messenger, bantou>","--settings","{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}","--continue"]
 status.instructions: false  systemInstructions: ["fake@1"]
 
 ## everything
