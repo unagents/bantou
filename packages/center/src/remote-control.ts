@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { createAdapters, DEFAULT_AGENT } from "./agents/registry.js";
+import { createAdapters, DEFAULT_AGENT, wordingFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, StopStrategy } from "./agents/types.js";
 import type { AgentSignals } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
@@ -662,13 +662,14 @@ export function createRemoteControlSupervisor(opts: {
       }
     };
     e.markReady = markReady;
-    stallTimer = setTimeout(() => {
+    // 遠隔の URL を持つ部品（claude）は従来どおり印も log も出さない（0.1.81 と同じ）。印は、準備完了を event でしか知れない部品の物
+    if (!adapter.capabilities.remoteUrl) stallTimer = setTimeout(() => {
       stallTimer = null;
       if (e.gen !== gen || e.status.ready || e.status.state !== "starting" || e.child === null) return;
       e.status.startupStall = { at: new Date().toISOString(), ...(e.screenBlock ? { block: e.screenBlock } : {}) };
       log(`起動の途中で止まっている（準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない）: project=${name}${e.screenBlock ? ` block=${e.screenBlock}` : ""}`);
     }, opts.readyTimeoutMs ?? READY_TIMEOUT_MS);
-    stallTimer.unref();
+    stallTimer?.unref();
     /** 直近の非空行（stdout / stderr）。接続前に終了した時の原因表示に使う（例: Workspace not trusted）。 */
     let lastLine = "";
 
@@ -722,7 +723,7 @@ export function createRemoteControlSupervisor(opts: {
             setAuth(e, { loginUrl: ev.url });
             break;
           case "send-input":
-            log(`remote-control の有効化確認に返事を送信: project=${name}`);
+            log(`remote-control の有効化確認に ${ev.data.trim()} を送信: project=${name}`);
             writeInput(ev.data);
             break;
           case "prompt-delivered":
@@ -888,7 +889,7 @@ export function createRemoteControlSupervisor(opts: {
       checkPromptAtExit(e);
       // 続きの起動の失敗は部品が判定する（確認の画面で利用者が終わらせた時は失敗ではない。素の起動に切り替えると、元の会話に戻らない）
       if (fallback && useContinue && adapter.resumeFailed({ elapsedMs: Date.now() - launchedAt, ready: connectedSeen, screenBlocked: setupScreenSeen })) {
-        log(`続きの起動で復帰できず早期終了、新しい会話の起動へ fallback: project=${name}`);
+        log(`${wordingFor(e.agent).continueWord} で復帰できず早期終了、素の起動へ fallback: project=${name}`);
         // 終了と見なさず、止めたまま 60 秒を数え直す
         opts.inputLock?.rearm(name);
         // 起動の指示は、まだ送られていなければ引き継ぐ（送られた後は引き継がない）
