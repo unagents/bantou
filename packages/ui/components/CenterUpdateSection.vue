@@ -88,6 +88,7 @@ async function confirm() {
 
       <div v-else-if="outcome" class="flex flex-col gap-1 text-xs" :data-outcome="outcome.kind" data-testid="center-update-outcome">
         <span :class="outcome.kind === 'succeeded' ? 'text-cork-muted' : 'text-cork-danger-text'">{{ outcome.text }}</span>
+        <span v-if="'note' in outcome && outcome.note" class="text-cork-muted whitespace-pre-wrap" data-testid="center-update-note">{{ outcome.note }}</span>
         <span v-if="'reason' in outcome && outcome.reason" class="text-cork-danger-text whitespace-pre-wrap" data-testid="center-update-reason">{{ outcome.reason }}</span>
       </div>
 

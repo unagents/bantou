@@ -30,7 +30,7 @@ export const WORKING_LABELS: Record<CenterUpdateWorkingState, string> = {
 /** The center is mid-replacement (a `state: updating`, or a step that is still moving). */
 export const isUpdating = (u: CenterUpdate | null): boolean => !!u && u.state === "updating";
 
-export type UpdateOutcome = { kind: "succeeded"; text: string } | { kind: "failed" | "rolled_back" | "rollback_failed"; text: string; reason: string | null };
+export type UpdateOutcome = { kind: "succeeded"; text: string; note?: string } | { kind: "failed" | "rolled_back" | "rollback_failed"; text: string; reason: string | null };
 
 /** "12/8 3:10" (no year, 24-hour, local time); the raw text when it is not a date, null when there is none. */
 export function shortTime(iso: string | null): string | null {
@@ -45,7 +45,10 @@ export function outcomeOf(u: CenterUpdate | null): UpdateOutcome | null {
   if (!u) return null;
   const at = shortTime(u.resultAt);
   const when = at ? `${at} に` : "";
-  if (u.state === "succeeded") return { kind: "succeeded", text: `${when}${u.currentVersion} に更新しました` };
+  if (u.state === "succeeded") {
+    // The updater can add a note to a success (e.g. a hint when the messenger does not connect): still a success.
+    return { kind: "succeeded", text: `${when}${u.currentVersion} に更新しました`, ...(u.message ? { note: u.message } : {}) };
+  }
   if (u.state !== "failed") return null;
   const reason = u.message;
   if (u.step === "rolled_back") return { kind: "rolled_back", text: `${when}更新に失敗し、前の版に戻りました`, reason };

@@ -103,7 +103,7 @@ menu bar の「center を更新」の一番下の「最後の更新」に出る�
 | 失敗 X.Y.Z（理由） | `failed` | 理由を直して、もう 1 度更新する |
 | 失敗 X.Y.Z。前の版に戻した（理由） | `rolled_back` | 前の版で動いている。理由を見る |
 | 失敗 X.Y.Z。前の版に戻せなかった（理由） | `rollback_failed` | 下の「手で戻す」 |
-| 途中で止まった X.Y.Z（段階） | 途中の段階のまま、`pid` の process が居ない | center が動いていれば、もう 1 度更新する。動いていなければ、下の「手で戻す」 |
+| 途中で止まった X.Y.Z（段階） | 途中の段階のまま、`pid` の process が居ない、または `updatedAt` が 10 分より古い | center が動いていれば、もう 1 度更新する。動いていなければ、下の「手で戻す」 |
 
 file の置き場は `~/.local/share/bantou/center-update/`。`status.json` に、段階（`state`）、版（`from`・`to`）、時刻、理由（`message`）、始めた時に作業中だった session（`workingSessions`）が在る。menu では長い文を切るので、全文はここで見る。入れ替え役のした事は同じ場所の `log`、始めた事は `~/.local/share/bantou/center-app.log` に出る。
 

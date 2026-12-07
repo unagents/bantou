@@ -93,6 +93,9 @@ pub struct Updater {
     check_done: Condvar,
 }
 
+/// A run in the middle of its work that was not touched for this long is a stopped one (as in the center).
+const STALE_RUN_SECS: i64 = 10 * 60;
+
 impl Updater {
     pub fn new(app_version: Version, dir: PathBuf, script: PathBuf, fetch: Fetch, changed: Box<dyn Fn() + Send + Sync>) -> Self {
         Updater { app_version, dir, script, fetch, changed, state: Mutex::default(), check_done: Condvar::new() }
@@ -114,7 +117,14 @@ impl Updater {
         let text = self.status_text();
         // The report of the run before is not the one of the run that just started (or that never reported).
         let stale = s.before.as_ref().is_some_and(|before| *before == text);
-        let run = text.filter(|_| !stale).and_then(|t| update_run::parse_run(&t, update_run::pid_alive));
+        let mut run = text.filter(|_| !stale).and_then(|t| update_run::parse_run(&t, update_run::pid_alive));
+        // The center (packages/center `STALE_RUN_MS`) also calls a run stopped when it was not touched for 10 minutes, even if
+        // its pid is alive (a pid can be used again). Both sides must agree.
+        if let Some(r) = run.as_mut().filter(|r| r.phase == Phase::Running) {
+            if r.updated_at.is_some_and(|t| clock::now() - t > STALE_RUN_SECS) {
+                r.phase = Phase::Stalled;
+            }
+        }
         Snapshot {
             app: self.app_version,
             center: s.center,
@@ -200,10 +210,18 @@ impl Updater {
         // Waited for: an ended child that nobody waits for keeps its pid and would look alive.
         let me = self.clone();
         std::thread::spawn(move || {
-            let end = child.wait().map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+            let status = child.wait();
+            let end = status.as_ref().map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
             log::line(&format!("center の更新の入れ替え役が終わった: {end}"));
             let silent = me.lock().before == Some(me.status_text());
-            me.helper_ended(silent.then(|| format!("入れ替え役が、結果を書かずに終わった（{end}）")));
+            // Exit codes of the updater: 2 = the state dir cannot be used (failed), 3 = another update is running (busy;
+            // status.json is left as the other one wrote it).
+            let why = match status.ok().and_then(|s| s.code()) {
+                Some(3) => "別の更新が動いている（busy）".to_string(),
+                Some(2) => format!("入れ替え役が、更新の置き場（state dir）を使えなかった（{end}）"),
+                _ => format!("入れ替え役が、結果を書かずに終わった（{end}）"),
+            };
+            me.helper_ended(silent.then_some(why));
         });
         self.follow();
 

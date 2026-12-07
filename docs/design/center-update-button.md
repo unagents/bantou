@@ -319,3 +319,12 @@ center が自分では入れ替えられない（C1）ので、**mutation は「
 
 - 1〜5 は version bump を伴う release の中で行う（この文書は版を上げない）。
 - 実機の本番の center（mac200）での最初の実入れ替えは、段 6 まで行わない。
+
+## 6. 作った時に設計から変わった所
+
+- sha256 は、release の API（`releases/latest`）の dmg の asset の `digest`（`sha256:<hex>`）から取る。`.sha256` の別 asset は作らない（未決 #9 の案）。
+- `startCenterUpdate` の引数は、確かめた版（`version`）と、画面で確かめた作業中の session の一覧（`acknowledgedSessions`）。center は、今の作業中に一覧に無い session が居れば、socket に送らず断る。
+- 入れ替え役の切り離しは `setsid` で行い、`launchctl bootout` に巻き込まれない事は実測した（未決 #3）。
+- 途中で止まった更新は、center と center-app のどちらも「途中の state のまま、pid が居ない、または updatedAt が 10 分より古い」で見る。
+- 入れ替え役の終了 code: 0 = 成功、1 = 失敗、2 = state dir を使えない（center-app は失敗）、3 = 別の更新が動いている（center-app は busy。status.json は変わらない）。
+- 成功の後、入れ替え役は `message` だけを変える事がある（messenger につながらない時の案内）。state は成功のまま、menu・desktop の画面はその文を添えて見せる。
