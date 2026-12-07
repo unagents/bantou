@@ -236,7 +236,7 @@ function readStatus(res: Record<string, unknown>): SocketStatus {
 
 export interface CenterUpdateOptions {
   socketPath?: string;
-  /** 動いている center の版。 */
+  /** 動いている center の版（app の版。version.ts の appVersion）。数の版として読めない時（UNKNOWN_VERSION）は、更新が在るとは言わない。 */
   currentVersion: string;
   host?: string;
   /** 作業中の session（呼ぶたびに今の値）。 */

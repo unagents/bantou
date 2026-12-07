@@ -1,6 +1,6 @@
 // center の更新（docs/design/center-update-button.md 3.4）: 偽の control socket（Unix socket）で、状態の決め方・不調への耐性・鍵の種類・購読を確かめる。
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -12,6 +12,7 @@ import { subscriptionResolvers } from "../src/graphql/resolvers/subscription.js"
 import { buildSchema } from "../src/graphql/schema.js";
 
 import type { RunProbe } from "../src/center-update.js";
+import { appVersion, UNKNOWN_VERSION } from "../src/version.js";
 /** 入れ替え役は生きていて、今は 2026-12-07T00:05Z。 */
 const LIVE: RunProbe = { alive: () => true, now: () => Date.parse("2026-12-07T00:05:00Z") };
 
@@ -391,4 +392,39 @@ test("startCenterUpdate: 始める瞬間の作業中に確かめていない ses
   } finally {
     await f.close();
   }
+});
+
+// ---- 版 ----
+
+test("app の版: 埋め込みの値だけを使う（無い・空・形の違う値は分からない）", () => {
+  assert.equal(appVersion({ envValue: "0.1.81" }), "0.1.81");
+  assert.equal(appVersion({ envValue: "0.2.0-rc.1" }), "0.2.0-rc.1");
+  for (const v of [undefined, "", "v0.1.81", "0.1", "不明"]) assert.equal(appVersion({ envValue: v }), undefined, String(v));
+});
+
+test("今が 0.1.81 なら、最新 0.1.82 で available、0.1.81 では立たない。版が分からない center では、どの版でも立たない", async () => {
+  let latest = "0.1.82";
+  const f = await fakeSocket("ver", () => okStatus({ appVersion: "0.1.81", latestVersion: latest }));
+  try {
+    const at = async (currentVersion: string, v: string) => {
+      latest = v;
+      const r = await svc(f.path, undefined, { currentVersion }).view();
+      return [r.currentVersion, r.state, r.available];
+    };
+    assert.deepEqual(await at("0.1.81", "0.1.82"), ["0.1.81", "available", true]);
+    assert.deepEqual(await at("0.1.81", "0.1.81"), ["0.1.81", "idle", false]);
+    for (const v of ["0.1.82", "0.2.1", "9.0.0"]) assert.deepEqual(await at(UNKNOWN_VERSION, v), [UNKNOWN_VERSION, "idle", false], v);
+  } finally {
+    await f.close();
+  }
+});
+
+test("sidecar の build は、版を上げた packages/desktop の版を、version.ts が読む名前で埋め込む", async () => {
+  const build = await readFile(new URL("../../desktop/scripts/build-sidecar.ts", import.meta.url), "utf8");
+  const src = await readFile(new URL("../src/version.ts", import.meta.url), "utf8");
+  // bun は `process.env.<名前>` のリテラルを置き換えるので、両側の名前が揃っている事を見る
+  assert.match(src, /: process\.env\.BANTOU_PAIR_APP_VERSION;/);
+  assert.match(build, /"--env=BANTOU_PAIR_\*"/);
+  assert.match(build, /const appVersion = \(\): string => versionOf\("desktop"\);/);
+  assert.match(build, /const version = appVersion\(\);[^]*BANTOU_PAIR_APP_VERSION: version \}/);
 });

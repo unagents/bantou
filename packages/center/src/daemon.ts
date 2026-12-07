@@ -31,7 +31,7 @@ import { takeLauncherKey } from "./launcher.js";
 import { backupFileOnce, createJsonListStore, createJsonObjectStore } from "./store.js";
 import { applicableParts, buildSystemInstructions, partLabel } from "./system-instructions.js";
 import { createCenterServer, createSessionMcpServer } from "./server.js";
-import { packageVersion } from "./version.js";
+import { appVersion, packageVersion, UNKNOWN_VERSION } from "./version.js";
 import { createCore } from "./core.js";
 import { createInputLock } from "./input-lock.js";
 import { createStartupInput } from "./startup-input.js";
@@ -64,7 +64,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // （login shell・claude の解決・session など、この後に起動するどの子 process にも渡さない。remote-control.ts でも消す）
   const launcherKey = takeLauncherKey();
   const configPath = args.config;
-  log("起動");
+  log(`起動: app の版 ${appVersion() ?? UNKNOWN_VERSION}（center の package ${packageVersion()}）`);
   const config = await loadConfig(configPath, log);
   log(
     `設定読込: ${configPath} (projects=${config.projects.length} servers=${config.servers.length} logDir=${config.logDir})`,
@@ -349,7 +349,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
-          centerUpdate: createCenterUpdate({ currentVersion: packageVersion(), working: () => workingSessionsOf(sessions.list()) }),
+          centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: (session) => listSessionChanges(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() }),
         },

@@ -1,7 +1,7 @@
 import { GraphQLError } from "graphql";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
-import { packageVersion } from "../../server.js";
+import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
 
@@ -56,7 +56,7 @@ export const queryResolvers: Record<string, Resolver> = {
     systemInstructions: describeSystemInstructions(),
   }),
 
-  centerVersion: () => ({ version: packageVersion() }),
+  centerVersion: () => ({ version: appVersion() ?? null }),
 
   // remote_list（owner を付けない呼び出し = 全件）
   remotes: (_p, _a, { services }) => services.remotes.list({}),

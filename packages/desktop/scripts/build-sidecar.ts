@@ -23,10 +23,17 @@ const BUN_TARGETS: Record<string, string> = {
 // against it and tells a different one to update itself. Embedded via `bun build --env=BANTOU_PAIR_*`
 // (a compiled binary cannot read package.json). The protocol `bantou` version needs no embedding: the
 // center bundles @agent-hand/bantou-protocol.
-function pairServerVersion(): string {
-  const pkg = JSON.parse(readFileSync(join(packagesDir, "server", "package.json"), "utf8")) as { version?: unknown };
+const pairServerVersion = (): string => versionOf("server");
+
+// The version of the app this center ships in (the release tag). The center reports it as its own version and compares
+// the latest release against it; the version of packages/center is another number and does not move with a release.
+// Embedded the same way. Bump packages/desktop/package.json before this runs.
+const appVersion = (): string => versionOf("desktop");
+
+function versionOf(name: string): string {
+  const pkg = JSON.parse(readFileSync(join(packagesDir, name, "package.json"), "utf8")) as { version?: unknown };
   if (typeof pkg.version !== "string" || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(pkg.version)) {
-    throw new Error(`packages/server/package.json has no valid version: ${String(pkg.version)}`);
+    throw new Error(`packages/${name}/package.json has no valid version: ${String(pkg.version)}`);
   }
   return pkg.version;
 }
@@ -77,7 +84,8 @@ function main() {
   mkdirSync(binariesDir, { recursive: true });
 
   const serverVersion = pairServerVersion();
-  console.log(`Building bantou-center (${bunTarget}), paired server version ${serverVersion}...`);
+  const version = appVersion();
+  console.log(`Building bantou-center (${bunTarget}), app version ${version}, paired server version ${serverVersion}...`);
   execFileSync(
     "bun",
     [
@@ -90,7 +98,7 @@ function main() {
       "--outfile",
       dest,
     ],
-    { cwd: desktopDir, stdio: "inherit", env: { ...process.env, BANTOU_PAIR_SERVER_VERSION: serverVersion } },
+    { cwd: desktopDir, stdio: "inherit", env: { ...process.env, BANTOU_PAIR_SERVER_VERSION: serverVersion, BANTOU_PAIR_APP_VERSION: version } },
   );
   chmodSync(dest, 0o755);
 
