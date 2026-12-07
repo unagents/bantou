@@ -13,6 +13,7 @@ import type { ServerLink } from "../src/server-link.js";
 import type { SessionManager } from "../src/sessions.js";
 import { createRemoteManager, type RemoteManager } from "../src/remotes.js";
 import { createWorkerTracker } from "../src/worker-ws.js";
+import { createInputLock } from "../src/input-lock.js";
 
 const TOKEN = "test-token-0123456789";
 const AUTH = { authorization: `Bearer ${TOKEN}` };
@@ -146,6 +147,27 @@ test("subscription sessionsChanged: events の通知が届き、10 種の reason
     const reasons = ["created", "deleted", "restored", "updated", "context", "activity", "remote", "changed", "sleep", "restarted"] as const;
     for (const reason of reasons) events.publish({ reason, name: `n-${reason}` });
     for (const reason of reasons) assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason, name: `n-${reason}` } });
+    s.abort();
+    await until(() => active.events === 0, "切断で購読が外れる");
+  } finally {
+    await h.close();
+  }
+});
+
+test("subscription sessionsChanged: 入力の停止の付け外しは reason changed で届く（変わらない時は届かない）", async () => {
+  const { h, events, active, url } = await boot();
+  try {
+    const lock = createInputLock({ log: () => {}, onChange: (name) => events.publish({ reason: "changed", name }) });
+    const s = await subscribe(url, "subscription{sessionsChanged{reason name}}");
+    await until(() => active.events === 1, "購読が張られる");
+    lock.lock("a");
+    lock.lock("a");
+    lock.unlock("a", "released");
+    lock.unlock("a", "released");
+    events.publish({ reason: "sleep", name: "end" });
+    assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason: "changed", name: "a" } });
+    assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason: "changed", name: "a" } });
+    assert.deepEqual((await s.next())?.data, { sessionsChanged: { reason: "sleep", name: "end" } });
     s.abort();
     await until(() => active.events === 0, "切断で購読が外れる");
   } finally {

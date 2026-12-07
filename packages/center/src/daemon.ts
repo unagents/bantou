@@ -31,6 +31,7 @@ import { backupFileOnce, createJsonListStore, createJsonObjectStore } from "./st
 import { applicableParts, buildSystemInstructions, partLabel } from "./system-instructions.js";
 import { createCenterServer, createSessionMcpServer } from "./server.js";
 import { createCore } from "./core.js";
+import { createInputLock } from "./input-lock.js";
 import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
@@ -83,7 +84,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // GUI 起動（macOS の bantou.app の sidecar）は PATH が最小。center 自身と、子（session・MCP の npx 等）が継承する PATH をここで補う
   process.env.PATH = (await resolveSessionPath(log)).path;
   const claude = await resolveClaude(config.remoteControl.claude, log);
-  const core = createCore();
+  // 起動直後の利用者の入力の停止（center の memory だけ）。events は後で作るので、呼ばれる時に参照する
+  const inputLock = createInputLock({ log, onChange: (name) => events.publish({ reason: "changed", name }) });
+  const core = createCore({ inputLocked: inputLock.isLocked });
   const sessionTokens = createSessionTokens();
   let httpPort: number | null = null;
   const schemaOf = () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort });
@@ -129,6 +132,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     claude,
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
+    inputLock,
   });
   const login = createLoginFlow({ supervisor, core, log });
   // center の名前（bantou-center-<key>）。機械の ID を読めなければ起動しない。同じ名前が既に在って登録に失敗した時も起動しない（別の名前にしない）
@@ -174,6 +178,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // app 再起動後の状況確認: restore() が起こす直前に印を付け、起動に失敗したら外す（設計は docs/design/app-restart-check.md）
     onRestoreStart: (name) => restartCheck.arm(name),
     onRestoreFail: (name) => restartCheck.cancel(name),
+    inputLocked: inputLock.isLocked,
     activity: (name, startedAt, running) => activityTracker.get(name, startedAt, running),
     remote: (name) => remotes.summary(name),
     contextUsage: (name) => contextUsage.get(name),

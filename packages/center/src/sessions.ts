@@ -68,6 +68,8 @@ export interface SessionInfo {
   background: SessionBackground;
   /** その session の cap（remote）の集計。running = 未完了の指示がある server の数、waitingReply = worker_reply が未返答の ask / approve の数。cap が無ければ 0 / 0。 */
   remote: RemoteSummary;
+  /** 起動直後の入力の停止中か（true = 利用者の入力を受け付けない。center の memory だけの状態）。 */
+  inputLocked: boolean;
   /** 起動時に追加指示（instructions）を付けたか。本文は出さない。 */
   instructions: boolean;
   /** claude の認証状態（RcStatus と同じ）。 */
@@ -186,6 +188,8 @@ export function createSessionManager(opts: {
   activity?: (name: string, startedAt: string | null, running: boolean) => SessionActivityView;
   /** session ごとの remote 集計の取得元。省略時は常に 0 / 0。 */
   remote?: (name: string) => RemoteSummary;
+  /** 起動直後の入力の停止中か（input-lock の isLocked）。省略時は false。 */
+  inputLocked?: (name: string) => boolean;
   /** update で名前を変えた時に remotes の記録（session / pending の owner）を付け替える先。省略時は何もしない。 */
   renameRemoteSession?: (oldName: string, newName: string) => Promise<unknown> | unknown;
   /** name が remote の記録と衝突する理由（無ければ null）。create / update の newName の検証に使う。省略時は検査しない。 */
@@ -297,6 +301,7 @@ export function createSessionManager(opts: {
     contextUsage: opts.contextUsage?.(s.project) ?? null,
     ...(opts.activity?.(s.project, s.startedAt, s.state === "starting" || s.state === "connected") ?? { activity: "unknown" as const, activityAt: null, background: { subagents: 0, tasks: 0 } }),
     remote: opts.remote?.(s.project) ?? { running: 0, waitingReply: 0 },
+    inputLocked: opts.inputLocked?.(s.project) ?? false,
     instructions: s.instructions,
     auth: s.auth,
     loginUrl: s.loginUrl,

@@ -68,6 +68,8 @@ export const typeDefs = /* GraphQL */ `
     loginUrl: String
     loginError: String
     sleeping: Boolean!
+    """ 起動直後の入力の停止中か。true の間、terminalInput は端末の自動応答の列以外を理由つきの error（OPERATION_FAILED）で断る。変わった時は sessionsChanged の reason changed で知らせる。 """
+    inputLocked: Boolean!
   }
 
   type SessionList {

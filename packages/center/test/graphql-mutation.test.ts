@@ -42,6 +42,9 @@ const info = (name: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
+/** 起動直後の入力の停止中の session（test が入れる）。 */
+const inputLocked = new Set<string>();
+
 async function boot(over: Partial<Record<string, unknown>> = {}, workspace?: string) {
   const calls: Call[] = [];
   const rec =
@@ -50,7 +53,7 @@ async function boot(over: Partial<Record<string, unknown>> = {}, workspace?: str
       calls.push([name, ...a]);
       return typeof ret === "function" ? (ret as (...a: unknown[]) => T)(...a) : ret;
     };
-  const core = createCore();
+  const core = createCore({ inputLocked: (n) => inputLocked.has(n) });
   const events = createEventHub();
   const config = parseConfig({}, "/tmp/c.json");
   const sessions = {
@@ -408,6 +411,28 @@ test("terminalInput / terminalResize: 未登録の session は NOT_FOUND、実�
     const rs = await t.call(`mutation{ terminalResize(session:"idle", cols:80, rows:24) }`);
     assert.equal(rs.errors![0].extensions.code, "OPERATION_FAILED");
   } finally {
+    await t.close();
+  }
+});
+
+test("terminalInput: 入力の停止中は届けず理由の文つきの OPERATION_FAILED。自動応答だけは通り、解けば届く", async () => {
+  const t = await boot();
+  inputLocked.add("a");
+  try {
+    const got = attachSink(t.core, "a");
+    const send = (s: string) => t.call(`mutation($d:String!){ terminalInput(session:"a", dataB64:$d) }`, { d: Buffer.from(s).toString("base64") });
+    const blocked = await send("ls\r");
+    assert.equal(blocked.errors![0].extensions.code, "OPERATION_FAILED");
+    assert.equal(blocked.errors![0].message, "center が指示を送っています。エージェントが動き始めると入力できます");
+    assert.equal(got.input.length, 0);
+    assert.equal((await send("\x1b[?62;22c")).errors, undefined);
+    assert.equal((await send("x\x1b[I")).errors, undefined);
+    assert.deepEqual(got.input.map((b) => b.toString()), ["\x1b[?62;22c", "\x1b[I"]);
+    inputLocked.delete("a");
+    assert.equal((await send("ls\r")).errors, undefined);
+    assert.equal(got.input[2].toString(), "ls\r");
+  } finally {
+    inputLocked.clear();
     await t.close();
   }
 });

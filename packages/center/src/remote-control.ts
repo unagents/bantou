@@ -6,6 +6,7 @@ import type { Readable, Writable } from "node:stream";
 import { withoutClaudeParentMarkers } from "./claude-parent-env.js";
 import type { ResolvedClaude } from "./claude-path.js";
 import { loadConfigSync, type Config, type ProjectConfig } from "./config.js";
+import type { InputLock } from "./input-lock.js";
 import type { Logger } from "./log.js";
 import { reapOrphans } from "./reap.js";
 import { capSessionName } from "./session-name.js";
@@ -396,6 +397,8 @@ export function createRemoteControlSupervisor(opts: {
   serversOf?: (name: string) => string[] | undefined;
   /** 認証状態（auth / loginUrl / loginError）が変わった時の通知。 */
   onAuthChange?: (project: string, status: RcStatus) => void;
+  /** 起動直後の入力の停止（input-lock）。claude の終了・error・停止・削除・login が要る状態で解く。--continue の失敗で素の起動へ切り替える時は解かず、60 秒を数え直す。省略時は何もしない。 */
+  inputLock?: Pick<InputLock, "unlock" | "rearm">;
 }): RemoteControlSupervisor {
   const { config, log } = opts;
   const spawnImpl: SpawnImpl = opts.spawnImpl ?? ((c, a, o) => nodeSpawn(c, a, o) as unknown as ChildLike);
@@ -474,6 +477,7 @@ export function createRemoteControlSupervisor(opts: {
       (next.loginError !== undefined && next.loginError !== s.loginError);
     if (!changed) return false;
     Object.assign(s, next);
+    if (next.auth === "login_required" || next.auth === "keychain_locked") opts.inputLock?.unlock(e.project.name, "login");
     opts.onAuthChange?.(e.project.name, snapshot(e));
     return true;
   };
@@ -613,6 +617,7 @@ export function createRemoteControlSupervisor(opts: {
       wd?.tokens.revoke(name);
       e.status.state = "error";
       e.status.lastError = `起動失敗: ${(err as Error).message}`;
+      opts.inputLock?.unlock(name, "error");
       logStream.end();
       e.logStream = null;
       log(`remote-control 起動失敗: project=${name} ${(err as Error).message}`);
@@ -795,6 +800,7 @@ export function createRemoteControlSupervisor(opts: {
       if (e.gen !== gen) return;
       e.status.state = "error";
       e.status.lastError = `起動失敗: ${err.message}`;
+      opts.inputLock?.unlock(name, "error");
       log(`remote-control エラー: project=${name} ${err.message}`);
     });
 
@@ -811,13 +817,17 @@ export function createRemoteControlSupervisor(opts: {
       log(`remote-control 終了: project=${name} code=${code ?? "null"} signal=${signal ?? "null"}`);
       if (e.stopRequested) {
         e.status.state = "stopped";
+        opts.inputLock?.unlock(name, "stopped");
         return;
       }
       if (fallback && useContinue && !connectedSeen && Date.now() - launchedAt < CONTINUE_FALLBACK_WINDOW_MS) {
         log(`--continue で復帰できず早期終了、素の起動へ fallback: project=${name}`);
+        // 終了と見なさず、止めたまま 60 秒を数え直す
+        opts.inputLock?.rearm(name);
         launch(e, false);
         return;
       }
+      opts.inputLock?.unlock(name, "exited");
       if (e.status.restarts < rc.maxRestarts) {
         e.status.restarts++;
         e.status.state = "starting";
@@ -828,6 +838,7 @@ export function createRemoteControlSupervisor(opts: {
         }, rc.restartDelayMs);
       } else {
         e.status.state = "error";
+        opts.inputLock?.unlock(name, "error");
         e.status.lastError = e.status.lastError ? `再起動回数の上限（${e.status.lastError}）` : "再起動回数の上限";
         log(`remote-control 再起動上限: project=${name}`);
       }
@@ -896,6 +907,7 @@ export function createRemoteControlSupervisor(opts: {
     const e = get(name);
     e.stopRequested = true;
     e.stopSeq++;
+    opts.inputLock?.unlock(name, "stopped");
     if (e.timer) {
       clearTimeout(e.timer);
       e.timer = null;
@@ -955,6 +967,7 @@ export function createRemoteControlSupervisor(opts: {
     }
     entries.delete(name);
     dynamic.delete(name);
+    opts.inputLock?.unlock(name, "removed");
   };
 
   return {

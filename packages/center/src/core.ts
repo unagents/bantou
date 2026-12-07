@@ -3,6 +3,8 @@
  * center プロセスの中のモジュール（MCP の窓口とは独立）。HTTP への公開は http.ts が担う。
  */
 
+import { terminalAutoRepliesOf } from "@agent-hand/bantou-protocol";
+
 /** セッションごとのキューの上限（デコード後バイト数の合計）。 */
 export const CORE_QUEUE_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -18,6 +20,9 @@ export interface CoreSink {
   resize(cols: number, rows: number): void;
 }
 
+/** 利用者の入力の結果。ok = 届けた / not_running = 未登録または実行中でない / locked = 起動直後の停止中で、自動応答の部分も無く届けなかった。 */
+export type UserInputResult = "ok" | "not_running" | "locked";
+
 export interface Core {
   /** session を登録する（冪等）。登録済みの session だけ output を購読できる。 */
   register(name: string): void;
@@ -32,6 +37,11 @@ export interface Core {
   running(name: string): boolean;
   /** 入力を wrapper へ渡す。未登録または実行中でなければ false。 */
   input(name: string, data: Buffer): boolean;
+  /**
+   * 利用者の入力の口（HTTP・GraphQL の入力はこちら）。center 自身の入力（login・first-input・resession）は input を使う。
+   * 停止中（input-lock）は届けない。ただし端末の自動応答の列（protocol の terminalAutoRepliesOf）は通す: 入力の全体が自動応答だけならそのまま、混ざっていれば自動応答の部分だけ。
+   */
+  userInput(name: string, data: Buffer): UserInputResult;
   /** サイズを wrapper へ渡して覚える（最後に送った側が勝つ）。未登録または実行中でなければ false。 */
   resize(name: string, cols: number, rows: number): boolean;
   /** 最後に覚えたサイズ（無ければ null）。次の wrapper 起動の初期値に使う。 */
@@ -53,7 +63,7 @@ interface Queue {
   listeners: Set<(ev: CoreEvent) => void>;
 }
 
-export function createCore(opts: { maxBytes?: number } = {}): Core {
+export function createCore(opts: { maxBytes?: number; /** 利用者の入力を止めている session か（input-lock の isLocked）。省略時は止めない。 */ inputLocked?: (name: string) => boolean } = {}): Core {
   const maxBytes = opts.maxBytes ?? CORE_QUEUE_MAX_BYTES;
   const queues = new Map<string, Queue>();
 
@@ -95,6 +105,18 @@ export function createCore(opts: { maxBytes?: number } = {}): Core {
       if (!sink) return false;
       sink.input(data);
       return true;
+    },
+    userInput(name, data) {
+      const sink = queues.get(name)?.sink;
+      if (!sink) return "not_running";
+      if (!opts.inputLocked?.(name)) {
+        sink.input(data);
+        return "ok";
+      }
+      const replies = terminalAutoRepliesOf(data);
+      if (replies.length === 0) return "locked";
+      sink.input(Buffer.from(replies));
+      return "ok";
     },
     resize(name, cols, rows) {
       const q = queues.get(name);

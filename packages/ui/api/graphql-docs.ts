@@ -83,7 +83,8 @@ export function toSession(g: GqlSession): Session {
         ...(r.stopped ? { stopped: r.stopped.map(issue) } : {}),
       }
     : null;
-  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote } as Session;
+  // `inputLocked` is not in SESSION_FIELDS yet (an older center would fail the list): absent means false
+  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true } as Session;
 }
 
 // `lastOkAt` is allowed to be null in the screens' type (none answered yet); the others are absent when not sent

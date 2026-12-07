@@ -56,6 +56,16 @@ const session = (name: string, extra: Json = {}) => ({
   remote: { running: 1, waitingReply: 2 }, instructions: true, auth: "ok", loginUrl: null, loginError: null, ...extra,
 });
 
+test("query sessions: inputLocked（起動直後の入力の停止中か）が session ごとに返る", async () => {
+  const { h, q } = await boot({ sessions: { list: () => [session("a", { inputLocked: true }), session("b", { inputLocked: false })] } });
+  try {
+    const r = await q("{sessions{sessions{name inputLocked}}}");
+    assert.deepEqual(r.data, { sessions: { sessions: [{ name: "a", inputLocked: true }, { name: "b", inputLocked: false }] } });
+  } finally {
+    await h.close();
+  }
+});
+
 test("query sessions / session: session_list と同じ一覧（activity は needs_input に写る）。無い name は null", async () => {
   const { h, q } = await boot({ sessions: { list: () => [session("a"), session("b", { state: "stopped", sleeping: true, activity: "idle", contextUsage: null, background: { subagents: 0, tasks: 0 } })] } });
   try {
