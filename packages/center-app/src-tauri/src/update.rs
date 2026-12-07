@@ -30,7 +30,7 @@ pub struct Checked {
 }
 
 /// Why an update was not started: the `code` and the `message` of the socket's answer.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub code: &'static str,
     pub message: String,
@@ -38,6 +38,15 @@ pub struct Refusal {
 
 fn refuse(code: &'static str, message: impl Into<String>) -> Refusal {
     Refusal { code, message: message.into() }
+}
+
+/// Why the updater ended without a report, by its exit code (scripts/update-center.sh). `end`: the status in words.
+fn silent_end(code: Option<i32>, end: &str) -> Refusal {
+    match code {
+        Some(2) => refuse("failed", format!("入れ替え役が、更新の置き場（state dir）を使えなかった（{end}）")),
+        Some(3) => refuse("busy", "別の更新が動いている。終わるまで、次は始められない"),
+        _ => refuse("failed", format!("入れ替え役が、結果を書かずに終わった（{end}）")),
+    }
 }
 
 #[derive(Default)]
@@ -51,7 +60,7 @@ struct State {
     /// `status.json` as it was before the last start: as long as it is unchanged, it is about an earlier run.
     before: Option<Option<String>>,
     /// The updater ended without a report.
-    helper_error: Option<String>,
+    helper_error: Option<Refusal>,
 }
 
 /// Everything the texts of the menu and the window are made from.
@@ -96,6 +105,12 @@ pub struct Updater {
 /// A run in the middle of its work that was not touched for this long is a stopped one (as in the center).
 const STALE_RUN_SECS: i64 = 10 * 60;
 
+/// The center (packages/center `STALE_RUN_MS`) also calls a run stopped when it was not touched for 10 minutes, even if
+/// its pid is alive (a pid can be used again). Both sides must agree.
+fn untouched(run: &Run, now: i64) -> bool {
+    run.phase == Phase::Running && run.updated_at.is_some_and(|t| now - t > STALE_RUN_SECS)
+}
+
 impl Updater {
     pub fn new(app_version: Version, dir: PathBuf, script: PathBuf, fetch: Fetch, changed: Box<dyn Fn() + Send + Sync>) -> Self {
         Updater { app_version, dir, script, fetch, changed, state: Mutex::default(), check_done: Condvar::new() }
@@ -118,12 +133,8 @@ impl Updater {
         // The report of the run before is not the one of the run that just started (or that never reported).
         let stale = s.before.as_ref().is_some_and(|before| *before == text);
         let mut run = text.filter(|_| !stale).and_then(|t| update_run::parse_run(&t, update_run::pid_alive));
-        // The center (packages/center `STALE_RUN_MS`) also calls a run stopped when it was not touched for 10 minutes, even if
-        // its pid is alive (a pid can be used again). Both sides must agree.
-        if let Some(r) = run.as_mut().filter(|r| r.phase == Phase::Running) {
-            if r.updated_at.is_some_and(|t| clock::now() - t > STALE_RUN_SECS) {
-                r.phase = Phase::Stalled;
-            }
+        if let Some(r) = run.as_mut().filter(|r| untouched(r, clock::now())) {
+            r.phase = Phase::Stalled;
         }
         Snapshot {
             app: self.app_version,
@@ -132,7 +143,7 @@ impl Updater {
             checking: s.checking,
             busy: s.helper || run.as_ref().is_some_and(|r| r.phase == Phase::Running),
             run,
-            helper_error: s.helper_error.clone(),
+            helper_error: s.helper_error.as_ref().map(|r| r.message.clone()),
         }
     }
 
@@ -202,8 +213,9 @@ impl Updater {
         let mut child = match child {
             Ok(c) => c,
             Err(why) => {
-                self.helper_ended(Some(why.clone()));
-                return Err(refuse("failed", why));
+                let refusal = refuse("failed", why);
+                self.helper_ended(Some(refusal.clone()));
+                return Err(refusal);
             }
         };
         log::line(&format!("center の更新を始めた: {} → {version}（入れ替え役の pid={}）", now.app, child.id()));
@@ -214,32 +226,29 @@ impl Updater {
             let end = status.as_ref().map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
             log::line(&format!("center の更新の入れ替え役が終わった: {end}"));
             let silent = me.lock().before == Some(me.status_text());
-            // Exit codes of the updater: 2 = the state dir cannot be used (failed), 3 = another update is running (busy;
-            // status.json is left as the other one wrote it).
-            let why = match status.ok().and_then(|s| s.code()) {
-                Some(3) => "別の更新が動いている（busy）".to_string(),
-                Some(2) => format!("入れ替え役が、更新の置き場（state dir）を使えなかった（{end}）"),
-                _ => format!("入れ替え役が、結果を書かずに終わった（{end}）"),
-            };
-            me.helper_ended(silent.then_some(why));
+            me.helper_ended(silent.then(|| silent_end(status.ok().and_then(|s| s.code()), &end)));
         });
         self.follow();
 
         let end = Instant::now() + FIRST_REPORT;
         while Instant::now() < end && self.status_text() == before {
-            if let Some(why) = self.lock().helper_error.clone() {
-                return Err(refuse("failed", why));
+            if let Some(refusal) = self.lock().helper_error.clone() {
+                return Err(refusal);
             }
             std::thread::sleep(Duration::from_millis(20));
         }
         Ok(())
     }
 
-    fn helper_ended(&self, error: Option<String>) {
+    fn helper_ended(&self, error: Option<Refusal>) {
         let mut s = self.lock();
         s.helper = false;
-        if let Some(why) = &error {
-            log::line(&format!("center を更新できない: {why}"));
+        if let Some(refusal) = &error {
+            log::line(&format!("center を更新できない: {}", refusal.message));
+            // `status.json` is the report of the update that runs: shown, not taken for an earlier one.
+            if refusal.code == "busy" {
+                s.before = None;
+            }
         }
         s.helper_error = error;
         drop(s);
@@ -338,4 +347,40 @@ pub fn check_from_menu(app: &AppHandle) {
             Err(why) => log::line(&format!("更新を確認できない: {why}")),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_exit_code_of_a_silent_updater_tells_why() {
+        let busy = silent_end(Some(3), "exit status: 3");
+        assert_eq!(busy.code, "busy");
+        assert!(busy.message.contains("別の更新が動いている"), "{busy:?}");
+        let no_dir = silent_end(Some(2), "exit status: 2");
+        assert_eq!(no_dir.code, "failed");
+        assert!(no_dir.message.contains("state dir") && no_dir.message.contains("exit status: 2"), "{no_dir:?}");
+        // any other code, and an end by a signal (no code)
+        for (code, end) in [(Some(0), "exit status: 0"), (Some(1), "exit status: 1"), (Some(4), "exit status: 4"), (None, "signal: 9 (SIGKILL)")] {
+            let other = silent_end(code, end);
+            assert_eq!(other.code, "failed", "{end}");
+            assert!(other.message.contains("結果を書かずに終わった") && other.message.contains(end), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_is_stopped_after_ten_minutes_without_a_touch() {
+        const AT: i64 = 1_796_699_045;
+        let run = |state: &str, at: &str, alive: bool| update_run::parse_run(&format!(r#"{{"state":"{state}","updatedAt":"{at}","pid":5}}"#), |_| alive).unwrap();
+        let at = clock::iso8601(AT);
+        let running = run("downloading", &at, true);
+        for (after, stopped) in [(0, false), (599, false), (600, false), (601, true), (86_400, true), (-3600, false)] {
+            assert_eq!(untouched(&running, AT + after), stopped, "{after}");
+        }
+        // an end stays the end, a dead updater is stopped already, and without a time nothing is said
+        for other in [run("succeeded", &at, true), run("failed", &at, false), run("downloading", &at, false), run("downloading", "", true)] {
+            assert!(!untouched(&other, AT + 86_400), "{other:?}");
+        }
+    }
 }

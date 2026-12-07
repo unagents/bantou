@@ -187,7 +187,7 @@ mod tests {
     use crate::update_release::tests::{release, SHA};
     use crate::update_release::Version;
     use crate::update_run::tests::{mode, wait_for, TestDir};
-    use crate::update_run::{DIR_NAME, SCRIPT_NAME, STATUS_NAME};
+    use crate::update_run::{Phase, DIR_NAME, SCRIPT_NAME, STATUS_NAME};
     use std::sync::Mutex;
 
     const QUICK: Limits = Limits { bytes: 1000, time: Duration::from_millis(300), connections: 4 };
@@ -238,7 +238,8 @@ report succeeded "$2"
 
         fn connect(&self) -> UnixStream {
             let s = UnixStream::connect(self.dir().join(SOCKET_NAME)).unwrap();
-            s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            // Fails on macOS when the other side has closed already (refused at once): the read then returns at once.
+            let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
             s
         }
 
@@ -442,21 +443,59 @@ report succeeded "$2"
 
     #[test]
     fn an_updater_that_does_not_start_is_a_failure() {
-        // ends without a report; the result of an earlier update is not taken for its own
-        let f = Fixture::new("#!/bin/bash\nexit 3\n");
+        // ends without a report (2: it cannot use its directory); the result of an earlier update is not taken for its own
+        let f = Fixture::new("");
         fs::write(f.dir().join(STATUS_NAME), r#"{"schema":1,"state":"succeeded","to":"0.1.80","pid":1}"#).unwrap();
         f.ask(r#"{"op":"check"}"#);
-        let v = f.start("0.1.81");
-        assert_refused(&v, "failed");
-        assert!(v["message"].as_str().unwrap().contains("exit status: 3"), "{v}");
-        let s = f.updater.snapshot();
-        assert!(!s.busy && s.run.is_none() && s.helper_error.is_some());
+        for (end, words) in [("exit 1", "結果を書かずに終わった（exit status: 1）"), ("exit 2", "（state dir）を使えなかった（exit status: 2）"), ("kill -9 $$", "signal: 9")] {
+            fs::write(f.t.0.join(SCRIPT_NAME), format!("#!/bin/bash\n{end}\n")).unwrap();
+            let v = f.start("0.1.81");
+            assert_refused(&v, "failed");
+            assert!(v["message"].as_str().unwrap().contains(words), "{v}");
+            let s = f.updater.snapshot();
+            assert!(!s.busy && s.run.is_none() && s.helper_error.is_some(), "{end}");
+        }
         // not in the app
         fs::remove_file(f.t.0.join(SCRIPT_NAME)).unwrap();
         let v = f.start("0.1.81");
         assert_refused(&v, "failed");
         assert!(v["message"].as_str().unwrap().contains("写せない"), "{v}");
         assert!(!f.updater.snapshot().busy);
+    }
+
+    #[test]
+    fn an_updater_that_finds_another_one_at_work_is_busy() {
+        let f = Fixture::new("#!/bin/bash\nexit 3\n");
+        f.ask(r#"{"op":"check"}"#);
+        // the other one has called it a success, but is still there (and holds the lock): only its exit code tells
+        let other = json!({ "schema": 1, "state": "succeeded", "to": "0.1.80", "pid": std::process::id() });
+        fs::write(f.dir().join(STATUS_NAME), other.to_string()).unwrap();
+        let v = f.start("0.1.81");
+        assert_refused(&v, "busy");
+        assert!(v["message"].as_str().unwrap().contains("別の更新が動いている"), "{v}");
+        assert!(!f.updater.snapshot().busy);
+        // the report is the other one's, and stays in sight
+        assert_eq!(f.ask(r#"{"op":"status"}"#)["status"]["run"], other);
+    }
+
+    #[test]
+    fn a_run_nobody_touched_for_ten_minutes_does_not_keep_the_next_one_out() {
+        let f = Fixture::new(FAKE_SCRIPT);
+        f.ask(r#"{"op":"check"}"#);
+        // the pid is alive both times: it can be another process by now
+        let touched = |secs_ago: i64| {
+            let at = crate::clock::iso8601(crate::clock::now() - secs_ago);
+            fs::write(f.dir().join(STATUS_NAME), json!({ "schema": 1, "state": "staging", "to": "0.1.81", "updatedAt": at, "pid": std::process::id() }).to_string()).unwrap();
+            let s = f.updater.snapshot();
+            (s.busy, s.run.unwrap().phase)
+        };
+        assert_eq!(touched(9 * 60), (true, Phase::Running));
+        assert_refused(&f.start("0.1.81"), "busy");
+        assert!(!f.dir().join("args").exists(), "nothing was started");
+        assert_eq!(touched(11 * 60), (false, Phase::Stalled));
+        fs::write(f.dir().join("go"), "").unwrap();
+        assert_eq!(f.start("0.1.81"), json!({ "ok": true }));
+        wait_for("the end of the update", || !f.updater.snapshot().busy);
     }
 
     #[test]
@@ -481,12 +520,10 @@ report succeeded "$2"
         let f = Fixture::new(FAKE_SCRIPT);
         let mut s = f.connect();
         s.write_all(&vec![b' '; QUICK.bytes + 1]).unwrap();
-        // no newline was sent: the refusal comes by the size
-        let began = Instant::now();
+        // no newline was sent: the refusal comes by the size (the one by the time has another message)
         let v = reply(&mut s);
         assert_refused(&v, "bad_request");
         assert!(v["message"].as_str().unwrap().contains("大きすぎる"), "{v}");
-        assert!(began.elapsed() < QUICK.time);
         assert_eq!(f.ask(r#"{"op":"status"}"#)["ok"], true);
     }
 

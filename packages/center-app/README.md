@@ -33,14 +33,14 @@ Dock に出ない常駐の app（窓は設定の画面と、更新の確かめ�
 - 「X.Y.Z に更新…」は確かめの画面（`ui/update.html`）を開くだけ。Mac の名前、今の版 → 新しい版、作業中の session を出す。作業中の session が在る時と、center に聞けなくて確かめられない時は、checkbox「作業中の session が止まってよい」を入れるまで「更新する」を押せない。押した時に、center にもう 1 度聞いて確かめ直す。
 - 作業中の session と、動いている center の版は、center の GraphQL の `centerUpdate` に聞く。token は center が使う物（`center-server.json` の `token`、無ければ同じ場所の `internal-token`）。
 - 入れ替えるのは、この app ではなく `scripts/update-center.sh`（bundle の `Contents/Resources/`）。app は入れ替えの途中で自分ごと止められるので、始める直前に script を app の外へ写し、新しい session（`setsid`）で切り離して起動する。引数は `--version X.Y.Z --url <dmg の URL> --sha256 <hex> [--working a,b]`。環境変数 `XPC_SERVICE_NAME` は渡さない（script が `open` で開く新しい app に引き継がれると、自分を launchd の instance と取り違え、登録をし直さない）。
-- 同時に 1 つだけ。app が起こした script が動いている間と、`status.json` が途中の段階で、その `pid` が生きている間は、次を断る。
+- 同時に 1 つだけ。app が起こした script が動いている間と、`status.json` が途中の段階で、その `pid` が生きていて `updatedAt` が 10 分より古くない間は、次を断る。script が「別の更新が動いている」（終了 code 3）で終わった時も、`busy` で断る。
 
 `~/.local/share/bantou/center-update/`（0700）に在る物:
 
 | file | 中身 |
 |---|---|
 | `update-center.sh`（0700） | 入れ替え役の写し。始めるたびに写し直す |
-| `status.json` | 段階と結果。script が書き、app と center が読む。途中の段階なのに `pid` が生きていなければ「途中で止まった」と扱う |
+| `status.json` | 段階と結果。script が書き、app と center が読む。途中の段階なのに `pid` が生きていないか、`updatedAt` が 10 分より古ければ「途中で止まった」と扱う |
 | `log`・`bak/`・他 | script の物（`scripts/update-center.sh`） |
 | `control.sock`（0600） | center（子 process）が頼む口。app が起動の時に作る |
 
