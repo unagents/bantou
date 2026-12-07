@@ -20,6 +20,7 @@ const sess = (o: Partial<Session> = {}): Session => ({
   loginUrl: null,
   loginError: null,
   sleeping: false,
+  inputLocked: false,
   ...o,
 });
 const bg = (subagents: number, tasks: number) => ({ subagents, tasks });

@@ -21,6 +21,7 @@ const sess = (o: Partial<Session> = {}): Session => ({
   loginUrl: null,
   loginError: null,
   sleeping: false,
+  inputLocked: false,
   ...o,
 });
 // the row as the board builds it: progress comes from `sessionProgress` (the same judgment as the "作業進行中" mark)

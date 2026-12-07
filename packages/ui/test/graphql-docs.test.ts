@@ -20,6 +20,7 @@ const base: GqlSession = {
   loginUrl: null,
   loginError: null,
   sleeping: false,
+  inputLocked: false,
 };
 
 describe("toSession", () => {
@@ -94,8 +95,11 @@ describe("attachment helpers", () => {
 });
 
 describe("toSession inputLocked", () => {
-  test("a center answer without inputLocked (SESSION_FIELDS does not ask for it yet) is false; true stays true", () => {
-    assert.equal(toSession(base).inputLocked, false);
-    assert.equal(toSession({ ...base, inputLocked: true } as never).inputLocked, true);
+  test("an answer without inputLocked (an older center, asked again without the field) is false; true stays true", () => {
+    const older: Partial<GqlSession> = { ...base };
+    delete older.inputLocked;
+    assert.equal("inputLocked" in older, false);
+    assert.equal(toSession(older as GqlSession).inputLocked, false);
+    assert.equal(toSession({ ...base, inputLocked: true }).inputLocked, true);
   });
 });
