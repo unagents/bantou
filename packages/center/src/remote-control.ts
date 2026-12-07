@@ -30,13 +30,14 @@ import {
   windowConnected,
 } from "./wrapper.js";
 import { canPassPromptAsArg, snapshotTranscripts, transcriptDir, TRUST_PROMPT_DROPS, TRUST_PROMPT_TEXT, watchPromptSent, type PromptWatch } from "./startup-prompt.js";
-import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "./output-style.js";
+import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "./agents/claude/output-style.js";
 import { MCP_KEY_ENV_PREFIX, MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
 import { LAUNCHER_KEY_ENV } from "./launcher.js";
 /** 外部記憶の設定（普通の MCP の設定の形。Claude Code の mcp.json の mcpServers の値）。 */
 type MemorySetting = McpServerDef;
-import { hookCommand, hookUrl, statusLineCommand, statusLineSettings, statusLineUrl } from "./status-line.js";
+import { hookUrl, statusLineUrl } from "./status-line.js";
+import { hookCommand, statusLineCommand, statusLineSettings } from "./agents/claude/settings.js";
 
 /**
  * session の state。`connected` = 準備完了（入力を受けて働ける）。遠隔の URL が在る事ではない（URL は sessionUrl、無ければ null）。

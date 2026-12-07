@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { runStatusLine, selfCommand, statusLineCommand, statusLineSettingsJson, statusLineUrl } from "../src/status-line.js";
+import { runStatusLine, selfCommand, statusLineUrl } from "../src/status-line.js";
+import { statusLineCommand, statusLineSettingsJson } from "../src/agents/claude/settings.js";
 
 test("statusLineUrl: MCP 窓口の URL から同じ center の status-line を作る", () => {
   assert.equal(statusLineUrl("http://127.0.0.1:4567/mcp/session", "pm1"), "http://127.0.0.1:4567/sessions/pm1/status-line");

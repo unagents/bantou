@@ -3,10 +3,11 @@
  * 出力（引数・環境変数）は移す前と同じ（test/golden/claude で固定）。process の監視は remote-control.ts に残る。
  */
 import type { MemorySettingDef } from "./launch-types.js";
-import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "../../output-style.js";
+import { OUTPUT_STYLE_NAME, syncOutputStyleSync } from "./output-style.js";
 import { MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type SessionMcp } from "../../mcp-session.js";
 import type { McpServerDef } from "../../mcp-server-def.js";
-import { hookCommand, hookUrl, statusLineCommand, statusLineSettings, statusLineUrl } from "../../status-line.js";
+import { hookUrl, statusLineUrl } from "../../status-line.js";
+import { hookCommand, statusLineCommand, statusLineSettings } from "./settings.js";
 import { bantouAllowRules, buildWrapperArgs, mcpConfigJson, MEMORY_TOKEN_ENV, resolveWrapperPath } from "../../wrapper.js";
 import type { Core } from "../../core.js";
 import type { SessionTokens } from "../../session-auth.js";

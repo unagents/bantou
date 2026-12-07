@@ -15,7 +15,8 @@ const activityFromHook = (payload: unknown) => {
 };
 const lastMessageFromHook = (payload: unknown) => fromHook(payload).message;
 const publishLastMessage = (hub: Parameters<typeof publishEvents>[0], session: string, payload: unknown, now?: () => number) => publishEvents(hub, session, eventsFromHook(payload, Date.now), now);
-import { addHookTimestamp, hookCommand, hookUrl, runHook, statusLineSettingsJson } from "../src/status-line.js";
+import { addHookTimestamp, hookUrl, runHook } from "../src/status-line.js";
+import { hookCommand, statusLineSettingsJson } from "../src/agents/claude/settings.js";
 
 const ev = (hook_event_name: string, rest: Record<string, unknown> = {}) => ({ hook_event_name, ...rest });
 

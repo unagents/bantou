@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { OUTPUT_STYLE_NAME, outputStyleContent, outputStyleFile, syncOutputStyleSync } from "../src/output-style.js";
+import { OUTPUT_STYLE_NAME, outputStyleContent, outputStyleFile, syncOutputStyleSync } from "../src/agents/claude/output-style.js";
 
 let dir: string;
 beforeEach(async () => {
