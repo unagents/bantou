@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { reduceActivity, viewOf, type ActivityState } from "../src/agents/activity.js";
 import { eventsFromHook } from "../src/agents/claude/hook-events.js";
-import { createSessionActivityTracker, lastMessageFromHook } from "../src/session-activity.js";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
-// 今の tracker（session-activity.ts）と、「hook → 正規化 event → reducer」を同じ hook の列に流し、外から見える結果が毎回一致する事を確かめる。
+// 旧 tracker（session-activity.ts）を消す前に、同じ hook の列を流して記録した結果（golden: fixtures/agents-activity-golden.json。既存の列は全 step、乱数の列は sha256）と、
+// 「hook → 正規化 event → reducer」の結果が毎回一致する事を確かめる。golden は旧 tracker の出力（idle_prompt を待機にする・ready で裏の作業を 0 に戻す動きも含む）。
 
 interface Step {
   name: string;
@@ -29,16 +31,7 @@ const VIEWS: [string, string | null, boolean][] = [
   ["b", "S2", true],
 ];
 
-/** 今の実装 */
-function runOld(seq: Seq): Observed[] {
-  let clock = 0;
-  const t = createSessionActivityTracker({ now: () => clock });
-  return seq.map((s) => {
-    clock = s.clock;
-    const changed = t.apply(s.name, s.payload, s.startedAt);
-    return { changed, message: lastMessageFromHook(s.payload), views: VIEWS.map(([n, st, run]) => t.get(n, st, run)) };
-  });
-}
+const GOLDEN = JSON.parse(readFileSync(new URL("./fixtures/agents-activity-golden.json", import.meta.url), "utf8")) as Record<string, unknown>;
 
 /** 変換 + reducer（tracker の外側の「session ごと・起動ごとに state を持つ」所だけを、ここで写している。本番の配線は task 1.2） */
 function runNew(seq: Seq): Observed[] {
@@ -66,8 +59,14 @@ function runNew(seq: Seq): Observed[] {
 }
 
 function assertSame(seq: Seq, label: string): void {
-  const a = runOld(seq);
   const b = runNew(seq);
+  const g = GOLDEN[label];
+  if (typeof g === "string") {
+    assert.equal(createHash("sha256").update(JSON.stringify(b)).digest("hex"), g, `${label}`);
+    return;
+  }
+  const a = g as Observed[];
+  assert.equal(b.length, a.length, label);
   for (let i = 0; i < seq.length; i++) {
     assert.deepEqual(b[i], a[i], `${label} step ${i}: ${JSON.stringify(seq[i])}`);
   }
@@ -299,7 +298,7 @@ test("乱数の列は、全ての event と、状態の 3 種・background の�
   const seen = { activity: new Set<string>(), changedTrue: 0, changedFalse: 0, bg: 0, messages: 0 };
   for (let seed = 1; seed <= SEEDS; seed++) {
     const seq = generate(seed);
-    const o = runOld(seq);
+    const o = runNew(seq);
     for (const x of o) {
       (x.changed ? (seen.changedTrue++, 0) : (seen.changedFalse++, 0));
       for (const v of x.views as { activity: string; background: { subagents: number; tasks: number } }[]) {

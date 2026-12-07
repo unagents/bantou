@@ -5,6 +5,21 @@
 - 調べた日: 2026-12-07。基準: origin/develop 29b1906。コードは変えていない。
 - 「hook」= Claude Code の hooks（settings の `hooks`、plugin の hooks）。statusLine は hooks ではない（別の仕組み。下の「hook ではない物」）。
 
+## 今の形（段 1・task 1.2 の後）
+
+- **hook を読むのは claude の部品（`packages/center/src/agents/claude/`）だけ**。hook の POST は `daemon.ts` の `onHook` が受け、`eventsFromHook`（`agents/claude/hook-events.ts`）で正規化 event（`AgentEvent`）の列にして、`agents/events-hub.ts` が session ごとに、購読した順に配る。hook の設定の組み立て材料（`HOOK_EVENTS`・`SYNC_HOOK_EVENTS`・`HOOK_TS_FIELD`）は `agents/claude/hook-config.ts`。
+- 本体の機能は event だけを見る。下の表の「見ている hook」は、今は「claude の部品が、その hook から出す event」と読み替える。
+
+| 機能 | 前に見ていた物 | 今見ている物（event） |
+|---|---|---|
+| U1 作業状態・裏の作業の数 | 全 12 hook（tracker） | 全 event（`reduceActivity`。`session-activity.ts` の store が起動ごとに持つ）。`idle_prompt` は `idle`（待機）、SessionStart は `ready` + `background` 0 |
+| 最後の応答（GET /events の session-message） | `Stop` の `last_assistant_message` | `turn-ended` の `lastMessage` |
+| 外部記憶 | `UserPromptSubmit` の `prompt`・`Stop` の `last_assistant_message`（`prompt_id`） | `turn-started` の `user`（本文・promptId）・`turn-ended`（complete）の `lastMessage`・`promptId` |
+| 承認の知らせ直し（U5） | `SessionStart` の `source` が startup / resume | `ready` の `origin` が startup / resume |
+| リセッション・スリープ（U3） | `Stop`・`UserPromptSubmit` | `turn-ended`（complete）・`turn-started` の `user`。`idle` では動かさない |
+| U4（app 再起動後の確認） | （hook に依らない） | 同じ |
+
+
 ## 調べ方
 
 - 範囲: `packages/*`（center・center-app・center-client・desktop・memory・plugin・protocol・pty-wrapper・server・ui・web）、`docs/design`、`docs/*.md`、`CLAUDE.md`、`README.md`。除外: node_modules・Cargo.lock・bun.lock・build 出力・`docs/history`。

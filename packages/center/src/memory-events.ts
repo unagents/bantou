@@ -21,7 +21,8 @@ import {
   type McpSdkLike,
   type MemoryTarget,
 } from "./memory.js";
-import { HOOK_TS_FIELD } from "./session-activity.js";
+import { eventsFromHook } from "./agents/claude/hook-events.js";
+import type { AgentEvent } from "./agents/types.js";
 import { expandEnvRefs, headerOf, memoryDefOf, type McpServerDef } from "./mcp-server-def.js";
 import type { Logger } from "./log.js";
 
@@ -38,7 +39,9 @@ export function createCenterMemorySink(): MemorySink {
 }
 
 export interface CenterMemoryEvents {
-  /** hook の payload（UserPromptSubmit の prompt / Stop の last_assistant_message）を event にして積む。 */
+  /** 正規化 event（利用者の発言で始まった turn の本文 / turn の終わりの最後の応答）を外部記憶の event にして積む。 */
+  onEvents(session: string, events: readonly AgentEvent[]): void;
+  /** 検証用: claude の hook の payload を event にして onEvents に渡す。 */
   onHook(session: string, payload: unknown): void;
   /** remote_send の送信（kind: task）。 */
   task(session: string, t: { capId: string; taskId: string; goal: string; repo?: string; branch?: string; constraints?: string[]; parentRequirementId?: string; at?: number }): void;
@@ -121,28 +124,32 @@ export function createCenterMemoryEvents(opts: {
   };
 
   return {
-    onHook(session, payload) {
-      if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
-      const p = payload as Record<string, unknown>;
-      const name = str(p.hook_event_name);
-      if (name !== "UserPromptSubmit" && name !== "Stop") return;
-      push(session, () => {
-        const text = name === "UserPromptSubmit" ? str(p.prompt) : str(p.last_assistant_message);
-        if (text === undefined) return undefined;
-        const rawTs = p[HOOK_TS_FIELD];
-        const ts = typeof rawTs === "number" && Number.isFinite(rawTs) ? rawTs : now();
-        const pid = str(p.prompt_id) ?? "-";
-        // 同じ hook 呼び出しの再送は ts と本文が同じ = 同じ id。別の発言は ts か本文の digest が違う
-        const id = makeEventId(CENTER_EVENT_NS, session, name === "UserPromptSubmit" ? "u" : "a", pid, ts, digest8(text));
-        return buildEvent({
-          eventId: id,
-          sender: { session },
-          recipient: { session },
-          kind: name === "UserPromptSubmit" ? "user_prompt" : "assistant_message",
-          body: text,
-          at: eventAt(ts, now()),
+    onEvents(session, events) {
+      for (const e of events) {
+        const user = e.type === "turn-started" ? e.user : undefined;
+        const kind = user ? "u" : e.type === "turn-ended" && e.outcome === "complete" ? "a" : null;
+        if (!kind) continue;
+        push(session, () => {
+          const text = user ? user.text : e.type === "turn-ended" && e.lastMessage !== null && e.lastMessage.trim() !== "" ? e.lastMessage : undefined;
+          if (text === undefined) return undefined;
+          const ts = e.at;
+          const pid = (user ? user.promptId : e.type === "turn-ended" ? e.promptId : undefined) ?? "-";
+          // 同じ通知の再送は ts と本文が同じ = 同じ id。別の発言は ts か本文の digest が違う
+          const id = makeEventId(CENTER_EVENT_NS, session, kind, pid, ts, digest8(text));
+          return buildEvent({
+            eventId: id,
+            sender: { session },
+            recipient: { session },
+            kind: user ? "user_prompt" : "assistant_message",
+            body: text,
+            at: eventAt(ts, now()),
+          });
         });
-      });
+      }
+    },
+
+    onHook(session, payload) {
+      this.onEvents(session, eventsFromHook(payload, now));
     },
 
     task(session, t) {

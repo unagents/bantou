@@ -40,6 +40,8 @@ import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
 import { listSessionChanges } from "./session-changes.js";
 import { createSessionActivityTracker, publishLastMessage } from "./session-activity.js";
+import { createAgentEventHub } from "./agents/events-hub.js";
+import { eventsFromHook } from "./agents/claude/hook-events.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
 import { createProcessStandInClient } from "./stand-in.js";
@@ -242,6 +244,20 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     dir: join(stateDir, "handoffs"),
     log,
   });
+  // AgentEvent の配り先。配る順番は今までの onHook と同じ: 作業状態 → 最後の応答 → 外部記憶 → 承認の知らせ直し → リセッション
+  const agentEvents = createAgentEventHub();
+  agentEvents.subscribe((name, evs) => {
+    const s = sessions.list().find((x) => x.name === name);
+    if (s && activityTracker.applyEvents(name, evs, s.startedAt)) events.publish({ reason: "activity", name });
+  });
+  // turn の終わりの最後の応答を desktop へ（GET /events の session-message）
+  agentEvents.subscribe((name, evs) => publishLastMessage(events, name, evs));
+  // 外部記憶へ（応答を待たない。キューに積むだけ）
+  agentEvents.subscribe((name, evs) => memoryEvents.onEvents(name, evs));
+  // 起動の指示（app 再起動の確認・リセッション・起床）を引数で渡している起動は、承認の知らせ直しがその指示に足されている。引き受けが無い起動し直しだけ、ここで単独で知らせる
+  agentEvents.subscribe((name, evs) => approvalNotifier?.onEvents(name, evs, startupInput.pending(name) || resession.pending(name)));
+  // リセッション待ちの session の turn の終わりで再起動（応答は先に返る。実行は次の tick）
+  agentEvents.subscribe((name, evs) => resession.onEvents(name, evs));
   const remotes = createRemoteManager({
     link,
     tracker,
@@ -332,17 +348,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         if (s && (s.state === "starting" || s.state === "connected")) contextUsage.applyStatusLine(name, payload, s.startedAt);
       },
       onHook: (name, payload) => {
+        // hook の payload を読むのは claude の部品の 1 か所だけ。出た event の列を 1 つのまとまりとして配る
         const s = sessions.list().find((x) => x.name === name);
-        if (s && (s.state === "starting" || s.state === "connected") && activityTracker.apply(name, payload, s.startedAt)) events.publish({ reason: "activity", name });
-        // turn の終わりの最後の応答を desktop へ（GET /events の session-message）
-        if (s && (s.state === "starting" || s.state === "connected")) publishLastMessage(events, name, payload);
-        // 外部記憶へ（応答を待たない。キューに積むだけ）
-        if (s && (s.state === "starting" || s.state === "connected")) memoryEvents.onHook(name, payload);
-        // 起動の指示（app 再起動の確認・リセッション・起床）を引数で渡している起動は、承認の知らせ直しがその指示に足されている。引き受けが無い起動し直しだけ、ここで単独で知らせる
-        const firstInputOwned = startupInput.pending(name) || resession.pending(name);
-        if (s && (s.state === "starting" || s.state === "connected")) approvalNotifier?.onHook(name, payload, firstInputOwned);
-        // リセッション待ちの session の Stop で再起動（Stop の応答は先に返る。実行は次の tick）
-        if (s && (s.state === "starting" || s.state === "connected")) resession.onHook(name, payload);
+        if (s && (s.state === "starting" || s.state === "connected")) agentEvents.publish(name, eventsFromHook(payload, Date.now));
       },
       core,
       events,

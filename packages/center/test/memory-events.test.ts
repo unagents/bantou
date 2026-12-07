@@ -289,3 +289,15 @@ test("readHandoff: 応答が来ない memory は timeoutMs で投げる（理由
     await new Promise<void>((r) => hang.close(() => r()));
   }
 });
+
+test("idle_prompt（待機中と分かっただけ）・turn の途中の hook・StopFailure は外部記憶に書かない。UserPromptSubmit の prompt_id が無ければ id の部品は '-'", async () => {
+  const m = mk();
+  m.onHook("pm1", { hook_event_name: "Notification", notification_type: "idle_prompt", last_assistant_message: "x", prompt: "y", bantou_ts: 1 });
+  m.onHook("pm1", { hook_event_name: "PostToolUse", prompt: "y", bantou_ts: 2 });
+  m.onHook("pm1", { hook_event_name: "StopFailure", last_assistant_message: "API Error", bantou_ts: 3 });
+  m.onHook("pm1", prompt("本物", { bantou_ts: 4 }));
+  await waitFor(() => mem.recorded().length === 1);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(mem.recorded().length, 1);
+  assert.equal(mem.recorded()[0]!.body, "本物");
+});

@@ -1337,3 +1337,31 @@ test("修正4: 入力の停止中（起動の途中）は、リセッション�
   await r.res.request("pm1", HANDOFF); // 解けたら通る
   await r.close();
 });
+
+test("idle_prompt（待機中と分かっただけ。turn の終わりではない）では、リセッションの再起動もスリープの停止もしない。作業状態は待機", async () => {
+  const r = await rig();
+  const w1 = await boot(r);
+  await r.res.request("pm1", HANDOFF);
+  r.hook(hookOf("Notification", { notification_type: "idle_prompt" }));
+  await sleep(100);
+  assert.equal(launches.length, 1, "リセッションは再起動しない");
+  assert.equal(r.res.pending("pm1"), true, "印は残る（turn の終わりを待つ）");
+  assert.equal(r.sessions.list()[0]!.activity, "idle");
+  r.hook(hookOf("Stop"));
+  await until(() => launches.length === 2);
+  await r.close();
+  void w1;
+});
+
+test("idle_prompt では、スリープの依頼が流れた事にもならない（turn の終わりではない）", async () => {
+  const r = await rig();
+  const w1 = await boot(r);
+  r.hook(hookOf("Stop"));
+  await r.res.requestSleep("pm1");
+  await until(() => w1.inputs().length === 2);
+  r.hook(hookOf("UserPromptSubmit", { prompt: "ask" }));
+  r.hook(hookOf("Notification", { notification_type: "idle_prompt" }));
+  assert.equal(r.res.pending("pm1"), true, "印は外れない");
+  assert.equal(w1.stopped(), false);
+  await r.close();
+});

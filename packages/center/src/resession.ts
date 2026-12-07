@@ -11,6 +11,8 @@
  * agent が session_resession で引継ぎを渡すと保存し、次の `Stop` で再起動でなく停止（sleepNow）する。起こす時は prepareWake で引継ぎを取り出して起動の指示にし、
  * 入力を止めて新しい会話で起動する（引数で渡す）。起こした時に別の状況確認の入力は送らない。
  */
+import { eventsFromHook } from "./agents/claude/hook-events.js";
+import type { AgentEvent } from "./agents/types.js";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -102,7 +104,9 @@ export interface Resessioner {
   prepareWake(session: string, handoff: SleepHandoffRef): Promise<StartupRun>;
   /** session が自分のリセッションを申告する（tool session_resession）。安全確認を通らなければ投げる。 */
   request(session: string, handoff: string): Promise<ResessionResult>;
-  /** hook の payload を見る（Stop で再起動）。同期で戻り、投げない。 */
+  /** event を見る（turn の終わりで再起動）。同期で戻り、投げない。待機中と分かっただけの event（idle）では動かさない。 */
+  onEvents(session: string, events: readonly AgentEvent[]): void;
+  /** 検証用: claude の hook の payload を event にして onEvents に渡す。 */
   onHook(session: string, payload: unknown): void;
   /** リセッション待ちか（休止の判定などが見る）。 */
   pending(session: string): boolean;
@@ -364,6 +368,45 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     }
   };
 
+  // 利用者の発言で始まった turn（user）と、turn の終わり（complete = 応答を返した）だけを見る。idle（待機中と分かっただけ）では動かさない
+  const onEvent = (session: string, ev: AgentEvent): void => {
+    try {
+      const userPrompt = ev.type === "turn-started" && ev.user !== undefined;
+      const stop = ev.type === "turn-ended" && ev.outcome === "complete";
+      // 利用者の入力が来たら取り消し記録は役目を終える（期限切れの asking の遅れた turn は、この入力の前に外している）
+      if (userPrompt) cancelled.delete(session);
+      expireAsking(session);
+      const mark = marks.get(session);
+      if (!mark) return;
+      if (mark.kind === "sleep" && mark.phase === "asking") {
+        // 依頼の 1 行が入って turn が始まった（印）。その turn が session_resession を呼ばずに終わったなら、依頼は流れた。印を外して次の session_sleep を受けられるようにする（期限は置かない）。入る前の turn の終わり（前の turn の遅れた物）では外さない
+        if (userPrompt) mark.prompted = true;
+        else if (stop && mark.prompted) {
+          dropMark(session);
+          log(`スリープの依頼が流れた（引継ぎを渡さず turn が終わった）: session=${session}`);
+          notifyFailed(session, "依頼が流れた（agent が引継ぎを渡さずに turn を終えた）");
+        }
+        return;
+      }
+      if (userPrompt && mark.phase === "waiting-stop") {
+        // 申告の後に利用者の入力が来て会話が進んだ（turn の終わりが来ないまま後の turn が走りうる）。古い引継ぎで再起動しないよう印を戻す（3.3 の 4 の「利用者の入力で working に戻ったら印を戻して見送る」と同じ扱い。必要なら session がもう一度申告する）
+        dropMark(session);
+        log(`リセッション見送り（申告の後に利用者の入力）: session=${session} id=${mark.id}`);
+        if (mark.kind === "sleep") notifyFailed(session, "見送った（引継ぎの後に利用者の入力が来た）");
+        return;
+      }
+      if (stop && mark.phase === "waiting-stop") {
+        // turn の終わりは同期で来る。ここでは印を立てるだけにして、止める・起動するのは応答を返した後（defer）に行う
+        mark.phase = "restarting";
+        const exec = mark.kind === "sleep" ? runSleep : run;
+        defer(() => void exec(session, mark).catch((e) => log(`${mark.kind === "sleep" ? "スリープ" : "リセッション"}の実行で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`)));
+        return;
+      }
+    } catch (e) {
+      log(`リセッションの hook 処理で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   return {
     async requestSleep(session) {
       cancelled.delete(session);
@@ -460,42 +503,19 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     },
 
     onHook(session, payload) {
-      try {
-        if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return;
-        const p = payload as Record<string, unknown>;
-        const name = str(p.hook_event_name);
-        // 利用者の入力が来たら取り消し記録は役目を終える（期限切れの asking の遅れた turn は、この入力の前に外している）
-        if (name === "UserPromptSubmit") cancelled.delete(session);
-        expireAsking(session);
-        const mark = marks.get(session);
-        if (!mark) return;
-        if (mark.kind === "sleep" && mark.phase === "asking") {
-          // 依頼の 1 行が入って turn が始まった（印）。その turn が session_resession を呼ばずに終わった（Stop）なら、依頼は流れた。印を外して次の session_sleep を受けられるようにする（期限は置かない）。入る前の Stop（前の turn の遅れた物）では外さない
-          if (name === "UserPromptSubmit") mark.prompted = true;
-          else if (name === "Stop" && mark.prompted) {
-            dropMark(session);
-            log(`スリープの依頼が流れた（引継ぎを渡さず turn が終わった）: session=${session}`);
-            notifyFailed(session, "依頼が流れた（agent が引継ぎを渡さずに turn を終えた）");
-          }
-          return;
+      this.onEvents(session, eventsFromHook(payload, Date.now));
+    },
+
+    onEvents(session, events) {
+      if (events.length === 0) {
+        try {
+          expireAsking(session);
+        } catch (e) {
+          log(`リセッションの hook 処理で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`);
         }
-        if (name === "UserPromptSubmit" && mark.phase === "waiting-stop") {
-          // 申告の後に利用者の入力が来て会話が進んだ（Stop が来ないまま後の turn が走りうる）。古い引継ぎで再起動しないよう印を戻す（3.3 の 4 の「利用者の入力で working に戻ったら印を戻して見送る」と同じ扱い。必要なら session がもう一度申告する）
-          dropMark(session);
-          log(`リセッション見送り（申告の後に利用者の入力）: session=${session} id=${mark.id}`);
-          if (mark.kind === "sleep") notifyFailed(session, "見送った（引継ぎの後に利用者の入力が来た）");
-          return;
-        }
-        if (name === "Stop" && mark.phase === "waiting-stop") {
-          // Stop は同期の hook。ここでは印を立てるだけにして、止める・起動するのは応答を返した後（defer）に行う
-          mark.phase = "restarting";
-          const exec = mark.kind === "sleep" ? runSleep : run;
-          defer(() => void exec(session, mark).catch((e) => log(`${mark.kind === "sleep" ? "スリープ" : "リセッション"}の実行で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`)));
-          return;
-        }
-      } catch (e) {
-        log(`リセッションの hook 処理で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+        return;
       }
+      for (const ev of events) onEvent(session, ev);
     },
 
     forget(session) {

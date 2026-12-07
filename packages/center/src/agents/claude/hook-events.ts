@@ -1,4 +1,4 @@
-import { HOOK_EVENTS, HOOK_TS_FIELD } from "../../session-activity.js";
+import { HOOK_EVENTS, HOOK_TS_FIELD } from "./hook-config.js";
 import type { AgentEvent } from "../types.js";
 
 /** claude の hook（部品の中だけで使う。本体の口には出さない）を正規化 event に変える。 */
@@ -48,7 +48,9 @@ export function eventsFromHook(payload: unknown, now: () => number): AgentEvent[
 
   switch (name) {
     case "SessionStart":
-      return str(p.source) === "compact" ? [] : [{ type: "ready", at }];
+      if (str(p.source) === "compact") return [];
+      // claude の SessionStart は会話の始まり: 裏の作業の数も 0 に戻す
+      return [{ type: "ready", at, origin: p.source === "startup" ? "startup" : p.source === "resume" ? "resume" : "other" }, { type: "background", at, subagents: 0, tasks: 0 }];
     case "SubagentStart":
       return agentId ? [{ type: "background", at, subagents: null, tasks: null, agent: { id: agentId, phase: "started" } }] : [alive];
     case "SubagentStop": {
@@ -61,7 +63,7 @@ export function eventsFromHook(payload: unknown, now: () => number): AgentEvent[
       const last = name === "Stop" ? str(p.last_assistant_message) : undefined;
       const ended: AgentEvent =
         name === "Stop"
-          ? { type: "turn-ended", at, outcome: "complete", lastMessage: last !== undefined && last.trim() !== "" ? last : null }
+          ? { type: "turn-ended", at, outcome: "complete", lastMessage: last !== undefined && last.trim() !== "" ? last : null, ...(str(p.prompt_id) !== undefined ? { promptId: str(p.prompt_id)! } : {}) }
           : { type: "turn-ended", at, outcome: "error", lastMessage: null, errorKind: str(p.error) ?? "unknown" };
       const bg = countBackground(p);
       return bg ? [ended, { type: "background", at, ...bg }] : [ended];
@@ -86,7 +88,12 @@ export function eventsFromHook(payload: unknown, now: () => number): AgentEvent[
   if (awaiting) return [{ type: "awaiting-user", at, kind: awaiting }];
   // subagent の中の hook は、本体の turn の状態を変えない。tool が動いた時だけ、返答待ちが済んだ事を知らせる
   if (agentId) return [base === "working" ? { type: "awaiting-cleared", at } : alive];
+  if (name === "UserPromptSubmit") {
+    const text = str(p.prompt);
+    const promptId = str(p.prompt_id);
+    return [{ type: "turn-started", at, user: { ...(text !== undefined ? { text } : {}), ...(promptId !== undefined ? { promptId } : {}) } }];
+  }
   if (base === "working") return [{ type: "turn-started", at }];
-  if (base === "idle") return [{ type: "turn-ended", at, outcome: "complete", lastMessage: null }];
+  if (base === "idle") return [{ type: "idle", at }];
   return [];
 }

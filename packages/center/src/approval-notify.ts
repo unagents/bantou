@@ -7,6 +7,8 @@
  * center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer がまだ居ない。center の再起動は全 session を起動し直すので、最初の入力で足りる）。
  */
 import { submitFirstInput } from "./first-input.js";
+import { eventsFromHook } from "./agents/claude/hook-events.js";
+import type { AgentEvent } from "./agents/types.js";
 import type { ApprovalChange, ApprovalRecord, ApprovalStatus, Approvals } from "./approvals.js";
 import type { Logger } from "./log.js";
 
@@ -26,7 +28,9 @@ export function needsNotice(r: ApprovalRecord): boolean {
 export interface ApprovalNotifier {
   /** 最初の入力の後ろに足す文（知らせが要る件が無い・session が無ければ undefined）。sent = その入力を送れた後に呼ぶ（確定・取り消しを知らせ済みにする）。 */
   suffixFor(session: string): { text: string; sent: () => void } | undefined;
-  /** hook の payload を見る。起動し直した session（SessionStart の startup / resume）に、他の最初の入力が無ければ単独で知らせる。owned = 他の最初の入力（リセッション・app 再起動の確認）が引き受ける。 */
+  /** event を見る。起動し直した session（ready の origin が startup / resume）に、他の最初の入力が無ければ単独で知らせる。owned = 他の最初の入力（リセッション・app 再起動の確認）が引き受ける。 */
+  onEvents(session: string, events: readonly AgentEvent[], owned: boolean): void;
+  /** 検証用: claude の hook の payload を event にして onEvents に渡す。 */
   onHook(session: string, payload: unknown, owned: boolean): void;
   close(): void;
 }
@@ -77,10 +81,11 @@ export function createApprovalNotifier(deps: {
   return {
     suffixFor,
     onHook(session, payload, owned) {
+      this.onEvents(session, eventsFromHook(payload, Date.now), owned);
+    },
+    onEvents(session, events, owned) {
       try {
-        if (owned || typeof payload !== "object" || payload === null) return;
-        const p = payload as Record<string, unknown>;
-        if (p.hook_event_name !== "SessionStart" || (p.source !== "startup" && p.source !== "resume")) return;
+        if (owned || !events.some((e) => e.type === "ready" && (e.origin === "startup" || e.origin === "resume"))) return;
         const s = suffixFor(session);
         if (!s) return;
         void submitFirstInput(deps.core, session, s.text, delay).then(

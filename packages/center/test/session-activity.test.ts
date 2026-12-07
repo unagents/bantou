@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEventHub, type SessionMessage } from "../src/events.js";
-import { activityFromHook, createSessionActivityTracker, HOOK_EVENTS, lastMessageFromHook, publishLastMessage } from "../src/session-activity.js";
+import { createSessionActivityTracker, publishLastMessage as publishEvents } from "../src/session-activity.js";
+import { HOOK_EVENTS } from "../src/agents/claude/hook-config.js";
+import { eventsFromHook } from "../src/agents/claude/hook-events.js";
+import { reduceActivity, viewOf } from "../src/agents/activity.js";
+
+// 旧 activityFromHook / lastMessageFromHook / publishLastMessage(payload) は消した。同じ確かめを「hook → event → reducer」の口で行う（下の 3 つは test の道具）
+const fromHook = (payload: unknown) => reduceActivity(null, eventsFromHook(payload, () => 0), 0);
+const activityFromHook = (payload: unknown) => {
+  const r = fromHook(payload);
+  return r.state ? viewOf(r.state).activity : null;
+};
+const lastMessageFromHook = (payload: unknown) => fromHook(payload).message;
+const publishLastMessage = (hub: Parameters<typeof publishEvents>[0], session: string, payload: unknown, now?: () => number) => publishEvents(hub, session, eventsFromHook(payload, Date.now), now);
 import { addHookTimestamp, hookCommand, hookUrl, runHook, statusLineSettingsJson } from "../src/status-line.js";
 
 const ev = (hook_event_name: string, rest: Record<string, unknown> = {}) => ({ hook_event_name, ...rest });

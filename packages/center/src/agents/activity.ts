@@ -63,13 +63,13 @@ interface Draft {
 }
 
 /** 作業状態に関わる event。それ以外（usage など）は状態に触らない。 */
-const STATE_EVENTS: ReadonlySet<AgentEvent["type"]> = new Set(["ready", "turn-started", "turn-ended", "awaiting-user", "awaiting-cleared", "background", "alive"]);
+const STATE_EVENTS: ReadonlySet<AgentEvent["type"]> = new Set(["ready", "turn-started", "turn-ended", "idle", "awaiting-user", "awaiting-cleared", "background", "alive"]);
 
 /**
  * 正規化 event の列（1 回の通知で出た物）から、作業状態・裏の作業の数・最後の応答を決める。純粋（入力を変えない）。
  * prev = これまでの state（無ければ null）。nowMs = 今の時刻（作業状態が変わった時刻に使う）。
  * - at が prev.ts より古い event は捨てる（同じ時刻は通す）。最初の state は、状態に関わる event が 1 つ来た時にできる（usage だけでは作らない。分からない時は unknown のまま）。
- * - 状態の決め方は `turn-started` → working、`turn-ended` → idle、`awaiting-user` → needs-input（needs-input が working に勝つ）、`ready` → idle で裏の作業を 0 に戻す。
+ * - 状態の決め方は `turn-started` → working、`turn-ended` → idle、`awaiting-user` → needs-input（needs-input が working に勝つ）、`ready` と `idle` → idle（裏の作業は変えない。戻すかは部品が background event で決める）。
  */
 export function reduceActivity(prev: ActivityState | null, events: readonly AgentEvent[], nowMs: number): ReduceResult {
   let message: string | null = null;
@@ -85,11 +85,9 @@ export function reduceActivity(prev: ActivityState | null, events: readonly Agen
     d.ts = e.at;
     switch (e.type) {
       case "ready":
+      case "idle":
         d.turn = false;
         d.needsInput = false;
-        d.started.clear();
-        d.snapSubagents = 0;
-        d.tasks = 0;
         break;
       case "turn-started":
         d.turn = true;

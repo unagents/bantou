@@ -75,12 +75,15 @@ export interface UsageLimit {
 /** 部品が出す正規化 event。at は発火時刻（ms）。同じ session で at が戻る event は作業状態に反映しない。at-least-once で、冪等に扱う。 */
 export type AgentEvent =
   /** 入力を受けられる（対話の画面が出た）。遠隔の URL の有無とは別。 */
-  | { type: "ready"; at: number }
+  | { type: "ready"; at: number; /** 起動の種類（承認の知らせ直しは新規・続きの起動だけ見る）。 */ origin?: "startup" | "resume" | "other" }
   /** 遠隔の URL。在る時だけ出す。 */
   | { type: "remote-url"; at: number; url: string }
   | { type: "conversation"; at: number; conversationId: string }
-  | { type: "turn-started"; at: number }
-  | { type: "turn-ended"; at: number; outcome: "complete" | "aborted" | "error"; lastMessage: string | null; /** outcome が error の時だけ。 */ errorKind?: string }
+  /** user = 利用者の発言で始まった turn（本文は要る機能（外部記憶）だけが読む。log・status・画面に出さない）。 */
+  | { type: "turn-started"; at: number; user?: { text?: string; promptId?: string } }
+  | { type: "turn-ended"; at: number; outcome: "complete" | "aborted" | "error"; lastMessage: string | null; promptId?: string; /** outcome が error の時だけ。 */ errorKind?: string }
+  /** 待機中と分かった（turn の終わりではない。turn の終わりを待つ機能は動かさない）。 */
+  | { type: "idle"; at: number }
   | { type: "awaiting-user"; at: number; kind: "permission" | "question" | "plan" | "unknown" }
   | { type: "awaiting-cleared"; at: number }
   /**
