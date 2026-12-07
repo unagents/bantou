@@ -21,6 +21,10 @@ pub fn line(msg: &str) {
     let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let text = format!("[{secs}] {msg}");
     eprintln!("[bantou-center] {text}");
+    // A test never writes into the state dir of the Mac it runs on (the center there may be in use).
+    if cfg!(test) {
+        return;
+    }
     let path = log_path();
     if let Some(dir) = path.parent() {
         let _ = create_dir_all(dir);

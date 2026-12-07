@@ -1,10 +1,10 @@
-//! The settings window (menu bar "設定"): the only window of the app, made when asked for and gone when closed.
+//! The settings window (menu bar "設定"), made when asked for and gone when closed.
 //!
 //! The screen is the static page in `../ui` (`frontendDist`). It reads and writes the center's config through the
 //! commands below (`settings.rs`) and can have the center started again (`center::restart`). The app stays an
 //! accessory (no Dock icon): the window is brought to the front by `set_focus`, which activates the app.
 
-use crate::{center, log, settings};
+use crate::{center, log, settings, update};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -62,5 +62,9 @@ pub fn settings_save(input: Value) -> Result<(), Value> {
 /// Stops the center and starts it again (it reads the config at start). Not on the main thread: stopping can take seconds.
 #[tauri::command]
 pub async fn center_restart(app: AppHandle) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || center::restart(&app)).await.map_err(|e| e.to_string())?
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || center::restart(&handle)).await.map_err(|e| e.to_string())??;
+    // The center that came up may be another version (the app on the disk was replaced meanwhile).
+    update::learn_center_version(&app);
+    Ok(())
 }

@@ -1,0 +1,313 @@
+//! "Update the center" (docs/design/center-update-button.md): what the menu bar, the confirmation window and the socket share.
+//!
+//! `Updater` holds the result of the last look at GitHub and knows whether an update runs. It asks GitHub only in
+//! `check`, and replaces nothing itself: `start` copies the updater out of the app and starts it (`update_run.rs`). One
+//! update at a time. How it went is in `status.json`, also for the app that comes up after the replacement.
+
+use crate::update_release::{self, Latest, Version};
+use crate::update_run::{self, Phase, Run};
+use crate::{center_query, clock, log, tray, update_socket};
+use serde_json::{json, Value};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+/// How long `start` waits for the updater's first report, so that a client that asks right after it sees this run.
+const FIRST_REPORT: Duration = Duration::from_secs(3);
+
+/// The last look at GitHub.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Checked {
+    pub at: i64,
+    /// The error is the reason for the user: not reached, not readable, or a newer release that cannot be installed.
+    pub result: Result<Latest, String>,
+}
+
+/// Why an update was not started: the `code` and the `message` of the socket's answer.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub message: String,
+}
+
+fn refuse(code: &'static str, message: impl Into<String>) -> Refusal {
+    Refusal { code, message: message.into() }
+}
+
+#[derive(Default)]
+struct State {
+    /// The version of the running center, as it last said itself.
+    center: Option<Version>,
+    checked: Option<Checked>,
+    checking: bool,
+    /// The updater this app started runs (or is being started).
+    helper: bool,
+    /// `status.json` as it was before the last start: as long as it is unchanged, it is about an earlier run.
+    before: Option<Option<String>>,
+    /// The updater ended without a report.
+    helper_error: Option<String>,
+}
+
+/// Everything the texts of the menu and the window are made from.
+#[derive(Debug, Clone)]
+pub struct Snapshot {
+    pub app: Version,
+    pub center: Option<Version>,
+    pub checked: Option<Checked>,
+    pub checking: bool,
+    pub busy: bool,
+    pub run: Option<Run>,
+    pub helper_error: Option<String>,
+}
+
+impl Snapshot {
+    /// Whether `version` is newer than what is in use here: the app, or the center when that is an older one.
+    fn is_newer(&self, version: Version) -> bool {
+        version > self.app || self.center.is_some_and(|c| version > c)
+    }
+
+    /// The release the last look found, when it is newer.
+    pub fn newer(&self) -> Option<&Latest> {
+        self.checked.as_ref().and_then(|c| c.result.as_ref().ok()).filter(|l| self.is_newer(l.version))
+    }
+}
+
+type Fetch = Box<dyn Fn() -> Result<String, String> + Send + Sync>;
+
+pub struct Updater {
+    app_version: Version,
+    dir: PathBuf,
+    /// The updater inside the app.
+    script: PathBuf,
+    /// The answer of GitHub.
+    fetch: Fetch,
+    /// Called (without the lock) after every change.
+    changed: Box<dyn Fn() + Send + Sync>,
+    state: Mutex<State>,
+    check_done: Condvar,
+}
+
+impl Updater {
+    pub fn new(app_version: Version, dir: PathBuf, script: PathBuf, fetch: Fetch, changed: Box<dyn Fn() + Send + Sync>) -> Self {
+        Updater { app_version, dir, script, fetch, changed, state: Mutex::default(), check_done: Condvar::new() }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn status_text(&self) -> Option<String> {
+        fs::read_to_string(self.dir.join(update_run::STATUS_NAME)).ok()
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot_of(&self.lock())
+    }
+
+    fn snapshot_of(&self, s: &State) -> Snapshot {
+        let text = self.status_text();
+        // The report of the run before is not the one of the run that just started (or that never reported).
+        let stale = s.before.as_ref().is_some_and(|before| *before == text);
+        let run = text.filter(|_| !stale).and_then(|t| update_run::parse_run(&t, update_run::pid_alive));
+        Snapshot {
+            app: self.app_version,
+            center: s.center,
+            checked: s.checked.clone(),
+            checking: s.checking,
+            busy: s.helper || run.as_ref().is_some_and(|r| r.phase == Phase::Running),
+            run,
+            helper_error: s.helper_error.clone(),
+        }
+    }
+
+    pub fn set_center_version(&self, version: Version) {
+        self.lock().center = Some(version);
+        (self.changed)();
+    }
+
+    /// Asks GitHub for the latest release. A call during another one waits for that one's result.
+    pub fn check(&self) -> Result<(), String> {
+        let mut s = self.lock();
+        if s.checking {
+            s = self.check_done.wait_while(s, |s| s.checking).unwrap_or_else(|e| e.into_inner());
+        } else {
+            s.checking = true;
+            drop(s);
+            (self.changed)();
+            let mut result = (self.fetch)().and_then(|body| update_release::parse_latest(&body));
+            s = self.lock();
+            // A newer release that cannot be installed is nothing to offer.
+            if let Ok(Latest { version, dmg: Err(why) }) = &result {
+                if self.snapshot_of(&s).is_newer(*version) {
+                    result = Err(why.clone());
+                }
+            }
+            s.checked = Some(Checked { at: clock::now(), result });
+            s.checking = false;
+            self.check_done.notify_all();
+        }
+        let result = s.checked.as_ref().map_or(Ok(()), |c| c.result.as_ref().map(|_| ()).map_err(Clone::clone));
+        drop(s);
+        (self.changed)();
+        result
+    }
+
+    /// Starts the update to `version`, which must be the one the last look found (the one the user saw).
+    /// `working` are the names of the sessions at work, for the record of the run.
+    pub fn start(self: &Arc<Self>, version: &str, working: &[String]) -> Result<(), Refusal> {
+        let mut s = self.lock();
+        let now = self.snapshot_of(&s);
+        if now.busy {
+            return Err(refuse("busy", "更新の途中。終わるまで、次は始められない"));
+        }
+        let latest = match &now.checked {
+            None => return Err(refuse("not_checked", "まだ「更新を確認」をしていない")),
+            Some(Checked { result: Err(why), .. }) => return Err(refuse("not_checked", format!("最後の「更新を確認」が通っていない: {why}"))),
+            Some(Checked { result: Ok(latest), .. }) => latest,
+        };
+        if latest.version.to_string() != version {
+            return Err(refuse("version_mismatch", format!("確かめた版（{version}）と、確認で見つけた版（{}）が違う", latest.version)));
+        }
+        if !now.is_newer(latest.version) {
+            return Err(refuse("not_newer", format!("{version} は、今の版より新しくない")));
+        }
+        let dmg = latest.dmg.clone().map_err(|why| refuse("failed", why))?;
+        let args = update_run::script_args(latest.version, &dmg, working);
+        // From here on this is the one update: set before the lock is given back.
+        let before = self.status_text();
+        s.helper = true;
+        s.before = Some(before.clone());
+        s.helper_error = None;
+        drop(s);
+
+        let child = update_run::copy_script(&self.script, &self.dir)
+            .map_err(|e| format!("入れ替え役（{}）を写せない: {e}", update_run::SCRIPT_NAME))
+            .and_then(|copy| update_run::launch(&copy, &args).map_err(|e| format!("入れ替え役を起動できない: {e}")));
+        let mut child = match child {
+            Ok(c) => c,
+            Err(why) => {
+                self.helper_ended(Some(why.clone()));
+                return Err(refuse("failed", why));
+            }
+        };
+        log::line(&format!("center の更新を始めた: {} → {version}（入れ替え役の pid={}）", now.app, child.id()));
+        // Waited for: an ended child that nobody waits for keeps its pid and would look alive.
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let end = child.wait().map(|s| s.to_string()).unwrap_or_else(|e| e.to_string());
+            log::line(&format!("center の更新の入れ替え役が終わった: {end}"));
+            let silent = me.lock().before == Some(me.status_text());
+            me.helper_ended(silent.then(|| format!("入れ替え役が、結果を書かずに終わった（{end}）")));
+        });
+        self.follow();
+
+        let end = Instant::now() + FIRST_REPORT;
+        while Instant::now() < end && self.status_text() == before {
+            if let Some(why) = self.lock().helper_error.clone() {
+                return Err(refuse("failed", why));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    fn helper_ended(&self, error: Option<String>) {
+        let mut s = self.lock();
+        s.helper = false;
+        if let Some(why) = &error {
+            log::line(&format!("center を更新できない: {why}"));
+        }
+        s.helper_error = error;
+        drop(s);
+        (self.changed)();
+    }
+
+    /// Reports the changes of a running update until it ends. Also at the start of the app: the updater that replaced
+    /// the app before is still checking this one.
+    pub fn follow(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || loop {
+            let busy = me.snapshot().busy;
+            (me.changed)();
+            if !busy {
+                return;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        });
+    }
+
+    /// The answer of the socket to `status`.
+    pub fn status(&self) -> Value {
+        let s = self.snapshot();
+        let found = s.checked.as_ref().and_then(|c| c.result.as_ref().ok().map(|l| (l.version.to_string(), clock::iso8601(c.at))));
+        let (latest, at) = found.unzip();
+        json!({
+            "appVersion": s.app.to_string(),
+            "latestVersion": latest,
+            "checkedAt": at,
+            "checking": s.checking,
+            "run": s.run.map(|r| r.raw),
+        })
+    }
+}
+
+/// Makes the `Updater` of the app and puts it into the app's state (`of`).
+pub fn setup(app: &AppHandle) -> Result<(), String> {
+    let version = env!("CARGO_PKG_VERSION");
+    let version = Version::parse(version).ok_or_else(|| format!("app の版を読めない: {version}"))?;
+    let script = app.path().resource_dir().map_err(|e| e.to_string())?.join(update_run::SCRIPT_NAME);
+    let handle = app.clone();
+    app.manage(Arc::new(Updater::new(
+        version,
+        log::state_dir().join(update_run::DIR_NAME),
+        script,
+        Box::new(|| update_release::fetch(update_release::LATEST_URL)),
+        Box::new(move || tray::refresh(&handle)),
+    )));
+    Ok(())
+}
+
+/// The `Updater` of the app (`None`: `setup` failed, there is no update here).
+pub fn of(app: &AppHandle) -> Option<Arc<Updater>> {
+    app.try_state::<Arc<Updater>>().map(|u| u.inner().clone())
+}
+
+/// Once the app keeps the center: opens the socket, and shows the end of the update that brought this app.
+pub fn begin(app: &AppHandle) {
+    let Some(updater) = of(app) else { return };
+    update_socket::open(updater.dir.clone(), updater.clone());
+    updater.follow();
+    learn_center_version(app);
+}
+
+/// Asks the center that was just started for its version, until it answers (its start takes some seconds).
+pub fn learn_center_version(app: &AppHandle) {
+    let Some(updater) = of(app) else { return };
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_secs(2));
+            match center_query::ask() {
+                Ok(info) => return updater.set_center_version(info.version),
+                Err(why) => last = why,
+            }
+        }
+        log::line(&format!("center の版を確かめられない: {last}"));
+    });
+}
+
+/// The menu's "更新を確認".
+pub fn check_from_menu(app: &AppHandle) {
+    let Some(updater) = of(app) else { return };
+    std::thread::spawn(move || {
+        if let Ok(info) = center_query::ask() {
+            updater.set_center_version(info.version);
+        }
+        match updater.check() {
+            Ok(()) => log::line("更新を確認した"),
+            Err(why) => log::line(&format!("更新を確認できない: {why}")),
+        }
+    });
+}
