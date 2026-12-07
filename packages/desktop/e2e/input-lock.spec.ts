@@ -67,9 +67,11 @@ test("held input: the band shows, nothing typed goes out, and nothing is kept fo
   await lock(page, false);
   await expect(band(page)).toHaveCount(0);
   await page.keyboard.type("after");
-  await expect.poll(() => typed(page)).toBe("after");
+  // the screen may send "after" as more than one input message (typed() joins them with "|"): what matters is that every character arrived, in order
+  const joined = async () => (await typed(page)).replaceAll("|", "");
+  await expect.poll(joined).toBe("after");
   await settle(page);
-  expect(await typed(page)).toBe("after");
+  expect(await joined()).toBe("after");
   expect(await mock(page, (m) => m.refusedInputs.length)).toBe(0);
   // output and selection of the terminal are untouched while held: output still shows
   await lock(page, true);

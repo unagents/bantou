@@ -54,6 +54,13 @@ export interface LaunchInput {
   host: AgentHost;
 }
 
+/**
+ * 部品の止め方。既定（省略）は今の claude と同じ（wrapper の stop メッセージ = SIGTERM → 猶予 → SIGKILL）。
+ * close-pty = 部品自身の終了の入力（codex の `/quit`）を端末へ書いて待ち、終わらなかった時だけ signal へ進む。
+ * （codex は process へ signal を送ると、裏の command が孤児で残る。pty を閉じる・`/quit` では一緒に止まる。）
+ */
+export type StopStrategy = { kind: "signal" } | { kind: "close-pty"; quitInput: string; quitGraceMs: number };
+
 export interface LaunchPlan {
   command: string;
   args: string[];
@@ -62,6 +69,8 @@ export interface LaunchPlan {
   cleanup?: () => Promise<void>;
   /** status・log に出す形（secret と本文を伏せた argv）。 */
   display: string[];
+  /** 止め方。省略 = signal（claude の今の止め方）。 */
+  stop?: StopStrategy;
   /** 渡せない理由（本文は入れない）。あれば起動せず error にする。 */
   refuse?: string;
 }

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { access, stat } from "node:fs/promises";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { delimiter, isAbsolute, join } from "node:path";
 import type { Logger } from "./log.js";
 
 /** claude 実行ファイルをどこから決めたか。 */
@@ -51,6 +51,30 @@ export const claudeFallbackPaths = (home: string): string[] => [
   "/opt/homebrew/bin/claude",
 ];
 
+/** login shell の `command -v <name>` で絶対 path を探す（agent の実行 file の探し方の共用部品。名前だけ替えて使う）。見つからなければ null。 */
+export async function findViaLoginShell(name: string, deps: ClaudeResolveDeps, log: Logger): Promise<string | null> {
+  const shell = deps.env.SHELL || "/bin/sh";
+  try {
+    const out = await deps.exec(shell, ["-lc", `command -v ${name}`], LOGIN_SHELL_TIMEOUT_MS);
+    const last = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop();
+    if (last && isAbsolute(last) && (await deps.isExecutable(last))) return last;
+    log(`login shell の解決結果が使えない: name=${name} shell=${shell} out=${JSON.stringify(last ?? "")}`);
+  } catch (e) {
+    log(`login shell での解決に失敗: name=${name} shell=${shell} ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return null;
+}
+
+/** PATH（deps.env.PATH）の中から、実行できる <name> の絶対 path を探す。 */
+export async function findInPath(name: string, deps: ClaudeResolveDeps): Promise<string | null> {
+  for (const dir of (deps.env.PATH ?? "").split(delimiter)) {
+    if (!dir || !isAbsolute(dir)) continue;
+    const p = join(dir, name);
+    if (await deps.isExecutable(p)) return p;
+  }
+  return null;
+}
+
 /**
  * claude 実行ファイルを決める。優先順: config > login shell の `command -v claude` > 既知パス > PATH 任せの `claude`。
  * config 指定時は検証せずそのまま使う。
@@ -66,15 +90,8 @@ export async function resolveClaude(
   };
   if (configured !== undefined) return done({ path: configured, source: "config" });
 
-  const shell = deps.env.SHELL || "/bin/sh";
-  try {
-    const out = await deps.exec(shell, ["-lc", "command -v claude"], LOGIN_SHELL_TIMEOUT_MS);
-    const last = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop();
-    if (last && isAbsolute(last) && (await deps.isExecutable(last))) return done({ path: last, source: "login-shell" });
-    log(`login shell の解決結果が使えない: shell=${shell} out=${JSON.stringify(last ?? "")}`);
-  } catch (e) {
-    log(`login shell での解決に失敗: shell=${shell} ${e instanceof Error ? e.message : String(e)}`);
-  }
+  const found = await findViaLoginShell("claude", deps, log);
+  if (found) return done({ path: found, source: "login-shell" });
 
   for (const p of claudeFallbackPaths(deps.home)) {
     if (await deps.isExecutable(p)) return done({ path: p, source: "fallback-path" });
