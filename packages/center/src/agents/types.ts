@@ -89,6 +89,9 @@ export interface UsageLimit {
   resetsAt: string | null;
 }
 
+/** 本体が使う turn の error の種類。 */
+export type ErrorClass = "usage-limit" | "auth" | "other";
+
 /** 部品が出す正規化 event。at は発火時刻（ms）。同じ session で at が戻る event は作業状態に反映しない。at-least-once で、冪等に扱う。 */
 export type AgentEvent =
   /** 入力を受けられる（対話の画面が出た）。遠隔の URL の有無とは別。 */
@@ -98,7 +101,22 @@ export type AgentEvent =
   | { type: "conversation"; at: number; conversationId: string }
   /** user = 利用者の発言で始まった turn（本文は要る機能（外部記憶）だけが読む。log・status・画面に出さない）。 */
   | { type: "turn-started"; at: number; user?: { text?: string; promptId?: string } }
-  | { type: "turn-ended"; at: number; outcome: "complete" | "aborted" | "error"; lastMessage: string | null; promptId?: string; /** outcome が error の時だけ。 */ errorKind?: string }
+  /**
+   * 利用者の発言の本文が、turn-started より後に分かった（codex。記録の発言の行は turn の始まりの後に届く）。本文は外部記憶とリセッションの「利用者の発言か」の判定だけが読む。
+   * 本文が turn-started と同時に分かる部品（claude）は、turn-started.user に入れ、これは出さない。同じ発言に両方は出さない。
+   */
+  | { type: "user-message"; at: number; text: string; promptId?: string }
+  | {
+      type: "turn-ended";
+      at: number;
+      outcome: "complete" | "aborted" | "error";
+      lastMessage: string | null;
+      promptId?: string;
+      /** outcome が error の時だけ。元の名前（log 用。claude の hook の error、codex の codex_error_info の名前）。 */
+      errorKind?: string;
+      /** outcome が error の時、本体が使う種類（利用の上限・認証・その他）。部品が写す。無ければ本体は「その他」と見る（claude は今のまま errorKind だけ）。 */
+      errorClass?: ErrorClass;
+    }
   /** 待機中と分かった（turn の終わりではない。turn の終わりを待つ機能は動かさない）。 */
   | { type: "idle"; at: number }
   | { type: "awaiting-user"; at: number; kind: "permission" | "question" | "plan" | "unknown" }
@@ -113,8 +131,31 @@ export type AgentEvent =
   | { type: "prompt-delivered"; at: number }
   | { type: "login-required"; at: number; reason: "not-logged-in" | "expired" | "keychain-locked" }
   | { type: "screen-block"; at: number; kind: "trust" | "update" | "workdir" | "model-intro" | "consent" | "unknown"; id?: string }
+  /** 止まっていた画面（screen-block）が閉じた。kind・id は閉じた screen-block と同じ。 */
+  | { type: "screen-block-closed"; at: number; kind: "trust" | "update" | "workdir" | "model-intro" | "consent" | "unknown"; id?: string }
+  /**
+   * 作業状態が分からなくなった（読み手が端末と記録の食い違いを解けない）。待機中と言わない。reducer は状態を unknown にする。
+   * 次の ready・turn-started・turn-ended・idle・awaiting-user で、また分かる。reason は log 用（本文を入れない）。
+   */
+  | { type: "unknown"; at: number; reason?: string }
   /** 状態を変えない通知が来た印。順序の印と「何か来た」だけを進める（claude の subagent 内の hook など）。 */
   | { type: "alive"; at: number };
+
+/** 端末の出力と画面以外の信号の読み手の組。会話の id などを分け合うので、起動ごとに組で作る。 */
+export interface AgentSignals {
+  screen: ScreenReader;
+  source: SignalSource;
+  /**
+   * 読み手の最新の状態に追いつく（記録を今すぐ読む）。送信・知らせの直前に呼び、その後で状態を読み直す。必要の無い部品（claude）は no-op。
+   * 端末は文を送った後に状態を変えるのでなく、直前の変化（計画の後の選択など）が記録の読みより先に端末に出ている事がある。
+   */
+  refresh(): Promise<void>;
+  /** 知らせが会話に届いた事を、記録の利用者の発言の行で確かめる（持たない部品は省く）。begin = 入れる前の同じ文の行の数、confirm = それより後に出たか。 */
+  messages?: {
+    begin(conversationId: string, text: string): Promise<number>;
+    confirm(conversationId: string, text: string, since: number, timeoutMs: number): Promise<boolean>;
+  };
+}
 
 /** 端末の出力を読む。状態を持つ（文言が chunk をまたぐ）。起動ごとに 1 つ。投げない（読めなければ event を出さない）。 */
 export interface ScreenReader {
@@ -125,7 +166,7 @@ export interface ScreenReader {
 /** 画面以外の信号（記録 file の読み・hook の POST）。投げない。読めない間は「まだ」として再試行し、永続の失敗は log に 1 回だけ出して event を出さない（状態は不明）。 */
 export interface SignalSource {
   /** 起動の直後に呼ぶ。以後 onEvent で event を出す。 */
-  start(ctx: { session: string; cwd: string; home: AgentHome; launchedAt: number; conversationId?: string; onEvent: (e: AgentEvent) => void }): void;
+  start(ctx: { session: string; cwd: string; home: AgentHome; launchedAt: number; conversationId?: string; /** 1 回の通知で出た event を、1 つのまとまりで渡す（間に状態を見せない）。 */ onEvents: (events: readonly AgentEvent[]) => void }): void;
   /** hook を使う部品の受け口。使わない部品は no-op。壊れた本文は捨てる。 */
   ingest(kind: "hook" | "status-line", body: unknown): void;
   /** 冪等。 */
@@ -154,7 +195,11 @@ export type NoticeResult =
 export interface NoticeSession {
   /** session の process が動いている（止まっている・眠っている = false。この時は入れず center が預かる）。 */
   running: boolean;
-  /** 本体の作業状態（呼ぶ直前に読み直した物）。 */
+  /** その session の今の起動の読み手（createSignals の結果）。入れる前に refresh し、届いた事の確かめ（messages）に使う。 */
+  signals?: AgentSignals;
+  /** 読み手の最新の状態に追いつく。signals が無い時の代わり（test 用）。入れる直前に呼ぶ。 */
+  refresh?(): Promise<void>;
+  /** 本体の作業状態（refresh の後に読み直した物）。 */
   state(): SessionActivity;
   /** 最初の turn が始まった後か。 */
   firstTurnStarted: boolean;
@@ -174,14 +219,16 @@ export interface InteractiveAgentAdapter {
   /** 起動・再起動・resume のたびに呼ぶ。投げない（渡せない物は plan.refuse に理由を入れる）。 */
   buildLaunch(input: LaunchInput, exe: { path: string }, baseEnv: NodeJS.ProcessEnv): Promise<LaunchPlan>;
 
-  /** 起動のたびに 1 つ作る。 */
-  createScreenReader(): ScreenReader;
-  /** 起動のたびに 1 つ作る。 */
-  createSignalSource(host: AgentHost): SignalSource;
+  /**
+   * 端末の読み手と画面以外の読み手を、組で作る（起動のたびに 1 組）。prompt = 起動の時に渡した指示（記録に同じ発言が出たら prompt-delivered を出す部品がある）。
+   * 読み手の event は、本体が AgentEventHub に渡し、reducer が作業状態にする。
+   */
+  createSignals(host: AgentHost, opts?: { prompt?: string }): AgentSignals;
 
   /**
    * 端末へ文を送る手順を返す。呼ぶ側が state（本体の作業状態）を渡す。
-   * needs-input（許可待ち）と unknown の時は send: false を返せる（送ると許可の返事になる部品がある）。送れなければ呼ぶ側は書かない。
+   * needs-input（許可待ち・質問・計画の後の選択など、入力待ちのどの種類でも）と unknown の時は send: false を返せる（送ると許可の返事になる部品がある）。送れなければ呼ぶ側は書かない。
+   * 呼ぶ側は、先に AgentSignals.refresh() を待ち、その後の state を渡す。
    */
   sendText(text: string, state: SessionActivity): SendDecision;
 

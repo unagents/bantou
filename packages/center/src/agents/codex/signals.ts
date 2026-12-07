@@ -3,7 +3,7 @@
  * 端末の題名で会話の id を知り、記録の file 名との前方一致で結ぶ。どちらかが読めない時は、待機中と言わずに「分からない」にする。
  */
 import { join } from "node:path";
-import type { AgentEvent, AgentHost, ScreenReader, SignalSource } from "../types.js";
+import type { AgentEvent, AgentHost, AgentSignals, SignalSource } from "../types.js";
 import { createCodexMerge, type UnknownReason } from "./merge.js";
 import { createOscScanner, parseCodexOsc } from "./osc.js";
 import { createRolloutTail, findRollout, readFirstLine, type RolloutFile, type RolloutTail } from "./rollout-file.js";
@@ -25,21 +25,20 @@ export interface CodexSignalsOptions {
   host: Pick<AgentHost, "log">;
   /** 起動の時に渡した指示。記録に同じ発言が出たら prompt-delivered を 1 回出す。 */
   prompt?: string;
-  /** 作業状態が分からなくなった。受け手は、持っている作業状態を捨てて不明にする。次の turn-started・turn-ended・awaiting-user で、また分かる。 */
-  onUnknown?: (at: number, reason: UnknownReason) => void;
-  /**
-   * 記録から来た event を、1 回に出た分ずつまとめて受ける。渡すと ctx.onEvent は呼ばない。
-   * turn が終わっても返事を待つ画面が残る時は [turn-ended, awaiting-user] のように続けて出る。1 つずつ反映すると、間に待機中が見える。
-   */
-  onEvents?: (events: AgentEvent[]) => void;
   now?: () => number;
   intervalMs?: number;
 }
 
-export interface CodexSignals {
-  screen: ScreenReader;
-  source: SignalSource;
-  /** 記録を今すぐ 1 回読む（test 用。start の後は間隔ごとに自分で読む）。 */
+/** 端末と記録の読み手の組。作業状態が分からなくなった時は、unknown event を出す。 */
+export interface CodexSignals extends AgentSignals {
+  /** 会話の記録の利用者の発言の行で、知らせが届いた事を確かめる（notice.ts の begin・confirm）。 */
+  messages: {
+    /** 今ある同じ文の行の数（記録を読み直してから数える）。 */
+    begin(conversationId: string, text: string): Promise<number>;
+    /** since より後に同じ文の行が出たら true。timeoutMs までに出なければ false（0 = 今ある分だけ）。 */
+    confirm(conversationId: string, text: string, since: number, timeoutMs: number): Promise<boolean>;
+  };
+  /** 記録を今すぐ 1 回読む（start の後は間隔ごとに自分で読む）。送信の直前と test が呼ぶ。refresh と同じ。 */
   poll(): Promise<void>;
 }
 
@@ -77,10 +76,17 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   let logged = false;
   let scan: { want: string; at: number; retried: boolean } | null = null;
 
+  // 1 回の読みで出た event は、1 つのまとまりで渡す（turn の終わりと入力待ちの間に、待機中が見えない）
+  const batch: AgentEvent[] = [];
+  const userRows = new Map<string, number>(); // 会話の id + 文 → 記録に出た利用者の発言の行の数
+  const rowKey = (id: string, text: string): string => `${id}\n${text.trim()}`;
+  const waiters = new Set<() => void>();
   const emit = (events: AgentEvent[]): void => {
-    if (!ctx || events.length === 0) return;
-    if (opts.onEvents) opts.onEvents(events);
-    else for (const e of events) ctx?.onEvent(e); // 受け手が途中で stop する事がある
+    batch.push(...events);
+  };
+  const flush = (mine: Context): void => {
+    const out = batch.splice(0);
+    if (ctx === mine && out.length > 0) mine.onEvents(out);
   };
   const followedBy = (idPrefix: string): Followed | undefined => [...(current ? [current] : []), ...others.values()].find((f) => f.id.startsWith(idPrefix));
   const follow = (id: string, subagent: boolean, file: RolloutFile | null, since: number, now: number): Followed => ({
@@ -126,7 +132,12 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
         ledger.apply(f.id, fact);
         if (fact.type === "subagents") for (const id of fact.ids) touchSubagent(id, fact.starts, mine.launchedAt, now);
         if (f !== current) continue;
+        if (fact.type === "user-message") {
+          const k = rowKey(f.id, fact.text);
+          userRows.set(k, (userRows.get(k) ?? 0) + 1);
+        }
         if (fact.type === "plan") planned = true;
+        if (fact.type === "user-message" && f.thread.turnOpen) emit(merge.record({ type: "user-message", at: now, text: fact.text }));
         if (fact.type === "user-message" && !delivered && opts.prompt !== undefined && fact.text.trim() === opts.prompt.trim()) {
           delivered = true;
           emit(merge.record({ type: "prompt-delivered", at: now }));
@@ -203,6 +214,14 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   const pollOnce = async (): Promise<void> => {
     const mine = ctx;
     if (!mine) return;
+    try {
+      await pollBody(mine);
+    } finally {
+      flush(mine);
+      for (const w of [...waiters]) w();
+    }
+  };
+  const pollBody = async (mine: Context): Promise<void> => {
     await attach(mine, clock());
     if (current && ctx === mine) await read(current, mine, clock());
     if (ctx === mine) await readOthers(mine, clock());
@@ -214,7 +233,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
     if (!reason) return;
     if (!logged) opts.host.log(`codex の作業状態を読めない（${reason === "no-turn" ? "端末は作業中だが、会話の記録に turn が無い" : "端末は終わっているが、会話の記録の turn が終わらない"}）`);
     logged = true;
-    opts.onUnknown?.(now, reason);
+    emit(merge.unknown(now, reason));
   };
   const poll = (): Promise<void> => (running = running.then(pollOnce).catch(() => {})); // 重ねて読まない
 
@@ -223,7 +242,35 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
     timer.unref();
   };
 
+  const messages: CodexSignals["messages"] = {
+    async begin(id, text) {
+      await poll();
+      return userRows.get(rowKey(id, text)) ?? 0;
+    },
+    async confirm(id, text, since, timeoutMs) {
+      const done = (): boolean => (userRows.get(rowKey(id, text)) ?? 0) > since;
+      await poll();
+      if (done()) return true;
+      if (timeoutMs <= 0 || !ctx) return false;
+      return new Promise<boolean>((resolve) => {
+        const finish = (ok: boolean): void => {
+          clearTimeout(timer);
+          waiters.delete(check);
+          resolve(ok);
+        };
+        const check = (): void => {
+          if (done()) finish(true);
+          else if (!ctx) finish(false);
+        };
+        const timer = setTimeout(() => finish(false), timeoutMs); // stop() で必ず終わるので、unref しない
+        waiters.add(check);
+      });
+    },
+  };
+
   return {
+    messages,
+    refresh: () => poll(),
     screen: {
       feed({ raw }, now) {
         const out: AgentEvent[] = [];
@@ -245,6 +292,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
       ingest() {}, // hook を使わない
       stop() {
         ctx = null;
+        for (const w of [...waiters]) w();
         if (timer) clearTimeout(timer);
         timer = null;
       },

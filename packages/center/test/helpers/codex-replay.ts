@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { reduceActivity, viewOf, type ActivityState } from "../../src/agents/activity.js";
 import { createCodexSignals } from "../../src/agents/codex/signals.js";
-import type { AgentEvent } from "../../src/agents/types.js";
+import { codexSendText } from "../../src/agents/codex/notice.js";
+import { createAgentEventHub } from "../../src/agents/events-hub.js";
+import type { AgentEvent, AgentHost, AgentSignals } from "../../src/agents/types.js";
 
 /** 実物の codex から取り、中身を置き換えた材料（test/fixtures/codex/README.md）。 */
 export interface CodexScene {
@@ -36,6 +38,12 @@ export function brief(e: AgentEvent): string {
       return `usage ${e.usedTokens}/${e.windowTokens} ${e.percent}%`;
     case "screen-block":
       return `screen-block ${e.kind} ${e.id}`;
+    case "screen-block-closed":
+      return `screen-block-closed ${e.kind} ${e.id}`;
+    case "unknown":
+      return `unknown ${e.reason}`;
+    case "user-message":
+      return "user-message";
     default:
       return e.type;
   }
@@ -56,6 +64,10 @@ export interface ReplayOptions {
   line?: (line: Record<string, unknown>) => string | null;
   /** 端末の byte を変える。 */
   tty?: (s: string) => string;
+  /** 読み手の作り方（既定は createCodexSignals。adapter 経由を確かめる時に渡す）。 */
+  make?: (host: AgentHost, prompt: string | undefined, now: () => number) => AgentSignals;
+  /** 各 step の後に、読み手を最新にして（refresh）送れるかを確かめて控える。 */
+  probeSend?: boolean;
 }
 
 export interface Replayed {
@@ -66,6 +78,8 @@ export interface Replayed {
   activity: string[];
   background: ReturnType<typeof viewOf>["background"];
   logs: string[];
+  /** probeSend の時、各 step の後の「作業状態:送れる(y)・送れない(n)」。 */
+  probes: string[];
 }
 
 /** 材料を、取った時の時刻の順に流す。時計は材料の時刻で、実際には待たない。 */
@@ -81,24 +95,18 @@ export async function replay(scene: CodexScene, opts: ReplayOptions = {}): Promi
     const a = viewOf(state).activity;
     if (activity.at(-1) !== a) activity.push(a);
   };
-  const onEvents = (es: AgentEvent[]): void => {
+  const hub = createAgentEventHub();
+  hub.subscribe((_session, es) => {
     events.push(...es);
     briefs.push(...es.map(brief));
     state = reduceActivity(state, es, clock).state;
     note();
-  };
-  const signals = createCodexSignals({
-    host: { log: (m) => logs.push(m) },
-    now: () => clock,
-    intervalMs: 2 ** 30,
-    onEvents,
-    ...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}),
-    onUnknown: (_at, reason) => {
-      briefs.push(`unknown ${reason}`);
-      state = null;
-      note();
-    },
   });
+  const onEvents = (es: readonly AgentEvent[]): void => hub.publish("s", es);
+  const probes: string[] = [];
+  const host: AgentHost = { hookUrl: () => null, log: (m) => logs.push(m) };
+  const signals: AgentSignals =
+    opts.make?.(host, opts.prompt, () => clock) ?? createCodexSignals({ host, now: () => clock, intervalMs: 2 ** 30, ...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}) });
 
   type Step = { at: number; run: () => void | Promise<void> };
   const steps: Step[] = [];
@@ -125,18 +133,23 @@ export async function replay(scene: CodexScene, opts: ReplayOptions = {}): Promi
     }
   }
   const last = Math.max(scene.launchedAt, ...steps.map((s) => s.at)) + 8000;
-  for (let t = scene.launchedAt + (opts.phase ?? 0); t <= last; t += 200) steps.push({ at: t, run: () => signals.poll() });
+  for (let t = scene.launchedAt + (opts.phase ?? 0); t <= last; t += 200) steps.push({ at: t, run: () => signals.refresh() });
   steps.sort((a, b) => a.at - b.at);
 
   try {
-    signals.source.start({ session: "s", cwd: "/work", home: { id: "default", env: {}, dir: home }, launchedAt: scene.launchedAt, ...(opts.conversationId !== undefined ? { conversationId: opts.conversationId } : {}), onEvent: () => assert.fail("onEvents を渡した時は呼ばない") });
+    signals.source.start({ session: "s", cwd: "/work", home: { id: "default", env: {}, dir: home }, launchedAt: scene.launchedAt, ...(opts.conversationId !== undefined ? { conversationId: opts.conversationId } : {}), onEvents });
     for (const s of steps) {
       clock = Math.max(clock, s.at);
       await s.run();
+      if (opts.probeSend) {
+        await signals.refresh();
+        const a = viewOf(state).activity;
+        probes.push(`${a}:${codexSendText("x", a).send ? "y" : "n"}`);
+      }
     }
   } finally {
     signals.source.stop();
     rmSync(home, { recursive: true, force: true });
   }
-  return { events, briefs, activity, background: viewOf(state).background, logs };
+  return { events, briefs, probes, activity, background: viewOf(state).background, logs };
 }

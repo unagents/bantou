@@ -3,7 +3,7 @@
  * 記録の形は codex が安定を約束していない（0.174.0 で確かめた）。知らない行・欠けた項目・壊れた JSON は null にして、投げない。
  * 会話の本文は、最後の応答と、渡した指示の照合にだけ使う。log・保存に出さない。
  */
-import type { AgentEvent, UsageLimit } from "../types.js";
+import type { AgentEvent, ErrorClass, UsageLimit } from "../types.js";
 
 type Obj = Record<string, unknown>;
 
@@ -55,6 +55,14 @@ function errorKindOf(error: Obj): string {
   if (!entry) return "unknown";
   const code = num(obj(entry[1])?.http_status_code);
   return code === null ? entry[0] : `${entry[0]}:${code}`;
+}
+
+/** errorKindOf の名前を、本体が使う種類にする（利用の上限・認証・その他）。知らない名前は other（元の名前は errorKind に残る）。 */
+export function errorClassOf(kind: string): ErrorClass {
+  const [name, code] = kind.split(":");
+  if (name === "usage_limit_exceeded") return "usage-limit";
+  if (name === "unauthorized" || code === "401" || code === "403") return "auth";
+  return "other";
 }
 
 function limitsOf(v: unknown): UsageLimit[] {
@@ -360,7 +368,7 @@ export function createRolloutThread(since: number): RolloutThread {
         if (f.turnId !== null && (f.turnId === lastEnded || (f.turnId === overtaken && turn?.id !== f.turnId))) return none;
         lastEnded = f.turnId;
         turn = null;
-        return { events: [{ type: "turn-ended", at, outcome: f.outcome, lastMessage: f.lastMessage, ...(f.errorKind !== undefined ? { errorKind: f.errorKind } : {}) }], facts: [f] };
+        return { events: [{ type: "turn-ended", at, outcome: f.outcome, lastMessage: f.lastMessage, ...(f.errorKind !== undefined ? { errorKind: f.errorKind, errorClass: errorClassOf(f.errorKind) } : {}) }], facts: [f] };
       }
       return { events: [], facts: [f] };
     },

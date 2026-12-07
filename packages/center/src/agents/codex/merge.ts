@@ -32,6 +32,8 @@ export interface CodexMerge {
   background(count: { subagents: number | null; tasks: number | null }, now: number): AgentEvent[];
   /** 記録を読む会話が決まった・別の会話に移った。to = 移った先の今（前に読んでいた会話に戻った時）。 */
   switched(conversationId: string, now: number, to: { turnOpen: boolean; usage: AgentEvent | null }): AgentEvent[];
+  /** check が理由を返した時に、その event にする。 */
+  unknown(now: number, reason: UnknownReason): AgentEvent[];
   /** 記録を読むたびに呼ぶ。食い違いが続いて作業状態が分からなくなったら、その理由を 1 回返す（入力待ちを出した後は、もう一度）。view = 端末が出している会話が、記録を読んでいる会話か。 */
   check(now: number, view: "same" | "subagent" | "other"): UnknownReason | null;
   /** 端末に作業中と出た turn が、まだ記録に無い（記録は、これから出来るか、別の file に続いている）。分からなくなった後は false。 */
@@ -42,7 +44,7 @@ export function createCodexMerge(): CodexMerge {
   let lastAt = 0;
   let ready = false;
   let root: CodexStatus | null = null; // 会話の画面の状態。null = 出ていない
-  const dialogs = new Set<string>(); // 起動の時の確認
+  const dialogs = new Map<string, ScreenBlockKind>(); // 起動の時の確認
   const blocks = new Map<string, AwaitingKind>(); // 返事を待っている画面（"" = 会話の画面）
   let plan = false;
   let turn = false;
@@ -76,12 +78,15 @@ export function createCodexMerge(): CodexMerge {
   const status = (id: string | null, state: CodexStatus | "clear", kind: string | null, at: number): AgentEvent[] => {
     if (id?.startsWith(STARTUP)) {
       if (state !== "blocked") {
+        const kind = dialogs.get(id);
         dialogs.delete(id);
-        return dialogs.size === 0 && root ? beReady(at) : [];
+        const closed: AgentEvent[] = kind ? [{ type: "screen-block-closed", at, kind, id }] : [];
+        return [...closed, ...(dialogs.size === 0 && root ? beReady(at) : [])];
       }
       if (dialogs.has(id)) return [];
-      dialogs.add(id);
-      return [{ type: "screen-block", at, kind: SCREEN_BLOCKS[id] ?? "unknown", id }];
+      const kind = SCREEN_BLOCKS[id] ?? "unknown";
+      dialogs.set(id, kind);
+      return [{ type: "screen-block", at, kind, id }];
     }
     const out: AgentEvent[] = [];
     if (id === null) {
@@ -153,9 +158,19 @@ export function createCodexMerge(): CodexMerge {
       const planWas = plan;
       plan = false;
       if (to.turnOpen) out.push(...this.record({ type: "turn-started", at }));
-      else if (turn) out.push(...this.record({ type: "turn-ended", at, outcome: "aborted", lastMessage: null })); // 前の会話の turn は裏に回った（裏の作業に数える）
-      else if (planWas && blocks.size === 0 && !lost) out.push({ type: "awaiting-cleared", at });
+      else if (turn) {
+        // 前の会話の turn は裏に回った（裏の作業に数える）。終わりでも中断でもないので、待機中と分かった事だけを知らせる
+        turn = false;
+        turnAt = at;
+        missing = false;
+        held = false;
+        lost = null;
+        out.push({ type: "idle", at }, ...andWaiting(at), ...backgroundEvent(at));
+      } else if (planWas && blocks.size === 0 && !lost) out.push({ type: "awaiting-cleared", at });
       return out;
+    },
+    unknown(now, reason) {
+      return [{ type: "unknown", at: stamp(now), reason }];
     },
     check(now, view) {
       if (blocks.size > 0) return null; // 返事を待っている事は、記録が読めなくても分かっている

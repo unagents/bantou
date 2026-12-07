@@ -42,7 +42,9 @@ export interface CodexNoticeDeps {
   /** `codex queue` を走らせる（CODEX_HOME は home.env で渡す）。投げたら失敗として扱う。 */
   runQueue(args: string[], env: Record<string, string>): Promise<{ code: number }>;
   /** この文の利用者の発言が会話の記録に出たら true。timeoutMs までに出なければ false。記録の読み手が実装する。 */
-  confirm(input: { conversationId: string; text: string; timeoutMs: number }): Promise<boolean>;
+  confirm(input: { conversationId: string; text: string; timeoutMs: number; /** begin が返した印。これより後に出た行だけを見る（同じ文が前にも在る時の取り違えを避ける）。 */ since?: number }): Promise<boolean>;
+  /** 入れる前に呼ぶ。記録に今ある同じ文の数を数えて印にする（confirm の since）。記録の読み手が実装する。 */
+  begin?(input: { conversationId: string; text: string }): Promise<number> | number;
   log(msg: string): void;
   timeoutMs?: number;
 }
@@ -53,9 +55,11 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
     const { session, text, conversationId } = input;
     try {
       if (!session.running) return { queued: false, reason: "not-running" };
-      // 状態は入れる直前に読み直す
+      // 状態は入れる直前に、読み手を最新にしてから読み直す（端末に出た入力待ちの画面を、記録の読みが追い越す前に見落とさない）
+      await session.refresh?.();
       const state = session.state();
       const viaTerminal = conversationId === undefined || !session.firstTurnStarted || (session.afterAbort && state === "idle");
+      const since = conversationId !== undefined && deps.begin ? await deps.begin({ conversationId, text }) : undefined;
       if (viaTerminal) {
         // 最初の turn の前と中断の後は、queue が使えない・始まらない。待機中の時だけ端末へ（許可待ち・作業中・不明は書かない）
         const d = codexSendText(text, state);
@@ -67,7 +71,7 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
       }
       // 端末で送った時は、会話の id が分かるまで記録で確かめられない
       if (conversationId === undefined) return { queued: true, delivered: Promise.resolve(false), recheck: async () => false };
-      const check = (ms: number): Promise<boolean> => deps.confirm({ conversationId, text, timeoutMs: ms }).catch(() => false);
+      const check = (ms: number): Promise<boolean> => deps.confirm({ conversationId, text, timeoutMs: ms, ...(since !== undefined ? { since } : {}) }).catch(() => false);
       return {
         queued: true,
         delivered: check(timeoutMs),

@@ -45,8 +45,8 @@ const SCENES: Record<string, string> = {
   queue: `${START} | usage 1234 | turn-ended complete "short answer" | turn-started | ${PLAIN}`,
   shell: `${START} | usage 1234 | ${PLAIN} | turn-started | turn-ended complete null`,
   quit: `${START} | usage 1234 | ${PLAIN}`,
-  trust: `screen-block trust startup/trust | ${START} | usage 1234 | ${PLAIN}`,
-  update: "screen-block update startup/update | ready | background 0/0",
+  trust: `screen-block trust startup/trust | screen-block-closed trust startup/trust | ${START} | usage 1234 | ${PLAIN}`,
+  update: "screen-block update startup/update | screen-block-closed update startup/update | ready | background 0/0",
   resume: `ready | background 0/0 | conversation A | usage 1234 | turn-started | ${PLAIN}`,
   switch: `${START} | usage 1234 | ${PLAIN} | conversation B | usage null | usage 1234 | turn-started | usage 1034 | usage 1234 | turn-ended complete "turn answer"`,
   "no-login": "",
@@ -54,7 +54,7 @@ const SCENES: Record<string, string> = {
 
 const named = (r: Replayed): string => {
   const ids = [...new Set(r.events.flatMap((e) => (e.type === "conversation" ? [e.conversationId] : [])))];
-  return r.briefs.map((b) => ids.reduce((s, id, i) => s.replace(id, "ABC"[i]!), b).replace(/^usage (\w+)\/.*/, "usage $1")).join(" | ");
+  return r.briefs.filter((b) => b !== "user-message").map((b) => ids.reduce((s, id, i) => s.replace(id, "ABC"[i]!), b).replace(/^usage (\w+)\/.*/, "usage $1")).join(" | ");
 };
 /** b が、a から途中の状態を抜いただけの列か（行き来が増えていない）。 */
 const skips = (a: string[], b: string[]): boolean => {
@@ -231,7 +231,7 @@ test("合わせ方: 起動の確認は screen-block。閉じるまで準備完�
   assert.equal(m.osc("state=blocked:kind=permission:id=startup/hooks"), "");
   assert.equal(m.osc("state=idle:app=codex"), "");
   assert.equal(m.activity(), "unknown");
-  assert.equal(m.osc("state=clear:id=startup/hooks"), "ready | background 0/0");
+  assert.equal(m.osc("state=clear:id=startup/hooks"), "screen-block-closed unknown startup/hooks | ready | background 0/0");
   assert.equal(m.osc("state=blocked:kind=auth"), "awaiting-user unknown");
 });
 
@@ -314,9 +314,10 @@ function stage(t: TestContext, clock?: { ms: number }) {
     open: (id: string, subagent = false) => write(id, { id, history_mode: "paginated", ...(subagent ? { thread_source: "subagent" } : {}) }),
     started: (id: string, turn: string) => write(id, { type: "task_started", turn_id: turn }),
     ended: (id: string, turn: string) => write(id, { type: "task_complete", turn_id: turn, last_agent_message: turn }),
+    said: (id: string, text: string) => write(id, { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text }] } }),
     agentCall: (id: string, tool: string, to: string) => write(id, { type: "item_completed", item: { type: "CollabAgentToolCall", tool, status: "completed", receiver_thread_ids: [to] } }),
     title: (id: string) => s.screen.feed({ raw: Buffer.from(`\x1b]0;Ready | ${id.slice(0, 29)}...\x07`), text: "" }, now()),
-    start: (onEvent = (e: AgentEvent) => void seen.push(brief(e))) => s.source.start({ session: "s", cwd: "/", home: { id: "d", env: {}, dir }, launchedAt: now() - 1000, conversationId: A, onEvent }),
+    start: (onEvents = (es: readonly AgentEvent[]) => void seen.push(...es.map(brief))) => s.source.start({ session: "s", cwd: "/", home: { id: "d", env: {}, dir }, launchedAt: now() - 1000, conversationId: A, onEvents }),
     /** 前に見た後に出た event。 */
     next: async () => {
       await s.poll();
@@ -373,7 +374,7 @@ test("読み手: 移った先で turn が動いていなければ、前の会話
   await g.next();
   g.title(B);
   g.open(B);
-  assert.equal(await g.next(), `conversation ${B} | usage null/null null% | turn-ended aborted null | background 1/0`);
+  assert.equal(await g.next(), `conversation ${B} | usage null/null null% | idle | background 1/0`);
   g.ended(A, "a");
   assert.equal(await g.next(), "background 0/0");
 });
@@ -436,18 +437,25 @@ test("読み手: start の後、自分で読み続ける。stop の後は、読�
   assert.equal(g.seen.length, 5);
 });
 
-test("読み手: 受け手が event の中で stop しても、残りを出さない", async (t) => {
+test("読み手: 受け手が stop した後は、次のまとまりを出さない", async (t) => {
   const g = stage(t);
   g.open(A);
   g.started(A, "a");
   g.ended(A, "a");
-  g.start((e) => {
-    g.seen.push(brief(e));
-    if (e.type === "ready") g.s.source.stop();
+  let batches = 0;
+  g.start((es) => {
+    batches++;
+    g.seen.push(...es.map(brief));
+    if (es.some((e) => e.type === "ready")) g.s.source.stop();
   });
   await g.until(2);
   await sleep(40);
-  assert.deepEqual(g.seen, [`conversation ${A}`, "ready"]);
+  assert.equal(batches, 1);
+  assert.deepEqual(g.seen.slice(0, 2), [`conversation ${A}`, "ready"]);
+  g.seen.length = 0;
+  g.started(A, "b");
+  await g.s.poll();
+  assert.deepEqual(g.seen, [], "止めた後は出さない");
 });
 
 test("材料: 期待した以外の端末の文字・path・codex の文が残っていない", () => {
@@ -463,4 +471,29 @@ test("材料: 期待した以外の端末の文字・path・codex の文が残�
     const plain = text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[P_^X][^\x1b]*\x1b\\|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -/]*[0-~]/g, "");
     assert.match(plain, /^[x・\s\x00-\x1f\x7f]*$/, n);
   }
+});
+
+test("知らせの確かめ: 入れた後に出た同じ文の行だけを見る（前に同じ文が在っても取り違えない）", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.open(A);
+  g.start();
+  g.title(A);
+  g.started(A, "a");
+  g.said(A, "same text");
+  g.ended(A, "a");
+  await g.s.poll();
+  const since = await g.s.messages.begin(A, "same text");
+  assert.equal(since, 1);
+  assert.equal(await g.s.messages.confirm(A, "same text", since, 0), false, "前の行は数えない");
+  const waiting = g.s.messages.confirm(A, "same text", since, 5000);
+  clock.ms += 100;
+  g.started(A, "b");
+  g.said(A, "same text");
+  clock.ms += 100;
+  await g.s.poll();
+  assert.equal(await waiting, true);
+  assert.equal(await g.s.messages.confirm(A, "same text", since, 0), true, "recheck は列に入れ直さず、記録だけを見る");
+  assert.equal(await g.s.messages.confirm(A, "other", 0, 0), false);
+  assert.equal(await g.s.messages.confirm(A, "never", since, 30), false, "時間切れは false");
 });
