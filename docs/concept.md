@@ -23,6 +23,7 @@
 4. path や server が問題になるのは、remote-cap が worker や session を起動する時から。
 5. どの server で作業するか、worker を何本使うかを、ユーザーからはできるだけ見えなくしてプロジェクトを回す。これが bantou スタイル。master-cap に見えること自体は問題ない。
 6. 資源を無駄にしない。session ごとに重い仕組みを抱えさせない。共有できるものは center が持つ。
+7. 設計の前提として Claude Code の hooks（settings・plugin で付ける SessionStart・Stop・UserPromptSubmit など）を利用しない。例外はありうるが原則（利用者の決定、2026-12-08。原文「まず、設計の前提としてhooksは利用しない。例外はありうるが原則。これは、基本方針として設計反映必須」）。hooks を使う設計は、その事と理由を設計書に書き、利用者の判断を得る。今ある使用の一覧は `docs/design/hooks-inventory.md`（現状の調べ。廃止の順と時期は未決）。
 
 ## 「今は」の実装（いずれ変わり得る）
 
