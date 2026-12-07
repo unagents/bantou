@@ -82,6 +82,10 @@ second `bantou-core` on the shared broker.
 - 保存: webview の `localStorage` の `bantou.paneWidths` に `{"v":1,"side":240,"middle":420}`（px）。ドラッグ・キー操作の終了時に書く。読めない値は既定に戻す。狭いウィンドウでは表示だけ詰め、保存値は変えない（広げると戻る）。
 - ターミナルは幅が変わると xterm の fit が走り、100ms まとめて 1 回、端末のサイズ（GraphQL の `terminalResize`）を center へ送る（ドラッグ中の連続 resize はこれで間引かれる）。e2e は `e2e/pane-resize.spec.ts`。
 
+## 起こした直後の入力停止
+
+session を起こした直後、center が指示を送る間は入力を止める（center の `Session.inputLocked`）。端末（desktop と web が共有）は「center が指示を送っています。エージェントが動き始めると入力できます」の帯を出し、key・貼り付け・shift+enter・画像の添付を受けない（溜めて後で送る事もしない）。端末の自動応答だけは送る。解けると帯が消え、すぐ入力できる。login が要る時は、login の表示を優先する。`inputLocked` を知らない古い center には、検証 error の時だけ、この項目を除いて問い直す（接続先ごとに覚える）。web にも同じ端末が出る（別の README は無い）。
+
 ## 画像の添付（master-cap の session）
 
 選択中の session のターミナル欄に、画像を 3 つの方法で渡せる。session の claude は center のホストで動くので、画像は center のホストに保存され、その絶対 path がターミナルの入力に入る（前後に空白 1 つ、Enter は送らない。複数枚は空白区切り）。Enter を押すと claude がその path の画像を読む。

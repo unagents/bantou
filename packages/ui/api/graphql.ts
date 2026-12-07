@@ -21,3 +21,6 @@ async function target(): Promise<GraphqlTarget> {
 export const graphql: GraphqlClient = createGraphqlClient({ target });
 
 export { GraphqlError } from "./graphql-client";
+
+/** Which center the client sends to (the endpoint's URL): what is learned about a center's schema is kept per this. */
+export const targetKey = async (): Promise<string> => (await target()).url;
