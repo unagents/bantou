@@ -1,4 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
+import { buildClaudeWrapperLaunch } from "./agents/claude/launch.js";
 import type { StopStrategy } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
 import { createWriteStream, type WriteStream } from "node:fs";
@@ -606,77 +607,32 @@ export function createRemoteControlSupervisor(opts: {
         e.status.lastError = "起動失敗: wrapper の設定が無い";
         return;
       }
-      wd.core.register(name);
-      const mcpUrl = wd.mcpUrl();
-      if (!mcpUrl) log(`session 向け MCP 窓口が無いので bantou の MCP を付けない（messenger のみ）: project=${name}`);
-      const servers = opts.serversOf?.(name);
-      // 保存した MCP の接続。取れなければ付けない（割り当ても無い = 統括の部品も付かない）
-      let mcp: SessionMcp | undefined;
-      if (opts.mcpOf) {
-        try {
-          mcp = opts.mcpOf(name, mcpUrl);
-          if (mcp.skipped.length) log(`載せなかった MCP の接続: project=${name} ${mcp.skipped.map((k) => `${k.name}(${k.reason})`).join(", ")}`);
-        } catch (err) {
-          log(`MCP の接続を取れない（付けずに起動）: project=${name} ${err instanceof Error ? err.name : "error"}`);
-        }
-      }
-      const coordinator = mcp?.coordinator === true;
-      assignedCoordinator = coordinator;
-      assignedResession = !!mcpUrl;
-      const sysCtx = { session: name, memory: memory !== null, coordinator, resession: !!mcpUrl, ...(servers !== undefined ? { servers } : {}) };
-      const system = opts.systemInstructions?.build(sysCtx) ?? "";
-      const appendSystemPrompt = [system, e.instructions].filter((t) => t !== "").join("\n\n");
-      // 出力スタイルは project の .claude/output-styles/ に書いて名前で選ぶ。書けなくても起動は止めない（style 無しで起動）
-      let outputStyle = false;
-      try {
-        outputStyle = syncOutputStyleSync(e.project.path, e.outputStyle);
-      } catch (err) {
-        log(`出力スタイルを書けない（style 無しで起動）: project=${name} ${(err as Error).message}`);
-      }
-      // 外部記憶の entry（値は env へ移す）。作れなければ付けない
-      let mem: { entry: McpServerDef; env: Record<string, string> } | undefined;
-      if (memory) {
-        try {
-          mem = memoryEntry(memory, name);
-        } catch (err) {
-          log(`外部記憶の設定を載せられない（付けずに起動）: project=${name} ${err instanceof Error ? err.name : "error"}`);
-          memory = null;
-        }
-      }
-      const settings = {
-        // statusLine は center のものを渡す（利用者の statusLine 設定より優先される）。窓口が無い（stdio）時は付けない
-        // hooks（作業状態の通知）も同じ --settings で渡す。利用者の hooks は置き換わらず足し合わされる
-        ...(mcpUrl ? statusLineSettings(statusLineCommand(statusLineUrl(mcpUrl, name), wd.statusLineSelf), hookCommand(hookUrl(mcpUrl, name), wd.statusLineSelf)) : {}),
-        ...(outputStyle ? { outputStyle: OUTPUT_STYLE_NAME } : {}),
-        // bantou 自身の MCP tool を許可（allow は利用者の allow と連結され、利用者の deny が優先される）
-        permissions: {
-          allow: bantouAllowRules({ bantou: !!mcpUrl, memory: memory !== null, ...(mcp ? { extra: mcp.allow } : {}) }),
-          ...(mcp?.deny.length ? { deny: mcp.deny } : {}),
-        },
-      };
-      args = buildWrapperArgs({
-        stop: e.stop,
-        claudePath: claude.path,
+      const built = buildClaudeWrapperLaunch({
         name,
+        projectPath: e.project.path,
         permissionMode: e.project.permissionMode,
-        mcpConfig: mcpConfigJson(mcpUrl, name, mem?.entry, mcp?.servers),
-        settings: Object.keys(settings).length ? JSON.stringify(settings) : null,
+        claudePath: claude.path,
         resume: useContinue,
-        ...(prompt ? { prompt } : {}),
+        prompt,
         ...(rc.model ? { model: rc.model } : {}),
-        ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
-        ...(e.addDirs.length ? { addDirs: e.addDirs } : {}),
-        ...(wd.core.size(name) ?? {}),
+        instructions: e.instructions,
+        addDirs: e.addDirs,
+        outputStyle: e.outputStyle,
+        stop: e.stop,
+        memory,
+        env,
+        wrapper: wd,
+        ...(opts.mcpOf ? { mcpOf: opts.mcpOf } : {}),
+        ...(opts.serversOf ? { serversOf: opts.serversOf } : {}),
+        ...(opts.systemInstructions ? { buildSystem: opts.systemInstructions.build } : {}),
+        log,
       });
-      command = wd.path ?? resolveWrapperPath();
-      env = { ...env, BANTOU_SESSION_TOKEN: wd.tokens.issue(name) };
-      // 外部記憶の値は env だけで渡す（argv・--mcp-config・log・status には出さない）。継承分の同名の変数は消してから入れる
-      delete env[MEMORY_TOKEN_ENV];
-      for (const k of Object.keys(env)) if (k.startsWith(MEMORY_SECRET_ENV_PREFIX)) delete env[k];
-      if (mem) Object.assign(env, mem.env);
-      // 保存した接続の鍵も env だけ。継承分の同名の変数は消してから入れる
-      for (const k of Object.keys(env)) if (k.startsWith(MCP_SECRET_ENV_PREFIX)) delete env[k];
-      if (mcp) Object.assign(env, mcp.env);
+      command = built.command;
+      args = built.args;
+      env = built.env;
+      memory = built.memory;
+      assignedCoordinator = built.coordinator;
+      assignedResession = built.resession;
     } else {
       args = buildRcArgs(e.project, rc, { continue: useContinue });
     }
