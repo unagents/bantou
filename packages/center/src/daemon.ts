@@ -172,7 +172,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const claudeUsage = createClaudeUsageSource({
     targets: usageTargets,
     emit: (name, e) => agentEvents.publish(name, [e]),
-    beforePoll: () => contextUsage.sweep(),
+    afterPoll: () => contextUsage.sweep(),
     ...(config.remoteControl.model ? { model: config.remoteControl.model } : {}),
     log,
   });

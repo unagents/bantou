@@ -44,20 +44,26 @@ export interface ContextUsageTracker {
 export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; onChange: (name: string) => void }): ContextUsageTracker {
   const seen = new Map<string, { startedAt: string | null; usage: ContextUsage }>();
   const handle = (name: string, e: AgentEvent): void => {
-    if (e.type !== "usage" || e.usedTokens === null) return;
+    if (e.type !== "usage") return;
+    if (e.clear) {
+      const had = seen.delete(name);
+      if (e.notify ?? had) opts.onChange(name);
+      return;
+    }
+    if (e.usedTokens === null) return;
     const startedAt = opts.targets().find((t) => t.name === name)?.startedAt ?? null;
     const usage: ContextUsage = {
       usedTokens: e.usedTokens,
       windowTokens: e.windowTokens,
       percent: e.percent,
-      updatedAt: new Date(e.at).toISOString(),
+      updatedAt: e.updatedAt ?? new Date(e.at).toISOString(),
       ...(e.model ? { model: e.model } : {}),
     };
     const prev = seen.get(name);
     const before = prev && prev.startedAt === startedAt ? prev.usage : null;
     seen.set(name, { startedAt, usage });
     const same = !!before && before.usedTokens === usage.usedTokens && before.windowTokens === usage.windowTokens && before.percent === usage.percent && before.model === usage.model;
-    if (!same) opts.onChange(name);
+    if (e.notify ?? !same) opts.onChange(name);
   };
   return {
     get: (name) => seen.get(name)?.usage ?? null,
