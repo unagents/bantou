@@ -110,13 +110,19 @@ DONE, BLOCKED, WORKING, IDLE = (rf"7501;state={s}" for s in ("(done|error)", "bl
 ANSWERS = ((b"\x1b[6n", b"\x1b[1;1R"), (b"\x1b[c", b"\x1b[?62c"), (b"\x1b]10;?", b"\x1b]10;rgb:ffff/ffff/ffff\x1b\\"), (b"\x1b]11;?", b"\x1b]11;rgb:0000/0000/0000\x1b\\"))
 
 
-def codex(scene, args, steps, provider=True, update=False):
-    """steps: ("until", 正規表現) / ("wait", 秒) / ("key", 文字) / ("say", 文 = 貼り付けて Enter)。返り値 = 端末の byte の列と、操作の列。"""
+def environment(scene):
+    """codex はこの env でだけ動かす（`codex --version` も、CODEX_HOME に一時の file を作る）。"""
     home, cwd, user, tmp = (f"{W}/{d}/{scene}" for d in ("home", "work", "user", "tmp"))
     for d in (home, cwd, user, tmp):
         os.makedirs(d, exist_ok=True)
     env = {"PATH": os.environ["PATH"], "HOME": user, "CODEX_HOME": home, "TMPDIR": tmp, "TERM": "xterm-256color", "LANG": "en_US.UTF-8", "SHELL": "/bin/bash", "FAKE_KEY": "x", "NO_PROXY": "127.0.0.1,localhost"}
     env.update({k: "http://127.0.0.1:9" for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")})
+    return env, cwd
+
+
+def codex(scene, args, steps, provider=True, update=False):
+    """steps: ("until", 正規表現) / ("wait", 秒) / ("key", 文字) / ("say", 文 = 貼り付けて Enter)。返り値 = 端末の byte の列と、操作の列。"""
+    env, cwd = environment(scene)
     conf = ['tui.terminal_title=["run-state","thread-id"]', "analytics.enabled=false", f"check_for_update_on_startup={'true' if update else 'false'}"]
     if provider:
         conf += ['model="fake-model"', 'model_provider="fake"', f'model_providers.fake={{name="fake",base_url="http://127.0.0.1:{PORT}/v1",env_key="FAKE_KEY",wire_api="responses",request_max_retries=0,stream_max_retries=0}}']
@@ -179,7 +185,7 @@ def rollouts(scene):
 def save(scene, run):
     files = [{"path": os.path.relpath(f, f"{W}/home/{scene}/sessions"), "lines": open(f).read().splitlines()} for f in rollouts(scene)]
     os.makedirs(f"{W}/raw", exist_ok=True)
-    version = subprocess.run(["codex", "--version"], capture_output=True, text=True).stdout.strip()
+    version = subprocess.run(["codex", "--version"], capture_output=True, text=True, env=environment(scene)[0]).stdout.strip()
     json.dump({"codex": version, "scene": scene, **run, "files": files}, open(f"{W}/raw/{scene}.json", "w"))
 
 

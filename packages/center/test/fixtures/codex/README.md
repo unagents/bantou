@@ -4,7 +4,7 @@
 
 ## 取り直し方
 
-codex の版を上げた時は、取り直して `test/agents-codex-*.test.ts` を流す。
+codex の版を上げた時は、取り直して `test/agents-codex-*.test.ts` を流す。会話の圧縮の後の使用量（`compact` など）は codex の見積もりなので、取り直すと少し変わる。
 
 ```sh
 W=$(mktemp -d)
