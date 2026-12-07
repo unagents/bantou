@@ -263,6 +263,19 @@ center（GraphQL を持つ backend の server。program は 1 つ、起動の形
 | Mutation | `revokeApproval(id)` | 取り消し（`revoked`）。同じく desktop の種類だけ |
 | Subscription | `approvalsChanged` | 問いの増減・状態の変化（`reason` = `asked` か、変わった後の状態と `approval`） |
 
+**center の更新（`center-update-button.md` 3.4。実装は `src/center-update.ts`）**
+
+center 自身は入れ替えられないので、親の bantou-center.app が持つ Unix socket（`~/.local/share/bantou/center-update/control.sock`。1 行の JSON を送り 1 行を受ける。接続は要求ごと）へ中継する。
+
+| 種別 | 名前 | 内容 |
+|---|---|---|
+| Query | `centerUpdate` | `currentVersion`（動いている center）・`appVersion`・`latestVersion`・`checkedAt`・`state`（`idle` / `checking` / `available` / `updating` / `succeeded` / `failed`）・`step`（入れ替えの段階。status.json の state そのまま）・`message`・`canUpdate`・`canUpdateReason`・`host`・`workingSessions`（`name` と `state` = `working` / `needs_input` / `unknown` / `remote`）・`available`（今の版より新しい版が分かっている。`failed` / `succeeded` の時も立つ）・`resultAt`（結果の時刻。status.json の `updatedAt`、無ければ `startedAt`。結果が無ければ null）。socket の `status` だけを読み、外へ通信しない。socket が無い・応答しない・壊れた応答でも error にせず `canUpdate: false`（理由つき）で返す。認証は他の query と同じ |
+| Mutation | `checkCenterUpdate` | 調べさせて（ここだけ外へ通信する）結果を返す。desktop の種類の鍵だけ |
+| Mutation | `startCenterUpdate(version, host, acknowledgedSessions)` | 入れ替えを始めさせる。受理して即返す（`{ accepted }`）。`host` は確かめた時の center の host で、自分の host と違えば断る（「つないでいる center が替わりました。もう一度確かめてください」）。始める瞬間の作業中の一覧に `acknowledgedSessions`（確かめた時に止まってよいとされた名前）に無い session が在れば、その名前を理由にして断る（socket へは送らない）。socket に渡す作業中の名前は、その瞬間の一覧のまま。desktop の種類の鍵だけ。center-app の拒否（`busy` / `not_checked` / `version_mismatch` / `not_newer` / `failed` / `bad_request`）は理由の文つきの error（`OPERATION_FAILED`、`bad_request` は `BAD_USER_INPUT`。`extensions.updateCode` に center-app の code） |
+| Subscription | `centerUpdateChanged` | 購読した時に 1 回、以降は状態が変わった時だけ（socket の status を 1.5 秒ごとに見直す。check / start の受理でも即見直す）。入れ替えの最中は center が止まって切れる |
+
+状態の決め方: 入れ替えが途中の段階なら `updating`（ただし入れ替え役が止まっていれば `failed`: run の `pid` が生きていない（`process.kill(pid, 0)`、EPERM は生きている）、または `updatedAt` が 10 分より古い。`pid` が無い・読めない時は `updatedAt` だけで見る。`step` は止まった段階、`message` は「更新が途中で止まりました（段階: …）」）、調べている間は `checking`、結果が `succeeded` なら `succeeded`、`failed` / `rolled_back` / `rollback_failed` なら `failed`（結果の後に新しく調べた時は調べた結果を優先。結果の時刻が分からない時は結果を残す）、`latestVersion` が `currentVersion` より新しければ `available`、他は `idle`。socket を待つ上限は status 2 秒・start 10 秒・check 60 秒。作業中の一覧は、動いている（眠っても止まってもいない）session の `activity`（working / needs-input / unknown）と、未完了の remote の指示（`remote`）から作る。
+
 mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBIDDEN` で断る。session の token は `/graphql` に入れない（401）。
 
 **Subscription**

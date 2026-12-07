@@ -1,5 +1,6 @@
 import type { Approvals } from "../approvals.js";
 import type { ClientIdentity } from "../client-identity.js";
+import type { CenterUpdate } from "../center-update.js";
 import type { Config } from "../config.js";
 import type { Core } from "../core.js";
 import type { EventHub } from "../events.js";
@@ -35,6 +36,8 @@ export interface GraphqlServices {
   workspace?: string;
   /** 承認の台帳。 */
   approvals: Approvals;
+  /** center の更新（常駐の center-app の control socket への中継。docs/design/center-update-button.md）。 */
+  centerUpdate: CenterUpdate;
   log: Logger;
 }
 

@@ -114,6 +114,17 @@ center の起動の形は 2 つある（`docs/design/center-graphql-server.md`�
 - 停止は SIGTERM（center が自身の remote-control 子プロセスを止める。最大 15 秒待って SIGKILL）。Windows は graceful stop が無く center を強制終了するため、子プロセスが孤児として残る場合がある。
 - 状態（stopped / running / error、pid、直近ログ）は設定ダイアログに表示する。
 
+### center の更新
+
+常駐の center（bantou-center.app）を、押した時だけ新しい版に入れ替える。つないでいる center が別の host に在っても使える。desktop の menu「bantou → center を更新...」か、center の画面で開く。web には出ない。
+
+1. 「center の版」の節に、center の host 名・今の版・最新の版（確認の前は「未確認」）が出る。画面を開いただけでは確認しない。
+2. 「更新を確認」を押すと確認する。新しい版が在れば「X.Y.Z に更新」が押せる。
+3. 押すと確かめが出る。作業中の session（作業中 / 入力待ち / 状態不明 / remote の指示が未完了）が在る間は、「作業中の session が止まってよい」に check を入れるまで「更新する」を押せない（開いた後に一覧を取り直し終えるまでも押せない。一覧・版・host が変わると check は外れ、つなぎ先の center が替わると確かめを閉じる）。始める時、center は host と確かめた一覧を照らし、作業中が増えていれば断る。断られたら新しい一覧で確かめを出し直す。全 session が止まって戻る（約 40 秒）。
+4. 更新中は段階を出す。center の再起動で接続が切れる間は「center の再起動を待っています」と出し、つながり直したら結果を出す（更新中に接続が切れても節は残す。更新中でない時の切れた表示は今のまま）。入れ替え役が途中で死んだ時は「更新が途中で止まりました（段階: …）」の失敗になる。3 分を過ぎても戻らない時は、center の host の menu bar で結果を確かめる。
+5. 結果は、成功 / 失敗（center は動いたまま）/ 前の版に戻った / 戻せなかった、を分けて出し、時刻を付ける（「12/8 3:10 に X.Y.Z に更新しました」）。失敗の結果が在っても、新しい版が分かっていれば「X.Y.Z に更新」は並べて出す。
+6. canUpdate が false の center は押せず、理由が出る。更新の機能を持たない古い center では「この版の center は画面から更新できません」とだけ出る。
+
 ### center 状態画面と接続先
 
 - ヘッダーのサーバーアイコンから開く。接続状態（接続先 URL と remote / sidecar の別、接続可否、直近エラー）、`rc_list`（project ごとの remote session の状態）、server 一覧（`server_list`。broker に protocol「bantou」で登録されている peer）を表示する。「更新」で再取得する。各行は name・host・protocol の版だけ（`center-server-name` / `center-server-host` / `center-server-version`）。cap / worker の行は出さない。操作は無い（退役のボタンも無い）。e2e は `e2e/mock/bantou.ts` の `centerServers`。center 設定画面の一覧は center 全体の server を今までどおり全部出す（session ごとの範囲 `servers` は一覧を絞らない）。session のプロジェクト設定ダイアログ（歯車・追加）だけに `servers`（この session が使う server）の編集欄があり（center 共通設定には無い。`center_settings_update` も `servers` を受け付けない）、`server_list` の server から選ぶチェックと server の名前の手入力で編集する（「使う server を選ぶ」のチェックがオフ = 未設定で全部。オンで 1 つも選ばずに保存すると「どの server も使わない」。詳細は `docs/design/project-settings.md`）。

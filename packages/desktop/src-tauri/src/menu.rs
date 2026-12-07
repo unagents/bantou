@@ -22,6 +22,9 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
     let check_for_updates_item =
         MenuItemBuilder::with_id("check_for_updates", "アップデートを確認...").build(app)?;
 
+    let update_center_item =
+        MenuItemBuilder::with_id("update_center", "center を更新...").build(app)?;
+
     let settings_item = MenuItemBuilder::with_id("settings", "Settings...")
         .accelerator("CmdOrCtrl+,")
         .build(app)?;
@@ -41,6 +44,7 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
     let app_menu = SubmenuBuilder::new(app, "bantou")
         .about(Some(about_metadata))
         .item(&check_for_updates_item)
+        .item(&update_center_item)
         .separator()
         .item(&settings_item)
         .separator()
@@ -93,6 +97,12 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
             if let Some(window) = focused_webview_window(app) {
                 let target = EventTarget::webview_window(window.label());
                 let _ = app.emit_to(target, "menu:check-for-updates", ());
+            }
+        }
+        "update_center" => {
+            if let Some(window) = focused_webview_window(app) {
+                let target = EventTarget::webview_window(window.label());
+                let _ = app.emit_to(target, "menu:open-center-update", ());
             }
         }
         "settings" => {

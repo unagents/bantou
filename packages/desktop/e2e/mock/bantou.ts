@@ -73,6 +73,25 @@ export class MockBantou {
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
   centerWithoutChangeTitle = false;
+  /** The center's update state (`centerUpdate`). */
+  centerUpdate: Record<string, unknown> = {
+    currentVersion: "0.1.78", appVersion: "0.1.78", latestVersion: null, checkedAt: null, state: "idle", step: null, message: null,
+    canUpdate: true, canUpdateReason: null, host: "mock-host", workingSessions: [], available: false, resultAt: null,
+  };
+  /** An older center: the update documents fail validation. */
+  centerUpdateUnsupported = false;
+  /** What `checkCenterUpdate` turns the state into (merged). */
+  centerUpdateCheckResult: Record<string, unknown> = {};
+  /** `startCenterUpdate` is refused with this message. */
+  centerUpdateStartRefusal: string | null = null;
+  /** What the state becomes when an update is accepted (merged). */
+  centerUpdateStartResult: Record<string, unknown> = { state: "updating", step: "downloading" };
+  /** The update operations asked, in order (`CenterUpdate`, `CheckCenterUpdate`, `StartCenterUpdate:<version>`). */
+  centerUpdateCalls: string[] = [];
+  /** How long `centerUpdate` (the read) takes to answer. */
+  centerUpdateReadDelayMs = 0;
+  /** The `startCenterUpdate` arguments, in order. */
+  centerUpdateStartArgs: { version: string; host: string; acknowledgedSessions: string[] }[] = [];
   sessionChangesRequests: string[] = [];
   sessionChangesResponses: string[] = [];
   private readonly sessionChanges: NonNullable<Seed["sessionChanges"]>;
@@ -515,6 +534,28 @@ export class MockBantou {
         this.sessionChangesResponses.push(session);
         if (reply?.error !== undefined) throw new Error(reply.error);
         return { sessionChanges: (reply?.names ?? []).map((name) => ({ name, ...(reply?.titles?.[name] ? { title: reply.titles[name] } : {}) })) };
+      }
+      case "CenterUpdate":
+      case "CheckCenterUpdate":
+      case "StartCenterUpdate": {
+        if (this.centerUpdateUnsupported) throw new MockGqlError('Cannot query field "centerUpdate" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        this.centerUpdateCalls.push(op === "StartCenterUpdate" ? `${op}:${String(v.version)}` : op);
+        if (op === "CheckCenterUpdate") Object.assign(this.centerUpdate, this.centerUpdateCheckResult);
+        if (op === "StartCenterUpdate") {
+          this.centerUpdateStartArgs.push({ version: String(v.version), host: String(v.host), acknowledgedSessions: v.acknowledgedSessions as string[] });
+          const names = (this.centerUpdate.workingSessions as { name: string }[]).map((w) => w.name);
+          // What the center does: another host, or a working session that was not acknowledged, is refused
+          if (v.host !== this.centerUpdate.host) throw new Error("つないでいる center が替わりました。もう一度確かめてください");
+          const extra = names.filter((n) => !(v.acknowledgedSessions as string[]).includes(n));
+          if (extra.length > 0) throw new Error(`確かめた後に作業中の session が増えました: ${extra.join(", ")}。もう一度確かめてください`);
+          if (this.centerUpdateStartRefusal) throw new Error(this.centerUpdateStartRefusal);
+          Object.assign(this.centerUpdate, this.centerUpdateStartResult);
+          return { startCenterUpdate: { accepted: true } };
+        }
+        const u = structuredClone(this.centerUpdate);
+        if (u.state === "available") u.available = true;
+        if (op === "CenterUpdate" && this.centerUpdateReadDelayMs > 0) await new Promise((r) => setTimeout(r, this.centerUpdateReadDelayMs));
+        return op === "CenterUpdate" ? { centerUpdate: u } : { checkCenterUpdate: u };
       }
       case "SessionSettings":
         return { sessionSettings: await this.invoke("session_get_settings", { name }) };

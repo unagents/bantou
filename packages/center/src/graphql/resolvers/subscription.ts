@@ -165,6 +165,10 @@ const fields: Record<string, SubscriptionField> = {
     // 付け替え（renamed）は画面には状態そのままで届ける（GraphQL の reason は状態の enum）
     subscribe: (_p, _a, { services }) => listen((emit) => services.approvals.subscribe((c) => emit({ ...c, reason: c.reason === "renamed" ? c.approval.status : c.reason }))),
   },
+  // center の更新。購読した時に今の状態を 1 回、以降は変わった時だけ（socket の status を見直す。外へ通信しない）。切断で見直しを止める
+  centerUpdateChanged: {
+    subscribe: (_p, _a, { services }) => listen((emit) => services.centerUpdate.subscribe(emit)),
+  },
   // center 自身の状態。購読した時点の状態を 1 つ返し、以降は client が切るまで開いておく（center が止まれば接続が切れる）。
   // authRequired は center 単位の認証状態を持たないので null（nullable）。
   centerStatus: {

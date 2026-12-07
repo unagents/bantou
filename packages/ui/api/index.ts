@@ -3,6 +3,9 @@
 // `invoke` is left for the desktop's own OS-side commands and the calls GraphQL does not have yet (see `center.ts`).
 export {
   centerCommonSettingsGet,
+  centerUpdateGet,
+  centerUpdateCheck,
+  centerUpdateStart,
   centerCommonSettingsUpdate,
   openExternalUrl,
   rcList,
