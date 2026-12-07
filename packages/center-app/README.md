@@ -41,6 +41,7 @@ Dock に出ない常駐の app（窓は設定の画面と、更新の確かめ�
 |---|---|
 | `update-center.sh`（0700） | 入れ替え役の写し。始めるたびに写し直す |
 | `status.json` | 段階と結果。script が書き、app と center が読む。途中の段階なのに `pid` が生きていなければ「途中で止まった」と扱う |
+| `log`・`bak/`・他 | script の物（`scripts/update-center.sh`） |
 | `control.sock`（0600） | center（子 process）が頼む口。app が起動の時に作る |
 
 `control.sock` は、1 つの接続で 1 行の JSON を受け、1 行の JSON を返す。要求は 64 KiB まで、5 秒の内に送る。同時の接続は 32 まで。

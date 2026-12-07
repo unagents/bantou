@@ -84,7 +84,7 @@ pub fn last(s: &Snapshot, max: usize) -> String {
     let detail = detail(run, max);
     match run.phase {
         Phase::Running => format!("{to} への更新の途中（{}）", stage(&run.state)),
-        Phase::Succeeded => format!("成功 {to}{}", run.updated_at.map(|t| format!("（{}）", clock::local_label(t))).unwrap_or_default()),
+        Phase::Succeeded => format!("成功 {to}{detail}"),
         Phase::Failed => format!("失敗 {to}{detail}"),
         Phase::RolledBack => format!("失敗 {to}。前の版に戻した{detail}"),
         Phase::RollbackFailed => format!("失敗 {to}。前の版に戻せなかった{detail}"),
@@ -230,6 +230,8 @@ pub mod tests {
         let at = clock::local_label(AT);
         let last = |run| menu(&Snapshot { run, ..idle() }).last.text;
         assert_eq!(last(run("succeeded", "", false)), format!("最後の更新: 成功 0.1.81（{at}）"));
+        // a success can come with something to do
+        assert_eq!(last(run("succeeded", "つながらない物が在る", true)), format!("最後の更新: 成功 0.1.81（つながらない物が在る、{at}）"));
         assert_eq!(last(run("failed", "sha256 が違う", false)), format!("最後の更新: 失敗 0.1.81（sha256 が違う、{at}）"));
         assert_eq!(last(run("rolled_back", "起動しない", false)), format!("最後の更新: 失敗 0.1.81。前の版に戻した（起動しない、{at}）"));
         assert_eq!(last(run("rollback_failed", "", false)), format!("最後の更新: 失敗 0.1.81。前の版に戻せなかった（{at}）"));

@@ -109,6 +109,8 @@ pub struct Run {
     pub to: String,
     pub message: String,
     pub updated_at: Option<i64>,
+    /// The updater is still there. Also after the end: it can add a message to a success.
+    pub alive: bool,
     /// The whole file, for the center.
     pub raw: Value,
 }
@@ -118,15 +120,16 @@ pub fn parse_run(text: &str, alive: impl Fn(i64) -> bool) -> Option<Run> {
     let raw: Value = serde_json::from_str(text).ok()?;
     let word = |key: &str| raw.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let state = raw.get("state")?.as_str()?.to_string();
+    let alive = raw.get("pid").and_then(Value::as_i64).is_some_and(alive);
     let phase = match state.as_str() {
         "succeeded" => Phase::Succeeded,
         "failed" => Phase::Failed,
         "rolled_back" => Phase::RolledBack,
         "rollback_failed" => Phase::RollbackFailed,
-        _ if raw.get("pid").and_then(Value::as_i64).is_some_and(alive) => Phase::Running,
+        _ if alive => Phase::Running,
         _ => Phase::Stalled,
     };
-    Some(Run { phase, to: word("to"), message: word("message"), updated_at: clock::parse_iso8601(&word("updatedAt")), state, raw })
+    Some(Run { phase, to: word("to"), message: word("message"), updated_at: clock::parse_iso8601(&word("updatedAt")), alive, state, raw })
 }
 
 #[cfg(test)]

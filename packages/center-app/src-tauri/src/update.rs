@@ -16,6 +16,10 @@ use tauri::{AppHandle, Manager};
 
 /// How long `start` waits for the updater's first report, so that a client that asks right after it sees this run.
 const FIRST_REPORT: Duration = Duration::from_secs(3);
+/// How long an ended update is still followed while its updater is there, in looks of `FOLLOW_EVERY`. Not for ever: its
+/// pid may be another process by now.
+const LOOKS_AFTER_END: u32 = 120;
+const FOLLOW_EVERY: Duration = Duration::from_secs(1);
 
 /// The last look at GitHub.
 #[derive(Debug, Clone, PartialEq)]
@@ -225,16 +229,22 @@ impl Updater {
     }
 
     /// Reports the changes of a running update until it ends. Also at the start of the app: the updater that replaced
-    /// the app before is still checking this one.
+    /// the app before is still checking this one, and can add a message after it called it a success.
     pub fn follow(self: &Arc<Self>) {
         let me = self.clone();
-        std::thread::spawn(move || loop {
-            let busy = me.snapshot().busy;
-            (me.changed)();
-            if !busy {
-                return;
+        std::thread::spawn(move || {
+            let mut ended = 0;
+            while ended < LOOKS_AFTER_END {
+                let s = me.snapshot();
+                (me.changed)();
+                if !s.busy {
+                    if !s.run.is_some_and(|r| r.alive) {
+                        return;
+                    }
+                    ended += 1;
+                }
+                std::thread::sleep(FOLLOW_EVERY);
             }
-            std::thread::sleep(Duration::from_secs(1));
         });
     }
 

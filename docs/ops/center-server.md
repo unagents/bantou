@@ -98,21 +98,21 @@ menu bar の「center を更新」の一番下の「最後の更新」に出る�
 
 | 「最後の更新」 | `status.json` の `state` | する事 |
 |---|---|---|
-| 成功 X.Y.Z | `succeeded` | 無し |
+| 成功 X.Y.Z | `succeeded` | 無し。理由の文が付いていれば、それに従う |
 | X.Y.Z への更新の途中（段階） | `downloading`・`checking`・`staging`・`stopping`・`replacing`・`starting`・`verifying`・`rolling_back` | 待つ |
 | 失敗 X.Y.Z（理由） | `failed` | 理由を直して、もう 1 度更新する |
 | 失敗 X.Y.Z。前の版に戻した（理由） | `rolled_back` | 前の版で動いている。理由を見る |
 | 失敗 X.Y.Z。前の版に戻せなかった（理由） | `rollback_failed` | 下の「手で戻す」 |
 | 途中で止まった X.Y.Z（段階） | 途中の段階のまま、`pid` の process が居ない | center が動いていれば、もう 1 度更新する。動いていなければ、下の「手で戻す」 |
 
-file の置き場は `~/.local/share/bantou/center-update/`。`status.json` に、段階（`state`）、版（`from`・`to`）、時刻、理由（`message`）、始めた時に作業中だった session（`workingSessions`）が在る。始めた事と、入れ替え役の終わり方は `~/.local/share/bantou/center-app.log` にも出る。
+file の置き場は `~/.local/share/bantou/center-update/`。`status.json` に、段階（`state`）、版（`from`・`to`）、時刻、理由（`message`）、始めた時に作業中だった session（`workingSessions`）が在る。menu では長い文を切るので、全文はここで見る。入れ替え役のした事は同じ場所の `log`、始めた事は `~/.local/share/bantou/center-app.log` に出る。
 
 ### 手で戻す（前の版に戻せなかった時・途中で止まった時）
 
 center が動いていないと、menu bar も desktop も使えない。Terminal で行う。
 
 1. どこで止まったかを見る: `cat ~/.local/share/bantou/center-update/status.json`。`pid` の process がまだ動いていれば（`ps -p <pid>`）、終わるまで待つ。
-2. 前の版の app を探す。入れ替え役は、今の app を消さずに `bantou-center.app.bak-<時刻>` の名前で退避してから入れ替える。場所は `status.json` の `message` か、`ls -d /Applications/bantou-center.app* ~/.local/share/bantou/center-update/*`。見つからなければ、GitHub Releases の `v<前の版>` の dmg から `bantou-center.app` を取り出して使う（前の版 = `status.json` の `from`）。
+2. 今の app の版を見る: `/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/bantou-center.app/Contents/Info.plist`。前の版（`status.json` の `from`）と同じなら、入れ替わる前に止まっているか、戻した app が起動していない。4 を飛ばす。違う時と、app が無い時は、前の版の app を用意する: 入れ替え役は、前の app を `~/.local/share/bantou/center-update/bak/<時刻>/bantou-center.app` に移している（時刻の一番新しい物。版が `from` と同じ事を、同じ command で確かめる）。無ければ、GitHub Releases の `v<前の版>` の dmg から `bantou-center.app` を取り出す。
 3. 止まりかけの job を外す: `launchctl bootout gui/$(id -u)/jp.grrow.bantou-center`（「No such process」「Could not find service」なら、既に外れている）。
 4. 今の app をよけて、前の版を置く:
    ```bash

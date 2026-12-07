@@ -419,6 +419,28 @@ report succeeded "$2"
     }
 
     #[test]
+    fn an_ended_update_is_followed_until_its_updater_is_gone() {
+        let t = TestDir::new();
+        let path = t.0.join(STATUS_NAME);
+        let changes = Arc::new(AtomicUsize::new(0));
+        let count = changes.clone();
+        let changed = Box::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        let updater = Arc::new(Updater::new(Version::parse("0.1.81").unwrap(), t.0.clone(), t.0.join(SCRIPT_NAME), Box::new(|| Err("x".into())), changed));
+        // the updater that brought this app: it called it a success, and is still there
+        let mut helper = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
+        fs::write(&path, format!(r#"{{"schema":1,"state":"succeeded","to":"0.1.81","pid":{}}}"#, helper.id())).unwrap();
+        updater.follow();
+        wait_for("a second look", || changes.load(Ordering::SeqCst) >= 2);
+        assert!(!updater.snapshot().busy);
+        helper.kill().unwrap();
+        helper.wait().unwrap();
+        // only the thread that follows holds the second reference
+        wait_for("the end of the following", || Arc::strong_count(&updater) == 1);
+    }
+
+    #[test]
     fn an_updater_that_does_not_start_is_a_failure() {
         // ends without a report; the result of an earlier update is not taken for its own
         let f = Fixture::new("#!/bin/bash\nexit 3\n");
