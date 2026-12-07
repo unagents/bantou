@@ -12,7 +12,7 @@ import { createConnectionsStore } from "./mcp-connections.js";
 import { createSecretsStore } from "./mcp-secrets.js";
 import { existsSync, renameSync } from "node:fs";
 import { createMcpSource } from "./mcp-source.js";
-import { applyOpenspec, applySchemaDiscoveryEnv, launchSchemaOf, schemaSourceFromFile } from "./schema-server.js";
+import { applyOpenspec, launchSchemaOf, schemaSourceFromFile } from "./schema-server.js";
 import { buildSessionMcp } from "./mcp-session.js";
 import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -110,9 +110,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       const { data, problems } = sessions.mcpConnections();
       if (problems.length) log(`MCP の接続の設定に不正な項目がある（捨てた。名前だけ）: ${problems.join(", ")}`);
       const mcp = buildSessionMcp(data, mcpSecrets, name, coordState);
-      // schema の MCP server（schema-discovery）の指し先を env に置く。openspec-mcp の接続の headers に `"x-schema-discovery": "${BANTOU_SCHEMA_DISCOVERY}"` と書くと claude の起動時に展開される。http で待ち受けていなければ置かない
-      applySchemaDiscoveryEnv(mcp.env, { host: centerHostOf(args.bind), port: httpPort });
-      // center 共通の設定 openspecUrl があれば、openspec-mcp を schema-discovery の header 付きで自動で足す（master-cap・統括の session とも）
+      // center 共通の設定 openspecUrl があれば、openspec-mcp を接続 URL の query schemaSource 付きで自動で足す（master-cap・統括の session とも）
       const openspecUrl = sessions.getCenterSettings().settings.openspecUrl;
       applyOpenspec(mcp, {
         openspecUrl: typeof openspecUrl === "string" ? openspecUrl : undefined,

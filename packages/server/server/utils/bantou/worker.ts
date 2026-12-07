@@ -138,7 +138,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       const url = deps.mcpUrl();
       if (!url) throw new Error("mcp が未起動");
       const extra = buildExtraMcp(config.extraMcp ?? {}, "worker", log);
-      // schema（launch）と openspecUrl（config）が両方在る時だけ openspec を足す。openspec-mcp には接続 URL の query `schemaSource`（schema の url）で渡す（openspec-mcp 9.3.0）。x-schema-discovery の header は付けない。値は log に出さない
+      // schema（launch）と openspecUrl（config）が両方在る時だけ openspec を足す。openspec-mcp には接続 URL の query `schemaSource`（schema の url）で渡す（openspec-mcp 10.0.0）。x-schema-discovery の header は付けない。値は log に出さない
       const openspec = config.openspecUrl !== undefined && input.schema !== undefined;
       const openspecUrl = openspec ? withSchemaSource(config.openspecUrl!, input.schema!.url) : undefined;
       const mcpServers = {
