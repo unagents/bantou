@@ -78,6 +78,8 @@ export function watchPromptSent(opts: {
   prompt: string;
   before: Map<string, number>;
   onSeen: () => void;
+  /** 各 poll の頭で呼ぶ。true なら止める（onSeen は呼ばない）。 */
+  stopWhen?: () => boolean;
   intervalMs?: number;
 }): PromptWatch {
   const offsets = new Map(opts.before);
@@ -119,6 +121,10 @@ export function watchPromptSent(opts: {
   const tick = async (): Promise<void> => {
     timer = null;
     if (stopped) return;
+    if (opts.stopWhen?.()) {
+      stopped = true;
+      return;
+    }
     let found = false;
     try {
       for (const n of await readdir(opts.dir)) {

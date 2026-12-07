@@ -647,6 +647,8 @@ export function createSessionManager(opts: {
    */
   const startWith = async (name: string, startOpts: { resume?: boolean }, run?: StartupRun): Promise<RcStatus> => {
     if (!run || !opts.startup) return supervisor.start(name, startOpts);
+    // 起動を始めたかは startedAt の変化で見分ける（既に動いている・閉じている途中・止める要求と重なった時は変わらない）
+    const startedBefore = supervisor.status(name).startedAt;
     opts.startup.begin(name, run);
     let st: RcStatus;
     try {
@@ -655,7 +657,8 @@ export function createSessionManager(opts: {
       opts.startup.abort(name);
       throw e;
     }
-    if (st.state !== "starting" && st.state !== "connected") opts.startup.abort(name);
+    // 起動しなかった返り（停止をすぐ解く。受け手には failed = 引継ぎの参照は残る）。起動した後の error・停止も解く
+    if ((st.state !== "starting" && st.state !== "connected") || st.startedAt === startedBefore) opts.startup.abort(name);
     return st;
   };
 
@@ -1067,9 +1070,13 @@ export function createSessionManager(opts: {
         let st: RcStatus;
         try {
           st = await (handoff ? startWith(name, {}, run) : supervisor.start(name, { resume: true }));
+          // start は失敗を throw せず state=error で返すことがある（指示が長すぎる・spawn の失敗など）。throw と同じ道で眠りに戻す
+          if (st.state === "error") throw new Error(st.lastError ?? "起動に失敗");
         } catch (e) {
           // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）
           rec.sleeping = true;
+          // state=error で返った時は、眠りの判定（state=stopped）に合わせて止めた状態に戻す
+          if (supervisor.status(name).state === "error") await supervisor.stop(name).catch((se) => log(`起床の失敗の後始末で停止できない: ${name} ${(se as Error).message}`));
           await persist().catch((pe) => log(`起床の取り消しを保存できない: ${name} ${(pe as Error).message}`));
           void notifySleep(name, true);
           opts.events?.publish({ reason: "sleep", name });

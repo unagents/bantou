@@ -160,6 +160,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     waitMs: 0,
     activity: (name, startedAt, running) => tracker.get(name, startedAt, running),
     remote: () => ({ ...remote }),
+    inputLocked: inputLock.isLocked,
     onSleepChange: (n, sl) => void standIn.push(`${n}:${sl}`),
     // スリープの起床（daemon.ts と同じ配線）。res は後で作るので、呼ばれる時に参照する
     startup: startupInput,
@@ -1321,4 +1322,18 @@ test("asking の期限の timer: 5 分を超えると自分で印を外し sleep
   } finally {
     mock.timers.reset();
   }
+});
+
+test("修正4: 入力の停止中（起動の途中）は、リセッションもスリープの依頼も理由つきで断る。依頼の文は貼らない", async () => {
+  const r = await rig();
+  await boot(r);
+  r.inputLock.lock("pm1");
+  const before = r.logs.length;
+  await assert.rejects(r.res.request("pm1", HANDOFF), /起動の途中なので、エージェントが動き始めてからもう一度/);
+  await assert.rejects(r.res.requestSleep("pm1"), /スリープを断った: 起動の途中なので、エージェントが動き始めてからもう一度/);
+  assert.equal(mem.recorded().filter((e) => e.kind === "handoff").length, 0, "断った時は保存しない");
+  assert.ok(r.logs.slice(before).every((l) => !l.includes("スリープの依頼を受理")));
+  r.inputLock.unlock("pm1", "released");
+  await r.res.request("pm1", HANDOFF); // 解けたら通る
+  await r.close();
 });

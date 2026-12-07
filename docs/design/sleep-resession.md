@@ -235,3 +235,10 @@
 ## 8. 確かめ方（設計書の記述と code の一致）
 
 この設計書が引く物: `sessions.ts` の `sleep` / `wake` / `restore` / `restartFresh` / `SavedSession`、`resession.ts` の `createResessioner` / `request` / `onHook` / `run` / `deliver` / `fetchHandoff` / `firstInputText` / `pending`、`sleep-gate.ts`、`tools.ts` の `session_sleep` / `session_wake` / `rc_start`、`coordinator.ts` / `coordinator-mcp.ts` の `coordinator_session_sleep`、`daemon.ts` の配線、`docs/design/resession.md`、`origin/feat/app-restart-check:docs/design/app-restart-check.md`（399c5b0）。実装の時は、行番号でなく関数名で引き直す。
+
+## 9. 受け入れている制約（起動の指示・入力の停止）
+
+二重に送らない事を優先した結果として、次の 2 点は直さずに受け入れる。
+
+- 同じ作業 dir の 2 つの session が同じ文の起動の指示を渡すと、片方の transcript の行で、もう片方も早く released になりうる（照合は本文の一致だけ）。
+- 承認の知らせが、起動の指示と重なりうる。

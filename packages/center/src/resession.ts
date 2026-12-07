@@ -57,6 +57,9 @@ export interface ResessionResult {
 /** requestSleep が依頼を断った時の理由の頭。統括の道具（coordinator_session_sleep）は、この頭の付いた理由を（文の中身を見ずに）そのまま呼び手へ返す。 */
 export const SLEEP_REFUSED_PREFIX = "スリープを断った: ";
 
+/** 起動の指示を渡している間（入力の停止中）にスリープ・リセッションの依頼が来た時の断る理由。依頼の文が起動中の claude に貼られるのを避ける。 */
+export const INPUT_LOCKED_SLEEP_REASON = "起動の途中なので、エージェントが動き始めてからもう一度";
+
 /** asking = スリープの引継ぎを頼んだ（session_resession を待つ）。restarting = 再起動の途中（取り出し・停止・起動）。 */
 type Phase = "asking" | "waiting-stop" | "restarting";
 /** restart = リセッション / sleep = スリープ（止めるだけ）。起こす時（wake）は印を持たない（prepareWake が起動の指示を作る）。 */
@@ -242,6 +245,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     if (!s) throw new Error(`未定義の session: ${session}`);
     if (s.source !== "session") throw new Error("session_create で作った session だけがリセッションできる");
     if (s.sleeping || (s.state !== "starting" && s.state !== "connected")) throw new Error(`session が動いていない（state=${s.state}）`);
+    if (s.inputLocked) throw new Error(INPUT_LOCKED_SLEEP_REASON);
     if (s.activity === "needs-input") throw new Error("利用者の入力待ち（needs-input）の間はリセッションしない");
     if (atStop && s.activity !== "idle") throw new Error(`turn が終わっていない（activity=${s.activity}）`);
     if (s.remote.running > 0) throw new Error(`未完了の remote の指示が ${s.remote.running} 件ある。終わってから申告する`);

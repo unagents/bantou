@@ -216,3 +216,133 @@ test("引数で渡せない長さの指示は起動せず error（本文は出�
   assert.match(st.lastError ?? "", /150000 byte/);
   assert.equal(lock.isLocked("pm1"), false);
 });
+
+test("修正1: 指示の NUL は引数にする前に取り除く。照合も取り除いた後の文で行う", async () => {
+  const { sup, lock, reasons } = make();
+  await sup.start("pm1", { prompt: "前\u0000半\n後\u0000半" });
+  assert.equal(promptOf(launches[0].args), "前半\n後半");
+  assert.ok(!launches[0].args.some((a) => a.includes("\u0000")));
+  lock.lock("pm1");
+  await appendFile(join(tDir, "a.jsonl"), sent("前半\n後半"));
+  await until(() => !lock.isLocked("pm1"));
+  assert.deepEqual(reasons, ["released"]);
+  await sup.shutdown();
+});
+
+test("修正1: NUL だけの指示は、渡す文が無いので停止を残さない", async () => {
+  const { sup, lock } = make();
+  lock.lock("pm1");
+  await sup.start("pm1", { prompt: "\u0000\u0000" });
+  assert.equal(promptOf(launches[0].args), undefined);
+  assert.equal(lock.isLocked("pm1"), false);
+  await sup.shutdown();
+});
+
+test("修正1: spawn の失敗（throw・child の error）は、指示を渡した起動では code と byte 数だけを出す（error の本文は status にも log にも出ない）", async () => {
+  const leak = "spawn fake ENOENT 秘密の指示 SECRET2";
+  spawnImpl = () => {
+    throw Object.assign(new Error(leak), { code: "E2BIG" });
+  };
+  const a = make();
+  await a.sup.start("pm1", { prompt: "秘密の指示 SECRET2" });
+  assert.equal(a.sup.status("pm1").state, "error");
+  assert.match(a.sup.status("pm1").lastError ?? "", /E2BIG/);
+  assert.match(a.sup.status("pm1").lastError ?? "", /\d+ byte/);
+  assert.ok(!JSON.stringify(a.sup.status("pm1")).includes("SECRET2"));
+  assert.ok(!a.logs.join("\n").includes("SECRET2"));
+  // 指示の無い起動は今まで通り error の文を出す
+  const b = make();
+  await b.sup.start("pm1");
+  assert.ok((b.sup.status("pm1").lastError ?? "").includes("ENOENT"));
+
+  // child の error（pid が無い）
+  spawnImpl = (_c, args) => {
+    const child = new Fake();
+    child.pid = undefined as unknown as number;
+    launches.push({ args, child });
+    setImmediate(() => child.emit("error", Object.assign(new Error(leak), { code: "ENOENT" })));
+    return child;
+  };
+  const c = make();
+  await c.sup.start("pm1", { prompt: "秘密の指示 SECRET2" });
+  await until(() => c.sup.status("pm1").state === "error");
+  assert.match(c.sup.status("pm1").lastError ?? "", /ENOENT/);
+  assert.ok(!JSON.stringify(c.sup.status("pm1")).includes("SECRET2"));
+  assert.ok(!c.logs.join("\n").includes("SECRET2"));
+});
+
+test("修正1: 接続前に終了した時の lastLine は、指示の各行（8 文字以上）を伏せる。短い行は伏せない", async () => {
+  cfg = parseConfig(
+    { remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 0, stopGraceMs: 200, env: { CLAUDE_CONFIG_DIR: join(dir, "cc") } }, logDir: join(dir, "logs") },
+    join(dir, "c.json"),
+  );
+  const { sup } = make();
+  await sup.start("pm1", { prompt: "一行目の長い秘密の文\nshort" });
+  launches[0].child.text("error: 一行目の長い秘密の文 short happened\n");
+  launches[0].child.finish(1);
+  await until(() => sup.status("pm1").state === "error");
+  const e = sup.status("pm1").lastError ?? "";
+  assert.ok(!e.includes("秘密"), e);
+  assert.ok(e.includes("short"), "短い行は伏せない: " + e);
+});
+
+test("修正2: 60 秒で解けたら検知を止める（その後に書かれても反応しない）", async () => {
+  const { sup, lock } = make();
+  await sup.start("pm1", { prompt: "p" });
+  lock.lock("pm1");
+  lock.unlock("pm1", "timeout");
+  await sleep(450);
+  lock.lock("pm1");
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  await sleep(500);
+  assert.equal(lock.isLocked("pm1"), true);
+  await sup.shutdown();
+});
+
+test("修正2: 信頼の確認で解けた後も検知は続き、指示が書かれたら released。10 分で止める", async () => {
+  const { sup, lock, reasons } = make();
+  await sup.start("pm1", { prompt: "p" });
+  lock.lock("pm1");
+  launches[0].child.text("❯ 1. Yes, I trust this folder\n");
+  await until(() => !lock.isLocked("pm1"));
+  await sleep(450); // 検知が回っている間
+  lock.lock("pm1");
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  await until(() => !lock.isLocked("pm1"));
+  assert.deepEqual(reasons, ["trust", "released"]);
+  await sup.stop("pm1");
+
+  // 期限
+  const b = make();
+  await b.sup.start("pm1", { prompt: "q" });
+  b.lock.lock("pm1");
+  launches[launches.length - 1].child.text("Yes, I trust this folder\n");
+  await until(() => !b.lock.isLocked("pm1"));
+  await sleep(450); // 期限の起点（最初の poll）を実際の時計で付けさせる
+  const real = Date.now;
+  try {
+    Date.now = () => real() + 11 * 60_000;
+    await sleep(450);
+  } finally {
+    Date.now = real;
+  }
+  b.lock.lock("pm1");
+  await appendFile(join(tDir, "b.jsonl"), sent("q"));
+  await sleep(500);
+  assert.equal(b.lock.isLocked("pm1"), true, "期限を過ぎたら止まっている");
+  await b.sup.shutdown();
+});
+
+test("修正2: login で解けた後も検知は続く（期限つき）", async () => {
+  const { sup, lock, reasons } = make();
+  await sup.start("pm1", { prompt: "p" });
+  lock.lock("pm1");
+  launches[0].child.text("⏺ Please run /login · APIError: 401 OAuth access token has expired.\n");
+  await until(() => !lock.isLocked("pm1"));
+  await sleep(450);
+  lock.lock("pm1");
+  await appendFile(join(tDir, "a.jsonl"), sent("p"));
+  await until(() => !lock.isLocked("pm1"));
+  assert.deepEqual(reasons, ["login", "released"]);
+  await sup.shutdown();
+});

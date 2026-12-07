@@ -226,6 +226,10 @@ export const LOGIN_SUCCESS_TEXT = "Login successful";
 export const LOGIN_INVALID_CODE_TEXT = "Invalid code";
 /** 認証文言の照合に残す直近の text（文字数）。文言はチャンクを跨ぎ得る。 */
 export const AUTH_TAIL = 400;
+/** 指示の各行を伏せる時の、行の最短の長さ（文字）。これより短い行は普通の文と区別できないので伏せない。 */
+export const PROMPT_LINE_SCRUB_MIN_CHARS = 8;
+/** login・信頼の確認で解けた後、指示が書かれるのを待つ期限（ms）。 */
+export const PROMPT_WATCH_GRACE_MS = 10 * 60_000;
 /** 認証 URL の照合に残す直近の text（文字数）。URL は 500 文字前後で、TUI の折返しで複数チャンクに分かれる。 */
 export const LOGIN_URL_TAIL = 2048;
 
@@ -410,7 +414,7 @@ export function createRemoteControlSupervisor(opts: {
    * 起動直後の入力の停止（input-lock）。claude の終了・error・停止・削除・login が要る状態・起動の指示が送られた（released）・
    * 信頼の確認の画面が出た（trust）で解く。--continue の失敗で素の起動へ切り替える時は解かず、60 秒を数え直す。省略時は何もしない。
    */
-  inputLock?: Pick<InputLock, "unlock" | "rearm">;
+  inputLock?: Pick<InputLock, "unlock" | "rearm" | "isLocked">;
 }): RemoteControlSupervisor {
   const { config, log } = opts;
   const spawnImpl: SpawnImpl = opts.spawnImpl ?? ((c, a, o) => nodeSpawn(c, a, o) as unknown as ChildLike);
@@ -502,8 +506,30 @@ export function createRemoteControlSupervisor(opts: {
     e.promptWatch = null;
     // 起動の指示は wrapper 起動だけ。remote-control の起動は指示を受けない
     if (!e.wrapper) prompt = "";
-    /** 起動の指示の本文は status・log・error に出さない（長さだけ）。 */
-    const scrub = (t: string): string => (prompt ? t.split(prompt).join(`<${prompt.length} 文字>`) : t);
+    // NUL は表示されない文字で、引数に入れると spawn が本文つきの error を投げる。引数にする前に取り除く（照合も取り除いた後の文で行う）
+    if (prompt.includes("\u0000")) {
+      prompt = prompt.replaceAll("\u0000", "");
+      // 取り除いて空になった（渡す文が無い）時は、止めたままにしない
+      if (prompt.trim() === "") {
+        prompt = "";
+        opts.inputLock?.unlock(name, "released");
+      }
+    }
+    /** 起動の指示の本文は status・log・error に出さない（長さだけ）。全文と、一定の長さ以上の各行を伏せる。 */
+    const scrub = (t: string): string => {
+      if (!prompt) return t;
+      let out = t.split(prompt).join(`<${prompt.length} 文字>`);
+      for (const l of new Set(prompt.split(/\r?\n/).map((x) => x.trim()))) {
+        if ([...l].length >= PROMPT_LINE_SCRUB_MIN_CHARS) out = out.split(l).join("<指示の一部>");
+      }
+      return out;
+    };
+    /** 指示を渡した起動の失敗は、error の文（本文を含みうる）を出さず、code と指示の byte 数だけにする。 */
+    const spawnFailure = (err: unknown): string => {
+      if (!prompt) return (err as Error).message;
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      return `code=${typeof code === "string" ? code : "unknown"} 指示=${Buffer.byteLength(prompt, "utf8")} byte`;
+    };
     const rc = currentRc(name);
     const wd = e.wrapper ? opts.wrapper : undefined;
     // 外部記憶は起動のたびに取り直す（CLI で変えた設定が次の起動から効く）。取れなければ add / setMemory の値
@@ -645,23 +671,34 @@ export function createRemoteControlSupervisor(opts: {
     } catch (err) {
       wd?.tokens.revoke(name);
       e.status.state = "error";
-      e.status.lastError = scrub(`起動失敗: ${(err as Error).message}`);
+      e.status.lastError = scrub(`起動失敗: ${spawnFailure(err)}`);
       opts.inputLock?.unlock(name, "error");
       logStream.end();
       e.logStream = null;
-      log(`remote-control 起動失敗: project=${name} ${(err as Error).message}`);
+      log(`remote-control 起動失敗: project=${name} ${scrub(spawnFailure(err))}`);
       return;
     }
     e.child = child;
     // 渡した指示が transcript に書かれたら「動き始めた」。起こす直前の file の大きさを控え、増えた分だけ読む
     let promptSeen = false;
     const promptPending = (): boolean => prompt !== "" && !promptSeen && e.gen === gen;
+    let trustSeen = false;
+    let graceFrom: number | null = null;
     if (prompt) {
       const tDir = transcriptDir(e.project.path, env);
       e.promptWatch = watchPromptSent({
         dir: tDir,
         prompt,
         before: promptBefore,
+        // 解けた後の検知: 60 秒・error 等で解けたら止める。login・信頼の確認で解けた時は、利用者の操作の後に指示が送られるので期限つきで続ける
+        stopWhen: () => {
+          if (e.gen !== gen || !opts.inputLock) return e.gen !== gen;
+          if (opts.inputLock.isLocked(name)) return false;
+          const userStep = trustSeen || e.status.auth === "login_required" || e.status.auth === "keychain_locked";
+          if (!userStep) return true;
+          graceFrom ??= Date.now();
+          return Date.now() - graceFrom > PROMPT_WATCH_GRACE_MS;
+        },
         onSeen: () => {
           promptSeen = true;
           e.promptWatch = null;
@@ -741,6 +778,7 @@ export function createRemoteControlSupervisor(opts: {
         trustTail = hay.slice(-AUTH_TAIL);
         if (fuzzyIndexOf(hay, TRUST_PROMPT_TEXT, TRUST_PROMPT_DROPS) >= 0) {
           trustTail = "";
+          trustSeen = true;
           opts.inputLock?.unlock(name, "trust");
         }
       };
@@ -853,16 +891,16 @@ export function createRemoteControlSupervisor(opts: {
     child.on("error", (err) => {
       if (child.pid !== undefined) {
         // 起動済みの子の error（kill 失敗など）。子は生きているので追跡を続ける
-        log(`remote-control エラー（継続）: project=${name} ${err.message}`);
+        log(`remote-control エラー（継続）: project=${name} ${scrub(spawnFailure(err))}`);
         return;
       }
       if (!finish()) return;
       closeLog();
       if (e.gen !== gen) return;
       e.status.state = "error";
-      e.status.lastError = scrub(`起動失敗: ${err.message}`);
+      e.status.lastError = scrub(`起動失敗: ${spawnFailure(err)}`);
       opts.inputLock?.unlock(name, "error");
-      log(`remote-control エラー: project=${name} ${err.message}`);
+      log(`remote-control エラー: project=${name} ${scrub(spawnFailure(err))}`);
     });
 
     const handleExit = (rawCode: number | null, rawSignal: NodeJS.Signals | null): void => {

@@ -93,3 +93,17 @@ test("while input is held only the auto-replies are picked out (what the termina
   assert.equal(out("\x1b[?1;2c"), "\x1b[?1;2c"); // DA1
   assert.equal(out("ab\x1b[12;5Rcd"), "\x1b[12;5R");
 });
+
+test("修正6: inputLocked を除いて問い直すのは、message に inputLocked が出ている validation error だけ。他の項目の validation error は問い直さない", async () => {
+  const other = new GraphqlError('Cannot query field "title" on type "Session". Did you mean "name"?', "GRAPHQL_VALIDATION_FAILED");
+  const ask = createLockFieldFallback(async () => "c");
+  let n = 0;
+  await assert.rejects(ask(async () => { n++; throw other; }), other);
+  assert.equal(n, 1);
+  // a "Did you mean" tail and a parse error: the real shapes of the center (graphql-yoga: HTTP 200, extensions.code)
+  const withHint = new GraphqlError('Cannot query field "inputLocked" on type "Session". Did you mean "sleeping"?', "GRAPHQL_VALIDATION_FAILED");
+  const sent: string[] = [];
+  await ask(async (d) => { sent.push(d); if (d === "with") throw withHint; return 1; });
+  assert.deepEqual(sent, ["with", "without"]);
+  assert.ok(!(await import("../api/session-fields-util")).isLockFieldRejection(new GraphqlError("Syntax Error: Expected Name, found <EOF>.", "GRAPHQL_PARSE_FAILED")));
+});

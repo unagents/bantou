@@ -40,7 +40,7 @@ afterEach(async () => {
 
 interface Start { name: string; resume: boolean; prompt?: string; lockedAtStart: boolean }
 
-function fakeSupervisor(initial: ProjectConfig[], isLocked: (n: string) => boolean, starts: Start[], ctl: { failFresh: boolean; failAll: boolean }) {
+function fakeSupervisor(initial: ProjectConfig[], isLocked: (n: string) => boolean, starts: Start[], ctl: { failFresh: boolean; failAll: boolean; errorFresh?: boolean; noop?: boolean }) {
   const map = new Map<string, RcStatus>();
   const mk = (p: ProjectConfig): RcStatus => ({
     project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null,
@@ -58,9 +58,17 @@ function fakeSupervisor(initial: ProjectConfig[], isLocked: (n: string) => boole
         throw new Error("start 失敗");
       }
       const s = map.get(n)!;
+      if (ctl.noop) return { ...s, state: "connected" as const }; // 既に動いている・閉じている途中: 何もせず返る（startedAt は変わらない）
+      if (ctl.errorFresh && o?.resume !== true) {
+        ctl.errorFresh = false;
+        s.state = "error";
+        s.lastError = "起動失敗: 指示が長すぎる";
+        s.startedAt = `${Date.now()}-${starts.length}`;
+        return { ...s };
+      }
       s.state = "connected";
       s.pid = 4242;
-      s.startedAt = new Date().toISOString();
+      s.startedAt = `${Date.now()}-${starts.length}`;
       return { ...s };
     },
     stop: async (n: string) => {
@@ -87,7 +95,7 @@ async function daemonLike(saved: SavedSession[], over: { read?: () => Promise<"n
   const logs: string[] = [];
   const log = (m: string): void => void logs.push(m);
   const starts: Start[] = [];
-  const ctl = { failFresh: false, failAll: false };
+  const ctl: { failFresh: boolean; failAll: boolean; errorFresh?: boolean; noop?: boolean } = { failFresh: false, failAll: false };
   const events = createEventHub();
   const inputs: string[] = [];
   const core = { push: () => undefined, input: (_n: string, d: Buffer) => (inputs.push(d.toString()), true) };
@@ -330,4 +338,29 @@ test("daemon.ts: SessionStart を待つ送り出し（restartCheck.onHook・armW
   const src = await readFile(join(import.meta.dirname, "../src/daemon.ts"), "utf8");
   for (const gone of ["restartCheck.onHook", "cancelOnSessionEvents", "onRestoreStart", "armWake", "cancelRestartCheck"]) assert.ok(!src.includes(gone), gone);
   for (const want of ["restoreStartup: (name) => restartCheck.prepare(name)", "wakeStartup: (name, handoff) => resession.prepareWake(name, handoff)", "restartFresh: (name, startup) => sessions.restartFresh(name, startup)", "startupInput.pending(name) || resession.pending(name)", "onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason)"]) assert.ok(src.includes(want), want);
+});
+
+test("修正3: start が throw せず state=error で返した時も、眠りに戻し、身代わりを戻し、引継ぎを残す。次の wake でまた渡る", async () => {
+  const d = await daemonLike([savedMk("z", { sleeping: true, sleepHandoff: REF })]);
+  await d.mgr.restore();
+  d.ctl.errorFresh = true;
+  await assert.rejects(d.mgr.wake("z"), /起動失敗/);
+  assert.equal(d.inputLock.isLocked("z"), false);
+  const rec = (await d.savedFile())[0]!;
+  assert.equal(rec.sleeping, true);
+  assert.deepEqual(rec.sleepHandoff, REF);
+  assert.equal(d.mgr.list().find((x) => x.name === "z")!.sleeping, true);
+  await d.mgr.wake("z");
+  assert.equal(d.starts.length, 2);
+  assert.ok(d.starts[1]!.prompt!.includes(BODY));
+});
+
+test("修正5: start が何もせずに返った（既に動いている・閉じている途中）時は、付けた停止をすぐ解き、引継ぎの参照を残す", async () => {
+  const d = await daemonLike([savedMk("z", { sleeping: true, sleepHandoff: REF })]);
+  await d.mgr.restore();
+  d.ctl.noop = true;
+  await d.mgr.wake("z");
+  assert.equal(d.inputLock.isLocked("z"), false, "60 秒待たずに解ける");
+  assert.equal(d.startupInput.pending("z"), false);
+  assert.deepEqual((await d.savedFile())[0]!.sleepHandoff, REF, "参照は落ちない");
 });
