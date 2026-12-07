@@ -2,19 +2,29 @@
 //!
 //! Started, it keeps one center process running (`center.rs`) and registers itself as a launchd
 //! agent (`login_item.rs`, #14 = A). No Dock icon (#15 = X): the app is the parent of the center,
-//! with a menu bar item (`tray.rs`) whose "settings" entry opens the only window (`settings_window.rs`), made on demand. launchd restarts the app after an abnormal exit (KeepAlive). When the
-//! center ends, the app ends with 0 if another center uses the configured port now (it yields,
-//! no restart loop, #16), and with 1 otherwise (launchd restarts it).
+//! with a menu bar item (`tray.rs`) whose "settings" entry opens the settings window (`settings_window.rs`), made on demand.
+//! The same menu updates the center (`update.rs`; the other window, `update_window.rs`, confirms it), and so does the
+//! desktop, through the center and the app's socket (`update_socket.rs`): only when the user presses it.
+//! launchd restarts the app after an abnormal exit (KeepAlive). When the center ends, the app ends with 0 if another
+//! center uses the configured port now (it yields, no restart loop, #16), and with 1 otherwise (launchd restarts it).
 //! An instance started from Finder, once registered, leaves the center to launchd's instance and exits 0: it first
 //! looks whether that instance runs, and starts it (`launchctl kickstart`) when it does not (`login_item::handoff`).
 //! launchd's instance takes no part in the single-instance check (`login_item::uses_single_instance`).
 
 mod center;
+mod center_query;
+mod clock;
 mod log;
 mod login_item;
 mod settings;
 mod settings_window;
 mod tray;
+mod update;
+mod update_release;
+mod update_run;
+mod update_socket;
+mod update_view;
+mod update_window;
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use tauri::RunEvent;
@@ -33,7 +43,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             settings_window::settings_load,
             settings_window::settings_save,
-            settings_window::center_restart
+            settings_window::center_restart,
+            update_window::update_load,
+            update_window::update_start,
+            update_window::update_progress,
+            update_window::update_close
         ])
         .setup(move |app| {
             // No Dock icon, no menu bar of its own.
@@ -45,8 +59,12 @@ pub fn run() {
                 // launchd's instance keeps the center. Not started by this (Finder's) instance, so no double start.
                 std::process::exit(0);
             }
+            if let Err(why) = update::setup(app.handle()) {
+                log::line(&format!("center の更新を使えない: {why}"));
+            }
             tray::setup(app.handle());
             center::start(app.handle().clone());
+            update::begin(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -56,7 +74,7 @@ pub fn run() {
     // so the process would end with 0 (launchd then sees a successful exit and does not restart). The code is
     // kept here and the process ends with it after the loop (`run_return`, not `run`).
     app.run_return(|_app, event| match event {
-        // No window exists most of the time (closing the settings window leaves none), so the runtime would quit on
+        // No window exists most of the time (closing the window leaves none), so the runtime would quit on
         // its own: only an explicit exit (`code` set) quits.
         RunEvent::ExitRequested { api, code, .. } => {
             if code.is_none() {

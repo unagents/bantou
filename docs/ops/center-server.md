@@ -8,7 +8,7 @@
 
 | | (a) desktop 専用 | (b) server |
 |---|---|---|
-| 起こす物 | `bantou.app` の設定「center を起動する」 | `bantou-center.app`（Dock に出ない常駐。menu bar に項目。窓は設定の画面だけ） |
+| 起こす物 | `bantou.app` の設定「center を起動する」 | `bantou-center.app`（Dock に出ない常駐。menu bar に項目。窓は設定の画面と、更新の確かめの画面だけ） |
 | 寿命 | desktop と同じ（desktop を閉じると止まる） | launchd の agent `jp.grrow.bantou-center`（login で起動、異常終了で再起動） |
 | 設定の file | `~/.local/share/bantou/center.json`（desktop が起動のたびに書く） | `~/.local/share/bantou/center-server.json`（menu bar「設定」の画面で変える。下の「設定を変える（(b)）」） |
 | port | desktop の設定の port（`center.json` の `port` に書く。既定 7910） | 既定 7910。別の port にする時だけ、menu bar「設定」の port に入れる（`center-server.json` の `port`） |
@@ -81,6 +81,47 @@ center の設定は、center の側（menu bar の bantou-center の「設定」
 - kickstart が出来なかった時は、理由が log に出て、開いた instance が自分で center を動かす（launchd の再起動は効かない形。次の login からは launchd の instance が動く）。
 - login 項目で OFF にしている・承認待ちの時は、開いた instance が自分で center を動かす（今までどおり）。
 
+## center を更新する（(b)）
+
+常駐の center は自動では更新されない。menu bar か desktop で押した時だけ、新しい版に入れ替わる。この機能が入る前の版からの最初の 1 回は、今までどおり手で入れ替える。
+
+1. menu bar の bantou-center の「center を更新」>「更新を確認」を押す（この時だけ GitHub に聞く）。menu を開き直すと、「最新」に版と確認した時刻が出る。調べられなかった時は、そこに理由が出る。
+2. 新しい版が在れば「X.Y.Z に更新…」が押せる。押すと確かめの画面が開く。まだ何も変わらない。
+3. Mac の名前、今の版 → 新しい版、作業中の session を見て、「更新する」を押す。**全 session が止まって戻る**（約 40 秒。`--continue`）。作業中の session が在る時と、確かめられない時は、「作業中の session が止まってよい」を入れるまで押せない。「やめる」なら何も変わらない。
+4. center を止める前に、配布物（sha256・署名・版）と今の状態を検査する。通らなければ center は止めない。入れ替えた後に新しい版が使えなければ、前の版に自動で戻す。
+
+desktop からの依頼は、つないでいる center を通って、その center の Mac の bantou-center に届く。入れ替えの中身は同じ。
+
+### 結果の見方
+
+menu bar の「center を更新」の一番下の「最後の更新」に出る。次の更新まで残る。
+
+| 「最後の更新」 | `status.json` の `state` | する事 |
+|---|---|---|
+| 成功 X.Y.Z | `succeeded` | 無し。理由の文が付いていれば、それに従う |
+| X.Y.Z への更新の途中（段階） | `downloading`・`checking`・`staging`・`stopping`・`replacing`・`starting`・`verifying`・`rolling_back` | 待つ |
+| 失敗 X.Y.Z（理由） | `failed` | 理由を直して、もう 1 度更新する |
+| 失敗 X.Y.Z。前の版に戻した（理由） | `rolled_back` | 前の版で動いている。理由を見る |
+| 失敗 X.Y.Z。前の版に戻せなかった（理由） | `rollback_failed` | 下の「手で戻す」 |
+| 途中で止まった X.Y.Z（段階） | 途中の段階のまま、`pid` の process が居ない | center が動いていれば、もう 1 度更新する。動いていなければ、下の「手で戻す」 |
+
+file の置き場は `~/.local/share/bantou/center-update/`。`status.json` に、段階（`state`）、版（`from`・`to`）、時刻、理由（`message`）、始めた時に作業中だった session（`workingSessions`）が在る。menu では長い文を切るので、全文はここで見る。入れ替え役のした事は同じ場所の `log`、始めた事は `~/.local/share/bantou/center-app.log` に出る。
+
+### 手で戻す（前の版に戻せなかった時・途中で止まった時）
+
+center が動いていないと、menu bar も desktop も使えない。Terminal で行う。
+
+1. どこで止まったかを見る: `cat ~/.local/share/bantou/center-update/status.json`。`pid` の process がまだ動いていれば（`ps -p <pid>`）、終わるまで待つ。
+2. 今の app の版を見る: `/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' /Applications/bantou-center.app/Contents/Info.plist`。前の版（`status.json` の `from`）と同じなら、入れ替わる前に止まっているか、戻した app が起動していない。4 を飛ばす。違う時と、app が無い時は、前の版の app を用意する: 入れ替え役は、前の app を `~/.local/share/bantou/center-update/bak/<時刻>/bantou-center.app` に移している（時刻の一番新しい物。版が `from` と同じ事を、同じ command で確かめる）。無ければ、GitHub Releases の `v<前の版>` の dmg から `bantou-center.app` を取り出す。
+3. 止まりかけの job を外す: `launchctl bootout gui/$(id -u)/jp.grrow.bantou-center`（「No such process」「Could not find service」なら、既に外れている）。
+4. 今の app をよけて、前の版を置く:
+   ```bash
+   mv /Applications/bantou-center.app ~/.local/share/bantou/center-update/bantou-center.app.broken   # 無ければ飛ばす
+   ditto <前の版の app> /Applications/bantou-center.app
+   ```
+5. 開く: `open /Applications/bantou-center.app`。app が自分で launchd に登録し直す（最大 約 81 秒）。`launchctl kickstart` は使わない（入れ替えた直後の job は、登録し直さないと起動しない）。
+6. 確かめる: `launchctl print gui/$(id -u)/jp.grrow.bantou-center | grep -m1 state` が `running`、`curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7910/graphql` が `401`（port を変えている時はその port）。session は `--continue` で戻る。
+
 ## (b) から (a) へ戻す
 
 1. menu bar の bantou-center の「止める」（center が止まり、launchd は再起動しない）。次の login で起動させないなら、System 設定 > 一般 > ログイン項目で bantou-center を OFF にする。
@@ -130,3 +171,6 @@ center の設定は、center の側（menu bar の bantou-center の「設定」
 - [ ] logout / login・Mac の再起動の後に center が起動し、claude の認証が通る（login keychain）。
 - [ ] `bantou.app` を更新（updater）しても (b) の center が止まらない。`bantou-center.app` は updater では更新されない（cask の upgrade で入れ替わる）。入れ替えの後、menu bar「止める」→ 起動で新しい版になる。
 - [ ] bantou-center.app からの LAN 宛ての接続（remote の server・broker）が通る（Local Network の許可。`docs/ops/desktop-signing.md`）。
+- [ ] menu bar「center を更新」: 開いただけでは「最新: 未確認」のまま。「更新を確認」の後に開き直すと、版と時刻が出る。network を切って押すと、理由が出て center は動き続ける。
+- [ ] 「X.Y.Z に更新…」で確かめの画面が前面に出て、Mac の名前・版・作業中の session が合っている。作業中の session が在る時は、checkbox を入れるまで「更新する」を押せない。「やめる」で何も変わらない。
+- [ ] 「更新する」で center が止まり、新しい版で戻り、session が `--continue` で戻る。menu bar の「最後の更新」が「成功」になる（入れ替え役が app の停止に巻き込まれない。新しい app が launchd の instance として動く: log に「start（launchd の instance）」）。

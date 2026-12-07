@@ -1,23 +1,34 @@
-//! The menu bar item (tray, #18 = A). Two entries: "stop" and "settings".
+//! The menu bar item (tray, #18 = A). The submenu "center を更新", then two entries: "stop" and "settings".
+//!
+//! The submenu (docs/design/center-update-button.md 3.3) shows the versions and the last result, asks GitHub when
+//! "更新を確認" is pressed, and opens the confirmation window (`update_window.rs`). Its texts are made in `update_view.rs`;
+//! `refresh` puts them up whenever the state of the update changes.
 //!
 //! "Stop" stops the center and ends the app with status 0: launchd's KeepAlive is `SuccessfulExit: false`,
 //! so a normal end is not restarted. "Settings" opens the settings window (`settings_window.rs`). No status display (#18).
 
-use crate::{log, settings_window};
-use tauri::menu::{Menu, MenuItem};
+use crate::update_view::{self, Entry, MenuView};
+use crate::{log, settings_window, update, update_window};
+use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager, Wry};
 
 pub const ID_STOP: &str = "stop";
 pub const ID_SETTINGS: &str = "settings";
+pub const ID_UPDATE_CHECK: &str = "update-check";
+pub const ID_UPDATE: &str = "update";
+const UPDATE_LABEL: &str = "center を更新";
 
-/// The entries of the menu, in order: (id, label).
+/// The entries of the menu after the submenu, in order: (id, label).
 pub const ITEMS: [(&str, &str); 2] = [(ID_STOP, "止める"), (ID_SETTINGS, "設定")];
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Action {
     Stop,
     Settings,
+    UpdateCheck,
+    Update,
 }
 
 /// The action of a menu entry id (None: not one of ours).
@@ -25,6 +36,8 @@ pub fn action_of(id: &str) -> Option<Action> {
     match id {
         ID_STOP => Some(Action::Stop),
         ID_SETTINGS => Some(Action::Settings),
+        ID_UPDATE_CHECK => Some(Action::UpdateCheck),
+        ID_UPDATE => Some(Action::Update),
         _ => None,
     }
 }
@@ -43,7 +56,55 @@ fn run(app: &AppHandle, action: Action) {
             log::line("menu: 設定");
             settings_window::open(app);
         }
+        Action::UpdateCheck => {
+            log::line("menu: 更新を確認");
+            update::check_from_menu(app);
+        }
+        // Only the window: the update starts there, after the confirmation.
+        Action::Update => {
+            log::line("menu: center を更新");
+            update_window::open(app);
+        }
     }
+}
+
+/// The entries of the submenu in order, with their ids (those that cannot be pressed have one too, never an action).
+fn update_entries(view: &MenuView) -> [(&'static str, &Entry); 5] {
+    [
+        ("update-current", &view.current),
+        ("update-latest", &view.latest),
+        (ID_UPDATE_CHECK, &view.check),
+        (ID_UPDATE, &view.update),
+        ("update-last", &view.last),
+    ]
+}
+
+/// A `&` in a menu text marks a shortcut key: doubled, it is shown.
+fn menu_text(text: &str) -> String {
+    text.replace('&', "&&")
+}
+
+/// The entries of the submenu on the screen, and what they show.
+struct UpdateMenu {
+    items: Vec<MenuItem<Wry>>,
+    shown: Mutex<MenuView>,
+}
+
+/// Shows the state of the update as it is now. Not from the main thread: the changes wait for it.
+pub fn refresh(app: &AppHandle) {
+    let (Some(menu), Some(updater)) = (app.try_state::<UpdateMenu>(), update::of(app)) else { return };
+    // Held over the changes, and the state is read inside: of two calls, the later state stays. The main thread never takes it.
+    let mut shown = menu.shown.lock().unwrap_or_else(|e| e.into_inner());
+    let view = update_view::menu(&updater.snapshot());
+    for (item, ((_, old), (_, new))) in menu.items.iter().zip(update_entries(&shown).into_iter().zip(update_entries(&view))) {
+        if old == new {
+            continue;
+        }
+        if let Err(e) = item.set_text(menu_text(&new.text)).and_then(|()| item.set_enabled(new.enabled)) {
+            log::line(&format!("menu の更新の項目を変えられない: {e}"));
+        }
+    }
+    *shown = view;
 }
 
 /// Puts the menu bar item up. A failure is logged only: the center keeps running without it.
@@ -55,6 +116,18 @@ pub fn setup(app: &AppHandle) {
 
 fn build(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::new(app)?;
+    if let Some(updater) = update::of(app) {
+        let view = update_view::menu(&updater.snapshot());
+        let submenu = Submenu::new(app, UPDATE_LABEL, true)?;
+        let mut items = Vec::new();
+        for (id, entry) in update_entries(&view) {
+            let item = MenuItem::with_id(app, id, menu_text(&entry.text), entry.enabled, None::<&str>)?;
+            submenu.append(&item)?;
+            items.push(item);
+        }
+        menu.append(&submenu)?;
+        app.manage(UpdateMenu { items, shown: Mutex::new(view) });
+    }
     for (id, label) in ITEMS {
         menu.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
     }
@@ -76,7 +149,7 @@ mod tests {
     use crate::center;
 
     #[test]
-    fn menu_has_stop_and_settings_only() {
+    fn menu_has_stop_and_settings_after_the_submenu() {
         let ids: Vec<&str> = ITEMS.iter().map(|(id, _)| *id).collect();
         assert_eq!(ids, [ID_STOP, ID_SETTINGS]);
         assert_eq!(ITEMS[0].1, "止める");
@@ -98,6 +171,19 @@ mod tests {
             assert!(action_of(id).is_some());
         }
         assert_eq!(action_of("other"), None);
+    }
+
+    #[test]
+    fn the_submenu_has_two_entries_to_press() {
+        let view = update_view::menu(&update_view::tests::idle());
+        let entries = update_entries(&view);
+        let actions: Vec<_> = entries.iter().map(|(id, _)| action_of(id)).collect();
+        assert_eq!(actions, [None, None, Some(Action::UpdateCheck), Some(Action::Update), None]);
+        // an entry without an action is never enabled
+        assert!(entries.iter().all(|(id, e)| action_of(id).is_some() || !e.enabled));
+        let texts: Vec<_> = entries.iter().map(|(_, e)| e.text.as_str()).collect();
+        assert_eq!(texts, ["現在の版: 0.1.80", "最新: 未確認", "更新を確認", "更新…", "最後の更新: 無し"]);
+        assert_eq!(menu_text("a & b"), "a && b");
     }
 
     #[test]

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>center を更新</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px/1.5 -apple-system, sans-serif; margin: 16px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 14px; }
+  dt { font-weight: 600; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  #working { margin: 4px 0 14px; padding-left: 20px; max-height: 160px; overflow-y: auto; overflow-wrap: anywhere; }
+  #stop-ok-row { border: 1px solid; padding: 10px; margin-bottom: 14px; }
+  .error { color: #c00; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+  @media (prefers-color-scheme: dark) { .error { color: #f66; } }
+</style>
+</head>
+<body>
+<p id="loading">center に聞いている…</p>
+<div id="confirm" hidden>
+  <dl>
+    <dt>Mac</dt><dd id="host"></dd>
+    <dt>版</dt><dd><span id="from"></span> → <span id="to"></span></dd>
+  </dl>
+  <p>更新すると、全 session が止まって戻ります（約 40 秒）。</p>
+  <p id="no-working" hidden>作業中の session は無い。</p>
+  <p class="error" id="working-error" hidden></p>
+  <div id="working-box" hidden>
+    <strong>作業中の session</strong>
+    <ul id="working"></ul>
+  </div>
+  <div id="stop-ok-row" hidden>
+    <input type="checkbox" id="stop-ok"> <label for="stop-ok">作業中の session が止まってよい</label>
+  </div>
+  <button type="button" id="start" disabled>更新する</button>
+</div>
+<p id="message" hidden></p>
+<p class="error" id="error" hidden></p>
+<button type="button" id="close">やめる</button>
+<script src="update.js"></script>
+</body>
+</html>
