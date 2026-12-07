@@ -624,7 +624,7 @@ export class MockBantou {
       case "CreateSession":
         this.createRequests.push({ agent: v.agent, documentHasAgent: "agent" in v });
         if (this.centerWithoutAgents && "agent" in v) throw new MockGqlError('Unknown argument "agent" on field "Mutation.createSession".', "GRAPHQL_VALIDATION_FAILED");
-        return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null, agent: v.agent ?? null })) };
+        return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null, ...(v.agent ? { agent: v.agent } : {}) })) };
       case "UpdateSession":
         return { updateSession: this.gqlSession(await this.invoke("session_update", { name, newName: v.newName ?? null, path: v.path ?? null, moveDir: v.move ?? null })) };
       case "SleepSession": {
