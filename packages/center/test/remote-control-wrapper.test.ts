@@ -10,14 +10,17 @@ import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createCore, type CoreEvent } from "../src/core.js";
 import { createInputLock } from "../src/input-lock.js";
 import { createReferencePlugins } from "../src/agents/claude/reference-plugins.js";
-import { createRemoteControlSupervisor, redactSessionArgs, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
+import { redactSessionArgs } from "../src/agents/claude/launch.js";
+import { createRemoteControlSupervisor, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
 import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import type { ConnectionsData } from "../src/mcp-connections.js";
 import { buildSessionMcp, memoryEntry } from "../src/mcp-session.js";
 import { applicableParts, buildSystemInstructions, partLabel } from "../src/system-instructions.js";
 import { bantouAllowRules, mcpConfigJson } from "../src/agents/claude/mcp.js";
-import { buildWrapperArgs, findSessionUrl, parseWrapperLine, resolveWrapperPath, windowConnected } from "../src/wrapper.js";
+import { buildWrapperArgs } from "../src/agents/claude/launch.js";
+import { findSessionUrl, windowConnected } from "../src/agents/claude/screen.js";
+import { parseWrapperLine, resolveWrapperPath } from "../src/wrapper.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, ms = 3000): Promise<void> {
@@ -814,7 +817,8 @@ test("buildWrapperArgs: --no-chrome は付けない", () => {
 
 // -- 認証状態の検知（/login まわり） --
 
-import { detectAuthEvent, findLoginUrl, type RcStatus } from "../src/remote-control.js";
+import { detectAuthEvent, findLoginUrl } from "../src/agents/claude/screen.js";
+import type { RcStatus } from "../src/remote-control.js";
 
 const LOGIN_URL =
   "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile&code_challenge=H_c6f4h2EM5AQOoZSnvA2SGVeg6HqnMePgq24CVI3ZM&code_challenge_method=S256&state=e62kJfVlI11dSfkwBwbnSOCrymD9OoiBr_FYy2NODus";
@@ -902,7 +906,7 @@ test("wrapper 起動: pty の text から認証状態を拾い、変わった時
   await sup.stop("pm1");
 });
 
-import { fuzzyIndexOf } from "../src/remote-control.js";
+import { fuzzyIndexOf } from "../src/agents/claude/screen.js";
 
 test("fuzzyIndexOf / detectAuthEvent: TUI の差分描画で空白と一部の文字が落ちた実出力も拾う。無関係な文はを拾わない", () => {
   // mac200 の bantou.log（wrapper の text）そのまま

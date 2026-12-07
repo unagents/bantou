@@ -28,7 +28,7 @@ import { registerSessionTools } from "../src/tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyHook, onHook } from "./helpers/hook.js";
-import { transcriptDir } from "../src/startup-prompt.js";
+import { transcriptDir } from "../src/agents/claude/transcript.js";
 import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

@@ -9,12 +9,11 @@ import { afterEach, beforeEach, test } from "node:test";
 import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
 import { parseConfig, type Config } from "../src/config.js";
 import { resolveSessionPath } from "../src/path-env.js";
+import { buildRcArgs } from "../src/agents/claude/launch.js";
+import { detectConnected, extractUrls } from "../src/agents/claude/screen.js";
+import { mergeChildEnv } from "../src/agents/claude/parent-env.js";
 import {
-  buildRcArgs,
   createRemoteControlSupervisor,
-  detectConnected,
-  extractUrls,
-  mergeChildEnv,
   type ChildLike,
   type SpawnImpl,
 } from "../src/remote-control.js";

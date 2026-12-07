@@ -8,17 +8,17 @@ import { MCP_SECRET_ENV_PREFIX, MEMORY_SECRET_ENV_PREFIX, memoryEntry, type Sess
 import type { McpServerDef } from "../../mcp-server-def.js";
 import { hookUrl, statusLineUrl } from "../../status-line.js";
 import { hookCommand, statusLineCommand, statusLineSettings } from "./settings.js";
-import { buildWrapperArgs, MEMORY_TOKEN_ENV, resolveWrapperPath } from "../../wrapper.js";
+import { buildWrapperPrefix, MEMORY_TOKEN_ENV } from "../../wrapper.js";
 import { bantouAllowRules, mcpConfigJson } from "./mcp.js";
-import type { Core } from "../../core.js";
-import type { SessionTokens } from "../../session-auth.js";
+import { capSessionName } from "../../session-name.js";
+import type { ProjectConfig } from "../../config.js";
 import type { StopStrategy } from "../types.js";
 import type { ReferencePlugins } from "./reference-plugins.js";
 
 export interface ClaudeWrapperLaunchInput {
   name: string;
   projectPath: string;
-  permissionMode: Parameters<typeof buildWrapperArgs>[0]["permissionMode"];
+  permissionMode: string;
   claudePath: string;
   resume: boolean;
   prompt: string;
@@ -29,10 +29,13 @@ export interface ClaudeWrapperLaunchInput {
   /** 参照フォルダの skill・command・agent を plugin（--plugin-dir）で渡す置き場。無ければ plugin は作らない。 */
   referencePlugins?: ReferencePlugins;
   outputStyle: string;
-  stop?: StopStrategy;
   memory: MemorySettingDef | null;
+  /** 子の env（center の env と設定 file の env を合わせ、claude の除外を済ませた物）。 */
   env: NodeJS.ProcessEnv;
-  wrapper: { core: Core; tokens: SessionTokens; path?: string; mcpUrl: () => string | null; statusLineSelf?: string[] };
+  /** この起動の secret の env（session の token など。argv・log に出さない）。 */
+  secretEnv: Record<string, string>;
+  mcpUrl: () => string | null;
+  statusLineSelf?: string[];
   mcpOf?: (name: string, mcpUrl: string | null) => SessionMcp;
   serversOf?: (name: string) => string[] | undefined;
   buildSystem?: (ctx: { session: string; memory?: boolean; coordinator?: boolean; resession?: boolean }) => string;
@@ -40,7 +43,7 @@ export interface ClaudeWrapperLaunchInput {
 }
 
 export interface ClaudeWrapperLaunch {
-  command: string;
+  /** claude 自身の引数（pty wrapper の引数は含まない）。 */
   args: string[];
   env: NodeJS.ProcessEnv;
   memory: MemorySettingDef | null;
@@ -49,10 +52,9 @@ export interface ClaudeWrapperLaunch {
 }
 
 export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWrapperLaunch {
-  const { name, wrapper: wd, log } = i;
+  const { name, log } = i;
   let memory = i.memory;
-  wd.core.register(name);
-  const mcpUrl = wd.mcpUrl();
+  const mcpUrl = i.mcpUrl();
   if (!mcpUrl) log(`session 向け MCP 窓口が無いので bantou の MCP を付けない（messenger のみ）: project=${name}`);
   const servers = i.serversOf?.(name);
   // 保存した MCP の接続。取れなければ付けない（割り当ても無い = 統括の部品も付かない）
@@ -93,7 +95,7 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
   const settings = {
     // statusLine は center のものを渡す（利用者の statusLine 設定より優先される）。窓口が無い（stdio）時は付けない
     // hooks（作業状態の通知）も同じ --settings で渡す。利用者の hooks は置き換わらず足し合わされる
-    ...(mcpUrl ? statusLineSettings(statusLineCommand(statusLineUrl(mcpUrl, name), wd.statusLineSelf), hookCommand(hookUrl(mcpUrl, name), wd.statusLineSelf)) : {}),
+    ...(mcpUrl ? statusLineSettings(statusLineCommand(statusLineUrl(mcpUrl, name), i.statusLineSelf), hookCommand(hookUrl(mcpUrl, name), i.statusLineSelf)) : {}),
     ...(outputStyle ? { outputStyle: OUTPUT_STYLE_NAME } : {}),
     // bantou 自身の MCP tool を許可（allow は利用者の allow と連結され、利用者の deny が優先される）
     permissions: {
@@ -102,9 +104,7 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
       ...(additionalDirectories.length ? { additionalDirectories } : {}),
     },
   };
-  const args = buildWrapperArgs({
-    stop: i.stop,
-    claudePath: i.claudePath,
+  const args = buildClaudeArgs({
     name,
     permissionMode: i.permissionMode,
     mcpConfig: mcpConfigJson(mcpUrl, name, mem?.entry, mcp?.servers),
@@ -114,10 +114,8 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
     ...(i.model ? { model: i.model } : {}),
     ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
     ...(refs.pluginDirs.length ? { pluginDirs: refs.pluginDirs } : {}),
-    ...(wd.core.size(name) ?? {}),
   });
-  const command = wd.path ?? resolveWrapperPath();
-  const env: NodeJS.ProcessEnv = { ...i.env, BANTOU_SESSION_TOKEN: wd.tokens.issue(name) };
+  const env: NodeJS.ProcessEnv = { ...i.env, ...i.secretEnv };
   // 外部記憶の値は env だけで渡す（argv・--mcp-config・log・status には出さない）。継承分の同名の変数は消してから入れる
   delete env[MEMORY_TOKEN_ENV];
   for (const k of Object.keys(env)) if (k.startsWith(MEMORY_SECRET_ENV_PREFIX)) delete env[k];
@@ -125,5 +123,89 @@ export function buildClaudeWrapperLaunch(i: ClaudeWrapperLaunchInput): ClaudeWra
   // 保存した接続の鍵も env だけ。継承分の同名の変数は消してから入れる
   for (const k of Object.keys(env)) if (k.startsWith(MCP_SECRET_ENV_PREFIX)) delete env[k];
   if (mcp) Object.assign(env, mcp.env);
-  return { command, args, env, memory, coordinator, resession };
+  return { args, env, memory, coordinator, resession };
+}
+
+/** claude の引数（`--remote-control <名前>` の対話の形）。pty wrapper の引数は含まない。 */
+export function buildClaudeArgs(opts: {
+  /** session 名（内部の識別子）。claude へは capSessionName(name) を渡す。 */
+  name: string;
+  permissionMode: string;
+  mcpConfig: string | null;
+  /** claude の --settings にそのまま渡す JSON 文字列（statusLine・hooks・outputStyle・permissions）。無ければ付けない。 */
+  settings?: string | null;
+  resume: boolean;
+  /** claude の --model にそのまま渡す。無ければ付けない。 */
+  model?: string;
+  /** claude の --append-system-prompt にそのまま渡す（argv の 1 引数。shell は通らない）。空・未指定なら付けない。 */
+  appendSystemPrompt?: string;
+  /** claude の --plugin-dir に 1 つずつ渡す dir（参照フォルダの skill など。agents/claude/reference-plugins.ts）。空・未指定なら付けない。 */
+  pluginDirs?: string[];
+  /** この起動で渡す指示。claude の引数の最後に `-- <指示文>` で足す（入力欄を通らない）。空・未指定なら付けない。 */
+  prompt?: string;
+}): string[] {
+  return [
+    "--remote-control",
+    capSessionName(opts.name),
+    "--permission-mode",
+    opts.permissionMode,
+    ...(opts.model ? ["--model", opts.model] : []),
+    ...(opts.appendSystemPrompt ? ["--append-system-prompt", opts.appendSystemPrompt] : []),
+    ...(opts.pluginDirs ?? []).flatMap((d) => ["--plugin-dir", d]),
+    ...(opts.mcpConfig ? ["--mcp-config", opts.mcpConfig] : []),
+    ...(opts.settings ? ["--settings", opts.settings] : []),
+    ...(opts.resume ? ["--continue"] : []),
+    // wrapper（Rust の parse_args）は最初の `--` 以降をそのまま program に渡すので、claude 側の `--` はここで衝突しない
+    ...(opts.prompt ? ["--", opts.prompt] : []),
+  ];
+}
+
+/** pty wrapper の引数全体（wrapper 自身のオプション + `--` + claude とその引数）。 */
+export function buildWrapperArgs(opts: Parameters<typeof buildClaudeArgs>[0] & { claudePath: string; cols?: number; rows?: number; stop?: StopStrategy }): string[] {
+  return [...buildWrapperPrefix(opts), "--", opts.claudePath, ...buildClaudeArgs(opts)];
+}
+
+/** `--mcp-config` の値（JSON）を接続の名前だけにした表示。読めない時も値は出さない。 */
+function redactMcpConfig(value: string): string {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    const servers = typeof parsed === "object" && parsed !== null ? (parsed as { mcpServers?: unknown }).mcpServers : undefined;
+    if (typeof servers !== "object" || servers === null || Array.isArray(servers)) return "<mcp: ?>";
+    return `<mcp: ${Object.keys(servers).join(", ")}>`;
+  } catch {
+    return "<mcp: ?>";
+  }
+}
+
+/** status / log 用の引数列。`--append-system-prompt` と起動の指示（2 つ目の `--` の次）は「<N 文字>」、`--mcp-config` は接続の名前だけに置き換える。 */
+export function redactSessionArgs(args: string[]): string[] {
+  const out = [...args];
+  const dashes = out.flatMap((a, i) => (a === "--" ? [i] : []));
+  if (dashes.length >= 2 && dashes[1] + 1 < out.length) out[dashes[1] + 1] = `<${out[dashes[1] + 1].length} 文字>`;
+  for (let i = 0; i + 1 < out.length; i++) {
+    if (out[i] === "--append-system-prompt") out[i + 1] = `<${out[i + 1].length} 文字>`;
+    else if (out[i] === "--mcp-config") out[i + 1] = redactMcpConfig(out[i + 1]);
+  }
+  return out;
+}
+
+/**
+ * 従来の `claude remote-control` の引数を組み立てる。
+ * claude 2.1.312 は --continue を --spawn / --capacity と併用するとエラー終了する
+ * ("--session-id and --continue cannot be used with --spawn, --capacity, or --create-session-in-dir.")。
+ * そのため spawn が未指定 / same-dir かつ capacity 未指定の時は --spawn / --capacity を付けず、--continue を許す。
+ * spawn が worktree / session、または capacity 指定がある時は --spawn / --capacity を付け、--continue は付けない。
+ */
+export function buildRcArgs(project: Pick<ProjectConfig, "name" | "spawn" | "capacity" | "permissionMode">, _cfg: unknown, opts: { continue: boolean }): string[] {
+  const plain = (project.spawn === undefined || project.spawn === "same-dir") && !project.capacity;
+  return [
+    "remote-control",
+    "--name",
+    capSessionName(project.name),
+    ...(plain ? [] : ["--spawn", project.spawn ?? "same-dir"]),
+    "--permission-mode",
+    project.permissionMode,
+    ...(project.capacity ? ["--capacity", String(project.capacity)] : []),
+    ...(plain && opts.continue ? ["--continue"] : []),
+  ];
 }

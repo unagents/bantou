@@ -2,6 +2,7 @@
  * codex の部品を 1 つにまとめる（InteractiveAgentAdapter）。まだ registry には登録しない（本体の起動の組み替えが終わってから）。
  * hook を使わない。作業状態は端末の出力（OSC）と会話の記録だけから読む。
  */
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { log as defaultLog } from "../../log.js";
 import { canPassPromptAsArg } from "../../startup-prompt.js";
@@ -51,6 +52,14 @@ export function createCodexAdapter(deps: CodexAdapterDeps = {}): InteractiveAgen
     id: "codex",
     capabilities: CODEX_CAPABILITIES,
 
+    defaultHome(env) {
+      const dir = env.CODEX_HOME || join(homedir(), ".codex");
+      return { id: "default", env: { CODEX_HOME: dir }, dir };
+    },
+
+    // 続きの起動の前に canResume で確かめるので、起動の後に「復帰できなかった」とは言わない
+    resumeFailed: () => false,
+
     async resolveExecutable(config) {
       const r = await resolve(config.path, log);
       if (!r.ok) return null;
@@ -61,7 +70,7 @@ export function createCodexAdapter(deps: CodexAdapterDeps = {}): InteractiveAgen
     async buildLaunch(input: LaunchInput, exe, baseEnv) {
       exePath = exe.path;
       const mcp = Object.fromEntries(Object.entries(input.mcp).filter(([name]) => !CODEX_EXCLUDED_MCP.includes(name)));
-      return buildCodexLaunch({ ...input, mcp }, exe, baseEnv);
+      return buildCodexLaunch({ ...input, mcp }, exe, { ...baseEnv, ...input.configEnv });
     },
 
     createSignals(host: AgentHost, opts?: { prompt?: string }): AgentSignals {

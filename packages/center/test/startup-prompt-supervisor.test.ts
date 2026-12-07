@@ -9,7 +9,7 @@ import { createCore } from "../src/core.js";
 import { createInputLock } from "../src/input-lock.js";
 import { createRemoteControlSupervisor, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
-import { transcriptDir } from "../src/startup-prompt.js";
+import { transcriptDir } from "../src/agents/claude/transcript.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, ms = 4000): Promise<void> {

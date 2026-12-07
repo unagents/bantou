@@ -52,6 +52,18 @@ export interface LaunchInput {
   addDirs?: string[];
   /** 変換前の bantou の MCP 定義。 */
   mcp: Record<string, McpServerDef>;
+  /** 許可の方式（部品が使う物だけ）。 */
+  permissionMode?: string;
+  /** 利用者の追加指示（system 指示とは別。部品が合わせて渡す）。 */
+  userInstructions?: string;
+  /** 出力 style の本文（outputStyle を使える部品だけ）。 */
+  outputStyle?: string;
+  /** 外部記憶の設定（部品が使う物だけ）。 */
+  memory?: McpServerDef | null;
+  /** 部品が渡された止め方を上書きしたい時の、呼び手の指定。 */
+  stop?: StopStrategy;
+  /** 設定 file の env（remoteControl.env と project.env を合わせた値）。center の env より優先し、部品の除外の対象にしない。 */
+  configEnv?: Record<string, string>;
   /** この起動の secret の env。argv・log に出さない。 */
   secretEnv: Record<string, string>;
   /** login の置き場（session ごと）。 */
@@ -79,6 +91,12 @@ export interface LaunchPlan {
   display: string[];
   /** 止め方。省略 = signal（claude の今の止め方）。 */
   stop?: StopStrategy;
+  /** true = pty wrapper の通信（1 行 1 JSON）で動かす。false = 素の stdin / stdout（従来の remote-control の形）。省略 = true。 */
+  pty?: boolean;
+  /** 状態の表示に出す、付けた指示の印（`<id>@<version>`）。 */
+  instructionLabels?: string[];
+  /** 利用者の追加指示を付けたか（status 用）。 */
+  hasInstructions?: boolean;
   /** 渡せない理由（本文は入れない）。あれば起動せず error にする。 */
   refuse?: string;
 }
@@ -129,7 +147,17 @@ export type AgentEvent =
   | { type: "background"; at: number; subagents: number | null; tasks: number | null; agent?: { id: string; phase: "started" | "stopped" } }
   | { type: "usage"; at: number; usedTokens: number | null; windowTokens: number | null; percent: number | null; model?: string; limits?: UsageLimit[] }
   | { type: "prompt-delivered"; at: number }
-  | { type: "login-required"; at: number; reason: "not-logged-in" | "expired" | "keychain-locked" }
+  | { type: "login-required"; at: number; reason: "not-logged-in" | "expired" | "keychain-locked"; /** 画面に出た失敗の文（keychain-locked の時。本体が loginError として持つ）。 */ message?: string }
+  /** 認証の URL が画面に出た（部品が決めた形の完全な URL）。 */
+  | { type: "login-url"; at: number; url: string }
+  /** 認証のコードの失敗（message = 画面の文。本体が loginError として持つ）。 */
+  | { type: "login-error"; at: number; message: string }
+  /** 認証が通った。 */
+  | { type: "login-ok"; at: number }
+  /** 従来の remote-control の形が出す environment の URL。 */
+  | { type: "environment-url"; at: number; url: string }
+  /** 画面が返事を求めている物に、自動で返す入力（同意の y など）。本体がそのまま端末へ書く。会話の状態には影響しない。 */
+  | { type: "send-input"; at: number; data: string }
   | { type: "screen-block"; at: number; kind: "trust" | "update" | "workdir" | "model-intro" | "consent" | "unknown"; id?: string }
   /** 止まっていた画面（screen-block）が閉じた。kind・id は閉じた screen-block と同じ。 */
   | { type: "screen-block-closed"; at: number; kind: "trust" | "update" | "workdir" | "model-intro" | "consent" | "unknown"; id?: string }
@@ -150,6 +178,8 @@ export interface AgentSignals {
    * 端末は文を送った後に状態を変えるのでなく、直前の変化（計画の後の選択など）が記録の読みより先に端末に出ている事がある。
    */
   refresh(): Promise<void>;
+  /** 起動の指示が、会話の記録にもう書かれているか（同期。process が終わった時の最後の確かめ。持たない部品は省く）。 */
+  promptDeliveredNow?(): boolean;
   /** 知らせが会話に届いた事を、記録の利用者の発言の行で確かめる（持たない部品は省く）。begin = 入れる前の同じ文の行の数、confirm = それより後に出たか。 */
   messages?: {
     begin(conversationId: string, text: string): Promise<number>;
@@ -160,13 +190,15 @@ export interface AgentSignals {
 /** 端末の出力を読む。状態を持つ（文言が chunk をまたぐ）。起動ごとに 1 つ。投げない（読めなければ event を出さない）。 */
 export interface ScreenReader {
   feed(chunk: { raw: Buffer; text: string }, now: number): AgentEvent[];
+  /** 出力が終わった（改行で終わらない最後の行を読む部品だけ持つ）。 */
+  end?(now: number): AgentEvent[];
   reset(): void;
 }
 
 /** 画面以外の信号（記録 file の読み・hook の POST）。投げない。読めない間は「まだ」として再試行し、永続の失敗は log に 1 回だけ出して event を出さない（状態は不明）。 */
 export interface SignalSource {
   /** 起動の直後に呼ぶ。以後 onEvent で event を出す。 */
-  start(ctx: { session: string; cwd: string; home: AgentHome; launchedAt: number; conversationId?: string; /** 1 回の通知で出た event を、1 つのまとまりで渡す（間に状態を見せない）。 */ onEvents: (events: readonly AgentEvent[]) => void }): void;
+  start(ctx: { session: string; cwd: string; home: AgentHome; launchedAt: number; conversationId?: string; /** 記録を読む間隔を長くしてよいか（利用者の返事を待つ画面で長く止まっている間）。 */ slow?: () => boolean; /** poll の頭で呼ぶ。true なら読みを止める（本体が「指示が渡ったか分からない」と決めた時）。 */ promptGiveUp?: () => boolean; /** 1 回の通知で出た event を、1 つのまとまりで渡す（間に状態を見せない）。 */ onEvents: (events: readonly AgentEvent[]) => void }): void;
   /** hook を使う部品の受け口。使わない部品は no-op。壊れた本文は捨てる。 */
   ingest(kind: "hook" | "status-line", body: unknown): void;
   /** 冪等。 */
@@ -213,6 +245,9 @@ export interface InteractiveAgentAdapter {
   readonly id: AgentId;
   readonly capabilities: AgentCapabilities;
 
+  /** 部品の login の置き場の既定（env の指定があればそれを見る）。 */
+  defaultHome(env: NodeJS.ProcessEnv): AgentHome;
+
   /** session の作成・起動のたびに呼ぶ。見つからなければ null（「その agent は未導入」。投げない）。 */
   resolveExecutable(config: { path?: string }): Promise<{ path: string; source: string } | null>;
 
@@ -223,7 +258,7 @@ export interface InteractiveAgentAdapter {
    * 端末の読み手と画面以外の読み手を、組で作る（起動のたびに 1 組）。prompt = 起動の時に渡した指示（記録に同じ発言が出たら prompt-delivered を出す部品がある）。
    * 読み手の event は、本体が AgentEventHub に渡し、reducer が作業状態にする。
    */
-  createSignals(host: AgentHost, opts?: { prompt?: string }): AgentSignals;
+  createSignals(host: AgentHost, opts?: { prompt?: string; /** 起動する process の cwd と env（記録の場所の決定と、起こす直前の記録の大きさの控え）。 */ cwd?: string; env?: NodeJS.ProcessEnv; /** 有効化の確認に自動で同意するか（設定の autoConsent）。 */ autoConsent?: boolean }): AgentSignals;
 
   /**
    * 端末へ文を送る手順を返す。呼ぶ側が state（本体の作業状態）を渡す。
@@ -238,9 +273,26 @@ export interface InteractiveAgentAdapter {
    */
   enqueueNotice?(input: { conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult>;
 
+  /**
+   * 従来の形（config の project を、対話の wrapper なしで直に起こす）の起動。持たない部品は省く。
+   * 動きは変えずに部品の別の起動の形として持つ（claude の `claude remote-control`）。
+   */
+  buildProjectLaunch?(input: { name: string; cwd: string; permissionMode: string; spawn?: string; capacity?: number; resume: boolean; configEnv?: Record<string, string> }, exe: { path: string }, baseEnv: NodeJS.ProcessEnv): LaunchPlan;
+  /** 従来の形の画面の読み手。 */
+  createProjectScreen?(opts: { autoConsent: boolean }): ScreenReader;
+
+  /** 前の center が残した同じ session の孤児 process を止める（持たない部品は省く）。start の前に呼ぶ。 */
+  reapOrphans?(session: string, log: (msg: string) => void): Promise<unknown>;
+
   /** 起動の指示の長さの検査（OS の引数の上限など）。 */
   canPassPrompt(prompt: string, platform: NodeJS.Platform): boolean;
 
   /** 続きの起動の前に呼ぶ。false なら呼ぶ側が新規に切り替える（起動の失敗にしない）。 */
   canResume(input: { cwd: string; home: AgentHome; conversationId?: string }): Promise<boolean>;
+
+  /**
+   * 続きの起動（resume）が、会話を復帰できずに早く終わった時の判定（--continue の失敗）。呼ぶ側が起動から終了までの時間と、準備完了・確認の画面の有無を渡す。
+   * true なら呼ぶ側は新しい会話で起こし直す。
+   */
+  resumeFailed(info: { elapsedMs: number; ready: boolean; screenBlocked: boolean }): boolean;
 }

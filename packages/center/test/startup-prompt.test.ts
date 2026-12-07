@@ -2,16 +2,9 @@ import assert from "node:assert/strict";
 import { appendFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { buildWrapperArgs } from "../src/wrapper.js";
-import { redactSessionArgs } from "../src/remote-control.js";
-import {
-  canPassPromptAsArg,
-  lineMatchesPrompt,
-  MAX_ARG_BYTES_LINUX,
-  snapshotTranscripts,
-  transcriptDir,
-  watchPromptSent,
-} from "../src/startup-prompt.js";
+import { buildWrapperArgs, redactSessionArgs } from "../src/agents/claude/launch.js";
+import { canPassPromptAsArg, MAX_ARG_BYTES_LINUX } from "../src/startup-prompt.js";
+import { lineMatchesPrompt, snapshotTranscripts, transcriptDir, watchPromptSent } from "../src/agents/claude/transcript.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, ms = 3000): Promise<void> {

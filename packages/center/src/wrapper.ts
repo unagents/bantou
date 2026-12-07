@@ -1,7 +1,6 @@
 import { dirname, join } from "node:path";
 import { wrapperStopArgs } from "./agents/stop.js";
 import type { StopStrategy } from "./agents/types.js";
-import { capSessionName } from "./session-name.js";
 
 /** wrapper（bantou-pty-wrapper）の場所。env BANTOU_PTY_WRAPPER で上書き、無ければ center の実行ファイルと同じ dir。 */
 export function resolveWrapperPath(env: NodeJS.ProcessEnv = process.env, execPath = process.execPath): string {
@@ -67,66 +66,9 @@ export const BANTOU_SERVER_KEY = "bantou";
 export const DEFAULT_COLS = 120;
 export const DEFAULT_ROWS = 40;
 
-/** wrapper の引数全体（wrapper 自身のオプション + `--` + claude とその引数）。 */
-export function buildWrapperArgs(opts: {
-  claudePath: string;
-  /** session 名（内部の識別子）。claude へは capSessionName(name) を渡す。 */
-  name: string;
-  permissionMode: string;
-  mcpConfig: string | null;
-  /** claude の --settings にそのまま渡す JSON 文字列（statusLine・hooks・outputStyle・permissions）。無ければ付けない。 */
-  settings?: string | null;
-  resume: boolean;
-  /** claude の --model にそのまま渡す。無ければ付けない。 */
-  model?: string;
-  /** claude の --append-system-prompt にそのまま渡す（argv の 1 引数。shell は通らない）。空・未指定なら付けない。 */
-  appendSystemPrompt?: string;
-  /** claude の --plugin-dir に 1 つずつ渡す dir（参照フォルダの skill など。agents/claude/reference-plugins.ts）。空・未指定なら付けない。 */
-  pluginDirs?: string[];
-  /** この起動で渡す指示。claude の引数の最後に `-- <指示文>` で足す（入力欄を通らない）。空・未指定なら付けない。 */
-  prompt?: string;
-  cols?: number;
-  rows?: number;
-  /** 止め方（LaunchPlan.stop）。close-pty の時だけ wrapper に `--stop close` を渡す。 */
-  stop?: StopStrategy;
-}): string[] {
-  return [
-    "--cols",
-    String(opts.cols ?? DEFAULT_COLS),
-    "--rows",
-    String(opts.rows ?? DEFAULT_ROWS),
-    ...wrapperStopArgs(opts.stop),
-    "--",
-    opts.claudePath,
-    "--remote-control",
-    capSessionName(opts.name),
-    "--permission-mode",
-    opts.permissionMode,
-    ...(opts.model ? ["--model", opts.model] : []),
-    ...(opts.appendSystemPrompt ? ["--append-system-prompt", opts.appendSystemPrompt] : []),
-    ...(opts.pluginDirs ?? []).flatMap((d) => ["--plugin-dir", d]),
-    ...(opts.mcpConfig ? ["--mcp-config", opts.mcpConfig] : []),
-    ...(opts.settings ? ["--settings", opts.settings] : []),
-    ...(opts.resume ? ["--continue"] : []),
-    // wrapper（Rust の parse_args）は最初の `--` 以降をそのまま program に渡すので、claude 側の `--` はここで衝突しない
-    ...(opts.prompt ? ["--", opts.prompt] : []),
-  ];
-}
-
-/** 直近の text を保持する窓の大きさ（文字数）。 */
-export const TEXT_WINDOW = 16 * 1024;
-
-// URL の直後に URL 文字以外が続くものだけ（窓の末尾で切れた途中の URL は採らない）
-const SESSION_URL_G = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9_-]+(?=[^A-Za-z0-9_-])/g;
-
-/** 窓から最後の session URL を拾う。 */
-export function findSessionUrl(win: string): string | undefined {
-  return win.match(SESSION_URL_G)?.pop();
-}
-
-/** 窓が「remote-control 有効」を示すか（URL が見つかる、または状態行）。 */
-export function windowConnected(win: string): boolean {
-  return findSessionUrl(win) !== undefined || /\/remote-control is active/.test(win);
+/** wrapper 自身の引数（`--` の前まで）。 */
+export function buildWrapperPrefix(opts: { cols?: number; rows?: number; stop?: StopStrategy }): string[] {
+  return ["--cols", String(opts.cols ?? DEFAULT_COLS), "--rows", String(opts.rows ?? DEFAULT_ROWS), ...wrapperStopArgs(opts.stop)];
 }
 
 // claude の MCP の書式は agents/claude/mcp.ts へ移した。remote-control.ts がここから import している（使っていない）ので、名前だけ残す

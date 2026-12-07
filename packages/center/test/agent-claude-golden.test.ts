@@ -25,16 +25,10 @@ import { test } from "node:test";
 import { parseConfig, PERMISSION_MODES, type ProjectConfig } from "../src/config.js";
 import { createCore } from "../src/core.js";
 import { createSessionTokens } from "../src/session-auth.js";
+import { AUTH_TAIL, CONSENT_PROMPT, detectAuthEvent, detectConnected, extractUrls, findLoginUrl, findSessionUrl, fuzzyIndexOf, windowConnected } from "../src/agents/claude/screen.js";
+import { redactSessionArgs } from "../src/agents/claude/launch.js";
 import {
-  AUTH_TAIL,
-  CONSENT_PROMPT,
   createRemoteControlSupervisor,
-  detectAuthEvent,
-  detectConnected,
-  extractUrls,
-  findLoginUrl,
-  fuzzyIndexOf,
-  redactSessionArgs,
   type AuthState,
   type ChildLike,
   type RcStatus,
@@ -48,7 +42,7 @@ import { applyOpenspec } from "../src/schema-server.js";
 import { applicableParts, buildSystemInstructions, partLabel, SYSTEM_INSTRUCTION_PARTS } from "../src/system-instructions.js";
 import { TRUST_PROMPT_DROPS, TRUST_PROMPT_TEXT } from "../src/agents/claude/setup-screens.js";
 import { LAUNCHER_KEY_ENV } from "../src/launcher.js";
-import { findSessionUrl, MESSENGER_VERSION, windowConnected } from "../src/wrapper.js";
+import { MESSENGER_VERSION } from "../src/wrapper.js";
 import { expectGolden } from "./helpers/golden.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

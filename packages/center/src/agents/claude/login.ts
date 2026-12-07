@@ -6,7 +6,8 @@
 import type { Core } from "../../core.js";
 import type { Logger } from "../../log.js";
 import type { LoginFailureKind, LoginFlow } from "../../login.js";
-import { LOGIN_INVALID_CODE_TEXT, LOGIN_SAVE_FAILED_TEXT, type RemoteControlSupervisor } from "../../remote-control.js";
+import type { RemoteControlSupervisor } from "../../remote-control.js";
+import { LOGIN_INVALID_CODE_TEXT, LOGIN_SAVE_FAILED_TEXT } from "./screen.js";
 
 /** claude の失敗の文言を、理由の種類にする（失敗が無ければ null）。 */
 export function loginFailureKind(error: string | null): LoginFailureKind | null {

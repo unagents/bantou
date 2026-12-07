@@ -1,15 +1,7 @@
-import type { AgentCapabilities, AgentId } from "./types.js";
+import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
+import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
 
-/** claude のできる事（今の動きのまま）。 */
-export const CLAUDE_CAPABILITIES: AgentCapabilities = {
-  label: "Claude",
-  remoteUrl: true,
-  backgroundCount: true,
-  outputStyle: true,
-  instructions: "every-launch",
-  conversationId: "caller-assigned",
-  messenger: "in-session",
-};
+export { CLAUDE_CAPABILITIES };
 
 export const DEFAULT_AGENT: AgentId = "claude";
 
@@ -31,4 +23,9 @@ export function listAgents(): AgentAvailability[] {
 /** id のエージェントの今の状態。知らない id は使えない（理由つき）。 */
 export function agentAvailability(id: AgentId): AgentAvailability {
   return listAgents().find((a) => a.id === id) ?? { id, label: id, available: false, reason: `この版の center では使えないエージェント: ${id}`, capabilities: null };
+}
+
+/** この版の center の部品（session ごとに保存されている agent から選ぶ。部品を足す所はここだけ）。 */
+export function createAdapters(claude: ClaudeAdapterDeps): Map<AgentId, InteractiveAgentAdapter> {
+  return new Map<AgentId, InteractiveAgentAdapter>([["claude", createClaudeAdapter(claude)]]);
 }
