@@ -40,7 +40,7 @@ function fakeSupervisor(initial: ProjectConfig[]) {
       const s = map.get(n)!;
       s.state = "connected";
       s.pid = 4242;
-      s.startedAt = `t${starts.length}`; // 起動を始めた印（startWith が見分ける）
+      s.startedAt = `t${starts.length}`; s.startSeq = (s.startSeq ?? 0) + 1; // 起動を始めた印（startWith が見分ける）
       s.sessionUrl = `https://claude.ai/code/session_${n}`;
       return { ...s };
     },

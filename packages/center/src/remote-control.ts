@@ -55,6 +55,8 @@ export interface RcStatus {
   lastExit: { code: number | null; signal: string | null; at: string } | null;
   lastError?: string;
   startedAt: string | null;
+  /** 起動を始めた回数（started の度に増える。startedAt が同じ ms でも起動の有無を見分ける。memory だけ）。 */
+  startSeq?: number;
   args: string[] | null;
   /** この起動で利用者の追加指示（center 共通・session の instructions）を付けたか。本文は持たない。システム埋め込み指示は数えない。 */
   instructions: boolean;
@@ -651,6 +653,7 @@ export function createRemoteControlSupervisor(opts: {
       sessionUrl: null,
       environmentUrl: null,
       startedAt: new Date().toISOString(),
+      startSeq: (e.status.startSeq ?? 0) + 1,
       args: shownArgs,
       instructions: e.wrapper && !!e.instructions,
       ...(e.wrapper && opts.systemInstructions

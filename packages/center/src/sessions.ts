@@ -647,8 +647,8 @@ export function createSessionManager(opts: {
    */
   const startWith = async (name: string, startOpts: { resume?: boolean }, run?: StartupRun): Promise<RcStatus> => {
     if (!run || !opts.startup) return supervisor.start(name, startOpts);
-    // 起動を始めたかは startedAt の変化で見分ける（既に動いている・閉じている途中・止める要求と重なった時は変わらない）
-    const startedBefore = supervisor.status(name).startedAt;
+    // 起動を始めたかは起動の番号（startSeq）の変化で見分ける（既に動いている・閉じている途中・止める要求と重なった時は変わらない。時刻は同じ ms に 2 度付き得る）
+    const startedBefore = supervisor.status(name).startSeq;
     opts.startup.begin(name, run);
     let st: RcStatus;
     try {
@@ -658,7 +658,7 @@ export function createSessionManager(opts: {
       throw e;
     }
     // 起動しなかった返り（停止をすぐ解く。受け手には failed = 引継ぎの参照は残る）。起動した後の error・停止も解く
-    if ((st.state !== "starting" && st.state !== "connected") || st.startedAt === startedBefore) opts.startup.abort(name);
+    if ((st.state !== "starting" && st.state !== "connected") || st.startSeq === startedBefore) opts.startup.abort(name);
     return st;
   };
 

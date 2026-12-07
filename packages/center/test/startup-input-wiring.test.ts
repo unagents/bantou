@@ -63,12 +63,12 @@ function fakeSupervisor(initial: ProjectConfig[], isLocked: (n: string) => boole
         ctl.errorFresh = false;
         s.state = "error";
         s.lastError = "起動失敗: 指示が長すぎる";
-        s.startedAt = `${Date.now()}-${starts.length}`;
+        s.startedAt = "2026-12-07T00:00:00.000Z"; /* 同じ ms に 2 度付いても起動の番号で見分ける */ s.startSeq = (s.startSeq ?? 0) + 1;
         return { ...s };
       }
       s.state = "connected";
       s.pid = 4242;
-      s.startedAt = `${Date.now()}-${starts.length}`;
+      s.startedAt = "2026-12-07T00:00:00.000Z"; /* 同じ ms に 2 度付いても起動の番号で見分ける */ s.startSeq = (s.startSeq ?? 0) + 1;
       return { ...s };
     },
     stop: async (n: string) => {
