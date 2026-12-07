@@ -353,8 +353,9 @@ export function registerTools(
  * session 向けの窓口（/mcp/session）の tool。owner は呼び出し元 session（認証済みの header X-Bantou-Session）で、
  * 引数では受けない（自己申告させない）。
  */
-export function registerSessionTools(server: McpServer, deps: { remotes: RemoteManager; owner: string; link?: Pick<ServerLink, "serverVersionOf">; resession?: Pick<Resessioner, "request">; approvals?: Approvals }): void {
-  const { remotes, owner, link, resession, approvals } = deps;
+export function registerSessionTools(server: McpServer, deps: { remotes: RemoteManager; owner: string; link?: Pick<ServerLink, "serverVersionOf">; resession?: Pick<Resessioner, "request">; approvals?: Approvals; messenger?: SessionMessenger }): void {
+  const { remotes, owner, link, resession, approvals, messenger } = deps;
+  if (messenger) registerMessengerTools(server, messenger, owner);
   if (approvals) registerApprovalTools(server, approvals, owner);
   if (resession) {
     server.registerTool(
@@ -451,6 +452,36 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     },
     ({ remote_id, server: srv, timeout_sec }) =>
       guard(async () => json(await remotes.wait({ owner, ...(remote_id ? { remote_id } : {}), ...(srv ? { server: srv } : {}), ...(timeout_sec !== undefined ? { timeoutSec: timeout_sec } : {}) }))),
+  );
+}
+
+/**
+ * 身代わりが messenger を受ける session（capabilities.messenger = "stand-in"）にだけ見せる道具。送り手は center が決める（session の `<session>-cap`。引数では受けない）。
+ */
+export interface SessionMessenger {
+  /** from = その session の peer 名。送れなければ投げる。 */
+  send(owner: string, to: string, text: string): Promise<void>;
+  peers(owner: string): Promise<{ name: string; hostname?: string; summary?: string }[]>;
+}
+
+function registerMessengerTools(server: McpServer, m: SessionMessenger, owner: string): void {
+  server.registerTool(
+    "message_send",
+    {
+      title: "他の session へ message を送る",
+      description: "agent-messenger で他の session・peer へ message を送る。to は message_peers の name。送り手の名前は center が決める（この session の名前）。返事は会話に「[messenger message from <名前>]」で届く。返り値 { sent: true, to }",
+      inputSchema: { to: z.string().min(1).max(200), text: z.string().min(1).max(60000) },
+    },
+    ({ to, text }) => guard(async () => (await m.send(owner, to, text), json({ sent: true, to }))),
+  );
+  server.registerTool(
+    "message_peers",
+    {
+      title: "message を送れる相手の一覧",
+      description: "agent-messenger に登録されている peer の名前の一覧（自分は除く）。返り値 { peers: [{ name, hostname?, summary? }] }",
+      inputSchema: {},
+    },
+    () => guard(async () => json({ peers: await m.peers(owner) })),
   );
 }
 
