@@ -3,16 +3,9 @@ import { appendFile, mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import {
-  contextWindowFor,
-  createContextUsageTracker,
-  makeUsage,
-  parseAssistantUsage,
-  projectDirName,
-  readLastUsage,
-  TAIL_START_BYTES,
-  type UsageTarget,
-} from "../src/context-usage.js";
+import { makeUsage, type UsageTarget } from "../src/context-usage.js";
+import { contextWindowFor, parseAssistantUsage, projectDirName, readLastUsage, TAIL_START_BYTES } from "../src/agents/claude/context-usage.js";
+import { createWiredUsageTracker as createContextUsageTracker } from "./helpers/usage-tracker.js";
 
 let dir: string;
 beforeEach(async () => {
@@ -119,7 +112,7 @@ test("tracker: transcript が無い時は null、窓が不明な時は percent n
 });
 
 // ---- statusLine 方式 ----
-import { parseStatusLine } from "../src/context-usage.js";
+import { parseStatusLine } from "../src/agents/claude/context-usage.js";
 
 const sl = (cw: Record<string, unknown>, model = "claude-opus-5-5"): unknown => ({ model: { id: model, display_name: "Opus" }, context_window: cw });
 const SL_USED = { total_input_tokens: 58789, total_output_tokens: 178, context_window_size: 1_000_000, used_percentage: 6, remaining_percentage: 94 };

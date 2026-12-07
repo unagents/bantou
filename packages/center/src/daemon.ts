@@ -24,6 +24,7 @@ import { createWorkerTracker, workerTokenOf, workerWsUrl } from "./worker-ws.js"
 import { centerEndpointOf } from "./center-endpoint.js";
 import { createRemoteControlSupervisor } from "./remote-control.js";
 import { createContextUsageTracker } from "./context-usage.js";
+import { createClaudeUsageSource } from "./agents/claude/context-usage.js";
 import { createLoginFlow } from "./login.js";
 import { createSessionManager } from "./sessions.js";
 import { createMemoryFile } from "./memory-settings.js";
@@ -153,13 +154,19 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const tracker = createWorkerTracker();
   // session / remote の保存先は config と同じ dir（config の projects には書かない）
   const stateDir = dirname(resolve(configPath));
-  const contextUsage = createContextUsageTracker({
-    targets: () =>
-      sessions
-        .list()
-        .filter((s) => s.source === "session")
-        .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected" })),
-    onChange: (name) => events.publish({ reason: "context", name }),
+  const agentEvents = createAgentEventHub();
+  const usageTargets = () =>
+    sessions
+      .list()
+      .filter((s) => s.source === "session")
+      .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected" }));
+  // 使用量は正規化 event の usage で受ける（本体は元の形を知らない）。claude の元（statusLine と記録）は部品が読む
+  const contextUsage = createContextUsageTracker({ targets: usageTargets, onChange: (name) => events.publish({ reason: "context", name }) });
+  contextUsage.attach(agentEvents);
+  const claudeUsage = createClaudeUsageSource({
+    targets: usageTargets,
+    emit: (name, e) => agentEvents.publish(name, [e]),
+    beforePoll: () => contextUsage.sweep(),
     ...(config.remoteControl.model ? { model: config.remoteControl.model } : {}),
     log,
   });
@@ -247,7 +254,6 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     log,
   });
   // AgentEvent の配り先。配る順番は今までの onHook と同じ: 作業状態 → 最後の応答 → 外部記憶 → 承認の知らせ直し → リセッション
-  const agentEvents = createAgentEventHub();
   agentEvents.subscribe((name, evs) => {
     const s = sessions.list().find((x) => x.name === name);
     if (s && activityTracker.applyEvents(name, evs, s.startedAt)) events.publish({ reason: "activity", name });
@@ -302,7 +308,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
       remotes.close();
       coordChild?.stop();
-      contextUsage.stop();
+      claudeUsage.stop();
       memoryEvents.close();
       const results = await Promise.allSettled([supervisor.shutdown(), http?.close(), link.close(), sleepGate.close()]);
       for (const r of results) {
@@ -353,7 +359,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       workerTracker: tracker,
       onStatusLine: (name, payload) => {
         const s = sessions.list().find((x) => x.name === name);
-        if (s && (s.state === "starting" || s.state === "connected")) contextUsage.applyStatusLine(name, payload, s.startedAt);
+        if (s && (s.state === "starting" || s.state === "connected")) claudeUsage.applyStatusLine(name, payload, s.startedAt);
       },
       onHook: (name, payload) => {
         // hook の payload を読むのは claude の部品の 1 か所だけ。出た event の列を 1 つのまとまりとして配る
@@ -405,7 +411,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
 
   // transport を先に繋いでから、控えの復元と autostart をバックグラウンドで進める
   void remotes.restore().catch((e: unknown) => log(`remote 記録の復元失敗: ${e instanceof Error ? e.message : String(e)}`));
-  contextUsage.start();
+  claudeUsage.start();
   void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`));
   for (const p of config.projects) {
     if (!p.autostart) continue;
