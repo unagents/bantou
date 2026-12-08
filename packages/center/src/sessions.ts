@@ -395,6 +395,11 @@ export function createSessionManager(opts: {
     return { ...(i ? { instructions: i } : {}), ...(d.length ? { addDirs: d } : {}), ...(o ? { outputStyle: o } : {}) };
   };
 
+  /** supervisor.add に渡す物を 1 か所で組む（agent・agentConfig・instructions 等。項目が増えてもここだけ直す）。 */
+  const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings) });
+  /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
+  const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
+
   /** 接続（URL 取得）か失敗までを少し待つ。待ちきれなければ starting のまま返す。 */
   const settle = async (name: string, first: RcStatus): Promise<RcStatus> => {
     let st = first;
@@ -821,7 +826,7 @@ export function createSessionManager(opts: {
       for (const s of [...list.filter((s) => !holdForeign(s, true)), ...usable]) {
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
-          supervisor.add(toProject(s), { wrapper: true, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings) });
+          supervisor.add(toProject(s), addOpts(s));
           saved.set(s.name, s);
           opts.events?.publish({ reason: "restored", name: s.name });
           await mkdir(s.path, { recursive: true });
@@ -845,7 +850,7 @@ export function createSessionManager(opts: {
           } catch (e) {
             log(`app 再起動の起動の指示を作れない（指示なしで起こす）: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
           }
-          await startWith(s.name, { resume: true, ...(s.conversationId ? { conversationId: s.conversationId } : {}) }, run);
+          await startWith(s.name, resumeOpts(s), run);
           log(`session 復帰: ${s.name} (${s.path})`);
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e);
@@ -905,7 +910,7 @@ export function createSessionManager(opts: {
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
-        supervisor.add(toProject(rec), { wrapper: true, agent: agentOf(rec.agent), ...(rec.agentConfig ? { agentConfig: rec.agentConfig } : {}), ...instrOpt(rec.settings) });
+        supervisor.add(toProject(rec), addOpts(rec));
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
         saved.set(name, rec);
@@ -1063,10 +1068,14 @@ export function createSessionManager(opts: {
         const oldRec = rec;
         // 名前・path の変更は止めて起動し直す操作なので、眠っていた session も起きる
         const wasSleeping = rec.sleeping === true;
+        // 起きている session は前の会話の続き（codex は会話の id を渡す）。眠っている session は眠ったまま、引継ぎの参照も持ち越す（起こすと渡る）
+        const liveConversationId = wasSleeping ? undefined : supervisor.status(name).conversationId;
         const newRec: SavedSession = { ...rec, name: newName, path: newPath };
-        delete newRec.sleeping;
-        // 名前・path の変更で起きる時は元の会話（resume）で起動する。渡さない引継ぎの参照は持ち越さない
-        delete newRec.sleepHandoff;
+        if (liveConversationId) newRec.conversationId = liveConversationId;
+        if (!wasSleeping) {
+          delete newRec.sleeping;
+          delete newRec.sleepHandoff;
+        }
         delete newRec.waking;
         const doMove = moving && input.move === true;
         let renamedRemotes = false;
@@ -1099,11 +1108,18 @@ export function createSessionManager(opts: {
             renamedRemotes = true;
             await opts.renameRemoteSession(name, newName);
           }
-          supervisor.add(toProject(newRec), { wrapper: true, agent: agentOf(newRec.agent), ...instrOpt(newRec.settings) });
+          supervisor.add(toProject(newRec), addOpts(newRec));
           added = true;
           // 身代わりを外し終えてから起動する（broker に同じ名前を重ねて登録しない）
-          if (wasSleeping) await releaseStandIn(name);
-          const st = await supervisor.start(newName, { resume: true });
+          let st: RcStatus;
+          if (wasSleeping) {
+            // 眠ったまま付け替える: 古い名前の身代わりを外し、新しい名前で身代わりを置く（起動しない）
+            await releaseStandIn(name);
+            void notifySleep(newName, true);
+            st = supervisor.status(newName);
+          } else {
+            st = await supervisor.start(newName, resumeOpts(newRec));
+          }
           opts.events?.publish({ reason: "updated", name: newName });
           const updated = info(await settle(newName, st));
           // 改名が確定した後（失敗して巻き戻る道が無くなってから）台帳の件を付け替える
@@ -1127,6 +1143,7 @@ export function createSessionManager(opts: {
             }
           };
           if (added) await undo("新しい名前の停止", () => supervisor.remove(newName));
+          if (added && wasSleeping) await undo("新しい名前の身代わりを外す", () => notifySleep(newName, false));
           if (renamedRemotes) await undo("remotes の付け替え", () => opts.renameRemoteSession?.(newName, name));
           if (swapped) {
             replaceSaved(newName, oldRec);
@@ -1137,9 +1154,9 @@ export function createSessionManager(opts: {
           }
           if (moved) await undo("フォルダの移動を戻す", () => rename(newPath, oldRec.path));
           await undo("元の名前で起動", async () => {
-            supervisor.add(toProject(oldRec), { wrapper: true, agent: agentOf(oldRec.agent), ...instrOpt(oldRec.settings) });
+            supervisor.add(toProject(oldRec), addOpts(oldRec));
             if (oldRec.sleeping === true) void notifySleep(name, true);
-            else await supervisor.start(name, { resume: true });
+            else await supervisor.start(name, resumeOpts(oldRec, liveConversationId ?? oldRec.conversationId));
           });
           throw new Error(`session を更新できない（元に戻した）: ${why}`);
         }
@@ -1266,7 +1283,7 @@ export function createSessionManager(opts: {
         // 引継ぎつきの眠りは、新しい会話で起動する（`--continue` を付けない）。引継ぎは起動の指示（引数）で渡す
         let st: RcStatus;
         try {
-          st = await (handoff ? startWith(name, {}, run) : supervisor.start(name, { resume: true }));
+          st = await (handoff ? startWith(name, {}, run) : supervisor.start(name, resumeOpts(rec)));
           // start は失敗を throw せず state=error で返すことがある（指示が長すぎる・spawn の失敗など）。throw と同じ道で眠りに戻す
           if (st.state === "error") throw new Error(st.lastError ?? "起動に失敗");
         } catch (e) {
@@ -1315,7 +1332,7 @@ export function createSessionManager(opts: {
           // 新しい会話で起動できなかった（startWith が入力の停止を解いている）。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
           log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
           try {
-            await supervisor.start(name, { resume: true, ...(prevConversationId ? { conversationId: prevConversationId } : {}) });
+            await supervisor.start(name, resumeOpts(rec, prevConversationId));
             log(`session 元の会話で再起動した: ${name}`);
           } catch (re) {
             log(`session 元の会話での再起動も失敗（停止のまま。次の起動は --continue で元の会話に戻る）: ${name} ${(re as Error).message}`);
