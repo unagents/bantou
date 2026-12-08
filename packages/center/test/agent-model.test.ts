@@ -23,3 +23,22 @@ test("身代わりの peer の説明は、起きている session にも通じ�
   const { standInSummary } = await import("../src/stand-in.js");
   assert.doesNotMatch(standInSummary("h"), /スリープ/);
 });
+
+test("使用量: 起動し直した codex の session は、新しい会話の値が届くまで null（claude は従来どおり sweep まで前の値）", async () => {
+  const { createContextUsageTracker } = await import("../src/context-usage.js");
+  const { createAgentEventHub } = await import("../src/agents/events-hub.js");
+  let startedAt = "t1";
+  const targets = (freshStart: boolean) => () => [{ name: "s", path: "/p", startedAt, running: true, freshStart }];
+  for (const [fresh, expectAfter] of [[true, null], [false, "old"]] as const) {
+    startedAt = "t1";
+    const hub = createAgentEventHub();
+    const tr = createContextUsageTracker({ targets: targets(fresh), onChange: () => {} });
+    tr.attach(hub);
+    hub.publish("s", [{ type: "usage", at: 1, usedTokens: 10, windowTokens: 100, percent: 10 } as never]);
+    assert.equal(tr.get("s")?.usedTokens, 10);
+    startedAt = "t2";
+    assert.equal(tr.get("s")?.usedTokens === 10 ? "old" : null, expectAfter);
+    hub.publish("s", [{ type: "usage", at: 2, usedTokens: 20, windowTokens: 100, percent: 20 } as never]);
+    assert.equal(tr.get("s")?.usedTokens, 20);
+  }
+});
