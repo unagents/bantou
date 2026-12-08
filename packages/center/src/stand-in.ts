@@ -8,6 +8,7 @@
  */
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -102,7 +103,12 @@ export function spoolRemove(dir: string, file: string): void {
   }
 }
 
-/** 改名: 控えの dir を新しい名前へ移す（新しい名前の側に在れば中身を足す）。 */
+/** 改名で移した dir（移す元 → 移す先。この process の中だけ）。前の子の記録を、終わり際に移した先で消すのに使う。 */
+const movedSpool = new Map<string, string>();
+/**
+ * 改名: 控えの dir を新しい名前へ移す（新しい名前の側に在れば中身を足す）。移す先に同じ名前の file が在れば上書きしない:
+ * 控え（鍵の file 名）は同じ鍵なら同じ message なので移す元を消す。exit.log は移す先に足す。子の登録の記録は登録ごとの file 名なので重ならない。
+ */
 export function spoolMove(from: string, to: string, log: (l: string) => void): void {
   let names: string[];
   try {
@@ -112,10 +118,36 @@ export function spoolMove(from: string, to: string, log: (l: string) => void): v
   }
   try {
     mkdirSync(to, { recursive: true, mode: 0o700 });
-    for (const n of names) renameSync(join(from, n), join(to, n));
+    movedSpool.set(from, to);
+    for (const n of names) {
+      const src = join(from, n);
+      // 前の形の記録（child.reg）は、登録ごとの file 名にして移す
+      let dst = join(to, n === CHILD_RECORD ? childRecordName(legacyRecordId(src) ?? "") : n);
+      if (existsSync(dst)) {
+        if (n === EXIT_LOG) {
+          appendFileSync(dst, readFileSync(src));
+          unlinkSync(src);
+          continue;
+        }
+        if (SPOOL_FILE.test(n) || CHILD_FILE.test(n)) {
+          unlinkSync(src);
+          continue;
+        }
+        dst = join(to, `${n}.moved-${Date.now()}`);
+      }
+      renameSync(src, dst);
+    }
     rmSync(from, { recursive: true, force: true });
   } catch (e) {
     log(`身代わりの控えを新しい名前へ移せない: ${e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.name) : "error"}`);
+  }
+}
+function legacyRecordId(file: string): string | undefined {
+  try {
+    const v = JSON.parse(readFileSync(file, "utf8")) as { id?: unknown };
+    return typeof v.id === "string" && v.id ? v.id : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -168,46 +200,80 @@ let procStartReader: (pid: number) => string | undefined = readProcStart;
 export function setProcStartReader(f?: (pid: number) => string | undefined): void {
   procStartReader = f ?? readProcStart;
 }
+/** 登録ごとの記録の file 名（登録の id から path に使えない文字を除く。除いた時は、重ならないよう元の id の hash を足す）。 */
+export function childRecordName(id: string): string {
+  const safe = id.replace(/[^A-Za-z0-9_-]/g, "");
+  return safe === id && safe ? `child-${safe}.reg` : `child-${safe}-${createHash("sha256").update(id).digest("hex").slice(0, 16)}.reg`;
+}
+/** 記録の file（登録ごとの file と、前の形の child.reg）。 */
+const CHILD_FILE = /^child(?:-[A-Za-z0-9_-]+)?\.reg$/;
 export function writeChildRecord(dir: string, r: ChildRecord): void {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const tmp = join(dir, `.tmp-reg-${process.pid}`);
     writeFileSync(tmp, JSON.stringify(r), { mode: 0o600 });
-    renameSync(tmp, join(dir, CHILD_RECORD));
+    renameSync(tmp, join(dir, childRecordName(r.id)));
   } catch {
     /* 書けなくても続ける（従来どおり、子の exit の引き取りと broker の失効に任せる） */
   }
 }
-/** 記録を読む。壊れていれば消して undefined。 */
-export function readChildRecord(dir: string, log: (l: string) => void): ChildRecord | undefined {
-  let raw: string;
+/** dir の全部の記録を読む（file 名と組で）。壊れた file は消す。 */
+export function readChildRecords(dir: string, log: (l: string) => void): { file: string; rec: ChildRecord }[] {
+  let names: string[];
   try {
-    raw = readFileSync(join(dir, CHILD_RECORD), "utf8");
+    names = readdirSync(dir).filter((n) => CHILD_FILE.test(n));
   } catch {
-    return undefined;
+    return [];
   }
-  try {
-    const v = JSON.parse(raw) as Partial<ChildRecord>;
-    if (typeof v.id !== "string" || !v.id || typeof v.pid !== "number" || !Number.isInteger(v.pid) || v.pid <= 0) throw new Error("形が違う");
-    return { id: v.id, pid: v.pid, startedAt: typeof v.startedAt === "number" ? v.startedAt : 0, ...(typeof v.brokerUrl === "string" ? { brokerUrl: v.brokerUrl } : {}), ...(typeof v.procStart === "string" ? { procStart: v.procStart } : {}) };
-  } catch {
-    log("身代わりの子の登録の記録が壊れている（消す）");
-    removeChildRecord(dir);
-    return undefined;
-  }
-}
-/** 記録を消す（pid を渡した時は、その子の記録の時だけ）。 */
-export function removeChildRecord(dir: string, pid?: number): void {
-  try {
-    if (pid !== undefined) {
-      const v = JSON.parse(readFileSync(join(dir, CHILD_RECORD), "utf8")) as { pid?: unknown };
-      if (v.pid !== pid) return;
+  const out: { file: string; rec: ChildRecord }[] = [];
+  for (const n of names) {
+    let raw: string;
+    try {
+      raw = readFileSync(join(dir, n), "utf8");
+    } catch {
+      continue;
     }
-    unlinkSync(join(dir, CHILD_RECORD));
-  } catch {
-    /* 無ければよい */
+    try {
+      const v = JSON.parse(raw) as Partial<ChildRecord>;
+      if (typeof v.id !== "string" || !v.id || typeof v.pid !== "number" || !Number.isInteger(v.pid) || v.pid <= 0) throw new Error("形が違う");
+      out.push({ file: n, rec: { id: v.id, pid: v.pid, startedAt: typeof v.startedAt === "number" ? v.startedAt : 0, ...(typeof v.brokerUrl === "string" ? { brokerUrl: v.brokerUrl } : {}), ...(typeof v.procStart === "string" ? { procStart: v.procStart } : {}) } });
+    } catch {
+      log("身代わりの子の登録の記録が壊れている（消す）");
+      try {
+        unlinkSync(join(dir, n));
+      } catch {
+        /* 無ければよい */
+      }
+    }
+  }
+  return out;
+}
+/** 記録を読む（1 つ目。前からの形）。 */
+export function readChildRecord(dir: string, log: (l: string) => void): ChildRecord | undefined {
+  return readChildRecords(dir, log)[0]?.rec;
+}
+/**
+ * 登録 id の記録だけを消す（pid を渡した時は、その子の記録の時だけ）。dir に無ければ、この process で改名で移した先を辿って探す。
+ */
+export function removeChildRecord(dir: string, id: string, pid?: number): void {
+  const seen = new Set<string>();
+  for (let d: string | undefined = dir; d !== undefined && !seen.has(d); d = movedSpool.get(d)) {
+    seen.add(d);
+    let hit = false;
+    for (const { file, rec } of readChildRecords(d, () => {}))
+      if (rec.id === id && (pid === undefined || rec.pid === pid)) {
+        hit = true;
+        try {
+          unlinkSync(join(d, file));
+        } catch {
+          /* 無ければよい */
+        }
+      }
+    if (hit) return;
   }
 }
+/** この process の今の子の pid（その登録は引き取りの対象にしない）。 */
+const ownChildPids = new Set<number>();
 /** 記録の子の様子。dead: pid が無いか、起動の時刻が違う（使い回し）。alive: 起動の時刻が同じ。unknown: pid は在るが、起動の時刻を比べられない。 */
 export function childState(r: ChildRecord): "alive" | "dead" | "unknown" {
   try {
@@ -256,9 +322,15 @@ export const ORPHAN_WAIT_MS = 3_000;
  * 生きたまま（受信を続けている）なら、登録を外さない（その子が控えに書いた分は、控えの読み直しで受ける）。失敗は投げない。
  */
 export async function adoptOrphanChild(dir: string, o: ReclaimOpts & { waitMs?: number; ownPid?: number }): Promise<"none" | "alive" | "reclaimed" | "failed"> {
-  const r = readChildRecord(dir, o.log);
-  if (!r || r.pid === o.ownPid) return "none";
-  for (const end = Date.now() + (o.waitMs ?? ORPHAN_WAIT_MS); childAlive(r) && Date.now() < end; ) await new Promise((res) => setTimeout(res, 100));
+  const recs = readChildRecords(dir, o.log).filter(({ rec }) => rec.pid !== o.ownPid && !ownChildPids.has(rec.pid));
+  if (recs.length === 0) return "none";
+  // 登録ごとに並べて行う（待ちの上限は全体で 1 つ）
+  const end = Date.now() + (o.waitMs ?? ORPHAN_WAIT_MS);
+  const rs = await Promise.all(recs.map(({ rec }) => adoptOne(dir, rec, end, o)));
+  return rs.includes("failed") ? "failed" : rs.includes("alive") ? "alive" : "reclaimed";
+}
+async function adoptOne(dir: string, r: ChildRecord, end: number, o: ReclaimOpts): Promise<"alive" | "reclaimed" | "failed"> {
+  while (childAlive(r) && Date.now() < end) await new Promise((res) => setTimeout(res, 100));
   const state = childState(r);
   if (state === "alive") {
     o.log(`前の身代わりの子がまだ生きている（登録は外さない）: pid=${r.pid} id=${r.id}`);
@@ -288,7 +360,7 @@ export async function adoptOrphanChild(dir: string, o: ReclaimOpts & { waitMs?: 
     // 控えに残せなかった時は登録を外さない（broker の失効まで、次の機会に引き取る）
     if (!ok) return "failed";
     await post("/unregister", { id: r.id });
-    removeChildRecord(dir, r.pid);
+    removeChildRecord(dir, r.id, r.pid);
     o.log(`前の center の身代わりの子の登録を引き取った: 未読 ${msgs.length} 件、登録を外した id=${r.id}`);
     return "reclaimed";
   } catch (e) {
@@ -660,8 +732,7 @@ export function createProcessStandInClient(
       await chain;
       await post("/unregister", { id: peerId });
       if (spoolDir) {
-        const rec = readChildRecord(spoolDir, log);
-        if (rec?.id === peerId) removeChildRecord(spoolDir, rec.pid);
+        removeChildRecord(spoolDir, peerId);
       }
       log(`身代わりの子が登録を外さずに終わった。未読 ${seen.size} 件を引き取り、登録を外した: id=${peerId}`);
     })();
@@ -730,6 +801,7 @@ export function createProcessStandInClient(
           : [...selfCommand(), ...standInArgs(peerName, opts.brokerUrl, spoolDir)];
         const c = spawn(cmd, rest, { env: opts.env ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
         child = c;
+        if (c.pid !== undefined) ownChildPids.add(c.pid);
         opts.onSpawn?.(c);
         /** 子の登録の id（ready で受ける）と、子が登録を外し終えた印。 */
         let peerId: string | undefined;
@@ -792,13 +864,14 @@ export function createProcessStandInClient(
         c.once("error", (e) => settle(new Error(`身代わりの子 process を起動できない: ${e.message}`)));
         c.once("exit", (code, signal) => {
           if (child === c) child = null;
+          if (c.pid !== undefined) ownChildPids.delete(c.pid);
           // 登録を外さずに終わった（signal で終わった・終わりの印が無い）。自分の子の登録だけを外す
           if (peerId && !bye) {
             const id = peerId;
             // 子の最後の行を readline が渡し終えてから
             reclaiming = reclaiming.then(() => new Promise<void>((r) => setImmediate(r))).then(() => (bye ? undefined : reclaim(id)));
           }
-          else if (bye && spoolDir && c.pid !== undefined) removeChildRecord(spoolDir, c.pid);
+          else if (bye && spoolDir && peerId && c.pid !== undefined) removeChildRecord(spoolDir, peerId, c.pid);
           settle(new Error(`身代わりの子 process が終了（code=${code ?? "-"} signal=${signal ?? "-"}）`));
         });
       })),
