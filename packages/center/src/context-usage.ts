@@ -30,6 +30,11 @@ export interface UsageTarget {
   startedAt: string | null;
   /** 起動中か（stopped / error は更新しない。直前の値は残す）。 */
   running: boolean;
+  /**
+   * true = 起動し直した（startedAt が変わった）session は、新しい会話の使用量が届くまで「分からない」（null）にする。
+   * 省略 = 従来どおり（定期の sweep が消すまで前の値が残る。claude）。
+   */
+  freshStart?: boolean;
 }
 
 /** 正規化 event の usage を受けて、session ごとの最新の使用量を持ち、変わった時に知らせる。agent の名前も記録の形も知らない。 */
@@ -66,7 +71,12 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
     if (e.notify ?? !same) opts.onChange(name);
   };
   return {
-    get: (name) => seen.get(name)?.usage ?? null,
+    get: (name) => {
+      const v = seen.get(name);
+      if (!v) return null;
+      const t = opts.targets().find((x) => x.name === name);
+      return t?.freshStart && t.startedAt !== v.startedAt ? null : v.usage;
+    },
     attach: (hub) => hub.subscribe((name, events) => events.forEach((e) => handle(name, e))),
     sweep() {
       const targets = opts.targets();
