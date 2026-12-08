@@ -96,6 +96,8 @@ export function toCodexMcp(mcp: Record<string, McpServerDef>, env: Record<string
       let command = def.command;
       let argv = args;
       if (exports.length > 0) {
+        // 包みの shell が読む変数（元の値を持つ環境変数）も子に渡す。渡さないと空になる（codex は stdio の server に env_vars の物だけ渡す）
+        for (const [, v] of exports) if (!passNames.includes(v)) passNames.push(v);
         const script = `${exports.map(([k, v]) => `export ${k}="$${v}"`).join("; ")}; exec "$0" "$@"`;
         argv = ["-c", script, def.command, ...args];
         command = "/bin/sh";
