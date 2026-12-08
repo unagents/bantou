@@ -22,6 +22,7 @@ export const CODEX_CAPABILITIES: AgentCapabilities = {
   instructions: "frozen-at-conversation-start",
   conversationId: "agent-assigned",
   messenger: "stand-in",
+  centerModel: false,
 };
 
 /** center の MCP 窓口のうち、codex に付けない物。bantou-messenger は center の身代わり（message_send・message_peers）と名前が重なる。 */
