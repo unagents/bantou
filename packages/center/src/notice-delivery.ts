@@ -87,11 +87,11 @@ export interface PendingRecord {
   transient?: boolean;
   /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
   since?: number;
+  /** 1 度記録で本文を確かめた（turn の終わり・起き直しを待って残している）。以後の照合が何と答えても、本文を入れ直さない。 */
+  recorded?: boolean;
 }
 
 interface Unit extends PendingRecord {
-  /** 記録に出たが、turn の終わり（または起き直し）を待って残している。預かりの数（pendingCount）に数えない（眠った直後に起こさない）。 */
-  recorded?: boolean;
   /** 渡した時の process の起動の時刻（Probe.launchedAt）。memory だけに持つ。 */
   launch?: number;
   id: number;
@@ -202,7 +202,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     return v;
   };
   const records = (v: Slot | undefined): PendingRecord[] =>
-    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ ...(u.nid ? { nid: u.nid } : {}), text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}), ...(u.cont ? { cont: true } : {}) }));
+    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ ...(u.nid ? { nid: u.nid } : {}), text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}), ...(u.cont ? { cont: true } : {}), ...(u.recorded ? { recorded: true } : {}) }));
   const save = (session: string): void => {
     if (!deps.persist) return;
     try {
@@ -292,8 +292,14 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         if (u.restored) u.restored = false; // 渡していない物は記録に無い（同じ本文の前の行で消さない）
         continue;
       }
-      const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
+      // 1 度記録で確かめた物は、後の照合（読み手の作り直し・改名・使った行の印・記録が読めない時）が何と答えても届いた物と見る
+      // （残るのは turn が切れたかの判定だけ）
+      const r = u.recorded && u.status === "handed" ? true : await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
       if (gone(session, s)) return;
+      if (r === true && u.status === "handed" && !u.recorded) {
+        u.recorded = true;
+        save(session);
+      }
       // 記録に出たが、その turn がまだ動いている（許可待ちも turn の途中）: 終わるまで消さない（終わる前に停止で切れたら、起き直した時に続きを促す）
       if (r === true && u.status === "handed" && u.stoppedAt === undefined && !u.restored && !u.cont && p && p.running && (p.state === "working" || p.state === "needs-input") && !s.stopping && !p.stopping) {
         u.recorded = true;
@@ -371,7 +377,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         if (gone(session, s)) return;
         if (u.status !== "handed" || !s.units.includes(u)) continue;
         if (v === "running") continue; // 前の会話の turn がこの起動の後に始まり、まだ終わっていない
-        if (v === "delivered") {
+        if (v === "delivered" || u.recorded) {
           s.units = s.units.filter((x) => x !== u);
           log(`知らせを前の会話の記録で確かめた（消す）: session=${session} id=${u.id}`);
         } else if (v === "resend") toHeld(u, "別の会話で起きた。前の会話では停止で切れた", session);
@@ -404,7 +410,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
           } else log(`nudge を取りやめた（${r.reason}）: session=${session}`);
         } else if (waited >= idleResendMs) {
           // terminal の道で書いた物は turn を始めるはず。待機中のまま記録に出ないなら、書けていなかった（中断の後でも同じ）
-          for (const u of handed) if ((u.route === "terminal" && !p.leftover) || (u.route !== "terminal" && !p.afterAbort)) toHeld(u, "待機中が続いても記録に出ない", session);
+          for (const u of handed) if (!u.recorded && ((u.route === "terminal" && !p.leftover) || (u.route !== "terminal" && !p.afterAbort))) toHeld(u, "待機中が続いても記録に出ない", session);
         }
       }
       save(session);
