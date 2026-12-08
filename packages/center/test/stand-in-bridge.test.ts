@@ -46,7 +46,10 @@ function rig(o: { standIn?: boolean; sleeping?: boolean; state?: SessionActivity
     timeoutMs: 50,
     sleep: async () => {},
   });
-  const enqueue = (name: string, text: string, state: () => SessionActivity): Promise<NoticeResult> => {
+  // 書き換えた理由（この file 全体）: 配送が状態機械になり、道は配送が決めて渡す（route）。渡した物は記録で確かめるまで handed のまま = 次を渡さない。
+  // 偽の記録 = 入れた文（queue か端末）を、次の見直しで「記録に在る」と答える。
+  const recorded = new Set<string>();
+  const enqueue = (name: string, text: string, state: () => SessionActivity, ro?: { route?: "queue" | "terminal" }): Promise<NoticeResult> => {
     const session: NoticeSession = {
       running: v.running && !v.sleeping,
       state,
@@ -54,7 +57,8 @@ function rig(o: { standIn?: boolean; sleeping?: boolean; state?: SessionActivity
       afterAbort: false,
       write: async (p) => void written.push(...p.steps.map((s) => s.bytes.toString())),
     };
-    return notice({ conversationId: "c1", text, home, session });
+    recorded.add(text);
+    return notice({ ...(ro?.route ? { route: ro.route } : {}), conversationId: "c1", text, home, session });
   };
   const gate = createSleepGate({
     clientFactory: broker.factory,
@@ -75,6 +79,8 @@ function rig(o: { standIn?: boolean; sleeping?: boolean; state?: SessionActivity
     isSleeping: () => v.sleeping,
     stateOf: () => v.state,
     enqueue,
+    probe: () => ({ running: v.running, afterAbort: false, firstTurnStarted: o.firstTurnStarted ?? true, conversationId: "c1" }),
+    alreadyDelivered: async (_n: string, t: string) => recorded.has(t.replace(/^\[resend\] /, "")),
     wake: async (n) => {
       woke.push(n);
       v.sleeping = false;
@@ -157,6 +163,8 @@ test("続けて来た message は 1 件ずつ・順に入る（1 件目が届く
   assert.equal(r.written.length, 2, "短い message は 1 つにまとめて入れる");
   const w = r.written[0];
   assert.ok(w.indexOf("one") < w.indexOf("two") && w.indexOf("two") < w.indexOf("three"));
+  r.bridge.onActivity("s1"); // 記録で確かめる（見直し）
+  await flush();
   assert.equal(r.bridge.delivery.pendingCount("s1"), 0);
   await r.gate.close();
 });
@@ -260,7 +268,9 @@ test("書きかけで預かった物は、次の turn の始まり（待機中�
     isStandIn: () => true,
     isSleeping: () => false,
     stateOf: () => v.state,
-    enqueue: (_n, text, state) => notice({ conversationId: "c1", text, home, session: { running: true, state, firstTurnStarted: true, afterAbort: v.draft, hasDraft: () => v.draft, write: async () => assert.fail("端末に書かない") } }),
+    probe: () => ({ running: true, afterAbort: v.draft, firstTurnStarted: true, conversationId: "c1" }),
+    alreadyDelivered: async (_n: string, t: string) => queued.includes(t),
+    enqueue: (_n, text, state, ro) => notice({ ...(ro?.route ? { route: ro.route } : {}), conversationId: "c1", text, home, session: { running: true, state, firstTurnStarted: true, afterAbort: v.draft, hasDraft: () => v.draft, write: async () => assert.fail("端末に書かない") } }),
     log: () => {},
   });
   bridge.notify("s1", "hello");
@@ -270,7 +280,12 @@ test("書きかけで預かった物は、次の turn の始まり（待機中�
   v.draft = false;
   bridge.onActivity("s1");
   await flush();
+  v.state = "idle"; // turn が終わった: 列に入る
+  bridge.onActivity("s1");
+  await flush();
   assert.equal(queued.length, 1);
+  bridge.onActivity("s1"); // 記録で確かめる
+  await flush();
   assert.equal(bridge.delivery.pendingCount("s1"), 0);
 });
 
@@ -312,8 +327,11 @@ test("7: 預かった message は状態 dir に 0600 の file で残り、center
         enqueue: async (_n, text) => {
           if (state !== "idle") return { queued: false, reason: "working" };
           sent.push(text);
-          return { queued: true, delivered: Promise.resolve(true), recheck: async () => true };
+          return { queued: true, delivered: Promise.resolve(false), recheck: async () => false };
         },
+        probe: () => ({ running: true, afterAbort: false, firstTurnStarted: true, conversationId: "c1" }),
+        alreadyDelivered: async (_n: string, t: string) => sent.includes(t),
+        sessionNames: () => ["s1", "s2"],
         store,
         log: () => {},
       });
@@ -325,12 +343,15 @@ test("7: 預かった message は状態 dir に 0600 の file で残り、center
     assert.equal(statSync(join(dir, "pending", files()[0]!)).mode & 0o777, 0o600);
     // center の再起動: 戻して渡す。渡せたら file が消える。もう 1 度再起動しても渡らない
     const sent: string[] = [];
-    mk("idle", sent);
+    const b1 = mk("idle", sent);
+    b1.restoreStored();
     await flush();
     assert.deepEqual(sent, ["[messenger message from o-cap]\nkeep"]);
+    b1.onActivity("s1"); // 記録で確かめて消す
+    await flush();
     assert.equal(files().length, 0);
     const again: string[] = [];
-    mk("idle", again);
+    mk("idle", again).restoreStored();
     await flush();
     assert.deepEqual(again, []);
     // session を消したら消える
