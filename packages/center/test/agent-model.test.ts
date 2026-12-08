@@ -11,3 +11,10 @@ test("center 共通の model は claude にだけ効く。codex は agentConfig.
   assert.equal(modelFor(CODEX_CAPABILITIES, { model: "gpt-x" }, "claude-x"), "gpt-x");
   assert.equal(modelFor(CODEX_CAPABILITIES, { model: "" }, "claude-x"), undefined);
 });
+
+test("turn の error の理由は lastError に種類の名前だけで出る", async () => {
+  const { turnErrorText } = await import("../src/remote-control.js");
+  assert.equal(turnErrorText("usage-limit", "usage_limit_exceeded"), "turn が error で終わった: usage-limit（usage_limit_exceeded）");
+  assert.doesNotMatch(turnErrorText("other", "bad request: https://x/ k"), /[ \/]x|https:\/\//);
+  assert.equal(turnErrorText("other", undefined), "turn が error で終わった: other");
+});
