@@ -48,10 +48,11 @@ if (process.argv[2] === "coordinator-mcp") {
 
 if (process.argv[2] === "stand-in") {
   // スリープ中の session の身代わりの messenger peer（center が子として起動する。1 session = 1 process）。daemon は読み込まない
-  const { runStandIn } = await import("./stand-in.js");
+  const { runStandIn, stopStandIn } = await import("./stand-in.js");
   const r = await runStandIn(process.argv.slice(3), { out: (l) => console.log(l), err: (l) => console.error(l) });
   if (r !== "serving") process.exit(r);
-  watchParent({ onOrphan: () => process.exit(0) });
+  // 親が死んだ: すぐ exit せず、受け取り切って登録を外してから終わる（stdin の終わりと同じ道）
+  watchParent({ onOrphan: () => stopStandIn("parent-gone") });
   await new Promise<never>(() => {});
 }
 

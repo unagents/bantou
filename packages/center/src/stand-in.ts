@@ -10,7 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createBrokerClient, createMessengerClient, loadConfig, resolveBroker } from "@unagents/messenger-client";
 import { brokerOptions, type LinkClient, type LinkInbound, type LinkPeer } from "./server-link.js";
 import type { Logger } from "./log.js";
@@ -391,6 +391,33 @@ export function standInArgs(peerName: string, brokerUrl?: string, spoolDir?: str
   return ["stand-in", "--name", peerName, ...(brokerUrl ? ["--broker-url", brokerUrl] : []), ...(spoolDir ? ["--spool-dir", spoolDir] : [])];
 }
 
+/** 子の終わり方の log（控えの dir の中。本文は書かない）の大きさの上限（byte）。超えたら古い分を .old へ回す。 */
+const EXIT_LOG_MAX = 64 * 1024;
+export const EXIT_LOG = "exit.log";
+/** 子の終わり方を 1 行残す（時刻、理由、受けた数、控えに書いた数）。失敗は投げない。 */
+export function exitLog(dir: string, line: string): void {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const f = join(dir, EXIT_LOG);
+    try {
+      if (statSync(f).size > EXIT_LOG_MAX) renameSync(f, `${f}.old`);
+    } catch {
+      /* 無ければよい */
+    }
+    appendFileSync(f, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+  } catch {
+    /* 残せなくても終わる */
+  }
+}
+/** 走っている身代わりの子を止める（受け取り切って登録を外し、bye を出してから終わる）。cli の親の見張りが呼ぶ。 */
+let stopCurrent: ((reason: string) => void) | null = null;
+export function stopStandIn(reason: string): void {
+  if (stopCurrent) stopCurrent(reason);
+  else process.exit(0);
+}
+/** 子の後片付けの上限（ms）。過ぎたら、終わり方を残して終わる。 */
+const STAND_IN_FINISH_MAX_MS = 8_000;
+
 /** 子 process 側。登録できたら {"ready":true}、message が届くたびに {"message":{...}} を 1 行ずつ出す。 */
 export async function runStandIn(argv: string[], io: { out: (l: string) => void; err: (l: string) => void }): Promise<number | "serving"> {
   const i = argv.indexOf("--name");
@@ -404,8 +431,11 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
   const bopts = brokerOptions(bi >= 0 ? argv[bi + 1] : undefined);
   const si = argv.indexOf("--spool-dir");
   const spoolDir = si >= 0 ? argv[si + 1] : undefined;
-  // 親が先に落ちて stdout の pipe が閉じても（EPIPE）、控えに残す前に死なない
+  // 親が先に落ちて stdout・stderr の pipe が閉じても（EPIPE）、控えに残す前に死なない
   process.stdout.on("error", () => {});
+  process.stderr.on("error", () => {});
+  let received = 0;
+  let spooledCount = 0;
   const client = createMessengerClient({
     name,
     summary: standInSummary(hostname()),
@@ -422,7 +452,9 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
     emitted.add(key);
     const message = { from_id: msg.from_id, from_name: msg.from_name, text: msg.text, mode: msg.mode, meta: msg.meta ?? null, ...(msg.sent_at ? { sent_at: msg.sent_at } : {}) };
     // stdout に出す前に控えに残す（親が受けて残す前に落ちても、次の center が控えから受け直す）
+    received++;
     const spooled = spoolDir ? spoolWrite(spoolDir, msg.id, message, io.err) : false;
+    if (spooled) spooledCount++;
     try {
       io.out(JSON.stringify({ message, id: msg.id, ...(spooled ? { spool: spoolName(key) } : {}) }));
     } catch {
@@ -435,16 +467,34 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
   let finishing = false;
   let connected: (ok: boolean) => void = () => {};
   const connecting = new Promise<boolean>((r) => (connected = r));
-  const done = (): void => {
+  const finishLog = (reason: string): void => {
+    if (spoolDir) exitLog(spoolDir, `reason=${reason} received=${received} spooled=${spooledCount}`);
+  };
+  let reason = "-";
+  const done = (why = "stop"): void => {
     if (finishing) return;
     finishing = true;
+    reason = why;
+    // 後片付けが詰まっても、終わり方を残して終わる
+    setTimeout(() => {
+      finishLog(`${reason}+timeout`);
+      process.exit(0);
+    }, STAND_IN_FINISH_MAX_MS).unref();
     // 登録の途中なら、登録が済むのを待つ（済まなければ何も残っていない）
     void connecting.then((ok) => {
-      if (!ok) return;
+      if (!ok) {
+        finishLog(`${reason}(未登録)`);
+        return;
+      }
       const id = client.peer.id;
       void shutdownStandIn({
         // checkMessages は poll → handler（= emit）→ 確認まで行い、まだ確認されていない message を返す
         drain: async () => {
+          // checkMessages は受け取り済み・未確認の分を確認してから返す。確認より先に控えへ書く（その間に死んでも失わない）
+          if (broker && id) {
+            const r = (await broker.post("/get-buffered-messages", { id }).catch(() => ({ messages: [] }))) as { messages?: (LinkInbound & { id: number })[] };
+            for (const m of r.messages ?? []) if (m.mode !== "ping") emit(m);
+          }
           const left = await client.checkMessages();
           for (const m of left) emit(m);
           return left;
@@ -453,6 +503,7 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
         leftover: async () => (broker && id ? ((await broker.post("/get-buffered-messages", { id })) as { messages: { id: number }[] }).messages : []),
         emit,
       }).finally(() => {
+        finishLog(reason);
         // 終わりの印（これが無く終わった時は、親が登録を外す）
         try {
           io.out(JSON.stringify({ [BYE]: true }));
@@ -463,8 +514,13 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
       });
     });
   };
-  process.on("SIGTERM", done);
-  process.on("SIGINT", done);
+  process.on("SIGTERM", () => done("SIGTERM"));
+  process.on("SIGINT", () => done("SIGINT"));
+  process.on("SIGHUP", () => done("SIGHUP"));
+  // 例外・未処理の拒否でも、受け取り切って登録を外してから終わる（本文は出さない）
+  process.on("uncaughtException", (e) => done(`uncaughtException:${(e as NodeJS.ErrnoException)?.code ?? e?.name ?? "error"}`));
+  process.on("unhandledRejection", (e) => done(`unhandledRejection:${(e as NodeJS.ErrnoException)?.code ?? (e as Error)?.name ?? "error"}`));
+  stopCurrent = done;
   // 親からの命令（1 行の JSON）。送り手の名前は、この身代わりの登録名（= <session>-cap）で、命令では決められない
   createInterface({ input: process.stdin }).on("line", (line) => {
     let c: { id?: number; send?: { to: string; text: string }; peers?: boolean };
@@ -481,13 +537,14 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
       else lp.call(client, "all").then((peers) => reply({ ok: true, peers }), (e) => reply({ ok: false, error: e instanceof Error ? e.message : String(e) }));
     }
   });
-  process.stdin.on("end", done);
-  process.stdin.on("close", done);
+  process.stdin.on("end", () => done("stdin-end"));
+  process.stdin.on("close", () => done("stdin-close"));
   process.stdin.resume();
   try {
     await client.connect();
   } catch (e) {
     connected(false);
+    if (spoolDir) exitLog(spoolDir, `reason=connect-failed received=0 spooled=0`);
     io.err(`messenger に接続できない: ${e instanceof Error ? e.message : String(e)}`);
     return 1;
   }
