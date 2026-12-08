@@ -139,7 +139,7 @@ export interface NoticeDelivery {
 }
 
 export interface DeliveryDeps {
-  enqueue: (session: string, text: string, o: { route: Route; nudge?: boolean }) => Promise<NoticeResult>;
+  enqueue: (session: string, text: string, o: { route: Route; nudge?: boolean; enterOnly?: boolean }) => Promise<NoticeResult>;
   probe: (session: string) => Probe | undefined;
   /** その会話（id 省略 = 今の会話）の記録に本文が在るか。true / false / 確かめられない = undefined。 */
   hasNotice: (session: string, text: string, conversationId?: string, since?: number, sentAt?: number) => Promise<boolean | undefined>;
@@ -158,6 +158,8 @@ export interface DeliveryDeps {
 interface Slot {
   units: Unit[];
   idleSince: number | null;
+  /** この起動で nudge を貼り、その後 turn が始まっていない（1 行が入力欄に残っているかもしれない。次は Enter だけを送る）。 */
+  nudgeLeft?: boolean;
   stopping: boolean;
   wakePending: boolean;
   busy: Promise<void> | null;
@@ -248,6 +250,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     const idle = !!p && p.running && p.state === "idle" && !p.stopping && !s.stopping;
     if (!idle) s.idleSince = null;
     else if (s.idleSince === null) s.idleSince = now;
+    // turn が始まった（待機中でない・中断の後でない）・止まっている: 貼った 1 行は入力欄に残っていない
+    if (!p || !p.running || p.state !== "idle" || !p.afterAbort) s.nudgeLeft = false;
     // 起動の指示の turn が終わるまで渡さない。指示が渡ったと確かめられないまま待機中が続いたら渡す
     const idleFor = s.idleSince === null ? 0 : now - s.idleSince;
     const startupBlocked = !!p && (!!p.busyStartup || p.ready === false || (!!p.startupPending && idleFor < idleResendMs));
@@ -314,14 +318,15 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         const fresh = queued.some((u) => !u.nudged);
         const needNudge = queued.length > 0 && (p.afterAbort ? fresh || (waited >= idleResendMs && queued.some((u) => (u.nudges ?? 0) < MAX_RESENDS)) : fresh && waited >= idleResendMs);
         if (needNudge) {
-          const r = await deps.enqueue(session, NUDGE_TEXT, { route: "terminal", nudge: true }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
+          const r = await deps.enqueue(session, NUDGE_TEXT, { route: "terminal", nudge: true, ...(s.nudgeLeft ? { enterOnly: true } : {}) }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
           if (r.queued) {
             for (const u of queued) {
               u.nudged = true;
               u.nudges = (u.nudges ?? 0) + 1;
             }
             s.idleSince = null;
-            log(`nudge を貼り、Enter を送った: session=${session}`);
+            log(`${s.nudgeLeft ? "nudge の Enter だけを送り直した" : "nudge を貼り、Enter を送った"}: session=${session}`);
+            s.nudgeLeft = true;
           } else log(`nudge を取りやめた（${r.reason}）: session=${session}`);
         } else if (waited >= idleResendMs) {
           // terminal の道で書いた物は turn を始めるはず。待機中のまま記録に出ないなら、書けていなかった（中断の後でも同じ）
@@ -481,7 +486,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
   return {
     restore(session, recs) {
       const s = slotOf(session);
-      for (const r of recs) s.units.push({ ...r, id: nextId++, resends: r.resends ?? 0, parked: false, restored: true });
+      // file から戻す = center の起動し直し（前の入力欄は残っていない）: nudge の回数は数え直す
+      for (const r of recs) {
+        const { nudges: _n, ...rest } = r;
+        s.units.push({ ...rest, id: nextId++, resends: r.resends ?? 0, parked: false, restored: true });
+      }
       arm(session);
       void run(session);
     },
@@ -539,6 +548,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       const t = clock();
       let changed = false;
       for (const u of s.units) if (u.status === "handed" && u.stoppedAt === undefined) { u.stoppedAt = t; changed = true; }
+      // 止まると入力欄は消える: nudge の回数を戻す（上限まで送った知らせも、起き直した時にまた試す）
+      s.nudgeLeft = false;
+      for (const u of s.units) if (u.nudges !== undefined) { delete u.nudges; changed = true; }
       if (changed) save(session);
     },
     forget(session) {

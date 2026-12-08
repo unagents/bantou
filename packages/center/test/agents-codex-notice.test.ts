@@ -205,3 +205,17 @@ test("送る道具: 送り手は owner（引数に from は無い）。messenger
   assert.ok(r.content[0].text.includes("sent"));
   assert.deepEqual(sent, [["pm1", "w-cap", "hi"]]);
 });
+
+test("nudge の送り直し（enterOnly）: 貼らずに Enter だけを書く。書きかけが在る・作業中なら書かない", async () => {
+  const r = rig({ state: "idle", afterAbort: true });
+  const res = await r.notice({ route: "terminal", nudge: true, enterOnly: true, conversationId: "c1", text: "nudge", home, session: r.session });
+  assert.ok(res.queued);
+  assert.deepEqual(r.written.map((b) => b.toString()), ["\r"]);
+  const d = rig({ state: "idle", afterAbort: true });
+  const res2 = await d.notice({ route: "terminal", nudge: true, enterOnly: true, conversationId: "c1", text: "nudge", home, session: { ...d.session, hasDraft: () => true } });
+  assert.equal(res2.queued, false);
+  const w = rig({ state: "working", afterAbort: true });
+  const res3 = await w.notice({ route: "terminal", nudge: true, enterOnly: true, conversationId: "c1", text: "nudge", home, session: w.session });
+  assert.equal(res3.queued, false);
+  assert.equal(d.written.length + w.written.length, 0);
+});

@@ -40,7 +40,7 @@ export function createStandInBridge(deps: {
   isStandIn: (name: string) => boolean;
   isSleeping: (name: string) => boolean;
   stateOf: (name: string) => SessionActivity;
-  enqueue: (name: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }) => Promise<NoticeResult>;
+  enqueue: (name: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean; enterOnly?: boolean }) => Promise<NoticeResult>;
   /** session の今の様子（作業状態以外）。 */
   probe: (name: string) => Omit<Probe, "state"> | undefined;
   /** 起動の指示がまだ渡っていないか（startupInput.pending）。 */

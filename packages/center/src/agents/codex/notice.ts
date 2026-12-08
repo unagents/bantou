@@ -58,7 +58,7 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeou
 
 export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
   const timeoutMs = deps.timeoutMs ?? NOTICE_DELIVERY_TIMEOUT_MS;
-  return async function enqueueNotice(input: { route?: "queue" | "terminal"; nudge?: boolean; conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult> {
+  return async function enqueueNotice(input: { route?: "queue" | "terminal"; nudge?: boolean; enterOnly?: boolean; conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult> {
     const { session, text, conversationId } = input;
     const forced = input.route;
     try {
@@ -79,6 +79,11 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
         if (!d.send) return { queued: false, reason: d.reason };
         // turn を始めさせる 1 行は、書きかけの在る入力欄に送らず、queue にも入れない（queue は中断の後は始まらず、利用者の次の発言の後に余計な turn になる）
         if (input.nudge && session.hasDraft?.()) return { queued: false, reason: "user-draft" };
+        // nudge の送り直しで、前に貼った 1 行が入力欄に残っているかもしれない時は、貼らずに Enter だけを送る（空の入力欄なら何も起きない）
+        if (input.nudge && input.enterOnly) {
+          await session.write({ steps: [d.plan.steps[1]] });
+          return { queued: true, delivered: Promise.resolve(false), recheck: () => Promise.resolve(false) };
+        }
         // 中断の後で書きかけが在り、利用者の入力が 2 分無く待機中が続く時は、端末に書かず queue に入れる（利用者の次の発言で処理される）
         if (session.hasDraft?.() && session.afterAbort && conversationId !== undefined && state === "idle" && (session.draftIdleMs?.() ?? 0) >= DRAFT_IDLE_QUEUE_MS) {
           const r = await deps.runQueue(["queue", "--thread", conversationId, "--message", text], input.home.env);
