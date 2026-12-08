@@ -189,3 +189,20 @@ test("2. 改名の成功・失敗のどちらでも、停止の印は両方の�
   await t.mgr.update({ name: "a", newName: "b" });
   assert.deepEqual(t.trace.slice(-3), ["a:true", "a:false", "b:false"]);
 });
+
+test("段1. 中断の後の nudge は 1 回だけ。待機中が続いた時だけ送り直す", async () => {
+  const { NUDGE_TEXT } = await import("../src/notice-delivery.js");
+  const r = rig();
+  r.d.submit(S, { from: "p", text: "N1" });
+  r.setProbe(idleProbe());
+  await r.d.poke(S);
+  assert.equal(r.sent.length, 1, "知らせは queue で渡る");
+  r.setProbe(idleProbe({ afterAbort: true }));
+  await r.d.poke(S);
+  await r.d.poke(S);
+  assert.equal(r.sent.filter((x) => x === NUDGE_TEXT).length, 1);
+  r.tick(16_000);
+  await r.d.poke(S);
+  await r.d.poke(S);
+  assert.equal(r.sent.filter((x) => x === NUDGE_TEXT).length, 2);
+});

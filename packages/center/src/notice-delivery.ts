@@ -64,6 +64,8 @@ export interface PendingRecord {
   sentText?: string;
   resent?: boolean;
   nudged?: boolean;
+  /** nudge を送った回数（再送の上限に使う） */
+  nudges?: number;
   /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
   since?: number;
 }
@@ -275,13 +277,19 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       if (idle && !startupBlocked) {
         const waited = s.idleSince === null ? 0 : now - s.idleSince;
         const queued = handed.filter((u) => u.route === "queue");
-        const needNudge = queued.length > 0 && (p.afterAbort || (!queued.every((u) => u.nudged) && waited >= idleResendMs));
+        // 中断の後も、nudge 前の時だけすぐ送る。送った後は待機中が idleResendMs 続いた時だけ送り直す（回数は再送と同じ上限）
+        const fresh = queued.some((u) => !u.nudged);
+        const needNudge = queued.length > 0 && ((p.afterAbort && fresh) || (waited >= idleResendMs && (fresh || queued.some((u) => (u.nudges ?? 0) < MAX_RESENDS))));
         if (needNudge) {
           const r = await deps.enqueue(session, NUDGE_TEXT, { route: "terminal", nudge: true }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
           if (r.queued) {
-            for (const u of queued) u.nudged = true;
+            for (const u of queued) {
+              u.nudged = true;
+              u.nudges = (u.nudges ?? 0) + 1;
+            }
             s.idleSince = null;
-          }
+            log(`nudge を貼り、Enter を送った: session=${session}`);
+          } else log(`nudge を取りやめた（${r.reason}）: session=${session}`);
         } else if (waited >= idleResendMs) {
           // terminal の道で書いた物は turn を始めるはず。待機中のまま記録に出ないなら、書けていなかった（中断の後でも同じ）
           for (const u of handed) if ((u.route === "terminal" && !p.leftover) || (u.route !== "terminal" && !p.afterAbort)) toHeld(u, "待機中が続いても記録に出ない", session);
