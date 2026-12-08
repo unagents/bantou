@@ -126,23 +126,3 @@
  "--",
  "go on"
 ]
-## resume-last
-[
- "resume",
- "--last",
- "--no-daemon",
- "-C",
- "/work/dir",
- "-s",
- "workspace-write",
- "-a",
- "on-request",
- "-c",
- "check_for_update_on_startup=false",
- "-c",
- "tui.terminal_title=[\"run-state\",\"thread-id\"]",
- "-c",
- "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}",
- "-c",
- "developer_instructions=\"bantou の道具は、最初の道具の一覧に出ない事がある。探してから使う。道具の名前は、server 名と道具名の `-` が `_` になる（例: server `bantou-messenger` の `send_message` は `mcp__bantou_messenger` の `send_message`）。\""
-]
