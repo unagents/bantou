@@ -5,6 +5,7 @@
  * claude の session には何もしない（sleep-gate の今の道のまま）。
  */
 import type { NoticeResult } from "./agents/types.js";
+import type { NoticeStore } from "./notice-store.js";
 import { createNoticeDelivery, type NoticeDelivery } from "./notice-delivery.js";
 import type { SessionActivity } from "./session-activity.js";
 import type { SessionsEvent } from "./events.js";
@@ -37,10 +38,14 @@ export function createStandInBridge(deps: {
   enqueue: (name: string, text: string, state: () => SessionActivity) => Promise<NoticeResult>;
   /** 眠り終えた時に預かりが在れば起こす（SessionManager.wake）。省略時は起こさない。 */
   wake?: (name: string) => Promise<unknown>;
+  /** 預かっている本文の置き場（center の再起動で失わない）。省略時は memory だけ。 */
+  store?: NoticeStore;
   log: Logger;
 }): StandInBridge {
   const { gate, log } = deps;
-  const delivery = createNoticeDelivery({ enqueue: (name, text) => deps.enqueue(name, text, () => deps.stateOf(name)), log });
+  const delivery = createNoticeDelivery({ enqueue: (name, text) => deps.enqueue(name, text, () => deps.stateOf(name)), log, ...(deps.store ? { persist: (n: string, t: string[]) => deps.store!.save(n, t) } : {}) });
+  // center の再起動の前に預かっていた物を戻す（渡せたら消える）
+  for (const r of deps.store?.loadAll() ?? []) delivery.restore(r.session, r.texts);
   const sync = (name: string): void => {
     if (deps.isStandIn(name)) void gate.sync(name, deps.isSleeping(name), { persistent: true });
   };
