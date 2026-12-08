@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NUDGE_TEXT } from "../src/notice-delivery.js";
+import { NUDGE_TEXT, ABORT_PREFIX } from "../src/notice-delivery.js";
 import { makeRig } from "./fake-codex.js";
 
 const S = "s";
@@ -340,4 +340,28 @@ test("[旧 review 53] 眠る直前に処理が済んだ知らせ（記録に在�
   r2.c.sleep();
   await r2.d.settle(S);
   assert.equal(r2.d.pendingCount(S), 1);
+});
+
+test("不具合（中断の後）: 中断の後に端末から渡す message は前に中断の注記が付き、届いた事の照合が付けた文で働く。中断の後でない時は付けない", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.d.submit(S, msg(1)); // 中断の前は注記なし
+  await r.advance(30_000);
+  assert.ok(!r.c.processed.some((t) => t.includes("中断した作業は再開しない")));
+  r.c.turn = { text: "user", endAt: r.c.now + 100_000 };
+  r.c.changed = true;
+  await r.advance(500);
+  r.c.userAbort();
+  r.d.submit(S, msg(2));
+  await r.advance(120_000);
+  const sent = r.c.processed.filter((t) => t.includes(tok(2)));
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].startsWith(ABORT_PREFIX), sent[0]);
+  assert.equal(r.d.pendingCount(S), 0); // 注記つきの文で届いたと確かめられた（再送されない）
+  assert.equal(r.c.count(tok(2)), 1);
+});
+
+test("不具合（中断の後）: nudge の 1 行は、中断した作業を再開しないと書く", () => {
+  assert.ok(NUDGE_TEXT.includes("中断した作業は再開しない"));
+  assert.ok(NUDGE_TEXT.includes("列に在る知らせだけを処理する"));
 });

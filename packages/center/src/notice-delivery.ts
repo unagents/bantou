@@ -31,7 +31,9 @@ export const RECHECK_INTERVAL_MS = 5_000;
 /** 記録に本文が出るまでの遅れの上限（実測 1.6 秒）に余裕を足した時間。この間は「記録に無い」と判断しない。 */
 export const RECORD_LAG_MS = 3_000;
 /** 中断の後の queue の物を動かすために端末へ送る 1 行。 */
-export const NUDGE_TEXT = "[bantou] 列に在る知らせを処理する";
+export const NUDGE_TEXT = "[bantou] 利用者が直前の作業を中断した。中断した作業は再開しない。列に在る知らせだけを処理する";
+/** 中断の後に端末から渡す message の前に付ける文（中断した作業を model がもう一度実行しないように）。届いた事の照合は付けた後の文で行う。 */
+export const ABORT_PREFIX = "（利用者が直前の作業を中断した。中断した作業は再開しない。次の message だけを処理する）\n";
 
 export interface InboundNotice {
   from: string;
@@ -320,7 +322,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       s.units = s.units.filter((u) => !batch.includes(u));
       s.units.splice(at, 0, unit);
     }
-    const sentText = unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text;
+    // 中断の後に端末から渡す時だけ、中断した作業を再開しない旨を前に付ける（最初の turn の前・中断の無い時は付けない）
+    const abortNote = route === "terminal" && p.afterAbort && p.firstTurnStarted ? ABORT_PREFIX : "";
+    const sentText = `${abortNote}${unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text}`;
     const convNow = p.conversationId;
     let since: number | undefined;
     if (deps.begin) {
