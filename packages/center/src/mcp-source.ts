@@ -51,7 +51,7 @@ export function readCached<T>(path: string, parse: (raw: unknown) => T, empty: T
 }
 
 /** center-settings.json と sessions.json から mcpServers と memory を読む関数を作る。どちらかが読めなければ undefined。 */
-export function createMcpSource(centerSettingsPath: string, sessionsPath: string, log: (m: string) => void = () => {}): () => McpSource | undefined {
+export function createMcpSource(centerSettingsPath: string, sessionsPaths: string | string[], log: (m: string) => void = () => {}): () => McpSource | undefined {
   const common = readCached<{ mcpServers: unknown; memory: unknown; projectMemory: unknown }>(
     centerSettingsPath,
     (raw) => {
@@ -61,8 +61,9 @@ export function createMcpSource(centerSettingsPath: string, sessionsPath: string
     { mcpServers: undefined, memory: undefined, projectMemory: undefined },
     log,
   );
-  const sessions = readCached<{ mcp: Map<string, unknown>; memory: Map<string, unknown> }>(
-    sessionsPath,
+  /** session の保存 file（claude の sessions.json、他のエージェントの agent-sessions.json）。どれも同じ形で、エージェントの名前では分けない。 */
+  const readers = (Array.isArray(sessionsPaths) ? sessionsPaths : [sessionsPaths]).map((path) => readCached<{ mcp: Map<string, unknown>; memory: Map<string, unknown> }>(
+    path,
     (raw) => {
       if (!Array.isArray(raw)) throw new Error("not array");
       const mcp = new Map<string, unknown>();
@@ -76,10 +77,18 @@ export function createMcpSource(centerSettingsPath: string, sessionsPath: string
     },
     { mcp: new Map(), memory: new Map() },
     log,
-  );
+  ));
   return () => {
     const c = common();
-    const s = sessions();
-    return c.ok && s.ok ? { common: c.value.mcpServers, sessions: s.value.mcp, memory: c.value.memory, projectMemory: c.value.projectMemory, sessionMemory: s.value.memory } : undefined;
+    if (!c.ok) return undefined;
+    const mcp = new Map<string, unknown>();
+    const memory = new Map<string, unknown>();
+    for (const r of readers) {
+      const s = r();
+      if (!s.ok) return undefined;
+      for (const [k, v] of s.value.mcp) mcp.set(k, v);
+      for (const [k, v] of s.value.memory) memory.set(k, v);
+    }
+    return { common: c.value.mcpServers, sessions: mcp, memory: c.value.memory, projectMemory: c.value.projectMemory, sessionMemory: memory };
   };
 }
