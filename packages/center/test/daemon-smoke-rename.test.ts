@@ -2,13 +2,14 @@
  * daemon-smoke の続き（2/3）: 改名（起きている codex・claude は前の会話の続き、眠っている codex は眠ったまま）。
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
 
 const S = await createSmoke("rename");
-const { guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
+const { codexRec, gateDir, guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
 
 const renameOf = (c: Running, name: string, newName: string) => gql(c, "mutation($n:String!,$m:String!){updateSession(name:$n,newName:$m){name sleeping}}", { n: name, m: newName });
 const threadOf = (f: string | undefined): string => /([0-9a-f-]{36})\.jsonl$/.exec(f ?? "")![1]!;
@@ -57,6 +58,33 @@ test("改名: 起きている codex と claude は前の会話の続き、眠っ
     assert.equal(await rowOf(c, "rn-sleep"), undefined);
     await wakeAndCheck(c, "codex", "rn-sleep2", "HANDOFF-RENAME-codex-4");
     healthy(c, "改名（眠っている）");
+  } finally {
+    c.child.kill("SIGTERM");
+    await Promise.race([c.exit, sleep(4000)]);
+    await memory.close();
+  }
+}));
+
+test("改名: codex の最初の turn が始まっても会話の id が記録に入る前に頼むと、id が出た後に前の会話の続き（resume <id>）で起きる", { timeout: 40_000, todo: "今の center は id が記録に入る前の改名で、resume せず新しい会話で起動する（lastError「resume で復帰できなかった（会話の id が不明）」）。仕様どおり直るまで todo" }, (): Promise<void> => guard(async () => {
+  const memory = await newMemory();
+  const port = await freePort();
+  const c = await startWithMemory(port);
+  const hold = join(gateDir, "hold-rn-gate"); // 合図の file: ある間、偽の codex は会話の id（記録・題名）を出さない
+  try {
+    writeFileSync(hold, "");
+    await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: "rn-gate", p: projDir("rn-gate"), a: "codex" });
+    await until("codex が起動した（id はまだ出ていない）", 8_000, () => (codexLaunch().argv.length > 0 && existsSync(codexRec) ? codexLaunch() : undefined));
+    assert.equal(rolloutOf(), undefined, "会話の記録はまだ無い（id が記録に入る前）");
+    const before = codexLaunch().pid;
+    // 改名を頼む（id はまだ無い）。頼みの結果は問わず、id が出た後の起動を確かめる
+    const asked = renameOf(c, "rn-gate", "rn-gate2").then(() => undefined, (e: unknown) => String(e));
+    rmSync(hold); // id を出す
+    const thread = await until("会話の記録に id が出る", 8_000, () => (rolloutOf() ? threadOf(rolloutOf()) : undefined));
+    const err = await asked;
+    assert.equal(err, undefined, `改名が通る: ${err ?? ""}`);
+    const a = await until("改名した codex が前の会話で起きる", 10_000, () => (codexLaunch().pid !== before && codexLaunch().argv[0] === "resume" ? (codexLaunch().argv as string[]) : undefined));
+    assert.equal(a[1], thread, "codex: 前の会話の id");
+    healthy(c, "改名（id の前）");
   } finally {
     c.child.kill("SIGTERM");
     await Promise.race([c.exit, sleep(4000)]);

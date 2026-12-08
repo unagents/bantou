@@ -93,6 +93,8 @@ mkdirSync(stateDir, { recursive: true });
 const claudeRec = join(work, "claude-rec.jsonl");
 const claudeStdin = join(work, "claude-stdin.hex.smoke-owner");
 const codexRec = join(work, "codex-rec.json");
+const gateDir = join(work, "gate");
+mkdirSync(gateDir, { recursive: true });
 writeFileSync(claudeRec, "");
 const wrapper = ensureWrapperBinary();
 
@@ -130,6 +132,7 @@ const wrapper = ensureWrapperBinary();
       FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("../fixtures/codex/scenes/", import.meta.url)),
       FAKE_CODEX_RECORD: codexRec,
       FAKE_CODEX_FRESH_ID: "1",
+      FAKE_CODEX_GATE_DIR: gateDir,
     }),
   });
   if (child.pid) pids.add(child.pid);
@@ -262,6 +265,6 @@ const argText = (argv: string[]): string => argv.join("\u0000");
   }
 }
 
-  return { guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
+  return { gateDir, guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
 }
 export type Smoke = Awaited<ReturnType<typeof createSmoke>>;

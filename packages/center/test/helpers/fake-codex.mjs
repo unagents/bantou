@@ -78,7 +78,10 @@ if (argv[0] === "queue") {
         t.unref();
         process.exit(0);
       }
-      const code = `const fs=require("fs");setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(userLine)}),${userMs});setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}),${doneMs})`;
+      // FAKE_CODEX_QUEUE_GATE（file の path）: その file が出来るまで turn を終えない（合図で制御。時間で待たない）
+      const gate = qenv("FAKE_CODEX_QUEUE_GATE");
+      const finish = gate ? `const w=()=>fs.existsSync(${JSON.stringify(gate)})?fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}):setTimeout(w,30);w()` : `fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)})`;
+      const code = `const fs=require("fs");setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(userLine)}),${userMs});setTimeout(()=>{${finish}},${doneMs})`;
       const child = spawn(process.execPath, ["-e", code], { detached: true, stdio: "ignore" });
       child.unref();
     }
@@ -87,6 +90,10 @@ if (argv[0] === "queue") {
   if (code !== 0) process.stderr.write("no rollout found\n");
   process.exit(code);
 }
+// 合図の file（時間で待たない）: FAKE_CODEX_GATE_DIR/hold-<cwd の名前> がある間は、会話の記録と端末の出力（会話の id が出る所）を出さない。test が file を消すと出す
+const gateDir = process.env.FAKE_CODEX_GATE_DIR;
+const held = () => gateDir !== undefined && existsSync(join(gateDir, `hold-${process.cwd().split("/").pop()}`));
+const whenReleased = (fn) => (held() ? setTimeout(() => whenReleased(fn), 30) : fn());
 const rec = process.env.FAKE_CODEX_RECORD;
 if (rec) writeFileSync(rec, JSON.stringify({ argv, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("BANTOU_"))), cwd: process.cwd(), pid: process.pid }));
 
@@ -160,16 +167,17 @@ if (process.env.FAKE_CODEX_SCENE) {
       if (until !== undefined && sceneAt - scene.launchedAt > until) continue; // 場面の途中で止める（その画面のまま残る）
       let text = fixId(JSON.stringify({ ...l, timestamp: new Date(origin + (sceneAt - scene.launchedAt)).toISOString() }));
       if (sceneUser !== undefined && prompt !== undefined) text = text.split(JSON.stringify(sceneUser).slice(1, -1)).join(JSON.stringify(prompt).slice(1, -1));
-      const write = () => {
-        mkdirSync(dirname(path), { recursive: true });
-        appendFileSync(path, `${text}\n`);
-      };
+      const write = () =>
+        whenReleased(() => {
+          mkdirSync(dirname(path), { recursive: true });
+          appendFileSync(path, `${text}\n`);
+        });
       if (sceneAt < scene.launchedAt) {
         if (!existing) write();
       } else setTimeout(write, Math.max(0, sceneAt - scene.launchedAt));
     }
   }
-  for (const [at, s] of scene.tty) if (until === undefined || at - scene.launchedAt <= until) setTimeout(() => process.stdout.write(Buffer.from(fixId(s), "latin1")), Math.max(0, at - scene.launchedAt));
+  for (const [at, s] of scene.tty) if (until === undefined || at - scene.launchedAt <= until) setTimeout(() => whenReleased(() => process.stdout.write(Buffer.from(fixId(s), "latin1"))), Math.max(0, at - scene.launchedAt));
   if (!process.env.FAKE_CODEX_BG) {
     const closed = () => process.exit(0);
     if (process.stdin.isTTY) process.stdin.setRawMode(true); // 実物と同じく、改行を待たずに byte を受け取る
