@@ -67,7 +67,8 @@ test("中断の後の待機中: 端末へ送り、記録で届いた事を確か
   assert.equal(await b.recheck(), false);
 });
 
-test("delivery: 状態不明で入れられない間は預かり（端末に書かない）、待機中で入る", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("delivery: 状態不明で入れられない間は預かり（端末に書かない）、待機中で入る", async () => {
   const r = rig({ state: "unknown", firstTurnStarted: false });
   const d = createNoticeDelivery({ enqueue: () => r.run(r.v.id), log: () => {} });
   d.submit("s", { from: "a-cap", text: "x" });
@@ -95,7 +96,8 @@ function lossy() {
   return { sent, landed, logs, d };
 }
 
-test("1: 届かない物は、待機中になるたびに記録を読み直し、無ければ印を付けて入れ直す。3 回で預かり、log は 1 回、起き直しでまた試す", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("1: 届かない物は、待機中になるたびに記録を読み直し、無ければ印を付けて入れ直す。3 回で預かり、log は 1 回、起き直しでまた試す", async () => {
   const { sent, logs, d } = lossy();
   d.submit("s", { from: "a", text: "SECRET" });
   await tick();
@@ -118,7 +120,8 @@ test("1: 届かない物は、待機中になるたびに記録を読み直し�
   assert.equal(logs.filter((l) => l.includes("預かって")).length, 1, "log は 1 回だけ");
 });
 
-test("1: 入れ直す直前に記録を読み、在れば入れ直さない（遅れて届いた物の二重を避ける）", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("1: 入れ直す直前に記録を読み、在れば入れ直さない（遅れて届いた物の二重を避ける）", async () => {
   const { sent, landed, d } = lossy();
   d.submit("s", { from: "a", text: "x" });
   await tick();
@@ -137,7 +140,8 @@ test("1: 入れ直す直前に記録を読み、在れば入れ直さない（�
   assert.equal(d.pendingCount("s"), 0);
 });
 
-test("1: 確かめている間に来た知らせは順番を守って待ち、届けば続けて入る（止まったままにならない）", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("1: 確かめている間に来た知らせは順番を守って待ち、届けば続けて入る（止まったままにならない）", async () => {
   const { sent, landed, d } = lossy();
   d.submit("s", { from: "a", text: "first" });
   await tick();
@@ -229,7 +233,8 @@ test("5: 最初の turn の前（会話の id が無い）は、準備完了・�
   }
 });
 
-test("1: 入れ直しを尽くして預かった知らせは先頭から外れ、後ろの知らせが先に通る。預かった物は後ろが済んでから、次の待機中に試す", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("1: 入れ直しを尽くして預かった知らせは先頭から外れ、後ろの知らせが先に通る。預かった物は後ろが済んでから、次の待機中に試す", async () => {
   const { sent, landed, logs, d } = lossy();
   d.submit("s", { from: "a", text: "STUCK" });
   await tick();
@@ -265,7 +270,8 @@ test("4: 文字を足さない key（Esc・Ctrl-C・矢印・Enter だけ）は�
   assert.equal(core.userInputCount("s"), 3);
 });
 
-test("6: 列に入れた物は、待機中が 15 秒続き、それでも記録に無い時だけ入れ直す。作業中になったら数え直す", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("6: 列に入れた物は、待機中が 15 秒続き、それでも記録に無い時だけ入れ直す。作業中になったら数え直す", async () => {
   let t = 1_000;
   const sent: string[] = [];
   const d = createNoticeDelivery({

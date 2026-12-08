@@ -121,7 +121,8 @@ test("届いた事の確かめ: 記録に出れば true、出なければ false�
   assert.equal(ng.queued.length, 1, "queue は 1 回だけ");
 });
 
-test("delivery: 入れられない間は預かり、poke で入れる。続けて来た message は 1 つにまとめる。2 回入れない", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("delivery: 入れられない間は預かり、poke で入れる。続けて来た message は 1 つにまとめる。2 回入れない", async () => {
   const logs: string[] = [];
   const calls: string[] = [];
   let ok = false;

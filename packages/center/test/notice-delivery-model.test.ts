@@ -81,3 +81,37 @@ test("選択の画面が出ている間は端末に書かない", async () => {
   await r.advance(60_000);
   assert.equal(r.c.count(tok(1)), 1);
 });
+
+test("記録に出ない物は、待機中が続くと held に戻して渡し直す（再送の印）。3 回尽くしたら捨てず預かり、起き直した時にまた試す", async () => {
+  const r = makeRig();
+  r.c.firstTurn = true; r.c.convId = "c0"; r.c.records.set("c0", []); r.c.queues.set("c0", []);
+  r.c.recordDelay = 10_000_000; // 記録に出ない
+  r.d.submit(S, msg(1));
+  await r.advance(400_000);
+  assert.equal(r.d.pendingCount(S), 1); // 捨てない
+  assert.ok(r.logs.some((l) => l.includes("尽くした")));
+  r.c.recordDelay = 1000;
+  r.c.wake(false);
+  await r.d.poke(S, { wake: true });
+  await r.advance(100_000);
+  assert.equal(r.d.pendingCount(S), 0);
+});
+
+test("改名: 預かりが先の名前へ移り、前の名前の file は消える", async () => {
+  const r = makeRig("a");
+  r.c.askSelect();
+  r.d.submit("a", msg(1));
+  assert.ok(r.disk.has("a"));
+  r.d.rename("a", "b");
+  assert.equal(r.disk.has("a"), false);
+  assert.equal(r.d.pendingCount("b"), 1);
+  assert.ok(r.disk.has("b"));
+});
+
+test("依頼の文（transient）: 預かりに数えない・file に残さない", async () => {
+  const r = makeRig();
+  r.c.askSelect();
+  r.d.submit(S, msg(1), { transient: true });
+  assert.equal(r.d.pendingCount(S), 0);
+  assert.equal(r.disk.has(S), false);
+});

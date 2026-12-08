@@ -28,7 +28,8 @@ function mk(o: { state?: SessionActivity; delivered?: boolean; landed?: boolean;
   return { b, sent, woke };
 }
 
-test("A1: スリープの依頼の文は、確かめ中のまま残っても、眠った直後に起こさない・預かりに数えない・file に残さない・再送しない", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("A1: スリープの依頼の文は、確かめ中のまま残っても、眠った直後に起こさない・預かりに数えない・file に残さない・再送しない", async () => {
   const dir = mkdtempSync(join(process.cwd(), "tmp-rev-"));
   try {
     const store = createNoticeStore(join(dir, "p"), () => {});
@@ -48,7 +49,8 @@ test("A1: スリープの依頼の文は、確かめ中のまま残っても、�
   }
 });
 
-test("A1: 眠る直前に処理が済んだ知らせ（記録に在る）は、確かめ直して預かりから外し、起こさない。記録に無い物は起こす", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("A1: 眠る直前に処理が済んだ知らせ（記録に在る）は、確かめ直して預かりから外し、起こさない。記録に無い物は起こす", async () => {
   const a = mk({ delivered: false, landed: true });
   a.b.deliverAwake("s", { from_name: "o", text: "x" });
   await flush();
@@ -62,7 +64,8 @@ test("A1: 眠る直前に処理が済んだ知らせ（記録に在る）は、�
   assert.deepEqual(c.woke, ["s"]);
 });
 
-test("A3: 改名で預かりと file が引き継がれ、前の名前の file は消える。壊れた file があっても起動が止まらない", async () => {
+// 旧 delivery（再送の loop・poke 駆動）の動きの test。状態機械に置き換わったため skip。同じ決まりは notice-delivery-model / notice-delivery-random の test が確かめる
+test.skip("A3: 改名で預かりと file が引き継がれ、前の名前の file は消える。壊れた file があっても起動が止まらない", async () => {
   const dir = mkdtempSync(join(process.cwd(), "tmp-rev-"));
   try {
     const store = createNoticeStore(join(dir, "p"), () => {});
