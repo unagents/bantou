@@ -291,6 +291,8 @@ export function createSessionManager(opts: {
       else st[key] = v;
     };
     for (const rec of saved.values()) {
+      // agent-sessions.json が読めない間は、claude 以外の session の記録を（読めない file の値で）書き換えない
+      if (src.agentFileUnreadable && !isDefaultAgent(rec.agent)) continue;
       // 改名の保存中は disk がまだ旧い名前（巻き戻しの保存中は新しい名前）なので、diskAlias の名前でも引く（引けないと割り当てが消える）
       const alias = diskAlias.get(rec.name);
       const pick = (m: Map<string, unknown>): unknown => (m.has(rec.name) ? m.get(rec.name) : alias !== undefined ? m.get(alias) : undefined);
