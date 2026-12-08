@@ -776,7 +776,8 @@ export function createRemoteControlSupervisor(opts: {
             break;
           case "screen-block":
             e.screenBlock = ev.kind;
-            setStall("確認の画面");
+            // 指示の記録・turn が出た後の同じ文（会話の中）では印を付けない
+            if (!promptDeliveredSeen && !e.firstTurnStarted) setStall("確認の画面");
             // 起動してから接続するか指示が送られるまでの間だけ見る（会話の中の同じ文で反応しない）
             if (promptPending() && !connectedSeen) {
               if (!setupScreenSeen) log(`利用者の返事を待つ画面で止まっている（確認の画面）: project=${name}`);
@@ -1188,9 +1189,10 @@ export function createRemoteControlSupervisor(opts: {
         const e = entries.get(name);
         const adapter = e ? adapterOf(e.agent) : undefined;
         const core = opts.wrapper?.core;
-        if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
         // 確認の画面で止まっている間は、端末へ何も書かない（画面の既定の選択を選んでしまう）。時間では外れない
-        if (e.status.startupStall) return { queued: false, reason: STARTUP_STALL_REASON };
+        if (e?.status.startupStall) return { queued: false, reason: STARTUP_STALL_REASON };
+
+        if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
         const configEnv = { ...rc.env, ...e.project.env };
         const signals = e.signals;
         return await adapter.enqueueNotice({

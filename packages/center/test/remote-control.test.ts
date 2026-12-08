@@ -755,14 +755,21 @@ const noUrlAdapters = (): { claude: ReturnType<typeof createClaudeAdapter> } => 
   return { claude: { ...real, capabilities: { ...real.capabilities, remoteUrl: false } } };
 };
 
-test("claude（遠隔の URL を持つ）は、準備完了が来なくても startupStall も log も付けない", async () => {
+test("claude（遠隔の URL を持つ）も、準備完了が上限まで来なければ startupStall を付ける（add-startup-waiting-status。以前は付けなかった）。login が要る時・準備完了が間に合う時は付けない", async () => {
   const lines: string[] = [];
   const sup = createRemoteControlSupervisor({ config: cfg, log: (m) => lines.push(m), spawnImpl, readyTimeoutMs: 40 });
   await sup.start("p1");
-  await sleep(120);
-  assert.equal(sup.status("p1").startupStall, undefined);
-  assert.equal(lines.filter((l) => l.includes("起動の途中で止まっている")).length, 0);
+  await until(() => sup.status("p1").startupStall !== undefined);
+  assert.equal(lines.filter((l) => l.includes("起動の途中で止まっている")).length, 1);
   await sup.shutdown();
+
+  const ok = createRemoteControlSupervisor({ config: cfg, log: () => {}, spawnImpl, readyTimeoutMs: 40 });
+  await ok.start("p1");
+  children[children.length - 1].child.stdout.write("Remote Control: Connected\n");
+  await until(() => ok.status("p1").state === "connected");
+  await sleep(100);
+  assert.equal(ok.status("p1").startupStall, undefined);
+  await ok.shutdown();
 });
 
 test("準備完了が上限まで来ない: startupStall を持つ（state は starting のまま）。screen-block の種類も入る。準備完了で消える", async () => {
