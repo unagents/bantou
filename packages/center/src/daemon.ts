@@ -231,7 +231,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     peerPresent: (name) => link.hasPeer(capSessionName(name)),
     // 止める直前の未読を引き取って file に残し、止めた後に次の claude へ渡す（broker は登録が外れると未確認の message を消す）
     // 渡す先の名前の印も止める前に控える（restartFresh は同じ名前。止めた claude の古い登録へ送って消さない）
-    takeUnread: (name, to) => handoff.takeUnread(name, to),
+    prepareTake: (name, to) => handoff.prepareTake(name, to),
+    takeUnread: (name, to, ctx) => handoff.takeUnread(name, to, ctx),
     deliverKept: (to, taken) => handoff.deliverKept(to, taken),
     undoTaken: (to, taken) => handoff.undoTaken(to, taken),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する

@@ -181,7 +181,7 @@ function center(dir: string, broker: FakeBroker, claude: ReturnType<typeof fakeC
     peerPresent: (n) => link.hasPeer(`${n}-cap`),
     peerGonePollMs: 5,
     peerGoneTimeoutMs: 400,
-    ...(handoff ? { takeUnread: handoff.takeUnread, deliverKept: handoff.deliverKept, undoTaken: handoff.undoTaken } : {}),
+    ...(handoff ? { prepareTake: handoff.prepareTake, takeUnread: handoff.takeUnread, deliverKept: handoff.deliverKept, undoTaken: handoff.undoTaken } : {}),
   } as Parameters<typeof createSessionManager>[0]);
   return {
     mgr,
@@ -259,3 +259,40 @@ for (const linger of [0, 40]) {
     await c2.shutdown();
   });
 }
+
+test("改名: 引き取りの後、古い登録が残る間に古い名前へ届いた物も、新しい名前の claude に 1 回届く。改名は古い登録が消えるのを待たない", async () => {
+  const dir = mkdtempSync(join(work, "late-"));
+  const broker = new FakeBroker();
+  const claude = fakeClaude(broker, 80);
+  const c = center(dir, broker, claude);
+  await c.link.connectKeeping();
+  await c.mgr.create({ name: "a1", path: join(dir, "a1") });
+  broker.send("a1-cap", "unread-1");
+  const t0 = Date.now();
+  await c.mgr.update({ name: "a1", newName: "b1" });
+  assert.ok(Date.now() - t0 < 80, "改名が古い登録の消えるのを待った");
+  broker.send("a1-cap", "late-1"); // まだ残る古い登録が受ける
+  await wait(300);
+  const got = broker.check(claude.current("b1"));
+  assert.equal(got.filter((t) => t.includes("unread-1")).length, 1, `got=${JSON.stringify(got)}`);
+  assert.equal(got.filter((t) => t.includes("late-1")).length, 1, `got=${JSON.stringify(got)}`);
+  assert.equal(held(c.store), 0);
+  await c.shutdown();
+});
+
+test("改名の直後に旧名で作った session の登録からは引き取らない（その session 宛ての物は、その session が受ける）", async () => {
+  const dir = mkdtempSync(join(work, "reuse-"));
+  const broker = new FakeBroker();
+  const claude = fakeClaude(broker, 80);
+  const c = center(dir, broker, claude);
+  await c.link.connectKeeping();
+  await c.mgr.create({ name: "a1", path: join(dir, "a1") });
+  await c.mgr.update({ name: "a1", newName: "b1" });
+  await c.mgr.create({ name: "a1", path: join(dir, "a1new") });
+  const fresh = claude.current("a1");
+  broker.send("a1-cap", "for-new-a1"); // 一番新しい a1-cap（新しい session）が受ける
+  await wait(300);
+  assert.deepEqual(broker.check(claude.current("b1")).filter((t) => t.includes("for-new-a1")), []);
+  assert.deepEqual(broker.check(fresh), ["for-new-a1"]);
+  await c.shutdown();
+});

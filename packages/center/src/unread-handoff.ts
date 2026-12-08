@@ -6,6 +6,12 @@
 import type { PeerMark, ServerLink, TakenMessage } from "./server-link.js";
 import type { SleepGate } from "./sleep-gate.js";
 
+/** 止める前に控える物: 渡す先の印と、止める claude の登録（後で同じ名前で現れた別の登録から引き取らない）。 */
+interface TakeCtx {
+  mark?: PeerMark;
+  only?: ReadonlySet<string>;
+}
+
 interface Taken {
   msgs: TakenMessage[];
   mark?: PeerMark;
@@ -19,12 +25,18 @@ export function createUnreadHandoff(deps: {
 }) {
   const { link, gate, peerName } = deps;
   return {
+    /** 止める前に、渡す先の印と、止める claude の登録を控える（改名の後、古い登録が消えるまで引き取る時に使う）。投げない。 */
+    prepareTake: async (name: string, to: string): Promise<unknown> => {
+      const [mark, own] = await Promise.all([link.peerMarkOf(peerName(to)), link.peerMarkOf(peerName(name))]);
+      return { mark: mark ?? undefined, only: own?.exclude ?? new Set<string>() } satisfies TakeCtx;
+    },
     /** 止める直前: name の登録宛ての未読を引き取り、to の file に残す。渡す先の名前の印も止める前に控える（restartFresh は同じ名前。止めた claude の古い登録へ送って消さない）。 */
-    takeUnread: async (name: string, to: string): Promise<unknown[]> => {
-      const msgs = await link.takeUnread(peerName(name));
+    takeUnread: async (name: string, to: string, ctx?: unknown): Promise<unknown[]> => {
+      const c = ctx as TakeCtx | undefined;
+      const msgs = await link.takeUnread(peerName(name), undefined, c?.only);
       if (msgs.length === 0) return [];
       await gate().adopt(to, msgs, { deliver: false });
-      const mark = (await link.peerMarkOf(peerName(to))) ?? undefined;
+      const mark = c ? c.mark : ((await link.peerMarkOf(peerName(to))) ?? undefined);
       return [{ msgs, mark } satisfies Taken];
     },
     deliverKept: async (to: string, taken: unknown[]): Promise<void> => {
