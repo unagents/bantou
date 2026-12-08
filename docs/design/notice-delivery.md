@@ -14,11 +14,27 @@
 | handed | 記録で since より後に同じ本文の行が出た | confirmed（同じ本文を 2 回送っても、前の行で届いた事にしない） |
 | handed | 列に入れる command が時間切れ（入っているかもしれない） | held に戻さず handed のまま記録で確かめる。出なければ待機中 15 秒の規則で入れ直す |
 | handed | 記録で本文を見た | confirmed |
-| handed(queue) | 中断の後の待機中（書きかけ無し） | 1 行（NUDGE_TEXT）を terminal で送り turn を始めさせる（本文は送り直さない） |
-| handed(queue) | 待機中が 15 秒続いても記録に無い（nudge 前） | nudge を送る |
-| handed(queue, nudge 済み) / handed(terminal) | 待機中が 15 秒続いても記録に無い | held（再送の印、回数 +1）。4 回目で parked（捨てない。起き直した時にまた試す。後ろの物を先に通す） |
-| handed(queue) | 別の会話で起きた・渡して 3 秒以上 | 前の会話の記録を見て、無ければ held |
+| handed(queue) | 中断の後の待機中（書きかけ無し）・nudge 前 | すぐ 1 行（NUDGE_TEXT）を terminal で送り turn を始めさせる（本文は送り直さない。1 行だけを 2 回貼らない） |
+| handed(queue, 中断の後, nudge 済み) | 待機中が 15 秒続いても記録に無い | nudge を送り直す（3 回まで）。held には戻さない（列に残っているので、入れ直すと 2 回入る） |
+| handed(queue, 中断の後でない) | 待機中が 15 秒続いても記録に無い（nudge 前） | nudge を 1 回送る |
+| handed(queue, 中断の後でない, nudge 済み) / handed(terminal) | 待機中が 15 秒続いても記録に無い | held（再送の印、回数 +1）。4 回目で parked（捨てない。起き直した時にまた試す。後ろの物を先に通す） |
+| handed(queue) | 同じ会話で起き直した（改名・center の起動し直し） | 起動より前に渡した物は、行の数（since）でなく、渡した時刻以後の同じ本文の行で見る。在れば confirmed（入れ直さない）。1 つの行を 2 件に使わない |
+| handed(queue) | 別の会話で起きた（リセッション）・渡して 3 秒以上 | 前の会話の記録 file を読み、渡した時刻以後の同じ本文の行と、その後の turn の終わり方で決める（下の表） |
 | handed | center の起動し直し | file から戻す。同じ会話の queue は入れ直さず記録を待つ |
+| handed | 停止の依頼（resession・sessions の onStopping） | 停止の時刻（stoppedAt）を控えて file に残す（別の会話で起きた時の照合に使う） |
+
+### 別の会話で起きた時の、前の会話の照合
+
+center は停止を依頼した時刻を session ごとに持つ（remote-control。配送の側でも handed の物に控えて file に残す。起動し直しをまたぐため）。codex の部品だけがこの照合を持つ。持たない部品は従来どおり held に戻す。
+
+| 前の会話の記録 | 動作 |
+|---|---|
+| 行が在り、turn が終わりまで進んだ（task_complete。error を含む） | confirmed（新しい会話に入れない） |
+| 行が在り、停止の依頼より 2 秒以上前に中断（利用者の中断） | confirmed |
+| 行が在り、停止の依頼の後・2 秒以内に中断（停止で切れた。近くて分けられない時もこちら = 失わない側） | held（再送の印）。新しい会話に [resend] で 1 回入れる。次に起き直しても、印つきの本文を記録で見て増やさない |
+| 行が在り、turn の終わりの行が無い（center が落ちて停止の時刻が無い時を含む） | 停止で切れた物として、上と同じ |
+| 行が無い・file が無い | held。新しい会話に入れる |
+| file を読めない・読み手が無い | 「確かめられない」と log に 1 行出し、held（失わない側） |
 | any | 眠り終え | 記録を確かめ、confirmed でない物が在れば起こす |
 | transient | 渡せた / 渡せない | 追わず消す / 理由を log して消す |
 
