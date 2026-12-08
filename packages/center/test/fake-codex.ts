@@ -24,6 +24,9 @@ export class FakeCodex {
   /** 記録に本文が出るまでの時間（20 ms〜1.6 秒） */
   recordDelay = 1000;
   turnMs = 3000;
+  /** 次の列・端末への入れ方を失敗させる（fail = 入らない、timeout-ok = 入ったが時間切れ）。 */
+  failNext: "fail" | "timeout-ok" | null = null;
+  delayFn: (() => number) | null = null;
   startupPending = false;
   ready = true;
 
@@ -41,6 +44,7 @@ export class FakeCodex {
       this.records.set(this.convId, []);
       this.queues.set(this.convId, []);
     }
+    if (this.delayFn) this.recordDelay = this.delayFn();
     this.firstTurn = true;
     this.afterAbort = false;
     this.draft = false;
@@ -135,6 +139,10 @@ export class FakeCodex {
 export function fakeEnqueue(c: FakeCodex) {
   return async (_s: string, text: string, o: { route: "queue" | "terminal"; nudge?: boolean }): Promise<NoticeResult> => {
     if (!c.running) return { queued: false, reason: "not-running" };
+    const mode = c.failNext;
+    c.failNext = null;
+    if (mode === "fail") return { queued: false, reason: "exit-1" };
+    const done = (): NoticeResult => (mode === "timeout-ok" ? { queued: false, reason: "timeout" } : { queued: true, delivered: Promise.resolve(false), recheck: async () => false });
     if (o.route === "queue") {
       if (!c.convId || !c.firstTurn || c.afterAbort) return { queued: false, reason: "queue-unavailable" };
       c.queue(c.convId, text);
@@ -143,7 +151,7 @@ export function fakeEnqueue(c: FakeCodex) {
       if (c.draft) return { queued: false, reason: "user-draft" };
       c.write(text);
     }
-    return { queued: true, delivered: Promise.resolve(false), recheck: async () => false };
+    return done();
   };
 }
 
@@ -157,9 +165,13 @@ export interface Rig {
   /** 時間を進め、変化のたびに poke、5 秒ごとに timer の代わりの poke。 */
   advance(ms: number): Promise<void>;
   poke(): Promise<void>;
+  /** 改名（rig の session 名も替わる）。 */
+  rename(to: string): void;
+  readonly session: string;
 }
 
-export function makeRig(session = "s", opts: { restoreOnStart?: boolean } = {}): Rig {
+export function makeRig(session0 = "s", opts: { restoreOnStart?: boolean } = {}): Rig {
+  let session = session0;
   const c = new FakeCodex();
   const disk = new Map<string, PendingRecord[]>();
   const logs: string[] = [];
@@ -180,6 +192,11 @@ export function makeRig(session = "s", opts: { restoreOnStart?: boolean } = {}):
     });
   };
   const rig: Rig = {
+    get session() { return session; },
+    rename(to) {
+      rig.d.rename(session, to);
+      session = to;
+    },
     c,
     d: mk(),
     disk,

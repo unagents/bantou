@@ -134,6 +134,8 @@ interface Slot {
   busy: Promise<void> | null;
   again: boolean;
   timer: NodeJS.Timeout | null;
+  /** 改名された先（実行の途中で改名された時、残りの変更を先の名前で残す）。 */
+  movedTo?: string;
 }
 
 export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
@@ -171,6 +173,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     delete u.at;
     delete u.conversationId;
     delete u.since;
+    delete u.sentText;
+    u.restored = false;
     u.nudged = false;
     u.resends++;
     u.resent = true;
@@ -182,6 +186,13 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       }
     }
     log(`渡した知らせを預かりに戻す（${why}）: session=${session} id=${u.id}`);
+  };
+
+  /** 実行の途中で session が無くなった・改名された。改名なら、先の名前で残す。 */
+  const gone = (session: string, s: Slot): boolean => {
+    if (slots.get(session) === s) return false;
+    if (s.movedTo) save(s.movedTo);
+    return true;
   };
 
   async function step(session: string): Promise<void> {
@@ -205,8 +216,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         if (u.restored) u.restored = false; // 渡していない物は記録に無い（同じ本文の前の行で消さない）
         continue;
       }
-      const r = await has(session, u.sentText ?? u.text, u.conversationId, u.since);
-      if (!slots.has(session)) return;
+      const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since);
+      if (gone(session, s)) return;
       if (r === true) {
         s.units = s.units.filter((x) => x !== u);
         log(`知らせを記録で確かめた（消す）: session=${session} id=${u.id}`);
@@ -287,7 +298,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       } catch {
         since = undefined;
       }
-      if (!slots.has(session)) return;
+      if (gone(session, s)) return;
       // 数えている間に状況が変わっていたら、渡さずに次の poke へ
       const p2 = deps.probe(session);
       if (!p2 || !p2.running || p2.state !== "idle" || p2.stopping || s.stopping || p2.busyStartup || p2.conversationId !== p.conversationId) {
@@ -309,8 +320,12 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     save(session);
     log(`渡す: session=${session} id=${unit.id} route=${route}${unit.resent ? " 再送" : ""}`);
     const r = await deps.enqueue(session, unit.sentText, { route }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
-    if (!slots.has(session)) return;
-    if (!r.queued) {
+    if (gone(session, s)) return;
+    if (!r.queued && !unit.transient && /timeout|timed out/i.test(r.reason)) {
+      // 時間切れ: 入っているかもしれない。held に戻さず handed のまま記録で確かめる（戻すと、入っていた時に 2 回処理される）
+      log(`会話へ入れた結果が分からない（時間切れ。記録で確かめる）: session=${session} id=${unit.id}`);
+      s.idleSince = null;
+    } else if (!r.queued) {
       unit.status = "held";
       delete unit.route;
       delete unit.at;
@@ -389,12 +404,13 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       if (!v) return;
       if (v.timer) clearInterval(v.timer);
       slots.delete(from);
+      v.movedTo = to;
       const t = slotOf(to);
       t.units.push(...v.units);
       try { deps.persist?.(from, []); } catch { /* 消せなくても進む */ }
       save(to);
       arm(to);
-      void run(to);
+      void (v.busy ?? Promise.resolve()).then(() => run(to)); // 前の名前で動いている最中の処理が済んでから
     },
     async poke(session, ctx = {}) {
       const s = slots.get(session);

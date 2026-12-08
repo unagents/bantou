@@ -212,3 +212,18 @@ test("起動の指示が済んだら（待機中のうちに）すぐ渡す。�
   await r.advance(30_000);
   assert.equal(r.c.count(tok(1)), 1);
 });
+
+test("乱数 seed 63 の縮小: 渡した後に改名・再送に戻した物を、古い本文の行で届いた事にしない", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.records.get("c0")!.push({ text: "[messenger message from p]\nOK", at: 0 }); // 前に同じ本文が在る
+  r.c.failNext = "timeout-ok"; // 入ったが時間切れ
+  r.d.submit(S, { from: "p", text: "OK" });
+  r.rename("t");
+  await r.advance(500);
+  r.killCenter();
+  await r.advance(120_000);
+  assert.equal(r.c.processed.join("\n").split("\nOK").length - 1, 1);
+  assert.equal(r.d.pendingCount("t"), 0);
+  assert.equal(r.disk.has(S), false);
+});
