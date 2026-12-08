@@ -146,7 +146,9 @@ export function createCodexMerge(): CodexMerge {
       if (!plan || blocks.size > 0) return [];
       const at = stamp(now);
       if (data.length === 1 && data[0] === 0x1b) return dismiss(at); // 矢印などの列の先頭の ESC（後ろに続きが在る）は含まれない
-      if (!data.includes(0x1b) && /[\r\n]$/.test(data.toString("latin1"))) enterAt = at;
+      // 数字 1 文字だけ（選択肢の番号の key）も、Enter と同じに決定として扱う
+      if (data.length === 1 && data[0] >= 0x30 && data[0] <= 0x39) enterAt = at;
+      else if (!data.includes(0x1b) && /[\r\n]$/.test(data.toString("latin1"))) enterAt = at;
       return [];
     },
     settle(now) {

@@ -541,3 +541,19 @@ test("計画の選択を Enter で閉じて turn が始まらなければ、grac
   y.record({ type: "turn-started", at: 500 }); // 「Yes, implement」: turn が始まる
   assert.deepEqual(types(y.settle(10 + PLAN_ENTER_GRACE_MS * 2)), []);
 });
+
+test("計画の選択を数字 1 文字（1・2・3）で選ぶと、Enter と同じに扱う（grace の後に消える。turn が始まれば消さない。2 文字以上は決定にしない）", () => {
+  for (const k of ["1", "2", "3"]) {
+    const m = planShown();
+    assert.deepEqual(types(m.userInput(Buffer.from(k), 10)), []);
+    assert.deepEqual(types(m.settle(10 + PLAN_ENTER_GRACE_MS - 1)), [], "grace の間は残す");
+    assert.deepEqual(types(m.settle(10 + PLAN_ENTER_GRACE_MS)), ["awaiting-cleared"]);
+  }
+  const y = planShown();
+  y.userInput(Buffer.from("1"), 10);
+  y.record({ type: "turn-started", at: 500 });
+  assert.deepEqual(types(y.settle(10 + PLAN_ENTER_GRACE_MS * 2)), []);
+  const z = planShown();
+  z.userInput(Buffer.from("12"), 10);
+  assert.deepEqual(types(z.settle(10 + PLAN_ENTER_GRACE_MS * 2)), []);
+});
