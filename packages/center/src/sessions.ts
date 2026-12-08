@@ -407,7 +407,8 @@ export function createSessionManager(opts: {
     // 一度でも終了したら（trust 未承認などの即死）待たずに、原因（lastError）付きで返す
     // 遠隔の URL を持たない部品は、URL を待たず、準備完了（starting でなくなる）まで待つ
     const needsUrl = agentAvailability(agentOf(saved.get(name)?.agent)).capabilities?.remoteUrl !== false;
-    while (Date.now() < deadline && (st.state === "starting" || (needsUrl && st.state === "connected")) && (!needsUrl || !st.sessionUrl) && !st.lastExit) {
+    // 起動の途中で止まった印（信頼の画面など）が付いたら、準備完了を待たずに返す（利用者の操作を待つ状態。待っても進まない）
+    while (Date.now() < deadline && !st.startupStall && (st.state === "starting" || (needsUrl && st.state === "connected")) && (!needsUrl || !st.sessionUrl) && !st.lastExit) {
       await sleep(200);
       st = supervisor.status(name);
     }

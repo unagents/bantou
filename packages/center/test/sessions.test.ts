@@ -210,6 +210,21 @@ test("create: 起動直後に一度終了した（trust 未承認など）なら
   assert.match(r.lastError ?? "", /Workspace not trusted/);
 });
 
+test("create: 起動の途中で止まった印（startupStall）が付いたら、準備完了を待たずに返す", async () => {
+  const { sup } = fakeSupervisor(config.projects);
+  const stalled = (st: RcStatus): RcStatus => ({ ...st, state: "starting", sessionUrl: null, startupStall: { at: "t", cause: "screen" } });
+  const real = sup.start;
+  sup.start = async (n, o) => stalled(await real(n, o));
+  const orig = sup.status;
+  sup.status = (n) => stalled(orig(n));
+  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  const mgr = createSessionManager({ config, supervisor: sup, store, log: () => {}, waitMs: 5000 });
+  const t0 = Date.now();
+  const r = await mgr.create({ name: "pm1" });
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(r.startupStalled, true);
+});
+
 test("events: create / delete / restore で通知する。失敗した create や拒否された delete は通知しない", async () => {
   const { mgr, store, seen } = setup();
   await mgr.create({ name: "pm1" });
