@@ -314,6 +314,7 @@ function stage(t: TestContext, clock?: { ms: number }) {
     open: (id: string, subagent = false) => write(id, { id, history_mode: "paginated", ...(subagent ? { thread_source: "subagent" } : {}) }),
     started: (id: string, turn: string) => write(id, { type: "task_started", turn_id: turn }),
     ended: (id: string, turn: string) => write(id, { type: "task_complete", turn_id: turn, last_agent_message: turn }),
+    write,
     said: (id: string, text: string) => write(id, { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text }] } }),
     agentCall: (id: string, tool: string, to: string) => write(id, { type: "item_completed", item: { type: "CollabAgentToolCall", tool, status: "completed", receiver_thread_ids: [to] } }),
     title: (id: string) => s.screen.feed({ raw: Buffer.from(`\x1b]0;Ready | ${id.slice(0, 29)}...\x07`), text: "" }, now()),
@@ -605,4 +606,22 @@ test("知らせの確かめ: 同じ本文の 2 件を渡し、行が 1 つしか
   assert.equal(await g.s.messages.confirm(A, "same", 0, 0, DAY0 - 10), false, "2 件目は同じ行で届いた事にしない");
   await g.s.poll();
   assert.equal(await g.s.messages.confirm(A, "same", 0, 0, DAY0 - 10), false, "読み直しても行を 2 回持たない");
+});
+
+test("知らせの確かめ: 起き直しをまたぐ時、知らせの行が記録の末尾 4 MiB より前に在っても見つけ、file は 1 回だけ探す", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.open(A);
+  g.started(A, "a");
+  g.said(A, "far text"); // 時刻 T（末尾の読み始めより前に押し出す）
+  const big = "x".repeat(4000);
+  for (let i = 0; i < 1200; i++) g.write(A, { type: "agent_message", message: big }); // 約 4.8 MiB
+  clock.ms = 2000;
+  g.start();
+  g.title(A);
+  await g.s.poll();
+  assert.equal(await g.s.messages.confirm(A, "far text", 0, 0, DAY0 - 10), true, "末尾より前の行で届いたと見る");
+  assert.equal(await g.s.messages.confirm(A, "far text", 0, 0, DAY0 - 5), false, "同じ行で 2 件目を届いた事にしない");
+  assert.equal(await g.s.messages.confirm(A, "far text", 0, 0, DAY0 - 5), false, "探し直しても行を 2 回持たない");
+  assert.equal(await g.s.messages.confirm(A, "never", 0, 0, DAY0 - 10), false, "無い物は無い");
 });

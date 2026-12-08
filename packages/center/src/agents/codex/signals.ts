@@ -9,7 +9,7 @@ import { createOscScanner, parseCodexOsc } from "./osc.js";
 import { createRolloutTail, findRollout, readFirstLine, type RolloutFile, type RolloutTail } from "./rollout-file.js";
 import { createCommandLedger, createRolloutThread, parseRolloutLine, type RolloutThread } from "./rollout.js";
 import { RESEND_MARK } from "../../notice-delivery.js";
-import { readPastNoticeTurn, type PastNoticeTurn } from "./past-notice.js";
+import { findNoticeRows, readPastNoticeTurn, type PastNoticeTurn } from "./past-notice.js";
 
 /** center が会話に入れた知らせ（messenger の message・center 自身の知らせ）の発言か。 */
 const isNoticeText = (t: string): boolean => t.replace(RESEND_MARK, "").startsWith("[messenger message from");
@@ -99,6 +99,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   const timedRows: { id: string; text: string; at: number }[] = []; // 起動の後の行（時刻つき）
   const pastKeys = new Set<string>(); // 同じ行を読み直しても 2 回持たない
   const claimed = new Set<{ id: string; text: string; at: number }>(); // 時刻で照合して、届いた印に使った行（1 つの行で 2 件を消さない）
+  const scanned = new Set<string>(); // 末尾だけを読んだ記録で見つからず、file を先頭から探した照合（会話 + 時刻 + 本文。読み直さない）
   const rowKey = (id: string, text: string): string => `${id}\n${text.trim()}`;
   const waiters = new Set<() => void>();
   const emit = (events: AgentEvent[]): void => {
@@ -315,6 +316,24 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
       };
       await poll();
       if (done()) return true;
+      // 起き直しをまたぐ照合で、末尾だけを読んだ記録に無い時: 知らせの行が読み始めより前に在るかもしれない。file を 1 回だけ先頭から探す
+      // （その後に出る行は末尾の読み手が拾う。読めない時は印を付けず、次にまた探す）
+      if (crossed && current?.id === id && current.file) {
+        const sk = `${id}\n${sentAt}\n${t}`;
+        if (!scanned.has(sk)) {
+          const ats = await findNoticeRows(current.file.path, t, sentAt).catch(() => null);
+          if (ats) {
+            scanned.add(sk);
+            for (const at of ats) {
+              const pk = `${id}\n${at}\n${t}`;
+              if (pastKeys.has(pk) || timedRows.some((u) => u.id === id && u.text === t && u.at === at)) continue;
+              pastKeys.add(pk);
+              pastRows.push({ id, text: t, at });
+            }
+            if (done()) return true;
+          }
+        }
+      }
       if (timeoutMs <= 0 || !ctx) return false;
       return new Promise<boolean>((resolve) => {
         const finish = (ok: boolean): void => {

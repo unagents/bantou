@@ -2,28 +2,63 @@
  * 前の会話（別の会話で起き直した時の、知らせを渡した会話）の記録を読み、知らせの行と、その turn の終わり方を返す。
  * 読み手（signals）は今の会話の行しか持たないので、file を直接読む。
  */
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { createInterface } from "node:readline";
 import { parseRolloutLine } from "./rollout.js";
 
 /** found = 渡した時刻以後に同じ本文の利用者の行が在る。end = その行の後の最初の turn の終わり（open = 終わりの行が無い）。 */
 export type PastNoticeTurn = { found: false } | { found: true; end: "complete" | "aborted" | "open"; endAt: number | null };
 
+/**
+ * 記録の file を先頭から 1 行ずつ読み、each に渡す（each が true を返したら読むのをやめる）。
+ * 少しずつ読む（大きい file でも event loop を長く塞がない）。読めない時は投げる。
+ */
+export async function scanRolloutLines(path: string, each: (r: NonNullable<ReturnType<typeof parseRolloutLine>>) => boolean): Promise<void> {
+  const stream = createReadStream(path, { encoding: "utf8", highWaterMark: 64 * 1024 });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      const r = parseRolloutLine(line);
+      if (r && each(r)) break;
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+}
+
+/** 記録の file から、sentAt 以後の、本文が text の利用者の行の時刻を全部返す（時刻の無い行は sentAt とみなす）。読めない時は投げる。 */
+export async function findNoticeRows(path: string, text: string, sentAt: number): Promise<number[]> {
+  const t = text.trim();
+  const out: number[] = [];
+  await scanRolloutLines(path, (r) => {
+    const f = r.fact;
+    if (f?.type === "user-message" && f.text.trim() === t && (r.at === null || r.at >= sentAt)) out.push(r.at ?? sentAt);
+    return false;
+  });
+  return out;
+}
+
 /** 記録の file を読む。読めない時は投げる（「無い」と区別する）。 */
 export async function readPastNoticeTurn(path: string, text: string, sentAt: number): Promise<PastNoticeTurn> {
-  const body = await readFile(path, "utf8");
   const t = text.trim();
   let found = false;
-  for (const line of body.split("\n")) {
-    if (!line.trim()) continue;
-    const r = parseRolloutLine(line);
-    const f = r?.fact;
-    if (!f) continue;
+  let result: PastNoticeTurn | null = null;
+  await scanRolloutLines(path, (r) => {
+    const f = r.fact;
+    if (!f) return false;
     if (!found) {
-      if (f.type === "user-message" && f.text.trim() === t && (r!.at === null || r!.at >= sentAt)) found = true;
-      continue;
+      if (f.type === "user-message" && f.text.trim() === t && (r.at === null || r.at >= sentAt)) found = true;
+      return false;
     }
-    if (f.type === "turn-ended") return { found: true, end: f.outcome === "aborted" ? "aborted" : "complete", endAt: r!.at };
-  }
+    if (f.type === "turn-ended") {
+      result = { found: true, end: f.outcome === "aborted" ? "aborted" : "complete", endAt: r.at };
+      return true;
+    }
+    return false;
+  });
+  if (result) return result;
   return found ? { found: true, end: "open", endAt: null } : { found: false };
 }
 
