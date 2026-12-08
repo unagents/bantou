@@ -118,7 +118,7 @@ interface Rig {
   close: () => Promise<void>;
 }
 
-async function rig(opts: { withMemory?: boolean; failFresh?: boolean; stallMs?: number } = {}): Promise<Rig> {
+async function rig(opts: { withMemory?: boolean; failFresh?: boolean; stallMs?: number; onSleepChange?: (n: string, sleeping: boolean) => void | Promise<void> } = {}): Promise<Rig> {
   const withMemory = opts.withMemory !== false;
   const spawnImpl: SpawnImpl = (_cmd, args) => {
     const child = new FakeWrapper();
@@ -171,7 +171,10 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean; stallMs?: 
     activity: (name, startedAt, running) => tracker.get(name, startedAt, running),
     remote: () => ({ ...remote }),
     inputLocked: inputLock.isLocked,
-    onSleepChange: (n, sl) => void standIn.push(`${n}:${sl}`),
+    onSleepChange: (n, sl) => {
+      standIn.push(`${n}:${sl}`);
+      return opts.onSleepChange?.(n, sl);
+    },
     // スリープの起床（daemon.ts と同じ配線）。res は後で作るので、呼ばれる時に参照する
     startup: startupInput,
     wakeStartup: (n, h) => res.prepareWake(n, h),
@@ -1818,3 +1821,137 @@ test("stand-in 自分から呼ぶ（handed の後でも）: 依頼の turn で�
   await until(() => u.restarts() === 1);
   assert.equal(slept.length, 0);
 });
+
+// ---- リセッションの間の身代わり（本物の子 process・登録を外すと未確認の message を消す偽の broker） ----
+
+/** 名前宛ての送りを受ける偽の broker（外すと未読を消す）。登録の時に onRegister を呼ぶ。 */
+async function liveBroker(onRegister: (name: string, id: string) => void) {
+  const { createServer } = await import("node:http");
+  type Msg = { id: number; from_id: string; from_name: string; to_id: string; text: string; mode: string; delivered: 0 | 1 };
+  const peers = new Map<string, { id: string; name: string }>();
+  let messages: Msg[] = [];
+  let np = 1;
+  let nm = 1;
+  const register = (name: string): string => {
+    const id = `p${np++}`;
+    peers.set(id, { id, name });
+    onRegister(name, id);
+    return id;
+  };
+  const unregister = (id: string): void => {
+    peers.delete(id);
+    messages = messages.filter((m) => m.to_id !== id);
+  };
+  /** 名前宛てに送る（最後に登録した物へ）。宛先が無ければ false（送れない）。 */
+  const send = (name: string, text: string): boolean => {
+    const to = [...peers.values()].filter((p) => p.name === name).at(-1);
+    if (!to) return false;
+    messages.push({ id: nm++, from_id: "s", from_name: "sender", to_id: to.id, text, mode: "pull", delivered: 0 });
+    return true;
+  };
+  const routes: Record<string, (b: Record<string, unknown>) => unknown> = {
+    "/register": (b) => ({ id: register(String(b.name ?? "")) }),
+    "/heartbeat": (b) => (peers.has(String(b.id)) ? { ok: true } : { ok: false, error: "unknown peer" }),
+    "/list-peers": () => [...peers.values()],
+    "/poll-messages": (b) => {
+      const out = messages.filter((m) => m.to_id === b.id && m.delivered === 0);
+      for (const m of out) m.delivered = 1;
+      return { messages: out };
+    },
+    "/acknowledge-messages": (b) => {
+      const ids = new Set(b.message_ids as number[]);
+      messages = messages.filter((m) => !(m.to_id === b.id && ids.has(m.id)));
+      return { ok: true };
+    },
+    "/get-buffered-messages": (b) => ({ messages: messages.filter((m) => m.to_id === b.id && m.delivered === 1) }),
+    "/unregister": (b) => (unregister(String(b.id)), { ok: true }),
+  };
+  const server = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/health") return void res.end(JSON.stringify({ status: "ok", id: "fake" }));
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      const h = routes[req.url ?? ""];
+      res.end(JSON.stringify(h ? h(body ? JSON.parse(body) : {}) : { ok: false }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  return {
+    port: (server.address() as { port: number }).port,
+    register,
+    unregister,
+    send,
+    count: (name: string) => [...peers.values()].filter((p) => p.name === name).length,
+    /** その登録に積まれた本文（届いた物）。 */
+    inbox: (id: string) => messages.filter((m) => m.to_id === id).map((m) => m.text),
+    close: () => new Promise<void>((r) => server.close(() => r())),
+  };
+}
+
+for (const how of ["resession", "message"] as const)
+  test(`リセッション（${how === "resession" ? "申告" : "restartFresh を直に呼ぶ"}）: 起き直した後、同じ名前の登録は 1 つだけ。間に名前宛てに送れた message は各 1 回届く`, { timeout: 60_000 }, async () => {
+    const { createSleepGate } = await import("../src/sleep-gate.js");
+    const { createProcessStandInClient } = await import("../src/stand-in.js");
+    const NAME = "pm1-cap";
+    const sent: string[] = [];
+    const sendNow = (label: string): void => {
+      if (b.send(NAME, label)) sent.push(label);
+    };
+    let standInRegistered = 0;
+    const b = await liveBroker((name, _id) => {
+      // 身代わりの登録の直後（2 つ目以降の登録 = 身代わり。最初は眠る前の claude）
+      if (name === NAME && ++standInRegistered === 2) setImmediate(() => sendNow("at-standin-register"));
+    });
+    const cli = join(import.meta.dirname, "../src/cli.ts");
+    const env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: process.env.HOME, AGENT_MESSENGER_HOST: "127.0.0.1", AGENT_MESSENGER_PORT: String(b.port), AGENT_MESSENGER_DISCOVERY: "off" };
+    let newClaude: string | undefined;
+    const delivered: string[] = [];
+    const gate = createSleepGate({
+      clientFactory: (peer) => createProcessStandInClient(peer, () => {}, { command: [process.execPath, "--import", "tsx", cli, "stand-in", "--name", peer], env, readyTimeoutMs: 20_000 }),
+      wake: async () => {},
+      // 起きた claude（新しい登録）へ渡す。まだ居なければ渡せない（gate がやり直す）
+      deliver: async (_n, text) => (newClaude ? (delivered.push(text), { ok: true }) : { ok: false, reason: "まだ居ない" }),
+      isSleeping: () => false,
+      peerName: (n) => `${n}-cap`,
+      log: () => {},
+      deliverIntervalMs: 50,
+    });
+    const r = await rig({
+      onSleepChange: async (n, sl) => {
+        if (!sl) sendNow("at-standin-release");
+        await gate.sync(n, sl);
+      },
+    });
+    try {
+      const w1 = await boot(r);
+      const oldClaude = b.register(NAME);
+      if (how === "resession") {
+        assert.equal((await r.res.request("pm1", HANDOFF)).accepted, true);
+        r.hook(hookOf("Stop", { last_assistant_message: "再起動する" }));
+      } else {
+        // 起こす時と同じく、新しい会話で起動し直す（restartFresh）
+        void r.sessions.restartFresh("pm1");
+      }
+      await until(() => w1.stopped(), 10_000);
+      b.unregister(oldClaude);
+      sendNow("after-stop");
+      await until(() => launches.length === 2, 20_000);
+      await until(() => r.standIn.length >= 1, 20_000);
+      // 身代わりを外し終える前に新しい claude が繋がる（すぐ外す）
+      sendNow("before-new-claude");
+      launches[1]!.child.connect("two");
+      await until(() => r.standIn.length === 2, 20_000);
+      newClaude = b.register(NAME);
+      await until(() => delivered.length + b.inbox(newClaude!).length >= sent.length, 20_000);
+      await sleep(300);
+      assert.equal(b.count(NAME), 1, "同じ名前の登録が 1 つだけ（身代わりの登録が残らない）");
+      const got = [...delivered, ...b.inbox(newClaude)].map((t) => t.replace(/^\[[^\]]*\] /, "")).sort();
+      assert.deepEqual(got, [...sent].sort(), "送れた物が各 1 回届く");
+      assert.ok(sent.includes("at-standin-register"), "身代わりの登録の直後に送れた");
+    } finally {
+      await gate.close?.();
+      await r.close();
+      await b.close();
+    }
+  });
