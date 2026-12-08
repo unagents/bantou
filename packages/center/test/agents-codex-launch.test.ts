@@ -112,7 +112,8 @@ describe("MCP の変換", () => {
     assert.match(v("bantou"), /default_tools_approval_mode="approve"/);
     assert.match(v("bantou-messenger"), /env_http_headers=\{"X-Key"="BANTOU_MCP_SECRET_1"\}/);
     assert.doesNotMatch(v("userone"), /default_tools_approval_mode/);
-    assert.match(v("stdio"), /env_vars=\["BANTOU_MCP_SECRET_0"\]/);
+    // 包みの shell が読む変数（TOKEN の元の BANTOU_MCP_SECRET_1、起こした BANTOU_CODEX_SECRET_n）も env_vars に入る（入れないと空になる）
+    assert.match(v("stdio"), /env_vars=\["BANTOU_MCP_SECRET_0","BANTOU_MCP_SECRET_1","BANTOU_CODEX_SECRET_1","BANTOU_CODEX_SECRET_2"\]/);
     assert.match(v("stdio"), /"\/bin\/sh"/);
     assert.match(v("stdio"), /export TOKEN=\\"\$BANTOU_MCP_SECRET_1\\"/);
     assert.equal(r.servers.some((s) => s.name === "sse1" || s.name === "my.sse"), false);

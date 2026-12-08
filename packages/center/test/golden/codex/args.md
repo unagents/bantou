@@ -30,7 +30,7 @@
  "-c",
  "mcp_servers.a-b={command=\"node\",args=[\"x.js\"]}",
  "-c",
- "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\"]}"
+ "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\",\"BANTOU_MCP_SECRET_1\",\"BANTOU_CODEX_SECRET_1\",\"BANTOU_CODEX_SECRET_2\"]}"
 ]
 ## new+prompt
 [
@@ -64,7 +64,7 @@
  "-c",
  "mcp_servers.a-b={command=\"node\",args=[\"x.js\"]}",
  "-c",
- "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\"]}",
+ "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\",\"BANTOU_MCP_SECRET_1\",\"BANTOU_CODEX_SECRET_1\",\"BANTOU_CODEX_SECRET_2\"]}",
  "--",
  "do it"
 ]
@@ -122,7 +122,7 @@
  "-c",
  "mcp_servers.a-b={command=\"node\",args=[\"x.js\"]}",
  "-c",
- "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\"]}",
+ "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\",\"BANTOU_MCP_SECRET_1\",\"BANTOU_CODEX_SECRET_1\",\"BANTOU_CODEX_SECRET_2\"]}",
  "--",
  "go on"
 ]
