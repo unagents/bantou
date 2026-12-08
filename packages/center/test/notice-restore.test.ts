@@ -64,12 +64,12 @@ test("起動: session の一覧が読めない時は消さず、そのまま渡�
   assert.ok(m.size <= 1);
 });
 
-test("戻した知らせ: 記録に既に在れば渡さない / 無ければ渡す / 確かめられなければ渡す", async () => {
+test("戻した知らせ: 渡していない物（held）は記録を見ずに渡す（同じ本文の前の行で消さない）", async () => {
   const { store } = memStore({ a: [held("done")], b: [held("new")], c: [held("unk")] });
   const { sent, b } = bridge({ store, seen: async (_n, t) => (t === "done" ? true : t === "new" ? false : undefined) });
   b.restoreStored();
   await flush();
-  assert.deepEqual(sent.map((s) => s[1]).sort(), ["new", "unk"]);
+  assert.deepEqual(sent.map((s) => s[1]).sort(), ["done", "new", "unk"]);
 });
 
 test("前の形の file（texts だけ）も読める", async () => {
