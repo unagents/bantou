@@ -38,8 +38,8 @@ export const CONTINUE_TEXT = "[bantou] 直前の知らせの処理が、session 
 /** 中断の後に端末から渡す message の前に付ける文（中断した作業を model がもう一度実行しないように）。届いた事の照合は付けた後の文で行う。 */
 export const ABORT_PREFIX = "（利用者が直前の作業を中断した。中断した作業は再開しない。次の message だけを処理する）\n";
 
-/** 別の会話で起きた時の、前の会話の照合の答え。delivered = 届いた。resend = 停止で切れた（新しい会話に 1 回入れる）。missing = 無い。unknown = 確かめられない。 */
-export type PastNoticeVerdict = "delivered" | "resend" | "missing" | "unknown";
+/** 別の会話で起きた時の、前の会話の照合の答え。delivered = 届いた。resend = 停止で切れた（新しい会話に 1 回入れる）。missing = 無い。unknown = 確かめられない。running = 今の起動の後に始まり、まだ終わりの行が無い（終わるまで待つ）。 */
+export type PastNoticeVerdict = "delivered" | "resend" | "missing" | "unknown" | "running";
 
 export interface InboundNotice {
   from: string;
@@ -295,6 +295,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         u.recorded = true;
         continue;
       }
+      // 停止で切れた候補で、今 turn が動いている（起き直した後に始まった turn か、始まりの時刻が分からない）: 待機中になるまで待ってから決める
+      if (r === true && u.status === "handed" && (u.stoppedAt !== undefined || u.restored) && !u.cont && p && p.running && (p.state === "working" || p.state === "needs-input")) {
+        u.recorded = true;
+        continue;
+      }
       if (r === true) {
         // 停止の依頼の時に渡していた物: その turn が center の停止で切れていたら、本文は入れ直さず、続きを促す 1 行を 1 回だけ送る
         // （完了・利用者の中断・確かめられない物は送らない。判定は別の会話の時と同じ classifyPastNotice）
@@ -312,6 +317,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
             v = undefined;
           }
           if (gone(session, s)) return;
+          // 今の起動の後に始まり、まだ終わっていない turn: 切れた物ではない。終わるまで残す
+          if (v === "running") {
+            u.recorded = true;
+            continue;
+          }
           cut = v === "resend";
         }
         s.units = s.units.filter((x) => x !== u);
@@ -350,6 +360,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         }
         if (gone(session, s)) return;
         if (u.status !== "handed" || !s.units.includes(u)) continue;
+        if (v === "running") continue; // 前の会話の turn がこの起動の後に始まり、まだ終わっていない
         if (v === "delivered") {
           s.units = s.units.filter((x) => x !== u);
           log(`知らせを前の会話の記録で確かめた（消す）: session=${session} id=${u.id}`);

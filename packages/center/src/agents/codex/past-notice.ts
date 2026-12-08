@@ -6,8 +6,8 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseRolloutLine } from "./rollout.js";
 
-/** found = 渡した時刻以後に同じ本文の利用者の行が在る。end = その行の後の最初の turn の終わり（open = 終わりの行が無い）。 */
-export type PastNoticeTurn = { found: false } | { found: true; end: "complete" | "aborted" | "open"; endAt: number | null };
+/** found = 渡した時刻以後に同じ本文の利用者の行が在る。end = その行の後の最初の turn の終わり（open = 終わりの行が無い）。startAt = その利用者の行の時刻（分からなければ null）。 */
+export type PastNoticeTurn = { found: false } | { found: true; end: "complete" | "aborted" | "open"; endAt: number | null; startAt?: number | null };
 
 /**
  * 記録の file を先頭から 1 行ずつ読み、each に渡す（each が true を返したら読むのをやめる）。
@@ -44,22 +44,26 @@ export async function findNoticeRows(path: string, text: string, sentAt: number)
 export async function readPastNoticeTurn(path: string, text: string, sentAt: number): Promise<PastNoticeTurn> {
   const t = text.trim();
   let found = false;
+  let startAt: number | null = null;
   let result: PastNoticeTurn | null = null;
   await scanRolloutLines(path, (r) => {
     const f = r.fact;
     if (!f) return false;
     if (!found) {
-      if (f.type === "user-message" && f.text.trim() === t && (r.at === null || r.at >= sentAt)) found = true;
+      if (f.type === "user-message" && f.text.trim() === t && (r.at === null || r.at >= sentAt)) {
+        found = true;
+        startAt = r.at;
+      }
       return false;
     }
     if (f.type === "turn-ended") {
-      result = { found: true, end: f.outcome === "aborted" ? "aborted" : "complete", endAt: r.at };
+      result = { found: true, end: f.outcome === "aborted" ? "aborted" : "complete", endAt: r.at, startAt };
       return true;
     }
     return false;
   });
   if (result) return result;
-  return found ? { found: true, end: "open", endAt: null } : { found: false };
+  return found ? { found: true, end: "open", endAt: null, startAt } : { found: false };
 }
 
 /** 前の会話の中断の時刻が、停止の依頼のこの時間より前なら利用者の中断。これより近い・後なら停止で切れた物（失わない側）。 */
@@ -69,11 +73,15 @@ export const ABORT_STOP_MARGIN_MS = 2000;
  * 前の会話の turn の終わり方から、別の会話で起きた時の扱いを決める。純粋。
  * complete → delivered。終わりの行が無い → resend（停止・center が落ちて切れた）。
  * aborted → 停止の依頼（stopAt）の ABORT_STOP_MARGIN_MS より前なら利用者の中断 = delivered。近い・後・中断の時刻が分からない → resend。停止の時刻が無い → delivered（利用者の中断）。
+ * bootAt（今の center の起動の時刻）が在り、turn の始まりがそれ以後: 終わりの行が無ければ running（動いている。切れた物ではない）。
+ * 前の起動の停止の時刻（bootAt より前）は、この turn の中断の判定に使わない。
  */
-export function classifyPastNotice(r: PastNoticeTurn, stopAt: number | undefined): "delivered" | "resend" | "missing" {
+export function classifyPastNotice(r: PastNoticeTurn, stopAt: number | undefined, bootAt?: number): "delivered" | "resend" | "missing" | "running" {
   if (!r.found) return "missing";
   if (r.end === "complete") return "delivered";
-  if (r.end === "open") return "resend";
+  const afterBoot = bootAt !== undefined && typeof r.startAt === "number" && r.startAt >= bootAt;
+  if (r.end === "open") return afterBoot ? "running" : "resend";
+  if (afterBoot && stopAt !== undefined && stopAt < bootAt) stopAt = undefined;
   if (stopAt !== undefined && (r.endAt === null || r.endAt >= stopAt - ABORT_STOP_MARGIN_MS)) return "resend";
   return "delivered";
 }

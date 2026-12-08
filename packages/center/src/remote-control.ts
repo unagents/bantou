@@ -406,6 +406,8 @@ export function createRemoteControlSupervisor(opts: {
     }
   };
   const entries = new Map<string, Entry>();
+  /** 今の center の起動の時刻（知らせの turn がこれより後に始まっていれば、停止で切れた物と見ない）。 */
+  const bootAt = Date.now();
   const stopRequestedAt = new Map<string, number>(); // center が停止を依頼した時刻（前の会話の turn_aborted が停止で切れた物かを分ける）
   /** add() で足した project の名前（remove できるのはこれだけ）。 */
   const dynamic = new Set<string>();
@@ -1328,7 +1330,7 @@ export function createRemoteControlSupervisor(opts: {
       try {
         const m = entries.get(name)?.signals?.messages as { pastTurn?: (id: string, t: string, at: number) => Promise<PastNoticeTurn> } | undefined;
         if (!m?.pastTurn) return "unknown";
-        return classifyPastNotice(await m.pastTurn(conversationId, text, sentAt), stoppedAt ?? stopRequestedAt.get(name));
+        return classifyPastNotice(await m.pastTurn(conversationId, text, sentAt), stoppedAt ?? stopRequestedAt.get(name), bootAt);
       } catch {
         return "unknown";
       }
