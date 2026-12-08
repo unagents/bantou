@@ -48,8 +48,8 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
-import { createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
-import { createSleepGate } from "./sleep-gate.js";
+import { adoptAwakeSpools, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
+import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
 import { createResessioner } from "./resession.js";
@@ -237,6 +237,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     log,
   });
   // スリープ中の session 宛の message で、その session を起こす（身代わり peer。link は messenger の broker 1 つに繋がる）
+  const sleepStore = createNoticeStore(join(stateDir, "pending-sleep-messages"), log);
   const sleepGate = createSleepGate({
     clientFactory: (peerName) =>
       createProcessStandInClient(peerName, log, { ...(config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}), spoolDir: standInSpoolDir(standInSpoolRoot, peerName) }),
@@ -247,7 +248,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 起きている間の message は預かり、会話へ入れる（stand-in の session だけ。登録は persistent の時だけ）
     deliverAwake: (name, m) => standIn.deliverAwake(name, m),
     peerName: capSessionName,
-    store: createNoticeStore(join(stateDir, "pending-sleep-messages"), log),
+    store: sleepStore,
     sessionNames: () => {
       try {
         return sessions.list().map((s) => s.name);
@@ -480,6 +481,14 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   claudeUsage.start();
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）
   void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored())
+    .then(() => {
+      // 起きている claude の session には身代わりの子が居ない: 前の center の子が控えに残した分を、眠っている間の預かりと同じ道で渡す
+      try {
+        adoptAwakeSpools({ root: standInSpoolRoot, sessions: sessions.list().map((s) => ({ name: s.name, sleeping: s.sleeping === true, standIn: standIn.isStandIn(s.name) })), peerName: capSessionName, store: sleepStore, format: sleepMessageText, log });
+      } catch (e) {
+        log(`身代わりの控えを読めない: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    })
     .then(() => sleepGate.restoreStored());
   for (const p of config.projects) {
     if (!p.autostart) continue;

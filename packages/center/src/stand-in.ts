@@ -15,6 +15,7 @@ import { createBrokerClient, createMessengerClient, loadConfig, resolveBroker } 
 import { brokerOptions, type LinkClient, type LinkInbound, type LinkPeer } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { selfCommand } from "./status-line.js";
+import type { NoticeStore } from "./notice-store.js";
 
 export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name> [--broker-url <url>] [--spool-dir <dir>]";
 
@@ -106,7 +107,34 @@ export function spoolDrop(dir: string): void {
 
 /** 控えの dir（state dir の下、peer 名ごと）。 */
 export const standInSpoolDir = (root: string, peerName: string): string => join(root, encodeURIComponent(peerName));
+
+/**
+ * center の起動の時: 起きている claude の session（身代わりの子が居ない）の控えを、眠っている間の預かり（store）の末尾へ移す。
+ * 移した後は、今の預かりの restoreStored と同じ道で、その claude に渡る。身代わりの session と眠っている session は、身代わりの子の起動で受け直すので触らない。
+ */
+export function adoptAwakeSpools(o: {
+  root: string;
+  sessions: { name: string; sleeping: boolean; standIn: boolean }[];
+  peerName: (name: string) => string;
+  store: NoticeStore;
+  format: (m: LinkInbound) => string;
+  log: (l: string) => void;
+}): void {
+  const targets = o.sessions.filter((s) => !s.sleeping && !s.standIn);
+  if (targets.length === 0) return;
+  const stored = new Map(o.store.loadAll().map((r) => [r.session, r.records]));
+  for (const s of targets) {
+    const dir = standInSpoolDir(o.root, o.peerName(s.name));
+    const found = spoolRead(dir, o.log);
+    if (found.length === 0) continue;
+    o.store.save(s.name, [...(stored.get(s.name) ?? []), ...found.map((r) => ({ text: o.format(r.message), status: "held" as const }))]);
+    for (const r of found) spoolRemove(dir, r.id);
+    o.log(`身代わりの控えに残っていた message を預かりへ移す: session=${s.name} 件数=${found.length}`);
+  }
+}
 const READY = "ready";
+/** ready の後に控えを読み直す時（ms）。前の子（落ちた center の子）が終わるまでに書いた分を拾う。ずっとは見張らない。 */
+const RESPOOL_MS = [2_000, 10_000, 30_000, 90_000];
 
 /** 身代わりの子 process を止める上限。SIGTERM の後これだけ待って閉じなければ SIGKILL する。 */
 export const STAND_IN_STOP_TIMEOUT_MS = 10_000;
@@ -301,7 +329,7 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
 export function createProcessStandInClient(
   peerName: string,
   log: Logger,
-  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number; brokerUrl?: string; spoolDir?: string } = {},
+  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number; brokerUrl?: string; spoolDir?: string; respoolMs?: number[] } = {},
 ): LinkClient {
   let child: ChildProcess | null = null;
   const handlers = new Set<(m: LinkInbound) => void | Promise<void>>();
@@ -327,6 +355,12 @@ export function createProcessStandInClient(
       // 預かりに残し終えてから控えを消す（失敗した時は残し、次に受け直す）
       if (ok && spoolDir) spoolRemove(spoolDir, id);
     });
+  };
+  /** ready の後に控えを読み直す時計（前の子が終わり際に書いた分。数回だけ）。 */
+  let respool: NodeJS.Timeout[] = [];
+  const clearRespool = (): void => {
+    for (const t of respool) clearTimeout(t);
+    respool = [];
   };
   /** 控えに残っている分（前の center・前の子が残した物）を受け直す。 */
   const replay = (): void => {
@@ -409,6 +443,14 @@ export function createProcessStandInClient(
           } else if (v.ready) {
             // 前の子が終わり際に残した分を拾う
             replay();
+            clearRespool();
+            respool = (opts.respoolMs ?? RESPOOL_MS).map((ms) => {
+              const t = setTimeout(() => {
+                if (child === c) replay();
+              }, ms);
+              t.unref();
+              return t;
+            });
             settle();
           } else if (v.message) hand(v.message, typeof v.spool === "number" ? v.spool : undefined);
         });
@@ -419,6 +461,7 @@ export function createProcessStandInClient(
         });
       }),
     close: async () => {
+      clearRespool();
       await stop();
       // 子が最後に出した行を readline が渡し終えるのを待つ
       await new Promise<void>((r) => setImmediate(r));

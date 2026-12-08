@@ -56,6 +56,9 @@ interface Slot {
   releasing: Promise<void> | null;
 }
 
+/** 眠っている claude へ渡す文（受けた message の整形）。 */
+export const sleepMessageText = (m: LinkInbound): string => `[スリープ中に届いた message。送り手: ${m.from_name}] ${m.text}`;
+
 export function createSleepGate(opts: {
   /** 身代わりの client（名前 = peerName の別の messenger client）。 */
   clientFactory: (peerName: string) => LinkClient;
@@ -98,7 +101,7 @@ export function createSleepGate(opts: {
 
   /** file から戻した message の、渡す文（受けた時に整形した物）。 */
   const restoredText = new WeakMap<LinkInbound, string>();
-  const textOf = (m: LinkInbound): string => restoredText.get(m) ?? `[スリープ中に届いた message。送り手: ${m.from_name}] ${m.text}`;
+  const textOf = (m: LinkInbound): string => restoredText.get(m) ?? sleepMessageText(m);
 
   /** 受けたがまだ渡していない message（session ごと）。file と同じ内容。 */
   const unsent = new Map<string, LinkInbound[]>();
