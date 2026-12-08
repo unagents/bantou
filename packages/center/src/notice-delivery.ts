@@ -97,6 +97,8 @@ export interface Probe {
   startupPending?: boolean;
   /** 準備完了か。false の間は渡さない（省略 = 見ない）。 */
   ready?: boolean;
+  /** 取りやめで、貼った文が入力欄に残っている（利用者の次の発言で「残った文 + 発言」として処理される）。真の間は、terminal で渡した物を預かりに戻さない（戻すと 2 回処理される）。 */
+  leftover?: boolean;
 }
 
 export interface PokeContext {
@@ -282,7 +284,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
           }
         } else if (waited >= idleResendMs) {
           // terminal の道で書いた物は turn を始めるはず。待機中のまま記録に出ないなら、書けていなかった（中断の後でも同じ）
-          for (const u of handed) if (u.route === "terminal" || !p.afterAbort) toHeld(u, "待機中が続いても記録に出ない", session);
+          for (const u of handed) if ((u.route === "terminal" && !p.leftover) || (u.route !== "terminal" && !p.afterAbort)) toHeld(u, "待機中が続いても記録に出ない", session);
         }
       }
       save(session);
@@ -362,6 +364,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       // 入ったか分からない（時間切れ・signal）: 入っているかもしれない。held に戻さず handed のまま記録で確かめる（戻すと、入っていた時に 2 回処理される）
       log(`会話へ入れた結果が分からない（時間切れ。記録で確かめる）: session=${session} id=${unit.id}`);
       s.idleSince = null;
+    } else if (!r.queued && !unit.transient && r.reason === "changed-before-enter") {
+      // 貼った文が入力欄に残っているかもしれない（取りやめ）: 利用者の次の発言に「残った文 + 発言」として入って処理される。held に戻すと、その後に queue で入れ直して 2 回処理される
+      // → handed のまま記録で確かめる（hasNotice が残った文の照合をする）
+      log(`貼った文が入力欄に残った（記録で確かめる）: session=${session} id=${unit.id}`);
+      s.idleSince = null;
     } else if (!r.queued) {
       unit.status = "held";
       delete unit.route;
@@ -381,6 +388,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     } else if (unit.transient) {
       s.units = s.units.filter((x) => x !== unit); // 依頼の文は追わない
     } else {
+      // 端末の道のつもりで、adapter が queue に入れた（中断の後の書きかけ）: queue の物として扱う（nudge で turn を始めさせる。端末に入れ直すと 2 回処理される）
+      if (r.queued && r.viaQueue && p.conversationId) {
+        unit.route = "queue";
+        unit.conversationId = p.conversationId;
+      }
       s.idleSince = null;
     }
     save(session);

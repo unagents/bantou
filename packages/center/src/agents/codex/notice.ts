@@ -73,7 +73,7 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeou
 
 export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
   const timeoutMs = deps.timeoutMs ?? NOTICE_DELIVERY_TIMEOUT_MS;
-  return async function enqueueNotice(input: { route?: "queue" | "terminal"; conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult> {
+  return async function enqueueNotice(input: { route?: "queue" | "terminal"; nudge?: boolean; conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult> {
     const { session, text, conversationId } = input;
     const forced = input.route;
     try {
@@ -92,11 +92,13 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
       if (viaTerminal) {
         const d = codexSendText(text, state);
         if (!d.send) return { queued: false, reason: d.reason };
+        // turn を始めさせる 1 行は、書きかけの在る入力欄に送らず、queue にも入れない（queue は中断の後は始まらず、利用者の次の発言の後に余計な turn になる）
+        if (input.nudge && session.hasDraft?.()) return { queued: false, reason: "user-draft" };
         // 中断の後で書きかけが在り、利用者の入力が 2 分無く待機中が続く時は、端末に書かず queue に入れる（利用者の次の発言で処理される）
         if (session.hasDraft?.() && session.afterAbort && conversationId !== undefined && state === "idle" && (session.draftIdleMs?.() ?? 0) >= DRAFT_IDLE_QUEUE_MS) {
           const r = await deps.runQueue(["queue", "--thread", conversationId, "--message", text], input.home.env);
           if (r.code !== 0) return { queued: false, reason: `queue-exit-${r.code}` };
-          if (forced) return { queued: true, delivered: Promise.resolve(false), recheck: () => Promise.resolve(false) };
+          if (forced) return { queued: true, delivered: Promise.resolve(false), recheck: () => Promise.resolve(false), viaQueue: true };
           const idq = conversationId;
           const checkQ = async (ms: number): Promise<boolean> => {
             try {
@@ -105,7 +107,7 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
               return false;
             }
           };
-          return { queued: true, delivered: checkQ(timeoutMs), recheck: () => checkQ(0) };
+          return { queued: true, delivered: checkQ(timeoutMs), recheck: () => checkQ(0), viaQueue: true };
         }
         // 利用者の書きかけに混ぜない: 書きかけが在れば端末に送らず預かる（次の turn が始まれば queue で入れる）
         if (session.hasDraft?.()) return { queued: false, reason: "user-draft" };

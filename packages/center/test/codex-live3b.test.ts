@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { ABORT_PREFIX, NUDGE_TEXT } from "../src/notice-delivery.js";
 import { createCodexEnqueueNotice, DRAFT_IDLE_QUEUE_MS, PASTE_CLEAR_KEY, pasteClearKey } from "../src/agents/codex/notice.js";
 import { applyDraftInput, createCore, type DraftEstimate } from "../src/core.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
@@ -89,7 +90,7 @@ function noticeRig(o: { states: SessionActivity[]; drafts?: boolean[]; afterAbor
     write: async (p: SendPlan) => void written.push(...p.steps.map((s) => s.bytes.toString())),
   };
   const notice = createCodexEnqueueNotice({ runQueue: async (a) => (queued.push(a[a.length - 1]), { code: 0 }), confirm: async () => true, log: () => {}, timeoutMs: 20, sleep: async () => {}, ...(o.clearKey !== undefined ? { clearKey: o.clearKey } : {}) });
-  return { written, queued, marked, run: (route?: "terminal") => notice({ conversationId: "c1", text: "hi\nthere", home, session, ...(route ? { route } : {}) }) };
+  return { written, queued, marked, run: (route?: "terminal" | "queue", extra: { text?: string; nudge?: boolean } = {}) => notice({ conversationId: "c1", text: extra.text ?? "hi\nthere", home, session, ...(route ? { route } : {}), ...(extra.nudge ? { nudge: true } : {}) }) };
 }
 
 test("2. 既定の消す key は無い（本物で未測定）。取りやめたら何も送らず残った文を覚える", async () => {
@@ -127,6 +128,39 @@ test("2. 許可待ち・作業中・利用者が打った時は何も書かず�
     assert.equal(r.written.length, 1, "paste だけ（消す key を書かない）");
     assert.deepEqual(r.marked, ["hi\nthere"]);
   }
+});
+
+// ---- 組み合わせ（a の nudge・ABORT_PREFIX × b の書きかけ・2 分の queue） ----
+test("組み合わせ: 中断の後に書きかけが 2 分続いても、nudge は書きかけの入力欄に送らず queue にも入れない", async () => {
+  const r = noticeRig({ states: ["idle"], drafts: [true], afterAbort: true, idleMs: DRAFT_IDLE_QUEUE_MS + 1 });
+  const res = await r.run("terminal", { text: NUDGE_TEXT, nudge: true });
+  assert.deepEqual(res, { queued: false, reason: "user-draft" });
+  assert.deepEqual(r.written, []);
+  assert.deepEqual(r.queued, []);
+});
+
+test("組み合わせ: 中断の後の 2 分の書きかけでは、普通の message（ABORT_PREFIX 付き）だけが queue に入る。端末には書かない", async () => {
+  const t = `${ABORT_PREFIX}本文`;
+  const r = noticeRig({ states: ["idle"], drafts: [true], afterAbort: true, idleMs: DRAFT_IDLE_QUEUE_MS });
+  const res = await r.run(undefined, { text: t });
+  assert.equal(res.queued, true);
+  assert.deepEqual(r.queued, [t]);
+  assert.deepEqual(r.written, []);
+});
+
+test("組み合わせ: 2 分に満たなければ queue に入れず預かる", async () => {
+  const r = noticeRig({ states: ["idle"], drafts: [true], afterAbort: true, idleMs: DRAFT_IDLE_QUEUE_MS - 1 });
+  const res = await r.run(undefined, { text: `${ABORT_PREFIX}本文` });
+  assert.deepEqual(res, { queued: false, reason: "user-draft" });
+  assert.deepEqual(r.queued, []);
+});
+
+test("組み合わせ: ABORT_PREFIX 付きの文が取りやめで残った時、残った文として prefix 込みで覚える（照合は文全体）", async () => {
+  const t = `${ABORT_PREFIX}本文`;
+  const r = noticeRig({ states: ["idle", "needs-input", "needs-input"], afterAbort: true });
+  const res = await r.run("terminal", { text: t });
+  assert.deepEqual(res, { queued: false, reason: "changed-before-enter" });
+  assert.deepEqual(r.marked, [t]);
 });
 
 // ---- 3. 書きかけの見積り ----

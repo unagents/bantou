@@ -9,12 +9,18 @@ export class FakeCodex {
   convId: string | undefined;
   convN = 0;
   queues = new Map<string, string[]>();
-  records = new Map<string, { text: string; at: number }[]>();
+  records = new Map<string, { text: string; at: number; lo?: true }[]>();
   turn: { text: string; endAt: number } | null = null;
   perm = false;
   select = false;
   afterAbort = false;
   draft = false;
+  /** 利用者が最後に打った時刻（draft が真の間）。 */
+  draftAt = 0;
+  /** 取りやめて入力欄に残った、貼った文（利用者が次に発言する時に、その文の前に付いて送られる）。 */
+  leftover: string | null = null;
+  /** 次の端末への書き込みを、Enter の前に取りやめた形にする（残った文として入力欄に残る）。 */
+  cancelNext = false;
   startAt: number | null = null;
   processed: string[] = [];
   violations: string[] = [];
@@ -36,7 +42,7 @@ export class FakeCodex {
     return this.turn ? "working" : "idle";
   }
   probe(): Probe {
-    return { running: this.running, state: this.state(), ...(this.convId ? { conversationId: this.convId } : {}), afterAbort: this.afterAbort, firstTurnStarted: this.firstTurn, startupPending: this.startupPending, ready: this.ready };
+    return { running: this.running, state: this.state(), ...(this.convId ? { conversationId: this.convId } : {}), afterAbort: this.afterAbort, firstTurnStarted: this.firstTurn, startupPending: this.startupPending, ready: this.ready, leftover: this.leftover !== null };
   }
   private startTurn(text: string): void {
     if (!this.convId) {
@@ -48,6 +54,7 @@ export class FakeCodex {
     this.firstTurn = true;
     this.afterAbort = false;
     this.draft = false;
+    this.leftover = null;
     this.turn = { text, endAt: this.now + this.turnMs };
     this.records.get(this.convId)!.push({ text, at: this.now + this.recordDelay });
     this.processed.push(text);
@@ -98,7 +105,28 @@ export class FakeCodex {
     if (this.select) (this.select = false), (this.changed = true);
   }
   type(): void {
-    if (this.running && this.state() === "idle") this.draft = true;
+    if (this.running && this.state() === "idle") {
+      if (!this.draft) this.draftAt = this.now;
+      this.draft = true;
+    }
+  }
+  /** 打った文字を消す（残った文が在れば消えない）。 */
+  eraseTyped(): void {
+    if (this.leftover === null) this.draft = false;
+  }
+  /** 利用者が入力欄（残った文を含む）を送って発言する。 */
+  userSpeak(): void {
+    if (!(this.running && this.state() === "idle" && !this.turn)) return;
+    if (this.leftover !== null) {
+      const lo = this.leftover;
+      this.startTurn(`${lo}user`);
+      this.records.get(this.convId!)!.at(-1)!.lo = true;
+      return;
+    }
+    this.turn = { text: "user", endAt: this.now + 2000 };
+    this.afterAbort = false;
+    this.draft = false;
+    this.changed = true;
   }
   clearDraft(): void {
     this.draft = false;
@@ -109,6 +137,7 @@ export class FakeCodex {
     this.perm = false;
     this.select = false;
     this.draft = false;
+    this.leftover = null;
     this.startAt = null;
     this.changed = true;
   }
@@ -124,7 +153,7 @@ export class FakeCodex {
   rows(conv: string | undefined, text: string): number | undefined {
     const id = conv ?? this.convId;
     if (!id) return undefined;
-    return (this.records.get(id) ?? []).filter((r) => r.text === text && r.at <= this.now).length;
+    return (this.records.get(id) ?? []).filter((r) => (r.lo ? r.text.startsWith(text) : r.text === text) && r.at <= this.now).length;
   }
   seen(conv: string | undefined, text: string, since = 0): boolean | undefined {
     const n = this.rows(conv, text);
@@ -148,8 +177,20 @@ export function fakeEnqueue(c: FakeCodex) {
       c.queue(c.convId, text);
     } else {
       if (c.state() !== "idle") return { queued: false, reason: c.state() };
-      if (c.draft) return { queued: false, reason: "user-draft" };
-      c.write(text);
+      // 中断の後に書きかけが 2 分続いたら、端末に書かず queue に入れる（nudge は入れない）
+      if (c.draft && c.afterAbort && c.convId && !o.nudge && c.now - c.draftAt >= 120_000) {
+        c.queue(c.convId, text);
+        return { queued: true, delivered: Promise.resolve(false), recheck: async () => false, viaQueue: true };
+      }
+      else if (c.draft) return { queued: false, reason: "user-draft" };
+      else if (c.cancelNext && !text.includes("OK") && text !== NUDGE_TEXT) {
+        // 貼った後・Enter の前に取りやめた: 文が入力欄に残る（何も送らない既定）
+        c.cancelNext = false;
+        c.leftover = text;
+        c.draft = true;
+        c.draftAt = c.now;
+        return { queued: false, reason: "changed-before-enter" };
+      } else c.write(text);
     }
     return done();
   };

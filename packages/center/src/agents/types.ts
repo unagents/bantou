@@ -253,6 +253,8 @@ export type NoticeResult =
       delivered: Promise<boolean>;
       /** 届いたかを、記録でもう一度だけ確かめる（列にも端末にも入れ直さない。二重に渡さない）。 */
       recheck: () => Promise<boolean>;
+      /** 端末ではなく queue に入れた（中断の後の 2 分の書きかけ）。利用者の次の発言か nudge で turn が始まるまで処理されない。 */
+      viaQueue?: true;
     };
 
 /** enqueueNotice を呼ぶ時の session の今の様子。center が渡す。 */
@@ -315,7 +317,7 @@ export interface InteractiveAgentAdapter {
    * 知らせを、端末へ書かずに会話へ入れる口（持たない部品は省く）。端末への送信（sendText）とは別。
    * 「列に入れた」と「届いた」を分けて返す。入れられなければ queued: false（reason に理由。center が預かって次の機会に呼び直す）。投げない。
    */
-  enqueueNotice?(input: { /** 道の指定。省くと従来どおり自動（queue か terminal）。queue は会話の id が要り、terminal は待機中・書きかけ無しの時だけ書く。 */ route?: "queue" | "terminal"; conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult>;
+  enqueueNotice?(input: { /** 道の指定。省くと従来どおり自動（queue か terminal）。queue は会話の id が要り、terminal は待機中・書きかけ無しの時だけ書く。 */ route?: "queue" | "terminal"; /** turn を始めさせる 1 行（NUDGE_TEXT）。書きかけの在る入力欄へは送らず、queue にも入れない。 */ nudge?: boolean; conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult>;
 
   /**
    * 従来の形（config の project を、対話の wrapper なしで直に起こす）の起動。持たない部品は省く。

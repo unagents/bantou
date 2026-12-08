@@ -41,7 +41,7 @@ test(`乱数の列 ${RUNS} 本: ちょうど 1 回処理・取りこぼし無し
     };
     const n = 8 + pick(30);
     for (let i = 0; i < n; i++) {
-      const ev = pick(22);
+      const ev = pick(24);
       trace.push(String(ev));
       switch (ev) {
         case 0: case 1: case 2: {
@@ -56,7 +56,7 @@ test(`乱数の列 ${RUNS} 本: ちょうど 1 回処理・取りこぼし無し
           if (sleeping) await wake("message");
           break;
         }
-        case 3: if (!sleeping && !r.c.turn && r.c.state() === "idle") (r.c.turn = { text: "user", endAt: r.c.now + 2000 + pick(5000) }), (r.c.afterAbort = false), (r.c.firstTurn ||= false), (r.c.changed = true), r.c.convId || void 0; break;
+        case 3: if (!sleeping) r.c.userSpeak(); break;
         case 4: r.c.userAbort(); break;
         case 5: r.c.permission(); break;
         case 6: r.c.approve(); break;
@@ -87,6 +87,8 @@ test(`乱数の列 ${RUNS} 本: ちょうど 1 回処理・取りこぼし無し
         case 17: r.c.startupPending = false; r.c.ready = true; r.c.changed = true; break;
         case 18: r.c.failNext = "fail"; break;
         case 19: r.c.failNext = "timeout-ok"; break;
+        case 20: r.c.type(); trace.push("type"); await r.advance(pick(3000)); r.c.eraseTyped(); trace.push("erase"); break; // 打って消す
+        case 21: if (rnd() < 0.5) { r.c.cancelNext = true; trace.push("cancel"); } else { r.c.userAbort(); r.c.type(); trace.push("abort-draft"); await r.advance(100_000 + pick(60_000)); } break; // 取りやめ / 中断の後の書きかけ（2 分前後）
         default: break;
       }
       await r.advance(pick(4) === 0 ? 100 : pick(9000));
@@ -95,11 +97,16 @@ test(`乱数の列 ${RUNS} 本: ちょうど 1 回処理・取りこぼし無し
     r.c.startupPending = false;
     r.c.ready = true;
     r.c.failNext = null;
-    r.c.clearDraft();
+    r.c.cancelNext = false;
     r.c.dismiss();
     if (r.c.perm) r.c.userAbort();
     if (sleeping) await wake("final");
-    await r.advance(400_000);
+    r.c.userSpeak(); // 利用者が残った文を送って発言する
+    r.c.clearDraft();
+    await r.d.poke(r.session, { wake: true }); // 入れ直しを尽くして預かった物は、起き直した時に試す
+    await r.advance(200_000);
+    await r.d.poke(r.session, { wake: true });
+    await r.advance(200_000);
     const ctx = `seed=${seed} trace=${trace.join(",")}${process.env.DBG ? "\nLOGS " + r.logs.join("\n") + "\nPROC " + JSON.stringify(r.c.processed) + JSON.stringify(r.d.snapshot(r.session)) + JSON.stringify(r.c.probe()) + r.c.draft : ""}`;
     assert.deepEqual(r.c.violations, [], ctx);
     for (const id of sent) {

@@ -175,7 +175,7 @@ export interface RemoteControlSupervisor {
    */
   enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }): Promise<NoticeResult>;
   /** 知らせの配送が見る session の今の様子。 */
-  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number } | undefined;
+  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number; leftover?: boolean } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
   hasNotice(project: string, text: string, conversationId?: string, since?: number): Promise<boolean | undefined>;
   /** 渡す前の、その会話の記録に在る同じ本文の行の数（hasNotice の since に使う）。 */
@@ -1291,7 +1291,7 @@ export function createRemoteControlSupervisor(opts: {
     noticeProbe: (name) => {
       const e = entries.get(name);
       if (!e) return undefined;
-      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, turnBegun: e.firstTurnStarted || e.launchedWithPrompt || (e.signals?.turnBegunOnScreen?.() ?? false) || (opts.wrapper?.core.userInputCount(name) ?? 0) > e.draftBase, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true, enterPendingAt: ((): number => { const at = opts.wrapper?.core.userEnterAt(name) ?? 0; return at > 0 && e.turnStartedAt < at ? at : 0; })() };
+      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, turnBegun: e.firstTurnStarted || e.launchedWithPrompt || (e.signals?.turnBegunOnScreen?.() ?? false) || (opts.wrapper?.core.userInputCount(name) ?? 0) > e.draftBase, leftover: e.leftover !== undefined && e.draftLeft, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true, enterPendingAt: ((): number => { const at = opts.wrapper?.core.userEnterAt(name) ?? 0; return at > 0 && e.turnStartedAt < at ? at : 0; })() };
     },
     beginNotice: async (name, text, conversationId) => {
       try {
@@ -1335,6 +1335,7 @@ export function createRemoteControlSupervisor(opts: {
         const signals = e.signals;
         return await adapter.enqueueNotice({
           ...(o?.route ? { route: o.route } : {}),
+          ...(o?.nudge ? { nudge: true } : {}),
           ...(e.conversationId ? { conversationId: e.conversationId } : {}),
           text,
           home: adapter.defaultHome({ ...process.env, ...configEnv }),
