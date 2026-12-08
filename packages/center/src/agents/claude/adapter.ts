@@ -125,7 +125,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
 
     buildProjectLaunch(input, exe, baseEnv): LaunchPlan {
       const args = buildRcArgs({ name: input.name, spawn: input.spawn as never, ...(input.capacity !== undefined ? { capacity: input.capacity } : {}), permissionMode: input.permissionMode as never }, undefined, { continue: input.resume });
-      return { command: exe.path, args, env: mergeChildEnv(baseEnv, input.configEnv), display: [exe.path, ...args], pty: false };
+      return { command: exe.path, args, env: mergeChildEnv(baseEnv, input.configEnv), display: args, pty: false };
     },
 
     reapOrphans: (session, log) => reapOrphans(session, { log }),
@@ -143,7 +143,8 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
       return { screen, source, refresh: async () => {}, promptDeliveredNow: p.delivered };
     },
 
-    sendText: (text) => ({ send: true, plan: { steps: [{ bytes: Buffer.from(text), delayAfterMs: 300 }, { bytes: Buffer.from("\r"), delayAfterMs: 0 }] } }),
+    // 本文は bracketed paste で 1 回の貼り付けとして入れ、Enter は 400ms 置いて別に送る（resession.ts の pasteInput・approval-notify.ts と同じ間隔と列。まだ本体はこの口を通っていない）
+    sendText: (text) => ({ send: true, plan: { steps: [{ bytes: Buffer.from(`\u001b[200~${text}\u001b[201~`), delayAfterMs: 400 }, { bytes: Buffer.from("\r"), delayAfterMs: 0 }] } }),
 
     canPassPrompt: (prompt, platform) => canPassPromptAsArg(prompt, platform),
 

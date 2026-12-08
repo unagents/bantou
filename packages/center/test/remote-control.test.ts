@@ -9,6 +9,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
 import { parseConfig, type Config } from "../src/config.js";
 import { resolveSessionPath } from "../src/path-env.js";
+import { createClaudeAdapter } from "../src/agents/claude/adapter.js";
 import { buildRcArgs } from "../src/agents/claude/launch.js";
 import { detectConnected, extractUrls } from "../src/agents/claude/screen.js";
 import { mergeChildEnv } from "../src/agents/claude/parent-env.js";
@@ -596,6 +597,8 @@ test("add / remove: 実行中に project を足して起動でき、remove で�
   await sup.start("dyn");
   assert.deepEqual(children[0].args, ["remote-control", "--name", "dyn-cap", "--permission-mode", "plan"]);
   assert.equal(children[0].cwd, "/tmp/dyn");
+  // status.args は 0.1.81 と同じ（command を含まない引数列）
+  assert.deepEqual(sup.status("dyn").args, ["remote-control", "--name", "dyn-cap", "--permission-mode", "plan"]);
   await assert.rejects(sup.remove("p1"), /config 由来/);
   await sup.remove("dyn");
   assert.deepEqual(children[0].child.signals, ["SIGTERM"]);
@@ -727,9 +730,25 @@ test("markReady は起動していない session・終了後の古い起動に�
   await sup.shutdown();
 });
 
+/** 遠隔の URL を持たない部品（準備完了を event でしか知れない）。claude は stall の印を持たない（0.1.81 と同じ）。 */
+const noUrlAdapters = (): { claude: ReturnType<typeof createClaudeAdapter> } => {
+  const real = createClaudeAdapter({ log: () => {}, mcpUrl: () => null });
+  return { claude: { ...real, capabilities: { ...real.capabilities, remoteUrl: false } } };
+};
+
+test("claude（遠隔の URL を持つ）は、準備完了が来なくても startupStall も log も付けない", async () => {
+  const lines: string[] = [];
+  const sup = createRemoteControlSupervisor({ config: cfg, log: (m) => lines.push(m), spawnImpl, readyTimeoutMs: 40 });
+  await sup.start("p1");
+  await sleep(120);
+  assert.equal(sup.status("p1").startupStall, undefined);
+  assert.equal(lines.filter((l) => l.includes("起動の途中で止まっている")).length, 0);
+  await sup.shutdown();
+});
+
 test("準備完了が上限まで来ない: startupStall を持つ（state は starting のまま）。screen-block の種類も入る。準備完了で消える", async () => {
   const lines: string[] = [];
-  const sup = createRemoteControlSupervisor({ config: cfg, log: (m) => lines.push(m), spawnImpl, readyTimeoutMs: 60 });
+  const sup = createRemoteControlSupervisor({ config: cfg, log: (m) => lines.push(m), spawnImpl, readyTimeoutMs: 60, adapters: noUrlAdapters() });
   await sup.start("p1");
   sup.noteScreenBlock("p1", "trust");
   await until(() => sup.status("p1").startupStall !== undefined);
@@ -743,10 +762,10 @@ test("準備完了が上限まで来ない: startupStall を持つ（state は s
 });
 
 test("準備完了が間に合えば startupStall は付かない", async () => {
-  const sup = createRemoteControlSupervisor({ config: cfg, log: () => {}, spawnImpl, readyTimeoutMs: 60 });
+  const sup = createRemoteControlSupervisor({ config: cfg, log: () => {}, spawnImpl, readyTimeoutMs: 60, adapters: noUrlAdapters() });
   await sup.start("p1");
-  children[0].child.stdout.write("Remote Control: Connected\n");
-  await until(() => sup.status("p1").state === "connected");
+  sup.markReady("p1", "event");
+  assert.equal(sup.status("p1").state, "connected");
   await sleep(120);
   assert.equal(sup.status("p1").startupStall, undefined);
   await sup.shutdown();

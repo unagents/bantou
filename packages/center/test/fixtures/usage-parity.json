@@ -1,0 +1,2048 @@
+{
+ "statusSameTokensNewTime|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 2000,
+    "windowTokens": 1000000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "statusNullThenTranscript|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 200000,
+    "percent": 0.3,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 900,
+    "windowTokens": 200000,
+    "percent": 0.5,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 200000,
+    "percent": 0.3,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "txSameTokensNewTime|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:09.000Z"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:09.000Z"
+   }
+  }
+ ],
+ "txUnderStatus|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "txModelChange|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "statusWindowFillsTx|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 200000,
+    "percent": 0.3,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 300000,
+    "percent": 0.2,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": false
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 300000,
+    "percent": 0.2,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "restartDropsStatus|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": null
+  }
+ ],
+ "restartDropsBoth|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1",
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "label": "op6",
+   "notes": [],
+   "get": null
+  }
+ ],
+ "restartTxOnly|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op6",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:05:09.000Z"
+   }
+  }
+ ],
+ "restartStatusUsageNullAfter|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "stopped|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op6",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 3000,
+    "windowTokens": 1000000,
+    "percent": 0.3,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "removed|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op6",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op7",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "statusPctChangeSameTokens|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m2"
+   }
+  },
+  {
+   "applyReturn": false
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m2"
+   }
+  },
+  {
+   "applyReturn": false
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m2"
+   }
+  }
+ ],
+ "txStatusEqualValue|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "txBroken|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 10,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 10,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op6",
+   "notes": [],
+   "get": {
+    "usedTokens": 10,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "txBadTimestamp|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>"
+   }
+  }
+ ],
+ "txNoTimestamp|": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>"
+   }
+  }
+ ],
+ "statusSameTokensNewTime|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 2000,
+    "windowTokens": 1000000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "statusNullThenTranscript|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 900,
+    "windowTokens": 200000,
+    "percent": 0.5,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "txSameTokensNewTime|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:09.000Z"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:09.000Z"
+   }
+  }
+ ],
+ "txUnderStatus|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "txModelChange|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "statusWindowFillsTx|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": false
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "restartDropsStatus|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": null
+  }
+ ],
+ "restartDropsBoth|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [
+    "s1",
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "label": "op6",
+   "notes": [],
+   "get": null
+  }
+ ],
+ "restartTxOnly|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op6",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:05:09.000Z"
+   }
+  }
+ ],
+ "restartStatusUsageNullAfter|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "stopped|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op6",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 3000,
+    "windowTokens": 1000000,
+    "percent": 0.3,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "removed|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op6",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op7",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 500,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "statusPctChangeSameTokens|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op1",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m2"
+   }
+  },
+  {
+   "applyReturn": false
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m2"
+   }
+  },
+  {
+   "applyReturn": false
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 500000,
+    "percent": 0.2,
+    "updatedAt": "<now>",
+    "model": "m2"
+   }
+  }
+ ],
+ "txStatusEqualValue|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": 1000000,
+    "percent": 0.1,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op3",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  },
+  {
+   "applyReturn": true
+  },
+  {
+   "label": "op4",
+   "notes": [],
+   "get": {
+    "usedTokens": 1000,
+    "windowTokens": null,
+    "percent": null,
+    "updatedAt": "<now>",
+    "model": "m1"
+   }
+  }
+ ],
+ "txBroken|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 10,
+    "windowTokens": 1000000,
+    "percent": 0,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op5",
+   "notes": [],
+   "get": {
+    "usedTokens": 10,
+    "windowTokens": 1000000,
+    "percent": 0,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  },
+  {
+   "label": "op6",
+   "notes": [],
+   "get": {
+    "usedTokens": 10,
+    "windowTokens": 1000000,
+    "percent": 0,
+    "updatedAt": "2026-11-03T10:00:01.000Z"
+   }
+  }
+ ],
+ "txBadTimestamp|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": 1000000,
+    "percent": 0,
+    "updatedAt": "<now>"
+   }
+  },
+  {
+   "label": "op3",
+   "notes": [],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": 1000000,
+    "percent": 0,
+    "updatedAt": "<now>"
+   }
+  },
+  {
+   "label": "op4",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": 1000000,
+    "percent": 0,
+    "updatedAt": "<now>"
+   }
+  }
+ ],
+ "txNoTimestamp|opus[1m]": [
+  {
+   "label": "op0",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op1",
+   "notes": [],
+   "get": null
+  },
+  {
+   "label": "op2",
+   "notes": [
+    "s1"
+   ],
+   "get": {
+    "usedTokens": 5,
+    "windowTokens": 1000000,
+    "percent": 0,
+    "updatedAt": "<now>"
+   }
+  }
+ ]
+}

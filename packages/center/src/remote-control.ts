@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { createAdapters, DEFAULT_AGENT } from "./agents/registry.js";
+import { createAdapters, DEFAULT_AGENT, wordingFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
@@ -229,6 +229,8 @@ interface Entry {
   markReady: ((via: ReadyVia) => void) | null;
   /** 今の起動で部品が出した screen-block の種類。 */
   screenBlock: string | null;
+  /** 起動の組み立て（部品の await）の最中の世代。0 = 最中でない。この間も「起動している」と見なし、二重の起動を避ける。 */
+  pendingGen: number;
   /** まだ渡ったと分からない起動の指示。結果（released / failed / unknown）が決まったら null。process が終わって起こし直す間も持つ。 */
   prompt: PendingPrompt | null;
 }
@@ -392,6 +394,7 @@ export function createRemoteControlSupervisor(opts: {
       livePty: false,
       markReady: null,
       screenBlock: null,
+      pendingGen: 0,
       prompt: null,
   });
   for (const p of config.projects) entries.set(p.name, newEntry(p));
@@ -462,6 +465,9 @@ export function createRemoteControlSupervisor(opts: {
         opts.inputLock?.unlock(name, "released");
       }
     }
+    // 起動の指示は、組み立ての await の前に持つ（その間に stop されても、渡らなかった事を知らせる）
+    let promptSignals: AgentSignals | null = null;
+    if (prompt) e.prompt = { text: prompt, useContinue, fallback, delivered: () => promptSignals?.promptDeliveredNow?.() ?? false };
     /** 起動の指示の本文は status・log・error に出さない（長さだけ）。全文と、一定の長さ以上の各行を伏せる。 */
     const scrub = (t: string): string => {
       if (!prompt) return t;
@@ -506,11 +512,14 @@ export function createRemoteControlSupervisor(opts: {
     const gen = ++e.gen;
     const stopSeqAtLaunch = e.stopSeq;
     const failStart = (reason: string, logMsg: string): void => {
-      wd?.tokens.revoke(name);
+      if (e.gen === gen) wd?.tokens.revoke(name);
       e.status.state = "error";
       e.status.lastError = reason;
       opts.inputLock?.unlock(name, "error");
-      opts.onPromptOutcome?.(name, "failed");
+      if (e.prompt) {
+        e.prompt = null;
+        opts.onPromptOutcome?.(name, "failed");
+      }
       log(logMsg);
     };
     if (prompt && !adapter.canPassPrompt(prompt, process.platform)) {
@@ -518,6 +527,7 @@ export function createRemoteControlSupervisor(opts: {
       return;
     }
     const configEnv = { ...rc.env, ...e.project.env };
+    e.pendingGen = gen;
     // 続きの起動の前に部品へ確かめる。会話の記録が無ければ、起動を失敗にせず新しい会話にする
     if (useContinue && wd && !(await adapter.canResume({ cwd: e.project.path, home: adapter.defaultHome({ ...process.env, ...configEnv }), ...(e.conversationId ? { conversationId: e.conversationId } : {}) }))) {
       log(`続きの起動の会話が無い。新しい会話で起動: project=${name}`);
@@ -525,65 +535,76 @@ export function createRemoteControlSupervisor(opts: {
       fallback = false;
       e.conversationId = undefined;
     }
-    let plan: LaunchPlan;
+    let plan!: LaunchPlan;
     let size = { cols: DEFAULT_COLS, rows: DEFAULT_ROWS };
-    if (wd) {
-      wd.core.register(name);
-      size = { ...size, ...(wd.core.size(name) ?? {}) };
-      const mcpUrl = wd.mcpUrl();
-      // claude 以外の部品には、center が組む MCP（bantou・外部記憶）と保存した接続（統括・openspec・利用者の MCP）を、同じ定義の形で渡す。
-      // claude は自分の部品が組む。bantou-messenger は付けない（受け口の無い部品は、center の身代わりが受ける）。鍵の実値は env だけで渡す
-      const saved = e.agent === DEFAULT_AGENT ? undefined : safeMcp(name, mcpUrl);
-      const mcp = e.agent === DEFAULT_AGENT ? undefined : { servers: { ...(saved?.servers ?? {}) } as Record<string, unknown>, env: { ...(saved?.env ?? {}) }, coordinator: saved?.coordinator === true };
-      if (mcp) {
-        if (mcpUrl) mcp.servers[BANTOU_SERVER_KEY] = { type: "http", url: mcpUrl, headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": name } };
-        if (memory) {
-          try {
-            const m = memoryEntry(memory, name);
-            mcp.servers[MEMORY_SERVER_KEY] = m.entry;
-            Object.assign(mcp.env, m.env);
-          } catch (err) {
-            log(`外部記憶の設定を載せられない（付けずに起動）: project=${name} ${err instanceof Error ? err.name : "error"}`);
-            memory = null;
+    try {
+      if (wd) {
+        wd.core.register(name);
+        size = { ...size, ...(wd.core.size(name) ?? {}) };
+        const mcpUrl = wd.mcpUrl();
+        // claude 以外の部品には、center が組む MCP（bantou・外部記憶）と保存した接続（統括・openspec・利用者の MCP）を、同じ定義の形で渡す。
+        // claude は自分の部品が組む。bantou-messenger は付けない（受け口の無い部品は、center の身代わりが受ける）。鍵の実値は env だけで渡す
+        const saved = e.agent === DEFAULT_AGENT ? undefined : safeMcp(name, mcpUrl);
+        const mcp = e.agent === DEFAULT_AGENT ? undefined : { servers: { ...(saved?.servers ?? {}) } as Record<string, unknown>, env: { ...(saved?.env ?? {}) }, coordinator: saved?.coordinator === true };
+        if (mcp) {
+          if (mcpUrl) mcp.servers[BANTOU_SERVER_KEY] = { type: "http", url: mcpUrl, headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": name } };
+          if (memory) {
+            try {
+              const m = memoryEntry(memory, name);
+              mcp.servers[MEMORY_SERVER_KEY] = m.entry;
+              Object.assign(mcp.env, m.env);
+            } catch (err) {
+              log(`外部記憶の設定を載せられない（付けずに起動）: project=${name} ${err instanceof Error ? err.name : "error"}`);
+              memory = null;
+            }
           }
+          if (saved?.skipped.length) log(`載せなかった MCP の接続: project=${name} ${saved.skipped.map((k) => `${k.name}(${k.reason})`).join(", ")}`);
         }
-        if (saved?.skipped.length) log(`載せなかった MCP の接続: project=${name} ${saved.skipped.map((k) => `${k.name}(${k.reason})`).join(", ")}`);
+        const input: LaunchInput = {
+          session: name,
+          cwd: e.project.path,
+          mode: useContinue ? { kind: "resume", ...(adapter.capabilities.conversationId === "agent-assigned" && e.conversationId ? { conversationId: e.conversationId } : {}) } : { kind: "new" },
+          ...(prompt ? { startupPrompt: prompt } : {}),
+          ...(rc.model ? { model: rc.model } : {}),
+          ...(opts.systemInstructions && e.agent !== DEFAULT_AGENT ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
+          permissionMode: e.project.permissionMode,
+          userInstructions: e.instructions,
+          addDirs: e.addDirs,
+          outputStyle: e.outputStyle,
+          memory,
+          ...(e.stop ? { stop: e.stop } : {}),
+          configEnv,
+          mcp: (mcp?.servers ?? {}) as Record<string, McpServerDef>,
+          secretEnv: { BANTOU_SESSION_TOKEN: wd.tokens.issue(name), ...(mcp?.env ?? {}) },
+          home: adapter.defaultHome(process.env),
+          ...size,
+          host: { hookUrl: () => null, log },
+        };
+        plan = await adapter.buildLaunch(input, exe, process.env);
+      } else {
+        if (!adapter.buildProjectLaunch) {
+          failStart(`起動失敗: このエージェントは従来の起動の形を持たない: ${e.agent}`, `remote-control 起動失敗: project=${name} agent=${e.agent}`);
+          return;
+        }
+        plan = adapter.buildProjectLaunch(
+          { name, cwd: e.project.path, permissionMode: e.project.permissionMode, ...(e.project.spawn !== undefined ? { spawn: e.project.spawn } : {}), ...(e.project.capacity ? { capacity: e.project.capacity } : {}), resume: useContinue, configEnv },
+          exe,
+          process.env,
+        );
       }
-      const input: LaunchInput = {
-        session: name,
-        cwd: e.project.path,
-        mode: useContinue ? { kind: "resume", ...(adapter.capabilities.conversationId === "agent-assigned" && e.conversationId ? { conversationId: e.conversationId } : {}) } : { kind: "new" },
-        ...(prompt ? { startupPrompt: prompt } : {}),
-        ...(rc.model ? { model: rc.model } : {}),
-        ...(opts.systemInstructions && e.agent !== DEFAULT_AGENT ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
-        permissionMode: e.project.permissionMode,
-        userInstructions: e.instructions,
-        addDirs: e.addDirs,
-        outputStyle: e.outputStyle,
-        memory,
-        ...(e.stop ? { stop: e.stop } : {}),
-        configEnv,
-        mcp: (mcp?.servers ?? {}) as Record<string, McpServerDef>,
-        secretEnv: { BANTOU_SESSION_TOKEN: wd.tokens.issue(name), ...(mcp?.env ?? {}) },
-        home: adapter.defaultHome(process.env),
-        ...size,
-        host: { hookUrl: () => null, log },
-      };
-      plan = await adapter.buildLaunch(input, exe, process.env);
-    } else {
-      if (!adapter.buildProjectLaunch) {
-        failStart(`起動失敗: このエージェントは従来の起動の形を持たない: ${e.agent}`, `remote-control 起動失敗: project=${name} agent=${e.agent}`);
-        return;
+    } catch (err) {
+      // 組み立てで投げた（部品の失敗）。起動中のまま残さず error にする（本文は出さない）
+      if (e.gen === gen && e.stopSeq === stopSeqAtLaunch && !closing) {
+        failStart(scrub(`起動失敗: ${spawnFailure(err)}`), `remote-control 起動失敗（組み立て）: project=${name} ${scrub(spawnFailure(err))}`);
       }
-      plan = adapter.buildProjectLaunch(
-        { name, cwd: e.project.path, permissionMode: e.project.permissionMode, ...(e.project.spawn !== undefined ? { spawn: e.project.spawn } : {}), ...(e.project.capacity ? { capacity: e.project.capacity } : {}), resume: useContinue, configEnv },
-        exe,
-        process.env,
-      );
+      return;
+    } finally {
+      if (e.pendingGen === gen) e.pendingGen = 0;
     }
     // await の間に、停止・終了・別の起動があった
     if (e.gen !== gen || closing || e.stopSeq !== stopSeqAtLaunch) {
-      wd?.tokens.revoke(name);
+      // 別の起動が後から来ていたら、その起動の token を消さない
+      if (e.gen === gen) wd?.tokens.revoke(name);
       log(`remote-control 起動中止（停止要求あり）: project=${name}`);
       return;
     }
@@ -638,7 +659,7 @@ export function createRemoteControlSupervisor(opts: {
     e.signals = signals;
     e.firstTurnStarted = false;
     e.afterAbort = false;
-    if (prompt) e.prompt = { text: prompt, useContinue, fallback, delivered: () => signals.promptDeliveredNow?.() ?? false };
+    promptSignals = signals;
     let child: ChildLike;
     try {
       child = spawnImpl(command, args, { cwd: e.project.path, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
@@ -681,13 +702,14 @@ export function createRemoteControlSupervisor(opts: {
       }
     };
     e.markReady = markReady;
-    stallTimer = setTimeout(() => {
+    // 遠隔の URL を持つ部品（claude）は従来どおり印も log も出さない（0.1.81 と同じ）。印は、準備完了を event でしか知れない部品の物
+    if (!adapter.capabilities.remoteUrl) stallTimer = setTimeout(() => {
       stallTimer = null;
       if (e.gen !== gen || e.status.ready || e.status.state !== "starting" || e.child === null) return;
       e.status.startupStall = { at: new Date().toISOString(), ...(e.screenBlock ? { block: e.screenBlock } : {}) };
       log(`起動の途中で止まっている（準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない）: project=${name}${e.screenBlock ? ` block=${e.screenBlock}` : ""}`);
     }, opts.readyTimeoutMs ?? READY_TIMEOUT_MS);
-    stallTimer.unref();
+    stallTimer?.unref();
     /** 直近の非空行（stdout / stderr）。接続前に終了した時の原因表示に使う（例: Workspace not trusted）。 */
     let lastLine = "";
 
@@ -747,7 +769,7 @@ export function createRemoteControlSupervisor(opts: {
             setAuth(e, { loginUrl: ev.url });
             break;
           case "send-input":
-            log(`remote-control の有効化確認に返事を送信: project=${name}`);
+            log(`remote-control の有効化確認に ${ev.data.trim()} を送信: project=${name}`);
             writeInput(ev.data);
             break;
           case "prompt-delivered":
@@ -916,7 +938,7 @@ export function createRemoteControlSupervisor(opts: {
       checkPromptAtExit(e);
       // 続きの起動の失敗は部品が判定する（確認の画面で利用者が終わらせた時は失敗ではない。素の起動に切り替えると、元の会話に戻らない）
       if (fallback && useContinue && adapter.resumeFailed({ elapsedMs: Date.now() - launchedAt, ready: connectedSeen, screenBlocked: setupScreenSeen })) {
-        log(`続きの起動で復帰できず早期終了、新しい会話の起動へ fallback: project=${name}`);
+        log(`${wordingFor(e.agent).continueWord} で復帰できず早期終了、素の起動へ fallback: project=${name}`);
         // 終了と見なさず、止めたまま 60 秒を数え直す
         opts.inputLock?.rearm(name);
         // 起動の指示は、まだ送られていなければ引き継ぐ（送られた後は引き継がない）
@@ -977,7 +999,7 @@ export function createRemoteControlSupervisor(opts: {
     });
   };
 
-  const isActive = (e: Entry): boolean => e.status.state === "starting" || e.status.state === "connected";
+  const isActive = (e: Entry): boolean => e.status.state === "starting" || e.status.state === "connected" || e.pendingGen !== 0;
 
   const start = async (name: string, startOpts: { resume?: boolean; prompt?: string; conversationId?: string } = {}): Promise<RcStatus> => {
     const e = get(name);
@@ -1034,6 +1056,7 @@ export function createRemoteControlSupervisor(opts: {
     const e = get(name);
     e.stopRequested = true;
     e.stopSeq++;
+    e.pendingGen = 0;
     e.signals?.source.stop();
     opts.inputLock?.unlock(name, "stopped");
     if (e.timer) {

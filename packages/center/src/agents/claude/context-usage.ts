@@ -139,7 +139,6 @@ export async function findNewestTranscript(dir: string, sinceMs: number): Promis
 }
 
 /** claude の使用量の元（statusLine と transcript）。値が決まるたびに正規化 event の usage で emit に渡す。 */
-/** claude の使用量の元（statusLine と transcript）。値が決まるたびに正規化 event の usage で emit に渡す。 */
 export interface ClaudeUsageSource {
   /**
    * claude の statusLine が渡した JSON を反映する。startedAt はその session の今回の起動時刻（起動し直したら捨てるため）。
@@ -165,8 +164,8 @@ export function createClaudeUsageSource(opts: {
   targets: () => UsageTarget[];
   /** 値が決まったら呼ぶ（usage event を作って渡す）。 */
   emit: (name: string, event: AgentEvent) => void;
-  /** 各回の poll の前に呼ぶ（受け側が起動し直しの値を捨てる）。 */
-  beforePoll?: () => void;
+  /** 各回の poll の終わりに呼ぶ（受け側が消えた session の値を捨てる）。 */
+  afterPoll?: () => void;
   /** center の model 設定（`[1m]` 付きなら窓を 1M にする）。 */
   model?: string;
   /** claude の設定 dir。省略時は env CLAUDE_CONFIG_DIR、無ければ ~/.claude。 */
@@ -198,12 +197,14 @@ export function createClaudeUsageSource(opts: {
     const st = status.get(t.name);
     if (st && st.startedAt !== t.startedAt) {
       status.delete(t.name);
+      if (st.usage) publish(t.name, true);
     }
     const prev = seen.get(t.name);
     // 起動し直したら前の値は捨てる（古い起動の値を見せない）
     const restarted = prev !== undefined && prev.startedAt !== t.startedAt;
     if (restarted) {
       seen.delete(t.name);
+      if (prev.usage) publish(t.name, true);
     }
     if (!t.running || !t.startedAt) return;
     const since = Date.parse(t.startedAt) - SINCE_SLACK_MS;
@@ -214,14 +215,15 @@ export function createClaudeUsageSource(opts: {
     const last = await readLastUsage(found.file);
     const usage = last ? makeUsage(last.tokens, contextWindowFor(opts.model, last.model), last.at ?? new Date().toISOString()) : null;
     seen.set(t.name, { startedAt: t.startedAt, file: found.file, mtimeMs: found.mtimeMs, size: found.size, usage: usage ?? cur?.usage ?? null });
-    if (usage) emitMerged(t.name);
+    // 通知は記録の値が変わった時だけ（使用量・窓・時刻。statusLine の値が優先で見える値が変わらなくても通知する）
+    if (usage && !(cur?.usage && cur.usage.usedTokens === usage.usedTokens && cur.usage.windowTokens === usage.windowTokens && cur.usage.updatedAt === usage.updatedAt)) publish(t.name, true);
+    else if (usage) publish(t.name, false);
   };
 
   const poll = async (): Promise<void> => {
     if (polling) return;
     polling = true;
     try {
-      opts.beforePoll?.();
       const targets = opts.targets();
       const names = new Set(targets.map((t) => t.name));
       for (const n of [...seen.keys()]) if (!names.has(n)) seen.delete(n); // 消えた session
@@ -233,6 +235,7 @@ export function createClaudeUsageSource(opts: {
           opts.log?.(`context 使用量の取得失敗: ${t.name} ${e instanceof Error ? e.message : String(e)}`);
         }
       }
+      opts.afterPoll?.();
     } finally {
       polling = false;
     }
@@ -247,17 +250,22 @@ export function createClaudeUsageSource(opts: {
     return tr;
   };
 
-  /** 今の値（statusLine 優先、無ければ transcript）を usage event にして渡す。 */
-  const emitMerged = (name: string): void => {
+  /** 今の値（statusLine 優先、無ければ記録）を usage event にして渡す。値が無ければ捨てる event。notify = 変化を知らせるか。 */
+  const publish = (name: string, notify: boolean): void => {
     const u = get(name);
-    if (!u) return;
-    opts.emit(name, { type: "usage", at: Date.parse(u.updatedAt), usedTokens: u.usedTokens, windowTokens: u.windowTokens, percent: u.percent, ...(u.model ? { model: u.model } : {}) });
+    if (!u) {
+      opts.emit(name, { type: "usage", at: Date.now(), usedTokens: null, windowTokens: null, percent: null, clear: true, notify });
+      return;
+    }
+    const at = Date.parse(u.updatedAt);
+    opts.emit(name, { type: "usage", at: Number.isNaN(at) ? Date.now() : at, updatedAt: u.updatedAt, usedTokens: u.usedTokens, windowTokens: u.windowTokens, percent: u.percent, ...(u.model ? { model: u.model } : {}), notify });
   };
 
   const applyStatusLine = (name: string, payload: unknown, startedAt: string | null): boolean => {
     const p = parseStatusLine(payload);
     if (!p) return false;
     const prev = status.get(name);
+    const before = get(name);
     const old = prev && prev.startedAt === startedAt ? prev : undefined;
     const usage: ContextUsage | null =
       p.usedTokens === null
@@ -268,7 +276,11 @@ export function createClaudeUsageSource(opts: {
           };
     // used_percentage が null の間（初回の API 応答前・/compact 直後）は使用量を持たず、窓だけ覚えて tokens は transcript に任せる
     status.set(name, { startedAt, windowTokens: p.windowTokens ?? old?.windowTokens ?? null, usage });
-    emitMerged(name);
+    const after = get(name);
+    const same =
+      before === after ||
+      (!!before && !!after && before.usedTokens === after.usedTokens && before.windowTokens === after.windowTokens && before.percent === after.percent && before.model === after.model);
+    if (after || before) publish(name, !same);
     return true;
   };
 

@@ -30,6 +30,7 @@ import { isPlain } from "./mcp-connections.js";
 /** 普通の MCP の設定（設定の mcpServers に直接書いた物）の 1 行。中身は設定 file にある。 */
 const describePlain = (name: string, c: Record<string, unknown>): string => `  ${name}: 普通の MCP の設定（type ${typeof c.type === "string" ? c.type : "stdio"}。中身は設定 file の mcpServers）`;
 import { SESSION_NAME } from "./sessions.js";
+import { CLAUDE_WORDING } from "./agents/wording.js";
 
 export const MCP_USAGE = `usage:
   bantou-center mcp list  [--config <path>] [--session <name>]
@@ -432,7 +433,7 @@ export async function runMcpCli(argv: string[], defaultConfig: string, deps: Mcp
         if (r.result === "ok") {
           if (server) deps.out(`  先の server: ${server}`);
           deps.out(`  道具の数: ${r.toolCount}（session に見える: ${r.visibleTools.length}）`);
-          deps.out(`  session に見える名前: ${r.visibleTools.map((t) => `mcp__${name}__${t}`).join(", ") || "なし"}`);
+          deps.out(`  session に見える名前: ${r.visibleTools.map((t) => CLAUDE_WORDING.tool(name, t)).join(", ") || "なし"}`);
           if (r.hasEvent !== undefined) deps.out(`  event（前置き込み）が先に${r.hasEvent ? "ある" : "無い"}（試すだけでは呼ばない）`);
         }
         deps.out(`  所要: ${r.durationMs}ms`);

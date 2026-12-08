@@ -463,3 +463,12 @@ U1〜U4 は決まった。決定として以下を実装の前提にする。
 - 古い center が新しい保存の未知の項目をどう扱うか（4.1）。
 - messenger の claude 側の着信の経路（agent-messenger の repo の中。bantou の repo からは見えていない）。
 - codex の rollout・OSC は安定の口ではない。読み取りが壊れた時は「不明」に落ちるだけで済むように、すべて部品の中に閉じた（本体は event の欠落を前提にする）。
+
+## 実装との対応（add-agent-adapters task 2.2 の仕上げ時点）
+
+設計の文より、実装を正とする。差の在る所だけ。
+
+- **本体が呼ぶ口**（`remote-control.ts`）: `buildLaunch`（wrapper 経由。async）・`buildProjectLaunch`（従来の `claude remote-control`。pty なし。`display` は command を含まない引数列）・`createSignals`（`screen` の読み手 + `source` + `promptDeliveredNow`）・`createProjectScreen`（従来の形の stdout の読み手）・`canPassPrompt`・`resumeFailed`・`reapOrphans`・`defaultHome`。`sendText`・`enqueueNotice` は、今の本体はまだ通らない（貼り付けは `resession.ts` の `pasteInput` と `approval-notify.ts` が `core.input` で直に書く。claude の `sendText` は同じ列と間隔 400ms を返す）。
+- **起動の組み立ては async**: 組み立ての間も「起動している」（`pendingGen`）と見なす。stop・shutdown・後から来た起動があれば spawn しない（後から来た起動の token は消さない）。組み立てで投げたら error にして token を消す。起動の指示（`start` の prompt）は組み立ての前から持ち、stop されたら `failed` を知らせる。
+- **`LaunchPlan.display`**: pty 経由は command から始める（wrapper の引数が前に付く）。`pty: false` は args と同じ並び。
+- **語**: `AgentWording` の型は `agents/wording.ts`、claude の語は `agents/claude/wording.ts`、codex の語は `agents/codex/wording.ts`、選ぶのは `agents/registry.ts` の `wordingFor`（部品を足す所）。

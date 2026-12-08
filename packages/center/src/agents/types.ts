@@ -87,7 +87,7 @@ export interface LaunchPlan {
   env: NodeJS.ProcessEnv;
   /** 起動前に部品が作った物を戻す。session 削除時に呼ぶ。 */
   cleanup?: () => Promise<void>;
-  /** status・log に出す形（secret と本文を伏せた argv）。 */
+  /** status・log に出す形（secret と本文を伏せた argv）。pty wrapper 経由は command から始める（wrapper の引数が前に付く）。pty: false は args と同じ並び（command を含まない）。 */
   display: string[];
   /** 止め方。省略 = signal（claude の今の止め方）。 */
   stop?: StopStrategy;
@@ -145,7 +145,21 @@ export type AgentEvent =
    * agent 有り: started = id を補助記録に足す（数は null）。stopped = 数があれば全置き換え、null なら id を補助記録から外すだけ。
    */
   | { type: "background"; at: number; subagents: number | null; tasks: number | null; agent?: { id: string; phase: "started" | "stopped" } }
-  | { type: "usage"; at: number; usedTokens: number | null; windowTokens: number | null; percent: number | null; model?: string; limits?: UsageLimit[] }
+  | {
+      type: "usage";
+      at: number;
+      usedTokens: number | null;
+      windowTokens: number | null;
+      percent: number | null;
+      model?: string;
+      limits?: UsageLimit[];
+      /** 値の時刻を文字列で持つ部品が、そのまま渡す時だけ（無ければ at から作る）。 */
+      updatedAt?: string;
+      /** 値を捨てる（usedTokens は null）。 */
+      clear?: true;
+      /** 変化の通知の要否を部品が決める時だけ。無ければ本体が値（使用量・窓・％・モデル）の変化で決める。 */
+      notify?: boolean;
+    }
   | { type: "prompt-delivered"; at: number }
   | { type: "login-required"; at: number; reason: "not-logged-in" | "expired" | "keychain-locked"; /** 画面に出た失敗の文（keychain-locked の時。本体が loginError として持つ）。 */ message?: string }
   /** 認証の URL が画面に出た（部品が決めた形の完全な URL）。 */

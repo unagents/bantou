@@ -16,6 +16,6 @@ export function createWiredUsageTracker(opts: {
   const core = createContextUsageTracker({ targets: opts.targets, onChange: opts.onChange });
   core.attach(hub);
   const { onChange: _o, ...rest } = opts;
-  const source = createClaudeUsageSource({ ...rest, emit: (n, e) => hub.publish(n, [e]), beforePoll: () => core.sweep() });
+  const source = createClaudeUsageSource({ ...rest, emit: (n, e) => hub.publish(n, [e]), afterPoll: () => core.sweep() });
   return { ...source, get: core.get };
 }
