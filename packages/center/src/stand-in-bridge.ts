@@ -63,10 +63,12 @@ export function createStandInBridge(deps: {
   const { gate, log } = deps;
   /** 預かりの file を読んだか（restoreStored の後）。読む前に書く時は、file に在ってまだ読んでいない物を残す（上書きで消さない）。 */
   let loaded = false;
+  /** この center が memory に持った知らせの id（渡し終えた・消した物も。file に残っていても前の center の物ではない）。 */
+  const ours = new Set<string>();
   const keepUnread = (session: string, recs: PendingRecord[]): PendingRecord[] => {
-    const mine = new Set(recs.map((r) => r.nid).filter(Boolean));
+    for (const r of recs) if (r.nid) ours.add(r.nid);
     const old = (deps.store?.loadAll() ?? []).find((f) => f.session === session)?.records ?? [];
-    return [...old.filter((r) => !r.nid || !mine.has(r.nid)), ...recs];
+    return [...old.filter((r) => !r.nid || !ours.has(r.nid)), ...recs];
   };
   const delivery = createNoticeDelivery({
     enqueue: (name, text, o) => deps.enqueue(name, text, () => deps.stateOf(name), o),
