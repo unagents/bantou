@@ -130,24 +130,3 @@
  "--",
  "<5 文字>"
 ]
-## resume-last
-[
- "/bin/codex",
- "resume",
- "--last",
- "--no-daemon",
- "-C",
- "/work/dir",
- "-s",
- "workspace-write",
- "-a",
- "on-request",
- "-c",
- "check_for_update_on_startup=false",
- "-c",
- "tui.terminal_title=[\"run-state\",\"thread-id\"]",
- "-c",
- "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}",
- "-c",
- "developer_instructions=<162 文字>"
-]

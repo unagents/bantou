@@ -47,7 +47,11 @@ export interface CodexNoticeDeps {
   begin?(input: { conversationId: string; text: string }): Promise<number> | number;
   log(msg: string): void;
   timeoutMs?: number;
+  /** paste と Enter の間の待ち（test 用に差し替える）。 */
+  sleep?(ms: number): Promise<void>;
 }
+
+const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
   const timeoutMs = deps.timeoutMs ?? NOTICE_DELIVERY_TIMEOUT_MS;
@@ -55,22 +59,33 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
     const { session, text, conversationId } = input;
     try {
       if (!session.running) return { queued: false, reason: "not-running" };
+      // 会話の id が分からない間は、届いた事を確かめられない。端末にも列にも入れず、center が預かる（id が分かったら入れる）
+      if (conversationId === undefined) return { queued: false, reason: "conversation-unknown" };
       // 状態は入れる直前に、読み手を最新にしてから読み直す（端末に出た入力待ちの画面を、記録の読みが追い越す前に見落とさない）
       await session.refresh?.();
       const state = session.state();
-      const viaTerminal = conversationId === undefined || !session.firstTurnStarted || (session.afterAbort && state === "idle");
-      const since = conversationId !== undefined && deps.begin ? await deps.begin({ conversationId, text }) : undefined;
+      // 最初の turn の前と、中断の後（次の turn が始まるまで）は、queue が使えない・始まらない。端末へ送るのは待機中の時だけ
+      const viaTerminal = !session.firstTurnStarted || session.afterAbort;
+      const since = deps.begin ? await deps.begin({ conversationId, text }) : undefined;
       if (viaTerminal) {
-        // 最初の turn の前と中断の後は、queue が使えない・始まらない。待機中の時だけ端末へ（許可待ち・作業中・不明は書かない）
         const d = codexSendText(text, state);
         if (!d.send) return { queued: false, reason: d.reason };
-        await session.write(d.plan);
+        // 利用者の書きかけに混ぜない: 書きかけが在れば端末に送らず預かる（次の turn が始まれば queue で入れる）
+        if (session.hasDraft?.()) return { queued: false, reason: "user-draft" };
+        const [paste, enter] = d.plan.steps;
+        await session.write({ steps: [{ ...paste, delayAfterMs: 0 }] });
+        await (deps.sleep ?? defaultSleep)(paste.delayAfterMs);
+        // paste と Enter の間に、状態と利用者の入力を見直す。変わっていたら Enter は送らない（文は入力欄に残る = 書きかけ）
+        await session.refresh?.();
+        if (session.state() !== "idle" || session.hasDraft?.()) {
+          session.markDraft?.();
+          return { queued: false, reason: "changed-before-enter" };
+        }
+        await session.write({ steps: [enter] });
       } else {
         const r = await deps.runQueue(["queue", "--thread", conversationId, "--message", text], input.home.env);
         if (r.code !== 0) return { queued: false, reason: `queue-exit-${r.code}` };
       }
-      // 端末で送った時は、会話の id が分かるまで記録で確かめられない
-      if (conversationId === undefined) return { queued: true, delivered: Promise.resolve(false), recheck: async () => false };
       const check = (ms: number): Promise<boolean> => deps.confirm({ conversationId, text, timeoutMs: ms, ...(since !== undefined ? { since } : {}) }).catch(() => false);
       return {
         queued: true,

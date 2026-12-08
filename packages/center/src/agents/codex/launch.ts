@@ -1,6 +1,6 @@
 /**
  * codex の起動の組み立て（codex-cli 0.174.0 の実測に基づく）。
- * 新しい会話: `codex --no-daemon [opts] -- "<指示>"`。再開: `codex resume <id> --no-daemon [opts] -- "<指示>"`（id が無ければ `resume --last`）。
+ * 新しい会話: `codex --no-daemon [opts] -- "<指示>"`。再開: `codex resume <id> --no-daemon [opts] -- "<指示>"`（id が無い再開は組み立てない。本体は新しい会話で起こす）。
  * 許可は `-s workspace-write -a on-request`（作業 dir の中は書ける。外は利用者に聞く）。許可と sandbox を外す引数は使わない。
  * 止まる画面: 更新の知らせは設定で出さない。作業 dir は -C。フォルダの信頼の確認は、利用者の代わりに信頼しない（出たら端末に出して利用者が答える）ので設定しない。
  */
@@ -52,12 +52,12 @@ export function buildCodexArgs(input: LaunchInput, baseEnv: NodeJS.ProcessEnv): 
   conf("check_for_update_on_startup", "false");
   conf("tui.terminal_title", tomlArray(TERMINAL_TITLE_ITEMS.map(tomlString)));
   conf("shell_environment_policy.filters", tomlTable([[SHELL_ENV_EXCLUDE_PATTERN, tomlString("exclude")]], true));
-  // 再開でも同じ形で渡す: 会話の作成時に固定され再開では変わらないが、無害で、`resume --last` が新しい会話になった時にも届く
+  // 再開でも同じ形で渡す: 会話の作成時に固定され再開では変わらないが、無害
   const dev = [input.systemInstructions, CODEX_TOOL_HINT].filter((x) => x).join("\n\n");
   conf("developer_instructions", tomlString(dev), `<${dev.length} 文字>`);
   for (const s of mcp.servers) conf(`mcp_servers.${s.name}`, s.value, "<mcp>");
 
-  const head = input.mode.kind === "resume" ? ["resume", ...(input.mode.conversationId ? [input.mode.conversationId] : ["--last"])] : [];
+  const head = input.mode.kind === "resume" && input.mode.conversationId ? ["resume", input.mode.conversationId] : [];
   const args = [...head, ...opts];
   const display = [...head, ...shown];
   if (input.startupPrompt) {

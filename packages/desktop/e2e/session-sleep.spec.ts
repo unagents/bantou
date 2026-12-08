@@ -75,19 +75,24 @@ test.describe("session sleep", () => {
     expect(await calls(page, "session_sleep")).toEqual([]);
   });
 
-  test("the sleep button is disabled with the reason while the number of background runs is unknown (backgroundKnown false), and enabled again when known", async ({ page }) => {
+  test("the sleep button is pressable while the number of background runs is unknown: it asks first, and sleeps only when the user continues", async ({ page }) => {
     await page.goto("/");
     await pickSession(page, "stroke-board");
     const patch = (p: Record<string, unknown>) =>
       withMock(page, (m, a) => void Object.assign(m.centerSessions.find((x) => x.name === "agent-messenger") ?? {}, a), p);
     await patch({ state: "connected", activity: "idle", background: { subagents: 0, tasks: 0 }, backgroundKnown: false });
     await act(page);
-    await expect(sleepButton(page, "agent-messenger")).toBeDisabled();
-    await expect(sleepButton(page, "agent-messenger")).toHaveAttribute("title", /裏の作業が在るか分からない/);
-    await patch({ backgroundKnown: true });
-    await act(page);
     await expect(sleepButton(page, "agent-messenger")).toBeEnabled();
+    // cancel: nothing is sent
+    await sleepButton(page, "agent-messenger").click();
+    await expect(page.getByText("裏の作業が在るか分からない。眠らせると、動いている物は止まる")).toBeVisible();
+    await page.getByTestId("sleep-confirm-cancel").click();
     expect(await calls(page, "session_sleep")).toEqual([]);
+    // continue: the sleep goes with the acknowledgement
+    await sleepButton(page, "agent-messenger").click();
+    await page.getByTestId("sleep-confirm-continue").click();
+    await expect.poll(async () => (await calls(page, "session_sleep")).length).toBe(1);
+    expect(JSON.stringify(await calls(page, "session_sleep"))).toContain("acknowledgeUnknownBackground");
   });
 
   test("opening a sleeping session wakes it (session_wake); a session that is awake is not woken", async ({ page }) => {

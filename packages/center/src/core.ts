@@ -3,7 +3,7 @@
  * center プロセスの中のモジュール（MCP の窓口とは独立）。HTTP への公開は http.ts が担う。
  */
 
-import { terminalAutoRepliesOf } from "@agent-hand/bantou-protocol";
+import { isTerminalAutoReplyOnly, terminalAutoRepliesOf } from "@agent-hand/bantou-protocol";
 
 /** セッションごとのキューの上限（デコード後バイト数の合計）。 */
 export const CORE_QUEUE_MAX_BYTES = 8 * 1024 * 1024;
@@ -42,6 +42,8 @@ export interface Core {
    * 停止中（input-lock）は届けない。ただし端末の自動応答の列（protocol の terminalAutoRepliesOf）は通す: 入力の全体が自動応答だけならそのまま、混ざっていれば自動応答の部分だけ。
    */
   userInput(name: string, data: Buffer): UserInputResult;
+  /** 利用者が端末へ打った入力（端末の自動応答だけの物と、停止中に捨てた物は数えない）の通し番号。書きかけの有無の判定に使う。 */
+  userInputCount(name: string): number;
   /** サイズを wrapper へ渡して覚える（最後に送った側が勝つ）。未登録または実行中でなければ false。 */
   resize(name: string, cols: number, rows: number): boolean;
   /** 最後に覚えたサイズ（無ければ null）。次の wrapper 起動の初期値に使う。 */
@@ -65,6 +67,7 @@ interface Queue {
 
 export function createCore(opts: { maxBytes?: number; /** 利用者の入力を止めている session か（input-lock の isLocked）。省略時は止めない。 */ inputLocked?: (name: string) => boolean } = {}): Core {
   const maxBytes = opts.maxBytes ?? CORE_QUEUE_MAX_BYTES;
+  const userCounts = new Map<string, number>();
   const queues = new Map<string, Queue>();
 
   return {
@@ -106,10 +109,12 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       sink.input(data);
       return true;
     },
+    userInputCount: (name) => userCounts.get(name) ?? 0,
     userInput(name, data) {
       const sink = queues.get(name)?.sink;
       if (!sink) return "not_running";
       if (!opts.inputLocked?.(name)) {
+        if (!isTerminalAutoReplyOnly(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
         sink.input(data);
         return "ok";
       }

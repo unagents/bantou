@@ -98,7 +98,7 @@ export interface Resessioner {
    * session を眠らせる依頼（session_sleep の入口）。眠っている・未定義・config 由来の session は sleepNow（引継ぎ無し）へ任せる（今までの扱い）。
    * 動いている session は安全確認を通し、引継ぎを頼む 1 行を入力に貼る。作業中（turn・subagent・background が動いている）を含め、通らなければ Stop を待たず理由つきで投げる（眠らせない。待ちの上限は置かない）。
    */
-  requestSleep(session: string): Promise<SleepRequestResult>;
+  requestSleep(session: string, opts?: { acknowledgeUnknownBackground?: boolean }): Promise<SleepRequestResult>;
   /**
    * 眠っている session を新しい会話で起こす起動の前に呼ぶ: 区切りの行を積み、引継ぎを取り出して起動の指示にする（投げない。取り出せなければその旨の文）。
    * 渡し終えた（released）時に記録へ deliveredAt を書き、スリープの引継ぎの参照を外す。
@@ -413,7 +413,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   };
 
   return {
-    async requestSleep(session) {
+    async requestSleep(session, sleepOpts) {
       cancelled.delete(session);
       const s = deps.info(session);
       // 未定義・config 由来・すでに眠っている session は、今までの扱い（sleep が拒否する / 何もしない）に任せる。引継ぎは頼まない
@@ -437,8 +437,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       }
       // 確認の画面で止まっている claude に依頼の文と Enter を貼ると、画面の既定の選択（終わる）を選んでしまう
       if (deps.startupPending?.(session)) refuse(INPUT_LOCKED_SLEEP_REASON);
-      // 数が分からない時（codex の部品など）は、裏の作業が在る時と同じ扱いで断る（利用者の画面の確かめと同じ）
-      if (s.backgroundKnown === false) refuse("裏の作業が在るか分からないので眠らせられない（数が分かってからもう一度）");
+      // 数が分からない時（codex の部品など）は断る。利用者が画面で承知した時（acknowledgeUnknownBackground）だけ通す（道具・統括からは承知の印が付かない）
+      if (s.backgroundKnown === false && sleepOpts?.acknowledgeUnknownBackground !== true) refuse("裏の作業が在るか分からないので眠らせられない（数が分かってからもう一度）");
       if (s.activity === "working" || s.background.subagents > 0 || s.background.tasks > 0) refuse("作業中は眠らせられない（turn・subagent・background が動いている。終わってから）");
       const mark: Mark = { kind: "sleep", id: "", stored: "memory", phase: "asking", since: now() };
       marks.set(session, mark);
