@@ -17,7 +17,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { digest8 as digest8With, makeEventId as makeEventIdWith, MEMORY_BODY_MAX, redactReason } from "./memory.js";
 import type { SessionInfo, SleepHandoffRef } from "./sessions.js";
-import { CLAUDE_WORDING, type AgentWording } from "./agents/wording.js";
+import { DEFAULT_WORDING } from "./agents/registry.js";
+import type { AgentWording } from "./agents/wording.js";
 import { wordingFor } from "./agents/registry.js";
 import type { Logger } from "./log.js";
 import { canPassPromptAsArg } from "./startup-prompt.js";
@@ -35,7 +36,7 @@ export const ASKING_STALE_MS = 5 * 60_000;
 export const WAKE_DIVIDER = "\r\n\u001b[2m──────── スリープから起こした: ここから新しい session。上は以前のやり取り（表示のみ） ────────\u001b[0m\r\n";
 
 /** requestSleep が session の入力に貼る 1 行（引継ぎを書いて既存の session_resession で渡し、turn を終える）。 */
-export const sleepAskText = (w: AgentWording = CLAUDE_WORDING): string =>
+export const sleepAskText = (w: AgentWording = DEFAULT_WORDING): string =>
   `[bantou] スリープの依頼。引継ぎ（仕掛かり・止まっている事・次の一手 / 決定と番号つきの未決 / 今の窓口）を書き、道具 session_resession（${w.tool("bantou", "session_resession")}）で渡す。渡したら「眠る」と短く言って turn を終える。center がこの session を止める（新しい会話はすぐには起動しない。起こした時に引継ぎが最初の入力で渡る）。新しい作業を始めない。`;
 export const SLEEP_ASK_TEXT = sleepAskText();
 

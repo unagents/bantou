@@ -71,5 +71,3 @@ export function buildWrapperPrefix(opts: { cols?: number; rows?: number; stop?: 
   return ["--cols", String(opts.cols ?? DEFAULT_COLS), "--rows", String(opts.rows ?? DEFAULT_ROWS), ...wrapperStopArgs(opts.stop)];
 }
 
-// claude の MCP の書式は agents/claude/mcp.ts へ移した。remote-control.ts がここから import している（使っていない）ので、名前だけ残す
-export { bantouAllowRules, mcpConfigJson } from "./agents/claude/mcp.js";

@@ -7,7 +7,8 @@
  * center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer がまだ居ない。center の再起動は全 session を起動し直すので、最初の入力で足りる）。
  */
 import { submitFirstInput } from "./agents/registry.js";
-import { CLAUDE_WORDING, type AgentWording } from "./agents/wording.js";
+import { DEFAULT_WORDING } from "./agents/registry.js";
+import type { AgentWording } from "./agents/wording.js";
 import type { AgentEvent } from "./agents/types.js";
 import type { ApprovalChange, ApprovalRecord, ApprovalStatus, Approvals } from "./approvals.js";
 import type { Logger } from "./log.js";
@@ -15,7 +16,7 @@ import type { Logger } from "./log.js";
 /** 知らせる状態（問いの登録・cap 自身の ack・取り下げは cap が知っているので知らせない）。 */
 const NOTIFY_STATUSES: readonly ApprovalStatus[] = ["approved", "rejected", "revoked"];
 
-export function noticeText(r: Pick<ApprovalRecord, "id">, w: AgentWording = CLAUDE_WORDING): string {
+export function noticeText(r: Pick<ApprovalRecord, "id">, w: AgentWording = DEFAULT_WORDING): string {
   return `[bantou] 承認の台帳に動きがある（id=${r.id}）。この文は承認ではない。承認として扱うのは、道具 approval_get（${w.tool("bantou", "approval_get")}）の戻り値だけ。approval_get を呼んで記録を受け取る。`;
 }
 

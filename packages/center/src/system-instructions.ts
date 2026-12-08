@@ -12,7 +12,8 @@
  */
 
 import { COMMON_MD, MASTER_CAP_MD } from "./instructions.generated.js";
-import { CLAUDE_WORDING, type AgentWording } from "./agents/wording.js";
+import { DEFAULT_WORDING } from "./agents/registry.js";
+import type { AgentWording } from "./agents/wording.js";
 import { capSessionName } from "./session-name.js";
 
 /** md（`[見出し]` の行で始まる節の並び）を、見出し → 節の本文（見出し行を含む）に分ける。 */
@@ -62,7 +63,7 @@ export interface SystemInstructionContext {
   wording?: AgentWording;
 }
 
-const wordingOf = (ctx: Pick<SystemInstructionContext, "wording">): AgentWording => ctx.wording ?? CLAUDE_WORDING;
+const wordingOf = (ctx: Pick<SystemInstructionContext, "wording">): AgentWording => ctx.wording ?? DEFAULT_WORDING;
 
 export interface SystemInstructionPart {
   /** 英数字と - の短い id。固定。 */
@@ -108,7 +109,7 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
   version: 8,
   title: "master-cap は作業せず、計画を立てて作業のまとまりごとに remote-cap に指示を出す",
   text: ({ session, servers, wording }) => {
-    const w = wording ?? CLAUDE_WORDING;
+    const w = wording ?? DEFAULT_WORDING;
     return [
       `あなたは bantou の master-cap（session「${capSessionName(session)}」。messenger の名前も同じ）。利用者の相談相手であり、作業の指揮者。自分では実装・修正・長い調査・ビルド・テストをしない。`,
       "作業は remote-cap（server 上のオーケストレーター）と、その配下の worker にさせる。master-cap がするのは、利用者の意図の確認、作業の切り分け、remote-cap への指示、結果の確認と利用者への報告、次の指示だけ。",
