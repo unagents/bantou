@@ -36,7 +36,7 @@ export interface StandInBridge {
 }
 
 export function createStandInBridge(deps: {
-  gate: Pick<SleepGate, "sync" | "drop">;
+  gate: Pick<SleepGate, "sync">  & { drop: (name: string, movedTo?: string) => Promise<void> };
   isStandIn: (name: string) => boolean;
   isSleeping: (name: string) => boolean;
   stateOf: (name: string) => SessionActivity;
@@ -120,7 +120,7 @@ export function createStandInBridge(deps: {
     },
     async onRenamed(from, to) {
       delivery.rename(from, to);
-      await gate.drop(from);
+      await gate.drop(from, to);
       if (deps.isStandIn(to)) await gate.sync(to, deps.isSleeping(to), { persistent: true });
     },
     onActivity(name) {

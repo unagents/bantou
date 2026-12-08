@@ -43,6 +43,9 @@ export interface CodexMcpResult {
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** env = 子に渡る環境変数（secretEnv と親の env を合わせた物）。 */
+/** codex が bantou の MCP の起動を待つ秒数。 */
+export const MCP_STARTUP_TIMEOUT_SEC = 60;
+
 export function toCodexMcp(mcp: Record<string, McpServerDef>, env: Record<string, string | undefined>): CodexMcpResult {
   const out: CodexMcpResult = { servers: [], env: {}, skipped: [] };
   let n = 0;
@@ -137,7 +140,8 @@ export function toCodexMcp(mcp: Record<string, McpServerDef>, env: Record<string
       skip(bad);
       continue;
     }
-    const fields: [string, string][] = [["url", tomlString(def.url)]];
+    // codex の MCP の起動の待ち（既定 30 秒）は、重い host で足りなかった（接続が間に合わず道具が消えた）。60 秒にする
+    const fields: [string, string][] = [["url", tomlString(def.url)], ["startup_timeout_sec", String(MCP_STARTUP_TIMEOUT_SEC)]];
     if (bearer) fields.push(["bearer_token_env_var", tomlString(bearer)]);
     if (envHeaders.length) fields.push(["env_http_headers", tomlTable(envHeaders, true)]);
     if (plain.length) fields.push(["http_headers", tomlTable(plain, true)]);

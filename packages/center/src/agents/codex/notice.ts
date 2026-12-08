@@ -45,7 +45,7 @@ export function codexSendText(text: string, state: SessionActivity): SendDecisio
 
 export interface CodexNoticeDeps {
   /** `codex queue` を走らせる（CODEX_HOME は home.env で渡す）。投げたら失敗として扱う。 */
-  runQueue(args: string[], env: Record<string, string>): Promise<{ code: number }>;
+  runQueue(args: string[], env: Record<string, string>): Promise<{ code: number; unknown?: true }>;
   /** この文の利用者の発言が会話の記録に出たら true。timeoutMs までに出なければ false。記録の読み手が実装する。 */
   confirm(input: { conversationId: string; text: string; timeoutMs: number; /** begin が返した印。これより後に出た行だけを見る（同じ文が前にも在る時の取り違えを避ける）。 */ since?: number }): Promise<boolean>;
   /** 入れる前に呼ぶ。記録に今ある同じ文の数を数えて印にする（confirm の since）。記録の読み手が実装する。 */
@@ -116,6 +116,7 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
         await session.write({ steps: [enter] });
       } else {
         const r = await deps.runQueue(["queue", "--thread", conversationId as string, "--message", text], input.home.env);
+        if (r.unknown) return { queued: false, reason: `queue-unknown-${r.code}`, unknown: true };
         if (r.code !== 0) return { queued: false, reason: `queue-exit-${r.code}` };
       }
       const idOf = async (ms: number): Promise<string | undefined> => conversationId ?? (await session.awaitConversationId?.(ms));

@@ -31,7 +31,9 @@ export const RECHECK_INTERVAL_MS = 5_000;
 /** 記録に本文が出るまでの遅れの上限（実測 1.6 秒）に余裕を足した時間。この間は「記録に無い」と判断しない。 */
 export const RECORD_LAG_MS = 3_000;
 /** 中断の後の queue の物を動かすために端末へ送る 1 行。 */
-export const NUDGE_TEXT = "[bantou] 列に在る知らせを処理する";
+export const NUDGE_TEXT = "[bantou] 利用者が直前の作業を中断した。中断した作業は再開しない。列に在る知らせだけを処理する";
+/** 中断の後に端末から渡す message の前に付ける文（中断した作業を model がもう一度実行しないように）。届いた事の照合は付けた後の文で行う。 */
+export const ABORT_PREFIX = "（利用者が直前の作業を中断した。中断した作業は再開しない。次の message だけを処理する）\n";
 
 export interface InboundNotice {
   from: string;
@@ -183,6 +185,17 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       return undefined;
     }
   };
+  /** 渡し直しの回数を数える。上限を超えたら止めて預かる（どの道でも効く）。 */
+  const bumpResend = (u: Unit, session: string): void => {
+    u.resends++;
+    if (u.resends > MAX_RESENDS) {
+      u.parked = true;
+      if (!u.logged) {
+        u.logged = true;
+        log(`知らせが記録に出ない。入れ直しを${MAX_RESENDS}回尽くした。預かって、起き直した時にまた試す: session=${session} id=${u.id}`);
+      }
+    }
+  };
   const toHeld = (u: Unit, why: string, session: string): void => {
     u.status = "held";
     delete u.route;
@@ -192,15 +205,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     delete u.sentText;
     u.restored = false;
     u.nudged = false;
-    u.resends++;
     u.resent = true;
-    if (u.resends > MAX_RESENDS) {
-      u.parked = true;
-      if (!u.logged) {
-        u.logged = true;
-        log(`知らせが記録に出ない。入れ直しを${MAX_RESENDS}回尽くした。預かって、起き直した時にまた試す: session=${session} id=${u.id}`);
-      }
-    }
+    bumpResend(u, session);
     log(`渡した知らせを預かりに戻す（${why}）: session=${session} id=${u.id}`);
   };
 
@@ -318,7 +324,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       s.units = s.units.filter((u) => !batch.includes(u));
       s.units.splice(at, 0, unit);
     }
-    const sentText = unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text;
+    // 中断の後に端末から渡す時だけ、中断した作業を再開しない旨を前に付ける（最初の turn の前・中断の無い時は付けない）
+    const abortNote = route === "terminal" && p.afterAbort && p.firstTurnStarted ? ABORT_PREFIX : "";
+    const sentText = `${abortNote}${unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text}`;
     const convNow = p.conversationId;
     let since: number | undefined;
     if (deps.begin) {
@@ -348,10 +356,10 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     unit.nudged = false;
     save(session);
     log(`渡す: session=${session} id=${unit.id} route=${route}${unit.resent ? " 再送" : ""}`);
-    const r = await deps.enqueue(session, unit.sentText, { route }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
+    const r: NoticeResult = await deps.enqueue(session, unit.sentText, { route }).catch((e: unknown): NoticeResult => ({ queued: false, reason: e instanceof Error ? e.message : String(e) }));
     if (gone(session, s)) return;
-    if (!r.queued && !unit.transient && /timeout|timed out/i.test(r.reason)) {
-      // 時間切れ: 入っているかもしれない。held に戻さず handed のまま記録で確かめる（戻すと、入っていた時に 2 回処理される）
+    if (!r.queued && !unit.transient && r.unknown) {
+      // 入ったか分からない（時間切れ・signal）: 入っているかもしれない。held に戻さず handed のまま記録で確かめる（戻すと、入っていた時に 2 回処理される）
       log(`会話へ入れた結果が分からない（時間切れ。記録で確かめる）: session=${session} id=${unit.id}`);
       s.idleSince = null;
     } else if (!r.queued) {
@@ -361,6 +369,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       delete unit.conversationId;
       delete unit.sentText;
       delete unit.since;
+      if (!unit.transient && r.reason.startsWith("queue-exit-")) bumpResend(unit, session); // 入っていないと言える失敗だけ数える（作業中などの待ちは数えない）
       if (unit.transient) {
         // すぐ満ちる理由は保って次に渡す。利用者が動かないと満ちない理由（書きかけ・選択・許可）は、すぐ理由を返して外す
         if (!TRANSIENT_RETRY_REASONS.has(r.reason)) dropTransient(s, unit, session, r.reason);
