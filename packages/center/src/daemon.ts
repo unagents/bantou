@@ -48,7 +48,7 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
-import type { PeerMark, TakenMessage } from "./server-link.js";
+import { createUnreadHandoff } from "./unread-handoff.js";
 import { createProcessStandInClient } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
@@ -181,6 +181,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
   const resessionPending = (name: string): boolean => resession.pending(name);
   const restartCheck = createRestartChecker({ resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
+  // 止める直前の未読の引き取りと受け渡し（gate は sessions の後に作るので、呼ばれる時に参照する）
+  const handoff = createUnreadHandoff({ link, gate: () => sleepGate, peerName: capSessionName });
   const sessions = createSessionManager({
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     config,
@@ -229,19 +231,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     peerPresent: (name) => link.hasPeer(capSessionName(name)),
     // 止める直前の未読を引き取って file に残し、止めた後に次の claude へ渡す（broker は登録が外れると未確認の message を消す）
     // 渡す先の名前の印も止める前に控える（restartFresh は同じ名前。止めた claude の古い登録へ送って消さない）
-    takeUnread: async (name, to) => {
-      const msgs = await link.takeUnread(capSessionName(name));
-      if (msgs.length === 0) return [];
-      await sleepGate.adopt(to, msgs, { deliver: false });
-      const mark = (await link.peerMarkOf(capSessionName(to))) ?? undefined;
-      return [{ msgs, mark }];
-    },
-    deliverKept: async (to, taken) => {
-      for (const t of taken as { msgs: TakenMessage[]; mark?: PeerMark }[]) await sleepGate.deliverKept(to, t.msgs, t.mark);
-    },
-    undoTaken: (to, taken) => {
-      for (const t of taken as { msgs: TakenMessage[] }[]) sleepGate.unadopt(to, t.msgs);
-    },
+    takeUnread: (name, to) => handoff.takeUnread(name, to),
+    deliverKept: (to, taken) => handoff.deliverKept(to, taken),
+    undoTaken: (to, taken) => handoff.undoTaken(to, taken),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
     wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
     log,
@@ -377,7 +369,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     try {
       // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
       remotes.close();
-      await Promise.all(sessions.list().filter((x) => !x.sleeping).map(async (x) => sleepGate.adopt(x.name, await link.takeUnread(capSessionName(x.name), 1_000), { deliver: false }).catch(() => {})));
+      // 身代わりが常に受ける session（codex 等）は除く（身代わりが受けた物は身代わりの側で預かる）
+      await handoff.keepOnClose(sessions.list().filter((x) => !x.sleeping && x.capabilities?.messenger !== "stand-in").map((x) => x.name));
       coordChild?.stop();
       claudeUsage.stop();
       memoryEvents.close();

@@ -1,0 +1,41 @@
+/**
+ * claude を止める時（改名・スリープ・リセッション・center の終了）の未読の引き取りと受け渡しの配線。
+ * broker は登録が外れると、その登録宛ての未確認の message を消す。止める直前に引き取って（ack はしない）file に残し、止めた後に次の claude へ渡す。
+ * daemon と、通しの test が同じ配線を使う。
+ */
+import type { PeerMark, ServerLink, TakenMessage } from "./server-link.js";
+import type { SleepGate } from "./sleep-gate.js";
+
+interface Taken {
+  msgs: TakenMessage[];
+  mark?: PeerMark;
+}
+
+export function createUnreadHandoff(deps: {
+  link: Pick<ServerLink, "takeUnread" | "peerMarkOf">;
+  /** gate は sessions の後に作るので、呼ばれる時に参照する。 */
+  gate: () => Pick<SleepGate, "adopt" | "deliverKept" | "unadopt">;
+  peerName: (name: string) => string;
+}) {
+  const { link, gate, peerName } = deps;
+  return {
+    /** 止める直前: name の登録宛ての未読を引き取り、to の file に残す。渡す先の名前の印も止める前に控える（restartFresh は同じ名前。止めた claude の古い登録へ送って消さない）。 */
+    takeUnread: async (name: string, to: string): Promise<unknown[]> => {
+      const msgs = await link.takeUnread(peerName(name));
+      if (msgs.length === 0) return [];
+      await gate().adopt(to, msgs, { deliver: false });
+      const mark = (await link.peerMarkOf(peerName(to))) ?? undefined;
+      return [{ msgs, mark } satisfies Taken];
+    },
+    deliverKept: async (to: string, taken: unknown[]): Promise<void> => {
+      for (const t of taken as Taken[]) await gate().deliverKept(to, t.msgs, t.mark);
+    },
+    undoTaken: (to: string, taken: unknown[]): void => {
+      for (const t of taken as Taken[]) gate().unadopt(to, t.msgs);
+    },
+    /** center の終了: 起きている session の未読を file に残すだけ（次の起動の restoreStored が渡す）。 */
+    keepOnClose: async (names: string[], timeoutMs = 1_000): Promise<void> => {
+      await Promise.all(names.map(async (n) => gate().adopt(n, await link.takeUnread(peerName(n), timeoutMs), { deliver: false }).catch(() => {})));
+    },
+  };
+}
