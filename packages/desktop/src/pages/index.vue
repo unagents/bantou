@@ -206,23 +206,26 @@ watch(modalOpen, (v) => {
                 :data-name="g.name"
                 :aria-current="g.name === selectedName ? 'true' : undefined"
                 class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm hover:bg-cork-elevated"
-                :class="g.name === selectedName ? 'bg-cork-elevated font-semibold' : ''"
+                :class="[g.name === selectedName ? 'bg-cork-elevated font-semibold' : '', g.agentText || g.unusable ? 'flex-wrap gap-y-1' : '']"
                 @click="openSession(g.name)"
               >
                 <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
                 <span class="truncate">{{ g.name }}</span>
-                <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
-                <UBadge
-                  v-if="g.unusable"
-                  color="warning"
-                  variant="subtle"
-                  size="sm"
-                  label="使えない"
-                  class="shrink-0"
-                  :title="g.unusable"
-                  :aria-label="`使えない: ${g.unusable}`"
-                  data-testid="side-unusable"
-                />
+                <!-- 札は 2 段目（名前を先に読ませる）。claude だけの行には出ない -->
+                <span v-if="g.agentText || g.unusable" class="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-6" data-testid="side-row-badges">
+                  <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
+                  <UBadge
+                    v-if="g.unusable"
+                    color="warning"
+                    variant="subtle"
+                    size="sm"
+                    label="使えない"
+                    class="shrink-0"
+                    :title="g.unusable"
+                    :aria-label="`使えない: ${g.unusable}`"
+                    data-testid="side-unusable"
+                  />
+                </span>
                 <UIcon
                   v-if="g.instructions"
                   name="i-lucide-scroll-text"

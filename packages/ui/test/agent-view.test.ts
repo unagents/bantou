@@ -27,7 +27,7 @@ describe("agent view", () => {
     assert.equal(agentUnusable({ agent: "codex", capabilities: null, lastError: null }), "この center では使えないエージェント");
     assert.equal(agentUnusable({ agent: "codex", capabilities: caps, lastError: null }), null);
     assert.equal(agentMarkText({ agent: "codex", capabilities: caps }), "Codex");
-    assert.equal(agentMarkText({ agent: "codex", capabilities: null }), "codex");
+    assert.equal(agentMarkText({ agent: "codex", capabilities: null }), "Codex");
   });
   test("the tooltip tells when background runs cannot be counted", () => {
     assert.ok(agentTip({ agent: "codex", capabilities: caps }).includes("裏の作業の数は分かりません"));

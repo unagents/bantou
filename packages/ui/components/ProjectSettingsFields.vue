@@ -98,7 +98,8 @@ async function pickAdd() {
   <div class="flex flex-col gap-4">
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-instructions`">
       <h3 class="text-sm font-semibold">追加指示</h3>
-      <p class="text-cork-muted text-xs">master-cap の system prompt に追記する文（--append-system-prompt）。空なら付けない</p>
+      <p v-if="frozen" class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-help`">この session への追加の指示。空なら付けない</p>
+      <p v-else class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-help`">master-cap の system prompt に追記する文（--append-system-prompt）。空なら付けない</p>
       <UTextarea
         v-model="draft.instructions"
         :rows="rows ?? 8"
@@ -113,8 +114,8 @@ async function pickAdd() {
     </section>
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-add-dirs`">
       <h3 class="text-sm font-semibold">参照フォルダ</h3>
-      <p class="text-cork-muted text-xs">
-        master-cap が自分のフォルダ以外に読み書きしてよいフォルダ（1 行 1 つ{{ props.canPick ? '。行をクリックでフォルダ選択ダイアログを開いて変更' : '、center のホスト上の絶対パス' }}）。中の .claude の skill・command・agent も使えるようになる（skill は shell の command を実行できるので、信頼できるフォルダだけを足す）。空なら付けない
+      <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-add-dirs-help`">
+        master-cap が自分のフォルダ以外に読み書きしてよいフォルダ（1 行 1 つ{{ props.canPick ? '。行をクリックでフォルダ選択ダイアログを開いて変更' : '、center のホスト上の絶対パス' }}）。<template v-if="!frozen">中の .claude の skill・command・agent も使えるようになる（skill は shell の command を実行できるので、信頼できるフォルダだけを足す）。</template>空なら付けない
       </p>
       <div v-for="(d, i) in draft.addDirs" :key="i" class="flex gap-2" :data-testid="`${idPrefix}-add-dir-row`">
         <PathField

@@ -171,7 +171,7 @@ test.describe("agents: a session this center cannot run (5.2 / 3)", () => {
     const row = sideRow(page, "cx-x");
     await expect(row.getByTestId("side-unusable")).toHaveText("使えない");
     await expect(row.getByTestId("side-unusable")).toHaveAttribute("title", NOT_INSTALLED);
-    await expect(row.getByTestId("agent-mark")).toHaveText("codex");
+    await expect(row.getByTestId("agent-mark")).toHaveText("Codex");
     const wakes = () => withMock(page, (m) => m.calls.filter((c) => c.cmd === "session_wake").length);
     await row.click();
     await expect(page.getByTestId("session-unusable")).toBeVisible();
