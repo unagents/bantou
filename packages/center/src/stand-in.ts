@@ -6,11 +6,11 @@
  * 子は `bantou-center stand-in --name <peer 名>`。peer を登録し、届いた message を 1 行の JSON で stdout に出す。
  * 親（center）の終了（stdin が閉じる）・SIGTERM で peer を外して終わる。
  */
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createBrokerClient, createMessengerClient, loadConfig, resolveBroker } from "@unagents/messenger-client";
 import { brokerOptions, type LinkClient, type LinkInbound, type LinkPeer } from "./server-link.js";
 import type { Logger } from "./log.js";
@@ -140,17 +140,33 @@ export interface ChildRecord {
   pid: number;
   brokerUrl?: string;
   startedAt: number;
-  /** /proc/<pid>/stat の起動の時刻（pid の使い回しを見分ける。読めない OS では無い）。 */
+  /** process の起動の時刻（/proc/<pid>/stat、無い OS では ps の lstart。pid の使い回しを見分ける。読めなければ無い）。 */
   procStart?: string;
 }
-/** process の起動の時刻（Linux の /proc。読めなければ undefined）。 */
+/** process の起動の時刻（Linux は /proc、無い OS（macOS）は ps の lstart。読めなければ undefined）。 */
 export function procStart(pid: number): string | undefined {
+  return procStartReader(pid);
+}
+function readProcStart(pid: number): string | undefined {
   try {
     const s = readFileSync(`/proc/${pid}/stat`, "utf8");
     return s.slice(s.lastIndexOf(")") + 2).split(" ")[19];
   } catch {
+    /* /proc が無い（macOS）か、pid が無い */
+  }
+  if (existsSync("/proc/self/stat")) return undefined;
+  try {
+    // locale に依らない形（LC_ALL=C）。pid が無ければ空か失敗
+    const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { env: { PATH: process.env.PATH ?? "/bin:/usr/bin", LC_ALL: "C" }, encoding: "utf8", timeout: 2_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return out ? `ps:${out.replace(/\s+/g, " ")}` : undefined;
+  } catch {
     return undefined;
   }
+}
+let procStartReader: (pid: number) => string | undefined = readProcStart;
+/** 起動の時刻を読む所を差し替える（test 用。undefined で元に戻す）。 */
+export function setProcStartReader(f?: (pid: number) => string | undefined): void {
+  procStartReader = f ?? readProcStart;
 }
 export function writeChildRecord(dir: string, r: ChildRecord): void {
   try {
@@ -192,16 +208,20 @@ export function removeChildRecord(dir: string, pid?: number): void {
     /* 無ければよい */
   }
 }
-/** 記録の子が生きているか（pid が在り、起動の時刻が記録と同じ）。 */
-export function childAlive(r: ChildRecord): boolean {
+/** 記録の子の様子。dead: pid が無いか、起動の時刻が違う（使い回し）。alive: 起動の時刻が同じ。unknown: pid は在るが、起動の時刻を比べられない。 */
+export function childState(r: ChildRecord): "alive" | "dead" | "unknown" {
   try {
     process.kill(r.pid, 0);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
+    if ((e as NodeJS.ErrnoException).code !== "EPERM") return "dead";
   }
   const now = procStart(r.pid);
-  // 起動の時刻を比べられる時は比べる（違えば、pid が別の process に使い回されている）
-  return r.procStart === undefined || now === undefined || now === r.procStart;
+  if (r.procStart === undefined || now === undefined) return "unknown";
+  return now === r.procStart ? "alive" : "dead";
+}
+/** 記録の子が生きているか（pid が在り、起動の時刻が記録と同じか、比べられない）。 */
+export function childAlive(r: ChildRecord): boolean {
+  return childState(r) !== "dead";
 }
 
 type ReclaimOpts = { env?: NodeJS.ProcessEnv; brokerUrl?: string; log: (l: string) => void };
@@ -239,8 +259,23 @@ export async function adoptOrphanChild(dir: string, o: ReclaimOpts & { waitMs?: 
   const r = readChildRecord(dir, o.log);
   if (!r || r.pid === o.ownPid) return "none";
   for (const end = Date.now() + (o.waitMs ?? ORPHAN_WAIT_MS); childAlive(r) && Date.now() < end; ) await new Promise((res) => setTimeout(res, 100));
-  if (childAlive(r)) {
+  const state = childState(r);
+  if (state === "alive") {
     o.log(`前の身代わりの子がまだ生きている（登録は外さない）: pid=${r.pid} id=${r.id}`);
+    return "alive";
+  }
+  if (state === "unknown") {
+    // pid は在るが、前の子か別の process か見分けられない: 登録は外さず、未読だけ控えに引き取る（鍵の file 名なので、生きている子が同じ物を書いても 1 件）
+    try {
+      const { msgs } = await takeUnread(r.id, { ...o, brokerUrl: o.brokerUrl ?? r.brokerUrl });
+      for (const m of msgs) {
+        const { id, ...message } = m;
+        spoolWrite(dir, id, message, o.log);
+      }
+      o.log(`前の身代わりの子か見分けられない（登録は外さない）。未読 ${msgs.length} 件を引き取った: pid=${r.pid} id=${r.id}`);
+    } catch (e) {
+      o.log(`前の身代わりの子の未読を引き取れない: id=${r.id} ${e instanceof Error ? e.message : String(e)}`);
+    }
     return "alive";
   }
   try {
