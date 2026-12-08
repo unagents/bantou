@@ -240,7 +240,14 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
   const enterAts = new Map<string, number>();
   const inputAts = new Map<string, number>();
   const queues = new Map<string, Queue>();
-  const holds = new Map<string, { buf: Buffer[] }>();
+  const holds = new Map<string, { buf: Buffer[]; sink: CoreSink }>();
+  // 端末が替わった（切断・停止・繋ぎ直し）時は、溜めた打鍵を捨てる（次の端末・次の session へ流さない）
+  const dropHold = (name: string): void => {
+    const h = holds.get(name);
+    if (!h) return;
+    h.buf.splice(0);
+    holds.delete(name);
+  };
   const deliverUser = (name: string, sink: CoreSink, data: Buffer, activity?: SessionActivity): void => {
     if (!isTerminalAutoReplyOnly(data) && addsText(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
     if (!isTerminalAutoReplyOnly(data)) {
@@ -263,6 +270,7 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
     remove(name) {
       const q = queues.get(name);
       if (!q) return;
+      dropHold(name);
       queues.delete(name);
       q.sink = null;
       for (const l of [...q.listeners]) l({ type: "end" });
@@ -281,10 +289,12 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
     },
     attach(name, sink) {
       const q = queues.get(name);
+      if (q && q.sink !== sink) dropHold(name);
       if (q) q.sink = sink;
     },
     detach(name) {
       const q = queues.get(name);
+      dropHold(name);
       if (q) q.sink = null;
     },
     running: (name) => queues.get(name)?.sink != null,
@@ -372,8 +382,9 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       return () => void q.listeners.delete(listener);
     },
     holdUserInput(name, maxMs) {
-      if (!queues.get(name)?.sink || holds.has(name)) return null;
-      const h = { buf: [] as Buffer[] };
+      const sink0 = queues.get(name)?.sink;
+      if (!sink0 || holds.has(name)) return null;
+      const h = { buf: [] as Buffer[], sink: sink0 };
       holds.set(name, h);
       let done = false;
       let expired = false;
@@ -386,7 +397,8 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
         if (o.dropAll) return { dropped: buf.length };
         for (const data of buf) {
           const sink = queues.get(name)?.sink;
-          if (!sink) return { dropped: 0 };
+          // 溜め始めた時の端末でなければ流さない（次の session へ流さない）
+          if (!sink || sink !== h.sink) return { dropped: 0 };
           deliverUser(name, sink, data, o.afterEnter ? "working" : undefined);
         }
         return { dropped: 0 };
