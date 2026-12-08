@@ -344,10 +344,7 @@ test("subscription terminalOutput: 未登録の session は NOT_FOUND（/output 
   }
 });
 
-// bun では、SSE が開いたままだと http の closeAllConnections が接続を閉じず、h.close() が client の切断まで返らない
-// （直す前の develop でも同じ。購読の漏れとは別の、bun の node:http 互換層の挙動）。切断・再接続の繰り返しは
-// graphql-subscription-leak.test.ts が bun でも確かめる。
-test("subscription: 切断・再接続を繰り返しても購読が溜まらない。server を閉じる時にも残らない", { skip: typeof (globalThis as { Bun?: unknown }).Bun !== "undefined" && "bun: closeAllConnections が開いた SSE を閉じない" }, async () => {
+test("subscription: 切断・再接続を繰り返しても購読が溜まらない。server を閉じる時にも残らない", async () => {
   const { h, core, events, active, url } = await boot();
   core.register("t");
   for (let i = 0; i < 5; i++) {
@@ -366,6 +363,44 @@ test("subscription: 切断・再接続を繰り返しても購読が溜まらな
   await until(() => active.messages === 0, "server 終了で外れる");
   events.publishMessage({ session: "a", text: "late", at: "x" }); // 外れた購読に届いても落ちない
 });
+
+// center の終了（daemon の shutdown）は h.close() を待つ。返らないと約 10 秒の強制終了（exit 1）になる。本番の center は bun なので test:bun でも流す
+for (const [label, path, query] of [
+  ["GET /events", "/events", null],
+  ["GET /sessions/<n>/output", "/sessions/t/output", null],
+  ["subscription sessionsChanged", "/graphql", "subscription{sessionsChanged{name}}"],
+  ["subscription terminalOutput", "/graphql", 'subscription{terminalOutput(session:"t"){type}}'],
+] as const) {
+  test(`close: client が ${label} を開いたままでも、接続を切ってすぐ返る`, async () => {
+    const { h, core, active, url } = await boot();
+    core.register("t");
+    const ac = new AbortController();
+    const res = await fetch(url.replace("/graphql", path), {
+      ...(query ? { method: "POST", body: JSON.stringify({ query }) } : {}),
+      headers: { ...AUTH, accept: "text/event-stream", ...(query ? { "content-type": "application/json" } : {}) },
+      signal: ac.signal,
+    });
+    assert.equal(res.status, 200);
+    const subscribed = () => active.core + active.events + active.messages;
+    await until(() => subscribed() > 0, "購読が張られる");
+    // client は自分からは切らない。stream の終わり（正常でも切断の error でも）は server が切った時だけ来る
+    const reader = res.body!.getReader();
+    const ended = (async () => {
+      while (!(await reader.read()).done);
+    })().catch(() => {});
+    const within = (p: Promise<unknown>) => {
+      let timer: NodeJS.Timeout | undefined;
+      return Promise.race([p.then(() => true), new Promise<boolean>((r) => (timer = setTimeout(() => r(false), 3000)))]).finally(() => clearTimeout(timer));
+    };
+    try {
+      assert.equal(await within(h.close()), true, "close が返る");
+      assert.equal(await within(ended), true, "client の stream が終わる");
+      await until(() => subscribed() === 0, "購読が外れる");
+    } finally {
+      ac.abort();
+    }
+  });
+}
 
 test("subscription: 既存の /events・/sessions/<n>/output の SSE は並べて動く（変わらない）", async () => {
   const { h, core, events, url } = await boot();
