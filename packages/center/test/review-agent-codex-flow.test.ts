@@ -97,7 +97,7 @@ test("B2: claude だけの host は agent-sessions.json を作らず、sessions.
   assert.deepEqual(Object.keys((JSON.parse(await t.raw("sessions.json")) as SavedSession[])[0]).sort(), ["createdAt", "name", "path", "permissionMode"]);
 });
 
-test("B4/再現: codex の実行 file が無くなった host で、記録だけの codex の session を消す・改名できる", { todo: "未修正（設計が要る）: 使えない agent の session の delete / rename が「未定義」で断られる" }, async () => {
+test("B4/再現: codex の実行 file が無くなった host で、記録だけの codex の session を消す・改名できる", async () => {
   setCodexProbeForTest(DOWN);
   const t = setup("r5");
   await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
@@ -107,9 +107,27 @@ test("B4/再現: codex の実行 file が無くなった host で、記録だけ
   try {
     await t.mgr.restore();
     assert.ok(t.mgr.list().find((s) => s.name === "cx")?.lastError, "一覧には理由つきで出る");
+    await assert.rejects(t.mgr.update({ name: "cx", newName: "cy" }), /使えないエージェント/);
     await t.mgr.delete("cx");
     assert.equal(t.mgr.list().length, 0);
+    assert.deepEqual(JSON.parse(await t.raw("agent-sessions.json")), [], "記録からも消える");
   } finally {
     process.env.PATH = saved;
   }
+});
+
+test("リセッションの起動が失敗して元の会話で起こし直す時は、捨てる前の会話の id を指す", async () => {
+  setCodexProbeForTest({ ok: true, path: "codex", source: "test" });
+  const t = setup("r6");
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex", conversationId: "OLD" })])}\n`);
+  await t.mgr.restore();
+  const orig = t.sup.start;
+  t.sup.start = async (n: string, o?: { resume?: boolean }) => {
+    if (!o?.resume) throw new Error("起動失敗");
+    return orig(n, o);
+  };
+  await assert.rejects(t.mgr.restartFresh("cx"), /起動失敗/);
+  const last = t.opts.at(-1)!.o as { resume?: boolean; conversationId?: string };
+  assert.equal(last.resume, true);
+  assert.equal(last.conversationId, "OLD");
 });

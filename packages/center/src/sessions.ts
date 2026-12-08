@@ -766,6 +766,8 @@ export function createSessionManager(opts: {
   const savedOrThrow = (name: string): SavedSession => {
     const rec = saved.get(name);
     if (rec) return rec;
+    const fr = foreign.get(name);
+    if (fr) throw new Error(`使えないエージェントの session のため変更できない（消すだけ可能）: ${name} ${foreignInfo(fr).lastError ?? ""}`.trim());
     const known = supervisor.list().some((s) => s.project === name);
     throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
   };
@@ -1008,6 +1010,8 @@ export function createSessionManager(opts: {
         const { name } = input;
         const rec = saved.get(name);
         if (!rec) {
+          const fr = foreign.get(name);
+          if (fr) throw new Error(`使えないエージェントの session のため変更できない（消すだけ可能）: ${name} ${foreignInfo(fr).lastError ?? ""}`.trim());
           const known = supervisor.list().some((s) => s.project === name);
           throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
         }
@@ -1123,6 +1127,26 @@ export function createSessionManager(opts: {
     delete: (name) =>
       serial(async () => {
         if (!saved.has(name)) {
+          // 使えないエージェントの session（起動していない。記録だけ）は消せる
+          if (foreign.has(name) && !supervisor.list().some((s) => s.project === name)) {
+            const wasSleeping = foreign.get(name)?.sleeping === true;
+            // agent-sessions.json に在った記録は、全部消えた時も書き直す
+            if (!foreignInMain.has(name)) agentDirty = true;
+            foreign.delete(name);
+            foreignInMain.delete(name);
+            await persist();
+            if (wasSleeping) void notifySleep(name, false);
+            opts.events?.publish({ reason: "deleted", name });
+            log(`session 削除（使えないエージェントの記録）: ${name}`);
+            if (opts.onDeleted) {
+              try {
+                await opts.onDeleted(name);
+              } catch (e) {
+                throw new Error(`session は削除したが、承認の台帳に印を書けない: ${name} ${e instanceof Error ? e.message : String(e)}`);
+              }
+            }
+            return { name, deleted: true as const };
+          }
           const known = supervisor.list().some((s) => s.project === name);
           throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
         }
@@ -1253,6 +1277,8 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
+        // 新しい会話に切り替える前の会話の id（起動に失敗して元の会話へ戻る時に指す）
+        const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
         await supervisor.stop(name);
         // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）
         await waitPeerGone(name);
@@ -1267,7 +1293,7 @@ export function createSessionManager(opts: {
           // 新しい会話で起動できなかった（startWith が入力の停止を解いている）。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
           log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
           try {
-            await supervisor.start(name, { resume: true });
+            await supervisor.start(name, { resume: true, ...(prevConversationId ? { conversationId: prevConversationId } : {}) });
             log(`session 元の会話で再起動した: ${name}`);
           } catch (re) {
             log(`session 元の会話での再起動も失敗（停止のまま。次の起動は --continue で元の会話に戻る）: ${name} ${(re as Error).message}`);
