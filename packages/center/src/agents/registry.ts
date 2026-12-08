@@ -7,6 +7,7 @@ import { log as defaultLog } from "../log.js";
 import { CODEX_WORDING } from "./codex/wording.js";
 import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
+import type { ResolvedClaude } from "./claude/path.js";
 
 export { CLAUDE_CAPABILITIES };
 
@@ -40,9 +41,13 @@ export function setCodexProbeForTest(p: typeof codexProbe): void {
   codexProbe = p;
 }
 
-/** 確かめた codex の実行 file（使えない時は null）。 */
-export function resolvedExecutable(id: AgentId): { path: string; source: string } | null {
-  return id === "codex" && codexProbe.ok ? { path: codexProbe.path, source: codexProbe.source } : null;
+/**
+ * 部品の起動に使う実行 file。claude は渡された物（設定 remoteControl.claude を含む決め方は claude/path.ts のまま）、
+ * 他は確かめた実行 file（無ければ id の名前を PATH 任せにする）。
+ */
+export function executableFor(id: AgentId, claude: ResolvedClaude): { path: string; source: string } {
+  if (id === DEFAULT_AGENT) return claude;
+  return id === "codex" && codexProbe.ok ? { path: codexProbe.path, source: codexProbe.source } : { path: id, source: "PATH" };
 }
 
 /** この版の center が使えるエージェント。codex は実行 file が確かめられた時だけ選べる。 */

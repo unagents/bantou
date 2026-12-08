@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { createAdapters, DEFAULT_AGENT, defaultClaudeExecutable, resolvedExecutable, wordingFor } from "./agents/registry.js";
+import { createAdapters, DEFAULT_AGENT, defaultClaudeExecutable, executableFor, wordingFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
@@ -342,7 +342,7 @@ export function createRemoteControlSupervisor(opts: {
   });
   for (const [id, a] of Object.entries(opts.adapters ?? {})) adapters.set(id, a);
   const adapterOf = (id: AgentId): InteractiveAgentAdapter | undefined => adapters.get(id);
-  const exeOf = (id: AgentId): { path: string; source: string } => opts.executables?.[id] ?? (id === DEFAULT_AGENT ? claude : (resolvedExecutable(id) ?? { path: id, source: "PATH" }));
+  const exeOf = (id: AgentId): { path: string; source: string } => opts.executables?.[id] ?? executableFor(id, claude);
   /** 保存した MCP の接続（部品に渡す物）。取れなければ付けない。 */
   const safeMcp = (name: string, mcpUrl: string | null): SessionMcp | undefined => {
     try {
