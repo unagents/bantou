@@ -1,7 +1,7 @@
 import { GraphQLError } from "graphql";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
-import { listAgents } from "../../agents/registry.js";
+import { listAgents, probeAgents } from "../../agents/registry.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
 import { describeSystemInstructions } from "../../system-instructions.js";
@@ -29,7 +29,10 @@ export const queryResolvers: Record<string, Resolver> = {
   // session_list。reachable / reason は「desktop が center に聞けたか」の印で、GraphQL に届いた時点で聞けている
   sessions: (_p, _a, { services }) => ({ sessions: services.sessions.list(), reachable: true, reason: null }),
 
-  agents: () => listAgents(),
+  agents: async () => {
+    await probeAgents();
+    return listAgents();
+  },
 
   session: (_p, args, { services }) => services.sessions.list().find((s) => s.name === args.name) ?? null,
 

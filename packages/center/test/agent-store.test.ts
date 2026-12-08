@@ -79,7 +79,7 @@ test("claude の session を作っても、claude の記録に agent の項目�
 });
 
 test("この版で使えないエージェントの session（agent-sessions.json と sessions.json の両方）は起こさず、一覧に出し、消さない", async () => {
-  const cx = rec("cx", { agent: "codex", agentConfig: { x: 1 }, conversationId: "c-1" });
+  const cx = rec("cx", { agent: "gemini", agentConfig: { x: 1 }, conversationId: "c-1" });
   const mainOdd = rec("odd", { agent: "future" });
   const agentBody = `${JSON.stringify([cx], null, 2)}\n`;
   await writeFile(join(dir, "agent-sessions.json"), agentBody);
@@ -88,7 +88,7 @@ test("この版で使えないエージェントの session（agent-sessions.jso
   await mgr.restore();
   assert.deepEqual(calls, ["add:cl", "start:cl"]);
   const byName = Object.fromEntries(mgr.list().map((s) => [s.name, s]));
-  assert.equal(byName.cx.agent, "codex");
+  assert.equal(byName.cx.agent, "gemini");
   assert.equal(byName.cx.capabilities, null);
   assert.equal(byName.cx.state, "stopped");
   assert.match(byName.cx.lastError ?? "", /使えないエージェント/);
@@ -103,17 +103,24 @@ test("この版で使えないエージェントの session（agent-sessions.jso
 });
 
 test("使えないエージェントの session と同じ名前は作れない。使えない agent の create は理由つきで断り、何も保存しない", async () => {
-  await writeFile(join(dir, "agent-sessions.json"), `${JSON.stringify([rec("cx", { agent: "codex" })])}\n`);
+  await writeFile(join(dir, "agent-sessions.json"), `${JSON.stringify([rec("cx", { agent: "gemini" })])}\n`);
   const { mgr, calls } = setup();
   await mgr.restore();
   await assert.rejects(mgr.create({ name: "cx" }), /既に使われている/);
-  await assert.rejects(mgr.create({ name: "n2", agent: "codex" }), /codex は使えない: この版の center では使えないエージェント/);
+  await assert.rejects(mgr.create({ name: "n2", agent: "gemini" }), /gemini は使えない: この版の center では使えないエージェント/);
   assert.deepEqual(calls, []);
   await assert.rejects(raw("sessions.json"));
 });
 
-test("agents の一覧は今は claude だけ（使える・理由なし・できる事つき）", () => {
-  const a = listAgents();
-  assert.deepEqual(a.map((x) => [x.id, x.available, x.reason]), [["claude", true, null]]);
+test("agents の一覧: claude は常に使える。codex は実行 file が確かめられた時だけ選べ、無い host では理由が出る", async () => {
+  const { probeAgents } = await import("../src/agents/registry.js");
+  await probeAgents(async () => ({ ok: false, reason: "codex が見つからない" }));
+  let a = listAgents();
+  assert.deepEqual(a.map((x) => [x.id, x.available, x.reason]), [["claude", true, null], ["codex", false, "codex が見つからない"]]);
+  await probeAgents(async () => ({ ok: true, path: "/x/codex", source: "PATH", version: "9.9.9" }));
+  a = listAgents();
+  assert.deepEqual(a.map((x) => [x.id, x.available, x.reason]), [["claude", true, null], ["codex", true, null]]);
   assert.equal(a[0].capabilities?.remoteUrl, true);
+  assert.equal(a[1].capabilities?.remoteUrl, false);
+  await probeAgents(async () => ({ ok: false, reason: "戻す" }));
 });

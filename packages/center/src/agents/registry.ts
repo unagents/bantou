@@ -1,5 +1,9 @@
 import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
 import { CLAUDE_WORDING } from "./claude/wording.js";
+import { CODEX_CAPABILITIES } from "./codex/adapter.js";
+import { createCodexAdapter } from "./codex/adapter.js";
+import { resolveCodex } from "./codex/path.js";
+import { log as defaultLog } from "../log.js";
 import { CODEX_WORDING } from "./codex/wording.js";
 import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
@@ -18,9 +22,35 @@ export interface AgentAvailability {
   capabilities: AgentCapabilities | null;
 }
 
-/** この版の center が使えるエージェント。今は claude だけ（codex の部品は別の段で足す）。 */
+/** codex の実行 file の確かめの結果（probeAgents が更新する。確かめる前は「未確認」で選べない）。 */
+let codexProbe: { ok: true; path: string; source: string } | { ok: false; reason: string } = { ok: false, reason: "codex の実行 file をまだ確かめていない" };
+
+/** codex の実行 file を確かめ直す（遅い host を待たせないよう、API の入口で呼ぶ）。 */
+export async function probeAgents(resolve: typeof resolveCodex = resolveCodex): Promise<void> {
+  try {
+    const r = await resolve(undefined, defaultLog);
+    codexProbe = r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };
+  } catch (e) {
+    codexProbe = { ok: false, reason: `codex の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+/** test 用: 確かめの結果を直接決める。 */
+export function setCodexProbeForTest(p: typeof codexProbe): void {
+  codexProbe = p;
+}
+
+/** 確かめた codex の実行 file（使えない時は null）。 */
+export function resolvedExecutable(id: AgentId): { path: string; source: string } | null {
+  return id === "codex" && codexProbe.ok ? { path: codexProbe.path, source: codexProbe.source } : null;
+}
+
+/** この版の center が使えるエージェント。codex は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
-  return [{ id: "claude", label: CLAUDE_CAPABILITIES.label, available: true, reason: null, capabilities: CLAUDE_CAPABILITIES }];
+  return [
+    { id: "claude", label: CLAUDE_CAPABILITIES.label, available: true, reason: null, capabilities: CLAUDE_CAPABILITIES },
+    { id: "codex", label: CODEX_CAPABILITIES.label, available: codexProbe.ok, reason: codexProbe.ok ? null : codexProbe.reason, capabilities: CODEX_CAPABILITIES },
+  ];
 }
 
 /** id のエージェントの今の状態。知らない id は使えない（理由つき）。 */
@@ -30,7 +60,10 @@ export function agentAvailability(id: AgentId): AgentAvailability {
 
 /** この版の center の部品（session ごとに保存されている agent から選ぶ。部品を足す所はここだけ）。 */
 export function createAdapters(claude: ClaudeAdapterDeps): Map<AgentId, InteractiveAgentAdapter> {
-  return new Map<AgentId, InteractiveAgentAdapter>([["claude", createClaudeAdapter(claude)]]);
+  return new Map<AgentId, InteractiveAgentAdapter>([
+    ["claude", createClaudeAdapter(claude)],
+    ["codex", createCodexAdapter({ log: claude.log })],
+  ]);
 }
 
 /** 部品ごとの語（部品を足す所はここだけ）。知らない id は claude（今の動き）。 */

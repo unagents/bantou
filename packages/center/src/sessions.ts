@@ -17,7 +17,7 @@ import type { ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
-import { agentAvailability, CLAUDE_CAPABILITIES, DEFAULT_AGENT } from "./agents/registry.js";
+import { agentAvailability, probeAgents, CLAUDE_CAPABILITIES, DEFAULT_AGENT } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
@@ -752,6 +752,7 @@ export function createSessionManager(opts: {
     async restore() {
       let rawCommon: unknown = opts.centerStore ? await opts.centerStore.load() : undefined;
       const list = await store.load();
+      if (list.some((r) => r.agent !== undefined && r.agent !== DEFAULT_AGENT)) await probeAgents();
       rawCommon = await migrateLegacyMcp(rawCommon, list);
       const mem = await migrateLegacyMemory(rawCommon, list);
       rawCommon = mem.raw;
@@ -817,6 +818,7 @@ export function createSessionManager(opts: {
         const { name } = input;
         if (!SESSION_NAME.test(name)) throw new Error("name は英数字と _ - のみ");
         const agent = input.agent ?? DEFAULT_AGENT;
+        if (agent !== DEFAULT_AGENT) await probeAgents();
         const av = agentAvailability(agent);
         if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
         if (foreign.has(name)) throw new Error(`name が既に使われている（使えないエージェントの session）: ${name}`);
