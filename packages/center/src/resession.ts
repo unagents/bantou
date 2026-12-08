@@ -137,6 +137,8 @@ export interface ResessionDeps {
   /** 取り出せなかった理由の文から除く値（外部記憶の url・token・header の値）。無ければ空。 */
   secretsOf?: (session: string) => string[];
   core: { push: (name: string, data: Buffer) => unknown; input: (name: string, data: Buffer) => boolean };
+  /** 部品が messenger を身代わりで受ける session に、center の知らせを会話へ入れる（stand-in-bridge.notify）。入れたら true。端末へは書かない。 */
+  notify?: (session: string, text: string) => boolean;
   /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
   startupPending?: (session: string) => boolean;
   /** 引継ぎの記録を置く dir（center の状態 dir の下）。 */
@@ -366,7 +368,13 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   /** 引継ぎを頼む 1 行を入力に貼る（asking にしてから）。入れられなければ印を外して投げる。 */
   const ask = async (session: string, mark: Mark): Promise<void> => {
     try {
-      await pasteInput(session, sleepAskText(wordingFor(deps.info(session)?.agent)));
+      const askText = sleepAskText(wordingFor(deps.info(session)?.agent));
+      // 身代わりが messenger を受ける部品: 知らせと同じ道（enqueueNotice）で会話へ入れる。画面の選択・書きかけに触れない
+      if (deps.info(session)?.capabilities?.messenger === "stand-in" && deps.notify?.(session, askText)) {
+        log(`スリープの引継ぎを頼んだ（知らせの道）: session=${session}`);
+        return;
+      }
+      await pasteInput(session, askText);
       log(`スリープの引継ぎを頼んだ: session=${session}`);
     } catch (e) {
       if (marks.get(session) === mark) dropMark(session);
@@ -441,6 +449,10 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       if (deps.startupPending?.(session)) refuse(INPUT_LOCKED_SLEEP_REASON);
       // 数が分からない時（codex の部品など）は断る。利用者が画面で承知した時（acknowledgeUnknownBackground）だけ通す（道具・統括からは承知の印が付かない）
       if (s.backgroundKnown === false && sleepOpts?.acknowledgeUnknownBackground !== true) refuse("裏の作業が在るか分からないので眠らせられない（数が分かってからもう一度）");
+      // 知らせの道で頼む部品は、画面の様子が分からない時（状態不明・起動中・入力待ち）に頼まない
+      if (s.capabilities?.messenger === "stand-in" && (s.activity === "unknown" || s.activity === "needs-input" || s.state === "starting")) {
+        refuse(`画面の様子が分からない・入力待ちの間は眠らせられない（activity=${s.activity} state=${s.state}。待機中になってからもう一度）`);
+      }
       if (s.activity === "working" || s.background.subagents > 0 || s.background.tasks > 0) refuse("作業中は眠らせられない（turn・subagent・background が動いている。終わってから）");
       const mark: Mark = { kind: "sleep", id: "", stored: "memory", phase: "asking", since: now() };
       marks.set(session, mark);

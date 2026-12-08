@@ -260,6 +260,10 @@ export interface NoticeSession {
   state(): SessionActivity;
   /** 最初の turn が始まった後か。 */
   firstTurnStarted: boolean;
+  /** 対話の画面が出ている（準備完了）か。省くと見ない。最初の turn の前に端末へ送る時の確かめ。 */
+  ready?(): boolean;
+  /** 会話の id が分かるのを待つ（最初の turn の前に端末へ送った知らせの、届いた事の確かめ用）。上限までに分からなければ undefined。 */
+  awaitConversationId?(timeoutMs: number): Promise<string | undefined>;
   /** 直近が Esc などの中断（記録の turn_aborted）で、その後の turn がまだ終わっていない。 */
   afterAbort: boolean;
   /** 最後の turn の開始より後に、利用者が端末に打った物（または貼ったまま残った文）が在る = 入力欄に書きかけが在るかもしれない。端末の自動応答は数えない。省くと無し。 */

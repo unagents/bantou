@@ -243,6 +243,8 @@ export function createSessionManager(opts: {
    */
   peerPresent?: (name: string) => Promise<boolean | null>;
   /** 止めた claude の古い登録が broker から消えるのを待つ上限（既定 20 秒。過ぎたら先へ進む）と、調べ直す間隔（既定 1 秒）。 */
+  /** 身代わりが常に登録されている session か（省略時は capabilities.messenger = stand-in）。test 用に差し替える。 */
+  isStandIn?: (name: string) => boolean;
   peerGoneTimeoutMs?: number;
   peerGonePollMs?: number;
   /** 起動の指示（引数で渡す）と入力の停止の結果の受け手（startup-input）。無ければ 3 つの場面でも指示を渡さず、入力も止めない。 */
@@ -697,6 +699,8 @@ export function createSessionManager(opts: {
   const waitPeerGone = async (name: string): Promise<void> => {
     const present = opts.peerPresent;
     if (!present) return;
+    // 身代わりが常に登録されている session（messenger = stand-in）は、古い登録が消えても身代わりの登録が在り続ける。待っても必ず時間切れになるので待たない
+    if ((opts.isStandIn ?? ((n: string) => agentAvailability(agentOf(saved.get(n)?.agent)).capabilities?.messenger === "stand-in"))(name)) return;
     const deadline = Date.now() + peerGoneTimeoutMs;
     for (;;) {
       const left = deadline - Date.now();

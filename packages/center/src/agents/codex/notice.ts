@@ -59,14 +59,16 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
     const { session, text, conversationId } = input;
     try {
       if (!session.running) return { queued: false, reason: "not-running" };
-      // 会話の id が分からない間は、届いた事を確かめられない。端末にも列にも入れず、center が預かる（id が分かったら入れる）
-      if (conversationId === undefined) return { queued: false, reason: "conversation-unknown" };
+      // 会話の id が分からないのは、最初の turn の前（id は最初の turn が始まるまで分からない）。端末の道で送り、届いた事は id が分かってから確かめる
+      // 最初の turn が始まっているのに id が分からない時は、列に入れられないので center が預かる
+      if (conversationId === undefined && session.firstTurnStarted) return { queued: false, reason: "conversation-unknown" };
+      if (conversationId === undefined && session.ready && !session.ready()) return { queued: false, reason: "not-ready" };
       // 状態は入れる直前に、読み手を最新にしてから読み直す（端末に出た入力待ちの画面を、記録の読みが追い越す前に見落とさない）
       await session.refresh?.();
       const state = session.state();
       // 最初の turn の前と、中断の後（次の turn が始まるまで）は、queue が使えない・始まらない。端末へ送るのは待機中の時だけ
       const viaTerminal = !session.firstTurnStarted || session.afterAbort;
-      const since = deps.begin ? await deps.begin({ conversationId, text }) : undefined;
+      const since = deps.begin && conversationId !== undefined ? await deps.begin({ conversationId, text }) : undefined;
       if (viaTerminal) {
         const d = codexSendText(text, state);
         if (!d.send) return { queued: false, reason: d.reason };
@@ -83,10 +85,19 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
         }
         await session.write({ steps: [enter] });
       } else {
-        const r = await deps.runQueue(["queue", "--thread", conversationId, "--message", text], input.home.env);
+        const r = await deps.runQueue(["queue", "--thread", conversationId as string, "--message", text], input.home.env);
         if (r.code !== 0) return { queued: false, reason: `queue-exit-${r.code}` };
       }
-      const check = (ms: number): Promise<boolean> => deps.confirm({ conversationId, text, timeoutMs: ms, ...(since !== undefined ? { since } : {}) }).catch(() => false);
+      const idOf = async (ms: number): Promise<string | undefined> => conversationId ?? (await session.awaitConversationId?.(ms));
+      const check = async (ms: number): Promise<boolean> => {
+        try {
+          const id = await idOf(ms);
+          if (id === undefined) return false;
+          return await deps.confirm({ conversationId: id, text, timeoutMs: ms, ...(since !== undefined ? { since } : {}) });
+        } catch {
+          return false;
+        }
+      };
       return {
         queued: true,
         delivered: check(timeoutMs),
