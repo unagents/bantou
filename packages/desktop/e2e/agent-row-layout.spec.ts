@@ -150,6 +150,44 @@ for (const [label, path] of [["240", null], ["160", '{"v":1,"side":160,"middle":
   });
 }
 
+// Independent of the host's font: a 20-char agent label and 1.3x text, rows stay at 2 lines, "使えない" is whole, nothing leaves the row.
+for (const side of [160, 240]) {
+  for (const scale of [1, 1.3]) {
+    test(`long agent label, side ${side}, text x${scale}: 2 lines, badges never wrap, unusable stays whole`, async ({ page }) => {
+      await page.addInitScript((v) => localStorage.setItem("bantou.paneWidths", v), `{"v":1,"side":${side},"middle":420}`);
+      await page.goto("/");
+      await page.addStyleTag({ content: `html{font-size:${scale * 100}%}` });
+      const claudeH = await sideRow(page, "careery").evaluate((e) => e.getBoundingClientRect().height);
+      const caps = { ...CODEX_CAPS, label: "ABCDEFGHIJKLMNOPQRST" };
+      for (const [combo, extra] of COMBOS) {
+        const name = `lb-${combo.replace(/\W/g, "")}`.slice(0, 14);
+        await putSession(page, { name, agent: "codex", capabilities: combo.includes("unusable") ? null : caps, ...extra });
+        const row = sideRow(page, name).locator("xpath=..");
+        await expect(row).toBeVisible();
+        const r = await rects(row);
+        const m = await sideRow(page, name).evaluate((b) => {
+          const line = b.querySelector("[data-testid=side-row-line]") as HTMLElement;
+          const bd = b.querySelector("[data-testid=side-row-badges]") as HTMLElement | null;
+          const un = b.querySelector("[data-testid=side-unusable]") as HTMLElement | null;
+          const lh = parseFloat(getComputedStyle(b).lineHeight) || 20;
+          return { line: line.getBoundingClientRect().height, bd: bd?.getBoundingClientRect().height ?? 0, unW: un ? un.scrollWidth - un.clientWidth : 0, unH: un?.getBoundingClientRect().height ?? 0, lh };
+        });
+        console.log(`[measure] side=${side} x${scale} ${combo} row=${r.row.h} claude=${claudeH} line=${m.line} badges=${m.bd}`);
+        expect(m.line, combo).toBeLessThanOrEqual(32 * scale);
+        expect(m.bd, combo).toBeLessThanOrEqual(24 * scale);
+        expect(m.unW, combo).toBeLessThanOrEqual(0);
+        expect(m.unH, combo).toBeLessThanOrEqual(24 * scale);
+        expect(r.row.h, combo).toBeLessThanOrEqual(claudeH + 32 * scale);
+        for (const it of r.items) {
+          expect(it.x + it.w, combo).toBeLessThanOrEqual(r.btn.x + r.btn.w + 0.5);
+          expect(it.y + it.h, combo).toBeLessThanOrEqual(r.row.y + r.row.h + 0.5);
+        }
+        for (const o of r.others) expect(o.x, combo).toBeGreaterThanOrEqual(r.btn.x + r.btn.w - 0.5);
+      }
+    });
+  }
+}
+
 test("a codex session's settings show only the frozen-at-conversation-start note, claude keeps the start note", async ({ page }) => {
   await page.goto("/");
   await putSession(page, { name: "cx-n", agent: "codex", capabilities: CODEX_CAPS });
