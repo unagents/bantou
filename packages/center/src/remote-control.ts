@@ -173,9 +173,11 @@ export interface RemoteControlSupervisor {
    * 知らせを会話へ入れる（部品の enqueueNotice。持たない部品・wrapper でない起動は queued: false）。state = 本体の作業状態（部品が読み手を最新にした後に読み直す）。
    * 端末へ書く時は pty wrapper の入力口を使う。投げない。
    */
-  enqueueNotice(project: string, text: string, state: () => SessionActivity): Promise<NoticeResult>;
+  enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }): Promise<NoticeResult>;
+  /** 知らせの配送が見る session の今の様子。 */
+  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; busyStartup: boolean } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
-  hasNotice(project: string, text: string): Promise<boolean | undefined>;
+  hasNotice(project: string, text: string, conversationId?: string): Promise<boolean | undefined>;
   /** 生きている子全てへ同期で signal を送る（exit handler / 強制終了タイマー用。待たない）。 */
   killAllSync(signal: NodeJS.Signals): void;
 }
@@ -1253,18 +1255,24 @@ export function createRemoteControlSupervisor(opts: {
       const e = entries.get(name);
       if (e && e.child) e.screenBlock = kind;
     },
-    hasNotice: async (name, text) => {
+    noticeProbe: (name) => {
+      const e = entries.get(name);
+      if (!e) return undefined;
+      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name) };
+    },
+    hasNotice: async (name, text, conversationId) => {
       try {
         const e = entries.get(name);
         const messages = e?.signals?.messages;
-        if (!e || !e.conversationId || !messages) return undefined;
+        const id = conversationId ?? e?.conversationId;
+        if (!e || !id || !messages) return undefined;
         await e.signals?.refresh();
-        return await messages.confirm(e.conversationId, text, 0, 0);
+        return await messages.confirm(id, text, 0, 0);
       } catch {
         return undefined;
       }
     },
-    enqueueNotice: async (name, text, state) => {
+    enqueueNotice: async (name, text, state, o) => {
       try {
         const e = entries.get(name);
         const adapter = e ? adapterOf(e.agent) : undefined;
@@ -1278,6 +1286,7 @@ export function createRemoteControlSupervisor(opts: {
         const configEnv = { ...rc.env, ...e.project.env };
         const signals = e.signals;
         return await adapter.enqueueNotice({
+          ...(o?.route ? { route: o.route } : {}),
           ...(e.conversationId ? { conversationId: e.conversationId } : {}),
           text,
           home: adapter.defaultHome({ ...process.env, ...configEnv }),
