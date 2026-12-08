@@ -108,7 +108,7 @@ async function pickAdd() {
         class="w-full"
         :data-testid="`${idPrefix}-instructions`"
       />
-      <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-note`">{{ INSTRUCTIONS_NOTE }}</p>
+      <p v-if="!frozen" class="text-cork-muted text-xs" :data-testid="`${idPrefix}-instructions-note`">{{ INSTRUCTIONS_NOTE }}</p>
       <p v-if="frozen" class="text-warning text-xs" data-testid="settings-frozen-note">{{ FROZEN_NOTE }}</p>
       <p v-if="commonNotes?.instructions" class="text-cork-muted text-xs" data-testid="common-instructions-agent-note">{{ commonNotes.instructions }}</p>
     </section>
