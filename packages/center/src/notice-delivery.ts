@@ -55,7 +55,13 @@ interface Slot {
   parkedList: Unit[];
   /** 入れたが、待ちの間に記録に出なかった物（次に待機中になった時に確かめ、無ければ入れ直す）。 */
   checking: Unit | null;
+  /** 確かめ中の物がある間、待機中が続いている起点（ms）。作業中になったら null に戻して数え直す。 */
+  idleSince: number | null;
+  timer: NodeJS.Timeout | null;
 }
+
+/** 列に入れた物を入れ直すまでに、待機中が続いているべき時間。列の次の turn は待機中で 4〜10 秒で始まる（実測）ので、それを超えて待つ。 */
+export const IDLE_RESEND_MS = 15_000;
 
 export interface PokeContext {
   /** 待機中になった（既定 true）。false = 他の状態の変わり目（入れ直しはしない）。 */
@@ -74,12 +80,14 @@ export interface NoticeDelivery {
   forget(session: string): void;
 }
 
-export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void }): NoticeDelivery {
+export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void; idleResendMs?: number; now?: () => number }): NoticeDelivery {
+  const idleResendMs = opts.idleResendMs ?? IDLE_RESEND_MS;
+  const clock = opts.now ?? Date.now;
   const slots = new Map<string, Slot>();
   let nextId = 1;
   const slotOf = (s: string): Slot => {
     let v = slots.get(s);
-    if (!v) slots.set(s, (v = { pending: [], parkedList: [], inFlight: false, checking: null }));
+    if (!v) slots.set(s, (v = { pending: [], parkedList: [], inFlight: false, checking: null, idleSince: null, timer: null }));
     return v;
   };
   const pump = async (session: string, retryParked = false): Promise<void> => {
@@ -137,8 +145,23 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
         // 入れ直す前に、記録をもう一度読む（在れば入れ直さない）
         let landed = false;
         for (const rc of u.rechecks) if (await rc().catch(() => false)) landed = true;
+        // 待機中が続いた時間を数える（作業中になったら数え直す）。記録に出ないまま 15 秒続いた時だけ入れ直す。起き直した時（列が消えている）はすぐ
+        if (!idle) slot.idleSince = null;
+        else if (slot.idleSince === null) slot.idleSince = clock();
+        const waited = slot.idleSince === null ? 0 : clock() - slot.idleSince;
+        const due = ctx.wake === true || (idle && waited >= idleResendMs);
         if (landed) slot.checking = null;
-        else if (idle || ctx.wake) {
+        else if (idle && !due) {
+          // まだ待つ。残りの時間が過ぎたらもう一度見る
+          if (slot.timer) clearTimeout(slot.timer);
+          slot.timer = setTimeout(() => {
+            slot.timer = null;
+            void this.poke(session, { idle: true }).catch(() => {});
+          }, Math.max(0, idleResendMs - waited) + 50);
+          slot.timer.unref?.();
+          return;
+        } else if (due) {
+          slot.idleSince = null;
           slot.checking = null;
           if (u.resends < MAX_RESENDS) u.resends++;
           else {
@@ -159,6 +182,10 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
       const v = slots.get(s);
       return v ? v.pending.length + v.parkedList.length + (v.checking ? 1 : 0) : 0;
     },
-    forget: (s) => void slots.delete(s),
+    forget: (s) => {
+      const v = slots.get(s);
+      if (v?.timer) clearTimeout(v.timer);
+      slots.delete(s);
+    },
   };
 }

@@ -90,6 +90,7 @@ function lossy() {
   const d = createNoticeDelivery({
     enqueue: async (_s, text) => (sent.push(text), { queued: true, delivered: Promise.resolve(landed.has(text)), recheck: async () => landed.has(text) }),
     log: (m) => logs.push(m),
+    idleResendMs: 0, // 待ち時間そのものは 6 の test で確かめる
   });
   return { sent, landed, logs, d };
 }
@@ -262,4 +263,31 @@ test("4: 文字を足さない key（Esc・Ctrl-C・矢印・Enter だけ）は�
   assert.equal(core.userInputCount("s"), 2);
   core.userInput("s", Buffer.from("あ"));
   assert.equal(core.userInputCount("s"), 3);
+});
+
+test("6: 列に入れた物は、待機中が 15 秒続き、それでも記録に無い時だけ入れ直す。作業中になったら数え直す", async () => {
+  let t = 1_000;
+  const sent: string[] = [];
+  const d = createNoticeDelivery({
+    enqueue: async (_s, text) => (sent.push(text), { queued: true, delivered: Promise.resolve(false), recheck: async () => false }),
+    log: () => {},
+    now: () => t,
+  });
+  d.submit("s", { from: "a", text: "LONG" });
+  await tick();
+  assert.equal(sent.length, 1);
+  // turn が終わった瞬間（待機中になった直後）: 列の次の turn が記録に出る前なので、入れ直さない
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 1);
+  t += 14_000;
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 1);
+  // 作業中になった（列の turn が始まった）: 数え直す
+  await d.poke("s", { idle: false });
+  t += 14_000;
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 1, "数え直したので、まだ入れ直さない");
+  t += 15_000;
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 2, "待機中が 15 秒続いて記録に無い: 入れ直す");
 });
