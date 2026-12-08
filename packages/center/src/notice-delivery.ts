@@ -347,7 +347,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
   const arm = (session: string): void => {
     const s = slots.get(session);
     if (!s || timerMs <= 0) return;
-    const need = s.units.some((u) => !u.transient);
+    // 眠っている間・止まっている間は timer を置かない（起きた時の poke で run → arm が置き直す）
+    const need = s.units.some((u) => !u.transient) && deps.probe(session)?.running === true;
     if (need && !s.timer) {
       s.timer = setInterval(() => void run(session), timerMs);
       s.timer.unref?.();

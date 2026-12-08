@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { NUDGE_TEXT } from "../src/notice-delivery.js";
 import { makeRig } from "./fake-codex.js";
 
 const S = "s";
@@ -226,4 +227,117 @@ test("乱数 seed 63 の縮小: 渡した後に改名・再送に戻した物を
   assert.equal(r.c.processed.join("\n").split("\nOK").length - 1, 1);
   assert.equal(r.d.pendingCount("t"), 0);
   assert.equal(r.disk.has(S), false);
+});
+
+// ---- 旧 delivery の skip の test の代わり（新しい動きで書き直した物） ----
+
+test("[旧 notice 125] 入れられない間は預かり、入れられるようになったら入る。続けて来た message は 1 つにまとめ、各 1 回", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.askSelect();
+  for (const i of [1, 2, 3]) r.d.submit(S, msg(i));
+  await r.advance(20_000);
+  assert.equal(r.c.processed.length, 0);
+  r.c.dismiss();
+  await r.advance(60_000);
+  for (const i of [1, 2, 3]) assert.equal(r.c.count(tok(i)), 1);
+  assert.ok(r.c.processed.length <= 2, "まとめて入る");
+  assert.deepEqual(r.c.violations, []);
+});
+
+test("[旧 delivery 71] 状態不明（止まっている）・許可待ち・選択の間は端末に 1 byte も書かず、待機中で入る", async () => {
+  const r = makeRig();
+  r.d.submit(S, msg(1)); // 最初の turn の前 = terminal の道
+  r.c.permission();
+  r.c.sleep();
+  await r.advance(30_000);
+  assert.deepEqual(r.c.violations, []);
+  assert.equal(r.c.processed.length, 0);
+  r.c.wake(false);
+  await r.d.poke(S, { wake: true });
+  await r.advance(30_000);
+  assert.equal(r.c.count(tok(1)), 1);
+  assert.deepEqual(r.c.violations, []);
+});
+
+test("[旧 delivery 124] 遅れて記録に出る物（2.5 秒）は、入れ直さず 1 回だけ処理される（再送の印も付かない）", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.recordDelay = 2_500;
+  r.d.submit(S, msg(1));
+  await r.advance(120_000);
+  assert.equal(r.c.count(tok(1)), 1);
+  assert.ok(!r.c.processed.some((t) => t.startsWith("[resend]")));
+});
+
+test("[旧 delivery 144] 確かめている間に来た知らせも、順番を守って待ち、届けば続けて入る", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.d.submit(S, msg(1));
+  await r.advance(300);
+  r.d.submit(S, msg(2));
+  r.d.submit(S, msg(3));
+  assert.ok(r.c.queues.get("c0")!.length <= 1);
+  await r.advance(120_000);
+  assert.deepEqual(r.c.processed.map((t) => t.match(/T\d/g)?.join("")).filter(Boolean).join(","), "T1,T2T3");
+  assert.equal(r.d.pendingCount(S), 0);
+});
+
+test("[旧 delivery 237] 入れ直しを尽くして預かった物は先頭から外れ、後ろの物が先に通る", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.recordDelay = 10_000_000; // 1 つ目は記録に出ない
+  r.d.submit(S, msg(1));
+  await r.advance(400_000);
+  assert.ok(r.logs.some((l) => l.includes("尽くした")));
+  r.c.recordDelay = 1000;
+  r.d.submit(S, msg(2));
+  await r.advance(60_000);
+  assert.ok(r.c.count(tok(2)) >= 1);
+  assert.equal(r.c.count(tok(2)), 1);
+});
+
+test("[旧 delivery 274] 列に入れた物は、待機中が 15 秒続くまで nudge も再送もしない。続いたら nudge（本文は送り直さない）", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.queueDelay = 10_000_000; // 列が動かない
+  r.d.submit(S, msg(1));
+  await r.advance(10_000); // 渡してから 15 秒に届かない
+  assert.equal(r.c.processed.length, 0);
+  await r.advance(20_000);
+  assert.ok(r.c.processed.includes(NUDGE_TEXT));
+  assert.equal(r.c.count(tok(1)), 0);
+});
+
+test("[旧 review 32] 依頼の文（transient）は、眠った後に起こさない・数えない・file に残さない・再送しない", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.recordDelay = 10_000_000;
+  r.d.submit(S, msg(1), { transient: true });
+  await r.advance(500);
+  r.c.sleep();
+  await r.d.settle(S);
+  assert.equal(r.d.pendingCount(S), 0);
+  assert.equal(r.disk.has(S), false);
+  await r.advance(60_000);
+  assert.ok(!r.c.processed.some((t) => t.startsWith("[resend]")));
+});
+
+test("[旧 review 53] 眠る直前に処理が済んだ知らせ（記録に在る）は、確かめ直して外し、起こす材料にならない。記録に無い物は残る", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.recordDelay = 10_000_000;
+  r.d.submit(S, msg(1));
+  await r.advance(500);
+  r.c.records.get("c0")!.push({ text: "[messenger message from p]\nT1.", at: 0 }); // 眠る直前に記録に出た
+  r.c.sleep();
+  await r.d.settle(S);
+  assert.equal(r.d.pendingCount(S), 0);
+  const r2 = makeRig();
+  conv0(r2);
+  r2.d.submit(S, msg(1));
+  await r2.advance(500);
+  r2.c.sleep();
+  await r2.d.settle(S);
+  assert.equal(r2.d.pendingCount(S), 1);
 });
