@@ -35,6 +35,8 @@ export function createStandInBridge(deps: {
   isSleeping: (name: string) => boolean;
   stateOf: (name: string) => SessionActivity;
   enqueue: (name: string, text: string, state: () => SessionActivity) => Promise<NoticeResult>;
+  /** 眠り終えた時に預かりが在れば起こす（SessionManager.wake）。省略時は起こさない。 */
+  wake?: (name: string) => Promise<unknown>;
   log: Logger;
 }): StandInBridge {
   const { gate, log } = deps;
@@ -53,6 +55,11 @@ export function createStandInBridge(deps: {
     async onSleepChange(name, sleeping) {
       if (!deps.isStandIn(name)) return gate.sync(name, sleeping);
       await gate.sync(name, sleeping, { persistent: true });
+      // 眠る途中（止まってから眠り終わるまで）に届いて預かった message は、眠り終えても誰も起こさない。ここで起こして渡す
+      if (sleeping && deps.wake && delivery.pendingCount(name) > 0) {
+        log(`眠る途中に届いた message が預かりのまま。起こす: session=${name}`);
+        void deps.wake(name).catch((e: unknown) => log(`預かりの message のために起こせなかった: session=${name} ${e instanceof Error ? e.message : String(e)}`));
+      }
       // 起き直した時は、預かっている物をまた試す
       if (!sleeping) void delivery.poke(name, { idle: deps.stateOf(name) === "idle", wake: true }).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
     },

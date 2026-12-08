@@ -251,6 +251,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     isSleeping: (name) => infoOf(name)?.sleeping === true,
     stateOf: (name) => infoOf(name)?.activity ?? "unknown",
     enqueue: (name, text, state) => supervisor.enqueueNotice(name, text, state),
+    wake: (name) => sessions.wake(name),
     log,
   });
   events.subscribe((ev) => standIn.onSessionEvent(ev));
