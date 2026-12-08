@@ -9,9 +9,9 @@ import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
 
 const S = await createSmoke("sleep");
-const { gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
+const { guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
 
-test("スリープ → 起こす・リセッション・眠ったまま再起動（claude と codex。外部記憶の引継ぎ）", { timeout: 85_000 }, async () => {
+test("スリープ → 起こす・リセッション・眠ったまま再起動（claude と codex。外部記憶の引継ぎ）", { timeout: 85_000 }, (): Promise<void> => guard(async () => {
   const memory = await newMemory();
   const port = await freePort();
   let c = await startWithMemory(port);
@@ -72,5 +72,4 @@ test("スリープ → 起こす・リセッション・眠ったまま再起動
     await Promise.race([c.exit, sleep(4000)]);
     await memory.close();
   }
-});
-
+}));

@@ -15,6 +15,7 @@ import { startFakeMemory, type FakeMemory } from "./fake-memory.js";
 import { cleanEnv, startFakeBroker, type FakeBroker } from "./center-env.js";
 import { cleanEnv, startFakeBroker } from "./center-env.js";
 import { testTmp } from "./test-tmp.js";
+import { noteWait, timeoutError, withDiag } from "./smoke-diag.js";
 
 export interface Running {
   child: ChildProcess;
@@ -57,11 +58,12 @@ after(async () => {
 });
 
   async function until<T>(what: string, ms: number, fn: () => T | undefined | false | Promise<T | undefined | false>): Promise<T> {
+  noteWait(what);
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() > end) throw new Error(`タイムアウト: ${what}`);
+    if (Date.now() > end) throw await timeoutError(what);
     await sleep(40);
   }
 }
@@ -96,6 +98,9 @@ writeFileSync(claudeRec, "");
 const wrapper = ensureWrapperBinary();
 
 
+  let lastRunning: Running | undefined;
+  /** test の本体を包む。落ちた時だけ、待っていた条件・一覧・log・偽の agent の引数を error に付ける。 */
+  const guard = <T>(body: () => Promise<T>): Promise<T> => withDiag(() => ({ c: lastRunning, token: TOKEN, claudeRec, codexRec }), body);
   async function start(port: number): Promise<Running> {
   const cfgPath = join(stateDir, "center.json");
   writeFileSync(
@@ -142,7 +147,8 @@ const wrapper = ensureWrapperBinary();
       return false;
     }
   });
-  return { child, logs, exit, url };
+  lastRunning = { child, logs, exit, url };
+  return lastRunning;
 }
 
 const BAD = /unhandledRejection|RangeError|uncaught|Maximum call stack/i;
@@ -255,6 +261,6 @@ const argText = (argv: string[]): string => argv.join("\u0000");
   }
 }
 
-  return { sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
+  return { guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
 }
 export type Smoke = Awaited<ReturnType<typeof createSmoke>>;

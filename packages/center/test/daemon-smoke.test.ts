@@ -17,6 +17,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { cleanEnv, startFakeBroker, type FakeBroker } from "./helpers/center-env.js";
 import { testTmp } from "./helpers/test-tmp.js";
+import { noteWait, timeoutError, withDiag } from "./helpers/smoke-diag.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -36,11 +37,12 @@ after(async () => {
 });
 
 async function until<T>(what: string, ms: number, fn: () => T | undefined | false | Promise<T | undefined | false>): Promise<T> {
+  noteWait(what);
   const end = Date.now() + ms;
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() > end) throw new Error(`タイムアウト: ${what}`);
+    if (Date.now() > end) throw await timeoutError(what);
     await sleep(40);
   }
 }
@@ -79,6 +81,7 @@ interface Running {
   url: string;
 }
 
+let lastRunning: Running | undefined;
 async function start(port: number): Promise<Running> {
   const cfgPath = join(stateDir, "center.json");
   writeFileSync(
@@ -123,7 +126,8 @@ async function start(port: number): Promise<Running> {
       return false;
     }
   });
-  return { child, logs, exit, url };
+  lastRunning = { child, logs, exit, url };
+  return lastRunning;
 }
 
 const BAD = /unhandledRejection|RangeError|uncaught|Maximum call stack/i;
@@ -162,7 +166,7 @@ function openSse(url: string, headers: Record<string, string>, body?: string): {
   return { chunks, close: () => ac.abort() };
 }
 
-test("center を本物の process として起こし、2 つの agent の通しの流れを通す", { timeout: 60_000 }, async () => {
+test("center を本物の process として起こし、2 つの agent の通しの流れを通す", { timeout: 60_000 }, (): Promise<void> => withDiag(() => ({ c: lastRunning, token: TOKEN, claudeRec, codexRec }), async () => {
   const port = await freePort();
   let c = await start(port);
   const names = { claude: "smoke-claude", codex: "smoke-codex" };
@@ -194,6 +198,8 @@ test("center を本物の process として起こし、2 つの agent の通し�
   healthy(c, "c");
   // d. 一覧・session_brief・設定の読み書き
   const mcp = new Client({ name: "smoke", version: "0" });
+  // 統括の MCP の server は center の子 process で、port の file は子を起こす前に書かれる。待受の log が出るまで繋がない（遅い host では起動に数秒かかる）
+  await until("統括の MCP server が待ち受ける", 30_000, () => c.logs.join("").includes("統括の MCP server 待受"));
   const coord = JSON.parse(readFileSync(join(stateDir, "coordinator-mcp.json"), "utf8")) as { port: number; key: string };
   await mcp.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${coord.port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${coord.key}` } } }));
   const brief = (await mcp.callTool({ name: "session_brief", arguments: {} })) as { isError?: boolean; content: { text: string }[] };
@@ -239,4 +245,4 @@ test("center を本物の process として起こし、2 つの agent の通し�
   healthy(c, "f");
   c.child.kill("SIGTERM");
   assert.equal((await c.exit).code, 0);
-});
+}));

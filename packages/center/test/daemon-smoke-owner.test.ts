@@ -8,9 +8,9 @@ import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
 
 const S = await createSmoke("owner");
-const { gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
+const { guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
 
-test("会話の持ち主の確認の画面で止まる: needs-input・スリープは断られ入力は 0 byte・続けると起動中から抜ける", { timeout: 60_000 }, async () => {
+test("会話の持ち主の確認の画面で止まる: needs-input・スリープは断られ入力は 0 byte・続けると起動中から抜ける", { timeout: 60_000 }, (): Promise<void> => guard(async () => {
   const memory = await newMemory();
   const c = await startWithMemory(await freePort());
   try {
@@ -34,4 +34,4 @@ test("会話の持ち主の確認の画面で止まる: needs-input・スリー�
     await Promise.race([c.exit, sleep(4000)]);
     await memory.close();
   }
-});
+}));

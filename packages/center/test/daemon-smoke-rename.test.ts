@@ -8,12 +8,12 @@ import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
 
 const S = await createSmoke("rename");
-const { gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
+const { guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
 
 const renameOf = (c: Running, name: string, newName: string) => gql(c, "mutation($n:String!,$m:String!){updateSession(name:$n,newName:$m){name sleeping}}", { n: name, m: newName });
 const threadOf = (f: string | undefined): string => /([0-9a-f-]{36})\.jsonl$/.exec(f ?? "")![1]!;
 
-test("改名: 起きている codex と claude は前の会話の続き、眠っている codex は眠ったまま（center を起こし直しても）起こすと引継ぎを受け取る", { timeout: 120_000 }, async () => {
+test("改名: 起きている codex と claude は前の会話の続き、眠っている codex は眠ったまま（center を起こし直しても）起こすと引継ぎを受け取る", { timeout: 120_000 }, (): Promise<void> => guard(async () => {
   const memory = await newMemory();
   const port = await freePort();
   let c = await startWithMemory(port);
@@ -62,5 +62,4 @@ test("改名: 起きている codex と claude は前の会話の続き、眠っ
     await Promise.race([c.exit, sleep(4000)]);
     await memory.close();
   }
-});
-
+}));
