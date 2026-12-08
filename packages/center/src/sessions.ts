@@ -813,7 +813,7 @@ export function createSessionManager(opts: {
       for (const s of [...list.filter((s) => !holdForeign(s, true)), ...usable]) {
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
-          supervisor.add(toProject(s), { wrapper: true, agent: agentOf(s.agent), ...instrOpt(s.settings) });
+          supervisor.add(toProject(s), { wrapper: true, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings) });
           saved.set(s.name, s);
           opts.events?.publish({ reason: "restored", name: s.name });
           await mkdir(s.path, { recursive: true });
@@ -888,7 +888,7 @@ export function createSessionManager(opts: {
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
-        supervisor.add(toProject(rec), { wrapper: true, agent: agentOf(rec.agent), ...instrOpt(rec.settings) });
+        supervisor.add(toProject(rec), { wrapper: true, agent: agentOf(rec.agent), ...(rec.agentConfig ? { agentConfig: rec.agentConfig } : {}), ...instrOpt(rec.settings) });
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
         saved.set(name, rec);

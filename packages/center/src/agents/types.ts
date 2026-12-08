@@ -22,6 +22,11 @@ export interface AgentCapabilities {
    * stand-in = 受け口が無いので、center の身代わりが起きている間も受け、enqueueNotice で会話に入れる（codex）。
    */
   messenger: "in-session" | "stand-in";
+  /**
+   * center 共通の model の設定（remoteControl.model）を渡すか。省略 = 渡す（claude）。false = 渡さない（その session の
+   * エージェントごとの設定 agentConfig.model がある時だけ渡し、無ければ部品の既定に任せる）。
+   */
+  centerModel?: false;
 }
 
 /** login の置き場。session ごとに center が決めて渡し、部品は中身を解釈しない（add-agent-logins が選ぶ。今は既定の 1 つだけ）。 */

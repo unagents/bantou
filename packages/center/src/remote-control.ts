@@ -143,7 +143,7 @@ export interface RemoteControlSupervisor {
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
    */
-  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId }): void;
+  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown> }): void;
   /** add で足した project を停止して外す。config 由来の project は外せない。 */
   remove(name: string): Promise<void>;
   /** 追加指示（`--append-system-prompt` の値）を差し替える。次の起動から効く（動いている session は起動し直さない）。空で無し。 */
@@ -225,6 +225,8 @@ interface Entry {
   /** 今の起動の止め方と、pty wrapper 経由か（起動のたびに部品の plan から決める）。 */
   liveStop: StopStrategy | undefined;
   livePty: boolean;
+  /** このエージェントごとの設定（保存した値。model など）。 */
+  agentConfig: Record<string, unknown> | undefined;
   /** 利用者の追加指示。空なら付けない。再起動・続きの起動でも同じ値を使う。 */
   instructions: string;
   /** 参照フォルダ。空なら付けない。再起動・続きの起動でも同じ値を使う。 */
@@ -270,6 +272,15 @@ export interface WrapperDeps {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 部品へ渡す model。center 共通の remoteControl.model は、それを使う部品（claude。capabilities.centerModel が false でない）にだけ効く。
+ * 使わない部品（codex）は、その session のエージェントごとの設定（agentConfig.model）がある時だけ渡し、無ければ部品の既定に任せる。
+ */
+export function modelFor(caps: { centerModel?: false }, agentConfig: Record<string, unknown> | undefined, centerModel: string | undefined): string | undefined {
+  if (caps.centerModel === false) return typeof agentConfig?.model === "string" && agentConfig.model !== "" ? agentConfig.model : undefined;
+  return centerModel || undefined;
+}
 
 export function createRemoteControlSupervisor(opts: {
   config: Config;
@@ -367,7 +378,7 @@ export function createRemoteControlSupervisor(opts: {
   const entries = new Map<string, Entry>();
   /** add() で足した project の名前（remove できるのはこれだけ）。 */
   const dynamic = new Set<string>();
-  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy, agent: AgentId = agentOf(undefined)): Entry => ({
+  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy, agent: AgentId = agentOf(undefined), agentConfig?: Record<string, unknown>): Entry => ({
       project: p,
       status: {
         project: p.name,
@@ -394,6 +405,7 @@ export function createRemoteControlSupervisor(opts: {
       exited: null,
       logStream: null,
       wrapper,
+      agentConfig,
       instructions,
       addDirs,
       outputStyle,
@@ -585,12 +597,13 @@ export function createRemoteControlSupervisor(opts: {
           }
           if (saved?.skipped.length) log(`載せなかった MCP の接続: project=${name} ${saved.skipped.map((k) => `${k.name}(${k.reason})`).join(", ")}`);
         }
+        const model = modelFor(adapter.capabilities, e.agentConfig, rc.model);
         const input: LaunchInput = {
           session: name,
           cwd: e.project.path,
           mode: useContinue ? { kind: "resume", ...(adapter.capabilities.conversationId === "agent-assigned" && e.conversationId ? { conversationId: e.conversationId } : {}) } : { kind: "new" },
           ...(prompt ? { startupPrompt: prompt } : {}),
-          ...(rc.model ? { model: rc.model } : {}),
+          ...(model ? { model } : {}),
           ...(opts.systemInstructions && !isDefaultAgent(e.agent) ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
           permissionMode: e.project.permissionMode,
           userInstructions: e.instructions,
@@ -1162,10 +1175,10 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
-  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId } = {}): void => {
+  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown> } = {}): void => {
     if (entries.has(project.name)) throw new Error(`project が既に存在: ${project.name}`);
     if (addOpts.wrapper && !opts.wrapper) throw new Error("wrapper の設定が無いので wrapper 起動の project は足せない");
-    entries.set(project.name, newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null, addOpts.stop, addOpts.agent));
+    entries.set(project.name, newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null, addOpts.stop, addOpts.agent, addOpts.agentConfig));
     if (addOpts.wrapper) opts.wrapper?.core.register(project.name);
     dynamic.add(project.name);
   };
