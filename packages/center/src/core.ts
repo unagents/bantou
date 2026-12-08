@@ -71,6 +71,18 @@ export interface Core {
    * 同期で listener に渡し、以降は live で渡す。未登録なら null。戻り値は購読解除。
    */
   subscribe(name: string, after: number | undefined, listener: (ev: CoreEvent) => void): (() => void) | null;
+  /**
+   * 利用者の打鍵を順番どおりに溜める（center が端末に貼ってから Enter を書き終えるまでの短い間）。端末の自動応答だけの入力と resize は止めない。
+   * maxMs を過ぎたら自動で流す（expired() が true）。実行中でない・既に溜めている時は null。
+   */
+  holdUserInput?(name: string, maxMs: number): InputHold | null;
+}
+
+export interface InputHold {
+  /** 上限を過ぎて、もう流した。 */
+  expired(): boolean;
+  /** 溜めた分を流して終える（2 回目以後は何もしない）。afterEnter = center の Enter の後（書きかけは実行中として数える）。dropAll = 流さず捨てる（許可の画面）。戻り値は捨てた件数。 */
+  release(o?: { afterEnter?: boolean; dropAll?: boolean }): { dropped: number };
 }
 
 interface Queue {
@@ -228,6 +240,27 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
   const enterAts = new Map<string, number>();
   const inputAts = new Map<string, number>();
   const queues = new Map<string, Queue>();
+  const holds = new Map<string, { buf: Buffer[]; sink: CoreSink }>();
+  // 端末が替わった（切断・停止・繋ぎ直し）時は、溜めた打鍵を捨てる（次の端末・次の session へ流さない）
+  const dropHold = (name: string): void => {
+    const h = holds.get(name);
+    if (!h) return;
+    h.buf.splice(0);
+    holds.delete(name);
+  };
+  const deliverUser = (name: string, sink: CoreSink, data: Buffer, activity?: SessionActivity): void => {
+    if (!isTerminalAutoReplyOnly(data) && addsText(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
+    if (!isTerminalAutoReplyOnly(data)) {
+      const st = drafts.get(name) ?? { buf: [], unknown: false };
+      drafts.set(name, st);
+      applyDraftInput(st, data, activity ?? opts.activityOf?.(name));
+      const now = Date.now();
+      inputAts.set(name, now);
+      if (/[\r\n]/.test(data.toString("utf8").replace(/\x1b\[200~[\s\S]*?(\x1b\[201~|$)/g, ""))) enterAts.set(name, now);
+    }
+    sink.input(data);
+    sink.userInput?.(data);
+  };
 
   return {
     register(name) {
@@ -237,6 +270,7 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
     remove(name) {
       const q = queues.get(name);
       if (!q) return;
+      dropHold(name);
       queues.delete(name);
       q.sink = null;
       for (const l of [...q.listeners]) l({ type: "end" });
@@ -255,10 +289,12 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
     },
     attach(name, sink) {
       const q = queues.get(name);
+      if (q && q.sink !== sink) dropHold(name);
       if (q) q.sink = sink;
     },
     detach(name) {
       const q = queues.get(name);
+      dropHold(name);
       if (q) q.sink = null;
     },
     running: (name) => queues.get(name)?.sink != null,
@@ -309,17 +345,13 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       const sink = queues.get(name)?.sink;
       if (!sink) return "not_running";
       if (!opts.inputLocked?.(name)) {
-        if (!isTerminalAutoReplyOnly(data) && addsText(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
-        if (!isTerminalAutoReplyOnly(data)) {
-          const st = drafts.get(name) ?? { buf: [], unknown: false };
-          drafts.set(name, st);
-          applyDraftInput(st, data, opts.activityOf?.(name));
-          const now = Date.now();
-          inputAts.set(name, now);
-          if (/[\r\n]/.test(data.toString("utf8").replace(/\x1b\[200~[\s\S]*?(\x1b\[201~|$)/g, ""))) enterAts.set(name, now);
+        const h = holds.get(name);
+        // 溜めている間は、利用者の打鍵を順番どおりに溜める（数えるのは流した時点）。端末の自動応答だけの入力は止めない
+        if (h && !isTerminalAutoReplyOnly(data)) {
+          h.buf.push(Buffer.from(data));
+          return "ok";
         }
-        sink.input(data);
-        sink.userInput?.(data);
+        deliverUser(name, sink, data);
         return "ok";
       }
       const replies = terminalAutoRepliesOf(data);
@@ -348,6 +380,34 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       }
       q.listeners.add(listener);
       return () => void q.listeners.delete(listener);
+    },
+    holdUserInput(name, maxMs) {
+      const sink0 = queues.get(name)?.sink;
+      if (!sink0 || holds.has(name)) return null;
+      const h = { buf: [] as Buffer[], sink: sink0 };
+      holds.set(name, h);
+      let done = false;
+      let expired = false;
+      const finish = (o: { afterEnter?: boolean; dropAll?: boolean } = {}): { dropped: number } => {
+        if (done) return { dropped: 0 };
+        done = true;
+        clearTimeout(timer);
+        if (holds.get(name) === h) holds.delete(name);
+        const buf = h.buf.splice(0);
+        if (o.dropAll) return { dropped: buf.length };
+        for (const data of buf) {
+          const sink = queues.get(name)?.sink;
+          // 溜め始めた時の端末でなければ流さない（次の session へ流さない）
+          if (!sink || sink !== h.sink) return { dropped: 0 };
+          deliverUser(name, sink, data, o.afterEnter ? "working" : undefined);
+        }
+        return { dropped: 0 };
+      };
+      const timer = setTimeout(() => {
+        expired = true;
+        finish();
+      }, maxMs);
+      return { expired: () => expired, release: (o) => finish(o) };
     },
   };
 }

@@ -21,6 +21,12 @@ export const DRAFT_IDLE_QUEUE_MS = 120_000;
 export const PASTE_ENTER_DELAY_MS = 150;
 
 /**
+ * 貼り始めから Enter を書き終えるまで、利用者の打鍵を溜める上限（貼る → 150 ms 待つ → 見直し、に余裕を足す）。
+ * 過ぎたら溜めた分を流し、Enter は送らない（今までの取りやめと同じ）。
+ */
+export const PASTE_HOLD_MAX_MS = 400;
+
+/**
  * 届いたかを待つ上限。待機中の queue は 6〜9 秒で始まる（実測）ので、その 10 倍強の余裕を見て 90 秒。
  * 作業中・許可待ちの時は今の turn の後になり、これを超えうる。超えたら log に 1 行残し、次に待機中になった時に記録をもう一度確かめる（入れ直さない）。
  */
@@ -103,17 +109,31 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
         if (session.hasDraft?.()) return { queued: false, reason: "user-draft" };
         const [paste, enter] = d.plan.steps;
         const body = text.startsWith("!") ? ` ${text}` : text;
-        await session.write({ steps: [{ ...paste, delayAfterMs: 0 }] });
-        await (deps.sleep ?? defaultSleep)(paste.delayAfterMs);
-        // paste と Enter の間に、状態と利用者の入力を見直す。変わっていたら Enter は送らない（文は入力欄に残る = 書きかけ）
-        await session.refresh?.();
-        if (session.state() !== "idle" || session.hasDraft?.()) {
-          // 取りやめ: 貼った文を消す key は使わない（どの key も、取りやめる場面では安全でない。Ctrl-C は空の入力欄だと codex を終了させる）。
-          // 何も書かず、入力欄に残った文として覚える
-          session.markDraft?.(body);
-          return { queued: false, reason: "changed-before-enter" };
+        // 貼り始めから Enter を書き終えるまで、利用者の打鍵を溜める（知らせと利用者の文が 1 つの発言に混ざらない）。Enter の後・取りやめの時に必ず流す
+        const hold = session.holdInput?.(PASTE_HOLD_MAX_MS) ?? null;
+        try {
+          await session.write({ steps: [{ ...paste, delayAfterMs: 0 }] });
+          await (deps.sleep ?? defaultSleep)(paste.delayAfterMs);
+          // paste と Enter の間に、状態と利用者の入力を見直す。変わっていたら Enter は送らない（文は入力欄に残る = 書きかけ）
+          await session.refresh?.();
+          const now = session.state();
+          if (now !== "idle" || session.hasDraft?.() || hold?.expired()) {
+            // 取りやめ: 貼った文を消す key は使わない（どの key も、取りやめる場面では安全でない。Ctrl-C は空の入力欄だと codex を終了させる）。
+            // 何も書かず、入力欄に残った文として覚える
+            session.markDraft?.(body);
+            // 許可の画面が出た時は、溜めた打鍵（画面が出る前に打った物）を流さず捨てる。Enter・y・a・n・Esc は画面の選択になり、意図しない許可になりうる。
+            // 許可の画面での key は入力欄を変えない（実測）ので、捨てても入力欄に入るはずだった文は無い
+            if (now === "needs-input" && hold) {
+              const { dropped } = hold.release({ dropAll: true });
+              if (dropped > 0) deps.log(`許可の画面が出たので、貼ってから Enter までの間の利用者の入力を流さず捨てた: ${dropped} 件`);
+            }
+            return { queued: false, reason: "changed-before-enter" };
+          }
+          await session.write({ steps: [enter] });
+          hold?.release({ afterEnter: true });
+        } finally {
+          hold?.release();
         }
-        await session.write({ steps: [enter] });
       } else {
         const r = await deps.runQueue(["queue", "--thread", conversationId as string, "--message", text], input.home.env);
         if (r.unknown) return { queued: false, reason: `queue-unknown-${r.code}`, unknown: true };

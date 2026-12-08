@@ -91,3 +91,16 @@ test("起動の順 5: broker が起き直して id を振り直した（前の c
     assert.deepEqual(r.fileTexts().sort(), ["new", "old"], order);
   }
 });
+
+test("起動の順 6: 停止で切れた turn に促す 1 行（cont）も id を持ち、復元の前の書き込みで消えず、復元で 1 回だけ積む", () => {
+  const r = rig();
+  const cont = { nid: "c:cont-1", text: "続き", status: "handed", resends: 1, cont: true };
+  r.store.save("s1", [cont as never]);
+  r.bridge.deliverAwake("s1", r.msg(8, "x"));
+  const file = () => r.store.loadAll()[0].records as { nid?: string; cont?: boolean }[];
+  assert.equal(file().filter((x) => x.cont).length, 1, "復元の前の書き込みで消えない・増えない");
+  r.bridge.restoreStored();
+  r.bridge.restoreStored();
+  assert.equal(r.bridge.delivery.pendingCount("s1"), 2);
+  assert.deepEqual(file().filter((x) => x.cont).map((x) => x.nid), ["c:cont-1"]);
+});

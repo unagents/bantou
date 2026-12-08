@@ -285,6 +285,8 @@ export interface NoticeSession {
   clearDraft?(): void;
   /** 端末へ書く。 */
   write(plan: SendPlan): Promise<void>;
+  /** 利用者の打鍵を溜め始める（core.holdUserInput）。省くと溜めない。 */
+  holdInput?(maxMs: number): import("../core.js").InputHold | null;
 }
 
 export interface InteractiveAgentAdapter {
