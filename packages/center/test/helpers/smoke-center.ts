@@ -120,6 +120,7 @@ const wrapper = ensureWrapperBinary();
     stdio: ["ignore", "pipe", "pipe"],
     env: cleanEnv({
       ...brokerEnv(broker),
+      SMOKE_TRACE: "1",
       HOME: home,
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),

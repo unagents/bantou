@@ -18,7 +18,12 @@ if (argv[0] === "__turn") {
   appendFileSync(f, line("event_msg", { type: "item_completed", thread_id: thread, turn_id: turn, item: { type: "UserMessage", id: `${turn}-u`, content: [{ type: "text", text, text_elements: [] }] } }));
   let answer = "ok";
   try {
-    const mcp = JSON.parse(readFileSync(join(home, "fake-bantou-mcp.json"), "utf8"));
+    // 会話の id → その会話を起こした session の控え（実物の codex の会話は、起こした session の資格で道具を呼ぶ）
+    let mcpFile = "fake-bantou-mcp.json";
+    try {
+      mcpFile = `fake-bantou-mcp-${readFileSync(join(home, `fake-thread-${thread}`), "utf8")}.json`;
+    } catch {}
+    const mcp = JSON.parse(readFileSync(join(home, mcpFile), "utf8"));
     let handoff = "fake handoff";
     try {
       handoff = readFileSync(join(home, "fake-handoff.txt"), "utf8");
@@ -116,6 +121,8 @@ for (let i = 0; i < argv.length - 1; i++) {
   if (isBantou && process.env.CODEX_HOME) {
     try {
       writeFileSync(join(process.env.CODEX_HOME, "fake-bantou-mcp.json"), JSON.stringify({ url, headers }));
+      // session（cwd の末尾）ごとの控え。別の session が起きても、この session の資格を上書きしない（知らせの turn は会話の id からこちらを引く）
+      writeFileSync(join(process.env.CODEX_HOME, `fake-bantou-mcp-${process.cwd().split("/").pop()}.json`), JSON.stringify({ url, headers }));
     } catch {}
   }
   await fetch(url, { method: "POST", headers, body: "{}" }).catch(() => {});
@@ -156,6 +163,11 @@ if (process.env.FAKE_CODEX_SCENE) {
     };
     return walk(join(home, "sessions")).find((f) => f.includes(id));
   };
+  if (home) {
+    try {
+      writeFileSync(join(home, `fake-thread-${id}`), process.cwd().split("/").pop());
+    } catch {}
+  }
   const d = new Date(origin);
   const pad = (n) => String(n).padStart(2, "0");
   for (const f of scene.files) {

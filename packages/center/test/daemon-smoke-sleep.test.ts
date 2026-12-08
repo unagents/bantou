@@ -75,7 +75,7 @@ test("スリープ → 起こす・リセッション・眠ったまま再起動
   }
 }));
 
-test("スリープ: codex が前の知らせを処理している途中（作業中）に頼むと「作業中」で断られ、待機中になった後の依頼は 5 秒以内に眠る", { timeout: 85_000, todo: "単独で流すと通る（作業中の断り・5 秒以内に眠る）。同じ file で前の test の後に流すと、待機後の依頼で眠らない（原因は未解明。前の test が残す state の疑い）" }, (): Promise<void> => guard(async () => {
+test("スリープ: codex が前の知らせを処理している途中（作業中）に頼むと「作業中」で断られ、待機中になった後の依頼は 5 秒以内に眠る", { timeout: 85_000 }, (): Promise<void> => guard(async () => {
   const memory = await newMemory();
   const port = await freePort();
   const c = await startWithMemory(port);

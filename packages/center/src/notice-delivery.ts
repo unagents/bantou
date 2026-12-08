@@ -232,6 +232,10 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     const idleFor = s.idleSince === null ? 0 : now - s.idleSince;
     const startupBlocked = !!p && (!!p.busyStartup || p.ready === false || (!!p.startupPending && idleFor < idleResendMs));
 
+    // test の center だけ（SMOKE_TRACE）: 依頼の文が居る間の判断を 1 行で残す（本文は出さない）
+    if (process.env.SMOKE_TRACE && s.units.some((u) => u.transient)) {
+      log(`[trace] notice-step session=${session} idle=${idle} state=${p?.state} running=${p?.running} ready=${p?.ready} busyStartup=${p?.busyStartup} startupPending=${p?.startupPending} firstTurn=${p?.firstTurnStarted} afterAbort=${p?.afterAbort} stopping=${p?.stopping ?? s.stopping} idleFor=${idleFor} units=${s.units.map((u) => `${u.transient ? "t" : "n"}:${u.status}`).join(",")}`);
+    }
     // 1. 記録で確かめる: handed と、file から戻した held
     for (const u of [...s.units]) {
       if (u.transient) continue;
