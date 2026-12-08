@@ -2,8 +2,10 @@
  * claude が入力欄を出す前に、利用者の返事を待って止まる画面の文（照合は字抜けを許す。remote-control.ts の fuzzyIndexOf。drops は文言の長さの 2 割程度）。
  * どちらも、起動の指示は返事の後に送られる。信頼するかは利用者の判断で、center は答えない。
  * - 作業フォルダの信頼の確認（`Accessing workspace:`）。
- * - 参照フォルダの確認（`Adding a new directory:`）。信頼していないフォルダごとに、起動のたびに出る。
+ * - `--add-dir` で渡したフォルダの確認（`Adding a new directory:`）。信頼していないフォルダごとに、起動のたびに出る。
  *   既定の選択は、起動の指示が在ると「No, exit」（Enter だけで claude が終わる）。
+ *   center は参照フォルダを `--add-dir` では渡さない（`--settings` の permissions.additionalDirectories と `--plugin-dir`。reference-plugins.ts）ので、
+ *   今の渡し方では出ない見込み。出た時（利用者が自分で `--add-dir` を使う設定・claude の変更）のために検知を残している。
  */
 export const TRUST_PROMPT_TEXT = "Yes, I trust this folder";
 export const TRUST_PROMPT_DROPS = 4;
