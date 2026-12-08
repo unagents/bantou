@@ -3,6 +3,7 @@
  * a. 信頼の画面 / b. 計画の選択と messenger の message / c. 書きかけと眠り / d. 眠る途中に届いた message。
  * 偽の codex の道具: FAKE_CODEX_UNTIL（場面の途中で止める）・FAKE_CODEX_STDIN_LOG（端末で受け取った byte）・FAKE_CODEX_QUEUE_TURN（codex queue が会話の記録へ turn を足す）。
  */
+import { cleanEnv } from "./helpers/center-env.js";
 import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
 import assert from "node:assert/strict";
 import { readdirSync, writeFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
@@ -202,7 +203,7 @@ const ack = { acknowledgeUnknownBackground: true };
 const refused = (p: Promise<unknown>) => assert.rejects(p, (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX));
 /** codex queue を直に流す（利用者が画面で答えた事の代わり。偽の codex が記録へ turn を足す）。 */
 const queueDirect = (dir: string, thread: string, text: string): void => {
-  execFileSync(fake, ["queue", "--thread", thread, "--message", text], { env: { ...process.env, FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "100", CODEX_HOME: join(dir, "home") }, timeout: 10_000 });
+  execFileSync(fake, ["queue", "--thread", thread, "--message", text], { env: { ...cleanEnv({}), FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "100", CODEX_HOME: join(dir, "home") }, timeout: 10_000 });
 };
 
 test("live-a. 信頼の画面が出ている時: スリープの依頼は断られ、偽の codex が端末で受け取った byte は 0", async () => {

@@ -1,3 +1,4 @@
+import { cleanEnv } from "./helpers/center-env.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
@@ -36,7 +37,7 @@ function rig(o: { state: SessionActivity; running?: boolean; firstTurnStarted?: 
   const notice = createCodexEnqueueNotice({
     runQueue: (args, env) =>
       new Promise((resolve) => {
-        execFile(process.execPath, [fake, ...args], { env: { ...process.env, ...env, FAKE_CODEX_QUEUE_LOG: logFile, FAKE_CODEX_QUEUE_EXIT: String(o.exit ?? 0) } }, (e) => resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0 }));
+        execFile(process.execPath, [fake, ...args], { env: { ...cleanEnv({}), ...env, FAKE_CODEX_QUEUE_LOG: logFile, FAKE_CODEX_QUEUE_EXIT: String(o.exit ?? 0) } }, (e) => resolve({ code: e ? ((e as { code?: number }).code ?? 1) : 0 }));
       }).then((r) => {
         if (existsSync(logFile)) for (const l of readFileSync(logFile, "utf8").split("\n").filter(Boolean)) queued.push(JSON.parse(l).argv);
         return r as { code: number };

@@ -9,10 +9,11 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { listProcesses } from "../src/agents/claude/reap.js";
+import { cleanEnv } from "./helpers/center-env.js";
 import { capSessionName } from "../src/session-name.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
@@ -66,7 +67,7 @@ function startCenter(cfg: string, logs: string[]): ChildProcess {
   const c = spawn(
     process.execPath,
     ["--import", "tsx", "src/cli.ts", "--config", cfg, "--transport", "http", "--port", "0"],
-    { cwd: centerDir, stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: centerDir, stdio: ["ignore", "pipe", "pipe"], env: cleanEnv({ HOME: dirname(cfg) }) },
   );
   if (c.pid) recorded.add(c.pid);
   c.stderr?.setEncoding("utf8");
@@ -99,6 +100,7 @@ test("center を SIGKILL すると rc が孤児で残り、次の center の起�
       remoteControl: { claude: stub, stopGraceMs: 1000, env: { STUB_SIGLOG: sigLog, STUB_GCLOG: gcLog } },
       logDir: join(root, "logs"),
       token: "orphan-test-token-0123",
+      brokerUrl: "http://127.0.0.1:9",
     }),
   );
 

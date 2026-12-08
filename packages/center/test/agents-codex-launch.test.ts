@@ -1,3 +1,4 @@
+import { cleanEnv } from "./helpers/center-env.js";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -202,7 +203,7 @@ describe("止め方（4.1: 裏の command が残らない。wrapper を通す）
   const run = async (tag: string, how: (stdin: NodeJS.WritableStream, child: ReturnType<typeof spawn>) => void, wrapperArgs: string[] = []): Promise<{ pid: number; log: string; ms: number }> => {
     const bg = join(work, `bg-${tag}`);
     const logf = join(work, `log-${tag}`);
-    const child = spawn(wrapperPath, [...wrapperArgs, "--", fake], { env: { ...process.env, FAKE_CODEX_BG: bg, FAKE_CODEX_LOG: logf }, stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(wrapperPath, [...wrapperArgs, "--", fake], { env: { ...cleanEnv({}), FAKE_CODEX_BG: bg, FAKE_CODEX_LOG: logf }, stdio: ["pipe", "pipe", "ignore"] });
     const exited = new Promise((r) => child.on("exit", r));
     let seen = "";
     await new Promise<void>((r) => child.stdout!.on("data", (d) => ((seen += String(d)), seen.includes(Buffer.from("ready").toString("base64").slice(0, 6)) || /"t":"text"/.test(seen) ? r() : undefined)));

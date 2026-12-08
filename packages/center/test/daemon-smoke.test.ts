@@ -15,6 +15,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { cleanEnv, startFakeBroker, type FakeBroker } from "./helpers/center-env.js";
 import { testTmp } from "./helpers/test-tmp.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
@@ -22,7 +23,10 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 const TOKEN = "smoke-test-token-0123456789";
 const work = mkdtempSync(join(testTmp(), "tmp-smoke-"));
 const pids = new Set<number>();
-after(() => {
+const broker = await startFakeBroker();
+after(async () => {
+  console.log(`# 偽の broker への接続: ${broker.connections()}（host の broker へは渡していない）`);
+  await broker.close();
   for (const p of pids) {
     try {
       process.kill(p, "SIGKILL");
@@ -84,24 +88,25 @@ async function start(port: number): Promise<Running> {
       remoteControl: { claude: fakeClaude, restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 800 },
       logDir: join(work, "logs"),
       token: TOKEN,
+      brokerUrl: broker.url,
+      brokerUrl: broker.url,
     }),
   );
   const logs: string[] = [];
   const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "--config", cfgPath, "--transport", "http", "--port", String(port), "--bind", "127.0.0.1"], {
     cwd: centerDir,
     stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
+    env: cleanEnv({
       HOME: home,
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
-      PATH: `${bin}:${process.env.PATH}`,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
       BANTOU_PTY_WRAPPER: wrapper,
       FAKE_CLAUDE_RECORD: claudeRec,
       FAKE_CODEX_SCENE: "turn",
       FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("./fixtures/codex/scenes/", import.meta.url)),
       FAKE_CODEX_RECORD: codexRec,
-    },
+    }),
   });
   if (child.pid) pids.add(child.pid);
   for (const s of [child.stdout, child.stderr]) {
