@@ -70,9 +70,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   };
   const next = (res: ServerResponse, data: unknown) => res.write(`event: next\ndata: ${JSON.stringify({ data })}\n\n`);
   const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => ({
-    ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError", "agent", "backgroundKnown", "capabilities"].map((k) => [k, null])),
+    ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError"].map((k) => [k, null])),
     sleeping: false,
     inputLocked: false,
+    agent: "claude",
+    backgroundKnown: true,
+    capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" },
     ...s,
   });
   const tool = (name: string) => center.tools.get(name) as Record<string, unknown>[] | undefined;
