@@ -75,6 +75,11 @@ function rig(o: { standIn?: boolean; sleeping?: boolean; state?: SessionActivity
     isSleeping: () => v.sleeping,
     stateOf: () => v.state,
     enqueue,
+    wake: async (n) => {
+      woke.push(n);
+      v.sleeping = false;
+      await bridge.onSleepChange(n, false);
+    },
     log: () => {},
   });
   const peer = "s1-cap";
@@ -267,4 +272,25 @@ test("書きかけで預かった物は、次の turn の始まり（待機中�
   await flush();
   assert.equal(queued.length, 1);
   assert.equal(bridge.delivery.pendingCount("s1"), 0);
+});
+
+test("眠る途中に届いて預かった message は、眠り終えた時に起こして渡す。預かりが無ければ起こさない", async () => {
+  const r = rig({ state: "working", firstTurnStarted: false });
+  await r.bridge.onSleepChange("s1", false);
+  r.push("midway"); // 止まる途中: 入れられず預かる
+  await flush();
+  assert.equal(r.bridge.delivery.pendingCount("s1"), 1);
+  r.v.state = "idle";
+  r.v.sleeping = true;
+  await r.bridge.onSleepChange("s1", true);
+  await flush();
+  assert.deepEqual(r.woke, ["s1"]);
+  const quiet = rig();
+  await quiet.bridge.onSleepChange("s1", false);
+  quiet.v.sleeping = true;
+  await quiet.bridge.onSleepChange("s1", true);
+  await flush();
+  assert.deepEqual(quiet.woke, []);
+  await r.gate.close();
+  await quiet.gate.close();
 });
