@@ -7,7 +7,7 @@ import { createNoticeDelivery, MAX_RESENDS, RESEND_MARK } from "../src/notice-de
 
 const home: AgentHome = { id: "default", env: { CODEX_HOME: "/h" }, dir: "/h" };
 
-function rig(o: { state: SessionActivity; firstTurnStarted?: boolean; afterAbort?: boolean; confirm?: boolean; refresh?: () => Promise<void>; draft?: boolean; onSleep?: () => void | Promise<void> }) {
+function rig(o: { state: SessionActivity; firstTurnStarted?: boolean; afterAbort?: boolean; confirm?: boolean; refresh?: () => Promise<void>; draft?: boolean; ready?: boolean; idAfter?: string; onSleep?: () => void | Promise<void> }) {
   const v: { state: SessionActivity; draft: boolean; marked: number; id?: string } = { id: "c1", state: o.state, draft: o.draft ?? false, marked: 0 };
   const written: string[] = [];
   const queued: string[] = [];
@@ -17,6 +17,8 @@ function rig(o: { state: SessionActivity; firstTurnStarted?: boolean; afterAbort
     state: () => v.state,
     firstTurnStarted: o.firstTurnStarted ?? true,
     afterAbort: o.afterAbort ?? false,
+    ...(o.ready !== undefined ? { ready: () => o.ready as boolean } : {}),
+    ...(o.idAfter ? { awaitConversationId: async () => o.idAfter } : {}),
     hasDraft: () => v.draft,
     markDraft: () => void (v.marked++, (v.draft = true)),
     write: async (p: SendPlan) => void written.push(...p.steps.map((s) => s.bytes.toString())),
@@ -88,6 +90,7 @@ function lossy() {
   const d = createNoticeDelivery({
     enqueue: async (_s, text) => (sent.push(text), { queued: true, delivered: Promise.resolve(landed.has(text)), recheck: async () => landed.has(text) }),
     log: (m) => logs.push(m),
+    idleResendMs: 0, // 待ち時間そのものは 6 の test で確かめる
   });
   return { sent, landed, logs, d };
 }
@@ -206,23 +209,24 @@ test("4: 中断の印が残っている間、作業中・許可待ちは列に�
   }
 });
 
-test("5: 会話の id が分からない間は端末にも列にも入れず預かり、id が分かったら入れる", async () => {
-  for (const o of [{ firstTurnStarted: false }, { firstTurnStarted: true }]) {
-    const r = rig({ state: "idle", ...o });
-    assert.deepEqual(await r.run(undefined), { queued: false, reason: "conversation-unknown" });
-    assert.equal(r.written.length, 0);
-    assert.equal(r.queued.length, 0);
-  }
-  const r = rig({ state: "idle", firstTurnStarted: false });
-  r.v.id = undefined;
-  const d = createNoticeDelivery({ enqueue: () => r.run(r.v.id), log: () => {} });
-  d.submit("s", { from: "a", text: "x" });
-  await tick(30);
-  assert.equal(d.pendingCount("s"), 1);
-  assert.equal(r.written.length, 0);
-  r.v.id = "c1";
-  await d.poke("s");
+test("5: 最初の turn の前（会話の id が無い）は、準備完了・待機中・書きかけ無しなら端末の道で送り、届いた事は id が分かってから確かめる。最初の turn の後で id が無い時は預かる", async () => {
+  const r0 = rig({ state: "idle", firstTurnStarted: true });
+  assert.deepEqual(await r0.run(undefined), { queued: false, reason: "conversation-unknown" });
+  assert.equal(r0.written.length + r0.queued.length, 0);
+  // 端末の道（paste → 見直し → Enter）。列は使わない
+  const r = rig({ state: "idle", firstTurnStarted: false, ready: true, idAfter: "c1" });
+  const res = await r.run(undefined);
+  assert.ok(res.queued);
   assert.equal(r.written.length, 2);
+  assert.equal(r.queued.length, 0);
+  if (res.queued) assert.equal(await res.delivered, true, "id が分かってから記録で確かめる");
+  // 準備完了でない・状態不明・許可待ち・書きかけ有りは 1 byte も書かない
+  for (const o of [{ ready: false }, { state: "unknown" as SessionActivity }, { state: "needs-input" as SessionActivity }, { draft: true }]) {
+    const x = rig({ state: "idle", firstTurnStarted: false, ready: true, ...o });
+    const y = await x.run(undefined);
+    assert.equal(y.queued, false);
+    assert.equal(x.written.length, 0);
+  }
 });
 
 test("1: 入れ直しを尽くして預かった知らせは先頭から外れ、後ろの知らせが先に通る。預かった物は後ろが済んでから、次の待機中に試す", async () => {
@@ -244,4 +248,46 @@ test("1: 入れ直しを尽くして預かった知らせは先頭から外れ�
   await d.poke("s"); // 次の待機中: 後ろが済んでいるので、預かった物をまた試す
   assert.equal(sent.at(-1), RESEND_MARK + sent[0]);
   assert.equal(sent.length, before + 2);
+});
+
+test("4: 文字を足さない key（Esc・Ctrl-C・矢印・Enter だけ）は書きかけに数えない。文字・貼り付けは数える", async () => {
+  const { createCore } = await import("../src/core.js");
+  const core = createCore();
+  core.register("s");
+  core.attach("s", { input: () => {}, resize: () => {} } as never);
+  for (const k of ["\x1b", "\x03", "\x1b[A", "\x1b[B", "\x1b[D", "\r", "\n", "\x1bOA", "\t"]) core.userInput("s", Buffer.from(k));
+  assert.equal(core.userInputCount("s"), 0);
+  core.userInput("s", Buffer.from("x"));
+  assert.equal(core.userInputCount("s"), 1);
+  core.userInput("s", Buffer.from("\x1b[200~pasted\x1b[201~"));
+  assert.equal(core.userInputCount("s"), 2);
+  core.userInput("s", Buffer.from("あ"));
+  assert.equal(core.userInputCount("s"), 3);
+});
+
+test("6: 列に入れた物は、待機中が 15 秒続き、それでも記録に無い時だけ入れ直す。作業中になったら数え直す", async () => {
+  let t = 1_000;
+  const sent: string[] = [];
+  const d = createNoticeDelivery({
+    enqueue: async (_s, text) => (sent.push(text), { queued: true, delivered: Promise.resolve(false), recheck: async () => false }),
+    log: () => {},
+    now: () => t,
+  });
+  d.submit("s", { from: "a", text: "LONG" });
+  await tick();
+  assert.equal(sent.length, 1);
+  // turn が終わった瞬間（待機中になった直後）: 列の次の turn が記録に出る前なので、入れ直さない
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 1);
+  t += 14_000;
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 1);
+  // 作業中になった（列の turn が始まった）: 数え直す
+  await d.poke("s", { idle: false });
+  t += 14_000;
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 1, "数え直したので、まだ入れ直さない");
+  t += 15_000;
+  await d.poke("s", { idle: true });
+  assert.equal(sent.length, 2, "待機中が 15 秒続いて記録に無い: 入れ直す");
 });

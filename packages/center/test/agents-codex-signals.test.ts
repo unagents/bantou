@@ -497,3 +497,18 @@ test("知らせの確かめ: 入れた後に出た同じ文の行だけを見る
   assert.equal(await g.s.messages.confirm(A, "other", 0, 0), false);
   assert.equal(await g.s.messages.confirm(A, "never", since, 30), false, "時間切れは false");
 });
+
+test("計画の選択の印は、center の知らせの turn では消えず、利用者が答えた時に消える", () => {
+  const m = createCodexMerge();
+  const kinds = (evs: { type: string; kind?: string }[]) => evs.filter((e) => e.type === "awaiting-user").map((e) => e.kind);
+  m.screen({ type: "status", id: "x", state: "idle", kind: "idle" } as never, 1);
+  m.record({ type: "turn-started", at: 2 });
+  assert.deepEqual(kinds(m.record({ type: "turn-ended", at: 3, outcome: "complete", lastMessage: null }, true)), ["plan"]);
+  // 知らせの turn（始まりでは出さない。終わりで計画の選択を戻す）
+  assert.deepEqual(kinds(m.record({ type: "turn-started", at: 4 })), []);
+  assert.deepEqual(kinds(m.record({ type: "turn-ended", at: 5, outcome: "complete", lastMessage: null }, false, true)), ["plan"]);
+  // 利用者が答えた turn では消える
+  m.record({ type: "turn-started", at: 6 });
+  m.answered();
+  assert.deepEqual(kinds(m.record({ type: "turn-ended", at: 7, outcome: "complete", lastMessage: null }, false, false)), []);
+});

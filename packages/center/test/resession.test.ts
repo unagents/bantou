@@ -521,6 +521,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     sleepNow: over.sleepNow ?? (async () => undefined),
     notifySleepFailed: (n, reason) => void failures.push(`${n}:${reason}`),
     ...(over.firstInputSuffix ? { firstInputSuffix: over.firstInputSuffix } : {}),
+    ...(over.notify ? { notify: over.notify } : {}),
   });
   return { res, state, logs, inputs, saves, failures, startups, restarts: () => restarts };
 }
@@ -1710,4 +1711,25 @@ test("review 3: center が止まる（shutdown）と timer が残らず、上限
   await sleep(250);
   assert.deepEqual(r.stalls, []);
   assert.equal(r.sup.status("pm1").startupStall, undefined);
+});
+
+// ---- codex（stand-in）: スリープの依頼は端末へ書かず、知らせの道で入れる ----
+
+test("stand-in: スリープの依頼は知らせの道で入れ、端末へ 1 byte も書かない", async () => {
+  const notices: string[] = [];
+  const u = unit({ info: { activity: "idle", background: { subagents: 0, tasks: 0 }, capabilities: { messenger: "stand-in" } as never, agent: "codex" } as never, notify: (_s: string, t: string) => (notices.push(t), true) });
+  const r = await u.res.requestSleep("pm1");
+  assert.equal(r.pending, true);
+  assert.equal(notices.length, 1);
+  assert.deepEqual(u.inputs, [], "端末へ書かない");
+});
+
+test("stand-in: 状態不明・起動中・入力待ちは理由を添えて断り、端末にも知らせにも出さない", async () => {
+  for (const info of [{ activity: "unknown" }, { activity: "needs-input" }, { activity: "idle", state: "starting" }]) {
+    const notices: string[] = [];
+    const u = unit({ info: { background: { subagents: 0, tasks: 0 }, capabilities: { messenger: "stand-in" } as never, ...info } as never, notify: (_s: string, t: string) => (notices.push(t), true) });
+    await assert.rejects(u.res.requestSleep("pm1"), new RegExp(SLEEP_REFUSED_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.deepEqual(u.inputs, []);
+    assert.equal(notices.length, 0);
+  }
 });

@@ -8,6 +8,10 @@ import { createCodexMerge, type UnknownReason } from "./merge.js";
 import { createOscScanner, parseCodexOsc } from "./osc.js";
 import { createRolloutTail, findRollout, readFirstLine, type RolloutFile, type RolloutTail } from "./rollout-file.js";
 import { createCommandLedger, createRolloutThread, parseRolloutLine, type RolloutThread } from "./rollout.js";
+import { RESEND_MARK } from "../../notice-delivery.js";
+
+/** center が会話に入れた知らせ（messenger の message・center 自身の知らせ）の発言か。 */
+const isNoticeText = (t: string): boolean => t.replace(RESEND_MARK, "").startsWith("[messenger message from");
 
 /**
  * 記録を読む間隔（ms）。claude の検知（startup-prompt.ts の PROMPT_POLL_MS）と同じ。何も増えていない時は stat だけで終わる。
@@ -72,6 +76,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   let shown: { idPrefix: string; at: number } | null = null; // 端末が出している会話
   let current: Followed | null = null; // 記録を event にしている会話
   let planned = false;
+  let noticeTurn = false; // 今の turn は center の知らせで始まった
   let delivered = false;
   let logged = false;
   let scan: { want: string; at: number; retried: boolean } | null = null;
@@ -137,6 +142,14 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
           userRows.set(k, (userRows.get(k) ?? 0) + 1);
         }
         if (fact.type === "plan") planned = true;
+        if (fact.type === "user-message" && f === current) {
+          // center が入れた知らせの turn は、画面の計画の選択を消さない。利用者の発言が出たら消す
+          if (isNoticeText(fact.text)) noticeTurn = true;
+          else {
+            noticeTurn = false;
+            merge.answered();
+          }
+        }
         if (fact.type === "user-message" && f.thread.turnOpen) emit(merge.record({ type: "user-message", at: now, text: fact.text }));
         if (fact.type === "user-message" && !delivered && opts.prompt !== undefined && fact.text.trim() === opts.prompt.trim()) {
           delivered = true;
@@ -151,9 +164,12 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
           continue;
         }
         for (const u of usage.splice(0)) emit(merge.record(u));
-        if (e.type === "turn-started") planned = false;
+        if (e.type === "turn-started") {
+          planned = false;
+          noticeTurn = false;
+        }
         if (e.type === "turn-ended") emit(countBackground(now)); // 終わった時に裏で残る物を、終わりより先に知らせる
-        emit(merge.record(e, planned && e.type === "turn-ended" && e.outcome === "complete"));
+        emit(merge.record(e, planned && e.type === "turn-ended" && e.outcome === "complete", noticeTurn));
       }
     }
     for (const u of usage) emit(merge.record(u));
