@@ -1,0 +1,1529 @@
+{
+ "a1 sleep then wake (no handoff)": [
+  {
+   "k": "event",
+   "reason": "created",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "saved",
+   "label": "created",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "stopped"
+  },
+  {
+   "k": "child-stop",
+   "child": 0,
+   "how": null
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": true
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "slept",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>",
+     "sleeping": true
+    }
+   ]
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": false
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "woke",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "a2 sleep with handoff then wake (handoff fetched)": [
+  {
+   "k": "event",
+   "reason": "created",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "input",
+   "child": 0,
+   "data": "\u001b[200~[bantou] スリープの依頼。引継ぎ（仕掛かり・止まっている事・次の一手 / 決定と番号つきの未決 / 今の窓口）を書き、道具 session_resession（mcp__bantou__session_resession）で渡す。渡したら「眠る」と短く言って turn を終える。center がこの session を止める（新しい会話はすぐには起動しない。起こした時に引継ぎが最初の入力で渡る）。新しい作業を始めない。\u001b[201~"
+  },
+  {
+   "k": "input",
+   "child": 0,
+   "data": "\r"
+  },
+  {
+   "k": "requestSleep",
+   "result": "{\"name\":\"pm1\",\"state\":\"connected\",\"accepted\":true,\"sleeping\":false,\"pending\":true,\"id\":\"<id>\"}"
+  },
+  {
+   "k": "pending",
+   "v": true
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "stopped"
+  },
+  {
+   "k": "child-stop",
+   "child": 0,
+   "how": null
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": true
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "slept",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>",
+     "sleepHandoff": {
+      "id": "c1:pm1:handoff:<N>:<R>",
+      "stored": "file"
+     },
+     "sleeping": true
+    }
+   ]
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": false
+  },
+  {
+   "k": "lock",
+   "name": "pm1",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--",
+    "[bantou] スリープから起こした（新しい会話。以前のやり取りは画面の上に表示だけ残っている）。引継ぎ（id=c1:pm1:handoff:<N>:<R>）の本文を渡す。common の [記録] の順に読んでから続きを進める。\n--- 引継ぎ ---\n引継ぎの本文\n二行目\n--- ここまで ---"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "released"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "woke",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "a3 sleep with handoff then wake (handoff unreadable)": [
+  {
+   "k": "event",
+   "reason": "created",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "input",
+   "child": 0,
+   "data": "\u001b[200~[bantou] スリープの依頼。引継ぎ（仕掛かり・止まっている事・次の一手 / 決定と番号つきの未決 / 今の窓口）を書き、道具 session_resession（mcp__bantou__session_resession）で渡す。渡したら「眠る」と短く言って turn を終える。center がこの session を止める（新しい会話はすぐには起動しない。起こした時に引継ぎが最初の入力で渡る）。新しい作業を始めない。\u001b[201~"
+  },
+  {
+   "k": "input",
+   "child": 0,
+   "data": "\r"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "stopped"
+  },
+  {
+   "k": "child-stop",
+   "child": 0,
+   "how": null
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": true
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": false
+  },
+  {
+   "k": "lock",
+   "name": "pm1",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--",
+    "[bantou] スリープから起こした（新しい会話）。引継ぎ（id=c1:pm1:handoff:<N>:<R>）を取り出せなかった: file を読めない（ENOENT: no such file or directory, open '<DIR>/handoffs/pm1.json'）。置き場: file <DIR>/handoffs/pm1.json／外部記憶（agent=pm1、eventId=c1:pm1:handoff:<N>:<R>） には保存していない。本文は渡していない。"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "released"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "woke",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "b resession": [
+  {
+   "k": "event",
+   "reason": "created",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "stopped"
+  },
+  {
+   "k": "child-stop",
+   "child": 0,
+   "how": null
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": true
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": false
+  },
+  {
+   "k": "lock",
+   "name": "pm1",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--",
+    "[bantou] リセッションで再起動した（新しい会話。以前のやり取りは画面の上に表示だけ残っている）。引継ぎ（id=c1:pm1:handoff:<N>:<R>）の本文を渡す。common の [記録] の順に読んでから続きを進める。\n--- 引継ぎ ---\nリセッションの引継ぎ\n--- ここまで ---"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "event",
+   "reason": "restarted",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "restarted",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "released"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "c restore (sleeping + awake)": [
+  {
+   "k": "event",
+   "reason": "restored",
+   "name": "zzz"
+  },
+  {
+   "k": "sleep-change",
+   "name": "zzz",
+   "sleeping": true
+  },
+  {
+   "k": "event",
+   "reason": "restored",
+   "name": "awake"
+  },
+  {
+   "k": "lock",
+   "name": "awake",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue",
+    "--",
+    "RESTORE:awake"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "saved",
+   "label": "restored",
+   "sessions": [
+    {
+     "name": "zzz",
+     "path": "<DIR>/ws/zzz",
+     "permissionMode": "auto",
+     "createdAt": "<T>",
+     "sleeping": true
+    },
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "unlock",
+   "name": "awake",
+   "reason": "released"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "settle",
+   "name": "awake",
+   "kind": "restore",
+   "outcome": "released"
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "zzz",
+     "path": "<DIR>/ws/zzz",
+     "permissionMode": "auto",
+     "createdAt": "<T>",
+     "sleeping": true
+    },
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "c2 restore sleeping with handoff then wake": [
+  {
+   "k": "event",
+   "reason": "restored",
+   "name": "zzz"
+  },
+  {
+   "k": "sleep-change",
+   "name": "zzz",
+   "sleeping": true
+  },
+  {
+   "k": "sleep-change",
+   "name": "zzz",
+   "sleeping": false
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "zzz-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"zzz-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"zzz\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/zzz/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/zzz/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue"
+   ],
+   "cwd": "<DIR>/ws/zzz"
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "zzz"
+  },
+  {
+   "k": "unlock",
+   "name": "zzz",
+   "reason": "released"
+  },
+  {
+   "k": "saved",
+   "label": "woke",
+   "sessions": [
+    {
+     "name": "zzz",
+     "path": "<DIR>/ws/zzz",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "zzz",
+     "path": "<DIR>/ws/zzz",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "d wake start fails back to sleep": [
+  {
+   "k": "event",
+   "reason": "created",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "stopped"
+  },
+  {
+   "k": "child-stop",
+   "child": 0,
+   "how": null
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": true
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": false
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "wake-error",
+   "err": ""
+  },
+  {
+   "k": "launch",
+   "child": 2,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "exited"
+  },
+  {
+   "k": "launch",
+   "child": 3,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "exited"
+  },
+  {
+   "k": "launch",
+   "child": 4,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "error"
+  },
+  {
+   "k": "saved",
+   "label": "after-fail",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "woke-again",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "d2 wake spawn throws back to sleep": [
+  {
+   "k": "event",
+   "reason": "created",
+   "name": "pm1"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "stopped"
+  },
+  {
+   "k": "child-stop",
+   "child": 0,
+   "how": null
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": true
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": false
+  },
+  {
+   "k": "spawn-throw",
+   "args": [
+    "<long>",
+    "--continue"
+   ]
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "error"
+  },
+  {
+   "k": "unlock",
+   "name": "pm1",
+   "reason": "stopped"
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": true
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "wake-error",
+   "err": "起動失敗: spawn 失敗"
+  },
+  {
+   "k": "saved",
+   "label": "after-fail",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>",
+     "sleeping": true
+    }
+   ]
+  },
+  {
+   "k": "sleep-change",
+   "name": "pm1",
+   "sleeping": false
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "pm1-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"pm1-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"pm1\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/pm1/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/pm1/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue"
+   ],
+   "cwd": "<DIR>/ws/pm1"
+  },
+  {
+   "k": "event",
+   "reason": "sleep",
+   "name": "pm1"
+  },
+  {
+   "k": "saved",
+   "label": "woke-again",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "pm1",
+     "path": "<DIR>/ws/pm1",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "e1 trust screen answered": [
+  {
+   "k": "event",
+   "reason": "restored",
+   "name": "awake"
+  },
+  {
+   "k": "lock",
+   "name": "awake",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue",
+    "--",
+    "RESTORE:awake"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "unlock",
+   "name": "awake",
+   "reason": "trust"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "locked",
+   "v": false
+  },
+  {
+   "k": "locked",
+   "v": false
+  },
+  {
+   "k": "unlock",
+   "name": "awake",
+   "reason": "released"
+  },
+  {
+   "k": "saved",
+   "label": "end1",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "e2 trust screen unanswered then exit": [
+  {
+   "k": "event",
+   "reason": "restored",
+   "name": "awake"
+  },
+  {
+   "k": "lock",
+   "name": "awake",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue",
+    "--",
+    "RESTORE:awake"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "unlock",
+   "name": "awake",
+   "reason": "trust"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "lock",
+   "name": "awake",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue",
+    "--",
+    "RESTORE:awake"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "locked",
+   "v": true
+  },
+  {
+   "k": "saved",
+   "label": "end1",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "f exit before prompt written, restart carries prompt": [
+  {
+   "k": "event",
+   "reason": "restored",
+   "name": "awake"
+  },
+  {
+   "k": "lock",
+   "name": "awake",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue",
+    "--",
+    "RESTORE:awake"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "lock",
+   "name": "awake",
+   "args": []
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue",
+    "--",
+    "RESTORE:awake"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "locked",
+   "v": true
+  },
+  {
+   "k": "unlock",
+   "name": "awake",
+   "reason": "released"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "settle",
+   "name": "awake",
+   "kind": "restore",
+   "outcome": "released"
+  },
+  {
+   "k": "saved",
+   "label": "end1",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ],
+ "f2 exit after prompt written, restart carries no prompt": [
+  {
+   "k": "event",
+   "reason": "restored",
+   "name": "awake"
+  },
+  {
+   "k": "lock",
+   "name": "awake",
+   "args": []
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "launch",
+   "child": 0,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue",
+    "--",
+    "RESTORE:awake"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "unlock",
+   "name": "awake",
+   "reason": "released"
+  },
+  {
+   "k": "event",
+   "reason": "changed",
+   "name": "awake"
+  },
+  {
+   "k": "settle",
+   "name": "awake",
+   "kind": "restore",
+   "outcome": "released"
+  },
+  {
+   "k": "prompt-outcome",
+   "name": "awake",
+   "outcome": "released"
+  },
+  {
+   "k": "unlock",
+   "name": "awake",
+   "reason": "exited"
+  },
+  {
+   "k": "launch",
+   "child": 1,
+   "cmd": "/fake/bantou-pty-wrapper",
+   "args": [
+    "--cols",
+    "120",
+    "--rows",
+    "40",
+    "--",
+    "fake-claude",
+    "--remote-control",
+    "awake-cap",
+    "--permission-mode",
+    "auto",
+    "--mcp-config",
+    "{\"mcpServers\":{\"bantou-messenger\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"-y\",\"@unagents/messenger@0.12.3\",\"mcp\"],\"env\":{\"AGENT_MESSENGER_NAME\":\"awake-cap\",\"AGENT_MESSENGER_CLIENT_SPEC\":\"0.12.3\"}},\"bantou\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:4567/mcp/session\",\"headers\":{\"Authorization\":\"Bearer ${BANTOU_SESSION_TOKEN}\",\"X-Bantou-Session\":\"awake\"}}}}",
+    "--settings",
+    "{\"statusLine\":{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'status-line' '--url' 'http://127.0.0.1:4567/sessions/awake/status-line'\"},\"hooks\":{\"SessionStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"UserPromptSubmit\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PreToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUse\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PostToolUseFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionRequest\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"PermissionDenied\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Notification\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"StopFailure\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"timeout\":10}]}],\"SubagentStart\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}],\"SubagentStop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"'/fake/bantou-center' 'hook' '--url' 'http://127.0.0.1:4567/sessions/awake/hook'\",\"async\":true,\"timeout\":10}]}]},\"permissions\":{\"allow\":[\"mcp__bantou-messenger__*\",\"mcp__bantou__*\"]}}",
+    "--continue"
+   ],
+   "cwd": "<DIR>/ws/awake"
+  },
+  {
+   "k": "saved",
+   "label": "end1",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  },
+  {
+   "k": "saved",
+   "label": "end",
+   "sessions": [
+    {
+     "name": "awake",
+     "path": "<DIR>/ws/awake",
+     "permissionMode": "auto",
+     "createdAt": "<T>"
+    }
+   ]
+  }
+ ]
+}
