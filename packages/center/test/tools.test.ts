@@ -50,7 +50,7 @@ async function connect(link: Partial<ServerLink> = {}, mgrs: { sessions?: Partia
     close: async () => {},
     ...link,
   };
-  const sessions = { create: async (i: unknown) => ({ called: "create", i }), getSettings: (n: string) => ({ called: "get", n, settings: {} }), updateSettings: async (n: string, p: unknown) => ({ called: "update", n, p, settings: {} }), delete: async (n: string) => ({ name: n, deleted: true }), list: () => [], ...mgrs.sessions } as unknown as SessionManager;
+  const sessions = { create: async (i: unknown) => ({ called: "create", i }), getSettings: (n: string) => ({ called: "get", n, settings: {} }), updateSettings: async (n: string, p: unknown) => ({ called: "update", n, p, settings: {} }), delete: async (n: string) => ({ name: n, deleted: true }), list: () => [], stop: async (n: string) => supervisor.stop(n), markStopping: () => {}, ...mgrs.sessions } as unknown as SessionManager;
   const remotes = {
     send: async (i: unknown) => (calls.push({ remoteSend: i }), { remote_id: "pm1-cap", server: (i as { server: string }).server, model: (i as { model?: string }).model ?? "sonnet", sent: true }),
     reply: async (i: unknown) => (calls.push({ reply: i }), { server: "srv-a", session_id: "s-1", order: "answer", sent: true }),
@@ -579,7 +579,7 @@ test("rc_start: resume: true は supervisor.start に resume を渡し、無け�
     shutdown: async () => {},
   } as unknown as RemoteControlSupervisor;
   const server = createCenterServer({
-    config: parseConfig({}, "/x/c.json"), supervisor, link: {} as ServerLink, sessions: { list: () => [] } as unknown as SessionManager, remotes: {} as RemoteManager,
+    config: parseConfig({}, "/x/c.json"), supervisor, link: {} as ServerLink, sessions: { list: () => [], markStopping: () => {} } as unknown as SessionManager, remotes: {} as RemoteManager,
   });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const c = new Client({ name: "t", version: "0" });
@@ -650,7 +650,7 @@ test("rc_start: スリープ中の session は supervisor.start ではなく wak
   const woken: string[] = [];
   const started: string[] = [];
   const supervisor = { start: async (p: string) => (started.push(p), rc(p)), list: () => [] } as unknown as RemoteControlSupervisor;
-  const sessions = { list: () => [{ name: "zzz", sleeping: true }, { name: "awake", sleeping: false }], wake: async (n: string) => (woken.push(n), { name: n, sleeping: false }) } as unknown as SessionManager;
+  const sessions = { markStopping: () => {}, list: () => [{ name: "zzz", sleeping: true }, { name: "awake", sleeping: false }], wake: async (n: string) => (woken.push(n), { name: n, sleeping: false }) } as unknown as SessionManager;
   const server = createCenterServer({ config: parseConfig({}, "/x/c.json"), supervisor, link: {} as ServerLink, sessions, remotes: {} as RemoteManager });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const c = new Client({ name: "t", version: "0" });

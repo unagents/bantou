@@ -95,6 +95,7 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
       hooks.beforeSleepChange?.(sl);
       return standIn.onSleepChange(n, sl);
     },
+    onStopping: (n, v) => standIn.delivery.setStopping(n, v),
     startup: startupInput,
     restoreStartup: (n) => restartCheck.prepare(n),
     inputLocked: inputLock.isLocked,
@@ -121,7 +122,11 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
     isStandIn: (n) => infoOf(n)?.capabilities?.messenger === "stand-in",
     isSleeping: (n) => infoOf(n)?.sleeping === true,
     stateOf: (n) => infoOf(n)?.activity ?? "unknown",
-    enqueue: (n, text, state) => supervisor.enqueueNotice(n, text, state),
+    enqueue: (n, text, state, o) => supervisor.enqueueNotice(n, text, state, o),
+    probe: (n) => supervisor.noticeProbe(n),
+    startupPending: (n) => startupInput.pending(n),
+    alreadyDelivered: (n, text, conv, since) => supervisor.hasNotice(n, text, conv, since),
+    countDelivered: (n, text, conv) => supervisor.beginNotice(n, text, conv),
     wake: (n) => sessions.wake(n),
     log,
   });
@@ -136,6 +141,7 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
     readFromMemory: async () => "none",
     core,
     startupPending: (n) => startupInput.pending(n),
+    onStopping: (n, v) => standIn.delivery.setStopping(n, v),
     dir: join(stateDir, "handoffs"),
     log,
     submitDelayMs: 10,

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -70,8 +70,23 @@ test("path の変更（起きている session）: 会話の id と agentConfig 
   assert.deepEqual(starts[0].o, { resume: true, conversationId: "conv-1" });
 });
 
-test("改名（眠っている session）: 起こさない。引継ぎの参照を持ち越し、新しい名前で眠ったまま。起こすと新しい会話で引継ぎを渡す", async () => {
-  const { mgr, adds, starts, changes } = await setup([rec("a", { sleeping: true, sleepHandoff: { id: "h1", stored: "file" } })]);
+test("改名（眠っている codex の session。claude は 0.1.81 のとおり起きる）: 起こさない。引継ぎの参照を持ち越し、新しい名前で眠ったまま。起こすと新しい会話で引継ぎを渡す", async () => {
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${join(dir, "bin")}:${oldPath}`;
+  try {
+  await mkdir(join(dir, "a"), { recursive: true });
+  await writeFile(join(dir, "agent-sessions.json"), JSON.stringify([rec("a", { agent: "codex", sleeping: true, sleepHandoff: { id: "h1", stored: "file" } })]));
+  await writeFile(join(dir, "sessions.json"), "[]");
+  const fs = fakeSupervisor();
+  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
+  const changes: string[] = [];
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0, onSleepChange: (n, s) => changes.push(`${n}:${s}`) });
+  await mgr.restore();
+  const { adds, starts } = fs;
+  adds.length = 0; starts.length = 0; changes.length = 0;
   const r = await mgr.update({ name: "a", newName: "b" });
   assert.equal(starts.length, 0);
   assert.equal(r.sleeping, true);
@@ -79,4 +94,15 @@ test("改名（眠っている session）: 起こさない。引継ぎの参照�
   assert.ok(changes.includes("b:true"));
   const row = mgr.list().find((s) => s.name === "b");
   assert.equal(row?.sleeping, true);
+  } finally {
+    process.env.PATH = oldPath;
+  }
+});
+
+test("改名（眠っている claude の session）: 0.1.81 のとおり起きて、元の会話で起動し直す。引継ぎの参照は持ち越さない", async () => {
+  const { mgr, starts, changes } = await setup([rec("a", { sleeping: true, sleepHandoff: { id: "h1", stored: "file" } })]);
+  const r = await mgr.update({ name: "a", newName: "b" });
+  assert.equal(starts.length, 1);
+  assert.equal(r.sleeping, false);
+  assert.deepEqual(changes, ["a:false"]);
 });
