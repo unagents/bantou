@@ -51,4 +51,5 @@ export { createClaudeUsageSource } from "./claude/context-usage.js";
 export { eventsFromHook } from "./claude/hook-events.js";
 
 export { DEFAULT_WORDING } from "./wording.js";
-export const DEFAULT_CAPABILITIES: AgentCapabilities = CLAUDE_CAPABILITIES;
+/** 部品の能力が分からない時の既定（今の動き = claude）。読み込みの順に依らないよう関数にする。 */
+export const defaultCapabilities = (): AgentCapabilities => CLAUDE_CAPABILITIES;

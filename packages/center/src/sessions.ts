@@ -17,7 +17,7 @@ import type { ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
-import { agentAvailability, DEFAULT_AGENT, DEFAULT_CAPABILITIES } from "./agents/registry.js";
+import { agentAvailability, DEFAULT_AGENT, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
@@ -331,7 +331,7 @@ export function createSessionManager(opts: {
     loginUrl: s.loginUrl,
     loginError: s.loginError,
     agent: saved.get(s.project)?.agent ?? DEFAULT_AGENT,
-    capabilities: agentAvailability(saved.get(s.project)?.agent ?? DEFAULT_AGENT).capabilities ?? DEFAULT_CAPABILITIES,
+    capabilities: agentAvailability(saved.get(s.project)?.agent ?? DEFAULT_AGENT).capabilities ?? defaultCapabilities(),
   });
 
   /** 使えないエージェントの session の一覧用の形（起動していない。理由を lastError に入れる）。 */
