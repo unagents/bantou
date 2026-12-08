@@ -17,6 +17,9 @@ export interface LinkPeer {
   name: string;
   summary?: string;
   hostname?: string;
+  /** 登録した process の作業 dir と pid（broker の登録の情報）。 */
+  cwd?: string;
+  pid?: number;
   /** broker が付ける登録時刻（ISO 8601）。同名 peer の新旧判定に使う。 */
   registered_at?: string;
   last_seen?: string;
@@ -137,7 +140,7 @@ export interface ServerLink {
    * name の名前の登録（全部。自分は除く）宛ての未確認の message を、確認（ack）せずに読む（/poll-messages と /get-buffered-messages）。
    * 止める直前に呼び、止めに失敗しても元の claude が check_messages で読めるようにする。上限（timeoutMs）・失敗は空を返す（投げない）。
    */
-  takeUnread(name: string, timeoutMs?: number, only?: ReadonlySet<string>): Promise<TakenMessage[]>;
+  takeUnread(name: string, timeoutMs?: number, only?: ReadonlySet<string>, where?: (p: LinkPeer) => boolean): Promise<TakenMessage[]>;
   /** name の名前の peer（自分は除く）が broker に登録されているか。未接続・列挙に非対応・失敗は null（投げない）。 */
   hasPeer(name: string): Promise<boolean | null>;
   close(): Promise<void>;
@@ -387,12 +390,12 @@ export function createServerLink(opts: {
         return null;
       }
     },
-    async takeUnread(peerName, timeoutMs = 1_500, only) {
+    async takeUnread(peerName, timeoutMs = 1_500, only, where) {
       const work = (async (): Promise<TakenMessage[]> => {
         const c = clientOrThrow();
         if (!c.listPeers) return [];
         const own = c.peer?.id ?? null;
-        const ids = (await c.listPeers("all")).filter((p) => p.name === peerName && p.id !== own && (!only || only.has(p.id))).map((p) => p.id);
+        const ids = (await c.listPeers("all")).filter((p) => p.name === peerName && p.id !== own && (!only || only.has(p.id)) && (!where || where(p))).map((p) => p.id);
         const seen = new Map<number, TakenMessage>();
         for (const id of ids) {
           for (const route of ["/poll-messages", "/get-buffered-messages"]) {

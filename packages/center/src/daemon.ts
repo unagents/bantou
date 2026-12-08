@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
@@ -182,7 +183,16 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const resessionPending = (name: string): boolean => resession.pending(name);
   const restartCheck = createRestartChecker({ resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
   // 止める直前の未読の引き取りと受け渡し（gate は sessions の後に作るので、呼ばれる時に参照する）
-  const handoff = createUnreadHandoff({ link, gate: () => sleepGate, peerName: capSessionName });
+  // 読むのは、この host で、その session の作業 dir から登録した claude の物だけ（同じ broker の別の host・関係ない同じ名前の登録を読まない）
+  const handoff = createUnreadHandoff({
+    link,
+    gate: () => sleepGate,
+    peerName: capSessionName,
+    ownerOf: (name) => {
+      const s = sessions.list().find((x) => x.name === name);
+      return s?.path ? { hostname: hostname(), cwd: s.path } : undefined;
+    },
+  });
   const sessions = createSessionManager({
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     config,
