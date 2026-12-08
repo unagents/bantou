@@ -734,8 +734,11 @@ export async function startHttpServer(opts: {
     close: async () => {
       clearInterval(sweep);
       workerWs?.close();
-      const closed = new Promise<void>((resolve) => http.close(() => resolve()));
+      // 接続を切ってから close する。bun の node:http は close() で中の server を手放し、その後の closeAllConnections() は何もしない
+      // （開いたままの SSE が残り、close の callback が client の切断まで来ない）。2 つの呼び出しの間に await は無いので、新しい接続は入らない。
+      // bun では close の callback に ERR_SERVER_NOT_RUNNING が来る（もう止まっている）ので、error は見ない
       http.closeAllConnections();
+      const closed = new Promise<void>((resolve) => http.close(() => resolve()));
       for (const s of [...sessions.values()]) {
         await s.server.close().catch(() => {});
       }
