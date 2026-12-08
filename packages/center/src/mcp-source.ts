@@ -12,6 +12,8 @@ import { readFileSync, statSync } from "node:fs";
 export interface McpSource {
   /** center 共通の設定の mcpServers（無ければ undefined）。 */
   common: unknown;
+  /** true = 2 つ目以降の保存 file（agent-sessions.json）が読めず、その session（claude 以外）の値は入っていない。claude の session の値は入っている。 */
+  agentFileUnreadable?: true;
   /** session 名 → その session の設定の mcpServers。 */
   sessions: Map<string, unknown>;
   /** center 共通の設定の memory（無ければ undefined）。 */
@@ -83,12 +85,18 @@ export function createMcpSource(centerSettingsPath: string, sessionsPaths: strin
     if (!c.ok) return undefined;
     const mcp = new Map<string, unknown>();
     const memory = new Map<string, unknown>();
-    for (const r of readers) {
+    let partial = false;
+    for (const [i, r] of readers.entries()) {
       const s = r();
-      if (!s.ok) return undefined;
+      // 1 つ目（sessions.json、claude の session）が読めなければ従来どおり全体が無い扱い。2 つ目以降（agent-sessions.json）が壊れても claude の session は巻き込まない
+      if (!s.ok) {
+        if (i === 0) return undefined;
+        partial = true;
+        continue;
+      }
       for (const [k, v] of s.value.mcp) mcp.set(k, v);
       for (const [k, v] of s.value.memory) memory.set(k, v);
     }
-    return { common: c.value.mcpServers, sessions: mcp, memory: c.value.memory, projectMemory: c.value.projectMemory, sessionMemory: memory };
+    return { common: c.value.mcpServers, ...(partial ? { agentFileUnreadable: true as const } : {}), sessions: mcp, memory: c.value.memory, projectMemory: c.value.projectMemory, sessionMemory: memory };
   };
 }
