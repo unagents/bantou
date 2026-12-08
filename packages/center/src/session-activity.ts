@@ -22,6 +22,8 @@ export interface SessionActivityView {
   activityAt: string | null;
   /** 本体とは別に続いている作業。unknown の時は 0 / 0。 */
   background: SessionBackground;
+  /** background の数が分かっているか。false = 部品が数を出せていない（background は 0 / 0 で、本当に 0 とは限らない）。 */
+  backgroundKnown: boolean;
 }
 
 export interface SessionActivityTracker {
@@ -52,9 +54,9 @@ export function createSessionActivityTracker(opts: { now?: () => number } = {}):
     applyEvents,
     get(name, startedAt, running) {
       const h = held.get(name);
-      if (!running || !h || h.startedAt !== startedAt) return { activity: "unknown", activityAt: null, background: { subagents: 0, tasks: 0 } };
+      if (!running || !h || h.startedAt !== startedAt) return { activity: "unknown", activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true };
       const v = viewOf(h.state);
-      return { activity: v.activity, activityAt: v.activityAt, background: noNulls(v.background) };
+      return { activity: v.activity, activityAt: v.activityAt, background: noNulls(v.background), backgroundKnown: v.background.subagents !== null && v.background.tasks !== null };
     },
     forget: (name) => void held.delete(name),
   };

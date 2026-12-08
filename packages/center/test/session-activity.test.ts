@@ -46,10 +46,10 @@ test("activityFromHook: 未対応の event・壊れた入力は null", () => {
 test("tracker: 状態が変わった時だけ true。running でない・起動し直し・hook 無しは unknown", () => {
   const now = () => Date.parse("2026-11-09T00:00:00Z");
   const t = createSessionActivityTracker({ now });
-  assert.deepEqual(t.get("a", "S1", true), { activity: "unknown", activityAt: null, background: { subagents: 0, tasks: 0 } });
+  assert.deepEqual(t.get("a", "S1", true), { activity: "unknown", activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true });
   assert.equal(applyHook(t, "a", ev("UserPromptSubmit"), "S1", now), true);
   assert.equal(applyHook(t, "a", ev("PostToolUse"), "S1", now), false, "同じ状態");
-  assert.deepEqual(t.get("a", "S1", true), { activity: "working", activityAt: "2026-11-09T00:00:00.000Z", background: { subagents: 0, tasks: 0 } });
+  assert.deepEqual(t.get("a", "S1", true), { activity: "working", activityAt: "2026-11-09T00:00:00.000Z", background: { subagents: 0, tasks: 0 }, backgroundKnown: true });
   assert.equal(applyHook(t, "a", ev("Stop"), "S1", now), true);
   assert.equal(t.get("a", "S1", true).activity, "idle");
   assert.equal(t.get("a", "S1", false).activity, "unknown", "停止中は unknown");
@@ -180,7 +180,7 @@ test("(A) background の shell / monitor: Stop の background_tasks の件数が
   assert.equal(view(t).activity, "working");
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 2 }, "turn の間も進行中は残る");
   applyHook(t, "a", ev("Stop", { background_tasks: [] }), "S1");
-  assert.deepEqual(view(t), { activity: "idle", activityAt: view(t).activityAt, background: { subagents: 0, tasks: 0 } });
+  assert.deepEqual(view(t), { activity: "idle", activityAt: view(t).activityAt, background: { subagents: 0, tasks: 0 }, backgroundKnown: true });
 });
 
 test("(A) background_tasks の無い Stop（古い claude）は background を変えない。SessionStart で捨てる。起動し直しでも捨てる", () => {
@@ -314,4 +314,18 @@ test("hook 設定が起動時に作られる既存 session（SubagentStart / Sto
   applyHook(t, "a", ev("UserPromptSubmit"), "S1");
   applyHook(t, "a", ev("Stop", { background_tasks: [] }), "S1");
   assert.deepEqual(view(t).background, { subagents: 0, tasks: 0 });
+});
+
+test("tracker: 裏の作業の数が分からない（null）間は backgroundKnown=false、数が来たら true。claude の hook だけなら常に true", () => {
+  const t = createSessionActivityTracker();
+  const T = "2026-01-01T00:00:00Z";
+  assert.equal(t.get("a", T, true).backgroundKnown, true); // まだ state が無い
+  t.applyEvents("a", [{ type: "idle", at: 1 }, { type: "background", at: 2, subagents: null, tasks: 0 }], T);
+  assert.deepEqual([t.get("a", T, true).backgroundKnown, t.get("a", T, true).background], [false, { subagents: 0, tasks: 0 }]);
+  t.applyEvents("a", [{ type: "background", at: 3, subagents: 0, tasks: 0 }], T);
+  assert.equal(t.get("a", T, true).backgroundKnown, true);
+  const c = createSessionActivityTracker();
+  c.applyEvents("c", eventsFromHook(ev("SessionStart", { source: "startup" }), () => 1), T);
+  c.applyEvents("c", eventsFromHook(ev("SubagentStart", { agent_id: "x" }), () => 2), T);
+  assert.equal(c.get("c", T, true).backgroundKnown, true);
 });

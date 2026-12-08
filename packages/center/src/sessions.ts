@@ -83,6 +83,8 @@ export interface SessionInfo {
   activityAt: string | null;
   /** cap（claude 本体）とは別に session の中で続いている作業（subagent・background の実行）の数。activity が idle でも 0 でなければ作業は進んでいる。 */
   background: SessionBackground;
+  /** background の数が分かっているか（false = 分からない。数は 0 / 0 だが、本当に無いとは限らない）。足しただけの項目で、background の値は変えない。 */
+  backgroundKnown: boolean;
   /** その session の cap（remote）の集計。running = 未完了の指示がある server の数、waitingReply = worker_reply が未返答の ask / approve の数。cap が無ければ 0 / 0。 */
   remote: RemoteSummary;
   /** 起動直後の入力の停止中か（true = 利用者の入力を受け付けない。center の memory だけの状態）。 */
@@ -335,7 +337,7 @@ export function createSessionManager(opts: {
     source: saved.has(s.project) ? "session" : "config",
     ...(s.lastError ? { lastError: s.lastError } : {}),
     contextUsage: opts.contextUsage?.(s.project) ?? null,
-    ...(opts.activity?.(s.project, s.startedAt, s.state === "starting" || s.state === "connected") ?? { activity: "unknown" as const, activityAt: null, background: { subagents: 0, tasks: 0 } }),
+    ...(opts.activity?.(s.project, s.startedAt, s.state === "starting" || s.state === "connected") ?? { activity: "unknown" as const, activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
     remote: opts.remote?.(s.project) ?? { running: 0, waitingReply: 0 },
     inputLocked: opts.inputLocked?.(s.project) ?? false,
     instructions: s.instructions,
@@ -361,6 +363,7 @@ export function createSessionManager(opts: {
     activity: "unknown",
     activityAt: null,
     background: { subagents: 0, tasks: 0 },
+    backgroundKnown: true,
     remote: { running: 0, waitingReply: 0 },
     inputLocked: false,
     instructions: false,

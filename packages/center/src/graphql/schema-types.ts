@@ -67,6 +67,8 @@ export const typeDefs = /* GraphQL */ `
     activity: SessionActivityState
     activityAt: String
     background: SessionBackground
+    """ background の数が分かっているか。false の間、background は 0 / 0 だが本当に無いとは限らない。 """
+    backgroundKnown: Boolean!
     remote: SessionRemote
     auth: AuthState
     loginUrl: String

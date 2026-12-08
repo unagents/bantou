@@ -435,6 +435,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       }
       // 確認の画面で止まっている claude に依頼の文と Enter を貼ると、画面の既定の選択（終わる）を選んでしまう
       if (deps.startupPending?.(session)) refuse(INPUT_LOCKED_SLEEP_REASON);
+      // 数が分からない時（codex の部品など）は、裏の作業が在る時と同じ扱いで断る（利用者の画面の確かめと同じ）
+      if (s.backgroundKnown === false) refuse("裏の作業が在るか分からないので眠らせられない（数が分かってからもう一度）");
       if (s.activity === "working" || s.background.subagents > 0 || s.background.tasks > 0) refuse("作業中は眠らせられない（turn・subagent・background が動いている。終わってから）");
       const mark: Mark = { kind: "sleep", id: "", stored: "memory", phase: "asking", since: now() };
       marks.set(session, mark);

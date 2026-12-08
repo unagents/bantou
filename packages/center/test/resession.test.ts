@@ -1448,3 +1448,12 @@ test("codex: 利用者の発言は user-message で届く。依頼の turn の�
   assert.equal(u.res.pending("pm1"), false);
   assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
 });
+
+test("裏の作業の数が分からない（backgroundKnown=false）時は、裏の作業が在る時と同じく眠らせず断る。分かっていれば通る", async () => {
+  const u = unit({ info: { activity: "idle", background: { subagents: 0, tasks: 0 }, backgroundKnown: false } });
+  await assert.rejects(u.res.requestSleep("pm1"), (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX) && /裏の作業が在るか分からない/.test(e.message));
+  assert.deepEqual(u.inputs, []);
+  u.state.info = { ...u.state.info!, backgroundKnown: true } as SessionInfo;
+  await u.res.requestSleep("pm1");
+  assert.equal(u.inputs.length > 0, true);
+});
