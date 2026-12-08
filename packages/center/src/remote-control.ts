@@ -175,7 +175,7 @@ export interface RemoteControlSupervisor {
    * 知らせを会話へ入れる（部品の enqueueNotice。持たない部品・wrapper でない起動は queued: false）。state = 本体の作業状態（部品が読み手を最新にした後に読み直す）。
    * 端末へ書く時は pty wrapper の入力口を使う。投げない。
    */
-  enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }): Promise<NoticeResult>;
+  enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean; enterOnly?: boolean }): Promise<NoticeResult>;
   /** 知らせの配送が見る session の今の様子。 */
   noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number; leftover?: boolean } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
@@ -1366,6 +1366,7 @@ export function createRemoteControlSupervisor(opts: {
         return await adapter.enqueueNotice({
           ...(o?.route ? { route: o.route } : {}),
           ...(o?.nudge ? { nudge: true } : {}),
+          ...(o?.enterOnly ? { enterOnly: true } : {}),
           ...(e.conversationId ? { conversationId: e.conversationId } : {}),
           text,
           home: adapter.defaultHome({ ...process.env, ...configEnv }),
