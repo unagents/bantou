@@ -57,39 +57,53 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const settings = JSON.stringify({ enabled: false, port: 7910, workspace: "~/.bantou", token: "", remote: { url: center.url, token: "e2e-center-token-0123456789" } });
   writeFileSync(settingsFile, settings, { mode: 0o600 });
   const conns: ServerResponse[] = [];
+  const kindOf = new Map<ServerResponse, string>();
   const history = new Map<string, { id: number; b64: string }[]>();
   const streams = new Map<string, ServerResponse[]>();
   const inputs: Stack["inputs"] = [];
   const resizes: Stack["resizes"] = [];
-  center.onGet = (req, res) => {
-    const url = new URL(req.url ?? "/", "http://x");
-    const out = /^\/sessions\/([^/]+)\/output$/.exec(url.pathname);
-    if (out) {
-      const session = decodeURIComponent(out[1]!);
-      const after = Number(req.headers["last-event-id"] ?? url.searchParams.get("after") ?? -1);
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.write(": hi\n\n");
-      for (const c of history.get(session) ?? []) if (c.id > after) res.write(`id: ${c.id}\nevent: output\ndata: ${c.b64}\n\n`);
-      streams.set(session, [...(streams.get(session) ?? []), res]);
-      res.on("close", () => streams.set(session, (streams.get(session) ?? []).filter((r) => r !== res)));
-      return true;
-    }
-    if (req.url !== "/events") return false;
+  // The web reaches the center through its GraphQL endpoint (`POST /graphql`; queries / mutations are JSON, subscriptions SSE
+  // in graphql-yoga's "distinct connections" form). This stands in for the few operations the screens use in these tests.
+  const sse = (res: ServerResponse) => {
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.write(": hi\n\n");
-    conns.push(res);
-    return true;
   };
+  const next = (res: ServerResponse, data: unknown) => res.write(`event: next\ndata: ${JSON.stringify({ data })}\n\n`);
+  const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => ({
+    ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError", "agent", "backgroundKnown", "capabilities"].map((k) => [k, null])),
+    sleeping: false,
+    inputLocked: false,
+    ...s,
+  });
+  const tool = (name: string) => center.tools.get(name) as Record<string, unknown>[] | undefined;
   center.override = (_method, req, res) => {
-    const m = /^\/sessions\/([^/]+)\/(input|resize)$/.exec(req.url ?? "");
-    if (!m) return false;
-    const session = decodeURIComponent(m[1]!);
-    // the fake center has read and parsed the body already (it is the last logged request)
-    const body = (center.log.at(-1)?.body ?? {}) as { data?: string; cols?: number; rows?: number };
-    if (m[2] === "input") inputs.push({ session, data: Buffer.from(body.data ?? "", "base64").toString("utf8") });
-    else resizes.push({ session, cols: body.cols!, rows: body.rows! });
-    res.writeHead(200, { "content-type": "application/json" }).end("{}");
-    return true;
+    if ((req.url ?? "").split("?")[0] !== "/graphql") return false;
+    const body = (center.log.at(-1)?.body ?? {}) as { query?: string; variables?: Record<string, unknown> };
+    const q = body.query ?? "";
+    const v = body.variables ?? {};
+    const json = (data: unknown) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
+    if (/^\s*subscription/.test(q)) {
+      sse(res);
+      if (/terminalOutput/.test(q)) {
+        const session = String(v.session);
+        const after = Number(v.after ?? -1);
+        for (const c of history.get(session) ?? []) if (c.id > after) next(res, { terminalOutput: { type: "output", id: c.id, data: c.b64, status: null } });
+        streams.set(session, [...(streams.get(session) ?? []), res]);
+        res.on("close", () => streams.set(session, (streams.get(session) ?? []).filter((r) => r !== res)));
+      } else {
+        conns.push(res);
+        kindOf.set(res, /sessionMessage/.test(q) ? "sessionMessage" : "sessionsChanged");
+      }
+      return true;
+    }
+    if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
+    else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
+    else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: true, reason: null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
+    else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;
+    else if (/servers\s*\{/.test(q)) return json({ servers: (tool("server_list") ?? []).map((x) => ({ name: x.name, host: x.host ?? null, protocol: x.protocol ?? null, lastSeen: x.last_seen ?? null })) }), true;
+    else if (/rcStatus/.test(q)) return json({ rcStatus: [] }), true;
+    else if (/agents\s*\{/.test(q)) return json({ agents: [] }), true;
+    return json({ terminalInput: true, terminalResize: true }), true;
   };
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -145,16 +159,16 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const list = history.get(session) ?? [];
       const chunk = { id: (list.at(-1)?.id ?? 0) + 1, b64: Buffer.from(text, "utf8").toString("base64") };
       history.set(session, [...list, chunk]);
-      for (const r of streams.get(session) ?? []) r.write(`id: ${chunk.id}\nevent: output\ndata: ${chunk.b64}\n\n`);
+      for (const r of streams.get(session) ?? []) next(r, { terminalOutput: { type: "output", id: chunk.id, data: chunk.b64, status: null } });
     },
     outputStreams: (session) => (streams.get(session) ?? []).length,
     pushSessionsEvent: async (reason, name) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
-      for (const c of conns) c.write(`event: sessions\ndata: ${JSON.stringify({ reason, name })}\n\n`);
+      for (const c of conns.filter((x) => kindOf.get(x) === "sessionsChanged")) next(c, { sessionsChanged: { reason, name, detail: null } });
     },
     pushSessionMessage: async (session, text, at) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
-      for (const c of conns) c.write(`event: session-message\ndata: ${JSON.stringify({ session, text, at })}\n\n`);
+      for (const c of conns.filter((x) => kindOf.get(x) === "sessionMessage")) next(c, { sessionMessage: { session, text, at } });
     },
     logs: () => log,
     close,
