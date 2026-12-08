@@ -8,6 +8,7 @@ useSessionRefresh();
 const { centerList } = useBoard(ref<string | null>(null));
 const row = computed(() => centerList.value.sessions.find((x) => x.name === name.value));
 const inputLocked = computed(() => row.value?.inputLocked === true);
+const startupWait = computed(() => startupWaiting(row.value));
 const unusable = computed(() => agentUnusable(row.value));
 const agentText = computed(() => agentMarkText(row.value));
 const tip = computed(() => (row.value ? agentTip(row.value) : ""));
@@ -22,7 +23,7 @@ const tip = computed(() => (row.value ? agentTip(row.value) : ""));
         <p class="font-semibold">このセッションは開けません（{{ agentText }}）</p>
         <p class="whitespace-pre-wrap" data-testid="session-unusable-reason">{{ unusable }}</p>
       </div>
-      <TerminalView v-else :key="name" :session="name" :input-locked="inputLocked" :agent-text="agentText" :agent-tip="tip" />
+      <TerminalView v-else :key="name" :session="name" :input-locked="inputLocked" :startup-waiting="startupWait" :agent-text="agentText" :agent-tip="tip" />
     </main>
   </div>
 </template>

@@ -89,6 +89,8 @@ export interface SessionInfo {
   remote: RemoteSummary;
   /** 起動直後の入力の停止中か（true = 利用者の入力を受け付けない。center の memory だけの状態）。 */
   inputLocked: boolean;
+  /** 起動の途中で止まっている（利用者の確認の画面に返事が要る。add-startup-waiting-status）。true の間は activity が needs-input になり、端末へ書く依頼は断る。 */
+  startupStalled?: boolean;
   /** 起動時に追加指示（instructions）を付けたか。本文は出さない。 */
   instructions: boolean;
   /** claude の認証状態（RcStatus と同じ）。 */
@@ -338,6 +340,8 @@ export function createSessionManager(opts: {
     ...(s.lastError ? { lastError: s.lastError } : {}),
     contextUsage: opts.contextUsage?.(s.project) ?? null,
     ...(opts.activity?.(s.project, s.startedAt, s.state === "starting" || s.state === "connected") ?? { activity: "unknown" as const, activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
+    // 起動の途中で止まった印は、SessionStart で待機中になる所より優先する（新しい状態の値は足さない）
+    ...(s.startupStall && (s.state === "starting" || s.state === "connected") ? { activity: "needs-input" as const, activityAt: s.startupStall.at, startupStalled: true } : {}),
     remote: opts.remote?.(s.project) ?? { running: 0, waitingReply: 0 },
     inputLocked: opts.inputLocked?.(s.project) ?? false,
     instructions: s.instructions,

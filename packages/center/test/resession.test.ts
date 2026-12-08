@@ -23,11 +23,12 @@ import { createSessionTokens } from "../src/session-auth.js";
 import { createSessionManager, type SessionManager } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 import { createInputLock, type InputLock } from "../src/input-lock.js";
-import { createStartupInput, type StartupRun } from "../src/startup-input.js";
+import { createStartupInput, startupStallReason, STARTUP_STALL_REASON, STARTUP_STALL_TIMEOUT_REASON, type StartupRun } from "../src/startup-input.js";
 import { registerSessionTools } from "../src/tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { applyHook, onHook } from "./helpers/hook.js";
+import { eventsFromHook } from "../src/agents/claude/hook-events.js";
 import { transcriptDir } from "../src/agents/claude/transcript.js";
 import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
 
@@ -92,6 +93,9 @@ let mem: FakeMemory;
 let memDown = false;
 
 interface Rig {
+  sup: ReturnType<typeof createRemoteControlSupervisor>;
+  /** 「起動の途中で止まった」印の付け外し（on / off）の履歴。 */
+  stalls: string[];
   core: ReturnType<typeof createCore>;
   sessions: SessionManager;
   res: Resessioner;
@@ -114,7 +118,7 @@ interface Rig {
   close: () => Promise<void>;
 }
 
-async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Promise<Rig> {
+async function rig(opts: { withMemory?: boolean; failFresh?: boolean; stallMs?: number } = {}): Promise<Rig> {
   const withMemory = opts.withMemory !== false;
   const spawnImpl: SpawnImpl = (_cmd, args) => {
     const child = new FakeWrapper();
@@ -122,6 +126,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     return child;
   };
   const logs: string[] = [];
+  const stalls: string[] = [];
   const inputLock = createInputLock({ log: (m) => void logs.push(m), onUnlocked: (n, r) => startupInput.onUnlocked(n, r) });
   const startupInput = createStartupInput({ lock: inputLock, log: (m) => void logs.push(m) });
   const core = createCore({ inputLocked: inputLock.isLocked });
@@ -132,6 +137,8 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
     spawnImpl,
     ...(memoryDef ? { memoryOf: () => memoryDef } : {}),
     inputLock,
+    ...(opts.stallMs ? { readyTimeoutMs: opts.stallMs } : {}),
+    onStartupStallChange: (n, st) => void stalls.push(`${n}:${st.startupStall ? "on" : "off"}`),
     onPromptOutcome: (n, o) => startupInput.finish(n, o),
     wrapper: { core, tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
   });
@@ -172,6 +179,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
   const memoryEvents = createCenterMemoryEvents({ memoryOf: () => memoryDef, log: (m) => void logs.push(m) });
   const res: Resessioner = createResessioner({
     info: (name) => sessions.list().find((x) => x.name === name),
+    stallReason: (name) => startupStallReason(sup.status(name).startupStall),
     restartFresh: (name, startup) => sessions.restartFresh(name, startup),
     sleepNow: (name, ref) => sessions.sleep(name, ref ? { handoff: ref } : undefined),
     afterWakeDelivered: (name, id) => sessions.clearSleepHandoff(name, id),
@@ -186,11 +194,12 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean } = {}): Pr
   });
   const startedAt = (): string | null => sessions.list().find((s) => s.name === "pm1")?.startedAt ?? null;
   return {
-    core, sessions, res, tracker, remote, logs, starts, inputLock, published, standIn, startedAt, ctl,
+    sup, stalls, core, sessions, res, tracker, remote, logs, starts, inputLock, published, standIn, startedAt, ctl,
     // daemon.ts の onHook と同じ順: 作業状態 → resession
     hook: (payload) => {
       applyHook(tracker, "pm1", payload, startedAt());
       onHook(res, "pm1", payload);
+      sup.noteEvents("pm1", eventsFromHook(payload, Date.now));
     },
     close: async () => {
       memoryEvents.close();
@@ -1458,6 +1467,132 @@ test("裏の作業の数が分からない（backgroundKnown=false）時は、�
   assert.equal(u.inputs.length > 0, true);
 });
 
+// ---- add-startup-waiting-status: 起動の途中で止まった印（確認の画面・60 秒何も無い） ----
+
+const ACCOUNT_SCREEN = "  This session belongs to another account\n\n  Started as    another account\n  Logged in as  user@example.com\n\n  ❯ Exit Claude Code\n    Change login\n    Copy to user@example.com and continue\n\n  Enter to confirm · Esc to exit\n";
+const ORG_SCREEN = "  This session belongs to another organization\n\n  ❯ Exit Claude Code\n    Change login\n    Copy to user@example.com and continue\n    Continue, and don't ask again for acme\n";
+const SECOND_SCREEN = "  ❯ Go Back\n    Continue\n";
+const text = (w: FakeWrapper, data: string): void => w.say({ t: "text", data });
+const info = (r: Rig) => r.sessions.list().find((s) => s.name === "pm1")!;
+
+test("1.1/1.2: account・organization の確認の画面に当たるとすぐ印が付き、作業状態は needs-input（SessionStart の待機中より優先）。2 つ目の確認・key では消えない。準備完了で消える", async () => {
+  for (const screen of [ACCOUNT_SCREEN, ORG_SCREEN]) {
+    const r = await rig();
+    await r.sessions.create({ name: "pm1" });
+    const w = launches[launches.length - 1]!.child;
+    text(w, screen);
+    await until(() => info(r).startupStalled === true);
+    assert.equal(info(r).state, "starting");
+    assert.equal(info(r).activity, "needs-input");
+    r.hook(hookOf("SessionStart", { source: "startup" }));
+    assert.equal(info(r).activity, "needs-input", "SessionStart で待機中になる所より優先");
+    // 2 つ目の確認の画面・利用者の key では消えない
+    text(w, SECOND_SCREEN);
+    r.core.input("pm1", Buffer.from("\r"));
+    await sleep(60);
+    assert.equal(info(r).startupStalled, true);
+    // 準備完了（遅れて URL が来た）で消え、作業状態は元に戻る
+    w.connect("late");
+    await until(() => info(r).state === "connected");
+    assert.equal(info(r).startupStalled, undefined);
+    assert.equal(info(r).activity, "idle");
+    assert.deepEqual(r.stalls, ["pm1:on", "pm1:off"]);
+    await r.close();
+  }
+});
+
+test("1.2: 60 秒（readyTimeoutMs）何も無い時に印が付く。login が要る時は付けない。普通に起きる時は一度も needs-input が出ない", async () => {
+  const r = await rig({ stallMs: 80 });
+  await r.sessions.create({ name: "pm1" });
+  await until(() => info(r).startupStalled === true, 2000);
+  assert.equal(info(r).activity, "needs-input");
+  await r.close();
+
+  const n = await rig({ stallMs: 80 });
+  const seen: string[] = [];
+  await n.sessions.create({ name: "pm1" });
+  launches[launches.length - 1]!.child.connect("ok");
+  n.hook(hookOf("SessionStart", { source: "startup" }));
+  for (let i = 0; i < 8; i++) {
+    seen.push(info(n).activity);
+    await sleep(25);
+  }
+  assert.ok(!seen.includes("needs-input"), seen.join());
+  assert.deepEqual(n.stalls, []);
+  await n.close();
+});
+
+test("1.2: process が終わると印は消え、起こし直した新しい起動は改めて判断する（画面が出なければ付かない）", async () => {
+  const r = await rig();
+  await r.sessions.create({ name: "pm1" });
+  const w = launches[launches.length - 1]!.child;
+  text(w, ACCOUNT_SCREEN);
+  await until(() => info(r).startupStalled === true);
+  w.finish();
+  await until(() => launches.length === 2);
+  assert.equal(info(r).startupStalled, undefined);
+  assert.equal(info(r).activity === "needs-input", false);
+  text(launches[1]!.child, ORG_SCREEN);
+  await until(() => info(r).startupStalled === true);
+  await r.close();
+});
+
+test("1.4: 印の付いた起動は、指示の記録・turn の開始で「起動中」から抜ける（URL は後から足される）。印が無い起動の順番は変わらない", async () => {
+  // 印あり + turn
+  const a = await rig();
+  await a.sessions.create({ name: "pm1" });
+  const wa = launches[launches.length - 1]!.child;
+  text(wa, ACCOUNT_SCREEN);
+  await until(() => info(a).startupStalled === true);
+  a.hook(hookOf("UserPromptSubmit", { prompt: "続き" }));
+  assert.equal(info(a).state, "connected");
+  assert.equal(info(a).sessionUrl, null);
+  assert.equal(info(a).startupStalled, undefined);
+  assert.equal(info(a).activity, "working");
+  wa.connect("later");
+  await until(() => info(a).sessionUrl !== null);
+  assert.equal(info(a).state, "connected");
+  await a.close();
+  // 印あり + 指示の記録
+  const b = await rig();
+  await b.sessions.create({ name: "pm1" });
+  text(launches[launches.length - 1]!.child, ORG_SCREEN);
+  await until(() => info(b).startupStalled === true);
+  b.sup.noteEvents("pm1", [{ type: "prompt-delivered", at: Date.now() }]);
+  assert.equal(info(b).state, "connected");
+  assert.equal(info(b).startupStalled, undefined);
+  await b.close();
+  // 印なし: turn が始まっても URL が無ければ starting のまま
+  const c = await rig();
+  await c.sessions.create({ name: "pm1" });
+  c.hook(hookOf("UserPromptSubmit", { prompt: "x" }));
+  assert.equal(info(c).state, "starting");
+  await c.close();
+});
+
+test("1.3: 印の間は、入力の停止が解けて 10 分経った後も、スリープ・リセッション・通知で端末へ 1 byte も書かず、理由を返す。止める操作は使える", async () => {
+  const r = await rig();
+  await r.sessions.create({ name: "pm1" });
+  const w = launches[launches.length - 1]!.child;
+  text(w, ACCOUNT_SCREEN);
+  await until(() => info(r).startupStalled === true);
+  // 入力の停止は解けている（10 分経って unknown になった後の状態）
+  r.inputLock.unlock("pm1", "timeout");
+  assert.equal(info(r).inputLocked, false);
+  await assert.rejects(r.res.requestSleep("pm1"), (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX) && e.message.includes(STARTUP_STALL_REASON));
+  await assert.rejects(r.res.request("pm1", HANDOFF), (e: Error) => e.message.includes(STARTUP_STALL_REASON));
+  const n = await r.sup.enqueueNotice("pm1", "知らせ", () => "idle");
+  assert.equal(n.queued, false);
+  assert.equal((n as { reason?: string }).reason, STARTUP_STALL_REASON);
+  await sleep(80);
+  assert.deepEqual(w.inputs(), [], "端末へ 1 byte も書かない");
+  // 止める操作は今までどおり
+  await r.sup.stop("pm1");
+  await until(() => info(r).state === "stopped");
+  assert.equal(info(r).startupStalled, undefined);
+  await r.close();
+});
+
 test("裏の作業の数が分からない session は、利用者が承知した印（acknowledgeUnknownBackground）がある時だけ眠らせる。作業中・裏の作業が在ると分かっている時は印があっても断る", async () => {
   const u = unit({ info: { activity: "idle", background: { subagents: 0, tasks: 0 }, backgroundKnown: false } });
   await assert.rejects(u.res.requestSleep("pm1", {}), /裏の作業が在るか分からない/);
@@ -1469,4 +1604,110 @@ test("裏の作業の数が分からない session は、利用者が承知し�
   await assert.rejects(w.res.requestSleep("pm1", { acknowledgeUnknownBackground: true }), /作業中/);
   const b = unit({ info: { activity: "idle", background: { subagents: 1, tasks: 0 }, backgroundKnown: false } });
   await assert.rejects(b.res.requestSleep("pm1", { acknowledgeUnknownBackground: true }), /作業中/);
+});
+
+// ---- review (3.1): 起動の途中の印の抜け ----
+
+test("review 8: 遠隔操作が付かない claude で、上限より前に利用者の発言で動き始めた時も、上限の時に「起動中」から抜ける（作業中・待機中が出る）。印は付かない", async () => {
+  const r = await rig({ stallMs: 80 });
+  await r.sessions.create({ name: "pm1" });
+  r.hook(hookOf("UserPromptSubmit", { prompt: "x" }));
+  assert.equal(info(r).state, "starting", "上限の前は順番を変えない");
+  await until(() => info(r).state === "connected", 2000);
+  assert.equal(info(r).startupStalled, undefined);
+  assert.equal(info(r).activity, "working");
+  await r.close();
+});
+
+test("review C: 上限の前に眠らせる・止める・消すと、上限の timer は別の起動に印を付けない", async () => {
+  const r = await rig({ stallMs: 120 });
+  await r.sessions.create({ name: "pm1" });
+  await r.sup.stop("pm1");
+  await r.sup.start("pm1");
+  await sleep(60);
+  assert.equal(info(r).startupStalled, undefined, "前の起動の timer は新しい起動に効かない（新しい起動の上限はまだ）");
+  await until(() => info(r).startupStalled === true, 2000);
+  await r.close();
+});
+
+test("review C: 普通に起きた会話（接続済み・turn 済み）の本文に確認の画面と同じ文が在り、描き直しで流れても印は付かない", async () => {
+  // 接続済み
+  const a = await rig();
+  await a.sessions.create({ name: "pm1" });
+  const wa = launches[launches.length - 1]!.child;
+  wa.connect("ok");
+  await until(() => info(a).state === "connected");
+  text(wa, ACCOUNT_SCREEN);
+  await sleep(60);
+  assert.equal(info(a).startupStalled, undefined);
+  assert.deepEqual(a.stalls, []);
+  await a.close();
+  // 遠隔が付かず、hook の turn が先に始まった（本文に同じ文が在る）
+  const b = await rig();
+  await b.sessions.create({ name: "pm1" });
+  b.hook(hookOf("UserPromptSubmit", { prompt: "x" }));
+  text(launches[launches.length - 1]!.child, ORG_SCREEN);
+  await sleep(60);
+  assert.equal(info(b).startupStalled, undefined);
+  assert.deepEqual(b.stalls, []);
+  await b.close();
+});
+
+// ---- review: 60 秒の印の文・消え方・timer の後始末 ----
+
+test("review 1: 上限の時間で付いた印（確認の画面の文は無い）は、断る理由の文が違い、端末へ書かない。利用者が端末に打って会話が始まれば消え、普通の表示に戻る", async () => {
+  const r = await rig({ stallMs: 80 });
+  await r.sessions.create({ name: "pm1" });
+  const w = launches[launches.length - 1]!.child;
+  await until(() => info(r).startupStalled === true, 2000);
+  assert.equal(info(r).activity, "needs-input");
+  assert.equal(info(r).state, "starting");
+  r.inputLock.unlock("pm1", "timeout");
+  await assert.rejects(r.res.requestSleep("pm1"), (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX) && e.message.includes(STARTUP_STALL_TIMEOUT_REASON));
+  await assert.rejects(r.res.request("pm1", HANDOFF), (e: Error) => e.message.includes(STARTUP_STALL_TIMEOUT_REASON) && !e.message.includes(STARTUP_STALL_REASON));
+  const n = await r.sup.enqueueNotice("pm1", "知らせ", () => "idle");
+  assert.equal((n as { reason?: string }).reason, STARTUP_STALL_TIMEOUT_REASON);
+  await sleep(60);
+  assert.deepEqual(w.inputs(), [], "端末へ 1 byte も書かない");
+  // 利用者が端末に打って会話が始まった
+  r.hook(hookOf("UserPromptSubmit", { prompt: "x" }));
+  await until(() => info(r).startupStalled === undefined);
+  assert.equal(info(r).state, "connected");
+  assert.equal(info(r).activity, "working");
+  assert.deepEqual(r.stalls, ["pm1:on", "pm1:off"]);
+  await r.close();
+});
+
+test("review 1: 確認の画面の文に当たった印は、今までの文のまま", async () => {
+  const r = await rig();
+  await r.sessions.create({ name: "pm1" });
+  text(launches[launches.length - 1]!.child, ACCOUNT_SCREEN);
+  await until(() => info(r).startupStalled === true);
+  assert.equal(r.sup.status("pm1").startupStall?.cause, "screen");
+  assert.equal(startupStallReason(r.sup.status("pm1").startupStall), STARTUP_STALL_REASON);
+  await r.close();
+});
+
+test("review 3: 上限の前に改名すると、前の名前にも新しい名前にも前の timer の印は付かない（新しい起動の上限で新しい名前だけに付く）", async () => {
+  const r = await rig({ stallMs: 200 });
+  await r.sessions.create({ name: "pm1" });
+  await r.sessions.update({ name: "pm1", newName: "pm2" });
+  const t0 = Date.now();
+  await sleep(100);
+  assert.equal(r.sessions.list().find((s) => s.name === "pm1"), undefined);
+  assert.equal(r.sessions.list().find((s) => s.name === "pm2")?.startupStalled, undefined);
+  assert.deepEqual(r.stalls, [], "前の起動の timer で印が付かない");
+  await until(() => r.sessions.list().find((s) => s.name === "pm2")?.startupStalled === true, 2000);
+  assert.deepEqual(r.stalls, ["pm2:on"], "付くのは新しい名前だけ");
+  assert.equal(Date.now() - t0 >= 80, true);
+  await r.close();
+});
+
+test("review 3: center が止まる（shutdown）と timer が残らず、上限の時間が過ぎても印は付かない", async () => {
+  const r = await rig({ stallMs: 120 });
+  await r.sessions.create({ name: "pm1" });
+  await r.close();
+  await sleep(250);
+  assert.deepEqual(r.stalls, []);
+  assert.equal(r.sup.status("pm1").startupStall, undefined);
 });

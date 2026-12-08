@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { capActivity, sessionProgress, sleepBlock } from "../composables/sessionStatus";
+import { capActivity, sessionProgress, SLEEP_BLOCK_STARTUP_WAITING, sleepBlock, startupWaiting } from "../composables/sessionStatus";
 import type { Session } from "../types";
 
 const sess = (o: Partial<Session> = {}): Session => ({
@@ -108,5 +108,26 @@ describe("sleep button: disabled exactly when the center refuses (U2 A)", () => 
   });
   test("the reason is shown (button title)", () => {
     assert.match(sleepBlock(sess({ activity: "working" }), true) ?? "", /作業中/);
+  });
+});
+
+describe("stopped in the middle of starting (state starting + needs-input)", () => {
+  const stalled = sess({ state: "starting", activity: "needs-input" });
+  test("the row is needs-input, with no progress mark", () => {
+    assert.equal(startupWaiting(stalled), true);
+    assert.equal(capActivity(stalled, true), "needs-input");
+    assert.equal(sessionProgress(stalled, true), null);
+  });
+  test("an ordinary starting session (or a connected one) is not affected", () => {
+    assert.equal(startupWaiting(sess({ state: "starting", activity: null }) ), false);
+    assert.equal(capActivity(sess({ state: "starting", activity: null }), true), null);
+    assert.equal(capActivity(sess({ state: "starting", activity: "idle" }), true), null);
+    assert.equal(startupWaiting(sess({ state: "connected", activity: "needs-input" })), false);
+    assert.equal(capActivity(stalled, false), null);
+  });
+  test("the sleep button says the screen has to be answered first; it comes back when the wait is gone", () => {
+    assert.equal(sleepBlock(stalled, true), SLEEP_BLOCK_STARTUP_WAITING);
+    assert.equal(sleepBlock(sess({ state: "starting", activity: "needs-input", inputLocked: true }), true), SLEEP_BLOCK_STARTUP_WAITING);
+    assert.equal(sleepBlock(sess({ state: "starting", activity: null }), true), null);
   });
 });

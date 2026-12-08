@@ -465,6 +465,25 @@ test("知らせ: 改名で件が付け替わっても、cap への知らせは�
   }
 });
 
+test("add-startup-waiting-status 1.3: 起動の途中で止まっている間は、承認の知らせ直しを端末へ書かない", async () => {
+  const dir = await tmp();
+  try {
+    const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
+    const r1 = await a.request("s1", REQ);
+    await a.resolve(r1.id, "merge する", DESKTOP);
+    for (const blocked of [true, false]) {
+      const written: string[] = [];
+      const n = createApprovalNotifier({ approvals: a, notify: async () => ({ ok: true }), exists: () => true, core: { input: (_s: string, d: Buffer) => (written.push(d.toString()), true) }, blocked: () => blocked, log: () => {}, submitDelayMs: 1 });
+      n.onEvents("s1", [{ type: "ready", at: 0, origin: "startup" }], false);
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(written.length > 0, !blocked);
+      n.close();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("知らせ: 確定・却下・取り消しだけ cap へ知らせる。文面は承認ではなく、状態の名前を書かず approval_get を指す。着手後の取り消しも知らせる", async () => {
   const dir = await tmp();
   try {

@@ -13,7 +13,7 @@ import {
 import { rowSleepBlock } from "./sleepButton";
 import { DEFAULT_AGENT, agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
 import type { ChipKey } from "./useSessionBoard";
-import { capActivity, sessionProgress, type SessionProgress } from "./sessionStatus";
+import { capActivity, sessionProgress, startupWaiting, type SessionProgress } from "./sessionStatus";
 import type { CenterAuthState, ContextUsage, Ping, RemoteIssue, SessionActivity, SessionList, Task, Thread } from "../types";
 
 /** How often the remaining time of the ping timers is re-evaluated. */
@@ -62,6 +62,8 @@ export interface SessionGroup {
   auth: CenterAuthState | null;
   /** The center holds the user's input right after the session was woken (the center's `inputLocked`; false on an older center). */
   inputLocked: boolean;
+  /** Stopped in the middle of starting at a screen that asks the person (state starting + needs-input). The terminal says so; the row shows needs-input. */
+  startupWaiting: boolean;
   /** Why the last `/login` failed (center's `loginError`). */
   loginError: string | null;
   /** In-progress tasks (statuses between the first and the last). */
@@ -167,6 +169,7 @@ export function useBoard(dir: Ref<string | null>) {
           sleepBlock: null,
           auth: null,
           inputLocked: false,
+          startupWaiting: false,
           loginError: null,
           working: [],
           queued: [],
@@ -188,6 +191,7 @@ export function useBoard(dir: Ref<string | null>) {
       g.auth = r.auth ?? null;
       g.loginError = r.loginError ?? null;
       g.inputLocked = r.inputLocked === true;
+      g.startupWaiting = startupWaiting(r);
     }
     const reg = new Set(centerList.value.sessions.map((r) => r.name));
     // Only the center's sessions are rows; tags of other tasks are not sessions.

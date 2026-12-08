@@ -2,6 +2,7 @@
  * claude が入力欄を出す前に、利用者の返事を待って止まる画面の文（照合は字抜けを許す。remote-control.ts の fuzzyIndexOf。drops は文言の長さの 2 割程度）。
  * どちらも、起動の指示は返事の後に送られる。信頼するかは利用者の判断で、center は答えない。
  * - 作業フォルダの信頼の確認（`Accessing workspace:`）。
+ * - 続きの会話の持ち主が今の login と違う時の確認（`This session belongs to another account|organization`）。
  * - `--add-dir` で渡したフォルダの確認（`Adding a new directory:`）。信頼していないフォルダごとに、起動のたびに出る。
  *   既定の選択は、起動の指示が在ると「No, exit」（Enter だけで claude が終わる）。
  *   center は参照フォルダを `--add-dir` では渡さない（`--settings` の permissions.additionalDirectories と `--plugin-dir`。reference-plugins.ts）ので、
@@ -13,4 +14,6 @@ export const TRUST_PROMPT_DROPS = 4;
 export const SETUP_SCREENS: readonly { text: string; drops: number }[] = [
   { text: TRUST_PROMPT_TEXT, drops: TRUST_PROMPT_DROPS },
   { text: "Is this a directory you created or one you trust?", drops: 8 },
+  // 続きの会話の持ち主の確認（2.1.339〜。account / organization の両方。題は `This session belongs to another account|organization`）。add-startup-waiting-status
+  { text: "This session belongs to another", drops: 5 },
 ];

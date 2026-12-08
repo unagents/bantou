@@ -200,6 +200,21 @@ test("信頼の確認の画面（字抜けあり）で trust として解ける�
   await c.sup.shutdown();
 });
 
+test("add-startup-waiting-status 1.1: 続きの会話の持ち主の確認（account・organization）でも、入力の停止をすぐ trust で解き、指示は未配達のまま残す", async () => {
+  for (const title of ["This session belongs to another account", "This session belongs to anot er organization"]) {
+    const { sup, lock, reasons, outcomes } = make();
+    await sup.start("pm1", { prompt: "p" });
+    lock.lock("pm1");
+    launches[launches.length - 1].child.text(`  ${title}\n\n  Logged in as  user@example.com\n  ❯ Exit Claude Code\n`);
+    await until(() => !lock.isLocked("pm1"));
+    assert.deepEqual(reasons, ["trust"]);
+    assert.deepEqual(outcomes, [], "まだ渡った事にしない");
+    assert.equal(sup.status("pm1").startupStall !== undefined, true);
+    await sup.stop("pm1");
+    await sup.shutdown();
+  }
+});
+
 test("信頼の文は、指示の無い起動では見ない", async () => {
   const { sup, lock } = make();
   await sup.start("pm1");

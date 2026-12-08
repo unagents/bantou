@@ -37,6 +37,8 @@ export function createApprovalNotifier(deps: {
   approvals: Approvals;
   /** session 名で指す（peer 名への変換は呼び出し側）。 */
   notify: (session: string, text: string) => Promise<{ ok: boolean }>;
+  /** 起動の途中で止まっている（確認の画面に返事が要る）か。true の間は端末へ書かない。省略時は見ない。 */
+  blocked?: (session: string) => boolean;
   /** 今ある session か（消された session の件は知らせない）。 */
   exists: (session: string) => boolean;
   /** session のエージェントの語（省略 = claude）。 */
@@ -84,7 +86,7 @@ export function createApprovalNotifier(deps: {
     suffixFor,
     onEvents(session, events, owned) {
       try {
-        if (owned || !events.some((e) => e.type === "ready" && (e.origin === "startup" || e.origin === "resume"))) return;
+        if (owned || deps.blocked?.(session) || !events.some((e) => e.type === "ready" && (e.origin === "startup" || e.origin === "resume"))) return;
         const s = suffixFor(session);
         if (!s) return;
         if (deps.viaNotice?.(session, s.text)) {
