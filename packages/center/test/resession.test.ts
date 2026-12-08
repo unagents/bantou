@@ -1436,3 +1436,15 @@ test("idle_prompt では、スリープの依頼が流れた事にもならな�
   assert.equal(w1.stopped(), false);
   await r.close();
 });
+
+test("codex: 利用者の発言は user-message で届く。依頼の turn の発言で prompted になり、引継ぎ無しの turn の終わりで流れる。発言の前の turn の終わりでは流れない（claude と同じ順）", async () => {
+  const u = idleUnit();
+  await u.res.requestSleep("pm1");
+  u.res.onEvents("pm1", [{ type: "turn-ended", at: 1, outcome: "complete", lastMessage: null }]);
+  assert.deepEqual(u.failures, [], "依頼の発言の前の turn の終わりでは外さない");
+  u.res.onEvents("pm1", [{ type: "turn-started", at: 2 }, { type: "user-message", at: 3, text: "ask" }]);
+  assert.equal(u.res.pending("pm1"), true);
+  u.res.onEvents("pm1", [{ type: "turn-ended", at: 4, outcome: "complete", lastMessage: null }]);
+  assert.equal(u.res.pending("pm1"), false);
+  assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
+});

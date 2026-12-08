@@ -302,3 +302,20 @@ test("idle_prompt（待機中と分かっただけ）・turn の途中の hook�
   assert.equal(mem.recorded().length, 1);
   assert.equal(mem.recorded()[0]!.body, "本物");
 });
+
+test("codex: 利用者の発言（user-message の event）も user_prompt として外部記憶へ書く。claude の turn-started.user と同じ形・同じ id の作り方", async () => {
+  const m = mk();
+  const at = 1_700_000_000_000;
+  // codex: turn-started は本文なし、本文は後から user-message で届く。応答は turn-ended
+  m.onEvents("cx1", [{ type: "turn-started", at }, { type: "user-message", at: at + 5, text: "コードを直して" }, { type: "turn-ended", at: at + 1000, outcome: "complete", lastMessage: "直した" }]);
+  // claude: turn-started.user の形は今のまま
+  m.onEvents("cl1", [{ type: "turn-started", at, user: { text: "こんにちは", promptId: "p-1" } }]);
+  await waitFor(() => mem.recorded().length === 3);
+  const cx = mem.recorded().filter((r) => r.agentId === "cx1");
+  assert.deepEqual(cx.map((r) => [r.kind, r.body]), [["user_prompt", "コードを直して"], ["assistant_message", "直した"]]);
+  const cl = mem.recorded().find((r) => r.agentId === "cl1");
+  assert.equal(cl?.kind, "user_prompt");
+  assert.equal(cl?.body, "こんにちは");
+  // 本文なしの turn-started（codex の始まり）では何も書かない
+  assert.equal(mem.recorded().filter((r) => r.kind === "user_prompt").length, 2);
+});

@@ -373,7 +373,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   // 利用者の発言で始まった turn（user）と、turn の終わり（complete = 応答を返した）だけを見る。idle（待機中と分かっただけ）では動かさない
   const onEvent = (session: string, ev: AgentEvent): void => {
     try {
-      const userPrompt = ev.type === "turn-started" && ev.user !== undefined;
+      // 利用者の発言: claude は turn-started.user、本文が後から分かる部品（codex）は user-message（同じ発言に両方は出ない）
+      const userPrompt = (ev.type === "turn-started" && ev.user !== undefined) || ev.type === "user-message";
       const stop = ev.type === "turn-ended" && ev.outcome === "complete";
       // 利用者の入力が来たら取り消し記録は役目を終える（期限切れの asking の遅れた turn は、この入力の前に外している）
       if (userPrompt) cancelled.delete(session);

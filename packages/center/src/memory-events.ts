@@ -123,7 +123,8 @@ export function createCenterMemoryEvents(opts: {
   return {
     onEvents(session, events) {
       for (const e of events) {
-        const user = e.type === "turn-started" ? e.user : undefined;
+        // claude は turn-started.user、本文が後から分かる部品（codex）は user-message（同じ発言に両方は出ない）
+        const user = e.type === "turn-started" ? e.user : e.type === "user-message" ? { text: e.text, promptId: e.promptId } : undefined;
         const kind = user ? "u" : e.type === "turn-ended" && e.outcome === "complete" ? "a" : null;
         if (!kind) continue;
         push(session, () => {
