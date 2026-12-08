@@ -50,7 +50,7 @@ import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
 import { createUnreadHandoff, wireReadyHandoff } from "./unread-handoff.js";
-import { adoptAwakeSpools, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
+import { adoptAwakeSpools, adoptOrphanChild, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
 import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
@@ -507,7 +507,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   claudeUsage.start();
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）
   void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored())
-    .then(() => {
+    .then(async () => {
+      // 起きている claude の session に前の center の子の登録が残っていれば、その未読を控えへ引き取る（下で預かりへ移す）
+      for (const s of sessions.list())
+        if (s.sleeping !== true && !standIn.isStandIn(s.name))
+          await adoptOrphanChild(standInSpoolDir(standInSpoolRoot, capSessionName(s.name)), { ...(config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}), log });
       // 起きている claude の session には身代わりの子が居ない: 前の center の子が控えに残した分を、眠っている間の預かりと同じ道で渡す
       try {
         adoptAwakeSpools({ root: standInSpoolRoot, sessions: sessions.list().map((s) => ({ name: s.name, sleeping: s.sleeping === true, standIn: standIn.isStandIn(s.name) })), peerName: capSessionName, store: sleepStore, format: sleepMessageText, log });

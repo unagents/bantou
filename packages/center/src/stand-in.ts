@@ -128,6 +128,140 @@ export function spoolDrop(dir: string): void {
   }
 }
 
+/**
+ * 身代わりの子の登録の記録（控えの dir の中の 1 file。0600。token は書かない）。
+ * 親は子の ready で書き、子が bye を出して終わったら消す。親（center）が SIGKILL されると残り、次の center が見る:
+ * 前の子が死んでいれば、その登録の未読を broker から引き取って控えに書き（鍵の file 名なので、子が終わり際に書いた分と 1 件になる）、登録を外し、記録を消す。
+ * 控えの dir の中に置くので、改名（spoolMove）では一緒に移る。file 名は .json で終わらない（控えの一覧に入らない）。
+ */
+export const CHILD_RECORD = "child.reg";
+export interface ChildRecord {
+  id: string;
+  pid: number;
+  brokerUrl?: string;
+  startedAt: number;
+  /** /proc/<pid>/stat の起動の時刻（pid の使い回しを見分ける。読めない OS では無い）。 */
+  procStart?: string;
+}
+/** process の起動の時刻（Linux の /proc。読めなければ undefined）。 */
+export function procStart(pid: number): string | undefined {
+  try {
+    const s = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return s.slice(s.lastIndexOf(")") + 2).split(" ")[19];
+  } catch {
+    return undefined;
+  }
+}
+export function writeChildRecord(dir: string, r: ChildRecord): void {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = join(dir, `.tmp-reg-${process.pid}`);
+    writeFileSync(tmp, JSON.stringify(r), { mode: 0o600 });
+    renameSync(tmp, join(dir, CHILD_RECORD));
+  } catch {
+    /* 書けなくても続ける（従来どおり、子の exit の引き取りと broker の失効に任せる） */
+  }
+}
+/** 記録を読む。壊れていれば消して undefined。 */
+export function readChildRecord(dir: string, log: (l: string) => void): ChildRecord | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(join(dir, CHILD_RECORD), "utf8");
+  } catch {
+    return undefined;
+  }
+  try {
+    const v = JSON.parse(raw) as Partial<ChildRecord>;
+    if (typeof v.id !== "string" || !v.id || typeof v.pid !== "number" || !Number.isInteger(v.pid) || v.pid <= 0) throw new Error("形が違う");
+    return { id: v.id, pid: v.pid, startedAt: typeof v.startedAt === "number" ? v.startedAt : 0, ...(typeof v.brokerUrl === "string" ? { brokerUrl: v.brokerUrl } : {}), ...(typeof v.procStart === "string" ? { procStart: v.procStart } : {}) };
+  } catch {
+    log("身代わりの子の登録の記録が壊れている（消す）");
+    removeChildRecord(dir);
+    return undefined;
+  }
+}
+/** 記録を消す（pid を渡した時は、その子の記録の時だけ）。 */
+export function removeChildRecord(dir: string, pid?: number): void {
+  try {
+    if (pid !== undefined) {
+      const v = JSON.parse(readFileSync(join(dir, CHILD_RECORD), "utf8")) as { pid?: unknown };
+      if (v.pid !== pid) return;
+    }
+    unlinkSync(join(dir, CHILD_RECORD));
+  } catch {
+    /* 無ければよい */
+  }
+}
+/** 記録の子が生きているか（pid が在り、起動の時刻が記録と同じ）。 */
+export function childAlive(r: ChildRecord): boolean {
+  try {
+    process.kill(r.pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
+  }
+  const now = procStart(r.pid);
+  // 起動の時刻を比べられる時は比べる（違えば、pid が別の process に使い回されている）
+  return r.procStart === undefined || now === undefined || now === r.procStart;
+}
+
+type ReclaimOpts = { env?: NodeJS.ProcessEnv; brokerUrl?: string; log: (l: string) => void };
+/** broker から登録 peerId の未読を受け取る（poll と、受け取り済みで未確認の分）。ping は除く。 */
+async function takeUnread(peerId: string, o: ReclaimOpts): Promise<{ post: (route: string, body: unknown) => Promise<unknown>; msgs: (LinkInbound & { id: number })[] }> {
+  const env = o.env ?? process.env;
+  const bopts = brokerOptions(o.brokerUrl, env);
+  const cfg = bopts.config ?? loadConfig(env);
+  const b = createBrokerClient(cfg.token);
+  await resolveBroker(cfg, b, () => {}, bopts.brokers);
+  const post = (route: string, body: unknown): Promise<unknown> => b.post(route as "/unregister", body as { id: string });
+  const seen = new Set<string>();
+  const msgs: (LinkInbound & { id: number })[] = [];
+  for (const route of ["/poll-messages", "/get-buffered-messages"]) {
+    const r = (await post(route, { id: peerId })) as { messages?: (LinkInbound & { id: number; sent_at?: string })[] } | undefined;
+    for (const m of r?.messages ?? []) {
+      const k = messageKey(m);
+      if (m.mode === "ping" || seen.has(k)) continue;
+      seen.add(k);
+      msgs.push({ from_id: m.from_id, from_name: m.from_name, text: m.text, mode: m.mode, meta: m.meta ?? null, ...(m.sent_at ? { sent_at: m.sent_at } : {}), id: m.id } as LinkInbound & { id: number });
+    }
+  }
+  return { post, msgs };
+}
+
+/** 前の子を待つ上限（ms）。過ぎても生きていれば、登録は外さず、その子が控えに書く分を受ける。 */
+export const ORPHAN_WAIT_MS = 3_000;
+
+/**
+ * 前の center の子の登録を引き取る（身代わりを起こす前と、center の起動の時）。
+ * 記録が無ければ何もしない。前の子が生きていれば短く待つ。死んでいれば、未読を控えに書き（鍵の file 名）、登録を外し、記録を消す。
+ * 生きたまま（受信を続けている）なら、登録を外さない（その子が控えに書いた分は、控えの読み直しで受ける）。失敗は投げない。
+ */
+export async function adoptOrphanChild(dir: string, o: ReclaimOpts & { waitMs?: number; ownPid?: number }): Promise<"none" | "alive" | "reclaimed" | "failed"> {
+  const r = readChildRecord(dir, o.log);
+  if (!r || r.pid === o.ownPid) return "none";
+  for (const end = Date.now() + (o.waitMs ?? ORPHAN_WAIT_MS); childAlive(r) && Date.now() < end; ) await new Promise((res) => setTimeout(res, 100));
+  if (childAlive(r)) {
+    o.log(`前の身代わりの子がまだ生きている（登録は外さない）: pid=${r.pid} id=${r.id}`);
+    return "alive";
+  }
+  try {
+    const { post, msgs } = await takeUnread(r.id, { ...o, brokerUrl: o.brokerUrl ?? r.brokerUrl });
+    let ok = true;
+    for (const m of msgs) {
+      const { id, ...message } = m;
+      if (!spoolWrite(dir, id, message, o.log)) ok = false;
+    }
+    // 控えに残せなかった時は登録を外さない（broker の失効まで、次の機会に引き取る）
+    if (!ok) return "failed";
+    await post("/unregister", { id: r.id });
+    removeChildRecord(dir, r.pid);
+    o.log(`前の center の身代わりの子の登録を引き取った: 未読 ${msgs.length} 件、登録を外した id=${r.id}`);
+    return "reclaimed";
+  } catch (e) {
+    o.log(`前の center の身代わりの子の登録を引き取れない: id=${r.id} ${e instanceof Error ? e.message : String(e)}`);
+    return "failed";
+  }
+}
+
 /** 控えの dir（state dir の下、peer 名ごと）。 */
 export const standInSpoolDir = (root: string, peerName: string): string => join(root, encodeURIComponent(peerName));
 
@@ -433,6 +567,10 @@ export function createProcessStandInClient(
       // 預かりに渡し終えてから外す（外すと broker は未読を捨てる）
       await chain;
       await post("/unregister", { id: peerId });
+      if (spoolDir) {
+        const rec = readChildRecord(spoolDir, log);
+        if (rec?.id === peerId) removeChildRecord(spoolDir, rec.pid);
+      }
       log(`身代わりの子が登録を外さずに終わった。未読 ${seen.size} 件を引き取り、登録を外した: id=${peerId}`);
     })();
     let t: NodeJS.Timeout | undefined;
@@ -493,7 +631,7 @@ export function createProcessStandInClient(
   };
   return {
     connect: () =>
-      new Promise<void>((resolve, reject) => {
+      (spoolDir ? adoptOrphanChild(spoolDir, { env: opts.env, brokerUrl: opts.brokerUrl, log }) : Promise.resolve("none")).then(() => new Promise<void>((resolve, reject) => {
         replay();
         const [cmd, ...rest] = opts.command
           ? [...opts.command, ...(spoolDir ? ["--spool-dir", spoolDir] : [])]
@@ -533,7 +671,14 @@ export function createProcessStandInClient(
             if (w) v.reply.ok ? w.resolve(v.reply) : w.reject(new Error(v.reply.error ?? "失敗"));
           } else if (v.bye) bye = true;
           else if (v.ready) {
-            if (typeof v.id === "string" && v.id) peerId = v.id;
+            if (typeof v.id === "string" && v.id) {
+              peerId = v.id;
+              // 登録の記録（この center が SIGKILL されても、次の center が引き取れる）
+              if (spoolDir && c.pid !== undefined) {
+                const ps = procStart(c.pid);
+                writeChildRecord(spoolDir, { id: v.id, pid: c.pid, ...(opts.brokerUrl ? { brokerUrl: opts.brokerUrl } : {}), startedAt: Date.now(), ...(ps ? { procStart: ps } : {}) });
+              }
+            }
             // 前の子が終わり際に残した分を拾う
             replay();
             clearRespool();
@@ -561,9 +706,10 @@ export function createProcessStandInClient(
             // 子の最後の行を readline が渡し終えてから
             reclaiming = reclaiming.then(() => new Promise<void>((r) => setImmediate(r))).then(() => (bye ? undefined : reclaim(id)));
           }
+          else if (bye && spoolDir && c.pid !== undefined) removeChildRecord(spoolDir, c.pid);
           settle(new Error(`身代わりの子 process が終了（code=${code ?? "-"} signal=${signal ?? "-"}）`));
         });
-      }),
+      })),
     close: async () => {
       clearRespool();
       await stop();
