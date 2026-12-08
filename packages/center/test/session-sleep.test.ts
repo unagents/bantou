@@ -1131,3 +1131,17 @@ test("update: 名前の変更が成功したら、その session の件を新し
   await m3.create({ name: "z1" });
   assert.equal((await m3.update({ name: "z1", newName: "z2" })).name, "z2");
 });
+
+test("sleep: 身代わりが常設の session（codex）は、古い登録を待たない。claude は待つ", async () => {
+  const asked: string[] = [];
+  const g = setupGated({ peerPresent: async (n: string) => (asked.push(n), true), peerGoneTimeoutMs: 600, peerGonePollMs: 10, isStandIn: (n: string) => n === "cx" });
+  await g.mgr.create({ name: "cx" });
+  const t0 = Date.now();
+  await g.mgr.sleep("cx");
+  assert.ok(Date.now() - t0 < 400, "待たない");
+  assert.deepEqual(asked, []);
+  await g.mgr.create({ name: "cl" });
+  const t1 = Date.now();
+  await g.mgr.sleep("cl");
+  assert.ok(Date.now() - t1 >= 500, "claude は今のまま待つ");
+});
