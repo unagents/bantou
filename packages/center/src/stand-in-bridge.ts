@@ -25,7 +25,7 @@ export interface StandInBridge {
   /** 作業状態が変わった。待機中なら預かった物を入れる。 */
   onActivity(name: string): void;
   /** 承認の知らせ直しなど、center 自身の知らせを会話へ入れる。stand-in の session なら true（入れる。貼らない）。 */
-  notify(name: string, text: string): boolean;
+  notify(name: string, text: string, o?: { transient?: boolean }): boolean;
   isStandIn(name: string): boolean;
   delivery: NoticeDelivery;
 }
@@ -61,6 +61,7 @@ export function createStandInBridge(deps: {
       if (!deps.isStandIn(name)) return gate.sync(name, sleeping);
       await gate.sync(name, sleeping, { persistent: true });
       // 眠る途中（止まってから眠り終わるまで）に届いて預かった message は、眠り終えても誰も起こさない。ここで起こして渡す
+      if (sleeping) await delivery.recheck(name); // 眠る前に届いていた物は、記録で確かめ直して預かりから外す
       if (sleeping && deps.wake && delivery.pendingCount(name) > 0) {
         log(`眠る途中に届いた message が預かりのまま。起こす: session=${name}`);
         void deps.wake(name).catch((e: unknown) => log(`預かりの message のために起こせなかった: session=${name} ${e instanceof Error ? e.message : String(e)}`));
@@ -73,7 +74,8 @@ export function createStandInBridge(deps: {
       else if (ev.reason === "deleted") void drop(ev.name);
     },
     async onRenamed(from, to) {
-      await drop(from);
+      delivery.rename(from, to); // 預かりを先の名前へ引き継ぐ（file も付け替わる）
+      await gate.drop(from);
       if (deps.isStandIn(to)) await gate.sync(to, deps.isSleeping(to), { persistent: true });
     },
     onActivity(name) {
@@ -81,9 +83,9 @@ export function createStandInBridge(deps: {
       // 待機中でない変わり目（次の turn の始まり）でも呼ぶ: 書きかけで預かった物を、普段の列で入れる
       void delivery.poke(name, { idle: deps.stateOf(name) === "idle" }).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
     },
-    notify(name, text) {
+    notify(name, text, o) {
       if (!deps.isStandIn(name)) return false;
-      delivery.submit(name, { from: "bantou", text });
+      delivery.submit(name, { from: "bantou", text }, o);
       return true;
     },
   };
