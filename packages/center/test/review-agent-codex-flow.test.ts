@@ -1,0 +1,115 @@
+/**
+ * 4.7 の独立の review の再現（agent-sessions.json と sessions.json・probe・会話の id の流れ）。偽の supervisor で動かす（wrapper 不要）。
+ * 実行 file は test の作業 dir の中の偽の codex（--version だけ答える）。
+ */
+import assert from "node:assert/strict";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setCodexProbeForTest } from "../src/agents/registry.js";
+import { parseConfig, type ProjectConfig } from "../src/config.js";
+import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
+import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { createJsonListStore } from "../src/store.js";
+
+const work = mkdtempSync(join(process.cwd(), "tmp-review-"));
+test.after(() => rmSync(work, { recursive: true, force: true }));
+mkdirSync(join(work, "bin"));
+writeFileSync(join(work, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n');
+chmodSync(join(work, "bin", "codex"), 0o755);
+process.env.PATH = `${join(work, "bin")}:${process.env.PATH}`;
+const DOWN = { ok: false as const, reason: "codex の実行 file をまだ確かめていない" };
+
+function fakeSupervisor(startMs: Record<string, number> = {}) {
+  const map = new Map<string, RcStatus>();
+  const calls: string[] = [];
+  const opts: { name: string; o: unknown }[] = [];
+  const mk = (p: ProjectConfig): RcStatus => ({ project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null, restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" }, auth: "ok", loginUrl: null, loginError: null });
+  const sup = {
+    add: (p: ProjectConfig) => (calls.push(`add:${p.name}`), void map.set(p.name, mk(p))),
+    remove: async (n: string) => void map.delete(n),
+    start: async (n: string, o?: unknown) => {
+      calls.push(`start:${n}`);
+      opts.push({ name: n, o });
+      if (startMs[n]) await new Promise((r) => setTimeout(r, startMs[n]));
+      const s = map.get(n)!;
+      s.state = "connected";
+      s.startSeq = (s.startSeq ?? 0) + 1;
+      return { ...s };
+    },
+    stop: async () => {},
+    setInstructions: () => {},
+    setAddDirs: () => {},
+    setOutputStyle: () => {},
+    setMemory: () => {},
+    status: (n: string) => ({ ...map.get(n)! }),
+    list: () => [...map.values()].map((s) => ({ ...s })),
+  } as unknown as RemoteControlSupervisor;
+  return { sup, calls, opts };
+}
+
+function setup(sub: string, startMs: Record<string, number> = {}) {
+  const dir = join(work, sub);
+  mkdirSync(dir, { recursive: true });
+  const config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
+  const fs = fakeSupervisor(startMs);
+  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0 });
+  const rec = (name: string, extra: Partial<SavedSession> = {}): SavedSession => ({ name, path: join(dir, name), permissionMode: "auto", createdAt: "2026-01-01T00:00:00.000Z", ...extra });
+  return { dir, mgr, rec, ...fs, raw: (f: string) => readFile(join(dir, f), "utf8") };
+}
+
+test("B2/再現: center の起動直後（probe 未確認）に、codex の記録が agent-sessions.json だけに在っても起こされる", async () => {
+  setCodexProbeForTest(DOWN); // 起動したばかりの daemon
+  const t = setup("r1");
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
+  await t.mgr.restore();
+  assert.deepEqual(t.calls, ["add:cx", "start:cx"], "codex の session が復帰する");
+});
+
+test("B1/再現: 混在の host では claude の restore が codex の起動を待たない（claude が先）", async () => {
+  setCodexProbeForTest({ ok: true, path: "codex", source: "test" });
+  const t = setup("r2", { cx: 300 });
+  await writeFile(join(t.dir, "sessions.json"), `${JSON.stringify([t.rec("a")])}\n`);
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
+  await t.mgr.restore();
+  assert.deepEqual(t.calls, ["add:a", "start:a", "add:cx", "start:cx"], "0.1.81 と同じ順（claude が先）");
+});
+
+test("B3/再現: リセッション（新しい会話）で捨てた古い会話の id は、記録にも残らない（新しい id が分かる前に center が落ちても古い会話を指さない）", async () => {
+  setCodexProbeForTest({ ok: true, path: "codex", source: "test" });
+  const t = setup("r3");
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex", conversationId: "OLD" })])}\n`);
+  await t.mgr.restore();
+  await t.mgr.restartFresh("cx");
+  const saved = JSON.parse(await t.raw("agent-sessions.json")) as SavedSession[];
+  assert.equal(saved[0].conversationId, undefined, "新しい会話の起動で、古い id は記録から消える");
+});
+
+test("B2: claude だけの host は agent-sessions.json を作らず、sessions.json の中身は agent の項目を持たない", async () => {
+  setCodexProbeForTest(DOWN);
+  const t = setup("r4");
+  await t.mgr.restore();
+  await t.mgr.create({ name: "a" });
+  await assert.rejects(t.raw("agent-sessions.json"));
+  assert.deepEqual(Object.keys((JSON.parse(await t.raw("sessions.json")) as SavedSession[])[0]).sort(), ["createdAt", "name", "path", "permissionMode"]);
+});
+
+test("B4/再現: codex の実行 file が無くなった host で、記録だけの codex の session を消す・改名できる", { todo: "未修正（設計が要る）: 使えない agent の session の delete / rename が「未定義」で断られる" }, async () => {
+  setCodexProbeForTest(DOWN);
+  const t = setup("r5");
+  await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
+  // PATH から外す
+  const saved = process.env.PATH;
+  process.env.PATH = "/nonexistent";
+  try {
+    await t.mgr.restore();
+    assert.ok(t.mgr.list().find((s) => s.name === "cx")?.lastError, "一覧には理由つきで出る");
+    await t.mgr.delete("cx");
+    assert.equal(t.mgr.list().length, 0);
+  } finally {
+    process.env.PATH = saved;
+  }
+});
