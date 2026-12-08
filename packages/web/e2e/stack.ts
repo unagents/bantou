@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
+import { checkExchange } from "./schema-check";
 import { FakeCenter } from "../../center-client/test/helpers/fake-center";
 import { AUD, PROXY_KEY, goodClaims, makeKey, sign, startJwks, TEAM } from "../test/server/utils/guard/helpers";
 
@@ -68,7 +69,13 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     res.writeHead(200, { "content-type": "text/event-stream" });
     res.write(": hi\n\n");
   };
-  const next = (res: ServerResponse, data: unknown) => res.write(`event: next\ndata: ${JSON.stringify({ data })}\n\n`);
+  // Drift between this fake and the real center's schema: collected here, thrown by close() (fails the run).
+  const violations: string[] = [];
+  const check = (query: string, data: unknown) => {
+    for (const p of checkExchange(query, data)) violations.push(`${query.replace(/\s+/g, " ").slice(0, 60)}: ${p}`);
+  };
+  const queryOf = new Map<ServerResponse, string>();
+  const next = (res: ServerResponse, data: unknown) => (check(queryOf.get(res) ?? "", data), res.write(`event: next\ndata: ${JSON.stringify({ data })}\n\n`));
   const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => ({
     ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError"].map((k) => [k, null])),
     sleeping: false,
@@ -84,9 +91,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const body = (center.log.at(-1)?.body ?? {}) as { query?: string; variables?: Record<string, unknown> };
     const q = body.query ?? "";
     const v = body.variables ?? {};
-    const json = (data: unknown) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
+    const json = (data: unknown) => (check(q, data), res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data })));
     if (/^\s*subscription/.test(q)) {
       sse(res);
+      queryOf.set(res, q);
       if (/terminalOutput/.test(q)) {
         const session = String(v.session);
         const after = Number(v.after ?? -1);
@@ -137,6 +145,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     await jwks.close();
     await center.close();
     rmSync(dir, { recursive: true, force: true });
+    if (violations.length) throw new Error(`the fake center differs from the real GraphQL schema:\n${[...new Set(violations)].join("\n")}`);
   };
   for (let i = 0; ; i++) {
     try {
