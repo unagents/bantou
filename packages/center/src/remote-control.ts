@@ -174,6 +174,8 @@ export interface RemoteControlSupervisor {
    * 端末へ書く時は pty wrapper の入力口を使う。投げない。
    */
   enqueueNotice(project: string, text: string, state: () => SessionActivity): Promise<NoticeResult>;
+  /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
+  hasNotice(project: string, text: string): Promise<boolean | undefined>;
   /** 生きている子全てへ同期で signal を送る（exit handler / 強制終了タイマー用。待たない）。 */
   killAllSync(signal: NodeJS.Signals): void;
 }
@@ -1247,6 +1249,17 @@ export function createRemoteControlSupervisor(opts: {
     noteScreenBlock: (name, kind) => {
       const e = entries.get(name);
       if (e && e.child) e.screenBlock = kind;
+    },
+    hasNotice: async (name, text) => {
+      try {
+        const e = entries.get(name);
+        const messages = e?.signals?.messages;
+        if (!e || !e.conversationId || !messages) return undefined;
+        await e.signals?.refresh();
+        return await messages.confirm(e.conversationId, text, 0, 0);
+      } catch {
+        return undefined;
+      }
     },
     enqueueNotice: async (name, text, state) => {
       try {

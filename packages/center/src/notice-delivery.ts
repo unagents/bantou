@@ -46,6 +46,8 @@ interface Unit {
   logged: boolean;
   /** スリープ・リセッションの依頼の文。預かりに数えない・再送しない・file に残さない・他の知らせとまとめない。 */
   transient?: boolean;
+  /** 預かりの file から戻した物。渡す前に会話の記録を 1 回確かめる（確かめられた後は false）。 */
+  restored?: boolean;
 }
 
 interface Slot {
@@ -90,7 +92,7 @@ export interface NoticeDelivery {
   forget(session: string): void;
 }
 
-export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void; idleResendMs?: number; now?: () => number; /** 預かっている本文を center の再起動で失わないよう残す先。 */ persist?: (session: string, texts: string[]) => void }): NoticeDelivery {
+export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void; idleResendMs?: number; now?: () => number; /** 預かっている本文を center の再起動で失わないよう残す先。 */ persist?: (session: string, texts: string[]) => void; /** 預かりから戻した本文が、既に会話の記録に在るか。true = 在る、false = 無い、undefined = 確かめられない（会話の id が分からない等。今の動きで渡す）。投げたら undefined 扱い。 */ alreadyDelivered?: (session: string, text: string) => Promise<boolean | undefined> }): NoticeDelivery {
   const idleResendMs = opts.idleResendMs ?? IDLE_RESEND_MS;
   const clock = opts.now ?? Date.now;
   const slots = new Map<string, Slot>();
@@ -121,6 +123,29 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
       slot.pending.push(back);
     }
     slot.inFlight = true;
+    // 預かりの file から戻した物は、渡す前に記録を 1 回確かめる（渡した直後に center が落ちた時に 2 回渡さない）
+    if (opts.alreadyDelivered) {
+      for (const u of [...slot.pending]) {
+        if (!u.restored) continue;
+        let r: boolean | undefined;
+        try {
+          r = await opts.alreadyDelivered(session, u.text);
+        } catch {
+          r = undefined;
+        }
+        if (r === undefined) continue;
+        u.restored = false;
+        if (r) {
+          slot.pending = slot.pending.filter((x) => x !== u);
+          opts.log(`預かりから戻した知らせは既に会話に在る（渡さない）: session=${session} id=${u.id}`);
+        }
+      }
+      save(session);
+      if (slot.pending.length === 0) {
+        slot.inFlight = false;
+        return;
+      }
+    }
     // 初めて入れる短い message は続けて 1 つにまとめる（1 件ごとに turn が増えるのを避ける）。入れ直しの物は単独
     const batch: Unit[] = [slot.pending.shift()!];
     if (batch[0].rechecks.length === 0 && !batch[0].transient) {
@@ -165,7 +190,7 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
   };
   return {
     restore(session, texts) {
-      for (const text of texts) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false });
+      for (const text of texts) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false, restored: true });
       void pump(session);
     },
     submit(session, m, o) {
