@@ -37,7 +37,7 @@ import { createCenterServer, createSessionMcpServer } from "./server.js";
 import { appVersion, packageVersion, UNKNOWN_VERSION } from "./version.js";
 import { createCore } from "./core.js";
 import { createInputLock } from "./input-lock.js";
-import { createStartupInput } from "./startup-input.js";
+import { createStartupInput, startupStallReason } from "./startup-input.js";
 import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
@@ -259,6 +259,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // リセッション（引継ぎを残して新しい会話で起動し直す。設計は docs/design/resession.md）
   const resession = createResessioner({
     info: (name) => sessions.list().find((x) => x.name === name),
+    stallReason: (name) => startupStallReason(supervisor.status(name).startupStall),
     restartFresh: (name, startup) => sessions.restartFresh(name, startup),
     // スリープ: 引継ぎを受けた後に会話を止める（新しい会話は起動しない）。ref 無しは引継ぎの無い眠り
     sleepNow: (name, ref) => sessions.sleep(name, ref ? { handoff: ref } : undefined),

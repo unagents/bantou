@@ -23,7 +23,7 @@ import { createSessionTokens } from "../src/session-auth.js";
 import { createSessionManager, type SessionManager } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 import { createInputLock, type InputLock } from "../src/input-lock.js";
-import { createStartupInput, STARTUP_STALL_REASON, type StartupRun } from "../src/startup-input.js";
+import { createStartupInput, startupStallReason, STARTUP_STALL_REASON, STARTUP_STALL_TIMEOUT_REASON, type StartupRun } from "../src/startup-input.js";
 import { registerSessionTools } from "../src/tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -179,6 +179,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean; stallMs?: 
   const memoryEvents = createCenterMemoryEvents({ memoryOf: () => memoryDef, log: (m) => void logs.push(m) });
   const res: Resessioner = createResessioner({
     info: (name) => sessions.list().find((x) => x.name === name),
+    stallReason: (name) => startupStallReason(sup.status(name).startupStall),
     restartFresh: (name, startup) => sessions.restartFresh(name, startup),
     sleepNow: (name, ref) => sessions.sleep(name, ref ? { handoff: ref } : undefined),
     afterWakeDelivered: (name, id) => sessions.clearSleepHandoff(name, id),
@@ -1650,4 +1651,63 @@ test("review C: 普通に起きた会話（接続済み・turn 済み）の本�
   assert.equal(info(b).startupStalled, undefined);
   assert.deepEqual(b.stalls, []);
   await b.close();
+});
+
+// ---- review: 60 秒の印の文・消え方・timer の後始末 ----
+
+test("review 1: 上限の時間で付いた印（確認の画面の文は無い）は、断る理由の文が違い、端末へ書かない。利用者が端末に打って会話が始まれば消え、普通の表示に戻る", async () => {
+  const r = await rig({ stallMs: 80 });
+  await r.sessions.create({ name: "pm1" });
+  const w = launches[launches.length - 1]!.child;
+  await until(() => info(r).startupStalled === true, 2000);
+  assert.equal(info(r).activity, "needs-input");
+  assert.equal(info(r).state, "starting");
+  r.inputLock.unlock("pm1", "timeout");
+  await assert.rejects(r.res.requestSleep("pm1"), (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX) && e.message.includes(STARTUP_STALL_TIMEOUT_REASON));
+  await assert.rejects(r.res.request("pm1", HANDOFF), (e: Error) => e.message.includes(STARTUP_STALL_TIMEOUT_REASON) && !e.message.includes(STARTUP_STALL_REASON));
+  const n = await r.sup.enqueueNotice("pm1", "知らせ", () => "idle");
+  assert.equal((n as { reason?: string }).reason, STARTUP_STALL_TIMEOUT_REASON);
+  await sleep(60);
+  assert.deepEqual(w.inputs(), [], "端末へ 1 byte も書かない");
+  // 利用者が端末に打って会話が始まった
+  r.hook(hookOf("UserPromptSubmit", { prompt: "x" }));
+  await until(() => info(r).startupStalled === undefined);
+  assert.equal(info(r).state, "connected");
+  assert.equal(info(r).activity, "working");
+  assert.deepEqual(r.stalls, ["pm1:on", "pm1:off"]);
+  await r.close();
+});
+
+test("review 1: 確認の画面の文に当たった印は、今までの文のまま", async () => {
+  const r = await rig();
+  await r.sessions.create({ name: "pm1" });
+  text(launches[launches.length - 1]!.child, ACCOUNT_SCREEN);
+  await until(() => info(r).startupStalled === true);
+  assert.equal(r.sup.status("pm1").startupStall?.cause, "screen");
+  assert.equal(startupStallReason(r.sup.status("pm1").startupStall), STARTUP_STALL_REASON);
+  await r.close();
+});
+
+test("review 3: 上限の前に改名すると、前の名前にも新しい名前にも前の timer の印は付かない（新しい起動の上限で新しい名前だけに付く）", async () => {
+  const r = await rig({ stallMs: 200 });
+  await r.sessions.create({ name: "pm1" });
+  await r.sessions.update({ name: "pm1", newName: "pm2" });
+  const t0 = Date.now();
+  await sleep(100);
+  assert.equal(r.sessions.list().find((s) => s.name === "pm1"), undefined);
+  assert.equal(r.sessions.list().find((s) => s.name === "pm2")?.startupStalled, undefined);
+  assert.deepEqual(r.stalls, [], "前の起動の timer で印が付かない");
+  await until(() => r.sessions.list().find((s) => s.name === "pm2")?.startupStalled === true, 2000);
+  assert.deepEqual(r.stalls, ["pm2:on"], "付くのは新しい名前だけ");
+  assert.equal(Date.now() - t0 >= 80, true);
+  await r.close();
+});
+
+test("review 3: center が止まる（shutdown）と timer が残らず、上限の時間が過ぎても印は付かない", async () => {
+  const r = await rig({ stallMs: 120 });
+  await r.sessions.create({ name: "pm1" });
+  await r.close();
+  await sleep(250);
+  assert.deepEqual(r.stalls, []);
+  assert.equal(r.sup.status("pm1").startupStall, undefined);
 });

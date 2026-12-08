@@ -46,11 +46,11 @@ test("starting + needs-input: the row says 返答待ち, the band shows over an 
   await expect(mark(page)).toHaveAttribute("data-activity", "needs-input");
   await expect(mark(page)).toHaveAttribute("title", /返答待ち/);
   await expect(page.getByTestId("session-activity-summary-needs-input")).toBeVisible();
-  await expect(band(page)).toContainText("起動の途中で、返事を待っています。下の画面に答えると続きます");
+  await expect(band(page)).toContainText("起動の途中で止まっています。下の画面を確かめてください");
   await mock(page, (m) => m.sessionOutput("agent-messenger", 950, "Do you trust the files in this folder? (y/n)\r\n"));
   await expect(page.locator('[data-testid="terminal"] .xterm-rows')).toContainText("Do you trust");
   await expect(sleepBtn(page)).toBeDisabled();
-  await expect(sleepBtn(page)).toHaveAttribute("title", /画面への返事が先に要る/);
+  await expect(sleepBtn(page)).toHaveAttribute("title", /起動の途中で止まっている。端末の画面を確かめるのが先/);
   await page.getByTestId("terminal").click();
   await page.keyboard.type("y");
   await expect.poll(() => mock(page, (m) => m.inputs.map((i) => atob(i.data)).join(""))).toBe("y");
