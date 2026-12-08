@@ -44,6 +44,8 @@ interface Unit {
   parked: boolean;
   /** 預かりの log を出した。 */
   logged: boolean;
+  /** スリープ・リセッションの依頼の文。預かりに数えない・再送しない・file に残さない・他の知らせとまとめない。 */
+  transient?: boolean;
 }
 
 interface Slot {
@@ -74,7 +76,11 @@ export interface PokeContext {
 
 export interface NoticeDelivery {
   /** message を預かり、入れられるなら入れる。 */
-  submit(session: string, m: InboundNotice): void;
+  submit(session: string, m: InboundNotice, o?: { transient?: boolean }): void;
+  /** 確かめ中の物を会話の記録で確かめ直し、記録に在る物は預かりから外す（眠る前に呼ぶ）。 */
+  recheck(session: string): Promise<void>;
+  /** 預かり（file の分）を、改名の先へ引き継ぐ。 */
+  rename(from: string, to: string): void;
   /** 状態が変わった（待機中になった・起きた等）。入れられなかった物の再試行と、届きの確かめ・入れ直し。 */
   poke(session: string, ctx?: PokeContext): Promise<void>;
   /** center の再起動の後、残しておいた本文を預かりに戻す（入れ方は submit と同じ。本文は整形済み）。 */
@@ -97,7 +103,7 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
   const save = (session: string): void => {
     if (!opts.persist) return;
     const v = slots.get(session);
-    const units = v ? [v.flying, v.checking, ...v.pending, ...v.parkedList].filter((u): u is Unit => u !== null) : [];
+    const units = v ? [v.flying, v.checking, ...v.pending, ...v.parkedList].filter((u): u is Unit => u !== null && u.transient !== true) : [];
     try {
       opts.persist(session, units.map((u) => u.text));
     } catch (e) {
@@ -117,9 +123,9 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
     slot.inFlight = true;
     // 初めて入れる短い message は続けて 1 つにまとめる（1 件ごとに turn が増えるのを避ける）。入れ直しの物は単独
     const batch: Unit[] = [slot.pending.shift()!];
-    if (batch[0].rechecks.length === 0) {
+    if (batch[0].rechecks.length === 0 && !batch[0].transient) {
       let size = batch[0].text.length;
-      while (slot.pending.length > 0 && slot.pending[0].rechecks.length === 0 && size + slot.pending[0].text.length + 2 <= NOTICE_BATCH_CHARS) {
+      while (slot.pending.length > 0 && slot.pending[0].rechecks.length === 0 && !slot.pending[0].transient && size + slot.pending[0].text.length + 2 <= NOTICE_BATCH_CHARS) {
         size += slot.pending[0].text.length + 2;
         batch.push(slot.pending.shift()!);
       }
@@ -136,8 +142,11 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
     }
     slot.flying = null;
     if (!r.queued) {
-      slot.pending.unshift(...batch);
+      // 依頼の文は預からない（眠れない session になる）。捨てて、依頼の側の時間切れに任せる
+      if (unit.transient) opts.log(`依頼の文を会話へ入れられない（預からない）: session=${session} reason=${r.reason}`);
+      else slot.pending.unshift(...batch);
       slot.inFlight = false;
+      if (unit.transient) return pump(session, retryParked);
       opts.log(`会話へ入れられない（預かる）: session=${session} reason=${r.reason}`);
       return;
     }
@@ -159,9 +168,32 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
       for (const text of texts) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false });
       void pump(session);
     },
-    submit(session, m) {
-      for (const text of splitMessage(m)) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false });
+    submit(session, m, o) {
+      for (const text of splitMessage(m)) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false, ...(o?.transient ? { transient: true } : {}) });
       void pump(session);
+    },
+    async recheck(session) {
+      const slot = slots.get(session);
+      const u = slot?.checking;
+      if (!slot || !u || slot.inFlight) return;
+      let landed = false;
+      for (const rc of u.rechecks) if (await rc().catch(() => false)) landed = true;
+      if (landed && slot.checking === u) {
+        slot.checking = null;
+        save(session);
+      }
+    },
+    rename(from, to) {
+      const v = slots.get(from);
+      if (!v) return;
+      if (v.timer) clearTimeout(v.timer);
+      v.timer = null;
+      slots.delete(from);
+      const t = slotOf(to);
+      t.pending.push(...(v.checking ? [v.checking] : []), ...v.pending);
+      t.parkedList.push(...v.parkedList);
+      try { opts.persist?.(from, []); } catch { /* 消せなくても進む */ }
+      void pump(to);
     },
     async poke(session, ctx = {}) {
       const slot = slots.get(session);
@@ -191,7 +223,9 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
         } else if (due) {
           slot.idleSince = null;
           slot.checking = null;
-          if (u.resends < MAX_RESENDS) u.resends++;
+          if (u.transient) {
+            // 依頼の文は再送しない
+          } else if (u.resends < MAX_RESENDS) u.resends++;
           else {
             u.parked = true;
             justParked = true;
@@ -200,7 +234,8 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
               opts.log(`知らせが記録に出ない。入れ直しを${MAX_RESENDS}回尽くした。預かって、次に待機中になった時か起き直した時にまた試す: session=${session} id=${u.id}`);
             }
           }
-          if (u.parked) slot.parkedList.push(u);
+          if (u.transient) opts.log(`依頼の文が記録に出ない（再送しない）: session=${session}`);
+          else if (u.parked) slot.parkedList.push(u);
           else slot.pending.unshift(u);
         }
       }
@@ -208,7 +243,7 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
     },
     pendingCount: (s) => {
       const v = slots.get(s);
-      return v ? v.pending.length + v.parkedList.length + (v.checking ? 1 : 0) : 0;
+      return v ? [...v.pending, ...v.parkedList, ...(v.checking ? [v.checking] : [])].filter((u) => !u.transient).length : 0;
     },
     forget: (s) => {
       const v = slots.get(s);
