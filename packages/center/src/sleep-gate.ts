@@ -107,7 +107,10 @@ export function createSleepGate(opts: {
 
   /** file から戻した message の、渡す文（受けた時に整形した物）。 */
   const restoredText = new WeakMap<LinkInbound, string>();
-  const textOf = (m: LinkInbound): string => restoredText.get(m) ?? `[session が止まっている間に届いた message。送り手: ${m.from_name}] ${m.text}`;
+  // 止める直前に引き取った物（msgId つき）は、止まるまでの間に claude が自分で読んでいる事がある（消える側に倒さないため、もう 1 度渡す）
+  const textOf = (m: LinkInbound): string =>
+    restoredText.get(m) ??
+    `[session が止まっている間に届いた message。送り手: ${m.from_name}${(m as { msgId?: number }).msgId !== undefined ? "。既に読んで対応した物なら、繰り返さない" : ""}] ${m.text}`;
 
   /** 受けたがまだ渡していない message（session ごと）。file と同じ内容。 */
   const unsent = new Map<string, LinkInbound[]>();
