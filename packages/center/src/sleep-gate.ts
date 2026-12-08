@@ -32,6 +32,11 @@ export interface SleepGate {
    */
   restoreStored(): Promise<void>;
   /**
+   * claude の session が準備完了になった: その名前の預かり（file）が在り、渡している途中の物でなければ渡す。
+   * 眠っている session は起こさない（呼び手は claude の session だけで呼ぶ）。
+   */
+  onReady(name: string): Promise<void>;
+  /**
    * 止める前に引き取った未読を name へ渡す。file に残し（id で重複を除く）、眠っていれば起こして、起きていれば新しい claude の登録を待って渡す。
    * deliver=false なら file に残すだけ（center の終了。次の起動の restoreStored が渡す）。
    */
@@ -112,6 +117,17 @@ export function createSleepGate(opts: {
     restoredText.get(m) ??
     `[session が止まっている間に届いた message。送り手: ${m.from_name}${(m as { msgId?: number }).msgId !== undefined ? "。既に読んで対応した物なら、繰り返さない" : ""}] ${m.text}`;
 
+  /**
+   * 渡している途中の物（deliverAll の中か、起こす途中の身代わりの pending に在る）。準備完了の受け渡し（onReady）・deliverKept はこれを除く（同じ物を 2 度渡さない）。
+   * 渡せずに諦めた物・捨てた pending は外す（file に残り、次の準備完了で渡る）。
+   */
+  const claimed = new WeakSet<LinkInbound>();
+  const claim = (ms: readonly LinkInbound[]): void => {
+    for (const m of ms) claimed.add(m);
+  };
+  const unclaim = (ms: readonly LinkInbound[]): void => {
+    for (const m of ms) claimed.delete(m);
+  };
   /** 受けたがまだ渡していない message（session ごと）。file と同じ内容。 */
   const unsent = new Map<string, LinkInbound[]>();
   const saveUnsent = (name: string): void => {
@@ -153,6 +169,7 @@ export function createSleepGate(opts: {
 
   const deliverAll = async (slot: Slot, messages: LinkInbound[], mark?: PeerMark): Promise<void> => {
     const target = { to: slot.name };
+    claim(messages);
     inflight.add(target);
     try {
       await deliverEach(slot, messages, target, mark);
@@ -180,10 +197,15 @@ export function createSleepGate(opts: {
           break;
         }
         last = r.reason ?? "";
-        if (Date.now() >= deadline || closed) {
-          // 捨てずに log へ全文を残す（渡せなかった message をここから拾える）
-          log(`スリープ中に届いた message を渡せなかった（${Math.round(deliverTimeoutMs / 1000)} 秒待った）: session=${to} from=${m.from_name} reason=${last} text=${JSON.stringify(m.text)}`);
-          settled(to, m);
+        if (closed) {
+          // center の終了: file に残したまま（次の起動の restoreStored・準備完了が渡す）
+          unclaim(messages.slice(i));
+          return;
+        }
+        if (Date.now() >= deadline) {
+          // 捨てずに file に残す（次の準備完了で渡る）。log へも全文を残す
+          log(`スリープ中に届いた message を渡せなかった（${Math.round(deliverTimeoutMs / 1000)} 秒待った。file に残し、次の準備完了で渡す）: session=${to} from=${m.from_name} reason=${last} text=${JSON.stringify(m.text)}`);
+          unclaim([m]);
           break;
         }
         await sleepMs(deliverIntervalMs);
@@ -221,11 +243,13 @@ export function createSleepGate(opts: {
     }
     if (slot.waking) {
       slot.pending.push(m);
+      claim([m]);
       keep(slot.name, m);
       return;
     }
     if (slot.gone) return;
     slot.pending.push(m);
+    claim([m]);
     keep(slot.name, m);
     log(`スリープ中の session 宛の message を受けた。起こす: session=${slot.name} from=${m.from_name}`);
     kick(slot);
@@ -235,6 +259,7 @@ export function createSleepGate(opts: {
   const kick = (slot: Slot): void => {
     if (slot.waking) return;
     slot.waking = true;
+    claim(slot.pending);
     void (async () => {
       try {
         // 身代わりを先に外す（外さないと、起きた claude の peer と同名が並ぶ）
@@ -251,8 +276,10 @@ export function createSleepGate(opts: {
           void gate.sync(slot.name, true);
           slots.get(slot.name)?.pending.unshift(...kept);
         } else {
-          // もう眠っていない（消えた等）。引き継ぎ先が無いので、捨てずに全文を log に残す
-          for (const m of slot.pending.splice(0)) log(`起こせず、渡せなかった message: session=${slot.name} from=${m.from_name} text=${JSON.stringify(m.text)}`);
+          // もう眠っていない（消えた等）。引き継ぎ先が無いので、捨てずに全文を log に残す（file に残っていれば、次の準備完了で渡る）
+          const left = slot.pending.splice(0);
+          unclaim(left);
+          for (const m of left) log(`起こせず、渡せなかった message: session=${slot.name} from=${m.from_name} text=${JSON.stringify(m.text)}`);
         }
       }
     })();
@@ -295,7 +322,6 @@ export function createSleepGate(opts: {
     return out;
   };
 
-  const dispatched = new WeakSet<LinkInbound>();
   const gate: SleepGate = {
     async adopt(name, msgs, o) {
       const list = fresh(name, msgs);
@@ -311,9 +337,9 @@ export function createSleepGate(opts: {
     async deliverKept(name, msgs, mark) {
       const ids = new Set(msgs.map((m) => m.id));
       // 既に渡し始めた物は除く（同じ message を 2 度渡さない）
-      const list = (unsent.get(name) ?? []).filter((m) => ids.has((m as { msgId?: number }).msgId ?? -1) && !dispatched.has(m));
+      const list = (unsent.get(name) ?? []).filter((m) => ids.has((m as { msgId?: number }).msgId ?? -1) && !claimed.has(m));
       if (list.length === 0 || closed) return;
-      for (const m of list) dispatched.add(m);
+      claim(list);
       const slot = slots.get(name);
       if (slot && !slot.persistent && !slot.gone) {
         slot.pending.push(...list);
@@ -395,7 +421,7 @@ export function createSleepGate(opts: {
       const cur = slots.get(name);
       if (!cur) return;
       slots.delete(name);
-      cur.pending.length = 0;
+      unclaim(cur.pending.splice(0));
       await release(cur).catch(() => {});
     },
     async restoreStored() {
@@ -429,6 +455,7 @@ export function createSleepGate(opts: {
         }
         if (slot && !slot.persistent) {
           slot.pending.push(...msgs);
+          claim(msgs);
           kick(slot);
         } else {
           // 起きている（起こした後に落ちた）か、身代わりを置けない: 今の渡し方で渡す
@@ -436,6 +463,27 @@ export function createSleepGate(opts: {
           void deliverAll(tmp, msgs);
         }
       }
+    },
+    async onReady(name) {
+      if (!opts.store || closed) return;
+      if (opts.isSleeping?.(name)) return;
+      if (!unsent.has(name)) {
+        // 起動の後、restoreStored より先に準備完了が来た: file から戻す（restoreStored は unsent に在る名前を飛ばす）
+        const rec = opts.store.loadAll().find((r) => r.session === name);
+        const msgs: LinkInbound[] = (rec?.records ?? []).map((x) => {
+          const m: LinkInbound = { from_name: "", text: x.text };
+          restoredText.set(m, x.text);
+          return m;
+        });
+        if (msgs.length === 0) return;
+        unsent.set(name, msgs);
+      }
+      const list = (unsent.get(name) ?? []).filter((m) => !claimed.has(m));
+      if (list.length === 0) return;
+      log(`準備完了した session に、預かりの message を渡す: session=${name} 件数=${list.length}`);
+      // 準備完了した claude は、その名前の一番新しい登録（印は付けない）
+      const tmp: Slot = { name, client: null, timer: null, gone: true, waking: false, pending: [], firstConnect: null, releasing: null, persistent: false, awake: false };
+      void deliverAll(tmp, list);
     },
     async send(name, to, text) {
       const c = slots.get(name)?.client;

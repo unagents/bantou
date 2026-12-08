@@ -98,7 +98,8 @@ function fakeClaude(broker: FakeBroker, lingerMs: number) {
     }
   };
   let starts = 0;
-  const ctl = { failStart: false };
+  /** ready: 起動した claude の準備完了（daemon では agentEvents の ready）。 */
+  const ctl = { failStart: false, ready: undefined as ((n: string) => void) | undefined };
   const sup = {
     add: (p: { name: string; path: string }) => void map.set(p.name, mk(p.name, p.path)),
     remove: async (n: string) => {
@@ -115,6 +116,7 @@ function fakeClaude(broker: FakeBroker, lingerMs: number) {
       const id = broker.register(`${n}-cap`, undefined, s.path);
       reg.set(n, id);
       all.push({ name: n, id });
+      setTimeout(() => ctl.ready?.(n), 0);
       return { ...s };
     },
     stop: async (n: string) => {
@@ -176,6 +178,8 @@ function center(dir: string, broker: FakeBroker, claude: ReturnType<typeof fakeC
     log,
     deliverIntervalMs: 5,
   });
+  // daemon と同じ: claude の準備完了で、預かりが在れば渡す
+  claude.ctl.ready = (n) => void gate.onReady(n);
   const handoff = wiring.createUnreadHandoff({
     link,
     gate: () => gate,
@@ -236,15 +240,19 @@ const count = (broker: FakeBroker, claude: ReturnType<typeof fakeClaude>, text =
   let z = 0;
   for (const x of claude.all) {
     const n = broker.check(x.id).filter((t) => t.includes(text)).length;
-    received.set(x.id, (received.get(x.id) ?? 0) + n);
+    received.set(`${seqOf(broker)}:${x.id}`, (received.get(`${seqOf(broker)}:${x.id}`) ?? 0) + n);
   }
   for (const x of claude.all) {
-    all += received.get(x.id) ?? 0;
-    if (x.name === "z1") z += received.get(x.id) ?? 0;
+    all += received.get(`${seqOf(broker)}:${x.id}`) ?? 0;
+    if (x.name === "z1") z += received.get(`${seqOf(broker)}:${x.id}`) ?? 0;
   }
   return { all, z };
 };
 const received = new Map<string, number>();
+/** 登録の id（r1, r2…）は broker ごとに振り直すので、test をまたいで数えないよう broker ごとに分ける */
+const brokers = new WeakMap<FakeBroker, number>();
+let brokerSeq = 0;
+const seqOf = (b: FakeBroker): number => brokers.get(b) ?? (brokers.set(b, ++brokerSeq), brokerSeq);
 const opened: { shutdown(): Promise<void> }[] = [];
 test.afterEach(async () => {
   for (const x of opened.splice(0)) await x.shutdown().catch(() => {});
@@ -267,7 +275,7 @@ test("スリープで止まったが起床の起動が失敗: file に残り、�
   await c.shutdown();
 });
 
-test("リセッションで止まったが新しい claude の起動が失敗: file に残り、後で起こした時に渡る", { todo: "残った穴: 起動の失敗・途中の終了の後、file に残るが次の claude に渡らない（報告に記載）" }, async () => {
+test("リセッションで止まったが新しい claude の起動が失敗: file に残り、後で起こした時に渡る", { todo: "残った穴: この場面の「起こし直し」の c.mgr.wake は、眠っていない（停止のままの）session を起動しない。claude が起動しないので準備完了が来ず渡らない（起動すれば準備完了の規則で渡る。報告に記載）" }, async () => {
   const { broker, claude, c } = await setup("freshfail");
   claude.ctl.failStart = true;
   await c.mgr.restartFresh("a1").catch(() => {});
@@ -302,7 +310,7 @@ test("渡している途中で center が終わる: 次の起動で渡る（2 �
 });
 
 for (const order of ["rename-then-sleep", "sleep-then-rename"]) {
-  test(`同時の操作（${order}）: 未読は a1 か b1 の claude に渡り、z1 には渡らず、file は空になる`, order === "sleep-then-rename" ? { todo: "残った穴: 起動の失敗・途中の終了の後、file に残るが次の claude に渡らない（報告に記載）" } : {}, async () => {
+  test(`同時の操作（${order}）: 未読は a1 か b1 の claude に渡り、z1 には渡らず、file は空になる`, async () => {
     const { broker, claude, c } = await setup(order, 30);
     const ops =
       order === "rename-then-sleep"
@@ -322,7 +330,7 @@ for (const order of ["rename-then-sleep", "sleep-then-rename"]) {
   });
 }
 
-test("リセッションの途中で center が終わる: 次の起動で渡り、file は空", { todo: "残った穴: 起動の失敗・途中の終了の後、file に残るが次の claude に渡らない（報告に記載）" }, async () => {
+test("リセッションの途中で center が終わる: 次の起動で渡り、file は空", async () => {
   const { dir, broker, claude, c } = await setup("freshclose", 30);
   const fresh = c.mgr.restartFresh("a1");
   await c.shutdown();
