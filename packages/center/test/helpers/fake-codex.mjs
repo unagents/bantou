@@ -15,7 +15,13 @@ if (argv.includes("--version")) {
 if (argv[0] === "queue") {
   if (process.env.FAKE_CODEX_QUEUE_LOG) appendFileSync(process.env.FAKE_CODEX_QUEUE_LOG, `${JSON.stringify({ argv, codexHome: process.env.CODEX_HOME ?? null })}\n`);
   // FAKE_CODEX_QUEUE_TURN=1: 走っている偽の codex の会話の記録（CODEX_HOME/sessions の thread の file）へ、知らせの turn（開始・利用者の発言・終わり）を足す
-  if (process.env.FAKE_CODEX_QUEUE_TURN && process.env.CODEX_HOME) {
+  // queue の子 process の env は PATH・HOME・LANG と CODEX_HOME だけ（center が絞る）ので、設定は CODEX_HOME/fake-queue-turn.json からも読む
+  let qcfg = {};
+  try {
+    qcfg = JSON.parse(readFileSync(join(process.env.CODEX_HOME ?? "", "fake-queue-turn.json"), "utf8"));
+  } catch {}
+  const qenv = (k) => process.env[k] ?? qcfg[k];
+  if (qenv("FAKE_CODEX_QUEUE_TURN") && process.env.CODEX_HOME) {
     const thread = argv[argv.indexOf("--thread") + 1];
     const text = argv[argv.indexOf("--message") + 1];
     const walk = (d) => {
@@ -30,11 +36,16 @@ if (argv[0] === "queue") {
       const at = () => new Date().toISOString();
       const turn = "019b7ca9-ffff-7003-8000-0000300000ff";
       const line = (type, payload) => `${JSON.stringify({ timestamp: at(), type, payload })}\n`;
-      appendFileSync(f, line("event_msg", { type: "task_started", turn_id: turn, root_turn_id: turn, started_at: Math.floor(Date.now() / 1000), model_context_window: 258400, collaboration_mode_kind: "default" }));
-      appendFileSync(f, line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text }] }));
-      // turn の終わりは、queue の process が終わった後に離れた process が足す（queue 自体はすぐ終わる。実物と同じ）
+      // 実測（codex 0.174.0）: task_started が先に書かれ、利用者の発言はその 20 ms〜1.6 秒後。終わり（task_complete）はさらに後
+      // どちらも queue の process が終わった後に離れた process が足す（queue 自体はすぐ終わる。実物と同じ）
+      const started = line("event_msg", { type: "task_started", turn_id: turn, root_turn_id: turn, started_at: Math.floor(Date.now() / 1000), model_context_window: 258400, collaboration_mode_kind: "default" });
+      appendFileSync(f, started);
+      const userLine = line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text }] });
       const done = line("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: "ok" });
-      const child = spawn(process.execPath, ["-e", `setTimeout(()=>require("fs").appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}),${Number(process.env.FAKE_CODEX_QUEUE_TURN_MS ?? 300)})`], { detached: true, stdio: "ignore" });
+      const userMs = Number(qenv("FAKE_CODEX_QUEUE_USER_MS") ?? 200);
+      const doneMs = Math.max(userMs + 50, Number(qenv("FAKE_CODEX_QUEUE_TURN_MS") ?? 300));
+      const code = `const fs=require("fs");setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(userLine)}),${userMs});setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}),${doneMs})`;
+      const child = spawn(process.execPath, ["-e", code], { detached: true, stdio: "ignore" });
       child.unref();
     }
   }

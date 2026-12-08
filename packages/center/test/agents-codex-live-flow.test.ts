@@ -5,7 +5,7 @@
  */
 import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { writeFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -57,6 +57,10 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
   Object.assign(process.env, { CODEX_HOME: home, FAKE_CODEX_SCENE: scene, FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("./fixtures/codex/scenes/", import.meta.url)), FAKE_CODEX_RECORD: join(dir, "rec.json"), FAKE_CODEX_STDIN_LOG: join(dir, "stdin.hex") });
   for (const k of ["FAKE_CODEX_UNTIL", "FAKE_CODEX_QUEUE_TURN", "FAKE_CODEX_QUEUE_TURN_MS"]) delete process.env[k];
   Object.assign(process.env, env);
+  // codex queue の子 process は絞った env しか受けない（center の実装どおり）ので、偽の codex へは home の file で伝える
+  mkdirSync(home, { recursive: true });
+  const q = Object.fromEntries(Object.entries(env).filter(([k]) => k.startsWith("FAKE_CODEX_QUEUE_")));
+  if (q.FAKE_CODEX_QUEUE_TURN) writeFileSync(join(home, "fake-queue-turn.json"), JSON.stringify(q));
   const logs: string[] = [];
   const log = (m: string) => logs.push(m);
   const cfg = parseConfig({ remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
@@ -138,6 +142,7 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
     defer: (fn) => setTimeout(fn, 0),
   });
   hub.subscribe((n, es) => {
+    if (process.env.EVDBG) console.log("EV", Date.now() % 100000, n, JSON.stringify(es).slice(0, 300));
     const s = sessions.list().find((x) => x.name === n);
     if (s) tracker.applyEvents(n, es, s.startedAt);
     resession.onEvents(n, es);
@@ -226,7 +231,7 @@ test("live-b. 計画の選択の表示中に messenger の message: その turn 
 
 test("live-c. 待機中で入力欄に書きかけが在る時: 書きかけとつながらずに依頼の turn が始まり、眠る。眠った後に勝手に起きない", async () => {
   const { dir, proj } = fresh("lc");
-  const r = build(dir, "turn", undefined, { FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "5000" });
+  const r = build(dir, "turn", undefined, { FAKE_CODEX_UNTIL: "4000", FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "5000" });
   try {
     await r.sessions.create({ name: "lc", path: proj, agent: "codex", permissionMode: "default" });
     await idleReady(r, "lc");
@@ -250,7 +255,7 @@ test("live-c. 待機中で入力欄に書きかけが在る時: 書きかけと�
 test("live-d. 眠る途中に message が届く: 眠り終えた後に起きて、1 回だけ渡る", async () => {
   const { dir, proj } = fresh("ld");
   let send: (() => void) | undefined;
-  const r = build(dir, "turn", undefined, { FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "5000" }, { beforeSleepChange: (sl) => sl && send?.() });
+  const r = build(dir, "turn", undefined, { FAKE_CODEX_UNTIL: "4000", FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "5000" }, { beforeSleepChange: (sl) => sl && send?.() });
   try {
     await r.sessions.create({ name: "ld", path: proj, agent: "codex", permissionMode: "default" });
     await idleReady(r, "ld");
