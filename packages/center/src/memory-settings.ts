@@ -215,7 +215,13 @@ export function runMemoryCli(argv: string[], defaultConfig: string, deps: Memory
 
   const stateDir = dirname(resolve(o.config));
   const commonPath = join(stateDir, "center-settings.json");
-  const sessionsPath = join(stateDir, "sessions.json");
+  /** session の保存 file（claude は sessions.json、他のエージェントは agent-sessions.json）。名前の記録がある方を返す（無ければ sessions.json）。 */
+  const sessionFiles = [join(stateDir, "sessions.json"), join(stateDir, "agent-sessions.json")];
+  const hasRecord = (f: string, name: string): boolean => {
+    const l = readJson(f);
+    return Array.isArray(l) && l.some((r) => isRec(r) && r.name === name);
+  };
+  const sessionsPathOf = (name: string): string => sessionFiles.find((f) => hasRecord(f, name)) ?? sessionFiles[0];
   const settingsOf = (r: unknown): Record<string, unknown> => (isRec(r) && isRec(r.settings) ? r.settings : {});
   try {
     /**
@@ -223,8 +229,7 @@ export function runMemoryCli(argv: string[], defaultConfig: string, deps: Memory
      * （記録が無い）は center-settings.json の projectMemory。どちらでもなければ undefined。
      */
     const placeOf = (name: string): "session" | "project" | undefined => {
-      const list = readJson(sessionsPath);
-      if (Array.isArray(list) && list.some((r) => isRec(r) && r.name === name)) return "session";
+      if (sessionFiles.some((f) => hasRecord(f, name))) return "session";
       return configProjectNames(o.config).includes(name) ? "project" : undefined;
     };
     const place = o.session === undefined ? "common" : placeOf(o.session);
@@ -242,7 +247,7 @@ export function runMemoryCli(argv: string[], defaultConfig: string, deps: Memory
         const c = readJson(commonPath);
         return isRec(c) && isRec(c.projectMemory) && Object.hasOwn(c.projectMemory, o.session as string) ? c.projectMemory[o.session as string] : undefined;
       }
-      const list = readJson(sessionsPath);
+      const list = readJson(sessionsPathOf(o.session as string));
       return settingsOf(Array.isArray(list) ? list.find((r) => isRec(r) && r.name === o.session) : undefined).memory;
     };
     if (action === "get") {
@@ -256,8 +261,7 @@ export function runMemoryCli(argv: string[], defaultConfig: string, deps: Memory
         return 0;
       }
       show("共通", common);
-      const list = readJson(sessionsPath);
-      for (const r of Array.isArray(list) ? list : []) if (isRec(r) && typeof r.name === "string" && settingsOf(r).memory !== undefined) show(`session ${r.name}`, settingsOf(r).memory);
+      for (const r of sessionFiles.flatMap((f) => { const l = readJson(f); return Array.isArray(l) ? l : []; })) if (isRec(r) && typeof r.name === "string" && settingsOf(r).memory !== undefined) show(`session ${r.name}`, settingsOf(r).memory);
       if (isRec(c) && isRec(c.projectMemory)) for (const [n, m] of Object.entries(c.projectMemory)) show(`session ${n}（config の projects）`, m);
       return 0;
     }
@@ -299,6 +303,7 @@ export function runMemoryCli(argv: string[], defaultConfig: string, deps: Memory
     // 書く直前に file を読み直し、該当の項目だけを変えて書く（一時 file → rename）。center の保存と重なっても他の記録を巻き戻さない
     let had = false;
     if (place === "session") {
+      const sessionsPath = sessionsPathOf(o.session as string);
       const list = readJson(sessionsPath);
       const arr: unknown[] = Array.isArray(list) ? list : [];
       const r = arr.find((x) => isRec(x) && x.name === o.session);

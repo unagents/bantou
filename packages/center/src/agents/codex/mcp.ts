@@ -17,8 +17,9 @@ import { tomlArray, tomlString, tomlTable } from "./toml.js";
 
 /** center が起こす環境変数（鍵）の名前の接頭。model の shell から外す filter（`BANTOU_*`）に掛かる名前にする。 */
 export const CODEX_SECRET_ENV_PREFIX = "BANTOU_CODEX_SECRET_";
-/** model の shell へ渡さない環境変数の filter。 */
-export const SHELL_ENV_EXCLUDE_PATTERN = "BANTOU_*";
+/** model の shell へ渡さない環境変数の filter。bantou の鍵（BANTOU_*）と、center の env に在りうる他の鍵（messenger の鍵・claude の親 session の鍵・API の鍵）。 */
+export const SHELL_ENV_EXCLUDE_PATTERNS: readonly string[] = ["BANTOU_*", "AGENT_MESSENGER_TOKEN", "CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_API_KEY"];
+export const SHELL_ENV_EXCLUDE_PATTERN = SHELL_ENV_EXCLUDE_PATTERNS[0];
 
 /** bantou が付ける server（default_tools_approval_mode="approve" を付ける）。利用者の MCP には付けない。 */
 export const APPROVED_SERVER_NAMES: readonly string[] = ["bantou", "bantou-coordinator", "memory", "openspec", "bantou-messenger"];
@@ -96,6 +97,8 @@ export function toCodexMcp(mcp: Record<string, McpServerDef>, env: Record<string
       let command = def.command;
       let argv = args;
       if (exports.length > 0) {
+        // 包みの shell が読む変数（元の値を持つ環境変数）も子に渡す。渡さないと空になる（codex は stdio の server に env_vars の物だけ渡す）
+        for (const [, v] of exports) if (!passNames.includes(v)) passNames.push(v);
         const script = `${exports.map(([k, v]) => `export ${k}="$${v}"`).join("; ")}; exec "$0" "$@"`;
         argv = ["-c", script, def.command, ...args];
         command = "/bin/sh";

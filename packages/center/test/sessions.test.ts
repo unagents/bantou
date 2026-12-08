@@ -1185,3 +1185,31 @@ test("guardrailSchemas: 他の項目の更新は schema 定義を消さない。
   assert.deepEqual(mgr.getCenterSettings().settings.guardrailSchemas, { a: { schema: "A", templates: {} } });
   assert.equal(centerSettingsPatchSchema.safeParse({ guardrailSchemas: { "a b": { schema: "x" } } }).success, false);
 });
+
+test("codex の session の mcpServers / memory も設定 file から読み、別の項目の更新で消えない（agent-sessions.json）", async () => {
+  const { createMcpSource } = await import("../src/mcp-source.js");
+  const source = createMcpSource(join(dir, "center-settings.json"), [join(dir, "sessions.json"), join(dir, "agent-sessions.json")]);
+  await mkdir(join(dir, "pcx"), { recursive: true });
+  const mcp = { srv: { command: "x" } };
+  await writeFile(
+    join(dir, "agent-sessions.json"),
+    JSON.stringify([{ name: "cx", path: join(dir, "pcx"), permissionMode: "auto", agent: "codex", settings: { mcpServers: mcp, memory: MEM_A }, createdAt: "2026-01-01T00:00:00Z" }]),
+  );
+  const s = source();
+  assert.deepEqual(s?.sessions.get("cx"), mcp);
+  assert.deepEqual(s?.sessionMemory.get("cx"), MEM_A);
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${join(dir, "bin")}:${oldPath}`;
+  const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
+  const { mgr } = setup({ mcpSource: source, agentStore });
+  try {
+    await mgr.restore();
+  } finally {
+    process.env.PATH = oldPath;
+  }
+  await mgr.updateSettings("cx", { instructions: "i" });
+  const saved = JSON.parse(await readFile(join(dir, "agent-sessions.json"), "utf8"));
+  assert.deepEqual(saved[0].settings, { mcpServers: mcp, memory: MEM_A, instructions: "i" });
+});

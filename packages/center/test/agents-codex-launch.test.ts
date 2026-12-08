@@ -112,7 +112,8 @@ describe("MCP の変換", () => {
     assert.match(v("bantou"), /default_tools_approval_mode="approve"/);
     assert.match(v("bantou-messenger"), /env_http_headers=\{"X-Key"="BANTOU_MCP_SECRET_1"\}/);
     assert.doesNotMatch(v("userone"), /default_tools_approval_mode/);
-    assert.match(v("stdio"), /env_vars=\["BANTOU_MCP_SECRET_0"\]/);
+    // 包みの shell が読む変数（TOKEN の元の BANTOU_MCP_SECRET_1、起こした BANTOU_CODEX_SECRET_n）も env_vars に入る（入れないと空になる）
+    assert.match(v("stdio"), /env_vars=\["BANTOU_MCP_SECRET_0","BANTOU_MCP_SECRET_1","BANTOU_CODEX_SECRET_1","BANTOU_CODEX_SECRET_2"\]/);
     assert.match(v("stdio"), /"\/bin\/sh"/);
     assert.match(v("stdio"), /export TOKEN=\\"\$BANTOU_MCP_SECRET_1\\"/);
     assert.equal(r.servers.some((s) => s.name === "sse1" || s.name === "my.sse"), false);
@@ -158,7 +159,7 @@ describe("偽の codex で確かめる（4.4: 鍵が MCP に届き、引数と l
       assert.equal(seen[0]["x-mixed"], "k-other-secret-9-v");
       const recorded = JSON.parse(readFileSync(rec, "utf8")) as { argv: string[]; env: Record<string, string> };
       assert.equal(recorded.env.BANTOU_MCP_SECRET_0, SECRET);
-      assert.ok(recorded.argv.includes("shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}"));
+      assert.ok(recorded.argv.includes("shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\",\"AGENT_MESSENGER_TOKEN\"=\"exclude\",\"CLAUDE_CODE_MESSAGING_TOKEN\"=\"exclude\",\"ANTHROPIC_API_KEY\"=\"exclude\"}"));
       const everywhere = JSON.stringify([recorded.argv, plan.args, plan.display, logs]);
       for (const s of [SECRET, "other-secret-9", "k-other"]) assert.ok(!everywhere.includes(s), `漏れ: ${s}`);
       // 鍵の env は全て filter に掛かる名前
@@ -280,5 +281,24 @@ describe("実行 file の確かめ", () => {
   it("偽の codex の --version を実際に実行して読む", async () => {
     const r = await resolveCodex(fake, log);
     assert.equal(r.ok && r.version, "0.174.0");
+  });
+});
+
+describe("利用者の追加指示（userInstructions）", () => {
+  const devOf = (args: string[]): string => {
+    const i = args.findIndex((a) => a.startsWith("developer_instructions="));
+    return args[i];
+  };
+  it("developer_instructions に system 指示の後ろ・道具の注意の前で入り、display には本文が出ない", async () => {
+    const plan = await buildCodexLaunch(input({ systemInstructions: "SYS-TEXT", userInstructions: "USER-ONLY-TEXT" }), { path: "codex" }, {});
+    const v = devOf(plan.args);
+    assert.ok(v.indexOf("SYS-TEXT") < v.indexOf("USER-ONLY-TEXT"));
+    assert.ok(v.indexOf("USER-ONLY-TEXT") < v.indexOf("bantou の道具は"));
+    assert.equal(plan.hasInstructions, true);
+    assert.ok(!plan.display.join(" ").includes("USER-ONLY-TEXT"));
+  });
+  it("指示が無ければ hasInstructions は false", async () => {
+    const plan = await buildCodexLaunch(input(), { path: "codex" }, {});
+    assert.equal(plan.hasInstructions, false);
   });
 });
