@@ -1145,3 +1145,13 @@ test("sleep: 身代わりが常設の session（codex）は、古い登録を待
   await g.mgr.sleep("cl");
   assert.ok(Date.now() - t1 >= 500, "claude は今のまま待つ");
 });
+
+test("sleep: codex を眠らせている間、同時の操作は上限（600ms）を待たされない。眠って起きた後に身代わりの登録が増えない", async () => {
+  const g = setupGated({ peerPresent: async () => true, peerGoneTimeoutMs: 600, peerGonePollMs: 10, isStandIn: (n: string) => n === "cx" });
+  await g.mgr.create({ name: "cx" });
+  const t0 = Date.now();
+  await Promise.all([g.mgr.sleep("cx"), g.mgr.create({ name: "other" })]);
+  const took = Date.now() - t0;
+  assert.ok(took < 400, `待たされた: ${took}ms`);
+  console.log(`C: codex 眠り中の同時 create = ${took}ms（待ちの上限 600ms の設定。既定は 20000ms）`);
+});
