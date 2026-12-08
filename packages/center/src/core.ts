@@ -65,6 +65,20 @@ interface Queue {
   listeners: Set<(ev: CoreEvent) => void>;
 }
 
+/**
+ * 利用者の入力が、入力欄に文字を足すか（書きかけに数えるか）。Esc・Ctrl-C・矢印・Enter だけ・制御文字は足さない。文字・貼り付けは足す。
+ * （Esc で中断した後に「書きかけ」と数えると、知らせが端末へ送られず、待機中なのに動き出さない。）
+ */
+export function addsText(data: Buffer | string): boolean {
+  const t = typeof data === "string" ? data : data.toString("utf8");
+  if (t.includes("\x1b[200~")) return true;
+  const rest = t
+    .replace(/\x1b\[[0-9;?<>=]*[ -/]*[@-~]/g, "") // CSI（矢印・function key・マウス）
+    .replace(/\x1b[OP][\x20-\x7e]?/g, "") // SS3
+    .replace(/[\x00-\x1f\x7f]/g, ""); // Esc・Ctrl・Enter・Tab・Backspace
+  return rest.length > 0;
+}
+
 export function createCore(opts: { maxBytes?: number; /** 利用者の入力を止めている session か（input-lock の isLocked）。省略時は止めない。 */ inputLocked?: (name: string) => boolean } = {}): Core {
   const maxBytes = opts.maxBytes ?? CORE_QUEUE_MAX_BYTES;
   const userCounts = new Map<string, number>();
@@ -114,7 +128,7 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       const sink = queues.get(name)?.sink;
       if (!sink) return "not_running";
       if (!opts.inputLocked?.(name)) {
-        if (!isTerminalAutoReplyOnly(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
+        if (!isTerminalAutoReplyOnly(data) && addsText(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
         sink.input(data);
         return "ok";
       }

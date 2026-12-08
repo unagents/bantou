@@ -245,3 +245,18 @@ test("1: 入れ直しを尽くして預かった知らせは先頭から外れ�
   assert.equal(sent.at(-1), RESEND_MARK + sent[0]);
   assert.equal(sent.length, before + 2);
 });
+
+test("4: 文字を足さない key（Esc・Ctrl-C・矢印・Enter だけ）は書きかけに数えない。文字・貼り付けは数える", async () => {
+  const { createCore } = await import("../src/core.js");
+  const core = createCore();
+  core.register("s");
+  core.attach("s", { input: () => {}, resize: () => {} } as never);
+  for (const k of ["\x1b", "\x03", "\x1b[A", "\x1b[B", "\x1b[D", "\r", "\n", "\x1bOA", "\t"]) core.userInput("s", Buffer.from(k));
+  assert.equal(core.userInputCount("s"), 0);
+  core.userInput("s", Buffer.from("x"));
+  assert.equal(core.userInputCount("s"), 1);
+  core.userInput("s", Buffer.from("\x1b[200~pasted\x1b[201~"));
+  assert.equal(core.userInputCount("s"), 2);
+  core.userInput("s", Buffer.from("あ"));
+  assert.equal(core.userInputCount("s"), 3);
+});
