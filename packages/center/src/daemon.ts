@@ -143,6 +143,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
     referencePlugins: createReferencePlugins(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR), log),
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
+    onStartupStallChange: (name) => events.publish({ reason: "activity", name }),
     onAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     inputLock,
     onPromptOutcome: (name, outcome) => startupInput.finish(name, outcome),
@@ -320,7 +321,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
 
   // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
-  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, viaNotice: (name, text) => standIn.notify(name, text), log });
+  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, viaNotice: (name, text) => standIn.notify(name, text), blocked: (name) => infoOf(name)?.startupStalled === true, log });
 
   let closing = false;
   let http: HttpHandle | null = null;
@@ -394,7 +395,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       onHook: (name, payload) => {
         // hook の payload を読むのは claude の部品の 1 か所だけ。出た event の列を 1 つのまとまりとして配る
         const s = sessions.list().find((x) => x.name === name);
-        if (s && (s.state === "starting" || s.state === "connected")) agentEvents.publish(name, eventsFromHook(payload, Date.now));
+        if (s && (s.state === "starting" || s.state === "connected")) {
+          const evs = eventsFromHook(payload, Date.now);
+          agentEvents.publish(name, evs);
+          supervisor.noteEvents(name, evs);
+        }
       },
       core,
       events,

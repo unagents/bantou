@@ -21,7 +21,7 @@ import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
 import { wordingFor } from "./agents/registry.js";
 import type { Logger } from "./log.js";
 import { canPassPromptAsArg } from "./startup-prompt.js";
-import type { StartupRun } from "./startup-input.js";
+import { STARTUP_STALL_REASON, type StartupRun } from "./startup-input.js";
 
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
@@ -251,6 +251,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     if (!s) throw new Error(`未定義の session: ${session}`);
     if (s.source !== "session") throw new Error("session_create で作った session だけがリセッションできる");
     if (s.sleeping || (s.state !== "starting" && s.state !== "connected")) throw new Error(`session が動いていない（state=${s.state}）`);
+    if (s.startupStalled) throw new Error(STARTUP_STALL_REASON);
     if (s.inputLocked) throw new Error(INPUT_LOCKED_SLEEP_REASON);
     if (s.activity === "needs-input") throw new Error("利用者の入力待ち（needs-input）の間はリセッションしない");
     if (atStop && s.activity !== "idle") throw new Error(`turn が終わっていない（activity=${s.activity}）`);
@@ -333,6 +334,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
 
   /** 本文は bracketed paste で 1 回の貼り付けとして入れ、Enter は少し置いて別に送る（改行で途中の確定をさせない）。入れられなければ投げる。 */
   const pasteInput = async (session: string, text: string): Promise<void> => {
+    if (deps.info(session)?.startupStalled) throw new Error(STARTUP_STALL_REASON);
     if (!deps.core.input(session, Buffer.from(`\u001b[200~${text}\u001b[201~`))) throw new Error("session が実行中でない");
     await sleep(submitDelayMs);
     if (!deps.core.input(session, Buffer.from("\r"))) throw new Error("session が実行中でない");

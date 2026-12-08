@@ -11,6 +11,9 @@
 import type { InputLock, InputUnlockReason } from "./input-lock.js";
 import type { Logger } from "./log.js";
 
+/** 起動の途中で利用者の返事を待つ画面に止まっている間、端末へ書く依頼（スリープ・リセッション・知らせ）を断る理由。 */
+export const STARTUP_STALL_REASON = "画面への返事が先に要る（起動の途中で、利用者の確認の画面に止まっている）";
+
 export type StartupOutcome = "released" | "failed" | "unknown";
 
 export interface StartupRun {
