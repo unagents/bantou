@@ -717,6 +717,7 @@ export function createRemoteControlSupervisor(opts: {
     /** この起動で「起動の途中で止まった」印を付けた事があるか（付いた起動に限り、指示・turn を準備完了として扱う）。 */
     let stallSeen = false;
     let promptDeliveredSeen = false;
+    let hookTurnSeen = false;
     const clearStall = (): void => {
       if (e.gen !== gen || !e.status.startupStall) return;
       delete e.status.startupStall;
@@ -749,6 +750,7 @@ export function createRemoteControlSupervisor(opts: {
       if (e.gen !== gen) return;
       for (const ev of evs) {
         if (ev.type === "prompt-delivered") promptDeliveredSeen = true;
+        if (ev.type === "turn-started") hookTurnSeen = true;
         if ((ev.type === "prompt-delivered" || ev.type === "turn-started") && stallSeen && !e.status.ready) markReady("event");
       }
     };
@@ -756,7 +758,12 @@ export function createRemoteControlSupervisor(opts: {
       stallTimer = null;
       if (e.gen !== gen || e.status.ready || e.status.state !== "starting" || e.child === null) return;
       // login が要る状態は今の表示のまま。指示の記録・turn の開始が在れば動いている
-      if (adapter.capabilities.remoteUrl && (e.status.auth !== "ok" || e.firstTurnStarted || promptDeliveredSeen)) return;
+      if (adapter.capabilities.remoteUrl && e.status.auth !== "ok") return;
+      // 遠隔の URL が来ないまま、指示の記録・turn の開始が在る（動いている）: 「起動中」から抜ける（URL は後から足される）。印は付けない
+      if (adapter.capabilities.remoteUrl && (e.firstTurnStarted || hookTurnSeen || promptDeliveredSeen)) {
+        markReady("event");
+        return;
+      }
       setStall(`準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない`);
     }, opts.readyTimeoutMs ?? READY_TIMEOUT_MS);
     stallTimer?.unref();
@@ -799,7 +806,7 @@ export function createRemoteControlSupervisor(opts: {
           case "screen-block":
             e.screenBlock = ev.kind;
             // 指示の記録・turn が出た後の同じ文（会話の中）では印を付けない
-            if (!promptDeliveredSeen && !e.firstTurnStarted) setStall("確認の画面");
+            if (!promptDeliveredSeen && !hookTurnSeen && !e.firstTurnStarted) setStall("確認の画面");
             // 起動してから接続するか指示が送られるまでの間だけ見る（会話の中の同じ文で反応しない）
             if (promptPending() && !connectedSeen) {
               if (!setupScreenSeen) log(`利用者の返事を待つ画面で止まっている（確認の画面）: project=${name}`);

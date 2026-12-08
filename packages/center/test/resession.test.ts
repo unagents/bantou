@@ -1604,3 +1604,50 @@ test("裏の作業の数が分からない session は、利用者が承知し�
   const b = unit({ info: { activity: "idle", background: { subagents: 1, tasks: 0 }, backgroundKnown: false } });
   await assert.rejects(b.res.requestSleep("pm1", { acknowledgeUnknownBackground: true }), /作業中/);
 });
+
+// ---- review (3.1): 起動の途中の印の抜け ----
+
+test("review 8: 遠隔操作が付かない claude で、上限より前に利用者の発言で動き始めた時も、上限の時に「起動中」から抜ける（作業中・待機中が出る）。印は付かない", async () => {
+  const r = await rig({ stallMs: 80 });
+  await r.sessions.create({ name: "pm1" });
+  r.hook(hookOf("UserPromptSubmit", { prompt: "x" }));
+  assert.equal(info(r).state, "starting", "上限の前は順番を変えない");
+  await until(() => info(r).state === "connected", 2000);
+  assert.equal(info(r).startupStalled, undefined);
+  assert.equal(info(r).activity, "working");
+  await r.close();
+});
+
+test("review C: 上限の前に眠らせる・止める・消すと、上限の timer は別の起動に印を付けない", async () => {
+  const r = await rig({ stallMs: 120 });
+  await r.sessions.create({ name: "pm1" });
+  await r.sup.stop("pm1");
+  await r.sup.start("pm1");
+  await sleep(60);
+  assert.equal(info(r).startupStalled, undefined, "前の起動の timer は新しい起動に効かない（新しい起動の上限はまだ）");
+  await until(() => info(r).startupStalled === true, 2000);
+  await r.close();
+});
+
+test("review C: 普通に起きた会話（接続済み・turn 済み）の本文に確認の画面と同じ文が在り、描き直しで流れても印は付かない", async () => {
+  // 接続済み
+  const a = await rig();
+  await a.sessions.create({ name: "pm1" });
+  const wa = launches[launches.length - 1]!.child;
+  wa.connect("ok");
+  await until(() => info(a).state === "connected");
+  text(wa, ACCOUNT_SCREEN);
+  await sleep(60);
+  assert.equal(info(a).startupStalled, undefined);
+  assert.deepEqual(a.stalls, []);
+  await a.close();
+  // 遠隔が付かず、hook の turn が先に始まった（本文に同じ文が在る）
+  const b = await rig();
+  await b.sessions.create({ name: "pm1" });
+  b.hook(hookOf("UserPromptSubmit", { prompt: "x" }));
+  text(launches[launches.length - 1]!.child, ORG_SCREEN);
+  await sleep(60);
+  assert.equal(info(b).startupStalled, undefined);
+  assert.deepEqual(b.stalls, []);
+  await b.close();
+});
