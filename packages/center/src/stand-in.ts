@@ -138,6 +138,7 @@ export function adoptAwakeSpools(o: {
   }
 }
 const READY = "ready";
+const BYE = "bye";
 /** ready の後に控えを読み直す時（ms）。前の子（落ちた center の子）が終わるまでに書いた分を拾う。ずっとは見張らない。 */
 const RESPOOL_MS = [2_000, 10_000, 30_000, 90_000];
 
@@ -265,47 +266,47 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
     // stdout に出す前に控えに残す（親が受けて残す前に落ちても、次の center が控えから受け直す）
     const spooled = spoolDir ? spoolWrite(spoolDir, msg.id, message, io.err) : false;
     try {
-      io.out(JSON.stringify({ message, ...(spooled ? { spool: msg.id } : {}) }));
+      io.out(JSON.stringify({ message, id: msg.id, ...(spooled ? { spool: msg.id } : {}) }));
     } catch {
       /* 親が居ない。控えに在る */
     }
   };
   client.onMessage(emit);
   let broker: ReturnType<typeof createBrokerClient> | null = null;
-  try {
-    await client.connect();
-  } catch (e) {
-    io.err(`messenger に接続できない: ${e instanceof Error ? e.message : String(e)}`);
-    return 1;
-  }
-  // 古い同名の登録を外してから ready を出す（親は ready の後に名前宛ての message を受け付ける）
-  try {
-    const cfg = bopts.config ?? loadConfig(process.env);
-    broker = createBrokerClient(cfg.token);
-    await resolveBroker(cfg, broker, (m) => io.err(m), bopts.brokers);
-    const b = broker;
-    await evictStaleSameName((path, body) => b.post(path as "/unregister", body as { id: string }), name, client.peer.id, hostname(), (m) => io.err(m));
-  } catch (e) {
-    io.err(`古い同名の登録の掃除に失敗: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  io.out(JSON.stringify({ [READY]: true }));
+  // 止める合図の受け手は、broker に登録する前に付ける（ready の直後・登録の途中に止められても、受け取り切って外してから終わる）
   let finishing = false;
+  let connected: (ok: boolean) => void = () => {};
+  const connecting = new Promise<boolean>((r) => (connected = r));
   const done = (): void => {
     if (finishing) return;
     finishing = true;
-    const id = client.peer.id;
-    void shutdownStandIn({
-      // checkMessages は poll → handler（= emit）→ 確認まで行い、まだ確認されていない message を返す
-      drain: async () => {
-        const left = await client.checkMessages();
-        for (const m of left) emit(m);
-        return left;
-      },
-      close: () => client.close(),
-      leftover: async () => (broker && id ? ((await broker.post("/get-buffered-messages", { id })) as { messages: { id: number }[] }).messages : []),
-      emit,
-    }).finally(() => process.exit(0));
+    // 登録の途中なら、登録が済むのを待つ（済まなければ何も残っていない）
+    void connecting.then((ok) => {
+      if (!ok) return;
+      const id = client.peer.id;
+      void shutdownStandIn({
+        // checkMessages は poll → handler（= emit）→ 確認まで行い、まだ確認されていない message を返す
+        drain: async () => {
+          const left = await client.checkMessages();
+          for (const m of left) emit(m);
+          return left;
+        },
+        close: () => client.close(),
+        leftover: async () => (broker && id ? ((await broker.post("/get-buffered-messages", { id })) as { messages: { id: number }[] }).messages : []),
+        emit,
+      }).finally(() => {
+        // 終わりの印（これが無く終わった時は、親が登録を外す）
+        try {
+          io.out(JSON.stringify({ [BYE]: true }));
+        } catch {
+          /* 親が居ない */
+        }
+        process.exit(0);
+      });
+    });
   };
+  process.on("SIGTERM", done);
+  process.on("SIGINT", done);
   // 親からの命令（1 行の JSON）。送り手の名前は、この身代わりの登録名（= <session>-cap）で、命令では決められない
   createInterface({ input: process.stdin }).on("line", (line) => {
     let c: { id?: number; send?: { to: string; text: string }; peers?: boolean };
@@ -325,8 +326,26 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
   process.stdin.on("end", done);
   process.stdin.on("close", done);
   process.stdin.resume();
-  process.once("SIGTERM", done);
-  process.once("SIGINT", done);
+  try {
+    await client.connect();
+  } catch (e) {
+    connected(false);
+    io.err(`messenger に接続できない: ${e instanceof Error ? e.message : String(e)}`);
+    return 1;
+  }
+  connected(true);
+  // 古い同名の登録を外してから ready を出す（親は ready の後に名前宛ての message を受け付ける）
+  try {
+    const cfg = bopts.config ?? loadConfig(process.env);
+    broker = createBrokerClient(cfg.token);
+    await resolveBroker(cfg, broker, (m) => io.err(m), bopts.brokers);
+    const b = broker;
+    if (!finishing) await evictStaleSameName((path, body) => b.post(path as "/unregister", body as { id: string }), name, client.peer.id, hostname(), (m) => io.err(m));
+  } catch (e) {
+    io.err(`古い同名の登録の掃除に失敗: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  // 登録の id を親に渡す（子が外さずに死んだ時、親がこの id の登録を外す）
+  io.out(JSON.stringify({ [READY]: true, id: client.peer.id }));
   return "serving";
 }
 
@@ -334,7 +353,7 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
 export function createProcessStandInClient(
   peerName: string,
   log: Logger,
-  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number; brokerUrl?: string; spoolDir?: string; respoolMs?: number[] } = {},
+  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number; brokerUrl?: string; spoolDir?: string; respoolMs?: number[]; onSpawn?: (c: ChildProcess) => void } = {},
 ): LinkClient {
   let child: ChildProcess | null = null;
   const handlers = new Set<(m: LinkInbound) => void | Promise<void>>();
@@ -362,6 +381,39 @@ export function createProcessStandInClient(
       // 預かりに残し終えてから控えを消す（失敗した時は残し、次に受け直す）
       if (ok && spoolDir) spoolRemove(spoolDir, id);
     });
+  };
+  /** 子が登録を外さずに終わった時の後始末（close が待つ）。 */
+  let reclaiming: Promise<void> = Promise.resolve();
+  /** 子が登録を外さずに終わった（signal・終わりの印が無い）時、その子の登録（ready で受けた id）の未読を引き取ってから外す。 */
+  const reclaim = (peerId: string): Promise<void> => {
+    const work = (async (): Promise<void> => {
+      const env = opts.env ?? process.env;
+      const bopts = brokerOptions(opts.brokerUrl, env);
+      const cfg = bopts.config ?? loadConfig(env);
+      const b = createBrokerClient(cfg.token);
+      await resolveBroker(cfg, b, () => {}, bopts.brokers);
+      const post = (route: string, body: unknown): Promise<unknown> => b.post(route as "/unregister", body as { id: string });
+      const seen = new Set<number>();
+      for (const route of ["/poll-messages", "/get-buffered-messages"]) {
+        const r = (await post(route, { id: peerId })) as { messages?: (LinkInbound & { id: number })[] } | undefined;
+        for (const m of r?.messages ?? []) {
+          if (m.mode === "ping" || seen.has(m.id)) continue;
+          seen.add(m.id);
+          hand({ from_id: m.from_id, from_name: m.from_name, text: m.text, mode: m.mode, meta: m.meta ?? null } as LinkInbound, m.id);
+        }
+      }
+      // 預かりに渡し終えてから外す（外すと broker は未読を捨てる）
+      await chain;
+      await post("/unregister", { id: peerId });
+      log(`身代わりの子が登録を外さずに終わった。未読 ${seen.size} 件を引き取り、登録を外した: id=${peerId}`);
+    })();
+    let t: NodeJS.Timeout | undefined;
+    return Promise.race([work, new Promise<void>((_, rej) => (t = setTimeout(() => rej(new Error("時間切れ")), 5_000)))])
+      .catch((e) => {
+        work.catch(() => {});
+        log(`身代わりの子の残した登録を外せない: id=${peerId} ${e instanceof Error ? e.message : String(e)}`);
+      })
+      .finally(() => clearTimeout(t));
   };
   /** ready の後に控えを読み直す時計（前の子が終わり際に書いた分。数回だけ）。 */
   let respool: NodeJS.Timeout[] = [];
@@ -420,6 +472,10 @@ export function createProcessStandInClient(
           : [...selfCommand(), ...standInArgs(peerName, opts.brokerUrl, spoolDir)];
         const c = spawn(cmd, rest, { env: opts.env ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
         child = c;
+        opts.onSpawn?.(c);
+        /** 子の登録の id（ready で受ける）と、子が登録を外し終えた印。 */
+        let peerId: string | undefined;
+        let bye = false;
         let settled = false;
         const settle = (err?: Error): void => {
           if (settled) return;
@@ -437,7 +493,7 @@ export function createProcessStandInClient(
           for (const l of d.toString("utf8").split("\n")) if (l.trim()) log(`messenger(${peerName} 身代わり): ${l.trim()}`);
         });
         createInterface({ input: c.stdout! }).on("line", (line) => {
-          let v: { ready?: boolean; message?: LinkInbound; spool?: number; reply?: { id: number; ok: boolean; error?: string; peers?: LinkPeer[] } };
+          let v: { ready?: boolean; bye?: boolean; id?: unknown; message?: LinkInbound; spool?: number; reply?: { id: number; ok: boolean; error?: string; peers?: LinkPeer[] } };
           try {
             v = JSON.parse(line) as typeof v;
           } catch {
@@ -447,7 +503,9 @@ export function createProcessStandInClient(
             const w = waiting.get(v.reply.id);
             waiting.delete(v.reply.id);
             if (w) v.reply.ok ? w.resolve(v.reply) : w.reject(new Error(v.reply.error ?? "失敗"));
-          } else if (v.ready) {
+          } else if (v.bye) bye = true;
+          else if (v.ready) {
+            if (typeof v.id === "string" && v.id) peerId = v.id;
             // 前の子が終わり際に残した分を拾う
             replay();
             clearRespool();
@@ -459,11 +517,17 @@ export function createProcessStandInClient(
               return t;
             });
             settle();
-          } else if (v.message) hand(v.message, typeof v.spool === "number" ? v.spool : undefined);
+          } else if (v.message) hand(v.message, typeof v.spool === "number" ? v.spool : typeof v.id === "number" ? v.id : undefined);
         });
         c.once("error", (e) => settle(new Error(`身代わりの子 process を起動できない: ${e.message}`)));
         c.once("exit", (code, signal) => {
           if (child === c) child = null;
+          // 登録を外さずに終わった（signal で終わった・終わりの印が無い）。自分の子の登録だけを外す
+          if (peerId && !bye) {
+            const id = peerId;
+            // 子の最後の行を readline が渡し終えてから
+            reclaiming = reclaiming.then(() => new Promise<void>((r) => setImmediate(r))).then(() => (bye ? undefined : reclaim(id)));
+          }
           settle(new Error(`身代わりの子 process が終了（code=${code ?? "-"} signal=${signal ?? "-"}）`));
         });
       }),
@@ -472,6 +536,7 @@ export function createProcessStandInClient(
       await stop();
       // 子が最後に出した行を readline が渡し終えるのを待つ
       await new Promise<void>((r) => setImmediate(r));
+      await reclaiming;
       await chain;
     },
     send: async (to, text) => {
