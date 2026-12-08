@@ -260,6 +260,8 @@ export function createSessionManager(opts: {
   /** この版の center が使えないエージェントの session の記録（起こさない・消さない。一覧には出す）。mainFile = sessions.json にあった物（保存の時はそこへ戻す）。 */
   const foreign = new Map<string, SavedSession>();
   const foreignInMain = new Set<string>();
+  /** 復帰に失敗して持ち続けている記録の理由（使えないエージェントの記録は agentAvailability の理由を使う）。 */
+  const foreignReason = new Map<string, string>();
   /** center 共通の設定（restore で読む）。 */
   let common: ProjectSettings = {};
   /** 同時の create / delete を直列にする（重複判定と保存を競合させない）。 */
@@ -366,7 +368,7 @@ export function createSessionManager(opts: {
     sessionUrl: null,
     startedAt: null,
     source: "session",
-    lastError: agentAvailability(agentOf(r.agent)).reason ?? `使えないエージェント: ${r.agent}`,
+    lastError: foreignReason.get(r.name) ?? agentAvailability(agentOf(r.agent)).reason ?? `使えないエージェント: ${r.agent}`,
     contextUsage: null,
     activity: "unknown",
     activityAt: null,
@@ -846,7 +848,16 @@ export function createSessionManager(opts: {
           await startWith(s.name, { resume: true, ...(s.conversationId ? { conversationId: s.conversationId } : {}) }, run);
           log(`session 復帰: ${s.name} (${s.path})`);
         } catch (e) {
-          log(`session 復帰失敗: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
+          const why = e instanceof Error ? e.message : String(e);
+          log(`session 復帰失敗: ${s.name} ${why}`);
+          // 復帰できなかった記録は捨てない（次の保存で消えてしまう）。持ち続けて、使えない session と同じ形で一覧に出す。
+          // 同じ名前の起きた session が在る時は、一覧に出さず（foreign の一覧は名前の重なりを省く）、log と保存だけ残す（版を前に戻した間に同じ名前を作った時）
+          if (typeof s.name === "string" && saved.get(s.name) !== s && !foreign.has(s.name)) {
+            foreign.set(s.name, s);
+            foreignReason.set(s.name, `復帰できない: ${why}`);
+            if (list.includes(s)) foreignInMain.add(s.name);
+            log(`復帰に失敗した記録を保持（保存からは消さない）: ${s.name}`);
+          }
         }
       }
       if (migrated) await persist();
@@ -1144,6 +1155,7 @@ export function createSessionManager(opts: {
             if (!foreignInMain.has(name)) agentDirty = true;
             foreign.delete(name);
             foreignInMain.delete(name);
+            foreignReason.delete(name);
             await persist();
             if (wasSleeping) void notifySleep(name, false);
             opts.events?.publish({ reason: "deleted", name });
