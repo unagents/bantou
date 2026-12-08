@@ -36,6 +36,14 @@
 【事実】「接続（connected）」は claude の remote-control の有効を指す（`wrapper.ts:171` の `windowConnected` が URL か `/remote-control is active` で真。`remote-control.ts:724-726,817-821` で `state = "connected"`）。codex には遠隔の URL が無いので、「準備完了」と「遠隔の URL が在る」を分ける（master-cap の判断。2.3 の `ready` と `remote-url`）。
 【事実】messenger の着信は claude の messaging の口に頼る（`claude-parent-env.ts:22-23` に `CLAUDE_CODE_MESSAGING_SOCKET`・`_TOKEN`。実装は agent-messenger の repo）【未確認】: 具体の経路。
 
+## 決定の要約（実装に合わせた分）
+
+- 会話の id が無い再開は、`resume --last` にせず、新しい会話で起こす（log と状態に残す）。`LaunchInput.mode.conversationId` が無い再開を launch は組み立てない。
+- 届かない知らせは捨てずに入れ直す。尽くした物は、後ろの知らせを先に通す。
+- 利用者の書きかけが在る時（`hasDraft`）と、会話の id が分からない時は、端末に送らない。
+- codex の session は別の file（`agent-sessions.json`）に保存する。前の版の center は、その file を読まないので codex の session を起こさない。
+- 裏の作業が不明の時は、画面からは利用者が確かめた上で眠らせ（`acknowledgeUnknownBackground`）、道具（messenger 等）からは断る。
+
 ## 2. 部品の口
 
 ### 2.1 範囲と分け方
@@ -255,6 +263,11 @@ export interface AgentSignals {
 
 /** 端末の出力を読む。状態を持つ（文言が chunk をまたぐ）。起動ごとに 1 つ。投げない（読めなければ event を出さない）。 */
 export interface ScreenReader {
+  /**
+   * 何を読むか。text（既定）= wrapper が escape を除いた文。raw = 端末の byte そのまま（OSC を読む部品。wrapper の output を渡す）。
+   * 本体は、どちらか片方だけを feed する（同じ出力を 2 回渡さない）。
+   */
+  input?: "text" | "raw";
   feed(chunk: { raw: Buffer; text: string }, now: number): AgentEvent[];
   /** 出力が終わった（改行で終わらない最後の行を読む部品だけ持つ）。 */
   end?(now: number): AgentEvent[];
@@ -303,6 +316,10 @@ export interface NoticeSession {
   firstTurnStarted: boolean;
   /** 直近が Esc などの中断（記録の turn_aborted）で、その後の turn がまだ終わっていない。 */
   afterAbort: boolean;
+  /** 最後の turn の開始より後に、利用者が端末に打った物（または貼ったまま残った文）が在る = 入力欄に書きかけが在るかもしれない。端末の自動応答は数えない。省くと無し。 */
+  hasDraft?(): boolean;
+  /** 端末に貼った文が入力欄に残った（Enter を送らなかった）。以後、次の turn の開始まで hasDraft は true。 */
+  markDraft?(): void;
   /** 端末へ書く。 */
   write(plan: SendPlan): Promise<void>;
 }
