@@ -277,9 +277,10 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       if (idle && !startupBlocked) {
         const waited = s.idleSince === null ? 0 : now - s.idleSince;
         const queued = handed.filter((u) => u.route === "queue");
-        // 中断の後も、nudge 前の時だけすぐ送る。送った後は待機中が idleResendMs 続いた時だけ送り直す（回数は再送と同じ上限）
+        // 中断の後: nudge 前ならすぐ送る。送った後は待機中が idleResendMs 続いた時だけ送り直す（回数は再送と同じ上限）
+        // 中断の後でない: 待機中が idleResendMs 続いた時に 1 回だけ送る。その後も記録に出なければ預かりに戻して入れ直す（従来どおり）
         const fresh = queued.some((u) => !u.nudged);
-        const needNudge = queued.length > 0 && ((p.afterAbort && fresh) || (waited >= idleResendMs && (fresh || queued.some((u) => (u.nudges ?? 0) < MAX_RESENDS))));
+        const needNudge = queued.length > 0 && (p.afterAbort ? fresh || (waited >= idleResendMs && queued.some((u) => (u.nudges ?? 0) < MAX_RESENDS)) : fresh && waited >= idleResendMs);
         if (needNudge) {
           const r = await deps.enqueue(session, NUDGE_TEXT, { route: "terminal", nudge: true }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
           if (r.queued) {
