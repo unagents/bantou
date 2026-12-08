@@ -232,7 +232,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   // スリープ中の session 宛の message で、その session を起こす（身代わり peer。link は messenger の broker 1 つに繋がる）
   const sleepGate = createSleepGate({
-    clientFactory: (peerName) => createProcessStandInClient(peerName, log),
+    clientFactory: (peerName) => createProcessStandInClient(peerName, log, config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}),
     wake: (name) => sessions.wake(name),
     deliver: (name, text, mark) => link.notifyPeer(capSessionName(name), text, { mark }),
     peerMark: (name) => link.peerMarkOf(capSessionName(name)),

@@ -8,12 +8,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { listProcesses } from "../src/agents/claude/reap.js";
 import { assertNoHostBroker, brokerEnv, cleanEnv, startFakeBroker, type FakeBroker } from "./helpers/center-env.js";
+import { testTmp } from "./helpers/test-tmp.js";
 import { capSessionName } from "../src/session-name.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
@@ -85,11 +85,11 @@ const stubPidFromLog = (logs: string[], nth: number): number | undefined => {
 
 test("center を SIGKILL すると rc が孤児で残り、次の center の起動で回収される", { timeout: 60_000 }, async () => {
   fakeBroker = await startFakeBroker();
-  root = await mkdtemp(join(tmpdir(), "rc-orphan-"));
+  root = await mkdtemp(join(testTmp(), "rc-orphan-"));
   const project = `orph-${randomBytes(4).toString("hex")}`;
   const projPath = join(root, "proj");
   await mkdir(projPath, { recursive: true });
-  const stub = join(root, "claude-stub.js");
+  const stub = join(root, "claude-stub.cjs");
   await writeFile(stub, STUB);
   await chmod(stub, 0o755);
   const sigLog = join(root, "sig.log");
@@ -141,8 +141,8 @@ test("center を SIGKILL すると rc が孤児で残り、次の center の起�
   assert.notEqual(stubB, stubA);
   assert.ok(alive(stubB), "新 stub B が生きていない");
   assert.match(logsB.join(""), /孤児回収: SIGTERM/);
-  assertNoHostBroker(logsA.join(""), "center A", new URL(fakeBroker.url).port);
-  assertNoHostBroker(logsB.join(""), "center B", new URL(fakeBroker.url).port);
+  assertNoHostBroker(logsA.join(""), "center A");
+  assertNoHostBroker(logsB.join(""), "center B");
   assert.match(readFileSync(sigLog, "utf8"), new RegExp(`^${stubA} SIGTERM$`, "m"));
 
   // 4) 重複していない: 同 project の rc は B 1 本だけ（name に乱数を含むので他と混ざらない。stub は argv に --name <project>-cap を持つ）

@@ -10,11 +10,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { hostname } from "node:os";
 import { createBrokerClient, createMessengerClient, loadConfig, resolveBroker } from "@unagents/messenger-client";
-import type { LinkClient, LinkInbound, LinkPeer } from "./server-link.js";
+import { brokerOptions, type LinkClient, type LinkInbound, type LinkPeer } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { selfCommand } from "./status-line.js";
 
-export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name>";
+export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name> [--broker-url <url>]";
 const READY = "ready";
 
 /** 身代わりの子 process を止める上限。SIGTERM の後これだけ待って閉じなければ SIGKILL する。 */
@@ -105,6 +105,11 @@ export async function shutdownStandIn(s: StandInShutdown): Promise<void> {
 /** messenger に出す説明。身代わりは眠っている間だけでなく、受け口の無いエージェント（codex）の起きている間も受けるので、「スリープ中」とは書かない。 */
 export const standInSummary = (host: string): string => `center ${host} (session の messenger の受け口。center の身代わり)`;
 
+/** 身代わりの子 process の引数（`stand-in --name <名前>`。brokerUrl が在る時だけ `--broker-url <url>` を足す。鍵は渡さない）。 */
+export function standInArgs(peerName: string, brokerUrl?: string): string[] {
+  return ["stand-in", "--name", peerName, ...(brokerUrl ? ["--broker-url", brokerUrl] : [])];
+}
+
 /** 子 process 側。登録できたら {"ready":true}、message が届くたびに {"message":{...}} を 1 行ずつ出す。 */
 export async function runStandIn(argv: string[], io: { out: (l: string) => void; err: (l: string) => void }): Promise<number | "serving"> {
   const i = argv.indexOf("--name");
@@ -113,11 +118,15 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
     io.err(STAND_IN_USAGE);
     return 2;
   }
+  // center の config の brokerUrl（在れば center と同じ option: env の host を外し・discovery を切り、その URL だけを broker にする）
+  const bi = argv.indexOf("--broker-url");
+  const bopts = brokerOptions(bi >= 0 ? argv[bi + 1] : undefined);
   const client = createMessengerClient({
     name,
     summary: standInSummary(hostname()),
     autoStartBroker: false,
     log: (m) => io.err(m),
+    ...bopts,
   });
   const emitted = new Set<number>();
   const emit = (m: unknown): void => {
@@ -136,9 +145,9 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
   }
   // 古い同名の登録を外してから ready を出す（親は ready の後に名前宛ての message を受け付ける）
   try {
-    const cfg = loadConfig(process.env);
+    const cfg = bopts.config ?? loadConfig(process.env);
     broker = createBrokerClient(cfg.token);
-    await resolveBroker(cfg, broker, (m) => io.err(m));
+    await resolveBroker(cfg, broker, (m) => io.err(m), bopts.brokers);
     const b = broker;
     await evictStaleSameName((path, body) => b.post(path as "/unregister", body as { id: string }), name, client.peer.id, hostname(), (m) => io.err(m));
   } catch (e) {
@@ -190,7 +199,7 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
 export function createProcessStandInClient(
   peerName: string,
   log: Logger,
-  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number } = {},
+  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number; brokerUrl?: string } = {},
 ): LinkClient {
   let child: ChildProcess | null = null;
   const handlers = new Set<(m: LinkInbound) => void | Promise<void>>();
@@ -234,7 +243,7 @@ export function createProcessStandInClient(
   return {
     connect: () =>
       new Promise<void>((resolve, reject) => {
-        const [cmd, ...rest] = opts.command ?? [...selfCommand(), "stand-in", "--name", peerName];
+        const [cmd, ...rest] = opts.command ?? [...selfCommand(), ...standInArgs(peerName, opts.brokerUrl)];
         const c = spawn(cmd, rest, { env: opts.env ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
         child = c;
         let settled = false;

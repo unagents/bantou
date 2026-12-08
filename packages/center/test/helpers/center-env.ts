@@ -21,15 +21,10 @@ export function brokerEnv(broker: FakeBroker): Record<string, string> {
 
 /**
  * center の log に、host の broker に切り替わった跡があれば落とす。
- * `:7901` は常に落とす。「local fallback」は、fallback の先が偽の broker の port（allowedPort）の時だけ許す
- * （身代わりの子 process は config の brokerUrl を持たず env の既定の port に fallback する。その先は brokerEnv で偽の broker になる）。
+ * `:7901` と「local fallback」は常に落とす（身代わりの子 process も center の brokerUrl を受け取り、偽の broker に config 経由で繋ぐ）。
  */
-export function assertNoHostBroker(log: string, where = "center", allowedPort?: string): void {
-  const bad = log.split("\n").filter((l) => {
-    if (/:7901\b/.test(l)) return true;
-    if (!/local fallback/.test(l)) return false;
-    return allowedPort === undefined || !l.includes(`127.0.0.1:${allowedPort}`);
-  });
+export function assertNoHostBroker(log: string, where = "center"): void {
+  const bad = log.split("\n").filter((l) => /:7901\b/.test(l) || /local fallback/.test(l));
   if (bad.length > 0) throw new Error(`${where}: host の broker に切り替わった: ${bad.slice(0, 3).join(" | ")}`);
 }
 

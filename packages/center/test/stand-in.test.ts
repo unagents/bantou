@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
-import { createProcessStandInClient, evictStaleSameName, shutdownStandIn, STALE_PEER_MS } from "../src/stand-in.js";
+import { createProcessStandInClient, evictStaleSameName, shutdownStandIn, standInArgs, STALE_PEER_MS } from "../src/stand-in.js";
 import type { LinkInbound } from "../src/server-link.js";
 
 const node = process.execPath;
@@ -317,6 +317,35 @@ test("stand-in 子 process（実体）: 登録後・ready の前に、古い同�
     child.kill("SIGTERM");
     await new Promise<void>((r) => (child.exitCode !== null || child.signalCode !== null ? r() : child.once("exit", () => r())));
     await new Promise<void>((r) => server.close(() => r()));
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("standInArgs: brokerUrl が無ければ 0.1.81 と同じ形、在れば --broker-url を足す", () => {
+  assert.deepEqual(standInArgs("alpha-cap"), ["stand-in", "--name", "alpha-cap"]);
+  assert.deepEqual(standInArgs("alpha-cap", "http://127.0.0.1:1234"), ["stand-in", "--name", "alpha-cap", "--broker-url", "http://127.0.0.1:1234"]);
+});
+
+test("stand-in 実 process: --broker-url が在れば env の既定の port でなく、その broker に登録する", async () => {
+  const target = await fakeBroker();
+  const other = await fakeBroker(); // env の既定の port（身代わりが自分で選ぶ先）
+  const home = mkdtempSync(join(tmpdir(), "stand-in-home-"));
+  const names = async (port: number): Promise<string[]> =>
+    ((await (await fetch(`http://127.0.0.1:${port}/list-peers`, { method: "POST", body: "{}" })).json()) as { name: string }[]).map((p) => p.name);
+  const c = createProcessStandInClient("alpha-cap", () => {}, {
+    brokerUrl: `http://127.0.0.1:${target.port}`,
+    command: [node, "--import", "tsx", join(import.meta.dirname, "../src/cli.ts"), ...standInArgs("alpha-cap", `http://127.0.0.1:${target.port}`)],
+    env: { PATH: process.env.PATH, HOME: home, AGENT_MESSENGER_PORT: String(other.port), AGENT_MESSENGER_DISCOVERY: "off" },
+    readyTimeoutMs: 20_000,
+  });
+  try {
+    await c.connect();
+    assert.deepEqual(await names(target.port), ["alpha-cap"]);
+    assert.deepEqual(await names(other.port), []);
+  } finally {
+    await c.close();
+    await target.close();
+    await other.close();
     rmSync(home, { recursive: true, force: true });
   }
 });

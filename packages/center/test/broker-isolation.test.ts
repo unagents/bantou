@@ -30,7 +30,6 @@ test("偽の broker を閉じても、client の fallback の先は偽の broker
 test("assertNoHostBroker: local fallback と :7901 の log を落とす", () => {
   assert.throws(() => assertNoHostBroker("broker=http://127.0.0.1:7901 (local, via local fallback)"), /host の broker/);
   assert.throws(() => assertNoHostBroker("x via local fallback"), /host の broker/);
-  assert.throws(() => assertNoHostBroker("broker=http://127.0.0.1:41001 (local, via local fallback)", "x", "41000"), /host の broker/);
-  assertNoHostBroker("broker=http://127.0.0.1:41000 (local, via local fallback)", "x", "41000"); // 偽の broker への fallback は許す
+  assert.throws(() => assertNoHostBroker("broker=http://127.0.0.1:41000 (local, via local fallback)"), /host の broker/);
   assertNoHostBroker("broker=http://127.0.0.1:41000 (local, via config (options))");
 });
