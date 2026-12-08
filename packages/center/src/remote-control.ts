@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { createAdapters, DEFAULT_AGENT, defaultClaudeExecutable, executableFor, wordingFor } from "./agents/registry.js";
+import { agentOf, createAdapters, isDefaultAgent, defaultClaudeExecutable, executableFor, wordingFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
@@ -327,7 +327,7 @@ export function createRemoteControlSupervisor(opts: {
   const { config, log } = opts;
   const spawnImpl: SpawnImpl = opts.spawnImpl ?? ((c, a, o) => nodeSpawn(c, a, o) as unknown as ChildLike);
   const killImpl: KillImpl = opts.killImpl ?? (opts.spawnImpl ? (c, sig) => void c.kill(sig) : groupKill);
-  const reap = (project: string): Promise<unknown> => (opts.reap ? opts.reap(project) : opts.spawnImpl ? Promise.resolve() : (adapterOf(entries.get(project)?.agent ?? DEFAULT_AGENT)?.reapOrphans?.(project, log) ?? Promise.resolve()));
+  const reap = (project: string): Promise<unknown> => (opts.reap ? opts.reap(project) : opts.spawnImpl ? Promise.resolve() : (adapterOf(agentOf(entries.get(project)?.agent))?.reapOrphans?.(project, log) ?? Promise.resolve()));
   const rc = config.remoteControl;
   const claude: ResolvedClaude =
     opts.claude ?? defaultClaudeExecutable(rc.claude);
@@ -355,7 +355,7 @@ export function createRemoteControlSupervisor(opts: {
   const entries = new Map<string, Entry>();
   /** add() で足した project の名前（remove できるのはこれだけ）。 */
   const dynamic = new Set<string>();
-  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy, agent: AgentId = DEFAULT_AGENT): Entry => ({
+  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy, agent: AgentId = agentOf(undefined)): Entry => ({
       project: p,
       status: {
         project: p.name,
@@ -546,8 +546,8 @@ export function createRemoteControlSupervisor(opts: {
         const mcpUrl = wd.mcpUrl();
         // claude 以外の部品には、center が組む MCP（bantou・外部記憶）と保存した接続（統括・openspec・利用者の MCP）を、同じ定義の形で渡す。
         // claude は自分の部品が組む。bantou-messenger は付けない（受け口の無い部品は、center の身代わりが受ける）。鍵の実値は env だけで渡す
-        const saved = e.agent === DEFAULT_AGENT ? undefined : safeMcp(name, mcpUrl);
-        const mcp = e.agent === DEFAULT_AGENT ? undefined : { servers: { ...(saved?.servers ?? {}) } as Record<string, unknown>, env: { ...(saved?.env ?? {}) }, coordinator: saved?.coordinator === true };
+        const saved = isDefaultAgent(e.agent) ? undefined : safeMcp(name, mcpUrl);
+        const mcp = isDefaultAgent(e.agent) ? undefined : { servers: { ...(saved?.servers ?? {}) } as Record<string, unknown>, env: { ...(saved?.env ?? {}) }, coordinator: saved?.coordinator === true };
         if (mcp) {
           if (mcpUrl) mcp.servers[BANTOU_SERVER_KEY] = { type: "http", url: mcpUrl, headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": name } };
           if (memory) {
@@ -568,7 +568,7 @@ export function createRemoteControlSupervisor(opts: {
           mode: useContinue ? { kind: "resume", ...(adapter.capabilities.conversationId === "agent-assigned" && e.conversationId ? { conversationId: e.conversationId } : {}) } : { kind: "new" },
           ...(prompt ? { startupPrompt: prompt } : {}),
           ...(rc.model ? { model: rc.model } : {}),
-          ...(opts.systemInstructions && e.agent !== DEFAULT_AGENT ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
+          ...(opts.systemInstructions && !isDefaultAgent(e.agent) ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
           permissionMode: e.project.permissionMode,
           userInstructions: e.instructions,
           addDirs: e.addDirs,

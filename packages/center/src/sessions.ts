@@ -17,7 +17,7 @@ import type { ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
-import { agentAvailability, probeAgents, DEFAULT_AGENT, defaultCapabilities } from "./agents/registry.js";
+import { agentAvailability, agentOf, isDefaultAgent, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
@@ -309,7 +309,7 @@ export function createSessionManager(opts: {
   const persist = (adopt = true): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
-    const isClaude = (r: SavedSession): boolean => (r.agent ?? DEFAULT_AGENT) === DEFAULT_AGENT;
+    const isClaude = (r: SavedSession): boolean => isDefaultAgent(r.agent);
     const others = [...saved.values()].filter((r) => !isClaude(r));
     const main = store.save([...[...saved.values()].filter(isClaude), ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))]);
     if (opts.agentStore && (others.length > 0 || agentDirty)) {
@@ -344,8 +344,8 @@ export function createSessionManager(opts: {
     auth: s.auth,
     loginUrl: s.loginUrl,
     loginError: s.loginError,
-    agent: saved.get(s.project)?.agent ?? DEFAULT_AGENT,
-    capabilities: agentAvailability(saved.get(s.project)?.agent ?? DEFAULT_AGENT).capabilities ?? defaultCapabilities(),
+    agent: agentOf(saved.get(s.project)?.agent),
+    capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
   });
 
   /** 使えないエージェントの session の一覧用の形（起動していない。理由を lastError に入れる）。 */
@@ -358,7 +358,7 @@ export function createSessionManager(opts: {
     sessionUrl: null,
     startedAt: null,
     source: "session",
-    lastError: agentAvailability(r.agent ?? DEFAULT_AGENT).reason ?? `使えないエージェント: ${r.agent}`,
+    lastError: agentAvailability(agentOf(r.agent)).reason ?? `使えないエージェント: ${r.agent}`,
     contextUsage: null,
     activity: "unknown",
     activityAt: null,
@@ -370,7 +370,7 @@ export function createSessionManager(opts: {
     auth: "ok",
     loginUrl: null,
     loginError: null,
-    agent: r.agent ?? DEFAULT_AGENT,
+    agent: agentOf(r.agent),
     capabilities: null,
   });
 
@@ -391,7 +391,7 @@ export function createSessionManager(opts: {
     const deadline = Date.now() + waitMs;
     // 一度でも終了したら（trust 未承認などの即死）待たずに、原因（lastError）付きで返す
     // 遠隔の URL を持たない部品は、URL を待たず、準備完了（starting でなくなる）まで待つ
-    const needsUrl = agentAvailability(saved.get(name)?.agent ?? DEFAULT_AGENT).capabilities?.remoteUrl !== false;
+    const needsUrl = agentAvailability(agentOf(saved.get(name)?.agent)).capabilities?.remoteUrl !== false;
     while (Date.now() < deadline && (st.state === "starting" || (needsUrl && st.state === "connected")) && (!needsUrl || !st.sessionUrl) && !st.lastExit) {
       await sleep(200);
       st = supervisor.status(name);
@@ -769,7 +769,7 @@ export function createSessionManager(opts: {
     async restore() {
       let rawCommon: unknown = opts.centerStore ? await opts.centerStore.load() : undefined;
       const list = await store.load();
-      if (list.some((r) => r.agent !== undefined && r.agent !== DEFAULT_AGENT)) await probeAgents();
+      if (list.some((r) => r.agent !== undefined && !isDefaultAgent(r.agent))) await probeAgents();
       rawCommon = await migrateLegacyMcp(rawCommon, list);
       const mem = await migrateLegacyMemory(rawCommon, list);
       rawCommon = mem.raw;
@@ -781,10 +781,10 @@ export function createSessionManager(opts: {
       const agentList = opts.agentStore ? await opts.agentStore.load() : [];
       // claude 以外の記録: この版で使えない物は起こさず、消さず、一覧に出す（使える物はまだ無い）
       const holdForeign = (s: SavedSession, inMain: boolean): boolean => {
-        const agent = s.agent ?? DEFAULT_AGENT;
-        if (inMain && agent === DEFAULT_AGENT) return false;
+        const agent = agentOf(s.agent);
+        if (inMain && isDefaultAgent(agent)) return false;
         // 使える agent の記録は起こす（agent-sessions.json にあっても、sessions.json にあっても）
-        if (agent !== DEFAULT_AGENT && agentAvailability(agent).available) {
+        if (!isDefaultAgent(agent) && agentAvailability(agent).available) {
           agentDirty = true;
           return false;
         }
@@ -800,7 +800,7 @@ export function createSessionManager(opts: {
       for (const s of [...usable, ...list.filter((s) => !holdForeign(s, true))]) {
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
-          supervisor.add(toProject(s), { wrapper: true, agent: s.agent ?? DEFAULT_AGENT, ...instrOpt(s.settings) });
+          supervisor.add(toProject(s), { wrapper: true, agent: agentOf(s.agent), ...instrOpt(s.settings) });
           saved.set(s.name, s);
           opts.events?.publish({ reason: "restored", name: s.name });
           await mkdir(s.path, { recursive: true });
@@ -838,8 +838,8 @@ export function createSessionManager(opts: {
       serial(async () => {
         const { name } = input;
         if (!SESSION_NAME.test(name)) throw new Error("name は英数字と _ - のみ");
-        const agent = input.agent ?? DEFAULT_AGENT;
-        if (agent !== DEFAULT_AGENT) await probeAgents();
+        const agent = agentOf(input.agent);
+        if (!isDefaultAgent(agent)) await probeAgents();
         const av = agentAvailability(agent);
         if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
         if (foreign.has(name)) throw new Error(`name が既に使われている（使えないエージェントの session）: ${name}`);
@@ -871,11 +871,11 @@ export function createSessionManager(opts: {
           name,
           path,
           permissionMode: input.permissionMode ?? "auto",
-          ...(agent !== DEFAULT_AGENT ? { agent } : {}),
+          ...(!isDefaultAgent(agent) ? { agent } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
-        supervisor.add(toProject(rec), { wrapper: true, agent: rec.agent ?? DEFAULT_AGENT, ...instrOpt(rec.settings) });
+        supervisor.add(toProject(rec), { wrapper: true, agent: agentOf(rec.agent), ...instrOpt(rec.settings) });
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
         saved.set(name, rec);
@@ -1067,7 +1067,7 @@ export function createSessionManager(opts: {
             renamedRemotes = true;
             await opts.renameRemoteSession(name, newName);
           }
-          supervisor.add(toProject(newRec), { wrapper: true, agent: newRec.agent ?? DEFAULT_AGENT, ...instrOpt(newRec.settings) });
+          supervisor.add(toProject(newRec), { wrapper: true, agent: agentOf(newRec.agent), ...instrOpt(newRec.settings) });
           added = true;
           // 身代わりを外し終えてから起動する（broker に同じ名前を重ねて登録しない）
           if (wasSleeping) await releaseStandIn(name);
@@ -1105,7 +1105,7 @@ export function createSessionManager(opts: {
           }
           if (moved) await undo("フォルダの移動を戻す", () => rename(newPath, oldRec.path));
           await undo("元の名前で起動", async () => {
-            supervisor.add(toProject(oldRec), { wrapper: true, agent: oldRec.agent ?? DEFAULT_AGENT, ...instrOpt(oldRec.settings) });
+            supervisor.add(toProject(oldRec), { wrapper: true, agent: agentOf(oldRec.agent), ...instrOpt(oldRec.settings) });
             if (oldRec.sleeping === true) void notifySleep(name, true);
             else await supervisor.start(name, { resume: true });
           });
@@ -1276,7 +1276,7 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = saved.get(name);
         if (!rec || rec.conversationId === conversationId) return;
-        if (agentAvailability(rec.agent ?? DEFAULT_AGENT).capabilities?.conversationId !== "agent-assigned") return;
+        if (agentAvailability(agentOf(rec.agent)).capabilities?.conversationId !== "agent-assigned") return;
         rec.conversationId = conversationId;
         await persist(false);
       }),

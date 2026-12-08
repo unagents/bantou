@@ -12,6 +12,10 @@ import type { ResolvedClaude } from "./claude/path.js";
 export { CLAUDE_CAPABILITIES };
 
 export const DEFAULT_AGENT: AgentId = "claude";
+/** 保存に agent が無い（古い記録）は既定。 */
+export const agentOf = (id: AgentId | undefined): AgentId => id ?? DEFAULT_AGENT;
+/** 既定の部品（claude）か。呼び出し側がエージェントの名前を持たないための入口。 */
+export const isDefaultAgent = (id: AgentId | undefined): boolean => agentOf(id) === DEFAULT_AGENT;
 
 /** center が使えるエージェントの一覧の 1 件（GraphQL の agents query の元）。 */
 export interface AgentAvailability {
