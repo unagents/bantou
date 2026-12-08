@@ -48,7 +48,7 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
-import { createProcessStandInClient, standInSpoolDir } from "./stand-in.js";
+import { createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
@@ -164,6 +164,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const tracker = createWorkerTracker();
   // session / remote の保存先は config と同じ dir（config の projects には書かない）
   const stateDir = dirname(resolve(configPath));
+  /** 身代わりの子が受けた message の控え（peer 名ごとの dir）。 */
+  const standInSpoolRoot = join(stateDir, "stand-in-spool");
   const agentEvents = createAgentEventHub();
   // 使用量は正規化 event の usage で受ける（本体は元の形を知らない）。claude の元（statusLine と記録）は部品が読む。配線は usage-wiring.ts
   const { contextUsage, claudeUsage } = wireContextUsage({
@@ -186,9 +188,13 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     events,
     onDeleted: (name) => {
       resession.forget(name);
+      // 身代わりの控えも消す（作る前の呼び出しでは、同じ名前の前の session の残りを消す）
+      spoolDrop(standInSpoolDir(standInSpoolRoot, capSessionName(name)));
       return approvals.sessionRemoved(name);
     },
     onRenamed: async (from, to) => {
+      // 身代わりの控えを新しい名前へ移す
+      spoolMove(standInSpoolDir(standInSpoolRoot, capSessionName(from)), standInSpoolDir(standInSpoolRoot, capSessionName(to)), log);
       // 古い名前の依頼・申告の印は、改名で止めた session のもの。残すと、その名前を使う次の session が「途中」と断られ続ける
       resession.forget(from);
       await standIn.onRenamed(from, to);
@@ -233,7 +239,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // スリープ中の session 宛の message で、その session を起こす（身代わり peer。link は messenger の broker 1 つに繋がる）
   const sleepGate = createSleepGate({
     clientFactory: (peerName) =>
-      createProcessStandInClient(peerName, log, { ...(config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}), spoolDir: standInSpoolDir(join(stateDir, "stand-in-spool"), peerName) }),
+      createProcessStandInClient(peerName, log, { ...(config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}), spoolDir: standInSpoolDir(standInSpoolRoot, peerName) }),
     wake: (name) => sessions.wake(name),
     deliver: (name, text, mark) => link.notifyPeer(capSessionName(name), text, { mark }),
     peerMark: (name) => link.peerMarkOf(capSessionName(name)),

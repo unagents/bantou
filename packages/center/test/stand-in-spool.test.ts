@@ -4,11 +4,12 @@ import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { spoolDrop, spoolMove, spoolRead, spoolWrite } from "../src/stand-in.js";
 
 const tmpRoot = join(import.meta.dirname, "..", ".tmp-spool-test");
 mkdirSync(tmpRoot, { recursive: true });
+after(() => rmSync(tmpRoot, { recursive: true, force: true }));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 外すと、その id 宛ての未確認の message（未受信）を消す偽の broker。 */

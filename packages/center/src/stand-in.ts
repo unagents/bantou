@@ -97,7 +97,11 @@ export function spoolMove(from: string, to: string, log: (l: string) => void): v
 
 /** session を消した: 控えの dir ごと消す。 */
 export function spoolDrop(dir: string): void {
-  rmSync(dir, { recursive: true, force: true });
+  try {
+    rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* 消せなくても削除は続ける */
+  }
 }
 
 /** 控えの dir（state dir の下、peer 名ごと）。 */
