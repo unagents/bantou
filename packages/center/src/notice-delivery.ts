@@ -38,8 +38,8 @@ export const CONTINUE_TEXT = "[bantou] 直前の知らせの処理が、session 
 /** 中断の後に端末から渡す message の前に付ける文（中断した作業を model がもう一度実行しないように）。届いた事の照合は付けた後の文で行う。 */
 export const ABORT_PREFIX = "（利用者が直前の作業を中断した。中断した作業は再開しない。次の message だけを処理する）\n";
 
-/** 別の会話で起きた時の、前の会話の照合の答え。delivered = 届いた。resend = 停止で切れた（新しい会話に 1 回入れる）。missing = 無い。unknown = 確かめられない。 */
-export type PastNoticeVerdict = "delivered" | "resend" | "missing" | "unknown";
+/** 別の会話で起きた時の、前の会話の照合の答え。delivered = 届いた。resend = 停止で切れた（新しい会話に 1 回入れる）。missing = 無い。unknown = 確かめられない。running = 今の起動の後に始まり、まだ終わりの行が無い（終わるまで待つ）。 */
+export type PastNoticeVerdict = "delivered" | "resend" | "missing" | "unknown" | "running";
 
 export interface InboundNotice {
   from: string;
@@ -49,6 +49,11 @@ export interface InboundNotice {
 export function formatNotice(m: InboundNotice, part?: { n: number; of: number }): string {
   return `[messenger message from ${m.from}${part ? ` (${part.n}/${part.of})` : ""}]\n${m.text}`;
 }
+
+/** 0.1.82 が file に残した依頼の文（nid も印も無い）の決まった先頭。center が作る文（from = bantou）だけに当たる。 */
+const OLD_ASK_HEAD = "[messenger message from bantou]\n[bantou] スリープの依頼。";
+/** file から戻す時に捨てる依頼の文か。印（transient）で見る。印も nid も無い 0.1.82 の物だけ、center が作る文の先頭で見る。 */
+export const isStaleAsk = (r: PendingRecord): boolean => r.transient === true || (r.nid === undefined && r.text.startsWith(OLD_ASK_HEAD));
 
 export function splitMessage(m: InboundNotice, max = NOTICE_MAX_CHARS): string[] {
   const chars = [...m.text];
@@ -78,13 +83,17 @@ export interface PendingRecord {
   stoppedAt?: number;
   /** 続きを促す 1 行（CONTINUE_TEXT）。本文の知らせとは束ねず、中断の前置きも付けない。古い center が読むと、ただの知らせとして渡す。 */
   cont?: boolean;
+  /** 依頼の文（スリープの依頼など。その依頼が生きている間だけ意味が在る）の印。今の版は file に残さない。在れば起動の時に捨てる。 */
+  transient?: boolean;
   /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
   since?: number;
+  /** 1 度記録で本文を確かめた（turn の終わり・起き直しを待って残している）。以後の照合が何と答えても、本文を入れ直さない。 */
+  recorded?: boolean;
 }
 
 interface Unit extends PendingRecord {
-  /** 記録に出たが、turn の終わり（または起き直し）を待って残している。預かりの数（pendingCount）に数えない（眠った直後に起こさない）。 */
-  recorded?: boolean;
+  /** 渡した時の process の起動の時刻（Probe.launchedAt）。memory だけに持つ。 */
+  launch?: number;
   id: number;
   resends: number;
   parked: boolean;
@@ -113,6 +122,8 @@ export interface Probe {
   startupPending?: boolean;
   /** 準備完了か。false の間は渡さない（省略 = 見ない）。 */
   ready?: boolean;
+  /** 今の process の起動の時刻（渡した時と違えば、その間に process が起き直した = 渡した turn は切れた候補）。省略 = 見ない。 */
+  launchedAt?: number;
   /** 取りやめで、貼った文が入力欄に残っている（利用者の次の発言で「残った文 + 発言」として処理される）。真の間は、terminal で渡した物を預かりに戻さない（戻すと 2 回処理される）。 */
   leftover?: boolean;
 }
@@ -191,7 +202,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     return v;
   };
   const records = (v: Slot | undefined): PendingRecord[] =>
-    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ ...(u.nid ? { nid: u.nid } : {}), text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}), ...(u.cont ? { cont: true } : {}) }));
+    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ ...(u.nid ? { nid: u.nid } : {}), text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}), ...(u.cont ? { cont: true } : {}), ...(u.recorded ? { recorded: true } : {}) }));
   const save = (session: string): void => {
     if (!deps.persist) return;
     try {
@@ -272,12 +283,23 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     // 1. 記録で確かめる: handed と、file から戻した held
     for (const u of [...s.units]) {
       if (u.transient) continue;
+      // 渡した後に process だけが起き直した（codex が落ちた・center を通さずに止まった）: 停止の依頼が無くても、停止で切れた候補にする
+      if (u.status === "handed" && u.stoppedAt === undefined && !u.cont && u.launch !== undefined && p?.launchedAt !== undefined && p.launchedAt > u.launch) {
+        u.stoppedAt = p.launchedAt;
+        log(`知らせを渡した後に process が起き直した（切れた候補にする）: session=${session} id=${u.id}`);
+      }
       if (u.status === "held" && (!u.restored || !u.resent)) {
         if (u.restored) u.restored = false; // 渡していない物は記録に無い（同じ本文の前の行で消さない）
         continue;
       }
-      const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
+      // 1 度記録で確かめた物は、後の照合（読み手の作り直し・改名・使った行の印・記録が読めない時）が何と答えても届いた物と見る
+      // （残るのは turn が切れたかの判定だけ）
+      const r = u.recorded && u.status === "handed" ? true : await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
       if (gone(session, s)) return;
+      if (r === true && u.status === "handed" && !u.recorded) {
+        u.recorded = true;
+        save(session);
+      }
       // 記録に出たが、その turn がまだ動いている（許可待ちも turn の途中）: 終わるまで消さない（終わる前に停止で切れたら、起き直した時に続きを促す）
       if (r === true && u.status === "handed" && u.stoppedAt === undefined && !u.restored && !u.cont && p && p.running && (p.state === "working" || p.state === "needs-input") && !s.stopping && !p.stopping) {
         u.recorded = true;
@@ -285,6 +307,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       }
       // 停止で切れた候補は、動いている session で判定する（止まっている・眠っている間は残す。起き直した会話を見てから決める）
       if (r === true && u.status === "handed" && (u.stoppedAt !== undefined || u.restored) && !u.cont && (!p || !p.running || s.stopping || !!p.stopping)) {
+        u.recorded = true;
+        continue;
+      }
+      // 停止で切れた候補で、今 turn が動いている（起き直した後に始まった turn か、始まりの時刻が分からない）: 待機中になるまで待ってから決める
+      if (r === true && u.status === "handed" && (u.stoppedAt !== undefined || u.restored) && !u.cont && p && p.running && (p.state === "working" || p.state === "needs-input")) {
         u.recorded = true;
         continue;
       }
@@ -305,7 +332,13 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
             v = undefined;
           }
           if (gone(session, s)) return;
-          cut = v === "resend";
+          // 今の process の起動の後に始まり、まだ終わりの行が無い turn: 待機中になるまで残す。
+          // 待機中になっても終わりの行が無ければ、切れた物として 1 回促す（残し続けない）
+          if (v === "running" && !idle) {
+            u.recorded = true;
+            continue;
+          }
+          cut = v === "resend" || v === "running";
         }
         s.units = s.units.filter((x) => x !== u);
         log(`知らせを記録で確かめた（消す）: session=${session} id=${u.id}`);
@@ -343,7 +376,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         }
         if (gone(session, s)) return;
         if (u.status !== "handed" || !s.units.includes(u)) continue;
-        if (v === "delivered") {
+        if (v === "running") continue; // 前の会話の turn がこの起動の後に始まり、まだ終わっていない
+        if (v === "delivered" || u.recorded) {
           s.units = s.units.filter((x) => x !== u);
           log(`知らせを前の会話の記録で確かめた（消す）: session=${session} id=${u.id}`);
         } else if (v === "resend") toHeld(u, "別の会話で起きた。前の会話では停止で切れた", session);
@@ -376,7 +410,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
           } else log(`nudge を取りやめた（${r.reason}）: session=${session}`);
         } else if (waited >= idleResendMs) {
           // terminal の道で書いた物は turn を始めるはず。待機中のまま記録に出ないなら、書けていなかった（中断の後でも同じ）
-          for (const u of handed) if ((u.route === "terminal" && !p.leftover) || (u.route !== "terminal" && !p.afterAbort)) toHeld(u, "待機中が続いても記録に出ない", session);
+          for (const u of handed) if (!u.recorded && ((u.route === "terminal" && !p.leftover) || (u.route !== "terminal" && !p.afterAbort))) toHeld(u, "待機中が続いても記録に出ない", session);
         }
       }
       save(session);
@@ -443,6 +477,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     unit.status = "handed";
     unit.route = route;
     unit.at = now;
+    if (p.launchedAt !== undefined) unit.launch = p.launchedAt;
+    else delete unit.launch;
     if (route === "queue") unit.conversationId = p.conversationId as string;
     else if (p.conversationId) unit.conversationId = p.conversationId;
     if (since !== undefined) unit.since = since;
@@ -535,6 +571,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       const s = slotOf(session);
       // file から戻す = center の起動し直し（前の入力欄は残っていない）: nudge の回数は数え直す
       for (const r of recs) {
+        // 依頼の文は、その依頼が生きている間だけ意味が在る。起動し直した center に依頼は無いので、渡さずに捨てる
+        if (isStaleAsk(r)) {
+          log(`file に残った依頼の文を渡さずに捨てる: session=${session}`);
+          continue;
+        }
         // もう積んだ物（同じ id。復元の前に受け直した物）は除く。id の無い物（0.1.82 の file）は center が振る
         // 本文も比べる（broker が起き直すと id を 1 から振り直す。同じ id の別の知らせを除かない）
         if (r.nid && s.units.some((u) => u.nid === r.nid && u.text === r.text)) continue;
@@ -576,7 +617,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       slots.delete(from);
       v.movedTo = to;
       const t = slotOf(to);
-      t.units.push(...v.units);
+      // 依頼の文は改名で止めた session の物（新しい名前へ移さない）
+      t.units.push(...v.units.filter((u) => !u.transient));
       try { deps.persist?.(from, []); } catch { /* 消せなくても進む */ }
       save(to);
       arm(to);
@@ -599,6 +641,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       }
       const s = slotOf(session);
       s.stopping = true;
+      // 止める（眠る・引継ぎの受理・停止）と依頼は済む: 依頼の文は渡さずに捨てる（列に入れた物も、起き直した会話に入れ直さない）
+      // 依頼の側へ外した事を知らせる（onDropped）: 停止が取り消されても、文の無いまま依頼だけが残って時間切れを待たない
+      for (const u of s.units.filter((x) => x.transient)) dropTransient(s, u, session, "停止で捨てた");
       // handed の物に停止の時刻を控える（別の会話で起きた時、前の会話の中断が停止で切れた物かを分ける。起動し直しをまたぐので残す）
       const t = clock();
       let changed = false;

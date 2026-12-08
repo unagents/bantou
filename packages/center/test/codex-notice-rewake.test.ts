@@ -103,7 +103,12 @@ function build(dir: string) {
     startupPending: (n) => startupInput.pending(n),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
     sessionNames: () => sessions.list().map((s) => s.name),
-    alreadyDelivered: (n, text, conv, since, sentAt) => supervisor.hasNotice(n, text, conv, since, sentAt),
+    // 失敗の時に照合の答えを残す（本文は出さない）
+    alreadyDelivered: async (n, text, conv, since, sentAt) => {
+      const a = await supervisor.hasNotice(n, text, conv, since, sentAt);
+      log(`[test] 照合 session=${n} conv=${conv ?? "-"} since=${since ?? "-"} sentAt=${sentAt ?? "-"} → ${String(a)} t=${Date.now()}`);
+      return a;
+    },
     countDelivered: (n, text, conv) => supervisor.beginNotice(n, text, conv),
     timing: { timerMs: CHECK_MS, idleResendMs: IDLE_RESEND_MS },
     log,
@@ -127,6 +132,16 @@ function build(dir: string) {
         return readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
       };
       return walk(join(home, "sessions")).reduce((k, f) => k + readFileSync(f, "utf8").split(text).length - 1, 0);
+    },
+    /** 失敗の時に残す: 本文を含む記録の行の種類と時刻（本文は出さない） */
+    rows: (text: string): string => {
+      const walk = (d: string): string[] => {
+        if (!existsSync(d)) return [];
+        return readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+      };
+      return walk(join(home, "sessions"))
+        .flatMap((f) => readFileSync(f, "utf8").split("\n").filter((l) => l.includes(text)).map((l) => { try { const j = JSON.parse(l) as { timestamp?: string; type?: string; payload?: { type?: string } }; return `${j.timestamp} ${j.type}/${j.payload?.type}`; } catch { return "?"; } }))
+        .join("\n");
     },
     close: () => supervisor.shutdown(),
   };
@@ -171,7 +186,7 @@ for (const how of ["rename", "center"] as const) {
       const end = Date.now() + 8_000;
       while (Date.now() < end && r.standIn.delivery.hasUnits(name)) await sleep(100);
       await sleep(1_500);
-      assert.equal(r.rolloutCount(TEXT), 1, `入れた回数は 1\n${r.logs.filter((l) => l.includes("知らせ") || l.includes("渡")).join("\n")}`);
+      assert.equal(r.rolloutCount(TEXT), 1, `入れた回数は 1\n${r.logs.filter((l) => l.includes("知らせ") || l.includes("渡") || l.includes("[test]")).join("\n")}\n--- 記録の行\n${r.rows(TEXT)}\n--- 状態 ${JSON.stringify(r.standIn.delivery.snapshot(name).map((u) => ({ status: u.status, route: u.route, at: u.at, since: u.since, recorded: u.recorded, resends: u.resends })))}`);
       assert.equal(r.standIn.delivery.hasUnits(name), false, "届いた事を確かめて消した");
     } finally {
       await r.close();

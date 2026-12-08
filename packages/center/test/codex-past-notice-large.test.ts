@@ -30,6 +30,6 @@ test("前の会話の照合: 40 MiB の記録の先頭の知らせと turn の�
   const r = await readPastNoticeTurn(f, TEXT, T);
   worst = Math.max(worst, Date.now() - last);
   clearInterval(tick);
-  assert.deepEqual(r, { found: true, end: "complete", endAt: T + 3 });
+  assert.deepEqual(r, { found: true, end: "complete", endAt: T + 3, startAt: T + 1 });
   assert.ok(worst < 150, `event loop が ${worst} ms 止まった`);
 });
