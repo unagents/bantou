@@ -76,7 +76,8 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   let shown: { idPrefix: string; at: number } | null = null; // 端末が出している会話
   let current: Followed | null = null; // 記録を event にしている会話
   let planned = false;
-  let noticeTurn = false; // 今の turn は center の知らせで始まった
+  let noticeTurn = false; // 今の turn は center の知らせで始まった（発言の本文が分かるのは turn の開始より後。本文が来ないまま終わった turn も、知らせの側に倒す）
+  let bodySeen = false; // 今の turn の利用者の発言の本文が記録に出た
   let delivered = false;
   let logged = false;
   let scan: { want: string; at: number; retried: boolean } | null = null;
@@ -144,6 +145,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
         if (fact.type === "plan") planned = true;
         if (fact.type === "user-message" && f === current) {
           // center が入れた知らせの turn は、画面の計画の選択を消さない。利用者の発言が出たら消す
+          bodySeen = true;
           if (isNoticeText(fact.text)) noticeTurn = true;
           else {
             noticeTurn = false;
@@ -167,9 +169,10 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
         if (e.type === "turn-started") {
           planned = false;
           noticeTurn = false;
+          bodySeen = false;
         }
         if (e.type === "turn-ended") emit(countBackground(now)); // 終わった時に裏で残る物を、終わりより先に知らせる
-        emit(merge.record(e, planned && e.type === "turn-ended" && e.outcome === "complete", noticeTurn));
+        emit(merge.record(e, planned && e.type === "turn-ended" && e.outcome === "complete", noticeTurn || !bodySeen));
       }
     }
     for (const u of usage) emit(merge.record(u));

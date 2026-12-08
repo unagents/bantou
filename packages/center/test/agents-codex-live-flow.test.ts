@@ -142,7 +142,6 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
     defer: (fn) => setTimeout(fn, 0),
   });
   hub.subscribe((n, es) => {
-    if (process.env.EVDBG) console.log("EV", Date.now() % 100000, n, JSON.stringify(es).slice(0, 300));
     const s = sessions.list().find((x) => x.name === n);
     if (s) tracker.applyEvents(n, es, s.startedAt);
     resession.onEvents(n, es);
@@ -187,8 +186,8 @@ const idleReady = async (r: ReturnType<typeof build>, n: string) => {
 const ack = { acknowledgeUnknownBackground: true };
 const refused = (p: Promise<unknown>) => assert.rejects(p, (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX));
 /** codex queue を直に流す（利用者が画面で答えた事の代わり。偽の codex が記録へ turn を足す）。 */
-const queueDirect = (dir: string, text: string): void => {
-  execFileSync(fake, ["queue", "--thread", SCENE_ID, "--message", text], { env: { ...process.env, FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "100", CODEX_HOME: join(dir, "home") }, timeout: 10_000 });
+const queueDirect = (dir: string, thread: string, text: string): void => {
+  execFileSync(fake, ["queue", "--thread", thread, "--message", text], { env: { ...process.env, FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "100", CODEX_HOME: join(dir, "home") }, timeout: 10_000 });
 };
 
 test("live-a. 信頼の画面が出ている時: スリープの依頼は断られ、偽の codex が端末で受け取った byte は 0", async () => {
@@ -220,7 +219,7 @@ test("live-b. 計画の選択の表示中に messenger の message: その turn 
     await refused(r.resession.requestSleep("lb", ack));
     assert.ok(!r.stdin().includes("\r"), "選択を決める Enter が端末に書かれていない");
     // 利用者が答えた（計画の実行）
-    queueDirect(dir, "Implement the plan.");
+    queueDirect(dir, r.supervisor.status("lb").conversationId!, "Implement the plan.");
     await until(() => r.state("lb")?.activity === "idle", "答えた後は待機中", 15_000);
     const req = await r.resession.requestSleep("lb", ack);
     assert.equal(req.pending, true);

@@ -34,13 +34,13 @@ if (argv[0] === "queue") {
     const f = walk(join(process.env.CODEX_HOME, "sessions")).find((x) => x.includes(thread));
     if (f) {
       const at = () => new Date().toISOString();
-      const turn = "019b7ca9-ffff-7003-8000-0000300000ff";
+      const turn = `019b7ca9-ffff-7003-8000-${Date.now().toString(16).padStart(12, "0")}`; // 呼ぶたびに別の turn（同じ id では、前の turn の続きに見える）
       const line = (type, payload) => `${JSON.stringify({ timestamp: at(), type, payload })}\n`;
       // 実測（codex 0.174.0）: task_started が先に書かれ、利用者の発言はその 20 ms〜1.6 秒後。終わり（task_complete）はさらに後
       // どちらも queue の process が終わった後に離れた process が足す（queue 自体はすぐ終わる。実物と同じ）
       const started = line("event_msg", { type: "task_started", turn_id: turn, root_turn_id: turn, started_at: Math.floor(Date.now() / 1000), model_context_window: 258400, collaboration_mode_kind: "default" });
       appendFileSync(f, started);
-      const userLine = line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text }] });
+      const userLine = line("event_msg", { type: "item_completed", thread_id: thread, turn_id: turn, item: { type: "UserMessage", id: `${turn}-u`, content: [{ type: "text", text, text_elements: [] }] } });
       const done = line("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: "ok" });
       const userMs = Number(qenv("FAKE_CODEX_QUEUE_USER_MS") ?? 200);
       const doneMs = Math.max(userMs + 50, Number(qenv("FAKE_CODEX_QUEUE_TURN_MS") ?? 300));
