@@ -167,6 +167,8 @@ export interface SessionManager {
    * 起動に失敗したら、元の会話（`--continue`）での起動を試みてから投げる（その起動には引継ぎを渡さず、入力も止めない。身代わりは外す。それも失敗したら停止のままだが、次の起動（restore・wake）は `--continue` で元の会話に戻る）。
    */
   restartFresh(name: string, startup?: StartupRun): Promise<SessionInfo>;
+  /** 部品が会話の id を知らせた（conversation event）。記録に残し、center の再起動で同じ会話の続きを指せるようにする。新しい会話の起動で古い id は捨てる。 */
+  noteConversation(name: string, conversationId: string): Promise<void>;
   list(): SessionInfo[];
 }
 
@@ -299,10 +301,20 @@ export function createSessionManager(opts: {
     put(common, "projectMemory", src.projectMemory);
   };
 
+  /** agent-sessions.json に使える agent の記録を書いた事があるか（全部消えた時も書き直す）。 */
+  let agentDirty = false;
   /** 記録を保存する。adopt = 先に設定 file の mcpServers / memory を写す（更新の保存では、更新の前に写してから false で呼ぶ）。 */
   const persist = (adopt = true): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
-    return store.save([...saved.values(), ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))]);
+    // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
+    const isClaude = (r: SavedSession): boolean => (r.agent ?? DEFAULT_AGENT) === DEFAULT_AGENT;
+    const others = [...saved.values()].filter((r) => !isClaude(r));
+    const main = store.save([...[...saved.values()].filter(isClaude), ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))]);
+    if (opts.agentStore && (others.length > 0 || agentDirty)) {
+      agentDirty = others.length > 0;
+      return main.then(() => opts.agentStore?.save([...others, ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))]));
+    }
+    return main;
   };
 
   /** 設定の更新の memory・mcpServers の検査（誤りなら投げる。値は出さない）。 */
@@ -699,7 +711,9 @@ export function createSessionManager(opts: {
    * 起動の指示（run）があれば、入力を止めて prompt つきで start する。start が投げた・起動しなかった時は解く（指示は渡らなかった扱い）。
    * run が無ければ今までの start（指示も入力の停止も無い）。
    */
-  const startWith = async (name: string, startOpts: { resume?: boolean }, run?: StartupRun): Promise<RcStatus> => {
+  const startWith = async (name: string, startOpts: { resume?: boolean; conversationId?: string }, run?: StartupRun): Promise<RcStatus> => {
+    // 新しい会話の起動では、前の会話の id を記録から捨てる（center が再起動しても前の会話を指さない）
+    if (startOpts.resume !== true) delete saved.get(name)?.conversationId;
     if (!run || !opts.startup) return supervisor.start(name, startOpts);
     // 起動を始めたかは起動の番号（startSeq）の変化で見分ける（既に動いている・閉じている途中・止める要求と重なった時は変わらない。時刻は同じ ms に 2 度付き得る）
     const startedBefore = supervisor.status(name).startSeq;
@@ -766,17 +780,21 @@ export function createSessionManager(opts: {
       const holdForeign = (s: SavedSession, inMain: boolean): boolean => {
         const agent = s.agent ?? DEFAULT_AGENT;
         if (inMain && agent === DEFAULT_AGENT) return false;
+        // 使える agent の記録は起こす（agent-sessions.json にあっても、sessions.json にあっても）
+        if (agent !== DEFAULT_AGENT && agentAvailability(agent).available) {
+          agentDirty = true;
+          return false;
+        }
         if (typeof s.name !== "string" || foreign.has(s.name)) return true;
         foreign.set(s.name, s);
         if (inMain) foreignInMain.add(s.name);
         log(`session は使えないエージェントのまま保持（起こさない）: ${s.name} (${agent})`);
         return true;
       };
-      for (const s of agentList) holdForeign(s, false);
+      const usable = agentList.filter((s) => !holdForeign(s, false));
       /** 起こした後、引継ぎが渡る前に center が終わった session（眠りに戻してから、同じ引継ぎで起こす）。 */
       const rewake: string[] = [];
-      for (const s of list) {
-        if (holdForeign(s, true)) continue;
+      for (const s of [...usable, ...list.filter((s) => !holdForeign(s, true))]) {
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
           supervisor.add(toProject(s), { wrapper: true, agent: s.agent ?? DEFAULT_AGENT, ...instrOpt(s.settings) });
@@ -803,7 +821,7 @@ export function createSessionManager(opts: {
           } catch (e) {
             log(`app 再起動の起動の指示を作れない（指示なしで起こす）: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
           }
-          await startWith(s.name, { resume: true }, run);
+          await startWith(s.name, { resume: true, ...(s.conversationId ? { conversationId: s.conversationId } : {}) }, run);
           log(`session 復帰: ${s.name} (${s.path})`);
         } catch (e) {
           log(`session 復帰失敗: ${s.name} ${e instanceof Error ? e.message : String(e)}`);
@@ -850,6 +868,7 @@ export function createSessionManager(opts: {
           name,
           path,
           permissionMode: input.permissionMode ?? "auto",
+          ...(agent !== DEFAULT_AGENT ? { agent } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
@@ -1250,6 +1269,14 @@ export function createSessionManager(opts: {
         return info(await settle(name, st));
       }),
 
+    noteConversation: (name, conversationId) =>
+      serial(async () => {
+        const rec = saved.get(name);
+        if (!rec || rec.conversationId === conversationId) return;
+        if (agentAvailability(rec.agent ?? DEFAULT_AGENT).capabilities?.conversationId !== "agent-assigned") return;
+        rec.conversationId = conversationId;
+        await persist(false);
+      }),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
   return manager;

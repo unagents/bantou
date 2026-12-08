@@ -66,6 +66,8 @@ export interface RcStatus {
   ready?: boolean;
   /** 準備完了が来ないまま上限を過ぎた印。準備完了か次の起動で消える。 */
   startupStall?: StartupStall;
+  /** 部品が会話の id を決める時の、今の会話の id（無ければ出さない）。 */
+  conversationId?: string;
   args: string[] | null;
   /** この起動で利用者の追加指示（center 共通・session の instructions）を付けたか。本文は持たない。システム埋め込み指示は数えない。 */
   instructions: boolean;
@@ -404,7 +406,7 @@ export function createRemoteControlSupervisor(opts: {
     if (!e) throw new Error(`未定義の project: ${name}`);
     return e;
   };
-  const snapshot = (e: Entry): RcStatus => ({ ...e.status, args: e.status.args ? [...e.status.args] : null });
+  const snapshot = (e: Entry): RcStatus => ({ ...e.status, args: e.status.args ? [...e.status.args] : null, ...(e.conversationId ? { conversationId: e.conversationId } : {}) });
 
   /** 直前に読めた remoteControl。読み直しに失敗した時の起動に使う。 */
   let lastGoodRc: Config["remoteControl"] = rc;

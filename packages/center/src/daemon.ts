@@ -292,6 +292,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   agentEvents.subscribe((name, evs) => {
     for (const ev of evs) if (ev.type === "screen-block") supervisor.noteScreenBlock(name, ev.kind);
   });
+  // 部品が知らせた会話の id を記録へ（center の再起動で、同じ会話の続きを指す）
+  agentEvents.subscribe((name, evs) => {
+    for (const ev of evs) if (ev.type === "conversation") void sessions.noteConversation(name, ev.conversationId).catch((e) => log(`会話の id を記録できない: ${name} ${e instanceof Error ? e.message : String(e)}`));
+  });
   // 外部記憶へ（応答を待たない。キューに積むだけ）
   agentEvents.subscribe((name, evs) => memoryEvents.onEvents(name, evs));
   // 起動の指示（app 再起動の確認・リセッション・起床）を引数で渡している起動は、承認の知らせ直しがその指示に足されている。引き受けが無い起動し直しだけ、ここで単独で知らせる
