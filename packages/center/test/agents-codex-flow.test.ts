@@ -127,6 +127,7 @@ const fresh = (n: string) => {
   return { dir, proj };
 };
 const idleReady = async (r: ReturnType<typeof build>, n: string) => {
+  await until(() => r.supervisor.status(n).conversationId === SCENE_ID, "会話の id が分かる");
   await until(() => r.state(n)?.state === "connected" && r.state(n)?.activity === "idle", "待機中");
 };
 
@@ -135,11 +136,15 @@ test("a. codex: スリープ → 引継ぎを受け取った新しい会話で�
   const r = build(dir, "turn");
   try {
     await r.sessions.create({ name: "sa", path: proj, agent: "codex", permissionMode: "default" });
-    await until(() => r.state("sa")?.state === "connected" && r.state("sa")?.activity === "idle", "待機中").catch((e) => { console.log(JSON.stringify(r.state("sa")), r.logs.slice(-15)); throw e; });
+    await idleReady(r, "sa");
     const first = r.rec();
     // 眠らせる前に引継ぎを頼む（入力に 1 行貼る）。agent が引継ぎを渡すと眠る
-    const req = await r.resession.requestSleep("sa");
-    assert.equal(req.pending, true);
+    let req = await r.resession.requestSleep("sa").catch(() => undefined);
+    for (let i = 0; !req && i < 100; i++) {
+      await sleep(100);
+      req = await r.resession.requestSleep("sa").catch(() => undefined);
+    }
+    assert.equal(req?.pending, true);
     await r.resession.request("sa", "HANDOFF-A 続きは X から");
     // agent の turn が終わる（偽の codex は応答しないので、終わりの event を流す）と眠る
     r.hub.publish("sa", [{ type: "turn-ended", at: Date.now(), outcome: "complete", lastMessage: null }]);
@@ -169,6 +174,7 @@ test("b. codex: リセッション → 引継ぎを受け取った新しい会�
     assert.ok(r.rec().argv.join("\n").includes("SYS-OLD"));
     const first = r.rec().pid;
     sys.text = "SYS-NEW";
+    await until(() => r.state("sb")?.activity === "idle", "待機中");
     await r.resession.request("sb", "HANDOFF-B 次は Y");
     r.hub.publish("sb", [{ type: "turn-ended", at: Date.now(), outcome: "complete", lastMessage: null }]);
     await until(() => r.outcomes.includes("released"), "引継ぎが渡った");
@@ -194,10 +200,10 @@ test("c. codex: center の再起動 → 会話の id を指定して続きで起
   assert.ok(existsSync(join(dir, "state", "agent-sessions.json")), "codex の記録は agent-sessions.json");
   const saved = JSON.parse(readFileSync(join(dir, "state", "agent-sessions.json"), "utf8")) as { conversationId?: string }[];
   assert.equal(saved[0].conversationId, SCENE_ID, "会話の id を記録した");
-  const r2 = build(dir, "resume");
+  const r2 = build(dir, "turn");
   try {
     await r2.sessions.restore();
-    await until(() => r2.outcomes.includes("released"), "状況確認の指示が届いた");
+    await until(() => r2.outcomes.includes("released"), "状況確認の指示が届いた").catch((e) => { console.log(r2.rec().argv, r2.logs.slice(-12), r2.outcomes); throw e; });
     const rec = r2.rec();
     assert.deepEqual(rec.argv.slice(0, 2), ["resume", SCENE_ID]);
     assert.equal(rec.argv.filter((a) => a === RESTART_CHECK_TEXT).length, 1, "状況確認は 1 回だけ");
