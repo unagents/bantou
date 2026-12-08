@@ -26,7 +26,7 @@ class Child extends EventEmitter implements ChildLike {
   }
 }
 
-test("turn の開始で、中断の印と書きかけ（draftLeft・draftBase）が消える", async () => {
+test("turn の開始で、中断の印は消えるが、書きかけは残る。利用者の発言（Enter）が記録に出た時だけ書きかけが消える", async () => {
   const dir = await mkdtemp(join(tmpdir(), "center-turn-reset-"));
   try {
     const cfg = parseConfig({ remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 1, stopGraceMs: 100 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
@@ -69,12 +69,17 @@ test("turn の開始で、中断の印と書きかけ（draftLeft・draftBase）
     assert.equal(s.afterAbort, true);
     assert.equal(s.hasDraft(), true, "turn の外で打った入力は書きかけ");
     s.markDraft();
-    // 次の turn が始まる → 印も書きかけも消える
+    // 次の turn が center の知らせで始まる → 印は消えるが、入力欄の文は残る
     emit([{ type: "turn-started", at: 3 }] as AgentEvent[]);
     s = await probe();
     assert.equal(s.afterAbort, false, "中断の印が消える");
-    assert.equal(s.hasDraft(), false, "書きかけの基準が今の入力数に進み、draftLeft も消える");
+    assert.equal(s.hasDraft(), true, "turn の開始では書きかけを戻さない");
     assert.equal(s.firstTurnStarted, true);
+    // 利用者が Enter で送り、その発言が記録に出た turn で消える
+    core.userInput("pt1", Buffer.from("\r"));
+    emit([{ type: "turn-started", at: 4 }] as AgentEvent[]);
+    s = await probe();
+    assert.equal(s.hasDraft(), false, "利用者の発言が記録に出たら、書きかけと残った文が消える");
     await sup.stop("pt1");
   } finally {
     await rm(dir, { recursive: true, force: true });

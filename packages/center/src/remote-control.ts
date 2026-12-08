@@ -827,7 +827,7 @@ export function createRemoteControlSupervisor(opts: {
           e.firstTurnStarted = true;
           e.afterAbort = false;
           // 入力欄の文は turn をまたいで残る。戻すのは、利用者の発言（Enter・Tab で送った物）が記録に出た時だけ
-          if (opts.wrapper?.core.consumeUserSubmit(name)) e.draftLeft = false;
+          if (opts.wrapper?.core.consumeUserSubmit(name, true)) e.draftLeft = false;
           e.draftBase = opts.wrapper?.core.userInputCount(name) ?? e.draftBase;
           e.turnStartedAt = Date.now();
           // 前の turn の error の理由は、次の turn が始まれば消す

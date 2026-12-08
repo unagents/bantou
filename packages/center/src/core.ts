@@ -52,7 +52,7 @@ export interface Core {
   /** 見積りを空に戻す（起動）。turn の開始では戻さない（入力欄の文は turn をまたいで残る）。 */
   resetUserDraft(name: string): void;
   /** 利用者の発言（Enter・Tab で送った物）が記録に出た。送った物が在れば true で、順番待ちの印も消す。無ければ何もしない（center の知らせで始まった turn では、入力欄の文は残る）。 */
-  consumeUserSubmit(name: string): boolean;
+  consumeUserSubmit(name: string, turnStart?: boolean): boolean;
   /** turn が中断で終わった。順番待ちの文が在れば、入力欄に戻ったので unknown にする。 */
   noteTurnAborted(name: string): void;
   /** center が貼った文が入力欄に残った（Enter を送らなかった）。書きかけの文として覚える。 */
@@ -112,6 +112,8 @@ export interface DraftEstimate {
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const graphemes = (t: string): string[] => [...segmenter.segment(t)].map((x) => x.segment);
+/** 貼り付けの本文を見積りの要素にする。1000 字を超える貼り付けは札（1 つの塊）になり、Backspace 1 回で全部消えるので 1 要素にする。 */
+const pasteItems = (body: string): string[] => (body.length > 1000 ? ["\u0000paste"] : graphemes(body));
 
 /**
  * 利用者の入力 1 回分（複数の key が 1 つに届いても可）を見積りに反映する。codex-cli 0.174.0 の実測に合わせる。
@@ -135,7 +137,7 @@ export function applyDraftInput(st: DraftEstimate, data: Buffer | string, activi
       const end = t.indexOf("\x1b[201~", i + 6);
       const body = t.slice(i + 6, end === -1 ? t.length : end);
       if (body.length > 0) {
-        st.buf.push(...graphemes(body));
+        st.buf.push(...pasteItems(body));
         st.pasted = true;
       }
       i = end === -1 ? t.length : end + 6;
@@ -272,12 +274,13 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       return !!st && (st.unknown || st.buf.length > 0);
     },
     resetUserDraft: (name) => void drafts.delete(name),
-    consumeUserSubmit(name) {
+    consumeUserSubmit(name, turnStart = false) {
       const st = drafts.get(name);
       if (!st) return false;
       const had = (st.submitted ?? 0) > 0;
       st.submitted = 0;
-      if (had) st.queued = false;
+      // 順番待ちの文は、次の turn が始まった時に処理される（実行中に Enter で割り込んだ発言の記録では消さない）
+      if (turnStart) st.queued = false;
       if (st.tabPending) {
         st.tabPending = false;
         st.buf = [];
@@ -297,7 +300,7 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
     markLeftover(name, text) {
       const st = drafts.get(name) ?? { buf: [], unknown: false };
       drafts.set(name, st);
-      st.buf.push(...graphemes(text));
+      st.buf.push(...pasteItems(text));
       st.pasted = true;
     },
     userEnterAt: (name) => enterAts.get(name) ?? 0,
