@@ -820,14 +820,16 @@ export function createRemoteControlSupervisor(opts: {
       if (e.gen !== gen) return;
       const forward: AgentEvent[] = [];
       for (const ev of events) {
+        // 実行中に送った発言は turn の始まりを伴わない。記録に利用者の発言が出た時にも、送った物を消す
+        if (ev.type === "user-message" && opts.wrapper?.core.consumeUserSubmit(name)) e.draftLeft = false;
         if (ev.type === "turn-started") {
-          // 次の turn が始まれば、中断の印も書きかけも消える（普段の列が使える）
+          // 次の turn が始まれば、中断の印が消える（普段の列が使える）。書きかけは消さない
           e.firstTurnStarted = true;
           e.afterAbort = false;
+          // 入力欄の文は turn をまたいで残る。戻すのは、利用者の発言（Enter・Tab で送った物）が記録に出た時だけ
+          if (opts.wrapper?.core.consumeUserSubmit(name)) e.draftLeft = false;
           e.draftBase = opts.wrapper?.core.userInputCount(name) ?? e.draftBase;
-          e.draftLeft = false;
           e.turnStartedAt = Date.now();
-          opts.wrapper?.core.resetUserDraft(name);
           // 前の turn の error の理由は、次の turn が始まれば消す
           if (e.turnErrorShown) {
             delete e.status.lastError;
@@ -835,6 +837,7 @@ export function createRemoteControlSupervisor(opts: {
           }
         } else if (ev.type === "turn-ended") {
           e.afterAbort = ev.outcome === "aborted";
+          if (e.afterAbort) opts.wrapper?.core.noteTurnAborted(name);
           // 部品が error の種類（errorClass）を写す時、API の lastError に理由を出す（文は使わない。種類の名前だけで、本文・URL・鍵は載らない）
           if (ev.outcome === "error" && ev.errorClass !== undefined) {
             e.status.lastError = turnErrorText(ev.errorClass, ev.errorKind);
@@ -1357,6 +1360,7 @@ export function createRemoteControlSupervisor(opts: {
             clearDraft: () => void (e.draftLeft = false),
             markDraft: (t) => {
               e.draftLeft = true;
+              if (t !== undefined) core.markLeftover(name, t);
               const m = e.signals?.messages;
               if (t !== undefined && m && 'mark' in m) e.leftover = { text: t, mark: (m as { mark(): number }).mark() };
             },

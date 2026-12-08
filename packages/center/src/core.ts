@@ -3,6 +3,7 @@
  * center プロセスの中のモジュール（MCP の窓口とは独立）。HTTP への公開は http.ts が担う。
  */
 
+import type { SessionActivity } from "./session-activity.js";
 import { isTerminalAutoReplyOnly, terminalAutoRepliesOf } from "@agent-hand/bantou-protocol";
 
 /** セッションごとのキューの上限（デコード後バイト数の合計）。 */
@@ -48,8 +49,14 @@ export interface Core {
   userInputCount(name: string): number;
   /** 入力欄に書きかけが在るか（打った文字と消した文字からの見積り。分からない操作が混ざれば在る側）。 */
   userDraft(name: string): boolean;
-  /** 見積りを空に戻す（次の turn の開始・起動）。 */
+  /** 見積りを空に戻す（起動）。turn の開始では戻さない（入力欄の文は turn をまたいで残る）。 */
   resetUserDraft(name: string): void;
+  /** 利用者の発言（Enter・Tab で送った物）が記録に出た。送った物が在れば true で、順番待ちの印も消す。無ければ何もしない（center の知らせで始まった turn では、入力欄の文は残る）。 */
+  consumeUserSubmit(name: string): boolean;
+  /** turn が中断で終わった。順番待ちの文が在れば、入力欄に戻ったので unknown にする。 */
+  noteTurnAborted(name: string): void;
+  /** center が貼った文が入力欄に残った（Enter を送らなかった）。書きかけの文として覚える。 */
+  markLeftover(name: string, text: string): void;
   /** 利用者が最後に Enter を含む入力を送った時刻（無ければ 0）。 */
   userEnterAt(name: string): number;
   /** 利用者が最後に入力した時刻（無ければ 0）。 */
@@ -93,28 +100,45 @@ export function addsText(data: Buffer | string): boolean {
 export interface DraftEstimate {
   buf: string[];
   unknown: boolean;
+  /** 貼り付けが入っている（札になり、Ctrl-U の範囲が見積れない）。buf が空になれば戻す。 */
+  pasted?: boolean;
+  /** Tab で順番待ちに入れた文が在る（実行中）。中断すると入力欄に戻る。 */
+  queued?: boolean;
+  /** Enter・Tab で送った物の、記録にまだ出ていない数。 */
+  submitted?: number;
+  /** 待機中に Tab を押した（送信か無変化）。利用者の発言が記録に出れば、入力欄は空。 */
+  tabPending?: boolean;
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const graphemes = (t: string): string[] => [...segmenter.segment(t)].map((x) => x.segment);
 
 /**
- * 利用者の入力 1 回分（複数の key が 1 つに届いても可）を見積りに反映する。
- * 文字・貼り付けで増やし、Backspace(0x7f/0x08)で 1 つ、Ctrl-W で直前の語、Ctrl-U / Ctrl-C で全部、Enter で空にする（送信）。
- * Alt+Enter・Ctrl-J は改行 1 文字。Esc 2 回・矢印・Tab・mouse・その他の制御は、位置や中身が分からないので unknown（書きかけ在りの側）。
- * unknown は Enter・Ctrl-U・Ctrl-C・次の turn の開始で戻る。
+ * 利用者の入力 1 回分（複数の key が 1 つに届いても可）を見積りに反映する。codex-cli 0.174.0 の実測に合わせる。
+ * 間違えた時に「書きかけ無し」の側へ倒れない事が最優先（倒れると、利用者の文と center の文がつながって送られる）。
+ * - 文字・貼り付けで増やす。Backspace は 1 つ（貼り付けの札は 1 回で全部消えるので、多めに残る側）。Ctrl-W は前の 1 語（記号で切れるので、消す量は少なめに見積る）。
+ * - Ctrl-U は「カーソルから行頭」。1 行だけと言える時（改行・貼り付け・unknown が混ざっていない）だけ全部消えた事にし、他は unknown。
+ * - Ctrl-C は文が在ると言える時だけ空にする（空で待機中なら codex が終了するが、書きかけの見積りは変えない）。
+ * - Enter は送信（実行中も割り込みの送信）。Tab は、待機中は送信か無変化（書きかけが在れば unknown）、実行中は順番待ち。
+ * - 許可・選択・質問の画面（activity = needs-input）での key は、入力欄を変えない。
+ * - 上下矢印・Ctrl-K/P/N/R/Y・F7・Alt+Z・mouse・知らない列は unknown。unknown は Enter・Ctrl-C（文が在る時）・Ctrl-U（1 行だけの時）で戻る。
  */
-export function applyDraftInput(st: DraftEstimate, data: Buffer | string): void {
+export function applyDraftInput(st: DraftEstimate, data: Buffer | string, activity?: SessionActivity): void {
+  if (activity === "needs-input") return;
+  const working = activity === "working";
   const t = typeof data === "string" ? data : data.toString("utf8");
+  if (t !== "\t") st.tabPending = false;
+  const hasText = (): boolean => st.buf.length > 0 || st.unknown;
   let i = 0;
-  let lastEsc = false;
   while (i < t.length) {
     if (t.startsWith("\x1b[200~", i)) {
       const end = t.indexOf("\x1b[201~", i + 6);
       const body = t.slice(i + 6, end === -1 ? t.length : end);
-      st.buf.push(...graphemes(body));
+      if (body.length > 0) {
+        st.buf.push(...graphemes(body));
+        st.pasted = true;
+      }
       i = end === -1 ? t.length : end + 6;
-      lastEsc = false;
       continue;
     }
     const c = t[i];
@@ -126,49 +150,64 @@ export function applyDraftInput(st: DraftEstimate, data: Buffer | string): void 
         i += seq.length;
         // focus の出入りだけは入力欄に影響しない
         if (seq !== "\x1b[I" && seq !== "\x1b[O") st.unknown = true;
-        lastEsc = false;
         continue;
       }
       if (n === "O") {
         i += 3;
         st.unknown = true;
-        lastEsc = false;
         continue;
       }
       if (n === "\r" || n === "\n") {
         st.buf.push("\n");
         i += 2;
-        lastEsc = false;
         continue;
       }
       if (n !== undefined && n >= " ") {
-        // Alt+key: 何が起きるか分からない
+        // Alt+key（Alt+Z の元に戻す・Alt+Backspace など）: 何が起きるか分からない
         st.unknown = true;
         i += 2;
-        lastEsc = false;
         continue;
       }
-      if (lastEsc) st.unknown = true;
-      lastEsc = true;
+      // Esc 単独（1 回でも 2 回でも入力欄は変わらない）
       i += 1;
       continue;
     }
-    lastEsc = false;
     if (c === "\r") {
+      if (hasText()) st.submitted = (st.submitted ?? 0) + 1;
       st.buf = [];
       st.unknown = false;
-    } else if (c === "\x15" || c === "\x03") {
-      st.buf = [];
-      st.unknown = false;
+    } else if (c === "\t") {
+      if (working) {
+        // 実行中: 文は順番待ちに入る（入力欄からは出る）。unknown の中身は分からないので unknown のまま
+        if (hasText()) {
+          st.queued = true;
+          st.buf = [];
+        }
+      } else if (hasText()) {
+        st.unknown = true; // 待機中: 送信か無変化
+        st.tabPending = true;
+      }
+    } else if (c === "\x15") {
+      const single = !st.unknown && !st.pasted && !st.buf.includes("\n");
+      if (single) st.buf = [];
+      else if (hasText()) st.unknown = true;
+    } else if (c === "\x03") {
+      if (st.buf.length > 0) {
+        st.buf = [];
+        st.unknown = false;
+      }
     } else if (c === "\x7f" || c === "\x08") {
       st.buf.pop();
     } else if (c === "\x17") {
+      // 記号で切れるので、codex より多く消さない: 空白を除き、英数字の連なり 1 つ（無ければ記号 1 つ）
       while (st.buf.length > 0 && /^\s$/.test(st.buf[st.buf.length - 1])) st.buf.pop();
-      while (st.buf.length > 0 && !/^\s$/.test(st.buf[st.buf.length - 1])) st.buf.pop();
+      if (st.buf.length > 0 && /^[A-Za-z0-9_]$/.test(st.buf[st.buf.length - 1])) {
+        while (st.buf.length > 0 && /^[A-Za-z0-9_]$/.test(st.buf[st.buf.length - 1])) st.buf.pop();
+      } else st.buf.pop();
     } else if (c === "\n") {
       st.buf.push("\n");
     } else if (c < " ") {
-      st.unknown = true; // Tab・Ctrl-A/E/K など
+      st.unknown = true; // Ctrl-K/P/N/R/Y/A/E など
     } else {
       const g = graphemes(t.slice(i))[0];
       st.buf.push(g);
@@ -177,9 +216,10 @@ export function applyDraftInput(st: DraftEstimate, data: Buffer | string): void 
     }
     i += 1;
   }
+  if (st.buf.length === 0 && !st.unknown) st.pasted = false;
 }
 
-export function createCore(opts: { maxBytes?: number; /** 利用者の入力を止めている session か（input-lock の isLocked）。省略時は止めない。 */ inputLocked?: (name: string) => boolean } = {}): Core {
+export function createCore(opts: { maxBytes?: number; /** 利用者の入力を止めている session か（input-lock の isLocked）。省略時は止めない。 */ inputLocked?: (name: string) => boolean; /** session の作業状態（許可の画面と実行中で key の効きが違う）。省略時は待機中として数える。 */ activityOf?: (name: string) => SessionActivity } = {}): Core {
   const maxBytes = opts.maxBytes ?? CORE_QUEUE_MAX_BYTES;
   const userCounts = new Map<string, number>();
   const drafts = new Map<string, DraftEstimate>();
@@ -232,6 +272,34 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       return !!st && (st.unknown || st.buf.length > 0);
     },
     resetUserDraft: (name) => void drafts.delete(name),
+    consumeUserSubmit(name) {
+      const st = drafts.get(name);
+      if (!st) return false;
+      const had = (st.submitted ?? 0) > 0;
+      st.submitted = 0;
+      if (had) st.queued = false;
+      if (st.tabPending) {
+        st.tabPending = false;
+        st.buf = [];
+        st.unknown = false;
+        st.pasted = false;
+        return true;
+      }
+      return had;
+    },
+    noteTurnAborted(name) {
+      const st = drafts.get(name);
+      if (st?.queued) {
+        st.queued = false;
+        st.unknown = true;
+      }
+    },
+    markLeftover(name, text) {
+      const st = drafts.get(name) ?? { buf: [], unknown: false };
+      drafts.set(name, st);
+      st.buf.push(...graphemes(text));
+      st.pasted = true;
+    },
     userEnterAt: (name) => enterAts.get(name) ?? 0,
     userInputAt: (name) => inputAts.get(name) ?? 0,
     userInput(name, data) {
@@ -242,7 +310,7 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
         if (!isTerminalAutoReplyOnly(data)) {
           const st = drafts.get(name) ?? { buf: [], unknown: false };
           drafts.set(name, st);
-          applyDraftInput(st, data);
+          applyDraftInput(st, data, opts.activityOf?.(name));
           const now = Date.now();
           inputAts.set(name, now);
           if (/[\r\n]/.test(data.toString("utf8").replace(/\x1b\[200~[\s\S]*?(\x1b\[201~|$)/g, ""))) enterAts.set(name, now);

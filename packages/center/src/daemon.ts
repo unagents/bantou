@@ -99,7 +99,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const inputLock = createInputLock({ log, onChange: (name) => events.publish({ reason: "changed", name }), onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason) });
   // 起動の指示（引数で渡す）を渡し終えたかの受け手。結果は supervisor が決める（startup-input.ts）
   const startupInput = createStartupInput({ lock: inputLock, log });
-  const core = createCore({ inputLocked: inputLock.isLocked });
+  const core = createCore({ inputLocked: inputLock.isLocked, activityOf: (name) => infoOf(name)?.activity ?? "unknown" });
   const sessionTokens = createSessionTokens();
   let httpPort: number | null = null;
   const schemaOf = () => launchSchemaOf({ bind: args.bind, ...(config.publicHost ? { publicHost: config.publicHost } : {}), port: httpPort });

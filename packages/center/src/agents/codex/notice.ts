@@ -14,19 +14,6 @@ import type { SessionActivity } from "../../session-activity.js";
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 
-/**
- * 【key の仮定の置き場】取りやめた時に、貼った文を入力欄から消すのに送る key。
- * Ctrl-C（"\x03"）が使えるかは、本物の codex では未測定（測り終わるまで null = 何も送らない。残った文として覚える道だけを使う）。
- * 測った結果で替える時は、この定数と pasteClearKey だけを直す。
- */
-export const PASTE_CLEAR_KEY: Buffer | null = null;
-
-/** 貼った分を消す key を返す。送ってよいのは、待機中で利用者の入力が無い時だけ。null なら何も送らない。 */
-export function pasteClearKey(state: SessionActivity, hasDraft: boolean, key: Buffer | null = PASTE_CLEAR_KEY): Buffer | null {
-  if (key === null) return null;
-  if (state !== "idle" || hasDraft) return null;
-  return key;
-}
 /** 書きかけが在って中断の後の時、利用者の入力がこれだけ無ければ端末に書かず queue に入れる。 */
 export const DRAFT_IDLE_QUEUE_MS = 120_000;
 
@@ -63,8 +50,6 @@ export interface CodexNoticeDeps {
   begin?(input: { conversationId: string; text: string }): Promise<number> | number;
   log(msg: string): void;
   timeoutMs?: number;
-  /** 貼った分を消す key（test 用に差し替える。既定は PASTE_CLEAR_KEY）。 */
-  clearKey?: Buffer | null;
   /** paste と Enter の間の待ち（test 用に差し替える）。 */
   sleep?(ms: number): Promise<void>;
 }
@@ -118,15 +103,9 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
         // paste と Enter の間に、状態と利用者の入力を見直す。変わっていたら Enter は送らない（文は入力欄に残る = 書きかけ）
         await session.refresh?.();
         if (session.state() !== "idle" || session.hasDraft?.()) {
-          // 取りやめ: 待機中のままで、paste の後に利用者の入力が無いなら、貼った分を消す（Ctrl-C = 入力欄を空にする。貼った直後で空ではない）。
-          // 許可・選択・質問・不明・作業中・利用者の入力が在る時は何も書かない（残った文が在る事だけを覚える）
-          await session.refresh?.();
-          const ck = pasteClearKey(session.state(), session.hasDraft?.() ?? false, deps.clearKey);
-          if (ck !== null) {
-            await session.write({ steps: [{ bytes: ck, delayAfterMs: 0 }] });
-          } else {
-            session.markDraft?.(body);
-          }
+          // 取りやめ: 貼った文を消す key は使わない（どの key も、取りやめる場面では安全でない。Ctrl-C は空の入力欄だと codex を終了させる）。
+          // 何も書かず、入力欄に残った文として覚える
+          session.markDraft?.(body);
           return { queued: false, reason: "changed-before-enter" };
         }
         await session.write({ steps: [enter] });

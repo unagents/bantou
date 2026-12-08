@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { ABORT_PREFIX, NUDGE_TEXT } from "../src/notice-delivery.js";
-import { createCodexEnqueueNotice, DRAFT_IDLE_QUEUE_MS, PASTE_CLEAR_KEY, pasteClearKey } from "../src/agents/codex/notice.js";
+import { createCodexEnqueueNotice, DRAFT_IDLE_QUEUE_MS } from "../src/agents/codex/notice.js";
 import { applyDraftInput, createCore, type DraftEstimate } from "../src/core.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
@@ -73,7 +73,7 @@ test("1. turn が始まらないまま上限を過ぎたら止める（待つの
 });
 
 // ---- 2. 取りやめた時の後始末 ----
-function noticeRig(o: { states: SessionActivity[]; drafts?: boolean[]; afterAbort?: boolean; idleMs?: number; clearKey?: Buffer | null }) {
+function noticeRig(o: { states: SessionActivity[]; drafts?: boolean[]; afterAbort?: boolean; idleMs?: number}) {
   const written: string[] = [];
   const queued: string[] = [];
   const marked: (string | undefined)[] = [];
@@ -89,36 +89,16 @@ function noticeRig(o: { states: SessionActivity[]; drafts?: boolean[]; afterAbor
     draftIdleMs: () => o.idleMs ?? 0,
     write: async (p: SendPlan) => void written.push(...p.steps.map((s) => s.bytes.toString())),
   };
-  const notice = createCodexEnqueueNotice({ runQueue: async (a) => (queued.push(a[a.length - 1]), { code: 0 }), confirm: async () => true, log: () => {}, timeoutMs: 20, sleep: async () => {}, ...(o.clearKey !== undefined ? { clearKey: o.clearKey } : {}) });
+  const notice = createCodexEnqueueNotice({ runQueue: async (a) => (queued.push(a[a.length - 1]), { code: 0 }), confirm: async () => true, log: () => {}, timeoutMs: 20, sleep: async () => {} });
   return { written, queued, marked, run: (route?: "terminal" | "queue", extra: { text?: string; nudge?: boolean } = {}) => notice({ conversationId: "c1", text: extra.text ?? "hi\nthere", home, session, ...(route ? { route } : {}), ...(extra.nudge ? { nudge: true } : {}) }) };
 }
 
-test("2. 既定の消す key は無い（本物で未測定）。取りやめたら何も送らず残った文を覚える", async () => {
-  assert.equal(PASTE_CLEAR_KEY, null);
+test("2. 取りやめたら何も送らず（貼った文を消す key は使わない）、残った文を覚える", async () => {
   const r = noticeRig({ states: ["idle", "working", "idle"], drafts: [false, false, false, false, false] });
   const res = await r.run("terminal");
   assert.deepEqual(res, { queued: false, reason: "changed-before-enter" });
-  assert.equal(r.written.length, 1, "paste だけ");
+  assert.deepEqual(r.written.map((w) => w.includes("\x03")), [false], "paste だけで、Ctrl-C を書かない");
   assert.deepEqual(r.marked, ["hi\nthere"]);
-});
-
-test("2. pasteClearKey は待機中で入力が無い時だけ key を返す", () => {
-  const k = Buffer.from("\x03");
-  assert.equal(pasteClearKey("idle", false, k), k);
-  assert.equal(pasteClearKey("idle", true, k), null);
-  assert.equal(pasteClearKey("working", false, k), null);
-  assert.equal(pasteClearKey("idle", false, null), null);
-  assert.equal(pasteClearKey("idle", false), null);
-});
-
-test("2. key を指定した形では、取りやめて待機中のまま・利用者の入力が無ければ、貼った分をその key で消す", async () => {
-  // 状態の読み: 送る前=idle, 見直し(1回目)=working（取りやめ）, 読み直し=idle
-  const r = noticeRig({ states: ["idle", "working", "idle"], drafts: [false, false, false, false, false], clearKey: Buffer.from("\x03") });
-  const res = await r.run("terminal");
-  assert.deepEqual(res, { queued: false, reason: "changed-before-enter" });
-  assert.deepEqual(r.written.slice(-1), ["\x03"]);
-  assert.ok(!r.written.includes("\r"));
-  assert.equal(r.marked.length, 0);
 });
 
 test("2. 許可待ち・作業中・利用者が打った時は何も書かず、残った文を覚える", async () => {
@@ -179,7 +159,9 @@ test("3. 打って全部消したら書きかけ無し（Backspace・Ctrl-H・Ct
   assert.equal(has(est("abc", "\x03")), false);
   assert.equal(has(est("abc", "\r")), false);
   assert.equal(has(est("ab", "\x7f")), true);
-  assert.equal(has(est("\x1b[200~line1\nline2\x1b[201~", "\x15")), false);
+  assert.equal(has(est("\x1b[200~line1\nline2\x1b[201~", "\x15")), true, "複数行・貼り付けの Ctrl-U は最後の行だけ: unknown");
+  assert.equal(has(est("a\nb", "\x15")), true, "改行を含む Ctrl-U は unknown");
+  assert.equal(has(est("a\nb", "\x03")), false, "文が在れば Ctrl-C で空");
 });
 
 test("3. 全角・結合文字・複数の key が 1 つの data で届く場合", () => {
@@ -192,10 +174,12 @@ test("3. 全角・結合文字・複数の key が 1 つの data で届く場合
 });
 
 test("3. 分からない操作（矢印・Tab・mouse・Esc 2 回・履歴）は書きかけ在りの側。Enter・Ctrl-U で戻る", () => {
-  for (const k of ["\x1b[A", "\x1b[D", "\t", "\x1b[<0;10;5M", "\x1b\x1b", "\x1bOA"]) {
+  for (const k of ["\x1b[A", "\x1b[B", "\x1b[D", "\x1b[<0;10;5M", "\x1bOA", "\x0b", "\x10", "\x0e", "\x12", "\x19", "\x1b[18~", "\x1bz"]) {
     assert.equal(has(est("a", "\x7f", k)), true, JSON.stringify(k));
   }
-  assert.equal(has(est("\x1b[A", "\x15")), false);
+  assert.equal(has(est("a", "\t")), true, "待機中の Tab は送信か無変化");
+  assert.equal(has(est("a", "\x7f", "\t")), false, "空の Tab は何もしない");
+  assert.equal(has(est("\x1b[A", "\x15")), true, "unknown は Ctrl-U で戻らない");
   assert.equal(has(est("\x1b[A", "\r")), false);
   assert.equal(has(est("a\x7f", "\x1b", "\x1b[I")), false, "Esc 1 回・focus は影響しない");
 });
@@ -244,4 +228,56 @@ test("3. 乱数: 打って消した列は見積りが 0 に戻り、書き残し
     applyDraftInput(st, "\x15");
     assert.equal(has(st), false);
   }
+});
+
+// ---- 実測（codex-cli 0.174.0）に合わせた見積り ----
+test("3. 実測: 許可・選択・質問の画面での key は入力欄を変えない", () => {
+  const st: DraftEstimate = { buf: [], unknown: false };
+  applyDraftInput(st, "abc\x1b[200~paste\x1b[201~\x1b[A", "needs-input");
+  assert.equal(has(st), false);
+  applyDraftInput(st, "x", "idle");
+  applyDraftInput(st, "\x7f\x1b[A\r", "needs-input");
+  assert.deepEqual(st.buf, ["x"]);
+});
+
+test("3. 実測: Tab は実行中なら順番待ち（中断で unknown）。順番待ちの文が記録に出れば消える", () => {
+  const core = createCore({ activityOf: () => "working" });
+  core.register("s");
+  core.attach("s", { input: () => {}, resize: () => {} } as never);
+  core.userInput("s", Buffer.from("abc\t"));
+  assert.equal(core.userDraft("s"), false, "順番待ちに移った");
+  core.noteTurnAborted("s");
+  assert.equal(core.userDraft("s"), true, "中断で入力欄に戻る");
+});
+
+test("3. 実測: turn の開始では戻さない。Enter で送った物が記録に出た時だけ戻す", () => {
+  const core = createCore();
+  core.register("s");
+  core.attach("s", { input: () => {}, resize: () => {} } as never);
+  core.userInput("s", Buffer.from("abc"));
+  assert.equal(core.consumeUserSubmit("s"), false);
+  assert.equal(core.userDraft("s"), true, "center の turn の開始で消えない");
+  core.userInput("s", Buffer.from("\r"));
+  assert.equal(core.consumeUserSubmit("s"), true);
+  assert.equal(core.userDraft("s"), false);
+});
+
+test("3. 実測: 待機中の Tab の後は、利用者の発言が記録に出れば空", () => {
+  const core = createCore();
+  core.register("s");
+  core.attach("s", { input: () => {}, resize: () => {} } as never);
+  core.userInput("s", Buffer.from("abc\t"));
+  assert.equal(core.userDraft("s"), true);
+  assert.equal(core.consumeUserSubmit("s"), true);
+  assert.equal(core.userDraft("s"), false);
+});
+
+test("3. 実測: center の残した文は書きかけとして数え、Ctrl-U（貼り付け扱い）では消えた事にしない", () => {
+  const core = createCore();
+  core.register("s");
+  core.attach("s", { input: () => {}, resize: () => {} } as never);
+  core.markLeftover("s", "notice");
+  assert.equal(core.userDraft("s"), true);
+  core.userInput("s", Buffer.from("\x15"));
+  assert.equal(core.userDraft("s"), true);
 });
