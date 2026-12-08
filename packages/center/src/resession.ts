@@ -95,8 +95,6 @@ interface Late {
   since: number;
   /** 渡した依頼の turn が始まった（依頼の文の user-message を見た）。 */
   prompted: boolean;
-  /** 利用者が取り消した。申告は断る。 */
-  cancelled: boolean;
 }
 
 /** requestSleep の返り値。pending = 引継ぎを頼んだ（眠るのは turn の後。眠った事は events の sleep と session_list の sleeping）。すでに眠っていれば pending = false・sleeping = true。 */
@@ -211,7 +209,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     return l;
   };
   /** 依頼の印を外した後始末: 預かっている依頼の文は渡さずに捨てる。もう渡していたなら、その turn の申告を受ける為に記録する。渡していた（または渡した可能性がある）なら true。 */
-  const settleAsk = (session: string, m: Mark | undefined, byUser = false): boolean => {
+  const settleAsk = (session: string, m: Mark | undefined): boolean => {
     if (!m || m.kind !== "sleep" || m.phase !== "asking" || !m.viaNotice || m.notDelivered || !deps.dropNotice) return false;
     let removed = false;
     try {
@@ -220,7 +218,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       log(`預かった依頼の文を捨てられない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
     }
     if (removed) return false;
-    late.set(session, { since: now(), prompted: false, cancelled: byUser });
+    late.set(session, { since: now(), prompted: false });
     return true;
   };
   const dirReady: { p?: Promise<void> } = {};
@@ -565,7 +563,6 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       // 印が外れた後に、渡した依頼の turn で来た申告は、元の依頼の種類（眠る）で受ける。利用者が取り消していれば断る
       const lt = marks.get(session) === undefined ? lateOf(session) : undefined;
       if (lt?.prompted) {
-        if (lt.cancelled) throw new Error("スリープの依頼は利用者が取り消し済み。引継ぎは受けていない。眠らない。再起動もしない。必要なら利用者が改めてスリープを依頼する");
         marks.set(session, { kind: "sleep", id: "", stored: "memory", phase: "asking", since: now(), prompted: true });
         late.delete(session);
         log(`印が外れた後の依頼の turn の申告を、スリープの引継ぎとして受ける: session=${session}`);

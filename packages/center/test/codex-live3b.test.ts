@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { createCodexEnqueueNotice, DRAFT_IDLE_QUEUE_MS } from "../src/agents/codex/notice.js";
+import { createCodexEnqueueNotice, DRAFT_IDLE_QUEUE_MS, PASTE_CLEAR_KEY, pasteClearKey } from "../src/agents/codex/notice.js";
 import { applyDraftInput, createCore, type DraftEstimate } from "../src/core.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
@@ -72,7 +72,7 @@ test("1. turn が始まらないまま上限を過ぎたら止める（待つの
 });
 
 // ---- 2. 取りやめた時の後始末 ----
-function noticeRig(o: { states: SessionActivity[]; drafts?: boolean[]; afterAbort?: boolean; idleMs?: number }) {
+function noticeRig(o: { states: SessionActivity[]; drafts?: boolean[]; afterAbort?: boolean; idleMs?: number; clearKey?: Buffer | null }) {
   const written: string[] = [];
   const queued: string[] = [];
   const marked: (string | undefined)[] = [];
@@ -88,13 +88,31 @@ function noticeRig(o: { states: SessionActivity[]; drafts?: boolean[]; afterAbor
     draftIdleMs: () => o.idleMs ?? 0,
     write: async (p: SendPlan) => void written.push(...p.steps.map((s) => s.bytes.toString())),
   };
-  const notice = createCodexEnqueueNotice({ runQueue: async (a) => (queued.push(a[a.length - 1]), { code: 0 }), confirm: async () => true, log: () => {}, timeoutMs: 20, sleep: async () => {} });
+  const notice = createCodexEnqueueNotice({ runQueue: async (a) => (queued.push(a[a.length - 1]), { code: 0 }), confirm: async () => true, log: () => {}, timeoutMs: 20, sleep: async () => {}, ...(o.clearKey !== undefined ? { clearKey: o.clearKey } : {}) });
   return { written, queued, marked, run: (route?: "terminal") => notice({ conversationId: "c1", text: "hi\nthere", home, session, ...(route ? { route } : {}) }) };
 }
 
-test("2. 取りやめて待機中のまま・利用者の入力が無ければ、貼った分を Ctrl-C で消す", async () => {
-  // 状態の読み: 送る前=idle, 見直し(1回目)=working（取りやめ）, 読み直し=idle
+test("2. 既定の消す key は無い（本物で未測定）。取りやめたら何も送らず残った文を覚える", async () => {
+  assert.equal(PASTE_CLEAR_KEY, null);
   const r = noticeRig({ states: ["idle", "working", "idle"], drafts: [false, false, false, false, false] });
+  const res = await r.run("terminal");
+  assert.deepEqual(res, { queued: false, reason: "changed-before-enter" });
+  assert.equal(r.written.length, 1, "paste だけ");
+  assert.deepEqual(r.marked, ["hi\nthere"]);
+});
+
+test("2. pasteClearKey は待機中で入力が無い時だけ key を返す", () => {
+  const k = Buffer.from("\x03");
+  assert.equal(pasteClearKey("idle", false, k), k);
+  assert.equal(pasteClearKey("idle", true, k), null);
+  assert.equal(pasteClearKey("working", false, k), null);
+  assert.equal(pasteClearKey("idle", false, null), null);
+  assert.equal(pasteClearKey("idle", false), null);
+});
+
+test("2. key を指定した形では、取りやめて待機中のまま・利用者の入力が無ければ、貼った分をその key で消す", async () => {
+  // 状態の読み: 送る前=idle, 見直し(1回目)=working（取りやめ）, 読み直し=idle
+  const r = noticeRig({ states: ["idle", "working", "idle"], drafts: [false, false, false, false, false], clearKey: Buffer.from("\x03") });
   const res = await r.run("terminal");
   assert.deepEqual(res, { queued: false, reason: "changed-before-enter" });
   assert.deepEqual(r.written.slice(-1), ["\x03"]);
