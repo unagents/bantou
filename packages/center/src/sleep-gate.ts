@@ -462,7 +462,8 @@ export function createSleepGate(opts: {
         } else {
           // 起きている（起こした後に落ちた）か、身代わりを置けない: 今の渡し方で渡す
           const tmp: Slot = { name: r.session, client: null, timer: null, gone: true, waking: false, pending: [], firstConnect: null, releasing: null, persistent: false, awake: false };
-          void deliverAll(tmp, msgs);
+          // unsent と同じ配列を渡すと、渡せた物を unsent から抜く（settled）たびに次の 1 件を飛ばす。写しを渡す
+          void deliverAll(tmp, [...msgs]);
         }
       }
     },
