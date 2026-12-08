@@ -14,6 +14,14 @@ import type { Logger } from "./log.js";
 /** 起動の途中で利用者の返事を待つ画面に止まっている間、端末へ書く依頼（スリープ・リセッション・知らせ）を断る理由。 */
 export const STARTUP_STALL_REASON = "画面への返事が先に要る（起動の途中で、利用者の確認の画面に止まっている）";
 
+/** 起動から上限の時間が過ぎても準備完了も会話の始まりも無い（確認の画面は見つかっていない）間の、同じ依頼を断る理由。端末へは書かない（知らない画面に答えてしまわないため）。 */
+export const STARTUP_STALL_TIMEOUT_REASON = "起動が終わったと確かめられない。端末を開いて確かめてほしい";
+
+/** 印の付いた原因に合う断る理由（確認の画面に当たった = screen、上限の時間 = timeout）。 */
+export function startupStallReason(stall: { cause?: "screen" | "timeout" } | undefined): string {
+  return stall?.cause === "timeout" ? STARTUP_STALL_TIMEOUT_REASON : STARTUP_STALL_REASON;
+}
+
 export type StartupOutcome = "released" | "failed" | "unknown";
 
 export interface StartupRun {

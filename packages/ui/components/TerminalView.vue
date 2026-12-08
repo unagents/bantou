@@ -361,7 +361,7 @@ const link = computed(() => status[props.session]);
       data-testid="terminal-startup-waiting"
     >
       <UIcon name="i-lucide-message-circle-question" class="size-4 shrink-0" />
-      <span class="truncate">起動の途中で、返事を待っています。下の画面に答えると続きます</span>
+      <span class="truncate">起動の途中で止まっています。下の画面を確かめてください</span>
     </div>
     <div ref="host" class="min-h-0 flex-1 overflow-hidden bg-[#020617] p-2" data-testid="terminal" />
   </div>

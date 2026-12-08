@@ -15,7 +15,7 @@ import type { Logger } from "./log.js";
 import type { Core } from "./core.js";
 import type { SessionTokens } from "./session-auth.js";
 import { BANTOU_SERVER_KEY, buildWrapperPrefix, DEFAULT_COLS, DEFAULT_ROWS, encodeInput, encodeResize, encodeStop, parseWrapperLine, resolveWrapperPath, MEMORY_SERVER_KEY } from "./wrapper.js";
-import { STARTUP_STALL_REASON, type StartupOutcome } from "./startup-input.js";
+import { startupStallReason, type StartupOutcome } from "./startup-input.js";
 import type { ReferencePlugins } from "./agents/registry.js";
 import { MCP_KEY_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
@@ -40,6 +40,8 @@ export interface StartupStall {
   at: string;
   /** 部品が screen-block を出していた時のその種類。 */
   block?: string;
+  /** 印の原因。screen = 確認の画面の文に当たった、timeout = 上限の時間が過ぎた（断る理由の文が違う）。 */
+  cause: "screen" | "timeout";
 }
 
 /**
@@ -724,10 +726,10 @@ export function createRemoteControlSupervisor(opts: {
       opts.onStartupStallChange?.(name, snapshot(e));
     };
     /** 印を付ける（準備完了前だけ。確認の画面に当たった時はすぐ、そうでなければ上限の時間が過ぎた時）。 */
-    const setStall = (why: string): void => {
+    const setStall = (why: string, cause: "screen" | "timeout"): void => {
       if (e.gen !== gen || e.child === null || e.status.ready || e.status.startupStall) return;
       stallSeen = true;
-      e.status.startupStall = { at: new Date().toISOString(), ...(e.screenBlock ? { block: e.screenBlock } : {}) };
+      e.status.startupStall = { at: new Date().toISOString(), cause, ...(e.screenBlock ? { block: e.screenBlock } : {}) };
       log(`起動の途中で止まっている（${why}）: project=${name}${e.screenBlock ? ` block=${e.screenBlock}` : ""}`);
       opts.onStartupStallChange?.(name, snapshot(e));
     };
@@ -764,7 +766,7 @@ export function createRemoteControlSupervisor(opts: {
         markReady("event");
         return;
       }
-      setStall(`準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない`);
+      setStall(`準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない`, "timeout");
     }, opts.readyTimeoutMs ?? READY_TIMEOUT_MS);
     stallTimer?.unref();
     /** 直近の非空行（stdout / stderr）。接続前に終了した時の原因表示に使う（例: Workspace not trusted）。 */
@@ -806,7 +808,7 @@ export function createRemoteControlSupervisor(opts: {
           case "screen-block":
             e.screenBlock = ev.kind;
             // 指示の記録・turn が出た後の同じ文（会話の中）では印を付けない
-            if (!promptDeliveredSeen && !hookTurnSeen && !e.firstTurnStarted) setStall("確認の画面");
+            if (!promptDeliveredSeen && !hookTurnSeen && !e.firstTurnStarted) setStall("確認の画面", "screen");
             // 起動してから接続するか指示が送られるまでの間だけ見る（会話の中の同じ文で反応しない）
             if (promptPending() && !connectedSeen) {
               if (!setupScreenSeen) log(`利用者の返事を待つ画面で止まっている（確認の画面）: project=${name}`);
@@ -1219,7 +1221,7 @@ export function createRemoteControlSupervisor(opts: {
         const adapter = e ? adapterOf(e.agent) : undefined;
         const core = opts.wrapper?.core;
         // 確認の画面で止まっている間は、端末へ何も書かない（画面の既定の選択を選んでしまう）。時間では外れない
-        if (e?.status.startupStall) return { queued: false, reason: STARTUP_STALL_REASON };
+        if (e?.status.startupStall) return { queued: false, reason: startupStallReason(e.status.startupStall) };
 
         if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
         const configEnv = { ...rc.env, ...e.project.env };
