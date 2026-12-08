@@ -221,6 +221,8 @@ export interface ScreenReader {
   end?(now: number): AgentEvent[];
   /** 利用者の入力が端末へ届けられた（center 自身の入力は渡らない）。計画の選択を閉じる Esc・Enter を見る部品だけ持つ。 */
   userInput?(data: Buffer, now: number): AgentEvent[];
+  /** 時間で確定する読み手だけ持つ。remote-control が、出力の後に呼ぶ。 */
+  poll?(now: number): AgentEvent[];
   reset(): void;
 }
 

@@ -40,6 +40,8 @@ export const LOGIN_INVALID_CODE_TEXT = "Invalid code";
 export const AUTH_TAIL = 400;
 /** 確認の画面の照合に残す尾（題から末尾の案内まで入る長さ）。 */
 const SETUP_TAIL = 900;
+/** 続きの描画に数える文字（文字か数字。点滅・cursor・罫線だけの出力は数えない） */
+const CONTENT = /[\p{L}\p{N}]/u;
 /** remote-control が有効になった時の表示。字抜けを許して照合する（URL も空白も欠けて描かれ、完全一致では拾えない事が在る）。 */
 export const CONNECTED_TEXT = "/remote-control is active";
 /** CONNECTED_TEXT の照合で許す字抜け。 */
@@ -93,17 +95,33 @@ export function fuzzyIndexOf(hay: string, needle: string, maxDrops: number): num
   return -1;
 }
 
-/** 確認の画面に当たるか（空白を除いた文に対して。題の後に follow の文が順に続いた時だけ。字抜けは許す）。 */
-export function matchesSetupScreen(sh: string, s: SetupScreen): boolean {
+/** 題から最後の follow までの範囲（空白を除いた文の中の位置）。当たらなければ undefined。 */
+function setupScreenSpan(sh: string, s: SetupScreen): { start: number; end: number } | undefined {
   const at = fuzzyIndexOf(sh, s.text, s.drops);
-  if (at < 0) return false;
+  if (at < 0) return undefined;
   let from = at + Math.max(1, s.text.replace(/\s+/g, "").length - s.drops);
   for (const f of s.follow ?? []) {
     const i = fuzzyIndexOf(sh.slice(from), f.text, f.drops);
-    if (i < 0) return false;
+    if (i < 0) return undefined;
     from += i + Math.max(1, f.text.replace(/\s+/g, "").length - f.drops);
   }
-  return true;
+  return { start: at, end: from };
+}
+
+/** 確認の画面に当たるか（空白を除いた文に対して。題の後に follow の文が順に続いた時だけ。字抜けは許す）。 */
+export function matchesSetupScreen(sh: string, s: SetupScreen): boolean {
+  return setupScreenSpan(sh, s) !== undefined;
+}
+
+/** 確認の画面が末尾で終わっているか（settleMs の画面用）。最後の当たりの後ろに maxTrail より多く続いていれば false。 */
+export function endsWithSetupScreen(sh: string, s: SetupScreen): boolean {
+  let off = 0;
+  for (;;) {
+    const m = setupScreenSpan(sh.slice(off), s);
+    if (!m) return false;
+    if (sh.length - (off + m.end) <= (s.maxTrail ?? 0)) return true;
+    off += m.start + 1;
+  }
 }
 
 /** 文言ごとに許す字抜けの数（文言の長さの 2 割程度。短い文言は誤検知を避けて少なく）。 */
@@ -174,6 +192,7 @@ export function createClaudeScreen(opts: { autoConsent: boolean }): ScreenReader
   let consentSent = false;
   let readySent = false;
   let blockOpen = false;
+  let settleAt: number | null = null;
   let lastUrl: string | undefined;
   return {
     feed(chunk, now) {
@@ -190,10 +209,15 @@ export function createClaudeScreen(opts: { autoConsent: boolean }): ScreenReader
       // 利用者の返事を待つ画面
       const sh = (setupTail + text).replace(/\s+/g, "");
       setupTail = sh.slice(-SETUP_TAIL);
-      if (!readySent && SETUP_SCREENS.some((s) => matchesSetupScreen(sh, s))) {
+      if (!readySent && SETUP_SCREENS.some((s) => !s.settleMs && matchesSetupScreen(sh, s))) {
         setupTail = "";
         blockOpen = true;
         out.push({ type: "screen-block", at: now, kind: "trust" });
+      } else if (!readySent) {
+        // 末尾で終わる確認の画面: 当たったら待ちに入る。続きの文字が来たら末尾で判定し直す（空白・点滅・cursor だけの出力は続きに数えない）
+        const settle = SETUP_SCREENS.some((s) => s.settleMs && endsWithSetupScreen(sh, s));
+        if (!settle) settleAt = null;
+        else if (settleAt === null || CONTENT.test(text)) settleAt = now;
       }
       win = (win + text).slice(-TEXT_WINDOW);
       if (opts.autoConsent && !consentSent && win.includes(CONSENT_PROMPT)) {
@@ -218,7 +242,17 @@ export function createClaudeScreen(opts: { autoConsent: boolean }): ScreenReader
       }
       return out;
     },
+    poll(now) {
+      if (readySent || settleAt === null) return [];
+      const ms = Math.max(...SETUP_SCREENS.map((s) => s.settleMs ?? 0));
+      if (now - settleAt < ms) return [];
+      settleAt = null;
+      setupTail = "";
+      blockOpen = true;
+      return [{ type: "screen-block", at: now, kind: "trust" }];
+    },
     reset() {
+      settleAt = null;
       win = authTail = urlTail = setupTail = connectedTail = "";
       consentSent = readySent = blockOpen = false;
       lastUrl = undefined;

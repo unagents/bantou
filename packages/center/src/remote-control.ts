@@ -892,7 +892,23 @@ export function createRemoteControlSupervisor(opts: {
       e.progress?.(events);
       if (forward.length) opts.onAgentEvents?.(name, forward);
     };
-    const feed = (text: string, raw: Buffer): void => onAgentEvents(screen.feed({ raw, text }, Date.now()), "screen");
+    // 時間で確定する読み手（screen.poll）: 文字が来る度に待ち直す（点滅・cursor だけの出力では待ち直さない）。確定まで center は端末に何も書かない
+    let pollTimer: NodeJS.Timeout | null = null;
+    const armPoll = (text: string): void => {
+      if (!screen.poll) return;
+      if (pollTimer && !/[\p{L}\p{N}]/u.test(text)) return;
+      if (pollTimer) clearTimeout(pollTimer);
+      pollTimer = setTimeout(() => {
+        pollTimer = null;
+        if (exitHandled) return;
+        onAgentEvents(screen.poll?.(Date.now()) ?? [], "screen");
+      }, 320);
+      pollTimer.unref();
+    };
+    const feed = (text: string, raw: Buffer): void => {
+      onAgentEvents(screen.feed({ raw, text }, Date.now()), "screen");
+      armPoll(text);
+    };
     // stdin は子の生存中ずっと開けておく（閉じると確認待ちで固まる）。EPIPE は無視する
     child.stdin?.on("error", () => {});
     const attach = (s: Readable | null, parse: boolean): void => {
@@ -1095,6 +1111,8 @@ export function createRemoteControlSupervisor(opts: {
       handleExit(...pendingExit);
     };
     child.on("exit", (code, signal) => {
+      if (pollTimer) clearTimeout(pollTimer);
+      pollTimer = null;
       if (!finish()) return;
       closeTimer = setTimeout(closeLog, CLOSE_WAIT_MS);
       closeTimer.unref();

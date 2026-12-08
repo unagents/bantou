@@ -16,12 +16,24 @@ export interface SetupScreen {
   text: string;
   drops: number;
   follow?: readonly { text: string; drops: number }[];
+  /** 当たった後、続きの描画がこの時間（ms）来なかった時だけ確定する。続きが来たら、末尾で判定し直す。 */
+  settleMs?: number;
+  /** 最後の follow の後ろに許す文字数（空白を除く。`· Esc to exit` など）。これより多く続くなら、会話の引用など別の物。 */
+  maxTrail?: number;
 }
 
 export const SETUP_SCREENS: readonly SetupScreen[] = [
   { text: TRUST_PROMPT_TEXT, drops: TRUST_PROMPT_DROPS },
   { text: "Is this a directory you created or one you trust?", drops: 8 },
   // 続きの会話の持ち主の確認（2.1.339〜。account / organization の両方。題は `This session belongs to another account|organization`）。add-startup-waiting-status
-  // 会話の本文にこの題と同じ文が在る事が在る（描き直しで誤って「返事待ち」になる）ので、選択肢の文と末尾の案内が題の後に続けて出た時だけ当てる
-  { text: "This session belongs to another", drops: 5, follow: [{ text: "Exit Claude Code", drops: 3 }, { text: "Enter to confirm", drops: 3 }] },
+  // 実物の画面は、題の後に `Started as` `Logged in as` の行、選択肢（先頭に ❯）、末尾に `Enter to confirm · Esc to exit` で、その後に何も描かれない。
+  // 会話の本文にこの題と同じ文が在る事が在る（描き直しで誤って「返事待ち」になる）ので、題 → Started as → Exit Claude Code → Enter to confirm が順に出て、
+  // その後に続きの描画が 300 ms 無い時だけ当てる（引用は、描き直しの後に入力欄と status の行が続く）
+  {
+    text: "This session belongs to another",
+    drops: 5,
+    follow: [{ text: "Started as", drops: 2 }, { text: "Exit Claude Code", drops: 3 }, { text: "Enter to confirm", drops: 3 }],
+    settleMs: 300,
+    maxTrail: 24,
+  },
 ];
