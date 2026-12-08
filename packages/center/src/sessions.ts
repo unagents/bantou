@@ -254,6 +254,12 @@ export function createSessionManager(opts: {
   isStandIn?: (name: string) => boolean;
   peerGoneTimeoutMs?: number;
   peerGonePollMs?: number;
+  /** 止める直前に、name の登録宛ての未読を引き取って file に残す（確認はしない）。返す物は deliverKept / unadopt に渡す。省略時は何もしない。投げない。 */
+  takeUnread?: (name: string, to: string) => Promise<unknown[]>;
+  /** 止めた後に、引き取った物を to へ渡す（眠っていれば起こす）。 */
+  deliverKept?: (to: string, taken: unknown[]) => Promise<void>;
+  /** 止めに失敗した時、引き取った物を file から消す。 */
+  undoTaken?: (to: string, taken: unknown[]) => void;
   /** 起動の指示（引数で渡す）と入力の停止の結果の受け手（startup-input）。無ければ 3 つの場面でも指示を渡さず、入力も止めない。 */
   startup?: StartupInput;
   /** restore() が非スリープの session を supervisor.start(resume:true) で起こす直前に呼ぶ: app 再起動後の起動の指示（無ければ undefined = 付けない）。スリープ中・wake・自動再起動・restartFresh・新規では呼ばない。投げたら指示なしで起こす。 */
@@ -1134,10 +1140,13 @@ export function createSessionManager(opts: {
         let swapped = false;
         let added = false;
         stopping(name, true);
+        const taken = wasSleeping ? [] : ((await opts.takeUnread?.(name, newName)) ?? []);
         await supervisor.remove(name).catch((e) => {
+          opts.undoTaken?.(newName, taken);
           stopping(name, false);
           throw e;
         });
+        void opts.deliverKept?.(newName, taken);
         try {
           if (moving) {
             if (doMove) {
@@ -1305,9 +1314,11 @@ export function createSessionManager(opts: {
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         let st: RcStatus;
+        const taken = (await opts.takeUnread?.(name, name)) ?? [];
         try {
           st = await supervisor.stop(name);
         } catch (e) {
+          opts.undoTaken?.(name, taken);
           // 止められなかった（claude が残っているかもしれない）。眠った事にしない: フラグと参照を戻し、身代わりは立てない（フラグと身代わりを食い違わせない）
           stopping(name, false);
           undo();
@@ -1317,7 +1328,8 @@ export function createSessionManager(opts: {
         }
         // 止めた claude の登録が broker から消えてから身代わりを置く（同じ名前を重ねて登録しない。上限つき）
         await waitPeerGone(name);
-        void notifySleep(name, true);
+        await notifySleep(name, true);
+        void opts.deliverKept?.(name, taken);
         opts.events?.publish({ reason: "sleep", name });
         log(`session スリープ: ${name}`);
         return info(st);
@@ -1406,12 +1418,15 @@ export function createSessionManager(opts: {
         // 新しい会話に切り替える前の会話の id（起動に失敗して元の会話へ戻る時に指す）
         const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
         stopping(name, true);
+        const taken = (await opts.takeUnread?.(name, name)) ?? [];
         try {
           await supervisor.stop(name);
         } catch (e) {
+          opts.undoTaken?.(name, taken);
           stopping(name, false);
           throw e;
         }
+        void opts.deliverKept?.(name, taken);
         // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）
         await waitPeerGone(name);
         // 止めてから新しい claude の start までの間の message を身代わりが預かる。最初の登録の試みが済むのを待つ（登録の途中で止めて、broker に残さない）

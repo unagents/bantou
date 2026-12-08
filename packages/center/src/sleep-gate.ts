@@ -6,7 +6,7 @@
  * 届いたら (1) 身代わりを外す (2) session を起こす（新しい会話。眠る時の引継ぎが最初の入力で渡る） (3) 起きた claude の peer が現れるまで待って、届いた message を渡す。
  * 眠っていない session には身代わりを置かない（同名の peer が並ばない）。broker に繋がらない間は定期的に登録をやり直す。
  */
-import type { LinkClient, LinkInbound, PeerMark } from "./server-link.js";
+import type { LinkClient, LinkInbound, PeerMark, TakenMessage } from "./server-link.js";
 import type { Logger } from "./log.js";
 import type { NoticeStore } from "./notice-store.js";
 
@@ -31,6 +31,15 @@ export interface SleepGate {
    * 無い session の file は渡さずに消す。
    */
   restoreStored(): Promise<void>;
+  /**
+   * 止める前に引き取った未読を name へ渡す。file に残し（id で重複を除く）、眠っていれば起こして、起きていれば新しい claude の登録を待って渡す。
+   * deliver=false なら file に残すだけ（center の終了。次の起動の restoreStored が渡す）。
+   */
+  adopt(name: string, msgs: TakenMessage[], o?: { deliver?: boolean; mark?: PeerMark | null }): Promise<void>;
+  /** adopt（deliver:false）で file に残した物を、止めた後に渡す（眠っていれば起こす）。 */
+  deliverKept(name: string, msgs: TakenMessage[], mark?: PeerMark): Promise<void>;
+  /** adopt で file に残した物を消す（止めに失敗し、元の claude が読める時）。 */
+  unadopt(name: string, msgs: TakenMessage[]): void;
   /** 全部の身代わりを外す（center の終了）。 */
   close(): Promise<void>;
   /** 今身代わりを置いている（置こうとしている）session の名前。 */
@@ -98,7 +107,7 @@ export function createSleepGate(opts: {
 
   /** file から戻した message の、渡す文（受けた時に整形した物）。 */
   const restoredText = new WeakMap<LinkInbound, string>();
-  const textOf = (m: LinkInbound): string => restoredText.get(m) ?? `[スリープ中に届いた message。送り手: ${m.from_name}] ${m.text}`;
+  const textOf = (m: LinkInbound): string => restoredText.get(m) ?? `[session が止まっている間に届いた message。送り手: ${m.from_name}] ${m.text}`;
 
   /** 受けたがまだ渡していない message（session ごと）。file と同じ内容。 */
   const unsent = new Map<string, LinkInbound[]>();
@@ -147,6 +156,7 @@ export function createSleepGate(opts: {
         const r = await opts.deliver(slot.name, textOf(m), mark);
         if (r.ok) {
           settled(slot.name, m);
+          log(`message を渡した: session=${slot.name} id=${(m as { msgId?: number }).msgId ?? "-"}`);
           break;
         }
         last = r.reason ?? "";
@@ -249,7 +259,56 @@ export function createSleepGate(opts: {
     log(`身代わり peer を登録: session=${slot.name} peer=${client.peer?.id ?? "?"}`);
   };
 
+  /** 渡した・引き取った message の id（同じ物を 2 度渡さない。session ごと）。 */
+  const seenIds = new Map<string, Set<number>>();
+  const fresh = (name: string, msgs: TakenMessage[]): LinkInbound[] => {
+    const seen = seenIds.get(name) ?? new Set<number>();
+    seenIds.set(name, seen);
+    const out: LinkInbound[] = [];
+    for (const m of msgs) {
+      if (seen.has(m.id)) continue;
+      seen.add(m.id);
+      out.push({ from_name: m.from_name, text: m.text, msgId: m.id } as LinkInbound);
+    }
+    return out;
+  };
+
   const gate: SleepGate = {
+    async adopt(name, msgs, o) {
+      const list = fresh(name, msgs);
+      if (list.length === 0 || closed) return;
+      const cur = unsent.get(name) ?? [];
+      cur.push(...list);
+      unsent.set(name, cur);
+      saveUnsent(name);
+      log(`止める前に未読を引き取った: session=${name} ids=${list.map((m) => (m as { msgId?: number }).msgId).join(",")}`);
+      if (o?.deliver === false) return;
+      await gate.deliverKept(name, msgs, o?.mark ?? undefined);
+    },
+    async deliverKept(name, msgs, mark) {
+      const ids = new Set(msgs.map((m) => m.id));
+      const list = (unsent.get(name) ?? []).filter((m) => ids.has((m as { msgId?: number }).msgId ?? -1));
+      if (list.length === 0 || closed) return;
+      const slot = slots.get(name);
+      if (slot && !slot.persistent && !slot.gone) {
+        slot.pending.push(...list);
+        kick(slot);
+        return;
+      }
+      const tmp: Slot = { name, client: null, timer: null, gone: true, waking: false, pending: [], firstConnect: null, releasing: null, persistent: false, awake: false };
+      void deliverAll(tmp, list, mark);
+    },
+    unadopt(name, msgs) {
+      const ids = new Set(msgs.map((m) => m.id));
+      const list = unsent.get(name);
+      if (!list) return;
+      unsent.set(
+        name,
+        list.filter((m) => !ids.has((m as { msgId?: number }).msgId ?? -1)),
+      );
+      for (const id of ids) seenIds.get(name)?.delete(id);
+      saveUnsent(name);
+    },
     sync(name, sleeping, o) {
       const cur = slots.get(name);
       if (o?.persistent) {

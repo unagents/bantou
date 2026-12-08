@@ -1,5 +1,5 @@
 import { hostname } from "node:os";
-import { createMessengerClient, loadConfig as loadMessengerConfig } from "@unagents/messenger-client";
+import { createBrokerClient, createMessengerClient, loadConfig as loadMessengerConfig, resolveBroker } from "@unagents/messenger-client";
 import type { ClientConfig } from "@unagents/messenger-client";
 import { MESSENGER_PROTOCOL, parseCenterInfoRequest, parseServerInfoReply } from "@agent-hand/bantou-protocol";
 import type { AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, RejectMessage, SchemaDiscovery, ServerInfoMessage, StopMessage } from "@agent-hand/bantou-protocol";
@@ -50,6 +50,16 @@ export interface PeerMark {
   exclude: ReadonlySet<string>;
   since?: string;
 }
+
+/** takeUnread が引き取った message（本文は log に出さない）。 */
+export interface TakenMessage {
+  id: number;
+  from_name: string;
+  text: string;
+}
+
+/** broker の POST（テストで差し替える）。 */
+export type BrokerPost = (path: string, body: unknown, timeoutMs: number) => Promise<unknown>;
 
 /** link が使う messenger client の最小形（テストで偽物に差し替える）。 */
 export interface LinkClient {
@@ -123,6 +133,11 @@ export interface ServerLink {
   bridgeLegacy(): Promise<void>;
   /** 起床の直前に控える印（失敗は null）。 */
   peerMarkOf(name: string): Promise<PeerMark | null>;
+  /**
+   * name の名前の登録（全部。自分は除く）宛ての未確認の message を、確認（ack）せずに読む（/poll-messages と /get-buffered-messages）。
+   * 止める直前に呼び、止めに失敗しても元の claude が check_messages で読めるようにする。上限（timeoutMs）・失敗は空を返す（投げない）。
+   */
+  takeUnread(name: string, timeoutMs?: number): Promise<TakenMessage[]>;
   /** name の名前の peer（自分は除く）が broker に登録されているか。未接続・列挙に非対応・失敗は null（投げない）。 */
   hasPeer(name: string): Promise<boolean | null>;
   close(): Promise<void>;
@@ -210,6 +225,8 @@ export function createServerLink(opts: {
   clientFactory?: (name: string) => LinkClient;
   /** 組の server の版（x.y.z）。移行の橋が 1.x の server へ指示する版。省略すると橋は送らない。 */
   bridgeVersion?: string;
+  /** broker への直接の POST（省略時は実 broker。テスト用に差し替える）。 */
+  brokerPost?: BrokerPost;
   /** config の brokerUrl（在れば discovery を使わずそれに繋ぐ）。clientFactory が無い時だけ効く。 */
   brokerUrl?: string;
   /** 繋ぎ直す間隔（既定 30 秒。テスト用）。 */
@@ -226,6 +243,17 @@ export function createServerLink(opts: {
   /** 橋を送った peer の id（center の起動中は覚える。1 つの peer に 1 回だけ）。 */
   const bridged = new Set<string>();
   const bridgedNames = new Set<string>();
+
+  let brokerUrlCache: string | undefined;
+  const post: BrokerPost =
+    opts.brokerPost ??
+    (async (path, body, ms) => {
+      const cfg = opts.brokerUrl !== undefined ? { ...loadMessengerConfig(process.env), host: "", discoveryEnabled: false } : loadMessengerConfig(process.env);
+      const bc = createBrokerClient(cfg.token);
+      if (!brokerUrlCache) brokerUrlCache = opts.brokerUrl ?? (await resolveBroker(cfg, bc, () => {}, undefined)).url;
+      bc.setUrl(brokerUrlCache);
+      return bc.post(path as "/poll-messages", body as { id: string }, { timeoutMs: ms });
+    });
 
   let centerInfoRequested: ((from: string) => void) | undefined;
 
@@ -357,6 +385,32 @@ export function createServerLink(opts: {
         return { exclude: new Set(all.filter((p) => p.name === peerName).map((p) => p.id)), ...(since ? { since } : {}) };
       } catch {
         return null;
+      }
+    },
+    async takeUnread(peerName, timeoutMs = 1_500) {
+      const work = (async (): Promise<TakenMessage[]> => {
+        const c = clientOrThrow();
+        if (!c.listPeers) return [];
+        const own = c.peer?.id ?? null;
+        const ids = (await c.listPeers("all")).filter((p) => p.name === peerName && p.id !== own).map((p) => p.id);
+        const seen = new Map<number, TakenMessage>();
+        for (const id of ids) {
+          for (const route of ["/poll-messages", "/get-buffered-messages"]) {
+            const r = (await post(route, { id }, timeoutMs)) as { messages?: { id: number; from_name: string; text: string; mode?: string }[] } | undefined;
+            for (const m of r?.messages ?? []) if (m.mode !== "ping" && !seen.has(m.id)) seen.set(m.id, { id: m.id, from_name: m.from_name, text: m.text });
+          }
+        }
+        return [...seen.values()];
+      })();
+      let t: NodeJS.Timeout | undefined;
+      try {
+        return await Promise.race([work, new Promise<TakenMessage[]>((_, rej) => (t = setTimeout(() => rej(new Error("時間切れ")), timeoutMs)))]);
+      } catch (e) {
+        log(`未読の引き取りに失敗（停止は進める）: name=${peerName} ${e instanceof Error ? e.message : String(e)}`);
+        work.catch(() => {});
+        return [];
+      } finally {
+        clearTimeout(t);
       }
     },
     async hasPeer(peerName) {

@@ -48,6 +48,7 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
+import type { TakenMessage } from "./server-link.js";
 import { createProcessStandInClient } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
@@ -226,6 +227,14 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     onSleepChange: (name, sleeping) => standIn.onSleepChange(name, sleeping),
     // 止めた claude の古い登録が broker から消えたか（sleep・restartFresh の後、身代わり・新しい claude の登録の前に待つ）
     peerPresent: (name) => link.hasPeer(capSessionName(name)),
+    // 止める直前の未読を引き取って file に残し、止めた後に次の claude へ渡す（broker は登録が外れると未確認の message を消す）
+    takeUnread: async (name, to) => {
+      const msgs = await link.takeUnread(capSessionName(name));
+      await sleepGate.adopt(to, msgs, { deliver: false });
+      return msgs;
+    },
+    deliverKept: (to, taken) => sleepGate.deliverKept(to, taken as TakenMessage[]),
+    undoTaken: (to, taken) => sleepGate.unadopt(to, taken as TakenMessage[]),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
     wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
     log,
@@ -361,6 +370,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     try {
       // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
       remotes.close();
+      await Promise.all(sessions.list().filter((x) => !x.sleeping).map(async (x) => sleepGate.adopt(x.name, await link.takeUnread(capSessionName(x.name), 1_000), { deliver: false }).catch(() => {})));
       coordChild?.stop();
       claudeUsage.stop();
       memoryEvents.close();
