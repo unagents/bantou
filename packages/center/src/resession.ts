@@ -84,6 +84,19 @@ interface Mark {
   prompted?: boolean;
   /** asking の期限の timer（印が外れた時・session の削除時に止める）。 */
   timer?: ReturnType<typeof setTimeout>;
+  /** 依頼の文を知らせの道（notify）で入れた。 */
+  viaNotice?: boolean;
+  /** 知らせの道が依頼の文を渡さずに外した（onDropped）。もう会話に入らない。 */
+  notDelivered?: boolean;
+}
+
+/** 印が外れた後も、依頼の文を codex へ渡してしまった時の記録（その turn の session_resession を、依頼の種類で受ける）。 */
+interface Late {
+  since: number;
+  /** 渡した依頼の turn が始まった（依頼の文の user-message を見た）。 */
+  prompted: boolean;
+  /** 利用者が取り消した。申告は断る。 */
+  cancelled: boolean;
 }
 
 /** requestSleep の返り値。pending = 引継ぎを頼んだ（眠るのは turn の後。眠った事は events の sleep と session_list の sleeping）。すでに眠っていれば pending = false・sleeping = true。 */
@@ -112,6 +125,8 @@ export interface Resessioner {
   onEvents(session: string, events: readonly AgentEvent[]): void;
   /** リセッション待ちか（休止の判定などが見る）。 */
   pending(session: string): boolean;
+  /** 利用者がスリープの依頼を取り消した: 印を外し、預かっている依頼の文は捨てる。すでに渡した依頼の turn の session_resession は断る（眠らせない・再起動しない）。印が在れば true。 */
+  cancel(session: string): boolean;
   /** session が削除された時に呼ぶ: その session の印（sleep の印・取り消し記録）と期限の timer を消す。以後その session へ sleepFailed を出さない。 */
   forget(session: string): void;
   /** 保存した引継ぎの記録（file に保存した時だけ。memory に保存した時は無い）。無ければ undefined。 */
@@ -141,6 +156,8 @@ export interface ResessionDeps {
   core: { push: (name: string, data: Buffer) => unknown; input: (name: string, data: Buffer) => boolean };
   /** 部品が messenger を身代わりで受ける session に、center の知らせを会話へ入れる（stand-in-bridge.notify）。入れたら true。端末へは書かない。 */
   notify?: (session: string, text: string, o?: { ttlMs?: number; onDropped?: (reason: string) => void }) => boolean;
+  /** 渡せずに預かっている依頼の文を、渡さずに捨てる（stand-in-bridge.dropTransient）。捨てた（まだ held だった）なら true。false = すでに渡した。省略時は渡した物と見ない。 */
+  dropNotice?: (session: string) => boolean;
   /** 引継ぎを受け取って止めに掛かった間（true）。取り消し・終わりで false。この間は知らせを渡さない（stand-in の session だけ意味がある）。 */
   onStopping?: (session: string, stopping: boolean) => void;
   /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
@@ -185,6 +202,29 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   const records = new Map<string, HandoffRecord>();
   /** 期限切れで asking を外した session（その後の最初の session_resession は、取り消し済みとして断る）。次の requestSleep・UserPromptSubmit・session の削除で消す。 */
   const cancelled = new Set<string>();
+  /** 依頼の文を渡した後に印が外れた session（依頼の turn が終わるまで、session_resession を眠る依頼として受ける）。 */
+  const late = new Map<string, Late>();
+  const lateOf = (session: string): Late | undefined => {
+    const l = late.get(session);
+    if (l && !l.prompted && now() - l.since > 2 * ASKING_STALE_MS) {
+      late.delete(session);
+      return undefined;
+    }
+    return l;
+  };
+  /** 依頼の印を外した後始末: 預かっている依頼の文は渡さずに捨てる。もう渡していたなら、その turn の申告を受ける為に記録する。渡していた（または渡した可能性がある）なら true。 */
+  const settleAsk = (session: string, m: Mark | undefined, byUser = false): boolean => {
+    if (!m || m.kind !== "sleep" || m.phase !== "asking" || !m.viaNotice || m.notDelivered || !deps.dropNotice) return false;
+    let removed = false;
+    try {
+      removed = deps.dropNotice(session);
+    } catch (e) {
+      log(`預かった依頼の文を捨てられない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+    }
+    if (removed) return false;
+    late.set(session, { since: now(), prompted: false, cancelled: byUser });
+    return true;
+  };
   const dirReady: { p?: Promise<void> } = {};
 
   /** 印を外す（期限の timer も止める）。 */
@@ -255,7 +295,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     const m = marks.get(session);
     if (!m || m.kind !== "sleep" || m.phase !== "asking" || !isStale(m)) return false;
     dropMark(session);
-    cancelled.add(session);
+    if (!settleAsk(session, m)) cancelled.add(session);
     log(`スリープの依頼が期限切れ（依頼の turn が始まらないまま ${ASKING_STALE_MS / 60_000} 分）: session=${session}`);
     notifyFailed(session, "依頼が session に届かず、5 分経ったので取り消した");
     return true;
@@ -384,11 +424,13 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     try {
       const askText = sleepAskText(wordingFor(deps.info(session)?.agent));
       // 身代わりが messenger を受ける部品: 知らせと同じ道（enqueueNotice）で会話へ入れる。画面の選択・書きかけに触れない
+      mark.viaNotice = true;
       if (deps.info(session)?.capabilities?.messenger === "stand-in" && deps.notify?.(session, askText, {
         ttlMs: ASKING_STALE_MS,
         // 渡せない理由が利用者の動き待ち（書きかけ・選択・許可）、または上限を過ぎた: 時間切れまで黙らず、すぐ理由を返して印を外す
         onDropped: (reason) => {
           if (marks.get(session) !== mark || mark.prompted) return;
+          mark.notDelivered = true;
           dropMark(session);
           notifyFailed(session, `依頼の文を会話へ入れられなかった（${reason}）`);
         },
@@ -396,6 +438,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         log(`スリープの引継ぎを頼んだ（知らせの道）: session=${session}`);
         return;
       }
+      mark.viaNotice = false;
       await pasteInput(session, askText);
       log(`スリープの引継ぎを頼んだ: session=${session}`);
     } catch (e) {
@@ -413,6 +456,12 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       // 利用者の入力が来たら取り消し記録は役目を終える（期限切れの asking の遅れた turn は、この入力の前に外している）
       if (userPrompt) cancelled.delete(session);
       expireAsking(session);
+      // 印が外れた後に、渡してしまった依頼の turn（その文の user-message で始まり、turn の終わりで閉じる）
+      const l = lateOf(session);
+      if (l) {
+        if (ev.type === "user-message" && ev.text.includes(SLEEP_ASK_MARK)) l.prompted = true;
+        else if (stop && l.prompted) late.delete(session);
+      }
       const mark = marks.get(session);
       // test の center だけ（SMOKE_TRACE）: 依頼の印がある間に届いた turn の事象を、時刻つきで残す（本文は出さない）
       if (process.env.SMOKE_TRACE && mark && ["turn-started", "user-message", "turn-ended", "idle"].includes(ev.type)) {
@@ -426,6 +475,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         if (userPrompt && ours) mark.prompted = true;
         else if (stop && mark.prompted) {
           dropMark(session);
+          settleAsk(session, mark);
           log(`スリープの依頼が流れた（引継ぎを渡さず turn が終わった）: session=${session}`);
           notifyFailed(session, "依頼が流れた（agent が引継ぎを渡さずに turn を終えた）");
         }
@@ -453,6 +503,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   return {
     async requestSleep(session, sleepOpts) {
       cancelled.delete(session);
+      late.delete(session);
       const s = deps.info(session);
       // 未定義・config 由来・すでに眠っている session は、今までの扱い（sleep が拒否する / 何もしない）に任せる。引継ぎは頼まない
       if (!s || s.source !== "session" || s.sleeping) {
@@ -513,6 +564,14 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       expireAsking(session);
       // 期限切れで外した後の遅れた呼びは、restart の印にせず断る（最初の 1 回だけ。断ったら記録は消える）
       if (cancelled.delete(session)) throw new Error("スリープの依頼は期限切れで取り消し済み（5 分経った）。引継ぎは受けていない。眠らない。再起動もしない。必要なら利用者が改めてスリープを依頼する");
+      // 印が外れた後に、渡した依頼の turn で来た申告は、元の依頼の種類（眠る）で受ける。利用者が取り消していれば断る
+      const lt = marks.get(session) === undefined ? lateOf(session) : undefined;
+      if (lt?.prompted) {
+        if (lt.cancelled) throw new Error("スリープの依頼は利用者が取り消し済み。引継ぎは受けていない。眠らない。再起動もしない。必要なら利用者が改めてスリープを依頼する");
+        marks.set(session, { kind: "sleep", id: "", stored: "memory", phase: "asking", since: now(), prompted: true });
+        late.delete(session);
+        log(`印が外れた後の依頼の turn の申告を、スリープの引継ぎとして受ける: session=${session}`);
+      }
       const cur = marks.get(session);
       // スリープの引継ぎを頼んでいる間（asking）の呼びは、眠らせる為の引継ぎとして受ける。それ以外で印があれば途中
       const asking = cur?.kind === "sleep" && cur.phase === "asking" ? cur : undefined;
@@ -567,8 +626,22 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       for (const ev of events) onEvent(session, ev);
     },
 
-    forget(session) {
+    cancel(session) {
+      const m = marks.get(session);
+      const l = lateOf(session);
+      if (l) l.cancelled = true;
+      if (!m || m.kind !== "sleep" || m.phase !== "asking") return l !== undefined;
       dropMark(session);
+      settleAsk(session, m, true);
+      log(`スリープの依頼を利用者が取り消した: session=${session}`);
+      return true;
+    },
+
+    forget(session) {
+      const m = marks.get(session);
+      dropMark(session);
+      settleAsk(session, m);
+      late.delete(session);
       cancelled.delete(session);
     },
 

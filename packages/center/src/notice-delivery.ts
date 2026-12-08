@@ -109,6 +109,8 @@ export interface NoticeDelivery {
    * 利用者が動かないと満ちない物（書きかけ・選択・許可）や ttlMs の超過は、渡さずに外して onDropped へ理由を返す。
    */
   submit(session: string, m: InboundNotice, o?: { transient?: boolean; ttlMs?: number; onDropped?: (reason: string) => void }): void;
+  /** 渡せずに預かっている依頼の文（transient・held）を、渡さずに捨てる（onDropped は呼ばない）。捨てた物が在れば true。 */
+  dropTransient(session: string): boolean;
   /** 記録を確かめて confirmed を外す（眠った後に呼ぶ）。 */
   settle(session: string): Promise<void>;
   rename(from: string, to: string): void;
@@ -427,6 +429,16 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       save(session);
       arm(session);
       void run(session);
+    },
+    dropTransient(session) {
+      const s = slots.get(session);
+      if (!s) return false;
+      const gone = s.units.filter((u) => u.transient && u.status === "held");
+      if (gone.length === 0) return false;
+      s.units = s.units.filter((u) => !gone.includes(u));
+      log(`依頼の文を渡さずに捨てる: session=${session}`);
+      save(session);
+      return true;
     },
     async settle(session) {
       await run(session);

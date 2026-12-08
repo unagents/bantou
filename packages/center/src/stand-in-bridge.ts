@@ -29,6 +29,8 @@ export interface StandInBridge {
   restoreStored(): void;
   /** 承認の知らせ直しなど、center 自身の知らせを会話へ入れる。stand-in の session なら true（入れる。貼らない）。 */
   notify(name: string, text: string, o?: { transient?: boolean; ttlMs?: number; onDropped?: (reason: string) => void }): boolean;
+  /** 渡せずに預かっている依頼の文を渡さずに捨てる。捨てたら true。 */
+  dropTransient(name: string): boolean;
   isStandIn(name: string): boolean;
   delivery: NoticeDelivery;
 }
@@ -125,6 +127,7 @@ export function createStandInBridge(deps: {
       if (!deps.isStandIn(name) || !delivery.hasUnits(name)) return;
       void delivery.poke(name).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
     },
+    dropTransient: (name) => delivery.dropTransient(name),
     notify(name, text, o) {
       if (!deps.isStandIn(name)) return false;
       delivery.submit(name, { from: "bantou", text }, o);

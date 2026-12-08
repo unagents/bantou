@@ -522,6 +522,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     notifySleepFailed: (n, reason) => void failures.push(`${n}:${reason}`),
     ...(over.firstInputSuffix ? { firstInputSuffix: over.firstInputSuffix } : {}),
     ...(over.notify ? { notify: over.notify } : {}),
+    ...(over.dropNotice ? { dropNotice: over.dropNotice } : {}),
   });
   return { res, state, logs, inputs, saves, failures, startups, restarts: () => restarts };
 }
@@ -1744,4 +1745,96 @@ test("stand-in: 状態不明・起動中・入力待ちは理由を添えて断�
     assert.deepEqual(u.inputs, []);
     assert.equal(notices.length, 0);
   }
+});
+
+// ---- codex（stand-in）: 印が外れた後の依頼の文（held は捨てる・handed は元の依頼の種類で受ける） ----
+
+const ASK_TEXT = "[bantou] スリープの依頼。引継ぎを渡す";
+/** held = 依頼の文がまだ渡っていない（捨てられる）。handed にすると、捨てる口は false を返す（もう渡した）。 */
+function standInUnit(opts: { handed: boolean }) {
+  const dropped: string[] = [];
+  const notices: string[] = [];
+  const u = idleUnit({
+    info: { capabilities: { messenger: "stand-in" } as never, agent: "codex" } as never,
+    notify: (_s: string, t: string) => (notices.push(t), true),
+    dropNotice: (s: string) => (dropped.push(s), !opts.handed),
+  });
+  return { ...u, dropped, notices };
+}
+const askTurn = (u: ReturnType<typeof standInUnit>, at: number) => u.res.onEvents("pm1", [{ type: "turn-started", at }, { type: "user-message", at: at + 1, text: ASK_TEXT }]);
+const endTurn = (u: ReturnType<typeof standInUnit>, at: number) => u.res.onEvents("pm1", [{ type: "turn-ended", at, outcome: "complete", lastMessage: null }]);
+
+test("stand-in 流れた（held のまま）: 印が外れる時に預かった依頼の文を渡さず捨てる。その後の自分からの session_resession はリセッション", async () => {
+  const u = standInUnit({ handed: false });
+  await u.res.requestSleep("pm1");
+  askTurn(u, 1);
+  endTurn(u, 3);
+  assert.deepEqual(u.dropped, ["pm1"], "依頼の文を捨てる口を呼ぶ");
+  assert.equal(u.res.pending("pm1"), false);
+  await u.res.request("pm1", HANDOFF);
+  endTurn(u, 5);
+  await until(() => u.restarts() === 1);
+});
+
+test("stand-in 流れた（handed）: 依頼の文は渡った後。印が外れても、その turn の session_resession は眠る依頼として受ける（再起動しない）", async () => {
+  const slept: string[] = [];
+  const dropped: string[] = [];
+  const u = idleUnit({
+    info: { capabilities: { messenger: "stand-in" } as never, agent: "codex" } as never,
+    notify: () => true,
+    dropNotice: (s: string) => (dropped.push(s), false),
+    sleepNow: async (s: string) => void slept.push(s),
+  });
+  await u.res.requestSleep("pm1");
+  u.state.clock += ASKING_STALE_MS + 5000; // 時間切れ（依頼の turn はまだ始まっていない）
+  u.res.onEvents("pm1", []);
+  assert.equal(u.res.pending("pm1"), false, "時間切れで印は外れる");
+  assert.deepEqual(dropped, ["pm1"]);
+  // 渡した依頼の turn が始まる。agent が引継ぎを渡す
+  u.res.onEvents("pm1", [{ type: "turn-started", at: 1 }, { type: "user-message", at: 2, text: ASK_TEXT }]);
+  const r = await u.res.request("pm1", HANDOFF);
+  assert.equal(r.accepted, true);
+  assert.match(r.restart, /眠らせる/);
+  u.res.onEvents("pm1", [{ type: "turn-ended", at: 4, outcome: "complete", lastMessage: null }]);
+  await until(() => slept.length === 1);
+  assert.equal(u.restarts(), 0, "リセッションとして再起動しない");
+});
+
+test("stand-in 利用者が取り消す（handed）: 渡した依頼の turn の session_resession は、理由つきで断る。眠らせない・再起動しない", async () => {
+  const slept: string[] = [];
+  const u = idleUnit({
+    info: { capabilities: { messenger: "stand-in" } as never, agent: "codex" } as never,
+    notify: () => true,
+    dropNotice: () => false,
+    sleepNow: async (s: string) => void slept.push(s),
+  });
+  await u.res.requestSleep("pm1");
+  assert.equal(u.res.cancel("pm1"), true);
+  assert.equal(u.res.pending("pm1"), false);
+  u.res.onEvents("pm1", [{ type: "turn-started", at: 1 }, { type: "user-message", at: 2, text: ASK_TEXT }]);
+  await assert.rejects(u.res.request("pm1", HANDOFF), /取り消し済み.*眠らない.*再起動もしない/);
+  u.res.onEvents("pm1", [{ type: "turn-ended", at: 4, outcome: "complete", lastMessage: null }]);
+  await sleep(20);
+  assert.equal(slept.length, 0);
+  assert.equal(u.restarts(), 0);
+  assert.equal(u.saves.length, 0, "引継ぎを保存しない");
+});
+
+test("stand-in 自分から呼ぶ（handed の後でも）: 依頼の turn でない session_resession は、今のまま（リセッション）", async () => {
+  const slept: string[] = [];
+  const u = idleUnit({
+    info: { capabilities: { messenger: "stand-in" } as never, agent: "codex" } as never,
+    notify: () => true,
+    dropNotice: () => false,
+    sleepNow: async (s: string) => void slept.push(s),
+  });
+  await u.res.requestSleep("pm1");
+  u.state.clock += ASKING_STALE_MS + 5000;
+  u.res.onEvents("pm1", []);
+  // 依頼の turn は始まっていない。別の turn（利用者の発言）で agent が自分から呼ぶ
+  u.res.onEvents("pm1", [{ type: "turn-started", at: 1 }, { type: "user-message", at: 2, text: "これを直して" }]);
+  await u.res.request("pm1", HANDOFF);
+  u.res.onEvents("pm1", [{ type: "turn-ended", at: 4, outcome: "complete", lastMessage: null }]);
+  await until(() => u.restarts() === 1);
+  assert.equal(slept.length, 0);
 });
