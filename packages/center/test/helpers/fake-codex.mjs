@@ -6,6 +6,35 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const argv = process.argv.slice(2);
+// `__turn <file> <turnId> <thread> <text> <userMs> <doneMs>`（queue が離して起こす）: 知らせの turn。text が session_resession の依頼なら、bantou の MCP の道具を実際に呼んでから終わる
+if (argv[0] === "__turn") {
+  const [, f, turn, thread, text, userMsS, doneMsS] = argv;
+  const at = () => new Date().toISOString();
+  const line = (type, payload) => `${JSON.stringify({ timestamp: at(), type, payload })}\n`;
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+  const home = process.env.CODEX_HOME ?? "";
+  appendFileSync(f, line("event_msg", { type: "task_started", turn_id: turn, root_turn_id: turn, started_at: Math.floor(Date.now() / 1000), model_context_window: 258400, collaboration_mode_kind: "default" }));
+  await sleepMs(Number(userMsS));
+  appendFileSync(f, line("event_msg", { type: "item_completed", thread_id: thread, turn_id: turn, item: { type: "UserMessage", id: `${turn}-u`, content: [{ type: "text", text, text_elements: [] }] } }));
+  let answer = "ok";
+  try {
+    const mcp = JSON.parse(readFileSync(join(home, "fake-bantou-mcp.json"), "utf8"));
+    let handoff = "fake handoff";
+    try {
+      handoff = readFileSync(join(home, "fake-handoff.txt"), "utf8");
+    } catch {}
+    const { callResession } = await import("./fake-resession-call.mjs");
+    const r = await callResession(mcp.url, mcp.headers, handoff);
+    answer = r.isError ? `resession error: ${r.text}` : "眠る";
+    appendFileSync(join(home, "fake-resession.log"), `${JSON.stringify({ isError: r.isError, text: r.text })}\n`);
+  } catch (e) {
+    answer = `resession exception: ${e instanceof Error ? e.message : String(e)}`;
+    appendFileSync(join(home, "fake-resession.log"), `${JSON.stringify({ exception: answer })}\n`);
+  }
+  await sleepMs(Math.max(50, Number(doneMsS) - Number(userMsS)));
+  appendFileSync(f, line("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: answer }));
+  process.exit(0);
+}
 if (argv.includes("--version")) {
   process.stdout.write(`codex-cli ${process.env.FAKE_CODEX_VERSION ?? "0.174.0"}\n`);
   process.exit(0);
@@ -44,6 +73,11 @@ if (argv[0] === "queue") {
       const done = line("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: "ok" });
       const userMs = Number(qenv("FAKE_CODEX_QUEUE_USER_MS") ?? 200);
       const doneMs = Math.max(userMs + 50, Number(qenv("FAKE_CODEX_QUEUE_TURN_MS") ?? 300));
+      if (text.includes("session_resession")) {
+        const t = spawn(process.execPath, [fileURLToPath(import.meta.url), "__turn", f, turn, thread, text, String(userMs), String(doneMs)], { detached: true, stdio: "ignore" });
+        t.unref();
+        process.exit(0);
+      }
       const code = `const fs=require("fs");setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(userLine)}),${userMs});setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}),${doneMs})`;
       const child = spawn(process.execPath, ["-e", code], { detached: true, stdio: "ignore" });
       child.unref();
@@ -64,12 +98,14 @@ for (let i = 0; i < argv.length - 1; i++) {
   const url = new RegExp(`url=${str}`).exec(v)?.[1];
   if (!url) continue;
   const headers = {};
+  const isBantou = argv[i + 1].startsWith("mcp_servers.bantou=");
   const bearer = new RegExp(`bearer_token_env_var=${str}`).exec(v)?.[1];
   if (bearer) headers.authorization = `Bearer ${process.env[bearer]}`;
   const eh = /env_http_headers=\{([^}]*)\}/.exec(v)?.[1] ?? "";
   for (const m of eh.matchAll(new RegExp(`${str}=${str}`, "g"))) headers[m[1]] = process.env[m[2]] ?? "";
   const hh = /[^_]http_headers=\{([^}]*)\}/.exec(v)?.[1] ?? "";
   for (const m of hh.matchAll(new RegExp(`${str}=${str}`, "g"))) headers[m[1]] = m[2];
+  if (isBantou && process.env.CODEX_HOME) writeFileSync(join(process.env.CODEX_HOME, "fake-bantou-mcp.json"), JSON.stringify({ url, headers }));
   await fetch(url, { method: "POST", headers, body: "{}" }).catch(() => {});
 }
 
