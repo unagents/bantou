@@ -16,49 +16,71 @@ import { brokerOptions, type LinkClient, type LinkInbound, type LinkPeer } from 
 import type { Logger } from "./log.js";
 import { selfCommand } from "./status-line.js";
 import type { NoticeStore } from "./notice-store.js";
-import { messengerRecordId, type StoredRecord } from "./sleep-gate.js";
+import type { StoredRecord } from "./sleep-gate.js";
+import { keyHash, messageKey } from "./message-key.js";
 
 export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name> [--broker-url <url>] [--spool-dir <dir>]";
 
 /**
- * 身代わりが受けた message の控え（spool）。子は stdout に出す前に、message 1 件を 1 file（<id>.json、0600）に残す。
+ * 身代わりが受けた message の控え（spool）。子は stdout に出す前に、message 1 件を 1 file（k-<鍵の hash>.json、0600）に残す。
+ * file 名は id でなく鍵（id・送り手の id・時刻・本文。message-key.ts）: broker が起き直して id を振り直しても、まだ渡していない前の控えを上書きしない。
+ * 途中の版が書いた <id>.json も読む（鍵は中身から作る）。
  * 親（center）は自分の預かりに残し終えてから、その file を消す。center が残す前に落ちても、次の center が file から受け直す。
  * 1 件 1 file にするので、前の子がまだ書いている間に新しい center が読んで消しても、互いの file を壊さない。
  * 書き方は別名に書いて rename（途中で落ちても壊れた file を残さない）。
  */
-const SPOOL_FILE = /^(\d+)\.json$/;
-const spoolName = (id: number): string => `${String(id).padStart(16, "0")}.json`;
+const SPOOL_FILE = /^(?:\d+|k-[0-9a-f]{32})\.json$/;
+/** 控えの file 名（鍵の hash）。 */
+export const spoolName = (key: string): string => `k-${keyHash(key)}.json`;
+/** 途中の版の file 名（<id>.json）。その版の子が出す行（spool: <id>）を受けた時に消す。 */
+const oldSpoolName = (id: number): string => `${String(id).padStart(16, "0")}.json`;
+/** 控えの順（書いた順）。同じ ms の中は書いた順に増やす。 */
+let spoolSeq = 0;
 
-/** 子側: 1 件を残す。失敗は投げない（log に 1 行。本文は出さない）。 */
+/** 控えの file 名を、id と中身から作る（spoolWrite が書く名前）。 */
+const spoolKey = (id: number, message: unknown): string => messageKey({ ...(message as { from_id?: string; sent_at?: string }), text: String((message as { text?: unknown }).text ?? ""), id });
+
+/** 子側: 1 件を残す（file 名は spoolName(鍵)）。失敗は投げない（log に 1 行。本文は出さない）。 */
 export function spoolWrite(dir: string, id: number, message: unknown, err: (l: string) => void): boolean {
+  const key = spoolKey(id, message);
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = join(dir, `.tmp-${process.pid}-${id}`);
-    writeFileSync(tmp, JSON.stringify({ id, message }), { mode: 0o600 });
-    renameSync(tmp, join(dir, spoolName(id)));
+    const tmp = join(dir, `.tmp-${process.pid}-${keyHash(key)}`);
+    writeFileSync(tmp, JSON.stringify({ id, key, at: Date.now(), seq: spoolSeq++, message }), { mode: 0o600 });
+    renameSync(tmp, join(dir, spoolName(key)));
     return true;
   } catch (e) {
-    err(`受けた message を控えに残せない: id=${id} ${e instanceof Error ? (e as NodeJS.ErrnoException).code ?? e.name : "error"}`);
+    err(`受けた message を控えに残せない: id=${id} key=${keyHash(key)} ${e instanceof Error ? (e as NodeJS.ErrnoException).code ?? e.name : "error"}`);
     return false;
   }
 }
 
-/** 親側: 控えの一覧（id の順）。壊れた file は脇へ移し、log に 1 行出す。 */
-export function spoolRead(dir: string, log: (l: string) => void): { id: number; message: LinkInbound }[] {
+/** 控えの 1 件。file = 控えの file 名（消す時に使う）。key = 鍵（中身から作り直す）。 */
+export interface SpoolEntry {
+  id: number;
+  key: string;
+  file: string;
+  message: LinkInbound;
+}
+
+/** 親側: 控えの一覧（書いた順。途中の版の物は先に id の順）。壊れた file は脇へ移し、log に 1 行出す。 */
+export function spoolRead(dir: string, log: (l: string) => void): SpoolEntry[] {
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
     return [];
   }
-  const out: { id: number; message: LinkInbound }[] = [];
+  const out: (SpoolEntry & { at: number; seq: number })[] = [];
   for (const n of names) {
     const m = SPOOL_FILE.exec(n);
     if (!m) continue;
     try {
-      const v = JSON.parse(readFileSync(join(dir, n), "utf8")) as { id?: unknown; message?: LinkInbound };
+      const v = JSON.parse(readFileSync(join(dir, n), "utf8")) as { id?: unknown; at?: unknown; seq?: unknown; message?: LinkInbound };
       if (typeof v.id !== "number" || !v.message || typeof v.message.text !== "string") throw new Error("形が違う");
-      out.push({ id: v.id, message: v.message });
+      // 鍵は中身から作り直す（file に書いた鍵は信じない。途中の版の file には無い）
+      const key = spoolKey(v.id, v.message);
+      out.push({ id: v.id, key, file: n, message: v.message, at: typeof v.at === "number" ? v.at : -1, seq: typeof v.seq === "number" ? v.seq : 0 });
     } catch {
       log(`身代わりの控えの file が壊れている（脇へ移す）: ${n}`);
       try {
@@ -68,13 +90,13 @@ export function spoolRead(dir: string, log: (l: string) => void): { id: number; 
       }
     }
   }
-  return out.sort((a, b) => a.id - b.id);
+  return out.sort((a, b) => a.at - b.at || a.seq - b.seq || a.id - b.id).map(({ at: _a, seq: _s, ...r }) => r);
 }
 
-/** 親側: 1 件の控えを消す。 */
-export function spoolRemove(dir: string, id: number): void {
+/** 親側: 1 件の控え（file 名）を消す。 */
+export function spoolRemove(dir: string, file: string): void {
   try {
-    unlinkSync(join(dir, spoolName(id)));
+    unlinkSync(join(dir, file));
   } catch {
     /* 無ければよい */
   }
@@ -131,9 +153,9 @@ export function adoptAwakeSpools(o: {
     // 控えの id を引き継ぐ。移した後、控えを消す前に落ちた物（同じ id が預かりに在る）は 2 度移さない
     const have = stored.get(s.name) ?? [];
     const ids = new Set(have.map((r) => r.id).filter((i): i is string => typeof i === "string"));
-    const add = found.filter((r) => !ids.has(messengerRecordId(r.id))).map((r): StoredRecord => ({ text: o.format(r.message), status: "held", id: messengerRecordId(r.id) }));
+    const add = found.filter((r) => !ids.has(r.key)).map((r): StoredRecord => ({ text: o.format(r.message), status: "held", id: r.key }));
     if (add.length > 0) o.store.save(s.name, [...have, ...add]);
-    for (const r of found) spoolRemove(dir, r.id);
+    for (const r of found) spoolRemove(dir, r.file);
     o.log(`身代わりの控えに残っていた message を預かりへ移す: session=${s.name} 件数=${found.length}`);
   }
 }
@@ -257,16 +279,18 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
     log: (m) => io.err(m),
     ...bopts,
   });
-  const emitted = new Set<number>();
+  /** 出した message の鍵（id だけでは見ない: 子が動いている間に broker が起き直すと id を振り直す）。 */
+  const emitted = new Set<string>();
   const emit = (m: unknown): void => {
-    const msg = m as unknown as LinkInbound & { id: number };
-    if (emitted.has(msg.id)) return;
-    emitted.add(msg.id);
-    const message = { from_id: msg.from_id, from_name: msg.from_name, text: msg.text, mode: msg.mode, meta: msg.meta ?? null };
+    const msg = m as unknown as LinkInbound & { id: number; sent_at?: string };
+    const key = messageKey(msg);
+    if (emitted.has(key)) return;
+    emitted.add(key);
+    const message = { from_id: msg.from_id, from_name: msg.from_name, text: msg.text, mode: msg.mode, meta: msg.meta ?? null, ...(msg.sent_at ? { sent_at: msg.sent_at } : {}) };
     // stdout に出す前に控えに残す（親が受けて残す前に落ちても、次の center が控えから受け直す）
     const spooled = spoolDir ? spoolWrite(spoolDir, msg.id, message, io.err) : false;
     try {
-      io.out(JSON.stringify({ message, id: msg.id, ...(spooled ? { spool: msg.id } : {}) }));
+      io.out(JSON.stringify({ message, id: msg.id, ...(spooled ? { spool: spoolName(key) } : {}) }));
     } catch {
       /* 親が居ない。控えに在る */
     }
@@ -358,14 +382,17 @@ export function createProcessStandInClient(
   let child: ChildProcess | null = null;
   const handlers = new Set<(m: LinkInbound) => void | Promise<void>>();
   const spoolDir = opts.spoolDir;
-  /** この client で受け渡し済みの message の id（控えと stdout の両方から来た時に 1 度にする）。 */
-  const handled = new Set<number>();
+  /** この client で受け渡し済みの message の鍵（控えと stdout の両方から来た時に 1 度にする。id だけでは見ない）。 */
+  const handled = new Set<string>();
   /** 受け渡しを 1 列に並べる（控えの分を先に、届いた順に）。 */
   let chain: Promise<void> = Promise.resolve();
-  const hand = (m: LinkInbound, id?: number): void => {
+  /** file: 控えの file 名（無ければ鍵から作る）。 */
+  const hand = (m: LinkInbound, id?: number, file?: string): void => {
     chain = chain.then(async () => {
-      if (id !== undefined && handled.has(id)) {
-        if (spoolDir) spoolRemove(spoolDir, id);
+      const key = id !== undefined ? messageKey({ ...(m as { from_id?: string; sent_at?: string }), text: m.text, id }) : undefined;
+      const spoolFile = file ?? (key ? spoolName(key) : undefined);
+      if (key !== undefined && handled.has(key)) {
+        if (spoolDir && spoolFile) spoolRemove(spoolDir, spoolFile);
         return;
       }
       let ok = true;
@@ -376,10 +403,10 @@ export function createProcessStandInClient(
           ok = false;
           log(`身代わり peer の受信処理が失敗: ${e instanceof Error ? e.message : String(e)}`);
         });
-      if (id === undefined) return;
-      handled.add(id);
+      if (key === undefined) return;
+      handled.add(key);
       // 預かりに残し終えてから控えを消す（失敗した時は残し、次に受け直す）
-      if (ok && spoolDir) spoolRemove(spoolDir, id);
+      if (ok && spoolDir && spoolFile) spoolRemove(spoolDir, spoolFile);
     });
   };
   /** 子が登録を外さずに終わった時の後始末（close が待つ）。 */
@@ -393,13 +420,14 @@ export function createProcessStandInClient(
       const b = createBrokerClient(cfg.token);
       await resolveBroker(cfg, b, () => {}, bopts.brokers);
       const post = (route: string, body: unknown): Promise<unknown> => b.post(route as "/unregister", body as { id: string });
-      const seen = new Set<number>();
+      const seen = new Set<string>();
       for (const route of ["/poll-messages", "/get-buffered-messages"]) {
-        const r = (await post(route, { id: peerId })) as { messages?: (LinkInbound & { id: number })[] } | undefined;
+        const r = (await post(route, { id: peerId })) as { messages?: (LinkInbound & { id: number; sent_at?: string })[] } | undefined;
         for (const m of r?.messages ?? []) {
-          if (m.mode === "ping" || seen.has(m.id)) continue;
-          seen.add(m.id);
-          hand({ from_id: m.from_id, from_name: m.from_name, text: m.text, mode: m.mode, meta: m.meta ?? null } as LinkInbound, m.id);
+          const k = messageKey(m);
+          if (m.mode === "ping" || seen.has(k)) continue;
+          seen.add(k);
+          hand({ from_id: m.from_id, from_name: m.from_name, text: m.text, mode: m.mode, meta: m.meta ?? null, ...(m.sent_at ? { sent_at: m.sent_at } : {}) } as LinkInbound, m.id);
         }
       }
       // 預かりに渡し終えてから外す（外すと broker は未読を捨てる）
@@ -424,7 +452,7 @@ export function createProcessStandInClient(
   /** 控えに残っている分（前の center・前の子が残した物）を受け直す。 */
   const replay = (): void => {
     if (!spoolDir || handlers.size === 0) return;
-    for (const r of spoolRead(spoolDir, log)) hand(r.message, r.id);
+    for (const r of spoolRead(spoolDir, log)) hand(r.message, r.id, r.file);
   };
   const waiting = new Map<number, { resolve: (r: { peers?: LinkPeer[] }) => void; reject: (e: Error) => void }>();
   let seq = 0;
@@ -493,7 +521,7 @@ export function createProcessStandInClient(
           for (const l of d.toString("utf8").split("\n")) if (l.trim()) log(`messenger(${peerName} 身代わり): ${l.trim()}`);
         });
         createInterface({ input: c.stdout! }).on("line", (line) => {
-          let v: { ready?: boolean; bye?: boolean; id?: unknown; message?: LinkInbound; spool?: number; reply?: { id: number; ok: boolean; error?: string; peers?: LinkPeer[] } };
+          let v: { ready?: boolean; bye?: boolean; id?: unknown; message?: LinkInbound; spool?: number | string; reply?: { id: number; ok: boolean; error?: string; peers?: LinkPeer[] } };
           try {
             v = JSON.parse(line) as typeof v;
           } catch {
@@ -517,7 +545,12 @@ export function createProcessStandInClient(
               return t;
             });
             settle();
-          } else if (v.message) hand(v.message, typeof v.spool === "number" ? v.spool : typeof v.id === "number" ? v.id : undefined);
+          } else if (v.message) {
+            // spool: 控えの file 名（途中の版の子は id の数）
+            const id = typeof v.id === "number" ? v.id : typeof v.spool === "number" ? v.spool : undefined;
+            const file = typeof v.spool === "string" && SPOOL_FILE.test(v.spool) ? v.spool : typeof v.spool === "number" ? oldSpoolName(v.spool) : undefined;
+            hand(v.message, id, file);
+          }
         });
         c.once("error", (e) => settle(new Error(`身代わりの子 process を起動できない: ${e.message}`)));
         c.once("exit", (code, signal) => {

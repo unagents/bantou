@@ -1,5 +1,6 @@
 import { hostname } from "node:os";
 import { createBrokerClient, createMessengerClient, loadConfig as loadMessengerConfig, resolveBroker } from "@unagents/messenger-client";
+import { messageKey } from "./message-key.js";
 import type { ClientConfig } from "@unagents/messenger-client";
 import { MESSENGER_PROTOCOL, parseCenterInfoRequest, parseServerInfoReply } from "@agent-hand/bantou-protocol";
 import type { AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, RejectMessage, SchemaDiscovery, ServerInfoMessage, StopMessage } from "@agent-hand/bantou-protocol";
@@ -59,6 +60,9 @@ export interface TakenMessage {
   id: number;
   from_name: string;
   text: string;
+  /** 送り手の peer id と送った時刻（broker が付けた物。重複除きの鍵に使う。message-key.ts）。 */
+  from_id?: string;
+  sent_at?: string;
 }
 
 /** broker の POST（テストで差し替える）。 */
@@ -396,11 +400,16 @@ export function createServerLink(opts: {
         if (!c.listPeers) return [];
         const own = c.peer?.id ?? null;
         const ids = (await c.listPeers("all")).filter((p) => p.name === peerName && p.id !== own && (!only || only.has(p.id)) && (!where || where(p))).map((p) => p.id);
-        const seen = new Map<number, TakenMessage>();
+        // 鍵（id・送り手の id・時刻・本文）で見る（broker が起き直すと id を振り直す。同じ id の別の message を除かない）
+        const seen = new Map<string, TakenMessage>();
         for (const id of ids) {
           for (const route of ["/poll-messages", "/get-buffered-messages"]) {
-            const r = (await post(route, { id }, timeoutMs)) as { messages?: { id: number; from_name: string; text: string; mode?: string }[] } | undefined;
-            for (const m of r?.messages ?? []) if (m.mode !== "ping" && !seen.has(m.id)) seen.set(m.id, { id: m.id, from_name: m.from_name, text: m.text });
+            const r = (await post(route, { id }, timeoutMs)) as { messages?: { id: number; from_id?: string; from_name: string; text: string; mode?: string; sent_at?: string }[] } | undefined;
+            for (const m of r?.messages ?? []) {
+              if (m.mode === "ping") continue;
+              const k = messageKey(m);
+              if (!seen.has(k)) seen.set(k, { id: m.id, from_name: m.from_name, text: m.text, ...(m.from_id ? { from_id: m.from_id } : {}), ...(m.sent_at ? { sent_at: m.sent_at } : {}) });
+            }
           }
         }
         return [...seen.values()];

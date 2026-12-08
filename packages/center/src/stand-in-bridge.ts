@@ -5,6 +5,7 @@
  * claude の session には何もしない（sleep-gate の今の道のまま）。
  */
 import type { NoticeResult } from "./agents/types.js";
+import { messageKey } from "./message-key.js";
 import type { Probe } from "./notice-delivery.js";
 import type { NoticeStore } from "./notice-store.js";
 import { createNoticeDelivery, type NoticeDelivery, type PendingRecord, type PastNoticeVerdict } from "./notice-delivery.js";
@@ -119,7 +120,9 @@ export function createStandInBridge(deps: {
     isStandIn: deps.isStandIn,
     deliverAwake: (name, m) => {
       const id = (m as { id?: unknown }).id;
-      delivery.submit(name, { from: m.from_name, text: m.text }, typeof id === "number" || typeof id === "string" ? { id } : undefined);
+      // 預かりの id は message の鍵（id・送り手の id・時刻・本文。broker が起き直して id を振り直しても別の知らせを除かない）
+      const key = typeof id === "number" ? messageKey({ ...(m as { from_id?: string; sent_at?: string }), text: m.text, id }) : typeof id === "string" && id ? id : undefined;
+      delivery.submit(name, { from: m.from_name, text: m.text }, key ? { id: key } : undefined);
     },
     async onSleepChange(name, sleeping) {
       if (!deps.isStandIn(name)) return gate.sync(name, sleeping);

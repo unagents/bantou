@@ -9,16 +9,16 @@
 import type { LinkClient, LinkInbound, PeerMark, TakenMessage } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { randomUUID } from "node:crypto";
+import { messageKey } from "./message-key.js";
 import type { NoticeStore } from "./notice-store.js";
 import type { PendingRecord } from "./notice-delivery.js";
 
 /**
  * 預かりの file（pending-sleep-messages）の 1 件。0.1.82 の形（text・status）に id を足した物（0.1.82 の code は id を読まずに本文を渡す）。
- * id: messenger の message の id が在れば "m:<id>"、無ければ center が振った "c:<uuid>"。0.1.82 が書いた物には無い。
+ * id: messenger の message が在ればその鍵（"k:<hash>"。message-key.ts）、無ければ center が振った "c:<uuid>"。0.1.82 が書いた物には無い。
+ * 途中の版が書いた "m:<id>" も、そのまま 1 件の id として読む（新しい鍵とは突き合わない。渡し漏れはしない）。
  */
 export type StoredRecord = PendingRecord & { id?: string };
-/** messenger の message の id から、預かりの id を作る（身代わりの控え・止める時の引き取りと同じ形）。 */
-export const messengerRecordId = (id: number): string => `m:${id}`;
 
 export interface SleepGate {
   /**
@@ -136,14 +136,14 @@ export function createSleepGate(opts: {
 
   /**
    * 預かりの 1 件ごとの id（file に残す。突き合わせと重複除きはこれだけで行う）。
-   * messenger の message の id が在ればそれ（"m:<id>"。止める時の引き取り・身代わりが受けた物・身代わりの控えで同じ）、無ければ center が振る（"c:<uuid>"）。
+   * messenger の message の id が在れば鍵（"k:<hash>"。id・送り手の id・時刻・本文から作る。止める時の引き取り・身代わりが受けた物・身代わりの控えで同じ）、無ければ center が振る（"c:<uuid>"）。
    */
   const ids = new WeakMap<LinkInbound, string>();
   const idOf = (m: LinkInbound): string => {
     let id = ids.get(m);
     if (id) return id;
     const n = (m as { msgId?: unknown }).msgId ?? (m as { id?: unknown }).id;
-    id = typeof n === "number" ? messengerRecordId(n) : `c:${randomUUID()}`;
+    id = typeof n === "number" ? messageKey({ ...(m as { from_id?: string; sent_at?: string }), text: m.text, id: n }) : `c:${randomUUID()}`;
     ids.set(m, id);
     return id;
   };
@@ -398,16 +398,17 @@ export function createSleepGate(opts: {
     log(`身代わり peer を登録: session=${slot.name} peer=${client.peer?.id ?? "?"}`);
   };
 
-  /** 渡した・引き取った message の id（同じ物を 2 度渡さない。session ごと）。 */
-  const seenIds = new Map<string, Set<number>>();
+  /** 渡した・引き取った message の鍵（同じ物を 2 度渡さない。session ごと。id だけでは見ない: broker が起き直すと id を振り直す）。 */
+  const seenIds = new Map<string, Set<string>>();
   const fresh = (name: string, msgs: TakenMessage[]): LinkInbound[] => {
-    const seen = seenIds.get(name) ?? new Set<number>();
+    const seen = seenIds.get(name) ?? new Set<string>();
     seenIds.set(name, seen);
     const out: LinkInbound[] = [];
     for (const m of msgs) {
-      if (seen.has(m.id)) continue;
-      seen.add(m.id);
-      out.push({ from_name: m.from_name, text: m.text, msgId: m.id } as LinkInbound);
+      const k = messageKey(m);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ ...(m.from_id ? { from_id: m.from_id } : {}), from_name: m.from_name, text: m.text, msgId: m.id, ...(m.sent_at ? { sent_at: m.sent_at } : {}) } as LinkInbound);
     }
     return out;
   };
@@ -466,7 +467,7 @@ export function createSleepGate(opts: {
       await gate.deliverKept(name, msgs, o?.mark ?? undefined);
     },
     async deliverKept(name, msgs, mark) {
-      const want = new Set(msgs.map((m) => messengerRecordId(m.id)));
+      const want = new Set(msgs.map((m) => messageKey(m)));
       // 既に渡し始めた物は除く（同じ message を 2 度渡さない）。file から戻した同じ id の物も含める
       absorb(name);
       const list = (unsent.get(name) ?? []).filter((m) => want.has(idOf(m)) && !claimed.has(m));
@@ -482,14 +483,14 @@ export function createSleepGate(opts: {
       void deliverAll(tmp, list, mark);
     },
     unadopt(name, msgs) {
-      const drop = new Set(msgs.map((m) => messengerRecordId(m.id)));
+      const drop = new Set(msgs.map((m) => messageKey(m)));
       const list = unsent.get(name);
       if (!list) return;
       unsent.set(
         name,
         list.filter((m) => !drop.has(idOf(m))),
       );
-      for (const m of msgs) seenIds.get(name)?.delete(m.id);
+      for (const m of msgs) seenIds.get(name)?.delete(messageKey(m));
       saveUnsent(name);
     },
     sync(name, sleeping, o) {
