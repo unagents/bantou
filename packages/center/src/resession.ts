@@ -125,8 +125,6 @@ export interface Resessioner {
   onEvents(session: string, events: readonly AgentEvent[]): void;
   /** リセッション待ちか（休止の判定などが見る）。 */
   pending(session: string): boolean;
-  /** 利用者がスリープの依頼を取り消した: 印を外し、預かっている依頼の文は捨てる。すでに渡した依頼の turn の session_resession は断る（眠らせない・再起動しない）。印が在れば true。 */
-  cancel(session: string): boolean;
   /** session が削除された時に呼ぶ: その session の印（sleep の印・取り消し記録）と期限の timer を消す。以後その session へ sleepFailed を出さない。 */
   forget(session: string): void;
   /** 保存した引継ぎの記録（file に保存した時だけ。memory に保存した時は無い）。無ければ undefined。 */
@@ -624,17 +622,6 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         return;
       }
       for (const ev of events) onEvent(session, ev);
-    },
-
-    cancel(session) {
-      const m = marks.get(session);
-      const l = lateOf(session);
-      if (l) l.cancelled = true;
-      if (!m || m.kind !== "sleep" || m.phase !== "asking") return l !== undefined;
-      dropMark(session);
-      settleAsk(session, m, true);
-      log(`スリープの依頼を利用者が取り消した: session=${session}`);
-      return true;
     },
 
     forget(session) {

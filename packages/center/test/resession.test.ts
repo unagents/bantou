@@ -1800,26 +1800,6 @@ test("stand-in 流れた（handed）: 依頼の文は渡った後。印が外れ
   assert.equal(u.restarts(), 0, "リセッションとして再起動しない");
 });
 
-test("stand-in 利用者が取り消す（handed）: 渡した依頼の turn の session_resession は、理由つきで断る。眠らせない・再起動しない", async () => {
-  const slept: string[] = [];
-  const u = idleUnit({
-    info: { capabilities: { messenger: "stand-in" } as never, agent: "codex" } as never,
-    notify: () => true,
-    dropNotice: () => false,
-    sleepNow: async (s: string) => void slept.push(s),
-  });
-  await u.res.requestSleep("pm1");
-  assert.equal(u.res.cancel("pm1"), true);
-  assert.equal(u.res.pending("pm1"), false);
-  u.res.onEvents("pm1", [{ type: "turn-started", at: 1 }, { type: "user-message", at: 2, text: ASK_TEXT }]);
-  await assert.rejects(u.res.request("pm1", HANDOFF), /取り消し済み.*眠らない.*再起動もしない/);
-  u.res.onEvents("pm1", [{ type: "turn-ended", at: 4, outcome: "complete", lastMessage: null }]);
-  await sleep(20);
-  assert.equal(slept.length, 0);
-  assert.equal(u.restarts(), 0);
-  assert.equal(u.saves.length, 0, "引継ぎを保存しない");
-});
-
 test("stand-in 自分から呼ぶ（handed の後でも）: 依頼の turn でない session_resession は、今のまま（リセッション）", async () => {
   const slept: string[] = [];
   const u = idleUnit({
