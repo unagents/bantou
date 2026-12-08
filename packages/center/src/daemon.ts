@@ -50,6 +50,7 @@ import { createServerLink } from "./server-link.js";
 import { createProcessStandInClient } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
+import { createNoticeStore } from "./notice-store.js";
 import { createResessioner } from "./resession.js";
 import { createRestartChecker } from "./restart-check.js";
 import { createCenterMemoryEvents } from "./memory-events.js";
@@ -252,6 +253,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     stateOf: (name) => infoOf(name)?.activity ?? "unknown",
     enqueue: (name, text, state) => supervisor.enqueueNotice(name, text, state),
     wake: (name) => sessions.wake(name),
+    store: createNoticeStore(join(stateDir, "pending-notices"), log),
     log,
   });
   events.subscribe((ev) => standIn.onSessionEvent(ev));

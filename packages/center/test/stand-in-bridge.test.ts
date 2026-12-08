@@ -294,3 +294,54 @@ test("眠る途中に届いて預かった message は、眠り終えた時に�
   await r.gate.close();
   await quiet.gate.close();
 });
+
+test("7: 預かった message は状態 dir に 0600 の file で残り、center の再起動の後に 1 回だけ渡り、渡せたら消える。session を消しても消える", async () => {
+  const { mkdtempSync, readdirSync, statSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { createNoticeStore } = await import("../src/notice-store.js");
+  const dir = mkdtempSync(join(process.cwd(), "tmp-notices-"));
+  try {
+    const store = createNoticeStore(join(dir, "pending"), () => {});
+    const files = (): string[] => readdirSync(join(dir, "pending")).filter((f) => f.endsWith(".json"));
+    const mk = (state: SessionActivity, sent: string[]) =>
+      createStandInBridge({
+        gate: { sync: async () => {}, drop: async () => {} },
+        isStandIn: () => true,
+        isSleeping: () => false,
+        stateOf: () => state,
+        enqueue: async (_n, text) => {
+          if (state !== "idle") return { queued: false, reason: "working" };
+          sent.push(text);
+          return { queued: true, delivered: Promise.resolve(true), recheck: async () => true };
+        },
+        store,
+        log: () => {},
+      });
+    // 渡せない間（作業中）: 預かって file に残す
+    const a = mk("working", []);
+    a.deliverAwake("s1", { from_name: "o-cap", text: "keep" });
+    await flush();
+    assert.equal(files().length, 1);
+    assert.equal(statSync(join(dir, "pending", files()[0]!)).mode & 0o777, 0o600);
+    // center の再起動: 戻して渡す。渡せたら file が消える。もう 1 度再起動しても渡らない
+    const sent: string[] = [];
+    mk("idle", sent);
+    await flush();
+    assert.deepEqual(sent, ["[messenger message from o-cap]\nkeep"]);
+    assert.equal(files().length, 0);
+    const again: string[] = [];
+    mk("idle", again);
+    await flush();
+    assert.deepEqual(again, []);
+    // session を消したら消える
+    const b = mk("working", []);
+    b.deliverAwake("s2", { from_name: "o-cap", text: "gone" });
+    await flush();
+    assert.equal(files().length, 1);
+    b.onSessionEvent({ reason: "deleted", name: "s2" } as never);
+    await flush();
+    assert.equal(files().length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -58,6 +58,8 @@ interface Slot {
   /** 確かめ中の物がある間、待機中が続いている起点（ms）。作業中になったら null に戻して数え直す。 */
   idleSince: number | null;
   timer: NodeJS.Timeout | null;
+  /** 今入れている最中の物（保存の対象）。 */
+  flying: Unit | null;
 }
 
 /** 列に入れた物を入れ直すまでに、待機中が続いているべき時間。列の次の turn は待機中で 4〜10 秒で始まる（実測）ので、それを超えて待つ。 */
@@ -75,22 +77,34 @@ export interface NoticeDelivery {
   submit(session: string, m: InboundNotice): void;
   /** 状態が変わった（待機中になった・起きた等）。入れられなかった物の再試行と、届きの確かめ・入れ直し。 */
   poke(session: string, ctx?: PokeContext): Promise<void>;
+  /** center の再起動の後、残しておいた本文を預かりに戻す（入れ方は submit と同じ。本文は整形済み）。 */
+  restore(session: string, texts: string[]): void;
   /** 預かっている件数（まだ届いていない知らせ。確かめ中の物も含む）。 */
   pendingCount(session: string): number;
   forget(session: string): void;
 }
 
-export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void; idleResendMs?: number; now?: () => number }): NoticeDelivery {
+export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void; idleResendMs?: number; now?: () => number; /** 預かっている本文を center の再起動で失わないよう残す先。 */ persist?: (session: string, texts: string[]) => void }): NoticeDelivery {
   const idleResendMs = opts.idleResendMs ?? IDLE_RESEND_MS;
   const clock = opts.now ?? Date.now;
   const slots = new Map<string, Slot>();
   let nextId = 1;
   const slotOf = (s: string): Slot => {
     let v = slots.get(s);
-    if (!v) slots.set(s, (v = { pending: [], parkedList: [], inFlight: false, checking: null, idleSince: null, timer: null }));
+    if (!v) slots.set(s, (v = { pending: [], parkedList: [], inFlight: false, checking: null, idleSince: null, timer: null, flying: null }));
     return v;
   };
-  const pump = async (session: string, retryParked = false): Promise<void> => {
+  const save = (session: string): void => {
+    if (!opts.persist) return;
+    const v = slots.get(session);
+    const units = v ? [v.flying, v.checking, ...v.pending, ...v.parkedList].filter((u): u is Unit => u !== null) : [];
+    try {
+      opts.persist(session, units.map((u) => u.text));
+    } catch (e) {
+      opts.log(`預かった知らせを残せない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+  const pumpInner = async (session: string, retryParked = false): Promise<void> => {
     const slot = slotOf(session);
     if (slot.inFlight || slot.checking) return;
     if (slot.pending.length === 0) {
@@ -111,6 +125,8 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
       }
     }
     const unit: Unit = batch.length === 1 ? batch[0] : { ...batch[0], text: batch.map((u) => u.text).join("\n\n") };
+    slot.flying = unit;
+    save(session);
     const body = unit.rechecks.length > 0 ? `${RESEND_MARK}${unit.text}` : unit.text;
     let r: NoticeResult;
     try {
@@ -118,6 +134,7 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
     } catch (e) {
       r = { queued: false, reason: e instanceof Error ? e.message : String(e) };
     }
+    slot.flying = null;
     if (!r.queued) {
       slot.pending.unshift(...batch);
       slot.inFlight = false;
@@ -130,7 +147,18 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
     if (ok) return pump(session, retryParked);
     slot.checking = unit; // 次に待機中になった時に、記録を読み直して、無ければ入れ直す
   };
+  const pump = async (session: string, retryParked = false): Promise<void> => {
+    try {
+      await pumpInner(session, retryParked);
+    } finally {
+      save(session);
+    }
+  };
   return {
+    restore(session, texts) {
+      for (const text of texts) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false });
+      void pump(session);
+    },
     submit(session, m) {
       for (const text of splitMessage(m)) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false });
       void pump(session);
@@ -186,6 +214,11 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
       const v = slots.get(s);
       if (v?.timer) clearTimeout(v.timer);
       slots.delete(s);
+      try {
+        opts.persist?.(s, []);
+      } catch {
+        // 残せなくても消す側は止めない
+      }
     },
   };
 }
