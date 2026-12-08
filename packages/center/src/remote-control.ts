@@ -20,6 +20,8 @@ import type { ReferencePlugins } from "./agents/registry.js";
 import { MCP_KEY_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
 import { LAUNCHER_KEY_ENV } from "./launcher.js";
+import { classifyPastNotice, type PastNoticeTurn } from "./agents/codex/past-notice.js";
+import type { PastNoticeVerdict } from "./notice-delivery.js";
 /** 外部記憶の設定（普通の MCP の設定の形。Claude Code の mcp.json の mcpServers の値）。 */
 type MemorySetting = McpServerDef;
 
@@ -180,6 +182,12 @@ export interface RemoteControlSupervisor {
   hasNotice(project: string, text: string, conversationId?: string, since?: number, sentAt?: number): Promise<boolean | undefined>;
   /** 渡す前の、その会話の記録に在る同じ本文の行の数（hasNotice の since に使う）。 */
   beginNotice(project: string, text: string, conversationId?: string): Promise<number | undefined>;
+  /**
+   * 別の会話で起き直した時: 前の会話（conversationId）の記録で、sentAt 以後に渡した知らせの行と、その turn の終わり方を見る。
+   * delivered = 行が在り turn が終わった・利用者が中断した。resend = 行は在るが center の停止で切れた（新しい会話に 1 回入れる）。
+   * missing = 行・file が無い。unknown = 読めない・読み手が無い。stoppedAt = 配送の側が控えた停止の時刻（無ければ、ここで控えた時刻）。投げない。
+   */
+  pastNotice(project: string, text: string, conversationId: string, sentAt: number, stoppedAt?: number): Promise<PastNoticeVerdict>;
   /** 生きている子全てへ同期で signal を送る（exit handler / 強制終了タイマー用。待たない）。 */
   killAllSync(signal: NodeJS.Signals): void;
 }
@@ -398,6 +406,7 @@ export function createRemoteControlSupervisor(opts: {
     }
   };
   const entries = new Map<string, Entry>();
+  const stopRequestedAt = new Map<string, number>(); // center が停止を依頼した時刻（前の会話の turn_aborted が停止で切れた物かを分ける）
   /** add() で足した project の名前（remove できるのはこれだけ）。 */
   const dynamic = new Set<string>();
   const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy, agent: AgentId = agentOf(undefined), agentConfig?: Record<string, unknown>): Entry => ({
@@ -1206,6 +1215,7 @@ export function createRemoteControlSupervisor(opts: {
 
   const stop = async (name: string): Promise<RcStatus> => {
     const e = get(name);
+    stopRequestedAt.set(name, Date.now());
     e.stopRequested = true;
     e.stopSeq++;
     e.pendingGen = 0;
@@ -1312,6 +1322,15 @@ export function createRemoteControlSupervisor(opts: {
         return await messages.begin(id, text);
       } catch {
         return undefined;
+      }
+    },
+    pastNotice: async (name, text, conversationId, sentAt, stoppedAt) => {
+      try {
+        const m = entries.get(name)?.signals?.messages as { pastTurn?: (id: string, t: string, at: number) => Promise<PastNoticeTurn> } | undefined;
+        if (!m?.pastTurn) return "unknown";
+        return classifyPastNotice(await m.pastTurn(conversationId, text, sentAt), stoppedAt ?? stopRequestedAt.get(name));
+      } catch {
+        return "unknown";
       }
     },
     hasNotice: async (name, text, conversationId, since, sentAt) => {

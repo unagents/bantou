@@ -205,7 +205,7 @@ export interface AgentSignals {
   /** 知らせが会話に届いた事を、記録の利用者の発言の行で確かめる（持たない部品は省く）。begin = 入れる前の同じ文の行の数、confirm = それより後に出たか。 */
   messages?: {
     begin(conversationId: string, text: string): Promise<number>;
-    confirm(conversationId: string, text: string, since: number, timeoutMs: number): Promise<boolean>;
+    confirm(conversationId: string, text: string, since: number, timeoutMs: number, sentAt?: number): Promise<boolean>;
   };
 }
 

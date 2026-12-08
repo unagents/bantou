@@ -35,6 +35,9 @@ export const NUDGE_TEXT = "[bantou] 利用者が直前の作業を中断した�
 /** 中断の後に端末から渡す message の前に付ける文（中断した作業を model がもう一度実行しないように）。届いた事の照合は付けた後の文で行う。 */
 export const ABORT_PREFIX = "（利用者が直前の作業を中断した。中断した作業は再開しない。次の message だけを処理する）\n";
 
+/** 別の会話で起きた時の、前の会話の照合の答え。delivered = 届いた。resend = 停止で切れた（新しい会話に 1 回入れる）。missing = 無い。unknown = 確かめられない。 */
+export type PastNoticeVerdict = "delivered" | "resend" | "missing" | "unknown";
+
 export interface InboundNotice {
   from: string;
   text: string;
@@ -66,6 +69,8 @@ export interface PendingRecord {
   nudged?: boolean;
   /** nudge を送った回数（再送の上限に使う） */
   nudges?: number;
+  /** center が停止を頼まれた時刻（handed の間に。別の会話で起きた時、前の会話の中断が停止で切れた物かを分ける）。 */
+  stoppedAt?: number;
   /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
   since?: number;
 }
@@ -138,6 +143,8 @@ export interface DeliveryDeps {
   probe: (session: string) => Probe | undefined;
   /** その会話（id 省略 = 今の会話）の記録に本文が在るか。true / false / 確かめられない = undefined。 */
   hasNotice: (session: string, text: string, conversationId?: string, since?: number, sentAt?: number) => Promise<boolean | undefined>;
+  /** 別の会話で起きた時、前の会話の記録で知らせとその turn の終わり方を見る（持たない = 従来どおり held に戻す）。 */
+  pastNotice?: (session: string, text: string, conversationId: string, sentAt: number, stoppedAt?: number) => Promise<PastNoticeVerdict | undefined>;
   /** 渡す前に、その会話（id 省略 = 今の会話）の記録に在る同じ本文の行の数。数えられない = undefined。 */
   begin?: (session: string, text: string, conversationId?: string) => Promise<number | undefined>;
   persist?: (session: string, records: PendingRecord[]) => void;
@@ -173,7 +180,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     return v;
   };
   const records = (v: Slot | undefined): PendingRecord[] =>
-    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}) }));
+    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}) }));
   const save = (session: string): void => {
     if (!deps.persist) return;
     try {
@@ -207,6 +214,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     delete u.conversationId;
     delete u.since;
     delete u.sentText;
+    delete u.stoppedAt;
     u.restored = false;
     u.nudged = false;
     u.resent = true;
@@ -267,10 +275,34 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       return;
     }
     // 2. handed の整理
-    for (const u of s.units) {
+    for (const u of [...s.units]) {
       if (u.status !== "handed") continue;
       if (u.route === "terminal" && !u.conversationId && p.conversationId) u.conversationId = p.conversationId;
-      if (u.route === "queue" && u.conversationId && p.conversationId && u.conversationId !== p.conversationId && now - (u.at ?? 0) >= RECORD_LAG_MS) toHeld(u, "別の会話で起きた", session);
+      if (u.route === "queue" && u.conversationId && p.conversationId && u.conversationId !== p.conversationId && now - (u.at ?? 0) >= RECORD_LAG_MS) {
+        if (!deps.pastNotice) {
+          toHeld(u, "別の会話で起きた", session);
+          continue;
+        }
+        // 前の会話の記録で見る。届いた物は入れない。停止で切れた物・無い物・確かめられない物は、新しい会話に入れる（失わない側）
+        const sent = u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text);
+        let v: PastNoticeVerdict | undefined;
+        try {
+          v = await deps.pastNotice(session, sent, u.conversationId, u.at ?? 0, u.stoppedAt);
+        } catch {
+          v = undefined;
+        }
+        if (gone(session, s)) return;
+        if (u.status !== "handed" || !s.units.includes(u)) continue;
+        if (v === "delivered") {
+          s.units = s.units.filter((x) => x !== u);
+          log(`知らせを前の会話の記録で確かめた（消す）: session=${session} id=${u.id}`);
+        } else if (v === "resend") toHeld(u, "別の会話で起きた。前の会話では停止で切れた", session);
+        else if (v === "missing") toHeld(u, "別の会話で起きた。前の会話の記録に無い", session);
+        else {
+          log(`前の会話の記録を確かめられない（失わない側に倒し、新しい会話に入れる）: session=${session} id=${u.id}`);
+          toHeld(u, "別の会話で起きた。前の会話を確かめられない", session);
+        }
+      }
     }
     const handed = s.units.filter((u) => u.status === "handed" && !u.transient);
     if (handed.length > 0) {
@@ -501,7 +533,13 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         if (v) v.stopping = false;
         return;
       }
-      slotOf(session).stopping = true;
+      const s = slotOf(session);
+      s.stopping = true;
+      // handed の物に停止の時刻を控える（別の会話で起きた時、前の会話の中断が停止で切れた物かを分ける。起動し直しをまたぐので残す）
+      const t = clock();
+      let changed = false;
+      for (const u of s.units) if (u.status === "handed" && u.stoppedAt === undefined) { u.stoppedAt = t; changed = true; }
+      if (changed) save(session);
     },
     forget(session) {
       const v = slots.get(session);

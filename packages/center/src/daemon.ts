@@ -270,6 +270,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     startupPending: (name) => startupInput.pending(name),
     alreadyDelivered: (name, text, conv, since, sentAt) => supervisor.hasNotice(name, text, conv, since, sentAt),
     countDelivered: (name, text, conv) => supervisor.beginNotice(name, text, conv),
+    pastDelivered: (name, text, conv, sentAt, stoppedAt) => supervisor.pastNotice(name, text, conv, sentAt, stoppedAt),
     log,
   });
   events.subscribe((ev) => standIn.onSessionEvent(ev));

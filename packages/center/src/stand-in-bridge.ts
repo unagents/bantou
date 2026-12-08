@@ -7,7 +7,7 @@
 import type { NoticeResult } from "./agents/types.js";
 import type { Probe } from "./notice-delivery.js";
 import type { NoticeStore } from "./notice-store.js";
-import { createNoticeDelivery, type NoticeDelivery, type PendingRecord } from "./notice-delivery.js";
+import { createNoticeDelivery, type NoticeDelivery, type PendingRecord, type PastNoticeVerdict } from "./notice-delivery.js";
 import type { SessionActivity } from "./session-activity.js";
 import type { SessionsEvent } from "./events.js";
 import type { SleepGate } from "./sleep-gate.js";
@@ -52,6 +52,8 @@ export function createStandInBridge(deps: {
   sessionNames?: () => string[] | undefined;
   /** その会話（id 省略 = 今の会話）の記録に本文が在るか。 */
   alreadyDelivered?: (name: string, text: string, conversationId?: string, since?: number, sentAt?: number) => Promise<boolean | undefined>;
+  /** 別の会話で起きた時、前の会話の記録での照合（省略 = 従来どおり held に戻す）。 */
+  pastDelivered?: (name: string, text: string, conversationId: string, sentAt: number, stoppedAt?: number) => Promise<PastNoticeVerdict | undefined>;
   /** 渡す前に、その会話の記録に在る同じ本文の行の数。 */
   countDelivered?: (name: string, text: string, conversationId?: string) => Promise<number | undefined>;
   /** test だけ: 渡しの確かめの間隔と、待機中が続いた時の送り直しの間（省略時は既定）。 */
@@ -67,6 +69,7 @@ export function createStandInBridge(deps: {
       return { ...p, state: deps.stateOf(name), running: p.running && !deps.isSleeping(name), ...(deps.startupPending ? { startupPending: deps.startupPending(name) } : {}) };
     },
     hasNotice: async (name, text, conv, since, sentAt) => (deps.alreadyDelivered ? deps.alreadyDelivered(name, text, conv, since, sentAt) : undefined),
+    ...(deps.pastDelivered ? { pastNotice: (name: string, text: string, conv: string, sentAt: number, stoppedAt?: number) => deps.pastDelivered!(name, text, conv, sentAt, stoppedAt) } : {}),
     ...(deps.countDelivered ? { begin: (name: string, text: string, conv?: string) => deps.countDelivered!(name, text, conv) } : {}),
     log,
     ...(deps.store ? { persist: (n: string, r: PendingRecord[]) => deps.store!.save(n, r) } : {}),

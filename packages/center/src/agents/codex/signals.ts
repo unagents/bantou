@@ -9,6 +9,7 @@ import { createOscScanner, parseCodexOsc } from "./osc.js";
 import { createRolloutTail, findRollout, readFirstLine, type RolloutFile, type RolloutTail } from "./rollout-file.js";
 import { createCommandLedger, createRolloutThread, parseRolloutLine, type RolloutThread } from "./rollout.js";
 import { RESEND_MARK } from "../../notice-delivery.js";
+import { readPastNoticeTurn, type PastNoticeTurn } from "./past-notice.js";
 
 /** center が会話に入れた知らせ（messenger の message・center 自身の知らせ）の発言か。 */
 const isNoticeText = (t: string): boolean => t.replace(RESEND_MARK, "").startsWith("[messenger message from");
@@ -45,6 +46,8 @@ export interface CodexSignals extends AgentSignals {
     mark(): number;
     /** mark より後に、prefix で始まる利用者の発言の行が出たか（残った文 + 利用者の文）。 */
     startsWithAfter(conversationId: string, prefix: string, mark: number): boolean;
+    /** 前の会話（今の起動が読んでいない会話）の記録を file から読み、sentAt 以後の同じ本文の行と、その turn の終わり方を返す。file が無い = found: false。読めない = 投げる。 */
+    pastTurn(conversationId: string, text: string, sentAt: number): Promise<PastNoticeTurn>;
   };
   /** 記録を今すぐ 1 回読む（start の後は間隔ごとに自分で読む）。送信の直前と test が呼ぶ。refresh と同じ。 */
   poll(): Promise<void>;
@@ -76,6 +79,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
 
   let ctx: Context | null = null;
   let ctxLaunchedAt = Infinity;
+  let homeDir: string | null = null; // 停止の後も前の会話の file を探せるように残す
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<void> = Promise.resolve();
   let shown: { idPrefix: string; at: number } | null = null; // 端末が出している会話
@@ -290,6 +294,13 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
       await poll();
       return userRows.get(rowKey(id, text)) ?? 0;
     },
+    async pastTurn(id, text, sentAt) {
+      if (homeDir === null) throw new Error("記録の置き場が分からない");
+      const dir = join(homeDir, "sessions");
+      const file = (await findRollout(dir, id, clock(), false)) ?? (await findRollout(dir, id, clock(), true));
+      if (!file) return { found: false };
+      return readPastNoticeTurn(file.path, text, sentAt);
+    },
     async confirm(id, text, since, timeoutMs, sentAt) {
       const t = text.trim();
       // 渡したのが今の起動より前なら、行の数は使えない（前の起動の行は数に入らない）。渡した時刻以後の同じ本文の行で見る
@@ -344,6 +355,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
         if (ctx) return;
         ctx = c;
         ctxLaunchedAt = c.launchedAt;
+        homeDir = c.home.dir;
         schedule(c);
       },
       ingest() {}, // hook を使わない
