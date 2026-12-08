@@ -53,8 +53,8 @@ export function sessionProgress(r: Session | undefined, reachable: boolean): Ses
   return cap || subagents > 0 || tasks > 0 || remote > 0 ? { cap, subagents, tasks, remote } : null;
 }
 
-/** The number of background runs is unknown (the center refuses with the same sentence). */
-export const SLEEP_BLOCK_BACKGROUND_UNKNOWN = "裏の作業が在るか分からないので眠らせられない（数が分かってからもう一度）";
+/** Shown when the user presses sleep on a session whose number of background runs is unknown: sleeping goes on only if the user chooses to continue. */
+export const SLEEP_CONFIRM_BACKGROUND_UNKNOWN = "裏の作業が在るか分からない。眠らせると、動いている物は止まる";
 
 /** Same wording as the center's refusal (`INPUT_LOCKED_SLEEP_REASON`). */
 export const SLEEP_BLOCK_INPUT_LOCKED = "起動の途中なので、エージェントが動き始めてからもう一度";
@@ -78,8 +78,7 @@ export function sleepBlock(r: Session | undefined, reachable: boolean, needsInpu
   if (needsInput || r.activity === "needs-input") return "利用者の入力待ちの間は眠らせられない";
   const p = sessionProgress(r, reachable);
   if (p) return "作業中は眠らせられない（終わってから）";
-  // The agent cannot tell whether background work is going on: the same path as when it is (the center refuses it the same way)
-  if (r.backgroundKnown === false) return SLEEP_BLOCK_BACKGROUND_UNKNOWN;
+  // `backgroundKnown === false` does not block: the button asks the user first (`clickSleep`), and the center needs that acknowledgement.
   if ((r.remote?.waitingReply ?? 0) > 0) return "worker への返答待ちがある間は眠らせられない";
   if ((r.remote?.running ?? 0) > 0) return "remote の作業中は眠らせられない（終わってから）";
   return null;

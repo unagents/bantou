@@ -94,8 +94,9 @@ test("中断の後・最初の turn の前でも、許可待ち・作業中・�
     for (const o of [{ afterAbort: true }, { firstTurnStarted: false }]) {
       const r = rig({ state: st, ...o });
       const res = await call(r);
-      // 中断後でも待機中でなければ queue（今の turn の後に始まる。端末には書かない）。最初の turn の前は入れられない
-      assert.equal(res.queued, o.afterAbort === true, `${st}`);
+      // 中断後（次の turn がまだ）・最初の turn の前は、待機中でなければ入れられない（queue に入れて 90 秒待たない）。端末には書かない
+      assert.equal(res.queued, false, `${st}`);
+      assert.equal(r.queued.length, 0);
       assert.equal(r.written.length, 0);
     }
   }
@@ -140,31 +141,6 @@ test("delivery: 入れられない間は預かり、poke で入れる。続け�
   await d.poke("s");
   assert.equal(calls.length, 1);
   assert.ok(logs.every((l) => !l.includes("one")));
-});
-
-test("delivery: 届かなければ log 1 行（本文なし）。次の poke で記録を確かめるだけで入れ直さない。次の message はその後", async () => {
-  const logs: string[] = [];
-  let enq = 0;
-  let rechecks = 0;
-  let seen = false;
-  const d = createNoticeDelivery({
-    enqueue: async () => (enq++, { queued: true, delivered: Promise.resolve(false), recheck: async () => (rechecks++, seen) }),
-    log: (m) => logs.push(m),
-  });
-  d.submit("s", { from: "x", text: "SECRET" });
-  await new Promise((r) => setTimeout(r, 10));
-  d.submit("s", { from: "x", text: "next" });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(enq, 1);
-  assert.equal(logs.length, 1);
-  assert.ok(!logs[0].includes("SECRET"));
-  await d.poke("s");
-  assert.equal(enq, 1, "確かめただけ");
-  assert.equal(rechecks, 1);
-  seen = true;
-  await d.poke("s");
-  assert.equal(rechecks, 2);
-  assert.equal(enq, 2, "届いた後に次の message");
 });
 
 test("長い message は割る（捨てない）", () => {

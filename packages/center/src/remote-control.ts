@@ -214,6 +214,10 @@ interface Entry {
   /** 今の起動で最初の turn が始まったか・直近が中断でその後の turn が終わっていないか（知らせを会話へ入れる口が見る）。起動のたびに戻す。 */
   firstTurnStarted: boolean;
   afterAbort: boolean;
+  /** 最後の turn の開始（起動）の時点の、利用者の入力の通し番号（core.userInputCount）。これより増えていれば、端末に書きかけが在る。 */
+  draftBase: number;
+  /** 端末に貼った文が入力欄に残っている（Enter を送らなかった）。次の turn の開始で消す。 */
+  draftLeft: boolean;
   /** 部品が会話の id を決める時（conversationId: "agent-assigned"）の、今の会話の id。続きの起動（自動の再起動・center の再起動）はこの会話を指す。 */
   conversationId: string | undefined;
   /** 今の起動の止め方と、pty wrapper 経由か（起動のたびに部品の plan から決める）。 */
@@ -397,6 +401,8 @@ export function createRemoteControlSupervisor(opts: {
       signals: null,
       firstTurnStarted: false,
       afterAbort: false,
+      draftBase: 0,
+      draftLeft: false,
       conversationId: undefined,
       liveStop: undefined,
       livePty: false,
@@ -538,6 +544,14 @@ export function createRemoteControlSupervisor(opts: {
     const configEnv = { ...rc.env, ...e.project.env };
     e.pendingGen = gen;
     // 続きの起動の前に部品へ確かめる。会話の記録が無ければ、起動を失敗にせず新しい会話にする
+    let resumeNote = "";
+    // 会話の id が分からない部品（codex）は、`resume --last` で起こさない（同じ作業 dir の別の会話を取り違える）。新しい会話で起こし、戻れなかった事を残す
+    if (useContinue && wd && adapter.capabilities.conversationId === "agent-assigned" && !e.conversationId) {
+      log(`${wordingFor(e.agent).continueWord} で復帰できず（会話の id が不明）、素の起動へ fallback: project=${name}`);
+      resumeNote = `${wordingFor(e.agent).continueWord} で復帰できなかった（会話の id が不明）。新しい会話で起動した`;
+      useContinue = false;
+      fallback = false;
+    }
     if (useContinue && wd && !(await adapter.canResume({ cwd: e.project.path, home: adapter.defaultHome({ ...process.env, ...configEnv }), ...(e.conversationId ? { conversationId: e.conversationId } : {}) }))) {
       log(`続きの起動の会話が無い。新しい会話で起動: project=${name}`);
       useContinue = false;
@@ -653,6 +667,7 @@ export function createRemoteControlSupervisor(opts: {
       ...(e.wrapper && plan.instructionLabels ? { systemInstructions: plan.instructionLabels } : {}),
     };
     delete e.status.lastError;
+    if (resumeNote) e.status.lastError = resumeNote;
     e.status.ready = false;
     delete e.status.startupStall;
     e.screenBlock = null;
@@ -668,6 +683,8 @@ export function createRemoteControlSupervisor(opts: {
     e.signals = signals;
     e.firstTurnStarted = false;
     e.afterAbort = false;
+    e.draftBase = opts.wrapper?.core.userInputCount(name) ?? 0;
+    e.draftLeft = false;
     promptSignals = signals;
     let child: ChildLike;
     try {
@@ -756,8 +773,13 @@ export function createRemoteControlSupervisor(opts: {
       if (e.gen !== gen) return;
       const forward: AgentEvent[] = [];
       for (const ev of events) {
-        if (ev.type === "turn-started") e.firstTurnStarted = true;
-        else if (ev.type === "turn-ended") e.afterAbort = ev.outcome === "aborted";
+        if (ev.type === "turn-started") {
+          // 次の turn が始まれば、中断の印も書きかけも消える（普段の列が使える）
+          e.firstTurnStarted = true;
+          e.afterAbort = false;
+          e.draftBase = opts.wrapper?.core.userInputCount(name) ?? e.draftBase;
+          e.draftLeft = false;
+        } else if (ev.type === "turn-ended") e.afterAbort = ev.outcome === "aborted";
         switch (ev.type) {
           case "ready":
             if (e.status.state === "starting") markReady(adapter.capabilities.remoteUrl ? "screen" : "event");
@@ -1206,6 +1228,8 @@ export function createRemoteControlSupervisor(opts: {
             state,
             firstTurnStarted: e.firstTurnStarted,
             afterAbort: e.afterAbort,
+            hasDraft: () => e.draftLeft || core.userInputCount(name) > e.draftBase,
+            markDraft: () => void (e.draftLeft = true),
             write: async (plan) => {
               for (const step of plan.steps) {
                 core.input(name, step.bytes);

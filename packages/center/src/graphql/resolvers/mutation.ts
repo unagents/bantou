@@ -83,7 +83,9 @@ export const mutationResolvers: Record<string, Resolver> = {
   sleepSession: (_p, args, { services }) =>
     run(async () => {
       const { name } = parse({ name: sessionName }, args);
-      return services.resession.requestSleep(name);
+      // 裏の作業が在るか分からない session は、利用者が承知した印（省略可）がある時だけ眠らせる。省略時は断る
+      const ack = (args as { acknowledgeUnknownBackground?: unknown }).acknowledgeUnknownBackground === true;
+      return ack ? services.resession.requestSleep(name, { acknowledgeUnknownBackground: true }) : services.resession.requestSleep(name);
     }),
 
   wakeSession: (_p, args, { services }) =>

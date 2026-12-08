@@ -159,7 +159,7 @@ test("送信: 送る直前に読み手を最新にしてから状態を見る（
     write: async (p) => void written.push(p),
     signals: { screen: { feed: () => [], reset() {} }, source: { start() {}, ingest() {}, stop() {} }, refresh: async () => void (state = "needs-input") },
   };
-  const r = await a.enqueueNotice!({ conversationId: undefined, text: "x", home, session });
+  const r = await a.enqueueNotice!({ conversationId: "c1", text: "x", home, session });
   assert.deepEqual(r, { queued: false, reason: "awaiting-user" });
   assert.equal(written.length, 0);
 });

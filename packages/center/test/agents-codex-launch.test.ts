@@ -52,7 +52,7 @@ const mcpDefs = (url = "http://127.0.0.1:1/mcp") => ({
 const secrets = { BANTOU_MCP_SECRET_0: SECRET, BANTOU_MCP_SECRET_1: "other-secret-9" };
 
 describe("codex の起動の組み立て（golden）", () => {
-  it("引数の形: 新しい会話・再開（id あり／なし）・指示・! の指示", async () => {
+  it("引数の形: 新しい会話・再開（id あり）・指示・! の指示", async () => {
     const exe = { path: "/bin/codex" };
     const base = { mcp: mcpDefs(), secretEnv: secrets, model: "gpt-x", addDirs: ["/ref/a", "/ref/b"], systemInstructions: "sys\n\"q\" true" };
     const cases: Record<string, Partial<LaunchInput>> = {
@@ -60,7 +60,6 @@ describe("codex の起動の組み立て（golden）", () => {
       "new+prompt": { ...base, startupPrompt: "do it" },
       "new+bang-prompt": { startupPrompt: "!ls -la" },
       "resume+id": { ...base, mode: { kind: "resume", conversationId: "0192-abcd" }, startupPrompt: "go on" },
-      "resume-last": { mode: { kind: "resume" } },
     };
     let real = "";
     let shown = "";

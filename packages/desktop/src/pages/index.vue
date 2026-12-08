@@ -31,6 +31,17 @@ const {
   openSession,
 } = useSessionBoard(board);
 const toast = useToast();
+// Sleeping a session whose background work cannot be counted needs the user's go-ahead.
+const sleepAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
+const sleepAskOpen = computed({ get: () => sleepAsk.value !== null, set: (v) => { if (!v) sleepAsk.value = null; } });
+const askSleep = (name: string, message: string, proceed: () => void): void => {
+  sleepAsk.value = { name, message, proceed };
+};
+const confirmSleep = (): void => {
+  const a = sleepAsk.value;
+  sleepAsk.value = null;
+  a?.proceed();
+};
 const changes = useSessionChanges(() => selectedGroup.value?.name);
 // The Changes panel shares the row's horizontal scroll and keeps a fixed width.
 const changesWidth = 240;
@@ -270,7 +281,7 @@ watch(modalOpen, (v) => {
                 :title="sleepButtonState(g).title"
                 data-testid="session-sleep"
                 :data-name="g.name"
-                @click="clickSleep(g, sleep)"
+                @click="clickSleep(g, sleep, askSleep)"
               />
             </li>
           </ul>
@@ -363,6 +374,14 @@ watch(modalOpen, (v) => {
       :thread="activeThread"
       :workspace="dir"
     />
+    <UModal v-model:open="sleepAskOpen" :title="`${sleepAsk?.name ?? ''} をスリープさせる`" :description="sleepAsk?.message">
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton variant="ghost" color="neutral" data-testid="sleep-confirm-cancel" @click="sleepAsk = null">やめる</UButton>
+          <UButton color="warning" data-testid="sleep-confirm-continue" @click="confirmSleep">続けて眠らせる</UButton>
+        </div>
+      </template>
+    </UModal>
     <AddSessionDialog
       v-if="addSessionOpen"
       v-model:open="addSessionOpen"

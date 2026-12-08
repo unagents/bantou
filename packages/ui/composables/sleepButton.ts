@@ -1,11 +1,13 @@
 import type { Session, SessionActivity } from "../types";
-import { sleepBlock } from "./sessionStatus";
+import { SLEEP_CONFIRM_BACKGROUND_UNKNOWN, sleepBlock } from "./sessionStatus";
 
 /** What the sleep button needs of a session row (`SessionGroup`). */
 export interface SleepButtonSession {
   name: string;
   /** Why the session cannot be put to sleep now (`sleepBlock`; null: it can). Includes "asleep" and "at work". */
   sleepBlock: string | null;
+  /** false: the agent cannot tell whether background work is going on (pressing asks the user first). */
+  backgroundKnown?: boolean;
 }
 
 export interface SleepButtonState {
@@ -23,9 +25,18 @@ export function sleepButtonState(g: SleepButtonSession): SleepButtonState {
   return { disabled: false, title: "スリープさせる" };
 }
 
-/** The button's click: a session that can not sleep now is left alone (the handler is not called). */
-export function clickSleep(g: SleepButtonSession, sleep: (name: string) => unknown): void {
+/**
+ * The button's click: a session that can not sleep now is left alone (the handler is not called). When the number of background runs is
+ * unknown, `ask` shows the confirmation (`SLEEP_CONFIRM_BACKGROUND_UNKNOWN`); only when the user chooses to continue does `sleep` run,
+ * with the acknowledgement (`true`).
+ */
+export function clickSleep(g: SleepButtonSession, sleep: (name: string, acknowledgeUnknownBackground?: boolean) => unknown, ask?: (name: string, message: string, proceed: () => void) => void): void {
   if (sleepButtonState(g).disabled) return;
+  if (g.backgroundKnown === false) {
+    // Without a way to ask, never sleep a session we cannot vouch for.
+    ask?.(g.name, SLEEP_CONFIRM_BACKGROUND_UNKNOWN, () => void sleep(g.name, true));
+    return;
+  }
   void sleep(g.name);
 }
 

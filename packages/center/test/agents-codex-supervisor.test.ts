@@ -259,3 +259,18 @@ test("codex: MCP と system 指示を codex の形で渡す。鍵は環境変数
     srv.close();
   }
 });
+
+test("codex: 会話の id が分からない続きの起動は resume --last にせず、新しい会話で起こして log と状態に残す", async () => {
+  const r = rig("s4", "turn");
+  try {
+    await r.sup.start("s4", { resume: true });
+    await until(() => r.sup.status("s4").state === "connected", "新しい会話で接続");
+    const argv = r.record().argv;
+    assert.notEqual(argv[0], "resume");
+    assert.ok(!argv.includes("--last"));
+    assert.ok(r.logs.some((l) => l.includes("復帰できず") && l.includes("素の起動へ fallback")));
+    assert.match(r.sup.status("s4").lastError ?? "", /復帰できなかった/);
+  } finally {
+    await r.close();
+  }
+});
