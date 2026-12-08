@@ -28,8 +28,8 @@ export interface Stack {
   center: FakeCenter;
   /** Headers Cloudflare would add. */
   headers: Record<string, string>;
-  /** Set the center's session list (names only). */
-  setSessions(names: string[]): void;
+  /** Set the center's session list (names only; `locked` = the sessions whose input the center holds, `inputLocked`). */
+  setSessions(names: string[], locked?: string[]): void;
   /** Point the backend at the fake center (default) or at nothing (settings file removed: "no target"). */
   setTarget(on: boolean): void;
   /** Send text as one output chunk of `session` to every stream the backend holds open (a late stream replays what it missed, from `after`). */
@@ -138,7 +138,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     center,
     headers,
     setTarget: (on) => (on ? writeFileSync(settingsFile, settings, { mode: 0o600 }) : rmSync(settingsFile, { force: true })),
-    setSessions: (names) => center.tools.set("session_list", names.map((name) => ({ name, state: "running" }))),
+    setSessions: (names, locked = []) => center.tools.set("session_list", names.map((name) => ({ name, state: "running", ...(locked.includes(name) ? { inputLocked: true } : {}) }))),
     inputs,
     resizes,
     pushOutput: (session, text) => {
