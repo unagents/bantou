@@ -121,9 +121,9 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" class="ml-auto" />
             <ContextUsage :usage="g.contextUsage" percent-only :class="g.activity ? '' : 'ml-auto'" data-scope="side" />
             </div>
-            <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1" data-testid="side-row-badges">
-              <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
-              <UBadge v-if="g.unusable" color="warning" variant="subtle" size="sm" label="使えない" class="shrink-0" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
+            <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-nowrap items-center gap-x-1 overflow-hidden" data-testid="side-row-badges">
+              <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" shrinkable />
+              <UBadge v-if="g.unusable" color="warning" variant="subtle" size="sm" label="使えない" class="shrink-0 whitespace-nowrap" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
             </span>
             </NuxtLink>
           </li>
