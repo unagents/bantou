@@ -224,3 +224,24 @@ test("5: 会話の id が分からない間は端末にも列にも入れず預�
   await d.poke("s");
   assert.equal(r.written.length, 2);
 });
+
+test("1: 入れ直しを尽くして預かった知らせは先頭から外れ、後ろの知らせが先に通る。預かった物は後ろが済んでから、次の待機中に試す", async () => {
+  const { sent, landed, logs, d } = lossy();
+  d.submit("s", { from: "a", text: "STUCK" });
+  await tick();
+  for (let i = 0; i < MAX_RESENDS; i++) await d.poke("s");
+  assert.equal(sent.length, 1 + MAX_RESENDS);
+  await d.poke("s"); // 尽くして預かる
+  assert.equal(logs.filter((l) => l.includes("預かって")).length, 1);
+  const before = sent.length;
+  const later = `[messenger message from b]\nLATER`;
+  landed.add(later);
+  d.submit("s", { from: "b", text: "LATER" }); // 詰まった物の後ろ
+  await tick();
+  assert.equal(sent.length, before + 1, "後ろの知らせは、詰まった物を待たずに入る");
+  assert.equal(sent.at(-1), later);
+  assert.equal(d.pendingCount("s"), 1, "預かった物は残る（捨てない）");
+  await d.poke("s"); // 次の待機中: 後ろが済んでいるので、預かった物をまた試す
+  assert.equal(sent.at(-1), RESEND_MARK + sent[0]);
+  assert.equal(sent.length, before + 2);
+});

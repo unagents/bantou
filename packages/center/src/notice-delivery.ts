@@ -51,6 +51,8 @@ interface Slot {
   pending: Unit[];
   /** 入れて、届きの確認を待っている間。 */
   inFlight: boolean;
+  /** 入れ直しを尽くして外した物（順番どおり）。後ろの知らせが済んだ後、待機中・起き直しの時に試す。 */
+  parkedList: Unit[];
   /** 入れたが、待ちの間に記録に出なかった物（次に待機中になった時に確かめ、無ければ入れ直す）。 */
   checking: Unit | null;
 }
@@ -77,17 +79,18 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
   let nextId = 1;
   const slotOf = (s: string): Slot => {
     let v = slots.get(s);
-    if (!v) slots.set(s, (v = { pending: [], inFlight: false, checking: null }));
+    if (!v) slots.set(s, (v = { pending: [], parkedList: [], inFlight: false, checking: null }));
     return v;
   };
   const pump = async (session: string, retryParked = false): Promise<void> => {
     const slot = slotOf(session);
-    if (slot.inFlight || slot.checking || slot.pending.length === 0) return;
-    const head = slot.pending[0];
-    if (head.parked) {
-      if (!retryParked) return;
-      head.parked = false;
-      head.resends = 0;
+    if (slot.inFlight || slot.checking) return;
+    if (slot.pending.length === 0) {
+      if (!retryParked || slot.parkedList.length === 0) return;
+      const back = slot.parkedList.shift()!;
+      back.parked = false;
+      back.resends = 0;
+      slot.pending.push(back);
     }
     slot.inFlight = true;
     // 初めて入れる短い message は続けて 1 つにまとめる（1 件ごとに turn が増えるのを避ける）。入れ直しの物は単独
@@ -116,7 +119,7 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
     unit.rechecks.push(r.recheck);
     const ok = await r.delivered.catch(() => false);
     slot.inFlight = false;
-    if (ok) return pump(session);
+    if (ok) return pump(session, retryParked);
     slot.checking = unit; // 次に待機中になった時に、記録を読み直して、無ければ入れ直す
   };
   return {
@@ -146,14 +149,15 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
               opts.log(`知らせが記録に出ない。入れ直しを${MAX_RESENDS}回尽くした。預かって、次に待機中になった時か起き直した時にまた試す: session=${session} id=${u.id}`);
             }
           }
-          slot.pending.unshift(u);
+          if (u.parked) slot.parkedList.push(u);
+          else slot.pending.unshift(u);
         }
       }
       await pump(session, (idle || ctx.wake === true) && !justParked);
     },
     pendingCount: (s) => {
       const v = slots.get(s);
-      return v ? v.pending.length + (v.checking ? 1 : 0) : 0;
+      return v ? v.pending.length + v.parkedList.length + (v.checking ? 1 : 0) : 0;
     },
     forget: (s) => void slots.delete(s),
   };
