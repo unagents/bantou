@@ -85,10 +85,26 @@ test("修正4: while the center holds the input (inputLocked: starting up) the s
   assert.equal(row({ inputLocked: false }).sleepBlock, null);
 });
 
-test("the number of background runs is unknown (backgroundKnown false): the button is disabled with the reason; known / absent (older center) is not blocked", () => {
-  const st = sleepButtonState(row({ backgroundKnown: false }));
-  assert.equal(st.disabled, true);
-  assert.match(st.title, /裏の作業が在るか分からない/);
-  assert.equal(sleepButtonState(row({ backgroundKnown: true })).disabled, false);
-  assert.equal(sleepButtonState(row({})).disabled, false);
+test("the number of background runs is unknown (backgroundKnown false): the button is pressable; pressing asks first and sleeps (with the acknowledgement) only when the user continues", () => {
+  const g = { ...row({ backgroundKnown: false }), backgroundKnown: false };
+  assert.equal(sleepButtonState(g).disabled, false);
+  const sleeps: unknown[][] = [];
+  const sleep = (...a: unknown[]) => void sleeps.push(a);
+  // no way to ask: never sleeps
+  clickSleep(g, sleep);
+  assert.deepEqual(sleeps, []);
+  // the user cancels: the confirmation is shown, nothing is sent
+  let shown = "";
+  clickSleep(g, sleep, (_n, message) => void (shown = message));
+  assert.match(shown, /裏の作業が在るか分からない。眠らせると、動いている物は止まる/);
+  assert.deepEqual(sleeps, []);
+  // the user continues
+  clickSleep(g, sleep, (_n, _m, proceed) => proceed());
+  assert.deepEqual(sleeps, [["s", true]]);
+  // known: no question, no acknowledgement
+  sleeps.length = 0;
+  clickSleep({ ...row({}), backgroundKnown: true }, sleep, () => assert.fail("asked"));
+  assert.deepEqual(sleeps, [["s"]]);
+  // work going on / known-busy is still blocked
+  assert.equal(sleepButtonState(row({ backgroundKnown: false, background: { subagents: 1, tasks: 0 } })).disabled, true);
 });

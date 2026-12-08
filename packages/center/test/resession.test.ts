@@ -1457,3 +1457,16 @@ test("裏の作業の数が分からない（backgroundKnown=false）時は、�
   await u.res.requestSleep("pm1");
   assert.equal(u.inputs.length > 0, true);
 });
+
+test("裏の作業の数が分からない session は、利用者が承知した印（acknowledgeUnknownBackground）がある時だけ眠らせる。作業中・裏の作業が在ると分かっている時は印があっても断る", async () => {
+  const u = unit({ info: { activity: "idle", background: { subagents: 0, tasks: 0 }, backgroundKnown: false } });
+  await assert.rejects(u.res.requestSleep("pm1", {}), /裏の作業が在るか分からない/);
+  await assert.rejects(u.res.requestSleep("pm1", { acknowledgeUnknownBackground: false }), /裏の作業が在るか分からない/);
+  assert.deepEqual(u.inputs, []);
+  await u.res.requestSleep("pm1", { acknowledgeUnknownBackground: true });
+  assert.equal(u.inputs.length > 0, true);
+  const w = unit({ info: { activity: "working", background: { subagents: 0, tasks: 0 }, backgroundKnown: false } });
+  await assert.rejects(w.res.requestSleep("pm1", { acknowledgeUnknownBackground: true }), /作業中/);
+  const b = unit({ info: { activity: "idle", background: { subagents: 1, tasks: 0 }, backgroundKnown: false } });
+  await assert.rejects(b.res.requestSleep("pm1", { acknowledgeUnknownBackground: true }), /作業中/);
+});

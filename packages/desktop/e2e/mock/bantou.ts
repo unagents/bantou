@@ -628,8 +628,9 @@ export class MockBantou {
         return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null, ...(v.agent ? { agent: v.agent } : {}) })) };
       case "UpdateSession":
         return { updateSession: this.gqlSession(await this.invoke("session_update", { name, newName: v.newName ?? null, path: v.path ?? null, moveDir: v.move ?? null })) };
+      case "SleepSessionAck":
       case "SleepSession": {
-        const s = (await this.invoke("session_sleep", { name })) as Session;
+        const s = (await this.invoke("session_sleep", { name, ...(op === "SleepSessionAck" ? { acknowledgeUnknownBackground: v.ack === true } : {}) })) as Session;
         // The mock sleeps at once (the center would answer `pending` and report the sleep as `sessionsChanged`).
         return { sleepSession: { name: s.name, state: s.state, accepted: true, sleeping: s.sleeping, pending: false } };
       }
