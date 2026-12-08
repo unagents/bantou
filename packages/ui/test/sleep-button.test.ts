@@ -84,3 +84,11 @@ test("修正4: while the center holds the input (inputLocked: starting up) the s
   assert.equal(called, 0);
   assert.equal(row({ inputLocked: false }).sleepBlock, null);
 });
+
+test("the number of background runs is unknown (backgroundKnown false): the button is disabled with the reason; known / absent (older center) is not blocked", () => {
+  const st = sleepButtonState(row({ backgroundKnown: false }));
+  assert.equal(st.disabled, true);
+  assert.match(st.title, /裏の作業が在るか分からない/);
+  assert.equal(sleepButtonState(row({ backgroundKnown: true })).disabled, false);
+  assert.equal(sleepButtonState(row({})).disabled, false);
+});

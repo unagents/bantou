@@ -75,6 +75,21 @@ test.describe("session sleep", () => {
     expect(await calls(page, "session_sleep")).toEqual([]);
   });
 
+  test("the sleep button is disabled with the reason while the number of background runs is unknown (backgroundKnown false), and enabled again when known", async ({ page }) => {
+    await page.goto("/");
+    await pickSession(page, "stroke-board");
+    const patch = (p: Record<string, unknown>) =>
+      withMock(page, (m, a) => void Object.assign(m.centerSessions.find((x) => x.name === "agent-messenger") ?? {}, a), p);
+    await patch({ state: "connected", activity: "idle", background: { subagents: 0, tasks: 0 }, backgroundKnown: false });
+    await act(page);
+    await expect(sleepButton(page, "agent-messenger")).toBeDisabled();
+    await expect(sleepButton(page, "agent-messenger")).toHaveAttribute("title", /裏の作業が在るか分からない/);
+    await patch({ backgroundKnown: true });
+    await act(page);
+    await expect(sleepButton(page, "agent-messenger")).toBeEnabled();
+    expect(await calls(page, "session_sleep")).toEqual([]);
+  });
+
   test("opening a sleeping session wakes it (session_wake); a session that is awake is not woken", async ({ page }) => {
     await page.goto("/");
     await pickSession(page, "stroke-board");

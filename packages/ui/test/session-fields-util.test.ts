@@ -25,7 +25,7 @@ const center = (v: { inputLocked: boolean; agent: boolean }, sent: SessionFieldS
 test("every document that returns a session asks for every optional field, and leaves out a group on request", () => {
   for (const doc of [qSessions(), mCreateSession(), mUpdateSession(), mWakeSession()]) {
     assert.ok(doc.includes(sessionFields()));
-    assert.match(doc, /inputLocked agent capabilities \{ label remoteUrl backgroundCount outputStyle instructions \}/);
+    assert.match(doc, /inputLocked agent backgroundKnown capabilities \{ label remoteUrl backgroundCount outputStyle instructions \}/);
   }
   assert.ok(!qSessions({ inputLocked: false, agent: true }).includes("inputLocked"));
   assert.ok(qSessions({ inputLocked: true, agent: false }).includes("inputLocked") && !qSessions({ inputLocked: true, agent: false }).includes(" agent "));

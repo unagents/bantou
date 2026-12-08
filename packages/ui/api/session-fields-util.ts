@@ -7,7 +7,7 @@ import { isSchemaRejection } from "./session-changes-util";
 export interface SessionFieldSet {
   /** `inputLocked` */
   inputLocked: boolean;
-  /** `agent` and `capabilities { … }` */
+  /** `agent`, `backgroundKnown` and `capabilities { … }` (the agent adapters come together) */
   agent: boolean;
 }
 
@@ -25,7 +25,7 @@ export function rejectedSessionFields(e: unknown): (keyof SessionFieldSet)[] {
   const m = message(e);
   const out: (keyof SessionFieldSet)[] = [];
   if (/\binputLocked\b/.test(m)) out.push("inputLocked");
-  if (/"(agent|capabilities|outputStyle)"/.test(m)) out.push("agent");
+  if (/"(agent|capabilities|outputStyle|backgroundKnown)"/.test(m)) out.push("agent");
   return out;
 }
 

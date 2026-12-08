@@ -280,6 +280,7 @@ export class MockBantou {
       loginError: (e.loginError as string | undefined) ?? null,
       sleeping: (e.sleeping as boolean | undefined) ?? false,
       inputLocked: (e.inputLocked as boolean | undefined) ?? false,
+      ...(e.backgroundKnown !== undefined ? { backgroundKnown: e.backgroundKnown as boolean } : {}),
       ...(e.agent !== undefined ? { agent: e.agent as string } : {}),
       ...(e.capabilities !== undefined ? { capabilities: e.capabilities as Session["capabilities"] } : {}),
     };

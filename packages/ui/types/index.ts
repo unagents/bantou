@@ -92,6 +92,8 @@ export interface Session {
   activityAt: string | null;
   /** Work going on inside the session apart from the cap's own turn (subagents, background runs). null: the center sent none (older center). */
   background: SessionBackground | null;
+  /** The number of background runs is known (false: the agent cannot tell, `background` is 0 / 0 but there may be work). Absent (an older center) = known. */
+  backgroundKnown?: boolean;
   /** Work left on remote-caps (`session_list` `remote`). null: the center sent none (older center). */
   remote: SessionRemote | null;
   /** The claude's auth state (null: an older center that does not report it). */

@@ -103,3 +103,12 @@ describe("toSession inputLocked", () => {
     assert.equal(toSession({ ...base, inputLocked: true }).inputLocked, true);
   });
 });
+
+describe("toSession backgroundKnown", () => {
+  test("absent (an older center) is known; false stays false", () => {
+    const older = { ...base } as Record<string, unknown>;
+    delete older.backgroundKnown;
+    assert.equal(toSession(older as unknown as GqlSession).backgroundKnown, true);
+    assert.equal(toSession({ ...base, backgroundKnown: false } as unknown as GqlSession).backgroundKnown, false);
+  });
+});

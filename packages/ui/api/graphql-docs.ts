@@ -16,7 +16,7 @@ export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name 
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent capabilities { ${CAPABILITIES_FIELDS} }` : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}`;
 
 export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
@@ -98,7 +98,7 @@ export function toSession(g: GqlSession): Session {
   // `agent` and `capabilities` are kept as the center sent them: both absent = a center older than the agent adapters;
   // `agent` returned with `capabilities` null = an agent this center cannot run
   const a = g as { agent?: string; capabilities?: SessionCapabilities | null };
-  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true, agent: a.agent, capabilities: a.capabilities ?? null } as Session;
+  return { ...g, activity: g.activity === "needs_input" ? "needs-input" : g.activity, remote, inputLocked: (g as { inputLocked?: boolean }).inputLocked === true, backgroundKnown: (g as { backgroundKnown?: boolean }).backgroundKnown !== false, agent: a.agent, capabilities: a.capabilities ?? null } as Session;
 }
 
 // `lastOkAt` is allowed to be null in the screens' type (none answered yet); the others are absent when not sent
