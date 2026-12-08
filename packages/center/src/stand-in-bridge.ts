@@ -61,6 +61,13 @@ export function createStandInBridge(deps: {
   log: Logger;
 }): StandInBridge {
   const { gate, log } = deps;
+  /** 預かりの file を読んだか（restoreStored の後）。読む前に書く時は、file に在ってまだ読んでいない物を残す（上書きで消さない）。 */
+  let loaded = false;
+  const keepUnread = (session: string, recs: PendingRecord[]): PendingRecord[] => {
+    const mine = new Set(recs.map((r) => r.nid).filter(Boolean));
+    const old = (deps.store?.loadAll() ?? []).find((f) => f.session === session)?.records ?? [];
+    return [...old.filter((r) => !r.nid || !mine.has(r.nid)), ...recs];
+  };
   const delivery = createNoticeDelivery({
     enqueue: (name, text, o) => deps.enqueue(name, text, () => deps.stateOf(name), o),
     probe: (name) => {
@@ -72,12 +79,13 @@ export function createStandInBridge(deps: {
     ...(deps.pastDelivered ? { pastNotice: (name: string, text: string, conv: string, sentAt: number, stoppedAt?: number) => deps.pastDelivered!(name, text, conv, sentAt, stoppedAt) } : {}),
     ...(deps.countDelivered ? { begin: (name: string, text: string, conv?: string) => deps.countDelivered!(name, text, conv) } : {}),
     log,
-    ...(deps.store ? { persist: (n: string, r: PendingRecord[]) => deps.store!.save(n, r) } : {}),
+    ...(deps.store ? { persist: (n: string, r: PendingRecord[]) => deps.store!.save(n, loaded ? r : keepUnread(n, r)) } : {}),
     ...(deps.timing?.timerMs !== undefined ? { timerMs: deps.timing.timerMs } : {}),
     ...(deps.timing?.idleResendMs !== undefined ? { idleResendMs: deps.timing.idleResendMs } : {}),
   });
   // 預かりの file は、session の復帰が済んだ後（restoreStored）にだけ読む。復帰の前は一覧が空で、全部消してしまう
   const restoreStored = (): void => {
+    loaded = true;
     let known: Set<string> | undefined;
     try {
       const names = deps.sessionNames?.();
@@ -105,7 +113,10 @@ export function createStandInBridge(deps: {
     delivery,
     restoreStored,
     isStandIn: deps.isStandIn,
-    deliverAwake: (name, m) => delivery.submit(name, { from: m.from_name, text: m.text }),
+    deliverAwake: (name, m) => {
+      const id = (m as { id?: unknown }).id;
+      delivery.submit(name, { from: m.from_name, text: m.text }, typeof id === "number" || typeof id === "string" ? { id } : undefined);
+    },
     async onSleepChange(name, sleeping) {
       if (!deps.isStandIn(name)) return gate.sync(name, sleeping);
       await gate.sync(name, sleeping, { persistent: true });

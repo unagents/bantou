@@ -13,6 +13,7 @@
  * - 全部の状態を file に残す。center の起動し直しの後は、記録を確かめてから進める。
  * この部品はエージェントの名前を知らない。
  */
+import { randomUUID } from "node:crypto";
 import type { NoticeResult } from "./agents/types.js";
 import type { SessionActivity } from "./session-activity.js";
 
@@ -58,6 +59,8 @@ export type Route = "queue" | "terminal";
 
 /** file に残す 1 件。 */
 export interface PendingRecord {
+  /** 知らせの id（messenger の message の id = `m:<id>`。無ければ center が振る `c:<uuid>`）。file と memory の突き合わせに使う。0.1.82 の file には無い。 */
+  nid?: string;
   text: string;
   status: "held" | "handed";
   route?: Route;
@@ -119,7 +122,7 @@ export interface NoticeDelivery {
    * 依頼の文（transient）は、渡せない理由が短く済む物（作業中・前の知らせの確かめ中・起動の指示の turn の途中）なら保って、満ちた時に渡す（ttlMs まで）。
    * 利用者が動かないと満ちない物（書きかけ・選択・許可）や ttlMs の超過は、渡さずに外して onDropped へ理由を返す。
    */
-  submit(session: string, m: InboundNotice, o?: { transient?: boolean; ttlMs?: number; onDropped?: (reason: string) => void }): void;
+  submit(session: string, m: InboundNotice, o?: { id?: number | string; transient?: boolean; ttlMs?: number; onDropped?: (reason: string) => void }): void;
   /** 渡せずに預かっている依頼の文（transient・held）を、渡さずに捨てる（onDropped は呼ばない）。捨てた物が在れば true。 */
   dropTransient(session: string): boolean;
   /** 記録を確かめて confirmed を外す（眠った後に呼ぶ）。 */
@@ -182,7 +185,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     return v;
   };
   const records = (v: Slot | undefined): PendingRecord[] =>
-    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}) }));
+    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ ...(u.nid ? { nid: u.nid } : {}), text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}) }));
   const save = (session: string): void => {
     if (!deps.persist) return;
     try {
@@ -488,15 +491,21 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       const s = slotOf(session);
       // file から戻す = center の起動し直し（前の入力欄は残っていない）: nudge の回数は数え直す
       for (const r of recs) {
+        // もう積んだ物（同じ id。復元の前に受け直した物）は除く。id の無い物（0.1.82 の file）は center が振る
+        if (r.nid && s.units.some((u) => u.nid === r.nid)) continue;
         const { nudges: _n, ...rest } = r;
-        s.units.push({ ...rest, id: nextId++, resends: r.resends ?? 0, parked: false, restored: true });
+        s.units.push({ ...rest, nid: r.nid ?? `c:${randomUUID()}`, id: nextId++, resends: r.resends ?? 0, parked: false, restored: true });
       }
       arm(session);
       void run(session);
     },
     submit(session, m, o) {
       const s = slotOf(session);
-      for (const text of splitMessage(m)) s.units.push({ id: nextId++, text, status: "held", resends: 0, parked: false, ...(o?.transient ? { transient: true, expiresAt: clock() + (o.ttlMs ?? TRANSIENT_TTL_MS), ...(o.onDropped ? { onDropped: o.onDropped } : {}) } : {}) });
+      const base = typeof o?.id === "number" ? `m:${o.id}` : typeof o?.id === "string" && o.id ? o.id : `c:${randomUUID()}`;
+      const parts = splitMessage(m);
+      // 同じ id の知らせは 1 度だけ積む（控えの受け直しと復元が重なった時）
+      if (parts.some((_, i) => s.units.some((u) => u.nid === (parts.length > 1 ? `${base}#${i}` : base)))) return;
+      for (const [i, text] of parts.entries()) s.units.push({ nid: parts.length > 1 ? `${base}#${i}` : base, id: nextId++, text, status: "held", resends: 0, parked: false, ...(o?.transient ? { transient: true, expiresAt: clock() + (o.ttlMs ?? TRANSIENT_TTL_MS), ...(o.onDropped ? { onDropped: o.onDropped } : {}) } : {}) });
       save(session);
       arm(session);
       void run(session);
