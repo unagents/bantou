@@ -137,7 +137,7 @@ export interface DeliveryDeps {
   enqueue: (session: string, text: string, o: { route: Route; nudge?: boolean }) => Promise<NoticeResult>;
   probe: (session: string) => Probe | undefined;
   /** その会話（id 省略 = 今の会話）の記録に本文が在るか。true / false / 確かめられない = undefined。 */
-  hasNotice: (session: string, text: string, conversationId?: string, since?: number) => Promise<boolean | undefined>;
+  hasNotice: (session: string, text: string, conversationId?: string, since?: number, sentAt?: number) => Promise<boolean | undefined>;
   /** 渡す前に、その会話（id 省略 = 今の会話）の記録に在る同じ本文の行の数。数えられない = undefined。 */
   begin?: (session: string, text: string, conversationId?: string) => Promise<number | undefined>;
   persist?: (session: string, records: PendingRecord[]) => void;
@@ -182,9 +182,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       log(`預かった知らせを残せない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-  const has = async (session: string, text: string, conv?: string, since?: number): Promise<boolean | undefined> => {
+  const has = async (session: string, text: string, conv?: string, since?: number, sentAt?: number): Promise<boolean | undefined> => {
     try {
-      return await deps.hasNotice(session, text, conv, since);
+      return await deps.hasNotice(session, text, conv, since, sentAt);
     } catch {
       return undefined;
     }
@@ -255,7 +255,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
         if (u.restored) u.restored = false; // 渡していない物は記録に無い（同じ本文の前の行で消さない）
         continue;
       }
-      const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since);
+      const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
       if (gone(session, s)) return;
       if (r === true) {
         s.units = s.units.filter((x) => x !== u);

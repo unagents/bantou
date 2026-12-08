@@ -40,7 +40,7 @@ export interface CodexSignals extends AgentSignals {
     /** 今ある同じ文の行の数（記録を読み直してから数える）。 */
     begin(conversationId: string, text: string): Promise<number>;
     /** since より後に同じ文の行が出たら true。timeoutMs までに出なければ false（0 = 今ある分だけ）。 */
-    confirm(conversationId: string, text: string, since: number, timeoutMs: number): Promise<boolean>;
+    confirm(conversationId: string, text: string, since: number, timeoutMs: number, sentAt?: number): Promise<boolean>;
     /** 利用者の発言の行の通し番号（印）。残った文の照合の起点に使う。 */
     mark(): number;
     /** mark より後に、prefix で始まる利用者の発言の行が出たか（残った文 + 利用者の文）。 */
@@ -75,6 +75,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   const others = new Map<string, Followed>(); // subagent と、前に開いていた会話
 
   let ctx: Context | null = null;
+  let ctxLaunchedAt = Infinity;
   let timer: NodeJS.Timeout | null = null;
   let running: Promise<void> = Promise.resolve();
   let shown: { idPrefix: string; at: number } | null = null; // 端末が出している会話
@@ -90,6 +91,8 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   const batch: AgentEvent[] = [];
   const userRows = new Map<string, number>(); // 会話の id + 文 → 記録に出た利用者の発言の行の数
   const userLog: { id: string; text: string }[] = [];
+  const pastRows: { id: string; text: string; at: number }[] = []; // 起動より前の利用者の発言の行（起き直しをまたぐ照合だけに使う）
+  const timedRows: { id: string; text: string; at: number }[] = []; // 起動の後の行（時刻つき）
   const rowKey = (id: string, text: string): string => `${id}\n${text.trim()}`;
   const waiters = new Set<() => void>();
   const emit = (events: AgentEvent[]): void => {
@@ -140,6 +143,10 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
     for (const line of r.lines) {
       const { events, facts } = f.thread.line(line, now);
       for (const fact of facts) {
+        if (fact.type === "user-message" && fact.past) {
+          if (f === current) pastRows.push({ id: f.id, text: fact.text.trim(), at: fact.at ?? 0 });
+          continue;
+        }
         ledger.apply(f.id, fact);
         if (fact.type === "subagents") for (const id of fact.ids) touchSubagent(id, fact.starts, mine.launchedAt, now);
         if (f !== current) continue;
@@ -147,6 +154,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
           const k = rowKey(f.id, fact.text);
           userRows.set(k, (userRows.get(k) ?? 0) + 1);
           userLog.push({ id: f.id, text: fact.text.trim() });
+          timedRows.push({ id: f.id, text: fact.text.trim(), at: fact.at ?? now });
         }
         if (fact.type === "plan") planned = true;
         if (fact.type === "user-message" && f === current) {
@@ -275,8 +283,12 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
       await poll();
       return userRows.get(rowKey(id, text)) ?? 0;
     },
-    async confirm(id, text, since, timeoutMs) {
-      const done = (): boolean => (userRows.get(rowKey(id, text)) ?? 0) > since;
+    async confirm(id, text, since, timeoutMs, sentAt) {
+      const t = text.trim();
+      // 渡したのが今の起動より前なら、行の数は使えない（前の起動の行は数に入らない）。渡した時刻以後の同じ本文の行で見る
+      const crossed = sentAt !== undefined && sentAt < ctxLaunchedAt;
+      const done = (): boolean =>
+        crossed ? [...pastRows, ...timedRows].some((u) => u.id === id && u.text === t && u.at >= sentAt) : (userRows.get(rowKey(id, text)) ?? 0) > since;
       await poll();
       if (done()) return true;
       if (timeoutMs <= 0 || !ctx) return false;
@@ -318,6 +330,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
       start(c) {
         if (ctx) return;
         ctx = c;
+        ctxLaunchedAt = c.launchedAt;
         schedule(c);
       },
       ingest() {}, // hook を使わない

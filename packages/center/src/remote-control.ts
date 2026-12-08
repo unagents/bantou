@@ -1314,14 +1314,14 @@ export function createRemoteControlSupervisor(opts: {
         return undefined;
       }
     },
-    hasNotice: async (name, text, conversationId, since) => {
+    hasNotice: async (name, text, conversationId, since, sentAt) => {
       try {
         const e = entries.get(name);
         const messages = e?.signals?.messages;
         const id = conversationId ?? e?.conversationId;
         if (!e || !id || !messages) return undefined;
         await e.signals?.refresh();
-        if (await messages.confirm(id, text, since ?? 0, 0)) return true;
+        if (await messages.confirm(id, text, since ?? 0, 0, sentAt)) return true;
         const lo = e.leftover;
         const m = messages as { startsWithAfter?: (id: string, p: string, mark: number) => boolean };
         if (lo && m.startsWithAfter && (lo.text === text || lo.text === ` ${text}`) && m.startsWithAfter(id, lo.text, lo.mark)) return true;

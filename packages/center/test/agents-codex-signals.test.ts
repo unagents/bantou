@@ -557,3 +557,36 @@ test("計画の選択を数字 1 文字（1・2・3）で選ぶと、Enter と�
   z.userInput(Buffer.from("12"), 10);
   assert.deepEqual(types(z.settle(10 + PLAN_ENTER_GRACE_MS * 2)), []);
 });
+
+test("知らせの確かめ: 起動より前（T）の行を、起動が T+1 秒の読み手でも、渡した時刻以後なら届いたと見る", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.open(A);
+  g.started(A, "a");
+  g.said(A, "late text"); // 時刻 T = DAY0
+  g.said(A, "early text");
+  clock.ms = 2000;
+  g.start(); // launchedAt = T + 1 秒
+  g.title(A);
+  await g.s.poll();
+  assert.equal(await g.s.messages.confirm(A, "late text", 0, 0, DAY0 - 10), true, "渡した時刻以後の行");
+  assert.equal(await g.s.messages.confirm(A, "late text", 0, 0, DAY0 + 1), false, "渡した時刻より前の行は届いた印にしない");
+  assert.equal(await g.s.messages.confirm(A, "never", 0, 0, DAY0 - 10), false);
+});
+
+test("知らせの確かめ: 同じ本文を 2 回送ると 2 件とも届く（時刻で見る時も 1 つの行で 2 件を消さない）", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.open(A);
+  g.started(A, "a");
+  g.said(A, "dup"); // 1 件目 T
+  clock.ms = 500;
+  g.said(A, "dup"); // 2 件目 T+0.5
+  clock.ms = 2000;
+  g.start();
+  g.title(A);
+  await g.s.poll();
+  assert.equal(await g.s.messages.confirm(A, "dup", 0, 0, DAY0), true, "1 件目");
+  assert.equal(await g.s.messages.confirm(A, "dup", 0, 0, DAY0 + 400), true, "2 件目");
+  assert.equal(await g.s.messages.confirm(A, "dup", 0, 0, DAY0 + 600), false, "2 件目の後に渡した物は、まだ無い");
+});

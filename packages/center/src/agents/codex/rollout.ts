@@ -14,7 +14,7 @@ export type RolloutFact =
   | { type: "turn-ended"; turnId: string | null; outcome: "complete" | "aborted" | "error"; lastMessage: string | null; errorKind?: string }
   | { type: "usage"; usedTokens: number | null; windowTokens: number | null; limits: UsageLimit[] }
   | { type: "model"; model: string }
-  | { type: "user-message"; text: string }
+  | { type: "user-message"; text: string; at?: number; past?: boolean }
   /** 計画を出した。この turn の後、codex は「実行するか」の選択を出して待つ。 */
   | { type: "plan" }
   /** model の応答が 1 つ終わった。 */
@@ -354,7 +354,7 @@ export function createRolloutThread(since: number): RolloutThread {
         usage = { type: "usage", at, usedTokens: f.usedTokens, windowTokens, percent, ...(model ? { model } : {}), ...(f.limits.length > 0 ? { limits: f.limits } : {}) };
         return { events: [usage], facts: [] };
       }
-      if (at < since) return none;
+      if (at < since) return f.type === "user-message" ? { events: [], facts: [{ ...f, at, past: true }] } : none; // 照合のためだけに持つ（作業状態にはしない）
       if (f.type === "turn-started") {
         windowTokens = f.windowTokens ?? windowTokens;
         if (turn && turn.id === f.turnId) return none;
@@ -370,7 +370,7 @@ export function createRolloutThread(since: number): RolloutThread {
         turn = null;
         return { events: [{ type: "turn-ended", at, outcome: f.outcome, lastMessage: f.lastMessage, ...(f.errorKind !== undefined ? { errorKind: f.errorKind, errorClass: errorClassOf(f.errorKind) } : {}) }], facts: [f] };
       }
-      return { events: [], facts: [f] };
+      return { events: [], facts: [f.type === "user-message" ? { ...f, at } : f] };
     },
   };
 }
