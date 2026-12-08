@@ -50,6 +50,11 @@ export function formatNotice(m: InboundNotice, part?: { n: number; of: number })
   return `[messenger message from ${m.from}${part ? ` (${part.n}/${part.of})` : ""}]\n${m.text}`;
 }
 
+/** 0.1.82 が file に残した依頼の文（nid も印も無い）の決まった先頭。center が作る文（from = bantou）だけに当たる。 */
+const OLD_ASK_HEAD = "[messenger message from bantou]\n[bantou] スリープの依頼。";
+/** file から戻す時に捨てる依頼の文か。印（transient）で見る。印も nid も無い 0.1.82 の物だけ、center が作る文の先頭で見る。 */
+export const isStaleAsk = (r: PendingRecord): boolean => r.transient === true || (r.nid === undefined && r.text.startsWith(OLD_ASK_HEAD));
+
 export function splitMessage(m: InboundNotice, max = NOTICE_MAX_CHARS): string[] {
   const chars = [...m.text];
   if (chars.length <= max) return [formatNotice(m)];
@@ -78,6 +83,8 @@ export interface PendingRecord {
   stoppedAt?: number;
   /** 続きを促す 1 行（CONTINUE_TEXT）。本文の知らせとは束ねず、中断の前置きも付けない。古い center が読むと、ただの知らせとして渡す。 */
   cont?: boolean;
+  /** 依頼の文（スリープの依頼など。その依頼が生きている間だけ意味が在る）の印。今の版は file に残さない。在れば起動の時に捨てる。 */
+  transient?: boolean;
   /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
   since?: number;
 }
@@ -535,6 +542,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       const s = slotOf(session);
       // file から戻す = center の起動し直し（前の入力欄は残っていない）: nudge の回数は数え直す
       for (const r of recs) {
+        // 依頼の文は、その依頼が生きている間だけ意味が在る。起動し直した center に依頼は無いので、渡さずに捨てる
+        if (isStaleAsk(r)) {
+          log(`file に残った依頼の文を渡さずに捨てる: session=${session}`);
+          continue;
+        }
         // もう積んだ物（同じ id。復元の前に受け直した物）は除く。id の無い物（0.1.82 の file）は center が振る
         // 本文も比べる（broker が起き直すと id を 1 から振り直す。同じ id の別の知らせを除かない）
         if (r.nid && s.units.some((u) => u.nid === r.nid && u.text === r.text)) continue;
@@ -576,7 +588,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       slots.delete(from);
       v.movedTo = to;
       const t = slotOf(to);
-      t.units.push(...v.units);
+      // 依頼の文は改名で止めた session の物（新しい名前へ移さない）
+      t.units.push(...v.units.filter((u) => !u.transient));
       try { deps.persist?.(from, []); } catch { /* 消せなくても進む */ }
       save(to);
       arm(to);
@@ -599,6 +612,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       }
       const s = slotOf(session);
       s.stopping = true;
+      // 止める（眠る・引継ぎの受理・停止）と依頼は済む: 依頼の文は渡さずに捨てる（列に入れた物も、起き直した会話に入れ直さない）
+      if (s.units.some((u) => u.transient)) {
+        s.units = s.units.filter((u) => !u.transient);
+        log(`停止で依頼の文を渡さずに捨てる: session=${session}`);
+      }
       // handed の物に停止の時刻を控える（別の会話で起きた時、前の会話の中断が停止で切れた物かを分ける。起動し直しをまたぐので残す）
       const t = clock();
       let changed = false;

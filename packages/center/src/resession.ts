@@ -221,6 +221,14 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     late.set(session, { since: now(), prompted: false });
     return true;
   };
+  /** 引継ぎの受理・削除・改名: 依頼は済んだ。まだ渡していない依頼の文を捨てる（late は付けない。渡した物の turn の扱いは今のまま）。 */
+  const dropAskText = (session: string): void => {
+    try {
+      deps.dropNotice?.(session);
+    } catch (e) {
+      log(`預かった依頼の文を捨てられない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   const dirReady: { p?: Promise<void> } = {};
 
   /** 印を外す（期限の timer も止める）。 */
@@ -597,12 +605,14 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         // 頼んだ印のまま（保存の間に取り消し・上書きされていない）の時だけ受ける
         if (again !== asking) throw new Error("スリープの依頼が取り消された（引継ぎは保存済み）");
         if (asking.timer !== undefined) clearTimeout(asking.timer);
+        dropAskText(session);
         marks.set(session, { kind: "sleep", id, stored, phase: "waiting-stop", since: at });
         stopping(session, true);
         log(`スリープの引継ぎを受理: session=${session} id=${id} stored=${stored} bytes=${handoff.length}`);
         return { accepted: true, handoff_id: id, stored, restart: "このあと turn を終えると center がこの session を止めて眠らせる（新しい会話はすぐには起動しない。起こした時に引継ぎが最初の入力で渡る）。短く眠ると言って turn を終える" };
       }
       if (again && !isStale(again)) throw new Error("すでにリセッションの途中（申告済み）");
+      dropAskText(session);
       marks.set(session, { kind: "restart", id, stored, phase: "waiting-stop", since: at });
       stopping(session, true);
       log(`リセッション申告を受理: session=${session} id=${id} stored=${stored} bytes=${handoff.length}`);
@@ -625,6 +635,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       const m = marks.get(session);
       dropMark(session);
       settleAsk(session, m);
+      dropAskText(session);
       late.delete(session);
       cancelled.delete(session);
     },
