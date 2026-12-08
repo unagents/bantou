@@ -2,7 +2,7 @@
  * claude の画面（pty の出力）の読み取り。remote-control.ts から移した（add-agent-adapters task 2.2）。
  * 接続の判定、遠隔の URL、認証、信頼・参照フォルダの確認の画面、自動の同意。文言は claude のもの。
  */
-import { SETUP_SCREENS } from "./setup-screens.js";
+import { SETUP_SCREENS, type SetupScreen } from "./setup-screens.js";
 import type { AgentEvent, ScreenReader } from "../types.js";
 
 const SESSION_URL = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9_-]+/;
@@ -38,6 +38,8 @@ export const LOGIN_SUCCESS_TEXT = "Login successful";
 export const LOGIN_INVALID_CODE_TEXT = "Invalid code";
 /** 認証文言の照合に残す直近の text（文字数）。文言はチャンクを跨ぎ得る。 */
 export const AUTH_TAIL = 400;
+/** 確認の画面の照合に残す尾（題から末尾の案内まで入る長さ）。 */
+const SETUP_TAIL = 900;
 /** remote-control が有効になった時の表示。字抜けを許して照合する（URL も空白も欠けて描かれ、完全一致では拾えない事が在る）。 */
 export const CONNECTED_TEXT = "/remote-control is active";
 /** CONNECTED_TEXT の照合で許す字抜け。 */
@@ -89,6 +91,19 @@ export function fuzzyIndexOf(hay: string, needle: string, maxDrops: number): num
     if (j === n.length && drops <= maxDrops) return start;
   }
   return -1;
+}
+
+/** 確認の画面に当たるか（空白を除いた文に対して。題の後に follow の文が順に続いた時だけ。字抜けは許す）。 */
+export function matchesSetupScreen(sh: string, s: SetupScreen): boolean {
+  const at = fuzzyIndexOf(sh, s.text, s.drops);
+  if (at < 0) return false;
+  let from = at + Math.max(1, s.text.replace(/\s+/g, "").length - s.drops);
+  for (const f of s.follow ?? []) {
+    const i = fuzzyIndexOf(sh.slice(from), f.text, f.drops);
+    if (i < 0) return false;
+    from += i + Math.max(1, f.text.replace(/\s+/g, "").length - f.drops);
+  }
+  return true;
 }
 
 /** 文言ごとに許す字抜けの数（文言の長さの 2 割程度。短い文言は誤検知を避けて少なく）。 */
@@ -174,8 +189,8 @@ export function createClaudeScreen(opts: { autoConsent: boolean }): ScreenReader
       out.push(...authEvents(ev, lurl, now));
       // 利用者の返事を待つ画面
       const sh = (setupTail + text).replace(/\s+/g, "");
-      setupTail = sh.slice(-AUTH_TAIL);
-      if (!readySent && SETUP_SCREENS.some((s) => fuzzyIndexOf(sh, s.text, s.drops) >= 0)) {
+      setupTail = sh.slice(-SETUP_TAIL);
+      if (!readySent && SETUP_SCREENS.some((s) => matchesSetupScreen(sh, s))) {
         setupTail = "";
         blockOpen = true;
         out.push({ type: "screen-block", at: now, kind: "trust" });

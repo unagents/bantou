@@ -1471,7 +1471,7 @@ test("裏の作業の数が分からない（backgroundKnown=false）時は、�
 // ---- add-startup-waiting-status: 起動の途中で止まった印（確認の画面・60 秒何も無い） ----
 
 const ACCOUNT_SCREEN = "  This session belongs to another account\n\n  Started as    another account\n  Logged in as  user@example.com\n\n  ❯ Exit Claude Code\n    Change login\n    Copy to user@example.com and continue\n\n  Enter to confirm · Esc to exit\n";
-const ORG_SCREEN = "  This session belongs to another organization\n\n  ❯ Exit Claude Code\n    Change login\n    Copy to user@example.com and continue\n    Continue, and don't ask again for acme\n";
+const ORG_SCREEN = "  This session belongs to another organization\n\n  ❯ Exit Claude Code\n    Change login\n    Copy to user@example.com and continue\n    Continue, and don't ask again for acme\n\n  Enter to confirm · Esc to exit\n";
 const SECOND_SCREEN = "  ❯ Go Back\n    Continue\n";
 const text = (w: FakeWrapper, data: string): void => w.say({ t: "text", data });
 const info = (r: Rig) => r.sessions.list().find((s) => s.name === "pm1")!;

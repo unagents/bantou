@@ -11,9 +11,17 @@
 export const TRUST_PROMPT_TEXT = "Yes, I trust this folder";
 export const TRUST_PROMPT_DROPS = 4;
 
-export const SETUP_SCREENS: readonly { text: string; drops: number }[] = [
+/** 題の文に続けて、この順に出る文（画面に固有の選択肢と、末尾の操作の案内）。本文に題と同じ文が在るだけでは当てない。 */
+export interface SetupScreen {
+  text: string;
+  drops: number;
+  follow?: readonly { text: string; drops: number }[];
+}
+
+export const SETUP_SCREENS: readonly SetupScreen[] = [
   { text: TRUST_PROMPT_TEXT, drops: TRUST_PROMPT_DROPS },
   { text: "Is this a directory you created or one you trust?", drops: 8 },
   // 続きの会話の持ち主の確認（2.1.339〜。account / organization の両方。題は `This session belongs to another account|organization`）。add-startup-waiting-status
-  { text: "This session belongs to another", drops: 5 },
+  // 会話の本文にこの題と同じ文が在る事が在る（描き直しで誤って「返事待ち」になる）ので、選択肢の文と末尾の案内が題の後に続けて出た時だけ当てる
+  { text: "This session belongs to another", drops: 5, follow: [{ text: "Exit Claude Code", drops: 3 }, { text: "Enter to confirm", drops: 3 }] },
 ];

@@ -205,7 +205,7 @@ test("add-startup-waiting-status 1.1: 続きの会話の持ち主の確認（acc
     const { sup, lock, reasons, outcomes } = make();
     await sup.start("pm1", { prompt: "p" });
     lock.lock("pm1");
-    launches[launches.length - 1].child.text(`  ${title}\n\n  Logged in as  user@example.com\n  ❯ Exit Claude Code\n`);
+    launches[launches.length - 1].child.text(`  ${title}\n\n  Logged in as  user@example.com\n  ❯ Exit Claude Code\n    Change login\n    Copy to user@example.com and continue\n\n  Enter to confirm · Esc to exit\n`);
     await until(() => !lock.isLocked("pm1"));
     assert.deepEqual(reasons, ["trust"]);
     assert.deepEqual(outcomes, [], "まだ渡った事にしない");
