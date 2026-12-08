@@ -5,8 +5,10 @@ import { after, test } from "node:test";
 import { adoptAwakeSpools, createProcessStandInClient, spoolWrite, standInSpoolDir } from "../src/stand-in.js";
 import { createNoticeStore } from "../src/notice-store.js";
 
-const tmpRoot = join(import.meta.dirname, "..", ".tmp-spool-late-test");
-mkdirSync(tmpRoot, { recursive: true });
+// 組ごとに別の dir（.gitignore 済みの .test-tmp の下）。同じ checkout で並べて流しても、互いの dir を消さない
+const tmpBase = join(import.meta.dirname, "..", ".test-tmp");
+mkdirSync(tmpBase, { recursive: true });
+const tmpRoot = mkdtempSync(join(tmpBase, "spool-late-"));
 after(() => rmSync(tmpRoot, { recursive: true, force: true }));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** ready を出して stdin が閉じるまで居る偽の子。 */

@@ -10,8 +10,10 @@ import { join } from "node:path";
 import { after, afterEach, test } from "node:test";
 import { adoptOrphanChild, procStart, setProcStartReader, spoolWrite } from "../src/stand-in.js";
 
-const tmpRoot = join(import.meta.dirname, "..", ".tmp-pid-test");
-mkdirSync(tmpRoot, { recursive: true });
+// 組ごとに別の dir（.gitignore 済みの .test-tmp の下）。同じ checkout で並べて流しても、互いの dir を消さない
+const tmpBase = join(import.meta.dirname, "..", ".test-tmp");
+mkdirSync(tmpBase, { recursive: true });
+const tmpRoot = mkdtempSync(join(tmpBase, "pid-"));
 const procs: ChildProcess[] = [];
 afterEach(() => setProcStartReader());
 after(() => {

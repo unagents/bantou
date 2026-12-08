@@ -9,8 +9,10 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { createProcessStandInClient, spoolWrite } from "../src/stand-in.js";
 
-const tmpRoot = join(import.meta.dirname, "..", ".tmp-orphan-test");
-mkdirSync(tmpRoot, { recursive: true });
+// 組ごとに別の dir（.gitignore 済みの .test-tmp の下）。同じ checkout で並べて流しても、互いの dir を消さない
+const tmpBase = join(import.meta.dirname, "..", ".test-tmp");
+mkdirSync(tmpBase, { recursive: true });
+const tmpRoot = mkdtempSync(join(tmpBase, "orphan-"));
 const procs: ChildProcess[] = [];
 after(() => {
   for (const p of procs) if (p.exitCode === null && p.signalCode === null) p.kill("SIGKILL");

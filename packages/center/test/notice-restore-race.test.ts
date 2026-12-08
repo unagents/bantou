@@ -11,8 +11,10 @@ import { createStandInBridge } from "../src/stand-in-bridge.js";
 import { createNoticeStore } from "../src/notice-store.js";
 import type { LinkInbound } from "../src/server-link.js";
 
-const tmpRoot = join(import.meta.dirname, "..", ".tmp-notice-restore-test");
-mkdirSync(tmpRoot, { recursive: true });
+// 組ごとに別の dir（.gitignore 済みの .test-tmp の下）。同じ checkout で並べて流しても、互いの dir を消さない
+const tmpBase = join(import.meta.dirname, "..", ".test-tmp");
+mkdirSync(tmpBase, { recursive: true });
+const tmpRoot = mkdtempSync(join(tmpBase, "notice-restore-"));
 after(() => rmSync(tmpRoot, { recursive: true, force: true }));
 
 function rig() {

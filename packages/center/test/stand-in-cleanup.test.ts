@@ -14,8 +14,10 @@ import { createInterface } from "node:readline";
 import { after, test } from "node:test";
 import * as si from "../src/stand-in.js";
 
-const tmpRoot = join(import.meta.dirname, "..", ".tmp-cleanup-test");
-mkdirSync(tmpRoot, { recursive: true });
+// 組ごとに別の dir（.gitignore 済みの .test-tmp の下）。同じ checkout で並べて流しても、互いの dir を消さない
+const tmpBase = join(import.meta.dirname, "..", ".test-tmp");
+mkdirSync(tmpBase, { recursive: true });
+const tmpRoot = mkdtempSync(join(tmpBase, "cleanup-"));
 const procs: number[] = [];
 after(() => {
   for (const pid of procs)
