@@ -186,7 +186,7 @@ if (process.env.FAKE_CODEX_SCENE) {
         });
       if (sceneAt < scene.launchedAt) {
         if (!existing) write();
-      } else setTimeout(write, Math.max(0, sceneAt - scene.launchedAt));
+      } else if (!(existing && process.env.FAKE_CODEX_NO_REPLAY)) setTimeout(write, Math.max(0, sceneAt - scene.launchedAt)); // FAKE_CODEX_NO_REPLAY=1: 続きの起動（記録が在る）では、場面の turn を流し直さない（実物と同じ）
     }
   }
   for (const [at, s] of scene.tty) if (until === undefined || at - scene.launchedAt <= until) setTimeout(() => process.stdout.write(Buffer.from(fixId(s), "latin1")), Math.max(0, at - scene.launchedAt));
@@ -195,8 +195,42 @@ if (process.env.FAKE_CODEX_SCENE) {
     if (process.stdin.isTTY) process.stdin.setRawMode(true); // 実物と同じく、改行を待たずに byte を受け取る
     // FAKE_CODEX_STDIN_LOG: 受け取った byte を hex で足す（端末へ何も書かれていない事の確かめ）
     process.stdin.on("data", (b) => process.env.FAKE_CODEX_STDIN_LOG && appendFileSync(process.env.FAKE_CODEX_STDIN_LOG, b.toString("hex")));
-    process.stdin.on("end", closed);
-    process.stdin.on("error", closed);
+    // FAKE_CODEX_STDIN_RECORD=1: 端末の道で渡った入力（Enter まで）を、実物と同じく利用者の発言として記録に書く（turn の開始と終わりも足す）
+    if (process.env.FAKE_CODEX_STDIN_RECORD) {
+      let buf = "";
+      process.stdin.on("data", (b) => {
+        buf += b.toString("utf8");
+        let k;
+        while ((k = buf.indexOf("\r")) >= 0) {
+          const text = buf.slice(0, k).split("\x1b[200~").join("").split("\x1b[201~").join("");
+          buf = buf.slice(k + 1);
+          const f = findFile();
+          if (!f || text.trim() === "") continue;
+          const turn = `019b7ca9-eeee-7003-8000-${Date.now().toString(16).padStart(12, "0")}`;
+          const at = new Date().toISOString();
+          const ln = (payload) => `${JSON.stringify({ timestamp: at, type: "event_msg", payload })}\n`;
+          appendFileSync(f, ln({ type: "task_started", turn_id: turn, root_turn_id: turn, started_at: Math.floor(Date.now() / 1000), model_context_window: 258400, collaboration_mode_kind: "default" }) + ln({ type: "item_completed", thread_id: id, turn_id: turn, item: { type: "UserMessage", id: `${turn}-u`, content: [{ type: "text", text, text_elements: [] }] } }) + ln({ type: "task_complete", turn_id: turn, last_agent_message: "ok" }));
+        }
+      });
+    }
+    // FAKE_CODEX_ABORT_ON_EXIT=1: 端末が閉じた時、終わっていない最後の turn に turn_aborted を書く（実物の停止の時と同じ）
+    const abortOpen = () => {
+      if (!process.env.FAKE_CODEX_ABORT_ON_EXIT) return;
+      const f = findFile();
+      if (!f) return;
+      const open = new Set();
+      for (const l of readFileSync(f, "utf8").split("\n")) {
+        try {
+          const p = JSON.parse(l).payload;
+          if (p?.type === "task_started") open.add(p.turn_id);
+          if (p?.type === "task_complete" || p?.type === "turn_aborted") open.delete(p.turn_id);
+        } catch {}
+      }
+      const at = new Date().toISOString();
+      for (const t of open) appendFileSync(f, `${JSON.stringify({ timestamp: at, type: "event_msg", payload: { type: "turn_aborted", turn_id: t, reason: "interrupted" } })}\n`);
+    };
+    process.stdin.on("end", () => (abortOpen(), closed()));
+    process.stdin.on("error", () => (abortOpen(), closed()));
     process.on("SIGHUP", () => {});
     setInterval(() => {}, 1000);
   }
