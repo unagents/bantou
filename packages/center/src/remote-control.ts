@@ -175,9 +175,11 @@ export interface RemoteControlSupervisor {
    */
   enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }): Promise<NoticeResult>;
   /** 知らせの配送が見る session の今の様子。 */
-  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; busyStartup: boolean } | undefined;
+  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; busyStartup: boolean; ready: boolean } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
-  hasNotice(project: string, text: string, conversationId?: string): Promise<boolean | undefined>;
+  hasNotice(project: string, text: string, conversationId?: string, since?: number): Promise<boolean | undefined>;
+  /** 渡す前の、その会話の記録に在る同じ本文の行の数（hasNotice の since に使う）。 */
+  beginNotice(project: string, text: string, conversationId?: string): Promise<number | undefined>;
   /** 生きている子全てへ同期で signal を送る（exit handler / 強制終了タイマー用。待たない）。 */
   killAllSync(signal: NodeJS.Signals): void;
 }
@@ -1258,16 +1260,27 @@ export function createRemoteControlSupervisor(opts: {
     noticeProbe: (name) => {
       const e = entries.get(name);
       if (!e) return undefined;
-      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name) };
+      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true };
     },
-    hasNotice: async (name, text, conversationId) => {
+    beginNotice: async (name, text, conversationId) => {
+      try {
+        const e = entries.get(name);
+        const messages = e?.signals?.messages;
+        const id = conversationId ?? e?.conversationId;
+        if (!e || !id || !messages) return undefined;
+        return await messages.begin(id, text);
+      } catch {
+        return undefined;
+      }
+    },
+    hasNotice: async (name, text, conversationId, since) => {
       try {
         const e = entries.get(name);
         const messages = e?.signals?.messages;
         const id = conversationId ?? e?.conversationId;
         if (!e || !id || !messages) return undefined;
         await e.signals?.refresh();
-        return await messages.confirm(id, text, 0, 0);
+        return await messages.confirm(id, text, since ?? 0, 0);
       } catch {
         return undefined;
       }

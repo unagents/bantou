@@ -24,6 +24,8 @@ export class FakeCodex {
   /** 記録に本文が出るまでの時間（20 ms〜1.6 秒） */
   recordDelay = 1000;
   turnMs = 3000;
+  startupPending = false;
+  ready = true;
 
   state(): "idle" | "working" | "needs-input" | "unknown" {
     if (!this.running) return "unknown";
@@ -31,7 +33,7 @@ export class FakeCodex {
     return this.turn ? "working" : "idle";
   }
   probe(): Probe {
-    return { running: this.running, state: this.state(), ...(this.convId ? { conversationId: this.convId } : {}), afterAbort: this.afterAbort, firstTurnStarted: this.firstTurn };
+    return { running: this.running, state: this.state(), ...(this.convId ? { conversationId: this.convId } : {}), afterAbort: this.afterAbort, firstTurnStarted: this.firstTurn, startupPending: this.startupPending, ready: this.ready };
   }
   private startTurn(text: string): void {
     if (!this.convId) {
@@ -115,10 +117,14 @@ export class FakeCodex {
     }
     this.changed = true;
   }
-  seen(conv: string | undefined, text: string): boolean | undefined {
+  rows(conv: string | undefined, text: string): number | undefined {
     const id = conv ?? this.convId;
     if (!id) return undefined;
-    return (this.records.get(id) ?? []).some((r) => r.text === text && r.at <= this.now);
+    return (this.records.get(id) ?? []).filter((r) => r.text === text && r.at <= this.now).length;
+  }
+  seen(conv: string | undefined, text: string, since = 0): boolean | undefined {
+    const n = this.rows(conv, text);
+    return n === undefined ? undefined : n > since;
   }
   count(token: string): number {
     return this.processed.filter((t) => t !== NUDGE_TEXT && t.includes(token)).length;
@@ -165,7 +171,8 @@ export function makeRig(session = "s", opts: { restoreOnStart?: boolean } = {}):
     return createNoticeDelivery({
       enqueue: async (s, t, o) => (alive() ? enq(s, t, o) : { queued: false, reason: "dead" }),
       probe: () => (alive() ? c.probe() : undefined),
-      hasNotice: async (_s, text, conv) => (alive() ? c.seen(conv, text) : undefined),
+      hasNotice: async (_s, text, conv, since) => (alive() ? c.seen(conv, text, since) : undefined),
+      begin: async (_s, text, conv) => (alive() ? c.rows(conv, text) : undefined),
       persist: (s, r) => void (!alive() ? undefined : r.length === 0 ? disk.delete(s) : disk.set(s, JSON.parse(JSON.stringify(r)))),
       log: (m) => logs.push(m),
       now: () => c.now,

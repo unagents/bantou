@@ -115,3 +115,100 @@ test("依頼の文（transient）: 預かりに数えない・file に残さな�
   assert.equal(r.d.pendingCount(S), 0);
   assert.equal(r.disk.has(S), false);
 });
+
+const conv0 = (r: ReturnType<typeof makeRig>) => { r.c.firstTurn = true; r.c.convId = "c0"; r.c.records.set("c0", []); r.c.queues.set("c0", []); };
+
+test("同じ本文が 2 回来ても、2 回とも処理される（前の行で届いた事にしない）", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.d.submit(S, { from: "p", text: "OK" });
+  await r.advance(500);
+  r.d.submit(S, { from: "p", text: "OK" });
+  r.d.submit(S, { from: "p", text: "OK" });
+  await r.advance(120_000);
+  assert.equal(r.c.processed.join("\n").split("\nOK").length - 1, 3);
+  assert.equal(r.d.pendingCount(S), 0);
+});
+
+test("同じ本文: 最初の turn の前（会話の id 無し・terminal）でも 2 回処理される", async () => {
+  const r = makeRig();
+  r.d.submit(S, { from: "p", text: "OK" });
+  await r.advance(500);
+  r.d.submit(S, { from: "p", text: "OK" });
+  await r.advance(120_000);
+  assert.equal(r.c.count("OK"), 2);
+  assert.deepEqual(r.c.violations, []);
+});
+
+test("同じ本文: 渡した後に center を落としても 2 回処理（再送は無い）", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.records.get("c0")!.push({ text: "[messenger message from p]\nOK", at: 0 });
+  r.d.submit(S, { from: "p", text: "OK" });
+  await r.advance(1_000);
+  r.killCenter();
+  await r.advance(120_000);
+  assert.equal(r.c.count("OK"), 1);
+  assert.equal(r.d.pendingCount(S), 0);
+});
+
+test("停止の依頼の後は渡さない: 引継ぎの turn の終わりから止まるまでの隙間を 50 ms きざみで全部動かす", async () => {
+  for (let gap = 0; gap <= 1000; gap += 50) {
+    const r = makeRig();
+    conv0(r);
+    r.d.setStopping(S, true); // 引継ぎを受け取って止めに掛かった
+    await r.advance(gap);
+    r.d.submit(S, msg(1));
+    await r.advance(Math.max(0, 1000 - gap));
+    assert.equal(r.c.queues.get("c0")!.length, 0, `gap=${gap}`);
+    assert.equal(r.c.count(tok(1)), 0, `gap=${gap}`);
+    r.c.sleep();
+    await r.d.settle(S);
+    assert.equal(r.d.pendingCount(S), 1, `gap=${gap}`); // 起こす材料が残る
+    r.d.setStopping(S, false);
+    r.c.wake(false);
+    await r.d.poke(S, { wake: true });
+    await r.advance(60_000);
+    assert.equal(r.c.count(tok(1)), 1, `gap=${gap}`);
+    assert.deepEqual(r.c.violations, []);
+  }
+});
+
+test("停止の依頼が取り消されたら、止めずに渡す", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.d.setStopping(S, true);
+  r.d.submit(S, msg(1));
+  await r.advance(20_000);
+  assert.equal(r.c.count(tok(1)), 0);
+  r.d.setStopping(S, false);
+  await r.d.poke(S);
+  await r.advance(30_000);
+  assert.equal(r.c.count(tok(1)), 1);
+});
+
+test("起動の指示の turn が終わるまで渡さない。渡ったと確かめられなくても、待機中が 15 秒続けば渡す", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.startupPending = true;
+  r.d.submit(S, msg(1));
+  await r.advance(10_000);
+  assert.equal(r.c.queues.get("c0")!.length + r.c.count(tok(1)), 0);
+  await r.advance(20_000); // 待機中が 15 秒続いた
+  assert.equal(r.c.count(tok(1)), 1);
+});
+
+test("起動の指示が済んだら（待機中のうちに）すぐ渡す。指示の無い起動は準備完了まで渡さない", async () => {
+  const r = makeRig();
+  conv0(r);
+  r.c.startupPending = true;
+  r.c.ready = false;
+  r.d.submit(S, msg(1));
+  await r.advance(60_000);
+  assert.equal(r.c.count(tok(1)), 0);
+  r.c.ready = true;
+  r.c.startupPending = false;
+  r.c.changed = true;
+  await r.advance(30_000);
+  assert.equal(r.c.count(tok(1)), 1);
+});

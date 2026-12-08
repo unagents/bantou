@@ -256,7 +256,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         return undefined;
       }
     },
-    alreadyDelivered: (name, text, conv) => supervisor.hasNotice(name, text, conv),
+    startupPending: (name) => startupInput.pending(name),
+    alreadyDelivered: (name, text, conv, since) => supervisor.hasNotice(name, text, conv, since),
+    countDelivered: (name, text, conv) => supervisor.beginNotice(name, text, conv),
     log,
   });
   events.subscribe((ev) => standIn.onSessionEvent(ev));
@@ -280,6 +282,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     core,
     startupPending: (name) => startupInput.pending(name),
+    onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     notify: (name, text) => standIn.notify(name, text, { transient: true }),
     notifySleepFailed: (name, detail) => events.publish({ reason: "sleepFailed", name, detail }),
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),

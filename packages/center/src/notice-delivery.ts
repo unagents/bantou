@@ -58,6 +58,8 @@ export interface PendingRecord {
   sentText?: string;
   resent?: boolean;
   nudged?: boolean;
+  /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
+  since?: number;
 }
 
 interface Unit extends PendingRecord {
@@ -81,6 +83,10 @@ export interface Probe {
   busyStartup?: boolean;
   /** 停止を頼まれた後。渡さない。 */
   stopping?: boolean;
+  /** 起動の指示がまだ記録に出ていない（渡っていない）。待機中が idleResendMs 続くまで渡さない。 */
+  startupPending?: boolean;
+  /** 準備完了か。false の間は渡さない（省略 = 見ない）。 */
+  ready?: boolean;
 }
 
 export interface PokeContext {
@@ -109,7 +115,9 @@ export interface DeliveryDeps {
   enqueue: (session: string, text: string, o: { route: Route; nudge?: boolean }) => Promise<NoticeResult>;
   probe: (session: string) => Probe | undefined;
   /** その会話（id 省略 = 今の会話）の記録に本文が在るか。true / false / 確かめられない = undefined。 */
-  hasNotice: (session: string, text: string, conversationId?: string) => Promise<boolean | undefined>;
+  hasNotice: (session: string, text: string, conversationId?: string, since?: number) => Promise<boolean | undefined>;
+  /** 渡す前に、その会話（id 省略 = 今の会話）の記録に在る同じ本文の行の数。数えられない = undefined。 */
+  begin?: (session: string, text: string, conversationId?: string) => Promise<number | undefined>;
   persist?: (session: string, records: PendingRecord[]) => void;
   log: (msg: string) => void;
   idleResendMs?: number;
@@ -141,7 +149,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     return v;
   };
   const records = (v: Slot | undefined): PendingRecord[] =>
-    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}) }));
+    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}) }));
   const save = (session: string): void => {
     if (!deps.persist) return;
     try {
@@ -150,9 +158,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       log(`預かった知らせを残せない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-  const has = async (session: string, text: string, conv?: string): Promise<boolean | undefined> => {
+  const has = async (session: string, text: string, conv?: string, since?: number): Promise<boolean | undefined> => {
     try {
-      return await deps.hasNotice(session, text, conv);
+      return await deps.hasNotice(session, text, conv, since);
     } catch {
       return undefined;
     }
@@ -162,6 +170,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     delete u.route;
     delete u.at;
     delete u.conversationId;
+    delete u.since;
     u.nudged = false;
     u.resends++;
     u.resent = true;
@@ -185,12 +194,18 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     const idle = !!p && p.running && p.state === "idle" && !p.stopping && !s.stopping;
     if (!idle) s.idleSince = null;
     else if (s.idleSince === null) s.idleSince = now;
+    // 起動の指示の turn が終わるまで渡さない。指示が渡ったと確かめられないまま待機中が続いたら渡す
+    const idleFor = s.idleSince === null ? 0 : now - s.idleSince;
+    const startupBlocked = !!p && (!!p.busyStartup || p.ready === false || (!!p.startupPending && idleFor < idleResendMs));
 
     // 1. 記録で確かめる: handed と、file から戻した held
     for (const u of [...s.units]) {
       if (u.transient) continue;
-      if (u.status === "held" && !u.restored) continue;
-      const r = await has(session, u.sentText ?? u.text, u.conversationId);
+      if (u.status === "held" && (!u.restored || !u.resent)) {
+        if (u.restored) u.restored = false; // 渡していない物は記録に無い（同じ本文の前の行で消さない）
+        continue;
+      }
+      const r = await has(session, u.sentText ?? u.text, u.conversationId, u.since);
       if (!slots.has(session)) return;
       if (r === true) {
         s.units = s.units.filter((x) => x !== u);
@@ -209,7 +224,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     }
     const handed = s.units.filter((u) => u.status === "handed" && !u.transient);
     if (handed.length > 0) {
-      if (idle && !p.busyStartup) {
+      if (idle && !startupBlocked) {
         const waited = s.idleSince === null ? 0 : now - s.idleSince;
         const queued = handed.filter((u) => u.route === "queue");
         const needNudge = queued.length > 0 && (p.afterAbort || (!queued.every((u) => u.nudged) && waited >= idleResendMs));
@@ -228,7 +243,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       return;
     }
     // 3. 渡す
-    if (!idle || p.busyStartup) {
+    if (!idle || startupBlocked) {
       save(session);
       return;
     }
@@ -263,12 +278,33 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       s.units = s.units.filter((u) => !batch.includes(u));
       s.units.splice(at, 0, unit);
     }
+    const sentText = unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text;
+    const convNow = p.conversationId;
+    let since: number | undefined;
+    if (deps.begin) {
+      try {
+        since = await deps.begin(session, sentText, convNow);
+      } catch {
+        since = undefined;
+      }
+      if (!slots.has(session)) return;
+      // 数えている間に状況が変わっていたら、渡さずに次の poke へ
+      const p2 = deps.probe(session);
+      if (!p2 || !p2.running || p2.state !== "idle" || p2.stopping || s.stopping || p2.busyStartup || p2.conversationId !== p.conversationId) {
+        s.again = true;
+        save(session);
+        return;
+      }
+    }
     // 渡す前に残す（渡した直後に center が落ちても、handed として戻せる）
     unit.status = "handed";
     unit.route = route;
     unit.at = now;
     if (route === "queue") unit.conversationId = p.conversationId as string;
-    unit.sentText = unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text;
+    else if (p.conversationId) unit.conversationId = p.conversationId;
+    if (since !== undefined) unit.since = since;
+    else delete unit.since;
+    unit.sentText = sentText;
     unit.nudged = false;
     save(session);
     log(`渡す: session=${session} id=${unit.id} route=${route}${unit.resent ? " 再送" : ""}`);
@@ -280,6 +316,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       delete unit.at;
       delete unit.conversationId;
       delete unit.sentText;
+      delete unit.since;
       if (unit.transient) {
         s.units = s.units.filter((x) => x !== unit);
         log(`依頼の文を会話へ入れられない（預からない）: session=${session} reason=${r.reason}`);
