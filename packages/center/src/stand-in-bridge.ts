@@ -51,9 +51,11 @@ export function createStandInBridge(deps: {
   /** 今ある session の名前。読めなかった時は undefined（その時は預かりの file を消さない）。 */
   sessionNames?: () => string[] | undefined;
   /** その会話（id 省略 = 今の会話）の記録に本文が在るか。 */
-  alreadyDelivered?: (name: string, text: string, conversationId?: string, since?: number) => Promise<boolean | undefined>;
+  alreadyDelivered?: (name: string, text: string, conversationId?: string, since?: number, sentAt?: number) => Promise<boolean | undefined>;
   /** 渡す前に、その会話の記録に在る同じ本文の行の数。 */
   countDelivered?: (name: string, text: string, conversationId?: string) => Promise<number | undefined>;
+  /** test だけ: 渡しの確かめの間隔と、待機中が続いた時の送り直しの間（省略時は既定）。 */
+  timing?: { timerMs?: number; idleResendMs?: number };
   log: Logger;
 }): StandInBridge {
   const { gate, log } = deps;
@@ -64,10 +66,12 @@ export function createStandInBridge(deps: {
       if (!p) return undefined;
       return { ...p, state: deps.stateOf(name), running: p.running && !deps.isSleeping(name), ...(deps.startupPending ? { startupPending: deps.startupPending(name) } : {}) };
     },
-    hasNotice: async (name, text, conv, since) => (deps.alreadyDelivered ? deps.alreadyDelivered(name, text, conv, since) : undefined),
+    hasNotice: async (name, text, conv, since, sentAt) => (deps.alreadyDelivered ? deps.alreadyDelivered(name, text, conv, since, sentAt) : undefined),
     ...(deps.countDelivered ? { begin: (name: string, text: string, conv?: string) => deps.countDelivered!(name, text, conv) } : {}),
     log,
     ...(deps.store ? { persist: (n: string, r: PendingRecord[]) => deps.store!.save(n, r) } : {}),
+    ...(deps.timing?.timerMs !== undefined ? { timerMs: deps.timing.timerMs } : {}),
+    ...(deps.timing?.idleResendMs !== undefined ? { idleResendMs: deps.timing.idleResendMs } : {}),
   });
   // 預かりの file は、session の復帰が済んだ後（restoreStored）にだけ読む。復帰の前は一覧が空で、全部消してしまう
   const restoreStored = (): void => {

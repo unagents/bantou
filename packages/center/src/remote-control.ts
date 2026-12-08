@@ -177,7 +177,7 @@ export interface RemoteControlSupervisor {
   /** 知らせの配送が見る session の今の様子。 */
   noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number; leftover?: boolean } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
-  hasNotice(project: string, text: string, conversationId?: string, since?: number): Promise<boolean | undefined>;
+  hasNotice(project: string, text: string, conversationId?: string, since?: number, sentAt?: number): Promise<boolean | undefined>;
   /** 渡す前の、その会話の記録に在る同じ本文の行の数（hasNotice の since に使う）。 */
   beginNotice(project: string, text: string, conversationId?: string): Promise<number | undefined>;
   /** 生きている子全てへ同期で signal を送る（exit handler / 強制終了タイマー用。待たない）。 */

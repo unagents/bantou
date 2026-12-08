@@ -1,0 +1,180 @@
+/**
+ * 通しの test: codex の会話へ queue で渡した知らせが記録に出た後、center が記録を読む前に止まり、同じ会話で起き直す。
+ * 起き直した後も待機中が続く。知らせを入れた回数は 1（起き直しの前の行で届いた事を確かめ、入れ直さない）。
+ * 止め方は 2 通り: 改名（同じ center のまま止めて起こす）と、center の終了（同じ state dir で作り直す）。
+ * 読む間隔（adapter の intervalMs）と、確かめの間隔（timerMs）を長くし、待機中が続いた時の送り直し（idleResendMs）を短くする。
+ */
+import { cleanEnv } from "./helpers/center-env.js";
+import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
+import assert from "node:assert/strict";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { createSessionActivityTracker } from "../src/session-activity.js";
+import { createCodexAdapter } from "../src/agents/codex/adapter.js";
+import { createAgentEventHub } from "../src/agents/events-hub.js";
+import { parseConfig } from "../src/config.js";
+import { createCore } from "../src/core.js";
+import { createInputLock } from "../src/input-lock.js";
+import { createRemoteControlSupervisor } from "../src/remote-control.js";
+import { createSessionManager } from "../src/sessions.js";
+import { createSessionTokens } from "../src/session-auth.js";
+import { createStartupInput } from "../src/startup-input.js";
+import { createStandInBridge } from "../src/stand-in-bridge.js";
+import { createNoticeStore } from "../src/notice-store.js";
+import { createJsonListStore } from "../src/store.js";
+import { testTmp } from "./helpers/test-tmp.js";
+
+void cleanEnv;
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+async function until(fn: () => boolean, what: string, ms = 20_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!fn()) {
+    if (Date.now() > end) throw new Error(`until: タイムアウト（${what}）`);
+    await sleep(20);
+  }
+}
+const work = mkdtempSync(join(testTmp(), "tmp-rewake-"));
+test.after(() => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+const fake = join(work, "fake-codex.mjs");
+copyFileSync(fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url)), fake);
+chmodSync(fake, 0o755);
+const wrapperPath = ensureWrapperBinary();
+const SCENE_ID = "019b7ca9-91ad-7001-8000-000010000000";
+mkdirSync(join(work, "bin"));
+symlinkSync(fake, join(work, "bin", "codex"));
+process.env.PATH = `${join(work, "bin")}:${process.env.PATH}`;
+
+const READ_MS = 60_000; // 読む間隔（起き直す前には来ない）
+const CHECK_MS = 4_000; // 確かめの間隔（止める前には来ない）
+const IDLE_RESEND_MS = 400; // 待機中が続いた時の送り直し（既定 15 秒を短く）
+
+/** daemon.ts と同じ組み方（codex の部品だけ偽の実行 file）。同じ state dir で作り直すと center の再起動になる。 */
+function build(dir: string) {
+  const home = join(dir, "home");
+  const stateDir = join(dir, "state");
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(home, { recursive: true });
+  const gate = join(dir, "never"); // 作らない: 知らせの turn は終わらない
+  Object.assign(process.env, { CODEX_HOME: home, FAKE_CODEX_SCENE: "turn", FAKE_CODEX_UNTIL: "4000", FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("./fixtures/codex/scenes/", import.meta.url)), FAKE_CODEX_RECORD: join(dir, "rec.json"), FAKE_CODEX_STDIN_LOG: join(dir, "stdin.hex") });
+  writeFileSync(join(home, "fake-queue-turn.json"), JSON.stringify({ FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_USER_MS: "100", FAKE_CODEX_QUEUE_GATE: gate }));
+  const logs: string[] = [];
+  const log = (m: string) => logs.push(m);
+  const cfg = parseConfig({ remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const inputLock = createInputLock({ log, onUnlocked: (n, r) => startupInput.onUnlocked(n, r) });
+  const startupInput = createStartupInput({ lock: inputLock, log });
+  const core = createCore({ inputLocked: inputLock.isLocked });
+  const hub = createAgentEventHub();
+  const tracker = createSessionActivityTracker();
+  const supervisor = createRemoteControlSupervisor({
+    config: cfg,
+    log,
+    adapters: { codex: createCodexAdapter({ intervalMs: READ_MS, log }) },
+    executables: { codex: { path: fake, source: "test" } },
+    wrapper: { core, tokens: createSessionTokens(), path: wrapperPath, mcpUrl: () => null },
+    inputLock,
+    systemInstructions: { build: () => "SYS-1", labels: () => [] },
+    onAgentEvents: (n, es) => hub.publish(n, es),
+    onPromptOutcome: (n, o) => startupInput.finish(n, o),
+  });
+  const sessions = createSessionManager({
+    config: cfg,
+    supervisor,
+    store: createJsonListStore(join(stateDir, "sessions.json"), log),
+    agentStore: createJsonListStore(join(stateDir, "agent-sessions.json"), log),
+    log,
+    waitMs: 0,
+    onSleepChange: () => {},
+    onStopping: (n, v) => standIn.delivery.setStopping(n, v),
+    onRenamed: (from, to) => standIn.onRenamed(from, to),
+    startup: startupInput,
+    inputLocked: inputLock.isLocked,
+    activity: (n, startedAt, running) => tracker.get(n, startedAt, running),
+  } as never);
+  const infoOf = (n: string) => sessions.list().find((x) => x.name === n);
+  const standIn = createStandInBridge({
+    gate: { sync: async () => {}, drop: async () => {} },
+    isStandIn: (n) => infoOf(n)?.capabilities?.messenger === "stand-in",
+    isSleeping: (n) => infoOf(n)?.sleeping === true,
+    stateOf: (n) => infoOf(n)?.activity ?? "unknown",
+    enqueue: (n, text, state, o) => supervisor.enqueueNotice(n, text, state, o),
+    probe: (n) => supervisor.noticeProbe(n),
+    startupPending: (n) => startupInput.pending(n),
+    store: createNoticeStore(join(stateDir, "pending-notices"), log),
+    sessionNames: () => sessions.list().map((s) => s.name),
+    alreadyDelivered: (n, text, conv, since, sentAt) => supervisor.hasNotice(n, text, conv, since, sentAt),
+    countDelivered: (n, text, conv) => supervisor.beginNotice(n, text, conv),
+    timing: { timerMs: CHECK_MS, idleResendMs: IDLE_RESEND_MS },
+    log,
+  });
+  hub.subscribe((n, es) => {
+    const s = sessions.list().find((x) => x.name === n);
+    if (s) tracker.applyEvents(n, es, s.startedAt);
+    standIn.onActivity(n);
+    for (const ev of es) if (ev.type === "conversation") void sessions.noteConversation(n, ev.conversationId);
+  });
+  return {
+    sessions,
+    supervisor,
+    standIn,
+    logs,
+    state: (n: string) => sessions.list().find((x) => x.name === n),
+    /** 会話の記録（偽の codex の home の rollout）に、本文が書かれた回数 */
+    rolloutCount: (text: string): number => {
+      const walk = (d: string): string[] => {
+        if (!existsSync(d)) return [];
+        return readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+      };
+      return walk(join(home, "sessions")).reduce((k, f) => k + readFileSync(f, "utf8").split(text).length - 1, 0);
+    },
+    close: () => supervisor.shutdown(),
+  };
+}
+
+const fresh = (n: string) => {
+  const dir = mkdtempSync(join(work, `${n}-`));
+  const proj = join(dir, "proj");
+  mkdirSync(proj, { recursive: true });
+  return { dir, proj };
+};
+/** 読む間隔が長いので、起動を待つ間だけ test から記録を読ませる（beginNotice は記録を読み直す） */
+const read = (r: ReturnType<typeof build>, n: string): void => void r.supervisor.beginNotice(n, "-", SCENE_ID).catch(() => {});
+const idleReady = async (r: ReturnType<typeof build>, n: string) => {
+  await until(() => (read(r, n), r.supervisor.status(n).conversationId === SCENE_ID), "会話の id が分かる", 30_000);
+  await until(() => (read(r, n), r.state(n)?.state === "connected" && r.state(n)?.activity === "idle"), "待機中", 30_000);
+};
+
+for (const how of ["rename", "center"] as const) {
+  test(`codex の知らせ: queue で渡し、記録に出た後・読む前に止まり（${how === "rename" ? "改名" : "center の終了"}）、同じ会話で起きて待機中が続く → 入れた回数は 1`, async () => {
+    const { dir, proj } = fresh(how);
+    let r = build(dir);
+    let name = "rw";
+    try {
+      await r.sessions.create({ name, path: proj, agent: "codex", permissionMode: "default" });
+      await idleReady(r, name);
+      const TEXT = `REWAKE-${how}-NOTICE`;
+      r.standIn.deliverAwake(name, { from_name: "o-cap", text: TEXT } as never);
+      await until(() => r.rolloutCount(TEXT) === 1, "記録に出る", 10_000);
+      // 読む前に止める
+      if (how === "rename") {
+        await r.sessions.update({ name, newName: "rw2" } as never);
+        name = "rw2";
+      } else {
+        await r.close();
+        r = build(dir);
+        await r.sessions.restore();
+        r.standIn.restoreStored();
+      }
+      await until(() => (read(r, name), r.supervisor.status(name).conversationId === SCENE_ID), "同じ会話で起きる", 30_000);
+      // 待機中が続く間に、送り直しの規則（IDLE_RESEND_MS × 回数の上限）を何度も過ぎる時間を待つ
+      const end = Date.now() + 8_000;
+      while (Date.now() < end && r.standIn.delivery.hasUnits(name)) await sleep(100);
+      await sleep(1_500);
+      assert.equal(r.rolloutCount(TEXT), 1, `入れた回数は 1\n${r.logs.filter((l) => l.includes("知らせ") || l.includes("渡")).join("\n")}`);
+      assert.equal(r.standIn.delivery.hasUnits(name), false, "届いた事を確かめて消した");
+    } finally {
+      await r.close();
+    }
+  });
+}
