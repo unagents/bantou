@@ -1392,6 +1392,7 @@ export function createRemoteControlSupervisor(opts: {
               const m = e.signals?.messages;
               if (t !== undefined && m && 'mark' in m) e.leftover = { text: t, mark: (m as { mark(): number }).mark() };
             },
+            holdInput: (ms) => core.holdUserInput?.(name, ms) ?? null,
             write: async (plan) => {
               for (const step of plan.steps) {
                 core.input(name, step.bytes);
