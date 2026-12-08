@@ -223,7 +223,7 @@ test("B: 取り出せない時は『取り出せなかった・理由・置き�
   await rm(dir, { recursive: true, force: true });
   dir = await mkdtemp(join(tmpdir(), "center-startup-wiring-"));
   config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
-  const d2 = await daemonLike([savedMk("z", { sleeping: true, sleepHandoff: REF })], { read: async () => ({ body: "あ".repeat(50_000) }) }); // 150000 byte > 131072
+  const d2 = await daemonLike([savedMk("z", { sleeping: true, sleepHandoff: REF })], { read: async () => ({ body: "あ".repeat(300_000) }) }); // 900000 byte > 800000
   await d2.mgr.restore();
   await d2.mgr.wake("z");
   const t2 = d2.starts[0]!.prompt!;
