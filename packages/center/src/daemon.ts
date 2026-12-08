@@ -48,7 +48,7 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
-import type { TakenMessage } from "./server-link.js";
+import type { PeerMark, TakenMessage } from "./server-link.js";
 import { createProcessStandInClient } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
@@ -228,13 +228,20 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 止めた claude の古い登録が broker から消えたか（sleep・restartFresh の後、身代わり・新しい claude の登録の前に待つ）
     peerPresent: (name) => link.hasPeer(capSessionName(name)),
     // 止める直前の未読を引き取って file に残し、止めた後に次の claude へ渡す（broker は登録が外れると未確認の message を消す）
+    // 渡す先の名前の印も止める前に控える（restartFresh は同じ名前。止めた claude の古い登録へ送って消さない）
     takeUnread: async (name, to) => {
       const msgs = await link.takeUnread(capSessionName(name));
+      if (msgs.length === 0) return [];
       await sleepGate.adopt(to, msgs, { deliver: false });
-      return msgs;
+      const mark = (await link.peerMarkOf(capSessionName(to))) ?? undefined;
+      return [{ msgs, mark }];
     },
-    deliverKept: (to, taken) => sleepGate.deliverKept(to, taken as TakenMessage[]),
-    undoTaken: (to, taken) => sleepGate.unadopt(to, taken as TakenMessage[]),
+    deliverKept: async (to, taken) => {
+      for (const t of taken as { msgs: TakenMessage[]; mark?: PeerMark }[]) await sleepGate.deliverKept(to, t.msgs, t.mark);
+    },
+    undoTaken: (to, taken) => {
+      for (const t of taken as { msgs: TakenMessage[] }[]) sleepGate.unadopt(to, t.msgs);
+    },
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
     wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
     log,

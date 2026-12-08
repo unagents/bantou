@@ -142,6 +142,14 @@ export function createSleepGate(opts: {
     return slot.releasing;
   };
 
+  /** 改名の行き先（旧 → 新）。渡している途中で改名されたら、新しい名前へ渡し続ける。 */
+  const renamed = new Map<string, string>();
+  const currentName = (name: string): string => {
+    let n = name;
+    for (let i = 0; i < 16 && renamed.has(n); i++) n = renamed.get(n)!;
+    return n;
+  };
+
   const deliverAll = async (slot: Slot, messages: LinkInbound[], mark?: PeerMark): Promise<void> => {
     for (const [i, m] of messages.entries()) {
       const deadline = Date.now() + deliverTimeoutMs;
@@ -153,17 +161,18 @@ export function createSleepGate(opts: {
           next.pending.unshift(...messages.slice(i));
           return;
         }
-        const r = await opts.deliver(slot.name, textOf(m), mark);
+        const to = currentName(slot.name);
+        const r = await opts.deliver(to, textOf(m), mark);
         if (r.ok) {
-          settled(slot.name, m);
-          log(`message を渡した: session=${slot.name} id=${(m as { msgId?: number }).msgId ?? "-"}`);
+          settled(to, m);
+          log(`message を渡した: session=${to} id=${(m as { msgId?: number }).msgId ?? "-"}`);
           break;
         }
         last = r.reason ?? "";
         if (Date.now() >= deadline || closed) {
           // 捨てずに log へ全文を残す（渡せなかった message をここから拾える）
-          log(`スリープ中に届いた message を渡せなかった（${Math.round(deliverTimeoutMs / 1000)} 秒待った）: session=${slot.name} from=${m.from_name} reason=${last} text=${JSON.stringify(m.text)}`);
-          settled(slot.name, m);
+          log(`スリープ中に届いた message を渡せなかった（${Math.round(deliverTimeoutMs / 1000)} 秒待った）: session=${to} from=${m.from_name} reason=${last} text=${JSON.stringify(m.text)}`);
+          settled(to, m);
           break;
         }
         await sleepMs(deliverIntervalMs);
@@ -176,6 +185,8 @@ export function createSleepGate(opts: {
   };
 
   const onInbound = (slot: Slot, m: LinkInbound): void => {
+    // 本文は出さない（id と session 名だけ）
+    log(`身代わりが message を受けた: session=${slot.name} id=${(m as { id?: number; msgId?: number }).id ?? (m as { msgId?: number }).msgId ?? "-"}`);
     if (slot.persistent && opts.deliverAwake) {
       if (slot.awake) {
         opts.deliverAwake(slot.name, m);
@@ -275,6 +286,7 @@ export function createSleepGate(opts: {
 
   const gate: SleepGate = {
     async adopt(name, msgs, o) {
+      renamed.delete(name);
       const list = fresh(name, msgs);
       if (list.length === 0 || closed) return;
       const cur = unsent.get(name) ?? [];
@@ -359,6 +371,10 @@ export function createSleepGate(opts: {
       // 渡していない message の file: 改名なら新しい名前へ移す、消えたなら消す
       const kept = unsent.get(name);
       unsent.delete(name);
+      if (movedTo) {
+        renamed.set(name, movedTo);
+        renamed.delete(movedTo);
+      }
       if (opts.store && kept && kept.length > 0 && movedTo) {
         const to = unsent.get(movedTo) ?? [];
         to.push(...kept);
