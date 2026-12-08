@@ -1344,8 +1344,11 @@ export function createSessionManager(opts: {
         }
         // 止めた claude の登録が broker から消えてから身代わりを置く（同じ名前を重ねて登録しない。上限つき）
         await waitPeerGone(name, { to: name, taken });
-        await notifySleep(name, true);
-        void opts.deliverKept?.(name, taken);
+        // 未読が無ければ今までどおり身代わりの登録を待たない。在れば身代わりを置いてから渡す（起こす経路に乗せる）
+        if (taken.length > 0) {
+          await notifySleep(name, true);
+          void opts.deliverKept?.(name, taken);
+        } else void notifySleep(name, true);
         opts.events?.publish({ reason: "sleep", name });
         log(`session スリープ: ${name}`);
         return info(st);
