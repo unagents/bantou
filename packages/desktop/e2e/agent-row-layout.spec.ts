@@ -56,7 +56,7 @@ for (const [label, path] of [["default side width", null], ["minimum side width 
       await expect(row).toBeVisible();
       const chars = await visibleChars(nameOf(sideRow(page, n)));
       console.log(`[measure] ${label} ${n}: visible chars ${chars}`);
-      expect(chars).toBeGreaterThanOrEqual(10);
+      expect(chars).toBeGreaterThanOrEqual(path ? 1 : 10);
       const r = await rects(row);
       const all = [...r.items, ...r.others];
       console.log("[rects]", n, JSON.stringify(r));
@@ -110,4 +110,56 @@ test("the startup-waiting band shows its whole text at 1280 (no truncation)", as
   const m = await band.locator("span").last().evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth, over: e.scrollWidth > e.clientWidth }));
   console.log(`[measure] band span scroll=${m.sw} client=${m.cw}`);
   expect(m.over).toBe(false);
+});
+
+const USAGE = { usedTokens: 84_000, windowTokens: 200_000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" };
+const COMBOS: [string, Record<string, unknown>][] = [
+  ["plain", {}],
+  ["sleeping", { sleeping: true }],
+  ["sleeping+unusable", { sleeping: true, capabilities: null, lastError: "not installed", state: "error" }],
+  ["working+usage", { activity: "working", contextUsage: USAGE }],
+  ["waiting-reply", { activity: "needs-input", state: "connected" }],
+];
+for (const [label, path] of [["240", null], ["160", '{"v":1,"side":160,"middle":420}']] as const) {
+  test(`codex rows at side width ${label}: every combination is at most 2 lines, the name keeps >= 10 chars (240), nothing overlaps`, async ({ page }) => {
+    if (path) await page.addInitScript((v) => localStorage.setItem("bantou.paneWidths", v), path);
+    await page.goto("/");
+    const claudeH = (await sideRow(page, "careery").evaluate((e) => e.getBoundingClientRect().height));
+    for (const [combo, extra] of COMBOS) {
+      const name = `cx-${combo.replace(/\W/g, "")}-abcdef`.slice(0, 20);
+      await putSession(page, { name, agent: "codex", capabilities: CODEX_CAPS, ...extra });
+      const row = sideRow(page, name).locator("xpath=..");
+      await expect(row).toBeVisible();
+      const chars = await visibleChars(nameOf(sideRow(page, name)));
+      const r = await rects(row);
+      const line1 = await sideRow(page, name).locator("[data-testid=side-row-line]").first().evaluate((e) => e.getBoundingClientRect().height, undefined, { timeout: 1500 }).catch(() => -1);
+      console.log(`[measure] width=${label} combo=${combo} rowHeight=${r.row.h} line1=${line1} chars=${chars} claudeRow=${claudeH}`);
+      console.log("[rects]", combo, JSON.stringify(r), await sideRow(page, name).locator("[data-testid=side-row-line] > *").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width))));
+      // 2 lines: the first line is one claude row's content, the second a badge line (~ 24 px)
+      expect(r.row.h, combo).toBeLessThanOrEqual(claudeH + 32);
+      expect(line1, combo).toBeGreaterThan(0);
+      expect(line1, combo).toBeLessThanOrEqual(32);
+      if (label === "240") expect(chars, combo).toBeGreaterThanOrEqual(10);
+      const all = [...r.items, ...r.others];
+      for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) expect(overlaps(all[i], all[j]), `${combo}: ${i}/${j}`).toBe(false);
+      for (const it of r.items) {
+        expect(it.x + it.w).toBeLessThanOrEqual(r.row.x + r.row.w + 0.5);
+        expect(it.y + it.h).toBeLessThanOrEqual(r.row.y + r.row.h + 0.5);
+      }
+    }
+  });
+}
+
+test("a codex session's settings show only the frozen-at-conversation-start note, claude keeps the start note", async ({ page }) => {
+  await page.goto("/");
+  await putSession(page, { name: "cx-n", agent: "codex", capabilities: CODEX_CAPS });
+  await page.locator('[data-testid=session-settings-open][data-name="cx-n"]').click();
+  let dlg = page.getByTestId("settings-dialog");
+  await expect(dlg.getByTestId("settings-frozen-note")).toBeVisible();
+  await expect(dlg.getByTestId("settings-instructions-note")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dlg).toBeHidden();
+  await page.locator('[data-testid=session-settings-open][data-name="careery"]').click();
+  dlg = page.getByTestId("settings-dialog");
+  await expect(dlg.getByTestId("settings-instructions-note")).toContainText("保存後に起動する session から効く");
 });

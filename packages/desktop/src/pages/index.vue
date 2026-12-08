@@ -205,14 +205,48 @@ watch(modalOpen, (v) => {
                 data-testid="side-row"
                 :data-name="g.name"
                 :aria-current="g.name === selectedName ? 'true' : undefined"
-                class="flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-sm hover:bg-cork-elevated"
-                :class="[g.name === selectedName ? 'bg-cork-elevated font-semibold' : '', g.agentText || g.unusable ? 'flex-wrap gap-y-1' : '']"
+                class="flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-sm hover:bg-cork-elevated"
+                :class="[g.name === selectedName ? 'bg-cork-elevated font-semibold' : '', g.agentText || g.unusable ? 'flex-col items-stretch justify-center gap-y-1 px-2' : 'px-3']"
                 @click="openSession(g.name)"
               >
-                <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
-                <span class="truncate">{{ g.name }}</span>
+                <!-- 1 段目: 折り返さない箱。名前だけが残りの幅で切れる。claude だけの行は contents（箱を作らない） -->
+                <div :class="g.agentText || g.unusable ? 'flex w-full min-w-0 items-center gap-1' : 'contents'" data-testid="side-row-line">
+                  <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
+                  <span class="truncate">{{ g.name }}</span>
+                  <UIcon
+                    v-if="g.instructions"
+                    name="i-lucide-scroll-text"
+                    class="text-cork-muted size-3.5 shrink-0"
+                    title="追加指示つきで起動した"
+                    data-testid="session-instructions-mark"
+                    data-scope="side"
+                  />
+                  <UIcon
+                    v-if="g.auth === 'login_required' || g.auth === 'keychain_locked'"
+                    name="i-lucide-key-round"
+                    class="size-4 shrink-0"
+                    :class="g.auth === 'keychain_locked' ? 'text-cork-danger-text' : 'text-warning'"
+                    :title="g.auth === 'keychain_locked' ? 'keychain ロック中' : '要再ログイン'"
+                    data-testid="side-auth"
+                    :data-auth="g.auth"
+                  />
+                  <SessionProgressMark v-if="g.progress" :progress="g.progress" :background-known="g.backgroundKnown" class="ml-auto" />
+                  <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" :class="g.progress ? '' : 'ml-auto'" />
+                  <!-- 眠っている session はコンテキスト残量が意味を持たない: 同じ位置にスリープ表示を出す -->
+                  <UBadge
+                    v-if="g.sleeping"
+                    color="neutral"
+                    variant="subtle"
+                    size="sm"
+                    label="スリープ"
+                    class="shrink-0"
+                    :class="g.activity || g.progress ? '' : 'ml-auto'"
+                    data-testid="side-sleeping"
+                  />
+                  <ContextUsage v-else :usage="g.contextUsage" percent-only :class="g.activity || g.progress ? '' : 'ml-auto'" data-scope="side" />
+                </div>
                 <!-- 札は 2 段目（名前を先に読ませる）。claude だけの行には出ない -->
-                <span v-if="g.agentText || g.unusable" class="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-6" data-testid="side-row-badges">
+                <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1" data-testid="side-row-badges">
                   <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
                   <UBadge
                     v-if="g.unusable"
@@ -226,37 +260,6 @@ watch(modalOpen, (v) => {
                     data-testid="side-unusable"
                   />
                 </span>
-                <UIcon
-                  v-if="g.instructions"
-                  name="i-lucide-scroll-text"
-                  class="text-cork-muted size-3.5 shrink-0"
-                  title="追加指示つきで起動した"
-                  data-testid="session-instructions-mark"
-                  data-scope="side"
-                />
-                <UIcon
-                  v-if="g.auth === 'login_required' || g.auth === 'keychain_locked'"
-                  name="i-lucide-key-round"
-                  class="size-4 shrink-0"
-                  :class="g.auth === 'keychain_locked' ? 'text-cork-danger-text' : 'text-warning'"
-                  :title="g.auth === 'keychain_locked' ? 'keychain ロック中' : '要再ログイン'"
-                  data-testid="side-auth"
-                  :data-auth="g.auth"
-                />
-                <SessionProgressMark v-if="g.progress" :progress="g.progress" :background-known="g.backgroundKnown" class="ml-auto" />
-                <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" :class="g.progress ? '' : 'ml-auto'" />
-                <!-- 眠っている session はコンテキスト残量が意味を持たない: 同じ位置にスリープ表示を出す -->
-                <UBadge
-                  v-if="g.sleeping"
-                  color="neutral"
-                  variant="subtle"
-                  size="sm"
-                  label="スリープ"
-                  class="shrink-0"
-                  :class="g.activity || g.progress ? '' : 'ml-auto'"
-                  data-testid="side-sleeping"
-                />
-                <ContextUsage v-else :usage="g.contextUsage" percent-only :class="g.activity || g.progress ? '' : 'ml-auto'" data-scope="side" />
               </button>
               <UButton
                 class="rounded-none"

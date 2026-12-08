@@ -105,13 +105,10 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             data-testid="side-row"
             :data-name="g.name"
           >
-            <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-2 pr-3 pl-3" :class="g.agentText || g.unusable ? 'flex-wrap gap-y-1' : ''" data-testid="side-link">
+            <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-2" :class="g.agentText || g.unusable ? 'flex-col items-stretch justify-center gap-y-1 px-2' : 'pr-3 pl-3'" data-testid="side-link">
+            <div :class="g.agentText || g.unusable ? 'flex w-full min-w-0 items-center gap-1' : 'contents'" data-testid="side-row-line">
             <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
             <span class="truncate">{{ g.name }}</span>
-            <span v-if="g.agentText || g.unusable" class="order-last flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 pl-6" data-testid="side-row-badges">
-              <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
-              <UBadge v-if="g.unusable" color="warning" variant="subtle" size="sm" label="使えない" class="shrink-0" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
-            </span>
             <UIcon
               v-if="g.auth === 'login_required' || g.auth === 'keychain_locked'"
               name="i-lucide-key-round"
@@ -123,6 +120,11 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             />
             <SessionActivityMark v-if="g.activity" :activity="g.activity" :waiting-reply="g.remoteWaiting" :issues="g.remoteIssues" class="ml-auto" />
             <ContextUsage :usage="g.contextUsage" percent-only :class="g.activity ? '' : 'ml-auto'" data-scope="side" />
+            </div>
+            <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1" data-testid="side-row-badges">
+              <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" />
+              <UBadge v-if="g.unusable" color="warning" variant="subtle" size="sm" label="使えない" class="shrink-0" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
+            </span>
             </NuxtLink>
           </li>
         </ul>
