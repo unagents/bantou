@@ -228,11 +228,11 @@ test("信頼の文は、指示の無い起動では見ない", async () => {
 test("引数で渡せない長さの指示は起動せず error（本文は出さない）、入力の停止は解ける", async () => {
   const { sup, lock } = make();
   lock.lock("pm1");
-  await sup.start("pm1", { prompt: "あ".repeat(50_000) }).catch(() => {});
+  await sup.start("pm1", { prompt: "あ".repeat(300_000) }).catch(() => {});
   const st = sup.status("pm1");
   assert.equal(launches.length, 0);
   assert.equal(st.state, "error");
-  assert.match(st.lastError ?? "", /150000 byte/);
+  assert.match(st.lastError ?? "", /900000 byte/);
   assert.equal(lock.isLocked("pm1"), false);
 });
 
