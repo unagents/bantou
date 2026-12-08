@@ -327,6 +327,7 @@ export function registerTools(
       guard(async () => {
         // スリープ中の session は、起動の前にスリープを解く（身代わり peer を外し、元の会話で起こす）
         if (sessions.list().some((s) => s.name === project && s.sleeping)) return json(await sessions.wake(project));
+        sessions.markStopping(project, false);
         return json(await supervisor.start(project, resume ? { resume: true } : {}));
       }),
   );
@@ -337,7 +338,7 @@ export function registerTools(
       description: "project の claude remote-control を停止する（再起動予約も取り消す）",
       inputSchema: { project: projectName },
     },
-    ({ project }) => guard(async () => json(await supervisor.stop(project))),
+    ({ project }) => guard(async () => json(await sessions.stop(project))),
   );
   server.registerTool(
     "rc_status",

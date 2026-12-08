@@ -173,6 +173,9 @@ export interface SessionManager {
    * 起動に失敗したら、元の会話（`--continue`）での起動を試みてから投げる（その起動には引継ぎを渡さず、入力も止めない。身代わりは外す。それも失敗したら停止のままだが、次の起動（restore・wake）は `--continue` で元の会話に戻る）。
    */
   restartFresh(name: string, startup?: StartupRun): Promise<SessionInfo>;
+  /** 利用者の停止（止めに掛かる所で知らせの受け渡しを止める。起こす時は markStopping(name,false)）。 */
+  stop(name: string): Promise<RcStatus>;
+  markStopping(name: string, stopping: boolean): void;
   /** 部品が会話の id を知らせた（conversation event）。記録に残し、center の再起動で同じ会話の続きを指せるようにする。新しい会話の起動で古い id は捨てる。 */
   noteConversation(name: string, conversationId: string): Promise<void>;
   list(): SessionInfo[];
@@ -237,6 +240,8 @@ export function createSessionManager(opts: {
    * （broker に同じ名前を重ねて登録しない。上限は standInTimeoutMs）。restartFresh は sleeping=true の Promise（身代わりの最初の登録の試み）も待つ。
    */
   onSleepChange?: (name: string, sleeping: boolean) => void | Promise<void>;
+  /** 止めに掛かる時（true）と、起き直した時・止められなかった時（false）に呼ぶ。知らせの受け渡しを止める印（失敗しても進む）。 */
+  onStopping?: (name: string, stopping: boolean) => void;
   /** onSleepChange の Promise を待つ上限。既定は身代わりの stop の上限（STAND_IN_STOP_TIMEOUT_MS。過ぎると SIGKILL）+ 1 秒。過ぎたら log に残して先へ進む。 */
   standInTimeoutMs?: number;
   /**
@@ -258,6 +263,13 @@ export function createSessionManager(opts: {
 }): SessionManager {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
+  const stopping = (name: string, v: boolean): void => {
+    try {
+      opts.onStopping?.(name, v);
+    } catch (e) {
+      log(`停止の印を渡せない: ${name} ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   const saved = new Map<string, SavedSession>();
   /** この版の center が使えないエージェントの session の記録（起こさない・消さない。一覧には出す）。mainFile = sessions.json にあった物（保存の時はそこへ戻す）。 */
   const foreign = new Map<string, SavedSession>();
@@ -1087,7 +1099,11 @@ export function createSessionManager(opts: {
         let moved = false;
         let swapped = false;
         let added = false;
-        await supervisor.remove(name);
+        stopping(name, true);
+        await supervisor.remove(name).catch((e) => {
+          stopping(name, false);
+          throw e;
+        });
         try {
           if (moving) {
             if (doMove) {
@@ -1125,6 +1141,8 @@ export function createSessionManager(opts: {
           } else {
             st = await supervisor.start(newName, resumeOpts(newRec));
           }
+          stopping(name, false);
+          stopping(newName, false);
           opts.events?.publish({ reason: "updated", name: newName });
           const updated = info(await settle(newName, st));
           // 改名が確定した後（失敗して巻き戻る道が無くなってから）台帳の件を付け替える
@@ -1140,6 +1158,8 @@ export function createSessionManager(opts: {
         } catch (e) {
           const why = e instanceof Error ? e.message : String(e);
           log(`session 更新失敗、元に戻す: ${name} ${why}`);
+          stopping(name, false);
+          stopping(newName, false);
           const undo = async (what: string, fn: () => Promise<unknown> | unknown): Promise<void> => {
             try {
               await fn();
@@ -1194,7 +1214,13 @@ export function createSessionManager(opts: {
           const known = supervisor.list().some((s) => s.project === name);
           throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
         }
-        await supervisor.remove(name);
+        stopping(name, true);
+        try {
+          await supervisor.remove(name);
+        } catch (e) {
+          stopping(name, false);
+          throw e;
+        }
         const wasSleeping = saved.get(name)?.sleeping === true;
         saved.delete(name);
         await persist();
@@ -1227,9 +1253,11 @@ export function createSessionManager(opts: {
           else delete rec.sleepHandoff;
         };
         rec.sleeping = true;
+        stopping(name, true);
         try {
           await persist();
         } catch (e) {
+          stopping(name, false);
           undo();
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
@@ -1238,6 +1266,7 @@ export function createSessionManager(opts: {
           st = await supervisor.stop(name);
         } catch (e) {
           // 止められなかった（claude が残っているかもしれない）。眠った事にしない: フラグと参照を戻し、身代わりは立てない（フラグと身代わりを食い違わせない）
+          stopping(name, false);
           undo();
           await persist().catch((pe) => log(`スリープの取り消しを保存できない: ${name} ${(pe as Error).message}`));
           log(`session スリープ失敗（停止できない）: ${name} ${(e as Error).message}`);
@@ -1317,13 +1346,29 @@ export function createSessionManager(opts: {
         await persist().catch((e) => log(`スリープの引継ぎの参照を外せない: ${name} ${(e as Error).message}`));
       }),
 
+    stop: async (name) => {
+      stopping(name, true);
+      try {
+        return await supervisor.stop(name);
+      } catch (e) {
+        stopping(name, false);
+        throw e;
+      }
+    },
+    markStopping: (name, v) => stopping(name, v),
     restartFresh: (name, startup) =>
       serial(async () => {
         const rec = savedOrThrow(name);
         if (rec.sleeping === true) throw new Error(`眠っている session は再起動しない: ${name}`);
         // 新しい会話に切り替える前の会話の id（起動に失敗して元の会話へ戻る時に指す）
         const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
-        await supervisor.stop(name);
+        stopping(name, true);
+        try {
+          await supervisor.stop(name);
+        } catch (e) {
+          stopping(name, false);
+          throw e;
+        }
         // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）
         await waitPeerGone(name);
         // 止めてから新しい claude の start までの間の message を身代わりが預かる。最初の登録の試みが済むのを待つ（登録の途中で止めて、broker に残さない）
@@ -1336,6 +1381,7 @@ export function createSessionManager(opts: {
         } catch (e) {
           // 新しい会話で起動できなかった（startWith が入力の停止を解いている）。止めたままにせず、元の会話（--continue。restore・自動の再起動と同じ起動）で起こし直してから失敗を返す
           log(`session リセッション再起動失敗（元の会話で起動し直す）: ${name} ${(e as Error).message}`);
+          stopping(name, false);
           try {
             await supervisor.start(name, resumeOpts(rec, prevConversationId));
             log(`session 元の会話で再起動した: ${name}`);
@@ -1344,6 +1390,7 @@ export function createSessionManager(opts: {
           }
           throw e;
         }
+        stopping(name, false);
         opts.events?.publish({ reason: "restarted", name });
         log(`session リセッション再起動（新しい会話）: ${name}`);
         return info(await settle(name, st));

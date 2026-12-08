@@ -181,6 +181,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const resessionPending = (name: string): boolean => resession.pending(name);
   const restartCheck = createRestartChecker({ resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
   const sessions = createSessionManager({
+    onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     config,
     events,
     onDeleted: (name) => {
