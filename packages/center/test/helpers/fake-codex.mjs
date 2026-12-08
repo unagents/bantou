@@ -90,7 +90,7 @@ if (argv[0] === "queue") {
   if (code !== 0) process.stderr.write("no rollout found\n");
   process.exit(code);
 }
-// 合図の file（時間で待たない）: FAKE_CODEX_GATE_DIR/hold-<cwd の名前> がある間は、会話の記録と端末の出力（会話の id が出る所）を出さない。test が file を消すと出す
+// 合図の file（時間で待たない）: FAKE_CODEX_GATE_DIR/hold-<cwd の名前> がある間は、会話の記録の file（完全な id = file の名前）だけを出さない。端末の題名（id の先頭）と working は実物どおり先に出る。test が file を消すと出す
 const gateDir = process.env.FAKE_CODEX_GATE_DIR;
 const held = () => gateDir !== undefined && existsSync(join(gateDir, `hold-${process.cwd().split("/").pop()}`));
 const whenReleased = (fn) => (held() ? setTimeout(() => whenReleased(fn), 30) : fn());
@@ -177,7 +177,7 @@ if (process.env.FAKE_CODEX_SCENE) {
       } else setTimeout(write, Math.max(0, sceneAt - scene.launchedAt));
     }
   }
-  for (const [at, s] of scene.tty) if (until === undefined || at - scene.launchedAt <= until) setTimeout(() => whenReleased(() => process.stdout.write(Buffer.from(fixId(s), "latin1"))), Math.max(0, at - scene.launchedAt));
+  for (const [at, s] of scene.tty) if (until === undefined || at - scene.launchedAt <= until) setTimeout(() => process.stdout.write(Buffer.from(fixId(s), "latin1")), Math.max(0, at - scene.launchedAt));
   if (!process.env.FAKE_CODEX_BG) {
     const closed = () => process.exit(0);
     if (process.stdin.isTTY) process.stdin.setRawMode(true); // 実物と同じく、改行を待たずに byte を受け取る

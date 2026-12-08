@@ -291,6 +291,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   return {
     messages,
     refresh: () => poll(),
+    turnBegunOnScreen: () => merge.missingTurn,
     screen: {
       input: "raw",
       feed({ raw }, now) {

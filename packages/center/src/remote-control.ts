@@ -175,7 +175,7 @@ export interface RemoteControlSupervisor {
    */
   enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }): Promise<NoticeResult>;
   /** 知らせの配送が見る session の今の様子。 */
-  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; busyStartup: boolean; ready: boolean } | undefined;
+  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
   hasNotice(project: string, text: string, conversationId?: string, since?: number): Promise<boolean | undefined>;
   /** 渡す前の、その会話の記録に在る同じ本文の行の数（hasNotice の since に使う）。 */
@@ -221,6 +221,8 @@ interface Entry {
   signals: AgentSignals | null;
   /** 今の起動で最初の turn が始まったか・直近が中断でその後の turn が終わっていないか（知らせを会話へ入れる口が見る）。起動のたびに戻す。 */
   firstTurnStarted: boolean;
+  /** 今の起動で、起動の指示を渡した（会話の最初の turn はこの指示で始まる。会話の id の待ちの判断に使う）。 */
+  launchedWithPrompt: boolean;
   afterAbort: boolean;
   /** 最後の turn の開始（起動）の時点の、利用者の入力の通し番号（core.userInputCount）。これより増えていれば、端末に書きかけが在る。 */
   draftBase: number;
@@ -428,6 +430,7 @@ export function createRemoteControlSupervisor(opts: {
       agent,
       signals: null,
       firstTurnStarted: false,
+      launchedWithPrompt: false,
       afterAbort: false,
       draftBase: 0,
       draftLeft: false,
@@ -711,6 +714,7 @@ export function createRemoteControlSupervisor(opts: {
     const screen = pty ? signals.screen : (adapter.createProjectScreen?.({ autoConsent: rc.autoConsent }) ?? signals.screen);
     e.signals = signals;
     e.firstTurnStarted = false;
+    e.launchedWithPrompt = !!prompt;
     e.afterAbort = false;
     e.draftBase = opts.wrapper?.core.userInputCount(name) ?? 0;
     e.draftLeft = false;
@@ -1260,7 +1264,7 @@ export function createRemoteControlSupervisor(opts: {
     noticeProbe: (name) => {
       const e = entries.get(name);
       if (!e) return undefined;
-      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true };
+      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, turnBegun: e.firstTurnStarted || e.launchedWithPrompt || (e.signals?.turnBegunOnScreen?.() ?? false) || (opts.wrapper?.core.userInputCount(name) ?? 0) > e.draftBase, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true };
     },
     beginNotice: async (name, text, conversationId) => {
       try {

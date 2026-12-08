@@ -65,21 +65,25 @@ test("改名: 起きている codex と claude は前の会話の続き、眠っ
   }
 }));
 
-test("改名: codex の最初の turn が始まっても会話の id が記録に入る前に頼むと、id が出た後に前の会話の続き（resume <id>）で起きる", { timeout: 40_000, todo: "今の center は id が記録に入る前の改名で、resume せず新しい会話で起動する（lastError「resume で復帰できなかった（会話の id が不明）」）。仕様どおり直るまで todo" }, (): Promise<void> => guard(async () => {
+test("改名: codex の最初の turn が始まっても会話の id が記録に入る前に頼むと、id が出た後に前の会話の続き（resume <id>）で起きる", { timeout: 40_000 }, (): Promise<void> => guard(async () => {
   const memory = await newMemory();
   const port = await freePort();
   const c = await startWithMemory(port);
-  const hold = join(gateDir, "hold-rn-gate"); // 合図の file: ある間、偽の codex は会話の id（記録・題名）を出さない
+  const hold = join(gateDir, "hold-rn-gate");
+  const newRollout = (known: Set<string>): string | undefined => S.walk(S.codexHome).find((f) => f.endsWith(".jsonl") && !known.has(f)); // 前の test の記録を除く
+  const known = new Set(S.walk(S.codexHome)); // 合図の file: ある間、偽の codex は会話の記録の file（完全な id）だけ出さない。題名（id の先頭）と working は先に出る
   try {
     writeFileSync(hold, "");
     await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: "rn-gate", p: projDir("rn-gate"), a: "codex" });
-    await until("codex が起動した（id はまだ出ていない）", 8_000, () => (codexLaunch().argv.length > 0 && existsSync(codexRec) ? codexLaunch() : undefined));
-    assert.equal(rolloutOf(), undefined, "会話の記録はまだ無い（id が記録に入る前）");
+    await until("codex が起動した（記録 file はまだ無い）", 8_000, () => (codexLaunch().argv.length > 0 && existsSync(codexRec) ? codexLaunch() : undefined));
+    await sleep(1500); // 題名（id の先頭）と working が出る（実物は起動の約 0.6 秒後）
+    assert.equal(newRollout(known), undefined, "会話の記録はまだ無い（id が記録に入る前）");
     const before = codexLaunch().pid;
     // 改名を頼む（id はまだ無い）。頼みの結果は問わず、id が出た後の起動を確かめる
     const asked = renameOf(c, "rn-gate", "rn-gate2").then(() => undefined, (e: unknown) => String(e));
-    rmSync(hold); // id を出す
-    const thread = await until("会話の記録に id が出る", 8_000, () => (rolloutOf() ? threadOf(rolloutOf()) : undefined));
+    await sleep(1000); // 改名が id を待っている間（最大 3 秒）
+    rmSync(hold); // 記録 file を出す
+    const thread = await until("会話の記録に id が出る", 8_000, () => { const f = newRollout(known); return f ? threadOf(f) : undefined; });
     const err = await asked;
     assert.equal(err, undefined, `改名が通る: ${err ?? ""}`);
     const a = await until("改名した codex が前の会話で起きる", 10_000, () => (codexLaunch().pid !== before && codexLaunch().argv[0] === "resume" ? (codexLaunch().argv as string[]) : undefined));

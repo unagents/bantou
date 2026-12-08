@@ -200,6 +200,8 @@ export interface AgentSignals {
   refresh(): Promise<void>;
   /** 起動の指示が、会話の記録にもう書かれているか（同期。process が終わった時の最後の確かめ。持たない部品は省く）。 */
   promptDeliveredNow?(): boolean;
+  /** 端末に作業中と出ているが、会話の記録にまだ turn が無い（turn は始まっている。会話の id が遅れているだけ。持たない部品は省く）。 */
+  turnBegunOnScreen?(): boolean;
   /** 知らせが会話に届いた事を、記録の利用者の発言の行で確かめる（持たない部品は省く）。begin = 入れる前の同じ文の行の数、confirm = それより後に出たか。 */
   messages?: {
     begin(conversationId: string, text: string): Promise<number>;

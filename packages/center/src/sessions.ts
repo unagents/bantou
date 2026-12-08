@@ -278,13 +278,14 @@ export function createSessionManager(opts: {
   const renamedTo = new Map<string, string>();
   /**
    * 止める前に会話の id を待つ（codex: 最初の turn が始まっていて id が未着の時だけ。上限 idWaitMs）。
-   * 最初の turn が始まっていなければ会話が無いので待たない。待っても来なければ、そのまま進む（直近の会話に戻る）。
+   * turn が始まった印 = 記録の turn・端末の作業中・起動の指示を渡した・利用者の入力。どれも無ければ会話が無いので待たない。待っても来なければ、そのまま進む（直近の会話に戻る）。
    */
   const awaitConversationId = async (name: string, agent: string | undefined): Promise<string | undefined> => {
     const known = supervisor.status(name).conversationId;
     if (known) return known;
     if (agentAvailability(agentOf(agent)).capabilities?.conversationId !== "agent-assigned") return undefined;
-    if (supervisor.noticeProbe?.(name)?.firstTurnStarted !== true) return undefined;
+    const probe = supervisor.noticeProbe?.(name);
+    if (probe?.firstTurnStarted !== true && probe?.turnBegun !== true) return undefined;
     const end = Date.now() + idWaitMs;
     while (Date.now() < end) {
       await new Promise((r) => setTimeout(r, 50));
