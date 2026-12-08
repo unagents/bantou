@@ -35,6 +35,8 @@ test.describe("terminal page (phone, level 2)", () => {
   });
 
   test("held input (inputLocked): the band shows, keys / paste / attach are not sent, and lifting it removes the band and sends again", async ({ page, stack }) => {
+    stack.inputs.length = 0; // the stack is shared by the tests of a file: drop what earlier tests sent
+    stack.center.log.length = 0;
     stack.setSessions(["alpha"], ["alpha"]);
     await page.goto("/s/alpha");
     await expect.poll(() => stack.outputStreams("alpha")).toBeGreaterThan(0);
@@ -97,7 +99,8 @@ test.describe("server / cap tab", () => {
     const card = page.getByTestId("cap-card");
     await expect(card.getByTestId("center-remote")).toHaveCount(1);
     await expect(card.getByTestId("center-remote")).toContainText("r-5b-cap");
-    await expect(card.getByTestId("center-remote")).toContainText("host-a.example.test");
+    // the GraphQL `remotes` record carries the server's name (the card no longer shows a host label)
+    await expect(card.getByTestId("center-remote")).toContainText("srv-1");
     await expect(page.getByTestId("center-remote-session")).toHaveText("alpha");
     expect(await page.content()).not.toContain(TOKEN);
   });
