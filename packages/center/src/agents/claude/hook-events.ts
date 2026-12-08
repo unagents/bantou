@@ -87,12 +87,13 @@ export function eventsFromHook(payload: unknown, now: () => number): AgentEvent[
 
   if (awaiting) return [{ type: "awaiting-user", at, kind: awaiting }];
   // subagent の中の hook は、本体の turn の状態を変えない。tool が動いた時だけ、返答待ちが済んだ事を知らせる
-  if (agentId) return [base === "working" ? { type: "awaiting-cleared", at } : alive];
-  if (name === "UserPromptSubmit") {
+  const user = (): { text?: string; promptId?: string } => {
     const text = str(p.prompt);
     const promptId = str(p.prompt_id);
-    return [{ type: "turn-started", at, user: { ...(text !== undefined ? { text } : {}), ...(promptId !== undefined ? { promptId } : {}) } }];
-  }
+    return { ...(text !== undefined ? { text } : {}), ...(promptId !== undefined ? { promptId } : {}) };
+  };
+  if (agentId) return [base === "working" ? { type: "awaiting-cleared", at, ...(name === "UserPromptSubmit" ? { user: user() } : {}) } : alive];
+  if (name === "UserPromptSubmit") return [{ type: "turn-started", at, user: user() }];
   if (base === "working") return [{ type: "turn-started", at }];
   if (base === "idle") return [{ type: "idle", at }];
   return [];

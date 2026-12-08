@@ -12,8 +12,7 @@
  */
 
 import { COMMON_MD, MASTER_CAP_MD } from "./instructions.generated.js";
-import { DEFAULT_WORDING } from "./agents/registry.js";
-import type { AgentWording } from "./agents/wording.js";
+import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
 import { capSessionName } from "./session-name.js";
 
 /** md（`[見出し]` の行で始まる節の並び）を、見出し → 節の本文（見出し行を含む）に分ける。 */

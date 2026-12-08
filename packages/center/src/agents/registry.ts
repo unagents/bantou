@@ -50,6 +50,5 @@ export { submitFirstInput } from "./claude/first-input.js";
 export { createClaudeUsageSource } from "./claude/context-usage.js";
 export { eventsFromHook } from "./claude/hook-events.js";
 
-/** 部品を指定しない時の語（今の動き = claude）。 */
-export const DEFAULT_WORDING: AgentWording = CLAUDE_WORDING;
+export { DEFAULT_WORDING } from "./wording.js";
 export const DEFAULT_CAPABILITIES: AgentCapabilities = CLAUDE_CAPABILITIES;

@@ -30,7 +30,7 @@ import { isPlain } from "./mcp-connections.js";
 /** 普通の MCP の設定（設定の mcpServers に直接書いた物）の 1 行。中身は設定 file にある。 */
 const describePlain = (name: string, c: Record<string, unknown>): string => `  ${name}: 普通の MCP の設定（type ${typeof c.type === "string" ? c.type : "stdio"}。中身は設定 file の mcpServers）`;
 import { SESSION_NAME } from "./sessions.js";
-import { DEFAULT_WORDING } from "./agents/registry.js";
+import { DEFAULT_WORDING } from "./agents/wording.js";
 
 export const MCP_USAGE = `usage:
   bantou-center mcp list  [--config <path>] [--session <name>]
