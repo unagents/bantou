@@ -1222,6 +1222,8 @@ export function createRemoteControlSupervisor(opts: {
         const core = opts.wrapper?.core;
         // 確認の画面で止まっている間は、端末へ何も書かない（画面の既定の選択を選んでしまう）。時間では外れない
         if (e?.status.startupStall) return { queued: false, reason: startupStallReason(e.status.startupStall) };
+        // center の起動の指示を渡している途中（入力の停止中）は送らない（指示の入力に混ざる）
+        if (e && opts.inputLock?.isLocked(name)) return { queued: false, reason: "input-locked" };
 
         if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
         const configEnv = { ...rc.env, ...e.project.env };
@@ -1236,6 +1238,12 @@ export function createRemoteControlSupervisor(opts: {
             refresh: async () => void (await signals?.refresh()),
             state,
             firstTurnStarted: e.firstTurnStarted,
+            ready: () => e.status.ready === true,
+            awaitConversationId: async (ms) => {
+              const end = Date.now() + ms;
+              while (!e.conversationId && Date.now() < end) await sleep(250);
+              return e.conversationId || undefined;
+            },
             afterAbort: e.afterAbort,
             hasDraft: () => e.draftLeft || core.userInputCount(name) > e.draftBase,
             markDraft: () => void (e.draftLeft = true),
