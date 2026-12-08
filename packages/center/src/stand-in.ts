@@ -102,6 +102,9 @@ export async function shutdownStandIn(s: StandInShutdown): Promise<void> {
   for (const m of await s.leftover().catch(() => [])) s.emit(m);
 }
 
+/** messenger に出す説明。身代わりは眠っている間だけでなく、受け口の無いエージェント（codex）の起きている間も受けるので、「スリープ中」とは書かない。 */
+export const standInSummary = (host: string): string => `center ${host} (session の messenger の受け口。center の身代わり)`;
+
 /** 子 process 側。登録できたら {"ready":true}、message が届くたびに {"message":{...}} を 1 行ずつ出す。 */
 export async function runStandIn(argv: string[], io: { out: (l: string) => void; err: (l: string) => void }): Promise<number | "serving"> {
   const i = argv.indexOf("--name");
@@ -112,7 +115,7 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
   }
   const client = createMessengerClient({
     name,
-    summary: `center ${hostname()} (スリープ中の session の身代わり)`,
+    summary: standInSummary(hostname()),
     autoStartBroker: false,
     log: (m) => io.err(m),
   });
