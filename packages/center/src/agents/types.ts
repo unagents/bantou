@@ -257,6 +257,10 @@ export interface NoticeSession {
   firstTurnStarted: boolean;
   /** 直近が Esc などの中断（記録の turn_aborted）で、その後の turn がまだ終わっていない。 */
   afterAbort: boolean;
+  /** 最後の turn の開始より後に、利用者が端末に打った物（または貼ったまま残った文）が在る = 入力欄に書きかけが在るかもしれない。端末の自動応答は数えない。省くと無し。 */
+  hasDraft?(): boolean;
+  /** 端末に貼った文が入力欄に残った（Enter を送らなかった）。以後、次の turn の開始まで hasDraft は true。 */
+  markDraft?(): void;
   /** 端末へ書く。 */
   write(plan: SendPlan): Promise<void>;
 }

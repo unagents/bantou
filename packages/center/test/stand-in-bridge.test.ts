@@ -44,6 +44,7 @@ function rig(o: { standIn?: boolean; sleeping?: boolean; state?: SessionActivity
     confirm: async (i) => i.timeoutMs > 0,
     log: () => {},
     timeoutMs: 50,
+    sleep: async () => {},
   });
   const enqueue = (name: string, text: string, state: () => SessionActivity): Promise<NoticeResult> => {
     const session: NoticeSession = {
@@ -243,4 +244,27 @@ test("承認の知らせ直し: stand-in の session は端末に貼らず会話
     }
     await r.gate.close();
   }
+});
+
+test("書きかけで預かった物は、次の turn の始まり（待機中でない変わり目）で、普段の列から入る。起き直しでも試す", async () => {
+  const v = { state: "idle" as SessionActivity, draft: true };
+  const queued: string[] = [];
+  const notice = createCodexEnqueueNotice({ runQueue: async (a) => (queued.push(a[a.length - 1]), { code: 0 }), confirm: async (i) => i.timeoutMs > 0, log: () => {}, timeoutMs: 50, sleep: async () => {} });
+  const bridge = createStandInBridge({
+    gate: { sync: async () => {}, drop: async () => {} },
+    isStandIn: () => true,
+    isSleeping: () => false,
+    stateOf: () => v.state,
+    enqueue: (_n, text, state) => notice({ conversationId: "c1", text, home, session: { running: true, state, firstTurnStarted: true, afterAbort: v.draft, hasDraft: () => v.draft, write: async () => assert.fail("端末に書かない") } }),
+    log: () => {},
+  });
+  bridge.notify("s1", "hello");
+  await flush();
+  assert.equal(bridge.delivery.pendingCount("s1"), 1);
+  v.state = "working"; // 次の turn が始まった: 印と書きかけが消える
+  v.draft = false;
+  bridge.onActivity("s1");
+  await flush();
+  assert.equal(queued.length, 1);
+  assert.equal(bridge.delivery.pendingCount("s1"), 0);
 });

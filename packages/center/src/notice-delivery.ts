@@ -9,8 +9,10 @@ import type { NoticeResult } from "./agents/types.js";
 export const NOTICE_MAX_CHARS = 6000;
 /** 続けて来た message を 1 つの notice にまとめる上限（文字）。 */
 export const NOTICE_BATCH_CHARS = 6000;
-/** 確かめて届いていなかった回数がこれに達したら、確かめるのをやめる（二重に入れない。log に 1 行）。 */
-export const MAX_RECHECKS = 3;
+/** 入れ直しは続けて何回まで。それでも届かない時は捨てずに center が預かり、次に待機中になった時か session が起き直した時に、また試す。 */
+export const MAX_RESENDS = 3;
+/** 入れ直した知らせの本文に付ける印（再送と分かる）。 */
+export const RESEND_MARK = "[resend] ";
 
 export interface InboundNotice {
   from: string;
@@ -30,49 +32,81 @@ export function splitMessage(m: InboundNotice, max = NOTICE_MAX_CHARS): string[]
   return Array.from({ length: of }, (_, i) => formatNotice({ from: m.from, text: chars.slice(i * max, (i + 1) * max).join("") }, { n: i + 1, of }));
 }
 
+/** 知らせ 1 件（入れる単位）。id = 知らせごとの番号。 */
+interface Unit {
+  id: number;
+  text: string;
+  /** これまでに入れた回数分の「記録でもう一度確かめる」手段（初回の本文・再送の本文それぞれ）。 */
+  rechecks: (() => Promise<boolean>)[];
+  /** 続けて入れ直した回数（預かりから再開した時に 0 に戻る）。 */
+  resends: number;
+  /** 入れ直しを尽くして預かっている。待機中・起き直しの時だけ試す。 */
+  parked: boolean;
+  /** 預かりの log を出した。 */
+  logged: boolean;
+}
+
 interface Slot {
-  /** まだ入れていない notice の本文。 */
-  pending: string[];
-  /** 入れて、届きの確認を待っている物。 */
+  /** まだ届いていない知らせ（順番どおり）。先頭が checking の物は含まない。 */
+  pending: Unit[];
+  /** 入れて、届きの確認を待っている間。 */
   inFlight: boolean;
-  /** 届きを確かめられなかった物（recheck と回数）。 */
-  unverified: { recheck: () => Promise<boolean>; tries: number } | null;
+  /** 入れ直しを尽くして外した物（順番どおり）。後ろの知らせが済んだ後、待機中・起き直しの時に試す。 */
+  parkedList: Unit[];
+  /** 入れたが、待ちの間に記録に出なかった物（次に待機中になった時に確かめ、無ければ入れ直す）。 */
+  checking: Unit | null;
+}
+
+export interface PokeContext {
+  /** 待機中になった（既定 true）。false = 他の状態の変わり目（入れ直しはしない）。 */
+  idle?: boolean;
+  /** session が起き直した。 */
+  wake?: boolean;
 }
 
 export interface NoticeDelivery {
   /** message を預かり、入れられるなら入れる。 */
   submit(session: string, m: InboundNotice): void;
-  /** 状態が変わった（待機中になった・起きた等）。入れられなかった物の再試行と、届きの確かめ直し。 */
-  poke(session: string): Promise<void>;
-  /** 預かっている件数（入れていない notice）。 */
+  /** 状態が変わった（待機中になった・起きた等）。入れられなかった物の再試行と、届きの確かめ・入れ直し。 */
+  poke(session: string, ctx?: PokeContext): Promise<void>;
+  /** 預かっている件数（まだ届いていない知らせ。確かめ中の物も含む）。 */
   pendingCount(session: string): number;
   forget(session: string): void;
 }
 
 export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void }): NoticeDelivery {
   const slots = new Map<string, Slot>();
+  let nextId = 1;
   const slotOf = (s: string): Slot => {
     let v = slots.get(s);
-    if (!v) slots.set(s, (v = { pending: [], inFlight: false, unverified: null }));
+    if (!v) slots.set(s, (v = { pending: [], parkedList: [], inFlight: false, checking: null }));
     return v;
   };
-  const pump = async (session: string): Promise<void> => {
+  const pump = async (session: string, retryParked = false): Promise<void> => {
     const slot = slotOf(session);
-    if (slot.inFlight || slot.unverified || slot.pending.length === 0) return;
-    slot.inFlight = true;
-    // 続けて来た短い message は 1 つにまとめる（1 件ごとに turn が増えるのを避ける）。長い物は単独
-    const batch: string[] = [];
-    let size = 0;
-    while (slot.pending.length > 0) {
-      const next = slot.pending[0];
-      if (batch.length > 0 && size + next.length + 2 > NOTICE_BATCH_CHARS) break;
-      batch.push(slot.pending.shift()!);
-      size += next.length + 2;
+    if (slot.inFlight || slot.checking) return;
+    if (slot.pending.length === 0) {
+      if (!retryParked || slot.parkedList.length === 0) return;
+      const back = slot.parkedList.shift()!;
+      back.parked = false;
+      back.resends = 0;
+      slot.pending.push(back);
     }
-    const text = batch.join("\n\n");
+    slot.inFlight = true;
+    // 初めて入れる短い message は続けて 1 つにまとめる（1 件ごとに turn が増えるのを避ける）。入れ直しの物は単独
+    const batch: Unit[] = [slot.pending.shift()!];
+    if (batch[0].rechecks.length === 0) {
+      let size = batch[0].text.length;
+      while (slot.pending.length > 0 && slot.pending[0].rechecks.length === 0 && size + slot.pending[0].text.length + 2 <= NOTICE_BATCH_CHARS) {
+        size += slot.pending[0].text.length + 2;
+        batch.push(slot.pending.shift()!);
+      }
+    }
+    const unit: Unit = batch.length === 1 ? batch[0] : { ...batch[0], text: batch.map((u) => u.text).join("\n\n") };
+    const body = unit.rechecks.length > 0 ? `${RESEND_MARK}${unit.text}` : unit.text;
     let r: NoticeResult;
     try {
-      r = await opts.enqueue(session, text);
+      r = await opts.enqueue(session, body);
     } catch (e) {
       r = { queued: false, reason: e instanceof Error ? e.message : String(e) };
     }
@@ -82,32 +116,49 @@ export function createNoticeDelivery(opts: { enqueue: (session: string, text: st
       opts.log(`会話へ入れられない（預かる）: session=${session} reason=${r.reason}`);
       return;
     }
+    unit.rechecks.push(r.recheck);
     const ok = await r.delivered.catch(() => false);
     slot.inFlight = false;
-    if (ok) return pump(session);
-    opts.log(`会話に届いた印が出ない（次に待機中になった時に記録を確かめ直す。入れ直さない）: session=${session} chars=${text.length}`);
-    slot.unverified = { recheck: r.recheck, tries: 0 };
+    if (ok) return pump(session, retryParked);
+    slot.checking = unit; // 次に待機中になった時に、記録を読み直して、無ければ入れ直す
   };
   return {
     submit(session, m) {
-      slotOf(session).pending.push(...splitMessage(m));
+      for (const text of splitMessage(m)) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false });
       void pump(session);
     },
-    async poke(session) {
+    async poke(session, ctx = {}) {
       const slot = slots.get(session);
       if (!slot) return;
-      if (slot.unverified && !slot.inFlight) {
-        const u = slot.unverified;
-        const ok = await u.recheck().catch(() => false);
-        if (ok) slot.unverified = null;
-        else if (++u.tries >= MAX_RECHECKS) {
-          opts.log(`届いた印が最後まで出ない。確かめるのをやめる（入れ直さない）: session=${session}`);
-          slot.unverified = null;
+      const idle = ctx.idle !== false;
+      const u = slot.checking;
+      let justParked = false;
+      if (u && !slot.inFlight) {
+        // 入れ直す前に、記録をもう一度読む（在れば入れ直さない）
+        let landed = false;
+        for (const rc of u.rechecks) if (await rc().catch(() => false)) landed = true;
+        if (landed) slot.checking = null;
+        else if (idle || ctx.wake) {
+          slot.checking = null;
+          if (u.resends < MAX_RESENDS) u.resends++;
+          else {
+            u.parked = true;
+            justParked = true;
+            if (!u.logged) {
+              u.logged = true;
+              opts.log(`知らせが記録に出ない。入れ直しを${MAX_RESENDS}回尽くした。預かって、次に待機中になった時か起き直した時にまた試す: session=${session} id=${u.id}`);
+            }
+          }
+          if (u.parked) slot.parkedList.push(u);
+          else slot.pending.unshift(u);
         }
       }
-      await pump(session);
+      await pump(session, (idle || ctx.wake === true) && !justParked);
     },
-    pendingCount: (s) => slots.get(s)?.pending.length ?? 0,
+    pendingCount: (s) => {
+      const v = slots.get(s);
+      return v ? v.pending.length + v.parkedList.length + (v.checking ? 1 : 0) : 0;
+    },
     forget: (s) => void slots.delete(s),
   };
 }

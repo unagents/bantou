@@ -50,7 +50,12 @@ export function createStandInBridge(deps: {
     delivery,
     isStandIn: deps.isStandIn,
     deliverAwake: (name, m) => delivery.submit(name, { from: m.from_name, text: m.text }),
-    onSleepChange: (name, sleeping) => (deps.isStandIn(name) ? gate.sync(name, sleeping, { persistent: true }) : gate.sync(name, sleeping)),
+    async onSleepChange(name, sleeping) {
+      if (!deps.isStandIn(name)) return gate.sync(name, sleeping);
+      await gate.sync(name, sleeping, { persistent: true });
+      // 起き直した時は、預かっている物をまた試す
+      if (!sleeping) void delivery.poke(name, { idle: deps.stateOf(name) === "idle", wake: true }).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
+    },
     onSessionEvent(ev) {
       if (ev.reason === "created" || ev.reason === "restored" || ev.reason === "updated") sync(ev.name);
       else if (ev.reason === "deleted") void drop(ev.name);
@@ -60,8 +65,9 @@ export function createStandInBridge(deps: {
       if (deps.isStandIn(to)) await gate.sync(to, deps.isSleeping(to), { persistent: true });
     },
     onActivity(name) {
-      if (!deps.isStandIn(name) || deps.stateOf(name) !== "idle") return;
-      void delivery.poke(name).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
+      if (!deps.isStandIn(name) || delivery.pendingCount(name) === 0) return;
+      // 待機中でない変わり目（次の turn の始まり）でも呼ぶ: 書きかけで預かった物を、普段の列で入れる
+      void delivery.poke(name, { idle: deps.stateOf(name) === "idle" }).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
     },
     notify(name, text) {
       if (!deps.isStandIn(name)) return false;

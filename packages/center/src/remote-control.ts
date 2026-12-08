@@ -212,6 +212,10 @@ interface Entry {
   /** 今の起動で最初の turn が始まったか・直近が中断でその後の turn が終わっていないか（知らせを会話へ入れる口が見る）。起動のたびに戻す。 */
   firstTurnStarted: boolean;
   afterAbort: boolean;
+  /** 最後の turn の開始（起動）の時点の、利用者の入力の通し番号（core.userInputCount）。これより増えていれば、端末に書きかけが在る。 */
+  draftBase: number;
+  /** 端末に貼った文が入力欄に残っている（Enter を送らなかった）。次の turn の開始で消す。 */
+  draftLeft: boolean;
   /** 部品が会話の id を決める時（conversationId: "agent-assigned"）の、今の会話の id。続きの起動（自動の再起動・center の再起動）はこの会話を指す。 */
   conversationId: string | undefined;
   /** 今の起動の止め方と、pty wrapper 経由か（起動のたびに部品の plan から決める）。 */
@@ -391,6 +395,8 @@ export function createRemoteControlSupervisor(opts: {
       signals: null,
       firstTurnStarted: false,
       afterAbort: false,
+      draftBase: 0,
+      draftLeft: false,
       conversationId: undefined,
       liveStop: undefined,
       livePty: false,
@@ -661,6 +667,8 @@ export function createRemoteControlSupervisor(opts: {
     e.signals = signals;
     e.firstTurnStarted = false;
     e.afterAbort = false;
+    e.draftBase = opts.wrapper?.core.userInputCount(name) ?? 0;
+    e.draftLeft = false;
     promptSignals = signals;
     let child: ChildLike;
     try {
@@ -725,8 +733,13 @@ export function createRemoteControlSupervisor(opts: {
       if (e.gen !== gen) return;
       const forward: AgentEvent[] = [];
       for (const ev of events) {
-        if (ev.type === "turn-started") e.firstTurnStarted = true;
-        else if (ev.type === "turn-ended") e.afterAbort = ev.outcome === "aborted";
+        if (ev.type === "turn-started") {
+          // 次の turn が始まれば、中断の印も書きかけも消える（普段の列が使える）
+          e.firstTurnStarted = true;
+          e.afterAbort = false;
+          e.draftBase = opts.wrapper?.core.userInputCount(name) ?? e.draftBase;
+          e.draftLeft = false;
+        } else if (ev.type === "turn-ended") e.afterAbort = ev.outcome === "aborted";
         switch (ev.type) {
           case "ready":
             if (e.status.state === "starting") markReady(adapter.capabilities.remoteUrl ? "screen" : "event");
@@ -1166,6 +1179,8 @@ export function createRemoteControlSupervisor(opts: {
             state,
             firstTurnStarted: e.firstTurnStarted,
             afterAbort: e.afterAbort,
+            hasDraft: () => e.draftLeft || core.userInputCount(name) > e.draftBase,
+            markDraft: () => void (e.draftLeft = true),
             write: async (plan) => {
               for (const step of plan.steps) {
                 core.input(name, step.bytes);
