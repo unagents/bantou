@@ -24,6 +24,8 @@ export const RESEND_MARK = "[resend] ";
 export const IDLE_RESEND_MS = 15_000;
 /** 記録の見直しの間隔。 */
 export const RECHECK_INTERVAL_MS = 5_000;
+/** 記録に本文が出るまでの遅れの上限（実測 1.6 秒）に余裕を足した時間。この間は「記録に無い」と判断しない。 */
+export const RECORD_LAG_MS = 3_000;
 /** 中断の後の queue の物を動かすために端末へ送る 1 行。 */
 export const NUDGE_TEXT = "[bantou] 列に在る知らせを処理する";
 
@@ -203,7 +205,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     for (const u of s.units) {
       if (u.status !== "handed") continue;
       if (u.route === "terminal" && !u.conversationId && p.conversationId) u.conversationId = p.conversationId;
-      if (u.route === "queue" && u.conversationId && p.conversationId && u.conversationId !== p.conversationId) toHeld(u, "別の会話で起きた", session);
+      if (u.route === "queue" && u.conversationId && p.conversationId && u.conversationId !== p.conversationId && now - (u.at ?? 0) >= RECORD_LAG_MS) toHeld(u, "別の会話で起きた", session);
     }
     const handed = s.units.filter((u) => u.status === "handed" && !u.transient);
     if (handed.length > 0) {
@@ -217,8 +219,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
             for (const u of queued) u.nudged = true;
             s.idleSince = null;
           }
-        } else if (waited >= idleResendMs && !p.afterAbort) {
-          for (const u of handed) toHeld(u, "待機中が続いても記録に出ない", session);
+        } else if (waited >= idleResendMs) {
+          // terminal の道で書いた物は turn を始めるはず。待機中のまま記録に出ないなら、書けていなかった（中断の後でも同じ）
+          for (const u of handed) if (u.route === "terminal" || !p.afterAbort) toHeld(u, "待機中が続いても記録に出ない", session);
         }
       }
       save(session);
@@ -268,6 +271,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     unit.sentText = unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text;
     unit.nudged = false;
     save(session);
+    log(`渡す: session=${session} id=${unit.id} route=${route}${unit.resent ? " 再送" : ""}`);
     const r = await deps.enqueue(session, unit.sentText, { route }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
     if (!slots.has(session)) return;
     if (!r.queued) {
