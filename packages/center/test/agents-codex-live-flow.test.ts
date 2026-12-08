@@ -254,7 +254,8 @@ test("live-c. 待機中で入力欄に書きかけが在る時: 書きかけと�
 test("live-d. 眠る途中に message が届く: 眠り終えた後に起きて、1 回だけ渡る", async () => {
   const { dir, proj } = fresh("ld");
   let send: (() => void) | undefined;
-  const r = build(dir, "turn", undefined, { FAKE_CODEX_UNTIL: "4000", FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "5000" }, { beforeSleepChange: (sl) => sl && send?.() });
+  let slept = false; // 眠った事（途中に届いた message で、すぐ起きるので、状態の確かめでは見逃す）
+  const r = build(dir, "turn", undefined, { FAKE_CODEX_UNTIL: "4000", FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "5000" }, { beforeSleepChange: (sl) => (sl && (slept = true), sl && send?.()) });
   try {
     await r.sessions.create({ name: "ld", path: proj, agent: "codex", permissionMode: "default" });
     await idleReady(r, "ld");
@@ -263,7 +264,7 @@ test("live-d. 眠る途中に message が届く: 眠り終えた後に起きて�
     await until(() => r.supervisor.status("ld") !== undefined && r.state("ld")?.activity === "working", "依頼の turn", 15_000);
     await sleep(500);
     await r.resession.request("ld", "HANDOFF-D 続きは W から");
-    await until(() => r.state("ld")?.sleeping === true, "眠る", 12_000).catch((e) => { console.log("DBG", r.state("lc")?.activity, r.logs.slice(-6).map((l) => l.slice(0, 160))); throw e; });
+    await until(() => slept, "眠る", 12_000);
     process.env.FAKE_CODEX_SCENE = "turn";
     await until(() => r.state("ld")?.sleeping === false, "起きる", 20_000);
     await until(() => r.stdin().includes("MID-SLEEP"), "渡る", 20_000);
