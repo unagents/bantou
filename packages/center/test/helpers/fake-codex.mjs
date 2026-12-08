@@ -105,7 +105,12 @@ for (let i = 0; i < argv.length - 1; i++) {
   for (const m of eh.matchAll(new RegExp(`${str}=${str}`, "g"))) headers[m[1]] = process.env[m[2]] ?? "";
   const hh = /[^_]http_headers=\{([^}]*)\}/.exec(v)?.[1] ?? "";
   for (const m of hh.matchAll(new RegExp(`${str}=${str}`, "g"))) headers[m[1]] = m[2];
-  if (isBantou && process.env.CODEX_HOME) writeFileSync(join(process.env.CODEX_HOME, "fake-bantou-mcp.json"), JSON.stringify({ url, headers }));
+  // 控えの置き場（CODEX_HOME）が無い test（架空の path を渡す物）でも、接続は止めない
+  if (isBantou && process.env.CODEX_HOME) {
+    try {
+      writeFileSync(join(process.env.CODEX_HOME, "fake-bantou-mcp.json"), JSON.stringify({ url, headers }));
+    } catch {}
+  }
   await fetch(url, { method: "POST", headers, body: "{}" }).catch(() => {});
 }
 
