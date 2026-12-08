@@ -15,7 +15,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { cleanEnv, startFakeBroker, type FakeBroker } from "./helpers/center-env.js";
+import { assertNoHostBroker, brokerEnv, cleanEnv, startFakeBroker, type FakeBroker } from "./helpers/center-env.js";
 import { testTmp } from "./helpers/test-tmp.js";
 import { noteWait, timeoutError, withDiag } from "./helpers/smoke-diag.js";
 
@@ -92,7 +92,6 @@ async function start(port: number): Promise<Running> {
       logDir: join(work, "logs"),
       token: TOKEN,
       brokerUrl: broker.url,
-      brokerUrl: broker.url,
     }),
   );
   const logs: string[] = [];
@@ -100,6 +99,7 @@ async function start(port: number): Promise<Running> {
     cwd: centerDir,
     stdio: ["ignore", "pipe", "pipe"],
     env: cleanEnv({
+      ...brokerEnv(broker),
       HOME: home,
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
@@ -132,6 +132,7 @@ async function start(port: number): Promise<Running> {
 
 const BAD = /unhandledRejection|RangeError|uncaught|Maximum call stack/i;
 function healthy(c: Running, where: string): void {
+  assertNoHostBroker(c.logs.join(""), where);
   assert.equal(c.child.exitCode, null, `${where}: center が終わっている\n${c.logs.join("").slice(-1500)}`);
   assert.equal(c.child.signalCode, null, `${where}: center が signal で終わっている`);
   const bad = c.logs.join("").split("\n").filter((l) => BAD.test(l));

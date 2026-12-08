@@ -12,8 +12,7 @@ import { join } from "node:path";
 import { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startFakeMemory, type FakeMemory } from "./fake-memory.js";
-import { cleanEnv, startFakeBroker, type FakeBroker } from "./center-env.js";
-import { cleanEnv, startFakeBroker } from "./center-env.js";
+import { assertNoHostBroker, brokerEnv, cleanEnv, startFakeBroker, type FakeBroker } from "./center-env.js";
 import { testTmp } from "./test-tmp.js";
 import { noteWait, timeoutError, withDiag } from "./smoke-diag.js";
 
@@ -118,6 +117,7 @@ const wrapper = ensureWrapperBinary();
     cwd: centerDir,
     stdio: ["ignore", "pipe", "pipe"],
     env: cleanEnv({
+      ...brokerEnv(broker),
       HOME: home,
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
@@ -153,6 +153,7 @@ const wrapper = ensureWrapperBinary();
 
 const BAD = /unhandledRejection|RangeError|uncaught|Maximum call stack/i;
 function healthy(c: Running, where: string): void {
+  assertNoHostBroker(c.logs.join(""), where);
   assert.equal(c.child.exitCode, null, `${where}: center が終わっている\n${c.logs.join("").slice(-1500)}`);
   assert.equal(c.child.signalCode, null, `${where}: center が signal で終わっている`);
   const bad = c.logs.join("").split("\n").filter((l) => BAD.test(l));

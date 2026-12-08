@@ -13,7 +13,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { listProcesses } from "../src/agents/claude/reap.js";
-import { cleanEnv } from "./helpers/center-env.js";
+import { assertNoHostBroker, brokerEnv, cleanEnv, startFakeBroker, type FakeBroker } from "./helpers/center-env.js";
 import { capSessionName } from "../src/session-name.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
@@ -50,6 +50,7 @@ after(async () => {
     }
   }
   if (root) await rm(root, { recursive: true, force: true });
+  await fakeBroker?.close();
 });
 
 // stub: 受けた signal を STUB_SIGLOG に追記、100ms 後に Connected、孫を 1 本起動（pid を STUB_GCLOG に追記）
@@ -63,11 +64,13 @@ setTimeout(() => console.log("Connected"), 100);
 setInterval(() => {}, 1000);
 `;
 
+let fakeBroker: FakeBroker | undefined;
+
 function startCenter(cfg: string, logs: string[]): ChildProcess {
   const c = spawn(
     process.execPath,
     ["--import", "tsx", "src/cli.ts", "--config", cfg, "--transport", "http", "--port", "0"],
-    { cwd: centerDir, stdio: ["ignore", "pipe", "pipe"], env: cleanEnv({ HOME: dirname(cfg) }) },
+    { cwd: centerDir, stdio: ["ignore", "pipe", "pipe"], env: cleanEnv({ ...brokerEnv(fakeBroker as FakeBroker), HOME: dirname(cfg) }) },
   );
   if (c.pid) recorded.add(c.pid);
   c.stderr?.setEncoding("utf8");
@@ -81,6 +84,7 @@ const stubPidFromLog = (logs: string[], nth: number): number | undefined => {
 };
 
 test("center を SIGKILL すると rc が孤児で残り、次の center の起動で回収される", { timeout: 60_000 }, async () => {
+  fakeBroker = await startFakeBroker();
   root = await mkdtemp(join(tmpdir(), "rc-orphan-"));
   const project = `orph-${randomBytes(4).toString("hex")}`;
   const projPath = join(root, "proj");
@@ -100,7 +104,7 @@ test("center を SIGKILL すると rc が孤児で残り、次の center の起�
       remoteControl: { claude: stub, stopGraceMs: 1000, env: { STUB_SIGLOG: sigLog, STUB_GCLOG: gcLog } },
       logDir: join(root, "logs"),
       token: "orphan-test-token-0123",
-      brokerUrl: "http://127.0.0.1:9",
+      brokerUrl: fakeBroker.url,
     }),
   );
 
@@ -137,6 +141,8 @@ test("center を SIGKILL すると rc が孤児で残り、次の center の起�
   assert.notEqual(stubB, stubA);
   assert.ok(alive(stubB), "新 stub B が生きていない");
   assert.match(logsB.join(""), /孤児回収: SIGTERM/);
+  assertNoHostBroker(logsA.join(""), "center A");
+  assertNoHostBroker(logsB.join(""), "center B");
   assert.match(readFileSync(sigLog, "utf8"), new RegExp(`^${stubA} SIGTERM$`, "m"));
 
   // 4) 重複していない: 同 project の rc は B 1 本だけ（name に乱数を含むので他と混ざらない。stub は argv に --name <project>-cap を持つ）

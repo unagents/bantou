@@ -3,10 +3,27 @@
  * - 子の env は、要る物だけの一覧（process.env を丸ごと渡さない）。host の messenger・bantou・claude の設定が入らない。
  * - broker は、つながらない（接続を数えて即切る）loopback の偽の物を明示する（config の brokerUrl）。
  */
-import { createServer, type Server } from "node:net";
+import { createServer, type Server } from "node:http";
 
 /** 子に引き継いでよい env の名前（値は呼んだ時点の process.env から）。 */
 const PASS = ["PATH", "LANG", "LC_ALL", "TZ", "TERM", "SHELL"] as const;
+
+/** brokerEnv が渡す env の名前（これだけは cleanEnv に通す）。 */
+const BROKER_ENV_KEYS = ["AGENT_MESSENGER_PORT", "AGENT_MESSENGER_DISCOVERY"];
+
+/**
+ * messenger の client が「local fallback」で host の既定の port（7901。host では常設の broker）に切り替わらないよう、
+ * 既定の port を偽の broker の port にし、discovery を切る env。偽の broker に届かなくても、fallback の先は偽の broker になる。
+ */
+export function brokerEnv(broker: FakeBroker): Record<string, string> {
+  return { AGENT_MESSENGER_PORT: String(new URL(broker.url).port), AGENT_MESSENGER_DISCOVERY: "off" };
+}
+
+/** center の log に、host の broker に切り替わった跡があれば落とす。 */
+export function assertNoHostBroker(log: string, where = "center"): void {
+  const bad = log.split("\n").filter((l) => /local fallback|:7901\b/.test(l));
+  if (bad.length > 0) throw new Error(`${where}: host の broker に切り替わった: ${bad.slice(0, 3).join(" | ")}`);
+}
 
 export function cleanEnv(extra: Record<string, string>): Record<string, string> {
   const env: Record<string, string> = {};
@@ -18,7 +35,7 @@ export function cleanEnv(extra: Record<string, string>): Record<string, string> 
   if (extra.HOME) env.TMPDIR = extra.HOME;
   const out = { ...env, ...extra };
   for (const k of Object.keys(out)) {
-    if (/^(AGENT_MESSENGER_|CLAUDE_|NUXT_)/.test(k) && k !== "CLAUDE_CONFIG_DIR") throw new Error(`cleanEnv: ${k} は渡さない`);
+    if (/^(AGENT_MESSENGER_|CLAUDE_|NUXT_)/.test(k) && k !== "CLAUDE_CONFIG_DIR" && !BROKER_ENV_KEYS.includes(k)) throw new Error(`cleanEnv: ${k} は渡さない`);
     if (/^BANTOU_/.test(k) && k !== "BANTOU_PTY_WRAPPER") throw new Error(`cleanEnv: ${k} は渡さない`);
   }
   return out;
@@ -31,18 +48,33 @@ export interface FakeBroker {
   close(): Promise<void>;
 }
 
-/** 接続を数えて即切る loopback の偽の broker。 */
+/** loopback の偽の broker。/health には生きている応答を返し（client は config の broker として採る）、それ以外は 503。受けた接続を数える。 */
 export function startFakeBroker(): Promise<FakeBroker> {
   let n = 0;
-  const s: Server = createServer((sock) => {
+  const s: Server = createServer((req, res) => {
     n++;
-    sock.destroy();
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ status: "ok", peers: 0 }));
+    } else {
+      res.writeHead(503);
+      res.end();
+    }
   });
+  s.on("connection", (sock) => sock.unref());
   return new Promise((res, rej) => {
     s.once("error", rej);
     s.listen(0, "127.0.0.1", () => {
       const port = (s.address() as { port: number }).port;
-      res({ url: `http://127.0.0.1:${port}`, connections: () => n, close: () => new Promise((r) => s.close(() => r())) });
+      res({
+        url: `http://127.0.0.1:${port}`,
+        connections: () => n,
+        close: () =>
+          new Promise((r) => {
+            s.closeAllConnections();
+            s.close(() => r());
+          }),
+      });
     });
   });
 }
