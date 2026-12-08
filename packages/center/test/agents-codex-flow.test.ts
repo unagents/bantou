@@ -2,6 +2,7 @@
  * 偽の codex を、実際の pty wrapper・supervisor・sessions・resession・startup-input・input-lock につないで通す（task 4.7）。
  * a. スリープと復帰（引継ぎを受け取った新しい会話で起きる）/ b. リセッション / c. center の再起動（会話の id を指定・状況確認は 1 回だけ）/ d. 起動直後の入力の停止。
  */
+import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -34,7 +35,7 @@ test.after(() => rmSync(work, { recursive: true, force: true }));
 const fake = join(work, "fake-codex.mjs");
 copyFileSync(fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url)), fake);
 chmodSync(fake, 0o755);
-const wrapperPath = resolve("../pty-wrapper/target/debug/bantou-pty-wrapper");
+const wrapperPath = ensureWrapperBinary();
 const SCENE_ID = "019b7ca9-91ad-7001-8000-000010000000";
 // 実行 file は PATH から見つける（登録の確かめも通す）
 mkdirSync(join(work, "bin"));

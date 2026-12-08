@@ -2,6 +2,7 @@
  * 偽の codex（test/helpers/fake-codex.mjs。実物から取った場面を再生する）を、実際の pty wrapper と本体（remote-control.ts）に通す。
  * 起動 → 準備完了 → 指示が届く（入力の停止が解ける）→ 作業中 → 許可待ち → 待機中 → 停止（裏の command が残らない）→ 会話の id を指定した再開 → 自動の再起動。
  */
+import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
 import assert from "node:assert/strict";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
@@ -33,7 +34,7 @@ test.after(() => process.env.SUP_DEBUG || rmSync(work, { recursive: true, force:
 const fake = join(work, "fake-codex.mjs");
 copyFileSync(fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url)), fake);
 chmodSync(fake, 0o755);
-const wrapperPath = resolve("../pty-wrapper/target/debug/bantou-pty-wrapper");
+const wrapperPath = ensureWrapperBinary();
 const SCENE_ID = "019b7ca9-91ad-7001-8000-000010000000"; // turn の会話
 const alive = (pid: number): boolean => {
   try {
