@@ -50,8 +50,7 @@ test("adapter: 渡せる長さは OS ごと。続きの起動の判定は記録�
   writeFileSync(join(dir, `rollout-2026-01-02T03-04-05-${id}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id, cwd: "/w/here" } })}\n`);
   assert.equal(await a.canResume({ cwd: "/w/here", home, conversationId: id }), true);
   assert.equal(await a.canResume({ cwd: "/w/here", home, conversationId: "019b7ca9-ffff-7001-8000-000010000000" }), false);
-  assert.equal(await a.canResume({ cwd: "/w/here", home }), true);
-  assert.equal(await a.canResume({ cwd: "/w/other", home }), false);
+  assert.equal(await a.canResume({ cwd: "/w/here", home }), false, "id が無ければ作業 dir の直近の会話を探さない");
   assert.equal(await codexCanResume({ cwd: "/x", sessionsDir: join(work, "none") }), false);
 });
 
