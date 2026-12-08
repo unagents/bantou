@@ -39,7 +39,7 @@
 ## 決定の要約（実装に合わせた分）
 
 - 会話の id が無い再開は、`resume --last` にせず、新しい会話で起こす（log と状態に残す）。`LaunchInput.mode.conversationId` が無い再開を launch は組み立てない。
-- 届かない知らせは捨てずに入れ直す。尽くした物は、後ろの知らせを先に通す。
+- 知らせは held → handed → confirmed の状態機械（`notice-delivery.md`）で扱う。届かない知らせは捨てずに入れ直す（再送の印つき）。尽くした物は、後ろの知らせを先に通す。届いた事は、渡す時に控えた記録の位置（同じ本文の行の数）より後の行で確かめる。停止の依頼の後・起動の指示の turn が終わるまでは渡さない。
 - 利用者の書きかけが在る時（`hasDraft`）と、会話の id が分からない時は、端末に送らない。
 - codex の session は別の file（`agent-sessions.json`）に保存する。前の版の center は、その file を読まないので codex の session を起こさない。
 - 裏の作業が不明の時は、画面からは利用者が確かめた上で眠らせ（`acknowledgeUnknownBackground`）、道具（messenger 等）からは断る。
@@ -449,7 +449,7 @@ export interface InteractiveAgentAdapter {
 - 先頭が `!` の指示は codex では shell で実行される【事実】。部品の `sendText` と `buildLaunch`（起動の指示）が、先頭に無害な文字（例: 空行ではなく `> ` のような引用）を足して防ぐ。足した文字は `prompt-delivered` の照合（transcript・rollout の一致）にも使うので、部品の中で照合も同じ変換を通す。
 - `externalInput: "queue-command"`（codex）: `codex queue --thread <会話 id> --message "…"` で、待機中の TUI で turn が始まる【事実】。pty に書かずに指示を入れる手段で、**messenger の着信（5 節）で使う**。会話 id が分かっていない間は使えない（pty の送信に落とす）。
 - **決定（送信）**: 許可待ち（`awaiting-user`）と状態が分からない時（`unknown`）は、端末へ何も送らない。codex は許可待ちの画面で文と Enter を受けると、その操作を許可してしまうため。`sendText(text, state)` は `{ send: false, reason: "awaiting-user" | "state-unknown" }` を返し、呼ぶ側は書かない。
-- **決定（知らせ）**: 知らせは端末へ書かず、部品の `enqueueNotice` が `codex queue` で会話に入れる。「列に入れた」と「届いた」を分けて返し、届いたかは記録（rollout）に書かれた事で確かめる。待ち上限までに確認できなければ `delivered: false`。会話の id が分からない時は `queued: false`。
+- **決定（知らせ）**: 知らせは端末へ書かず、部品の `enqueueNotice` が `codex queue` で会話に入れる。「列に入れた」と「届いた」を分けて返し、届いたかは記録（rollout）に書かれた事で確かめる。待ち上限までに確認できなければ `delivered: false`。会話の id が分からない時は `queued: false`。center 側の配送は、結果の `delivered` でなく状態機械（`notice-delivery.md`）が記録を見て決める（列に入れる command が時間切れでも、入っているかもしれないので held に戻さず記録で確かめる）。
 
 ### 2.8 system 指示と道具の説明文
 

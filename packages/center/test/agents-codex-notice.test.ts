@@ -121,28 +121,6 @@ test("届いた事の確かめ: 記録に出れば true、出なければ false�
   assert.equal(ng.queued.length, 1, "queue は 1 回だけ");
 });
 
-test("delivery: 入れられない間は預かり、poke で入れる。続けて来た message は 1 つにまとめる。2 回入れない", async () => {
-  const logs: string[] = [];
-  const calls: string[] = [];
-  let ok = false;
-  const d = createNoticeDelivery({
-    enqueue: async (_s, t) => (ok ? (calls.push(t), { queued: true, delivered: Promise.resolve(true), recheck: async () => true }) : { queued: false, reason: "awaiting-user" }),
-    log: (m) => logs.push(m),
-  });
-  d.submit("s", { from: "a-cap", text: "one" });
-  d.submit("s", { from: "b-cap", text: "two" });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(calls.length, 0);
-  assert.equal(d.pendingCount("s"), 2);
-  ok = true;
-  await d.poke("s");
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0], "[messenger message from a-cap]\none\n\n[messenger message from b-cap]\ntwo");
-  await d.poke("s");
-  assert.equal(calls.length, 1);
-  assert.ok(logs.every((l) => !l.includes("one")));
-});
-
 test("長い message は割る（捨てない）", () => {
   const parts = splitMessage({ from: "x", text: "あ".repeat(NOTICE_MAX_CHARS * 2 + 1) });
   assert.equal(parts.length, 3);

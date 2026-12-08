@@ -1,30 +1,43 @@
 /**
  * 受け口の無いエージェント（capabilities.messenger = "stand-in"）の session 宛ての messenger の message を、会話へ入れる。
- * center が message を預かり（pending）、adapter.enqueueNotice で 1 回に 1 件ずつ入れる。入れられない時（眠っている・許可待ち・状態不明など）は預かったまま、
- * 状態が変わった時（poke）に呼び直す。入れた物は二度と入れ直さない: 届かなければ log に 1 行（本文は出さない）残し、次の poke で記録を確かめ直すだけ。
+ *
+ * 知らせ 1 件は必ず次のどれか 1 つの状態に在る（どれでもない瞬間を作らない）:
+ *   held      center が預かっている
+ *   handed    codex に渡した（道 = queue か terminal、会話の id、時刻を持つ）。会話の記録で本文を見るまでここに居る
+ *   confirmed 記録で本文を見た = 一覧から消える
+ *
+ * 状態の表（出来事 → 動作）は docs/design/notice-delivery.md を見る。要点:
+ * - 渡すのは「待機中」で、前に渡した物が全部 confirmed の時だけ。列（queue）に残る物は最大 1 つ。
+ * - 中断の後・最初の turn の前は terminal の道。queue の物が handed の間に中断が起きたら、短い 1 行を端末へ送って turn を始めさせる。
+ * - handed が在る間は timer で記録を確かめ直す。待機中が idleResendMs 続いても記録に無ければ、turn を始めさせ、それでも無ければ held に戻す（3 回まで）。
+ * - 全部の状態を file に残す。center の起動し直しの後は、記録を確かめてから進める。
+ * この部品はエージェントの名前を知らない。
  */
 import type { NoticeResult } from "./agents/types.js";
+import type { SessionActivity } from "./session-activity.js";
 
-/** 1 つの notice の本文の上限（文字）。超える message は複数の notice に割る（捨てない）。 */
 export const NOTICE_MAX_CHARS = 6000;
-/** 続けて来た message を 1 つの notice にまとめる上限（文字）。 */
 export const NOTICE_BATCH_CHARS = 6000;
-/** 入れ直しは続けて何回まで。それでも届かない時は捨てずに center が預かり、次に待機中になった時か session が起き直した時に、また試す。 */
 export const MAX_RESENDS = 3;
-/** 入れ直した知らせの本文に付ける印（再送と分かる）。 */
 export const RESEND_MARK = "[resend] ";
+/** handed の物が待機中のまま記録に出ない時、turn を始めさせる／held に戻すまでの時間。 */
+export const IDLE_RESEND_MS = 15_000;
+/** 記録の見直しの間隔。 */
+export const RECHECK_INTERVAL_MS = 5_000;
+/** 記録に本文が出るまでの遅れの上限（実測 1.6 秒）に余裕を足した時間。この間は「記録に無い」と判断しない。 */
+export const RECORD_LAG_MS = 3_000;
+/** 中断の後の queue の物を動かすために端末へ送る 1 行。 */
+export const NUDGE_TEXT = "[bantou] 列に在る知らせを処理する";
 
 export interface InboundNotice {
   from: string;
   text: string;
 }
 
-/** 会話に入る形。claude の session で見える形（誰から・本文）に合わせる。 */
 export function formatNotice(m: InboundNotice, part?: { n: number; of: number }): string {
   return `[messenger message from ${m.from}${part ? ` (${part.n}/${part.of})` : ""}]\n${m.text}`;
 }
 
-/** 1 件を上限で割る。 */
 export function splitMessage(m: InboundNotice, max = NOTICE_MAX_CHARS): string[] {
   const chars = [...m.text];
   if (chars.length <= max) return [formatNotice(m)];
@@ -32,253 +45,390 @@ export function splitMessage(m: InboundNotice, max = NOTICE_MAX_CHARS): string[]
   return Array.from({ length: of }, (_, i) => formatNotice({ from: m.from, text: chars.slice(i * max, (i + 1) * max).join("") }, { n: i + 1, of }));
 }
 
-/** 知らせ 1 件（入れる単位）。id = 知らせごとの番号。 */
-interface Unit {
-  id: number;
+export type Route = "queue" | "terminal";
+
+/** file に残す 1 件。 */
+export interface PendingRecord {
   text: string;
-  /** これまでに入れた回数分の「記録でもう一度確かめる」手段（初回の本文・再送の本文それぞれ）。 */
-  rechecks: (() => Promise<boolean>)[];
-  /** 続けて入れ直した回数（預かりから再開した時に 0 に戻る）。 */
+  status: "held" | "handed";
+  route?: Route;
+  conversationId?: string;
+  at?: number;
+  resends?: number;
+  sentText?: string;
+  resent?: boolean;
+  nudged?: boolean;
+  /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
+  since?: number;
+}
+
+interface Unit extends PendingRecord {
+  id: number;
   resends: number;
-  /** 入れ直しを尽くして預かっている。待機中・起き直しの時だけ試す。 */
   parked: boolean;
-  /** 預かりの log を出した。 */
-  logged: boolean;
-  /** スリープ・リセッションの依頼の文。預かりに数えない・再送しない・file に残さない・他の知らせとまとめない。 */
   transient?: boolean;
-  /** 預かりの file から戻した物。渡す前に会話の記録を 1 回確かめる（確かめられた後は false）。 */
+  /** file から戻した物。渡す前に記録を 1 回確かめる。 */
   restored?: boolean;
+  logged?: boolean;
 }
 
-interface Slot {
-  /** まだ届いていない知らせ（順番どおり）。先頭が checking の物は含まない。 */
-  pending: Unit[];
-  /** 入れて、届きの確認を待っている間。 */
-  inFlight: boolean;
-  /** 入れ直しを尽くして外した物（順番どおり）。後ろの知らせが済んだ後、待機中・起き直しの時に試す。 */
-  parkedList: Unit[];
-  /** 入れたが、待ちの間に記録に出なかった物（次に待機中になった時に確かめ、無ければ入れ直す）。 */
-  checking: Unit | null;
-  /** 確かめ中の物がある間、待機中が続いている起点（ms）。作業中になったら null に戻して数え直す。 */
-  idleSince: number | null;
-  timer: NodeJS.Timeout | null;
-  /** 今入れている最中の物（保存の対象）。 */
-  flying: Unit | null;
+/** session の今の様子（読み手が最新の状態）。 */
+export interface Probe {
+  running: boolean;
+  state: SessionActivity;
+  conversationId?: string;
+  afterAbort: boolean;
+  firstTurnStarted: boolean;
+  /** 起動の指示を渡している最中。渡さない。 */
+  busyStartup?: boolean;
+  /** 停止を頼まれた後。渡さない。 */
+  stopping?: boolean;
+  /** 起動の指示がまだ記録に出ていない（渡っていない）。待機中が idleResendMs 続くまで渡さない。 */
+  startupPending?: boolean;
+  /** 準備完了か。false の間は渡さない（省略 = 見ない）。 */
+  ready?: boolean;
 }
-
-/** 列に入れた物を入れ直すまでに、待機中が続いているべき時間。列の次の turn は待機中で 4〜10 秒で始まる（実測）ので、それを超えて待つ。 */
-export const IDLE_RESEND_MS = 15_000;
 
 export interface PokeContext {
-  /** 待機中になった（既定 true）。false = 他の状態の変わり目（入れ直しはしない）。 */
-  idle?: boolean;
-  /** session が起き直した。 */
   wake?: boolean;
+  /** 互換のため残す（無視）。 */
+  idle?: boolean;
 }
 
 export interface NoticeDelivery {
-  /** message を預かり、入れられるなら入れる。 */
   submit(session: string, m: InboundNotice, o?: { transient?: boolean }): void;
-  /** 確かめ中の物を会話の記録で確かめ直し、記録に在る物は預かりから外す（眠る前に呼ぶ）。 */
-  recheck(session: string): Promise<void>;
-  /** 預かり（file の分）を、改名の先へ引き継ぐ。 */
+  /** 記録を確かめて confirmed を外す（眠った後に呼ぶ）。 */
+  settle(session: string): Promise<void>;
   rename(from: string, to: string): void;
-  /** 状態が変わった（待機中になった・起きた等）。入れられなかった物の再試行と、届きの確かめ・入れ直し。 */
   poke(session: string, ctx?: PokeContext): Promise<void>;
-  /** center の再起動の後、残しておいた本文を預かりに戻す（入れ方は submit と同じ。本文は整形済み）。 */
-  restore(session: string, texts: string[]): void;
-  /** 預かっている件数（まだ届いていない知らせ。確かめ中の物も含む）。 */
+  restore(session: string, records: PendingRecord[]): void;
+  /** confirmed でない件数（held + handed。依頼の文は数えない）。 */
   pendingCount(session: string): number;
+  /** 停止を頼まれた（以後渡さない）。false で解除。 */
+  setStopping(session: string, stopping: boolean): void;
   forget(session: string): void;
+  /** test 用: 状態の一覧。 */
+  snapshot(session: string): PendingRecord[];
 }
 
-export function createNoticeDelivery(opts: { enqueue: (session: string, text: string) => Promise<NoticeResult>; log: (msg: string) => void; idleResendMs?: number; now?: () => number; /** 預かっている本文を center の再起動で失わないよう残す先。 */ persist?: (session: string, texts: string[]) => void; /** 預かりから戻した本文が、既に会話の記録に在るか。true = 在る、false = 無い、undefined = 確かめられない（会話の id が分からない等。今の動きで渡す）。投げたら undefined 扱い。 */ alreadyDelivered?: (session: string, text: string) => Promise<boolean | undefined> }): NoticeDelivery {
-  const idleResendMs = opts.idleResendMs ?? IDLE_RESEND_MS;
-  const clock = opts.now ?? Date.now;
+export interface DeliveryDeps {
+  enqueue: (session: string, text: string, o: { route: Route; nudge?: boolean }) => Promise<NoticeResult>;
+  probe: (session: string) => Probe | undefined;
+  /** その会話（id 省略 = 今の会話）の記録に本文が在るか。true / false / 確かめられない = undefined。 */
+  hasNotice: (session: string, text: string, conversationId?: string, since?: number) => Promise<boolean | undefined>;
+  /** 渡す前に、その会話（id 省略 = 今の会話）の記録に在る同じ本文の行の数。数えられない = undefined。 */
+  begin?: (session: string, text: string, conversationId?: string) => Promise<number | undefined>;
+  persist?: (session: string, records: PendingRecord[]) => void;
+  log: (msg: string) => void;
+  idleResendMs?: number;
+  now?: () => number;
+  /** 記録の見直しの間隔（0 = timer を使わない。test 用）。 */
+  timerMs?: number;
+}
+
+interface Slot {
+  units: Unit[];
+  idleSince: number | null;
+  stopping: boolean;
+  wakePending: boolean;
+  busy: Promise<void> | null;
+  again: boolean;
+  timer: NodeJS.Timeout | null;
+  /** 改名された先（実行の途中で改名された時、残りの変更を先の名前で残す）。 */
+  movedTo?: string;
+}
+
+export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
+  const idleResendMs = deps.idleResendMs ?? IDLE_RESEND_MS;
+  const clock = deps.now ?? Date.now;
+  const timerMs = deps.timerMs ?? RECHECK_INTERVAL_MS;
+  const { log } = deps;
   const slots = new Map<string, Slot>();
   let nextId = 1;
   const slotOf = (s: string): Slot => {
     let v = slots.get(s);
-    if (!v) slots.set(s, (v = { pending: [], parkedList: [], inFlight: false, checking: null, idleSince: null, timer: null, flying: null }));
+    if (!v) slots.set(s, (v = { units: [], idleSince: null, stopping: false, wakePending: false, busy: null, again: false, timer: null }));
     return v;
   };
+  const records = (v: Slot | undefined): PendingRecord[] =>
+    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}) }));
   const save = (session: string): void => {
-    if (!opts.persist) return;
-    const v = slots.get(session);
-    const units = v ? [v.flying, v.checking, ...v.pending, ...v.parkedList].filter((u): u is Unit => u !== null && u.transient !== true) : [];
+    if (!deps.persist) return;
     try {
-      opts.persist(session, units.map((u) => u.text));
+      deps.persist(session, records(slots.get(session)));
     } catch (e) {
-      opts.log(`預かった知らせを残せない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+      log(`預かった知らせを残せない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
     }
   };
-  const pumpInner = async (session: string, retryParked = false): Promise<void> => {
-    const slot = slotOf(session);
-    if (slot.inFlight || slot.checking) return;
-    if (slot.pending.length === 0) {
-      if (!retryParked || slot.parkedList.length === 0) return;
-      const back = slot.parkedList.shift()!;
-      back.parked = false;
-      back.resends = 0;
-      slot.pending.push(back);
+  const has = async (session: string, text: string, conv?: string, since?: number): Promise<boolean | undefined> => {
+    try {
+      return await deps.hasNotice(session, text, conv, since);
+    } catch {
+      return undefined;
     }
-    slot.inFlight = true;
-    // 預かりの file から戻した物は、渡す前に記録を 1 回確かめる（渡した直後に center が落ちた時に 2 回渡さない）
-    if (opts.alreadyDelivered) {
-      for (const u of [...slot.pending]) {
-        if (!u.restored) continue;
-        let r: boolean | undefined;
-        try {
-          r = await opts.alreadyDelivered(session, u.text);
-        } catch {
-          r = undefined;
-        }
-        if (r === undefined) continue;
-        u.restored = false;
-        if (r) {
-          slot.pending = slot.pending.filter((x) => x !== u);
-          opts.log(`預かりから戻した知らせは既に会話に在る（渡さない）: session=${session} id=${u.id}`);
+  };
+  const toHeld = (u: Unit, why: string, session: string): void => {
+    u.status = "held";
+    delete u.route;
+    delete u.at;
+    delete u.conversationId;
+    delete u.since;
+    delete u.sentText;
+    u.restored = false;
+    u.nudged = false;
+    u.resends++;
+    u.resent = true;
+    if (u.resends > MAX_RESENDS) {
+      u.parked = true;
+      if (!u.logged) {
+        u.logged = true;
+        log(`知らせが記録に出ない。入れ直しを${MAX_RESENDS}回尽くした。預かって、起き直した時にまた試す: session=${session} id=${u.id}`);
+      }
+    }
+    log(`渡した知らせを預かりに戻す（${why}）: session=${session} id=${u.id}`);
+  };
+
+  /** 実行の途中で session が無くなった・改名された。改名なら、先の名前で残す。 */
+  const gone = (session: string, s: Slot): boolean => {
+    if (slots.get(session) === s) return false;
+    if (s.movedTo) save(s.movedTo);
+    return true;
+  };
+
+  async function step(session: string): Promise<void> {
+    const s = slots.get(session);
+    if (!s) return;
+    const wake = s.wakePending;
+    s.wakePending = false;
+    const p = deps.probe(session);
+    const now = clock();
+    const idle = !!p && p.running && p.state === "idle" && !p.stopping && !s.stopping;
+    if (!idle) s.idleSince = null;
+    else if (s.idleSince === null) s.idleSince = now;
+    // 起動の指示の turn が終わるまで渡さない。指示が渡ったと確かめられないまま待機中が続いたら渡す
+    const idleFor = s.idleSince === null ? 0 : now - s.idleSince;
+    const startupBlocked = !!p && (!!p.busyStartup || p.ready === false || (!!p.startupPending && idleFor < idleResendMs));
+
+    // 1. 記録で確かめる: handed と、file から戻した held
+    for (const u of [...s.units]) {
+      if (u.transient) continue;
+      if (u.status === "held" && (!u.restored || !u.resent)) {
+        if (u.restored) u.restored = false; // 渡していない物は記録に無い（同じ本文の前の行で消さない）
+        continue;
+      }
+      const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since);
+      if (gone(session, s)) return;
+      if (r === true) {
+        s.units = s.units.filter((x) => x !== u);
+        log(`知らせを記録で確かめた（消す）: session=${session} id=${u.id}`);
+      } else if (u.status === "held") u.restored = false;
+    }
+    if (!p) {
+      save(session);
+      return;
+    }
+    // 2. handed の整理
+    for (const u of s.units) {
+      if (u.status !== "handed") continue;
+      if (u.route === "terminal" && !u.conversationId && p.conversationId) u.conversationId = p.conversationId;
+      if (u.route === "queue" && u.conversationId && p.conversationId && u.conversationId !== p.conversationId && now - (u.at ?? 0) >= RECORD_LAG_MS) toHeld(u, "別の会話で起きた", session);
+    }
+    const handed = s.units.filter((u) => u.status === "handed" && !u.transient);
+    if (handed.length > 0) {
+      if (idle && !startupBlocked) {
+        const waited = s.idleSince === null ? 0 : now - s.idleSince;
+        const queued = handed.filter((u) => u.route === "queue");
+        const needNudge = queued.length > 0 && (p.afterAbort || (!queued.every((u) => u.nudged) && waited >= idleResendMs));
+        if (needNudge) {
+          const r = await deps.enqueue(session, NUDGE_TEXT, { route: "terminal", nudge: true }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
+          if (r.queued) {
+            for (const u of queued) u.nudged = true;
+            s.idleSince = null;
+          }
+        } else if (waited >= idleResendMs) {
+          // terminal の道で書いた物は turn を始めるはず。待機中のまま記録に出ないなら、書けていなかった（中断の後でも同じ）
+          for (const u of handed) if (u.route === "terminal" || !p.afterAbort) toHeld(u, "待機中が続いても記録に出ない", session);
         }
       }
       save(session);
-      if (slot.pending.length === 0) {
-        slot.inFlight = false;
+      return;
+    }
+    // 3. 渡す
+    if (!idle || startupBlocked) {
+      save(session);
+      return;
+    }
+    let cands = s.units.filter((u) => u.status === "held" && !u.restored && !u.parked);
+    if (cands.length === 0 && wake) {
+      for (const u of s.units) if (u.parked) { u.parked = false; u.resends = 0; }
+      cands = s.units.filter((u) => u.status === "held" && !u.restored);
+    }
+    if (cands.length === 0) {
+      save(session);
+      return;
+    }
+    const route: Route = !p.firstTurnStarted || p.afterAbort ? "terminal" : "queue";
+    if (route === "queue" && !p.conversationId) {
+      save(session);
+      return;
+    }
+    const first = cands[0];
+    const batch = [first];
+    if (!first.transient && first.resends === 0) {
+      let size = first.text.length;
+      for (const u of cands.slice(1)) {
+        if (u.transient || u.resends > 0 || size + u.text.length + 2 > NOTICE_BATCH_CHARS) break;
+        size += u.text.length + 2;
+        batch.push(u);
+      }
+    }
+    let unit = first;
+    if (batch.length > 1) {
+      unit = { ...first, text: batch.map((u) => u.text).join("\n\n") };
+      const at = s.units.indexOf(first);
+      s.units = s.units.filter((u) => !batch.includes(u));
+      s.units.splice(at, 0, unit);
+    }
+    const sentText = unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text;
+    const convNow = p.conversationId;
+    let since: number | undefined;
+    if (deps.begin) {
+      try {
+        since = await deps.begin(session, sentText, convNow);
+      } catch {
+        since = undefined;
+      }
+      if (gone(session, s)) return;
+      // 数えている間に状況が変わっていたら、渡さずに次の poke へ
+      const p2 = deps.probe(session);
+      if (!p2 || !p2.running || p2.state !== "idle" || p2.stopping || s.stopping || p2.busyStartup || p2.conversationId !== p.conversationId) {
+        s.again = true;
+        save(session);
         return;
       }
     }
-    // 初めて入れる短い message は続けて 1 つにまとめる（1 件ごとに turn が増えるのを避ける）。入れ直しの物は単独
-    const batch: Unit[] = [slot.pending.shift()!];
-    if (batch[0].rechecks.length === 0 && !batch[0].transient) {
-      let size = batch[0].text.length;
-      while (slot.pending.length > 0 && slot.pending[0].rechecks.length === 0 && !slot.pending[0].transient && size + slot.pending[0].text.length + 2 <= NOTICE_BATCH_CHARS) {
-        size += slot.pending[0].text.length + 2;
-        batch.push(slot.pending.shift()!);
-      }
-    }
-    const unit: Unit = batch.length === 1 ? batch[0] : { ...batch[0], text: batch.map((u) => u.text).join("\n\n") };
-    slot.flying = unit;
+    // 渡す前に残す（渡した直後に center が落ちても、handed として戻せる）
+    unit.status = "handed";
+    unit.route = route;
+    unit.at = now;
+    if (route === "queue") unit.conversationId = p.conversationId as string;
+    else if (p.conversationId) unit.conversationId = p.conversationId;
+    if (since !== undefined) unit.since = since;
+    else delete unit.since;
+    unit.sentText = sentText;
+    unit.nudged = false;
     save(session);
-    const body = unit.rechecks.length > 0 ? `${RESEND_MARK}${unit.text}` : unit.text;
-    let r: NoticeResult;
-    try {
-      r = await opts.enqueue(session, body);
-    } catch (e) {
-      r = { queued: false, reason: e instanceof Error ? e.message : String(e) };
+    log(`渡す: session=${session} id=${unit.id} route=${route}${unit.resent ? " 再送" : ""}`);
+    const r = await deps.enqueue(session, unit.sentText, { route }).catch((e: unknown) => ({ queued: false as const, reason: e instanceof Error ? e.message : String(e) }));
+    if (gone(session, s)) return;
+    if (!r.queued && !unit.transient && /timeout|timed out/i.test(r.reason)) {
+      // 時間切れ: 入っているかもしれない。held に戻さず handed のまま記録で確かめる（戻すと、入っていた時に 2 回処理される）
+      log(`会話へ入れた結果が分からない（時間切れ。記録で確かめる）: session=${session} id=${unit.id}`);
+      s.idleSince = null;
+    } else if (!r.queued) {
+      unit.status = "held";
+      delete unit.route;
+      delete unit.at;
+      delete unit.conversationId;
+      delete unit.sentText;
+      delete unit.since;
+      if (unit.transient) {
+        s.units = s.units.filter((x) => x !== unit);
+        log(`依頼の文を会話へ入れられない（預からない）: session=${session} reason=${r.reason}`);
+      } else log(`会話へ入れられない（預かる）: session=${session} reason=${r.reason}`);
+    } else if (unit.transient) {
+      s.units = s.units.filter((x) => x !== unit); // 依頼の文は追わない
+    } else {
+      s.idleSince = null;
     }
-    slot.flying = null;
-    if (!r.queued) {
-      // 依頼の文は預からない（眠れない session になる）。捨てて、依頼の側の時間切れに任せる
-      if (unit.transient) opts.log(`依頼の文を会話へ入れられない（預からない）: session=${session} reason=${r.reason}`);
-      else slot.pending.unshift(...batch);
-      slot.inFlight = false;
-      if (unit.transient) return pump(session, retryParked);
-      opts.log(`会話へ入れられない（預かる）: session=${session} reason=${r.reason}`);
-      return;
+    save(session);
+  }
+
+  const arm = (session: string): void => {
+    const s = slots.get(session);
+    if (!s || timerMs <= 0) return;
+    // 眠っている間・止まっている間は timer を置かない（起きた時の poke で run → arm が置き直す）
+    const need = s.units.some((u) => !u.transient) && deps.probe(session)?.running === true;
+    if (need && !s.timer) {
+      s.timer = setInterval(() => void run(session), timerMs);
+      s.timer.unref?.();
+    } else if (!need && s.timer) {
+      clearInterval(s.timer);
+      s.timer = null;
     }
-    unit.rechecks.push(r.recheck);
-    const ok = await r.delivered.catch(() => false);
-    slot.inFlight = false;
-    if (ok) return pump(session, retryParked);
-    slot.checking = unit; // 次に待機中になった時に、記録を読み直して、無ければ入れ直す
   };
-  const pump = async (session: string, retryParked = false): Promise<void> => {
-    try {
-      await pumpInner(session, retryParked);
-    } finally {
-      save(session);
+  function run(session: string): Promise<void> {
+    const s = slots.get(session);
+    if (!s) return Promise.resolve();
+    if (s.busy) {
+      s.again = true;
+      return s.busy;
     }
-  };
+    const p = (async () => {
+      try {
+        do {
+          s.again = false;
+          try {
+            await step(session);
+          } catch (e) {
+            log(`知らせの処理で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+          }
+        } while (s.again && slots.get(session) === s);
+      } finally {
+        s.busy = null;
+        arm(session);
+      }
+    })();
+    s.busy = p;
+    return p;
+  }
+
   return {
-    restore(session, texts) {
-      for (const text of texts) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false, restored: true });
-      void pump(session);
+    restore(session, recs) {
+      const s = slotOf(session);
+      for (const r of recs) s.units.push({ ...r, id: nextId++, resends: r.resends ?? 0, parked: false, restored: true });
+      arm(session);
+      void run(session);
     },
     submit(session, m, o) {
-      for (const text of splitMessage(m)) slotOf(session).pending.push({ id: nextId++, text, rechecks: [], resends: 0, parked: false, logged: false, ...(o?.transient ? { transient: true } : {}) });
-      void pump(session);
+      const s = slotOf(session);
+      for (const text of splitMessage(m)) s.units.push({ id: nextId++, text, status: "held", resends: 0, parked: false, ...(o?.transient ? { transient: true } : {}) });
+      save(session);
+      arm(session);
+      void run(session);
     },
-    async recheck(session) {
-      const slot = slots.get(session);
-      const u = slot?.checking;
-      if (!slot || !u || slot.inFlight) return;
-      let landed = false;
-      for (const rc of u.rechecks) if (await rc().catch(() => false)) landed = true;
-      if (landed && slot.checking === u) {
-        slot.checking = null;
-        save(session);
-      }
+    async settle(session) {
+      await run(session);
     },
     rename(from, to) {
       const v = slots.get(from);
       if (!v) return;
-      if (v.timer) clearTimeout(v.timer);
-      v.timer = null;
+      if (v.timer) clearInterval(v.timer);
       slots.delete(from);
+      v.movedTo = to;
       const t = slotOf(to);
-      t.pending.push(...(v.checking ? [v.checking] : []), ...v.pending);
-      t.parkedList.push(...v.parkedList);
-      try { opts.persist?.(from, []); } catch { /* 消せなくても進む */ }
-      void pump(to);
+      t.units.push(...v.units);
+      try { deps.persist?.(from, []); } catch { /* 消せなくても進む */ }
+      save(to);
+      arm(to);
+      void (v.busy ?? Promise.resolve()).then(() => run(to)); // 前の名前で動いている最中の処理が済んでから
     },
     async poke(session, ctx = {}) {
-      const slot = slots.get(session);
-      if (!slot) return;
-      const idle = ctx.idle !== false;
-      const u = slot.checking;
-      let justParked = false;
-      if (u && !slot.inFlight) {
-        // 入れ直す前に、記録をもう一度読む（在れば入れ直さない）
-        let landed = false;
-        for (const rc of u.rechecks) if (await rc().catch(() => false)) landed = true;
-        // 待機中が続いた時間を数える（作業中になったら数え直す）。記録に出ないまま 15 秒続いた時だけ入れ直す。起き直した時（列が消えている）はすぐ
-        if (!idle) slot.idleSince = null;
-        else if (slot.idleSince === null) slot.idleSince = clock();
-        const waited = slot.idleSince === null ? 0 : clock() - slot.idleSince;
-        const due = ctx.wake === true || (idle && waited >= idleResendMs);
-        if (landed) slot.checking = null;
-        else if (idle && !due) {
-          // まだ待つ。残りの時間が過ぎたらもう一度見る
-          if (slot.timer) clearTimeout(slot.timer);
-          slot.timer = setTimeout(() => {
-            slot.timer = null;
-            void this.poke(session, { idle: true }).catch(() => {});
-          }, Math.max(0, idleResendMs - waited) + 50);
-          slot.timer.unref?.();
-          return;
-        } else if (due) {
-          slot.idleSince = null;
-          slot.checking = null;
-          if (u.transient) {
-            // 依頼の文は再送しない
-          } else if (u.resends < MAX_RESENDS) u.resends++;
-          else {
-            u.parked = true;
-            justParked = true;
-            if (!u.logged) {
-              u.logged = true;
-              opts.log(`知らせが記録に出ない。入れ直しを${MAX_RESENDS}回尽くした。預かって、次に待機中になった時か起き直した時にまた試す: session=${session} id=${u.id}`);
-            }
-          }
-          if (u.transient) opts.log(`依頼の文が記録に出ない（再送しない）: session=${session}`);
-          else if (u.parked) slot.parkedList.push(u);
-          else slot.pending.unshift(u);
-        }
-      }
-      await pump(session, (idle || ctx.wake === true) && !justParked);
+      const s = slots.get(session);
+      if (!s) return;
+      if (ctx.wake) s.wakePending = true;
+      await run(session);
     },
-    pendingCount: (s) => {
-      const v = slots.get(s);
-      return v ? [...v.pending, ...v.parkedList, ...(v.checking ? [v.checking] : [])].filter((u) => !u.transient).length : 0;
+    pendingCount: (s) => (slots.get(s)?.units ?? []).filter((u) => !u.transient).length,
+    setStopping(session, stopping) {
+      slotOf(session).stopping = stopping;
     },
-    forget: (s) => {
-      const v = slots.get(s);
-      if (v?.timer) clearTimeout(v.timer);
-      slots.delete(s);
-      try {
-        opts.persist?.(s, []);
-      } catch {
-        // 残せなくても消す側は止めない
-      }
+    forget(session) {
+      const v = slots.get(session);
+      if (v?.timer) clearInterval(v.timer);
+      slots.delete(session);
+      try { deps.persist?.(session, []); } catch { /* 残せなくても消す側は止めない */ }
     },
+    snapshot: (s) => records(slots.get(s)),
   };
 }

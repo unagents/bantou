@@ -139,6 +139,8 @@ export interface ResessionDeps {
   core: { push: (name: string, data: Buffer) => unknown; input: (name: string, data: Buffer) => boolean };
   /** 部品が messenger を身代わりで受ける session に、center の知らせを会話へ入れる（stand-in-bridge.notify）。入れたら true。端末へは書かない。 */
   notify?: (session: string, text: string) => boolean;
+  /** 引継ぎを受け取って止めに掛かった間（true）。取り消し・終わりで false。この間は知らせを渡さない（stand-in の session だけ意味がある）。 */
+  onStopping?: (session: string, stopping: boolean) => void;
   /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
   startupPending?: (session: string) => boolean;
   /** 引継ぎの記録を置く dir（center の状態 dir の下）。 */
@@ -188,6 +190,14 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     const m = marks.get(session);
     if (m?.timer !== undefined) clearTimeout(m.timer);
     marks.delete(session);
+    if (m?.phase === "waiting-stop" || m?.phase === "restarting") stopping(session, false);
+  };
+  const stopping = (session: string, v: boolean): void => {
+    try {
+      deps.onStopping?.(session, v);
+    } catch (e) {
+      log(`停止の依頼の印を渡せない: session=${session} ${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   const fileOf = (session: string): string => join(deps.dir, `${session}.json`);
@@ -518,11 +528,13 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         if (again !== asking) throw new Error("スリープの依頼が取り消された（引継ぎは保存済み）");
         if (asking.timer !== undefined) clearTimeout(asking.timer);
         marks.set(session, { kind: "sleep", id, stored, phase: "waiting-stop", since: at });
+        stopping(session, true);
         log(`スリープの引継ぎを受理: session=${session} id=${id} stored=${stored} bytes=${handoff.length}`);
         return { accepted: true, handoff_id: id, stored, restart: "このあと turn を終えると center がこの session を止めて眠らせる（新しい会話はすぐには起動しない。起こした時に引継ぎが最初の入力で渡る）。短く眠ると言って turn を終える" };
       }
       if (again && !isStale(again)) throw new Error("すでにリセッションの途中（申告済み）");
       marks.set(session, { kind: "restart", id, stored, phase: "waiting-stop", since: at });
+      stopping(session, true);
       log(`リセッション申告を受理: session=${session} id=${id} stored=${stored} bytes=${handoff.length}`);
       return { accepted: true, handoff_id: id, stored, restart: "このあと turn を終えると center が新しい会話で起動し直す。短く再起動すると言って turn を終える" };
     },

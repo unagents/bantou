@@ -55,8 +55,9 @@ const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeou
 
 export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
   const timeoutMs = deps.timeoutMs ?? NOTICE_DELIVERY_TIMEOUT_MS;
-  return async function enqueueNotice(input: { conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult> {
+  return async function enqueueNotice(input: { route?: "queue" | "terminal"; conversationId?: string; text: string; home: AgentHome; session: NoticeSession }): Promise<NoticeResult> {
     const { session, text, conversationId } = input;
+    const forced = input.route;
     try {
       if (!session.running) return { queued: false, reason: "not-running" };
       // 会話の id が分からないのは、最初の turn の前（id は最初の turn が始まるまで分からない）。端末の道で送り、届いた事は id が分かってから確かめる
@@ -67,7 +68,8 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
       await session.refresh?.();
       const state = session.state();
       // 最初の turn の前と、中断の後（次の turn が始まるまで）は、queue が使えない・始まらない。端末へ送るのは待機中の時だけ
-      const viaTerminal = !session.firstTurnStarted || session.afterAbort;
+      const viaTerminal = forced ? forced === "terminal" : !session.firstTurnStarted || session.afterAbort;
+      if (forced === "queue" && (conversationId === undefined || !session.firstTurnStarted || session.afterAbort)) return { queued: false, reason: "queue-unavailable" };
       const since = deps.begin && conversationId !== undefined ? await deps.begin({ conversationId, text }) : undefined;
       if (viaTerminal) {
         const d = codexSendText(text, state);
@@ -98,6 +100,8 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
           return false;
         }
       };
+      // 道を指定された時は、確かめは呼ぶ側（記録の見直し）が行う
+      if (forced) return { queued: true, delivered: Promise.resolve(false), recheck: () => Promise.resolve(false) };
       return {
         queued: true,
         delivered: check(timeoutMs),

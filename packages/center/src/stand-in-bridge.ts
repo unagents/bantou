@@ -5,8 +5,9 @@
  * claude の session には何もしない（sleep-gate の今の道のまま）。
  */
 import type { NoticeResult } from "./agents/types.js";
+import type { Probe } from "./notice-delivery.js";
 import type { NoticeStore } from "./notice-store.js";
-import { createNoticeDelivery, type NoticeDelivery } from "./notice-delivery.js";
+import { createNoticeDelivery, type NoticeDelivery, type PendingRecord } from "./notice-delivery.js";
 import type { SessionActivity } from "./session-activity.js";
 import type { SessionsEvent } from "./events.js";
 import type { SleepGate } from "./sleep-gate.js";
@@ -24,6 +25,8 @@ export interface StandInBridge {
   onRenamed(from: string, to: string): Promise<void>;
   /** 作業状態が変わった。待機中なら預かった物を入れる。 */
   onActivity(name: string): void;
+  /** center の起動し直しの後、残しておいた預かりを戻す。session の復帰（sessions.restore）が済んだ後に 1 回呼ぶ。 */
+  restoreStored(): void;
   /** 承認の知らせ直しなど、center 自身の知らせを会話へ入れる。stand-in の session なら true（入れる。貼らない）。 */
   notify(name: string, text: string, o?: { transient?: boolean }): boolean;
   isStandIn(name: string): boolean;
@@ -35,36 +38,53 @@ export function createStandInBridge(deps: {
   isStandIn: (name: string) => boolean;
   isSleeping: (name: string) => boolean;
   stateOf: (name: string) => SessionActivity;
-  enqueue: (name: string, text: string, state: () => SessionActivity) => Promise<NoticeResult>;
+  enqueue: (name: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }) => Promise<NoticeResult>;
+  /** session の今の様子（作業状態以外）。 */
+  probe: (name: string) => Omit<Probe, "state"> | undefined;
+  /** 起動の指示がまだ渡っていないか（startupInput.pending）。 */
+  startupPending?: (name: string) => boolean;
   /** 眠り終えた時に預かりが在れば起こす（SessionManager.wake）。省略時は起こさない。 */
   wake?: (name: string) => Promise<unknown>;
-  /** 預かっている本文の置き場（center の再起動で失わない）。省略時は memory だけ。 */
   store?: NoticeStore;
   /** 今ある session の名前。読めなかった時は undefined（その時は預かりの file を消さない）。 */
   sessionNames?: () => string[] | undefined;
-  /** その session の会話の記録に、この本文が既に在るか（true / false / 確かめられない = undefined）。 */
-  alreadyDelivered?: (name: string, text: string) => Promise<boolean | undefined>;
+  /** その会話（id 省略 = 今の会話）の記録に本文が在るか。 */
+  alreadyDelivered?: (name: string, text: string, conversationId?: string, since?: number) => Promise<boolean | undefined>;
+  /** 渡す前に、その会話の記録に在る同じ本文の行の数。 */
+  countDelivered?: (name: string, text: string, conversationId?: string) => Promise<number | undefined>;
   log: Logger;
 }): StandInBridge {
   const { gate, log } = deps;
-  const delivery = createNoticeDelivery({ enqueue: (name, text) => deps.enqueue(name, text, () => deps.stateOf(name)), log, ...(deps.store ? { persist: (n: string, t: string[]) => deps.store!.save(n, t) } : {}), ...(deps.alreadyDelivered ? { alreadyDelivered: deps.alreadyDelivered } : {}) });
-  // center の再起動の前に預かっていた物を戻す（渡せたら消える）
-  // その名前の session が無い物は、渡さずに消す（session の一覧が読めない時は消さない）
-  let known: Set<string> | undefined;
-  try {
-    const names = deps.sessionNames?.();
-    if (names) known = new Set(names);
-  } catch {
-    known = undefined;
-  }
-  for (const r of deps.store?.loadAll() ?? []) {
-    if (known && !known.has(r.session)) {
-      deps.store?.save(r.session, []);
-      log(`預かりの file の session が無い（渡さずに消す）`);
-      continue;
+  const delivery = createNoticeDelivery({
+    enqueue: (name, text, o) => deps.enqueue(name, text, () => deps.stateOf(name), o),
+    probe: (name) => {
+      const p = deps.probe(name);
+      if (!p) return undefined;
+      return { ...p, state: deps.stateOf(name), running: p.running && !deps.isSleeping(name), ...(deps.startupPending ? { startupPending: deps.startupPending(name) } : {}) };
+    },
+    hasNotice: async (name, text, conv, since) => (deps.alreadyDelivered ? deps.alreadyDelivered(name, text, conv, since) : undefined),
+    ...(deps.countDelivered ? { begin: (name: string, text: string, conv?: string) => deps.countDelivered!(name, text, conv) } : {}),
+    log,
+    ...(deps.store ? { persist: (n: string, r: PendingRecord[]) => deps.store!.save(n, r) } : {}),
+  });
+  // 預かりの file は、session の復帰が済んだ後（restoreStored）にだけ読む。復帰の前は一覧が空で、全部消してしまう
+  const restoreStored = (): void => {
+    let known: Set<string> | undefined;
+    try {
+      const names = deps.sessionNames?.();
+      if (names) known = new Set(names);
+    } catch {
+      known = undefined;
     }
-    delivery.restore(r.session, r.texts);
-  }
+    for (const r of deps.store?.loadAll() ?? []) {
+      if (known && !known.has(r.session)) {
+        deps.store?.save(r.session, []);
+        log(`預かりの file の session が無い（渡さずに消す）`);
+        continue;
+      }
+      delivery.restore(r.session, r.records);
+    }
+  };
   const sync = (name: string): void => {
     if (deps.isStandIn(name)) void gate.sync(name, deps.isSleeping(name), { persistent: true });
   };
@@ -74,33 +94,36 @@ export function createStandInBridge(deps: {
   };
   return {
     delivery,
+    restoreStored,
     isStandIn: deps.isStandIn,
     deliverAwake: (name, m) => delivery.submit(name, { from: m.from_name, text: m.text }),
     async onSleepChange(name, sleeping) {
       if (!deps.isStandIn(name)) return gate.sync(name, sleeping);
       await gate.sync(name, sleeping, { persistent: true });
-      // 眠る途中（止まってから眠り終わるまで）に届いて預かった message は、眠り終えても誰も起こさない。ここで起こして渡す
-      if (sleeping) await delivery.recheck(name); // 眠る前に届いていた物は、記録で確かめ直して預かりから外す
-      if (sleeping && deps.wake && delivery.pendingCount(name) > 0) {
-        log(`眠る途中に届いた message が預かりのまま。起こす: session=${name}`);
-        void deps.wake(name).catch((e: unknown) => log(`預かりの message のために起こせなかった: session=${name} ${e instanceof Error ? e.message : String(e)}`));
+      if (sleeping) {
+        // 眠り終えた。記録で確かめ直し、confirmed でない物が在れば起こす（眠る途中に届いた物も held / handed に居る）
+        await delivery.settle(name);
+        if (deps.wake && delivery.pendingCount(name) > 0) {
+          log(`眠った後も知らせが預かりのまま。起こす: session=${name}`);
+          void deps.wake(name).catch((e: unknown) => log(`預かりの message のために起こせなかった: session=${name} ${e instanceof Error ? e.message : String(e)}`));
+        }
+      } else {
+        delivery.setStopping(name, false);
+        void delivery.poke(name, { wake: true }).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
       }
-      // 起き直した時は、預かっている物をまた試す
-      if (!sleeping) void delivery.poke(name, { idle: deps.stateOf(name) === "idle", wake: true }).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
     },
     onSessionEvent(ev) {
       if (ev.reason === "created" || ev.reason === "restored" || ev.reason === "updated") sync(ev.name);
       else if (ev.reason === "deleted") void drop(ev.name);
     },
     async onRenamed(from, to) {
-      delivery.rename(from, to); // 預かりを先の名前へ引き継ぐ（file も付け替わる）
+      delivery.rename(from, to);
       await gate.drop(from);
       if (deps.isStandIn(to)) await gate.sync(to, deps.isSleeping(to), { persistent: true });
     },
     onActivity(name) {
       if (!deps.isStandIn(name) || delivery.pendingCount(name) === 0) return;
-      // 待機中でない変わり目（次の turn の始まり）でも呼ぶ: 書きかけで預かった物を、普段の列で入れる
-      void delivery.poke(name, { idle: deps.stateOf(name) === "idle" }).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
+      void delivery.poke(name).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
     },
     notify(name, text, o) {
       if (!deps.isStandIn(name)) return false;

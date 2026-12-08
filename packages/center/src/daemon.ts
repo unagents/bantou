@@ -245,7 +245,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     isStandIn: (name) => infoOf(name)?.capabilities?.messenger === "stand-in",
     isSleeping: (name) => infoOf(name)?.sleeping === true,
     stateOf: (name) => infoOf(name)?.activity ?? "unknown",
-    enqueue: (name, text, state) => supervisor.enqueueNotice(name, text, state),
+    enqueue: (name, text, state, o) => supervisor.enqueueNotice(name, text, state, o),
+    probe: (name) => supervisor.noticeProbe(name),
     wake: (name) => sessions.wake(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
     sessionNames: () => {
@@ -255,7 +256,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         return undefined;
       }
     },
-    alreadyDelivered: (name, text) => supervisor.hasNotice(name, text),
+    startupPending: (name) => startupInput.pending(name),
+    alreadyDelivered: (name, text, conv, since) => supervisor.hasNotice(name, text, conv, since),
+    countDelivered: (name, text, conv) => supervisor.beginNotice(name, text, conv),
     log,
   });
   events.subscribe((ev) => standIn.onSessionEvent(ev));
@@ -279,6 +282,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     core,
     startupPending: (name) => startupInput.pending(name),
+    onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     notify: (name, text) => standIn.notify(name, text, { transient: true }),
     notifySleepFailed: (name, detail) => events.publish({ reason: "sleepFailed", name, detail }),
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
@@ -454,7 +458,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // transport を先に繋いでから、控えの復元と autostart をバックグラウンドで進める
   void remotes.restore().catch((e: unknown) => log(`remote 記録の復元失敗: ${e instanceof Error ? e.message : String(e)}`));
   claudeUsage.start();
-  void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`));
+  // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）
+  void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored());
   for (const p of config.projects) {
     if (!p.autostart) continue;
     supervisor.start(p.name).catch((e: unknown) => {
