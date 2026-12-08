@@ -159,7 +159,7 @@ describe("偽の codex で確かめる（4.4: 鍵が MCP に届き、引数と l
       assert.equal(seen[0]["x-mixed"], "k-other-secret-9-v");
       const recorded = JSON.parse(readFileSync(rec, "utf8")) as { argv: string[]; env: Record<string, string> };
       assert.equal(recorded.env.BANTOU_MCP_SECRET_0, SECRET);
-      assert.ok(recorded.argv.includes("shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}"));
+      assert.ok(recorded.argv.includes("shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\",\"AGENT_MESSENGER_TOKEN\"=\"exclude\",\"CLAUDE_CODE_MESSAGING_TOKEN\"=\"exclude\",\"ANTHROPIC_API_KEY\"=\"exclude\"}"));
       const everywhere = JSON.stringify([recorded.argv, plan.args, plan.display, logs]);
       for (const s of [SECRET, "other-secret-9", "k-other"]) assert.ok(!everywhere.includes(s), `漏れ: ${s}`);
       // 鍵の env は全て filter に掛かる名前
