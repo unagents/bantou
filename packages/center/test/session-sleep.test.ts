@@ -1178,3 +1178,28 @@ test("update（名前の変更）: claude 以外（codex）の眠っていた se
     process.env.PATH = oldPath;
   }
 });
+
+test("5 sleep: process が終わっても残る古い登録が、待つ間に受けた message を、登録と一緒に消える前に引き取って 1 回渡す", async () => {
+  // 偽の broker: 古い登録の queue。登録が外れると queue ごと消える
+  let oldQueue: { id: number; text: string }[] | null = [];
+  let checks = 0;
+  const delivered: unknown[] = [];
+  const { mgr } = setup({
+    peerGonePollMs: 5,
+    peerPresent: async () => {
+      checks++;
+      if (checks === 1) {
+        oldQueue!.push({ id: 7, text: "late" }); // 名前宛てに 1 件（古い登録が受ける）
+        return true;
+      }
+      oldQueue = null; // 登録が消える（未確認も消える）
+      return false;
+    },
+    takeUnread: async () => (oldQueue ? oldQueue.map((m) => ({ ...m })) : []),
+    deliverKept: async (_to, taken) => void delivered.push(...taken),
+  });
+  await mgr.create({ name: "pm1" });
+  await mgr.sleep("pm1");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(delivered, [{ id: 7, text: "late" }]);
+});

@@ -755,7 +755,8 @@ export function createSessionManager(opts: {
    * 止めた claude の古い登録が broker から消えるのを待つ（上限つき。消えなくても先へ進む）。
    * supervisor.stop は wrapper の exit だけを待ち、孫の messenger MCP が登録を外すのは待たない。
    */
-  const waitPeerGone = async (name: string): Promise<void> => {
+  /** taken を渡すと、古い登録が残っている間も見る度に未読を引き取って（to 宛てに）足す（古い登録が受けた物を登録と一緒に消さない）。 */
+  const waitPeerGone = async (name: string, take?: { to: string; taken: unknown[] }): Promise<void> => {
     const present = opts.peerPresent;
     if (!present) return;
     // 身代わりが常に登録されている session（messenger = stand-in）は、古い登録が消えても身代わりの登録が在り続ける。待っても必ず時間切れになるので待たない
@@ -770,6 +771,7 @@ export function createSessionManager(opts: {
         clearTimeout(t);
       }
       if (r === false) return;
+      if (r === true && take) take.taken.push(...((await opts.takeUnread?.(name, take.to).catch(() => [])) ?? []));
       if (r === null) return; // 調べられない（broker に繋がらない等）。待っても分からないので先へ進む
       if (r === "timeout" || Date.now() >= deadline) {
         log(`止めた claude の古い登録が broker から消えない（${peerGoneTimeoutMs} ms 待った）。そのまま進む: ${name}`);
@@ -1327,7 +1329,7 @@ export function createSessionManager(opts: {
           throw e;
         }
         // 止めた claude の登録が broker から消えてから身代わりを置く（同じ名前を重ねて登録しない。上限つき）
-        await waitPeerGone(name);
+        await waitPeerGone(name, { to: name, taken });
         await notifySleep(name, true);
         void opts.deliverKept?.(name, taken);
         opts.events?.publish({ reason: "sleep", name });
@@ -1427,8 +1429,10 @@ export function createSessionManager(opts: {
           throw e;
         }
         void opts.deliverKept?.(name, taken);
-        // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）
-        await waitPeerGone(name);
+        // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）。待つ間に古い登録が受けた物も引き取る
+        const late: unknown[] = [];
+        await waitPeerGone(name, { to: name, taken: late });
+        if (late.length > 0) void opts.deliverKept?.(name, late);
         // 止めてから新しい claude の start までの間の message を身代わりが預かる。最初の登録の試みが済むのを待つ（登録の途中で止めて、broker に残さない）
         if (!(await within(notifySleep(name, true), standInTimeoutMs))) log(`身代わりの登録を待ち切れない（${standInTimeoutMs} ms）。外して進む: ${name}`);
         // 新しい claude を start する前に身代わりを外し終える（broker に同じ名前を重ねて登録しない。預かった message は外した後に新しい claude へ渡る）

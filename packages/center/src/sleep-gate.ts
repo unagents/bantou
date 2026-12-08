@@ -284,6 +284,7 @@ export function createSleepGate(opts: {
     return out;
   };
 
+  const dispatched = new WeakSet<LinkInbound>();
   const gate: SleepGate = {
     async adopt(name, msgs, o) {
       renamed.delete(name);
@@ -299,8 +300,10 @@ export function createSleepGate(opts: {
     },
     async deliverKept(name, msgs, mark) {
       const ids = new Set(msgs.map((m) => m.id));
-      const list = (unsent.get(name) ?? []).filter((m) => ids.has((m as { msgId?: number }).msgId ?? -1));
+      // 既に渡し始めた物は除く（同じ message を 2 度渡さない）
+      const list = (unsent.get(name) ?? []).filter((m) => ids.has((m as { msgId?: number }).msgId ?? -1) && !dispatched.has(m));
       if (list.length === 0 || closed) return;
+      for (const m of list) dispatched.add(m);
       const slot = slots.get(name);
       if (slot && !slot.persistent && !slot.gone) {
         slot.pending.push(...list);
