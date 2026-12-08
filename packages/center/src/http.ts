@@ -62,6 +62,8 @@ interface Session {
   owner?: string;
   /** 外向けの窓口で、center を起動した所（launcher.ts）が作った MCP session か。 */
   launcher?: boolean;
+  /** session 窓口: つないだ時の owner の起動の世代（SessionTokens.generation）。 */
+  gen?: number;
   /** 最後にリクエストを受けた／処理が終わった時刻。 */
   lastActive: number;
   /** 処理中のリクエスト数（開きっぱなしの SSE ストリームを含む）。 */
@@ -211,6 +213,7 @@ export async function startHttpServer(opts: {
   const sessions = new Map<string, Session>();
   /** initialize 処理中（まだ sessions に入っていない）の数。上限判定に含める。 */
   let pending = 0;
+  let capacityLogged = false;
   let allowed = allowedHostsFor(opts.bind, opts.port);
 
   /**
@@ -315,6 +318,29 @@ export async function startHttpServer(opts: {
     if (!sessions.delete(id)) return;
     log(`MCP session 終了: ${id} (${reason}, 計 ${sessions.size})`);
     await s.server.close().catch(() => {});
+  };
+
+  /** session の process が終わった・起こし直された: その session の鍵でつないだ、upTo 以下の世代の接続を閉じる（新しい process の接続は閉じない）。 */
+  const unsubscribeTokens = opts.sessionAuth?.subscribe((name, upTo) => {
+    for (const [id, s] of [...sessions]) {
+      if (s.window === "session" && s.owner === name && (s.gen ?? 0) <= upTo) void closeSession(id, s, `session の process が終わった（世代 ${s.gen ?? 0}）`);
+    }
+  });
+
+  /** 上限に当たった時の空け方: 終わった session の接続 → 一番古く使われていない session の接続。session でない client の接続は閉じない。空けられたら true。 */
+  const makeRoom = (): boolean => {
+    if (!capacityLogged) {
+      capacityLogged = true;
+      log(`MCP session 数が上限 (${maxSessions}) に達した。終わった session・古い session の接続から閉じて空ける`);
+    }
+    const cands = [...sessions].filter(([, s]) => s.window === "session" && s.inflight === 0);
+    const ended = cands.filter(([, s]) => !opts.sessionAuth?.has(s.owner ?? ""));
+    const pool = ended.length > 0 ? ended : cands;
+    if (pool.length === 0) return false;
+    pool.sort((a, b) => a[1].lastActive - b[1].lastActive);
+    const [id, s] = pool[0];
+    void closeSession(id, s, ended.length > 0 ? "上限: 終わった session の接続" : "上限: 一番古く使われていない接続");
+    return true;
   };
 
   /** 画像の添付（認証済み・session 確認済み）。本文はログに残さない。 */
@@ -652,6 +678,7 @@ export async function startHttpServer(opts: {
       rpcError(res, 400, "session 無しで受け付けるのは initialize のみ");
       return;
     }
+    while (sessions.size + pending >= maxSessions && window === "session" && makeRoom()) { /* 空くまで */ }
     if (sessions.size + pending >= maxSessions) {
       rpcError(res, 503, `session 数が上限 (${maxSessions}) に達している`, { "retry-after": "30" });
       return;
@@ -666,7 +693,7 @@ export async function startHttpServer(opts: {
           ? { enableDnsRebindingProtection: true, allowedHosts: allowed.hosts, allowedOrigins: allowed.origins }
           : {}),
         onsessioninitialized: (id) => {
-          sessions.set(id, { transport, server, window, ...(owner ? { owner } : {}), ...(launcher ? { launcher } : {}), lastActive: Date.now(), inflight: 0 });
+          sessions.set(id, { transport, server, window, ...(owner ? { owner, gen: opts.sessionAuth?.generation(owner) ?? 0 } : {}), ...(launcher ? { launcher } : {}), lastActive: Date.now(), inflight: 0 });
           log(`MCP session 開始: ${id} (計 ${sessions.size})`);
         },
       });
@@ -733,6 +760,7 @@ export async function startHttpServer(opts: {
     port,
     close: async () => {
       clearInterval(sweep);
+      unsubscribeTokens?.();
       workerWs?.close();
       // 接続を切ってから close する。bun の node:http は close() で中の server を手放し、その後の closeAllConnections() は何もしない
       // （開いたままの SSE が残り、close の callback が client の切断まで来ない）。2 つの呼び出しの間に await は無いので、新しい接続は入らない。
