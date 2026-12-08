@@ -716,7 +716,12 @@ export function createSessionManager(opts: {
    */
   const startWith = async (name: string, startOpts: { resume?: boolean; conversationId?: string }, run?: StartupRun): Promise<RcStatus> => {
     // 新しい会話の起動では、前の会話の id を記録から捨てる（center が再起動しても前の会話を指さない）
-    if (startOpts.resume !== true) delete saved.get(name)?.conversationId;
+    const old = saved.get(name);
+    if (startOpts.resume !== true && old?.conversationId !== undefined) {
+      delete old.conversationId;
+      // 新しい id が分かる前に center が落ちても、古い会話を指さないよう、すぐ記録から消す
+      await persist(false).catch((e) => log(`古い会話の id を記録から消せない: ${name} ${e instanceof Error ? e.message : String(e)}`));
+    }
     if (!run || !opts.startup) return supervisor.start(name, startOpts);
     // 起動を始めたかは起動の番号（startSeq）の変化で見分ける（既に動いている・閉じている途中・止める要求と重なった時は変わらない。時刻は同じ ms に 2 度付き得る）
     const startedBefore = supervisor.status(name).startSeq;
@@ -769,7 +774,9 @@ export function createSessionManager(opts: {
     async restore() {
       let rawCommon: unknown = opts.centerStore ? await opts.centerStore.load() : undefined;
       const list = await store.load();
-      if (list.some((r) => r.agent !== undefined && !isDefaultAgent(r.agent))) await probeAgents();
+      const agentList = opts.agentStore ? await opts.agentStore.load() : [];
+      // codex の記録は agent-sessions.json に在る。どちらかに claude 以外の記録が在る時だけ、実行 file を確かめる（claude だけの host は待たない）
+      if ([...list, ...agentList].some((r) => r.agent !== undefined && !isDefaultAgent(r.agent))) await probeAgents();
       rawCommon = await migrateLegacyMcp(rawCommon, list);
       const mem = await migrateLegacyMemory(rawCommon, list);
       rawCommon = mem.raw;
@@ -778,7 +785,6 @@ export function createSessionManager(opts: {
         common = readCenterSettings(rawCommon);
         if (Object.keys(common).length) log(`center 共通の設定を読んだ (項目: ${Object.keys(common).join(",")})`);
       }
-      const agentList = opts.agentStore ? await opts.agentStore.load() : [];
       // claude 以外の記録: この版で使えない物は起こさず、消さず、一覧に出す（使える物はまだ無い）
       const holdForeign = (s: SavedSession, inMain: boolean): boolean => {
         const agent = agentOf(s.agent);
@@ -797,7 +803,8 @@ export function createSessionManager(opts: {
       const usable = agentList.filter((s) => !holdForeign(s, false));
       /** 起こした後、引継ぎが渡る前に center が終わった session（眠りに戻してから、同じ引継ぎで起こす）。 */
       const rewake: string[] = [];
-      for (const s of [...usable, ...list.filter((s) => !holdForeign(s, true))]) {
+      // claude の記録（sessions.json）を先に起こす（0.1.81 と同じ順。codex の起動が遅くても claude を待たせない）
+      for (const s of [...list.filter((s) => !holdForeign(s, true)), ...usable]) {
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
           supervisor.add(toProject(s), { wrapper: true, agent: agentOf(s.agent), ...instrOpt(s.settings) });
