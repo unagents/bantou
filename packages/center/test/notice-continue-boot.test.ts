@@ -45,13 +45,13 @@ function scene(codexHome: string, bootAt: number) {
   signals.source.stop();
   const logs: string[] = [];
   const sent: string[] = [];
-  const probe = { running: true, state: "idle", conversationId: CONV, afterAbort: false, firstTurnStarted: true, ready: true } as Record<string, unknown>;
+  const probe = { running: true, state: "idle", conversationId: CONV, afterAbort: false, firstTurnStarted: true, ready: true, launchedAt: bootAt } as Record<string, unknown>;
   const bridge = createStandInBridge({
     gate: { sync: async () => {}, drop: async () => {} },
     isStandIn: () => true,
     isSleeping: () => false,
     stateOf: () => probe.state,
-    enqueue: async (_n: string, text: string) => (sent.push(text), { queued: true }),
+    enqueue: async (_n: string, text: string) => (sent.push(text), probe.workOnSend && (probe.state = "working"), { queued: true }),
     probe: () => probe,
     alreadyDelivered: async (_n: string, text: string, conv?: string, _since?: number, sentAt?: number) => {
       if (sent.includes(text)) return true;
@@ -60,7 +60,7 @@ function scene(codexHome: string, bootAt: number) {
     // supervisor.pastNotice と同じ: 今の起動の時刻を渡す
     pastDelivered: async (_n: string, text: string, conv: string, at: number, stopAt?: number) => {
       try {
-        return classifyPastNotice(await signals.messages.pastTurn(conv, text, at), stopAt, bootAt);
+        return classifyPastNotice(await signals.messages.pastTurn(conv, text, at), stopAt, probe.launchedAt as number);
       } catch {
         return "unknown" as const;
       }
@@ -87,12 +87,9 @@ test("SIGKILL の後、起き直した codex で知らせの turn が始まっ�
   r.probe.state = "working";
   await r.poke();
   assert.equal(count(r.sent, CONTINUE_TEXT), 0, r.logs.join("\n"));
-  // 状態の知らせが遅れて待機中に見えても（turn は動いている）、始まりが起動の後なら切れた物と見ない
-  r.probe.state = "idle";
-  await r.poke();
-  assert.equal(count(r.sent, CONTINUE_TEXT), 0, r.logs.join("\n"));
-  assert.equal(r.bridge.delivery.hasUnits("s"), true, "終わるまで待つ");
+  // 終わりの行が書かれてから待機中になる
   h.add([complete(BOOT + 900, "n1")]);
+  r.probe.state = "idle";
   await r.poke();
   assert.equal(count(r.sent, CONTINUE_TEXT), 0, r.logs.join("\n"));
   assert.equal(r.bridge.delivery.hasUnits("s"), false);
@@ -126,6 +123,7 @@ test("起動の後に始まって利用者が中断した turn → 0 回（前�
 test("起動の後に始まって、また center の停止で切れた turn → 次の起動で 1 回", async () => {
   const h = home("again", []);
   const r = scene(h.dir, BOOT);
+  r.probe.state = "working"; // 起き直した codex の turn が動いている間に戻す（待機中のまま終わりの行が無ければ、切れた物と見る）
   r.bridge.delivery.restore("s", [handed()]);
   h.add([started(BOOT + 500, "n1"), userLine(BOOT + 500, TEXT)]);
   r.probe.state = "working";
@@ -151,4 +149,38 @@ test("classifyPastNotice: 終わりの行が無くても、始まりが起動の
   assert.equal(classifyPastNotice({ found: true, end: "open", endAt: null, startAt: BOOT + 1 }, undefined), "resend");
   // 起動の後に始まり、今の起動での停止による中断 → resend
   assert.equal(classifyPastNotice({ found: true, end: "aborted", endAt: BOOT + 5_000, startAt: BOOT + 1 }, BOOT + 5_000, BOOT), "resend");
+});
+
+test("今の起動の後に始まった turn が、待機中になっても終わりの行が無い → 切れた物として 1 回（残し続けない）", async () => {
+  const h = home("idle-open", []);
+  const r = scene(h.dir, BOOT);
+  r.probe.state = "working"; // 起き直した codex の turn が動いている間に戻す（待機中のまま終わりの行が無ければ、切れた物と見る）
+  r.bridge.delivery.restore("s", [handed()]);
+  h.add([started(BOOT + 500, "n1"), userLine(BOOT + 500, TEXT)]);
+  r.probe.state = "working";
+  await r.poke();
+  assert.equal(count(r.sent, CONTINUE_TEXT), 0);
+  r.probe.state = "idle";
+  await r.poke();
+  assert.equal(count(r.sent, CONTINUE_TEXT), 1, r.logs.join("\n"));
+});
+
+test("center は動いたまま codex だけが起き直す（改名・落ちて起き直す）: 前の process で始まって終わりの行が無い turn → 1 回", async () => {
+  const h = home("relaunch", []);
+  const r = scene(h.dir, BOOT);
+  // 今の process で渡す（渡した時の起動の時刻 = BOOT）。渡すと turn が始まる
+  r.probe.workOnSend = true;
+  r.bridge.deliverAwake("s", { from_name: "o-cap", text: "CONT-BOOT-NOTICE" } as never);
+  await r.poke(1);
+  assert.equal(r.sent.length, 1, r.logs.join("\n"));
+  r.probe.workOnSend = false;
+  h.add([started(Date.now(), "n1"), userLine(Date.now(), r.sent[0]!)]);
+  await r.poke();
+  assert.equal(count(r.sent, CONTINUE_TEXT), 0);
+  // codex だけが落ちて起き直した（停止の依頼は無い。center の起動の時刻は変わらない）
+  r.probe.launchedAt = Date.now() + 1_000;
+  r.probe.state = "idle";
+  await r.poke();
+  await r.poke();
+  assert.equal(count(r.sent, CONTINUE_TEXT), 1, r.logs.join("\n"));
 });

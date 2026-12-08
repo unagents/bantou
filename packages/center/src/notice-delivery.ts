@@ -92,6 +92,8 @@ export interface PendingRecord {
 interface Unit extends PendingRecord {
   /** 記録に出たが、turn の終わり（または起き直し）を待って残している。預かりの数（pendingCount）に数えない（眠った直後に起こさない）。 */
   recorded?: boolean;
+  /** 渡した時の process の起動の時刻（Probe.launchedAt）。memory だけに持つ。 */
+  launch?: number;
   id: number;
   resends: number;
   parked: boolean;
@@ -120,6 +122,8 @@ export interface Probe {
   startupPending?: boolean;
   /** 準備完了か。false の間は渡さない（省略 = 見ない）。 */
   ready?: boolean;
+  /** 今の process の起動の時刻（渡した時と違えば、その間に process が起き直した = 渡した turn は切れた候補）。省略 = 見ない。 */
+  launchedAt?: number;
   /** 取りやめで、貼った文が入力欄に残っている（利用者の次の発言で「残った文 + 発言」として処理される）。真の間は、terminal で渡した物を預かりに戻さない（戻すと 2 回処理される）。 */
   leftover?: boolean;
 }
@@ -279,6 +283,11 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     // 1. 記録で確かめる: handed と、file から戻した held
     for (const u of [...s.units]) {
       if (u.transient) continue;
+      // 渡した後に process だけが起き直した（codex が落ちた・center を通さずに止まった）: 停止の依頼が無くても、停止で切れた候補にする
+      if (u.status === "handed" && u.stoppedAt === undefined && !u.cont && u.launch !== undefined && p?.launchedAt !== undefined && p.launchedAt > u.launch) {
+        u.stoppedAt = p.launchedAt;
+        log(`知らせを渡した後に process が起き直した（切れた候補にする）: session=${session} id=${u.id}`);
+      }
       if (u.status === "held" && (!u.restored || !u.resent)) {
         if (u.restored) u.restored = false; // 渡していない物は記録に無い（同じ本文の前の行で消さない）
         continue;
@@ -317,12 +326,13 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
             v = undefined;
           }
           if (gone(session, s)) return;
-          // 今の起動の後に始まり、まだ終わっていない turn: 切れた物ではない。終わるまで残す
-          if (v === "running") {
+          // 今の process の起動の後に始まり、まだ終わりの行が無い turn: 待機中になるまで残す。
+          // 待機中になっても終わりの行が無ければ、切れた物として 1 回促す（残し続けない）
+          if (v === "running" && !idle) {
             u.recorded = true;
             continue;
           }
-          cut = v === "resend";
+          cut = v === "resend" || v === "running";
         }
         s.units = s.units.filter((x) => x !== u);
         log(`知らせを記録で確かめた（消す）: session=${session} id=${u.id}`);
@@ -461,6 +471,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     unit.status = "handed";
     unit.route = route;
     unit.at = now;
+    if (p.launchedAt !== undefined) unit.launch = p.launchedAt;
+    else delete unit.launch;
     if (route === "queue") unit.conversationId = p.conversationId as string;
     else if (p.conversationId) unit.conversationId = p.conversationId;
     if (since !== undefined) unit.since = since;

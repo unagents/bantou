@@ -177,7 +177,7 @@ export interface RemoteControlSupervisor {
    */
   enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean; enterOnly?: boolean }): Promise<NoticeResult>;
   /** 知らせの配送が見る session の今の様子。 */
-  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number; leftover?: boolean } | undefined;
+  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number; leftover?: boolean; /** 今の process の起動の時刻。 */ launchedAt?: number } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
   hasNotice(project: string, text: string, conversationId?: string, since?: number, sentAt?: number): Promise<boolean | undefined>;
   /** 渡す前の、その会話の記録に在る同じ本文の行の数（hasNotice の since に使う）。 */
@@ -227,6 +227,8 @@ interface Entry {
   agent: AgentId;
   /** 今の起動の読み手（起動していなければ null）。 */
   signals: AgentSignals | null;
+  /** 今の process の起動の時刻（知らせの turn がこれより後に始まっていれば、停止で切れた物と見ない）。起動していなければ undefined。 */
+  launchedAt?: number;
   /** 今の起動で最初の turn が始まったか・直近が中断でその後の turn が終わっていないか（知らせを会話へ入れる口が見る）。起動のたびに戻す。 */
   firstTurnStarted: boolean;
   /** 今の起動で、起動の指示を渡した（会話の最初の turn はこの指示で始まる。会話の id の待ちの判断に使う）。 */
@@ -406,8 +408,6 @@ export function createRemoteControlSupervisor(opts: {
     }
   };
   const entries = new Map<string, Entry>();
-  /** 今の center の起動の時刻（知らせの turn がこれより後に始まっていれば、停止で切れた物と見ない）。 */
-  const bootAt = Date.now();
   const stopRequestedAt = new Map<string, number>(); // center が停止を依頼した時刻（前の会話の turn_aborted が停止で切れた物かを分ける）
   /** add() で足した project の名前（remove できるのはこれだけ）。 */
   const dynamic = new Set<string>();
@@ -761,6 +761,7 @@ export function createRemoteControlSupervisor(opts: {
     let setupScreenSeen = false;
     let connectedSeen = false;
     const launchedAt = Date.now();
+    e.launchedAt = launchedAt;
     let graceFrom: number | null = null;
     e.status.pid = child.pid ?? null;
     log(`remote-control 起動: project=${name} pid=${child.pid ?? "?"} args=${shownArgs.join(" ")}`);
@@ -1313,7 +1314,7 @@ export function createRemoteControlSupervisor(opts: {
     noticeProbe: (name) => {
       const e = entries.get(name);
       if (!e) return undefined;
-      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, turnBegun: e.firstTurnStarted || e.launchedWithPrompt || (e.signals?.turnBegunOnScreen?.() ?? false) || (opts.wrapper?.core.userInputCount(name) ?? 0) > e.draftBase, leftover: e.leftover !== undefined && e.draftLeft, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true, enterPendingAt: ((): number => { const at = opts.wrapper?.core.userEnterAt(name) ?? 0; return at > 0 && e.turnStartedAt < at ? at : 0; })() };
+      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, turnBegun: e.firstTurnStarted || e.launchedWithPrompt || (e.signals?.turnBegunOnScreen?.() ?? false) || (opts.wrapper?.core.userInputCount(name) ?? 0) > e.draftBase, leftover: e.leftover !== undefined && e.draftLeft, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true, ...(e.launchedAt !== undefined ? { launchedAt: e.launchedAt } : {}), enterPendingAt: ((): number => { const at = opts.wrapper?.core.userEnterAt(name) ?? 0; return at > 0 && e.turnStartedAt < at ? at : 0; })() };
     },
     beginNotice: async (name, text, conversationId) => {
       try {
@@ -1328,9 +1329,10 @@ export function createRemoteControlSupervisor(opts: {
     },
     pastNotice: async (name, text, conversationId, sentAt, stoppedAt) => {
       try {
-        const m = entries.get(name)?.signals?.messages as { pastTurn?: (id: string, t: string, at: number) => Promise<PastNoticeTurn> } | undefined;
+        const e = entries.get(name);
+        const m = e?.signals?.messages as { pastTurn?: (id: string, t: string, at: number) => Promise<PastNoticeTurn> } | undefined;
         if (!m?.pastTurn) return "unknown";
-        return classifyPastNotice(await m.pastTurn(conversationId, text, sentAt), stoppedAt ?? stopRequestedAt.get(name), bootAt);
+        return classifyPastNotice(await m.pastTurn(conversationId, text, sentAt), stoppedAt ?? stopRequestedAt.get(name), e?.launchedAt);
       } catch {
         return "unknown";
       }

@@ -73,7 +73,8 @@ export const ABORT_STOP_MARGIN_MS = 2000;
  * 前の会話の turn の終わり方から、別の会話で起きた時の扱いを決める。純粋。
  * complete → delivered。終わりの行が無い → resend（停止・center が落ちて切れた）。
  * aborted → 停止の依頼（stopAt）の ABORT_STOP_MARGIN_MS より前なら利用者の中断 = delivered。近い・後・中断の時刻が分からない → resend。停止の時刻が無い → delivered（利用者の中断）。
- * bootAt（今の center の起動の時刻）が在り、turn の始まりがそれ以後: 終わりの行が無ければ running（動いている。切れた物ではない）。
+ * bootAt（その session の今の process の起動の時刻）が在り、turn の始まりがそれ以後: 終わりの行が無ければ running（動いている。切れた物ではない）。
+ * 待機中になっても終わりの行が無い running は、呼び手が切れた物（resend）として扱う。
  * 前の起動の停止の時刻（bootAt より前）は、この turn の中断の判定に使わない。
  */
 export function classifyPastNotice(r: PastNoticeTurn, stopAt: number | undefined, bootAt?: number): "delivered" | "resend" | "missing" | "running" {
