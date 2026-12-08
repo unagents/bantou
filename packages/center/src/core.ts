@@ -351,3 +351,49 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
     },
   };
 }
+
+/**
+ * 記録に出た発言が「利用者の送信が処理された物」かを、本文で決めて、書きかけの数えを戻す（consumeUserSubmit）。
+ * center が入れた文（知らせ・再送・nudge・依頼・承認・起動の指示。渡した本文の控えと一致する物）は戻さない。文の頭の形では決めない。
+ * 「残った文 + 利用者の文」は控えと一致しないので利用者の発言。
+ * deferBody = turn-started の時点で本文が分からない部品（codex）。turn-started では戻さず、user-message の本文が来てから決める。本文が来ないまま turn が終われば戻さない。
+ */
+export interface SubmitTracker {
+  centerWrote(text: string): void;
+  /** true = 書きかけの見積りを戻した。 */
+  turnStarted(): boolean;
+  userMessage(text: string): boolean;
+  turnEnded(): void;
+}
+
+export function createSubmitTracker(core: Pick<Core, "consumeUserSubmit">, name: string, deferBody: boolean, initial: string[] = []): SubmitTracker {
+  const bodies = [...initial];
+  let pending = false;
+  return {
+    centerWrote(text) {
+      bodies.push(text);
+      if (bodies.length > 64) bodies.shift();
+    },
+    turnStarted() {
+      if (deferBody) {
+        pending = true;
+        return false;
+      }
+      return core.consumeUserSubmit(name, true);
+    },
+    userMessage(text) {
+      const afterStart = pending;
+      pending = false;
+      const t = text.trim();
+      const i = bodies.findIndex((b) => b.trim() === t);
+      if (i >= 0) {
+        bodies.splice(i, 1);
+        return false;
+      }
+      return core.consumeUserSubmit(name, afterStart);
+    },
+    turnEnded() {
+      pending = false;
+    },
+  };
+}

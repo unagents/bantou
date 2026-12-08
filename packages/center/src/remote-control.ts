@@ -12,7 +12,7 @@ import type { ResolvedClaude } from "./agents/registry.js";
 import { loadConfigSync, type Config, type ProjectConfig } from "./config.js";
 import type { InputLock } from "./input-lock.js";
 import type { Logger } from "./log.js";
-import type { Core } from "./core.js";
+import { createSubmitTracker, type Core, type SubmitTracker } from "./core.js";
 import type { SessionTokens } from "./session-auth.js";
 import { BANTOU_SERVER_KEY, buildWrapperPrefix, DEFAULT_COLS, DEFAULT_ROWS, encodeInput, encodeResize, encodeStop, parseWrapperLine, resolveWrapperPath, MEMORY_SERVER_KEY } from "./wrapper.js";
 import { startupStallReason, type StartupOutcome } from "./startup-input.js";
@@ -228,6 +228,8 @@ interface Entry {
   draftBase: number;
   /** 端末に貼った文が入力欄に残っている（Enter を送らなかった）。次の turn の開始で消す。 */
   draftLeft: boolean;
+  /** 記録の発言が center の物か利用者の物かを本文で決め、書きかけの数えを戻す。 */
+  submits: SubmitTracker | null;
   /** 最後の turn の開始の時刻（記録または画面）。利用者の Enter の後に始まったかの判断に使う。 */
   turnStartedAt: number;
   /** 取りやめて入力欄に残った知らせの文と、その時の記録の通し番号。次の利用者の発言が「残った文 + 利用者の文」で始まったら、その知らせは渡った物。 */
@@ -439,6 +441,7 @@ export function createRemoteControlSupervisor(opts: {
       draftBase: 0,
       turnStartedAt: 0,
       draftLeft: false,
+      submits: null,
       conversationId: undefined,
       liveStop: undefined,
       livePty: false,
@@ -723,6 +726,7 @@ export function createRemoteControlSupervisor(opts: {
     e.afterAbort = false;
     e.draftBase = opts.wrapper?.core.userInputCount(name) ?? 0;
     e.draftLeft = false;
+    e.submits = opts.wrapper ? createSubmitTracker(opts.wrapper.core, name, adapter.id === "codex", prompt ? [prompt] : []) : null;
     e.turnStartedAt = 0;
     opts.wrapper?.core.resetUserDraft(name);
     promptSignals = signals;
@@ -820,14 +824,16 @@ export function createRemoteControlSupervisor(opts: {
       if (e.gen !== gen) return;
       const forward: AgentEvent[] = [];
       for (const ev of events) {
-        // 実行中に送った発言は turn の始まりを伴わない。記録に利用者の発言が出た時にも、送った物を消す
-        if (ev.type === "user-message" && opts.wrapper?.core.consumeUserSubmit(name)) e.draftLeft = false;
+        // 実行中に送った発言は turn の始まりを伴わない。記録に利用者の発言が出た時にも、送った物を消す。
+        // center が入れた文（本文の控えと一致）は利用者の発言ではない: 書きかけの数えを戻さない。「残った文 + 利用者の文」は一致しないので利用者の発言
+        if (ev.type === "user-message" && e.submits?.userMessage(ev.text)) e.draftLeft = false;
         if (ev.type === "turn-started") {
           // 次の turn が始まれば、中断の印が消える（普段の列が使える）。書きかけは消さない
           e.firstTurnStarted = true;
           e.afterAbort = false;
-          // 入力欄の文は turn をまたいで残る。戻すのは、利用者の発言（Enter・Tab で送った物）が記録に出た時だけ
-          if (opts.wrapper?.core.consumeUserSubmit(name, true)) e.draftLeft = false;
+          // 入力欄の文は turn をまたいで残る。戻すのは、利用者の発言（Enter・Tab で送った物）が記録に出た時だけ。
+          // 本文が後から来る部品（codex）は、turn-started では戻さず、user-message の本文で決める。本文が同時に分かる部品は今まで通り
+          if (e.submits?.turnStarted()) e.draftLeft = false;
           e.draftBase = opts.wrapper?.core.userInputCount(name) ?? e.draftBase;
           e.turnStartedAt = Date.now();
           // 前の turn の error の理由は、次の turn が始まれば消す
@@ -836,6 +842,7 @@ export function createRemoteControlSupervisor(opts: {
             e.turnErrorShown = false;
           }
         } else if (ev.type === "turn-ended") {
+          e.submits?.turnEnded();
           e.afterAbort = ev.outcome === "aborted";
           if (e.afterAbort) opts.wrapper?.core.noteTurnAborted(name);
           // 部品が error の種類（errorClass）を写す時、API の lastError に理由を出す（文は使わない。種類の名前だけで、本文・URL・鍵は載らない）
@@ -1336,6 +1343,7 @@ export function createRemoteControlSupervisor(opts: {
         if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
         const configEnv = { ...rc.env, ...e.project.env };
         const signals = e.signals;
+        e.submits?.centerWrote(text);
         return await adapter.enqueueNotice({
           ...(o?.route ? { route: o.route } : {}),
           ...(o?.nudge ? { nudge: true } : {}),
