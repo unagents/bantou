@@ -636,10 +636,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       const s = slotOf(session);
       s.stopping = true;
       // 止める（眠る・引継ぎの受理・停止）と依頼は済む: 依頼の文は渡さずに捨てる（列に入れた物も、起き直した会話に入れ直さない）
-      if (s.units.some((u) => u.transient)) {
-        s.units = s.units.filter((u) => !u.transient);
-        log(`停止で依頼の文を渡さずに捨てる: session=${session}`);
-      }
+      // 依頼の側へ外した事を知らせる（onDropped）: 停止が取り消されても、文の無いまま依頼だけが残って時間切れを待たない
+      for (const u of s.units.filter((x) => x.transient)) dropTransient(s, u, session, "停止で捨てた");
       // handed の物に停止の時刻を控える（別の会話で起きた時、前の会話の中断が停止で切れた物かを分ける。起動し直しをまたぐので残す）
       const t = clock();
       let changed = false;
