@@ -67,3 +67,19 @@ test("知らせの turn の中でリセッション → 新しい会話に続き
   assert.equal(r.sent.filter((t) => t === CONTINUE_TEXT).length, 0, r.logs.join("\n"));
   assert.equal(r.sent.filter((t) => t.includes("SLEEP-IN-TURN")).length, 1);
 });
+
+test("知らせの turn の途中で許可待ちになり、そこで改名 → 同じ会話で起きると、続きを促す 1 行が 1 回", async () => {
+  const r = scene();
+  r.bridge.delivery.submit("s", { from: "o-cap", text: TEXT });
+  for (let i = 0; i < 2; i++) await r.bridge.delivery.poke("s");
+  r.probe.state = "needs-input";
+  for (let i = 0; i < 2; i++) await r.bridge.delivery.poke("s");
+  r.bridge.delivery.setStopping("s", true);
+  r.probe.running = false;
+  await r.bridge.delivery.poke("s");
+  Object.assign(r.probe, { running: true, state: "idle" });
+  r.bridge.delivery.setStopping("s", false);
+  for (let i = 0; i < 4; i++) await r.bridge.delivery.poke("s", { wake: true });
+  assert.equal(r.sent.filter((t) => t === CONTINUE_TEXT).length, 1, r.logs.join("\n"));
+  assert.equal(r.sent.filter((t) => t.includes("SLEEP-IN-TURN")).length, 1);
+});

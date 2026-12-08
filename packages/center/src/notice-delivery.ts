@@ -278,8 +278,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       }
       const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
       if (gone(session, s)) return;
-      // 記録に出たが、その turn がまだ動いている: 終わるまで消さない（終わる前に停止で切れたら、起き直した時に続きを促す）
-      if (r === true && u.status === "handed" && u.stoppedAt === undefined && !u.restored && !u.cont && p && p.running && p.state === "working" && !s.stopping && !p.stopping) {
+      // 記録に出たが、その turn がまだ動いている（許可待ちも turn の途中）: 終わるまで消さない（終わる前に停止で切れたら、起き直した時に続きを促す）
+      if (r === true && u.status === "handed" && u.stoppedAt === undefined && !u.restored && !u.cont && p && p.running && (p.state === "working" || p.state === "needs-input") && !s.stopping && !p.stopping) {
         u.recorded = true;
         continue;
       }
