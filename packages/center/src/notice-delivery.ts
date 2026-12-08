@@ -492,7 +492,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       // file から戻す = center の起動し直し（前の入力欄は残っていない）: nudge の回数は数え直す
       for (const r of recs) {
         // もう積んだ物（同じ id。復元の前に受け直した物）は除く。id の無い物（0.1.82 の file）は center が振る
-        if (r.nid && s.units.some((u) => u.nid === r.nid)) continue;
+        // 本文も比べる（broker が起き直すと id を 1 から振り直す。同じ id の別の知らせを除かない）
+        if (r.nid && s.units.some((u) => u.nid === r.nid && u.text === r.text)) continue;
         const { nudges: _n, ...rest } = r;
         s.units.push({ ...rest, nid: r.nid ?? `c:${randomUUID()}`, id: nextId++, resends: r.resends ?? 0, parked: false, restored: true });
       }
@@ -504,7 +505,8 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       const base = typeof o?.id === "number" ? `m:${o.id}` : typeof o?.id === "string" && o.id ? o.id : `c:${randomUUID()}`;
       const parts = splitMessage(m);
       // 同じ id の知らせは 1 度だけ積む（控えの受け直しと復元が重なった時）
-      if (parts.some((_, i) => s.units.some((u) => u.nid === (parts.length > 1 ? `${base}#${i}` : base)))) return;
+      // 本文も比べる（broker が起き直すと id を振り直す。同じ id の別の知らせを除かない）
+      if (parts.some((text, i) => s.units.some((u) => u.nid === (parts.length > 1 ? `${base}#${i}` : base) && u.text === text))) return;
       for (const [i, text] of parts.entries()) s.units.push({ nid: parts.length > 1 ? `${base}#${i}` : base, id: nextId++, text, status: "held", resends: 0, parked: false, ...(o?.transient ? { transient: true, expiresAt: clock() + (o.ttlMs ?? TRANSIENT_TTL_MS), ...(o.onDropped ? { onDropped: o.onDropped } : {}) } : {}) });
       save(session);
       arm(session);

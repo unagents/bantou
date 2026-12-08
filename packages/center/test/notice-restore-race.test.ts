@@ -77,3 +77,17 @@ test("起動の順 4: 本文が同じでも id が違えば別の知らせ（本
   r.bridge.deliverAwake("s1", r.msg(2, "same"));
   assert.equal(r.bridge.delivery.pendingCount("s1"), 2);
 });
+
+test("起動の順 5: broker が起き直して id を振り直した（前の center の預かりと同じ id で別の本文）。別の知らせとして積む", () => {
+  for (const order of ["before", "after"] as const) {
+    const r = rig();
+    const prev = rig();
+    prev.bridge.deliverAwake("s1", prev.msg(3, "old"));
+    r.store.save("s1", prev.store.loadAll()[0].records);
+    if (order === "before") r.bridge.deliverAwake("s1", r.msg(3, "new"));
+    r.bridge.restoreStored();
+    if (order === "after") r.bridge.deliverAwake("s1", r.msg(3, "new"));
+    assert.equal(r.bridge.delivery.pendingCount("s1"), 2, order);
+    assert.deepEqual(r.fileTexts().sort(), ["new", "old"], order);
+  }
+});
