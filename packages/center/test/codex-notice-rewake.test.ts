@@ -28,13 +28,14 @@ import { testTmp } from "./helpers/test-tmp.js";
 
 void cleanEnv;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
-async function until(fn: () => boolean, what: string, ms = 20_000): Promise<void> {
-  const end = Date.now() + ms;
-  while (!fn()) {
-    if (Date.now() > end) throw new Error(`until: タイムアウト（${what}）`);
-    await sleep(20);
-  }
+/** 出来事を待つ。時間の上限は持たない（CPU を取り合うと遅れるだけなので、上限は test 全体の timeout だけにする）。落ちた時に何を待っていたかを残す。 */
+let waitingFor = "";
+async function until(fn: () => boolean, what: string): Promise<void> {
+  waitingFor = what;
+  while (!fn()) await sleep(20);
+  waitingFor = "";
 }
+const TEST_TIMEOUT_MS = 180_000;
 const work = mkdtempSync(join(testTmp(), "tmp-rewake-"));
 test.after(() => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 const fake = join(work, "fake-codex.mjs");
@@ -156,12 +157,13 @@ const fresh = (n: string) => {
 /** 読む間隔が長いので、起動を待つ間だけ test から記録を読ませる（beginNotice は記録を読み直す） */
 const read = (r: ReturnType<typeof build>, n: string): void => void r.supervisor.beginNotice(n, "-", SCENE_ID).catch(() => {});
 const idleReady = async (r: ReturnType<typeof build>, n: string) => {
-  await until(() => (read(r, n), r.supervisor.status(n).conversationId === SCENE_ID), "会話の id が分かる", 30_000);
-  await until(() => (read(r, n), r.state(n)?.state === "connected" && r.state(n)?.activity === "idle"), "待機中", 30_000);
+  await until(() => (read(r, n), r.supervisor.status(n).conversationId === SCENE_ID), "会話の id が分かる");
+  await until(() => (read(r, n), r.state(n)?.state === "connected" && r.state(n)?.activity === "idle"), "待機中");
 };
 
 for (const how of ["rename", "center"] as const) {
-  test(`codex の知らせ: queue で渡し、記録に出た後・読む前に止まり（${how === "rename" ? "改名" : "center の終了"}）、同じ会話で起きて待機中が続く → 入れた回数は 1`, async () => {
+  test(`codex の知らせ: queue で渡し、記録に出た後・読む前に止まり（${how === "rename" ? "改名" : "center の終了"}）、同じ会話で起きて待機中が続く → 入れた回数は 1`, { timeout: TEST_TIMEOUT_MS }, async (t) => {
+    t.after(() => { if (waitingFor) process.stderr.write(`待っていた出来事: ${waitingFor}\n`); });
     const { dir, proj } = fresh(how);
     let r = build(dir);
     let name = "rw";
@@ -170,7 +172,10 @@ for (const how of ["rename", "center"] as const) {
       await idleReady(r, name);
       const TEXT = `REWAKE-${how}-NOTICE`;
       r.standIn.deliverAwake(name, { from_name: "o-cap", text: TEXT } as never);
-      await until(() => r.rolloutCount(TEXT) === 1, "記録に出る", 10_000);
+      // 出来事を順に待つ: 渡した → 記録に書いた
+      await until(() => r.standIn.delivery.snapshot(name).some((u) => u.status === "handed"), "渡した");
+      await until(() => r.rolloutCount(TEXT) >= 1, "記録に書いた");
+      assert.equal(r.rolloutCount(TEXT), 1, "記録に出た回数は 1");
       // 読む前に止める
       if (how === "rename") {
         await r.sessions.update({ name, newName: "rw2" } as never);
@@ -181,7 +186,7 @@ for (const how of ["rename", "center"] as const) {
         await r.sessions.restore();
         r.standIn.restoreStored();
       }
-      await until(() => (read(r, name), r.supervisor.status(name).conversationId === SCENE_ID), "同じ会話で起きる", 30_000);
+      await until(() => (read(r, name), r.supervisor.status(name).conversationId === SCENE_ID), "同じ会話で起きる");
       // 待機中が続く間に、送り直しの規則（IDLE_RESEND_MS × 回数の上限）を何度も過ぎる時間を待つ
       const end = Date.now() + 8_000;
       while (Date.now() < end && r.standIn.delivery.hasUnits(name)) await sleep(100);
