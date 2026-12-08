@@ -260,6 +260,8 @@ export function createSessionManager(opts: {
   restoreStartup?: (name: string) => StartupRun | undefined;
   /** 引継ぎつきの眠りを新しい会話で起こす時（起動の前）に呼ぶ: 引継ぎを取り出して起動の指示にする（投げない）。 */
   wakeStartup?: (name: string, handoff: SleepHandoffRef) => Promise<StartupRun>;
+  /** 止める前に会話の id を待つ上限（ms。既定 3000）。 */
+  conversationIdWaitMs?: number;
 }): SessionManager {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
@@ -271,6 +273,27 @@ export function createSessionManager(opts: {
     }
   };
   const saved = new Map<string, SavedSession>();
+  const idWaitMs = opts.conversationIdWaitMs ?? 3_000;
+  /** 改名の直後に、前の名前で届いた会話の id を新しい名前へ回す（serial の列で改名の後ろに並んだ物）。 */
+  const renamedTo = new Map<string, string>();
+  /**
+   * 止める前に会話の id を待つ（codex: 最初の turn が始まっていて id が未着の時だけ。上限 idWaitMs）。
+   * 最初の turn が始まっていなければ会話が無いので待たない。待っても来なければ、そのまま進む（直近の会話に戻る）。
+   */
+  const awaitConversationId = async (name: string, agent: string | undefined): Promise<string | undefined> => {
+    const known = supervisor.status(name).conversationId;
+    if (known) return known;
+    if (agentAvailability(agentOf(agent)).capabilities?.conversationId !== "agent-assigned") return undefined;
+    if (supervisor.noticeProbe?.(name)?.firstTurnStarted !== true) return undefined;
+    const end = Date.now() + idWaitMs;
+    while (Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 50));
+      const id = supervisor.status(name).conversationId;
+      if (id) return id;
+    }
+    log(`会話の id が分からないまま進む（${idWaitMs} ms 待った）: ${name}`);
+    return undefined;
+  };
   /** この版の center が使えないエージェントの session の記録（起こさない・消さない。一覧には出す）。mainFile = sessions.json にあった物（保存の時はそこへ戻す）。 */
   const foreign = new Map<string, SavedSession>();
   const foreignInMain = new Set<string>();
@@ -1086,7 +1109,7 @@ export function createSessionManager(opts: {
         // 眠ったまま付け替えるのは claude 以外（0.1.81 の claude は、改名で起きて元の会話で起動し直す。その動きは変えない）
         const keepSleep = wasSleeping && !isDefaultAgent(rec.agent);
         // 起きている session は前の会話の続き（codex は会話の id を渡す）。眠っている session は眠ったまま、引継ぎの参照も持ち越す（起こすと渡る）
-        const liveConversationId = wasSleeping ? undefined : supervisor.status(name).conversationId;
+        const liveConversationId = wasSleeping ? undefined : await awaitConversationId(name, rec.agent);
         const newRec: SavedSession = { ...rec, name: newName, path: newPath };
         if (liveConversationId) newRec.conversationId = liveConversationId;
         // 引継ぎの置き場の鍵は、書いた時の名前（改名しても起こす時に取り出せるよう、元の名前を控える）
@@ -1155,6 +1178,10 @@ export function createSessionManager(opts: {
             } catch (e) {
               log(`改名したが、承認の台帳の件を付け替えられない: ${name} -> ${newName} ${e instanceof Error ? e.message : String(e)}`);
             }
+          }
+          if (renaming) {
+            renamedTo.set(name, newName);
+            setTimeout(() => renamedTo.delete(name), 10_000).unref?.();
           }
           log(`session 更新: ${name} -> ${newName} (${oldRec.path} -> ${newPath}${doMove ? ", フォルダ移動" : ""})`);
           return updated;
@@ -1244,6 +1271,11 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         if (rec.sleeping === true && supervisor.status(name).state === "stopped") return info(supervisor.status(name));
+        // 会話の id が未着のまま止めると、起こす時に直近の会話へ戻る。先に待って記録に入れる
+        if (rec.sleeping !== true) {
+          const id = await awaitConversationId(name, rec.agent);
+          if (id && rec.conversationId !== id) rec.conversationId = id;
+        }
         // 先にフラグと引継ぎの参照を保存する（止めている途中で center が落ちても、次の起動で眠ったまま復帰し、起こす時に引継ぎを取り出せる）
         // 引継ぎ無しの眠りは、前の（渡し終えていない）参照を引き継がない
         const prevHandoff = rec.sleepHandoff;
@@ -1401,6 +1433,7 @@ export function createSessionManager(opts: {
 
     noteConversation: (name, conversationId) =>
       serial(async () => {
+        if (!saved.has(name) && renamedTo.has(name)) name = renamedTo.get(name) as string;
         const rec = saved.get(name);
         if (!rec || rec.conversationId === conversationId) return;
         if (agentAvailability(agentOf(rec.agent)).capabilities?.conversationId !== "agent-assigned") return;

@@ -189,6 +189,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       return approvals.sessionRemoved(name);
     },
     onRenamed: async (from, to) => {
+      // 古い名前の依頼・申告の印は、改名で止めた session のもの。残すと、その名前を使う次の session が「途中」と断られ続ける
+      resession.forget(from);
       await standIn.onRenamed(from, to);
       return approvals.sessionRenamed(from, to);
     },
@@ -284,7 +286,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     core,
     startupPending: (name) => startupInput.pending(name),
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
-    notify: (name, text) => standIn.notify(name, text, { transient: true }),
+    notify: (name, text, o) => standIn.notify(name, text, { transient: true, ...o }),
     notifySleepFailed: (name, detail) => events.publish({ reason: "sleepFailed", name, detail }),
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
     dir: join(stateDir, "handoffs"),
