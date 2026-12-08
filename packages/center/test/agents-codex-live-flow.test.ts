@@ -227,14 +227,17 @@ test("live-b. 計画の選択の表示中に messenger の message: その turn 
     await until(() => r.state("lb")?.activity === "needs-input", "計画の選択");
     await refused(r.resession.requestSleep("lb", ack));
     r.standIn.deliverAwake("lb", { from_name: "o-cap", text: "hello" });
-    await until(() => r.standIn.delivery.pendingCount("lb") === 0, "知らせが渡る");
-    await sleep(1500); // その turn が終わる
+    // 新しい受け渡しは、待機中でない（選択の表示中）間は渡さずに預かる
+    await sleep(1500);
+    assert.equal(r.standIn.delivery.pendingCount("lb"), 1, "選択の表示中は預かったまま");
     assert.equal(r.state("lb")?.activity, "needs-input", "選択は決まらない（計画の選択が残る）");
     await refused(r.resession.requestSleep("lb", ack));
     assert.ok(!r.stdin().includes("\r"), "選択を決める Enter が端末に書かれていない");
     // 利用者が答えた（計画の実行）
     queueDirect(dir, r.supervisor.status("lb").conversationId!, "Implement the plan.");
     await until(() => r.state("lb")?.activity === "idle", "答えた後は待機中", 15_000);
+    await until(() => r.standIn.delivery.pendingCount("lb") === 0, "待機中になってから知らせが渡る", 20_000);
+    await until(() => r.state("lb")?.activity === "idle", "知らせの turn が終わる", 20_000);
     const req = await r.resession.requestSleep("lb", ack);
     assert.equal(req.pending, true);
   } finally {
