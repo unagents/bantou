@@ -10,9 +10,10 @@ import { SESSION_INSTRUCTIONS_MAX } from "../src/config.js";
 import { MAX_ARG_BYTES_LINUX } from "../src/startup-prompt.js";
 import { createMcpSource } from "../src/mcp-source.js";
 import type { LaunchInput } from "../src/agents/types.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const work = mkdtempSync(join(here, ".work-review-"));
+const work = mkdtempSync(join(testTmp(), ".work-review-"));
 after(() => rmSync(work, { recursive: true, force: true }));
 
 describe("mcp-source: agent-sessions.json の状態と claude の session", () => {

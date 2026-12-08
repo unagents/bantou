@@ -7,6 +7,7 @@ import { createSleepGate } from "../src/sleep-gate.js";
 import { createStandInBridge } from "../src/stand-in-bridge.js";
 import { createApprovalNotifier } from "../src/approval-notify.js";
 import type { LinkClient, LinkInbound } from "../src/server-link.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const home: AgentHome = { id: "default", env: { CODEX_HOME: "/h" }, dir: "/h" };
 const flush = () => new Promise((r) => setTimeout(r, 15));
@@ -314,7 +315,7 @@ test("7: 預かった message は状態 dir に 0600 の file で残り、center
   const { mkdtempSync, readdirSync, statSync, rmSync } = await import("node:fs");
   const { join } = await import("node:path");
   const { createNoticeStore } = await import("../src/notice-store.js");
-  const dir = mkdtempSync(join(process.cwd(), "tmp-notices-"));
+  const dir = mkdtempSync(join(testTmp(), "tmp-notices-"));
   try {
     const store = createNoticeStore(join(dir, "pending"), () => {});
     const files = (): string[] => readdirSync(join(dir, "pending")).filter((f) => f.endsWith(".json"));

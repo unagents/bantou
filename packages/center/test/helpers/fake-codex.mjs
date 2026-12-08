@@ -88,7 +88,7 @@ if (argv[0] === "queue") {
   process.exit(code);
 }
 const rec = process.env.FAKE_CODEX_RECORD;
-if (rec) writeFileSync(rec, JSON.stringify({ argv, env: process.env, cwd: process.cwd(), pid: process.pid }));
+if (rec) writeFileSync(rec, JSON.stringify({ argv, env: Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("BANTOU_"))), cwd: process.cwd(), pid: process.pid }));
 
 // `-c mcp_servers.<名>={url="…",bearer_token_env_var="…",env_http_headers={"H"="E"}}` を読んで、実際に接続する
 const str = '"((?:[^"\\\\]|\\\\.)*)"';

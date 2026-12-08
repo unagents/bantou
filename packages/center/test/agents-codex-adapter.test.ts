@@ -12,8 +12,9 @@ import { codexCanResume } from "../src/agents/codex/resume.js";
 import type { AgentEvent, InteractiveAgentAdapter, LaunchInput, NoticeSession } from "../src/agents/types.js";
 import type { SessionActivity } from "../src/session-activity.js";
 import { loadScene, replay, sceneNames } from "./helpers/codex-replay.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
-const work = mkdtempSync(join(process.cwd(), "tmp-adapter-"));
+const work = mkdtempSync(join(testTmp(), "tmp-adapter-"));
 test.after(() => rmSync(work, { recursive: true, force: true }));
 const fake = fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url));
 const host = { hookUrl: () => null, log: () => {} };

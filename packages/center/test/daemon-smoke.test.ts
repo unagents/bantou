@@ -15,11 +15,12 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const TOKEN = "smoke-test-token-0123456789";
-const work = mkdtempSync(join(process.cwd(), "tmp-smoke-"));
+const work = mkdtempSync(join(testTmp(), "tmp-smoke-"));
 const pids = new Set<number>();
 after(() => {
   for (const p of pids) {

@@ -13,12 +13,13 @@ import { parseCodexVersion, resolveCodex, versionAtLeast, type CodexResolveDeps 
 import { tomlString } from "../src/agents/codex/toml.js";
 import type { LaunchInput } from "../src/agents/types.js";
 import { expectGolden } from "./helpers/golden.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 let work: string;
 let fake: string;
 before(() => {
-  work = mkdtempSync(join(here, ".work-codex-"));
+  work = mkdtempSync(join(testTmp(), ".work-codex-"));
   fake = join(work, "codex");
   copyFileSync(join(here, "helpers", "fake-codex.mjs"), fake);
   chmodSync(fake, 0o755);

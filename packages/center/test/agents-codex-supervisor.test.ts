@@ -19,6 +19,7 @@ import { createCore } from "../src/core.js";
 import { createInputLock } from "../src/input-lock.js";
 import { createRemoteControlSupervisor, type RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, what: string, ms = 20_000): Promise<void> {
@@ -29,7 +30,7 @@ async function until(fn: () => boolean, what: string, ms = 20_000): Promise<void
   }
 }
 
-const work = mkdtempSync(join(process.cwd(), "tmp-sup-"));
+const work = mkdtempSync(join(testTmp(), "tmp-sup-"));
 test.after(() => process.env.SUP_DEBUG || rmSync(work, { recursive: true, force: true }));
 const fake = join(work, "fake-codex.mjs");
 copyFileSync(fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url)), fake);

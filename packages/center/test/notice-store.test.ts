@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createNoticeStore } from "../src/notice-store.js";
 import { createNoticeDelivery } from "../src/notice-delivery.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const here = join(process.cwd(), "test");
 
 test("壊れた file があっても読めて、他の session の分は失われない", () => {
-  const dir = mkdtempSync(join(here, ".store-"));
+  const dir = mkdtempSync(join(testTmp(), ".store-"));
   try {
     const logs: string[] = [];
     const st = createNoticeStore(dir, (m: string) => void logs.push(m));

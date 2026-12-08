@@ -6,3 +6,6 @@ node_modules
 # test が作る一時物
 packages/center/.test-tmp/
 reports/*.png
+packages/center/tmp-*/
+/.old-src-tmp/
+*.test-tmp/

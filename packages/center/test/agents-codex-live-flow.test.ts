@@ -28,6 +28,7 @@ import { SLEEP_REFUSED_PREFIX } from "../src/resession.js";
 import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { createJsonListStore } from "../src/store.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 async function until(fn: () => boolean, what: string, ms = 20_000): Promise<void> {
@@ -37,7 +38,7 @@ async function until(fn: () => boolean, what: string, ms = 20_000): Promise<void
     await sleep(20);
   }
 }
-const work = mkdtempSync(join(process.cwd(), "tmp-flow-"));
+const work = mkdtempSync(join(testTmp(), "tmp-flow-"));
 test.after(() => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 const fake = join(work, "fake-codex.mjs");
 copyFileSync(fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url)), fake);

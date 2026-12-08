@@ -12,8 +12,9 @@ import { parseConfig, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
-const work = mkdtempSync(join(process.cwd(), "tmp-review-"));
+const work = mkdtempSync(join(testTmp(), "tmp-review-"));
 test.after(() => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 mkdirSync(join(work, "bin"));
 writeFileSync(join(work, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n');

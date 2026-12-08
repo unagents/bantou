@@ -12,11 +12,12 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { startFakeMemory, type FakeMemory } from "./helpers/fake-memory.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const TOKEN = "smoke-test-token-0123456789";
-const work = mkdtempSync(join(process.cwd(), "tmp-smoke-sleep-"));
+const work = mkdtempSync(join(testTmp(), "tmp-smoke-sleep-"));
 const pids = new Set<number>();
 after(() => {
   for (const p of pids) {

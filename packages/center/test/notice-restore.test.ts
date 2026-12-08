@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { PendingRecord } from "../src/notice-delivery.js";
 import type { NoticeStore } from "../src/notice-store.js";
 import { createStandInBridge } from "../src/stand-in-bridge.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 // 書き換えた理由: 預かりの file の形が records（held / handed）になり、読み戻しが session の復帰の後（restoreStored）になったため。
 const flush = () => new Promise((r) => setTimeout(r, 15));
@@ -76,7 +77,7 @@ test("前の形の file（texts だけ）も読める", async () => {
   const { createNoticeStore } = await import("../src/notice-store.js");
   const { mkdtempSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(process.cwd(), "pn-"));
+  const dir = mkdtempSync(join(testTmp(), "pn-"));
   try {
     writeFileSync(join(dir, "a.json"), JSON.stringify({ session: "a", texts: ["old"] }));
     const st = createNoticeStore(dir, () => {});

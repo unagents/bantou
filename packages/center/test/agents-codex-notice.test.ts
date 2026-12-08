@@ -13,10 +13,11 @@ import type { LinkClient, LinkInbound } from "../src/server-link.js";
 import { registerSessionTools } from "../src/tools.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CLAUDE_CAPABILITIES } from "../src/agents/registry.js";
+import { testTmp } from "./helpers/test-tmp.js";
 
 const fake = fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url));
 const home: AgentHome = { id: "default", env: { CODEX_HOME: "/h" }, dir: "/h" };
-const work = mkdtempSync(join(process.cwd(), "tmp-notice-"));
+const work = mkdtempSync(join(testTmp(), "tmp-notice-"));
 test.after(() => rmSync(work, { recursive: true, force: true }));
 
 /** 偽の端末と偽の記録の読み手を持つ session。 */
