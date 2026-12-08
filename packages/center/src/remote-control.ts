@@ -15,7 +15,7 @@ import type { Logger } from "./log.js";
 import type { Core } from "./core.js";
 import type { SessionTokens } from "./session-auth.js";
 import { BANTOU_SERVER_KEY, buildWrapperPrefix, DEFAULT_COLS, DEFAULT_ROWS, encodeInput, encodeResize, encodeStop, parseWrapperLine, resolveWrapperPath, MEMORY_SERVER_KEY } from "./wrapper.js";
-import type { StartupOutcome } from "./startup-input.js";
+import { startupStallReason, type StartupOutcome } from "./startup-input.js";
 import type { ReferencePlugins } from "./agents/registry.js";
 import { MCP_KEY_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
@@ -40,6 +40,8 @@ export interface StartupStall {
   at: string;
   /** 部品が screen-block を出していた時のその種類。 */
   block?: string;
+  /** 印の原因。screen = 確認の画面の文に当たった、timeout = 上限の時間が過ぎた（断る理由の文が違う）。 */
+  cause: "screen" | "timeout";
 }
 
 /**
@@ -163,6 +165,8 @@ export interface RemoteControlSupervisor {
    * claude は使わない（画面の読み取りが先に決める。hook の ready は state を変えない）。
    */
   markReady(project: string, via: ReadyVia): void;
+  /** hook など、本体の外から来た event を見る（指示が記録に出た・turn が始まった = 起動の途中の印を消す）。 */
+  noteEvents(project: string, events: readonly AgentEvent[]): void;
   /** 部品が screen-block を出した事を控える（準備完了が来ない時の印に、その種類を入れる）。 */
   noteScreenBlock(project: string, kind: string): void;
   /**
@@ -233,6 +237,8 @@ interface Entry {
   stop?: StopStrategy;
   /** 今の起動の準備完了の口（起動していなければ null）。 */
   markReady: ((via: ReadyVia) => void) | null;
+  /** 今の起動の進み具合の読み取り口（起動していなければ null）。 */
+  progress: ((events: readonly AgentEvent[]) => void) | null;
   /** 今の起動で部品が出した screen-block の種類。 */
   screenBlock: string | null;
   /** 起動の組み立て（部品の await）の最中の世代。0 = 最中でない。この間も「起動している」と見なし、二重の起動を避ける。 */
@@ -313,6 +319,8 @@ export function createRemoteControlSupervisor(opts: {
   serversOf?: (name: string) => string[] | undefined;
   /** 認証状態（auth / loginUrl / loginError）が変わった時の通知。 */
   onAuthChange?: (project: string, status: RcStatus) => void;
+  /** 「起動の途中で止まった」印が付いた・消えた（add-startup-waiting-status）。 */
+  onStartupStallChange?: (project: string, status: RcStatus) => void;
   /**
    * 起動直後の入力の停止（input-lock）。claude の終了・error・停止・削除・login が要る状態・起動の指示が送られた（released）・
    * 信頼の確認・参照フォルダの確認の画面が出た（trust）で解く。--continue の失敗で素の起動へ切り替える時と、指示が書かれる前に終わって
@@ -401,6 +409,7 @@ export function createRemoteControlSupervisor(opts: {
       liveStop: undefined,
       livePty: false,
       markReady: null,
+      progress: null,
       screenBlock: null,
       pendingGen: 0,
       prompt: null,
@@ -707,13 +716,30 @@ export function createRemoteControlSupervisor(opts: {
     e.exited = new Promise<void>((r) => (resolveExited = r));
 
     let stallTimer: NodeJS.Timeout | null = null;
+    /** この起動で「起動の途中で止まった」印を付けた事があるか（付いた起動に限り、指示・turn を準備完了として扱う）。 */
+    let stallSeen = false;
+    let promptDeliveredSeen = false;
+    let hookTurnSeen = false;
+    const clearStall = (): void => {
+      if (e.gen !== gen || !e.status.startupStall) return;
+      delete e.status.startupStall;
+      opts.onStartupStallChange?.(name, snapshot(e));
+    };
+    /** 印を付ける（準備完了前だけ。確認の画面に当たった時はすぐ、そうでなければ上限の時間が過ぎた時）。 */
+    const setStall = (why: string, cause: "screen" | "timeout"): void => {
+      if (e.gen !== gen || e.child === null || e.status.ready || e.status.startupStall) return;
+      stallSeen = true;
+      e.status.startupStall = { at: new Date().toISOString(), cause, ...(e.screenBlock ? { block: e.screenBlock } : {}) };
+      log(`起動の途中で止まっている（${why}）: project=${name}${e.screenBlock ? ` block=${e.screenBlock}` : ""}`);
+      opts.onStartupStallChange?.(name, snapshot(e));
+    };
     /** 準備完了にする。state が starting の時だけ connected にする（外から見える変化はここだけ）。 */
     const markReady = (via: ReadyVia): void => {
       if (e.gen !== gen) return;
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = null;
       e.status.ready = true;
-      delete e.status.startupStall;
+      clearStall();
       connectedSeen = true;
       if (e.status.state === "starting") {
         e.status.state = "connected";
@@ -721,12 +747,26 @@ export function createRemoteControlSupervisor(opts: {
       }
     };
     e.markReady = markReady;
-    // 遠隔の URL を持つ部品（claude）は従来どおり印も log も出さない（0.1.81 と同じ）。印は、準備完了を event でしか知れない部品の物
-    if (!adapter.capabilities.remoteUrl) stallTimer = setTimeout(() => {
+    // 指示が記録に出た・turn が始まった: 印の付いた起動に限り、準備完了として扱う（遠隔の URL は後から来た時に足す）。印が無い起動の表示の順番は変えない
+    e.progress = (evs) => {
+      if (e.gen !== gen) return;
+      for (const ev of evs) {
+        if (ev.type === "prompt-delivered") promptDeliveredSeen = true;
+        if (ev.type === "turn-started") hookTurnSeen = true;
+        if ((ev.type === "prompt-delivered" || ev.type === "turn-started") && stallSeen && !e.status.ready) markReady("event");
+      }
+    };
+    stallTimer = setTimeout(() => {
       stallTimer = null;
       if (e.gen !== gen || e.status.ready || e.status.state !== "starting" || e.child === null) return;
-      e.status.startupStall = { at: new Date().toISOString(), ...(e.screenBlock ? { block: e.screenBlock } : {}) };
-      log(`起動の途中で止まっている（準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない）: project=${name}${e.screenBlock ? ` block=${e.screenBlock}` : ""}`);
+      // login が要る状態は今の表示のまま。指示の記録・turn の開始が在れば動いている
+      if (adapter.capabilities.remoteUrl && e.status.auth !== "ok") return;
+      // 遠隔の URL が来ないまま、指示の記録・turn の開始が在る（動いている）: 「起動中」から抜ける（URL は後から足される）。印は付けない
+      if (adapter.capabilities.remoteUrl && (e.firstTurnStarted || hookTurnSeen || promptDeliveredSeen)) {
+        markReady("event");
+        return;
+      }
+      setStall(`準備完了が ${(opts.readyTimeoutMs ?? READY_TIMEOUT_MS) / 1000} 秒来ない`, "timeout");
     }, opts.readyTimeoutMs ?? READY_TIMEOUT_MS);
     stallTimer?.unref();
     /** 直近の非空行（stdout / stderr）。接続前に終了した時の原因表示に使う（例: Workspace not trusted）。 */
@@ -767,9 +807,11 @@ export function createRemoteControlSupervisor(opts: {
             break;
           case "screen-block":
             e.screenBlock = ev.kind;
+            // 指示の記録・turn が出た後の同じ文（会話の中）では印を付けない
+            if (!promptDeliveredSeen && !hookTurnSeen && !e.firstTurnStarted) setStall("確認の画面", "screen");
             // 起動してから接続するか指示が送られるまでの間だけ見る（会話の中の同じ文で反応しない）
             if (promptPending() && !connectedSeen) {
-              if (!setupScreenSeen) log(`利用者の返事を待つ画面で止まっている（フォルダの確認）: project=${name}`);
+              if (!setupScreenSeen) log(`利用者の返事を待つ画面で止まっている（確認の画面）: project=${name}`);
               setupScreenSeen = true;
               opts.inputLock?.unlock(name, "trust");
             }
@@ -804,6 +846,7 @@ export function createRemoteControlSupervisor(opts: {
             forward.push(ev);
         }
       }
+      e.progress?.(events);
       if (forward.length) opts.onAgentEvents?.(name, forward);
     };
     const feed = (text: string, raw: Buffer): void => onAgentEvents(screen.feed({ raw, text }, Date.now()), "screen");
@@ -905,8 +948,10 @@ export function createRemoteControlSupervisor(opts: {
       if (stallTimer) clearTimeout(stallTimer);
       stallTimer = null;
       if (e.gen === gen) {
+        clearStall();
         e.child = null;
         e.markReady = null;
+        e.progress = null;
         e.status.pid = null;
         if (wd) {
           wd.core.detach(name);
@@ -1165,6 +1210,7 @@ export function createRemoteControlSupervisor(opts: {
     status: (name) => snapshot(get(name)),
     list: () => [...entries.values()].map(snapshot),
     markReady: (name, via) => entries.get(name)?.markReady?.(via),
+    noteEvents: (name, evs) => entries.get(name)?.progress?.(evs),
     noteScreenBlock: (name, kind) => {
       const e = entries.get(name);
       if (e && e.child) e.screenBlock = kind;
@@ -1174,6 +1220,9 @@ export function createRemoteControlSupervisor(opts: {
         const e = entries.get(name);
         const adapter = e ? adapterOf(e.agent) : undefined;
         const core = opts.wrapper?.core;
+        // 確認の画面で止まっている間は、端末へ何も書かない（画面の既定の選択を選んでしまう）。時間では外れない
+        if (e?.status.startupStall) return { queued: false, reason: startupStallReason(e.status.startupStall) };
+
         if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
         const configEnv = { ...rc.env, ...e.project.env };
         const signals = e.signals;

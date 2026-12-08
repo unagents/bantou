@@ -82,6 +82,11 @@ test("session_brief: 1 行は件数だけ。本文・path・URL・error の文�
   assert.equal(buildSessionBrief([info("alpha"), info("beta")], "main", NOW, { session: "beta" }).sessions.length, 1);
 });
 
+test("1.5 (add-startup-waiting-status): 起動の途中で止まった session の行は needs-input（起動中）。時刻の分が付く", () => {
+  const r = buildSessionBrief([info("alpha", { state: "starting", activity: "needs-input", activityAt: new Date(NOW - 3 * 60_000).toISOString(), startupStalled: true })], "main", NOW);
+  assert.match(r.sessions[0]!.line, /^alpha \| 起動中 \| needs-input 3 分 \| /);
+});
+
 test("道具の説明: session_brief の説明に、出ない自分の行の警告を書かない（owner は渡さない）", async () => {
   const h = await startCoordinatorHttp({ port: 0, key: "k".repeat(40), backend: { sessions: async () => [], createSession: async () => ({ name: "x", state: "" }), sleepSession: async (n) => ({ name: n, state: "stopped", sleeping: true, accepted: true, pending: false }) } });
   try {
