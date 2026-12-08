@@ -537,6 +537,14 @@ export function createRemoteControlSupervisor(opts: {
     const configEnv = { ...rc.env, ...e.project.env };
     e.pendingGen = gen;
     // 続きの起動の前に部品へ確かめる。会話の記録が無ければ、起動を失敗にせず新しい会話にする
+    let resumeNote = "";
+    // 会話の id が分からない部品（codex）は、`resume --last` で起こさない（同じ作業 dir の別の会話を取り違える）。新しい会話で起こし、戻れなかった事を残す
+    if (useContinue && wd && adapter.capabilities.conversationId === "agent-assigned" && !e.conversationId) {
+      log(`${wordingFor(e.agent).continueWord} で復帰できず（会話の id が不明）、素の起動へ fallback: project=${name}`);
+      resumeNote = `${wordingFor(e.agent).continueWord} で復帰できなかった（会話の id が不明）。新しい会話で起動した`;
+      useContinue = false;
+      fallback = false;
+    }
     if (useContinue && wd && !(await adapter.canResume({ cwd: e.project.path, home: adapter.defaultHome({ ...process.env, ...configEnv }), ...(e.conversationId ? { conversationId: e.conversationId } : {}) }))) {
       log(`続きの起動の会話が無い。新しい会話で起動: project=${name}`);
       useContinue = false;
@@ -652,6 +660,7 @@ export function createRemoteControlSupervisor(opts: {
       ...(e.wrapper && plan.instructionLabels ? { systemInstructions: plan.instructionLabels } : {}),
     };
     delete e.status.lastError;
+    if (resumeNote) e.status.lastError = resumeNote;
     e.status.ready = false;
     delete e.status.startupStall;
     e.screenBlock = null;
