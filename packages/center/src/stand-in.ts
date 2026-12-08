@@ -16,6 +16,7 @@ import { brokerOptions, type LinkClient, type LinkInbound, type LinkPeer } from 
 import type { Logger } from "./log.js";
 import { selfCommand } from "./status-line.js";
 import type { NoticeStore } from "./notice-store.js";
+import { messengerRecordId, type StoredRecord } from "./sleep-gate.js";
 
 export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name> [--broker-url <url>] [--spool-dir <dir>]";
 
@@ -122,12 +123,16 @@ export function adoptAwakeSpools(o: {
 }): void {
   const targets = o.sessions.filter((s) => !s.sleeping && !s.standIn);
   if (targets.length === 0) return;
-  const stored = new Map(o.store.loadAll().map((r) => [r.session, r.records]));
+  const stored = new Map(o.store.loadAll().map((r) => [r.session, r.records as StoredRecord[]]));
   for (const s of targets) {
     const dir = standInSpoolDir(o.root, o.peerName(s.name));
     const found = spoolRead(dir, o.log);
     if (found.length === 0) continue;
-    o.store.save(s.name, [...(stored.get(s.name) ?? []), ...found.map((r) => ({ text: o.format(r.message), status: "held" as const }))]);
+    // 控えの id を引き継ぐ。移した後、控えを消す前に落ちた物（同じ id が預かりに在る）は 2 度移さない
+    const have = stored.get(s.name) ?? [];
+    const ids = new Set(have.map((r) => r.id).filter((i): i is string => typeof i === "string"));
+    const add = found.filter((r) => !ids.has(messengerRecordId(r.id))).map((r): StoredRecord => ({ text: o.format(r.message), status: "held", id: messengerRecordId(r.id) }));
+    if (add.length > 0) o.store.save(s.name, [...have, ...add]);
     for (const r of found) spoolRemove(dir, r.id);
     o.log(`身代わりの控えに残っていた message を預かりへ移す: session=${s.name} 件数=${found.length}`);
   }
@@ -345,8 +350,10 @@ export function createProcessStandInClient(
         return;
       }
       let ok = true;
+      // 控えの id（messenger の message の id）を付けて渡す（預かりの id として引き継ぎ、受け直した物を 2 度預からない）
+      const mm = id !== undefined ? ({ ...m, id } as LinkInbound) : m;
       for (const h of handlers)
-        await Promise.resolve(h(m)).catch((e) => {
+        await Promise.resolve(h(mm)).catch((e) => {
           ok = false;
           log(`身代わり peer の受信処理が失敗: ${e instanceof Error ? e.message : String(e)}`);
         });

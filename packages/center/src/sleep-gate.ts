@@ -8,7 +8,17 @@
  */
 import type { LinkClient, LinkInbound, PeerMark, TakenMessage } from "./server-link.js";
 import type { Logger } from "./log.js";
+import { randomUUID } from "node:crypto";
 import type { NoticeStore } from "./notice-store.js";
+import type { PendingRecord } from "./notice-delivery.js";
+
+/**
+ * 預かりの file（pending-sleep-messages）の 1 件。0.1.82 の形（text・status）に id を足した物（0.1.82 の code は id を読まずに本文を渡す）。
+ * id: messenger の message の id が在れば "m:<id>"、無ければ center が振った "c:<uuid>"。0.1.82 が書いた物には無い。
+ */
+export type StoredRecord = PendingRecord & { id?: string };
+/** messenger の message の id から、預かりの id を作る（身代わりの控え・止める時の引き取りと同じ形）。 */
+export const messengerRecordId = (id: number): string => `m:${id}`;
 
 export interface SleepGate {
   /**
@@ -125,6 +135,21 @@ export function createSleepGate(opts: {
   const textOf = (m: LinkInbound): string => restoredText.get(m) ?? sleepMessageText(m);
 
   /**
+   * 預かりの 1 件ごとの id（file に残す。突き合わせと重複除きはこれだけで行う）。
+   * messenger の message の id が在ればそれ（"m:<id>"。止める時の引き取り・身代わりが受けた物・身代わりの控えで同じ）、無ければ center が振る（"c:<uuid>"）。
+   */
+  const ids = new WeakMap<LinkInbound, string>();
+  const idOf = (m: LinkInbound): string => {
+    let id = ids.get(m);
+    if (id) return id;
+    const n = (m as { msgId?: unknown }).msgId ?? (m as { id?: unknown }).id;
+    id = typeof n === "number" ? messengerRecordId(n) : `c:${randomUUID()}`;
+    ids.set(m, id);
+    return id;
+  };
+  const findById = (name: string, id: string): LinkInbound | undefined => (unsent.get(name) ?? []).find((m) => idOf(m) === id);
+
+  /**
    * 渡している途中の物（deliverAll の中か、起こす途中の身代わりの pending に在る）。準備完了の受け渡し（onReady）・deliverKept はこれを除く（同じ物を 2 度渡さない）。
    * 渡せずに諦めた物・捨てた pending は外す（file に残り、次の準備完了で渡る）。
    */
@@ -141,49 +166,68 @@ export function createSleepGate(opts: {
   let restoring = opts.restoring === true && opts.store !== undefined;
   /** 復元の前に来た準備完了の名前（復元の後に 1 回処理する）。 */
   const readyBeforeRestore = new Set<string>();
-  /** session ごとの、file から読んだ・file に書いた文（まだ読んでいない物を見分ける）。 */
-  const fileSeen = new Map<string, string[]>();
+  /** session ごとの、file から読んだ・file に書いた物の id（まだ読んでいない物を見分ける）。 */
+  const fileSeen = new Map<string, Set<string>>();
   /**
    * file に在ってまだ読んでいない物を unsent に合わせる。memory に在る物だけで file を置き換える前に、必ずこれを通す（この 1 か所）。
    * 復元の前は毎回 file を読み直す（他の道が書き足しうる）。復元の後は、まだ読んでいない名前だけ読む。
+   * 突き合わせは id だけ。id の無い物（0.1.82 が書いた file）は 1 件ずつ別の id を振り、file に書き戻す（本文が同じでもまとめない）。
    */
   const absorb = (name: string, force = false): void => {
     if (!opts.store) return;
     if (!force && !restoring && fileSeen.has(name)) return;
-    let records: { text: string }[] = [];
+    let records: StoredRecord[] = [];
     try {
       records = opts.store.loadAll().find((r) => r.session === name)?.records ?? [];
     } catch {
       records = [];
     }
-    const seen = [...(fileSeen.get(name) ?? [])];
+    const seen = fileSeen.get(name) ?? new Set<string>();
+    const known = new Set((unsent.get(name) ?? []).map(idOf));
     const added: LinkInbound[] = [];
+    let legacy = false;
+    const now = new Set<string>();
     for (const rec of records) {
-      const i = seen.indexOf(rec.text);
-      if (i >= 0) {
-        seen.splice(i, 1);
-        continue;
+      let id = typeof rec.id === "string" && rec.id.length > 0 ? rec.id : "";
+      if (!id) {
+        id = `c:${randomUUID()}`;
+        legacy = true;
       }
+      if (now.has(id)) continue;
+      now.add(id);
+      if (seen.has(id) || known.has(id)) continue;
       const m: LinkInbound = { from_name: "", text: rec.text };
       restoredText.set(m, rec.text);
+      ids.set(m, id);
       added.push(m);
     }
-    fileSeen.set(name, records.map((r) => r.text));
+    fileSeen.set(name, now);
     if (added.length > 0) unsent.set(name, [...added, ...(unsent.get(name) ?? [])]);
+    // id の無い物に振った id を file に残す（次に読んだ時に、同じ物を別の物として読み直さない）
+    if (legacy) writeUnsent(name);
+  };
+  const writeUnsent = (name: string): void => {
+    if (!opts.store) return;
+    const list = unsent.get(name) ?? [];
+    if (list.length === 0) unsent.delete(name);
+    opts.store.save(name, list.map((m): StoredRecord => ({ text: textOf(m), status: "held", id: idOf(m) })));
+    fileSeen.set(name, new Set(list.map(idOf)));
   };
   const saveUnsent = (name: string): void => {
     if (!opts.store) return;
     absorb(name);
-    const list = unsent.get(name) ?? [];
-    if (list.length === 0) unsent.delete(name);
-    opts.store.save(name, list.map((m) => ({ text: textOf(m), status: "held" as const })));
-    fileSeen.set(name, list.map(textOf));
+    writeUnsent(name);
   };
-  const keep = (name: string, m: LinkInbound): void => {
+  /** 預かりに足す（file に残す）。同じ id の物が既に在れば足さず、在る方を返す。 */
+  const keep = (name: string, m: LinkInbound): LinkInbound => {
+    absorb(name);
+    const had = findById(name, idOf(m));
+    if (had) return had;
     const list = unsent.get(name) ?? [];
     list.push(m);
     unsent.set(name, list);
     saveUnsent(name); // 起こす前に残す
+    return m;
   };
   const settled = (name: string, m: LinkInbound): void => {
     const list = unsent.get(name);
@@ -285,15 +329,18 @@ export function createSleepGate(opts: {
       return;
     }
     if (slot.waking) {
-      slot.pending.push(m);
-      claim([m]);
-      keep(slot.name, m);
+      // 同じ id の物が預かりに在れば足さない（控えから受け直した物など）。渡している途中でなければ、在る方を渡す
+      const k = keep(slot.name, m);
+      if (claimed.has(k)) return;
+      slot.pending.push(k);
+      claim([k]);
       return;
     }
     if (slot.gone) return;
-    slot.pending.push(m);
-    claim([m]);
-    keep(slot.name, m);
+    const k = keep(slot.name, m);
+    if (claimed.has(k)) return;
+    slot.pending.push(k);
+    claim([k]);
     log(`スリープ中の session 宛の message を受けた。起こす: session=${slot.name} from=${m.from_name}`);
     kick(slot);
   };
@@ -377,7 +424,7 @@ export function createSleepGate(opts: {
     for (const r of opts.store.loadAll()) {
       if (known && !known.has(r.session)) {
         opts.store.save(r.session, []);
-        fileSeen.set(r.session, []);
+        fileSeen.set(r.session, new Set());
         unsent.delete(r.session);
         log(`眠っている間に届いた message の file の session が無い（渡さずに消す）`);
         continue;
@@ -405,8 +452,11 @@ export function createSleepGate(opts: {
   };
   const gate: SleepGate = {
     async adopt(name, msgs, o) {
-      const list = fresh(name, msgs);
-      if (list.length === 0 || closed) return;
+      if (closed) return;
+      // file に同じ id の物が在れば足さない（起動し直しの後の引き取り直し）
+      absorb(name);
+      const list = fresh(name, msgs).filter((m) => !findById(name, idOf(m)));
+      if (list.length === 0) return;
       const cur = unsent.get(name) ?? [];
       cur.push(...list);
       unsent.set(name, cur);
@@ -416,9 +466,10 @@ export function createSleepGate(opts: {
       await gate.deliverKept(name, msgs, o?.mark ?? undefined);
     },
     async deliverKept(name, msgs, mark) {
-      const ids = new Set(msgs.map((m) => m.id));
-      // 既に渡し始めた物は除く（同じ message を 2 度渡さない）
-      const list = (unsent.get(name) ?? []).filter((m) => ids.has((m as { msgId?: number }).msgId ?? -1) && !claimed.has(m));
+      const want = new Set(msgs.map((m) => messengerRecordId(m.id)));
+      // 既に渡し始めた物は除く（同じ message を 2 度渡さない）。file から戻した同じ id の物も含める
+      absorb(name);
+      const list = (unsent.get(name) ?? []).filter((m) => want.has(idOf(m)) && !claimed.has(m));
       if (list.length === 0 || closed) return;
       claim(list);
       const slot = slots.get(name);
@@ -431,14 +482,14 @@ export function createSleepGate(opts: {
       void deliverAll(tmp, list, mark);
     },
     unadopt(name, msgs) {
-      const ids = new Set(msgs.map((m) => m.id));
+      const drop = new Set(msgs.map((m) => messengerRecordId(m.id)));
       const list = unsent.get(name);
       if (!list) return;
       unsent.set(
         name,
-        list.filter((m) => !ids.has((m as { msgId?: number }).msgId ?? -1)),
+        list.filter((m) => !drop.has(idOf(m))),
       );
-      for (const id of ids) seenIds.get(name)?.delete(id);
+      for (const m of msgs) seenIds.get(name)?.delete(m.id);
       saveUnsent(name);
     },
     sync(name, sleeping, o) {
@@ -496,13 +547,14 @@ export function createSleepGate(opts: {
       if (movedTo) for (const t of inflight) if (t.to === name) t.to = movedTo;
       if (opts.store && kept && kept.length > 0 && movedTo) {
         const to = unsent.get(movedTo) ?? [];
-        to.push(...kept);
+        const have = new Set(to.map(idOf));
+        to.push(...kept.filter((m) => !have.has(idOf(m))));
         unsent.set(movedTo, to);
         saveUnsent(movedTo);
       }
       if (opts.store && (kept || !movedTo)) {
         opts.store.save(name, []);
-        fileSeen.set(name, []);
+        fileSeen.set(name, new Set());
       }
       const cur = slots.get(name);
       if (!cur) return;
