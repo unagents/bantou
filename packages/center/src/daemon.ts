@@ -240,11 +240,19 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 起きている間の message は預かり、会話へ入れる（stand-in の session だけ。登録は persistent の時だけ）
     deliverAwake: (name, m) => standIn.deliverAwake(name, m),
     peerName: capSessionName,
+    store: createNoticeStore(join(stateDir, "pending-sleep-messages"), log),
+    sessionNames: () => {
+      try {
+        return sessions.list().map((s) => s.name);
+      } catch {
+        return undefined;
+      }
+    },
     log,
   });
   const infoOf = (name: string) => sessions.list().find((s) => s.name === name);
   const standIn = createStandInBridge({
-    gate: { sync: (n, sl, o) => sleepGate.sync(n, sl, o), drop: (n) => sleepGate.drop(n) },
+    gate: { sync: (n, sl, o) => sleepGate.sync(n, sl, o), drop: (n, to) => sleepGate.drop(n, to) },
     isStandIn: (name) => infoOf(name)?.capabilities?.messenger === "stand-in",
     isSleeping: (name) => infoOf(name)?.sleeping === true,
     stateOf: (name) => infoOf(name)?.activity ?? "unknown",
@@ -462,7 +470,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   void remotes.restore().catch((e: unknown) => log(`remote 記録の復元失敗: ${e instanceof Error ? e.message : String(e)}`));
   claudeUsage.start();
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）
-  void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored());
+  void sessions.restore().catch((e: unknown) => log(`session の復帰失敗: ${e instanceof Error ? e.message : String(e)}`)).then(() => standIn.restoreStored())
+    .then(() => sleepGate.restoreStored());
   for (const p of config.projects) {
     if (!p.autostart) continue;
     supervisor.start(p.name).catch((e: unknown) => {

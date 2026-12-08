@@ -8,6 +8,7 @@
  */
 import type { LinkClient, LinkInbound, PeerMark } from "./server-link.js";
 import type { Logger } from "./log.js";
+import type { NoticeStore } from "./notice-store.js";
 
 export interface SleepGate {
   /**
@@ -16,12 +17,20 @@ export interface SleepGate {
    * 呼び手は、本人の claude を起動する前に外す側の Promise を待つ（broker に同じ名前を重ねて登録しない）。投げない。
    */
   sync(name: string, sleeping: boolean, o?: { persistent?: boolean }): Promise<void>;
-  /** session が消えた・改名した: 身代わりを外して控えも消す（預かっていた message は捨てる）。外し終えるまで待つ。投げない。 */
-  drop(name: string): Promise<void>;
+  /**
+   * session が消えた・改名した: 身代わりを外して控えも消す。外し終えるまで待つ。投げない。
+   * 改名（movedTo）の時は、まだ渡していない message の file を新しい名前へ移す（消えた時は file も消す）。
+   */
+  drop(name: string, movedTo?: string): Promise<void>;
   /** persistent の身代わりから message を送る（送り手 = 身代わりの登録名 = その session の `<session>-cap`）。身代わりが無い・送れない時は投げる。 */
   send(name: string, to: string, text: string): Promise<void>;
   /** persistent の身代わりから見える peer（自分は除く）。身代わりが無い時は投げる。 */
   peers(name: string): Promise<{ name: string; hostname?: string; summary?: string }[]>;
+  /**
+   * center の起動の後: file に残っていた「眠っている間に届いた message」を、起こして渡す（渡した後は消す）。session の復帰が済んでから呼ぶ。
+   * 無い session の file は渡さずに消す。
+   */
+  restoreStored(): Promise<void>;
   /** 全部の身代わりを外す（center の終了）。 */
   close(): Promise<void>;
   /** 今身代わりを置いている（置こうとしている）session の名前。 */
@@ -71,6 +80,13 @@ export function createSleepGate(opts: {
   /** 起きた claude の peer を待つ間隔（既定 2 秒）と上限（既定 180 秒）。 */
   deliverIntervalMs?: number;
   deliverTimeoutMs?: number;
+  /**
+   * 眠っている claude 宛てに受けた message（まだ渡していない物）の置き場。受けた時、起こす前に file に残し、渡したら消す。
+   * center が起こしている途中で強制終了されても、起動の後に restoreStored で起こして渡せる。
+   */
+  store?: NoticeStore;
+  /** 今ある session の名前。読めなかった時は undefined（file を消さない）。 */
+  sessionNames?: () => string[] | undefined;
 }): SleepGate {
   const { log } = opts;
   const retryMs = opts.retryMs ?? 30_000;
@@ -80,7 +96,31 @@ export function createSleepGate(opts: {
   let closed = false;
   const sleepMs = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-  const textOf = (m: LinkInbound): string => `[スリープ中に届いた message。送り手: ${m.from_name}] ${m.text}`;
+  /** file から戻した message の、渡す文（受けた時に整形した物）。 */
+  const restoredText = new WeakMap<LinkInbound, string>();
+  const textOf = (m: LinkInbound): string => restoredText.get(m) ?? `[スリープ中に届いた message。送り手: ${m.from_name}] ${m.text}`;
+
+  /** 受けたがまだ渡していない message（session ごと）。file と同じ内容。 */
+  const unsent = new Map<string, LinkInbound[]>();
+  const saveUnsent = (name: string): void => {
+    if (!opts.store) return;
+    const list = unsent.get(name) ?? [];
+    if (list.length === 0) unsent.delete(name);
+    opts.store.save(name, list.map((m) => ({ text: textOf(m), status: "held" as const })));
+  };
+  const keep = (name: string, m: LinkInbound): void => {
+    const list = unsent.get(name) ?? [];
+    list.push(m);
+    unsent.set(name, list);
+    saveUnsent(name); // 起こす前に残す
+  };
+  const settled = (name: string, m: LinkInbound): void => {
+    const list = unsent.get(name);
+    if (!list) return;
+    const i = list.indexOf(m);
+    if (i >= 0) list.splice(i, 1);
+    saveUnsent(name);
+  };
 
   const release = (slot: Slot): Promise<void> => {
     if (slot.releasing) return slot.releasing;
@@ -105,11 +145,15 @@ export function createSleepGate(opts: {
           return;
         }
         const r = await opts.deliver(slot.name, textOf(m), mark);
-        if (r.ok) break;
+        if (r.ok) {
+          settled(slot.name, m);
+          break;
+        }
         last = r.reason ?? "";
         if (Date.now() >= deadline || closed) {
           // 捨てずに log へ全文を残す（渡せなかった message をここから拾える）
           log(`スリープ中に届いた message を渡せなかった（${Math.round(deliverTimeoutMs / 1000)} 秒待った）: session=${slot.name} from=${m.from_name} reason=${last} text=${JSON.stringify(m.text)}`);
+          settled(slot.name, m);
           break;
         }
         await sleepMs(deliverIntervalMs);
@@ -127,8 +171,8 @@ export function createSleepGate(opts: {
         opts.deliverAwake(slot.name, m);
         return;
       }
-      // 眠っている: 起こす。身代わりは外さない（同じ身代わりが続けて受ける）
-      slot.pending.push(m);
+      // 眠っている: 受けたらすぐ知らせの預かり（file に残る held）へ渡し、それから起こす（起こしている途中で center が落ちても失われない）。身代わりは外さない
+      opts.deliverAwake(slot.name, m);
       if (slot.waking) return;
       slot.waking = true;
       log(`スリープ中の session 宛の message を受けた。起こす: session=${slot.name} from=${m.from_name}`);
@@ -136,7 +180,6 @@ export function createSleepGate(opts: {
         .wake(slot.name)
         .then(() => {
           slot.awake = true;
-          flushAwake(slot);
         })
         .catch((e) => log(`スリープ中の session を起こせなかった（message は預かったまま）: session=${slot.name} ${e instanceof Error ? e.message : String(e)}`))
         .finally(() => {
@@ -146,12 +189,20 @@ export function createSleepGate(opts: {
     }
     if (slot.waking) {
       slot.pending.push(m);
+      keep(slot.name, m);
       return;
     }
     if (slot.gone) return;
-    slot.waking = true;
     slot.pending.push(m);
+    keep(slot.name, m);
     log(`スリープ中の session 宛の message を受けた。起こす: session=${slot.name} from=${m.from_name}`);
+    kick(slot);
+  };
+
+  /** 溜まった message を渡すために起こす（身代わりを外し、起こし、渡す）。 */
+  const kick = (slot: Slot): void => {
+    if (slot.waking) return;
+    slot.waking = true;
     void (async () => {
       try {
         // 身代わりを先に外す（外さないと、起きた claude の peer と同名が並ぶ）
@@ -245,12 +296,61 @@ export function createSleepGate(opts: {
       slot.firstConnect = connect(slot).catch(() => {});
       return slot.firstConnect;
     },
-    async drop(name) {
+    async drop(name, movedTo) {
+      // 渡していない message の file: 改名なら新しい名前へ移す、消えたなら消す
+      const kept = unsent.get(name);
+      unsent.delete(name);
+      if (opts.store && kept && kept.length > 0 && movedTo) {
+        const to = unsent.get(movedTo) ?? [];
+        to.push(...kept);
+        unsent.set(movedTo, to);
+        saveUnsent(movedTo);
+      }
+      if (opts.store && (kept || !movedTo)) opts.store.save(name, []);
       const cur = slots.get(name);
       if (!cur) return;
       slots.delete(name);
       cur.pending.length = 0;
       await release(cur).catch(() => {});
+    },
+    async restoreStored() {
+      if (!opts.store || closed) return;
+      let known: Set<string> | undefined;
+      try {
+        const names = opts.sessionNames?.();
+        if (names) known = new Set(names);
+      } catch {
+        known = undefined;
+      }
+      for (const r of opts.store.loadAll()) {
+        if (known && !known.has(r.session)) {
+          opts.store.save(r.session, []);
+          log(`眠っている間に届いた message の file の session が無い（渡さずに消す）`);
+          continue;
+        }
+        if (unsent.has(r.session)) continue; // 起動の後にもう受けた（file と同じ内容に更新済み）
+        const msgs: LinkInbound[] = r.records.map((rec) => {
+          const m: LinkInbound = { from_name: "", text: rec.text };
+          restoredText.set(m, rec.text);
+          return m;
+        });
+        if (msgs.length === 0) continue;
+        unsent.set(r.session, msgs);
+        log(`眠っている間に届いた message が file に残っていた。起こして渡す: session=${r.session} 件数=${msgs.length}`);
+        let slot = slots.get(r.session);
+        if (!slot && opts.isSleeping?.(r.session)) {
+          await gate.sync(r.session, true);
+          slot = slots.get(r.session);
+        }
+        if (slot && !slot.persistent) {
+          slot.pending.push(...msgs);
+          kick(slot);
+        } else {
+          // 起きている（起こした後に落ちた）か、身代わりを置けない: 今の渡し方で渡す
+          const tmp: Slot = { name: r.session, client: null, timer: null, gone: true, waking: false, pending: [], firstConnect: null, releasing: null, persistent: false, awake: false };
+          void deliverAll(tmp, msgs);
+        }
+      }
     },
     async send(name, to, text) {
       const c = slots.get(name)?.client;
