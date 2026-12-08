@@ -42,6 +42,7 @@ import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
 import { listSessionChanges } from "./session-changes.js";
+import { wireContextUsage } from "./usage-wiring.js";
 import { createSessionActivityTracker, publishLastMessage } from "./session-activity.js";
 import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
@@ -164,18 +165,11 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // session / remote の保存先は config と同じ dir（config の projects には書かない）
   const stateDir = dirname(resolve(configPath));
   const agentEvents = createAgentEventHub();
-  const usageTargets = () =>
-    sessions
-      .list()
-      .filter((s) => s.source === "session")
-      .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected", freshStart: !isDefaultAgent(s.agent) }));
-  // 使用量は正規化 event の usage で受ける（本体は元の形を知らない）。claude の元（statusLine と記録）は部品が読む
-  const contextUsage = createContextUsageTracker({ targets: usageTargets, onChange: (name) => events.publish({ reason: "context", name }) });
-  contextUsage.attach(agentEvents);
-  const claudeUsage = createClaudeUsageSource({
-    targets: usageTargets,
-    emit: (name, e) => agentEvents.publish(name, [e]),
-    afterPoll: () => contextUsage.sweep(),
+  // 使用量は正規化 event の usage で受ける（本体は元の形を知らない）。claude の元（statusLine と記録）は部品が読む。配線は usage-wiring.ts
+  const { contextUsage, claudeUsage } = wireContextUsage({
+    agentEvents,
+    list: () => sessions.list(),
+    publishContext: (name) => events.publish({ reason: "context", name }),
     ...(config.remoteControl.model ? { model: config.remoteControl.model } : {}),
     log,
   });
@@ -203,7 +197,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     inputLocked: inputLock.isLocked,
     activity: (name, startedAt, running) => activityTracker.get(name, startedAt, running),
     remote: (name) => remotes.summary(name),
-    contextUsage: (name) => contextUsage.get(name),
+    contextUsage: (name, now) => contextUsage.get(name, now),
     supervisor,
     store: createJsonListStore(join(stateDir, "sessions.json"), log),
     // claude 以外の session の置き場（前の版の center は読まない file。理由は sessions.ts の SavedSession.agent）

@@ -37,7 +37,7 @@ test("使用量: 起動し直した codex の session は、新しい会話の�
     hub.publish("s", [{ type: "usage", at: 1, usedTokens: 10, windowTokens: 100, percent: 10 } as never]);
     assert.equal(tr.get("s")?.usedTokens, 10);
     startedAt = "t2";
-    assert.equal(tr.get("s")?.usedTokens === 10 ? "old" : null, expectAfter);
+    assert.equal(tr.get("s", { startedAt, freshStart: fresh })?.usedTokens === 10 ? "old" : null, expectAfter);
     hub.publish("s", [{ type: "usage", at: 2, usedTokens: 20, windowTokens: 100, percent: 20 } as never]);
     assert.equal(tr.get("s")?.usedTokens, 20);
   }

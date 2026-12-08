@@ -39,7 +39,8 @@ export interface UsageTarget {
 
 /** 正規化 event の usage を受けて、session ごとの最新の使用量を持ち、変わった時に知らせる。agent の名前も記録の形も知らない。 */
 export interface ContextUsageTracker {
-  get(name: string): ContextUsage | null;
+  /** now を渡すと、起動し直した freshStart の session の古い値を出さない。一覧を作る口は呼ばない（info() の中から呼ばれるため、呼ぶと無限再帰になる）。 */
+  get(name: string, now?: { startedAt: string | null; freshStart: boolean }): ContextUsage | null;
   /** hub の event を受ける。解除する関数を返す。 */
   attach(hub: AgentEventHub): () => void;
   /** 起動し直した session の値を捨てる（古い起動の値を見せない）。消えた session は黙って捨てる。 */
@@ -71,11 +72,10 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
     if (e.notify ?? !same) opts.onChange(name);
   };
   return {
-    get: (name) => {
+    get: (name, now) => {
       const v = seen.get(name);
       if (!v) return null;
-      const t = opts.targets().find((x) => x.name === name);
-      return t?.freshStart && t.startedAt !== v.startedAt ? null : v.usage;
+      return now?.freshStart && now.startedAt !== v.startedAt ? null : v.usage;
     },
     attach: (hub) => hub.subscribe((name, events) => events.forEach((e) => handle(name, e))),
     sweep() {
