@@ -93,6 +93,8 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   const userLog: { id: string; text: string }[] = [];
   const pastRows: { id: string; text: string; at: number }[] = []; // 起動より前の利用者の発言の行（起き直しをまたぐ照合だけに使う）
   const timedRows: { id: string; text: string; at: number }[] = []; // 起動の後の行（時刻つき）
+  const pastKeys = new Set<string>(); // 同じ行を読み直しても 2 回持たない
+  const claimed = new Set<{ id: string; text: string; at: number }>(); // 時刻で照合して、届いた印に使った行（1 つの行で 2 件を消さない）
   const rowKey = (id: string, text: string): string => `${id}\n${text.trim()}`;
   const waiters = new Set<() => void>();
   const emit = (events: AgentEvent[]): void => {
@@ -144,7 +146,12 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
       const { events, facts } = f.thread.line(line, now);
       for (const fact of facts) {
         if (fact.type === "user-message" && fact.past) {
-          if (f === current) pastRows.push({ id: f.id, text: fact.text.trim(), at: fact.at ?? 0 });
+          const row = { id: f.id, text: fact.text.trim(), at: fact.at ?? 0 };
+          const pk = `${row.id}\n${row.at}\n${row.text}`;
+          if (f === current && !pastKeys.has(pk)) {
+            pastKeys.add(pk);
+            pastRows.push(row);
+          }
           continue;
         }
         ledger.apply(f.id, fact);
@@ -287,8 +294,14 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
       const t = text.trim();
       // 渡したのが今の起動より前なら、行の数は使えない（前の起動の行は数に入らない）。渡した時刻以後の同じ本文の行で見る
       const crossed = sentAt !== undefined && sentAt < ctxLaunchedAt;
-      const done = (): boolean =>
-        crossed ? [...pastRows, ...timedRows].some((u) => u.id === id && u.text === t && u.at >= sentAt) : (userRows.get(rowKey(id, text)) ?? 0) > since;
+      // 時刻で見る時は、まだ印に使っていない一番早い行を使う（同じ本文を 2 回送った時、1 つの行で 2 件を届いた事にしない）
+      const done = (): boolean => {
+        if (!crossed) return (userRows.get(rowKey(id, text)) ?? 0) > since;
+        const row = [...pastRows, ...timedRows].filter((u) => u.id === id && u.text === t && u.at >= sentAt && !claimed.has(u)).sort((a, b) => a.at - b.at)[0];
+        if (!row) return false;
+        claimed.add(row);
+        return true;
+      };
       await poll();
       if (done()) return true;
       if (timeoutMs <= 0 || !ctx) return false;

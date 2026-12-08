@@ -590,3 +590,19 @@ test("知らせの確かめ: 同じ本文を 2 回送ると 2 件とも届く（
   assert.equal(await g.s.messages.confirm(A, "dup", 0, 0, DAY0 + 400), true, "2 件目");
   assert.equal(await g.s.messages.confirm(A, "dup", 0, 0, DAY0 + 600), false, "2 件目の後に渡した物は、まだ無い");
 });
+
+test("知らせの確かめ: 同じ本文の 2 件を渡し、行が 1 つしか無い時は、1 件だけを届いた事にする（起き直しをまたぐ時）", async (t) => {
+  const clock = { ms: 0 };
+  const g = stage(t, clock);
+  g.open(A);
+  g.started(A, "a");
+  g.said(A, "same"); // 1 件目の行だけ（2 件目は入っていない）
+  clock.ms = 2000;
+  g.start();
+  g.title(A);
+  await g.s.poll();
+  assert.equal(await g.s.messages.confirm(A, "same", 0, 0, DAY0 - 20), true, "1 件目");
+  assert.equal(await g.s.messages.confirm(A, "same", 0, 0, DAY0 - 10), false, "2 件目は同じ行で届いた事にしない");
+  await g.s.poll();
+  assert.equal(await g.s.messages.confirm(A, "same", 0, 0, DAY0 - 10), false, "読み直しても行を 2 回持たない");
+});
