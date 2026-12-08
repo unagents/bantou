@@ -182,6 +182,19 @@ test("sleepSession: resession.requestSleep を通し（sessions.sleep は直接�
   }
 });
 
+test("sleepSession: acknowledgeUnknownBackground: true は requestSleep へ承知の印を渡す（省略・false は渡さない）", async () => {
+  const t = await boot();
+  try {
+    const r = await t.call(`mutation{ sleepSession(name:"a", acknowledgeUnknownBackground: true){ name pending } }`);
+    assert.equal(r.errors, undefined);
+    assert.deepEqual(only(t.calls, "requestSleep"), [["requestSleep", "a", { acknowledgeUnknownBackground: true }]]);
+    await t.call(`mutation{ sleepSession(name:"a", acknowledgeUnknownBackground: false){ name } }`);
+    assert.deepEqual(only(t.calls, "requestSleep")[1], ["requestSleep", "a"]);
+  } finally {
+    await t.close();
+  }
+});
+
 test("sleepSession: すでに眠っている時は { sleeping:true, pending:false } がそのまま返る", async () => {
   const t = await boot({ resession: { requestSleep: async (n: string) => ({ name: n, state: "stopped", accepted: true, sleeping: true, pending: false }) } });
   try {

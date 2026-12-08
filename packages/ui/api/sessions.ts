@@ -9,6 +9,7 @@ import { createSessionFieldsFallback } from "./session-fields-util";
 import { subscribeSessionsChanged } from "./sessions-stream";
 import {
   M_SLEEP_SESSION,
+  M_SLEEP_SESSION_ACK,
   M_UPDATE_SESSION_SETTINGS,
   mCreateSession,
   mUpdateSession,
@@ -206,8 +207,8 @@ export interface SleepSessionResult {
 }
 
 /** Ask the center to put a session to sleep (`sleepSession`). A refusal comes back as an error (the caller shows it). */
-export const sleepSession = async (name: string): Promise<SleepSessionResult> =>
-  (await graphql.request<{ sleepSession: SleepSessionResult }>(M_SLEEP_SESSION, { name })).sleepSession;
+export const sleepSession = async (name: string, acknowledgeUnknownBackground = false): Promise<SleepSessionResult> =>
+  (await (acknowledgeUnknownBackground ? graphql.request<{ sleepSession: SleepSessionResult }>(M_SLEEP_SESSION_ACK, { name, ack: true }) : graphql.request<{ sleepSession: SleepSessionResult }>(M_SLEEP_SESSION, { name }))).sleepSession;
 
 /** Wake a sleeping session (`wakeSession`): its claude starts as a new conversation and the center hands it the sleep handoff. Called when the session is opened. */
 export const wakeSession = async (name: string): Promise<Session> =>

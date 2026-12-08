@@ -57,9 +57,9 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
   // --- sleep / wake -----------------------------------------------------------
 
   /** Put a session to sleep (its claude stops; the conversation stays). */
-  async function sleep(name: string) {
+  async function sleep(name: string, acknowledgeUnknownBackground = false) {
     try {
-      await sleepSession(name);
+      await sleepSession(name, acknowledgeUnknownBackground);
       toast.add({ title: `${name} にスリープを依頼した`, color: "success" });
     } catch (e) {
       toast.add({ title: `${name} をスリープさせられない`, description: String(e), color: "error" });

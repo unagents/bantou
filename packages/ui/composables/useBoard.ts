@@ -184,7 +184,7 @@ export function useBoard(dir: Ref<string | null>) {
       g.agentText = agentMarkText(r);
       g.agentTip = agentTip(r);
       g.unusable = agentUnusable(r);
-      g.backgroundKnown = r.capabilities?.backgroundCount !== false;
+      g.backgroundKnown = r.backgroundKnown !== false && r.capabilities?.backgroundCount !== false;
       g.auth = r.auth ?? null;
       g.loginError = r.loginError ?? null;
       g.inputLocked = r.inputLocked === true;
