@@ -274,6 +274,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
     core,
     startupPending: (name) => startupInput.pending(name),
+    notify: (name, text) => standIn.notify(name, text),
     notifySleepFailed: (name, detail) => events.publish({ reason: "sleepFailed", name, detail }),
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
     dir: join(stateDir, "handoffs"),

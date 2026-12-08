@@ -28,7 +28,9 @@ const SCREEN_BLOCKS: Readonly<Record<string, ScreenBlockKind>> = { "startup/trus
 export interface CodexMerge {
   screen(signal: CodexScreenSignal, now: number): AgentEvent[];
   /** 今の会話の記録から来た event。plan = その turn で計画を出した（turn-ended の時だけ見る）。 */
-  record(event: AgentEvent, plan?: boolean): AgentEvent[];
+  record(event: AgentEvent, plan?: boolean, keepPlan?: boolean): AgentEvent[];
+  /** 利用者が答えた（center の知らせでない発言が出た）。計画の選択の印を消す。 */
+  answered(): void;
   background(count: { subagents: number | null; tasks: number | null }, now: number): AgentEvent[];
   /** 記録を読む会話が決まった・別の会話に移った。to = 移った先の今（前に読んでいた会話に戻った時）。 */
   switched(conversationId: string, now: number, to: { turnOpen: boolean; usage: AgentEvent | null }): AgentEvent[];
@@ -47,6 +49,7 @@ export function createCodexMerge(): CodexMerge {
   const dialogs = new Map<string, ScreenBlockKind>(); // 起動の時の確認
   const blocks = new Map<string, AwaitingKind>(); // 返事を待っている画面（"" = 会話の画面）
   let plan = false;
+  let planHeld = false; // turn が走っている間、計画の選択が画面に残っているかもしれない（知らせの turn の後に戻す）
   let turn = false;
   let turnAt = -Infinity; // 記録の turn の event を最後に読んだ時刻
   let missing = false; // 端末に作業中と出た turn が、まだ記録に無い
@@ -120,7 +123,11 @@ export function createCodexMerge(): CodexMerge {
     screen(s, now) {
       return s.type === "status" ? status(s.id, s.state, s.kind, stamp(now)) : [];
     },
-    record(e, planned = false) {
+    answered() {
+      plan = false;
+      planHeld = false;
+    },
+    record(e, planned = false, keepPlan = false) {
       if (e.type === "usage") {
         const { at: _at, ...rest } = e;
         const key = JSON.stringify(rest);
@@ -134,7 +141,14 @@ export function createCodexMerge(): CodexMerge {
       turn = e.type === "turn-started";
       turnAt = at;
       missing = false;
-      plan = !turn && planned;
+      // 計画の選択は、center が入れた知らせの turn では消さない（利用者が答えた時に answered で消す）。turn の始まりでも消さない
+      if (e.type === "turn-started") {
+        planHeld = planHeld || plan;
+        plan = false;
+      } else {
+        plan = planned || (planHeld && keepPlan);
+        planHeld = false;
+      }
       held = false;
       lost = null;
       mismatch = null;
