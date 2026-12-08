@@ -80,6 +80,8 @@ export interface PendingRecord {
 }
 
 interface Unit extends PendingRecord {
+  /** 記録に出たが、turn の終わり（または起き直し）を待って残している。預かりの数（pendingCount）に数えない（眠った直後に起こさない）。 */
+  recorded?: boolean;
   id: number;
   resends: number;
   parked: boolean;
@@ -274,14 +276,24 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
       if (gone(session, s)) return;
       // 記録に出たが、その turn がまだ動いている: 終わるまで消さない（終わる前に停止で切れたら、起き直した時に続きを促す）
-      if (r === true && u.status === "handed" && u.stoppedAt === undefined && !u.restored && !u.cont && p && p.running && p.state === "working" && !s.stopping && !p.stopping) continue;
+      if (r === true && u.status === "handed" && u.stoppedAt === undefined && !u.restored && !u.cont && p && p.running && p.state === "working" && !s.stopping && !p.stopping) {
+        u.recorded = true;
+        continue;
+      }
+      // 停止で切れた候補は、動いている session で判定する（止まっている・眠っている間は残す。起き直した会話を見てから決める）
+      if (r === true && u.status === "handed" && (u.stoppedAt !== undefined || u.restored) && !u.cont && (!p || !p.running || s.stopping || !!p.stopping)) {
+        u.recorded = true;
+        continue;
+      }
       if (r === true) {
         // 停止の依頼の時に渡していた物: その turn が center の停止で切れていたら、本文は入れ直さず、続きを促す 1 行を 1 回だけ送る
         // （完了・利用者の中断・確かめられない物は送らない。判定は別の会話の時と同じ classifyPastNotice）
         let cut = false;
         const conv = u.conversationId ?? p?.conversationId;
         // file から戻した handed（center が落ちた・終わった。停止の時刻が残っていないかもしれない）も、停止で切れた候補として見る
-        if (u.status === "handed" && (u.stoppedAt !== undefined || u.restored) && conv && deps.pastNotice) {
+        // 別の会話で起きた（リセッション）時は送らない（新しい会話に、前の会話の turn の続きを頼まない）
+        const sameConv = !p?.conversationId || p.conversationId === conv;
+        if (u.status === "handed" && (u.stoppedAt !== undefined || u.restored) && conv && sameConv && deps.pastNotice) {
           const sent = u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text);
           let v: PastNoticeVerdict | undefined;
           try {
@@ -566,7 +578,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       await run(session);
     },
     hasUnits: (s) => (slots.get(s)?.units.length ?? 0) > 0,
-    pendingCount: (s) => (slots.get(s)?.units ?? []).filter((u) => !u.transient).length,
+    pendingCount: (s) => (slots.get(s)?.units ?? []).filter((u) => !u.transient && !u.recorded).length,
     setStopping(session, stopping) {
       // 戻す時に、無い slot を作らない（消した・改名した後の名前に残骸を作らない）
       if (!stopping) {
