@@ -7,7 +7,7 @@ import { LOGIN_CODE, type LoginFlow } from "./login.js";
 import { sessionCreateSchema, sessionUpdateSchema, SESSION_NAME, type SessionManager } from "./sessions.js";
 import type { ServerLink } from "./server-link.js";
 import type { Logger } from "./log.js";
-import { CLAUDE_WORDING, type AgentWording } from "./agents/wording.js";
+import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
 import type { Resessioner } from "./resession.js";
 import { ApprovalError, APPROVAL_STATUSES, DECLINE_REASONS, type Approvals } from "./approvals.js";
 import { buildTaskStatus } from "./task-status.js";
@@ -356,7 +356,7 @@ export function registerTools(
  */
 export function registerSessionTools(server: McpServer, deps: { remotes: RemoteManager; owner: string; link?: Pick<ServerLink, "serverVersionOf">; resession?: Pick<Resessioner, "request">; approvals?: Approvals; messenger?: SessionMessenger; /** この session のエージェントの語（省略 = claude）。 */ wording?: AgentWording }): void {
   const { remotes, owner, link, resession, approvals, messenger } = deps;
-  const w = deps.wording ?? CLAUDE_WORDING;
+  const w = deps.wording ?? DEFAULT_WORDING;
   if (messenger) registerMessengerTools(server, messenger, owner);
   if (approvals) registerApprovalTools(server, approvals, owner);
   if (resession) {

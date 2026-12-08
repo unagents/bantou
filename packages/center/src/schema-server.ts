@@ -10,7 +10,7 @@
  * - transport は Streamable HTTP の stateless・JSON 応答の POST だけ（session・SSE は無い。http.ts が 1 リクエストごとに server と transport を作る）。
  * bantou は YAML の中身を解釈しない。
  */
-import { claudeAllowRule } from "./agents/claude/mcp.js";
+import { claudeAllowRule } from "./agents/registry.js";
 import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ErrorCode, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, McpError, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";

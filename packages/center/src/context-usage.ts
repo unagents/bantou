@@ -82,5 +82,3 @@ export function createContextUsageTracker(opts: { targets: () => UsageTarget[]; 
   };
 }
 
-// startup-prompt.ts（別の branch の直しを取り込むまで触らない所）が、この場所から読む。取り込んだ後に、そこの import を agents/claude/context-usage.js へ直して消す。
-export { claudeConfigDir, projectDirName } from "./agents/claude/context-usage.js";

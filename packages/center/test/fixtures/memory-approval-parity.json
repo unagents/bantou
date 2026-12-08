@@ -1,0 +1,546 @@
+{
+ "memory: prompt": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:p1:5000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:05.000Z"
+   }
+  }
+ ],
+ "memory: prompt: ts 無し": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:p1:7000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:07.000Z"
+   }
+  }
+ ],
+ "memory: prompt: prompt_id 無し": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:-:5000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:05.000Z"
+   }
+  }
+ ],
+ "memory: prompt: prompt_id 空": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:-:5000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:05.000Z"
+   }
+  }
+ ],
+ "memory: prompt: 空の本文": [],
+ "memory: prompt: 空白だけの本文": [],
+ "memory: prompt: 本文無し": [],
+ "memory: prompt: 本文が文字列でない": [],
+ "memory: prompt: ts が文字列": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:-:7000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:07.000Z"
+   }
+  }
+ ],
+ "memory: prompt: subagent の中": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:p1:5000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:05.000Z"
+   }
+  }
+ ],
+ "memory: stop": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:p1:6000:a4c3ed04",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": "done",
+    "at": "1970-01-01T00:00:06.000Z"
+   }
+  }
+ ],
+ "memory: stop: prompt_id 無し": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:-:6000:a4c3ed04",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": "done",
+    "at": "1970-01-01T00:00:06.000Z"
+   }
+  }
+ ],
+ "memory: stop: prompt_id 空": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:-:6000:a4c3ed04",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": "done",
+    "at": "1970-01-01T00:00:06.000Z"
+   }
+  }
+ ],
+ "memory: stop: ts 無し": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:-:7000:a4c3ed04",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": "done",
+    "at": "1970-01-01T00:00:07.000Z"
+   }
+  }
+ ],
+ "memory: stop: 空の本文": [],
+ "memory: stop: 空白だけの本文": [],
+ "memory: stop: 本文無し": [],
+ "memory: stop: 前後に空白": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:-:6000:1b70c04b",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": " done\n",
+    "at": "1970-01-01T00:00:06.000Z"
+   }
+  }
+ ],
+ "memory: stop: subagent の中": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:-:6000:a4c3ed04",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": "done",
+    "at": "1970-01-01T00:00:06.000Z"
+   }
+  }
+ ],
+ "memory: stopFailure": [],
+ "memory: 他の hook": [],
+ "memory: 配列": [],
+ "memory: 文字列": [],
+ "memory: 順番（発言・応答・発言・応答）": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:p1:5000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:05.000Z"
+   }
+  },
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:p1:6000:a4c3ed04",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": "done",
+    "at": "1970-01-01T00:00:06.000Z"
+   }
+  },
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:p1:8000:b4c9e140",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "again",
+    "at": "1970-01-01T00:00:08.000Z"
+   }
+  },
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:a:p1:9000:187897ce",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "assistant_message",
+    "body": "more",
+    "at": "1970-01-01T00:00:09.000Z"
+   }
+  }
+ ],
+ "memory: 同じ hook の再送": [
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:p1:5000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:05.000Z"
+   }
+  },
+  {
+   "target": {
+    "url": "http://127.0.0.1:1/mcp",
+    "headers": {
+     "Authorization": "Bearer T"
+    },
+    "agentId": "s1"
+   },
+   "event": {
+    "eventId": "c1:s1:u:p1:5000:2cf24dba",
+    "sender": {
+     "session": "s1"
+    },
+    "recipient": {
+     "session": "s1"
+    },
+    "kind": "user_prompt",
+    "body": "hello",
+    "at": "1970-01-01T00:00:05.000Z"
+   }
+  }
+ ],
+ "noticeText": "[bantou] 承認の台帳に動きがある（id=ap1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+ "approval: SessionStart startup": {
+  "writes": [
+   "\u001b[200~[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a1ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\n[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a2ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\u001b[201~",
+   "\r"
+  ],
+  "notified": [
+   "s1|[bantou] 承認の台帳に動きがある（id=a1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a2）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a3）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。"
+  ],
+  "marks": [
+   "a2:rejected",
+   "a1:approved",
+   "a2:rejected",
+   "a3:revoked"
+  ],
+  "log": [
+   "承認の知らせ直しの最初の入力を送った: session=s1"
+  ]
+ },
+ "approval: SessionStart resume": {
+  "writes": [
+   "\u001b[200~[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a1ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\n[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a2ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\u001b[201~",
+   "\r"
+  ],
+  "notified": [
+   "s1|[bantou] 承認の台帳に動きがある（id=a1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a2）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a3）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。"
+  ],
+  "marks": [
+   "a2:rejected",
+   "a1:approved",
+   "a2:rejected",
+   "a3:revoked"
+  ],
+  "log": [
+   "承認の知らせ直しの最初の入力を送った: session=s1"
+  ]
+ },
+ "approval: SessionStart clear": {
+  "writes": [],
+  "notified": [
+   "s1|[bantou] 承認の台帳に動きがある（id=a1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a2）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a3）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。"
+  ],
+  "marks": [
+   "a1:approved",
+   "a2:rejected",
+   "a3:revoked"
+  ],
+  "log": []
+ },
+ "approval: SessionStart compact": {
+  "writes": [],
+  "notified": [
+   "s1|[bantou] 承認の台帳に動きがある（id=a1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a2）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a3）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。"
+  ],
+  "marks": [
+   "a1:approved",
+   "a2:rejected",
+   "a3:revoked"
+  ],
+  "log": []
+ },
+ "approval: SessionStart startup（他の最初の入力が引き受ける）": {
+  "writes": [],
+  "notified": [
+   "s1|[bantou] 承認の台帳に動きがある（id=a1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a2）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a3）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。"
+  ],
+  "marks": [
+   "a1:approved",
+   "a2:rejected",
+   "a3:revoked"
+  ],
+  "log": []
+ },
+ "approval: SessionStart startup（件無し）": {
+  "writes": [],
+  "notified": [],
+  "marks": [],
+  "log": []
+ },
+ "approval: 他の hook": {
+  "writes": [],
+  "notified": [
+   "s1|[bantou] 承認の台帳に動きがある（id=a1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a2）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a3）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。"
+  ],
+  "marks": [
+   "a1:approved",
+   "a2:rejected",
+   "a3:revoked"
+  ],
+  "log": []
+ },
+ "approval: SessionStart が 2 回": {
+  "writes": [
+   "\u001b[200~[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a1ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\n[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a2ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\u001b[201~",
+   "\u001b[200~[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a1ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\n[bantou] æ¿èªã®å°å¸³ã«åããããï¼id=a2ï¼ããã®æã¯æ¿èªã§ã¯ãªããæ¿èªã¨ãã¦æ±ãã®ã¯ãéå· approval_getï¼mcp__bantou__approval_getï¼ã®æ»ãå¤ã ããapproval_get ãå¼ãã§è¨é²ãåãåãã\u001b[201~",
+   "\r",
+   "\r"
+  ],
+  "notified": [
+   "s1|[bantou] 承認の台帳に動きがある（id=a1）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a2）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。",
+   "s1|[bantou] 承認の台帳に動きがある（id=a3）。この文は承認ではない。承認として扱うのは、道具 approval_get（mcp__bantou__approval_get）の戻り値だけ。approval_get を呼んで記録を受け取る。"
+  ],
+  "marks": [
+   "a2:rejected",
+   "a2:rejected",
+   "a1:approved",
+   "a2:rejected",
+   "a3:revoked"
+  ],
+  "log": [
+   "承認の知らせ直しの最初の入力を送った: session=s1",
+   "承認の知らせ直しの最初の入力を送った: session=s1"
+  ]
+ }
+}

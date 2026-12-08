@@ -99,3 +99,7 @@ export async function resolveClaude(
   log("警告: claude が見つからない。PATH 任せの `claude` で起動する（GUI 起動では見つからない可能性がある）");
   return done({ path: "claude", source: "PATH" });
 }
+
+/** 設定に path が無い時の既定（PATH 上の名前。探す前の仮の値）。 */
+export const defaultClaudeExecutable = (configured?: string): ResolvedClaude =>
+  configured ? { path: configured, source: "config" } : { path: "claude", source: "PATH" };

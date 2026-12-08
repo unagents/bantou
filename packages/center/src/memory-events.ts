@@ -123,15 +123,21 @@ export function createCenterMemoryEvents(opts: {
   return {
     onEvents(session, events) {
       for (const e of events) {
-        // claude は turn-started.user、本文が後から分かる部品（codex）は user-message（同じ発言に両方は出ない）
-        const user = e.type === "turn-started" ? e.user : e.type === "user-message" ? { text: e.text, promptId: e.promptId } : undefined;
+        // claude は turn-started / awaiting-cleared の user、本文が後から分かる部品（codex）は user-message（同じ発言に両方は出ない）
+        const user =
+          e.type === "turn-started" || e.type === "awaiting-cleared"
+            ? e.user
+            : e.type === "user-message"
+              ? { text: e.text, promptId: e.promptId }
+              : undefined;
         const kind = user ? "u" : e.type === "turn-ended" && e.outcome === "complete" ? "a" : null;
         if (!kind) continue;
         push(session, () => {
           const text = user ? user.text : e.type === "turn-ended" && e.lastMessage !== null && e.lastMessage.trim() !== "" ? e.lastMessage : undefined;
           if (text === undefined) return undefined;
           const ts = e.at;
-          const pid = (user ? user.promptId : e.type === "turn-ended" ? e.promptId : undefined) ?? "-";
+          // 空の prompt_id は無いのと同じ（0.1.81 は空の文字列を無い物として読んだ）
+          const pid = (user ? user.promptId : e.type === "turn-ended" ? e.promptId : undefined) || "-";
           // 同じ通知の再送は ts と本文が同じ = 同じ id。別の発言は ts か本文の digest が違う
           const id = makeEventId(CENTER_EVENT_NS, session, kind, pid, ts, digest8(text));
           return buildEvent({

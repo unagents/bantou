@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { createAdapters, DEFAULT_AGENT, resolvedExecutable, wordingFor } from "./agents/registry.js";
+import { createAdapters, DEFAULT_AGENT, defaultClaudeExecutable, resolvedExecutable, wordingFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
@@ -8,7 +8,7 @@ import { createWriteStream, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import type { ResolvedClaude } from "./agents/claude/path.js";
+import type { ResolvedClaude } from "./agents/registry.js";
 import { loadConfigSync, type Config, type ProjectConfig } from "./config.js";
 import type { InputLock } from "./input-lock.js";
 import type { Logger } from "./log.js";
@@ -16,7 +16,7 @@ import type { Core } from "./core.js";
 import type { SessionTokens } from "./session-auth.js";
 import { BANTOU_SERVER_KEY, buildWrapperPrefix, DEFAULT_COLS, DEFAULT_ROWS, encodeInput, encodeResize, encodeStop, parseWrapperLine, resolveWrapperPath, MEMORY_SERVER_KEY } from "./wrapper.js";
 import type { StartupOutcome } from "./startup-input.js";
-import type { ReferencePlugins } from "./agents/claude/reference-plugins.js";
+import type { ReferencePlugins } from "./agents/registry.js";
 import { MCP_KEY_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
 import type { McpServerDef } from "./mcp-server-def.js";
 import { LAUNCHER_KEY_ENV } from "./launcher.js";
@@ -330,7 +330,7 @@ export function createRemoteControlSupervisor(opts: {
   const reap = (project: string): Promise<unknown> => (opts.reap ? opts.reap(project) : opts.spawnImpl ? Promise.resolve() : (adapterOf(entries.get(project)?.agent ?? DEFAULT_AGENT)?.reapOrphans?.(project, log) ?? Promise.resolve()));
   const rc = config.remoteControl;
   const claude: ResolvedClaude =
-    opts.claude ?? (rc.claude ? { path: rc.claude, source: "config" } : { path: "claude", source: "PATH" });
+    opts.claude ?? defaultClaudeExecutable(rc.claude);
   const adapters = createAdapters({
     log,
     mcpUrl: () => opts.wrapper?.mcpUrl() ?? null,

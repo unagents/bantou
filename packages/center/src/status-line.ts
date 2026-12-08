@@ -1,4 +1,4 @@
-import { HOOK_TS_FIELD } from "./agents/claude/hook-config.js";
+import { HOOK_TS_FIELD } from "./agents/registry.js";
 
 /** session の claude の env に入っている session token（center が起動ごとに発行する）。 */
 export const SESSION_TOKEN_ENV = "BANTOU_SESSION_TOKEN";

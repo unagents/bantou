@@ -371,6 +371,25 @@ test("古い世代の child の exit は現在の entry を壊さず、再起動
   await sup.shutdown();
 });
 
+// 0.1.81 は古い世代（起こし直しの前の claude）の画面の出力も新しい起動の状態へ混ぜた（接続・URL）。今は無視する。
+// 0.1.81 の動きに頼る所は無い（出力の届く先: status の接続・URL・認証、入力の停止の解除、確認への自動の返事、最後の行。どれも新しい起動の物だけでよい）。
+test("古い世代の child の出力は新しい起動の接続・URL に混ぜない", async () => {
+  const sup = make();
+  await sup.start("p1");
+  const old = children[0].child;
+  old.ignoreKill = true;
+  await sup.stop("p1");
+  await sup.start("p1");
+  const cur = children[1].child;
+  old.stdout.write("Connected\n");
+  await sleep(120);
+  assert.equal(sup.status("p1").state, "starting");
+  cur.stdout.write("Connected\n");
+  await until(() => sup.status("p1").state === "connected");
+  old.die(9);
+  await sup.shutdown();
+});
+
 test("start の mkdir 待ち中に stop されたら起動しない", async () => {
   const sup = make();
   const p = sup.start("p1");

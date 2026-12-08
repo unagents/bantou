@@ -138,7 +138,8 @@ export type AgentEvent =
   /** 待機中と分かった（turn の終わりではない。turn の終わりを待つ機能は動かさない）。 */
   | { type: "idle"; at: number }
   | { type: "awaiting-user"; at: number; kind: "permission" | "question" | "plan" | "unknown" }
-  | { type: "awaiting-cleared"; at: number }
+  /** user = subagent の中で出た利用者の発言（turn の状態は変えない。本文は外部記憶だけが読む）。 */
+  | { type: "awaiting-cleared"; at: number; user?: { text?: string; promptId?: string } }
   /**
    * 裏の作業の数。null = 分からない（0 ではない）。
    * agent 無し: 数の全置き換え（動いている subagent の id の補助記録も捨てる）。
