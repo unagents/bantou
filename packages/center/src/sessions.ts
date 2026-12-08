@@ -851,8 +851,8 @@ export function createSessionManager(opts: {
           const why = e instanceof Error ? e.message : String(e);
           log(`session 復帰失敗: ${s.name} ${why}`);
           // 復帰できなかった記録は捨てない（次の保存で消えてしまう）。持ち続けて、使えない session と同じ形で一覧に出す。
-          // 同じ名前の起きた session が在る時は、一覧に出さず（foreign の一覧は名前の重なりを省く）、log と保存だけ残す（版を前に戻した間に同じ名前を作った時）
-          if (typeof s.name === "string" && saved.get(s.name) !== s && !foreign.has(s.name)) {
+          // （名前・path が不正な記録は従来どおり飛ばす）。同じ名前の起きた session が在る時は、一覧に出さず（foreign の一覧は名前の重なりを省く）、log と保存だけ残す（版を前に戻した間に同じ名前を作った時）
+          if (typeof s.name === "string" && SESSION_NAME.test(s.name) && typeof s.path === "string" && isAbsolute(s.path) && saved.get(s.name) !== s && !foreign.has(s.name)) {
             foreign.set(s.name, s);
             foreignReason.set(s.name, `復帰できない: ${why}`);
             if (list.includes(s)) foreignInMain.add(s.name);

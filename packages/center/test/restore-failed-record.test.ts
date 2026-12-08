@@ -75,7 +75,7 @@ test("同じ名前の claude が在って codex の復帰が失敗しても、co
   assert.deepEqual(main.map((r) => r.name), ["dup"]);
 });
 
-test("名前が重ならずに復帰が失敗した記録は、理由を添えて一覧に出て、保存からも消えない", async () => {
+test("名前・path が不正な記録は、従来どおり飛ばす（持ち続けない）", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([rec("bad", { path: "relative/path" })]));
   const mgr = createSessionManager({
     config: parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json")),
@@ -85,9 +85,5 @@ test("名前が重ならずに復帰が失敗した記録は、理由を添え�
     waitMs: 0,
   });
   await mgr.restore();
-  const row = mgr.list().find((s) => s.name === "bad");
-  assert.equal(row?.state, "stopped");
-  assert.match(row?.lastError ?? "", /復帰できない: 保存内容が不正/);
-  await mgr.delete("bad");
-  assert.deepEqual(JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")), []);
+  assert.equal(mgr.list().some((s) => s.name === "bad"), false);
 });
