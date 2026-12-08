@@ -3,13 +3,14 @@
  * スリープ → 起こす・リセッション・眠ったままの再起動を本物の center の process で通す。共通の道具は helpers/smoke-center.ts。
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
 
 const S = await createSmoke("sleep");
-const { guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
+const { codexHome, fakeCodex, home, gateDir, guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
 
 test("スリープ → 起こす・リセッション・眠ったまま再起動（claude と codex。外部記憶の引継ぎ）", { timeout: 85_000 }, (): Promise<void> => guard(async () => {
   const memory = await newMemory();
@@ -68,6 +69,51 @@ test("スリープ → 起こす・リセッション・眠ったまま再起動
     for (const agent of ["claude", "codex"] as const) await wakeAndCheck(c, agent, PORT_SESSIONS[agent], `HANDOFF-RESTART-${agent}-3`);
     healthy(c, "3");
   } finally {
+    c.child.kill("SIGTERM");
+    await Promise.race([c.exit, sleep(4000)]);
+    await memory.close();
+  }
+}));
+
+test("スリープ: codex が前の知らせを処理している途中（作業中）に頼むと「作業中」で断られ、待機中になった後の依頼は 5 秒以内に眠る", { timeout: 85_000 }, (): Promise<void> => guard(async () => {
+  const memory = await newMemory();
+  const port = await freePort();
+  const c = await startWithMemory(port);
+  const gate = join(gateDir, "queue-gate-sleep-busy"); // 合図の file: この file が出来るまで、知らせの turn は終わらない
+  const qcfg = join(codexHome, "fake-queue-turn.json");
+  const original = readFileSync(qcfg, "utf8");
+  const name = PORT_SESSIONS.codex;
+  try {
+    await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: name, p: projDir(name), a: "codex" });
+    await until("codex が待機", 40_000, async () => idle(await rowOf(c, name)) && completes() >= 1);
+    // 前の知らせの turn を、合図が出るまで終わらない形で始める（codex queue = 実物と同じ口）
+    writeFileSync(qcfg, JSON.stringify({ ...JSON.parse(original), FAKE_CODEX_QUEUE_GATE: gate }));
+    const thread = /([0-9a-f-]{36})\.jsonl$/.exec(rolloutOf()!)![1]!;
+    const q = spawn(S.fakeCodex, ["queue", "--thread", thread, "--message", "[test] 前の知らせ"], { env: { PATH: process.env.PATH!, HOME: home, CODEX_HOME: codexHome }, stdio: "ignore" });
+    await new Promise((r) => q.once("exit", r));
+    await until("codex が作業中", 20_000, async () => /^working$/i.test((await rowOf(c, name))?.activity ?? "") || undefined);
+    // 作業中の依頼は、画面（GraphQL）でも道具（MCP）でも「作業中」の理由で、すぐ断られる
+    const t0 = Date.now();
+    await assert.rejects(sleepOf(c, name), /作業中/);
+    assert.ok(Date.now() - t0 < 5_000, "断りは待たずに返る");
+    assert.equal((await rowOf(c, name))?.sleeping, false, "眠っていない");
+    // 合図を外すと知らせの turn が終わり、待機中になる。その後の依頼は 5 秒以内に眠る
+    writeFileSync(gate, "");
+    await until("知らせの turn が終わって待機中", 20_000, async () => idle(await rowOf(c, name)));
+    S.setHandoff("HANDOFF-SLEEP-busy-codex-5");
+    const t1 = Date.now();
+    const r = await sleepOf(c, name);
+    assert.ok(r.sleepSession.accepted || r.sleepSession.sleeping, JSON.stringify(r));
+    await until("眠る（依頼から 5 秒以内）", 5_000, async () => {
+      const row = await rowOf(c, name);
+      return row?.sleeping === true && row.state === "stopped";
+    });
+    assert.ok(Date.now() - t1 < 5_500, "5 秒以内に眠る");
+    assert.ok(memory.recorded().some((e) => e.kind === "handoff" && String(e.body).includes("HANDOFF-SLEEP-busy-codex-5")), "引継ぎが外部記憶に入る");
+    healthy(c, "スリープ（作業中の断り）");
+  } finally {
+    writeFileSync(qcfg, original);
+    rmSync(gate, { force: true });
     c.child.kill("SIGTERM");
     await Promise.race([c.exit, sleep(4000)]);
     await memory.close();
