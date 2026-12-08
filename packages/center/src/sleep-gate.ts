@@ -106,6 +106,11 @@ export function createSleepGate(opts: {
   store?: NoticeStore;
   /** 今ある session の名前。読めなかった時は undefined（file を消さない）。 */
   sessionNames?: () => string[] | undefined;
+  /**
+   * center の起動: restoreStored が終わるまで「復元の前」の状態で始める（daemon が渡す）。
+   * 復元の前の onReady は名前だけ覚えて復元の後に 1 回処理し、復元の前の書き込みは file の今の中身を先に合わせる。省略時は復元の後として動く。
+   */
+  restoring?: boolean;
 }): SleepGate {
   const { log } = opts;
   const retryMs = opts.retryMs ?? 30_000;
@@ -132,11 +137,47 @@ export function createSleepGate(opts: {
   };
   /** 受けたがまだ渡していない message（session ごと）。file と同じ内容。 */
   const unsent = new Map<string, LinkInbound[]>();
+  /** 復元（restoreStored）の前か。前の間は、file に他の道（adoptAwakeSpools）が書き足しうる。 */
+  let restoring = opts.restoring === true && opts.store !== undefined;
+  /** 復元の前に来た準備完了の名前（復元の後に 1 回処理する）。 */
+  const readyBeforeRestore = new Set<string>();
+  /** session ごとの、file から読んだ・file に書いた文（まだ読んでいない物を見分ける）。 */
+  const fileSeen = new Map<string, string[]>();
+  /**
+   * file に在ってまだ読んでいない物を unsent に合わせる。memory に在る物だけで file を置き換える前に、必ずこれを通す（この 1 か所）。
+   * 復元の前は毎回 file を読み直す（他の道が書き足しうる）。復元の後は、まだ読んでいない名前だけ読む。
+   */
+  const absorb = (name: string, force = false): void => {
+    if (!opts.store) return;
+    if (!force && !restoring && fileSeen.has(name)) return;
+    let records: { text: string }[] = [];
+    try {
+      records = opts.store.loadAll().find((r) => r.session === name)?.records ?? [];
+    } catch {
+      records = [];
+    }
+    const seen = [...(fileSeen.get(name) ?? [])];
+    const added: LinkInbound[] = [];
+    for (const rec of records) {
+      const i = seen.indexOf(rec.text);
+      if (i >= 0) {
+        seen.splice(i, 1);
+        continue;
+      }
+      const m: LinkInbound = { from_name: "", text: rec.text };
+      restoredText.set(m, rec.text);
+      added.push(m);
+    }
+    fileSeen.set(name, records.map((r) => r.text));
+    if (added.length > 0) unsent.set(name, [...added, ...(unsent.get(name) ?? [])]);
+  };
   const saveUnsent = (name: string): void => {
     if (!opts.store) return;
+    absorb(name);
     const list = unsent.get(name) ?? [];
     if (list.length === 0) unsent.delete(name);
     opts.store.save(name, list.map((m) => ({ text: textOf(m), status: "held" as const })));
+    fileSeen.set(name, list.map(textOf));
   };
   const keep = (name: string, m: LinkInbound): void => {
     const list = unsent.get(name) ?? [];
@@ -324,6 +365,44 @@ export function createSleepGate(opts: {
     return out;
   };
 
+  const restoreFromFile = async (): Promise<void> => {
+    if (!opts.store || closed) return;
+    let known: Set<string> | undefined;
+    try {
+      const names = opts.sessionNames?.();
+      if (names) known = new Set(names);
+    } catch {
+      known = undefined;
+    }
+    for (const r of opts.store.loadAll()) {
+      if (known && !known.has(r.session)) {
+        opts.store.save(r.session, []);
+        fileSeen.set(r.session, []);
+        unsent.delete(r.session);
+        log(`眠っている間に届いた message の file の session が無い（渡さずに消す）`);
+        continue;
+      }
+      // file に在ってまだ読んでいない物を合わせる（起動の後にもう受けた物・渡し始めた物は除く）
+      absorb(r.session, true);
+      const msgs = (unsent.get(r.session) ?? []).filter((m) => !claimed.has(m));
+      if (msgs.length === 0) continue;
+      log(`眠っている間に届いた message が file に残っていた。起こして渡す: session=${r.session} 件数=${msgs.length}`);
+      let slot = slots.get(r.session);
+      if (!slot && opts.isSleeping?.(r.session)) {
+        await gate.sync(r.session, true);
+        slot = slots.get(r.session);
+      }
+      if (slot && !slot.persistent) {
+        slot.pending.push(...msgs);
+        claim(msgs);
+        kick(slot);
+      } else {
+        // 起きている（起こした後に落ちた）か、身代わりを置けない: 今の渡し方で渡す
+        const tmp: Slot = { name: r.session, client: null, timer: null, gone: true, waking: false, pending: [], firstConnect: null, releasing: null, persistent: false, awake: false };
+        void deliverAll(tmp, msgs);
+      }
+    }
+  };
   const gate: SleepGate = {
     async adopt(name, msgs, o) {
       const list = fresh(name, msgs);
@@ -409,7 +488,9 @@ export function createSleepGate(opts: {
       return slot.firstConnect;
     },
     async drop(name, movedTo) {
-      // 渡していない message の file: 改名なら新しい名前へ移す、消えたなら消す
+      // 渡していない message の file: 改名なら新しい名前へ移す、消えたなら消す（file に在ってまだ読んでいない物も含める）
+      absorb(name);
+      if (movedTo) absorb(movedTo);
       const kept = unsent.get(name);
       unsent.delete(name);
       if (movedTo) for (const t of inflight) if (t.to === name) t.to = movedTo;
@@ -419,7 +500,10 @@ export function createSleepGate(opts: {
         unsent.set(movedTo, to);
         saveUnsent(movedTo);
       }
-      if (opts.store && (kept || !movedTo)) opts.store.save(name, []);
+      if (opts.store && (kept || !movedTo)) {
+        opts.store.save(name, []);
+        fileSeen.set(name, []);
+      }
       const cur = slots.get(name);
       if (!cur) return;
       slots.delete(name);
@@ -427,60 +511,27 @@ export function createSleepGate(opts: {
       await release(cur).catch(() => {});
     },
     async restoreStored() {
-      if (!opts.store || closed) return;
-      let known: Set<string> | undefined;
       try {
-        const names = opts.sessionNames?.();
-        if (names) known = new Set(names);
-      } catch {
-        known = undefined;
-      }
-      for (const r of opts.store.loadAll()) {
-        if (known && !known.has(r.session)) {
-          opts.store.save(r.session, []);
-          log(`眠っている間に届いた message の file の session が無い（渡さずに消す）`);
-          continue;
-        }
-        if (unsent.has(r.session)) continue; // 起動の後にもう受けた（file と同じ内容に更新済み）
-        const msgs: LinkInbound[] = r.records.map((rec) => {
-          const m: LinkInbound = { from_name: "", text: rec.text };
-          restoredText.set(m, rec.text);
-          return m;
-        });
-        if (msgs.length === 0) continue;
-        unsent.set(r.session, msgs);
-        log(`眠っている間に届いた message が file に残っていた。起こして渡す: session=${r.session} 件数=${msgs.length}`);
-        let slot = slots.get(r.session);
-        if (!slot && opts.isSleeping?.(r.session)) {
-          await gate.sync(r.session, true);
-          slot = slots.get(r.session);
-        }
-        if (slot && !slot.persistent) {
-          slot.pending.push(...msgs);
-          claim(msgs);
-          kick(slot);
-        } else {
-          // 起きている（起こした後に落ちた）か、身代わりを置けない: 今の渡し方で渡す
-          const tmp: Slot = { name: r.session, client: null, timer: null, gone: true, waking: false, pending: [], firstConnect: null, releasing: null, persistent: false, awake: false };
-          // unsent と同じ配列を渡すと、渡せた物を unsent から抜く（settled）たびに次の 1 件を飛ばす。写しを渡す
-          void deliverAll(tmp, [...msgs]);
-        }
+        await restoreFromFile();
+      } catch (e) {
+        log(`眠っている間に届いた message の file を戻せなかった: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        // 失敗しても「復元の前」に留まらない（後の知らせを渡す）
+        restoring = false;
+        const names = [...readyBeforeRestore];
+        readyBeforeRestore.clear();
+        for (const n of names) await gate.onReady(n);
       }
     },
     async onReady(name) {
       if (!opts.store || closed) return;
-      if (opts.isSleeping?.(name)) return;
-      if (!unsent.has(name)) {
-        // 起動の後、restoreStored より先に準備完了が来た: file から戻す（restoreStored は unsent に在る名前を飛ばす）
-        const rec = opts.store.loadAll().find((r) => r.session === name);
-        const msgs: LinkInbound[] = (rec?.records ?? []).map((x) => {
-          const m: LinkInbound = { from_name: "", text: x.text };
-          restoredText.set(m, x.text);
-          return m;
-        });
-        if (msgs.length === 0) return;
-        unsent.set(name, msgs);
+      if (restoring) {
+        // 復元の前: 名前だけ覚えて、復元の後に 1 回処理する（眠っているかも、その時に見る）
+        readyBeforeRestore.add(name);
+        return;
       }
+      if (opts.isSleeping?.(name)) return;
+      absorb(name);
       const list = (unsent.get(name) ?? []).filter((m) => !claimed.has(m));
       if (list.length === 0) return;
       log(`準備完了した session に、預かりの message を渡す: session=${name} 件数=${list.length}`);

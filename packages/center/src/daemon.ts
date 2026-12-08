@@ -258,6 +258,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // スリープ中の session 宛の message で、その session を起こす（身代わり peer。link は messenger の broker 1 つに繋がる）
   const sleepStore = createNoticeStore(join(stateDir, "pending-sleep-messages"), log);
   const sleepGate = createSleepGate({
+    // 起動の後、restoreStored が終わるまで「復元の前」（準備完了は覚えて後で処理し、書き込みは file の今の中身を先に合わせる）
+    restoring: true,
     clientFactory: (peerName) =>
       createProcessStandInClient(peerName, log, { ...(config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}), spoolDir: standInSpoolDir(standInSpoolRoot, peerName) }),
     wake: (name) => sessions.wake(name),
@@ -513,6 +515,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         log(`身代わりの控えを読めない: ${e instanceof Error ? e.message : String(e)}`);
       }
     })
+    // 前の段が失敗しても復元を呼ぶ（呼ばないと gate が「復元の前」のまま、後の知らせを渡さない）
+    .catch((e: unknown) => log(`身代わりの控えの復元失敗: ${e instanceof Error ? e.message : String(e)}`))
     .then(() => sleepGate.restoreStored());
   for (const p of config.projects) {
     if (!p.autostart) continue;

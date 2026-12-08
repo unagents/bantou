@@ -89,7 +89,7 @@ test("c': 起きている claude の控え（身代わりの子が残した物�
   await c.gate.close();
 });
 
-test("起動の順の穴: 準備完了が adoptAwakeSpools より先に来ても、移した控えは渡り、file に残らない", { todo: "未修正: onReady が先に unsent を埋めると、restoreStored は unsent に在る名前を飛ばし、後で移した控えを読まない。次の渡し終わりの save で file からも消える（報告に記載）" }, async () => {
+test("起動の順の穴: 準備完了が adoptAwakeSpools より先に来ても、移した控えは渡り、file に残らない", async () => {
   const dir = mkdtempSync(join(work, "o-"));
   const root = join(dir, "stand-in-spool");
   const prev = center({ dir });
