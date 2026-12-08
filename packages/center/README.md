@@ -415,7 +415,7 @@ bantou-center mcp test  <名前> [--config <path>] [--session <name>] [--json]
 cd packages/center
 npm run typecheck
 npm run build
-npm test          # node:test。ネットワーク・claude・実 server は不要
+npm test          # node:test。ネットワーク・claude・実 server は不要。scripts/test.mjs が、通しの test（daemon-smoke*.test.ts・rc-orphan.test.ts）だけを --test-concurrency=1 で 1 file ずつ、他を並べて流し（並べると CPU の取り合いで file ごとの 60 秒の上限に近づくため）、最後に bun の部分を流す。どれかが落ちれば全体が落ちる。新しい通しの file は daemon-smoke-<何か>.test.ts と名付ける
 npm run dev -- --config <path>
 ```
 

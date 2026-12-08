@@ -1,0 +1,20 @@
+// test の入口（`bun run test` / `npm test`）。test/*.test.ts を 2 組に分けて流し、どれか落ちれば全体が落ちる（落ちても残りの組は流す）。
+//   並べて流す組: 通しの test 以外（file を並べて流す）
+//   通しの組: 名前が daemon-smoke*.test.ts・rc-orphan.test.ts の file（本物の center の process を起こす。並べると CPU を取り合い、file ごとの上限に近づくので 1 file ずつ流す）
+// 新しい通しの file は、名前を daemon-smoke-<何か>.test.ts にすれば、漏れずに通しの組へ入る。
+import { spawnSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+
+const SERIAL = /^(daemon-smoke(-.+)?|rc-orphan)\.test\.ts$/;
+const files = readdirSync("test").filter((f) => f.endsWith(".test.ts")).sort();
+const serial = files.filter((f) => SERIAL.test(f)).map((f) => `test/${f}`);
+const parallel = files.filter((f) => !SERIAL.test(f)).map((f) => `test/${f}`);
+const base = ["--import", "tsx", "--test", "--test-timeout=60000"];
+const run = (cmd, args) => spawnSync(cmd, args, { stdio: "inherit" }).status === 0;
+
+const results = [
+  run(process.execPath, [...base, ...parallel]),
+  run(process.execPath, [...base, "--test-concurrency=1", ...serial]),
+  run("bun", ["test", "--timeout", "60000", "test/graphql-subscription.test.ts", "test/graphql-subscription-leak.test.ts"]),
+];
+process.exit(results.every(Boolean) ? 0 : 1);
