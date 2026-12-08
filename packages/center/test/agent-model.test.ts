@@ -18,3 +18,8 @@ test("turn の error の理由は lastError に種類の名前だけで出る", 
   assert.doesNotMatch(turnErrorText("other", "bad request: https://x/ k"), /[ \/]x|https:\/\//);
   assert.equal(turnErrorText("other", undefined), "turn が error で終わった: other");
 });
+
+test("身代わりの peer の説明は、起きている session にも通じる（「スリープ中」と書かない）", async () => {
+  const { standInSummary } = await import("../src/stand-in.js");
+  assert.doesNotMatch(standInSummary("h"), /スリープ/);
+});
