@@ -9,12 +9,99 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import { hostname } from "node:os";
+import { join } from "node:path";
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createBrokerClient, createMessengerClient, loadConfig, resolveBroker } from "@unagents/messenger-client";
 import { brokerOptions, type LinkClient, type LinkInbound, type LinkPeer } from "./server-link.js";
 import type { Logger } from "./log.js";
 import { selfCommand } from "./status-line.js";
 
-export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name> [--broker-url <url>]";
+export const STAND_IN_USAGE = "usage: bantou-center stand-in --name <peer name> [--broker-url <url>] [--spool-dir <dir>]";
+
+/**
+ * 身代わりが受けた message の控え（spool）。子は stdout に出す前に、message 1 件を 1 file（<id>.json、0600）に残す。
+ * 親（center）は自分の預かりに残し終えてから、その file を消す。center が残す前に落ちても、次の center が file から受け直す。
+ * 1 件 1 file にするので、前の子がまだ書いている間に新しい center が読んで消しても、互いの file を壊さない。
+ * 書き方は別名に書いて rename（途中で落ちても壊れた file を残さない）。
+ */
+const SPOOL_FILE = /^(\d+)\.json$/;
+const spoolName = (id: number): string => `${String(id).padStart(16, "0")}.json`;
+
+/** 子側: 1 件を残す。失敗は投げない（log に 1 行。本文は出さない）。 */
+export function spoolWrite(dir: string, id: number, message: unknown, err: (l: string) => void): boolean {
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = join(dir, `.tmp-${process.pid}-${id}`);
+    writeFileSync(tmp, JSON.stringify({ id, message }), { mode: 0o600 });
+    renameSync(tmp, join(dir, spoolName(id)));
+    return true;
+  } catch (e) {
+    err(`受けた message を控えに残せない: id=${id} ${e instanceof Error ? (e as NodeJS.ErrnoException).code ?? e.name : "error"}`);
+    return false;
+  }
+}
+
+/** 親側: 控えの一覧（id の順）。壊れた file は脇へ移し、log に 1 行出す。 */
+export function spoolRead(dir: string, log: (l: string) => void): { id: number; message: LinkInbound }[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const out: { id: number; message: LinkInbound }[] = [];
+  for (const n of names) {
+    const m = SPOOL_FILE.exec(n);
+    if (!m) continue;
+    try {
+      const v = JSON.parse(readFileSync(join(dir, n), "utf8")) as { id?: unknown; message?: LinkInbound };
+      if (typeof v.id !== "number" || !v.message || typeof v.message.text !== "string") throw new Error("形が違う");
+      out.push({ id: v.id, message: v.message });
+    } catch {
+      log(`身代わりの控えの file が壊れている（脇へ移す）: ${n}`);
+      try {
+        renameSync(join(dir, n), join(dir, `${n}.broken`));
+      } catch {
+        /* 移せなくても続ける */
+      }
+    }
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+/** 親側: 1 件の控えを消す。 */
+export function spoolRemove(dir: string, id: number): void {
+  try {
+    unlinkSync(join(dir, spoolName(id)));
+  } catch {
+    /* 無ければよい */
+  }
+}
+
+/** 改名: 控えの dir を新しい名前へ移す（新しい名前の側に在れば中身を足す）。 */
+export function spoolMove(from: string, to: string, log: (l: string) => void): void {
+  let names: string[];
+  try {
+    names = readdirSync(from);
+  } catch {
+    return;
+  }
+  try {
+    mkdirSync(to, { recursive: true, mode: 0o700 });
+    for (const n of names) renameSync(join(from, n), join(to, n));
+    rmSync(from, { recursive: true, force: true });
+  } catch (e) {
+    log(`身代わりの控えを新しい名前へ移せない: ${e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? e.name) : "error"}`);
+  }
+}
+
+/** session を消した: 控えの dir ごと消す。 */
+export function spoolDrop(dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+}
+
+/** 控えの dir（state dir の下、peer 名ごと）。 */
+export const standInSpoolDir = (root: string, peerName: string): string => join(root, encodeURIComponent(peerName));
 const READY = "ready";
 
 /** 身代わりの子 process を止める上限。SIGTERM の後これだけ待って閉じなければ SIGKILL する。 */
@@ -106,8 +193,8 @@ export async function shutdownStandIn(s: StandInShutdown): Promise<void> {
 export const standInSummary = (host: string): string => `center ${host} (session の messenger の受け口。center の身代わり)`;
 
 /** 身代わりの子 process の引数（`stand-in --name <名前>`。brokerUrl が在る時だけ `--broker-url <url>` を足す。鍵は渡さない）。 */
-export function standInArgs(peerName: string, brokerUrl?: string): string[] {
-  return ["stand-in", "--name", peerName, ...(brokerUrl ? ["--broker-url", brokerUrl] : [])];
+export function standInArgs(peerName: string, brokerUrl?: string, spoolDir?: string): string[] {
+  return ["stand-in", "--name", peerName, ...(brokerUrl ? ["--broker-url", brokerUrl] : []), ...(spoolDir ? ["--spool-dir", spoolDir] : [])];
 }
 
 /** 子 process 側。登録できたら {"ready":true}、message が届くたびに {"message":{...}} を 1 行ずつ出す。 */
@@ -121,6 +208,10 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
   // center の config の brokerUrl（在れば center と同じ option: env の host を外し・discovery を切り、その URL だけを broker にする）
   const bi = argv.indexOf("--broker-url");
   const bopts = brokerOptions(bi >= 0 ? argv[bi + 1] : undefined);
+  const si = argv.indexOf("--spool-dir");
+  const spoolDir = si >= 0 ? argv[si + 1] : undefined;
+  // 親が先に落ちて stdout の pipe が閉じても（EPIPE）、控えに残す前に死なない
+  process.stdout.on("error", () => {});
   const client = createMessengerClient({
     name,
     summary: standInSummary(hostname()),
@@ -133,7 +224,14 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
     const msg = m as unknown as LinkInbound & { id: number };
     if (emitted.has(msg.id)) return;
     emitted.add(msg.id);
-    io.out(JSON.stringify({ message: { from_id: msg.from_id, from_name: msg.from_name, text: msg.text, mode: msg.mode, meta: msg.meta ?? null } }));
+    const message = { from_id: msg.from_id, from_name: msg.from_name, text: msg.text, mode: msg.mode, meta: msg.meta ?? null };
+    // stdout に出す前に控えに残す（親が受けて残す前に落ちても、次の center が控えから受け直す）
+    const spooled = spoolDir ? spoolWrite(spoolDir, msg.id, message, io.err) : false;
+    try {
+      io.out(JSON.stringify({ message, ...(spooled ? { spool: msg.id } : {}) }));
+    } catch {
+      /* 親が居ない。控えに在る */
+    }
   };
   client.onMessage(emit);
   let broker: ReturnType<typeof createBrokerClient> | null = null;
@@ -199,10 +297,38 @@ export async function runStandIn(argv: string[], io: { out: (l: string) => void;
 export function createProcessStandInClient(
   peerName: string,
   log: Logger,
-  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number; brokerUrl?: string } = {},
+  opts: { command?: string[]; env?: NodeJS.ProcessEnv; readyTimeoutMs?: number; brokerUrl?: string; spoolDir?: string } = {},
 ): LinkClient {
   let child: ChildProcess | null = null;
   const handlers = new Set<(m: LinkInbound) => void | Promise<void>>();
+  const spoolDir = opts.spoolDir;
+  /** この client で受け渡し済みの message の id（控えと stdout の両方から来た時に 1 度にする）。 */
+  const handled = new Set<number>();
+  /** 受け渡しを 1 列に並べる（控えの分を先に、届いた順に）。 */
+  let chain: Promise<void> = Promise.resolve();
+  const hand = (m: LinkInbound, id?: number): void => {
+    chain = chain.then(async () => {
+      if (id !== undefined && handled.has(id)) {
+        if (spoolDir) spoolRemove(spoolDir, id);
+        return;
+      }
+      let ok = true;
+      for (const h of handlers)
+        await Promise.resolve(h(m)).catch((e) => {
+          ok = false;
+          log(`身代わり peer の受信処理が失敗: ${e instanceof Error ? e.message : String(e)}`);
+        });
+      if (id === undefined) return;
+      handled.add(id);
+      // 預かりに残し終えてから控えを消す（失敗した時は残し、次に受け直す）
+      if (ok && spoolDir) spoolRemove(spoolDir, id);
+    });
+  };
+  /** 控えに残っている分（前の center・前の子が残した物）を受け直す。 */
+  const replay = (): void => {
+    if (!spoolDir || handlers.size === 0) return;
+    for (const r of spoolRead(spoolDir, log)) hand(r.message, r.id);
+  };
   const waiting = new Map<number, { resolve: (r: { peers?: LinkPeer[] }) => void; reject: (e: Error) => void }>();
   let seq = 0;
   /** 子へ命令を送り、返事を待つ（送り手は子の登録名になる）。 */
@@ -243,7 +369,10 @@ export function createProcessStandInClient(
   return {
     connect: () =>
       new Promise<void>((resolve, reject) => {
-        const [cmd, ...rest] = opts.command ?? [...selfCommand(), ...standInArgs(peerName, opts.brokerUrl)];
+        replay();
+        const [cmd, ...rest] = opts.command
+          ? [...opts.command, ...(spoolDir ? ["--spool-dir", spoolDir] : [])]
+          : [...selfCommand(), ...standInArgs(peerName, opts.brokerUrl, spoolDir)];
         const c = spawn(cmd, rest, { env: opts.env ?? process.env, stdio: ["pipe", "pipe", "pipe"] });
         child = c;
         let settled = false;
@@ -263,7 +392,7 @@ export function createProcessStandInClient(
           for (const l of d.toString("utf8").split("\n")) if (l.trim()) log(`messenger(${peerName} 身代わり): ${l.trim()}`);
         });
         createInterface({ input: c.stdout! }).on("line", (line) => {
-          let v: { ready?: boolean; message?: LinkInbound; reply?: { id: number; ok: boolean; error?: string; peers?: LinkPeer[] } };
+          let v: { ready?: boolean; message?: LinkInbound; spool?: number; reply?: { id: number; ok: boolean; error?: string; peers?: LinkPeer[] } };
           try {
             v = JSON.parse(line) as typeof v;
           } catch {
@@ -273,8 +402,11 @@ export function createProcessStandInClient(
             const w = waiting.get(v.reply.id);
             waiting.delete(v.reply.id);
             if (w) v.reply.ok ? w.resolve(v.reply) : w.reject(new Error(v.reply.error ?? "失敗"));
-          } else if (v.ready) settle();
-          else if (v.message) for (const h of handlers) void Promise.resolve(h(v.message)).catch((e) => log(`身代わり peer の受信処理が失敗: ${e instanceof Error ? e.message : String(e)}`));
+          } else if (v.ready) {
+            // 前の子が終わり際に残した分を拾う
+            replay();
+            settle();
+          } else if (v.message) hand(v.message, typeof v.spool === "number" ? v.spool : undefined);
         });
         c.once("error", (e) => settle(new Error(`身代わりの子 process を起動できない: ${e.message}`)));
         c.once("exit", (code, signal) => {
@@ -286,6 +418,7 @@ export function createProcessStandInClient(
       await stop();
       // 子が最後に出した行を readline が渡し終えるのを待つ
       await new Promise<void>((r) => setImmediate(r));
+      await chain;
     },
     send: async (to, text) => {
       await ask({ send: { to, text } });

@@ -48,7 +48,7 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
-import { createProcessStandInClient } from "./stand-in.js";
+import { createProcessStandInClient, standInSpoolDir } from "./stand-in.js";
 import { createSleepGate } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
 import { createNoticeStore } from "./notice-store.js";
@@ -232,7 +232,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   // スリープ中の session 宛の message で、その session を起こす（身代わり peer。link は messenger の broker 1 つに繋がる）
   const sleepGate = createSleepGate({
-    clientFactory: (peerName) => createProcessStandInClient(peerName, log, config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}),
+    clientFactory: (peerName) =>
+      createProcessStandInClient(peerName, log, { ...(config.brokerUrl ? { brokerUrl: config.brokerUrl } : {}), spoolDir: standInSpoolDir(join(stateDir, "stand-in-spool"), peerName) }),
     wake: (name) => sessions.wake(name),
     deliver: (name, text, mark) => link.notifyPeer(capSessionName(name), text, { mark }),
     peerMark: (name) => link.peerMarkOf(capSessionName(name)),
