@@ -73,3 +73,22 @@ export function createUnreadHandoff(deps: {
     },
   };
 }
+
+/**
+ * claude の session が準備完了になった時、止める時に引き取った預かり（pending-sleep-messages）が残っていれば渡す（gate.onReady）。
+ * codex・stand-in の session は通さない（身代わりが受けた物は身代わりの側で預かる）。眠っている session は gate が起こさない。
+ * daemon と test が同じ配線を使う。
+ */
+export function wireReadyHandoff(o: {
+  events: { subscribe(l: (name: string, evs: readonly { type: string }[]) => void): () => void };
+  infoOf: (name: string) => { agent?: string; capabilities?: { messenger?: string } | null } | undefined;
+  gate: () => Pick<SleepGate, "onReady">;
+  log: (l: string) => void;
+}): () => void {
+  return o.events.subscribe((name, evs) => {
+    if (!evs.some((e) => e.type === "ready")) return;
+    const s = o.infoOf(name);
+    if (!s || (s.agent ?? "claude") !== "claude" || s.capabilities?.messenger === "stand-in") return;
+    void o.gate().onReady(name).catch((e: unknown) => o.log(`準備完了の受け渡しに失敗: ${name} ${e instanceof Error ? e.message : String(e)}`));
+  });
+}

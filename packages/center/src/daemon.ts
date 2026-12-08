@@ -49,7 +49,7 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
-import { createUnreadHandoff } from "./unread-handoff.js";
+import { createUnreadHandoff, wireReadyHandoff } from "./unread-handoff.js";
 import { adoptAwakeSpools, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
 import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
@@ -338,12 +338,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   // claude の session が準備完了になった: 止める時に引き取った預かり（pending-sleep-messages）が残っていれば渡す（起こした時・restoreStored・deliverKept と重なる物は sleepGate が除く）
   // codex・stand-in の session は通さない。眠っている session は sleepGate が起こさない
-  agentEvents.subscribe((name, evs) => {
-    if (!evs.some((e) => e.type === "ready")) return;
-    const s = infoOf(name);
-    if (!s || (s.agent ?? "claude") !== "claude" || s.capabilities?.messenger === "stand-in") return;
-    void sleepGate.onReady(name).catch((e: unknown) => log(`準備完了の受け渡しに失敗: ${name} ${e instanceof Error ? e.message : String(e)}`));
-  });
+  wireReadyHandoff({ events: agentEvents, infoOf, gate: () => sleepGate, log });
   // turn の終わりの最後の応答を desktop へ（GET /events の session-message）
   agentEvents.subscribe((name, evs) => publishLastMessage(events, name, evs));
   // 準備完了が来ない時の印に、部品が出した screen-block の種類を控える。
