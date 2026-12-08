@@ -19,8 +19,10 @@ export function agentUnusable(s: Pick<Session, "agent" | "capabilities" | "lastE
   return s.lastError || "この center では使えないエージェント";
 }
 
+const capitalize = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
+
 /** The name to show for an agent: the center's label, else the id. */
-export const agentName = (s: Pick<Session, "agent" | "capabilities"> | undefined): string => s?.capabilities?.label ?? agentOf(s);
+export const agentName = (s: Pick<Session, "agent" | "capabilities"> | undefined): string => s?.capabilities?.label ?? capitalize(agentOf(s));
 
 /** The output style can be used unless the agent's capabilities say it cannot (unknown capabilities: usable). */
 export const supportsOutputStyle = (outputStyle: boolean | undefined): boolean => outputStyle !== false;

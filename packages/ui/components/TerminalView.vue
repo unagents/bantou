@@ -351,7 +351,7 @@ const link = computed(() => status[props.session]);
       data-testid="terminal-lock"
     >
       <UIcon name="i-lucide-lock" class="size-4 shrink-0" />
-      <span class="truncate">center が指示を送っています。エージェントが動き始めると入力できます</span>
+      <span class="min-w-0 break-words">center が指示を送っています。エージェントが動き始めると入力できます</span>
     </div>
     <!-- Stopped at a confirmation screen while starting: the terminal is not covered; answering on it goes on. Not shown while input is held or a login is needed. -->
     <div
@@ -361,7 +361,7 @@ const link = computed(() => status[props.session]);
       data-testid="terminal-startup-waiting"
     >
       <UIcon name="i-lucide-message-circle-question" class="size-4 shrink-0" />
-      <span class="truncate">起動の途中で止まっています。下の画面を確かめてください</span>
+      <span class="min-w-0 break-words">起動の途中で止まっています。下の画面を確認</span>
     </div>
     <div ref="host" class="min-h-0 flex-1 overflow-hidden bg-[#020617] p-2" data-testid="terminal" />
   </div>
