@@ -271,6 +271,8 @@ export interface ScreenReader {
   feed(chunk: { raw: Buffer; text: string }, now: number): AgentEvent[];
   /** 出力が終わった（改行で終わらない最後の行を読む部品だけ持つ）。 */
   end?(now: number): AgentEvent[];
+  /** 利用者の入力が端末へ届けられた（center 自身の入力は渡らない）。計画の選択を閉じる Esc・Enter を見る部品だけ持つ。 */
+  userInput?(data: Buffer, now: number): AgentEvent[];
   reset(): void;
 }
 

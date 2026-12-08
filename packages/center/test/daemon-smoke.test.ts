@@ -130,7 +130,7 @@ function healthy(c: Running, where: string): void {
 async function gql<T = any>(c: Running, query: string, variables?: unknown): Promise<T> {
   const r = await fetch(`${c.url}/graphql`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ query, variables }) });
   const j = (await r.json()) as { data?: T; errors?: { message: string }[] };
-  if (j.errors?.length) throw new Error(`graphql: ${j.errors.map((e) => e.message).join("; ")}`);
+  if (j.errors?.length) throw new Error(`graphql: ${j.errors.map((e) => e.message).join("; ")}\n--- center の log（末尾）---\n${c.logs.join("").slice(-1200)}`);
   return j.data as T;
 }
 const LIST = "{sessions{reachable sessions{name agent state sleeping contextUsage{usedTokens percent} capabilities{label}}}}";
