@@ -333,11 +333,17 @@ test("query terminalOutputSince: after より後のチャンク（base64）。�
   }
 });
 
-test("query agents: center が使えるエージェントの一覧（今は claude だけ）。sessions とは別の要求", async () => {
+test("query agents: center が使えるエージェントの一覧（claude と codex。codex は実行 file の有無で選べるかが変わり、無ければ理由が出る）。sessions とは別の要求", async () => {
   const { h, q } = await boot();
   try {
     const r = await q("{agents{id label available reason capabilities{label remoteUrl backgroundCount outputStyle instructions}}}");
-    assert.deepEqual(r.data, { agents: [{ id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } }] });
+    const agents = (r.data as { agents: { id: string; label: string; available: boolean; reason: string | null; capabilities: unknown }[] }).agents;
+    assert.deepEqual(agents[0], { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } });
+    assert.equal(agents.length, 2);
+    assert.equal(agents[1].id, "codex");
+    assert.equal(agents[1].label, "Codex");
+    assert.equal(agents[1].available, agents[1].reason === null, "選べない時は理由が出る");
+    assert.deepEqual(agents[1].capabilities, { label: "Codex", remoteUrl: false, backgroundCount: true, outputStyle: false, instructions: "frozen-at-conversation-start" });
   } finally {
     await h.close();
   }
