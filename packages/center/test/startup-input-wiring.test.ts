@@ -35,9 +35,25 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-startup-wiring-"));
   config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
 });
+/** 走っている保存の書き込み（wake が返った後も続く。後片付けの削除と重ならないよう、終わりを待つ）。 */
+const savesInFlight = new Set<Promise<unknown>>();
 afterEach(async () => {
+  // 保存が保存を呼ぶ事があるので、列が空になるまで待つ
+  for (let i = 0; i < 50 && savesInFlight.size > 0; i++) await Promise.allSettled([...savesInFlight]);
   await rm(dir, { recursive: true, force: true });
 });
+
+function trackSaves<T extends { save(items: never): Promise<void> }>(store: T): T {
+  return {
+    ...store,
+    save: (items: never) => {
+      const p = store.save(items);
+      savesInFlight.add(p);
+      void p.finally(() => savesInFlight.delete(p)).catch(() => {});
+      return p;
+    },
+  };
+}
 
 interface Start { name: string; resume: boolean; prompt?: string; lockedAtStart: boolean }
 
@@ -111,7 +127,7 @@ async function daemonLike(saved: SavedSession[], over: { read?: () => Promise<"n
   const restartCheck = createRestartChecker({ resessionPending: (n) => res.pending(n), log, ...(over.suffix ? { suffix: over.suffix } : {}) });
   const tracker = createSessionActivityTracker();
   const mgr = createSessionManager({
-    config, supervisor, store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {}), log, waitMs: 0, events,
+    config, supervisor, store: trackSaves(createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {})), log, waitMs: 0, events,
     activity: (n, startedAt, running) => tracker.get(n, startedAt, running),
     startup: startupInput,
     restoreStartup: (n) => restartCheck.prepare(n),

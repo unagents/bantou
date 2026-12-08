@@ -72,7 +72,7 @@ beforeEach(async () => {
   config = parseConfig({ workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 const setup = (extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) => {

@@ -31,7 +31,7 @@ async function until(fn: () => boolean, what: string, ms = 20_000): Promise<void
   }
 }
 const work = mkdtempSync(join(process.cwd(), "tmp-flow-"));
-test.after(() => rmSync(work, { recursive: true, force: true }));
+test.after(() => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
 const fake = join(work, "fake-codex.mjs");
 copyFileSync(fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url)), fake);
 chmodSync(fake, 0o755);
