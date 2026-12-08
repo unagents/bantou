@@ -32,6 +32,8 @@ export const RECHECK_INTERVAL_MS = 5_000;
 export const RECORD_LAG_MS = 3_000;
 /** 中断の後の queue の物を動かすために端末へ送る 1 行。 */
 export const NUDGE_TEXT = "[bantou] 利用者が直前の作業を中断した。中断した作業は再開しない。列に在る知らせだけを処理する";
+/** 同じ会話で起き直した時、知らせの turn が center の停止で切れていたら、本文を入れ直さずに 1 回だけ送る 1 行。 */
+export const CONTINUE_TEXT = "[bantou] 直前の知らせの処理が、session の停止で途中で切れた。まだ終わっていなければ、続きをする。";
 /** 中断の後に端末から渡す message の前に付ける文（中断した作業を model がもう一度実行しないように）。届いた事の照合は付けた後の文で行う。 */
 export const ABORT_PREFIX = "（利用者が直前の作業を中断した。中断した作業は再開しない。次の message だけを処理する）\n";
 
@@ -71,6 +73,8 @@ export interface PendingRecord {
   nudges?: number;
   /** center が停止を頼まれた時刻（handed の間に。別の会話で起きた時、前の会話の中断が停止で切れた物かを分ける）。 */
   stoppedAt?: number;
+  /** 続きを促す 1 行（CONTINUE_TEXT）。本文の知らせとは束ねず、中断の前置きも付けない。古い center が読むと、ただの知らせとして渡す。 */
+  cont?: boolean;
   /** 渡した時に、その会話の記録に在った同じ本文の行の数。これより後の行だけを届いた印にする（同じ本文の取り違えを避ける）。 */
   since?: number;
 }
@@ -182,7 +186,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     return v;
   };
   const records = (v: Slot | undefined): PendingRecord[] =>
-    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}) }));
+    (v?.units ?? []).filter((u) => !u.transient).map((u) => ({ text: u.text, status: u.status, ...(u.route ? { route: u.route } : {}), ...(u.conversationId ? { conversationId: u.conversationId } : {}), ...(u.at !== undefined ? { at: u.at } : {}), resends: u.resends, ...(u.sentText ? { sentText: u.sentText } : {}), ...(u.resent ? { resent: true } : {}), ...(u.nudged ? { nudged: true } : {}), ...(u.since !== undefined ? { since: u.since } : {}), ...(u.stoppedAt !== undefined ? { stoppedAt: u.stoppedAt } : {}), ...(u.cont ? { cont: true } : {}) }));
   const save = (session: string): void => {
     if (!deps.persist) return;
     try {
@@ -269,9 +273,36 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       }
       const r = await has(session, u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text), u.conversationId, u.since, u.at);
       if (gone(session, s)) return;
+      // 記録に出たが、その turn がまだ動いている: 終わるまで消さない（終わる前に停止で切れたら、起き直した時に続きを促す）
+      if (r === true && u.status === "handed" && u.stoppedAt === undefined && !u.restored && !u.cont && p && p.running && p.state === "working" && !s.stopping && !p.stopping) continue;
       if (r === true) {
+        // 停止の依頼の時に渡していた物: その turn が center の停止で切れていたら、本文は入れ直さず、続きを促す 1 行を 1 回だけ送る
+        // （完了・利用者の中断・確かめられない物は送らない。判定は別の会話の時と同じ classifyPastNotice）
+        let cut = false;
+        const conv = u.conversationId ?? p?.conversationId;
+        // file から戻した handed（center が落ちた・終わった。停止の時刻が残っていないかもしれない）も、停止で切れた候補として見る
+        if (u.status === "handed" && (u.stoppedAt !== undefined || u.restored) && conv && deps.pastNotice) {
+          const sent = u.sentText ?? (u.resent ? `${RESEND_MARK}${u.text}` : u.text);
+          let v: PastNoticeVerdict | undefined;
+          try {
+            v = await deps.pastNotice(session, sent, conv, u.at ?? 0, u.stoppedAt);
+          } catch {
+            v = undefined;
+          }
+          if (gone(session, s)) return;
+          cut = v === "resend";
+        }
         s.units = s.units.filter((x) => x !== u);
         log(`知らせを記録で確かめた（消す）: session=${session} id=${u.id}`);
+        if (cut) {
+          const tries = u.cont ? u.resends + 1 : 0;
+          if (s.units.some((x) => x.cont && x.status === "held")) log(`知らせの turn が停止で切れた（続きを促す 1 行は既に在る）: session=${session} id=${u.id}`);
+          else if (tries > MAX_RESENDS) log(`続きを促す 1 行を${MAX_RESENDS}回送った。もう送らない: session=${session}`);
+          else {
+            s.units.push({ id: nextId++, text: CONTINUE_TEXT, status: "held", resends: tries, parked: false, cont: true });
+            log(`知らせの turn が停止で切れた。続きを促す 1 行を送る: session=${session} id=${u.id}`);
+          }
+        }
       } else if (u.status === "held") u.restored = false;
     }
     if (!p) {
@@ -357,10 +388,10 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     }
     const first = cands[0];
     const batch = [first];
-    if (!first.transient && first.resends === 0) {
+    if (!first.transient && !first.cont && first.resends === 0) {
       let size = first.text.length;
       for (const u of cands.slice(1)) {
-        if (u.transient || u.resends > 0 || size + u.text.length + 2 > NOTICE_BATCH_CHARS) break;
+        if (u.transient || u.cont || u.resends > 0 || size + u.text.length + 2 > NOTICE_BATCH_CHARS) break;
         size += u.text.length + 2;
         batch.push(u);
       }
@@ -373,8 +404,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       s.units.splice(at, 0, unit);
     }
     // 中断の後に端末から渡す時だけ、中断した作業を再開しない旨を前に付ける（最初の turn の前・中断の無い時は付けない）
-    const abortNote = route === "terminal" && p.afterAbort && p.firstTurnStarted ? ABORT_PREFIX : "";
-    const sentText = `${abortNote}${unit.resent ? `${RESEND_MARK}${unit.text}` : unit.text}`;
+    // 続きを促す 1 行には付けない（停止で切れた turn は、利用者の中断ではない）
+    const abortNote = route === "terminal" && p.afterAbort && p.firstTurnStarted && !unit.cont ? ABORT_PREFIX : "";
+    const sentText = `${abortNote}${unit.resent && !unit.cont ? `${RESEND_MARK}${unit.text}` : unit.text}`;
     const convNow = p.conversationId;
     let since: number | undefined;
     if (deps.begin) {
