@@ -6,7 +6,7 @@
  */
 import { canPassPromptAsArg } from "../../startup-prompt.js";
 import type { LaunchInput, LaunchPlan, StopStrategy } from "../types.js";
-import { SHELL_ENV_EXCLUDE_PATTERN, toCodexMcp } from "./mcp.js";
+import { SHELL_ENV_EXCLUDE_PATTERNS, toCodexMcp } from "./mcp.js";
 import { tomlArray, tomlString, tomlTable } from "./toml.js";
 
 /** 端末の題名に、実行の状態と会話の id を出す（center が会話の id を知る）。 */
@@ -51,7 +51,7 @@ export function buildCodexArgs(input: LaunchInput, baseEnv: NodeJS.ProcessEnv): 
   };
   conf("check_for_update_on_startup", "false");
   conf("tui.terminal_title", tomlArray(TERMINAL_TITLE_ITEMS.map(tomlString)));
-  conf("shell_environment_policy.filters", tomlTable([[SHELL_ENV_EXCLUDE_PATTERN, tomlString("exclude")]], true));
+  conf("shell_environment_policy.filters", tomlTable(SHELL_ENV_EXCLUDE_PATTERNS.map((p): [string, string] => [p, tomlString("exclude")]), true));
   // 再開でも同じ形で渡す: 会話の作成時に固定され再開では変わらないが、無害
   // 利用者の追加指示（center 共通・session。claude の --append-system-prompt と同じ中身）は system 指示の後ろ。変えた指示は次の新しい会話から効く
   const dev = [input.systemInstructions, input.userInstructions, CODEX_TOOL_HINT].filter((x) => x).join("\n\n");

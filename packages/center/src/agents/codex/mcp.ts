@@ -17,8 +17,9 @@ import { tomlArray, tomlString, tomlTable } from "./toml.js";
 
 /** center が起こす環境変数（鍵）の名前の接頭。model の shell から外す filter（`BANTOU_*`）に掛かる名前にする。 */
 export const CODEX_SECRET_ENV_PREFIX = "BANTOU_CODEX_SECRET_";
-/** model の shell へ渡さない環境変数の filter。 */
-export const SHELL_ENV_EXCLUDE_PATTERN = "BANTOU_*";
+/** model の shell へ渡さない環境変数の filter。bantou の鍵（BANTOU_*）と、center の env に在りうる他の鍵（messenger の鍵・claude の親 session の鍵・API の鍵）。 */
+export const SHELL_ENV_EXCLUDE_PATTERNS: readonly string[] = ["BANTOU_*", "AGENT_MESSENGER_TOKEN", "CLAUDE_CODE_MESSAGING_TOKEN", "ANTHROPIC_API_KEY"];
+export const SHELL_ENV_EXCLUDE_PATTERN = SHELL_ENV_EXCLUDE_PATTERNS[0];
 
 /** bantou が付ける server（default_tools_approval_mode="approve" を付ける）。利用者の MCP には付けない。 */
 export const APPROVED_SERVER_NAMES: readonly string[] = ["bantou", "bantou-coordinator", "memory", "openspec", "bantou-messenger"];
