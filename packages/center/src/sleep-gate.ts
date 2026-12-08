@@ -142,15 +142,23 @@ export function createSleepGate(opts: {
     return slot.releasing;
   };
 
-  /** 改名の行き先（旧 → 新）。渡している途中で改名されたら、新しい名前へ渡し続ける。 */
-  const renamed = new Map<string, string>();
-  const currentName = (name: string): string => {
-    let n = name;
-    for (let i = 0; i < 16 && renamed.has(n); i++) n = renamed.get(n)!;
-    return n;
-  };
+  /**
+   * 渡している途中の宛先（deliverAll ごと）。渡している途中で改名されたら、その宛先だけを新しい名前へ移す。
+   * 名前どうしの対応は残さない（後で旧名と同じ名前で作った session 宛ての物を、改名先へ回さない）。
+   */
+  const inflight = new Set<{ to: string }>();
 
   const deliverAll = async (slot: Slot, messages: LinkInbound[], mark?: PeerMark): Promise<void> => {
+    const target = { to: slot.name };
+    inflight.add(target);
+    try {
+      await deliverEach(slot, messages, target, mark);
+    } finally {
+      inflight.delete(target);
+    }
+  };
+
+  const deliverEach = async (slot: Slot, messages: LinkInbound[], target: { to: string }, mark?: PeerMark): Promise<void> => {
     for (const [i, m] of messages.entries()) {
       const deadline = Date.now() + deliverTimeoutMs;
       let last = "";
@@ -161,7 +169,7 @@ export function createSleepGate(opts: {
           next.pending.unshift(...messages.slice(i));
           return;
         }
-        const to = currentName(slot.name);
+        const to = target.to;
         const r = await opts.deliver(to, textOf(m), mark);
         if (r.ok) {
           settled(to, m);
@@ -287,7 +295,6 @@ export function createSleepGate(opts: {
   const dispatched = new WeakSet<LinkInbound>();
   const gate: SleepGate = {
     async adopt(name, msgs, o) {
-      renamed.delete(name);
       const list = fresh(name, msgs);
       if (list.length === 0 || closed) return;
       const cur = unsent.get(name) ?? [];
@@ -374,10 +381,7 @@ export function createSleepGate(opts: {
       // 渡していない message の file: 改名なら新しい名前へ移す、消えたなら消す
       const kept = unsent.get(name);
       unsent.delete(name);
-      if (movedTo) {
-        renamed.set(name, movedTo);
-        renamed.delete(movedTo);
-      }
+      if (movedTo) for (const t of inflight) if (t.to === name) t.to = movedTo;
       if (opts.store && kept && kept.length > 0 && movedTo) {
         const to = unsent.get(movedTo) ?? [];
         to.push(...kept);

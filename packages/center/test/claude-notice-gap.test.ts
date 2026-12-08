@@ -110,7 +110,7 @@ function rig(dir: string, broker: FakeBroker, o: { sleeping?: () => boolean; onW
     log: (m) => logs.push(m),
     deliverIntervalMs: 5,
   });
-  return { link, gate, woken, logs };
+  return { link, gate, woken, logs, standIns };
 }
 const files = (dir: string): string[] => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : []);
 const held = (dir: string): number => files(dir).reduce((n, f) => n + (JSON.parse(readFileSync(join(dir, f), "utf8")) as { records: unknown[] }).records.length, 0);
@@ -289,4 +289,55 @@ test("渡している途中で改名すると、新しい名前へ渡す", async
   assert.equal(b.check(nb).length, 1);
   assert.equal(held(dir), 0);
   await link.close();
+});
+
+// 改名の行き先は、改名の時に渡している途中の物だけが追う。後で同じ名前で作った session 宛ての物を、改名先へ渡さない
+async function sleepWakeTo(name: string, setup: (b: FakeBroker, gate: ReturnType<typeof rig>["gate"]) => Promise<void>) {
+  const dir = join(work, `rn-${name}-${Math.random().toString(36).slice(2, 8)}`);
+  const b = new FakeBroker();
+  let sleeping = false;
+  const regs: Record<string, string> = {};
+  const r = rig(dir, b, { sleeping: () => sleeping, onWake: (n) => ((sleeping = false), (regs[n] = b.register(`${n}-cap`))) });
+  await r.link.connectKeeping();
+  await setup(b, r.gate);
+  const other = b.register("B-cap"); // 改名先の claude
+  sleeping = true;
+  await r.gate.sync(name, true); // 同じ名前の新しい session が眠る（未読なし）
+  await wait(10);
+  const si = r.standIns.filter((x) => x.name === `${name}-cap`).pop();
+  assert.ok(si);
+  si.push({ from_name: "x", text: "for-new" } as LinkInbound); // 身代わりが受ける
+  await wait(80);
+  const toNew = regs[name] ? b.check(regs[name]) : [];
+  const toOther = b.check(other);
+  await r.gate.close();
+  await r.link.close();
+  return { toNew: texts(toNew), toOther: texts(toOther) };
+}
+
+test("改名 → 旧名で新しい session を作る → その session 宛ての message は、改名先でなく新しい session に届く", async () => {
+  const got = await sleepWakeTo("A", async (_b, gate) => {
+    await gate.drop("A", "B");
+  });
+  assert.equal(got.toOther.length, 0);
+  assert.equal(got.toNew.length, 1);
+  assert.match(got.toNew[0], /for-new/);
+});
+
+test("A → B → A と名前を戻した後も、A 宛ては A に届く", async () => {
+  const got = await sleepWakeTo("A", async (_b, gate) => {
+    await gate.drop("A", "B");
+    await gate.drop("B", "A");
+  });
+  assert.equal(got.toOther.length, 0);
+  assert.equal(got.toNew.length, 1);
+});
+
+test("改名先 B を消して、旧名 A を作り直しても、A 宛ては A に届く（消した B へ回さない）", async () => {
+  const got = await sleepWakeTo("A", async (_b, gate) => {
+    await gate.drop("A", "B");
+    await gate.drop("B");
+  });
+  assert.equal(got.toOther.length, 0);
+  assert.equal(got.toNew.length, 1);
 });
