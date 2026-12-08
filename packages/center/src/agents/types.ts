@@ -246,7 +246,8 @@ export type SendDecision = { send: true; plan: SendPlan } | { send: false; reaso
 
 /** 知らせを会話に入れた結果。queued = 部品の列に入った。delivered = 会話に届いたかどうか（届いたら true、待ち上限までに確認できなければ false）。投げない。 */
 export type NoticeResult =
-  | { queued: false; reason: string }
+  /** unknown: true = 入ったか分からない（時間切れ・signal での終了など）。入れ直さず、会話の記録で確かめる。省く = 入っていないと言える。 */
+  | { queued: false; reason: string; unknown?: true }
   | {
       queued: true;
       delivered: Promise<boolean>;

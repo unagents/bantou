@@ -141,8 +141,8 @@ export function fakeEnqueue(c: FakeCodex) {
     if (!c.running) return { queued: false, reason: "not-running" };
     const mode = c.failNext;
     c.failNext = null;
-    if (mode === "fail") return { queued: false, reason: "exit-1" };
-    const done = (): NoticeResult => (mode === "timeout-ok" ? { queued: false, reason: "timeout" } : { queued: true, delivered: Promise.resolve(false), recheck: async () => false });
+    if (mode === "fail") return { queued: false, reason: "queue-exit-1" };
+    const done = (): NoticeResult => (mode === "timeout-ok" ? { queued: false, reason: "queue-unknown-124", unknown: true } : { queued: true, delivered: Promise.resolve(false), recheck: async () => false });
     if (o.route === "queue") {
       if (!c.convId || !c.firstTurn || c.afterAbort) return { queued: false, reason: "queue-unavailable" };
       c.queue(c.convId, text);
