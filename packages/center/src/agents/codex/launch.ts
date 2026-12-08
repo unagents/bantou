@@ -53,7 +53,8 @@ export function buildCodexArgs(input: LaunchInput, baseEnv: NodeJS.ProcessEnv): 
   conf("tui.terminal_title", tomlArray(TERMINAL_TITLE_ITEMS.map(tomlString)));
   conf("shell_environment_policy.filters", tomlTable([[SHELL_ENV_EXCLUDE_PATTERN, tomlString("exclude")]], true));
   // 再開でも同じ形で渡す: 会話の作成時に固定され再開では変わらないが、無害
-  const dev = [input.systemInstructions, CODEX_TOOL_HINT].filter((x) => x).join("\n\n");
+  // 利用者の追加指示（center 共通・session。claude の --append-system-prompt と同じ中身）は system 指示の後ろ。変えた指示は次の新しい会話から効く
+  const dev = [input.systemInstructions, input.userInstructions, CODEX_TOOL_HINT].filter((x) => x).join("\n\n");
   conf("developer_instructions", tomlString(dev), `<${dev.length} 文字>`);
   for (const s of mcp.servers) conf(`mcp_servers.${s.name}`, s.value, "<mcp>");
 
@@ -82,5 +83,6 @@ export async function buildCodexLaunch(input: LaunchInput, exe: { path: string }
     env: { ...baseEnv, ...input.home.env, ...input.secretEnv, ...mcpEnv },
     display: [exe.path, ...display],
     stop: CODEX_STOP,
+    hasInstructions: !!input.userInstructions,
   };
 }

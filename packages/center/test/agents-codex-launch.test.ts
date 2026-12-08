@@ -282,3 +282,22 @@ describe("実行 file の確かめ", () => {
     assert.equal(r.ok && r.version, "0.174.0");
   });
 });
+
+describe("利用者の追加指示（userInstructions）", () => {
+  const devOf = (args: string[]): string => {
+    const i = args.findIndex((a) => a.startsWith("developer_instructions="));
+    return args[i];
+  };
+  it("developer_instructions に system 指示の後ろ・道具の注意の前で入り、display には本文が出ない", async () => {
+    const plan = await buildCodexLaunch(input({ systemInstructions: "SYS-TEXT", userInstructions: "USER-ONLY-TEXT" }), { path: "codex" }, {});
+    const v = devOf(plan.args);
+    assert.ok(v.indexOf("SYS-TEXT") < v.indexOf("USER-ONLY-TEXT"));
+    assert.ok(v.indexOf("USER-ONLY-TEXT") < v.indexOf("bantou の道具は"));
+    assert.equal(plan.hasInstructions, true);
+    assert.ok(!plan.display.join(" ").includes("USER-ONLY-TEXT"));
+  });
+  it("指示が無ければ hasInstructions は false", async () => {
+    const plan = await buildCodexLaunch(input(), { path: "codex" }, {});
+    assert.equal(plan.hasInstructions, false);
+  });
+});
