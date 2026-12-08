@@ -6,7 +6,7 @@
  * 知らせ直し: ack の無い承認済みの件・知らせ済みでない件を、session が起動し直した時の最初の入力（resession・app 再起動の確認と同じ submitFirstInput）で知らせる。
  * center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer がまだ居ない。center の再起動は全 session を起動し直すので、最初の入力で足りる）。
  */
-import { submitFirstInput } from "./agents/claude/first-input.js";
+import { submitFirstInput } from "./agents/registry.js";
 import { CLAUDE_WORDING, type AgentWording } from "./agents/wording.js";
 import type { AgentEvent } from "./agents/types.js";
 import type { ApprovalChange, ApprovalRecord, ApprovalStatus, Approvals } from "./approvals.js";

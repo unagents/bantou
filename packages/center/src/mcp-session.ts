@@ -11,7 +11,7 @@
  */
 import { effectiveRaw, isPlain, validateAny, type ConnectionsData, type McpConnection } from "./mcp-connections.js";
 import { isCoordinatorEntry } from "./coordinator-mcp.js";
-import { claudeAllowRule, claudeDenyRule, claudeEnvRef, toClaudeEntry } from "./agents/claude/mcp.js";
+import { claudeAllowRule, claudeDenyRule, claudeEnvRef, toClaudeEntry } from "./agents/registry.js";
 import { createSecretAlloc, headerOf, isStdioDef, memoryDefOf, type McpServerDef, type SecretAlloc } from "./mcp-server-def.js";
 import type { SecretsStore } from "./mcp-secrets.js";
 import { BANTOU_SERVER_KEY, MEMORY_SERVER_KEY, MESSENGER_SERVER_KEY } from "./wrapper.js";

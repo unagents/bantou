@@ -38,3 +38,14 @@ const WORDINGS: Record<AgentId, AgentWording> = { claude: CLAUDE_WORDING, codex:
 export function wordingFor(agent: string | undefined): AgentWording {
   return (agent !== undefined ? WORDINGS[agent] : undefined) ?? CLAUDE_WORDING;
 }
+
+// agents/ の外は、claude の部品の file を直に import せず、ここを通る（部品を足す・差し替える所をここに集める）。
+export { claudeAllowRule, claudeDenyRule, claudeEnvRef, toClaudeEntry } from "./claude/mcp.js";
+export { HOOK_TS_FIELD } from "./claude/hook-config.js";
+export type { ResolvedClaude } from "./claude/path.js";
+export { resolveClaude, defaultClaudeExecutable } from "./claude/path.js";
+export type { ReferencePlugins } from "./claude/reference-plugins.js";
+export { createReferencePlugins, REFERENCE_PLUGINS_DIR } from "./claude/reference-plugins.js";
+export { submitFirstInput } from "./claude/first-input.js";
+export { createClaudeUsageSource } from "./claude/context-usage.js";
+export { eventsFromHook } from "./claude/hook-events.js";
