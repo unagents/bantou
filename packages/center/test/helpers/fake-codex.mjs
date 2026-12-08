@@ -14,6 +14,31 @@ if (argv.includes("--version")) {
 // 実測: 最初の turn の前は exit 1（no rollout found）、無い id は exit 1
 if (argv[0] === "queue") {
   if (process.env.FAKE_CODEX_QUEUE_LOG) appendFileSync(process.env.FAKE_CODEX_QUEUE_LOG, `${JSON.stringify({ argv, codexHome: process.env.CODEX_HOME ?? null })}\n`);
+  // FAKE_CODEX_QUEUE_TURN=1: 走っている偽の codex の会話の記録（CODEX_HOME/sessions の thread の file）へ、知らせの turn（開始・利用者の発言・終わり）を足す
+  if (process.env.FAKE_CODEX_QUEUE_TURN && process.env.CODEX_HOME) {
+    const thread = argv[argv.indexOf("--thread") + 1];
+    const text = argv[argv.indexOf("--message") + 1];
+    const walk = (d) => {
+      let out = [];
+      try {
+        for (const e of readdirSync(d, { withFileTypes: true })) out = out.concat(e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]);
+      } catch {}
+      return out;
+    };
+    const f = walk(join(process.env.CODEX_HOME, "sessions")).find((x) => x.includes(thread));
+    if (f) {
+      const at = () => new Date().toISOString();
+      const turn = "019b7ca9-ffff-7003-8000-0000300000ff";
+      const line = (type, payload) => `${JSON.stringify({ timestamp: at(), type, payload })}\n`;
+      appendFileSync(f, line("event_msg", { type: "task_started", turn_id: turn, root_turn_id: turn, started_at: Math.floor(Date.now() / 1000), model_context_window: 258400, collaboration_mode_kind: "default" }));
+      appendFileSync(f, line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text }] }));
+      setTimeout(() => {
+        appendFileSync(f, line("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: "ok" }));
+        process.exit(0);
+      }, Number(process.env.FAKE_CODEX_QUEUE_TURN_MS ?? 300));
+    }
+    if (f) await new Promise(() => {});
+  }
   const code = Number(process.env.FAKE_CODEX_QUEUE_EXIT ?? 0);
   if (code !== 0) process.stderr.write("no rollout found\n");
   process.exit(code);
@@ -57,6 +82,7 @@ if (process.env.FAKE_CODEX_SCENE) {
     return undefined;
   })();
   const origin = Date.now();
+  const until = process.env.FAKE_CODEX_UNTIL ? Number(process.env.FAKE_CODEX_UNTIL) : undefined;
   const home = process.env.CODEX_HOME;
   const fixId = (t) => t.split(sceneId).join(id);
   const findFile = () => {
@@ -77,6 +103,7 @@ if (process.env.FAKE_CODEX_SCENE) {
     const path = existing ?? join(home, "sessions", String(d.getFullYear()), pad(d.getMonth() + 1), pad(d.getDate()), `rollout-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${fixId(name).replace(/^rollout-.{19}-/, "")}`);
     for (const l of f.lines) {
       const sceneAt = Date.parse(l.timestamp);
+      if (until !== undefined && sceneAt - scene.launchedAt > until) continue; // 場面の途中で止める（その画面のまま残る）
       let text = fixId(JSON.stringify({ ...l, timestamp: new Date(origin + (sceneAt - scene.launchedAt)).toISOString() }));
       if (sceneUser !== undefined && prompt !== undefined) text = text.split(JSON.stringify(sceneUser).slice(1, -1)).join(JSON.stringify(prompt).slice(1, -1));
       const write = () => {
@@ -88,10 +115,12 @@ if (process.env.FAKE_CODEX_SCENE) {
       } else setTimeout(write, Math.max(0, sceneAt - scene.launchedAt));
     }
   }
-  for (const [at, s] of scene.tty) setTimeout(() => process.stdout.write(Buffer.from(fixId(s), "latin1")), Math.max(0, at - scene.launchedAt));
+  for (const [at, s] of scene.tty) if (until === undefined || at - scene.launchedAt <= until) setTimeout(() => process.stdout.write(Buffer.from(fixId(s), "latin1")), Math.max(0, at - scene.launchedAt));
   if (!process.env.FAKE_CODEX_BG) {
     const closed = () => process.exit(0);
-    process.stdin.on("data", () => {});
+    if (process.stdin.isTTY) process.stdin.setRawMode(true); // 実物と同じく、改行を待たずに byte を受け取る
+    // FAKE_CODEX_STDIN_LOG: 受け取った byte を hex で足す（端末へ何も書かれていない事の確かめ）
+    process.stdin.on("data", (b) => process.env.FAKE_CODEX_STDIN_LOG && appendFileSync(process.env.FAKE_CODEX_STDIN_LOG, b.toString("hex")));
     process.stdin.on("end", closed);
     process.stdin.on("error", closed);
     process.on("SIGHUP", () => {});
