@@ -295,12 +295,14 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
    * 引継ぎを取り出して起動の指示を作る（投げない）。取り出せなければ、その事・理由・置き場の文。引数で渡せない長さなら、同じ置き場の文で理由だけ「長すぎて渡せなかった」。
    * 結果（settle）: released = 渡し終えた（deliveredAt・スリープの参照を外す）。unknown = 渡せたか分からない（二重に渡さない為、スリープの参照だけ外す。置き場は残る）。failed = 何もしない（引継ぎは残る。起床なら sessions.wake が眠りに戻す）。
    */
-  const buildStartup = async (session: string, mark: { id: string; stored: "memory" | "file" }, kind: "restart" | "wake"): Promise<StartupRun> => {
-    let result = await fetchHandoff(session, mark);
+  const buildStartup = async (session: string, mark: { id: string; stored: "memory" | "file"; session?: string }, kind: "restart" | "wake"): Promise<StartupRun> => {
+    // 置き場の鍵は、引継ぎを書いた時の名前（眠ったまま改名した session は今の名前と違う）
+    const key = mark.session ?? session;
+    let result = await fetchHandoff(key, mark);
     const what = kind === "wake" ? "スリープの起床" : "リセッション";
     if (!result.ok) log(`${what}の引継ぎを取り出せない: session=${session} id=${mark.id} stored=${mark.stored} ${result.reason}`);
     const suffix = deps.firstInputSuffix?.(session);
-    const textOf = (r: Fetched): string => firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(session), result: r, kind }) + (suffix ? `\n${suffix.text}` : "");
+    const textOf = (r: Fetched): string => firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(key), result: r, kind }) + (suffix ? `\n${suffix.text}` : "");
     let prompt = textOf(result);
     if (!canPassPromptAsArg(prompt)) {
       result = { ok: false, reason: "長すぎて渡せなかった" };
@@ -317,10 +319,10 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         }
         if (outcome === "released") {
           suffix?.sent();
-          const rec = records.get(session);
+          const rec = records.get(key);
           if (delivered && rec && rec.id === mark.id) {
             const done = { ...rec, deliveredAt: new Date(now()).toISOString() };
-            await writeRecord(done).then(() => void records.set(session, done), () => {});
+            await writeRecord(done).then(() => void records.set(key, done), () => {});
           }
           log(`${what}の起動の指示が渡った: session=${session} id=${mark.id} stored=${mark.stored} fetched=${delivered}`);
         }

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { readdirSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -101,6 +101,7 @@ async function start(port: number): Promise<Running> {
       FAKE_CODEX_SCENE: "turn",
       FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("./fixtures/codex/scenes/", import.meta.url)),
       FAKE_CODEX_RECORD: codexRec,
+      FAKE_CODEX_FRESH_ID: "1",
     },
   });
   if (child.pid) pids.add(child.pid);
@@ -173,7 +174,7 @@ const walk = (d: string): string[] => {
   } catch {}
   return out;
 };
-const rolloutOf = (): string | undefined => walk(join(codexHome, "sessions")).filter((f) => f.endsWith(".jsonl")).sort((a, b) => readFileSync(a, "utf8").length - readFileSync(b, "utf8").length).at(-1);
+const rolloutOf = (): string | undefined => walk(join(codexHome, "sessions")).filter((f) => f.endsWith(".jsonl")).sort((a, b) => statSync(a).mtimeMs - statSync(b).mtimeMs).at(-1); // 新しい id の会話ができるので、いちばん新しい記録
 const completes = (): number => walk(join(codexHome, "sessions")).reduce((n, f) => n + (readFileSync(f, "utf8").match(/"task_complete"/g)?.length ?? 0), 0);
 type Row = { name: string; agent: string; state: string; activity: string; sleeping: boolean; inputLocked: boolean };
 const rows = async (c: Running): Promise<Row[]> => (await gql(c, "{sessions{sessions{name agent state activity sleeping inputLocked}}}")).sessions.sessions;
@@ -248,7 +249,6 @@ test("スリープ → 起こす・リセッション・眠ったまま再起動
       await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: name, p: projDir(name), a: agent });
     }
     await until("2 つが接続して待機", 40_000, async () => {
-      (globalThis as any).__d = `${JSON.stringify(await rows(c))} completes=${completes()}`;
       const l = await rows(c);
       return idle(l.find((r) => r.name === PORT_SESSIONS.claude)) && idle(l.find((r) => r.name === PORT_SESSIONS.codex)) && completes() >= 2;
     });
@@ -296,9 +296,60 @@ test("スリープ → 起こす・リセッション・眠ったまま再起動
     assert.equal(codexLaunch().pid, codexPid, "眠ったまま = codex は起動しない");
     for (const agent of ["claude", "codex"] as const) await wakeAndCheck(c, agent, PORT_SESSIONS[agent], `HANDOFF-RESTART-${agent}-3`);
     healthy(c, "3");
-  } catch (e) {
-    console.log("DIAG", (globalThis as any).__d, c.logs.join("").slice(-1500));
-    throw e;
+  } finally {
+    c.child.kill("SIGTERM");
+    await Promise.race([c.exit, sleep(4000)]);
+    await memory.close();
+  }
+});
+
+const renameOf = (c: Running, name: string, newName: string) => gql(c, "mutation($n:String!,$m:String!){updateSession(name:$n,newName:$m){name sleeping}}", { n: name, m: newName });
+const threadOf = (f: string | undefined): string => /([0-9a-f-]{36})\.jsonl$/.exec(f ?? "")![1]!;
+
+test("改名: 起きている codex と claude は前の会話の続き、眠っている codex は眠ったまま（center を起こし直しても）起こすと引継ぎを受け取る", { timeout: 120_000 }, async () => {
+  memory = await startFakeMemory(memToken);
+  const port = await freePort();
+  let c = await startWithMemory(port);
+  try {
+    for (const [n, a] of [["rn-claude", "claude"], ["rn-codex", "codex"]] as const) {
+      await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n, p: projDir(n), a });
+    }
+    await until("起きている 2 つが待機", 40_000, async () => {
+      const l = await rows(c);
+      return idle(l.find((r) => r.name === "rn-claude")) && idle(l.find((r) => r.name === "rn-codex")) && completes() >= 2;
+    });
+    // 起きている codex: 新しい名前でも、前の会話の id で resume する（空の新しい会話にならない）
+    const thread = threadOf(rolloutOf());
+    const claudeBefore = claudeLaunches().length;
+    await renameOf(c, "rn-codex", "rn-codex2");
+    const a = await until("改名した codex が前の会話で起きる", 20_000, () => (codexLaunch().argv[0] === "resume" ? (codexLaunch().argv as string[]) : undefined));
+    assert.equal(a[1], thread, "codex: 前の会話の id");
+    // 起きている claude: 前の会話の続き（--continue）
+    await renameOf(c, "rn-claude", "rn-claude2");
+    const ca = await until("改名した claude が --continue で起きる", 20_000, () => (claudeLaunches().length > claudeBefore ? claudeLaunches().at(-1)!.argv : undefined));
+    assert.ok(ca.includes("--continue"), "claude: --continue");
+    await until("改名した 2 つが待機", 40_000, async () => {
+      const l = await rows(c);
+      return idle(l.find((r) => r.name === "rn-claude2")) && idle(l.find((r) => r.name === "rn-codex2"));
+    });
+    healthy(c, "改名（起きている）");
+    // 眠っている codex: 眠ったまま改名（起こさない）。center を起こし直しても眠ったまま
+    const base = completes();
+    await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: "rn-sleep", p: projDir("rn-sleep"), a: "codex" });
+    await until("rn-sleep が待機", 40_000, async () => idle(await rowOf(c, "rn-sleep")) && completes() >= base + 2);
+    await sleepAndCheck(c, "codex", "rn-sleep", "HANDOFF-RENAME-codex-4");
+    const pid = codexLaunch().pid;
+    const r = await renameOf(c, "rn-sleep", "rn-sleep2");
+    assert.equal(r.updateSession.sleeping, true);
+    assert.equal(codexLaunch().pid, pid, "眠ったまま = 起動しない");
+    c.child.kill("SIGTERM");
+    assert.equal((await c.exit).code, 0);
+    c = await startWithMemory(port);
+    const row = await until("再起動の後、改名した眠りの session が出る", 30_000, async () => rowOf(c, "rn-sleep2"));
+    assert.equal(row.sleeping, true);
+    assert.equal(await rowOf(c, "rn-sleep"), undefined);
+    await wakeAndCheck(c, "codex", "rn-sleep2", "HANDOFF-RENAME-codex-4");
+    healthy(c, "改名（眠っている）");
   } finally {
     c.child.kill("SIGTERM");
     await Promise.race([c.exit, sleep(4000)]);

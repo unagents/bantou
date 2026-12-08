@@ -117,7 +117,8 @@ if (process.env.FAKE_CODEX_SCENE) {
   const scene = JSON.parse(readFileSync(join(dir, `${process.env.FAKE_CODEX_SCENE}.json`), "utf8"));
   const sceneId = scene.files[0].lines[0].payload.id;
   const resumeAt = argv[0] === "resume" ? argv[1] : undefined;
-  const id = resumeAt && !resumeAt.startsWith("-") ? resumeAt : sceneId;
+  // FAKE_CODEX_FRESH_ID=1: 新しい会話（resume でない起動）は、起動のたびに別の会話の id にする（実物と同じ）
+  const id = resumeAt && !resumeAt.startsWith("-") ? resumeAt : process.env.FAKE_CODEX_FRESH_ID ? crypto.randomUUID() : sceneId;
   const dd = argv.indexOf("--");
   const prompt = dd >= 0 ? argv[dd + 1] : undefined;
   const sceneUser = (() => {
@@ -130,7 +131,9 @@ if (process.env.FAKE_CODEX_SCENE) {
   const origin = Date.now();
   const until = process.env.FAKE_CODEX_UNTIL ? Number(process.env.FAKE_CODEX_UNTIL) : undefined;
   const home = process.env.CODEX_HOME;
-  const fixId = (t) => t.split(sceneId).join(id);
+  // 題名（OSC）には会話の id の先頭 29 字だけが「...」つきで出る。center はこの先頭で記録を探すので、そこも入れ替える（入れ替えないと、新しい id の会話の記録が見つからない）
+  const shortOf = (x) => `${x.slice(0, 29)}...`;
+  const fixId = (t) => t.split(sceneId).join(id).split(shortOf(sceneId)).join(shortOf(id));
   const findFile = () => {
     const walk = (d) => {
       let out = [];

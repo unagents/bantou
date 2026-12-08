@@ -58,6 +58,8 @@ export interface SavedSession {
 export interface SleepHandoffRef {
   id: string;
   stored: "memory" | "file";
+  /** 引継ぎを書いた時の session の名前（置き場の鍵）。眠ったまま改名しても、起こす時はこの名前で取り出す。無ければ今の名前。 */
+  session?: string;
 }
 
 export interface SessionInfo {
@@ -1073,6 +1075,8 @@ export function createSessionManager(opts: {
         const liveConversationId = wasSleeping ? undefined : supervisor.status(name).conversationId;
         const newRec: SavedSession = { ...rec, name: newName, path: newPath };
         if (liveConversationId) newRec.conversationId = liveConversationId;
+        // 引継ぎの置き場の鍵は、書いた時の名前（改名しても起こす時に取り出せるよう、元の名前を控える）
+        if (wasSleeping && rec.sleepHandoff) newRec.sleepHandoff = { ...rec.sleepHandoff, session: rec.sleepHandoff.session ?? name };
         if (!wasSleeping) {
           delete newRec.sleeping;
           delete newRec.sleepHandoff;

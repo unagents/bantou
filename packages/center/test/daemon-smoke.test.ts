@@ -2,7 +2,8 @@
  * daemon の組み立て（daemon.ts）を、本物の center の process として通す短い test。
  * 部品ごとに組み直す test では見つからない「組み立ての時だけ起きる物」（使用量の無限再帰など）を見つける。
  * 偽の claude・偽の codex を実際の pty wrapper の中で動かし、session の作成 → 使用量 → 一覧・MCP・設定 → スリープの依頼 → リセッション → 通常の停止 → 再起動、を通す。
- * 飛ばした段: 外部記憶の要る引継ぎ（偽の claude は引継ぎを書けない）ので、スリープは「理由つきの断り」または受理までを確かめる。
+ * この file では、外部記憶の要る引継ぎ（偽の claude は引継ぎを書けない）を飛ばし、スリープは「理由つきの断り」または受理までを確かめる。
+ * 外部記憶つきの引継ぎ（スリープ → 起こす・リセッション・眠ったまま再起動・改名）と、会話の持ち主の確認の画面は daemon-smoke-sleep.test.ts が通す。
  */
 import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
 import assert from "node:assert/strict";
