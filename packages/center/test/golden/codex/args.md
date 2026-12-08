@@ -18,7 +18,7 @@
  "-c",
  "tui.terminal_title=[\"run-state\",\"thread-id\"]",
  "-c",
- "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}",
+ "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\",\"AGENT_MESSENGER_TOKEN\"=\"exclude\",\"CLAUDE_CODE_MESSAGING_TOKEN\"=\"exclude\",\"ANTHROPIC_API_KEY\"=\"exclude\"}",
  "-c",
  "developer_instructions=\"sys\\n\\\"q\\\" true\\n\\nbantou の道具は、最初の道具の一覧に出ない事がある。探してから使う。道具の名前は、server 名と道具名の `-` が `_` になる（例: server `bantou-messenger` の `send_message` は `mcp__bantou_messenger` の `send_message`）。\"",
  "-c",
@@ -30,7 +30,7 @@
  "-c",
  "mcp_servers.a-b={command=\"node\",args=[\"x.js\"]}",
  "-c",
- "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\"]}"
+ "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\",\"BANTOU_MCP_SECRET_1\",\"BANTOU_CODEX_SECRET_1\",\"BANTOU_CODEX_SECRET_2\"]}"
 ]
 ## new+prompt
 [
@@ -52,7 +52,7 @@
  "-c",
  "tui.terminal_title=[\"run-state\",\"thread-id\"]",
  "-c",
- "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}",
+ "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\",\"AGENT_MESSENGER_TOKEN\"=\"exclude\",\"CLAUDE_CODE_MESSAGING_TOKEN\"=\"exclude\",\"ANTHROPIC_API_KEY\"=\"exclude\"}",
  "-c",
  "developer_instructions=\"sys\\n\\\"q\\\" true\\n\\nbantou の道具は、最初の道具の一覧に出ない事がある。探してから使う。道具の名前は、server 名と道具名の `-` が `_` になる（例: server `bantou-messenger` の `send_message` は `mcp__bantou_messenger` の `send_message`）。\"",
  "-c",
@@ -64,7 +64,7 @@
  "-c",
  "mcp_servers.a-b={command=\"node\",args=[\"x.js\"]}",
  "-c",
- "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\"]}",
+ "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\",\"BANTOU_MCP_SECRET_1\",\"BANTOU_CODEX_SECRET_1\",\"BANTOU_CODEX_SECRET_2\"]}",
  "--",
  "do it"
 ]
@@ -82,7 +82,7 @@
  "-c",
  "tui.terminal_title=[\"run-state\",\"thread-id\"]",
  "-c",
- "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}",
+ "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\",\"AGENT_MESSENGER_TOKEN\"=\"exclude\",\"CLAUDE_CODE_MESSAGING_TOKEN\"=\"exclude\",\"ANTHROPIC_API_KEY\"=\"exclude\"}",
  "-c",
  "developer_instructions=\"bantou の道具は、最初の道具の一覧に出ない事がある。探してから使う。道具の名前は、server 名と道具名の `-` が `_` になる（例: server `bantou-messenger` の `send_message` は `mcp__bantou_messenger` の `send_message`）。\"",
  "--",
@@ -110,7 +110,7 @@
  "-c",
  "tui.terminal_title=[\"run-state\",\"thread-id\"]",
  "-c",
- "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\"}",
+ "shell_environment_policy.filters={\"BANTOU_*\"=\"exclude\",\"AGENT_MESSENGER_TOKEN\"=\"exclude\",\"CLAUDE_CODE_MESSAGING_TOKEN\"=\"exclude\",\"ANTHROPIC_API_KEY\"=\"exclude\"}",
  "-c",
  "developer_instructions=\"sys\\n\\\"q\\\" true\\n\\nbantou の道具は、最初の道具の一覧に出ない事がある。探してから使う。道具の名前は、server 名と道具名の `-` が `_` になる（例: server `bantou-messenger` の `send_message` は `mcp__bantou_messenger` の `send_message`）。\"",
  "-c",
@@ -122,7 +122,7 @@
  "-c",
  "mcp_servers.a-b={command=\"node\",args=[\"x.js\"]}",
  "-c",
- "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\"]}",
+ "mcp_servers.stdio={command=\"/bin/sh\",args=[\"-c\",\"export TOKEN=\\\"$BANTOU_MCP_SECRET_1\\\"; export LIT=\\\"$BANTOU_CODEX_SECRET_1\\\"; export MIX=\\\"$BANTOU_CODEX_SECRET_2\\\"; exec \\\"$0\\\" \\\"$@\\\"\",\"srv\",\"--k\"],env_vars=[\"BANTOU_MCP_SECRET_0\",\"BANTOU_MCP_SECRET_1\",\"BANTOU_CODEX_SECRET_1\",\"BANTOU_CODEX_SECRET_2\"]}",
  "--",
  "go on"
 ]

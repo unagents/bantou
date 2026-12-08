@@ -12,6 +12,8 @@ import { readFileSync, statSync } from "node:fs";
 export interface McpSource {
   /** center 共通の設定の mcpServers（無ければ undefined）。 */
   common: unknown;
+  /** true = 2 つ目以降の保存 file（agent-sessions.json）が読めず、その session（claude 以外）の値は入っていない。claude の session の値は入っている。 */
+  agentFileUnreadable?: true;
   /** session 名 → その session の設定の mcpServers。 */
   sessions: Map<string, unknown>;
   /** center 共通の設定の memory（無ければ undefined）。 */
@@ -51,7 +53,7 @@ export function readCached<T>(path: string, parse: (raw: unknown) => T, empty: T
 }
 
 /** center-settings.json と sessions.json から mcpServers と memory を読む関数を作る。どちらかが読めなければ undefined。 */
-export function createMcpSource(centerSettingsPath: string, sessionsPath: string, log: (m: string) => void = () => {}): () => McpSource | undefined {
+export function createMcpSource(centerSettingsPath: string, sessionsPaths: string | string[], log: (m: string) => void = () => {}): () => McpSource | undefined {
   const common = readCached<{ mcpServers: unknown; memory: unknown; projectMemory: unknown }>(
     centerSettingsPath,
     (raw) => {
@@ -61,8 +63,9 @@ export function createMcpSource(centerSettingsPath: string, sessionsPath: string
     { mcpServers: undefined, memory: undefined, projectMemory: undefined },
     log,
   );
-  const sessions = readCached<{ mcp: Map<string, unknown>; memory: Map<string, unknown> }>(
-    sessionsPath,
+  /** session の保存 file（claude の sessions.json、他のエージェントの agent-sessions.json）。どれも同じ形で、エージェントの名前では分けない。 */
+  const readers = (Array.isArray(sessionsPaths) ? sessionsPaths : [sessionsPaths]).map((path) => readCached<{ mcp: Map<string, unknown>; memory: Map<string, unknown> }>(
+    path,
     (raw) => {
       if (!Array.isArray(raw)) throw new Error("not array");
       const mcp = new Map<string, unknown>();
@@ -76,10 +79,24 @@ export function createMcpSource(centerSettingsPath: string, sessionsPath: string
     },
     { mcp: new Map(), memory: new Map() },
     log,
-  );
+  ));
   return () => {
     const c = common();
-    const s = sessions();
-    return c.ok && s.ok ? { common: c.value.mcpServers, sessions: s.value.mcp, memory: c.value.memory, projectMemory: c.value.projectMemory, sessionMemory: s.value.memory } : undefined;
+    if (!c.ok) return undefined;
+    const mcp = new Map<string, unknown>();
+    const memory = new Map<string, unknown>();
+    let partial = false;
+    for (const [i, r] of readers.entries()) {
+      const s = r();
+      // 1 つ目（sessions.json、claude の session）が読めなければ従来どおり全体が無い扱い。2 つ目以降（agent-sessions.json）が壊れても claude の session は巻き込まない
+      if (!s.ok) {
+        if (i === 0) return undefined;
+        partial = true;
+        continue;
+      }
+      for (const [k, v] of s.value.mcp) mcp.set(k, v);
+      for (const [k, v] of s.value.memory) memory.set(k, v);
+    }
+    return { common: c.value.mcpServers, ...(partial ? { agentFileUnreadable: true as const } : {}), sessions: mcp, memory: c.value.memory, projectMemory: c.value.projectMemory, sessionMemory: memory };
   };
 }

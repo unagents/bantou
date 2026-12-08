@@ -2,7 +2,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { resolveClaude } from "./agents/registry.js";
+import { isDefaultAgent, resolveClaude } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -167,7 +167,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     sessions
       .list()
       .filter((s) => s.source === "session")
-      .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected" }));
+      .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected", freshStart: !isDefaultAgent(s.agent) }));
   // 使用量は正規化 event の usage で受ける（本体は元の形を知らない）。claude の元（statusLine と記録）は部品が読む
   const contextUsage = createContextUsageTracker({ targets: usageTargets, onChange: (name) => events.publish({ reason: "context", name }) });
   contextUsage.attach(agentEvents);
@@ -213,7 +213,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 追加の MCP の接続は設定 file を直接読む（運用者の書き換えが再起動なしで効く。読めなければ割り当て無し）
     // 旧設定の接続（builtin・auth.env）を普通の書き方へ移す材料。統括の server が無い時（stdio）は統括の項目は移せない（log に出る）
     legacyMcp: { coordinatorEntry: () => (coordState ? { ...coordinatorEntry(coordState) } : null), env: () => process.env },
-    mcpSource: createMcpSource(join(stateDir, "center-settings.json"), join(stateDir, "sessions.json"), log),
+    mcpSource: createMcpSource(join(stateDir, "center-settings.json"), [join(stateDir, "sessions.json"), join(stateDir, "agent-sessions.json")], log),
     legacyConnections: {
       load: () => ({ ...connections.file.load(), exists: existsSync(connections.file.path) }),
       retire: () => renameSync(connections.file.path, `${connections.file.path}.migrated`),

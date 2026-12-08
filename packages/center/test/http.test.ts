@@ -905,3 +905,13 @@ test("hook の route は onHook が無い center では 404", async () => {
     await h.close();
   }
 });
+
+test("close: 読みっぱなしの /events の購読が開いたままでも、すぐ閉じる（終了が長引かない）", async () => {
+  const { h, base } = await boot({ keepAliveMs: 40 });
+  const res = await fetch(`${base}/events`, { headers: AUTH });
+  assert.equal(res.status, 200);
+  void res.body?.getReader().read();
+  const t = Date.now();
+  await h.close();
+  assert.ok(Date.now() - t < 2000, `close に ${Date.now() - t}ms`);
+});

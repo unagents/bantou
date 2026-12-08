@@ -143,7 +143,7 @@ export interface RemoteControlSupervisor {
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
    */
-  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId }): void;
+  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown> }): void;
   /** add で足した project を停止して外す。config 由来の project は外せない。 */
   remove(name: string): Promise<void>;
   /** 追加指示（`--append-system-prompt` の値）を差し替える。次の起動から効く（動いている session は起動し直さない）。空で無し。 */
@@ -225,6 +225,10 @@ interface Entry {
   /** 今の起動の止め方と、pty wrapper 経由か（起動のたびに部品の plan から決める）。 */
   liveStop: StopStrategy | undefined;
   livePty: boolean;
+  /** lastError が「turn の error の理由」か（次の turn の始まりで消す）。 */
+  turnErrorShown?: boolean;
+  /** このエージェントごとの設定（保存した値。model など）。 */
+  agentConfig: Record<string, unknown> | undefined;
   /** 利用者の追加指示。空なら付けない。再起動・続きの起動でも同じ値を使う。 */
   instructions: string;
   /** 参照フォルダ。空なら付けない。再起動・続きの起動でも同じ値を使う。 */
@@ -270,6 +274,21 @@ export interface WrapperDeps {
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 部品へ渡す model。center 共通の remoteControl.model は、それを使う部品（claude。capabilities.centerModel が false でない）にだけ効く。
+ * 使わない部品（codex）は、その session のエージェントごとの設定（agentConfig.model）がある時だけ渡し、無ければ部品の既定に任せる。
+ */
+export function modelFor(caps: { centerModel?: false }, agentConfig: Record<string, unknown> | undefined, centerModel: string | undefined): string | undefined {
+  if (caps.centerModel === false) return typeof agentConfig?.model === "string" && agentConfig.model !== "" ? agentConfig.model : undefined;
+  return centerModel || undefined;
+}
+
+/** turn が error で終わった時の lastError の文。種類の名前だけ（本文・URL・鍵を含みうる文は使わない）。 */
+export function turnErrorText(errorClass: string, errorKind: string | undefined): string {
+  const kind = (errorKind ?? "").replace(/[^A-Za-z0-9_:.-]/g, "").slice(0, 60);
+  return `turn が error で終わった: ${errorClass}${kind ? `（${kind}）` : ""}`;
+}
 
 export function createRemoteControlSupervisor(opts: {
   config: Config;
@@ -367,7 +386,7 @@ export function createRemoteControlSupervisor(opts: {
   const entries = new Map<string, Entry>();
   /** add() で足した project の名前（remove できるのはこれだけ）。 */
   const dynamic = new Set<string>();
-  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy, agent: AgentId = agentOf(undefined)): Entry => ({
+  const newEntry = (p: ProjectConfig, wrapper = false, instructions = "", addDirs: string[] = [], outputStyle = "", memory: MemorySetting | null = null, stop?: StopStrategy, agent: AgentId = agentOf(undefined), agentConfig?: Record<string, unknown>): Entry => ({
       project: p,
       status: {
         project: p.name,
@@ -394,6 +413,7 @@ export function createRemoteControlSupervisor(opts: {
       exited: null,
       logStream: null,
       wrapper,
+      agentConfig,
       instructions,
       addDirs,
       outputStyle,
@@ -585,12 +605,13 @@ export function createRemoteControlSupervisor(opts: {
           }
           if (saved?.skipped.length) log(`載せなかった MCP の接続: project=${name} ${saved.skipped.map((k) => `${k.name}(${k.reason})`).join(", ")}`);
         }
+        const model = modelFor(adapter.capabilities, e.agentConfig, rc.model);
         const input: LaunchInput = {
           session: name,
           cwd: e.project.path,
           mode: useContinue ? { kind: "resume", ...(adapter.capabilities.conversationId === "agent-assigned" && e.conversationId ? { conversationId: e.conversationId } : {}) } : { kind: "new" },
           ...(prompt ? { startupPrompt: prompt } : {}),
-          ...(rc.model ? { model: rc.model } : {}),
+          ...(model ? { model } : {}),
           ...(opts.systemInstructions && !isDefaultAgent(e.agent) ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
           permissionMode: e.project.permissionMode,
           userInstructions: e.instructions,
@@ -788,7 +809,19 @@ export function createRemoteControlSupervisor(opts: {
           e.afterAbort = false;
           e.draftBase = opts.wrapper?.core.userInputCount(name) ?? e.draftBase;
           e.draftLeft = false;
-        } else if (ev.type === "turn-ended") e.afterAbort = ev.outcome === "aborted";
+          // 前の turn の error の理由は、次の turn が始まれば消す
+          if (e.turnErrorShown) {
+            delete e.status.lastError;
+            e.turnErrorShown = false;
+          }
+        } else if (ev.type === "turn-ended") {
+          e.afterAbort = ev.outcome === "aborted";
+          // 部品が error の種類（errorClass）を写す時、API の lastError に理由を出す（文は使わない。種類の名前だけで、本文・URL・鍵は載らない）
+          if (ev.outcome === "error" && ev.errorClass !== undefined) {
+            e.status.lastError = turnErrorText(ev.errorClass, ev.errorKind);
+            e.turnErrorShown = true;
+          }
+        }
         switch (ev.type) {
           case "ready":
             if (e.status.state === "starting") markReady(adapter.capabilities.remoteUrl ? "screen" : "event");
@@ -1162,10 +1195,10 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
-  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId } = {}): void => {
+  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown> } = {}): void => {
     if (entries.has(project.name)) throw new Error(`project が既に存在: ${project.name}`);
     if (addOpts.wrapper && !opts.wrapper) throw new Error("wrapper の設定が無いので wrapper 起動の project は足せない");
-    entries.set(project.name, newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null, addOpts.stop, addOpts.agent));
+    entries.set(project.name, newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null, addOpts.stop, addOpts.agent, addOpts.agentConfig));
     if (addOpts.wrapper) opts.wrapper?.core.register(project.name);
     dynamic.add(project.name);
   };
