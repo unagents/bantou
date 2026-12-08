@@ -194,7 +194,7 @@ const rolloutOf = (): string | undefined => walk(join(codexHome, "sessions")).fi
 const completes = (): number => walk(join(codexHome, "sessions")).reduce((n, f) => n + (readFileSync(f, "utf8").match(/"task_complete"/g)?.length ?? 0), 0);
 const rows = async (c: Running): Promise<Row[]> => (await gql(c, "{sessions{sessions{name agent state activity sleeping inputLocked}}}")).sessions.sessions;
 const rowOf = async (c: Running, name: string): Promise<Row | undefined> => (await rows(c)).find((r) => r.name === name);
-const idle = (r: Row | undefined): boolean => r?.state === "connected" && r.sleeping === false && /^idle$/i.test(r.activity ?? "");
+const idle = (r: Row | undefined): boolean => r?.state === "connected" && r.sleeping === false && r.inputLocked === false && /^idle$/i.test(r.activity ?? "");
 const sleepOf = (c: Running, name: string) => gql(c, "mutation($n:String!){sleepSession(name:$n){accepted sleeping pending}}", { n: name });
 const argText = (argv: string[]): string => argv.join("\u0000");
 
