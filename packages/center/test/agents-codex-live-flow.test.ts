@@ -5,7 +5,7 @@
  */
 import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
 import assert from "node:assert/strict";
-import { writeFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { readdirSync, writeFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -164,6 +164,14 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
     core,
     standIn,
     stdin: (): string => (existsSync(join(dir, "stdin.hex")) ? Buffer.from(readFileSync(join(dir, "stdin.hex"), "utf8"), "hex").toString("latin1") : ""),
+    /** 会話の記録（偽の codex の home の rollout）に、本文が書かれた回数 */
+    rolloutCount: (text: string): number => {
+      const walk = (d: string): string[] => {
+        if (!existsSync(d)) return [];
+        return readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
+      };
+      return walk(join(home, "sessions")).reduce((n, f) => n + readFileSync(f, "utf8").split(text).length - 1, 0);
+    },
     close: async () => {
       await supervisor.shutdown();
       await sleepGate.close();
@@ -267,9 +275,11 @@ test("live-d. 眠る途中に message が届く: 眠り終えた後に起きて�
     await until(() => slept, "眠る", 12_000);
     process.env.FAKE_CODEX_SCENE = "turn";
     await until(() => r.state("ld")?.sleeping === false, "起きる", 20_000);
-    await until(() => r.stdin().includes("MID-SLEEP"), "渡る", 20_000);
+    // 渡る道は 2 つ（codex queue → 会話の記録 / 最初の turn の前は端末）。合わせて 1 回
+    const total = () => r.rolloutCount("MID-SLEEP") + (r.stdin().split("MID-SLEEP").length - 1);
+    await until(() => total() >= 1, "渡る", 20_000);
     await sleep(1500);
-    assert.equal(r.stdin().split("MID-SLEEP").length - 1, 1, "1 回だけ渡る");
+    assert.equal(total(), 1, "1 回だけ渡る");
   } finally {
     await r.close();
   }
