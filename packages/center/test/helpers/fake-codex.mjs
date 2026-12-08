@@ -32,12 +32,11 @@ if (argv[0] === "queue") {
       const line = (type, payload) => `${JSON.stringify({ timestamp: at(), type, payload })}\n`;
       appendFileSync(f, line("event_msg", { type: "task_started", turn_id: turn, root_turn_id: turn, started_at: Math.floor(Date.now() / 1000), model_context_window: 258400, collaboration_mode_kind: "default" }));
       appendFileSync(f, line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text }] }));
-      setTimeout(() => {
-        appendFileSync(f, line("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: "ok" }));
-        process.exit(0);
-      }, Number(process.env.FAKE_CODEX_QUEUE_TURN_MS ?? 300));
+      // turn の終わりは、queue の process が終わった後に離れた process が足す（queue 自体はすぐ終わる。実物と同じ）
+      const done = line("event_msg", { type: "task_complete", turn_id: turn, last_agent_message: "ok" });
+      const child = spawn(process.execPath, ["-e", `setTimeout(()=>require("fs").appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}),${Number(process.env.FAKE_CODEX_QUEUE_TURN_MS ?? 300)})`], { detached: true, stdio: "ignore" });
+      child.unref();
     }
-    if (f) await new Promise(() => {});
   }
   const code = Number(process.env.FAKE_CODEX_QUEUE_EXIT ?? 0);
   if (code !== 0) process.stderr.write("no rollout found\n");
