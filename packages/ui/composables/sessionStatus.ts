@@ -11,6 +11,14 @@ export interface SessionProgress {
 }
 
 /**
+ * The session stopped in the middle of starting, at a screen that asks the person (the center sets `activity` needs-input while its state is still
+ * `starting`; no new field). Decided by the state and the activity only. An older center never sends this pair.
+ */
+export function startupWaiting(r: Session | undefined): boolean {
+  return r?.state === "starting" && r.activity === "needs-input";
+}
+
+/**
  * The cap's own state of a session row (null: show nothing). Needs a reachable center and a listed session.
  * Priority: needs-input (claude's, or an unanswered worker ask) > remote unreachable > remote lost > remote stopped > claude's own working / idle.
  * Claude's own state needs a connected session; an unanswered worker ask / a remote in trouble is shown whatever the state is.
@@ -20,7 +28,7 @@ export function capActivity(r: Session | undefined, reachable: boolean): Session
   if (!reachable || !r) return null;
   const a = r.activity === "working" || r.activity === "needs-input" || r.activity === "idle" ? r.activity : null;
   const connected = r.state === "connected";
-  if (connected && a === "needs-input") return "needs-input";
+  if ((connected && a === "needs-input") || startupWaiting(r)) return "needs-input";
   if ((r.remote?.waitingReply ?? 0) > 0) return "needs-input";
   // A server that does not answer / a lost cap: the work left there is not going on.
   if ((r.remote?.unreachable?.length ?? 0) > 0) return "remote-unreachable";
@@ -51,6 +59,9 @@ export const SLEEP_BLOCK_BACKGROUND_UNKNOWN = "裏の作業が在るか分から
 /** Same wording as the center's refusal (`INPUT_LOCKED_SLEEP_REASON`). */
 export const SLEEP_BLOCK_INPUT_LOCKED = "起動の途中なので、エージェントが動き始めてからもう一度";
 
+/** Same wording as the center's refusal (`STARTUP_STALL_REASON`). */
+export const SLEEP_BLOCK_STARTUP_WAITING = "画面への返事が先に要る（起動の途中で、利用者の確認の画面に止まっている）";
+
 /**
  * Why the sleep button cannot be pressed (null: it can). Sleep writes a handoff first, so it is refused (never "wait for Stop")
  * whenever the session cannot write one: design `sleep-resession.md` U2 A. The same conditions as the center's safety check
@@ -62,6 +73,7 @@ export function sleepBlock(r: Session | undefined, reachable: boolean, needsInpu
   if (!reachable || !r) return null;
   if (r.sleeping) return "スリープ中（開くと起きる）";
   if (r.state !== "connected" && r.state !== "starting") return `動いていない（${r.state}）`;
+  if (startupWaiting(r)) return SLEEP_BLOCK_STARTUP_WAITING;
   if (r.inputLocked) return SLEEP_BLOCK_INPUT_LOCKED;
   if (needsInput || r.activity === "needs-input") return "利用者の入力待ちの間は眠らせられない";
   const p = sessionProgress(r, reachable);

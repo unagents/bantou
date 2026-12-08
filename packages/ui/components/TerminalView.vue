@@ -27,6 +27,8 @@ const props = defineProps<{
   auth?: CenterAuthState | null;
   /** The center holds the user's input right after the session was woken (the center's `inputLocked`). Auto-replies still go; nothing else does. */
   inputLocked?: boolean;
+  /** Stopped in the middle of starting at a screen that asks the person (state starting + needs-input). Input is not held: answering on this screen goes on. */
+  startupWaiting?: boolean;
   /** The agent's name when it is not claude (shown next to the link state). */
   agentText?: string | null;
   agentTip?: string;
@@ -350,6 +352,16 @@ const link = computed(() => status[props.session]);
     >
       <UIcon name="i-lucide-lock" class="size-4 shrink-0" />
       <span class="truncate">center が指示を送っています。エージェントが動き始めると入力できます</span>
+    </div>
+    <!-- Stopped at a confirmation screen while starting: the terminal is not covered; answering on it goes on. Not shown while input is held or a login is needed. -->
+    <div
+      v-if="startupWaiting === true && !lockShown && !loginNeeded"
+      class="bg-cork-elevated border-cork-border text-warning flex items-center gap-2 border-b px-3 py-1 text-xs"
+      role="status"
+      data-testid="terminal-startup-waiting"
+    >
+      <UIcon name="i-lucide-message-circle-question" class="size-4 shrink-0" />
+      <span class="truncate">起動の途中で、返事を待っています。下の画面に答えると続きます</span>
     </div>
     <div ref="host" class="min-h-0 flex-1 overflow-hidden bg-[#020617] p-2" data-testid="terminal" />
   </div>

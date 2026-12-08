@@ -330,6 +330,7 @@ watch(modalOpen, (v) => {
               :session="selectedGroup.name"
               :auth="selectedGroup.auth"
               :input-locked="selectedGroup.inputLocked"
+              :startup-waiting="selectedGroup.startupWaiting"
               :agent-text="selectedGroup.agentText"
               :agent-tip="selectedGroup.agentTip"
               @relogin="loginOpen = true"
