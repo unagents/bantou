@@ -28,7 +28,7 @@ export interface StandInBridge {
   /** center の起動し直しの後、残しておいた預かりを戻す。session の復帰（sessions.restore）が済んだ後に 1 回呼ぶ。 */
   restoreStored(): void;
   /** 承認の知らせ直しなど、center 自身の知らせを会話へ入れる。stand-in の session なら true（入れる。貼らない）。 */
-  notify(name: string, text: string, o?: { transient?: boolean }): boolean;
+  notify(name: string, text: string, o?: { transient?: boolean; ttlMs?: number; onDropped?: (reason: string) => void }): boolean;
   isStandIn(name: string): boolean;
   delivery: NoticeDelivery;
 }
@@ -122,7 +122,7 @@ export function createStandInBridge(deps: {
       if (deps.isStandIn(to)) await gate.sync(to, deps.isSleeping(to), { persistent: true });
     },
     onActivity(name) {
-      if (!deps.isStandIn(name) || delivery.pendingCount(name) === 0) return;
+      if (!deps.isStandIn(name) || !delivery.hasUnits(name)) return;
       void delivery.poke(name).catch((e: unknown) => log(`知らせの再試行で例外: session=${name} ${e instanceof Error ? e.message : String(e)}`));
     },
     notify(name, text, o) {

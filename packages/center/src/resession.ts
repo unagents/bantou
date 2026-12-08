@@ -138,7 +138,7 @@ export interface ResessionDeps {
   secretsOf?: (session: string) => string[];
   core: { push: (name: string, data: Buffer) => unknown; input: (name: string, data: Buffer) => boolean };
   /** 部品が messenger を身代わりで受ける session に、center の知らせを会話へ入れる（stand-in-bridge.notify）。入れたら true。端末へは書かない。 */
-  notify?: (session: string, text: string) => boolean;
+  notify?: (session: string, text: string, o?: { ttlMs?: number; onDropped?: (reason: string) => void }) => boolean;
   /** 引継ぎを受け取って止めに掛かった間（true）。取り消し・終わりで false。この間は知らせを渡さない（stand-in の session だけ意味がある）。 */
   onStopping?: (session: string, stopping: boolean) => void;
   /** 起動の指示がまだ渡っていないか（`startupInput.pending`）。入力の停止が解けていても、確認の画面で止まっている事が在る。省略時は見ない。 */
@@ -382,7 +382,15 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     try {
       const askText = sleepAskText(wordingFor(deps.info(session)?.agent));
       // 身代わりが messenger を受ける部品: 知らせと同じ道（enqueueNotice）で会話へ入れる。画面の選択・書きかけに触れない
-      if (deps.info(session)?.capabilities?.messenger === "stand-in" && deps.notify?.(session, askText)) {
+      if (deps.info(session)?.capabilities?.messenger === "stand-in" && deps.notify?.(session, askText, {
+        ttlMs: ASKING_STALE_MS,
+        // 渡せない理由が利用者の動き待ち（書きかけ・選択・許可）、または上限を過ぎた: 時間切れまで黙らず、すぐ理由を返して印を外す
+        onDropped: (reason) => {
+          if (marks.get(session) !== mark || mark.prompted) return;
+          dropMark(session);
+          notifyFailed(session, `依頼の文を会話へ入れられなかった（${reason}）`);
+        },
+      })) {
         log(`スリープの引継ぎを頼んだ（知らせの道）: session=${session}`);
         return;
       }

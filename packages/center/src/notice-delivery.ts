@@ -21,7 +21,11 @@ export const NOTICE_BATCH_CHARS = 6000;
 export const MAX_RESENDS = 3;
 export const RESEND_MARK = "[resend] ";
 /** handed の物が待機中のまま記録に出ない時、turn を始めさせる／held に戻すまでの時間。 */
-export const IDLE_RESEND_MS = 15_000;
+export /** 依頼の文を保って渡し直す理由（すぐ満ちる物。enqueueNotice の reason）。これ以外は利用者の動きが要るので外して返す。 */
+const TRANSIENT_RETRY_REASONS = new Set(["working", "changed-before-enter", "not-ready", "conversation-unknown", "input-locked"]);
+/** 依頼の文を保てる上限の既定（スリープの依頼の時間切れと同じ 5 分）。 */
+const TRANSIENT_TTL_MS = 5 * 60_000;
+const IDLE_RESEND_MS = 15_000;
 /** 記録の見直しの間隔。 */
 export const RECHECK_INTERVAL_MS = 5_000;
 /** 記録に本文が出るまでの遅れの上限（実測 1.6 秒）に余裕を足した時間。この間は「記録に無い」と判断しない。 */
@@ -67,6 +71,10 @@ interface Unit extends PendingRecord {
   resends: number;
   parked: boolean;
   transient?: boolean;
+  /** 依頼の文: 渡せないまま居られる上限の時刻（過ぎたら外して onDropped へ理由を返す）。 */
+  expiresAt?: number;
+  /** 依頼の文: 渡さずに外した時の受け手（理由は短い文）。 */
+  onDropped?: (reason: string) => void;
   /** file から戻した物。渡す前に記録を 1 回確かめる。 */
   restored?: boolean;
   logged?: boolean;
@@ -96,12 +104,18 @@ export interface PokeContext {
 }
 
 export interface NoticeDelivery {
-  submit(session: string, m: InboundNotice, o?: { transient?: boolean }): void;
+  /**
+   * 依頼の文（transient）は、渡せない理由が短く済む物（作業中・前の知らせの確かめ中・起動の指示の turn の途中）なら保って、満ちた時に渡す（ttlMs まで）。
+   * 利用者が動かないと満ちない物（書きかけ・選択・許可）や ttlMs の超過は、渡さずに外して onDropped へ理由を返す。
+   */
+  submit(session: string, m: InboundNotice, o?: { transient?: boolean; ttlMs?: number; onDropped?: (reason: string) => void }): void;
   /** 記録を確かめて confirmed を外す（眠った後に呼ぶ）。 */
   settle(session: string): Promise<void>;
   rename(from: string, to: string): void;
   poke(session: string, ctx?: PokeContext): Promise<void>;
   restore(session: string, records: PendingRecord[]): void;
+  /** 渡し待ちの物が在るか（依頼の文を含む）。 */
+  hasUnits(session: string): boolean;
   /** confirmed でない件数（held + handed。依頼の文は数えない）。 */
   pendingCount(session: string): number;
   /** 停止を頼まれた（以後渡さない）。false で解除。 */
@@ -188,6 +202,12 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     log(`渡した知らせを預かりに戻す（${why}）: session=${session} id=${u.id}`);
   };
 
+  const dropTransient = (s: Slot, u: Unit, session: string, reason: string): void => {
+    s.units = s.units.filter((x) => x !== u);
+    log(`依頼の文を渡さずに外す: session=${session} reason=${reason}`);
+    try { u.onDropped?.(reason); } catch { /* 知らせ先の失敗で止めない */ }
+  };
+
   /** 実行の途中で session が無くなった・改名された。改名なら、先の名前で残す。 */
   const gone = (session: string, s: Slot): boolean => {
     if (slots.get(session) === s) return false;
@@ -202,6 +222,9 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     s.wakePending = false;
     const p = deps.probe(session);
     const now = clock();
+    for (const u of [...s.units]) {
+      if (u.transient && u.status === "held" && u.expiresAt !== undefined && now >= u.expiresAt) dropTransient(s, u, session, "渡せる状態にならないまま上限を過ぎた");
+    }
     const idle = !!p && p.running && p.state === "idle" && !p.stopping && !s.stopping;
     if (!idle) s.idleSince = null;
     else if (s.idleSince === null) s.idleSince = now;
@@ -333,8 +356,12 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       delete unit.sentText;
       delete unit.since;
       if (unit.transient) {
-        s.units = s.units.filter((x) => x !== unit);
-        log(`依頼の文を会話へ入れられない（預からない）: session=${session} reason=${r.reason}`);
+        // すぐ満ちる理由は保って次に渡す。利用者が動かないと満ちない理由（書きかけ・選択・許可）は、すぐ理由を返して外す
+        if (!TRANSIENT_RETRY_REASONS.has(r.reason)) dropTransient(s, unit, session, r.reason);
+        else {
+          s.again = false;
+          log(`依頼の文は今は入れられない（保って渡し直す）: session=${session} reason=${r.reason}`);
+        }
       } else log(`会話へ入れられない（預かる）: session=${session} reason=${r.reason}`);
     } else if (unit.transient) {
       s.units = s.units.filter((x) => x !== unit); // 依頼の文は追わない
@@ -348,7 +375,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     const s = slots.get(session);
     if (!s || timerMs <= 0) return;
     // 眠っている間・止まっている間は timer を置かない（起きた時の poke で run → arm が置き直す）
-    const need = s.units.some((u) => !u.transient) && deps.probe(session)?.running === true;
+    const need = s.units.length > 0 && deps.probe(session)?.running === true;
     if (need && !s.timer) {
       s.timer = setInterval(() => void run(session), timerMs);
       s.timer.unref?.();
@@ -392,7 +419,7 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
     },
     submit(session, m, o) {
       const s = slotOf(session);
-      for (const text of splitMessage(m)) s.units.push({ id: nextId++, text, status: "held", resends: 0, parked: false, ...(o?.transient ? { transient: true } : {}) });
+      for (const text of splitMessage(m)) s.units.push({ id: nextId++, text, status: "held", resends: 0, parked: false, ...(o?.transient ? { transient: true, expiresAt: clock() + (o.ttlMs ?? TRANSIENT_TTL_MS), ...(o.onDropped ? { onDropped: o.onDropped } : {}) } : {}) });
       save(session);
       arm(session);
       void run(session);
@@ -419,9 +446,16 @@ export function createNoticeDelivery(deps: DeliveryDeps): NoticeDelivery {
       if (ctx.wake) s.wakePending = true;
       await run(session);
     },
+    hasUnits: (s) => (slots.get(s)?.units.length ?? 0) > 0,
     pendingCount: (s) => (slots.get(s)?.units ?? []).filter((u) => !u.transient).length,
     setStopping(session, stopping) {
-      slotOf(session).stopping = stopping;
+      // 戻す時に、無い slot を作らない（消した・改名した後の名前に残骸を作らない）
+      if (!stopping) {
+        const v = slots.get(session);
+        if (v) v.stopping = false;
+        return;
+      }
+      slotOf(session).stopping = true;
     },
     forget(session) {
       const v = slots.get(session);
