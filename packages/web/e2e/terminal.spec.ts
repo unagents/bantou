@@ -34,6 +34,34 @@ test.describe("terminal page (phone, level 2)", () => {
     await expect.poll(() => stack.inputs.filter((i) => i.session === "alpha").map((i) => i.data).join("")).toContain("echo-5b");
   });
 
+  test("held input (inputLocked): the band shows, keys / paste / attach are not sent, and lifting it removes the band and sends again", async ({ page, stack }) => {
+    stack.setSessions(["alpha"], ["alpha"]);
+    await page.goto("/s/alpha");
+    await expect.poll(() => stack.outputStreams("alpha")).toBeGreaterThan(0);
+    const band = page.getByTestId("terminal-lock");
+    await expect(band).toContainText("center が指示を送っています");
+    await expect(page.getByTestId("terminal-attach")).toBeDisabled();
+    await page.getByTestId("terminal").click();
+    await page.keyboard.type("held-text");
+    await page.keyboard.press("Enter");
+    await page.evaluate(() => {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "pasted-text");
+      dt.items.add(new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], "image.png", { type: "image/png" }));
+      document.querySelector(".xterm-helper-textarea")!.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await page.waitForTimeout(500);
+    expect(stack.inputs.filter((i) => i.session === "alpha")).toEqual([]);
+    expect(stack.center.log.some((r) => /attach/i.test(JSON.stringify(r.body ?? "") + String((r as { url?: string }).url ?? "")))).toBe(false);
+    // lifted: the band goes, and typing reaches the center
+    stack.setSessions(["alpha"]);
+    await stack.pushSessionsEvent("update", "alpha");
+    await expect(band).toHaveCount(0);
+    await page.keyboard.type("after");
+    await expect.poll(() => stack.inputs.filter((i) => i.session === "alpha").map((i) => i.data).join("")).toContain("after");
+    expect(stack.inputs.map((i) => i.data).join("")).not.toContain("held-text");
+  });
+
   test("two browsers on the same session both get its output", async ({ page, stack, browser }) => {
     stack.setSessions(["alpha"]);
     const ctx = await browser.newContext({ ...devices["Pixel 7"], extraHTTPHeaders: stack.headers, baseURL: stack.base });
