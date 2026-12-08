@@ -153,7 +153,7 @@ const wrapper = ensureWrapperBinary();
 
 const BAD = /unhandledRejection|RangeError|uncaught|Maximum call stack/i;
 function healthy(c: Running, where: string): void {
-  assertNoHostBroker(c.logs.join(""), where);
+  assertNoHostBroker(c.logs.join(""), where, new URL(broker.url).port);
   assert.equal(c.child.exitCode, null, `${where}: center が終わっている\n${c.logs.join("").slice(-1500)}`);
   assert.equal(c.child.signalCode, null, `${where}: center が signal で終わっている`);
   const bad = c.logs.join("").split("\n").filter((l) => BAD.test(l));

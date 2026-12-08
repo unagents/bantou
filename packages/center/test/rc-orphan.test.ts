@@ -141,8 +141,8 @@ test("center を SIGKILL すると rc が孤児で残り、次の center の起�
   assert.notEqual(stubB, stubA);
   assert.ok(alive(stubB), "新 stub B が生きていない");
   assert.match(logsB.join(""), /孤児回収: SIGTERM/);
-  assertNoHostBroker(logsA.join(""), "center A");
-  assertNoHostBroker(logsB.join(""), "center B");
+  assertNoHostBroker(logsA.join(""), "center A", new URL(fakeBroker.url).port);
+  assertNoHostBroker(logsB.join(""), "center B", new URL(fakeBroker.url).port);
   assert.match(readFileSync(sigLog, "utf8"), new RegExp(`^${stubA} SIGTERM$`, "m"));
 
   // 4) 重複していない: 同 project の rc は B 1 本だけ（name に乱数を含むので他と混ざらない。stub は argv に --name <project>-cap を持つ）
