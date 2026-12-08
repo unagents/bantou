@@ -194,6 +194,8 @@
 
 眠っている session 宛の message は身代わり peer が預かり、起こした後に渡す（`sleep-gate.ts:96-115` の `deliverAll`）。
 
+claude を止める時（改名・スリープ・リセッション・center の終了）は、broker が登録と一緒に未確認の message を消すので、止める直前に center がその claude の登録（この host・その session の作業 dir の物だけ）宛ての未読を ack せずに引き取り、`pending-sleep-messages` の file に残して次の claude に渡す（`unread-handoff.ts`）。止まるまでの間に claude が自分で読んだ物はもう 1 度渡る（消える側に倒さない。渡す文に「既に読んで対応した物なら、繰り返さない」と添える）。
+
 - A: 変えない（`wake` が戻ってから message を渡す。起動直後は `SessionStart` の前かもしれない）。利点: sleep-gate が変わらない。欠点: message が引継ぎの最初の入力より先に届きうる（【未確認】S2・S3）。
 - B: 引継ぎを渡し終えてから message を渡す（`deliver` の完了を待つ）。利点: 引継ぎが最初の入力になる。欠点: sleep-gate と resession の間に待ちの繋ぎが要る（待ちの上限などの値を決める必要がある）。
 - 推奨: A で実測（S3）し、先に届いて入力が壊れるなら B。

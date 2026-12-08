@@ -1,3 +1,4 @@
+import { hostname } from "node:os";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
@@ -48,6 +49,7 @@ import { createAgentEventHub } from "./agents/events-hub.js";
 import { eventsFromHook } from "./agents/registry.js";
 import { resolvePairServerVersion } from "./pair.js";
 import { createServerLink } from "./server-link.js";
+import { createUnreadHandoff } from "./unread-handoff.js";
 import { adoptAwakeSpools, createProcessStandInClient, spoolDrop, spoolMove, standInSpoolDir } from "./stand-in.js";
 import { createSleepGate, sleepMessageText } from "./sleep-gate.js";
 import { createStandInBridge } from "./stand-in-bridge.js";
@@ -182,6 +184,17 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
   const resessionPending = (name: string): boolean => resession.pending(name);
   const restartCheck = createRestartChecker({ resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
+  // 止める直前の未読の引き取りと受け渡し（gate は sessions の後に作るので、呼ばれる時に参照する）
+  // 読むのは、この host で、その session の作業 dir から登録した claude の物だけ（同じ broker の別の host・関係ない同じ名前の登録を読まない）
+  const handoff = createUnreadHandoff({
+    link,
+    gate: () => sleepGate,
+    peerName: capSessionName,
+    ownerOf: (name) => {
+      const s = sessions.list().find((x) => x.name === name);
+      return s?.path ? { hostname: hostname(), cwd: s.path } : undefined;
+    },
+  });
   const sessions = createSessionManager({
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     config,
@@ -232,6 +245,12 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     onSleepChange: (name, sleeping) => standIn.onSleepChange(name, sleeping),
     // 止めた claude の古い登録が broker から消えたか（sleep・restartFresh の後、身代わり・新しい claude の登録の前に待つ）
     peerPresent: (name) => link.hasPeer(capSessionName(name)),
+    // 止める直前の未読を引き取って file に残し、止めた後に次の claude へ渡す（broker は登録が外れると未確認の message を消す）
+    // 渡す先の名前の印も止める前に控える（restartFresh は同じ名前。止めた claude の古い登録へ送って消さない）
+    prepareTake: (name, to) => handoff.prepareTake(name, to),
+    takeUnread: (name, to, ctx) => handoff.takeUnread(name, to, ctx),
+    deliverKept: (to, taken) => handoff.deliverKept(to, taken),
+    undoTaken: (to, taken) => handoff.undoTaken(to, taken),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
     wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
     log,
@@ -317,6 +336,14 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 待機中になったら、会話へ入れられなかった message を入れる（stand-in の session だけ）
     if (s) standIn.onActivity(name);
   });
+  // claude の session が準備完了になった: 止める時に引き取った預かり（pending-sleep-messages）が残っていれば渡す（起こした時・restoreStored・deliverKept と重なる物は sleepGate が除く）
+  // codex・stand-in の session は通さない。眠っている session は sleepGate が起こさない
+  agentEvents.subscribe((name, evs) => {
+    if (!evs.some((e) => e.type === "ready")) return;
+    const s = infoOf(name);
+    if (!s || (s.agent ?? "claude") !== "claude" || s.capabilities?.messenger === "stand-in") return;
+    void sleepGate.onReady(name).catch((e: unknown) => log(`準備完了の受け渡しに失敗: ${name} ${e instanceof Error ? e.message : String(e)}`));
+  });
   // turn の終わりの最後の応答を desktop へ（GET /events の session-message）
   agentEvents.subscribe((name, evs) => publishLastMessage(events, name, evs));
   // 準備完了が来ない時の印に、部品が出した screen-block の種類を控える。
@@ -370,6 +397,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     try {
       // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
       remotes.close();
+      // 身代わりが常に受ける session（codex 等）は除く（身代わりが受けた物は身代わりの側で預かる）
+      await handoff.keepOnClose(sessions.list().filter((x) => !x.sleeping && x.capabilities?.messenger !== "stand-in").map((x) => x.name));
       coordChild?.stop();
       claudeUsage.stop();
       memoryEvents.close();

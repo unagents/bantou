@@ -254,6 +254,14 @@ export function createSessionManager(opts: {
   isStandIn?: (name: string) => boolean;
   peerGoneTimeoutMs?: number;
   peerGonePollMs?: number;
+  /** 止める直前に、name の登録宛ての未読を引き取って file に残す（確認はしない）。返す物は deliverKept / unadopt に渡す。省略時は何もしない。投げない。 */
+  takeUnread?: (name: string, to: string, ctx?: unknown) => Promise<unknown[]>;
+  /** 改名の前に控える物（渡す先の印と、止める claude の登録）。takeUnread の ctx に渡す。投げない。 */
+  prepareTake?: (name: string, to: string) => Promise<unknown>;
+  /** 止めた後に、引き取った物を to へ渡す（眠っていれば起こす）。 */
+  deliverKept?: (to: string, taken: unknown[]) => Promise<void>;
+  /** 止めに失敗した時、引き取った物を file から消す。 */
+  undoTaken?: (to: string, taken: unknown[]) => void;
   /** 起動の指示（引数で渡す）と入力の停止の結果の受け手（startup-input）。無ければ 3 つの場面でも指示を渡さず、入力も止めない。 */
   startup?: StartupInput;
   /** restore() が非スリープの session を supervisor.start(resume:true) で起こす直前に呼ぶ: app 再起動後の起動の指示（無ければ undefined = 付けない）。スリープ中・wake・自動再起動・restartFresh・新規では呼ばない。投げたら指示なしで起こす。 */
@@ -749,11 +757,15 @@ export function createSessionManager(opts: {
    * 止めた claude の古い登録が broker から消えるのを待つ（上限つき。消えなくても先へ進む）。
    * supervisor.stop は wrapper の exit だけを待ち、孫の messenger MCP が登録を外すのは待たない。
    */
-  const waitPeerGone = async (name: string): Promise<void> => {
+  const standInOf = (n: string): boolean => (opts.isStandIn ?? ((x: string) => agentAvailability(agentOf(saved.get(x)?.agent)).capabilities?.messenger === "stand-in"))(n);
+  /** 止める直前の未読の引き取り。身代わりが常に受ける session（codex 等）は引き取らない（身代わりが受けた物は身代わりの側で預かる。2 度渡さない）。投げない。 */
+  const takeUnreadOf = async (name: string, to: string, ctx?: unknown): Promise<unknown[]> => (standInOf(name) ? [] : ((await opts.takeUnread?.(name, to, ctx).catch(() => [])) ?? []));
+  /** taken を渡すと、古い登録が残っている間も見る度に未読を引き取って（to 宛てに）足す（古い登録が受けた物を登録と一緒に消さない）。 */
+  const waitPeerGone = async (name: string, take?: { to: string; taken: unknown[]; ctx?: unknown }): Promise<void> => {
     const present = opts.peerPresent;
     if (!present) return;
     // 身代わりが常に登録されている session（messenger = stand-in）は、古い登録が消えても身代わりの登録が在り続ける。待っても必ず時間切れになるので待たない
-    if ((opts.isStandIn ?? ((n: string) => agentAvailability(agentOf(saved.get(n)?.agent)).capabilities?.messenger === "stand-in"))(name)) return;
+    if (standInOf(name)) return;
     const deadline = Date.now() + peerGoneTimeoutMs;
     for (;;) {
       const left = deadline - Date.now();
@@ -764,6 +776,7 @@ export function createSessionManager(opts: {
         clearTimeout(t);
       }
       if (r === false) return;
+      if (r === true && take) take.taken.push(...(await takeUnreadOf(name, take.to, take.ctx)));
       if (r === null) return; // 調べられない（broker に繋がらない等）。待っても分からないので先へ進む
       if (r === "timeout" || Date.now() >= deadline) {
         log(`止めた claude の古い登録が broker から消えない（${peerGoneTimeoutMs} ms 待った）。そのまま進む: ${name}`);
@@ -1134,10 +1147,22 @@ export function createSessionManager(opts: {
         let swapped = false;
         let added = false;
         stopping(name, true);
+        const ctx = wasSleeping || standInOf(name) ? undefined : await opts.prepareTake?.(name, newName).catch(() => undefined);
+        const taken = wasSleeping ? [] : await takeUnreadOf(name, newName, ctx);
         await supervisor.remove(name).catch((e) => {
+          opts.undoTaken?.(newName, taken);
           stopping(name, false);
           throw e;
         });
+        void opts.deliverKept?.(newName, taken);
+        // 止めた claude の古い登録が残る間に、古い名前へ届いた物も引き取って新しい名前へ渡す（改名は待たない。起動と並べて行う）
+        if (!wasSleeping && ctx !== undefined) {
+          void (async () => {
+            const late: unknown[] = [];
+            await waitPeerGone(name, { to: newName, taken: late, ctx });
+            if (late.length > 0) await opts.deliverKept?.(newName, late);
+          })().catch(() => {});
+        }
         try {
           if (moving) {
             if (doMove) {
@@ -1305,9 +1330,11 @@ export function createSessionManager(opts: {
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         let st: RcStatus;
+        const taken = await takeUnreadOf(name, name);
         try {
           st = await supervisor.stop(name);
         } catch (e) {
+          opts.undoTaken?.(name, taken);
           // 止められなかった（claude が残っているかもしれない）。眠った事にしない: フラグと参照を戻し、身代わりは立てない（フラグと身代わりを食い違わせない）
           stopping(name, false);
           undo();
@@ -1316,8 +1343,12 @@ export function createSessionManager(opts: {
           throw e;
         }
         // 止めた claude の登録が broker から消えてから身代わりを置く（同じ名前を重ねて登録しない。上限つき）
-        await waitPeerGone(name);
-        void notifySleep(name, true);
+        await waitPeerGone(name, { to: name, taken });
+        // 未読が無ければ今までどおり身代わりの登録を待たない。在れば身代わりを置いてから渡す（起こす経路に乗せる）
+        if (taken.length > 0) {
+          await notifySleep(name, true);
+          void opts.deliverKept?.(name, taken);
+        } else void notifySleep(name, true);
         opts.events?.publish({ reason: "sleep", name });
         log(`session スリープ: ${name}`);
         return info(st);
@@ -1406,14 +1437,19 @@ export function createSessionManager(opts: {
         // 新しい会話に切り替える前の会話の id（起動に失敗して元の会話へ戻る時に指す）
         const prevConversationId = supervisor.status(name).conversationId ?? rec.conversationId;
         stopping(name, true);
+        const taken = await takeUnreadOf(name, name);
         try {
           await supervisor.stop(name);
         } catch (e) {
+          opts.undoTaken?.(name, taken);
           stopping(name, false);
           throw e;
         }
-        // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）
-        await waitPeerGone(name);
+        void opts.deliverKept?.(name, taken);
+        // 止めた claude の登録が broker から消えてから身代わりを置く（上限つき）。待つ間に古い登録が受けた物も引き取る
+        const late: unknown[] = [];
+        await waitPeerGone(name, { to: name, taken: late });
+        if (late.length > 0) void opts.deliverKept?.(name, late);
         // 止めてから新しい claude の start までの間の message を身代わりが預かる。最初の登録の試みが済むのを待つ（登録の途中で止めて、broker に残さない）
         if (!(await within(notifySleep(name, true), standInTimeoutMs))) log(`身代わりの登録を待ち切れない（${standInTimeoutMs} ms）。外して進む: ${name}`);
         // 新しい claude を start する前に身代わりを外し終える（broker に同じ名前を重ねて登録しない。預かった message は外した後に新しい claude へ渡る）
