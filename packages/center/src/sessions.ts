@@ -1083,14 +1083,17 @@ export function createSessionManager(opts: {
         const oldRec = rec;
         // 名前・path の変更は止めて起動し直す操作なので、眠っていた session も起きる
         const wasSleeping = rec.sleeping === true;
+        // 眠ったまま付け替えるのは claude 以外（0.1.81 の claude は、改名で起きて元の会話で起動し直す。その動きは変えない）
+        const keepSleep = wasSleeping && !isDefaultAgent(rec.agent);
         // 起きている session は前の会話の続き（codex は会話の id を渡す）。眠っている session は眠ったまま、引継ぎの参照も持ち越す（起こすと渡る）
         const liveConversationId = wasSleeping ? undefined : supervisor.status(name).conversationId;
         const newRec: SavedSession = { ...rec, name: newName, path: newPath };
         if (liveConversationId) newRec.conversationId = liveConversationId;
         // 引継ぎの置き場の鍵は、書いた時の名前（改名しても起こす時に取り出せるよう、元の名前を控える）
-        if (wasSleeping && rec.sleepHandoff) newRec.sleepHandoff = { ...rec.sleepHandoff, session: rec.sleepHandoff.session ?? name };
-        if (!wasSleeping) {
+        if (keepSleep && rec.sleepHandoff) newRec.sleepHandoff = { ...rec.sleepHandoff, session: rec.sleepHandoff.session ?? name };
+        if (!keepSleep) {
           delete newRec.sleeping;
+          // 起きる時は元の会話（resume）で起動する。渡さない引継ぎの参照は持ち越さない
           delete newRec.sleepHandoff;
         }
         delete newRec.waking;
@@ -1133,9 +1136,9 @@ export function createSessionManager(opts: {
           added = true;
           // 身代わりを外し終えてから起動する（broker に同じ名前を重ねて登録しない）
           let st: RcStatus;
-          if (wasSleeping) {
+          if (wasSleeping) await releaseStandIn(name);
+          if (keepSleep) {
             // 眠ったまま付け替える: 古い名前の身代わりを外し、新しい名前で身代わりを置く（起動しない）
-            await releaseStandIn(name);
             void notifySleep(newName, true);
             st = supervisor.status(newName);
           } else {
@@ -1168,7 +1171,7 @@ export function createSessionManager(opts: {
             }
           };
           if (added) await undo("新しい名前の停止", () => supervisor.remove(newName));
-          if (added && wasSleeping) await undo("新しい名前の身代わりを外す", () => notifySleep(newName, false));
+          if (added && keepSleep) await undo("新しい名前の身代わりを外す", () => notifySleep(newName, false));
           if (renamedRemotes) await undo("remotes の付け替え", () => opts.renameRemoteSession?.(newName, name));
           if (swapped) {
             replaceSaved(newName, oldRec);

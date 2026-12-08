@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -238,19 +239,16 @@ test("startup-input: 入力の停止が解けただけでは結果を決めな�
   assert.equal(outcomes.length, reasons.length, "settle は 1 回だけ");
 });
 
-test("update（名前の変更）: 眠っていた session は眠ったまま改名する（起動しない。身代わりは新しい名前に付け替え）。引継ぎの参照は元の名前つきで残る", async () => {
+test("update（名前の変更）は止めて起動し直す操作なので、眠っていた session も起きる", async () => {
   const { mgr, calls, changes } = setup();
   await mgr.create({ name: "pm1" });
-  await mgr.sleep("pm1", { handoff: { id: "h1", stored: "memory" } });
+  await mgr.sleep("pm1");
   const r = await mgr.update({ name: "pm1", newName: "pm2" });
-  assert.equal(r.sleeping, true);
-  assert.equal(r.state, "stopped");
-  assert.ok(!calls.some((c) => c.startsWith("start:pm2")));
-  const rec = (await savedOf())[0];
-  assert.equal(rec.name, "pm2");
-  assert.equal(rec.sleeping, true);
-  assert.deepEqual(rec.sleepHandoff, { id: "h1", stored: "memory", session: "pm1" });
-  assert.deepEqual(changes, ["pm1:true", "pm1:false", "pm2:true"]);
+  assert.equal(r.sleeping, false);
+  assert.equal(r.state, "connected");
+  assert.ok(calls.includes("start:pm2:resume"));
+  assert.equal((await savedOf())[0].sleeping, undefined);
+  assert.deepEqual(changes, ["pm1:true", "pm1:false"]);
 });
 
 test("delete: 眠っている session を消すと身代わりが外れる", async () => {
@@ -317,19 +315,19 @@ test("wake: 身代わりを外し終えるのを待つのは上限（standInTime
   assert.ok(g.logs.some((l) => l.includes("身代わりを外し終えるのを待ち切れない")));
 });
 
-test("update（名前の変更）: 眠っていた session は、古い名前の身代わりを外し終えてから新しい名前で身代わりを置く（起動しない）", async () => {
+test("update（名前の変更）: 眠っていた session は、身代わりを外し終えるまで新しい名前の supervisor.start を呼ばない", async () => {
   const g = setupGated();
   await g.mgr.create({ name: "pm1" });
   await g.mgr.sleep("pm1");
   const p = g.mgr.update({ name: "pm1", newName: "pm2" });
   await tick();
   assert.equal(g.releases.length, 1);
-  assert.ok(!g.calls.includes("pm2:true"));
+  assert.ok(!g.calls.includes("start:pm2:resume"), "身代わりの close が終わる前に start しない");
   g.releases[0]!();
   await p;
   g.flush();
-  assert.ok(!g.calls.some((c) => c.startsWith("start:pm2")), "起動しない");
-  assert.ok(g.ev.indexOf("pm2:true") > g.ev.indexOf("released:pm1"), g.ev.join(","));
+  const i = g.ev.indexOf("released:pm1");
+  assert.ok(i >= 0 && g.ev.indexOf("start:pm2:resume") > i, g.ev.join(","));
 });
 
 test("restartFresh: 止めた後に身代わりを置き、外し終えてから新しい claude を start する（start の後に身代わりを外さない）", async () => {
@@ -1157,4 +1155,26 @@ test("sleep: codex を眠らせている間、同時の操作は上限（600ms�
   const took = Date.now() - t0;
   assert.ok(took < 400, `待たされた: ${took}ms`);
   console.log(`C: codex 眠り中の同時 create = ${took}ms（待ちの上限 600ms の設定。既定は 20000ms）`);
+});
+
+test("update（名前の変更）: claude 以外（codex）の眠っていた session は眠ったまま改名する（起動しない）。引継ぎの参照は元の名前つきで残る", async () => {
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${join(dir, "bin")}:${oldPath}`;
+  try {
+    const { mgr, calls, changes } = setup({ agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {}) });
+    await mgr.create({ name: "cx1", agent: "codex" });
+    await mgr.sleep("cx1", { handoff: { id: "h1", stored: "memory" } });
+    const r = await mgr.update({ name: "cx1", newName: "cx2" });
+    assert.equal(r.sleeping, true);
+    assert.equal(r.state, "stopped");
+    assert.ok(!calls.some((c) => c.startsWith("start:cx2")));
+    const rec = (JSON.parse(await readFile(join(dir, "agent-sessions.json"), "utf8")) as SavedSession[])[0];
+    assert.equal(rec.name, "cx2");
+    assert.deepEqual(rec.sleepHandoff, { id: "h1", stored: "memory", session: "cx1" });
+    assert.deepEqual(changes, ["cx1:true", "cx1:false", "cx2:true"]);
+  } finally {
+    process.env.PATH = oldPath;
+  }
 });
