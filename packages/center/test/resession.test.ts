@@ -1452,10 +1452,22 @@ test("codex: 利用者の発言は user-message で届く。依頼の turn の�
   await u.res.requestSleep("pm1");
   u.res.onEvents("pm1", [{ type: "turn-ended", at: 1, outcome: "complete", lastMessage: null }]);
   assert.deepEqual(u.failures, [], "依頼の発言の前の turn の終わりでは外さない");
-  u.res.onEvents("pm1", [{ type: "turn-started", at: 2 }, { type: "user-message", at: 3, text: "ask" }]);
+  u.res.onEvents("pm1", [{ type: "turn-started", at: 2 }, { type: "user-message", at: 3, text: "[bantou] スリープの依頼。引継ぎを渡す" }]);
   assert.equal(u.res.pending("pm1"), true);
   u.res.onEvents("pm1", [{ type: "turn-ended", at: 4, outcome: "complete", lastMessage: null }]);
   assert.equal(u.res.pending("pm1"), false);
+  assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
+});
+
+test("codex: 依頼より前に渡った別の turn（起動の指示。待機中と見えた後に遅れて始まる）の発言と終わりでは、依頼は流れない。依頼の発言の後の終わりで流れる", async () => {
+  const u = idleUnit();
+  await u.res.requestSleep("pm1");
+  u.res.onEvents("pm1", [{ type: "turn-started", at: 1 }, { type: "user-message", at: 2, text: "[bantou] 起動の指示。引継ぎを読む" }]);
+  u.res.onEvents("pm1", [{ type: "turn-ended", at: 3, outcome: "complete", lastMessage: null }]);
+  assert.deepEqual(u.failures, [], "別の turn の終わりで依頼を流さない");
+  assert.equal(u.res.pending("pm1"), true);
+  u.res.onEvents("pm1", [{ type: "turn-started", at: 4 }, { type: "user-message", at: 5, text: "[bantou] スリープの依頼。引継ぎを渡す" }]);
+  u.res.onEvents("pm1", [{ type: "turn-ended", at: 6, outcome: "complete", lastMessage: null }]);
   assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
 });
 

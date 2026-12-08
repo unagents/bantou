@@ -38,6 +38,8 @@ export const WAKE_DIVIDER = "\r\n\u001b[2m──────── スリープ�
 export const sleepAskText = (w: AgentWording = DEFAULT_WORDING): string =>
   `[bantou] スリープの依頼。引継ぎ（仕掛かり・止まっている事・次の一手 / 決定と番号つきの未決 / 今の窓口）を書き、道具 session_resession（${w.tool("bantou", "session_resession")}）で渡す。渡したら「眠る」と短く言って turn を終える。center がこの session を止める（新しい会話はすぐには起動しない。起こした時に引継ぎが最初の入力で渡る）。新しい作業を始めない。`;
 export const SLEEP_ASK_TEXT = sleepAskText();
+/** 依頼の文を見分ける印（agent ごとの言い換えは道具の名前だけ）。 */
+const SLEEP_ASK_MARK = "[bantou] スリープの依頼";
 
 export interface HandoffRecord {
   id: string;
@@ -412,10 +414,16 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       if (userPrompt) cancelled.delete(session);
       expireAsking(session);
       const mark = marks.get(session);
+      // test の center だけ（SMOKE_TRACE）: 依頼の印がある間に届いた turn の事象を、時刻つきで残す（本文は出さない）
+      if (process.env.SMOKE_TRACE && mark && ["turn-started", "user-message", "turn-ended", "idle"].includes(ev.type)) {
+        log(`[trace] resession-event session=${session} type=${ev.type} outcome=${ev.type === "turn-ended" ? ev.outcome : "-"} user=${userPrompt} mark=${mark.kind}/${mark.phase} prompted=${mark.prompted ?? false}`);
+      }
       if (!mark) return;
       if (mark.kind === "sleep" && mark.phase === "asking") {
         // 依頼の 1 行が入って turn が始まった（印）。その turn が session_resession を呼ばずに終わったなら、依頼は流れた。印を外して次の session_sleep を受けられるようにする（期限は置かない）。入る前の turn の終わり（前の turn の遅れた物）では外さない
-        if (userPrompt) mark.prompted = true;
+        // 依頼より前に渡った別の turn（起動の指示など。待機中と見えた後に遅れて始まる）の発言は、依頼の物ではない。本文が後から分かる部品（codex の user-message）は、依頼の文かを確かめる
+        const ours = ev.type !== "user-message" || ev.text.includes(SLEEP_ASK_MARK);
+        if (userPrompt && ours) mark.prompted = true;
         else if (stop && mark.prompted) {
           dropMark(session);
           log(`スリープの依頼が流れた（引継ぎを渡さず turn が終わった）: session=${session}`);

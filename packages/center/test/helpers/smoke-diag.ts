@@ -45,7 +45,10 @@ export async function diagnose(c: DiagTarget | undefined, token: string, claudeR
     } catch (e) {
       out.push(`一覧が取れない: ${(e as Error).message.slice(0, 100)}`);
     }
-    out.push("center の log 末尾 80 行:", c.logs.join("").split("\n").slice(-80).join("\n"));
+    const all = c.logs.join("").split("\n");
+    const focus = /session=(sl-codex|sl-claude)|project=sl-codex|\[trace\]/;
+    out.push("center の log 末尾 80 行:", all.slice(-80).join("\n"));
+    out.push("trace と対象 session の行（末尾 200 行まで）:", all.filter((l) => focus.test(l)).slice(-200).join("\n"));
   } else out.push("center は起きていない");
   out.push("偽の claude が受け取った引数:", readRec(claudeRec, true), "偽の codex が受け取った引数:", readRec(codexRec, false));
   return out.join("\n");
