@@ -282,18 +282,25 @@ export function createSessionManager(opts: {
    */
   const awaitConversationId = async (name: string, agent: string | undefined): Promise<string | undefined> => {
     const known = supervisor.status(name).conversationId;
-    if (known) return known;
-    if (agentAvailability(agentOf(agent)).capabilities?.conversationId !== "agent-assigned") return undefined;
-    const probe = supervisor.noticeProbe?.(name);
-    if (probe?.firstTurnStarted !== true && probe?.turnBegun !== true) return undefined;
+    if (agentAvailability(agentOf(agent)).capabilities?.conversationId !== "agent-assigned") return known;
+    // 利用者が Enter を送った後、その発言が記録に出る（turn が始まる）までは止めに掛からない（上限 idWaitMs）。id が分かっていても待つ
+    const pending = (): boolean => {
+      const at = supervisor.noticeProbe?.(name)?.enterPendingAt ?? 0;
+      return at > 0 && Date.now() - at < idWaitMs;
+    };
+    const needsId = (): boolean => {
+      const probe = supervisor.noticeProbe?.(name);
+      return probe?.firstTurnStarted === true || probe?.turnBegun === true;
+    };
     const end = Date.now() + idWaitMs;
     while (Date.now() < end) {
-      await new Promise((r) => setTimeout(r, 50));
       const id = supervisor.status(name).conversationId;
-      if (id) return id;
+      if (!pending() && (id || !needsId())) return id || undefined;
+      await new Promise((r) => setTimeout(r, 50));
     }
-    log(`会話の id が分からないまま進む（${idWaitMs} ms 待った）: ${name}`);
-    return undefined;
+    const id = supervisor.status(name).conversationId;
+    if (!id && needsId()) log(`会話の id が分からないまま進む（${idWaitMs} ms 待った）: ${name}`);
+    return id || undefined;
   };
   /** この版の center が使えないエージェントの session の記録（起こさない・消さない。一覧には出す）。mainFile = sessions.json にあった物（保存の時はそこへ戻す）。 */
   const foreign = new Map<string, SavedSession>();

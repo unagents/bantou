@@ -175,7 +175,7 @@ export interface RemoteControlSupervisor {
    */
   enqueueNotice(project: string, text: string, state: () => SessionActivity, o?: { route?: "queue" | "terminal"; nudge?: boolean }): Promise<NoticeResult>;
   /** 知らせの配送が見る session の今の様子。 */
-  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean } | undefined;
+  noticeProbe(project: string): { running: boolean; conversationId?: string; afterAbort: boolean; firstTurnStarted: boolean; turnBegun?: boolean; busyStartup: boolean; ready: boolean; /** 利用者が Enter を送った時刻で、その後まだ turn が始まっていない物（無ければ 0 / 省略）。 */ enterPendingAt?: number } | undefined;
   /** この本文が会話の記録に既に在るか（会話の id・読み手が無ければ undefined）。入れない。 */
   hasNotice(project: string, text: string, conversationId?: string, since?: number): Promise<boolean | undefined>;
   /** 渡す前の、その会話の記録に在る同じ本文の行の数（hasNotice の since に使う）。 */
@@ -228,6 +228,10 @@ interface Entry {
   draftBase: number;
   /** 端末に貼った文が入力欄に残っている（Enter を送らなかった）。次の turn の開始で消す。 */
   draftLeft: boolean;
+  /** 最後の turn の開始の時刻（記録または画面）。利用者の Enter の後に始まったかの判断に使う。 */
+  turnStartedAt: number;
+  /** 取りやめて入力欄に残った知らせの文と、その時の記録の通し番号。次の利用者の発言が「残った文 + 利用者の文」で始まったら、その知らせは渡った物。 */
+  leftover?: { text: string; mark: number };
   /** 部品が会話の id を決める時（conversationId: "agent-assigned"）の、今の会話の id。続きの起動（自動の再起動・center の再起動）はこの会話を指す。 */
   conversationId: string | undefined;
   /** 今の起動の止め方と、pty wrapper 経由か（起動のたびに部品の plan から決める）。 */
@@ -433,6 +437,7 @@ export function createRemoteControlSupervisor(opts: {
       launchedWithPrompt: false,
       afterAbort: false,
       draftBase: 0,
+      turnStartedAt: 0,
       draftLeft: false,
       conversationId: undefined,
       liveStop: undefined,
@@ -718,6 +723,8 @@ export function createRemoteControlSupervisor(opts: {
     e.afterAbort = false;
     e.draftBase = opts.wrapper?.core.userInputCount(name) ?? 0;
     e.draftLeft = false;
+    e.turnStartedAt = 0;
+    opts.wrapper?.core.resetUserDraft(name);
     promptSignals = signals;
     let child: ChildLike;
     try {
@@ -819,6 +826,8 @@ export function createRemoteControlSupervisor(opts: {
           e.afterAbort = false;
           e.draftBase = opts.wrapper?.core.userInputCount(name) ?? e.draftBase;
           e.draftLeft = false;
+          e.turnStartedAt = Date.now();
+          opts.wrapper?.core.resetUserDraft(name);
           // 前の turn の error の理由は、次の turn が始まれば消す
           if (e.turnErrorShown) {
             delete e.status.lastError;
@@ -1282,7 +1291,7 @@ export function createRemoteControlSupervisor(opts: {
     noticeProbe: (name) => {
       const e = entries.get(name);
       if (!e) return undefined;
-      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, turnBegun: e.firstTurnStarted || e.launchedWithPrompt || (e.signals?.turnBegunOnScreen?.() ?? false) || (opts.wrapper?.core.userInputCount(name) ?? 0) > e.draftBase, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true };
+      return { running: isActive(e) && e.child !== null && e.livePty, ...(e.conversationId ? { conversationId: e.conversationId } : {}), afterAbort: e.afterAbort, firstTurnStarted: e.firstTurnStarted, turnBegun: e.firstTurnStarted || e.launchedWithPrompt || (e.signals?.turnBegunOnScreen?.() ?? false) || (opts.wrapper?.core.userInputCount(name) ?? 0) > e.draftBase, busyStartup: !!e.status.startupStall || !!opts.inputLock?.isLocked(name), ready: e.status.ready === true, enterPendingAt: ((): number => { const at = opts.wrapper?.core.userEnterAt(name) ?? 0; return at > 0 && e.turnStartedAt < at ? at : 0; })() };
     },
     beginNotice: async (name, text, conversationId) => {
       try {
@@ -1302,7 +1311,11 @@ export function createRemoteControlSupervisor(opts: {
         const id = conversationId ?? e?.conversationId;
         if (!e || !id || !messages) return undefined;
         await e.signals?.refresh();
-        return await messages.confirm(id, text, since ?? 0, 0);
+        if (await messages.confirm(id, text, since ?? 0, 0)) return true;
+        const lo = e.leftover;
+        const m = messages as { startsWithAfter?: (id: string, p: string, mark: number) => boolean };
+        if (lo && m.startsWithAfter && (lo.text === text || lo.text === ` ${text}`) && m.startsWithAfter(id, lo.text, lo.mark)) return true;
+        return false;
       } catch {
         return undefined;
       }
@@ -1338,8 +1351,14 @@ export function createRemoteControlSupervisor(opts: {
               return e.conversationId || undefined;
             },
             afterAbort: e.afterAbort,
-            hasDraft: () => e.draftLeft || core.userInputCount(name) > e.draftBase,
-            markDraft: () => void (e.draftLeft = true),
+            hasDraft: () => e.draftLeft || core.userDraft(name),
+            draftIdleMs: () => { const at = core.userInputAt(name); return at > 0 ? Date.now() - at : Number.POSITIVE_INFINITY; },
+            clearDraft: () => void (e.draftLeft = false),
+            markDraft: (t) => {
+              e.draftLeft = true;
+              const m = e.signals?.messages;
+              if (t !== undefined && m && 'mark' in m) e.leftover = { text: t, mark: (m as { mark(): number }).mark() };
+            },
             write: async (plan) => {
               for (const step of plan.steps) {
                 core.input(name, step.bytes);

@@ -46,6 +46,14 @@ export interface Core {
   userInput(name: string, data: Buffer): UserInputResult;
   /** 利用者が端末へ打った入力（端末の自動応答だけの物と、停止中に捨てた物は数えない）の通し番号。書きかけの有無の判定に使う。 */
   userInputCount(name: string): number;
+  /** 入力欄に書きかけが在るか（打った文字と消した文字からの見積り。分からない操作が混ざれば在る側）。 */
+  userDraft(name: string): boolean;
+  /** 見積りを空に戻す（次の turn の開始・起動）。 */
+  resetUserDraft(name: string): void;
+  /** 利用者が最後に Enter を含む入力を送った時刻（無ければ 0）。 */
+  userEnterAt(name: string): number;
+  /** 利用者が最後に入力した時刻（無ければ 0）。 */
+  userInputAt(name: string): number;
   /** サイズを wrapper へ渡して覚える（最後に送った側が勝つ）。未登録または実行中でなければ false。 */
   resize(name: string, cols: number, rows: number): boolean;
   /** 最後に覚えたサイズ（無ければ null）。次の wrapper 起動の初期値に使う。 */
@@ -81,9 +89,102 @@ export function addsText(data: Buffer | string): boolean {
   return rest.length > 0;
 }
 
+/** 入力欄の書きかけの見積り。文字（書記素）の列と、見積れない操作が混ざったか。 */
+export interface DraftEstimate {
+  buf: string[];
+  unknown: boolean;
+}
+
+const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const graphemes = (t: string): string[] => [...segmenter.segment(t)].map((x) => x.segment);
+
+/**
+ * 利用者の入力 1 回分（複数の key が 1 つに届いても可）を見積りに反映する。
+ * 文字・貼り付けで増やし、Backspace(0x7f/0x08)で 1 つ、Ctrl-W で直前の語、Ctrl-U / Ctrl-C で全部、Enter で空にする（送信）。
+ * Alt+Enter・Ctrl-J は改行 1 文字。Esc 2 回・矢印・Tab・mouse・その他の制御は、位置や中身が分からないので unknown（書きかけ在りの側）。
+ * unknown は Enter・Ctrl-U・Ctrl-C・次の turn の開始で戻る。
+ */
+export function applyDraftInput(st: DraftEstimate, data: Buffer | string): void {
+  const t = typeof data === "string" ? data : data.toString("utf8");
+  let i = 0;
+  let lastEsc = false;
+  while (i < t.length) {
+    if (t.startsWith("\x1b[200~", i)) {
+      const end = t.indexOf("\x1b[201~", i + 6);
+      const body = t.slice(i + 6, end === -1 ? t.length : end);
+      st.buf.push(...graphemes(body));
+      i = end === -1 ? t.length : end + 6;
+      lastEsc = false;
+      continue;
+    }
+    const c = t[i];
+    if (c === "\x1b") {
+      const n = t[i + 1];
+      if (n === "[") {
+        const m = /^\x1b\[[0-9;?<>=]*[ -/]*[@-~]/.exec(t.slice(i));
+        const seq = m ? m[0] : t.slice(i);
+        i += seq.length;
+        // focus の出入りだけは入力欄に影響しない
+        if (seq !== "\x1b[I" && seq !== "\x1b[O") st.unknown = true;
+        lastEsc = false;
+        continue;
+      }
+      if (n === "O") {
+        i += 3;
+        st.unknown = true;
+        lastEsc = false;
+        continue;
+      }
+      if (n === "\r" || n === "\n") {
+        st.buf.push("\n");
+        i += 2;
+        lastEsc = false;
+        continue;
+      }
+      if (n !== undefined && n >= " ") {
+        // Alt+key: 何が起きるか分からない
+        st.unknown = true;
+        i += 2;
+        lastEsc = false;
+        continue;
+      }
+      if (lastEsc) st.unknown = true;
+      lastEsc = true;
+      i += 1;
+      continue;
+    }
+    lastEsc = false;
+    if (c === "\r") {
+      st.buf = [];
+      st.unknown = false;
+    } else if (c === "\x15" || c === "\x03") {
+      st.buf = [];
+      st.unknown = false;
+    } else if (c === "\x7f" || c === "\x08") {
+      st.buf.pop();
+    } else if (c === "\x17") {
+      while (st.buf.length > 0 && /^\s$/.test(st.buf[st.buf.length - 1])) st.buf.pop();
+      while (st.buf.length > 0 && !/^\s$/.test(st.buf[st.buf.length - 1])) st.buf.pop();
+    } else if (c === "\n") {
+      st.buf.push("\n");
+    } else if (c < " ") {
+      st.unknown = true; // Tab・Ctrl-A/E/K など
+    } else {
+      const g = graphemes(t.slice(i))[0];
+      st.buf.push(g);
+      i += g.length;
+      continue;
+    }
+    i += 1;
+  }
+}
+
 export function createCore(opts: { maxBytes?: number; /** 利用者の入力を止めている session か（input-lock の isLocked）。省略時は止めない。 */ inputLocked?: (name: string) => boolean } = {}): Core {
   const maxBytes = opts.maxBytes ?? CORE_QUEUE_MAX_BYTES;
   const userCounts = new Map<string, number>();
+  const drafts = new Map<string, DraftEstimate>();
+  const enterAts = new Map<string, number>();
+  const inputAts = new Map<string, number>();
   const queues = new Map<string, Queue>();
 
   return {
@@ -126,11 +227,26 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       return true;
     },
     userInputCount: (name) => userCounts.get(name) ?? 0,
+    userDraft(name) {
+      const st = drafts.get(name);
+      return !!st && (st.unknown || st.buf.length > 0);
+    },
+    resetUserDraft: (name) => void drafts.delete(name),
+    userEnterAt: (name) => enterAts.get(name) ?? 0,
+    userInputAt: (name) => inputAts.get(name) ?? 0,
     userInput(name, data) {
       const sink = queues.get(name)?.sink;
       if (!sink) return "not_running";
       if (!opts.inputLocked?.(name)) {
         if (!isTerminalAutoReplyOnly(data) && addsText(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
+        if (!isTerminalAutoReplyOnly(data)) {
+          const st = drafts.get(name) ?? { buf: [], unknown: false };
+          drafts.set(name, st);
+          applyDraftInput(st, data);
+          const now = Date.now();
+          inputAts.set(name, now);
+          if (/[\r\n]/.test(data.toString("utf8").replace(/\x1b\[200~[\s\S]*?(\x1b\[201~|$)/g, ""))) enterAts.set(name, now);
+        }
         sink.input(data);
         sink.userInput?.(data);
         return "ok";

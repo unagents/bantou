@@ -275,7 +275,11 @@ export interface NoticeSession {
   /** 最後の turn の開始より後に、利用者が端末に打った物（または貼ったまま残った文）が在る = 入力欄に書きかけが在るかもしれない。端末の自動応答は数えない。省くと無し。 */
   hasDraft?(): boolean;
   /** 端末に貼った文が入力欄に残った（Enter を送らなかった）。以後、次の turn の開始まで hasDraft は true。 */
-  markDraft?(): void;
+  markDraft?(text?: string): void;
+  /** 利用者が最後に入力してからの経過（ms。入力が無ければ Infinity）。 */
+  draftIdleMs?(): number;
+  /** 貼った分を消した（入力欄を空にした）ので、center が付けた書きかけの印を外す。 */
+  clearDraft?(): void;
   /** 端末へ書く。 */
   write(plan: SendPlan): Promise<void>;
 }

@@ -41,6 +41,10 @@ export interface CodexSignals extends AgentSignals {
     begin(conversationId: string, text: string): Promise<number>;
     /** since より後に同じ文の行が出たら true。timeoutMs までに出なければ false（0 = 今ある分だけ）。 */
     confirm(conversationId: string, text: string, since: number, timeoutMs: number): Promise<boolean>;
+    /** 利用者の発言の行の通し番号（印）。残った文の照合の起点に使う。 */
+    mark(): number;
+    /** mark より後に、prefix で始まる利用者の発言の行が出たか（残った文 + 利用者の文）。 */
+    startsWithAfter(conversationId: string, prefix: string, mark: number): boolean;
   };
   /** 記録を今すぐ 1 回読む（start の後は間隔ごとに自分で読む）。送信の直前と test が呼ぶ。refresh と同じ。 */
   poll(): Promise<void>;
@@ -85,6 +89,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   // 1 回の読みで出た event は、1 つのまとまりで渡す（turn の終わりと入力待ちの間に、待機中が見えない）
   const batch: AgentEvent[] = [];
   const userRows = new Map<string, number>(); // 会話の id + 文 → 記録に出た利用者の発言の行の数
+  const userLog: { id: string; text: string }[] = [];
   const rowKey = (id: string, text: string): string => `${id}\n${text.trim()}`;
   const waiters = new Set<() => void>();
   const emit = (events: AgentEvent[]): void => {
@@ -141,6 +146,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
         if (fact.type === "user-message") {
           const k = rowKey(f.id, fact.text);
           userRows.set(k, (userRows.get(k) ?? 0) + 1);
+          userLog.push({ id: f.id, text: fact.text.trim() });
         }
         if (fact.type === "plan") planned = true;
         if (fact.type === "user-message" && f === current) {
@@ -263,6 +269,8 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
   };
 
   const messages: CodexSignals["messages"] = {
+    mark: () => userLog.length,
+    startsWithAfter: (id, prefix, mark) => userLog.slice(mark).some((u) => u.id === id && u.text.startsWith(prefix.trim())),
     async begin(id, text) {
       await poll();
       return userRows.get(rowKey(id, text)) ?? 0;

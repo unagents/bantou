@@ -14,6 +14,11 @@ import type { SessionActivity } from "../../session-activity.js";
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 
+/** 入力欄を空にする key（Ctrl-C）。codex 0.174.0 は、入力欄が空でない時だけ空にする（空の時は終了の確認）。貼った直後にだけ使う。 */
+const CLEAR_COMPOSER = Buffer.from("\x03");
+/** 書きかけが在って中断の後の時、利用者の入力がこれだけ無ければ端末に書かず queue に入れる。 */
+export const DRAFT_IDLE_QUEUE_MS = 120_000;
+
 /** paste の後、Enter を書くまでの間（paste の取り込みを待つ）。 */
 export const PASTE_ENTER_DELAY_MS = 150;
 
@@ -74,15 +79,38 @@ export function createCodexEnqueueNotice(deps: CodexNoticeDeps) {
       if (viaTerminal) {
         const d = codexSendText(text, state);
         if (!d.send) return { queued: false, reason: d.reason };
+        // 中断の後で書きかけが在り、利用者の入力が 2 分無く待機中が続く時は、端末に書かず queue に入れる（利用者の次の発言で処理される）
+        if (session.hasDraft?.() && session.afterAbort && conversationId !== undefined && state === "idle" && (session.draftIdleMs?.() ?? 0) >= DRAFT_IDLE_QUEUE_MS) {
+          const r = await deps.runQueue(["queue", "--thread", conversationId, "--message", text], input.home.env);
+          if (r.code !== 0) return { queued: false, reason: `queue-exit-${r.code}` };
+          if (forced) return { queued: true, delivered: Promise.resolve(false), recheck: () => Promise.resolve(false) };
+          const idq = conversationId;
+          const checkQ = async (ms: number): Promise<boolean> => {
+            try {
+              return await deps.confirm({ conversationId: idq, text, timeoutMs: ms, ...(since !== undefined ? { since } : {}) });
+            } catch {
+              return false;
+            }
+          };
+          return { queued: true, delivered: checkQ(timeoutMs), recheck: () => checkQ(0) };
+        }
         // 利用者の書きかけに混ぜない: 書きかけが在れば端末に送らず預かる（次の turn が始まれば queue で入れる）
         if (session.hasDraft?.()) return { queued: false, reason: "user-draft" };
         const [paste, enter] = d.plan.steps;
+        const body = text.startsWith("!") ? ` ${text}` : text;
         await session.write({ steps: [{ ...paste, delayAfterMs: 0 }] });
         await (deps.sleep ?? defaultSleep)(paste.delayAfterMs);
         // paste と Enter の間に、状態と利用者の入力を見直す。変わっていたら Enter は送らない（文は入力欄に残る = 書きかけ）
         await session.refresh?.();
         if (session.state() !== "idle" || session.hasDraft?.()) {
-          session.markDraft?.();
+          // 取りやめ: 待機中のままで、paste の後に利用者の入力が無いなら、貼った分を消す（Ctrl-C = 入力欄を空にする。貼った直後で空ではない）。
+          // 許可・選択・質問・不明・作業中・利用者の入力が在る時は何も書かない（残った文が在る事だけを覚える）
+          await session.refresh?.();
+          if (session.state() === "idle" && !session.hasDraft?.()) {
+            await session.write({ steps: [{ bytes: CLEAR_COMPOSER, delayAfterMs: 0 }] });
+          } else {
+            session.markDraft?.(body);
+          }
           return { queued: false, reason: "changed-before-enter" };
         }
         await session.write({ steps: [enter] });
