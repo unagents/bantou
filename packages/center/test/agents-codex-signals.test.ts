@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { reduceActivity, viewOf, type ActivityState } from "../src/agents/activity.js";
-import { createCodexMerge, MISMATCH_GRACE_MS } from "../src/agents/codex/merge.js";
+import { createCodexMerge, MISMATCH_GRACE_MS, PLAN_ENTER_GRACE_MS } from "../src/agents/codex/merge.js";
 import { parseCodexOsc } from "../src/agents/codex/osc.js";
 import { createCodexSignals } from "../src/agents/codex/signals.js";
 import type { AgentEvent } from "../src/agents/types.js";
@@ -511,4 +511,33 @@ test("計画の選択の印は、center の知らせの turn では消えず、�
   m.record({ type: "turn-started", at: 6 });
   m.answered();
   assert.deepEqual(kinds(m.record({ type: "turn-ended", at: 7, outcome: "complete", lastMessage: null }, false, false)), []);
+});
+
+function planShown() {
+  const m = createCodexMerge();
+  m.screen({ type: "status", id: "x", state: "idle", kind: "idle" } as never, 1);
+  m.record({ type: "turn-started", at: 2 });
+  m.record({ type: "turn-ended", at: 3, outcome: "complete", lastMessage: null }, true);
+  return m;
+}
+const types = (evs: { type: string }[]) => evs.map((e) => e.type);
+
+test("計画の選択を Esc だけの入力で閉じると、入力待ちの印が消える（矢印などの列の先頭の ESC では消えない）", () => {
+  const m = planShown();
+  assert.deepEqual(types(m.userInput(Buffer.from("\x1b[B"), 10)), [], "矢印キー");
+  assert.deepEqual(types(m.userInput(Buffer.from("\x1b[B\r"), 11)), [], "ESC を含む列");
+  assert.deepEqual(types(m.userInput(Buffer.from("\x1b"), 12)), ["awaiting-cleared"]);
+  assert.deepEqual(types(m.userInput(Buffer.from("\x1b"), 13)), [], "印が無ければ何も出さない");
+  assert.deepEqual(types(m.settle(100_000)), []);
+});
+
+test("計画の選択を Enter で閉じて turn が始まらなければ、grace の後に印が消える。turn が始まれば消さない", () => {
+  const m = planShown();
+  assert.deepEqual(types(m.userInput(Buffer.from("\r"), 10)), []);
+  assert.deepEqual(types(m.settle(10 + PLAN_ENTER_GRACE_MS - 1)), [], "grace の間は残す");
+  assert.deepEqual(types(m.settle(10 + PLAN_ENTER_GRACE_MS)), ["awaiting-cleared"]);
+  const y = planShown();
+  y.userInput(Buffer.from("\r"), 10);
+  y.record({ type: "turn-started", at: 500 }); // 「Yes, implement」: turn が始まる
+  assert.deepEqual(types(y.settle(10 + PLAN_ENTER_GRACE_MS * 2)), []);
 });

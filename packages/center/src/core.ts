@@ -18,6 +18,8 @@ export type CoreEvent =
 export interface CoreSink {
   input(data: Buffer): void;
   resize(cols: number, rows: number): void;
+  /** 利用者の入力が届けられた後に呼ぶ（center 自身の入力・停止中に捨てた入力では呼ばない）。 */
+  userInput?(data: Buffer): void;
 }
 
 /** 利用者の入力の結果。ok = 届けた / not_running = 未登録または実行中でない / locked = 起動直後の停止中で、自動応答の部分も無く届けなかった。 */
@@ -130,6 +132,7 @@ export function createCore(opts: { maxBytes?: number; /** 利用者の入力を�
       if (!opts.inputLocked?.(name)) {
         if (!isTerminalAutoReplyOnly(data) && addsText(data)) userCounts.set(name, (userCounts.get(name) ?? 0) + 1);
         sink.input(data);
+        sink.userInput?.(data);
         return "ok";
       }
       const replies = terminalAutoRepliesOf(data);

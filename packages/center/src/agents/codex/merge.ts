@@ -19,6 +19,9 @@ export type UnknownReason = "no-turn" | "no-end";
  */
 export const MISMATCH_GRACE_MS = 3000;
 
+/** 計画の選択で Enter を打った後、この間に turn が始まらなければ「No, stay in Plan mode」で閉じたと見る。 */
+export const PLAN_ENTER_GRACE_MS = 3000;
+
 /** 記録の turn を読んだ後のこの間に届いた「作業中」は、その turn の物と見る（短い turn は、端末の列が届く前に記録で終わっている事がある）。 */
 const SAME_TURN_MS = 2000;
 
@@ -31,6 +34,10 @@ export interface CodexMerge {
   record(event: AgentEvent, plan?: boolean, keepPlan?: boolean): AgentEvent[];
   /** 利用者が答えた（center の知らせでない発言が出た）。計画の選択の印を消す。 */
   answered(): void;
+  /** 利用者の入力が端末へ届いた。計画の選択が出ている間の、Esc だけの入力は選択を閉じた事なので印を消す。Enter は、grace の間に turn が始まらなければ settle が消す。 */
+  userInput(data: Buffer, now: number): AgentEvent[];
+  /** 記録を読むたびに呼ぶ。Enter の後に turn が始まらないまま grace が過ぎたら、計画の選択を閉じたと見て印を消す。 */
+  settle(now: number): AgentEvent[];
   background(count: { subagents: number | null; tasks: number | null }, now: number): AgentEvent[];
   /** 記録を読む会話が決まった・別の会話に移った。to = 移った先の今（前に読んでいた会話に戻った時）。 */
   switched(conversationId: string, now: number, to: { turnOpen: boolean; usage: AgentEvent | null }): AgentEvent[];
@@ -49,6 +56,7 @@ export function createCodexMerge(): CodexMerge {
   const dialogs = new Map<string, ScreenBlockKind>(); // 起動の時の確認
   const blocks = new Map<string, AwaitingKind>(); // 返事を待っている画面（"" = 会話の画面）
   let plan = false;
+  let enterAt: number | null = null; // 計画の選択が出ている間に利用者が Enter を打った時刻
   let planHeld = false; // turn が走っている間、計画の選択が画面に残っているかもしれない（知らせの turn の後に戻す）
   let turn = false;
   let turnAt = -Infinity; // 記録の turn の event を最後に読んだ時刻
@@ -65,6 +73,12 @@ export function createCodexMerge(): CodexMerge {
   const andWaiting = (at: number): AgentEvent[] => {
     const kind = waiting();
     return kind ? [{ type: "awaiting-user", at, kind }] : [];
+  };
+  const dismiss = (at: number): AgentEvent[] => {
+    plan = false;
+    planHeld = false;
+    enterAt = null;
+    return blocks.size === 0 && !lost ? [{ type: "awaiting-cleared", at }] : [];
   };
   const backgroundEvent = (at: number): AgentEvent[] => {
     const key = `${count.subagents}/${count.tasks}`;
@@ -126,6 +140,23 @@ export function createCodexMerge(): CodexMerge {
     answered() {
       plan = false;
       planHeld = false;
+      enterAt = null;
+    },
+    userInput(data, now) {
+      if (!plan || blocks.size > 0) return [];
+      const at = stamp(now);
+      if (data.length === 1 && data[0] === 0x1b) return dismiss(at); // 矢印などの列の先頭の ESC（後ろに続きが在る）は含まれない
+      if (!data.includes(0x1b) && /[\r\n]$/.test(data.toString("latin1"))) enterAt = at;
+      return [];
+    },
+    settle(now) {
+      if (enterAt === null) return [];
+      if (!plan) {
+        enterAt = null;
+        return [];
+      }
+      if (now - enterAt < PLAN_ENTER_GRACE_MS) return [];
+      return dismiss(stamp(now));
     },
     record(e, planned = false, keepPlan = false) {
       if (e.type === "usage") {
@@ -143,6 +174,7 @@ export function createCodexMerge(): CodexMerge {
       missing = false;
       // 計画の選択は、center が入れた知らせの turn では消さない（利用者が答えた時に answered で消す）。turn の始まりでも消さない
       if (e.type === "turn-started") {
+        enterAt = null;
         planHeld = planHeld || plan;
         plan = false;
       } else {

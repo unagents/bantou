@@ -121,3 +121,16 @@ test("session token: session 名に束縛、発行し直すと前のは無効、
   t.revoke("a");
   assert.equal(t.verify("a", a2), false);
 });
+
+test("利用者の入力だけが sink.userInput に渡る（center の入力・停止中に捨てた入力は渡らない）", () => {
+  let locked = false;
+  const core = createCore({ inputLocked: () => locked });
+  const seen: string[] = [];
+  core.register("u");
+  core.attach("u", { input: () => {}, resize: () => {}, userInput: (d) => seen.push(d.toString()) });
+  core.input("u", Buffer.from("center"));
+  assert.equal(core.userInput("u", Buffer.from("user")), "ok");
+  locked = true;
+  assert.equal(core.userInput("u", Buffer.from("dropped")), "locked");
+  assert.deepEqual(seen, ["user"]);
+});

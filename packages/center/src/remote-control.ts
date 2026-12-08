@@ -944,6 +944,9 @@ export function createRemoteControlSupervisor(opts: {
       wd.core.attach(name, {
         input: (data) => void child.stdin?.write(encodeInput(data), () => {}),
         resize: (cols, rows) => void child.stdin?.write(encodeResize(cols, rows), () => {}),
+        userInput: (data) => {
+          if (screen.userInput) onAgentEvents(screen.userInput(data, Date.now()), "screen");
+        },
       });
     } else {
       attach(child.stdout, true);

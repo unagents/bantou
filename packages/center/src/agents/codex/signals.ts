@@ -247,6 +247,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
     if (ctx !== mine) return;
     const now = clock();
     emit(countBackground(now));
+    emit(merge.settle(now));
     const looking = shown && followedBy(shown.idPrefix);
     const reason = merge.check(now, !shown || (looking && looking === current) ? "same" : looking?.subagent ? "subagent" : "other");
     if (!reason) return;
@@ -301,6 +302,7 @@ export function createCodexSignals(opts: CodexSignalsOptions): CodexSignals {
         }
         return out;
       },
+      userInput: (data, now) => merge.userInput(data, now),
       reset: () => scanner.reset(),
     },
     source: {
