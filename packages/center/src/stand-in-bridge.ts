@@ -40,12 +40,31 @@ export function createStandInBridge(deps: {
   wake?: (name: string) => Promise<unknown>;
   /** 預かっている本文の置き場（center の再起動で失わない）。省略時は memory だけ。 */
   store?: NoticeStore;
+  /** 今ある session の名前。読めなかった時は undefined（その時は預かりの file を消さない）。 */
+  sessionNames?: () => string[] | undefined;
+  /** その session の会話の記録に、この本文が既に在るか（true / false / 確かめられない = undefined）。 */
+  alreadyDelivered?: (name: string, text: string) => Promise<boolean | undefined>;
   log: Logger;
 }): StandInBridge {
   const { gate, log } = deps;
-  const delivery = createNoticeDelivery({ enqueue: (name, text) => deps.enqueue(name, text, () => deps.stateOf(name)), log, ...(deps.store ? { persist: (n: string, t: string[]) => deps.store!.save(n, t) } : {}) });
+  const delivery = createNoticeDelivery({ enqueue: (name, text) => deps.enqueue(name, text, () => deps.stateOf(name)), log, ...(deps.store ? { persist: (n: string, t: string[]) => deps.store!.save(n, t) } : {}), ...(deps.alreadyDelivered ? { alreadyDelivered: deps.alreadyDelivered } : {}) });
   // center の再起動の前に預かっていた物を戻す（渡せたら消える）
-  for (const r of deps.store?.loadAll() ?? []) delivery.restore(r.session, r.texts);
+  // その名前の session が無い物は、渡さずに消す（session の一覧が読めない時は消さない）
+  let known: Set<string> | undefined;
+  try {
+    const names = deps.sessionNames?.();
+    if (names) known = new Set(names);
+  } catch {
+    known = undefined;
+  }
+  for (const r of deps.store?.loadAll() ?? []) {
+    if (known && !known.has(r.session)) {
+      deps.store?.save(r.session, []);
+      log(`預かりの file の session が無い（渡さずに消す）`);
+      continue;
+    }
+    delivery.restore(r.session, r.texts);
+  }
   const sync = (name: string): void => {
     if (deps.isStandIn(name)) void gate.sync(name, deps.isSleeping(name), { persistent: true });
   };

@@ -254,6 +254,14 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     enqueue: (name, text, state) => supervisor.enqueueNotice(name, text, state),
     wake: (name) => sessions.wake(name),
     store: createNoticeStore(join(stateDir, "pending-notices"), log),
+    sessionNames: () => {
+      try {
+        return sessions.list().map((s) => s.name);
+      } catch {
+        return undefined;
+      }
+    },
+    alreadyDelivered: (name, text) => supervisor.hasNotice(name, text),
     log,
   });
   events.subscribe((ev) => standIn.onSessionEvent(ev));
