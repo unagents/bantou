@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import type { Page } from "@playwright/test";
 
 import { expect, pickSession, test } from "./fixtures";
@@ -13,7 +15,7 @@ type M = {
   centerUpdateReadDelayMs: number;
   centerUpdateStartArgs: { version: string; host: string; acknowledgedSessions: string[] }[];
   centerReachable: boolean;
-  center: { enabled: boolean };
+  center: { enabled: boolean; server?: { host: string; port?: number; token?: string } };
 };
 
 const mock = <T>(page: Page, fn: (m: M, a: T) => void, arg?: T) =>
@@ -26,9 +28,39 @@ const available = { state: "available", latestVersion: "0.1.79", checkedAt: "202
 async function open(page: Page, patch: Record<string, unknown> = {}) {
   await page.goto("/");
   await mock(page, (m, p) => { m.center.enabled = true; Object.assign(m.centerUpdate, p); }, patch);
-  await page.getByTestId("open-center").click();
+  await page.getByTestId("open-center-update").click();
   await expect(page.getByTestId("center-update")).toBeVisible();
 }
+
+test("the first screen shows 「center を更新」 in the header without opening a menu", async ({ page }) => {
+  await page.goto("/");
+  await mock(page, (m) => { m.center.enabled = true; });
+  const button = page.getByTestId("open-center-update");
+  await expect(button).toBeVisible();
+  await expect(button).toHaveText("center を更新");
+  await page.screenshot({ path: resolve(import.meta.dirname, "../../../reports/desktop-center-update-button.png") });
+  await button.click();
+  await expect(page.getByTestId("center-update")).toBeVisible();
+  await expect(page.getByTestId("center-update-current")).toContainText("0.1.78");
+});
+
+test("a center on another host: the button and the confirm name the host", async ({ page }) => {
+  await page.goto("/");
+  await mock(page, (m) => { m.center.enabled = false; m.center.server = { host: "10.0.0.5", token: "t" }; m.centerUpdate.host = "studio-mac"; });
+  // The header reads the connection again when the dialog closes (the settings may have pointed it elsewhere).
+  await page.getByTestId("open-center-update").click();
+  await expect(page.getByTestId("center-update")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("open-center-update")).toHaveText("center を更新（10.0.0.5）");
+  await mock(page, (m, p) => { Object.assign(m.centerUpdate, p); }, available);
+  await page.getByTestId("open-center-update").click();
+  await expect(page.getByTestId("center-update-host")).toHaveText("studio-mac");
+  await page.getByTestId("center-update-start").click();
+  await expect(page.getByTestId("center-update-confirm-host")).toHaveText("studio-mac");
+  await page.getByTestId("center-update-go").click();
+  await expect(page.getByTestId("center-update-step")).toBeVisible();
+  expect((await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__.centerUpdateStartArgs))[0]?.host).toBe("studio-mac");
+});
 
 test("before a check: host, version, 未確認; opening does not call check", async ({ page }) => {
   await open(page);
@@ -192,7 +224,7 @@ test("updating: the step in Japanese; the connection drops and comes back with t
   // closing and opening the dialog while it is down still shows the wait
   await page.keyboard.press("Escape");
   await mock(page, (m) => { m.centerReachable = true; m.centerUpdate.step = "verifying"; });
-  await page.getByTestId("open-center").click();
+  await page.getByTestId("open-center-update").click();
   await expect(page.getByTestId("center-update-step")).toHaveText("確認中");
 
   await mock(page, (m) => { Object.assign(m.centerUpdate, { state: "succeeded", step: "succeeded", currentVersion: "0.1.79" }); });
@@ -259,7 +291,7 @@ test.describe("an older center", () => {
     await page.goto("/");
     await mock(page, (m) => { m.center.enabled = true; m.centerUpdateUnsupported = true; });
     await expect(page.locator('[data-testid=side-row]').first()).toBeVisible();
-    await page.getByTestId("open-center").click();
+    await page.getByTestId("open-center-update").click();
     await expect(page.getByTestId("center-update-unsupported")).toHaveText("この版の center は画面から更新できません");
     await expect(page.getByTestId("center-update-check")).toHaveCount(0);
     await expect(page.getByTestId("center-rc")).toHaveCount(2);
@@ -273,7 +305,7 @@ test.describe("an older center", () => {
     const tm = <R>(fn: (m: T) => R) => page.evaluate((src) => new Function("m", `return (${src})(m)`)((window as unknown as { __BANTOU_MOCK__: T }).__BANTOU_MOCK__), fn.toString()) as Promise<R>;
     await page.goto("/");
     await mock(page, (m) => { m.center.enabled = true; m.centerUpdateUnsupported = true; });
-    await page.getByTestId("open-center").click();
+    await page.getByTestId("open-center-update").click();
     await expect(page.getByTestId("center-update-unsupported")).toHaveText("この版の center は画面から更新できません");
     await page.keyboard.press("Escape");
 

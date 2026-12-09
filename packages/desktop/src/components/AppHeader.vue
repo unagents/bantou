@@ -15,11 +15,14 @@ const props = defineProps<{
   addSessionDisabledReason?: string | null;
   /** State of the in-app updater; drives the single update control. */
   updater: UpdaterState;
+  /** The host of the center the update button is for, when it is not this Mac's own center (another host). */
+  centerUpdateHost?: string | null;
 }>();
 defineEmits<{
   open: [];
   addSession: [];
   center: [];
+  centerUpdate: [];
   approvals: [];
   settings: [];
   checkUpdate: [];
@@ -156,6 +159,19 @@ function progressText(downloaded: number, total: number | null): string {
             @click="$emit('checkUpdate')"
           />
         </span>
+      </UTooltip>
+      <UTooltip :text="centerUpdateHost ? `${centerUpdateHost} の center の版を確かめて更新する` : 'center の版を確かめて更新する'">
+        <UButton
+          size="sm"
+          variant="ghost"
+          color="neutral"
+          icon="i-lucide-server-cog"
+          :label="centerUpdateHost ? `center を更新（${centerUpdateHost}）` : 'center を更新'"
+          class="max-w-64"
+          data-testid="open-center-update"
+          :data-host="centerUpdateHost ?? ''"
+          @click="$emit('centerUpdate')"
+        />
       </UTooltip>
       <UButton
         size="sm"

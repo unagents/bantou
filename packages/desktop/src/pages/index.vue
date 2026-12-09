@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useElementSize, useIntervalFn } from "@vueuse/core";
-import { brokerConnect, brokerStatus } from "#bantou-ui/api";
+import { brokerConnect, brokerStatus, centerConnection } from "#bantou-ui/api";
 import type { BrokerStatus, Task } from "#bantou-ui/types";
 import { OPEN_CENTER_UPDATE_EVENT } from "#bantou-ui/api/updater";
 import { getPlatform, getTransport } from "~/tauri";
@@ -80,6 +80,29 @@ onBeforeUnmount(() => {
   offCenterUpdate?.();
 });
 
+// The header's "center を更新" names the host when the center is on another host (remote / server by IP).
+const centerUpdateHost = ref<string | null>(null);
+async function readCenterHost() {
+  try {
+    const c = await centerConnection();
+    centerUpdateHost.value = c.source && c.source !== "sidecar" && c.url ? hostOf(c.url) : null;
+  } catch {
+    centerUpdateHost.value = null;
+  }
+}
+function hostOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.replace(/^\[|\]$/g, "") || null;
+  } catch {
+    return null;
+  }
+}
+onMounted(() => void readCenterHost());
+// The settings may point to another center: read again whenever a dialog that can change it closes.
+watch([centerOpen, settingsOpen], ([c, s]) => {
+  if (!c && !s) void readCenterHost();
+});
+
 async function enterWorkspace() {
   await refresh();
   try {
@@ -141,7 +164,9 @@ watch(modalOpen, (v) => {
       :updater="updaterState"
       @open="pickAndOpen"
       @add-session="addSessionOpen = true"
+      :center-update-host="centerUpdateHost"
       @center="centerOpen = true"
+      @center-update="centerOpen = true"
       @approvals="approvalOpen = true"
       @settings="settingsOpen = true"
       @check-update="checkManually"
