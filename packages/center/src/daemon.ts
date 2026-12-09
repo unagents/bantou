@@ -148,6 +148,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     referencePlugins: createReferencePlugins(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR), log),
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
     onStartupStallChange: (name) => events.publish({ reason: "activity", name }),
+    // starting → connected・異常終了・起こし直しの予約・遠隔の URL（値が変わった時だけ。画面は取り直して作業状態の印を出す）
+    onStateChange: (name) => events.publish({ reason: "changed", name }),
     onAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     inputLock,
     onPromptOutcome: (name, outcome) => startupInput.finish(name, outcome),

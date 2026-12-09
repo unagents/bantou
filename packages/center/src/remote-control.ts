@@ -265,6 +265,8 @@ interface Entry {
   stop?: StopStrategy;
   /** 今の起動の準備完了の口（起動していなければ null）。 */
   markReady: ((via: ReadyVia) => void) | null;
+  /** 一覧に出る起動の状態（state・sessionUrl・lastError）を最後に知らせた（または呼び手の知らせで足りるとした）時の値。 */
+  shownKey: string;
   /** 今の起動の進み具合の読み取り口（起動していなければ null）。 */
   progress: ((events: readonly AgentEvent[]) => void) | null;
   /** 今の起動で部品が出した screen-block の種類。 */
@@ -365,6 +367,11 @@ export function createRemoteControlSupervisor(opts: {
   /** 「起動の途中で止まった」印が付いた・消えた（add-startup-waiting-status）。 */
   onStartupStallChange?: (project: string, status: RcStatus) => void;
   /**
+   * 一覧に出る起動の状態（state・sessionUrl・lastError）が、呼び手の操作の外で変わった（starting → connected、異常終了、起こし直しの予約、
+   * 遠隔の URL が来た など）。値が変わった時だけ 1 回呼ぶ。作成・起こし直し・停止など呼び手が自分で知らせる変化では呼ばない。
+   */
+  onStateChange?: (project: string, status: RcStatus) => void;
+  /**
    * 起動直後の入力の停止（input-lock）。claude の終了・error・停止・削除・login が要る状態・起動の指示が送られた（released）・
    * 信頼の確認・参照フォルダの確認の画面が出た（trust）で解く。--continue の失敗で素の起動へ切り替える時と、指示が書かれる前に終わって
    * 同じ指示で起こし直す時は解かず、60 秒を数え直す（確認の画面で解けていた時は、起こし直す時に止め直す）。省略時は何もしない。
@@ -457,6 +464,7 @@ export function createRemoteControlSupervisor(opts: {
       liveStop: undefined,
       livePty: false,
       markReady: null,
+      shownKey: "",
       progress: null,
       screenBlock: null,
       pendingGen: 0,
@@ -482,6 +490,19 @@ export function createRemoteControlSupervisor(opts: {
       log(`config の読み直しに失敗。直前の値で起動: project=${project} ${(err as Error).message}`);
     }
     return lastGoodRc;
+  };
+
+  const shownKeyOf = (e: Entry): string => JSON.stringify([e.status.state, e.status.sessionUrl ?? null, e.status.lastError ?? null]);
+  /** 一覧に出る起動の状態が、最後に知らせた時から変わっていれば 1 回知らせる。 */
+  const noteState = (e: Entry): void => {
+    const key = shownKeyOf(e);
+    if (key === e.shownKey) return;
+    e.shownKey = key;
+    opts.onStateChange?.(e.project.name, snapshot(e));
+  };
+  /** 今の値を知らせ済みにする（呼び手の知らせ・同時に出る別の知らせで、画面が取り直す時）。 */
+  const syncState = (e: Entry): void => {
+    e.shownKey = shownKeyOf(e);
   };
 
   /** 認証まわりの項目を変え、どれかが変わった時だけ通知する。 */
@@ -586,6 +607,7 @@ export function createRemoteControlSupervisor(opts: {
         opts.onPromptOutcome?.(name, "failed");
       }
       log(logMsg);
+      noteState(e);
     };
     if (prompt && !adapter.canPassPrompt(prompt, process.platform)) {
       failStart(`起動失敗: 起動の指示が長すぎて引数で渡せない（${Buffer.byteLength(prompt, "utf8")} byte）`, `remote-control 起動失敗（起動の指示が長すぎる）: project=${name} bytes=${Buffer.byteLength(prompt, "utf8")}`);
@@ -723,6 +745,8 @@ export function createRemoteControlSupervisor(opts: {
     delete e.status.startupStall;
     e.screenBlock = null;
     setAuth(e, { auth: "ok", loginUrl: null, loginError: null });
+    // 起動を始めた starting は、作成・起こし直し・復帰を頼んだ呼び手が知らせる（異常終了の後の起こし直しは予約の時に知らせている）
+    syncState(e);
 
     const logStream = createWriteStream(join(config.logDir, `${name}.log`), { flags: "a" });
     logStream.on("error", (err) => log(`ログ書込失敗: project=${name} ${err.message}`));
@@ -753,6 +777,7 @@ export function createRemoteControlSupervisor(opts: {
       e.logStream = null;
       log(`remote-control 起動失敗: project=${name} ${scrub(spawnFailure(err))}`);
       settlePrompt(e, "failed");
+      noteState(e);
       return;
     }
     e.child = child;
@@ -799,6 +824,8 @@ export function createRemoteControlSupervisor(opts: {
         e.status.state = "connected";
         log(`remote-control 接続: project=${name}${via === "event" ? " (event ready)" : ""}`);
       }
+      // 印を消した知らせ（clearStall）と同じ変化の時は、その知らせで画面が取り直す
+      noteState(e);
     };
     e.markReady = markReady;
     // 指示が記録に出た・turn が始まった: 印の付いた起動に限り、準備完了として扱う（遠隔の URL は後から来た時に足す）。印が無い起動の表示の順番は変えない
@@ -852,6 +879,8 @@ export function createRemoteControlSupervisor(opts: {
           if (e.turnErrorShown) {
             delete e.status.lastError;
             e.turnErrorShown = false;
+            // turn の始まりは作業状態の知らせ（activity）で画面が取り直す
+            syncState(e);
           }
         } else if (ev.type === "turn-ended") {
           e.submits?.turnEnded();
@@ -861,6 +890,8 @@ export function createRemoteControlSupervisor(opts: {
           if (ev.outcome === "error" && ev.errorClass !== undefined) {
             e.status.lastError = turnErrorText(ev.errorClass, ev.errorKind);
             e.turnErrorShown = true;
+            // turn の終わりは作業状態の知らせ（activity）で画面が取り直す
+            syncState(e);
           }
         }
         switch (ev.type) {
@@ -871,6 +902,7 @@ export function createRemoteControlSupervisor(opts: {
             break;
           case "remote-url":
             e.status.sessionUrl = ev.url;
+            noteState(e);
             break;
           case "conversation":
             e.conversationId = ev.conversationId;
@@ -1079,6 +1111,7 @@ export function createRemoteControlSupervisor(opts: {
       opts.inputLock?.unlock(name, "error");
       log(`remote-control エラー: project=${name} ${scrub(spawnFailure(err))}`);
       settlePrompt(e, "failed");
+      noteState(e);
     });
 
     const handleExit = (rawCode: number | null, rawSignal: NodeJS.Signals | null): void => {
@@ -1094,6 +1127,8 @@ export function createRemoteControlSupervisor(opts: {
       log(`remote-control 終了: project=${name} code=${code ?? "null"} signal=${signal ?? "null"}`);
       if (e.stopRequested) {
         e.status.state = "stopped";
+        // 止めたのは呼び手（スリープ・削除・起こし直しなど）。知らせは呼び手が出す
+        syncState(e);
         // 入力の停止は stop() が要求の時に解いている。ここ（exit の後始末は遅れる）で解くと、止めた直後に始めた次の起動の停止を誤って解く
         return;
       }
@@ -1113,6 +1148,7 @@ export function createRemoteControlSupervisor(opts: {
         else opts.inputLock?.unlock(name, "exited");
         e.status.restarts++;
         e.status.state = "starting";
+        noteState(e);
         log(`remote-control 再起動予約: project=${name} ${e.status.restarts}/${rc.maxRestarts} delay=${rc.restartDelayMs}ms${e.prompt ? "（まだ送られていない起動の指示を付ける）" : ""}`);
         e.timer = setTimeout(() => {
           e.timer = null;
@@ -1131,6 +1167,7 @@ export function createRemoteControlSupervisor(opts: {
         e.status.lastError = e.status.lastError ? `再起動回数の上限（${e.status.lastError}）` : "再起動回数の上限";
         log(`remote-control 再起動上限: project=${name}`);
         settlePrompt(e, "failed");
+        noteState(e);
       }
     };
 
@@ -1255,6 +1292,8 @@ export function createRemoteControlSupervisor(opts: {
     e.status.state = "stopped";
     settlePrompt(e, "failed");
     e.status.restarts = 0;
+    // 止めたのは呼び手。知らせは呼び手が出す
+    syncState(e);
     return snapshot(e);
   };
 
