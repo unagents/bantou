@@ -98,6 +98,37 @@ function hostOf(url: string): string | null {
   }
 }
 onMounted(() => void readCenterHost());
+
+// The header's "center を更新" also looks for a newer version once (the user asked by pressing it). The check is the
+// update section's own 「更新を確認」 (pressed for the user once it can be pressed), so its progress, failure and an older
+// center show as they always do. The other ways in (the server icon, the menu) only open the dialog.
+const CHECK_GIVE_UP_MS = 15000;
+let stopAutoCheck: (() => void) | null = null;
+function openCenterUpdate() {
+  centerOpen.value = true;
+  stopAutoCheck?.();
+  const tryCheck = () => {
+    if (!centerOpen.value) return void stopAutoCheck?.();
+    // An older center has no button; a load that failed leaves it disabled until the give-up.
+    const button = document.querySelector<HTMLButtonElement>("[data-testid=center-update-check]");
+    if (!button || button.disabled) return;
+    stopAutoCheck?.();
+    button.click();
+  };
+  const observer = new MutationObserver(tryCheck);
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+  const giveUp = setTimeout(() => stopAutoCheck?.(), CHECK_GIVE_UP_MS);
+  stopAutoCheck = () => {
+    observer.disconnect();
+    clearTimeout(giveUp);
+    stopAutoCheck = null;
+  };
+  void nextTick(tryCheck);
+}
+watch(centerOpen, (v) => {
+  if (!v) stopAutoCheck?.();
+});
+onBeforeUnmount(() => stopAutoCheck?.());
 // The settings may point to another center: read again whenever a dialog that can change it closes.
 watch([centerOpen, settingsOpen], ([c, s]) => {
   if (!c && !s) void readCenterHost();
@@ -166,7 +197,7 @@ watch(modalOpen, (v) => {
       @add-session="addSessionOpen = true"
       :center-update-host="centerUpdateHost"
       @center="centerOpen = true"
-      @center-update="centerOpen = true"
+      @center-update="openCenterUpdate"
       @approvals="approvalOpen = true"
       @settings="settingsOpen = true"
       @check-update="checkManually"

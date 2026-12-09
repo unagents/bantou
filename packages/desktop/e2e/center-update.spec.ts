@@ -28,9 +28,30 @@ const available = { state: "available", latestVersion: "0.1.79", checkedAt: "202
 async function open(page: Page, patch: Record<string, unknown> = {}) {
   await page.goto("/");
   await mock(page, (m, p) => { m.center.enabled = true; Object.assign(m.centerUpdate, p); }, patch);
-  await page.getByTestId("open-center-update").click();
+  // The server icon: opens the dialog without a check (the header's 「center を更新」 also checks).
+  await page.getByTestId("open-center").click();
   await expect(page.getByTestId("center-update")).toBeVisible();
 }
+
+test("「center を更新」 checks once: a newer version shows 「x.y.z に更新」", async ({ page }) => {
+  await page.goto("/");
+  await mock(page, (m, a) => { m.center.enabled = true; m.centerUpdateCheckResult = { ...a, available: true }; }, available);
+  await page.getByTestId("open-center-update").click();
+  await expect(page.getByTestId("center-update-start")).toHaveText("0.1.79 に更新");
+  await expect(page.getByTestId("center-update-check")).toBeEnabled();
+  await page.waitForTimeout(500);
+  expect((await calls(page)).filter((c) => c === "CheckCenterUpdate")).toHaveLength(1);
+});
+
+test("the server icon opens the dialog without a check", async ({ page }) => {
+  await page.goto("/");
+  await mock(page, (m, a) => { m.center.enabled = true; m.centerUpdateCheckResult = { ...a, available: true }; }, available);
+  await page.getByTestId("open-center").click();
+  await expect(page.getByTestId("center-update-latest")).toContainText("未確認");
+  await expect(page.getByTestId("center-update-start")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(await calls(page)).not.toContain("CheckCenterUpdate");
+});
 
 test("the first screen shows 「center を更新」 in the header without opening a menu", async ({ page }) => {
   await page.goto("/");
