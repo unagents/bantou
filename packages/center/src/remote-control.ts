@@ -580,12 +580,15 @@ export function createRemoteControlSupervisor(opts: {
     if (e.wrapper && !wd) {
       e.status.state = "error";
       e.status.lastError = "起動失敗: wrapper の設定が無い";
+      // 呼び手の起動は呼び手の答えに任せる。center の内側の起動は呼び手がいないので、ここで知らせる
+      if (internal) noteState(e);
       return;
     }
     if (!adapter) {
       e.status.state = "error";
       e.status.lastError = `起動失敗: 使えないエージェント: ${e.agent}`;
       opts.inputLock?.unlock(name, "error");
+      if (internal) noteState(e);
       return;
     }
     // 外部記憶は起動のたびに取り直す（CLI で変えた設定が次の起動から効く）。取れなければ add / setMemory の値

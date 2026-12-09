@@ -242,3 +242,44 @@ test("claude: 異常終了の後の起こし直しで消えた lastError を 1 �
     await sup.shutdown();
   }
 });
+
+test("claude: 異常終了の後の起こし直しが早い段階で失敗した時（wrapper の設定が無い）、error を 1 回知らせる", async () => {
+  const dir = mkdtempSync(join(work, "ew1-"));
+  const proj = join(dir, "proj");
+  mkdirSync(proj, { recursive: true });
+  const cfg = parseConfig({ remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 3, stopGraceMs: 80 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const children: FakeChild[] = [];
+  const shown: Shown[] = [];
+  const lock = createInputLock({ log: () => {} });
+  const core = createCore({ inputLocked: lock.isLocked });
+  const supOpts: Parameters<typeof createRemoteControlSupervisor>[0] = {
+    config: cfg,
+    log: () => {},
+    spawnImpl: () => {
+      const c = new FakeChild();
+      children.push(c);
+      return c;
+    },
+    wrapper: { core, tokens: createSessionTokens(), path: join(dir, "fake-wrapper"), mcpUrl: () => null },
+    inputLock: lock,
+    onStateChange: (_n, st) => void shown.push({ state: st.state, sessionUrl: st.sessionUrl ?? null, lastError: st.lastError ?? null }),
+  };
+  const sup = createRemoteControlSupervisor(supOpts);
+  sup.add({ name: "ew1", path: proj, spawn: "same-dir", permissionMode: "default", autostart: false }, { wrapper: true });
+  try {
+    await sup.start("ew1");
+    await until(() => children.length === 1, "最初の起動");
+    assert.equal(shown.length, 0, "呼び手が始めた起動は知らせない");
+    // 起こし直しの時には wrapper の設定が無い
+    delete supOpts.wrapper;
+    children[0]!.exitNow(1, null);
+    await until(() => sup.status("ew1").state === "error", "起こし直しの失敗");
+    await sleep(150);
+    assert.equal(children.length, 1, "子は起動されない");
+    const last = shown.at(-1);
+    assert.deepEqual(last, { state: "error", sessionUrl: null, lastError: "起動失敗: wrapper の設定が無い" }, `error を知らせる（${JSON.stringify(shown)}）`);
+    assert.equal(shown.filter((s) => s.state === "error").length, 1, `error の知らせは 1 回（${JSON.stringify(shown)}）`);
+  } finally {
+    await sup.shutdown();
+  }
+});
