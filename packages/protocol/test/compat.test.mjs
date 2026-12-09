@@ -122,7 +122,7 @@ test("版: 2.1.0 と 2.2.0 は isProtocolCompatible では別（minor が違う�
 });
 
 // 2.2.0 → 2.3.0（launch の workerArgs。利用者の決定 D60）。「旧い server」は 2.2.0 の時点の build（test/fixtures/v2.2.0/。origin/develop 3ca7580 の dist をそのまま置いた物）で読む。
-const schema22 = { type: "http", url: "http://192.168.1.200:7910/mcp/schemas" };
+const schema22 = { type: "http", url: "http://192.0.2.10:7910/mcp/schemas" };
 const workerArgs = ["--settings", '{"a":1}', "--verbose"];
 
 test("fixture は 2.2.0 の定義そのもの（hash が versions.json の 2.2.0 と一致する）", () => {
