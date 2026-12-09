@@ -89,6 +89,9 @@ test.describe("session activity", () => {
   });
 
   test("the center's needs-input shows without a thread; unknown / stopped show no mark", async ({ page }) => {
+    // fixed clock: 状態不明 shows only 5 s after connecting
+    await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
     await page.goto("/");
     await pickSession(page, "careery");
     await setActivity(page, "stroke-board", "needs-input");
@@ -100,7 +103,14 @@ test.describe("session activity", () => {
     await expect(count(page, "progress")).toHaveAttribute("data-count", "0");
     await setActivity(page, "stroke-board", "unknown");
     await act(page);
+    // before 5 s since connecting: no mark
+    await page.clock.fastForward(3000);
+    await act(page);
     await expect(mark(page, "stroke-board")).toHaveCount(0);
+    // after 5 s: 状態不明
+    await page.clock.fastForward(3000);
+    await act(page);
+    await expect(mark(page, "stroke-board")).toHaveAttribute("data-activity", "unknown");
   });
 
   test("an activity SSE event re-reads the list", async ({ page }) => {
@@ -190,6 +200,9 @@ test.describe("session activity", () => {
   });
 
   test("priority of the cap's state: claude needs-input > remote waitingReply > remote trouble > claude working / idle (work in progress is a separate mark); stopped keeps its own display", async ({ page }) => {
+    // fixed clock: 状態不明 shows only 5 s after connecting
+    await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+    await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
     await page.goto("/");
     await pickSession(page, "careery");
     await setRemote(page, "stroke-board", { running: 1, waitingReply: 0 });
@@ -207,7 +220,15 @@ test.describe("session activity", () => {
     await setRemote(page, "stroke-board", { running: 1, waitingReply: 0 });
     await setActivity(page, "stroke-board", "unknown");
     await act(page);
+    // before 5 s since connecting: no mark
+    await page.clock.fastForward(3000);
+    await act(page);
     await expect(mark(page, "stroke-board")).toHaveCount(0);
+    await expect(progressMark(page, "stroke-board")).toHaveCount(1);
+    // after 5 s: 状態不明
+    await page.clock.fastForward(3000);
+    await act(page);
+    await expect(mark(page, "stroke-board")).toHaveAttribute("data-activity", "unknown");
     await expect(progressMark(page, "stroke-board")).toHaveCount(1);
     // not connected: remote running is not shown, an unanswered ask still is
     await setActivity(page, "stroke-board", "idle", "stopped");
