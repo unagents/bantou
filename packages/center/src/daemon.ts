@@ -183,7 +183,13 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const activityTracker = createSessionActivityTracker();
   // resession は後で作る。確認の入力は、リセッション待ちの時は送らない（呼ばれるのは hook の時なので、その時には作られている）
   const resessionPending = (name: string): boolean => resession.pending(name);
-  const restartCheck = createRestartChecker({ resessionPending, log, suffix: (name) => approvalNotifier?.suffixFor(name) });
+  const restartCheck = createRestartChecker({
+    resessionPending,
+    log,
+    suffix: (name) => approvalNotifier?.suffixFor(name),
+    // 知らせを center が受ける部品（stand-in）には「未読を読む」を頼まない（読む道具が無い）
+    messenger: (name) => infoOf(name)?.capabilities?.messenger,
+  });
   // 止める直前の未読の引き取りと受け渡し（gate は sessions の後に作るので、呼ばれる時に参照する）
   // 読むのは、この host で、その session の作業 dir から登録した claude の物だけ（同じ broker の別の host・関係ない同じ名前の登録を読まない）
   const handoff = createUnreadHandoff({
