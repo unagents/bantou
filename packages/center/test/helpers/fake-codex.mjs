@@ -85,8 +85,11 @@ if (argv[0] === "queue") {
       }
       // FAKE_CODEX_QUEUE_GATE（file の path）: その file が出来るまで turn を終えない（合図で制御。時間で待たない）
       const gate = qenv("FAKE_CODEX_QUEUE_GATE");
-      const finish = gate ? `const w=()=>fs.existsSync(${JSON.stringify(gate)})?fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}):setTimeout(w,30);w()` : `fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)})`;
-      const code = `const fs=require("fs");setTimeout(()=>fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(userLine)}),${userMs});setTimeout(()=>{${finish}},${doneMs})`;
+      // 合図を待つ間、queue を起こした親（center か test）が終わるか、合図の file の dir が消えたら（test の後片付け）、待つのをやめて終わる（合図が来ない test で、離れた process を残さない）
+      const owner = process.ppid;
+      const gone = `(()=>{try{process.kill(${owner},0)}catch(e){if(e.code!=="EPERM")return true}return !fs.existsSync(${JSON.stringify(dirname(gate ?? "."))})})()`;
+      const finish = gate ? `const w=()=>fs.existsSync(${JSON.stringify(gate)})?fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)}):${gone}?process.exit(0):setTimeout(w,30);w()` : `fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(done)})`;
+      const code = `const fs=require("fs");setTimeout(()=>{try{fs.appendFileSync(${JSON.stringify(f)},${JSON.stringify(userLine)})}catch{}},${userMs});setTimeout(()=>{${finish}},${doneMs})`;
       const child = spawn(process.execPath, ["-e", code], { detached: true, stdio: "ignore" });
       child.unref();
     }
