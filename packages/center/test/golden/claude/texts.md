@@ -4,7 +4,7 @@ title: リセッション（引継ぎを残して新しい会話で起動し直�
 
 ## remote_send
 title: remote-cap へ指示
-server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws の最後の書き込みから running / 止まっている = 60 秒無音）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error
+server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws の最後の書き込みから running / 止まっている = 60 秒無音）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error。center 共通の設定の workerArgs（worker の claude に足す引数）を引数に分けられない（閉じていない引用符・NUL）時も launch を送らず error
 
 ## worker_reply
 title: worker へ返答
