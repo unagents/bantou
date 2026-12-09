@@ -81,6 +81,11 @@ pub fn last(s: &Snapshot, max: usize) -> String {
         return if s.busy { "始めている…".into() } else { "無し".into() };
     };
     let to = &run.to;
+    if run.phase == Phase::RolledBack {
+        // The helper's reason already ends with "前の版（…）に戻した": say it once, in the head.
+        let (reason, back) = rolled_back(&run.message);
+        return format!("失敗 {to}。{back}{}", detail_of(reason, run, max));
+    }
     let detail = detail(run, max);
     match run.phase {
         Phase::Running => format!("{to} への更新の途中（{}）", stage(&run.state)),
@@ -92,10 +97,25 @@ pub fn last(s: &Snapshot, max: usize) -> String {
     }
 }
 
+/// The reason of a rolled-back run without its own "前の版（…）に戻した", and the head that says it
+/// (with the version when the reason named it).
+fn rolled_back(message: &str) -> (&str, String) {
+    const DEFAULT: &str = "前の版に戻した";
+    let Some(rest) = message.strip_suffix("に戻した") else { return (message, DEFAULT.into()) };
+    let Some(i) = rest.rfind("前の版") else { return (message, DEFAULT.into()) };
+    let back = &message[i..];
+    let reason = message[..i].trim_end().trim_end_matches('。').trim_end();
+    (reason, back.into())
+}
+
 /// `（理由、12/8 12:30）` with what is there.
 fn detail(run: &Run, max: usize) -> String {
+    detail_of(&run.message, run, max)
+}
+
+fn detail_of(message: &str, run: &Run, max: usize) -> String {
     let parts: Vec<String> =
-        [Some(cut(&run.message, max)).filter(|m| !m.is_empty()), run.updated_at.map(clock::local_label)].into_iter().flatten().collect();
+        [Some(cut(message, max)).filter(|m| !m.is_empty()), run.updated_at.map(clock::local_label)].into_iter().flatten().collect();
     if parts.is_empty() {
         String::new()
     } else {
@@ -234,6 +254,15 @@ pub mod tests {
         assert_eq!(last(run("succeeded", "つながらない物が在る", true)), format!("最後の更新: 成功 0.1.81（つながらない物が在る、{at}）"));
         assert_eq!(last(run("failed", "sha256 が違う", false)), format!("最後の更新: 失敗 0.1.81（sha256 が違う、{at}）"));
         assert_eq!(last(run("rolled_back", "起動しない", false)), format!("最後の更新: 失敗 0.1.81。前の版に戻した（起動しない、{at}）"));
+        // the helper's reason ends with "前の版（…）に戻した" (update-center.sh): it is said once, not twice
+        assert_eq!(
+            last(run("rolled_back", "新しい版が起動しない。前の版（0.1.80）に戻した", false)),
+            format!("最後の更新: 失敗 0.1.81。前の版（0.1.80）に戻した（新しい版が起動しない、{at}）")
+        );
+        let long = last(run("rolled_back", &format!("{}。前の版（0.1.80）に戻した", "あ".repeat(70)), false));
+        assert_eq!(long.matches("前の版").count(), 1, "{long}");
+        assert!(long.contains(&("あ".repeat(60) + "…")), "{long}");
+        assert_eq!(last(run("rolled_back", "", false)), format!("最後の更新: 失敗 0.1.81。前の版に戻した（{at}）"));
         assert_eq!(last(run("rollback_failed", "", false)), format!("最後の更新: 失敗 0.1.81。前の版に戻せなかった（{at}）"));
         assert_eq!(last(run("replacing", "", false)), "最後の更新: 途中で止まった 0.1.81（段階: 入れ替え）");
         assert_eq!(menu(&Snapshot { helper_error: Some("x".into()), ..idle() }).last.text, "最後の更新: 失敗（x）");

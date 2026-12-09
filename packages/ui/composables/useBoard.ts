@@ -13,7 +13,7 @@ import {
 import { rowSleepBlock } from "./sleepButton";
 import { DEFAULT_AGENT, agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
 import type { ChipKey } from "./useSessionBoard";
-import { capActivity, sessionProgress, startupWaiting, type SessionProgress } from "./sessionStatus";
+import { capActivity, sessionProgress, UNKNOWN_ACTIVITY_GRACE_MS, startupWaiting, type SessionProgress } from "./sessionStatus";
 import type { CenterAuthState, ContextUsage, Ping, RemoteIssue, SessionActivity, SessionList, Task, Thread } from "../types";
 
 /** How often the remaining time of the ping timers is re-evaluated. */
@@ -91,8 +91,20 @@ export function useBoard(dir: Ref<string | null>) {
    * a stale list would stay).
    */
   function setCenterList(next: SessionList) {
-    if (next.rev >= centerList.value.rev) centerList.value = next;
+    if (next.rev < centerList.value.rev) return;
+    centerList.value = next;
+    // When each session was first seen connected (an `unknown` activity is shown only after `UNKNOWN_ACTIVITY_GRACE_MS`).
+    const t = Date.now();
+    const seen: Record<string, number> = {};
+    for (const s of next.sessions) if (s.state === "connected") seen[s.name] = connectedSince[s.name] ?? t;
+    connectedSince = seen;
+    if (unknownTimer) clearTimeout(unknownTimer);
+    unknownTimer = next.sessions.some((s) => s.state === "connected" && s.activity === "unknown")
+      ? setTimeout(() => (now.value = Date.now()), UNKNOWN_ACTIVITY_GRACE_MS + 50)
+      : null;
   }
+  let connectedSince: Record<string, number> = {};
+  let unknownTimer: ReturnType<typeof setTimeout> | null = null;
   /** Ping timers: task id → expiry (epoch ms). */
   const pings = ref<Record<string, number>>({});
   const now = ref(Date.now());
@@ -137,7 +149,10 @@ export function useBoard(dir: Ref<string | null>) {
     const last = statuses.value[statuses.value.length - 1];
     const map = new Map<string, SessionGroup>();
     const find = (name: string) => centerList.value.sessions.find((x) => x.name === name);
-    const centerActivity = (name: string) => capActivity(find(name), centerList.value.reachable);
+    const centerActivity = (name: string) => {
+      const since = connectedSince[name];
+      return capActivity(find(name), centerList.value.reachable, since === undefined ? undefined : now.value - since);
+    };
     const progressOf = (name: string) => sessionProgress(find(name), centerList.value.reachable);
     const remoteWaiting = (name: string): number => {
       if (!centerList.value.reachable) return 0;
@@ -218,7 +233,8 @@ export function useBoard(dir: Ref<string | null>) {
     // "working" (the cap itself busy) is in progress, so it has no chip of its own. "remote-unreachable" / "remote-lost" have their own chips (shown only while someone is in that state).
     for (const g of sessions.value) {
       if (g.progress) c.progress++;
-      if (g.activity && g.activity !== "working") c[g.activity]++;
+      // "unknown" (the state cannot be read) is in no chip: neither idle nor working nor waiting.
+      if (g.activity && g.activity !== "working" && g.activity !== "unknown") c[g.activity]++;
     }
     return c;
   });
@@ -244,6 +260,7 @@ export function useBoard(dir: Ref<string | null>) {
     setCenterList(await listSessions());
   });
   onBeforeUnmount(() => {
+    if (unknownTimer) clearTimeout(unknownTimer);
     unlisten?.();
     unlistenPings?.();
     unlistenSessions?.();
