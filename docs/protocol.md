@@ -101,7 +101,7 @@ nothing into the workspace except Cork task md files.
 ## Messenger protocol `bantou`
 
 The protocol definition is `packages/protocol/messenger/protocol.json`
-and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.2.0`).
+and `PROTOCOL.md`. It is the agent-messenger protocol version (`2.3.0`).
 Changing the definition needs a new protocol
 `version` (same name and version with other content is `PROTOCOL_CONFLICT`).
 
@@ -150,6 +150,16 @@ Design and decisions: `docs/design/protocol-center-endpoint.md`. 2.1.0 only adds
 - The center no longer puts `headers.Authorization` in the `schema` of a launch and its `/mcp/schemas` accepts requests with or without `Authorization`.
 - The server accepts `schema` with or without `headers` and passes only the `url` of the received `schema` to openspec as the `schemaSource` query of its connection URL (openspec-mcp 10.0.0). `schema.headers` is not forwarded. The old `x-schema-discovery` header is removed everywhere (openspec-mcp 10.0.0 no longer reads it, and sending both is an error); the center gives openspec the same `schemaSource` query on the connection URL it puts in a session's mcp-config and on its own connection for the change list. A `schemaSource` already written in `openspecUrl` is replaced by the center's value, and none is added when the center's host is not decided.
 - Compatibility: a 2.1.0 server does not take a launch whose `schema` has no `headers.Authorization` as a launch and drops it (`packages/protocol/test/compat.test.mjs`). A 2.2.0 server takes a launch from a 2.1.0 center (`schema` with `Authorization`).
+
+### 2.3.0: `workerArgs` (arguments added to the worker's claude)
+
+User's decision D60. 2.3.0 only adds to 2.2.0.
+
+- launch `workerArgs` (optional): an array of strings (none contains NUL; an empty string is allowed). A launch whose `workerArgs` has another shape is not a launch (like `model` and `schema`).
+- The center keeps one line of text in the center-wide settings (`workerArgs` in `center-settings.json`, GraphQL `CenterSettings.workerArgs` / `CenterSettingsInput.workerArgs`, the settings screen). On each launch it splits the text on spaces, tabs and newlines; text in `'…'` or `"…"` stays in one argument (`--settings '{"a":1}'` is two arguments), quotes next to other text join it (`--x="a b"` is `--x=a b`), `''` is one empty argument, `\` is not special. An unclosed quote or NUL is refused on save and, if it is in the file, stops the launch with an error. Empty or only spaces: the launch has no `workerArgs` (the item is left out, so the launch is the same as from a 2.2.0 center).
+- The server adds the arguments as-is after `session.extraArgs` and before `--model`, `--session-id` / `--resume` and `--` (never after `--`). An argument that takes one value (`--settings` and so on) given again in `workerArgs` comes later than the server's own and the extraArgs one; the launch `model` (`--model`) comes after `workerArgs`. The server keeps `workerArgs` in the worker's record (`state.json` `worker_args`) and adds the same arguments when it resumes that worker (`answer` / `approve` / `reject`), even if the center-wide value changed since.
+- No check of the content: anyone who can change the center-wide settings can pass any argument to claude on the servers' hosts.
+- Compatibility: a 2.2.0 server takes a launch with `workerArgs` as a launch and does not use it (`additionalProperties: true`; `packages/protocol/test/compat.test.mjs` with `test/fixtures/v2.2.0`). A 2.3.0 server with a 2.2.0 center (no `workerArgs`) starts claude with the same arguments as before.
 
 ## center tools
 

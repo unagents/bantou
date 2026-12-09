@@ -164,6 +164,15 @@ test("query centerSettings: 共通の設定を絞らずに返し、launcher は�
   }
 });
 
+test("query centerSettings: workerArgs（書いた文字のまま）も返す", async () => {
+  const { h, q } = await boot({ sessions: { getCenterSettings: () => ({ settings: { workerArgs: "--settings '{\"a\":1}'" } }) } });
+  try {
+    assert.deepEqual((await q("{centerSettings{workerArgs}}")).data, { centerSettings: { workerArgs: "--settings '{\"a\":1}'" } });
+  } finally {
+    await h.close();
+  }
+});
+
 test("query centerSettings: openspecUrl も返す", async () => {
   const { h, q } = await boot({ sessions: { getCenterSettings: () => ({ settings: { openspecUrl: "http://o/mcp" } }) } });
   try {

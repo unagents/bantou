@@ -280,6 +280,22 @@ test("updateCenterSettings: sessions.updateCenterSettings に渡し、settings �
   }
 });
 
+test("updateCenterSettings（workerArgs）: 書いた文字のまま渡して返す。閉じていない引用符は error で sessions を呼ばない", async () => {
+  const t = await boot();
+  try {
+    const text = `--settings '{"a":1}' --verbose`;
+    const r = await t.call(`mutation($s: CenterSettingsInput!){ updateCenterSettings(settings:$s){ workerArgs } }`, { s: { workerArgs: text } });
+    assert.equal(r.errors, undefined);
+    assert.deepEqual(only(t.calls, "updateCenterSettings")[0][1], { workerArgs: text });
+    assert.deepEqual(r.data!.updateCenterSettings, { workerArgs: text });
+    const bad = await t.call(`mutation($s: CenterSettingsInput!){ updateCenterSettings(settings:$s){ workerArgs } }`, { s: { workerArgs: "--settings '{" } });
+    assert.ok(bad.errors && bad.errors.length > 0);
+    assert.equal(only(t.calls, "updateCenterSettings").length, 1);
+  } finally {
+    await t.close();
+  }
+});
+
 test("updateCenterSettings: guardrailSchemas を MCP の center_settings_update と同じ検査で通す（名前・templates の path・形）", async () => {
   const t = await boot();
   try {

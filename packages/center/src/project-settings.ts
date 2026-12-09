@@ -2,6 +2,7 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { SESSION_INSTRUCTIONS_MAX } from "./config.js";
 import { memoryDefIssues, memoryDefOf, type McpServerDef } from "./mcp-server-def.js";
+import { workerArgsIssue } from "./worker-args.js";
 
 /** 参照フォルダの最大数（1 つの設定あたり）。 */
 export const ADD_DIRS_MAX = 20;
@@ -68,6 +69,11 @@ export interface ProjectSettings {
   guardrailSchemas?: Record<string, GuardrailSchema>;
   /** openspec-mcp の URL。center 共通の設定だけで持つ（任意。既定なし）。あれば全 session に openspec の MCP を 接続 URL の query schemaSource 付きで自動で渡す。 */
   openspecUrl?: string;
+  /**
+   * worker の claude に足す引数（1 行の文字。書いた文字のまま持つ。利用者の決定 D60）。center 共通の設定だけで持つ（任意。既定なし）。
+   * launch の時に center が空白で分け（'…'・"…" の囲みは 1 つの引数。worker-args.ts）、launch の `workerArgs` に載せる。server は extraArgs の後ろに付ける。
+   */
+  workerArgs?: string;
   [key: string]: unknown;
 }
 
@@ -283,6 +289,15 @@ export const centerSettingsPatchSchema = projectSettingsPatchSchema
   .extend({
     // openspec-mcp の URL（http / https の絶対 URL。空文字・null で削除）
     openspecUrl: z.union([z.literal(""), memoryUrlSchema]).nullable().optional(),
+    // worker の claude に足す引数（1 行の文字のまま。空文字・null で削除）。launch の時に空白で分ける（'…'・"…" の囲みは 1 つ）。閉じていない引用符・NUL は受けない
+    workerArgs: z
+      .string()
+      .superRefine((v, ctx) => {
+        const issue = workerArgsIssue(v);
+        if (issue !== undefined) ctx.addIssue({ code: "custom", message: issue });
+      })
+      .nullable()
+      .optional(),
     // 名前 → { schema（YAML の文字列）, templates?（相対 path → 中身の文字列）}。名前ごとに足す・変える（定義は丸ごと置き換え）。名前の値が null でその schema を消す。項目全体の null で全部消す
     guardrailSchemas: z
       .record(
@@ -325,7 +340,7 @@ export function mergeSettings(current: ProjectSettings | undefined, patch: Proje
   const out: ProjectSettings = { ...(current ?? {}) };
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined) continue;
-    if (v === null || ((k === "instructions" || k === "outputStyle" || k === "openspecUrl") && v === "")) delete out[k];
+    if (v === null || ((k === "instructions" || k === "outputStyle" || k === "openspecUrl" || k === "workerArgs") && v === "")) delete out[k];
     else if (k === "addDirs") {
       const dirs = uniqueDirs(v);
       if (dirs.length) out.addDirs = dirs;
@@ -373,6 +388,7 @@ export function readSettings(raw: unknown): ProjectSettings {
   if (dirs.length) out.addDirs = dirs;
   else delete out.addDirs;
   if (typeof out.openspecUrl !== "string" || out.openspecUrl === "") delete out.openspecUrl;
+  if (typeof out.workerArgs !== "string" || out.workerArgs === "") delete out.workerArgs;
   // 外部記憶: 普通の MCP の設定の形にする（旧形式 { url, token, agentId } は読み替える）。object でなければ未設定
   const mem = memoryDefOf(out.memory);
   if (mem) out.memory = mem;

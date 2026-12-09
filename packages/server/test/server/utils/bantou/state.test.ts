@@ -72,6 +72,20 @@ test("state（protocol 2.2.0）: headers の無い schema も記録して読み�
   });
 });
 
+test("state（protocol 2.3.0）: launch の workerArgs（worker_args）を記録して読み戻せる。無い記録（旧い版）も読める。形の違う worker_args の記録は読まない", async () => {
+  await withWs(async (ws) => {
+    const s = createStateStore(ws);
+    const workerArgs = ["--settings", "{\"a\":1}", ""];
+    await s.put({ ...sample("w-1", "s-1"), worker_args: workerArgs });
+    await s.put(sample("w-2", "s-2"));
+    assert.deepEqual((await createStateStore(ws).findBySession("s-1"))?.state.worker_args, workerArgs);
+    const old = (await createStateStore(ws).findBySession("s-2"))?.state;
+    assert.ok(old);
+    assert.equal("worker_args" in old, false);
+    for (const bad of ["--x", [1], { a: 1 }, null]) assert.equal(parseWorkerState({ ...sample("w-1", "s-1"), worker_args: bad }), undefined, JSON.stringify(bad));
+  });
+});
+
 test("state: 並行の書き込み（同じ cap の worker が同時に put）でも、全部の記録が file に残る", async () => {
   await withWs(async (ws) => {
     const s = createStateStore(ws);
