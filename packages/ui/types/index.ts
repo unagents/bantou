@@ -128,10 +128,10 @@ export interface SessionBackground {
 }
 
 /**
- * The cap's state shown on the side menu (`unknown` is not shown), apart from the "work in progress" mark (`SessionGroup.progress`).
+ * The cap's state shown on the side menu (`unknown`: the state cannot be read; not counted in any chip), apart from the "work in progress" mark (`SessionGroup.progress`).
  * working = the cap itself is busy and cannot react to input / needs-input = waiting for a reply / idle = just waiting.
  */
-export type SessionActivity = "working" | "needs-input" | "idle" | "remote-unreachable" | "remote-lost" | "remote-stopped";
+export type SessionActivity = "working" | "needs-input" | "idle" | "unknown" | "remote-unreachable" | "remote-lost" | "remote-stopped";
 
 /** A remote-cap whose server does not answer (`lastOkAt`: the last answer, ISO; null: none yet) or that the server reported lost (`at`: when, ISO). `server` is the center's label for the server. */
 export interface RemoteIssue {

@@ -259,3 +259,38 @@ test.describe("session activity", () => {
     await page.locator("nav[aria-label=セッション一覧]").screenshot({ path: process.env.SHOT ?? testInfo.outputPath("activity-side.png") });
   });
 });
+
+test.describe("session activity: the state cannot be read", () => {
+  test.use({ seed: boardSeed });
+
+  test("a connected session whose activity is unknown shows 状態不明 after 5 s, counted nowhere", async ({ page }) => {
+    await page.clock.install();
+    await page.goto("/");
+    await pickSession(page, "careery");
+    await setActivity(page, "stroke-board", "unknown");
+    await setActivity(page, "agent-messenger", "idle");
+    await act(page);
+    // right after connecting: nothing yet (no flicker before the first state)
+    await expect(mark(page, "agent-messenger")).toHaveAttribute("data-activity", "idle");
+    await expect(mark(page, "stroke-board")).toHaveCount(0);
+    await page.clock.fastForward(6000);
+    await act(page);
+    await expect(mark(page, "stroke-board")).toHaveAttribute("data-activity", "unknown");
+    await expect(mark(page, "stroke-board")).toHaveAttribute("title", "状態不明: 作業状態を読み取れない");
+    await expect(mark(page, "stroke-board")).toHaveAttribute("aria-label", "状態不明: 作業状態を読み取れない");
+    await expect(mark(page, "stroke-board").locator("[aria-hidden]")).not.toHaveClass(/text-(error|warning)/);
+    await expect(count(page, "idle")).toHaveAttribute("data-count", "1");
+    await expect(count(page, "progress")).toHaveAttribute("data-count", "0");
+    await expect(count(page, "needs-input")).toHaveAttribute("data-count", "1");
+    // an older center without the field, a stopped / sleeping session: nothing
+    await setActivity(page, "stroke-board", null);
+    await act(page);
+    await expect(mark(page, "stroke-board")).toHaveCount(0);
+    await setActivity(page, "stroke-board", "unknown", "stopped");
+    await act(page);
+    await expect(mark(page, "stroke-board")).toHaveCount(0);
+    await setActivity(page, "stroke-board", "unknown", "starting");
+    await act(page);
+    await expect(mark(page, "stroke-board")).toHaveCount(0);
+  });
+});

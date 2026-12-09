@@ -19,6 +19,7 @@ const META: Record<SessionActivity, { label: string; icon: string; cls: string; 
   "remote-unreachable": { label: "到達不能", icon: "i-lucide-server-off", cls: "text-error", tip: "remote の server に届かない（状態が分からない）" },
   "remote-lost": { label: "lost", icon: "i-lucide-unplug", cls: "text-error", tip: "remote の cap が lost（server 側で実行が失われた）" },
   "remote-stopped": { label: "停止", icon: "i-lucide-octagon-alert", cls: "text-error", tip: "remote の作業が止まった（task の失敗、または結果が返らないまま cap が止まった）。次の指示か cap を閉じると消える" },
+  unknown: { label: "状態不明", icon: "i-lucide-circle-help", cls: "text-cork-muted", tip: "作業状態を読み取れない" },
   idle: { label: "待機", icon: "i-lucide-circle-check", cls: "text-success", tip: "cap は次の指示を待っている（作業が進行中でも、cap は入力を受けられる）" },
 };
 /** "11/10 20:57" in the local time. */

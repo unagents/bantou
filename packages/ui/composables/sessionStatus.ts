@@ -19,12 +19,18 @@ export function startupWaiting(r: Session | undefined): boolean {
 }
 
 /**
+ * How long after a session is seen connected an `unknown` activity is not shown: the center's first state may not have come yet,
+ * and a mark that comes and goes at start-up only distracts. The only place this time is set.
+ */
+export const UNKNOWN_ACTIVITY_GRACE_MS = 5000;
+
+/**
  * The cap's own state of a session row (null: show nothing). Needs a reachable center and a listed session.
  * Priority: needs-input (claude's, or an unanswered worker ask) > remote unreachable > remote lost > remote stopped > claude's own working / idle.
- * Claude's own state needs a connected session; an unanswered worker ask / a remote in trouble is shown whatever the state is.
+ * Claude's own state needs a connected session (`unknown` = the state cannot be read, after `UNKNOWN_ACTIVITY_GRACE_MS`); an unanswered worker ask / a remote in trouble is shown whatever the state is.
  * "Work in progress" is another axis (`sessionProgress`): it does not change this state.
  */
-export function capActivity(r: Session | undefined, reachable: boolean): SessionActivity | null {
+export function capActivity(r: Session | undefined, reachable: boolean, connectedMs?: number): SessionActivity | null {
   if (!reachable || !r) return null;
   const a = r.activity === "working" || r.activity === "needs-input" || r.activity === "idle" ? r.activity : null;
   const connected = r.state === "connected";
@@ -36,6 +42,9 @@ export function capActivity(r: Session | undefined, reachable: boolean): Session
   // A task failed / the cap stopped without a result, and the master-cap has not dealt with it yet (the mark goes with the next instruction or closing the cap).
   if ((r.remote?.stopped?.length ?? 0) > 0) return "remote-stopped";
   if (!connected) return null;
+  // The center says it cannot read the state (`unknown`; an older center without the field sends null and shows nothing).
+  // Shown only once the session has been connected for the grace time (`connectedMs` unknown: treated as just connected).
+  if (a === null && r.activity === "unknown" && !r.sleeping) return (connectedMs ?? 0) >= UNKNOWN_ACTIVITY_GRACE_MS ? "unknown" : null;
   return a;
 }
 
