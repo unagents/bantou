@@ -17,6 +17,8 @@ const props = defineProps<{
   updater: UpdaterState;
   /** The host of the center the update button is for, when it is not this Mac's own center (another host). */
   centerUpdateHost?: string | null;
+  /** The hostname of the url the center is reached by (another host only): shown in the tooltip next to the answered name. */
+  centerUpdateUrlHost?: string | null;
 }>();
 defineEmits<{
   open: [];
@@ -28,6 +30,15 @@ defineEmits<{
   checkUpdate: [];
   installUpdate: [];
 }>();
+
+const idleLabel = computed(() => (props.updater.kind === "checking" ? "確認中…" : props.updater.kind === "latest" ? "最新" : "アップデートを確認"));
+
+const centerUpdateTip = computed(() => {
+  const h = props.centerUpdateHost;
+  if (!h) return "center の版を確かめて更新する";
+  const url = props.centerUpdateUrlHost;
+  return `${h}${url && url !== h ? `（${url}）` : ""} の center の版を確かめて更新する`;
+});
 
 const brokerErrorText = computed(() => {
   const err = props.broker?.error;
@@ -64,7 +75,7 @@ function progressText(downloaded: number, total: number | null): string {
   >
     <h1 class="font-display text-lg font-semibold">bantou</h1>
     <span v-if="workspacePath" class="text-cork-muted min-w-0 truncate text-xs">{{ workspacePath }}</span>
-    <div class="ml-auto flex items-center gap-3">
+    <div class="ml-auto flex min-w-0 shrink items-center gap-1 lg:gap-3">
       <UBadge
         v-if="waitingCount > 0"
         color="warning"
@@ -81,7 +92,7 @@ function progressText(downloaded: number, total: number | null): string {
             class="size-2 rounded-full"
             :class="broker?.connected && !lanBlocked ? 'bg-green-400' : 'bg-amber-400'"
           />
-          <span class="text-cork-muted">messenger</span>
+          <span class="text-cork-muted hidden lg:inline">messenger</span>
         </span>
       </UTooltip>
       <UTooltip :text="addSessionDisabledReason ?? 'center のセッションを追加'">
@@ -91,11 +102,14 @@ function progressText(downloaded: number, total: number | null): string {
             variant="ghost"
             color="neutral"
             icon="i-lucide-user-plus"
-            label="セッション追加"
+            aria-label="セッション追加"
             :disabled="!!addSessionDisabledReason"
             data-testid="open-add-session"
             @click="$emit('addSession')"
-          />
+          >
+            <!-- A narrow window keeps the icon (the tooltip names it) so the header fits. -->
+            <span class="hidden lg:inline">セッション追加</span>
+          </UButton>
         </span>
       </UTooltip>
       <span v-if="addSessionDisabledReason" class="text-cork-muted max-w-48 truncate text-xs" data-testid="add-disabled-reason">{{ addSessionDisabledReason }}</span>
@@ -152,26 +166,31 @@ function progressText(downloaded: number, total: number | null): string {
             variant="ghost"
             color="neutral"
             :icon="updater.kind === 'checking' ? 'i-lucide-loader-circle' : 'i-lucide-refresh-cw'"
-            :label="updater.kind === 'checking' ? '確認中…' : updater.kind === 'latest' ? '最新' : 'アップデートを確認'"
+            :aria-label="idleLabel"
+            :title="idleLabel"
             :disabled="updater.kind !== 'idle'"
             data-testid="updater-control"
             :data-updater-state="updater.kind"
             @click="$emit('checkUpdate')"
-          />
+          >
+            <span class="hidden lg:inline">{{ idleLabel }}</span>
+          </UButton>
         </span>
       </UTooltip>
-      <UTooltip :text="centerUpdateHost ? `${centerUpdateHost} の center の版を確かめて更新する` : 'center の版を確かめて更新する'">
+      <UTooltip :text="centerUpdateTip">
+        <!-- The words stay at every width (an icon alone was not found); only the host is cut short. -->
         <UButton
           size="sm"
           variant="ghost"
           color="neutral"
           icon="i-lucide-server-cog"
-          :label="centerUpdateHost ? `center を更新（${centerUpdateHost}）` : 'center を更新'"
-          class="max-w-64"
+          class="max-w-64 min-w-36 shrink"
           data-testid="open-center-update"
           :data-host="centerUpdateHost ?? ''"
           @click="$emit('centerUpdate')"
-        />
+        >
+          <span class="flex min-w-0 items-center whitespace-nowrap"><span class="shrink-0" data-testid="open-center-update-label">center を更新</span><span v-if="centerUpdateHost" class="flex min-w-0">（<span class="min-w-10 truncate" data-testid="open-center-update-host">{{ centerUpdateHost }}</span>）</span></span>
+        </UButton>
       </UTooltip>
       <UButton
         size="sm"

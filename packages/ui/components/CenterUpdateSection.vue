@@ -1,10 +1,16 @@
 <script setup lang="ts">
 import { canConfirm, checkedText, confirmKey, controlsOf, newlyWorking, outcomeOf, stepLabel, WORKING_LABELS } from "../api/center-update-util";
 
+const props = defineProps<{
+  /** Look for a newer version once when the section has read the state (the user opened it to update). An older center
+   * (no update), a read that failed or a check already going on: nothing is asked. */
+  checkOnOpen?: boolean;
+}>();
+
 const { info, unsupported, error, busy, waiting, waitedTooLong, active, load, check, start } = useCenterUpdate();
 
 // The dialog keeps this section while the connection is down only when an update is going on.
-const emit = defineEmits<{ state: [s: { active: boolean; waiting: boolean }] }>();
+const emit = defineEmits<{ state: [s: { active: boolean; waiting: boolean }]; opened: [] }>();
 watch([active, waiting], () => emit("state", { active: active.value, waiting: waiting.value }), { immediate: true });
 
 const confirming = ref(false);
@@ -17,8 +23,12 @@ let confirmHost = "";
 /** Said outside the confirm (the confirm may be gone). */
 const notice = ref<string | null>(null);
 
-// Reading the state is not a check: `checkCenterUpdate` runs only from the button.
-onMounted(() => void load());
+// Reading the state is not a check: `checkCenterUpdate` runs only from the button, or once here when asked (`checkOnOpen`).
+onMounted(async () => {
+  const ok = await load();
+  emit("opened");
+  if (props.checkOnOpen && ok && !unsupported.value && controlsOf(info.value, busy.value).canCheck) void check();
+});
 
 const controls = computed(() => controlsOf(info.value, busy.value));
 const outcome = computed(() => outcomeOf(info.value));

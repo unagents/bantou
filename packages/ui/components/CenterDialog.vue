@@ -4,6 +4,12 @@ import { centerConnection, rcList, serverList } from "../api";
 import type { CenterConnection, CenterRcStatus, CenterServer } from "../types";
 
 const open = defineModel<boolean>("open", { required: true });
+const props = defineProps<{
+  /** Look for a newer center once when the dialog opens (its update section, the first time it shows). */
+  checkUpdateOnOpen?: boolean;
+}>();
+/** The check on open is still to be done: the section that shows first does it, later ones (another center) do not. */
+const checkPending = ref(!!props.checkUpdateOnOpen);
 
 const connection = ref<CenterConnection | null>(null);
 const rc = ref<CenterRcStatus[]>([]);
@@ -65,7 +71,10 @@ async function refresh(force = false) {
 
 watch(open, (v) => {
   if (v) void refresh();
-  else updateActive.value = updateWaiting.value = false;
+  else {
+    checkPending.value = false;
+    updateActive.value = updateWaiting.value = false;
+  }
 }, { immediate: true });
 
 const rcColor = { stopped: "neutral", starting: "warning", connected: "success", error: "error" } as const;
@@ -111,7 +120,7 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } a
           {{ error }}
         </p>
 
-        <CenterUpdateSection v-if="updatable && (connection?.connected || (connection && updateActive))" :key="sectionKey" @state="onUpdateState" />
+        <CenterUpdateSection v-if="updatable && (connection?.connected || (connection && updateActive))" :key="sectionKey" :check-on-open="checkPending" @state="onUpdateState" @opened="checkPending = false" />
 
         <template v-if="connection?.connected">
 

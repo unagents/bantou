@@ -1,8 +1,7 @@
-import { resolve } from "node:path";
-
 import type { Page } from "@playwright/test";
 
 import { expect, pickSession, test } from "./fixtures";
+import { SHOT_DIR } from "./paths";
 import { boardSeed } from "./seed";
 
 type M = {
@@ -59,7 +58,7 @@ test("the first screen shows 「center を更新」 in the header without openin
   const button = page.getByTestId("open-center-update");
   await expect(button).toBeVisible();
   await expect(button).toHaveText("center を更新");
-  await page.screenshot({ path: resolve(import.meta.dirname, "../../../reports/desktop-center-update-button.png") });
+  await page.screenshot({ path: `${SHOT_DIR}/desktop-center-update-button.png` });
   await button.click();
   await expect(page.getByTestId("center-update")).toBeVisible();
   await expect(page.getByTestId("center-update-current")).toContainText("0.1.78");
@@ -72,7 +71,8 @@ test("a center on another host: the button and the confirm name the host", async
   await page.getByTestId("open-center-update").click();
   await expect(page.getByTestId("center-update")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("open-center-update")).toHaveText("center を更新（10.0.0.5）");
+  // The name the center answers (the same as the update section shows), not the url's hostname.
+  await expect(page.getByTestId("open-center-update")).toHaveText("center を更新（studio-mac）");
   await mock(page, (m, p) => { Object.assign(m.centerUpdate, p); }, available);
   await page.getByTestId("open-center-update").click();
   await expect(page.getByTestId("center-update-host")).toHaveText("studio-mac");
@@ -81,6 +81,77 @@ test("a center on another host: the button and the confirm name the host", async
   await page.getByTestId("center-update-go").click();
   await expect(page.getByTestId("center-update-step")).toBeVisible();
   expect((await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__.centerUpdateStartArgs))[0]?.host).toBe("studio-mac");
+});
+
+const LONG_HOST = "build-server-in-the-back-room-with-a-very-long-name.example.internal";
+
+for (const width of [800, 1000]) {
+  for (const remote of [false, true]) {
+    test(`width ${width}, ${remote ? "a long host name" : "own center"}: the header fits, 設定 is on screen, 「center を更新」 is shown`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto("/");
+      await mock(page, (m, h) => {
+        if (h) { m.center.enabled = false; m.center.server = { host: "10.0.0.5", token: "t" }; m.centerUpdate.host = h; } else m.center.enabled = true;
+      }, remote ? LONG_HOST : "");
+      // The connection is read again when a dialog closes.
+      await page.getByTestId("open-settings").click();
+      await page.keyboard.press("Escape");
+      const button = page.getByTestId("open-center-update");
+      if (remote) await expect(button).toHaveAttribute("data-host", LONG_HOST);
+      else await expect(button).toHaveAttribute("data-host", "");
+      await expect(page.getByTestId("open-center-update-label")).toBeVisible();
+      await expect(page.getByTestId("open-center-update-label")).toHaveText("center を更新");
+      const header = await page.locator("header").filter({ has: page.getByTestId("open-settings") }).evaluate((h) => ({ scroll: h.scrollWidth, client: h.clientWidth }));
+      expect(header.scroll).toBeLessThanOrEqual(header.client);
+      const settings = await page.getByTestId("open-settings").boundingBox();
+      expect(settings).not.toBeNull();
+      expect(settings!.x + settings!.width).toBeLessThanOrEqual(width);
+      const label = await page.getByTestId("open-center-update-label").boundingBox();
+      expect(label!.x + label!.width).toBeLessThanOrEqual(width);
+      // The words stay inside the button (not under the next one).
+      const box = await button.boundingBox();
+      expect(label!.x + label!.width).toBeLessThanOrEqual(box!.x + box!.width);
+      const approvals = await page.getByTestId("open-approvals").boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(approvals!.x);
+      await page.screenshot({ path: `${SHOT_DIR}/desktop-center-update-${width}-${remote ? "remote" : "own"}.png` });
+    });
+  }
+}
+
+test("another host: the button names the host the update section shows", async ({ page }) => {
+  await page.goto("/");
+  await mock(page, (m) => { m.center.enabled = false; m.center.server = { host: "10.0.0.7", token: "t" }; m.centerUpdate.host = "studio-mac"; });
+  await page.getByTestId("open-settings").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("open-center-update-host")).toHaveText("studio-mac");
+  await page.getByTestId("open-center-update").click();
+  await expect(page.getByTestId("center-update-host")).toHaveText("studio-mac");
+});
+
+for (const host of ["127.0.0.1", "127.1.2.3", "localhost", "::1"]) {
+  test(`this Mac's center by loopback (${host}): no host on the button`, async ({ page }) => {
+    await page.goto("/");
+    await mock(page, (m, h) => { m.center.enabled = false; m.center.server = { host: h.includes(":") ? `[${h}]` : h, token: "t" }; m.centerUpdate.host = "my-mac"; }, host);
+    await page.getByTestId("open-settings").click();
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("open-center-update")).toHaveAttribute("data-host", "");
+    await expect(page.getByTestId("open-center-update")).toHaveText("center を更新");
+  });
+}
+
+test("「center を更新」 checks once even when the dialog is opened again from the icon afterwards it does not", async ({ page }) => {
+  await page.goto("/");
+  await mock(page, (m, a) => { m.center.enabled = true; m.centerUpdateCheckResult = { ...a, available: true }; }, available);
+  await page.getByTestId("open-center-update").click();
+  await expect(page.getByTestId("center-update-start")).toHaveText("0.1.79 に更新");
+  await page.waitForTimeout(500);
+  expect((await calls(page)).filter((c) => c === "CheckCenterUpdate")).toHaveLength(1);
+  await page.keyboard.press("Escape");
+  await page.getByTestId("open-center").click();
+  await expect(page.getByTestId("center-update")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect((await calls(page)).filter((c) => c === "CheckCenterUpdate")).toHaveLength(1);
 });
 
 test("before a check: host, version, 未確認; opening does not call check", async ({ page }) => {

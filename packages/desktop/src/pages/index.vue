@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useElementSize, useIntervalFn } from "@vueuse/core";
-import { brokerConnect, brokerStatus, centerConnection } from "#bantou-ui/api";
+import { brokerConnect, brokerStatus, CENTER_RUNNING_EVENT, centerConnection, centerUpdateGet, OS_NETWORK_EVENT } from "#bantou-ui/api";
 import type { BrokerStatus, Task } from "#bantou-ui/types";
 import { OPEN_CENTER_UPDATE_EVENT } from "#bantou-ui/api/updater";
 import { getPlatform, getTransport } from "~/tauri";
@@ -71,7 +71,7 @@ onMounted(async () => {
 let offCenterUpdate: (() => void) | null = null;
 let centerUpdateGone = false;
 onMounted(async () => {
-  const off = await getPlatform().currentWindow().listen(OPEN_CENTER_UPDATE_EVENT, () => (centerOpen.value = true));
+  const off = await getPlatform().currentWindow().listen(OPEN_CENTER_UPDATE_EVENT, () => openCenter());
   if (centerUpdateGone) off();
   else offCenterUpdate = off;
 });
@@ -80,14 +80,31 @@ onBeforeUnmount(() => {
   offCenterUpdate?.();
 });
 
-// The header's "center を更新" names the host when the center is on another host (remote / server by IP).
+// The header's "center を更新" names the host when the center is on another host (remote / server by IP). The name is the
+// one the center answers (the same as the update section shows); until it is known, the hostname of the url it is reached by.
+// A center on this Mac reached by loopback is this Mac's own: no host.
 const centerUpdateHost = ref<string | null>(null);
+const centerUpdateUrlHost = ref<string | null>(null);
+let hostRead = 0;
 async function readCenterHost() {
+  const seq = ++hostRead;
   try {
     const c = await centerConnection();
-    centerUpdateHost.value = c.source && c.source !== "sidecar" && c.url ? hostOf(c.url) : null;
+    const urlHost = c.source && c.source !== "sidecar" && c.url ? hostOf(c.url) : null;
+    const remote = urlHost && !isLoopback(urlHost) ? urlHost : null;
+    if (seq !== hostRead) return;
+    centerUpdateUrlHost.value = remote;
+    if (!remote) return void (centerUpdateHost.value = null);
+    if (centerUpdateHost.value === null) centerUpdateHost.value = remote;
+    if (!c.connected) return;
+    try {
+      const answered = (await centerUpdateGet()).host || remote;
+      if (seq === hostRead) centerUpdateHost.value = answered;
+    } catch {
+      if (seq === hostRead) centerUpdateHost.value = remote; // an older center: the url's hostname
+    }
   } catch {
-    centerUpdateHost.value = null;
+    if (seq === hostRead) centerUpdateHost.value = centerUpdateUrlHost.value = null;
   }
 }
 function hostOf(url: string): string | null {
@@ -97,40 +114,46 @@ function hostOf(url: string): string | null {
     return null;
   }
 }
-onMounted(() => void readCenterHost());
-
-// The header's "center を更新" also looks for a newer version once (the user asked by pressing it). The check is the
-// update section's own 「更新を確認」 (pressed for the user once it can be pressed), so its progress, failure and an older
-// center show as they always do. The other ways in (the server icon, the menu) only open the dialog.
-const CHECK_GIVE_UP_MS = 15000;
-let stopAutoCheck: (() => void) | null = null;
-function openCenterUpdate() {
-  centerOpen.value = true;
-  stopAutoCheck?.();
-  const tryCheck = () => {
-    if (!centerOpen.value) return void stopAutoCheck?.();
-    // An older center has no button; a load that failed leaves it disabled until the give-up.
-    const button = document.querySelector<HTMLButtonElement>("[data-testid=center-update-check]");
-    if (!button || button.disabled) return;
-    stopAutoCheck?.();
-    button.click();
-  };
-  const observer = new MutationObserver(tryCheck);
-  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
-  const giveUp = setTimeout(() => stopAutoCheck?.(), CHECK_GIVE_UP_MS);
-  stopAutoCheck = () => {
-    observer.disconnect();
-    clearTimeout(giveUp);
-    stopAutoCheck = null;
-  };
-  void nextTick(tryCheck);
+function isLoopback(host: string): boolean {
+  const h = host.toLowerCase();
+  return h === "localhost" || h.endsWith(".localhost") || h === "::1" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
 }
-watch(centerOpen, (v) => {
-  if (!v) stopAutoCheck?.();
+onMounted(() => void readCenterHost());
+// Read again when the connection to the center changes: it comes up or goes (the reason "セッション追加" is off changes),
+// the own center was started, or the network changed.
+watch(addSessionDisabledReason, () => void readCenterHost());
+const offHostEvents: Array<() => void> = [];
+let hostEventsGone = false;
+onMounted(async () => {
+  for (const ev of [CENTER_RUNNING_EVENT, OS_NETWORK_EVENT]) {
+    try {
+      const off = await getTransport().listen(ev, () => void readCenterHost());
+      if (hostEventsGone) off();
+      else offHostEvents.push(off);
+    } catch {
+      // no event (a test transport): the other triggers still read it
+    }
+  }
 });
-onBeforeUnmount(() => stopAutoCheck?.());
+onBeforeUnmount(() => {
+  hostEventsGone = true;
+  for (const off of offHostEvents.splice(0)) off();
+});
+
+// The header's "center を更新" also looks for a newer version once (the user asked by pressing it): the dialog is told to
+// (`checkUpdateOnOpen`). The other ways in (the server icon, the menu) only open the dialog.
+const centerCheckOnOpen = ref(false);
+function openCenterUpdate() {
+  centerCheckOnOpen.value = true;
+  centerOpen.value = true;
+}
+function openCenter() {
+  centerCheckOnOpen.value = false;
+  centerOpen.value = true;
+}
 // The settings may point to another center: read again whenever a dialog that can change it closes.
 watch([centerOpen, settingsOpen], ([c, s]) => {
+  if (!c) centerCheckOnOpen.value = false;
   if (!c && !s) void readCenterHost();
 });
 
@@ -196,7 +219,8 @@ watch(modalOpen, (v) => {
       @open="pickAndOpen"
       @add-session="addSessionOpen = true"
       :center-update-host="centerUpdateHost"
-      @center="centerOpen = true"
+      :center-update-url-host="centerUpdateUrlHost"
+      @center="openCenter"
       @center-update="openCenterUpdate"
       @approvals="approvalOpen = true"
       @settings="settingsOpen = true"
@@ -469,7 +493,7 @@ watch(modalOpen, (v) => {
       @done="onLoggedIn"
     />
     <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />
-    <CenterDialog v-if="centerOpen" v-model:open="centerOpen" />
+    <CenterDialog v-if="centerOpen" v-model:open="centerOpen" :check-update-on-open="centerCheckOnOpen" />
     <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
   </div>
 </template>
