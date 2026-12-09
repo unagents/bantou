@@ -89,3 +89,19 @@ export async function listSessionChangesWithStatus(
     await client.close().catch(() => {});
   }
 }
+
+/**
+ * Asks for the same session made while one is still answering share that answer (each open desktop refreshes the list
+ * every 15 s, so without this every refresh is its own OpenSpec MCP connection and `list` call). Nothing is kept after
+ * the answer (or failure) arrives: the next ask calls again.
+ */
+export function coalesceBySession<T>(list: (session: string) => Promise<T>): (session: string) => Promise<T> {
+  const inFlight = new Map<string, Promise<T>>();
+  return (session) => {
+    const running = inFlight.get(session);
+    if (running) return running;
+    const answer = list(session).finally(() => inFlight.delete(session));
+    inFlight.set(session, answer);
+    return answer;
+  };
+}

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { changeStatusOf, listSessionChanges, listSessionChangesWithStatus } from "../src/session-changes.js";
+import { changeStatusOf, coalesceBySession, listSessionChanges, listSessionChangesWithStatus } from "../src/session-changes.js";
 
 const url = "http://openspec.example/mcp";
 type Fetch = NonNullable<StreamableHTTPClientTransportOptions["fetch"]>;
@@ -172,4 +172,39 @@ test("changeStatusOf: any doing → doing, all done → done, nothing known → 
   assert.equal(changeStatusOf(["done", "done"]), "done");
   assert.equal(changeStatusOf(["draft", undefined, "x"]), undefined);
   assert.equal(changeStatusOf([]), undefined);
+});
+
+test("coalesceBySession: concurrent asks for the same session share one list call; a later ask calls again", async () => {
+  let calls = 0;
+  const pending: ((value: string[]) => void)[] = [];
+  const list = coalesceBySession((session: string) => {
+    calls++;
+    return new Promise<string[]>((resolve) => pending.push((value) => resolve([session, ...value])));
+  });
+  const a = list("s");
+  const b = list("s");
+  const other = list("t");
+  assert.equal(calls, 2);
+  pending[0]!(["x"]);
+  pending[1]!([]);
+  assert.deepEqual(await a, ["s", "x"]);
+  assert.deepEqual(await b, ["s", "x"]);
+  assert.deepEqual(await other, ["t"]);
+  const c = list("s");
+  assert.equal(calls, 3);
+  pending[2]!([]);
+  assert.deepEqual(await c, ["s"]);
+});
+
+test("coalesceBySession: a failure reaches every waiting ask and is not kept for the next one", async () => {
+  let calls = 0;
+  const list = coalesceBySession(async (_session: string) => {
+    calls++;
+    if (calls === 1) throw new Error("down");
+    return ["ok"];
+  });
+  const results = await Promise.allSettled([list("s"), list("s")]);
+  assert.deepEqual(results.map((r) => r.status), ["rejected", "rejected"]);
+  assert.deepEqual(await list("s"), ["ok"]);
+  assert.equal(calls, 2);
 });

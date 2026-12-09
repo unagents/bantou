@@ -42,7 +42,7 @@ import { createStartupInput, startupStallReason } from "./startup-input.js";
 import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
-import { listSessionChangesWithStatus } from "./session-changes.js";
+import { coalesceBySession, listSessionChangesWithStatus } from "./session-changes.js";
 import { wireContextUsage } from "./usage-wiring.js";
 import { createSessionActivityTracker, publishLastMessage } from "./session-activity.js";
 import { createAgentEventHub } from "./agents/events-hub.js";
@@ -477,7 +477,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
-          listSessionChanges: (session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() }),
+          listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),
         },
         log,
         launcherKey ? { launcherKey } : {},
