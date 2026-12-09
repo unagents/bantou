@@ -28,7 +28,7 @@
         },
         "schema": {
           "type": "object",
-          "description": "Optional. Where the center's schema server (/mcp/schemas) is. The JSON object that goes as-is in the x-schema-discovery header of openspec-mcp.",
+          "description": "Optional. Where the center's schema server (/mcp/schemas) is. The server passes only its url to openspec-mcp, as the schemaSource query of the connection URL.",
           "required": ["type", "url"],
           "properties": {
             "type": { "const": "http" },
