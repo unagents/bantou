@@ -170,3 +170,75 @@ test("codex: 作成・起こし直し・スリープからの復帰・リセッ�
     Object.assign(process.env, saved);
   }
 });
+
+// ---- center の内側で起きる起動（fallback・異常終了の後の起こし直し）の知らせ ----
+
+/** 知らせの控え（state・sessionUrl・lastError）。 */
+type Shown = { state: string; sessionUrl: string | null; lastError: string | null };
+function claudeSup(name: string): { sup: RemoteControlSupervisor; children: FakeChild[]; shown: Shown[] } {
+  const dir = mkdtempSync(join(work, `${name}-`));
+  const cfg = parseConfig({ projects: [{ name, path: dir }], remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 3, stopGraceMs: 80 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const children: FakeChild[] = [];
+  const shown: Shown[] = [];
+  const sup = createRemoteControlSupervisor({
+    config: cfg,
+    log: () => {},
+    spawnImpl: () => {
+      const c = new FakeChild();
+      children.push(c);
+      return c;
+    },
+    onStateChange: (_n, st) => void shown.push({ state: st.state, sessionUrl: st.sessionUrl ?? null, lastError: st.lastError ?? null }),
+  });
+  return { sup, children, shown };
+}
+
+test("claude: --continue の失敗で素の起動へ切り替える時、消えた URL・終了の理由を 1 回知らせる", async () => {
+  const { sup, children, shown } = claudeSup("fb1");
+  try {
+    await sup.start("fb1", { resume: true });
+    children[0]!.stdout.write("https://claude.ai/code/session_abc123\n");
+    await until(() => sup.status("fb1").sessionUrl !== null, "URL");
+    await sleep(50);
+    const before = shown.length;
+    children[0]!.stdout.write("No conversation found\n");
+    await sleep(50);
+    children[0]!.exitNow(1, null);
+    await until(() => children.length === 2, "素の起動へ fallback");
+    await sleep(150);
+    const after = shown.slice(before);
+    assert.equal(after.length, 1, `fallback の知らせは 1 回（${JSON.stringify(after)}）`);
+    assert.deepEqual(after[0], { state: "starting", sessionUrl: null, lastError: null });
+    assert.deepEqual(shown.at(-1), { state: sup.status("fb1").state, sessionUrl: sup.status("fb1").sessionUrl, lastError: sup.status("fb1").lastError ?? null }, "最後の知らせが今の値");
+  } finally {
+    await sup.shutdown();
+  }
+});
+
+test("claude: 異常終了の後の起こし直しで消えた lastError を 1 回知らせる（同じ値では重ねない）", async () => {
+  const { sup, children, shown } = claudeSup("rs1");
+  try {
+    await sup.start("rs1");
+    children[0]!.stdout.write("boom\n");
+    await sleep(50);
+    children[0]!.exitNow(1, null);
+    await until(() => children.length === 2, "自動の起こし直し");
+    await sleep(150);
+    assert.equal(sup.status("rs1").lastError, undefined, "起動で lastError は消える");
+    assert.deepEqual(
+      shown,
+      [
+        { state: "starting", sessionUrl: null, lastError: "接続前に終了: boom" },
+        { state: "starting", sessionUrl: null, lastError: null },
+      ],
+      `予約と起動の知らせが 1 回ずつ（${JSON.stringify(shown)}）`,
+    );
+    children[1]!.stdout.write("Remote Control: Connected\n");
+    await until(() => sup.status("rs1").state === "connected", "connected");
+    await sleep(100);
+    assert.deepEqual(shown.at(-1), { state: "connected", sessionUrl: null, lastError: null });
+    assert.equal(shown.length, 3);
+  } finally {
+    await sup.shutdown();
+  }
+});

@@ -535,7 +535,11 @@ export function createRemoteControlSupervisor(opts: {
   };
 
   /** 子プロセスを 1 本起動して監視を付ける。部品（adapter）の LaunchPlan と AgentEvent だけを使い、どのエージェントかは知らない。 */
-  const launch = async (e: Entry, useContinue: boolean, fallback = false, prompt = ""): Promise<void> => {
+  /**
+   * internal: center の内側で始めた起動（--continue の失敗からの素の起動・異常終了の後の自動の起こし直し）。
+   * 呼び手が知らせを出さないので、起動で変わった一覧の値（消えた URL・lastError など）を知らせる。
+   */
+  const launch = async (e: Entry, useContinue: boolean, fallback = false, prompt = "", internal = false): Promise<void> => {
     const name = e.project.name;
     e.signals?.source.stop();
     e.signals = null;
@@ -745,8 +749,10 @@ export function createRemoteControlSupervisor(opts: {
     delete e.status.startupStall;
     e.screenBlock = null;
     setAuth(e, { auth: "ok", loginUrl: null, loginError: null });
-    // 起動を始めた starting は、作成・起こし直し・復帰を頼んだ呼び手が知らせる（異常終了の後の起こし直しは予約の時に知らせている）
-    syncState(e);
+    // 起動を始めた starting は、作成・起こし直し・復帰を頼んだ呼び手が知らせる。
+    // center の内側の起動（fallback・異常終了の後の起こし直し）は呼び手がいないので、値が変わっていれば知らせる（予約の時に知らせた値と同じなら出さない）
+    if (internal) noteState(e);
+    else syncState(e);
 
     const logStream = createWriteStream(join(config.logDir, `${name}.log`), { flags: "a" });
     logStream.on("error", (err) => log(`ログ書込失敗: project=${name} ${err.message}`));
@@ -1139,7 +1145,7 @@ export function createRemoteControlSupervisor(opts: {
         // 終了と見なさず、止めたまま 60 秒を数え直す
         opts.inputLock?.rearm(name);
         // 起動の指示は、まだ送られていなければ引き継ぐ（送られた後は引き継がない）
-        void launch(e, false, false, e.prompt?.text ?? "");
+        void launch(e, false, false, e.prompt?.text ?? "", true);
         return;
       }
       if (e.status.restarts < rc.maxRestarts) {
@@ -1154,12 +1160,12 @@ export function createRemoteControlSupervisor(opts: {
           e.timer = null;
           const again = e.prompt;
           if (!again) {
-            void launch(e, rc.continueOnRestart);
+            void launch(e, rc.continueOnRestart, false, "", true);
             return;
           }
           opts.inputLock?.lock(name);
           opts.inputLock?.rearm(name);
-          void launch(e, again.useContinue, again.fallback, again.text);
+          void launch(e, again.useContinue, again.fallback, again.text, true);
         }, rc.restartDelayMs);
       } else {
         e.status.state = "error";
