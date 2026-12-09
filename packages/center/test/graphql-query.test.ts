@@ -120,6 +120,18 @@ test("query sessionSettings: 7 項目も絞らずに返す（決定 6）。未�
   }
 });
 
+test("query sessionChanges returns each change's status (null when there is none)", async () => {
+  const { h, q } = await boot({
+    listSessionChanges: async () => [{ name: "a", title: "T", status: "doing" as const }, { name: "b" }],
+  });
+  try {
+    const r = await q("query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status } }", {}, { session: "s" });
+    assert.deepEqual(r, { data: { sessionChanges: [{ name: "a", title: "T", status: "doing" }, { name: "b", title: null, status: null }] } });
+  } finally {
+    await h.close();
+  }
+});
+
 test("query sessionChanges passes the session name and returns changes, an empty array or a GraphQL error", async () => {
   const calls: string[] = [];
   const { h, q, url } = await boot({

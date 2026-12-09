@@ -6,7 +6,7 @@ import type { Core } from "../core.js";
 import type { EventHub } from "../events.js";
 import type { LoginFlow } from "../login.js";
 import type { Logger } from "../log.js";
-import type { SessionChange } from "../session-changes.js";
+import type { SessionChangeWithStatus } from "../session-changes.js";
 import type { Resessioner } from "../resession.js";
 import type { RemoteControlSupervisor } from "../remote-control.js";
 import type { RemoteManager } from "../remotes.js";
@@ -23,7 +23,7 @@ export interface GraphqlServices {
   supervisor: RemoteControlSupervisor;
   link: ServerLink;
   sessions: SessionManager;
-  listSessionChanges: (session: string) => Promise<SessionChange[]>;
+  listSessionChanges: (session: string) => Promise<SessionChangeWithStatus[]>;
   /** session を眠らせる入口（引継ぎを書かせてから眠らせる。MCP の session_sleep と同じ resession.requestSleep。sessions.sleep は直接呼ばない）。 */
   resession: Pick<Resessioner, "requestSleep">;
   remotes: RemoteManager;

@@ -116,6 +116,8 @@ export const typeDefs = /* GraphQL */ `
     name: String!
     """ change に紐づく依頼（requirement）の title。OpenSpec の list が返さない時は null。 """
     title: String
+    """ change の status（todo / plan / doing / done）。OpenSpec の list が requirement ごとに返す導出済みの値を、doing > plan > todo > done の順で 1 つにまとめた物（どれか 1 つでも doing なら doing、全部 done の時だけ done）。知らない値はまとめから外し、知っている値が無い時は null。 """
+    status: String
   }
 
   """ session_sleep の応答の形（{ name, state, accepted, sleeping, pending }）。pending: true は引継ぎを頼んだ段階で、まだ眠っていない（眠った事は sessionsChanged の reason sleep と Session.sleeping で分かる）。すでに眠っていれば sleeping: true・pending: false。 """
