@@ -18,9 +18,11 @@ export interface ClaudeRunOptions {
   disallowedTools: string[];
   /** true なら `--settings` に sandbox を入れない（claude の sandbox 設定のまま）。省略は false = sandbox を切る。どちらでも `--settings` は付き、remember の plugin を切る。 */
   capBashSandbox?: boolean;
-  /** `--` の前にそのまま付ける。 */
+  /** `--` の前にそのまま付ける（server の設定 file の extraArgs）。 */
   extraArgs: string[];
-  /** `--model <値>`。extraArgs の後ろに置き、同じ指定が extraArgs にあればこちらを後勝ちにする。省けば付けない。 */
+  /** launch の workerArgs（center の画面で書いた引数。protocol 2.3.0）。extraArgs の直後に付け、同じ指定が extraArgs にあればこちらを後勝ちにする。省けば付けない。 */
+  workerArgs?: string[];
+  /** `--model <値>`。extraArgs・workerArgs の後ろに置き、同じ指定がそこにあればこちらを後勝ちにする。省けば付けない。 */
   model?: string;
   timeoutMs: number;
   /** 生出力（stream-json 全行）の追記先。省けば書かない。 */
@@ -118,6 +120,8 @@ export function buildClaudeArgs(o: ClaudeRunOptions): string[] {
     ...(o.appendSystemPrompt ? ["--append-system-prompt", o.appendSystemPrompt] : []),
     ...(o.jsonSchema ? ["--json-schema", o.jsonSchema] : []),
     ...o.extraArgs,
+    // 画面の引数（launch の workerArgs）は extraArgs の後ろ。値を 1 つしか持てない引数（--settings 等）は、ここが extraArgs と server の値に後勝ちする。`--` の後ろには付けない
+    ...(o.workerArgs ?? []),
     ...(o.model ? ["--model", o.model] : []),
     o.mode === "new" ? "--session-id" : "--resume",
     o.sessionId,

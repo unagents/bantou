@@ -326,3 +326,18 @@ test("openspecUrl: center 共通の設定の読み書き。http / https の URL 
   assert.deepEqual(readSettings({ openspecUrl: "" }), {});
   assert.doesNotThrow(() => assertCenterOnly({ openspecUrl: "https://o.example/mcp" }, { launcher: false }));
 });
+
+test("workerArgs: center 共通の設定の読み書き。書いた文字のまま持つ。空文字・null で削除。閉じていない引用符・NUL・文字でない値は受けない。読みで壊れた値は落とす。起動元以外も書ける", () => {
+  for (const ok of ["--verbose", "--settings '{\"a\":1}'", "  --x  ", "", null]) assert.equal(centerSettingsPatchSchema.safeParse({ workerArgs: ok }).success, true, String(ok));
+  for (const bad of ["--settings '{", "--x \"a", "a\0b", 3, ["--x"]]) assert.equal(centerSettingsPatchSchema.safeParse({ workerArgs: bad }).success, false, JSON.stringify(bad));
+  const text = "--settings '{\"a\":1}'  --verbose";
+  const set = mergeSettings({ instructions: "i" }, { workerArgs: text });
+  assert.deepEqual(set, { instructions: "i", workerArgs: text }, "分けずに書いた文字のまま");
+  assert.equal(mergeSettings(set, { instructions: "j" }).workerArgs, text);
+  assert.deepEqual(mergeSettings(set, { workerArgs: "" }), { instructions: "i" });
+  assert.deepEqual(mergeSettings(set, { workerArgs: null }), { instructions: "i" });
+  assert.deepEqual(readSettings({ workerArgs: text }), { workerArgs: text });
+  assert.deepEqual(readSettings({ workerArgs: ["--x"] }), {});
+  assert.deepEqual(readSettings({ workerArgs: "" }), {});
+  assert.doesNotThrow(() => assertCenterOnly({ workerArgs: "--verbose" }, { launcher: false }));
+});

@@ -30,7 +30,7 @@ export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sess
 /** Same without `title`: for a center older than the one that returns the title (its schema rejects the field, which fails the whole query). */
 export const Q_SESSION_CHANGES_NAMES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }";
 export const Q_SESSION_SETTINGS = `query SessionSettings($name: String!) { sessionSettings(name: $name) { ${SETTINGS_FIELDS} } }`;
-const CENTER_SETTINGS_FIELDS = "instructions addDirs outputStyle guardrailSchemas openspecUrl mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
+const CENTER_SETTINGS_FIELDS = "instructions addDirs outputStyle guardrailSchemas openspecUrl workerArgs mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
 
 export const Q_CENTER_INFO = "query CenterInfo { centerInfo { workspace } }";
 export const Q_CENTER_SETTINGS = `query CenterSettings { centerSettings { ${CENTER_SETTINGS_FIELDS} } }`;

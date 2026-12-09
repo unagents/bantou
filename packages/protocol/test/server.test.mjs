@@ -5,7 +5,7 @@ import {
   isLaunchMessage, isStopMessage, isAnswerMessage, isApproveMessage, isRejectMessage,
   isServerInfoMessage, isServerInfoReply, isServerMessage, isBantouMessage,
   parseServerMessage, parseServerInfoReply,
-  MESSENGER_PROTOCOL, MODEL_PATTERN, isValidModel, isProtocolCompatible,
+  MESSENGER_PROTOCOL, MODEL_PATTERN, isValidModel, isProtocolCompatible, isWorkerArgs,
 } from "../dist/index.js";
 
 const launch = { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "w-cap", model: "sonnet", prompt: "do it", ws: "ws://c" };
@@ -120,7 +120,7 @@ const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", i
 test("messenger/protocol.json matches MESSENGER_PROTOCOL and the 9 messages", () => {
   assert.equal(manifest.name, MESSENGER_PROTOCOL.protocol);
   assert.equal(manifest.version, MESSENGER_PROTOCOL.version);
-  assert.equal(manifest.version, "2.2.0");
+  assert.equal(manifest.version, "2.3.0");
   assert.deepEqual(Object.keys(manifest.messages).sort(), ["answer", "approve", "center-info", "center-info_request", "launch", "reject", "server-info", "server-info_reply", "stop"]);
   for (const [k, schema] of Object.entries(manifest.messages)) {
     assert.equal(schema.type, "object", k);
@@ -213,7 +213,7 @@ test("2.1.0: centerWsUrl / centerWsUrls（path は固定、IPv6 は []、token �
 
 test("2.1.0 から: protocol.json に launch.center・center-info・center-info_request が在り、型と揃う", () => {
   const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
-  assert.equal(manifest.version, "2.2.0");
+  assert.equal(manifest.version, "2.3.0");
   assert.ok(manifest.messages.launch.required.includes("ws"), "ws は必須のまま");
   assert.ok(!manifest.messages.launch.required.includes("center"), "center は任意");
   for (const c of [manifest.messages.launch.properties.center, manifest.messages["center-info"].properties.center]) {
@@ -231,4 +231,28 @@ test("2.2.0: protocol.json の launch.schema は type と url が必須、header
   assert.equal(schema.properties.headers.type, "object");
   assert.equal(schema.properties.headers.required, undefined);
   assert.ok(!JSON.stringify(schema).includes("Authorization"));
+});
+
+test("2.3.0: launch workerArgs is optional and must be an array of strings without NUL; another shape is not a launch", () => {
+  assert.equal(isLaunchMessage(launch), true, "without workerArgs (a 2.2.0 center)");
+  for (const ok of [[], ["--verbose"], ["--settings", '{"a":1}'], [""], ["--add-dir", "/a b"]]) {
+    assert.equal(isLaunchMessage({ ...launch, workerArgs: ok }), true, JSON.stringify(ok));
+    assert.equal(isWorkerArgs(ok), true, JSON.stringify(ok));
+  }
+  for (const bad of [null, "x", "--verbose", {}, { 0: "a" }, [1], ["a", null], [["a"]], ["a\0b"], [undefined]]) {
+    assert.equal(isLaunchMessage({ ...launch, workerArgs: bad }), false, JSON.stringify(bad));
+    assert.equal(parseServerMessage(JSON.stringify({ ...launch, workerArgs: bad })), undefined, JSON.stringify(bad));
+  }
+  const got = parseServerMessage(JSON.stringify({ ...launch, workerArgs: ["--settings", '{"a":1}'] }));
+  assert.deepEqual(got.workerArgs, ["--settings", '{"a":1}']);
+  assert.equal(parseServerMessage(JSON.stringify(launch)).workerArgs, undefined);
+});
+
+test("2.3.0: protocol.json の launch.workerArgs は任意の文字の配列", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
+  const wa = manifest.messages.launch.properties.workerArgs;
+  assert.equal(wa.type, "array");
+  assert.deepEqual(wa.items, { type: "string" });
+  assert.ok(!manifest.messages.launch.required.includes("workerArgs"));
+  assert.equal(manifest.messages.launch.additionalProperties, true);
 });

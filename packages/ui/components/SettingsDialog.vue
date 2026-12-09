@@ -17,6 +17,7 @@ import { commonNotes } from "../composables/agentView";
 import { isRemoteOnly } from "../composables/centerRole";
 import { draftError, draftOf, emptyDraft, toCenterUpdate, type SettingsDraft } from "../composables/sessionInstructions";
 import { cloneGuardrailDraft, guardrailDraftError, guardrailDraftOf, guardrailUpdate, type GuardrailRow } from "../composables/guardrailSchemas";
+import { workerArgsOf, workerArgsUpdate } from "../composables/workerArgs";
 import type { CenterConnectSnippets, CenterConnection, CenterIpStatus, CenterSettings, CenterStatus } from "../types";
 
 const open = defineModel<boolean>("open", { required: true });
@@ -98,8 +99,13 @@ const guardrailDirty = computed(() => JSON.stringify(guardrail.value) !== JSON.s
 // The openspec-mcp URL (center-wide; empty = none).
 const openspecUrl = ref("");
 const openspecUrlBaseline = ref("");
+// Arguments added to the worker's claude (center-wide; one line as written; empty = none). Applies from the next launch (no server restart).
+const workerArgs = ref("");
+const workerArgsBaseline = ref("");
 const commonDirty = computed(
-  () => commonBaseline.value !== null && (guardrailDirty.value || openspecUrl.value !== openspecUrlBaseline.value || JSON.stringify(common.value) !== JSON.stringify(commonBaseline.value)),
+  () =>
+    commonBaseline.value !== null &&
+    (guardrailDirty.value || openspecUrl.value !== openspecUrlBaseline.value || workerArgs.value !== workerArgsBaseline.value || JSON.stringify(common.value) !== JSON.stringify(commonBaseline.value)),
 );
 // Reference folders are editable for every connected center; remote paths are typed, not picked on this PC.
 const commonProblem = computed(() => draftError(common.value) ?? guardrailDraftError(guardrail.value));
@@ -123,6 +129,7 @@ async function loadCommon() {
     guardrail.value = guardrailDraftOf(r.settings.guardrailSchemas);
     guardrailBaseline.value = cloneGuardrailDraft(guardrail.value);
     openspecUrl.value = openspecUrlBaseline.value = r.settings.openspecUrl ?? "";
+    workerArgs.value = workerArgsBaseline.value = workerArgsOf(r.settings);
     commonBaseline.value = { ...common.value, addDirs: [...common.value.addDirs], servers: common.value.servers && [...common.value.servers] };
   } catch (e) {
     commonError.value = String(e);
@@ -137,11 +144,15 @@ async function saveCommon() {
   if (schemas) body.guardrailSchemas = schemas;
   // Only when changed ("" removes it on the center).
   if (openspecUrl.value !== openspecUrlBaseline.value) body.openspecUrl = openspecUrl.value.trim();
+  // Only when changed, as written ("" removes it on the center).
+  const args = workerArgsUpdate(workerArgs.value, workerArgsBaseline.value);
+  if (args !== undefined) body.workerArgs = args;
   const r = await centerCommonSettingsUpdate(body);
   common.value = draftOf(r.settings);
   guardrail.value = guardrailDraftOf(r.settings.guardrailSchemas);
   guardrailBaseline.value = cloneGuardrailDraft(guardrail.value);
   openspecUrl.value = openspecUrlBaseline.value = r.settings.openspecUrl ?? "";
+  workerArgs.value = workerArgsBaseline.value = workerArgsOf(r.settings);
   commonBaseline.value = { ...common.value, addDirs: [...common.value.addDirs], servers: common.value.servers && [...common.value.servers] };
 }
 
@@ -659,6 +670,14 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
             <UFormField label="openspec-mcp の URL">
               <UInput v-model="openspecUrl" class="w-full font-mono" autocomplete="off" data-testid="center-openspec-url" />
+            </UFormField>
+          </fieldset>
+          <fieldset :disabled="commonBaseline === null" class="min-w-0">
+            <UFormField
+              label="worker の claude に足す引数"
+              help="書いたまま 1 行で。空白で区切り、'…' や &quot;…&quot; で囲んだ所は 1 つの引数（例: --settings '{&quot;a&quot;:1}'）。server の設定の extraArgs の後ろに付き、次の launch から効く（server の出し直しは要らない）"
+            >
+              <UInput v-model="workerArgs" class="w-full font-mono" autocomplete="off" spellcheck="false" data-testid="center-worker-args" />
             </UFormField>
           </fieldset>
           <p v-if="commonProblem" class="text-cork-danger-text text-xs" data-testid="center-common-problem">{{ commonProblem }}</p>

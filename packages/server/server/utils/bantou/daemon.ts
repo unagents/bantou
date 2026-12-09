@@ -141,6 +141,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           ...(center !== undefined ? { center } : {}),
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
+          ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
           mode: "new",
           sessionId: randomUUID(),
           prompt: msg.prompt,

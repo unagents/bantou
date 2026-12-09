@@ -90,6 +90,8 @@ export interface LaunchInput {
   center?: CenterEndpoint;
   /** 省略すると launch に schema を入れない。 */
   schema?: SchemaDiscovery;
+  /** worker の claude に足す引数（protocol 2.3.0）。省略すると launch に workerArgs を入れない。 */
+  workerArgs?: string[];
 }
 
 /** reply の入力。 */
@@ -356,7 +358,7 @@ export function createServerLink(opts: {
       };
       await attempt();
     },
-    launch: (server, i) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}) }),
+    launch: (server, i) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "launch", "parent-id": i.parentId, ...(i.model !== undefined ? { model: i.model } : {}), prompt: i.prompt, ws: i.ws, ...(i.center !== undefined ? { center: i.center } : {}), ...(i.schema !== undefined ? { schema: i.schema } : {}), ...(i.workerArgs !== undefined ? { workerArgs: i.workerArgs } : {}) }),
     stop: (server, parentId) => sendTo(server, { protocol: "bantou", callType: "invoke", order: "stop", "parent-id": parentId }),
     reply: (server, i) =>
       i.order === "answer"

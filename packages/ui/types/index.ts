@@ -199,6 +199,11 @@ export type CenterCommonSettings = Omit<ProjectSettings, "servers"> & {
   guardrailSchemas?: Record<string, { schema: string; templates?: Record<string, string> } | null> | null;
   /** The openspec-mcp URL (center-wide only; optional). With it the center gives every session the openspec MCP with the schemaSource query on its URL. An update with `""` or `null` deletes it. */
   openspecUrl?: string | null;
+  /**
+   * Arguments added to the worker's claude (center-wide only; optional): one line of text, kept as written. The center splits it on spaces
+   * ('…' and "…" keep one argument) into the launch's `workerArgs`; the server adds them after its extraArgs. An update with `""` or `null` deletes it.
+   */
+  workerArgs?: string | null;
 };
 
 /** The center's list as last fetched (built in `api/sessions.ts` from the GraphQL `sessions`). Memory only. */

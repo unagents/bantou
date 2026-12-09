@@ -57,7 +57,15 @@ export function isCenterEndpoint(v: unknown): v is CenterEndpoint {
   );
 }
 
-/** `center` is not checked here: a launch whose `center` has another shape is still a launch (the receiver checks it with isCenterEndpoint and falls back to `ws`). */
+/** `workerArgs` of launch (2.3.0): an array of strings (each may be empty, none contains NUL). An empty array is allowed. */
+export function isWorkerArgs(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((a) => typeof a === "string" && !a.includes("\0"));
+}
+
+/**
+ * `center` is not checked here: a launch whose `center` has another shape is still a launch (the receiver checks it with isCenterEndpoint and falls back to `ws`).
+ * A launch whose `workerArgs` has another shape is not a launch (like `model` and `schema`: they end up in the worker's arguments).
+ */
 export function isLaunchMessage(v: unknown): v is LaunchMessage {
   return (
     isRecord(v) &&
@@ -66,7 +74,8 @@ export function isLaunchMessage(v: unknown): v is LaunchMessage {
     (v.model === undefined || isValidModel(v.model)) &&
     nonEmpty(v.prompt) &&
     nonEmpty(v.ws) &&
-    (v.schema === undefined || isSchemaDiscovery(v.schema))
+    (v.schema === undefined || isSchemaDiscovery(v.schema)) &&
+    (v.workerArgs === undefined || isWorkerArgs(v.workerArgs))
   );
 }
 

@@ -188,6 +188,21 @@ test("dispatcher: launch の model は省略できる（job の input に model 
   }
 });
 
+test("dispatcher（protocol 2.3.0）: launch の workerArgs は job の input にそのまま渡る。無ければ input に無い。形が違う workerArgs の launch は無視", async () => {
+  const r = await drig();
+  try {
+    const workerArgs = ["--settings", "{\"a\":1}", ""];
+    await createDispatcher(r.d).handle(msg({ ...launchBody, workerArgs }, { meta: { protocol: "bantou", version: "2.3.0" } }));
+    assert.deepEqual(r.jobs[0]!.input.workerArgs, workerArgs);
+    await createDispatcher(r.d).handle(msg(launchBody));
+    assert.equal("workerArgs" in r.jobs[1]!.input, false);
+    for (const bad of ["--verbose", [1], { a: 1 }, null]) await createDispatcher(r.d).handle(msg({ ...launchBody, workerArgs: bad }));
+    assert.equal(r.jobs.length, 2);
+  } finally {
+    await r.cleanup();
+  }
+});
+
 const CENTER = { hosts: ["192.168.1.200", "100.64.0.9"], port: 7910, token: "DERIVEDSECRET" };
 
 test("dispatcher 2.1.0: launch の center は、送り主（center の名前）の覚えを置き換え、job の input に center の名前と center が渡る。center の無い launch は覚えを消し、ws 1 個のまま。center-info は覚えを置き換えるだけ（job も返事も無い）", async () => {

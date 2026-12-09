@@ -226,6 +226,11 @@ export function createRemoteManager(opts: {
   center?: () => CenterEndpoint | undefined;
   /** launch の `schema`（center の schema server の指し先）。決まらない時・省略時は undefined（launch に入れない）。 */
   schema?: () => SchemaDiscovery | undefined;
+  /**
+   * launch の `workerArgs`（center 共通の設定 workerArgs を引数に分けた物。protocol 2.3.0）。呼ぶたびに引くので、設定の更新は次の launch から効く。
+   * 無い・空の時は undefined（launch に項目を載せない）。分けられない時は投げる（launch を送らない）。省略時は載せない。
+   */
+  workerArgs?: () => string[] | undefined;
   /** session が使ってよい server の指定（server の名前）。undefined = 全部。呼ぶたびに引くので、設定の更新はすぐ効く。 */
   serversOf?: (owner: string) => string[] | undefined;
   /** 外部記憶への書き込み（launch の送信・reply の送信）。省略時は何もしない。 */
@@ -458,10 +463,11 @@ export function createRemoteManager(opts: {
       if (ws === undefined) throw new Error("launch を送れない: center の ws の宛先が決まらない（center に届く address の候補が 0 個。loopback で待ち受けていて、別の機械から届く address が無い）");
       const parentId = capSessionName(input.owner);
       const schema = opts.schema?.();
+      const workerArgs = opts.workerArgs?.();
       const center = opts.center?.();
       // 候補が 2 個以上の時、旧い server（ws 1 個）と schema の URL が使う host を log に残す（publicHost が無ければ候補の先頭。先頭は interface の並び次第）
       if (center !== undefined && center.hosts.length >= 2) log(`launch の ws・schema の host: ${hostOfUrl(ws)}（候補 ${center.hosts.length} 個: ${center.hosts.join(", ")}。旧い server と schema はこの 1 個だけを使う）`);
-      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}) });
+      await link.launch(input.server, { parentId, ...(model !== undefined ? { model } : {}), prompt: input.prompt, ws, ...(center !== undefined ? { center } : {}), ...(schema !== undefined ? { schema } : {}), ...(workerArgs !== undefined ? { workerArgs } : {}) });
       let rec = find(input.owner, input.server);
       if (!rec) {
         rec = { remote_id: remoteIdOf(parentId, input.server), session: input.owner, server: input.server, serverName: input.server, ...(model !== undefined ? { model } : {}), createdAt: new Date(nowMs()).toISOString() };
