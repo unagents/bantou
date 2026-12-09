@@ -28,7 +28,7 @@ function harness() {
     /** Runs the one armed timer (the 15 s refresh). */
     tick() {
       assert.equal(timers.size, 1, "exactly one refresh is armed");
-      const [[id, t]] = [...timers];
+      const [id, t] = [...timers][0]!;
       assert.equal(t.ms, SESSION_CHANGES_REFRESH_MS);
       timers.delete(id);
       t.run();
@@ -76,7 +76,7 @@ test("a refresh armed before the window hid does not fetch", async () => {
   const h = harness();
   h.poller.select("s");
   await h.answer([]);
-  const [[, t]] = [...h.timers];
+  const [, t] = [...h.timers][0]!;
   h.setVisible(false);
   t!.run();
   assert.equal(h.pending.length, 0);
