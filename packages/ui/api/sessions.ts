@@ -1,4 +1,4 @@
-import { fetchSessionChanges } from "./session-changes-util";
+import { fetchSessionChanges, type ChangeStatus } from "./session-changes-util";
 import { getPlatform } from "~/tauri";
 import { isSchemaRejection } from "./session-changes-util";
 import type { ProjectSettings, Session, SessionCapabilities, SessionList, SessionPathHints } from "../types";
@@ -161,6 +161,8 @@ export interface SessionChange {
   name: string;
   /** 依頼のタイトル。center の sessionChanges が返す。無い時はタイルに change 名だけの 1 段を出す。 */
   title?: string;
+  /** change の status（todo / plan / doing / done）。center がまとめて返す。無い・知らない値の時は無く、タイルに札を出さない。 */
+  status?: ChangeStatus;
 }
 
 export async function listSessionChanges(session: string): Promise<SessionChange[]> {

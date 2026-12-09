@@ -26,7 +26,9 @@ const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers mem
 export const qSessions = (f?: SessionFieldSet) => `query Sessions { sessions { reachable reason sessions { ${sessionFields(f)} } } }`;
 /** The agents the center can use (its own request: apart from the session list, so an older center's rejection of it touches nothing else). */
 export const Q_AGENTS = `query Agents { agents { id label available reason capabilities { ${CAPABILITIES_FIELDS} } } }`;
-export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title } }";
+export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status } }";
+/** Same without `status`: for a center older than the one that returns each change's status (its schema rejects the field). */
+export const Q_SESSION_CHANGES_NO_STATUS = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title } }";
 /** Same without `title`: for a center older than the one that returns the title (its schema rejects the field, which fails the whole query). */
 export const Q_SESSION_CHANGES_NAMES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }";
 export const Q_SESSION_SETTINGS = `query SessionSettings($name: String!) { sessionSettings(name: $name) { ${SETTINGS_FIELDS} } }`;

@@ -1,29 +1,28 @@
 import { listSessionChanges, type SessionChange } from "../api";
+import { createSessionChangesPoller, type SessionChangesState as PollerState } from "./sessionChangesPoller";
 
-export type SessionChangesState =
-  | { status: "idle" | "loading" }
-  | { status: "ready"; changes: SessionChange[] }
-  | { status: "error"; message: string };
+export type SessionChangesState = PollerState<SessionChange>;
 
 export function useSessionChanges(selectedSession: () => string | undefined) {
   const state = ref<SessionChangesState>({ status: "idle" });
+  const visible = () => typeof document === "undefined" || document.visibilityState === "visible";
 
-  watch(selectedSession, async (session, _previous, onCleanup) => {
-    if (session === undefined) {
-      state.value = { status: "idle" };
-      return;
-    }
+  const poller = createSessionChangesPoller<SessionChange>({
+    fetch: listSessionChanges,
+    setState: (next) => { state.value = next; },
+    isVisible: visible,
+    setTimer: (run, ms) => setTimeout(run, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  });
 
-    let current = true;
-    onCleanup(() => { current = false; });
-    state.value = { status: "loading" };
-    try {
-      const changes = await listSessionChanges(session);
-      if (current) state.value = { status: "ready", changes };
-    } catch (error) {
-      if (current) state.value = { status: "error", message: String(error) };
-    }
-  }, { immediate: true });
+  watch(selectedSession, (session) => poller.select(session), { immediate: true });
+
+  const onVisibility = () => poller.visibilityChanged();
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+  onScopeDispose(() => {
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    poller.dispose();
+  });
 
   return state;
 }

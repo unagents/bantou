@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import type { SessionChangesState } from "../composables/useSessionChanges";
 
+import type { ChangeStatus } from "../api/session-changes-util";
+
 defineProps<{ session?: string; state: SessionChangesState }>();
+
+/** Badge colours from the cork palette: todo stays quiet, plan / doing / done each have their own colour. */
+const statusClass: Record<ChangeStatus, string> = {
+  todo: "border-cork-border text-cork-muted",
+  plan: "border-cork-accent text-cork-accent-hover",
+  doing: "border-cork-warning-text text-cork-warning-text",
+  done: "border-cork-success-text text-cork-success-text",
+};
 </script>
 
 <template>
@@ -31,16 +41,25 @@ defineProps<{ session?: string; state: SessionChangesState }>();
           <li
             v-for="(change, index) in state.changes"
             :key="index"
-            class="border-cork-border flex min-w-0 flex-col rounded-md border px-3 py-1.5"
+            class="border-cork-border flex min-w-0 items-center gap-2 rounded-md border px-3 py-1.5"
             data-testid="changes-item"
           >
-            <span v-if="change.title" class="truncate text-sm" data-testid="changes-item-title" :title="change.title">{{ change.title }}</span>
+            <div class="flex min-w-0 flex-1 flex-col">
+              <span v-if="change.title" class="truncate text-sm" data-testid="changes-item-title" :title="change.title">{{ change.title }}</span>
+              <span
+                class="truncate"
+                :class="change.title ? 'text-cork-muted text-xs' : 'text-sm'"
+                data-testid="changes-item-name"
+                :title="change.name"
+              >{{ change.name }}</span>
+            </div>
             <span
-              class="truncate"
-              :class="change.title ? 'text-cork-muted text-xs' : 'text-sm'"
-              data-testid="changes-item-name"
-              :title="change.name"
-            >{{ change.name }}</span>
+              v-if="change.status && statusClass[change.status]"
+              class="w-12 shrink-0 rounded border py-px text-center text-[10px] leading-4"
+              :class="statusClass[change.status]"
+              data-testid="changes-item-status"
+              :data-status="change.status"
+            >{{ change.status }}</span>
           </li>
         </ul>
       </template>
