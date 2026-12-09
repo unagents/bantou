@@ -1,5 +1,8 @@
 import type { BrokerStatus, CenterSettings, Session, SessionList, Task, Thread } from "../../../ui/types";
 
+/** One session's SessionChanges answer. statuses: the change's status as the center returns it (any string; unknown ones are dropped by the client). */
+export type SessionChangesReply = { names?: string[]; titles?: Record<string, string>; statuses?: Record<string, string>; error?: string; held?: boolean };
+
 export interface Seed {
   dir: string | null;
   tasks: Task[];
@@ -12,7 +15,9 @@ export interface Seed {
   /** An older center: its SessionChange has no `title`, so a query asking for it fails GraphQL validation as a whole. */
   centerWithoutChangeTitle?: boolean;
   /** Per-session SessionChanges responses. Held responses wait for releaseSessionChanges. */
-  sessionChanges?: Record<string, { names?: string[]; titles?: Record<string, string>; error?: string; held?: boolean }>;
+  sessionChanges?: Record<string, SessionChangesReply>;
+  /** A center older than `SessionChange.status` (it has `title`): a query asking for status fails GraphQL validation as a whole. */
+  centerWithoutChangeStatus?: boolean;
   /** Merged into the mocked center settings. */
   center?: Partial<CenterSettings>;
   /** When set, `plugin:updater|check` reports this release as available. */
@@ -73,6 +78,7 @@ export class MockBantou {
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
   centerWithoutChangeTitle = false;
+  centerWithoutChangeStatus = false;
   /** The center's update state (`centerUpdate`). */
   centerUpdate: Record<string, unknown> = {
     currentVersion: "0.1.78", appVersion: "0.1.78", latestVersion: null, checkedAt: null, state: "idle", step: null, message: null,
@@ -208,6 +214,7 @@ export class MockBantou {
     this.supplement = seed.supplement ?? "補足: 判断材料のモック。";
     this.sessionChanges = seed.sessionChanges ?? {};
     this.centerWithoutChangeTitle = seed.centerWithoutChangeTitle ?? false;
+    this.centerWithoutChangeStatus = seed.centerWithoutChangeStatus ?? false;
     if (seed.center) Object.assign(this.center, seed.center);
     for (const name of seed.sessions ?? []) {
       const e = this.centerEntry(name, "connected", "https://claude.ai/code/session_" + name);
@@ -555,6 +562,11 @@ export class MockBantou {
     return x;
   }
 
+  /** Replaces one session's SessionChanges answer (what OpenSpec would list now). */
+  setSessionChanges(session: string, reply: SessionChangesReply) {
+    this.sessionChanges[session] = reply;
+  }
+
   releaseSessionChanges(session: string) {
     const release = this.heldSessionChanges.get(session);
     if (!release) throw new Error(`No held SessionChanges request for ${session}`);
@@ -577,7 +589,13 @@ export class MockBantou {
         if (reply?.held) await new Promise<void>((resolve) => this.heldSessionChanges.set(session, resolve));
         this.sessionChangesResponses.push(session);
         if (reply?.error !== undefined) throw new Error(reply.error);
-        return { sessionChanges: (reply?.names ?? []).map((name) => ({ name, ...(reply?.titles?.[name] ? { title: reply.titles[name] } : {}) })) };
+        return {
+          sessionChanges: (reply?.names ?? []).map((name) => ({
+            name,
+            ...(reply?.titles?.[name] ? { title: reply.titles[name] } : {}),
+            ...(!this.centerWithoutChangeStatus && reply?.statuses?.[name] ? { status: reply.statuses[name] } : {}),
+          })),
+        };
       }
       case "CenterUpdate":
       case "CheckCenterUpdate":
@@ -985,6 +1003,9 @@ export class MockBantou {
           try {
             if (op === "SessionChanges" && this.centerWithoutChangeTitle && /\btitle\b/.test(query)) {
               throw new MockGqlError('Cannot query field "title" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
+            }
+            if (op === "SessionChanges" && (this.centerWithoutChangeStatus || this.centerWithoutChangeTitle) && /\bstatus\b/.test(query)) {
+              throw new MockGqlError('Cannot query field "status" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
             }
             if (/\binputLocked\b/.test(query) || /\bsleeping\b/.test(query)) this.sessionDocs.push({ op, withLock: /\binputLocked\b/.test(query) });
             if (this.centerWithoutInputLock && /\binputLocked\b/.test(query)) {
