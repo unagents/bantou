@@ -65,9 +65,9 @@ rm -rf "$WORK"
 
 - 既定: user=`bantou`、home=`/home/bantou`（macOS は `/Users/bantou`。`/var/lib/bantou` にしたい時は `--home`）、version=`latest`。**`--version` での固定は非推奨**（下記）。
 - やること: ユーザー作成（パスワードログイン不可。HOME が先にあって所有が違えば `chown` で bantou にする。**HOME 直下の 1 つだけで再帰しない**）→ bantou から node が実行できるか検査 → HOME 配下の雛形（`.claude` `.config/git` `.agent-messenger` `.local/bin`、`server.log` を bantou 所有・`640` で先に作成）→ `config.json` / `gitconfig` 生成 → unit（plist）配置 → enable・起動 → 「次に手でやること」を表示。
-- `latest` が既定なのは、`update_server` による自己更新と整合するため。unit の `ExecStart` は `npx -y --prefer-online bantou@<version>` で（`--prefer-online` は npx の cache にある古い版で起動しないよう registry に問い直す。無いと restart で cache の古い版が起動することがある。既存の unit は script の再実行で入る。それまでは center の版合わせが組の版へ更新する）、restart / host 再起動のたびにこの版を起動する。`latest` なら自己更新後も追従する。`--version` で固定すると、自己更新で版を上げても **restart / host 再起動で固定版に戻る**。
+- `latest` が既定なのは、server の自己更新（npm の最新版へ自分で上がる。§4「版の更新」）と整合するため。unit の `ExecStart` は `npx -y --prefer-online bantou@<version>` で（`--prefer-online` は npx の cache にある古い版で起動しないよう registry に問い直す。無いと restart で cache の古い版が起動することがある。既存の unit は script の再実行で入る。それまでは server の自己更新が npm の最新版へ上げる。protocol 1.x の server だけは center の `update_server` が移す）、restart / host 再起動のたびにこの版を起動する。`latest` なら自己更新後も追従する。`--version` で固定すると、自己更新で版を上げても **restart / host 再起動で固定版に戻る**。
 - 冪等: 既存のユーザー・config.json・gitconfig・認証は上書きしない。HOME が違う既存ユーザーには die する。unit は内容が変わった時だけ置き換えて **restart する**。内容が同じなら start のみ。
-  - 特に **`--version` で固定して設置した後に、`--version` 無しで再実行すると unit が `latest` に変わり restart される**（逆に `--version` を付け直しても同じ）。script は設置の作業に入る**前**に「既存 unit の内容が変わる / restart する / `update_server` で上げた版は unit の版に戻る」を警告表示する。確認だけなら `--dry-run`。
+  - 特に **`--version` で固定して設置した後に、`--version` 無しで再実行すると unit が `latest` に変わり restart される**（逆に `--version` を付け直しても同じ）。script は設置の作業に入る**前**に「既存 unit の内容が変わる / restart する / unit の版で起動し直す（自己更新で上がった版から戻る）」を警告表示する。確認だけなら `--dry-run`。
   - restart で実行中の cap / worker は中断されるので、再実行は cap が空の時に行う。
   - `--no-start`: unit の配置と enable までで起動しない（移行で caps を移してから起動する用。6.1）。
   - 値の検査: `--broker-port` / `--mcp-port` は 0..65535 の整数、`--discovery` は `on` / `off`、`--broker` は `http(s)://host[:port]` 形式でなければ die する。
@@ -110,10 +110,17 @@ sudo systemctl restart bantou-server        # macOS: sudo launchctl kickstart -k
 
 host 再起動後は OS が自動で起動し、server が peer 登録して center の discovery（`server_peers` / `remote_list`）に再び現れる。**peer id は起動のたびに変わる**ので、再起動後は新しい id を見る。peer 名は全 instance 共通の `bantou-server`（host 名は messenger の host で区別）。
 
-版の更新は従来どおり protocol `bantou` の `update_server`（center から）。unit が追うのは launcher で、launcher は更新の間も残るため systemd と競合しない。
+### 版の更新（自己更新）
+
+版の更新は server が自分で行う（center の `update_server` は、protocol 1.x の server を今の版へ移すための物）。unit が追うのは launcher で、launcher は更新の間も残るため systemd と競合しない。npm に新しい版を公開した時、動いている server では次の事が起きる。
+
+- いつ替わるか: server は `update.checkIntervalMs`（既定 10 分）ごとに npm の最新版を見る。新しい版を見つけると新しい launch を取り出さなくなり、動いている worker が全部終わった所で終了し、supervisor が新しい版で起こし直す。新しい版が起動できなければ前の版に戻し、その版は再び試さない。
+- 待つ時間: 動いている worker を最大 `update.maxWaitMs`（既定 30 分）待つ。worker が無ければ見つけてすぐ替わる。
+- 動いている worker: 上限までに終わった worker の結果は普段どおり cap に返る。上限を越えた worker は止められ、その結果は cap に送られない。待ちの間に届いた launch・返事は `pending-jobs.json` に残り、新しい版の server が続きを流す。
+- 止めたい時: 自己更新を切る設定は無い（`update.spec` は `{version}` を含む必要があり、固定版は書けない）。`--version` で固定しても自己更新は動き、restart / host 再起動のたびに固定版で起動し直してから、また最新版へ上がる。公開を避けられない時は、cap が空の時間に公開するか、`update.maxWaitMs` を長くして worker が止められないようにする。
 
 - 既定の `latest` なら、自己更新で上がった版が restart / host 再起動後も保たれる（`npx -y bantou@latest`）。
-- `--version` で固定した場合、`update_server` で上げた版は **restart / host 再起動で固定版に戻る**。固定版自体を上げたい時は script を新しい `--version` 付きで再実行する（unit が変わり restart される。script が警告を出す）。固定は非推奨。
+- `--version` で固定した場合、自己更新で上がった版は **restart / host 再起動で一度固定版に戻る**（その後、次の確認でまた最新版へ上がる）。固定版自体を上げたい時は script を新しい `--version` 付きで再実行する（unit が変わり restart される。script が警告を出す）。固定は非推奨。
 
 ### 多重起動 guard（host lock）
 
