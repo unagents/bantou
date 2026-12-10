@@ -230,7 +230,7 @@ watch(modalOpen, (v) => {
     <div
       v-if="loaded && !dir"
       data-tauri-drag-region="deep"
-      class="flex min-h-[calc(100vh-var(--cork-header-height))] flex-col items-center justify-center gap-6 p-8"
+      class="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 p-8"
     >
       <div class="text-center">
         <h1 class="font-display text-2xl font-semibold">bantou</h1>

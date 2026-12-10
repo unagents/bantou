@@ -87,7 +87,7 @@ const LONG_HOST = "build-server-in-the-back-room-with-a-very-long-name.example.i
 
 for (const width of [800, 1000]) {
   for (const remote of [false, true]) {
-    test(`width ${width}, ${remote ? "a long host name" : "own center"}: the header fits, 設定 is on screen, 「center を更新」 is shown`, async ({ page }) => {
+    test(`width ${width}, ${remote ? "a long host name" : "own center"}: the header wraps and fits, every word is shown, 設定 is on screen`, async ({ page }) => {
       await page.setViewportSize({ width, height: 700 });
       await page.goto("/");
       await mock(page, (m, h) => {
@@ -101,8 +101,27 @@ for (const width of [800, 1000]) {
       else await expect(button).toHaveAttribute("data-host", "");
       await expect(page.getByTestId("open-center-update-label")).toBeVisible();
       await expect(page.getByTestId("open-center-update-label")).toHaveText("center を更新");
-      const header = await page.locator("header").filter({ has: page.getByTestId("open-settings") }).evaluate((h) => ({ scroll: h.scrollWidth, client: h.clientWidth }));
+      // The words stay at every width (an icon alone was not found): the header wraps instead.
+      await expect(page.getByTestId("open-add-session")).toHaveText("セッション追加");
+      await expect(page.getByTestId("updater-control")).toHaveText("アップデートを確認");
+      await expect(page.getByTestId("messenger-status")).toHaveText("messenger");
+      const headerEl = page.locator("header").filter({ has: page.getByTestId("open-settings") });
+      const header = await headerEl.evaluate((h) => ({ scroll: h.scrollWidth, client: h.clientWidth }));
       expect(header.scroll).toBeLessThanOrEqual(header.client);
+      // Nothing in the header sticks out of it (sideways or below).
+      const out = await headerEl.evaluate((h) => {
+        const r = h.getBoundingClientRect();
+        return [...h.querySelectorAll("button, a, span, h1")]
+          .filter((e) => (e as HTMLElement).offsetParent !== null)
+          .map((e) => ({ e, b: e.getBoundingClientRect() }))
+          .filter(({ b }) => b.width > 0 && (b.left < r.left - 0.5 || b.right > r.right + 0.5 || b.top < r.top - 0.5 || b.bottom > r.bottom + 0.5))
+          .map(({ e }) => e.outerHTML.slice(0, 80));
+      });
+      expect(out).toEqual([]);
+      // The area below starts under the header (a taller header does not cover it).
+      const headerBox = await headerEl.boundingBox();
+      const row = await page.getByTestId("pane-row").boundingBox();
+      expect(row!.y).toBeGreaterThanOrEqual(headerBox!.y + headerBox!.height - 0.5);
       const settings = await page.getByTestId("open-settings").boundingBox();
       expect(settings).not.toBeNull();
       expect(settings!.x + settings!.width).toBeLessThanOrEqual(width);
@@ -112,7 +131,15 @@ for (const width of [800, 1000]) {
       const box = await button.boundingBox();
       expect(label!.x + label!.width).toBeLessThanOrEqual(box!.x + box!.width);
       const approvals = await page.getByTestId("open-approvals").boundingBox();
-      expect(box!.x + box!.width).toBeLessThanOrEqual(approvals!.x);
+      if (Math.abs(approvals!.y - box!.y) < box!.height / 2) {
+        // On the same line, the end of the words (the host's 「）」) keeps a gap before 承認.
+        const end = await button.evaluate((el) => {
+          const spans = [...el.querySelectorAll("span")].map((s) => s.getBoundingClientRect().right);
+          return Math.max(...spans);
+        });
+        expect(end).toBeLessThanOrEqual(box!.x + box!.width);
+        expect(approvals!.x - end).toBeGreaterThanOrEqual(12);
+      }
       await page.screenshot({ path: `${SHOT_DIR}/desktop-center-update-${width}-${remote ? "remote" : "own"}.png` });
     });
   }

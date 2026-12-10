@@ -71,11 +71,12 @@ function progressText(downloaded: number, total: number | null): string {
 <template>
   <header
     data-tauri-drag-region="deep"
-    class="border-cork-border bg-cork-surface sticky top-0 z-10 flex h-(--cork-header-height) items-center gap-3 border-b pr-4 pl-20"
+    class="border-cork-border bg-cork-surface sticky top-0 z-10 flex min-h-(--cork-header-height) shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b py-1.5 pr-4 pl-20"
   >
     <h1 class="font-display text-lg font-semibold">bantou</h1>
     <span v-if="workspacePath" class="text-cork-muted min-w-0 truncate text-xs">{{ workspacePath }}</span>
-    <div class="ml-auto flex min-w-0 shrink items-center gap-1 lg:gap-3">
+    <!-- A narrow window wraps the header onto a second line (the words stay; an icon alone was not found). -->
+    <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
       <UBadge
         v-if="waitingCount > 0"
         color="warning"
@@ -92,7 +93,7 @@ function progressText(downloaded: number, total: number | null): string {
             class="size-2 rounded-full"
             :class="broker?.connected && !lanBlocked ? 'bg-green-400' : 'bg-amber-400'"
           />
-          <span class="text-cork-muted hidden lg:inline">messenger</span>
+          <span class="text-cork-muted">messenger</span>
         </span>
       </UTooltip>
       <UTooltip :text="addSessionDisabledReason ?? 'center のセッションを追加'">
@@ -102,14 +103,11 @@ function progressText(downloaded: number, total: number | null): string {
             variant="ghost"
             color="neutral"
             icon="i-lucide-user-plus"
-            aria-label="セッション追加"
+            label="セッション追加"
             :disabled="!!addSessionDisabledReason"
             data-testid="open-add-session"
             @click="$emit('addSession')"
-          >
-            <!-- A narrow window keeps the icon (the tooltip names it) so the header fits. -->
-            <span class="hidden lg:inline">セッション追加</span>
-          </UButton>
+          />
         </span>
       </UTooltip>
       <span v-if="addSessionDisabledReason" class="text-cork-muted max-w-48 truncate text-xs" data-testid="add-disabled-reason">{{ addSessionDisabledReason }}</span>
@@ -166,15 +164,12 @@ function progressText(downloaded: number, total: number | null): string {
             variant="ghost"
             color="neutral"
             :icon="updater.kind === 'checking' ? 'i-lucide-loader-circle' : 'i-lucide-refresh-cw'"
-            :aria-label="idleLabel"
-            :title="idleLabel"
+            :label="idleLabel"
             :disabled="updater.kind !== 'idle'"
             data-testid="updater-control"
             :data-updater-state="updater.kind"
             @click="$emit('checkUpdate')"
-          >
-            <span class="hidden lg:inline">{{ idleLabel }}</span>
-          </UButton>
+          />
         </span>
       </UTooltip>
       <UTooltip :text="centerUpdateTip">
