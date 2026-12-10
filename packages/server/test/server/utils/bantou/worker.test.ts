@@ -719,3 +719,27 @@ test("worker: 待ちの job の release（server の stop）は tracker（ws）�
     await r.cleanup();
   }
 });
+
+test("worker: start の tracker の用意（ensureTracker）で例外が出ても、running の記録を消し、cap へ failed を返す", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const ops: string[] = [];
+    r.deps.running = {
+      add: (x) => void ops.push(`add ${x.worker_id}`),
+      setPid: () => {},
+      remove: (w) => void ops.push(`remove ${w}`),
+    };
+    r.deps.makeTracker = () => {
+      throw new Error("tracker を作れない（テスト）");
+    };
+    let settled = 0;
+    await createWorkerJob(r.deps, r.input, "launch", () => void settled++).start();
+    assert.deepEqual(ops, ["add w-test1", "remove w-test1"], "例外でも finally で記録が消える");
+    assert.equal(settled, 1);
+    assert.equal(r.runs.length, 0);
+    assert.equal(r.sent.length, 1);
+    assert.equal((r.sent[0]?.body as { status: string }).status, "failed");
+  } finally {
+    await r.cleanup();
+  }
+});

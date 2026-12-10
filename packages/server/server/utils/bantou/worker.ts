@@ -143,10 +143,11 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     // 記録は await の前に同期で足す（起こし始めてから記録までの間に server が落ちても、次の起動で知らせられる）
     const startedAt = new Date().toISOString();
     deps.running?.add({ parent_id: input.parentId, worker_id: input.workerId, ...(centerName !== undefined ? { sender: centerName } : {}), started_at: startedAt });
-    const tracker = ensureTracker();
-    tracker.setWaiting(false);
     let state: WorkerState | undefined;
     try {
+      // tracker の用意も try の中（例外でも finally で記録を消す）
+      const tracker = ensureTracker();
+      tracker.setWaiting(false);
       state = {
         worker_id: input.workerId,
         session_id: input.sessionId,

@@ -106,16 +106,51 @@ export function processAlive(pid: number | undefined, started?: string, startTim
   return now === undefined || now === started;
 }
 
+/** 前の実行の worker を止めた結果。gone: 居ない・止めた。stuck: 止められない。unverified: 起動時刻を確かめられないので kill しなかった。 */
+export type KillResult = "gone" | "stuck" | "unverified";
+
+/** pid を頭にする process group に、まだ process が居るか（EPERM は居ると見なす）。 */
+export function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 /**
- * 前の実行の worker（claude は detached で、pid が process group の頭）を止める。group に SIGTERM を送り、graceMs の間に居なくならなければ SIGKILL。
- * 止められた（居なくなった）なら true。
+ * 前の実行の worker（claude は detached で、pid が process group の頭）を止める。
+ * 記録の起動時刻（started）が在り、今読んだ起動時刻と一致した時だけ kill する（pid の使い回しで別の process を止めない）。
+ * 記録に起動時刻が無い・今の起動時刻を読めない時は kill せず unverified を返す。
+ * group に SIGTERM を送り、graceMs の間に居なくならなければ SIGKILL。頭が消えても group が残っていれば group に SIGKILL を送る。
  */
-export async function killWorkerGroup(pid: number, started: string | undefined, graceMs = 3000, log: (msg: string) => void = () => {}): Promise<boolean> {
+export async function killWorkerGroup(
+  pid: number,
+  started: string | undefined,
+  graceMs = 3000,
+  log: (msg: string) => void = () => {},
+  startTime: (pid: number) => string | undefined = processStartTime,
+): Promise<KillResult> {
+  if (!processAlive(pid, started, startTime)) return "gone";
+  if (started === undefined) {
+    log(`前の実行の worker の記録に起動時刻が無いので kill しない: pid=${pid}`);
+    return "unverified";
+  }
+  const now = startTime(pid);
+  if (now === undefined) {
+    log(`前の実行の worker の今の起動時刻を読めないので kill しない: pid=${pid}`);
+    return "unverified";
+  }
+  if (now !== started) return "gone";
+  // ここから先は、確かめの通った group だけに送る
+  const headAlive = (): boolean => processAlive(pid, started, startTime);
   const send = (sig: NodeJS.Signals): void => {
     try {
       process.kill(-pid, sig);
     } catch {
-      // group が無い（頭が group を作っていない）時は、その process だけに送る
+      // group が無い（頭が group を作っていない）時は、確かめの通った頭が今も同じ process の時だけ、その process に送る
+      if (!headAlive()) return;
       try {
         process.kill(pid, sig);
       } catch {
@@ -123,20 +158,30 @@ export async function killWorkerGroup(pid: number, started: string | undefined, 
       }
     }
   };
-  if (!processAlive(pid, started)) return true;
+  const gone = (): boolean => !headAlive() && !groupAlive(pid);
   send("SIGTERM");
   const until = Date.now() + graceMs;
   while (Date.now() < until) {
     await sleep(50);
-    if (!processAlive(pid, started)) return true;
+    if (gone()) return "gone";
   }
-  log(`前の実行の worker が SIGTERM で終わらないので SIGKILL: pid=${pid}`);
-  send("SIGKILL");
+  if (headAlive()) {
+    log(`前の実行の worker が SIGTERM で終わらないので SIGKILL: pid=${pid}`);
+    send("SIGKILL");
+  } else {
+    // 頭は消えたが group の残りが居る（頭が消えたので process 単体への fallback はしない）
+    log(`前の実行の worker の頭は終わったが group が残っているので group に SIGKILL: pid=${pid}`);
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // 既に居ない
+    }
+  }
   for (let i = 0; i < 20; i++) {
     await sleep(50);
-    if (!processAlive(pid, started)) return true;
+    if (gone()) return "gone";
   }
-  return false;
+  return "stuck";
 }
 
 /** 記録を持つ。変わるたびに file を書き直す（一時 file から rename。書き込みは直列、続けて変わった分はまとめる）。空なら file を消す。 */

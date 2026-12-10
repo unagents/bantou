@@ -90,7 +90,14 @@ export async function createNoticeBox(o: {
     let changed = false;
     for (const n of [...items.values()]) {
       if (closed) break;
-      if (now() - Date.parse(n.created_at) > maxAge) {
+      const created = Date.parse(n.created_at);
+      if (Number.isNaN(created)) {
+        o.log(`cap への知らせの created_at が日時として読めないので、期限切れとして捨てた: to=${n.to} worker_id=${n.worker_id} created_at=${n.created_at}`);
+        items.delete(n.key);
+        changed = true;
+        continue;
+      }
+      if (now() - created > maxAge) {
         o.log(`cap への知らせを送れないまま期限を越えたので捨てた: to=${n.to} worker_id=${n.worker_id}`);
         items.delete(n.key);
         changed = true;

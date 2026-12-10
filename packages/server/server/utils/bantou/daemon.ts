@@ -23,7 +23,7 @@ import { buildServerName, readMachineId } from "./name";
 import { isValidCapName, workerDir } from "./paths";
 import { replyPrompt } from "./prompts";
 import { createPendingPersister, takePending, type PendingJob } from "./pending";
-import { clearRunning, createRunningBook, killWorkerGroup, processAlive, readRunning } from "./running";
+import { clearRunning, createRunningBook, killWorkerGroup, processAlive, readRunning, type KillResult } from "./running";
 import { createNoticeBox } from "./notices";
 import { createWorkQueue, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
@@ -206,6 +206,13 @@ export interface Daemon {
 }
 
 /** daemon が使う外部資源。/mcp の listener は Nitro の h3App が要るので plugin から渡す。 */
+/** 知らせの文に入れる、本文の最初の 1 行（空の行は飛ばす。長ければ切る）。 */
+export function firstLine(text: string, max = 80): string {
+  const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "";
+  const chars = [...line];
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : line;
+}
+
 export interface DaemonDeps {
   /** bantou protocol 定義（protocol.json を含む dir）。空なら protocol 登録を行わず名前待受のみ。 */
   protocolDir?: string;
@@ -228,7 +235,7 @@ export interface DaemonDeps {
   /** 最新版の見方（テストで差し替える。既定は npx）。 */
   fetchLatest?: SelfUpdaterDeps["fetchLatest"];
   /** 起動の時の、前の実行の worker の止め方（テストで差し替える）。 */
-  killLeftover?: (pid: number, started: string | undefined) => Promise<boolean>;
+  killLeftover?: (pid: number, started: string | undefined) => Promise<KillResult>;
   /** 起動の時に cap へ送れなかった知らせの送り直しの間隔（ms。テストで差し替える）。 */
   noticeRetryMs?: number;
 }
@@ -353,22 +360,6 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     log,
     ...(deps.noticeRetryMs !== undefined ? { retryMs: deps.noticeRetryMs } : {}),
   });
-  const leftoverIds = new Set<string>();
-  for (const r of leftover) {
-    leftoverIds.add(r.worker_id);
-    // 前の実行の worker がまだ居れば止める（結果を返す job が無いので、生かしておかない）
-    if (r.pid !== undefined && processAlive(r.pid, r.pid_started)) {
-      log(`前の実行の worker の process がまだ居るので止める: parent_id=${r.parent_id} worker_id=${r.worker_id} pid=${r.pid}`);
-      const gone = await (deps.killLeftover ?? ((pid, started) => killWorkerGroup(pid, started, STOP_GRACE_MS, log)))(r.pid, r.pid_started);
-      if (!gone) log(`前の実行の worker の process を止められない: worker_id=${r.worker_id} pid=${r.pid}`);
-    }
-    const why = r.stop_reason !== undefined ? `server が停止・更新され、worker が止まった（${r.stop_reason}）` : "server が想定外に終わり、worker が止まった";
-    log(`${why}ので失敗にした: parent_id=${r.parent_id} worker_id=${r.worker_id} sender=${r.sender ?? "(不明)"} started_at=${r.started_at}`);
-    await notices.add({ key: `running:${r.worker_id}`, to: r.parent_id, worker_id: r.worker_id, content: `${why}: worker_id=${r.worker_id} started_at=${r.started_at}` });
-  }
-  if (leftover.length > 0) {
-    await clearRunning(config.workspace).catch((e: unknown) => log(`前の実行の worker の記録を消せない: ${e instanceof Error ? e.message : String(e)}`));
-  }
   // 前の実行が file に持った queue の待ち（launch / reply）。自己更新の再起動・停止・想定外の終わりのどれでも続ける
   const pending = await takePending(config.workspace).catch((e: unknown) => {
     log(`queue の待ちの file を読めない: ${e instanceof Error ? e.message : String(e)}`);
@@ -376,6 +367,41 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   });
   if (pending.jobs.length > 0 || pending.skipped > 0) {
     log(`前の実行の queue の待ちを続ける: ${pending.jobs.length} 件（読めずに外した ${pending.skipped} 件）`);
+  }
+  const leftoverIds = new Set(leftover.map((r) => r.worker_id));
+  // 前の running の記録と重なって起こさない reply の待ち（知らせの文に、その返答の本文の最初の 1 行を入れる）
+  const skippedReplies = new Map<string, string>();
+  for (const j of pending.jobs) {
+    if (j.kind === "reply" && leftoverIds.has(j.input.workerId) && !skippedReplies.has(j.input.workerId)) skippedReplies.set(j.input.workerId, firstLine(j.input.prompt));
+  }
+  for (const r of leftover) {
+    // 前の実行の worker がまだ居れば止める（結果を返す job が無いので、生かしておかない）。起動時刻が一致した時だけ kill する
+    let maybeLeft = false;
+    if (r.pid !== undefined && processAlive(r.pid, r.pid_started)) {
+      log(`前の実行の worker の process がまだ居るので止める: parent_id=${r.parent_id} worker_id=${r.worker_id} pid=${r.pid}`);
+      const result = await (deps.killLeftover ?? ((pid, started) => killWorkerGroup(pid, started, STOP_GRACE_MS, log)))(r.pid, r.pid_started);
+      if (result === "stuck") log(`前の実行の worker の process を止められない: worker_id=${r.worker_id} pid=${r.pid}`);
+      if (result === "unverified") {
+        maybeLeft = true;
+        log(`前の実行の worker の process の起動時刻を確かめられないので止めない（残っているかもしれない）: worker_id=${r.worker_id} pid=${r.pid}`);
+      }
+    }
+    const why = r.stop_reason !== undefined ? `server が停止・更新され、worker が止まった（${r.stop_reason}）` : "server が想定外に終わり、worker が止まった";
+    log(`${why}ので失敗にした: parent_id=${r.parent_id} worker_id=${r.worker_id} sender=${r.sender ?? "(不明)"} started_at=${r.started_at}`);
+    const reply = skippedReplies.get(r.worker_id);
+    const extra = [
+      ...(maybeLeft ? [`前の worker の process（pid=${r.pid}）が残っているかもしれない（起動時刻を確かめられないので止めていない）`] : []),
+      ...(reply !== undefined ? [`待っていた返答（reply）は起こさなかった: ${reply}`] : []),
+    ];
+    await notices.add({
+      key: `running:${r.worker_id}`,
+      to: r.parent_id,
+      worker_id: r.worker_id,
+      content: `${why}: worker_id=${r.worker_id} started_at=${r.started_at}${extra.map((x) => `\n${x}`).join("")}`,
+    });
+  }
+  if (leftover.length > 0) {
+    await clearRunning(config.workspace).catch((e: unknown) => log(`前の実行の worker の記録を消せない: ${e instanceof Error ? e.message : String(e)}`));
   }
   const restore: PendingJob[] = [];
   for (const j of pending.jobs) {

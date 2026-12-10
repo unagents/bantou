@@ -1162,6 +1162,8 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
   const origLog = console.log;
   // test が自分で起こす、前の実行の worker の代わり（detached）
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  // 記録に起動時刻が無い worker の代わり（kill されないことを見る）
+  const noStart = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
   let stopD = async (): Promise<void> => {};
   try {
     const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
@@ -1176,6 +1178,7 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
         workers: [
           { parent_id: "cap-1", worker_id: "w-live", started_at: "2026-12-10T00:00:00.000Z", pid: child.pid, pid_started: processStartTime(child.pid!), stop_reason: "SIGTERM" },
           { parent_id: "cap-2", worker_id: "w-dead", started_at: "2026-12-10T00:00:00.000Z" },
+          { parent_id: "cap-5", worker_id: "w-nostart", started_at: "2026-12-10T00:00:00.000Z", pid: noStart.pid },
         ],
       }),
     );
@@ -1185,6 +1188,7 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
       JSON.stringify({
         jobs: [
           { kind: "launch", input: input("cap-2", "w-dead", "DEAD"), queuedAt: new Date().toISOString() },
+          { kind: "reply", input: { ...input("cap-2", "w-dead", `\n  返答の本文の最初の行${"あ".repeat(100)}\n2 行目は入らない`), mode: "resume" }, queuedAt: new Date().toISOString() },
           { kind: "launch", input: input("cap-3", "w-old", "OLD"), queuedAt: new Date(Date.now() - 25 * 3600_000).toISOString() },
           { kind: "launch", input: input("cap-4", "w-new", "NEW"), queuedAt: new Date().toISOString() },
         ],
@@ -1220,16 +1224,25 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
     const now = await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: Array<{ worker_id: string }> }).workers.map((w) => w.worker_id), () => [] as string[]);
     assert.ok(!now.includes("w-live") && !now.includes("w-dead"), "前の記録は片付ける");
     const kept = JSON.parse(await readFile(join(ws, "failed-notices.json"), "utf8")) as { notices: Array<{ worker_id: string }> };
-    assert.deepEqual(kept.notices.map((n) => n.worker_id).sort(), ["w-dead", "w-live", "w-old"], "送れなかった知らせは file に残る");
+    assert.deepEqual(kept.notices.map((n) => n.worker_id).sort(), ["w-dead", "w-live", "w-nostart", "w-old"], "送れなかった知らせは file に残る");
     fail = false;
-    for (let i = 0; i < 200 && sent.filter((x) => x.to !== "cap-4").length < 3; i++) await sleep(25);
+    for (let i = 0; i < 200 && sent.filter((x) => x.to !== "cap-4").length < 4; i++) await sleep(25);
     for (let i = 0; i < 200 && prompts.length === 0; i++) await sleep(25);
     assert.deepEqual(prompts, ["NEW"], "running と重なる job と 24 時間を越えた job は起こさない");
     const by = (to: string): string => (JSON.parse(sent.find((s) => s.to === to)!.text) as { content: string }).content;
     assert.match(by("cap-1"), /server が停止・更新され、worker が止まった（SIGTERM）: worker_id=w-live/);
     assert.match(by("cap-2"), /server が想定外に終わり、worker が止まった: worker_id=w-dead/);
     assert.match(by("cap-3"), /待ちの間に server が止まり、24 時間を越えたので起こさない: worker_id=w-old/);
-    assert.equal(sent.filter((x) => x.to !== "cap-4").length, 3, "知らせは 1 件ずつ（cap-4 は起きた NEW の報告）");
+    assert.match(by("cap-2"), /\n待っていた返答（reply）は起こさなかった: 返答の本文の最初の行あ+…$/, "起こさなかった reply の本文の最初の 1 行（長ければ切る）");
+    assert.ok(!by("cap-2").includes("2 行目"));
+    assert.equal([...by("cap-2").split("起こさなかった: ")[1]!].length, 81, "80 文字で切って … を足す");
+    assert.match(by("cap-5"), /server が想定外に終わり、worker が止まった: worker_id=w-nostart/);
+    assert.match(by("cap-5"), /前の worker の process（pid=\d+）が残っているかもしれない/);
+    assert.ok(!by("cap-1").includes("残っているかもしれない"));
+    assert.ok(logs.some((l) => l.includes("起動時刻が無いので kill しない")));
+    assert.equal(noStart.exitCode, null, "記録に起動時刻が無い process は kill しない");
+    assert.equal(noStart.signalCode, null);
+    assert.equal(sent.filter((x) => x.to !== "cap-4").length, 4, "知らせは 1 件ずつ（cap-4 は起きた NEW の報告）");
     for (let i = 0; i < 100; i++) {
       if (!(await access(join(ws, "failed-notices.json")).then(() => true, () => false))) break;
       await sleep(25);
@@ -1239,6 +1252,7 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
     await stopD();
     console.log = origLog;
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    if (noStart.exitCode === null && noStart.signalCode === null) noStart.kill("SIGKILL");
     await rm(dir, { recursive: true, force: true });
   }
 });

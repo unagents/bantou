@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPendingPersister, takePending, PENDING_FILE } from "../../../../server/utils/bantou/pending";
 import { spawn } from "node:child_process";
-import { createRunningBook, killWorkerGroup, processAlive, processStartTime, readRunning, RUNNING_FILE } from "../../../../server/utils/bantou/running";
+import { createRunningBook, groupAlive, killWorkerGroup, processAlive, processStartTime, readRunning, RUNNING_FILE } from "../../../../server/utils/bantou/running";
 import { createNoticeBox, NOTICES_FILE } from "../../../../server/utils/bantou/notices";
 import { workerDir } from "../../../../server/utils/bantou/paths";
 import type { Job } from "../../../../server/utils/bantou/queue";
@@ -15,9 +15,12 @@ test("running: 足すと file に持ち、pid を足し、消すと file が無�
   try {
     const b = createRunningBook(ws, () => {});
     b.add({ parent_id: "cap-1", worker_id: "w-a", sender: "center", started_at: "2026-12-10T00:00:00.000Z" });
-    b.setPid("w-a", 123);
+    // 実在しない pid（Linux の pid の上限・macOS の上限より大きい）。host に依らず起動時刻は読めない
+    const noPid = 2_147_483_646;
+    assert.equal(processStartTime(noPid), undefined);
+    b.setPid("w-a", noPid);
     await b.flush();
-    assert.deepEqual(await readRunning(ws), [{ parent_id: "cap-1", worker_id: "w-a", sender: "center", started_at: "2026-12-10T00:00:00.000Z", pid: 123 }]);
+    assert.deepEqual(await readRunning(ws), [{ parent_id: "cap-1", worker_id: "w-a", sender: "center", started_at: "2026-12-10T00:00:00.000Z", pid: noPid }]);
     assert.equal((await stat(join(ws, RUNNING_FILE))).mode & 0o777, 0o600);
     b.remove("w-a");
     await b.flush();
@@ -89,9 +92,9 @@ test("running: killWorkerGroup は detached の process group に SIGTERM を送
     assert.equal(processAlive(soft.pid, ss), true);
     const softExit = new Promise((r) => soft.once("exit", (_c, sig) => r(sig)));
     const hardExit = new Promise((r) => hard.once("exit", (_c, sig) => r(sig)));
-    assert.equal(await killWorkerGroup(soft.pid!, ss, 2000), true);
+    assert.equal(await killWorkerGroup(soft.pid!, ss, 2000), "gone");
     assert.equal(await softExit, "SIGTERM");
-    assert.equal(await killWorkerGroup(hard.pid!, hs, 300), true);
+    assert.equal(await killWorkerGroup(hard.pid!, hs, 300), "gone");
     assert.equal(await hardExit, "SIGKILL");
   } finally {
     for (const c of [soft, hard]) if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL");
@@ -149,6 +152,84 @@ test("notices: 一定の間隔で送り直す。最初に持ってから上限�
     fail = false;
     for (let i = 0; i < 100 && box.pending().length > 0; i++) await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(sent, ["cap-1"], "期限を越えた物は送らずに捨てる");
+    box.close();
+  } finally {
+    await rm(ws, { recursive: true, force: true });
+  }
+});
+
+test("running: killWorkerGroup は起動時刻が無い・今の起動時刻を読めない時は kill せず unverified、違う時は kill せず gone", async () => {
+  // test が自分で起こす process だけを使う
+  const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  try {
+    await new Promise((r) => setTimeout(r, 300));
+    const started = processStartTime(c.pid!);
+    assert.ok(started !== undefined);
+    const logs: string[] = [];
+    assert.equal(await killWorkerGroup(c.pid!, undefined, 100, (m) => void logs.push(m)), "unverified");
+    assert.equal(await killWorkerGroup(c.pid!, started, 100, (m) => void logs.push(m), () => undefined), "unverified");
+    assert.equal(await killWorkerGroup(c.pid!, "別の起動時刻", 100, (m) => void logs.push(m)), "gone", "pid の使い回し（起動時刻が違う）は別の process なので止めない");
+    assert.equal(c.exitCode, null);
+    assert.equal(c.signalCode, null);
+    assert.equal(processAlive(c.pid, started), true, "どれも kill していない");
+    assert.ok(logs.some((l) => l.includes("起動時刻が無いので kill しない")));
+    assert.ok(logs.some((l) => l.includes("今の起動時刻を読めないので kill しない")));
+    // 一致した時だけ kill する
+    const exited = new Promise((r) => c.once("exit", (_code, sig) => r(sig)));
+    assert.equal(await killWorkerGroup(c.pid!, started, 2000), "gone");
+    assert.equal(await exited, "SIGTERM");
+  } finally {
+    if (c.exitCode === null && c.signalCode === null) c.kill("SIGKILL");
+  }
+});
+
+test("running: killWorkerGroup は SIGTERM で頭が消えても group の残りが居れば group に SIGKILL を送る", async () => {
+  // 頭（SIGTERM で終わる）が、SIGTERM を無視する子を同じ group に起こし、その pid を書く。test が自分で起こす process だけを止める
+  const childCode = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+  const headCode = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: "ignore" }); process.stdout.write(String(c.pid) + "\\n"); setInterval(() => {}, 1000)`;
+  const head = spawn(process.execPath, ["-e", headCode], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  let sub: number | undefined;
+  try {
+    sub = await new Promise<number>((res, rej) => {
+      let buf = "";
+      head.stdout!.on("data", (d: Buffer) => {
+        buf += d.toString();
+        if (buf.includes("\n")) res(Number(buf.trim()));
+      });
+      head.once("exit", () => rej(new Error("頭が先に終わった")));
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const started = processStartTime(head.pid!);
+    assert.ok(started !== undefined);
+    assert.equal(groupAlive(head.pid!), true);
+    const logs: string[] = [];
+    const headExit = new Promise((r) => head.once("exit", (_c, sig) => r(sig)));
+    assert.equal(await killWorkerGroup(head.pid!, started, 500, (m) => void logs.push(m)), "gone");
+    assert.equal(await headExit, "SIGTERM");
+    assert.ok(logs.some((l) => l.includes("group が残っているので group に SIGKILL")), logs.join("\n"));
+    assert.equal(groupAlive(head.pid!), false, "group の残りも居ない");
+    assert.throws(() => process.kill(sub!, 0));
+  } finally {
+    try {
+      process.kill(-head.pid!, "SIGKILL");
+    } catch {
+      // 既に居ない
+    }
+  }
+});
+
+test("notices: created_at が日時として読めない知らせは、期限切れとして捨てる（log に残す）", async () => {
+  const ws = await mkdtemp(join(tmpdir(), "bantou-notices-test-"));
+  try {
+    const sent: string[] = [];
+    const logs: string[] = [];
+    const box = await createNoticeBox({ workspace: ws, send: async (to) => void sent.push(to), log: (m) => void logs.push(m) });
+    await box.add({ key: "bad", to: "cap-1", worker_id: "w-a", content: "c", created_at: "日時でない" });
+    await box.add({ key: "ok", to: "cap-2", worker_id: "w-b", content: "c" });
+    await box.sendAll();
+    assert.deepEqual(sent, ["cap-2"]);
+    assert.equal(box.pending().length, 0);
+    assert.ok(logs.some((l) => l.includes("created_at が日時として読めないので、期限切れとして捨てた") && l.includes("w-a")));
     box.close();
   } finally {
     await rm(ws, { recursive: true, force: true });
