@@ -1,13 +1,17 @@
 import type { Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { SHOT_DIR } from "./paths";
 import { boardSeed } from "./seed";
+
+const shot = (file: string) => `${SHOT_DIR}/${file}`;
 
 type M = {
   center: { enabled: boolean };
   serverMaxParallel: Record<string, unknown>[];
   serverMaxParallelUnsupported: boolean;
   serverMaxParallelRefusal: string | null;
+  serverMaxParallelSetError: string | null;
   serverMaxParallelSetDelayMs: number;
   serverMaxParallelSetArgs: { server: string; maxParallel: number | null }[];
 };
@@ -18,10 +22,10 @@ const mock = <T>(page: Page, fn: (m: M, a: T) => void, arg?: T) =>
 const setArgs = (page: Page) => page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__.serverMaxParallelSetArgs);
 
 const SERVERS = [
-  { name: "srv-a", connected: true, supported: true, version: "0.1.80", maxParallel: { setting: null, default: 6, effective: 6 } },
-  { name: "srv-b", connected: true, supported: true, version: "0.1.80", maxParallel: { setting: 3, default: 6, effective: 3 } },
-  { name: "srv-off", connected: false, supported: false, version: null, maxParallel: null },
-  { name: "srv-old", connected: true, supported: false, version: "0.1.70", maxParallel: null },
+  { name: "srv-a", connected: true, supported: true, version: "0.1.80", maxParallel: { setting: null, default: 6, effective: 6 }, brokerError: null },
+  { name: "srv-b", connected: true, supported: true, version: "0.1.80", maxParallel: { setting: 3, default: 6, effective: 3 }, brokerError: null },
+  { name: "srv-off", connected: false, supported: false, version: null, maxParallel: null, brokerError: null },
+  { name: "srv-old", connected: true, supported: false, version: "0.1.70", maxParallel: null, brokerError: null },
 ];
 
 test.use({ seed: boardSeed });
@@ -83,6 +87,34 @@ test("ok:false shows the server's text in the row", async ({ page }) => {
   await expect(b.getByTestId("server-max-parallel-current")).toHaveText("3");
 });
 
+test("the center refuses (a GraphQL error): the row shows its text, the value stays, the button comes back", async ({ page }) => {
+  await open(page, { serverMaxParallelSetError: "server srv-b の答えが 15 秒で来ない" });
+  const b = row(page, "srv-b");
+  await b.getByTestId("server-max-parallel-input").fill("4");
+  await b.getByTestId("server-max-parallel-save").click();
+  await expect(b.getByTestId("server-max-parallel-row-error")).toContainText("server srv-b の答えが 15 秒で来ない");
+  await expect(b.getByTestId("server-max-parallel-current")).toHaveText("3");
+  await expect(b.getByTestId("server-max-parallel-save")).toBeEnabled();
+  await expect(row(page, "srv-a").getByTestId("server-max-parallel-row-error")).toHaveCount(0);
+  expect(await setArgs(page)).toEqual([{ server: "srv-b", maxParallel: 4 }]);
+});
+
+test("the center cannot ask the broker: the section says why, rows are 'unknown' (not 'not connected') and cannot be changed", async ({ page }) => {
+  const why = "broker に聞けない: connect ECONNREFUSED";
+  const rows = SERVERS.slice(0, 2).map((r) => ({ ...r, connected: false, maxParallel: null, brokerError: why }));
+  const sec = await open(page, { serverMaxParallel: rows });
+  await expect(sec.getByTestId("server-max-parallel-broker-error")).toHaveText(why);
+  await expect(sec.getByTestId("server-max-parallel-error")).toHaveCount(0);
+  for (const name of ["srv-a", "srv-b"]) {
+    const r = row(page, name);
+    await expect(r.getByTestId("server-max-parallel-state")).toHaveText("つながっているか分からない");
+    await expect(r.getByTestId("server-max-parallel-input")).toBeDisabled();
+    await expect(r.getByTestId("server-max-parallel-save")).toBeDisabled();
+  }
+  await sec.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: shot("server-max-parallel-broker-error.png") });
+});
+
 test("out of range or not an integer stops on the spot (nothing is sent)", async ({ page }) => {
   await open(page);
   const a = row(page, "srv-a");
@@ -103,3 +135,17 @@ test("an older center: the section says so, the rest of the dialog stays", async
   await expect(page.getByTestId("center-servers")).toBeVisible();
   await expect(page.getByTestId("center-error")).toHaveCount(0);
 });
+
+for (const width of [1280, 480]) {
+  test(`shots at ${width}px: rows (default, set, not connected, older, a row error) and the section in the dialog`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    const sec = await open(page, { serverMaxParallel: [...structuredClone(SERVERS), { name: "a-very-long-server-name-that-does-not-fit-in-the-row.example.internal", connected: true, supported: true, version: "0.1.80", maxParallel: { setting: 12, default: 6, effective: 12 }, brokerError: null }] });
+    const a = row(page, "srv-a");
+    await a.getByTestId("server-max-parallel-input").fill("40");
+    await a.getByTestId("server-max-parallel-save").click();
+    await expect(a.getByTestId("server-max-parallel-row-error")).toBeVisible();
+    await sec.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: shot(`server-max-parallel-${width}.png`) });
+    await sec.screenshot({ path: shot(`server-max-parallel-section-${width}.png`) });
+  });
+}

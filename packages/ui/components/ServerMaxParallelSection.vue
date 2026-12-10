@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { parseMaxParallel, serverMaxParallelList, serverMaxParallelSet, type ServerMaxParallel } from "../api/center";
+import { serverMaxParallelList, serverMaxParallelSet, type ServerMaxParallel } from "../api/center";
+import { parseMaxParallel } from "../api/server-max-parallel-util";
 import { isSchemaRejection } from "../api/session-changes-util";
 
 /** Each server's max parallel: read when the section shows (the dialog opened), one row per server the center returns. */
@@ -30,6 +31,9 @@ async function load() {
   }
 }
 void load();
+
+/** The center could not ask the broker: the rows' `connected` is unknown, not false (the same text on every row). */
+const brokerError = computed(() => rows.value.find((r) => r.brokerError)?.brokerError ?? null);
 
 const editable = (r: ServerMaxParallel) => r.connected && r.supported && !!r.maxParallel;
 
@@ -62,6 +66,7 @@ async function save(r: ServerMaxParallel) {
     <p v-else-if="unsupported" class="text-cork-muted text-xs" data-testid="server-max-parallel-unsupported">この版の center は server の同時実行数を扱えません（center の版が古い）</p>
     <p v-else-if="loadError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="server-max-parallel-error">{{ loadError }}</p>
     <template v-else>
+      <p v-if="brokerError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="server-max-parallel-broker-error">{{ brokerError }}</p>
       <div
         v-for="r in rows"
         :key="r.name"
@@ -71,7 +76,8 @@ async function save(r: ServerMaxParallel) {
       >
         <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span class="max-w-full min-w-32 truncate font-medium" :title="r.name">{{ r.name }}</span>
-          <span v-if="!r.connected" class="text-cork-muted" data-testid="server-max-parallel-state">つながっていない</span>
+          <span v-if="!r.connected && r.brokerError" class="text-cork-muted" data-testid="server-max-parallel-state">つながっているか分からない</span>
+          <span v-else-if="!r.connected" class="text-cork-muted" data-testid="server-max-parallel-state">つながっていない</span>
           <span v-else-if="!r.supported || !r.maxParallel" class="text-cork-muted" data-testid="server-max-parallel-state">この server は版が古く変えられない</span>
           <span v-else data-testid="server-max-parallel-current">
             {{ r.maxParallel.effective }}<template v-if="r.maxParallel.setting == null">（既定）</template>

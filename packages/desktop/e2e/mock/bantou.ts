@@ -96,10 +96,12 @@ export class MockBantou {
   centerUpdateCalls: string[] = [];
   /** How long `centerUpdate` (the read) takes to answer. */
   centerUpdateReadDelayMs = 0;
-  /** Each server's max parallel (`serverMaxParallel`). */
+  /** Each server's max parallel (`serverMaxParallel`; each row has `brokerError`). */
   serverMaxParallel: Record<string, unknown>[] = [];
   /** An older center: no `serverMaxParallel` / `setServerMaxParallel`. */
   serverMaxParallelUnsupported = false;
+  /** `setServerMaxParallel` fails with this GraphQL error (the center refused: timeout, broker away…). */
+  serverMaxParallelSetError: string | null = null;
   /** `setServerMaxParallel` answers `ok: false` with this text (the server refused). */
   serverMaxParallelRefusal: string | null = null;
   /** How long `setServerMaxParallel` takes to answer. */
@@ -615,6 +617,7 @@ export class MockBantou {
         const maxParallel = (v.maxParallel ?? null) as number | null;
         this.serverMaxParallelSetArgs.push({ server, maxParallel });
         if (this.serverMaxParallelSetDelayMs > 0) await new Promise((r) => setTimeout(r, this.serverMaxParallelSetDelayMs));
+        if (this.serverMaxParallelSetError) throw new Error(this.serverMaxParallelSetError);
         if (maxParallel !== null && (maxParallel < 1 || maxParallel > 32)) throw new Error("同時実行数は 1〜32 の整数");
         const row = this.serverMaxParallel.find((r) => r.name === server) as { connected: boolean; supported: boolean; maxParallel: { setting: number | null; default: number; effective: number } | null } | undefined;
         if (!row || !row.connected) throw new Error(`server ${server} につながっていない`);

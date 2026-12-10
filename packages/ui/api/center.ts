@@ -144,8 +144,11 @@ export async function centerUpdateStart(version: string, host: string, acknowled
 
 /** A server's max parallel: `setting` null = not set (the server's `default` is in effect). */
 export type ServerMaxParallelValue = { setting: number | null; default: number; effective: number };
-/** One server of `serverMaxParallel`: `maxParallel` is null when the server is not connected or too old (`supported` false). */
-export type ServerMaxParallel = { name: string; connected: boolean; supported: boolean; version: string | null; maxParallel: ServerMaxParallelValue | null };
+/**
+ * One server of `serverMaxParallel`: `maxParallel` is null when the server is not connected or too old (`supported` false).
+ * `brokerError` = the center could not ask the broker (why); then `connected` is false because it is unknown, not because the server is away.
+ */
+export type ServerMaxParallel = { name: string; connected: boolean; supported: boolean; version: string | null; maxParallel: ServerMaxParallelValue | null; brokerError: string | null };
 export type SetServerMaxParallelResult = { server: string; ok: boolean; error: string | null; maxParallel: ServerMaxParallelValue | null };
 
 /** Each server's max parallel (`serverMaxParallel`). Throws a validation error from a center without it (see `isSchemaRejection`). */
@@ -159,14 +162,4 @@ export async function serverMaxParallelList(): Promise<ServerMaxParallel[]> {
  */
 export async function serverMaxParallelSet(server: string, maxParallel: number | null): Promise<SetServerMaxParallelResult> {
   return (await graphql.request<{ setServerMaxParallel: SetServerMaxParallelResult }>(M_SET_SERVER_MAX_PARALLEL, { server, maxParallel })).setServerMaxParallel;
-}
-
-/** The input of a max parallel: empty = the default (null); otherwise an integer 1–32. Returns the reason when it cannot be sent. */
-export function parseMaxParallel(raw: string): { value: number | null } | { error: string } {
-  const s = raw.trim();
-  if (s === "") return { value: null };
-  if (!/^\d+$/.test(s)) return { error: "1〜32 の整数を入れてください（空にすると既定に戻ります）" };
-  const n = Number(s);
-  if (n < 1 || n > 32) return { error: "1〜32 の整数を入れてください（空にすると既定に戻ります）" };
-  return { value: n };
 }
