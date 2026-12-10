@@ -93,9 +93,12 @@ async function readCenterHost() {
     const urlHost = c.source && c.source !== "sidecar" && c.url ? hostOf(c.url) : null;
     const remote = urlHost && !isLoopback(urlHost) ? urlHost : null;
     if (seq !== hostRead) return;
+    // Another center than the one read last time: the name the old one answered goes; the url's hostname until the new
+    // one answers. The own center (sidecar / loopback): no host.
+    const changed = centerUpdateUrlHost.value !== remote;
     centerUpdateUrlHost.value = remote;
     if (!remote) return void (centerUpdateHost.value = null);
-    if (centerUpdateHost.value === null) centerUpdateHost.value = remote;
+    if (changed || centerUpdateHost.value === null) centerUpdateHost.value = remote;
     if (!c.connected) return;
     try {
       const answered = (await centerUpdateGet()).host || remote;

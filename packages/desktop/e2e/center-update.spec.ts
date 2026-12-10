@@ -155,6 +155,57 @@ test("another host: the button names the host the update section shows", async (
   await expect(page.getByTestId("center-update-host")).toHaveText("studio-mac");
 });
 
+test("another host to another host not yet connected: the old name goes, the url's hostname until the new center answers; own center: no host", async ({ page }) => {
+  const button = page.getByTestId("open-center-update");
+  const reread = async () => {
+    await page.getByTestId("open-settings").click();
+    await page.keyboard.press("Escape");
+  };
+  const tip = async () => {
+    await page.mouse.move(0, 0);
+    await button.hover();
+    const t = page.getByText(/center の版を確かめて更新する$/).first();
+    await expect(t).toBeVisible();
+    return t;
+  };
+  await page.goto("/");
+  await mock(page, (m) => { m.center.enabled = false; m.center.server = { host: "10.0.0.5", token: "t" }; m.centerUpdate.host = "studio-mac"; });
+  await reread();
+  await expect(button).toHaveText("center を更新（studio-mac）");
+  // Host B, not connected yet.
+  await mock(page, (m) => { m.center.server = { host: "10.0.0.9", token: "t" }; m.centerReachable = false; m.centerUpdate.host = "b-mac"; });
+  await reread();
+  await expect(button).toHaveText("center を更新（10.0.0.9）");
+  await expect(button).toHaveAttribute("data-host", "10.0.0.9");
+  const t1 = await tip();
+  await expect(t1).toContainText("10.0.0.9 の center");
+  await expect(t1).not.toContainText("studio-mac");
+  // B comes up: the name B answers.
+  await mock(page, (m) => { m.centerReachable = true; });
+  await reread();
+  await expect(button).toHaveText("center を更新（b-mac）");
+  await expect(await tip()).toContainText("b-mac（10.0.0.9） の center");
+  // Back to the own center: no host.
+  await mock(page, (m) => { m.center.enabled = true; });
+  await reread();
+  await expect(button).toHaveAttribute("data-host", "");
+  await expect(button).toHaveText("center を更新");
+});
+
+test("「center を更新」 checks once even when the connection changes to another url while the section reads", async ({ page }) => {
+  await page.goto("/");
+  await mock(page, (m, a) => { m.center.enabled = false; m.center.server = { host: "10.0.0.5", token: "t" }; m.centerUpdateCheckResult = { ...a, available: true }; }, available);
+  await mock(page, (m) => { m.centerUpdateReadDelayMs = 1500; });
+  await page.getByTestId("open-center-update").click();
+  await expect(page.getByTestId("center-update")).toBeVisible();
+  // While the first section still reads, the dialog finds another url and makes a new section.
+  await mock(page, (m) => { m.center.server = { host: "10.0.0.6", token: "t" }; });
+  await page.getByTestId("center-refresh").click();
+  await expect(page.getByTestId("center-update-start")).toHaveText("0.1.79 に更新", { timeout: 8000 });
+  await page.waitForTimeout(2500);
+  expect((await calls(page)).filter((c) => c === "CheckCenterUpdate")).toHaveLength(1);
+});
+
 for (const host of ["127.0.0.1", "127.1.2.3", "localhost", "::1"]) {
   test(`this Mac's center by loopback (${host}): no host on the button`, async ({ page }) => {
     await page.goto("/");

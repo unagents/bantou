@@ -24,8 +24,15 @@ let confirmHost = "";
 const notice = ref<string | null>(null);
 
 // Reading the state is not a check: `checkCenterUpdate` runs only from the button, or once here when asked (`checkOnOpen`).
+// A section taken away while it read (the dialog made a new one for another url) neither checks nor says it opened: the
+// new section, still asked to check, does it. One press, one check.
+let gone = false;
+onBeforeUnmount(() => {
+  gone = true;
+});
 onMounted(async () => {
   const ok = await load();
+  if (gone) return;
   emit("opened");
   if (props.checkOnOpen && ok && !unsupported.value && controlsOf(info.value, busy.value).canCheck) void check();
 });
