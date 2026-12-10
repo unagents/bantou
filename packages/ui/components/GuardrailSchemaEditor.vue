@@ -1,0 +1,205 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+import type { GuardrailRow, GuardrailTemplate } from "../composables/guardrailSchemas";
+import {
+  addStep,
+  moveStep,
+  readSchemaSteps,
+  removeStep,
+  requiresOf,
+  requiresText,
+  schemaNameError,
+  stepProblems,
+  updateApply,
+  updateStep,
+  type SchemaApply,
+  type SchemaStep,
+} from "../composables/guardrailSchemaSteps";
+
+// The guardrail schemas (OpenSpec) by name: open one from the list and edit its steps (items of `artifacts:`) one by one, or its YAML as text.
+// Same v-model as GuardrailSchemasField (GuardrailRow[]): nothing is saved here; the parent saves. Only artifacts / apply are written back into
+// the YAML (comments, key order and the other keys stay). Steps logic: composables/guardrailSchemaSteps.ts.
+const rows = defineModel<GuardrailRow[]>({ required: true });
+const props = defineProps<{ idPrefix: string }>();
+
+const open = ref<number | null>(null);
+const textMode = ref(false);
+const newName = ref("");
+
+const row = computed(() => (open.value === null ? undefined : rows.value[open.value]));
+const read = computed(() => (row.value ? readSchemaSteps(row.value.schema) : undefined));
+const problems = computed(() => (read.value?.ok ? stepProblems(read.value.steps, read.value.apply) : []));
+const showText = computed(() => textMode.value || (read.value !== undefined && !read.value.ok));
+const apply = computed<SchemaApply>(() => (read.value?.ok && read.value.apply) || { requires: [], tracks: "", instruction: "" });
+const newNameError = computed(() =>
+  newName.value === "" ? null : schemaNameError(newName.value, rows.value.map((r) => r.name)),
+);
+
+function patch(i: number, p: Partial<GuardrailRow>) {
+  rows.value = rows.value.map((r, k) => (k === i ? { ...r, ...p } : r));
+}
+function setSchema(f: (text: string) => string) {
+  const i = open.value;
+  if (i === null || !rows.value[i]) return;
+  patch(i, { schema: f(rows.value[i].schema) });
+}
+function addSchema() {
+  if (newName.value === "" || newNameError.value) return;
+  rows.value = [...rows.value, { name: newName.value, schema: "", templates: [], saved: false }];
+  open.value = rows.value.length - 1;
+  newName.value = "";
+}
+function removeSchema(i: number) {
+  rows.value = rows.value.filter((_, k) => k !== i);
+  if (open.value === i) open.value = null;
+  else if (open.value !== null && open.value > i) open.value--;
+}
+const patchStep = (j: number, p: Partial<SchemaStep>) => setSchema((t) => updateStep(t, j, p));
+const patchApply = (p: Partial<SchemaApply>) => setSchema((t) => updateApply(t, p));
+function addTemplate() {
+  if (open.value !== null) patch(open.value, { templates: [...row.value!.templates, { path: "", body: "" }] });
+}
+function removeTemplate(j: number) {
+  if (open.value !== null) patch(open.value, { templates: row.value!.templates.filter((_, k) => k !== j) });
+}
+function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
+  if (open.value !== null) patch(open.value, { templates: row.value!.templates.map((t, k) => (k === j ? { ...t, ...p } : t)) });
+}
+</script>
+
+<template>
+  <section class="flex flex-col gap-2" :data-testid="`${props.idPrefix}-section`">
+    <h3 class="text-sm font-semibold">guardrail の schema 定義</h3>
+    <p class="text-cork-muted text-xs">
+      openspec の schema（名前 → schema.yaml と templates）。名前を押すと開き、steps（artifacts の項目）を 1 つずつ足す・消す・直す・動かす。apply は最後の段で、消せない。steps 以外の YAML はそのまま残す。名前は英数字で始まり、英数字と . _ - のみで、保存した名前は変えられない。保存で center に反映する
+    </p>
+    <p v-if="!rows.length" class="text-cork-muted text-xs" :data-testid="`${props.idPrefix}-empty`">schema 定義は無い</p>
+    <ul class="flex flex-wrap gap-1">
+      <li v-for="(r, i) in rows" :key="r.name + i" class="flex items-center gap-1" :data-testid="`${props.idPrefix}-row`">
+        <UButton
+          size="xs"
+          :variant="open === i ? 'solid' : 'outline'"
+          color="neutral"
+          class="font-mono"
+          :label="r.name"
+          :data-testid="`${props.idPrefix}-open`"
+          @click="open = open === i ? null : i"
+        />
+        <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :aria-label="`${r.name} を削除`" :data-testid="`${props.idPrefix}-remove`" @click="removeSchema(i)" />
+      </li>
+    </ul>
+    <div class="flex items-center gap-2">
+      <UInput v-model="newName" placeholder="schema-name" size="xs" class="w-64 font-mono" :data-testid="`${props.idPrefix}-name`" @keydown.enter="addSchema" />
+      <UButton size="xs" label="schema を足す" icon="i-lucide-plus" color="neutral" variant="outline" :disabled="newName === '' || !!newNameError" :data-testid="`${props.idPrefix}-add`" @click="addSchema" />
+      <span v-if="newNameError" class="text-xs text-red-500" :data-testid="`${props.idPrefix}-name-error`">{{ newNameError }}</span>
+    </div>
+
+    <div v-if="row" class="border-cork-border flex flex-col gap-2 rounded border p-2" :data-testid="`${props.idPrefix}-editor`">
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-sm font-semibold">{{ row.name }}</span>
+        <UButton
+          class="ml-auto"
+          size="xs"
+          variant="outline"
+          color="neutral"
+          :label="showText ? 'steps で直す' : 'YAML を直に直す'"
+          :disabled="read !== undefined && !read.ok"
+          :data-testid="`${props.idPrefix}-mode`"
+          @click="textMode = !textMode"
+        />
+      </div>
+      <p v-if="read && !read.ok" class="text-xs text-red-500" :data-testid="`${props.idPrefix}-yaml-error`">{{ read.error }}（YAML の欄で直す）</p>
+
+      <UTextarea
+        v-if="showText"
+        :model-value="row.schema"
+        :rows="8"
+        autoresize
+        :maxrows="32"
+        class="w-full font-mono text-xs"
+        placeholder="schema.yaml の中身（YAML）"
+        :data-testid="`${props.idPrefix}-text`"
+        @update:model-value="patch(open!, { schema: String($event) })"
+      />
+      <template v-else-if="read && read.ok">
+        <ul v-if="problems.length" class="text-xs text-amber-600" :data-testid="`${props.idPrefix}-problems`">
+          <li v-for="p in problems" :key="p">{{ p }}</li>
+        </ul>
+        <GuardrailSchemaStepFields
+          v-for="(s, j) in read.steps"
+          :key="j"
+          :step="s"
+          :index="j"
+          :count="read.steps.length"
+          :id-prefix="props.idPrefix"
+          @patch="patchStep(j, $event)"
+          @move="setSchema((t) => moveStep(t, j, $event))"
+          @remove="setSchema((t) => removeStep(t, j))"
+        />
+        <div>
+          <UButton size="xs" label="step を足す" icon="i-lucide-plus" color="neutral" variant="outline" :data-testid="`${props.idPrefix}-step-add`" @click="setSchema((t) => addStep(t))" />
+        </div>
+        <div class="border-cork-border flex flex-col gap-1 rounded border border-dashed p-2" :data-testid="`${props.idPrefix}-apply`">
+          <span class="font-mono text-sm">apply（最後の段）</span>
+          <div class="flex items-center gap-2">
+            <span class="w-24 font-mono text-xs">requires</span>
+            <UInput
+              :model-value="requiresText(apply.requires)"
+              size="xs"
+              class="flex-1 font-mono"
+              :data-testid="`${props.idPrefix}-apply-requires`"
+              @change="patchApply({ requires: requiresOf(String(($event.target as HTMLInputElement).value)) })"
+            />
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="w-24 font-mono text-xs">tracks</span>
+            <UInput
+              :model-value="apply.tracks"
+              size="xs"
+              class="flex-1 font-mono"
+              :data-testid="`${props.idPrefix}-apply-tracks`"
+              @change="patchApply({ tracks: String(($event.target as HTMLInputElement).value) })"
+            />
+          </div>
+          <span class="font-mono text-xs">instruction</span>
+          <UTextarea
+            :model-value="apply.instruction"
+            :rows="3"
+            autoresize
+            :maxrows="16"
+            class="w-full font-mono text-xs"
+            :data-testid="`${props.idPrefix}-apply-instruction`"
+            @change="patchApply({ instruction: String(($event.target as HTMLTextAreaElement).value) })"
+          />
+        </div>
+      </template>
+
+      <div v-for="(t, j) in row.templates" :key="j" class="border-cork-border flex flex-col gap-1 rounded border p-2" :data-testid="`${props.idPrefix}-template`">
+        <div class="flex items-center gap-2">
+          <UInput
+            :model-value="t.path"
+            placeholder="templates/ からの相対 path（例 spec.md）"
+            size="xs"
+            class="w-64 font-mono"
+            :data-testid="`${props.idPrefix}-template-path`"
+            @update:model-value="patchTemplate(j, { path: String($event) })"
+          />
+          <UButton class="ml-auto" size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" label="template を削除" :data-testid="`${props.idPrefix}-template-remove`" @click="removeTemplate(j)" />
+        </div>
+        <UTextarea
+          :model-value="t.body"
+          :rows="4"
+          autoresize
+          :maxrows="24"
+          class="w-full font-mono text-xs"
+          placeholder="template の中身"
+          :data-testid="`${props.idPrefix}-template-body`"
+          @update:model-value="patchTemplate(j, { body: String($event) })"
+        />
+      </div>
+      <div>
+        <UButton size="xs" label="template を足す" icon="i-lucide-plus" color="neutral" variant="outline" :data-testid="`${props.idPrefix}-template-add`" @click="addTemplate" />
+      </div>
+    </div>
+  </section>
+</template>
