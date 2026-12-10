@@ -76,11 +76,16 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
   });
 
   test("the common settings are edited and saved to the connected center as before", async ({ page }) => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await openCenterTab(page, "共通の設定");
     await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
     await page.getByTestId("center-common-instructions").fill("remote 側の共通指示");
     await page.getByTestId("settings-save").click();
+    await expect(page.getByText("設定を保存した", { exact: true }).first()).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    await page.getByTestId("open-settings").click();
+    await openCenterTab(page, "共通の設定");
     await expect(page.getByTestId("center-common-instructions")).toHaveValue("remote 側の共通指示");
   });
 
