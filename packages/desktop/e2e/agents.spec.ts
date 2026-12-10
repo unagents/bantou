@@ -220,7 +220,8 @@ test.describe("agents: settings (5.3)", () => {
     await expect(page.getByTestId("common-output-style-agent-note")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await codexAvailable(page);
-    await page.getByTestId("open-settings").click();
+    await page.getByTestId("open-center").click();
+    await page.getByRole("tab", { name: "共通の設定" }).click();
     await expect(page.getByTestId("common-output-style-agent-note")).toHaveText("Codex の session では使えません");
     await expect(page.getByTestId("common-instructions-agent-note")).toHaveText("Codex の session は、変えた内容が次の新しい会話から効きます");
   });
