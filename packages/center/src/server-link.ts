@@ -103,7 +103,7 @@ export interface ReplyInput {
 
 /**
  * center -> server の送信と、server-info の答えの受信。protocol「bantou」の本文は JSON 1 つ、meta = MESSENGER_PROTOCOL。
- * 宛先は agent-messenger の名前（server の名前）そのまま。送った事だけを返す（server からの返しは cap の名前に直接届くので、center は受けない）。
+ * 宛先は agent-messenger の名前（server の名前）。送る前に broker の表で同じ名前の peer の id に解決し、id で送る（解決できなければ名前のまま）。送った事だけを返す（server からの返しは cap の名前に直接届くので、center は受けない）。
  */
 export interface ServerLink {
   /** center の agent-messenger 上の名前。 */
@@ -197,6 +197,32 @@ function isNewerPeer(p: { id: string; registered_at?: string }, mark?: PeerMark)
   return mark.since === undefined || p.registered_at === undefined || p.registered_at >= mark.since;
 }
 
+/** broker が名前の重複で送信を断った error か（実物の文 `Name "<to>" is ambiguous`）。 */
+export function isAmbiguous(e: unknown): boolean {
+  return /Name ".*" is ambiguous/.test(e instanceof Error ? e.message : String(e));
+}
+
+/** 登録の新しい順（registered_at の降順。無い peer は後ろ）。 */
+function byNewestRegistration(a: { registered_at?: string }, b: { registered_at?: string }): number {
+  return (b.registered_at ?? "").localeCompare(a.registered_at ?? "");
+}
+
+/**
+ * 同じ名前の peer（hits）から送り先を 1 つ選ぶ。0 件は undefined、1 件はそれ。
+ * 複数で hostname が全部同じなら、registered_at（無ければ last_seen）の一番新しい物（選んだ事を log に残す）。
+ * hostname が違う物が混ざるなら選ばずに投げる。
+ */
+export function pickPeer<P extends LinkPeer>(name: string, hits: P[], log: Logger): P | undefined {
+  if (hits.length === 0) return undefined;
+  if (hits.length === 1) return hits[0];
+  const hosts = [...new Set(hits.map((p) => p.hostname ?? "(不明)"))];
+  if (hosts.length > 1) throw new Error(`同じ名前の server "${name}" が別の host に複数在る（送り先を選べない）: host=${hosts.join(", ")}`);
+  const stamp = (p: LinkPeer): string => p.registered_at ?? p.last_seen ?? "";
+  const sorted = [...hits].sort((a, b) => stamp(b).localeCompare(stamp(a)));
+  log(`送り先の peer が複数: name=${name} ${sorted.map((p) => p.id).join(",")} -> ${sorted[0].id}（最新の登録）`);
+  return sorted[0];
+}
+
 /** 移行の橋の meta（1.x の server が受ける protocol の版）。 */
 export const LEGACY_BRIDGE_META: LinkMeta = { protocol: "bantou", version: "1.8.1" };
 
@@ -274,9 +300,44 @@ export function createServerLink(opts: {
     return client;
   };
 
+  /**
+   * 送り先の名前を、broker の表の peer の id に解決する（protocol「bantou」で生きている peer だけ。自分は除く）。
+   * 0 件・列挙に非対応・列挙の失敗は undefined（名前のまま送る）。同じ host の同名は最新の登録、別の host が混ざると投げる。
+   */
+  const resolveServer = async (c: LinkClient, server: string): Promise<string | undefined> => {
+    if (!c.listPeers) return undefined;
+    let peers: LinkPeer[];
+    try {
+      peers = await c.listPeers("all", { protocol: MESSENGER_PROTOCOL.protocol });
+    } catch (e) {
+      log(`送り先の解決: 一覧を取れない（名前のまま送る） name=${server} ${e instanceof Error ? e.message : String(e)}`);
+      return undefined;
+    }
+    const own = c.peer?.id ?? null;
+    const hits = peers.filter((p) => p.name === server && p.id !== own);
+    return pickPeer(server, hits, log)?.id;
+  };
+
   const sendTo = async (server: string, message: Parameters<typeof body>[0]): Promise<void> => {
-    await clientOrThrow().send(server, body(message), "pull", { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version });
-    log(`指示送信: to=${server} ${message.callType}/${message.order}`);
+    const c = clientOrThrow();
+    const text = body(message);
+    const meta = { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version };
+    const to = (await resolveServer(c, server)) ?? server;
+    try {
+      await c.send(to, text, "pull", meta);
+    } catch (e) {
+      // 解決と送信の間に同名の登録が入れ替わった時は、解決をやり直して id で 1 回だけ送り直す
+      if (!isAmbiguous(e)) throw e;
+      const again = await resolveServer(c, server);
+      if (again === undefined) throw e;
+      log(`送り先の名前が重複（解決をやり直して送り直す）: name=${server} -> ${again}`);
+      await c.send(again, text, "pull", meta).catch(() => {
+        throw e;
+      });
+      log(`指示送信: to=${server}（${again}） ${message.callType}/${message.order}`);
+      return;
+    }
+    log(`指示送信: to=${server}${to !== server ? `（${to}）` : ""} ${message.callType}/${message.order}`);
   };
 
   /** 1.x の peer へ橋を送る（peers は listPeers の結果。自分は除いてある）。送る前に印を付ける（失敗しても再送しない）。 */
@@ -450,7 +511,7 @@ export function createServerLink(opts: {
         const hits = (await c.listPeers("all")).filter((p) => p.name === peerName && p.id !== own && isNewerPeer(p, o?.mark));
         if (hits.length === 0) return { ok: false, reason: `messenger に peer ${peerName} がいない（session が agent-messenger につながっていない${o?.mark?.exclude.size ? `。起床前からの古い登録 ${o.mark.exclude.size} 件は除外` : ""}）` };
         // session の再起動直後は、止まった client の古い登録が heartbeat 失効（60 秒）まで残り同名が並ぶ。最後に登録した peer を選ぶ
-        hits.sort((a, b) => (b.registered_at ?? "").localeCompare(a.registered_at ?? ""));
+        hits.sort(byNewestRegistration);
         if (hits.length > 1) log(`通知先の peer が複数: name=${peerName} ${hits.map((p) => p.id).join(",")} -> ${hits[0].id}（最新の登録）`);
         await c.send(hits[0].id, text, "pull");
         return { ok: true, to: hits[0].id };

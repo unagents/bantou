@@ -449,7 +449,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const inflight = new Set<Promise<void>>();
   try {
     // 接続先は agent-messenger の通常の解決（env → config → UDP 発見 → ローカル fallback）に任せる。
-    // 同じ名前の登録で error が返ったら、別の名前にせず起動しない（connect / setProtocol の例外はそのまま起動失敗）
+    // broker は同じ名前の登録を断らない（同じ pid・同じ hostname の古い登録だけ外す）。SIGKILL 等で落ちた前の登録は heartbeat の期限（60〜90 秒）まで表に残り、その間は同じ名前が並ぶ（center は名前を peer の id に解決して送る）。
+    // connect / setProtocol の例外はそのまま起動失敗
     client = (deps.createClient ?? createMessengerClient)({
       name,
       summary: `${hostname()} ${config.workspace}`,
