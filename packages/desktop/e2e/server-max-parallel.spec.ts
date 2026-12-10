@@ -92,6 +92,18 @@ test("ok:false shows the server's text in the row", async ({ page }) => {
   await b.getByTestId("server-max-parallel-save").click();
   await expect(b.getByTestId("server-max-parallel-row-error")).toHaveText("設定の file に書けない");
   await expect(b.getByTestId("server-max-parallel-current")).toHaveText("3");
+  await expect(b.getByTestId("server-max-parallel-input")).toHaveValue("4");
+});
+
+test("ok:false with no state (the server's value not sent back): the value in effect stays, the input keeps what was typed", async ({ page }) => {
+  await open(page, { serverMaxParallelRefusal: "設定の file に書けない", serverMaxParallelRefusalState: null });
+  const a = row(page, "srv-a");
+  await a.getByTestId("server-max-parallel-input").fill("9");
+  await a.getByTestId("server-max-parallel-save").click();
+  await expect(a.getByTestId("server-max-parallel-row-error")).toHaveText("設定の file に書けない");
+  await expect(a.getByTestId("server-max-parallel-current")).toHaveText("6（既定）");
+  await expect(a.getByTestId("server-max-parallel-input")).toHaveValue("9");
+  expect(await setArgs(page)).toEqual([{ server: "srv-a", maxParallel: 9 }]);
 });
 
 test("the center refuses (a GraphQL error): the row shows its text, the value stays, the button comes back", async ({ page }) => {
@@ -192,6 +204,7 @@ test("ok:false with the server's state now: the row takes that value and shows t
   await b.getByTestId("server-max-parallel-save").click();
   await expect(b.getByTestId("server-max-parallel-row-error")).toHaveText("設定の file に書けない");
   await expect(b.getByTestId("server-max-parallel-current")).toHaveText("5");
+  await expect(b.getByTestId("server-max-parallel-input")).toHaveValue("4");
 });
 
 test("ok:true without a value: the row says the server's answer has no value", async ({ page }) => {
@@ -200,6 +213,7 @@ test("ok:true without a value: the row says the server's answer has no value", a
   await a.getByTestId("server-max-parallel-input").fill("4");
   await a.getByTestId("server-max-parallel-save").click();
   await expect(a.getByTestId("server-max-parallel-row-error")).toContainText("server の答えに値が無い");
+  await expect(a.getByTestId("server-max-parallel-current")).toHaveText("?");
 });
 
 test("the refresh button reads the section again (the same center url)", async ({ page }) => {
@@ -242,6 +256,17 @@ for (const width of [1280, 480]) {
     await a.getByTestId("server-max-parallel-input").fill("40");
     await a.getByTestId("server-max-parallel-save").click();
     await expect(a.getByTestId("server-max-parallel-row-error")).toBeVisible();
+    // Every row: narrow = the head (name, value) above the controls; wide = the same line.
+    const rows = sec.getByTestId("server-max-parallel-row");
+    const n = await rows.count();
+    expect(n).toBe(5);
+    for (let i = 0; i < n; i++) {
+      const head = await rows.nth(i).getByTestId("server-max-parallel-head").boundingBox();
+      const controls = await rows.nth(i).getByTestId("server-max-parallel-controls").boundingBox();
+      if (!head || !controls) throw new Error(`row ${i}: no box`);
+      if (width === 480) expect(head.y, `row ${i}`).toBeLessThan(controls.y);
+      else expect(Math.abs(head.y + head.height / 2 - (controls.y + controls.height / 2)), `row ${i}`).toBeLessThan(4);
+    }
     await sec.scrollIntoViewIfNeeded();
     await page.screenshot({ path: shot(`server-max-parallel-${width}.png`) });
     await sec.screenshot({ path: shot(`server-max-parallel-section-${width}.png`) });

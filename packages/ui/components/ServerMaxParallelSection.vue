@@ -12,6 +12,8 @@ const loadError = ref<string | null>(null);
 const inputs = reactive<Record<string, string>>({});
 const saving = reactive<Record<string, boolean>>({});
 const rowErrors = reactive<Record<string, string | null>>({});
+/** A save answered ok with no value: the row's value in effect is unknown (shown as 「?」) until the next read. */
+const unknownNow = reactive<Record<string, boolean>>({});
 /** The center could not ask the broker: the rows' `connected` is unknown, not false (shown above the rows, even with no row). */
 const brokerError = ref<string | null>(null);
 
@@ -25,7 +27,10 @@ async function load() {
     brokerError.value = list.brokerError;
     unsupported.value = false;
     loadError.value = null;
-    for (const r of rows.value) inputs[r.name] = r.maxParallel?.setting == null ? "" : String(r.maxParallel.setting);
+    for (const r of rows.value) {
+      inputs[r.name] = r.maxParallel?.setting == null ? "" : String(r.maxParallel.setting);
+      unknownNow[r.name] = false;
+    }
   } catch (e) {
     rows.value = [];
     brokerError.value = null;
@@ -37,7 +42,6 @@ async function load() {
 }
 void load();
 
-
 const editable = (r: ServerMaxParallel) => r.connected && r.supported && !!r.maxParallel;
 
 async function save(r: ServerMaxParallel) {
@@ -48,7 +52,10 @@ async function save(r: ServerMaxParallel) {
   try {
     const res = await serverMaxParallelSet(r.name, parsed.value);
     // The answer carries the server's state now (also on a refusal): the row shows it.
-    if (res.maxParallel) r.maxParallel = res.maxParallel;
+    if (res.maxParallel) {
+      r.maxParallel = res.maxParallel;
+      unknownNow[r.name] = false;
+    } else if (res.ok) unknownNow[r.name] = true;
     if (!res.ok) rowErrors[r.name] = res.error ?? "server が断りました";
     else if (!res.maxParallel) rowErrors[r.name] = "server の答えに値が無い（今の値は分からない。「更新」で読み直してください）";
     else inputs[r.name] = res.maxParallel.setting == null ? "" : String(res.maxParallel.setting);
@@ -82,7 +89,8 @@ async function save(r: ServerMaxParallel) {
           <div class="flex min-w-0 items-center gap-x-2" data-testid="server-max-parallel-head">
             <span class="max-w-full min-w-32 truncate font-medium" :title="r.name">{{ r.name }}</span>
             <span v-if="r.connected && r.supported && r.maxParallel" class="shrink-0" data-testid="server-max-parallel-current">
-              {{ r.maxParallel.effective }}<template v-if="r.maxParallel.setting == null">（既定）</template>
+              <template v-if="unknownNow[r.name]">?</template>
+              <template v-else>{{ r.maxParallel.effective }}<template v-if="r.maxParallel.setting == null">（既定）</template></template>
             </span>
           </div>
           <div class="flex min-w-0 flex-1 items-center gap-x-2" data-testid="server-max-parallel-controls">

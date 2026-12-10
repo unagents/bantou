@@ -51,7 +51,6 @@ async function loadServers() {
 
 // `force`: the refresh button (not the open of the dialog).
 async function refresh(force = false) {
-  if (force) refreshCount.value++;
   loading.value = true;
   error.value = null;
   try {
@@ -62,7 +61,10 @@ async function refresh(force = false) {
       serversError.value = null;
       return;
     }
-    sectionKey.value = connection.value.url ?? "";
+    const url = connection.value.url ?? "";
+    // The refresh button reads the max parallel section again only once connected; a new url already remounts it (not twice).
+    if (force && url === sectionKey.value) refreshCount.value++;
+    sectionKey.value = url;
     void loadServers();
     rc.value = await rcList();
   } catch (e) {
