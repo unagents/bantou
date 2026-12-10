@@ -26,6 +26,8 @@ const updatable = getPlatform().centerSidecar !== false;
 const updateActive = ref(false);
 /** The url of the center last seen connected: another center remounts the section (its confirm is closed). */
 const sectionKey = ref("");
+/** Bumped by the refresh button: the max parallel section reads again even when the center url is the same. */
+const refreshCount = ref(0);
 const updateWaiting = ref(false);
 function onUpdateState(s: { active: boolean; waiting: boolean }) {
   updateActive.value = s.active;
@@ -49,6 +51,7 @@ async function loadServers() {
 
 // `force`: the refresh button (not the open of the dialog).
 async function refresh(force = false) {
+  if (force) refreshCount.value++;
   loading.value = true;
   error.value = null;
   try {
@@ -161,7 +164,7 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } a
             <p v-if="!servers.length" class="text-cork-muted text-xs" data-testid="center-versions-none">server なし</p>
           </div>
 
-          <ServerMaxParallelSection :key="sectionKey" />
+          <ServerMaxParallelSection :key="`${sectionKey}#${refreshCount}`" />
         </template>
       </div>
     </template>

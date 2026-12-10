@@ -96,8 +96,22 @@ export class MockBantou {
   centerUpdateCalls: string[] = [];
   /** How long `centerUpdate` (the read) takes to answer. */
   centerUpdateReadDelayMs = 0;
-  /** Each server's max parallel (`serverMaxParallel`; each row has `brokerError`). */
+  /** Each server's max parallel (`serverMaxParallel.servers`). */
   serverMaxParallel: Record<string, unknown>[] = [];
+  /** `serverMaxParallel.brokerError` (the center could not ask the broker). */
+  serverMaxParallelBrokerError: string | null = null;
+  /** How long `serverMaxParallel` (the read) takes to answer. */
+  serverMaxParallelReadDelayMs = 0;
+  /** `serverMaxParallel` (the read) fails with this GraphQL error (not a schema rejection). */
+  serverMaxParallelReadError: string | null = null;
+  /** How many times `serverMaxParallel` was read. */
+  serverMaxParallelReads = 0;
+  /** Per server: how long `setServerMaxParallel` takes (over `serverMaxParallelSetDelayMs`). */
+  serverMaxParallelSetDelayByServer: Record<string, number> = {};
+  /** On a refusal (`serverMaxParallelRefusal`), the server's state now it answers (else the row's value as is). */
+  serverMaxParallelRefusalState: { setting: number | null; default: number; effective: number } | null = null;
+  /** `setServerMaxParallel` answers `ok: true` without `maxParallel`. */
+  serverMaxParallelOkWithoutValue = false;
   /** An older center: no `serverMaxParallel` / `setServerMaxParallel`. */
   serverMaxParallelUnsupported = false;
   /** `setServerMaxParallel` fails with this GraphQL error (the center refused: timeout, broker away…). */
@@ -612,18 +626,28 @@ export class MockBantou {
       case "ServerMaxParallel":
       case "SetServerMaxParallel": {
         if (this.serverMaxParallelUnsupported) throw new MockGqlError('Cannot query field "serverMaxParallel" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
-        if (op === "ServerMaxParallel") return { serverMaxParallel: structuredClone(this.serverMaxParallel) };
+        if (op === "ServerMaxParallel") {
+          this.serverMaxParallelReads++;
+          if (this.serverMaxParallelReadDelayMs > 0) await new Promise((r) => setTimeout(r, this.serverMaxParallelReadDelayMs));
+          if (this.serverMaxParallelReadError) throw new Error(this.serverMaxParallelReadError);
+          return { serverMaxParallel: { brokerError: this.serverMaxParallelBrokerError, servers: structuredClone(this.serverMaxParallel) } };
+        }
         const server = String(v.server);
         const maxParallel = (v.maxParallel ?? null) as number | null;
         this.serverMaxParallelSetArgs.push({ server, maxParallel });
-        if (this.serverMaxParallelSetDelayMs > 0) await new Promise((r) => setTimeout(r, this.serverMaxParallelSetDelayMs));
+        const delay = this.serverMaxParallelSetDelayByServer[server] ?? this.serverMaxParallelSetDelayMs;
+        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
         if (this.serverMaxParallelSetError) throw new Error(this.serverMaxParallelSetError);
         if (maxParallel !== null && (maxParallel < 1 || maxParallel > 32)) throw new Error("同時実行数は 1〜32 の整数");
         const row = this.serverMaxParallel.find((r) => r.name === server) as { connected: boolean; supported: boolean; maxParallel: { setting: number | null; default: number; effective: number } | null } | undefined;
         if (!row || !row.connected) throw new Error(`server ${server} につながっていない`);
         if (!row.supported || !row.maxParallel) throw new Error(`server ${server} は版が古く同時実行数を変えられない`);
-        if (this.serverMaxParallelRefusal) return { setServerMaxParallel: { server, ok: false, error: this.serverMaxParallelRefusal, maxParallel: null } };
+        if (this.serverMaxParallelRefusal) {
+          if (this.serverMaxParallelRefusalState) row.maxParallel = structuredClone(this.serverMaxParallelRefusalState);
+          return { setServerMaxParallel: { server, ok: false, error: this.serverMaxParallelRefusal, maxParallel: structuredClone(row.maxParallel) } };
+        }
         row.maxParallel = { ...row.maxParallel, setting: maxParallel, effective: maxParallel ?? row.maxParallel.default };
+        if (this.serverMaxParallelOkWithoutValue) return { setServerMaxParallel: { server, ok: true, error: null, maxParallel: null } };
         return { setServerMaxParallel: { server, ok: true, error: null, maxParallel: structuredClone(row.maxParallel) } };
       }
       case "CenterUpdate":

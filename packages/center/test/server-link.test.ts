@@ -397,11 +397,12 @@ test("2.4.0 読む口: 対応の server は maxParallel、古い server は supp
   assert.deepEqual(asked.sort(), [["id-new", "server-info"], ["id-old", "server-info"]]);
   client.inbound({ from_name: "new", text: infoReply("0.1.88", MP) });
   client.inbound({ from_name: "old", text: infoReply("0.1.87") });
-  const rows = await p;
-  assert.deepEqual(rows, [
-    { name: "gone", connected: false, supported: true, version: "0.1.80", maxParallel: { setting: 3, default: 6, effective: 3 }, brokerError: null },
-    { name: "new", connected: true, supported: true, version: "0.1.88", maxParallel: MP, brokerError: null },
-    { name: "old", connected: true, supported: false, version: "0.1.87", maxParallel: null, brokerError: null },
+  const list = await p;
+  assert.equal(list.brokerError, null);
+  assert.deepEqual(list.servers, [
+    { name: "gone", connected: false, supported: true, version: "0.1.80", maxParallel: { setting: 3, default: 6, effective: 3 } },
+    { name: "new", connected: true, supported: true, version: "0.1.88", maxParallel: MP },
+    { name: "old", connected: true, supported: false, version: "0.1.87", maxParallel: null },
   ]);
   await link.close();
 });
@@ -418,7 +419,7 @@ test("2.4.0 読む口: 毎回 server-info を取り直す（並べて）。答�
   const changed = { setting: 9, default: 6, effective: 9 };
   client.inbound({ from_name: "a", text: infoReply("0.1.88", changed) });
   // b は答えない → 控え
-  const rows = await p;
+  const rows = (await p).servers;
   assert.deepEqual(rows.map((r) => [r.name, r.maxParallel]), [["a", changed], ["b", MP]]);
   await link.listMaxParallel(20);
   assert.equal(client.sent.length, 4, "2 度目も聞き直す");
@@ -428,15 +429,22 @@ test("2.4.0 読む口: 毎回 server-info を取り直す（並べて）。答�
 test("2.4.0 読む口: 答えない server は時間切れで supported:false・maxParallel null", async () => {
   const { link } = setup([peer("mute")]);
   await link.connect();
-  assert.deepEqual(await link.listMaxParallel(20), [{ name: "mute", connected: true, supported: false, version: null, maxParallel: null, brokerError: null }]);
+  assert.deepEqual(await link.listMaxParallel(20), { brokerError: null, servers: [{ name: "mute", connected: true, supported: false, version: null, maxParallel: null }] });
   await link.close();
 });
 
-test("2.4.0 読む口: broker に聞けない時は投げず、控えを connected:false で返し brokerError に訳", async () => {
+test("2.4.0 読む口: broker に聞けない時は投げず、控えを connected:false で返し一覧の brokerError に訳", async () => {
   const { link, client } = setup(null);
   await link.connect();
   client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
-  assert.deepEqual(await link.listMaxParallel(20), [{ name: "srv", connected: false, supported: true, version: "0.1.88", maxParallel: MP, brokerError: "broker に聞けない: BROKER_UNSUPPORTED" }]);
+  assert.deepEqual(await link.listMaxParallel(20), { brokerError: "broker に聞けない: BROKER_UNSUPPORTED", servers: [{ name: "srv", connected: false, supported: true, version: "0.1.88", maxParallel: MP }] });
+  await link.close();
+});
+
+test("2.4.0 読む口: broker に聞けず控えも無い時も brokerError を返す（servers は空）", async () => {
+  const { link } = setup(null);
+  await link.connect();
+  assert.deepEqual(await link.listMaxParallel(20), { brokerError: "broker に聞けない: BROKER_UNSUPPORTED", servers: [] });
   await link.close();
 });
 
@@ -446,7 +454,7 @@ test("2.4.0 server-info: maxParallel の形が壊れていれば supported:false
   for (const [i, bad] of [{ setting: "4", default: 6, effective: 4 }, { setting: null, default: 6 }, 7, null].entries()) {
     client.inbound({ from_name: `bad${i}`, text: infoReply("0.1.88", bad) });
   }
-  const rows = await link.listMaxParallel(20);
+  const rows = (await link.listMaxParallel(20)).servers;
   assert.equal(rows.length, 4);
   for (const r of rows) {
     assert.equal(r.supported, false);

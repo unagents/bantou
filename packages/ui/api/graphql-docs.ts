@@ -131,5 +131,5 @@ export const M_START_CENTER_UPDATE = "mutation StartCenterUpdate($version: Strin
 
 // -- each server's max parallel (kept apart: an older center rejects these documents, and that must not touch the others) --
 const MAX_PARALLEL_FIELDS = "maxParallel { setting default effective }";
-export const Q_SERVER_MAX_PARALLEL = `query ServerMaxParallel { serverMaxParallel { name connected supported version brokerError ${MAX_PARALLEL_FIELDS} } }`;
+export const Q_SERVER_MAX_PARALLEL = `query ServerMaxParallel { serverMaxParallel { brokerError servers { name connected supported version ${MAX_PARALLEL_FIELDS} } } }`;
 export const M_SET_SERVER_MAX_PARALLEL = `mutation SetServerMaxParallel($server: String!, $maxParallel: Int) { setServerMaxParallel(server: $server, maxParallel: $maxParallel) { server ok error ${MAX_PARALLEL_FIELDS} } }`;

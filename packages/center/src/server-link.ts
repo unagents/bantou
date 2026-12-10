@@ -134,9 +134,9 @@ export interface ServerLink {
   /**
    * center が知っている server（broker に居る物と、server-info の控えの在る物）ごとの同時実行数。
    * つながっている server には毎回 server-info を送り（server ごとに並べて）、答えを timeoutMs（既定 5 秒）まで待つ。答えが来なければ控えを使う。
-   * 投げない（broker の一覧を取れなければ控えだけで、connected は false、brokerError に訳を入れる）。
+   * 投げない（broker の一覧を取れなければ控えだけで、connected は false、一覧の外の brokerError に訳を入れる。行が 0 でも brokerError は返る）。
    */
-  listMaxParallel(timeoutMs?: number): Promise<ServerMaxParallelEntry[]>;
+  listMaxParallel(timeoutMs?: number): Promise<ServerMaxParallelList>;
   /**
    * server の同時実行数を変える（protocol 2.4.0 max-parallel）。value は 1〜32 の整数か null（既定に戻す）。
    * 範囲外・つながっていない・broker に聞けない・対応していない（server-info に maxParallel が無い）server には送らずに投げる。控えに maxParallel が無ければ server-info を取り直してから判断する。
@@ -179,8 +179,12 @@ export interface ServerMaxParallelEntry {
   version: string | null;
   /** 未対応・未取得は null。 */
   maxParallel: MaxParallelState | null;
-  /** broker に一覧を聞けなかった時の訳（この時 connected は判断できず false）。聞けた時は null。 */
+}
+
+/** listMaxParallel の答え。brokerError = broker に一覧を聞けなかった時の訳（この時どの行も connected は判断できず false）。聞けた時は null。 */
+export interface ServerMaxParallelList {
   brokerError: string | null;
+  servers: ServerMaxParallelEntry[];
 }
 
 /** max-parallel の結果（server の答え）。ok:false は server が断った（error は server の文のまま、maxParallel は変わらない状態）。 */
@@ -554,15 +558,16 @@ export function createServerLink(opts: {
       const live = await connectedNames();
       const names = [...new Set([...(live.names ?? []), ...infos.keys()])].sort();
       const brokerError = live.error === null ? null : `broker に聞けない: ${live.error}`;
-      return Promise.all(
+      const servers = await Promise.all(
         names.map(async (n): Promise<ServerMaxParallelEntry> => {
           const connected = live.names?.has(n) ?? false;
           // つながっている server には毎回聞き直す（控えは古いかもしれない）。答えが無ければ控え
           const info = connected ? await infoOf(n, timeoutMs, true) : infos.get(n);
           const mp = info?.maxParallel ?? null;
-          return { name: n, connected, supported: mp !== null, version: info?.version ?? null, maxParallel: mp, brokerError };
+          return { name: n, connected, supported: mp !== null, version: info?.version ?? null, maxParallel: mp };
         }),
       );
+      return { brokerError, servers };
     },
     async setMaxParallel(server, value, timeoutMs = MAX_PARALLEL_REPLY_TIMEOUT_MS) {
       if (value !== null && !(Number.isInteger(value) && value >= MAX_PARALLEL_MIN && value <= MAX_PARALLEL_MAX)) {

@@ -83,6 +83,20 @@ test("graphql: setServerMaxParallel は maxParallel を省くと error（送ら�
   }
 });
 
+test("graphql: serverMaxParallel は { brokerError, servers } を返す（行が 0 でも brokerError が届く）", async () => {
+  const { h, url } = await boot({
+    link: { listMaxParallel: async () => ({ brokerError: "broker に聞けない: down", servers: [] }) },
+  });
+  try {
+    const r = (await (await gql(url, "{ serverMaxParallel { brokerError servers { name connected supported version maxParallel { setting default effective } } } }")).json()) as { data?: unknown };
+    assert.deepEqual(r.data, { serverMaxParallel: { brokerError: "broker に聞けない: down", servers: [] } });
+    const old = (await (await gql(url, "{ serverMaxParallel { servers { brokerError } } }")).json()) as { errors?: { message: string }[] };
+    assert.match(String(old.errors?.[0]?.message), /brokerError/, "行の型に brokerError は無い");
+  } finally {
+    await h.close();
+  }
+});
+
 test("graphql: token 無し・違う token は 401、token 付きは応答する", async () => {
   const { h, url } = await boot();
   try {

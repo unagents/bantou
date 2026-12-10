@@ -16,10 +16,17 @@ test("an integer 1–32 is sent as a number; blanks around it are dropped", () =
   assert.deepEqual(parseMaxParallel("06"), { value: 6 });
 });
 
+test("full-width digits are read as digits (NFKC)", () => {
+  assert.deepEqual(parseMaxParallel("１０"), { value: 10 });
+  assert.deepEqual(parseMaxParallel("\u3000３２\u3000"), { value: 32 });
+  assert.deepEqual(parseMaxParallel("\u3000"), { value: null });
+  assert.deepEqual(parseMaxParallel("３３"), { error: RANGE });
+});
+
 test("out of range stops with the reason", () => {
   for (const raw of ["0", "33", "100", "00"]) assert.deepEqual(parseMaxParallel(raw), { error: RANGE }, raw);
 });
 
-test("not an integer stops with the reason (sign, decimal, exponent, letters, full-width digits)", () => {
-  for (const raw of ["-1", "+3", "2.5", "1e1", "abc", "3a", "１０", "0x10"]) assert.deepEqual(parseMaxParallel(raw), { error: RANGE }, raw);
+test("not an integer stops with the reason (sign, decimal, exponent, letters, also full-width ones)", () => {
+  for (const raw of ["-1", "+3", "2.5", "1e1", "abc", "3a", "0x10", "－１", "２．５", "ａｂｃ"]) assert.deepEqual(parseMaxParallel(raw), { error: RANGE }, raw);
 });

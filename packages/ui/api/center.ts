@@ -146,14 +146,18 @@ export async function centerUpdateStart(version: string, host: string, acknowled
 export type ServerMaxParallelValue = { setting: number | null; default: number; effective: number };
 /**
  * One server of `serverMaxParallel`: `maxParallel` is null when the server is not connected or too old (`supported` false).
- * `brokerError` = the center could not ask the broker (why); then `connected` is false because it is unknown, not because the server is away.
  */
-export type ServerMaxParallel = { name: string; connected: boolean; supported: boolean; version: string | null; maxParallel: ServerMaxParallelValue | null; brokerError: string | null };
+export type ServerMaxParallel = { name: string; connected: boolean; supported: boolean; version: string | null; maxParallel: ServerMaxParallelValue | null };
+/**
+ * The answer of `serverMaxParallel`. `brokerError` = the center could not ask the broker (why); then every row's `connected` is false
+ * because it is unknown, not because the server is away. It comes even when `servers` is empty.
+ */
+export type ServerMaxParallelList = { brokerError: string | null; servers: ServerMaxParallel[] };
 export type SetServerMaxParallelResult = { server: string; ok: boolean; error: string | null; maxParallel: ServerMaxParallelValue | null };
 
 /** Each server's max parallel (`serverMaxParallel`). Throws a validation error from a center without it (see `isSchemaRejection`). */
-export async function serverMaxParallelList(): Promise<ServerMaxParallel[]> {
-  return (await graphql.request<{ serverMaxParallel: ServerMaxParallel[] }>(Q_SERVER_MAX_PARALLEL)).serverMaxParallel;
+export async function serverMaxParallelList(): Promise<ServerMaxParallelList> {
+  return (await graphql.request<{ serverMaxParallel: ServerMaxParallelList }>(Q_SERVER_MAX_PARALLEL)).serverMaxParallel;
 }
 
 /**
