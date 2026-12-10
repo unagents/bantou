@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, DEFAULT_MAX_PARALLEL, DEFAULT_SESSION, writeConfigMaxParallel } from "../../../../server/utils/bantou/config";
@@ -130,6 +130,39 @@ test("config: maxParallel の既定は 6（CPU 数に依らない）。置けば
   assert.equal(c.session.maxParallelSetting, 2);
   assert.equal((await load({ workspace: "/w", session: { maxParallel: 32 } })).session.maxParallel, 32);
   await assert.rejects(load({ workspace: "/w", session: { maxParallel: 33 } }), /session\.maxParallel/);
+});
+
+test("config: session.maxParallel は key が在れば null でも 1〜32 の整数でなければ error。key が無い時だけ既定", async () => {
+  await assert.rejects(load({ workspace: "/w", session: { maxParallel: null } }), /session\.maxParallel/);
+  await assert.rejects(load({ workspace: "/w", session: { maxParallel: 0 } }), /session\.maxParallel/);
+  await assert.rejects(load({ workspace: "/w", session: { maxParallel: 33 } }), /session\.maxParallel/);
+  const c = await load({ workspace: "/w", session: { timeoutMs: 5 } });
+  assert.equal(c.session.maxParallel, DEFAULT_MAX_PARALLEL);
+  assert.equal(c.session.maxParallelSetting, null);
+});
+
+test("config: writeConfigMaxParallel は config.json が symlink なら本体を書き換え、link は link のまま残す", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-config-test-"));
+  try {
+    const realDir = join(dir, "real");
+    await mkdir(realDir);
+    const target = join(realDir, "config.json");
+    await writeFile(target, JSON.stringify({ workspace: "/w", session: { maxParallel: 3 } }, null, 2) + "\n");
+    await chmod(target, 0o640);
+    const link = join(dir, "config.json");
+    await symlink(target, link);
+    await writeConfigMaxParallel(link, 9);
+    assert.ok((await lstat(link)).isSymbolicLink());
+    assert.equal(await readlink(link), target);
+    assert.equal(await readFile(target, "utf8"), JSON.stringify({ workspace: "/w", session: { maxParallel: 9 } }, null, 2) + "\n");
+    assert.equal((await stat(target)).mode & 0o777, 0o640);
+    assert.equal((await loadConfig(link)).session.maxParallel, 9);
+    // 一時の file は本体の dir に作り、残らない
+    assert.deepEqual(await readdir(realDir), ["config.json"]);
+    assert.deepEqual((await readdir(dir)).sort(), ["config.json", "real"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("config: writeConfigMaxParallel は session.maxParallel だけを変え、他の key・字下げ・権限を保つ。null で key を外す。範囲外は書かない", async () => {

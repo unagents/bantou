@@ -1,4 +1,4 @@
-import { chmod, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -290,7 +290,9 @@ function parseSession(v: unknown, path: string): SessionConfig {
   if (typeof capBashSandbox !== "boolean") {
     throw new Error(`config の session.capBashSandbox は真偽値: ${path}`);
   }
-  const maxParallel = v.maxParallel ?? DEFAULT_MAX_PARALLEL;
+  // key が在れば（null でも）1〜32 の整数でなければ error。key が無い時だけ既定
+  const hasMaxParallel = "maxParallel" in v;
+  const maxParallel = hasMaxParallel ? v.maxParallel : DEFAULT_MAX_PARALLEL;
   if (!isValidMaxParallel(maxParallel)) {
     throw new Error(`config の session.maxParallel は 1〜${MAX_PARALLEL_LIMIT} の整数（省略 = ${DEFAULT_MAX_PARALLEL}）: ${path}`);
   }
@@ -303,7 +305,7 @@ function parseSession(v: unknown, path: string): SessionConfig {
     extraArgs: parseStringList(v.extraArgs, "extraArgs", path),
     capBashSandbox,
     maxParallel,
-    maxParallelSetting: v.maxParallel === undefined ? null : maxParallel,
+    maxParallelSetting: hasMaxParallel ? maxParallel : null,
     env: parseEnv(v.env, path),
   };
 }
@@ -362,13 +364,15 @@ function detectIndent(raw: string): string | number {
 
 /**
  * config.json の session.maxParallel を書き換える（null は key を外す）。他の key・字下げ・末尾の改行・権限を保つ。
- * 同じ dir の一時の file に書いて rename する（途中で止まっても config.json は壊れない）。範囲外は書かずに投げる。
+ * 同じ dir の一時の file に書いて fsync し rename する（途中で止まっても config.json は壊れない）。symlink は本体を書き換え link は残す。範囲外は書かずに投げる。
  */
 export async function writeConfigMaxParallel(path: string, value: number | null): Promise<void> {
   if (value !== null && !isValidMaxParallel(value)) {
     throw new Error(`session.maxParallel は 1〜${MAX_PARALLEL_LIMIT} の整数か null: ${String(value)}`);
   }
-  const raw = await readFile(path, "utf8");
+  // symlink なら本体を書き換える（link は残す）
+  const target = await realpath(path);
+  const raw = await readFile(target, "utf8");
   const data: unknown = JSON.parse(raw);
   if (!isRecord(data)) throw new Error(`config が JSON の object でない: ${path}`);
   const session = data.session;
@@ -383,12 +387,18 @@ export async function writeConfigMaxParallel(path: string, value: number | null)
   }
   const indent = detectIndent(raw);
   const text = JSON.stringify(data, null, indent) + (raw.endsWith("\n") ? "\n" : "");
-  const mode = (await stat(path)).mode & 0o777;
-  const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(4).toString("hex")}.tmp`);
+  const mode = (await stat(target)).mode & 0o777;
+  const tmp = join(dirname(target), `.${basename(target)}.${randomBytes(4).toString("hex")}.tmp`);
   try {
-    await writeFile(tmp, text, { mode });
+    const fh = await open(tmp, "wx", mode);
+    try {
+      await fh.writeFile(text, "utf8");
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
     await chmod(tmp, mode);
-    await rename(tmp, path);
+    await rename(tmp, target);
   } catch (e) {
     await unlink(tmp).catch(() => {});
     throw e;

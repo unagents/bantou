@@ -79,6 +79,8 @@ npx bantou --config <path>
 | `extraMcp` | 任意 | `{}` | cap / worker に追加で載せる手元の stdio MCP の道具。`{ "<name>": { "command", "args", "env", "targets" } }`（下記「追加の MCP（extraMcp）」） |
 | `openspecUrl` | 任意 | なし | openspec-mcp の URL（query は付けない）。launch の schema が在る時、worker の mcp-config には `?schemaSource=<schema の url>` を足して渡す（openspec-mcp 10.0.0 の接続 URL 方式。`x-schema-discovery` の header は付けない）。無ければ openspec を足さない |
 
+center から `session.maxParallel` を変える時は、config.json の dir に server を動かす user が書ける必要がある（一時の file をそこに作って rename する。config.json が symlink なら本体の dir）。書き換えで保つ書式は字下げ（と末尾の改行）だけで、それ以外の空白や改行の位置は整え直される。
+
 - `broker` / `mcp` / `session` / `update` は省略可。書く場合はオブジェクト。
 - LAN に公開するには `broker.bind`（例 `0.0.0.0`）を明示する。その場合は `broker.token` の設定を推奨する。
 - 例: 204 の claudeAgent ユーザーは `"env": { "CLAUDE_CONFIG_DIR": "/home/vagrant/.claude-agent" }` を指定する。
