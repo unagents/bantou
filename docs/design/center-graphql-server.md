@@ -492,8 +492,8 @@ desktop は (a) を起動する前に、自分が決めた IP・port の状態�
 |---|---|---|
 | `remote_list` | `RemoteActivity.vue:23` | query `remotes` |
 | `worker_reply` | `RemoteActivity.vue:98` | 置き換えない。画面からの返答は無くす（決定 9） |
-| `server_list` | `CenterDialog.vue:62` | query `servers` |
-| `rc_list` | `CenterDialog.vue:61` | query `rcStatus` |
+| `server_list` | `CenterStatusPanel.vue:55` | query `servers` |
+| `rc_list` | `CenterStatusPanel.vue:80` | query `rcStatus` |
 | `rc_start` / `rc_stop`（`sessionRestart`） | `packages/ui/api/center.ts:118-121` | mutation `restartSession`（または 2 つの mutation） |
 | `center_settings_get` / `center_settings_update` | `packages/ui/api/center.ts:33-37` | query `centerSettings` / mutation `updateCenterSettings` |
 | `session_login` / `session_login_code` | `packages/ui/api/center.ts:103-110` | mutation `startSessionLogin` / `submitSessionLoginCode` |

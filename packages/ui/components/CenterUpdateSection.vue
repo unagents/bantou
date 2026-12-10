@@ -5,6 +5,8 @@ const props = defineProps<{
   /** Look for a newer version once when the section has read the state (the user opened it to update). An older center
    * (no update), a read that failed or a check already going on: nothing is asked. */
   checkOnOpen?: boolean;
+  /** Bumped to look for a newer version again while the section is shown (the menu / header "center を更新" with the dialog open). */
+  checkRequest?: number;
 }>();
 
 const { info, unsupported, error, busy, waiting, waitedTooLong, active, load, check, start } = useCenterUpdate();
@@ -34,8 +36,18 @@ onMounted(async () => {
   const ok = await load();
   if (gone) return;
   emit("opened");
+  loaded = ok;
   if (props.checkOnOpen && ok && !unsupported.value && controlsOf(info.value, busy.value).canCheck) void check();
 });
+let loaded = false;
+watch(
+  () => props.checkRequest,
+  async (n, o) => {
+    if (!n || n === o || gone) return;
+    if (!loaded) loaded = await load();
+    if (!gone && loaded && !unsupported.value && controlsOf(info.value, busy.value).canCheck) void check();
+  },
+);
 
 const controls = computed(() => controlsOf(info.value, busy.value));
 const outcome = computed(() => outcomeOf(info.value));

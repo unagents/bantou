@@ -8,6 +8,8 @@ const props = defineProps<{
   active: boolean;
   /** Look for a newer center once when the dialog opens (its update section, the first time it shows). */
   checkUpdateOnOpen?: boolean;
+  /** Bumped by the menu / header "center を更新" while the dialog is open: look for a newer center again. */
+  checkUpdateRequest?: number;
 }>();
 /** The check on open is still to be done: the section that shows first does it, later ones (another center) do not. */
 const checkPending = ref(!!props.checkUpdateOnOpen);
@@ -18,6 +20,13 @@ const servers = ref<CenterServer[]>([]);
 const serversError = ref<string | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(false);
+// A request while no update section is shown (not connected yet): the section that shows next checks on open.
+watch(
+  () => props.checkUpdateRequest,
+  (n, o) => {
+    if (n && n !== o && !updateSectionShown.value) checkPending.value = true;
+  },
+);
 
 // The web cannot start an update (no sidecar): the section is the desktop's.
 const updatable = getPlatform().centerSidecar !== false;
@@ -36,6 +45,7 @@ function onUpdateState(s: { active: boolean; waiting: boolean }) {
 }
 // The connection is read again when the drop is noticed and when the update ended (the section needs `connected` again to stay).
 watch([updateWaiting, updateActive], () => void refresh());
+const updateSectionShown = computed(() => updatable && !!(connection.value?.connected || (connection.value && updateActive.value)));
 
 const errorOf = (e: unknown) => String(e);
 
@@ -124,7 +134,7 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } a
       {{ error }}
     </p>
 
-    <CenterUpdateSection v-if="updatable && (connection?.connected || (connection && updateActive))" :key="sectionKey" :check-on-open="checkPending" @state="onUpdateState" @opened="checkPending = false" />
+    <CenterUpdateSection v-if="updatable && (connection?.connected || (connection && updateActive))" :key="sectionKey" :check-on-open="checkPending" :check-request="checkUpdateRequest" @state="onUpdateState" @opened="checkPending = false" />
 
     <template v-if="connection?.connected">
 

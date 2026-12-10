@@ -18,12 +18,15 @@ import {
 } from "../composables/guardrailSchemaSteps";
 
 // The guardrail schemas (OpenSpec) by name: open one from the list and edit its steps (items of `artifacts:`) one by one, or its YAML as text.
-// Same v-model as GuardrailSchemasField (GuardrailRow[]): nothing is saved here; the parent saves. Only artifacts / apply are written back into
+// Same v-model as the center's other guardrail settings (GuardrailRow[]): nothing is saved here; the parent saves. Only artifacts / apply are written back into
 // the YAML (comments, key order and the other keys stay). Steps logic: composables/guardrailSchemaSteps.ts.
 const rows = defineModel<GuardrailRow[]>({ required: true });
 const props = defineProps<{ idPrefix: string }>();
 
-const open = ref<number | null>(null);
+/** The open schema, by name (names are unique and not edited): a row replaced by the parent (a save that stopped half way, a
+ * read again) keeps the same schema open. */
+const open = ref<string | null>(null);
+const openIndex = computed(() => (open.value === null ? -1 : rows.value.findIndex((r) => r.name === open.value)));
 const textMode = ref(false);
 const newName = ref("");
 /** Why the last operation on the steps was not done (shown, the text left as it was). */
@@ -33,7 +36,7 @@ const stepKeys = ref<number[]>([]);
 let nextKey = 0;
 const freshKeys = (n: number) => Array.from({ length: n }, () => nextKey++);
 
-const row = computed(() => (open.value === null ? undefined : rows.value[open.value]));
+const row = computed(() => (openIndex.value < 0 ? undefined : rows.value[openIndex.value]));
 const read = computed(() => (row.value ? readSchemaSteps(row.value.schema) : undefined));
 const problems = computed(() => (read.value?.ok ? stepProblems(read.value.steps, read.value.apply) : []));
 const showText = computed(() => textMode.value || (read.value !== undefined && !read.value.ok));
@@ -58,8 +61,8 @@ function patch(i: number, p: Partial<GuardrailRow>) {
   rows.value = rows.value.map((r, k) => (k === i ? { ...r, ...p } : r));
 }
 function setSchema(f: (text: string) => string, keys?: (k: number[]) => number[]): boolean {
-  const i = open.value;
-  if (i === null || !rows.value[i]) return false;
+  const i = openIndex.value;
+  if (i < 0 || !rows.value[i]) return false;
   let next: string;
   try {
     next = f(rows.value[i].schema);
@@ -86,24 +89,23 @@ const addAt = () => setSchema((t) => addStep(t), (k) => [...k, nextKey++]);
 function addSchema() {
   if (newName.value === "" || newNameError.value) return;
   rows.value = [...rows.value, { name: newName.value, schema: "", templates: [], saved: false }];
-  open.value = rows.value.length - 1;
+  open.value = newName.value;
   newName.value = "";
 }
 function removeSchema(i: number) {
+  if (open.value === rows.value[i]?.name) open.value = null;
   rows.value = rows.value.filter((_, k) => k !== i);
-  if (open.value === i) open.value = null;
-  else if (open.value !== null && open.value > i) open.value--;
 }
 const patchStep = (j: number, p: Partial<SchemaStep>) => setSchema((t) => updateStep(t, j, p));
 const patchApply = (p: Partial<SchemaApply>) => setSchema((t) => updateApply(t, p));
 function addTemplate() {
-  if (open.value !== null) patch(open.value, { templates: [...row.value!.templates, { path: "", body: "" }] });
+  if (row.value) patch(openIndex.value, { templates: [...row.value!.templates, { path: "", body: "" }] });
 }
 function removeTemplate(j: number) {
-  if (open.value !== null) patch(open.value, { templates: row.value!.templates.filter((_, k) => k !== j) });
+  if (row.value) patch(openIndex.value, { templates: row.value!.templates.filter((_, k) => k !== j) });
 }
 function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
-  if (open.value !== null) patch(open.value, { templates: row.value!.templates.map((t, k) => (k === j ? { ...t, ...p } : t)) });
+  if (row.value) patch(openIndex.value, { templates: row.value!.templates.map((t, k) => (k === j ? { ...t, ...p } : t)) });
 }
 </script>
 
@@ -118,12 +120,12 @@ function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
       <li v-for="(r, i) in rows" :key="r.name + i" class="flex items-center gap-1" :data-testid="`${props.idPrefix}-row`">
         <UButton
           size="xs"
-          :variant="open === i ? 'solid' : 'outline'"
+          :variant="open === r.name ? 'solid' : 'outline'"
           color="neutral"
           class="font-mono"
           :label="r.name"
           :data-testid="`${props.idPrefix}-open`"
-          @click="open = open === i ? null : i"
+          @click="open = open === r.name ? null : r.name"
         />
         <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-trash-2" :aria-label="`${r.name} を削除`" :data-testid="`${props.idPrefix}-remove`" @click="removeSchema(i)" />
       </li>
@@ -160,7 +162,7 @@ function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
         class="w-full font-mono text-xs"
         placeholder="schema.yaml の中身（YAML）"
         :data-testid="`${props.idPrefix}-text`"
-        @update:model-value="patch(open!, { schema: String($event) })"
+        @update:model-value="patch(openIndex, { schema: String($event) })"
       />
       <template v-else-if="read && read.ok">
         <ul v-if="problems.length" class="text-xs text-amber-600" :data-testid="`${props.idPrefix}-problems`">

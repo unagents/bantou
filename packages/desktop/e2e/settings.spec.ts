@@ -296,9 +296,12 @@ test("center on shows this PC's token and snippets instead of IP, bearer and por
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
-  await openLocal(page);
+  // off: the center view has no 「この PC の center」 tab (nor any of its fields)
+  await page.getByTestId("open-center").click();
+  await expect(page.getByTestId("settings-dialog")).toHaveAttribute("data-view", "center");
+  await expect(page.getByTestId("settings-dialog").getByRole("tab", { name: "共通の設定", exact: true })).toBeVisible();
+  await expect(page.getByTestId("settings-dialog").getByRole("tab", { name: "この PC の center", exact: true })).toHaveCount(0);
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
-  await expect(page.getByTestId("center-local-off")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
 

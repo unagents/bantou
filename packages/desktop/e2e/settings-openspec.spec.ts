@@ -61,6 +61,22 @@ async function openOpenSpec(page: Page, settings: Record<string, unknown>) {
   return dlg;
 }
 
+/** The tabs' selected mark (UTabs' indicator) has the same box twice in a row, and it lies under the selected tab. */
+async function waitIndicatorStill(dlg: ReturnType<Page["getByTestId"]>) {
+  const indicator = dlg.getByTestId("center-tabs").locator('[data-slot="indicator"]');
+  const selected = dlg.getByRole("tab", { selected: true });
+  let last = "";
+  await expect
+    .poll(async () => {
+      const [i, t] = await Promise.all([indicator.boundingBox(), selected.boundingBox()]);
+      const now = JSON.stringify(i);
+      const still = now === last && !!i && !!t && Math.abs(i.x - t.x) < 2 && Math.abs(i.width - t.width) < 2;
+      last = now;
+      return still;
+    }, { intervals: [100] })
+    .toBe(true);
+}
+
 test.use({ seed: boardSeed });
 
 test.describe("OpenSpec tab: schema steps editor", () => {
@@ -135,6 +151,9 @@ test.describe("OpenSpec tab: schema steps editor", () => {
       const dlg = await openOpenSpec(page, {
         guardrailSchemas: { flow: { schema: SCHEMA, templates: { "proposal.md": "# P" } }, other: { schema: "name: other\n", templates: {} } },
       });
+      // the selected tab's mark slides into place: wait until the tab is selected and the mark stops moving
+      await expect(dlg.getByRole("tab", { name: "OpenSpec", exact: true })).toHaveAttribute("aria-selected", "true");
+      await waitIndicatorStill(dlg);
       await page.screenshot({ path: resolve(SHOT_DIR, `openspec-list-${width}.png`) });
       await dlg.getByTestId("center-guardrail-open").first().click();
       await expect(dlg.getByTestId("center-guardrail-step")).toHaveCount(2);
@@ -143,6 +162,30 @@ test.describe("OpenSpec tab: schema steps editor", () => {
       await page.screenshot({ path: resolve(SHOT_DIR, `openspec-steps-${width}.png`) });
     });
   }
+
+  test("a save that stops half way keeps the same schema open (by name, not by its place in the list)", async ({ page }) => {
+    const dlg = await openOpenSpec(page, {
+      guardrailSchemas: { flow: { schema: SCHEMA, templates: {} }, other: { schema: "name: other\n", templates: {} } },
+    });
+    await dlg.getByTestId("center-guardrail-open").nth(1).click();
+    await dlg.getByTestId("center-guardrail-mode").click();
+    await dlg.getByTestId("center-guardrail-text").fill("name: other\nversion: 2\n");
+    // this PC's center fails to save after the common settings were saved: the dialog stays, its rows read again
+    await dlg.getByRole("tab", { name: "この PC の center", exact: true }).click();
+    await dlg.getByTestId("center-port").fill("7920");
+    await mock(page, (m) => {
+      (m as unknown as { centerSetSettingsError: string }).centerSetSettingsError = "書けない";
+    });
+    await dlg.getByTestId("settings-save").click();
+    await expect(dlg.getByTestId("settings-error")).toContainText("共通の設定は保存済み");
+    expect(await updates(page)).toHaveLength(1);
+    // the mock keeps only the sent schemas: "other" is the first row now, and it is still the open one
+    await dlg.getByRole("tab", { name: "OpenSpec", exact: true }).click();
+    await expect(dlg.getByTestId("center-guardrail-open")).toHaveText(["other"]);
+    await expect(dlg.getByTestId("center-guardrail-editor")).toBeVisible();
+    await expect(dlg.getByTestId("center-guardrail-editor")).toContainText("other");
+    await expect(dlg.getByTestId("center-guardrail-text")).toHaveValue("name: other\nversion: 2\n");
+  });
 
   test("unreadable YAML opens as text; steps view is not offered", async ({ page }) => {
     const dlg = await openOpenSpec(page, { guardrailSchemas: { broken: { schema: "artifacts: [\n  - id: a\n", templates: {} } } });

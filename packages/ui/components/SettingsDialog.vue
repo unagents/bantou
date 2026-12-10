@@ -30,8 +30,10 @@ const props = withDefaults(
     view?: "connect" | "center";
     /** center view: look for a newer center once when it opens (the header's "center を更新"; it opens on 状態). */
     checkUpdateOnOpen?: boolean;
+    /** center view: bumped by the menu / header "center を更新" while it is open: back to 状態 and look for a newer center again. */
+    checkUpdateRequest?: number;
   }>(),
-  { view: "connect", checkUpdateOnOpen: false },
+  { view: "connect", checkUpdateOnOpen: false, checkUpdateRequest: 0 },
 );
 const centerView = computed(() => props.view === "center");
 const toast = useToast();
@@ -96,7 +98,8 @@ async function load() {
   // Web mode never calls the sidecar commands, a failed read included.
   if (webMode) return;
   ipChoice.value = null;
-  await Promise.all([refreshStatus(), loadLocalIps(), loadIpStatus(), loadCommon(), remoteOnly.value && settings.value?.server ? refreshConnection() : Promise.resolve()]);
+  // The center-wide settings are only shown (and saved) by the center view: the connect view does not read them.
+  await Promise.all([refreshStatus(), loadLocalIps(), loadIpStatus(), centerView.value ? loadCommon() : Promise.resolve(), remoteOnly.value && settings.value?.server ? refreshConnection() : Promise.resolve()]);
 }
 
 // Center-wide settings (instructions, reference folders): kept by the connected center (own sidecar or a saved
@@ -126,6 +129,7 @@ const commonProblem = computed(() => draftError(common.value) ?? guardrailDraftE
 // The agents besides claude: which common settings do not reach their sessions (a short note beside the item).
 const agentNotes = ref<ReturnType<typeof commonNotes> | null>(null);
 onMounted(async () => {
+  if (!centerView.value) return;
   try {
     agentNotes.value = commonNotes(await fetchAgents());
   } catch {
@@ -364,6 +368,9 @@ const tabDirty = computed<Record<CenterTab, boolean>>(() => ({
   common: commonTabDirty.value,
   openspec: openspecTabDirty.value,
 }));
+// "この PC の center" only while this PC's center is used (settings.enabled); without it the tab goes (and, if it was
+// open, the view goes back to 状態).
+const localTabVisible = computed(() => !!settings.value?.enabled);
 const tabItems = computed(() =>
   (
     [
@@ -372,12 +379,27 @@ const tabItems = computed(() =>
       { value: "common", label: "共通の設定" },
       { value: "openspec", label: "OpenSpec" },
     ] as const
-  ).map((t) => ({ ...t })),
+  )
+    .filter((t) => t.value !== "local" || localTabVisible.value)
+    .map((t) => ({ ...t })),
+);
+watch(localTabVisible, (v) => {
+  if (!v && tab.value === "local") tab.value = "status";
+});
+// The menu / header "center を更新" while the center view is open: it goes to 状態 (where the update section is).
+// The check itself is CenterStatusPanel's (`checkUpdateRequest`).
+watch(
+  () => props.checkUpdateRequest,
+  (n, o) => {
+    if (centerView.value && n && n !== o) tab.value = "status";
+  },
 );
 // The tab that holds what stops (or failed) the save: the save switches to it so the error is seen next to its field.
 const commonTabOfError = (): CenterTab => (openspecTabDirty.value && !commonTabDirty.value ? "openspec" : "common");
+// The server's port is the connect view's field: the center view cannot show it, so it names where to fix it.
+const SERVER_PORT_FIX = "server の port が正しくない（1〜65535）。header の「接続」の画面で server の port を直してから保存する";
 function problemTab(): CenterTab | null {
-  if (portError.value || tokenError.value) return "local";
+  if (portError.value || tokenError.value) return localTabVisible.value ? "local" : null;
   if (draftError(common.value)) return "common";
   if (guardrailDraftError(guardrail.value)) return "openspec";
   return null;
@@ -387,6 +409,10 @@ function onSave() {
     const t = problemTab();
     if (t) {
       tab.value = t;
+      return;
+    }
+    if (serverPortError.value) {
+      error.value = SERVER_PORT_FIX;
       return;
     }
   }
@@ -400,7 +426,9 @@ function onSave() {
 // and the error says which part failed. The dialog closes only when everything changed was saved.
 async function save() {
   if (!settings.value || saving.value || !anyDirty.value) return;
-  if (portError.value || tokenError.value || serverPortError.value || commonProblem.value) return;
+  if (serverPortError.value) return;
+  // The connect view shows only the server's fields; the rest is the center view's.
+  if (centerView.value && (portError.value || tokenError.value || commonProblem.value)) return;
   saving.value = true;
   error.value = null;
   commonError.value = null;
@@ -601,7 +629,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           icon="i-lucide-save"
           label="保存"
           :loading="saving"
-          :disabled="!!portError || !!tokenError || !!serverPortError || !!commonProblem || !anyDirty"
+          :disabled="!!serverPortError || !anyDirty"
           data-testid="settings-save"
           @click="save"
         />
@@ -629,7 +657,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </template>
         </UTabs>
         <div v-show="tab === 'status'" class="flex flex-col gap-4" data-testid="center-tab-panel-status">
-          <CenterStatusPanel :active="open" :check-update-on-open="checkUpdateOnOpen" />
+          <CenterStatusPanel :active="open" :check-update-on-open="checkUpdateOnOpen" :check-update-request="checkUpdateRequest" />
           <div v-if="settings.enabled" class="border-cork-border flex flex-col gap-2 border-t pt-3" data-testid="center-status-section">
             <div class="flex items-center gap-2">
               <span class="text-sm font-medium">状態</span>
@@ -794,9 +822,6 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </UFormField>
           </fieldset>
           </div>
-          <p v-if="!settings.enabled" class="text-cork-muted text-xs" data-testid="center-local-off">
-            この PC の center は使っていない（header の「接続」で「center を起動する」を ON にすると使える）
-          </p>
         </div>
         <section v-show="tab === 'common'" class="flex flex-col gap-2" data-testid="center-common-section">
           <p class="text-cork-muted text-xs">

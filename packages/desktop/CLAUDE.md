@@ -49,7 +49,7 @@ env（`playwright.config.ts`）:
 ## center sidecar
 
 - `bun run build:sidecar` は `tauri dev` / `cargo` の前に必須。universal mac ビルドは両 darwin triple（`--target`）が要る。`tauri build` は `beforeBuildCommand` で実行する。
-- 設定は設定ダイアログ（ヘッダーの歯車）。`settings.json` の `center` キーに保存し、`~/.local/share/bantou/center.json` を書き出す。項目は README 参照。
+- 設定は header の「接続」（この PC の center の ON/OFF と、server の center への接続）と「center」（状態・この PC の center・共通の設定・OpenSpec のタブ）。`settings.json` の `center` キーに保存し、`~/.local/share/bantou/center.json` を書き出す。項目は README 参照。
 - center が常駐の server（`bantou-center.app`）の時は、`center.server`（IP。port は変えた時だけ）でつなぐ。center が渡した鍵は `settings.json` の `centerKeys`（平文。鍵を返す command は無い）。手順と移行は `docs/ops/center-server.md`。
 
 ## Release / deploy

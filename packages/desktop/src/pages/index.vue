@@ -67,11 +67,11 @@ onMounted(async () => {
   }
 });
 
-// Menu "center を更新..." (emitted to the focused window only): opens the center dialog, which holds the update section.
+// Menu "center を更新..." (emitted to the focused window only): the same as the header's "center を更新" (状態, and a check).
 let offCenterUpdate: (() => void) | null = null;
 let centerUpdateGone = false;
 onMounted(async () => {
-  const off = await getPlatform().currentWindow().listen(OPEN_CENTER_UPDATE_EVENT, () => openCenter());
+  const off = await getPlatform().currentWindow().listen(OPEN_CENTER_UPDATE_EVENT, () => openCenterUpdate());
   if (centerUpdateGone) off();
   else offCenterUpdate = off;
 });
@@ -143,10 +143,16 @@ onBeforeUnmount(() => {
   for (const off of offHostEvents.splice(0)) off();
 });
 
-// The header's "center を更新" also looks for a newer version once (the user asked by pressing it): the dialog is told to
-// (`checkUpdateOnOpen`). The other ways in (the server icon, the menu) only open the dialog.
+// The header's and the menu's "center を更新" also look for a newer version once (the user asked for it): the dialog is told
+// to (`checkUpdateOnOpen`). When the center dialog is already open, it goes to 状態 and checks again (`checkUpdateRequest`).
+// The other way in (the server icon) only opens the dialog.
 const centerCheckOnOpen = ref(false);
+const centerCheckRequest = ref(0);
 function openCenterUpdate() {
+  if (centerOpen.value) {
+    centerCheckRequest.value++;
+    return;
+  }
   centerCheckOnOpen.value = true;
   centerOpen.value = true;
 }
@@ -496,7 +502,7 @@ watch(modalOpen, (v) => {
       @done="onLoggedIn"
     />
     <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />
-    <SettingsDialog v-if="centerOpen" v-model:open="centerOpen" view="center" :check-update-on-open="centerCheckOnOpen" />
+    <SettingsDialog v-if="centerOpen" v-model:open="centerOpen" view="center" :check-update-on-open="centerCheckOnOpen" :check-update-request="centerCheckRequest" />
     <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
   </div>
 </template>
