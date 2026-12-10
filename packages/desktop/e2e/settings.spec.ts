@@ -1,29 +1,53 @@
+import type { Page } from "@playwright/test";
+
 import { expect, test } from "./fixtures";
 
-test("the settings dialog saves the center port and shows it again", async ({ page }) => {
+// the fields of this PC's center are in the center view's "この PC の center" tab (shown only while the center is on)
+async function openLocal(page: Page) {
+  await page.getByTestId("open-center").click();
+  const dlg = page.getByTestId("settings-dialog");
+  await expect(dlg).toHaveAttribute("data-view", "center");
+  await dlg.getByRole("tab", { name: "この PC の center", exact: true }).click();
+  await expect(dlg.getByTestId("center-tab-panel-local")).toBeVisible();
+  return dlg;
+}
+
+// turn this PC's center on in 接続 and save (the center view has no toggle)
+async function enableCenter(page: Page) {
   await page.goto("/");
   await page.getByTestId("open-settings").click();
-  const dialog = page.getByTestId("settings-dialog");
-  await expect(dialog).toBeVisible();
-  await expect(page.getByTestId("center-state")).toHaveText("stopped");
-  // the port belongs to the center section, which shows only while the center is on
   await page.getByTestId("center-enabled").click();
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByText("設定を保存した", { exact: true }).first()).toBeVisible();
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+}
+
+// the center is already on in the backend (saved before this run)
+const setEnabled = (page: Page) =>
+  page.evaluate(() => {
+    (window as unknown as { __BANTOU_MOCK__: { center: { enabled: boolean } } }).__BANTOU_MOCK__.center.enabled = true;
+  });
+
+test("the settings dialog saves the center port and shows it again", async ({ page }) => {
+  // the port belongs to this PC's center tab, which shows its fields only while the center is on
+  await enableCenter(page);
+  const dialog = await openLocal(page);
   await expect(page.getByTestId("center-port")).toHaveValue("7910");
 
   await page.getByTestId("center-port").fill("7920");
   await page.getByTestId("settings-save").click();
-  await expect(page.getByText("設定を保存した", { exact: true })).toBeVisible();
+  await expect(page.getByText("設定を保存した", { exact: true }).first()).toBeVisible(); // the toast of the save in enableCenter may still be up
   // saving closes the dialog
   await expect(dialog).toBeHidden();
 
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   await expect(page.getByTestId("center-port")).toHaveValue("7920");
 });
 
 test("the workspace has a folder dialog button: the picked folder goes into the field (cancel keeps it)", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click();
+  await setEnabled(page);
+  await openLocal(page);
   await expect(page.getByTestId("center-workspace")).toHaveValue("~/.bantou");
   await page.evaluate(() => {
     (window as unknown as { __BANTOU_MOCK__: { pickedDirectory: string | null } }).__BANTOU_MOCK__.pickedDirectory = null;
@@ -41,14 +65,14 @@ test("the workspace has a folder dialog button: the picked folder goes into the 
   await expect(page.getByTestId("settings-save")).toBeEnabled();
   await page.getByTestId("settings-save").click();
   await expect(page.getByText("設定を保存した", { exact: true })).toBeVisible();
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   await expect(page.getByTestId("center-workspace")).toHaveValue("/Users/me/work");
 });
 
 test("the workspace falls back to a text input when the folder dialog fails (value kept, typed value saved)", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click();
+  await setEnabled(page);
+  await openLocal(page);
   const ws = page.getByTestId("center-workspace");
   await expect(ws).toHaveValue("~/.bantou");
   await expect(ws).toHaveAttribute("readonly", "");
@@ -64,23 +88,31 @@ test("the workspace falls back to a text input when the folder dialog fails (val
   await expect(page.getByTestId("settings-save")).toBeEnabled();
   await page.getByTestId("settings-save").click();
   await expect(page.getByText("設定を保存した", { exact: true })).toBeVisible();
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   await expect(page.getByTestId("center-workspace")).toHaveValue("/typed/ws");
 });
 
 test("save is disabled until something changes, and a change back to the loaded value disables it again", async ({ page }) => {
   await page.goto("/");
+  // 接続: the toggle
   await page.getByTestId("open-settings").click();
   const save = page.getByTestId("settings-save");
-  await expect(page.getByTestId("center-state")).toHaveText("stopped");
+  await expect(page.getByTestId("center-enabled")).toBeVisible();
   await expect(save).toBeDisabled();
-
   await page.getByTestId("center-enabled").click();
   await expect(save).toBeEnabled();
+  await page.getByTestId("center-enabled").click();
+  await expect(save).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+
+  // the center view: the port
+  await setEnabled(page);
+  await openLocal(page);
+  await expect(save).toBeDisabled();
   await page.getByTestId("center-port").fill("7920");
   await expect(save).toBeEnabled();
   await page.getByTestId("center-port").fill("7910");
-  await page.getByTestId("center-enabled").click();
   await expect(save).toBeDisabled();
 });
 
@@ -91,7 +123,7 @@ test("regenerating the token is not a change; a new IP from the banner is", asyn
     m.center.enabled = true;
     m.center.bind = "192.168.1.50";
   });
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   const save = page.getByTestId("settings-save");
   await expect(save).toBeDisabled();
 
@@ -117,10 +149,13 @@ test("a failed save keeps the dialog open and shows the error", async ({ page })
 
 test("regenerating the token changes the token field and the connection snippets", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   // the token section shows only while the center is enabled
   await expect(page.getByTestId("center-mcp-section")).toBeHidden();
-  await page.getByTestId("center-enabled").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  await setEnabled(page);
+  await openLocal(page);
   const token = page.getByTestId("center-token");
   const snippet = page.getByTestId("center-snippet");
   await expect(token).toHaveValue("mock-token-000000000000000000000001");
@@ -204,8 +239,8 @@ test("the saved connection target (remote) shows with a clear button only when t
 
 test("one IP choice is the host of the connection snippets (the center listens on all addresses)", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click();
+  await setEnabled(page);
+  await openLocal(page);
   const bind = page.getByTestId("center-bind");
   const snippet = page.getByTestId("center-snippet");
 
@@ -245,29 +280,46 @@ test("one IP choice is the host of the connection snippets (the center listens o
   const saved = await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: { center: { bind: string } } }).__BANTOU_MOCK__.center.bind);
   expect(saved).toBe("100.64.0.9");
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   await expect(page.getByTestId("center-bind")).toContainText("100.64.0.9");
   await expect(snippet).toContainText("http://100.64.0.9:7910/mcp");
 });
 
 test("center on shows this PC's token and snippets instead of IP, bearer and port, off the reverse", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("open-settings").click();
   const own = ["center-own-section", "center-token", "center-snippet", "center-bind"];
   const remote = ["center-remote-section", "center-server-host", "center-server-token", "center-server-port"];
 
-  // OFF: only IP, bearer and port
+  // OFF: 接続 has only IP, bearer and port; this PC's tab has none of its fields
+  await page.getByTestId("open-settings").click();
   for (const id of remote) await expect(page.getByTestId(id)).toBeVisible();
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  await openLocal(page);
+  for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
+  await expect(page.getByTestId("center-local-off")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
 
-  // ON: this PC's token and snippets, no connection fields
+  // ON: no connection fields in 接続; this PC's token and snippets in its tab
+  await page.getByTestId("open-settings").click();
   await page.getByTestId("center-enabled").click();
-  for (const id of own) await expect(page.getByTestId(id).first()).toBeVisible();
   for (const id of remote) await expect(page.getByTestId(id)).toHaveCount(0);
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  await openLocal(page);
+  for (const id of own) await expect(page.getByTestId(id).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
 
   // OFF again: back to IP, bearer and port
+  await page.getByTestId("open-settings").click();
   await page.getByTestId("center-enabled").click();
   for (const id of remote) await expect(page.getByTestId(id)).toBeVisible();
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  await openLocal(page);
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
@@ -283,7 +335,6 @@ test("center off hides this host's center settings, keeps IP, bearer and port, a
       workspace: "/work/saved",
     });
   });
-  await page.getByTestId("open-settings").click();
   const own = [
     "center-own-section",
     "center-port",
@@ -293,27 +344,51 @@ test("center off hides this host's center settings, keeps IP, bearer and port, a
     "center-token",
     "center-snippet",
   ];
+  const toggleAndSave = async () => {
+    await page.getByTestId("open-settings").click();
+    await page.getByTestId("center-enabled").click();
+    await page.getByTestId("settings-save").click();
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  };
+  const close = async () => {
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  };
 
   // OFF: only the toggle for this host's center, plus IP, bearer and port
+  await page.getByTestId("open-settings").click();
   await expect(page.getByTestId("center-enabled")).toBeVisible();
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("center-remote-section")).toBeVisible();
   await expect(page.getByTestId("center-server-host")).toBeVisible();
+  await close();
+  await openLocal(page);
+  for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
+  await close();
 
   // ON: everything shows, with the saved values (IP, bearer and port give way)
-  await page.getByTestId("center-enabled").click();
+  await toggleAndSave();
+  await openLocal(page);
   for (const id of own) await expect(page.getByTestId(id).first()).toBeVisible();
-  await expect(page.getByTestId("center-remote-section")).toHaveCount(0);
   await expect(page.getByTestId("center-port")).toHaveValue("7955");
   await expect(page.getByTestId("center-bind")).toContainText("100.64.0.9");
   await expect(page.getByTestId("center-claude-path")).toHaveValue("/opt/claude");
   await expect(page.getByTestId("center-workspace")).toHaveValue("/work/saved");
+  await close();
+  await page.getByTestId("open-settings").click();
+  await expect(page.getByTestId("center-remote-section")).toHaveCount(0);
+  await close();
 
   // OFF again and ON again: nothing was reset
-  await page.getByTestId("center-enabled").click();
+  await toggleAndSave();
+  await openLocal(page);
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
+  await close();
+  await page.getByTestId("open-settings").click();
   await expect(page.getByTestId("center-remote-section")).toBeVisible();
-  await page.getByTestId("center-enabled").click();
+  await close();
+  await toggleAndSave();
+  await openLocal(page);
   await expect(page.getByTestId("center-port")).toHaveValue("7955");
   await expect(page.getByTestId("center-workspace")).toHaveValue("/work/saved");
 });
@@ -325,8 +400,8 @@ test("nothing saved and no external IP: the default is 127.0.0.1, which stays se
   await page.evaluate(() => {
     (window as unknown as MockHandle).__BANTOU_MOCK__.localIps = ["127.0.0.1", "fd7a::5"];
   });
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click();
+  await setEnabled(page);
+  await openLocal(page);
   await expect(page.getByTestId("center-bind")).toContainText("127.0.0.1");
   await expect(page.getByTestId("center-snippet")).toContainText("http://127.0.0.1:7910/mcp");
   await expect(page.getByTestId("center-ip-banner")).toHaveCount(0);
@@ -338,8 +413,8 @@ test("a saved IP that is still on this machine shows no banner", async ({ page }
     const m = (window as unknown as MockHandle).__BANTOU_MOCK__;
     m.center.bind = "100.64.0.9";
   });
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click();
+  await setEnabled(page);
+  await openLocal(page);
   await expect(page.getByTestId("center-bind")).toContainText("100.64.0.9");
   await expect(page.getByTestId("center-ip-banner")).toHaveCount(0);
 });
@@ -350,8 +425,8 @@ async function openWithVanishedIp(page: import("@playwright/test").Page) {
   await page.evaluate(() => {
     (window as unknown as MockHandle).__BANTOU_MOCK__.center.bind = "192.168.1.50";
   });
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click();
+  await setEnabled(page);
+  await openLocal(page);
 }
 
 test("a vanished saved IP is reported with the current candidates, and nothing changes until chosen", async ({ page }) => {
@@ -375,7 +450,7 @@ test("choosing 'keep the same IP' keeps the saved IP and is not a change", async
     m.center.bind = "192.168.1.50";
     (m.center as unknown as { enabled: boolean }).enabled = true;
   });
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   await expect(page.getByTestId("center-ip-banner")).toBeVisible();
   await expect(page.getByTestId("settings-save")).toBeDisabled();
   await page.getByTestId("center-ip-keep").click();
@@ -404,7 +479,7 @@ test("choosing 'a new IP' switches to the first external IP, saves it and update
   await page.evaluate(() => {
     (window as unknown as MockHandle).__BANTOU_MOCK__.center.bind = "192.168.1.50";
   });
-  await page.getByTestId("open-settings").click();
+  await openLocal(page);
   await expect(page.getByTestId("center-ip-banner")).toBeVisible();
   await page.getByTestId("center-ip-new-select").click();
   await page.getByRole("option", { name: "100.64.0.9" }).click();
@@ -418,8 +493,8 @@ test("a center that could not listen shows the same IP banner", async ({ page })
     m.center.bind = "192.168.1.204";
     m.centerBindFailed = true;
   });
-  await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click();
+  await setEnabled(page);
+  await openLocal(page);
   await expect(page.getByTestId("center-ip-banner")).toBeVisible();
   await expect(page.getByTestId("center-ip-banner-bind-failed")).toBeVisible();
   await expect(page.getByTestId("center-ip-banner-missing")).toHaveCount(0);
