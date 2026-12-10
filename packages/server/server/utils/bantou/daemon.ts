@@ -235,7 +235,7 @@ export interface DaemonDeps {
   /** 最新版の見方（テストで差し替える。既定は npx）。 */
   fetchLatest?: SelfUpdaterDeps["fetchLatest"];
   /** 起動の時の、前の実行の worker の止め方（テストで差し替える）。 */
-  killLeftover?: (pid: number, started: string | undefined) => Promise<KillResult>;
+  killLeftover?: (pid: number, started: string | undefined, workerId: string) => Promise<KillResult>;
   /** 起動の時に cap へ送れなかった知らせの送り直しの間隔（ms。テストで差し替える）。 */
   noticeRetryMs?: number;
 }
@@ -377,12 +377,17 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   for (const r of leftover) {
     // 前の実行の worker がまだ居れば止める（結果を返す job が無いので、生かしておかない）。起動時刻が一致した時だけ kill する
     let maybeLeft = false;
+    let maybeOrphan = false;
     let orphan = false;
     let stuck = false;
     // 頭（pid）が居なくても group の残り（前の worker の子）が居れば止める
     if (r.pid !== undefined && (processAlive(r.pid, r.pid_started) || orphanGroupAlive(r.pid))) {
       log(`前の実行の worker の process がまだ居るので止める: parent_id=${r.parent_id} worker_id=${r.worker_id} pid=${r.pid}`);
-      const result = await (deps.killLeftover ?? ((pid, started) => killWorkerGroup(pid, started, STOP_GRACE_MS, log)))(r.pid, r.pid_started);
+      const result = await (deps.killLeftover ?? ((pid, started, workerId) => killWorkerGroup(pid, started, STOP_GRACE_MS, log, undefined, undefined, { workerId })))(
+        r.pid,
+        r.pid_started,
+        r.worker_id,
+      );
       if (result === "orphan") {
         orphan = true;
         log(`前の実行の worker の子の process が残っていたので止めた: worker_id=${r.worker_id} pid=${r.pid}`);
@@ -390,6 +395,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       if (result === "stuck") {
         stuck = true;
         log(`前の実行の worker の process を止められない: worker_id=${r.worker_id} pid=${r.pid}`);
+      }
+      if (result === "orphan_unverified") {
+        maybeOrphan = true;
+        log(`前の実行の worker の頭は居ないが group が居る。前の worker の物と確かめられないので止めない（残っているかもしれない）: worker_id=${r.worker_id} pid=${r.pid}`);
       }
       if (result === "unverified") {
         maybeLeft = true;
@@ -402,6 +411,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     const extra = [
       ...(orphan ? [`前の worker の子の process（group=${r.pid}）が残っていたので止めた`] : []),
       ...(stuck ? [`前の worker の process（pid=${r.pid}）が残っている（止められなかった）`] : []),
+      ...(maybeOrphan ? [`前の worker の子の process（group=${r.pid}）が残っているかもしれない（確かめられないので止めていない）`] : []),
       ...(maybeLeft ? [`前の worker の process（pid=${r.pid}）が残っているかもしれない（起動時刻を確かめられないので止めていない）`] : []),
       ...(reply !== undefined ? [`待っていた返答（reply）は起こさなかった: ${reply}`] : []),
     ];

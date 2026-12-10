@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPendingPersister, takePending, PENDING_FILE } from "../../../../server/utils/bantou/pending";
 import { spawn } from "node:child_process";
-import { createRunningBook, groupAlive, killWorkerGroup, orphanGroupAlive, processAlive, processStartTime, readRunning, RUNNING_FILE } from "../../../../server/utils/bantou/running";
+import { createRunningBook, groupAlive, killWorkerGroup, orphanGroupAlive, orphanGroupVerified, processAlive, processStartTime, readRunning, RUNNING_FILE, WORKER_MARK_ENV, type ProcReader } from "../../../../server/utils/bantou/running";
 import { createNoticeBox, NOTICES_FILE } from "../../../../server/utils/bantou/notices";
 import { workerDir } from "../../../../server/utils/bantou/paths";
 import type { Job } from "../../../../server/utils/bantou/queue";
@@ -240,7 +240,8 @@ test("running: killWorkerGroup は頭が既に居なくても group の残り（
   // 頭が SIGTERM を無視する子を同じ group に起こし、その pid を書いてから自分で終わる。test が自分で起こす process だけを止める
   const childCode = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
   const headCode = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: "ignore", detached: false }); c.unref(); process.stdout.write(String(c.pid) + "\\n"); setTimeout(() => process.exit(0), 300)`;
-  const head = spawn(process.execPath, ["-e", headCode], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  // 子は server が worker に付ける印を環境に持つ（頭から受け継ぐ）
+  const head = spawn(process.execPath, ["-e", headCode], { detached: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, [WORKER_MARK_ENV]: "w-orphan-test" } });
   const pgid = head.pid!;
   try {
     const started = processStartTime(pgid);
@@ -257,8 +258,18 @@ test("running: killWorkerGroup は頭が既に居なくても group の残り（
     await new Promise((r) => setTimeout(r, 100));
     assert.equal(processAlive(pgid, started), false, "頭は居ない");
     assert.equal(orphanGroupAlive(pgid), true, "group の残りは居る");
+    if (process.platform !== "linux") {
+      // 確かめる手段が無い所では止めない
+      assert.equal(await killWorkerGroup(pgid, started, 300, () => {}, undefined, undefined, { workerId: "w-orphan-test" }), "orphan_unverified");
+      return;
+    }
+    assert.equal(orphanGroupVerified(pgid, started, "w-orphan-test"), true);
+    // 印の worker の id が違えば・worker の id が無ければ止めない
+    assert.equal(await killWorkerGroup(pgid, started, 300, () => {}, undefined, undefined, { workerId: "w-other" }), "orphan_unverified");
+    assert.equal(await killWorkerGroup(pgid, started, 300), "orphan_unverified");
+    assert.doesNotThrow(() => process.kill(sub, 0), "確かめられない時は止めていない");
     const logs: string[] = [];
-    assert.equal(await killWorkerGroup(pgid, started, 300, (m) => void logs.push(m)), "orphan");
+    assert.equal(await killWorkerGroup(pgid, started, 300, (m) => void logs.push(m), undefined, undefined, { workerId: "w-orphan-test" }), "orphan");
     assert.ok(logs.some((l) => l.includes("頭は居ないが group の残りが居るので止める")), logs.join("\n"));
     assert.ok(logs.some((l) => l.includes("group の残りが SIGTERM で終わらないので group に SIGKILL")), logs.join("\n"));
     assert.equal(groupAlive(pgid), false, "group の残りも居ない");
@@ -294,4 +305,91 @@ test("running: killWorkerGroup は SIGKILL の直前にもう一度見て、頭�
   } finally {
     c.kill("SIGKILL");
   }
+});
+
+/** test の /proc の代わり。procs: pid → [pgrp, starttime, environ の印の値（無ければ undefined）]。 */
+function fakeProc(procs: Record<number, [number, number, string | undefined]>, o: { platform?: NodeJS.Platform; boot?: string } = {}): ProcReader {
+  return {
+    platform: o.platform ?? "linux",
+    bootId: () => o.boot ?? "B1",
+    pids: () => Object.keys(procs).map(Number),
+    // comm に空白と括弧を含めて、最後の ")" から数える所も見る
+    stat: (pid) => {
+      const p = procs[pid];
+      return p === undefined ? undefined : `${pid} (a b) c) S 1 ${p[0]} ${Array(16).fill("0").join(" ")} ${p[1]} 0 0`;
+    },
+    environ: (pid) => {
+      const v = procs[pid]?.[2];
+      return v === undefined ? "PATH=/bin\0" : `PATH=/bin\0${WORKER_MARK_ENV}=${v}\0`;
+    },
+  };
+}
+
+test("running: orphanGroupVerified は全部の条件を満たす時だけ true（Linux・pid_started が在る・boot id が同じ・group の全員が記録の starttime 以上・印が在る）", () => {
+  const ok = fakeProc({ 500: [100, 1000, "w-a"], 501: [100, 1200, undefined], 600: [600, 10, undefined] });
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", ok), true);
+  // macOS など
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", fakeProc({ 500: [100, 1000, "w-a"] }, { platform: "darwin" })), false);
+  // 記録に pid_started が無い・worker の id が無い・形が違う
+  assert.equal(orphanGroupVerified(100, undefined, "w-a", ok), false);
+  assert.equal(orphanGroupVerified(100, "B1:1000", undefined, ok), false);
+  assert.equal(orphanGroupVerified(100, "Thu Dec 10 00:00:00 2026", "w-a", ok), false);
+  // boot id が違う（reboot の後の記録）
+  assert.equal(orphanGroupVerified(100, "B0:1000", "w-a", ok), false);
+  // group の中に記録より古い process が居る
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", fakeProc({ 500: [100, 1000, "w-a"], 502: [100, 999, undefined] })), false);
+  // 印が無い・別の worker の印
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", fakeProc({ 500: [100, 1000, undefined], 501: [100, 1200, undefined] })), false);
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", fakeProc({ 500: [100, 1000, "w-b"] })), false);
+  // group に誰も居ない・/proc が読めない
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", fakeProc({ 600: [600, 2000, "w-a"] })), false);
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", { ...ok, pids: () => undefined }), false);
+  assert.equal(orphanGroupVerified(100, "B1:1000", "w-a", { ...ok, bootId: () => undefined }), false);
+});
+
+test("running: killWorkerGroup の頭の居ない group の道は、確かめられなければ signal を送らず orphan_unverified を返す", async () => {
+  const sent: Array<[number, string]> = [];
+  const kill = (pid: number, sig: NodeJS.Signals): void => void sent.push([pid, sig]);
+  const noPid = 2_147_483_646;
+  const r = await killWorkerGroup(noPid, "B1:1000", 0, () => {}, () => undefined, kill, { workerId: "w-a", orphanAlive: () => true, verify: () => false, groupAlive: () => true });
+  assert.equal(r, "orphan_unverified");
+  assert.deepEqual(sent, []);
+  // 確かめる関数には記録の pid・起動時刻・worker の id が渡る
+  const seen: unknown[] = [];
+  await killWorkerGroup(noPid, "B1:1000", 0, () => {}, () => undefined, kill, {
+    workerId: "w-a",
+    orphanAlive: () => true,
+    verify: (...a) => (seen.push(a), false),
+  });
+  assert.deepEqual(seen, [[noPid, "B1:1000", "w-a"]]);
+});
+
+test("running: killWorkerGroup の頭の居ない group の道は、SIGKILL の直前に見直し、確かめられなくなっていれば SIGKILL を送らない", async () => {
+  const noPid = 2_147_483_646;
+  const sent: Array<[number, string]> = [];
+  const kill = (pid: number, sig: NodeJS.Signals): void => void sent.push([pid, sig]);
+  let checks = 0;
+  // 1 回目（止める前）は確かめが通り、2 回目（SIGKILL の直前）は通らない
+  const r = await killWorkerGroup(noPid, "B1:1000", 0, () => {}, () => undefined, kill, { workerId: "w-a", orphanAlive: () => true, verify: () => ++checks === 1, groupAlive: () => true });
+  assert.equal(r, "stuck");
+  assert.equal(checks, 2);
+  assert.deepEqual(sent, [[-noPid, "SIGTERM"]]);
+  // SIGKILL の直前に group が居なければ送らない
+  sent.length = 0;
+  let alive = true;
+  const kill2 = (pid: number, sig: NodeJS.Signals): void => {
+    sent.push([pid, sig]);
+    alive = false;
+  };
+  assert.equal(await killWorkerGroup(noPid, "B1:1000", 0, () => {}, () => undefined, kill2, { workerId: "w-a", orphanAlive: () => true, verify: () => true, groupAlive: () => alive }), "orphan");
+  assert.deepEqual(sent, [[-noPid, "SIGTERM"]]);
+  // 確かめが通り続け、group が居続ければ SIGKILL を送る
+  sent.length = 0;
+  let killed = false;
+  const kill3 = (pid: number, sig: NodeJS.Signals): void => {
+    sent.push([pid, sig]);
+    if (sig === "SIGKILL") killed = true;
+  };
+  assert.equal(await killWorkerGroup(noPid, "B1:1000", 0, () => {}, () => undefined, kill3, { workerId: "w-a", orphanAlive: () => true, verify: () => true, groupAlive: () => !killed }), "orphan");
+  assert.deepEqual(sent, [[-noPid, "SIGTERM"], [-noPid, "SIGKILL"]]);
 });

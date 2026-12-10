@@ -1257,16 +1257,19 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
   }
 });
 
-test("daemon 起動: 前の worker の頭が居なくても group の残りが居れば止めて「子の process が残っていたので止めた」と知らせ、止められなければ「残っている（止められなかった）」と知らせる", { timeout: 60_000 }, async () => {
+test("daemon 起動: 前の worker の頭が居なくても group の残りが居れば止めて「子の process が残っていたので止めた」と知らせ、止められなければ「残っている（止められなかった）」、確かめられなければ「残っているかもしれない」と知らせる", { timeout: 60_000, skip: process.platform !== "linux" ? "group の残りを確かめられるのは Linux だけ" : false }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-orphan-"));
   const origLog = console.log;
   // test が自分で起こす、前の worker の代わり。頭は SIGTERM を無視する子を同じ group に起こしてから自分で終わる
   const childCode = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
   const headCode = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: "ignore" }); c.unref(); process.stdout.write(String(c.pid) + "\\n"); setTimeout(() => process.exit(0), 300)`;
-  const head = spawn(process.execPath, ["-e", headCode], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  // server が worker に付ける印を環境に持つ（子も受け継ぐ）
+  const head = spawn(process.execPath, ["-e", headCode], { detached: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, BANTOU_WORKER_ID: "w-orphan" } });
   const pgid = head.pid!;
   // 止められない worker の代わり（killLeftover の差し替えで stuck を返す。最後に test が止める）
   const stuckOne = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  // 確かめられない group の代わり（killLeftover の差し替えで orphan_unverified を返す。最後に test が止める）
+  const maybeOne = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
   let stopD = async (): Promise<void> => {};
   try {
     const { processStartTime, killWorkerGroup } = await import("../../../../server/utils/bantou/running");
@@ -1290,6 +1293,7 @@ test("daemon 起動: 前の worker の頭が居なくても group の残りが�
         workers: [
           { parent_id: "cap-1", worker_id: "w-orphan", started_at: "2026-12-10T00:00:00.000Z", pid: pgid, pid_started: headStarted },
           { parent_id: "cap-2", worker_id: "w-stuck", started_at: "2026-12-10T00:00:00.000Z", pid: stuckOne.pid, pid_started: processStartTime(stuckOne.pid!) },
+          { parent_id: "cap-3", worker_id: "w-maybe", started_at: "2026-12-10T00:00:00.000Z", pid: maybeOne.pid, pid_started: processStartTime(maybeOne.pid!) },
         ],
       }),
     );
@@ -1306,10 +1310,11 @@ test("daemon 起動: 前の worker の頭が居なくても group の残りが�
       close: async () => {},
     })) as unknown as NonNullable<DaemonDeps["createClient"]>;
     const runner = { run: async () => ({ ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 }) } as unknown as DaemonDeps["runner"];
-    const killLeftover: NonNullable<DaemonDeps["killLeftover"]> = async (pid, started) => (pid === stuckOne.pid ? "stuck" : killWorkerGroup(pid, started, 300));
+    const killLeftover: NonNullable<DaemonDeps["killLeftover"]> = async (pid, started, workerId) =>
+      pid === stuckOne.pid ? "stuck" : pid === maybeOne.pid ? "orphan_unverified" : killWorkerGroup(pid, started, 300, () => {}, undefined, undefined, { workerId });
     const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, noticeRetryMs: 50, killLeftover });
     stopD = () => d.stop();
-    for (let i = 0; i < 200 && sent.length < 2; i++) await sleep(25);
+    for (let i = 0; i < 200 && sent.length < 3; i++) await sleep(25);
     const by = (to: string): string => (JSON.parse(sent.find((s) => s.to === to)!.text) as { content: string }).content;
     assert.match(by("cap-1"), /server が想定外に終わり、worker が止まった: worker_id=w-orphan/);
     assert.match(by("cap-1"), /\n前の worker の子の process（group=\d+）が残っていたので止めた/);
@@ -1318,6 +1323,9 @@ test("daemon 起動: 前の worker の頭が居なくても group の残りが�
     assert.match(by("cap-2"), /\n前の worker の process（pid=\d+）が残っている（止められなかった）/);
     assert.ok(!by("cap-2").includes("子の process"));
     assert.ok(!by("cap-1").includes("止められなかった"));
+    assert.match(by("cap-3"), /\n前の worker の子の process（group=\d+）が残っているかもしれない（確かめられないので止めていない）/);
+    assert.ok(!by("cap-3").includes("止めた"));
+    assert.doesNotThrow(() => process.kill(maybeOne.pid!, 0), "確かめられない group は止めていない");
   } finally {
     await stopD();
     console.log = origLog;
@@ -1327,6 +1335,7 @@ test("daemon 起動: 前の worker の頭が居なくても group の残りが�
       // 既に居ない
     }
     if (stuckOne.exitCode === null && stuckOne.signalCode === null) stuckOne.kill("SIGKILL");
+    if (maybeOne.exitCode === null && maybeOne.signalCode === null) maybeOne.kill("SIGKILL");
     await rm(dir, { recursive: true, force: true });
   }
 });

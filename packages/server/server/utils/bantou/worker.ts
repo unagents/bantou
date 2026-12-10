@@ -14,7 +14,7 @@ import type { AgentRunner } from "./runner";
 import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
 import type { Job } from "./queue";
-import type { RunningBookWriter } from "./running";
+import { WORKER_MARK_ENV, type RunningBookWriter } from "./running";
 
 /** 止める時、SIGTERM の後に SIGKILL を送るまでの猶予（ms）。 */
 export const STOP_GRACE_MS = 3000;
@@ -195,7 +195,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         timeoutMs: config.session.timeoutMs,
         // 起こし直しでも同じ file に追記する（cap の path の jsonl/<worker の id>.jsonl）
         logFile: jsonlFile(dirname(input.dir), input.workerId),
-        env: { ...stripNpxEnv(process.env), ...config.session.env },
+        // 印（WORKER_MARK_ENV）は、次の起動で前の worker の group の残りを見分ける時に使う。設定の env より後に置いて上書きさせない
+        env: { ...stripNpxEnv(process.env), ...config.session.env, [WORKER_MARK_ENV]: input.workerId },
         mcpConfig,
         appendSystemPrompt: WORKER_GUIDE,
         jsonSchema: WORKER_SCHEMA_JSON,
