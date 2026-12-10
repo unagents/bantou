@@ -14,6 +14,7 @@ import type { AgentRunner } from "./runner";
 import { stateStore, type WorkerHit, type WorkerState } from "./state";
 import { createTracker, type Tracker, type TrackerOptions } from "./tracker";
 import type { Job } from "./queue";
+import type { RunningBookWriter } from "./running";
 
 /** 止める時、SIGTERM の後に SIGKILL を送るまでの猶予（ms）。 */
 export const STOP_GRACE_MS = 3000;
@@ -42,6 +43,8 @@ export interface WorkerDeps {
     /** その center の覚えが置き換わった時に fn を呼ぶ（動いている worker の tracker が、旧い宛先の接続を閉じて繋ぎ直す）。戻り値で外す。 */
     watch?(name: string, fn: () => void): () => void;
   };
+  /** 動いている worker の記録（server が想定外に終わった時に cap へ知らせるため file に持つ）。省略時は持たない。 */
+  running?: RunningBookWriter;
   /** tracker の作り方（テストで差し替える）。 */
   makeTracker?: (o: TrackerOptions) => Tracker;
   log: (msg: string) => void;
@@ -98,12 +101,15 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     t.unref?.();
   };
 
-  const start = async (): Promise<void> => {
-    if (aborted) return onSettled?.();
-    // center の居場所: 覚えている最新の物（launch・center-info で置き換わる）→ この worker の launch の時の物 → 無ければ ws 1 個（旧い center）
-    const centerName = input.centerName;
-    const centerNow = (): CenterEndpoint | undefined => (centerName !== undefined ? deps.centers?.get(centerName) : undefined) ?? input.center;
-    const tracker = makeTracker({
+  // center の居場所: 覚えている最新の物（launch・center-info で置き換わる）→ この worker の launch の時の物 → 無ければ ws 1 個（旧い center）
+  const centerName = input.centerName;
+  const centerNow = (): CenterEndpoint | undefined => (centerName !== undefined ? deps.centers?.get(centerName) : undefined) ?? input.center;
+  /** tracker（ws）は 1 本だけ。launch は queue に入った時に開き、起きた後もそのまま使う。 */
+  let tracker: Tracker | undefined;
+  let unwatch: (() => void) | undefined;
+  const ensureTracker = (): Tracker => {
+    if (tracker !== undefined) return tracker;
+    const t = makeTracker({
       parentId: input.parentId,
       ws: input.ws,
       urls: () => {
@@ -119,10 +125,29 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       },
       log,
     });
-    const unwatch = centerName !== undefined ? deps.centers?.watch?.(centerName, () => tracker.refresh()) : undefined;
+    tracker = t;
+    unwatch = centerName !== undefined ? deps.centers?.watch?.(centerName, () => t.refresh()) : undefined;
+    return t;
+  };
+  const closeTracker = (): void => {
+    unwatch?.();
+    unwatch = undefined;
+    tracker?.close();
+  };
+
+  const start = async (): Promise<void> => {
+    if (aborted) {
+      closeTracker();
+      return onSettled?.();
+    }
+    // 記録は await の前に同期で足す（起こし始めてから記録までの間に server が落ちても、次の起動で知らせられる）
+    const startedAt = new Date().toISOString();
+    deps.running?.add({ parent_id: input.parentId, worker_id: input.workerId, ...(centerName !== undefined ? { sender: centerName } : {}), started_at: startedAt });
     let state: WorkerState | undefined;
     try {
-      const startedAt = new Date().toISOString();
+      // tracker の用意も try の中（例外でも finally で記録を消す）
+      const tracker = ensureTracker();
+      tracker.setWaiting(false);
       state = {
         worker_id: input.workerId,
         session_id: input.sessionId,
@@ -179,6 +204,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         extraDisallowedTools: [...SERVER_DISALLOWED_TOOLS],
         onSpawn: (c) => {
           child = c;
+          if (c.pid !== undefined) deps.running?.setPid(input.workerId, c.pid);
           // spawn の間に stop が来ていた
           if (aborted) abort();
         },
@@ -196,8 +222,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       log(`worker の実行に失敗: worker_id=${input.workerId} ${errMsg(e)}`);
       if (!aborted) await send({ status: "failed", content: `server が worker を起こせなかった: ${errMsg(e)}` });
     } finally {
-      unwatch?.();
-      tracker.close();
+      deps.running?.remove(input.workerId);
+      closeTracker();
       onSettled?.();
     }
   };
@@ -211,7 +237,27 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     }
   };
 
-  return { kind, parentId: input.parentId, workerId: input.workerId, input, start, abort, cancelled: () => onSettled?.() };
+  return {
+    kind,
+    parentId: input.parentId,
+    workerId: input.workerId,
+    input,
+    start,
+    abort,
+    queuedAt: new Date().toISOString(),
+    // launch・reply の起こし直しは queue に入った時点で ws を開き、待っている間も間隔ごとに書く（center に作業中と見せる）
+    queued: () => {
+      ensureTracker().setWaiting(true);
+    },
+    // 待ちのまま server が止まる: ws を閉じる（job は file に持って次の起動で続ける）
+    release: () => {
+      closeTracker();
+    },
+    cancelled: () => {
+      closeTracker();
+      onSettled?.();
+    },
+  };
 }
 
 /**

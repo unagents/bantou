@@ -50,6 +50,8 @@ export interface TrackerOptions {
 export interface Tracker {
   /** stdout に出力が在った。 */
   touch(): void;
+  /** queue で待っている間は true: 出力が無くても間隔ごとに 1 行書く（center に作業中と見せる）。worker が起きたら false。 */
+  setWaiting(on: boolean): void;
   /** 候補が置き換わった。使っている 1 本・待っている試行が新しい候補に無ければ閉じ、新しい候補で繋ぎ直す。 */
   refresh(): void;
   /** timer を止めて ws を閉じる。 */
@@ -68,6 +70,7 @@ export function createTracker(o: TrackerOptions): Tracker {
   let reported = false;
   let closed = false;
   let output = false;
+  let waiting = false;
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   const candidates = (): string[] => {
@@ -208,7 +211,7 @@ export function createTracker(o: TrackerOptions): Tracker {
   openAll();
 
   const timer = setInterval(() => {
-    if (!output) return;
+    if (!output && !waiting) return;
     output = false;
     if (closed) return;
     const s = active?.sock;
@@ -227,6 +230,9 @@ export function createTracker(o: TrackerOptions): Tracker {
   return {
     touch() {
       output = true;
+    },
+    setWaiting(on) {
+      waiting = on;
     },
     refresh() {
       if (closed) return;

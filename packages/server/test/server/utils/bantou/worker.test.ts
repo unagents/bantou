@@ -19,7 +19,7 @@ interface Rig {
   ws: string;
   runs: ClaudeRunOptions[];
   sent: Array<{ to: string; body: CapMessage | CapReport }>;
-  trackers: Array<{ opts: TrackerOptions; touched: number; closed: boolean; refreshed: number }>;
+  trackers: Array<{ opts: TrackerOptions; touched: number; closed: boolean; refreshed: number; waiting: boolean[] }>;
   deps: WorkerDeps;
   input: WorkerRunInput;
   cleanup(): Promise<void>;
@@ -64,9 +64,9 @@ async function rig(run: (o: ClaudeRunOptions) => Promise<ClaudeRunResult>, over:
       sent.push({ to, body });
     },
     makeTracker: (opts): Tracker => {
-      const t = { opts, touched: 0, closed: false, refreshed: 0 };
+      const t = { opts, touched: 0, closed: false, refreshed: 0, waiting: [] as boolean[] };
       trackers.push(t);
-      return { touch: () => void t.touched++, refresh: () => void t.refreshed++, close: () => void (t.closed = true) };
+      return { touch: () => void t.touched++, refresh: () => void t.refreshed++, setWaiting: (on: boolean) => void t.waiting.push(on), close: () => void (t.closed = true) };
     },
     log: () => {},
   };
@@ -606,6 +606,139 @@ test("worker（protocol 2.3.0）: workerArgs の無い launch（旧い center）
     assert.equal("workerArgs" in again, false);
     await createWorkerJob(r.deps, again, "reply").start();
     assert.equal((r.runs[1] as ClaudeRunOptions).workerArgs, undefined);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: queue で待つ launch は入った時点で tracker（ws）を開いて待ち中の書き込みにし、起きたら同じ 1 本を引き継ぐ", async () => {
+  const r = await rig(async (o) => {
+    o.onLine?.("{}");
+    return okResult({ lastType: "report", status: "success", content: "できた" });
+  }, { maxParallel: 1 });
+  try {
+    let load = 99;
+    const q = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => load, pollMs: 20 });
+    const job = createWorkerJob(r.deps, r.input, "launch");
+    q.submit(job);
+    assert.equal(r.runs.length, 0, "負荷で待っている");
+    assert.equal(r.trackers.length, 1, "待っている間に ws を開く");
+    assert.deepEqual(r.trackers[0]?.waiting, [true]);
+    load = 0;
+    for (let i = 0; i < 100 && r.sent.length === 0; i++) await new Promise((res) => setTimeout(res, 20));
+    assert.equal(r.runs.length, 1);
+    assert.equal(r.trackers.length, 1, "起きても ws は 1 本");
+    assert.deepEqual(r.trackers[0]?.waiting, [true, false]);
+    assert.equal(r.trackers[0]?.closed, true);
+    q.close();
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: queue で待っている launch を stop で外すと tracker（ws）を閉じる", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const q = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 99, pollMs: 1000 });
+    let settled = 0;
+    q.submit(createWorkerJob(r.deps, r.input, "launch", () => settled++));
+    assert.equal(r.trackers[0]?.closed, false);
+    assert.deepEqual(q.stop("cap-main"), { running: 0, queued: 1 });
+    assert.equal(r.trackers[0]?.closed, true);
+    assert.equal(settled, 1);
+    assert.equal(r.runs.length, 0);
+    q.close();
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: 動いている間は running の記録を持ち（pid も）、終わったら消す", async () => {
+  const r = await rig(async (o) => {
+    o.onSpawn?.({ pid: 4242 } as never);
+    return okResult({ lastType: "report", status: "success", content: "x" });
+  });
+  try {
+    const ops: string[] = [];
+    r.deps.running = {
+      add: (x) => void ops.push(`add ${x.parent_id} ${x.worker_id}`),
+      setPid: (w, pid) => void ops.push(`pid ${w} ${pid}`),
+      remove: (w) => void ops.push(`remove ${w}`),
+    };
+    await createWorkerJob(r.deps, r.input, "launch").start();
+    assert.deepEqual(ops, ["add cap-main w-test1", "pid w-test1 4242", "remove w-test1"]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: start は await の前に同期で running の記録を足す（起こし始めの隙間で落ちても記録が在る）", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const ops: string[] = [];
+    r.deps.running = {
+      add: (x) => void ops.push(`add ${x.worker_id}`),
+      setPid: () => {},
+      remove: (w) => void ops.push(`remove ${w}`),
+    };
+    const p = createWorkerJob(r.deps, r.input, "launch").start();
+    assert.deepEqual(ops, ["add w-test1"], "start を呼んだ直後（await の前）に足してある");
+    await p;
+    assert.deepEqual(ops, ["add w-test1", "remove w-test1"]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: reply の起こし直しも、queue で待つ間は tracker（ws）を開いて待ち中の書き込みにする", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const q = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 99, pollMs: 1000 });
+    q.submit(createWorkerJob(r.deps, { ...r.input, mode: "resume" }, "reply"));
+    assert.equal(r.runs.length, 0);
+    assert.equal(r.trackers.length, 1, "reply でも待っている間に ws を開く");
+    assert.deepEqual(r.trackers[0]?.waiting, [true]);
+    q.close();
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: 待ちの job の release（server の stop）は tracker（ws）を閉じる。待ちに入った時刻を持つ", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const q = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 99, pollMs: 1000 });
+    const job = createWorkerJob(r.deps, r.input, "launch");
+    assert.ok(job.queuedAt !== undefined && !Number.isNaN(Date.parse(job.queuedAt)));
+    q.submit(job);
+    q.close();
+    assert.equal(r.trackers[0]?.closed, false);
+    for (const j of q.waiting()) j.release?.();
+    assert.equal(r.trackers[0]?.closed, true);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: start の tracker の用意（ensureTracker）で例外が出ても、running の記録を消し、cap へ failed を返す", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const ops: string[] = [];
+    r.deps.running = {
+      add: (x) => void ops.push(`add ${x.worker_id}`),
+      setPid: () => {},
+      remove: (w) => void ops.push(`remove ${w}`),
+    };
+    r.deps.makeTracker = () => {
+      throw new Error("tracker を作れない（テスト）");
+    };
+    let settled = 0;
+    await createWorkerJob(r.deps, r.input, "launch", () => void settled++).start();
+    assert.deepEqual(ops, ["add w-test1", "remove w-test1"], "例外でも finally で記録が消える");
+    assert.equal(settled, 1);
+    assert.equal(r.runs.length, 0);
+    assert.equal(r.sent.length, 1);
+    assert.equal((r.sent[0]?.body as { status: string }).status, "failed");
   } finally {
     await r.cleanup();
   }

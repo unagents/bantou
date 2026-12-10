@@ -1091,3 +1091,223 @@ test("daemon: 新しい workspace には旧い workers/ を作らない", async 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("daemon: SIGKILL で終わった後の起こし直しで、待っていた launch が起き、動いていた worker の cap へ失敗が 1 回だけ届く", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-crash-"));
+  const origLog = console.log;
+  try {
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const script = fileURLToPath(new URL("../../../fixtures/crash-daemon.ts", import.meta.url));
+    const child = spawn(process.execPath, ["--import", "tsx", script, configPath], { stdio: ["ignore", "pipe", "ignore"], cwd: fileURLToPath(new URL("../../../..", import.meta.url)) });
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("crash-daemon が ready にならない")), 30_000);
+      createInterface({ input: child.stdout! }).on("line", (l) => {
+        if (l === "ready") {
+          clearTimeout(t);
+          resolve();
+        }
+      });
+    });
+    const exited = new Promise<void>((r) => child.once("exit", () => r()));
+    child.kill("SIGKILL");
+    await exited;
+
+    const logs: string[] = [];
+    console.log = (m?: unknown) => void logs.push(String(m));
+    const sent: Array<{ to: string; text: string }> = [];
+    const createClient = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: () => {},
+      connect: async () => {},
+      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async (to: string, text: string) => void sent.push({ to, text }),
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const prompts: string[] = [];
+    const runner = {
+      run: async (o: { prompt: string }) => {
+        prompts.push(o.prompt);
+        return { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
+      },
+    } as unknown as DaemonDeps["runner"];
+    const deps = { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0 };
+    const d2 = await startDaemon(configPath, deps);
+    for (let i = 0; i < 200 && prompts.length === 0; i++) await sleep(25);
+    assert.deepEqual(prompts, ["B"], "待っていた launch が起きる（動いていた A は起こし直さない）");
+    const crashed = (): Array<{ to: string; text: string }> => sent.filter((s) => s.text.includes("server が想定外に終わり"));
+    assert.equal(crashed().length, 1);
+    assert.equal(crashed()[0]?.to, "cap-1");
+    assert.equal((JSON.parse(crashed()[0]!.text) as { status: string }).status, "failed");
+    assert.ok(logs.some((l) => l.includes("列から戻した launch: parent_id=cap-1")));
+    assert.ok(logs.some((l) => l.includes("server が想定外に終わり、worker が止まったので失敗にした: parent_id=cap-1")));
+    for (let i = 0; i < 200 && sent.length < 2; i++) await sleep(25);
+    await d2.stop();
+    await assert.rejects(stat(join(dir, "ws", "pending-jobs.json")), "起きた launch は file に残らない");
+
+    // もう 1 回起こし直しても、失敗の知らせは重ならず、launch も二重に起きない
+    const d3 = await startDaemon(configPath, deps);
+    await sleep(300);
+    await d3.stop();
+    assert.equal(crashed().length, 1);
+    assert.deepEqual(prompts, ["B"]);
+  } finally {
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("daemon 起動: 前の記録の生きている worker を止めて訳の文で知らせ、running と重なる戻しの job・24 時間を越えた待ちの job は起こさない。送れなかった知らせは file に残し、送り直す", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-leftover-"));
+  const origLog = console.log;
+  // test が自分で起こす、前の実行の worker の代わり（detached）
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  // 記録に起動時刻が無い worker の代わり（kill されないことを見る）
+  const noStart = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  let stopD = async (): Promise<void> => {};
+  try {
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+    await sleep(200);
+    const { processStartTime } = await import("../../../../server/utils/bantou/running");
+    const exited = new Promise<void>((r) => child.once("exit", () => r()));
+    await writeFile(
+      join(ws, "running-workers.json"),
+      JSON.stringify({
+        workers: [
+          { parent_id: "cap-1", worker_id: "w-live", started_at: "2026-12-10T00:00:00.000Z", pid: child.pid, pid_started: processStartTime(child.pid!), stop_reason: "SIGTERM" },
+          { parent_id: "cap-2", worker_id: "w-dead", started_at: "2026-12-10T00:00:00.000Z" },
+          { parent_id: "cap-5", worker_id: "w-nostart", started_at: "2026-12-10T00:00:00.000Z", pid: noStart.pid },
+        ],
+      }),
+    );
+    const input = (parent: string, id: string, prompt: string): WorkerRunInput => ({ workerId: id, dir: workerDir(ws, parent, id), parentId: parent, ws: "ws://127.0.0.1:1/ws", sessionId: `s-${id}`, prompt, mode: "new" });
+    await writeFile(
+      join(ws, "pending-jobs.json"),
+      JSON.stringify({
+        jobs: [
+          { kind: "launch", input: input("cap-2", "w-dead", "DEAD"), queuedAt: new Date().toISOString() },
+          { kind: "reply", input: { ...input("cap-2", "w-dead", `\n  返答の本文の最初の行${"あ".repeat(100)}\n2 行目は入らない`), mode: "resume" }, queuedAt: new Date().toISOString() },
+          { kind: "launch", input: input("cap-3", "w-old", "OLD"), queuedAt: new Date(Date.now() - 25 * 3600_000).toISOString() },
+          { kind: "launch", input: input("cap-4", "w-new", "NEW"), queuedAt: new Date().toISOString() },
+        ],
+      }),
+    );
+    const logs: string[] = [];
+    console.log = (m?: unknown) => void logs.push(String(m));
+    let fail = true;
+    const sent: Array<{ to: string; text: string }> = [];
+    const createClient = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: () => {},
+      connect: async () => {},
+      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async (to: string, text: string) => {
+        if (fail) throw new Error("送れない（テスト）");
+        sent.push({ to, text });
+      },
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const prompts: string[] = [];
+    const runner = {
+      run: async (o: { prompt: string }) => {
+        prompts.push(o.prompt);
+        return { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
+      },
+    } as unknown as DaemonDeps["runner"];
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, noticeRetryMs: 50 });
+    stopD = () => d.stop();
+    await exited;
+    assert.ok(logs.some((l) => l.includes("前の実行の worker の process がまだ居るので止める: parent_id=cap-1 worker_id=w-live")));
+    const now = await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: Array<{ worker_id: string }> }).workers.map((w) => w.worker_id), () => [] as string[]);
+    assert.ok(!now.includes("w-live") && !now.includes("w-dead"), "前の記録は片付ける");
+    const kept = JSON.parse(await readFile(join(ws, "failed-notices.json"), "utf8")) as { notices: Array<{ worker_id: string }> };
+    assert.deepEqual(kept.notices.map((n) => n.worker_id).sort(), ["w-dead", "w-live", "w-nostart", "w-old"], "送れなかった知らせは file に残る");
+    fail = false;
+    for (let i = 0; i < 200 && sent.filter((x) => x.to !== "cap-4").length < 4; i++) await sleep(25);
+    for (let i = 0; i < 200 && prompts.length === 0; i++) await sleep(25);
+    assert.deepEqual(prompts, ["NEW"], "running と重なる job と 24 時間を越えた job は起こさない");
+    const by = (to: string): string => (JSON.parse(sent.find((s) => s.to === to)!.text) as { content: string }).content;
+    assert.match(by("cap-1"), /server が停止・更新され、worker が止まった（SIGTERM）: worker_id=w-live/);
+    assert.match(by("cap-2"), /server が想定外に終わり、worker が止まった: worker_id=w-dead/);
+    assert.match(by("cap-3"), /待ちの間に server が止まり、24 時間を越えたので起こさない: worker_id=w-old/);
+    assert.match(by("cap-2"), /\n待っていた返答（reply）は起こさなかった: 返答の本文の最初の行あ+…$/, "起こさなかった reply の本文の最初の 1 行（長ければ切る）");
+    assert.ok(!by("cap-2").includes("2 行目"));
+    assert.equal([...by("cap-2").split("起こさなかった: ")[1]!].length, 81, "80 文字で切って … を足す");
+    assert.match(by("cap-5"), /server が想定外に終わり、worker が止まった: worker_id=w-nostart/);
+    assert.match(by("cap-5"), /前の worker の process（pid=\d+）が残っているかもしれない/);
+    assert.ok(!by("cap-1").includes("残っているかもしれない"));
+    assert.ok(logs.some((l) => l.includes("起動時刻が無いので kill しない")));
+    assert.equal(noStart.exitCode, null, "記録に起動時刻が無い process は kill しない");
+    assert.equal(noStart.signalCode, null);
+    assert.equal(sent.filter((x) => x.to !== "cap-4").length, 4, "知らせは 1 件ずつ（cap-4 は起きた NEW の報告）");
+    for (let i = 0; i < 100; i++) {
+      if (!(await access(join(ws, "failed-notices.json")).then(() => true, () => false))) break;
+      await sleep(25);
+    }
+    await assert.rejects(stat(join(ws, "failed-notices.json")), "送れたら file から消える");
+  } finally {
+    await stopD();
+    console.log = origLog;
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    if (noStart.exitCode === null && noStart.signalCode === null) noStart.kill("SIGKILL");
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("daemon 起動: 前の記録の片付けは接続の前に済む（接続の間に来た launch の記録を消さない）。stop の訳を残る記録に書く", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-order-"));
+  const origLog = console.log;
+  let finish = async (): Promise<void> => {};
+  try {
+    const configPath = await daemonConfig(dir);
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+    await writeFile(join(ws, "running-workers.json"), JSON.stringify({ workers: [{ parent_id: "cap-1", worker_id: "w-old1", started_at: "2026-12-10T00:00:00.000Z" }] }));
+    console.log = () => {};
+    let handler: ((m: unknown) => void) | undefined;
+    const createClient = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: (h: (m: unknown) => void) => void (handler = h),
+      // 接続の間に launch が届く
+      connect: async () => {
+        handler!({
+          text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "launch", "parent-id": "cap-2", prompt: "A", ws: "ws://127.0.0.1:1/ws" }),
+          meta: { protocol: "bantou", version: "2.0.0" },
+          from_id: "c1",
+          from_name: "center",
+        });
+        await sleep(200);
+      },
+      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async () => {},
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    let release = (): void => {};
+    const runner = {
+      run: () => new Promise((r) => (release = () => r({ ok: false, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 }))),
+    } as unknown as DaemonDeps["runner"];
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0 });
+    finish = async () => {
+      release();
+      await sleep(100);
+    };
+    let recs: Array<{ parent_id: string; stop_reason?: string }> = [];
+    for (let i = 0; i < 100; i++) {
+      recs = await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: typeof recs }).workers, () => []);
+      if (recs.length > 0) break;
+      await sleep(25);
+    }
+    assert.deepEqual(recs.map((r) => r.parent_id), ["cap-2"], "接続の後の launch の記録が残る（前の記録は消える）");
+    await d.stop("SIGTERM");
+    recs = (JSON.parse(await readFile(join(ws, "running-workers.json"), "utf8")) as { workers: typeof recs }).workers;
+    assert.deepEqual(recs.map((r) => r.stop_reason), ["SIGTERM"], "止めた訳を残る記録に書く");
+  } finally {
+    await finish();
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

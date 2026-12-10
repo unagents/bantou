@@ -22,13 +22,15 @@ import { type McpListener } from "./mcp";
 import { buildServerName, readMachineId } from "./name";
 import { isValidCapName, workerDir } from "./paths";
 import { replyPrompt } from "./prompts";
-import { clearPending, takePending } from "./pending";
+import { createPendingPersister, takePending, type PendingJob } from "./pending";
+import { clearRunning, createRunningBook, killWorkerGroup, processAlive, readRunning, type KillResult } from "./running";
+import { createNoticeBox } from "./notices";
 import { createWorkQueue, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
 import { cliRunner } from "./runner";
 import { stateStore } from "./state";
-import { createWorkerJob, resumeInput, type WorkerDeps, type WorkerRunInput } from "./worker";
+import { createWorkerJob, resumeInput, STOP_GRACE_MS, type WorkerDeps, type WorkerRunInput } from "./worker";
 
 /** center へ返す protocol の message に付ける messenger の meta（bantou protocol の登録と同じ値）。 */
 export const REPLY_META = { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version };
@@ -195,7 +197,8 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
 
 /** 起動済みの daemon。stop は実行中の claude・peer・broker を止める（プロセス終了は呼び出し側）。 */
 export interface Daemon {
-  stop(): Promise<void>;
+  /** reason は止める訳（update・SIGTERM など）。動いたまま残る worker の記録に書き、次の起動の知らせの文に使う。 */
+  stop(reason?: string): Promise<void>;
   /** process の終了コード。 */
   exitCode(): number;
   /** agent-messenger に登録した名前。 */
@@ -203,6 +206,13 @@ export interface Daemon {
 }
 
 /** daemon が使う外部資源。/mcp の listener は Nitro の h3App が要るので plugin から渡す。 */
+/** 知らせの文に入れる、本文の最初の 1 行（空の行は飛ばす。長ければ切る）。 */
+export function firstLine(text: string, max = 80): string {
+  const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? "";
+  const chars = [...line];
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : line;
+}
+
 export interface DaemonDeps {
   /** bantou protocol 定義（protocol.json を含む dir）。空なら protocol 登録を行わず名前待受のみ。 */
   protocolDir?: string;
@@ -224,7 +234,14 @@ export interface DaemonDeps {
   requestExit?: (reason: string) => void;
   /** 最新版の見方（テストで差し替える。既定は npx）。 */
   fetchLatest?: SelfUpdaterDeps["fetchLatest"];
+  /** 起動の時の、前の実行の worker の止め方（テストで差し替える）。 */
+  killLeftover?: (pid: number, started: string | undefined) => Promise<KillResult>;
+  /** 起動の時に cap へ送れなかった知らせの送り直しの間隔（ms。テストで差し替える）。 */
+  noticeRetryMs?: number;
 }
+
+/** 待ちに入ってから、起動の時に起こさない長さ（ms）。 */
+export const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** 設定を読み込んで起動し、常駐物を返す。シグナルと exit は呼び出し側（plugin）が担う。 */
 export async function startDaemon(configPath: string, deps: DaemonDeps): Promise<Daemon> {
@@ -263,7 +280,19 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   log(`mcp 起動: url=${mcpUrl} bind=${config.mcp.bind}`);
 
   const cpus = deps.cpus ?? availableCpus;
-  const queue = createWorkQueue({ maxParallel: config.session.maxParallel, cpus, loadavg1: deps.loadavg1 ?? (() => loadavg()[0] ?? 0), log });
+  // 前の実行が残した「動いている worker」の記録（想定外の終わりで残る）。今の実行の記録を書く前に読む
+  const leftover = await readRunning(config.workspace);
+  const running = createRunningBook(config.workspace, log);
+  // queue の待ちは変わるたびに file に持つ（想定外に終わっても次の起動で続ける）
+  let persistPending = (): void => {};
+  const queue = createWorkQueue({
+    maxParallel: config.session.maxParallel,
+    cpus,
+    loadavg1: deps.loadavg1 ?? (() => loadavg()[0] ?? 0),
+    log,
+    onChange: () => persistPending(),
+  });
+  const pendingFile = createPendingPersister(config.workspace, () => queue.waiting(), log);
   log(`worker の同時実行の上限: ${config.session.maxParallel}（cpus=${cpus()}、負荷平均が cpus を超えている間は新しく起こさない）`);
   const serverVersion = deps.serverVersion ?? "unknown";
   let client!: MessengerClient;
@@ -287,6 +316,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       watch: (n, fn) => asker.watch(n, fn),
     },
     runner: deps.runner ?? cliRunner,
+    running,
     mcpUrl: () => mcpUrl,
     // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は pull（本文は受け手が check_messages で読む。push は本文の長さに上限があるので使わない）
     sendToCap: async (to, body) => {
@@ -322,6 +352,76 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     },
     log,
   });
+
+  // 前の実行が残した物の片付けは、messenger の接続の前に済ませる（接続の後に来た launch の記録を消さない）
+  const notices = await createNoticeBox({
+    workspace: config.workspace,
+    send: (to, body) => workerDeps.sendToCap(to, body),
+    log,
+    ...(deps.noticeRetryMs !== undefined ? { retryMs: deps.noticeRetryMs } : {}),
+  });
+  // 前の実行が file に持った queue の待ち（launch / reply）。自己更新の再起動・停止・想定外の終わりのどれでも続ける
+  const pending = await takePending(config.workspace).catch((e: unknown) => {
+    log(`queue の待ちの file を読めない: ${e instanceof Error ? e.message : String(e)}`);
+    return { jobs: [] as PendingJob[], skipped: 0 };
+  });
+  if (pending.jobs.length > 0 || pending.skipped > 0) {
+    log(`前の実行の queue の待ちを続ける: ${pending.jobs.length} 件（読めずに外した ${pending.skipped} 件）`);
+  }
+  const leftoverIds = new Set(leftover.map((r) => r.worker_id));
+  // 前の running の記録と重なって起こさない reply の待ち（知らせの文に、その返答の本文の最初の 1 行を入れる）
+  const skippedReplies = new Map<string, string>();
+  for (const j of pending.jobs) {
+    if (j.kind === "reply" && leftoverIds.has(j.input.workerId) && !skippedReplies.has(j.input.workerId)) skippedReplies.set(j.input.workerId, firstLine(j.input.prompt));
+  }
+  for (const r of leftover) {
+    // 前の実行の worker がまだ居れば止める（結果を返す job が無いので、生かしておかない）。起動時刻が一致した時だけ kill する
+    let maybeLeft = false;
+    if (r.pid !== undefined && processAlive(r.pid, r.pid_started)) {
+      log(`前の実行の worker の process がまだ居るので止める: parent_id=${r.parent_id} worker_id=${r.worker_id} pid=${r.pid}`);
+      const result = await (deps.killLeftover ?? ((pid, started) => killWorkerGroup(pid, started, STOP_GRACE_MS, log)))(r.pid, r.pid_started);
+      if (result === "stuck") log(`前の実行の worker の process を止められない: worker_id=${r.worker_id} pid=${r.pid}`);
+      if (result === "unverified") {
+        maybeLeft = true;
+        log(`前の実行の worker の process の起動時刻を確かめられないので止めない（残っているかもしれない）: worker_id=${r.worker_id} pid=${r.pid}`);
+      }
+    }
+    const why = r.stop_reason !== undefined ? `server が停止・更新され、worker が止まった（${r.stop_reason}）` : "server が想定外に終わり、worker が止まった";
+    log(`${why}ので失敗にした: parent_id=${r.parent_id} worker_id=${r.worker_id} sender=${r.sender ?? "(不明)"} started_at=${r.started_at}`);
+    const reply = skippedReplies.get(r.worker_id);
+    const extra = [
+      ...(maybeLeft ? [`前の worker の process（pid=${r.pid}）が残っているかもしれない（起動時刻を確かめられないので止めていない）`] : []),
+      ...(reply !== undefined ? [`待っていた返答（reply）は起こさなかった: ${reply}`] : []),
+    ];
+    await notices.add({
+      key: `running:${r.worker_id}`,
+      to: r.parent_id,
+      worker_id: r.worker_id,
+      content: `${why}: worker_id=${r.worker_id} started_at=${r.started_at}${extra.map((x) => `\n${x}`).join("")}`,
+    });
+  }
+  if (leftover.length > 0) {
+    await clearRunning(config.workspace).catch((e: unknown) => log(`前の実行の worker の記録を消せない: ${e instanceof Error ? e.message : String(e)}`));
+  }
+  const restore: PendingJob[] = [];
+  for (const j of pending.jobs) {
+    // 前の実行で既に起きていた（running の記録に在る）job は起こさない（上の知らせだけ）
+    if (leftoverIds.has(j.input.workerId)) {
+      log(`戻した ${j.kind} は前の実行で起きていたので起こさない: worker_id=${j.input.workerId}`);
+      continue;
+    }
+    if (j.queuedAt !== undefined && Date.now() - Date.parse(j.queuedAt) > PENDING_MAX_AGE_MS) {
+      log(`戻した ${j.kind} は待ちに入ってから 24 時間を越えたので起こさない: parent_id=${j.input.parentId} worker_id=${j.input.workerId} queued_at=${j.queuedAt}`);
+      await notices.add({
+        key: `pending:${j.kind}:${j.input.workerId}`,
+        to: j.input.parentId,
+        worker_id: j.input.workerId,
+        content: `待ちの間に server が止まり、24 時間を越えたので起こさない: worker_id=${j.input.workerId} queued_at=${j.queuedAt}`,
+      });
+      continue;
+    }
+    restore.push(j);
+  }
 
   // 実行中の指示。claude の実行は数分かかるので全体は直列にしない
   const inflight = new Set<Promise<void>>();
@@ -363,17 +463,19 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // 起動時の聞き直し: 止まっている間に center の address が変わっていても、覚えている center から最新の居場所を受け直す（queue の待ちを続ける前に送る）
   for (const n of centers.names()) asker.ask(n, "起動時");
 
-  // 自己更新の再起動の前に file に持った、queue の待ち（launch / reply）を続ける
-  const pending = await takePending(config.workspace).catch((e: unknown) => {
-    log(`queue の待ちの file を読めない: ${e instanceof Error ? e.message : String(e)}`);
-    return { jobs: [], skipped: 0 };
-  });
-  if (pending.jobs.length > 0 || pending.skipped > 0) {
-    log(`更新前の queue の待ちを続ける: ${pending.jobs.length} 件（読めずに外した ${pending.skipped} 件）`);
+  // 前の実行の記録・待ちを、接続の前に読み終えて file を片付けた物を続ける（知らせは送れてから消す。送れなかった物は file に残して送り直す）
+  await notices.sendAll();
+  notices.start();
+  for (const j of restore) {
+    log(`列から戻した ${j.kind}: parent_id=${j.input.parentId} worker_id=${j.input.workerId}`);
+    const job = makeJob(j.input, j.kind, () => {});
+    if (j.queuedAt !== undefined) job.queuedAt = j.queuedAt;
+    queue.submit(job);
   }
-  for (const j of pending.jobs) queue.submit(makeJob(j.input, j.kind, () => {}));
-  // 全部 submit し終えてから消す（途中で落ちても次の起動で続けられる）
-  await clearPending(config.workspace).catch((e: unknown) => log(`queue の待ちの file を消せない: ${e instanceof Error ? e.message : String(e)}`));
+  // ここから変わるたびに file に持つ。戻した分は今の待ちで file を書き直す（起きた物は外れる。空なら消す。二重に戻さない）
+  persistPending = () => pendingFile.changed();
+  persistPending();
+  await pendingFile.flush();
   // 自己更新: 一定間隔で最新版を見る（版が x.y.z でない・終了を頼めない時は動かさない）
   if (deps.requestExit !== undefined && SERVER_VERSION_PATTERN.test(serverVersion)) {
     updater = createSelfUpdater({
@@ -389,11 +491,12 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     log(`自己更新: ${config.update.checkIntervalMs}ms ごとに最新版を見る（待ちの上限 ${config.update.maxWaitMs}ms）`);
   }
 
-  const stop = async (): Promise<void> => {
+  const stop = async (reason?: string): Promise<void> => {
     if (closing) return;
     closing = true;
     try {
       setBashWorkspace(undefined);
+      notices.close();
       // 先頭で止める: drain 中に停止が来たら「入れ替える」に進ませない（queue を先に閉じるので、drain が抜ける時の resume で worker が起きない）
       queue.close();
       updater?.close();
@@ -410,6 +513,14 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       // 上の待ちの間に届いた指示も file に持ち直す（client を閉じる前の最後）
       await Promise.allSettled([...inflight]);
       await updater?.flush();
+      // 待ちを file に持ったまま終える（次の起動で続ける）
+      persistPending();
+      await pendingFile.flush();
+      // 待ちの job の tracker の ws を閉じる（job は file に持ったので次の起動で続ける）
+      for (const j of queue.waiting()) j.release?.();
+      // 動いたまま残る worker の記録に止める訳を書く（次の起動の知らせの文）
+      if (reason !== undefined) running.setStopReason(reason);
+      await running.flush();
       await centers.flush();
       await states.flush();
       await client.close();

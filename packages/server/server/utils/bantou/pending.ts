@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs } from "@agent-hand/bantou-protocol";
@@ -11,13 +12,15 @@ export const PENDING_FILE = "pending-jobs.json";
 export interface PendingJob {
   kind: "launch" | "reply";
   input: WorkerRunInput;
+  /** 待ちに入った時刻（ISO）。旧い file には無い。 */
+  queuedAt?: string;
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
 function parseJob(v: unknown): PendingJob | undefined {
   if (typeof v !== "object" || v === null) return undefined;
-  const o = v as { kind?: unknown; input?: unknown };
+  const o = v as { kind?: unknown; input?: unknown; queuedAt?: unknown };
   const i = o.input as Record<string, unknown> | null | undefined;
   if ((o.kind !== "launch" && o.kind !== "reply") || typeof i !== "object" || i === null) return undefined;
   if (
@@ -31,15 +34,16 @@ function parseJob(v: unknown): PendingJob | undefined {
   ) {
     return undefined;
   }
-  return { kind: o.kind, input: i as unknown as WorkerRunInput };
+  return { kind: o.kind, input: i as unknown as WorkerRunInput, ...(isStr(o.queuedAt) && !Number.isNaN(Date.parse(o.queuedAt)) ? { queuedAt: o.queuedAt } : {}) };
 }
 
 /** 待っている Job を file に書く（原子的）。ws の token（2.1.0 の center から来た launch では schema の Authorization の値も）が生で入るので本人だけが読める mode（0600）。 */
 export async function writePending(workspace: string, jobs: Job[]): Promise<number> {
-  const items: PendingJob[] = jobs.flatMap((j) => (j.input !== undefined ? [{ kind: j.kind, input: j.input }] : []));
+  const items: PendingJob[] = jobs.flatMap((j) => (j.input !== undefined ? [{ kind: j.kind, input: j.input, ...(j.queuedAt !== undefined ? { queuedAt: j.queuedAt } : {}) }] : []));
   const path = join(workspace, PENDING_FILE);
   await mkdir(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
+  // 一時 file の名前は書くたびに変える（変化のたびの持ち出しと、自己更新の持ち出しが重なっても互いに壊さない）
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   await writeFile(tmp, JSON.stringify({ jobs: items }) + "\n", { mode: 0o600 });
   await rename(tmp, path);
   return items.length;
@@ -73,4 +77,46 @@ export async function takePending(workspace: string): Promise<{ jobs: PendingJob
 /** file を消す（読んだ待ちを全部 submit し終えた後）。 */
 export async function clearPending(workspace: string): Promise<void> {
   await rm(join(workspace, PENDING_FILE), { force: true });
+}
+
+export interface PendingPersister {
+  /** 待ちが変わった（書き直しを予約する）。 */
+  changed(): void;
+  /** 予約した書き直しが全部終わるまで待つ。 */
+  flush(): Promise<void>;
+}
+
+/**
+ * queue の待ちを、変わるたびに file に持つ（想定外に server が終わっても、次の起動で続ける）。書き込みは直列で、続けて変わった分はまとめて 1 回書く。
+ * 待ちが空なら file を消す。
+ */
+export function createPendingPersister(workspace: string, waiting: () => Job[], log: (msg: string) => void): PendingPersister {
+  let dirty = false;
+  let writing: Promise<void> | undefined;
+  const write = async (): Promise<void> => {
+    // 同じ tick の続けての変化（起動時の戻しの submit など）をまとめる
+    await Promise.resolve();
+    while (dirty) {
+      dirty = false;
+      try {
+        const jobs = waiting();
+        if (jobs.length === 0) await clearPending(workspace);
+        else await writePending(workspace, jobs);
+      } catch (e) {
+        log(`queue の待ちを file に持てない: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  };
+  return {
+    changed() {
+      dirty = true;
+      if (writing !== undefined) return;
+      writing = write().finally(() => {
+        writing = undefined;
+      });
+    },
+    async flush() {
+      while (writing !== undefined) await writing;
+    },
+  };
 }

@@ -1,0 +1,249 @@
+/**
+ * 動いている worker の記録（<workspace>/running-workers.json）。worker を起こす時に足し、終わったら消す。
+ * server が想定外に終わる（SIGKILL・落ちる）と記録が残るので、次の起動でそれを読み、worker の process が居なければ cap へ失敗を 1 回知らせる。
+ */
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+export const RUNNING_FILE = "running-workers.json";
+
+export interface RunningRecord {
+  parent_id: string;
+  worker_id: string;
+  /** launch の送り手（center の名前）。 */
+  sender?: string;
+  started_at: string;
+  /** claude の process の pid（起こせた後）。 */
+  pid?: number;
+  /** pid の process の起動時刻（pid の使い回しを見分ける。読めなければ無い）。 */
+  pid_started?: string;
+  /** server の stop の訳（update・SIGTERM など）。想定外の終わり（落ちた・SIGKILL）では無い。 */
+  stop_reason?: string;
+}
+
+export interface RunningBookWriter {
+  add(r: RunningRecord): void;
+  setPid(workerId: string, pid: number): void;
+  remove(workerId: string): void;
+}
+
+export interface RunningBook extends RunningBookWriter {
+  /** server の stop の訳を、残っている記録の全部に書く（次の起動の知らせの文に使う）。 */
+  setStopReason(reason: string): void;
+  /** 書き込みが全部終わるまで待つ。 */
+  flush(): Promise<void>;
+}
+
+const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
+
+/** 前の実行が残した記録を読む（無い・壊れていれば空）。 */
+export async function readRunning(workspace: string): Promise<RunningRecord[]> {
+  let raw: string;
+  try {
+    raw = await readFile(join(workspace, RUNNING_FILE), "utf8");
+  } catch {
+    return [];
+  }
+  try {
+    const d = JSON.parse(raw) as { workers?: unknown };
+    if (!Array.isArray(d.workers)) return [];
+    return d.workers.flatMap((x: unknown) => {
+      const r = x as Record<string, unknown> | null;
+      if (typeof r !== "object" || r === null || !isStr(r.parent_id) || !isStr(r.worker_id) || !isStr(r.started_at)) return [];
+      return [
+        {
+          parent_id: r.parent_id,
+          worker_id: r.worker_id,
+          ...(isStr(r.sender) ? { sender: r.sender } : {}),
+          started_at: r.started_at,
+          ...(typeof r.pid === "number" && Number.isInteger(r.pid) && r.pid > 0 ? { pid: r.pid } : {}),
+          ...(isStr(r.pid_started) ? { pid_started: r.pid_started } : {}),
+          ...(isStr(r.stop_reason) ? { stop_reason: r.stop_reason } : {}),
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * pid の process の起動時刻（pid の使い回しを見分ける印）。Linux は boot id と /proc/<pid>/stat の 22 番目の欄（starttime）、
+ * macOS ほかは `ps -o lstart= -p <pid>`。読めなければ undefined。
+ */
+export function processStartTime(pid: number): string | undefined {
+  try {
+    if (process.platform === "linux") {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      // 2 番目の欄（comm）は括弧の中に空白を含みうるので、最後の ")" の後から数える（")" の後の 1 個目が 3 番目の欄）
+      const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      const start = rest[22 - 3];
+      if (start === undefined || start === "") return undefined;
+      const boot = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+      return `${boot}:${start}`;
+    }
+    const out = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return out === "" ? undefined : out;
+  } catch {
+    return undefined;
+  }
+}
+
+/** pid の process が居るか。started（記録の起動時刻）が在り、今の起動時刻と違えば、pid が使い回された別の process なので居ないと見なす。 */
+export function processAlive(pid: number | undefined, started?: string, startTime: (pid: number) => string | undefined = processStartTime): boolean {
+  if (pid === undefined) return false;
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
+  }
+  if (started === undefined) return true;
+  const now = startTime(pid);
+  return now === undefined || now === started;
+}
+
+/** 前の実行の worker を止めた結果。gone: 居ない・止めた。stuck: 止められない。unverified: 起動時刻を確かめられないので kill しなかった。 */
+export type KillResult = "gone" | "stuck" | "unverified";
+
+/** pid を頭にする process group に、まだ process が居るか（EPERM は居ると見なす）。 */
+export function groupAlive(pid: number): boolean {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * 前の実行の worker（claude は detached で、pid が process group の頭）を止める。
+ * 記録の起動時刻（started）が在り、今読んだ起動時刻と一致した時だけ kill する（pid の使い回しで別の process を止めない）。
+ * 記録に起動時刻が無い・今の起動時刻を読めない時は kill せず unverified を返す。
+ * group に SIGTERM を送り、graceMs の間に居なくならなければ SIGKILL。頭が消えても group が残っていれば group に SIGKILL を送る。
+ */
+export async function killWorkerGroup(
+  pid: number,
+  started: string | undefined,
+  graceMs = 3000,
+  log: (msg: string) => void = () => {},
+  startTime: (pid: number) => string | undefined = processStartTime,
+): Promise<KillResult> {
+  if (!processAlive(pid, started, startTime)) return "gone";
+  if (started === undefined) {
+    log(`前の実行の worker の記録に起動時刻が無いので kill しない: pid=${pid}`);
+    return "unverified";
+  }
+  const now = startTime(pid);
+  if (now === undefined) {
+    log(`前の実行の worker の今の起動時刻を読めないので kill しない: pid=${pid}`);
+    return "unverified";
+  }
+  if (now !== started) return "gone";
+  // ここから先は、確かめの通った group だけに送る
+  const headAlive = (): boolean => processAlive(pid, started, startTime);
+  const send = (sig: NodeJS.Signals): void => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      // group が無い（頭が group を作っていない）時は、確かめの通った頭が今も同じ process の時だけ、その process に送る
+      if (!headAlive()) return;
+      try {
+        process.kill(pid, sig);
+      } catch {
+        // 既に居ない
+      }
+    }
+  };
+  const gone = (): boolean => !headAlive() && !groupAlive(pid);
+  send("SIGTERM");
+  const until = Date.now() + graceMs;
+  while (Date.now() < until) {
+    await sleep(50);
+    if (gone()) return "gone";
+  }
+  if (headAlive()) {
+    log(`前の実行の worker が SIGTERM で終わらないので SIGKILL: pid=${pid}`);
+    send("SIGKILL");
+  } else {
+    // 頭は消えたが group の残りが居る（頭が消えたので process 単体への fallback はしない）
+    log(`前の実行の worker の頭は終わったが group が残っているので group に SIGKILL: pid=${pid}`);
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // 既に居ない
+    }
+  }
+  for (let i = 0; i < 20; i++) {
+    await sleep(50);
+    if (gone()) return "gone";
+  }
+  return "stuck";
+}
+
+/** 記録を持つ。変わるたびに file を書き直す（一時 file から rename。書き込みは直列、続けて変わった分はまとめる）。空なら file を消す。 */
+export function createRunningBook(workspace: string, log: (msg: string) => void): RunningBook {
+  const path = join(workspace, RUNNING_FILE);
+  const records = new Map<string, RunningRecord>();
+  let dirty = false;
+  let writing: Promise<void> | undefined;
+
+  const write = async (): Promise<void> => {
+    while (dirty) {
+      dirty = false;
+      try {
+        if (records.size === 0) {
+          await rm(path, { force: true });
+        } else {
+          await mkdir(workspace, { recursive: true });
+          const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+          await writeFile(tmp, JSON.stringify({ workers: [...records.values()] }) + "\n", { mode: 0o600 });
+          await rename(tmp, path);
+        }
+      } catch (e) {
+        log(`動いている worker の記録を書けない: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  };
+  const changed = (): void => {
+    dirty = true;
+    if (writing !== undefined) return;
+    writing = write().finally(() => {
+      writing = undefined;
+    });
+  };
+
+  return {
+    add(r) {
+      records.set(r.worker_id, r);
+      changed();
+    },
+    setPid(workerId, pid) {
+      const r = records.get(workerId);
+      if (r === undefined) return;
+      const started = processStartTime(pid);
+      records.set(workerId, { ...r, pid, ...(started !== undefined ? { pid_started: started } : {}) });
+      changed();
+    },
+    setStopReason(reason) {
+      if (records.size === 0) return;
+      for (const [k, r] of records) records.set(k, { ...r, stop_reason: reason });
+      changed();
+    },
+    remove(workerId) {
+      if (records.delete(workerId)) changed();
+    },
+    async flush() {
+      // 書き込みの途中で増えた分も書き終えるまで待つ
+      while (writing !== undefined) await writing;
+    },
+  };
+}
+
+/** 前の実行が残した file を、今の記録（起動直後なので空）で置き換える。 */
+export async function clearRunning(workspace: string): Promise<void> {
+  await rm(join(workspace, RUNNING_FILE), { force: true });
+}

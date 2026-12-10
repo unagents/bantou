@@ -25,6 +25,12 @@ export interface Job {
   abort(): void;
   /** queue で待っているうちに外された（stop）。 */
   cancelled?(): void;
+  /** queue に入った（submit）。起こされる前に呼ぶ。 */
+  queued?(): void;
+  /** 待ちのまま server が止まる（file に持って次の起動で続ける）。開いている資源（tracker の ws）を閉じる。 */
+  release?(): void;
+  /** 待ちに入った時刻（ISO）。file に持ち、次の起動で待ちの長さを測る。 */
+  queuedAt?: string;
 }
 
 export interface QueueOptions {
@@ -35,6 +41,8 @@ export interface QueueOptions {
   loadavg1: () => number;
   pollMs?: number;
   log?: (msg: string) => void;
+  /** 待っている物が変わった（入った・取り出された・外された）。file に持つため。 */
+  onChange?: () => void;
 }
 
 export interface WorkQueue {
@@ -78,10 +86,20 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
   };
 
   /** 空きと負荷が許す限り先頭から起こす。 */
+  const changed = (): void => {
+    try {
+      o.onChange?.();
+    } catch (e) {
+      log(`queue の変化の知らせで例外: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
   const pump = (): void => {
+    let took = false;
     while (!closed && waiting() > 0 && running.size < o.maxParallel && o.loadavg1() <= o.cpus()) {
       const job = next();
       if (job === undefined) break;
+      took = true;
       running.add(job);
       void job
         .start()
@@ -91,6 +109,7 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
           pump();
         });
     }
+    if (took) changed();
     // 待っていて動かせない（負荷が高い・満席）間は、再確認の timer を持つ。満席は worker の終了で pump される
     if (!closed && (paused ? replies.length > 0 : waiting() > 0)) {
       if (timer === undefined) {
@@ -106,6 +125,12 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
   return {
     submit(job) {
       (job.kind === "reply" ? replies : launches).push(job);
+      try {
+        job.queued?.();
+      } catch (e) {
+        log(`queue に入れた知らせで例外: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      changed();
       pump();
     },
     stop(parentId) {
@@ -125,6 +150,7 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
         j.abort();
         stopped++;
       }
+      if (queued > 0) changed();
       pump();
       return { running: stopped, queued };
     },
