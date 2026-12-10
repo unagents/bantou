@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import type { GuardrailRow, GuardrailTemplate } from "../composables/guardrailSchemas";
 import {
   addStep,
@@ -10,6 +10,7 @@ import {
   requiresText,
   schemaNameError,
   stepProblems,
+  templatePathErrors,
   updateApply,
   updateStep,
   type SchemaApply,
@@ -25,12 +26,30 @@ const props = defineProps<{ idPrefix: string }>();
 const open = ref<number | null>(null);
 const textMode = ref(false);
 const newName = ref("");
+/** Why the last operation on the steps was not done (shown, the text left as it was). */
+const opError = ref<string | null>(null);
+/** Stable keys of the shown steps, given when a schema is opened and moved with its step. */
+const stepKeys = ref<number[]>([]);
+let nextKey = 0;
+const freshKeys = (n: number) => Array.from({ length: n }, () => nextKey++);
 
 const row = computed(() => (open.value === null ? undefined : rows.value[open.value]));
 const read = computed(() => (row.value ? readSchemaSteps(row.value.schema) : undefined));
 const problems = computed(() => (read.value?.ok ? stepProblems(read.value.steps, read.value.apply) : []));
 const showText = computed(() => textMode.value || (read.value !== undefined && !read.value.ok));
 const apply = computed<SchemaApply>(() => (read.value?.ok && read.value.apply) || { requires: [], tracks: "", instruction: "" });
+const templateErrors = computed(() => (row.value ? templatePathErrors(row.value.name, row.value.templates) : []));
+const stepCount = computed(() => (read.value?.ok ? read.value.steps.length : 0));
+// another schema opened: back to the steps view, new keys, no old error
+watch(open, () => {
+  textMode.value = false;
+  opError.value = null;
+  stepKeys.value = freshKeys(stepCount.value);
+});
+// the count changed some other way (the YAML text edited): keys made again
+watch(stepCount, (n) => {
+  if (stepKeys.value.length !== n) stepKeys.value = freshKeys(n);
+});
 const newNameError = computed(() =>
   newName.value === "" ? null : schemaNameError(newName.value, rows.value.map((r) => r.name)),
 );
@@ -38,11 +57,32 @@ const newNameError = computed(() =>
 function patch(i: number, p: Partial<GuardrailRow>) {
   rows.value = rows.value.map((r, k) => (k === i ? { ...r, ...p } : r));
 }
-function setSchema(f: (text: string) => string) {
+function setSchema(f: (text: string) => string, keys?: (k: number[]) => number[]): boolean {
   const i = open.value;
-  if (i === null || !rows.value[i]) return;
-  patch(i, { schema: f(rows.value[i].schema) });
+  if (i === null || !rows.value[i]) return false;
+  let next: string;
+  try {
+    next = f(rows.value[i].schema);
+  } catch (e) {
+    opError.value = `直せなかった: ${e instanceof Error ? e.message : String(e)}（YAML の欄で直す）`;
+    return false;
+  }
+  opError.value = null;
+  if (keys) stepKeys.value = keys([...stepKeys.value]);
+  patch(i, { schema: next });
+  return true;
 }
+function moveAt(j: number, d: -1 | 1) {
+  setSchema(
+    (t) => moveStep(t, j, d),
+    (k) => {
+      if (k[j + d] !== undefined) [k[j], k[j + d]] = [k[j + d]!, k[j]!];
+      return k;
+    },
+  );
+}
+const removeAt = (j: number) => setSchema((t) => removeStep(t, j), (k) => k.filter((_, x) => x !== j));
+const addAt = () => setSchema((t) => addStep(t), (k) => [...k, nextKey++]);
 function addSchema() {
   if (newName.value === "" || newNameError.value) return;
   rows.value = [...rows.value, { name: newName.value, schema: "", templates: [], saved: false }];
@@ -109,6 +149,7 @@ function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
         />
       </div>
       <p v-if="read && !read.ok" class="text-xs text-red-500" :data-testid="`${props.idPrefix}-yaml-error`">{{ read.error }}（YAML の欄で直す）</p>
+      <p v-if="opError" class="text-xs text-red-500" :data-testid="`${props.idPrefix}-op-error`">{{ opError }}</p>
 
       <UTextarea
         v-if="showText"
@@ -127,17 +168,17 @@ function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
         </ul>
         <GuardrailSchemaStepFields
           v-for="(s, j) in read.steps"
-          :key="j"
+          :key="stepKeys[j] ?? `i${j}`"
           :step="s"
           :index="j"
           :count="read.steps.length"
           :id-prefix="props.idPrefix"
           @patch="patchStep(j, $event)"
-          @move="setSchema((t) => moveStep(t, j, $event))"
-          @remove="setSchema((t) => removeStep(t, j))"
+          @move="moveAt(j, $event)"
+          @remove="removeAt(j)"
         />
         <div>
-          <UButton size="xs" label="step を足す" icon="i-lucide-plus" color="neutral" variant="outline" :data-testid="`${props.idPrefix}-step-add`" @click="setSchema((t) => addStep(t))" />
+          <UButton size="xs" label="step を足す" icon="i-lucide-plus" color="neutral" variant="outline" :data-testid="`${props.idPrefix}-step-add`" @click="addAt" />
         </div>
         <div class="border-cork-border flex flex-col gap-1 rounded border border-dashed p-2" :data-testid="`${props.idPrefix}-apply`">
           <span class="font-mono text-sm">apply（最後の段）</span>
@@ -196,6 +237,7 @@ function patchTemplate(j: number, p: Partial<GuardrailTemplate>) {
           :data-testid="`${props.idPrefix}-template-body`"
           @update:model-value="patchTemplate(j, { body: String($event) })"
         />
+        <p v-if="templateErrors[j]" class="text-xs text-red-500" :data-testid="`${props.idPrefix}-template-error`">{{ templateErrors[j] }}</p>
       </div>
       <div>
         <UButton size="xs" label="template を足す" icon="i-lucide-plus" color="neutral" variant="outline" :data-testid="`${props.idPrefix}-template-add`" @click="addTemplate" />

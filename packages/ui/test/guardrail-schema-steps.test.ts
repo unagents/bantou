@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import { parseDocument } from "yaml";
-import { addStep, moveStep, readSchemaSteps, removeStep, requiresOf, schemaNameError, stepProblems, updateApply, updateStep } from "../composables/guardrailSchemaSteps";
+import { addStep, moveStep, readSchemaSteps, removeStep, requiresOf, schemaNameError, stepProblems, templatePathErrors, updateApply, updateStep } from "../composables/guardrailSchemaSteps";
 
 const specDriven = readFileSync(new URL("./fixtures/openspec-spec-driven/schema.yaml", import.meta.url), "utf8");
 
@@ -155,5 +155,125 @@ describe("schemaNameError / requiresOf", () => {
   });
   test("requires text", () => {
     assert.deepEqual(requiresOf(" a, b  c,,"), ["a", "b", "c"]);
+  });
+});
+
+const CMT = `artifacts:
+  # c-a
+  - id: a
+  # c-b
+  - id: b
+  # c-c
+  - id: c
+apply:
+  requires: [c]
+`;
+/** The comment line just above each "- id: x" line. */
+const commentAbove = (t: string) => {
+  const lines = t.split("\n");
+  const o: Record<string, string> = {};
+  lines.forEach((l, i) => {
+    const m = /^\s*- id: (\w+)/.exec(l);
+    if (m) o[m[1]!] = (lines[i - 1] ?? "").trim();
+  });
+  return o;
+};
+
+describe("comments go with their step", () => {
+  test("move the first step down: its comment goes with it", () => {
+    const t = moveStep(CMT, 0, 1);
+    assert.deepEqual(steps(t).steps.map((s) => s.id), ["b", "a", "c"]);
+    assert.deepEqual(commentAbove(t), { a: "# c-a", b: "# c-b", c: "# c-c" });
+  });
+  test("move a middle step up", () => {
+    const t = moveStep(CMT, 1, -1);
+    assert.deepEqual(commentAbove(t), { a: "# c-a", b: "# c-b", c: "# c-c" });
+    assert.ok(t.indexOf("# c-b") < t.indexOf("# c-a"));
+  });
+  test("remove the first / a middle step: its comment goes too", () => {
+    const t0 = removeStep(CMT, 0);
+    assert.ok(!t0.includes("# c-a"));
+    assert.deepEqual(commentAbove(t0), { b: "# c-b", c: "# c-c" });
+    const t1 = removeStep(CMT, 1);
+    assert.ok(!t1.includes("# c-b"));
+    assert.deepEqual(commentAbove(t1), { a: "# c-a", c: "# c-c" });
+  });
+});
+
+describe("text form", () => {
+  test("CRLF and a BOM are kept", () => {
+    const src = "\uFEFF" + SRC.replace(/\n/g, "\r\n");
+    assert.ok(readSchemaSteps(src).ok);
+    for (const t of [updateStep(src, 0, { description: "x" }), addStep(src, { id: "c" }), removeStep(src, 0), moveStep(src, 1, -1), updateApply(src, { tracks: "y" })]) {
+      assert.ok(t.startsWith("\uFEFF# top comment\r\n"), JSON.stringify(t.slice(0, 20)));
+      assert.ok(!/[^\r]\n/.test(t), "a bare LF");
+      assert.ok(!t.slice(1).includes("\uFEFF"));
+    }
+    assert.equal(updateStep(src, 0, { id: "a" }), src);
+    const lf = updateStep(SRC, 0, { description: "x" });
+    assert.ok(!lf.includes("\r") && !lf.startsWith("\uFEFF"));
+  });
+  test("block requires: comments of kept items stay", () => {
+    const src = "artifacts:\n  - id: x\n    requires:\n      - a # ca\n      - b # cb\n      - c # cc\n";
+    const t = updateStep(src, 0, { requires: ["a", "c", "d"] });
+    assert.deepEqual(steps(t).steps[0]!.requires, ["a", "c", "d"]);
+    assert.ok(t.includes("- a # ca") && t.includes("- c # cc"), t);
+    assert.ok(!t.includes("# cb"));
+    assert.ok(t.includes("    requires:\n      - a"), "still block");
+  });
+  test("flow artifacts: adding writes block, editing keeps flow", () => {
+    const src = "artifacts: [{id: a, generates: a.md}]\n";
+    const e = updateStep(src, 0, { generates: "b.md" });
+    assert.equal(e, "artifacts: [{id: a, generates: b.md}]\n");
+    const t = addStep(src, { id: "b", generates: "b.md" });
+    assert.ok(!t.startsWith("artifacts: ["), t);
+    assert.match(t, /\n {2}- id: b\n/);
+    assert.deepEqual(steps(t).steps.map((s) => s.id), ["a", "b"]);
+    const e2 = addStep("artifacts: []\n", { id: "x" });
+    assert.match(e2, /^artifacts:\n {2}- id: x\n/);
+  });
+  test("instruction set to empty removes the key", () => {
+    const t = updateStep(updateStep(SRC, 0, { instruction: "do" }), 0, { instruction: "" });
+    assert.ok(!/instruction:/.test(t.split("apply:")[0]!), t);
+    assert.equal(steps(t).steps[0]!.instruction, "");
+  });
+});
+
+describe("not editable as steps", () => {
+  test("anchors / aliases / merge keys in artifacts or apply: read gives a reason, edits throw", () => {
+    for (const t of [
+      "artifacts:\n  - &s\n    id: a\n  - *s\n",
+      "artifacts:\n  - id: a\n    requires: &r [x]\n  - id: b\n    requires: *r\n",
+      "base: &b {generates: g}\nartifacts:\n  - <<: *b\n    id: a\n",
+      "artifacts: []\napply:\n  <<: {tracks: t}\n",
+    ]) {
+      const r = readSchemaSteps(t);
+      assert.equal(r.ok, false, t);
+      if (!r.ok) assert.match(r.error, /anchor や alias/);
+      assert.throws(() => addStep(t), /anchor や alias/);
+    }
+    // an anchor outside artifacts / apply is fine
+    assert.ok(readSchemaSteps("x: &a 1\ny: *a\nartifacts:\n  - id: a\n").ok);
+  });
+  test("requires with a map item: a reason naming the step, not [object Object]", () => {
+    const r = readSchemaSteps("artifacts:\n  - id: a\n  - id: b\n    requires:\n      - {x: 1}\n");
+    assert.equal(r.ok, false);
+    if (!r.ok) {
+      assert.match(r.error, /2 番目の step（b）の requires に文字列でない項目/);
+      assert.ok(!r.error.includes("[object Object]"));
+    }
+    const a = readSchemaSteps("apply:\n  requires: [{x: 1}]\n");
+    assert.equal(a.ok, false);
+    if (!a.ok) assert.match(a.error, /apply の requires/);
+  });
+});
+
+describe("templatePathErrors", () => {
+  test("same words as guardrailDraftError", () => {
+    const e = templatePathErrors("s", [{ path: "ok.md", body: "" }, { path: "../x", body: "" }, { path: "", body: "" }, { path: "ok.md", body: "" }]);
+    assert.equal(e[0], "");
+    assert.match(e[1]!, /^schema s: template の path は templates\/ からの相対 path.*: \.\.\/x$/);
+    assert.match(e[2]!, /: （空）$/);
+    assert.equal(e[3], "schema s: template の path が重なっている: ok.md");
   });
 });
