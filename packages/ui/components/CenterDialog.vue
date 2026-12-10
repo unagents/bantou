@@ -160,6 +160,8 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } a
             </div>
             <p v-if="!servers.length" class="text-cork-muted text-xs" data-testid="center-versions-none">server なし</p>
           </div>
+
+          <ServerMaxParallelSection :key="sectionKey" />
         </template>
       </div>
     </template>

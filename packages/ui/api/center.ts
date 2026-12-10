@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, toRc, toServer } from "./graphql-docs";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
@@ -140,4 +140,33 @@ export async function centerUpdateCheck(): Promise<CenterUpdate> {
  */
 export async function centerUpdateStart(version: string, host: string, acknowledgedSessions: string[]): Promise<boolean> {
   return (await graphql.request<{ startCenterUpdate: { accepted: boolean } }>(M_START_CENTER_UPDATE, { version, host, acknowledgedSessions })).startCenterUpdate.accepted;
+}
+
+/** A server's max parallel: `setting` null = not set (the server's `default` is in effect). */
+export type ServerMaxParallelValue = { setting: number | null; default: number; effective: number };
+/** One server of `serverMaxParallel`: `maxParallel` is null when the server is not connected or too old (`supported` false). */
+export type ServerMaxParallel = { name: string; connected: boolean; supported: boolean; version: string | null; maxParallel: ServerMaxParallelValue | null };
+export type SetServerMaxParallelResult = { server: string; ok: boolean; error: string | null; maxParallel: ServerMaxParallelValue | null };
+
+/** Each server's max parallel (`serverMaxParallel`). Throws a validation error from a center without it (see `isSchemaRejection`). */
+export async function serverMaxParallelList(): Promise<ServerMaxParallel[]> {
+  return (await graphql.request<{ serverMaxParallel: ServerMaxParallel[] }>(Q_SERVER_MAX_PARALLEL)).serverMaxParallel;
+}
+
+/**
+ * Set a server's max parallel (`setServerMaxParallel`; `null` returns it to the server's default). The server's refusal resolves
+ * (`ok: false`, `error` says why); the center's refusal (out of range, not connected, older server, timeout) rejects with the reason as the message.
+ */
+export async function serverMaxParallelSet(server: string, maxParallel: number | null): Promise<SetServerMaxParallelResult> {
+  return (await graphql.request<{ setServerMaxParallel: SetServerMaxParallelResult }>(M_SET_SERVER_MAX_PARALLEL, { server, maxParallel })).setServerMaxParallel;
+}
+
+/** The input of a max parallel: empty = the default (null); otherwise an integer 1–32. Returns the reason when it cannot be sent. */
+export function parseMaxParallel(raw: string): { value: number | null } | { error: string } {
+  const s = raw.trim();
+  if (s === "") return { value: null };
+  if (!/^\d+$/.test(s)) return { error: "1〜32 の整数を入れてください（空にすると既定に戻ります）" };
+  const n = Number(s);
+  if (n < 1 || n > 32) return { error: "1〜32 の整数を入れてください（空にすると既定に戻ります）" };
+  return { value: n };
 }

@@ -96,6 +96,16 @@ export class MockBantou {
   centerUpdateCalls: string[] = [];
   /** How long `centerUpdate` (the read) takes to answer. */
   centerUpdateReadDelayMs = 0;
+  /** Each server's max parallel (`serverMaxParallel`). */
+  serverMaxParallel: Record<string, unknown>[] = [];
+  /** An older center: no `serverMaxParallel` / `setServerMaxParallel`. */
+  serverMaxParallelUnsupported = false;
+  /** `setServerMaxParallel` answers `ok: false` with this text (the server refused). */
+  serverMaxParallelRefusal: string | null = null;
+  /** How long `setServerMaxParallel` takes to answer. */
+  serverMaxParallelSetDelayMs = 0;
+  /** The `setServerMaxParallel` arguments, in order. */
+  serverMaxParallelSetArgs: { server: string; maxParallel: number | null }[] = [];
   /** The `startCenterUpdate` arguments, in order. */
   centerUpdateStartArgs: { version: string; host: string; acknowledgedSessions: string[] }[] = [];
   sessionChangesRequests: string[] = [];
@@ -596,6 +606,22 @@ export class MockBantou {
             ...(!this.centerWithoutChangeStatus && reply?.statuses?.[name] ? { status: reply.statuses[name] } : {}),
           })),
         };
+      }
+      case "ServerMaxParallel":
+      case "SetServerMaxParallel": {
+        if (this.serverMaxParallelUnsupported) throw new MockGqlError('Cannot query field "serverMaxParallel" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        if (op === "ServerMaxParallel") return { serverMaxParallel: structuredClone(this.serverMaxParallel) };
+        const server = String(v.server);
+        const maxParallel = (v.maxParallel ?? null) as number | null;
+        this.serverMaxParallelSetArgs.push({ server, maxParallel });
+        if (this.serverMaxParallelSetDelayMs > 0) await new Promise((r) => setTimeout(r, this.serverMaxParallelSetDelayMs));
+        if (maxParallel !== null && (maxParallel < 1 || maxParallel > 32)) throw new Error("同時実行数は 1〜32 の整数");
+        const row = this.serverMaxParallel.find((r) => r.name === server) as { connected: boolean; supported: boolean; maxParallel: { setting: number | null; default: number; effective: number } | null } | undefined;
+        if (!row || !row.connected) throw new Error(`server ${server} につながっていない`);
+        if (!row.supported || !row.maxParallel) throw new Error(`server ${server} は版が古く同時実行数を変えられない`);
+        if (this.serverMaxParallelRefusal) return { setServerMaxParallel: { server, ok: false, error: this.serverMaxParallelRefusal, maxParallel: null } };
+        row.maxParallel = { ...row.maxParallel, setting: maxParallel, effective: maxParallel ?? row.maxParallel.default };
+        return { setServerMaxParallel: { server, ok: true, error: null, maxParallel: structuredClone(row.maxParallel) } };
       }
       case "CenterUpdate":
       case "CheckCenterUpdate":
