@@ -398,8 +398,11 @@ watch(
 const commonTabOfError = (): CenterTab => (openspecTabDirty.value && !commonTabDirty.value ? "openspec" : "common");
 // The server's port is the connect view's field: the center view cannot show it, so it names where to fix it.
 const SERVER_PORT_FIX = "server の port が正しくない（1〜65535）。header の「接続」の画面で server の port を直してから保存する";
+// This PC's center's fields (port, token) are checked only while its tab shows: off, they cannot be fixed (no fields) and are
+// not what is saved, so a bad saved port or token does not stop saving the common settings or OpenSpec.
+const localProblem = computed(() => localTabVisible.value && !!(portError.value || tokenError.value));
 function problemTab(): CenterTab | null {
-  if (portError.value || tokenError.value) return localTabVisible.value ? "local" : null;
+  if (localProblem.value) return "local";
   if (draftError(common.value)) return "common";
   if (guardrailDraftError(guardrail.value)) return "openspec";
   return null;
@@ -428,7 +431,7 @@ async function save() {
   if (!settings.value || saving.value || !anyDirty.value) return;
   if (serverPortError.value) return;
   // The connect view shows only the server's fields; the rest is the center view's.
-  if (centerView.value && (portError.value || tokenError.value || commonProblem.value)) return;
+  if (centerView.value && (localProblem.value || commonProblem.value)) return;
   saving.value = true;
   error.value = null;
   commonError.value = null;

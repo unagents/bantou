@@ -12,6 +12,16 @@ async function openLocal(page: Page) {
   return dlg;
 }
 
+// off: the center view has no 「この PC の center」 tab (nor any of this PC's fields); leaves the dialog open
+async function expectNoLocal(page: Page) {
+  await page.getByTestId("open-center").click();
+  const dlg = page.getByTestId("settings-dialog");
+  await expect(dlg).toHaveAttribute("data-view", "center");
+  await expect(dlg.getByRole("tab", { name: "共通の設定", exact: true })).toBeVisible();
+  await expect(dlg.getByRole("tab", { name: "この PC の center", exact: true })).toHaveCount(0);
+  return dlg;
+}
+
 // turn this PC's center on in 接続 and save (the center view has no toggle)
 async function enableCenter(page: Page) {
   await page.goto("/");
@@ -149,9 +159,9 @@ test("a failed save keeps the dialog open and shows the error", async ({ page })
 
 test("regenerating the token changes the token field and the connection snippets", async ({ page }) => {
   await page.goto("/");
-  await openLocal(page);
+  await expectNoLocal(page);
   // the token section shows only while the center is enabled
-  await expect(page.getByTestId("center-mcp-section")).toBeHidden();
+  await expect(page.getByTestId("center-mcp-section")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
   await setEnabled(page);
@@ -322,7 +332,7 @@ test("center on shows this PC's token and snippets instead of IP, bearer and por
   for (const id of remote) await expect(page.getByTestId(id)).toBeVisible();
   await page.getByTestId("settings-save").click();
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
-  await openLocal(page);
+  await expectNoLocal(page);
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
 });
 
@@ -365,7 +375,7 @@ test("center off hides this host's center settings, keeps IP, bearer and port, a
   await expect(page.getByTestId("center-remote-section")).toBeVisible();
   await expect(page.getByTestId("center-server-host")).toBeVisible();
   await close();
-  await openLocal(page);
+  await expectNoLocal(page);
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
   await close();
 
@@ -384,7 +394,7 @@ test("center off hides this host's center settings, keeps IP, bearer and port, a
 
   // OFF again and ON again: nothing was reset
   await toggleAndSave();
-  await openLocal(page);
+  await expectNoLocal(page);
   for (const id of own) await expect(page.getByTestId(id)).toHaveCount(0);
   await close();
   await page.getByTestId("open-settings").click();

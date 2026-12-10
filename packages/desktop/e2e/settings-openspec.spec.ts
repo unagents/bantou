@@ -187,6 +187,38 @@ test.describe("OpenSpec tab: schema steps editor", () => {
     await expect(dlg.getByTestId("center-guardrail-text")).toHaveValue("name: other\nversion: 2\n");
   });
 
+  test("center off: a wrong saved port and token of this PC's center (no fields to fix) do not hold the common and OpenSpec save", async ({ page }) => {
+    const dlg = await openOpenSpec(page, { guardrailSchemas: { flow: { schema: SCHEMA, templates: {} } } });
+    await page.evaluate(() => {
+      const m = (window as unknown as { __BANTOU_MOCK__: { center: { enabled: boolean; port: number; token: string } } }).__BANTOU_MOCK__;
+      Object.assign(m.center, { enabled: false, port: 70000, token: "short" });
+    });
+    await page.keyboard.press("Escape");
+    await expect(dlg).toBeHidden();
+    await page.getByTestId("open-center").click();
+    await expect(dlg).toHaveAttribute("data-view", "center");
+    await expect(dlg.getByRole("tab", { name: "この PC の center", exact: true })).toHaveCount(0);
+    // common
+    await dlg.getByRole("tab", { name: "共通の設定", exact: true }).click();
+    await expect(dlg.getByTestId("center-common-instructions")).toBeEnabled();
+    await dlg.getByTestId("center-common-instructions").fill("共通の指示");
+    // OpenSpec
+    await dlg.getByRole("tab", { name: "OpenSpec", exact: true }).click();
+    await dlg.getByTestId("center-guardrail-open").first().click();
+    const d = dlg.getByTestId("center-guardrail-step-description").nth(1);
+    await d.fill("how, off");
+    await d.blur();
+    await dlg.getByTestId("settings-save").click();
+    await expect(page.getByText("設定を保存した", { exact: true }).first()).toBeVisible();
+    await expect(dlg).toBeHidden();
+    const sent = await updates(page);
+    expect(sent).toHaveLength(1);
+    const body = (sent[0].args as { arguments: { settings: { guardrailSchemas: Record<string, { schema: string }> } & Record<string, unknown> } })
+      .arguments.settings;
+    expect(JSON.stringify(body)).toContain("共通の指示");
+    expect(body.guardrailSchemas.flow.schema).toContain("how, off");
+  });
+
   test("unreadable YAML opens as text; steps view is not offered", async ({ page }) => {
     const dlg = await openOpenSpec(page, { guardrailSchemas: { broken: { schema: "artifacts: [\n  - id: a\n", templates: {} } } });
     await dlg.getByTestId("center-guardrail-open").click();
