@@ -1,6 +1,6 @@
 [package]
 name = "bantou-center-app"
-version = "0.1.87"
+version = "0.1.88"
 description = "bantou-center: windowless app that keeps the bantou center running (launchd agent)"
 authors = ["grrow"]
 edition = "2021"
