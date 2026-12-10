@@ -304,12 +304,18 @@ test("a center without the approval ledger: one clear message, not the validatio
   await expect(page.getByTestId("approval-load-error")).not.toContainText("Cannot query field");
 });
 
+// The center token and the MCP snippet are on the center view's "この PC の center" tab.
+const openLocal = async (page: Page) => {
+  await page.getByTestId("open-center").click();
+  await page.getByRole("tab", { name: "この PC の center" }).click();
+};
+
 test.describe("the MCP connection snippet", () => {
   test.use({ seed: { ...defaultSeed, center: { enabled: true, bind: "127.0.0.1" } } });
 
   test("is made only when asked, carries a key of its own (not the token), and the desktop snippet is as before", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("open-settings").click();
+    await openLocal(page);
     const token = await page.getByTestId("center-token").inputValue();
     // the desktop snippet: the token, as before
     await expect(page.getByTestId("center-snippet")).toContainText(token);
@@ -324,14 +330,14 @@ test.describe("the MCP connection snippet", () => {
     expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(1);
     // closed and opened again: the key is kept, no second one
     await page.keyboard.press("Escape");
-    await page.getByTestId("open-settings").click();
+    await openLocal(page);
     await expect(page.getByTestId("center-mcp-snippet")).toContainText("mock-mcp-key-");
     expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(1);
   });
 
   test("a changed IP gives the same key in the new URL, not a new key", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("open-settings").click();
+    await openLocal(page);
     await page.getByTestId("center-mcp-snippet-make").click();
     await expect(page.getByTestId("center-mcp-snippet")).toContainText("mock-mcp-key-");
     expect(await withMock(page, (m) => m.mcpKeysMinted, undefined)).toBe(1);
@@ -345,7 +351,7 @@ test.describe("the MCP connection snippet", () => {
   test("an answer that does not say kind mcp (an old center) gives an error and no snippet", async ({ page }) => {
     await page.goto("/");
     await withMock(page, (m) => { m.mcpKeyAnswerKind = null; }, undefined);
-    await page.getByTestId("open-settings").click();
+    await openLocal(page);
     await page.getByTestId("center-mcp-snippet-make").click();
     await expect(page.getByTestId("center-mcp-snippet-error")).toContainText("版が古い");
     await expect(page.getByTestId("center-mcp-snippet")).toHaveCount(0);
@@ -355,8 +361,13 @@ test.describe("the MCP connection snippet", () => {
 
 test("the MCP snippet button is disabled while the center is not running", async ({ page }) => {
   await page.goto("/");
+  // this PC's center turned on and saved in 接続; it has not started running yet
+  await withMock(page, (m) => { m.centerNotStarted = true; }, undefined);
   await page.getByTestId("open-settings").click();
-  await page.getByTestId("center-enabled").click(); // enabled in the draft only: the center is still stopped
+  await page.getByTestId("center-enabled").click();
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  await openLocal(page);
   await expect(page.getByTestId("center-mcp-snippet-make")).toBeDisabled();
   await expect(page.getByTestId("center-mcp-snippet-unavailable")).toBeVisible();
 });

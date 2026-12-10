@@ -71,6 +71,8 @@ export class MockBantou {
   localIps: string[] = [...MOCK_IPS];
   /** When set, center_status reports `attached` (a center of bantou-center holds this PC's port); a string is the reason it does not answer. */
   centerAttached: boolean | string = false;
+  /** When set, center_status reports `stopped` even while this PC's center is on (turned on, not started yet). */
+  centerNotStarted = false;
   /** When set, center_status reports that the center could not listen. */
   centerBindFailed = false;
   /** Whether the mocked center answers (center_connection). */
@@ -963,7 +965,7 @@ export class MockBantou {
         return structuredClone(this.center);
       case "center_status":
         return {
-          state: this.center.enabled ? (this.centerAttached ? "attached" : "running") : "stopped",
+          state: this.center.enabled && !this.centerNotStarted ? (this.centerAttached ? "attached" : "running") : "stopped",
           pid: this.center.enabled && !this.centerAttached ? 4242 : undefined,
           ...(this.center.enabled && typeof this.centerAttached === "string" ? { error: this.centerAttached } : {}),
           restartCount: 0,

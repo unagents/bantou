@@ -142,12 +142,20 @@ test.describe("settings: extra MCP servers and external memory (the desktop that
     expect(await mock(page, (m) => m.centerCommonSettings)).toEqual({ memory: migrated, instructions: "共通" });
   });
 
-  test("broken JSON is shown as a problem and blocks the save; nothing is sent", async ({ page }) => {
+  test("broken JSON is shown as a problem; pressing save keeps the dialog open on 共通の設定 and sends nothing", async ({ page }) => {
     await page.goto("/");
     await openCommon(page);
     await page.getByTestId("center-common-mcp-servers").fill('{ "mcpServers": { "x": ');
     await expect(page.getByTestId("center-common-problem")).toContainText("JSON");
-    await expect(page.getByTestId("settings-save")).toBeDisabled();
+    // The center view's save stays pressable with an input error: it switches to the field's tab and does not save.
+    const save = page.locator('[data-testid=settings-dialog][data-view=center] [data-testid=settings-save]');
+    await page.getByRole("tab", { name: "状態" }).click();
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(page.getByRole("tab", { name: "共通の設定" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("center-common-problem")).toContainText("JSON");
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    expect(await centerUpdates(page)).toEqual([]);
     await page.getByTestId("center-common-mcp-servers").fill("");
     await page.getByTestId("center-common-memory").fill('"just a string"');
     await expect(page.getByTestId("center-common-problem")).toContainText("外部記憶");
