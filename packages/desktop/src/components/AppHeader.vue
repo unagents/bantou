@@ -207,19 +207,19 @@ function progressText(downloaded: number, total: number | null): string {
         size="sm"
         variant="ghost"
         color="neutral"
-        icon="i-lucide-server"
-        aria-label="center"
-        data-testid="open-center"
-        @click="$emit('center')"
+        icon="i-lucide-plug"
+        label="接続"
+        data-testid="open-settings"
+        @click="$emit('settings')"
       />
       <UButton
         size="sm"
         variant="ghost"
         color="neutral"
-        icon="i-lucide-settings"
-        aria-label="設定"
-        data-testid="open-settings"
-        @click="$emit('settings')"
+        icon="i-lucide-server"
+        label="center"
+        data-testid="open-center"
+        @click="$emit('center')"
       />
     </div>
   </header>

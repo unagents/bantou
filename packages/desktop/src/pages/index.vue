@@ -496,7 +496,7 @@ watch(modalOpen, (v) => {
       @done="onLoggedIn"
     />
     <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />
-    <CenterDialog v-if="centerOpen" v-model:open="centerOpen" :check-update-on-open="centerCheckOnOpen" />
+    <SettingsDialog v-if="centerOpen" v-model:open="centerOpen" view="center" :check-update-on-open="centerCheckOnOpen" />
     <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
   </div>
 </template>
