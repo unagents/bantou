@@ -60,19 +60,25 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
 
   test("the sidecar-only parts are not shown; the connected center's settings and the connection are", async ({ page }) => {
     const dlg = page.getByTestId("settings-dialog");
-    await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
+    // 接続: no sidecar part; the connection (URL, token) and the way back to the sidecar stay
     for (const id of SIDECAR_ONLY) await expect(dlg.getByTestId(id)).toHaveCount(0);
+    await expect(dlg.getByTestId("center-remote-section")).toBeVisible();
+    await expect(dlg.getByTestId("center-remote-current")).toContainText("http://mac200:7910/mcp");
+    await expect(dlg.getByTestId("center-remote-only-hint")).toBeVisible();
+    await expect(dlg.getByTestId("settings-save")).toBeDisabled();
+    // center view, 共通の設定: the connected center's settings
+    await page.keyboard.press("Escape");
+    await expect(dlg).toBeHidden();
+    await openCenterTab(page, "共通の設定");
+    await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
     for (const id of CONNECTED_CENTER) await expect(dlg.getByTestId(id)).toBeVisible();
     // Reference folders belong to the connected center; remote paths are typed, never picked on this PC.
     await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
     await expect(dlg.getByTestId("center-common-add-dir-add")).toHaveText("パスを入力して追加");
     // memory / mcpServers are center-wide settings kept on the center's host: shown and saved on every screen, remote included
     for (const id of ["center-common-section-mcp-servers", "center-common-mcp-servers", "center-common-section-memory", "center-common-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
-    // the connection (URL, token) and the way back to the sidecar stay
-    await expect(dlg.getByTestId("center-remote-section")).toBeVisible();
-    await expect(dlg.getByTestId("center-remote-current")).toContainText("http://mac200:7910/mcp");
-    await expect(dlg.getByTestId("center-remote-only-hint")).toBeVisible();
-    await expect(dlg.getByTestId("settings-save")).toBeDisabled();
+    // with no sidecar the own center's fields are not there
+    for (const id of ["center-own-section", "center-port", "center-token", "center-state"]) await expect(dlg.getByTestId(id)).toHaveCount(0);
   });
 
   test("the common settings are edited and saved to the connected center as before", async ({ page }) => {
