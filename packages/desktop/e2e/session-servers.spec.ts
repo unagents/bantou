@@ -146,6 +146,9 @@ test("center-wide settings have no 使う server field: nothing is sent for it, 
   });
   await page.getByTestId("open-center").click();
   await expect(page.getByTestId("settings-dialog")).toHaveAttribute("data-view", "center");
+  // the 状態 tab (CenterStatusPanel) may read server_list itself; only calls made after opening the 共通の設定 tab count
+  const serverListCalls = () => mock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name: string }).name === "server_list").length);
+  const before = await serverListCalls();
   await page.getByTestId("settings-dialog").getByRole("tab", { name: "共通の設定", exact: true }).click();
   const section = page.getByTestId("center-common-section");
   await expect(page.getByTestId("center-common-instructions")).toHaveValue("共通");
@@ -154,11 +157,11 @@ test("center-wide settings have no 使う server field: nothing is sent for it, 
   await expect(section.getByTestId("center-common-section-servers")).toHaveCount(0);
   await expect(section.getByTestId("center-common-servers-limit")).toHaveCount(0);
   await expect(section.getByTestId("center-common-server-input")).toHaveCount(0);
-  // the common form does not ask the center for the server list (it is only a choice list for a session)
-  expect(await mock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name: string }).name === "server_list").length)).toBe(0);
   await page.getByTestId("center-common-instructions").fill("共通 2");
   await page.locator("[data-testid=settings-dialog][data-view=center] [data-testid=settings-save]").click();
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
+  // the common form does not ask the center for the server list (it is only a choice list for a session)
+  expect(await serverListCalls()).toBe(before);
   const sent = await mock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name: string }).name === "center_settings_update").map((c) => c.args));
   expect(sent).toEqual([{ name: "center_settings_update", arguments: { settings: { instructions: "共通 2", addDirs: null, outputStyle: null } } }]);
 });

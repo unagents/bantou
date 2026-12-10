@@ -32,6 +32,14 @@ async function openCenterTab(page: Page, name: "この PC の center" | "共通�
 const openCommon = (page: Page) => openCenterTab(page, "共通の設定");
 /** The save button of the center view. */
 const CENTER_SAVE = "[data-testid=settings-dialog][data-view=center] [data-testid=settings-save]";
+/** Flip "center を起動する" in 接続 (header's gear) and save it there. */
+async function toggleOwnCenter(page: Page) {
+  await page.getByTestId("open-settings").click();
+  await page.getByTestId("center-enabled").click();
+  await page.getByTestId("settings-save").click();
+  await expect(page.getByTestId("settings-dialog")).toBeHidden();
+}
+const centerSetCount = (page: Page) => mock(page, (m) => m.calls.filter((c) => c.cmd === "center_set_settings").length);
 
 test.describe("session instructions", () => {
   test("the settings dialog has the center-wide instructions: read from the center, saved to it with the one save button, shown again", async ({ page }) => {
@@ -131,39 +139,46 @@ test.describe("session instructions", () => {
 
   test("a failed common save names the common part, saves nothing else and keeps the dialog open", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("open-settings").click();
+    // the own center is switched on in 接続; its port then shows in the center view
+    await toggleOwnCenter(page);
+    const base = await centerSetCount(page);
+    await openCommon(page);
     await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
-    await page.getByTestId("center-enabled").click();
     await page.getByTestId("center-common-instructions").fill("共通 C");
+    await page.getByTestId("settings-dialog").getByRole("tab", { name: "この PC の center", exact: true }).click();
+    await page.getByTestId("center-port").fill("7940");
     await mock(page, (m) => {
       (m as unknown as { centerCommonSettingsError: string | null }).centerCommonSettingsError = "共通を保存できない: mock";
     });
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-error")).toContainText("共通の設定の保存に失敗した");
     await expect(page.getByTestId("settings-error")).toContainText("共通を保存できない: mock");
     await expect(page.getByTestId("center-common-error")).toContainText("共通を保存できない: mock");
     await expect(page.getByTestId("settings-dialog")).toBeVisible();
     // the center config was not touched
-    expect(await mock(page, (m) => m.calls.filter((c) => c.cmd === "center_set_settings").length)).toBe(0);
+    expect(await centerSetCount(page)).toBe(base);
     // retry after the center is back saves both
     await mock(page, (m) => {
       (m as unknown as { centerCommonSettingsError: string | null }).centerCommonSettingsError = null;
     });
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    expect(await mock(page, (m) => m.calls.filter((c) => c.cmd === "center_set_settings").length)).toBe(1);
+    expect(await centerSetCount(page)).toBe(base + 1);
   });
 
   test("a failed center save after the common part was saved names the center part, keeps the common part saved and the dialog open", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("open-settings").click();
+    // the own center is switched on in 接続; its port then shows in the center view
+    await toggleOwnCenter(page);
+    await openCommon(page);
     await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
-    await page.getByTestId("center-enabled").click();
     await page.getByTestId("center-common-instructions").fill("共通 D");
+    await page.getByTestId("settings-dialog").getByRole("tab", { name: "この PC の center", exact: true }).click();
+    await page.getByTestId("center-port").fill("7950");
     await mock(page, (m) => {
       (m as unknown as { centerSetSettingsError: string | null }).centerSetSettingsError = "center を保存できない: mock";
     });
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-error")).toContainText("center の設定の保存に失敗した（共通の設定は保存済み）");
     await expect(page.getByTestId("settings-error")).toContainText("center を保存できない: mock");
     await expect(page.getByTestId("settings-dialog")).toBeVisible();
@@ -172,7 +187,7 @@ test.describe("session instructions", () => {
     await mock(page, (m) => {
       (m as unknown as { centerSetSettingsError: string | null }).centerSetSettingsError = null;
     });
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     const calls = (name: string) => mock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name: string }).name === "center_settings_update").length);
     expect(await calls("center_settings_update")).toBe(1);
@@ -427,15 +442,21 @@ test.describe("reference folders", () => {
       (m as unknown as { pickError: string | null }).pickError = "no dialog";
     });
     await page.getByTestId("open-settings").click();
+    if (await page.getByTestId("center-enabled").isChecked()) await page.keyboard.press("Escape");
+    else {
+      await page.getByTestId("center-enabled").click();
+      await page.getByTestId("settings-save").click();
+    }
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await openCommon(page);
     const sec = page.getByTestId("center-common-section");
-    if (!(await page.getByTestId("center-enabled").isChecked())) await page.getByTestId("center-enabled").click();
     const add = sec.getByTestId("center-common-add-dir-add");
     await expect(add).toHaveText("フォルダを追加…");
     await add.click();
     await expect(add).toHaveText("パスを入力して追加");
     await add.click();
     await sec.getByTestId("center-common-add-dir").first().fill("/typed/common");
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     expect(await mock(page, (m) => (m as unknown as { centerCommonSettings: Record<string, unknown> }).centerCommonSettings)).toEqual({ addDirs: ["/typed/common"] });
   });
@@ -464,21 +485,32 @@ test.describe("reference folders", () => {
       (m as unknown as { pickedDirectory: string | null }).pickedDirectory = "/common/picked";
     });
     await page.getByTestId("open-settings").click();
+    const enabled = await page.getByTestId("center-enabled").isChecked();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await openCommon(page);
     const sec = page.getByTestId("center-common-section");
     await expect(sec.getByTestId("center-common-add-dir")).toHaveCount(1);
     await expect(sec.getByTestId("center-common-add-dir").first()).toHaveValue("/common/ref");
-    // the folder dialog is for the own center (this PC's folders): it follows the "center を起動する" switch
+    // the folder dialog is for the own center (this PC's folders): it follows the "center を起動する" switch of 接続
     // (dialog mode: read-only rows and an "add" that opens the dialog; otherwise typed rows)
-    const enabled = await page.getByTestId("center-enabled").isChecked();
     const addBtn = sec.getByTestId("center-common-add-dir-add");
     await expect(addBtn).toHaveText(enabled ? "フォルダを追加…" : "パスを入力して追加");
-    await page.getByTestId("center-enabled").click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await toggleOwnCenter(page);
+    await openCommon(page);
     await expect(addBtn).toHaveText(enabled ? "パスを入力して追加" : "フォルダを追加…");
-    if (enabled) await page.getByTestId("center-enabled").click();
+    if (enabled) {
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("settings-dialog")).toBeHidden();
+      await toggleOwnCenter(page);
+      await openCommon(page);
+    }
     await expect(sec.getByTestId("center-common-add-dir").first()).toHaveAttribute("readonly", "");
     await addBtn.click();
     await expect(sec.getByTestId("center-common-add-dir")).toHaveCount(2);
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     expect(await mock(page, (m) => (m as unknown as { centerCommonSettings: Record<string, unknown> }).centerCommonSettings)).toEqual({ addDirs: ["/common/ref", "/common/picked"] });
   });
@@ -493,19 +525,19 @@ test.describe("output style", () => {
     await mock(page, (m) => {
       (m as unknown as { centerCommonSettings: Record<string, unknown> }).centerCommonSettings = { outputStyle: "共通の style" };
     });
-    await page.getByTestId("open-settings").click();
+    await openCommon(page);
     const field = page.getByTestId("center-common-output-style");
     await expect(field).toHaveValue("共通の style");
     await expect(page.getByTestId("center-common-output-style-note")).toHaveText(NOTE);
-    await expect(page.getByTestId("settings-save")).toBeDisabled();
+    await expect(page.locator(CENTER_SAVE)).toBeDisabled();
     await field.fill(STYLE);
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     expect(await mock(page, (m) => (m as unknown as { centerCommonSettings: Record<string, unknown> }).centerCommonSettings)).toEqual({ outputStyle: STYLE });
-    await page.getByTestId("open-settings").click();
+    await openCommon(page);
     await expect(page.getByTestId("center-common-output-style")).toHaveValue(STYLE);
     await page.getByTestId("center-common-output-style").fill("");
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     expect(await mock(page, (m) => (m as unknown as { centerCommonSettings: Record<string, unknown> }).centerCommonSettings)).toEqual({});
   });
@@ -608,8 +640,7 @@ test.describe("external memory and extra MCP servers on a screen connected to an
   test("the center-wide settings and a session's settings show the memory fields with the stored memory", async ({ page }) => {
     await page.goto("/");
     await mock(page, remoteSeed);
-    await page.getByTestId("open-settings").click();
-    const dlg = page.getByTestId("settings-dialog");
+    const dlg = await openCommon(page);
     await expect(page.getByTestId("center-common-section-instructions")).toBeVisible();
     for (const id of ["center-common-section-memory", "center-common-memory", "center-common-section-mcp-servers", "center-common-mcp-servers"]) await expect(dlg.getByTestId(id)).toBeVisible();
     expect(JSON.parse(await dlg.getByTestId("center-common-memory").inputValue())).toEqual(MEM);
@@ -623,9 +654,9 @@ test.describe("external memory and extra MCP servers on a screen connected to an
   test("saving an unchanged memory leaves it as it is; editing it saves the new one (common and per session)", async ({ page }) => {
     await page.goto("/");
     await mock(page, remoteSeed);
-    await page.getByTestId("open-settings").click();
+    await openCommon(page);
     await page.getByTestId("center-common-instructions").fill("共通");
-    await page.getByTestId("settings-save").click();
+    await page.locator(CENTER_SAVE).click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     expect(await common(page)).toEqual({ memory: MEM, instructions: "共通" });
     await page.locator("[data-testid=session-settings-open][data-name=careery]").click();
