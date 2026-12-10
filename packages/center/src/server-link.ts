@@ -301,14 +301,14 @@ export function createServerLink(opts: {
   };
 
   /**
-   * 送り先の名前を、broker の表の peer の id に解決する（protocol「bantou」で生きている peer だけ。自分は除く）。
+   * 送り先の名前を、broker の表の peer の id に解決する（protocol では絞らない。起動の直後で protocol をまだ名乗っていない新しい登録も含める。自分は除く）。
    * 0 件・列挙に非対応・列挙の失敗は undefined（名前のまま送る）。同じ host の同名は最新の登録、別の host が混ざると投げる。
    */
   const resolveServer = async (c: LinkClient, server: string): Promise<string | undefined> => {
     if (!c.listPeers) return undefined;
     let peers: LinkPeer[];
     try {
-      peers = await c.listPeers("all", { protocol: MESSENGER_PROTOCOL.protocol });
+      peers = await c.listPeers("all");
     } catch (e) {
       log(`送り先の解決: 一覧を取れない（名前のまま送る） name=${server} ${e instanceof Error ? e.message : String(e)}`);
       return undefined;
@@ -331,8 +331,11 @@ export function createServerLink(opts: {
       const again = await resolveServer(c, server);
       if (again === undefined) throw e;
       log(`送り先の名前が重複（解決をやり直して送り直す）: name=${server} -> ${again}`);
-      await c.send(again, text, "pull", meta).catch(() => {
-        throw e;
+      // 送り直しの失敗は、送り直しの error を投げる（not found なら呼び手の not found の扱いが効く）。元の ambiguous は cause に付ける
+      await c.send(again, text, "pull", meta).catch((e2: unknown) => {
+        const msg = e2 instanceof Error ? e2.message : String(e2);
+        log(`送り直しの失敗: name=${server} -> ${again} ${msg}`);
+        throw new Error(msg, { cause: e });
       });
       log(`指示送信: to=${server}（${again}） ${message.callType}/${message.order}`);
       return;

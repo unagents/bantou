@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MESSENGER_PROTOCOL } from "@agent-hand/bantou-protocol";
+import { isPeerNotFound } from "../src/remotes.js";
 import { createServerLink, isAmbiguous, type LinkClient, type LinkMeta, type LinkPeer } from "../src/server-link.js";
 
 const SRV = "bantou-server-aaaaaaaaaa";
 
-/** 偽の client。peers は protocol で絞った一覧（生きている peer だけ）として返す。sendFail は送り先ごとの失敗を作る。 */
+/** 偽の client。peers は一覧（生きている peer だけ）として返す。sendFail は送り先ごとの失敗を作る。 */
 class FakeClient implements LinkClient {
   sent: Array<{ to: string; text: string; delivery?: string; meta?: LinkMeta }> = [];
   attempts: string[] = [];
@@ -55,11 +56,11 @@ async function sendAll(link: Awaited<ReturnType<typeof setup>>["link"]): Promise
   await link.reply(SRV, { sessionId: "s1", order: "approve" });
 }
 
-test("1 つ: その peer の id で送る。launch・stop・reply のどれもが protocol bantou の一覧で解決する", async () => {
+test("1 つ: その peer の id で送る。launch・stop・reply のどれもが protocol で絞らない一覧で解決する", async () => {
   const s = await setup([peer("p1", "h1"), { id: "other", name: "bantou-server-bbbbbbbbbb", hostname: "h1" }, { id: "center-1", name: SRV }]);
   await sendAll(s.link);
   assert.deepEqual(s.client.sent.map((m) => m.to), ["p1", "p1", "p1"]);
-  assert.deepEqual(s.client.listCalls, Array(3).fill({ scope: "all", filter: { protocol: MESSENGER_PROTOCOL.protocol } }));
+  assert.deepEqual(s.client.listCalls, Array(3).fill({ scope: "all", filter: undefined }));
   assert.deepEqual(s.client.sent[0].meta, { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version });
   assert.equal(s.client.sent[0].delivery, "pull");
   await s.link.close();
@@ -110,12 +111,40 @@ test("ambiguous の後: 解決をやり直して id で 1 回だけ送り直す"
   await s.link.close();
 });
 
-test("ambiguous の後の送り直しも失敗: 元の error を返す。送り直しは 1 回だけ", async () => {
+test("ambiguous の後の送り直しも失敗: 送り直しの error を返し（元の ambiguous は cause）、理由を log に残す。送り直しは 1 回だけ", async () => {
   let n = 0;
   const s = await setup(() => (n++ === 0 ? [] : [peer("p1", "h1")]));
   s.client.sendFail = (to) => (to === SRV ? new Error(`Failed to send: Name "${SRV}" is ambiguous`) : new Error("send failed"));
-  await assert.rejects(() => s.link.reply(SRV, { sessionId: "s1", order: "reject" }), (e: unknown) => isAmbiguous(e));
+  await assert.rejects(
+    () => s.link.reply(SRV, { sessionId: "s1", order: "reject" }),
+    (e: unknown) => e instanceof Error && e.message === "send failed" && !isAmbiguous(e) && isAmbiguous(e.cause),
+  );
   assert.deepEqual(s.client.attempts, [SRV, "p1"]);
+  assert.ok(s.logs.some((l) => /送り直しの失敗: name=bantou-server-aaaaaaaaaa -> p1 send failed/.test(l)));
+  await s.link.close();
+});
+
+test("ambiguous の後の送り直しが not found: not found の error を返す（呼び手の isPeerNotFound が効く）", async () => {
+  let n = 0;
+  const s = await setup(() => (n++ === 0 ? [] : [peer("p1", "h1")]));
+  s.client.sendFail = (to) =>
+    to === SRV ? new Error(`Failed to send: Name "${SRV}" is ambiguous`) : new Error(`Failed to send: Peer "${to}" not found (no id or name matches)`);
+  await assert.rejects(
+    () => s.link.stop(SRV, "pm1-cap"),
+    (e: unknown) => e instanceof Error && isPeerNotFound(e) && isAmbiguous(e.cause),
+  );
+  assert.deepEqual(s.client.attempts, [SRV, "p1"]);
+  await s.link.close();
+});
+
+test("protocol をまだ名乗っていない新しい登録と古い登録が並ぶ: 新しい方へ送る", async () => {
+  // 起動の直後（connect の後・setProtocol の前）の新しい登録は protocols が空。protocol で絞らないので一覧に出て、新しい方が選ばれる
+  const s = await setup([
+    { ...peer("old", "h1", "2026-12-10T00:00:00.000Z"), protocols: [{ name: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version }] },
+    { ...peer("new", "h1", "2026-12-10T00:01:00.000Z"), protocols: [] },
+  ]);
+  await sendAll(s.link);
+  assert.deepEqual(s.client.sent.map((m) => m.to), ["new", "new", "new"]);
   await s.link.close();
 });
 
