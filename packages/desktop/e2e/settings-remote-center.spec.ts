@@ -13,6 +13,15 @@ const mock = <T>(page: Page, fn: (m: Mock) => T) =>
     fn.toString(),
   ) as Promise<T>;
 
+/** Open the center view (header's "center") on the tab named `name`. */
+async function openCenterTab(page: Page, name: "状態" | "この PC の center" | "共通の設定") {
+  await page.getByTestId("open-center").click();
+  const dlg = page.getByTestId("settings-dialog");
+  await expect(dlg).toHaveAttribute("data-view", "center");
+  await dlg.getByRole("tab", { name, exact: true }).click();
+  return dlg;
+}
+
 /** Parts of the settings dialog that belong to this PC's own (sidecar) center. */
 const SIDECAR_ONLY = [
   "center-enabled",
@@ -398,7 +407,8 @@ test.describe("settings dialog: a server center named by its IP", () => {
   test("a port out of range is not saved", async ({ page }) => {
     await page.getByTestId("center-server-host").fill("192.168.1.200");
     await page.getByTestId("center-server-port").fill("70000");
-    await page.getByTestId("settings-save").click();
+    // the save button is switched off while the port is out of range (the field shows why)
+    await expect(page.getByTestId("settings-save")).toBeDisabled();
     await expect(page.getByTestId("settings-dialog")).toBeVisible();
     expect(await mock(page, (m) => m.center)).not.toHaveProperty("server");
   });
@@ -436,16 +446,19 @@ test.describe("settings dialog: attached to a center this app did not start", ()
     await page.evaluate((a) => {
       (window as unknown as { __BANTOU_MOCK__: { centerAttached: boolean | string } }).__BANTOU_MOCK__.centerAttached = a;
     }, attached);
-    await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    await openCenterTab(page, "状態");
     await expect(page.getByTestId("center-state")).toHaveText("attached");
   };
 
   test("the fields of the own center are switched off, with the reason; the switch stays", async ({ page }) => {
     await open(page, true);
-    await expect(page.getByTestId("center-attached-fields-note")).toBeVisible();
     await expect(page.getByTestId("center-attached-note")).toBeVisible();
+    await page.getByTestId("settings-dialog").getByRole("tab", { name: "この PC の center", exact: true }).click();
+    await expect(page.getByTestId("center-attached-fields-note")).toBeVisible();
     for (const id of ["center-port", "center-token", "center-token-regenerate", "center-claude-path"]) await expect(page.getByTestId(id)).toBeDisabled();
+    // the switch lives in 接続
+    await page.keyboard.press("Escape");
+    await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-enabled")).toBeEnabled();
   });
 
@@ -460,8 +473,9 @@ test.describe("settings dialog: attached to a center this app did not start", ()
     await mock(page, (m) => {
       m.center.enabled = true;
     });
-    await page.getByTestId("open-settings").click();
+    await openCenterTab(page, "状態");
     await expect(page.getByTestId("center-state")).toHaveText("running");
+    await page.getByTestId("settings-dialog").getByRole("tab", { name: "この PC の center", exact: true }).click();
     await expect(page.getByTestId("center-attached-fields-note")).toHaveCount(0);
     for (const id of ["center-port", "center-token", "center-token-regenerate", "center-claude-path"]) await expect(page.getByTestId(id)).toBeEnabled();
   });
