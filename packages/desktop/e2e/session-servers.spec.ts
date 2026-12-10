@@ -144,7 +144,9 @@ test("center-wide settings have no 使う server field: nothing is sent for it, 
   await mock(page, (m) => {
     m.centerCommonSettings = { instructions: "共通", servers: ["legacy-host"] };
   });
-  await page.getByTestId("open-settings").click();
+  await page.getByTestId("open-center").click();
+  await expect(page.getByTestId("settings-dialog")).toHaveAttribute("data-view", "center");
+  await page.getByTestId("settings-dialog").getByRole("tab", { name: "共通の設定", exact: true }).click();
   const section = page.getByTestId("center-common-section");
   await expect(page.getByTestId("center-common-instructions")).toHaveValue("共通");
   // the section is not there at all (the other sections are)
@@ -155,7 +157,7 @@ test("center-wide settings have no 使う server field: nothing is sent for it, 
   // the common form does not ask the center for the server list (it is only a choice list for a session)
   expect(await mock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name: string }).name === "server_list").length)).toBe(0);
   await page.getByTestId("center-common-instructions").fill("共通 2");
-  await page.getByTestId("settings-save").click();
+  await page.locator("[data-testid=settings-dialog][data-view=center] [data-testid=settings-save]").click();
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
   const sent = await mock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name: string }).name === "center_settings_update").map((c) => c.args));
   expect(sent).toEqual([{ name: "center_settings_update", arguments: { settings: { instructions: "共通 2", addDirs: null, outputStyle: null } } }]);
