@@ -124,7 +124,34 @@ export interface ServerInfoReply extends MessageBase {
   order: "server-info";
   /** x.y.z */
   version: string;
+  /** 2.4.0: the worker parallelism of the server. Absent = the server cannot change it (older than 2.4.0). */
+  maxParallel?: MaxParallelState;
 }
+
+/** 2.4.0: the worker parallelism of a server. */
+export interface MaxParallelState {
+  /** session.maxParallel in config.json (1-32), or null when it is not set. */
+  setting: number | null;
+  /** The default when it is not set (6). */
+  default: number;
+  /** The value in effect (setting, or default when null). */
+  effective: number;
+}
+
+/** center -> server (2.4.0): set the worker parallelism. `maxParallel` is an integer 1-32, or null = back to the default. The server answers with MaxParallelReply. */
+export interface MaxParallelMessage extends MessageBase {
+  callType: "invoke";
+  order: "max-parallel";
+  /** 1-32 or null. Any other value is answered with `ok: false`. */
+  maxParallel: number | null;
+}
+
+/** server -> the sender of max-parallel (2.4.0). `ok: true` with the new state, or `ok: false` with `error` and the unchanged state. */
+export type MaxParallelReply = MessageBase & {
+  callType: "invoke";
+  order: "max-parallel";
+  maxParallel: MaxParallelState;
+} & ({ ok: true } | { ok: false; error: string });
 
 /** center -> server (2.1.0): where the center is now. Sent when the center starts, when its addresses change, and as the answer to CenterInfoRequest. No answer. */
 export interface CenterInfoMessage extends MessageBase {
@@ -147,10 +174,11 @@ export type ServerMessage =
   | ApproveMessage
   | RejectMessage
   | ServerInfoMessage
-  | CenterInfoMessage;
+  | CenterInfoMessage
+  | MaxParallelMessage;
 
-/** All 9 messages of the protocol. */
-export type BantouMessage = ServerMessage | ServerInfoReply | CenterInfoRequest;
+/** All 11 messages of the protocol. */
+export type BantouMessage = ServerMessage | ServerInfoReply | CenterInfoRequest | MaxParallelReply;
 
 // -- ping ---------------------------------------------------------------------
 

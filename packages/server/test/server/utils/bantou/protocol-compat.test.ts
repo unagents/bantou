@@ -67,7 +67,7 @@ async function startPeer(url: string, name: string, protocolDir?: string) {
   };
 }
 
-test("互換: 旧い server（2.0.0）と新しい server（今の版 2.3.0）を同じ broker に並べ、新旧の center から送る。本文に警告行は付かず、どの組も launch として読める", { timeout: 60_000 }, async () => {
+test("互換: 旧い server（2.0.0）と新しい server（今の版 2.4.0）を同じ broker に並べ、新旧の center から送る。本文に警告行は付かず、どの組も launch として読める", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-compat-test-"));
   const broker = await startBroker({ port: 0, bind: "127.0.0.1", token: "", discovery: false, stateFile: join(dir, "broker.json") });
   const url = `http://127.0.0.1:${broker.port}`;
@@ -83,18 +83,18 @@ test("互換: 旧い server（2.0.0）と新しい server（今の版 2.3.0）�
     peers.push(c);
     // (1) 別の版は別の定義として並ぶ（PROTOCOL_CONFLICT にならない）
     assert.equal(oldServer.protocol?.version, "2.0.0");
-    assert.equal(newServer.protocol?.version, "2.3.0");
+    assert.equal(newServer.protocol?.version, "2.4.0");
     assert.equal(newServer.protocol?.version, MESSENGER_PROTOCOL.version);
     assert.notEqual(oldServer.protocol?.hash, newServer.protocol?.hash);
     // (4) center の一覧（protocol 絞り）は版を見ない: 両方出る
     await lister.connect();
     const listed = await lister.listPeers("all", { protocol: "bantou" });
-    assert.deepEqual(listed.map((p) => `${p.name}@${p.protocols?.[0]?.version}`).sort(), ["bantou-server-new@2.3.0", "bantou-server-old@2.0.0"]);
+    assert.deepEqual(listed.map((p) => `${p.name}@${p.protocols?.[0]?.version}`).sort(), ["bantou-server-new@2.4.0", "bantou-server-old@2.0.0"]);
 
-    const META_NEW = { protocol: "bantou", version: "2.3.0" };
+    const META_NEW = { protocol: "bantou", version: "2.4.0" };
     const META_OLD = { protocol: "bantou", version: "2.0.0" };
 
-    // 新しい center（meta 2.3.0）→ 旧い server（2.0.0）: center 入りの launch を、本文そのまま（警告行なし）で受け、ws 1 個で動く
+    // 新しい center（meta 2.4.0）→ 旧い server（2.0.0）: center 入りの launch を、本文そのまま（警告行なし）で受け、ws 1 個で動く
     c.send("bantou-server-old", JSON.stringify(launch210), META_NEW);
     const m1 = await oldServer.next(1);
     assert.equal(m1.text, JSON.stringify(launch210), "server が受ける本文に警告行は付かない");
@@ -108,7 +108,7 @@ test("互換: 旧い server（2.0.0）と新しい server（今の版 2.3.0）�
     assert.equal(m2.text, JSON.stringify(centerInfo));
     assert.equal(old.parseServerMessage(m2.text), undefined);
 
-    // 旧い center（meta 2.0.0）→ 新しい server（2.3.0）: center の無い launch を launch として読む（ws だけ）
+    // 旧い center（meta 2.0.0）→ 新しい server（2.4.0）: center の無い launch を launch として読む（ws だけ）
     c.send("bantou-server-new", JSON.stringify(launch200), META_OLD);
     const m3 = await newServer.next(1);
     assert.equal(m3.text, JSON.stringify(launch200), "server が受ける本文に警告行は付かない");

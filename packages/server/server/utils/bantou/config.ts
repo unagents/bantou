@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { chmod, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
 
 export const DEFAULT_BROKER = {
   port: 7901,
@@ -41,9 +42,14 @@ export const PERMISSION_MODES = [
 /** この host の CPU 数。 */
 export const availableCpus = (): number => availableParallelism();
 
-/** 同時に動かす worker の数の既定: CPU 数 − 1（最低 1）。 */
-export function defaultMaxParallel(cpus: number): number {
-  return Math.max(1, cpus - 1);
+/** 同時に動かす worker の数の既定（CPU 数に依らない固定値）。 */
+export const DEFAULT_MAX_PARALLEL = 6;
+/** 同時に動かす worker の数の上限（config.json と center からの指示の両方）。 */
+export const MAX_PARALLEL_LIMIT = 32;
+
+/** session.maxParallel に置ける値か（1〜32 の整数）。 */
+export function isValidMaxParallel(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_PARALLEL_LIMIT;
 }
 
 export const DEFAULT_SESSION = {
@@ -72,8 +78,10 @@ export interface SessionConfig {
   extraArgs: string[];
   /** true なら worker の `claude -p` の Bash sandbox を claude の設定のまま（有効だと、sandbox 下の Bash が起動した子は、その Bash を持つ claude の終了で消える。server が cap を起こしていた時の実測で、worker では未計測）。false（既定）は `--settings` に `{"sandbox":{"enabled":false}}` を入れて切る。どちらでも `--settings` に remember の plugin を切る enabledPlugins が入る。 */
   capBashSandbox: boolean;
-  /** 同時に動かす worker の数（reply の起こし直しも数える）。既定は CPU 数 − 1（最低 1）。 */
+  /** 同時に動かす worker の数（reply の起こし直しも数える）。効いている値（config.json の値、無ければ既定 6）。 */
   maxParallel: number;
+  /** config.json の session.maxParallel（無ければ null）。 */
+  maxParallelSetting?: number | null;
   /** spawn する claude に追加で渡す環境変数。自身の環境変数に上書きで合成する。 */
   env: Record<string, string>;
 }
@@ -260,8 +268,8 @@ function parseEnv(v: unknown, path: string): Record<string, string> {
   return { ...(v as Record<string, string>) };
 }
 
-function parseSession(v: unknown, path: string, cpus: number): SessionConfig {
-  if (v === undefined) return { ...structuredClone(DEFAULT_SESSION), maxParallel: defaultMaxParallel(cpus) };
+function parseSession(v: unknown, path: string): SessionConfig {
+  if (v === undefined) return { ...structuredClone(DEFAULT_SESSION), maxParallel: DEFAULT_MAX_PARALLEL, maxParallelSetting: null };
   if (!isRecord(v)) throw new Error(`config の session はオブジェクト: ${path}`);
   if ("command" in v) {
     throw new Error("config の session.command は廃止。session.claude を使う");
@@ -282,9 +290,9 @@ function parseSession(v: unknown, path: string, cpus: number): SessionConfig {
   if (typeof capBashSandbox !== "boolean") {
     throw new Error(`config の session.capBashSandbox は真偽値: ${path}`);
   }
-  const maxParallel = v.maxParallel ?? defaultMaxParallel(cpus);
-  if (typeof maxParallel !== "number" || !Number.isInteger(maxParallel) || maxParallel < 1) {
-    throw new Error(`config の session.maxParallel は 1 以上の整数（省略 = CPU 数 − 1、最低 1）: ${path}`);
+  const maxParallel = v.maxParallel ?? DEFAULT_MAX_PARALLEL;
+  if (!isValidMaxParallel(maxParallel)) {
+    throw new Error(`config の session.maxParallel は 1〜${MAX_PARALLEL_LIMIT} の整数（省略 = ${DEFAULT_MAX_PARALLEL}）: ${path}`);
   }
   return {
     claude,
@@ -295,12 +303,13 @@ function parseSession(v: unknown, path: string, cpus: number): SessionConfig {
     extraArgs: parseStringList(v.extraArgs, "extraArgs", path),
     capBashSandbox,
     maxParallel,
+    maxParallelSetting: v.maxParallel === undefined ? null : maxParallel,
     env: parseEnv(v.env, path),
   };
 }
 
-/** config.json を読み込んで検証する。cpus は maxParallel の既定の計算用（テストで差し替える）。 */
-export async function loadConfig(path: string, cpus: number = availableCpus()): Promise<Config> {
+/** config.json を読み込んで検証する。 */
+export async function loadConfig(path: string): Promise<Config> {
   let raw: string;
   try {
     raw = await readFile(path, "utf8");
@@ -323,7 +332,7 @@ export async function loadConfig(path: string, cpus: number = availableCpus()): 
   if (!isAbsolute(ws)) {
     throw new Error(`config の workspace は絶対パス: ${ws}`);
   }
-  const session = parseSession(obj.session, path, cpus);
+  const session = parseSession(obj.session, path);
   const namePrefix = obj.namePrefix === undefined ? undefined : assertNamePrefix(obj.namePrefix, `config の namePrefix（${path}）`);
   if (obj.openspecUrl !== undefined && (typeof obj.openspecUrl !== "string" || obj.openspecUrl.length === 0 || obj.openspecUrl.includes("\0"))) {
     throw new Error(`config の openspecUrl は空でない文字列: ${path}`);
@@ -342,4 +351,46 @@ export async function loadConfig(path: string, cpus: number = availableCpus()): 
     extraMcp: parseExtraMcp(obj.extraMcp, path),
     ...(obj.openspecUrl !== undefined ? { openspecUrl: obj.openspecUrl as string } : {}),
   };
+}
+
+/** JSON の字下げ（元の file の書式を保つため）。1 行の JSON は字下げ無し。 */
+function detectIndent(raw: string): string | number {
+  const m = /\n([ \t]+)"/.exec(raw);
+  if (m) return m[1]!;
+  return raw.trim().includes("\n") ? 2 : 0;
+}
+
+/**
+ * config.json の session.maxParallel を書き換える（null は key を外す）。他の key・字下げ・末尾の改行・権限を保つ。
+ * 同じ dir の一時の file に書いて rename する（途中で止まっても config.json は壊れない）。範囲外は書かずに投げる。
+ */
+export async function writeConfigMaxParallel(path: string, value: number | null): Promise<void> {
+  if (value !== null && !isValidMaxParallel(value)) {
+    throw new Error(`session.maxParallel は 1〜${MAX_PARALLEL_LIMIT} の整数か null: ${String(value)}`);
+  }
+  const raw = await readFile(path, "utf8");
+  const data: unknown = JSON.parse(raw);
+  if (!isRecord(data)) throw new Error(`config が JSON の object でない: ${path}`);
+  const session = data.session;
+  if (session !== undefined && !isRecord(session)) throw new Error(`config の session はオブジェクト: ${path}`);
+  if (value === null) {
+    if (session === undefined || !("maxParallel" in session)) return;
+    delete session.maxParallel;
+  } else if (session === undefined) {
+    data.session = { maxParallel: value };
+  } else {
+    session.maxParallel = value;
+  }
+  const indent = detectIndent(raw);
+  const text = JSON.stringify(data, null, indent) + (raw.endsWith("\n") ? "\n" : "");
+  const mode = (await stat(path)).mode & 0o777;
+  const tmp = join(dirname(path), `.${basename(path)}.${randomBytes(4).toString("hex")}.tmp`);
+  try {
+    await writeFile(tmp, text, { mode });
+    await chmod(tmp, mode);
+    await rename(tmp, path);
+  } catch (e) {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
 }

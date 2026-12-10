@@ -20,6 +20,7 @@ import {
   type DaemonDeps,
   type DispatchDeps,
 } from "../../../../server/utils/bantou/daemon";
+import { loadConfig } from "../../../../server/utils/bantou/config";
 import { handleMcpRequest, startMcpListener } from "../../../../server/utils/bantou/mcp";
 import { buildServerName } from "../../../../server/utils/bantou/name";
 import { workerDir } from "../../../../server/utils/bantou/paths";
@@ -444,6 +445,48 @@ test("dispatcher: launch の parent-id が英数字・_・- だけでなけれ�
   }
 });
 
+test("dispatcher: max-parallel は値を確かめて set を呼び、結果を返す。範囲外・文字列は set を呼ばずに ok: false。server-info に maxParallel を入れる", async () => {
+  const r = await drig("0.7.3");
+  try {
+    let state = { setting: null as number | null, default: 6, effective: 6 };
+    const sets: (number | null)[] = [];
+    r.d.maxParallel = {
+      state: () => state,
+      set: async (v) => {
+        sets.push(v);
+        state = { setting: v, default: 6, effective: v ?? 6 };
+        return state;
+      },
+    };
+    const dp = createDispatcher(r.d);
+    const base = { protocol: "bantou", callType: "invoke", order: "max-parallel" };
+    await dp.handle(msg({ ...base, maxParallel: 12 }));
+    assert.deepEqual(JSON.parse(r.replies[0]!.text), { ...base, ok: true, maxParallel: { setting: 12, default: 6, effective: 12 } });
+    for (const bad of [0, 33, 2.5, "4", true]) await dp.handle(msg({ ...base, maxParallel: bad }));
+    assert.deepEqual(sets, [12], "範囲外は set を呼ばない");
+    for (const rep of r.replies.slice(1)) {
+      const b = JSON.parse(rep.text) as Record<string, unknown>;
+      assert.equal(b.ok, false);
+      assert.equal(typeof b.error, "string");
+      assert.deepEqual(b.maxParallel, { setting: 12, default: 6, effective: 12 });
+    }
+    await dp.handle(msg({ ...base, maxParallel: null }));
+    assert.deepEqual(sets, [12, null]);
+    await dp.handle(msg({ protocol: "bantou", callType: "status", order: "server-info" }));
+    assert.deepEqual(JSON.parse(r.replies.at(-1)!.text), { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.3", maxParallel: { setting: null, default: 6, effective: 6 } });
+    // set が失敗したら ok: false で、状態は変わらない
+    r.d.maxParallel.set = async () => {
+      throw new Error("EACCES");
+    };
+    await createDispatcher(r.d).handle(msg({ ...base, maxParallel: 3 }));
+    const last = JSON.parse(r.replies.at(-1)!.text) as Record<string, unknown>;
+    assert.equal(last.ok, false);
+    assert.match(String(last.error), /EACCES/);
+  } finally {
+    await r.cleanup();
+  }
+});
+
 test("dispatcher: server-info は版だけを、送ってきた名前（from_name）に返す。版が x.y.z でなければ答えない", async () => {
   const r = await drig("0.7.3");
   try {
@@ -653,10 +696,35 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     // 3. server-info → 送ってきた名前に版だけ返る（meta 付き）
     await send({ ...base, callType: "status", order: "server-info" });
     const info = await waitFor(() => center.got[0], "server-info");
-    assert.deepEqual(JSON.parse(info.text), { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1" });
+    assert.deepEqual(JSON.parse(info.text), { protocol: "bantou", callType: "status", order: "server-info", version: "0.7.1", maxParallel: { setting: 2, default: 6, effective: 2 } });
     assert.equal(info.meta?.protocol, "bantou");
     assert.equal(info.from_name, name);
     assert.equal(info.mode, "pull", "center への返事は pull");
+
+    // 3b. max-parallel → config.json の session.maxParallel を書き換え（他の key は保つ）、結果を返す。範囲外は書かずに error、null で key を外す
+    const cfgBefore = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+    await send({ ...base, callType: "invoke", order: "max-parallel", maxParallel: 5 });
+    const mp1 = await waitFor(() => center.got[1], "max-parallel 5");
+    assert.deepEqual(JSON.parse(mp1.text), { protocol: "bantou", callType: "invoke", order: "max-parallel", ok: true, maxParallel: { setting: 5, default: 6, effective: 5 } });
+    assert.equal(mp1.meta?.protocol, "bantou");
+    const cfg1 = JSON.parse(await readFile(configPath, "utf8")) as { session: Record<string, unknown> };
+    assert.deepEqual(cfg1, { ...cfgBefore, session: { ...(cfgBefore.session as object), maxParallel: 5 } });
+    assert.equal((await loadConfig(configPath)).session.maxParallel, 5, "再起動の後も同じ値");
+    const text1 = await readFile(configPath, "utf8");
+    await send({ ...base, callType: "invoke", order: "max-parallel", maxParallel: 33 });
+    const mp2 = await waitFor(() => center.got[2], "max-parallel 33");
+    const mp2Body = JSON.parse(mp2.text) as Record<string, unknown>;
+    assert.equal(mp2Body.ok, false);
+    assert.match(String(mp2Body.error), /1〜32/);
+    assert.deepEqual(mp2Body.maxParallel, { setting: 5, default: 6, effective: 5 });
+    assert.equal(await readFile(configPath, "utf8"), text1, "範囲外は config.json を変えない");
+    await send({ ...base, callType: "invoke", order: "max-parallel", maxParallel: null });
+    const mp3 = await waitFor(() => center.got[3], "max-parallel null");
+    assert.deepEqual(JSON.parse(mp3.text), { protocol: "bantou", callType: "invoke", order: "max-parallel", ok: true, maxParallel: { setting: null, default: 6, effective: 6 } });
+    assert.ok(!("maxParallel" in (JSON.parse(await readFile(configPath, "utf8")) as { session: Record<string, unknown> }).session), "null で key を外す");
+    await send({ ...base, callType: "status", order: "server-info" });
+    const info2 = await waitFor(() => center.got[4], "server-info 2");
+    assert.deepEqual((JSON.parse(info2.text) as Record<string, unknown>).maxParallel, { setting: null, default: 6, effective: 6 });
 
     // 4. exec・知らない形・別 protocol は無視（何も起きない）
     const before = capGot.length;

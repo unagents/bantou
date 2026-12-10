@@ -12,10 +12,11 @@ import {
   parseServerMessage,
   isCenterEndpoint,
   type CenterEndpoint,
+  type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
 import { createCenterAsker, describeCenter, loadCenterBook } from "./centers";
-import { availableCpus, loadConfig } from "./config";
+import { availableCpus, DEFAULT_MAX_PARALLEL, isValidMaxParallel, loadConfig, MAX_PARALLEL_LIMIT, writeConfigMaxParallel } from "./config";
 import { log, redactUrl } from "./log";
 import { setBashWorkspace } from "./bash";
 import { type McpListener } from "./mcp";
@@ -25,7 +26,7 @@ import { replyPrompt } from "./prompts";
 import { createPendingPersister, takePending, type PendingJob } from "./pending";
 import { clearRunning, createRunningBook, killWorkerGroup, orphanGroupAlive, processAlive, readRunning, type KillResult } from "./running";
 import { createNoticeBox } from "./notices";
-import { createWorkQueue, type Job, type WorkQueue } from "./queue";
+import { createWorkQueue, LOAD_FACTOR, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
 import { cliRunner } from "./runner";
@@ -66,6 +67,8 @@ export function describeMessage(msg: ServerMessage): string {
       return `session-id=${msg["session-id"]}`;
     case "center-info":
       return `center=${describeCenter(msg.center)}`;
+    case "max-parallel":
+      return `maxParallel=${ignoreText(JSON.stringify(msg.maxParallel) ?? "undefined").slice(0, 40)}`;
     default:
       return "";
   }
@@ -88,6 +91,14 @@ export interface DispatchDeps {
   centers?: {
     set(name: string, center: CenterEndpoint): void;
     forget(name: string): void;
+  };
+  /**
+   * 同時実行数（session.maxParallel）の見方と変え方。set は config.json を書き換えて queue に効かせ、新しい状態を返す（範囲の確かめは dispatcher がする）。
+   * 省略時は server-info に maxParallel を入れず、max-parallel には ok: false で答える。
+   */
+  maxParallel?: {
+    state(): MaxParallelState;
+    set(value: number | null): Promise<MaxParallelState>;
   };
   /** protocol の message（meta 付き）を、送ってきた名前へ返す。 */
   replyToSender: (to: string, text: string) => Promise<void>;
@@ -181,10 +192,40 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           d.log(`server-info に答えられない（版が x.y.z でない）: ${d.serverVersion}`);
           return;
         }
-        const body = { protocol: PROTOCOL_NAME, callType: "status", order: "server-info", version: d.serverVersion };
+        const body = {
+          protocol: PROTOCOL_NAME,
+          callType: "status",
+          order: "server-info",
+          version: d.serverVersion,
+          ...(d.maxParallel !== undefined ? { maxParallel: d.maxParallel.state() } : {}),
+        };
         try {
           await d.replyToSender(sender, JSON.stringify(body));
           d.log(`返信: to=${sender} server-info version=${d.serverVersion}`);
+        } catch (e) {
+          d.log(`返信失敗: to=${sender} ${e instanceof Error ? e.message : String(e)}`);
+        }
+        return;
+      }
+      case "max-parallel": {
+        const value: unknown = msg.maxParallel;
+        let reply: Record<string, unknown>;
+        const base = { protocol: PROTOCOL_NAME, callType: "invoke", order: "max-parallel" };
+        if (d.maxParallel === undefined) {
+          reply = { ...base, ok: false, error: "この server は同時実行数を変えられない", maxParallel: { setting: null, default: DEFAULT_MAX_PARALLEL, effective: DEFAULT_MAX_PARALLEL } };
+        } else if (value !== null && !isValidMaxParallel(value)) {
+          reply = { ...base, ok: false, error: `maxParallel は 1〜${MAX_PARALLEL_LIMIT} の整数か null: ${ignoreText(JSON.stringify(value) ?? String(value)).slice(0, 40)}`, maxParallel: d.maxParallel.state() };
+        } else {
+          try {
+            const state = await d.maxParallel.set(value);
+            reply = { ...base, ok: true, maxParallel: state };
+          } catch (e) {
+            reply = { ...base, ok: false, error: `config.json を書けない: ${e instanceof Error ? e.message : String(e)}`, maxParallel: d.maxParallel.state() };
+          }
+        }
+        d.log(`同時実行数の指示: from=${from} ${reply.ok === true ? "ok" : `error=${String(reply.error)}`} ${JSON.stringify(reply.maxParallel)}`);
+        try {
+          await d.replyToSender(sender, JSON.stringify(reply));
         } catch (e) {
           d.log(`返信失敗: to=${sender} ${e instanceof Error ? e.message : String(e)}`);
         }
@@ -246,7 +287,7 @@ export const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** 設定を読み込んで起動し、常駐物を返す。シグナルと exit は呼び出し側（plugin）が担う。 */
 export async function startDaemon(configPath: string, deps: DaemonDeps): Promise<Daemon> {
   log("起動");
-  const config = await loadConfig(configPath, deps.cpus?.());
+  const config = await loadConfig(configPath);
   log(`設定読込: ${configPath} (workspace=${config.workspace})`);
   // 名前: 機械の ID が読めなければ起動しない
   const prefix = deps.namePrefix ?? config.namePrefix;
@@ -293,7 +334,21 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     onChange: () => persistPending(),
   });
   const pendingFile = createPendingPersister(config.workspace, () => queue.waiting(), log);
-  log(`worker の同時実行の上限: ${config.session.maxParallel}（cpus=${cpus()}、負荷平均が cpus を超えている間は新しく起こさない）`);
+  log(`worker の同時実行の上限: ${config.session.maxParallel}（設定=${config.session.maxParallelSetting ?? "なし"}、cpus=${cpus()}、負荷平均が cpus × ${LOAD_FACTOR} を超えている間は新しく起こさない）`);
+  // 同時実行数: center の max-parallel で config.json を書き換え、queue に効かせる（書き込みは 1 つずつ）
+  let maxParallelSetting = config.session.maxParallelSetting ?? null;
+  const maxParallelState = (): MaxParallelState => ({ setting: maxParallelSetting, default: DEFAULT_MAX_PARALLEL, effective: maxParallelSetting ?? DEFAULT_MAX_PARALLEL });
+  let maxParallelChain: Promise<unknown> = Promise.resolve();
+  const setMaxParallel = (value: number | null): Promise<MaxParallelState> => {
+    const run = maxParallelChain.then(async () => {
+      await writeConfigMaxParallel(configPath, value);
+      maxParallelSetting = value;
+      queue.setMaxParallel(maxParallelState().effective);
+      return maxParallelState();
+    });
+    maxParallelChain = run.catch(() => {});
+    return run;
+  };
   const serverVersion = deps.serverVersion ?? "unknown";
   let client!: MessengerClient;
   let protocolSet = false;
@@ -331,6 +386,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     serverVersion,
     queue,
     makeJob,
+    maxParallel: { state: maxParallelState, set: setMaxParallel },
     centers: {
       set: (n, c) => {
         if (centers.set(n, c)) {

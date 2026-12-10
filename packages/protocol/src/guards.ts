@@ -7,6 +7,9 @@ import type {
   CenterInfoMessage,
   CenterInfoRequest,
   LaunchMessage,
+  MaxParallelMessage,
+  MaxParallelReply,
+  MaxParallelState,
   RejectMessage,
   SchemaDiscovery,
   ServerInfoMessage,
@@ -114,6 +117,37 @@ export function isServerInfoReply(v: unknown): v is ServerInfoReply {
   );
 }
 
+/** The worker parallelism of a server (2.4.0): { setting: integer | null, default: integer, effective: integer }. */
+export function isMaxParallelState(v: unknown): v is MaxParallelState {
+  const int = (x: unknown): boolean => typeof x === "number" && Number.isInteger(x);
+  return isRecord(v) && (v.setting === null || int(v.setting)) && int(v.default) && int(v.effective);
+}
+
+/** center -> server (2.4.0): max-parallel with `maxParallel` present and no `ok`. The value is checked by the server (outside 1-32 / null is answered with `ok: false`). */
+export function isMaxParallelMessage(v: unknown): v is MaxParallelMessage {
+  return isRecord(v) && isBase(v, "invoke", "max-parallel") && Object.hasOwn(v, "maxParallel") && v.ok === undefined;
+}
+
+/** server -> center (2.4.0): the answer to max-parallel. */
+export function isMaxParallelReply(v: unknown): v is MaxParallelReply {
+  return (
+    isRecord(v) &&
+    isBase(v, "invoke", "max-parallel") &&
+    isMaxParallelState(v.maxParallel) &&
+    (v.ok === true || (v.ok === false && typeof v.error === "string"))
+  );
+}
+
+/** Parse message text as the answer to max-parallel; `undefined` for non-JSON or anything else. */
+export function parseMaxParallelReply(text: string): MaxParallelReply | undefined {
+  try {
+    const v: unknown = JSON.parse(text.trim());
+    return isMaxParallelReply(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** center -> server: center-info with `center`. */
 export function isCenterInfoMessage(v: unknown): v is CenterInfoMessage {
   return isRecord(v) && isBase(v, "status", "center-info") && isCenterEndpoint(v.center);
@@ -133,16 +167,17 @@ export function isServerMessage(v: unknown): v is ServerMessage {
     isApproveMessage(v) ||
     isRejectMessage(v) ||
     isServerInfoMessage(v) ||
-    isCenterInfoMessage(v)
+    isCenterInfoMessage(v) ||
+    isMaxParallelMessage(v)
   );
 }
 
-/** Any of the 9 messages. */
+/** Any of the 11 messages. */
 export function isBantouMessage(v: unknown): v is BantouMessage {
-  return isServerMessage(v) || isServerInfoReply(v) || isCenterInfoRequest(v);
+  return isServerMessage(v) || isServerInfoReply(v) || isCenterInfoRequest(v) || isMaxParallelReply(v);
 }
 
-/** Parse message text as a server message; `undefined` for non-JSON or anything that is not one of the 7. */
+/** Parse message text as a server message; `undefined` for non-JSON or anything that is not one of the 8. */
 export function parseServerMessage(text: string): ServerMessage | undefined {
   try {
     const v: unknown = JSON.parse(text.trim());

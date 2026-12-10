@@ -33,9 +33,12 @@ export interface Job {
   queuedAt?: string;
 }
 
+/** 負荷の制限: 1 分の負荷平均が CPU 数 × これ以下の間だけ新しく起こす。 */
+export const LOAD_FACTOR = 2;
+
 export interface QueueOptions {
   maxParallel: number;
-  /** CPU 数。負荷の上限（これを超えた 1 分の負荷平均の間は起こさない）。 */
+  /** CPU 数。負荷の上限は CPU 数 × LOAD_FACTOR（これを超えた 1 分の負荷平均の間は起こさない）。 */
   cpus: () => number;
   /** 1 分の負荷平均。 */
   loadavg1: () => number;
@@ -61,6 +64,10 @@ export interface WorkQueue {
   abortRunning(): number;
   /** timer を止める（動いている worker は止めない）。 */
   close(): void;
+  /** 同時実行の上限を変える。次に起こす判断から効く。下げても動いている worker は止めない。上げたら待ちをすぐ見直す。 */
+  setMaxParallel(n: number): void;
+  /** 今の同時実行の上限。 */
+  maxParallel(): number;
 }
 
 export function createWorkQueue(o: QueueOptions): WorkQueue {
@@ -71,6 +78,7 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
   let timer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   let paused = false;
+  let maxParallel = o.maxParallel;
 
   const waiting = (): number => replies.length + launches.length;
 
@@ -96,7 +104,7 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
 
   const pump = (): void => {
     let took = false;
-    while (!closed && waiting() > 0 && running.size < o.maxParallel && o.loadavg1() <= o.cpus()) {
+    while (!closed && waiting() > 0 && running.size < maxParallel && o.loadavg1() <= o.cpus() * LOAD_FACTOR) {
       const job = next();
       if (job === undefined) break;
       took = true;
@@ -173,5 +181,12 @@ export function createWorkQueue(o: QueueOptions): WorkQueue {
       if (timer !== undefined) clearInterval(timer);
       timer = undefined;
     },
+    setMaxParallel(n) {
+      const before = maxParallel;
+      maxParallel = n;
+      log(`worker の同時実行の上限を変えた: ${before} → ${n}`);
+      if (n > before) pump();
+    },
+    maxParallel: () => maxParallel,
   };
 }

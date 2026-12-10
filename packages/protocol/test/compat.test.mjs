@@ -165,7 +165,31 @@ test("新しい server（2.3.0）× 旧い center（2.2.0）: workerArgs の無�
   }
 });
 
-test("版: 今は 2.3.0。2.2.0 とは isProtocolCompatible では別（minor が違う）。判定を使う所は無い", () => {
-  assert.equal(now.MESSENGER_PROTOCOL.version, "2.3.0");
+test("版: 2.2.0 と 2.3.0 は isProtocolCompatible では別（minor が違う）。判定を使う所は無い", () => {
   assert.equal(now.isProtocolCompatible("2.2.0", "2.3.0"), false);
+});
+
+test("版: 今は 2.4.0（max-parallel と server-info の maxParallel）。2.3.0 とは isProtocolCompatible では別", () => {
+  assert.equal(now.MESSENGER_PROTOCOL.version, "2.4.0");
+  assert.equal(now.isProtocolCompatible("2.3.0", "2.4.0"), false);
+});
+
+test("max-parallel（2.4.0）: 指示と答えの guard。server-info の答えは maxParallel が有っても無くても読める", () => {
+  const ask = { protocol: "bantou", callType: "invoke", order: "max-parallel", maxParallel: 4 };
+  assert.ok(now.isMaxParallelMessage(ask) && now.isServerMessage(ask));
+  assert.ok(now.isMaxParallelMessage({ ...ask, maxParallel: null }));
+  // 範囲外・文字列も指示として受ける（server が ok: false で答える）。maxParallel の無い物は指示でない
+  assert.ok(now.isMaxParallelMessage({ ...ask, maxParallel: 99 }));
+  assert.equal(now.isMaxParallelMessage({ protocol: "bantou", callType: "invoke", order: "max-parallel" }), false);
+  const state = { setting: 4, default: 6, effective: 4 };
+  const ok = { protocol: "bantou", callType: "invoke", order: "max-parallel", ok: true, maxParallel: state };
+  const ng = { ...ok, ok: false, error: "範囲外", maxParallel: { setting: null, default: 6, effective: 6 } };
+  assert.ok(now.isMaxParallelReply(ok) && now.isMaxParallelReply(ng) && now.parseMaxParallelReply(JSON.stringify(ng)));
+  assert.equal(now.isMaxParallelMessage(ok), false, "答えは指示と取り違えない");
+  assert.equal(now.isServerMessage(ok), false);
+  assert.equal(now.isMaxParallelReply({ ...ng, error: undefined }), false);
+  const info = { protocol: "bantou", callType: "status", order: "server-info", version: "0.11.1" };
+  assert.ok(now.parseServerInfoReply(JSON.stringify({ ...info, maxParallel: state })));
+  assert.ok(now.parseServerInfoReply(JSON.stringify(info)));
+  assert.ok(now.isMaxParallelState(state) && !now.isMaxParallelState({ setting: "4", default: 6, effective: 4 }));
 });

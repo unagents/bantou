@@ -117,11 +117,11 @@ test("model pattern", () => {
 
 const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
 
-test("messenger/protocol.json matches MESSENGER_PROTOCOL and the 9 messages", () => {
+test("messenger/protocol.json matches MESSENGER_PROTOCOL and the 11 messages", () => {
   assert.equal(manifest.name, MESSENGER_PROTOCOL.protocol);
   assert.equal(manifest.version, MESSENGER_PROTOCOL.version);
-  assert.equal(manifest.version, "2.3.0");
-  assert.deepEqual(Object.keys(manifest.messages).sort(), ["answer", "approve", "center-info", "center-info_request", "launch", "reject", "server-info", "server-info_reply", "stop"]);
+  assert.equal(manifest.version, "2.4.0");
+  assert.deepEqual(Object.keys(manifest.messages).sort(), ["answer", "approve", "center-info", "center-info_request", "launch", "max-parallel", "max-parallel_reply", "reject", "server-info", "server-info_reply", "stop"]);
   for (const [k, schema] of Object.entries(manifest.messages)) {
     assert.equal(schema.type, "object", k);
     assert.equal(schema.properties.protocol.const, "bantou", k);
@@ -213,7 +213,7 @@ test("2.1.0: centerWsUrl / centerWsUrls（path は固定、IPv6 は []、token �
 
 test("2.1.0 から: protocol.json に launch.center・center-info・center-info_request が在り、型と揃う", () => {
   const manifest = JSON.parse(readFileSync(new URL("../messenger/protocol.json", import.meta.url), "utf8"));
-  assert.equal(manifest.version, "2.3.0");
+  assert.equal(manifest.version, "2.4.0");
   assert.ok(manifest.messages.launch.required.includes("ws"), "ws は必須のまま");
   assert.ok(!manifest.messages.launch.required.includes("center"), "center は任意");
   for (const c of [manifest.messages.launch.properties.center, manifest.messages["center-info"].properties.center]) {

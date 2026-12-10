@@ -129,9 +129,9 @@ test("queue: 別の worker の reply は、空きが在れば即起きる（待�
   q.close();
 });
 
-test("queue: 負荷平均が CPU 数を超えている間は、空きが在っても起こさない。下がれば timer で起こす（同じ値は超えていない）", async () => {
+test("queue: 負荷平均が CPU 数 × 2 を超えている間は、空きが在っても起こさない。下がれば timer で起こす（同じ値は超えていない）", async () => {
   const ev: string[] = [];
-  let load = 5;
+  let load = 9;
   const q = createWorkQueue(opts({ loadavg1: () => load, cpus: () => 4 }));
   const a = makeJob("launch", "cap", "a", ev);
   q.submit(a);
@@ -139,10 +139,45 @@ test("queue: 負荷平均が CPU 数を超えている間は、空きが在っ�
   assert.deepEqual(q.counts(), { running: 0, queued: 1 });
   await new Promise((r) => setTimeout(r, 40));
   assert.deepEqual(ev, [], "高負荷の間は起こさない");
-  load = 4; // 等しいだけなら超えていない
+  load = 8; // 等しいだけなら超えていない（CPU 数 4 × 2）
   await new Promise((r) => setTimeout(r, 40));
   assert.deepEqual(ev, ["start:a"]);
   a.finish();
+  await tick();
+  q.close();
+});
+
+test("queue: 負荷平均が CPU 数を超えても CPU 数 × 2 以下なら起こす", () => {
+  const ev: string[] = [];
+  const q = createWorkQueue(opts({ loadavg1: () => 7.5, cpus: () => 4 }));
+  const a = makeJob("launch", "cap", "a", ev);
+  q.submit(a);
+  assert.deepEqual(ev, ["start:a"]);
+  a.finish();
+  q.close();
+});
+
+test("queue: setMaxParallel で上げると待ちをすぐ起こし、下げても動いている物は止めない（次の判断から効く）", async () => {
+  const ev: string[] = [];
+  const q = createWorkQueue(opts({ maxParallel: 1, pollMs: 60_000 }));
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((n) => makeJob("launch", "cap", n, ev));
+  for (const j of [a, b, c, d]) q.submit(j!);
+  assert.deepEqual(ev, ["start:a"]);
+  q.setMaxParallel(3);
+  assert.equal(q.maxParallel(), 3);
+  assert.deepEqual(ev, ["start:a", "start:b", "start:c"], "上げたら timer を待たずに起こす");
+  q.setMaxParallel(1);
+  assert.deepEqual(ev, ["start:a", "start:b", "start:c"], "下げても止めない");
+  assert.ok(!ev.some((e) => e.startsWith("abort")));
+  assert.deepEqual(q.counts(), { running: 3, queued: 1 });
+  a!.finish();
+  b!.finish();
+  await tick();
+  assert.deepEqual(ev, ["start:a", "start:b", "start:c"], "動いている数が新しい上限 1 以上の間は起こさない");
+  c!.finish();
+  await tick();
+  assert.deepEqual(ev, ["start:a", "start:b", "start:c", "start:d"]);
+  d!.finish();
   await tick();
   q.close();
 });

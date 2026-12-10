@@ -1,19 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig, defaultMaxParallel, DEFAULT_SESSION } from "../../../../server/utils/bantou/config";
+import { loadConfig, DEFAULT_MAX_PARALLEL, DEFAULT_SESSION, writeConfigMaxParallel } from "../../../../server/utils/bantou/config";
 
-/** maxParallel の既定の計算に使う CPU 数（host に依らず固定）。 */
-const CPUS = 4;
-
-async function load(obj: unknown, cpus = CPUS) {
+async function load(obj: unknown) {
   const dir = await mkdtemp(join(tmpdir(), "bantou-config-test-"));
   try {
     const p = join(dir, "config.json");
     await writeFile(p, JSON.stringify(obj));
-    return await loadConfig(p, cpus);
+    return await loadConfig(p);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -39,7 +36,7 @@ test("config: 全項目指定はそのまま返る", async () => {
     namePrefix: "prod1",
     extraMcp: { fs: { command: "npx", args: ["-y", "p"], env: { A: "b" }, targets: ["worker"] } },
   };
-  assert.deepEqual(await load(full), full);
+  assert.deepEqual(await load(full), { ...full, session: { ...full.session, maxParallelSetting: 7 } });
 });
 
 test("config: capBashSandbox は既定 false、true / false を受ける", async () => {
@@ -61,7 +58,7 @@ test("config: 既定値（bind は 127.0.0.1）", async () => {
   const c = await load({ workspace: "/w" });
   assert.deepEqual(c.broker, { port: 7901, bind: "127.0.0.1", discovery: "on", token: "" });
   assert.deepEqual(c.mcp, { port: 7902, bind: "127.0.0.1" });
-  assert.deepEqual(c.session, { ...DEFAULT_SESSION, maxParallel: 3 });
+  assert.deepEqual(c.session, { ...DEFAULT_SESSION, maxParallel: 6, maxParallelSetting: null });
   assert.equal(c.namePrefix, undefined);
   assert.equal(c.session.timeoutMs, 1_800_000);
   assert.equal(c.session.permissionMode, "auto");
@@ -72,7 +69,7 @@ test("config: 既定値（bind は 127.0.0.1）", async () => {
 test("config: broker / session 一部指定は残りが既定値", async () => {
   const c = await load({ workspace: "/w", broker: { port: 8000 }, session: { timeoutMs: 5 } });
   assert.deepEqual(c.broker, { port: 8000, bind: "127.0.0.1", discovery: "on", token: "" });
-  assert.deepEqual(c.session, { ...DEFAULT_SESSION, timeoutMs: 5, maxParallel: 3 });
+  assert.deepEqual(c.session, { ...DEFAULT_SESSION, timeoutMs: 5, maxParallel: 6, maxParallelSetting: null });
 });
 
 const bad: [string, unknown, RegExp][] = [
@@ -123,14 +120,46 @@ for (const [label, cfg, re] of bad) {
   });
 }
 
-test("config: maxParallel の既定は CPU 数 − 1（最低 1）。置けば効く", async () => {
-  assert.equal(defaultMaxParallel(1), 1);
-  assert.equal(defaultMaxParallel(2), 1);
-  assert.equal(defaultMaxParallel(4), 3);
-  assert.equal(defaultMaxParallel(0), 1);
-  assert.equal((await load({ workspace: "/w" }, 1)).session.maxParallel, 1);
-  assert.equal((await load({ workspace: "/w", session: {} }, 8)).session.maxParallel, 7);
-  assert.equal((await load({ workspace: "/w", session: { maxParallel: 2 } }, 8)).session.maxParallel, 2);
+test("config: maxParallel の既定は 6（CPU 数に依らない）。置けば効く。1〜32 の外は error", async () => {
+  assert.equal(DEFAULT_MAX_PARALLEL, 6);
+  assert.equal((await load({ workspace: "/w" })).session.maxParallel, 6);
+  assert.equal((await load({ workspace: "/w" })).session.maxParallelSetting, null);
+  assert.equal((await load({ workspace: "/w", session: {} })).session.maxParallel, 6);
+  const c = await load({ workspace: "/w", session: { maxParallel: 2 } });
+  assert.equal(c.session.maxParallel, 2);
+  assert.equal(c.session.maxParallelSetting, 2);
+  assert.equal((await load({ workspace: "/w", session: { maxParallel: 32 } })).session.maxParallel, 32);
+  await assert.rejects(load({ workspace: "/w", session: { maxParallel: 33 } }), /session\.maxParallel/);
+});
+
+test("config: writeConfigMaxParallel は session.maxParallel だけを変え、他の key・字下げ・権限を保つ。null で key を外す。範囲外は書かない", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-config-test-"));
+  try {
+    const p = join(dir, "config.json");
+    const orig = { workspace: "/w", broker: { port: 8000, token: "t" }, session: { timeoutMs: 5, maxParallel: 3 } };
+    await writeFile(p, JSON.stringify(orig, null, 4) + "\n");
+    await chmod(p, 0o600);
+    await writeConfigMaxParallel(p, 10);
+    const text = await readFile(p, "utf8");
+    assert.equal(text, JSON.stringify({ ...orig, session: { timeoutMs: 5, maxParallel: 10 } }, null, 4) + "\n");
+    assert.equal((await stat(p)).mode & 0o777, 0o600);
+    assert.equal((await loadConfig(p)).session.maxParallel, 10);
+    // 範囲外・整数でない物は書かない
+    for (const v of [0, 33, 1.5]) await assert.rejects(writeConfigMaxParallel(p, v), /maxParallel/);
+    assert.equal(await readFile(p, "utf8"), text);
+    // null で key を外す（既定に戻る）
+    await writeConfigMaxParallel(p, null);
+    assert.deepEqual(JSON.parse(await readFile(p, "utf8")), { ...orig, session: { timeoutMs: 5 } });
+    assert.equal((await loadConfig(p)).session.maxParallel, 6);
+    // session の無い config には session を作る
+    await writeFile(p, JSON.stringify({ workspace: "/w" }));
+    await writeConfigMaxParallel(p, 4);
+    assert.equal(await readFile(p, "utf8"), JSON.stringify({ workspace: "/w", session: { maxParallel: 4 } }));
+    // 一時の file は残らない
+    assert.deepEqual(await readdir(dir), ["config.json"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("config: v1 の項目（resource / maxRetries / workerKeepMs など）は読まない（置いても無視）", async () => {
@@ -139,7 +168,7 @@ test("config: v1 の項目（resource / maxRetries / workerKeepMs など）は�
     resource: { sampleMs: 1 },
     session: { maxRetries: -1, workerKeepMs: -1, exitResumeMax: -1, exitRecoverMs: -1, maxParallelTasks: 0 },
   });
-  assert.deepEqual(c.session, { ...DEFAULT_SESSION, maxParallel: 3 });
+  assert.deepEqual(c.session, { ...DEFAULT_SESSION, maxParallel: 6, maxParallelSetting: null });
   assert.ok(!("resource" in c));
 });
 

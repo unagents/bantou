@@ -46,7 +46,7 @@ npx bantou --config <path>
     "claude": "claude",
     "permissionMode": "auto",
     "timeoutMs": 1800000,
-    "maxRetries": 1,
+    "maxParallel": 6,
     "allowedTools": [],
     "disallowedTools": [],
     "extraArgs": [],
@@ -68,7 +68,8 @@ npx bantou --config <path>
 | `session.claude` | 任意 | `claude` | claude 実行ファイル |
 | `session.permissionMode` | 任意 | `auto` | `--permission-mode`。`acceptEdits` / `auto` / `bypassPermissions` / `manual` / `dontAsk` / `plan` |
 | `session.timeoutMs` | 任意 | `1800000`（30 分） | 1 回の実行の打ち切り時間。正の整数。超えたら SIGKILL |
-| `session.maxRetries` | 任意 | `1` | タイムアウト・起動失敗時の再試行回数。0 以上の整数 |
+| `session.maxParallel` | 任意 | `6`（CPU 数に依らない） | 同時に動かす worker の数（reply の起こし直しも数える）。1〜32 の整数（外れていれば起動の読込で error）。center から protocol の `max-parallel`（2.4.0）で変えられる: server は config.json のこの key を書き換え（`null` は key を外して既定に戻す。他の key・字下げ・権限はそのまま。同じ dir の一時の file に書いて rename）、再起動なしで次に worker を起こす判断から効かせる。下げても動いている worker は止めず、上げたら待ちをすぐ起こす。今の値は server-info の答えの `maxParallel`（`setting`・`default`・`effective`） |
+| （負荷の制限） | — | CPU 数 × 2 | 設定の項目ではない。1 分の負荷平均がこれを超えている間は、空きが在っても新しい worker を起こさない（待ちは timer で見直す） |
 | `session.allowedTools` | 任意 | `[]` | 空でなければ `--allowedTools` に渡す。文字列の配列 |
 | `session.disallowedTools` | 任意 | `[]` | 空でなければ `--disallowedTools` に渡す。文字列の配列 |
 | `session.extraArgs` | 任意 | `[]` | `--` の前にそのまま付ける追加引数。文字列の配列。`--settings` の後ろに並ぶため、同じ指定が重なれば extraArgs が後勝ち。server は worker の起動に `--settings` を 1 つ付ける（remember の plugin を無効・sandbox の設定。`session.capBashSandbox` の行）。extraArgs に別の `--settings` を入れると、後に在る方が効き、server が付けた設定は効かなくなる（server は extraArgs の中身を見ない。弾きも混ぜもしない）。この「後に在る `--settings` が効き、前の物は効かない」は確かめていない |
@@ -106,7 +107,7 @@ npx bantou --config <path>
   server.log / server.lock / server.ready / server.exit / update.json  常駐の記録と更新の状態
   broker.json                        broker の状態ファイル
   centers.json                       center の居場所の覚え（center の名前ごとの最新の候補。0600）
-  pending-jobs.json                  自己更新の再起動をまたぐ queue の待ち（在る時だけ。0600）
+  pending-jobs.json                  停止・再起動・想定外の終わりをまたぐ queue の待ち（待ちが変わるたびに書く。在る時だけ。0600）
   <cap の名前>/                      cap の path（cap の名前 = launch の parent-id）
     state.json                       その cap の worker の記録（worker ごとに 1 項目。server が書く・読む。0600）
     jsonl/<worker-id>.jsonl          worker の claude の生出力（起こし直しでも同じ file に追記）

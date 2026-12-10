@@ -1,7 +1,7 @@
 {
   "name": "bantou",
-  "version": "2.3.0",
-  "description": "bantou protocol v2. center to server: launch, stop (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version (to the sender of server-info), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
+  "version": "2.4.0",
+  "description": "bantou protocol v2. center to server: launch, stop, max-parallel (callType invoke), answer, approve, reject (callType reply), server-info, center-info (callType status). server to center: server-info with the version and the worker parallelism (to the sender of server-info), max-parallel answer (to the sender of max-parallel), center-info without center (the question). Message body is one JSON object in the text; `protocol: \"bantou\"` marks it. callType `exec` is accepted as a callType but has no defined order (ignored).",
   "messages": {
     "launch": {
       "type": "object",
@@ -58,6 +58,18 @@
         "callType": { "const": "invoke" },
         "order": { "const": "stop" },
         "parent-id": { "type": "string", "minLength": 1, "description": "Name of the cap." }
+      },
+      "additionalProperties": true
+    },
+    "max-parallel": {
+      "type": "object",
+      "description": "center to server (2.4.0). Set the worker parallelism (session.maxParallel in config.json) without a restart. The server answers with max-parallel_reply.",
+      "required": ["protocol", "callType", "order", "maxParallel"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "invoke" },
+        "order": { "const": "max-parallel" },
+        "maxParallel": { "type": ["integer", "null"], "minimum": 1, "maximum": 32, "description": "New value (1-32), or null = remove the setting (back to the default). Any other value is not written and is answered with ok: false." }
       },
       "additionalProperties": true
     },
@@ -144,13 +156,48 @@
     },
     "server-info_reply": {
       "type": "object",
-      "description": "server to the sender of server-info. Same callType and order as server-info, plus `version`.",
+      "description": "server to the sender of server-info. Same callType and order as server-info, plus `version` and (2.4.0) `maxParallel`.",
       "required": ["protocol", "callType", "order", "version"],
       "properties": {
         "protocol": { "const": "bantou" },
         "callType": { "const": "status" },
         "order": { "const": "server-info" },
-        "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "description": "npm `bantou` version of the running server." }
+        "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$", "description": "npm `bantou` version of the running server." },
+        "maxParallel": {
+          "type": "object",
+          "description": "2.4.0. The worker parallelism of the server. Absent = the server does not support max-parallel.",
+          "required": ["setting", "default", "effective"],
+          "properties": {
+            "setting": { "type": ["integer", "null"], "minimum": 1, "maximum": 32, "description": "session.maxParallel in config.json, or null when it is not set." },
+            "default": { "type": "integer", "description": "The value when it is not set (6)." },
+            "effective": { "type": "integer", "minimum": 1, "description": "The value in effect: setting, or default when setting is null." }
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "max-parallel_reply": {
+      "type": "object",
+      "description": "server to the sender of max-parallel (2.4.0). Same callType and order as max-parallel, plus `ok`, `maxParallel` (the state after the order; unchanged when ok is false) and, when ok is false, `error`.",
+      "required": ["protocol", "callType", "order", "ok", "maxParallel"],
+      "properties": {
+        "protocol": { "const": "bantou" },
+        "callType": { "const": "invoke" },
+        "order": { "const": "max-parallel" },
+        "ok": { "type": "boolean", "description": "true = written and in effect. false = not changed." },
+        "error": { "type": "string", "description": "Why it was not changed (only when ok is false)." },
+        "maxParallel": {
+          "type": "object",
+          "description": "The worker parallelism of the server.",
+          "required": ["setting", "default", "effective"],
+          "properties": {
+            "setting": { "type": ["integer", "null"], "minimum": 1, "maximum": 32, "description": "session.maxParallel in config.json, or null when it is not set." },
+            "default": { "type": "integer", "description": "The value when it is not set (6)." },
+            "effective": { "type": "integer", "minimum": 1, "description": "The value in effect: setting, or default when setting is null." }
+          },
+          "additionalProperties": true
+        }
       },
       "additionalProperties": true
     }
