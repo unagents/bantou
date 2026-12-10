@@ -185,3 +185,21 @@ test("queue: job の start が reject しても queue は止まらない", async
   await tick();
   q.close();
 });
+
+test("queue: 待ちが変わる（入る・取り出す・stop で外す）たびに onChange、入った時に job.queued", async () => {
+  let changes = 0;
+  const queued: string[] = [];
+  let load = 99;
+  const q = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => load, pollMs: 10, onChange: () => void changes++ });
+  const mk = (id: string, parentId: string) => ({ kind: "launch" as const, parentId, workerId: id, start: async () => {}, abort() {}, queued: () => void queued.push(id) });
+  q.submit(mk("a", "p1"));
+  q.submit(mk("b", "p2"));
+  assert.deepEqual(queued, ["a", "b"]);
+  assert.equal(changes, 2);
+  q.stop("p2");
+  assert.equal(changes, 3);
+  load = 0;
+  for (let i = 0; i < 100 && q.counts().queued > 0; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(changes, 4, "取り出しで 1 回");
+  q.close();
+});

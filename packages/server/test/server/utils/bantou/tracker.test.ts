@@ -456,3 +456,19 @@ test("tracker 候補: 候補が置き換わった時（refresh）、使ってい
   t2.close();
   assert.equal(unreachable, 0);
 });
+
+test("tracker: 待ち中（setWaiting(true)）は出力が無くても間隔ごとに同じ形の { parent-id, at } を書く。false に戻すと出力が在った時だけ", async () => {
+  const sock = new FakeSocket();
+  sock.readyState = 1;
+  const t = createTracker({ parentId: "cap-q", ws: "ws://x", intervalMs: 30, connect: () => sock, now: () => new Date("2026-12-10T00:00:00.000Z") });
+  t.setWaiting(true);
+  await sleep(100);
+  assert.ok(sock.sent.length >= 2, `待ちの間は間隔ごとに書く: ${sock.sent.length}`);
+  for (const f of sock.sent) assert.deepEqual(JSON.parse(f), { "parent-id": "cap-q", at: "2026-12-10T00:00:00.000Z" });
+  t.setWaiting(false);
+  await sleep(40);
+  const n = sock.sent.length;
+  await sleep(100);
+  assert.equal(sock.sent.length, n, "待ちが終われば無音の間は書かない");
+  t.close();
+});

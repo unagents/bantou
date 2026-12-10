@@ -22,7 +22,8 @@ import { type McpListener } from "./mcp";
 import { buildServerName, readMachineId } from "./name";
 import { isValidCapName, workerDir } from "./paths";
 import { replyPrompt } from "./prompts";
-import { clearPending, takePending } from "./pending";
+import { createPendingPersister, takePending } from "./pending";
+import { clearRunning, createRunningBook, processAlive, readRunning } from "./running";
 import { createWorkQueue, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
@@ -263,7 +264,19 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   log(`mcp 起動: url=${mcpUrl} bind=${config.mcp.bind}`);
 
   const cpus = deps.cpus ?? availableCpus;
-  const queue = createWorkQueue({ maxParallel: config.session.maxParallel, cpus, loadavg1: deps.loadavg1 ?? (() => loadavg()[0] ?? 0), log });
+  // 前の実行が残した「動いている worker」の記録（想定外の終わりで残る）。今の実行の記録を書く前に読む
+  const leftover = await readRunning(config.workspace);
+  const running = createRunningBook(config.workspace, log);
+  // queue の待ちは変わるたびに file に持つ（想定外に終わっても次の起動で続ける）
+  let persistPending = (): void => {};
+  const queue = createWorkQueue({
+    maxParallel: config.session.maxParallel,
+    cpus,
+    loadavg1: deps.loadavg1 ?? (() => loadavg()[0] ?? 0),
+    log,
+    onChange: () => persistPending(),
+  });
+  const pendingFile = createPendingPersister(config.workspace, () => queue.waiting(), log);
   log(`worker の同時実行の上限: ${config.session.maxParallel}（cpus=${cpus()}、負荷平均が cpus を超えている間は新しく起こさない）`);
   const serverVersion = deps.serverVersion ?? "unknown";
   let client!: MessengerClient;
@@ -287,6 +300,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       watch: (n, fn) => asker.watch(n, fn),
     },
     runner: deps.runner ?? cliRunner,
+    running,
     mcpUrl: () => mcpUrl,
     // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は pull（本文は受け手が check_messages で読む。push は本文の長さに上限があるので使わない）
     sendToCap: async (to, body) => {
@@ -363,17 +377,39 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // 起動時の聞き直し: 止まっている間に center の address が変わっていても、覚えている center から最新の居場所を受け直す（queue の待ちを続ける前に送る）
   for (const n of centers.names()) asker.ask(n, "起動時");
 
-  // 自己更新の再起動の前に file に持った、queue の待ち（launch / reply）を続ける
+  // 前の実行の終わり方で、動いていた worker が止まったまま残っていれば、その cap へ失敗を 1 回知らせる（先に記録を消すので、知らせは重ならない）
+  if (leftover.length > 0) {
+    await clearRunning(config.workspace).catch((e: unknown) => log(`前の実行の worker の記録を消せない: ${e instanceof Error ? e.message : String(e)}`));
+    for (const r of leftover) {
+      if (processAlive(r.pid)) {
+        log(`前の実行の worker の process がまだ居る（知らせない）: parent_id=${r.parent_id} worker_id=${r.worker_id} pid=${r.pid}`);
+        continue;
+      }
+      log(`server の想定外の終わりで止まった worker を失敗にした: parent_id=${r.parent_id} worker_id=${r.worker_id} sender=${r.sender ?? "(不明)"} started_at=${r.started_at}`);
+      const body = { status: "failed" as const, content: `server が想定外に終わり、worker が止まった: worker_id=${r.worker_id} started_at=${r.started_at}` };
+      await workerDeps.sendToCap(r.parent_id, body).then(
+        () => log(`cap へ返信: to=${r.parent_id} worker_id=${r.worker_id} report status=failed`),
+        (e: unknown) => log(`cap へ返信できない: to=${r.parent_id} worker_id=${r.worker_id} ${e instanceof Error ? e.message : String(e)}`),
+      );
+    }
+  }
+
+  // 前の実行が file に持った queue の待ち（launch / reply）を続ける（自己更新の再起動・想定外の終わりのどちらでも）
   const pending = await takePending(config.workspace).catch((e: unknown) => {
     log(`queue の待ちの file を読めない: ${e instanceof Error ? e.message : String(e)}`);
     return { jobs: [], skipped: 0 };
   });
   if (pending.jobs.length > 0 || pending.skipped > 0) {
-    log(`更新前の queue の待ちを続ける: ${pending.jobs.length} 件（読めずに外した ${pending.skipped} 件）`);
+    log(`前の実行の queue の待ちを続ける: ${pending.jobs.length} 件（読めずに外した ${pending.skipped} 件）`);
   }
-  for (const j of pending.jobs) queue.submit(makeJob(j.input, j.kind, () => {}));
-  // 全部 submit し終えてから消す（途中で落ちても次の起動で続けられる）
-  await clearPending(config.workspace).catch((e: unknown) => log(`queue の待ちの file を消せない: ${e instanceof Error ? e.message : String(e)}`));
+  for (const j of pending.jobs) {
+    log(`列から戻した ${j.kind}: parent_id=${j.input.parentId} worker_id=${j.input.workerId}`);
+    queue.submit(makeJob(j.input, j.kind, () => {}));
+  }
+  // ここから変わるたびに file に持つ。戻した分は今の待ちで file を書き直す（起きた物は外れる。空なら消す。二重に戻さない）
+  persistPending = () => pendingFile.changed();
+  persistPending();
+  await pendingFile.flush();
   // 自己更新: 一定間隔で最新版を見る（版が x.y.z でない・終了を頼めない時は動かさない）
   if (deps.requestExit !== undefined && SERVER_VERSION_PATTERN.test(serverVersion)) {
     updater = createSelfUpdater({
@@ -410,6 +446,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       // 上の待ちの間に届いた指示も file に持ち直す（client を閉じる前の最後）
       await Promise.allSettled([...inflight]);
       await updater?.flush();
+      // 待ちを file に持ったまま終える（次の起動で続ける）
+      persistPending();
+      await pendingFile.flush();
+      await running.flush();
       await centers.flush();
       await states.flush();
       await client.close();

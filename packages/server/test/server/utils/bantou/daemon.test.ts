@@ -1091,3 +1091,68 @@ test("daemon: 新しい workspace には旧い workers/ を作らない", async 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("daemon: SIGKILL で終わった後の起こし直しで、待っていた launch が起き、動いていた worker の cap へ失敗が 1 回だけ届く", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-crash-"));
+  const origLog = console.log;
+  try {
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const script = fileURLToPath(new URL("../../../fixtures/crash-daemon.ts", import.meta.url));
+    const child = spawn(process.execPath, ["--import", "tsx", script, configPath], { stdio: ["ignore", "pipe", "ignore"], cwd: fileURLToPath(new URL("../../../..", import.meta.url)) });
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error("crash-daemon が ready にならない")), 30_000);
+      createInterface({ input: child.stdout! }).on("line", (l) => {
+        if (l === "ready") {
+          clearTimeout(t);
+          resolve();
+        }
+      });
+    });
+    const exited = new Promise<void>((r) => child.once("exit", () => r()));
+    child.kill("SIGKILL");
+    await exited;
+
+    const logs: string[] = [];
+    console.log = (m?: unknown) => void logs.push(String(m));
+    const sent: Array<{ to: string; text: string }> = [];
+    const createClient = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: () => {},
+      connect: async () => {},
+      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async (to: string, text: string) => void sent.push({ to, text }),
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const prompts: string[] = [];
+    const runner = {
+      run: async (o: { prompt: string }) => {
+        prompts.push(o.prompt);
+        return { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
+      },
+    } as unknown as DaemonDeps["runner"];
+    const deps = { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0 };
+    const d2 = await startDaemon(configPath, deps);
+    for (let i = 0; i < 200 && prompts.length === 0; i++) await sleep(25);
+    assert.deepEqual(prompts, ["B"], "待っていた launch が起きる（動いていた A は起こし直さない）");
+    const crashed = (): Array<{ to: string; text: string }> => sent.filter((s) => s.text.includes("server が想定外に終わり"));
+    assert.equal(crashed().length, 1);
+    assert.equal(crashed()[0]?.to, "cap-1");
+    assert.equal((JSON.parse(crashed()[0]!.text) as { status: string }).status, "failed");
+    assert.ok(logs.some((l) => l.includes("列から戻した launch: parent_id=cap-1")));
+    assert.ok(logs.some((l) => l.includes("server の想定外の終わりで止まった worker を失敗にした: parent_id=cap-1")));
+    for (let i = 0; i < 200 && sent.length < 2; i++) await sleep(25);
+    await d2.stop();
+    await assert.rejects(stat(join(dir, "ws", "pending-jobs.json")), "起きた launch は file に残らない");
+
+    // もう 1 回起こし直しても、失敗の知らせは重ならず、launch も二重に起きない
+    const d3 = await startDaemon(configPath, deps);
+    await sleep(300);
+    await d3.stop();
+    assert.equal(crashed().length, 1);
+    assert.deepEqual(prompts, ["B"]);
+  } finally {
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
