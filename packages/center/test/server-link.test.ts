@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MESSENGER_PROTOCOL, isLaunchMessage, isServerMessage } from "@agent-hand/bantou-protocol";
-import { brokerOptions, createServerLink, isNameConflict, stripWarning, type LinkClient, type LinkInbound, type LinkMeta, type LinkPeer } from "../src/server-link.js";
+import { brokerOptions, createServerLink, isNameConflict, MAX_PARALLEL_REPLY_TIMEOUT_MS, stripWarning, type LinkClient, type LinkInbound, type LinkMeta, type LinkPeer } from "../src/server-link.js";
 
 class FakeClient implements LinkClient {
   sent: Array<{ to: string; text: string; delivery?: string; meta?: LinkMeta }> = [];
@@ -171,7 +171,7 @@ test("launch: 宛先は server の名前そのまま。本文は 1 つの JSON�
   await link.close();
 });
 
-test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.3.0）", async () => {
+test("2.1.0: launch に center を載せる（ws は載せたまま）。center-info は status / center-info で、meta の版は今の版（2.4.0）", async () => {
   const { link, client } = setup();
   await link.connect();
   const center = { hosts: ["192.168.1.200", "fd00::5"], port: 7910, token: "derived" };
@@ -183,8 +183,8 @@ test("2.1.0: launch に center を載せる（ws は載せたまま）。center-
   assert.deepEqual(info!.body, { protocol: "bantou", callType: "status", order: "center-info", center });
   assert.ok(isServerMessage(info!.body));
   assert.equal(info!.to, "srv");
-  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.3.0" });
-  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.3.0" });
+  assert.deepEqual(info!.meta, { protocol: "bantou", version: "2.4.0" });
+  assert.deepEqual(launch!.meta, { protocol: "bantou", version: "2.4.0" });
   await link.close();
 });
 
@@ -374,4 +374,100 @@ test("close 後の送信は投げる", async () => {
   await link.connect();
   await link.close();
   await assert.rejects(() => link.stop("srv", "pm1-cap"), /center 終了/);
+});
+
+// ---- protocol 2.4.0: 同時実行数（max-parallel） ----
+
+const MP = { setting: null, default: 6, effective: 6 };
+const peer = (name: string, id = `id-${name}`): LinkPeer => ({ id, name, protocols: [{ name: "bantou", version: "2.4.0" }] });
+const infoReply = (version: string, maxParallel?: unknown): string => JSON.stringify({ protocol: "bantou", callType: "status", order: "server-info", version, ...(maxParallel !== undefined ? { maxParallel } : {}) });
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
+
+test("2.4.0 読む口: 対応の server は maxParallel、古い server は supported:false、控えだけの server は connected:false", async () => {
+  const { link, client } = setup([peer("new"), peer("old")]);
+  await link.connect();
+  client.inbound({ from_name: "gone", text: infoReply("0.1.80", { setting: 3, default: 6, effective: 3 }) });
+  const p = link.listMaxParallel(1000);
+  await tick();
+  // 控えの無い new / old には server-info を聞く
+  const asked = client.sent.map((s) => [s.to, (JSON.parse(s.text) as { order: string }).order]);
+  assert.deepEqual(asked.sort(), [["id-new", "server-info"], ["id-old", "server-info"]]);
+  client.inbound({ from_name: "new", text: infoReply("0.1.88", MP) });
+  client.inbound({ from_name: "old", text: infoReply("0.1.87") });
+  const rows = await p;
+  assert.deepEqual(rows, [
+    { name: "gone", connected: false, supported: true, version: "0.1.80", maxParallel: { setting: 3, default: 6, effective: 3 } },
+    { name: "new", connected: true, supported: true, version: "0.1.88", maxParallel: MP },
+    { name: "old", connected: true, supported: false, version: "0.1.87", maxParallel: null },
+  ]);
+  // 2 度目は控えを使う（聞かない）
+  const n = client.sent.length;
+  await link.listMaxParallel(1000);
+  assert.equal(client.sent.length, n);
+  await link.close();
+});
+
+test("2.4.0 読む口: 答えない server は時間切れで supported:false・maxParallel null", async () => {
+  const { link } = setup([peer("mute")]);
+  await link.connect();
+  assert.deepEqual(await link.listMaxParallel(20), [{ name: "mute", connected: true, supported: false, version: null, maxParallel: null }]);
+  await link.close();
+});
+
+test("2.4.0 変える口: 成功は答えの値を返し、server-info の控えが新しい値になる。meta は 2.4.0", async () => {
+  const { link, client } = setup([peer("srv")]);
+  await link.connect();
+  client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
+  const p = link.setMaxParallel("srv", 10);
+  await tick();
+  const sent = client.sent.at(-1)!;
+  assert.deepEqual(JSON.parse(sent.text), { protocol: "bantou", callType: "invoke", order: "max-parallel", maxParallel: 10 });
+  assert.deepEqual(sent.meta, { protocol: "bantou", version: "2.4.0" });
+  const next = { setting: 10, default: 6, effective: 10 };
+  client.inbound({ from_name: "srv", text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "max-parallel", ok: true, maxParallel: next }) });
+  assert.deepEqual(await p, { server: "srv", ok: true, maxParallel: next });
+  assert.deepEqual(link.serverInfoOf("srv")?.maxParallel, next);
+  // null（既定に戻す）も送る
+  const q = link.setMaxParallel("srv", null);
+  await tick();
+  assert.deepEqual(JSON.parse(client.sent.at(-1)!.text), { protocol: "bantou", callType: "invoke", order: "max-parallel", maxParallel: null });
+  client.inbound({ from_name: "srv", text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "max-parallel", ok: true, maxParallel: MP }) });
+  assert.equal((await q).ok, true);
+  await link.close();
+});
+
+test("2.4.0 変える口: server の ok:false はそのまま返す", async () => {
+  const { link, client } = setup([peer("srv")]);
+  await link.connect();
+  client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
+  const p = link.setMaxParallel("srv", 8);
+  await tick();
+  client.inbound({ from_name: "srv", text: JSON.stringify({ protocol: "bantou", callType: "invoke", order: "max-parallel", ok: false, error: "config.json を書けない", maxParallel: MP }) });
+  assert.deepEqual(await p, { server: "srv", ok: false, error: "config.json を書けない", maxParallel: MP });
+  await link.close();
+});
+
+test("2.4.0 変える口: 範囲外・古い server・つながっていない server には送らずに error", async () => {
+  const { link, client } = setup([peer("srv"), peer("old")]);
+  await link.connect();
+  client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
+  client.inbound({ from_name: "old", text: infoReply("0.1.87") });
+  for (const v of [0, 33, 2.5, -1]) await assert.rejects(link.setMaxParallel("srv", v), /1〜32 の整数/);
+  await assert.rejects(link.setMaxParallel("old", 4), /対応していない/);
+  await assert.rejects(link.setMaxParallel("nowhere", 4), /つながっていない/);
+  assert.equal(client.sent.length, 0);
+  await link.close();
+});
+
+test("2.4.0 変える口: 答えが来なければ時間切れの error", async () => {
+  const { link, client } = setup([peer("srv")]);
+  await link.connect();
+  client.inbound({ from_name: "srv", text: infoReply("0.1.88", MP) });
+  await assert.rejects(link.setMaxParallel("srv", 4, 30), /時間切れ/);
+  assert.equal(client.sent.length, 1);
+  await link.close();
+});
+
+test("2.4.0 変える口: 答えを待つ既定の上限は 15 秒", () => {
+  assert.equal(MAX_PARALLEL_REPLY_TIMEOUT_MS, 15_000);
 });

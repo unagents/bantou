@@ -15,6 +15,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     """ 再起動（今は rc_stop → rc_start(resume) の 2 手）。 """
     restartSession(name: String!): Boolean!
     """ worker_reply と同じ。server の名前と worker の session-id を指して reply を送る。order は answer / approve / reject（answer は content が本文）。送れたら true。 """
+    """ server の同時実行数を変える（protocol 2.4.0 max-parallel）。maxParallel は 1〜32 の整数か null（既定に戻す）。範囲外・つながっていない・対応していない server には送らず OPERATION_FAILED。答えを 15 秒まで待ち、越えたら OPERATION_FAILED（時間切れ）。server が断った時は ok: false と server の error（maxParallel は変わらない状態）。 """
+    setServerMaxParallel(server: String!, maxParallel: Int): SetServerMaxParallelResult!
     replyWorker(server: String!, sessionId: String!, order: String!, content: String): Boolean!
     """ dataB64 = 端末へ送る bytes の base64。 """
     terminalInput(session: String!, dataB64: String!): Boolean!

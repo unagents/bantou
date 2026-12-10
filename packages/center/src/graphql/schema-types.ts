@@ -249,6 +249,30 @@ export const typeDefs = /* GraphQL */ `
     version: String
   }
 
+  """ server の同時実行数（protocol 2.4.0）。setting = config.json の session.maxParallel（未設定は null）、default = 既定、effective = 効いている値。 """
+  type MaxParallelState {
+    setting: Int
+    default: Int!
+    effective: Int!
+  }
+
+  """ server ごとの同時実行数の読み。connected = broker に居る。supported = server-info の答えに maxParallel が在る（2.4.0 以後）。未対応・未取得は maxParallel が null。 """
+  type ServerMaxParallel {
+    name: String!
+    connected: Boolean!
+    supported: Boolean!
+    version: String
+    maxParallel: MaxParallelState
+  }
+
+  """ setServerMaxParallel の結果（server の答え）。ok: false は server が断った（error は server の文、maxParallel は変わらない状態）。 """
+  type SetServerMaxParallelResult {
+    server: String!
+    ok: Boolean!
+    error: String
+    maxParallel: MaxParallelState!
+  }
+
   type RcStatus {
     project: String!
     path: String!

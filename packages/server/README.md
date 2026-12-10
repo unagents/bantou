@@ -212,12 +212,10 @@ worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書
 - 壊れた項目（形の不正・別の cap の記録）は読み飛ばし、他の worker の記録は使う。file 全体が読めない形なら、その cap は記録無しとして扱う（log を出す）。
 - reply（session-id だけを持つ）は、全部の cap の `state.json` から worker を探す。
 
-## retry と session 消失
+## 失敗と session 消失
 
-- 再試行の対象はタイムアウトと claude の起動失敗。`session.maxRetries` 回まで。
-- 新規 session（`--session-id`）の再試行は、新しい session_id で行う。作成済みか不明な id を再利用しないため。
-- 継続（`--resume`）で `No conversation found with session ID` が出たら、新しい session_id で新規実行に切り替える。1 回だけで、再試行回数には数えない。
-- それ以外の失敗（非ゼロ終了、成功として読めない応答）は再試行せず `failed`。
+- server は claude の実行を再試行しない。タイムアウト・claude の起動失敗・非ゼロ終了・成功として読めない応答は、どれも 1 回で `failed`。
+- 継続（`--resume`）で `No conversation found with session ID` が出た時も、新規実行には切り替えず `failed`。
 
 ## 起動時の回収はしない
 

@@ -133,6 +133,13 @@ export const mutationResolvers: Record<string, Resolver> = {
       return true;
     }),
 
+  setServerMaxParallel: (_p, args, { services }) =>
+    run(async () => {
+      const value = args.maxParallel === null || args.maxParallel === undefined ? null : Number(args.maxParallel);
+      const r = await services.link.setMaxParallel(String(args.server), value);
+      return r.ok ? { server: r.server, ok: true, error: null, maxParallel: r.maxParallel } : { server: r.server, ok: false, error: r.error, maxParallel: r.maxParallel };
+    }),
+
   replyWorker: (_p, args, { services }) =>
     run(async () => {
       const input = parse(workerReplySchema, dropNull({ server: args.server, session_id: args.sessionId, order: args.order, content: args.content }));

@@ -82,6 +82,8 @@ export const queryResolvers: Record<string, Resolver> = {
     }
   },
 
+  serverMaxParallel: (_p, _a, { services }) => services.link.listMaxParallel(),
+
   rcStatus: (_p, _a, { services }) => services.supervisor.list(),
 
   // GET /sessions/<n>/output?after= の取り直し。購読は同期で続きを渡すので、集めてすぐ外す

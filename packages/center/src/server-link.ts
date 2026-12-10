@@ -2,8 +2,8 @@ import { hostname } from "node:os";
 import { createBrokerClient, createMessengerClient, loadConfig as loadMessengerConfig, resolveBroker } from "@unagents/messenger-client";
 import { messageKey } from "./message-key.js";
 import type { ClientConfig } from "@unagents/messenger-client";
-import { MESSENGER_PROTOCOL, parseCenterInfoRequest, parseServerInfoReply } from "@agent-hand/bantou-protocol";
-import type { AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, RejectMessage, SchemaDiscovery, ServerInfoMessage, StopMessage } from "@agent-hand/bantou-protocol";
+import { MESSENGER_PROTOCOL, parseCenterInfoRequest, parseMaxParallelReply, parseServerInfoReply } from "@agent-hand/bantou-protocol";
+import type { AnswerMessage, ApproveMessage, CenterEndpoint, CenterInfoMessage, LaunchMessage, MaxParallelMessage, MaxParallelState, RejectMessage, SchemaDiscovery, ServerInfoMessage, ServerInfoReply, StopMessage } from "@agent-hand/bantou-protocol";
 import type { Logger } from "./log.js";
 
 /** messenger の meta（protocol 名と version）。 */
@@ -128,6 +128,19 @@ export interface ServerLink {
   onCenterInfoRequest(fn: (from: string) => void): void;
   /** server-info の答えで控えた、server（名前）の npm bantou の版。未取得は undefined。 */
   serverVersionOf(server: string): string | undefined;
+  /** server-info の答えの控え（未取得は undefined）。 */
+  serverInfoOf(server: string): ServerInfoReply | undefined;
+  /**
+   * center が知っている server（broker に居る物と、server-info の控えの在る物）ごとの同時実行数。
+   * つながっていて控えの無い server には server-info を送り、答えを timeoutMs（既定 5 秒）まで待つ。投げない（一覧を取れなければ控えだけで、connected は false）。
+   */
+  listMaxParallel(timeoutMs?: number): Promise<ServerMaxParallelEntry[]>;
+  /**
+   * server の同時実行数を変える（protocol 2.4.0 max-parallel）。value は 1〜32 の整数か null（既定に戻す）。
+   * 範囲外・つながっていない・対応していない（server-info に maxParallel が無い）server には送らずに投げる。送った後は答えを timeoutMs（既定 15 秒）まで待ち、越えたら投げる。
+   * server の答えは ok:false もそのまま返す。ok:true なら server-info の控えを新しい値に合わせる。
+   */
+  setMaxParallel(server: string, value: number | null, timeoutMs?: number): Promise<SetMaxParallelResult>;
   /**
    * name の名前を持つ messenger peer（master-cap の session）へ text を pull で送る（受け手には未読の知らせが出て、本文は check_messages で読む。push は本文の長さに上限があるので使わない）。
    * peer が見つからない・送れない時は ok:false と理由を返す（投げない）。bantou protocol の message ではない。
@@ -151,6 +164,30 @@ export interface ServerLink {
   hasPeer(name: string): Promise<boolean | null>;
   close(): Promise<void>;
 }
+
+/** server ごとの同時実行数の読み（protocol 2.4.0。listMaxParallel の 1 行）。 */
+export interface ServerMaxParallelEntry {
+  name: string;
+  /** broker に protocol「bantou」で登録されているか。 */
+  connected: boolean;
+  /** server-info の答えに maxParallel が在る（2.4.0 以後の server）。答えが無い・古い server は false。 */
+  supported: boolean;
+  /** server-info の答えで控えた npm bantou の版（未取得は null）。 */
+  version: string | null;
+  /** 未対応・未取得は null。 */
+  maxParallel: MaxParallelState | null;
+}
+
+/** max-parallel の結果（server の答え）。ok:false は server が断った（error は server の文のまま、maxParallel は変わらない状態）。 */
+export type SetMaxParallelResult = { server: string; maxParallel: MaxParallelState } & ({ ok: true } | { ok: false; error: string });
+
+/** 同時実行数の範囲（protocol 2.4.0）。 */
+export const MAX_PARALLEL_MIN = 1;
+export const MAX_PARALLEL_MAX = 32;
+/** max-parallel の答えを待つ上限。 */
+export const MAX_PARALLEL_REPLY_TIMEOUT_MS = 15_000;
+/** 読む口で server-info の答えを待つ上限。 */
+export const SERVER_INFO_TIMEOUT_MS = 5_000;
 
 /** version 不一致時に messenger が text 先頭へ付ける警告行（JSON を壊すので除く）。 */
 const WARNING_LINE = /^\[agent-messenger warning\][^\n]*\n?/;
@@ -275,6 +312,53 @@ export function createServerLink(opts: {
   let unsubscribe: (() => void) | null = null;
   let closed = false;
   const versions = new Map<string, string>();
+  const infos = new Map<string, ServerInfoReply>();
+  const infoWaiters = new Map<string, Set<() => void>>();
+  const mpWaiters = new Map<string, Set<(r: SetMaxParallelResult) => void>>();
+  /** waiters[key] に fn を足し、timeoutMs で外す。fn が呼ばれたら resolve。時間切れは undefined。 */
+  const waitFor = <T>(map: Map<string, Set<(v: T) => void>>, key: string, timeoutMs: number): { promise: Promise<T | undefined>; cancel: () => void } => {
+    let fn!: (v: T) => void;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const promise = new Promise<T | undefined>((resolve) => {
+      fn = (v: T) => {
+        clearTimeout(timer);
+        map.get(key)?.delete(fn);
+        resolve(v);
+      };
+      timer = setTimeout(() => {
+        map.get(key)?.delete(fn);
+        resolve(undefined);
+      }, timeoutMs);
+    });
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key)!.add(fn);
+    return { promise, cancel: () => fn(undefined as T) };
+  };
+  const connectedNames = async (): Promise<Set<string> | null> => {
+    try {
+      const c = clientOrThrow();
+      if (!c.listPeers) return null;
+      const own = c.peer?.id ?? null;
+      return new Set((await c.listPeers("all", { protocol: MESSENGER_PROTOCOL.protocol })).filter((p) => p.id !== own).map((p) => p.name));
+    } catch {
+      return null;
+    }
+  };
+  /** server-info を送って答えを待つ（控えが在ればそれ）。送れない・時間切れは undefined。 */
+  const infoOf = async (server: string, timeoutMs: number): Promise<ServerInfoReply | undefined> => {
+    const have = infos.get(server);
+    if (have) return have;
+    const w = waitFor<void>(infoWaiters as Map<string, Set<(v: void) => void>>, server, timeoutMs);
+    try {
+      await sendTo(server, { protocol: "bantou", callType: "status", order: "server-info" });
+    } catch (e) {
+      log(`server-info: 送れない to=${server} ${e instanceof Error ? e.message : String(e)}`);
+      w.cancel();
+      return undefined;
+    }
+    await w.promise;
+    return infos.get(server);
+  };
   /** 橋を送った peer の id（center の起動中は覚える。1 つの peer に 1 回だけ）。 */
   const bridged = new Set<string>();
   const bridgedNames = new Set<string>();
@@ -292,7 +376,7 @@ export function createServerLink(opts: {
 
   let centerInfoRequested: ((from: string) => void) | undefined;
 
-  const body = (b: LaunchMessage | StopMessage | AnswerMessage | ApproveMessage | RejectMessage | ServerInfoMessage | CenterInfoMessage): string => JSON.stringify(b);
+  const body = (b: LaunchMessage | StopMessage | AnswerMessage | ApproveMessage | RejectMessage | ServerInfoMessage | CenterInfoMessage | MaxParallelMessage): string => JSON.stringify(b);
 
   const clientOrThrow = (): LinkClient => {
     if (closed) throw new Error("center 終了");
@@ -386,7 +470,19 @@ export function createServerLink(opts: {
         const info = parseServerInfoReply(text);
         if (info) {
           versions.set(m.from_name, info.version);
-          log(`server-info: ${m.from_name} version=${info.version}`);
+          infos.set(m.from_name, info);
+          log(`server-info: ${m.from_name} version=${info.version}${info.maxParallel ? ` maxParallel=${info.maxParallel.effective}` : ""}`);
+          for (const w of [...(infoWaiters.get(m.from_name) ?? [])]) w();
+          return;
+        }
+        const mp = parseMaxParallelReply(text);
+        if (mp) {
+          const r: SetMaxParallelResult = mp.ok ? { server: m.from_name, ok: true, maxParallel: mp.maxParallel } : { server: m.from_name, ok: false, error: mp.error, maxParallel: mp.maxParallel };
+          // 控えを server の今の値に合わせる（ok:false の答えも変わらない状態を載せている）
+          const cur = infos.get(m.from_name);
+          if (cur) infos.set(m.from_name, { ...cur, maxParallel: mp.maxParallel });
+          log(`max-parallel の答え: from=${m.from_name} ok=${String(mp.ok)} effective=${mp.maxParallel.effective}`);
+          for (const w of [...(mpWaiters.get(m.from_name) ?? [])]) w(r);
           return;
         }
         // server からの聞き直し（protocol 2.1.0）。答えるかは受け手（remotes: 控えに在る server だけ）が決める
@@ -435,6 +531,39 @@ export function createServerLink(opts: {
       centerInfoRequested = fn;
     },
     serverVersionOf: (server) => versions.get(server),
+    serverInfoOf: (server) => infos.get(server),
+    async listMaxParallel(timeoutMs = SERVER_INFO_TIMEOUT_MS) {
+      const live = await connectedNames();
+      const names = [...new Set([...(live ?? []), ...infos.keys()])].sort();
+      return Promise.all(
+        names.map(async (n): Promise<ServerMaxParallelEntry> => {
+          const connected = live?.has(n) ?? false;
+          const info = connected ? await infoOf(n, timeoutMs) : infos.get(n);
+          const mp = info?.maxParallel ?? null;
+          return { name: n, connected, supported: mp !== null, version: info?.version ?? null, maxParallel: mp };
+        }),
+      );
+    },
+    async setMaxParallel(server, value, timeoutMs = MAX_PARALLEL_REPLY_TIMEOUT_MS) {
+      if (value !== null && !(Number.isInteger(value) && value >= MAX_PARALLEL_MIN && value <= MAX_PARALLEL_MAX)) {
+        throw new Error(`同時実行数は ${MAX_PARALLEL_MIN}〜${MAX_PARALLEL_MAX} の整数か null（既定に戻す）: ${String(value)}`);
+      }
+      const live = await connectedNames();
+      if (!live?.has(server)) throw new Error(`server "${server}" につながっていない（broker に居ない）ので同時実行数を変えられない`);
+      const info = await infoOf(server, Math.min(timeoutMs, SERVER_INFO_TIMEOUT_MS));
+      if (!info) throw new Error(`server "${server}" から server-info の答えが無い（同時実行数を変えられるか分からないので送らない）`);
+      if (!info.maxParallel) throw new Error(`server "${server}"（版 ${info.version}）は同時実行数の変更に対応していない（protocol 2.4.0 以後の server が要る）`);
+      const w = waitFor<SetMaxParallelResult>(mpWaiters, server, timeoutMs);
+      try {
+        await sendTo(server, { protocol: "bantou", callType: "invoke", order: "max-parallel", maxParallel: value });
+      } catch (e) {
+        w.cancel();
+        throw e;
+      }
+      const r = await w.promise;
+      if (!r) throw new Error(`server "${server}" から max-parallel の答えが ${Math.round(timeoutMs / 1000)} 秒の内に来ない（時間切れ）`);
+      return r;
+    },
     async listServers() {
       const c = clientOrThrow();
       if (!c.listPeers) throw new Error("broker が peer の列挙に対応していない");
