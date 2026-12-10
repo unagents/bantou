@@ -22,9 +22,11 @@ async function openCenterTab(page: Page, name: "状態" | "この PC の center"
   return dlg;
 }
 
-/** Parts of the settings dialog that belong to this PC's own (sidecar) center. */
-const SIDECAR_ONLY = [
-  "center-enabled",
+/** Parts that belong to this PC's own (sidecar) center, by where they live. */
+/** 接続 (header's "接続"): the switch. */
+const SIDECAR_CONNECT = ["center-enabled"];
+/** center view, 「この PC の center」 tab. */
+const SIDECAR_LOCAL = [
   "center-own-section",
   "center-port",
   "center-bind",
@@ -33,12 +35,11 @@ const SIDECAR_ONLY = [
   "center-snippet",
   "center-claude-path",
   "center-workspace",
-  "center-status-section",
-  "center-state",
-  "center-logs",
-  "center-restart-count",
   "center-ip-banner",
 ];
+/** center view, 「状態」 tab. */
+const SIDECAR_STATUS = ["center-status-section", "center-state", "center-logs", "center-restart-count"];
+const SIDECAR_ONLY = [...SIDECAR_CONNECT, ...SIDECAR_LOCAL, ...SIDECAR_STATUS];
 
 /** Parts that edit the connected center (own or remote alike). */
 const CONNECTED_CENTER = [
@@ -77,8 +78,11 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
     await expect(dlg.getByTestId("center-common-add-dir-add")).toHaveText("パスを入力して追加");
     // memory / mcpServers are center-wide settings kept on the center's host: shown and saved on every screen, remote included
     for (const id of ["center-common-section-mcp-servers", "center-common-mcp-servers", "center-common-section-memory", "center-common-memory"]) await expect(dlg.getByTestId(id)).toBeVisible();
-    // with no sidecar the own center's fields are not there
-    for (const id of ["center-own-section", "center-port", "center-token", "center-state"]) await expect(dlg.getByTestId(id)).toHaveCount(0);
+    // with no sidecar the own center's fields are not there, on its tabs either
+    await dlg.getByRole("tab", { name: "この PC の center", exact: true }).click();
+    for (const id of SIDECAR_LOCAL) await expect(dlg.getByTestId(id)).toHaveCount(0);
+    await dlg.getByRole("tab", { name: "状態", exact: true }).click();
+    for (const id of SIDECAR_STATUS) await expect(dlg.getByTestId(id)).toHaveCount(0);
   });
 
   test("the common settings are edited and saved to the connected center as before", async ({ page }) => {
@@ -99,8 +103,7 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
     await expect(page.getByTestId("center-enabled")).toHaveCount(0);
     await expect(page.getByTestId("settings-save")).toBeDisabled();
     await page.getByTestId("center-start-sidecar").click();
-    // the sidecar's own settings show; the switch shows too (undo), the remote section gives way
-    await expect(page.getByTestId("center-port")).toBeVisible();
+    // the switch shows (undo), the remote section gives way (the sidecar's own settings live in the center view)
     await expect(page.getByTestId("center-enabled")).toBeChecked();
     await expect(page.getByTestId("settings-save")).toBeEnabled();
     await page.getByTestId("center-enabled").click();
@@ -118,6 +121,11 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-enabled")).toBeChecked();
     await expect(page.getByTestId("center-start-sidecar")).toHaveCount(0);
+    // the own center's port is in the center view's 「この PC の center」 tab
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await openCenterTab(page, "この PC の center");
+    await expect(page.getByTestId("center-port")).toBeVisible();
   });
 
   test("clearing the remote removes it (the start button stays until saved; then nothing is connected and the switch is back)", async ({ page }) => {
@@ -131,8 +139,13 @@ test.describe("settings dialog: sidecar OFF + remote connection", () => {
     expect(await mock(page, (m) => m.center)).not.toHaveProperty("remote");
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-enabled")).toBeVisible();
-    await expect(page.getByTestId("center-state")).toHaveText("stopped");
+    await expect(page.getByTestId("center-enabled")).not.toBeChecked();
     await expect(page.getByTestId("center-start-sidecar")).toHaveCount(0);
+    // the own center is off: the center view's 状態 tab has no state of it
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await openCenterTab(page, "状態");
+    await expect(page.getByTestId("center-state")).toHaveCount(0);
   });
 
   test("the center dialog shows the connection as remote and the server list of the connected center", async ({ page }) => {
@@ -154,24 +167,37 @@ test.describe("settings dialog: sidecar ON", () => {
     });
     await page.getByTestId("open-settings").click();
     const dlg = page.getByTestId("settings-dialog");
-    await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
-    for (const id of ["center-enabled", "center-own-section", "center-port", "center-bind", "center-token", "center-snippet", "center-claude-path", "center-workspace", "center-status-section", "center-state"]) {
-      await expect(dlg.getByTestId(id).first()).toBeVisible();
-    }
-    for (const id of CONNECTED_CENTER) await expect(dlg.getByTestId(id)).toBeVisible();
-    await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
-    // a saved remote is not used while the sidecar is on, and not shown
+    // 接続: the switch; a saved remote is not used while the sidecar is on, and not shown
+    await expect(dlg.getByTestId("center-enabled")).toBeChecked();
     await expect(dlg.getByTestId("center-remote-section")).toHaveCount(0);
     await expect(dlg.getByTestId("center-remote-only-hint")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(dlg).toBeHidden();
+    // center view: the own center's fields, its state, and the connected center's settings, each on its tab
+    await openCenterTab(page, "この PC の center");
+    for (const id of ["center-own-section", "center-port", "center-bind", "center-token", "center-snippet", "center-claude-path", "center-workspace"]) {
+      await expect(dlg.getByTestId(id).first()).toBeVisible();
+    }
+    await dlg.getByRole("tab", { name: "状態", exact: true }).click();
+    for (const id of ["center-status-section", "center-state"]) await expect(dlg.getByTestId(id)).toBeVisible();
+    await dlg.getByRole("tab", { name: "共通の設定", exact: true }).click();
+    await expect(dlg.getByTestId("center-common-instructions")).toBeEnabled();
+    for (const id of CONNECTED_CENTER) await expect(dlg.getByTestId(id)).toBeVisible();
+    await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
   });
 
   test("off with no remote (nothing connected yet) keeps the switch and the state", async ({ page }) => {
     await page.goto("/");
     await page.getByTestId("open-settings").click();
     await expect(page.getByTestId("center-enabled")).toBeVisible();
-    await expect(page.getByTestId("center-state")).toHaveText("stopped");
+    await expect(page.getByTestId("center-enabled")).not.toBeChecked();
     await expect(page.getByTestId("center-server-host")).toBeVisible();
     await expect(page.getByTestId("center-remote-only-hint")).toHaveCount(0);
+    // the own center is off: the center view's 状態 tab has no state of it
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await openCenterTab(page, "状態");
+    await expect(page.getByTestId("center-state")).toHaveCount(0);
   });
 });
 
@@ -291,76 +317,91 @@ test.describe("reference folders: local and remote centers", () => {
     expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "pick_directory"))).toHaveLength(0);
   });
 
-  test("center-wide settings: folders are editable remotely and remain typed when starting the sidecar in the draft", async ({ page }) => {
+  test("center-wide settings: folders are editable remotely and use the local picker once the sidecar is saved on", async ({ page }) => {
     await page.goto("/");
     await folderMock(page, (m) => {
       m.centerCommonSettings = { addDirs: ["/common/ref"] };
     });
+    const dlg = page.getByTestId("settings-dialog");
     // ON
-    await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
-    await expect(page.getByTestId("center-common-add-dir").first()).toHaveValue("/common/ref");
+    await openCenterTab(page, "共通の設定");
+    await expect(dlg.getByTestId("center-common-instructions")).toBeEnabled();
+    await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
+    await expect(dlg.getByTestId("center-common-add-dir").first()).toHaveValue("/common/ref");
     await page.keyboard.press("Escape");
-    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await expect(dlg).toBeHidden();
 
-    // OFF + remote
+    // OFF + remote: edited and saved on the center view's 共通の設定 tab
     await goRemote(page);
-    await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
-    await expect(page.getByTestId("center-common-add-dir-row-pick")).toHaveCount(0);
-    await page.getByTestId("center-common-add-dir").first().fill("rel/path");
-    await expect(page.getByTestId("center-common-problem")).toContainText("参照フォルダは絶対パスで指定する");
-    await expect(page.getByTestId("settings-save")).toBeDisabled();
-    await page.getByTestId("center-common-add-dir").first().fill("/common/remote");
-    await page.getByTestId("center-common-add-dir-add").click();
-    await page.getByTestId("center-common-add-dir").nth(1).fill("/common/new folder");
-    await page.getByTestId("center-common-instructions").fill("remote の共通指示");
-    await page.getByTestId("settings-save").click();
-    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await openCenterTab(page, "共通の設定");
+    await expect(dlg.getByTestId("center-common-instructions")).toBeEnabled();
+    await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
+    await expect(dlg.getByTestId("center-common-add-dir-row-pick")).toHaveCount(0);
+    await dlg.getByTestId("center-common-add-dir").first().fill("rel/path");
+    await expect(dlg.getByTestId("center-common-problem")).toContainText("参照フォルダは絶対パスで指定する");
+    // the center view's save stays clickable: it shows the tab with the problem and saves nothing
+    await dlg.getByTestId("settings-save").click();
+    await expect(dlg.getByTestId("center-common-problem")).toBeVisible();
+    expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name?: string }).name === "center_settings_update"))).toHaveLength(0);
+    await dlg.getByTestId("center-common-add-dir").first().fill("/common/remote");
+    await dlg.getByTestId("center-common-add-dir-add").click();
+    await dlg.getByTestId("center-common-add-dir").nth(1).fill("/common/new folder");
+    await dlg.getByTestId("center-common-instructions").fill("remote の共通指示");
+    await dlg.getByTestId("settings-save").click();
+    await expect(page.getByText("設定を保存した", { exact: true }).first()).toBeVisible();
     const call = await folderMock(page, (m) => m.calls.find((c) => c.cmd === "center_call" && (c.args as { name?: string }).name === "center_settings_update"));
     expect(call?.args).toMatchObject({ arguments: { settings: { addDirs: ["/common/remote", "/common/new folder"] } } });
     expect(await folderMock(page, (m) => m.centerCommonSettings)).toEqual({ addDirs: ["/common/remote", "/common/new folder"], instructions: "remote の共通指示" });
+    await page.keyboard.press("Escape");
+    await expect(dlg).toBeHidden();
 
-    // Starting a sidecar in the draft must not enable this PC's picker for the remote center's paths.
+    // The sidecar is started in 接続 (a separate view, its draft is not shared); saved as on, the folders use the local picker.
     await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-common-instructions")).toHaveValue("remote の共通指示");
     await page.getByTestId("center-start-sidecar").click();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
-    await expect(page.getByTestId("center-common-add-dir").first()).not.toHaveAttribute("readonly", "");
-    await expect(page.getByTestId("center-common-add-dir-row-pick")).toHaveCount(0);
-    // Saved as on: reopened, the folders use the local picker.
     await page.getByTestId("settings-save").click();
-    await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
-    await expect(page.getByTestId("center-common-add-dir").first()).toHaveValue("/common/remote");
-    await expect(page.getByTestId("center-common-add-dir").first()).toHaveAttribute("readonly", "");
+    await expect(dlg).toBeHidden();
+    await openCenterTab(page, "共通の設定");
+    await expect(dlg.getByTestId("center-common-instructions")).toHaveValue("remote の共通指示");
+    await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
+    await expect(dlg.getByTestId("center-common-add-dir").first()).toHaveValue("/common/remote");
+    await expect(dlg.getByTestId("center-common-add-dir").first()).toHaveAttribute("readonly", "");
     expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "pick_directory"))).toHaveLength(0);
   });
 
-  test("center-wide settings, sidecar ON + remote saved: switching off in the dialog keeps the switch and the folders (checked and sent)", async ({ page }) => {
+  test("center-wide settings, sidecar ON + remote saved: switching off in 接続 and fixing the folders in the center view, each save keeps the other's values", async ({ page }) => {
     await page.goto("/");
     await folderMock(page, (m) => {
       m.center.remote = { url: "http://mac200:7910/mcp", token: "tok-saved-remote-0123" };
       m.centerCommonSettings = { addDirs: ["/common/ref"] };
     });
+    const dlg = page.getByTestId("settings-dialog");
+    // 接続: the switch is turned off; it stays (it can be switched on again) until saved
     await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-common-instructions")).toBeEnabled();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
     await page.getByTestId("center-enabled").click();
-    // the switch stays (it can be switched on again) and the folders stay in the form
     await expect(page.getByTestId("center-enabled")).toBeVisible();
-    await expect(page.getByTestId("center-common-section-add-dirs")).toBeVisible();
-    await page.getByTestId("center-common-add-dir").first().fill("rel/path");
-    await expect(page.getByTestId("center-common-problem")).toContainText("参照フォルダは絶対パスで指定する");
-    await page.getByTestId("center-common-add-dir").first().fill("/common/other");
-    await page.getByTestId("center-enabled").click();
-    await expect(page.getByTestId("center-enabled")).toBeChecked();
+    await expect(page.getByTestId("center-enabled")).not.toBeChecked();
     await page.getByTestId("settings-save").click();
-    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await expect(dlg).toBeHidden();
+    expect(await folderMock(page, (m) => m.center)).toMatchObject({ enabled: false, remote: { url: "http://mac200:7910/mcp", token: "tok-saved-remote-0123" } });
+    // the save in 接続 does not touch the center-wide settings
+    expect(await folderMock(page, (m) => m.centerCommonSettings)).toEqual({ addDirs: ["/common/ref"] });
+
+    // center view, 共通の設定: the folders are checked and sent
+    await openCenterTab(page, "共通の設定");
+    await expect(dlg.getByTestId("center-common-instructions")).toBeEnabled();
+    await expect(dlg.getByTestId("center-common-section-add-dirs")).toBeVisible();
+    await dlg.getByTestId("center-common-add-dir").first().fill("rel/path");
+    await expect(dlg.getByTestId("center-common-problem")).toContainText("参照フォルダは絶対パスで指定する");
+    // the center view's save stays clickable: it shows the tab with the problem and saves nothing
+    await dlg.getByTestId("settings-save").click();
+    await expect(dlg.getByTestId("center-common-problem")).toBeVisible();
+    expect(await folderMock(page, (m) => m.calls.filter((c) => c.cmd === "center_call" && (c.args as { name?: string }).name === "center_settings_update"))).toHaveLength(0);
+    await dlg.getByTestId("center-common-add-dir").first().fill("/common/other");
+    await dlg.getByTestId("settings-save").click();
+    await expect(page.getByText("設定を保存した", { exact: true }).first()).toBeVisible();
     expect(await folderMock(page, (m) => m.centerCommonSettings)).toEqual({ addDirs: ["/common/other"] });
+    // the save in the center view does not touch the connection
+    expect(await folderMock(page, (m) => m.center)).toMatchObject({ enabled: false, remote: { url: "http://mac200:7910/mcp", token: "tok-saved-remote-0123" } });
   });
 });
 
