@@ -671,3 +671,51 @@ test("worker: 動いている間は running の記録を持ち（pid も）、�
     await r.cleanup();
   }
 });
+
+test("worker: start は await の前に同期で running の記録を足す（起こし始めの隙間で落ちても記録が在る）", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const ops: string[] = [];
+    r.deps.running = {
+      add: (x) => void ops.push(`add ${x.worker_id}`),
+      setPid: () => {},
+      remove: (w) => void ops.push(`remove ${w}`),
+    };
+    const p = createWorkerJob(r.deps, r.input, "launch").start();
+    assert.deepEqual(ops, ["add w-test1"], "start を呼んだ直後（await の前）に足してある");
+    await p;
+    assert.deepEqual(ops, ["add w-test1", "remove w-test1"]);
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: reply の起こし直しも、queue で待つ間は tracker（ws）を開いて待ち中の書き込みにする", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const q = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 99, pollMs: 1000 });
+    q.submit(createWorkerJob(r.deps, { ...r.input, mode: "resume" }, "reply"));
+    assert.equal(r.runs.length, 0);
+    assert.equal(r.trackers.length, 1, "reply でも待っている間に ws を開く");
+    assert.deepEqual(r.trackers[0]?.waiting, [true]);
+    q.close();
+  } finally {
+    await r.cleanup();
+  }
+});
+
+test("worker: 待ちの job の release（server の stop）は tracker（ws）を閉じる。待ちに入った時刻を持つ", async () => {
+  const r = await rig(async () => okResult({ lastType: "report", status: "success", content: "x" }));
+  try {
+    const q = createWorkQueue({ maxParallel: 1, cpus: () => 1, loadavg1: () => 99, pollMs: 1000 });
+    const job = createWorkerJob(r.deps, r.input, "launch");
+    assert.ok(job.queuedAt !== undefined && !Number.isNaN(Date.parse(job.queuedAt)));
+    q.submit(job);
+    q.close();
+    assert.equal(r.trackers[0]?.closed, false);
+    for (const j of q.waiting()) j.release?.();
+    assert.equal(r.trackers[0]?.closed, true);
+  } finally {
+    await r.cleanup();
+  }
+});

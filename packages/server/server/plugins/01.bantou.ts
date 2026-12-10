@@ -24,7 +24,7 @@ export default defineNitroPlugin((nitro) => {
     }, 5000);
     void (async () => {
       try {
-        await daemon?.stop();
+        await daemon?.stop(signal);
         await nitro.hooks.callHook("close");
       } catch (e) {
         log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);

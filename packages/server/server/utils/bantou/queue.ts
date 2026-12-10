@@ -27,6 +27,10 @@ export interface Job {
   cancelled?(): void;
   /** queue に入った（submit）。起こされる前に呼ぶ。 */
   queued?(): void;
+  /** 待ちのまま server が止まる（file に持って次の起動で続ける）。開いている資源（tracker の ws）を閉じる。 */
+  release?(): void;
+  /** 待ちに入った時刻（ISO）。file に持ち、次の起動で待ちの長さを測る。 */
+  queuedAt?: string;
 }
 
 export interface QueueOptions {

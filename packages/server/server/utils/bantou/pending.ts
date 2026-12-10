@@ -12,13 +12,15 @@ export const PENDING_FILE = "pending-jobs.json";
 export interface PendingJob {
   kind: "launch" | "reply";
   input: WorkerRunInput;
+  /** 待ちに入った時刻（ISO）。旧い file には無い。 */
+  queuedAt?: string;
 }
 
 const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 
 function parseJob(v: unknown): PendingJob | undefined {
   if (typeof v !== "object" || v === null) return undefined;
-  const o = v as { kind?: unknown; input?: unknown };
+  const o = v as { kind?: unknown; input?: unknown; queuedAt?: unknown };
   const i = o.input as Record<string, unknown> | null | undefined;
   if ((o.kind !== "launch" && o.kind !== "reply") || typeof i !== "object" || i === null) return undefined;
   if (
@@ -32,12 +34,12 @@ function parseJob(v: unknown): PendingJob | undefined {
   ) {
     return undefined;
   }
-  return { kind: o.kind, input: i as unknown as WorkerRunInput };
+  return { kind: o.kind, input: i as unknown as WorkerRunInput, ...(isStr(o.queuedAt) && !Number.isNaN(Date.parse(o.queuedAt)) ? { queuedAt: o.queuedAt } : {}) };
 }
 
 /** 待っている Job を file に書く（原子的）。ws の token（2.1.0 の center から来た launch では schema の Authorization の値も）が生で入るので本人だけが読める mode（0600）。 */
 export async function writePending(workspace: string, jobs: Job[]): Promise<number> {
-  const items: PendingJob[] = jobs.flatMap((j) => (j.input !== undefined ? [{ kind: j.kind, input: j.input }] : []));
+  const items: PendingJob[] = jobs.flatMap((j) => (j.input !== undefined ? [{ kind: j.kind, input: j.input, ...(j.queuedAt !== undefined ? { queuedAt: j.queuedAt } : {}) }] : []));
   const path = join(workspace, PENDING_FILE);
   await mkdir(dirname(path), { recursive: true });
   // 一時 file の名前は書くたびに変える（変化のたびの持ち出しと、自己更新の持ち出しが重なっても互いに壊さない）

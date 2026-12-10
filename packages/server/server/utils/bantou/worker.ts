@@ -140,11 +140,13 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       closeTracker();
       return onSettled?.();
     }
+    // 記録は await の前に同期で足す（起こし始めてから記録までの間に server が落ちても、次の起動で知らせられる）
+    const startedAt = new Date().toISOString();
+    deps.running?.add({ parent_id: input.parentId, worker_id: input.workerId, ...(centerName !== undefined ? { sender: centerName } : {}), started_at: startedAt });
     const tracker = ensureTracker();
     tracker.setWaiting(false);
     let state: WorkerState | undefined;
     try {
-      const startedAt = new Date().toISOString();
       state = {
         worker_id: input.workerId,
         session_id: input.sessionId,
@@ -160,7 +162,6 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       };
       await mkdir(input.dir, { recursive: true });
       await states.put(state);
-      deps.running?.add({ parent_id: input.parentId, worker_id: input.workerId, ...(centerName !== undefined ? { sender: centerName } : {}), started_at: startedAt });
       const url = deps.mcpUrl();
       if (!url) throw new Error("mcp が未起動");
       const extra = buildExtraMcp(config.extraMcp ?? {}, "worker", log);
@@ -242,9 +243,14 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     input,
     start,
     abort,
-    // launch は queue に入った時点で ws を開き、待っている間も間隔ごとに書く（center に作業中と見せる）
+    queuedAt: new Date().toISOString(),
+    // launch・reply の起こし直しは queue に入った時点で ws を開き、待っている間も間隔ごとに書く（center に作業中と見せる）
     queued: () => {
-      if (kind === "launch") ensureTracker().setWaiting(true);
+      ensureTracker().setWaiting(true);
+    },
+    // 待ちのまま server が止まる: ws を閉じる（job は file に持って次の起動で続ける）
+    release: () => {
+      closeTracker();
     },
     cancelled: () => {
       closeTracker();
