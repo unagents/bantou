@@ -826,7 +826,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
             </UFormField>
           </fieldset>
           <fieldset :disabled="commonBaseline === null" class="min-w-0">
-            <GuardrailSchemasField v-model="guardrail" id-prefix="center-guardrail" />
+            <GuardrailSchemaEditor v-model="guardrail" id-prefix="center-guardrail" />
           </fieldset>
           <p v-if="guardrailDraftError(guardrail)" class="text-cork-danger-text text-xs" data-testid="center-openspec-problem">{{ guardrailDraftError(guardrail) }}</p>
           <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-openspec-error">
