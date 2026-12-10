@@ -256,13 +256,15 @@ export const typeDefs = /* GraphQL */ `
     effective: Int!
   }
 
-  """ server ごとの同時実行数の読み。connected = broker に居る。supported = server-info の答えに maxParallel が在る（2.4.0 以後）。未対応・未取得は maxParallel が null。 """
+  """ server ごとの同時実行数の読み。connected = broker に居る（brokerError が在る時は判断できず false）。supported = server-info の答えに maxParallel が在る（2.4.0 以後）。未対応・未取得は maxParallel が null。 """
   type ServerMaxParallel {
     name: String!
     connected: Boolean!
     supported: Boolean!
     version: String
     maxParallel: MaxParallelState
+    """ broker に一覧を聞けなかった時の訳（「broker に聞けない: <訳>」。この時 connected は判断できず false）。聞けた時は null。 """
+    brokerError: String
   }
 
   """ setServerMaxParallel の結果（server の答え）。ok: false は server が断った（error は server の文、maxParallel は変わらない状態）。 """

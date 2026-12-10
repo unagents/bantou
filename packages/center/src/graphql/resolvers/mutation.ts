@@ -135,7 +135,9 @@ export const mutationResolvers: Record<string, Resolver> = {
 
   setServerMaxParallel: (_p, args, { services }) =>
     run(async () => {
-      const value = args.maxParallel === null || args.maxParallel === undefined ? null : Number(args.maxParallel);
+      // 省いた時は error（既定に戻すのは明示の null だけ）
+      if (!Object.hasOwn(args, "maxParallel") || args.maxParallel === undefined) throw new Error("maxParallel を指定する（既定に戻すなら null）");
+      const value = args.maxParallel === null ? null : Number(args.maxParallel);
       const r = await services.link.setMaxParallel(String(args.server), value);
       return r.ok ? { server: r.server, ok: true, error: null, maxParallel: r.maxParallel } : { server: r.server, ok: false, error: r.error, maxParallel: r.maxParallel };
     }),

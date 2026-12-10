@@ -28,14 +28,14 @@ const MUTATION_FIELDS = [
 ];
 const SUBSCRIPTION_FIELDS = ["sessionsChanged", "sessionMessage", "terminalOutput", "remotesChanged", "centerStatus", "approvalsChanged", "centerUpdateChanged"];
 
-async function boot(extra: { bind?: string; withGraphql?: boolean } = {}) {
+async function boot(extra: { bind?: string; withGraphql?: boolean; link?: Partial<ServerLink> } = {}) {
   const config = parseConfig({}, "/tmp/c.json");
   const core = createCore();
   const events = createEventHub();
   const services = {
     config,
     supervisor: { list: () => [], shutdown: async () => {} } as unknown as RemoteControlSupervisor,
-    link: {} as unknown as ServerLink,
+    link: (extra.link ?? {}) as unknown as ServerLink,
     sessions: {} as unknown as SessionManager,
     remotes: {} as unknown as RemoteManager,
     login: undefined,
@@ -58,6 +58,30 @@ async function boot(extra: { bind?: string; withGraphql?: boolean } = {}) {
 
 const gql = (url: string, query: string, headers: Record<string, string> = AUTH, extra: Record<string, string> = {}) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json", ...headers, ...extra }, body: JSON.stringify({ query }) });
+
+test("graphql: setServerMaxParallel は maxParallel を省くと error（送らない）。明示の null は既定に戻す（null を渡す）", async () => {
+  const calls: [string, number | null][] = [];
+  const MPS = { setting: null, default: 6, effective: 6 };
+  const { h, url } = await boot({
+    link: {
+      setMaxParallel: async (server: string, value: number | null) => {
+        calls.push([server, value]);
+        return { server, ok: true as const, maxParallel: MPS };
+      },
+    },
+  });
+  try {
+    const omit = (await (await gql(url, 'mutation { setServerMaxParallel(server: "srv") { ok } }')).json()) as { errors?: { message: string }[] };
+    assert.match(String(omit.errors?.[0]?.message), /maxParallel を指定する（既定に戻すなら null）/);
+    assert.deepEqual(calls, []);
+    const nul = (await (await gql(url, 'mutation { setServerMaxParallel(server: "srv", maxParallel: null) { ok maxParallel { setting effective } } }')).json()) as { data?: unknown };
+    assert.deepEqual(nul.data, { setServerMaxParallel: { ok: true, maxParallel: { setting: null, effective: 6 } } });
+    await gql(url, 'mutation { setServerMaxParallel(server: "srv", maxParallel: 4) { ok } }');
+    assert.deepEqual(calls, [["srv", null], ["srv", 4]]);
+  } finally {
+    await h.close();
+  }
+});
 
 test("graphql: token 無し・違う token は 401、token 付きは応答する", async () => {
   const { h, url } = await boot();

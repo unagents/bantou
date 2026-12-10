@@ -21,7 +21,7 @@ export const queryTypeDefs = /* GraphQL */ `
     remotes: [RemoteRecord!]!
     """ broker に protocol「bantou」で登録されている peer の一覧（listPeers）。 """
     servers: [ServerInfo!]!
-    """ center が知っている server（broker に居る物と server-info の控えの在る物）ごとの同時実行数（protocol 2.4.0）。控えの無いつながっている server には server-info を聞く（答えを 5 秒まで待つ）。値の正本は server の config.json。 """
+    """ center が知っている server（broker に居る物と server-info の控えの在る物）ごとの同時実行数（protocol 2.4.0）。つながっている server には毎回 server-info を聞く（server ごとに並べて、答えを 5 秒まで待ち、来なければ控え）。値の正本は server の config.json。 """
     serverMaxParallel: [ServerMaxParallel!]!
     """ rc の状態（rc_list）。 """
     rcStatus: [RcStatus!]!
