@@ -372,12 +372,7 @@ const tabItems = computed(() =>
       { value: "common", label: "共通の設定" },
       { value: "openspec", label: "OpenSpec" },
     ] as const
-  ).map((t) => ({
-    ...t,
-    ...(tabDirty.value[t.value] ? { badge: { label: "未保存", color: "warning" as const, variant: "subtle" as const, size: "sm" as const } } : {}),
-    "data-testid": `center-tab-${t.value}`,
-    "data-dirty": tabDirty.value[t.value] ? "true" : "false",
-  })),
+  ).map((t) => ({ ...t })),
 );
 // The tab that holds what stops (or failed) the save: the save switches to it so the error is seen next to its field.
 const commonTabOfError = (): CenterTab => (openspecTabDirty.value && !commonTabDirty.value ? "openspec" : "common");
@@ -620,7 +615,19 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           class="w-full"
           :ui="{ list: 'overflow-x-auto', trigger: 'shrink-0' }"
           data-testid="center-tabs"
-        />
+        >
+          <!-- UTabs does not render attributes of its items on the triggers: the mark is drawn here so that it can be found -->
+          <template #trailing="{ item }">
+            <UBadge
+              v-if="tabDirty[item.value as CenterTab]"
+              label="未保存"
+              color="warning"
+              variant="subtle"
+              size="sm"
+              :data-testid="`center-tab-dirty-${item.value}`"
+            />
+          </template>
+        </UTabs>
         <div v-show="tab === 'status'" class="flex flex-col gap-4" data-testid="center-tab-panel-status">
           <CenterStatusPanel :active="open" :check-update-on-open="checkUpdateOnOpen" />
           <div v-if="settings.enabled" class="border-cork-border flex flex-col gap-2 border-t pt-3" data-testid="center-status-section">
