@@ -227,7 +227,7 @@ worker の tracker は、状況の 1 行を center の `/ws/worker` へ直接書
 
 標準出力に 1 行 1 件。
 
-起動 / broker 起動 / mcp 起動 / peer 登録 / 指示受信 / claude 起動 / claude 終了 / 再試行 / 返信 / エラー / 終了処理 が出る。
+起動 / broker 起動 / mcp 起動 / peer 登録 / 指示受信 / claude 起動 / claude 終了 / 返信 / エラー / 終了処理 が出る。
 
 - `指示受信` は prompt の先頭 80 文字だけを出す。launch の `ws` と `schema` の URL は query・fragment・userinfo を伏せて出す。
 - claude の生出力は `<workspace>/<cap の名前>/jsonl/<worker_id>.jsonl` に追記する。1 回の実行ごとに `# <ISO> mode=<mode> session=<id>` の見出し行が付く。

@@ -64,11 +64,12 @@
     "max-parallel": {
       "type": "object",
       "description": "center to server (2.4.0). Set the worker parallelism (session.maxParallel in config.json) without a restart. The server answers with max-parallel_reply.",
-      "required": ["protocol", "callType", "order", "maxParallel"],
+      "required": ["protocol", "callType", "order", "requestId", "maxParallel"],
       "properties": {
         "protocol": { "const": "bantou" },
         "callType": { "const": "invoke" },
         "order": { "const": "max-parallel" },
+        "requestId": { "type": "string", "minLength": 1, "description": "Unique id made by the center for this request. The server returns it in max-parallel_reply." },
         "maxParallel": { "type": ["integer", "null"], "minimum": 1, "maximum": 32, "description": "New value (1-32), or null = remove the setting (back to the default). Any other value is not written and is answered with ok: false." }
       },
       "additionalProperties": true
@@ -179,12 +180,13 @@
     },
     "max-parallel_reply": {
       "type": "object",
-      "description": "server to the sender of max-parallel (2.4.0). Same callType and order as max-parallel, plus `ok`, `maxParallel` (the state after the order; unchanged when ok is false) and, when ok is false, `error`.",
-      "required": ["protocol", "callType", "order", "ok", "maxParallel"],
+      "description": "server to the sender of max-parallel (2.4.0). Same callType and order as max-parallel, plus `requestId` (the same as the order), `ok`, `maxParallel` (the state after the order; unchanged when ok is false) and, when ok is false, `error`.",
+      "required": ["protocol", "callType", "order", "requestId", "ok", "maxParallel"],
       "properties": {
         "protocol": { "const": "bantou" },
         "callType": { "const": "invoke" },
         "order": { "const": "max-parallel" },
+        "requestId": { "type": "string", "minLength": 1, "description": "The requestId of the max-parallel this answers." },
         "ok": { "type": "boolean", "description": "true = written and in effect. false = not changed." },
         "error": { "type": "string", "description": "Why it was not changed (only when ok is false)." },
         "maxParallel": {

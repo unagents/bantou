@@ -142,6 +142,8 @@ export interface MaxParallelState {
 export interface MaxParallelMessage extends MessageBase {
   callType: "invoke";
   order: "max-parallel";
+  /** Unique id made by the center for this request (non-empty). The server returns it in the answer. */
+  requestId: string;
   /** 1-32 or null. Any other value is answered with `ok: false`. */
   maxParallel: number | null;
 }
@@ -150,6 +152,8 @@ export interface MaxParallelMessage extends MessageBase {
 export type MaxParallelReply = MessageBase & {
   callType: "invoke";
   order: "max-parallel";
+  /** The requestId of the max-parallel this answers. */
+  requestId: string;
   maxParallel: MaxParallelState;
 } & ({ ok: true } | { ok: false; error: string });
 

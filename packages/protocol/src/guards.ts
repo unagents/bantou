@@ -123,9 +123,14 @@ export function isMaxParallelState(v: unknown): v is MaxParallelState {
   return isRecord(v) && (v.setting === null || int(v.setting)) && int(v.default) && int(v.effective);
 }
 
-/** center -> server (2.4.0): max-parallel with `maxParallel` present and no `ok`. The value is checked by the server (outside 1-32 / null is answered with `ok: false`). */
+/** requestId of max-parallel (2.4.0): a non-empty string. */
+function isRequestId(v: unknown): v is string {
+  return typeof v === "string" && v.length > 0;
+}
+
+/** center -> server (2.4.0): max-parallel with `requestId`, `maxParallel` present and no `ok`. The value is checked by the server (outside 1-32 / null is answered with `ok: false`). */
 export function isMaxParallelMessage(v: unknown): v is MaxParallelMessage {
-  return isRecord(v) && isBase(v, "invoke", "max-parallel") && Object.hasOwn(v, "maxParallel") && v.ok === undefined;
+  return isRecord(v) && isBase(v, "invoke", "max-parallel") && isRequestId(v.requestId) && Object.hasOwn(v, "maxParallel") && v.ok === undefined;
 }
 
 /** server -> center (2.4.0): the answer to max-parallel. */
@@ -133,6 +138,7 @@ export function isMaxParallelReply(v: unknown): v is MaxParallelReply {
   return (
     isRecord(v) &&
     isBase(v, "invoke", "max-parallel") &&
+    isRequestId(v.requestId) &&
     isMaxParallelState(v.maxParallel) &&
     (v.ok === true || (v.ok === false && typeof v.error === "string"))
   );

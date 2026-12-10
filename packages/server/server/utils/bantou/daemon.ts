@@ -210,7 +210,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
       case "max-parallel": {
         const value: unknown = msg.maxParallel;
         let reply: Record<string, unknown>;
-        const base = { protocol: PROTOCOL_NAME, callType: "invoke", order: "max-parallel" };
+        const base = { protocol: PROTOCOL_NAME, callType: "invoke", order: "max-parallel", requestId: msg.requestId };
         if (d.maxParallel === undefined) {
           reply = { ...base, ok: false, error: "この server は同時実行数を変えられない", maxParallel: { setting: null, default: DEFAULT_MAX_PARALLEL, effective: DEFAULT_MAX_PARALLEL } };
         } else if (value !== null && !isValidMaxParallel(value)) {
@@ -223,7 +223,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
             reply = { ...base, ok: false, error: `config.json を書けない: ${e instanceof Error ? e.message : String(e)}`, maxParallel: d.maxParallel.state() };
           }
         }
-        d.log(`同時実行数の指示: from=${from} ${reply.ok === true ? "ok" : `error=${String(reply.error)}`} ${JSON.stringify(reply.maxParallel)}`);
+        d.log(`同時実行数の指示: from=${from} requestId=${ignoreText(msg.requestId).slice(0, 64)} ${reply.ok === true ? "ok" : `error=${String(reply.error)}`} ${JSON.stringify(reply.maxParallel)}`);
         try {
           await d.replyToSender(sender, JSON.stringify(reply));
         } catch (e) {
