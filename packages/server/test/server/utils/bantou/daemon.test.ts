@@ -1257,6 +1257,80 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
   }
 });
 
+test("daemon 起動: 前の worker の頭が居なくても group の残りが居れば止めて「子の process が残っていたので止めた」と知らせ、止められなければ「残っている（止められなかった）」と知らせる", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-orphan-"));
+  const origLog = console.log;
+  // test が自分で起こす、前の worker の代わり。頭は SIGTERM を無視する子を同じ group に起こしてから自分で終わる
+  const childCode = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+  const headCode = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: "ignore" }); c.unref(); process.stdout.write(String(c.pid) + "\\n"); setTimeout(() => process.exit(0), 300)`;
+  const head = spawn(process.execPath, ["-e", headCode], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  const pgid = head.pid!;
+  // 止められない worker の代わり（killLeftover の差し替えで stuck を返す。最後に test が止める）
+  const stuckOne = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore" });
+  let stopD = async (): Promise<void> => {};
+  try {
+    const { processStartTime, killWorkerGroup } = await import("../../../../server/utils/bantou/running");
+    const headStarted = processStartTime(pgid);
+    const sub = await new Promise<number>((res, rej) => {
+      let buf = "";
+      head.stdout!.on("data", (d: Buffer) => {
+        buf += d.toString();
+        if (buf.includes("\n")) res(Number(buf.trim()));
+      });
+      head.once("exit", () => rej(new Error("頭が子の pid を書く前に終わった")));
+    });
+    await new Promise((r) => head.once("exit", r));
+    await sleep(100);
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const ws = join(dir, "ws");
+    await mkdir(ws, { recursive: true });
+    await writeFile(
+      join(ws, "running-workers.json"),
+      JSON.stringify({
+        workers: [
+          { parent_id: "cap-1", worker_id: "w-orphan", started_at: "2026-12-10T00:00:00.000Z", pid: pgid, pid_started: headStarted },
+          { parent_id: "cap-2", worker_id: "w-stuck", started_at: "2026-12-10T00:00:00.000Z", pid: stuckOne.pid, pid_started: processStartTime(stuckOne.pid!) },
+        ],
+      }),
+    );
+    const logs: string[] = [];
+    console.log = (m?: unknown) => void logs.push(String(m));
+    const sent: Array<{ to: string; text: string }> = [];
+    const createClient = (() => ({
+      peer: { id: "fake-id" },
+      onMessage: () => {},
+      connect: async () => {},
+      setProtocol: async () => ({ name: "bantou", version: "2.0.0", hash: "h" }),
+      unsetProtocol: async () => {},
+      send: async (to: string, text: string) => void sent.push({ to, text }),
+      close: async () => {},
+    })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+    const runner = { run: async () => ({ ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+    const killLeftover: NonNullable<DaemonDeps["killLeftover"]> = async (pid, started) => (pid === stuckOne.pid ? "stuck" : killWorkerGroup(pid, started, 300));
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, noticeRetryMs: 50, killLeftover });
+    stopD = () => d.stop();
+    for (let i = 0; i < 200 && sent.length < 2; i++) await sleep(25);
+    const by = (to: string): string => (JSON.parse(sent.find((s) => s.to === to)!.text) as { content: string }).content;
+    assert.match(by("cap-1"), /server が想定外に終わり、worker が止まった: worker_id=w-orphan/);
+    assert.match(by("cap-1"), /\n前の worker の子の process（group=\d+）が残っていたので止めた/);
+    assert.ok(logs.some((l) => l.includes("子の process が残っていたので止めた: worker_id=w-orphan")), logs.join("\n"));
+    assert.throws(() => process.kill(sub, 0), "group の残り（子）は止めた");
+    assert.match(by("cap-2"), /\n前の worker の process（pid=\d+）が残っている（止められなかった）/);
+    assert.ok(!by("cap-2").includes("子の process"));
+    assert.ok(!by("cap-1").includes("止められなかった"));
+  } finally {
+    await stopD();
+    console.log = origLog;
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // 既に居ない
+    }
+    if (stuckOne.exitCode === null && stuckOne.signalCode === null) stuckOne.kill("SIGKILL");
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("daemon 起動: 前の記録の片付けは接続の前に済む（接続の間に来た launch の記録を消さない）。stop の訳を残る記録に書く", { timeout: 60_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-order-"));
   const origLog = console.log;

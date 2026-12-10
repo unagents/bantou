@@ -106,8 +106,11 @@ export function processAlive(pid: number | undefined, started?: string, startTim
   return now === undefined || now === started;
 }
 
-/** 前の実行の worker を止めた結果。gone: 居ない・止めた。stuck: 止められない。unverified: 起動時刻を確かめられないので kill しなかった。 */
-export type KillResult = "gone" | "stuck" | "unverified";
+/**
+ * 前の実行の worker を止めた結果。gone: 居ない・止めた。orphan: 頭は居ないが group の残り（前の worker の子）が居たので止めた。
+ * stuck: 止められない。unverified: 起動時刻を確かめられないので kill しなかった。
+ */
+export type KillResult = "gone" | "orphan" | "stuck" | "unverified";
 
 /** pid を頭にする process group に、まだ process が居るか（EPERM は居ると見なす）。 */
 export function groupAlive(pid: number): boolean {
@@ -120,10 +123,53 @@ export function groupAlive(pid: number): boolean {
 }
 
 /**
+ * 頭（pid）の process は居ないが、pid を id にする process group にまだ process が居るか。
+ * group の id は、group に process が居る間は別の process に使い回されないので、これは前の worker の group の残り。
+ */
+export function orphanGroupAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EPERM") return false;
+  }
+  return groupAlive(pid);
+}
+
+/** 頭の居ない group の残りを止める。group に SIGTERM、graceMs の間に居なくならなければ SIGKILL。 */
+async function killOrphanGroup(pid: number, graceMs: number, log: (msg: string) => void, kill: (pid: number, sig: NodeJS.Signals) => void): Promise<KillResult> {
+  log(`前の実行の worker の頭は居ないが group の残りが居るので止める: pid=${pid}`);
+  const sendGroup = (sig: NodeJS.Signals): void => {
+    try {
+      kill(-pid, sig);
+    } catch {
+      // 既に居ない
+    }
+  };
+  sendGroup("SIGTERM");
+  const until = Date.now() + graceMs;
+  while (Date.now() < until) {
+    await sleep(50);
+    if (!groupAlive(pid)) return "orphan";
+  }
+  // SIGKILL の直前にもう一度見て、居なければ送らない
+  if (!groupAlive(pid)) return "orphan";
+  log(`前の実行の worker の group の残りが SIGTERM で終わらないので group に SIGKILL: pid=${pid}`);
+  sendGroup("SIGKILL");
+  for (let i = 0; i < 20; i++) {
+    await sleep(50);
+    if (!groupAlive(pid)) return "orphan";
+  }
+  return "stuck";
+}
+
+/**
  * 前の実行の worker（claude は detached で、pid が process group の頭）を止める。
  * 記録の起動時刻（started）が在り、今読んだ起動時刻と一致した時だけ kill する（pid の使い回しで別の process を止めない）。
  * 記録に起動時刻が無い・今の起動時刻を読めない時は kill せず unverified を返す。
  * group に SIGTERM を送り、graceMs の間に居なくならなければ SIGKILL。頭が消えても group が残っていれば group に SIGKILL を送る。
+ * 頭が既に居なくても group の残りが居れば（orphanGroupAlive）、前の worker の group として止め、orphan を返す。
+ * kill は signal を送る関数（test で差し替える）。
  */
 export async function killWorkerGroup(
   pid: number,
@@ -131,8 +177,9 @@ export async function killWorkerGroup(
   graceMs = 3000,
   log: (msg: string) => void = () => {},
   startTime: (pid: number) => string | undefined = processStartTime,
+  kill: (pid: number, sig: NodeJS.Signals) => void = (p, sig) => void process.kill(p, sig),
 ): Promise<KillResult> {
-  if (!processAlive(pid, started, startTime)) return "gone";
+  if (!processAlive(pid, started, startTime)) return orphanGroupAlive(pid) ? killOrphanGroup(pid, graceMs, log, kill) : "gone";
   if (started === undefined) {
     log(`前の実行の worker の記録に起動時刻が無いので kill しない: pid=${pid}`);
     return "unverified";
@@ -147,12 +194,12 @@ export async function killWorkerGroup(
   const headAlive = (): boolean => processAlive(pid, started, startTime);
   const send = (sig: NodeJS.Signals): void => {
     try {
-      process.kill(-pid, sig);
+      kill(-pid, sig);
     } catch {
       // group が無い（頭が group を作っていない）時は、確かめの通った頭が今も同じ process の時だけ、その process に送る
       if (!headAlive()) return;
       try {
-        process.kill(pid, sig);
+        kill(pid, sig);
       } catch {
         // 既に居ない
       }
@@ -165,6 +212,8 @@ export async function killWorkerGroup(
     await sleep(50);
     if (gone()) return "gone";
   }
+  // SIGKILL の直前にもう一度見て、頭も group も居なければ送らない
+  if (gone()) return "gone";
   if (headAlive()) {
     log(`前の実行の worker が SIGTERM で終わらないので SIGKILL: pid=${pid}`);
     send("SIGKILL");
@@ -172,7 +221,7 @@ export async function killWorkerGroup(
     // 頭は消えたが group の残りが居る（頭が消えたので process 単体への fallback はしない）
     log(`前の実行の worker の頭は終わったが group が残っているので group に SIGKILL: pid=${pid}`);
     try {
-      process.kill(-pid, "SIGKILL");
+      kill(-pid, "SIGKILL");
     } catch {
       // 既に居ない
     }

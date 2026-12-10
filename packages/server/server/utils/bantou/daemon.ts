@@ -23,7 +23,7 @@ import { buildServerName, readMachineId } from "./name";
 import { isValidCapName, workerDir } from "./paths";
 import { replyPrompt } from "./prompts";
 import { createPendingPersister, takePending, type PendingJob } from "./pending";
-import { clearRunning, createRunningBook, killWorkerGroup, processAlive, readRunning, type KillResult } from "./running";
+import { clearRunning, createRunningBook, killWorkerGroup, orphanGroupAlive, processAlive, readRunning, type KillResult } from "./running";
 import { createNoticeBox } from "./notices";
 import { createWorkQueue, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
@@ -377,10 +377,20 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   for (const r of leftover) {
     // 前の実行の worker がまだ居れば止める（結果を返す job が無いので、生かしておかない）。起動時刻が一致した時だけ kill する
     let maybeLeft = false;
-    if (r.pid !== undefined && processAlive(r.pid, r.pid_started)) {
+    let orphan = false;
+    let stuck = false;
+    // 頭（pid）が居なくても group の残り（前の worker の子）が居れば止める
+    if (r.pid !== undefined && (processAlive(r.pid, r.pid_started) || orphanGroupAlive(r.pid))) {
       log(`前の実行の worker の process がまだ居るので止める: parent_id=${r.parent_id} worker_id=${r.worker_id} pid=${r.pid}`);
       const result = await (deps.killLeftover ?? ((pid, started) => killWorkerGroup(pid, started, STOP_GRACE_MS, log)))(r.pid, r.pid_started);
-      if (result === "stuck") log(`前の実行の worker の process を止められない: worker_id=${r.worker_id} pid=${r.pid}`);
+      if (result === "orphan") {
+        orphan = true;
+        log(`前の実行の worker の子の process が残っていたので止めた: worker_id=${r.worker_id} pid=${r.pid}`);
+      }
+      if (result === "stuck") {
+        stuck = true;
+        log(`前の実行の worker の process を止められない: worker_id=${r.worker_id} pid=${r.pid}`);
+      }
       if (result === "unverified") {
         maybeLeft = true;
         log(`前の実行の worker の process の起動時刻を確かめられないので止めない（残っているかもしれない）: worker_id=${r.worker_id} pid=${r.pid}`);
@@ -390,6 +400,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     log(`${why}ので失敗にした: parent_id=${r.parent_id} worker_id=${r.worker_id} sender=${r.sender ?? "(不明)"} started_at=${r.started_at}`);
     const reply = skippedReplies.get(r.worker_id);
     const extra = [
+      ...(orphan ? [`前の worker の子の process（group=${r.pid}）が残っていたので止めた`] : []),
+      ...(stuck ? [`前の worker の process（pid=${r.pid}）が残っている（止められなかった）`] : []),
       ...(maybeLeft ? [`前の worker の process（pid=${r.pid}）が残っているかもしれない（起動時刻を確かめられないので止めていない）`] : []),
       ...(reply !== undefined ? [`待っていた返答（reply）は起こさなかった: ${reply}`] : []),
     ];

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPendingPersister, takePending, PENDING_FILE } from "../../../../server/utils/bantou/pending";
 import { spawn } from "node:child_process";
-import { createRunningBook, groupAlive, killWorkerGroup, processAlive, processStartTime, readRunning, RUNNING_FILE } from "../../../../server/utils/bantou/running";
+import { createRunningBook, groupAlive, killWorkerGroup, orphanGroupAlive, processAlive, processStartTime, readRunning, RUNNING_FILE } from "../../../../server/utils/bantou/running";
 import { createNoticeBox, NOTICES_FILE } from "../../../../server/utils/bantou/notices";
 import { workerDir } from "../../../../server/utils/bantou/paths";
 import type { Job } from "../../../../server/utils/bantou/queue";
@@ -233,5 +233,65 @@ test("notices: created_at が日時として読めない知らせは、期限切
     box.close();
   } finally {
     await rm(ws, { recursive: true, force: true });
+  }
+});
+
+test("running: killWorkerGroup は頭が既に居なくても group の残り（前の worker の子）が居れば group に SIGTERM・SIGKILL を送って止め、orphan を返す", async () => {
+  // 頭が SIGTERM を無視する子を同じ group に起こし、その pid を書いてから自分で終わる。test が自分で起こす process だけを止める
+  const childCode = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+  const headCode = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: "ignore", detached: false }); c.unref(); process.stdout.write(String(c.pid) + "\\n"); setTimeout(() => process.exit(0), 300)`;
+  const head = spawn(process.execPath, ["-e", headCode], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  const pgid = head.pid!;
+  try {
+    const started = processStartTime(pgid);
+    assert.ok(started !== undefined);
+    const sub = await new Promise<number>((res, rej) => {
+      let buf = "";
+      head.stdout!.on("data", (d: Buffer) => {
+        buf += d.toString();
+        if (buf.includes("\n")) res(Number(buf.trim()));
+      });
+      head.once("exit", () => rej(new Error("頭が子の pid を書く前に終わった")));
+    });
+    await new Promise((r) => head.once("exit", r));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(processAlive(pgid, started), false, "頭は居ない");
+    assert.equal(orphanGroupAlive(pgid), true, "group の残りは居る");
+    const logs: string[] = [];
+    assert.equal(await killWorkerGroup(pgid, started, 300, (m) => void logs.push(m)), "orphan");
+    assert.ok(logs.some((l) => l.includes("頭は居ないが group の残りが居るので止める")), logs.join("\n"));
+    assert.ok(logs.some((l) => l.includes("group の残りが SIGTERM で終わらないので group に SIGKILL")), logs.join("\n"));
+    assert.equal(groupAlive(pgid), false, "group の残りも居ない");
+    assert.throws(() => process.kill(sub, 0));
+    assert.equal(orphanGroupAlive(pgid), false);
+    // 頭も group も居なければ gone（何も送らない）
+    assert.equal(await killWorkerGroup(pgid, started, 100), "gone");
+  } finally {
+    try {
+      process.kill(-pgid, "SIGKILL");
+    } catch {
+      // 既に居ない
+    }
+  }
+});
+
+test("running: killWorkerGroup は SIGKILL の直前にもう一度見て、頭も group も居なければ SIGKILL を送らない", async () => {
+  // group の頭でない process（detached でない）を頭の代わりにする。SIGTERM を送った（差し替えの kill）後は起動時刻が変わった（居ない）と見せる
+  const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  try {
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(groupAlive(c.pid!), false, "この pid の group は無い");
+    let termed = false;
+    const sent: Array<[number, string]> = [];
+    const kill = (pid: number, sig: NodeJS.Signals): void => {
+      sent.push([pid, sig]);
+      if (sig === "SIGTERM") termed = true;
+    };
+    // graceMs=0 なので待ちの loop を通らず、SIGTERM の直後に SIGKILL の前の確かめに来る
+    const r = await killWorkerGroup(c.pid!, "S", 0, () => {}, () => (termed ? "other" : "S"), kill);
+    assert.equal(r, "gone");
+    assert.ok(sent.length > 0 && sent.every(([, sig]) => sig === "SIGTERM"), `SIGKILL を送らない: ${JSON.stringify(sent)}`);
+  } finally {
+    c.kill("SIGKILL");
   }
 });
