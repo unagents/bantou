@@ -214,7 +214,8 @@ test.describe("agents: settings (5.3)", () => {
 
   test("the center-wide settings: short notes only when the center has another agent", async ({ page }) => {
     await page.goto("/");
-    await page.getByTestId("open-settings").click();
+    await page.getByTestId("open-center").click();
+    await page.getByRole("tab", { name: "共通の設定" }).click();
     await expect(page.getByTestId("center-common-instructions")).toBeVisible();
     await expect(page.getByTestId("common-output-style-agent-note")).toHaveCount(0);
     await page.keyboard.press("Escape");

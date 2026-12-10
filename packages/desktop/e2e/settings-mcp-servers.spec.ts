@@ -28,7 +28,8 @@ const MEMORY = { type: "http", url: "https://memory.example/mcp", headers: { Aut
 
 const asText = (v: unknown) => JSON.stringify(v, null, 2);
 const openCommon = async (page: Page) => {
-  await page.getByTestId("open-settings").click();
+  await page.getByTestId("open-center").click();
+  await page.getByRole("tab", { name: "共通の設定" }).click();
   await expect(page.getByTestId("center-common-mcp-servers")).toBeVisible();
 };
 const openSession = async (page: Page, name: string) => {
