@@ -50,7 +50,7 @@ test("streamOnce: connect error text is clean (token and URL password of the con
   await assert.rejects(
     streamOnce({ url: SECRET_URL, token: TOK }, ["events"], () => true, { fetch: failing }),
     (e: Error) => {
-      assert.ok(e.message.includes("接続できない"), e.message);
+      assert.equal(e.message, "center とつながらない");
       clean(e.message, "connect");
       return true;
     },
@@ -80,7 +80,7 @@ test("streamOnce: read failure text is clean", async () => {
   await assert.rejects(
     streamOnce({ url: SECRET_URL, token: TOK }, ["events"], () => true, { fetch: f }),
     (e: Error) => {
-      assert.ok(e.message.includes("読み取りに失敗"), e.message);
+      assert.equal(e.message, "center とつながらない");
       clean(e.message, "read");
       return true;
     },

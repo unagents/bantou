@@ -45,7 +45,8 @@
 ## 2. config の file・権限
 
 web backend の設定は **config の file（JSON）1 つ**に置き、`bantou-web --config <path>` で渡す。bin は path を絶対 path にして env `BANTOU_WEB_CONFIG` に入れ、build 済みの Nitro（`.output/server/index.mjs`）を起こす。file の中身（token・鍵）は env にも command line にも載らない。
-config の file を渡した時は、つなぐ先・待ち受け・守りの値を **この file だけ**から決める（旧来の env `CF_TEAM`・`CENTER_URL`・`HOST`・`PORT`・`NITRO_HOST`・`NITRO_PORT` などと、`WEB_SETTINGS_FILE` の設定 file は読まない）。env `BANTOU_WEB_CONFIG` が空白だけの時は「指定無し」にせず、config の誤りとして全 request を 500 で拒否する。
+config の file を渡した時は、つなぐ先・待ち受け・守りの値を **この file だけ**から決める（旧来の env `CF_TEAM`・`CENTER_URL`・`HOST`・`PORT`・`NITRO_HOST`・`NITRO_PORT` などと、`WEB_SETTINGS_FILE` の設定 file は読まない）。bin は server を起こす前に file の中身を検査し、誤りなら項目ごとの文を出して**起動せずに 0 でない code で終わる**（2.1 の末尾）。
+bin を通さず `.output/server/index.mjs` を直に起こした時だけ、env `BANTOU_WEB_CONFIG` が無い・空なら旧来の env（`CENTER_URL`・`CF_TEAM` など）を読む。この時 `BANTOU_WEB_CONFIG` が空白だけ・file の誤りは、config の誤りとして全 request を 500 で拒否する。設置では bin を通して起こす。
 
 ### 2.1 config の file の項目
 
@@ -54,7 +55,7 @@ config の file を渡した時は、つなぐ先・待ち受け・守りの値�
 | `center.url` | 必須 | center の URL（`http(s)://`。userinfo（`user:pass@`）を入れない）。`/mcp` に正規化される |
 | `center.token` | 必須 | center の Bearer token。**12 文字以上**（center の決まりに合わせ、読み込みでも検査する。短いと config の誤り）。承認の確定・取り消しを web から使うには、**承認の操作が呼べる種類の鍵**（center の schema で `desktop` の種類）が要る（`mcp` の種類の鍵では承認の操作が FORBIDDEN）。この種類の鍵は center の側では center の更新も呼べるが、web の守り（GraphQL の中継の許可一覧）が更新を 403 で断るので、web からは呼べない |
 | `listen.host` | 任意 | 待受の address。省くと `127.0.0.1`（外へ開かない）。env の `HOST`・`NITRO_HOST` は混ざらない |
-| `listen.port` | 必須 | 待受 port `<web-port>`（1〜65535 の整数）。無いと config の誤り（全 request を 500）。env の `PORT`・`NITRO_PORT` は混ざらない。空き port を `ss -tlnp` で確かめて選ぶ。nginx の `proxy_pass` と一致させる |
+| `listen.port` | 必須 | 待受 port `<web-port>`（1〜65535 の整数）。無いと config の誤り（起動しない）。env の `PORT`・`NITRO_PORT` は混ざらない。空き port を `ss -tlnp` で確かめて選ぶ。nginx の `proxy_pass` と一致させる |
 | `guard.team` | 必須 | Access の team 名（英数字と `-`）。`iss`（`https://<team>.cloudflareaccess.com`）と鍵の取得先を決める |
 | `guard.aud` | 必須 | Access application の AUD tag |
 | `guard.allowedEmails` | 必須 | 許可する email の配列（小文字化して照合）。Access の許可一覧と二重にして、ここでも独立に絞る |
@@ -76,7 +77,8 @@ config の file を渡した時は、つなぐ先・待ち受け・守りの値�
 }
 ```
 
-- 知らない項目・型の誤り・`center`・`listen`・`listen.port` の欠け・12 文字未満の `center.token` は、起動時に log へ「どの項目がどう誤りか」を出し（値は出さない）、**全 request を 500 で拒否する**。`guard` の必須項目が欠けた時も全 request を 500（`guard_misconfigured`）で拒否する。検証を緩めて続行はしない。検証を切るモードは無い。
+- 知らない項目・型の誤り・`center`・`listen`・`listen.port` の欠け・12 文字未満の `center.token`・URL の誤りは、`bantou-web --config` が項目ごとに「どの項目がどう誤りか」の文を出し（値は出さない）、**起動せずに 0 でない code で終わる**（待ち受けない）。
+- 全 request を 500 で拒否するのは、`guard` の必須項目（`team`・`aud`・`allowedEmails`・`proxyKey`）が欠けた時（`guard_misconfigured`）と、bin を通さず `.output` を直に起こして config・env が誤っている時。検証を緩めて続行はしない。検証を切るモードは無い。
 - file は起動時に 1 度だけ読む。値を変えたら process を再起動する。
 - `--config` が無い・file が無い・読めない時は、bin が訳を 1 行出して 0 でない code で終わる（token の値は出さない）。
 
@@ -345,10 +347,12 @@ server {
 | 13 | 空き port・arch・toolchain | `ss -tlnp` で `<web-port>` が衝突しない。`node -v` が 22 以上 |
 | 14 | 待受 address と常駐（4.3） | `<web-port>` が `127.0.0.1` だけで LISTEN。stop 後に process・port が残らない。host を再起動した後、login なしで戻る |
 | 15 | config の `center`（url と token）を与えて起動する | `/api/health` が到達可を返し、center につながる。**ブラウザの DevTools（ネットワーク・storage）、`/api/health`、backend のログ（`journalctl`）のどこにも token が出ない。nginx の access / error log にも、JWT（`Cf-Access-Jwt-Assertion`）と共有鍵（`X-Bantou-Proxy-Key`）の値が出ていない**（`log_format` に `$http_*` を入れていない） |
-| 16 | config の file に誤りがある（`center` の欠け・知らない項目）状態で起動する | 全 request が 500 で拒否され、log に誤りの項目名だけが出る（値は出ない）。直して restart すると通る |
+| 16 | config の file に誤りがある（`center` の欠け・知らない項目）状態で起動する | `bantou-web` が誤りの項目ごとの文を出して 0 でない code で終わり、`<web-port>` で待ち受けない（文に値は出ない）。`guard` の必須項目だけを欠いた時は起動し、全 request が 500（`guard_misconfigured`）。直して restart すると通る |
 | 17 | 設定を書く経路が閉じているか | `POST /api/rpc/center_set_settings` が拒否される（接続先は config の file でだけ変えられる） |
 | 18 | 更新の手順（5 章）を 1 回通す | restart 後に再接続して端末が続く。center の session は止まらない |
 | 19 | スマホ実機での入力・画像選択・端末の高さ（画面が入った版） | 入力が崩れず、端末が潰れず、画像が添付できる |
+
+補足: center が返した誤りは、401・403・5xx（と 3xx）なら決まった文（「center が認証を断った（token を確かめる）」・「center が接続を断った（center の側の Host・Origin の許可を確かめる）」・「center が誤りを返した（<status>）」）になり、center の本文は画面に出ない（log にだけ頭が出る）。center の形の本文が画面に通るのは、その他の 4xx（400〜499 のうち 401・403 以外）だけ。
 
 補足: 8-1・8-3・8-6〜8-9 は本物の JWT が要るので、ブラウザ（前段経由）で確かめる。設置した host の中から proxy key と JWT 無しで叩くと、backend は 403（`proxy_key`）か 401（`jwt_missing`）を返す。これは「守りが効いている」ことの確認であって、疎通の確認ではない。
 
@@ -356,7 +360,8 @@ server {
 
 | 症状 | 見る所 |
 |---|---|
-| 全 request が 500 | config の file の誤り、または `guard` の必須項目（`team` `aud` `allowedEmails` `proxyKey`）の欠け。`journalctl --user -u bantou-web -e` の `[config]` の行 |
+| 起動しない（すぐ終わる） | config の file の誤り。`journalctl --user -u bantou-web -e` の `bantou-web:` の行（項目ごとの文） |
+| 全 request が 500 | `guard` の必須項目（`team` `aud` `allowedEmails` `proxyKey`）の欠け、または bin を通さず `.output` を直に起こした時の config・env の誤り。`journalctl --user -u bantou-web -e` の `[config]` の行 |
 | 403 `proxy_key` | nginx の include が効いていない、または `guard.proxyKey` と値が違う |
 | 401 `jwt_missing` | `Cf-Access-Jwt-Assertion` が届いていない（8-2）。経路のどこかが落としている |
 | 401 `jwt_aud` / `jwt_iss` | `guard.aud` / `guard.team` が違う |

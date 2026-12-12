@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { loadGuardConfig } from "../../../../server/utils/guard/config";
 import { GuardError } from "../../../../server/utils/guard/errors";
-import { applyListenEnv, parseWebConfig, readWebConfigFile, webConfigFromEnv, WebConfigError } from "../../../../server/utils/config/web-config";
+import { applyBrokenConfigListenEnv, applyListenEnv, parseWebConfig, readWebConfigFile, webConfigFromEnv, WebConfigError } from "../../../../server/utils/config/web-config";
 
 const TOKEN = "cfg-token-ABCDEF0123456789";
 const KEY = "cfg-proxy-key-0123456789";
@@ -60,7 +60,7 @@ describe("web config file", () => {
     const g = good();
     const cases: Array<[unknown, RegExp]> = [
       [[], /JSON のオブジェクト/],
-      [{ ...g, extra: 1 }, /extra: 知らない項目/],
+      [{ ...g, extra: 1 }, /一番上に知らない項目が 1 個在る/],
       [{ listen: g.listen }, /center: 必須/],
       [{ ...g, center: { url: g.center.url } }, /center\.token: 必須/],
       [{ ...g, center: { url: g.center.url, token: 5 } }, /center\.token: 文字列/],
@@ -75,9 +75,15 @@ describe("web config file", () => {
       [{ ...g, center: { ...g.center, token: "short-11ch!" } }, /center\.token: 12 文字以上/],
       [{ ...g, guard: { ...g.guard, allowedEmails: "a@example.invalid" } }, /guard\.allowedEmails: 文字列の配列/],
       [{ ...g, guard: { ...g.guard, proxyKey: 1 } }, /guard\.proxyKey: 文字列/],
-      [{ ...g, guard: { ...g.guard, secret: KEY } }, /guard\.secret: 知らない項目/],
+      [{ ...g, guard: { ...g.guard, secret: KEY } }, /guard の下に知らない項目が 1 個在る/],
     ];
     for (const [json, re] of cases) assert.match(refusal(json), re);
+    // 知らない項目の名前は文に出さない（場所と数だけ）。誤りは項目ごとに全部を出す
+    const many = refusal({ ...g, secretName: 1, center: { ...g.center, hiddenKey: 1, otherKey: 2 }, listen: { port: 0 } });
+    assert.doesNotMatch(many, /secretName|hiddenKey|otherKey/);
+    assert.match(many, /一番上に知らない項目が 1 個在る/);
+    assert.match(many, /center の下に知らない項目が 2 個在る/);
+    assert.match(many, /listen\.port: 1〜65535/);
   });
 
   it("file: 読めない・JSON でない は WebConfigError。他人から読める権限は警告（値は出さない）", () => {
@@ -139,5 +145,18 @@ describe("web config file", () => {
     const env: NodeJS.ProcessEnv = { HOST: "0.0.0.0", PORT: "8080", NITRO_HOST: "0.0.0.0", NITRO_PORT: "8081" };
     applyListenEnv(parseWebConfig({ center, listen: { port: 3200 } }, "x.json"), env);
     assert.deepEqual(env, { NITRO_HOST: "127.0.0.1", NITRO_PORT: "3200" });
+  });
+
+  it("正しい file の時も NITRO_UNIX_SOCKET を読まない", () => {
+    const { center } = good();
+    const env: NodeJS.ProcessEnv = { NITRO_UNIX_SOCKET: "web.sock" };
+    applyListenEnv(parseWebConfig({ center, listen: { port: 3200 } }, "x.json"), env);
+    assert.deepEqual(env, { NITRO_HOST: "127.0.0.1", NITRO_PORT: "3200" });
+  });
+
+  it("file が誤りの時の待ち受け: env の HOST・PORT・NITRO_HOST・NITRO_PORT・NITRO_UNIX_SOCKET を読まず 127.0.0.1 だけ", () => {
+    const env: NodeJS.ProcessEnv = { HOST: "0.0.0.0", PORT: "8080", NITRO_HOST: "::", NITRO_PORT: "8081", NITRO_UNIX_SOCKET: "web.sock" };
+    applyBrokenConfigListenEnv(env);
+    assert.deepEqual(env, { NITRO_HOST: "127.0.0.1" });
   });
 });

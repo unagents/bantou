@@ -132,7 +132,7 @@ test("M:809 tool error result becomes an error with its text", async () => {
 test("M:818 unreachable center is an error and probe recovers", async () => {
   const dead = await deadUrl();
   const client = new McpClient();
-  await assert.rejects(client.callTool(dead, undefined, "rc_list"), /接続できない/);
+  await assert.rejects(client.callTool(dead, undefined, "rc_list"), /rc_list: center に接続を拒まれた$/);
   await assert.rejects(client.probe(dead, undefined));
   assert.notEqual(client.lastError(), undefined);
   const mock = await start();
@@ -161,11 +161,11 @@ test("M:855 wrong or missing token is a readable 401", async () => {
   const mock = await start("tok-abcdefghij");
   const client = new McpClient();
   await assert.rejects(client.callTool(mock.url, "wrong-token-xyz", "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("401") && e.message.includes("token が違う"), e.message);
+    assert.ok(e.message.includes("401") && e.message.includes("認証を断った"), e.message);
     return true;
   });
   await assert.rejects(client.callTool(mock.url, undefined, "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("401") && e.message.includes("token が必要"), e.message);
+    assert.ok(e.message.includes("401") && e.message.includes("認証を断った"), e.message);
     return true;
   });
   await assert.rejects(client.probe(mock.url, undefined));
@@ -175,7 +175,7 @@ test("M:855 wrong or missing token is a readable 401", async () => {
   assert.equal(client.lastError(), undefined);
 });
 
-test("M:917 http error message names the url without secrets", async () => {
+test("M:917 http error message has the status (a body not in the JSON-RPC error shape stays out), no url, no secrets", async () => {
   const mock = await start();
   // a center that answers 404 with a body to every POST (no session ever exists)
   const { createServer } = await import("node:http");
@@ -190,7 +190,8 @@ test("M:917 http error message names the url without secrets", async () => {
     const client = new McpClient();
     await assert.rejects(client.callTool(url, "bearer-secret-zzz", "rc_list"), (e: Error) => {
       assert.ok(
-        e.message.includes("HTTP 404") && e.message.includes(`http://127.0.0.1:${addr}//mcp`) && e.message.includes("not found"),
+        // `{"error": ...}` is not the MCP route's error shape (JSON-RPC): only the fixed sentence of the status
+        e.message.includes("HTTP 404") && !e.message.includes("127.0.0.1") && e.message.includes("center が誤りを返した（404）") && !e.message.includes("not found"),
         e.message,
       );
       for (const secret of ["secret-q", "pw@", "bearer-secret-zzz"]) assert.ok(!e.message.includes(secret), `${secret} in ${e.message}`);
@@ -215,7 +216,7 @@ test("secrets stay out of the 401 text, the connect error, the tool error and th
   });
   const dead = (await deadUrl()).replace("http://", "http://usr:passw0rd@") + "?token=secret-q";
   await assert.rejects(client.callTool(dead, "wrong-token-xyz", "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("接続できない"));
+    assert.ok(e.message.includes("center とつながらない") || e.message.includes("center に接続を拒まれた"));
     for (const s of ["usr:", "passw0rd", "secret-q", "wrong-token-xyz"]) assert.ok(!e.message.includes(s), `${s} in ${e.message}`);
     return true;
   });

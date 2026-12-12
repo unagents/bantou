@@ -180,7 +180,7 @@ test("stream_once: an unreachable center throws a text without secrets", async (
   const port = (s.address() as AddressInfo).port;
   await new Promise<void>((r) => s.close(() => r()));
   await assert.rejects(streamOnce({ url: `http://127.0.0.1:${port}/mcp`, token: "tok-secret-123" }, ["events"], () => true), (e: Error) => {
-    assert.ok(e.message.includes("接続できない") && !e.message.includes("tok-secret-123"), e.message);
+    assert.ok(e.message === "center に接続を拒まれた" && !e.message.includes("tok-secret-123"), e.message);
     return true;
   });
 });

@@ -229,7 +229,7 @@ test("refresh reads session_list, tells listeners only when the cache changed, k
   const lost = await svc.refresh();
   assert.deepEqual(names(lost), ["a", "b"]);
   assert.equal(lost.reachable, false);
-  assert.ok(lost.reason!.includes("接続できない"), lost.reason!);
+  assert.ok(lost.reason === "session_list: center に接続を拒まれた", lost.reason!);
   assert.ok(!lost.reason!.includes("tok-abcdefghij"));
   assert.deepEqual([lost.rev, told], [2, 2]);
 

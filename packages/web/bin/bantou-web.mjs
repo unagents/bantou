@@ -4,6 +4,7 @@
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkWebConfig } from "./web-config-check.mjs";
 
 const binDir = dirname(fileURLToPath(import.meta.url));
 const USAGE = "usage: bantou-web --config <path> | bantou-web --version | bantou-web --help";
@@ -63,6 +64,19 @@ try {
   accessSync(configPath, constants.R_OK);
 } catch (e) {
   fail(`config の file を読めない（${e?.code ?? "unknown"}）: ${configPath}`, 1);
+}
+
+// server を起こす前に中身を検査する（server と同じ検査）。誤りなら項目ごとの文を出して止める（待ち受けない）。
+let json;
+try {
+  json = JSON.parse(readFileSync(configPath, "utf8"));
+} catch {
+  fail(`config の file が JSON として読めない: ${configPath}`, 1);
+}
+const checked = checkWebConfig(json);
+if (checked.errors.length > 0) {
+  for (const m of checked.errors) console.error(`bantou-web: ${m}`);
+  fail(`config の file が誤っているので起動しない: ${configPath}`, 1);
 }
 
 const entry = join(binDir, "..", ".output", "server", "index.mjs");

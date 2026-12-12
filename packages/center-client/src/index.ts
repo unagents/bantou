@@ -140,11 +140,11 @@ export {
   type CommandTable,
 } from "./commands.ts";
 export { createRedactor, type Redactor } from "./redact.ts";
+export { CenterUnreachableError, connectKind, HEALTH_REASON, type HealthKind as ConnectKind } from "./unreachable.ts";
 export {
   createCenterClient,
   defaultSettingsFile,
   healthKind,
-  hideAddress,
   type CenterClient,
   type CenterClientOptions,
   type ClientEvent,

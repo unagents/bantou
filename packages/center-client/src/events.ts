@@ -9,6 +9,7 @@
 
 import { redactUrl } from "./normalize.ts";
 import { scrub } from "./mcp.ts";
+import { CenterUnreachableError, connectKind } from "./unreachable.ts";
 import type { Target } from "./settings.ts";
 
 /** Same event name as the desktop's `CHANGED_EVENT`. */
@@ -173,7 +174,11 @@ export async function streamOnce(
     if (opts.signal?.aborted) return { type: "closed" };
     const c = (e as { cause?: { code?: string; message?: string } }).cause;
     const why = timedOut ? "接続がタイムアウト" : (e as Error).message;
-    throw new Error(clean(`${redactUrl(url.href)} に接続できない: ${why}${c && !timedOut ? ` (${c.code ?? c.message})` : ""}`));
+    // 接続の失敗: message は種類の決まった文だけ。原文は detail（log 用）
+    throw new CenterUnreachableError(
+      connectKind(e, timedOut),
+      clean(`${redactUrl(url.href)} に接続できない: ${why}${c && !timedOut ? ` (${c.code ?? c.message})` : ""}`),
+    );
   } finally {
     clearTimeout(connectTimer);
   }
@@ -199,7 +204,7 @@ export async function streamOnce(
         chunk = await Promise.race([reader.read(), timeout]);
       } catch (e) {
         if (opts.signal?.aborted) return { type: "closed" };
-        throw new Error(clean(`読み取りに失敗: ${(e as Error).message}`));
+        throw new CenterUnreachableError(connectKind(e), clean(`読み取りに失敗: ${(e as Error).message}`));
       } finally {
         clearTimeout(timer);
       }
@@ -380,7 +385,8 @@ export function createCenterEvents(opts: CenterEventsOptions): CenterEvents {
         );
       } catch (e) {
         result = e instanceof Error ? e : new Error(String(e));
-        opts.logger?.warn(`center events: ${scrub(result.message, target.url, target.token)}`);
+        const detail = result instanceof CenterUnreachableError && result.detail !== "" ? result.detail : result.message;
+        opts.logger?.warn(`center events: ${scrub(detail, target.url, target.token)}`);
       } finally {
         clearInterval(watch);
         stop.removeEventListener("abort", onStop);

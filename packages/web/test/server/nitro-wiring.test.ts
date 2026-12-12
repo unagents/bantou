@@ -124,6 +124,45 @@ function freePort(): Promise<number> {
   });
 }
 
+
+/** Linux の /proc/net/tcp{,6} から、port で待ち受けている address の一覧（"127.0.0.1"・"0.0.0.0"・"::" 等）。読めない OS では undefined。 */
+function listeningAddresses(port: number): string[] | undefined {
+  const out: string[] = [];
+  for (const [f, v6] of [["/proc/net/tcp", false], ["/proc/net/tcp6", true]] as const) {
+    let text: string;
+    try {
+      text = readFileSync(f, "utf8");
+    } catch {
+      if (!v6) return undefined;
+      continue;
+    }
+    for (const line of text.split("\n").slice(1)) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length < 4 || cols[3] !== "0A") continue; // 0A = LISTEN
+      const [addrHex, portHex] = cols[1]!.split(":");
+      if (parseInt(portHex!, 16) !== port) continue;
+      if (!v6) {
+        out.push([3, 2, 1, 0].map((i) => parseInt(addrHex!.slice(i * 2, i * 2 + 2), 16)).join("."));
+      } else {
+        out.push(/^0+$/.test(addrHex!) ? "::" : addrHex!);
+      }
+    }
+  }
+  return out;
+}
+
+async function waitUp(url: string): Promise<boolean> {
+  for (let i = 0; i < 100; i++) {
+    try {
+      await fetch(url);
+      return true;
+    } catch {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  return false;
+}
+
 describe("Nitro build の配線", { timeout: 300_000 }, () => {
   let key: TestKey;
   let jwks: Awaited<ReturnType<typeof startJwks>>;
@@ -538,12 +577,13 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
       assert.equal((await r.text()).includes(TERM_TOKEN), false);
     });
 
-    it("attachments: center が保存に失敗(0 件)なら 502、本文の token は出ない", async () => {
+    it("attachments: center が保存に失敗(0 件)なら 502、center の 5xx の本文は出ない", async () => {
       const r = await upload(PNG, "image/png", "failatt");
       assert.equal(r.status, 502);
       const t = await r.text();
       assert.equal(t.includes(TERM_TOKEN), false);
-      assert.match(t, /\*\*\*/);
+      assert.equal(t.includes("disk"), false);
+      assert.match(t, /center が誤りを返した（500）/);
     });
 
     // chunked（Content-Length 無し）の body は受信中に数える。超えたら読み捨てて 413（接続は reset しない）
@@ -683,8 +723,37 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
       assert.ok(up, "config の listen.port で待ち受けない");
       assert.equal((await fetch(`http://127.0.0.1:${port}/api/me`)).status, 403, "守りが掛かっている");
       await assert.rejects(fetch(`http://127.0.0.1:${envPort}/api/me`), "env の PORT では待ち受けない");
+      const addrs = listeningAddresses(port);
+      if (addrs) assert.deepEqual(addrs, ["127.0.0.1"], "listen.host の address だけで待ち受ける（0.0.0.0・:: で待ち受けない）");
+      const envAddrs = listeningAddresses(envPort);
+      if (envAddrs) assert.deepEqual(envAddrs, [], "env の PORT では待ち受けない");
     } finally {
       c2.kill("SIGTERM");
+      rmSync(cfgDir, { recursive: true, force: true });
+    }
+  });
+
+  it("config の file が誤りなら（bin を通さず起こされても）127.0.0.1 の他では待ち受けず、守りが全要求を拒む", async (t) => {
+    const fixedPort = 3000;
+    const before3000 = listeningAddresses(fixedPort);
+    if (!before3000) return t.skip("/proc/net/tcp が無い OS");
+    if (before3000.length > 0) return t.skip("port 3000 が他で使われている");
+    const cfgDir = mkdtempSync(join(import.meta.dirname, ".tmp-listen-"));
+    const envPort = await freePort();
+    const cfg = join(cfgDir, "web.json");
+    writeFileSync(cfg, JSON.stringify({ center: { url: "nope", token: CENTER_TOKEN }, listen: { host: "0.0.0.0", port: envPort } }), { mode: 0o600 });
+    const c3 = spawn("node", [".output/server/index.mjs"], {
+      cwd: pkg,
+      stdio: "pipe",
+      env: { PATH: process.env.PATH ?? "", BANTOU_WEB_CONFIG: cfg, HOST: "0.0.0.0", PORT: String(envPort), NITRO_HOST: "0.0.0.0", NITRO_PORT: String(envPort) },
+    });
+    try {
+      assert.ok(await waitUp(`http://127.0.0.1:${fixedPort}/api/me`), "誤りの時の待ち受け（127.0.0.1 の既定の port）に来ない");
+      assert.equal((await fetch(`http://127.0.0.1:${fixedPort}/api/me`)).status, 500, "守りが全要求を拒む");
+      assert.deepEqual(listeningAddresses(fixedPort), ["127.0.0.1"], "127.0.0.1 の他で待ち受けている");
+      assert.deepEqual(listeningAddresses(envPort), [], "env・file の port で待ち受けている");
+    } finally {
+      c3.kill("SIGTERM");
       rmSync(cfgDir, { recursive: true, force: true });
     }
   });

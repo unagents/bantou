@@ -3,9 +3,11 @@
 // pty (` <path> `, no Enter). Mirrors `packages/desktop/src-tauri/src/attachment.rs` for the byte
 // source (clipboard / upload). The file-path and file-dialog sources are desktop only (no fs here).
 
+import { centerRouteErrorMessage, fixedStatusText, statusText } from "./center-error.ts";
 import { redactUrl } from "./normalize.ts";
 import type { Target } from "./settings.ts";
 import { scrub } from "./mcp.ts";
+import { CenterUnreachableError, connectKind, rawText } from "./unreachable.ts";
 import { checkSessionName, clipBody, sessionUrl, TerminalError, type Logger, type Terminals } from "./terminal.ts";
 
 /** One image at most 20 MB (the center refuses more). */
@@ -61,17 +63,10 @@ export function loadBytes(name: string, data: Uint8Array): { name: string; data:
   return { name, data, kind };
 }
 
-/** The center's error text out of a response body (`{"error": "..."}`), else the clipped body. */
-export function errorReason(body: string): string {
-  let r: string | undefined;
-  try {
-    const v: unknown = JSON.parse(body);
-    const e = (v as { error?: unknown } | null)?.error;
-    if (typeof e === "string") r = e;
-  } catch {
-    // not JSON
-  }
-  return [...(r ?? clipBody(body))].slice(0, 200).join("");
+/** The center's error text out of a response body (`{"error": "..."}` only), else undefined (not the center's own). */
+export function errorReason(body: string): string | undefined {
+  const r = centerRouteErrorMessage(body);
+  return r === undefined ? undefined : [...r].slice(0, 200).join("");
 }
 
 export interface UploadOptions {
@@ -81,6 +76,7 @@ export interface UploadOptions {
   data: Uint8Array;
   kind: string;
   timeoutMs?: number;
+  log?: Logger;
 }
 
 /** Upload one image; the result is what the center saved. Nothing of the body goes to the log. */
@@ -99,17 +95,32 @@ export async function upload(o: UploadOptions): Promise<Saved> {
       signal: AbortSignal.timeout(o.timeoutMs ?? UPLOAD_TIMEOUT_MS),
     });
   } catch (e) {
-    const c = (e as { cause?: { code?: unknown } }).cause?.code;
-    throw new TerminalError(scrub(`${where} に接続できない: ${typeof c === "string" ? c : e instanceof Error ? e.message : String(e)}`, o.target.url, tok));
+    // 接続の失敗: 原文は log にだけ。応答には種類の決まった文だけ
+    o.log?.warn(scrub(`attachment: ${where} に接続できない: ${rawText(e)}`, o.target.url, tok));
+    throw new TerminalError(new CenterUnreachableError(connectKind(e)).message);
   }
   const text = await resp.text().catch(() => "");
-  if (!resp.ok) throw new TerminalError(scrub(`center が ${resp.status} を返した: ${errorReason(text)}`, o.target.url, tok), resp.status);
+  if (!resp.ok) {
+    // 401 / 403 / 5xx / 3xx: the fixed sentence of the status, never the body; another 4xx: the center's own shape only
+    const fixed = fixedStatusText(resp.status);
+    if (fixed !== undefined) {
+      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text)}`, o.target.url, tok));
+      throw new TerminalError(fixed, resp.status);
+    }
+    const reason = errorReason(text);
+    if (reason === undefined) {
+      // not the center's own answer (a proxy's text or page): its head goes to the log only
+      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text)}`, o.target.url, tok));
+      throw new TerminalError(statusText(resp.status), resp.status);
+    }
+    throw new TerminalError(scrub(`center が ${resp.status} を返した: ${reason}`, o.target.url, tok), resp.status);
+  }
   try {
     const v = JSON.parse(text) as Partial<Saved>;
     if (typeof v.path !== "string" || typeof v.bytes !== "number" || typeof v.type !== "string") throw new Error("shape");
     return { path: v.path, bytes: v.bytes, type: v.type };
-  } catch (e) {
-    throw new TerminalError(`center の応答が読めない: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    throw new TerminalError("center の応答が読めない");
   }
 }
 
@@ -142,7 +153,7 @@ export function createAttachments(terminals: Terminals, opts: AttachmentsOptions
           continue;
         }
         try {
-          const s = await upload({ fetch: opts.fetch, target, session, data: loaded.data, kind: loaded.kind });
+          const s = await upload({ fetch: opts.fetch, target, session, data: loaded.data, kind: loaded.kind, log: opts.log });
           log?.info(`attachment [${session}]: saved ${s.path} (${s.bytes} bytes, ${s.type})`);
           out.saved.push(s.path);
         } catch (e) {
