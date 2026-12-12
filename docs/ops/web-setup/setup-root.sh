@@ -17,6 +17,10 @@ TOKEN_MODE="center-key"   # center-key: center の POST /auth/key で 202 の上
 USER_ONLY=0
 BASE=""                   # --user-only の時の置き場（既定 ./bantou-web-try）
 NGINX_CONF_DIR="/etc/nginx"
+NODE_VERSION="22.24.0"    # system の node が 22 未満の時に run-user の HOME へ入れる公式 build（nodejs.org の linux-x64）
+CF_VERSION="2026.12.0"    # cloudflared の公式 release の .deb（amd64）。sha256 は release の notes の値
+CF_DEB_SHA256="463f9762f77350d19cccfa2e8a518f7d69465af9532ef68427c6d1f740c5417d"
+TUNNEL=1                  # --no-tunnel で cloudflared の段を飛ばす
 
 die() { echo "setup: 止めた: $*" >&2; exit 1; }
 say() { echo "setup: $*"; }
@@ -26,7 +30,8 @@ usage() {
 setup-root.sh --team <team> --aud <aud-tag> --email <email> [--email <email>...]
               --center-url <http://<center-host>:<port>> --hostname <公開の hostname>
               [--run-user bantou-web] [--port 8787] [--relay-source 127.0.0.1]
-              [--token-stdin] [--user-only [--base <dir>]]
+              [--token-stdin] [--no-tunnel] [--user-only [--base <dir>]]
+秘密（center の token・tunnel の token）は /dev/tty から読む（引数にしない）。
 U
 }
 
@@ -41,6 +46,8 @@ while [ $# -gt 0 ]; do
     --port) PORT="${2:-}"; shift 2 ;;
     --relay-source) RELAY_SRC="${2:-}"; shift 2 ;;
     --token-stdin) TOKEN_MODE="stdin"; shift ;;
+    --tunnel) TUNNEL=1; shift ;;
+    --no-tunnel) TUNNEL=0; shift ;;
     --user-only) USER_ONLY=1; shift ;;
     --base) BASE="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -63,13 +70,16 @@ fi
 CENTER_BASE="${CENTER_URL%/}"; CENTER_BASE="${CENTER_BASE%/mcp}"
 CENTER_MCP="$CENTER_BASE/mcp"
 
-# ---- node 22 以上 ----
-command -v node >/dev/null || die "node が無い。node 22 以上を system に入れてから流し直す（このscriptは入れない）"
-command -v npm >/dev/null || die "npm が無い。node 22 以上と npm を入れてから流し直す"
-NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
-[ "$NODE_MAJOR" -ge 22 ] || die "node が $NODE_MAJOR 系。22 以上が要る（package の engines）"
-NODE_BIN="$(command -v node)"
 command -v curl >/dev/null || die "curl が無い"
+
+# 秘密を /dev/tty から読む（curl ... | sudo bash では stdin が script なので）
+read_secret() { # $1=案内 → 標準出力に値
+  local v=""
+  [ -r /dev/tty ] || die "/dev/tty が無い（端末から流す）"
+  printf 'setup: %s（表示しない。貼って Enter）: ' "$1" >/dev/tty
+  IFS= read -r -s v </dev/tty || true; printf '\n' >/dev/tty
+  printf '%s' "$v"
+}
 
 # ---- 置き場 ----
 if [ "$USER_ONLY" -eq 1 ]; then
@@ -101,12 +111,43 @@ CONFIG_DIR="$HOME_DIR/.config/bantou-web"
 CONFIG="$CONFIG_DIR/web.json"
 BIN="$INSTALL_DIR/node_modules/bantou-web/bin/bantou-web.mjs"
 
+# ---- node 22 以上（system を変えない。22 未満なら run-user の HOME へ公式 build を入れて SHASUMS256.txt で照合） ----
+SYS_MAJOR=0
+command -v node >/dev/null && SYS_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if [ "$SYS_MAJOR" -ge 22 ] && command -v npm >/dev/null; then
+  NODE_BIN="$(command -v node)"; NODE_PATH_DIR="$(dirname "$NODE_BIN")"
+  say "node: system の $(node -v) を使う"
+else
+  [ "$(uname -m)" = x86_64 ] || die "node の公式 build を入れる段は x86_64 だけ（$(uname -m)）"
+  command -v xz >/dev/null || die "xz が無い（node の tar.xz を開くのに要る）"
+  NODE_NAME="node-v$NODE_VERSION-linux-x64"
+  NODE_HOME="$HOME_DIR/.local/node"
+  NODE_PATH_DIR="$NODE_HOME/$NODE_NAME/bin"; NODE_BIN="$NODE_PATH_DIR/node"
+  if [ "$(as_run "$NODE_BIN" -v 2>/dev/null || true)" != "v$NODE_VERSION" ]; then
+    say "node: system が 22 未満（$SYS_MAJOR）。公式の v$NODE_VERSION を run-user の HOME に入れる"
+    DL="$NODE_HOME/.dl"
+    as_run rm -rf "$DL"; as_run mkdir -p "$DL"
+    as_run curl -fsSL --max-time 300 -o "$DL/$NODE_NAME.tar.xz" "https://nodejs.org/dist/v$NODE_VERSION/$NODE_NAME.tar.xz" || die "node の download に失敗"
+    as_run curl -fsSL --max-time 60 -o "$DL/SHASUMS256.txt" "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" || die "SHASUMS256.txt の download に失敗"
+    want="$(awk -v f="$NODE_NAME.tar.xz" '$2==f{print $1}' "$DL/SHASUMS256.txt")"
+    got="$(sha256sum "$DL/$NODE_NAME.tar.xz" | awk '{print $1}')"
+    [ -n "$want" ] && [ "$want" = "$got" ] || die "node の tar.xz が SHASUMS256.txt と合わない"
+    say "node: sha256 を SHASUMS256.txt で照合した（OK）"
+    as_run rm -rf "$NODE_HOME/$NODE_NAME"
+    as_run tar -xJf "$DL/$NODE_NAME.tar.xz" -C "$NODE_HOME"
+    as_run rm -rf "$DL"
+  fi
+  [ "$(as_run "$NODE_BIN" -v)" = "v$NODE_VERSION" ] || die "入れた node が動かない"
+  say "node: $NODE_BIN（v$NODE_VERSION）を使う"
+fi
+NPM() { as_run env PATH="$NODE_PATH_DIR:/usr/bin:/bin" "$NODE_PATH_DIR/npm" "$@"; }
+
 # ---- 3) npm install（run-user として。版は固定） ----
 as_run mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
 as_run chmod 700 "$CONFIG_DIR"
 cur="$(as_run "$NODE_BIN" "$BIN" --version 2>/dev/null || true)"
 if [ "$cur" != "$WEB_VERSION" ] && [ "$cur" != "bantou-web $WEB_VERSION" ]; then
-  as_run npm install --no-fund --no-audit --prefix "$INSTALL_DIR" "bantou-web@$WEB_VERSION" >/dev/null
+  NPM install --no-fund --no-audit --prefix "$INSTALL_DIR" "bantou-web@$WEB_VERSION" >/dev/null
 fi
 say "bantou-web: $(as_run "$NODE_BIN" "$BIN" --version)"
 
@@ -124,8 +165,7 @@ TOKEN=""
 if [ "$OLD_TOKEN_SET" = y ]; then
   say "center.token は既存の config の物を保つ"
 elif [ "$TOKEN_MODE" = stdin ]; then
-  say "center.token を標準入力から 1 行読む（表示しない）"
-  { IFS= read -r -s TOKEN </dev/tty; } 2>/dev/null || IFS= read -r TOKEN || true
+  TOKEN="$(read_secret "center の desktop の種類の token")"
   [ "${#TOKEN}" -ge 12 ] || die "token が 12 文字未満"
 else
   # center の POST /auth/key（packages/center/src/client-keys.ts KEY_PATH。kind=desktop）。この host が center の keyRanges の内に要る
@@ -133,7 +173,7 @@ else
   code="${resp##*$'\n'}"; body="${resp%$'\n'*}"
   case "$code" in
     200) TOKEN="$(printf '%s' "$body" | "$NODE_BIN" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(j.kind!=="desktop")process.exit(3);process.stdout.write(j.key)})')" || die "center の応答が desktop の鍵でない" ;;
-    403) die "center が鍵を渡さない（この host の address が center の「鍵を渡す IP の範囲」(keyRanges) の外か、Host の許可の外）。center の側で範囲を足してから流し直す" ;;
+    403) die "center が鍵を渡さない: この host の address が center の keyRanges（鍵を渡す IP の範囲）か Host の許可の外。center の側で範囲を足して流し直すか、同じ 1 行に --token-stdin を足して流し直し、聞かれたら center の desktop の token を貼る" ;;
     000|"") die "center に届かない（--center-url と、center の bind・port・firewall を確かめる）" ;;
     *) die "center が鍵の要求に $code を返した" ;;
   esac
@@ -222,6 +262,52 @@ if nginx -t >/dev/null 2>&1; then systemctl reload nginx; say "nginx: server blo
   die "nginx -t が通らない（戻した）"
 fi
 
+# ---- 7) cloudflared（--tunnel。既定で有効）。token は /dev/tty から読み、root だけが読める file（600）に置く ----
+TUNNEL_STATE="飛ばした（--no-tunnel）"
+if [ "$TUNNEL" -eq 1 ]; then
+  CF_DIR="/etc/cloudflared"; CF_TOKEN_FILE="$CF_DIR/bantou-web.token"; CF_UNIT="/etc/systemd/system/cloudflared-bantou-web.service"
+  cur_cf="$(cloudflared --version 2>/dev/null | awk '{print $3}' || true)"
+  if [ "$cur_cf" != "$CF_VERSION" ]; then
+    [ "$(dpkg --print-architecture 2>/dev/null)" = amd64 ] || die "cloudflared の .deb の段は amd64 だけ"
+    CF_DL="$(mktemp -d /root/.cloudflared-dl.XXXXXX)"
+    curl -fsSL --max-time 300 -o "$CF_DL/cloudflared.deb" "https://github.com/cloudflare/cloudflared/releases/download/$CF_VERSION/cloudflared-linux-amd64.deb" || { rm -rf "$CF_DL"; die "cloudflared の download に失敗"; }
+    echo "$CF_DEB_SHA256  $CF_DL/cloudflared.deb" | sha256sum -c --status || { rm -rf "$CF_DL"; die "cloudflared の .deb の sha256 が合わない"; }
+    say "cloudflared: .deb の sha256 を照合した（OK）"
+    dpkg -i "$CF_DL/cloudflared.deb" >/dev/null; rm -rf "$CF_DL"
+  fi
+  cloudflared tunnel run --help 2>&1 | grep -q -- '--token-file' || die "この cloudflared は --token-file を持たない"
+  install -d -m 700 -o root -g root "$CF_DIR"
+  if [ ! -s "$CF_TOKEN_FILE" ]; then
+    T="$(read_secret "Cloudflare の tunnel の token（画面の Install connector の token）")"
+    [ "${#T}" -ge 20 ] || die "tunnel の token が短すぎる"
+    ( umask 077; printf '%s' "$T" >"$CF_TOKEN_FILE.new" ); unset T
+    chown root:root "$CF_TOKEN_FILE.new"; chmod 600 "$CF_TOKEN_FILE.new"; mv "$CF_TOKEN_FILE.new" "$CF_TOKEN_FILE"
+  else
+    say "tunnel の token は既存の file の物を保つ"
+  fi
+  CF_BIN="$(command -v cloudflared)"
+  cat >"$CF_UNIT.new" <<UNIT
+[Unit]
+Description=cloudflared tunnel for bantou-web
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=$CF_BIN --no-autoupdate tunnel run --token-file $CF_TOKEN_FILE
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  chmod 644 "$CF_UNIT.new"; mv "$CF_UNIT.new" "$CF_UNIT"
+  systemctl daemon-reload
+  systemctl enable cloudflared-bantou-web >/dev/null 2>&1
+  systemctl restart cloudflared-bantou-web
+  TUNNEL_STATE="cloudflared-bantou-web を起動した"
+fi
+
 # ---- 4) systemd の user unit（run-user 自身の。4.1） ----
 UNIT_DIR="$HOME_DIR/.config/systemd/user"
 as_run mkdir -p "$UNIT_DIR"
@@ -240,11 +326,16 @@ TimeoutStopSec=15
 [Install]
 WantedBy=default.target
 UNIT
+if ! as_run systemctl --user is-active -q bantou-web 2>/dev/null && ss -tln "sport = :$PORT" | grep -q LISTEN; then die "port $PORT が他で使用中（--port で空きを選ぶ）"; fi
 as_run systemctl --user daemon-reload
 as_run systemctl --user enable bantou-web >/dev/null 2>&1
 as_run systemctl --user restart bantou-web
 wait_listen || { as_run journalctl --user -u bantou-web -n 30 --no-pager >&2 || true; die "bantou-web が待ち受けない"; }
 say "Linger: $(loginctl show-user "$RUN_USER" -p Linger --value)"
 rc=0; check || rc=1
-say "残りの確かめ（ブラウザで）: 公開の hostname を開き、Access の login → /api/me が email を返す、/api/health が到達可（web-install.md 8 章）"
+if [ "$TUNNEL" -eq 1 ]; then
+  ok_cf=n; for _ in $(seq 1 30); do journalctl -u cloudflared-bantou-web -n 50 --no-pager 2>/dev/null | grep -q 'Registered tunnel connection' && { ok_cf=y; break; }; sleep 1; done
+  [ "$ok_cf" = y ] && say "確かめ OK: tunnel が Cloudflare に繋がった" || { say "確かめ NG: tunnel が繋がらない（journalctl -u cloudflared-bantou-web を見る）"; rc=1; }
+else say "tunnel: $TUNNEL_STATE"; fi
+say "利用者が残りする事（1 つ）: ブラウザで https://$HOSTNAME_PUB/ を開き、Access の login → /api/me が email を返す事を見る（web-install.md 8 章）"
 exit $rc
