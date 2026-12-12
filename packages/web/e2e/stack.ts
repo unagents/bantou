@@ -48,6 +48,8 @@ export interface Stack {
   pushSessionsEvent(reason: string, name: string): Promise<void>;
   /** Push a `session-message` event (a session's last response of a turn) from the center to the web backend. */
   pushSessionMessage(session: string, text: string, at: string): Promise<void>;
+  /** Set the center-wide settings (`centerSettings`; the fields left out are null). */
+  setCenterSettings(s: Record<string, unknown>): void;
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
   close(): Promise<void>;
@@ -69,6 +71,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const resizes: Stack["resizes"] = [];
   const mutations: Stack["mutations"] = [];
   const sessionSettings = new Map<string, Record<string, unknown>>();
+  // center-wide settings (CenterSettings): every field answered, null when unset
+  const CENTER_BLANK = { instructions: null, addDirs: null, outputStyle: null, guardrailSchemas: null, openspecUrl: null, workerArgs: null, mcpServers: null, memory: null, projectMemory: null, mcp: null, mcpConnections: null, mcpSecrets: null, coordinator: null };
+  let centerSettings: Record<string, unknown> = { ...CENTER_BLANK };
   const approvals: Record<string, unknown>[] = [];
   // The web reaches the center through its GraphQL endpoint (`POST /graphql`; queries / mutations are JSON, subscriptions SSE
   // in graphql-yoga's "distinct connections" form). This stands in for the few operations the screens use in these tests.
@@ -148,6 +153,21 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       sessionSettings.set(name, { ...(sessionSettings.get(name) ?? {}), ...((v.settings ?? {}) as Record<string, unknown>) });
       return json({ updateSessionSettings: settingsOf(name) }), true;
     }
+    // the update merges like the center: guardrailSchemas by name (null removes one), "" / null removes openspecUrl and workerArgs
+    if (/updateCenterSettings\(/.test(q)) {
+      const input = (v.settings ?? {}) as Record<string, unknown>;
+      const next = { ...centerSettings };
+      for (const [k, val] of Object.entries(input)) {
+        if (k === "guardrailSchemas" && val && typeof val === "object") {
+          const merged = { ...((next.guardrailSchemas as Record<string, unknown> | null) ?? {}) };
+          for (const [n, d] of Object.entries(val as Record<string, unknown>)) (d === null ? delete merged[n] : (merged[n] = d));
+          next.guardrailSchemas = merged;
+        } else next[k] = val === "" ? null : val;
+      }
+      centerSettings = next;
+      return json({ updateCenterSettings: centerSettings }), true;
+    }
+    if (/centerSettings\s*\{/.test(q)) return json({ centerSettings }), true;
     if (/sessionSettings\(/.test(q)) return json({ sessionSettings: settingsOf(String(v.name)) }), true;
     if (/setServerMaxParallel\(/.test(q)) {
       const row = (tool("server_max_parallel") ?? []).find((x) => x.name === v.server) as { maxParallel: { setting: number | null; default: number; effective: number } } | undefined;
@@ -247,6 +267,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     pushSessionMessage: async (session, text, at) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
       for (const c of conns.filter((x) => kindOf.get(x) === "sessionMessage")) next(c, { sessionMessage: { session, text, at } });
+    },
+    setCenterSettings: (x) => {
+      centerSettings = { ...CENTER_BLANK, ...x };
     },
     logs: () => log,
     close,

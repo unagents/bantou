@@ -89,7 +89,8 @@ async function load() {
     baseline.value = snapshot(settings.value);
     remoteOnly.value = isRemoteOnly(settings.value);
     if (webMode) {
-      await refreshConnection();
+      // The center-wide settings (共通の設定 / OpenSpec) are the center's, read through GraphQL: the web reads them too.
+      await Promise.all([refreshConnection(), centerView.value ? loadCommon() : Promise.resolve()]);
       return;
     }
   } catch (e) {
