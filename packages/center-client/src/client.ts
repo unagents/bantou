@@ -27,8 +27,6 @@ export interface CenterClientOptions {
   env?: Record<string, string | undefined>;
   fetch?: typeof fetch;
   logger?: McpLogger;
-  /** Accept `center_set_settings` (decision 14). Default false. */
-  allowSettingsWrite?: boolean;
   /** Timings, for tests. */
   keepAliveMs?: number;
 }
@@ -110,8 +108,6 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
     settings,
     mcp,
     sessions,
-    allowSettingsWrite: opts.allowSettingsWrite ?? false,
-    noteSecrets: (s) => redactor.note(s),
   });
 
   // browsers' events: one internal subscription each, fanned out to every listener

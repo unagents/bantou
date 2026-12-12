@@ -283,7 +283,7 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
     assert.equal(g.remote.tokenSet, true);
   });
 
-  it("rpc: 許可リスト外の command と tool は 404、center_set_settings は拒否", async () => {
+  it("rpc: 許可リスト外の command と tool は 404、center_set_settings も 404（command に無い）", async () => {
     for (const cmd of ["nope", "constructor", "__proto__", "center_status", "center_regenerate_token", "center_local_ips", "session_output_start"]) {
       assert.equal((await rpc(cmd)).status, 404, cmd);
     }
@@ -293,7 +293,7 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
     }
     assert.equal(center.count("tools/call"), before);
     const s = await rpc("center_set_settings", { settings: { enabled: false, port: 7910, workspace: "~", token: "", remote: { url: "http://127.0.0.1:9/mcp", token: "other-token-0123456789" } } });
-    assert.equal(s.status, 403);
+    assert.equal(s.status, 404);
     noSecret(await s.text(), "set_settings");
     assert.match(readFileSync(settingsFile, "utf8"), /wire-center-token/); // 変わっていない
   });
