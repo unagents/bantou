@@ -66,4 +66,24 @@ test.describe("PC width main screen", () => {
     await tabs.getByRole("tab", { name: "共通の設定" }).click();
     await expect(page.getByTestId("center-tab-panel-status")).toBeHidden();
   });
+
+  test("add session: typing a folder creates the session with that folder", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    const sent: { url: string; body: string; status: number }[] = [];
+    page.on("requestfinished", async (r) => {
+      if (r.method() !== "POST") return;
+      const res = await r.response();
+      sent.push({ url: r.url(), body: r.postData() ?? "", status: res?.status() ?? 0 });
+    });
+    await page.goto("/");
+    await page.getByTestId("open-add-session").click();
+    await expect(page.getByTestId("add-dialog")).toBeVisible();
+    await page.getByTestId("add-name").fill("gamma");
+    await page.getByTestId("add-folder").fill("/work/gamma-dir");
+    await page.getByTestId("add-create").click();
+    await expect.poll(() => sent.filter((x) => x.body.includes("/work/gamma-dir")).length).toBeGreaterThan(0);
+    for (const x of sent.filter((x) => x.body.includes("/work/gamma-dir"))) expect(x.status, x.url).toBeLessThan(400);
+    await expect(page.getByTestId("add-action-error")).toHaveCount(0);
+    await expect(page.getByTestId("add-dialog")).toBeHidden();
+  });
 });

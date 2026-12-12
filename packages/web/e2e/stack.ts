@@ -109,12 +109,20 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
+    // add session: the new session is listed from now on (its path is what the screen sent)
+    else if (/createSession\(/.test(q)) {
+      const made = { name: String(v.name), state: "running" };
+      center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
+      return json({ createSession: sessionOf(made) }), true;
+    }
     else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: (tool("sessions_unreachable") as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
     else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;
     // before `servers {`: the serverMaxParallel query also has a `servers { ... }` field
     else if (/serverMaxParallel/.test(q)) return json({ serverMaxParallel: { brokerError: null, servers: [] } }), true;
     else if (/servers\s*\{/.test(q)) return json({ servers: (tool("server_list") ?? []).map((x) => ({ name: x.name, host: x.host ?? null, protocol: x.protocol ?? null, lastSeen: x.last_seen ?? null })) }), true;
     else if (/rcStatus/.test(q)) return json({ rcStatus: [] }), true;
+    // the add dialog's folder placeholder asks for the center's workspace
+    else if (/centerInfo\s*\{/.test(q)) return json({ centerInfo: { workspace: "/work" } }), true;
     else if (/agents\s*\{/.test(q)) return json({ agents: [] }), true;
     // The PC-width main screen also asks for the approvals ledger and the session's changes (none here).
     else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: [], approvals: [] }), true;
