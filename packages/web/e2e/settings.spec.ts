@@ -37,7 +37,9 @@ test.describe("settings (web mode, design decision 14: view only)", () => {
     stack.setSessions(["alpha"]);
     const seen = watch(page);
     await openSettings(page);
-    await expect(page.getByTestId("web-center-url")).toHaveValue(stack.center.url);
+    await expect(page.getByTestId("web-center-url")).toHaveCount(0);
+    await expect(page.getByTestId("web-center-target-note")).toHaveText("つなぐ先は起動時の config の file で決まる");
+    await expect(page.getByTestId("web-center-section")).not.toContainText(stack.center.url);
     await expect(page.getByTestId("web-center-token")).toHaveValue("設定済み");
     await expect(page.getByTestId("web-center-state")).toHaveText("接続中");
     const dom = await page.content();
@@ -74,9 +76,9 @@ test.describe("settings (web mode, design decision 14: view only)", () => {
 
   test("by default (view only) the inputs are disabled and nothing says 'fixed by env'", async ({ page }) => {
     await openSettings(page);
-    await expect(page.getByTestId("web-center-url")).toBeDisabled();
+    await expect(page.getByTestId("web-center-url")).toHaveCount(0);
+    await expect(page.getByTestId("web-center-target-note")).toBeVisible();
     await expect(page.getByTestId("web-center-token")).toBeDisabled();
-    await expect(page.getByTestId("web-center-url-env")).toHaveCount(0);
     await expect(page.getByTestId("web-center-token-env")).toHaveCount(0);
     await expect(page.getByTestId("web-center-note")).toBeVisible();
   });
@@ -140,14 +142,15 @@ base.describe("settings with CENTER_URL / CENTER_TOKEN set", () => {
   });
   base.afterAll(async () => pinned.close());
 
-  base("both items say 'env で固定' and the inputs stay disabled; the token is not shown", async ({ browser }) => {
+  base("the token says 'env で固定', the destination is not shown, and the inputs stay disabled; the token is not shown", async ({ browser }) => {
     const ctx = await browser.newContext({ baseURL: pinned.base, extraHTTPHeaders: pinned.headers });
     const page = await ctx.newPage();
     const seen = watch(page);
     await openSettings(page);
-    await expect(page.getByTestId("web-center-url-env")).toHaveText("env で固定");
+    // the destination is not shown at all on the web (only the note); the token item still says it is fixed
+    await expect(page.getByTestId("web-center-url")).toHaveCount(0);
+    await expect(page.getByTestId("web-center-section")).not.toContainText(pinned.center.url);
     await expect(page.getByTestId("web-center-token-env")).toHaveText("env で固定");
-    await expect(page.getByTestId("web-center-url")).toBeDisabled();
     await expect(page.getByTestId("web-center-token")).toBeDisabled();
     await expect(page.getByTestId("web-center-token")).toHaveValue("設定済み");
     await expect(page.getByTestId("web-center-state")).toHaveText("接続中");

@@ -2,7 +2,7 @@ import { test, expect } from "./fixtures";
 
 // PC width (1024px and up): the desktop's main screen (MainBoard + AppHeader) with the web's controls only.
 // Still to cover (next): add session (typed folder), approvals (approve / deny), re-login dialog, session settings save,
-// sleep / wake, changes panel, center dialog tabs, server max parallel, remote dialog.
+// sleep / wake, changes panel, server max parallel, attachment drop, remote dialog.
 
 // 1x1 transparent png.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
@@ -50,5 +50,20 @@ test.describe("PC width main screen", () => {
     await page.goto("/");
     await page.getByTestId("tab-server").click();
     await expect(page.getByTestId("server-cap-page")).toBeVisible();
+  });
+
+  test("the center dialog has 状態 / 共通の設定 / OpenSpec and not この PC の center", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/");
+    await page.getByTestId("open-center").click();
+    const tabs = page.getByTestId("center-tabs");
+    await expect(tabs).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "状態" })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "共通の設定" })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "OpenSpec" })).toBeVisible();
+    await expect(tabs.getByRole("tab", { name: "この PC の center" })).toHaveCount(0);
+    await expect(page.getByTestId("center-tab-panel-status")).toBeVisible();
+    await tabs.getByRole("tab", { name: "共通の設定" }).click();
+    await expect(page.getByTestId("center-tab-panel-status")).toBeHidden();
   });
 });

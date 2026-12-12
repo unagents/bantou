@@ -488,21 +488,10 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
 <template>
   <UModal v-model:open="open" :title="centerView ? 'center' : '接続'" :description="centerView ? 'center の状態と設定' : webMode ? '接続先 center（表示のみ）' : !sidecarVisible ? '接続先 center の設定' : 'この PC の center の起動と、server の center への接続'" :ui="{ content: 'max-w-3xl' }">
     <template #body>
-      <div v-if="settings && webMode" class="flex flex-col gap-4" data-testid="settings-dialog">
+      <div v-if="settings && webMode && !centerView" class="flex flex-col gap-4" data-testid="settings-dialog">
         <section class="flex flex-col gap-3" data-testid="web-center-section">
           <span class="text-sm font-semibold">接続先 center</span>
-          <UFormField label="url">
-            <div class="flex items-center gap-2">
-              <UInput
-                :model-value="settings.remote?.url ?? ''"
-                placeholder="未設定"
-                disabled
-                class="flex-1 font-mono"
-                data-testid="web-center-url"
-              />
-              <UBadge v-if="settings.envLocks?.remoteUrl" color="neutral" variant="subtle" label="env で固定" data-testid="web-center-url-env" />
-            </div>
-          </UFormField>
+          <p class="text-cork-muted text-sm" data-testid="web-center-target-note">つなぐ先は起動時の config の file で決まる</p>
           <UFormField label="token">
             <div class="flex items-center gap-2">
               <UInput

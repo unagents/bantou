@@ -2,8 +2,11 @@
 export interface WebHealth {
   status: "ok" | "no-target" | "unreachable";
   connected: boolean;
+  source?: "remote" | "sidecar";
+  /** Why it is not connected, as a kind (the backend never sends the destination). */
+  kind?: "no-target" | "refused" | "timeout" | "dns" | "host-unreachable" | "auth" | "error";
+  /** A fixed sentence for `kind`. */
   reason?: string;
-  host?: string;
 }
 
 /** Read the backend's view of the center; null when the backend itself does not answer. */
