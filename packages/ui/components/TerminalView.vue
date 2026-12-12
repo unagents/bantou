@@ -24,6 +24,8 @@ import { terminalAutoRepliesOf } from "../../protocol/src/terminal-auto-reply";
 import type { CenterAuthState } from "../types";
 
 const props = defineProps<{
+  /** The name is already shown above (the web phone page's session bar): leave it out of this header. */
+  hideName?: boolean;
   session: string;
   /** The claude's auth state as the center reports it (null / `ok`: nothing to show). */
   auth?: CenterAuthState | null;
@@ -315,7 +317,7 @@ const link = computed(() => status[props.session]);
   <div ref="pane" class="flex h-full max-h-full min-h-0 flex-col overflow-hidden" role="region" :aria-label="`${session} のターミナル`" data-testid="terminal-pane">
     <div class="bg-cork-elevated border-cork-border flex items-center gap-2 border-b px-3 py-1.5 text-xs">
       <UIcon name="i-lucide-square-terminal" class="text-cork-accent size-4" />
-      <span class="font-display truncate font-semibold">{{ session }}</span>
+      <span v-if="!hideName" class="font-display truncate font-semibold">{{ session }}</span>
       <UBadge
         v-if="link === 'retrying'"
         color="warning"

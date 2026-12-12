@@ -16,10 +16,18 @@ onMounted(() => (stopDenied = onAccessDenied((d) => (denied.value = d))));
 onBeforeUnmount(() => stopDenied?.());
 
 const settingsOpen = ref(false);
+// The PC width's dialogs, opened from the header: add session, approvals (with the waiting count), the center's screen.
+const addOpen = ref(false);
+const approvalOpen = ref(false);
+const centerOpen = ref(false);
+const approvals = useApprovals();
+let stopApprovals: (() => void) | undefined;
+onMounted(() => (stopApprovals = approvals.start()));
+onBeforeUnmount(() => stopApprovals?.());
 
 const board = useBoard();
 const { centerList, activityCounts } = board;
-const { sideRows, activityFilter, toggleFilter } = useSessionBoard(board);
+const { sideRows, activityFilter, toggleFilter, addSessionDisabledReason, onSessionCreated } = useSessionBoard(board);
 
 onMounted(() => void board.refresh());
 
@@ -42,8 +50,36 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
 <template>
   <WebBoard v-if="wide" />
   <div v-else class="bg-default text-default flex h-dvh flex-col overflow-hidden">
-    <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget" settings @settings="settingsOpen = true" />
+    <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget" settings @settings="settingsOpen = true">
+      <UButton
+        size="md"
+        variant="ghost"
+        color="neutral"
+        icon="i-lucide-user-plus"
+        aria-label="セッション追加"
+        :disabled="!!addSessionDisabledReason"
+        :title="addSessionDisabledReason ?? undefined"
+        data-testid="open-add-session"
+        @click="addOpen = true"
+      />
+      <UButton
+        size="md"
+        variant="ghost"
+        :color="approvals.pending.value.length ? 'warning' : 'neutral'"
+        icon="i-lucide-bell"
+        :aria-label="`承認 ${approvals.pending.value.length}`"
+        data-testid="open-approvals"
+        :data-count="approvals.pending.value.length"
+        @click="approvalOpen = true"
+      >
+        <span v-if="approvals.pending.value.length" class="text-xs tabular-nums" data-testid="open-approvals-count">{{ approvals.pending.value.length }}</span>
+      </UButton>
+      <UButton size="md" variant="ghost" color="neutral" icon="i-lucide-server" aria-label="center" data-testid="open-center" @click="centerOpen = true" />
+    </WebHeader>
     <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />
+    <SettingsDialog v-if="centerOpen" v-model:open="centerOpen" view="center" />
+    <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
+    <AddSessionDialog v-if="addOpen" v-model:open="addOpen" :existing="centerList.sessions.map((s) => s.name)" @done="onSessionCreated" />
     <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="web-tabs">
       <button
         v-for="t in ([['session', 'session'], ['server', 'server・cap']] as const)"

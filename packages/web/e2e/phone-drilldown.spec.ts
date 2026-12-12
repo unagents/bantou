@@ -1,0 +1,178 @@
+import type { Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
+
+// Phone width (below 1024px): the drill-down (list → one session's terminal → back). Every operation of the PC width
+// (pc-board.spec.ts) is started from the screen and followed to its result, at 360px and 390px wide.
+
+// 1x1 transparent png.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+
+/** The page does not scroll sideways (nothing wider than the screen). */
+async function noSideScroll(page: Page) {
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+}
+
+for (const width of [360, 390]) {
+  test.describe(`phone ${width}px drill-down`, () => {
+    test.use({ viewport: { width, height: 780 } });
+
+    test("list: entrances to add / approvals / center / server・cap; no center update / 接続 / app update", async ({ page, stack }) => {
+      stack.setSessions(["alpha", "beta"]);
+      await page.goto("/");
+      await expect(page.getByTestId("side-row")).toHaveCount(2);
+      for (const id of ["open-add-session", "open-approvals", "open-center", "tab-server"]) await expect(page.getByTestId(id)).toBeVisible();
+      await expect(page.getByTestId("open-center-update")).toHaveCount(0);
+      await expect(page.getByTestId("updater-control")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "接続", exact: true })).toHaveCount(0);
+      await expect(page.getByTestId("pane-row")).toHaveCount(0);
+      await noSideScroll(page);
+    });
+
+    test("a row opens the terminal page; the name shows once; back returns to the list", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      await page.goto("/");
+      await page.locator('[data-testid="side-row"][data-name="alpha"]').getByTestId("side-link").click();
+      await expect(page).toHaveURL(/\/s\/alpha$/);
+      await expect(page.getByTestId("session-bar-name")).toHaveText("alpha");
+      await expect(page.getByText("alpha", { exact: true }).filter({ visible: true })).toHaveCount(1);
+      for (const id of ["web-back", "session-remote-open", "phone-changes-open", "session-settings-open", "session-sleep", "terminal-attach"]) await expect(page.getByTestId(id).first()).toBeVisible();
+      await noSideScroll(page);
+      // the session bar and the tools row: nothing overlaps
+      const boxes = await page.locator('[data-testid="phone-session-top"] a, [data-testid="session-remote-open"], [data-testid="phone-session-tools"] button').evaluateAll((els) =>
+        els.map((e) => e.getBoundingClientRect()).map((r) => ({ l: r.left, r: r.right, t: r.top, b: r.bottom })),
+      );
+      for (const b of boxes) expect(b.r).toBeLessThanOrEqual(width);
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i]!, c = boxes[j]!;
+          expect(a.r <= c.l + 0.5 || c.r <= a.l + 0.5 || a.b <= c.t + 0.5 || c.b <= a.t + 0.5).toBe(true);
+        }
+      await page.getByTestId("web-back").click();
+      await expect(page.getByTestId("session-list-page")).toBeVisible();
+    });
+
+    test("add session: typing a folder creates the session", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      await page.goto("/");
+      await page.getByTestId("open-add-session").click();
+      await expect(page.getByTestId("add-dialog")).toBeVisible();
+      await noSideScroll(page);
+      await page.getByTestId("add-name").fill("gamma");
+      await page.getByTestId("add-folder").fill("/work/gamma-dir");
+      await page.getByTestId("add-create").click();
+      await expect.poll(() => stack.mutations.filter((m) => m.name === "createSession").map((m) => m.variables.name)).toEqual(["gamma"]);
+      await expect(page.getByTestId("add-dialog")).toBeHidden();
+    });
+
+    test("approvals: the count shows; one is approved and one is rejected", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      stack.approvalAsk({ id: "ap-1", session: "alpha", question: "merge してよいか", options: ["merge する"] });
+      stack.approvalAsk({ id: "ap-2", session: "alpha", question: "publish してよいか", options: ["publish する"] });
+      await page.goto("/");
+      const open = page.getByTestId("open-approvals");
+      await expect(open).toHaveAttribute("data-count", "2");
+      await open.click();
+      const dialog = page.getByTestId("approval-dialog");
+      await expect(dialog).toBeVisible();
+      await noSideScroll(page);
+      await dialog.locator('[data-testid="approval-item"][data-id="ap-1"]').first().getByTestId("approval-option").click();
+      await expect.poll(() => stack.mutations.filter((m) => m.name === "resolveApproval")).toEqual([{ name: "resolveApproval", variables: { id: "ap-1", option: "merge する" } }]);
+      await dialog.locator('[data-testid="approval-item"][data-id="ap-2"]').first().getByTestId("approval-reject").click();
+      await expect.poll(() => stack.mutations.filter((m) => m.name === "rejectApproval")).toEqual([{ name: "rejectApproval", variables: { id: "ap-2" } }]);
+    });
+
+    test("center: 状態 / 共通の設定 / OpenSpec, and a server's max parallel is changed", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      stack.center.tools.set("server_max_parallel", [{ name: "srv-a", connected: true, supported: true, version: "2.4.0", maxParallel: { setting: null, default: 2, effective: 2 } }]);
+      await page.goto("/");
+      await page.getByTestId("open-center").click();
+      const tabs = page.getByTestId("center-tabs");
+      for (const t of ["状態", "共通の設定", "OpenSpec"]) await expect(tabs.getByRole("tab", { name: t })).toBeVisible();
+      await expect(page.getByText("この PC の center")).toHaveCount(0);
+      await expect(page.getByTestId("center-conn-url")).toHaveCount(0);
+      await noSideScroll(page);
+      const row = page.getByTestId("server-max-parallel-row").first();
+      await row.locator('input[data-testid="server-max-parallel-input"], [data-testid="server-max-parallel-input"] input').first().fill("3");
+      await row.getByTestId("server-max-parallel-save").click();
+      await expect.poll(() => stack.mutations.filter((m) => m.name === "setServerMaxParallel")).toEqual([{ name: "setServerMaxParallel", variables: { server: "srv-a", maxParallel: 3 } }]);
+      for (const t of ["共通の設定", "OpenSpec"]) {
+        await tabs.getByRole("tab", { name: t }).click();
+        await noSideScroll(page);
+      }
+    });
+
+    test("server・cap tab shows the cards", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      await page.goto("/");
+      await page.getByTestId("tab-server").click();
+      await expect(page.getByTestId("server-cap-page")).toBeVisible();
+      await noSideScroll(page);
+    });
+
+    test("terminal: typing reaches the session; a picked file is uploaded", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      await page.goto("/s/alpha");
+      await page.locator(".xterm").first().click();
+      await page.keyboard.type("hi");
+      await expect.poll(() => stack.inputs.filter((i) => i.session === "alpha").map((i) => i.data).join("")).toContain("hi");
+      const upload = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions/alpha/attachments");
+      const chooser = page.waitForEvent("filechooser");
+      await page.getByTestId("terminal-attach").click();
+      await (await chooser).setFiles({ name: "a.png", mimeType: "image/png", buffer: PNG });
+      expect((await upload).headers()["content-type"]).toBe("image/png");
+    });
+
+    test("remote: the bar's remote opens the remote dialog", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      await page.goto("/s/alpha");
+      await page.getByTestId("session-remote-open").first().click();
+      await expect(page.getByTestId("remote-dialog-body")).toBeVisible();
+      await noSideScroll(page);
+    });
+
+    test("changes: the session's changes open full screen", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      stack.center.tools.set("session_changes", [{ name: "add-login", title: "ログインを足す", status: "in-progress" }]);
+      await page.goto("/s/alpha");
+      await page.getByTestId("phone-changes-open").click();
+      const panel = page.getByTestId("phone-changes-dialog").getByTestId("changes-panel");
+      await expect(panel.getByTestId("changes-item-name")).toHaveText("add-login");
+      await noSideScroll(page);
+    });
+
+    test("session settings: one field is changed and saved", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      await page.goto("/s/alpha");
+      await page.getByTestId("session-settings-open").click();
+      const field = page.getByTestId("settings-instructions");
+      await expect(field).toBeVisible();
+      await noSideScroll(page);
+      await field.locator("textarea").or(field.and(page.locator("textarea"))).first().fill("phone の指示");
+      await page.getByTestId("settings-save").click();
+      await expect
+        .poll(() => stack.mutations.filter((m) => m.name === "updateSessionSettings").map((m) => [m.variables.name, (m.variables.settings as { instructions?: unknown }).instructions]))
+        .toEqual([["alpha", "phone の指示"]]);
+    });
+
+    test("sleep asks first (background unknown), then sleeps", async ({ page, stack }) => {
+      stack.center.tools.set("session_list", [{ name: "beta", state: "connected", backgroundKnown: false }]);
+      await page.goto("/s/beta");
+      await page.getByTestId("session-sleep").click();
+      await page.getByTestId("sleep-confirm-continue").click();
+      await expect.poll(() => stack.mutations.filter((m) => m.name === "sleepSession")).toEqual([{ name: "sleepSession", variables: { name: "beta", ack: true } }]);
+    });
+
+    test("re-login: the URL shows and the code is sent", async ({ page, stack }) => {
+      stack.center.tools.set("session_list", [{ name: "alpha", state: "running", auth: "login_required" }]);
+      await page.goto("/s/alpha");
+      await page.getByTestId("phone-relogin-open").click();
+      await expect(page.getByTestId("login-dialog")).toBeVisible();
+      await noSideScroll(page);
+      await page.getByTestId("login-start").click();
+      await expect(page.getByTestId("login-url")).toHaveText("https://login.example.test/oauth?code=e2e");
+      await page.getByTestId("login-code").fill("abc123#xyz");
+      await page.getByTestId("login-send").click();
+      await expect.poll(() => stack.mutations.filter((m) => m.name === "submitSessionLoginCode")).toEqual([{ name: "submitSessionLoginCode", variables: { name: "alpha", code: "abc123#xyz" } }]);
+    });
+  });
+}
