@@ -19,6 +19,19 @@ const release = (page: Page, session: string) =>
   page.evaluate((name) => (window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__.releaseSessionChanges(name), session);
 
 const items = (page: Page) => page.getByTestId("changes-item");
+const dialog = (page: Page) => page.getByRole("dialog");
+/** The changes are in a dialog opened from the session bar's "Changes" button (the main screen has two columns). */
+const openChanges = async (page: Page) => {
+  await page.getByTestId("session-bar").getByTestId("session-changes-open").click();
+  await expect(dialog(page)).toBeVisible();
+  // wait for the opening animation (a scaled dialog would give scaled sizes)
+  await expect.poll(() => dialog(page).evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+};
+/** The dialog is modal: close it (Esc) before picking another session in the list. */
+const closeChanges = async (page: Page) => {
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+};
 const loading = (page: Page) => page.getByTestId("changes-loading");
 const first = "agent-messenger";
 const second = "careery";
@@ -37,13 +50,16 @@ test.describe("fetching changes by selection", () => {
 
   test("automatically loads the first session, then clears its changes while loading the next session", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect(sideRow(page, first)).toHaveAttribute("aria-current", "true");
     await expect.poll(() => requests(page)).toEqual([first]);
     await expect(loading(page)).toBeVisible();
     await release(page, first);
     await expect(items(page)).toHaveText(["z-first-change", "a-another-change"]);
 
+    await closeChanges(page);
     await pickSession(page, second);
+    await openChanges(page);
     await expect.poll(() => requests(page)).toEqual([first, second]);
     await expect(loading(page)).toBeVisible();
     await expect(items(page)).toHaveCount(0);
@@ -77,12 +93,15 @@ test.describe("empty and failed change responses", () => {
 
   test("shows empty and error states after their requests finish", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect.poll(() => requests(page)).toEqual([first]);
     await expect(loading(page)).toBeVisible();
     await release(page, first);
     await expect(page.getByTestId("changes-empty")).toBeVisible();
 
+    await closeChanges(page);
     await pickSession(page, second);
+    await openChanges(page);
     await expect.poll(() => requests(page)).toEqual([first, second]);
     await expect(loading(page)).toBeVisible();
     await expect(page.getByTestId("changes-empty")).toHaveCount(0);
@@ -109,8 +128,11 @@ for (const stale of [
 
     test("keeps the current changes when the previous request responds last", async ({ page }) => {
       await page.goto("/");
+      await openChanges(page);
       await expect.poll(() => requests(page)).toEqual([first]);
+      await closeChanges(page);
       await pickSession(page, second);
+      await openChanges(page);
       await expect(items(page)).toHaveText(["current-change"]);
       await release(page, first);
       await expect.poll(() => responses(page)).toEqual([second, first]);
@@ -127,6 +149,7 @@ test.describe("change tiles", () => {
 
   test("render as rounded tiles with a gap and a single-line name (no request title: one tier)", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(2);
     const a = items(page).nth(0);
     const b = items(page).nth(1);
@@ -151,6 +174,7 @@ test.describe("change tiles with a request title", () => {
 
   test("show the title above a smaller change name; a tile without one keeps a single tier", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(2);
     const a = items(page).nth(0);
     await expect(a.getByTestId("changes-item-title")).toHaveText("依頼のタイトル（上段）");
@@ -172,6 +196,7 @@ test.describe("a center older than the title field", () => {
 
   test("still lists the changes (the title query is rejected, the names-only query answers)", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveText(["tile-one", "tile-two"]);
     await expect(page.getByTestId("changes-error")).toHaveCount(0);
   });
@@ -213,6 +238,7 @@ test.describe("status badges", () => {
 
   test("show the four values as they are, each in its own colour; no status or an unknown one shows no badge", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(6);
     const values = ["todo", "plan", "doing", "done"];
     const colours: string[] = [];
@@ -229,7 +255,7 @@ test.describe("status badges", () => {
   });
 });
 
-test.describe("status badge with a long title in the narrow changes column", () => {
+test.describe("status badge with a long title in the changes dialog", () => {
   const long = "とても長い依頼のタイトル".repeat(8);
   test.use({
     seed: {
@@ -247,6 +273,7 @@ test.describe("status badge with a long title in the narrow changes column", () 
 
   test("the title is truncated and the badge keeps its full, fixed width inside the tile", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(2);
     const tile = (await items(page).nth(0).boundingBox())!;
     const b = (await badge(page, 0).boundingBox())!;
@@ -276,11 +303,17 @@ test.describe("refresh while the list is shown", () => {
   test("status, title, added and removed changes appear after 15 s, without loading and without moving the scroll", async ({ page }) => {
     await page.clock.install();
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(40);
     await expect(badge(page, 0)).toHaveText("todo");
     expect(await requests(page)).toEqual([first]);
 
-    const list = page.getByTestId("changes-panel").locator(".overflow-y-auto");
+    // in the dialog, the element that scrolls the list
+    await dialog(page).evaluate((root) => {
+      const scroller = [root, ...root.querySelectorAll("*")].reverse().find((el) => el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY));
+      scroller?.setAttribute("data-e2e-scroller", "");
+    });
+    const list = dialog(page).locator("[data-e2e-scroller]");
     await list.evaluate((el) => { el.scrollTop = 200; });
     const scrolled = await list.evaluate((el) => el.scrollTop);
     expect(scrolled).toBeGreaterThan(0);
@@ -308,6 +341,7 @@ test.describe("refresh while the list is shown", () => {
   test("a hidden window is not refreshed; it is refreshed at once when visible again", async ({ page }) => {
     await page.clock.install();
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(40);
     await setWindowVisible(page, false);
     await setChanges(page, first, { names: ["only-change"], statuses: { "only-change": "done" } });
@@ -322,6 +356,7 @@ test.describe("refresh while the list is shown", () => {
   test("a failed refresh keeps the shown list; the next one replaces it", async ({ page }) => {
     await page.clock.install();
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(40);
     await setChanges(page, first, { error: "openspec unavailable" });
     await page.clock.fastForward(REFRESH_MS + 1_000);
@@ -346,6 +381,7 @@ test.describe("a center older than the status field", () => {
 
   test("still lists the changes with their titles and no badges (the status query is rejected, the one without status answers)", async ({ page }) => {
     await page.goto("/");
+    await openChanges(page);
     await expect(items(page)).toHaveCount(2);
     await expect(items(page).nth(0).getByTestId("changes-item-title")).toHaveText("依頼");
     await expect(page.getByTestId("changes-item-status")).toHaveCount(0);
