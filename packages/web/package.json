@@ -14,7 +14,8 @@
   },
   "files": [
     "bin",
-    ".output"
+    ".output",
+    "!.output/**/*.map"
   ],
   "scripts": {
     "build": "nuxt build",
