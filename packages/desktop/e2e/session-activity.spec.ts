@@ -95,7 +95,7 @@ test.describe("session activity", () => {
     await act(page);
     await expect(mark(page, "stroke-board")).toHaveAttribute("data-activity", "needs-input");
     await expect(mark(page, "agent-messenger")).toHaveCount(0);
-    await expect(count(page, "needs-input")).toHaveAttribute("data-count", "2");
+    await expect(count(page, "needs-input")).toHaveAttribute("data-count", "1");
     await expect(count(page, "progress")).toHaveAttribute("data-count", "0");
     await setActivity(page, "stroke-board", "unknown");
     await act(page);
@@ -257,6 +257,7 @@ test.describe("session activity", () => {
     await pickSession(page, "stroke-board");
     await setActivity(page, "stroke-board", "working");
     await setActivity(page, "agent-messenger", "idle");
+    await setActivity(page, "careery", "needs-input");
     await setRemote(page, "agent-messenger", { running: 1, waitingReply: 0 });
     await act(page);
     await expect(mark(page, "careery")).toBeVisible();
@@ -298,7 +299,7 @@ test.describe("session activity: the state cannot be read", () => {
     await expect(mark(page, "stroke-board").locator("[aria-hidden]")).not.toHaveClass(/text-(error|warning)/);
     await expect(count(page, "idle")).toHaveAttribute("data-count", "1");
     await expect(count(page, "progress")).toHaveAttribute("data-count", "0");
-    await expect(count(page, "needs-input")).toHaveAttribute("data-count", "1");
+    await expect(count(page, "needs-input")).toHaveAttribute("data-count", "0");
     // an older center without the field, a stopped / sleeping session: nothing
     await setActivity(page, "stroke-board", null);
     await act(page);
