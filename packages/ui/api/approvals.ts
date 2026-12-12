@@ -26,11 +26,14 @@ export const revokeApproval = async (id: string): Promise<Approval> =>
   (await graphql.request<{ revokeApproval: Approval }>(M_REVOKE_APPROVAL, { id })).revokeApproval;
 
 /**
- * Whether this client can ever resolve: only the desktop (the host app calls the center with its own key). The web relay does not
- * let the mutations through, so the web screen is read-only. Whether the key is of the `mcp` kind the center says
+ * Whether this client can ever resolve: the desktop (the host app calls the center with its own key) and the web, whose backend
+ * lets the approval mutations through (`WEB_ALLOWED_MUTATIONS`; its transport says so with `resolvesApprovals`). Whether the key is of the `mcp` kind the center says
  * (`centerInfo.clientKind`, `clientKind()` below); an older center that does not say it is found out from `FORBIDDEN` on a press.
  */
-export const approvalsCanResolve = (): boolean => !!(getTransport() as { graphqlHost?: unknown }).graphqlHost;
+export const approvalsCanResolve = (): boolean => {
+  const t = getTransport() as { graphqlHost?: unknown; resolvesApprovals?: boolean };
+  return !!t.graphqlHost || t.resolvesApprovals === true;
+};
 
 /** The kind of the key this client calls the center with (`centerInfo.clientKind`: desktop / mcp). null: the center does not say (an older one, or no identity). */
 export async function clientKind(): Promise<"desktop" | "mcp" | null> {

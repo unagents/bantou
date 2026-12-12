@@ -26,6 +26,8 @@ export interface Transport {
   listen<T>(event: string, handler: (payload: T) => void): Promise<UnlistenFn>;
   /** The GraphQL endpoint. Web: the backend's `POST /api/graphql` (it adds the center's token; the browser holds none). */
   graphqlTarget(): Promise<GraphqlTarget>;
+  /** The approval screen may resolve (the backend lets `resolveApproval` / `rejectApproval` / `revokeApproval` through). */
+  resolvesApprovals?: boolean;
 }
 
 /** A failed command. `String(e)` is the backend's message alone, like the string a Tauri `invoke` rejects with. */
@@ -296,6 +298,6 @@ async function listen<T>(event: string, handler: (payload: T) => void): Promise<
 
 export const GRAPHQL_PATH = "/api/graphql";
 
-const httpTransport: Transport = { invoke, listen, graphqlTarget: async () => ({ url: GRAPHQL_PATH }) };
+const httpTransport: Transport = { invoke, listen, graphqlTarget: async () => ({ url: GRAPHQL_PATH }), resolvesApprovals: true };
 
 export const getTransport = (): Transport => httpTransport;

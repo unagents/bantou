@@ -1,8 +1,6 @@
 import { test, expect } from "./fixtures";
 
 // PC width (1024px and up): the desktop's main screen (MainBoard + AppHeader) with the web's controls only.
-// Still to cover (next): approvals (approve / deny), re-login dialog, session settings save,
-// sleep / wake, server max parallel, attachment drop.
 
 // 1x1 transparent png.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
@@ -104,5 +102,25 @@ test.describe("PC width main screen", () => {
     await page.getByTestId("session-remote-open").first().click();
     await expect(page.getByTestId("remote-dialog-body")).toBeVisible();
     await expect(page.getByRole("dialog")).toContainText("alpha の remote");
+  });
+  test("approvals: the header shows the waiting count; one is approved and one is rejected from the dialog", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    stack.approvalAsk({ id: "ap-1", session: "alpha", question: "merge してよいか", options: ["merge する"] });
+    stack.approvalAsk({ id: "ap-2", session: "alpha", question: "publish してよいか", options: ["publish する"] });
+    await page.goto("/");
+    const open = page.getByTestId("open-approvals");
+    await expect(open).toHaveAttribute("data-count", "2");
+    await open.click();
+    const dialog = page.getByTestId("approval-dialog");
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId("approval-readonly-banner")).toHaveCount(0);
+    const first = dialog.locator('[data-testid="approval-item"][data-id="ap-1"]').first();
+    await first.getByTestId("approval-option").click();
+    await expect.poll(() => stack.mutations.filter((m) => m.name === "resolveApproval")).toEqual([{ name: "resolveApproval", variables: { id: "ap-1", option: "merge する" } }]);
+    const second = dialog.locator('[data-testid="approval-item"][data-id="ap-2"]').first();
+    await second.getByTestId("approval-reject").click();
+    await expect.poll(() => stack.mutations.filter((m) => m.name === "rejectApproval")).toEqual([{ name: "rejectApproval", variables: { id: "ap-2" } }]);
+    await expect(page.getByTestId("approval-error")).toHaveCount(0);
+    await expect(dialog.locator('[data-testid="approval-item"][data-id="ap-2"]').first().getByTestId("approval-status")).toContainText(/却下/);
   });
 });

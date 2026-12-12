@@ -40,6 +40,10 @@ export interface Stack {
   /** What the fake center received on `/sessions/<n>/input` (decoded) and `/resize`. */
   inputs: { session: string; data: string }[];
   resizes: { session: string; cols: number; rows: number }[];
+  /** Every mutation the fake center received through `/graphql` (the first field's name and the variables), in order. */
+  mutations: { name: string; variables: Record<string, unknown> }[];
+  /** Put a waiting question (`asked`) in the approval ledger. */
+  approvalAsk(a: { id: string; session: string; question: string; options: string[] }): void;
   /** Push a `sessions` event from the center to the web backend. */
   pushSessionsEvent(reason: string, name: string): Promise<void>;
   /** Push a `session-message` event (a session's last response of a turn) from the center to the web backend. */
@@ -63,6 +67,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const streams = new Map<string, ServerResponse[]>();
   const inputs: Stack["inputs"] = [];
   const resizes: Stack["resizes"] = [];
+  const mutations: Stack["mutations"] = [];
+  const approvals: Record<string, unknown>[] = [];
   // The web reaches the center through its GraphQL endpoint (`POST /graphql`; queries / mutations are JSON, subscriptions SSE
   // in graphql-yoga's "distinct connections" form). This stands in for the few operations the screens use in these tests.
   const sse = (res: ServerResponse) => {
@@ -107,6 +113,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       }
       return true;
     }
+    const m = /^\s*mutation\b[^{]*\{\s*(\w+)/.exec(q);
+    if (m) mutations.push({ name: m[1]!, variables: v });
+    if (/resolveApproval\(|rejectApproval\(/.test(q)) {
+      const name = /resolveApproval\(/.test(q) ? "resolveApproval" : "rejectApproval";
+      const a = approvals.find((x) => x.id === v.id);
+      if (!a) return json({ [name]: null }), true;
+      Object.assign(a, name === "resolveApproval" ? { status: "approved", option: String(v.option) } : { status: "rejected" }, { resolvedAt: new Date().toISOString(), resolvedBy: { kind: "desktop", id: "web" } });
+      return json({ [name]: a }), true;
+    }
     if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
     // add session: the new session is listed from now on (its path is what the screen sent)
@@ -122,10 +137,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     else if (/servers\s*\{/.test(q)) return json({ servers: (tool("server_list") ?? []).map((x) => ({ name: x.name, host: x.host ?? null, protocol: x.protocol ?? null, lastSeen: x.last_seen ?? null })) }), true;
     else if (/rcStatus/.test(q)) return json({ rcStatus: [] }), true;
     // the add dialog's folder placeholder asks for the center's workspace
+    else if (/centerInfo\s*\{\s*clientKind/.test(q)) return json({ centerInfo: { clientKind: "desktop" } }), true;
     else if (/centerInfo\s*\{/.test(q)) return json({ centerInfo: { workspace: "/work" } }), true;
     else if (/agents\s*\{/.test(q)) return json({ agents: [] }), true;
     // The PC-width main screen also asks for the approvals ledger and the session's changes (none here).
-    else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: [], approvals: [] }), true;
+    else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: approvals.filter((a) => a.status === "asked"), approvals }), true;
     else if (/sessionChanges/.test(q)) return json({ sessionChanges: (tool("session_changes") ?? []).map((c) => ({ title: null, status: null, ...c })) }), true;
     return json({ terminalInput: true, terminalResize: true }), true;
   };
@@ -180,6 +196,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     setSessions: (names, locked = []) => center.tools.set("session_list", names.map((name) => ({ name, state: "running", ...(locked.includes(name) ? { inputLocked: true } : {}) }))),
     inputs,
     resizes,
+    mutations,
+    approvalAsk: (a) => {
+      approvals.push({ operation: "merge", target: {}, digest: `sha256-${a.id}`, status: "asked", askedAt: new Date().toISOString(), option: null, resolvedBy: null, resolvedAt: null, revokedBy: null, revokedAt: null, withdrawnAt: null, ackedAt: null, declineReason: null, sessionGoneAt: null, ...a });
+    },
     pushOutput: (session, text) => {
       const list = history.get(session) ?? [];
       const chunk = { id: (list.at(-1)?.id ?? 0) + 1, b64: Buffer.from(text, "utf8").toString("base64") };
