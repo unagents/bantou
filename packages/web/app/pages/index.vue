@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import { useMediaQuery } from "@vueuse/core";
 import { fetchHealth, type WebHealth } from "~/utils/health";
 import { isAccessDenied, onAccessDenied } from "~/tauri/session-watch";
 
 // Phone screen, level 1: the center's session list (design 7.1). The selection / filter state is the shared
 // composable the desktop's 3 columns use; only the layout is the web's own. A row leads to the session's page (`/s/:name`).
 // The tab "server / cap" shows the servers and the caps' state as cards.
+// PC width shows the desktop's 2 columns (WebBoard); below it, the phone's drill-down list.
+const wide = useMediaQuery("(min-width: 1024px)");
 const tab = ref<"session" | "server">("session");
 // Reloading did not bring the session back (a 403 a login cannot fix): say so instead of looping.
 const denied = ref(isAccessDenied());
@@ -37,7 +40,8 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
 </script>
 
 <template>
-  <div class="bg-default text-default flex h-dvh flex-col overflow-hidden">
+  <WebBoard v-if="wide" />
+  <div v-else class="bg-default text-default flex h-dvh flex-col overflow-hidden">
     <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget" settings @settings="settingsOpen = true" />
     <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />
     <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="web-tabs">

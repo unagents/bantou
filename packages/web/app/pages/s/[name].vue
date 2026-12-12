@@ -1,6 +1,9 @@
 <script setup lang="ts">
 // Phone screen, level 2: one session's terminal (design 7.1). The shared TerminalView as it is: the special-key row, the
 // input box and the width handling come with 6a / 6b.
+// At PC width the URL opens the main screen with this session picked.
+import { useMediaQuery } from "@vueuse/core";
+const wide = useMediaQuery("(min-width: 1024px)");
 const route = useRoute();
 const name = computed(() => String(route.params.name ?? ""));
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
@@ -15,7 +18,8 @@ const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 </script>
 
 <template>
-  <div class="bg-default text-default flex h-dvh flex-col overflow-hidden">
+  <WebBoard v-if="wide" :select="name" />
+  <div v-else class="bg-default text-default flex h-dvh flex-col overflow-hidden">
     <WebHeader :title="name" back="/" />
     <SessionBar
       :name="name"

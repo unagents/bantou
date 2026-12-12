@@ -4,6 +4,10 @@
 // connection). The header is the caller's (slot `header`): each app shows its own controls and is handed what they need.
 import { useElementSize } from "@vueuse/core";
 
+const props = defineProps<{
+  /** A session to show picked (web: the URL `/s/<name>` opened at PC width). Unset: the board picks as usual. */
+  select?: string | null;
+}>();
 const emit = defineEmits<{
   /** The center this screen talks to may have changed: the connection came up or went, or a dialog that can change it closed. */
   centerMayChange: [];
@@ -33,6 +37,14 @@ const {
   sleep,
   openSession,
 } = useSessionBoard(board);
+// Pick the asked-for session once the list has it (the URL may be opened before the first refresh).
+watch(
+  () => [props.select, sessions.value.some((g) => g.name === props.select)] as const,
+  ([n, known]) => {
+    if (n && known && selectedName.value !== n) openSession(n);
+  },
+  { immediate: true },
+);
 // Sleeping a session whose background work cannot be counted needs the user's go-ahead.
 const sleepAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
 const sleepAskOpen = computed({ get: () => sleepAsk.value !== null, set: (v) => { if (!v) sleepAsk.value = null; } });
