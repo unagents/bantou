@@ -8,7 +8,6 @@ Resume notes for the session developing bantou (compact / session switch).
 - Installed on this Mac via Homebrew: `/opt/homebrew/bin/brew` (NOT `/usr/local/bin/brew`, Intel), tap `agent-hand/bantou`, `brew upgrade --cask bantou`.
 - bantou is running on the workspace `~/valut/20_Project/99_Progress` and is registered on the 202 broker as `bantou-core` (found by messenger's own discovery order).
 - This dev session is registered to bantou as session `bantou` (messenger `set_name bantou`; name is lost on `/mcp` reconnect or restart).
-- Cork MCP `cork-99_Progress` is added (local scope, this project).
 
 ## Dev flow (agreed)
 
@@ -23,15 +22,13 @@ Resume notes for the session developing bantou (compact / session switch).
 - Session add: pick from broker peer list; unnamed peers get a name at registration (set_name instruction sent).
 - Task add: icon-only button on each session row (sends an add-task instruction to that session). No header task button.
 - Status: read-only in the UI; only sessions change it via `task` messages.
-- Storage: nothing in the workspace except Cork task md. bantou data in `~/.local/share/bantou/<workspace path with / → ->/` (`threads/`, `inbox.jsonl`). No bantou connection setting.
+- Cork-format tasks (task board, task md, threads) were removed (2026-12-12). The desktop shows the center's session list and terminals.
 - Task envelope has `body` (goal / work / done condition).
 - IME: Enter that confirms Japanese conversion must not send.
 
 ## Open
 
 - Registered sessions do not all follow the protocol: crawling-cap refuses rules delivered by another session (Claude Code safety). My decision (not yet built): session-side join — user types `/bantou-join` in the work session; the session sets its name and sends a join to bantou; bantou registers it and replies with the protocol.
-- `bantou-protocol` skill exists in `packages/plugin/bantou/` but is NOT installed. The user said skills were not permitted; installing is a Claude Code config change and needs the user's direct approval.
-- Rust commands `create_task` / `update_task_status` are no longer used by the UI (still registered).
 - Icons are fetched at runtime from `api.iconify.design`.
 
 ## Lessons from this session (do not repeat)

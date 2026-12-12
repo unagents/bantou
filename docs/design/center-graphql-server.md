@@ -95,7 +95,7 @@ center は GraphQL の endpoint を持つ backend の server。client の app（
 - #25 `/graphql` の Host の検査
 - #37 (a) から (b) への移行の時に token を引き継ぐか（実装は今「引き継ぐ」。利用者の決定待ち）
 
-（このほかの未決 #1〜#5・#7・#8・#10〜#18・#21 などは 7 節。#6・#9・#19・#20・#22〜#24 は決定済みまたは置き換え済みで 7 節に経緯だけ残してある。#26〜#28 は欠番。下記。）
+（このほかの未決 #1〜#5・#7・#10〜#18・#21 などは 7 節。#6・#8・#9・#19・#20・#22〜#24 は決定済みまたは置き換え済みで 7 節に経緯だけ残してある。#26〜#28 は欠番。下記。）
 
 決定済み（master-cap の決定。決定 1〜8 から導いた物）の点（review gql-final-review の指摘。7 節に経緯を残してある）:
 
@@ -316,8 +316,8 @@ mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBI
 | 接続先の指定 | **(b) につなぐ時に入れるのは center の IP だけ**（固定。自動の発見は使わない。決定 4）。(a) を選んだ時は IP を入れない（#34）。port は (b) の port を変えた時だけ入れる（既定 7910。決定 5）。初めてつないだ時に center が渡す鍵を覚える（決定 7）。(a) を使う時の接続先は desktop が自分で決める（利用者に見せない。決定 3。鍵の扱いは #31）。今の `remote`（URL + token）の入力と、client が center を MCP の server として指定する形は無くなる（決定 6） |
 | 接続設定の共有（`center_snippet.rs`: `center_connect_snippets` / `center_parse_connect` / `center_local_ips`。`center.rs:744` の `center_ip_status` も同じ用途） | **無くなる**（token 入りの URL を別 host の desktop に貼る形は、鍵の方式に置き換わる。2.4。`center_local_ips` などの OS 側の補助を残すかは実装の task） |
 | updater・relaunch（app 自身の更新） | **残す**。bantou-center.app の更新は別の問題（未決 #3） |
-| 画面の native 機能: folder 選択（`pick_directory`）・file drop（`onFilesDropped`）・fs watch（`watchDir`）・window / `bantou <path>` の CLI・menu・OS の sleep 復帰 / network 変化 event・log file | **残す**（desktop 固有。`~/tauri` の `Platform` に残る。web は browser の API で代える） |
-| Cork の task md（`task.rs`・`frontmatter.rs`）、旧 broker（`broker.rs`・`thread.rs`・`agent.rs`） | center と別の desktop ローカル機能。この設計では触らない（残す。廃止するかは未決 #8） |
+| 画面の native 機能: folder 選択（`pick_directory`）・file drop（`onFilesDropped`）・window / `bantou <path>` の CLI・menu・OS の sleep 復帰 / network 変化 event・log file | **残す**（desktop 固有。`~/tauri` の `Platform` に残る。web は browser の API で代える） |
+| Cork の task md（`task.rs`・`frontmatter.rs`）、旧 broker（`broker.rs`・`thread.rs`・`agent.rs`） | **廃止**（未決 #8 は廃止と決まった。2026-12-12、利用者の決定） |
 | `~/tauri` の層（`getTransport()` / `getPlatform()`） | 段階的に `~/api` を GraphQL client に差し替え、`getTransport()` は desktop 固有の native 機能と (a) の起動の操作だけに縮める。最終形では ui は「GraphQL client + Platform」を見る（4 節） |
 | web の BFF（`center-client` + Nitro） | 未決 #4。BFF を残す（鍵をブラウザに出さない・Cloudflare Access 前提を維持）案と、薄い proxy にする案、ブラウザが直接叩く案 |
 
@@ -480,10 +480,10 @@ desktop は (a) を起動する前に、自分が決めた IP・port の状態�
 | `session_input` / `session_resize` | `sessionInput` / `sessionResize` | mutation `terminalInput` / `terminalResize` |
 | `session_attach_bytes` / `session_attach_paths` / `session_attach_pick`（attachment.rs） | `sessionAttachBytes` / `sessionAttachPaths` / `sessionAttachPick`（`packages/ui/api/attachment.ts`） | `attachToSession`（未決 #7）。`session_attach_bytes` は不要（webview が持つ bytes を `attachToSession` へ直接）。`session_attach_paths` / `session_attach_pick` は desktop の OS 側の入口として残し、読んだ bytes を返す形に変える（保存・pty への入力は webview が `attachToSession` + `terminalInput` で行う）。center が別 host だと client の path は center から読めないので、bytes を送る（今の `load` も bytes を読んで POST している）。2.5 の「分ける」と同じ |
 | `pick_directory` / `set_workspace_directory` / `get_workspace_directory` / `list_workspace_history`（workspace.rs） | `pickDirectory` ほか（`packages/ui/api/workspace.ts`） | **変わらない**（desktop の window の folder。center と無関係の OS 機能） |
-| `list_tasks` / `get_statuses`（task.rs） | `listTasks` / `getStatuses`（`useBoard.ts`） | **変わらない**（Cork の task md。未決 #8） |
-| `list_threads` / `get_thread`（thread.rs） | `listThreads` / `getThread` | **変わらない**（未決 #8） |
-| `broker_connect` / `broker_status` / `list_pings`（broker.rs） | `brokerConnect` / `brokerStatus` / `listPings`（`desktop/src/pages/index.vue`） | **変わらない**（未決 #8） |
-| `agent_open` / `agent_close` / `agent_say` / `agent_answer`（agent.rs） | `agentOpen` ほか（`ThreadModal.vue`） | **変わらない**（未決 #8） |
+| `list_tasks` / `get_statuses`（task.rs） | `listTasks` / `getStatuses`（`useBoard.ts`） | **廃止**（#8） |
+| `list_threads` / `get_thread`（thread.rs） | `listThreads` / `getThread` | **廃止**（#8） |
+| `broker_connect` / `broker_status` / `list_pings`（broker.rs） | `brokerConnect` / `brokerStatus` / `listPings`（`desktop/src/pages/index.vue`） | **廃止**（#8） |
+| `agent_open` / `agent_close` / `agent_say` / `agent_answer`（agent.rs） | `agentOpen` ほか（`ThreadModal.vue`） | **廃止**（#8） |
 | `create_task` / `update_task_status`（task.rs） | ui は呼んでいない（`docs/handoff.md` の Open） | 触らない |
 
 ### 3.2 center の MCP tool を `centerTool` / `centerCall` で直接呼んでいる物（10 個）
@@ -507,13 +507,13 @@ desktop は (a) を起動する前に、自分が決めた IP・port の状態�
 | `session-output` / `session-output-status`（`terminal.rs`） | center `/sessions/<n>/output` | subscription `terminalOutput` |
 | `bantou://center-running`（`center.rs`、(a) で center を spawn した時） | desktop の Rust | 残す（(a) のため。client は疎通が戻るまで再試行する、`useSessionRefresh.ts` の `refreshUntilReachable`。(b) の center には出ない: 接続の再確立の契機は os-wake・network 変化と subscription の切断） |
 | `bantou://os-wake` / `bantou://os-network-changed`（`os_events.rs`、web は browser が作る） | OS | client のローカルのまま（GraphQL の subscription の再接続の契機に使う） |
-| `bantou://sessions-changed`（`useBoard.ts`） | Rust / client のローカル | client のローカルのまま（Cork task 側。未決 #8） |
-| `bantou://threads-changed` / `bantou://pings-changed` / `bantou://agent` | `thread.rs` / `broker.rs` / `agent.rs` | 変わらない（未決 #8） |
+| `bantou://sessions-changed`（`useBoard.ts`） | Rust / client のローカル | **廃止**（#8） |
+| `bantou://threads-changed` / `bantou://pings-changed` / `bantou://agent` | `thread.rs` / `broker.rs` / `agent.rs` | **廃止**（#8） |
 | `menu:check-for-updates`（`menu.rs`） | desktop の menu | 変わらない（client の更新） |
 
 ### 3.4 `Platform`（`packages/desktop/src/tauri/platform.ts`、8 個）
 
-`checkForUpdate` / `downloadAndInstall` / `relaunch`（app の更新。残す）、`openExternal`（残す）、`onFilesDropped`（残す）、`log`（残す）、`watchDir`（Cork の md 用。残す）、`currentWindow`（残す）。center に関わる物は無い。`centerSidecar`（(a) の center を起動できる shell か）は今のまま: desktop は true、web は false。
+`checkForUpdate` / `downloadAndInstall` / `relaunch`（app の更新。残す）、`openExternal`（残す）、`onFilesDropped`（残す）、`log`（残す）、`watchDir`（Cork の md 用。#8 で廃止）、`currentWindow`（残す）。center に関わる物は無い。`centerSidecar`（(a) の center を起動できる shell か）は今のまま: desktop は true、web は false。
 
 ### 3.5 center が HTTP で直接公開している物（GraphQL への置き換え）
 
@@ -664,11 +664,9 @@ code は書かないので、ここは実装の task が足す test と、実機
 - 推奨: A。理由: 出力は `id` / `after` / `reset` の再開付きの stream で、今の SSE の振る舞い（`Last-Event-ID`）を subscription で再現できる【未確認】。画像の bytes は GraphQL に載せにくい。C は「画面が使う物は GraphQL で漏れなく」の方針から外れる。
 - 添付の bytes を webview に渡す形（2.5 で残す OS 側の入口 `session_attach_paths` / `session_attach_pick` の形）: 案 A: Tauri の command が file を読んで bytes と名前を返し、webview が `attachToSession`（または残す HTTP route）で送る（Rust に center への通信が残らない）。案 B: 今どおり Rust が読んで center に直接 upload する（Rust の中継層（reqwest・接続先・token）が添付の分だけ残る）。推奨 A（中継層をなくす方針）。大きい画像（20 MB まで）を IPC で返す形は【未確認】（今の `session_attach_bytes` は JSON 配列にしないため raw body を使っている。`attachment.rs` の doc）。
 
-**#8 Cork の task・旧 broker・thread・agent（desktop ローカル）の扱い**
-- 案 A: この設計では触らず、desktop ローカルの機能として残す。
-- 案 B: center に移して GraphQL に出す。
-- 案 C: 廃止する。
-- 推奨: A（利用者の指示は center の起動の仕組みで、これらは center と無関係。`docs/handoff.md` の Open にも、使われていない command がある）。web がこれらを出していない（web 設計の判断 5）のと同じ扱い。廃止の可否は別の決定。
+**#8 Cork の task・旧 broker・thread・agent（desktop ローカル）の扱い（廃止と決まった。2026-12-12、利用者の決定）**
+- 決定: 案 C（廃止）。Cork の task md・旧 broker・thread・agent の command と画面（task board・`ThreadModal.vue`・`watchDir`）を desktop から消す。
+- 経緯（採らなかった案）: 案 A（この設計では触らず desktop ローカルの機能として残す。当初の推奨）、案 B（center に移して GraphQL に出す）。
 
 **#9 設定の保存先（決定 6 で決定済み）と、状態 dir の置き場（決定済み。master-cap の決定: 案 A）**
 - 設定の保存先（決定済み。利用者、決定 6）: server 側（center の host。今は mac200）。client が保存する設定は center の IP だけ（port は変えた時だけ）。以前の案の「`remote`（接続先 URL・token）は client のローカルの設定へ」は、token が鍵に置き換わり、client が center を MCP の server として指定する形が無くなるので、IP だけになる。

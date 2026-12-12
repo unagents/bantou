@@ -9,8 +9,7 @@
 | desktop | `packages/desktop/` | mac / windows のネイティブアプリ。薄いユーザー向け UI。各 master-cap からの承認依頼・対話を一括管理する。アプリ設定（Cork 式 on/off）で裏に center を起動し、接続先の center を設定できる |
 | center | `packages/center/`（TypeScript。GraphQL と MCP を持つ server） | 画面には GraphQL、素のエージェントには MCP tool を出す。project ごとの `claude remote-control`（server mode、1 project 1 本）の起動・監視・切断復帰を担当する。desktop が裏で起こす形と、`bantou-center.app`（`packages/center-app/`）が launchd に常駐する形がある |
 | server | `packages/server/`（npm package `bantou`、`npx bantou`） | リモートホストの headless 実行層。stroke 方式（`claude -p` を spawn、`--session-id` / `--resume`、path 分離、state 管理）を発展させる。server mode には触らない |
-| protocol | `packages/protocol/` | desktop・center・server・plugin 共通のメッセージ仕様と TS 型 |
-| plugin | `packages/plugin/bantou/` | work session に配る Claude Code plugin（bantou-protocol skill） |
+| protocol | `packages/protocol/` | desktop・center・server 共通のメッセージ仕様と TS 型 |
 
 ## 人（モバイル）からの経路
 

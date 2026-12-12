@@ -1,20 +1,15 @@
 # bantou
 
-Multi-agent task bridge. bantou sits between the user and the Claude Code work
-sessions: work sessions send questions over agent-messenger, bantou shows them
-as waiting icons on a Cork-format task board, and a bantou responder (Claude
-Code, started only while the thread is open) helps the user answer and relays
-the answer back.
+Multi-agent desktop. bantou sits between the user and the Claude Code
+sessions: it shows the session list of the connected center (this PC's
+sidecar center, or a center on another host) and each session's terminal.
 
 Architecture follows careery: Tauri 2 (Rust) + Nuxt 4 SPA (Nuxt UI +
 Tailwind CSS 4). The Rust app shell is derived from careery / [Cork](https://github.com/koki-develop/Cork)
 (MIT, see `LICENSE-Cork`).
 
-- Workspace = folder (Cork workspace selection). Flat `*.md`, one task per file,
-  file name = title, frontmatter `status` / `order` / `tags` / `date` + `id`.
-- Session = tag value. In-progress tasks are listed right under the session,
-  queued (first status) below them, done (last status) folded.
-- Message format and storage: [`../../docs/protocol.md`](../../docs/protocol.md).
+- Sessions come from the center's `session_list`; there is no task board.
+- Message format: [`../../docs/protocol.md`](../../docs/protocol.md).
 
 ## インストール（macOS）
 
@@ -51,11 +46,10 @@ brew install --cask bantou
 ```sh
 bun install
 bun run build:sidecar   # tauri dev / build の前に必須（下記）
-bun run tauri dev -- -- "$PWD/fixtures/demo-ws"
+bun run tauri dev
 ```
 
-`fixtures/demo-ws` has three sessions of Cork tasks (waiting threads live in
-`~/.local/share/bantou/`, so the UI flows are covered by the e2e seed).
+The UI flows are covered by the e2e mock (`e2e/mock/bantou.ts`).
 
 The broker is found with agent-messenger's discovery order (env
 `AGENT_MESSENGER_HOST` → `~/.agent-messenger/config.json` → UDP probe →
