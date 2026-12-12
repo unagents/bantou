@@ -1,7 +1,14 @@
 <script setup lang="ts">
+import { useMediaQuery } from "@vueuse/core";
+
 // The shared right-edge drawer of the sessions' last messages; it lives here so the messages survive page changes.
 const { messages } = useMessageDrawer();
-const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(name)}`);
+// PC width (1024px and up): one board for every URL (`/`, `/s/<name>`), so a row picked there only moves the URL
+// (replace) and the board (filter, open dialogs, subscriptions) is not mounted again. Below it, the phone's pages.
+const wide = useMediaQuery("(min-width: 1024px)");
+const route = useRoute();
+const select = computed(() => (route.name === "s-name" ? String(route.params.name ?? "") : null));
+const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(name)}`, { replace: true });
 </script>
 
 <template>
@@ -9,7 +16,8 @@ const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(nam
     <!-- the drawer is a column beside the page: opened, the page narrows (below WebHeader, h-12) -->
     <div class="flex">
       <div class="min-w-0 flex-1">
-        <NuxtPage />
+        <WebBoard v-if="wide" :select="select" />
+        <NuxtPage v-else />
       </div>
       <MessageDrawer class="sticky top-12 h-[calc(100vh-3rem)] self-start" :messages="messages" @select="goSession" />
     </div>
