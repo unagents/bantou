@@ -215,3 +215,21 @@ test("graphql: a 204 and a multipart/mixed 2xx pass", async () => {
   assert.ok(r.headers["content-type"]!.startsWith("multipart/mixed"));
   assert.equal(await readAll(r.body), mp);
 });
+
+// ---- 3xx: only another 4xx (400..499 but 401 / 403) passes the body; a 3xx in the center's shape is the fixed sentence ----
+for (const status of [302, 307]) {
+  test(`${status} in the center's shape: the fixed sentence on all four paths`, async () => {
+    const fixed = `center が誤りを返した（${status}）`;
+    reply = { status, ct: "application/json", body: JSON.stringify({ error: `moved to ${ADDR}` }) };
+    const o = await fourPaths();
+    assert.equal(o.terminal, fixed);
+    assert.equal(o.attachment, fixed);
+    reply = { status, ct: "application/json", body: JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: `moved to ${ADDR}` }, id: null }) };
+    const client = new McpClient({ logger: silent });
+    await assert.rejects(client.callTool(target.url, undefined, "rc_list", {}), (e: Error) => e.message.includes(fixed) && !leaks(e.message));
+    reply = { status, ct: "application/json", body: JSON.stringify({ errors: [{ message: `moved to ${ADDR}` }] }) };
+    const r = await createGraphqlRelay({ getTarget: async () => target, guard: false }).forward(JSON.stringify({ query: "{ x }" }), undefined);
+    assert.equal(r.status, status);
+    assert.deepEqual(JSON.parse(await readAll(r.body)), { errors: [{ message: fixed }] });
+  });
+}

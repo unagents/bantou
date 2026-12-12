@@ -41,7 +41,7 @@ JSON, mode `600`. All values below are placeholders.
 | `guard.proxyKey` | yes | shared key the reverse proxy sends in `X-Bantou-Proxy-Key` |
 | `guard.certsUrl` | no | override for the signing-key URL (tests only) |
 
-An invalid file, or a missing guard value, makes every request fail with 500 (nothing runs unguarded). Every route, `/api/health` included, needs the proxy key and a valid Access JWT. Full setup (systemd, nginx, checks): `docs/ops/web-install.md` in the repository.
+`bantou-web --config` checks the file before starting: an invalid file (an unknown key, a missing `listen.port`, a `center.token` shorter than 12 characters, a bad URL, ...) prints one line per problem and exits with a non-zero code without listening. Every request fails with 500 (nothing runs unguarded) only when a guard value (`team`, `aud`, `allowedEmails`, `proxyKey`) is missing, or when `.output` is started directly without the bin; only in that direct start, with no config file, the server reads the env (`CENTER_URL`, `CF_TEAM`, ...). Every route, `/api/health` included, needs the proxy key and a valid Access JWT. Full setup (systemd, nginx, checks): `docs/ops/web-install.md` in the repository.
 
 ## Develop
 

@@ -152,8 +152,8 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
       const isSse = ctl.startsWith("text/event-stream");
       const isMultipart = ctl.startsWith("multipart/mixed");
       // 2xx: relayed when JSON, SSE or multipart/mixed (204 has no body and passes); other 2xx is a 502.
-      // 401 / 403 / 5xx: the fixed sentence of the status, never the body (errors inside a 2xx pass as above).
-      // Another 4xx: only the center's own `{ errors: [...] }` JSON passes, else the fixed sentence of the status.
+      // 401 / 403 / 5xx / 3xx: the fixed sentence of the status, never the body (errors inside a 2xx pass as above).
+      // Another 4xx (400..499 but 401 / 403): only the center's own `{ errors: [...] }` JSON passes, else the fixed sentence of the status.
       // The head of a body that does not pass goes to the log only.
       const ok = res.status >= 200 && res.status < 300;
       if (!ok || !(res.status === 204 || isJson || isSse || isMultipart)) {

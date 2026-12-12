@@ -101,7 +101,7 @@ export async function upload(o: UploadOptions): Promise<Saved> {
   }
   const text = await resp.text().catch(() => "");
   if (!resp.ok) {
-    // 401 / 403 / 5xx: the fixed sentence of the status, never the body; another 4xx: the center's own shape only
+    // 401 / 403 / 5xx / 3xx: the fixed sentence of the status, never the body; another 4xx: the center's own shape only
     const fixed = fixedStatusText(resp.status);
     if (fixed !== undefined) {
       o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text)}`, o.target.url, tok));

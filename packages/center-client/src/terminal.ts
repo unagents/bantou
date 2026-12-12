@@ -173,7 +173,7 @@ export async function postSession(o: PostOptions): Promise<void> {
   }
   const text = scrub(await resp.text().catch(() => ""), o.target.url, tok);
   o.log?.warn(`terminal ${o.tail} [${o.session}]: HTTP ${resp.status}: ${clipBody(text)} (sent ${sent})`);
-  // 401 / 403 / 5xx: the fixed sentence of the status, never the body
+  // 401 / 403 / 5xx / 3xx: the fixed sentence of the status, never the body
   const fixed = fixedStatusText(resp.status);
   if (fixed !== undefined) throw new TerminalError(fixed, resp.status);
   // another 4xx: only the center's own `{ "error": "..." }` passes; a proxy's text or page gets the fixed sentence
