@@ -24,7 +24,7 @@ const serverOpen = ref(false);
           @settings="h.openSettings"
         />
         <UButton
-          class="absolute top-1/2 left-28 -translate-y-1/2"
+          class="absolute top-1/2 left-28 z-20 -translate-y-1/2"
           size="sm"
           variant="ghost"
           icon="i-lucide-server"

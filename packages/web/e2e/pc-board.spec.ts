@@ -1,0 +1,54 @@
+import { test, expect } from "./fixtures";
+
+// PC width (1024px and up): the desktop's main screen (MainBoard + AppHeader) with the web's controls only.
+// Still to cover (next): add session (typed folder), approvals (approve / deny), re-login dialog, session settings save,
+// sleep / wake, changes panel, center dialog tabs, server max parallel, remote dialog.
+
+// 1x1 transparent png.
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+
+test.describe("PC width main screen", () => {
+  test("the header has the shared controls but not center update / 接続 / the app's update", async ({ page, stack }) => {
+    stack.setSessions(["alpha", "beta"]);
+    await page.goto("/");
+    await expect(page.getByTestId("pane-row")).toBeVisible();
+    await expect(page.getByTestId("open-add-session")).toBeVisible();
+    await expect(page.getByTestId("open-approvals")).toBeVisible();
+    await expect(page.getByTestId("open-center-update")).toHaveCount(0);
+    await expect(page.getByTestId("updater-control")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "接続", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("side-row")).toHaveCount(2);
+  });
+
+  test("/s/<name> opens the main screen with that session picked", async ({ page, stack }) => {
+    stack.setSessions(["alpha", "beta"]);
+    await page.goto("/s/beta");
+    await expect(page.getByTestId("pane-row")).toBeVisible();
+    await expect(page.locator('[data-testid="side-row"][data-name="beta"]')).toHaveAttribute("aria-current", "true");
+  });
+
+  test("typing in the terminal reaches the session", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/s/alpha");
+    await page.locator(".xterm").first().click();
+    await page.keyboard.type("hi");
+    await expect.poll(() => stack.inputs.filter((i) => i.session === "alpha").map((i) => i.data).join("")).toContain("hi");
+  });
+
+  test("attaching a picked file uploads its bytes", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/s/alpha");
+    const upload = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions/alpha/attachments");
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByTestId("terminal-attach").click();
+    await (await chooser).setFiles({ name: "a.png", mimeType: "image/png", buffer: PNG });
+    expect((await upload).headers()["content-type"]).toBe("image/png");
+  });
+
+  test("the server・cap cards stay reachable from the header", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/");
+    await page.getByTestId("tab-server").click();
+    await expect(page.getByTestId("server-cap-page")).toBeVisible();
+  });
+});

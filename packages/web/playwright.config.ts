@@ -15,6 +15,8 @@ export default defineConfig({
   reporter: [["list"]],
   use: { trace: "retain-on-failure" },
   projects: [
-    { name: "phone", use: { ...devices["Pixel 7"], launchOptions: { executablePath } } },
+    { name: "phone", testIgnore: "**/pc-*.spec.ts", use: { ...devices["Pixel 7"], launchOptions: { executablePath } } },
+    // PC width (1024px and up): the desktop's 2 columns.
+    { name: "pc", testMatch: "**/pc-*.spec.ts", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 }, launchOptions: { executablePath } } },
   ],
 });
