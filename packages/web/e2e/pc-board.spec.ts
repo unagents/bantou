@@ -113,8 +113,7 @@ test.describe("PC width main screen", () => {
     stack.setSessions(["alpha"]);
     stack.center.tools.set("session_changes", [{ name: "add-login", title: "ログインを足す", status: "in-progress" }]);
     await page.goto("/s/alpha");
-    await page.getByTestId("session-changes-open").click();
-    const panel = page.getByRole("dialog").getByTestId("changes-panel");
+    const panel = page.getByTestId("changes-panel");
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("changes-item")).toHaveCount(1);
     await expect(panel.getByTestId("changes-item-name")).toHaveText("add-login");

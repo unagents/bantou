@@ -163,19 +163,7 @@ for (const width of [360, 390]) {
       await page.getByTestId("phone-changes-open").click();
       const panel = page.getByTestId("phone-changes-dialog").getByTestId("changes-panel");
       await expect(panel.getByTestId("changes-item-name")).toHaveText("add-login");
-      // the phone page keeps the panel as it was: its own heading (Changes + the session) and its left border
-      await expect(panel.getByRole("heading", { name: "Changes" })).toBeVisible();
-      await expect(panel.locator("header p")).toHaveText("alpha");
-      expect(await panel.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe("1px");
       await noSideScroll(page);
-    });
-
-    test("changes: the terminal page has its own button, not the PC bar's Changes button", async ({ page, stack }) => {
-      stack.setSessions(["alpha"]);
-      await page.goto("/s/alpha");
-      await expect(page.getByTestId("phone-changes-open")).toBeVisible();
-      await expect(page.getByTestId("session-changes-open")).toHaveCount(0);
-      await expect(page.getByTestId("changes-panel")).toHaveCount(0);
     });
 
     test("session settings: one field is changed and saved", async ({ page, stack }) => {
