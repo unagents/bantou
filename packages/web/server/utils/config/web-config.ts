@@ -1,4 +1,5 @@
 import { readFileSync, statSync } from "node:fs";
+import { checkWebConfig, DEFAULT_LISTEN_HOST, MIN_CENTER_TOKEN_LEN } from "../../../bin/web-config-check.mjs";
 
 /**
  * 起動時の config の file（env `BANTOU_WEB_CONFIG` が指す JSON）。bin の `--config <path>` がこの env に入れる。
@@ -33,86 +34,13 @@ export class WebConfigError extends Error {
   }
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export { DEFAULT_LISTEN_HOST, MIN_CENTER_TOKEN_LEN };
 
-const TOP_KEYS = new Set(["center", "listen", "guard"]);
-const CENTER_KEYS = new Set(["url", "token"]);
-const LISTEN_KEYS = new Set(["host", "port"]);
-/** listen.host を省いた時の待ち受け（外へ開かない） */
-export const DEFAULT_LISTEN_HOST = "127.0.0.1";
-/** center の http の Bearer token の最小長（packages/center の MIN_TOKEN_LEN に合わせる） */
-export const MIN_CENTER_TOKEN_LEN = 12;
-
-const GUARD_KEYS = new Set(["team", "aud", "allowedEmails", "proxyKey", "certsUrl"]);
-
-function unknownKeys(o: Record<string, unknown>, known: Set<string>, where: string): void {
-  for (const k of Object.keys(o)) {
-    if (!known.has(k)) throw new WebConfigError(`config の file の ${where}${k}: 知らない項目`);
-  }
-}
-
-function optStr(o: Record<string, unknown>, k: string, where: string): string | undefined {
-  const v = o[k];
-  if (v === undefined) return undefined;
-  if (typeof v !== "string") throw new WebConfigError(`config の file の ${where}${k}: 文字列で書く`);
-  return v;
-}
-
-function reqStr(o: Record<string, unknown>, k: string, where: string): string {
-  const v = optStr(o, k, where);
-  if (v === undefined || v.trim() === "") throw new WebConfigError(`config の file の ${where}${k}: 必須（空でない文字列で書く）`);
-  return v;
-}
-
-/** file の中身（JSON の値）を検証して WebConfig にする。投げるのは WebConfigError だけ。 */
+/** file の中身（JSON の値）を検証して WebConfig にする（検査は bin と共有）。誤りは項目ごとの文を改行でつないだ WebConfigError。 */
 export function parseWebConfig(json: unknown, path: string): WebConfig {
-  if (!isObj(json)) throw new WebConfigError("config の file: JSON のオブジェクトで書く");
-  unknownKeys(json, TOP_KEYS, "");
-
-  if (!isObj(json.center)) throw new WebConfigError("config の file の center: 必須（url と token を持つオブジェクトで書く）");
-  unknownKeys(json.center, CENTER_KEYS, "center.");
-  const url = reqStr(json.center, "url", "center.").trim();
-  let u: URL;
-  try {
-    u = new URL(url);
-  } catch {
-    throw new WebConfigError("config の file の center.url: URL として読めない");
-  }
-  if (u.protocol !== "http:" && u.protocol !== "https:") throw new WebConfigError("config の file の center.url: http か https の URL で書く");
-  if (u.username !== "" || u.password !== "") throw new WebConfigError("config の file の center.url: URL に user・password を入れない（token は center.token に書く）");
-  const token = reqStr(json.center, "token", "center.");
-  if (token.length < MIN_CENTER_TOKEN_LEN) {
-    throw new WebConfigError(`config の file の center.token: ${MIN_CENTER_TOKEN_LEN} 文字以上で書く`);
-  }
-
-  if (!isObj(json.listen)) throw new WebConfigError("config の file の listen: 必須（port を持つオブジェクトで書く）");
-  unknownKeys(json.listen, LISTEN_KEYS, "listen.");
-  const hostIn = optStr(json.listen, "host", "listen.");
-  if (hostIn !== undefined && hostIn.trim() === "") throw new WebConfigError("config の file の listen.host: 空にしない");
-  const port = json.listen.port;
-  if (port === undefined) throw new WebConfigError("config の file の listen.port: 必須");
-  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new WebConfigError("config の file の listen.port: 1〜65535 の整数で書く");
-  }
-  const listen = { host: hostIn?.trim() ?? DEFAULT_LISTEN_HOST, port };
-
-  const guardEnv: Record<string, string | undefined> = {};
-  if (json.guard !== undefined) {
-    if (!isObj(json.guard)) throw new WebConfigError("config の file の guard: オブジェクトで書く");
-    unknownKeys(json.guard, GUARD_KEYS, "guard.");
-    guardEnv.CF_TEAM = optStr(json.guard, "team", "guard.");
-    guardEnv.CF_AUD = optStr(json.guard, "aud", "guard.");
-    guardEnv.PROXY_KEY = optStr(json.guard, "proxyKey", "guard.");
-    guardEnv.WEB_CF_CERTS_URL = optStr(json.guard, "certsUrl", "guard.");
-    const emails = json.guard.allowedEmails;
-    if (emails !== undefined) {
-      if (!Array.isArray(emails) || emails.some((e) => typeof e !== "string")) {
-        throw new WebConfigError("config の file の guard.allowedEmails: 文字列の配列で書く");
-      }
-      guardEnv.ALLOWED_EMAILS = (emails as string[]).join(",");
-    }
-  }
-  return { path, center: { url, token }, listen, guardEnv };
+  const r = checkWebConfig(json);
+  if (r.errors.length > 0 || !r.config) throw new WebConfigError(r.errors.join("\n"));
+  return { path, ...r.config };
 }
 
 export interface LoadOptions {
@@ -162,6 +90,17 @@ export function applyListenEnv(config: WebConfig, env: NodeJS.ProcessEnv): void 
   delete env.PORT;
   env.NITRO_HOST = config.listen.host;
   env.NITRO_PORT = String(config.listen.port);
+}
+
+/**
+ * config の file が誤りの時の待ち受け（bin を通さずに .output/server/index.mjs を起こした時の備え）。
+ * env の HOST・PORT・NITRO_HOST・NITRO_PORT は読まず、127.0.0.1 の既定の port（3000）だけにする。守りが全要求を拒む。
+ */
+export function applyBrokenConfigListenEnv(env: NodeJS.ProcessEnv): void {
+  delete env.HOST;
+  delete env.PORT;
+  delete env.NITRO_PORT;
+  env.NITRO_HOST = DEFAULT_LISTEN_HOST;
 }
 
 let cached: { config: WebConfig | undefined } | undefined;

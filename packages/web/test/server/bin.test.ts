@@ -60,3 +60,27 @@ test("bin: --help と --version は 0", () => {
   assert.equal(v.status, 0);
   assert.match(v.stdout.trim(), /^\d+\.\d+\.\d+/);
 });
+
+test("bin: config の file の中身が誤りなら、server を起こさず項目ごとの文を出して 0 でない code で終わる", () => {
+  const dir = mkdtempSync(join(fileURLToPath(new URL(".", import.meta.url)), ".bin-test-"));
+  try {
+    const file = join(dir, "bad.json");
+    const token = "tok-secret-value-123";
+    writeFileSync(file, JSON.stringify({ center: { url: "nope", token, hiddenKey: 1 }, listen: { host: "0.0.0.0", port: 0 } }), { mode: 0o600 });
+    const r = spawnSync(process.execPath, [bin, "--config", file], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: { ...process.env, BANTOU_WEB_CONFIG: "", HOST: "0.0.0.0", PORT: "0" },
+    });
+    assert.equal(r.status, 1);
+    assert.equal(r.signal, null); // 待ち受けて居座らない（timeout で殺されていない）
+    assert.match(r.stderr, /center\.url: URL として読めない/);
+    assert.match(r.stderr, /center の下に知らない項目が 1 個在る/);
+    assert.match(r.stderr, /listen\.port: 1〜65535/);
+    assert.match(r.stderr, /起動しない/);
+    assert.doesNotMatch(r.stderr, /hiddenKey|tok-secret-value-123|Listening/);
+    assert.equal(r.stdout, "");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
