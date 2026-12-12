@@ -290,6 +290,15 @@ test.describe("status badge with a long title in the changes dialog", () => {
   });
 });
 
+/**
+ * Install the fake clock and stop it from ticking in real time, so only fastForward moves it
+ * (otherwise opening the dialog and scrolling can eat into the margin before the refresh).
+ */
+const freezeClock = async (page: Page) => {
+  await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
+};
+
 test.describe("refresh while the list is shown", () => {
   const many = Array.from({ length: 40 }, (_, i) => `change-${String(i).padStart(2, "0")}`);
   test.use({
@@ -301,7 +310,7 @@ test.describe("refresh while the list is shown", () => {
   });
 
   test("status, title, added and removed changes appear after 15 s, without loading and without moving the scroll", async ({ page }) => {
-    await page.clock.install();
+    await freezeClock(page);
     await page.goto("/");
     await openChanges(page);
     await expect(items(page)).toHaveCount(40);
@@ -339,7 +348,7 @@ test.describe("refresh while the list is shown", () => {
   });
 
   test("a hidden window is not refreshed; it is refreshed at once when visible again", async ({ page }) => {
-    await page.clock.install();
+    await freezeClock(page);
     await page.goto("/");
     await openChanges(page);
     await expect(items(page)).toHaveCount(40);
@@ -354,7 +363,7 @@ test.describe("refresh while the list is shown", () => {
   });
 
   test("a failed refresh keeps the shown list; the next one replaces it", async ({ page }) => {
-    await page.clock.install();
+    await freezeClock(page);
     await page.goto("/");
     await openChanges(page);
     await expect(items(page)).toHaveCount(40);
@@ -393,8 +402,9 @@ test.describe("a center older than the status field", () => {
 
 type DropMock = Mock & { centerDrop: (name: string) => void; centerSessionsChanged: (reason?: string | null, name?: string | null) => void };
 
-/** The panel's own list (the element that should scroll inside the dialog). */
-const panelList = (page: Page) => dialog(page).getByTestId("changes-panel").locator("[aria-live=polite]");
+/** The panel's own list (the element that should scroll inside the dialog): the panel's child that holds the items. */
+const PANEL_LIST = "[data-testid=changes-panel] > div:has([data-testid=changes-item])";
+const panelList = (page: Page) => dialog(page).locator(PANEL_LIST);
 
 test.describe("the changes dialog with many changes", () => {
   const many = Array.from({ length: 40 }, (_, i) => `change-${String(i).padStart(2, "0")}`);
@@ -415,7 +425,7 @@ test.describe("the changes dialog with many changes", () => {
     await expect(title).toBeInViewport({ ratio: 1 });
     expect((await title.boundingBox())!.y).toBe(before.y);
     // nothing else in the dialog scrolled (the list is the only scroller)
-    expect(await dialog(page).evaluate((root) => [root, ...root.querySelectorAll("*")].filter((el) => el.scrollTop > 0 && !el.matches("[aria-live=polite]")).length)).toBe(0);
+    expect(await dialog(page).evaluate((root, selector) => [root, ...root.querySelectorAll("*")].filter((el) => el.scrollTop > 0 && !el.matches(selector)).length, PANEL_LIST)).toBe(0);
   });
 
   test("the dialog has one title (the panel's own heading is not shown) and the panel has no left border", async ({ page }) => {

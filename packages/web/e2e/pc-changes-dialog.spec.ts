@@ -6,6 +6,8 @@ import type { Page } from "@playwright/test";
 
 const openButton = (page: Page) => page.getByTestId("session-bar").getByTestId("session-changes-open");
 const dialog = (page: Page) => page.getByRole("dialog");
+/** The panel's own list (the element that should scroll inside the dialog): the panel's child that holds the items. */
+const PANEL_LIST = "[data-testid=changes-panel] > div:has([data-testid=changes-item])";
 
 test.describe("PC width: two columns, changes in a dialog", () => {
   test("the main screen has the session list and the terminal only; no changes column", async ({ page, stack }) => {
@@ -75,7 +77,7 @@ test.describe("PC width: two columns, changes in a dialog", () => {
     await openButton(page).click();
     await expect(dialog(page).getByTestId("changes-item")).toHaveCount(40);
     await expect.poll(() => dialog(page).evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
-    const list = dialog(page).getByTestId("changes-panel").locator("[aria-live=polite]");
+    const list = dialog(page).locator(PANEL_LIST);
     expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     const title = dialog(page).getByRole("heading", { name: "alpha の Changes" });
     const before = (await title.boundingBox())!;
@@ -86,7 +88,7 @@ test.describe("PC width: two columns, changes in a dialog", () => {
     await expect(title).toBeInViewport({ ratio: 1 });
     expect((await title.boundingBox())!.y).toBe(before.y);
     // the list is the only thing in the dialog that scrolled
-    expect(await dialog(page).evaluate((root) => [root, ...root.querySelectorAll("*")].filter((el) => el.scrollTop > 0 && !el.matches("[aria-live=polite]")).length)).toBe(0);
+    expect(await dialog(page).evaluate((root, selector) => [root, ...root.querySelectorAll("*")].filter((el) => el.scrollTop > 0 && !el.matches(selector)).length, PANEL_LIST)).toBe(0);
   });
 
   test("the dialog has one title (no heading of the panel's own) and the panel has no left border", async ({ page, stack }) => {
