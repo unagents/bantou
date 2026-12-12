@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useRemoteListPoll } from "../composables/remoteListPoll";
+import type { SessionChangesState } from "../composables/useSessionChanges";
 import type { ContextUsage as Usage } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
@@ -9,9 +10,12 @@ const props = defineProps<{
   unreachable?: boolean;
   reason?: string | null;
   instructions?: boolean;
+  /** The session's changes. Set: a "Changes" button opens them in a dialog. Unset: no button (the phone has its own). */
+  changes?: SessionChangesState;
 }>();
 
 const remoteOpen = ref(false);
+const changesOpen = ref(false);
 // How many of the session's remote-caps are running (shown on the button). Uses the shared read (the dialog reads the same list);
 // a failed read keeps the last list.
 const poll = useRemoteListPoll();
@@ -20,6 +24,7 @@ watch(
   () => props.name,
   () => {
     remoteOpen.value = false;
+    changesOpen.value = false;
     // A read started for the old session may finish late: drop it and read for the new session now.
     void poll.refresh();
   },
@@ -56,6 +61,19 @@ onBeforeUnmount(() => poll.release());
       remote
       <UBadge v-if="running" color="primary" variant="solid" size="sm" :label="String(running)" data-testid="session-remote-running" />
     </UButton>
+    <UButton
+      v-if="changes"
+      size="xs"
+      variant="soft"
+      color="neutral"
+      icon="i-lucide-git-pull-request"
+      aria-label="Changes"
+      data-testid="session-changes-open"
+      @click="changesOpen = true"
+    >
+      Changes
+    </UButton>
+    <SessionChangesDialog v-if="changes" v-model:open="changesOpen" :owner="name" :state="changes" />
     <RemoteActivityDialog v-model:open="remoteOpen" :owner="name" />
   </div>
 </template>

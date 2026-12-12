@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The main screen shared by desktop and web: the two columns (session list | terminal) with the changes panel, how a
+// The main screen shared by desktop and web: the two columns (session list | terminal; the changes open from the session bar), how a
 // session is picked, and the dialogs it opens (add session, approvals, re-login, project settings, sleep check, center,
 // connection). The header is the caller's (slot `header`): each app shows its own controls and is handed what they need.
 import { useElementSize } from "@vueuse/core";
@@ -64,11 +64,9 @@ const confirmSleep = (): void => {
   a?.proceed();
 };
 const changes = useSessionChanges(() => selectedGroup.value?.name);
-// The Changes panel shares the row's horizontal scroll and keeps a fixed width.
-const changesWidth = 240;
 const paneRow = ref<HTMLElement | null>(null);
 const { width: paneRowWidth } = useElementSize(paneRow);
-const pane = usePaneWidths(computed(() => Math.max(0, paneRowWidth.value - changesWidth)), ref(false), { middle: false });
+const pane = usePaneWidths(paneRowWidth, ref(false), { middle: false });
 // Approvals: the header's count is kept by the subscription while the app runs; the dialog shows the ledger.
 const approvalsStore = useApprovals();
 const approvalOpen = ref(false);
@@ -121,7 +119,7 @@ defineExpose({ openCenter, openCenterUpdate });
   <div class="flex h-screen flex-col overflow-hidden bg-default text-default">
     <slot name="header" v-bind="header" />
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
-      <div class="flex min-h-0 flex-1" :style="{ minWidth: `${pane.rowMin.value + changesWidth}px` }">
+      <div class="flex min-h-0 flex-1" :style="{ minWidth: `${pane.rowMin.value}px` }">
         <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `${pane.side.value}px` }">
           <UTooltip v-if="!centerList.reachable" :text="centerList.reason ?? 'center に問い合わせられなかった'">
             <UBadge
@@ -273,6 +271,7 @@ defineExpose({ openCenter, openCenterUpdate });
             :unreachable="selectedGroup.unreachable"
             :reason="selectedGroup.reason"
             :instructions="selectedGroup.instructions"
+            :changes="changes"
           />
           <!-- the session's terminal -->
           <div
@@ -320,7 +319,6 @@ defineExpose({ openCenter, openCenterUpdate });
             />
           </div>
         </main>
-        <SessionChangesPanel :session="selectedGroup?.name" :state="changes" :style="{ width: `${changesWidth}px` }" />
       </div>
       </div>
 

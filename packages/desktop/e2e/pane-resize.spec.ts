@@ -10,7 +10,7 @@ test.use({ seed: boardSeed });
 const MIN = { side: 160, right: 320 };
 const DEFAULT = { side: 240, middle: 420 };
 const KEY = "bantou.paneWidths";
-// The changes panel is a fixed 240px. Width-mutation tests use a row wide enough for the dragged values.
+// Width-mutation tests use a row wide enough for the dragged values.
 const WIDE = { width: 1600, height: 800 } as const;
 
 type Mock = { resizes: { session: string; cols: number; rows: number }[] };
@@ -46,13 +46,11 @@ test("default layout: one divider between the side menu and the terminal, with a
   await expect(page.getByTestId("middle-col")).toHaveCount(0);
   await expect(sep(page)).toHaveCount(1);
   expect(await width(side(page))).toBe(DEFAULT.side);
-  const changes = page.getByTestId("changes-panel");
-  expect(await width(changes)).toBe(240);
+  // no changes column: the terminal reaches the row's right edge
+  await expect(page.getByTestId("changes-panel")).toHaveCount(0);
   const rowBox = (await page.getByTestId("pane-row").boundingBox())!;
-  const changesBox = (await changes.boundingBox())!;
-  expect(Math.abs(changesBox.x + changesBox.width - (rowBox.x + rowBox.width))).toBeLessThanOrEqual(1);
   const rightBox = (await right(page).boundingBox())!;
-  expect(changesBox.x).toBeGreaterThanOrEqual(rightBox.x + rightBox.width - 1);
+  expect(Math.abs(rightBox.x + rightBox.width - (rowBox.x + rowBox.width))).toBeLessThanOrEqual(1);
   const s0 = sep(page);
   await expect(s0).toHaveAttribute("aria-orientation", "vertical");
   await expect(s0).toHaveAttribute("aria-valuenow", String(DEFAULT.side));
@@ -64,12 +62,10 @@ test("dragging the divider changes the side menu and the terminal only", async (
   await page.setViewportSize(WIDE);
   await open(page);
   const rightBefore = await width(right(page));
-  const changesBefore = await width(page.getByTestId("changes-panel"));
 
   await drag(page, sep(page), 60);
   expect(await width(side(page))).toBe(DEFAULT.side + 60);
   expect(await width(right(page))).toBe(rightBefore - 60);
-  expect(await width(page.getByTestId("changes-panel"))).toBe(changesBefore);
 
   await drag(page, sep(page), -50);
   expect(await width(side(page))).toBe(DEFAULT.side + 10);
@@ -131,7 +127,6 @@ test("a narrow window keeps the minimums (the row scrolls sideways) and the stor
   });
   expect(scroll.rowS, "pane row scrolls sideways").toBeGreaterThan(scroll.rowC);
   expect(scroll.docS, "document does not scroll").toBeLessThanOrEqual(scroll.docC);
-  expect(await width(page.getByTestId("changes-panel"))).toBe(240);
   await page.setViewportSize(WIDE);
   await expect.poll(() => width(side(page))).toBe(DEFAULT.side + 100);
 });
@@ -158,9 +153,9 @@ test("a large stored middle width does not squeeze the two columns", async ({ pa
   await open(page);
   expect(await width(side(page))).toBe(DEFAULT.side);
   await expect(sep(page)).toHaveAttribute("aria-valuenow", String(DEFAULT.side));
-  // the terminal takes the rest of the row (row - side - divider - changes panel), not less
+  // the terminal takes the rest of the row (row - side - divider), not less
   const row = await width(page.getByTestId("pane-row"));
-  expect(Math.abs((await width(right(page))) - (row - DEFAULT.side - 6 - 240))).toBeLessThanOrEqual(1);
+  expect(Math.abs((await width(right(page))) - (row - DEFAULT.side - 6))).toBeLessThanOrEqual(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 

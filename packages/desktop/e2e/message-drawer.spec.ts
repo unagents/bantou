@@ -4,73 +4,72 @@ import { expect, pickSession, sessionMain, test } from "./fixtures";
 import { SHOT_DIR } from "./paths";
 import { boardSeed } from "./seed";
 
-const panel = (page: Page) => page.getByTestId("changes-panel");
+// The main screen is two columns (session list | terminal). The session's changes open from the bar's "Changes" button in a dialog.
+const dialog = (page: Page) => page.getByRole("dialog");
+const openChanges = (page: Page) => page.getByTestId("session-changes-open");
 const shot = (page: Page, name: string) => page.screenshot({ path: `${SHOT_DIR}/${name}.png` });
 
 const longName = "upgrade-mini10-broker-with-a-very-long-change-name-that-must-stay-readable";
 
-test.describe("changes panel at the old drawer position", () => {
+test.describe("two columns, changes in a dialog from the session bar", () => {
   test.use({
     seed: {
       ...boardSeed,
       sessionChanges: {
         "stroke-board": { names: [longName] },
         careery: { names: ["careery-change"] },
+        "agent-messenger": { names: [] },
       },
     },
   });
 
-  test("the fixed panel sits at the right edge; selecting a session still shows its terminal", async ({ page }) => {
+  test("the main screen has the list and the terminal only; no changes column", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
     await pickSession(page, "stroke-board");
-
-    await expect(page.getByTestId("message-drawer")).toHaveCount(0);
-    await expect(page.getByTestId("message-drawer-handle")).toHaveCount(0);
-    await expect(panel(page)).toBeVisible();
-    await expect(panel(page).getByRole("heading", { name: "Changes" })).toBeVisible();
-    await expect(panel(page)).toContainText("stroke-board");
-    await expect(panel(page).getByTestId("changes-item")).toHaveText(longName);
-
-    const box = (await panel(page).boundingBox())!;
-    const row = (await page.getByTestId("pane-row").boundingBox())!;
-    expect(Math.round(box.width)).toBe(240);
-    expect(Math.abs(box.x + box.width - (row.x + row.width))).toBeLessThanOrEqual(1);
-    const term = (await page.getByTestId("terminal-pane").boundingBox())!;
-    expect(term.x + term.width).toBeLessThanOrEqual(box.x + 0.5);
     await expect(sessionMain(page, "stroke-board")).toBeVisible();
-    await shot(page, "changes-panel-1280");
+    await expect(page.getByTestId("changes-panel")).toHaveCount(0);
+    await expect(page.getByRole("complementary", { name: "Changes" })).toHaveCount(0);
 
-    await pickSession(page, "careery");
-    await expect(page.locator("[aria-current=true]")).toContainText("careery");
-    await expect(sessionMain(page, "careery")).toBeVisible();
-    await expect(panel(page)).toContainText("careery");
-    await expect(panel(page).getByTestId("changes-item")).toHaveText("careery-change");
+    const row = (await page.getByTestId("pane-row").boundingBox())!;
+    const side = (await page.getByRole("navigation", { name: "セッション一覧" }).boundingBox())!;
+    const term = (await page.getByTestId("right-col").boundingBox())!;
+    expect(Math.abs(side.x - row.x)).toBeLessThanOrEqual(1);
+    expect(term.x).toBeGreaterThan(side.x + side.width - 1);
+    expect(Math.abs(term.x + term.width - (row.x + row.width))).toBeLessThanOrEqual(1);
+    await shot(page, "two-columns-1280");
   });
 
-  test("a narrow window scrolls the pane row, not the document, and keeps the panel 240px", async ({ page }) => {
-    await page.setViewportSize({ width: 700, height: 800 });
+  test("the bar's Changes button opens the session's changes in a dialog, and the dialog closes", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
     await pickSession(page, "stroke-board");
-    await expect(panel(page)).toBeVisible();
-    expect(Math.round((await panel(page).boundingBox())!.width)).toBe(240);
+    await expect(page.getByTestId("session-bar").getByTestId("session-changes-open")).toBeVisible();
+    await openChanges(page).click();
+    await expect(dialog(page)).toBeVisible();
+    await expect(dialog(page)).toContainText("stroke-board の Changes");
+    await expect(dialog(page).getByTestId("changes-item")).toHaveText(longName);
+    await shot(page, "changes-dialog-1280");
 
-    const scroll = await page.evaluate(() => {
-      const row = document.querySelector('[data-testid="pane-row"]')!;
-      const doc = document.documentElement;
-      return { rowS: row.scrollWidth, rowC: row.clientWidth, docS: doc.scrollWidth, docC: doc.clientWidth };
-    });
-    expect(scroll.rowS, "pane row scrolls sideways").toBeGreaterThan(scroll.rowC);
-    expect(scroll.docS, "document does not scroll").toBeLessThanOrEqual(scroll.docC);
+    // the close button closes it
+    await dialog(page).getByRole("button", { name: /close|閉じる/i }).click();
+    await expect(dialog(page)).toHaveCount(0);
 
-    await page.getByTestId("pane-row").evaluate((row) => {
-      row.scrollLeft = row.scrollWidth;
-    });
-    const box = (await panel(page).boundingBox())!;
-    const row = (await page.getByTestId("pane-row").boundingBox())!;
-    expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width + 1);
-    const term = (await page.getByTestId("terminal-pane").boundingBox())!;
-    expect(term.x + term.width).toBeLessThanOrEqual(box.x + 0.5);
-    await shot(page, "changes-panel-narrow");
+    // another session shows its own changes; Esc closes it
+    await pickSession(page, "careery");
+    await expect(sessionMain(page, "careery")).toBeVisible();
+    await openChanges(page).click();
+    await expect(dialog(page).getByTestId("changes-item")).toHaveText("careery-change");
+    await page.keyboard.press("Escape");
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test("a session without changes says so in the dialog", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await pickSession(page, "agent-messenger");
+    await openChanges(page).click();
+    await expect(dialog(page).getByTestId("changes-empty")).toHaveText("Changes はありません");
+    await expect(dialog(page).getByTestId("changes-item")).toHaveCount(0);
   });
 });
