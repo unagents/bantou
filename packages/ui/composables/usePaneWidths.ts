@@ -44,15 +44,18 @@ function webStorage(): Storage | null {
  * `rowWidth` is the visible width of the pane row (0 = not measured yet).
  * The stored values are kept as the user set them: a narrow window only clamps what is shown, so widening it again brings them back.
  */
-export function usePaneWidths(rowWidth: Ref<number>, drawerOpen: Ref<boolean> = ref(false)) {
+export function usePaneWidths(rowWidth: Ref<number>, drawerOpen: Ref<boolean> = ref(false), opts: { middle?: boolean } = {}) {
   const raw = useState<Raw>("pane-widths", () => loadPaneWidths(webStorage()));
   // The conversation (right) is the main screen. While the message drawer is open the row is short of room, so the side menu gives way
   // first (down to nothing); the middle column and the conversation keep their minimums.
   const sideMin = computed(() => (drawerOpen.value ? 0 : PANE_MIN.side));
-  const rowMin = computed(() => sideMin.value + PANE_MIN.middle + PANE_MIN.right + PANE_DIVIDER * 2);
-  const avail = computed(() => Math.max(rowWidth.value, rowMin.value) - PANE_DIVIDER * 2);
+  // Without the middle column (two columns: side menu | terminal) there is one divider and nothing to keep for the middle.
+  const midMin = opts.middle === false ? 0 : PANE_MIN.middle;
+  const dividers = opts.middle === false ? 1 : 2;
+  const rowMin = computed(() => sideMin.value + midMin + PANE_MIN.right + PANE_DIVIDER * dividers);
+  const avail = computed(() => Math.max(rowWidth.value, rowMin.value) - PANE_DIVIDER * dividers);
 
-  const sideMax = computed(() => (rowWidth.value > 0 ? avail.value - PANE_MIN.middle - PANE_MIN.right : Infinity));
+  const sideMax = computed(() => (rowWidth.value > 0 ? avail.value - midMin - PANE_MIN.right : Infinity));
   const side = computed(() => Math.round(clamp(raw.value.side, sideMin.value, sideMax.value)));
   const middleMax = computed(() => (rowWidth.value > 0 ? avail.value - side.value - PANE_MIN.right : Infinity));
   const middle = computed(() => Math.round(clamp(raw.value.middle, PANE_MIN.middle, middleMax.value)));

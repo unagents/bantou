@@ -17,6 +17,13 @@ const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 <template>
   <div class="bg-default text-default flex h-dvh flex-col overflow-hidden">
     <WebHeader :title="name" back="/" />
+    <SessionBar
+      :name="name"
+      :context-usage="row?.contextUsage ?? null"
+      :unreachable="!centerList.reachable"
+      :reason="centerList.reason"
+      :instructions="row?.instructions ?? false"
+    />
     <main class="min-h-0 flex-1" data-testid="terminal-page">
       <div v-if="unusable" class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" role="status" data-testid="session-unusable">
         <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />

@@ -45,7 +45,7 @@ const changes = useSessionChanges(() => selectedGroup.value?.name);
 const changesWidth = 240;
 const paneRow = ref<HTMLElement | null>(null);
 const { width: paneRowWidth } = useElementSize(paneRow);
-const pane = usePaneWidths(computed(() => Math.max(0, paneRowWidth.value - changesWidth)));
+const pane = usePaneWidths(computed(() => Math.max(0, paneRowWidth.value - changesWidth)), ref(false), { middle: false });
 // Approvals: the header's count is kept by the subscription while the app runs; the dialog shows the ledger.
 const approvalsStore = useApprovals();
 const approvalOpen = ref(false);
@@ -328,27 +328,20 @@ onBeforeUnmount(() => stopApprovals?.());
         />
         <main
           v-if="selectedGroup"
-          class="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]"
-          :style="{ gridTemplateColumns: `${pane.middle.value}px auto minmax(0,1fr)` }"
+          class="flex min-h-0 min-w-0 flex-1 flex-col"
           data-testid="session-main"
           :data-session="selectedGroup.name"
         >
-          <!-- middle: remote instruction tasks of the session -->
-          <div class="flex min-w-0 flex-col gap-4 overflow-y-auto p-4" data-testid="middle-col">
-            <RemoteActivity :key="selectedGroup.name" :owner="selectedGroup.name" />
-          </div>
-          <PaneResizer
-            label="中央列の幅"
-            :model-value="pane.middle.value"
-            :min="PANE_MIN.middle"
-            :max="pane.middleMax.value"
-            @update:model-value="pane.setMiddle"
-            @commit="pane.save"
-            @reset="pane.resetMiddle"
+          <SessionBar
+            :name="selectedGroup.name"
+            :context-usage="selectedGroup.contextUsage"
+            :unreachable="selectedGroup.unreachable"
+            :reason="selectedGroup.reason"
+            :instructions="selectedGroup.instructions"
           />
-          <!-- right: conversation history (the session's terminal) -->
+          <!-- the session's terminal -->
           <div
-            class="min-h-0 min-w-0 overflow-hidden"
+            class="min-h-0 min-w-0 flex-1 overflow-hidden"
             data-testid="right-col"
           >
             <div

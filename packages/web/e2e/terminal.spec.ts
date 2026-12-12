@@ -88,6 +88,34 @@ test.describe("terminal page (phone, level 2)", () => {
   });
 });
 
+test.describe("session bar", () => {
+  test("the bar's remote button opens the session's remotes in a dialog, and it closes", async ({ page, stack }) => {
+    stack.setSessions(["alpha", "beta"]);
+    stack.center.tools.set("remote_list", [
+      { remote_id: "r-bar-alpha", owners: [], server: "srv-1", session: "alpha", state: "running", createdAt: "2026-11-20T00:00:00Z", model: "m-bar" },
+      { remote_id: "r-bar-beta", owners: [], server: "srv-2", session: "beta", state: "stopped", createdAt: "2026-11-20T00:00:00Z" },
+    ]);
+    await page.goto("/s/alpha");
+    const bar = page.getByTestId("session-bar");
+    await expect(bar.getByTestId("session-bar-name")).toHaveText("alpha");
+    const btn = bar.getByTestId("session-remote-open");
+    await expect(btn.getByTestId("session-remote-running")).toHaveText("1");
+    await expect(page.getByTestId("session-remote")).toHaveCount(0);
+    await btn.click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    // only this session's remotes
+    await expect(dialog.getByTestId("session-remote")).toHaveCount(1);
+    await expect(dialog.getByTestId("session-remote")).toContainText("srv-1");
+    await expect(dialog.getByTestId("session-remote-state")).toHaveText("running");
+    await expect(dialog.getByTestId("session-remote-model")).toHaveText("m-bar");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("session-remote")).toHaveCount(0);
+    expect(await page.content()).not.toContain(TOKEN);
+  });
+});
+
 test.describe("server / cap tab", () => {
   test("the cap card shows the center's remote_list", async ({ page, stack }) => {
     stack.setSessions(["alpha"]);

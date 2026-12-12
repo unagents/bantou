@@ -171,6 +171,7 @@ test.describe("center on", () => {
     });
     await act(page);
     await expect(page.getByTestId("side-unreachable")).toHaveText("つながらない");
+    await expect(page.getByTestId("session-bar").getByTestId("session-unreachable")).toHaveCount(1);
     await expect(page.getByTestId("side-lost")).toHaveCount(0);
     // the rows (last list) stay
     for (const n of ["agent-messenger", "careery", "stroke-board"]) await expect(sideRow(page, n)).toBeVisible();
@@ -180,6 +181,7 @@ test.describe("center on", () => {
     });
     await act(page);
     await expect(page.getByTestId("side-unreachable")).toHaveCount(0);
+    await expect(page.getByTestId("session-bar").getByTestId("session-unreachable")).toHaveCount(0);
   });
 
   test("the center does not answer at start and answers a bit later: the list appears without any action", async ({ page }) => {
