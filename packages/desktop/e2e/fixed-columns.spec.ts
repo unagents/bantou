@@ -20,7 +20,7 @@ const docHeights = (page: Page) =>
 
 const top = async (loc: Locator) => (await loc.boundingBox())!.y;
 
-/** sess-00 gets more remote rows than fit; it is opened after they are there. */
+/** sess-00 gets more remote rows than fit; it is opened after they are there, and its remote dialog is opened. */
 async function openMany(page: Page) {
   await page.goto("/");
   await page.evaluate((n) => {
@@ -36,21 +36,23 @@ async function openMany(page: Page) {
   }, MANY);
   await pickSession(page, "sess-01");
   await pickSession(page, "sess-00");
-  await expect(page.getByTestId("middle-col").getByText("many-server-59")).toHaveCount(1);
+  await page.getByTestId("session-remote-open").click();
+  await expect(page.getByTestId("remote-dialog-body").getByText("many-server-59")).toHaveCount(1);
 }
 
-const side = (page: Page) => page.getByRole("navigation", { name: "セッション一覧" });
+// by css: the open dialog hides the rest from the accessibility tree
+const side = (page: Page) => page.locator('nav[aria-label="セッション一覧"]');
 
-test("the page itself does not scroll; side menu and middle column scroll on their own", async ({ page }) => {
+test("the page itself does not scroll; side menu and the remote dialog scroll on their own", async ({ page }) => {
   await openMany(page);
-  const middle = page.getByTestId("middle-col");
+  const list = page.getByTestId("remote-dialog-body");
 
   // the content exceeds the screen, but the document does not grow with it
   const h = await docHeights(page);
   expect(h.scroll).toBeLessThanOrEqual(h.client);
   const dims = (l: Locator) => l.evaluate((e) => ({ s: e.scrollHeight, c: e.clientHeight }));
   const sd = await dims(side(page));
-  const md = await dims(middle);
+  const md = await dims(list);
   expect(sd.s).toBeGreaterThan(sd.c);
   expect(md.s).toBeGreaterThan(md.c);
 
@@ -59,14 +61,16 @@ test("the page itself does not scroll; side menu and middle column scroll on the
   const sideTop = await top(side(page));
   const rightTop = await top(page.getByTestId("right-col"));
 
-  // side menu scrolls alone
+  // the remote list scrolls alone
+  await list.evaluate((e) => (e.scrollTop = e.scrollHeight));
+  expect(await list.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
+  expect(await side(page).evaluate((e) => e.scrollTop)).toBe(0);
+
+  // side menu scrolls alone (the dialog closed)
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
   await side(page).evaluate((e) => (e.scrollTop = e.scrollHeight));
   expect(await side(page).evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
-  expect(await middle.evaluate((e) => e.scrollTop)).toBe(0);
-
-  // middle column scrolls alone
-  await middle.evaluate((e) => (e.scrollTop = e.scrollHeight));
-  expect(await middle.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
 
   // nothing else moved: document, header, side menu frame, right column
   expect((await docHeights(page)).y).toBe(0);
@@ -77,19 +81,12 @@ test("the page itself does not scroll; side menu and middle column scroll on the
   expect(h2.scroll).toBeLessThanOrEqual(h2.client);
 });
 
-test("wheel over the middle column scrolls only the middle column", async ({ page }) => {
+test("two columns: no middle column between the side menu and the terminal", async ({ page }) => {
   await openMany(page);
-  const middle = page.getByTestId("middle-col");
-  const headerTop = await top(page.locator('header[data-tauri-drag-region="deep"]'));
-  const sideTop = await top(side(page).locator("[data-testid=side-row]").first());
-
-  const box = (await middle.boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.wheel(0, 3000);
-  await expect.poll(() => middle.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
-
-  expect((await docHeights(page)).y).toBe(0);
-  expect(await top(page.locator('header[data-tauri-drag-region="deep"]'))).toBe(headerTop);
-  expect(await top(side(page).locator("[data-testid=side-row]").first())).toBe(sideTop);
-  expect(await side(page).evaluate((e) => e.scrollTop)).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("middle-col")).toHaveCount(0);
+  const s = (await side(page).boundingBox())!;
+  const r = (await page.getByTestId("right-col").boundingBox())!;
+  // only the divider (a few px) between them
+  expect(r.x - (s.x + s.width)).toBeLessThanOrEqual(8);
 });

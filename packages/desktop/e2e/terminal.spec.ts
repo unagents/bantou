@@ -47,7 +47,7 @@ const term = (page: Page) => page.getByTestId("terminal");
 const decodeInputs = (page: Page) =>
   mock(page, (m) => m.inputs.map((i) => atob(i.data)).join(""));
 
-test("three columns: side menu | remote tasks of the session | terminal", async ({ page }) => {
+test("two columns: side menu | terminal; the bar's remote button opens the session's remotes", async ({ page }) => {
   await page.goto("/");
   await mock(page, (m) => {
     m.centerRemotes = [
@@ -63,49 +63,70 @@ test("three columns: side menu | remote tasks of the session | terminal", async 
       { remote_id: "c-0123456789-stroke-board", session: "stroke-board", owners: [], server: "other-server", state: "stopped", createdAt: "2026-10-29T00:00:00.000Z" },
       // a second server of careery: its cap is its own row (one row per server)
       { remote_id: "c-0123456789-careery", session: "careery", owners: [], server: "third-server", state: "stopped", createdAt: "2026-10-29T00:00:00.000Z" },
-      // the old shared cap (no session) is never shown in a session's column
+      // the old shared cap (no session) is never shown in a session's list
       { remote_id: "c-0123456789", owners: [], server: "shared-old-server", state: "stopped", createdAt: "2026-10-28T00:00:00.000Z" },
     ];
   });
   await pickSession(page, "careery");
 
-  // middle: only the selected session's remotes
-  const middle = page.getByTestId("middle-col");
-  await expect(middle.getByTestId("session-remote")).toHaveCount(2);
-  await expect(middle.getByTestId("session-remote").nth(0)).toContainText("bantou-server");
-  await expect(middle.getByTestId("session-remote").nth(1)).toContainText("third-server");
-  // a row is the cap's id, server, model and state (the schema's `remotes` has no worker / task lines)
-  await expect(middle.getByTestId("session-remote").nth(0).getByTestId("session-remote-state")).toHaveText("running");
-  await expect(middle.getByTestId("session-remote").nth(0).getByTestId("session-remote-model")).toHaveText("opus");
-  await expect(middle.getByTestId("session-remote").nth(1).getByTestId("session-remote-state")).toHaveText("stopped");
-  await expect(middle).not.toContainText("other-server");
-  await expect(middle).not.toContainText("shared-old-server");
+  // no middle column any more
+  await expect(page.getByTestId("middle-col")).toHaveCount(0);
+  await expect(page.getByTestId("session-remote")).toHaveCount(0);
 
-  // another session: its own remotes
+  // the bar above the terminal: the session's name, and the remote button with the running count
+  const bar = page.getByTestId("session-bar");
+  await expect(bar.getByTestId("session-bar-name")).toHaveText("careery");
+  const remoteBtn = bar.getByTestId("session-remote-open");
+  await expect(remoteBtn.getByTestId("session-remote-running")).toHaveText("1");
+
+  // the remote button opens the dialog: only the selected session's remotes
+  await remoteBtn.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("session-remote")).toHaveCount(2);
+  await expect(dialog.getByTestId("session-remote").nth(0)).toContainText("bantou-server");
+  await expect(dialog.getByTestId("session-remote").nth(1)).toContainText("third-server");
+  // a row is the cap's id, server, model and state (the schema's `remotes` has no worker / task lines)
+  await expect(dialog.getByTestId("session-remote").nth(0).getByTestId("session-remote-state")).toHaveText("running");
+  await expect(dialog.getByTestId("session-remote").nth(0).getByTestId("session-remote-model")).toHaveText("opus");
+  await expect(dialog.getByTestId("session-remote").nth(1).getByTestId("session-remote-state")).toHaveText("stopped");
+  await expect(dialog).not.toContainText("other-server");
+  await expect(dialog).not.toContainText("shared-old-server");
+  // Esc closes it
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("session-remote")).toHaveCount(0);
+
+  // another session: its own remotes; nothing running, no count
   await pickSession(page, "stroke-board");
-  await expect(middle.getByTestId("session-remote")).toHaveCount(1);
-  await expect(middle.getByTestId("session-remote")).toContainText("other-server");
+  await expect(remoteBtn.getByTestId("session-remote-running")).toHaveCount(0);
+  await remoteBtn.click();
+  await expect(dialog.getByTestId("session-remote")).toHaveCount(1);
+  await expect(dialog.getByTestId("session-remote")).toContainText("other-server");
+  // the close button closes it
+  await dialog.getByRole("button", { name: /close|閉じる/i }).click();
+  await expect(page.getByTestId("session-remote")).toHaveCount(0);
   // a session without a cap: no rows
   await pickSession(page, "agent-messenger");
-  await expect(middle.getByTestId("session-remote")).toHaveCount(0);
-  await expect(middle.getByTestId("session-remotes-none")).toBeVisible();
+  await remoteBtn.click();
+  await expect(dialog.getByTestId("session-remotes-none")).toBeVisible();
+  await expect(dialog.getByTestId("session-remote")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   await pickSession(page, "careery");
-  await expect(middle.getByTestId("session-remote")).toHaveCount(2);
 
   // right: the terminal with the output of the session
   await send(page, "careery", 1, "claude --remote-control careery\r\n$ ");
   await expect(term(page)).toContainText("claude --remote-control careery");
 
-  // order of the columns: side menu < middle < terminal
+  // order of the columns: side menu < terminal; the bar is above the terminal
   const side = await page.getByRole("navigation", { name: "セッション一覧" }).boundingBox();
-  const mid = await middle.boundingBox();
+  const barBox = await bar.boundingBox();
   const right = await page.getByTestId("terminal-pane").boundingBox();
-  expect(mid!.x).toBeGreaterThanOrEqual(side!.x + side!.width - 2);
-  expect(right!.x).toBeGreaterThanOrEqual(mid!.x + mid!.width - 2);
+  expect(right!.x).toBeGreaterThanOrEqual(side!.x + side!.width - 2);
+  expect(barBox!.x).toBeGreaterThanOrEqual(side!.x + side!.width - 2);
+  expect(right!.y).toBeGreaterThanOrEqual(barBox!.y + barBox!.height - 2);
 
   // no "add task instruction" button any more
   await expect(page.getByRole("button", { name: /タスク追加を指示/ })).toHaveCount(0);
-  await page.screenshot({ path: resolve(SHOT_DIR, "three-columns.png"), fullPage: true });
+  await page.screenshot({ path: resolve(SHOT_DIR, "two-columns.png"), fullPage: true });
 });
 
 test("the output stream is started for the selected session and resumes after the held chunk id", async ({ page }) => {

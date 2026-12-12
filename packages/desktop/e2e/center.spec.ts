@@ -155,6 +155,7 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
     await mock(page, { enabled: true });
     await seedRemotes(page, remotes("running"));
     await pickSession(page, "careery");
+    await page.getByTestId("session-remote-open").click(); // the remotes are in the bar's dialog
 
     await expect(page.getByTestId("session-remote")).toHaveCount(1);
     const first = page.getByTestId("session-remote").nth(0);
@@ -169,7 +170,9 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
     await expect(page.getByTestId("session-remotes-error")).toHaveCount(0);
 
     // a cap created without a model has no model label
+    await page.keyboard.press("Escape");
     await pickSession(page, "agent-messenger");
+    await page.getByTestId("session-remote-open").click(); // the remotes are in the bar's dialog
     await expect(page.getByTestId("session-remote")).toHaveCount(0);
     await seedRemotes(page, [{ remote_id: "c-9z-agent-messenger", session: "agent-messenger", owners: ["agent-messenger"], server: "p-7c1d", state: "stopped", createdAt: "2026-10-29T00:57:00.000Z", finishedAt: "2026-10-29T01:10:00.000Z" }]);
     const other = page.getByTestId("session-remote").nth(0);
@@ -183,6 +186,7 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
     await mock(page, { enabled: true });
     await seedRemotes(page, remotes("running"));
     await pickSession(page, "careery");
+    await page.getByTestId("session-remote-open").click(); // the remotes are in the bar's dialog
 
     // a session lists only its own remote: the other session's and the old shared cap (no session) are not here
     const rows = page.getByTestId("session-remote");
@@ -204,6 +208,7 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
     await mock(page, { enabled: true });
     await seedRemotes(page, remotes("running"));
     await pickSession(page, "careery");
+    await page.getByTestId("session-remote-open").click(); // the remotes are in the bar's dialog
     const state = page.getByTestId("session-remote").nth(0).getByTestId("session-remote-state");
     await expect(state).toHaveText("running");
 
@@ -215,6 +220,7 @@ test.describe("remotes of a session (the center dialog no longer lists them)", (
     await page.goto("/");
     await mock(page, { enabled: true });
     await pickSession(page, "careery");
+    await page.getByTestId("session-remote-open").click(); // the remotes are in the bar's dialog
     await expect(page.getByTestId("session-remotes-none")).toHaveText("remote なし");
   });
 });
