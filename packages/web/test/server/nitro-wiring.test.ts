@@ -271,9 +271,10 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
     const hr = await fetch(base + "/api/health", { headers: h(jwt()) });
     const ht = await hr.text();
     noSecret(ht, "health");
-    const hj = JSON.parse(ht) as { status: string; host: string; source: string };
+    const hj = JSON.parse(ht) as { status: string; host?: string; source: string };
     assert.equal(hj.status, "ok");
-    assert.equal(hj.host, new URL(center.url).host);
+    assert.ok(!("host" in hj), "health に接続先の host が出ない");
+    assert.ok(!ht.includes(new URL(center.url).host), "health に接続先が出ない");
     assert.equal(hj.source, "remote");
     const gt = await (await rpc("center_get_settings")).text();
     noSecret(gt, "center_get_settings");
@@ -281,6 +282,7 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
     assert.equal(g.token, "");
     assert.equal(g.remote.token, "");
     assert.equal(g.remote.tokenSet, true);
+    assert.ok(!gt.includes(new URL(center.url).host), "center_get_settings に接続先が出ない");
   });
 
   it("rpc: 許可リスト外の command と tool は 404、center_set_settings も 404（command に無い）", async () => {
@@ -647,5 +649,43 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
   it("child の log に token と password が出ていない", () => {
     noSecret(childLog, "server の stdout/stderr");
     assert.ok(!childLog.includes(TERM_TOKEN), "端末用 token が server の log にある");
+  });
+
+  it("config の file の listen が実際の待ち受けに効き、env の HOST・PORT・NITRO_HOST・NITRO_PORT は混ざらない", async () => {
+    const cfgDir = mkdtempSync(join(import.meta.dirname, ".tmp-listen-"));
+    const port = await freePort();
+    const envPort = await freePort();
+    const cfg = join(cfgDir, "web.json");
+    writeFileSync(
+      cfg,
+      JSON.stringify({
+        center: { url: center.url, token: CENTER_TOKEN },
+        listen: { port },
+        guard: { team: TEAM, aud: AUD, allowedEmails: ["alice@example.test"], proxyKey: PROXY_KEY, certsUrl: jwks.url },
+      }),
+      { mode: 0o600 },
+    );
+    const c2 = spawn("node", [".output/server/index.mjs"], {
+      cwd: pkg,
+      stdio: "pipe",
+      env: { PATH: process.env.PATH ?? "", BANTOU_WEB_CONFIG: cfg, HOST: "0.0.0.0", PORT: String(envPort), NITRO_HOST: "0.0.0.0", NITRO_PORT: String(envPort) },
+    });
+    try {
+      let up = false;
+      for (let i = 0; i < 100 && !up; i++) {
+        try {
+          await fetch(`http://127.0.0.1:${port}/api/me`);
+          up = true;
+        } catch {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      assert.ok(up, "config の listen.port で待ち受けない");
+      assert.equal((await fetch(`http://127.0.0.1:${port}/api/me`)).status, 403, "守りが掛かっている");
+      await assert.rejects(fetch(`http://127.0.0.1:${envPort}/api/me`), "env の PORT では待ち受けない");
+    } finally {
+      c2.kill("SIGTERM");
+      rmSync(cfgDir, { recursive: true, force: true });
+    }
   });
 });

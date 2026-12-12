@@ -81,8 +81,13 @@ export function createCenterSettings(opts: CenterSettingsOptions): CenterSetting
   }
 
   // Web (redact): the screen is told which items env fixes ("fixed by env"); desktop's answer is unchanged.
-  const view = (s: CenterSettings) =>
-    redact ? { ...redactSettings(s), envLocks: { remoteUrl: envUrl() !== undefined, remoteToken: envToken() !== undefined } } : s;
+  // Web: the destination (remote.url) is not shown either; only whether one is set and whether a token is set.
+  const view = (s: CenterSettings): CenterSettings => {
+    if (!redact) return s;
+    const out: CenterSettings = { ...redactSettings(s), envLocks: { remoteUrl: envUrl() !== undefined, remoteToken: envToken() !== undefined } };
+    if (out.remote) out.remote = { ...out.remote, url: "" };
+    return out;
+  };
 
   return {
     envLocks: () => ({ remoteUrl: envUrl() !== undefined, remoteToken: envToken() !== undefined }),

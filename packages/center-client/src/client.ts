@@ -41,9 +41,33 @@ export interface Health {
   status: "ok" | "no-target" | "unreachable";
   connected: boolean;
   source?: "remote" | "sidecar";
-  /** Host (and port) of the destination; no userinfo, path or query. */
-  host?: string;
+  /** Why it is not connected, as a kind (no address, host or error text from the connection). */
+  kind?: HealthKind;
+  /** A fixed sentence for `kind` (shown by the screen). Never carries the destination or the raw error. */
   reason?: string;
+}
+
+export type HealthKind = "no-target" | "refused" | "timeout" | "dns" | "host-unreachable" | "auth" | "error";
+
+const HEALTH_REASON: Record<HealthKind, string> = {
+  "no-target": NO_TARGET,
+  refused: "center に接続を拒まれた",
+  timeout: "center の応答が時間内に無い",
+  dns: "center の名前を引けない",
+  "host-unreachable": "center の host に届かない",
+  auth: "center に認証を拒まれた",
+  error: "center とつながらない",
+};
+
+/** The connection error text to a kind. The text itself (it can name the address) never leaves the backend. */
+export function healthKind(lastError: string): HealthKind {
+  const t = lastError.toUpperCase();
+  if (/ECONNREFUSED/.test(t)) return "refused";
+  if (/ETIMEDOUT|TIMEOUT|TIMED OUT|ABORT/.test(t)) return "timeout";
+  if (/ENOTFOUND|EAI_AGAIN/.test(t)) return "dns";
+  if (/EHOSTUNREACH|ENETUNREACH/.test(t)) return "host-unreachable";
+  if (/\b401\b|\b403\b|UNAUTHORI[ZS]ED|FORBIDDEN/.test(t)) return "auth";
+  return "error";
 }
 
 /** An event for the browsers: the desktop's event name and its payload. */
@@ -162,15 +186,14 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
     const c = await mcp.connection();
     const out: Health = { status: c.connected ? "ok" : c.url === undefined ? "no-target" : "unreachable", connected: c.connected };
     if (c.source !== undefined) out.source = c.source;
-    if (c.url !== undefined) {
-      try {
-        out.host = new URL(c.url).host;
-      } catch {
-        // not a URL: no host to show
-      }
+    // Neither the destination nor the error text (it can name the address) goes to the browser: a kind only.
+    let kind: HealthKind | undefined;
+    if (c.url === undefined) kind = "no-target";
+    else if (!c.connected) kind = c.lastError !== undefined ? healthKind(c.lastError) : "error";
+    if (kind !== undefined) {
+      out.kind = kind;
+      out.reason = HEALTH_REASON[kind];
     }
-    if (c.lastError !== undefined) out.reason = await redactor.text(c.lastError);
-    else if (c.url === undefined) out.reason = NO_TARGET;
     return out;
   }
 
