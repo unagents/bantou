@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   workspaceKey, sessionsPath,
-  formatReply, pingSubject,
+  formatReply,
 } from "../dist/index.js";
 
 test("workspaceKey replaces / with -", () => {
@@ -13,9 +13,6 @@ test("workspaceKey replaces / with -", () => {
   );
 });
 
-test("reply text and ping subject", () => {
+test("reply text", () => {
   assert.equal(formatReply("A", "B"), "【ユーザー回答（原文）】\nA\n\n【bantou 指示】\nB");
-  assert.equal(pingSubject({ text: " t1 ", subject: "s" }), "t1");
-  assert.equal(pingSubject({ text: " ", subject: "s" }), "s");
-  assert.equal(pingSubject({}), undefined);
 });

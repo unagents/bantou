@@ -35,7 +35,7 @@ test.describe("EHOSTUNREACH on the way to the center", () => {
     await expect(page.getByTestId("network-notice")).toHaveCount(0);
     await page.evaluate(() => {
       (window as unknown as { __BANTOU_MOCK__: MockBantou }).__BANTOU_MOCK__.centerUnreachableError =
-        "tcp connect error: No route to host (os error 65) [EHOSTUNREACH]";
+        "http://center.invalid/graphql に接続できない: error sending request: client error (Connect): tcp connect error: No route to host (os error 65) [EHOSTUNREACH]";
     });
     // any click in the window re-reads the center first
     await page.locator("header h1").click();
@@ -52,7 +52,8 @@ test.describe("EHOSTUNREACH on the way to the center", () => {
   test("another error shows no notice", async ({ page }) => {
     await page.goto("/");
     await page.evaluate(() => {
-      (window as unknown as { __BANTOU_MOCK__: MockBantou }).__BANTOU_MOCK__.centerUnreachableError = "Connection refused (os error 61)";
+      (window as unknown as { __BANTOU_MOCK__: MockBantou }).__BANTOU_MOCK__.centerUnreachableError =
+        "http://center.invalid/graphql に接続できない: error sending request: client error (Connect): tcp connect error: Connection refused (os error 61)";
     });
     await page.locator("header h1").click();
     await expect(page.getByTestId("side-unreachable")).toBeVisible();

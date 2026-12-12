@@ -24,7 +24,7 @@
 
 - 範囲: `packages/*`（center・center-app・center-client・desktop・memory・plugin・protocol・pty-wrapper・server・ui・web）、`docs/design`、`docs/*.md`、`CLAUDE.md`、`README.md`。除外: node_modules・Cargo.lock・bun.lock・build 出力・`docs/history`。
 - 検索語（大文字小文字を区別しない）: `hook`、`SessionStart`、`SessionEnd`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`PreCompact`、`Notification`、`SubagentStop`、`"Stop"`、`hooks.json`。495 行が当たり（【未確認】件数は今回の確認では数え直していない）、`signal-hook`・`nuxtApp.hook`・`nitro.hooks`・macOS の NSNotification・テスト用 hook などの無関係を除いて読んだ。
-- 【事実】`packages/plugin/bantou/` は `.claude-plugin/plugin.json` と `skills/bantou-protocol/SKILL.md` だけで、hooks を持たない。
+- 【事実】`packages/plugin/bantou/`（Claude Code の plugin）は消えた。repo に plugin の hooks は無い。
 - 【事実】`.claude/settings*.json`・`hooks*.json` は repo に無い。
 
 ## 付け方（全 hook の共通の元）

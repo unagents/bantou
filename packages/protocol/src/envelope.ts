@@ -184,36 +184,6 @@ export type ServerMessage =
 /** All 11 messages of the protocol. */
 export type BantouMessage = ServerMessage | ServerInfoReply | CenterInfoRequest | MaxParallelReply;
 
-// -- ping ---------------------------------------------------------------------
-
-/**
- * `ping` is not a JSON message. The session calls the messenger `send_ping`
- * tool and the broker delivers it with `mode: "ping"`.
- * The payload is a task id or an exact task title, read from `text`, then `subject`.
- */
-export const PING_MODE = "ping" as const;
-
-/** Interval at which a session sends pings (`/loop 5m`). */
-export const PING_INTERVAL_MS = 5 * 60 * 1000;
-
-/** How long one ping keeps a task shown as running; each ping resets it. */
-export const PING_TTL_MS = 5 * 60 * 1000;
-
-/** Broker message as bantou sees a ping. */
-export interface PingMessage {
-  mode: typeof PING_MODE;
-  text?: string;
-  subject?: string;
-}
-
-/** Task id / title a ping refers to: `text` first, then `subject`. */
-export function pingSubject(msg: Pick<PingMessage, "text" | "subject">): string | undefined {
-  const text = msg.text?.trim();
-  if (text) return text;
-  const subject = msg.subject?.trim();
-  return subject ? subject : undefined;
-}
-
 // -- reply text ---------------------------------------------------------------
 
 /** Heading of the user's answer in the reply text. */

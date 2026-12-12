@@ -1,5 +1,5 @@
-/** What an error says when a LAN connection failed with EHOSTUNREACH. */
-const MARK = /EHOSTUNREACH|No route to host|os error 65/;
+/** The mark the app (`src-tauri/src/center_graphql.rs`, `LAN_UNREACHABLE_MARK`) adds when a LAN connection failed with EHOSTUNREACH. */
+const MARK = /\[EHOSTUNREACH\]/;
 
 export const LOCAL_NETWORK_HINT =
   "ローカルネットワークの許可を確認: System 設定 > プライバシーとセキュリティ > ローカルネットワーク で bantou を OFF→ON し、app を再起動";

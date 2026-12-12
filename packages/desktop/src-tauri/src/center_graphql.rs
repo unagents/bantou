@@ -84,6 +84,52 @@ fn accept_of(accept: &str) -> &'static str {
     if accept.contains("text/event-stream") { "text/event-stream" } else { "application/json" }
 }
 
+/// Marker the desktop UI looks for (`src/utils/localNetwork.ts`): the connection failed with EHOSTUNREACH,
+/// which is how macOS refuses LAN connections of an app without the Local Network privilege.
+const LAN_UNREACHABLE_MARK: &str = "[EHOSTUNREACH]";
+
+/// Text of `e` and all its sources. reqwest's own `Display` stops at "error sending request",
+/// hiding the OS error underneath (e.g. "No route to host (os error 65)").
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut out = e.to_string();
+    let mut cur = e.source();
+    while let Some(s) = cur {
+        out.push_str(": ");
+        out.push_str(&s.to_string());
+        cur = s.source();
+    }
+    out
+}
+
+/// True when some error in the chain of `e` is EHOSTUNREACH: as an OS error code (65 on macOS, 113 on Linux)
+/// or, when the io::Error is not reachable by downcast, by its text.
+fn is_host_unreachable(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut cur = Some(e);
+    while let Some(s) = cur {
+        if let Some(io) = s.downcast_ref::<std::io::Error>() {
+            if matches!(io.raw_os_error(), Some(65) | Some(113)) {
+                return true;
+            }
+        }
+        let text = s.to_string();
+        if text.contains("No route to host") || text.contains("os error 65") || text.contains("os error 113") {
+            return true;
+        }
+        cur = s.source();
+    }
+    false
+}
+
+/// What a failed connection to `url` reports: the whole error chain, plus `LAN_UNREACHABLE_MARK` on EHOSTUNREACH.
+fn connect_error_message(url: &str, e: &(dyn std::error::Error + 'static)) -> String {
+    let mut msg = format!("{url} に接続できない: {}", error_chain(e));
+    if is_host_unreachable(e) {
+        msg.push(' ');
+        msg.push_str(LAN_UNREACHABLE_MARK);
+    }
+    msg
+}
+
 /// POST `body` to the GraphQL endpoint `g` and report the answer to `emit` (it returns false to stop: nobody listens any more).
 /// Redirects are not followed: an expired Access session answers with one, and the client shows it as "login needed".
 async fn fetch_graphql(client: &reqwest::Client, g: &GraphqlTarget, body: String, accept: &str, emit: &mut impl FnMut(FetchEvent) -> bool) {
@@ -98,7 +144,7 @@ async fn fetch_graphql(client: &reqwest::Client, g: &GraphqlTarget, body: String
     let mut resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
-            let msg = format!("{} に接続できない: {}", g.url, e.without_url());
+            let msg = connect_error_message(&g.url, &e.without_url());
             log::warn!("center graphql: {msg}");
             emit(FetchEvent::Failed { message: msg });
             return;
@@ -365,6 +411,40 @@ pub fn center_graphql_cancel(webview: tauri::Webview, fetches: tauri::State<'_, 
 mod tests {
     use super::*;
     use crate::center_mcp::{Target, TargetSource, LAUNCHER_HEADER};
+
+    /// An error whose only source is `inner`, like reqwest's error over hyper's over the OS error.
+    #[derive(Debug)]
+    struct Wrapped(&'static str, Box<dyn std::error::Error + Send + Sync + 'static>);
+    impl std::fmt::Display for Wrapped {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+    impl std::error::Error for Wrapped {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(self.1.as_ref())
+        }
+    }
+
+    #[test]
+    fn connect_error_marks_ehostunreach_in_the_source_chain() {
+        for code in [65, 113] {
+            let os = std::io::Error::from_raw_os_error(code);
+            let e = Wrapped("error sending request", Box::new(Wrapped("client error (Connect)", Box::new(os))));
+            let msg = connect_error_message("http://center.invalid/graphql", &e);
+            assert!(msg.ends_with(LAN_UNREACHABLE_MARK), "{msg}");
+            assert!(msg.contains(&format!("os error {code}")), "{msg}");
+        }
+    }
+
+    #[test]
+    fn connect_error_without_ehostunreach_has_no_mark() {
+        let os = std::io::Error::from_raw_os_error(111);
+        let e = Wrapped("error sending request", Box::new(os));
+        let msg = connect_error_message("http://center.invalid/graphql", &e);
+        assert!(!msg.contains(LAN_UNREACHABLE_MARK), "{msg}");
+        assert!(msg.contains("os error 111"), "{msg}");
+    }
     use std::io::{Read, Write};
     use std::net::{IpAddr, TcpListener, TcpStream};
     use std::sync::Arc;
