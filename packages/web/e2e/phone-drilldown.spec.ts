@@ -172,6 +172,9 @@ for (const width of [360, 390]) {
       await page.getByTestId("session-settings-open").click();
       const field = page.getByTestId("settings-instructions");
       await expect(field).toBeVisible();
+      // The fields show before the settings load, and the load replaces the draft: a value filled before then is lost
+      // and save stays disabled (seen on a cold first run). Restart is enabled only once loaded.
+      await expect(page.getByTestId("settings-restart")).toBeEnabled();
       await noSideScroll(page);
       await field.locator("textarea").or(field.and(page.locator("textarea"))).first().fill(`phone ${width}px の指示`);
       await page.getByTestId("settings-save").click();

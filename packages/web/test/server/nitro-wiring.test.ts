@@ -631,6 +631,31 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
     const upload = (body: Buffer, type: string | null, session = "live") =>
       fetch(base + `/api/sessions/${session}/attachments`, { method: "POST", headers: { ...ok(), origin: new URL(base).origin, ...(type ? { "content-type": type } : {}) }, body: new Uint8Array(body) });
 
+    // 上限を越える本文は、server が受け切る前に 413 を返して閉じる事がある（macOS では送る側が EPIPE になり fetch が落ちる）。
+    // node の http で応答を先に受け、送る側の誤り（EPIPE・ECONNRESET）が応答の後なら status を返す。応答が無いまま落ちたら誤り。
+    const uploadStatus = (body: Buffer, type: string, session = "live") =>
+      new Promise<number>((resolveStatus, reject) => {
+        const u = new URL(base + `/api/sessions/${session}/attachments`);
+        let status: number | undefined;
+        const req = httpRequest(
+          { host: u.hostname, port: u.port, path: u.pathname, method: "POST", headers: { ...ok(), origin: u.origin, "content-type": type, "content-length": String(body.length) } },
+          (res) => {
+            status = res.statusCode;
+            res.resume();
+            res.on("end", () => resolveStatus(status!));
+            res.on("error", () => resolveStatus(status!));
+          },
+        );
+        req.on("error", (e: NodeJS.ErrnoException) => {
+          if (status !== undefined) resolveStatus(status);
+          else if (e.code === "EPIPE" || e.code === "ECONNRESET") {
+            // 応答が送る側の誤りの直後に届く事がある。少し待ってから判ずる
+            setTimeout(() => (status !== undefined ? resolveStatus(status) : reject(e)), 1000);
+          } else reject(e);
+        });
+        req.end(body);
+      });
+
     it("attachments: 画像 1 枚を中継し、保存先 path を pty に入力する", async () => {
       const n = term.seen.length;
       const r = await upload(PNG, "image/png");
@@ -654,7 +679,7 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
       assert.equal((await upload(Buffer.alloc(0), "image/png")).status, 400);
       const big = Buffer.concat([PNG, Buffer.alloc(20 * 1024 * 1024 - PNG.length + 1)]);
       assert.equal(big.length, 20 * 1024 * 1024 + 1);
-      assert.equal((await upload(big, "image/png")).status, 413);
+      assert.equal(await uploadStatus(big, "image/png"), 413);
       assert.equal(term.seen.length, n);
       const exact = Buffer.concat([PNG, Buffer.alloc(20 * 1024 * 1024 - PNG.length)]);
       assert.equal((await upload(exact, "image/png")).status, 200);
