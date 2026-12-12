@@ -388,3 +388,68 @@ test.describe("a center older than the status field", () => {
     await expect(page.getByTestId("changes-error")).toHaveCount(0);
   });
 });
+
+// ---- the dialog's look ----
+
+type DropMock = Mock & { centerDrop: (name: string) => void; centerSessionsChanged: (reason?: string | null, name?: string | null) => void };
+
+/** The panel's own list (the element that should scroll inside the dialog). */
+const panelList = (page: Page) => dialog(page).getByTestId("changes-panel").locator("[aria-live=polite]");
+
+test.describe("the changes dialog with many changes", () => {
+  const many = Array.from({ length: 40 }, (_, i) => `change-${String(i).padStart(2, "0")}`);
+  test.use({ seed: { ...seed, sessionChanges: { [first]: { names: many } } } });
+
+  test("the panel's list scrolls inside the dialog and the dialog's title stays in view", async ({ page }) => {
+    await page.goto("/");
+    await openChanges(page);
+    await expect(items(page)).toHaveCount(40);
+    const list = panelList(page);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    const title = dialog(page).getByRole("heading", { name: `${first} の Changes` });
+    const before = (await title.boundingBox())!;
+    await list.hover();
+    await page.mouse.wheel(0, 2000);
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(items(page).last()).toBeInViewport();
+    await expect(title).toBeInViewport({ ratio: 1 });
+    expect((await title.boundingBox())!.y).toBe(before.y);
+    // nothing else in the dialog scrolled (the list is the only scroller)
+    expect(await dialog(page).evaluate((root) => [root, ...root.querySelectorAll("*")].filter((el) => el.scrollTop > 0 && !el.matches("[aria-live=polite]")).length)).toBe(0);
+  });
+
+  test("the dialog has one title (the panel's own heading is not shown) and the panel has no left border", async ({ page }) => {
+    await page.goto("/");
+    await openChanges(page);
+    await expect(items(page)).toHaveCount(40);
+    await expect(dialog(page).getByRole("heading")).toHaveText([`${first} の Changes`]);
+    expect(await dialog(page).getByTestId("changes-panel").evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe("0px");
+  });
+});
+
+test.describe("the changes dialog follows the selection", () => {
+  test.use({ seed: { ...seed, sessionChanges: { [first]: { names: ["one"] }, [second]: { names: ["two"] } } } });
+
+  test("picking another session while it is open closes it", async ({ page }) => {
+    await page.goto("/");
+    await openChanges(page);
+    await expect(items(page)).toHaveText(["one"]);
+    // the dialog is modal: the row is clicked from script (as another way of picking would)
+    await sideRow(page, second).dispatchEvent("click");
+    await expect(page.getByTestId("session-bar")).toHaveAttribute("data-session", second);
+    await expect(dialog(page)).toHaveCount(0);
+  });
+
+  test("the session leaving the list while it is open closes it", async ({ page }) => {
+    await page.goto("/");
+    await openChanges(page);
+    await expect(items(page)).toHaveText(["one"]);
+    await page.evaluate((name) => {
+      const m = (window as unknown as { __BANTOU_MOCK__: DropMock }).__BANTOU_MOCK__;
+      m.centerDrop(name);
+      m.centerSessionsChanged("removed", name);
+    }, first);
+    await expect(sideRow(page, first)).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
+  });
+});

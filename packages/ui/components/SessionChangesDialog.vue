@@ -11,7 +11,7 @@ const open = defineModel<boolean>("open", { default: false });
   <UModal v-model:open="open" :title="`${owner} の Changes`" description="この session の Changes" data-testid="changes-dialog">
     <template #body>
       <div class="flex max-h-[60vh] min-h-0 flex-col" data-testid="changes-dialog-body">
-        <SessionChangesPanel :session="owner" :state="state" class="w-full border-l-0" />
+        <SessionChangesPanel :session="owner" :state="state" embedded class="w-full" />
       </div>
     </template>
   </UModal>

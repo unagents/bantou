@@ -3,7 +3,13 @@ import type { SessionChangesState } from "../composables/useSessionChanges";
 
 import type { ChangeStatus } from "../api/session-changes-util";
 
-defineProps<{ session?: string; state: SessionChangesState }>();
+defineProps<{
+  session?: string;
+  state: SessionChangesState;
+  /** Inside a dialog (the session bar's "Changes"): the dialog's title names it, so no heading and no left border, and the panel
+   *  fills the dialog's height so its own list scrolls (the dialog's title stays put). */
+  embedded?: boolean;
+}>();
 
 /** Badge colours from the cork palette: todo stays quiet, plan / doing / done each have their own colour. */
 const statusClass: Record<ChangeStatus, string> = {
@@ -17,10 +23,11 @@ const statusClass: Record<ChangeStatus, string> = {
 <template>
   <aside
     aria-label="Changes"
-    class="border-cork-border flex min-h-0 shrink-0 flex-col border-l"
+    class="flex min-h-0 flex-col"
+    :class="embedded ? 'flex-1' : 'border-cork-border shrink-0 border-l'"
     data-testid="changes-panel"
   >
-    <header class="border-cork-border border-b px-3 py-2.5">
+    <header v-if="!embedded" class="border-cork-border border-b px-3 py-2.5">
       <h2 class="text-sm font-semibold">Changes</h2>
       <p v-if="session !== undefined" class="text-cork-muted truncate text-xs" :title="session">{{ session }}</p>
     </header>
