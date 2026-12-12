@@ -161,7 +161,7 @@ test.describe("PC width main screen", () => {
   });
 
   test("re-login: the session's 要再ログイン opens the dialog; the URL shows and the code is sent", async ({ page, stack }) => {
-    stack.center.tools.set("session_list", [{ name: "alpha", state: "running", auth: "login_required" }]);
+    stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", auth: "login_required" }]);
     await page.goto("/s/alpha");
     await page.getByTestId("terminal-auth").first().click();
     await expect(page.getByTestId("login-dialog")).toBeVisible();

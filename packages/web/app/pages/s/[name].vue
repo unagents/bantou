@@ -12,7 +12,7 @@ useSessionRefresh();
 const board = useBoard();
 const { centerList } = board;
 const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep } =
-  useSessionBoard(board);
+  useSessionBoard(board, { pick: () => (wide.value ? "none" : { only: name.value }) });
 // Opening the page picks the session (a sleeping one is woken, as on the PC width).
 watch(
   () => [wide.value, name.value, centerList.value.sessions.some((s) => s.name === name.value)] as const,

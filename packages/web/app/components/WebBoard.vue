@@ -3,11 +3,16 @@
 // have turned off (center update, the app's own update, "接続", the window padding). The web's own "server・cap" cards
 // open from the header, beside the shared controls.
 defineProps<{ select?: string | null }>();
+// A row picked at PC width moves the URL to that session (replace: no history entry per click), so a narrower window
+// shows that session's page.
+function opened(name: string) {
+  void navigateTo(`/s/${encodeURIComponent(name)}`, { replace: true });
+}
 const serverOpen = ref(false);
 </script>
 
 <template>
-  <MainBoard :select="select">
+  <MainBoard :select="select" @open="opened">
     <template #header="h">
       <div class="relative">
         <AppHeader

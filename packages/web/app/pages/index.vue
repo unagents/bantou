@@ -26,7 +26,7 @@ onBeforeUnmount(() => stopApprovals?.());
 
 const board = useBoard();
 const { centerList, activityCounts } = board;
-const { sideRows, activityFilter, toggleFilter, addSessionDisabledReason, onSessionCreated } = useSessionBoard(board);
+const { sideRows, activityFilter, toggleFilter, addSessionDisabledReason, onSessionCreated } = useSessionBoard(board, { pick: () => "none" });
 
 onMounted(() => void board.refresh());
 

@@ -11,6 +11,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** The center this screen talks to may have changed: the connection came up or went, or a dialog that can change it closed. */
   centerMayChange: [];
+  /** A row was clicked (the user opened that session). */
+  open: [name: string];
 }>();
 
 const board = useBoard();
@@ -36,7 +38,7 @@ const {
   onLoggedIn,
   sleep,
   openSession,
-} = useSessionBoard(board);
+} = useSessionBoard(board, { pick: () => (props.select ? { only: props.select } : "first") });
 // Pick the asked-for session once the list has it (the URL may be opened before the first refresh).
 watch(
   () => [props.select, sessions.value.some((g) => g.name === props.select)] as const,
@@ -160,7 +162,7 @@ defineExpose({ openCenter, openCenterUpdate });
                 :aria-current="g.name === selectedName ? 'true' : undefined"
                 class="flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-sm hover:bg-cork-elevated"
                 :class="[g.name === selectedName ? 'bg-cork-elevated font-semibold' : '', g.agentText || g.unusable ? 'flex-col items-stretch justify-center gap-y-1 px-2' : 'px-3']"
-                @click="openSession(g.name)"
+                @click="openSession(g.name), emit('open', g.name)"
               >
                 <!-- 1 段目: 折り返さない箱。名前だけが残りの幅で切れる。claude だけの行は contents（箱を作らない） -->
                 <div :class="g.agentText || g.unusable ? 'flex w-full min-w-0 items-center gap-1' : 'contents'" data-testid="side-row-line">

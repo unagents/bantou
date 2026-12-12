@@ -22,7 +22,14 @@ export const ACTIVITY_CHIPS: { key: ChipKey; label: string; icon: string; hideZe
  * (the connected center's session_list; selection lives in memory only).
  * Layout-free: desktop uses it with 3 columns, web will use the same state with its own screens.
  */
-export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "activityCounts">) {
+/**
+ * How the board picks a session by itself. "first" (default, the desktop): the list's first one when nothing listed is
+ * picked. "none": nothing is picked (the web's phone list: no session is opened, so none is woken). `{ only }`: that
+ * session alone, once the list has it (the web's `/s/<name>`; nothing else is picked first, so nothing else is woken).
+ */
+export type SessionPick = "first" | "none" | { only: string };
+
+export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "activityCounts">, opts: { pick?: () => SessionPick } = {}) {
   const { sessions, centerList, activityCounts } = board;
   const { refreshNow: refreshSessions } = useSessionRefresh();
   const toast = useToast();
@@ -46,10 +53,18 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
       if (!v) settingsFor.value = null;
     },
   });
+  const pickKey = computed(() => {
+    const p = opts.pick?.() ?? "first";
+    return typeof p === "string" ? p : `only:${p.only}`;
+  });
   watch(
-    sessions,
-    (list) => {
-      if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list[0]?.name ?? null;
+    [sessions, pickKey],
+    ([list, key]) => {
+      if (key === "none") selectedName.value = null;
+      else if (key.startsWith("only:")) {
+        const n = key.slice("only:".length);
+        if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list.some((g) => g.name === n) ? n : null;
+      } else if (!list.some((g) => g.name === selectedName.value)) selectedName.value = list[0]?.name ?? null;
     },
     { immediate: true },
   );

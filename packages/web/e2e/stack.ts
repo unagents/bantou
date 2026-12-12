@@ -131,12 +131,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const listed = () => (tool("session_list") ?? []) as { name: string; state: string; [k: string]: unknown }[];
     const patch = (name: string, p: Record<string, unknown>) => center.tools.set("session_list", listed().map((x) => (x.name === name ? { ...x, ...p } : x)));
     if (/sleepSession\(/.test(q)) {
-      patch(String(v.name), { sleeping: true });
+      patch(String(v.name), { sleeping: true, state: "stopped" });
       return json({ sleepSession: { name: String(v.name), state: "stopped", accepted: true, sleeping: true, pending: false } }), true;
     }
     if (/wakeSession\(/.test(q)) {
-      patch(String(v.name), { sleeping: false });
-      return json({ wakeSession: sessionOf(listed().find((x) => x.name === v.name) ?? { name: String(v.name), state: "running" }) }), true;
+      patch(String(v.name), { sleeping: false, state: "connected" });
+      return json({ wakeSession: sessionOf(listed().find((x) => x.name === v.name) ?? { name: String(v.name), state: "connected" }) }), true;
     }
     if (/startSessionLogin\(/.test(q)) return json({ startSessionLogin: { name: String(v.name), loginUrl: "https://login.example.test/oauth?code=e2e" } }), true;
     if (/submitSessionLoginCode\(/.test(q)) {
@@ -179,7 +179,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
     // add session: the new session is listed from now on (its path is what the screen sent)
     else if (/createSession\(/.test(q)) {
-      const made = { name: String(v.name), state: "running" };
+      const made = { name: String(v.name), state: "connected" };
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
       return json({ createSession: sessionOf(made) }), true;
     }
@@ -246,7 +246,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     center,
     headers,
     setTarget: (on) => (on ? writeFileSync(settingsFile, settings, { mode: 0o600 }) : rmSync(settingsFile, { force: true })),
-    setSessions: (names, locked = []) => center.tools.set("session_list", names.map((name) => ({ name, state: "running", ...(locked.includes(name) ? { inputLocked: true } : {}) }))),
+    setSessions: (names, locked = []) => center.tools.set("session_list", names.map((name) => ({ name, state: "connected", ...(locked.includes(name) ? { inputLocked: true } : {}) }))),
     inputs,
     resizes,
     mutations,

@@ -128,7 +128,7 @@ test.describe("session bar", () => {
 
   test("the bar shows the context usage in detail and the instructions mark", async ({ page, stack }) => {
     stack.center.tools.set("session_list", [
-      { name: "alpha", state: "running", instructions: true, contextUsage: { usedTokens: 84000, windowTokens: 200000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" } },
+      { name: "alpha", state: "connected", instructions: true, contextUsage: { usedTokens: 84000, windowTokens: 200000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" } },
     ]);
     await page.goto("/s/alpha");
     const bar = page.getByTestId("session-bar");

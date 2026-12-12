@@ -189,7 +189,7 @@ for (const width of [360, 390]) {
     });
 
     test("re-login: the URL shows and the code is sent", async ({ page, stack }) => {
-      stack.center.tools.set("session_list", [{ name: "alpha", state: "running", auth: "login_required" }]);
+      stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", auth: "login_required" }]);
       await page.goto("/s/alpha");
       await page.getByTestId("phone-relogin-open").click();
       await expect(page.getByTestId("login-dialog")).toBeVisible();
