@@ -14,7 +14,7 @@ onBeforeUnmount(() => stopDenied?.());
 
 const settingsOpen = ref(false);
 
-const board = useBoard(ref<string | null>(null));
+const board = useBoard();
 const { centerList, activityCounts } = board;
 const { sideRows, activityFilter, toggleFilter } = useSessionBoard(board);
 

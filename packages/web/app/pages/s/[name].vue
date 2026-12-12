@@ -5,7 +5,7 @@ const route = useRoute();
 const name = computed(() => String(route.params.name ?? ""));
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
 useSessionRefresh();
-const { centerList } = useBoard(ref<string | null>(null));
+const { centerList } = useBoard();
 const row = computed(() => centerList.value.sessions.find((x) => x.name === name.value));
 const inputLocked = computed(() => row.value?.inputLocked === true);
 const startupWait = computed(() => startupWaiting(row.value));

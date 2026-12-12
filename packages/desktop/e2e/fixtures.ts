@@ -17,11 +17,9 @@ export const test = base.extend<{ seed: Seed; page: Page }>({
 
 export { expect };
 
-export function sentMessages(page: Page) {
-  return page.evaluate(
-    () => (window as unknown as { __BANTOU_MOCK__: { sent: { to: string; text: string }[] } }).__BANTOU_MOCK__.sent,
-  );
-}
+/** The middle and right columns of the selected session. */
+export const sessionMain = (page: Page, name: string) =>
+  page.locator(`[data-testid=session-main][data-session="${name}"]`);
 
 /** Side menu row of a session. */
 export const sideRow = (page: Page, name: string) =>
@@ -30,5 +28,5 @@ export const sideRow = (page: Page, name: string) =>
 /** Select a session in the side menu (the right pane shows only that one). */
 export async function pickSession(page: Page, name: string) {
   await sideRow(page, name).click();
-  await expect(page.locator(`section[aria-label="${name}"]`)).toBeVisible();
+  await expect(sessionMain(page, name)).toBeVisible();
 }

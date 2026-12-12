@@ -104,7 +104,6 @@ for (const width of [800, 1000]) {
       // The words stay at every width (an icon alone was not found): the header wraps instead.
       await expect(page.getByTestId("open-add-session")).toHaveText("セッション追加");
       await expect(page.getByTestId("updater-control")).toHaveText("アップデートを確認");
-      await expect(page.getByTestId("messenger-status")).toHaveText("messenger");
       const headerEl = page.locator("header").filter({ has: page.getByTestId("open-settings") });
       const header = await headerEl.evaluate((h) => ({ scroll: h.scrollWidth, client: h.clientWidth }));
       expect(header.scroll).toBeLessThanOrEqual(header.client);

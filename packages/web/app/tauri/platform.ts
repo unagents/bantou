@@ -26,8 +26,6 @@ export interface Platform {
   onFilesDropped(handler: (paths: string[], position: { x: number; y: number }) => void): Promise<UnlistenFn>;
   /** Write one line to the log file. */
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
-  /** Call `onChange` with the changed paths directly under `path` (non-recursive, debounced). */
-  watchDir(path: string, onChange: (paths: string[]) => void, delayMs: number): Promise<UnlistenFn>;
   /** The window this code runs in: its label and an event listener scoped to it. */
   currentWindow(): { label: string; listen(event: string, handler: () => void): Promise<UnlistenFn> };
 }
@@ -47,8 +45,6 @@ const browserPlatform: Platform = {
   // A dropped file has no path in a browser (attachments come from a file input, later).
   onFilesDropped: async () => none,
   log: async (level, message) => console[level](message),
-  // There is no folder to watch.
-  watchDir: async () => none,
   currentWindow: () => ({ label: "web", listen: async () => none }),
 };
 

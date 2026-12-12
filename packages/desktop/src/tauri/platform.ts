@@ -1,6 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { watch as watchFs } from "@tauri-apps/plugin-fs";
 import { error, info, warn } from "@tauri-apps/plugin-log";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
@@ -30,8 +29,6 @@ export interface Platform {
   onFilesDropped(handler: (paths: string[], position: { x: number; y: number }) => void): Promise<UnlistenFn>;
   /** Write one line to the log file. */
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
-  /** Call `onChange` with the changed paths directly under `path` (non-recursive, debounced). */
-  watchDir(path: string, onChange: (paths: string[]) => void, delayMs: number): Promise<UnlistenFn>;
   /** The window this code runs in: its label and an event listener scoped to it. */
   currentWindow(): { label: string; listen(event: string, handler: () => void): Promise<UnlistenFn> };
 }
@@ -50,8 +47,6 @@ const tauriPlatform: Platform = {
       if (e.payload.type === "drop") handler(e.payload.paths, e.payload.position);
     }),
   log: (level, message) => logWrite[level](message),
-  watchDir: (path, onChange, delayMs) =>
-    watchFs(path, (event) => onChange(event.paths), { recursive: false, delayMs }),
   currentWindow: () => {
     const win = getCurrentWebviewWindow();
     return { label: win.label, listen: (event, handler) => win.listen(event, () => handler()) };

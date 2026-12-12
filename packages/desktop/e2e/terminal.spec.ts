@@ -47,7 +47,7 @@ const term = (page: Page) => page.getByTestId("terminal");
 const decodeInputs = (page: Page) =>
   mock(page, (m) => m.inputs.map((i) => atob(i.data)).join(""));
 
-test("three columns: side menu | remote tasks of the session + task list | terminal", async ({ page }) => {
+test("three columns: side menu | remote tasks of the session | terminal", async ({ page }) => {
   await page.goto("/");
   await mock(page, (m) => {
     m.centerRemotes = [
@@ -69,7 +69,7 @@ test("three columns: side menu | remote tasks of the session + task list | termi
   });
   await pickSession(page, "careery");
 
-  // middle: only the selected session's remotes, the Cork task list below them
+  // middle: only the selected session's remotes
   const middle = page.getByTestId("middle-col");
   await expect(middle.getByTestId("session-remote")).toHaveCount(2);
   await expect(middle.getByTestId("session-remote").nth(0)).toContainText("bantou-server");
@@ -80,9 +80,6 @@ test("three columns: side menu | remote tasks of the session + task list | termi
   await expect(middle.getByTestId("session-remote").nth(1).getByTestId("session-remote-state")).toHaveText("stopped");
   await expect(middle).not.toContainText("other-server");
   await expect(middle).not.toContainText("shared-old-server");
-  const remotesBox = await middle.getByTestId("session-remotes").boundingBox();
-  const tasksBox = await middle.locator('section[aria-label="careery"]').boundingBox();
-  expect(tasksBox!.y).toBeGreaterThan(remotesBox!.y + remotesBox!.height - 2);
 
   // another session: its own remotes
   await pickSession(page, "stroke-board");

@@ -322,7 +322,6 @@ test.describe("session instructions", () => {
       // any click in the window re-reads the center first
       await page.locator("header h1").click();
       await expect(mark("careery")).toHaveCount(1);
-      await expect(page.locator('section[aria-label="careery"]').getByTestId("session-instructions-mark")).toHaveCount(1);
       await expect(mark("stroke-board")).toHaveCount(0);
     });
   });

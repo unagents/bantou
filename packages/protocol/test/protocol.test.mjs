@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  workspaceKey, sessionsPath, threadPath, inboxPath,
+  workspaceKey, sessionsPath,
   formatReply, pingSubject,
 } from "../dist/index.js";
 
@@ -11,8 +11,6 @@ test("workspaceKey replaces / with -", () => {
     sessionsPath("/home/u", "/a/b"),
     "/home/u/.local/share/bantou/-a-b/sessions.json",
   );
-  assert.equal(threadPath("/home/u", "/a/b", "t1"), "/home/u/.local/share/bantou/-a-b/threads/t1.json");
-  assert.equal(inboxPath("/home/u", "/a/b"), "/home/u/.local/share/bantou/-a-b/inbox.jsonl");
 });
 
 test("reply text and ping subject", () => {

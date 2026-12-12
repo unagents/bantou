@@ -1,15 +1,9 @@
-import type { BrokerStatus, CenterSettings, Session, SessionList, Task, Thread } from "../../../ui/types";
+import type { CenterSettings, Session, SessionList } from "../../../ui/types";
 
 /** One session's SessionChanges answer. statuses: the change's status as the center returns it (any string; unknown ones are dropped by the client). */
 export type SessionChangesReply = { names?: string[]; titles?: Record<string, string>; statuses?: Record<string, string>; error?: string; held?: boolean };
 
 export interface Seed {
-  dir: string | null;
-  tasks: Task[];
-  threads: Thread[];
-  statuses?: string[];
-  /** Text the mocked bantou responder answers with on open. */
-  supplement?: string;
   /** Names of the sessions the center lists (connected). */
   sessions?: string[];
   /** An older center: its SessionChange has no `title`, so a query asking for it fails GraphQL validation as a whole. */
@@ -24,8 +18,6 @@ export interface Seed {
   update?: { version: string; currentVersion?: string; body?: string };
   /** The first this-many `plugin:updater|check` calls fail (offline at launch). */
   updateCheckFailures?: number;
-  /** Merged into the mocked `broker_status` / `broker_connect` result. */
-  broker?: Partial<BrokerStatus>;
   /** `launch_lan_blocked` result: the app runs under a responsible process that is gone (restart after an update). */
   lanBlockedByRelaunch?: boolean;
   /** Tauri window label reported to the app (default "main"; other labels skip the auto update check). */
@@ -50,15 +42,9 @@ class MockGqlError extends Error {
 }
 
 /**
- * In-browser stand-in for the Rust backend. The responder (claude) is
- * replaced by canned replies so the UI flow can be driven without a process.
+ * In-browser stand-in for the Rust backend, so the UI flow can be driven without a process.
  */
 export class MockBantou {
-  dir: string | null;
-  tasks: Task[];
-  threads: Map<string, Thread>;
-  statuses: string[];
-  supplement: string;
   update: Seed["update"];
   /** Remaining `plugin:updater|check` calls that fail; each failure counts down. */
   updateCheckFailures = 0;
@@ -77,6 +63,8 @@ export class MockBantou {
   centerBindFailed = false;
   /** Whether the mocked center answers (center_connection). */
   centerReachable = true;
+  /** When set, the center cannot be asked and this is the error (e.g. macOS denying LAN access). */
+  centerUnreachableError: string | null = null;
   /** Ids of the GraphQL requests (`center_graphql_fetch`) not answered yet; `center_graphql_cancel` removes one. */
   graphqlLive = new Set<number>();
   centerWithoutChangeTitle = false;
@@ -215,10 +203,7 @@ export class MockBantou {
   approvalStreamOpens = 0;
   /** Ids whose next revoke loses to another client (it revoked first): the press answers an error and the ledger says `revoked`. */
   private revokeRace = new Set<string>();
-  /** Merged into the `broker_status` result (seed.broker). */
-  brokerOverride: Partial<BrokerStatus> = {};
   lanBlockedByRelaunch = false;
-  sent: { to: string; text: string }[] = [];
   /** Terminal: `session_output_start` / `session_output_stop` calls, keystrokes (base64) and size changes sent. */
   outputStarts: { session: string; after: number | null }[] = [];
   outputStops: string[] = [];
@@ -228,18 +213,11 @@ export class MockBantou {
   attachCalls: { cmd: string; session: string; paths?: string[]; bytes?: number }[] = [];
   pickFiles: string[] = [];
   private attachSeq = 0;
-  /** Ping timers: task id → expiry (ISO). */
-  pings = new Map<string, string>();
   private listeners = new Map<string, number[]>();
   private nextEventId = 1;
   emitter: Emit = () => {};
 
   constructor(seed: Seed) {
-    this.dir = seed.dir;
-    this.tasks = structuredClone(seed.tasks);
-    this.threads = new Map(seed.threads.map((t) => [t.task_id, structuredClone(t)]));
-    this.statuses = seed.statuses ?? ["Todo", "Doing", "Done"];
-    this.supplement = seed.supplement ?? "補足: 判断材料のモック。";
     this.sessionChanges = seed.sessionChanges ?? {};
     this.centerWithoutChangeTitle = seed.centerWithoutChangeTitle ?? false;
     this.centerWithoutChangeStatus = seed.centerWithoutChangeStatus ?? false;
@@ -249,7 +227,6 @@ export class MockBantou {
       this.centerSessions.push(e);
     }
     this.sessionCache = { sessions: this.centerSessions.map((e) => this.toSession(e)), reachable: true, reason: null, rev: 0 };
-    this.brokerOverride = seed.broker ?? {};
     this.lanBlockedByRelaunch = seed.lanBlockedByRelaunch ?? false;
     this.update = seed.update;
     this.updateCheckFailures = seed.updateCheckFailures ?? 0;
@@ -258,38 +235,6 @@ export class MockBantou {
 
   private now() {
     return new Date().toISOString();
-  }
-
-  private push(taskId: string, role: Thread["timeline"][number]["role"], text: string) {
-    const t = this.threads.get(taskId);
-    if (!t) throw new Error(`No thread for task ${taskId}`);
-    t.timeline.push({ role, text, at: this.now() });
-  }
-
-  private changed() {
-    this.emitter("bantou://threads-changed", this.dir);
-  }
-
-  private agentReply(taskId: string, text: string, instruction?: string) {
-    this.emitter("bantou://agent", { workspace: this.dir, task_id: taskId, state: "busy", message: null });
-    setTimeout(() => {
-      this.push(taskId, "bantou", text);
-      if (instruction !== undefined) {
-        const t = this.threads.get(taskId)!;
-        const body = `【ユーザー回答（原文）】\n${t.answer}\n\n【bantou 指示】\n${instruction}`;
-        this.sent.push({ to: t.request.from_name, text: body });
-        this.push(taskId, "system", `${t.request.from_name} へ送信済み`);
-        t.status = "answered";
-      }
-      this.changed();
-      this.emitter("bantou://agent", { workspace: this.dir, task_id: taskId, state: "idle", message: null });
-    }, 150);
-  }
-
-  /** A ping for `taskId` arrives: its timer is set to `ttlMs` from now. */
-  ping(taskId: string, ttlMs = 5 * 60_000) {
-    this.pings.set(taskId, new Date(Date.now() + ttlMs).toISOString());
-    this.emitter("bantou://pings-changed", this.dir);
   }
 
   private centerEntry(name: string, state: string, sessionUrl: string | null): Record<string, unknown> {
@@ -472,6 +417,7 @@ export class MockBantou {
   private fetchCenterList(): Record<string, unknown>[] {
     if (!this.hasCenterTarget()) throw new Error("接続先が無い（center を有効にするか、別ホストの接続設定を貼る）");
     if (!this.centerReachable) throw new Error("center に接続できない: mock");
+    if (this.centerUnreachableError) throw new Error(this.centerUnreachableError);
     return this.centerSessions;
   }
 
@@ -789,11 +735,6 @@ export class MockBantou {
     const args = (raw ?? {}) as Record<string, unknown>;
     this.calls.push({ cmd, args: raw instanceof Uint8Array ? { bytes: raw.length } : JSON.parse(JSON.stringify(args)) });
     switch (cmd) {
-      case "get_workspace_directory":
-        return this.dir;
-      case "set_workspace_directory":
-        this.dir = args.path as string;
-        return null;
       case "pick_directory":
         if (this.pickError) throw new Error(this.pickError);
         return this.pickedDirectory;
@@ -801,26 +742,6 @@ export class MockBantou {
         // Only `workspace` is read (the `CenterInfo` query). Whether this PC's folder dialog applies is decided by the ui from
         // `center_connection` (source "sidecar" = the own center), not answered here.
         return { workspace: this.centerWorkspace };
-      case "list_workspace_history":
-        return this.dir ? [this.dir] : [];
-      case "list_tasks":
-        return structuredClone(this.tasks);
-      case "get_statuses":
-        return this.statuses;
-      case "create_task": {
-        const t: Task = {
-          id: `t-new${this.tasks.length}`,
-          path: `${this.dir}/${args.title}.md`,
-          title: args.title as string,
-          status: args.status as string,
-          order: 99,
-          tags: args.tags as string[],
-          date: null,
-          body: "",
-        };
-        this.tasks.push(t);
-        return t;
-      }
       case "list_sessions":
         return structuredClone(this.sessionCache);
       case "refresh_sessions":
@@ -915,48 +836,6 @@ export class MockBantou {
       case "session_resize":
         this.resizes.push({ session: args.session as string, cols: args.cols as number, rows: args.rows as number });
         return null;
-      case "list_threads":
-        return [...this.threads.values()].map((t) => structuredClone(t));
-      case "get_thread":
-        return structuredClone(this.threads.get(args.taskId as string) ?? null);
-      case "broker_connect":
-      case "broker_status":
-        return {
-          connected: true,
-          peer_id: "mock0001",
-          broker_url: "http://mock:7901",
-          name: "bantou-core",
-          error: null,
-          ...this.brokerOverride,
-        } satisfies BrokerStatus;
-      case "list_pings":
-        return [...this.pings]
-          .filter(([, at]) => Date.parse(at) > Date.now())
-          .map(([task_id, expires_at]) => ({ task_id, expires_at }));
-      case "agent_open": {
-        const id = args.taskId as string;
-        const t = this.threads.get(id)!;
-        if (!t.timeline.some((e) => e.role === "bantou")) this.agentReply(id, this.supplement);
-        return null;
-      }
-      case "agent_close":
-        return null;
-      case "agent_say": {
-        const id = args.taskId as string;
-        this.push(id, "user", args.text as string);
-        this.changed();
-        this.agentReply(id, `「${args.text}」への回答（モック）`);
-        return null;
-      }
-      case "agent_answer": {
-        const id = args.taskId as string;
-        const t = this.threads.get(id)!;
-        t.answer = args.answer as string;
-        this.push(id, "user", `【回答】${t.answer}`);
-        this.changed();
-        this.agentReply(id, "【作業セッションへの指示】\n回答どおり進めよ", "回答どおり進めよ");
-        return null;
-      }
       case "center_get_settings":
         return { ...structuredClone(this.center), bind: this.center.bind || defaultIp(this.localIps) };
       case "center_set_settings":
@@ -1171,8 +1050,6 @@ export class MockBantou {
         return this.lanBlockedByRelaunch;
       case "plugin:shell|open":
         return null;
-      case "plugin:fs|watch":
-        return 1;
       case "plugin:resources|close":
       case "plugin:event|unlisten":
         return null;

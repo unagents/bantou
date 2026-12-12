@@ -45,15 +45,14 @@ const progressMark = (page: Page, name: string) => sideRow(page, name).getByTest
 const count = (page: Page, key: string) => page.getByTestId(`session-activity-summary-${key}`);
 
 test.describe("session activity", () => {
-  // The seed has one waiting thread, on a task of "careery".
   test.use({ seed: boardSeed });
 
-  test("three states are marked on the rows and counted in the summary; unknown shows nothing", async ({ page }) => {
+  test("three states are marked on the rows and counted in the summary", async ({ page }) => {
     await page.goto("/");
     await pickSession(page, "stroke-board");
     await setActivity(page, "stroke-board", "working");
     await setActivity(page, "agent-messenger", "idle");
-    await setActivity(page, "careery", "unknown");
+    await setActivity(page, "careery", "needs-input");
     await act(page);
     await expect(mark(page, "stroke-board")).toHaveAttribute("data-activity", "working");
     await expect(progressMark(page, "stroke-board")).toHaveCount(1);
@@ -64,7 +63,6 @@ test.describe("session activity", () => {
     await expect(mark(page, "agent-messenger")).toHaveText("");
     await expect(mark(page, "agent-messenger")).toHaveAttribute("title", /^待機: /);
     await expect(mark(page, "agent-messenger")).toHaveAttribute("aria-label", /^待機: /);
-    // careery: center says unknown, but its task has a waiting thread → needs-input
     await expect(mark(page, "careery")).toHaveAttribute("data-activity", "needs-input");
     await expect(mark(page, "careery")).toHaveText("");
     await expect(mark(page, "careery")).toHaveAttribute("title", /^返答待ち: /);
@@ -84,11 +82,9 @@ test.describe("session activity", () => {
     await expect(count(page, "idle")).toHaveAttribute("title", "待機");
     // no label text anywhere in the summary or on the rows' marks
     await expect(page.getByTestId("session-activity-summary")).not.toContainText(/作業進行中|返答待ち|待機/);
-    // header counts threads, not sessions
-    await expect(page.locator('header[data-tauri-drag-region="deep"]')).toContainText("返答待ち 1");
   });
 
-  test("the center's needs-input shows without a thread; unknown / stopped show no mark", async ({ page }) => {
+  test("the center's needs-input shows; unknown / stopped show no mark", async ({ page }) => {
     // fixed clock: 状態不明 shows only 5 s after connecting
     await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
     await page.clock.pauseAt(new Date("2026-01-01T00:00:01Z"));
@@ -192,8 +188,8 @@ test.describe("session activity", () => {
     await act(page);
     await expect(mark(page, "stroke-board")).toHaveAttribute("data-activity", "needs-input");
     await expect(mark(page, "stroke-board")).toHaveAttribute("title", /worker の質問に未返答 3 件/);
-    // careery (thread waiting) + stroke-board (remote ask) = 2 sessions
-    await expect(count(page, "needs-input")).toHaveAttribute("data-count", "2");
+    // stroke-board (remote ask) = 1 session
+    await expect(count(page, "needs-input")).toHaveAttribute("data-count", "1");
     // work in progress is a separate axis (`sessionProgress`): the remote task that still runs is counted there as well
     await expect(progressMark(page, "stroke-board")).toHaveAttribute("title", /^作業進行中: .*remote の作業 1 件/);
     await expect(count(page, "progress")).toHaveAttribute("data-count", "1");

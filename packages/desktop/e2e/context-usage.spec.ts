@@ -30,12 +30,11 @@ const setUsage = (page: Page, name: string, usage: Usage | null) =>
 const act = (page: Page) => page.locator("header h1").click();
 
 const side = (page: Page, name: string) => sideRow(page, name).getByTestId("context-usage");
-const header = (page: Page, name: string) => page.locator(`section[aria-label="${name}"]`).getByTestId("context-usage");
 
 test.describe("context usage", () => {
   test.use({ seed: boardSeed });
 
-  test("shown on the side row ('42%' only) and the selected session's header ('ctx 42% 84k/200k')", async ({ page }) => {
+  test("shown on the side row ('42%' only)", async ({ page }) => {
     await page.goto("/");
     await pickSession(page, "careery");
     await expect(side(page, "careery")).toHaveCount(0);
@@ -44,10 +43,6 @@ test.describe("context usage", () => {
     await expect(side(page, "careery")).toHaveText("42%");
     await expect(side(page, "careery")).toHaveAttribute("title", /84k\/200k/);
     await expect(side(page, "careery")).toHaveAttribute("data-level", "normal");
-    await expect(header(page, "careery")).toHaveText("ctx 42% 84k/200k");
-    await expect(header(page, "careery")).toHaveAttribute("data-level", "normal");
-    // header tooltip is unchanged (no tokens); the side tooltip has them
-    await expect(header(page, "careery")).toHaveAttribute("title", "コンテキスト使用量（2026-11-03T10:00:00.000Z 時点）");
     // other sessions without usage show nothing
     await expect(side(page, "stroke-board")).toHaveCount(0);
   });
@@ -59,20 +54,17 @@ test.describe("context usage", () => {
     await act(page);
     await expect(side(page, "careery")).toHaveText("80%");
     await expect(side(page, "careery")).toHaveAttribute("data-level", "warn");
-    await expect(header(page, "careery")).toHaveAttribute("data-level", "warn");
     await setUsage(page, "careery", { usedTokens: 159_000, windowTokens: 200_000, percent: 79.4, updatedAt: "2026-11-03T10:01:00.000Z" });
     await act(page);
     await expect(side(page, "careery")).toHaveAttribute("data-level", "normal");
   });
 
-  test("window unknown: side row shows nothing, header shows tokens only", async ({ page }) => {
+  test("window unknown: side row shows nothing", async ({ page }) => {
     await page.goto("/");
     await pickSession(page, "careery");
     await setUsage(page, "careery", { usedTokens: 805_882, windowTokens: null, percent: null, updatedAt: "2026-11-03T10:00:00.000Z" });
     await act(page);
     await expect(side(page, "careery")).toHaveCount(0);
-    await expect(header(page, "careery")).toHaveText("ctx 805.9k");
-    await expect(header(page, "careery")).toHaveAttribute("data-level", "normal");
   });
 
   test("hidden again when the center sends null", async ({ page }) => {
@@ -84,6 +76,5 @@ test.describe("context usage", () => {
     await setUsage(page, "careery", null);
     await act(page);
     await expect(side(page, "careery")).toHaveCount(0);
-    await expect(header(page, "careery")).toHaveCount(0);
   });
 });

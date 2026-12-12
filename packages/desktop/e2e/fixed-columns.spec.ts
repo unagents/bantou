@@ -4,20 +4,10 @@ import { expect, pickSession, test } from "./fixtures";
 import { boardSeed } from "./seed";
 import type { Seed } from "./mock/bantou";
 
-/** More side-menu rows and tasks than fit in the 1280x800 viewport. */
+/** More side-menu rows (and remotes of sess-00) than fit in the 1280x800 viewport. */
 const MANY = 60;
 const names = Array.from({ length: MANY }, (_, i) => `sess-${String(i).padStart(2, "0")}`);
-const tasks = Array.from({ length: MANY }, (_, i) => ({
-  id: `t-many-${i}`,
-  path: `/mock/demo-ws/many-${i}.md`,
-  title: `たくさんのタスク ${i}`,
-  status: i % 2 ? "Doing" : "Todo",
-  order: i,
-  tags: ["sess-00"],
-  date: "2026-09-29",
-  body: "",
-}));
-const seed: Seed = { ...boardSeed, tasks: [...boardSeed.tasks, ...tasks], sessions: names };
+const seed: Seed = { ...boardSeed, sessions: names };
 
 test.use({ seed });
 
@@ -30,13 +20,30 @@ const docHeights = (page: Page) =>
 
 const top = async (loc: Locator) => (await loc.boundingBox())!.y;
 
+/** sess-00 gets more remote rows than fit; it is opened after they are there. */
+async function openMany(page: Page) {
+  await page.goto("/");
+  await page.evaluate((n) => {
+    (window as unknown as { __BANTOU_MOCK__: { centerRemotes: unknown[] } }).__BANTOU_MOCK__.centerRemotes = Array.from({ length: n }, (_, i) => ({
+      remote_id: `c-many-${i}`,
+      session: "sess-00",
+      owners: ["sess-00"],
+      server: `many-server-${i}`,
+      state: "stopped",
+      createdAt: "2026-10-29T00:57:00.000Z",
+      finishedAt: "2026-10-29T01:10:00.000Z",
+    }));
+  }, MANY);
+  await pickSession(page, "sess-01");
+  await pickSession(page, "sess-00");
+  await expect(page.getByTestId("middle-col").getByText("many-server-59")).toHaveCount(1);
+}
+
 const side = (page: Page) => page.getByRole("navigation", { name: "セッション一覧" });
 
 test("the page itself does not scroll; side menu and middle column scroll on their own", async ({ page }) => {
-  await page.goto("/");
-  await pickSession(page, "sess-00");
+  await openMany(page);
   const middle = page.getByTestId("middle-col");
-  await expect(middle.getByText("たくさんのタスク 59")).toHaveCount(1);
 
   // the content exceeds the screen, but the document does not grow with it
   const h = await docHeights(page);
@@ -71,10 +78,8 @@ test("the page itself does not scroll; side menu and middle column scroll on the
 });
 
 test("wheel over the middle column scrolls only the middle column", async ({ page }) => {
-  await page.goto("/");
-  await pickSession(page, "sess-00");
+  await openMany(page);
   const middle = page.getByTestId("middle-col");
-  await expect(middle.getByText("たくさんのタスク 59")).toHaveCount(1);
   const headerTop = await top(page.locator('header[data-tauri-drag-region="deep"]'));
   const sideTop = await top(side(page).locator("[data-testid=side-row]").first());
 

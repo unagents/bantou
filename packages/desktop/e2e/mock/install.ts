@@ -13,7 +13,7 @@ declare global {
   }
 }
 
-const mock = new MockBantou(window.__BANTOU_E2E_SEED__ ?? { dir: null, tasks: [], threads: [] });
+const mock = new MockBantou(window.__BANTOU_E2E_SEED__ ?? {});
 window.__BANTOU_MOCK__ = mock;
 
 const callbacks = new Map<number, (payload: unknown) => void>();

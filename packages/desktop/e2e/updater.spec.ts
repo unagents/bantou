@@ -181,13 +181,3 @@ test.describe("auto check stays off after a manual error", () => {
     await expect(control).toHaveAttribute("data-updater-state", "error");
   });
 });
-
-test.describe("no folder selected", () => {
-  test.use({ seed: { ...defaultSeed, dir: null, update: { version: "9.9.9" } } });
-
-  test("the update control is in the header without a folder", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByRole("button", { name: "フォルダを開く" })).toBeVisible();
-    await expect(page.getByTestId("updater-control")).toHaveText("アップデートして再起動（v9.9.9）");
-  });
-});

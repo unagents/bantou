@@ -65,7 +65,6 @@ export {
   type AttachOutcome,
 } from "./attachment";
 export { errorText, logWebview } from "./log";
-export { getStatuses, listTasks } from "./tasks";
 export {
   onSessionOutput,
   onSessionOutputStatus,
@@ -76,23 +75,4 @@ export {
   type SessionOutput,
   type SessionOutputStatus,
 } from "./terminal";
-export {
-  AGENT_EVENT,
-  agentAnswer,
-  agentClose,
-  agentOpen,
-  agentSay,
-  brokerConnect,
-  brokerStatus,
-  getThread,
-  listPings,
-  listThreads,
-  PINGS_CHANGED_EVENT,
-  THREADS_CHANGED_EVENT,
-} from "./threads";
-export {
-  getWorkspaceDirectory,
-  listWorkspaceHistory,
-  pickDirectory,
-  setWorkspaceDirectory,
-} from "./workspace";
+export { pickDirectory } from "./workspace";

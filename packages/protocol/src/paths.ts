@@ -21,18 +21,3 @@ export function bantouDir(home: string, workspacePath: string): string {
 export function sessionsPath(home: string, workspacePath: string): string {
   return join(bantouDir(home, workspacePath), "sessions.json");
 }
-
-/** Waiting thread + timeline + responder session id. */
-export function threadPath(home: string, workspacePath: string, taskId: string): string {
-  return join(bantouDir(home, workspacePath), "threads", `${taskId}.json`);
-}
-
-/** Non-envelope messages. */
-export function inboxPath(home: string, workspacePath: string): string {
-  return join(bantouDir(home, workspacePath), "inbox.jsonl");
-}
-
-/** Cork status list (read only), inside the workspace. */
-export function corkConfigPath(workspacePath: string): string {
-  return join(workspacePath, ".cork.json");
-}

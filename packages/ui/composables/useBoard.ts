@@ -1,23 +1,14 @@
-import { getTransport, type UnlistenFn } from "~/tauri";
+import type { UnlistenFn } from "~/tauri";
 import { useIntervalFn } from "@vueuse/core";
-import {
-  getStatuses,
-  listPings,
-  listSessions,
-  listTasks,
-  listThreads,
-  onSessionListChanged,
-  PINGS_CHANGED_EVENT,
-  THREADS_CHANGED_EVENT,
-} from "../api";
+import { listSessions, onSessionListChanged } from "../api";
 import { rowSleepBlock } from "./sleepButton";
 import { DEFAULT_AGENT, agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
 import type { ChipKey } from "./useSessionBoard";
 import { capActivity, sessionProgress, UNKNOWN_ACTIVITY_GRACE_MS, startupWaiting, type SessionProgress } from "./sessionStatus";
-import type { CenterAuthState, ContextUsage, Ping, RemoteIssue, SessionActivity, SessionList, Task, Thread } from "../types";
+import type { CenterAuthState, ContextUsage, RemoteIssue, SessionActivity, SessionList } from "../types";
 
-/** How often the remaining time of the ping timers is re-evaluated. */
-const PING_TICK_MS = 5000;
+/** How often the time-based display (the grace of an `unknown` activity) is re-evaluated. */
+const TICK_MS = 5000;
 
 export interface SessionGroup {
   name: string;
@@ -30,8 +21,7 @@ export interface SessionGroup {
   /** The session was started with the center's session instructions. */
   instructions: boolean;
   /**
-   * Work state shown on the side row (null: show nothing). A waiting thread on one of the session's tasks
-   * is always "needs-input"; otherwise the center's `activity` (unknown → null), and only while the center
+   * Work state shown on the side row (null: show nothing). The center's `activity` (unknown → null), and only while the center
    * could be asked and the session is connected (stopped / starting / error keep their own display).
    */
   activity: SessionActivity | null;
@@ -66,27 +56,15 @@ export interface SessionGroup {
   startupWaiting: boolean;
   /** Why the last `/login` failed (center's `loginError`). */
   loginError: string | null;
-  /** In-progress tasks (statuses between the first and the last). */
-  working: Task[];
-  /** Queued tasks (the first status, Cork's "Todo"). */
-  queued: Task[];
-  /** Finished tasks (the last status, Cork's "Done"). */
-  done: Task[];
 }
 
-/**
- * Board state: Cork-format tasks grouped by session (= tag), plus the
- * waiting-reply threads keyed by task id.
- */
-export function useBoard(dir: Ref<string | null>) {
-  const tasks = ref<Task[]>([]);
-  const statuses = ref<string[]>(["Todo", "Doing", "Done"]);
-  const threads = ref<Record<string, Thread>>({});
+/** Board state: the connected center's sessions, one row each. */
+export function useBoard() {
   /** The connected center's `session_list` as last fetched (cached on the Rust side). */
   const centerList = ref<SessionList>({ sessions: [], reachable: true, reason: null, rev: -1 });
   /**
    * The list arrives from several places in no fixed order (start-up read, the change event,
-   * the workspace refresh). Keep the highest `rev`: a late older read must not bring back a list
+   * the refresh). Keep the highest `rev`: a late older read must not bring back a list
    * that was already replaced (the Rust side only emits the event when the content changes, so
    * a stale list would stay).
    */
@@ -105,48 +83,16 @@ export function useBoard(dir: Ref<string | null>) {
   }
   let connectedSince: Record<string, number> = {};
   let unknownTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Ping timers: task id → expiry (epoch ms). */
-  const pings = ref<Record<string, number>>({});
   const now = ref(Date.now());
   useIntervalFn(() => {
     now.value = Date.now();
-  }, PING_TICK_MS);
-
-  function setPings(list: Ping[]) {
-    now.value = Date.now();
-    pings.value = Object.fromEntries(list.map((p) => [p.task_id, Date.parse(p.expires_at)]));
-  }
+  }, TICK_MS);
 
   async function refresh() {
-    if (!dir.value) {
-      tasks.value = [];
-      threads.value = {};
-      pings.value = {};
-      setCenterList(await listSessions());
-      return;
-    }
-    const [t, s, th, cl, ps] = await Promise.all([
-      listTasks(),
-      getStatuses(),
-      listThreads(),
-      listSessions(),
-      listPings(),
-    ]);
-    setCenterList(cl);
-    tasks.value = t;
-    statuses.value = s;
-    threads.value = Object.fromEntries(th.map((x) => [x.task_id, x]));
-    setPings(ps);
+    setCenterList(await listSessions());
   }
 
-  /** Task ids whose ping timer has time left. */
-  const running = computed<Record<string, boolean>>(() =>
-    Object.fromEntries(Object.entries(pings.value).map(([id, at]) => [id, at > now.value])),
-  );
-
   const sessions = computed<SessionGroup[]>(() => {
-    const first = statuses.value[0];
-    const last = statuses.value[statuses.value.length - 1];
     const map = new Map<string, SessionGroup>();
     const find = (name: string) => centerList.value.sessions.find((x) => x.name === name);
     const centerActivity = (name: string) => {
@@ -186,15 +132,11 @@ export function useBoard(dir: Ref<string | null>) {
           inputLocked: false,
           startupWaiting: false,
           loginError: null,
-          working: [],
-          queued: [],
-          done: [],
         };
         map.set(name, g);
       }
       return g;
     };
-    // The center's sessions are listed even without tasks.
     for (const r of centerList.value.sessions) {
       const g = group(r.name);
       g.sleeping = r.sleeping === true;
@@ -208,20 +150,6 @@ export function useBoard(dir: Ref<string | null>) {
       g.inputLocked = r.inputLocked === true;
       g.startupWaiting = startupWaiting(r);
     }
-    const reg = new Set(centerList.value.sessions.map((r) => r.name));
-    // Only the center's sessions are rows; tags of other tasks are not sessions.
-    for (const t of tasks.value) {
-      for (const n of t.tags) {
-        if (!reg.has(n)) continue;
-        const g = group(n);
-        // The thread ask (waiting) is not known to the center: it makes the session "needs-input" whatever the center says.
-        if (threads.value[t.id]?.status === "waiting") g.activity = "needs-input";
-        if (t.status === last && statuses.value.length > 1) g.done.push(t);
-        else if (t.status === first) g.queued.push(t);
-        else g.working.push(t);
-      }
-    }
-    // After the thread ask above: a waiting thread makes the row needs-input, which the center also refuses.
     for (const g of map.values()) g.sleepBlock = g.unusable ? `使えない: ${g.unusable}` : rowSleepBlock(find(g.name), centerList.value.reachable, g.activity);
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
   });
@@ -239,20 +167,8 @@ export function useBoard(dir: Ref<string | null>) {
     return c;
   });
 
-  const waitingCount = computed(
-    () => Object.values(threads.value).filter((t) => t.status === "waiting").length,
-  );
-
-  let unlisten: UnlistenFn | null = null;
-  let unlistenPings: UnlistenFn | null = null;
   let unlistenSessions: UnlistenFn | null = null;
   onMounted(async () => {
-    unlisten = await getTransport().listen<string>(THREADS_CHANGED_EVENT, (p) => {
-      if (p === dir.value) void refresh();
-    });
-    unlistenPings = await getTransport().listen<string>(PINGS_CHANGED_EVENT, async (p) => {
-      if (p === dir.value) setPings(await listPings());
-    });
     unlistenSessions = onSessionListChanged(async () => {
       setCenterList(await listSessions());
     });
@@ -261,10 +177,8 @@ export function useBoard(dir: Ref<string | null>) {
   });
   onBeforeUnmount(() => {
     if (unknownTimer) clearTimeout(unknownTimer);
-    unlisten?.();
-    unlistenPings?.();
     unlistenSessions?.();
   });
 
-  return { tasks, statuses, threads, centerList, sessions, activityCounts, waitingCount, running, refresh };
+  return { centerList, sessions, activityCounts, refresh };
 }

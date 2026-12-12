@@ -1,13 +1,11 @@
 <script setup lang="ts">
-import { useElementSize, useIntervalFn } from "@vueuse/core";
-import { brokerConnect, brokerStatus, CENTER_RUNNING_EVENT, centerConnection, centerUpdateGet, OS_NETWORK_EVENT } from "#bantou-ui/api";
-import type { BrokerStatus, Task } from "#bantou-ui/types";
+import { useElementSize } from "@vueuse/core";
+import { CENTER_RUNNING_EVENT, centerConnection, centerUpdateGet, OS_NETWORK_EVENT } from "#bantou-ui/api";
 import { OPEN_CENTER_UPDATE_EVENT } from "#bantou-ui/api/updater";
 import { getPlatform, getTransport } from "~/tauri";
 
-const { dir, loaded, load, pickAndOpen } = useWorkspace();
-const board = useBoard(dir);
-const { threads, centerList, sessions, activityCounts, waitingCount, running, refresh } = board;
+const board = useBoard();
+const { centerList, sessions, activityCounts } = board;
 const {
   selectedName,
   selectedGroup,
@@ -53,11 +51,7 @@ const approvalsStore = useApprovals();
 const approvalOpen = ref(false);
 const { state: updaterState, checkManually, installAndRestart } = useUpdater();
 
-useWorkspaceWatcher(dir, () => void refresh());
-
-const broker = ref<BrokerStatus | null>(null);
-
-// How this app was launched does not change while it runs, and it is not about a workspace: asked once.
+// How this app was launched does not change while it runs: asked once.
 const lanBlocked = ref(false);
 onMounted(async () => {
   try {
@@ -166,66 +160,21 @@ watch([centerOpen, settingsOpen], ([c, s]) => {
   if (!c && !s) void readCenterHost();
 });
 
-async function enterWorkspace() {
-  await refresh();
-  try {
-    broker.value = await brokerConnect();
-  } catch (e) {
-    broker.value = null;
-    toast.add({ title: "broker 接続エラー", description: String(e), color: "error" });
-  }
-}
-
-onMounted(async () => {
-  await load();
-  if (dir.value) await enterWorkspace();
-});
-
-watch(dir, async (next) => {
-  if (next) await enterWorkspace();
-});
-
-// Broker status is polled lightly so the header dot reflects reconnects.
-const { pause, resume } = useIntervalFn(async () => {
-  if (!dir.value || !broker.value) return;
-  broker.value = await brokerStatus();
-}, 5000);
-onMounted(resume);
-onBeforeUnmount(pause);
-
 let stopApprovals: (() => void) | undefined;
 onMounted(() => (stopApprovals = approvalsStore.start()));
 onBeforeUnmount(() => stopApprovals?.());
 
-// --- thread modal ------------------------------------------------------------
-
-const activeTask = ref<Task | null>(null);
-const modalOpen = ref(false);
-const activeThread = computed(() => (activeTask.value ? threads.value[activeTask.value.id] : undefined));
-
-function openThread(t: Task) {
-  activeTask.value = t;
-  modalOpen.value = true;
-}
-
-watch(modalOpen, (v) => {
-  if (!v) activeTask.value = null;
-});
 </script>
 
 <template>
   <div class="flex h-screen flex-col overflow-hidden bg-default text-default">
     <AppHeader
-      v-if="loaded"
-      :workspace-path="dir"
-      :waiting-count="waitingCount"
       :approval-count="approvalsStore.pending.value.length"
       :approval-attention="approvalsStore.attentionCount.value"
-      :broker="broker"
       :lan-blocked="lanBlocked"
+      :center-error="centerList.reachable ? null : centerList.reason"
       :add-session-disabled-reason="addSessionDisabledReason"
       :updater="updaterState"
-      @open="pickAndOpen"
       @add-session="addSessionOpen = true"
       :center-update-host="centerUpdateHost"
       :center-update-url-host="centerUpdateUrlHost"
@@ -236,19 +185,6 @@ watch(modalOpen, (v) => {
       @check-update="checkManually"
       @install-update="installAndRestart"
     />
-    <div
-      v-if="loaded && !dir"
-      data-tauri-drag-region="deep"
-      class="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 p-8"
-    >
-      <div class="text-center">
-        <h1 class="font-display text-2xl font-semibold">bantou</h1>
-        <p class="mt-1 text-sm text-muted">作業セッションとの橋渡し（Cork 形式のタスクフォルダ）</p>
-      </div>
-      <UButton icon="i-lucide-folder-open" label="フォルダを開く" size="lg" @click="pickAndOpen" />
-    </div>
-
-    <template v-else-if="dir">
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
       <div class="flex min-h-0 flex-1" :style="{ minWidth: `${pane.rowMin.value + changesWidth}px` }">
         <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `${pane.side.value}px` }">
@@ -265,7 +201,7 @@ watch(modalOpen, (v) => {
             v-if="sessions.length"
             class="border-cork-border flex flex-wrap items-center gap-1 border-b px-2 py-1.5 text-xs"
             data-testid="session-activity-summary"
-            title="session ごとの作業状態（押すと絞り込み）。ヘッダーの「返答待ち」は thread の件数"
+            title="session ごとの作業状態（押すと絞り込み）"
           >
             <button
               v-for="c in ACTIVITY_CHIPS.filter((x) => !x.hideZero || activityCounts[x.key] > 0)"
@@ -395,17 +331,11 @@ watch(modalOpen, (v) => {
           class="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]"
           :style="{ gridTemplateColumns: `${pane.middle.value}px auto minmax(0,1fr)` }"
           data-testid="session-main"
+          :data-session="selectedGroup.name"
         >
-          <!-- middle: remote instruction tasks of the session, the Cork task list below them -->
+          <!-- middle: remote instruction tasks of the session -->
           <div class="flex min-w-0 flex-col gap-4 overflow-y-auto p-4" data-testid="middle-col">
             <RemoteActivity :key="selectedGroup.name" :owner="selectedGroup.name" />
-            <SessionColumn
-              :key="selectedGroup.name"
-              :group="selectedGroup"
-              :threads="threads"
-              :running="running"
-              @open-thread="openThread"
-            />
           </div>
           <PaneResizer
             label="中央列の幅"
@@ -459,16 +389,7 @@ watch(modalOpen, (v) => {
         <SessionChangesPanel :session="selectedGroup?.name" :state="changes" :style="{ width: `${changesWidth}px` }" />
       </div>
       </div>
-    </template>
 
-    <ThreadModal
-      v-if="activeTask && activeThread && dir"
-      :key="activeTask.id"
-      v-model:open="modalOpen"
-      :task="activeTask"
-      :thread="activeThread"
-      :workspace="dir"
-    />
     <UModal v-model:open="sleepAskOpen" :title="`${sleepAsk?.name ?? ''} をスリープさせる`" :description="sleepAsk?.message">
       <template #footer>
         <div class="flex w-full justify-end gap-2">

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { expect, pickSession, test } from "./fixtures";
+import { expect, pickSession, sessionMain, test } from "./fixtures";
 import { SHOT_DIR } from "./paths";
 import { boardSeed } from "./seed";
 
@@ -38,12 +38,12 @@ test.describe("changes panel at the old drawer position", () => {
     expect(Math.abs(box.x + box.width - (row.x + row.width))).toBeLessThanOrEqual(1);
     const term = (await page.getByTestId("terminal-pane").boundingBox())!;
     expect(term.x + term.width).toBeLessThanOrEqual(box.x + 0.5);
-    await expect(page.locator('section[aria-label="stroke-board"]')).toBeVisible();
+    await expect(sessionMain(page, "stroke-board")).toBeVisible();
     await shot(page, "changes-panel-1280");
 
     await pickSession(page, "careery");
     await expect(page.locator("[aria-current=true]")).toContainText("careery");
-    await expect(page.locator('section[aria-label="careery"]')).toBeVisible();
+    await expect(sessionMain(page, "careery")).toBeVisible();
     await expect(panel(page)).toContainText("careery");
     await expect(panel(page).getByTestId("changes-item")).toHaveText("careery-change");
   });

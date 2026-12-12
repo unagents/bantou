@@ -41,8 +41,7 @@ export function clickSleep(g: SleepButtonSession, sleep: (name: string, acknowle
 }
 
 /**
- * `sleepBlock` for a board row: the row's own `activity` decides needs-input (a waiting thread on one of the session's tasks
- * makes the row needs-input even when the center says idle; `useBoard` sets that after building the row).
+ * `sleepBlock` for a board row: the row's own `activity` decides needs-input.
  */
 export function rowSleepBlock(r: Session | undefined, reachable: boolean, rowActivity: SessionActivity | null): string | null {
   return sleepBlock(r, reachable, rowActivity === "needs-input");

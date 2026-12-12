@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import type { BrokerStatus, UpdaterState } from "#bantou-ui/types";
+import type { UpdaterState } from "#bantou-ui/types";
 import { isLocalNetworkDenied, LOCAL_NETWORK_HINT, RELAUNCH_BLOCKED_HINT } from "~/utils/localNetwork";
 
 const props = defineProps<{
-  workspacePath: string | null;
-  waitingCount: number;
   /** Questions waiting for the user's press (approvals), and entries the cap refused / has not acknowledged. */
   approvalCount: number;
   approvalAttention: number;
-  broker: BrokerStatus | null;
-  /** The app runs under a responsible process that is gone (`src-tauri/src/launch.rs`): shown with or without a workspace. */
+  /** The app runs under a responsible process that is gone (`src-tauri/src/launch.rs`). */
   lanBlocked?: boolean;
+  /** Why the center could not be asked (null: it could). An error that looks like macOS denying LAN access shows the hint. */
+  centerError?: string | null;
   /** Why "セッション追加" is off (no center to talk to). Unset: usable. */
   addSessionDisabledReason?: string | null;
   /** State of the in-app updater; drives the single update control. */
@@ -21,7 +20,6 @@ const props = defineProps<{
   centerUpdateUrlHost?: string | null;
 }>();
 defineEmits<{
-  open: [];
   addSession: [];
   center: [];
   centerUpdate: [];
@@ -40,19 +38,12 @@ const centerUpdateTip = computed(() => {
   return `${h}${url && url !== h ? `（${url}）` : ""} の center の版を確かめて更新する`;
 });
 
-const brokerErrorText = computed(() => {
-  const err = props.broker?.error;
-  if (!err) return "broker を探索中…";
-  return isLocalNetworkDenied(err) ? `${LOCAL_NETWORK_HINT}\n${err}` : err;
-});
-
-/** The messenger tooltip. The relaunch line comes first, connected or not: it is about every LAN connection. */
-const brokerText = computed(() => {
-  const b = props.broker;
-  // Without a workspace there is no broker to report on: only the relaunch line.
-  if (!props.workspacePath) return RELAUNCH_BLOCKED_HINT;
-  const text = b?.connected ? `${b.name} @ ${b.broker_url}` : brokerErrorText.value;
-  return props.lanBlocked ? `${RELAUNCH_BLOCKED_HINT}\n${text}` : text;
+/** The notice lines shown only when something is wrong with the LAN (none: no mark at all). */
+const networkNotice = computed(() => {
+  const lines: string[] = [];
+  if (props.lanBlocked) lines.push(RELAUNCH_BLOCKED_HINT);
+  if (isLocalNetworkDenied(props.centerError)) lines.push(LOCAL_NETWORK_HINT);
+  return lines.join("\n");
 });
 
 function fmt(bytes: number): string {
@@ -74,26 +65,11 @@ function progressText(downloaded: number, total: number | null): string {
     class="border-cork-border bg-cork-surface sticky top-0 z-10 flex min-h-(--cork-header-height) shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b py-1.5 pr-4 pl-20"
   >
     <h1 class="font-display text-lg font-semibold">bantou</h1>
-    <span v-if="workspacePath" class="text-cork-muted min-w-0 truncate text-xs">{{ workspacePath }}</span>
     <!-- A narrow window wraps the header onto a second line (the words stay; an icon alone was not found). -->
     <div class="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
-      <UBadge
-        v-if="waitingCount > 0"
-        color="warning"
-        variant="subtle"
-        icon="i-lucide-message-circle-question"
-        :label="`返答待ち ${waitingCount}`"
-      />
-      <UTooltip
-        v-if="workspacePath || lanBlocked"
-        :text="brokerText"
-      >
-        <span class="flex items-center gap-1 text-xs" data-testid="messenger-status">
-          <span
-            class="size-2 rounded-full"
-            :class="broker?.connected && !lanBlocked ? 'bg-green-400' : 'bg-amber-400'"
-          />
-          <span class="text-cork-muted">messenger</span>
+      <UTooltip v-if="networkNotice" :text="networkNotice">
+        <span class="flex items-center gap-1 text-xs" data-testid="network-notice">
+          <UIcon name="i-lucide-triangle-alert" class="size-4 text-amber-400" :aria-label="networkNotice" />
         </span>
       </UTooltip>
       <UTooltip :text="addSessionDisabledReason ?? 'center のセッションを追加'">
@@ -202,7 +178,6 @@ function progressText(downloaded: number, total: number | null): string {
           <UBadge color="error" variant="subtle" size="sm" :label="`要確認 ${approvalAttention}`" data-testid="approvals-attention" />
         </template>
       </UButton>
-      <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-folder-open" @click="$emit('open')" />
       <UButton
         size="sm"
         variant="ghost"

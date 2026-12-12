@@ -32,7 +32,6 @@ const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: 
     [fn.toString(), arg] as [string, A | undefined],
   ) as Promise<T>;
 
-const session = (page: Page, name: string) => page.locator(`section[aria-label="${name}"]`);
 const refreshCount = (page: Page) =>
   withMock(page, (m) => m.calls.filter((c) => c.cmd === "refresh_sessions").length);
 /** Any click in the window re-reads the center first. */
@@ -172,18 +171,15 @@ test.describe("center on", () => {
     });
     await act(page);
     await expect(page.getByTestId("side-unreachable")).toHaveText("つながらない");
-    await expect(page.getByTestId("session-unreachable")).toHaveCount(1);
     await expect(page.getByTestId("side-lost")).toHaveCount(0);
-    // the rows (last list) and tasks stay
+    // the rows (last list) stay
     for (const n of ["agent-messenger", "careery", "stroke-board"]) await expect(sideRow(page, n)).toBeVisible();
-    await expect(session(page, "careery")).toContainText("スキルシート xlsx 取込の列マッピング");
     // answered again: back to normal
     await withMock(page, (m) => {
       m.centerReachable = true;
     });
     await act(page);
     await expect(page.getByTestId("side-unreachable")).toHaveCount(0);
-    await expect(page.getByTestId("session-unreachable")).toHaveCount(0);
   });
 
   test("the center does not answer at start and answers a bit later: the list appears without any action", async ({ page }) => {
@@ -333,15 +329,5 @@ test.describe("no center of our own", () => {
     await page.getByTestId("add-name").fill("pm-y");
     await page.getByTestId("add-create").click();
     await expect(page.getByTestId("add-action-error")).toContainText("接続できない");
-  });
-});
-
-test.describe("no folder selected", () => {
-  test.use({ seed: { dir: null, tasks: [], threads: [] } });
-
-  test("the add button is in the header without a folder", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByRole("button", { name: "フォルダを開く" })).toBeVisible();
-    await expect(page.getByTestId("open-add-session")).toBeVisible();
   });
 });
