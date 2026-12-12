@@ -153,6 +153,17 @@ test("broken stored data falls back to the default", async ({ page }) => {
   expect(await width(side(page))).toBe(DEFAULT.side);
 });
 
+test("a large stored middle width does not squeeze the two columns", async ({ page }) => {
+  await page.addInitScript((k) => localStorage.setItem(k, JSON.stringify({ v: 1, side: 240, middle: 5000 })), KEY);
+  await open(page);
+  expect(await width(side(page))).toBe(DEFAULT.side);
+  await expect(sep(page)).toHaveAttribute("aria-valuenow", String(DEFAULT.side));
+  // the terminal takes the rest of the row (row - side - divider - changes panel), not less
+  const row = await width(page.getByTestId("pane-row"));
+  expect(Math.abs((await width(right(page))) - (row - DEFAULT.side - 6 - 240))).toBeLessThanOrEqual(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
 test("double click resets the divider to the default and saves it", async ({ page }) => {
   await open(page);
   await drag(page, sep(page), 80);

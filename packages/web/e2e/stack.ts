@@ -109,7 +109,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
-    else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: true, reason: null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
+    else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: (tool("sessions_unreachable") as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
     else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;
     // before `servers {`: the serverMaxParallel query also has a `servers { ... }` field
     else if (/serverMaxParallel/.test(q)) return json({ serverMaxParallel: { brokerError: null, servers: [] } }), true;

@@ -1,50 +1,21 @@
 <script setup lang="ts">
-import { remoteList } from "../api";
-import type { CenterRemoteRecord } from "../types";
+import { useRemoteListPoll } from "../composables/remoteListPoll";
 
 const props = defineProps<{ owner?: string }>();
 
 // test ids: the center dialog's list (all sessions) and a session's list (one session) can be on screen together.
 const tp = computed(() => (props.owner === undefined ? "center-" : "session-"));
 
-const POLL_MS = 3000;
-
-const remotes = ref<CenterRemoteRecord[] | null>(null);
-const error = ref<string | null>(null);
-
-let polling = false;
-async function poll() {
-  if (polling) return;
-  polling = true;
-  try {
-    const all = await remoteList();
-    // One remote-cap per session × server: a session sees only its own caps (the shared old cap has no session and is shown in the center dialog only).
-    remotes.value = props.owner === undefined ? all : all.filter((r) => r.session === props.owner);
-    error.value = null;
-  } catch (e) {
-    error.value = String(e);
-  } finally {
-    polling = false;
-  }
-}
-
-// A different owner: drop the previous owner's list and read again now.
-watch(
-  () => props.owner,
-  () => {
-    remotes.value = null;
-    void poll();
-  },
-);
-
-let pollTimer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => {
-  void poll();
-  pollTimer = setInterval(() => void poll(), POLL_MS);
+// The list comes from the shared read (the session bar uses the same one), so an open dialog adds no query of its own.
+const poll = useRemoteListPoll();
+// One remote-cap per session × server: a session sees only its own caps (the shared old cap has no session and is shown in the center dialog only).
+const remotes = computed(() => {
+  const all = poll.list.value;
+  if (!all) return null;
+  return props.owner === undefined ? all : all.filter((r) => r.session === props.owner);
 });
-onBeforeUnmount(() => {
-  clearInterval(pollTimer);
-});
+const error = poll.error;
+onBeforeUnmount(() => poll.release());
 </script>
 
 <template>

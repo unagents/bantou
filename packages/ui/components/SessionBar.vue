@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { remoteList } from "../api";
+import { useRemoteListPoll } from "../composables/remoteListPoll";
 import type { ContextUsage as Usage } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
@@ -12,37 +12,19 @@ const props = defineProps<{
 }>();
 
 const remoteOpen = ref(false);
-// How many of the session's remote-caps are running (shown on the button). Read lightly; a failed read keeps the last count.
-const running = ref(0);
-const POLL_MS = 3000;
-let reading = false;
-async function readRunning() {
-  if (reading) return;
-  reading = true;
-  const name = props.name;
-  try {
-    const all = await remoteList();
-    if (name === props.name) running.value = all.filter((r) => r.session === name && r.state === "running").length;
-  } catch {
-    // keep the last count
-  } finally {
-    reading = false;
-  }
-}
+// How many of the session's remote-caps are running (shown on the button). Uses the shared read (the dialog reads the same list);
+// a failed read keeps the last list.
+const poll = useRemoteListPoll();
+const running = computed(() => (poll.list.value ?? []).filter((r) => r.session === props.name && r.state === "running").length);
 watch(
   () => props.name,
   () => {
-    running.value = 0;
     remoteOpen.value = false;
-    void readRunning();
+    // A read started for the old session may finish late: drop it and read for the new session now.
+    void poll.refresh();
   },
 );
-let timer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => {
-  void readRunning();
-  timer = setInterval(() => void readRunning(), POLL_MS);
-});
-onBeforeUnmount(() => clearInterval(timer));
+onBeforeUnmount(() => poll.release());
 </script>
 
 <template>

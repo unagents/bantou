@@ -1,13 +1,11 @@
 import type { Ref } from "vue";
 
-/** Minimum widths (px) of the three panes: side menu | middle (remotes + tasks) | right (terminal). */
+/** Minimum widths (px) of the panes: side menu | right (terminal). `middle` is kept only for the three-column layout (`opts.middle`). */
 export const PANE_MIN = { side: 160, middle: 320, right: 320 } as const;
 /** Widths (px) used when nothing is stored, and after a double click on a divider. */
 export const PANE_DEFAULT = { side: 240, middle: 420 } as const;
 /** Width (px) of one divider. */
 export const PANE_DIVIDER = 6;
-/** Narrowest the pane row gets: below this the row scrolls sideways instead of squeezing the panes. */
-export const PANE_ROW_MIN = PANE_MIN.side + PANE_MIN.middle + PANE_MIN.right + PANE_DIVIDER * 2;
 /** localStorage key. Value: `{"v":1,"side":<px>,"middle":<px>}` (the right pane takes the rest). */
 export const PANE_STORAGE_KEY = "bantou.paneWidths";
 
@@ -40,7 +38,7 @@ function webStorage(): Storage | null {
 }
 
 /**
- * Widths of the side menu and the middle column; the right pane (terminal) takes the rest.
+ * Widths of the side menu (and, with `opts.middle`, the middle column); the right pane (terminal) takes the rest.
  * `rowWidth` is the visible width of the pane row (0 = not measured yet).
  * The stored values are kept as the user set them: a narrow window only clamps what is shown, so widening it again brings them back.
  */
