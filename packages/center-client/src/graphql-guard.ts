@@ -7,7 +7,7 @@ import { CENTER_ONLY_REFUSAL, hasCenterOnlyKey } from "./tool-policy.ts";
 
 /**
  * The mutations the web may call. `WEB_ALLOWED_TOOLS` minus what the web UI no longer uses (`replyWorker`: a worker's
- * question goes to the cap directly in v2). Not here on purpose: any session deletion (the desktop UI does not use it).
+ * question goes to the cap directly in v2). Not here on purpose: any session deletion (the desktop UI does not use it) and the center update (the web does not offer it).
  */
 export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "createSession",
@@ -22,6 +22,11 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "terminalInput",
   "terminalResize",
   "attachToSession",
+  // the desktop's approval and server operations (`packages/ui`); not the center update (`checkCenterUpdate`, `startCenterUpdate`)
+  "resolveApproval",
+  "rejectApproval",
+  "revokeApproval",
+  "setServerMaxParallel",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 

@@ -1,22 +1,33 @@
 {
   "name": "bantou-web",
   "version": "0.0.0",
-  "private": true,
+  "description": "bantou web backend (Nitro node server behind Cloudflare Access) and the web UI",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/unagents/bantou.git",
+    "directory": "packages/web"
+  },
   "type": "module",
-  "description": "bantou web app (web backend: Cloudflare Access guard)",
+  "bin": {
+    "bantou-web": "bin/bantou-web.mjs"
+  },
+  "files": [
+    "bin",
+    ".output"
+  ],
   "scripts": {
     "build": "nuxt build",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
     "typecheck": "nuxt prepare && tsc --noEmit -p tsconfig.json && nuxt typecheck",
-    "e2e": "nuxt build && playwright test"
+    "e2e": "nuxt build && playwright test",
+    "prepack": "nuxt build"
   },
   "engines": {
     "node": ">=22"
   },
-  "dependencies": {
-    "bantou-center-client": "workspace:*"
-  },
   "devDependencies": {
+    "bantou-center-client": "workspace:*",
     "@playwright/test": "^1.63.0",
     "@types/node": "^22.0.0",
     "graphql": "^17.1.0",

@@ -73,24 +73,22 @@ test("center_get_settings: no token, tokenSet, no userinfo", async () => {
   noSecret(r.body);
 });
 
-test("center_set_settings is refused by default and changes nothing", async () => {
+test("center_get_settings with the destination from env only (the web's config file): no token, tokenSet", async () => {
+  const c = mk(memStore(), { env: { CENTER_URL: "http://127.0.0.1:1/mcp", CENTER_TOKEN: TOKEN } });
+  const r = await post(c, "center_get_settings");
+  assert.equal(r.status, 200);
+  const s = r.body as { token: string; remote: { url: string; token: string; tokenSet: boolean } };
+  assert.equal(s.remote.token, "");
+  assert.equal(s.remote.tokenSet, true);
+  noSecret(r.body);
+});
+
+test("center_set_settings is not a command (404) and changes nothing", async () => {
   const { c, store } = await withCenter();
   const before = JSON.stringify(store.value);
   const r = await post(c, "center_set_settings", { settings: { enabled: false, port: 1, workspace: "~", token: "", remote: { url: "http://127.0.0.1:1/mcp", token: "other-token-0123456789" } } });
-  assert.equal(r.status, 403);
+  assert.equal(r.status, 404);
   assert.equal(JSON.stringify(store.value), before);
-});
-
-test("center_set_settings with the gate open: saves, answer has no token, a new url does not take the old token", async () => {
-  const { c, store } = await withCenter({ allowSettingsWrite: true });
-  const r = await post(c, "center_set_settings", { settings: { enabled: false, port: 7910, workspace: "~/.bantou", token: "", remote: { url: "http://127.0.0.1:9/mcp" } } });
-  assert.equal(r.status, 200);
-  noSecret(r.body);
-  assert.equal(JSON.stringify(store.value).includes(TOKEN), false);
-  const bad = await post(c, "center_set_settings", { settings: { enabled: true, port: 7910, workspace: "~/.bantou", token: "" } });
-  assert.equal(bad.status, 400);
-  const notObj = await post(c, "center_set_settings", { settings: 1 });
-  assert.equal(notObj.status, 400);
 });
 
 test("center_call: allowed tool passes, tool outside the list is 404 and nothing is sent", async () => {

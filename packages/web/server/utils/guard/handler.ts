@@ -1,6 +1,7 @@
 import { createError, defineEventHandler, getHeader, getRequestHost, type EventHandler } from "h3";
 import { loadGuardConfig, type GuardConfig } from "./config";
 import { GuardError } from "./errors";
+import { getWebConfig } from "../config/web-config";
 import { JwksCache } from "./jwks";
 import { verifyAccessJwt, type AccessIdentity } from "./jwt";
 import { checkOrigin } from "./origin";
@@ -37,10 +38,17 @@ export function createGuardHandler(getGuard: () => Guard): EventHandler {
 
 let cached: Guard | undefined;
 
-/** env から 1 度だけ組む。不正な env は毎回 GuardError(500) */
+/** config の file（BANTOU_WEB_CONFIG）が在ればその guard の値、無ければ env から 1 度だけ組む。不正・欠けは毎回 GuardError(500) */
 export function guardFromEnv(env: NodeJS.ProcessEnv = process.env): Guard {
   if (cached) return cached;
-  const config = loadGuardConfig(env);
+  let source: NodeJS.ProcessEnv;
+  try {
+    const file = getWebConfig(env);
+    source = file ? { ...file.guardEnv } : env;
+  } catch {
+    throw new GuardError(500, "guard_misconfigured");
+  }
+  const config = loadGuardConfig(source);
   cached = { config, jwks: new JwksCache({ url: config.certsUrl }) };
   return cached;
 }

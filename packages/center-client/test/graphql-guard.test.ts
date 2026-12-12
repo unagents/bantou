@@ -53,6 +53,20 @@ test("refusal: an allowed mutation and queries / subscriptions pass", () => {
   assert.equal(graphqlRefusal(body('mutation { updateCenterSettings(settings: { instructions: "x", openspecUrl: "http://h/mcp" }) { instructions } }')), undefined);
 });
 
+test("refusal: the desktop's approval and server operations pass; update, deletion and replyWorker do not", () => {
+  for (const f of [
+    'resolveApproval(id: "a", decision: "allow") { id }',
+    'rejectApproval(id: "a") { id }',
+    'revokeApproval(id: "a") { id }',
+    'setServerMaxParallel(server: "s", value: 2) { name }',
+  ]) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`)), undefined, f);
+  }
+  for (const f of ["checkCenterUpdate { available }", "startCenterUpdate", 'deleteSession(name: "a")', 'replyWorker(server: "s", sessionId: "x", order: "answer")']) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`))?.status, 403, f);
+  }
+});
+
 test("refusal: a center-only key in settings is 403 — inline, by variable, null too, behind an alias", () => {
   const bad = [
     body('mutation { updateCenterSettings(settings: { memory: { type: "http" } }) { instructions } }'),

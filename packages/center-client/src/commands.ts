@@ -107,10 +107,6 @@ export interface CommandDeps {
   settings: CenterSettingsHandle;
   mcp: CenterMcp;
   sessions: SessionService;
-  /** Accept `center_set_settings` (design decision 14). Default false: the browser may not change the destination. */
-  allowSettingsWrite?: boolean;
-  /** Called with the secrets in a settings input, so the answer / error text can be cleaned of them. */
-  noteSecrets?: (secrets: string[]) => void;
 }
 
 /** A failure of a center call as a `CommandError`: not allowed 404, settings error 400, anything else 502 (the center / network). */
@@ -138,28 +134,7 @@ export function createCommands(deps: CommandDeps): CommandTable {
   const table: Record<string, CommandHandler> = {
     // --- center settings (center.rs) ---
     center_get_settings: () => settings.get(),
-    async center_set_settings(a) {
-      if (!deps.allowSettingsWrite) {
-        throw new CommandError(403, "この版では画面から接続先を変更できない（設定 file か env で変える）");
-      }
-      const s = a.settings;
-      if (!isObj(s)) return bad("settings はオブジェクトで渡す");
-      const secrets: string[] = [];
-      if (typeof s.token === "string" && s.token !== "") secrets.push(s.token);
-      if (isObj(s.remote)) {
-        if (typeof s.remote.token === "string" && s.remote.token !== "") secrets.push(s.remote.token);
-        if (typeof s.remote.url === "string") {
-          try {
-            const u = new URL(s.remote.url);
-            if (u.password !== "") secrets.push(u.password);
-          } catch {
-            // not a URL: the settings check refuses it
-          }
-        }
-      }
-      deps.noteSecrets?.(secrets);
-      return settings.set(s as unknown as Parameters<CenterSettingsHandle["set"]>[0]);
-    },
+    // no `center_set_settings`: the browser may not change the destination (it is set by the config file / env at start)
 
     // --- center_mcp.rs ---
     async center_call(a) {
