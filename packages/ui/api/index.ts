@@ -63,6 +63,7 @@ export {
   sessionAttachPaths,
   sessionAttachPick,
   sessionAttachFiles,
+  pickBrowserFiles,
   attachesFileObjects,
   type AttachOutcome,
 } from "./attachment";

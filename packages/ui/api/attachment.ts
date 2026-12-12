@@ -77,6 +77,12 @@ export async function sessionAttachFiles(session: string, files: File[]): Promis
 export const sessionAttachPaths = (session: string, paths: string[]) =>
   getTransport().invoke<AttachOutcome>("session_attach_paths", { session, paths });
 
+/**
+ * Web: open the browser's file picker. Resolves with the chosen files (empty on cancel) and may never resolve when the
+ * browser has no cancel event, so the caller counts nothing as "sending" until files arrive. Null on the desktop.
+ */
+export const pickBrowserFiles = (): Promise<File[]> | null => browserPick()?.() ?? null;
+
 /** File dialog (several files). Cancel returns empty lists. */
 export async function sessionAttachPick(session: string): Promise<AttachOutcome> {
   const pick = browserPick();

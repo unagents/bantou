@@ -1,19 +1,61 @@
 import { test, expect } from "./fixtures";
 
-// A browser that sends no "cancel" when the file picker is closed: the window getting its focus back with no "change"
-// after it counts as a cancel. The hidden input leaves the DOM and the "sending" note does not stay.
-test("a file pick closed without a cancel event is taken as cancelled", async ({ page, stack }) => {
-  stack.setSessions(["alpha"]);
-  // Stand in for a picker that opens and closes without a change or cancel event.
+// The file picker being open is not "sending": the count starts when the files arrive. Nothing ends a pick on focus or
+// on a timer, so a "change" that comes seconds late (a phone fetching or converting a photo) still attaches its file.
+test.beforeEach(async ({ page }) => {
+  // Stand in for a picker that opens and closes without events of its own; the test fires them.
   await page.addInitScript(() => {
     HTMLInputElement.prototype.click = function () {};
   });
+});
+
+const png = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  "base64",
+);
+
+test("a change that comes 3s after the window's focus still attaches the file", async ({ page, stack }) => {
+  stack.setSessions(["alpha"]);
+  await page.goto("/s/alpha");
+  await expect(page.locator(".xterm").first()).toBeVisible();
+  await page.getByTestId("terminal-attach").click();
+  const input = page.getByTestId("attach-file-input");
+  await expect(input).toHaveCount(1);
+  await expect(page.getByTestId("terminal-sending")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(3000);
+  await expect(input).toHaveCount(1);
+  const upload = page.waitForRequest((r) => r.url().includes("/attachments") && r.method() === "POST");
+  await input.setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  await upload;
+  await expect(input).toHaveCount(0);
+});
+
+test("a pick closed without a cancel event leaves no sending note and can be picked again", async ({ page, stack }) => {
+  stack.setSessions(["alpha"]);
   await page.goto("/s/alpha");
   await expect(page.locator(".xterm").first()).toBeVisible();
   await page.getByTestId("terminal-attach").click();
   await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
-  await expect(page.getByTestId("terminal-sending")).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByTestId("terminal-sending")).toHaveCount(0);
+  // The next pick clears the old input: one in the DOM, never piling up.
+  await page.getByTestId("terminal-attach").click();
+  await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
+  const upload = page.waitForRequest((r) => r.url().includes("/attachments") && r.method() === "POST");
+  await page.getByTestId("attach-file-input").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  await upload;
+  await expect(page.getByTestId("attach-file-input")).toHaveCount(0);
+});
+
+test("a pick cancelled with the cancel event clears its input and can be picked again", async ({ page, stack }) => {
+  stack.setSessions(["alpha"]);
+  await page.goto("/s/alpha");
+  await expect(page.locator(".xterm").first()).toBeVisible();
+  await page.getByTestId("terminal-attach").click();
+  await page.getByTestId("attach-file-input").dispatchEvent("cancel");
   await expect(page.getByTestId("attach-file-input")).toHaveCount(0);
   await expect(page.getByTestId("terminal-sending")).toHaveCount(0);
+  await page.getByTestId("terminal-attach").click();
+  await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
 });

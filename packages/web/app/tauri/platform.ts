@@ -24,7 +24,7 @@ export interface Platform {
   openExternal(href: string): Promise<void>;
   /** Files dropped on the window: `position` is in physical pixels. */
   onFilesDropped(handler: (paths: string[], position: { x: number; y: number }) => void): Promise<UnlistenFn>;
-  /** Pick files with the browser's file input (empty on cancel). Web only: the desktop picks paths natively. */
+  /** Pick files with the browser's file input (empty on cancel; may stay pending when the browser has no cancel event). Web only: the desktop picks paths natively. */
   pickFiles?(): Promise<File[]>;
   /** Write one line to the log file. */
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
@@ -33,8 +33,8 @@ export interface Platform {
 }
 
 const none: UnlistenFn = () => {};
-/** How long after the window regains focus a file pick with no "change" counts as cancelled. */
-export const PICK_FOCUS_GRACE_MS = 1000;
+/** The hidden file input of the pick still open (a browser with no "cancel" event leaves it until the next pick). */
+let pickInput: HTMLInputElement | null = null;
 
 const browserPlatform: Platform = {
   // The web backend only connects to a center that runs elsewhere (design 5.5).
@@ -50,6 +50,9 @@ const browserPlatform: Platform = {
   onFilesDropped: async () => none,
   pickFiles: () =>
     new Promise<File[]>((resolve) => {
+      // One hidden input at a time: a browser without the "cancel" event never says the picker was closed, so the
+      // previous input (if still here) is cleared when the next pick starts, not after a guess based on time.
+      pickInput?.dispatchEvent(new Event("bantou-drop"));
       const input = document.createElement("input");
       input.type = "file";
       input.multiple = true;
@@ -57,24 +60,19 @@ const browserPlatform: Platform = {
       input.style.display = "none";
       input.dataset.testid = "attach-file-input";
       let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
       const done = (files: File[]) => {
         if (settled) return;
         settled = true;
-        if (timer) clearTimeout(timer);
-        window.removeEventListener("focus", onFocus);
         input.remove();
+        if (pickInput === input) pickInput = null;
         resolve(files);
       };
-      // A browser without the "cancel" event: the picker closing gives the window its focus back. If no "change"
-      // follows shortly after, the pick was cancelled (so the input does not stay in the DOM, nor the caller waiting).
-      const onFocus = () => {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(() => done(Array.from(input.files ?? [])), PICK_FOCUS_GRACE_MS);
-      };
+      // A chosen file is never dropped: "change" may come seconds after the picker closes (a phone fetching or
+      // converting a photo), so nothing here ends the pick on focus or on a timer.
       input.addEventListener("change", () => done(Array.from(input.files ?? [])));
       input.addEventListener("cancel", () => done([]));
-      window.addEventListener("focus", onFocus);
+      input.addEventListener("bantou-drop", () => done([]));
+      pickInput = input;
       document.body.appendChild(input);
       input.click();
     }),

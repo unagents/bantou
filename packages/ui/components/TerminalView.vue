@@ -9,6 +9,7 @@ import {
   sessionAttachPaths,
   sessionAttachPick,
   sessionAttachFiles,
+  pickBrowserFiles,
   attachesFileObjects,
   sessionInput,
   sessionResize,
@@ -156,7 +157,16 @@ function onDrop(paths: string[], pos: { x: number; y: number }) {
 
 function pick() {
   const session = current;
-  if (session && !locked()) void sendAttachment(session, 1, () => sessionAttachPick(session));
+  if (!session || locked()) return;
+  // Web: the picker being open is not "sending"; the count starts when the files arrive (a late "change" included).
+  const browserFiles = pickBrowserFiles();
+  if (browserFiles) {
+    void browserFiles.then((files) => {
+      if (files.length > 0) void sendAttachment(session, files.length, () => sessionAttachFiles(session, files));
+    });
+    return;
+  }
+  void sendAttachment(session, 1, () => sessionAttachPick(session));
 }
 
 // A browser (web) gets dropped files as File objects on the pane, not as paths from the window.
