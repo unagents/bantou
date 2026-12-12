@@ -1,15 +1,18 @@
-// terminal relay (web): a status message and an error body that carry the center's address (a connection error's
-// raw text) reach the browser as a fixed sentence, never the URL / host / IP / port.
+// terminal relay (web): a connection failure to the center (its raw text names the address) reaches the browser only as
+// the fixed sentence of its kind (made where it fails, in bantou-center-client), never the URL / host / IP / port.
 
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { createApp, createRouter, toNodeListener } from "h3";
-import { TerminalError, createRedactor, hideAddress, type CenterClient } from "bantou-center-client";
+import { createRedactor, createTerminals, type CenterClient } from "bantou-center-client";
 import { createOutputHandler, toHttpError } from "../../../../server/utils/terminal/handlers";
 
-const RAW = "http://center.example.invalid:7910/sessions/live/output に接続できない: connect ECONNREFUSED 192.0.2.1:7910";
+const RAW = "connect ECONNREFUSED 192.0.2.1:7910 http://center.example.invalid:7910/sessions/live/output";
+const refused = (async () => {
+  throw Object.assign(new TypeError(`fetch failed ${RAW}`), { cause: Object.assign(new Error(RAW), { code: "ECONNREFUSED" }) });
+}) as unknown as typeof fetch;
 const ADDRESS = /example\.invalid|192\.0\.2\.1|7910|:\/\//;
 
 describe("terminal relay: no center address to the browser", () => {
@@ -18,14 +21,12 @@ describe("terminal relay: no center address to the browser", () => {
   const redactor = createRedactor({ selectTarget: async () => undefined });
   const client = {
     redactor,
-    safeText: async (t: string) => hideAddress(await redactor.text(t)),
-    safeTextSync: (t: string) => hideAddress(redactor.textSync(t)),
-    terminal: {
-      openOutput(session: string, o: { onStatus?: (s: unknown) => void }) {
-        queueMicrotask(() => o.onStatus?.({ session, state: "retrying", message: RAW }));
-        return { stop() {} };
-      },
-    },
+    safeText: async (t: string) => await redactor.text(t),
+    safeTextSync: (t: string) => redactor.textSync(t),
+    terminal: createTerminals({
+      getTarget: async () => ({ url: "http://center.example.invalid:7910/mcp", token: "tok-0123456789ab", source: "remote" }),
+      fetch: refused,
+    }),
   } as unknown as CenterClient;
   before(async () => {
     const app = createApp();
@@ -54,11 +55,14 @@ describe("terminal relay: no center address to the browser", () => {
     ac.abort();
     assert.match(text, /event: status/);
     assert.ok(!ADDRESS.test(text), text);
+    assert.match(text, /center に接続を拒まれた/);
   });
 
   it("error body (toHttpError)", async () => {
-    const e = await toHttpError(client, new TerminalError(RAW));
+    const failure = await client.terminal.input("live", "QQ==").then(() => undefined, (x: unknown) => x);
+    const e = await toHttpError(client, failure);
     const s = JSON.stringify(e.data);
+    assert.match(s, /center に接続を拒まれた/);
     assert.ok(!ADDRESS.test(s), s);
     assert.equal(e.statusCode, 502);
   });

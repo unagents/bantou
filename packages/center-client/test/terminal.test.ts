@@ -272,7 +272,7 @@ test("stream_once: a center that never sends headers fails at the connect timeou
   try {
     await assert.rejects(
       streamOnce({ url: `${hang.base}/mcp`, token: "tok-SECRET" }, ["sessions", "m", "output"], () => true, { connectTimeoutMs: 100 }),
-      (e: Error) => /接続がタイムアウト/.test(e.message) && !e.message.includes("tok-SECRET"),
+      (e: Error) => e.message === "center の応答が時間内に無い" && !e.message.includes("tok-SECRET"),
     );
   } finally {
     await hang.close();
@@ -742,7 +742,7 @@ test("scrub: upload 5xx body and upload connect failure never carry the token or
   const bad = (e: Error) => ![token, "pw-SECRET", "u:pw"].some((s) => e.message.includes(s));
   await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`{"error":"boom ${leak}"}`, { status: 500 }) }), (e: Error) => e instanceof TerminalError && e.status === 500 && e.message.includes("***") && bad(e));
   await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`plain ${leak}`, { status: 502 }) }), (e: Error) => e.message.includes("***") && bad(e));
-  await assert.rejects(uploadAttachment({ ...args, fetch: async () => Promise.reject(new TypeError(`fetch failed ${leak}`)) }), (e: Error) => e.message.includes("***") && bad(e));
+  await assert.rejects(uploadAttachment({ ...args, fetch: async () => Promise.reject(new TypeError(`fetch failed ${leak}`)) }), (e: Error) => e.message === "center とつながらない" && bad(e));
 });
 
 test("scrub: input/resize connect failure (cause message) and 5xx body are scrubbed in the error and in the log", async () => {
@@ -753,10 +753,10 @@ test("scrub: input/resize connect failure (cause message) and 5xx body are scrub
   const bad = (e: Error) => ![token, "pw-SECRET", "u:pw"].some((s) => e.message.includes(s));
   const cause = (fetchFn: typeof fetch) => createTerminals({ getTarget: async () => target("http://127.0.0.1:1", token), fetch: fetchFn, log });
   const t1 = cause(async () => Promise.reject(Object.assign(new TypeError("fetch failed"), { cause: { message: `connect ${leak}` } })));
-  await assert.rejects(t1.input("m", "QQ=="), (e: Error) => e instanceof TerminalError && e.message.includes("***") && bad(e));
-  await assert.rejects(t1.resize("m", 80, 24), (e: Error) => e.message.includes("***") && bad(e));
+  await assert.rejects(t1.input("m", "QQ=="), (e: Error) => e instanceof TerminalError && e.message === "center とつながらない" && bad(e));
+  await assert.rejects(t1.resize("m", 80, 24), (e: Error) => e.message === "center とつながらない" && bad(e));
   const t2 = cause(async () => Promise.reject(new TypeError(`fetch failed ${leak}`)));
-  await assert.rejects(t2.input("m", "QQ=="), (e: Error) => e.message.includes("***") && bad(e));
+  await assert.rejects(t2.input("m", "QQ=="), (e: Error) => e.message === "center とつながらない" && bad(e));
   const t3 = cause(async () => new Response(`boom ${leak}`, { status: 500 }));
   await assert.rejects(t3.input("m", "QQ=="), (e: TerminalError) => e.status === 500 && e.message.includes("***") && bad(e));
   const all = logs.join("\n");

@@ -6,6 +6,7 @@
 import { redactUrl } from "./normalize.ts";
 import type { Target } from "./settings.ts";
 import { scrub } from "./mcp.ts";
+import { CenterUnreachableError, connectKind, rawText } from "./unreachable.ts";
 import { checkSessionName, clipBody, sessionUrl, TerminalError, type Logger, type Terminals } from "./terminal.ts";
 
 /** One image at most 20 MB (the center refuses more). */
@@ -81,6 +82,7 @@ export interface UploadOptions {
   data: Uint8Array;
   kind: string;
   timeoutMs?: number;
+  log?: Logger;
 }
 
 /** Upload one image; the result is what the center saved. Nothing of the body goes to the log. */
@@ -99,8 +101,9 @@ export async function upload(o: UploadOptions): Promise<Saved> {
       signal: AbortSignal.timeout(o.timeoutMs ?? UPLOAD_TIMEOUT_MS),
     });
   } catch (e) {
-    const c = (e as { cause?: { code?: unknown } }).cause?.code;
-    throw new TerminalError(scrub(`${where} に接続できない: ${typeof c === "string" ? c : e instanceof Error ? e.message : String(e)}`, o.target.url, tok));
+    // 接続の失敗: 原文は log にだけ。応答には種類の決まった文だけ
+    o.log?.warn(scrub(`attachment: ${where} に接続できない: ${rawText(e)}`, o.target.url, tok));
+    throw new TerminalError(new CenterUnreachableError(connectKind(e)).message);
   }
   const text = await resp.text().catch(() => "");
   if (!resp.ok) throw new TerminalError(scrub(`center が ${resp.status} を返した: ${errorReason(text)}`, o.target.url, tok), resp.status);
@@ -142,7 +145,7 @@ export function createAttachments(terminals: Terminals, opts: AttachmentsOptions
           continue;
         }
         try {
-          const s = await upload({ fetch: opts.fetch, target, session, data: loaded.data, kind: loaded.kind });
+          const s = await upload({ fetch: opts.fetch, target, session, data: loaded.data, kind: loaded.kind, log: opts.log });
           log?.info(`attachment [${session}]: saved ${s.path} (${s.bytes} bytes, ${s.type})`);
           out.saved.push(s.path);
         } catch (e) {

@@ -464,16 +464,30 @@ test("web address: an rpc error (center down) has no address", async () => {
   noAddress(r.body, dead);
 });
 
-test("web address: safeText / hideAddress turn address texts into a fixed sentence, others pass", async () => {
-  const { hideAddress } = await import("../src/client.ts");
-  assert.equal(hideAddress("session 名は英数字と _ - のみ"), "session 名は英数字と _ - のみ");
-  for (const t of ["connect ECONNREFUSED 192.0.2.1:7910", "http://center.example.invalid/mcp に接続できない", "getaddrinfo ENOTFOUND center.example.invalid:80",
-    "connect ECONNREFUSED [2001:db8::1]:7910", "localhost に届かない"]) {
-    const out = hideAddress(t);
-    assert.ok(!out.includes("192.0.2.1") && !out.includes("example") && !out.includes("2001") && !out.includes("localhost"), out);
+test("web address: a connection failure carries only the fixed sentence of its kind; what the center answered passes as is", async () => {
+  const { McpClient } = await import("../src/mcp.ts");
+  const { HEALTH_REASON } = await import("../src/unreachable.ts");
+  const errOf = (code: string | undefined) => {
+    const cause = Object.assign(new Error(`connect ${code} 192.0.2.1:7910 center.example.invalid http%3A%2F%2Fhost\n3221225985`), code ? { code } : {});
+    return Object.assign(new TypeError("fetch failed"), { cause });
+  };
+  const cases: Array<[unknown, keyof typeof HEALTH_REASON]> = [
+    [errOf("ECONNREFUSED"), "refused"],
+    [errOf("ENOTFOUND"), "dns"],
+    [Object.assign(new Error("The operation was aborted due to timeout center.example.invalid"), { name: "TimeoutError" }), "timeout"],
+    [errOf("EHOSTUNREACH"), "host-unreachable"],
+    [errOf(undefined), "error"],
+  ];
+  for (const [err, kind] of cases) {
+    const m = new McpClient({ fetch: (async () => { throw err; }) as unknown as typeof fetch });
+    await assert.rejects(m.callTool("http://192.0.2.1:7910/mcp", "tok-0123456789ab", "session_list"), (e: Error) => {
+      assert.equal(e.message, `session_list: ${HEALTH_REASON[kind]}`);
+      for (const bad of ["192.0.2.1", "example.invalid", "3221225985", "%3A", "fetch failed", "7910"]) assert.ok(!e.message.includes(bad), e.message);
+      return true;
+    });
+    assert.equal(m.lastError(), HEALTH_REASON[kind]);
   }
-  assert.equal(hideAddress("center-a に届かない", ["center-a"]), "center とつながらない");
-  const { c, dead } = await downClient();
-  const u = new URL(dead);
-  noAddress(await c.safeText(`fetch failed: ${u.hostname} refused`), dead);
+  // the center's own texts pass unchanged through safeText
+  const { c } = await downClient();
+  for (const t of ["session work:1 not found", "12:30 に再試行", "version 1.2.3.4"]) assert.equal(await c.safeText(t), t);
 });

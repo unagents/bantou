@@ -129,7 +129,7 @@ test("a failing fetch (connect error, read error) is clean in the error and the 
     },
   });
   await assert.rejects(connect.callTool("http://usr:" + PW + "@127.0.0.1:1/mcp", TOK, "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("接続できない"), e.message);
+    assert.equal(e.message, "rc_list: center とつながらない");
     clean(e.message, "connect");
     return true;
   });
@@ -146,7 +146,7 @@ test("a failing fetch (connect error, read error) is clean in the error and the 
       ),
   });
   await assert.rejects(read.callTool("http://usr:" + PW + "@127.0.0.1:1/mcp", TOK, "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("応答の読み取りに失敗"), e.message);
+    assert.equal(e.message, "rc_list: center とつながらない");
     clean(e.message, "read");
     return true;
   });

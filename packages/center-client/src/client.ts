@@ -12,7 +12,8 @@ import { CommandError, createCommands, toCommandError, type CommandHandler, type
 import { CENTER_SESSION_MESSAGE_EVENT, createCenterEvents, type CenterEvents } from "./events.ts";
 import { createFileSettingsStore } from "./file-store.ts";
 import { createGraphqlRelay, type GraphqlRelay } from "./graphql.ts";
-import { createCenterMcp, NO_TARGET, type CenterMcp, type McpLogger } from "./mcp.ts";
+import { createCenterMcp, type CenterMcp, type McpLogger } from "./mcp.ts";
+import { HEALTH_REASON, kindOfText, type HealthKind } from "./unreachable.ts";
 import { createRedactor, type Redactor } from "./redact.ts";
 import { createTerminals, type Terminals } from "./terminal.ts";
 import { createSessionService, SESSIONS_CHANGED_EVENT, type SessionService } from "./sessions.ts";
@@ -47,62 +48,13 @@ export interface Health {
   reason?: string;
 }
 
-export type HealthKind = "no-target" | "refused" | "timeout" | "dns" | "host-unreachable" | "auth" | "error";
+export type { HealthKind };
 
-const HEALTH_REASON: Record<HealthKind, string> = {
-  "no-target": NO_TARGET,
-  refused: "center に接続を拒まれた",
-  timeout: "center の応答が時間内に無い",
-  dns: "center の名前を引けない",
-  "host-unreachable": "center の host に届かない",
-  auth: "center に認証を拒まれた",
-  error: "center とつながらない",
-};
-
-/** The connection error text to a kind. The text itself (it can name the address) never leaves the backend. */
-export function healthKind(lastError: string): HealthKind {
-  const t = lastError.toUpperCase();
-  if (/ECONNREFUSED/.test(t)) return "refused";
-  if (/ETIMEDOUT|TIMEOUT|TIMED OUT|ABORT/.test(t)) return "timeout";
-  if (/ENOTFOUND|EAI_AGAIN/.test(t)) return "dns";
-  if (/EHOSTUNREACH|ENETUNREACH/.test(t)) return "host-unreachable";
-  if (/\b401\b|\b403\b|UNAUTHORI[ZS]ED|FORBIDDEN/.test(t)) return "auth";
-  return "error";
-}
-
-// Address-looking forms: a URL, an IPv4 (with or without port), a bracketed IPv6, `localhost`, a `name:port`.
-const ADDRESS_FORMS = [
-  /[a-z][a-z0-9+.-]*:\/\//i,
-  /\b\d{1,3}(?:\.\d{1,3}){3}\b/,
-  /\[[0-9a-f:.]*:[0-9a-f:.]*\]/i,
-  /\blocalhost\b/i,
-  /\b[a-z0-9][a-z0-9.-]*:\d{1,5}\b/i,
-  /\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b/i,
-];
-
-/**
- * A text for the browser that cannot name the center: if it carries an address form (or one of `hosts`, the target's
- * host names), the whole text becomes the fixed sentence of its kind (as `/api/health`). Other texts pass unchanged.
- */
-export function hideAddress(text: string, hosts: string[] = []): string {
-  const lower = text.toLowerCase();
-  const named = hosts.some((h) => h !== "" && lower.includes(h.toLowerCase()));
-  if (!named && !ADDRESS_FORMS.some((r) => r.test(text))) return text;
-  return HEALTH_REASON[healthKind(text)];
-}
+/** A text to a kind (the fixed sentences of the connection failures; a center's 401 / 403 is `auth`). Never reads an address. */
+export const healthKind = kindOfText;
 
 /** `center_connection.url` on the web when there is a target: not the address, a fixed text. */
 export const HIDDEN_URL = "（web では表示しない）";
-
-const hostsOf = (url: string | undefined): string[] => {
-  if (!url) return [];
-  try {
-    const u = new URL(url);
-    return [u.host, u.hostname.replace(/^\[|\]$/g, "")];
-  } catch {
-    return [];
-  }
-};
 
 /** An event for the browsers: the desktop's event name and its payload. */
 export interface ClientEvent {
@@ -124,7 +76,7 @@ export interface CenterClient {
   /** Command table (name -> handler). Its keys are the allow-list of `rpc`. */
   readonly commands: CommandTable;
   readonly redactor: Redactor;
-  /** A failure / reason text for the browser: the secrets cleaned and, if it names an address, a fixed sentence (`hideAddress`). */
+  /** A failure / reason text for the browser: the secrets cleaned (connection failures are already fixed sentences). */
   safeText(text: string): Promise<string>;
   /** `safeText` with the secrets and hosts known so far (no settings read). */
   safeTextSync(text: string): string;
@@ -166,16 +118,10 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
   const attachments = createAttachments(terminal, { fetch: opts.fetch, log: logger });
   const graphql = createGraphqlRelay({ getTarget: () => settings.selectTarget(), fetch: opts.fetch, log: logger, redactor });
 
-  const hosts = new Set<string>();
-  const safeText = async (text: string): Promise<string> => {
-    try {
-      for (const h of hostsOf((await settings.selectTarget())?.url)) hosts.add(h);
-    } catch {
-      // the settings cannot be read now: the hosts known so far are used
-    }
-    return hideAddress(await redactor.text(text), [...hosts]);
-  };
-  const safeTextSync = (text: string): string => hideAddress(redactor.textSync(text), [...hosts]);
+  // A connection failure never carries its raw text (it is the fixed sentence of its kind from where it fails, see
+  // unreachable.ts); what the center answered (HTTP body, GraphQL errors, a tool's error) passes as is. Secrets are masked.
+  const safeText = (text: string): Promise<string> => redactor.text(text);
+  const safeTextSync = (text: string): string => redactor.textSync(text);
 
   const raw: Record<string, CommandHandler> = {
     ...createCommands({
@@ -197,7 +143,7 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
         const r: { url?: string; source?: string; connected: boolean; lastError?: string } = { connected: c.connected };
         if (c.url !== undefined) r.url = HIDDEN_URL;
         if (c.source !== undefined) r.source = c.source;
-        if (c.lastError !== undefined) r.lastError = c.url === undefined ? await safeText(c.lastError) : HEALTH_REASON[healthKind(c.lastError)];
+        if (c.lastError !== undefined) r.lastError = await safeText(c.lastError);
         return r;
       }
       if (isSessionList(out) && typeof out.reason === "string") return { ...out, reason: await safeText(out.reason) };
@@ -260,7 +206,7 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
     // Neither the destination nor the error text (it can name the address) goes to the browser: a kind only.
     let kind: HealthKind | undefined;
     if (c.url === undefined) kind = "no-target";
-    else if (!c.connected) kind = c.lastError !== undefined ? healthKind(c.lastError) : "error";
+    else if (!c.connected) kind = c.lastError !== undefined ? kindOfText(c.lastError) : "error";
     if (kind !== undefined) {
       out.kind = kind;
       out.reason = HEALTH_REASON[kind];

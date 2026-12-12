@@ -6,6 +6,7 @@
 // Secrets: error text and log lines never carry the token or the userinfo of the URL (`redactUrl`, `scrub`).
 
 import { redactUrl } from "./normalize.ts";
+import { CenterUnreachableError, NO_TARGET, unreachable } from "./unreachable.ts";
 import { maskSecrets } from "./secrets.ts";
 import { allowWebTool, webToolArgsRefusal } from "./tool-policy.ts";
 import { CenterSettingsError, type SettingsPolicy, type Target } from "./settings.ts";
@@ -16,7 +17,7 @@ export const SESSION_HEADER = "mcp-session-id";
 export const SHORT_TIMEOUT_MS = 10_000;
 /** `tools/call`: a call can wait for the center for minutes. */
 export const CALL_TIMEOUT_MS = 600_000;
-export const NO_TARGET = "接続先が無い（center を有効にするか、別ホストの接続設定を貼る）";
+export { NO_TARGET } from "./unreachable.ts";
 const LOG_BODY_CHARS = 2000;
 
 /** MCP `tools/call` result as returned by `center_call`. */
@@ -56,6 +57,15 @@ export class ToolArgsRefusedError extends Error {
   ) {
     super(reason);
     this.name = "ToolArgsRefusedError";
+  }
+}
+
+/** A connection failure (no answer from the center): the message is the fixed sentence of its kind, never the raw text. */
+export class CenterMcpUnreachable extends CenterMcpError {
+  readonly kind: CenterUnreachableError["kind"];
+  constructor(u: CenterUnreachableError) {
+    super(u.message);
+    this.kind = u.kind;
   }
 }
 
@@ -161,11 +171,11 @@ function snippet(body: string): string {
   return t === "" ? "(empty body)" : t;
 }
 
-function unauthorized(url: string, token: string | undefined): string {
-  const u = redactUrl(url);
+/** The center's 401, in our words (no address: the answer can go to a browser). */
+function unauthorized(_url: string, token: string | undefined): string {
   return token !== undefined
-    ? `${u} が token を受け付けない (HTTP 401)。token が違う可能性がある`
-    : `${u} は token が必要 (HTTP 401)。接続設定に Authorization が無い`;
+    ? "center が token を受け付けない (HTTP 401)。token が違う可能性がある"
+    : "center は token が必要 (HTTP 401)。接続設定に Authorization が無い";
 }
 
 /** `fetch` refuses a URL with userinfo; the credentials of the URL are never sent (only the Bearer token). */
@@ -278,13 +288,16 @@ export class McpClient {
     try {
       resp = await this.doFetch(fetchableUrl(url), { method: "POST", headers, body: JSON.stringify(body), signal });
     } catch (e) {
-      throw new CenterMcpError(scrub(`${redactUrl(url)} に接続できない: ${errText(e)}`, url, token));
+      // 接続の失敗: 原文は log にだけ。投げるのは種類の決まった文
+      this.warn(url, token, `center MCP: ${redactUrl(url)} に接続できない: ${errText(e)}`);
+      throw new CenterMcpUnreachable(unreachable(e));
     }
     let text: string;
     try {
       text = await resp.text();
     } catch (e) {
-      throw new CenterMcpError(scrub(`応答の読み取りに失敗: ${errText(e)}`, url, token));
+      this.warn(url, token, `center MCP: 応答の読み取りに失敗: ${errText(e)}`);
+      throw new CenterMcpUnreachable(unreachable(e));
     }
     return {
       status: resp.status,
@@ -324,7 +337,7 @@ export class McpClient {
     if (r.status === 401) throw new CenterMcpError(unauthorized(url, token));
     if (!ok) {
       throw new CenterMcpError(
-        scrub(`initialize が HTTP ${r.status} で失敗 (${redactUrl(url)}): ${snippet(r.body)}`, url, token),
+        scrub(`initialize が HTTP ${r.status} で失敗: ${snippet(r.body)}`, url, token),
       );
     }
     let result: unknown;
@@ -346,7 +359,7 @@ export class McpClient {
     if (n.status < 200 || n.status >= 300) {
       this.warn(url, token, `center MCP notifications/initialized: HTTP ${n.status}: ${clipBody(n.body)}`);
       throw new CenterMcpError(
-        scrub(`initialized 通知が HTTP ${n.status} で失敗 (${redactUrl(url)}): ${snippet(n.body)}`, url, token),
+        scrub(`initialized 通知が HTTP ${n.status} で失敗: ${snippet(n.body)}`, url, token),
       );
     }
     return session;
@@ -404,7 +417,7 @@ export class McpClient {
     }
     if (!ok) {
       throw new CenterMcpError(
-        scrub(`${method} が HTTP ${r.status} で失敗 (${redactUrl(url)}): ${snippet(r.body)}`, url, token),
+        scrub(`${method} が HTTP ${r.status} で失敗: ${snippet(r.body)}`, url, token),
       );
     }
     try {
