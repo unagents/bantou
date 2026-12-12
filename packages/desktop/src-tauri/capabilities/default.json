@@ -1,16 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window and every additional workspace-* window opened via File > New Window or the macOS Dock reopen path",
+  "description": "Capability for the app's one window (main)",
   "windows": [
-    "main",
-    "workspace-*"
+    "main"
   ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
-    "fs:default",
-    "fs:allow-watch",
     "store:default",
     "log:default",
     "updater:default",

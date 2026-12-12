@@ -169,7 +169,7 @@ pub(crate) async fn probe(client: &reqwest::Client, g: &GraphqlTarget) -> Result
 }
 
 /// The requests in flight, so one can be stopped. The webview numbers its requests itself (a counter per page that starts
-/// again at 1 on a reload), and every `workspace-*` window is a page of its own, so an id means something only together with
+/// again at 1 on a reload), and each window is a page of its own, so an id means something only together with
 /// the label of the webview that sent it: the key is `(label, id)`.
 #[derive(Default)]
 struct Tasks {
