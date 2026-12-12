@@ -130,6 +130,9 @@ export class MockBantou {
   centerServersError: string | null = null;
   /** `remote_list` result (center `RemoteView[]`): one remote-cap per server (`remote_id` = cap_id, `owners`, `pending`, latest `result`; no history). */
   centerRemotes: unknown[] = [];
+  /** While true, `remotes` reads wait (pending ones are counted in `centerRemotesPending`) until it turns false. */
+  centerRemotesHold = false;
+  centerRemotesPending = 0;
   /** `session_list` result (center `SessionInfo[]`); `session_create` appends to it. */
   centerSessions: Record<string, unknown>[] = [];
   /** The list as last fetched (memory on the Rust side, `SessionCache`). */
@@ -631,6 +634,11 @@ export class MockBantou {
       case "UpdateCenterSettings":
         return { updateCenterSettings: (await this.centerTool("center_settings_update", { settings: v.settings }) ).settings };
       case "Remotes":
+        if (this.centerRemotesHold) {
+          this.centerRemotesPending++;
+          while (this.centerRemotesHold) await new Promise((r) => setTimeout(r, 50));
+          this.centerRemotesPending--;
+        }
         return { remotes: (await this.centerTool("remote_list")).map((r: Record<string, unknown>) => ({ session: null, model: null, finishedAt: null, ...r })) };
       case "Servers":
         return {
