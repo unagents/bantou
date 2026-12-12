@@ -166,6 +166,14 @@ for (const width of [360, 390]) {
       await noSideScroll(page);
     });
 
+    test("changes: the terminal page has its own button, not the PC bar's Changes button", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      await page.goto("/s/alpha");
+      await expect(page.getByTestId("phone-changes-open")).toBeVisible();
+      await expect(page.getByTestId("session-changes-open")).toHaveCount(0);
+      await expect(page.getByTestId("changes-panel")).toHaveCount(0);
+    });
+
     test("session settings: one field is changed and saved", async ({ page, stack }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/s/alpha");
