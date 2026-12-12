@@ -149,4 +149,30 @@ test.describe("PC width main screen", () => {
     await expect(page.getByTestId("login-dialog")).toBeHidden();
     expect(stack.mutations.filter((m) => m.name === "startSessionLogin")).toEqual([{ name: "startSessionLogin", variables: { name: "alpha" } }]);
   });
+  test("dropping a file on the terminal uploads it", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/s/alpha");
+    await expect(page.locator(".xterm").first()).toBeVisible();
+    const upload = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions/alpha/attachments");
+    const dt = await page.evaluateHandle((b64) => {
+      const d = new DataTransfer();
+      d.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], "a.png", { type: "image/png" }));
+      return d;
+    }, PNG.toString("base64"));
+    await page.locator(".xterm").first().dispatchEvent("drop", { dataTransfer: dt });
+    expect((await upload).headers()["content-type"]).toBe("image/png");
+  });
+
+  test("the center dialog changes a server's max parallel", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    stack.center.tools.set("server_max_parallel", [{ name: "srv-a", connected: true, supported: true, version: "2.4.0", maxParallel: { setting: null, default: 2, effective: 2 } }]);
+    await page.goto("/");
+    await page.getByTestId("open-center").click();
+    const row = page.getByTestId("server-max-parallel-row").first();
+    await expect(row).toBeVisible();
+    await row.locator('input[data-testid="server-max-parallel-input"], [data-testid="server-max-parallel-input"] input').first().fill("3");
+    await row.getByTestId("server-max-parallel-save").click();
+    await expect.poll(() => stack.mutations.filter((m) => m.name === "setServerMaxParallel")).toEqual([{ name: "setServerMaxParallel", variables: { server: "srv-a", maxParallel: 3 } }]);
+    await expect(page.getByTestId("server-max-parallel-row-error")).toHaveCount(0);
+  });
 });

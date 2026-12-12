@@ -137,6 +137,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       patch(String(v.name), { auth: "ok" });
       return json({ submitSessionLoginCode: { name: String(v.name), ok: true, auth: "ok", error: null, reason: null } }), true;
     }
+    if (/setServerMaxParallel\(/.test(q)) {
+      const row = (tool("server_max_parallel") ?? []).find((x) => x.name === v.server) as { maxParallel: { setting: number | null; default: number; effective: number } } | undefined;
+      const mp = row ? { ...row.maxParallel, setting: (v.maxParallel as number | null) ?? null, effective: (v.maxParallel as number | null) ?? row.maxParallel.default } : { setting: null, default: 1, effective: 1 };
+      if (row) row.maxParallel = mp;
+      return json({ setServerMaxParallel: { server: String(v.server), ok: true, error: null, maxParallel: mp } }), true;
+    }
     if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
     // add session: the new session is listed from now on (its path is what the screen sent)
@@ -148,7 +154,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: (tool("sessions_unreachable") as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
     else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;
     // before `servers {`: the serverMaxParallel query also has a `servers { ... }` field
-    else if (/serverMaxParallel/.test(q)) return json({ serverMaxParallel: { brokerError: null, servers: [] } }), true;
+    else if (/serverMaxParallel/.test(q)) return json({ serverMaxParallel: { brokerError: null, servers: tool("server_max_parallel") ?? [] } }), true;
     else if (/servers\s*\{/.test(q)) return json({ servers: (tool("server_list") ?? []).map((x) => ({ name: x.name, host: x.host ?? null, protocol: x.protocol ?? null, lastSeen: x.last_seen ?? null })) }), true;
     else if (/rcStatus/.test(q)) return json({ rcStatus: [] }), true;
     // the add dialog's folder placeholder asks for the center's workspace
