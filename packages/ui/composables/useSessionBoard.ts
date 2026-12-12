@@ -29,6 +29,10 @@ export const ACTIVITY_CHIPS: { key: ChipKey; label: string; icon: string; hideZe
  */
 export type SessionPick = "first" | "none" | { only: string };
 
+// Shared by every board (the web remounts the board when the URL moves to another session): a session being woken, until
+// the list read after the wake says it is awake, is not woken again.
+const waking = new Set<string>();
+
 export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "activityCounts">, opts: { pick?: () => SessionPick } = {}) {
   const { sessions, centerList, activityCounts } = board;
   const { refreshNow: refreshSessions } = useSessionRefresh();
@@ -87,7 +91,6 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     if (t) toast.add(t);
   });
   onScopeDispose(offSleepFailed);
-  const waking = new Set<string>();
   /** Opening (selecting) a sleeping session wakes it: its claude starts again with the same conversation. */
   async function wakeIfSleeping(name: string | null) {
     if (name === null || waking.has(name)) return;
@@ -99,8 +102,11 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     } catch (e) {
       toast.add({ title: `${name} を起こせない`, description: String(e), color: "error" });
     } finally {
-      waking.delete(name);
-      void refreshSessions();
+      try {
+        await refreshSessions();
+      } finally {
+        waking.delete(name);
+      }
     }
   }
   // A selection change wakes a sleeping session (not a list change: putting the open session to sleep must not wake it again).

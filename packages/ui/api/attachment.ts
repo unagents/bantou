@@ -41,10 +41,26 @@ const browserPick = () => (getPlatform() as BrowserFiles).pickFiles;
 /** Whether files come as File objects (web: file input, DOM drop) instead of paths. */
 export const attachesFileObjects = (): boolean => !!browserPick();
 
+/** The images a paste, a pick or a drop may attach, and their size limit (one file). */
+export const ATTACH_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+export const ATTACH_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+/** Why `f` cannot be attached (the paste's words), or null. */
+export function attachImageProblem(f: { type: string; size: number }): string | null {
+  if (!ATTACH_IMAGE_TYPES.includes(f.type)) return `画像の型が違う（${f.type}。png / jpeg / gif / webp のみ）`;
+  if (f.size > ATTACH_MAX_IMAGE_BYTES) return "20MB を超えている（1 枚 20MB まで）";
+  return null;
+}
+
 /** Files the browser holds (picked or dropped): each image's bytes go to the backend's upload (`/api/sessions/:name/attachments`). */
 export async function sessionAttachFiles(session: string, files: File[]): Promise<AttachOutcome> {
   const out: AttachOutcome = { saved: [], errors: [] };
   for (const f of files) {
+    // The same check as a paste, before the file is read: a wrong type or a file over 20MB is not read nor sent.
+    const bad = attachImageProblem(f);
+    if (bad) {
+      out.errors.push(bad);
+      continue;
+    }
     const bytes = new Uint8Array(await f.arrayBuffer());
     try {
       const r = await getTransport().invoke<AttachOutcome>("session_attach_bytes", undefined, { headers: { "x-bantou-session": session }, body: bytes });
