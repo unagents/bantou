@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // Header of the phone screens: no drag region, no window-control padding (the desktop AppHeader has both).
-defineProps<{ title: string; unreachable?: boolean; /** Where the back arrow leads (none: no arrow). */ back?: string; /** Shows the settings button (the page that has a SettingsDialog passes it and listens to `settings`). */ settings?: boolean }>();
-defineEmits<{ settings: [] }>();
+defineProps<{ title: string; unreachable?: boolean; /** Where the back arrow leads (none: no arrow). */ back?: string }>();
 </script>
 
 <template>
@@ -13,15 +12,5 @@ defineEmits<{ settings: [] }>();
     <span class="ml-auto" aria-hidden="true" />
     <slot />
     <UBadge v-if="unreachable" color="warning" variant="subtle" label="つながらない" data-testid="web-unreachable" />
-    <UButton
-      v-if="settings"
-      size="md"
-      variant="ghost"
-      color="neutral"
-      icon="i-lucide-settings"
-      aria-label="設定"
-      data-testid="web-settings-open"
-      @click="$emit('settings')"
-    />
   </header>
 </template>

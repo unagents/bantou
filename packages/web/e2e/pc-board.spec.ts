@@ -18,6 +18,30 @@ test.describe("PC width main screen", () => {
     await expect(page.getByTestId("side-row")).toHaveCount(2);
   });
 
+  test("activity marks: a needs-input row shows its mark and the summary counts it", async ({ page, stack }) => {
+    // the real center's states are stopped / starting / connected / error: claude's activity is read only while connected
+    stack.center.tools.set("session_list", [
+      { name: "alpha", state: "connected", activity: "needs-input" },
+      { name: "beta", state: "connected", activity: "idle" },
+      { name: "gamma", state: "connected", activity: "needs-input" },
+    ]);
+    await page.goto("/");
+    const mark = (n: string) => page.locator(`[data-testid="side-row"][data-name="${n}"]`).getByTestId("session-activity");
+    await expect(mark("alpha")).toHaveAttribute("data-activity", "needs-input");
+    await expect(mark("gamma")).toHaveAttribute("data-activity", "needs-input");
+    await expect(mark("beta")).toHaveAttribute("data-activity", "idle");
+    await expect(page.getByTestId("session-activity-summary-needs-input")).toHaveAttribute("data-count", "2");
+    await expect(page.getByTestId("session-activity-summary-idle")).toHaveAttribute("data-count", "1");
+    stack.center.tools.set("session_list", [
+      { name: "alpha", state: "connected", activity: "working" },
+      { name: "beta", state: "connected", activity: "idle" },
+      { name: "gamma", state: "connected", activity: "needs-input" },
+    ]);
+    await stack.pushSessionsEvent("activity", "alpha");
+    await expect(mark("alpha")).not.toHaveAttribute("data-activity", "needs-input");
+    await expect(page.getByTestId("session-activity-summary-needs-input")).toHaveAttribute("data-count", "1");
+  });
+
   test("/s/<name> opens the main screen with that session picked", async ({ page, stack }) => {
     stack.setSessions(["alpha", "beta"]);
     await page.goto("/s/beta");

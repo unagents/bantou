@@ -51,6 +51,32 @@ for (const width of [360, 390]) {
       await expect(page.getByTestId("session-list-page")).toBeVisible();
     });
 
+    test("activity marks: a needs-input row shows its mark and the summary counts it", async ({ page, stack }) => {
+      // the real center's states are stopped / starting / connected / error: claude's activity is read only while connected
+      stack.center.tools.set("session_list", [
+        { name: "alpha", state: "connected", activity: "needs-input" },
+        { name: "beta", state: "connected", activity: "idle" },
+        { name: "gamma", state: "connected", activity: "needs-input" },
+      ]);
+      await page.goto("/");
+      const mark = (n: string) => page.locator(`[data-testid="side-row"][data-name="${n}"]`).getByTestId("session-activity");
+      await expect(mark("alpha")).toHaveAttribute("data-activity", "needs-input");
+      await expect(mark("gamma")).toHaveAttribute("data-activity", "needs-input");
+      await expect(mark("beta")).toHaveAttribute("data-activity", "idle");
+      await expect(page.getByTestId("session-activity-summary-needs-input")).toHaveAttribute("data-count", "2");
+      await expect(page.getByTestId("session-activity-summary-idle")).toHaveAttribute("data-count", "1");
+      // alpha answered: the mark and the count follow
+      stack.center.tools.set("session_list", [
+        { name: "alpha", state: "connected", activity: "working" },
+        { name: "beta", state: "connected", activity: "idle" },
+        { name: "gamma", state: "connected", activity: "needs-input" },
+      ]);
+      await stack.pushSessionsEvent("activity", "alpha");
+      await expect(mark("alpha")).not.toHaveAttribute("data-activity", "needs-input");
+      await expect(page.getByTestId("session-activity-summary-needs-input")).toHaveAttribute("data-count", "1");
+      await noSideScroll(page);
+    });
+
     test("add session: typing a folder creates the session", async ({ page, stack }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/");
@@ -147,11 +173,11 @@ for (const width of [360, 390]) {
       const field = page.getByTestId("settings-instructions");
       await expect(field).toBeVisible();
       await noSideScroll(page);
-      await field.locator("textarea").or(field.and(page.locator("textarea"))).first().fill("phone の指示");
+      await field.locator("textarea").or(field.and(page.locator("textarea"))).first().fill(`phone ${width}px の指示`);
       await page.getByTestId("settings-save").click();
       await expect
         .poll(() => stack.mutations.filter((m) => m.name === "updateSessionSettings").map((m) => [m.variables.name, (m.variables.settings as { instructions?: unknown }).instructions]))
-        .toEqual([["alpha", "phone の指示"]]);
+        .toEqual([["alpha", `phone ${width}px の指示`]]);
     });
 
     test("sleep asks first (background unknown), then sleeps", async ({ page, stack }) => {

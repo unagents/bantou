@@ -21,7 +21,6 @@ const serverOpen = ref(false);
           @add-session="h.openAddSession"
           @center="h.openCenter"
           @approvals="h.openApprovals"
-          @settings="h.openSettings"
         />
         <UButton
           class="absolute top-1/2 left-28 z-20 -translate-y-1/2"

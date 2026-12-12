@@ -15,7 +15,6 @@ let stopDenied: (() => void) | null = null;
 onMounted(() => (stopDenied = onAccessDenied((d) => (denied.value = d))));
 onBeforeUnmount(() => stopDenied?.());
 
-const settingsOpen = ref(false);
 // The PC width's dialogs, opened from the header: add session, approvals (with the waiting count), the center's screen.
 const addOpen = ref(false);
 const approvalOpen = ref(false);
@@ -50,7 +49,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
 <template>
   <WebBoard v-if="wide" />
   <div v-else class="bg-default text-default flex h-dvh flex-col overflow-hidden">
-    <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget" settings @settings="settingsOpen = true">
+    <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget">
       <UButton
         size="md"
         variant="ghost"
@@ -76,7 +75,6 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
       </UButton>
       <UButton size="md" variant="ghost" color="neutral" icon="i-lucide-server" aria-label="center" data-testid="open-center" @click="centerOpen = true" />
     </WebHeader>
-    <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />
     <SettingsDialog v-if="centerOpen" v-model:open="centerOpen" view="center" />
     <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
     <AddSessionDialog v-if="addOpen" v-model:open="addOpen" :existing="centerList.sessions.map((s) => s.name)" @done="onSessionCreated" />

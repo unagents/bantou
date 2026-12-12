@@ -39,8 +39,8 @@ const centerView = computed(() => props.view === "center");
 const toast = useToast();
 const { renew: renewApprovals } = useApprovals();
 
-// Web mode: the shell cannot run a center of its own (platform.centerSidecar === false). Only the target center is shown
-// (url, whether a token is set, connection); the start switch, port, IP, status and snippets are not shown and their
+// Web mode: the shell cannot run a center of its own (platform.centerSidecar === false). The web opens only the center view
+// (no connect view); the start switch, port, IP, status and snippets are not shown and their
 // commands are not called. A shell that says nothing (the desktop) is not in this mode.
 const webMode = getPlatform().centerSidecar === false;
 const connection = ref<CenterConnection | null>(null);
@@ -486,53 +486,9 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="centerView ? 'center' : '接続'" :description="centerView ? 'center の状態と設定' : webMode ? '接続先 center（表示のみ）' : !sidecarVisible ? '接続先 center の設定' : 'この PC の center の起動と、server の center への接続'" :ui="{ content: 'max-w-3xl' }">
+  <UModal v-model:open="open" :title="centerView ? 'center' : '接続'" :description="centerView ? 'center の状態と設定' : !sidecarVisible ? '接続先 center の設定' : 'この PC の center の起動と、server の center への接続'" :ui="{ content: 'max-w-3xl' }">
     <template #body>
-      <div v-if="settings && webMode && !centerView" class="flex flex-col gap-4" data-testid="settings-dialog">
-        <section class="flex flex-col gap-3" data-testid="web-center-section">
-          <span class="text-sm font-semibold">接続先 center</span>
-          <p class="text-cork-muted text-sm" data-testid="web-center-target-note">つなぐ先は起動時の config の file で決まる</p>
-          <UFormField label="token">
-            <div class="flex items-center gap-2">
-              <UInput
-                :model-value="settings.remote?.tokenSet ? '設定済み' : '未設定'"
-                disabled
-                class="flex-1"
-                data-testid="web-center-token"
-              />
-              <UBadge v-if="settings.envLocks?.remoteToken" color="neutral" variant="subtle" label="env で固定" data-testid="web-center-token-env" />
-            </div>
-          </UFormField>
-          <div class="flex items-center gap-2 text-sm" data-testid="web-center-connection">
-            <span class="font-medium">状態</span>
-            <UBadge
-              v-if="connection"
-              :color="connection.connected ? 'success' : connection.url ? 'warning' : 'neutral'"
-              variant="subtle"
-              :label="connection.connected ? '接続中' : connection.url ? 'つながらない' : '接続先なし'"
-              data-testid="web-center-state"
-            />
-            <UButton
-              class="ml-auto"
-              size="xs"
-              variant="ghost"
-              color="neutral"
-              icon="i-lucide-refresh-cw"
-              :loading="refreshing"
-              aria-label="状態を更新"
-              @click="refreshConnection(true)"
-            />
-          </div>
-          <p v-if="connection?.lastError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="web-center-last-error">
-            {{ connection.lastError }}
-          </p>
-          <p class="text-cork-muted text-xs" data-testid="web-center-note">
-            この画面からは接続先を変えられない。変える時は設置者が設定 file か env を編集する。
-          </p>
-        </section>
-        <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
-      </div>
-      <div v-else-if="settings && !centerView" class="flex flex-col gap-4" data-testid="settings-dialog">
+      <div v-if="settings && !centerView" class="flex flex-col gap-4" data-testid="settings-dialog">
         <template v-if="sidecarVisible">
           <span class="text-sm font-semibold">この PC の center</span>
           <USwitch v-model="settings.enabled" label="center を起動する" data-testid="center-enabled" />
