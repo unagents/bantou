@@ -175,4 +175,17 @@ test.describe("PC width main screen", () => {
     await expect.poll(() => stack.mutations.filter((m) => m.name === "setServerMaxParallel")).toEqual([{ name: "setServerMaxParallel", variables: { server: "srv-a", maxParallel: 3 } }]);
     await expect(page.getByTestId("server-max-parallel-row-error")).toHaveCount(0);
   });
+  test("session settings: one field is changed and saved; the center gets it", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/");
+    await page.locator('[data-testid="session-settings-open"][data-name="alpha"]').click();
+    const field = page.getByTestId("settings-instructions");
+    await expect(field).toBeVisible();
+    await field.locator("textarea").or(field.and(page.locator("textarea"))).first().fill("e2e の指示");
+    await page.getByTestId("settings-save").click();
+    await expect
+      .poll(() => stack.mutations.filter((m) => m.name === "updateSessionSettings").map((m) => [m.variables.name, (m.variables.settings as { instructions?: unknown }).instructions]))
+      .toEqual([["alpha", "e2e の指示"]]);
+    await expect(page.getByTestId("settings-error")).toHaveCount(0);
+  });
 });

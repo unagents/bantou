@@ -68,6 +68,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const inputs: Stack["inputs"] = [];
   const resizes: Stack["resizes"] = [];
   const mutations: Stack["mutations"] = [];
+  const sessionSettings = new Map<string, Record<string, unknown>>();
   const approvals: Record<string, unknown>[] = [];
   // The web reaches the center through its GraphQL endpoint (`POST /graphql`; queries / mutations are JSON, subscriptions SSE
   // in graphql-yoga's "distinct connections" form). This stands in for the few operations the screens use in these tests.
@@ -137,6 +138,17 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       patch(String(v.name), { auth: "ok" });
       return json({ submitSessionLoginCode: { name: String(v.name), ok: true, auth: "ok", error: null, reason: null } }), true;
     }
+    // session settings (ProjectSettings): every field answered, null when unset; the update keeps what the input leaves out.
+    const settingsOf = (name: string) => {
+      const blank = { instructions: null, addDirs: null, outputStyle: null, servers: null, mcpServers: null, memory: null, projectMemory: null, mcp: null, mcpConnections: null, mcpSecrets: null, coordinator: null };
+      return { ...blank, ...(sessionSettings.get(name) ?? {}) };
+    };
+    if (/updateSessionSettings\(/.test(q)) {
+      const name = String(v.name);
+      sessionSettings.set(name, { ...(sessionSettings.get(name) ?? {}), ...((v.settings ?? {}) as Record<string, unknown>) });
+      return json({ updateSessionSettings: settingsOf(name) }), true;
+    }
+    if (/sessionSettings\(/.test(q)) return json({ sessionSettings: settingsOf(String(v.name)) }), true;
     if (/setServerMaxParallel\(/.test(q)) {
       const row = (tool("server_max_parallel") ?? []).find((x) => x.name === v.server) as { maxParallel: { setting: number | null; default: number; effective: number } } | undefined;
       const mp = row ? { ...row.maxParallel, setting: (v.maxParallel as number | null) ?? null, effective: (v.maxParallel as number | null) ?? row.maxParallel.default } : { setting: null, default: 1, effective: 1 };

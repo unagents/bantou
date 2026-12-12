@@ -20,6 +20,8 @@ const servers = ref<CenterServer[]>([]);
 const serversError = ref<string | null>(null);
 const error = ref<string | null>(null);
 const loading = ref(false);
+// Web mode (platform.centerSidecar === false): the server hides the address, so the target line is not shown.
+const webMode = getPlatform().centerSidecar === false;
 // A request while no update section is shown (not connected yet): the section that shows next checks on open.
 watch(
   () => props.checkUpdateRequest,
@@ -107,7 +109,7 @@ const sourceLabel = { remote: "remote", sidecar: "sidecar", server: "server" } a
         :label="connection.connected ? 'connected' : 'disconnected'"
         data-testid="center-conn-state"
       />
-      <span v-if="connection?.url" class="text-cork-muted text-xs" data-testid="center-conn-url">
+      <span v-if="connection?.url && !webMode" class="text-cork-muted text-xs" data-testid="center-conn-url">
         {{ connection.url }}
         <span v-if="connection.source">（{{ sourceLabel[connection.source] }}）</span>
       </span>
