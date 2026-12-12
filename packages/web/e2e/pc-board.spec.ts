@@ -2,7 +2,7 @@ import { test, expect } from "./fixtures";
 
 // PC width (1024px and up): the desktop's main screen (MainBoard + AppHeader) with the web's controls only.
 // Still to cover (next): approvals (approve / deny), re-login dialog, session settings save,
-// sleep / wake, server max parallel, attachment drop, remote dialog.
+// sleep / wake, server max parallel, attachment drop.
 
 // 1x1 transparent png.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
@@ -96,5 +96,13 @@ test.describe("PC width main screen", () => {
     await expect(panel.getByTestId("changes-item")).toHaveCount(1);
     await expect(panel.getByTestId("changes-item-name")).toHaveText("add-login");
     await expect(panel.getByTestId("changes-item-title")).toHaveText("ログインを足す");
+  });
+
+  test("the session bar's remote opens the remote dialog", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/s/alpha");
+    await page.getByTestId("session-remote-open").first().click();
+    await expect(page.getByTestId("remote-dialog-body")).toBeVisible();
+    await expect(page.getByRole("dialog")).toContainText("alpha の remote");
   });
 });
