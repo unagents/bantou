@@ -145,3 +145,24 @@ test("relay: a token split across two chunks of an SSE stream is still cleaned (
   assert.ok(out.startsWith('event: next\ndata: {"data":{"x":"***"}}\n\nevent: next\ndata: {}\n\n'));
   assert.ok(out.endsWith("event: complete\ndata:"));
 });
+
+test("refusal: combinations that hide a mutation not on the list behind an allowed name are 403", () => {
+  const cases: Array<[string, string?]> = [
+    // alias: an allowed name as the alias of a refused field
+    ['mutation { sleepSession: deleteSession(name: "a") }'],
+    ['mutation { sleepSession(name: "a") { name } restartSession: replyWorker(server: "s", sessionId: "x", order: "o") }'],
+    // several operations: the selected one is allowed, another carries the refused one
+    ['mutation A { sleepSession(name: "a") { name } } mutation B { deleteSession(name: "a") }', "A"],
+    ['query Q { sessions { reachable } } mutation B { sleepSession: deleteSession(name: "a") }', "Q"],
+    // fragments: inline and named, at the root, mixed with an allowed field
+    ['mutation { sleepSession(name: "a") { name } ... on Mutation { deleteSession(name: "a") } }'],
+    ['mutation { sleepSession(name: "a") { name } ...F } fragment F on Mutation { restartSession: deleteSession(name: "a") }'],
+    ['mutation A { sleepSession(name: "a") { name } } mutation B { ...F } fragment F on Mutation { sleepSession(name: "a") { name } }', "A"],
+    // an alias over the settings mutation with a center-only key
+    ['mutation { sleepSession(name: "a") { name } s: updateCenterSettings(settings: { openspecUrl: "http://h/mcp", memory: null }) { instructions } }'],
+  ];
+  for (const [q, op] of cases) {
+    const text = JSON.stringify({ query: q, ...(op ? { operationName: op } : {}) });
+    assert.equal(graphqlRefusal(text)?.status, 403, q);
+  }
+});

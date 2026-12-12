@@ -32,7 +32,7 @@
 | route | 内容 |
 |---|---|
 | `GET /api/me` | JWT を検証して利用者の email を返す |
-| `GET /api/health` | center への到達可否（token は出さない） |
+| `GET /api/health` | center への到達可否と、つながらない訳の種類（token・center の host・address・error の原文は出さない） |
 | `GET /api/events` | SSE（center の events を全ブラウザへ配る） |
 | `POST /api/rpc/:cmd` | 許可リストの command のみ。設定を書く command は既定で拒否（2.3） |
 | `GET /api/sessions/:name/output` | SSE（端末の出力。`Last-Event-ID` / `?after=`） |
@@ -45,16 +45,16 @@
 ## 2. config の file・権限
 
 web backend の設定は **config の file（JSON）1 つ**に置き、`bantou-web --config <path>` で渡す。bin は path を絶対 path にして env `BANTOU_WEB_CONFIG` に入れ、build 済みの Nitro（`.output/server/index.mjs`）を起こす。file の中身（token・鍵）は env にも command line にも載らない。
-config の file を渡した時は、つなぐ先・待ち受け・守りの値を **この file だけ**から決める（旧来の env `CF_TEAM`・`CENTER_URL`・`HOST`・`PORT` などと、`WEB_SETTINGS_FILE` の設定 file は読まない）。
+config の file を渡した時は、つなぐ先・待ち受け・守りの値を **この file だけ**から決める（旧来の env `CF_TEAM`・`CENTER_URL`・`HOST`・`PORT`・`NITRO_HOST`・`NITRO_PORT` などと、`WEB_SETTINGS_FILE` の設定 file は読まない）。env `BANTOU_WEB_CONFIG` が空白だけの時は「指定無し」にせず、config の誤りとして全 request を 500 で拒否する。
 
 ### 2.1 config の file の項目
 
 | 項目 | 必須 | 意味 |
 |---|---|---|
 | `center.url` | 必須 | center の URL（`http(s)://`。userinfo（`user:pass@`）を入れない）。`/mcp` に正規化される |
-| `center.token` | 必須 | center の Bearer token |
-| `listen.host` | **実質必須** | 待受の address。**`127.0.0.1` を明示する**（省くと Nitro の既定で全 interface になる） |
-| `listen.port` | 必須扱い | 待受 port `<web-port>`（1〜65535 の整数）。空き port を `ss -tlnp` で確かめて選ぶ。nginx の `proxy_pass` と一致させる |
+| `center.token` | 必須 | center の Bearer token。**12 文字以上**（center の決まりに合わせ、読み込みでも検査する。短いと config の誤り）。承認の確定・取り消しを web から使うには、**承認の操作が呼べる種類の鍵**（center の schema で `desktop` の種類）が要る（`mcp` の種類の鍵では承認の操作が FORBIDDEN）。この種類の鍵は center の側では center の更新も呼べるが、web の守り（GraphQL の中継の許可一覧）が更新を 403 で断るので、web からは呼べない |
+| `listen.host` | 任意 | 待受の address。省くと `127.0.0.1`（外へ開かない）。env の `HOST`・`NITRO_HOST` は混ざらない |
+| `listen.port` | 必須 | 待受 port `<web-port>`（1〜65535 の整数）。無いと config の誤り（全 request を 500）。env の `PORT`・`NITRO_PORT` は混ざらない。空き port を `ss -tlnp` で確かめて選ぶ。nginx の `proxy_pass` と一致させる |
 | `guard.team` | 必須 | Access の team 名（英数字と `-`）。`iss`（`https://<team>.cloudflareaccess.com`）と鍵の取得先を決める |
 | `guard.aud` | 必須 | Access application の AUD tag |
 | `guard.allowedEmails` | 必須 | 許可する email の配列（小文字化して照合）。Access の許可一覧と二重にして、ここでも独立に絞る |
@@ -76,7 +76,7 @@ config の file を渡した時は、つなぐ先・待ち受け・守りの値�
 }
 ```
 
-- 知らない項目・型の誤り・`center` の欠けは、起動時に log へ「どの項目がどう誤りか」を出し（値は出さない）、**全 request を 500 で拒否する**。`guard` の必須項目が欠けた時も全 request を 500（`guard_misconfigured`）で拒否する。検証を緩めて続行はしない。検証を切るモードは無い。
+- 知らない項目・型の誤り・`center`・`listen`・`listen.port` の欠け・12 文字未満の `center.token` は、起動時に log へ「どの項目がどう誤りか」を出し（値は出さない）、**全 request を 500 で拒否する**。`guard` の必須項目が欠けた時も全 request を 500（`guard_misconfigured`）で拒否する。検証を緩めて続行はしない。検証を切るモードは無い。
 - file は起動時に 1 度だけ読む。値を変えたら process を再起動する。
 - `--config` が無い・file が無い・読めない時は、bin が訳を 1 行出して 0 でない code で終わる（token の値は出さない）。
 

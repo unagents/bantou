@@ -55,11 +55,11 @@ test("empty store: defaults, no target, nothing written, no token minted", async
 test("get returns no token and returns tokenSet", async () => {
   const store = memStore({ ...withRemote(URL_A, TOKEN_A), token: "" });
   const s = await handle(store).get();
-  assert.deepEqual(s.remote, { url: URL_A, token: "", tokenSet: true });
+  assert.deepEqual(s.remote, { url: "", token: "", tokenSet: true });
   assert.ok(!JSON.stringify(s).includes(TOKEN_A));
   // no token on the remote
   const s2 = await handle(memStore(withRemote(URL_A))).get();
-  assert.deepEqual(s2.remote, { url: URL_A, token: "", tokenSet: false });
+  assert.deepEqual(s2.remote, { url: "", token: "", tokenSet: false });
   // the target still carries the token (server side only)
   assert.equal((await handle(store).selectTarget())!.token, TOKEN_A);
 });
@@ -82,7 +82,7 @@ test("set: empty token keeps the stored remote token when the url is unchanged",
   const store = memStore(withRemote(URL_A, TOKEN_A));
   const h = handle(store);
   const out = await h.set({ ...defaultSettings(), remote: { url: "http://host-a:7910", token: "" } });
-  assert.deepEqual(out.remote, { url: URL_A, token: "", tokenSet: true });
+  assert.deepEqual(out.remote, { url: "", token: "", tokenSet: true });
   assert.equal((store.value as CenterSettings).remote?.token, TOKEN_A);
 });
 
@@ -90,7 +90,7 @@ test("set: changing remote.url does not carry the token over (R29)", async () =>
   const store = memStore(withRemote(URL_A, TOKEN_A));
   const h = handle(store);
   const out = await h.set({ ...defaultSettings(), remote: { url: URL_B, token: "" } });
-  assert.deepEqual(out.remote, { url: URL_B, token: "", tokenSet: false });
+  assert.deepEqual(out.remote, { url: "", token: "", tokenSet: false });
   assert.deepEqual((store.value as CenterSettings).remote, { url: URL_B });
   assert.ok(!JSON.stringify(store.value).includes(TOKEN_A));
   // url and a new token together
@@ -154,7 +154,7 @@ test("env: CENTER_URL / CENTER_TOKEN win over the file and cannot be changed", a
   const h = handle(store, env);
   assert.deepEqual(h.envLocks(), { remoteUrl: true, remoteToken: true });
   assert.deepEqual(await h.selectTarget(), { url: URL_B, token: TOKEN_B, source: "remote" });
-  assert.deepEqual((await h.get()).remote, { url: URL_B, token: "", tokenSet: true });
+  assert.deepEqual((await h.get()).remote, { url: "", token: "", tokenSet: true });
   // changing the url, the token, or dropping the remote is refused
   await assert.rejects(h.set(withRemote("http://host-c:7910/mcp")), /CENTER_URL/);
   await assert.rejects(h.set(withRemote(URL_B, TOKEN_A)), /CENTER_TOKEN/);
@@ -172,25 +172,25 @@ test("env: only CENTER_URL, file has no remote: no token; file url equals env ur
   const none = handle(memStore(), { CENTER_URL: URL_B });
   assert.deepEqual(none.envLocks(), { remoteUrl: true, remoteToken: false });
   assert.deepEqual(await none.selectTarget(), { url: URL_B, source: "remote" });
-  assert.deepEqual((await none.get()).remote, { url: URL_B, token: "", tokenSet: false });
+  assert.deepEqual((await none.get()).remote, { url: "", token: "", tokenSet: false });
   // same destination (compared normalized): the file token goes with it
   const same = handle(memStore(withRemote(URL_A, TOKEN_A)), { CENTER_URL: " http://host-a:7910// " });
   assert.deepEqual(await same.selectTarget(), { url: URL_A, token: TOKEN_A, source: "remote" });
-  assert.deepEqual((await same.get()).remote, { url: URL_A, token: "", tokenSet: true });
+  assert.deepEqual((await same.get()).remote, { url: "", token: "", tokenSet: true });
 });
 
 test("env: only CENTER_URL, file remote is another destination: the file token is not used (tokenSet false)", async () => {
   const store = memStore(withRemote(URL_A, TOKEN_A));
   const h = handle(store, { CENTER_URL: URL_B });
   assert.deepEqual(await h.selectTarget(), { url: URL_B, source: "remote" });
-  assert.deepEqual((await h.get()).remote, { url: URL_B, token: "", tokenSet: false });
+  assert.deepEqual((await h.get()).remote, { url: "", token: "", tokenSet: false });
   assert.ok(!JSON.stringify(await h.get()).includes(TOKEN_A));
   // desktop shape: no token either
   assert.deepEqual((await handle(store, { CENTER_URL: URL_B }, false).get()).remote, { url: URL_B });
   // CENTER_TOKEN in env is used; the file token is still not
   const withTok = handle(store, { CENTER_URL: URL_B, CENTER_TOKEN: TOKEN_B });
   assert.deepEqual(await withTok.selectTarget(), { url: URL_B, token: TOKEN_B, source: "remote" });
-  assert.deepEqual((await withTok.get()).remote, { url: URL_B, token: "", tokenSet: true });
+  assert.deepEqual((await withTok.get()).remote, { url: "", token: "", tokenSet: true });
   // only CENTER_TOKEN (no env url): the file url keeps being used
   const onlyTok = handle(store, { CENTER_TOKEN: TOKEN_B });
   assert.deepEqual(await onlyTok.selectTarget(), { url: URL_A, token: TOKEN_B, source: "remote" });
@@ -258,9 +258,9 @@ test("M2: redacted responses show no userinfo / query; the desktop shape (redact
   const store = memStore(withRemote(URL_UI, TOKEN_A));
   const h = handle(store);
   const got = await h.get();
-  assert.deepEqual(got.remote, { url: URL_A, token: "", tokenSet: true });
+  assert.deepEqual(got.remote, { url: "", token: "", tokenSet: true });
   const setOut = await h.set({ ...defaultSettings(), port: 7920, remote: { url: URL_A, token: "" } });
-  assert.deepEqual(setOut.remote, { url: URL_A, token: "", tokenSet: true });
+  assert.deepEqual(setOut.remote, { url: "", token: "", tokenSet: true });
   for (const secret of ["user", "pw", "qq", TOKEN_A]) assert.ok(!JSON.stringify([got, setOut]).includes(secret), secret);
   // the shown form means "unchanged": the stored url (with userinfo) and token stay
   assert.deepEqual((store.value as CenterSettings).remote, { url: URL_UI, token: TOKEN_A });
@@ -329,7 +329,7 @@ test("L3: CENTER_URL fixed and no remote in the file: a token alone is refused, 
 
 test("L3: the env url is normalized in the effective settings", async () => {
   const h = handle(memStore(), { CENTER_URL: " http://host-b:7910// " });
-  assert.equal((await h.get()).remote!.url, URL_B);
+  assert.equal((await h.get()).remote!.url, "", "the destination is not shown (web)");
   assert.equal((await h.selectTarget())!.url, URL_B);
 });
 
@@ -407,7 +407,7 @@ test("N3: redactSecrets false: a url in the shown form is a different url (token
 test("N3: CENTER_URL fixed + redacted-form input: accepted as the same destination, stored form kept", async () => {
   const store = memStore(withRemote(URL_UI, TOKEN_A));
   const h = handle(store, { CENTER_URL: URL_UI });
-  assert.deepEqual((await h.get()).remote, { url: URL_A, token: "", tokenSet: true });
+  assert.deepEqual((await h.get()).remote, { url: "", token: "", tokenSet: true });
   await h.set({ ...withRemote(URL_A, ""), port: 7920 });
   assert.deepEqual((store.value as CenterSettings).remote, { url: URL_UI, token: TOKEN_A });
   // another url is still refused

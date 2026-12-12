@@ -202,17 +202,19 @@ test("center down: refresh keeps the old list with reachable false; path hints h
   assert.deepEqual((await post(c, "session_path_hints")).body, { workspace: null, canPick: false });
 });
 
-test("health: no target / ok / unreachable, no secrets", async () => {
+test("health: no target / ok / unreachable, no secrets and no destination", async () => {
   const none = mk(memStore());
   const h0 = await none.health();
   assert.equal(h0.status, "no-target");
   assert.equal(h0.connected, false);
+  assert.equal(h0.kind, "no-target");
   assert.ok(h0.reason);
 
   const { c, center } = await withCenter();
   const h1 = await c.health();
   assert.equal(h1.status, "ok");
-  assert.equal(h1.host, new URL(center.url).host);
+  assert.ok(!("host" in h1), "no host in the health answer");
+  assert.ok(!JSON.stringify(h1).includes(new URL(center.url).host), "the destination is not shown");
   assert.equal(h1.source, "remote");
   noSecret(h1);
 
@@ -224,6 +226,33 @@ test("health: no target / ok / unreachable, no secrets", async () => {
   const h2 = await down.health();
   assert.equal(h2.status, "unreachable");
   noSecret(h2);
+  assert.ok(!("host" in h2), "no host in the health answer");
+  assert.ok(h2.kind !== undefined && h2.kind !== "no-target", String(h2.kind));
+  const s2 = JSON.stringify(h2);
+  assert.ok(!s2.includes(u.host) && !s2.includes(u.hostname), `the address is not in the answer: ${s2}`);
+  assert.ok(!/\d+\.\d+\.\d+\.\d+|:\d{2,5}\b/.test(s2), `no address-like text: ${s2}`);
+});
+
+test("center_get_settings: the destination (remote.url) is not in the answer; connected items stay", async () => {
+  const { c, center } = await withCenter();
+  const r = await post(c, "center_get_settings");
+  assert.equal(r.status, 200);
+  const body = r.body as { remote?: { url: string; tokenSet?: boolean }; envLocks?: unknown };
+  assert.equal(body.remote?.url, "");
+  assert.equal(body.remote?.tokenSet, true);
+  const s = JSON.stringify(r.body);
+  assert.ok(!s.includes(new URL(center.url).host), `the destination is not shown: ${s}`);
+  noSecret(r.body);
+});
+
+test("healthKind: error texts map to kinds without the text", async () => {
+  const { healthKind } = await import("../src/client.ts");
+  assert.equal(healthKind("connect ECONNREFUSED 192.0.2.1:7910"), "refused");
+  assert.equal(healthKind("getaddrinfo ENOTFOUND center.example.invalid"), "dns");
+  assert.equal(healthKind("connect EHOSTUNREACH 192.0.2.1:7910"), "host-unreachable");
+  assert.equal(healthKind("The operation was aborted due to timeout"), "timeout");
+  assert.equal(healthKind("HTTP 401"), "auth");
+  assert.equal(healthKind("boom"), "error");
 });
 
 test("events: both center events and session changes reach every listener; one center subscription", async () => {
