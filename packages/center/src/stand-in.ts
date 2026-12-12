@@ -792,7 +792,12 @@ export function createProcessStandInClient(
     c.kill("SIGTERM");
     return closed;
   };
+  /** 今の子の登録の id（ready で受けた物）。sleep-gate が、自分の転送が身代わりに落ちたかを見分ける。 */
+  let readyId: string | null = null;
   return {
+    get peer() {
+      return { id: readyId };
+    },
     connect: () =>
       (spoolDir ? adoptOrphanChild(spoolDir, { env: opts.env, brokerUrl: opts.brokerUrl, log }) : Promise.resolve("none")).then(() => new Promise<void>((resolve, reject) => {
         replay();
@@ -837,6 +842,7 @@ export function createProcessStandInClient(
           else if (v.ready) {
             if (typeof v.id === "string" && v.id) {
               peerId = v.id;
+              readyId = v.id;
               // 登録の記録（この center が SIGKILL されても、次の center が引き取れる）
               if (spoolDir && c.pid !== undefined) {
                 const ps = procStart(c.pid);

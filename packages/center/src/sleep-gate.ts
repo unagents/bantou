@@ -82,8 +82,9 @@ interface Slot {
 
 /** 眠っている claude へ渡す文（受けた message の整形）。 */
 // 止める直前に引き取った物（msgId つき）は、止まるまでの間に claude が自分で読んでいる事がある（消える側に倒さないため、もう 1 度渡す）
+const FORWARD_HEAD = "[session が止まっている間に届いた message。送り手: ";
 export const sleepMessageText = (m: LinkInbound): string =>
-  `[session が止まっている間に届いた message。送り手: ${m.from_name}${(m as { msgId?: number }).msgId !== undefined ? "。既に読んで対応した物なら、繰り返さない" : ""}] ${m.text}`;
+  `${FORWARD_HEAD}${m.from_name}${(m as { msgId?: number }).msgId !== undefined ? "。既に読んで対応した物なら、繰り返さない" : ""}] ${m.text}`;
 
 export function createSleepGate(opts: {
   /** 身代わりの client（名前 = peerName の別の messenger client）。 */
@@ -91,7 +92,7 @@ export function createSleepGate(opts: {
   /** session を起こす（SessionManager.wake。resume）。 */
   wake: (name: string) => Promise<unknown>;
   /** 起きた session の claude の peer へ text を messenger（pull）で渡す（link.notifyPeer）。 */
-  deliver: (name: string, text: string, mark?: PeerMark) => Promise<{ ok: boolean; reason?: string }>;
+  deliver: (name: string, text: string, mark?: PeerMark) => Promise<{ ok: boolean; reason?: string; to?: string }>;
   /**
    * 起こす前の印（失敗は null）。起きた後の送りは、この印より後に登録された peer（新しい claude）だけに送る。
    * 眠らせた claude の登録は broker に最大約 60 秒残る。絞らないと、起床直後の送りが新しい claude の peer の登録前に古い peer へ届き（ok になり）消える。
@@ -103,6 +104,11 @@ export function createSleepGate(opts: {
   isSleeping?: (name: string) => boolean;
   /** session 名 → messenger の peer 名（capSessionName）。 */
   peerName: (name: string) => string;
+  /**
+   * center 自身の messenger の名前と peer id（deliver の送り手。link.name）。身代わりが受けた転送が center 自身から来たかを見分ける。
+   * 省略時は、身代わりの peer id から来た物だけを自分の物と見る。
+   */
+  self?: () => { name?: string; id?: string | null };
   log: Logger;
   /** broker に繋がらない時の登録のやり直し間隔（既定 30 秒）。 */
   retryMs?: number;
@@ -237,6 +243,9 @@ export function createSleepGate(opts: {
     saveUnsent(name);
   };
 
+  /** 身代わりの登録の id（登録してから、外し終えるまで）。center 自身の転送が身代わりに落ちたかを見分ける。 */
+  const standInPeerIds = new Set<string>();
+
   const release = (slot: Slot): Promise<void> => {
     if (slot.releasing) return slot.releasing;
     slot.gone = true;
@@ -244,7 +253,15 @@ export function createSleepGate(opts: {
     slot.timer = null;
     const c = slot.client;
     slot.client = null;
-    slot.releasing = c ? c.close().catch(() => {}) : Promise.resolve();
+    const id = c?.peer?.id;
+    slot.releasing = c
+      ? c
+          .close()
+          .catch(() => {})
+          .finally(() => {
+            if (id) standInPeerIds.delete(id);
+          })
+      : Promise.resolve();
     return slot.releasing;
   };
 
@@ -277,7 +294,9 @@ export function createSleepGate(opts: {
           return;
         }
         const to = target.to;
-        const r = await opts.deliver(to, textOf(m), mark);
+        let r = await opts.deliver(to, textOf(m), mark);
+        // 送り先が身代わり（まだ登録が残っている）だった: claude には届いていない。身代わりはこれを捨てる（onInbound）ので、渡せなかった物として送り直す
+        if (r.ok && r.to !== undefined && standInPeerIds.has(r.to)) r = { ok: false, reason: `身代わり peer に届いた（${r.to}）` };
         if (r.ok) {
           settled(to, m);
           log(`message を渡した: session=${to} id=${(m as { msgId?: number }).msgId ?? "-"}`);
@@ -304,7 +323,22 @@ export function createSleepGate(opts: {
     for (const m of slot.pending.splice(0)) opts.deliverAwake?.(slot.name, m);
   };
 
+  /** 送り手がこの center 自身（center の peer の名前か id、または身代わりの peer id）か。他の peer から来た、たまたま同じ頭の物は預かる（失わない）。 */
+  const fromSelf = (m: LinkInbound): boolean => {
+    if (m.from_id !== undefined && standInPeerIds.has(m.from_id)) return true;
+    const me = opts.self?.();
+    if (!me) return false;
+    if (me.id && m.from_id === me.id) return true;
+    return !!me.name && m.from_name === me.name;
+  };
+
   const onInbound = (slot: Slot, m: LinkInbound): void => {
+    // center 自身の転送（起きた claude 宛て。頭の文つき）が、まだ登録の残る身代わりに落ちた: 預かり直さない（頭の文を重ねてもう 1 度送ると 2 重に届く）。
+    // 転送の元は預かり（file）に残り、送った側（deliverEach）が身代わりに落ちた物を渡せなかった物として送り直す
+    if (m.text.startsWith(FORWARD_HEAD) && fromSelf(m)) {
+      log(`身代わりが center 自身の転送を受けた（預かり直さずに捨てる）: session=${slot.name} id=${(m as { id?: number }).id ?? "-"}`);
+      return;
+    }
     // 本文は出さない（id と session 名だけ）
     log(`身代わりが message を受けた: session=${slot.name} id=${(m as { id?: number; msgId?: number }).id ?? (m as { msgId?: number }).msgId ?? "-"}`);
     if (slot.persistent && opts.deliverAwake) {
@@ -395,6 +429,7 @@ export function createSleepGate(opts: {
       await client.close().catch(() => {});
       return;
     }
+    if (client.peer?.id) standInPeerIds.add(client.peer.id);
     log(`身代わり peer を登録: session=${slot.name} peer=${client.peer?.id ?? "?"}`);
   };
 
