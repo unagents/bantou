@@ -202,12 +202,12 @@ test("the connection target is IP, bearer, port in that order; a bearer is saved
   await expect(page.getByTestId("center-remote-paste")).toHaveCount(0);
 
   const centerOf = () => page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: { center: { server?: Record<string, unknown> } } }).__BANTOU_MOCK__.center);
-  await host.fill("192.168.1.200");
+  await host.fill("192.0.2.10");
   await token.fill("tok-bearer-0123");
   await page.getByTestId("settings-save").click();
   await expect(page.getByText("設定を保存した", { exact: true })).toBeVisible();
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
-  expect((await centerOf()).server).toEqual({ host: "192.168.1.200", token: "tok-bearer-0123" });
+  expect((await centerOf()).server).toEqual({ host: "192.0.2.10", token: "tok-bearer-0123" });
 
   // reopened: the bearer is shown; emptying it removes the key (the center's key is used)
   await page.getByTestId("open-settings").click();
@@ -216,7 +216,7 @@ test("the connection target is IP, bearer, port in that order; a bearer is saved
   await page.getByTestId("settings-save").click();
   await expect(page.getByTestId("settings-dialog")).toBeHidden();
   const server = (await centerOf()).server!;
-  expect(server).toEqual({ host: "192.168.1.200" });
+  expect(server).toEqual({ host: "192.0.2.10" });
   expect(server).not.toHaveProperty("token");
 });
 

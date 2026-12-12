@@ -417,21 +417,21 @@ test.describe("settings dialog: a server center named by its IP", () => {
 
   test("the IP alone is saved (the default port is not); a changed port is saved with it", async ({ page }) => {
     await expect(page.getByTestId("settings-save")).toBeDisabled();
-    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await page.getByTestId("center-server-host").fill("192.0.2.10");
     await page.getByTestId("center-server-port").fill("7910");
     await page.getByTestId("settings-save").click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200" });
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.0.2.10" });
     // saved: this desktop now runs no center of its own, like with a pasted remote
     await page.getByTestId("open-settings").click();
-    await expect(page.getByTestId("center-server-host")).toHaveValue("192.168.1.200");
+    await expect(page.getByTestId("center-server-host")).toHaveValue("192.0.2.10");
     await expect(page.getByTestId("center-server-port")).toHaveValue("");
     await expect(page.getByTestId("center-enabled")).toHaveCount(0);
     await expect(page.getByTestId("center-start-sidecar")).toBeVisible();
     await page.getByTestId("center-server-port").fill("8000");
     await page.getByTestId("settings-save").click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200", port: 8000 });
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.0.2.10", port: 8000 });
     // emptying the IP removes the server
     await page.getByTestId("open-settings").click();
     await page.getByTestId("center-server-host").fill("");
@@ -448,16 +448,16 @@ test.describe("settings dialog: a server center named by its IP", () => {
     await port.fill("8000");
     await expect(port).toHaveValue("8000");
     await expect(token).toHaveValue("tok-first-0123");
-    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await page.getByTestId("center-server-host").fill("192.0.2.10");
     await expect(token).toHaveValue("tok-first-0123");
     await expect(port).toHaveValue("8000");
     await page.getByTestId("settings-save").click();
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
-    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.168.1.200", port: 8000, token: "tok-first-0123" });
+    expect((await mock(page, (m) => m.center)).server).toEqual({ host: "192.0.2.10", port: 8000, token: "tok-first-0123" });
   });
 
   test("a port out of range is not saved", async ({ page }) => {
-    await page.getByTestId("center-server-host").fill("192.168.1.200");
+    await page.getByTestId("center-server-host").fill("192.0.2.10");
     await page.getByTestId("center-server-port").fill("70000");
     // the save button is switched off while the port is out of range (the field shows why)
     await expect(page.getByTestId("settings-save")).toBeDisabled();
@@ -481,7 +481,7 @@ test.describe("settings dialog: a server center named by its IP", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     await mock(page, (m) => {
-      m.center.server = { host: "192.168.1.200" };
+      m.center.server = { host: "192.0.2.10" };
       (m as unknown as { centerKeyRefused: string }).centerKeyRefused = "center が鍵を渡さない: この PC の IP が範囲の外";
     });
     await page.getByTestId("open-settings").click();

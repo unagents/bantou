@@ -15,6 +15,7 @@
   "files": [
     "bin",
     ".output",
+    "LICENSE",
     "!.output/**/*.map"
   ],
   "scripts": {
@@ -22,6 +23,7 @@
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
     "typecheck": "nuxt prepare && tsc --noEmit -p tsconfig.json && nuxt typecheck",
     "e2e": "nuxt build && playwright test",
+    "test:pack": "node --import tsx scripts/pack-check.ts",
     "prepack": "nuxt build"
   },
   "engines": {

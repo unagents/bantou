@@ -29,7 +29,7 @@ const server: Server = createServer((req, res) => {
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 after(() => new Promise<void>((r) => server.close(() => r())));
-const target: Target = { url: `${base}/mcp`, token: "tok-ABCDEF0123456789", source: "env" } as Target;
+const target: Target = { url: `${base}/mcp`, token: "tok-ABCDEF0123456789", source: "remote" };
 const silent = { info() {}, warn() {} };
 
 const readAll = async (r: Readable) => {

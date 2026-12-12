@@ -502,7 +502,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           <UFormField label="IP">
             <UInput
               :model-value="serverHost"
-              placeholder="192.168.1.200"
+              placeholder="192.0.2.10"
               class="w-full font-mono"
               data-testid="center-server-host"
               @update:model-value="setServer(String($event), serverPort, serverToken)"
