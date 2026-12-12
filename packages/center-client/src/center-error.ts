@@ -19,6 +19,23 @@ export function statusText(status: number): string {
   return `center が誤りを返した（${status}）`;
 }
 
+/** The fixed sentence of a 401: the body never passes. */
+export const UNAUTHORIZED_TEXT = "center が認証を断った（token を確かめる）";
+/** The fixed sentence of a 403: the body never passes (the center's and the MCP SDK's host check put host:port in it). */
+export const FORBIDDEN_TEXT = "center が接続を断った（center の側の Host・Origin の許可を確かめる）";
+
+/**
+ * Decided by the HTTP status alone: 401, 403 and 5xx never pass any of the body, whatever its shape (a proxy in
+ * front of the center answers mostly 5xx and its shape cannot be told from the center's). Their fixed sentence,
+ * else undefined (another 4xx: the center's own shape may pass its text).
+ */
+export function fixedStatusText(status: number): string | undefined {
+  if (status === 401) return UNAUTHORIZED_TEXT;
+  if (status === 403) return FORBIDDEN_TEXT;
+  if (status >= 500) return statusText(status);
+  return undefined;
+}
+
 /** The message of the center's MCP error (`{ jsonrpc: "2.0", error: { code, message }, id }`), else undefined. */
 export function centerRpcErrorMessage(body: string): string | undefined {
   const v = parseJson(body);

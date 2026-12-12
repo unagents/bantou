@@ -3,7 +3,7 @@
 // pty (` <path> `, no Enter). Mirrors `packages/desktop/src-tauri/src/attachment.rs` for the byte
 // source (clipboard / upload). The file-path and file-dialog sources are desktop only (no fs here).
 
-import { centerRouteErrorMessage, statusText } from "./center-error.ts";
+import { centerRouteErrorMessage, fixedStatusText, statusText } from "./center-error.ts";
 import { redactUrl } from "./normalize.ts";
 import type { Target } from "./settings.ts";
 import { scrub } from "./mcp.ts";
@@ -101,6 +101,12 @@ export async function upload(o: UploadOptions): Promise<Saved> {
   }
   const text = await resp.text().catch(() => "");
   if (!resp.ok) {
+    // 401 / 403 / 5xx: the fixed sentence of the status, never the body; another 4xx: the center's own shape only
+    const fixed = fixedStatusText(resp.status);
+    if (fixed !== undefined) {
+      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text)}`, o.target.url, tok));
+      throw new TerminalError(fixed, resp.status);
+    }
     const reason = errorReason(text);
     if (reason === undefined) {
       // not the center's own answer (a proxy's text or page): its head goes to the log only

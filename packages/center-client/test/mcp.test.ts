@@ -161,11 +161,11 @@ test("M:855 wrong or missing token is a readable 401", async () => {
   const mock = await start("tok-abcdefghij");
   const client = new McpClient();
   await assert.rejects(client.callTool(mock.url, "wrong-token-xyz", "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("401") && e.message.includes("token が違う"), e.message);
+    assert.ok(e.message.includes("401") && e.message.includes("認証を断った"), e.message);
     return true;
   });
   await assert.rejects(client.callTool(mock.url, undefined, "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("401") && e.message.includes("token が必要"), e.message);
+    assert.ok(e.message.includes("401") && e.message.includes("認証を断った"), e.message);
     return true;
   });
   await assert.rejects(client.probe(mock.url, undefined));

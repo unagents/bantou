@@ -3,7 +3,7 @@
 // only. The connection target comes from `selectTarget` (inject `getTarget`); URL and token are
 // never rebuilt here. Errors and logs carry neither the token nor the userinfo of a URL.
 
-import { centerRouteErrorMessage, statusText } from "./center-error.ts";
+import { centerRouteErrorMessage, fixedStatusText, statusText } from "./center-error.ts";
 import { centerUrl, reconnectDelayMs, streamOnce, type SseEvent } from "./events.ts";
 import { scrub } from "./mcp.ts";
 import { CenterUnreachableError, connectKind } from "./unreachable.ts";
@@ -173,7 +173,10 @@ export async function postSession(o: PostOptions): Promise<void> {
   }
   const text = scrub(await resp.text().catch(() => ""), o.target.url, tok);
   o.log?.warn(`terminal ${o.tail} [${o.session}]: HTTP ${resp.status}: ${clipBody(text)} (sent ${sent})`);
-  // only the center's own `{ "error": "..." }` passes; a proxy's text or page gets the fixed sentence of the status
+  // 401 / 403 / 5xx: the fixed sentence of the status, never the body
+  const fixed = fixedStatusText(resp.status);
+  if (fixed !== undefined) throw new TerminalError(fixed, resp.status);
+  // another 4xx: only the center's own `{ "error": "..." }` passes; a proxy's text or page gets the fixed sentence
   const own = centerRouteErrorMessage(text);
   if (own === undefined) throw new TerminalError(statusText(resp.status), resp.status);
   const reason = resp.status === 409 ? "セッションは動いていない" : [...own].slice(0, 200).join("");
@@ -300,7 +303,7 @@ export function createTerminals(opts: TerminalsOptions) {
           if (ctrl.signal.aborted || end.type === "stopped") return;
           if (end.type === "rejected") {
             log?.warn(`terminal output [${session}]: center rejected the stream: HTTP ${end.status}: ${clipBody(end.body)}`);
-            status("rejected", `center が ${end.status} を返した`);
+            status("rejected", fixedStatusText(end.status) ?? `center が ${end.status} を返した`);
             return;
           }
           if (announced) failures = 0;

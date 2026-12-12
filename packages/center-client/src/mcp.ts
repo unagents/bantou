@@ -5,7 +5,7 @@
 //
 // Secrets: error text and log lines never carry the token or the userinfo of the URL (`redactUrl`, `scrub`).
 
-import { centerRpcErrorMessage, statusText } from "./center-error.ts";
+import { centerRpcErrorMessage, fixedStatusText, statusText } from "./center-error.ts";
 import { redactUrl } from "./normalize.ts";
 import { CenterUnreachableError, NO_TARGET, unreachable } from "./unreachable.ts";
 import { maskSecrets } from "./secrets.ts";
@@ -171,15 +171,10 @@ export function clipBody(body: string): string {
  * fixed sentence of the status when the body is not in that shape (a proxy's text or page; it goes to the log only).
  */
 function centerReason(status: number, body: string): string {
+  const fixed = fixedStatusText(status);
+  if (fixed !== undefined) return fixed;
   const m = centerRpcErrorMessage(body);
   return m === undefined ? statusText(status) : [...m].slice(0, 200).join("");
-}
-
-/** The center's 401, in our words (no address: the answer can go to a browser). */
-function unauthorized(_url: string, token: string | undefined): string {
-  return token !== undefined
-    ? "center が token を受け付けない (HTTP 401)。token が違う可能性がある"
-    : "center は token が必要 (HTTP 401)。接続設定に Authorization が無い";
 }
 
 /** `fetch` refuses a URL with userinfo; the credentials of the URL are never sent (only the Bearer token). */
@@ -338,7 +333,6 @@ export class McpClient {
     }
     const ok = r.status >= 200 && r.status < 300;
     if (!ok) this.warn(url, token, `center MCP initialize: HTTP ${r.status}: ${clipBody(r.body)}`);
-    if (r.status === 401) throw new CenterMcpError(unauthorized(url, token));
     if (!ok) {
       throw new CenterMcpError(
         scrub(`initialize が HTTP ${r.status} で失敗: ${centerReason(r.status, r.body)}`, url, token),
@@ -414,7 +408,6 @@ export class McpClient {
     } else {
       this.warn(url, token, `center MCP ${what}: HTTP ${r.status}: ${clipBody(r.body)}`);
     }
-    if (r.status === 401) throw new CenterMcpError(unauthorized(url, token));
     if (r.status === 404 && session.id !== undefined) {
       await this.invalidate(session);
       throw new SessionGone();

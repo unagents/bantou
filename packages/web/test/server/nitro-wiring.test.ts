@@ -577,12 +577,13 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
       assert.equal((await r.text()).includes(TERM_TOKEN), false);
     });
 
-    it("attachments: center が保存に失敗(0 件)なら 502、本文の token は出ない", async () => {
+    it("attachments: center が保存に失敗(0 件)なら 502、center の 5xx の本文は出ない", async () => {
       const r = await upload(PNG, "image/png", "failatt");
       assert.equal(r.status, 502);
       const t = await r.text();
       assert.equal(t.includes(TERM_TOKEN), false);
-      assert.match(t, /\*\*\*/);
+      assert.equal(t.includes("disk"), false);
+      assert.match(t, /center が誤りを返した（500）/);
     });
 
     // chunked（Content-Length 無し）の body は受信中に数える。超えたら読み捨てて 413（接続は reset しない）

@@ -735,13 +735,14 @@ test("input / resize / attachBytes: the first getTarget() throw (no secret known
 
 // -- scrub on the paths a real fetch failure / 5xx takes (fake fetch: no server) ----------------
 
-test("scrub: upload 5xx body and upload connect failure never carry the token or userinfo", async () => {
+test("scrub: upload 4xx body, 5xx body and upload connect failure never carry the token or userinfo", async () => {
   const token = "tok-SECRET-123456";
   const leak = `${token} http://u:pw-SECRET@h/x`;
   const t = target("http://127.0.0.1:1", token);
   const args = { target: t, session: "m", data: PNG, kind: "image/png" };
   const bad = (e: Error) => ![token, "pw-SECRET", "u:pw"].some((s) => e.message.includes(s));
-  await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`{"error":"boom ${leak}"}`, { status: 500 }) }), (e: Error) => e instanceof TerminalError && e.status === 500 && e.message.includes("***") && bad(e));
+  await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`{"error":"boom ${leak}"}`, { status: 400 }) }), (e: Error) => e instanceof TerminalError && e.status === 400 && e.message.includes("***") && bad(e));
+  await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`{"error":"boom ${leak}"}`, { status: 500 }) }), (e: Error) => e instanceof TerminalError && e.status === 500 && e.message === "center が誤りを返した（500）");
   await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`plain ${leak}`, { status: 502 }) }), (e: Error) => e.message === "center が誤りを返した（502）" && bad(e));
   await assert.rejects(uploadAttachment({ ...args, fetch: async () => Promise.reject(new TypeError(`fetch failed ${leak}`)) }), (e: Error) => e.message === "center とつながらない" && bad(e));
 });
