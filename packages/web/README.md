@@ -1,6 +1,51 @@
 # bantou-web
 
-The web app: a Nuxt backend behind Cloudflare Access (guard) plus the SPA.
+The bantou web app: a Nitro (Nuxt) backend behind Cloudflare Access (the guard) that talks to a bantou center, plus the SPA.
+
+## Install and run
+
+Requires Node.js 22 or later.
+
+```bash
+npm install --prefix <install-dir> bantou-web
+<install-dir>/node_modules/.bin/bantou-web --config /abs/path/to/web.json
+```
+
+- `bantou-web --config <path>` starts the server with the config file (the path is made absolute and passed in `BANTOU_WEB_CONFIG`; the values never go into the environment or the command line).
+- `bantou-web --version`, `bantou-web --help`.
+- A missing `--config`, or a config file that does not exist or cannot be read, prints one line with the reason and exits non-zero (token values are never printed).
+
+## Config file
+
+JSON, mode `600`. All values below are placeholders.
+
+```json
+{
+  "center": { "url": "https://center.example.invalid/mcp", "token": "<center-token>" },
+  "listen": { "host": "127.0.0.1", "port": 3000 },
+  "guard": {
+    "team": "<team>",
+    "aud": "<aud-tag>",
+    "allowedEmails": ["user@example.invalid"],
+    "proxyKey": "<proxy-key>"
+  }
+}
+```
+
+| key | required | meaning |
+|---|---|---|
+| `center.url` / `center.token` | yes | the center (`http(s)` URL, no userinfo) and its Bearer token |
+| `listen.host` / `listen.port` | set them | listen address and port. Set `127.0.0.1`; the Nitro default is all interfaces |
+| `guard.team` / `guard.aud` | yes | Cloudflare Access team name and application AUD tag |
+| `guard.allowedEmails` | yes | allowed emails (array), checked in addition to Access |
+| `guard.proxyKey` | yes | shared key the reverse proxy sends in `X-Bantou-Proxy-Key` |
+| `guard.certsUrl` | no | override for the signing-key URL (tests only) |
+
+An invalid file, or a missing guard value, makes every request fail with 500 (nothing runs unguarded). Every route, `/api/health` included, needs the proxy key and a valid Access JWT. Full setup (systemd, nginx, checks): `docs/ops/web-install.md` in the repository.
+
+## Develop
+
+`bun install`, then in `packages/web`: `bun run build`, `bun run test`, `bun run typecheck`.
 
 ## e2e
 
