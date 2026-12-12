@@ -1,24 +1,29 @@
 <script setup lang="ts">
 import type { UpdaterState } from "#bantou-ui/types";
-import { isLocalNetworkDenied, LOCAL_NETWORK_HINT, RELAUNCH_BLOCKED_HINT } from "~/utils/localNetwork";
 
-const props = defineProps<{
+// The shared header. The controls web does not show (center update, the app's own update, "接続", the LAN notice) are
+// turned off by props; the defaults are the desktop's header.
+const props = withDefaults(defineProps<{
   /** Questions waiting for the user's press (approvals), and entries the cap refused / has not acknowledged. */
   approvalCount: number;
   approvalAttention: number;
-  /** The app runs under a responsible process that is gone (`src-tauri/src/launch.rs`). */
-  lanBlocked?: boolean;
-  /** Why the center could not be asked (null: it could). An error that looks like macOS denying LAN access shows the hint. */
-  centerError?: string | null;
+  /** The LAN notice lines (the caller decides when the LAN is wrong). Empty / unset: no mark at all. */
+  networkNotice?: string | null;
   /** Why "セッション追加" is off (no center to talk to). Unset: usable. */
   addSessionDisabledReason?: string | null;
-  /** State of the in-app updater; drives the single update control. */
-  updater: UpdaterState;
+  /** State of the in-app updater; drives the single update control. Unset: no app-update control. */
+  updater?: UpdaterState | null;
   /** The host of the center the update button is for, when it is not this Mac's own center (another host). */
   centerUpdateHost?: string | null;
   /** The hostname of the url the center is reached by (another host only): shown in the tooltip next to the answered name. */
   centerUpdateUrlHost?: string | null;
-}>();
+  /** Show "center を更新" (default: shown). */
+  showCenterUpdate?: boolean;
+  /** Show "接続" (default: shown). */
+  showConnect?: boolean;
+  /** Show the drag-region padding for the window controls (default: on). */
+  windowControls?: boolean;
+}>(), { showCenterUpdate: true, showConnect: true, windowControls: true, updater: null, networkNotice: null });
 defineEmits<{
   addSession: [];
   center: [];
@@ -29,21 +34,13 @@ defineEmits<{
   installUpdate: [];
 }>();
 
-const idleLabel = computed(() => (props.updater.kind === "checking" ? "確認中…" : props.updater.kind === "latest" ? "最新" : "アップデートを確認"));
+const idleLabel = computed(() => (props.updater?.kind === "checking" ? "確認中…" : props.updater?.kind === "latest" ? "最新" : "アップデートを確認"));
 
 const centerUpdateTip = computed(() => {
   const h = props.centerUpdateHost;
   if (!h) return "center の版を確かめて更新する";
   const url = props.centerUpdateUrlHost;
   return `${h}${url && url !== h ? `（${url}）` : ""} の center の版を確かめて更新する`;
-});
-
-/** The notice lines shown only when something is wrong with the LAN (none: no mark at all). */
-const networkNotice = computed(() => {
-  const lines: string[] = [];
-  if (props.lanBlocked) lines.push(RELAUNCH_BLOCKED_HINT);
-  if (isLocalNetworkDenied(props.centerError)) lines.push(LOCAL_NETWORK_HINT);
-  return lines.join("\n");
 });
 
 function fmt(bytes: number): string {
@@ -61,8 +58,9 @@ function progressText(downloaded: number, total: number | null): string {
 
 <template>
   <header
-    data-tauri-drag-region="deep"
-    class="border-cork-border bg-cork-surface sticky top-0 z-10 flex min-h-(--cork-header-height) shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b py-1.5 pr-4 pl-20"
+    :data-tauri-drag-region="windowControls ? 'deep' : undefined"
+    class="border-cork-border bg-cork-surface sticky top-0 z-10 flex min-h-(--cork-header-height) shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b py-1.5 pr-4"
+    :class="windowControls ? 'pl-20' : 'pl-4'"
   >
     <h1 class="font-display text-lg font-semibold">bantou</h1>
     <!-- A narrow window wraps the header onto a second line (the words stay; an icon alone was not found). -->
@@ -87,7 +85,7 @@ function progressText(downloaded: number, total: number | null): string {
         </span>
       </UTooltip>
       <span v-if="addSessionDisabledReason" class="text-cork-muted max-w-48 truncate text-xs" data-testid="add-disabled-reason">{{ addSessionDisabledReason }}</span>
-      <UTooltip :text="updater.kind === 'error' ? updater.message : ''" :disabled="updater.kind !== 'error'">
+      <UTooltip v-if="updater" :text="updater.kind === 'error' ? updater.message : ''" :disabled="updater.kind !== 'error'">
         <span>
           <UButton
             v-if="updater.kind === 'available'"
@@ -148,7 +146,7 @@ function progressText(downloaded: number, total: number | null): string {
           />
         </span>
       </UTooltip>
-      <UTooltip :text="centerUpdateTip">
+      <UTooltip v-if="showCenterUpdate" :text="centerUpdateTip">
         <!-- The words stay at every width (an icon alone was not found); only the host is cut short. -->
         <UButton
           size="sm"
@@ -179,6 +177,7 @@ function progressText(downloaded: number, total: number | null): string {
         </template>
       </UButton>
       <UButton
+        v-if="showConnect"
         size="sm"
         variant="ghost"
         color="neutral"
