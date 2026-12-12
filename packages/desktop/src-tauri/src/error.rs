@@ -3,11 +3,6 @@ use std::fmt;
 
 #[derive(Debug)]
 pub enum CommandError {
-    NoWorkspace,
-    AccessDenied,
-    /// The path points at a file that is not a task (a
-    /// non-`.md` file, ...). Task commands refuse to touch it.
-    NotATaskFile,
     Io(std::io::Error),
     Other(String),
 }
@@ -21,9 +16,6 @@ impl CommandError {
 impl fmt::Display for CommandError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoWorkspace => write!(f, "No directory selected"),
-            Self::AccessDenied => write!(f, "Access denied"),
-            Self::NotATaskFile => write!(f, "Not a task file"),
             Self::Io(e) => write!(f, "{e}"),
             Self::Other(s) => write!(f, "{s}"),
         }
@@ -60,9 +52,6 @@ mod tests {
 
     #[test]
     fn display_matches_wire_messages() {
-        assert_eq!(CommandError::NoWorkspace.to_string(), "No directory selected");
-        assert_eq!(CommandError::AccessDenied.to_string(), "Access denied");
-        assert_eq!(CommandError::NotATaskFile.to_string(), "Not a task file");
         assert_eq!(CommandError::Other("boom".into()).to_string(), "boom");
     }
 
@@ -84,11 +73,8 @@ mod tests {
 
     #[test]
     fn serialize_emits_plain_string_for_wire_compat() {
-        let json = serde_json::to_string(&CommandError::AccessDenied).unwrap();
-        assert_eq!(json, "\"Access denied\"");
-
-        let json = serde_json::to_string(&CommandError::NoWorkspace).unwrap();
-        assert_eq!(json, "\"No directory selected\"");
+        let json = serde_json::to_string(&CommandError::Other("boom".into())).unwrap();
+        assert_eq!(json, "\"boom\"");
     }
 
     #[test]
@@ -114,7 +100,6 @@ mod tests {
         let err = CommandError::Io(io_err);
         assert!(err.source().is_some());
 
-        assert!(CommandError::AccessDenied.source().is_none());
         assert!(CommandError::Other("x".into()).source().is_none());
     }
 

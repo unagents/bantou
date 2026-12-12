@@ -24,7 +24,6 @@ fn window_event(id: &str) -> Option<&'static str> {
         "check_for_updates" => Some("menu:check-for-updates"),
         "update_center" => Some("menu:open-center-update"),
         "settings" => Some("menu:open-settings"),
-        "new_task" => Some("menu:open-create-task"),
         _ => None,
     }
 }
@@ -38,14 +37,6 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
 
     let settings_item = MenuItemBuilder::with_id("settings", "Settings...")
         .accelerator("CmdOrCtrl+,")
-        .build(app)?;
-
-    let new_task_item = MenuItemBuilder::with_id("new_task", "New Task")
-        .accelerator("CmdOrCtrl+N")
-        .build(app)?;
-
-    let new_window_item = MenuItemBuilder::with_id("new_window", "New Window")
-        .accelerator("CmdOrCtrl+Shift+N")
         .build(app)?;
 
     let reload_item = MenuItemBuilder::with_id("reload", "Reload")
@@ -69,12 +60,6 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
         .quit()
         .build()?;
 
-    let file_menu = SubmenuBuilder::new(app, "File")
-        .item(&new_task_item)
-        .separator()
-        .item(&new_window_item)
-        .build()?;
-
     let edit_menu = SubmenuBuilder::new(app, "Edit")
         .undo()
         .redo()
@@ -95,7 +80,7 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
         .build()?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&app_menu, &file_menu, &edit_menu, &view_menu, &window_menu])
+        .items(&[&app_menu, &edit_menu, &view_menu, &window_menu])
         .build()?;
 
     app.set_menu(menu)?;
@@ -105,11 +90,6 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
     // listen through `getCurrentWebviewWindow().listen` for the target
     // filter to discriminate.
     app.on_menu_event(|app, event| match event.id().0.as_str() {
-        "new_window" => {
-            if let Err(e) = crate::workspace::open_new_window_impl(app) {
-                eprintln!("failed to open new window from menu: {e}");
-            }
-        }
         "reload" => {
             if let Some(window) = focused_webview_window(app) {
                 if let Err(e) = window.reload() {
@@ -151,9 +131,8 @@ mod tests {
     #[test]
     fn the_other_entries_keep_their_events() {
         assert_eq!(window_event("settings"), Some("menu:open-settings"));
-        assert_eq!(window_event("new_task"), Some("menu:open-create-task"));
-        // these two act on the app and the window themselves
-        for id in ["new_window", "reload", "other"] {
+        // reload acts on the window itself; the removed entries send nothing
+        for id in ["new_task", "new_window", "reload", "other"] {
             assert_eq!(window_event(id), None, "{id}");
         }
     }
