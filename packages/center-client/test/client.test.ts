@@ -73,6 +73,16 @@ test("center_get_settings: no token, tokenSet, no userinfo", async () => {
   noSecret(r.body);
 });
 
+test("center_get_settings with the destination from env only (the web's config file): no token, tokenSet", async () => {
+  const c = mk(memStore(), { env: { CENTER_URL: "http://127.0.0.1:1/mcp", CENTER_TOKEN: TOKEN } });
+  const r = await post(c, "center_get_settings");
+  assert.equal(r.status, 200);
+  const s = r.body as { token: string; remote: { url: string; token: string; tokenSet: boolean } };
+  assert.equal(s.remote.token, "");
+  assert.equal(s.remote.tokenSet, true);
+  noSecret(r.body);
+});
+
 test("center_set_settings is not a command (404) and changes nothing", async () => {
   const { c, store } = await withCenter();
   const before = JSON.stringify(store.value);
