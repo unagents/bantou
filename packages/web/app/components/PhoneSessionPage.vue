@@ -120,6 +120,8 @@ function renamed(from: string, to: string) {
         <p class="font-semibold">このセッションは開けません（{{ agentText }}）</p>
         <p class="whitespace-pre-wrap" data-testid="session-unusable-reason">{{ unusable }}</p>
       </div>
+      <!-- The terminal is attached only to a session on the center's list (or while the list cannot be asked). -->
+      <p v-else-if="!row && centerList.reachable" class="text-cork-muted p-4 text-sm" data-testid="session-loading">読み込み中…</p>
       <TerminalView
         v-else
         :key="name"

@@ -1,6 +1,9 @@
 import { test, expect } from "./fixtures";
 
 test.describe("phone: a session that is not there, the list's marks, the bar's reach", () => {
+  // The fake center is shared by the tests of a worker: put its reach back.
+  test.beforeEach(({ stack }) => void stack.center.tools.delete("sessions_unreachable"));
+  test.afterEach(({ stack }) => void stack.center.tools.delete("sessions_unreachable"));
   test("a URL of a session the center does not have says so and does not attach", async ({ page, stack }) => {
     stack.setSessions(["alpha"]);
     await page.goto("/s/ghost");
