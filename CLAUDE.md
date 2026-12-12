@@ -5,10 +5,9 @@
 - `packages/desktop/`: Tauri 2 + Nuxt 4。`src/`（Nuxt。`pages/index.vue`・`AppHeader`・`src/tauri/` など desktop 固有の部分）と `src-tauri/`（Rust）。画面の共有部品は `packages/ui` から取り込む（`nuxt.config.ts` の `extends: ["../ui"]`）。
 - `packages/ui/`: bantou-ui（private）。desktop（将来は web も）が共有する Nuxt 4 layer。`components/` `composables/` `types/` `assets/` `api/`。Tauri の package に依存しない。
 - `packages/server/`: TypeScript。npm package として npx で起動。desktop からの remote session 起動と remote cap の起動を担う。雛形のみ。
-- `packages/protocol/`: desktop・server・plugin 共通のメッセージ仕様と TS 型。雛形のみ。
+- `packages/protocol/`: desktop・server 共通のメッセージ仕様と TS 型。雛形のみ。
 - `docs/`: 共通資料。`concept.md`（概念、設計判断の前提） / `protocol.md` / `handoff.md`。
 - `packages/memory/`: 外部記憶（Nuxt 4 + MCP server、PostgreSQL + pgvector）。設計は `docs/design/external-memory.md` / `memory-design.md`。
-- `packages/plugin/`: work session に配る Claude Code plugin `bantou`。
 - center は app に同梱（packages/center を bun build --compile、packages/desktop/scripts/build-sidecar.ts）。起動の形は 2 つ: desktop が裏で起こす形（(a)。`packages/desktop/src-tauri/src/center.rs`）と、窓の無い `bantou-center.app` が launchd に常駐する形（(b)。`packages/center-app/`）。設計は `docs/design/center-graphql-server.md`、手順と移行は `docs/ops/center-server.md`。
 - `packages/center-app/`: bantou-center.app（Dock に出ない常駐。center を子 process で起動し、launchd に自己登録する。menu bar の「設定」から設定の画面を開く。画面は `ui/` の静的な HTML）。
 
@@ -21,7 +20,7 @@
 ## 役割分離ルール
 
 - `packages/desktop/` と `packages/server/` の中身を互いに混ぜない。
-- 両者に共通するものは root の `docs/` と `packages/plugin/` に置く。
+- 両者に共通するものは root の `docs/` に置く。
 - 画面（Nuxt の components / composables / types / api）の共有部品は `packages/ui/` に置く。`packages/ui/` は Tauri の package を import しない。ui 内の file が `~/tauri` を import する形で、利用側 project の `src/tauri/`（desktop では Tauri 実装）に解決させる。desktop 固有の部分（`pages/index.vue`・`AppHeader`・`src/tauri/`・Rust）は `packages/desktop/` に残す。
 
 ## 資料ポインタ

@@ -4,7 +4,7 @@ cask "bantou" do
 
   url "https://github.com/unagents/bantou/releases/download/v#{version}/bantou_#{version}_aarch64.dmg"
   name "bantou"
-  desc "Multi-agent task bridge on a Cork-format task board"
+  desc "Multi-agent task bridge"
   homepage "https://github.com/unagents/bantou"
 
   auto_updates true
