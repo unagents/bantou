@@ -147,8 +147,15 @@ describe("web config file", () => {
     assert.deepEqual(env, { NITRO_HOST: "127.0.0.1", NITRO_PORT: "3200" });
   });
 
-  it("file が誤りの時の待ち受け: env の HOST・PORT・NITRO_HOST・NITRO_PORT を読まず 127.0.0.1 だけ", () => {
-    const env: NodeJS.ProcessEnv = { HOST: "0.0.0.0", PORT: "8080", NITRO_HOST: "::", NITRO_PORT: "8081" };
+  it("正しい file の時も NITRO_UNIX_SOCKET を読まない", () => {
+    const { center } = good();
+    const env: NodeJS.ProcessEnv = { NITRO_UNIX_SOCKET: "web.sock" };
+    applyListenEnv(parseWebConfig({ center, listen: { port: 3200 } }, "x.json"), env);
+    assert.deepEqual(env, { NITRO_HOST: "127.0.0.1", NITRO_PORT: "3200" });
+  });
+
+  it("file が誤りの時の待ち受け: env の HOST・PORT・NITRO_HOST・NITRO_PORT・NITRO_UNIX_SOCKET を読まず 127.0.0.1 だけ", () => {
+    const env: NodeJS.ProcessEnv = { HOST: "0.0.0.0", PORT: "8080", NITRO_HOST: "::", NITRO_PORT: "8081", NITRO_UNIX_SOCKET: "web.sock" };
     applyBrokenConfigListenEnv(env);
     assert.deepEqual(env, { NITRO_HOST: "127.0.0.1" });
   });

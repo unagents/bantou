@@ -88,18 +88,20 @@ export function webConfigFromEnv(env: NodeJS.ProcessEnv = process.env, opts: Loa
 export function applyListenEnv(config: WebConfig, env: NodeJS.ProcessEnv): void {
   delete env.HOST;
   delete env.PORT;
+  delete env.NITRO_UNIX_SOCKET; // a socket path would win over host / port
   env.NITRO_HOST = config.listen.host;
   env.NITRO_PORT = String(config.listen.port);
 }
 
 /**
  * config の file が誤りの時の待ち受け（bin を通さずに .output/server/index.mjs を起こした時の備え）。
- * env の HOST・PORT・NITRO_HOST・NITRO_PORT は読まず、127.0.0.1 の既定の port（3000）だけにする。守りが全要求を拒む。
+ * env の HOST・PORT・NITRO_HOST・NITRO_PORT・NITRO_UNIX_SOCKET は読まず、127.0.0.1 の既定の port（3000）だけにする。守りが全要求を拒む。
  */
 export function applyBrokenConfigListenEnv(env: NodeJS.ProcessEnv): void {
   delete env.HOST;
   delete env.PORT;
   delete env.NITRO_PORT;
+  delete env.NITRO_UNIX_SOCKET;
   env.NITRO_HOST = DEFAULT_LISTEN_HOST;
 }
 

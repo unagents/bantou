@@ -3,6 +3,8 @@
 // hands back the answer as it comes (a subscription is an SSE stream, so the body is not buffered).
 // The token never reaches the browser. Framework independent: fetch only; the route layer sends the stream.
 
+import { isCenterGraphqlErrors, statusText } from "./center-error.ts";
+import { clipBody, scrub } from "./mcp.ts";
 import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import { centerUrl } from "./events.ts";
@@ -141,11 +143,26 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
       try {
         res = await doFetch(url, { method: "POST", headers, body, signal: ac.signal, redirect: "manual" });
       } catch (e) {
-        opts.log?.warn(`graphql: ${redactUrl(url.href)} につながらない: ${e instanceof Error ? e.message : String(e)}`);
+        opts.log?.warn(scrub(`graphql: ${redactUrl(url.href)} につながらない: ${e instanceof Error ? e.message : String(e)}`, target.url, target.token));
         return jsonReply(502, "center につながらない");
       }
-      const out: Record<string, string> = {};
       const ct = res.headers.get("content-type");
+      const ctl = (ct ?? "").toLowerCase();
+      const isJson = ctl.includes("json");
+      const isSse = ctl.startsWith("text/event-stream");
+      // only the center's own answer passes: an error must be its `{ errors: [...] }` JSON, a success JSON or SSE.
+      // Anything else (a proxy's text or page) is replaced by the fixed sentence of the status; its head goes to the log.
+      const ok = res.status >= 200 && res.status < 300;
+      if (!ok || !(isJson || isSse)) {
+        const text = await res.text().catch(() => "");
+        if (!ok && isJson && isCenterGraphqlErrors(text)) {
+          const body = Readable.from([opts.redactor ? await opts.redactor.text(text) : text]);
+          return { status: res.status, headers: { "content-type": ct ?? "application/json" }, body, close: () => body.destroy() };
+        }
+        opts.log?.warn(scrub(`graphql: HTTP ${res.status} (${ct ?? "no content-type"}): ${clipBody(text)}`, target.url, target.token));
+        return jsonReply(ok ? 502 : res.status, statusText(ok ? 502 : res.status));
+      }
+      const out: Record<string, string> = {};
       if (ct) out["content-type"] = ct;
       if ((ct ?? "").startsWith("text/event-stream")) out["cache-control"] = "no-cache, no-transform";
       if (!res.body) return { status: res.status, headers: out, body: Readable.from([]), close: () => ac.abort() };

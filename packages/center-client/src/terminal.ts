@@ -3,6 +3,7 @@
 // only. The connection target comes from `selectTarget` (inject `getTarget`); URL and token are
 // never rebuilt here. Errors and logs carry neither the token nor the userinfo of a URL.
 
+import { centerRouteErrorMessage, statusText } from "./center-error.ts";
 import { centerUrl, reconnectDelayMs, streamOnce, type SseEvent } from "./events.ts";
 import { scrub } from "./mcp.ts";
 import { CenterUnreachableError, connectKind } from "./unreachable.ts";
@@ -172,7 +173,10 @@ export async function postSession(o: PostOptions): Promise<void> {
   }
   const text = scrub(await resp.text().catch(() => ""), o.target.url, tok);
   o.log?.warn(`terminal ${o.tail} [${o.session}]: HTTP ${resp.status}: ${clipBody(text)} (sent ${sent})`);
-  const reason = resp.status === 409 ? "セッションは動いていない" : [...text].slice(0, 200).join("");
+  // only the center's own `{ "error": "..." }` passes; a proxy's text or page gets the fixed sentence of the status
+  const own = centerRouteErrorMessage(text);
+  if (own === undefined) throw new TerminalError(statusText(resp.status), resp.status);
+  const reason = resp.status === 409 ? "セッションは動いていない" : [...own].slice(0, 200).join("");
   throw new TerminalError(`center が ${resp.status} を返した: ${reason}`, resp.status);
 }
 

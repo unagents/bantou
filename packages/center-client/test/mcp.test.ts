@@ -175,7 +175,7 @@ test("M:855 wrong or missing token is a readable 401", async () => {
   assert.equal(client.lastError(), undefined);
 });
 
-test("M:917 http error message has the status and body, no url, no secrets", async () => {
+test("M:917 http error message has the status (a body not in the JSON-RPC error shape stays out), no url, no secrets", async () => {
   const mock = await start();
   // a center that answers 404 with a body to every POST (no session ever exists)
   const { createServer } = await import("node:http");
@@ -190,7 +190,8 @@ test("M:917 http error message has the status and body, no url, no secrets", asy
     const client = new McpClient();
     await assert.rejects(client.callTool(url, "bearer-secret-zzz", "rc_list"), (e: Error) => {
       assert.ok(
-        e.message.includes("HTTP 404") && !e.message.includes("127.0.0.1") && e.message.includes("not found"),
+        // `{"error": ...}` is not the MCP route's error shape (JSON-RPC): only the fixed sentence of the status
+        e.message.includes("HTTP 404") && !e.message.includes("127.0.0.1") && e.message.includes("center が誤りを返した（404）") && !e.message.includes("not found"),
         e.message,
       );
       for (const secret of ["secret-q", "pw@", "bearer-secret-zzz"]) assert.ok(!e.message.includes(secret), `${secret} in ${e.message}`);

@@ -5,6 +5,7 @@
 //
 // Secrets: error text and log lines never carry the token or the userinfo of the URL (`redactUrl`, `scrub`).
 
+import { centerRpcErrorMessage, statusText } from "./center-error.ts";
 import { redactUrl } from "./normalize.ts";
 import { CenterUnreachableError, NO_TARGET, unreachable } from "./unreachable.ts";
 import { maskSecrets } from "./secrets.ts";
@@ -165,10 +166,13 @@ export function clipBody(body: string): string {
   return t === "" ? "(empty body)" : t;
 }
 
-/** First 200 chars of a body for an error message. (`snippet`) */
-function snippet(body: string): string {
-  const t = [...body].slice(0, 200).join("");
-  return t === "" ? "(empty body)" : t;
+/**
+ * The reason of a failed answer for an error message: the center's own JSON-RPC error text (first 200 chars), or the
+ * fixed sentence of the status when the body is not in that shape (a proxy's text or page; it goes to the log only).
+ */
+function centerReason(status: number, body: string): string {
+  const m = centerRpcErrorMessage(body);
+  return m === undefined ? statusText(status) : [...m].slice(0, 200).join("");
 }
 
 /** The center's 401, in our words (no address: the answer can go to a browser). */
@@ -337,7 +341,7 @@ export class McpClient {
     if (r.status === 401) throw new CenterMcpError(unauthorized(url, token));
     if (!ok) {
       throw new CenterMcpError(
-        scrub(`initialize が HTTP ${r.status} で失敗: ${snippet(r.body)}`, url, token),
+        scrub(`initialize が HTTP ${r.status} で失敗: ${centerReason(r.status, r.body)}`, url, token),
       );
     }
     let result: unknown;
@@ -359,7 +363,7 @@ export class McpClient {
     if (n.status < 200 || n.status >= 300) {
       this.warn(url, token, `center MCP notifications/initialized: HTTP ${n.status}: ${clipBody(n.body)}`);
       throw new CenterMcpError(
-        scrub(`initialized 通知が HTTP ${n.status} で失敗: ${snippet(n.body)}`, url, token),
+        scrub(`initialized 通知が HTTP ${n.status} で失敗: ${centerReason(n.status, n.body)}`, url, token),
       );
     }
     return session;
@@ -417,7 +421,7 @@ export class McpClient {
     }
     if (!ok) {
       throw new CenterMcpError(
-        scrub(`${method} が HTTP ${r.status} で失敗: ${snippet(r.body)}`, url, token),
+        scrub(`${method} が HTTP ${r.status} で失敗: ${centerReason(r.status, r.body)}`, url, token),
       );
     }
     try {

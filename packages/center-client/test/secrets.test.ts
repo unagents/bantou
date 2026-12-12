@@ -109,7 +109,7 @@ test("HTTP 500 body echo (initialize and tools/call) is clean in the error, last
     const log: string[] = [];
     const client = new McpClient({ logger: { info: (m) => log.push(m), warn: (m) => log.push(m) } });
     await assert.rejects(client.callTool(withPw(mock.url), TOK, "rc_list"), (e: Error) => {
-      assert.ok(e.message.includes("HTTP 500") && e.message.includes("oops"), e.message);
+      assert.ok(e.message.includes("HTTP 500") && e.message.includes("center が誤りを返した（500）") && !e.message.includes("oops"), e.message);
       clean(e.message, failing);
       return true;
     });
@@ -284,7 +284,7 @@ test("an initialized notification that fails with a body that echoes the secrets
   const log: string[] = [];
   const client = new McpClient({ logger: { info: (m) => log.push(m), warn: (m) => log.push(m) } });
   await assert.rejects(client.callTool(withPw(mock.url), TOK, "rc_list"), (e: Error) => {
-    assert.ok(e.message.includes("initialized 通知が HTTP 500") && e.message.includes("notify failed"), e.message);
+    assert.ok(e.message.includes("initialized 通知が HTTP 500") && !e.message.includes("notify failed"), e.message);
     clean(e.message, "error");
     return true;
   });

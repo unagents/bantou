@@ -3,6 +3,7 @@
 // pty (` <path> `, no Enter). Mirrors `packages/desktop/src-tauri/src/attachment.rs` for the byte
 // source (clipboard / upload). The file-path and file-dialog sources are desktop only (no fs here).
 
+import { centerRouteErrorMessage, statusText } from "./center-error.ts";
 import { redactUrl } from "./normalize.ts";
 import type { Target } from "./settings.ts";
 import { scrub } from "./mcp.ts";
@@ -62,17 +63,10 @@ export function loadBytes(name: string, data: Uint8Array): { name: string; data:
   return { name, data, kind };
 }
 
-/** The center's error text out of a response body (`{"error": "..."}`), else the clipped body. */
-export function errorReason(body: string): string {
-  let r: string | undefined;
-  try {
-    const v: unknown = JSON.parse(body);
-    const e = (v as { error?: unknown } | null)?.error;
-    if (typeof e === "string") r = e;
-  } catch {
-    // not JSON
-  }
-  return [...(r ?? clipBody(body))].slice(0, 200).join("");
+/** The center's error text out of a response body (`{"error": "..."}` only), else undefined (not the center's own). */
+export function errorReason(body: string): string | undefined {
+  const r = centerRouteErrorMessage(body);
+  return r === undefined ? undefined : [...r].slice(0, 200).join("");
 }
 
 export interface UploadOptions {
@@ -106,13 +100,21 @@ export async function upload(o: UploadOptions): Promise<Saved> {
     throw new TerminalError(new CenterUnreachableError(connectKind(e)).message);
   }
   const text = await resp.text().catch(() => "");
-  if (!resp.ok) throw new TerminalError(scrub(`center が ${resp.status} を返した: ${errorReason(text)}`, o.target.url, tok), resp.status);
+  if (!resp.ok) {
+    const reason = errorReason(text);
+    if (reason === undefined) {
+      // not the center's own answer (a proxy's text or page): its head goes to the log only
+      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text)}`, o.target.url, tok));
+      throw new TerminalError(statusText(resp.status), resp.status);
+    }
+    throw new TerminalError(scrub(`center が ${resp.status} を返した: ${reason}`, o.target.url, tok), resp.status);
+  }
   try {
     const v = JSON.parse(text) as Partial<Saved>;
     if (typeof v.path !== "string" || typeof v.bytes !== "number" || typeof v.type !== "string") throw new Error("shape");
     return { path: v.path, bytes: v.bytes, type: v.type };
-  } catch (e) {
-    throw new TerminalError(`center の応答が読めない: ${e instanceof Error ? e.message : String(e)}`);
+  } catch {
+    throw new TerminalError("center の応答が読めない");
   }
 }
 

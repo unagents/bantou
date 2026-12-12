@@ -346,7 +346,8 @@ test("A load_checks_clipboard_bytes_too", () => {
 
 test("A error_reason_takes_the_center_error_field", () => {
   assert.equal(errorReason('{"error":"未対応の型: text/plain"}'), "未対応の型: text/plain");
-  assert.equal(errorReason("plain\ntext"), "plain text");
+  assert.equal(errorReason("plain\ntext"), undefined);
+  assert.equal(errorReason('{"error":"x","detail":"y"}'), undefined);
 });
 
 // -- A: upload against the fake center -----------------------------------------------------
@@ -741,7 +742,7 @@ test("scrub: upload 5xx body and upload connect failure never carry the token or
   const args = { target: t, session: "m", data: PNG, kind: "image/png" };
   const bad = (e: Error) => ![token, "pw-SECRET", "u:pw"].some((s) => e.message.includes(s));
   await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`{"error":"boom ${leak}"}`, { status: 500 }) }), (e: Error) => e instanceof TerminalError && e.status === 500 && e.message.includes("***") && bad(e));
-  await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`plain ${leak}`, { status: 502 }) }), (e: Error) => e.message.includes("***") && bad(e));
+  await assert.rejects(uploadAttachment({ ...args, fetch: async () => new Response(`plain ${leak}`, { status: 502 }) }), (e: Error) => e.message === "center が誤りを返した（502）" && bad(e));
   await assert.rejects(uploadAttachment({ ...args, fetch: async () => Promise.reject(new TypeError(`fetch failed ${leak}`)) }), (e: Error) => e.message === "center とつながらない" && bad(e));
 });
 
@@ -758,7 +759,7 @@ test("scrub: input/resize connect failure (cause message) and 5xx body are scrub
   const t2 = cause(async () => Promise.reject(new TypeError(`fetch failed ${leak}`)));
   await assert.rejects(t2.input("m", "QQ=="), (e: Error) => e.message === "center とつながらない" && bad(e));
   const t3 = cause(async () => new Response(`boom ${leak}`, { status: 500 }));
-  await assert.rejects(t3.input("m", "QQ=="), (e: TerminalError) => e.status === 500 && e.message.includes("***") && bad(e));
+  await assert.rejects(t3.input("m", "QQ=="), (e: TerminalError) => e.status === 500 && e.message === "center が誤りを返した（500）" && bad(e));
   const all = logs.join("\n");
   assert.ok(logs.length >= 4);
   for (const s of [token, "pw-SECRET", "u:pw"]) assert.equal(all.includes(s), false, `${s} leaked in log: ${all}`);
