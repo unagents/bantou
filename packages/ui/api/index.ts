@@ -62,6 +62,8 @@ export {
   sessionAttachBytes,
   sessionAttachPaths,
   sessionAttachPick,
+  sessionAttachFiles,
+  attachesFileObjects,
   type AttachOutcome,
 } from "./attachment";
 export { errorText, logWebview } from "./log";

@@ -24,6 +24,8 @@ export interface Platform {
   openExternal(href: string): Promise<void>;
   /** Files dropped on the window: `position` is in physical pixels. */
   onFilesDropped(handler: (paths: string[], position: { x: number; y: number }) => void): Promise<UnlistenFn>;
+  /** Pick files with the browser's file input (empty on cancel). Web only: the desktop picks paths natively. */
+  pickFiles?(): Promise<File[]>;
   /** Write one line to the log file. */
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
   /** The window this code runs in: its label and an event listener scoped to it. */
@@ -42,8 +44,25 @@ const browserPlatform: Platform = {
   openExternal: async (href) => {
     window.open(href, "_blank", "noopener,noreferrer");
   },
-  // A dropped file has no path in a browser (attachments come from a file input, later).
+  // A dropped file has no path in a browser: the terminal pane takes the File objects from the DOM drop instead.
   onFilesDropped: async () => none,
+  pickFiles: () =>
+    new Promise<File[]>((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      input.accept = "image/png,image/jpeg,image/gif,image/webp";
+      input.style.display = "none";
+      input.dataset.testid = "attach-file-input";
+      const done = (files: File[]) => {
+        input.remove();
+        resolve(files);
+      };
+      input.addEventListener("change", () => done(Array.from(input.files ?? [])));
+      input.addEventListener("cancel", () => done([]));
+      document.body.appendChild(input);
+      input.click();
+    }),
   log: async (level, message) => console[level](message),
   currentWindow: () => ({ label: "web", listen: async () => none }),
 };

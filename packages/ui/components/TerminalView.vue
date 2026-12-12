@@ -8,6 +8,8 @@ import {
   sessionAttachBytes,
   sessionAttachPaths,
   sessionAttachPick,
+  sessionAttachFiles,
+  attachesFileObjects,
   sessionInput,
   sessionResize,
   type AttachOutcome,
@@ -155,6 +157,20 @@ function pick() {
   if (session && !locked()) void sendAttachment(session, 1, () => sessionAttachPick(session));
 }
 
+// A browser (web) gets dropped files as File objects on the pane, not as paths from the window.
+function onDomDragOver(ev: DragEvent) {
+  if (attachesFileObjects() && ev.dataTransfer?.types.includes("Files")) ev.preventDefault();
+}
+function onDomDrop(ev: DragEvent) {
+  if (!attachesFileObjects()) return;
+  const files = Array.from(ev.dataTransfer?.files ?? []);
+  const session = current;
+  if (files.length === 0) return;
+  ev.preventDefault();
+  if (!session || locked()) return;
+  void sendAttachment(session, files.length, () => sessionAttachFiles(session, files));
+}
+
 let unlistenDrop: (() => void) | null = null;
 
 // center accepts cols / rows as integers in 1..1000.
@@ -227,6 +243,8 @@ onMounted(async () => {
   term.loadAddon(fit);
   term.open(host.value!);
   host.value!.addEventListener("paste", onPaste, true);
+  host.value!.addEventListener("dragover", onDomDragOver);
+  host.value!.addEventListener("drop", onDomDrop);
   onFilesDropped(onDrop).then(
     (u) => (unlistenDrop = u),
     () => {}, // plain browser: no drag-drop events
@@ -280,6 +298,8 @@ watch(
 onBeforeUnmount(async () => {
   observer?.disconnect();
   host.value?.removeEventListener("paste", onPaste, true);
+  host.value?.removeEventListener("dragover", onDomDragOver);
+  host.value?.removeEventListener("drop", onDomDrop);
   unlistenDrop?.();
   if (fitFrame) cancelAnimationFrame(fitFrame);
   if (sizeTimer) clearTimeout(sizeTimer);

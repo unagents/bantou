@@ -34,12 +34,39 @@ export async function sessionAttachBytes(session: string, bytes: Uint8Array): Pr
   return out;
 }
 
+/** A browser shell (web) picks files with a file input and uploads their bytes; the desktop has neither. */
+type BrowserFiles = { pickFiles?: () => Promise<File[]> };
+const browserPick = () => (getPlatform() as BrowserFiles).pickFiles;
+
+/** Whether files come as File objects (web: file input, DOM drop) instead of paths. */
+export const attachesFileObjects = (): boolean => !!browserPick();
+
+/** Files the browser holds (picked or dropped): each image's bytes go to the backend's upload (`/api/sessions/:name/attachments`). */
+export async function sessionAttachFiles(session: string, files: File[]): Promise<AttachOutcome> {
+  const out: AttachOutcome = { saved: [], errors: [] };
+  for (const f of files) {
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    try {
+      const r = await getTransport().invoke<AttachOutcome>("session_attach_bytes", undefined, { headers: { "x-bantou-session": session }, body: bytes });
+      out.saved.push(...r.saved);
+      out.errors.push(...r.errors);
+    } catch (e) {
+      out.errors.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return out;
+}
+
 /** Dropped files (absolute paths from the drag-drop event). */
 export const sessionAttachPaths = (session: string, paths: string[]) =>
   getTransport().invoke<AttachOutcome>("session_attach_paths", { session, paths });
 
 /** File dialog (several files). Cancel returns empty lists. */
-export const sessionAttachPick = (session: string) => getTransport().invoke<AttachOutcome>("session_attach_pick", { session });
+export async function sessionAttachPick(session: string): Promise<AttachOutcome> {
+  const pick = browserPick();
+  if (pick) return sessionAttachFiles(session, await pick());
+  return getTransport().invoke<AttachOutcome>("session_attach_pick", { session });
+}
 
 /** Files dropped on the window: `position` is in physical pixels. */
 export const onFilesDropped = (handler: (paths: string[], position: { x: number; y: number }) => void) =>
