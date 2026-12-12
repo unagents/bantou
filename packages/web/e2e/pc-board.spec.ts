@@ -123,4 +123,30 @@ test.describe("PC width main screen", () => {
     await expect(page.getByTestId("approval-error")).toHaveCount(0);
     await expect(dialog.locator('[data-testid="approval-item"][data-id="ap-2"]').first().getByTestId("approval-status")).toContainText(/却下/);
   });
+  test("sleep asks first (background unknown), then sleeps; opening the sleeping session wakes it", async ({ page, stack }) => {
+    stack.center.tools.set("session_list", [{ name: "alpha", state: "connected" }, { name: "beta", state: "connected", backgroundKnown: false }]);
+    await page.goto("/s/alpha");
+    await page.locator('[data-testid="session-sleep"][data-name="beta"]').click();
+    await expect(page.getByTestId("sleep-confirm-continue")).toBeVisible();
+    await page.getByTestId("sleep-confirm-continue").click();
+    await expect.poll(() => stack.mutations.filter((m) => m.name === "sleepSession")).toEqual([{ name: "sleepSession", variables: { name: "beta", ack: true } }]);
+    await stack.pushSessionsEvent("updated", "beta");
+    await expect(page.locator('[data-testid="side-row"][data-name="beta"]').getByTestId("side-sleeping")).toBeVisible();
+    await page.locator('[data-testid="side-row"][data-name="beta"]').click();
+    await expect.poll(() => stack.mutations.filter((m) => m.name === "wakeSession")).toEqual([{ name: "wakeSession", variables: { name: "beta" } }]);
+  });
+
+  test("re-login: the session's 要再ログイン opens the dialog; the URL shows and the code is sent", async ({ page, stack }) => {
+    stack.center.tools.set("session_list", [{ name: "alpha", state: "running", auth: "login_required" }]);
+    await page.goto("/s/alpha");
+    await page.getByTestId("terminal-auth").first().click();
+    await expect(page.getByTestId("login-dialog")).toBeVisible();
+    await page.getByTestId("login-start").click();
+    await expect(page.getByTestId("login-url")).toHaveText("https://login.example.test/oauth?code=e2e");
+    await page.getByTestId("login-code").fill("abc123#xyz");
+    await page.getByTestId("login-send").click();
+    await expect.poll(() => stack.mutations.filter((m) => m.name === "submitSessionLoginCode")).toEqual([{ name: "submitSessionLoginCode", variables: { name: "alpha", code: "abc123#xyz" } }]);
+    await expect(page.getByTestId("login-dialog")).toBeHidden();
+    expect(stack.mutations.filter((m) => m.name === "startSessionLogin")).toEqual([{ name: "startSessionLogin", variables: { name: "alpha" } }]);
+  });
 });

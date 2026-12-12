@@ -109,7 +109,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         res.on("close", () => streams.set(session, (streams.get(session) ?? []).filter((r) => r !== res)));
       } else {
         conns.push(res);
-        kindOf.set(res, /sessionMessage/.test(q) ? "sessionMessage" : "sessionsChanged");
+        kindOf.set(res, /sessionMessage/.test(q) ? "sessionMessage" : /approvalsChanged/.test(q) ? "approvalsChanged" : /sessionsChanged/.test(q) ? "sessionsChanged" : "other");
       }
       return true;
     }
@@ -121,6 +121,21 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       if (!a) return json({ [name]: null }), true;
       Object.assign(a, name === "resolveApproval" ? { status: "approved", option: String(v.option) } : { status: "rejected" }, { resolvedAt: new Date().toISOString(), resolvedBy: { kind: "desktop", id: "web" } });
       return json({ [name]: a }), true;
+    }
+    const listed = () => (tool("session_list") ?? []) as { name: string; state: string; [k: string]: unknown }[];
+    const patch = (name: string, p: Record<string, unknown>) => center.tools.set("session_list", listed().map((x) => (x.name === name ? { ...x, ...p } : x)));
+    if (/sleepSession\(/.test(q)) {
+      patch(String(v.name), { sleeping: true });
+      return json({ sleepSession: { name: String(v.name), state: "stopped", accepted: true, sleeping: true, pending: false } }), true;
+    }
+    if (/wakeSession\(/.test(q)) {
+      patch(String(v.name), { sleeping: false });
+      return json({ wakeSession: sessionOf(listed().find((x) => x.name === v.name) ?? { name: String(v.name), state: "running" }) }), true;
+    }
+    if (/startSessionLogin\(/.test(q)) return json({ startSessionLogin: { name: String(v.name), loginUrl: "https://login.example.test/oauth?code=e2e" } }), true;
+    if (/submitSessionLoginCode\(/.test(q)) {
+      patch(String(v.name), { auth: "ok" });
+      return json({ submitSessionLoginCode: { name: String(v.name), ok: true, auth: "ok", error: null, reason: null } }), true;
     }
     if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
