@@ -45,8 +45,11 @@ const { attach, detach, status } = useTerminalStore();
 const host = ref<HTMLElement | null>(null);
 const error = ref<string | null>(null);
 const pane = ref<HTMLElement | null>(null);
-// Image attachments in flight (shown as a small progress note).
-const sending = ref(0);
+// Image attachments in flight, by the session they go to (shown as a small progress note).
+const sendingBySession = ref<Record<string, number>>({});
+const sending = computed(() => Object.values(sendingBySession.value).reduce((a, b) => a + b, 0));
+// Sessions other than the one shown that images are still going to (a pick started before the session was switched).
+const sendingElsewhere = computed(() => Object.keys(sendingBySession.value).filter((s) => s !== props.session && (sendingBySession.value[s] ?? 0) > 0));
 
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -104,20 +107,26 @@ function sendInput(session: string, bytes: Uint8Array) {
 
 // Runs one attachment request; the Rust side already typed the saved paths into the pty.
 async function sendAttachment(session: string, n: number, job: () => Promise<AttachOutcome>) {
-  sending.value += n;
+  sendingBySession.value = { ...sendingBySession.value, [session]: (sendingBySession.value[session] ?? 0) + n };
   try {
     const r = await job();
     if (r.errors.length > 0) {
       logWebview("warn", `attachment [${session}]: ${r.errors.join(" / ")}`);
-      error.value = r.errors.join(" / ");
+      // Shown on another session's pane (switched while it was sent): say which session it was for.
+      error.value = (session === current ? "" : `${session} への添付: `) + r.errors.join(" / ");
     } else if (r.saved.length > 0) {
       error.value = null;
     }
   } catch (e) {
     logWebview("warn", `attachment failed [${session}]: ${String(e)}`);
-    report(e);
+    if (session === current) report(e);
+    else error.value = `${session} への添付: ${String(e)}`;
   } finally {
-    sending.value -= n;
+    const left = (sendingBySession.value[session] ?? 0) - n;
+    const next = { ...sendingBySession.value };
+    if (left > 0) next[session] = left;
+    else delete next[session];
+    sendingBySession.value = next;
   }
 }
 
@@ -359,7 +368,7 @@ const link = computed(() => status[props.session]);
           @click="emit('relogin')"
         />
       </UTooltip>
-      <span v-if="sending > 0" class="text-cork-muted ml-auto truncate" data-testid="terminal-sending">画像を送信中… {{ sending }} 枚</span>
+      <span v-if="sending > 0" class="text-cork-muted ml-auto truncate" data-testid="terminal-sending">{{ sendingElsewhere.length > 0 ? `${sendingElsewhere.join("・")} へ` : "" }}画像を送信中… {{ sending }} 枚</span>
       <span v-if="error" class="text-cork-danger-text truncate" :class="{ 'ml-auto': sending === 0 }" data-testid="terminal-error">{{ error }}</span>
       <UButton
         icon="i-lucide-paperclip"

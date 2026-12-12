@@ -39,12 +39,34 @@ test("a pick closed without a cancel event leaves no sending note and can be pic
   await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByTestId("terminal-sending")).toHaveCount(0);
-  // The next pick clears the old input: one in the DOM, never piling up.
+  // The next pick has its own input; the earlier one stays for a "change" that may still come.
+  await page.getByTestId("terminal-attach").click();
+  await expect(page.getByTestId("attach-file-input")).toHaveCount(2);
+  const upload = page.waitForRequest((r) => r.url().includes("/attachments") && r.method() === "POST");
+  await page.getByTestId("attach-file-input").last().setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  await upload;
+  await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
+});
+
+test("a late change of the first pick still uploads its file after a second pick", async ({ page, stack }) => {
+  stack.setSessions(["alpha"]);
+  await page.goto("/s/alpha");
+  await expect(page.locator(".xterm").first()).toBeVisible();
+  const uploads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/attachments") && r.method() === "POST") uploads.push(r.url());
+  });
+  // First pick: its change is late (not fired yet) when the second pick starts.
   await page.getByTestId("terminal-attach").click();
   await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
-  const upload = page.waitForRequest((r) => r.url().includes("/attachments") && r.method() === "POST");
-  await page.getByTestId("attach-file-input").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
-  await upload;
+  await page.getByTestId("terminal-attach").click();
+  await expect(page.getByTestId("attach-file-input")).toHaveCount(2);
+  await page.getByTestId("attach-file-input").last().setInputFiles({ name: "second.png", mimeType: "image/png", buffer: png });
+  await expect.poll(() => uploads.length).toBe(1);
+  // The first pick's change arrives now: its file goes too, to the session it was started for.
+  await page.getByTestId("attach-file-input").first().setInputFiles({ name: "first.png", mimeType: "image/png", buffer: png });
+  await expect.poll(() => uploads.length).toBe(2);
+  expect(uploads.every((u) => u.includes("/sessions/alpha/"))).toBe(true);
   await expect(page.getByTestId("attach-file-input")).toHaveCount(0);
 });
 

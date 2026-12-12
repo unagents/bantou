@@ -33,9 +33,6 @@ export interface Platform {
 }
 
 const none: UnlistenFn = () => {};
-/** The hidden file input of the pick still open (a browser with no "cancel" event leaves it until the next pick). */
-let pickInput: HTMLInputElement | null = null;
-
 const browserPlatform: Platform = {
   // The web backend only connects to a center that runs elsewhere (design 5.5).
   centerSidecar: false,
@@ -50,9 +47,8 @@ const browserPlatform: Platform = {
   onFilesDropped: async () => none,
   pickFiles: () =>
     new Promise<File[]>((resolve) => {
-      // One hidden input at a time: a browser without the "cancel" event never says the picker was closed, so the
-      // previous input (if still here) is cleared when the next pick starts, not after a guess based on time.
-      pickInput?.dispatchEvent(new Event("bantou-drop"));
+      // Each pick keeps its own hidden input until its "change" or "cancel": a late "change" of an earlier pick still
+      // brings its files (to the session it was started for), even after another pick has begun.
       const input = document.createElement("input");
       input.type = "file";
       input.multiple = true;
@@ -64,15 +60,12 @@ const browserPlatform: Platform = {
         if (settled) return;
         settled = true;
         input.remove();
-        if (pickInput === input) pickInput = null;
         resolve(files);
       };
       // A chosen file is never dropped: "change" may come seconds after the picker closes (a phone fetching or
       // converting a photo), so nothing here ends the pick on focus or on a timer.
       input.addEventListener("change", () => done(Array.from(input.files ?? [])));
       input.addEventListener("cancel", () => done([]));
-      input.addEventListener("bantou-drop", () => done([]));
-      pickInput = input;
       document.body.appendChild(input);
       input.click();
     }),

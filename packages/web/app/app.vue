@@ -8,7 +8,11 @@ const { messages } = useMessageDrawer();
 const wide = useMediaQuery("(min-width: 1024px)");
 const route = useRoute();
 const select = computed(() => (route.name === "s-name" ? String(route.params.name ?? "") : null));
-const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(name)}`, { replace: true });
+// Only the board (PC width) replaces the URL; on the phone a session page is a step of its own, so the browser's back
+// returns to the list (as from a list row).
+const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(name)}`, { replace: wide.value });
+// The board stands for `/` and `/s/<name>` only; any other URL is left to Nuxt's pages (a 404 when none matches).
+const boardRoute = computed(() => route.path === "/" || route.name === "s-name");
 </script>
 
 <template>
@@ -16,7 +20,7 @@ const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(nam
     <!-- the drawer is a column beside the page: opened, the page narrows (below WebHeader, h-12) -->
     <div class="flex">
       <div class="min-w-0 flex-1">
-        <WebBoard v-if="wide" :select="select" />
+        <WebBoard v-if="wide && boardRoute" :select="select" />
         <NuxtPage v-else />
       </div>
       <MessageDrawer class="sticky top-12 h-[calc(100vh-3rem)] self-start" :messages="messages" @select="goSession" />
