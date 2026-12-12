@@ -5,8 +5,11 @@
 # root で流す（既定）: run-user の作成・linger・nginx の server block と鍵の file を作り、
 #   run-user として npm install・config・systemd の user unit・起動・確かめをする。
 # --user-only: root の段を全部飛ばし、今の user で run-user の段（install・config・手で起動して確かめ・止める）だけを流す（試し用）。
-set -euo pipefail
+set -Eeuo pipefail
 umask 077
+# 本体は main に入れ、最後の行で呼ぶ（curl | bash が途中で切れても、届いた所までを流さない）
+main() {
+trap 'echo "setup: 止めた: line $LINENO" >&2' ERR
 
 WEB_VERSION="0.1.93"
 RUN_USER="bantou-web"
@@ -19,11 +22,17 @@ BASE=""                   # --user-only の時の置き場（既定 ./bantou-web
 NGINX_CONF_DIR="/etc/nginx"
 NODE_VERSION="22.24.0"    # system の node が 22 未満の時に run-user の HOME へ入れる公式 build（nodejs.org の linux-x64）
 CF_VERSION="2026.12.0"    # cloudflared の公式 release の .deb（amd64）。sha256 は release の notes の値
+NODE_SHA256="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"  # node-v$NODE_VERSION-linux-x64.tar.xz（SHASUMS256.txt の値を固定）
 CF_DEB_SHA256="463f9762f77350d19cccfa2e8a518f7d69465af9532ef68427c6d1f740c5417d"
 TUNNEL=1                  # --no-tunnel で cloudflared の段を飛ばす
+RESET_TUNNEL_TOKEN=0      # --reset-tunnel-token: 保存した tunnel の token を聞き直して置き換える
+RESET_CENTER_TOKEN=0      # --reset-center-token: config の center.token を保たず取り直す（--token-stdin なら聞き直す）
+CF_DL=""
 
-die() { echo "setup: 止めた: $*" >&2; exit 1; }
+die() { trap - ERR; echo "setup: 止めた: $*" >&2; exit 1; }
 say() { echo "setup: $*"; }
+# 出力は成功の時だけ捨てる。失敗の時は出してから止める
+quiet() { local out rc=0; out="$("$@" 2>&1)" || rc=$?; [ "$rc" -eq 0 ] || { printf '%s\n' "$out" >&2; die "失敗（rc=$rc）: $*"; }; }
 
 usage() {
   cat <<'U'
@@ -31,6 +40,7 @@ setup-root.sh --team <team> --aud <aud-tag> --email <email> [--email <email>...]
               --center-url <http://<center-host>:<port>> --hostname <公開の hostname>
               [--run-user bantou-web] [--port 8787] [--relay-source 127.0.0.1]
               [--token-stdin] [--no-tunnel] [--user-only [--base <dir>]]
+              [--reset-tunnel-token] [--reset-center-token]
 秘密（center の token・tunnel の token）は /dev/tty から読む（引数にしない）。
 U
 }
@@ -48,6 +58,8 @@ while [ $# -gt 0 ]; do
     --token-stdin) TOKEN_MODE="stdin"; shift ;;
     --tunnel) TUNNEL=1; shift ;;
     --no-tunnel) TUNNEL=0; shift ;;
+    --reset-tunnel-token) RESET_TUNNEL_TOKEN=1; shift ;;
+    --reset-center-token) RESET_CENTER_TOKEN=1; shift ;;
     --user-only) USER_ONLY=1; shift ;;
     --base) BASE="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
@@ -71,13 +83,16 @@ CENTER_BASE="${CENTER_URL%/}"; CENTER_BASE="${CENTER_BASE%/mcp}"
 CENTER_MCP="$CENTER_BASE/mcp"
 
 command -v curl >/dev/null || die "curl が無い"
+command -v openssl >/dev/null || die "openssl が無い"
 
 # 秘密を /dev/tty から読む（curl ... | sudo bash では stdin が script なので）
 read_secret() { # $1=案内 → 標準出力に値
   local v=""
-  [ -r /dev/tty ] || die "/dev/tty が無い（端末から流す）"
-  printf 'setup: %s（表示しない。貼って Enter）: ' "$1" >/dev/tty
-  IFS= read -r -s v </dev/tty || true; printf '\n' >/dev/tty
+  # [ -r /dev/tty ] は端末の無い時（ssh -T など）も通るので、実際に開けるかで見る
+  { exec 3<>/dev/tty; } 2>/dev/null || die "端末が要る（秘密を端末から読む）。ssh -t で入り直して流す"
+  printf 'setup: %s（表示しない。貼って Enter）: ' "$1" >&3
+  IFS= read -r -s v <&3 || true; printf '\n' >&3
+  exec 3<&-
   printf '%s' "$v"
 }
 
@@ -93,14 +108,14 @@ else
   command -v systemctl >/dev/null && command -v loginctl >/dev/null || die "systemd が要る"
   # 1) run-user（人の login 用でない。HOME 750）
   if ! id "$RUN_USER" >/dev/null 2>&1; then
-    useradd --system --create-home --shell /usr/sbin/nologin "$RUN_USER"
+    quiet useradd --system --create-home --shell /usr/sbin/nologin "$RUN_USER"
     say "run-user を作った"
   fi
   HOME_DIR="$(getent passwd "$RUN_USER" | cut -d: -f6)"
   [ -d "$HOME_DIR" ] || install -d -o "$RUN_USER" -g "$RUN_USER" "$HOME_DIR"
   chmod 750 "$HOME_DIR"
   # 2) linger
-  loginctl enable-linger "$RUN_USER"
+  quiet loginctl enable-linger "$RUN_USER"
   RUN_UID="$(id -u "$RUN_USER")"
   for _ in $(seq 1 50); do [ -S "/run/user/$RUN_UID/bus" ] && break; sleep 0.2; done
   [ -S "/run/user/$RUN_UID/bus" ] || die "run-user の user manager が起きない（linger の後に /run/user/$RUN_UID/bus が無い）"
@@ -129,10 +144,11 @@ else
     as_run rm -rf "$DL"; as_run mkdir -p "$DL"
     as_run curl -fsSL --max-time 300 -o "$DL/$NODE_NAME.tar.xz" "https://nodejs.org/dist/v$NODE_VERSION/$NODE_NAME.tar.xz" || die "node の download に失敗"
     as_run curl -fsSL --max-time 60 -o "$DL/SHASUMS256.txt" "https://nodejs.org/dist/v$NODE_VERSION/SHASUMS256.txt" || die "SHASUMS256.txt の download に失敗"
+    [ "$(sha256sum "$DL/$NODE_NAME.tar.xz" | awk '{print $1}')" = "$NODE_SHA256" ] || die "node の tar.xz が script に固定した sha256 と合わない"
     want="$(awk -v f="$NODE_NAME.tar.xz" '$2==f{print $1}' "$DL/SHASUMS256.txt")"
     got="$(sha256sum "$DL/$NODE_NAME.tar.xz" | awk '{print $1}')"
     [ -n "$want" ] && [ "$want" = "$got" ] || die "node の tar.xz が SHASUMS256.txt と合わない"
-    say "node: sha256 を SHASUMS256.txt で照合した（OK）"
+    say "node: sha256 を固定値と SHASUMS256.txt で照合した（OK）"
     as_run rm -rf "$NODE_HOME/$NODE_NAME"
     as_run tar -xJf "$DL/$NODE_NAME.tar.xz" -C "$NODE_HOME"
     as_run rm -rf "$DL"
@@ -147,7 +163,7 @@ as_run mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
 as_run chmod 700 "$CONFIG_DIR"
 cur="$(as_run "$NODE_BIN" "$BIN" --version 2>/dev/null || true)"
 if [ "$cur" != "$WEB_VERSION" ] && [ "$cur" != "bantou-web $WEB_VERSION" ]; then
-  NPM install --no-fund --no-audit --prefix "$INSTALL_DIR" "bantou-web@$WEB_VERSION" >/dev/null
+  quiet NPM install --no-fund --no-audit --prefix "$INSTALL_DIR" "bantou-web@$WEB_VERSION"
 fi
 say "bantou-web: $(as_run "$NODE_BIN" "$BIN" --version)"
 
@@ -155,24 +171,26 @@ say "bantou-web: $(as_run "$NODE_BIN" "$BIN" --version)"
 # proxyKey は既存の config に在れば保つ（冪等。nginx 側と食い違わせない）
 if [ "$(as_run test -f "$CONFIG" && echo y || echo n)" = y ]; then
   PROXY_KEY="$(as_run "$NODE_BIN" -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(c.guard&&c.guard.proxyKey||"")' "$CONFIG")"
-  OLD_TOKEN_SET="$(as_run "$NODE_BIN" -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(c.center&&typeof c.center.token==="string"&&c.center.token.length>=12?"y":"n")' "$CONFIG")"
+  [ "$RESET_CENTER_TOKEN" -eq 1 ] && OLD_TOKEN_SET=n || OLD_TOKEN_SET="$(as_run "$NODE_BIN" -e 'const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.stdout.write(c.center&&typeof c.center.token==="string"&&c.center.token.length>=12?"y":"n")' "$CONFIG")"
 else
   PROXY_KEY=""; OLD_TOKEN_SET=n
 fi
-[ -n "$PROXY_KEY" ] || PROXY_KEY="$("$NODE_BIN" -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')"
+# root の段では run-user の書ける node を使わない（乱数は openssl）
+[ -n "$PROXY_KEY" ] || PROXY_KEY="$(openssl rand -hex 32)"
+[[ "$PROXY_KEY" =~ ^[0-9a-f]{64}$ ]] || die "proxyKey を作れない（openssl rand）"
 
 TOKEN=""
 if [ "$OLD_TOKEN_SET" = y ]; then
   say "center.token は既存の config の物を保つ"
 elif [ "$TOKEN_MODE" = stdin ]; then
-  TOKEN="$(read_secret "center の desktop の種類の token")"
+  TOKEN="$(read_secret "center の desktop の種類の token")" || exit 1
   [ "${#TOKEN}" -ge 12 ] || die "token が 12 文字未満"
 else
   # center の POST /auth/key（packages/center/src/client-keys.ts KEY_PATH。kind=desktop）。この host が center の keyRanges の内に要る
   resp="$(curl -sS --max-time 10 -X POST -H 'content-type: application/json' --data '{"kind":"desktop"}' -w '\n%{http_code}' "$CENTER_BASE/auth/key" 2>/dev/null || true)"
   code="${resp##*$'\n'}"; body="${resp%$'\n'*}"
   case "$code" in
-    200) TOKEN="$(printf '%s' "$body" | "$NODE_BIN" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(j.kind!=="desktop")process.exit(3);process.stdout.write(j.key)})')" || die "center の応答が desktop の鍵でない" ;;
+    200) TOKEN="$(printf '%s' "$body" | as_run "$NODE_BIN" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const j=JSON.parse(s);if(j.kind!=="desktop")process.exit(3);process.stdout.write(j.key)})')" || die "center の応答が desktop の鍵でない" ;;
     403) die "center が鍵を渡さない: この host の address が center の keyRanges（鍵を渡す IP の範囲）か Host の許可の外。center の側で範囲を足して流し直すか、同じ 1 行に --token-stdin を足して流し直し、聞かれたら center の desktop の token を貼る" ;;
     000|"") die "center に届かない（--center-url と、center の bind・port・firewall を確かめる）" ;;
     *) die "center が鍵の要求に $code を返した" ;;
@@ -225,9 +243,31 @@ fi
 # ---- 6) nginx（root） ----
 KEY_FILE="$NGINX_CONF_DIR/bantou-proxy-key.conf"
 NGX_GROUP="$(ps -o group= -C nginx 2>/dev/null | sort -u | grep -v '^root$' | head -1 || true)"; NGX_GROUP="${NGX_GROUP:-www-data}"
+# 既存の :80 の答えを控える（Host が IP の要求と、既存の site の server_name 宛て）。書いた後に同じか比べる
+ngx_names() { nginx -T 2>/dev/null | awk '$1=="server_name"{for(i=2;i<=NF;i++){n=$i;sub(/;$/,"",n);print n}}' | grep -E '^[A-Za-z0-9][A-Za-z0-9.-]*$' | grep -vxF "$HOSTNAME_PUB" | sort -u | head -20 || true; }
+ngx_probe() { # 標準出力に「Host 状態」の行
+  local h
+  for h in 127.0.0.1 $NGX_NAMES; do
+    printf '%s %s\n' "$h" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 -H "Host: $h" http://127.0.0.1:80/ || true)"
+  done
+}
+NGX_NAMES="$(ngx_names | tr '\n' ' ')"
+NGX_BEFORE="$(ngx_probe)"
+# 既存に listen 80 の default_server が無いと、:80 の既定は読み込みの順で最初の server になる。
+# 新しい block は既存より後ろに読まれる名前（zz-）にして、既定を奪わない
+if nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*listen[[:space:]]+([^;]*:)?80([[:space:]][^;]*)?[[:space:]]default_server'; then
+  say "nginx: 既存に :80 の default_server が在る（既定はそのまま）"
+else
+  say "nginx: 既存に :80 の default_server が無い。新しい block は既存より後ろに読まれる名前で置く"
+fi
+if [ -d "$NGINX_CONF_DIR/sites-available" ] && [ -d "$NGINX_CONF_DIR/sites-enabled" ]; then
+  SITE="$NGINX_CONF_DIR/sites-available/zz-bantou-web"; LINK="$NGINX_CONF_DIR/sites-enabled/zz-bantou-web"
+else
+  SITE="$NGINX_CONF_DIR/conf.d/zz-bantou-web.conf"; LINK=""
+fi
 ( umask 027; printf 'proxy_set_header X-Bantou-Proxy-Key "%s";\n' "$PROXY_KEY" >"$KEY_FILE.new" )
 chown "root:$NGX_GROUP" "$KEY_FILE.new"; chmod 640 "$KEY_FILE.new"; mv "$KEY_FILE.new" "$KEY_FILE"
-if [ -d "$NGINX_CONF_DIR/sites-available" ]; then SITE="$NGINX_CONF_DIR/sites-available/bantou-web"; LINK="$NGINX_CONF_DIR/sites-enabled/bantou-web"; else SITE="$NGINX_CONF_DIR/conf.d/bantou-web.conf"; LINK=""; fi
+# 画面（/、/s/<name> など）も /api/ も全部 backend へ中継する（web-install.md 6 章）
 cat >"$SITE.new" <<NGX
 # bantou-web（setup-root.sh が書く。docs/ops/web-install.md 6 章）
 map \$http_upgrade \$bantou_connection_upgrade { default upgrade; '' ''; }
@@ -237,7 +277,7 @@ server {
     allow $RELAY_SRC;
     deny  all;
     client_max_body_size 21m;
-    location /api/ {
+    location / {
         proxy_pass         http://127.0.0.1:$PORT;
         proxy_http_version 1.1;
         proxy_set_header   Connection \$bantou_connection_upgrade;
@@ -254,13 +294,34 @@ server {
 NGX
 chmod 644 "$SITE.new"
 [ -f "$SITE" ] && cp -p "$SITE" "$SITE.bak"
+# 旧い名前（zz- なし）の block が在れば外す（同じ server_name が 2 つにならない様に）
+# 外した物は include されない所（sites-available の隠し名・.conf でない名前）へ退ける
+OLD_SITE="" OLD_OFF=""
+if [ -L "$NGINX_CONF_DIR/sites-enabled/bantou-web" ] || [ -e "$NGINX_CONF_DIR/sites-enabled/bantou-web" ]; then
+  OLD_SITE="$NGINX_CONF_DIR/sites-enabled/bantou-web"; OLD_OFF="$NGINX_CONF_DIR/sites-available/.bantou-web.enabled.off"
+elif [ -e "$NGINX_CONF_DIR/conf.d/bantou-web.conf" ]; then
+  OLD_SITE="$NGINX_CONF_DIR/conf.d/bantou-web.conf"; OLD_OFF="$OLD_SITE.off"
+fi
+[ -n "$OLD_SITE" ] && mv "$OLD_SITE" "$OLD_OFF"
+ngx_undo() {
+  if [ -f "$SITE.bak" ]; then mv "$SITE.bak" "$SITE"; else rm -f "$SITE"; [ -n "$LINK" ] && rm -f "$LINK"; fi
+  [ -n "$OLD_SITE" ] && mv "$OLD_OFF" "$OLD_SITE"
+  return 0
+}
 mv "$SITE.new" "$SITE"
 [ -n "$LINK" ] && ln -sfn "$SITE" "$LINK"
-if nginx -t >/dev/null 2>&1; then systemctl reload nginx; say "nginx: server block を入れて reload した"; else
-  nginx -t || true
-  if [ -f "$SITE.bak" ]; then mv "$SITE.bak" "$SITE"; else rm -f "$SITE"; [ -n "$LINK" ] && rm -f "$LINK"; fi
-  die "nginx -t が通らない（戻した）"
+NGX_T="$(nginx -t 2>&1)" || { printf '%s\n' "$NGX_T" >&2; ngx_undo; die "nginx -t が通らない（戻した）"; }
+quiet systemctl reload nginx
+sleep 2
+NGX_AFTER="$(ngx_probe)"
+if [ "$NGX_BEFORE" != "$NGX_AFTER" ]; then
+  printf 'setup: 前: %s\nsetup: 後: %s\n' "$NGX_BEFORE" "$NGX_AFTER" >&2
+  ngx_undo; nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
+  die "既存の :80 の答えが変わった（戻した）。既存の site に listen 80 default_server を足すなどしてから流し直す"
 fi
+[ -n "$OLD_SITE" ] && rm -f "$OLD_OFF"
+rm -f "$SITE.bak"
+say "nginx: server block を入れて reload した（既存の :80 の答えは不変: $(printf '%s' "$NGX_AFTER" | tr '\n' ',')）"
 
 # ---- 7) cloudflared（--tunnel。既定で有効）。token は /dev/tty から読み、root だけが読める file（600）に置く ----
 TUNNEL_STATE="飛ばした（--no-tunnel）"
@@ -270,15 +331,16 @@ if [ "$TUNNEL" -eq 1 ]; then
   if [ "$cur_cf" != "$CF_VERSION" ]; then
     [ "$(dpkg --print-architecture 2>/dev/null)" = amd64 ] || die "cloudflared の .deb の段は amd64 だけ"
     CF_DL="$(mktemp -d /root/.cloudflared-dl.XXXXXX)"
+    trap 'rm -rf "$CF_DL"' EXIT
     curl -fsSL --max-time 300 -o "$CF_DL/cloudflared.deb" "https://github.com/cloudflare/cloudflared/releases/download/$CF_VERSION/cloudflared-linux-amd64.deb" || { rm -rf "$CF_DL"; die "cloudflared の download に失敗"; }
     echo "$CF_DEB_SHA256  $CF_DL/cloudflared.deb" | sha256sum -c --status || { rm -rf "$CF_DL"; die "cloudflared の .deb の sha256 が合わない"; }
     say "cloudflared: .deb の sha256 を照合した（OK）"
-    dpkg -i "$CF_DL/cloudflared.deb" >/dev/null; rm -rf "$CF_DL"
+    quiet dpkg -i "$CF_DL/cloudflared.deb"; rm -rf "$CF_DL"; CF_DL=""; trap - EXIT
   fi
   cloudflared tunnel run --help 2>&1 | grep -q -- '--token-file' || die "この cloudflared は --token-file を持たない"
   install -d -m 700 -o root -g root "$CF_DIR"
-  if [ ! -s "$CF_TOKEN_FILE" ]; then
-    T="$(read_secret "Cloudflare の tunnel の token（画面の Install connector の token）")"
+  if [ ! -s "$CF_TOKEN_FILE" ] || [ "$RESET_TUNNEL_TOKEN" -eq 1 ]; then
+    T="$(read_secret "Cloudflare の tunnel の token（画面の Install connector の token）")" || exit 1
     [ "${#T}" -ge 20 ] || die "tunnel の token が短すぎる"
     ( umask 077; printf '%s' "$T" >"$CF_TOKEN_FILE.new" ); unset T
     chown root:root "$CF_TOKEN_FILE.new"; chmod 600 "$CF_TOKEN_FILE.new"; mv "$CF_TOKEN_FILE.new" "$CF_TOKEN_FILE"
@@ -303,7 +365,8 @@ WantedBy=multi-user.target
 UNIT
   chmod 644 "$CF_UNIT.new"; mv "$CF_UNIT.new" "$CF_UNIT"
   systemctl daemon-reload
-  systemctl enable cloudflared-bantou-web >/dev/null 2>&1
+  quiet systemctl enable cloudflared-bantou-web
+  CF_SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
   systemctl restart cloudflared-bantou-web
   TUNNEL_STATE="cloudflared-bantou-web を起動した"
 fi
@@ -328,14 +391,19 @@ WantedBy=default.target
 UNIT
 if ! as_run systemctl --user is-active -q bantou-web 2>/dev/null && ss -tln "sport = :$PORT" | grep -q LISTEN; then die "port $PORT が他で使用中（--port で空きを選ぶ）"; fi
 as_run systemctl --user daemon-reload
-as_run systemctl --user enable bantou-web >/dev/null 2>&1
+quiet as_run systemctl --user enable bantou-web
 as_run systemctl --user restart bantou-web
 wait_listen || { as_run journalctl --user -u bantou-web -n 30 --no-pager >&2 || true; die "bantou-web が待ち受けない"; }
 say "Linger: $(loginctl show-user "$RUN_USER" -p Linger --value)"
 rc=0; check || rc=1
+# nginx 経由の / が backend から返るか（nginx が共有鍵を付け、JWT が無いので backend の 401 jwt_missing が正しい）
+h="$(curl -s -w '\n%{http_code}' --max-time 10 -H "Host: $HOSTNAME_PUB" "http://127.0.0.1:80/" || true)"
+case "$h" in *jwt_missing*) say "確かめ OK: nginx 経由の / が backend に届く（${h##*$'\n'} jwt_missing）" ;; *) say "確かめ NG: nginx 経由の / が backend の答えでない（${h##*$'\n'}）"; rc=1 ;; esac
 if [ "$TUNNEL" -eq 1 ]; then
-  ok_cf=n; for _ in $(seq 1 30); do journalctl -u cloudflared-bantou-web -n 50 --no-pager 2>/dev/null | grep -q 'Registered tunnel connection' && { ok_cf=y; break; }; sleep 1; done
+  ok_cf=n; for _ in $(seq 1 30); do journalctl -u cloudflared-bantou-web --since "$CF_SINCE" --no-pager 2>/dev/null | grep -q 'Registered tunnel connection' && { ok_cf=y; break; }; sleep 1; done
   [ "$ok_cf" = y ] && say "確かめ OK: tunnel が Cloudflare に繋がった" || { say "確かめ NG: tunnel が繋がらない（journalctl -u cloudflared-bantou-web を見る）"; rc=1; }
 else say "tunnel: $TUNNEL_STATE"; fi
 say "利用者が残りする事（1 つ）: ブラウザで https://$HOSTNAME_PUB/ を開き、Access の login → /api/me が email を返す事を見る（web-install.md 8 章）"
 exit $rc
+}
+main "$@"

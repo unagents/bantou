@@ -274,7 +274,8 @@ server {
 
     client_max_body_size 21m;                    # 添付 20 MB（既定は 1 MB で 413 になる）
 
-    location /api/ {
+    # 画面（/、/s/<name> など）と /api/* を全部 backend へ中継する（backend が画面も配る）
+    location / {
         proxy_pass         http://127.0.0.1:<web-port>;
         proxy_http_version 1.1;
         proxy_set_header   Connection $connection_upgrade;
@@ -292,8 +293,6 @@ server {
 
         # Cf-Access-Jwt-Assertion は上書き・削除しない（そのまま backend へ渡す）
     }
-
-    # 画面（SPA）が入った版で、ここに location / を足す。現状の backend は /api/* だけを返す
 }
 ```
 
@@ -310,7 +309,8 @@ server {
 | `Host` | `proxy_set_header Host $host` | 変更系の `Origin` 検査が `Host` と比べる |
 
 - **access log の format に header の値（`$http_cf_access_jwt_assertion`・`$http_x_bantou_proxy_key` など `$http_*`）を入れない**。JWT と共有鍵がログに残る。
-- 他の vhost と同居する時は、`default_server` に Host の合わない要求が行って、他の app に届かないか確認する。
+- 他の vhost と同居する時は、`default_server` に Host の合わない要求が行って、他の app に届かないか確認する。既存の site が `listen 80 default_server` を明示していないと、`:80` の既定は読み込みの順で最初の server block になる。この block を既存より前に読まれる file 名で置くと、IP 宛てや知らない Host の要求がこの block の `deny` で 403 になる（既存の答えが変わる）。既存より後ろに読まれる名前（例 `zz-bantou-web`）で置き、前後で IP 宛てと既存の server_name 宛ての status が変わらない事を確かめる。
+- 確かめ: 中継元から `Host: <web-hostname>` で `/` を要求し、backend の答え（JWT 無しなら `401 jwt_missing`）が返る事（nginx の既定の頁や 404 でない事）。
 - `nginx -t` が通ってから reload する。設置の前後で、既存の URL の応答が変わらない事を確かめる（8 章 5）。
 
 ## 7. 前段（認証・中継）で要る登録（種類だけ。値は書かない）
