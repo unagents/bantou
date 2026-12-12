@@ -114,6 +114,38 @@ test.describe("session bar", () => {
     await expect(page.getByTestId("session-remote")).toHaveCount(0);
     expect(await page.content()).not.toContain(TOKEN);
   });
+
+  test("the dialog's close button closes it", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    stack.center.tools.set("remote_list", [{ remote_id: "r-close", owners: [], server: "srv-1", session: "alpha", state: "running", createdAt: "2026-11-20T00:00:00Z" }]);
+    await page.goto("/s/alpha");
+    await page.getByTestId("session-bar").getByTestId("session-remote-open").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByTestId("session-remote")).toHaveCount(1);
+    await dialog.getByRole("button", { name: /close|閉じる/i }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test("the bar shows the context usage in detail and the instructions mark", async ({ page, stack }) => {
+    stack.center.tools.set("session_list", [
+      { name: "alpha", state: "running", instructions: true, contextUsage: { usedTokens: 84000, windowTokens: 200000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" } },
+    ]);
+    await page.goto("/s/alpha");
+    const bar = page.getByTestId("session-bar");
+    await expect(bar.getByTestId("context-usage")).toHaveText("ctx 42% 84k/200k");
+    await expect(bar.getByTestId("context-usage")).toHaveAttribute("title", "コンテキスト使用量（2026-11-03T10:00:00.000Z 時点）");
+    await expect(bar.getByTestId("session-instructions-mark")).toHaveCount(1);
+    await expect(bar.getByTestId("session-unreachable")).toHaveCount(0);
+  });
+
+  test("the bar marks a center it cannot reach", async ({ page, stack }) => {
+    stack.setSessions([]);
+    stack.center.tools.set("sessions_unreachable", "center down" as never);
+    await page.goto("/s/alpha");
+    const bar = page.getByTestId("session-bar");
+    await expect(bar.getByTestId("session-unreachable")).toHaveText("つながらない");
+    await expect(bar.getByTestId("session-instructions-mark")).toHaveCount(0);
+  });
 });
 
 test.describe("server / cap tab", () => {
