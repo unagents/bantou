@@ -1,0 +1,164 @@
+<script setup lang="ts">
+// Phone screen, level 2: one session's terminal (design 7.1). On top: back + the session bar (name, ctx, marks, remote);
+// under it the session's tools (changes, settings, sleep, re-login), each opening a full-screen dialog. The terminal
+// is the shared TerminalView (attach comes with it). The parts are the PC width's own; only the layout differs.
+// At PC width the URL opens the main screen with this session picked.
+// Mounted only below the PC width (pages/s/[name].vue), so its board never runs beside MainBoard's.
+const props = defineProps<{ name: string }>();
+const name = computed(() => props.name);
+// The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
+useSessionRefresh();
+const board = useBoard();
+const { centerList } = board;
+const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep } =
+  useSessionBoard(board, { pick: () => ({ only: name.value }) });
+// Opening the page picks the session (a sleeping one is woken, as on the PC width).
+watch(
+  () => [name.value, centerList.value.sessions.some((s) => s.name === name.value)] as const,
+  ([n, known]) => {
+    if (n && known) openSession(n);
+  },
+  { immediate: true },
+);
+// The session is not on the center's list: only said once the list was read from a reachable center (not while
+// loading, nor while the center cannot be asked). The terminal is then not attached.
+const missing = computed(() => centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === name.value));
+const row = computed(() => centerList.value.sessions.find((x) => x.name === name.value));
+const group = computed(() => (selectedGroup.value?.name === name.value ? selectedGroup.value : null));
+const inputLocked = computed(() => row.value?.inputLocked === true);
+const startupWait = computed(() => startupWaiting(row.value));
+const unusable = computed(() => agentUnusable(row.value));
+const agentText = computed(() => agentMarkText(row.value));
+const tip = computed(() => (row.value ? agentTip(row.value) : ""));
+const auth = computed(() => row.value?.auth ?? null);
+const loginNeeded = computed(() => auth.value === "login_required" || auth.value === "keychain_locked");
+
+const changesOpen = ref(false);
+const changes = useSessionChanges(() => name.value);
+
+// Sleeping a session whose background work cannot be counted needs the user's go-ahead (as on the PC width).
+const sleepAsk = ref<{ message: string; proceed: () => void } | null>(null);
+const sleepAskOpen = computed({ get: () => sleepAsk.value !== null, set: (v) => { if (!v) sleepAsk.value = null; } });
+const sleepState = computed(() => (group.value ? sleepButtonState(group.value) : { disabled: true, title: undefined }));
+function clickSleepHere() {
+  if (group.value) clickSleep(group.value, sleep, (_n, message, proceed) => (sleepAsk.value = { message, proceed }));
+}
+function confirmSleep() {
+  const a = sleepAsk.value;
+  sleepAsk.value = null;
+  a?.proceed();
+}
+// A rename moves the page to the new name.
+function renamed(from: string, to: string) {
+  onSessionRenamed(from, to);
+  if (from === name.value) void navigateTo(`/s/${encodeURIComponent(to)}`, { replace: true });
+}
+</script>
+
+<template>
+  <div class="bg-default text-default flex h-dvh flex-col overflow-hidden" data-testid="phone-session-page">
+    <div class="border-cork-border flex shrink-0 items-stretch border-b" data-testid="phone-session-top">
+      <NuxtLink to="/" class="hover:bg-cork-elevated flex w-11 shrink-0 items-center justify-center" aria-label="一覧へ戻る" data-testid="web-back">
+        <UIcon name="i-lucide-arrow-left" class="size-5" aria-hidden="true" />
+      </NuxtLink>
+      <SessionBar
+        class="min-w-0 flex-1 border-b-0"
+        :name="name"
+        :context-usage="row?.contextUsage ?? null"
+        :unreachable="group ? group.unreachable : !centerList.reachable"
+        :reason="group ? group.reason : centerList.reason"
+        :instructions="row?.instructions ?? false"
+      />
+    </div>
+    <div class="border-cork-border flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" data-testid="phone-session-tools">
+      <SessionActivityMark v-if="group?.activity" :activity="group.activity" :waiting-reply="group.remoteWaiting" :issues="group.remoteIssues" data-testid="phone-session-activity" />
+      <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-git-pull-request" label="変更" data-testid="phone-changes-open" @click="changesOpen = true" />
+      <UButton
+        size="sm"
+        variant="ghost"
+        color="neutral"
+        icon="i-lucide-settings"
+        label="設定"
+        :disabled="fromConfig(name)"
+        data-testid="session-settings-open"
+        :data-name="name"
+        @click="openSettings(name)"
+      />
+      <UButton
+        v-if="!fromConfig(name)"
+        size="sm"
+        variant="ghost"
+        color="neutral"
+        icon="i-lucide-moon"
+        label="スリープ"
+        :aria-label="`${name} をスリープさせる`"
+        :disabled="sleepState.disabled"
+        :title="sleepState.title"
+        data-testid="session-sleep"
+        :data-name="name"
+        @click="clickSleepHere"
+      />
+      <UButton
+        v-if="loginNeeded"
+        size="sm"
+        variant="soft"
+        :color="auth === 'keychain_locked' ? 'error' : 'warning'"
+        icon="i-lucide-key-round"
+        label="再ログイン"
+        data-testid="phone-relogin-open"
+        @click="loginOpen = true"
+      />
+    </div>
+    <main class="min-h-0 flex-1" data-testid="terminal-page">
+      <div v-if="missing" class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm" role="alert" data-testid="session-missing">
+        <p class="text-default font-semibold">その session は無い</p>
+        <p class="break-all">「{{ name }}」は center のセッション一覧に無い。</p>
+        <UButton to="/" icon="i-lucide-arrow-left" label="一覧へ戻る" data-testid="session-missing-back" />
+      </div>
+      <div v-else-if="unusable" class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm" role="status" data-testid="session-unusable">
+        <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+        <p class="font-semibold">このセッションは開けません（{{ agentText }}）</p>
+        <p class="whitespace-pre-wrap" data-testid="session-unusable-reason">{{ unusable }}</p>
+      </div>
+      <TerminalView
+        v-else
+        :key="name"
+        :session="name"
+        hide-name
+        :auth="auth"
+        :input-locked="inputLocked"
+        :startup-waiting="startupWait"
+        :agent-text="agentText"
+        :agent-tip="tip"
+        @relogin="loginOpen = true"
+      />
+    </main>
+
+    <UModal v-model:open="changesOpen" fullscreen :title="`${name} の変更`">
+      <template #body>
+        <div data-testid="phone-changes-dialog" class="h-full min-w-0">
+          <SessionChangesPanel :session="name" :state="changes" class="w-full" />
+        </div>
+      </template>
+    </UModal>
+    <UModal v-model:open="sleepAskOpen" :title="`${name} をスリープさせる`" :description="sleepAsk?.message">
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton variant="ghost" color="neutral" data-testid="sleep-confirm-cancel" @click="sleepAsk = null">やめる</UButton>
+          <UButton color="warning" data-testid="sleep-confirm-continue" @click="confirmSleep">続けて眠らせる</UButton>
+        </div>
+      </template>
+    </UModal>
+    <ProjectSettingsDialog
+      v-if="settingsFor !== null"
+      v-model:open="settingsDialogOpen"
+      :name="settingsFor"
+      :path="centerList.sessions.find((s) => s.name === settingsFor)?.path ?? null"
+      :row="centerList.sessions.find((s) => s.name === settingsFor)"
+      :existing="centerList.sessions.map((s) => s.name)"
+      @renamed="renamed"
+      @updated="onSessionUpdated"
+    />
+    <LoginDialog v-if="loginOpen" v-model:open="loginOpen" :session="name" :auth="auth" :login-error="row?.loginError ?? null" @done="onLoggedIn" />
+  </div>
+</template>

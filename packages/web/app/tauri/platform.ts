@@ -33,6 +33,8 @@ export interface Platform {
 }
 
 const none: UnlistenFn = () => {};
+/** How long after the window regains focus a file pick with no "change" counts as cancelled. */
+export const PICK_FOCUS_GRACE_MS = 1000;
 
 const browserPlatform: Platform = {
   // The web backend only connects to a center that runs elsewhere (design 5.5).
@@ -54,12 +56,25 @@ const browserPlatform: Platform = {
       input.accept = "image/png,image/jpeg,image/gif,image/webp";
       input.style.display = "none";
       input.dataset.testid = "attach-file-input";
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const done = (files: File[]) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        window.removeEventListener("focus", onFocus);
         input.remove();
         resolve(files);
       };
+      // A browser without the "cancel" event: the picker closing gives the window its focus back. If no "change"
+      // follows shortly after, the pick was cancelled (so the input does not stay in the DOM, nor the caller waiting).
+      const onFocus = () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => done(Array.from(input.files ?? [])), PICK_FOCUS_GRACE_MS);
+      };
       input.addEventListener("change", () => done(Array.from(input.files ?? [])));
       input.addEventListener("cancel", () => done([]));
+      window.addEventListener("focus", onFocus);
       document.body.appendChild(input);
       input.click();
     }),

@@ -47,6 +47,11 @@ watch(
   },
   { immediate: true },
 );
+// The asked-for session is not on the center's list. Only said once the list was read from a reachable center
+// (not while loading, nor while the center cannot be asked); no other session is shown in its place.
+const selectMissing = computed(
+  () => !!props.select && centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === props.select),
+);
 // Sleeping a session whose background work cannot be counted needs the user's go-ahead.
 const sleepAsk = ref<{ name: string; message: string; proceed: () => void } | null>(null);
 const sleepAskOpen = computed({ get: () => sleepAsk.value !== null, set: (v) => { if (!v) sleepAsk.value = null; } });
@@ -257,7 +262,7 @@ defineExpose({ openCenter, openCenterUpdate });
           @reset="pane.resetSide"
         />
         <main
-          v-if="selectedGroup"
+          v-if="selectedGroup && !selectMissing"
           class="flex min-h-0 min-w-0 flex-1 flex-col"
           data-testid="session-main"
           :data-session="selectedGroup.name"
@@ -294,6 +299,12 @@ defineExpose({ openCenter, openCenterUpdate });
               :agent-tip="selectedGroup.agentTip"
               @relogin="loginOpen = true"
             />
+          </div>
+        </main>
+        <main v-else-if="selectMissing" class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6" role="alert" data-testid="session-missing">
+          <div class="border-cork-border text-cork-muted flex flex-col items-center gap-2 border border-dashed py-10 text-sm">
+            <p class="text-default font-semibold">その session は無い</p>
+            <p class="break-all">「{{ select }}」は center のセッション一覧に無い。一覧から選び直してほしい。</p>
           </div>
         </main>
         <main v-else class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6">
