@@ -126,7 +126,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     else if (/agents\s*\{/.test(q)) return json({ agents: [] }), true;
     // The PC-width main screen also asks for the approvals ledger and the session's changes (none here).
     else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: [], approvals: [] }), true;
-    else if (/sessionChanges/.test(q)) return json({ sessionChanges: [] }), true;
+    else if (/sessionChanges/.test(q)) return json({ sessionChanges: (tool("session_changes") ?? []).map((c) => ({ title: null, status: null, ...c })) }), true;
     return json({ terminalInput: true, terminalResize: true }), true;
   };
   const port = await freePort();

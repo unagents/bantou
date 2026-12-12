@@ -1,8 +1,8 @@
 import { test, expect } from "./fixtures";
 
 // PC width (1024px and up): the desktop's main screen (MainBoard + AppHeader) with the web's controls only.
-// Still to cover (next): add session (typed folder), approvals (approve / deny), re-login dialog, session settings save,
-// sleep / wake, changes panel, server max parallel, attachment drop, remote dialog.
+// Still to cover (next): approvals (approve / deny), re-login dialog, session settings save,
+// sleep / wake, server max parallel, attachment drop, remote dialog.
 
 // 1x1 transparent png.
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
@@ -85,5 +85,16 @@ test.describe("PC width main screen", () => {
     for (const x of sent.filter((x) => x.body.includes("/work/gamma-dir"))) expect(x.status, x.url).toBeLessThan(400);
     await expect(page.getByTestId("add-action-error")).toHaveCount(0);
     await expect(page.getByTestId("add-dialog")).toBeHidden();
+  });
+
+  test("the changes panel lists the picked session's changes", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    stack.center.tools.set("session_changes", [{ name: "add-login", title: "ログインを足す", status: "in-progress" }]);
+    await page.goto("/s/alpha");
+    const panel = page.getByTestId("changes-panel");
+    await expect(panel).toBeVisible();
+    await expect(panel.getByTestId("changes-item")).toHaveCount(1);
+    await expect(panel.getByTestId("changes-item-name")).toHaveText("add-login");
+    await expect(panel.getByTestId("changes-item-title")).toHaveText("ログインを足す");
   });
 });
