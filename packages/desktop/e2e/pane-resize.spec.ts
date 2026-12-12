@@ -117,7 +117,7 @@ test("a narrow window keeps the minimums (the row scrolls sideways) and the stor
   await page.setViewportSize(WIDE);
   await open(page);
   await drag(page, sep(page), 100);
-  await page.setViewportSize({ width: 600, height: 800 });
+  await page.setViewportSize({ width: 400, height: 800 });
   await expect.poll(() => width(right(page))).toBeGreaterThanOrEqual(MIN.right);
   expect(await width(side(page))).toBeGreaterThanOrEqual(MIN.side);
   const scroll = await page.evaluate(() => {
