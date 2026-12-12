@@ -60,6 +60,7 @@ test("身代わりに落ちた center 自身の転送は、預かり直さず、
     },
     isSleeping: (n) => sleeping.has(n),
     peerName: (n) => `${n}-cap`,
+    self: () => ({ name: "bantou-center-x" }),
     store,
     sessionNames: () => ["a1"],
     log: () => {},
@@ -83,5 +84,63 @@ test("身代わりに落ちた center 自身の転送は、預かり直さず、
   assert.deepEqual(got, [want], `claude へは 1 回だけ、頭の文 1 つで届く: ${JSON.stringify(got)}`);
   assert.equal(woke, 0, "自分の転送で session を起こさない");
   assert.equal(store.loadAll().reduce((n, r) => n + r.records.length, 0), 0, "預かりは残らない");
+  await gate.close();
+});
+
+test("他の peer から届いた、たまたま転送の頭の文で始まる message は捨てずに預かり、起きた後に 1 回届く", async () => {
+  const dir = mkdtempSync(join(work, "r2-"));
+  const store = createNoticeStore(join(dir, "pending-sleep-messages"), () => {});
+  const sleeping = new Set<string>(["a1"]);
+  const registered = new Map<string, { id: string; h: (m: LinkInbound) => void }>();
+  const got: string[] = [];
+  let woke = 0;
+  const gate = createSleepGate({
+    clientFactory: (p) => {
+      let h: (m: LinkInbound) => void = () => {};
+      const id = `stand-in-${p}`;
+      return {
+        connect: async () => {
+          registered.set(p, { id, h: (m) => h(m) });
+        },
+        close: async () => {
+          registered.delete(p);
+        },
+        send: async () => ({}),
+        onMessage: (f: (m: LinkInbound) => void) => {
+          h = f;
+          return () => {};
+        },
+        peer: { id },
+      } as unknown as LinkClient;
+    },
+    wake: async (n) => {
+      woke++;
+      sleeping.delete(n);
+    },
+    deliver: async (name, text) => {
+      const s = registered.get(`${name}-cap`);
+      if (s) return { ok: true, to: s.id };
+      got.push(text);
+      return { ok: true, to: "claude" };
+    },
+    isSleeping: (n) => sleeping.has(n),
+    peerName: (n) => `${n}-cap`,
+    self: () => ({ name: "bantou-center-x" }),
+    store,
+    sessionNames: () => ["a1"],
+    log: () => {},
+    deliverIntervalMs: 5,
+    deliverTimeoutMs: 2_000,
+  });
+  await gate.sync("a1", true);
+  const si = registered.get("a1-cap");
+  assert.ok(si);
+  // 他の peer（center でも身代わりでもない）から、転送の頭の文で始まる message（例: 受けた転送をそのまま回した物）
+  const m = { from_id: "other-peer", from_name: "b1-cap", text: "[session が止まっている間に届いた message。送り手: x] hi", id: 7, sent_at: new Date().toISOString() } as LinkInbound;
+  si.h(m);
+  await wait(200);
+  assert.equal(woke, 1, "session を起こす");
+  assert.deepEqual(got, [sleepMessageText(m)], `claude へ 1 回届く: ${JSON.stringify(got)}`);
+  assert.equal(store.loadAll().reduce((n, r) => n + r.records.length, 0), 0, "渡した後は預かりに残らない");
   await gate.close();
 });

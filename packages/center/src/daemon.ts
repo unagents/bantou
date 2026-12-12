@@ -278,6 +278,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // 起きている間の message は預かり、会話へ入れる（stand-in の session だけ。登録は persistent の時だけ）
     deliverAwake: (name, m) => standIn.deliverAwake(name, m),
     peerName: capSessionName,
+    // 転送の送り手（center 自身の peer）。身代わりに戻った自分の転送だけを捨てる
+    self: () => ({ name: link.name }),
     store: sleepStore,
     sessionNames: () => {
       try {

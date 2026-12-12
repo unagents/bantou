@@ -104,6 +104,11 @@ export function createSleepGate(opts: {
   isSleeping?: (name: string) => boolean;
   /** session 名 → messenger の peer 名（capSessionName）。 */
   peerName: (name: string) => string;
+  /**
+   * center 自身の messenger の名前と peer id（deliver の送り手。link.name）。身代わりが受けた転送が center 自身から来たかを見分ける。
+   * 省略時は、身代わりの peer id から来た物だけを自分の物と見る。
+   */
+  self?: () => { name?: string; id?: string | null };
   log: Logger;
   /** broker に繋がらない時の登録のやり直し間隔（既定 30 秒）。 */
   retryMs?: number;
@@ -318,11 +323,19 @@ export function createSleepGate(opts: {
     for (const m of slot.pending.splice(0)) opts.deliverAwake?.(slot.name, m);
   };
 
+  /** 送り手がこの center 自身（center の peer の名前か id、または身代わりの peer id）か。他の peer から来た、たまたま同じ頭の物は預かる（失わない）。 */
+  const fromSelf = (m: LinkInbound): boolean => {
+    if (m.from_id !== undefined && standInPeerIds.has(m.from_id)) return true;
+    const me = opts.self?.();
+    if (!me) return false;
+    if (me.id && m.from_id === me.id) return true;
+    return !!me.name && m.from_name === me.name;
+  };
 
   const onInbound = (slot: Slot, m: LinkInbound): void => {
     // center 自身の転送（起きた claude 宛て。頭の文つき）が、まだ登録の残る身代わりに落ちた: 預かり直さない（頭の文を重ねてもう 1 度送ると 2 重に届く）。
     // 転送の元は預かり（file）に残り、送った側（deliverEach）が身代わりに落ちた物を渡せなかった物として送り直す
-    if (m.text.startsWith(FORWARD_HEAD)) {
+    if (m.text.startsWith(FORWARD_HEAD) && fromSelf(m)) {
       log(`身代わりが center 自身の転送を受けた（預かり直さずに捨てる）: session=${slot.name} id=${(m as { id?: number }).id ?? "-"}`);
       return;
     }
