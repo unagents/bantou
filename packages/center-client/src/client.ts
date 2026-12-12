@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createAttachments } from "./attachment.ts";
 import { MAX_BODY_BYTES } from "./body.ts";
 import { createCenterSettings, type CenterSettingsHandle } from "./center-settings.ts";
-import { CommandError, createCommands, toCommandError, type CommandTable } from "./commands.ts";
+import { CommandError, createCommands, toCommandError, type CommandHandler, type CommandTable } from "./commands.ts";
 import { CENTER_SESSION_MESSAGE_EVENT, createCenterEvents, type CenterEvents } from "./events.ts";
 import { createFileSettingsStore } from "./file-store.ts";
 import { createGraphqlRelay, type GraphqlRelay } from "./graphql.ts";
@@ -70,6 +70,40 @@ export function healthKind(lastError: string): HealthKind {
   return "error";
 }
 
+// Address-looking forms: a URL, an IPv4 (with or without port), a bracketed IPv6, `localhost`, a `name:port`.
+const ADDRESS_FORMS = [
+  /[a-z][a-z0-9+.-]*:\/\//i,
+  /\b\d{1,3}(?:\.\d{1,3}){3}\b/,
+  /\[[0-9a-f:.]*:[0-9a-f:.]*\]/i,
+  /\blocalhost\b/i,
+  /\b[a-z0-9][a-z0-9.-]*:\d{1,5}\b/i,
+  /\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b/i,
+];
+
+/**
+ * A text for the browser that cannot name the center: if it carries an address form (or one of `hosts`, the target's
+ * host names), the whole text becomes the fixed sentence of its kind (as `/api/health`). Other texts pass unchanged.
+ */
+export function hideAddress(text: string, hosts: string[] = []): string {
+  const lower = text.toLowerCase();
+  const named = hosts.some((h) => h !== "" && lower.includes(h.toLowerCase()));
+  if (!named && !ADDRESS_FORMS.some((r) => r.test(text))) return text;
+  return HEALTH_REASON[healthKind(text)];
+}
+
+/** `center_connection.url` on the web when there is a target: not the address, a fixed text. */
+export const HIDDEN_URL = "（web では表示しない）";
+
+const hostsOf = (url: string | undefined): string[] => {
+  if (!url) return [];
+  try {
+    const u = new URL(url);
+    return [u.host, u.hostname.replace(/^\[|\]$/g, "")];
+  } catch {
+    return [];
+  }
+};
+
 /** An event for the browsers: the desktop's event name and its payload. */
 export interface ClientEvent {
   event: string;
@@ -90,6 +124,10 @@ export interface CenterClient {
   /** Command table (name -> handler). Its keys are the allow-list of `rpc`. */
   readonly commands: CommandTable;
   readonly redactor: Redactor;
+  /** A failure / reason text for the browser: the secrets cleaned and, if it names an address, a fixed sentence (`hideAddress`). */
+  safeText(text: string): Promise<string>;
+  /** `safeText` with the secrets and hosts known so far (no settings read). */
+  safeTextSync(text: string): string;
   /** `POST /api/rpc/:cmd`: the whole job, to the status and the (cleaned) body. Never throws. */
   rpc(cmd: string, bodyText: string): Promise<RpcReply>;
   health(): Promise<Health>;
@@ -128,11 +166,44 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
   const attachments = createAttachments(terminal, { fetch: opts.fetch, log: logger });
   const graphql = createGraphqlRelay({ getTarget: () => settings.selectTarget(), fetch: opts.fetch, log: logger, redactor });
 
-  const raw = createCommands({
-    settings,
-    mcp,
-    sessions,
-  });
+  const hosts = new Set<string>();
+  const safeText = async (text: string): Promise<string> => {
+    try {
+      for (const h of hostsOf((await settings.selectTarget())?.url)) hosts.add(h);
+    } catch {
+      // the settings cannot be read now: the hosts known so far are used
+    }
+    return hideAddress(await redactor.text(text), [...hosts]);
+  };
+  const safeTextSync = (text: string): string => hideAddress(redactor.textSync(text), [...hosts]);
+
+  const raw: Record<string, CommandHandler> = {
+    ...createCommands({
+      settings,
+      mcp,
+      sessions,
+    }),
+  };
+  // Web: no command answer names the center. The connection carries no URL (a fixed marker when there is a target: the
+  // screen tells "つながらない" from "接続先なし" by a non-empty `url`) and its
+  // error as a fixed sentence; a session list's `reason` (the connection error) likewise.
+  const isSessionList = (v: unknown): v is { reason: string | null } =>
+    v !== null && typeof v === "object" && "reachable" in v && "reason" in v && "sessions" in v;
+  for (const [name, handler] of Object.entries(raw)) {
+    raw[name] = async (args) => {
+      const out: unknown = await handler(args);
+      if (name === "center_connection") {
+        const c = out as { url?: string; source?: string; connected: boolean; lastError?: string };
+        const r: { url?: string; source?: string; connected: boolean; lastError?: string } = { connected: c.connected };
+        if (c.url !== undefined) r.url = HIDDEN_URL;
+        if (c.source !== undefined) r.source = c.source;
+        if (c.lastError !== undefined) r.lastError = c.url === undefined ? await safeText(c.lastError) : HEALTH_REASON[healthKind(c.lastError)];
+        return r;
+      }
+      if (isSessionList(out) && typeof out.reason === "string") return { ...out, reason: await safeText(out.reason) };
+      return out;
+    };
+  }
 
   // browsers' events: one internal subscription each, fanned out to every listener
   const listeners = new Set<(e: ClientEvent) => void>();
@@ -178,7 +249,7 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
     } catch (e) {
       const ce = toCommandError(e);
       logger?.warn(`rpc ${cmd} failed (${ce.status}): ${await redactor.text(ce.message)}`);
-      return { status: ce.status, body: { error: await redactor.text(ce.message) } };
+      return { status: ce.status, body: { error: await safeText(ce.message) } };
     }
   }
 
@@ -233,6 +304,8 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
     graphql,
     commands: raw,
     redactor,
+    safeText,
+    safeTextSync,
     rpc,
     health,
     subscribe,

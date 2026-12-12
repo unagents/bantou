@@ -416,3 +416,64 @@ test("log: a failed rpc is logged without a secret only the redactor knows", asy
   assert.ok(lines.some((l) => l.includes("rpc center_call failed")), lines.join("|"));
   assert.ok(!lines.join("\n").includes("only-redactor-knows-5"));
 });
+
+// web: no answer to the browser names the center (URL, host, IP, port). Same idea as /api/health.
+const noAddress = (v: unknown, url: string) => {
+  const s = JSON.stringify(v);
+  const u = new URL(url);
+  assert.ok(!s.includes(u.host) && !s.includes(u.hostname), `the address is in the answer: ${s}`);
+  assert.ok(!/\d+\.\d+\.\d+\.\d+|:\d{2,5}\b|:\/\//.test(s), `address-like text: ${s}`);
+};
+
+async function downClient() {
+  const dead = await deadUrl();
+  const c = mk(memStore({ enabled: false, port: 7910, workspace: "~", token: "", remote: { url: dead, token: TOKEN } }));
+  return { c, dead };
+}
+
+test("web address: center_connection carries no URL and its error as a fixed sentence", async () => {
+  const { c, center } = await withCenter();
+  const ok = (await post(c, "center_connection")).body as { url?: string; connected: boolean };
+  assert.equal(ok.connected, true);
+  const { HIDDEN_URL } = await import("../src/client.ts");
+  assert.equal(ok.url, HIDDEN_URL);
+  noAddress(ok, center.url);
+  const { c: down, dead } = await downClient();
+  await post(down, "refresh_sessions");
+  const r = (await post(down, "center_connection")).body as { url?: string; connected: boolean; lastError?: string };
+  assert.equal(r.connected, false);
+  assert.ok(r.lastError, "a sentence is given");
+  noAddress(r, dead);
+  const none = (await post(mk(memStore()), "center_connection")).body as { url?: string };
+  assert.ok(!("url" in none));
+});
+
+test("web address: list_sessions / refresh_sessions reason has no address", async () => {
+  const { c, dead } = await downClient();
+  const r = (await post(c, "refresh_sessions")).body as { reachable: boolean; reason: string };
+  assert.equal(r.reachable, false);
+  assert.ok(r.reason);
+  noAddress(r, dead);
+  noAddress((await post(c, "list_sessions")).body, dead);
+});
+
+test("web address: an rpc error (center down) has no address", async () => {
+  const { c, dead } = await downClient();
+  const r = await post(c, "center_call", { name: "session_list", args: {} });
+  assert.equal(r.status, 502);
+  noAddress(r.body, dead);
+});
+
+test("web address: safeText / hideAddress turn address texts into a fixed sentence, others pass", async () => {
+  const { hideAddress } = await import("../src/client.ts");
+  assert.equal(hideAddress("session 名は英数字と _ - のみ"), "session 名は英数字と _ - のみ");
+  for (const t of ["connect ECONNREFUSED 192.0.2.1:7910", "http://center.example.invalid/mcp に接続できない", "getaddrinfo ENOTFOUND center.example.invalid:80",
+    "connect ECONNREFUSED [2001:db8::1]:7910", "localhost に届かない"]) {
+    const out = hideAddress(t);
+    assert.ok(!out.includes("192.0.2.1") && !out.includes("example") && !out.includes("2001") && !out.includes("localhost"), out);
+  }
+  assert.equal(hideAddress("center-a に届かない", ["center-a"]), "center とつながらない");
+  const { c, dead } = await downClient();
+  const u = new URL(dead);
+  noAddress(await c.safeText(`fetch failed: ${u.hostname} refused`), dead);
+});

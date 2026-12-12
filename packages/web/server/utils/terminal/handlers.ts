@@ -29,7 +29,7 @@ export async function toHttpError(c: CenterClient, e: unknown) {
   if (e instanceof TerminalError) {
     const s = e.status;
     const code = s !== undefined && s >= 400 && s < 500 && s !== 401 && s !== 403 ? s : 502;
-    return createError({ statusCode: code, statusMessage: code === 502 ? "center_error" : "request_refused", data: { error: await c.redactor.text(e.message) } });
+    return createError({ statusCode: code, statusMessage: code === 502 ? "center_error" : "request_refused", data: { error: await c.safeText(e.message) } });
   }
   return createError({ statusCode: 500, statusMessage: "terminal_error" });
 }
@@ -88,6 +88,7 @@ export function createOutputHandler(getClient: () => CenterClient): EventHandler
     const write = (s: string) => {
       if (!res.writableEnded && !res.destroyed) res.write(s);
     };
+    await c.safeText(""); // 接続先の host を覚えさせる（status の文を safeTextSync で直す為）
     const ka = setInterval(() => write(": ka\n\n"), KEEPALIVE_MS);
     let sub: { stop(): void } | undefined;
     await new Promise<void>((done) => {
@@ -107,7 +108,9 @@ export function createOutputHandler(getClient: () => CenterClient): EventHandler
           write(`id: ${p.id}\nevent: output\ndata: ${p.data}\n\n`);
         },
         onStatus: (s) => {
-          write(c.redactor.textSync(`event: status\ndata: ${JSON.stringify(s)}\n\n`));
+          // message は接続の error の原文が入りうる: address を含むなら決まった文に
+          const m = s.message === null ? null : c.safeTextSync(s.message);
+          write(c.redactor.textSync(`event: status\ndata: ${JSON.stringify({ ...s, message: m })}\n\n`));
           if (s.state === "rejected") res.end();
         },
       });
@@ -158,7 +161,9 @@ export function createAttachmentsHandler(getClient: () => CenterClient): EventHa
     const data = new Uint8Array(body);
     if (sniffType(data) !== type) throw createError({ statusCode: 415, statusMessage: "unsupported_media_type", data: { error: "画像の型が違う" } });
     try {
-      const out = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }]));
+      const got = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }]));
+      // 断りの文（center への接続の error の原文が入りうる）は address を含まない形に
+      const out = { saved: got.saved, errors: await Promise.all(got.errors.map((m) => c.safeText(m))) };
       if (out.saved.length === 0) throw createError({ statusCode: 502, statusMessage: "center_error", data: out });
       return out;
     } catch (e) {

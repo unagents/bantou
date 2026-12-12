@@ -6,7 +6,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
 import { createApp, createRouter, toNodeListener } from "h3";
-import { createRedactor, type CenterClient } from "bantou-center-client";
+import { createRedactor, hideAddress, type CenterClient } from "bantou-center-client";
 import { createOutputHandler } from "../../../../server/utils/terminal/handlers";
 
 const TOKEN = "Tok/Secret+AbC123 xyz";
@@ -25,6 +25,8 @@ describe("output route: status frame is redacted", () => {
     const redactor = createRedactor({ selectTarget: async () => ({ url: "http://127.0.0.1:1/mcp", token: TOKEN, source: "remote" }) });
     const client = {
       redactor,
+      safeText: async (t: string) => hideAddress(await redactor.text(t)),
+      safeTextSync: (t: string) => hideAddress(redactor.textSync(t)),
       terminal: {
         openOutput(session: string, o: { onStatus?: (s: unknown) => void }) {
           // a status whose message carries the token in several spellings, as an unscrubbed source would

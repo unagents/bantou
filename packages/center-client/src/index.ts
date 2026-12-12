@@ -143,6 +143,8 @@ export { createRedactor, type Redactor } from "./redact.ts";
 export {
   createCenterClient,
   defaultSettingsFile,
+  healthKind,
+  hideAddress,
   type CenterClient,
   type CenterClientOptions,
   type ClientEvent,
