@@ -27,11 +27,13 @@ export const ACTIVITY_CHIPS: { key: ChipKey; label: string; icon: string; hideZe
  * picked. "none": nothing is picked (the web's phone list: no session is opened, so none is woken). `{ only }`: that
  * session alone, once the list has it (the web's `/s/<name>`; nothing else is picked first, so nothing else is woken).
  */
+import { createWakeMarks } from "./wakeMarks";
+
 export type SessionPick = "first" | "none" | { only: string };
 
 // Shared by every board (the web remounts the board when the URL moves to another session): a session being woken, until
-// the list read after the wake says it is awake, is not woken again.
-const waking = new Set<string>();
+// the list read after the wake says it is awake, is not woken again (nor longer than WAKE_MARK_TIMEOUT_MS if it hangs).
+const waking = createWakeMarks();
 
 export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "activityCounts">, opts: { pick?: () => SessionPick } = {}) {
   const { sessions, centerList, activityCounts } = board;
@@ -96,18 +98,15 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
     if (name === null || waking.has(name)) return;
     const g = sessions.value.find((x) => x.name === name);
     if (!g?.sleeping || g.unusable) return;
-    waking.add(name);
-    try {
-      await wakeSession(name);
-    } catch (e) {
-      toast.add({ title: `${name} を起こせない`, description: String(e), color: "error" });
-    } finally {
+    await waking.run(name, async () => {
       try {
-        await refreshSessions();
+        await wakeSession(name);
+      } catch (e) {
+        toast.add({ title: `${name} を起こせない`, description: String(e), color: "error" });
       } finally {
-        waking.delete(name);
+        await refreshSessions();
       }
-    }
+    });
   }
   // A selection change wakes a sleeping session (not a list change: putting the open session to sleep must not wake it again).
   watch(selectedName, (n) => void wakeIfSleeping(n), { immediate: true });

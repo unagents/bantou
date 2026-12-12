@@ -89,22 +89,30 @@ export function useSessionRefresh() {
 
   const { pause, resume } = useIntervalFn(() => void refreshNow(), SAFETY_REFRESH_MS, { immediate: false });
 
+  // The listeners are awaited one by one: an unmount in between must not leave one of them (nor the timers) behind.
+  const keep = (u: UnlistenFn) => {
+    if (alive) unlisten.push(u);
+    else u();
+  };
   onMounted(async () => {
     document.addEventListener("pointerdown", onUserAction, true);
     document.addEventListener("keydown", onKey, true);
-    unlisten.push(
-      onSessionsChanged(() => void refreshNow()),
+    keep(onSessionsChanged(() => void refreshNow()));
+    keep(
       await getTransport().listen(OS_WAKE_EVENT, () => {
         void refreshNow();
         clearTimeout(retry);
         retry = setTimeout(() => void refreshNow(), WAKE_RETRY_MS);
       }),
-      await getTransport().listen(CENTER_RUNNING_EVENT, () => refreshUntilReachable()),
+    );
+    keep(await getTransport().listen(CENTER_RUNNING_EVENT, () => refreshUntilReachable()));
+    keep(
       await getTransport().listen(OS_NETWORK_EVENT, () => {
         clearTimeout(settle);
         settle = setTimeout(() => void refreshNow(), NETWORK_SETTLE_MS);
       }),
     );
+    if (!alive) return;
     resume();
     refreshUntilReachable();
   });

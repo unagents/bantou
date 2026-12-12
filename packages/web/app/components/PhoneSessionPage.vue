@@ -7,7 +7,6 @@
 const props = defineProps<{ name: string }>();
 const name = computed(() => props.name);
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
-useSessionRefresh();
 const board = useBoard();
 const { centerList } = board;
 const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep } =
