@@ -194,6 +194,56 @@ function onDomDrop(ev: DragEvent) {
 
 let unlistenDrop: (() => void) | null = null;
 
+// Touch (phones): xterm 6 scrolls its own virtual viewport and does not move it for a finger, and the touch lands on
+// `.xterm-screen`, which the page cannot scroll natively. A vertical finger drag scrolls the scrollback here (the content
+// follows the finger); it never becomes mouse reports to the TUI. A tap (no move) is left to xterm as before.
+// Only touch events: a mouse / wheel on the PC width or the desktop never gets here.
+const TOUCH_SLOP_PX = 8;
+let touchY: number | null = null;
+let touchStartX = 0;
+let touchStartY = 0;
+let touchCarry = 0;
+let touchScrolling = false;
+function rowHeight(): number {
+  const h = host.value?.querySelector(".xterm-rows > div") as HTMLElement | null;
+  return h?.getBoundingClientRect().height || (term ? term.options.fontSize! * 1.2 : 16);
+}
+function onTouchStart(ev: TouchEvent) {
+  if (ev.touches.length !== 1) {
+    touchY = null;
+    return;
+  }
+  const t = ev.touches[0]!;
+  touchY = touchStartY = t.clientY;
+  touchStartX = t.clientX;
+  touchCarry = 0;
+  touchScrolling = false;
+}
+function onTouchMove(ev: TouchEvent) {
+  if (touchY === null || !term || ev.touches.length !== 1) return;
+  const t = ev.touches[0]!;
+  if (!touchScrolling) {
+    const dy = Math.abs(t.clientY - touchStartY);
+    if (dy < TOUCH_SLOP_PX || dy < Math.abs(t.clientX - touchStartX)) return;
+    touchScrolling = true;
+  }
+  // the page (pull-to-refresh, the page's own scroll) does not take this drag
+  if (ev.cancelable) ev.preventDefault();
+  ev.stopPropagation();
+  touchCarry += t.clientY - touchY;
+  touchY = t.clientY;
+  const h = rowHeight();
+  const lines = Math.trunc(touchCarry / h);
+  if (lines !== 0) {
+    touchCarry -= lines * h;
+    term.scrollLines(-lines);
+  }
+}
+function onTouchEnd() {
+  touchY = null;
+  touchScrolling = false;
+}
+
 // center accepts cols / rows as integers in 1..1000.
 const clampSize = (n: number) => Math.min(1000, Math.max(1, Math.floor(n)));
 const RESIZE_DEBOUNCE_MS = 100;
@@ -266,6 +316,10 @@ onMounted(async () => {
   host.value!.addEventListener("paste", onPaste, true);
   host.value!.addEventListener("dragover", onDomDragOver);
   host.value!.addEventListener("drop", onDomDrop);
+  host.value!.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+  host.value!.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+  host.value!.addEventListener("touchend", onTouchEnd, { capture: true, passive: true });
+  host.value!.addEventListener("touchcancel", onTouchEnd, { capture: true, passive: true });
   onFilesDropped(onDrop).then(
     (u) => (unlistenDrop = u),
     () => {}, // plain browser: no drag-drop events
@@ -321,6 +375,10 @@ onBeforeUnmount(async () => {
   host.value?.removeEventListener("paste", onPaste, true);
   host.value?.removeEventListener("dragover", onDomDragOver);
   host.value?.removeEventListener("drop", onDomDrop);
+  host.value?.removeEventListener("touchstart", onTouchStart, { capture: true });
+  host.value?.removeEventListener("touchmove", onTouchMove, { capture: true });
+  host.value?.removeEventListener("touchend", onTouchEnd, { capture: true });
+  host.value?.removeEventListener("touchcancel", onTouchEnd, { capture: true });
   unlistenDrop?.();
   if (fitFrame) cancelAnimationFrame(fitFrame);
   if (sizeTimer) clearTimeout(sizeTimer);
