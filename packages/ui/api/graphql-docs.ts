@@ -16,7 +16,7 @@ export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name 
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}${f.model ? " model" : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}${f.model ? " model" : ""}${f.agentId ? " agentId agentName" : ""}`;
 
 export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";

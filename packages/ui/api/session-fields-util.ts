@@ -11,9 +11,11 @@ export interface SessionFieldSet {
   agent: boolean;
   /** `model` (W32: the session's own model; null = the agent's default) */
   model: boolean;
+  /** `agentId` and `agentName` (W37: the named agent of the session). Optional in the type: a set without it does not ask for them. */
+  agentId?: boolean;
 }
 
-export const ALL_SESSION_FIELDS: SessionFieldSet = { inputLocked: true, agent: true, model: true };
+export const ALL_SESSION_FIELDS: SessionFieldSet = { inputLocked: true, agent: true, model: true, agentId: true };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -29,6 +31,7 @@ export function rejectedSessionFields(e: unknown): (keyof SessionFieldSet)[] {
   if (/\binputLocked\b/.test(m)) out.push("inputLocked");
   if (/"(agent|capabilities|outputStyle|backgroundKnown)"/.test(m)) out.push("agent");
   if (/"model" on type "Session"/.test(m)) out.push("model");
+  if (/"(agentId|agentName)" on type "Session"/.test(m)) out.push("agentId");
   return out;
 }
 
