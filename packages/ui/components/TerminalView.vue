@@ -37,6 +37,12 @@ const props = defineProps<{
   /** The agent's name when it is not claude (shown next to the link state). */
   agentText?: string | null;
   agentTip?: string;
+  /**
+   * Keep the terminal's cols / rows as they are (the web phone page while the on-screen keyboard is in): no fit, no resize
+   * to the pty. The pane may then be shorter than the terminal; it is scrolled so the cursor's line stays in sight.
+   * Off (the default, the PC width and the desktop): the terminal fits its pane as before.
+   */
+  holdSize?: boolean;
 }>();
 const emit = defineEmits<{ relogin: [] }>();
 
@@ -224,7 +230,13 @@ function onTouchMove(ev: TouchEvent) {
   const t = ev.touches[0]!;
   if (!touchScrolling) {
     const dy = Math.abs(t.clientY - touchStartY);
-    if (dy < TOUCH_SLOP_PX || dy < Math.abs(t.clientX - touchStartX)) return;
+    const dx = Math.abs(t.clientX - touchStartX);
+    // Once a touch is taken as sideways, it stays sideways (a diagonal drag does not turn into a scroll halfway).
+    if (dx >= TOUCH_SLOP_PX && dx > dy) {
+      touchY = null;
+      return;
+    }
+    if (dy < TOUCH_SLOP_PX || dy < dx) return;
     touchScrolling = true;
   }
   // the page (pull-to-refresh, the page's own scroll) does not take this drag
@@ -270,6 +282,25 @@ function scheduleSize() {
   }, RESIZE_DEBOUNCE_MS);
 }
 
+// Size held (keyboard in): the pane shows the part of the terminal around the cursor's line (its bottom edge).
+function revealCursor() {
+  const el = host.value;
+  if (!el) return;
+  if (!props.holdSize || !term) {
+    el.scrollTop = 0;
+    return;
+  }
+  const h = rowHeight();
+  const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+  const cursorBottom = pad + (term.buffer.active.cursorY + 1) * h;
+  el.scrollTop = Math.max(0, Math.ceil(cursorBottom + pad - el.clientHeight));
+}
+
+function fitOrHold() {
+  if (props.holdSize) revealCursor();
+  else fit?.fit();
+}
+
 // Held input shows in the cursor: no blink, a thin grey underline (a held terminal is not one to type in). Focus stays where it is.
 function showLock(on: boolean) {
   if (!term) return;
@@ -284,7 +315,7 @@ async function open(session: string) {
   current = session;
   error.value = null;
   term.reset();
-  fit?.fit();
+  fitOrHold();
   await attach(session, (ev) => {
     if (!term || current !== session) return;
     if ("reset" in ev) term.reset();
@@ -350,10 +381,19 @@ onMounted(async () => {
     if (fitFrame) return;
     fitFrame = requestAnimationFrame(() => {
       fitFrame = 0;
-      fit?.fit();
+      fitOrHold();
     });
   });
   observer.observe(host.value!);
+  // Output moves the cursor: keep its line in sight while the size is held.
+  term.onWriteParsed(() => props.holdSize && revealCursor());
+  watch(
+    () => props.holdSize === true,
+    () => {
+      revealCursor();
+      if (!props.holdSize) fit?.fit();
+    },
+  );
   await open(props.session);
 });
 

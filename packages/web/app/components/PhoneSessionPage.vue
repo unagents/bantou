@@ -39,7 +39,8 @@ const changes = useSessionChanges(() => name.value);
 const tab = ref<"chat" | "changes">("chat");
 watch(name, () => (tab.value = "chat"));
 // The on-screen keyboard: the page is pinned to the part of the screen it leaves visible (header and tabs stay on screen,
-// the chat's bottom sits right above the keyboard); the terminal refits through its own ResizeObserver.
+// the chat's bottom sits right above the keyboard). While the keyboard is in, the terminal keeps its cols / rows (nothing is
+// sent to the pty, so another viewer of the session is not squeezed) and shows its bottom inside the shorter chat.
 const keyboardBox = useKeyboardFollow();
 const pageStyle = computed(() =>
   keyboardBox.value ? { position: "fixed" as const, left: "0", right: "0", top: `${keyboardBox.value.top}px`, height: `${keyboardBox.value.height}px` } : undefined,
@@ -159,6 +160,7 @@ function renamed(from: string, to: string) {
         :startup-waiting="startupWait"
         :agent-text="agentText"
         :agent-tip="tip"
+        :hold-size="keyboardBox?.keyboard === true"
         @relogin="loginOpen = true"
       />
     </main>

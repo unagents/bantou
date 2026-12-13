@@ -4,6 +4,32 @@ import { onBeforeUnmount, ref, type Ref } from "vue";
 export interface ViewportBox {
   top: number;
   height: number;
+  /** The box is short because the on-screen keyboard is in (not a rotation / window resize): the terminal keeps its size. */
+  keyboard?: boolean;
+}
+
+/** The size the page had without the keyboard: a shorter visual viewport at the same width is the keyboard. */
+export interface ViewportBase {
+  width: number;
+  height: number;
+}
+
+/** A drop this much below the last height without the keyboard counts as the keyboard even when the layout viewport shrank too (Android). */
+export const KEYBOARD_MIN_DROP_PX = 120;
+
+/** A pinch zoom (scale not 1): the page is left as it is (no move, no new height, no refit). */
+export function isZoomed(vv: Pick<VisualViewport, "scale"> | null | undefined): boolean {
+  return !!vv && typeof vv.scale === "number" && Math.abs(vv.scale - 1) > 0.01;
+}
+
+/**
+ * Whether the visual viewport `vv` is short because of the on-screen keyboard: the width is the one `base` was taken at
+ * and the height is below the layout viewport's (iOS, Chrome's default) or well below `base` (Android shrinking both).
+ * A width change (rotation, window resize) is never the keyboard.
+ */
+export function keyboardShown(vv: Pick<VisualViewport, "width" | "height">, layoutHeight: number, base: ViewportBase | null): boolean {
+  if (!base || Math.round(vv.width) !== base.width) return false;
+  return vv.height < layoutHeight - 1 || vv.height < base.height - KEYBOARD_MIN_DROP_PX;
 }
 
 /** PC width: the keyboard follow never runs there (nor in the desktop, which never mounts the phone pages). */
@@ -26,11 +52,18 @@ export function useKeyboardFollow(): Readonly<Ref<ViewportBox | null>> {
   if (!import.meta.client) return box;
   const vv = window.visualViewport;
   const mq = window.matchMedia(PC_WIDTH_QUERY);
+  let base: ViewportBase | null = null;
   const update = () => {
+    // Pinch zoom: the page keeps its place and height (no rows lost, no resize sent).
+    if (isZoomed(vv)) return;
     const next = viewportBox(vv, mq.matches);
+    if (next && vv) {
+      next.keyboard = keyboardShown(vv, window.innerHeight, base);
+      if (!next.keyboard) base = { width: Math.round(vv.width), height: Math.round(vv.height) };
+    }
     const cur = box.value;
     // Same box: no new object, so nothing re-renders (no flicker, no refit of the terminal).
-    if (next && cur && next.top === cur.top && next.height === cur.height) return;
+    if (next && cur && next.top === cur.top && next.height === cur.height && next.keyboard === cur.keyboard) return;
     box.value = next;
     // The page is pinned, so the document has nothing to scroll; a scroll iOS left behind is put back.
     if (next && window.scrollY !== 0 && next.top === 0) window.scrollTo(0, 0);

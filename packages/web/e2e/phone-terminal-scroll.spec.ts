@@ -50,3 +50,23 @@ for (const mode of ["plain", "mouse-reports"] as const) {
     await expect.poll(async () => (await firstRow(page).textContent()) ?? "").toBe(bottom);
   });
 }
+
+test("a touch taken as sideways does not turn into a history scroll", async ({ page, stack }) => {
+  stack.setSessions(["alpha"]);
+  await fill(page, stack);
+  const bottom = (await firstRow(page).textContent()) ?? "";
+  const box = (await page.getByTestId("terminal").boundingBox())!;
+  const x0 = box.x + 40;
+  const y0 = box.y + box.height * 0.3;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x0, y: y0 }] });
+  // sideways first (past the slop), then mostly down
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + 30, y: y0 + 2 }] });
+  for (let i = 1; i <= 10; i++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x0 + 35, y: y0 + 30 * i }] });
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+  await page.waitForTimeout(200);
+  expect((await firstRow(page).textContent()) ?? "").toBe(bottom);
+});
