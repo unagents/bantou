@@ -36,6 +36,12 @@ REROUTE_DNS=0             # --reroute-dns: 流し直しでも DNS をやり直�
 CF_DRY_SET=0
 CF_DRY_DIR=""             # --cf-dry-dir <dir>（test 用）: root 無しで cloudflared の段だけを <dir> の中へ流す（systemctl・.deb の install はしない）
 CF_DL=""
+ROOTLESS=0                # --rootless: root 無しで、今の一般 user の下（専用の dir）に全部を置く（login の道・nginx は専用の process）
+ROOTLESS_UNINSTALL=0      # --rootless-uninstall: rootless の 3 つの user unit と専用の dir を消す
+RDIR=""                   # --dir: rootless の専用の dir（既定 ~/.local/share/bantou-web）
+NGINX_PORT="8788"         # --nginx-port: rootless の nginx が 127.0.0.1 で待ち受ける port
+NGINX_BIN=""              # --nginx-bin: rootless の nginx の binary（既定は PATH・/usr/sbin・/usr/local/sbin から探す）
+CF_CMD="cloudflared"      # login の道の cloudflared（rootless では専用の dir の下の物）
 
 die() { trap - ERR; echo "setup: 止めた: $*" >&2; exit 1; }
 say() { echo "setup: $*"; }
@@ -51,6 +57,9 @@ setup-root.sh --team <team> --aud <aud-tag> --email <email> [--email <email>...]
               [--reset-tunnel-token] [--reset-center-token]
               [--tunnel-mode token|login] [--login-timeout-sec 900]
               [--tunnel-name bantou-web-<host>] [--adopt-tunnel] [--keep-cert] [--reroute-dns]
+setup-root.sh --rootless ...（上と同じ引数。root 無し。--tunnel-mode は login だけ）
+              [--dir ~/.local/share/bantou-web] [--nginx-port 8788] [--nginx-bin <path>]
+setup-root.sh --rootless-uninstall [--dir ~/.local/share/bantou-web]
 秘密（center の token・tunnel の token）は /dev/tty から読む（引数にしない）。
 --tunnel-mode login では tunnel の token を使わない（cloudflared tunnel login の承認の URL を
 「setup: CLOUDFLARE-LOGIN-URL <url>」の 1 行で出し、承認を待つ）。
@@ -81,10 +90,43 @@ while [ $# -gt 0 ]; do
     --adopt-tunnel) ADOPT_TUNNEL=1; shift ;;
     --keep-cert) KEEP_CERT=1; shift ;;
     --reroute-dns) REROUTE_DNS=1; shift ;;
+    --rootless) ROOTLESS=1; shift ;;
+    --rootless-uninstall) ROOTLESS_UNINSTALL=1; shift ;;
+    --dir) RDIR="${2:-}"; shift 2 ;;
+    --nginx-port) NGINX_PORT="${2:-}"; shift 2 ;;
+    --nginx-bin) NGINX_BIN="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "知らない引数: $1" ;;
   esac
 done
+
+# ---- rootless の前置き（root の道・token の道は通らない） ----
+if [ "$ROOTLESS" -eq 1 ] || [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
+  [ "$(id -u)" -ne 0 ] || die "--rootless は root で流さない（一般 user で流す）"
+  RDIR="$(realpath -m "${RDIR:-$HOME/.local/share/bantou-web}")"
+  case "$RDIR" in "$HOME"/?*) ;; *) die "--dir は HOME の下の dir" ;; esac
+  R_UNITS=(bantou-web-cloudflared bantou-web-nginx bantou-web)
+  R_UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+fi
+if [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
+  for u in "${R_UNITS[@]}"; do
+    systemctl --user disable --now "$u.service" >/dev/null 2>&1 || true
+    rm -f "$R_UNIT_DIR/$u.service"
+  done
+  systemctl --user daemon-reload || true
+  for u in "${R_UNITS[@]}"; do systemctl --user reset-failed "$u.service" >/dev/null 2>&1 || true; done
+  rm -rf "$RDIR"
+  say "rootless を片付けた（3 つの user unit と $RDIR を消した）"
+  say "残る物: Cloudflare の側の tunnel（bantou-web-<host> など）と DNS の record は消していない（要らなければ Cloudflare の画面で消す）"
+  exit 0
+fi
+if [ "$ROOTLESS" -eq 1 ]; then
+  [ "$USER_ONLY" -eq 0 ] || die "--rootless と --user-only は一緒に使わない"
+  [ -z "$CF_DRY_DIR" ] || die "--rootless と --cf-dry-dir は一緒に使わない"
+  TUNNEL_MODE=login   # rootless の tunnel は login の道だけ
+  [[ "$NGINX_PORT" =~ ^[0-9]+$ ]] && [ "$NGINX_PORT" -ge 1 ] && [ "$NGINX_PORT" -le 65535 ] || die "--nginx-port は 1〜65535"
+  [ "$NGINX_PORT" != "$PORT" ] || die "--nginx-port と --port が同じ"
+fi
 
 # ---- 引数の検査 ----
 [[ "$TEAM" =~ ^[A-Za-z0-9-]+$ ]] || die "--team は英数字と - だけ"
@@ -127,9 +169,9 @@ read_secret() { # $1=案内 → 標準出力に値
 # token の道: token は /dev/tty から読み、root だけが読める file（600）に置く
 # login の道: cloudflared tunnel login の cert と tunnel の credentials を /etc/cloudflared（dir 700・file 600）に置き、config.yml で起こす
 cf_dir_root() { # $1=dir（700・root）
-  if [ -n "$CF_DRY_DIR" ]; then mkdir -p "$1"; chmod 700 "$1"; else install -d -m 700 -o root -g root "$1"; fi
+  if [ -n "$CF_DRY_DIR" ] || [ "$ROOTLESS" -eq 1 ]; then mkdir -p "$1"; chmod 700 "$1"; else install -d -m 700 -o root -g root "$1"; fi
 }
-cf_own_root() { [ -n "$CF_DRY_DIR" ] || chown root:root "$@"; }
+cf_own_root() { [ -n "$CF_DRY_DIR" ] || [ "$ROOTLESS" -eq 1 ] || chown root:root "$@"; }
 cf_envu() { # CF_ENVU に、cloudflared に効く env（TUNNEL_*・CLOUDFLARED_* など）を外す env の引数を置く
   local v; CF_ENVU=()
   while IFS= read -r v; do
@@ -137,7 +179,7 @@ cf_envu() { # CF_ENVU に、cloudflared に効く env（TUNNEL_*・CLOUDFLARED_*
   done < <(compgen -e)
 }
 cf() { # login の道の cloudflared。env を外し、明示して渡す引数だけで呼ぶ
-  cf_envu; env "${CF_ENVU[@]}" cloudflared "$@"
+  cf_envu; env "${CF_ENVU[@]}" "$CF_CMD" "$@"
 }
 CF_LPID="" CF_LHOME=""
 cf_login_cleanup() { # login の process と login-home を片付ける（EXIT・INT・TERM で呼ぶ）
@@ -155,7 +197,7 @@ cf_login() { # cert を $CF_CERT（自分専用の置き場）に置く（在れ
   log="$CF_LHOME/login.log"
   # cert は HOME/.cloudflared/cert.pem に出来る。HOME を root だけの dir にして、そこから CF_CERT へ移す
   cf_envu
-  ( umask 077; exec env "${CF_ENVU[@]}" HOME="$CF_LHOME" cloudflared tunnel login </dev/null >"$log" 2>&1 ) &
+  ( umask 077; exec env "${CF_ENVU[@]}" HOME="$CF_LHOME" "$CF_CMD" tunnel login </dev/null >"$log" 2>&1 ) &
   CF_LPID=$!
   while :; do
     if [ -z "$url" ]; then
@@ -208,12 +250,29 @@ tunnel_stage() {
   local out tid cur_host cred_ok
   if [ -n "$CF_DRY_DIR" ]; then
     CF_DIR="$CF_DRY_DIR/cloudflared"; CF_UNIT="$CF_DRY_DIR/cloudflared-bantou-web.service"
+  elif [ "$ROOTLESS" -eq 1 ]; then
+    CF_DIR="$RDIR/cloudflared"; CF_UNIT="$R_UNIT_DIR/bantou-web-cloudflared.service"
+    CF_CMD="$RDIR/bin/cloudflared"
   else
     CF_DIR="/etc/cloudflared"; CF_UNIT="/etc/systemd/system/cloudflared-bantou-web.service"
   fi
   CF_TOKEN_FILE="$CF_DIR/bantou-web.token"; CF_CERT="$CF_DIR/bantou-web-cert.pem"; CF_CRED="$CF_DIR/$TUNNEL_NAME.json"; CF_CONFIG="$CF_DIR/$TUNNEL_NAME.yml"
   if [ "$TUNNEL_MODE" = login ]; then cur_cf="$(cf --version 2>/dev/null | awk '{print $3}' || true)"; else cur_cf="$(cloudflared --version 2>/dev/null | awk '{print $3}' || true)"; fi
-  if [ -z "$CF_DRY_DIR" ] && [ "$cur_cf" != "$CF_VERSION" ]; then
+  if [ "$ROOTLESS" -eq 1 ] && [ "$cur_cf" != "$CF_VERSION" ]; then
+    # rootless: 公式の .deb を sha256 で照合し、dpkg-deb -x で専用の dir の下へ取り出す（install しない）
+    [ "$(uname -m)" = x86_64 ] || die "cloudflared の .deb の段は amd64 だけ"
+    command -v dpkg-deb >/dev/null || die "dpkg-deb が無い（cloudflared の .deb を取り出すのに要る）"
+    CF_DL="$RDIR/.dl-cloudflared"; rm -rf "$CF_DL"; mkdir -p "$CF_DL" "$RDIR/bin"
+    curl -fsSL --max-time 300 -o "$CF_DL/cloudflared.deb" "https://github.com/cloudflare/cloudflared/releases/download/$CF_VERSION/cloudflared-linux-amd64.deb" || { rm -rf "$CF_DL"; die "cloudflared の download に失敗"; }
+    echo "$CF_DEB_SHA256  $CF_DL/cloudflared.deb" | sha256sum -c --status || { rm -rf "$CF_DL"; die "cloudflared の .deb の sha256 が合わない"; }
+    say "cloudflared: .deb の sha256 を照合した（OK）"
+    quiet dpkg-deb -x "$CF_DL/cloudflared.deb" "$CF_DL/x"
+    install -m 700 "$CF_DL/x/usr/bin/cloudflared" "$CF_CMD.new"; mv "$CF_CMD.new" "$CF_CMD"
+    rm -rf "$CF_DL"; CF_DL=""
+    cur_cf="$(cf --version 2>/dev/null | awk '{print $3}' || true)"
+    [ "$cur_cf" = "$CF_VERSION" ] || die "取り出した cloudflared の版が $CF_VERSION でない（${cur_cf:-動かない}）"
+  fi
+  if [ -z "$CF_DRY_DIR" ] && [ "$ROOTLESS" -eq 0 ] && [ "$cur_cf" != "$CF_VERSION" ]; then
     [ "$(dpkg --print-architecture 2>/dev/null)" = amd64 ] || die "cloudflared の .deb の段は amd64 だけ"
     CF_DL="$(mktemp -d /root/.cloudflared-dl.XXXXXX)"
     trap 'rm -rf "$CF_DL"' EXIT
@@ -222,9 +281,9 @@ tunnel_stage() {
     say "cloudflared: .deb の sha256 を照合した（OK）"
     quiet dpkg -i "$CF_DL/cloudflared.deb"; rm -rf "$CF_DL"; CF_DL=""; trap - EXIT
   fi
-  command -v cloudflared >/dev/null || die "cloudflared が無い"
+  command -v "$CF_CMD" >/dev/null || die "cloudflared が無い"
   cf_dir_root "$CF_DIR"
-  CF_BIN="$(command -v cloudflared)"
+  CF_BIN="$(command -v "$CF_CMD")"
   if [ "$TUNNEL_MODE" = token ]; then
     cloudflared tunnel run --help 2>&1 | grep -q -- '--token-file' || die "この cloudflared は --token-file を持たない"
     if [ ! -s "$CF_TOKEN_FILE" ] || [ "$RESET_TUNNEL_TOKEN" -eq 1 ]; then
@@ -281,6 +340,25 @@ tunnel_stage() {
       # DNS: 同じ tunnel を指す record が在れば cloudflared は成功で返す。別の物を指す record は上書きしない（--overwrite-dns を使わない）
       cf_route_dns
     fi
+    if [ "$ROOTLESS" -eq 1 ]; then
+      # rootless: 専用の nginx（共有鍵を付ける）へつなぎ、cloudflared の側でも Access の JWT を確かめる
+      ( umask 077; cat >"$CF_CONFIG.new" <<CFG
+# bantou-web の tunnel（setup-root.sh --rootless が書く。run は credentials だけで動く）
+tunnel: $tid
+credentials-file: $CF_CRED
+ingress:
+  - hostname: $HOSTNAME_PUB
+    service: http://127.0.0.1:$NGINX_PORT
+    originRequest:
+      access:
+        required: true
+        teamName: $TEAM
+        audTag:
+          - $AUD
+  - service: http_status:404
+CFG
+      )
+    else
     ( umask 077; cat >"$CF_CONFIG.new" <<CFG
 # bantou-web の tunnel（setup-root.sh が書く。--tunnel-mode login。run は credentials だけで動く）
 tunnel: $tid
@@ -291,6 +369,7 @@ ingress:
   - service: http_status:404
 CFG
     )
+    fi
     chmod 600 "$CF_CONFIG.new"; cf_own_root "$CF_CONFIG.new"; mv "$CF_CONFIG.new" "$CF_CONFIG"
     out="$(cf tunnel --config "$CF_CONFIG" ingress validate 2>&1)" || { printf '%s\n' "$out" >&2; die "config.yml の ingress が通らない: $CF_CONFIG"; }
     say "cloudflared: config を書いた（600）: $CF_CONFIG"
@@ -298,6 +377,29 @@ CFG
       rm -f "$CF_CERT"; say "cloudflared: cert を消した（tunnel と DNS の用意が済んだ。残すなら --keep-cert）"
     fi
     CF_EXEC="$CF_BIN --no-autoupdate tunnel --config $CF_CONFIG run"
+  fi
+  if [ "$ROOTLESS" -eq 1 ]; then
+    mkdir -p "$R_UNIT_DIR"
+    cat >"$CF_UNIT.new" <<UNIT
+[Unit]
+Description=cloudflared tunnel for bantou-web (rootless)
+After=bantou-web-nginx.service
+
+[Service]
+Type=simple
+ExecStart=$CF_EXEC
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+    chmod 600 "$CF_UNIT.new"; mv "$CF_UNIT.new" "$CF_UNIT"
+    systemctl --user daemon-reload
+    quiet systemctl --user enable bantou-web-cloudflared
+    CF_SINCE="$(date '+%Y-%m-%d %H:%M:%S')"
+    systemctl --user restart bantou-web-cloudflared
+    return 0
   fi
   cat >"$CF_UNIT.new" <<UNIT
 [Unit]
@@ -332,7 +434,19 @@ if [ -n "$CF_DRY_DIR" ]; then
 fi
 
 # ---- 置き場 ----
-if [ "$USER_ONLY" -eq 1 ]; then
+if [ "$ROOTLESS" -eq 1 ]; then
+  command -v systemctl >/dev/null || die "systemd が要る"
+  systemctl --user show-environment >/dev/null 2>&1 || die "user の systemd に届かない（XDG_RUNTIME_DIR・linger を確かめる）"
+  [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" = yes ] || say "注意: Linger が yes でない（logout で止まる。loginctl enable-linger は管理者に頼む）"
+  # nginx の binary（入れない。無ければ止まる）
+  if [ -z "$NGINX_BIN" ]; then
+    NGINX_BIN="$(PATH="$PATH:/usr/sbin:/usr/local/sbin" command -v nginx || true)"
+  fi
+  [ -n "$NGINX_BIN" ] && [ -x "$NGINX_BIN" ] || die "nginx の binary が無い（PATH・/usr/sbin・/usr/local/sbin を見た）。このscriptは入れない。管理者に nginx を入れてもらうか --nginx-bin で渡す"
+  mkdir -p "$RDIR"; chmod 700 "$RDIR"
+  HOME_DIR="$RDIR"
+  as_run() { "$@"; }
+elif [ "$USER_ONLY" -eq 1 ]; then
   [ "$(id -u)" -ne 0 ] || die "--user-only は root で流さない"
   BASE="$(realpath -m "${BASE:-./bantou-web-try}")"
   HOME_DIR="$BASE"
@@ -358,6 +472,7 @@ else
 fi
 INSTALL_DIR="$HOME_DIR/web"
 CONFIG_DIR="$HOME_DIR/.config/bantou-web"
+[ "$ROOTLESS" -eq 0 ] || CONFIG_DIR="$RDIR/config"
 CONFIG="$CONFIG_DIR/web.json"
 BIN="$INSTALL_DIR/node_modules/bantou-web/bin/bantou-web.mjs"
 
@@ -392,6 +507,12 @@ else
   say "node: $NODE_BIN（v$NODE_VERSION）を使う"
 fi
 NPM() { as_run env PATH="$NODE_PATH_DIR:/usr/bin:/bin" "$NODE_PATH_DIR/npm" "$@"; }
+if [ "$ROOTLESS" -eq 1 ]; then
+  # user の ~/.npmrc を読ませない（空の userconfig を専用の dir に置く）。registry は公式を明示。cache も専用の dir の下
+  : >"$RDIR/npmrc"; chmod 600 "$RDIR/npmrc"
+  NPM() { env -u NPM_CONFIG_USERCONFIG -u npm_config_userconfig PATH="$NODE_PATH_DIR:/usr/bin:/bin" "$NODE_PATH_DIR/npm" \
+    --userconfig "$RDIR/npmrc" --registry https://registry.npmjs.org/ --cache "$RDIR/npm-cache" "$@"; }
+fi
 
 # ---- 3) npm install（run-user として。版は固定） ----
 as_run mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
@@ -417,6 +538,10 @@ fi
 TOKEN=""
 if [ "$OLD_TOKEN_SET" = y ]; then
   say "center.token は既存の config の物を保つ"
+elif [ "$TOKEN_MODE" = stdin ] && [ "$ROOTLESS" -eq 1 ]; then
+  # rootless: 端末を使わず、標準入力の 1 行を読む（printf ... | setup-root.sh --rootless --token-stdin ...）
+  IFS= read -r TOKEN || true
+  [ "${#TOKEN}" -ge 12 ] || die "token が 12 文字未満（標準入力の 1 行）"
 elif [ "$TOKEN_MODE" = stdin ]; then
   TOKEN="$(read_secret "center の desktop の種類の token")" || exit 1
   [ "${#TOKEN}" -ge 12 ] || die "token が 12 文字未満"
@@ -460,6 +585,120 @@ check() {
   return $ok
 }
 wait_listen() { for _ in $(seq 1 50); do ss -tln "sport = :$PORT" | grep -q LISTEN && return 0; sleep 0.2; done; return 1; }
+
+if [ "$ROOTLESS" -eq 1 ]; then
+  # ---- rootless: 専用の nginx（一般 user・専用の conf/pid/log/temp・127.0.0.1:$NGINX_PORT）と 3 つの user unit ----
+  NG="$RDIR/nginx"; NG_CONF="$NG/nginx.conf"
+  mkdir -p "$NG/logs" "$NG/temp/client_body" "$NG/temp/proxy" "$NG/temp/fastcgi" "$NG/temp/uwsgi" "$NG/temp/scgi"
+  chmod 700 "$NG" "$NG/logs" "$NG/temp"
+  # 1.18 で動く書き方だけ。/var/log/nginx・/run に書かない。access_log の既定の形は request の header を出さない（鍵は出ない）
+  ( umask 077; cat >"$NG_CONF.new" <<NGX
+# bantou-web の中継（setup-root.sh --rootless が書く。system の nginx とは別の process）
+worker_processes 1;
+daemon off;
+pid $NG/nginx.pid;
+error_log $NG/logs/error.log warn;
+events { worker_connections 512; }
+http {
+    access_log $NG/logs/access.log;
+    client_body_temp_path $NG/temp/client_body;
+    proxy_temp_path       $NG/temp/proxy;
+    fastcgi_temp_path     $NG/temp/fastcgi;
+    uwsgi_temp_path       $NG/temp/uwsgi;
+    scgi_temp_path        $NG/temp/scgi;
+    map \$http_upgrade \$bantou_connection_upgrade { default upgrade; '' ''; }
+    server {
+        listen 127.0.0.1:$NGINX_PORT;
+        server_name $HOSTNAME_PUB;
+        client_max_body_size 21m;
+        location / {
+            proxy_pass         http://127.0.0.1:$PORT;
+            proxy_http_version 1.1;
+            proxy_set_header   Connection \$bantou_connection_upgrade;
+            proxy_set_header   Upgrade    \$http_upgrade;
+            proxy_set_header   Host       \$host;
+            proxy_set_header   X-Forwarded-For \$proxy_add_x_forwarded_for;
+            proxy_buffering    off;
+            proxy_cache        off;
+            gzip               off;
+            proxy_read_timeout 3600s;
+            proxy_set_header   X-Bantou-Proxy-Key "$PROXY_KEY";
+        }
+    }
+}
+NGX
+  )
+  chmod 600 "$NG_CONF.new"
+  NGX_T="$("$NGINX_BIN" -t -c "$NG_CONF.new" -p "$NG/" 2>&1)" || { printf '%s\n' "$NGX_T" >&2; rm -f "$NG_CONF.new"; die "nginx -t が通らない（専用の conf）"; }
+  mv "$NG_CONF.new" "$NG_CONF"
+  say "nginx: 専用の conf を書いて nginx -t を通した（600）: $NG_CONF"
+  mkdir -p "$R_UNIT_DIR"
+  ( umask 077; cat >"$R_UNIT_DIR/bantou-web.service.new" <<UNIT
+[Unit]
+Description=bantou web backend (rootless)
+
+[Service]
+Type=simple
+WorkingDirectory=$INSTALL_DIR
+ExecStart=$NODE_BIN $BIN --config $CONFIG
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+[Install]
+WantedBy=default.target
+UNIT
+  cat >"$R_UNIT_DIR/bantou-web-nginx.service.new" <<UNIT
+[Unit]
+Description=nginx relay for bantou-web (rootless, own conf)
+After=bantou-web.service
+
+[Service]
+Type=simple
+ExecStartPre=$NGINX_BIN -t -q -c $NG_CONF -p $NG/
+ExecStart=$NGINX_BIN -c $NG_CONF -p $NG/
+ExecReload=/bin/kill -HUP \$MAINPID
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+UNIT
+  )
+  mv "$R_UNIT_DIR/bantou-web.service.new" "$R_UNIT_DIR/bantou-web.service"
+  mv "$R_UNIT_DIR/bantou-web-nginx.service.new" "$R_UNIT_DIR/bantou-web-nginx.service"
+  for p_ in "$PORT:bantou-web" "$NGINX_PORT:bantou-web-nginx"; do
+    if ! systemctl --user is-active -q "${p_#*:}" 2>/dev/null && ss -tln "sport = :${p_%%:*}" | grep -q LISTEN; then die "port ${p_%%:*} が他で使用中（--port・--nginx-port で空きを選ぶ）"; fi
+  done
+  systemctl --user daemon-reload
+  quiet systemctl --user enable bantou-web bantou-web-nginx
+  systemctl --user restart bantou-web
+  wait_listen || { journalctl --user -u bantou-web -n 30 --no-pager >&2 || true; die "bantou-web が待ち受けない"; }
+  systemctl --user restart bantou-web-nginx
+  for _ in $(seq 1 50); do ss -tln "sport = :$NGINX_PORT" | grep -q LISTEN && break; sleep 0.2; done
+  ss -tln "sport = :$NGINX_PORT" | grep -q LISTEN || { journalctl --user -u bantou-web-nginx -n 30 --no-pager >&2 || true; die "nginx が待ち受けない"; }
+  TUNNEL_STATE="飛ばした（--no-tunnel）"
+  [ "$TUNNEL" -eq 1 ] && { tunnel_stage; TUNNEL_STATE="bantou-web-cloudflared を起動した"; }
+  # ---- 最後の確かめ ----
+  rc=0
+  for u in "${R_UNITS[@]}"; do
+    [ "$u" = bantou-web-cloudflared ] && [ "$TUNNEL" -eq 0 ] && continue
+    if systemctl --user is-active -q "$u"; then say "確かめ OK: $u が active"; else say "確かめ NG: $u が active でない"; rc=1; fi
+  done
+  for pt in "$PORT" "$NGINX_PORT"; do
+    if ss -tln "sport = :$pt" | awk 'NR>1{print $4}' | grep -qv '^127\.0\.0\.1:'; then say "確かめ NG: :$pt が 127.0.0.1 以外でも待ち受けている"; rc=1; else say "確かめ OK: 127.0.0.1:$pt だけで待ち受け"; fi
+  done
+  h="$(curl -s -w '\n%{http_code}' --max-time 10 -H "Host: $HOSTNAME_PUB" "http://127.0.0.1:$NGINX_PORT/" || true)"
+  case "$h" in *jwt_missing*) say "確かめ OK: nginx 経由で JWT 無しは ${h##*$'\n'} jwt_missing（共有鍵が届いている）" ;; *) say "確かめ NG: nginx 経由の / が ${h##*$'\n'}"; rc=1 ;; esac
+  h="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/api/health" || true)"
+  [ "$h" = 403 ] && say "確かめ OK: web へ直接で鍵無しは 403" || { say "確かめ NG: web へ直接で鍵無しが $h"; rc=1; }
+  if [ "$TUNNEL" -eq 1 ]; then
+    ok_cf=n; for _ in $(seq 1 30); do journalctl --user -u bantou-web-cloudflared --since "$CF_SINCE" --no-pager 2>/dev/null | grep -q 'Registered tunnel connection' && { ok_cf=y; break; }; sleep 1; done
+    [ "$ok_cf" = y ] && say "確かめ OK: tunnel が Cloudflare に繋がった" || { say "確かめ NG: tunnel が繋がらない（journalctl --user -u bantou-web-cloudflared を見る）"; rc=1; }
+  else say "tunnel: $TUNNEL_STATE"; fi
+  say "置き場: $RDIR（片付けは --rootless-uninstall）"
+  exit $rc
+fi
 
 if [ "$USER_ONLY" -eq 1 ]; then
   # 試し: 手で起こして確かめ、止める（常駐させない）
