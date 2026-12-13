@@ -265,7 +265,9 @@ let fitFrame = 0;
 
 // Sends the size only when it differs from the last one sent for this session.
 function sendSize(session: string) {
-  if (!term) return;
+  // Size held (keyboard in): nothing is sent, not even the size of a terminal mounted meanwhile (xterm's unfitted 80x24);
+  // the size is sent after the fit that follows the release.
+  if (!term || props.holdSize) return;
   const cols = clampSize(term.cols);
   const rows = clampSize(term.rows);
   if (lastSent && lastSent.session === session && lastSent.cols === cols && lastSent.rows === rows) return;
@@ -297,8 +299,12 @@ function revealCursor() {
 }
 
 function fitOrHold() {
-  if (props.holdSize) revealCursor();
-  else fit?.fit();
+  if (props.holdSize) {
+    // Columns follow the pane's width (no line cut off at the side); rows stay (the pane scrolls), and nothing is sent.
+    const d = fit?.proposeDimensions();
+    if (term && d && Number.isFinite(d.cols) && d.cols > 0 && d.cols !== term.cols) term.resize(d.cols, term.rows);
+    revealCursor();
+  } else fit?.fit();
 }
 
 // Held input shows in the cursor: no blink, a thin grey underline (a held terminal is not one to type in). Focus stays where it is.
@@ -391,7 +397,11 @@ onMounted(async () => {
     () => props.holdSize === true,
     () => {
       revealCursor();
-      if (!props.holdSize) fit?.fit();
+      if (!props.holdSize) {
+        fit?.fit();
+        // The fit may change nothing (no onResize): the size held back meanwhile is sent here.
+        if (current) scheduleSize();
+      }
     },
   );
   await open(props.session);

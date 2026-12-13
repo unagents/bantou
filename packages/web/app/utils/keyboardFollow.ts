@@ -25,11 +25,14 @@ export function isZoomed(vv: Pick<VisualViewport, "scale"> | null | undefined): 
 /**
  * Whether the visual viewport `vv` is short because of the on-screen keyboard: the width is the one `base` was taken at
  * and the height is below the layout viewport's (iOS, Chrome's default) or well below `base` (Android shrinking both).
- * A width change (rotation, window resize) is never the keyboard.
+ * A width change (rotation, window resize) alone is not the keyboard.
  */
 export function keyboardShown(vv: Pick<VisualViewport, "width" | "height">, layoutHeight: number, base: ViewportBase | null): boolean {
+  // Below the layout viewport is the keyboard even with no base yet (opened with the keyboard in) or right after a width
+  // change (rotated with the keyboard in): the shrunk height is neither remembered nor sent.
+  if (vv.height < layoutHeight - 1) return true;
   if (!base || Math.round(vv.width) !== base.width) return false;
-  return vv.height < layoutHeight - 1 || vv.height < base.height - KEYBOARD_MIN_DROP_PX;
+  return vv.height < base.height - KEYBOARD_MIN_DROP_PX;
 }
 
 /** PC width: the keyboard follow never runs there (nor in the desktop, which never mounts the phone pages). */

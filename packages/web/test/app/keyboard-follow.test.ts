@@ -30,5 +30,8 @@ test("keyboard follow: a shorter visual viewport at the same width is the keyboa
   // rotation / window resize
   assert.equal(keyboardShown({ width: 844, height: 390 }, 844, base), false);
   assert.equal(keyboardShown({ width: 390, height: 844 }, 844, base), false);
-  assert.equal(keyboardShown({ width: 390, height: 500 }, 844, null), false);
+  // no base yet (opened with the keyboard in) / rotated with the keyboard in: below the layout viewport is the keyboard
+  assert.equal(keyboardShown({ width: 390, height: 500 }, 844, null), true);
+  assert.equal(keyboardShown({ width: 844, height: 200 }, 390, base), true);
+  assert.equal(keyboardShown({ width: 390, height: 844 }, 844, null), false);
 });
