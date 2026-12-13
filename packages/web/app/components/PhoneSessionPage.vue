@@ -38,6 +38,12 @@ const changes = useSessionChanges(() => name.value);
 // (v-show) so its attach is kept; shown again, its ResizeObserver fits it to the size it then has.
 const tab = ref<"chat" | "changes">("chat");
 watch(name, () => (tab.value = "chat"));
+// The on-screen keyboard: the page is pinned to the part of the screen it leaves visible (header and tabs stay on screen,
+// the chat's bottom sits right above the keyboard); the terminal refits through its own ResizeObserver.
+const keyboardBox = useKeyboardFollow();
+const pageStyle = computed(() =>
+  keyboardBox.value ? { position: "fixed" as const, left: "0", right: "0", top: `${keyboardBox.value.top}px`, height: `${keyboardBox.value.height}px` } : undefined,
+);
 const changesCount = computed(() => (changes.value.status === "ready" ? changes.value.changes.length : 0));
 
 // Sleeping a session whose background work cannot be counted needs the user's go-ahead (as on the PC width).
@@ -60,7 +66,7 @@ function renamed(from: string, to: string) {
 </script>
 
 <template>
-  <div class="bg-default text-default flex h-dvh flex-col overflow-hidden" data-testid="phone-session-page">
+  <div class="bg-default text-default flex h-dvh flex-col overflow-hidden" :style="pageStyle" data-testid="phone-session-page" :data-keyboard-follow="keyboardBox ? '' : undefined">
     <div class="border-cork-border flex shrink-0 items-stretch border-b" data-testid="phone-session-top">
       <NuxtLink to="/" class="hover:bg-cork-elevated flex w-11 shrink-0 items-center justify-center" aria-label="一覧へ戻る" data-testid="web-back">
         <UIcon name="i-lucide-arrow-left" class="size-5" aria-hidden="true" />
