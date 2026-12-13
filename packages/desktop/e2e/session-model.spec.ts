@@ -36,7 +36,7 @@ test.describe("session model (W33)", () => {
 
   test("the header shows the agent and the model (the default too); saving a model sends name/model/restart and the header follows", async ({ page }) => {
     await page.goto("/");
-    await putSession(page, { name: "m1", agent: "claude", model: null });
+    await putSession(page, { name: "m1", model: null });
     await pickSession(page, "m1");
     const mark = page.getByTestId("session-main").getByTestId("session-model-mark");
     await expect(mark.getByTestId("session-model-agent")).toHaveText("Claude");
