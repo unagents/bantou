@@ -17,13 +17,14 @@ const boardRoute = computed(() => route.path === "/" || route.name === "s-name")
 
 <template>
   <UApp>
-    <!-- the drawer is a column beside the page: opened, the page narrows (below WebHeader, h-12) -->
+    <!-- the drawer is a column beside the page: opened, the page narrows (below WebHeader, h-12). PC width only: on the
+         phone the page takes the whole width. -->
     <div class="flex">
       <div class="min-w-0 flex-1">
         <WebBoard v-if="wide && boardRoute" :select="select" />
         <NuxtPage v-else />
       </div>
-      <MessageDrawer class="sticky top-12 h-[calc(100vh-3rem)] self-start" :messages="messages" @select="goSession" />
+      <MessageDrawer v-if="wide" class="sticky top-12 h-[calc(100vh-3rem)] self-start" :messages="messages" @select="goSession" />
     </div>
   </UApp>
 </template>

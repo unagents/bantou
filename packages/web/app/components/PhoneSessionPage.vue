@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // Phone screen, level 2: one session's terminal (design 7.1). On top: back + the session bar (name, ctx, marks, remote);
-// under it the session's tools (changes, settings, sleep, re-login), each opening a full-screen dialog. The terminal
+// under it the session's tools (settings, sleep, re-login), each opening a full-screen dialog, and the tabs (chat /
+// Changes) that switch the body between the terminal and the session's changes. The terminal
 // is the shared TerminalView (attach comes with it). The parts are the PC width's own; only the layout differs.
 // At PC width the URL opens the main screen with this session picked.
 // Mounted only below the PC width (pages/s/[name].vue), so its board never runs beside MainBoard's.
@@ -32,8 +33,12 @@ const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 const auth = computed(() => row.value?.auth ?? null);
 const loginNeeded = computed(() => auth.value === "login_required" || auth.value === "keychain_locked");
 
-const changesOpen = ref(false);
 const changes = useSessionChanges(() => name.value);
+// The body's tab (page state, not in the URL); another session's page starts on the chat. The terminal stays mounted
+// (v-show) so its attach is kept; shown again, its ResizeObserver fits it to the size it then has.
+const tab = ref<"chat" | "changes">("chat");
+watch(name, () => (tab.value = "chat"));
+const changesCount = computed(() => (changes.value.status === "ready" ? changes.value.changes.length : 0));
 
 // Sleeping a session whose background work cannot be counted needs the user's go-ahead (as on the PC width).
 const sleepAsk = ref<{ message: string; proceed: () => void } | null>(null);
@@ -71,7 +76,6 @@ function renamed(from: string, to: string) {
     </div>
     <div class="border-cork-border flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" data-testid="phone-session-tools">
       <SessionActivityMark v-if="group?.activity" :activity="group.activity" :waiting-reply="group.remoteWaiting" :issues="group.remoteIssues" data-testid="phone-session-activity" />
-      <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-git-pull-request" label="変更" data-testid="phone-changes-open" @click="changesOpen = true" />
       <UButton
         size="sm"
         variant="ghost"
@@ -108,7 +112,25 @@ function renamed(from: string, to: string) {
         @click="loginOpen = true"
       />
     </div>
-    <main class="min-h-0 flex-1" data-testid="terminal-page">
+    <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="phone-session-tabs">
+      <button
+        v-for="t in ([['chat', 'チャット'], ['changes', 'Changes']] as const)"
+        :key="t[0]"
+        type="button"
+        role="tab"
+        class="min-h-11 flex-1 px-3"
+        :class="tab === t[0] ? 'border-cork-accent border-b-2 font-semibold' : 'text-cork-muted'"
+        :aria-selected="tab === t[0]"
+        :data-testid="`phone-tab-${t[0]}`"
+        @click="tab = t[0]"
+      >
+        {{ t[1] }}<span v-if="t[0] === 'changes' && changesCount > 0" class="ml-1 tabular-nums" data-testid="phone-tab-changes-count">{{ changesCount }}</span>
+      </button>
+    </nav>
+    <div v-if="tab === 'changes'" class="min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="phone-pane-changes">
+      <SessionChangesPanel :session="name" :state="changes" class="w-full" />
+    </div>
+    <main v-show="tab === 'chat'" class="min-h-0 flex-1" data-testid="terminal-page">
       <div v-if="missing" class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm" role="alert" data-testid="session-missing">
         <p class="text-default font-semibold">その session は無い</p>
         <p class="break-all">「{{ name }}」は center のセッション一覧に無い。</p>
@@ -135,13 +157,6 @@ function renamed(from: string, to: string) {
       />
     </main>
 
-    <UModal v-model:open="changesOpen" fullscreen :title="`${name} の変更`">
-      <template #body>
-        <div data-testid="phone-changes-dialog" class="h-full min-w-0">
-          <SessionChangesPanel :session="name" :state="changes" class="w-full" />
-        </div>
-      </template>
-    </UModal>
     <UModal v-model:open="sleepAskOpen" :title="`${name} をスリープさせる`" :description="sleepAsk?.message">
       <template #footer>
         <div class="flex w-full justify-end gap-2">
