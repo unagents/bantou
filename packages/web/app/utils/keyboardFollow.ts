@@ -26,9 +26,7 @@ export function useKeyboardFollow(): Readonly<Ref<ViewportBox | null>> {
   if (!import.meta.client) return box;
   const vv = window.visualViewport;
   const mq = window.matchMedia(PC_WIDTH_QUERY);
-  let frame = 0;
   const update = () => {
-    frame = 0;
     const next = viewportBox(vv, mq.matches);
     const cur = box.value;
     // Same box: no new object, so nothing re-renders (no flicker, no refit of the terminal).
@@ -37,21 +35,19 @@ export function useKeyboardFollow(): Readonly<Ref<ViewportBox | null>> {
     // The page is pinned, so the document has nothing to scroll; a scroll iOS left behind is put back.
     if (next && window.scrollY !== 0 && next.top === 0) window.scrollTo(0, 0);
   };
-  // One update per frame: resize and scroll come in bursts while the keyboard slides.
-  const schedule = () => {
-    if (!frame) frame = requestAnimationFrame(update);
-  };
+  // Applied in the event itself (not on the next animation frame): the browser sends resize / scroll at most once per
+  // frame while the keyboard slides, and waiting a frame left the header a frame behind the visible part (it slid and
+  // came back). The same box is not set again (above), so a burst re-renders nothing.
   update();
-  vv?.addEventListener("resize", schedule);
-  vv?.addEventListener("scroll", schedule);
-  window.addEventListener("orientationchange", schedule);
-  mq.addEventListener("change", schedule);
+  vv?.addEventListener("resize", update);
+  vv?.addEventListener("scroll", update);
+  window.addEventListener("orientationchange", update);
+  mq.addEventListener("change", update);
   onBeforeUnmount(() => {
-    if (frame) cancelAnimationFrame(frame);
-    vv?.removeEventListener("resize", schedule);
-    vv?.removeEventListener("scroll", schedule);
-    window.removeEventListener("orientationchange", schedule);
-    mq.removeEventListener("change", schedule);
+    vv?.removeEventListener("resize", update);
+    vv?.removeEventListener("scroll", update);
+    window.removeEventListener("orientationchange", update);
+    mq.removeEventListener("change", update);
   });
   return box;
 }
