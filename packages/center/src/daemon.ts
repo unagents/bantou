@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { createNamedAgentStore } from "./named-agents.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
@@ -181,6 +182,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     log,
   });
   // 承認の台帳（状態 dir の approvals.jsonl。追記だけ。再起動をまたいで残る）。知らせは link の準備ができてから使う（呼ばれる時に参照する）
+  // 名前つきの agent（agents.json）。session の agentId は次の段で入る。それまでは使う session は無い
+  const namedAgentSessions = (_id: string): string[] => [];
+  const namedAgents = createNamedAgentStore({ dir: stateDir, sessionsUsing: namedAgentSessions });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
@@ -477,6 +481,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
+          namedAgents, namedAgentSessions,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),

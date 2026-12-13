@@ -13,6 +13,7 @@ export const typeDefs = /* GraphQL */ `
   enum SessionSource { config session }
   """ needs-input は GraphQL の名前に使えないので needs_input（内部の値は resolvers/enums.ts で写す）。 """
   enum SessionActivityState { working needs_input idle unknown }
+  enum AgentLoginState { OK NONE UNKNOWN IN_PROGRESS }
   enum AuthState { ok login_required keychain_locked }
   """ 再ログインの失敗の理由の種類（invalid_code = コード不正 / save_failed = ログインを保存できない / other）。 """
   enum LoginFailureKind { invalid_code save_failed other }
@@ -95,6 +96,32 @@ export const typeDefs = /* GraphQL */ `
     outputStyle: Boolean!
     """ 常設の指示をいつ変えられるか: every-launch / frozen-at-conversation-start。 """
     instructions: String!
+  }
+
+  """ 名前つきの agent（docs/design/named-agents.md 5.1）。既定の claude・codex を含む。 """
+  type NamedAgent {
+    id: String!
+    name: String!
+    """ claude | codex """
+    kind: String!
+    isDefault: Boolean!
+    """ 指定された実行 file の path。null = 既定の探し方。 """
+    path: String
+    """ 実行 file の版（path が在り確かめられた時）。 """
+    version: String
+    login: AgentLoginState!
+    """ この agent を使う session の名前。 """
+    sessions: [String!]!
+    sessionCount: Int!
+  }
+
+  """ 実行 file の検査の結果。 """
+  type ExecutableCheck {
+    ok: Boolean!
+    kind: String
+    resolvedPath: String
+    version: String
+    reason: String
   }
 
   """ center が使えるエージェントの 1 件。 """

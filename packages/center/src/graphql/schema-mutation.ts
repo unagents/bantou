@@ -1,6 +1,14 @@
 /** GraphQL schema: Mutation（設計書 2.3 / 3 節）。resolver は resolvers/mutation.ts（ga-mutation が埋める）。 */
 export const mutationTypeDefs = /* GraphQL */ `
   type Mutation {
+    """ 名前つきの agent を作る（path は省けば既定。center が検査する）。 """
+    createNamedAgent(name: String!, kind: String!, path: String): NamedAgent!
+    """ 名前・path を変える（既定の agent は path だけ）。clearPath で既定の探し方に戻す。 """
+    updateNamedAgent(id: String!, name: String, path: String, clearPath: Boolean): NamedAgent!
+    """ 外す。既定の agent と、使う session が在る agent は断る（OPERATION_FAILED）。 """
+    deleteNamedAgent(id: String!): Boolean!
+    """ 保存前の実行 file の検査（版・理由）。 """
+    checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
     createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String): Session!
     updateSession(name: String!, newName: String, path: String, move: Boolean): Session!
     """ session をスリープさせる（MCP の session_sleep と同じ入口。起動しないリセッション）。その session の agent に引継ぎを書かせ、turn が終わった後に止める。受理して即返す: { accepted: true, sleeping: false, pending: true }（眠るのは引継ぎが渡って turn が終わった後。眠った事は sessionsChanged の reason sleep と Session.sleeping で分かる）。作業中・利用者の入力待ち・未完了の remote の指示・未返答の worker_reply がある時・動いていない session は、眠らせず理由つきの error（OPERATION_FAILED）で断る。すでに眠っていれば何もしない（sleeping: true・pending: false）。裏の作業が在るか分からない session（数を数えられない agent）は断るが、acknowledgeUnknownBackground: true（利用者が画面で承知した印。省略可。省略は false と同じ）の時だけ眠らせる。 """

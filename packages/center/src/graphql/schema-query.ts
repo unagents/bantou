@@ -5,6 +5,8 @@ export const queryTypeDefs = /* GraphQL */ `
     sessions: SessionList!
     """ center が使えるエージェントの一覧（名前・使えるか・使えない理由）。sessions とは別の要求。 """
     agents: [AgentInfo!]!
+    """ 名前つきの agent の一覧（既定の claude・codex を含む）。 """
+    namedAgents: [NamedAgent!]!
     """ 1 session（同上）。無ければ null。 """
     session(name: String!): Session
     """ session と同名の OpenSpec store で、status が draft でない requirement から取った change 名（出現順・重複なし）。 """

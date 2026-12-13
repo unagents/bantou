@@ -9,6 +9,10 @@ import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../pro
 import { workerReplySchema } from "../../remotes.js";
 import { SESSION_NAME } from "../../sessions.js";
 import type { GraphqlContext } from "../context.js";
+import { checkExecutable, isKind } from "../../named-agents.js";
+import { namedAgentView } from "./query.js";
+
+const opFailed = (e: unknown): GraphQLError => new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED" } });
 
 /**
  * Mutation の resolver（schema-mutation.ts の field と 1 対 1。設計書 2.3 / 3 節）。
@@ -61,6 +65,33 @@ function requireTerminal(ctx: GraphqlContext, session: string): void {
 const notRunning = (): GraphQLError => new GraphQLError("session が実行中でない", { extensions: { code: "OPERATION_FAILED" } });
 
 export const mutationResolvers: Record<string, Resolver> = {
+  createNamedAgent: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
+    try {
+      const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path) });
+      return namedAgentView(a, []);
+    } catch (e) { throw opFailed(e); }
+  },
+  updateNamedAgent: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
+    try {
+      const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true });
+      return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? []);
+    } catch (e) { throw opFailed(e); }
+  },
+  deleteNamedAgent: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
+    try { return await store.remove(String(args.id)); } catch (e) { throw opFailed(e); }
+  },
+  checkAgentExecutable: async (_p, args) => {
+    const kind = String(args.kind);
+    if (!isKind(kind)) return { ok: false, kind: null, resolvedPath: null, version: null, reason: `種類が不明（${kind}）` };
+    const r = await checkExecutable(kind, String(args.path));
+    return r.ok ? { ok: true, kind: r.kind, resolvedPath: r.resolvedPath, version: r.version, reason: null } : { ok: false, kind: null, resolvedPath: null, version: null, reason: r.reason };
+  },
   createSession: (_p, args, { services }) =>
     run(async () => {
       const { name, path, settings, agent } = parse(
