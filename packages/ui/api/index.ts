@@ -14,6 +14,7 @@ export {
   sessionLogin,
   sessionLoginCode,
   sessionRestart,
+  sessionSetModel,
   centerConnection,
   centerIpStatus,
   centerLocalIps,

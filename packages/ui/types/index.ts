@@ -40,6 +40,8 @@ export interface Session {
   inputLocked: boolean;
   /** The agent of the session (`claude`, …). Absent = the center did not return it (older than the agent adapters, or a screen's fixture): the agent is the default one. */
   agent?: string;
+  /** W32: the session's own model; null = the agent's default. Absent = the center did not return it (older center). */
+  model?: string | null;
   /** What the agent can do; null when the center did not return it (an older center) or, with `agent` returned, when this center cannot run that agent (`lastError` has the reason). */
   capabilities?: SessionCapabilities | null;
 }

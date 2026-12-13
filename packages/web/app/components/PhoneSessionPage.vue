@@ -72,6 +72,7 @@ function renamed(from: string, to: string) {
         :unreachable="group ? group.unreachable : !centerList.reachable"
         :reason="group ? group.reason : centerList.reason"
         :instructions="row?.instructions ?? false"
+        :model-mark="row ?? null"
       />
     </div>
     <div class="border-cork-border flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" data-testid="phone-session-tools">

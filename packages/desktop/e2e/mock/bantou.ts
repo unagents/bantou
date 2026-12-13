@@ -194,6 +194,10 @@ export class MockBantou {
   ];
   /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
   createRequests: { agent: unknown; documentHasAgent: boolean }[] = [];
+  /** W33: what each `setSessionModel` carried. */
+  setModelRequests: { name: unknown; model: unknown; restart: unknown }[] = [];
+  /** W33: when set, `setSessionModel` fails with this message (the center's refusal). */
+  setModelError: string | null = null;
   /** Session documents the mock was sent (operation name, and whether it asked for `inputLocked`), validation failures included. */
   sessionDocs: { op: string; withLock: boolean }[] = [];
   /** Inputs the mock center refused because the session's input is held. */
@@ -266,6 +270,7 @@ export class MockBantou {
       ...(e.backgroundKnown !== undefined ? { backgroundKnown: e.backgroundKnown as boolean } : {}),
       ...(e.agent !== undefined ? { agent: e.agent as string } : {}),
       ...(e.capabilities !== undefined ? { capabilities: e.capabilities as Session["capabilities"] } : {}),
+      model: (e.model as string | null | undefined) ?? null,
     };
   }
 
@@ -671,6 +676,14 @@ export class MockBantou {
         // A failed login is an `isError` result of the old tool; the schema answers it as data (`ok: false`).
         const r = (await this.invoke("center_call", { name: "session_login_code", arguments: { name, code: v.code } })) as { content: { text: string }[] };
         return { submitSessionLoginCode: JSON.parse(r.content[0].text) };
+      }
+      case "SetSessionModel": {
+        this.setModelRequests.push({ name: v.name, model: v.model, restart: v.restart });
+        if (this.setModelError) throw new MockGqlError(this.setModelError, "BAD_USER_INPUT");
+        const e = this.centerSessions.find((x) => x.name === name);
+        if (!e) throw new MockGqlError(`no such session: ${name}`, "BAD_USER_INPUT");
+        e.model = (v.model as string | null | undefined) ?? null;
+        return { setSessionModel: { name, model: e.model } };
       }
       case "RestartSession": {
         await this.centerTool("rc_stop", { project: name });

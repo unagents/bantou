@@ -149,6 +149,7 @@ async function saveAndRestart() {
           description="OFF なら新しいフォルダを作るだけ（中身は移らない）。移動してもしなくても、以前の会話は引き継がれず新しい会話で始まる"
           data-testid="settings-path-move"
         />
+        <SessionModelField v-if="row" :key="name" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
         <ProjectSettingsFields v-model="draft" id-prefix="settings" :can-pick="canPick" session-scope :agent="agentScope" @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="settings-problem">{{ problem }}</p>
         <div class="flex items-center justify-end gap-2">

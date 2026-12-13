@@ -52,3 +52,17 @@ export function agentTip(s: Pick<Session, "agent" | "capabilities">): string {
 }
 
 export type { SessionCapabilities };
+
+/** W33: the model of a session as shown (null / absent = the agent's default). */
+export const modelLabel = (model: string | null | undefined): string => (model ? model : "既定");
+
+/** W33: the full text of the agent + model mark (its title). `model` absent = an older center that does not tell the model. */
+export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "model">): string {
+  const base = `エージェント: ${agentName(s)}`;
+  if (s.model === undefined) return base;
+  return `${base} / model: ${s.model ? s.model : "既定（エージェントの既定の model）"}`;
+}
+
+/** W33: an example of the model name for the input's help (the shape of that agent's names). */
+export const modelExample = (agent: string): string =>
+  agent === "codex" ? "例: gpt-5-codex、gpt-5" : agent === DEFAULT_AGENT ? "例: opus、sonnet、claude-sonnet-4-5" : "例: その agent の model の名前";

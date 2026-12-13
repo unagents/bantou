@@ -8,33 +8,46 @@ import { terminalAutoRepliesOf } from "../../protocol/src/terminal-auto-reply";
 const rejectField = (f: string) => new GraphqlError(`Cannot query field "${f}" on type "Session".`, "GRAPHQL_VALIDATION_FAILED");
 const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
-/** What each version of the center knows (0.1.80: neither, 0.1.81: inputLocked only, newer: both). */
+/** What each version of the center knows (0.1.80: none, 0.1.81: inputLocked only, 0.1.96: no model yet, newer: all). */
 const VERSIONS = {
-  "0.1.80": { inputLocked: false, agent: false },
-  "0.1.81": { inputLocked: true, agent: false },
-  new: { inputLocked: true, agent: true },
+  "0.1.80": { inputLocked: false, agent: false, model: false },
+  "0.1.81": { inputLocked: true, agent: false, model: false },
+  "0.1.96": { inputLocked: true, agent: true, model: false },
+  new: { inputLocked: true, agent: true, model: true },
 };
 /** A center of that version: validation-rejects (in document order) the first field it does not know; otherwise answers. */
-const center = (v: { inputLocked: boolean; agent: boolean }, sent: SessionFieldSet[]) => async (f: SessionFieldSet) => {
+const center = (v: SessionFieldSet, sent: SessionFieldSet[]) => async (f: SessionFieldSet) => {
   sent.push(f);
   if (f.inputLocked && !v.inputLocked) throw rejectField("inputLocked");
   if (f.agent && !v.agent) throw rejectField("agent");
+  if (f.model && !v.model) throw rejectField("model");
   return f;
 };
 
 test("every document that returns a session asks for every optional field, and leaves out a group on request", () => {
   for (const doc of [qSessions(), mCreateSession(), mUpdateSession(), mWakeSession()]) {
     assert.ok(doc.includes(sessionFields()));
-    assert.match(doc, /inputLocked agent backgroundKnown capabilities \{ label remoteUrl backgroundCount outputStyle instructions \}/);
+    assert.match(doc, /inputLocked agent backgroundKnown capabilities \{ label remoteUrl backgroundCount outputStyle instructions \} model/);
   }
-  assert.ok(!qSessions({ inputLocked: false, agent: true }).includes("inputLocked"));
-  assert.ok(qSessions({ inputLocked: true, agent: false }).includes("inputLocked") && !qSessions({ inputLocked: true, agent: false }).includes(" agent "));
-  const none = qSessions({ inputLocked: false, agent: false });
-  assert.ok(!/\b(inputLocked|agent|capabilities)\b/.test(none));
+  assert.ok(!qSessions({ inputLocked: false, agent: true, model: true }).includes("inputLocked"));
+  assert.ok(qSessions({ inputLocked: true, agent: false, model: true }).includes("inputLocked") && !qSessions({ inputLocked: true, agent: false, model: true }).includes(" agent "));
+  const none = qSessions({ inputLocked: false, agent: false, model: false });
+  assert.ok(!/\b(inputLocked|agent|capabilities|model)\b/.test(none));
+  assert.ok(!qSessions({ inputLocked: true, agent: true, model: false }).includes(" model"));
+});
+
+test("W33: an older center that rejects Session.model drops only the model group; toSession keeps model (null = the default)", async () => {
+  assert.deepEqual(rejectedSessionFields(rejectField("model")), ["model"]);
+  // a model field of another type (e.g. Remote.model) is not the Session group
+  assert.deepEqual(rejectedSessionFields(new GraphqlError('Cannot query field "model" on type "Remote".', "GRAPHQL_VALIDATION_FAILED")), []);
+  const base = { name: "a", activity: "idle", remote: null } as unknown as GqlSession;
+  assert.equal(toSession(base).model, undefined);
+  assert.equal(toSession({ ...base, model: null } as unknown as GqlSession).model, null);
+  assert.equal(toSession({ ...base, model: "gpt-5" } as unknown as GqlSession).model, "gpt-5");
 });
 
 test("every version of the center answers the list, with the fields it knows, and the calls are as few as the unknown groups", async () => {
-  const expected = { "0.1.80": 3, "0.1.81": 2, new: 1 } as const;
+  const expected = { "0.1.80": 4, "0.1.81": 3, "0.1.96": 2, new: 1 } as const;
   for (const [name, v] of Object.entries(VERSIONS)) {
     const ask = createSessionFieldsFallback(async () => `c-${name}`);
     const sent: SessionFieldSet[] = [];
@@ -53,7 +66,7 @@ test("a center that was switched to is tried with every field again; the same UR
   const ask = createSessionFieldsFallback(async () => key);
   const sent: SessionFieldSet[] = [];
   await ask(center(VERSIONS["0.1.80"], sent));
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 4);
   key = "new";
   assert.deepEqual(await ask(center(VERSIONS.new, sent)), VERSIONS.new);
   key = "old";
@@ -74,7 +87,7 @@ test("any other error is thrown as it is and never sent twice (a mutation may ha
     assert.equal(n, 1);
     const sent: SessionFieldSet[] = [];
     await ask(async (f) => { sent.push(f); return 1; });
-    assert.deepEqual(sent, [{ inputLocked: true, agent: true }]); // nothing was remembered
+    assert.deepEqual(sent, [{ inputLocked: true, agent: true, model: true }]); // nothing was remembered
   }
 });
 
@@ -103,9 +116,9 @@ test("a center that knows agent but not capabilities.outputStyle drops the agent
   assert.deepEqual(rejectedSessionFields(rejectField("capabilities")), ["agent"]);
   assert.deepEqual(rejectedSessionFields(rejectField("name")), []);
   // outputStyle is part of the capabilities selection of the agent group, not a group of its own
-  assert.ok(qSessions({ inputLocked: true, agent: true }).includes("outputStyle"));
-  assert.ok(!qSessions({ inputLocked: true, agent: false }).includes("outputStyle"));
-  const old = { inputLocked: true, agent: false };
+  assert.ok(qSessions({ inputLocked: true, agent: true, model: true }).includes("outputStyle"));
+  assert.ok(!qSessions({ inputLocked: true, agent: false, model: true }).includes("outputStyle"));
+  const old = { inputLocked: true, agent: false, model: true };
   const sent: SessionFieldSet[] = [];
   const ask = createSessionFieldsFallback(async () => "c-cap");
   const got = await ask(async (f) => {

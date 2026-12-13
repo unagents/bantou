@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRemoteListPoll } from "../composables/remoteListPoll";
-import type { ContextUsage as Usage } from "../types";
+import type { ContextUsage as Usage, Session } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
 const props = defineProps<{
@@ -9,6 +9,8 @@ const props = defineProps<{
   unreachable?: boolean;
   reason?: string | null;
   instructions?: boolean;
+  /** W33: the session's agent and model (shown as a small mark; absent: not shown). */
+  modelMark?: Pick<Session, "agent" | "capabilities" | "model"> | null;
 }>();
 
 const remoteOpen = ref(false);
@@ -41,6 +43,7 @@ onBeforeUnmount(() => poll.release());
     <UTooltip v-if="instructions" text="追加指示つきで起動した">
       <UIcon name="i-lucide-scroll-text" class="text-cork-muted size-3.5 shrink-0" data-testid="session-instructions-mark" data-scope="header" />
     </UTooltip>
+    <SessionModelMark v-if="modelMark" :session="modelMark" />
     <ContextUsage :usage="contextUsage" class="ml-auto" data-scope="header" />
     <UButton
       :class="contextUsage ? '' : 'ml-auto'"
