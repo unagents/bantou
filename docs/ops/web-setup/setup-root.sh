@@ -9,7 +9,7 @@ set -Eeuo pipefail
 umask 077
 # 本体は main に入れ、最後の行で呼ぶ（curl | bash が途中で切れても、届いた所までを流さない）
 main() {
-trap 'echo "setup: 止めた: line $LINENO" >&2; [ "${R_ROLLBACK:-0}" -eq 0 ] || r_rollback' ERR
+trap 'echo "setup: 止めた: line $LINENO" >&2; web_restore; [ "${R_ROLLBACK:-0}" -eq 0 ] || r_rollback' ERR
 
 WEB_VERSION="0.1.94"
 RUN_USER="bantou-web"
@@ -49,7 +49,38 @@ R_ONLY_OPTS=()            # rootless だけの引数（rootless でない道で�
 NGINX_BIN=""              # --nginx-bin: rootless の nginx の binary（既定は PATH・/usr/sbin・/usr/local/sbin から探す）
 CF_CMD="cloudflared"      # login の道の cloudflared（rootless では専用の dir の下の物）
 
-die() { trap - ERR; echo "setup: 止めた: $*" >&2; [ "$R_ROLLBACK" -eq 0 ] || r_rollback; exit 1; }
+die() { trap - ERR; echo "setup: 止めた: $*" >&2; web_restore; [ "$R_ROLLBACK" -eq 0 ] || r_rollback; exit 1; }
+# 版の入れ替え（web.next → web）は restart の直前に行い、新しい版の起動の確かめが通るまで web.prev を残す
+WEB_NEXT=0 WEB_SWAP=0 WEB_WAS_ACTIVE=0
+web_swap() { # restart の直前: web → web.prev、web.next → web。この間の INT・TERM も戻しの道へ
+  [ "$WEB_NEXT" -eq 1 ] || return 0
+  trap 'r_exit 130' INT; trap 'r_exit 143' TERM
+  WEB_WAS_ACTIVE=0
+  if [ "$USER_ONLY" -eq 0 ] && as_run systemctl --user is-active -q bantou-web 2>/dev/null; then WEB_WAS_ACTIVE=1; fi
+  WEB_SWAP=1
+  [ ! -e "$INSTALL_DIR" ] || as_run mv "$INSTALL_DIR" "$INSTALL_DIR.prev"
+  as_run mv "$INSTALL_DIR.next" "$INSTALL_DIR"
+  WEB_NEXT=0
+  say "bantou-web: $WEB_VERSION に入れ替えた（前の版は $INSTALL_DIR.prev。起動の確かめが通るまで残す）"
+}
+web_restore() { # 入れ替えの後の失敗（die・ERR・INT・TERM）: 前の版へ戻し、前から active だった unit を前の版で restart する
+  [ "${WEB_SWAP:-0}" -eq 1 ] || return 0
+  WEB_SWAP=0
+  if [ -e "$INSTALL_DIR.prev" ]; then
+    as_run rm -rf "$INSTALL_DIR" || true; as_run mv "$INSTALL_DIR.prev" "$INSTALL_DIR" || true
+    echo "setup: 戻した: $INSTALL_DIR を前の版に戻した" >&2
+    if [ "$WEB_WAS_ACTIVE" -eq 1 ]; then
+      if as_run systemctl --user restart bantou-web >/dev/null 2>&1; then echo "setup: 戻した: 前から active だった bantou-web を前の版で restart した" >&2
+      else echo "setup: 戻しの restart が失敗: bantou-web（journalctl --user -u bantou-web を見る）" >&2; fi
+    fi
+  else echo "setup: 戻せない: 前の版（$INSTALL_DIR.prev）が無い（初めて入れた時。新しい版のまま）" >&2; fi
+  as_run rm -rf "$INSTALL_DIR.next" || true
+}
+web_commit() { # 新しい版の起動の確かめが通った: web.prev を消す
+  [ "$WEB_SWAP" -eq 1 ] || return 0
+  WEB_SWAP=0; as_run rm -rf "$INSTALL_DIR.prev"
+  [ "$ROOTLESS" -eq 1 ] || trap - INT TERM
+}
 r_rollback() { # rootless の途中の失敗（die・errexit・INT・TERM）: 今回新しく起動・enable した unit だけを止めて disable する（専用の dir は残す）
   [ "${R_ROLLBACK:-0}" -eq 1 ] || return 0   # 2 重に呼ばれても 1 回だけ
   R_ROLLBACK=0
@@ -58,7 +89,7 @@ r_rollback() { # rootless の途中の失敗（die・errexit・INT・TERM）: �
   for u in "${R_NEW_DISABLE[@]}"; do systemctl --user disable "$u.service" >/dev/null 2>&1 || true; echo "setup: 戻した: 今回 enable した $u を disable した" >&2; done
   echo "setup: 専用の dir（$RDIR）は残した（直して流し直せる。片付けは --rootless-uninstall）" >&2
 }
-r_exit() { trap - ERR INT TERM; [ "${R_ROLLBACK:-0}" -eq 0 ] || r_rollback; exit "$1"; }  # INT・TERM: 戻しが要れば戻して止まる
+r_exit() { trap - ERR INT TERM; web_restore; [ "${R_ROLLBACK:-0}" -eq 0 ] || r_rollback; exit "$1"; }  # INT・TERM: 戻しが要れば戻して止まる
 say() { echo "setup: $*"; }
 # 出力は成功の時だけ捨てる。失敗の時は出してから止める
 quiet() { local out rc=0; out="$("$@" 2>&1)" || rc=$?; [ "$rc" -eq 0 ] || { printf '%s\n' "$out" >&2; die "失敗（rc=$rc）: $*"; }; }
@@ -84,6 +115,10 @@ U
 }
 
 while [ $# -gt 0 ]; do
+  case "$1" in   # 値を取る引数で、値が無い（最後の引数）時は止まる
+    --team|--aud|--email|--center-url|--hostname|--run-user|--port|--relay-source|--base|--tunnel-mode|--login-timeout-sec|--cf-dry-dir|--tunnel-name|--dir|--nginx-port|--nginx-bind|--nginx-allow|--nginx-bin|--web-version)
+      [ $# -ge 2 ] || { usage >&2; die "$1 に値が無い（例: $1 <値>）"; } ;;
+  esac
   case "$1" in
     --team) TEAM="${2:-}"; shift 2 ;;
     --aud) AUD="${2:-}"; shift 2 ;;
@@ -567,21 +602,27 @@ if [ "$ROOTLESS" -eq 1 ]; then
 fi
 
 # ---- 3) npm install（run-user として。版は固定） ----
+# 前の流し直しが入れ替えの途中で切れた（web が無く web.prev が在る）: web.prev を web に戻してから進む
+if [ "$(as_run test -e "$INSTALL_DIR" && echo y || echo n)" = n ] && [ "$(as_run test -e "$INSTALL_DIR.prev" && echo y || echo n)" = y ]; then
+  as_run mv "$INSTALL_DIR.prev" "$INSTALL_DIR"; say "bantou-web: 前の流し直しの途中の $INSTALL_DIR.prev を $INSTALL_DIR に戻した"
+fi
 as_run mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
 as_run chmod 700 "$CONFIG_DIR"
 cur="$(as_run "$NODE_BIN" "$BIN" --version 2>/dev/null || true)"
 if [ "$cur" != "$WEB_VERSION" ] && [ "$cur" != "bantou-web $WEB_VERSION" ]; then
-  # 別の dir に入れてから入れ替える（npm が失敗したら今の版をそのまま残す。動いている unit には触れない）
+  # 別の dir（web.next）に入れておき、入れ替えは restart の直前（web_swap）。npm が失敗したら今の版をそのまま残す。動いている unit には触れない
   [ -z "$cur" ] || say "bantou-web: ${cur#bantou-web } → $WEB_VERSION に入れ替える"
-  as_run rm -rf "$INSTALL_DIR.next" "$INSTALL_DIR.prev"; as_run mkdir -p "$INSTALL_DIR.next"
+  as_run rm -rf "$INSTALL_DIR.next"; as_run mkdir -p "$INSTALL_DIR.next"
   out_="" rc_=0; out_="$(NPM install --no-fund --no-audit --prefix "$INSTALL_DIR.next" "bantou-web@$WEB_VERSION" 2>&1)" || rc_=$?
   if [ "$rc_" -ne 0 ]; then
     printf '%s\n' "$out_" >&2; as_run rm -rf "$INSTALL_DIR.next"
     die "bantou-web@$WEB_VERSION の npm install が失敗（rc=$rc_）。今の版（${cur:-無し}）のまま、unit には触れていない"
   fi
-  as_run mv "$INSTALL_DIR" "$INSTALL_DIR.prev"; as_run mv "$INSTALL_DIR.next" "$INSTALL_DIR"; as_run rm -rf "$INSTALL_DIR.prev"
+  WEB_NEXT=1
+  say "bantou-web: $WEB_VERSION を $INSTALL_DIR.next に入れた（入れ替えは restart の直前）"
+else
+  say "bantou-web: $(as_run "$NODE_BIN" "$BIN" --version)"
 fi
-say "bantou-web: $(as_run "$NODE_BIN" "$BIN" --version)"
 if [ "$ROOTLESS" -eq 1 ]; then
   command -v systemctl >/dev/null || die "systemd が要る"
   systemctl --user show-environment >/dev/null 2>&1 || die "user の systemd に届かない（XDG_RUNTIME_DIR・linger を確かめる）"
@@ -757,11 +798,13 @@ UNIT
   mv "$R_UNIT_DIR/bantou-web-nginx.service.new" "$R_UNIT_DIR/bantou-web-nginx.service"
   systemctl --user daemon-reload
   quiet systemctl --user enable bantou-web bantou-web-nginx
+  web_swap
   systemctl --user restart bantou-web
   wait_listen || { journalctl --user -u bantou-web -n 30 --no-pager >&2 || true; die "bantou-web が待ち受けない"; }
   systemctl --user restart bantou-web-nginx
   for _ in $(seq 1 50); do ss -tln "sport = :$NGINX_PORT" | grep -q LISTEN && break; sleep 0.2; done
   ss -tln "sport = :$NGINX_PORT" | grep -q LISTEN || { journalctl --user -u bantou-web-nginx -n 30 --no-pager >&2 || true; die "nginx が待ち受けない"; }
+  web_commit
   TUNNEL_STATE="飛ばした（--no-tunnel）"
   [ "$TUNNEL" -eq 1 ] && { tunnel_stage; TUNNEL_STATE="bantou-web-cloudflared を起動した"; }
   # ---- 最後の確かめ ----
@@ -810,10 +853,12 @@ if [ "$USER_ONLY" -eq 1 ]; then
   # 試し: 手で起こして確かめ、止める（常駐させない）
   ss -tln "sport = :$PORT" | grep -q LISTEN && die "port $PORT が使用中"
   LOG="$BASE/web.log"
+  web_swap
   "$NODE_BIN" "$BIN" --config "$CONFIG" >"$LOG" 2>&1 &
   WEB_PID=$!
   trap 'kill -TERM $WEB_PID 2>/dev/null || true; wait $WEB_PID 2>/dev/null || true' EXIT
   wait_listen || { cat "$LOG" >&2; die "起動しない"; }
+  web_commit
   rc=0; check || rc=1
   # center への到達可否（守りの内側の情報なので、host の中の試しでは log を見る）
   sleep 2; say "log の頭:"; sed -n '1,20p' "$LOG" | grep -v -i 'token' || true
@@ -931,8 +976,10 @@ UNIT
 if ! as_run systemctl --user is-active -q bantou-web 2>/dev/null && ss -tln "sport = :$PORT" | grep -q LISTEN; then die "port $PORT が他で使用中（--port で空きを選ぶ）"; fi
 as_run systemctl --user daemon-reload
 quiet as_run systemctl --user enable bantou-web
+web_swap
 as_run systemctl --user restart bantou-web
 wait_listen || { as_run journalctl --user -u bantou-web -n 30 --no-pager >&2 || true; die "bantou-web が待ち受けない"; }
+web_commit
 say "Linger: $(loginctl show-user "$RUN_USER" -p Linger --value)"
 rc=0; check || rc=1
 # nginx 経由の / が backend から返るか（nginx が共有鍵を付け、JWT が無いので backend の 401 jwt_missing が正しい）
