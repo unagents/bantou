@@ -70,7 +70,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path) });
-      return namedAgentView(a, []);
+      return namedAgentView(a, [], await store.versionOf(a));
     } catch (e) { throw opFailed(e); }
   },
   updateNamedAgent: async (_p, args, { services }) => {
@@ -78,7 +78,8 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true });
-      return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? []);
+      // path を変えた時は版の覚えが別の key になり取り直す。sessions は「次の起動から新しい実行 file を使う」session（動いている物は起こし直さない）
+      return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a));
     } catch (e) { throw opFailed(e); }
   },
   deleteNamedAgent: async (_p, args, { services }) => {

@@ -691,7 +691,8 @@ export function createRemoteControlSupervisor(opts: {
           configEnv,
           mcp: (mcp?.servers ?? {}) as Record<string, McpServerDef>,
           secretEnv: { BANTOU_SESSION_TOKEN: wd.tokens.issue(name), ...(mcp?.env ?? {}) },
-          home: adapter.defaultHome(process.env),
+          // 名前つきの agent は置き場の env（CODEX_HOME 等）で home を決める（部品が home.env を子の env に重ねるので、ここで合わせないと既定の home に戻る）
+          home: adapter.defaultHome(e.named?.env ? { ...process.env, ...e.named.env } : process.env),
           ...size,
           host: { hookUrl: () => null, log },
         };

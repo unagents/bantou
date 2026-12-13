@@ -113,6 +113,8 @@ export const typeDefs = /* GraphQL */ `
     path: String
     """ 実行 file の版（path が在り確かめられた時）。 """
     version: String
+    """ version が null の理由（取れない・既定の探し方）。 """
+    versionReason: String
     login: AgentLoginState!
     """ この agent を使う session の名前。 """
     sessions: [String!]!

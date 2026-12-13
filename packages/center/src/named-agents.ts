@@ -72,7 +72,7 @@ export interface CheckDeps {
   isExecutable(p: string): Promise<boolean>;
   /** shell を通さずに `<path> --version` を走らせ、stdout を返す。 */
   runVersion(p: string): Promise<string>;
-  /** claude の最小の版（無ければ検査しない）。 */
+  /** claude の最小の版（無ければ検査しない）。今の center には claude の最小の版の定数が無いので、既定（defaultCheckDeps）では検査しない。 */
   claudeMinVersion?: string;
 }
 
@@ -136,6 +136,11 @@ export interface NamedAgentStore {
   launchFor(id: string): { kind: AgentKind; executable?: string; env: Record<string, string> } | null;
   /** 同期の版の get（無い・壊れた file は既定の 2 つだけ）。 */
   getSync(id: string): NamedAgent | null;
+  /**
+   * 実行 file の版（`--version`）。path ごとに覚えておき、path が変わった時と refresh の時だけ取り直す。
+   * path の無い agent（既定の探し方）は null と理由（版は agents query の解決結果を見る）。
+   */
+  versionOf(a: NamedAgent, refresh?: boolean): Promise<{ version: string | null; versionReason: string | null }>;
 }
 
 export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStore {
@@ -144,6 +149,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
   const now = opts.now ?? (() => new Date());
   const newId = opts.newId ?? (() => `a-${randomBytes(3).toString("hex")}`);
   const using = opts.sessionsUsing ?? (() => []);
+  // 版の覚え（kind と path ごと。path が変われば別の key になるので取り直しになる）
+  const versions = new Map<string, Promise<{ version: string | null; versionReason: string | null }>>();
 
   async function load(): Promise<AgentsFile> {
     let raw: string;
@@ -237,6 +244,16 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const d = join(root, id);
       await mkdir(d, { recursive: true, mode: 0o700 });
       return d;
+    },
+    async versionOf(a, refresh) {
+      if (!a.path) return { version: null, versionReason: "既定の探し方の実行 file（版はここでは取らない）" };
+      const key = `${a.kind}\0${a.path}`;
+      let p = versions.get(key);
+      if (!p || refresh) {
+        p = check(a.kind, a.path).then((r) => (r.ok ? { version: r.version, versionReason: null } : { version: null, versionReason: r.reason }));
+        versions.set(key, p);
+      }
+      return p;
     },
     getSync(id) {
       return all(loadSync()).find((a) => a.id === id) ?? null;

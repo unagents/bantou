@@ -13,8 +13,8 @@ import { describeSystemInstructions } from "../../system-instructions.js";
  * 決定 6: launcher 鍵で守っていた項目（memory / mcpServers など）も絞らずに返す（`withoutLauncherKeys` を通さない）。
  */
 /** NamedAgent の GraphQL の形（login は S3 まで UNKNOWN、版は検査の時だけ）。 */
-export function namedAgentView(a: NamedAgent, sessions: string[]) {
-  return { id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: null, login: "UNKNOWN", sessions, sessionCount: sessions.length };
+export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null } = { version: null, versionReason: null }) {
+  return { id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, login: "UNKNOWN", sessions, sessionCount: sessions.length };
 }
 
 type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlContext) => unknown;
@@ -35,9 +35,12 @@ export const queryResolvers: Record<string, Resolver> = {
   // session_list。reachable / reason は「desktop が center に聞けたか」の印で、GraphQL に届いた時点で聞けている
   sessions: (_p, _a, { services }) => ({ sessions: services.sessions.list(), reachable: true, reason: null }),
 
-  namedAgents: async (_p, _a, { services }) => {
-    if (!services.namedAgents) return fail(new Error("名前つきの agent を扱えない center"));
-    return (await services.namedAgents.list()).map((a) => namedAgentView(a, services.namedAgentSessions?.(a.id) ?? []));
+  namedAgents: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) return fail(new Error("名前つきの agent を扱えない center"));
+    const refresh = args.refreshVersions === true;
+    const list = await store.list();
+    return Promise.all(list.map(async (a) => namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a, refresh))));
   },
 
   agents: async () => {

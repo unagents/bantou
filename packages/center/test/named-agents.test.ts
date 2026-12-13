@@ -89,3 +89,33 @@ test("agent ごとの置き場は 0700。既定の agent は null", async () => 
   assert.equal((await stat(h!)).mode & 0o777, 0o700);
   await assert.rejects(store.ensureHome("../x"), NamedAgentError);
 });
+
+test("版の覚え: 同じ path は取り直さず、path が変わった時と refresh の時だけ取り直す。path 無しは null と理由", async () => {
+  let calls = 0;
+  let n = 0;
+  const store = createNamedAgentStore({ dir, newId: () => `a-v${++n}`, check: async (k, p) => { calls++; return p.endsWith("bad") ? { ok: false, reason: "--version が失敗した" } : { ok: true, kind: k, resolvedPath: p, version: p.endsWith("2") ? "2.0.0" : "1.0.0" }; } });
+  const a = await store.create({ name: "v", kind: "claude", path: "/opt/c1" });
+  const base = calls;
+  assert.deepEqual(await store.versionOf(a), { version: "1.0.0", versionReason: null });
+  assert.deepEqual(await store.versionOf(a), { version: "1.0.0", versionReason: null });
+  assert.equal(calls, base + 1);
+  await store.versionOf(a, true);
+  assert.equal(calls, base + 2);
+  const b = await store.update(a.id, { path: "/opt/c2" });
+  assert.deepEqual(await store.versionOf(b), { version: "2.0.0", versionReason: null });
+  const def = (await store.get("claude"))!;
+  assert.deepEqual(await store.versionOf(def), { version: null, versionReason: "既定の探し方の実行 file（版はここでは取らない）" });
+  assert.deepEqual(await store.versionOf({ ...b, path: "/opt/bad" }), { version: null, versionReason: "--version が失敗した" });
+});
+
+test("launchFor: 既定・無い id は null。名前つきは path と置き場の env（0700 で作る）", async () => {
+  const store = createNamedAgentStore({ dir, newId: () => "a-l1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }) });
+  assert.equal(store.launchFor("claude"), null);
+  assert.equal(store.launchFor("codex"), null);
+  assert.equal(store.launchFor("a-none"), null);
+  await store.create({ name: "cx", kind: "codex", path: "/opt/codex" });
+  const l = store.launchFor("a-l1");
+  const home = join(dir, "agent-homes", "a-l1");
+  assert.deepEqual(l, { kind: "codex", executable: "/opt/codex", env: { CODEX_HOME: home } });
+  assert.equal((await stat(home)).mode & 0o777, 0o700);
+});
