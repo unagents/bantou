@@ -1,4 +1,5 @@
 import { centerGetSettings, onSessionsChanged, sleepSession, wakeSession } from "#bantou-ui/api";
+import { addSessionDisabledReasonOf } from "./addSessionTarget";
 import { sleepFailedToast } from "./sleepNotice";
 import type { SessionGroup, useBoard } from "./useBoard";
 
@@ -140,12 +141,12 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
   const settingsOpen = ref(false);
   const centerOpen = ref(false);
 
-  // "セッション追加" needs a center to talk to: enabled, or a pasted remote (the same rule as the Rust side).
+  // "セッション追加" needs a center to talk to (the same rule as the Rust side: enabled, server, remote).
   const addSessionDisabledReason = ref<string | null>(null);
   async function refreshAddTarget() {
     try {
       const s = await centerGetSettings();
-      addSessionDisabledReason.value = s.enabled || s.remote ? null : "center が無効で接続先も無い（設定で center を有効にするか、別ホストの接続設定を貼る）";
+      addSessionDisabledReason.value = addSessionDisabledReasonOf(s);
     } catch (e) {
       addSessionDisabledReason.value = String(e);
     }

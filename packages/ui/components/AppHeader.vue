@@ -84,7 +84,7 @@ function progressText(downloaded: number, total: number | null): string {
           />
         </span>
       </UTooltip>
-      <span v-if="addSessionDisabledReason" class="text-cork-muted max-w-48 truncate text-xs" data-testid="add-disabled-reason">{{ addSessionDisabledReason }}</span>
+      <span v-if="addSessionDisabledReason" class="text-cork-muted max-w-80 text-xs break-words whitespace-normal" data-testid="add-disabled-reason">{{ addSessionDisabledReason }}</span>
       <UTooltip v-if="updater" :text="updater.kind === 'error' ? updater.message : ''" :disabled="updater.kind !== 'error'">
         <span>
           <UButton

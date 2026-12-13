@@ -7,7 +7,7 @@ import { SHOT_DIR } from "./paths";
 import { boardSeed } from "./seed";
 
 type Mock = {
-  center: { enabled: boolean; remote?: { url: string; token?: string } };
+  center: { enabled: boolean; remote?: { url: string; token?: string }; server?: { host: string; port?: number; token?: string } };
   centerReachable: boolean;
   centerSessions: Record<string, unknown>[];
   centerSessionCreateError: string | null;
@@ -304,7 +304,7 @@ test.describe("no center of our own", () => {
   test("the button is disabled with the reason while the center is off and has no remote", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("open-add-session")).toBeDisabled();
-    await expect(page.getByTestId("add-disabled-reason")).toContainText("center が無効で接続先も無い");
+    await expect(page.getByTestId("add-disabled-reason")).toContainText("接続先の center が無い");
     await withMock(page, (m) => {
       m.center.enabled = false;
       m.center.remote = { url: "http://mac200:7910", token: "tok-remote-0123456789" };
@@ -315,6 +315,35 @@ test.describe("no center of our own", () => {
     await expect(page.getByTestId("settings-dialog")).toBeHidden();
     await expect(page.getByTestId("open-add-session")).toBeEnabled();
     await expect(page.getByTestId("add-disabled-reason")).toHaveCount(0);
+  });
+
+  test("a server center alone (center off, no remote) enables the button and opens the dialog", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("open-add-session")).toBeDisabled();
+    await withMock(page, (m) => {
+      m.center.enabled = false;
+      delete m.center.remote;
+      m.center.server = { host: "192.0.2.10" };
+    });
+    await page.getByTestId("open-settings").click();
+    await expect(page.getByTestId("settings-dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("settings-dialog")).toBeHidden();
+    await expect(page.getByTestId("open-add-session")).toBeEnabled();
+    await expect(page.getByTestId("add-disabled-reason")).toHaveCount(0);
+    await page.getByTestId("open-add-session").click();
+    await expect(page.getByTestId("add-name")).toBeVisible();
+  });
+
+  test("with no target at all the reason is shown in full (not cut off)", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("open-add-session")).toBeDisabled();
+    const reason = page.getByTestId("add-disabled-reason");
+    await expect(reason).toHaveText("接続先の center が無い（「接続」でこの PC の center を有効にするか、server の center を設定する）");
+    // Wrapped, not truncated: the box holds all of its text.
+    const clipped = await reason.evaluate((el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight);
+    expect(clipped).toBe(false);
+    await expect(page.getByTestId("open-settings")).toBeVisible();
   });
 
   test("the dialog shows the failure when the center does not answer", async ({ page }) => {
