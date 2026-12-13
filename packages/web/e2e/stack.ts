@@ -93,6 +93,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     sleeping: false,
     inputLocked: false,
     agent: "claude",
+    model: null,
     backgroundKnown: true,
     capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" },
     ...s,
@@ -137,6 +138,14 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/wakeSession\(/.test(q)) {
       patch(String(v.name), { sleeping: false, state: "connected" });
       return json({ wakeSession: sessionOf(listed().find((x) => x.name === v.name) ?? { name: String(v.name), state: "connected" }) }), true;
+    }
+    // W33: the session's own model; `set_model_error` (a message) makes the center refuse it as a GraphQL error.
+    if (/setSessionModel\(/.test(q)) {
+      const err = center.tools.get("set_model_error") as unknown as string | undefined;
+      if (err) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: err }] })), true;
+      const model = (v.model as string | null | undefined) ?? null;
+      patch(String(v.name), { model });
+      return json({ setSessionModel: { name: String(v.name), model } }), true;
     }
     if (/startSessionLogin\(/.test(q)) return json({ startSessionLogin: { name: String(v.name), loginUrl: "https://login.example.test/oauth?code=e2e" } }), true;
     if (/submitSessionLoginCode\(/.test(q)) {
