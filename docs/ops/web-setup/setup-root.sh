@@ -27,6 +27,7 @@ CF_DEB_SHA256="463f9762f77350d19cccfa2e8a518f7d69465af9532ef68427c6d1f740c5417d"
 TUNNEL=1                  # --no-tunnel で cloudflared の段を飛ばす
 RESET_TUNNEL_TOKEN=0      # --reset-tunnel-token: 保存した tunnel の token を聞き直して置き換える
 RESET_CENTER_TOKEN=0      # --reset-center-token: config の center.token を保たず取り直す（--token-stdin なら聞き直す）
+TUNNEL_MODE_SET=0
 TUNNEL_MODE="token"       # --tunnel-mode token|login。token: 画面で作った tunnel の token を /dev/tty から読む。login: cloudflared tunnel login で cert を取り、tunnel を作る
 LOGIN_TIMEOUT_SEC=900     # --login-timeout-sec: login の承認を待つ秒数
 TUNNEL_NAME=""            # --tunnel-name: login の道の tunnel の名前。既定は bantou-web-<この host の短い hostname>
@@ -83,7 +84,7 @@ while [ $# -gt 0 ]; do
     --reset-center-token) RESET_CENTER_TOKEN=1; shift ;;
     --user-only) USER_ONLY=1; shift ;;
     --base) BASE="${2:-}"; shift 2 ;;
-    --tunnel-mode) TUNNEL_MODE="${2:-}"; shift 2 ;;
+    --tunnel-mode) TUNNEL_MODE="${2:-}"; TUNNEL_MODE_SET=1; shift 2 ;;
     --login-timeout-sec) LOGIN_TIMEOUT_SEC="${2:-}"; shift 2 ;;
     --cf-dry-dir) CF_DRY_DIR="${2:-}"; CF_DRY_SET=1; shift 2 ;;
     --tunnel-name) TUNNEL_NAME="${2:-}"; shift 2 ;;
@@ -115,7 +116,8 @@ if [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
   done
   systemctl --user daemon-reload || true
   for u in "${R_UNITS[@]}"; do systemctl --user reset-failed "$u.service" >/dev/null 2>&1 || true; done
-  rm -rf "$RDIR"
+  # 印の無い dir は消さない（--dir の誤りで HOME の下の他の物を消さない）
+  if [ -e "$RDIR/.bantou-web-rootless" ]; then rm -rf "$RDIR"; elif [ -e "$RDIR" ]; then die "$RDIR にこのscriptの置き場の印（.bantou-web-rootless）が無いので消さない（unit は外した）"; fi
   say "rootless を片付けた（3 つの user unit と $RDIR を消した）"
   say "残る物: Cloudflare の側の tunnel（bantou-web-<host> など）と DNS の record は消していない（要らなければ Cloudflare の画面で消す）"
   exit 0
@@ -123,6 +125,7 @@ fi
 if [ "$ROOTLESS" -eq 1 ]; then
   [ "$USER_ONLY" -eq 0 ] || die "--rootless と --user-only は一緒に使わない"
   [ -z "$CF_DRY_DIR" ] || die "--rootless と --cf-dry-dir は一緒に使わない"
+  [ "$TUNNEL_MODE_SET" -eq 0 ] || [ "$TUNNEL_MODE" = login ] || die "--rootless の tunnel は login の道だけ（--tunnel-mode token は root の道で使う。--tunnel-mode を外すか login にする）"
   TUNNEL_MODE=login   # rootless の tunnel は login の道だけ
   [[ "$NGINX_PORT" =~ ^[0-9]+$ ]] && [ "$NGINX_PORT" -ge 1 ] && [ "$NGINX_PORT" -le 65535 ] || die "--nginx-port は 1〜65535"
   [ "$NGINX_PORT" != "$PORT" ] || die "--nginx-port と --port が同じ"
@@ -443,7 +446,8 @@ if [ "$ROOTLESS" -eq 1 ]; then
     NGINX_BIN="$(PATH="$PATH:/usr/sbin:/usr/local/sbin" command -v nginx || true)"
   fi
   [ -n "$NGINX_BIN" ] && [ -x "$NGINX_BIN" ] || die "nginx の binary が無い（PATH・/usr/sbin・/usr/local/sbin を見た）。このscriptは入れない。管理者に nginx を入れてもらうか --nginx-bin で渡す"
-  mkdir -p "$RDIR"; chmod 700 "$RDIR"
+  if [ -e "$RDIR" ] && [ ! -e "$RDIR/.bantou-web-rootless" ] && [ -n "$(ls -A "$RDIR" 2>/dev/null)" ]; then die "--dir $RDIR は空でなく、このscriptの置き場の印（.bantou-web-rootless）が無い（別の dir を選ぶ）"; fi
+  mkdir -p "$RDIR"; chmod 700 "$RDIR"; : >"$RDIR/.bantou-web-rootless"
   HOME_DIR="$RDIR"
   as_run() { "$@"; }
 elif [ "$USER_ONLY" -eq 1 ]; then

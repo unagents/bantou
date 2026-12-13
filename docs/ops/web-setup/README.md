@@ -94,7 +94,7 @@ bash setup-root.sh --rootless --team <team> --aud <aud-tag> --email <email> --ce
 - 置き場: 全部を `--dir`（既定 `~/.local/share/bantou-web`、dir 700）の下に置く。node（公式 build を sha256 固定で照合）、`web/`（bantou-web。registry は公式を明示し、user の `~/.npmrc` は読まない）、`config/web.json`（600）、`bin/cloudflared`（2026.12.0 の .deb を sha256 で照合し `dpkg-deb -x` で取り出す）、`cloudflared/`（cert・credentials・config。700/600）、`nginx/`（conf 600・pid・logs・temp。700）。
 - 常駐: user の systemd unit 3 つ（`bantou-web`・`bantou-web-nginx`・`bantou-web-cloudflared`）。Linger=yes が要る。
 - 守りの形: cloudflared の ingress `<hostname> → http://127.0.0.1:<--nginx-port 既定 8788>` に `originRequest.access`（required・teamName・audTag）→ 専用の nginx（host に在る binary を一般 user で別に起こす。system の nginx には触れない）が共有鍵の header を付けて（client の同名 header は上書き）`127.0.0.1:8787` の web へ中継 → web が Access の JWT を確かめる。web と nginx は 127.0.0.1 だけで待ち受ける。
-- tunnel は `--tunnel-mode login` の道だけ（URL の 1 行・承認待ち・名前の既定・`--adopt-tunnel`・`--reroute-dns`・`--keep-cert` は root の道と同じ）。
-- 秘密を端末から読まない: center の鍵は center の `/auth/key`。`--token-stdin` は rootless では標準入力の 1 行を読む。
-- 止まる場合: root で流した／nginx の binary が PATH・/usr/sbin・/usr/local/sbin に無い（入れない。`--nginx-bin` で渡せる）／専用の conf の `nginx -t` が通らない／user の systemd に届かない／port が使用中／center の `/auth/key` が 403（訳を出す）／sha256 が合わない。
-- 片付け: `bash setup-root.sh --rootless-uninstall [--dir <dir>]`（3 つの user unit を止めて消し、専用の dir を消す。Cloudflare の側の tunnel と DNS は消さない）。
+- tunnel は `--tunnel-mode login` の道だけ。`--tunnel-mode token` と一緒に渡すと訳を出して止まる（黙って切り替えない）。`--no-tunnel` で tunnel の段を飛ばし、web と nginx までで終える（URL の 1 行・承認待ち・名前の既定・`--adopt-tunnel`・`--reroute-dns`・`--keep-cert` は root の道と同じ）。
+- 秘密を端末から読まない: center の鍵は center の `/auth/key`。`--token-stdin` は rootless では端末でなく標準入力の 1 行を読む（例: `printf '%s\n' "$TOKEN" | bash setup-root.sh --rootless --token-stdin ...`）。
+- 止まる場合: root で流した／nginx の binary が PATH・/usr/sbin・/usr/local/sbin に無い（入れない。`--nginx-bin` で渡せる）／専用の conf の `nginx -t` が通らない／user の systemd に届かない（`XDG_RUNTIME_DIR` が無い、Linger が無いなど。`loginctl enable-linger` は管理者に頼む）／`--dir` が HOME の下でない、または空でなく印 `.bantou-web-rootless` が無い／port が使用中／center の `/auth/key` が 403（訳を出す）／sha256 が合わない。
+- 片付け: `bash setup-root.sh --rootless-uninstall [--dir <dir>]`（3 つの user unit を止めて消し、専用の dir を消す。dir は setup が置いた印 `.bantou-web-rootless` が在る時だけ消し、無ければ消さずに止まる。Cloudflare の側の tunnel と DNS は消さない）。
