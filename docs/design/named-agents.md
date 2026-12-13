@@ -167,8 +167,8 @@ extend type Subscription { namedAgentsChanged: [NamedAgent!]! }
 
 ### 5.2 web の許可一覧（center-client/src/graphql-guard.ts）
 
-- 足す: `setSessionAgent`（session の操作。今の createSession・startSessionLogin と同じ扱い）。
-- 足さない（desktop だけ）: `createNamedAgent`・`updateNamedAgent`・`deleteNamedAgent`・`checkAgentExecutable`・`startAgentLogin`・`submitAgentLoginCode`・`cancelAgentLogin`（決めてもらう点 U1）。query の `namedAgents` は web からも読める（path は出す。credential は元から出さない）。
+- 足す（U1 の決定 = web は desktop と同じ操作）: query `namedAgents`、mutation `createNamedAgent`・`updateNamedAgent`・`deleteNamedAgent`・`checkAgentExecutable`・`startAgentLogin`・`submitAgentLoginCode`・`cancelAgentLogin`・`setSessionAgent`。
+- 守りは経路でなく center の検査で行う: path の検査（7.1）は web・desktop のどちらから来ても center の側で必ず行う。credential は元から GraphQL に出さない。
 
 ### 5.3 session の起動
 
@@ -204,11 +204,11 @@ extend type Subscription { namedAgentsChanged: [NamedAgent!]! }
 - `realpath` で解決した先が通常の file で実行権が在る事（path.ts の isExecutable と同じ）。
 - 版の確かめ: `<path> --version` を短い上限（5 秒）で、引数なしの env（home は渡さない）で実行し、出力から種類と版を読む。claude は `(Claude Code)`、codex は `codex-cli` を含む事。最小の版（codex は CODEX_MIN_VERSION、claude は今 center が使う最小）未満は保存を断る。
 - 保存の時と、session の起動の時（file が替わっていないか）に確かめる。起動の時に失敗したら、その session は起こさず理由を出す。
-- path を設定できるのは desktop からだけ（U1 の推奨）。
+- path は web・desktop のどちらからも設定できる（U1 の決定）。検査は上の通り center の側で必ず行う。
 
 ### 7.2 web から変えてよいか
 
-この設定は「center の host で任意の実行 file を走らせる」事と、「center の host の login を作る」事を含む。今の決まり（mcpServers・memory は center を起動した所からだけ書ける）と揃え、作成・変更・削除・login は desktop だけにする（推奨）。web では一覧は見え、session への割り当て・入れ替えは出来る。利用者に見える違い: web の設定画面の「エージェント」は見るだけで、「足す・編集・ログイン・外す」の代わりに「この操作は PC の bantou でする」と出る。
+**決定（U1 = B）: web からも desktop と同じ操作が出来る**（利用者の前からの決定「web は desktop と同じ操作」に従う）。この設定は「center の host で実行 file を走らせる」事と「center の host の login を作る」事を含むので、path の検査（7.1: 絶対 path・shell を通さない・shell の記号を断る・realpath・実行権・`--version` で種類と最小の版）を center の側で必ず行い、経路で差を付けない。
 
 ### 7.3 credential の置き場の権限
 
@@ -236,7 +236,7 @@ extend type Subscription { namedAgentsChanged: [NamedAgent!]! }
 | S3 | credential の置き場と login の runner（claude）。共通物の symlink。設定画面から login | 「保存してログイン」→ URL → コード → 「ログイン済み」。その agent の session で skill・過去の会話が見える | unit: runner（fake pty で URL・結果の読み）、symlink の作り・消し（先を消さない）。e2e: mock の runner で画面の流れ |
 | S4 | codex の login（device auth）と symlink | 同上（codex） | 同上 |
 | S5 | setSessionAgent（同じ種類・違う種類。状態ごと）と画面 | 入れ替えた session の agentName が替わり、同じ種類は続きから（または確認の画面で止まり、その事が出る）、違う種類は新しい会話 | unit: 状態ごとの可否・記録の移動・会話の id・model の扱い。e2e: 入れ替えの確認の文 |
-| S6 | web の許可一覧と desktop だけの操作の出し分け | web で作成の button が出ず、API でも 403 | unit: graphql-guard |
+| S6 | web の許可一覧（名前つきの agent の query・mutation を全部足す。S2 で先に足した） | web からも作成・編集・削除・確かめる・login が出来る | unit: graphql-guard |
 
 S1・S2 は conversation-view の作り替えと独立に出せる。S3 の runner は専用の pty を使うので作り替えの後も残る。
 
@@ -252,9 +252,11 @@ S1・S2 は conversation-view の作り替えと独立に出せる。S3 の runn
 ## 11. 利用者に決めてもらう点
 
 - **U1 作成・変更・login を web からも出来るか**
-  - A（推奨）: desktop だけ。web は見る・session に割り当てるだけ。— 外から届く画面で host 上の任意の実行 file と login を作れない。
-  - B: web からも全部出来る。— スマホだけで完結するが、web の認証が破られた時に host で任意の file を走らせられる。
+  - **決定: B**（master-cap。利用者の前からの決定「web は desktop と同じ操作」に従い、推奨 A は採らない。守りは center の側の path の検査）。
+  - A（元の推奨）: desktop だけ。web は見る・session に割り当てるだけ。— 外から届く画面で host 上の任意の実行 file と login を作れない。
+  - B（採用）: web からも全部出来る。— スマホだけで完結するが、web の認証が破られた時に host で任意の file を走らせられる。
   - C: web は login し直しだけ出来る（作成・path は desktop）。— 外出先で login が切れた時に直せる。
+- U2〜U5 の決定（master-cap）: U2 = A、U3 = A、U4 = A、U5 = A（各推奨のまま）。
 - **U2 同じ種類の入れ替えで、claude が持ち主の確認の画面を出した時**
   - A（推奨）: center は答えず、画面に「確認が出ている」と出す（前の決定のまま）。
   - B: 入れ替えを「新しい会話で始める」に限る（確認の画面が出ない。続きは引継ぎだけ）。
@@ -291,7 +293,7 @@ store は書き換えない。反映の時に以下を当てる。
 + session の追加と session ごとの設定で、使う agent を名前で選ぶ。session ごとに agent と model を入れ替えられ、今の agent と model が画面に見える。
 + 既定の agent「claude」「codex」（既定の実行 file・今の host の login）が最初から在り、消せない。
   （以下は保つ）login ごとに分かれるのは認証だけ（skill・個人の設定・過去の会話は共通）。bantou は token を受け取らず保存しない。上限で自動に切り替えない。remote の server の login は変えない。
-+ 作成・変更・login は desktop からだけ（U1 の決定に従い直す）。
++ 作成・変更・login は web からも desktop と同じに出来る（U1 の決定 B）。path の検査は center の側で必ず行う。
 ```
 
 ### specs（agent-logins → named-agents に改名）
