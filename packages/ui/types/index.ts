@@ -42,6 +42,8 @@ export interface Session {
   agent?: string;
   /** W32: the session's own model; null = the agent's default. Absent = the center did not return it (older center). */
   model?: string | null;
+  /** W38: the model the next launch really uses (the session's own > the center's common one (claude only) > null = the agent's own default). Absent = older center. */
+  effectiveModel?: string | null;
   /** What the agent can do; null when the center did not return it (an older center) or, with `agent` returned, when this center cannot run that agent (`lastError` has the reason). */
   capabilities?: SessionCapabilities | null;
 }

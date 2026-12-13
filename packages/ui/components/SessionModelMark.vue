@@ -5,7 +5,7 @@ import { computed } from "vue";
 import { agentName, modelLabel, sessionModelTip } from "../composables/agentView";
 import type { Session } from "../types";
 
-const props = defineProps<{ session: Pick<Session, "agent" | "capabilities" | "model"> }>();
+const props = defineProps<{ session: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> }>();
 const tip = computed(() => sessionModelTip(props.session));
 </script>
 
@@ -23,7 +23,7 @@ const tip = computed(() => sessionModelTip(props.session));
     <span class="shrink-0" data-testid="session-model-agent">{{ agentName(session) }}</span>
     <template v-if="session.model !== undefined">
       <span aria-hidden="true">·</span>
-      <span class="min-w-0 truncate" data-testid="session-model-name">{{ modelLabel(session.model) }}</span>
+      <span class="min-w-0 truncate" data-testid="session-model-name">{{ modelLabel(session.model, session.effectiveModel) }}</span>
     </template>
   </span>
 </template>

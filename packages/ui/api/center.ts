@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, toRc, toServer } from "./graphql-docs";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
@@ -108,8 +108,22 @@ export async function sessionRestart(name: string): Promise<void> {
 }
 
 /** W32: save the session's own model (`setSessionModel`; null = the default). `restart`: re-launch a running session now (the conversation continues); otherwise it takes effect at the next launch. */
-export async function sessionSetModel(name: string, model: string | null, restart: boolean): Promise<{ name: string; model: string | null }> {
-  return (await graphql.request<{ setSessionModel: { name: string; model: string | null } }>(M_SET_SESSION_MODEL, { name, model, restart })).setSessionModel;
+export interface SessionModelAnswer {
+  name: string;
+  model: string | null;
+  /** W38: re-launched (true) / not (false; see `modelRestartReason`) / null = not asked. Absent = a center older than W38. */
+  modelRestarted?: boolean | null;
+  /** W38: why it was not re-launched or the re-launch failed (the model is saved anyway; it takes effect at the next launch). */
+  modelRestartReason?: string | null;
+}
+export async function sessionSetModel(name: string, model: string | null, restart: boolean): Promise<SessionModelAnswer> {
+  try {
+    return (await graphql.request<{ setSessionModel: SessionModelAnswer }>(M_SET_SESSION_MODEL, { name, model, restart })).setSessionModel;
+  } catch (e) {
+    // a center older than W38 rejects the restart's answer fields (the document did not run): ask again without them
+    if (!/"modelRestart(ed|Reason)"/.test(e instanceof Error ? e.message : String(e))) throw e;
+    return (await graphql.request<{ setSessionModel: SessionModelAnswer }>(M_SET_SESSION_MODEL_OLD, { name, model, restart })).setSessionModel;
+  }
 }
 
 /** The peers (servers) registered on the broker (`servers`). */

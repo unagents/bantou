@@ -10,10 +10,11 @@ const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
 /** What each version of the center knows (0.1.80: none, 0.1.81: inputLocked only, 0.1.96: no model yet, newer: all). */
 const VERSIONS = {
-  "0.1.80": { inputLocked: false, agent: false, model: false },
-  "0.1.81": { inputLocked: true, agent: false, model: false },
-  "0.1.96": { inputLocked: true, agent: true, model: false },
-  new: { inputLocked: true, agent: true, model: true },
+  "0.1.80": { inputLocked: false, agent: false, model: false, effectiveModel: false },
+  "0.1.81": { inputLocked: true, agent: false, model: false, effectiveModel: false },
+  "0.1.96": { inputLocked: true, agent: true, model: false, effectiveModel: false },
+  w32: { inputLocked: true, agent: true, model: true, effectiveModel: false },
+  new: { inputLocked: true, agent: true, model: true, effectiveModel: true },
 };
 /** A center of that version: validation-rejects (in document order) the first field it does not know; otherwise answers. */
 const center = (v: SessionFieldSet, sent: SessionFieldSet[]) => async (f: SessionFieldSet) => {
@@ -21,6 +22,7 @@ const center = (v: SessionFieldSet, sent: SessionFieldSet[]) => async (f: Sessio
   if (f.inputLocked && !v.inputLocked) throw rejectField("inputLocked");
   if (f.agent && !v.agent) throw rejectField("agent");
   if (f.model && !v.model) throw rejectField("model");
+  if (f.effectiveModel && !v.effectiveModel) throw rejectField("effectiveModel");
   return f;
 };
 
@@ -38,6 +40,7 @@ test("every document that returns a session asks for every optional field, and l
 
 test("W33: an older center that rejects Session.model drops only the model group; toSession keeps model (null = the default)", async () => {
   assert.deepEqual(rejectedSessionFields(rejectField("model")), ["model"]);
+  assert.deepEqual(rejectedSessionFields(rejectField("effectiveModel")), ["effectiveModel"]);
   // a model field of another type (e.g. Remote.model) is not the Session group
   assert.deepEqual(rejectedSessionFields(new GraphqlError('Cannot query field "model" on type "Remote".', "GRAPHQL_VALIDATION_FAILED")), []);
   const base = { name: "a", activity: "idle", remote: null } as unknown as GqlSession;
@@ -47,7 +50,7 @@ test("W33: an older center that rejects Session.model drops only the model group
 });
 
 test("every version of the center answers the list, with the fields it knows, and the calls are as few as the unknown groups", async () => {
-  const expected = { "0.1.80": 4, "0.1.81": 3, "0.1.96": 2, new: 1 } as const;
+  const expected = { "0.1.80": 5, "0.1.81": 4, "0.1.96": 3, w32: 2, new: 1 } as const;
   for (const [name, v] of Object.entries(VERSIONS)) {
     const ask = createSessionFieldsFallback(async () => `c-${name}`);
     const sent: SessionFieldSet[] = [];
@@ -66,7 +69,7 @@ test("a center that was switched to is tried with every field again; the same UR
   const ask = createSessionFieldsFallback(async () => key);
   const sent: SessionFieldSet[] = [];
   await ask(center(VERSIONS["0.1.80"], sent));
-  assert.equal(sent.length, 4);
+  assert.equal(sent.length, 5);
   key = "new";
   assert.deepEqual(await ask(center(VERSIONS.new, sent)), VERSIONS.new);
   key = "old";
@@ -87,7 +90,7 @@ test("any other error is thrown as it is and never sent twice (a mutation may ha
     assert.equal(n, 1);
     const sent: SessionFieldSet[] = [];
     await ask(async (f) => { sent.push(f); return 1; });
-    assert.deepEqual(sent, [{ inputLocked: true, agent: true, model: true }]); // nothing was remembered
+    assert.deepEqual(sent, [{ inputLocked: true, agent: true, model: true, effectiveModel: true }]); // nothing was remembered
   }
 });
 
@@ -118,7 +121,7 @@ test("a center that knows agent but not capabilities.outputStyle drops the agent
   // outputStyle is part of the capabilities selection of the agent group, not a group of its own
   assert.ok(qSessions({ inputLocked: true, agent: true, model: true }).includes("outputStyle"));
   assert.ok(!qSessions({ inputLocked: true, agent: false, model: true }).includes("outputStyle"));
-  const old = { inputLocked: true, agent: false, model: true };
+  const old = { inputLocked: true, agent: false, model: true, effectiveModel: true };
   const sent: SessionFieldSet[] = [];
   const ask = createSessionFieldsFallback(async () => "c-cap");
   const got = await ask(async (f) => {

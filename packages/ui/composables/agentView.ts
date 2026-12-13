@@ -53,14 +53,20 @@ export function agentTip(s: Pick<Session, "agent" | "capabilities">): string {
 
 export type { SessionCapabilities };
 
-/** W33: the model of a session as shown (null / absent = the agent's default). */
-export const modelLabel = (model: string | null | undefined): string => (model ? model : "既定");
+/** W33: the model of a session as shown (null / absent = the agent's default). W38: `effective` = the model the launch really uses, shown in brackets when known. */
+export const modelLabel = (model: string | null | undefined, effective?: string | null): string => (model ? model : effective ? `既定（${effective}）` : "既定");
+
+/** W38: what "既定" means for that agent (claude: the center's common model setting, else claude's own default; codex: codex's own default). */
+export const modelDefaultNote = (agent: string): string =>
+  agent === DEFAULT_AGENT ? "未設定なら center 共通の model 設定、それも無ければ claude の既定" : `未設定なら ${agent} の既定`;
 
 /** W33: the full text of the agent + model mark (its title). `model` absent = an older center that does not tell the model. */
-export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "model">): string {
+export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel">): string {
   const base = `エージェント: ${agentName(s)}`;
   if (s.model === undefined) return base;
-  return `${base} / model: ${s.model ? s.model : "既定（エージェントの既定の model）"}`;
+  if (s.model) return `${base} / model: ${s.model}`;
+  const used = s.effectiveModel ? `（今使う model: ${s.effectiveModel}）` : "";
+  return `${base} / model: 既定${used}。${modelDefaultNote(agentOf(s))}`;
 }
 
 /** W33: an example of the model name for the input's help (the shape of that agent's names). */

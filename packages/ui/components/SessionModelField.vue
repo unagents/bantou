@@ -3,7 +3,7 @@
 // Saved on its own (`setSessionModel`), apart from the other settings: a running session may be re-launched now (the conversation
 // continues) or take it at its next launch; a stopped / sleeping one only saves. The agent's own pick is a later step.
 import { sessionSetModel } from "../api";
-import { agentName, agentOf, modelExample, modelLabel } from "../composables/agentView";
+import { agentName, agentOf, modelDefaultNote, modelExample, modelLabel } from "../composables/agentView";
 import type { Session } from "../types";
 
 const props = defineProps<{ name: string; row?: Session; disabled?: boolean }>();
@@ -24,11 +24,29 @@ const running = computed(() => !!props.row && !props.row.sleeping && (props.row.
 const working = computed(() => props.row?.activity === "working");
 const next = computed<string | null>(() => input.value.trim() || null);
 const changed = computed(() => next.value !== (current.value ?? null));
-const help = computed(() => `${agentName(props.row)} の model の名前。空 = 既定（その agent の既定の model）。${modelExample(agentOf(props.row))}`);
+const help = computed(() => `${agentName(props.row)} の model の名前。空 = 既定（${modelDefaultNote(agentOf(props.row))}）。${modelExample(agentOf(props.row))}`);
+/** The model the launch really uses now (W38; absent on an older center). */
+const effective = ref<string | null | undefined>(props.row?.effectiveModel);
+/**
+ * W38: why "now" cannot re-launch, as far as the row tells (the center checks the same before re-launching, like a resession:
+ * input locked, waiting for the user, stalled at startup, a remote cap's work). null = it may.
+ */
+const restartBlocked = computed<string | null>(() => {
+  const r = props.row;
+  if (!r) return null;
+  if (r.inputLocked) return "起動の途中（入力の停止中）";
+  if (r.activity === "needs-input") return "許可や問いの返答待ち（needs-input）";
+  if (r.remote && r.remote.running > 0) return `remote の指示が ${r.remote.running} 件動いている`;
+  if (r.remote && r.remote.waitingReply > 0) return `返答待ちの ask / approve が ${r.remote.waitingReply} 件ある`;
+  return null;
+});
+watch(restartBlocked, (b) => {
+  if (b && when.value === "now") when.value = "next";
+});
 
 async function send(model: string | null, force = false) {
   if (busy.value) return;
-  const restart = running.value && when.value === "now";
+  const restart = running.value && when.value === "now" && !restartBlocked.value;
   if (restart && working.value && !force) {
     confirming.value = { model };
     return;
@@ -41,7 +59,10 @@ async function send(model: string | null, force = false) {
     const r = await sessionSetModel(props.name, model, restart);
     current.value = r.model;
     input.value = r.model ?? "";
-    done.value = restart
+    if (r.model) effective.value = r.model;
+    done.value = restart && r.modelRestarted === false
+      ? `model を ${modelLabel(r.model)} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
+      : restart
       ? `model を ${modelLabel(r.model)} にして起こし直した`
       : running.value
         ? `model を ${modelLabel(r.model)} にした（次の起動から反映）`
@@ -79,17 +100,20 @@ async function send(model: string | null, force = false) {
         />
       </div>
     </UFormField>
-    <p v-if="supported" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(current) }}</p>
+    <p v-if="supported" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(current, current ? undefined : effective) }}</p>
     <URadioGroup
       v-if="supported && running"
       v-model="when"
       size="sm"
       :items="[
         { label: '次の起動から反映する', value: 'next' },
-        { label: '今すぐ起こし直して反映する（会話は続く）', value: 'now' },
+        { label: '今すぐ起こし直して反映する（会話は続く）', value: 'now', disabled: !!restartBlocked },
       ]"
       data-testid="settings-model-when"
     />
+    <p v-if="supported && running && restartBlocked" class="text-cork-muted text-xs" data-testid="settings-model-restart-blocked">
+      今は起こし直せない（{{ restartBlocked }}）。次の起動から反映する
+    </p>
     <p v-else-if="supported" class="text-cork-muted text-xs" data-testid="settings-model-stopped-note">
       この session は動いていないので、保存だけする（次の起動から使う）
     </p>
