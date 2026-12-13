@@ -192,9 +192,10 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
 </template>
 
 <style scoped>
-/* Phone list only: the shared marks (also on the desktop / PC rows) are drawn larger here, in step with the bigger row. */
-.phone-session-rows :deep([data-testid="session-activity"] svg),
-.phone-session-rows :deep([data-testid="session-progress"] svg) {
+/* Phone list only: the shared marks (also on the desktop / PC rows) are drawn larger here, in step with the bigger row.
+   UIcon draws a CSS icon (a span, no svg), so the mark's direct child is sized. */
+.phone-session-rows :deep([data-testid="session-activity"] > *),
+.phone-session-rows :deep([data-testid="session-progress"] > *) {
   width: 1.25rem;
   height: 1.25rem;
 }
