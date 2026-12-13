@@ -55,6 +55,8 @@ export const M_SUBMIT_SESSION_LOGIN_CODE = "mutation SubmitSessionLoginCode($nam
 /** Same with the failure kind. An older center rejects the field: `sessionLoginCode` then falls back to the document above. */
 export const M_SUBMIT_SESSION_LOGIN_CODE_KIND = "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error reason } }";
 export const M_RESTART_SESSION = "mutation RestartSession($name: String!) { restartSession(name: $name) }";
+/** W32: save the session's own model (null = the default); `restart` re-launches a running session with it (the conversation continues). */
+export const M_SET_SESSION_MODEL = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model } }";
 export const M_TERMINAL_INPUT = "mutation TerminalInput($session: String!, $dataB64: String!) { terminalInput(session: $session, dataB64: $dataB64) }";
 export const M_TERMINAL_RESIZE = "mutation TerminalResize($session: String!, $cols: Int!, $rows: Int!) { terminalResize(session: $session, cols: $cols, rows: $rows) }";
 export const M_ATTACH_TO_SESSION = "mutation AttachToSession($session: String!, $type: String!, $dataB64: String!) { attachToSession(session: $session, type: $type, dataB64: $dataB64) { path bytes } }";

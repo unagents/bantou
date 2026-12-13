@@ -78,6 +78,8 @@ export const typeDefs = /* GraphQL */ `
     inputLocked: Boolean!
     """ エージェントの種類（claude など）。 """
     agent: String!
+    """ session ごとに選んだ model。null = 既定（claude は center 共通の model 設定、無ければ部品の既定）。 """
+    model: String
     """ そのエージェントのできる事。この版の center が使えないエージェントの session は null（理由は lastError）。 """
     capabilities: AgentCapabilities
   }

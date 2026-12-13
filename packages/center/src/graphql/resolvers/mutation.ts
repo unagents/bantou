@@ -70,6 +70,19 @@ export const mutationResolvers: Record<string, Resolver> = {
       return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}) });
     }),
 
+  // session ごとの model を保存する（W32。null で既定）。restart: true かつ動いている session は、起こし直して新しい model で続ける（会話は resume）。眠っている session は起こさない
+  setSessionModel: (_p, args, { services }) =>
+    run(async () => {
+      const { name, model, restart } = parse({ name: sessionName, model: z.string().optional(), restart: z.boolean().optional() }, dropNull(args));
+      const info = await services.sessions.setModel(name, model ?? null);
+      if (restart === true && !info.sleeping && info.state !== "stopped") {
+        await services.supervisor.stop(name);
+        await services.supervisor.start(name, { resume: true });
+        return services.sessions.list().find((s) => s.name === name) ?? info;
+      }
+      return info;
+    }),
+
   updateSession: (_p, args, { services }) =>
     run(async () => {
       const input = parse(

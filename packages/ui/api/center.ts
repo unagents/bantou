@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, toRc, toServer } from "./graphql-docs";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
@@ -105,6 +105,11 @@ export async function sessionLoginCode(name: string, code: string): Promise<Cent
 /** Stop the session's claude and start it again with `--continue` (`restartSession`). */
 export async function sessionRestart(name: string): Promise<void> {
   await graphql.request(M_RESTART_SESSION, { name });
+}
+
+/** W32: save the session's own model (`setSessionModel`; null = the default). `restart`: re-launch a running session now (the conversation continues); otherwise it takes effect at the next launch. */
+export async function sessionSetModel(name: string, model: string | null, restart: boolean): Promise<{ name: string; model: string | null }> {
+  return (await graphql.request<{ setSessionModel: { name: string; model: string | null } }>(M_SET_SESSION_MODEL, { name, model, restart })).setSessionModel;
 }
 
 /** The peers (servers) registered on the broker (`servers`). */

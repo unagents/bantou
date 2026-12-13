@@ -156,6 +156,8 @@ export interface RemoteControlSupervisor {
   setOutputStyle(name: string, outputStyle: string): void;
   /** 外部記憶を差し替える（次の起動から効く。undefined で無し）。 */
   setMemory(name: string, memory: MemorySetting | undefined): void;
+  /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
+  setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
   stop(project: string): Promise<RcStatus>;
   status(project: string): RcStatus;
   list(): RcStatus[];
@@ -306,7 +308,9 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * 使わない部品（codex）は、その session のエージェントごとの設定（agentConfig.model）がある時だけ渡し、無ければ部品の既定に任せる。
  */
 export function modelFor(caps: { centerModel?: false }, agentConfig: Record<string, unknown> | undefined, centerModel: string | undefined): string | undefined {
-  if (caps.centerModel === false) return typeof agentConfig?.model === "string" && agentConfig.model !== "" ? agentConfig.model : undefined;
+  // session ごとに選んだ model（agentConfig.model）が在れば、どの部品でもそれを使う（W32）
+  if (typeof agentConfig?.model === "string" && agentConfig.model !== "") return agentConfig.model;
+  if (caps.centerModel === false) return undefined;
   return centerModel || undefined;
 }
 
@@ -1314,6 +1318,10 @@ export function createRemoteControlSupervisor(opts: {
     dynamic.add(project.name);
   };
 
+  const setAgentConfig = (name: string, agentConfig: Record<string, unknown> | undefined): void => {
+    get(name).agentConfig = agentConfig;
+  };
+
   const setInstructions = (name: string, instructions: string): void => {
     get(name).instructions = instructions;
   };
@@ -1350,6 +1358,7 @@ export function createRemoteControlSupervisor(opts: {
     setAddDirs,
     setOutputStyle,
     setMemory,
+    setAgentConfig,
     stop,
     status: (name) => snapshot(get(name)),
     list: () => [...entries.values()].map(snapshot),

@@ -2,6 +2,7 @@ import { mkdir, rename } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
+import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
 import { isLegacyEntry, migrateEntry, type LegacyCtx } from "./mcp-legacy.js";
 import { assertCenterOnly, CENTER_SERVERS_ERROR, composeAddDirs, composeInstructions, composeOutputStyle, composeServers, mergeSettings, projectSettingsPatchSchema, readCenterSettings, readCoordinator, readSettings, settingsIssues, type CenterSettingsPatch, type ProjectSettings, type ProjectSettingsPatch } from "./project-settings.js";
 import { connectionsFromSettings, emptyConnections, serverEntryIssues, type ConnectionsData } from "./mcp-connections.js";
@@ -101,6 +102,8 @@ export interface SessionInfo {
   loginError: string | null;
   /** エージェントの種類（claude など）。 */
   agent: string;
+  /** session ごとに選んだ model（agentConfig.model）。null = 既定（claude は center 共通の remoteControl.model、無ければ部品の既定）。 */
+  model: string | null;
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
   capabilities: AgentCapabilities | null;
 }
@@ -153,6 +156,11 @@ export interface SessionManager {
    * path を変えた時は --continue が「会話が無い」で落ち、素の起動へ fallback する。cap_id は変えない。失敗時は記録と名前を元に戻して起動し直す（best effort）。
    */
   update(input: SessionUpdateInput): Promise<SessionInfo>;
+  /**
+   * session ごとの model を保存する（null・空 = 既定に戻す。W32）。保存して次の起動から効く。起こし直しはしない（呼び出し側が restart で行う）。
+   * 眠っている session は起こさない。他の session の値は変えない。
+   */
+  setModel(name: string, model: string | null): Promise<SessionInfo>;
   delete(name: string): Promise<{ name: string; deleted: true }>;
   /**
    * session を止めて眠らせる primitive（claude の process を止める。設定・remote の記録は残す）。session_create で作った session のみ。眠っている session には何もしない。
@@ -408,6 +416,7 @@ export function createSessionManager(opts: {
     loginUrl: s.loginUrl,
     loginError: s.loginError,
     agent: agentOf(saved.get(s.project)?.agent),
+    model: modelOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
   });
 
@@ -434,8 +443,11 @@ export function createSessionManager(opts: {
     loginUrl: null,
     loginError: null,
     agent: agentOf(r.agent),
+    model: modelOf(r),
     capabilities: null,
   });
+
+  const modelOf = (r: SavedSession | undefined): string | null => (typeof r?.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null);
 
   const toProject = (s: SavedSession): ProjectConfig =>
     projectSchema.parse({ name: s.name, path: s.path, permissionMode: s.permissionMode });
@@ -1352,6 +1364,36 @@ export function createSessionManager(opts: {
         opts.events?.publish({ reason: "sleep", name });
         log(`session スリープ: ${name}`);
         return info(st);
+      }),
+
+    setModel: (name, model) =>
+      serial(async () => {
+        const rec = saved.get(name);
+        if (!rec) {
+          const known = supervisor.list().some((p) => p.project === name);
+          throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
+        }
+        const next = model === null || model === "" ? undefined : model;
+        if (next !== undefined && !MODEL_PATTERN.test(next)) throw new Error("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
+        const prevConfig = rec.agentConfig;
+        const cfg: Record<string, unknown> = { ...(prevConfig ?? {}) };
+        if (next === undefined) delete cfg.model;
+        else cfg.model = next;
+        const agentConfig = Object.keys(cfg).length > 0 ? cfg : undefined;
+        if (agentConfig) rec.agentConfig = agentConfig;
+        else delete rec.agentConfig;
+        try {
+          await persist();
+        } catch (e) {
+          if (prevConfig) rec.agentConfig = prevConfig;
+          else delete rec.agentConfig;
+          throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+        }
+        supervisor.setAgentConfig?.(name, agentConfig);
+        opts.events?.publish({ reason: "updated", name });
+        log(`session の model: ${name} ${next ?? "（既定）"}`);
+        const st = supervisor.list().find((p) => p.project === name);
+        return st ? info(st) : foreignInfo(rec);
       }),
 
     wake: (name) =>
