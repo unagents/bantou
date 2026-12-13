@@ -56,7 +56,7 @@ script がする事: run-user の作成（login shell なし、HOME 750）→ li
 curl -fsSL https://raw.githubusercontent.com/unagents/bantou/<commit>/docs/ops/web-setup/setup-root.sh \
   | sudo bash -s -- --team <team> --aud <aud-tag> --email <email> \
       --center-url http://<center の LAN address>:7910 --hostname <公開の hostname> \
-      --tunnel-mode login [--tunnel-name <名前>] [--login-timeout-sec 900] [--keep-cert]
+      --tunnel-mode login [--tunnel-name <名前>] [--login-timeout-sec 900] [--keep-cert] [--adopt-tunnel] [--reroute-dns]
 ```
 
 - 必要な引数は 2 章と同じ（`--hostname` の値が DNS の record と ingress の hostname になる）に `--tunnel-mode login` を足すだけ。1 章の表の「Networks > Tunnels で tunnel を作る」は要らない（Access の application と policy は要る）。

@@ -97,8 +97,11 @@ for e in "${EMAILS[@]}"; do [[ "$e" =~ ^[^@[:space:]\"]+@[^@[:space:]\"]+$ ]] ||
 [[ "$TUNNEL_MODE" =~ ^(token|login)$ ]] || die "--tunnel-mode は token か login"
 [[ "$LOGIN_TIMEOUT_SEC" =~ ^[0-9]+$ ]] && [ "$LOGIN_TIMEOUT_SEC" -ge 1 ] || die "--login-timeout-sec は 1 以上の秒数"
 [ "$CF_DRY_SET" -eq 0 ] || [ -n "$CF_DRY_DIR" ] || die "--cf-dry-dir に dir が無い"
-[ -n "$TUNNEL_NAME" ] || TUNNEL_NAME="bantou-web-$(hostname -s 2>/dev/null || uname -n | cut -d. -f1)"
-[[ "$TUNNEL_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--tunnel-name の形が誤り（英数字・. _ -）"
+# TUNNEL_NAME は login の道で cloudflared の段が走る時だけ決めて照らす（token の道・--no-tunnel・--user-only では使わない）
+if [ "$TUNNEL_MODE" = login ] && { [ -n "$CF_DRY_DIR" ] || { [ "$TUNNEL" -eq 1 ] && [ "$USER_ONLY" -eq 0 ]; }; }; then
+  [ -n "$TUNNEL_NAME" ] || TUNNEL_NAME="bantou-web-$(hostname -s 2>/dev/null || uname -n | cut -d. -f1)"
+  [[ "$TUNNEL_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--tunnel-name の形が誤り（英数字・. _ -）"
+fi
 if [ "$USER_ONLY" -eq 0 ]; then
   [[ "$HOSTNAME_PUB" =~ ^[A-Za-z0-9.-]+$ ]] || die "--hostname は公開の hostname"
   [[ "$RELAY_SRC" =~ ^[0-9A-Fa-f.:/]+$ ]] || die "--relay-source は IP か CIDR"
@@ -202,7 +205,7 @@ cf_route_dns() {
   fi
 }
 tunnel_stage() {
-  local out tid
+  local out tid cur_host cred_ok
   if [ -n "$CF_DRY_DIR" ]; then
     CF_DIR="$CF_DRY_DIR/cloudflared"; CF_UNIT="$CF_DRY_DIR/cloudflared-bantou-web.service"
   else
@@ -240,13 +243,22 @@ tunnel_stage() {
       tid="$(sed -nE 's/^tunnel:[[:space:]]*([0-9a-fA-F-]{36})[[:space:]]*$/\1/p' "$CF_CONFIG" | head -1)"
       [ -n "$tid" ] || die "既存の config に tunnel の id が無い: $CF_CONFIG（消してから流し直すか --reroute-dns を付ける）"
       grep -qi "\"TunnelID\"[[:space:]]*:[[:space:]]*\"$tid\"" "$CF_CRED" || die "credentials の TunnelID が config の tunnel（$tid）と合わない: $CF_CRED"
+      cur_host="$(sed -nE 's/^[[:space:]]*-[[:space:]]*hostname:[[:space:]]*([A-Za-z0-9.-]+)[[:space:]]*$/\1/p' "$CF_CONFIG" | head -1)"
+      if [ "${cur_host,,}" != "${HOSTNAME_PUB,,}" ]; then
+        die "既存の config の hostname（${cur_host:-無し}）が --hostname $HOSTNAME_PUB と違う（config は書き換えない。DNS の record も向け直すので --reroute-dns を付けて流し直す）"
+      fi
       say "cloudflared: credentials と config が既に在る（login・create・route を飛ばす。DNS をやり直す時は --reroute-dns）"
     else
       cf_login
       cf_tunnel_id; tid="$TID"
       if [ -n "$tid" ]; then
-        if [ ! -s "$CF_CRED" ]; then
+        cred_ok=0
+        [ -s "$CF_CRED" ] && grep -qi "\"TunnelID\"[[:space:]]*:[[:space:]]*\"$tid\"" "$CF_CRED" && cred_ok=1
+        if [ "$cred_ok" -eq 0 ]; then
           if [ "$ADOPT_TUNNEL" -ne 1 ]; then
+            if [ -s "$CF_CRED" ]; then
+              die "この host の credentials の TunnelID が Cloudflare の tunnel $TUNNEL_NAME（$tid）と合わない: $CF_CRED（同じ名前の tunnel が作り直されたか、別の tunnel の credentials。この tunnel を引き継ぐなら --adopt-tunnel を付ける。別の tunnel にするなら別の名前を --tunnel-name で渡す）"
+            fi
             die "tunnel $TUNNEL_NAME は既に在るが、この host に credentials が無い（別の host の tunnel かもしれないので加わらない。別の名前を --tunnel-name で渡すか、この tunnel を引き継ぐなら --adopt-tunnel を付ける）"
           fi
           # --adopt-tunnel: 在る tunnel の credentials を cert で取り直す
