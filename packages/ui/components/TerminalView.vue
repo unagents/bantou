@@ -37,6 +37,12 @@ const props = defineProps<{
   /** The agent's name when it is not claude (shown next to the link state). */
   agentText?: string | null;
   agentTip?: string;
+  /**
+   * Keep the terminal's cols / rows as they are (the web phone page while the on-screen keyboard is in): no fit, no resize
+   * to the pty. The pane may then be shorter than the terminal; it is scrolled so the cursor's line stays in sight.
+   * Off (the default, the PC width and the desktop): the terminal fits its pane as before.
+   */
+  holdSize?: boolean;
 }>();
 const emit = defineEmits<{ relogin: [] }>();
 
@@ -194,6 +200,62 @@ function onDomDrop(ev: DragEvent) {
 
 let unlistenDrop: (() => void) | null = null;
 
+// Touch (phones): xterm 6 scrolls its own virtual viewport and does not move it for a finger, and the touch lands on
+// `.xterm-screen`, which the page cannot scroll natively. A vertical finger drag scrolls the scrollback here (the content
+// follows the finger); it never becomes mouse reports to the TUI. A tap (no move) is left to xterm as before.
+// Only touch events: a mouse / wheel on the PC width or the desktop never gets here.
+const TOUCH_SLOP_PX = 8;
+let touchY: number | null = null;
+let touchStartX = 0;
+let touchStartY = 0;
+let touchCarry = 0;
+let touchScrolling = false;
+function rowHeight(): number {
+  const h = host.value?.querySelector(".xterm-rows > div") as HTMLElement | null;
+  return h?.getBoundingClientRect().height || (term ? term.options.fontSize! * 1.2 : 16);
+}
+function onTouchStart(ev: TouchEvent) {
+  if (ev.touches.length !== 1) {
+    touchY = null;
+    return;
+  }
+  const t = ev.touches[0]!;
+  touchY = touchStartY = t.clientY;
+  touchStartX = t.clientX;
+  touchCarry = 0;
+  touchScrolling = false;
+}
+function onTouchMove(ev: TouchEvent) {
+  if (touchY === null || !term || ev.touches.length !== 1) return;
+  const t = ev.touches[0]!;
+  if (!touchScrolling) {
+    const dy = Math.abs(t.clientY - touchStartY);
+    const dx = Math.abs(t.clientX - touchStartX);
+    // Once a touch is taken as sideways, it stays sideways (a diagonal drag does not turn into a scroll halfway).
+    if (dx >= TOUCH_SLOP_PX && dx > dy) {
+      touchY = null;
+      return;
+    }
+    if (dy < TOUCH_SLOP_PX || dy < dx) return;
+    touchScrolling = true;
+  }
+  // the page (pull-to-refresh, the page's own scroll) does not take this drag
+  if (ev.cancelable) ev.preventDefault();
+  ev.stopPropagation();
+  touchCarry += t.clientY - touchY;
+  touchY = t.clientY;
+  const h = rowHeight();
+  const lines = Math.trunc(touchCarry / h);
+  if (lines !== 0) {
+    touchCarry -= lines * h;
+    term.scrollLines(-lines);
+  }
+}
+function onTouchEnd() {
+  touchY = null;
+  touchScrolling = false;
+}
+
 // center accepts cols / rows as integers in 1..1000.
 const clampSize = (n: number) => Math.min(1000, Math.max(1, Math.floor(n)));
 const RESIZE_DEBOUNCE_MS = 100;
@@ -203,7 +265,9 @@ let fitFrame = 0;
 
 // Sends the size only when it differs from the last one sent for this session.
 function sendSize(session: string) {
-  if (!term) return;
+  // Size held (keyboard in): nothing is sent, not even the size of a terminal mounted meanwhile (xterm's unfitted 80x24);
+  // the size is sent after the fit that follows the release.
+  if (!term || props.holdSize) return;
   const cols = clampSize(term.cols);
   const rows = clampSize(term.rows);
   if (lastSent && lastSent.session === session && lastSent.cols === cols && lastSent.rows === rows) return;
@@ -220,6 +284,29 @@ function scheduleSize() {
   }, RESIZE_DEBOUNCE_MS);
 }
 
+// Size held (keyboard in): the pane shows the part of the terminal around the cursor's line (its bottom edge).
+function revealCursor() {
+  const el = host.value;
+  if (!el) return;
+  if (!props.holdSize || !term) {
+    el.scrollTop = 0;
+    return;
+  }
+  const h = rowHeight();
+  const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
+  const cursorBottom = pad + (term.buffer.active.cursorY + 1) * h;
+  el.scrollTop = Math.max(0, Math.ceil(cursorBottom + pad - el.clientHeight));
+}
+
+function fitOrHold() {
+  if (props.holdSize) {
+    // Columns follow the pane's width (no line cut off at the side); rows stay (the pane scrolls), and nothing is sent.
+    const d = fit?.proposeDimensions();
+    if (term && d && Number.isFinite(d.cols) && d.cols > 0 && d.cols !== term.cols) term.resize(d.cols, term.rows);
+    revealCursor();
+  } else fit?.fit();
+}
+
 // Held input shows in the cursor: no blink, a thin grey underline (a held terminal is not one to type in). Focus stays where it is.
 function showLock(on: boolean) {
   if (!term) return;
@@ -234,7 +321,7 @@ async function open(session: string) {
   current = session;
   error.value = null;
   term.reset();
-  fit?.fit();
+  fitOrHold();
   await attach(session, (ev) => {
     if (!term || current !== session) return;
     if ("reset" in ev) term.reset();
@@ -266,6 +353,10 @@ onMounted(async () => {
   host.value!.addEventListener("paste", onPaste, true);
   host.value!.addEventListener("dragover", onDomDragOver);
   host.value!.addEventListener("drop", onDomDrop);
+  host.value!.addEventListener("touchstart", onTouchStart, { capture: true, passive: true });
+  host.value!.addEventListener("touchmove", onTouchMove, { capture: true, passive: false });
+  host.value!.addEventListener("touchend", onTouchEnd, { capture: true, passive: true });
+  host.value!.addEventListener("touchcancel", onTouchEnd, { capture: true, passive: true });
   onFilesDropped(onDrop).then(
     (u) => (unlistenDrop = u),
     () => {}, // plain browser: no drag-drop events
@@ -296,10 +387,23 @@ onMounted(async () => {
     if (fitFrame) return;
     fitFrame = requestAnimationFrame(() => {
       fitFrame = 0;
-      fit?.fit();
+      fitOrHold();
     });
   });
   observer.observe(host.value!);
+  // Output moves the cursor: keep its line in sight while the size is held.
+  term.onWriteParsed(() => props.holdSize && revealCursor());
+  watch(
+    () => props.holdSize === true,
+    () => {
+      revealCursor();
+      if (!props.holdSize) {
+        fit?.fit();
+        // The fit may change nothing (no onResize): the size held back meanwhile is sent here.
+        if (current) scheduleSize();
+      }
+    },
+  );
   await open(props.session);
 });
 
@@ -321,6 +425,10 @@ onBeforeUnmount(async () => {
   host.value?.removeEventListener("paste", onPaste, true);
   host.value?.removeEventListener("dragover", onDomDragOver);
   host.value?.removeEventListener("drop", onDomDrop);
+  host.value?.removeEventListener("touchstart", onTouchStart, { capture: true });
+  host.value?.removeEventListener("touchmove", onTouchMove, { capture: true });
+  host.value?.removeEventListener("touchend", onTouchEnd, { capture: true });
+  host.value?.removeEventListener("touchcancel", onTouchEnd, { capture: true });
   unlistenDrop?.();
   if (fitFrame) cancelAnimationFrame(fitFrame);
   if (sizeTimer) clearTimeout(sizeTimer);

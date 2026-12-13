@@ -48,10 +48,11 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
   <div class="bg-default text-default flex h-dvh flex-col overflow-hidden">
     <WebHeader title="bantou" :unreachable="loaded && !centerList.reachable && !noTarget">
       <UButton
-        size="md"
+        size="lg"
         variant="ghost"
         color="neutral"
         icon="i-lucide-user-plus"
+        class="min-h-11 min-w-11 justify-center"
         aria-label="セッション追加"
         :disabled="!!addSessionDisabledReason"
         :title="addSessionDisabledReason ?? undefined"
@@ -59,10 +60,11 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
         @click="addOpen = true"
       />
       <UButton
-        size="md"
+        size="lg"
         variant="ghost"
         :color="approvals.pending.value.length ? 'warning' : 'neutral'"
         icon="i-lucide-bell"
+        class="min-h-11 min-w-11 justify-center"
         :aria-label="`承認 ${approvals.pending.value.length}`"
         data-testid="open-approvals"
         :data-count="approvals.pending.value.length"
@@ -70,7 +72,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
       >
         <span v-if="approvals.pending.value.length" class="text-xs tabular-nums" data-testid="open-approvals-count">{{ approvals.pending.value.length }}</span>
       </UButton>
-      <UButton size="md" variant="ghost" color="neutral" icon="i-lucide-server" aria-label="center" data-testid="open-center" @click="centerOpen = true" />
+      <UButton size="lg" variant="ghost" color="neutral" icon="i-lucide-server" class="min-h-11 min-w-11 justify-center" aria-label="center" data-testid="open-center" @click="centerOpen = true" />
     </WebHeader>
     <SettingsDialog v-if="centerOpen" v-model:open="centerOpen" view="center" />
     <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
@@ -132,22 +134,22 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             {{ activityCounts[c.key] }}
           </button>
         </div>
-        <ul class="flex flex-col" aria-label="セッション一覧">
+        <ul class="phone-session-rows flex flex-col" aria-label="セッション一覧">
           <li
             v-for="g in sideRows"
             :key="g.name"
-            class="border-cork-border flex min-h-12 items-center gap-2 border-b text-sm"
+            class="border-cork-border flex min-h-18 items-center gap-3 border-b text-lg"
             data-testid="side-row"
             :data-name="g.name"
           >
-            <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-2" :class="g.agentText || g.unusable ? 'flex-col items-stretch justify-center gap-y-1 px-2' : 'pr-3 pl-3'" data-testid="side-link">
-            <div :class="g.agentText || g.unusable ? 'flex w-full min-w-0 items-center gap-1' : 'contents'" data-testid="side-row-line">
-            <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
-            <span class="truncate">{{ g.name }}</span>
+            <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3" :class="g.agentText || g.unusable ? 'flex-col items-stretch justify-center gap-y-1.5 px-4' : 'pr-4 pl-4'" data-testid="side-link">
+            <div :class="g.agentText || g.unusable ? 'flex w-full min-w-0 items-center gap-2' : 'contents'" data-testid="side-row-line">
+            <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-6 shrink-0" />
+            <span class="truncate" data-testid="side-row-name">{{ g.name }}</span>
             <UIcon
               v-if="g.instructions"
               name="i-lucide-scroll-text"
-              class="text-cork-muted size-3.5 shrink-0"
+              class="text-cork-muted size-5 shrink-0"
               title="追加指示つきで起動した"
               data-testid="session-instructions-mark"
               data-scope="side"
@@ -155,7 +157,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             <UIcon
               v-if="g.auth === 'login_required' || g.auth === 'keychain_locked'"
               name="i-lucide-key-round"
-              class="size-4 shrink-0"
+              class="size-6 shrink-0"
               :class="g.auth === 'keychain_locked' ? 'text-cork-danger-text' : 'text-warning'"
               :title="g.auth === 'keychain_locked' ? 'keychain ロック中' : '要再ログイン'"
               data-testid="side-auth"
@@ -168,7 +170,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
               v-if="g.sleeping"
               color="neutral"
               variant="subtle"
-              size="sm"
+              size="lg"
               label="スリープ"
               class="shrink-0 whitespace-nowrap"
               :class="g.activity || g.progress ? '' : 'ml-auto'"
@@ -176,9 +178,9 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             />
             <ContextUsage v-else :usage="g.contextUsage" percent-only :class="g.activity || g.progress ? '' : 'ml-auto'" data-scope="side" />
             </div>
-            <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-nowrap items-center gap-x-1 overflow-hidden" data-testid="side-row-badges">
+            <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-nowrap items-center gap-x-2 overflow-hidden" data-testid="side-row-badges">
               <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" shrinkable />
-              <UBadge v-if="g.unusable" color="warning" variant="subtle" size="sm" label="使えない" class="shrink-0 whitespace-nowrap" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
+              <UBadge v-if="g.unusable" color="warning" variant="subtle" size="lg" label="使えない" class="shrink-0 whitespace-nowrap" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
             </span>
             </NuxtLink>
           </li>
@@ -188,3 +190,22 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
     </main>
   </div>
 </template>
+
+<style scoped>
+/* Phone list only: the shared marks (also on the desktop / PC rows) are drawn larger here, in step with the bigger row.
+   UIcon draws a CSS icon (a span, no svg), so the mark's direct child is sized. */
+.phone-session-rows :deep([data-testid="session-activity"] > *),
+.phone-session-rows :deep([data-testid="session-progress"] > *) {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.phone-session-rows :deep([data-testid="context-usage"]) {
+  font-size: 0.875rem;
+}
+.phone-session-rows :deep([data-testid="agent-mark"]) {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  padding-left: 0.375rem;
+  padding-right: 0.375rem;
+}
+</style>
