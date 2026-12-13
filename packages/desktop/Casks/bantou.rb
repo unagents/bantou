@@ -1,6 +1,6 @@
 cask "bantou" do
-  version "0.1.95"
-  sha256 "0eed654ba29ce9a8bd0bb32079f35de27f8db7d3b19cc5bef9c4671e9e5ad745"
+  version "0.1.96"
+  sha256 "4e8f1704f57762c892e887041cf6ffe1333c39f6d507d4e1393e66f73367008d"
 
   url "https://github.com/unagents/bantou/releases/download/v#{version}/bantou_#{version}_aarch64.dmg"
   name "bantou"
