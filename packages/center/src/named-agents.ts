@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile, access, constants as fsc } from "node:fs/promises";
+import { mkdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/codex/path.js";
 
@@ -128,6 +129,13 @@ export interface NamedAgentStore {
   remove(id: string): Promise<boolean>;
   /** agent ごとの置き場（既定の agent は null = 今の home のまま）。dir を 0700 で作る。 */
   ensureHome(id: string): Promise<string | null>;
+  /**
+   * 起動の差分（同期。session の起動の組み立てから呼ぶ）。既定の agent・無い id は null（= 今と同じ起動）。
+   * 名前つきの agent は executable（path の指定が在る時だけ）と置き場の env（CLAUDE_CONFIG_DIR / CODEX_HOME）を返し、置き場の dir を 0700 で作る。
+   */
+  launchFor(id: string): { kind: AgentKind; executable?: string; env: Record<string, string> } | null;
+  /** 同期の版の get（無い・壊れた file は既定の 2 つだけ）。 */
+  getSync(id: string): NamedAgent | null;
 }
 
 export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStore {
@@ -143,6 +151,15 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     const j = JSON.parse(raw) as Partial<AgentsFile>;
     const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
     return { version: 1, agents, defaults: j.defaults };
+  }
+  function loadSync(): AgentsFile {
+    let raw: string;
+    try { raw = readFileSync(file, "utf8"); } catch { return { version: 1, agents: [] }; }
+    try {
+      const j = JSON.parse(raw) as Partial<AgentsFile>;
+      const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
+      return { version: 1, agents, defaults: j.defaults };
+    } catch { return { version: 1, agents: [] }; }
   }
   async function save(f: AgentsFile): Promise<void> {
     await mkdir(opts.dir, { recursive: true });
@@ -220,6 +237,21 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const d = join(root, id);
       await mkdir(d, { recursive: true, mode: 0o700 });
       return d;
+    },
+    getSync(id) {
+      return all(loadSync()).find((a) => a.id === id) ?? null;
+    },
+    launchFor(id) {
+      // 既定の agent は今の起動のまま（1 byte も変えない）。defaults の path の上書きは次の段で扱う
+      if (DEFAULT_AGENT_IDS.includes(id)) return null;
+      if (!/^a-[0-9a-z]+$/.test(id)) return null;
+      const a = loadSync().agents.find((x) => x.id === id);
+      if (!a) return null;
+      const root = join(opts.dir, "agent-homes");
+      mkdirSync(root, { recursive: true, mode: 0o700 });
+      const d = join(root, id);
+      mkdirSync(d, { recursive: true, mode: 0o700 });
+      return { kind: a.kind, ...(a.path ? { executable: a.path } : {}), env: { [homeEnvName(a.kind)]: d } };
     },
   };
 }

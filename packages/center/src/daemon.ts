@@ -182,8 +182,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     log,
   });
   // 承認の台帳（状態 dir の approvals.jsonl。追記だけ。再起動をまたいで残る）。知らせは link の準備ができてから使う（呼ばれる時に参照する）
-  // 名前つきの agent（agents.json）。session の agentId は次の段で入る。それまでは使う session は無い
-  const namedAgentSessions = (_id: string): string[] => [];
+  // 名前つきの agent（agents.json）。使う session は session の記録（sessions.json・agent-sessions.json）の agentId から引く
+  // （sessions は下で作る。呼ばれるのは作られた後）
+  const namedAgentSessions = (id: string): string[] => sessions.sessionsUsingAgent(id);
   const namedAgents = createNamedAgentStore({ dir: stateDir, sessionsUsing: namedAgentSessions });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
@@ -209,6 +210,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
   });
   const sessions = createSessionManager({
+    namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,
+    namedAgentInfo: (agentId) => namedAgents.getSync(agentId),
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     config,
     events,
