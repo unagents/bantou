@@ -123,6 +123,8 @@ interface Scn {
   servers?: string[];
   /** 1 回目の起動の後の動き。restart = 異常終了 → 自動の再起動、fallback = --continue が早期終了 → 素の起動。 */
   after?: "restart" | "fallback" | "restart-after-written";
+  /** 名前つきの agent の起動の差分（supervisor.add の named）。 */
+  named?: { executable?: string; env?: Record<string, string> };
 }
 
 const OUT = "<json>";
@@ -187,7 +189,7 @@ async function run(scn: Scn): Promise<Result> {
     const style = composeOutputStyle(scn.common, scn.own);
     // model は config の remoteControl.model（session 起動のたびに読み直す値）
     if (scn.model) cfg.remoteControl.model = scn.model;
-    supervisor.add(project, { wrapper: true, ...(instr ? { instructions: instr } : {}), ...(dirs.length ? { addDirs: dirs } : {}), ...(style ? { outputStyle: style } : {}) });
+    supervisor.add(project, { wrapper: true, ...(instr ? { instructions: instr } : {}), ...(dirs.length ? { addDirs: dirs } : {}), ...(style ? { outputStyle: style } : {}), ...(scn.named ? { named: scn.named } : {}) });
     await supervisor.start("pm1", { ...(scn.resume ? { resume: true } : {}), ...(scn.prompt ? { prompt: scn.prompt } : {}) });
     if (scn.after === "restart-after-written") {
       // 指示が記録に書かれた後に終わった: 起こし直しに指示は付かない
@@ -569,4 +571,28 @@ test("golden 7: status と log に出す引数の伏せ方（redactSessionArgs�
   ];
   for (const [label, a] of cases) out.push(`## ${label}`, JSON.stringify(a), `=> ${JSON.stringify(redactSessionArgs(a))}`);
   expectGolden("claude/redact-args.md", out.join("\n"));
+});
+
+test("名前つきの agent: 既定（named 無し・空の named）は起動が 1 byte も変わらず、名前つきは実行 file と CLAUDE_CONFIG_DIR だけが違う", async () => {
+  const flat = (r: Result) => r.launches.map((l) => ({ cmd: l.cmd, args: l.args.map((a) => norm(a, r)), env: Object.fromEntries(Object.entries(l.env ?? {}).map(([k, v]) => [k, norm(String(v), r)])) }));
+  const base = flat(await run({ id: "named-base" }));
+  const empty = flat(await run({ id: "named-empty", named: {} }));
+  const emptyEnv = flat(await run({ id: "named-empty-env", named: { env: {} } }));
+  assert.deepEqual(empty, base);
+  assert.deepEqual(emptyEnv, base);
+  const named = flat(await run({ id: "named", named: { executable: "/opt/named/claude", env: { CLAUDE_CONFIG_DIR: "/state/agent-homes/a-1" } } }));
+  assert.equal(named.length, base.length);
+  assert.equal(named[0]!.cmd, base[0]!.cmd);
+  // 引数: 既定の実行 file（config の fake-claude の解決結果）の所だけが名前つきの path に替わる
+  const diffs = named[0]!.args.map((a, i) => [i, base[0]!.args[i], a] as const).filter(([, b, a]) => b !== a);
+  assert.equal(named[0]!.args.length, base[0]!.args.length);
+  assert.equal(diffs.length, 1, JSON.stringify(diffs));
+  assert.equal(diffs[0]![2], "/opt/named/claude");
+  // 環境: CLAUDE_CONFIG_DIR だけが足される（他は同じ）
+  const { CLAUDE_CONFIG_DIR, ...rest } = named[0]!.env;
+  assert.equal(CLAUDE_CONFIG_DIR, "/state/agent-homes/a-1");
+  const { CLAUDE_CONFIG_DIR: baseDir, ...baseRest } = base[0]!.env;
+  void baseDir;
+  assert.deepEqual(rest, baseRest);
+  console.log(JSON.stringify({ default: { cmd: base[0]!.cmd, exeArg: diffs[0]![1], CLAUDE_CONFIG_DIR: base[0]!.env.CLAUDE_CONFIG_DIR ?? null }, named: { cmd: named[0]!.cmd, exeArg: diffs[0]![2], CLAUDE_CONFIG_DIR } }));
 });

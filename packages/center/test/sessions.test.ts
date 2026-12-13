@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { createNamedAgentStore } from "../src/named-agents.js";
 import { createMemoryFile } from "../src/memory-settings.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { centerSettingsPatchSchema, type ProjectSettings } from "../src/project-settings.js";
@@ -1227,4 +1228,81 @@ test("codex の session の mcpServers / memory も設定 file から読み、�
   await mgr.updateSettings("cx", { instructions: "i" });
   const saved = JSON.parse(await readFile(join(dir, "agent-sessions.json"), "utf8"));
   assert.deepEqual(saved[0].settings, { mcpServers: mcp, memory: MEM_A, instructions: "i" });
+});
+
+// ---- 名前つきの agent（W37）----
+const namedInfo = (id: string) =>
+  id === "a-work" ? { kind: "claude", name: "work-claude", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null;
+
+test("create: agentId 無し（古い画面）は今と同じ記録・同じ add。Session.agentId/agentName は種類", async () => {
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => ({ executable: "/x", env: { CLAUDE_CONFIG_DIR: "/h" } }) });
+  const r = await mgr.create({ name: "pm1" });
+  assert.equal(r.agentId, "claude");
+  assert.equal(r.agentName, "claude");
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.deepEqual(Object.keys(saved[0]).sort(), ["createdAt", "name", "path", "permissionMode"]);
+  assert.equal((opts.add.pm1 as { named?: unknown }).named, undefined);
+});
+
+test("create: 既定の agent の id は記録に書かない（agentId 無しと同じ）", async () => {
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => ({ executable: "/x" }) });
+  await mgr.create({ name: "pm1", agentId: "claude" });
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.equal(saved[0].agentId, undefined);
+  assert.equal((opts.add.pm1 as { named?: unknown }).named, undefined);
+});
+
+test("create: 名前つきの agent は記録に agentId を書き、起動の差分を add に渡す。名前が Session に出る", async () => {
+  const launch = { executable: "/opt/named/claude", env: { CLAUDE_CONFIG_DIR: "/state/agent-homes/a-work" } };
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: (id) => (id === "a-work" ? launch : undefined) });
+  const r = await mgr.create({ name: "pm1", agentId: "a-work" });
+  assert.equal(r.agent, "claude");
+  assert.equal(r.agentId, "a-work");
+  assert.equal(r.agentName, "work-claude");
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.equal(saved[0].agentId, "a-work");
+  assert.equal(saved[0].agent, undefined);
+  assert.deepEqual((opts.add.pm1 as { named?: unknown }).named, launch);
+  assert.deepEqual(mgr.sessionsUsingAgent("a-work"), ["pm1"]);
+  assert.deepEqual(mgr.sessionsUsingAgent("a-other"), []);
+});
+
+test("create: 無い agentId・種類の食い違いは断る（記録も dir も作らない）", async () => {
+  const { mgr } = setup({ namedAgentInfo: namedInfo });
+  await assert.rejects(mgr.create({ name: "pm1", agentId: "a-none" }), /a-none」が無い/);
+  await assert.rejects(mgr.create({ name: "pm2", agentId: "a-work", agent: "codex" }), /種類が食い違う/);
+  await assert.rejects(stat(join(dir, "ws", "pm1")));
+  assert.deepEqual(mgr.sessionsUsingAgent("a-work"), []);
+});
+
+test("古い記録（agentId 無し）と、名前つきの記録を読む: agentId・agentName と使う session", async () => {
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([rec("old"), { ...rec("nm"), agentId: "a-work" }, { ...rec("gone"), agentId: "a-gone" }]));
+  const named: string[] = [];
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: (id) => { named.push(id); return id === "a-work" ? { executable: "/n" } : undefined; } });
+  await mgr.restore();
+  const by = Object.fromEntries(mgr.list().map((s) => [s.name, s]));
+  assert.equal(by.old.agentId, "claude");
+  assert.equal(by.nm.agentId, "a-work");
+  assert.equal(by.nm.agentName, "work-claude");
+  assert.equal(by.gone.agentName, "a-gone");
+  assert.deepEqual(mgr.sessionsUsingAgent("a-work"), ["nm"]);
+  assert.equal((opts.add.old as { named?: unknown }).named, undefined);
+  assert.deepEqual((opts.add.nm as { named?: unknown }).named, { executable: "/n" });
+});
+
+test("store とつないだ形: 使う session が在る agent の削除は断られ、session を外すと外せる。一覧の sessions。起動に path と 0700 の置き場が渡る", async () => {
+  let mgrRef: ReturnType<typeof createSessionManager> | undefined;
+  const stateDir = join(dir, "state");
+  const store = createNamedAgentStore({ dir: stateDir, newId: () => "a-w1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "2.1.0" }), sessionsUsing: (id) => mgrRef?.sessionsUsingAgent(id) ?? [] });
+  const a = await store.create({ name: "work-claude", kind: "claude", path: "/opt/named/claude" });
+  const { mgr, opts } = setup({ namedAgentInfo: (id) => store.getSync(id), namedLaunch: (id) => store.launchFor(id) ?? undefined });
+  mgrRef = mgr;
+  await mgr.create({ name: "pm1", agentId: a.id });
+  const home = join(stateDir, "agent-homes", "a-w1");
+  assert.deepEqual((opts.add.pm1 as { named?: unknown }).named, { kind: "claude", executable: "/opt/named/claude", env: { CLAUDE_CONFIG_DIR: home } });
+  assert.equal((await stat(home)).mode & 0o777, 0o700);
+  assert.deepEqual(mgr.sessionsUsingAgent("a-w1"), ["pm1"]);
+  await assert.rejects(store.remove("a-w1"), /pm1/);
+  await mgr.delete("pm1");
+  assert.equal(await store.remove("a-w1"), true);
 });
