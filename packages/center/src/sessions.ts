@@ -20,6 +20,7 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { agentAvailability, agentOf, isDefaultAgent, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
+import { restartBlockReason } from "./restart-safety.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -104,6 +105,8 @@ export interface SessionInfo {
   agent: string;
   /** session ごとに選んだ model（agentConfig.model）。null = 既定（claude は center 共通の remoteControl.model、無ければ部品の既定）。 */
   model: string | null;
+  /** 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定。W38）。 */
+  effectiveModel?: string | null;
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
   capabilities: AgentCapabilities | null;
 }
@@ -160,7 +163,7 @@ export interface SessionManager {
    * session ごとの model を保存する（null・空 = 既定に戻す。W32）。保存して次の起動から効く。起こし直しはしない（呼び出し側が restart で行う）。
    * 眠っている session は起こさない。他の session の値は変えない。
    */
-  setModel(name: string, model: string | null): Promise<SessionInfo>;
+  setModel(name: string, model: string | null, opts?: { restart?: boolean }): Promise<SessionModelResult>;
   delete(name: string): Promise<{ name: string; deleted: true }>;
   /**
    * session を止めて眠らせる primitive（claude の process を止める。設定・remote の記録は残す）。session_create で作った session のみ。眠っている session には何もしない。
@@ -188,6 +191,12 @@ export interface SessionManager {
   noteConversation(name: string, conversationId: string): Promise<void>;
   list(): SessionInfo[];
 }
+
+/** session ごとの model の名前の上限（W38 L2）。 */
+export const MODEL_MAX_LENGTH = 200;
+
+/** setModel の答え（W38）。restart を頼んだ時だけ modelRestarted / modelRestartReason が入る（頼まない時は null）。 */
+export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null; modelRestartReason: string | null };
 
 /**
  * session（center 上の master-cap）の起動・削除・一覧。実体は pty wrapper 経由の対話型 `claude --remote-control <name>` を path で動かす supervisor の entry。
@@ -417,6 +426,7 @@ export function createSessionManager(opts: {
     loginError: s.loginError,
     agent: agentOf(saved.get(s.project)?.agent),
     model: modelOf(saved.get(s.project)),
+    effectiveModel: supervisor.effectiveModel?.(s.project) ?? modelOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
   });
 
@@ -444,6 +454,7 @@ export function createSessionManager(opts: {
     loginError: null,
     agent: agentOf(r.agent),
     model: modelOf(r),
+    effectiveModel: modelOf(r),
     capabilities: null,
   });
 
@@ -1366,8 +1377,8 @@ export function createSessionManager(opts: {
         return info(st);
       }),
 
-    setModel: (name, model) =>
-      serial(async () => {
+    setModel: (name, model, setOpts) =>
+      serial(async (): Promise<SessionModelResult> => {
         const rec = saved.get(name);
         if (!rec) {
           const known = supervisor.list().some((p) => p.project === name);
@@ -1375,6 +1386,7 @@ export function createSessionManager(opts: {
         }
         const next = model === null || model === "" ? undefined : model;
         if (next !== undefined && !MODEL_PATTERN.test(next)) throw new Error("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
+        if (next !== undefined && next.length > MODEL_MAX_LENGTH) throw new Error(`model の名前が長すぎる（${MODEL_MAX_LENGTH} 文字まで）`);
         const prevConfig = rec.agentConfig;
         const cfg: Record<string, unknown> = { ...(prevConfig ?? {}) };
         if (next === undefined) delete cfg.model;
@@ -1392,8 +1404,34 @@ export function createSessionManager(opts: {
         supervisor.setAgentConfig?.(name, agentConfig);
         opts.events?.publish({ reason: "updated", name });
         log(`session の model: ${name} ${next ?? "（既定）"}`);
-        const st = supervisor.list().find((p) => p.project === name);
-        return st ? info(st) : foreignInfo(rec);
+        const current = (): SessionInfo => {
+          const st = supervisor.list().find((p) => p.project === name);
+          return st ? info(st) : foreignInfo(rec);
+        };
+        const saved1 = current();
+        if (setOpts?.restart !== true) return { ...saved1, modelRestarted: null, modelRestartReason: null };
+        // 起こし直す前の安全確認（resession と同じ check。W38）。断る時も保存は済んでいる。sleeping はこの serial の中で取り直した値
+        const skip = (reason: string): SessionModelResult => {
+          log(`session の model: ${name} 起こし直さない（${reason}）。次の起動から反映`);
+          return { ...saved1, modelRestarted: false, modelRestartReason: reason };
+        };
+        if (saved1.sleeping) return skip("眠っている（次に起こす時から反映）");
+        if (saved1.state === "stopped") return skip("止まっている（次の起動から反映）");
+        if (rec.waking === true) return skip("引継ぎが渡ったか未確認（起こしている途中）");
+        // state が error の session は restartSession と同じく起こし直す（L3）。動いている時だけ入力・remote の状態を見る
+        if (saved1.state === "starting" || saved1.state === "connected") {
+          const blocked = restartBlockReason(saved1);
+          if (blocked !== null) return skip(blocked);
+        }
+        try {
+          await supervisor.stop(name);
+          await supervisor.start(name, { resume: true });
+        } catch (e) {
+          const reason = `保存は済み、起こし直しに失敗: ${(e as Error).message}`;
+          log(`session の model: ${name} ${reason}`);
+          return { ...current(), modelRestarted: false, modelRestartReason: reason };
+        }
+        return { ...current(), modelRestarted: true, modelRestartReason: null };
       }),
 
     wake: (name) =>

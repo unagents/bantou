@@ -158,6 +158,8 @@ export interface RemoteControlSupervisor {
   setMemory(name: string, memory: MemorySetting | undefined): void;
   /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
   setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
+  /** 次の起動で部品へ渡す model（modelFor の結果。W38）。部品の既定に任せる時は null。未登録は undefined。 */
+  effectiveModel?(name: string): string | null | undefined;
   stop(project: string): Promise<RcStatus>;
   status(project: string): RcStatus;
   list(): RcStatus[];
@@ -1359,6 +1361,12 @@ export function createRemoteControlSupervisor(opts: {
     setOutputStyle,
     setMemory,
     setAgentConfig,
+    effectiveModel: (name) => {
+      const e = entries.get(name);
+      if (!e) return undefined;
+      const adapter = adapterOf(agentOf(e.agent));
+      return modelFor(adapter?.capabilities ?? {}, e.agentConfig, lastGoodRc.model) ?? null;
+    },
     stop,
     status: (name) => snapshot(get(name)),
     list: () => [...entries.values()].map(snapshot),

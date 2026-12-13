@@ -22,6 +22,7 @@ import { wordingFor } from "./agents/registry.js";
 import type { Logger } from "./log.js";
 import { canPassPromptAsArg } from "./startup-prompt.js";
 import { STARTUP_STALL_REASON, type StartupRun } from "./startup-input.js";
+import { INPUT_LOCKED_SLEEP_REASON as INPUT_LOCKED_REASON, restartBlockReason } from "./restart-safety.js";
 
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 
@@ -64,7 +65,7 @@ export interface ResessionResult {
 export const SLEEP_REFUSED_PREFIX = "スリープを断った: ";
 
 /** 起動の指示を渡している間（入力の停止中）にスリープ・リセッションの依頼が来た時の断る理由。依頼の文が起動中の claude に貼られるのを避ける。 */
-export const INPUT_LOCKED_SLEEP_REASON = "起動の途中なので、エージェントが動き始めてからもう一度";
+export { INPUT_LOCKED_SLEEP_REASON } from "./restart-safety.js";
 
 /** asking = スリープの引継ぎを頼んだ（session_resession を待つ）。restarting = 再起動の途中（取り出し・停止・起動）。 */
 type Phase = "asking" | "waiting-stop" | "restarting";
@@ -311,12 +312,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     if (!s) throw new Error(`未定義の session: ${session}`);
     if (s.source !== "session") throw new Error("session_create で作った session だけがリセッションできる");
     if (s.sleeping || (s.state !== "starting" && s.state !== "connected")) throw new Error(`session が動いていない（state=${s.state}）`);
-    if (s.startupStalled) throw new Error(deps.stallReason?.(session) ?? STARTUP_STALL_REASON);
-    if (s.inputLocked) throw new Error(INPUT_LOCKED_SLEEP_REASON);
-    if (s.activity === "needs-input") throw new Error("利用者の入力待ち（needs-input）の間はリセッションしない");
-    if (atStop && s.activity !== "idle") throw new Error(`turn が終わっていない（activity=${s.activity}）`);
-    if (s.remote.running > 0) throw new Error(`未完了の remote の指示が ${s.remote.running} 件ある。終わってから申告する`);
-    if (s.remote.waitingReply > 0) throw new Error(`worker_reply が未返答の ask / approve が ${s.remote.waitingReply} 件ある。返答してから申告する`);
+    const blocked = restartBlockReason(s, { atStop, stallReason: () => deps.stallReason?.(session) });
+    if (blocked !== null) throw new Error(blocked);
   };
 
   const run = async (session: string, mark: Mark): Promise<void> => {
@@ -529,7 +526,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
         refuse(e instanceof Error ? e.message : String(e));
       }
       // 確認の画面で止まっている claude に依頼の文と Enter を貼ると、画面の既定の選択（終わる）を選んでしまう
-      if (deps.startupPending?.(session)) refuse(INPUT_LOCKED_SLEEP_REASON);
+      if (deps.startupPending?.(session)) refuse(INPUT_LOCKED_REASON);
       // 数が分からない時（codex の部品など）は断る。利用者が画面で承知した時（acknowledgeUnknownBackground）だけ通す（道具・統括からは承知の印が付かない）
       if (s.backgroundKnown === false && sleepOpts?.acknowledgeUnknownBackground !== true) refuse("裏の作業が在るか分からないので眠らせられない（数が分かってからもう一度）");
       // 知らせの道で頼む部品は、画面の様子が分からない時（状態不明・起動中・入力待ち）に頼まない

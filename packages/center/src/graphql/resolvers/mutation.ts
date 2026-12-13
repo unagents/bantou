@@ -7,7 +7,7 @@ import { INPUT_LOCKED_MESSAGE } from "../../input-lock.js";
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
 import { workerReplySchema } from "../../remotes.js";
-import { SESSION_NAME } from "../../sessions.js";
+import { MODEL_MAX_LENGTH, SESSION_NAME } from "../../sessions.js";
 import type { GraphqlContext } from "../context.js";
 
 /**
@@ -73,14 +73,9 @@ export const mutationResolvers: Record<string, Resolver> = {
   // session ごとの model を保存する（W32。null で既定）。restart: true かつ動いている session は、起こし直して新しい model で続ける（会話は resume）。眠っている session は起こさない
   setSessionModel: (_p, args, { services }) =>
     run(async () => {
-      const { name, model, restart } = parse({ name: sessionName, model: z.string().optional(), restart: z.boolean().optional() }, dropNull(args));
-      const info = await services.sessions.setModel(name, model ?? null);
-      if (restart === true && !info.sleeping && info.state !== "stopped") {
-        await services.supervisor.stop(name);
-        await services.supervisor.start(name, { resume: true });
-        return services.sessions.list().find((s) => s.name === name) ?? info;
-      }
-      return info;
+      const { name, model, restart } = parse({ name: sessionName, model: z.string().max(MODEL_MAX_LENGTH).optional(), restart: z.boolean().optional() }, dropNull(args));
+      // restart の安全確認・stop / start は sessions の serial の中（W38）。断る・失敗した時も保存は済み、答えの modelRestarted / modelRestartReason で返す
+      return services.sessions.setModel(name, model ?? null, { restart: restart === true });
     }),
 
   updateSession: (_p, args, { services }) =>

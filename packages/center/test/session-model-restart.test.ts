@@ -1,0 +1,172 @@
+// W38: setSessionModel の restart の安全確認（resession と同じ check）。断る時も保存は済み、答えに理由が入る。
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
+import { modelFor, type RcStatus, type RemoteControlSupervisor } from "../src/remote-control.js";
+import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
+import type { ProjectSettings } from "../src/project-settings.js";
+import { CLAUDE_CAPABILITIES } from "../src/agents/registry.js";
+
+function fakeSupervisor() {
+  const map = new Map<string, RcStatus>();
+  const calls: string[] = [];
+  const agentConfig = new Map<string, Record<string, unknown> | undefined>();
+  const sup = {
+    add: (p: ProjectConfig, o?: { agentConfig?: Record<string, unknown> }) => {
+      calls.push(`add:${p.name}`);
+      agentConfig.set(p.name, o?.agentConfig);
+      map.set(p.name, { project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, startedAt: null, restarts: 0, lastError: null, instructions: false, auth: "ok", loginUrl: null, loginError: null } as unknown as RcStatus);
+    },
+    remove: async (n: string) => {
+      calls.push(`remove:${n}`);
+      map.delete(n);
+    },
+    start: async (n: string) => {
+      calls.push(`start:${n}`);
+      const s = map.get(n)!;
+      s.state = "connected";
+      return { ...s };
+    },
+    stop: async (n: string) => {
+      calls.push(`stop:${n}`);
+      const s = map.get(n)!;
+      s.state = "stopped";
+      return { ...s };
+    },
+    setAgentConfig: (n: string, c: Record<string, unknown> | undefined) => {
+      calls.push(`setAgentConfig:${n}`);
+      agentConfig.set(n, c);
+    },
+    setInstructions: () => {},
+    setAddDirs: () => {},
+    setOutputStyle: () => {},
+    setMemory: () => {},
+    status: (n: string) => ({ ...map.get(n)! }),
+    list: () => [...map.values()].map((s) => ({ ...s })),
+  } as unknown as RemoteControlSupervisor;
+  return { sup, calls, agentConfig };
+}
+
+let dir: string;
+let config: Config;
+beforeEach(async () => {
+  dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "center-model-"));
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
+});
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+type Flags = { inputLocked?: boolean; needsInput?: boolean; stalled?: boolean; running?: number; waitingReply?: number };
+const setup = (flags: Flags = {}) => {
+  const fs = fakeSupervisor();
+  const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  const centerStore = createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), () => {});
+  const mgr = createSessionManager({
+    config,
+    supervisor: fs.sup,
+    store,
+    centerStore,
+    log: () => {},
+    waitMs: 0,
+    inputLocked: () => flags.inputLocked === true,
+    remote: () => ({ running: flags.running ?? 0, waitingReply: flags.waitingReply ?? 0 }),
+    activity: () => ({ activity: flags.needsInput === true ? "needs-input" : "idle", activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
+  });
+  return { ...fs, mgr, flags };
+};
+
+const cases: [string, Flags, RegExp][] = [
+  ["inputLocked", { inputLocked: true }, /起動の途中/],
+  ["needs-input", { needsInput: true }, /needs-input/],
+  ["remote.running", { running: 1 }, /未完了の remote の指示/],
+  ["remote.waitingReply", { waitingReply: 2 }, /未返答の ask/],
+];
+for (const [label, flags, reason] of cases) {
+  test(`setModel(restart): ${label} の session は起こし直さず、保存して理由を返す`, async () => {
+    const { mgr, calls, agentConfig } = setup();
+    await mgr.create({ name: "a" });
+    const s2 = setup(flags);
+    await s2.mgr.restore();
+    calls.length = 0;
+    const r = await s2.mgr.setModel("a", "claude-y", { restart: true });
+    assert.equal(r.model, "claude-y");
+    assert.equal(r.modelRestarted, false);
+    assert.match(r.modelRestartReason ?? "", reason);
+    assert.deepEqual(s2.agentConfig.get("a"), { model: "claude-y" });
+    assert.ok(!s2.calls.includes("stop:a"), s2.calls.join(","));
+    const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+    assert.deepEqual(saved.find((x) => x.name === "a")?.agentConfig, { model: "claude-y" });
+  });
+}
+
+test("setModel(restart): 安全な状態の session は起こし直す（stop → start）", async () => {
+  const { mgr, calls } = setup();
+  await mgr.create({ name: "a" });
+  calls.length = 0;
+  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  assert.equal(r.modelRestarted, true);
+  assert.equal(r.modelRestartReason, null);
+  assert.deepEqual(calls.filter((c) => c.startsWith("stop") || c.startsWith("start")), ["stop:a", "start:a"]);
+});
+
+test("setModel(restart): 起動の途中で止まった session（startupStalled）は起こし直さない", async () => {
+  const { mgr, calls, sup } = setup();
+  await mgr.create({ name: "a" });
+  const st = (sup.list() as unknown as { project: string }[]).find((p) => p.project === "a");
+  assert.ok(st);
+  // fake の status に起動の止まりの印を載せる
+  const orig = sup.list.bind(sup);
+  (sup as unknown as { list: () => unknown[] }).list = () => orig().map((p) => (p.project === "a" ? { ...p, startupStall: { at: new Date().toISOString() } } : p));
+  calls.length = 0;
+  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  assert.equal(r.modelRestarted, false);
+  assert.ok((r.modelRestartReason ?? "").length > 0);
+  assert.ok(!calls.includes("stop:a"));
+});
+
+test("setModel(restart): 止まっている・眠っている session は起こさず理由を返す。restart 無しは null", async () => {
+  const { mgr, calls } = setup();
+  await mgr.create({ name: "a" });
+  await mgr.sleep("a");
+  calls.length = 0;
+  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  assert.equal(r.modelRestarted, false);
+  assert.match(r.modelRestartReason ?? "", /眠っている/);
+  assert.ok(!calls.some((c) => c.startsWith("start")));
+  const r2 = await mgr.setModel("a", "claude-z");
+  assert.equal(r2.modelRestarted, null);
+  assert.equal(r2.modelRestartReason, null);
+});
+
+test("setModel(restart): 起こし直しに失敗したら、保存は済みで理由を返す（error にしない）", async () => {
+  const { mgr, sup } = setup();
+  await mgr.create({ name: "a" });
+  (sup as unknown as { start: () => Promise<never> }).start = async () => {
+    throw new Error("boom");
+  };
+  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  assert.equal(r.model, "claude-y");
+  assert.equal(r.modelRestarted, false);
+  assert.match(r.modelRestartReason ?? "", /保存は済み、起こし直しに失敗: boom/);
+});
+
+test("setModel: 200 文字を超える名前は断る（L2）", async () => {
+  const { mgr } = setup();
+  await mgr.create({ name: "a" });
+  await assert.rejects(mgr.setModel("a", "m".repeat(201)), /長すぎる/);
+  const r = await mgr.setModel("a", "m".repeat(200));
+  assert.equal(r.model, "m".repeat(200));
+});
+
+test("effectiveModel: supervisor の答え（modelFor）を返す。口が無ければ session の model", async () => {
+  const { mgr, sup } = setup();
+  await mgr.create({ name: "a" });
+  assert.equal(mgr.list().find((s) => s.name === "a")?.effectiveModel, null);
+  (sup as unknown as { effectiveModel: (n: string) => string | null }).effectiveModel = (n) => (n === "a" ? modelFor(CLAUDE_CAPABILITIES, undefined, "center-x") ?? null : null);
+  assert.equal(mgr.list().find((s) => s.name === "a")?.effectiveModel, "center-x");
+});
