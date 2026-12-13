@@ -9,7 +9,7 @@ set -Eeuo pipefail
 umask 077
 # 本体は main に入れ、最後の行で呼ぶ（curl | bash が途中で切れても、届いた所までを流さない）
 main() {
-trap 'echo "setup: 止めた: line $LINENO" >&2' ERR
+trap 'echo "setup: 止めた: line $LINENO" >&2; [ "${R_ROLLBACK:-0}" -eq 0 ] || r_rollback' ERR
 
 WEB_VERSION="0.1.94"
 RUN_USER="bantou-web"
@@ -45,17 +45,20 @@ NGINX_BIND="127.0.0.1"    # --nginx-bind: rootless の nginx の listen の addr
 NGINX_ALLOW=()            # --nginx-allow: nginx が許す接続元（何回でも。127.0.0.1 は常に許し、他は deny all）
 R_MARK="# bantou-web-rootless: setup-root.sh --rootless が書いた unit（この行を消すと kit は上書き・削除しない）"
 R_ROLLBACK=0 R_NEW_STOP=() R_NEW_DISABLE=()
+R_ONLY_OPTS=()            # rootless だけの引数（rootless でない道で渡されたら止まる）
 NGINX_BIN=""              # --nginx-bin: rootless の nginx の binary（既定は PATH・/usr/sbin・/usr/local/sbin から探す）
 CF_CMD="cloudflared"      # login の道の cloudflared（rootless では専用の dir の下の物）
 
 die() { trap - ERR; echo "setup: 止めた: $*" >&2; [ "$R_ROLLBACK" -eq 0 ] || r_rollback; exit 1; }
-r_rollback() { # rootless の途中の失敗: 今回新しく起動・enable した unit だけを止めて disable する（専用の dir は残す）
+r_rollback() { # rootless の途中の失敗（die・errexit・INT・TERM）: 今回新しく起動・enable した unit だけを止めて disable する（専用の dir は残す）
+  [ "${R_ROLLBACK:-0}" -eq 1 ] || return 0   # 2 重に呼ばれても 1 回だけ
   R_ROLLBACK=0
   local u
   for u in "${R_NEW_STOP[@]}"; do systemctl --user stop "$u.service" >/dev/null 2>&1 || true; echo "setup: 戻した: 今回起動した $u を止めた" >&2; done
   for u in "${R_NEW_DISABLE[@]}"; do systemctl --user disable "$u.service" >/dev/null 2>&1 || true; echo "setup: 戻した: 今回 enable した $u を disable した" >&2; done
   echo "setup: 専用の dir（$RDIR）は残した（直して流し直せる。片付けは --rootless-uninstall）" >&2
 }
+r_exit() { trap - ERR INT TERM; [ "${R_ROLLBACK:-0}" -eq 0 ] || r_rollback; exit "$1"; }  # INT・TERM: 戻しが要れば戻して止まる
 say() { echo "setup: $*"; }
 # 出力は成功の時だけ捨てる。失敗の時は出してから止める
 quiet() { local out rc=0; out="$("$@" 2>&1)" || rc=$?; [ "$rc" -eq 0 ] || { printf '%s\n' "$out" >&2; die "失敗（rc=$rc）: $*"; }; }
@@ -71,6 +74,8 @@ setup-root.sh --team <team> --aud <aud-tag> --email <email> [--email <email>...]
               [--tunnel-name bantou-web-<host>] [--adopt-tunnel] [--keep-cert] [--reroute-dns]
 setup-root.sh --rootless ...（上と同じ引数。root 無し。--tunnel-mode は login だけ）
               [--dir ~/.local/share/bantou-web] [--nginx-port 8788] [--nginx-bin <path>]
+              [--nginx-bind 127.0.0.1] [--nginx-allow <addr|cidr>...]
+（どの道でも）[--web-version 0.1.94]  入れる bantou-web の版。違う版が入っていれば入れ替えて restart する
 setup-root.sh --rootless-uninstall [--dir ~/.local/share/bantou-web]
 秘密（center の token・tunnel の token）は /dev/tty から読む（引数にしない）。
 --tunnel-mode login では tunnel の token を使わない（cloudflared tunnel login の承認の URL を
@@ -104,15 +109,20 @@ while [ $# -gt 0 ]; do
     --reroute-dns) REROUTE_DNS=1; shift ;;
     --rootless) ROOTLESS=1; shift ;;
     --rootless-uninstall) ROOTLESS_UNINSTALL=1; shift ;;
-    --dir) RDIR="${2:-}"; shift 2 ;;
-    --nginx-port) NGINX_PORT="${2:-}"; shift 2 ;;
-    --nginx-bind) NGINX_BIND="${2:-}"; shift 2 ;;
-    --nginx-allow) NGINX_ALLOW+=("${2:-}"); shift 2 ;;
-    --nginx-bin) NGINX_BIN="${2:-}"; shift 2 ;;
+    --dir) RDIR="${2:-}"; R_ONLY_OPTS+=("$1"); shift 2 ;;
+    --nginx-port) NGINX_PORT="${2:-}"; R_ONLY_OPTS+=("$1"); shift 2 ;;
+    --nginx-bind) NGINX_BIND="${2:-}"; R_ONLY_OPTS+=("$1"); shift 2 ;;
+    --nginx-allow) NGINX_ALLOW+=("${2:-}"); R_ONLY_OPTS+=("$1"); shift 2 ;;
+    --nginx-bin) NGINX_BIN="${2:-}"; R_ONLY_OPTS+=("$1"); shift 2 ;;
+    --web-version) WEB_VERSION="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "知らない引数: $1" ;;
   esac
 done
+[[ "$WEB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "--web-version は x.y.z（数字と点だけ）"
+if [ "$ROOTLESS" -eq 0 ] && [ "$ROOTLESS_UNINSTALL" -eq 0 ] && [ "${#R_ONLY_OPTS[@]}" -gt 0 ]; then
+  die "${R_ONLY_OPTS[*]} は --rootless（--dir は --rootless-uninstall も）の時だけの引数。この道では使わない（外して流すか --rootless を付ける）"
+fi
 
 # ---- rootless の前置き（root の道・token の道は通らない） ----
 if [ "$ROOTLESS" -eq 1 ] || [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
@@ -125,8 +135,9 @@ if [ "$ROOTLESS" -eq 1 ] || [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
   r_marked() { [ "$(head -n 1 "$R_UNIT_DIR/$1.service" 2>/dev/null || true)" = "$R_MARK" ]; }
 fi
 if [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
+  R_SKIPPED=()
   for u in "${R_UNITS[@]}"; do
-    if [ -e "$R_UNIT_DIR/$u.service" ] && ! r_marked "$u"; then say "$R_UNIT_DIR/$u.service にこの kit の印が無いので、止めない・消さない"; continue; fi
+    if [ -e "$R_UNIT_DIR/$u.service" ] && ! r_marked "$u"; then say "$R_UNIT_DIR/$u.service にこの kit の印が無いので、止めない・消さない"; R_SKIPPED+=("$u"); continue; fi
     [ -e "$R_UNIT_DIR/$u.service" ] || continue
     systemctl --user disable --now "$u.service" >/dev/null 2>&1 || true
     rm -f "$R_UNIT_DIR/$u.service"
@@ -136,6 +147,7 @@ if [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
   # 印の無い dir は消さない（--dir の誤りで HOME の下の他の物を消さない）
   if [ -e "$RDIR/.bantou-web-rootless" ]; then rm -rf "$RDIR"; elif [ -e "$RDIR" ]; then die "$RDIR にこのscriptの置き場の印（.bantou-web-rootless）が無いので消さない（unit は外した）"; fi
   say "rootless を片付けた（印の在る user unit と $RDIR を消した）"
+  [ "${#R_SKIPPED[@]}" -eq 0 ] || say "注意: 印の無い unit を飛ばした（残っている）: ${R_SKIPPED[*]}（この kit の物でなければそのまま。この kit の物なら手で止めて消す）"
   say "残る物: Cloudflare の側の tunnel（bantou-web-<host> など）と DNS の record は消していない（要らなければ Cloudflare の画面で消す）"
   exit 0
 fi
@@ -222,8 +234,8 @@ cf_login() { # cert を $CF_CERT（自分専用の置き場）に置く（在れ
   local log url="" waited=0
   CF_LHOME="$CF_DIR/login-home"
   trap 'cf_login_cleanup' EXIT
-  trap 'cf_login_cleanup; trap - EXIT; exit 130' INT
-  trap 'cf_login_cleanup; trap - EXIT; exit 143' TERM
+  trap 'cf_login_cleanup; trap - EXIT; r_exit 130' INT
+  trap 'cf_login_cleanup; trap - EXIT; r_exit 143' TERM
   rm -rf "$CF_LHOME"; cf_dir_root "$CF_LHOME"
   log="$CF_LHOME/login.log"
   # cert は HOME/.cloudflared/cert.pem に出来る。HOME を root だけの dir にして、そこから CF_CERT へ移す
@@ -252,6 +264,7 @@ cf_login() { # cert を $CF_CERT（自分専用の置き場）に置く（在れ
   wait "$CF_LPID" 2>/dev/null || true; CF_LPID=""
   install -m 600 "$CF_LHOME/.cloudflared/cert.pem" "$CF_CERT.new"; cf_own_root "$CF_CERT.new"; mv "$CF_CERT.new" "$CF_CERT"
   cf_login_cleanup; trap - EXIT INT TERM
+  [ "${R_ROLLBACK:-0}" -eq 0 ] || { trap 'r_exit 130' INT; trap 'r_exit 143' TERM; }   # rootless の戻しの trap に戻す
   say "cloudflared: login が承認され、cert を置いた（600）: $CF_CERT"
 }
 cf_tunnel_id() { # 名前で tunnel の id を探し TID に置く（無ければ空）。list の失敗は止まる
@@ -558,7 +571,15 @@ as_run mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
 as_run chmod 700 "$CONFIG_DIR"
 cur="$(as_run "$NODE_BIN" "$BIN" --version 2>/dev/null || true)"
 if [ "$cur" != "$WEB_VERSION" ] && [ "$cur" != "bantou-web $WEB_VERSION" ]; then
-  quiet NPM install --no-fund --no-audit --prefix "$INSTALL_DIR" "bantou-web@$WEB_VERSION"
+  # 別の dir に入れてから入れ替える（npm が失敗したら今の版をそのまま残す。動いている unit には触れない）
+  [ -z "$cur" ] || say "bantou-web: ${cur#bantou-web } → $WEB_VERSION に入れ替える"
+  as_run rm -rf "$INSTALL_DIR.next" "$INSTALL_DIR.prev"; as_run mkdir -p "$INSTALL_DIR.next"
+  out_="" rc_=0; out_="$(NPM install --no-fund --no-audit --prefix "$INSTALL_DIR.next" "bantou-web@$WEB_VERSION" 2>&1)" || rc_=$?
+  if [ "$rc_" -ne 0 ]; then
+    printf '%s\n' "$out_" >&2; as_run rm -rf "$INSTALL_DIR.next"
+    die "bantou-web@$WEB_VERSION の npm install が失敗（rc=$rc_）。今の版（${cur:-無し}）のまま、unit には触れていない"
+  fi
+  as_run mv "$INSTALL_DIR" "$INSTALL_DIR.prev"; as_run mv "$INSTALL_DIR.next" "$INSTALL_DIR"; as_run rm -rf "$INSTALL_DIR.prev"
 fi
 say "bantou-web: $(as_run "$NODE_BIN" "$BIN" --version)"
 if [ "$ROOTLESS" -eq 1 ]; then
@@ -644,10 +665,12 @@ if [ "$ROOTLESS" -eq 1 ]; then
   if ! r_loop "$NGINX_BIND"; then ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF "$NGINX_BIND" || die "--nginx-bind $NGINX_BIND はこの host の address でない"; fi
   # 今回の前の状態（失敗の時、今回新しく起動・enable した物だけを戻す）
   for u in "${R_UNITS[@]}"; do
+    [ "$u" = bantou-web-cloudflared ] && [ "$TUNNEL" -eq 0 ] && continue   # --no-tunnel では触れない
     systemctl --user is-active -q "$u" 2>/dev/null || R_NEW_STOP+=("$u")
     systemctl --user is-enabled -q "$u" 2>/dev/null || R_NEW_DISABLE+=("$u")
   done
   R_ROLLBACK=1
+  trap 'r_exit 130' INT; trap 'r_exit 143' TERM   # INT・TERM でも戻す（errexit は ERR の trap から。r_rollback は 1 回だけ働く）
   mkdir -p "$NG/logs" "$NG/temp/client_body" "$NG/temp/proxy" "$NG/temp/fastcgi" "$NG/temp/uwsgi" "$NG/temp/scgi"
   chmod 700 "$NG" "$NG/logs" "$NG/temp"
   # 1.18 で動く書き方だけ。/var/log/nginx・/run に書かない。access_log の既定の形は request の header を出さない（鍵は出ない）
@@ -752,7 +775,7 @@ UNIT
     if ss -tlnH "sport = :$pt" | awk '{print $4}' | grep -qvxF "$want"; then say "確かめ NG: :$pt が $want 以外でも待ち受けている"; rc=1; else say "確かめ OK: $want だけで待ち受け"; fi
   done
   # nginx 経由の JWT 無し（鍵が届いていれば jwt_missing）。loopback でない bind は、allow に在る自分の address から
-  ng_src=""; R_ROLLBACK=0   # ここからは確かめ（NG でも戻さない）
+  ng_src=""; R_ROLLBACK=0; trap - INT TERM   # ここからは確かめ（NG でも戻さない）
   r_loop "$NGINX_BIND" && ng_src="$NGINX_BIND"
   my_addrs="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -v '^$' || true)"
   if [ -z "$ng_src" ]; then for a in "${NGINX_ALLOW[@]}"; do printf '%s\n' "$my_addrs" | grep -qxF "$a" && { ng_src="$a"; break; }; done; fi
