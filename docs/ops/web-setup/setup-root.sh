@@ -41,10 +41,21 @@ ROOTLESS=0                # --rootless: root 無しで、今の一般 user の�
 ROOTLESS_UNINSTALL=0      # --rootless-uninstall: rootless の 3 つの user unit と専用の dir を消す
 RDIR=""                   # --dir: rootless の専用の dir（既定 ~/.local/share/bantou-web）
 NGINX_PORT="8788"         # --nginx-port: rootless の nginx が 127.0.0.1 で待ち受ける port
+NGINX_BIND="127.0.0.1"    # --nginx-bind: rootless の nginx の listen の address（既定 127.0.0.1。web 自体は常に 127.0.0.1）
+NGINX_ALLOW=()            # --nginx-allow: nginx が許す接続元（何回でも。127.0.0.1 は常に許し、他は deny all）
+R_MARK="# bantou-web-rootless: setup-root.sh --rootless が書いた unit（この行を消すと kit は上書き・削除しない）"
+R_ROLLBACK=0 R_NEW_STOP=() R_NEW_DISABLE=()
 NGINX_BIN=""              # --nginx-bin: rootless の nginx の binary（既定は PATH・/usr/sbin・/usr/local/sbin から探す）
 CF_CMD="cloudflared"      # login の道の cloudflared（rootless では専用の dir の下の物）
 
-die() { trap - ERR; echo "setup: 止めた: $*" >&2; exit 1; }
+die() { trap - ERR; echo "setup: 止めた: $*" >&2; [ "$R_ROLLBACK" -eq 0 ] || r_rollback; exit 1; }
+r_rollback() { # rootless の途中の失敗: 今回新しく起動・enable した unit だけを止めて disable する（専用の dir は残す）
+  R_ROLLBACK=0
+  local u
+  for u in "${R_NEW_STOP[@]}"; do systemctl --user stop "$u.service" >/dev/null 2>&1 || true; echo "setup: 戻した: 今回起動した $u を止めた" >&2; done
+  for u in "${R_NEW_DISABLE[@]}"; do systemctl --user disable "$u.service" >/dev/null 2>&1 || true; echo "setup: 戻した: 今回 enable した $u を disable した" >&2; done
+  echo "setup: 専用の dir（$RDIR）は残した（直して流し直せる。片付けは --rootless-uninstall）" >&2
+}
 say() { echo "setup: $*"; }
 # 出力は成功の時だけ捨てる。失敗の時は出してから止める
 quiet() { local out rc=0; out="$("$@" 2>&1)" || rc=$?; [ "$rc" -eq 0 ] || { printf '%s\n' "$out" >&2; die "失敗（rc=$rc）: $*"; }; }
@@ -95,6 +106,8 @@ while [ $# -gt 0 ]; do
     --rootless-uninstall) ROOTLESS_UNINSTALL=1; shift ;;
     --dir) RDIR="${2:-}"; shift 2 ;;
     --nginx-port) NGINX_PORT="${2:-}"; shift 2 ;;
+    --nginx-bind) NGINX_BIND="${2:-}"; shift 2 ;;
+    --nginx-allow) NGINX_ALLOW+=("${2:-}"); shift 2 ;;
     --nginx-bin) NGINX_BIN="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "知らない引数: $1" ;;
@@ -104,13 +117,17 @@ done
 # ---- rootless の前置き（root の道・token の道は通らない） ----
 if [ "$ROOTLESS" -eq 1 ] || [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
   [ "$(id -u)" -ne 0 ] || die "--rootless は root で流さない（一般 user で流す）"
+  [ -n "${HOME:-}" ] || die "HOME が空（--rootless・--rootless-uninstall は HOME の下に置く・片付けるので、HOME を決めてから流す）"
   RDIR="$(realpath -m "${RDIR:-$HOME/.local/share/bantou-web}")"
   case "$RDIR" in "$HOME"/?*) ;; *) die "--dir は HOME の下の dir" ;; esac
   R_UNITS=(bantou-web-cloudflared bantou-web-nginx bantou-web)
   R_UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+  r_marked() { [ "$(head -n 1 "$R_UNIT_DIR/$1.service" 2>/dev/null || true)" = "$R_MARK" ]; }
 fi
 if [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
   for u in "${R_UNITS[@]}"; do
+    if [ -e "$R_UNIT_DIR/$u.service" ] && ! r_marked "$u"; then say "$R_UNIT_DIR/$u.service にこの kit の印が無いので、止めない・消さない"; continue; fi
+    [ -e "$R_UNIT_DIR/$u.service" ] || continue
     systemctl --user disable --now "$u.service" >/dev/null 2>&1 || true
     rm -f "$R_UNIT_DIR/$u.service"
   done
@@ -118,7 +135,7 @@ if [ "$ROOTLESS_UNINSTALL" -eq 1 ]; then
   for u in "${R_UNITS[@]}"; do systemctl --user reset-failed "$u.service" >/dev/null 2>&1 || true; done
   # 印の無い dir は消さない（--dir の誤りで HOME の下の他の物を消さない）
   if [ -e "$RDIR/.bantou-web-rootless" ]; then rm -rf "$RDIR"; elif [ -e "$RDIR" ]; then die "$RDIR にこのscriptの置き場の印（.bantou-web-rootless）が無いので消さない（unit は外した）"; fi
-  say "rootless を片付けた（3 つの user unit と $RDIR を消した）"
+  say "rootless を片付けた（印の在る user unit と $RDIR を消した）"
   say "残る物: Cloudflare の側の tunnel（bantou-web-<host> など）と DNS の record は消していない（要らなければ Cloudflare の画面で消す）"
   exit 0
 fi
@@ -129,6 +146,17 @@ if [ "$ROOTLESS" -eq 1 ]; then
   TUNNEL_MODE=login   # rootless の tunnel は login の道だけ
   [[ "$NGINX_PORT" =~ ^[0-9]+$ ]] && [ "$NGINX_PORT" -ge 1 ] && [ "$NGINX_PORT" -le 65535 ] || die "--nginx-port は 1〜65535"
   [ "$NGINX_PORT" != "$PORT" ] || die "--nginx-port と --port が同じ"
+  # nginx の listen と allow（web 自体は常に 127.0.0.1 だけ）
+  r_addr() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || { [[ "$1" == *:* ]] && [[ "$1" =~ ^[0-9A-Fa-f:.]+$ ]]; }; }
+  r_loop() { [[ "$1" =~ ^127\. ]] || [ "$1" = ::1 ]; }
+  r_addr "$NGINX_BIND" || die "--nginx-bind は IP address（IPv4 か IPv6）"
+  case "$NGINX_BIND" in 0.0.0.0|::|0:0:0:0:0:0:0:0) die "--nginx-bind に 0.0.0.0・:: は使わない（listen する address を 1 つ決める）" ;; esac
+  for a in "${NGINX_ALLOW[@]}"; do r_addr "${a%/*}" && { [ "$a" = "${a%/*}" ] || [[ "${a##*/}" =~ ^[0-9]{1,3}$ ]]; } || die "--nginx-allow は IP address か CIDR（$a）"; done
+  if ! r_loop "$NGINX_BIND"; then
+    [ "${#NGINX_ALLOW[@]}" -gt 0 ] || die "--nginx-bind $NGINX_BIND は loopback でない。守り無しで LAN に開かない（--nginx-allow で許す接続元を 1 つ以上渡す）"
+    [ "$TUNNEL" -eq 0 ] || die "--nginx-bind を loopback 以外にする時は --no-tunnel で流す（cloudflared は 127.0.0.1 の nginx へつなぐ形だけ）"
+  fi
+  [[ "$NGINX_BIND" == *:* ]] && NGINX_LISTEN="[$NGINX_BIND]:$NGINX_PORT" || NGINX_LISTEN="$NGINX_BIND:$NGINX_PORT"
 fi
 
 # ---- 引数の検査 ----
@@ -384,6 +412,7 @@ CFG
   if [ "$ROOTLESS" -eq 1 ]; then
     mkdir -p "$R_UNIT_DIR"
     cat >"$CF_UNIT.new" <<UNIT
+$R_MARK
 [Unit]
 Description=cloudflared tunnel for bantou-web (rootless)
 After=bantou-web-nginx.service
@@ -438,8 +467,10 @@ fi
 
 # ---- 置き場 ----
 if [ "$ROOTLESS" -eq 1 ]; then
-  command -v systemctl >/dev/null || die "systemd が要る"
-  systemctl --user show-environment >/dev/null 2>&1 || die "user の systemd に届かない（XDG_RUNTIME_DIR・linger を確かめる）"
+  # 同じ名前の user unit が在り、この kit の印が無ければ上書きしない
+  for u in "${R_UNITS[@]}"; do
+    if [ -e "$R_UNIT_DIR/$u.service" ] && ! r_marked "$u"; then die "$R_UNIT_DIR/$u.service が既に在り、この kit の印（先頭の行: $R_MARK）が無い。上書きしない（別の物なら名前が重なる。この kit の物なら消してから流し直す）"; fi
+  done
   [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" = yes ] || say "注意: Linger が yes でない（logout で止まる。loginctl enable-linger は管理者に頼む）"
   # nginx の binary（入れない。無ければ止まる）
   if [ -z "$NGINX_BIN" ]; then
@@ -483,7 +514,8 @@ BIN="$INSTALL_DIR/node_modules/bantou-web/bin/bantou-web.mjs"
 # ---- node 22 以上（system を変えない。22 未満なら run-user の HOME へ公式 build を入れて SHASUMS256.txt で照合） ----
 SYS_MAJOR=0
 command -v node >/dev/null && SYS_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
-if [ "$SYS_MAJOR" -ge 22 ] && command -v npm >/dev/null; then
+# rootless は PATH・system の node を使わず、いつも専用の dir（$RDIR/.local/node）に固定版を入れる
+if [ "$ROOTLESS" -eq 0 ] && [ "$SYS_MAJOR" -ge 22 ] && command -v npm >/dev/null; then
   NODE_BIN="$(command -v node)"; NODE_PATH_DIR="$(dirname "$NODE_BIN")"
   say "node: system の $(node -v) を使う"
 else
@@ -493,7 +525,8 @@ else
   NODE_HOME="$HOME_DIR/.local/node"
   NODE_PATH_DIR="$NODE_HOME/$NODE_NAME/bin"; NODE_BIN="$NODE_PATH_DIR/node"
   if [ "$(as_run "$NODE_BIN" -v 2>/dev/null || true)" != "v$NODE_VERSION" ]; then
-    say "node: system が 22 未満（$SYS_MAJOR）。公式の v$NODE_VERSION を run-user の HOME に入れる"
+    if [ "$ROOTLESS" -eq 1 ]; then say "node: rootless は PATH の node を使わない。公式の v$NODE_VERSION を $NODE_HOME に入れる"
+    else say "node: system が 22 未満（$SYS_MAJOR）。公式の v$NODE_VERSION を run-user の HOME に入れる"; fi
     DL="$NODE_HOME/.dl"
     as_run rm -rf "$DL"; as_run mkdir -p "$DL"
     as_run curl -fsSL --max-time 300 -o "$DL/$NODE_NAME.tar.xz" "https://nodejs.org/dist/v$NODE_VERSION/$NODE_NAME.tar.xz" || die "node の download に失敗"
@@ -512,10 +545,12 @@ else
 fi
 NPM() { as_run env PATH="$NODE_PATH_DIR:/usr/bin:/bin" "$NODE_PATH_DIR/npm" "$@"; }
 if [ "$ROOTLESS" -eq 1 ]; then
-  # user の ~/.npmrc を読ませない（空の userconfig を専用の dir に置く）。registry は公式を明示。cache も専用の dir の下
-  : >"$RDIR/npmrc"; chmod 600 "$RDIR/npmrc"
-  NPM() { env -u NPM_CONFIG_USERCONFIG -u npm_config_userconfig PATH="$NODE_PATH_DIR:/usr/bin:/bin" "$NODE_PATH_DIR/npm" \
-    --userconfig "$RDIR/npmrc" --registry https://registry.npmjs.org/ --cache "$RDIR/npm-cache" "$@"; }
+  # user・system・nvm の npmrc と npm_config_* の env を読ませない（空の userconfig・globalconfig を専用の dir に置く）。registry は公式を明示。cache も専用の dir の下
+  : >"$RDIR/npmrc"; : >"$RDIR/npmrc-global"; chmod 600 "$RDIR/npmrc" "$RDIR/npmrc-global"
+  NPM_ENVU=()
+  for v in $(compgen -e); do case "${v,,}" in npm_config_*) NPM_ENVU+=(-u "$v") ;; esac; done
+  NPM() { env "${NPM_ENVU[@]}" PATH="$NODE_PATH_DIR:/usr/bin:/bin" "$NODE_PATH_DIR/npm" \
+    --userconfig "$RDIR/npmrc" --globalconfig "$RDIR/npmrc-global" --registry https://registry.npmjs.org/ --cache "$RDIR/npm-cache" "$@"; }
 fi
 
 # ---- 3) npm install（run-user として。版は固定） ----
@@ -526,6 +561,10 @@ if [ "$cur" != "$WEB_VERSION" ] && [ "$cur" != "bantou-web $WEB_VERSION" ]; then
   quiet NPM install --no-fund --no-audit --prefix "$INSTALL_DIR" "bantou-web@$WEB_VERSION"
 fi
 say "bantou-web: $(as_run "$NODE_BIN" "$BIN" --version)"
+if [ "$ROOTLESS" -eq 1 ]; then
+  command -v systemctl >/dev/null || die "systemd が要る"
+  systemctl --user show-environment >/dev/null 2>&1 || die "user の systemd に届かない（XDG_RUNTIME_DIR・linger を確かめる）"
+fi
 
 # ---- 2) config（600）。center.token と proxyKey は argv・env・log に出さない ----
 # proxyKey は既存の config に在れば保つ（冪等。nginx 側と食い違わせない）
@@ -593,9 +632,28 @@ wait_listen() { for _ in $(seq 1 50); do ss -tln "sport = :$PORT" | grep -q LIST
 if [ "$ROOTLESS" -eq 1 ]; then
   # ---- rootless: 専用の nginx（一般 user・専用の conf/pid/log/temp・127.0.0.1:$NGINX_PORT）と 3 つの user unit ----
   NG="$RDIR/nginx"; NG_CONF="$NG/nginx.conf"
+  # port の空き: 今 listen しているのが自分の unit（同じ port のまま流し直し）の時だけ飛ばす
+  r_port_ours() { # $1=port $2=unit → listen している process が全部その unit の cgroup の中なら 0
+    local pids p; pids="$(ss -tlnpH "sport = :$1" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)"
+    [ -n "$pids" ] || return 1
+    for p in $pids; do grep -q "/$2\.service\$" "/proc/$p/cgroup" 2>/dev/null || return 1; done
+  }
+  for p_ in "$PORT:bantou-web" "$NGINX_PORT:bantou-web-nginx"; do
+    if ss -tln "sport = :${p_%%:*}" | grep -q LISTEN && ! r_port_ours "${p_%%:*}" "${p_#*:}"; then die "port ${p_%%:*} が他で使用中（--port・--nginx-port で空きを選ぶ）"; fi
+  done
+  if ! r_loop "$NGINX_BIND"; then ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF "$NGINX_BIND" || die "--nginx-bind $NGINX_BIND はこの host の address でない"; fi
+  # 今回の前の状態（失敗の時、今回新しく起動・enable した物だけを戻す）
+  for u in "${R_UNITS[@]}"; do
+    systemctl --user is-active -q "$u" 2>/dev/null || R_NEW_STOP+=("$u")
+    systemctl --user is-enabled -q "$u" 2>/dev/null || R_NEW_DISABLE+=("$u")
+  done
+  R_ROLLBACK=1
   mkdir -p "$NG/logs" "$NG/temp/client_body" "$NG/temp/proxy" "$NG/temp/fastcgi" "$NG/temp/uwsgi" "$NG/temp/scgi"
   chmod 700 "$NG" "$NG/logs" "$NG/temp"
   # 1.18 で動く書き方だけ。/var/log/nginx・/run に書かない。access_log の既定の形は request の header を出さない（鍵は出ない）
+  NG_ALLOW="        allow 127.0.0.1;"
+  for a in "${NGINX_ALLOW[@]}"; do NG_ALLOW+=$'\n'"        allow $a;"; done
+  NG_ALLOW+=$'\n'"        deny all;"
   ( umask 077; cat >"$NG_CONF.new" <<NGX
 # bantou-web の中継（setup-root.sh --rootless が書く。system の nginx とは別の process）
 worker_processes 1;
@@ -612,9 +670,10 @@ http {
     scgi_temp_path        $NG/temp/scgi;
     map \$http_upgrade \$bantou_connection_upgrade { default upgrade; '' ''; }
     server {
-        listen 127.0.0.1:$NGINX_PORT;
+        listen $NGINX_LISTEN;
         server_name $HOSTNAME_PUB;
         client_max_body_size 21m;
+$NG_ALLOW
         location / {
             proxy_pass         http://127.0.0.1:$PORT;
             proxy_http_version 1.1;
@@ -638,6 +697,7 @@ NGX
   say "nginx: 専用の conf を書いて nginx -t を通した（600）: $NG_CONF"
   mkdir -p "$R_UNIT_DIR"
   ( umask 077; cat >"$R_UNIT_DIR/bantou-web.service.new" <<UNIT
+$R_MARK
 [Unit]
 Description=bantou web backend (rootless)
 
@@ -653,6 +713,7 @@ TimeoutStopSec=15
 WantedBy=default.target
 UNIT
   cat >"$R_UNIT_DIR/bantou-web-nginx.service.new" <<UNIT
+$R_MARK
 [Unit]
 Description=nginx relay for bantou-web (rootless, own conf)
 After=bantou-web.service
@@ -671,9 +732,6 @@ UNIT
   )
   mv "$R_UNIT_DIR/bantou-web.service.new" "$R_UNIT_DIR/bantou-web.service"
   mv "$R_UNIT_DIR/bantou-web-nginx.service.new" "$R_UNIT_DIR/bantou-web-nginx.service"
-  for p_ in "$PORT:bantou-web" "$NGINX_PORT:bantou-web-nginx"; do
-    if ! systemctl --user is-active -q "${p_#*:}" 2>/dev/null && ss -tln "sport = :${p_%%:*}" | grep -q LISTEN; then die "port ${p_%%:*} が他で使用中（--port・--nginx-port で空きを選ぶ）"; fi
-  done
   systemctl --user daemon-reload
   quiet systemctl --user enable bantou-web bantou-web-nginx
   systemctl --user restart bantou-web
@@ -689,11 +747,32 @@ UNIT
     [ "$u" = bantou-web-cloudflared ] && [ "$TUNNEL" -eq 0 ] && continue
     if systemctl --user is-active -q "$u"; then say "確かめ OK: $u が active"; else say "確かめ NG: $u が active でない"; rc=1; fi
   done
-  for pt in "$PORT" "$NGINX_PORT"; do
-    if ss -tln "sport = :$pt" | awk 'NR>1{print $4}' | grep -qv '^127\.0\.0\.1:'; then say "確かめ NG: :$pt が 127.0.0.1 以外でも待ち受けている"; rc=1; else say "確かめ OK: 127.0.0.1:$pt だけで待ち受け"; fi
+  for pl in "$PORT:127.0.0.1:$PORT" "$NGINX_PORT:$NGINX_LISTEN"; do
+    pt="${pl%%:*}"; want="${pl#*:}"
+    if ss -tlnH "sport = :$pt" | awk '{print $4}' | grep -qvxF "$want"; then say "確かめ NG: :$pt が $want 以外でも待ち受けている"; rc=1; else say "確かめ OK: $want だけで待ち受け"; fi
   done
-  h="$(curl -s -w '\n%{http_code}' --max-time 10 -H "Host: $HOSTNAME_PUB" "http://127.0.0.1:$NGINX_PORT/" || true)"
-  case "$h" in *jwt_missing*) say "確かめ OK: nginx 経由で JWT 無しは ${h##*$'\n'} jwt_missing（共有鍵が届いている）" ;; *) say "確かめ NG: nginx 経由の / が ${h##*$'\n'}"; rc=1 ;; esac
+  # nginx 経由の JWT 無し（鍵が届いていれば jwt_missing）。loopback でない bind は、allow に在る自分の address から
+  ng_src=""; R_ROLLBACK=0   # ここからは確かめ（NG でも戻さない）
+  r_loop "$NGINX_BIND" && ng_src="$NGINX_BIND"
+  my_addrs="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -v '^$' || true)"
+  if [ -z "$ng_src" ]; then for a in "${NGINX_ALLOW[@]}"; do printf '%s\n' "$my_addrs" | grep -qxF "$a" && { ng_src="$a"; break; }; done; fi
+  if [ -n "$ng_src" ]; then
+    h="$(curl -s -w '\n%{http_code}' --max-time 10 --interface "$ng_src" -H "Host: $HOSTNAME_PUB" "http://$NGINX_LISTEN/" || true)"
+    case "$h" in *jwt_missing*) say "確かめ OK: nginx 経由で JWT 無しは ${h##*$'\n'} jwt_missing（共有鍵が届いている）" ;; *) say "確かめ NG: nginx 経由の / が ${h##*$'\n'}"; rc=1 ;; esac
+  else say "確かめ 飛ばした: nginx 経由の jwt_missing（allow に在るこの host の address が無い）"; fi
+  if ! r_loop "$NGINX_BIND"; then
+    # 許していない接続元（この host の LAN の address で allow に無い物）から <bind>:<port> へ → 403
+    deny_src=""
+    if printf '%s\n' "${NGINX_ALLOW[@]}" | grep -q /; then say "確かめ 飛ばした: 許していない接続元から 403（--nginx-allow に CIDR が在り、この host の address が許されているか決めない）"
+    else
+      for a in $my_addrs; do r_loop "$a" && continue; printf '%s\n' "${NGINX_ALLOW[@]}" | grep -qxF "$a" || { deny_src="$a"; break; }; done
+      if [ -z "$deny_src" ]; then say "確かめ 飛ばした: 許していない接続元から 403（この host の address が全部 allow に在る）"
+      else
+        h="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 --interface "$deny_src" -H "Host: $HOSTNAME_PUB" "http://$NGINX_LISTEN/" || true)"
+        [ "$h" = 403 ] && say "確かめ OK: 許していない接続元 $deny_src から $NGINX_LISTEN は 403" || { say "確かめ NG: 許していない接続元 $deny_src から $NGINX_LISTEN が $h"; rc=1; }
+      fi
+    fi
+  fi
   h="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/api/health" || true)"
   [ "$h" = 403 ] && say "確かめ OK: web へ直接で鍵無しは 403" || { say "確かめ NG: web へ直接で鍵無しが $h"; rc=1; }
   if [ "$TUNNEL" -eq 1 ]; then
