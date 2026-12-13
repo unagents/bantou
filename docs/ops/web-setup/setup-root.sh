@@ -29,7 +29,11 @@ RESET_TUNNEL_TOKEN=0      # --reset-tunnel-token: 保存した tunnel の token 
 RESET_CENTER_TOKEN=0      # --reset-center-token: config の center.token を保たず取り直す（--token-stdin なら聞き直す）
 TUNNEL_MODE="token"       # --tunnel-mode token|login。token: 画面で作った tunnel の token を /dev/tty から読む。login: cloudflared tunnel login で cert を取り、tunnel を作る
 LOGIN_TIMEOUT_SEC=900     # --login-timeout-sec: login の承認を待つ秒数
-TUNNEL_NAME="bantou-web"
+TUNNEL_NAME=""            # --tunnel-name: login の道の tunnel の名前。既定は bantou-web-<この host の短い hostname>
+ADOPT_TUNNEL=0            # --adopt-tunnel: 同じ名前の tunnel が在り、この host に credentials が無い時に、取り直して引き継ぐ
+KEEP_CERT=0               # --keep-cert: login の cert を tunnel と DNS の用意の後も残す（既定は消す）
+REROUTE_DNS=0             # --reroute-dns: 流し直しでも DNS をやり直す（cert が無ければ login からやり直す）
+CF_DRY_SET=0
 CF_DRY_DIR=""             # --cf-dry-dir <dir>（test 用）: root 無しで cloudflared の段だけを <dir> の中へ流す（systemctl・.deb の install はしない）
 CF_DL=""
 
@@ -46,6 +50,7 @@ setup-root.sh --team <team> --aud <aud-tag> --email <email> [--email <email>...]
               [--token-stdin] [--no-tunnel] [--user-only [--base <dir>]]
               [--reset-tunnel-token] [--reset-center-token]
               [--tunnel-mode token|login] [--login-timeout-sec 900]
+              [--tunnel-name bantou-web-<host>] [--adopt-tunnel] [--keep-cert] [--reroute-dns]
 秘密（center の token・tunnel の token）は /dev/tty から読む（引数にしない）。
 --tunnel-mode login では tunnel の token を使わない（cloudflared tunnel login の承認の URL を
 「setup: CLOUDFLARE-LOGIN-URL <url>」の 1 行で出し、承認を待つ）。
@@ -71,7 +76,11 @@ while [ $# -gt 0 ]; do
     --base) BASE="${2:-}"; shift 2 ;;
     --tunnel-mode) TUNNEL_MODE="${2:-}"; shift 2 ;;
     --login-timeout-sec) LOGIN_TIMEOUT_SEC="${2:-}"; shift 2 ;;
-    --cf-dry-dir) CF_DRY_DIR="${2:-}"; shift 2 ;;
+    --cf-dry-dir) CF_DRY_DIR="${2:-}"; CF_DRY_SET=1; shift 2 ;;
+    --tunnel-name) TUNNEL_NAME="${2:-}"; shift 2 ;;
+    --adopt-tunnel) ADOPT_TUNNEL=1; shift ;;
+    --keep-cert) KEEP_CERT=1; shift ;;
+    --reroute-dns) REROUTE_DNS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "知らない引数: $1" ;;
   esac
@@ -87,6 +96,9 @@ for e in "${EMAILS[@]}"; do [[ "$e" =~ ^[^@[:space:]\"]+@[^@[:space:]\"]+$ ]] ||
 [[ "$RUN_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || die "--run-user の形が誤り"
 [[ "$TUNNEL_MODE" =~ ^(token|login)$ ]] || die "--tunnel-mode は token か login"
 [[ "$LOGIN_TIMEOUT_SEC" =~ ^[0-9]+$ ]] && [ "$LOGIN_TIMEOUT_SEC" -ge 1 ] || die "--login-timeout-sec は 1 以上の秒数"
+[ "$CF_DRY_SET" -eq 0 ] || [ -n "$CF_DRY_DIR" ] || die "--cf-dry-dir に dir が無い"
+[ -n "$TUNNEL_NAME" ] || TUNNEL_NAME="bantou-web-$(hostname -s 2>/dev/null || uname -n | cut -d. -f1)"
+[[ "$TUNNEL_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "--tunnel-name の形が誤り（英数字・. _ -）"
 if [ "$USER_ONLY" -eq 0 ]; then
   [[ "$HOSTNAME_PUB" =~ ^[A-Za-z0-9.-]+$ ]] || die "--hostname は公開の hostname"
   [[ "$RELAY_SRC" =~ ^[0-9A-Fa-f.:/]+$ ]] || die "--relay-source は IP か CIDR"
@@ -115,38 +127,79 @@ cf_dir_root() { # $1=dir（700・root）
   if [ -n "$CF_DRY_DIR" ]; then mkdir -p "$1"; chmod 700 "$1"; else install -d -m 700 -o root -g root "$1"; fi
 }
 cf_own_root() { [ -n "$CF_DRY_DIR" ] || chown root:root "$@"; }
-cf_login() { # cert.pem を $CF_CERT に置く（在れば飛ばす）
-  if [ -s "$CF_CERT" ]; then say "cloudflared: cert は既存の物を使う（login を飛ばす）"; return 0; fi
-  local lhome="$CF_DIR/login-home" log pid url="" waited=0
-  rm -rf "$lhome"; cf_dir_root "$lhome"
-  log="$lhome/login.log"
+cf_envu() { # CF_ENVU に、cloudflared に効く env（TUNNEL_*・CLOUDFLARED_* など）を外す env の引数を置く
+  local v; CF_ENVU=()
+  while IFS= read -r v; do
+    case "$v" in TUNNEL_*|CLOUDFLARED_*|NO_AUTOUPDATE|ORIGIN_CERT) CF_ENVU+=(-u "$v") ;; esac
+  done < <(compgen -e)
+}
+cf() { # login の道の cloudflared。env を外し、明示して渡す引数だけで呼ぶ
+  cf_envu; env "${CF_ENVU[@]}" cloudflared "$@"
+}
+CF_LPID="" CF_LHOME=""
+cf_login_cleanup() { # login の process と login-home を片付ける（EXIT・INT・TERM で呼ぶ）
+  if [ -n "$CF_LPID" ]; then kill -TERM "$CF_LPID" 2>/dev/null || true; wait "$CF_LPID" 2>/dev/null || true; CF_LPID=""; fi
+  if [ -n "$CF_LHOME" ]; then rm -rf "$CF_LHOME"; CF_LHOME=""; fi
+}
+cf_login() { # cert を $CF_CERT（自分専用の置き場）に置く（在れば飛ばす）
+  if [ -s "$CF_CERT" ]; then say "cloudflared: cert は既存の物を使う（login を飛ばす）: $CF_CERT"; return 0; fi
+  local log url="" waited=0
+  CF_LHOME="$CF_DIR/login-home"
+  trap 'cf_login_cleanup' EXIT
+  trap 'cf_login_cleanup; trap - EXIT; exit 130' INT
+  trap 'cf_login_cleanup; trap - EXIT; exit 143' TERM
+  rm -rf "$CF_LHOME"; cf_dir_root "$CF_LHOME"
+  log="$CF_LHOME/login.log"
   # cert は HOME/.cloudflared/cert.pem に出来る。HOME を root だけの dir にして、そこから CF_CERT へ移す
-  ( umask 077; exec env HOME="$lhome" cloudflared tunnel login </dev/null >"$log" 2>&1 ) &
-  pid=$!
+  cf_envu
+  ( umask 077; exec env "${CF_ENVU[@]}" HOME="$CF_LHOME" cloudflared tunnel login </dev/null >"$log" 2>&1 ) &
+  CF_LPID=$!
   while :; do
     if [ -z "$url" ]; then
       url="$(grep -Eo 'https://[^[:space:]]+' "$log" 2>/dev/null | head -1 || true)"
       [ -n "$url" ] && echo "setup: CLOUDFLARE-LOGIN-URL $url"
     fi
-    [ -s "$lhome/.cloudflared/cert.pem" ] && break
-    if ! kill -0 "$pid" 2>/dev/null; then
-      sleep 1; [ -s "$lhome/.cloudflared/cert.pem" ] && break
-      sed -n '1,20p' "$log" >&2; rm -rf "$lhome"; die "cloudflared tunnel login が cert を作らずに終わった"
+    [ -s "$CF_LHOME/.cloudflared/cert.pem" ] && break
+    if ! kill -0 "$CF_LPID" 2>/dev/null; then
+      sleep 1; [ -s "$CF_LHOME/.cloudflared/cert.pem" ] && break
+      sed -n '1,20p' "$log" >&2; die "cloudflared tunnel login が cert を作らずに終わった"
     fi
     if [ "$waited" -ge "$LOGIN_TIMEOUT_SEC" ]; then
-      kill -TERM "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; rm -rf "$lhome"
       die "Cloudflare の login の承認が ${LOGIN_TIMEOUT_SEC} 秒の内に来なかった（URL を開いて承認し、同じ 1 行を流し直す。待ちは --login-timeout-sec で変える）"
     fi
     sleep 1; waited=$((waited + 1))
   done
-  wait "$pid" 2>/dev/null || true
-  install -m 600 "$lhome/.cloudflared/cert.pem" "$CF_CERT.new"; cf_own_root "$CF_CERT.new"; mv "$CF_CERT.new" "$CF_CERT"
-  rm -rf "$lhome"
+  # cert を見つけた後、login の process の終わりを待つのは 10 秒まで（過ぎたら止めて進む）
+  waited=0
+  while kill -0 "$CF_LPID" 2>/dev/null && [ "$waited" -lt 10 ]; do sleep 1; waited=$((waited + 1)); done
+  kill -TERM "$CF_LPID" 2>/dev/null || true
+  wait "$CF_LPID" 2>/dev/null || true; CF_LPID=""
+  install -m 600 "$CF_LHOME/.cloudflared/cert.pem" "$CF_CERT.new"; cf_own_root "$CF_CERT.new"; mv "$CF_CERT.new" "$CF_CERT"
+  cf_login_cleanup; trap - EXIT INT TERM
   say "cloudflared: login が承認され、cert を置いた（600）: $CF_CERT"
 }
-cf_tunnel_id() { # 名前で tunnel の id を探す（無ければ空）
-  cloudflared tunnel --origincert "$CF_CERT" list --name "$TUNNEL_NAME" --output json 2>/dev/null \
-    | grep -Eo '"id"[[:space:]]*:[[:space:]]*"[0-9a-fA-F-]{36}"' | head -1 | grep -Eo '[0-9a-fA-F-]{36}' || true
+cf_tunnel_id() { # 名前で tunnel の id を探し TID に置く（無ければ空）。list の失敗は止まる
+  local out
+  out="$(cf tunnel --origincert "$CF_CERT" list --name "$TUNNEL_NAME" --output json 2>&1)" \
+    || { printf '%s\n' "$out" >&2; die "cloudflared tunnel list が失敗した（tunnel の有無を確かめられない）"; }
+  TID="$(printf '%s' "$out" | grep -Eo '"id"[[:space:]]*:[[:space:]]*"[0-9a-fA-F-]{36}"' | head -1 | grep -Eo '[0-9a-fA-F-]{36}' || true)"
+}
+cf_route_dns() {
+  local out fq
+  if out="$(cf tunnel --origincert "$CF_CERT" route dns "$TUNNEL_NAME" "$HOSTNAME_PUB" 2>&1)"; then
+    fq="$(printf '%s\n' "$out" | sed -nE 's/.*Added CNAME ([A-Za-z0-9.-]+).*/\1/p; s/.*[[:space:]]([A-Za-z0-9.-]+) is already configured.*/\1/p' | head -1)"
+    if [ -z "$fq" ]; then
+      say "cloudflared: route dns の出力から FQDN を読めなかった（照合せずに進む）: $(printf '%s' "$out" | tail -1)"
+    elif [ "${fq,,}" != "${HOSTNAME_PUB,,}" ]; then
+      printf '%s\n' "$out" >&2
+      die "route dns が向けた名前 $fq が --hostname $HOSTNAME_PUB と違う（zone の外の名前は zone の下に付けられる。--hostname を zone の中の FQDN にし、Cloudflare の DNS で $fq を確かめて要らなければ消す）"
+    else
+      say "cloudflared: DNS $HOSTNAME_PUB → tunnel $TUNNEL_NAME（$(printf '%s' "$out" | grep -qi 'already' && echo 既に在る || echo 足した)）"
+    fi
+  else
+    printf '%s\n' "$out" >&2
+    die "DNS の record $HOSTNAME_PUB を tunnel $TUNNEL_NAME へ向けられない（別の tunnel・record を指す物が既に在る時は上書きしない。Cloudflare の DNS で確かめ、要らない record を消してから流し直す）"
+  fi
 }
 tunnel_stage() {
   local out tid
@@ -155,8 +208,8 @@ tunnel_stage() {
   else
     CF_DIR="/etc/cloudflared"; CF_UNIT="/etc/systemd/system/cloudflared-bantou-web.service"
   fi
-  CF_TOKEN_FILE="$CF_DIR/bantou-web.token"; CF_CERT="$CF_DIR/cert.pem"; CF_CRED="$CF_DIR/$TUNNEL_NAME.json"; CF_CONFIG="$CF_DIR/$TUNNEL_NAME.yml"
-  cur_cf="$(cloudflared --version 2>/dev/null | awk '{print $3}' || true)"
+  CF_TOKEN_FILE="$CF_DIR/bantou-web.token"; CF_CERT="$CF_DIR/bantou-web-cert.pem"; CF_CRED="$CF_DIR/$TUNNEL_NAME.json"; CF_CONFIG="$CF_DIR/$TUNNEL_NAME.yml"
+  if [ "$TUNNEL_MODE" = login ]; then cur_cf="$(cf --version 2>/dev/null | awk '{print $3}' || true)"; else cur_cf="$(cloudflared --version 2>/dev/null | awk '{print $3}' || true)"; fi
   if [ -z "$CF_DRY_DIR" ] && [ "$cur_cf" != "$CF_VERSION" ]; then
     [ "$(dpkg --print-architecture 2>/dev/null)" = amd64 ] || die "cloudflared の .deb の段は amd64 だけ"
     CF_DL="$(mktemp -d /root/.cloudflared-dl.XXXXXX)"
@@ -181,37 +234,45 @@ tunnel_stage() {
     fi
     CF_EXEC="$CF_BIN --no-autoupdate tunnel run --token-file $CF_TOKEN_FILE"
   else
-    cf_login
-    tid="$(cf_tunnel_id)"
-    if [ -n "$tid" ]; then
-      say "cloudflared: tunnel $TUNNEL_NAME は既に在る（使い回す）"
-      if [ ! -s "$CF_CRED" ]; then
-        # 在る tunnel の credentials がこの host に無い時は、cert で取り直す
-        out="$(cloudflared tunnel --origincert "$CF_CERT" token --cred-file "$CF_CRED.new" "$TUNNEL_NAME" 2>&1 >/dev/null)" \
-          || { rm -f "$CF_CRED.new"; printf '%s\n' "$out" >&2; die "既に在る tunnel $TUNNEL_NAME の credentials を取れない"; }
+    [ "$RESET_TUNNEL_TOKEN" -eq 1 ] && say "cloudflared: --reset-tunnel-token は --tunnel-mode login では効かない（token を使わない）"
+    if [ -s "$CF_CRED" ] && [ -s "$CF_CONFIG" ] && [ "$REROUTE_DNS" -eq 0 ]; then
+      # 流し直し: この host に credentials と config が在る。login・create・route を飛ばし、config と unit を確かめる（cert は要らない）
+      tid="$(sed -nE 's/^tunnel:[[:space:]]*([0-9a-fA-F-]{36})[[:space:]]*$/\1/p' "$CF_CONFIG" | head -1)"
+      [ -n "$tid" ] || die "既存の config に tunnel の id が無い: $CF_CONFIG（消してから流し直すか --reroute-dns を付ける）"
+      grep -qi "\"TunnelID\"[[:space:]]*:[[:space:]]*\"$tid\"" "$CF_CRED" || die "credentials の TunnelID が config の tunnel（$tid）と合わない: $CF_CRED"
+      say "cloudflared: credentials と config が既に在る（login・create・route を飛ばす。DNS をやり直す時は --reroute-dns）"
+    else
+      cf_login
+      cf_tunnel_id; tid="$TID"
+      if [ -n "$tid" ]; then
+        if [ ! -s "$CF_CRED" ]; then
+          if [ "$ADOPT_TUNNEL" -ne 1 ]; then
+            die "tunnel $TUNNEL_NAME は既に在るが、この host に credentials が無い（別の host の tunnel かもしれないので加わらない。別の名前を --tunnel-name で渡すか、この tunnel を引き継ぐなら --adopt-tunnel を付ける）"
+          fi
+          # --adopt-tunnel: 在る tunnel の credentials を cert で取り直す
+          out="$(cf tunnel --origincert "$CF_CERT" token --cred-file "$CF_CRED.new" "$TUNNEL_NAME" 2>&1 >/dev/null)" \
+            || { rm -f "$CF_CRED.new"; printf '%s\n' "$out" >&2; die "既に在る tunnel $TUNNEL_NAME の credentials を取れない"; }
+          chmod 600 "$CF_CRED.new"; cf_own_root "$CF_CRED.new"; mv "$CF_CRED.new" "$CF_CRED"
+          say "cloudflared: tunnel $TUNNEL_NAME を引き継いだ（--adopt-tunnel。credentials を取り直した）"
+        else
+          say "cloudflared: tunnel $TUNNEL_NAME は既に在る（この host の credentials で使う）"
+        fi
+      else
+        out="$(cf tunnel --origincert "$CF_CERT" create --credentials-file "$CF_CRED.new" "$TUNNEL_NAME" 2>&1)" \
+          || { rm -f "$CF_CRED.new"; printf '%s\n' "$out" >&2; die "tunnel $TUNNEL_NAME を作れない"; }
         chmod 600 "$CF_CRED.new"; cf_own_root "$CF_CRED.new"; mv "$CF_CRED.new" "$CF_CRED"
+        cf_tunnel_id; tid="$TID"
+        [ -n "$tid" ] || die "作った tunnel $TUNNEL_NAME の id が引けない"
+        say "cloudflared: tunnel $TUNNEL_NAME を作った"
       fi
-    else
-      out="$(cloudflared tunnel --origincert "$CF_CERT" create --credentials-file "$CF_CRED.new" "$TUNNEL_NAME" 2>&1)" \
-        || { rm -f "$CF_CRED.new"; printf '%s\n' "$out" >&2; die "tunnel $TUNNEL_NAME を作れない"; }
-      chmod 600 "$CF_CRED.new"; cf_own_root "$CF_CRED.new"; mv "$CF_CRED.new" "$CF_CRED"
-      tid="$(cf_tunnel_id)"
-      [ -n "$tid" ] || die "作った tunnel $TUNNEL_NAME の id が引けない"
-      say "cloudflared: tunnel $TUNNEL_NAME を作った"
-    fi
-    chmod 600 "$CF_CRED"
-    # DNS: 同じ tunnel を指す record が在れば cloudflared は成功で返す。別の物を指す record は上書きしない（--overwrite-dns を使わない）
-    if out="$(cloudflared tunnel --origincert "$CF_CERT" route dns "$TUNNEL_NAME" "$HOSTNAME_PUB" 2>&1)"; then
-      say "cloudflared: DNS $HOSTNAME_PUB → tunnel $TUNNEL_NAME（$(printf '%s' "$out" | tail -1 | grep -qi 'already' && echo 既に在る || echo 足した)）"
-    else
-      printf '%s\n' "$out" >&2
-      die "DNS の record $HOSTNAME_PUB を tunnel $TUNNEL_NAME へ向けられない（別の tunnel・record を指す物が既に在る時は上書きしない。Cloudflare の DNS で確かめ、要らない record を消してから流し直す）"
+      chmod 600 "$CF_CRED"
+      # DNS: 同じ tunnel を指す record が在れば cloudflared は成功で返す。別の物を指す record は上書きしない（--overwrite-dns を使わない）
+      cf_route_dns
     fi
     ( umask 077; cat >"$CF_CONFIG.new" <<CFG
-# bantou-web の tunnel（setup-root.sh が書く。--tunnel-mode login）
+# bantou-web の tunnel（setup-root.sh が書く。--tunnel-mode login。run は credentials だけで動く）
 tunnel: $tid
 credentials-file: $CF_CRED
-origincert: $CF_CERT
 ingress:
   - hostname: $HOSTNAME_PUB
     service: http://127.0.0.1:80
@@ -219,8 +280,11 @@ ingress:
 CFG
     )
     chmod 600 "$CF_CONFIG.new"; cf_own_root "$CF_CONFIG.new"; mv "$CF_CONFIG.new" "$CF_CONFIG"
-    out="$(cloudflared tunnel --config "$CF_CONFIG" ingress validate 2>&1)" || { printf '%s\n' "$out" >&2; die "config.yml の ingress が通らない: $CF_CONFIG"; }
+    out="$(cf tunnel --config "$CF_CONFIG" ingress validate 2>&1)" || { printf '%s\n' "$out" >&2; die "config.yml の ingress が通らない: $CF_CONFIG"; }
     say "cloudflared: config を書いた（600）: $CF_CONFIG"
+    if [ "$KEEP_CERT" -eq 0 ] && [ -e "$CF_CERT" ]; then
+      rm -f "$CF_CERT"; say "cloudflared: cert を消した（tunnel と DNS の用意が済んだ。残すなら --keep-cert）"
+    fi
     CF_EXEC="$CF_BIN --no-autoupdate tunnel --config $CF_CONFIG run"
   fi
   cat >"$CF_UNIT.new" <<UNIT

@@ -56,7 +56,7 @@ script がする事: run-user の作成（login shell なし、HOME 750）→ li
 curl -fsSL https://raw.githubusercontent.com/unagents/bantou/<commit>/docs/ops/web-setup/setup-root.sh \
   | sudo bash -s -- --team <team> --aud <aud-tag> --email <email> \
       --center-url http://<center の LAN address>:7910 --hostname <公開の hostname> \
-      --tunnel-mode login [--login-timeout-sec 900]
+      --tunnel-mode login [--tunnel-name <名前>] [--login-timeout-sec 900] [--keep-cert]
 ```
 
 - 必要な引数は 2 章と同じ（`--hostname` の値が DNS の record と ingress の hostname になる）に `--tunnel-mode login` を足すだけ。1 章の表の「Networks > Tunnels で tunnel を作る」は要らない（Access の application と policy は要る）。
@@ -64,13 +64,20 @@ curl -fsSL https://raw.githubusercontent.com/unagents/bantou/<commit>/docs/ops/w
   ```
   setup: CLOUDFLARE-LOGIN-URL https://dash.cloudflare.com/argotunnel?...
   ```
-- 承認されて cert が出来るまで待つ（既定 900 秒。`--login-timeout-sec` で変える）。過ぎたら訳を出して止まる。承認してから同じ 1 行を流し直す。cert が既に在れば login を飛ばす。
-- 置き場（root だけ。dir 700・file 600）: `/etc/cloudflared/cert.pem`（login の cert）、`/etc/cloudflared/bantou-web.json`（tunnel の credentials）、`/etc/cloudflared/bantou-web.yml`（config。ingress は `<hostname> → http://127.0.0.1:80`、最後は `http_status:404`）。
-- tunnel は名前 `bantou-web`。既に在れば使い回す（credentials がこの host に無ければ cert で取り直す）。DNS は `cloudflared tunnel route dns bantou-web <hostname>`。同じ tunnel を指す record が在れば そのまま。別の tunnel・record を指す物が在って失敗した時は、上書きせず訳を出して止まる（Cloudflare の DNS で要らない record を消してから流し直す）。
-- system unit は同じ `cloudflared-bantou-web`（`cloudflared tunnel --config /etc/cloudflared/bantou-web.yml run`）。
+- 承認されて cert が出来るまで待つ（既定 900 秒。`--login-timeout-sec` で変える）。過ぎたら訳を出して止まる（rc=1）。承認してから同じ 1 行を流し直す。途中で止めた時（時間切れ・Ctrl-C・TERM）も、login の process と作業用の dir は片付ける。
+- tunnel の名前: 既定は `bantou-web-<この host の短い hostname>`（`--tunnel-name` で変える）。host ごとに別の tunnel になる。
+- 置き場（root だけ。dir 700・file 600）: `/etc/cloudflared/bantou-web-cert.pem`（login の cert。この script 専用の置き場だけを使い、他の物が置いた `/etc/cloudflared/cert.pem` は使わない）、`/etc/cloudflared/<tunnel の名前>.json`（tunnel の credentials）、`/etc/cloudflared/<tunnel の名前>.yml`（config。ingress は `<hostname> → http://127.0.0.1:80`、最後は `http_status:404`。`origincert` は載せない。run は credentials だけで動く）。
+- cert は tunnel と DNS の用意が済んだら消す（既定）。残す時は `--keep-cert`。
+- 同じ名前の tunnel が Cloudflare に既に在り、この host に credentials が無い時は、別の host の tunnel に加わらないよう、取り直さずに訳を出して止まる。別の名前を `--tunnel-name` で渡すか、その tunnel をこの host で引き継ぐと決めた時だけ `--adopt-tunnel` を付ける（cert で credentials を取り直す）。
+- DNS は `cloudflared tunnel route dns <tunnel の名前> <hostname>`。同じ tunnel を指す record が在れば そのまま。別の tunnel・record を指す物が在って失敗した時は、上書きせず訳を出して止まる（Cloudflare の DNS で要らない record を消してから流し直す）。cloudflared の出力に出る名前が `--hostname` と違う時（zone の外の名前を渡した時など）も訳を出して止まる。出力から名前を読めない時は、その旨を出して進む。
+- `cloudflared tunnel list` が失敗した時は「無い」とみなさず、cloudflared の出力を出して止まる。
+- cloudflared を呼ぶ時は、`TUNNEL_*`・`CLOUDFLARED_*` などの env を外す（script が引数で渡す物だけを効かせる）。
+- 流し直し: この host に credentials と config が在る時は、login・tunnel の作成・DNS を飛ばし、config と unit の確かめと書き直しだけをする（cert が無くても流せる）。DNS をやり直す時は `--reroute-dns`（cert が無ければ login からやり直す）。
+- `--reset-tunnel-token` は login の道では効かない（その旨を 1 行出す）。
+- system unit は同じ `cloudflared-bantou-web`（`cloudflared tunnel --config /etc/cloudflared/<tunnel の名前>.yml run`）。
 - 端末は要らない: center の鍵を `/auth/key` で受け取れる時（既定）は秘密を端末から読まないので、`ssh -T` や端末の無い経路でも最後まで流せる（`--token-stdin` を足した時だけ端末が要る）。
 - 切り替え: token の道 → login の道、login の道 → token の道は、`--tunnel-mode` を変えて同じ 1 行を流し直すだけ（unit を書き直して再起動する。もう一方の道の file は残すので、戻す時も聞き直さない。token の道へ戻す時に token の file が無ければ端末で聞かれる）。どちらの道でも同じ hostname の DNS は 1 つの tunnel しか指せないので、画面で作った tunnel の Public Hostname と login の道の record が食い違う時は、要らない方を Cloudflare の側で消す。
-- test 用の口 `--cf-dry-dir <dir>`: root 無しで cloudflared の段だけを `<dir>` の中に流す（systemctl と .deb の install はしない）。生成される config.yml と unit の中身を見る為の物で、本番では使わない。
+- test 用の口 `--cf-dry-dir <dir>`（空の値は引数の誤りとして止まる）: root 無しで cloudflared の段だけを `<dir>` の中に流す（systemctl と .deb の install はしない）。生成される config.yml と unit の中身を見る為の物で、本番では使わない。
 
 ## 試し（root なし）
 
