@@ -35,7 +35,7 @@ for (const width of [360, 390]) {
       await expect(page).toHaveURL(/\/s\/alpha$/);
       await expect(page.getByTestId("session-bar-name")).toHaveText("alpha");
       await expect(page.getByText("alpha", { exact: true }).filter({ visible: true })).toHaveCount(1);
-      for (const id of ["web-back", "session-remote-open", "phone-changes-open", "session-settings-open", "session-sleep", "terminal-attach"]) await expect(page.getByTestId(id).first()).toBeVisible();
+      for (const id of ["web-back", "session-remote-open", "phone-tab-chat", "phone-tab-changes", "session-settings-open", "session-sleep", "terminal-attach"]) await expect(page.getByTestId(id).first()).toBeVisible();
       await noSideScroll(page);
       // the session bar and the tools row: nothing overlaps
       const boxes = await page.locator('[data-testid="phone-session-top"] a, [data-testid="session-remote-open"], [data-testid="phone-session-tools"] button').evaluateAll((els) =>
@@ -156,14 +156,55 @@ for (const width of [360, 390]) {
       await noSideScroll(page);
     });
 
-    test("changes: the session's changes open full screen", async ({ page, stack }) => {
-      stack.setSessions(["alpha"]);
+    test("changes: the tabs switch the body between the terminal and the changes, keeping the terminal", async ({ page, stack }) => {
+      stack.setSessions(["alpha", "beta"]);
       stack.center.tools.set("session_changes", [{ name: "add-login", title: "ログインを足す", status: "in-progress" }]);
       await page.goto("/s/alpha");
-      await page.getByTestId("phone-changes-open").click();
-      const panel = page.getByTestId("phone-changes-dialog").getByTestId("changes-panel");
+      const chat = page.getByTestId("phone-tab-chat");
+      const changes = page.getByTestId("phone-tab-changes");
+      await expect(page.getByTestId("phone-session-tabs")).toHaveAttribute("role", "tablist");
+      await expect(chat).toHaveAttribute("role", "tab");
+      await expect(chat).toHaveAttribute("aria-selected", "true");
+      await expect(changes).toHaveAttribute("aria-selected", "false");
+      // the tabs sit below the tools row and above the terminal
+      const tools = (await page.getByTestId("phone-session-tools").boundingBox())!;
+      const tabs = (await page.getByTestId("phone-session-tabs").boundingBox())!;
+      const term = page.getByTestId("terminal-page");
+      await expect(term.locator(".xterm")).toBeVisible();
+      const termBox = (await term.boundingBox())!;
+      expect(tabs.y).toBeGreaterThanOrEqual(tools.y + tools.height - 0.5);
+      expect(termBox.y).toBeGreaterThanOrEqual(tabs.y + tabs.height - 0.5);
+      // the count is shown once the changes are read
+      await expect(page.getByTestId("phone-tab-changes-count")).toHaveText("1");
+      // mark the terminal's element: it must be the same one after the round trip (not made again)
+      await term.locator(".xterm").first().evaluate((e) => e.setAttribute("data-e2e-mark", "kept"));
+      await changes.click();
+      await expect(changes).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      const panel = page.getByTestId("phone-pane-changes").getByTestId("changes-panel");
       await expect(panel.getByTestId("changes-item-name")).toHaveText("add-login");
+      await expect(term).toBeHidden();
       await noSideScroll(page);
+      await chat.click();
+      await expect(chat).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("phone-pane-changes")).toHaveCount(0);
+      await expect(term.locator('.xterm[data-e2e-mark="kept"]')).toBeVisible();
+      // fitted to the shown size: the screen of rows fills the terminal's height
+      await expect.poll(async () => (await term.locator(".xterm-screen").boundingBox())?.height ?? 0).toBeGreaterThan(termBox.height * 0.8);
+      await noSideScroll(page);
+      // another session's page starts on the chat
+      await changes.click();
+      await page.goto("/s/beta");
+      await expect(page.getByTestId("phone-tab-chat")).toHaveAttribute("aria-selected", "true");
+    });
+
+    test("changes: with no changes the tab has no count", async ({ page, stack }) => {
+      stack.setSessions(["alpha"]);
+      stack.center.tools.set("session_changes", []);
+      await page.goto("/s/alpha");
+      await page.getByTestId("phone-tab-changes").click();
+      await expect(page.getByTestId("phone-pane-changes").getByTestId("changes-empty")).toBeVisible();
+      await expect(page.getByTestId("phone-tab-changes-count")).toHaveCount(0);
     });
 
     test("session settings: one field is changed and saved", async ({ page, stack }) => {
