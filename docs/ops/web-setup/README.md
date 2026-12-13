@@ -40,13 +40,37 @@ curl -fsSL https://raw.githubusercontent.com/unagents/bantou/<commit>/docs/ops/w
 - 途中で聞かれる物（端末 `/dev/tty` から読む。表示しない。引数・unit・log・履歴に出ない）: Cloudflare の tunnel の token（画面の connector の install 手順に出る token）。2 回目以降は聞かれない（`/etc/cloudflared/bantou-web.token`、root だけ 600）。
 - center が鍵を断った時（設置先が `keyRanges` の外など）は、訳を 1 行出して止まる。center の側で範囲を足して同じ 1 行を流し直すか、同じ 1 行に `--token-stdin` を足して流し直し、聞かれたら center の desktop の token を貼る。
 - 誤った token を一度入れた時: tunnel の token は `--reset-tunnel-token`、center の token（`--token-stdin` で貼った物、または center から受け取った物）は `--reset-center-token` を同じ 1 行に足して流し直すと、聞き直して（取り直して）置き換える。足さなければ保存済みの物を保つ。
-- 秘密は端末から読むので、ssh で入る時は端末を付ける（`ssh -t`）。端末が無いと「端末が要る」と出して止まる。
-- 任意: `--run-user`（既定 `bantou-web`）、`--port`（既定 8787。使用中なら止まる）、`--no-tunnel`。
-- bantou-web の版は script の中で固定（0.1.93）。
+- 秘密は端末から読むので、ssh で入る時は端末を付ける（`ssh -t`）。秘密を読む必要がある時（tunnel の token が未保存、`--token-stdin`）に端末が無いと「端末が要る」と出して止まる。tunnel の token を使わない道は 2b 章。
+- 任意: `--run-user`（既定 `bantou-web`）、`--port`（既定 8787。使用中なら止まる）、`--no-tunnel`、`--tunnel-mode token|login`（既定 token。2b 章）。
+- bantou-web の版は script の中で固定（0.1.94）。
 
-script がする事: run-user の作成（login shell なし、HOME 750）→ linger → node（上の通り）→ run-user として `npm install bantou-web@0.1.93` → proxyKey を乱数で作る → center から鍵を受け取る → config（600、dir 700）→ nginx の server block（`/` 以下を全部 backend へ中継。file 名は `zz-bantou-web` で既存より後ろに読ませ、既定の server を奪わない。書く前後で既存の `:80` の答え（IP 宛てと既存の server_name 宛ての status）を比べ、変わったら戻して止まる）と鍵の file（640、`nginx -t` が通らなければ戻す。既存の site には触らない）→ cloudflared を入れて tunnel の unit を起動 → run-user の systemd user unit を enable して起動 → 確かめ（`確かめ OK / NG` の行: 共有鍵なしの `/api/health` が 403、`127.0.0.1` だけで待ち受け、center へ届くか、nginx 経由の `/` が backend の `401 jwt_missing` を返すか、tunnel が今回の起動で繋がったか、linger）→ 利用者が残りする事を 1 行。
+script がする事: run-user の作成（login shell なし、HOME 750）→ linger → node（上の通り）→ run-user として `npm install bantou-web@0.1.94` → proxyKey を乱数で作る → center から鍵を受け取る → config（600、dir 700）→ nginx の server block（`/` 以下を全部 backend へ中継。file 名は `zz-bantou-web` で既存より後ろに読ませ、既定の server を奪わない。書く前後で既存の `:80` の答え（IP 宛てと既存の server_name 宛ての status）を比べ、変わったら戻して止まる）と鍵の file（640、`nginx -t` が通らなければ戻す。既存の site には触らない）→ cloudflared を入れて tunnel の unit を起動 → run-user の systemd user unit を enable して起動 → 確かめ（`確かめ OK / NG` の行: 共有鍵なしの `/api/health` が 403、`127.0.0.1` だけで待ち受け、center へ届くか、nginx 経由の `/` が backend の `401 jwt_missing` を返すか、tunnel が今回の起動で繋がったか、linger）→ 利用者が残りする事を 1 行。
 
 最後に残る確かめ（ブラウザ。web-install.md 8 章）: 公開の hostname を開いて Access の login が出る、許可した email で `/api/me` が email を返す、許可外が止まる。
+
+## 2b. tunnel を login で作る道（`--tunnel-mode login`）
+
+既定（`--tunnel-mode token`）は、画面（Networks > Tunnels）で作った tunnel の token を端末から貼る。`--tunnel-mode login` では、画面で tunnel を作らず token も使わない。script が `cloudflared tunnel login` で Cloudflare の承認を取り、tunnel と DNS の record を作る。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/unagents/bantou/<commit>/docs/ops/web-setup/setup-root.sh \
+  | sudo bash -s -- --team <team> --aud <aud-tag> --email <email> \
+      --center-url http://<center の LAN address>:7910 --hostname <公開の hostname> \
+      --tunnel-mode login [--login-timeout-sec 900]
+```
+
+- 必要な引数は 2 章と同じ（`--hostname` の値が DNS の record と ingress の hostname になる）に `--tunnel-mode login` を足すだけ。1 章の表の「Networks > Tunnels で tunnel を作る」は要らない（Access の application と policy は要る）。
+- 承認の URL: script は次の決まった 1 行を標準出力に出す。この URL を、hostname の zone を持つ Cloudflare の account で開き、zone を選んで承認する。
+  ```
+  setup: CLOUDFLARE-LOGIN-URL https://dash.cloudflare.com/argotunnel?...
+  ```
+- 承認されて cert が出来るまで待つ（既定 900 秒。`--login-timeout-sec` で変える）。過ぎたら訳を出して止まる。承認してから同じ 1 行を流し直す。cert が既に在れば login を飛ばす。
+- 置き場（root だけ。dir 700・file 600）: `/etc/cloudflared/cert.pem`（login の cert）、`/etc/cloudflared/bantou-web.json`（tunnel の credentials）、`/etc/cloudflared/bantou-web.yml`（config。ingress は `<hostname> → http://127.0.0.1:80`、最後は `http_status:404`）。
+- tunnel は名前 `bantou-web`。既に在れば使い回す（credentials がこの host に無ければ cert で取り直す）。DNS は `cloudflared tunnel route dns bantou-web <hostname>`。同じ tunnel を指す record が在れば そのまま。別の tunnel・record を指す物が在って失敗した時は、上書きせず訳を出して止まる（Cloudflare の DNS で要らない record を消してから流し直す）。
+- system unit は同じ `cloudflared-bantou-web`（`cloudflared tunnel --config /etc/cloudflared/bantou-web.yml run`）。
+- 端末は要らない: center の鍵を `/auth/key` で受け取れる時（既定）は秘密を端末から読まないので、`ssh -T` や端末の無い経路でも最後まで流せる（`--token-stdin` を足した時だけ端末が要る）。
+- 切り替え: token の道 → login の道、login の道 → token の道は、`--tunnel-mode` を変えて同じ 1 行を流し直すだけ（unit を書き直して再起動する。もう一方の道の file は残すので、戻す時も聞き直さない。token の道へ戻す時に token の file が無ければ端末で聞かれる）。どちらの道でも同じ hostname の DNS は 1 つの tunnel しか指せないので、画面で作った tunnel の Public Hostname と login の道の record が食い違う時は、要らない方を Cloudflare の側で消す。
+- test 用の口 `--cf-dry-dir <dir>`: root 無しで cloudflared の段だけを `<dir>` の中に流す（systemctl と .deb の install はしない）。生成される config.yml と unit の中身を見る為の物で、本番では使わない。
 
 ## 試し（root なし）
 
