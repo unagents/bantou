@@ -287,74 +287,14 @@ test("subscription centerStatus: 購読した時点の状態を返し、切断�
   }
 });
 
-test("subscription terminalOutput: 積んである分 → live。after で続きから、残っていなければ reset", async () => {
-  const { h, core, active, url } = await boot();
-  try {
-    core.register("t");
-    core.push("t", Buffer.from("one"));
-    core.push("t", Buffer.from("two"));
-    const q = "subscription{terminalOutput(session:\"t\" %A){type id data status}}";
-    // after 無し: reset の後に全部
-    const s1 = await subscribe(url, q.replace("%A", ""));
-    assert.deepEqual((await s1.next())?.data.terminalOutput, { type: "reset", id: null, data: null, status: null });
-    assert.deepEqual((await s1.next())?.data.terminalOutput, { type: "output", id: 1, data: Buffer.from("one").toString("base64"), status: null });
-    assert.deepEqual((await s1.next())?.data.terminalOutput, { type: "output", id: 2, data: Buffer.from("two").toString("base64"), status: null });
-    core.push("t", Buffer.from("three"));
-    assert.deepEqual((await s1.next())?.data.terminalOutput, { type: "output", id: 3, data: Buffer.from("three").toString("base64"), status: null });
-    s1.abort();
-    // after = 2: 続き（id 3）だけ。reset は出ない
-    const s2 = await subscribe(url, q.replace("%A", ", after: 2"));
-    assert.deepEqual((await s2.next())?.data.terminalOutput, { type: "output", id: 3, data: Buffer.from("three").toString("base64"), status: null });
-    s2.abort();
-    // 最新より先の after は続きにできない → reset
-    const s3 = await subscribe(url, q.replace("%A", ", after: 99"));
-    assert.equal((await s3.next())?.data.terminalOutput.type, "reset");
-    s3.abort();
-    await until(() => active.core === 0, "切断で購読が外れる");
-  } finally {
-    await h.close();
-  }
-});
-
-test("subscription terminalOutput: session が外れたら status end を流して閉じ、購読が残らない", async () => {
-  const { h, core, active, url } = await boot();
-  try {
-    core.register("t");
-    const s = await subscribe(url, 'subscription{terminalOutput(session:"t"){type status}}');
-    assert.equal((await s.next())?.data.terminalOutput.type, "reset");
-    await until(() => active.core === 1, "購読が張られる");
-    core.remove("t");
-    assert.deepEqual((await s.next())?.data.terminalOutput, { type: "status", status: "end" });
-    assert.equal(await s.next(), null);
-    assert.equal(active.core, 0);
-  } finally {
-    await h.close();
-  }
-});
-
-test("subscription terminalOutput: 未登録の session は NOT_FOUND（/output の 404 と同じ）で購読は張られない", async () => {
-  const { h, active, url } = await boot();
-  try {
-    const s = await subscribe(url, 'subscription{terminalOutput(session:"nope"){type}}');
-    const r = await s.next();
-    assert.equal(r?.errors?.[0].extensions.code, "NOT_FOUND");
-    assert.equal(active.core, 0);
-  } finally {
-    await h.close();
-  }
-});
-
 test("subscription: 切断・再接続を繰り返しても購読が溜まらない。server を閉じる時にも残らない", async () => {
   const { h, core, events, active, url } = await boot();
   core.register("t");
   for (let i = 0; i < 5; i++) {
     const a = await subscribe(url, "subscription{sessionsChanged{name}}");
-    const b = await subscribe(url, 'subscription{terminalOutput(session:"t"){type}}');
-    await b.next();
-    await until(() => active.events === 1 && active.core === 1, "購読が張られる");
+    await until(() => active.events === 1, "購読が張られる");
     a.abort();
-    b.abort();
-    await until(() => active.events === 0 && active.core === 0, "全部外れる");
+    await until(() => active.events === 0, "全部外れる");
   }
   const open = await subscribe(url, "subscription{sessionMessage{text}}");
   await until(() => active.messages === 1, "購読が張られる");
@@ -367,9 +307,7 @@ test("subscription: 切断・再接続を繰り返しても購読が溜まらな
 // center の終了（daemon の shutdown）は h.close() を待つ。返らないと約 10 秒の強制終了（exit 1）になる。本番の center は bun なので test:bun でも流す
 for (const [label, path, query] of [
   ["GET /events", "/events", null],
-  ["GET /sessions/<n>/output", "/sessions/t/output", null],
   ["subscription sessionsChanged", "/graphql", "subscription{sessionsChanged{name}}"],
-  ["subscription terminalOutput", "/graphql", 'subscription{terminalOutput(session:"t"){type}}'],
 ] as const) {
   test(`close: client が ${label} を開いたままでも、接続を切ってすぐ返る`, async () => {
     const { h, core, active, url } = await boot();
@@ -411,7 +349,7 @@ test("subscription: 既存の /events・/sessions/<n>/output の SSE は並べ�
     const out = await fetch(`${base}/sessions/t/output`, { headers: AUTH });
     const r = out.body!.getReader();
     const text = new TextDecoder().decode((await r.read()).value);
-    assert.match(text, /event: reset/);
+    assert.match(text, /event: output/); // E2-1: 案内の 1 行
     const ev = await fetch(`${base}/events`, { headers: AUTH });
     assert.equal(ev.status, 200);
     events.publish({ reason: "created", name: "a" });

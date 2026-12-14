@@ -63,13 +63,13 @@ test("Session.view: 会話の session は conversation、TUI の session は ter
   assert.equal(r.data!.tui.view, "terminal");
 });
 
-test("terminalInput・terminalResize: 会話の session は false で断り、TUI の session は今のまま通る", async () => {
+test("terminalInput・terminalResize: どの session にも何もせず false（端末へは届かない）", async () => {
   const d = Buffer.from("hi").toString("base64");
   const r = await run(`mutation($d: String!) { c: terminalInput(session: "conv", dataB64: $d) cr: terminalResize(session: "conv", cols: 80, rows: 24) t: terminalInput(session: "tui", dataB64: $d) tr: terminalResize(session: "tui", cols: 80, rows: 24) }`, { d });
   assert.equal(r.errors, undefined);
-  assert.deepEqual({ ...r.data }, { c: false, cr: false, t: true, tr: true });
-  assert.deepEqual(inputs, [["tui", "hi"]]);
-  assert.deepEqual(resizes, ["tui"]);
+  assert.deepEqual({ ...r.data }, { c: false, cr: false, t: false, tr: false });
+  assert.deepEqual(inputs, []);
+  assert.deepEqual(resizes, []);
 });
 
 test("attachToSession: 会話の session に添付でき、保存の形は今のまま（id = 保存した file 名）。未定義の session は NOT_FOUND", async () => {
@@ -88,57 +88,58 @@ test("attachToSession: 会話の session に添付でき、保存の形は今の
   assert.equal(s.errors?.[0]?.extensions?.code, "NOT_FOUND");
 });
 
-test("古い client が会話の session を terminalOutput で購読すると、案内の 1 行が来て終わる。TUI の session は今のまま", async () => {
+test("古い client が terminalOutput を購読すると、どの session でも案内の 1 行が来て終わる", async () => {
   const doc = parse(`subscription($s: String!) { terminalOutput(session: $s) { type id data status } }`);
-  const it = (await subscribe({ schema, document: doc, contextValue: ctx, variableValues: { s: "conv" } })) as AsyncIterableIterator<ExecutionResult<Record<string, any>>>;
-  const got: any[] = [];
-  for await (const ev of it) got.push(ev.data!.terminalOutput);
-  assert.equal(got.length, 2);
-  assert.equal(got[0].type, "output");
-  assert.equal(Buffer.from(got[0].data, "base64").toString(), `${CONVERSATION_VIEW_NOTICE}\r\n`);
-  assert.doesNotMatch(Buffer.from(got[0].data, "base64").toString(), /\x1b/);
-  assert.equal(got[1].status, "end");
-  const tui = (await subscribe({ schema, document: doc, contextValue: ctx, variableValues: { s: "tui" } })) as AsyncIterableIterator<ExecutionResult<Record<string, any>>>;
-  const first = await tui.next();
-  await tui.return?.();
-  assert.equal(Buffer.from(first.value.data.terminalOutput.data, "base64").toString(), "tui-out");
+  for (const s of ["conv", "tui"]) {
+    const it = (await subscribe({ schema, document: doc, contextValue: ctx, variableValues: { s } })) as AsyncIterableIterator<ExecutionResult<Record<string, any>>>;
+    const got: any[] = [];
+    for await (const ev of it) got.push(ev.data!.terminalOutput);
+    assert.equal(got.length, 2, s);
+    assert.equal(got[0].type, "output");
+    assert.equal(Buffer.from(got[0].data, "base64").toString(), `${CONVERSATION_VIEW_NOTICE}\r\n`);
+    assert.doesNotMatch(Buffer.from(got[0].data, "base64").toString(), /\x1b/);
+    assert.equal(got[1].status, "end");
+  }
 });
 
-test("REST: 会話の session の POST /sessions/<n>/input・resize は 409、TUI の session は 204", async () => {
+test("REST: どの session の POST /sessions/<n>/input・resize も 200 {ok:false, notice}（端末へは届かない）", async () => {
   const TOKEN = "c3-test-token-0123456789";
   const h = await startHttpServer({ createServer: () => { throw new Error("unused"); }, core: core as never, isConversation: (n) => sessions.conversationOf(n) !== undefined, port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {} });
   stops.push(() => h.close());
   const post = (n: string, kind: string, body: unknown) =>
     fetch(`http://127.0.0.1:${h.port}/sessions/${n}/${kind}`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = Buffer.from("x").toString("base64");
-  const c = await post("conv", "input", { data });
-  assert.equal(c.status, 409);
-  assert.match(((await c.json()) as { error: string }).error, /会話の表示/);
-  assert.equal((await post("conv", "resize", { cols: 80, rows: 24 })).status, 409);
-  assert.equal((await post("tui", "input", { data })).status, 204);
-  assert.equal((await post("tui", "resize", { cols: 80, rows: 24 })).status, 204);
-  assert.ok(inputs.some(([n, s]) => n === "tui" && s === "x"));
+  for (const n of ["conv", "tui", "unknown"]) {
+    for (const [kind, body] of [["input", { data }], ["resize", { cols: 80, rows: 24 }]] as const) {
+      const r = await post(n, kind, body);
+      assert.equal(r.status, 200, `${n} ${kind}`);
+      assert.deepEqual(await r.json(), { ok: false, notice: CONVERSATION_VIEW_NOTICE });
+    }
+  }
+  assert.deepEqual(inputs, []);
+  assert.deepEqual(resizes, []);
 });
 
-test("R35 M2: 古い client（center-client の端末の loop）が会話の session の REST output を開くと、案内は 1 回だけで、つなぎ直しが続かない", async () => {
-  const { createTerminals } = await import("../../center-client/src/terminal.ts");
+
+test("REST: どの session の GET /sessions/<n>/output も案内を 1 回だけ流し、開いたままにする（Last-Event-ID: 0 では書き直さない）", async () => {
   const TOKEN = "c3-m2-token-0123456789ab";
   const h = await startHttpServer({ createServer: () => { throw new Error("unused"); }, core: core as never, isConversation: (n) => sessions.conversationOf(n) !== undefined, port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {}, keepAliveMs: 20 });
   stops.push(() => h.close());
-  let sleeps = 0;
-  const outs: string[] = [];
-  const states: string[] = [];
-  const t = createTerminals({
-    getTarget: async () => ({ url: `http://127.0.0.1:${h.port}`, token: TOKEN }) as never,
-    // つなぎ直しの待ちは数えてすぐ返す（つなぎ直しが続けば数が増える）
-    sleep: async () => void sleeps++,
-    readTimeoutMs: 200,
-  });
-  const sub = t.openOutput("conv", { onOutput: (p) => void outs.push(Buffer.from((p as { data: string }).data, "base64").toString()), onStatus: (s) => void states.push(s.state) });
-  // keepalive（20ms）が read の待ち（200ms）より短いので、開いたままなら切れない
-  await new Promise((r) => setTimeout(r, 600));
-  sub.stop();
-  assert.deepEqual(outs, [`${CONVERSATION_VIEW_NOTICE}\r\n`]);
-  assert.equal(sleeps, 0, "つなぎ直していない");
-  assert.deepEqual(states, ["connected"]);
+  for (const n of ["conv", "tui", "unknown"]) {
+    for (const seen of [false, true]) {
+      const ac = new AbortController();
+      const res = await fetch(`http://127.0.0.1:${h.port}/sessions/${n}/output`, { headers: { authorization: `Bearer ${TOKEN}`, ...(seen ? { "last-event-id": "0" } : {}) }, signal: ac.signal });
+      assert.equal(res.status, 200);
+      const reader = res.body!.getReader();
+      let text = "";
+      const until = Date.now() + 150;
+      while (Date.now() < until) {
+        const r = await Promise.race([reader.read(), new Promise<null>((ok) => setTimeout(() => ok(null), 50))]);
+        if (r && !r.done) text += new TextDecoder().decode(r.value);
+        else if (r?.done) assert.fail("stream が閉じた");
+      }
+      ac.abort();
+      assert.equal(text.includes(Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64")), !seen, `${n} seen=${seen}`);
+    }
+  }
 });

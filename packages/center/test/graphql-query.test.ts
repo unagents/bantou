@@ -1,3 +1,4 @@
+import { CONVERSATION_VIEW_NOTICE } from "../src/conversation-compat.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -316,41 +317,16 @@ test("query servers / rcStatus: servers は broker の protocol「bantou」の p
   }
 });
 
-test("query terminalOutputSince: after より後のチャンク（base64）。続きが無ければ reset。未定義の session は error", async () => {
-  const { h, q, core } = await boot();
+test("query terminalOutputSince: どの session にも案内の 1 行だけ（after 無し）。続きは無い（after 有り）", async () => {
+  const { h, q } = await boot();
   try {
-    core.register("t");
-    for (const s of ["a", "b", "c"]) core.push("t", Buffer.from(s));
-    const b64 = (s: string) => Buffer.from(s).toString("base64");
+    const notice = Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64");
     const all = await q('{terminalOutputSince(session:"t"){reset chunks{id data}}}');
-    assert.deepEqual(all.data, { terminalOutputSince: { reset: true, chunks: [{ id: 1, data: b64("a") }, { id: 2, data: b64("b") }, { id: 3, data: b64("c") }] } });
-    const rest = await q('{terminalOutputSince(session:"t",after:1){reset chunks{id data}}}');
-    assert.deepEqual(rest.data, { terminalOutputSince: { reset: false, chunks: [{ id: 2, data: b64("b") }, { id: 3, data: b64("c") }] } });
-    const caughtUp = await q('{terminalOutputSince(session:"t",after:3){reset chunks{id}}}');
-    assert.deepEqual(caughtUp.data, { terminalOutputSince: { reset: false, chunks: [] } });
-    const ahead = await q('{terminalOutputSince(session:"t",after:99){reset chunks{id}}}');
-    assert.equal((ahead.data as { terminalOutputSince: { reset: boolean } }).terminalOutputSince.reset, true);
-    // 名前の形式は他の query と同じ検査（subscribe まで届かない）
+    assert.deepEqual(all.data, { terminalOutputSince: { reset: false, chunks: [{ id: 0, data: notice }] } });
+    const rest = await q('{terminalOutputSince(session:"t",after:0){reset chunks{id data}}}');
+    assert.deepEqual(rest.data, { terminalOutputSince: { reset: false, chunks: [] } });
     const badName = await q('{terminalOutputSince(session:"a b"){reset}}');
     assert.equal(badName.errors?.[0].message, "session の名前は英数字と _ - のみ");
-    const none = await q('{terminalOutputSince(session:"nope"){reset}}');
-    assert.equal(none.errors?.[0].message, "未定義の session");
-    // 取り直しは購読を残さない（subscribe した数だけ解除される）
-    let live = 0;
-    const orig = core.subscribe.bind(core);
-    core.subscribe = (n, a, l) => {
-      const u = orig(n, a, l);
-      if (!u) return u;
-      live++;
-      return () => {
-        live--;
-        u();
-      };
-    };
-    core.push("t", Buffer.from("d"));
-    const after = await q('{terminalOutputSince(session:"t",after:3){chunks{id}}}');
-    assert.deepEqual(after.data, { terminalOutputSince: { chunks: [{ id: 4 }] } });
-    assert.equal(live, 0);
   } finally {
     await h.close();
   }

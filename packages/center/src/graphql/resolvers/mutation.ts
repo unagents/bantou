@@ -3,7 +3,6 @@ import { z } from "zod";
 import { ApprovalError, type ApprovalClient, type ApprovalErrorCode } from "../../approvals.js";
 import { ATTACHMENT_TYPES, AttachmentError, MAX_ATTACHMENT_BYTES, matchesMagic, mediaType, saveAttachment } from "../../attachments.js";
 import { CenterUpdateRefused, CenterUpdateUnavailable } from "../../center-update.js";
-import { INPUT_LOCKED_MESSAGE } from "../../input-lock.js";
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
 import { workerReplySchema } from "../../remotes.js";
@@ -239,25 +238,18 @@ export const mutationResolvers: Record<string, Resolver> = {
       return true;
     }),
 
-  terminalInput: (_p, args, ctx) =>
+  // E2-1: 端末の口は残すが、どの session にも何もせず false（案内は terminalOutput が流す。schema は変えない）
+  terminalInput: (_p, args) =>
     run(() => {
-      const { session, dataB64 } = parse({ session: sessionName, dataB64: z.string().min(1, "base64 文字列").regex(BASE64_STRICT, "base64 文字列") }, args);
-      if (isConversation(ctx, session)) return false;
-      requireTerminal(ctx, session);
-      const result = ctx.services.core.userInput(session, Buffer.from(dataB64, "base64"));
-      if (result === "not_running") throw notRunning();
-      if (result === "locked") throw new GraphQLError(INPUT_LOCKED_MESSAGE, { extensions: { code: "OPERATION_FAILED" } });
-      return true;
+      parse({ session: sessionName, dataB64: z.string().min(1, "base64 文字列").regex(BASE64_STRICT, "base64 文字列") }, args);
+      return false;
     }),
 
-  terminalResize: (_p, args, ctx) =>
+  terminalResize: (_p, args) =>
     run(() => {
       const size = z.number().int().min(1).max(1000);
-      const { session, cols, rows } = parse({ session: sessionName, cols: size, rows: size }, args);
-      if (isConversation(ctx, session)) return false;
-      requireTerminal(ctx, session);
-      if (!ctx.services.core.resize(session, cols, rows)) throw notRunning();
-      return true;
+      parse({ session: sessionName, cols: size, rows: size }, args);
+      return false;
     }),
 
   // POST /sessions/<n>/attachments と同じ検査・同じ保存（attachments.ts）。bytes は base64 で受ける（#7 の仮の入力）

@@ -136,28 +136,13 @@ const fields: Record<string, SubscriptionField> = {
     subscribe: (_p, args, { services }) => {
       const session = String(args.session);
       const after = typeof args.after === "number" ? args.after : undefined;
-      // 会話の session（C3）: 古い client へ案内の 1 行（ANSI 無し）を流して終わる
-      if ((services.sessions as typeof services.sessions | undefined)?.conversationOf?.(session)) {
-        return listen<ReturnType<typeof terminalEvent>>((emit, end) => {
-          emit({ type: "output", id: 0, data: Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64"), status: null });
-          emit({ type: "status", id: null, data: null, status: "end" });
-          end();
-          return () => {};
-        });
-      }
-      // 未登録の session は /sessions/<n>/output の 404 と同じ扱い
-      if (!services.core.has(session)) throw new GraphQLError(`未定義の session: ${session}`, { extensions: { code: "NOT_FOUND" } });
-      return listen<ReturnType<typeof terminalEvent>>(
-        (emit, end) => {
-          const unsub = services.core.subscribe(session, after, (ev) => {
-            emit(terminalEvent(ev));
-            if (ev.type === "end") end();
-          });
-          return unsub;
-        },
-        // 件数の上限は効かせない（細かい chunk でも早く reset と再生にならないよう、量だけで守る）
-        { maxItems: Infinity, maxSize: TERMINAL_BUFFER_MAX_CHARS, sizeOf: (e) => e.data?.length ?? 0 },
-      );
+      // E2-1: どの session にも案内の 1 行（ANSI 無し）を流して終わる
+      return listen<ReturnType<typeof terminalEvent>>((emit, end) => {
+        emit({ type: "output", id: 0, data: Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64"), status: null });
+        emit({ type: "status", id: null, data: null, status: "end" });
+        end();
+        return () => {};
+      });
     },
   },
   // 画面が remote_list を取り直す契機。reason = remote は RemoteManager の onSummaryChange（running の件数が変わった時）で、

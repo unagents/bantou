@@ -1,4 +1,4 @@
-import { CONVERSATION_INPUT_REFUSED, CONVERSATION_VIEW_NOTICE } from "./conversation-compat.js";
+import { CONVERSATION_VIEW_NOTICE } from "./conversation-compat.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -11,7 +11,6 @@ import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { MIN_TOKEN_LEN } from "./config.js";
 import { createSchemaServer, SCHEMA_MCP_PATH, type SchemaSource } from "./schema-server.js";
 import type { Core } from "./core.js";
-import { INPUT_LOCKED_MESSAGE } from "./input-lock.js";
 import type { EventHub } from "./events.js";
 import type { SessionTokens } from "./session-auth.js";
 import { attachWorkerWs, type WorkerTracker } from "./worker-ws.js";
@@ -436,114 +435,43 @@ export async function startHttpServer(opts: {
     kind: "output" | "input" | "resize" | "attachments",
     query: string,
   ): Promise<void> => {
-    const core = opts.core!;
     const method = req.method ?? "";
-    if (opts.isConversation?.(name)) {
-      if (kind === "attachments") {
-        await handleAttachment(req, res, name);
-        return;
-      }
-      if (kind === "output") {
-        if (method !== "GET") {
-          sendJson(res, 405, { error: "method not allowed" }, { allow: "GET" });
-          return;
-        }
-        // R35 M2: 案内を 1 つ送った後も stream を開いたままにする（閉じると古い client はつなぎ直し、1 秒ごとに案内を書き続ける）。
-        // 途切れた後のつなぎ直し（Last-Event-ID: 0 = 案内を受け取り済み）には案内を書き直さない。keepalive は端末の SSE と同じ
-        const lei = req.headers["last-event-id"];
-        const seen = (Array.isArray(lei) ? lei[0] : lei) === "0";
-        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-        res.flushHeaders();
-        if (!seen) res.write(`id: 0\nevent: output\ndata: ${Buffer.from(CONVERSATION_VIEW_NOTICE + "\r\n").toString("base64")}\n\n`);
-        const nka = setInterval(() => {
-          if (!res.writableEnded) res.write(": ka\n\n");
-        }, opts.keepAliveMs ?? SSE_KEEPALIVE_MS);
-        nka.unref();
-        res.once("close", () => clearInterval(nka));
-        return;
-      }
-      sendJson(res, 409, { error: CONVERSATION_INPUT_REFUSED });
-      return;
-    }
-    if (!core.has(name)) {
-      sendJson(res, 404, { error: "未定義の session" });
-      return;
-    }
     if (kind === "attachments") {
+      // 添付は会話の道の物。印の無い session は前と同じく core に在る時だけ
+      if (!opts.isConversation?.(name) && !opts.core?.has(name)) {
+        sendJson(res, 404, { error: "未定義の session" });
+        return;
+      }
       await handleAttachment(req, res, name);
       return;
     }
+    // E2-1: 端末の口はどの session にも案内の 1 行だけを返す（古い client が失敗で止まらない様に）
     if (kind === "output") {
       if (method !== "GET") {
         sendJson(res, 405, { error: "method not allowed" }, { allow: "GET" });
         return;
       }
-      // 続きの位置: Last-Event-ID（再接続で自動付与）が先、無ければ ?after=
-      const parseId = (v: string | null | undefined): number | undefined =>
-        v !== null && v !== undefined && /^\d+$/.test(v) ? Number(v) : undefined;
+      // R35 M2: 案内を 1 つ送った後も stream を開いたままにする（閉じると古い client はつなぎ直し、1 秒ごとに案内を書き続ける）。
+      // 途切れた後のつなぎ直し（Last-Event-ID: 0 = 案内を受け取り済み）には案内を書き直さない。
       const lei = req.headers["last-event-id"];
-      const after = parseId(Array.isArray(lei) ? lei[0] : lei) ?? parseId(new URLSearchParams(query).get("after"));
+      const seen = (Array.isArray(lei) ? lei[0] : lei) === "0";
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.flushHeaders();
-      let ka: NodeJS.Timeout | null = null;
-      const unsub = core.subscribe(name, after, (ev) => {
-        if (res.writableEnded) return;
-        if (ev.type === "reset") res.write("event: reset\ndata: {}\n\n");
-        else if (ev.type === "chunk") res.write(`id: ${ev.id}\nevent: output\ndata: ${ev.data.toString("base64")}\n\n`);
-        else {
-          if (ka) clearInterval(ka);
-          res.end();
-        }
-      });
-      if (!unsub) {
-        res.end();
-        return;
-      }
-      ka = setInterval(() => {
+      if (!seen) res.write(`id: 0\nevent: output\ndata: ${Buffer.from(CONVERSATION_VIEW_NOTICE + "\r\n").toString("base64")}\n\n`);
+      const nka = setInterval(() => {
         if (!res.writableEnded) res.write(": ka\n\n");
       }, opts.keepAliveMs ?? SSE_KEEPALIVE_MS);
-      ka.unref();
-      res.once("close", () => {
-        unsub();
-        if (ka) clearInterval(ka);
-      });
+      nka.unref();
+      res.once("close", () => clearInterval(nka));
       return;
     }
     if (method !== "POST") {
       sendJson(res, 405, { error: "method not allowed" }, { allow: "POST" });
       return;
     }
-    let body: unknown;
-    try {
-      body = await readJson(req);
-    } catch (e) {
-      sendJson(res, e instanceof HttpError ? e.status : 400, { error: (e as Error).message }, e instanceof HttpError ? { connection: "close" } : {});
-      return;
-    }
-    const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-    if (kind === "input") {
-      if (typeof b.data !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(b.data)) {
-        sendJson(res, 400, { error: "data は base64 文字列" });
-        return;
-      }
-      const result = core.userInput(name, Buffer.from(b.data, "base64"));
-      if (result !== "ok") {
-        sendJson(res, 409, { error: result === "locked" ? INPUT_LOCKED_MESSAGE : "session が実行中でない" });
-        return;
-      }
-    } else {
-      const ok = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 1000;
-      if (!ok(b.cols) || !ok(b.rows)) {
-        sendJson(res, 400, { error: "cols / rows は 1〜1000 の整数" });
-        return;
-      }
-      if (!core.resize(name, b.cols, b.rows)) {
-        sendJson(res, 409, { error: "session が実行中でない" });
-        return;
-      }
-    }
-    res.writeHead(204);
-    res.end();
+    // input・resize: 本文は読み捨てて、web の route と同じ {ok:false, notice} を 200 で返す
+    req.resume();
+    sendJson(res, 200, { ok: false, notice: CONVERSATION_VIEW_NOTICE });
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {

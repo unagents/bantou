@@ -93,28 +93,6 @@ async function until(cond: () => boolean, what: string) {
   assert.fail(`待っても成り立たない: ${what}`);
 }
 
-test("subscription terminalOutput: SSE を張っては切る事を 50 回繰り返しても購読が残らず、後から積んだ出力で heap が伸びない", async () => {
-  const { core, active, port, close } = await boot();
-  try {
-    core.register("t");
-    const before = await heapBytes();
-    for (let i = 0; i < 50; i++) await openAndDrop(port, "t");
-    await until(() => active.core === 0, "切断で購読が外れる");
-    // 外れていなければ、50 の購読がそれぞれ 2000 × 4KB を base64 で積む（約 540MB）
-    const data = Buffer.alloc(4096, 0x61);
-    for (let i = 0; i < 2000; i++) {
-      core.push("t", data);
-      if (i % 100 === 0) await new Promise((r) => setImmediate(r));
-    }
-    assert.equal(active.core, 0);
-    const grown = (await heapBytes()) - before;
-    // core 自身が積む分（上限 CORE_QUEUE_MAX_BYTES）と余裕を許す
-    assert.ok(grown < CORE_QUEUE_MAX_BYTES + 48 * 1024 * 1024, `heap が ${(grown / 1024 / 1024).toFixed(1)}MB 伸びた`);
-  } finally {
-    close();
-  }
-});
-
 test("listen: 読み手の来ないまま上限（件数）を超えたら buffer を空にして購読を終える", async () => {
   let emit!: (v: number) => void;
   let released = 0;
@@ -160,55 +138,6 @@ test("listen: attach の中で同期で届いた分（積んである分の再�
   emit("y".repeat(10));
   assert.equal(released, 1);
   assert.deepEqual(await it.next(), { value: undefined, done: true });
-});
-
-test("subscription terminalOutput: 読まれないまま上限を超えたら購読を終え、after で続きから張り直せる", async () => {
-  const core = createCore();
-  core.register("t");
-  const services = { core } as unknown as GraphqlServices;
-  const ctx = { services } as unknown as GraphqlContext;
-  const sub = subscriptionResolvers.terminalOutput.subscribe;
-  type Ev = { type: string; id: number | null; data: string | null };
-  const it = (await sub(undefined, { session: "t" }, ctx))[Symbol.asyncIterator]() as AsyncIterator<Ev>;
-  assert.equal((await it.next()).value.type, "reset");
-  core.push("t", Buffer.from("first"));
-  const first = (await it.next()).value;
-  assert.equal(first.type, "output");
-  // 読まずに積む: 64KB の chunk（base64 で約 87K 文字）を上限を超えるまで
-  const chunk = Buffer.alloc(64 * 1024, 0x62);
-  const need = Math.ceil(TERMINAL_BUFFER_MAX_CHARS / Math.ceil((chunk.length * 4) / 3)) + 1;
-  for (let i = 0; i < need; i++) core.push("t", chunk);
-  assert.deepEqual(await it.next(), { value: undefined, done: true });
-  // 張り直し（client は最後に受けた id を after に付ける）: core に続きが残っていれば reset 無しで続きから、残っていなければ reset から
-  const again = (await sub(undefined, { session: "t", after: first.id }, ctx))[Symbol.asyncIterator]() as AsyncIterator<Ev>;
-  const head = (await again.next()).value;
-  if (head.type === "reset") {
-    assert.equal((await again.next()).value.type, "output");
-  } else {
-    assert.equal(head.type, "output");
-    assert.equal(head.id, first.id! + 1);
-  }
-  await again.return?.();
-});
-
-test("subscription terminalOutput: 細かい chunk が件数の上限（1 万）を超えて積まれても終えない（量の上限だけ）", async () => {
-  const core = createCore();
-  core.register("t");
-  const services = { core } as unknown as GraphqlServices;
-  const ctx = { services } as unknown as GraphqlContext;
-  const it = (await subscriptionResolvers.terminalOutput.subscribe(undefined, { session: "t" }, ctx))[Symbol.asyncIterator]() as AsyncIterator<{ type: string }>;
-  assert.equal((await it.next()).value.type, "reset");
-  // 1 byte の chunk を 2 万件（件数は LISTEN_MAX_ITEMS の 2 倍、量は上限よりずっと小さい）読まずに積む
-  for (let i = 0; i < 20_000; i++) core.push("t", Buffer.from("a"));
-  let outputs = 0;
-  for (let i = 0; i < 20_000; i++) {
-    const r = await it.next();
-    assert.equal(r.done, false, `${i} 件目で購読が終わった`);
-    assert.equal(r.value.type, "output");
-    outputs++;
-  }
-  assert.equal(outputs, 20_000);
-  await it.return?.();
 });
 
 test("graphql handler: handler の外へ投げられた error は error.status があればそれ、無ければ 500", async () => {

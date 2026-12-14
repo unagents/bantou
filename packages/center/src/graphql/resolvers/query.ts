@@ -1,4 +1,4 @@
-import { PROTOCOL_FEATURES } from "../../conversation-compat.js";
+import { CONVERSATION_VIEW_NOTICE, PROTOCOL_FEATURES } from "../../conversation-compat.js";
 import { GraphQLError } from "graphql";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
@@ -104,18 +104,12 @@ export const queryResolvers: Record<string, Resolver> = {
   rcStatus: (_p, _a, { services }) => services.supervisor.list(),
 
   // GET /sessions/<n>/output?after= の取り直し。購読は同期で続きを渡すので、集めてすぐ外す
-  terminalOutputSince: (_p, args, { services }) => {
-    const name = checkSessionName(String(args.session));
+  terminalOutputSince: (_p, args) => {
+    checkSessionName(String(args.session));
+    // E2-1: 続きは無い。まだ案内を受け取っていない時（after 無し）だけ案内の 1 行を 1 chunk で返す
     const after = typeof args.after === "number" ? args.after : undefined;
-    const chunks: { id: number; data: string }[] = [];
-    let reset = false;
-    const unsub = services.core.subscribe(name, after, (ev) => {
-      if (ev.type === "reset") reset = true;
-      else if (ev.type === "chunk") chunks.push({ id: ev.id, data: ev.data.toString("base64") });
-    });
-    if (!unsub) throw new GraphQLError("未定義の session");
-    unsub();
-    return { chunks, reset };
+    const data = Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64");
+    return { chunks: after === undefined ? [{ id: 0, data }] : [], reset: false };
   },
 
   // 常駐の center-app の socket の status だけ（外へ通信しない。socket の不調は canUpdate: false で返し、投げない）

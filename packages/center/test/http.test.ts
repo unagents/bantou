@@ -135,7 +135,7 @@ test("http: 重複スラッシュ・末尾スラッシュの path も /mcp・/mc
     }
     assert.equal((await fetch(`${base}//mcp`)).status, 401, "認証は // でも必要");
     assert.equal((await fetch(`${base}//mcp/session/`, { method: "POST" })).status, 401, "/mcp/session 側も // で照合される");
-    assert.equal((await fetch(`${base}//sessions//nope/output/`, { headers: AUTH })).status, 404);
+    assert.equal((await fetch(`${base}//sessions//nope/input/`, { method: "POST", headers: AUTH, body: "{}" })).status, 200);
     assert.equal((await fetch(`${base}/mcpx`)).status, 404, "別の path は通さない");
     assert.equal((await fetch(`${base}//`)).status, 404);
     assert.ok(lines.some((l) => l === "HTTP GET //mcp -> 401: unauthorized (from 127.0.0.1)"), "log には受けた path のまま残る");
@@ -532,114 +532,6 @@ async function readSse(res: Response, until: (evs: { id?: string; event?: string
   return evs;
 }
 const b64 = (s: string): string => Buffer.from(s).toString("base64");
-
-test("core SSE: 外向け token 必須。未知 session は 404。after 無しは reset の後に全部、live も流れる", async () => {
-  const { h, core, base } = await boot();
-  core.register("s1");
-  core.push("s1", Buffer.from("one"));
-  core.push("s1", Buffer.from("two"));
-  try {
-    assert.equal((await fetch(`${base}/sessions/s1/output`)).status, 401);
-    assert.equal((await fetch(`${base}/sessions/s1/output`, { headers: { authorization: "Bearer nope" } })).status, 401);
-    assert.equal((await fetch(`${base}/sessions/nope/output`, { headers: AUTH })).status, 404);
-    const res = await fetch(`${base}/sessions/s1/output`, { headers: AUTH });
-    assert.equal(res.status, 200);
-    assert.match(res.headers.get("content-type") ?? "", /text\/event-stream/);
-    setTimeout(() => core.push("s1", Buffer.from("live")), 50);
-    const evs = await readSse(res, (e) => e.length >= 4);
-    assert.deepEqual(evs.map((e) => e.event), ["reset", "output", "output", "output"]);
-    assert.deepEqual(evs.slice(1).map((e) => [e.id, e.data]), [["1", b64("one")], ["2", b64("two")], ["3", b64("live")]]);
-  } finally {
-    await h.close();
-  }
-});
-
-test("core SSE: Last-Event-ID / ?after で続きから。残っていなければ reset。header が query より優先", async () => {
-  const { h, core, base } = await boot();
-  core.register("s1");
-  for (const w of ["a", "b", "c"]) core.push("s1", Buffer.from(w));
-  try {
-    const get = (path: string, headers: Record<string, string> = {}) => fetch(`${base}${path}`, { headers: { ...AUTH, ...headers } });
-    let evs = await readSse(await get("/sessions/s1/output", { "last-event-id": "1" }), (e) => e.length >= 2);
-    assert.deepEqual(evs.map((e) => [e.event, e.id]), [["output", "2"], ["output", "3"]]);
-    evs = await readSse(await get("/sessions/s1/output?after=2"), (e) => e.length >= 1);
-    assert.deepEqual(evs.map((e) => [e.event, e.id]), [["output", "3"]]);
-    evs = await readSse(await get("/sessions/s1/output?after=1", { "last-event-id": "3" }), () => false, 300);
-    assert.deepEqual(evs, []); // 3 まで受け取り済み
-    evs = await readSse(await get("/sessions/s1/output?after=junk"), (e) => e.length >= 4);
-    assert.equal(evs[0].event, "reset");
-  } finally {
-    await h.close();
-  }
-});
-
-test("core SSE: 古すぎる after（キューから落ちた分）は reset + 残っている分。keep-alive コメントが流れる", async () => {
-  const { h, core, base } = await boot({ keepAliveMs: 40 });
-  // 上限 8 MiB の core とは別に、小さい上限の core を差し替える代わりに、実際に溢れさせる
-  core.register("s1");
-  const big = Buffer.alloc(3 * 1024 * 1024, 1);
-  for (let i = 0; i < 4; i++) core.push("s1", big); // 12 MiB 分 → id 1,2 は落ちる
-  try {
-    const evs = await readSse(await fetch(`${base}/sessions/s1/output?after=1`, { headers: AUTH }), (e) => e.some((x) => x.event === "comment:ka"));
-    assert.equal(evs[0].event, "reset");
-    assert.deepEqual(evs.filter((e) => e.event === "output").map((e) => e.id), ["3", "4"]);
-    assert.ok(evs.some((e) => e.event === "comment:ka"));
-  } finally {
-    await h.close();
-  }
-});
-
-test("core POST input: 停止中は 409 と理由の文で届けない。自動応答だけは通り、解けば届く", async () => {
-  const { h, core, base } = await boot();
-  core.register("s1");
-  const got: string[] = [];
-  core.attach("s1", { input: (d) => got.push(d.toString()), resize: () => {} });
-  const post = (data: string) =>
-    fetch(`${base}/sessions/s1/input`, { method: "POST", headers: { "content-type": "application/json", ...AUTH }, body: JSON.stringify({ data: b64(data) }) });
-  inputLocked.add("s1");
-  try {
-    const r = await post("hi\r");
-    assert.equal(r.status, 409);
-    assert.deepEqual(await r.json(), { error: "center が指示を送っています。エージェントが動き始めると入力できます" });
-    assert.deepEqual(got, []);
-    assert.equal((await post("\x1b[?62;22c")).status, 204);
-    assert.deepEqual(got, ["\x1b[?62;22c"]);
-    inputLocked.delete("s1");
-    assert.equal((await post("hi\r")).status, 204);
-    assert.deepEqual(got, ["\x1b[?62;22c", "hi\r"]);
-  } finally {
-    inputLocked.clear();
-    await h.close();
-  }
-});
-
-test("core POST: input は 204 / 実行中でなければ 409 / 未知 session 404 / 不正は 400。resize も同様", async () => {
-  const { h, core, base } = await boot();
-  core.register("s1");
-  const got: string[] = [];
-  const post = (path: string, body: unknown, headers: Record<string, string> = AUTH) =>
-    fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
-  try {
-    assert.equal((await post("/sessions/s1/input", { data: b64("x") })).status, 409);
-    assert.equal((await post("/sessions/s1/resize", { cols: 80, rows: 24 })).status, 409);
-    core.attach("s1", { input: (d) => got.push(`in:${d.toString()}`), resize: (c, r) => got.push(`rs:${c}x${r}`) });
-    assert.equal((await post("/sessions/s1/input", { data: b64("hi\r") })).status, 204);
-    assert.equal((await post("/sessions/s1/resize", { cols: 100, rows: 30 })).status, 204);
-    assert.equal((await post("/sessions/s1/resize", { cols: 90, rows: 20 })).status, 204);
-    assert.deepEqual(got, ["in:hi\r", "rs:100x30", "rs:90x20"]);
-    assert.deepEqual(core.size("s1"), { cols: 90, rows: 20 }); // 最後に送った側が勝つ
-    assert.equal((await post("/sessions/nope/input", { data: "" })).status, 404);
-    assert.equal((await post("/sessions/s1/input", { data: 5 })).status, 400);
-    assert.equal((await post("/sessions/s1/input", { data: "***" })).status, 400);
-    assert.equal((await post("/sessions/s1/resize", { cols: 0, rows: 5 })).status, 400);
-    assert.equal((await post("/sessions/s1/resize", { cols: "a", rows: 5 })).status, 400);
-    assert.equal((await post("/sessions/s1/input", { data: b64("x") }, {})).status, 401);
-    assert.equal((await fetch(`${base}/sessions/s1/input`, { headers: AUTH })).status, 405);
-    assert.equal((await fetch(`${base}/sessions/s1/output`, { method: "POST", headers: AUTH })).status, 405);
-  } finally {
-    await h.close();
-  }
-});
 
 // -- GET /events --
 
