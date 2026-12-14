@@ -1,0 +1,142 @@
+/**
+ * E1b: 会話の道で resume して起きる時、hub に前の会話が無ければ transcript から前の会話を読んで hub に入れる。
+ *
+ * - hub は memory だけ（disk に残さない。conversation-hub.ts）。center の再起動の後は印の有る session の hub も空なので、
+ *   「1 回だけ」は取らず、resume の度に hub が空なら取り込む（既に在れば二重に入れない）。
+ * - claude は jsonl（<CLAUDE_CONFIG_DIR>/projects/<cwd の記号を - にした名前>/<id>.jsonl）。codex は thread/resume の答えの turns。
+ * - 出すのは新しい側から hub の上限まで（event-log が古い側を捨て、droppedBefore が付く）。transcript は読むだけ。
+ */
+import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { ConversationHub } from "./conversation-hub.js";
+import { createCodexNormalizer } from "./codex-normalize.js";
+import { createNormalizer, isExternalUserLine, type NormalizedOutput } from "./normalize.js";
+import { classifyStreamLine } from "./types.js";
+
+/** 読む jsonl の上限（末尾からこれだけ）。hub の上限（2 MiB・2000 件）より十分大きい */
+export const TRANSCRIPT_MAX_READ_BYTES = 16 * 1024 * 1024;
+
+const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** hub にその session の event がまだ無いか */
+export function hubIsEmpty(hub: ConversationHub, session: string): boolean {
+  return hub.page(session, { latest: true }, 1).headSeq === 0;
+}
+
+/** claude の jsonl の場所。cwd の dir を先に見て、無ければ projects の下を id で探す。 */
+export function findClaudeTranscript(configDir: string, cwd: string, id: string): string | undefined {
+  if (!configDir || !id || /[\\/]/.test(id)) return undefined;
+  const root = join(configDir, ".claude", "projects");
+  const roots = [join(configDir, "projects"), root];
+  for (const r of roots) {
+    const direct = join(r, cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
+    if (existsSync(direct)) return direct;
+    try {
+      for (const d of readdirSync(r)) {
+        const p = join(r, d, `${id}.jsonl`);
+        if (existsSync(p)) return p;
+      }
+    } catch {
+      // 無ければ次
+    }
+  }
+  return undefined;
+}
+
+/** file の末尾（上限まで）を読む。上限で切れたら最初の欠けた行を捨てる。読むだけ。 */
+export function readTranscriptTail(path: string, maxBytes = TRANSCRIPT_MAX_READ_BYTES): string | undefined {
+  let fd: number | undefined;
+  try {
+    const size = statSync(path).size;
+    const start = Math.max(0, size - maxBytes);
+    fd = openSync(path, "r");
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    let text = buf.toString("utf8");
+    if (start > 0) {
+      const nl = text.indexOf("\n");
+      text = nl < 0 ? "" : text.slice(nl + 1);
+    }
+    return text;
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function userPromptText(content: unknown): string | undefined {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return undefined;
+  const parts = content.filter((b) => isRec(b) && b.type === "text" && typeof b.text === "string").map((b) => (b as { text: string }).text);
+  return parts.length ? parts.join("\n") : undefined;
+}
+
+/** claude の jsonl の本文 → 会話の event（古い → 新しい）。読めない行・会話でない行は飛ばす。 */
+export function claudeTranscriptOutputs(text: string, sessionId: string, now: () => number = Date.now): NormalizedOutput[] {
+  const normalizer = createNormalizer({ now, sessionId });
+  const out: NormalizedOutput[] = [];
+  for (const raw of text.split("\n")) {
+    if (!raw.trim()) continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (!isRec(value) || (value.type !== "user" && value.type !== "assistant") || !isRec(value.message)) continue;
+    if (value.isMeta === true) continue;
+    try {
+      if (value.type === "user") {
+        const c = classifyStreamLine(value);
+        if (c.kind !== "user") continue;
+        const content = value.message.content;
+        const tail = typeof value.parent_tool_use_id === "string" && value.parent_tool_use_id !== "";
+        // transcript の user は center の echo と区別が付かない（origin が無い）ので、文は全部ここで出す。tool_result は normalize に任せる
+        const t = userPromptText(content);
+        if (!tail && value.isSidechain !== true && t !== undefined && t.trim() !== "") {
+          out.push({ type: "event", event: { kind: "user_message", text: t, from: { kind: isExternalUserLine(value) ? "peer" : "user" }, queued: false, at: now(), sessionId } });
+        }
+        out.push(...normalizer.push(c).filter((o) => !(o.type === "event" && o.event.kind === "user_message")));
+      } else {
+        const c = classifyStreamLine(value);
+        if (c.kind === "assistant") out.push(...normalizer.push(c));
+      }
+    } catch {
+      // 1 行の失敗で全体を捨てない
+    }
+  }
+  return out.filter((o) => o.type === "event");
+}
+
+/** codex の thread の turns → 会話の event（古い → 新しい）。 */
+export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => number = Date.now): NormalizedOutput[] {
+  if (!Array.isArray(turns)) return [];
+  const n = createCodexNormalizer({ now, sessionId });
+  const out: NormalizedOutput[] = [];
+  for (const turn of turns) {
+    if (!isRec(turn)) continue;
+    for (const item of Array.isArray(turn.items) ? turn.items : []) {
+      if (!isRec(item)) continue;
+      try {
+        if (item.type === "userMessage") {
+          const parts = Array.isArray(item.content) ? item.content : [];
+          const t = parts.filter((p) => isRec(p) && p.type === "text" && typeof p.text === "string").map((p) => (p as { text: string }).text).join("\n");
+          if (t.trim() !== "") out.push({ type: "event", event: { kind: "user_message", text: t, from: { kind: "user" }, queued: false, at: now(), sessionId } });
+          continue;
+        }
+        out.push(...n.push({ method: "item/completed", params: { item } }));
+      } catch {
+        // 読めない item は飛ばす
+      }
+    }
+    if (isRec(turn) && typeof turn.status === "string" && turn.status !== "inProgress") out.push(...n.push({ method: "turn/completed", params: { turn } }));
+  }
+  return out.filter((o) => o.type === "event");
+}
+
+/** hub が空なら入れる。入れた件数（空でなければ 0）。 */
+export function importHistoryIfEmpty(hub: ConversationHub, session: string, outputs: NormalizedOutput[]): number {
+  if (outputs.length === 0 || !hubIsEmpty(hub, session)) return 0;
+  return hub.push(session, outputs).length;
+}

@@ -1,4 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
+import { claudeTranscriptOutputs, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, readTranscriptTail } from "./conversation/history-import.js";
 import type { NamedLaunch, NamedResolve } from "./remote-control.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
@@ -648,6 +649,19 @@ export function createSessionManager(opts: {
           if (o.prompt !== undefined) firstPending.delete(name);
           await stopConversation(name, "stop");
           const resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
+          // E1b: 会話の道で resume する時、hub に前の会話が無ければ transcript（claude の jsonl）から取り込む（codex は supervisor が thread/resume の turns から）
+          if (resumeId && agentOf(rec.agent) !== "codex" && hubIsEmpty(conv.hub, name)) {
+            try {
+              const sp = t.conversationLaunch ? await t.conversationLaunch(name).catch(() => undefined) : undefined;
+              const env = sp && sp.ok ? { ...sp.env, ...opts.conversation?.env } : { ...process.env, ...config.remoteControl.env, ...opts.conversation?.env };
+              const file = findClaudeTranscript(env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", sp && sp.ok ? sp.cwd : rec.path, resumeId);
+              const text = file ? readTranscriptTail(file) : undefined;
+              const n = text ? importHistoryIfEmpty(conv.hub, name, claudeTranscriptOutputs(text, resumeId)) : 0;
+              if (n > 0) log(`前の会話を transcript から取り込んだ: ${name} ${n} 件`);
+            } catch (e) {
+              log(`前の会話の取り込みに失敗（会話は新しく始まる）: ${name} ${(e as Error).message}`);
+            }
+          }
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
           if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {

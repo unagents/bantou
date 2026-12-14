@@ -22,6 +22,7 @@ import {
 import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./codex-app-server-types.js";
 import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type CodexNormalizer } from "./codex-normalize.js";
 import type { ControlResult } from "./control-channel.js";
+import { codexTurnsOutputs, importHistoryIfEmpty } from "./history-import.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import type { BufferBudget } from "./buffer-budget.js";
 import type { NormalizedOutput } from "./normalize.js";
@@ -245,6 +246,14 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
     const t = resume ? await d.threadResume({ ...params, threadId: resume }) : await d.threadStart(params);
     if (!t.ok) return { ok: false, reason: "initialize", message: t.error?.message ?? t.kind };
     rememberSessionId(t.result.thread?.id);
+    // E1b: resume で hub に前の会話が無ければ、thread/resume の答えの turns から取り込む
+    if (resume) {
+      try {
+        importHistoryIfEmpty(o.hub, o.session, codexTurnsOutputs((t.result.thread as { turns?: unknown } | undefined)?.turns, sessionId ?? resume, now));
+      } catch (e) {
+        log(`codex の前の会話の取り込みに失敗: ${o.session} ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     return { ok: true };
   };
 
