@@ -11,7 +11,7 @@ import { buildClaudeWrapperLaunch, buildRcArgs, redactSessionArgs } from "./laun
 import { reapOrphans } from "./reap.js";
 import { claudeConfigDir } from "./context-usage.js";
 import { resolveClaude } from "./path.js";
-import { createClaudeProjectScreen, createClaudeScreen } from "./screen.js";
+import { createClaudeScreen } from "./screen.js";
 import { PROMPT_POLL_MS, PROMPT_POLL_SLOW_MS, promptWritten, snapshotTranscripts, transcriptDir, watchPromptSent, type PromptWatch } from "./transcript.js";
 import type { ReferencePlugins } from "./reference-plugins.js";
 import type { AgentCapabilities, AgentHost, AgentSignals, InteractiveAgentAdapter, LaunchInput, LaunchPlan, SignalSource } from "../types.js";
@@ -129,8 +129,6 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
     },
 
     reapOrphans: (session, log) => reapOrphans(session, { log }),
-
-    createProjectScreen: (opts) => createClaudeProjectScreen(opts),
 
     createSignals(_host: AgentHost, opts): AgentSignals {
       const screen = createClaudeScreen({ autoConsent: opts?.autoConsent === true });

@@ -328,8 +328,6 @@ export interface InteractiveAgentAdapter {
    * 動きは変えずに部品の別の起動の形として持つ（claude の `claude remote-control`）。
    */
   buildProjectLaunch?(input: { name: string; cwd: string; permissionMode: string; spawn?: string; capacity?: number; resume: boolean; configEnv?: Record<string, string> }, exe: { path: string }, baseEnv: NodeJS.ProcessEnv): LaunchPlan;
-  /** 従来の形の画面の読み手。 */
-  createProjectScreen?(opts: { autoConsent: boolean }): ScreenReader;
 
   /** 前の center が残した同じ session の孤児 process を止める（持たない部品は省く）。start の前に呼ぶ。 */
   reapOrphans?(session: string, log: (msg: string) => void): Promise<unknown>;

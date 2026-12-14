@@ -88,7 +88,6 @@ export type { ResolvedClaude } from "./claude/path.js";
 export { resolveClaude, defaultClaudeExecutable } from "./claude/path.js";
 export type { ReferencePlugins } from "./claude/reference-plugins.js";
 export { createReferencePlugins, REFERENCE_PLUGINS_DIR } from "./claude/reference-plugins.js";
-export { submitFirstInput } from "./claude/first-input.js";
 export { createClaudeUsageSource } from "./claude/context-usage.js";
 export { eventsFromHook } from "./claude/hook-events.js";
 
