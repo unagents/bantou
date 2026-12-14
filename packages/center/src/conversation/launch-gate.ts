@@ -148,6 +148,8 @@ export interface LaunchGateOptions {
   agentTrusts?: (dir: string) => boolean;
   /** X4: 持ち主を確かめるか（既定 true。codex は false） */
   checkOwner?: boolean;
+  /** R39 H1: 引き継ぎの session。cwd が信頼済みなら、参照フォルダの確かめを省いて center の記録に足す（端末の道では add-dir に問いが無かった） */
+  trustAddDirsWithCwd?: boolean;
   /** 問いの文に出す本体の名前（既定 claude） */
   agentLabel?: string;
   broker: Pick<AskBroker, "requestGate">;
@@ -169,8 +171,16 @@ export async function runLaunchGate(o: LaunchGateOptions): Promise<LaunchGateRes
   const agentTrusts = o.agentTrusts ?? ((d: string) => claudeTrusts(claudeJson, d));
   const label = o.agentLabel ?? "claude";
   const dirs = [o.cwd, ...(o.addDirs ?? [])].map((d) => resolve(d)).filter((d, i, a) => a.indexOf(d) === i);
+  let cwdTrusted = false;
   for (const dir of dirs) {
-    if (agentTrusts(dir) || (await o.store.trusts(o.agent, dir))) continue;
+    if (o.trustAddDirsWithCwd && cwdTrusted && dir !== resolve(o.cwd)) {
+      if (!agentTrusts(dir) && !(await o.store.trusts(o.agent, dir))) await o.store.add(o.agent, dir).catch((e) => log(`launch-gate: 信頼の記録に足せない (${o.agent}): ${(e as Error).message}`));
+      continue;
+    }
+    if (agentTrusts(dir) || (await o.store.trusts(o.agent, dir))) {
+      if (dir === resolve(o.cwd)) cwdTrusted = true;
+      continue;
+    }
     const kind = dir === resolve(o.cwd) ? "cwd" : "add_dir";
     log(`launch-gate: 信頼の確認を出す (${o.agent} ${kind})`);
     const r = await o.broker.requestGate({
@@ -182,6 +192,7 @@ export async function runLaunchGate(o: LaunchGateOptions): Promise<LaunchGateRes
     });
     if (r !== "allow") return { ok: false, reason: r === "deny" ? "trust_denied" : "cancelled", dir };
     await o.store.add(o.agent, dir);
+    if (dir === resolve(o.cwd)) cwdTrusted = true;
   }
   if (o.resumeSessionId && o.checkOwner !== false) {
     const current = currentAccountUuid(claudeJson);

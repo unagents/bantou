@@ -409,7 +409,7 @@ export function createSessionManager(opts: {
       log(`session 起床失敗（関門・起動の失敗。眠ったままに戻した）: ${name}`);
     });
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
-  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string): Promise<void> => {
+  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
     const backToSleepOnFail = plainWakes.delete(rec.name);
@@ -455,6 +455,7 @@ export function createSessionManager(opts: {
             ...(trusted ? { agentTrusts: (d: string) => codexTrusts(trusted, d), checkOwner: false, agentLabel: "codex" } : {}),
             configDir: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "",
             cwd,
+            ...(migratedLaunch ? { trustAddDirsWithCwd: true } : {}),
             addDirs: composeAddDirs(common, rec.settings),
             ...(resumeSessionId ? { resumeSessionId } : {}),
             store: trust,
@@ -614,6 +615,7 @@ export function createSessionManager(opts: {
    * TUI の supervisor の入口（H1・M2）。会話の session では TUI の claude を起こさず、stream の supervisor を止める・起こす。
    * rename・restartFresh・setModel(restart)・setSessionAgent・start・wake・restore は全部ここを通る。印の無い session は今のまま TUI へ渡す。
    */
+  const migStats = { n: 0, fresh: 0, err: 0 };
   const supervisor: typeof tui = new Proxy(tui, {
     get(t, k) {
       if (k === "start") {
@@ -625,8 +627,18 @@ export function createSessionManager(opts: {
             const st0 = t.status(name).state;
             const termLive = st0 === "starting" || st0 === "connected";
             if (!conv || !r0 || config.conversationView !== true || termLive || !(isDefaultAgent(r0.agent) || agentOf(r0.agent) === "codex")) return t.start(name, o);
+            // R39 M1: 起動の spec を先に組んで確かめる。組めなければ印を付けず、今の道（端末）へ渡す
+            if (t.conversationLaunch) {
+              const sp = await t.conversationLaunch(name).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
+              if (!sp.ok) {
+                log(`会話の起動を組めないので、印を付けず今の道で起こす: ${name} ${sp.error}`);
+                return t.start(name, o);
+              }
+              tui.conversationRevoke?.(name);
+            }
             r0.conversation = true;
             migrated = true;
+            migStats.n++;
             await persist().catch((e) => log(`会話の印を保存できない: ${name} ${(e as Error).message}`));
             log(`session を会話の道へ引き継ぐ: ${name}`);
           }
@@ -642,16 +654,21 @@ export function createSessionManager(opts: {
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: wasSleeping ? "wake" : "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }
           if (migrated && o.resume === true && !resumeId) log(`引き継ぐ会話の id が無い。新しい会話で起こす: ${name}`);
-          await startConversation(rec, resumeId, o.prompt);
+          await startConversation(rec, resumeId, o.prompt, migrated);
           let failed = convFailure(name);
-          if (migrated && resumeId && failed !== undefined) {
+          if (migrated && resumeId && failed !== undefined && /^起動失敗: initialize/.test(failed)) {
             // E1: 引き継げなかった（resume が失敗）。新しい会話で起こし直す
             log(`会話の引き継ぎに失敗。新しい会話で起こす: ${name} ${failed}`);
             await stopConversation(name, "stop");
             delete rec.conversationId;
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "resession", at: Date.now(), sessionId: "" } } as NormalizedOutput);
-            await startConversation(rec, undefined, o.prompt);
+            await startConversation(rec, undefined, o.prompt, migrated);
             failed = convFailure(name);
+            migStats.fresh++;
+          }
+          if (migrated && failed !== undefined) {
+            migStats.err++;
+            log(`会話の道への引き継ぎで起動に失敗（会話の id は残す）: ${name} ${failed}`);
           }
           // B13: 会話の起動の失敗（組めない・supervisor の start が ok:false・failed）は state=error で返す（wake が TUI と同じく眠りに戻す）
           return failed !== undefined ? { ...t.status(name), state: "error", lastError: failed } : t.status(name);
@@ -1290,6 +1307,9 @@ export function createSessionManager(opts: {
       const mem = await migrateLegacyMemory(rawCommon, list);
       rawCommon = mem.raw;
       const migrated = mem.changed;
+      migStats.n = 0;
+      migStats.fresh = 0;
+      migStats.err = 0;
       if (opts.centerStore) {
         common = readCenterSettings(rawCommon);
         if (Object.keys(common).length) log(`center 共通の設定を読んだ (項目: ${Object.keys(common).join(",")})`);
@@ -1355,6 +1375,7 @@ export function createSessionManager(opts: {
           }
         }
       }
+      if (migStats.n > 0) log(`会話の道へ移した ${migStats.n} 件（新しい会話 ${migStats.fresh} 件・error ${migStats.err} 件）`);
       if (migrated) await persist();
       for (const name of rewake) void manager.wake(name).catch((e) => log(`引継ぎを渡せていない session を起こし直せない（眠ったまま）: ${name} ${e instanceof Error ? e.message : String(e)}`));
     },

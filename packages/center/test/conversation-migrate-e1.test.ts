@@ -36,7 +36,7 @@ const until = async (f: () => boolean, ms = 8000) => {
   }
 };
 
-function fakeTui(live: Set<string>) {
+function fakeTui(live: Set<string>, launchFail?: string) {
   const map = new Map<string, RcStatus>();
   const calls: string[] = [];
   const mk = (p: ProjectConfig): RcStatus =>
@@ -50,12 +50,13 @@ function fakeTui(live: Set<string>) {
     status: st,
     list: () => [...map.keys()].map(st),
   } as Record<string | symbol, unknown>;
+  if (launchFail !== undefined) base.conversationLaunch = async () => ({ ok: false, error: launchFail });
   const sup = new Proxy(base, { get: (t, k) => (k in t ? t[k] : k === "then" || k === "conversationLaunch" ? undefined : () => {}) }) as unknown as RemoteControlSupervisor;
   return { sup, calls };
 }
 
 let n = 0;
-async function rig(records: Partial<SavedSession>[], opt: { view?: boolean; live?: string[] } = {}) {
+async function rig(records: Partial<SavedSession>[], opt: { view?: boolean; live?: string[]; launchFail?: string } = {}) {
   const dir = join(ROOT, `r${++n}`);
   mkdirSync(dir, { recursive: true });
   const full = records.map((r) => ({ path: join(dir, "ws", r.name!), permissionMode: "auto", createdAt: "2026-12-01T00:00:00Z", ...r })) as SavedSession[];
@@ -64,7 +65,7 @@ async function rig(records: Partial<SavedSession>[], opt: { view?: boolean; live
   writeFileSync(join(dir, "sessions.json"), JSON.stringify(cl));
   writeFileSync(join(dir, "agent-sessions.json"), JSON.stringify(cx));
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: opt.view ?? true }, join(dir, "c.json"));
-  const tui = fakeTui(new Set(opt.live ?? []));
+  const tui = fakeTui(new Set(opt.live ?? []), opt.launchFail);
   const logs: string[] = [];
   const mgr = createSessionManager({
     config,
@@ -145,4 +146,26 @@ test("E1 動いている端末の session は止めず・印も付けない", as
   assert.equal(r.tui.calls.some((c) => c.startsWith("stop:")), false);
   assert.equal(r.saved("c5")?.conversation, undefined);
   assert.equal(r.sup("c5"), undefined);
+});
+
+test("R39 M1: spec が組めない移る session は印を付けず、会話の id も残す", async () => {
+  const r = await rig([{ name: "m1", conversationId: "cl-keep" }], { launchFail: "boom" });
+  await r.mgr.restore();
+  assert.equal(r.saved("m1")?.conversation, undefined);
+  assert.equal(r.saved("m1")?.conversationId, "cl-keep");
+});
+
+test("R39 H2: 印の在る session の spec 失敗では会話の id を消さず、error の理由が出る", async () => {
+  const r = await rig([{ name: "m2", conversationId: "cl-keep", conversation: true }], { launchFail: "boom" });
+  await r.mgr.restore();
+  assert.equal(r.saved("m2")?.conversationId, "cl-keep");
+  assert.ok(r.logs.some((l) => l.includes("会話の起動を組めない") && l.includes("m2")));
+});
+
+test("R39 L1・L2: 名前つきの claude 系（agentId つき）も移り、restore の終わりにまとめの log が出る", async () => {
+  const r = await rig([{ name: "n1", agentId: "claude", conversationId: "cl-n" }, { name: "n2" }]);
+  await r.mgr.restore();
+  await until(() => r.sup("n1")?.state === "ready");
+  assert.equal(r.saved("n1")?.conversation, true);
+  assert.ok(r.logs.some((l) => l.includes("会話の道へ移した 2 件（新しい会話 0 件・error 0 件）")));
 });

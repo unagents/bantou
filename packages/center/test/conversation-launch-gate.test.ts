@@ -167,3 +167,28 @@ test("持ち主違いの resume で問う（偽の jsonl）。同じ持ち主・
   assert.deepEqual(await runLaunchGate({ agent: "default", configDir: t.config, cwd: t.work, resumeSessionId: "sid-1", store: t.store, broker: t.broker }), { ok: true });
   assert.equal(t.broker.pending().length, 0);
 });
+
+test("R39 H1: 引き継ぎ（trustAddDirsWithCwd）は cwd が信頼済みなら add-dir を問わずに記録へ足す。新しい session は今まで通り問う", async () => {
+  const t = setup({ projects: { [join(ROOT, "x")]: {} } });
+  writeFileSync(join(t.config, ".claude.json"), JSON.stringify({ projects: { [t.work]: { hasTrustDialogAccepted: true } } }));
+  const r = await runLaunchGate({ agent: "claude", configDir: t.config, cwd: t.work, addDirs: [t.extra], store: t.store, broker: t.broker, trustAddDirsWithCwd: true });
+  assert.deepEqual(r, { ok: true });
+  assert.equal(t.broker.pending().length, 0);
+  assert.equal(await t.store.trusts("claude", t.extra), true);
+  const t2 = setup();
+  writeFileSync(join(t2.config, ".claude.json"), JSON.stringify({ projects: { [t2.work]: { hasTrustDialogAccepted: true } } }));
+  const p = runLaunchGate({ agent: "claude", configDir: t2.config, cwd: t2.work, addDirs: [t2.extra], store: t2.store, broker: t2.broker });
+  const ask = await nextAsk(t2.broker);
+  assert.equal((ask.input as { kind?: string }).kind, "add_dir");
+  t2.broker.cancelAll();
+  await p.catch(() => {});
+});
+
+test("R39 H1: cwd が未信頼なら、引き継ぎでも問う", async () => {
+  const t = setup();
+  const p = runLaunchGate({ agent: "claude", configDir: t.config, cwd: t.work, addDirs: [t.extra], store: t.store, broker: t.broker, trustAddDirsWithCwd: true });
+  const ask = await nextAsk(t.broker);
+  assert.equal((ask.input as { kind?: string }).kind, "cwd");
+  t.broker.cancelAll();
+  await p.catch(() => {});
+});
