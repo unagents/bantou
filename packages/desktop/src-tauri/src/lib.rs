@@ -67,7 +67,6 @@ pub fn run() {
         .manage(os_events::OsEvents::default())
         .manage(center::Center::default())
         .manage(center_graphql::GraphqlFetches::default())
-        .manage(terminal::Terminals::default())
         .invoke_handler(tauri::generate_handler![
             workspace::pick_directory,
             center::center_get_settings,

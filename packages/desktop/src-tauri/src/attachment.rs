@@ -1,24 +1,23 @@
 //! Image attachments for a center session (master-cap): the image bytes go to the center host
-//! (`POST /sessions/<name>/attachments`), then the saved absolute path is typed into the session's
-//! pty (` <path> `, no Enter). The webview never talks to the center: it only hands over bytes
-//! (clipboard), dropped paths, or asks for the file dialog; the upload and the pty input happen here.
+//! (`POST /sessions/<name>/attachments`); the saved files come back as the conversation's attachments (`attached`) and
+//! nothing is typed into a pty (the terminal path is gone). The webview never talks to the center: it only hands over
+//! dropped paths, or asks for the file dialog; the upload happens here.
 //!
 //! The center URL / token are the ones of the MCP target (same as `terminal.rs`).
 
 use crate::error::{CmdResult, CommandError};
-use crate::terminal::{clip_body, post, session_url, Terminals};
+use crate::terminal::{clip_body, http, session_url};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tauri::Manager;
 
 /// One image at most 20 MB (the center refuses more).
 pub const MAX_BYTES: usize = 20 * 1024 * 1024;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const TYPES_HINT: &str = "png / jpeg / gif / webp のみ";
 
-/// What the webview shows: the saved paths (typed into the pty of a terminal session), and one short line per refusal.
+/// What the webview shows: the saved paths , and one short line per refusal.
 /// `attached` is the same images as the conversation's attachments (id = the saved file name, B14): a conversation
 /// session sends them with the next message instead of typing the paths.
 #[derive(Debug, Default, Serialize, PartialEq)]
@@ -40,11 +39,6 @@ pub struct Attached {
 /// The attachment id of a saved path: its file name (B14).
 pub fn attachment_id(path: &str) -> String {
     file_name(Path::new(path))
-}
-
-/// The text to type into the pty after saving: none for a conversation session (its attachments go with the next message).
-pub fn pty_text(out: &AttachOutcome, conversation: bool) -> Option<String> {
-    (!conversation && !out.saved.is_empty()).then(|| input_text(&out.saved))
 }
 
 /// The center's answer to a saved image.
@@ -84,11 +78,6 @@ pub fn check_size(len: u64) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-/// The text typed into the pty: every path with one space before and after, joined by spaces.
-pub fn input_text(paths: &[String]) -> String {
-    format!(" {} ", paths.join(" "))
 }
 
 /// Where the images come from.
@@ -158,10 +147,10 @@ pub async fn upload(
     serde_json::from_str(&text).map_err(|e| format!("center の応答が読めない: {e}"))
 }
 
-async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>, conversation: bool) -> CmdResult<AttachOutcome> {
+async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>) -> CmdResult<AttachOutcome> {
     let t = crate::center_mcp::target(app)?;
     let url = session_url(&t.url, session, "attachments").map_err(CommandError::Other)?;
-    let client = app.state::<Terminals>().client();
+    let client = http();
     let mut out = AttachOutcome::default();
     for src in sources {
         let (name, data, kind) = match load(src) {
@@ -184,37 +173,20 @@ async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>, conver
             }
         }
     }
-    if let Some(text) = pty_text(&out, conversation) {
-        if let Err(e) = post(app, session, "input", json!({ "data": b64(text.as_bytes()) })).await {
-            log::warn!("attachment [{session}]: paths saved but typing them failed: {e}");
-            out.errors.push(format!("path は保存したが入力に書けなかった: {e}"));
-        }
-    }
     Ok(out)
-}
-
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for c in bytes.chunks(3) {
-        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
-        s.push(T[(n >> 18) as usize & 63] as char);
-        s.push(T[(n >> 12) as usize & 63] as char);
-        s.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        s.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    s
 }
 
 /// Dropped files (paths from the Tauri drag-drop event).
 #[tauri::command]
 pub async fn session_attach_paths(app: tauri::AppHandle, session: String, paths: Vec<String>, conversation: Option<bool>) -> CmdResult<AttachOutcome> {
-    run(&app, &session, paths.into_iter().map(|p| Source::File(PathBuf::from(p))).collect(), conversation.unwrap_or(false)).await
+    let _ = conversation; // kept so an older webview that still sends it works
+    run(&app, &session, paths.into_iter().map(|p| Source::File(PathBuf::from(p))).collect()).await
 }
 
 /// The file dialog (several files); cancel = nothing happens.
 #[tauri::command]
 pub async fn session_attach_pick(app: tauri::AppHandle, session: String, conversation: Option<bool>) -> CmdResult<AttachOutcome> {
+    let _ = conversation; // kept so an older webview that still sends it works
     let picked = rfd::AsyncFileDialog::new()
         .add_filter("画像", &["png", "jpg", "jpeg", "gif", "webp"])
         .pick_files()
@@ -223,7 +195,7 @@ pub async fn session_attach_pick(app: tauri::AppHandle, session: String, convers
     if picked.is_empty() {
         return Ok(AttachOutcome::default());
     }
-    run(&app, &session, picked.into_iter().map(|f| Source::File(f.path().to_path_buf())).collect(), conversation.unwrap_or(false)).await
+    run(&app, &session, picked.into_iter().map(|f| Source::File(f.path().to_path_buf())).collect()).await
 }
 
 #[cfg(test)]
@@ -256,34 +228,15 @@ mod tests {
     }
 
     #[test]
-    fn input_text_has_one_space_before_and_after_and_no_enter() {
-        assert_eq!(input_text(&["/a/1.png".into()]), " /a/1.png ");
-        assert_eq!(input_text(&["/a/1.png".into(), "/a/2.jpg".into()]), " /a/1.png /a/2.jpg ");
-        assert!(!input_text(&["/a".into()]).contains('\r') && !input_text(&["/a".into()]).contains('\n'));
-    }
-
-    #[test]
-    fn conversation_session_types_nothing_and_returns_the_attachment_ids() {
+    fn the_outcome_carries_the_attachment_ids() {
         let out = AttachOutcome {
             saved: vec!["/c/att/abc123.png".into()],
             errors: vec![],
             attached: vec![Attached { id: attachment_id("/c/att/abc123.png"), name: "shot.png".into(), kind: "image/png".into() }],
         };
         assert_eq!(out.attached[0].id, "abc123.png");
-        assert_eq!(pty_text(&out, true), None);
-        assert_eq!(pty_text(&out, false).as_deref(), Some(" /c/att/abc123.png "));
-        assert_eq!(pty_text(&AttachOutcome::default(), false), None);
         let v = serde_json::to_value(&out).unwrap();
         assert_eq!(v["attached"][0], json!({ "id": "abc123.png", "name": "shot.png", "type": "image/png" }));
-    }
-
-    #[test]
-    fn base64_matches_the_standard_alphabet() {
-        assert_eq!(b64(b""), "");
-        assert_eq!(b64(b"f"), "Zg==");
-        assert_eq!(b64(b"fo"), "Zm8=");
-        assert_eq!(b64(b"foo"), "Zm9v");
-        assert_eq!(b64(" /a b ".as_bytes()), "IC9hIGIg");
     }
 
     #[test]
@@ -364,7 +317,7 @@ mod tests {
     async fn upload_posts_the_bytes_with_type_and_token_and_parses_the_answer() {
         let (base, got) = serve("201 Created", r#"{"path":"/ws/m/attachments/x.png","bytes":11,"type":"image/png"}"#.to_string());
         let url = session_url(&format!("{base}/mcp"), "m", "attachments").unwrap();
-        let saved = upload(&crate::terminal::http(), url, Some("tok"), PNG.to_vec(), "image/png").await.unwrap();
+        let saved = upload(&http(), url, Some("tok"), PNG.to_vec(), "image/png").await.unwrap();
         assert_eq!(saved, Saved { path: "/ws/m/attachments/x.png".into(), bytes: 11, kind: "image/png".into() });
         let req = got.lock().unwrap().clone();
         let head = String::from_utf8_lossy(&req).to_lowercase();
@@ -378,7 +331,7 @@ mod tests {
     async fn upload_reports_the_center_refusal_reason() {
         let (base, _) = serve("415 Unsupported Media Type", r#"{"error":"未対応の型: image/svg+xml"}"#.to_string());
         let url = session_url(&format!("{base}/mcp"), "m", "attachments").unwrap();
-        let e = upload(&crate::terminal::http(), url, None, PNG.to_vec(), "image/png").await.unwrap_err();
+        let e = upload(&http(), url, None, PNG.to_vec(), "image/png").await.unwrap_err();
         assert!(e.contains("415") && e.contains("未対応の型"), "{e}");
     }
 }
