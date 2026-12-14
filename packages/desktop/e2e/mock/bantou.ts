@@ -43,6 +43,8 @@ export interface Seed {
   sessionChanges?: Record<string, SessionChangesReply>;
   /** A center older than `SessionChange.status` (it has `title`): a query asking for status fails GraphQL validation as a whole. */
   centerWithoutChangeStatus?: boolean;
+  /** UI8: the center has no `protocolFeatures` (a version before C3). */
+  protocolFeaturesUnsupported?: boolean;
   /** Merged into the mocked center settings. */
   center?: Partial<CenterSettings>;
   /** When set, `plugin:updater|check` reports this release as available. */
@@ -270,6 +272,8 @@ export class MockBantou {
   refusedInputs: string[] = [];
   /** The center has no approval ledger (a version before it): the documents fail GraphQL validation. */
   approvalsUnsupported = false;
+  /** UI8: the center has no `protocolFeatures` (a version before C3): the document fails GraphQL validation. */
+  protocolFeaturesUnsupported = false;
   /** The center does not say the kind of the caller's key (`centerInfo.clientKind`, a version before it). */
   clientKindUnsupported = false;
   /** `approvalsChanged` was subscribed to while `approvalsUnsupported` / refused: how many times a stream was opened. */
@@ -297,6 +301,7 @@ export class MockBantou {
     this.centerWithoutRequestDetail = seed.centerWithoutRequestDetail ?? false;
     this.centerWithoutChangeTitle = seed.centerWithoutChangeTitle ?? false;
     this.centerWithoutChangeStatus = seed.centerWithoutChangeStatus ?? false;
+    this.protocolFeaturesUnsupported = seed.protocolFeaturesUnsupported ?? false;
     if (seed.center) Object.assign(this.center, seed.center);
     for (const name of seed.sessions ?? []) {
       const e = this.centerEntry(name, "connected", "https://claude.ai/code/session_" + name);
@@ -1005,6 +1010,10 @@ export class MockBantou {
         if (size > 20 * 1024 * 1024) throw new Error("20MB を超えている（1 枚 20MB まで）");
         const ext = String(v.type).replace(/^image\//, "").replace("jpeg", "jpg");
         return { attachToSession: { path: `/ws/${session}/attachments/20261104-024500-${String(++this.attachSeq).padStart(2, "0")}.${ext}`, bytes: size } };
+      }
+      case "CenterFeatures": {
+        if (this.protocolFeaturesUnsupported) throw new MockGqlError('Cannot query field "protocolFeatures" on type "CenterVersion".', "GRAPHQL_VALIDATION_FAILED");
+        return { centerVersion: { protocolFeatures: ["conversation-v1"] } };
       }
       case "ApprovalClientKind": {
         if (this.clientKindUnsupported) throw new MockGqlError('Cannot query field "clientKind" on type "CenterInfo".', "GRAPHQL_VALIDATION_FAILED");

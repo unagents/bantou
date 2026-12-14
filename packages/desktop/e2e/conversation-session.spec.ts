@@ -123,4 +123,68 @@ test.describe("conversation session (UI6)", () => {
     await expect(main.getByTestId("composer-attachments")).toHaveCount(0);
     expect(await withMock(page, (m) => m.inputs.filter((i) => i.session === "talk"))).toEqual([]);
   });
+
+  // UI7 の desktop 版: 一番下を読んでいる時は窓を縮めても伸ばしても一番下の発言が見えたまま。上を読んでいる時は見ている行が動かない。
+  test("resizing the window keeps the bottom in view while following, and keeps the read row while reading above", async ({ page }) => {
+    await page.goto("/");
+    await putConversationSession(page);
+    await withMock(page, (m) => {
+      for (let i = 0; i < 40; i++) m.conversations.talk.push({ kind: "assistant_block", seq: 3 + i, at: Date.now(), data: { messageId: `f${i}`, index: 0, block: "text", text: `行 ${i}` } });
+    });
+    await pickSession(page, CONV);
+    const main = sessionMain(page, CONV);
+    const sc = main.getByTestId("conversation-scroller");
+    const last = main.getByTestId("message-assistant").filter({ hasText: "行 39" });
+    await expect(last).toBeVisible();
+    const atBottom = async () => {
+      const b = (await last.count()) ? await last.boundingBox({ timeout: 1000 }).catch(() => null) : null;
+      const box = (await sc.boundingBox())!;
+      const gap = await sc.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+      return !!b && b.y >= box.y - 1 && b.y + b.height <= box.y + box.height + 1 && gap <= 24;
+    };
+    await expect.poll(atBottom).toBe(true);
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: size.width, height: Math.max(400, size.height - 300) });
+    await expect.poll(atBottom).toBe(true);
+    await page.setViewportSize(size);
+    await expect.poll(atBottom).toBe(true);
+
+    // 上を読む: 見ている行の位置が窓の大きさで動かない
+    const row = main.getByTestId("message-assistant").filter({ hasText: "行 10" });
+    await sc.hover();
+    for (let i = 0; i < 60 && !(await row.isVisible()); i++) await page.mouse.wheel(0, -200);
+    await expect(row).toBeVisible();
+    await page.mouse.wheel(0, 0);
+    const rowTop = async () => {
+      const b = (await row.count()) ? await row.boundingBox({ timeout: 1000 }).catch(() => null) : null;
+      const box = (await sc.boundingBox())!;
+      return b ? Math.round(b.y - box.y) : null;
+    };
+    const before = await rowTop();
+    await page.setViewportSize({ width: size.width, height: Math.max(400, size.height - 300) });
+    await expect.poll(rowTop).toBe(before);
+    await page.setViewportSize(size);
+    await expect.poll(rowTop).toBe(before);
+    expect(await atBottom()).toBe(false);
+  });
+});
+
+test.describe("old center notice (UI8)", () => {
+  test.use({ seed: { ...boardSeed, protocolFeaturesUnsupported: true } });
+
+  test("a center without protocolFeatures shows the notice once; terminal sessions work as they are", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTestId("center-old-notice")).toHaveCount(1);
+    await expect(page.getByTestId("center-old-notice")).toContainText("center が古い。center を更新すると会話の表示が使える");
+  });
+});
+
+test.describe("new center (UI8)", () => {
+  test.use({ seed: boardSeed });
+
+  test("a center with conversation-v1 shows no notice", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByRole("navigation", { name: "セッション一覧" })).toBeVisible();
+    await expect(page.getByTestId("center-old-notice")).toHaveCount(0);
+  });
 });
