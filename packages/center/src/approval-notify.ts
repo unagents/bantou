@@ -4,6 +4,7 @@
  * 知らせは既存の流儀（完了の通知と同じ messenger の message（pull）。ServerLink.notifyPeer）。文面は承認ではない
  * （承認として扱うのは approval_get の戻り値だけ）ので、状態（approved など）を書かず、id と approval_get を呼ぶ事だけを書く。
  * 知らせ直し: ack の無い承認済みの件・知らせ済みでない件を、session が起動し直した時の最初の入力（resession・app 再起動の確認と同じ submitFirstInput）で知らせる。
+ * 会話の表示の session は、pty へ貼らず supervisor の発言（from は center）で入れる（B18）。
  * center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer がまだ居ない。center の再起動は全 session を起動し直すので、最初の入力で足りる）。
  */
 import { submitFirstInput } from "./agents/registry.js";
@@ -46,6 +47,11 @@ export function createApprovalNotifier(deps: {
   core: { input: (name: string, data: Buffer) => boolean };
   /** 端末へ貼らず会話へ入れる session（stand-in）なら、入れて true。false なら今まで通り最初の入力で貼る。 */
   viaNotice?: (session: string, text: string) => boolean;
+  /**
+   * 会話の表示（stream）の session なら、その supervisor の口（B18）。在れば ready の知らせ直しは pty へ貼らず発言（send。from は center）で 1 回入れる。
+   * blocked は画面でなく supervisor の状態で決める（ready / busy 以外 = starting・関門の待ち・止まった、は入れない）。
+   */
+  conversationOf?: (session: string) => { readonly state: string; send(text: string): boolean } | undefined;
   log: Logger;
   submitDelayMs?: number;
 }): ApprovalNotifier {
@@ -86,7 +92,20 @@ export function createApprovalNotifier(deps: {
     suffixFor,
     onEvents(session, events, owned) {
       try {
-        if (owned || deps.blocked?.(session) || !events.some((e) => e.type === "ready" && (e.origin === "startup" || e.origin === "resume"))) return;
+        if (owned || !events.some((e) => e.type === "ready" && (e.origin === "startup" || e.origin === "resume"))) return;
+        const conv = deps.conversationOf?.(session);
+        if (conv) {
+          // 会話の session（B18）: submitFirstInput（pty）を呼ばない。supervisor が発言を受けられる時だけ入れる
+          if (conv.state !== "ready" && conv.state !== "busy") return;
+          const s = suffixFor(session);
+          if (!s) return;
+          if (conv.send(s.text)) {
+            s.sent();
+            log(`承認の知らせ直しを会話の発言で入れた: session=${session}`);
+          } else log(`承認の知らせ直しを会話の発言で入れられない: session=${session}`);
+          return;
+        }
+        if (deps.blocked?.(session)) return;
         const s = suffixFor(session);
         if (!s) return;
         if (deps.viaNotice?.(session, s.text)) {
