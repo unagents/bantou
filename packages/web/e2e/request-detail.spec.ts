@@ -97,7 +97,7 @@ test("the detail shows the fields, the body as Markdown without raw HTML, images
   await expect(page.getByTestId("artifact-step-approval")).toHaveText("承認済み（承認日 2026-12-01）");
   await expect(page.getByTestId("artifacts-empty")).toContainText("design はまだありません（状態: ready）");
   await expect(page.getByTestId("steps-empty")).toContainText("protocol の手順を読む元がありません");
-  await expect(page.getByTestId("history-empty")).toContainText("履歴を取り出せていません");
+  await expect(page.getByTestId("history-empty")).toHaveText("履歴を取り出せる元がありません（bantou は依頼ごとの履歴を持たず、openspec-mcp にも履歴がありません）");
   await expect(page.getByTestId("unsupported")).toHaveText("承認・修正の指示・質問への回答: この画面では未対応です");
   await expect(page.getByTestId("delete-request")).toHaveCount(0);
   await noSideScroll(page);

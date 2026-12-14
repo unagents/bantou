@@ -94,7 +94,7 @@ export function formatDateTime(at: number | string | null | undefined): string {
 const SERVICE_NAMES: Record<string, string> = { bantou: "bantou", open_spec: "openspec", openspec: "openspec", memory: "memory" };
 
 /**
- * Sources the center could not read. They are shown by name and cause, never as an empty value: "nothing happened" and
+ * Sources the center could not read (the history row is the name and the detail only: no reason of its own). They are shown by name and cause, never as an empty value: "nothing happened" and
  * "could not look" are different. When the center gives a reason known here, the cause is the same sentence the body's
  * place shows (`describeBodyUnreadable`), so the two never disagree; without one, the cause is told from the kind.
  */
@@ -106,7 +106,7 @@ export function describeMissingSource(source: RequestMissingSource): { name: str
   }
   // There is nothing to read the history from (design Decision 14): not a failure of a source.
   if (source.item === "history" && source.reason === "no_source") {
-    return { name: "履歴", reason: "取り出せる元がありません", detail: source.detail };
+    return { name: "履歴", reason: "", detail: source.detail };
   }
   // The reasons are the body's: on another item (the title...) they would say the body is unreadable.
   const reason =
@@ -129,11 +129,11 @@ export const STEPS_NO_SOURCE_TEXT = "protocol の手順を読む元がありま�
 /** The history area's sentence when the center gave no row: nothing to read it from (never "履歴はまだありません"). */
 export const HISTORY_NO_SOURCE_TEXT = "履歴を取り出せる元がありません（bantou は依頼ごとの履歴を持たず、openspec-mcp にも履歴がありません）";
 
-/** The history area's sentence: the cause the center gave on its `history` row, else the fixed one. */
+/** The history area's sentence: the center's detail on its `history` row as it is (once, no brackets around it), else the fixed one. */
 export function describeHistoryNoSource(sources: readonly RequestMissingSource[] | null | undefined): string {
   const row = (sources ?? []).find((s) => s.item === "history");
   const detail = row?.detail?.trim();
-  return detail ? `履歴を取り出せていません（${detail}）` : HISTORY_NO_SOURCE_TEXT;
+  return detail ? detail : HISTORY_NO_SOURCE_TEXT;
 }
 
 /** Newest first, whatever order the center sent (a stable sort on the time). */

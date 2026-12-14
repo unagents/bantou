@@ -217,10 +217,11 @@ test.describe("steps, history and the notice", () => {
     await page.goto("/");
     await open(page);
     await expect(page.getByTestId("steps-empty")).toContainText("protocol の手順を読む元がありません");
-    await expect(page.getByTestId("history-empty")).toContainText("履歴を取り出せていません");
+    await expect(page.getByTestId("history-empty")).toHaveText("履歴を取り出せる元がありません（bantou は依頼ごとの履歴を持たず、openspec-mcp にも履歴がありません）");
     await expect(page.getByTestId("history")).not.toContainText("履歴はまだありません");
     await expect(page.getByTestId("history-entry")).toHaveCount(0);
     await expect(page.getByTestId("missing-source").filter({ hasText: "履歴" })).toHaveCount(1);
+    await expect(page.getByTestId("missing-source").filter({ hasText: "履歴" })).toHaveText("履歴: 履歴を取り出せる元がありません（bantou は依頼ごとの履歴を持たず、openspec-mcp にも履歴がありません）");
     await expect(page.getByTestId("unsupported")).toHaveText("承認・修正の指示・質問への回答: この画面では未対応です");
     await expect(page.getByTestId("unsupported")).not.toContainText(/decideApproval|answerQuestion/);
     await expect(page.getByRole("dialog")).not.toContainText("エージェントは未接続");

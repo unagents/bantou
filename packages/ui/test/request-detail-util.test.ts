@@ -103,9 +103,9 @@ describe("describeMissingSource", () => {
     assert.equal(describeMissingSource(row({ item: "body", kind: "internal" })).reason, "読み出しに失敗しました");
   });
 
-  test("the history row says there is nothing to read it from, with the center's detail", () => {
+  test("the history row is the name and the detail only (no reason of its own that says the same again)", () => {
     const d = describeMissingSource(row({ item: "history", service: "bantou", kind: "not_found", reason: "no_source", detail: "履歴を取り出せる元がありません" }));
-    assert.deepEqual(d, { name: "履歴", reason: "取り出せる元がありません", detail: "履歴を取り出せる元がありません" });
+    assert.deepEqual(d, { name: "履歴", reason: "", detail: "履歴を取り出せる元がありません" });
   });
 });
 
@@ -188,7 +188,7 @@ describe("steps and history", () => {
     assert.equal(STEPS_NO_SOURCE_TEXT, "protocol の手順を読む元がありません（openspec-mcp は手順の一覧を返しません）");
     assert.equal(describeHistoryNoSource([]), HISTORY_NO_SOURCE_TEXT);
     assert.ok(!HISTORY_NO_SOURCE_TEXT.includes("履歴はまだありません"));
-    assert.equal(describeHistoryNoSource([row({ item: "history", reason: "no_source", detail: "元が無い" })]), "履歴を取り出せていません（元が無い）");
+    assert.equal(describeHistoryNoSource([row({ item: "history", reason: "no_source", detail: "元が無い" })]), "元が無い");
     assert.equal(UNSUPPORTED_OPERATIONS_TEXT, "承認・修正の指示・質問への回答: この画面では未対応です");
     assert.ok(!/decideApproval|answerQuestion/.test(UNSUPPORTED_OPERATIONS_TEXT));
   });

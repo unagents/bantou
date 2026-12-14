@@ -136,7 +136,7 @@ function settled() {
             <p class="text-cork-warning-text text-sm font-medium">読み出せていない情報があります</p>
             <p class="text-cork-muted mt-1 text-xs">空なのではなく、取得できていません。</p>
             <ul class="mt-1 space-y-1 text-xs">
-              <li v-for="(m, i) in missing" :key="i" class="wrap-anywhere" data-testid="missing-source"><b>{{ m.name }}</b>: {{ m.reason }}<span v-if="m.detail" class="ml-1 font-mono opacity-80">{{ m.detail }}</span></li>
+              <li v-for="(m, i) in missing" :key="i" class="wrap-anywhere" data-testid="missing-source"><b>{{ m.name }}</b>: <template v-if="m.reason">{{ m.reason }}</template><span v-if="m.detail" class="ml-1 font-mono opacity-80">{{ m.detail }}</span></li>
             </ul>
           </div>
 
