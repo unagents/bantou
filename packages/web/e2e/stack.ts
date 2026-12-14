@@ -88,11 +88,18 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   };
   const queryOf = new Map<ServerResponse, string>();
   const next = (res: ServerResponse, data: unknown) => (check(queryOf.get(res) ?? "", data), res.write(`event: next\ndata: ${JSON.stringify({ data })}\n\n`));
-  const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => ({
+  const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => {
+    const x: Record<string, unknown> = sessionOfAll(s);
+    if (center.tools.get("center_without_model")) (delete x.model, delete x.effectiveModel);
+    return x;
+  };
+  const sessionOfAll = (s: { name: string; state: string; inputLocked?: boolean }) => ({
     ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError"].map((k) => [k, null])),
     sleeping: false,
     inputLocked: false,
     agent: "claude",
+    model: null,
+    effectiveModel: null,
     backgroundKnown: true,
     capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" },
     ...s,
@@ -138,6 +145,20 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       patch(String(v.name), { sleeping: false, state: "connected" });
       return json({ wakeSession: sessionOf(listed().find((x) => x.name === v.name) ?? { name: String(v.name), state: "connected" }) }), true;
     }
+    // W33: the session's own model; `set_model_error` (a message) makes the center refuse it as a GraphQL error.
+    if (/setSessionModel\(/.test(q)) {
+      const err = center.tools.get("set_model_error") as unknown as string | undefined;
+      if (err) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: err }] })), true;
+      // the same checks as the center (W38 L2) and its answer: re-launched or not, and why not (`set_model_restart_refusal`)
+      const model = (v.model as string | null | undefined) || null;
+      const refuse = (message: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message }] })), true);
+      if (model !== null && !/^[A-Za-z0-9._\[\]][A-Za-z0-9._\[\]-]*$/.test(model)) return refuse("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
+      if (model !== null && model.length > 200) return refuse("model の名前が長すぎる（200 文字まで）");
+      patch(String(v.name), { model, effectiveModel: model });
+      const asked = v.restart === true;
+      const reason = asked ? ((center.tools.get("set_model_restart_refusal") as unknown as string | undefined) ?? null) : null;
+      return json({ setSessionModel: { name: String(v.name), model, effectiveModel: model, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } }), true;
+    }
     if (/startSessionLogin\(/.test(q)) return json({ startSessionLogin: { name: String(v.name), loginUrl: "https://login.example.test/oauth?code=e2e" } }), true;
     if (/submitSessionLoginCode\(/.test(q)) {
       patch(String(v.name), { auth: "ok" });
@@ -182,6 +203,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const made = { name: String(v.name), state: "connected" };
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
       return json({ createSession: sessionOf(made) }), true;
+    }
+    // W39: an older center (no Session.model / effectiveModel, `center_without_model`): asking for them fails validation like the real one
+    else if (/sessions\s*\{/.test(q) && tool("center_without_model") && /\b(model|effectiveModel)\b/.test(q)) {
+      const field = /\bmodel\b/.test(q) ? "model" : "effectiveModel";
+      return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: `Cannot query field "${field}" on type "Session".`, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
     }
     else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: (tool("sessions_unreachable") as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
     else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;

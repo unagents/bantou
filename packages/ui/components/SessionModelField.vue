@@ -1,0 +1,133 @@
+<script setup lang="ts">
+// W33: the session's own model in its settings dialog. Free input (the center has no list of candidates) + "back to the default".
+// Saved on its own (`setSessionModel`), apart from the other settings: a running session may be re-launched now (the conversation
+// continues) or take it at its next launch; a stopped / sleeping one only saves. The agent's own pick is a later step.
+import { sessionSetModel } from "../api";
+import { agentName, agentOf, modelDefaultNote, modelExample, modelLabel } from "../composables/agentView";
+import type { Session } from "../types";
+
+const props = defineProps<{ name: string; row?: Session; disabled?: boolean }>();
+const emit = defineEmits<{ updated: [] }>();
+
+/** The model the session has now (as far as this dialog knows; updated after a save). undefined: the center does not tell it (older). */
+const current = ref<string | null | undefined>(props.row?.model);
+const input = ref(props.row?.model ?? "");
+const when = ref<"now" | "next">("next");
+const busy = ref(false);
+const error = ref<string | null>(null);
+const done = ref<string | null>(null);
+/** The "work is interrupted" confirmation is shown (once per save). */
+const confirming = ref<null | { model: string | null }>(null);
+
+const supported = computed(() => current.value !== undefined);
+const running = computed(() => !!props.row && !props.row.sleeping && (props.row.state === "connected" || props.row.state === "starting"));
+const working = computed(() => props.row?.activity === "working");
+const next = computed<string | null>(() => input.value.trim() || null);
+const changed = computed(() => next.value !== (current.value ?? null));
+const help = computed(() => `${agentName(props.row)} の model の名前。空 = 既定（${modelDefaultNote(agentOf(props.row))}）。${modelExample(agentOf(props.row))}`);
+/** The model the launch really uses now (W38; absent on an older center). */
+const effective = ref<string | null | undefined>(props.row?.effectiveModel);
+// follow the row (the list is read again after a save or by another client)
+watch(() => props.row?.effectiveModel, (v) => {
+  effective.value = v;
+});
+/**
+ * W38: why "now" cannot re-launch, as far as the row tells (the center checks the same before re-launching, like a resession:
+ * input locked, waiting for the user, stalled at startup, a remote cap's work). null = it may.
+ */
+const restartBlocked = computed<string | null>(() => {
+  const r = props.row;
+  if (!r) return null;
+  if (r.inputLocked) return "起動の途中（入力の停止中）";
+  if (r.activity === "needs-input") return "許可や問いの返答待ち（needs-input）";
+  if (r.remote && r.remote.running > 0) return `remote の指示が ${r.remote.running} 件動いている`;
+  if (r.remote && r.remote.waitingReply > 0) return `返答待ちの ask / approve が ${r.remote.waitingReply} 件ある`;
+  return null;
+});
+watch(restartBlocked, (b) => {
+  if (b && when.value === "now") when.value = "next";
+});
+
+async function send(model: string | null, force = false) {
+  if (busy.value) return;
+  const restart = running.value && when.value === "now" && !restartBlocked.value;
+  if (restart && working.value && !force) {
+    confirming.value = { model };
+    return;
+  }
+  confirming.value = null;
+  busy.value = true;
+  error.value = null;
+  done.value = null;
+  try {
+    const r = await sessionSetModel(props.name, model, restart, restart && working.value && force);
+    current.value = r.model;
+    input.value = r.model ?? "";
+    // the center tells the launch's model (R20). An older one does not: back to the session's own or plain "default"
+    effective.value = r.effectiveModel !== undefined ? r.effectiveModel : r.model;
+    done.value = restart && r.modelRestarted === false
+      ? `model を ${modelLabel(r.model)} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
+      : restart
+      ? `model を ${modelLabel(r.model)} にして起こし直した`
+      : running.value
+        ? `model を ${modelLabel(r.model)} にした（次の起動から反映）`
+        : `model を ${modelLabel(r.model)} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
+    emit("updated");
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+</script>
+
+<template>
+  <div class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="settings-model">
+    <UFormField label="model" :help="supported ? help : 'この center は session ごとの model に対応していない（center の更新が要る）'">
+      <div class="flex flex-wrap items-center gap-2">
+        <UInput v-model="input" class="min-w-0 flex-1" placeholder="既定" :disabled="!supported || disabled || busy" data-testid="settings-model-input" />
+        <UButton
+          label="model を保存"
+          size="sm"
+          :loading="busy"
+          :disabled="!supported || disabled || busy || !changed"
+          data-testid="settings-model-save"
+          @click="send(next)"
+        />
+        <UButton
+          label="既定に戻す"
+          size="sm"
+          color="neutral"
+          variant="subtle"
+          :disabled="!supported || disabled || busy || current === null"
+          data-testid="settings-model-default"
+          @click="send(null)"
+        />
+      </div>
+    </UFormField>
+    <p v-if="supported" class="text-cork-muted text-xs" data-testid="settings-model-current">今: {{ modelLabel(current, current ? undefined : effective) }}</p>
+    <URadioGroup
+      v-if="supported && running"
+      v-model="when"
+      size="sm"
+      :items="[
+        { label: '次の起動から反映する', value: 'next' },
+        { label: '今すぐ起こし直して反映する（会話は続く）', value: 'now', disabled: !!restartBlocked },
+      ]"
+      data-testid="settings-model-when"
+    />
+    <p v-if="supported && running && restartBlocked" class="text-cork-muted text-xs" data-testid="settings-model-restart-blocked">
+      今は起こし直せない（{{ restartBlocked }}）。次の起動から反映する
+    </p>
+    <p v-else-if="supported" class="text-cork-muted text-xs" data-testid="settings-model-stopped-note">
+      この session は動いていないので、保存だけする（次の起動から使う）
+    </p>
+    <div v-if="confirming" class="border-warning flex flex-wrap items-center gap-2 rounded border p-2 text-xs" role="alert" data-testid="settings-model-confirm">
+      <span class="flex-1">この session は作業中。今すぐ起こし直すと、今の作業が中断される。続ける？</span>
+      <UButton size="xs" color="warning" label="中断して反映する" data-testid="settings-model-confirm-ok" @click="send(confirming.model, true)" />
+      <UButton size="xs" color="neutral" variant="subtle" label="やめる" data-testid="settings-model-confirm-cancel" @click="confirming = null" />
+    </div>
+    <p v-if="done" class="text-cork-muted text-xs" data-testid="settings-model-done">{{ done }}</p>
+    <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="settings-model-error">{{ error }}</p>
+  </div>
+</template>

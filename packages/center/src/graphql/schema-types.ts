@@ -78,6 +78,14 @@ export const typeDefs = /* GraphQL */ `
     inputLocked: Boolean!
     """ エージェントの種類（claude など）。 """
     agent: String!
+    """ session ごとに選んだ model。null = 既定（claude は center 共通の model 設定、無ければ部品の既定）。 """
+    model: String
+    """ 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定）。 """
+    effectiveModel: String
+    """ setSessionModel の答えだけ: restart を頼んで起こし直したか（true / false）。頼まない時・他の問い合わせでは null。 """
+    modelRestarted: Boolean
+    """ setSessionModel の答えだけ: 起こし直さなかった・失敗した理由（保存は済み。次の起動から反映）。 """
+    modelRestartReason: String
     """ そのエージェントのできる事。この版の center が使えないエージェントの session は null（理由は lastError）。 """
     capabilities: AgentCapabilities
   }

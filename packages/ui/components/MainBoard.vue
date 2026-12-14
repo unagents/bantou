@@ -273,6 +273,7 @@ defineExpose({ openCenter, openCenterUpdate });
             :unreachable="selectedGroup.unreachable"
             :reason="selectedGroup.reason"
             :instructions="selectedGroup.instructions"
+            :model-mark="selectedGroup.modelMark"
           />
           <!-- the session's terminal -->
           <div

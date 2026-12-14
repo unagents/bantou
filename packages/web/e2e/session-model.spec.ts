@@ -1,0 +1,210 @@
+import { test, expect } from "./fixtures";
+import type { Page } from "@playwright/test";
+
+// W33: the session's agent and model in its header (phone width), and the model changed from the settings dialog.
+test.use({ viewport: { width: 390, height: 844 } });
+
+const set = (stack: { center: { tools: Map<string, unknown> } }, rows: Record<string, unknown>[]) => stack.center.tools.set("session_list", rows);
+const mark = (page: Page) => page.getByTestId("session-bar").getByTestId("session-model-mark");
+const box = async (page: Page, id: string) => {
+  const b = (await page.getByTestId(id).first().boundingBox())!;
+  return { y: Math.round(b.y), x: Math.round(b.x), h: Math.round(b.height), w: Math.round(b.width) };
+};
+
+test.describe("phone: the session's model", () => {
+  test.afterEach(({ stack }) => void stack.center.tools.delete("set_model_error"));
+
+  test("the header shows the agent and the model (the default too), in one line", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected" }, { name: "beta", state: "connected", agent: "codex", capabilities: { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "none" }, model: "gpt-5" }]);
+    await page.goto("/s/alpha");
+    await expect(mark(page)).toBeVisible();
+    await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Claude");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
+    const bar = await box(page, "session-bar");
+    const name = await box(page, "session-bar-name");
+    const m = await box(page, "session-model-mark");
+    // one line: the mark sits on the name's line, the bar is not taller than one row of buttons
+    expect(Math.abs(m.y + m.h / 2 - (name.y + name.h / 2))).toBeLessThanOrEqual(2);
+    expect(bar.h).toBeLessThanOrEqual(40);
+    expect(m.x + m.w).toBeLessThanOrEqual(390);
+    // the tabs and the attach button stay where they fit (inside the screen, under the header)
+    for (const id of ["phone-tab-chat", "phone-tab-changes", "terminal-attach"]) {
+      const b = await box(page, id);
+      expect(b.x + b.w).toBeLessThanOrEqual(390);
+      expect(b.y).toBeGreaterThan(bar.y);
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    console.log(`phone header: bar=${JSON.stringify(bar)} tabs=${JSON.stringify(await box(page, "phone-session-tabs"))} attach=${JSON.stringify(await box(page, "terminal-attach"))}`);
+
+    await page.goto("/s/beta");
+    await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Codex");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("gpt-5");
+  });
+
+  test("a long model name is cut, the header stays one line", async ({ page, stack }) => {
+    const long = "claude-some-very-long-model-name-that-does-not-fit-20991231-preview";
+    set(stack, [{ name: "alpha", state: "connected", model: long }]);
+    await page.goto("/s/alpha");
+    await expect(mark(page)).toHaveAttribute("data-model", long);
+    const n = page.getByTestId("session-bar").getByTestId("session-model-name");
+    expect(await n.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    const bar = await box(page, "session-bar");
+    expect(bar.h).toBeLessThanOrEqual(40);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    for (const id of ["session-settings-open", "phone-tab-changes", "terminal-attach"]) {
+      const b = await box(page, id);
+      expect(b.x + b.w).toBeLessThanOrEqual(390);
+    }
+  });
+
+  test("the settings dialog changes the model (now), and back to the default", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected" }]);
+    await page.goto("/s/alpha");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await d.getByTestId("settings-model-input").fill("claude-opus-4");
+    await d.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
+    await d.getByTestId("settings-model-save").click();
+    await expect(d.getByTestId("settings-model-done")).toContainText("claude-opus-4");
+    expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables)).toEqual([{ name: "alpha", model: "claude-opus-4", restart: true, interrupt: false }]);
+    await expect(d.getByTestId("settings-model-current")).toContainText("claude-opus-4");
+    await d.getByTestId("settings-model-default").click();
+    await expect(d.getByTestId("settings-model-current")).toContainText("既定");
+    expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables).at(-1)).toMatchObject({ name: "alpha", model: null });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
+  });
+
+  test("R20 M-b: back to the default right after a model, the old model's name does not stay", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected" }]);
+    await page.goto("/s/alpha");
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await d.getByTestId("settings-model-input").fill("claude-sonnet-4");
+    await d.getByTestId("settings-model-save").click();
+    await expect(d.getByTestId("settings-model-current")).toContainText("claude-sonnet-4");
+    await d.getByTestId("settings-model-default").click();
+    await expect(d.getByTestId("settings-model-done")).toBeVisible();
+    await expect(d.getByTestId("settings-model-current")).toHaveText(/今: 既定/);
+    await expect(d.getByTestId("settings-model-current")).not.toContainText("claude-sonnet-4");
+  });
+
+  test("the header's mark follows a saved model", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected" }]);
+    await page.goto("/s/alpha");
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await d.getByTestId("settings-model-input").fill("claude-sonnet-4");
+    await d.getByTestId("settings-model-save").click();
+    await expect(d.getByTestId("settings-model-done")).toContainText("次の起動から");
+    expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables)).toEqual([{ name: "alpha", model: "claude-sonnet-4", restart: false, interrupt: false }]);
+    await page.keyboard.press("Escape");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("claude-sonnet-4");
+  });
+
+  test("the center's error is shown in the dialog", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected" }]);
+    stack.center.tools.set("set_model_error", "model を保存できなかった: e2e");
+    await page.goto("/s/alpha");
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await d.getByTestId("settings-model-input").fill("nope");
+    await d.getByTestId("settings-model-save").click();
+    await expect(d.getByTestId("settings-model-error")).toContainText("model を保存できなかった: e2e");
+    await expect(d.getByTestId("settings-model-current")).toContainText("既定");
+  });
+});
+
+// W39: the same as the desktop's W38 checks, on the web (phone width).
+test.describe("phone: the session's model (W39)", () => {
+  test.afterEach(({ stack }) => {
+    for (const k of ["center_without_model", "set_model_restart_refusal"]) stack.center.tools.delete(k);
+  });
+
+  test("the default shows the center's common model in brackets", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected", model: null, effectiveModel: "opus" }]);
+    await page.goto("/s/alpha");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
+    await expect(mark(page)).toHaveAttribute("title", /center 共通の model 設定/);
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await expect(d.getByTestId("settings-model-current")).toHaveText("今: 既定（opus）");
+  });
+
+  test("an older center (no Session.model): the mark is the agent only, the field is off with the reason", async ({ page, stack }) => {
+    stack.center.tools.set("center_without_model", true as unknown as Record<string, unknown>[]);
+    set(stack, [{ name: "old1", state: "connected" }]);
+    await page.goto("/s/old1");
+    await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Claude");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveCount(0);
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await expect(d.getByTestId("settings-model-input")).toBeDisabled();
+    await expect(d.getByTestId("settings-model")).toContainText("center の更新が要る");
+  });
+
+  test("not re-launched: 'now' is off on a needs-input row; the center's refusal is shown after a save", async ({ page, stack }) => {
+    set(stack, [{ name: "ask1", state: "connected", activity: "needs-input" }, { name: "rf1", state: "connected" }]);
+    await page.goto("/s/ask1");
+    await page.getByTestId("session-settings-open").first().click();
+    let d = page.getByRole("dialog").last();
+    await expect(d.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち（needs-input））");
+    await page.keyboard.press("Escape");
+    stack.center.tools.set("set_model_restart_refusal", "未完了の remote の指示が 1 件ある。終わってから申告する" as unknown as Record<string, unknown>[]);
+    await page.goto("/s/rf1");
+    await page.getByTestId("session-settings-open").first().click();
+    d = page.getByRole("dialog").last();
+    await d.getByTestId("settings-model-input").fill("sonnet");
+    await d.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
+    await d.getByTestId("settings-model-save").click();
+    await expect(d.getByTestId("settings-model-done")).toContainText("今は起こし直せない（未完了の remote の指示が 1 件ある");
+    await expect(d.getByTestId("settings-model-done")).toContainText("次の起動から反映する");
+    await expect(d.getByTestId("settings-model-current")).toHaveText("今: sonnet");
+  });
+});
+
+// W39 (L5): the header's layout at 320px and 800px. A long session name keeps its room: the mark is cut first (the model name, then the agent's),
+// down to its icon; the full text stays in the title. One line, no sideways scroll, the buttons stay inside the screen.
+const LONG_NAME = "long-session-name-forty-characters-00040";
+const LONG_MODEL = "claude-model-name-that-is-sixty-characters-long-0123456789ab";
+for (const w of [320, 800]) {
+  test.describe(`header layout at ${w}px (W39)`, () => {
+    test.use({ viewport: { width: w, height: 800 } });
+    for (const [label, row] of [
+      ["short name + default", { name: "alpha", state: "connected", model: null, effectiveModel: "opus" }],
+      ["long name + long model", { name: LONG_NAME, state: "connected", model: LONG_MODEL }],
+      ["long name + default (long common model)", { name: LONG_NAME, state: "connected", model: null, effectiveModel: LONG_MODEL }],
+    ] as const) {
+      test(`${label}: the session name stays readable, the mark gives way`, async ({ page, stack }) => {
+        set(stack, [row]);
+        await page.goto(`/s/${row.name}`);
+        await expect(mark(page)).toBeVisible();
+        const name = page.getByTestId("session-bar-name");
+        const nameW = await name.evaluate((el) => ({ cw: el.clientWidth, sw: el.scrollWidth }));
+        // a short name is not cut at all; a long one keeps 80px or more
+        if (row.name === "alpha") expect(nameW.cw).toBeGreaterThanOrEqual(nameW.sw);
+        else expect(nameW.cw).toBeGreaterThanOrEqual(80);
+        await expect(mark(page)).toHaveAttribute("title", row.model ? new RegExp(row.model) : /既定/);
+        const bar = await box(page, "session-bar");
+        const m = await box(page, "session-model-mark");
+        expect(bar.h).toBeLessThanOrEqual(40);
+        expect(m.w).toBeGreaterThanOrEqual(20); // at least the icon
+        expect(m.x + m.w).toBeLessThanOrEqual(bar.x + bar.w);
+        // the agent's name never spills out of the mark
+        const a = await box(page, "session-model-agent");
+        expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
+        for (const id of ["session-remote-open", "session-settings-open", "phone-tab-changes", "terminal-attach"]) {
+          const b = await box(page, id);
+          expect(b.x).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.w).toBeLessThanOrEqual(w);
+        }
+        const r = await box(page, "session-remote-open");
+        expect(r.x).toBeGreaterThanOrEqual(m.x + m.w);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+        if (row.name === "alpha") await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
+      });
+    }
+  });
+}

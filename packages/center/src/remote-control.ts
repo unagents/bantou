@@ -4,7 +4,7 @@ import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchP
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
-import { createWriteStream, type WriteStream } from "node:fs";
+import { createWriteStream, statSync, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -156,6 +156,10 @@ export interface RemoteControlSupervisor {
   setOutputStyle(name: string, outputStyle: string): void;
   /** 外部記憶を差し替える（次の起動から効く。undefined で無し）。 */
   setMemory(name: string, memory: MemorySetting | undefined): void;
+  /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
+  setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
+  /** 次の起動で部品へ渡す model（modelFor の結果。W38）。部品の既定に任せる時は null。未登録は undefined。 */
+  effectiveModel?(name: string): string | null | undefined;
   stop(project: string): Promise<RcStatus>;
   status(project: string): RcStatus;
   list(): RcStatus[];
@@ -306,7 +310,9 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
  * 使わない部品（codex）は、その session のエージェントごとの設定（agentConfig.model）がある時だけ渡し、無ければ部品の既定に任せる。
  */
 export function modelFor(caps: { centerModel?: false }, agentConfig: Record<string, unknown> | undefined, centerModel: string | undefined): string | undefined {
-  if (caps.centerModel === false) return typeof agentConfig?.model === "string" && agentConfig.model !== "" ? agentConfig.model : undefined;
+  // session ごとに選んだ model（agentConfig.model）が在れば、どの部品でもそれを使う（W32）
+  if (typeof agentConfig?.model === "string" && agentConfig.model !== "") return agentConfig.model;
+  if (caps.centerModel === false) return undefined;
   return centerModel || undefined;
 }
 
@@ -488,6 +494,24 @@ export function createRemoteControlSupervisor(opts: {
       lastGoodRc = loadConfigSync(opts.configPath).remoteControl;
     } catch (err) {
       log(`config の読み直しに失敗。直前の値で起動: project=${project} ${(err as Error).message}`);
+    }
+    return lastGoodRc;
+  };
+
+  /** 一覧の effectiveModel 用（W39）。config ファイルが変わっていれば（mtime・大きさ）読み直して lastGoodRc を新しくする。読めなければ直前の値（log は出さない）。 */
+  let rcFileKey: string | undefined;
+  const freshRc = (): Config["remoteControl"] => {
+    if (!opts.configPath) return rc;
+    try {
+      const st = statSync(opts.configPath);
+      const key = `${st.mtimeMs}:${st.size}`;
+      if (key !== rcFileKey) {
+        // 読めなくても key は記録する（壊れた config を一覧のたびに読み直さない。R20 L-b）
+        rcFileKey = key;
+        lastGoodRc = loadConfigSync(opts.configPath).remoteControl;
+      }
+    } catch {
+      // 読めない時は直前の値（起動の時の読み直しが log を出す）
     }
     return lastGoodRc;
   };
@@ -1314,6 +1338,10 @@ export function createRemoteControlSupervisor(opts: {
     dynamic.add(project.name);
   };
 
+  const setAgentConfig = (name: string, agentConfig: Record<string, unknown> | undefined): void => {
+    get(name).agentConfig = agentConfig;
+  };
+
   const setInstructions = (name: string, instructions: string): void => {
     get(name).instructions = instructions;
   };
@@ -1350,6 +1378,15 @@ export function createRemoteControlSupervisor(opts: {
     setAddDirs,
     setOutputStyle,
     setMemory,
+    setAgentConfig,
+    effectiveModel: (name) => {
+      const e = entries.get(name);
+      if (!e) return undefined;
+      const adapter = adapterOf(agentOf(e.agent));
+      // 部品が無い session は center 共通の model を使わないので、session の model だけ（R20 L-f）
+      if (!adapter) return modelFor({}, e.agentConfig, undefined) ?? null;
+      return modelFor(adapter.capabilities ?? {}, e.agentConfig, freshRc().model) ?? null;
+    },
     stop,
     status: (name) => snapshot(get(name)),
     list: () => [...entries.values()].map(snapshot),

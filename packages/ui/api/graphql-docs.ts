@@ -16,7 +16,7 @@ export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name 
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}`;
 
 export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
@@ -55,6 +55,12 @@ export const M_SUBMIT_SESSION_LOGIN_CODE = "mutation SubmitSessionLoginCode($nam
 /** Same with the failure kind. An older center rejects the field: `sessionLoginCode` then falls back to the document above. */
 export const M_SUBMIT_SESSION_LOGIN_CODE_KIND = "mutation SubmitSessionLoginCode($name: String!, $code: String!) { submitSessionLoginCode(name: $name, code: $code) { name ok auth error reason } }";
 export const M_RESTART_SESSION = "mutation RestartSession($name: String!) { restartSession(name: $name) }";
+/** W32: save the session's own model (null = the default); `restart` re-launches a running session with it (the conversation continues). */
+export const M_SET_SESSION_MODEL = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model modelRestarted modelRestartReason } }";
+/** Same without the restart's answer: for a center older than W38 (its schema rejects `modelRestarted`). */
+export const M_SET_SESSION_MODEL_OLD = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model } }";
+/** R20: `interrupt` (re-launch a working session only when the user confirmed) and the launch's `effectiveModel` in the answer. */
+export const M_SET_SESSION_MODEL_INTERRUPT = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean, $interrupt: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart, interrupt: $interrupt) { name model effectiveModel modelRestarted modelRestartReason } }";
 export const M_TERMINAL_INPUT = "mutation TerminalInput($session: String!, $dataB64: String!) { terminalInput(session: $session, dataB64: $dataB64) }";
 export const M_TERMINAL_RESIZE = "mutation TerminalResize($session: String!, $cols: Int!, $rows: Int!) { terminalResize(session: $session, cols: $cols, rows: $rows) }";
 export const M_ATTACH_TO_SESSION = "mutation AttachToSession($session: String!, $type: String!, $dataB64: String!) { attachToSession(session: $session, type: $type, dataB64: $dataB64) { path bytes } }";

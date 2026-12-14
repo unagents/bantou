@@ -2,6 +2,7 @@ import { mkdir, rename } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
+import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
 import { isLegacyEntry, migrateEntry, type LegacyCtx } from "./mcp-legacy.js";
 import { assertCenterOnly, CENTER_SERVERS_ERROR, composeAddDirs, composeInstructions, composeOutputStyle, composeServers, mergeSettings, projectSettingsPatchSchema, readCenterSettings, readCoordinator, readSettings, settingsIssues, type CenterSettingsPatch, type ProjectSettings, type ProjectSettingsPatch } from "./project-settings.js";
 import { connectionsFromSettings, emptyConnections, serverEntryIssues, type ConnectionsData } from "./mcp-connections.js";
@@ -19,6 +20,7 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { agentAvailability, agentOf, isDefaultAgent, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
+import { restartBlockReason } from "./restart-safety.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -101,6 +103,10 @@ export interface SessionInfo {
   loginError: string | null;
   /** エージェントの種類（claude など）。 */
   agent: string;
+  /** session ごとに選んだ model（agentConfig.model）。null = 既定（claude は center 共通の remoteControl.model、無ければ部品の既定）。 */
+  model: string | null;
+  /** 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定。W38）。 */
+  effectiveModel?: string | null;
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
   capabilities: AgentCapabilities | null;
 }
@@ -153,6 +159,11 @@ export interface SessionManager {
    * path を変えた時は --continue が「会話が無い」で落ち、素の起動へ fallback する。cap_id は変えない。失敗時は記録と名前を元に戻して起動し直す（best effort）。
    */
   update(input: SessionUpdateInput): Promise<SessionInfo>;
+  /**
+   * session ごとの model を保存する（null・空 = 既定に戻す。W32）。保存して次の起動から効く。起こし直しはしない（呼び出し側が restart で行う）。
+   * 眠っている session は起こさない。他の session の値は変えない。
+   */
+  setModel(name: string, model: string | null, opts?: { restart?: boolean; /** 作業中（working）の session も中断して起こし直す（利用者が確認した時だけ true。R20 M-a）。 */ interrupt?: boolean }): Promise<SessionModelResult>;
   delete(name: string): Promise<{ name: string; deleted: true }>;
   /**
    * session を止めて眠らせる primitive（claude の process を止める。設定・remote の記録は残す）。session_create で作った session のみ。眠っている session には何もしない。
@@ -180,6 +191,12 @@ export interface SessionManager {
   noteConversation(name: string, conversationId: string): Promise<void>;
   list(): SessionInfo[];
 }
+
+/** session ごとの model の名前の上限（W38 L2）。 */
+export const MODEL_MAX_LENGTH = 200;
+
+/** setModel の答え（W38）。restart を頼んだ時だけ modelRestarted / modelRestartReason が入る（頼まない時は null）。 */
+export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null; modelRestartReason: string | null };
 
 /**
  * session（center 上の master-cap）の起動・削除・一覧。実体は pty wrapper 経由の対話型 `claude --remote-control <name>` を path で動かす supervisor の entry。
@@ -270,6 +287,10 @@ export function createSessionManager(opts: {
   wakeStartup?: (name: string, handoff: SleepHandoffRef) => Promise<StartupRun>;
   /** 止める前に会話の id を待つ上限（ms。既定 3000）。 */
   conversationIdWaitMs?: number;
+  /** スリープ・リセッションの途中か（引継ぎを頼んだ後）。真なら setModel は起こし直さない（R20 M-a）。 */
+  resessionPending?: (name: string) => boolean;
+  /** 起動の確認の画面で止まっているか。真なら setModel は起こし直さない（R20 M-a）。 */
+  startupPending?: (name: string) => boolean;
 }): SessionManager {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
@@ -408,6 +429,8 @@ export function createSessionManager(opts: {
     loginUrl: s.loginUrl,
     loginError: s.loginError,
     agent: agentOf(saved.get(s.project)?.agent),
+    model: modelOf(saved.get(s.project)),
+    effectiveModel: supervisor.effectiveModel?.(s.project) ?? modelOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
   });
 
@@ -434,8 +457,12 @@ export function createSessionManager(opts: {
     loginUrl: null,
     loginError: null,
     agent: agentOf(r.agent),
+    model: modelOf(r),
+    effectiveModel: modelOf(r),
     capabilities: null,
   });
+
+  const modelOf = (r: SavedSession | undefined): string | null => (typeof r?.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null);
 
   const toProject = (s: SavedSession): ProjectConfig =>
     projectSchema.parse({ name: s.name, path: s.path, permissionMode: s.permissionMode });
@@ -1352,6 +1379,67 @@ export function createSessionManager(opts: {
         opts.events?.publish({ reason: "sleep", name });
         log(`session スリープ: ${name}`);
         return info(st);
+      }),
+
+    setModel: (name, model, setOpts) =>
+      serial(async (): Promise<SessionModelResult> => {
+        const rec = saved.get(name);
+        if (!rec) {
+          const known = supervisor.list().some((p) => p.project === name);
+          throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
+        }
+        const next = model === null || model === "" ? undefined : model;
+        if (next !== undefined && !MODEL_PATTERN.test(next)) throw new Error("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
+        if (next !== undefined && next.length > MODEL_MAX_LENGTH) throw new Error(`model の名前が長すぎる（${MODEL_MAX_LENGTH} 文字まで）`);
+        const prevConfig = rec.agentConfig;
+        const cfg: Record<string, unknown> = { ...(prevConfig ?? {}) };
+        if (next === undefined) delete cfg.model;
+        else cfg.model = next;
+        const agentConfig = Object.keys(cfg).length > 0 ? cfg : undefined;
+        if (agentConfig) rec.agentConfig = agentConfig;
+        else delete rec.agentConfig;
+        try {
+          await persist();
+        } catch (e) {
+          if (prevConfig) rec.agentConfig = prevConfig;
+          else delete rec.agentConfig;
+          throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+        }
+        supervisor.setAgentConfig?.(name, agentConfig);
+        opts.events?.publish({ reason: "updated", name });
+        log(`session の model: ${name} ${next ?? "（既定）"}`);
+        const current = (): SessionInfo => {
+          const st = supervisor.list().find((p) => p.project === name);
+          return st ? info(st) : foreignInfo(rec);
+        };
+        const saved1 = current();
+        if (setOpts?.restart !== true) return { ...saved1, modelRestarted: null, modelRestartReason: null };
+        // 起こし直す前の安全確認（resession と同じ check。W38）。断る時も保存は済んでいる。sleeping はこの serial の中で取り直した値
+        const skip = (reason: string): SessionModelResult => {
+          log(`session の model: ${name} 起こし直さない（${reason}）。次の起動から反映`);
+          return { ...saved1, modelRestarted: false, modelRestartReason: reason };
+        };
+        if (saved1.sleeping) return skip("眠っている（次に起こす時から反映）");
+        if (saved1.state === "stopped") return skip("止まっている（次の起動から反映）");
+        if (rec.waking === true) return skip("引継ぎが渡ったか未確認（起こしている途中）");
+        // state が error の session は restartSession と同じく起こし直す（L3）。動いている時だけ入力・remote の状態を見る
+        if (saved1.state === "starting" || saved1.state === "connected") {
+          // 頼んだ引継ぎの turn・起動の確認を切らない（R20 M-a）
+          if (opts.resessionPending?.(name) === true) return skip("スリープ・リセッションの途中（次の起動から反映）");
+          if (opts.startupPending?.(name) === true) return skip("起動の確認の画面で止まっている（次の起動から反映）");
+          const blocked = restartBlockReason(saved1, { purpose: "model" });
+          if (blocked !== null) return skip(blocked);
+          if (saved1.activity === "working" && setOpts?.interrupt !== true) return skip("作業中。中断して反映するには確認が要る");
+        }
+        try {
+          await supervisor.stop(name);
+          await supervisor.start(name, { resume: true });
+        } catch (e) {
+          const reason = `保存は済み、起こし直しに失敗: ${(e as Error).message}`;
+          log(`session の model: ${name} ${reason}`);
+          return { ...current(), modelRestarted: false, modelRestartReason: reason };
+        }
+        return { ...current(), modelRestarted: true, modelRestartReason: null };
       }),
 
     wake: (name) =>
