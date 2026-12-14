@@ -154,9 +154,9 @@ test("X4 setAgent で claude → codex（眠りの session）にした後の起�
   await r.mgr.delete("sw1");
 });
 
-test("X4 印の無い codex の session（conversationView が false の時に作った）は今のまま TUI で起こす", async () => {
+test("X4 conversationView=false は読み捨て: codex の session も常に会話の道で起こし、端末は起こさない（0.1.102）", async () => {
   const r = rig();
-  // 印の無い記録を作る: start:false で作って印を外したのと同じ形にするため、設定の無い manager で作る
+  // conversationView=false の設定でも、会話の印が付いて会話の道で起きる
   const dir = join(ROOT, `plain${++n}`);
   const tui = fakeTui();
   const mgr = createSessionManager({
@@ -169,8 +169,9 @@ test("X4 印の無い codex の session（conversationView が false の時に�
     conversation: { codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX] },
   } as Parameters<typeof createSessionManager>[0]);
   await mgr.create({ name: "px1", agent: "codex" });
-  assert.deepEqual(tui.calls, ["start:px1"]);
-  assert.equal(mgr.isConversationSession?.("px1"), false);
+  assert.deepEqual(tui.calls, []);
+  assert.equal(mgr.isConversationSession?.("px1"), true);
+  await mgr.stop("px1").catch(() => {});
   void r;
 });
 
