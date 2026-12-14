@@ -38,7 +38,7 @@ let dir: string;
 let config: Config;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-rename-"));
-  config = parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: false }, join(dir, "c.json"));
 });
 afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 

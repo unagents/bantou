@@ -618,7 +618,18 @@ export function createSessionManager(opts: {
     get(t, k) {
       if (k === "start") {
         return async (name: string, o: { resume?: boolean; conversationId?: string; prompt?: string } = {}): Promise<RcStatus> => {
-          if (!isConversation(name)) return t.start(name, o);
+          let migrated = false;
+          if (!isConversation(name)) {
+            // E1: 印の無い claude・codex の端末の session は、次に起こす時に会話の道へ引き継ぐ。動いている端末の session は止めず、今のまま渡す
+            const r0 = saved.get(name);
+            const st0 = t.status(name).state;
+            const termLive = st0 === "starting" || st0 === "connected";
+            if (!conv || !r0 || config.conversationView !== true || termLive || !(isDefaultAgent(r0.agent) || agentOf(r0.agent) === "codex")) return t.start(name, o);
+            r0.conversation = true;
+            migrated = true;
+            await persist().catch((e) => log(`会話の印を保存できない: ${name} ${(e as Error).message}`));
+            log(`session を会話の道へ引き継ぐ: ${name}`);
+          }
           const rec = saved.get(name) as SavedSession;
           const wasSleeping = conv.budget.state(name) === "sleeping";
           // B12: 起動の指示は最初の発言で渡す（本文は log に出さない）。前の起動の指示は startWith の begin が片付け済み（古い supervisor の結末で新しい指示を落とさない）
@@ -630,9 +641,19 @@ export function createSessionManager(opts: {
           if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: wasSleeping ? "wake" : "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }
+          if (migrated && o.resume === true && !resumeId) log(`引き継ぐ会話の id が無い。新しい会話で起こす: ${name}`);
           await startConversation(rec, resumeId, o.prompt);
+          let failed = convFailure(name);
+          if (migrated && resumeId && failed !== undefined) {
+            // E1: 引き継げなかった（resume が失敗）。新しい会話で起こし直す
+            log(`会話の引き継ぎに失敗。新しい会話で起こす: ${name} ${failed}`);
+            await stopConversation(name, "stop");
+            delete rec.conversationId;
+            conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "resession", at: Date.now(), sessionId: "" } } as NormalizedOutput);
+            await startConversation(rec, undefined, o.prompt);
+            failed = convFailure(name);
+          }
           // B13: 会話の起動の失敗（組めない・supervisor の start が ok:false・failed）は state=error で返す（wake が TUI と同じく眠りに戻す）
-          const failed = convFailure(name);
           return failed !== undefined ? { ...t.status(name), state: "error", lastError: failed } : t.status(name);
         };
       }
