@@ -2,7 +2,6 @@ import {
   createError,
   defineEventHandler,
   getHeader,
-  getQuery,
   getRouterParam,
   setResponseHeader,
   type EventHandler,
@@ -12,7 +11,6 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_BODY_BYTES,
   TerminalError,
-  checkInputData,
   checkSessionName,
   readBytesLimited,
   sniffType,
@@ -21,7 +19,6 @@ import {
 
 /** 薄い route の本体。検査は center-client（と center）が行い、ここは HTTP への写しだけ。 */
 
-export const KEEPALIVE_MS = 15_000;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 /** TerminalError → HTTP。4xx はそのまま（center の 401/403 は center への認証の問題でブラウザの問題ではないので 502）、それ以外（到達不可・接続先なし・5xx）は 502。文は scrub 済みで、さらに center-client の redactor を通す。 */
@@ -62,90 +59,13 @@ async function readJsonBody(event: H3Event): Promise<Record<string, unknown>> {
   throw createError({ statusCode: 400, statusMessage: "bad_request", data: { error: "body は JSON object" } });
 }
 
-/** `Last-Event-ID`（再接続）を優先し、無ければ `?after=`。どちらも 10 進の整数のみ。 */
-function afterOf(event: H3Event): number | undefined {
-  const raw = (getHeader(event, "last-event-id") ?? "").trim() || String(getQuery(event).after ?? "").trim();
-  if (raw === "") return undefined;
-  const n = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw createError({ statusCode: 400, statusMessage: "bad_request", data: { error: "after は 0 以上の整数" } });
-  return n;
-}
+/** 端末の道（output / input / resize）は 0.1.102 で終わった。古い phone・PWA が失敗で止まらない様に、route は残して案内の 1 行を返す。 */
+export const TERMINAL_GONE_NOTICE = "端末の表示は終わりました。center と画面を更新して、会話の画面を使ってください";
 
-export function createOutputHandler(getClient: () => CenterClient): EventHandler {
-  return defineEventHandler(async (event) => {
-    const c = getClient();
-    const name = await sessionName(c, event);
-    const after = afterOf(event);
-    await c.redactor.text(""); // いまの接続先の secret を redactor に覚えさせる（status の文に使う）
-    const res = event.node.res;
-    res.writeHead(200, {
-      "content-type": "text/event-stream; charset=utf-8",
-      "cache-control": "no-cache, no-transform",
-      "x-accel-buffering": "no",
-    });
-    res.flushHeaders();
-    res.write(": ok\n\n"); // header を即 flush
-    const write = (s: string) => {
-      if (!res.writableEnded && !res.destroyed) res.write(s);
-    };
-    await c.safeText(""); // 接続先の host を覚えさせる（status の文を safeTextSync で直す為）
-    const ka = setInterval(() => write(": ka\n\n"), KEEPALIVE_MS);
-    let sub: { stop(): void } | undefined;
-    await new Promise<void>((done) => {
-      res.once("close", done);
-      sub = c.terminal.openOutput(name, {
-        ...(after !== undefined ? { after } : {}),
-        onOutput: (p) => {
-          if (p.reset) return write("event: reset\ndata: \n\n");
-          // data は base64 のはず。外れた chunk は流さず（改行で別の SSE 行が混ざる）、stream を閉じる
-          try {
-            checkInputData(p.data);
-          } catch {
-            write(`event: status\ndata: ${JSON.stringify({ session: name, state: "rejected", message: "center の出力の形式が不正" })}\n\n`);
-            res.end();
-            return;
-          }
-          write(`id: ${p.id}\nevent: output\ndata: ${p.data}\n\n`);
-        },
-        onStatus: (s) => {
-          // message は接続の error の原文が入りうる: address を含むなら決まった文に
-          const m = s.message === null ? null : c.safeTextSync(s.message);
-          write(c.redactor.textSync(`event: status\ndata: ${JSON.stringify({ ...s, message: m })}\n\n`));
-          if (s.state === "rejected") res.end();
-        },
-      });
-    });
-    clearInterval(ka);
-    sub?.stop();
-    event._handled = true;
-  });
-}
-
-export function createInputHandler(getClient: () => CenterClient): EventHandler {
-  return defineEventHandler(async (event) => {
-    const c = getClient();
-    const name = await sessionName(c, event);
-    const body = await readJsonBody(event);
-    try {
-      await c.terminal.input(name, body.data as string);
-    } catch (e) {
-      throw await toHttpError(c, e);
-    }
-    return { ok: true };
-  });
-}
-
-export function createResizeHandler(getClient: () => CenterClient): EventHandler {
-  return defineEventHandler(async (event) => {
-    const c = getClient();
-    const name = await sessionName(c, event);
-    const body = await readJsonBody(event);
-    try {
-      await c.terminal.resize(name, body.cols as number, body.rows as number);
-    } catch (e) {
-      throw await toHttpError(c, e);
-    }
-    return { ok: true };
+export function createTerminalGoneHandler(): EventHandler {
+  return defineEventHandler((event) => {
+    setResponseHeader(event, "cache-control", "no-store");
+    return { ok: false, notice: TERMINAL_GONE_NOTICE };
   });
 }
 
@@ -161,9 +81,8 @@ export function createAttachmentsHandler(getClient: () => CenterClient): EventHa
     const data = new Uint8Array(body);
     if (sniffType(data) !== type) throw createError({ statusCode: 415, statusMessage: "unsupported_media_type", data: { error: "画像の型が違う" } });
     try {
-      // UI9: 会話の session（x-bantou-conversation: 1）は pty に打たず、次の発言の添付（attached の id）にする
-      const conversation = getHeader(event, "x-bantou-conversation") === "1";
-      const got = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }], conversation));
+      // 保存した画像は次の発言の添付（attached の id）になる（pty への打鍵は無い）
+      const got = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }]));
       // 断りの文（center への接続の error の原文が入りうる）は address を含まない形に
       const out = { saved: got.saved, errors: await Promise.all(got.errors.map((m) => c.safeText(m))), ...(got.attached ? { attached: got.attached } : {}) };
       if (out.saved.length === 0) throw createError({ statusCode: 502, statusMessage: "center_error", data: out });

@@ -1,4 +1,3 @@
-import { getCenterClient } from "../../../utils/center/client";
-import { createResizeHandler } from "../../../utils/terminal/handlers";
+import { createTerminalGoneHandler } from "../../../utils/terminal/handlers";
 
-export default createResizeHandler(() => getCenterClient());
+export default createTerminalGoneHandler();

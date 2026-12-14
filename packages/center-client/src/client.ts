@@ -67,9 +67,9 @@ export interface CenterClient {
   readonly mcp: CenterMcp;
   readonly sessions: SessionService;
   readonly events: CenterEvents;
-  /** Terminal relay (output / input / resize) to the target `settings` select. */
+  /** Target selection of the attachments (the terminal relay is gone). */
   readonly terminal: Terminals;
-  /** Image attachments typed into a terminal (built on `terminal`). */
+  /** Image attachments saved by the center (built on `terminal`). */
   readonly attachments: ReturnType<typeof createAttachments>;
   /** `POST /api/graphql`: the browser's GraphQL document forwarded to the center's `/graphql` with the center's token. */
   readonly graphql: GraphqlRelay;
@@ -257,7 +257,6 @@ export function createCenterClient(opts: CenterClientOptions = {}): CenterClient
     subscribe,
     openEventStream,
     close: async () => {
-      terminal.close();
       await events.stop();
     },
   };

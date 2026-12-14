@@ -506,76 +506,11 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
       assert.equal(term.seen.length, before);
     });
 
-    it("output: SSE が流れる（header 即 flush・X-Accel-Buffering、token は center へだけ）。Last-Event-ID と after を渡す", async () => {
-      const a = await readSse("/api/sessions/live/output", ok(), (t) => t.includes("event: output"));
-      assert.equal(a.res.status, 200);
-      assert.match(a.res.headers.get("content-type") ?? "", /text\/event-stream/);
-      assert.equal(a.res.headers.get("x-accel-buffering"), "no");
-      assert.match(a.text, /id: 1\nevent: output\ndata: QUJD\n\n/);
-      assert.equal(a.text.includes(TERM_TOKEN), false);
-      const first = term.seen.filter((s) => s.url === "/sessions/live/output").at(-1)!;
-      assert.equal(first.auth, `Bearer ${TERM_TOKEN}`);
-      assert.equal(first.lastEventId, undefined);
 
-      const b = await readSse("/api/sessions/live/output?after=41", ok(), (t) => t.includes("event: output"));
-      assert.match(b.text, /id: 42\n/);
-      const c = await readSse("/api/sessions/live/output?after=1", { ...ok(), "last-event-id": "9" }, (t) => t.includes("event: output"));
-      assert.match(c.text, /id: 10\n/); // 再接続の Last-Event-ID が先
-      const bad = await fetch(base + "/api/sessions/live/output?after=x", { headers: ok() });
-      assert.equal(bad.status, 400);
-      assert.equal((await fetch(base + "/api/sessions/a%20b/output", { headers: ok() })).status, 400);
-    });
 
-    it("output: center が拒否したら status rejected を流して閉じる（token は出ない）", async () => {
-      const r = await readSse("/api/sessions/nope/output", ok(), () => false);
-      assert.match(r.text, /event: status\ndata: .*"state":"rejected"/);
-      assert.equal(r.text.includes(TERM_TOKEN), false);
-    });
 
-    it("output: 2 クライアントが同時に購読できる", async () => {
-      const [x, y] = await Promise.all([
-        readSse("/api/sessions/live/output", ok(), (t) => t.includes("event: output")),
-        readSse("/api/sessions/live/output", ok(), (t) => t.includes("event: output")),
-      ]);
-      assert.match(x.text, /event: output/);
-      assert.match(y.text, /event: output/);
-    });
 
-    it("input / resize: 検査して center へ中継（token 付き）。不正な入力は center へ届かない", async () => {
-      const n = term.seen.length;
-      assert.equal((await post("/api/sessions/live/input", { data: "QQ==" })).status, 200);
-      assert.equal((await post("/api/sessions/live/resize", { cols: 80, rows: 24 })).status, 200);
-      const sent = term.seen.slice(n);
-      assert.deepEqual(sent.map((s) => [s.method, s.url, s.auth]), [
-        ["POST", "/sessions/live/input", `Bearer ${TERM_TOKEN}`],
-        ["POST", "/sessions/live/resize", `Bearer ${TERM_TOKEN}`],
-      ]);
-      assert.deepEqual(JSON.parse(sent[0]!.body.toString()), { data: "QQ==" });
-      assert.deepEqual(JSON.parse(sent[1]!.body.toString()), { cols: 80, rows: 24 });
-      const m = term.seen.length;
-      for (const body of [{ data: 1 }, { data: "a-_b" }, {}, { data: "QQ===" }]) assert.equal((await post("/api/sessions/live/input", body)).status, 400, JSON.stringify(body));
-      for (const body of [{ cols: 0, rows: 24 }, { cols: 80, rows: 1001 }, { cols: "8", rows: 2 }, {}]) assert.equal((await post("/api/sessions/live/resize", body)).status, 400, JSON.stringify(body));
-      assert.equal((await post("/api/sessions/a%20b/input", { data: "QQ==" })).status, 400);
-      const raw = await fetch(base + "/api/sessions/live/input", { method: "POST", headers: { ...ok(), origin: new URL(base).origin }, body: "not json" });
-      assert.equal(raw.status, 400);
-      assert.equal(term.seen.length, m);
-    });
 
-    it("output: center の data が改行入り／base64 でないと、その chunk は流さず status rejected で閉じる", async () => {
-      for (const name of ["badnl", "badchar"]) {
-        const r = await readSse(`/api/sessions/${name}/output`, ok(), () => false);
-        assert.match(r.text, /event: status\ndata: .*"state":"rejected"/, name);
-        assert.equal(r.text.includes("injected-line"), false, name);
-        assert.equal(r.text.includes("event: output"), false, name);
-        assert.equal(r.text.includes("not-base64"), false, name);
-      }
-    });
-
-    it("input: center の 401 は 502（ブラウザの認証と混同させない）で token は出ない", async () => {
-      const r = await post("/api/sessions/auth/input", { data: "QQ==" });
-      assert.equal(r.status, 502);
-      assert.equal((await r.text()).includes(TERM_TOKEN), false);
-    });
 
     it("attachments: center が保存に失敗(0 件)なら 502、center の 5xx の本文は出ない", async () => {
       const r = await upload(PNG, "image/png", "failatt");
@@ -611,21 +546,7 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
       assert.equal(term.seen.length, n);
     });
 
-    it("input: chunked の JSON が 1MiB を超えたら 413（center へは届かない）", async () => {
-      const n = term.seen.length;
-      const r = await chunkedPost("/api/sessions/live/input", { "content-type": "application/json" }, chunked(3 * 1024 * 1024, Buffer.from("{")));
-      assert.equal(r.status, 413);
-      const small = await post("/api/sessions/live/input", { data: "QQ==" });
-      assert.equal(small.status, 200);
-      assert.equal(term.seen.length, n + 1);
-    });
 
-    it("input: center の 409 は 409、center が token を含む本文を返しても応答に出ない", async () => {
-      assert.equal((await post("/api/sessions/dead/input", { data: "QQ==" })).status, 409);
-      const r = await post("/api/sessions/echo/input", { data: "QQ==" });
-      assert.equal(r.status, 502);
-      assert.equal((await r.text()).includes(TERM_TOKEN), false);
-    });
 
     const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
     const upload = (body: Buffer, type: string | null, session = "live") =>
@@ -656,18 +577,30 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
         req.end(body);
       });
 
-    it("attachments: 画像 1 枚を中継し、保存先 path を pty に入力する", async () => {
+    it("output / input / resize: 案内の 1 行を返し、center へは届かない（古い client 向け）", async () => {
+      const n = term.seen.length;
+      const g = await fetch(base + "/api/sessions/live/output", { headers: ok() });
+      assert.equal(g.status, 200);
+      assert.equal(((await g.json()) as { ok: boolean }).ok, false);
+      for (const tail of ["input", "resize"]) {
+        const r = await post(`/api/sessions/live/${tail}`, { data: "QQ==" });
+        assert.equal(r.status, 200, tail);
+        assert.equal(((await r.json()) as { ok: boolean }).ok, false);
+      }
+      assert.equal(term.seen.length, n);
+    });
+
+    it("attachments: 画像 1 枚を中継し、保存先 path を返す（pty への入力は無い）", async () => {
       const n = term.seen.length;
       const r = await upload(PNG, "image/png");
       assert.equal(r.status, 200);
-      assert.deepEqual(await r.json(), { saved: ["/saved/a.png"], errors: [] });
+      assert.deepEqual(await r.json(), { saved: ["/saved/a.png"], errors: [], attached: [{ id: "a.png", name: "image", type: "image/png" }] });
       const sent = term.seen.slice(n);
       assert.equal(sent[0]!.url, "/sessions/live/attachments");
       assert.equal(sent[0]!.contentType, "image/png");
       assert.equal(sent[0]!.auth, `Bearer ${TERM_TOKEN}`);
       assert.deepEqual(sent[0]!.body, PNG);
-      assert.equal(sent[1]!.url, "/sessions/live/input");
-      assert.equal(JSON.parse(sent[1]!.body.toString()).data, Buffer.from(" /saved/a.png ").toString("base64"));
+      assert.equal(sent.length, 1);
     });
 
     it("attachments: 型違い 415、空 400、20MB 超 413（center へは届かない）、20MB ちょうどは通る", async () => {

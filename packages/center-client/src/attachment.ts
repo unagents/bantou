@@ -136,15 +136,14 @@ export interface ByteSource {
   data: Uint8Array;
 }
 
-/** `session_attach_bytes`-like handler: upload each image, then type the saved paths into the pty. */
+/** `session_attach_bytes`-like handler: upload each image; the saved files come back as `attached` of the next message. */
 export function createAttachments(terminals: Terminals, opts: AttachmentsOptions = {}) {
   const log = opts.log;
   return {
-    /** `conversation`: keep the saved files as attachments (`attached`) and type nothing into the pty (UI9). */
-    async attachBytes(sessionName: string, sources: ByteSource[], conversation = false): Promise<AttachOutcome> {
+    async attachBytes(sessionName: string, sources: ByteSource[]): Promise<AttachOutcome> {
       const session = checkSessionName(sessionName);
       const target = await terminals.getTarget();
-      const out: AttachOutcome = conversation ? { saved: [], errors: [], attached: [] } : { saved: [], errors: [] };
+      const out: AttachOutcome = { saved: [], errors: [], attached: [] };
       for (const src of sources) {
         let loaded: ReturnType<typeof loadBytes>;
         try {
@@ -164,15 +163,6 @@ export function createAttachments(terminals: Terminals, opts: AttachmentsOptions
           const m = (e as Error).message;
           log?.warn(`attachment [${session}]: ${loaded.name}: ${m}`);
           out.errors.push(`${loaded.name}: ${m}`);
-        }
-      }
-      if (out.saved.length > 0 && !conversation) {
-        try {
-          await terminals.input(session, toBase64(new TextEncoder().encode(inputText(out.saved))));
-        } catch (e) {
-          const m = (e as Error).message;
-          log?.warn(`attachment [${session}]: paths saved but typing them failed: ${m}`);
-          out.errors.push(`path は保存したが入力に書けなかった: ${m}`);
         }
       }
       return out;

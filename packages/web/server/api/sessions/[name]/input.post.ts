@@ -1,4 +1,3 @@
-import { getCenterClient } from "../../../utils/center/client";
-import { createInputHandler } from "../../../utils/terminal/handlers";
+import { createTerminalGoneHandler } from "../../../utils/terminal/handlers";
 
-export default createInputHandler(() => getCenterClient());
+export default createTerminalGoneHandler();
