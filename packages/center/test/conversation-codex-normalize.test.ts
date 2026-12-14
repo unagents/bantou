@@ -22,13 +22,13 @@ test("1 turn の通知の列 → 期待の event 列", () => {
     { method: "item/completed", params: { item: { type: "userMessage", id: "u1", content: [] } } },
     { method: "item/completed", params: { item: { type: "reasoning", id: "r1", summary: ["考えの要約"], content: ["本文は出さない"] } } },
     { method: "item/started", params: { item: { type: "commandExecution", id: "c1", command: "ls", cwd: "/w", status: "inProgress" } } },
-    { method: "item/completed", params: { item: { type: "commandExecution", id: "c1", command: "ls", cwd: "/w", status: "completed", aggregatedOutput: "a\nb\n", exitCode: 0 } } },
-    { method: "item/completed", params: { item: { type: "fileChange", id: "f1", status: "completed", changes: [{ path: "/w/a.txt", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-a\n+b\n" }] } } },
+    { method: "item/completed", params: { item: { type: "commandExecution", id: "c1", command: "ls", cwd: "/w", status: "completed", aggregatedOutput: "a\nb\n", exitCode: 0, processId: null, source: "agent", commandActions: [], durationMs: 3, pluginId: null, scriptPath: null } } },
+    { method: "item/completed", params: { item: { type: "fileChange", id: "f1", status: "completed", changes: [{ path: "/w/a.txt", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-a\n+b\n" }] } } },
     { method: "item/completed", params: { item: { type: "mcpToolCall", id: "m1", server: "srv", tool: "get", status: "completed", arguments: { k: 1 }, result: { content: [] } } } },
     { method: "item/completed", params: { item: { type: "webSearch", id: "w1", query: "q" } } },
     { method: "item/completed", params: { item: { type: "plan", id: "p1", text: "1. やる" } } },
     { method: "item/completed", params: { item: { type: "agentMessage", id: "a1", text: "終わり" } } },
-    { method: "thread/tokenUsage/updated", params: { tokenUsage: { total: { totalTokens: 5000 }, last: {}, modelContextWindow: 200000 } } },
+    { method: "thread/tokenUsage/updated", params: { threadId: "t1", turnId: "u1", tokenUsage: { total: { totalTokens: 5000, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 }, last: { totalTokens: 0, inputTokens: 0, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 }, modelContextWindow: 200000 } } },
     { method: "turn/completed", params: { turn: { id: "t1", status: "completed" } } },
   ]);
   assert.deepEqual(out, [
@@ -36,7 +36,7 @@ test("1 turn の通知の列 → 期待の event 列", () => {
     { kind: "assistant_block", messageId: "r1", index: 0, block: "thinking", text: "考えの要約" },
     { kind: "tool_call", toolUseId: "c1", name: "Bash", input: { command: "ls", cwd: "/w" } },
     { kind: "tool_result", toolUseId: "c1", content: { output: "a\nb\n", exitCode: 0 }, isError: false },
-    { kind: "tool_call", toolUseId: "f1", name: "Edit", input: { changes: [{ path: "/w/a.txt", kind: { type: "update" }, diff: "@@ -1 +1 @@\n-a\n+b\n" }] } },
+    { kind: "tool_call", toolUseId: "f1", name: "Edit", input: { changes: [{ path: "/w/a.txt", kind: { type: "update", move_path: null }, diff: "@@ -1 +1 @@\n-a\n+b\n" }] } },
     { kind: "tool_result", toolUseId: "f1", content: { status: "completed" }, isError: false },
     { kind: "tool_call", toolUseId: "m1", name: "mcp__srv__get", input: { k: 1 } },
     { kind: "tool_result", toolUseId: "m1", content: { content: [] }, isError: false },
@@ -85,8 +85,8 @@ test("agentMessage の delta → partial（messageId = itemId）。completed で
 test("error unauthorized → notice auth_required。他の error・account/updated・turn の中断と失敗", () => {
   const n = mk();
   const out = run(n, [
-    { method: "error", params: { error: { message: "401 Unauthorized", codexErrorInfo: "unauthorized" }, willRetry: false } },
-    { method: "error", params: { error: { message: "stream 切れ" }, willRetry: true } },
+    { method: "error", params: { error: { message: "401 Unauthorized", codexErrorInfo: "unauthorized", additionalDetails: null, misalignment: null }, willRetry: false, threadId: "t1", turnId: "u1" } },
+    { method: "error", params: { error: { message: "stream 切れ", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: null, misalignment: null }, willRetry: true, threadId: "t1", turnId: "u1" } },
     { method: "account/updated", params: { authMode: "chatgpt" } },
     { method: "turn/completed", params: { turn: { id: "t1", status: "interrupted" } } },
     { method: "turn/completed", params: { turn: { id: "t2", status: "failed", error: { message: "落ちた" } } } },

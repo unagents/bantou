@@ -1,6 +1,7 @@
 /**
  * codex app-server（0.177.4）の通知 → 会話の event（docs/design/conversation-view.md 5 節）。計画の単位 X2。
  *
+ * field 名は `codex app-server generate-ts`（0.177.4）の ThreadItem・ThreadTokenUsage・ErrorNotification(TurnError)・PermissionsRequestApprovalResponse・ToolRequestUserInputResponse と突き合わせ済み。
  * 口: `createCodexNormalizer()` の `push({ method, params })` が `NormalizedOutput[]` を返す（claude の normalize.ts と同じ形）。
  *
  * 通知 → event:
