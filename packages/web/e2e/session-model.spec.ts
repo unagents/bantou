@@ -102,3 +102,51 @@ test.describe("phone: the session's model", () => {
     await expect(d.getByTestId("settings-model-current")).toContainText("既定");
   });
 });
+
+// W39: the same as the desktop's W38 checks, on the web (phone width).
+test.describe("phone: the session's model (W39)", () => {
+  test.afterEach(({ stack }) => {
+    for (const k of ["center_without_model", "set_model_restart_refusal"]) stack.center.tools.delete(k);
+  });
+
+  test("the default shows the center's common model in brackets", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected", model: null, effectiveModel: "opus" }]);
+    await page.goto("/s/alpha");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
+    await expect(mark(page)).toHaveAttribute("title", /center 共通の model 設定/);
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await expect(d.getByTestId("settings-model-current")).toHaveText("今: 既定（opus）");
+  });
+
+  test("an older center (no Session.model): the mark is the agent only, the field is off with the reason", async ({ page, stack }) => {
+    stack.center.tools.set("center_without_model", true as unknown as Record<string, unknown>[]);
+    set(stack, [{ name: "old1", state: "connected" }]);
+    await page.goto("/s/old1");
+    await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Claude");
+    await expect(mark(page).getByTestId("session-model-name")).toHaveCount(0);
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await expect(d.getByTestId("settings-model-input")).toBeDisabled();
+    await expect(d.getByTestId("settings-model")).toContainText("center の更新が要る");
+  });
+
+  test("not re-launched: 'now' is off on a needs-input row; the center's refusal is shown after a save", async ({ page, stack }) => {
+    set(stack, [{ name: "ask1", state: "connected", activity: "needs-input" }, { name: "rf1", state: "connected" }]);
+    await page.goto("/s/ask1");
+    await page.getByTestId("session-settings-open").first().click();
+    let d = page.getByRole("dialog").last();
+    await expect(d.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち（needs-input））");
+    await page.keyboard.press("Escape");
+    stack.center.tools.set("set_model_restart_refusal", "未完了の remote の指示が 1 件ある。終わってから申告する" as unknown as Record<string, unknown>[]);
+    await page.goto("/s/rf1");
+    await page.getByTestId("session-settings-open").first().click();
+    d = page.getByRole("dialog").last();
+    await d.getByTestId("settings-model-input").fill("sonnet");
+    await d.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
+    await d.getByTestId("settings-model-save").click();
+    await expect(d.getByTestId("settings-model-done")).toContainText("今は起こし直せない（未完了の remote の指示が 1 件ある");
+    await expect(d.getByTestId("settings-model-done")).toContainText("次の起動から反映する");
+    await expect(d.getByTestId("settings-model-current")).toHaveText("今: sonnet");
+  });
+});

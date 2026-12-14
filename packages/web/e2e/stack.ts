@@ -88,7 +88,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   };
   const queryOf = new Map<ServerResponse, string>();
   const next = (res: ServerResponse, data: unknown) => (check(queryOf.get(res) ?? "", data), res.write(`event: next\ndata: ${JSON.stringify({ data })}\n\n`));
-  const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => ({
+  const sessionOf = (s: { name: string; state: string; inputLocked?: boolean }) => {
+    const x: Record<string, unknown> = sessionOfAll(s);
+    if (center.tools.get("center_without_model")) (delete x.model, delete x.effectiveModel);
+    return x;
+  };
+  const sessionOfAll = (s: { name: string; state: string; inputLocked?: boolean }) => ({
     ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError"].map((k) => [k, null])),
     sleeping: false,
     inputLocked: false,
@@ -198,6 +203,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const made = { name: String(v.name), state: "connected" };
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
       return json({ createSession: sessionOf(made) }), true;
+    }
+    // W39: an older center (no Session.model / effectiveModel, `center_without_model`): asking for them fails validation like the real one
+    else if (/sessions\s*\{/.test(q) && tool("center_without_model") && /\b(model|effectiveModel)\b/.test(q)) {
+      const field = /\bmodel\b/.test(q) ? "model" : "effectiveModel";
+      return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: `Cannot query field "${field}" on type "Session".`, extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
     }
     else if (/sessions\s*\{/.test(q)) return json({ sessions: { reachable: !tool("sessions_unreachable"), reason: (tool("sessions_unreachable") as unknown as string | undefined) ?? null, sessions: ((tool("session_list") ?? []) as { name: string; state: string; inputLocked?: boolean }[]).map(sessionOf) } }), true;
     else if (/remotes\s*\{/.test(q)) return json({ remotes: (tool("remote_list") ?? []).map((r) => ({ finishedAt: null, model: null, session: null, ...r })) }), true;
