@@ -28,7 +28,7 @@ export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updat
 export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string };
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
 export type ContextBody = { kind: "context"; totalTokens: number; percentage: number };
-export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "restart" };
+export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "restart" | "migrated" };
 export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string };
 export type ResyncBody = { kind: "resync"; epoch: string };
 

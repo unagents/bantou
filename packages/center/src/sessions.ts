@@ -1,5 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
-import { claudeTranscriptOutputs, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTail } from "./conversation/history-import.js";
+import { claudeTranscriptOutputsAsync, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import type { NamedLaunch, NamedResolve } from "./remote-control.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
@@ -639,6 +639,8 @@ export function createSessionManager(opts: {
       if (k === "start") {
         return async (name: string, o: { resume?: boolean; conversationId?: string; prompt?: string } = {}): Promise<RcStatus> => {
           let migrated = false;
+          // MED-3: 起動の spec は 1 回だけ組んで、最新の id の探しと transcript の取り込みで使い回す（token を発行し直さない）
+          let specCache: Awaited<ReturnType<NonNullable<typeof t.conversationLaunch>>> | undefined;
           if (!isConversation(name)) {
             // E1: 印の無い claude・codex の端末の session は、次に起こす時に会話の道へ引き継ぐ。動いている端末の session は止めず、今のまま渡す
             const r0 = saved.get(name);
@@ -653,6 +655,7 @@ export function createSessionManager(opts: {
                 log(`会話の起動を組めないので error にする（端末の道へは渡さない）: ${name} ${sp.error}`);
                 return { ...t.status(name), state: "error", lastError: `会話の起動を組めない: ${sp.error}` };
               }
+              specCache = sp;
               tui.conversationRevoke?.(name);
             }
             r0.conversation = true;
@@ -676,11 +679,20 @@ export function createSessionManager(opts: {
             }
           }
           // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
+          const specOnce = async () => {
+            if (specCache === undefined && t.conversationLaunch) specCache = await t.conversationLaunch(name).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
+            return specCache;
+          };
+          const dirsOf = async (): Promise<{ home: string; cwd: string }> => {
+            const sp = await specOnce();
+            const env = sp && sp.ok ? { ...sp.env, ...opts.conversation?.env } : { ...process.env, ...config.remoteControl.env, ...opts.conversation?.env };
+            return { home: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", cwd: sp && sp.ok ? sp.cwd : rec.path };
+          };
+          // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
           if (migrated && o.resume === true && !resumeId && agentOf(rec.agent) !== "codex") {
             try {
-              const sp = t.conversationLaunch ? await t.conversationLaunch(name).catch(() => undefined) : undefined;
-              const env = sp && sp.ok ? { ...sp.env, ...opts.conversation?.env } : { ...process.env, ...config.remoteControl.env, ...opts.conversation?.env };
-              resumeId = latestClaudeSessionId(env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", sp && sp.ok ? sp.cwd : rec.path);
+              const d = await dirsOf();
+              resumeId = latestClaudeSessionId(d.home, d.cwd);
               if (resumeId) {
                 log(`会話の id が無いので cwd の最新の会話で引き継ぐ: ${name}`);
                 rec.conversationId = resumeId;
@@ -691,13 +703,14 @@ export function createSessionManager(opts: {
             }
           }
           // E1b: 会話の道で resume する時、hub に前の会話が無ければ transcript（claude の jsonl）から取り込む（codex は supervisor が thread/resume の turns から）
+          // MED-3: 読みも解釈も非同期（chunk・一定の行ごとに loop へ譲る）。上限 16 MiB は保つ。探しは cwd の project dir だけ
           if (resumeId && agentOf(rec.agent) !== "codex" && hubIsEmpty(conv.hub, name)) {
             try {
-              const sp = t.conversationLaunch ? await t.conversationLaunch(name).catch(() => undefined) : undefined;
-              const env = sp && sp.ok ? { ...sp.env, ...opts.conversation?.env } : { ...process.env, ...config.remoteControl.env, ...opts.conversation?.env };
-              const file = findClaudeTranscript(env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", sp && sp.ok ? sp.cwd : rec.path, resumeId);
-              const text = file ? readTranscriptTail(file) : undefined;
-              const n = text ? importHistoryIfEmpty(conv.hub, name, claudeTranscriptOutputs(text, resumeId)) : 0;
+              const d = await dirsOf();
+              const file = findClaudeTranscript(d.home, d.cwd, resumeId);
+              const text = file ? await readTranscriptTailAsync(file) : undefined;
+              const outs = text ? await claudeTranscriptOutputsAsync(text, resumeId) : [];
+              const n = outs.length ? importHistoryIfEmpty(conv.hub, name, outs) : 0;
               if (n > 0) log(`前の会話を transcript から取り込んだ: ${name} ${n} 件`);
             } catch (e) {
               log(`前の会話の取り込みに失敗（会話は新しく始まる）: ${name} ${(e as Error).message}`);
@@ -706,8 +719,8 @@ export function createSessionManager(opts: {
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
           if (migrated) {
-            // E1d LOW-2: 移った session の表示に 1 回だけ区切りを入れる（前の会話はここより上）
-            conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
+            // E1d LOW-2・E1f: 移った session の表示に 1 回だけ区切りを入れる（前の会話はここより上）。reason は migrated
+            conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "migrated", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           } else if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: wasSleeping ? "wake" : "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }

@@ -466,7 +466,7 @@ export function oneLineOf(e: ConversationEvent): string {
     case "context":
       return `context: ${Math.round(e.percentage)}%`;
     case "divider":
-      return `— ${e.reason} —`;
+      return e.reason === "migrated" ? "— 会話の表示へ移った（前の会話はここより上） —" : `— ${e.reason} —`;
     case "notice":
       return `${e.level}: ${e.text}`;
     case "resync":

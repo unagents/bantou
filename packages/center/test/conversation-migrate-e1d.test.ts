@@ -119,6 +119,8 @@ test("E1d HIGH-2: 信頼の記録が在る経路で resume が成功すれば id
   assert.equal(r.saved("f2")?.conversationId, "cl-ok");
   assert.ok(r.logs.some((l) => l.includes("新しい会話 0 件・error 0 件")));
   assert.equal(dividers(r, "f2"), 1); // LOW-2: 区切りは 1 回
+  const dv = (r.mgr.conversationOf?.("f2")?.hub.page("f2", { latest: true }, 200).events ?? []).filter((e) => (e as { kind?: string }).kind === "divider") as { reason: string }[];
+  assert.equal(dv[0]?.reason, "migrated", "E1f LOW-2: 移った session の区切りは migrated");
 });
 
 test("E1d MED-1: 未信頼の cwd の移行は問わずに起き、cwd が信頼の記録に足される", async () => {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
-import { claudeTranscriptOutputs, codexTurnsOutputs, findClaudeTranscript, importHistoryIfEmpty, readTranscriptTail } from "../src/conversation/history-import.js";
+import { claudeTranscriptOutputs, claudeTranscriptOutputsAsync, codexTurnsOutputs, findClaudeTranscript, importHistoryIfEmpty, readTranscriptTail, readTranscriptTailAsync } from "../src/conversation/history-import.js";
 
 const mk = (log: { maxEvents?: number } = {}) => {
   const budget = createBufferBudget({ epoch: "ep", log: { maxEvents: 20_000, maxBytes: 64 * 1024 * 1024, ...log } });
@@ -53,7 +53,7 @@ test("jsonl の場所を CLAUDE_CONFIG_DIR / HOME の下から見つけ、読む
   const f = join(proj, "abc.jsonl");
   writeFileSync(f, jsonl);
   assert.equal(findClaudeTranscript(dir, "/work/x", "abc"), f);
-  assert.equal(findClaudeTranscript(dir, "/elsewhere", "abc"), f);
+  assert.equal(findClaudeTranscript(dir, "/elsewhere", "abc"), undefined, "E1f: 他の cwd の dir は探さない");
   assert.equal(findClaudeTranscript(dir, "/work/x", "zzz"), undefined);
   assert.equal(readTranscriptTail(f), jsonl);
   assert.equal(readFileSync(f, "utf8"), jsonl);
@@ -78,4 +78,31 @@ test("codex の turns から user・assistant・道具・turn_end が並ぶ", ()
     ["user_message", "tool_call", "tool_result", "assistant_block", "turn_end"],
   );
   assert.deepEqual(codexTurnsOutputs(undefined, "th"), []);
+});
+
+test("E1f LOW-1: isSidechain の行（assistant・user・tool_result）は取り込まない", () => {
+  const side = [
+    jsonl,
+    line({ type: "assistant", isSidechain: true, message: { id: "s1", role: "assistant", content: [{ type: "text", text: "SIDE-A" }, { type: "tool_use", id: "tus", name: "Bash", input: {} }] } }),
+    line({ type: "user", isSidechain: true, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tus", content: "SIDE-R" }] } }),
+    line({ type: "user", isSidechain: true, message: { role: "user", content: "SIDE-U" } }),
+  ].join("\n");
+  const hub = mk();
+  importHistoryIfEmpty(hub, "s", claudeTranscriptOutputs(side, "sid"));
+  const all = JSON.stringify(hub.page("s", { latest: true }, 40).events);
+  assert.ok(!/SIDE-/.test(all));
+  assert.equal(hub.page("s", { latest: true }, 40).events.length, 5);
+});
+
+test("E1f MED-3: 非同期の読み・解釈は同期版と同じ結果（上限で先頭の欠けた行を捨てる）", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "e1f-"));
+  const f = join(dir, "t.jsonl");
+  const big = Array.from({ length: 1000 }, (_, i) => line({ type: "user", message: { role: "user", content: `m${i}` } })).join("\n");
+  writeFileSync(f, big);
+  assert.equal(await readTranscriptTailAsync(f), readTranscriptTail(f));
+  assert.equal(await readTranscriptTailAsync(f, 5000), readTranscriptTail(f, 5000));
+  assert.equal(await readTranscriptTailAsync(join(dir, "none")), undefined);
+  const a = await claudeTranscriptOutputsAsync(big, "sid", () => 1);
+  assert.deepEqual(a, claudeTranscriptOutputs(big, "sid", () => 1));
+  assert.equal(a.length, 1000);
 });

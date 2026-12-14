@@ -7,6 +7,7 @@
  * - 出すのは新しい側から hub の上限まで（event-log が古い側を捨て、droppedBefore が付く）。transcript は読むだけ。
  */
 import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConversationHub } from "./conversation-hub.js";
 import { createCodexNormalizer } from "./codex-normalize.js";
@@ -23,22 +24,12 @@ export function hubIsEmpty(hub: ConversationHub, session: string): boolean {
   return hub.page(session, { latest: true }, 1).headSeq === 0;
 }
 
-/** claude の jsonl の場所。cwd の dir を先に見て、無ければ projects の下を id で探す。 */
+/** claude の jsonl の場所。その session の cwd の project dir だけを見る（projects の全 dir は走らない）。 */
 export function findClaudeTranscript(configDir: string, cwd: string, id: string): string | undefined {
   if (!configDir || !id || /[\\/]/.test(id)) return undefined;
-  const root = join(configDir, ".claude", "projects");
-  const roots = [join(configDir, "projects"), root];
-  for (const r of roots) {
+  for (const r of [join(configDir, "projects"), join(configDir, ".claude", "projects")]) {
     const direct = join(r, cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
     if (existsSync(direct)) return direct;
-    try {
-      for (const d of readdirSync(r)) {
-        const p = join(r, d, `${id}.jsonl`);
-        if (existsSync(p)) return p;
-      }
-    } catch {
-      // 無ければ次
-    }
   }
   return undefined;
 }
@@ -84,6 +75,35 @@ export function readTranscriptTail(path: string, maxBytes = TRANSCRIPT_MAX_READ_
   }
 }
 
+/** 非同期版: event loop を止めずに末尾（上限まで）を chunk で読む。 */
+export async function readTranscriptTailAsync(path: string, maxBytes = TRANSCRIPT_MAX_READ_BYTES): Promise<string | undefined> {
+  let fh: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    const size = (await stat(path)).size;
+    const start = Math.max(0, size - maxBytes);
+    fh = await open(path, "r");
+    const chunks: Buffer[] = [];
+    const CHUNK = 1024 * 1024;
+    for (let pos = start; pos < size; ) {
+      const buf = Buffer.alloc(Math.min(CHUNK, size - pos));
+      const { bytesRead } = await fh.read(buf, 0, buf.length, pos);
+      if (bytesRead <= 0) break;
+      chunks.push(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+      pos += bytesRead;
+    }
+    let text = Buffer.concat(chunks).toString("utf8");
+    if (start > 0) {
+      const nl = text.indexOf("\n");
+      text = nl < 0 ? "" : text.slice(nl + 1);
+    }
+    return text;
+  } catch {
+    return undefined;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
 function userPromptText(content: unknown): string | undefined {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return undefined;
@@ -91,29 +111,30 @@ function userPromptText(content: unknown): string | undefined {
   return parts.length ? parts.join("\n") : undefined;
 }
 
-/** claude の jsonl の本文 → 会話の event（古い → 新しい）。読めない行・会話でない行は飛ばす。 */
-export function claudeTranscriptOutputs(text: string, sessionId: string, now: () => number = Date.now): NormalizedOutput[] {
+function createClaudeTranscriptReader(sessionId: string, now: () => number) {
   const normalizer = createNormalizer({ now, sessionId });
   const out: NormalizedOutput[] = [];
-  for (const raw of text.split("\n")) {
-    if (!raw.trim()) continue;
+  const line = (raw: string): void => {
+    if (!raw.trim()) return;
     let value: unknown;
     try {
       value = JSON.parse(raw);
     } catch {
-      continue;
+      return;
     }
-    if (!isRec(value) || (value.type !== "user" && value.type !== "assistant") || !isRec(value.message)) continue;
-    if (value.isMeta === true) continue;
+    if (!isRec(value) || (value.type !== "user" && value.type !== "assistant") || !isRec(value.message)) return;
+    if (value.isMeta === true) return;
+    // LOW-1: サブ agent（sidechain）の行は親の無い本文になるので、assistant・user とも取り込まない
+    if (value.isSidechain === true) return;
     try {
       if (value.type === "user") {
         const c = classifyStreamLine(value);
-        if (c.kind !== "user") continue;
+        if (c.kind !== "user") return;
         const content = value.message.content;
         const tail = typeof value.parent_tool_use_id === "string" && value.parent_tool_use_id !== "";
         // transcript の user は center の echo と区別が付かない（origin が無い）ので、文は全部ここで出す。tool_result は normalize に任せる
         const t = userPromptText(content);
-        if (!tail && value.isSidechain !== true && t !== undefined && t.trim() !== "") {
+        if (!tail && t !== undefined && t.trim() !== "") {
           out.push({ type: "event", event: { kind: "user_message", text: t, from: { kind: isExternalUserLine(value) ? "peer" : "user" }, queued: false, at: now(), sessionId } });
         }
         out.push(...normalizer.push(c).filter((o) => !(o.type === "event" && o.event.kind === "user_message")));
@@ -124,8 +145,30 @@ export function claudeTranscriptOutputs(text: string, sessionId: string, now: ()
     } catch {
       // 1 行の失敗で全体を捨てない
     }
+  };
+  return { line, result: () => out.filter((o) => o.type === "event") };
+}
+
+/** claude の jsonl の本文 → 会話の event（古い → 新しい）。読めない行・会話でない行は飛ばす。 */
+export function claudeTranscriptOutputs(text: string, sessionId: string, now: () => number = Date.now): NormalizedOutput[] {
+  const r = createClaudeTranscriptReader(sessionId, now);
+  for (const raw of text.split("\n")) r.line(raw);
+  return r.result();
+}
+
+/** 非同期版: 一定の行ごとに event loop へ譲る（13 session の移行で loop を数秒止めない）。 */
+export async function claudeTranscriptOutputsAsync(text: string, sessionId: string, now: () => number = Date.now): Promise<NormalizedOutput[]> {
+  const r = createClaudeTranscriptReader(sessionId, now);
+  let pos = 0;
+  let n = 0;
+  while (pos < text.length) {
+    let nl = text.indexOf("\n", pos);
+    if (nl < 0) nl = text.length;
+    r.line(text.slice(pos, nl));
+    pos = nl + 1;
+    if (++n % 200 === 0) await new Promise<void>((res) => setImmediate(res));
   }
-  return out.filter((o) => o.type === "event");
+  return r.result();
 }
 
 /** codex の thread の turns → 会話の event（古い → 新しい）。 */
