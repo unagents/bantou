@@ -155,3 +155,45 @@ for (const how of ["×", "Esc"] as const) {
     expect(await cancelOps(page)).toBe(1);
   });
 }
+
+// W77 (M-A): the opened session leaving the list for a moment does not make the dialog again (no new start, no cancel)
+const startOps = async (page: Page) => (await read(page, "namedAgentOps")).filter((o) => o.op === "StartAgentLogin").length;
+async function blink(page: Page, name: string) {
+  await mock(page, (m, n) => {
+    const i = m.centerSessions.findIndex((s) => s.name === n);
+    (m as unknown as { __kept: unknown }).__kept = m.centerSessions.splice(i, 1)[0];
+    (m as unknown as { __at: number }).__at = i;
+  }, name);
+  await page.waitForTimeout(3000);
+  await mock(page, (m) => {
+    const x = m as unknown as { __kept: Record<string, unknown>; __at: number };
+    m.centerSessions.splice(x.__at, 0, x.__kept);
+  });
+  await page.waitForTimeout(3000);
+}
+for (const end of ["SUCCEEDED", "FAILED", "WAITING_CODE"] as const) {
+  test(`W77 (M-A): ${end}, the session leaving the list and coming back starts no new login`, async ({ page }) => {
+    await setup(page);
+    if (end === "SUCCEEDED") await mock(page, (m) => void (m.restartFail = ["stroke-board"]));
+    await pickSession(page, "careery");
+    await page.getByTestId("terminal-auth").click();
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await expect(dlg.getByTestId("agent-login-code")).toBeVisible();
+    const url = await dlg.getByTestId("agent-login-url").getAttribute("href");
+    const id = (await read(page, "agentLogin"))?.attemptId;
+    if (end !== "WAITING_CODE") await mock(page, (m, s) => void Object.assign(m.agentLogin ?? {}, { state: s, reason: s === "FAILED" ? "だめ" : null }), end);
+    if (end === "SUCCEEDED") await expect(dlg.getByTestId("agent-relogin-restart-errors")).toBeVisible();
+    else if (end === "FAILED") await expect(dlg.getByTestId("agent-login-retry")).toBeVisible();
+    const starts = await startOps(page);
+    await blink(page, "careery");
+    const again = page.getByTestId("agent-relogin-dialog");
+    await expect(again).toBeVisible();
+    if (end === "FAILED") await expect(again.getByTestId("agent-login")).toHaveAttribute("data-state", "FAILED");
+    if (end === "WAITING_CODE") {
+      await expect(again.getByTestId("agent-login-url")).toHaveAttribute("href", url!);
+      expect((await read(page, "agentLogin"))?.attemptId).toBe(id);
+      expect(await cancelOps(page)).toBe(0);
+    }
+    expect(await startOps(page)).toBe(starts);
+  });
+}
