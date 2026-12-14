@@ -53,7 +53,7 @@ async function setup(timings: Partial<AgentLoginTimings> = {}, baseEnv: NodeJS.P
   await writeFile(cl, FAKE_CLAUDE); await chmod(cl, 0o755);
   await writeFile(cx, FAKE_CODEX); await chmod(cx, 0o755);
   let i = 0;
-  const store = createNamedAgentStore({ dir: join(dir, "center"), check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
+  const store = createNamedAgentStore({ dir: join(dir, "center"), defaultHomes: { claude: join(join(dir, "center"), "fake-home-claude"), codex: join(join(dir, "center"), "fake-home-codex") }, check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
   const a1 = await store.create({ name: "c1", kind: "claude", path: cl });
   const a2 = await store.create({ name: "x1", kind: "codex", path: cx });
   const m = createAgentLoginManager({ store, dir: join(dir, "center"), baseEnv, timings: { killStepMs: 300, ...timings } });

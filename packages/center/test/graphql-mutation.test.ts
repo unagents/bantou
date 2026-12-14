@@ -675,7 +675,7 @@ async function bootAgentLogin() {
   await writeFile(cl, FAKE_LOGIN_CLAUDE);
   await chmod(cl, 0o755);
   let i = 0;
-  const store = createNamedAgentStore({ dir: join(dir, "center"), check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
+  const store = createNamedAgentStore({ dir: join(dir, "center"), defaultHomes: { claude: join(join(dir, "center"), "fake-home-claude"), codex: join(join(dir, "center"), "fake-home-codex") }, check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
   const a = await store.create({ name: "c1", kind: "claude", path: cl });
   const mgr = createAgentLoginManager({ store, dir: join(dir, "center"), timings: { killStepMs: 300 } });
   const logs: string[] = [];

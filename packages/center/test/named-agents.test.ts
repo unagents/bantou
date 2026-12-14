@@ -51,7 +51,7 @@ test("名前の検査", () => {
 test("既定の agent は file が無くても在り、file に書かれない。作成・重複・更新・削除", async () => {
   let n = 0;
   const users = new Map<string, string[]>();
-  const store = createNamedAgentStore({ dir, newId: () => `a-${++n}`, check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }), sessionsUsing: (id) => users.get(id) ?? [] });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => `a-${++n}`, check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }), sessionsUsing: (id) => users.get(id) ?? [] });
   const list0 = await store.list();
   assert.deepEqual(list0.map((a) => [a.id, a.isDefault]), [["claude", true], ["codex", true]]);
   const a = await store.create({ name: "work", kind: "claude", path: "/opt/c/claude" });
@@ -77,13 +77,13 @@ test("既定の agent は file が無くても在り、file に書かれない�
 });
 
 test("path の検査に落ちたら保存しない", async () => {
-  const store = createNamedAgentStore({ dir, check: async () => ({ ok: false, reason: "path の file が無い" }) });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, check: async () => ({ ok: false, reason: "path の file が無い" }) });
   await assert.rejects(store.create({ name: "w", kind: "claude", path: "/no/such" }), /path の file が無い/);
   assert.equal((await store.list()).length, 2);
 });
 
 test("agent ごとの置き場は 0700。既定の agent は null", async () => {
-  const store = createNamedAgentStore({ dir });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") } });
   assert.equal(await store.ensureHome("claude"), null);
   const h = await store.ensureHome("a-abc");
   assert.equal(h, join(dir, "agent-homes", "a-abc"));
@@ -94,7 +94,7 @@ test("agent ごとの置き場は 0700。既定の agent は null", async () => 
 test("版の覚え: 同じ path は取り直さず、path が変わった時と refresh の時だけ取り直す。path 無しは null と理由", async () => {
   let calls = 0;
   let n = 0;
-  const store = createNamedAgentStore({ dir, newId: () => `a-v${++n}`, check: async (k, p) => { calls++; return p.endsWith("bad") ? { ok: false, reason: "--version が失敗した" } : { ok: true, kind: k, resolvedPath: p, version: p.endsWith("2") ? "2.0.0" : "1.0.0" }; } });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => `a-v${++n}`, check: async (k, p) => { calls++; return p.endsWith("bad") ? { ok: false, reason: "--version が失敗した" } : { ok: true, kind: k, resolvedPath: p, version: p.endsWith("2") ? "2.0.0" : "1.0.0" }; } });
   const a = await store.create({ name: "v", kind: "claude", path: "/opt/c1" });
   const base = calls;
   assert.deepEqual(await store.versionOf(a), { version: "1.0.0", versionReason: null, warning: null });
@@ -110,7 +110,7 @@ test("版の覚え: 同じ path は取り直さず、path が変わった時と 
 });
 
 test("launchFor: 既定・無い id は null。名前つきは path と置き場の env（0700 で作る）", async () => {
-  const store = createNamedAgentStore({ dir, newId: () => "a-l1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }) });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => "a-l1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }) });
   assert.equal(store.launchFor("claude"), null);
   assert.equal(store.launchFor("codex"), null);
   assert.deepEqual(store.launchFor("a-none"), { error: "agent「a-none」が見つからない。session の設定で agent を選び直す" });
@@ -124,7 +124,7 @@ test("launchFor: 既定・無い id は null。名前つきは path と置き場
 
 test("同時の create 10 個が全部保存され、答えが結果と合う。create と update・remove の同時", async () => {
   let n = 0;
-  const store = createNamedAgentStore({ dir, newId: () => `a-c${++n}`, check: async (k, p) => { await new Promise((r) => setTimeout(r, 5)); return { ok: true, kind: k, resolvedPath: p, version: "1.0.0" }; } });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => `a-c${++n}`, check: async (k, p) => { await new Promise((r) => setTimeout(r, 5)); return { ok: true, kind: k, resolvedPath: p, version: "1.0.0" }; } });
   const rs = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => store.create({ name: `w${i}`, kind: "claude", path: `/opt/w${i}` })));
   assert.ok(rs.every((r) => r.status === "fulfilled"));
   const saved = JSON.parse(await readFile(join(dir, "agents.json"), "utf8"));
@@ -143,7 +143,7 @@ test("同時の create 10 個が全部保存され、答えが結果と合う。
 });
 
 test("launchFor: 起動の時の再検査（others の書き込み権・消えた file）は起こさない理由。保存するのは入れた path", async () => {
-  const store = createNamedAgentStore({ dir, newId: () => "a-q1" });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => "a-q1" });
   const exe = await fakeExe("claude-q", "2.1.337 (Claude Code)");
   const { symlink } = await import("node:fs/promises");
   await symlink(exe, join(dir, "claude-link"));
@@ -157,7 +157,7 @@ test("launchFor: 起動の時の再検査（others の書き込み権・消え�
 
 test("壊れた agents.json: 起動は理由つきの error、一覧は error で上書きしない", async () => {
   await writeFile(join(dir, "agents.json"), "{broken");
-  const store = createNamedAgentStore({ dir });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") } });
   assert.match((store.launchFor("a-x") as { error: string }).error, /agents.json が壊れている/);
   await assert.rejects(store.list(), /agents.json が壊れている/);
   await assert.rejects(store.create({ name: "n", kind: "claude" }), /agents.json が壊れている/);
@@ -174,7 +174,7 @@ test("symlink の先の差し替え（自動更新）: 入れた path を保存�
   await mkdir(bin, { recursive: true });
   const link = join(bin, "claude");
   await symlink(v1, link);
-  const store = createNamedAgentStore({ dir, newId: () => "a-up1" });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => "a-up1" });
   const a = await store.create({ name: "up", kind: "claude", path: link });
   assert.equal(a.path, link);
   assert.equal((store.launchFor("a-up1") as { executable: string }).executable, v1);
@@ -201,7 +201,7 @@ test("symlink の先の差し替え（自動更新）: 入れた path を保存�
 test("realpath の先が保存された古い記録もそのまま動く", async () => {
   const exe = await fakeExe("claude-old-rec", "2.1.337 (Claude Code)");
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, agents: [{ id: "a-old1", name: "old", kind: "claude", path: exe, createdAt: "2026-01-01T00:00:00.000Z" }] }));
-  const store = createNamedAgentStore({ dir });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") } });
   assert.equal((store.launchFor("a-old1") as { executable: string }).executable, exe);
 });
 
@@ -214,7 +214,7 @@ test("group の書き込み権は断らず warning（検査の答えと一覧）
   const r = await checkExecutable("claude", exe);
   assert.equal(r.ok, true);
   assert.match((r as { warning?: string }).warning ?? "", /group の書き込み権/);
-  const store = createNamedAgentStore({ dir, newId: () => "a-gw1" });
+  const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => "a-gw1" });
   const a = await store.create({ name: "gw", kind: "claude", path: exe });
   assert.match((await store.versionOf(a)).warning ?? "", /group の書き込み権/);
 });

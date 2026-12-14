@@ -1298,7 +1298,7 @@ test("古い記録（agentId 無し）と、名前つきの記録を読む: agen
 test("store とつないだ形: 使う session が在る agent の削除は断られ、session を外すと外せる。一覧の sessions。起動に path と 0700 の置き場が渡る", async () => {
   let mgrRef: ReturnType<typeof createSessionManager> | undefined;
   const stateDir = join(dir, "state");
-  const store = createNamedAgentStore({ dir: stateDir, newId: () => "a-w1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "2.1.0" }), sessionsUsing: (id) => mgrRef?.sessionsUsingAgent(id) ?? [] });
+  const store = createNamedAgentStore({ dir: stateDir, defaultHomes: { claude: join(stateDir, "fake-home-claude"), codex: join(stateDir, "fake-home-codex") }, newId: () => "a-w1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "2.1.0" }), sessionsUsing: (id) => mgrRef?.sessionsUsingAgent(id) ?? [] });
   await mkdir(join(dir, "bin"), { recursive: true });
   const exePath = join(dir, "bin", "claude");
   await writeFile(exePath, "#!/bin/sh\n", { mode: 0o755 });
