@@ -234,6 +234,7 @@ const menuOf = (a: NamedAgent) => [
     <p v-if="loading" class="text-cork-muted text-xs" data-testid="named-agents-loading">読み込み中…</p>
     <p v-else-if="unsupported" class="text-cork-muted text-xs" data-testid="named-agents-unsupported">この版の center は名前つきのエージェントを扱えません（center の版が古い）</p>
     <p v-else-if="loadError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-error">{{ loadError }}</p>
+    <p v-if="!loading && !unsupported" class="text-cork-muted text-xs" data-testid="named-agents-note">ログインは agent ごと。skill・command・過去の会話は共通。設定（settings.json）は agent ごと</p>
 
     <div v-if="adding" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-form">
       <UFormField label="名前">

@@ -16,7 +16,7 @@ describe("agent login (L4)", () => {
     assert.ok(pollInterval(true) > 1500);
   });
   test("state text", () => {
-    assert.equal(loginStateText({ state: "WAITING_CODE", loginUrl: null, reason: null }), "認証の URL を取れなかった。やり直す");
+    assert.equal(loginStateText({ state: "WAITING_CODE", loginUrl: null, reason: null }), "認証の URL を取れなかった。やり直すか、別の画面で開いた認証のコードを貼る");
     assert.equal(loginStateText({ state: "VERIFYING", loginUrl: null, reason: null }), "確かめている…");
     assert.equal(loginStateText({ state: "SUCCEEDED", loginUrl: null, reason: null }), "ログインできた");
     assert.equal(loginStateText({ state: "FAILED", loginUrl: null, reason: "コードが違う" }), "ログインできなかった: コードが違う");

@@ -154,6 +154,11 @@ const finished = computed(() => !!state.value && loginFinished(state.value));
       </form>
     </template>
 
+    <form v-if="state === 'WAITING_CODE' && !attempt?.loginUrl" class="flex min-w-0 gap-2" @submit.prevent="submit">
+      <UInput v-model="code" class="min-w-0 flex-1 font-mono" placeholder="コード" autocomplete="off" data-testid="agent-login-code" />
+      <UButton type="submit" size="sm" label="送信" :loading="busy" :disabled="!code.trim()" data-testid="agent-login-submit" />
+    </form>
+
     <template v-if="state === 'WAITING_DEVICE'">
       <div class="flex min-w-0 flex-wrap items-center gap-2">
         <a v-if="attempt?.loginUrl" :href="attempt.loginUrl" target="_blank" rel="noopener noreferrer" class="text-primary min-w-0 flex-1 font-mono text-xs break-all" data-testid="agent-login-url" @click.prevent="openUrl">{{ attempt.loginUrl }}</a>

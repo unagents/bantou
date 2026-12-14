@@ -16,7 +16,7 @@ export const loginStateText = (a: Pick<AgentLoginAttempt, "state" | "reason" | "
     case "STARTING":
       return "ログインを始めている…";
     case "WAITING_CODE":
-      return a.loginUrl ? "URL を開いてログインし、表示されたコードを貼る" : "認証の URL を取れなかった。やり直す";
+      return a.loginUrl ? "URL を開いてログインし、表示されたコードを貼る" : "認証の URL を取れなかった。やり直すか、別の画面で開いた認証のコードを貼る";
     case "WAITING_DEVICE":
       return "下の URL をブラウザで開き、このコードを入力する";
     case "VERIFYING":

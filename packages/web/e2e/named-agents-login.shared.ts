@@ -97,6 +97,34 @@ export function namedAgentsLoginTests() {
     await openLogin(page, sec, "work");
     await expect(sec.getByTestId("agent-login-error")).toHaveText("同じ agent の login は 10 秒に 1 回まで");
     await expect(sec.getByTestId("agent-login-retry")).toBeVisible();
+    // W70: the start's rate limit and the 50-agent limit come through the same path
+    stack.setAgentLoginRefuse("ログインの開始が多すぎる。少し待ってからやり直す");
+    await sec.getByTestId("agent-login-retry").click();
+    await expect(sec.getByTestId("agent-login-error")).toHaveText("ログインの開始が多すぎる。少し待ってからやり直す");
+    await sec.getByTestId("agent-login-close").click();
+    await sec.getByTestId("named-agent-add").click();
+    await sec.getByTestId("named-agent-name").fill("over-limit");
+    await sec.getByTestId("named-agent-save-only").click();
+    await expect(sec.getByTestId("named-agent-add-error")).toHaveText("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
+  });
+
+  test("agent login (e2): claude without a URL shows retry and still takes a code", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-url")).toHaveText(URL_);
+    stack.patchAgentLogin({ loginUrl: null });
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("認証の URL を取れなかった。やり直すか、別の画面で開いた認証のコードを貼る");
+    await expect(panel.getByTestId("agent-login-url")).toHaveCount(0);
+    await expect(panel.getByTestId("agent-login-retry")).toBeVisible();
+    await panel.getByTestId("agent-login-code").fill("other-code");
+    await panel.getByTestId("agent-login-submit").click();
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("確かめている…");
+    expect(loginOps(stack).at(-1)!.variables.code).toBe("other-code");
+  });
+
+  test("agent login: the note on what is per agent and what is shared", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    await expect(sec.getByTestId("named-agents-note")).toHaveText("ログインは agent ごと。skill・command・過去の会話は共通。設定（settings.json）は agent ごと");
   });
 
   test("agent login (f): an older center shows no login buttons", async ({ page, stack }) => {

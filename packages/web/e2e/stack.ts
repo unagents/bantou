@@ -195,6 +195,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         return json({ checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない", warning: ok && String(v.path).includes("groupw") ? "path の親の dir に group の書き込み権が在る" : null } }), true;
       }
       if (/createNamedAgent\(/.test(q)) {
+        if (v.name === "over-limit") return gqlError("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る", "OPERATION_FAILED");
         if (list.some((a) => a.name === v.name)) return gqlError(`名前が重複しています: ${v.name}`, "OPERATION_FAILED");
         if (String(v.path ?? "").includes("missing")) return gqlError("path の検査に失敗: 実行 file が見つからない", "OPERATION_FAILED");
         const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
