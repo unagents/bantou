@@ -17,6 +17,7 @@ import { createCenterMemoryEvents } from "../src/memory-events.js";
 import { createRemoteControlSupervisor, type ChildLike, type SpawnImpl } from "../src/remote-control.js";
 import { ASKING_STALE_MS, createResessioner, firstInputText, RESESSION_DIVIDER, SLEEP_REFUSED_PREFIX, WAKE_DIVIDER, type Resessioner, type ResessionDeps } from "../src/resession.js";
 import { MEMORY_BODY_MAX } from "../src/memory.js";
+import { canPassPromptAsArg } from "../src/startup-prompt.js";
 import type { SessionInfo } from "../src/sessions.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 import { createSessionTokens } from "../src/session-auth.js";
@@ -1990,6 +1991,12 @@ test("B12: 会話の session（conversation が true）は、引数の上限を�
 
   const tui = unit({ conversation: () => false, saveToMemory: async () => "none" });
   await toRestart(tui, LONG);
-  assert.equal(promptOf1(tui).includes(LONG), false);
-  assert.match(promptOf1(tui), /長すぎて渡せなかった/);
+  // 印の無い session の上限は platform ごと（src の canPassPromptAsArg）。引継ぎは最大 65536 文字 = 196608 byte なので、
+  // darwin（上限 800000 byte）では引数で渡せる（切られない）。Linux（131072 byte 未満）では切られる。
+  if (canPassPromptAsArg(LONG)) {
+    assert.equal(promptOf1(tui).includes(LONG), true);
+  } else {
+    assert.equal(promptOf1(tui).includes(LONG), false);
+    assert.match(promptOf1(tui), /長すぎて渡せなかった/);
+  }
 });
