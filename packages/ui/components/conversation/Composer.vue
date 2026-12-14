@@ -127,6 +127,7 @@ function onKeydown(e: KeyboardEvent) {
         autoresize
         :maxrows="10"
         :disabled="locked"
+        :ui="{ base: 'max-sm:text-base' }"
         placeholder="発言（Enter で送る、Shift+Enter で改行、/ で command）"
         data-testid="composer-input"
         @keydown="onKeydown"
