@@ -5,6 +5,7 @@
 // 芯（行の並び・高さ・付いて行き）は composables/conversationView.ts。
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
+import { createRowResize } from "../../composables/conversationRowResize";
 import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
@@ -98,7 +99,15 @@ watch(
   },
 );
 
+// 子の部品の中だけで変わった高さ（理由の欄・thinking の details・error）も、描いている行ごとに見て測り直す
+const rowResize = createRowResize(
+  (cb) => new ResizeObserver(cb),
+  (key, h) => virtual.measure(key, h),
+  () => void relayout(() => {}),
+);
+
 function measure(key: string, el: Element | null) {
+  rowResize.track(key, el);
   if (!el) return;
   const h = (el as HTMLElement).offsetHeight;
   if (h > 0 && virtual.measure(key, h)) {
@@ -186,6 +195,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   ro?.disconnect();
+  rowResize.disconnect();
   store.close(props.session);
 });
 </script>
