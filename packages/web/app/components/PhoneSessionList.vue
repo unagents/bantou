@@ -24,6 +24,7 @@ onBeforeUnmount(() => stopApprovals?.());
 
 const board = useBoard();
 const { centerList, activityCounts } = board;
+const { centerOld } = useCenterOld(() => centerList.value.reachable);
 const { sideRows, activityFilter, toggleFilter, addSessionDisabledReason, onSessionCreated } = useSessionBoard(board, { pick: () => "none" });
 
 onMounted(() => void board.refresh());
@@ -77,6 +78,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
     <SettingsDialog v-if="centerOpen" v-model:open="centerOpen" view="center" />
     <ApprovalDialog v-if="approvalOpen" v-model:open="approvalOpen" />
     <AddSessionDialog v-if="addOpen" v-model:open="addOpen" :existing="centerList.sessions.map((s) => s.name)" @done="onSessionCreated" />
+    <p v-if="centerOld" class="border-cork-border text-cork-muted shrink-0 border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
     <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="web-tabs">
       <button
         v-for="t in ([['session', 'session'], ['server', 'server・cap']] as const)"

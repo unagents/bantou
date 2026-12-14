@@ -101,6 +101,35 @@ test("会話の session: setSessionModel は記録を更新して set_model を�
   assert.equal(controls().find((c) => c.subtype === "set_permission_mode")!.mode, "plan");
 });
 
+test("会話の session の claude が動いていない（not_sent・exited）: setSessionModel は失敗にせず保存した結果と modelRestarted: false・理由を返す。error・timeout は失敗のまま", async () => {
+  const saved: unknown[][] = [];
+  const withSetModel = (r: { ok: false; kind: string; subtype: string }) => {
+    const stub = { setModel: async () => r };
+    const ss = {
+      conversationOf: () => ({ supervisor: stub, hub, budget, askBroker }),
+      setModel: async (name: string, model: string | null, o: unknown) => {
+        saved.push([name, model, o]);
+        return { name, model, modelRestarted: null, modelRestartReason: null };
+      },
+    };
+    return ({ services: { sessions: ss }, launcher: false, client: { kind: "desktop", id: "d1" } }) as unknown as GraphqlContext;
+  };
+  const Q = `mutation { setSessionModel(name: "sess", model: "opus-z", restart: true) { name model modelRestarted modelRestartReason } }`;
+  for (const kind of ["not_sent", "exited"]) {
+    const m = await run(Q, {}, withSetModel({ ok: false, kind, subtype: "set_model" }));
+    assert.equal(m.errors, undefined, kind);
+    assert.equal(m.data!.setSessionModel.model, "opus-z");
+    assert.equal(m.data!.setSessionModel.modelRestarted, false);
+    assert.match(m.data!.setSessionModel.modelRestartReason, /動いていない/);
+  }
+  assert.deepEqual(saved.at(-1), ["sess", "opus-z", { restart: false, interrupt: false }]);
+  for (const kind of ["error", "timeout"]) {
+    const m = await run(Q, {}, withSetModel({ ok: false, kind, subtype: "set_model" }));
+    assert.equal(m.errors?.[0].extensions?.code, "OPERATION_FAILED", kind);
+    assert.equal(m.errors?.[0].extensions?.reason, kind);
+  }
+});
+
 test("会話でない session: setSessionModel は今の道（sessions.setModel の restart のまま）、setPermissionMode は not_conversation", async () => {
   const before = controls().length;
   const m = await run(`mutation { setSessionModel(name: "tui", model: "sonnet-y", restart: true) { name model } }`);

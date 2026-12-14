@@ -135,7 +135,13 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     const model = typeof args.model === "string" && args.model !== "" ? args.model : null;
     const saved = await (mutationResolvers.setSessionModel(p, { name, model, restart: false }, ctx) as Promise<Record<string, unknown>>);
     const r = await c.supervisor.setModel(model ?? "default");
-    if (!r.ok) throw controlFailed("set_model", r);
+    if (!r.ok) {
+      // claude が動いていない（送れなかった・終わっている。control の kind に not_running は無い）: 記録は保存済み。失敗にせず、次の起動から効く事を返す
+      if (r.kind === "not_sent" || r.kind === "exited") {
+        return { ...saved, modelRestarted: false, modelRestartReason: "claude が動いていない。次の起動から効く" };
+      }
+      throw controlFailed("set_model", r);
+    }
     return { ...saved, modelRestarted: null, modelRestartReason: null };
   },
   interrupt: async (_p, args, ctx) => {

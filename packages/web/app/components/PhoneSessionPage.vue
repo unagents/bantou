@@ -18,6 +18,7 @@ const name = computed(() => props.name);
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
 const board = useBoard();
 const { centerList } = board;
+const { centerOld } = useCenterOld(() => centerList.value.reachable);
 const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep } =
   useSessionBoard(board, { pick: () => ({ only: name.value }) });
 // Opening the page picks the session (a sleeping one is woken, as on the PC width).
@@ -135,6 +136,7 @@ function renamed(from: string, to: string) {
         @click="loginOpen = true"
       />
     </div>
+    <p v-if="centerOld" class="border-cork-border text-cork-muted shrink-0 border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
     <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="phone-session-tabs">
       <button
         v-for="t in ([['chat', 'チャット'], ['changes', 'Changes']] as const)"

@@ -8,8 +8,7 @@ import ConversationView from "./conversation/ConversationView.vue";
 import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
 import { useConversationDrop } from "../composables/useConversationDrop";
-import { conversationSupport } from "../api/center-features";
-import { graphql } from "../api/graphql";
+import { useCenterOld, CENTER_OLD_NOTICE } from "../composables/useCenterOld";
 
 const props = defineProps<{
   /** A session to show picked (web: the URL `/s/<name>` opened at PC width). Unset: the board picks as usual. */
@@ -25,11 +24,7 @@ const emit = defineEmits<{
 const board = useBoard();
 const { centerList, sessions, activityCounts } = board;
 // UI8: a center without `protocolFeatures` / `conversation-v1` is old: one notice under the header; terminal sessions work as they are.
-const centerOld = ref(false);
-async function checkCenterFeatures() {
-  centerOld.value = (await conversationSupport((d) => graphql.request(d))) === false;
-}
-watch(() => unref(centerList).reachable, (r) => { if (r) void checkCenterFeatures(); }, { immediate: true });
+const { centerOld } = useCenterOld(() => unref(centerList).reachable);
 const {
   selectedName,
   selectedGroup,
@@ -149,7 +144,7 @@ defineExpose({ openCenter, openCenterUpdate });
 <template>
   <div class="flex h-screen flex-col overflow-hidden bg-default text-default">
     <slot name="header" v-bind="header" />
-    <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">center が古い。center を更新すると会話の表示が使える</p>
+    <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
       <div class="flex min-h-0 flex-1" :style="{ minWidth: `${pane.rowMin.value + changesWidth}px` }">
         <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `${pane.side.value}px` }">

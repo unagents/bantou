@@ -85,3 +85,23 @@ test.describe("phone: conversation session (UI7)", () => {
     }).toBe(true);
   });
 });
+
+// F1: an older center (no `protocolFeatures`) gets the same notice on the phone's list and on the session's page.
+test("an older center's notice shows on the phone list and the session page; a current center shows none", async ({ page, stack }) => {
+  putConversationSession(stack);
+  await page.goto("/");
+  await expect(page.getByTestId("session-list-page")).toBeVisible();
+  await expect(page.getByTestId("center-old-notice")).toHaveCount(0);
+  stack.setProtocolFeaturesUnsupported(true);
+  try {
+    await page.goto("/");
+    await expect(page.getByTestId("center-old-notice")).toBeVisible();
+    await expect(page.getByTestId("center-old-notice")).toHaveText("center が古い。center を更新すると会話の表示が使える");
+    await page.goto(`/s/${encodeURIComponent(CONV)}`);
+    await expect(page.getByTestId("phone-session-page")).toBeVisible();
+    await expect(page.getByTestId("center-old-notice")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+  } finally {
+    stack.setProtocolFeaturesUnsupported(false);
+  }
+});
