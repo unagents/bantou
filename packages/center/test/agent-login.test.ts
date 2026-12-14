@@ -139,10 +139,14 @@ test("個別の上限: claude で URL も code 待ちの文も出なければ fa
 });
 
 test("個別の上限: URL が出れば URL の上限では止めない", async () => {
-  const { claude, m } = await setup({ urlMs: 200 });
+  // urlMs は偽の claude の起動（新しい file の初回は 200ms 前後かかる）より十分に長くし、
+  // URL が出た後は開始から urlMs を確かに過ぎるまで待って、URL の上限で止まらない事を示す
+  const urlMs = 2000;
+  const { claude, m } = await setup({ urlMs });
+  const t0 = Date.now();
   const v0 = await m.startAgentLogin(claude);
   await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, Math.max(0, t0 + urlMs + 500 - Date.now())));
   assert.equal(m.agentLoginAttempt(v0.attemptId)?.state, "waiting-code");
 });
 
