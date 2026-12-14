@@ -1,5 +1,7 @@
 # 利用者の承認を center の手続きで受ける設計（別 session 経由でも承認にでき、その手続きの承認は拒めない）
 
+> **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
+
 - 作成: 2026-12-01。改訂: 2026-12-01（決定 A1・A2 と前提 P1・P2 の反映、実測 1・4・5 の結果）
 - 基点: `develop` 7cb3614（実測は efb5556 と、mac200 で動いている 0.1.68）
 - 範囲: 設計。center の実装は `feat/approval-center`（台帳・session の MCP・GraphQL・鍵の種類・知らせ。9 節）。desktop / ui の画面・指示文の部品・関門の script・protocol の型は後のまとまり。
@@ -322,7 +324,7 @@ cap が拒んでよい場合（理由の種類）。どの場合も、**同じ�
 鍵・token の中身は表示・記録していない（在る事・権限・項目名だけ）。
 
 1. center の host で動く session が、center と同じ OS user で動き、鍵・台帳の file を読めるか。
-   - 【事実】同じ OS user。`ps` で、desktop（`bantou`）→ `bantou-center` → `bantou-pty-wrapper` → `claude` → session の shell が、全部同じ user。
+   - 【事実】同じ OS user。`ps` で、desktop（`bantou`）→ `bantou-center` → （0.1.102 で pty-wrapper を外した。今は直接）`claude` → session の shell が、全部同じ user。
    - 【事実】状態 dir（`~/.local/share/bantou/`、0755）の `center.json`（0644。`token` の項目が在る）と、`sessions.json`・`center-settings.json`・`coordinator-mcp.json`（各 0600）を、session の shell から読み書きできる（`test -r` / `-w` と項目名で確かめた）。この token は `/mcp` と `/graphql` を通る（`http.ts` の判定は「token か client の鍵」）。`client-keys.json`・`internal-token` は mac200 には無い（`keyRanges` が未設定で、config に token が在る為）。
    - 【事実】center の process の初期 env に `BANTOU_CENTER_LAUNCHER_KEY` の名前が、同じ user の `ps eww` で見える（件数だけ確かめた）。session の `claude` の env には無い。
    - 残る未確認: 無し。台帳は未実装だが、同じ dir に置けば同じ権限になる。

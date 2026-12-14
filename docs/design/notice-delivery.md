@@ -1,5 +1,7 @@
 # 知らせの配送（notice-delivery）の状態の表
 
+> **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
+
 知らせ 1 件は held（center が預かる）/ handed（codex に渡した。道・会話の id・時刻・回数を持つ）/ confirmed（記録で本文を見た = 消す）のどれか 1 つ。
 
 | 状態 | 出来事 | 次の状態・動作 |
@@ -91,4 +93,4 @@ center は貼り始めから Enter を書き終えるまで（上限 400 ms）�
 取りやめた時（paste の後、Enter の前に待機中でなくなった・利用者が打った）に、貼った文を入力欄から消す key は送らない。
 Ctrl-C は入力欄が空だと codex を終了させ、他の key（Ctrl-U は最後の行だけ、Backspace は 1 文字）は消す量が足りない・多い。取りやめる場面は上の 2 つで、どの key も安全でない。
 取りやめたら何も書かず、入力欄に残った文として覚える（次の利用者の発言が記録に出るまで書きかけ扱い）。
-center が codex の端末に書く物は、待機中・書きかけ無しの時の「bracketed paste + `\r`」だけ（`codexSendText`）。Ctrl-C（`\x03`）を書く所は無い。止める時は pty を閉じる。
+【0.1.102 で端末の道は消えた。codex は app-server の `turn/start` で渡す】center が codex の端末に書く物は、待機中・書きかけ無しの時の「bracketed paste + `\r`」だけ（`codexSendText`）。Ctrl-C（`\x03`）を書く所は無い。止める時は pty を閉じる。

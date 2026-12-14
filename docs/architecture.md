@@ -47,7 +47,7 @@
   - 通常の command: `POST /api/rpc/<cmd>`（body は args の JSON）。event: `GET /api/events`（SSE）
   - 端末: `session_output_start` / `session_output_stop` は session ごとの `EventSource`（`GET /api/sessions/<n>/output[?after=<id>]`）を開閉し、frame を `session-output` / `session-output-status` に写す（`output` → `{id: lastEventId, data}`、`reset`、`status`）。`useTerminalStore` は無変更。切れた接続の再接続と `Last-Event-ID` はブラウザが行い、`CLOSED` になれば `/api/me` で session を確かめた後に `rejected` を出す
   - `session_input` / `session_resize` は JSON を `POST /api/sessions/<n>/input|resize` へ（`dataB64` は `data` に名前を変える）。`session_attach_bytes` は `body` の bytes を、先頭 bytes から決めた画像の Content-Type（png / jpeg / gif / webp）で `POST /api/sessions/<n>/attachments` へ
-- 画面: `/`（session 一覧と、タブ「server・cap」）→ `/s/<name>`（共有の `TerminalView`）。server・cap のタブは共有の `RemoteActivity`（cap の状態）と `CenterDialog`（server の版・rc 状態）を使う
+- 画面: `/`（session 一覧と、タブ「server・cap」）→ `/s/<name>`（会話の表示。0.1.102 で端末の `TerminalView` を消した）。server・cap のタブは共有の `RemoteActivity`（cap の状態）と `CenterDialog`（server の版・rc 状態）を使う
 - 5b に無いもの（後続）: 特殊キー列・入力欄・入力のまとめ送り（6a）、`visualViewport`・ファイル選択による添付・端末の幅の方式（6b）、設定画面（5c）。端末 page は desktop と同じく、開くと今の幅を `resize` で送る
 
 ## 未決

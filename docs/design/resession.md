@@ -1,5 +1,7 @@
 # リセッション（session の自律的な後始末と再起動）の設計
 
+> **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
+
 - 作成: 2026-11-22
 - 基点: `develop`（`git log -1` の時点）
 - 範囲: 設計だけ。code・DB・設定は変えていない。動いている外部記憶（memory）には触れていない（読み書きなし）。

@@ -1,5 +1,7 @@
 # master-cap セッションの起動と出力配信（設計、2026-11-01）
 
+> **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
+
 前提は `docs/concept.md`。本書はユーザーと合意した方針と、その根拠になった実測をまとめる。未実装。
 
 ## 背景（経路テストの結果）

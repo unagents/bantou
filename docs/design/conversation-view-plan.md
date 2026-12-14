@@ -70,7 +70,7 @@
 | # | 内容 | 完了の条件 | 前提 |
 |---|---|---|---|
 | D1 | 【済み 567cf0cb。0.1.101 で公開】既定を `conversationView: true` に（false で今までの端末の表示に戻る）。release note | 新しい session が全て会話の表示 | 全部 + 利用者の実機の確認 |
-| D2 | 【済み 0.1.102 の E2・E3a。statusLine も消した】claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所、`agents/claude/first-input.ts`・`adapter.ts` の `sendText`、`resession.ts` の `pasteInput`）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | 0.1.101（D1）が動くのを確かめた後の 0.1.102 |
+| D2 | 【済み 0.1.102 の E2・E3a。会話の道の起動は statusLine を渡さない（launch.ts で除く）】claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所、`agents/claude/first-input.ts`・`adapter.ts` の `sendText`、`resession.ts` の `pasteInput`）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | 0.1.101（D1）が動くのを確かめた後の 0.1.102 |
 | D3 | 【済み 0.1.102 の E4 e054b607】【U0 で足した】codex も pty を離れた時だけ（決め 1 a、または codex の移行の後）: pty-wrapper の同梱を外す。`desktop/src-tauri/tauri.conf.json:20-22`・`center-app/src-tauri/tauri.conf.json:18-21` の `externalBin`、`desktop/scripts/build-sidecar.ts:58-65`、`center-app/scripts/update-center.sh:705`（app の差し替えで `bantou-pty-wrapper` を回す。`externalBin` と**同じ commit で**直さないと更新が壊れる）、`center-app/test/update-center-world.mjs:28`、README | 更新の test（update-center-world）が通る。古い版からの center-app の更新が通る | D2 + codex の移行 |
 
 ## 並列と順

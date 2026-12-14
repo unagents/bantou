@@ -1,5 +1,7 @@
 # bantou handoff (2026-09-30)
 
+> **0.1.102 の注**: 以下は 2026-09 の引継ぎで、端末の道（pty・pty-wrapper・TerminalView）の記述は 0.1.102 で消えた物。今は全 session が会話の道。今の状態は `docs/design/conversation-view-plan.md` の「進み」を見る。
+
 Resume notes for the session developing bantou (compact / session switch).
 
 ## State

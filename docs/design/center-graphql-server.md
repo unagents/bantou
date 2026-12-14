@@ -1,5 +1,7 @@
 # center を GraphQL の endpoint を持つ backend の server にし、起動の形を「(a) desktop 専用」と「(b) server（bantou-center）」の 2 つにする設計
 
+> **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
+
 - 作成: 2026-11-23（同日、利用者の決定を反映して複数回改訂。この版は 0 節の決定 1〜8 を正とする）
 - 基点: `develop` 4d98817（0.1.62）
 - 範囲: 設計だけ。code・test・設定は変えていない。
@@ -337,7 +339,7 @@ mutation は `mcp` の種類の鍵・鍵の素性が無い呼び出しを `FORBI
 利用者の決定: desktop の app とは別に、desktop の app として `bantou-center` を用意する。窓が無く、起動すると center の process だけが動く。初回の起動で自分を launchd に常駐として登録する。設定はメニューバーのメニューから開く（決定 3・7）。
 
 【事実】今の関係部品:
-- 同梱の仕組み: `packages/desktop/src-tauri/tauri.conf.json` の `bundle.externalBin`（`binaries/bantou-center`・`binaries/bantou-pty-wrapper`）。build は `packages/desktop/scripts/build-sidecar.ts`（target triple の suffix 付きで置き、bundle 時に外れる）。desktop が (a) の時に起動する物と同じ binary を、bantou-center.app も持つことになる。
+- 同梱の仕組み: `packages/desktop/src-tauri/tauri.conf.json` の `bundle.externalBin`（`binaries/bantou-center`。`binaries/bantou-pty-wrapper` は 0.1.102 で外した）。build は `packages/desktop/scripts/build-sidecar.ts`（target triple の suffix 付きで置き、bundle 時に外れる）。desktop が (a) の時に起動する物と同じ binary を、bantou-center.app も持つことになる。
 - 配り: Homebrew cask `packages/desktop/Casks/bantou.rb`（arm64 の macOS、`auto_updates true`、`app "bantou.app"` の 1 つだけ、`zap trash` は `~/Library/Application Support/jp.grrow.bantou` と `~/Library/Caches/jp.grrow.bantou`。**launchd の登録を外す stanza は無い**）。app 自身の更新は `tauri_plugin_updater`（1.6。bantou.app の bundle を置き換える物）。
 - 署名: 自己署名の identity「bantou code signing」（`signingIdentity: "bantou code signing"`。2026-11-24 の commit 51d6a8b 以降。それより前は ad-hoc 署名 `"-"` で、版ごとに code identity が変わった）。経緯と、更新後に LAN 宛ての通信が落ちる件の記録は `docs/ops/desktop-signing.md`。bantou-center.app は bantou.app と別の code identity（identifier が違う）を持つので、LAN への接続の許可（Local Network）を別に受ける必要が出うる【未確認】。
 

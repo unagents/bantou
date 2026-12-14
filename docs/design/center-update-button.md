@@ -40,7 +40,7 @@
 
 - 【事実】窓の無い Tauri app。`LSUIElement`・accessory（`packages/center-app/src-tauri/src/lib.rs`、`README.md`）。版は `package.json` / `Cargo.toml` の `0.1.77`（desktop と同じ版で揃う。`packages/center-app/package.json`、`src-tauri/Cargo.toml`）。
 - 【事実】module は `center`（子 process の起動・停止・再起動）、`login_item`（SMAppService と `launchctl` の操作）、`settings`・`settings_window`（設定の画面）、`tray`、`log`（`lib.rs` の `mod`）。Tauri command は 3 つだけ: `settings_load`、`settings_save`、`center_restart`（`lib.rs` の `generate_handler!`）。
-- 【事実】center は同梱の binary（`externalBin` の `bantou-center`、`bantou-pty-wrapper`。`tauri.conf.json`）を `--transport http --bind 0.0.0.0 --config ~/.local/share/bantou/center-server.json` で起動する子 process（`center.rs` の `center_args`）。停止は SIGTERM → `STOP_GRACE` 後に SIGKILL（`center.rs` の `terminate`）。`center::restart` は app を残して center だけを起こし直す（設定の保存で使う。この間 `LIFECYCLE` の lock を持つ）。
+- 【事実】center は同梱の binary（`externalBin` の `bantou-center`。`bantou-pty-wrapper` は 0.1.102 で外した。`tauri.conf.json`）を `--transport http --bind 0.0.0.0 --config ~/.local/share/bantou/center-server.json` で起動する子 process（`center.rs` の `center_args`）。停止は SIGTERM → `STOP_GRACE` 後に SIGKILL（`center.rs` の `terminate`）。`center::restart` は app を残して center だけを起こし直す（設定の保存で使う。この間 `LIFECYCLE` の lock を持つ）。
 - 【事実】center が終わると、app は設定の port を別の center が使っているかを見て、使用中なら 0（launchd は再起動しない）、空きなら 1（launchd が再起動する）で終わる（`README.md`）。**更新の最中の bootout・退避では、この「center が終わった」の経路が app の側で走り得る**（C1。helper が先に app を止めるので通常は走らない）。
 - 【事実】SIGTERM（launchd の停止）では center を止めてから終わる（最大 15 秒）。plist の `ExitTimeOut` は 20 秒（`launchd/jp.grrow.bantou-center.plist`）。
 

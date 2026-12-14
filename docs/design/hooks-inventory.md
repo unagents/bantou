@@ -1,9 +1,11 @@
 # Claude Code の hooks の使用箇所（現状の調べ）
 
+> **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
+
 - これは**現状の調べ**で、決定ではない。決まっているのは、利用者の基本方針（2026-12-08、原文「まず、設計の前提としてhooksは利用しない。例外はありうるが原則。これは、基本方針として設計反映必須」）だけ（`docs/concept.md` の原則 7）。
 - **未決**: 例外の条件。今ある hook をいつ・どの順で無くすか。代わりの手段の採用。以下の「代わりの候補」は候補で、採用の決定ではない。
 - 調べた日: 2026-12-07。基準: origin/develop 29b1906。コードは変えていない。
-- 「hook」= Claude Code の hooks（settings の `hooks`、plugin の hooks）。statusLine は hooks ではない（別の仕組み。下の「hook ではない物」）。
+- 「hook」= Claude Code の hooks（settings の `hooks`、plugin の hooks）。statusLine は hooks ではない（0.1.102 の会話の道の起動は statusLine を渡さない）（別の仕組み。下の「hook ではない物」）。
 
 ## 今の形（段 1・task 1.2 の後）
 

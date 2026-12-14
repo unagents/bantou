@@ -1,5 +1,7 @@
 # エージェントの差し替え部品（agent adapter）の設計（claude と codex）
 
+> **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
+
 - openspec change: `add-agent-adapters`。状態: **設計（未実装）**。コードは変えていない。
 - 要求（利用者の決定、2026-12-08）: desktop で開く session（center が起こす対話の session）を claude と codex から選んで作れるようにする。remote の worker（`packages/server`）は claude のままで対象外。本体はどのエージェントかを知らずに動き、違いは差し替えの部品に閉じ込め、3 つ目を後から足せる。
 - 基本方針: 設計の前提として hooks を使わない（`docs/concept.md` の原則 7）。codex の部品は hook 無し。claude の部品が今使う hook は部品の中に閉じ込め、本体の口には出さない。

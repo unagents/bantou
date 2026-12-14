@@ -92,7 +92,7 @@ release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表�
 - Apple TN3179（macOS の節）: 「When a process performs a local network operation, macOS tries to track down the responsible code. For example, if your app spawns a helper tool and the helper tool performs a local network operation, macOS considers the app to be the responsible code.」macOS は責任元の code を、許可の alert に出す名前と、利用者の選択を app 全体に記録する事に使う、と続く。子の process（center・node・bun）の通信は、それを起こした app の物として扱われる。
   https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy
 - LaunchServices（Finder・Dock・`open`）が起こした app は、自分自身が責任元になる。process が別の実行 file を直接 spawn すると、子は親の責任元を引き継ぐ（TN3179 の文面には無い。この Mac での実測: app の子孫の process の `responsibility_get_pid_responsible_for_pid` は app の pid を返す）。
-- Tauri の `relaunch()`（`tauri` の `src/process.rs` の `restart_macos_app`）は、新しい app の実行 file を **旧 app の子として直接 spawn** してから exit する。新しい app と、その子・孫（center・pty-wrapper・claude・node・bun）の責任元は、**終了済みの旧 app の pid** になる。
+- Tauri の `relaunch()`（`tauri` の `src/process.rs` の `restart_macos_app`）は、新しい app の実行 file を **旧 app の子として直接 spawn** してから exit する。新しい app と、その子・孫（center・claude・node・bun。pty-wrapper は 0.1.102 で外した）の責任元は、**終了済みの旧 app の pid** になる。
 - macOS は責任元を引けず、署名の rule を持たない子の binary（node・bun）の LAN 宛ての通信を黙って落とす（system の log と Tauri の code での確認。責任元が居ない時にこう扱う、という記述は TN3179 には無く、挙動からの判断）。
 
 ### 直し（この節を足した版から）

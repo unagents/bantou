@@ -367,7 +367,7 @@ S1 の未決 #3（再起動をまたぐ履歴）は 2 で「またがない」�
 0.1.101（決定 B。既定 `conversationView: true`、`false` で端末の表示に戻せる）が動くのを確かめた後の 0.1.102 で、端末の道を消した。上の本文のうち端末の画面・pty・pty-wrapper を「残す」「当面」と書いた所は、この節が正。
 
 1. 全 session を会話の道にする。create は常に印を付ける。印の無い既存の端末の session は、次に起こす時に会話の道へ移る（孤児の回収、cwd を信頼の記録に足して問わない、id は記録の物・無ければ cwd の最新の jsonl、transcript から前の会話を会話の表示に取り込む、移った印は divider `migrated`）。`conversationView=false` は読み捨てて警告を 1 行出す。
-2. 端末の道を消した。`remote-control.ts` の launch は門だけ（起動せず error）。端末の部品と test を消した。GraphQL・REST の端末の口は、古い client に案内 1 行だけを返す形で残す。画面の `TerminalView` を消し、view が terminal の session には「center を更新して」を出す。PC の再ログインは会話の表示の StatusBar の `conversation-auth`。statusLine も消した（使用量は stream 由来）。
+2. 端末の道を消した。`remote-control.ts` の launch は門だけ（起動せず error）。端末の部品と test を消した。GraphQL・REST の端末の口は、古い client に案内 1 行だけを返す形で残す。画面の `TerminalView` を消し、view が terminal の session には「center を更新して」を出す。PC の再ログインは会話の表示の StatusBar の `conversation-auth`。会話の道の起動は statusLine を渡さない（使用量は stream 由来。端末の起動の spec の statusLine の部品は code に残るが、会話の道では除く）。
 3. D3: `packages/pty-wrapper` を消し、`externalBin` から外した（古い版からの center の更新は通る）。codex も会話の道（app-server）なので pty を使わない。
 4. 決め 3（claude.ai・アプリからの remote control）は失う事を利用者が受け入れた。
 5. 会話の道の破れの直し: turn の error を `lastError` に出す、組み立て中の stop、restore の途中の保存で後ろの session の設定が消える件、`reapStale`（再起動で前の center の claude を回収）、update の起動失敗の戻し、`setAgent`・`setModel(restart)` の動いているかの判定。
