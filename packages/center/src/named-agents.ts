@@ -1,6 +1,6 @@
 // 名前つきの agent（docs/design/named-agents.md 第 3 章・7.1）の保存と検査。
 // 既定の agent（id claude・codex）は file に書かず、常に在る物として返す。
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
 import { accessSync, constants as fscSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -114,13 +114,62 @@ export const defaultCheckDeps = (): CheckDeps => ({
   isFile: async (p) => (await stat(p)).isFile(),
   isExecutable: async (p) => { try { await access(p, fsc.X_OK); return true; } catch { return false; } },
   ownership: (p) => ownershipProblem(p).reason,
-  runVersion: (p) => new Promise((res, rej) => {
-    // 引数の配列・空に近い env（home を渡さない）・短い上限。
-    execFile(p, ["--version"], { timeout: VERSION_TIMEOUT_MS, env: { PATH: process.env.PATH ?? "" }, shell: false }, (err, stdout) => {
-      if (err) rej(err); else res(String(stdout));
-    });
-  }),
+  runVersion: (p) => runVersionLimited(p),
 });
+
+/** center の中の `--version` の同時数の上限と、同じ path の結果を覚える時間。 */
+export const VERSION_MAX_CONCURRENT = 2;
+export const VERSION_CACHE_MS = 10_000;
+let versionActive = 0;
+const versionWaiters: (() => void)[] = [];
+const versionCache = new Map<string, { at: number; p: Promise<string> }>();
+let versionSpawnCount = 0;
+/** test 用: これまでに起こした `--version` の process の数と、今の同時数。 */
+export function versionRunStats(): { spawned: number; active: number } { return { spawned: versionSpawnCount, active: versionActive }; }
+/** test 用: 覚えを消す。 */
+export function clearVersionCache(): void { versionCache.clear(); }
+
+async function withVersionSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (versionActive >= VERSION_MAX_CONCURRENT) await new Promise<void>((r) => versionWaiters.push(r));
+  versionActive++;
+  try { return await fn(); } finally {
+    versionActive--;
+    versionWaiters.shift()?.();
+  }
+}
+
+function spawnVersion(p: string): Promise<string> {
+  return new Promise((res, rej) => {
+    versionSpawnCount++;
+    // 引数の配列・空に近い env（home を渡さない）・shell を通さない。自分の process group で起こし、timeout の時は group ごと止める（孫を残さない）
+    const child = spawn(p, ["--version"], { env: { PATH: process.env.PATH ?? "" }, shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    let done = false;
+    const killGroup = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* 既に居ない */ } };
+    const timer = setTimeout(() => { if (!done) { done = true; killGroup(); rej(new Error("timeout")); } }, VERSION_TIMEOUT_MS);
+    child.stdout?.on("data", (b: Buffer) => { if (out.length < 65536) out += String(b); });
+    child.on("error", (e) => { if (!done) { done = true; clearTimeout(timer); rej(e); } });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      // 子が終わっても group に孫が残っていれば止める
+      killGroup();
+      if (done) return;
+      done = true;
+      if (code === 0) res(out); else rej(new Error(`exit ${String(code)}`));
+    });
+  });
+}
+
+/** 同時数の上限（2）と、同じ path の短い覚え（10 秒）を通した `--version`。 */
+export function runVersionLimited(p: string): Promise<string> {
+  const now = Date.now();
+  const c = versionCache.get(p);
+  if (c && now - c.at < VERSION_CACHE_MS) return c.p;
+  const pr = withVersionSlot(() => spawnVersion(p));
+  versionCache.set(p, { at: now, p: pr });
+  for (const [k, v] of versionCache) if (now - v.at >= VERSION_CACHE_MS) versionCache.delete(k);
+  return pr;
+}
 
 /** 7.1 の検査: 絶対 path・記号なし・realpath・通常の file・実行権・`--version` で種類と最小の版。 */
 export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDeps = defaultCheckDeps()): Promise<ExecutableCheck> {
