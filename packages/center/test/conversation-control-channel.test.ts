@@ -14,7 +14,7 @@ import {
   type IncomingControlRequest,
 } from "../src/conversation/control-channel.js";
 import { parseInitializeResponse } from "../src/conversation/capabilities.js";
-import type { ClassifiedStreamLine } from "../src/conversation/types.js";
+import { classifyStreamLine, type ClassifiedStreamLine } from "../src/conversation/types.js";
 
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-control.mjs", import.meta.url));
 
@@ -264,4 +264,30 @@ test("error の答え（unsupported 以外）は error、知らない形の init
     assert.deepEqual(c.commands, []);
   }
   ch.close();
+});
+
+test("request.subtype が無い・文字列でない control_request にも error の control_response を書く（claude を待たせない）", () => {
+  const writes: { response?: Record<string, unknown> }[] = [];
+  const ch = createControlChannel({ send: (v) => (writes.push(v as never), true), onRequest: () => ({ ok: true }) });
+  const bad1 = classifyStreamLine({ type: "control_request", request_id: "r-1", request: {} });
+  const bad2 = classifyStreamLine({ type: "control_request", request_id: "r-2", request: { subtype: 3 } });
+  const bad3 = classifyStreamLine({ type: "control_request", request_id: "r-3" });
+  for (const l of [bad1, bad2, bad3]) {
+    assert.equal(l.kind, "unknown");
+    assert.equal(ch.handleLine(l), true);
+  }
+  assert.deepEqual(
+    writes.map((w) => w.response),
+    ["r-1", "r-2", "r-3"].map((id) => ({ subtype: "error", request_id: id, error: "malformed control_request" })),
+  );
+  // request_id が無い物・別の type の unknown は扱わない
+  assert.equal(ch.handleLine(classifyStreamLine({ type: "control_request", request: { subtype: "x" } })), false);
+  assert.equal(ch.handleLine(classifyStreamLine({ type: "mystery", request_id: "r-4" })), false);
+  assert.equal(writes.length, 3);
+});
+
+test("error_code が在る時は文の一致で unsupported と見ない", () => {
+  assert.equal(isUnsupportedResponse({ subtype: "error", error: "Unsupported control request subtype: x", error_code: "internal" }), false);
+  assert.equal(isUnsupportedResponse({ subtype: "error", error: "Unsupported control request subtype: x" }), true);
+  assert.equal(isUnsupportedResponse({ subtype: "error", error: "x", error_code: "unsupported_request" }), true);
 });

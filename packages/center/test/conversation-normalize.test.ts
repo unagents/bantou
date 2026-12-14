@@ -131,13 +131,13 @@ test("login 切れ: assistant の authentication_failed は notice auth_required
   const evs = events([
     ...n.pushText('{"type":"assistant","message":{"id":"m9","content":[{"type":"text","text":"Not logged in"}]},"error":"authentication_failed","session_id":"s-3"}'),
     ...n.pushText('{"type":"result","subtype":"success","is_error":true,"result":"Not logged in","session_id":"s-3"}'),
-    ...n.pushText('{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"interrupted","session_id":"s-3"}'),
+    ...n.pushText('{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","session_id":"s-3"}'),
   ]).map(strip);
   assert.deepEqual(evs, [
     { kind: "notice", level: "error", code: "auth_required", text: "claude の login が切れている（authentication_failed）" },
     { kind: "assistant_block", messageId: "m9", index: 0, block: "text", text: "Not logged in" },
     { kind: "turn_end", result: "error", reason: "Not logged in" },
-    { kind: "turn_end", result: "interrupted", reason: "interrupted" },
+    { kind: "turn_end", result: "interrupted", reason: "aborted_streaming" },
   ]);
 });
 

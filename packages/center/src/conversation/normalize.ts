@@ -218,7 +218,8 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     open.clear();
     streamingMessageId = undefined;
     const reasonText = str(line.terminal_reason);
-    const interrupted = /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
+    // 実測: interrupt で止めた turn は subtype "error_during_execution"・terminal_reason "aborted_streaming"
+    const interrupted = reasonText === "aborted_streaming" || /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
     const isError = line.is_error === true || line.subtype !== "success";
     const res: "success" | "error" | "interrupted" = interrupted ? "interrupted" : isError ? "error" : "success";
     const reason = res === "success" ? undefined : (reasonText ?? (line.subtype !== "success" ? line.subtype : (str(line.result) ?? line.subtype)));

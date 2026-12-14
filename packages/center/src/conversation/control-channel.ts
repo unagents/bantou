@@ -92,6 +92,8 @@ type Pending = {
  */
 export function isUnsupportedResponse(response: { subtype: string; error?: unknown } & Loose): boolean {
   if (response.error_code === "unsupported_request") return true;
+  // error_code が在る時はそれを正とし、文の一致では見ない
+  if (response.error_code !== undefined && response.error_code !== null) return false;
   if (response.subtype === "unsupported_request") return true;
   const e = response.error;
   return typeof e === "string" && /unsupported[_ ]request|unsupported control request/i.test(e);
@@ -216,6 +218,16 @@ export function createControlChannel(o: ControlChannelOptions): ControlChannel {
           ac.abort();
         }
         return true;
+      }
+      case "unknown": {
+        // request_id は在るが request.subtype が無い等の壊れた control_request。返事が無いと claude が待ち続けるので error を返す
+        const raw = l.line as { type?: unknown; request_id?: unknown };
+        if (raw.type === "control_request" && typeof raw.request_id === "string" && raw.request_id !== "") {
+          log(`形の崩れた control_request (${raw.request_id})`);
+          if (!closed) writeReply(raw.request_id, { ok: false, error: "malformed control_request" });
+          return true;
+        }
+        return false;
       }
       default:
         return false;

@@ -4,7 +4,11 @@
 //   hang: stdin が閉じても終わらない（SIGTERM で終わる）
 //   stubborn: SIGTERM も無視する（SIGKILL で終わる）
 //   crash: 1 行書いて code 3 で終わる
+//   epipe: stdin（fd 0）を自分で閉じ、終わらない（driver の書き込みが EPIPE になる。SIGTERM で終わる）
+//   late: 孫に stdout を渡して先に code 0 で終わる。孫が少し後に result を書く（leader の exit の後に stdout の残りが届く）
 import { createInterface } from "node:readline";
+import { closeSync } from "node:fs";
+import { spawn } from "node:child_process";
 const mode = process.env.FAKE_MODE ?? "echo";
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const keep = () => setInterval(() => {}, 1000);
@@ -19,6 +23,15 @@ if (mode === "split") {
       process.exit(0);
     }, 20);
   }, 20);
+} else if (mode === "epipe") {
+  closeSync(0);
+  out({ type: "system", subtype: "init", session_id: "s1" });
+  keep();
+} else if (mode === "late") {
+  out({ type: "system", subtype: "init", session_id: "s1" });
+  const code = 'setTimeout(() => process.stdout.write(JSON.stringify({ type: "result", subtype: "success" }) + "\\n"), 300)';
+  spawn(process.execPath, ["-e", code], { stdio: ["ignore", "inherit", "ignore"] });
+  setTimeout(() => process.exit(0), 20);
 } else if (mode === "crash") {
   out({ type: "system", subtype: "init", session_id: "s1" });
   setTimeout(() => process.exit(3), 20);

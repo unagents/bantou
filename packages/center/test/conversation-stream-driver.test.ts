@@ -102,6 +102,23 @@ test("停止: SIGTERM も無視すれば SIGKILL", async () => {
   assert.deepEqual(await d.stop(), { code: null, signal: "SIGKILL" });
 });
 
+test("停止: stdin が先に壊れても（EPIPE）SIGTERM の timer は仕掛けられ、stop が解ける", async () => {
+  const { d, lines } = run("epipe", { closeGraceMs: 100, killGraceMs: 2000 });
+  await until(() => lines.length >= 1);
+  // 閉じた stdin へ書き、EPIPE を起こす
+  for (let i = 0; i < 50 && d.send({ type: "user", message: { content: "x".repeat(1000) } }); i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(d.send({ type: "user" }), false);
+  assert.deepEqual(await d.stop(), { code: null, signal: "SIGTERM" });
+});
+
+test("終わりは stdout を読み終えた後: leader の exit の後に届く最後の result も onExit より前に渡す", async () => {
+  let atExit = -1;
+  const { lines, exit } = run("late", { onExit: () => (atExit = lines.length) });
+  assert.deepEqual(await exit, { code: 0, signal: null });
+  assert.equal(atExit, 2);
+  assert.equal(lines[1]?.kind, "result");
+});
+
 test("子の異常終了: code を知らせる", async () => {
   const exits: unknown[] = [];
   const { d, lines, exit } = run("crash", { onExit: (e) => exits.push(e) });

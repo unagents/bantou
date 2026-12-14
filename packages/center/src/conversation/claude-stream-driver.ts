@@ -86,6 +86,8 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
   });
   let exited: ClaudeStreamExit | null = null;
   let stdinOpen = true;
+  let stopArmed = false;
+  let leaderExit: ClaudeStreamExit | null = null;
   const waiters: ((e: ClaudeStreamExit) => void)[] = [];
   const timers: NodeJS.Timeout[] = [];
 
@@ -117,9 +119,14 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
     o.onError?.(err);
     finish({ code: null, signal: null });
   });
+  // 'exit' の後も stdout に残り（最後の result）が在りうるので、終わりは 'close'（stdout を読み終えた後）で知らせる
   child.on("exit", (code, signal) => {
     stdinOpen = false;
-    finish({ code, signal });
+    leaderExit = { code, signal };
+  });
+  child.on("close", (code, signal) => {
+    stdinOpen = false;
+    finish(leaderExit ?? { code, signal });
   });
 
   function finish(e: ClaudeStreamExit) {
@@ -161,6 +168,10 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
       if (stdinOpen) {
         stdinOpen = false;
         child.stdin?.end();
+      }
+      // stdin が先に壊れていても（EPIPE 等）停止の timer は 1 回だけ仕掛ける
+      if (!stopArmed) {
+        stopArmed = true;
         timers.push(
           setTimeout(() => {
             killGroup("SIGTERM");
