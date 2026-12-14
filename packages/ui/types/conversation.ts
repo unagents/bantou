@@ -67,4 +67,5 @@ export type ConversationPage = {
 /** subscription `conversation` が流す 1 つ（確定の event / partial / resync）。 */
 export type ConversationLiveItem = ConversationEvent | PartialEvent;
 
-export type SendMessageResult = "ok" | "not_running";
+/** locked: 起動直後で入力が止められている（center が返す様になった時の口。今の center は ok | not_running）。 */
+export type SendMessageResult = "ok" | "not_running" | "locked";

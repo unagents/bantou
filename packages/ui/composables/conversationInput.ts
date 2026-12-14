@@ -1,0 +1,116 @@
+// 入力欄と状態の帯の芯（設計 6 の StatusBar・Composer、計画 UI5）。Vue・Nuxt を import しない（test で単独に動かす）。
+import type { ConversationEvent, SendMessageResult } from "../types/conversation";
+import type { Session } from "../types/index";
+
+/** 作業状態: 待機 / 作業中 / 問い待ち。null = 分からない（出さない）。 */
+export type WorkState = "idle" | "working" | "waiting_ask";
+export const WORK_LABEL: Record<WorkState, string> = { idle: "待機", working: "作業中", waiting_ask: "問い待ち" };
+
+export interface StatusView {
+  work: WorkState | null;
+  model: string | null;
+  permissionMode: string | null;
+  /** context の使用量。値が無ければ null（出さない）。 */
+  context: { totalTokens: number; percentage: number | null } | null;
+}
+
+type SessionFields = Pick<Session, "activity" | "contextUsage"> | null | undefined;
+
+const ACTIVITY: Record<string, WorkState> = { working: "working", "needs-input": "waiting_ask", idle: "idle" };
+const STATUS_STATE: Record<string, WorkState> = { running: "working", waiting_ask: "waiting_ask", idle: "idle" };
+
+/**
+ * 帯の値。会話の event（status・context）を先に、無ければ Session の field（activity・contextUsage）を使う。
+ * - 作業状態: 最後の status の state（running / waiting_ask / idle）。無い・他の state なら Session.activity。
+ * - model・permission mode: 値の在る最後の status。
+ * - context: 最後の context の event。無ければ Session.contextUsage。
+ */
+export function statusOf(session: SessionFields, events: readonly ConversationEvent[]): StatusView {
+  let state: string | undefined;
+  let model: string | null = null;
+  let permissionMode: string | null = null;
+  let context: StatusView["context"] = null;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind === "status") {
+      if (state === undefined) state = e.state;
+      if (model === null && e.model) model = e.model;
+      if (permissionMode === null && e.permissionMode) permissionMode = e.permissionMode;
+    } else if (e.kind === "context" && context === null) context = { totalTokens: e.totalTokens, percentage: e.percentage };
+    if (state !== undefined && model !== null && permissionMode !== null && context !== null) break;
+  }
+  const work = (state !== undefined ? STATUS_STATE[state] : undefined) ?? (session?.activity ? ACTIVITY[session.activity] : undefined) ?? null;
+  if (!context && session?.contextUsage) context = { totalTokens: session.contextUsage.usedTokens, percentage: session.contextUsage.percent };
+  return { work, model, permissionMode, context };
+}
+
+/** context の表示の文。 */
+export function contextLabelOf(c: StatusView["context"]): string | null {
+  if (!c) return null;
+  const k = c.totalTokens >= 1000 ? `${Math.round(c.totalTokens / 1000)}k` : String(c.totalTokens);
+  return c.percentage === null ? `context ${k}` : `context ${Math.round(c.percentage)}%（${k}）`;
+}
+
+/** 割り込みの釦は作業中だけ出す。 */
+export function canInterrupt(work: WorkState | null): boolean {
+  return work === "working";
+}
+
+/** 送れない理由（null = 送れる）。 */
+export type SendBlock = "empty" | "locked" | "sending";
+export function sendBlockOf(o: { text: string; locked: boolean; sending: boolean; attachments?: number }): SendBlock | null {
+  if (o.locked) return "locked";
+  if (o.sending) return "sending";
+  if (o.text.trim() === "" && !o.attachments) return "empty";
+  return null;
+}
+
+export const LOCKED_TEXT = "起動の直後で入力が止められています。少し待ってから送ってください";
+
+/** 送った結果の知らせ（null = 知らせ無し）。 */
+export function sendNoticeOf(result: SendMessageResult): string | null {
+  if (result === "ok") return null;
+  if (result === "locked") return LOCKED_TEXT;
+  return "session が動いていないので送れませんでした";
+}
+
+/** key の扱い: Enter で送る、Shift+Enter で改行、IME の変換中は何もしない。 */
+export function keyActionOf(e: { key: string; shiftKey: boolean; isComposing?: boolean; keyCode?: number }): "send" | "newline" | null {
+  if (e.key !== "Enter") return null;
+  if (e.isComposing || e.keyCode === 229) return null;
+  return e.shiftKey ? "newline" : "send";
+}
+
+export interface SlashCommand {
+  name: string;
+  description?: string;
+}
+
+/** session の commands（口が出来るまでは空）。 */
+export const NO_COMMANDS: readonly SlashCommand[] = [];
+
+/** `/` で始めた入力の補完: 空白の前までを名前として、前方一致を先に、含む物を後に（大文字小文字は見ない）。`/` で始まらない・空白が在る時は空。 */
+export function commandCandidatesOf(text: string, commands: readonly SlashCommand[], max = 20): SlashCommand[] {
+  if (!text.startsWith("/") || /\s/.test(text)) return [];
+  const q = text.slice(1).toLowerCase();
+  const name = (c: SlashCommand) => c.name.replace(/^\//, "").toLowerCase();
+  const head = commands.filter((c) => name(c).startsWith(q));
+  const rest = q ? commands.filter((c) => !name(c).startsWith(q) && name(c).includes(q)) : [];
+  return [...head, ...rest].slice(0, max);
+}
+
+/** 補完を選んだ後の入力の文。 */
+export function applyCommand(c: SlashCommand): string {
+  return `/${c.name.replace(/^\//, "")} `;
+}
+
+/** 待ちの発言の数: 最後の turn_end より後の queued の user_message（center の queued）。 */
+export function queuedCountOf(events: readonly ConversationEvent[]): number {
+  let n = 0;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind === "turn_end") break;
+    if (e.kind === "user_message" && e.queued) n++;
+  }
+  return n;
+}
