@@ -101,7 +101,7 @@ for (const [label, url] of [
       await expect(page.getByTestId("login-url-missing")).toHaveCount(0);
     } else {
       await expect(page.getByTestId("login-url")).toHaveCount(0);
-      await expect(page.getByTestId("login-url-missing")).toContainText("会話の表示に出ている URL");
+      await expect(page.getByTestId("login-url-missing")).toContainText("再ログインの dialog に出る URL");
     }
     await page.getByTestId("login-code").fill(CODE);
     await page.getByTestId("login-send").click();
