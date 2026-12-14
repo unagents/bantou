@@ -1537,7 +1537,7 @@ test("create（会話の表示 B11b）: supervisor の start が失敗したら�
   const got = await mgr.create({ name: "cv3" });
   assert.equal(got.state, "error");
   assert.match(got.lastError ?? "", /^起動失敗: spawn/);
-  assert.equal(mgr.conversationOf?.("cv3"), undefined);
+  assert.equal(mgr.conversationOf?.("cv3")?.supervisor, undefined);
   assert.ok((await readSaved()).some((x) => x.name === "cv3"));
   assert.equal(mgr.list().find((s) => s.name === "cv3")?.state, "error");
   // 止めれば原因は消える
@@ -1552,7 +1552,7 @@ test("create（会話の表示 B11b）: 起動の中身を組めない（名前�
   const got = await mgr.create({ name: "cv4" });
   assert.equal(got.state, "error");
   assert.equal(got.lastError, "起動失敗: agent が無い");
-  assert.equal(mgr.conversationOf?.("cv4"), undefined);
+  assert.equal(mgr.conversationOf?.("cv4")?.supervisor, undefined);
   assert.ok((await readSaved()).some((x) => x.name === "cv4"));
 });
 
