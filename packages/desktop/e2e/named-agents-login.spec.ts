@@ -34,6 +34,7 @@ const BOTH = [
 test.use({ seed: boardSeed });
 
 async function openSettings(page: Page, named: unknown = AGENTS) {
+  await page.clock.install(); // W73 L5: 「やり直す」 waits 10 s from the start; the tests move the clock
   await page.goto("/");
   await mock(page, (m, a) => { m.center.enabled = true; m.agentLoginSupported = (a as { login?: boolean }[]).every((x) => x.login !== false); m.namedAgents = structuredClone(a) as Record<string, unknown>[]; }, named);
   await page.getByTestId("open-center").click();
@@ -95,10 +96,12 @@ test("(c) a wrong code, a timeout and cancel show the reason and retry", async (
   await panel.getByTestId("agent-login-code").fill("bad");
   await panel.getByTestId("agent-login-submit").click();
   await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできなかった: コードが違う");
+  await page.clock.fastForward(10_000);
   await panel.getByTestId("agent-login-retry").click();
   await expect(panel.getByTestId("agent-login-code")).toBeVisible();
   await setState(page, { state: "TIMEOUT", reason: "10 分を過ぎた" });
   await expect(panel.getByTestId("agent-login-state")).toHaveText("時間切れ: 10 分を過ぎた");
+  await page.clock.fastForward(10_000);
   await panel.getByTestId("agent-login-retry").click();
   await panel.getByTestId("agent-login-cancel").click();
   await expect(panel.getByTestId("agent-login-state")).toHaveText("やめた: やめた");
@@ -123,6 +126,43 @@ test("(e) the center's refusal (the 10 s interval) is shown", async ({ page }) =
   await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
   await expect(sec.getByTestId("agent-login-error")).toHaveText("同じ agent の login は 10 秒に 1 回まで");
   await expect(sec.getByTestId("agent-login-retry")).toBeVisible();
+});
+
+test("(e1) W73: the start's rate limit is shown", async ({ page }) => {
+  const sec = await openSettings(page);
+  await mock(page, (m) => { m.agentLoginRefuse = "ログインの開始が多すぎる。少し待ってからやり直す"; });
+  await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+  await expect(sec.getByTestId("agent-login-error")).toHaveText("ログインの開始が多すぎる。少し待ってからやり直す");
+  await expect(sec.getByTestId("agent-login-retry")).toBeVisible();
+});
+
+test("(e2) W73: the 50-agent limit is shown on the add", async ({ page }) => {
+  const sec = await openSettings(page);
+  await sec.getByTestId("named-agent-add").click();
+  await sec.getByTestId("named-agent-name").fill("over-limit");
+  await sec.getByTestId("named-agent-save-only").click();
+  await expect(sec.getByTestId("named-agent-add-error")).toHaveText("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
+});
+
+test("(e3) W73: claude without a URL shows retry (disabled for 10 s from the start, 「あと n 秒」) and still takes a code", async ({ page }) => {
+  const sec = await openSettings(page);
+  await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+  const panel = sec.getByTestId("agent-login");
+  await expect(panel.getByTestId("agent-login-url")).toBeVisible();
+  await setState(page, { loginUrl: null });
+  await expect(panel.getByTestId("agent-login-state")).toHaveText("認証の URL を取れなかった。やり直すか、別の画面で開いた認証のコードを貼る");
+  await expect(panel.getByTestId("agent-login-url")).toHaveCount(0);
+  const retry = panel.getByTestId("agent-login-retry");
+  await expect(retry).toBeDisabled();
+  await expect(panel.getByTestId("agent-login-retry-wait")).toHaveText(/^あと \d+ 秒$/);
+  await page.clock.fastForward(10_000);
+  await expect(retry).toBeEnabled();
+  await expect(panel.getByTestId("agent-login-retry-wait")).toHaveCount(0);
+  await panel.getByTestId("agent-login-code").fill("other-code");
+  await panel.getByTestId("agent-login-submit").click();
+  await expect(panel.getByTestId("agent-login-state")).toHaveText("確かめている…");
 });
 
 test("(f) an older center: no login buttons, the save is as before", async ({ page }) => {

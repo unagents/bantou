@@ -93,4 +93,34 @@ export function namedAgentsReloginTests(phone: boolean) {
     expect(restarts(stack)).toEqual(["alpha", "beta"]);
     await expect(dlg).toBeVisible();
   });
+
+  test("relogin (e): W73 the opened session no longer LOGIN_REQUIRED at the success (another screen restarted it) gets no restartSession", async ({ page, stack }) => {
+    seed(stack);
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await dlg.getByTestId("agent-login-code").fill("good-code");
+    await dlg.getByTestId("agent-login-submit").click();
+    await expect.poll(() => stack.mutations.some((m) => m.name === "submitAgentLoginCode")).toBe(true);
+    const list = stack.center.tools.get("session_list") as unknown as Record<string, unknown>[];
+    stack.center.tools.set("session_list", list.map((r) => (r.name === "alpha" ? { ...r, auth: "ok" } : r)) as never);
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect.poll(() => restarts(stack)).toEqual(["beta"]);
+    await expect(dlg).toHaveCount(0);
+  });
+
+  test("relogin (f): W73 「やり直す」 after a refused restart goes again only to the failed session", async ({ page, stack }) => {
+    seed(stack, { beta: "session が見つからない" });
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await dlg.getByTestId("agent-login-code").fill("good-code");
+    await dlg.getByTestId("agent-login-submit").click();
+    await expect.poll(() => stack.mutations.some((m) => m.name === "submitAgentLoginCode")).toBe(true);
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect(dlg.getByTestId("agent-relogin-restart-errors")).toContainText("beta を起こし直せなかった");
+    expect(restarts(stack)).toEqual(["alpha", "beta"]);
+    stack.center.tools.set("restart_refusal", {} as never);
+    await dlg.getByTestId("agent-relogin-restart-retry").click();
+    await expect.poll(() => restarts(stack)).toEqual(["alpha", "beta", "beta"]);
+    await expect(dlg).toHaveCount(0);
+  });
 }

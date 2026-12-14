@@ -19,6 +19,7 @@ async function openSettings(page: Page, stack: Stack, named: Record<string, unkn
   stack.setAgentLoginSupported(supported);
   stack.setAgentLoginRefuse(null);
   stack.setAgentLoginPollFail(false);
+  await page.clock.install(); // W73 L5: 「やり直す」 waits 10 s from the start; the tests move the clock
   await page.goto("/");
   await page.getByTestId("open-center").click();
   await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
@@ -71,10 +72,12 @@ export function namedAgentsLoginTests() {
     await panel.getByTestId("agent-login-code").fill("bad");
     await panel.getByTestId("agent-login-submit").click();
     await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできなかった: コードが違う");
+    await page.clock.fastForward(10_000);
     await panel.getByTestId("agent-login-retry").click();
     await expect(panel.getByTestId("agent-login-code")).toBeVisible();
     stack.patchAgentLogin({ state: "TIMEOUT", reason: "10 分を過ぎた" });
     await expect(panel.getByTestId("agent-login-state")).toHaveText("時間切れ: 10 分を過ぎた");
+    await page.clock.fastForward(10_000);
     await panel.getByTestId("agent-login-retry").click();
     await panel.getByTestId("agent-login-cancel").click();
     await expect(panel.getByTestId("agent-login-state")).toHaveText("やめた: やめた");
@@ -100,6 +103,7 @@ export function namedAgentsLoginTests() {
     await expect(sec.getByTestId("agent-login-retry")).toBeVisible();
     // W70: the start's rate limit and the 50-agent limit come through the same path
     stack.setAgentLoginRefuse("ログインの開始が多すぎる。少し待ってからやり直す");
+    await page.clock.fastForward(10_000);
     await sec.getByTestId("agent-login-retry").click();
     await expect(sec.getByTestId("agent-login-error")).toHaveText("ログインの開始が多すぎる。少し待ってからやり直す");
     await sec.getByTestId("agent-login-close").click();
@@ -116,7 +120,14 @@ export function namedAgentsLoginTests() {
     stack.patchAgentLogin({ loginUrl: null });
     await expect(panel.getByTestId("agent-login-state")).toHaveText("認証の URL を取れなかった。やり直すか、別の画面で開いた認証のコードを貼る");
     await expect(panel.getByTestId("agent-login-url")).toHaveCount(0);
-    await expect(panel.getByTestId("agent-login-retry")).toBeVisible();
+    const retry = panel.getByTestId("agent-login-retry");
+    await expect(retry).toBeVisible();
+    // W73 L5: disabled for 10 s from the start, with 「あと n 秒」
+    await expect(retry).toBeDisabled();
+    await expect(panel.getByTestId("agent-login-retry-wait")).toHaveText(/^あと \d+ 秒$/);
+    await page.clock.fastForward(10_000);
+    await expect(retry).toBeEnabled();
+    await expect(panel.getByTestId("agent-login-retry-wait")).toHaveCount(0);
     await panel.getByTestId("agent-login-code").fill("other-code");
     await panel.getByTestId("agent-login-submit").click();
     await expect(panel.getByTestId("agent-login-state")).toHaveText("確かめている…");

@@ -645,6 +645,8 @@ export class MockBantou {
     if (op === "CreateNamedAgent") {
       if (list.some((a) => a.name === v.name)) fail(`名前が重複しています: ${v.name}`);
       if (String(v.path ?? "").includes("missing")) fail("path の検査に失敗: 実行 file が見つからない");
+      // W73: the center's 50-agent limit (the same as the web's fake: the name "over-limit")
+      if (v.name === "over-limit") fail("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
       const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
       list.push(a);
       return { createNamedAgent: structuredClone(a) };

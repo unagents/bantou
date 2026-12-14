@@ -13,6 +13,11 @@ const busy = ref(false);
 const copied = ref<string | null>(null);
 const now = ref(Date.now());
 let open = true;
+/** W73 (L5): when the last start was asked. The center takes one start per agent in 10 s: 「やり直す」 waits that out on the screen. */
+const RETRY_GAP_MS = 10_000;
+const startedAt = ref<number | null>(null);
+const showRetry = computed(() => (finished.value && state.value !== "SUCCEEDED") || (!attempt.value && !!error.value) || (lost.value && !attempt.value) || (state.value === "WAITING_CODE" && !attempt.value?.loginUrl));
+const retryWait = computed(() => (startedAt.value === null ? 0 : Math.max(0, Math.ceil((startedAt.value + RETRY_GAP_MS - now.value) / 1000))));
 /** Polls failing in a row (M2): 3 or more shows "center に繋がらない". */
 const pollFailures = ref(0);
 /** The attempt came back null (expired, or the center restarted): polling stops and only "やり直す" is offered. */
@@ -62,6 +67,8 @@ async function start() {
   try {
     const cur = attempt.value;
     if (cur && !loginFinished(cur.state)) await agentLoginCancel(cur.attemptId).catch(() => null);
+    startedAt.value = Date.now();
+    now.value = startedAt.value;
     set(await agentLoginStart(props.agentId));
   } catch (e) {
     error.value = messageOf(e);
@@ -193,7 +200,8 @@ const finished = computed(() => !!state.value && loginFinished(state.value));
     <p v-if="error" class="text-cork-danger-text text-xs break-words whitespace-pre-wrap" data-testid="agent-login-error">{{ error }}</p>
     <div class="flex flex-wrap justify-end gap-2">
       <UButton v-if="!finished && attempt" size="sm" variant="ghost" color="neutral" label="やめる" :disabled="busy" data-testid="agent-login-cancel" @click="cancel" />
-      <UButton v-if="(finished && state !== 'SUCCEEDED') || (!attempt && error) || (lost && !attempt) || (state === 'WAITING_CODE' && !attempt?.loginUrl)" size="sm" label="やり直す" :loading="busy" data-testid="agent-login-retry" @click="start" />
+      <span v-if="showRetry && retryWait > 0" class="text-cork-muted self-center text-xs" data-testid="agent-login-retry-wait">あと {{ retryWait }} 秒</span>
+      <UButton v-if="showRetry" size="sm" label="やり直す" :loading="busy" :disabled="retryWait > 0" data-testid="agent-login-retry" @click="start" />
       <UButton v-if="finished || (!attempt && error) || (lost && !attempt)" size="sm" variant="ghost" color="neutral" label="閉じる" data-testid="agent-login-close" @click="emit('close')" />
     </div>
   </div>
