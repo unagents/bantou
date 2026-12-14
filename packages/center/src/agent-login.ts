@@ -1,0 +1,396 @@
+// 名前つきの agent の、画面上の login の runner（設計 docs/design/named-agents.md の 4.1〜4.3・4.5）。
+// session に紐づかない短命の子 process（pipe・自分の process group・shell を通さない）で
+// `claude auth login --claudeai` / `codex login --device-auth` を起こし、URL（と codex の device code）を拾う。
+// URL・code・token は log・file に書かない（attempt の記録は memory だけ）。
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { join } from "node:path";
+import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
+import { LOGIN_CODE } from "./agents/claude/login.js";
+import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, type NamedAgentStore } from "./named-agents.js";
+
+export type AgentLoginState = "starting" | "waiting-code" | "waiting-device" | "verifying" | "succeeded" | "failed" | "cancelled" | "timeout";
+export type AgentLoginCheck = "OK" | "NONE" | "UNKNOWN";
+
+export interface AgentLoginAttemptView {
+  attemptId: string;
+  agentId: string;
+  kind: AgentKind;
+  state: AgentLoginState;
+  loginUrl: string | null;
+  deviceCode: string | null;
+  reason: string | null;
+  startedAt: number;
+  expiresAt: number;
+}
+
+export class AgentLoginError extends Error {}
+
+export interface AgentLoginTimings {
+  claudeMs: number;
+  codexMs: number;
+  startIntervalMs: number;
+  keepFinishedMs: number;
+  checkCacheMs: number;
+  statusTimeoutMs: number;
+  killStepMs: number;
+}
+export const DEFAULT_AGENT_LOGIN_TIMINGS: AgentLoginTimings = {
+  claudeMs: 10 * 60_000,
+  codexMs: 15 * 60_000,
+  startIntervalMs: 10_000,
+  keepFinishedMs: 10 * 60_000,
+  checkCacheMs: 60_000,
+  statusTimeoutMs: 5_000,
+  killStepMs: 2_000,
+};
+export const AGENT_LOGIN_MAX_CONCURRENT = 2;
+export const STATUS_MAX_CONCURRENT = 2;
+const TAIL_BYTES = 4096;
+const NO_BROWSER = "#!/bin/sh\nexit 0\n";
+
+export interface AgentLoginOpts {
+  store: NamedAgentStore;
+  /** center の設定 dir（bin/bantou-no-browser を置く）。 */
+  dir: string;
+  timings?: Partial<AgentLoginTimings>;
+  /** 元の env（既定 process.env）。 */
+  baseEnv?: NodeJS.ProcessEnv;
+  /** path の無い agent の実行 file（既定: 種類の名前を PATH で探す）。 */
+  defaultExecutable?: (kind: AgentKind) => string;
+  now?: () => number;
+}
+
+export interface AgentLoginManager {
+  startAgentLogin(agentId: string): Promise<AgentLoginAttemptView>;
+  submitAgentLoginCode(attemptId: string, code: string): Promise<AgentLoginAttemptView>;
+  cancelAgentLogin(attemptId: string): Promise<AgentLoginAttemptView>;
+  agentLoginAttempt(attemptId: string): AgentLoginAttemptView | null;
+  checkAgentLogin(agentId: string): Promise<AgentLoginCheck>;
+  /** 一覧の login（process を起こさない。覚えが無ければ UNKNOWN）。 */
+  cachedAgentLogin(agentId: string): AgentLoginCheck;
+  /** center が止まる時: 動いている login を止める。 */
+  shutdown(): Promise<void>;
+}
+
+interface Attempt {
+  id: string;
+  agentId: string;
+  kind: AgentKind;
+  state: AgentLoginState;
+  url: string | null;
+  deviceCode: string | null;
+  sawPrompt: boolean;
+  reason: string | null;
+  startedAt: number;
+  expiresAt: number;
+  child: ChildProcess | null;
+  pgid: number | null;
+  tail: string;
+  exe: string;
+  env: Record<string, string>;
+  timer: NodeJS.Timeout | null;
+  exited: Promise<number | null>;
+  finishing: boolean;
+  removeAt: number;
+}
+
+const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g;
+const DEVICE_CODE_RE = /\b[A-Z0-9]{4}-[A-Z0-9]{5}\b/;
+const DEVICE_CODE_FALLBACK_RE = /\b[A-Z0-9]{3,8}-[A-Z0-9]{3,8}\b/;
+const OPENAI_URL_RE = /https:\/\/(?:[a-z0-9-]+\.)*openai\.com\/[A-Za-z0-9._~\/?=&%-]*/;
+
+/** 親の env から認証に関わる物を除き、置き場と BROWSER を置く。 */
+export function loginEnv(kind: AgentKind, base: NodeJS.ProcessEnv, home: string, browser: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (v === undefined) continue;
+    if (/^(CLAUDE|ANTHROPIC)/.test(k)) continue;
+    if (kind === "codex" && (/^CODEX_/.test(k) || k === "OPENAI_API_KEY")) continue;
+    env[k] = v;
+  }
+  env[homeEnvName(kind)] = home;
+  env.BROWSER = browser;
+  return env;
+}
+
+/** `<dir>/bin/bantou-no-browser`（dir 0700・file 0700・中身は exit 0）。在って中身が同じなら触らない。 */
+export function ensureNoBrowser(dir: string): string {
+  const bin = join(dir, "bin");
+  mkdirSync(bin, { recursive: true, mode: 0o700 });
+  const f = join(bin, "bantou-no-browser");
+  let cur: string | null = null;
+  try { cur = readFileSync(f, "utf8"); } catch { /* 無い */ }
+  if (cur !== NO_BROWSER) writeFileSync(f, NO_BROWSER, { mode: 0o700 });
+  chmodSync(f, 0o700);
+  return f;
+}
+
+/** 理由に出す末尾の行（URL・code・token らしき値を伏せる）。 */
+export function redactTail(text: string, lines = 3): string {
+  const ls = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0).slice(-lines);
+  return ls
+    .map((l) => l
+      .replace(/https?:\/\/\S+/g, "[url]")
+      .replace(DEVICE_CODE_FALLBACK_RE, "[code]")
+      .replace(/[A-Za-z0-9#_\-.]{20,}/g, "[redacted]"))
+    .join(" / ");
+}
+
+export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager {
+  const t: AgentLoginTimings = { ...DEFAULT_AGENT_LOGIN_TIMINGS, ...(opts.timings ?? {}) };
+  const now = opts.now ?? Date.now;
+  const baseEnv = opts.baseEnv ?? process.env;
+  const defaultExe = opts.defaultExecutable ?? ((k: AgentKind) => k);
+  const attempts = new Map<string, Attempt>();
+  const byAgent = new Map<string, string>();
+  const lastStart = new Map<string, number>();
+  const checks = new Map<string, { at: number; v: AgentLoginCheck }>();
+  const checking = new Map<string, Promise<AgentLoginCheck>>();
+  let statusActive = 0;
+  const statusWaiters: (() => void)[] = [];
+
+  const running = () => [...attempts.values()].filter((a) => a.child && !isFinal(a.state)).length;
+  function isFinal(s: AgentLoginState): boolean { return s === "succeeded" || s === "failed" || s === "cancelled" || s === "timeout"; }
+
+  function view(a: Attempt): AgentLoginAttemptView {
+    return { attemptId: a.id, agentId: a.agentId, kind: a.kind, state: a.state, loginUrl: a.url, deviceCode: a.deviceCode, reason: a.reason, startedAt: a.startedAt, expiresAt: a.expiresAt };
+  }
+
+  function sweep(): void {
+    const n = now();
+    for (const [id, a] of attempts) if (isFinal(a.state) && a.removeAt <= n) { attempts.delete(id); if (byAgent.get(a.agentId) === id) byAgent.delete(a.agentId); }
+  }
+
+  function finish(a: Attempt, state: AgentLoginState, reason: string | null): void {
+    if (isFinal(a.state)) return;
+    a.state = state;
+    a.reason = reason;
+    // URL と code を memory から消す。状態と理由だけを保つ
+    a.url = null;
+    a.deviceCode = null;
+    a.tail = "";
+    a.removeAt = now() + t.keepFinishedMs;
+    if (a.timer) { clearTimeout(a.timer); a.timer = null; }
+    checks.delete(a.agentId);
+  }
+
+  function killGroup(a: Attempt, sig: NodeJS.Signals): void {
+    try { if (a.pgid) process.kill(-a.pgid, sig); } catch { /* 居ない */ }
+  }
+
+  function groupAlive(a: Attempt): boolean {
+    if (!a.pgid) return false;
+    try { process.kill(-a.pgid, 0); return true; } catch { return false; }
+  }
+
+  async function stopGroup(a: Attempt): Promise<void> {
+    const wait = (ms: number) => new Promise<boolean>((r) => {
+      const tm = setTimeout(() => r(false), ms);
+      void a.exited.then(() => { clearTimeout(tm); r(true); });
+    });
+    for (const sig of ["SIGINT", "SIGTERM"] as const) {
+      if (!groupAlive(a)) return;
+      killGroup(a, sig);
+      await wait(t.killStepMs);
+      // 子が終わっても孫が残る事が在るので group で見る
+      if (!groupAlive(a)) return;
+    }
+    killGroup(a, "SIGKILL");
+    await a.exited;
+  }
+
+  function onOutput(a: Attempt, chunk: string): void {
+    if (isFinal(a.state)) return;
+    a.tail = (a.tail + chunk.replace(ANSI_RE, "")).slice(-TAIL_BYTES);
+    if (a.kind === "claude") {
+      if (!a.url) {
+        const u = findAuthUrl(a.tail) ?? fallbackVisitUrl(a.tail);
+        if (u) a.url = u;
+      }
+      if (a.tail.replace(/\s+/g, "").toLowerCase().includes("pastecodehere")) a.sawPrompt = true;
+      // URL が出れば code を待つ（待つ文の無い版でも）
+      if (a.url && a.state === "starting") a.state = "waiting-code";
+    } else {
+      if (!a.url) { const m = OPENAI_URL_RE.exec(a.tail); if (m) a.url = m[0].replace(/[.,)]+$/, ""); }
+      if (!a.deviceCode) {
+        const rest = a.tail.replace(/https?:\/\/\S+/g, " ");
+        const m = DEVICE_CODE_RE.exec(rest) ?? DEVICE_CODE_FALLBACK_RE.exec(rest);
+        if (m) a.deviceCode = m[0];
+      }
+      if (a.url && a.deviceCode && a.state === "starting") a.state = "waiting-device";
+    }
+  }
+
+  function fallbackVisitUrl(text: string): string | undefined {
+    const i = text.indexOf("visit:");
+    if (i < 0) return undefined;
+    const m = /https:\/\/\S+/.exec(text.slice(i));
+    return m && isAuthUrl(m[0]) ? m[0] : undefined;
+  }
+
+  function withStatusSlot<T>(fn: () => Promise<T>): Promise<T> {
+    const go = async () => { statusActive++; try { return await fn(); } finally { statusActive--; statusWaiters.shift()?.(); } };
+    if (statusActive < STATUS_MAX_CONCURRENT) return go();
+    return new Promise<void>((r) => statusWaiters.push(r)).then(go);
+  }
+
+  /** `auth status --json` / `login status` を同じ env で流す。 */
+  function runStatus(kind: AgentKind, exe: string, env: Record<string, string>): Promise<AgentLoginCheck> {
+    return withStatusSlot(() => new Promise<AgentLoginCheck>((res) => {
+      const args = kind === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
+      let child: ChildProcess;
+      try { child = spawn(exe, args, { env, shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] }); } catch { res("UNKNOWN"); return; }
+      let out = "";
+      let done = false;
+      const kill = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* 居ない */ } };
+      const tm = setTimeout(() => { if (!done) { done = true; kill(); res("UNKNOWN"); } }, t.statusTimeoutMs);
+      child.stdout?.on("data", (b: Buffer) => { if (out.length < 65536) out += String(b); });
+      child.on("error", () => { if (!done) { done = true; clearTimeout(tm); res("UNKNOWN"); } });
+      child.on("close", (code) => {
+        clearTimeout(tm);
+        kill();
+        if (done) return;
+        done = true;
+        if (kind === "codex") { res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN"); return; }
+        // claude: json の loggedIn だけを読む（他の項目は保持しない）。json が読めなければ終了 code
+        let logged: unknown;
+        try { logged = (JSON.parse(out) as { loggedIn?: unknown }).loggedIn; } catch { logged = undefined; }
+        if (logged === true) res("OK");
+        else if (logged === false) res("NONE");
+        else res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN");
+      });
+    }));
+  }
+
+  async function target(agentId: string): Promise<{ kind: AgentKind; exe: string; env: Record<string, string> }> {
+    if (DEFAULT_AGENT_IDS.includes(agentId)) throw new AgentLoginError("既定の agent の login はここでは扱わない（session の再ログインの道を使う）");
+    const a = await opts.store.get(agentId);
+    if (!a || a.isDefault) throw new AgentLoginError(`agent「${agentId}」が見つからない`);
+    let exe: string;
+    if (a.path) {
+      const q = checkExecutableQuick(a.path);
+      if (!q.ok) throw new AgentLoginError(`agent「${a.name}」の実行 file を使えない: ${q.reason}`);
+      exe = q.resolvedPath;
+    } else exe = defaultExe(a.kind);
+    const home = await opts.store.ensureHome(agentId);
+    if (!home) throw new AgentLoginError(`agent「${agentId}」の置き場を作れない`);
+    const browser = ensureNoBrowser(opts.dir);
+    return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser) };
+  }
+
+  async function verify(a: Attempt, code: number | null): Promise<void> {
+    if (isFinal(a.state)) return;
+    a.state = "verifying";
+    const tail = redactTail(a.tail);
+    if (code !== 0) { finish(a, "failed", readReason(tail) ?? `login が失敗した（終了 code ${String(code)}）`); return; }
+    const st = await runStatus(a.kind, a.exe, a.env);
+    if (isFinal(a.state)) return;
+    checks.set(a.agentId, { at: now(), v: st });
+    if (st === "OK") { finish(a, "succeeded", null); checks.set(a.agentId, { at: now(), v: "OK" }); }
+    else finish(a, "failed", "login は終わったが、ログイン済みを確かめられない");
+  }
+
+  function readReason(tail: string): string | null {
+    if (!tail) return null;
+    if (/invalid code/i.test(tail)) return `コードが違う（${tail}）`;
+    if (/couldn't save your login/i.test(tail)) return `保存できない（${tail}）`;
+    return tail;
+  }
+
+  const mgr: AgentLoginManager = {
+    async startAgentLogin(agentId) {
+      sweep();
+      const curId = byAgent.get(agentId);
+      const cur = curId ? attempts.get(curId) : undefined;
+      // 1 agent に 1 つ: 動いている attempt が在れば、それを返す
+      if (cur && !isFinal(cur.state)) return view(cur);
+      const n = now();
+      const last = lastStart.get(agentId);
+      if (last !== undefined && n - last < t.startIntervalMs) throw new AgentLoginError("login を始めたばかり。少し待ってからやり直す");
+      if (running() >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
+      const tg = await target(agentId);
+      lastStart.set(agentId, n);
+      const args = tg.kind === "claude" ? ["auth", "login", "--claudeai"] : ["login", "--device-auth"];
+      const limit = tg.kind === "claude" ? t.claudeMs : t.codexMs;
+      const child = spawn(tg.exe, args, { env: tg.env, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      let resolveExit!: (c: number | null) => void;
+      const exited = new Promise<number | null>((r) => { resolveExit = r; });
+      const a: Attempt = {
+        id: randomBytes(16).toString("hex"), agentId, kind: tg.kind, state: "starting", url: null, deviceCode: null, sawPrompt: false, reason: null,
+        startedAt: n, expiresAt: n + limit, child, pgid: child.pid ?? null, tail: "", exe: tg.exe, env: tg.env, timer: null, exited, finishing: false, removeAt: Infinity,
+      };
+      attempts.set(a.id, a);
+      byAgent.set(agentId, a.id);
+      child.stdin?.on("error", () => undefined);
+      child.stdout?.on("data", (b: Buffer) => onOutput(a, String(b)));
+      child.stderr?.on("data", (b: Buffer) => onOutput(a, String(b)));
+      child.on("error", () => { finish(a, "failed", "login の process を起こせない"); resolveExit(null); });
+      child.on("close", (code) => {
+        // 子が終わっても group の孫を残さない
+        killGroup(a, "SIGKILL");
+        a.child = null;
+        resolveExit(code);
+        void verify(a, code);
+      });
+      a.timer = setTimeout(() => {
+        if (isFinal(a.state)) return;
+        finish(a, "timeout", "時間切れ");
+        void stopGroup(a);
+      }, limit);
+      a.timer.unref?.();
+      return view(a);
+    },
+    async submitAgentLoginCode(attemptId, code) {
+      const a = attempts.get(attemptId);
+      if (!a) throw new AgentLoginError("login の試みが見つからない");
+      if (a.kind !== "claude") throw new AgentLoginError("codex の login に code は要らない（画面の code を browser に入れる）");
+      if (a.state !== "waiting-code") throw new AgentLoginError(`code を受けられる状態ではない（${a.state}）`);
+      if (!LOGIN_CODE.test(code)) throw new AgentLoginError("code は英数字と # _ - のみ（512 文字まで）");
+      a.state = "verifying";
+      await new Promise<void>((res) => { a.child?.stdin?.write(`${code}\n`, () => res()) ?? res(); });
+      return view(a);
+    },
+    async cancelAgentLogin(attemptId) {
+      const a = attempts.get(attemptId);
+      if (!a) throw new AgentLoginError("login の試みが見つからない");
+      if (!isFinal(a.state)) {
+        finish(a, "cancelled", "取り消した");
+        await stopGroup(a);
+      }
+      return view(a);
+    },
+    agentLoginAttempt(attemptId) {
+      sweep();
+      const a = attempts.get(attemptId);
+      return a ? view(a) : null;
+    },
+    async checkAgentLogin(agentId) {
+      const c = checks.get(agentId);
+      if (c && now() - c.at < t.checkCacheMs) return c.v;
+      const p0 = checking.get(agentId);
+      if (p0) return p0;
+      const p = (async () => {
+        const tg = await target(agentId);
+        const v = await runStatus(tg.kind, tg.exe, tg.env);
+        checks.set(agentId, { at: now(), v });
+        return v;
+      })().finally(() => checking.delete(agentId));
+      checking.set(agentId, p);
+      return p;
+    },
+    cachedAgentLogin(agentId) {
+      if (DEFAULT_AGENT_IDS.includes(agentId)) return "UNKNOWN";
+      const c = checks.get(agentId);
+      return c && now() - c.at < t.checkCacheMs ? c.v : "UNKNOWN";
+    },
+    async shutdown() {
+      await Promise.all([...attempts.values()].filter((a) => !isFinal(a.state) || a.child).map(async (a) => {
+        finish(a, "cancelled", "center が止まった");
+        await stopGroup(a);
+      }));
+    },
+  };
+  return mgr;
+}
