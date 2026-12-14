@@ -45,7 +45,7 @@ rl.on("line", async (line) => {
   if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake/0.177.4" } });
   if (m.method === "initialized") return;
   // FAKE_CODEX_REC があれば、thread/start・thread/resume を 1 行ずつ足す（通しの test が「前の会話の続きで起きた」を確かめる）
-  if (process.env.FAKE_CODEX_REC && (m.method === "thread/start" || m.method === "thread/resume")) appendFileSync(process.env.FAKE_CODEX_REC, JSON.stringify({ method: m.method, threadId: m.params?.threadId ?? null, pid: process.pid }) + "\n");
+  if (process.env.FAKE_CODEX_REC && (m.method === "thread/start" || m.method === "thread/resume")) appendFileSync(process.env.FAKE_CODEX_REC, JSON.stringify({ method: m.method, threadId: m.params?.threadId ?? null, pid: process.pid, argv: process.argv.slice(2) }) + "\n");
   if (m.method === "thread/start") {
     thread = "th-1";
     out({ id: m.id, result: { thread: { id: thread }, model: m.params.model ?? "gpt-x" } });

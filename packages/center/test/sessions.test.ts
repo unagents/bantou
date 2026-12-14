@@ -1146,6 +1146,8 @@ test("mcpSource: 設定 file の mcpServers を呼び出しの度に読む（運
   const { mgr } = setup({ mcpSource: source });
   await mgr.restore();
   assert.deepEqual(mgr.mcpConnections().data.sessions, {});
+  // restore で起きた会話が id を返すと、center がそれを背景で保存する（非同期）。済む前に直書きすると、その保存に上書きされる（競合）ので、済むまで待つ
+  for (let i = 0; i < 200 && !(await readJson("sessions.json")).every((r: any) => r.conversationId); i++) await new Promise((r) => setTimeout(r, 10));
   // 運用者が session の設定に割り当てを書く
   await writeFile(join(dir, "sessions.json"), JSON.stringify([rec("main", { instructions: "m", mcpServers: { "bantou-coordinator": COORD } }), rec("other")]));
   assert.deepEqual(mgr.mcpConnections().data.sessions.main, { "bantou-coordinator": COORD });
