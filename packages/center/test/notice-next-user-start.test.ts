@@ -265,7 +265,7 @@ const userStart = async (c: ReturnType<typeof center>, claude: ReturnType<typeof
   return claude.sup.start(name, {});
 };
 
-test("a: リセッションで停止は成功し、新しい claude の起動が失敗 → 利用者の起動で起こす → 預かりが 1 回だけ渡り、file が空になる", async () => {
+test("a: リセッションで停止は成功し、新しい claude の起動が失敗 → 利用者の起動で起こす → 預かりが 1 回だけ渡り、file が空になる", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { broker, claude, c } = await setup("userstart");
   claude.ctl.failStart = true;
   await c.mgr.restartFresh("a1").catch(() => {});

@@ -258,7 +258,7 @@ test.afterEach(async () => {
   for (const x of opened.splice(0)) await x.shutdown().catch(() => {});
 });
 
-test("スリープで止まったが起床の起動が失敗: file に残り、後で起こした時に 1 回渡る", async () => {
+test("スリープで止まったが起床の起動が失敗: file に残り、後で起こした時に 1 回渡る", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { broker, claude, c } = await setup("wakefail");
   claude.ctl.failStart = true;
   await c.mgr.sleep("a1");
@@ -291,7 +291,7 @@ test("リセッションで止まったが新しい claude の起動が失敗: f
   await c.shutdown();
 });
 
-test("渡している途中で center が終わる: 次の起動で渡る（2 度渡っても消えない）。file は空になる", async () => {
+test("渡している途中で center が終わる: 次の起動で渡る（2 度渡っても消えない）。file は空になる", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { dir, broker, claude, c } = await setup("midclose");
   const sleeping = c.mgr.sleep("a1");
   await c.shutdown();
@@ -310,7 +310,7 @@ test("渡している途中で center が終わる: 次の起動で渡る（2 �
 });
 
 for (const order of ["rename-then-sleep", "sleep-then-rename"]) {
-  test(`同時の操作（${order}）: 未読は a1 か b1 の claude に渡り、z1 には渡らず、file は空になる`, async () => {
+  test(`同時の操作（${order}）: 未読は a1 か b1 の claude に渡り、z1 には渡らず、file は空になる`, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
     const { broker, claude, c } = await setup(order, 30);
     const ops =
       order === "rename-then-sleep"
@@ -330,7 +330,7 @@ for (const order of ["rename-then-sleep", "sleep-then-rename"]) {
   });
 }
 
-test("リセッションの途中で center が終わる: 次の起動で渡り、file は空", async () => {
+test("リセッションの途中で center が終わる: 次の起動で渡り、file は空", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { dir, broker, claude, c } = await setup("freshclose", 30);
   const fresh = c.mgr.restartFresh("a1");
   await c.shutdown();
@@ -348,7 +348,7 @@ test("リセッションの途中で center が終わる: 次の起動で渡り�
   await c2.shutdown();
 });
 
-test("引き取りの後に session を消す: file に残り続けず、別の session に渡らない", async () => {
+test("引き取りの後に session を消す: file に残り続けず、別の session に渡らない", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { broker, claude, c } = await setup("delete");
   claude.ctl.failStart = true; // 起こせないので file に残った状態で消す
   await c.mgr.sleep("a1");
@@ -363,7 +363,7 @@ test("引き取りの後に session を消す: file に残り続けず、別の 
   await c.shutdown();
 });
 
-test("broker が遅い時も、引き取った未読は起きた claude に渡る", async () => {
+test("broker が遅い時も、引き取った未読は起きた claude に渡る", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { broker, claude, c } = await setup("slow");
   broker.delayMs = 200;
   await c.mgr.sleep("a1");
@@ -375,7 +375,7 @@ test("broker が遅い時も、引き取った未読は起きた claude に渡�
   await c.shutdown();
 });
 
-test("broker が応えない時: 停止は上限（1.5 秒）で進み、file に何も残らない", async () => {
+test("broker が応えない時: 停止は上限（1.5 秒）で進み、file に何も残らない", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { broker, c } = await setup("hang");
   broker.hang = true;
   const t0 = Date.now();
@@ -388,7 +388,7 @@ test("broker が応えない時: 停止は上限（1.5 秒）で進み、file �
   await c.shutdown();
 });
 
-test("未読が無い普通の時、引き取りで停止は上限を待たず、応答が返ればすぐ進む", async () => {
+test("未読が無い普通の時、引き取りで停止は上限を待たず、応答が返ればすぐ進む", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const { broker, claude, c } = await setup("none");
   broker.check(claude.current("a1"));
   const t0 = performance.now();

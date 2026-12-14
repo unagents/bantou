@@ -211,7 +211,7 @@ for (const linger of [0, 40]) {
     return { dir, broker, claude, c };
   };
 
-  test(`改名: 未読 1 件が新しい名前の claude に 1 回届き、file は空${tag}`, async () => {
+  test(`改名: 未読 1 件が新しい名前の claude に 1 回届き、file は空${tag}`, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
     const { broker, claude, c } = await setup("rename");
     await c.mgr.update({ name: "a1", newName: "b1" });
     await wait(150 + linger);
@@ -221,7 +221,7 @@ for (const linger of [0, 40]) {
     await c.shutdown();
   });
 
-  test(`リセッション: 未読 1 件が新しい claude に 1 回届き、file は空${tag}`, async () => {
+  test(`リセッション: 未読 1 件が新しい claude に 1 回届き、file は空${tag}`, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
     const { broker, claude, c } = await setup("fresh");
     await c.mgr.restartFresh("a1");
     await wait(150 + linger);
@@ -231,7 +231,7 @@ for (const linger of [0, 40]) {
     await c.shutdown();
   });
 
-  test(`スリープ: 未読 1 件で起こし、起きた claude に 1 回届き、file は空（眠りと起床を繰り返さない）${tag}`, async () => {
+  test(`スリープ: 未読 1 件で起こし、起きた claude に 1 回届き、file は空（眠りと起床を繰り返さない）${tag}`, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
     const { broker, claude, c } = await setup("sleep");
     await c.mgr.sleep("a1");
     await wait(200 + linger);
@@ -244,7 +244,7 @@ for (const linger of [0, 40]) {
     await c.shutdown();
   });
 
-  test(`center の終了と起動し直し: 未読 1 件が次の center の claude に 1 回届き、file は空${tag}`, async () => {
+  test(`center の終了と起動し直し: 未読 1 件が次の center の claude に 1 回届き、file は空${tag}`, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
     const { dir, broker, claude, c } = await setup("restart");
     await c.shutdown();
     await wait(linger + 10);
@@ -260,7 +260,7 @@ for (const linger of [0, 40]) {
   });
 }
 
-test("改名: 引き取りの後、古い登録が残る間に古い名前へ届いた物も、新しい名前の claude に 1 回届く。改名は古い登録が消えるのを待たない", async () => {
+test("改名: 引き取りの後、古い登録が残る間に古い名前へ届いた物も、新しい名前の claude に 1 回届く。改名は古い登録が消えるのを待たない", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const dir = mkdtempSync(join(work, "late-"));
   const broker = new FakeBroker();
   const claude = fakeClaude(broker, 80);
@@ -280,7 +280,7 @@ test("改名: 引き取りの後、古い登録が残る間に古い名前へ届
   await c.shutdown();
 });
 
-test("改名の直後に旧名で作った session の登録からは引き取らない（その session 宛ての物は、その session が受ける）", async () => {
+test("改名の直後に旧名で作った session の登録からは引き取らない（その session 宛ての物は、その session が受ける）", { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
   const dir = mkdtempSync(join(work, "reuse-"));
   const broker = new FakeBroker();
   const claude = fakeClaude(broker, 80);

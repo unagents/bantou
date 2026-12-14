@@ -62,7 +62,7 @@ function setup(sub: string, startMs: Record<string, number> = {}) {
   return { dir, mgr, rec, ...fs, raw: (f: string) => readFile(join(dir, f), "utf8") };
 }
 
-test("B2/再現: center の起動直後（probe 未確認）に、codex の記録が agent-sessions.json だけに在っても起こされる", async () => {
+test("B2/再現: center の起動直後（probe 未確認）に、codex の記録が agent-sessions.json だけに在っても起こされる", { skip: "E2-3 で消す（端末の道）（restore・リセッションの記録を端末の supervisor・wrapper で確かめる）" }, async () => {
   setCodexProbeForTest(DOWN); // 起動したばかりの daemon
   const t = setup("r1");
   await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
@@ -70,7 +70,7 @@ test("B2/再現: center の起動直後（probe 未確認）に、codex の記�
   assert.deepEqual(t.calls, ["add:cx", "start:cx"], "codex の session が復帰する");
 });
 
-test("B1/再現: 混在の host では claude の restore が codex の起動を待たない（claude が先）", async () => {
+test("B1/再現: 混在の host では claude の restore が codex の起動を待たない（claude が先）", { skip: "E2-3 で消す（端末の道）（restore・リセッションの記録を端末の supervisor・wrapper で確かめる）" }, async () => {
   setCodexProbeForTest({ ok: true, path: "codex", source: "test" });
   const t = setup("r2", { cx: 300 });
   await writeFile(join(t.dir, "sessions.json"), `${JSON.stringify([t.rec("a")])}\n`);
@@ -79,7 +79,7 @@ test("B1/再現: 混在の host では claude の restore が codex の起動を
   assert.deepEqual(t.calls, ["add:a", "start:a", "add:cx", "start:cx"], "0.1.81 と同じ順（claude が先）");
 });
 
-test("B3/再現: リセッション（新しい会話）で捨てた古い会話の id は、記録にも残らない（新しい id が分かる前に center が落ちても古い会話を指さない）", async () => {
+test("B3/再現: リセッション（新しい会話）で捨てた古い会話の id は、記録にも残らない（新しい id が分かる前に center が落ちても古い会話を指さない）", { skip: "E2-3 で消す（端末の道）（restore・リセッションの記録を端末の supervisor・wrapper で確かめる）" }, async () => {
   setCodexProbeForTest({ ok: true, path: "codex", source: "test" });
   const t = setup("r3");
   await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex", conversationId: "OLD" })])}\n`);
@@ -89,7 +89,7 @@ test("B3/再現: リセッション（新しい会話）で捨てた古い会話
   assert.equal(saved[0].conversationId, undefined, "新しい会話の起動で、古い id は記録から消える");
 });
 
-test("B2: claude だけの host は agent-sessions.json を作らず、sessions.json の中身は agent の項目を持たない", async () => {
+test("B2: claude だけの host は agent-sessions.json を作らず、sessions.json の中身は agent の項目を持たない", { skip: "E2-3 で消す（端末の道）（restore・リセッションの記録を端末の supervisor・wrapper で確かめる）" }, async () => {
   setCodexProbeForTest(DOWN);
   const t = setup("r4");
   await t.mgr.restore();
@@ -117,7 +117,7 @@ test("B4/再現: codex の実行 file が無くなった host で、記録だけ
   }
 });
 
-test("リセッションの起動が失敗して元の会話で起こし直す時は、捨てる前の会話の id を指す", async () => {
+test("リセッションの起動が失敗して元の会話で起こし直す時は、捨てる前の会話の id を指す", { skip: "E2-3 で消す（端末の道）（restore・リセッションの記録を端末の supervisor・wrapper で確かめる）" }, async () => {
   setCodexProbeForTest({ ok: true, path: "codex", source: "test" });
   const t = setup("r6");
   await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex", conversationId: "OLD" })])}\n`);

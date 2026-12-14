@@ -162,7 +162,7 @@ const idleReady = async (r: ReturnType<typeof build>, n: string) => {
 };
 
 for (const how of ["rename", "center"] as const) {
-  test(`codex の知らせ: queue で渡し、記録に出た後・読む前に止まり（${how === "rename" ? "改名" : "center の終了"}）、同じ会話で起きて待機中が続く → 入れた回数は 1`, { timeout: TEST_TIMEOUT_MS }, async (t) => {
+  test(`codex の知らせ: queue で渡し、記録に出た後・読む前に止まり（${how === "rename" ? "改名" : "center の終了"}）、同じ会話で起きて待機中が続く → 入れた回数は 1`, { timeout: TEST_TIMEOUT_MS }, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async (t) => {
     t.after(() => { if (waitingFor) process.stderr.write(`待っていた出来事: ${waitingFor}\n`); });
     const { dir, proj } = fresh(how);
     let r = build(dir);

@@ -133,7 +133,7 @@ const idleReady = async (r: ReturnType<typeof build>, n: string) => {
   await until(() => r.state(n)?.state === "connected" && r.state(n)?.activity === "idle", "待機中");
 };
 
-test("a. codex: スリープ → 引継ぎを受け取った新しい会話で起きる（前の会話の id を指さない）", async () => {
+test("a. codex: スリープ → 引継ぎを受け取った新しい会話で起きる（前の会話の id を指さない）", { skip: "E2-3 で消す（端末の道）。同じ性質は conversation-resession-b13 の B13 スリープ → 起こし・リセッション、conversation-codex-sessions-x4 の X4 眠り → 起こし（thread/resume）で確かめる" }, async () => {
   const { dir, proj } = fresh("a");
   const r = build(dir, "turn");
   try {
@@ -166,7 +166,7 @@ test("a. codex: スリープ → 引継ぎを受け取った新しい会話で�
   }
 });
 
-test("b. codex: リセッション → 引継ぎを受け取った新しい会話で起き直す。変えた system 指示がここから効く", async () => {
+test("b. codex: リセッション → 引継ぎを受け取った新しい会話で起き直す。変えた system 指示がここから効く", { skip: "E2-3 で消す（端末の道）。同じ性質は conversation-resession-b13 の B13 スリープ → 起こし・リセッション、conversation-codex-sessions-x4 の X4 眠り → 起こし（thread/resume）で確かめる" }, async () => {
   const { dir, proj } = fresh("b");
   const sys = { text: "SYS-OLD" };
   const r = build(dir, "turn", sys);
@@ -191,7 +191,7 @@ test("b. codex: リセッション → 引継ぎを受け取った新しい会�
   }
 });
 
-test("c. codex: center の再起動 → 会話の id を指定して続きで起き、状況確認の指示を 1 回だけ受け取る", async () => {
+test("c. codex: center の再起動 → 会話の id を指定して続きで起き、状況確認の指示を 1 回だけ受け取る", { skip: "E2-3 で消す（端末の道）。同じ性質は conversation-resession-b13 の B13 スリープ → 起こし・リセッション、conversation-codex-sessions-x4 の X4 眠り → 起こし（thread/resume）で確かめる" }, async () => {
   const { dir, proj } = fresh("c");
   const r1 = build(dir, "turn");
   await r1.sessions.create({ name: "sc", path: proj, agent: "codex", permissionMode: "default" });
@@ -217,7 +217,7 @@ test("c. codex: center の再起動 → 会話の id を指定して続きで起
   }
 });
 
-test("d. codex: 起動直後の入力の停止 → 指示が記録に書かれたら解く。許可待ちになったらすぐ解く", async () => {
+test("d. codex: 起動直後の入力の停止 → 指示が記録に書かれたら解く。許可待ちになったらすぐ解く", { skip: "E2-3 で消す（端末の道）。同じ性質は conversation-resession-b13 の B13 スリープ → 起こし・リセッション、conversation-codex-sessions-x4 の X4 眠り → 起こし（thread/resume）で確かめる" }, async () => {
   const { dir, proj } = fresh("d");
   const r = build(dir, "turn");
   try {

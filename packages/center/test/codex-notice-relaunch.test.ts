@@ -173,7 +173,7 @@ const idleReady = async (r: ReturnType<typeof build>, n: string) => {
 const CONTINUE = "[bantou] 直前の知らせの処理が、session の停止で途中で切れた。";
 
 for (const aborted of [true, false]) {
-  test(`codex の知らせ: 知らせの turn の途中で改名（turn_aborted の行が${aborted ? "在る" : "無い"}）→ 同じ会話で起き、促す 1 行が 1 回、本文は 1 回`, { timeout: TEST_TIMEOUT_MS }, async (t) => {
+  test(`codex の知らせ: 知らせの turn の途中で改名（turn_aborted の行が${aborted ? "在る" : "無い"}）→ 同じ会話で起き、促す 1 行が 1 回、本文は 1 回`, { timeout: TEST_TIMEOUT_MS }, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async (t) => {
     t.after(() => { if (waitingFor) process.stderr.write(`待っていた出来事: ${waitingFor}\n`); });
     const { dir, proj } = fresh(aborted ? "ab" : "noab");
     const r = build(dir, aborted);

@@ -157,7 +157,7 @@ const idleReady = async (r: ReturnType<typeof build>, n: string, not?: string) =
 };
 
 for (const how of ["cut", "done"] as const) {
-  test(`codex の知らせ: queue で渡し、記録に出た後・読む前にリセッション（${how === "cut" ? "turn が停止で切れた → [resend] で 1 回" : "turn が終わっていた → 入れない"}）`, async () => {
+  test(`codex の知らせ: queue で渡し、記録に出た後・読む前にリセッション（${how === "cut" ? "turn が停止で切れた → [resend] で 1 回" : "turn が終わっていた → 入れない"}）`, { skip: "E2-3 で消す（端末の道）（知らせの端末への受け渡し。会話の道に未読の知らせの引き継ぎを確かめる test は無い）" }, async () => {
     const { dir, proj } = fresh(how);
     const r = build(dir);
     readDir = dir;

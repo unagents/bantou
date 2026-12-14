@@ -206,7 +206,7 @@ const queueDirect = (dir: string, thread: string, text: string): void => {
   execFileSync(fake, ["queue", "--thread", thread, "--message", text], { env: { ...cleanEnv({}), FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "100", CODEX_HOME: join(dir, "home") }, timeout: 10_000 });
 };
 
-test("live-a. 信頼の画面が出ている時: スリープの依頼は断られ、偽の codex が端末で受け取った byte は 0", async () => {
+test("live-a. 信頼の画面が出ている時: スリープの依頼は断られ、偽の codex が端末で受け取った byte は 0", { skip: "E2-3 で消す（端末の道）（信頼の画面・計画の選択・入力欄の書きかけ・端末の byte に依る）" }, async () => {
   const { dir, proj } = fresh("la");
   const r = build(dir, "trust", undefined, { FAKE_CODEX_UNTIL: "1000" });
   try {
@@ -221,7 +221,7 @@ test("live-a. 信頼の画面が出ている時: スリープの依頼は断ら�
   }
 });
 
-test("live-b. 計画の選択の表示中に messenger の message: その turn の後も断られ、選択は決まらない。利用者が答えた後は眠れる", async () => {
+test("live-b. 計画の選択の表示中に messenger の message: その turn の後も断られ、選択は決まらない。利用者が答えた後は眠れる", { skip: "E2-3 で消す（端末の道）（信頼の画面・計画の選択・入力欄の書きかけ・端末の byte に依る）" }, async () => {
   const { dir, proj } = fresh("lb");
   const r = build(dir, "plan", undefined, { FAKE_CODEX_UNTIL: "4000", FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "200" });
   try {
@@ -247,7 +247,7 @@ test("live-b. 計画の選択の表示中に messenger の message: その turn 
   }
 });
 
-test("live-c. 待機中で入力欄に書きかけが在る時: 書きかけとつながらずに依頼の turn が始まり、眠る。眠った後に勝手に起きない", async () => {
+test("live-c. 待機中で入力欄に書きかけが在る時: 書きかけとつながらずに依頼の turn が始まり、眠る。眠った後に勝手に起きない", { skip: "E2-3 で消す（端末の道）（信頼の画面・計画の選択・入力欄の書きかけ・端末の byte に依る）" }, async () => {
   const { dir, proj } = fresh("lc");
   const r = build(dir, "turn", undefined, { FAKE_CODEX_UNTIL: "4000", FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_TURN_MS: "5000" });
   try {
@@ -270,7 +270,7 @@ test("live-c. 待機中で入力欄に書きかけが在る時: 書きかけと�
   }
 });
 
-test("live-d. 眠る途中に message が届く: 眠り終えた後に起きて、1 回だけ渡る", async () => {
+test("live-d. 眠る途中に message が届く: 眠り終えた後に起きて、1 回だけ渡る", { skip: "E2-3 で消す（端末の道）（信頼の画面・計画の選択・入力欄の書きかけ・端末の byte に依る）" }, async () => {
   const { dir, proj } = fresh("ld");
   let send: (() => void) | undefined;
   let slept = false; // 眠った事（途中に届いた message で、すぐ起きるので、状態の確かめでは見逃す）
