@@ -9,7 +9,8 @@
 //   FAKE_FAIL_FILE の file が在れば、起動してすぐ code 3 で終わる（起動の失敗。B13 の起床の失敗）。
 //   FAKE_SLOW_MARK を含む発言は、応答（assistant・result）を FAKE_SLOW_MS（既定 300）遅らせる（turn の最中に道具を呼ぶ間を作る。B13）。
 import { createInterface } from "node:readline";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 if (process.env.FAKE_FAIL_FILE && existsSync(process.env.FAKE_FAIL_FILE)) process.exit(3);
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const argv = process.argv.slice(2);
@@ -44,7 +45,20 @@ const peerTurn = () => {
 };
 const rl = createInterface({ input: process.stdin });
 let ctxCalls = 0;
-rl.on("line", (l) => {
+// FAKE_RESESSION=1: 発言に session_resession が在れば、--mcp-config の bantou の MCP の道具を実際に呼ぶ（引継ぎは CLAUDE_CONFIG_DIR/fake-handoff.txt。E2-3g4b）
+const resession = async () => {
+  try {
+    const e = JSON.parse(argv[argv.indexOf("--mcp-config") + 1])?.mcpServers?.bantou;
+    const { callResession, expandHeaders } = await import("../helpers/fake-resession-call.mjs");
+    let handoff = "fake handoff";
+    try { handoff = readFileSync(join(process.env.CLAUDE_CONFIG_DIR ?? "", "fake-handoff.txt"), "utf8"); } catch {}
+    const r = await callResession(e.url, expandHeaders(e.headers), handoff);
+    return r.isError ? `resession error: ${r.text}` : "眠る";
+  } catch (err) {
+    return `resession exception: ${err instanceof Error ? err.message : String(err)}`;
+  }
+};
+rl.on("line", async (l) => {
   const v = JSON.parse(l);
   if (v.type === "control_request") {
     // FAKE_CONTROL_OUT があれば、受けた control の subtype と中身を 1 行ずつ足す
@@ -75,6 +89,11 @@ rl.on("line", (l) => {
     // B14: FAKE_USER_OUT があれば、受けた user の行をその file に足す
     if (process.env.FAKE_USER_OUT) appendFileSync(process.env.FAKE_USER_OUT, JSON.stringify(v) + "\n");
     const text = v.message?.content;
+    if (process.env.FAKE_RESESSION === "1" && typeof text === "string" && text.includes("session_resession")) {
+      const answer = await resession();
+      out({ type: "assistant", session_id: sid, message: { id: `m-${Date.now()}`, role: "assistant", content: [{ type: "text", text: answer }] } });
+      return out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: answer });
+    }
     if (text === "crash") return setTimeout(() => process.exit(3), 10);
     if (text === "ask") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu-ask" } });
     if (text === "/clear") {

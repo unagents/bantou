@@ -3,9 +3,6 @@
  * スリープ → 起こす・リセッション・眠ったままの再起動を本物の center の process で通す。共通の道具は helpers/smoke-center.ts。
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { spawn } from "node:child_process";
 import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
 
@@ -22,8 +19,10 @@ test("スリープ → 起こす・リセッション・眠ったまま再起動
     }
     await until("2 つが接続して待機", 40_000, async () => {
       const l = await rows(c);
-      return idle(l.find((r) => r.name === PORT_SESSIONS.claude)) && idle(l.find((r) => r.name === PORT_SESSIONS.codex)) && completes() >= 2;
+      return idle(l.find((r) => r.name === PORT_SESSIONS.claude)) && idle(l.find((r) => r.name === PORT_SESSIONS.codex));
     });
+    for (const n of Object.values(PORT_SESSIONS)) await gql(c, "mutation($s:String!,$t:String!){sendMessage(session:$s,text:$t){result}}", { s: n, t: "hello" }); // 最初の turn（知らせの道は最初の turn の後に通る）
+    await until("最初の turn の後に待機", 30_000, async () => (await rows(c)).filter((r) => idle(r)).length === 2);
     healthy(c, "起動");
     // 1. スリープ → 起こす
     for (const agent of ["claude", "codex"] as const) {
@@ -75,34 +74,27 @@ test("スリープ → 起こす・リセッション・眠ったまま再起動
   }
 }));
 
-test("スリープ: codex が前の知らせを処理している途中（作業中）に頼むと「作業中」で断られ、待機中になった後の依頼は 5 秒以内に眠る", { timeout: 85_000 }, (): Promise<void> => guard(async () => {
+test("スリープ: codex が作業中（turn を開けたまま）に頼むと「作業中」で断られ、待機中になった後の依頼は 5 秒以内に眠る", { timeout: 85_000 }, (): Promise<void> => guard(async () => {
   const memory = await newMemory();
   const port = await freePort();
   const c = await startWithMemory(port);
-  const gate = join(gateDir, "queue-gate-sleep-busy"); // 合図の file: この file が出来るまで、知らせの turn は終わらない
-  const qcfg = join(codexHome, "fake-queue-turn.json");
-  const original = readFileSync(qcfg, "utf8");
   const name = "sl-busy"; // 前の test が残した session（sl-codex など）と別の名前
   try {
-    const known = new Set(S.walk(codexHome)); // 前の test の記録を除く
-    const base = completes();
     await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: name, p: projDir(name), a: "codex" });
-    await until("codex が待機", 40_000, async () => idle(await rowOf(c, name)) && completes() >= base + 1);
-    const rollout = S.walk(codexHome).find((f) => f.endsWith(".jsonl") && !known.has(f));
-    // 前の知らせの turn を、合図が出るまで終わらない形で始める（codex queue = 実物と同じ口）
-    writeFileSync(qcfg, JSON.stringify({ ...JSON.parse(original), FAKE_CODEX_QUEUE_GATE: gate }));
-    const thread = /([0-9a-f-]{36})\.jsonl$/.exec(rollout!)![1]!;
-    const q = spawn(S.fakeCodex, ["queue", "--thread", thread, "--message", "[test] 前の知らせ"], { env: { PATH: process.env.PATH!, HOME: home, CODEX_HOME: codexHome }, stdio: "ignore" });
-    await new Promise((r) => q.once("exit", r));
+    await until("codex が待機", 40_000, async () => idle(await rowOf(c, name)));
+    await gql(c, "mutation($n:String!,$t:String!){sendMessage(session:$n,text:$t){result}}", { n: name, t: "hello" });
+    await until("最初の turn の後に待機", 20_000, async () => idle(await rowOf(c, name)));
+    // 会話の道: 発言 "hold" は turn を開けたまま（steer を待つ）。実物の「前の知らせの turn が終わらない」と同じ作業中を作る
+    await gql(c, "mutation($n:String!,$t:String!){sendMessage(session:$n,text:$t){result}}", { n: name, t: "hold" });
     await until("codex が作業中", 20_000, async () => /^working$/i.test((await rowOf(c, name))?.activity ?? "") || undefined);
-    // 作業中の依頼は、画面（GraphQL）でも道具（MCP）でも「作業中」の理由で、すぐ断られる
+    // 作業中の依頼は、すぐ「作業中」の理由で断られる
     const t0 = Date.now();
     await assert.rejects(sleepOf(c, name), /作業中/);
     assert.ok(Date.now() - t0 < 5_000, "断りは待たずに返る");
     assert.equal((await rowOf(c, name))?.sleeping, false, "眠っていない");
-    // 合図を外すと知らせの turn が終わり、待機中になる。その後の依頼は 5 秒以内に眠る
-    writeFileSync(gate, "");
-    await until("知らせの turn が終わって待機中", 20_000, async () => idle(await rowOf(c, name)));
+    // 次の発言（steer）で turn が終わり、待機中になる。その後の依頼は 5 秒以内に眠る
+    await gql(c, "mutation($n:String!,$t:String!){sendMessage(session:$n,text:$t){result}}", { n: name, t: "release" });
+    await until("turn が終わって待機中", 20_000, async () => idle(await rowOf(c, name)));
     S.setHandoff("HANDOFF-SLEEP-busy-codex-5");
     const t1 = Date.now();
     const r = await sleepOf(c, name);
@@ -115,8 +107,6 @@ test("スリープ: codex が前の知らせを処理している途中（作業
     assert.ok(memory.recorded().some((e) => e.kind === "handoff" && String(e.body).includes("HANDOFF-SLEEP-busy-codex-5")), "引継ぎが外部記憶に入る");
     healthy(c, "スリープ（作業中の断り）");
   } finally {
-    writeFileSync(qcfg, original);
-    rmSync(gate, { force: true });
     c.child.kill("SIGTERM");
     await Promise.race([c.exit, sleep(4000)]);
     await memory.close();

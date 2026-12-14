@@ -2,7 +2,8 @@
 //   "hold" = turn を開けたまま（steer・interrupt を待つ）、"ask" = 許可の request を出し、答えの decision を文で返す、"die" = 落ちる、
 //   "turn-fail" = turn/start を error で断る（turn は始まらない）。
 import { createInterface } from "node:readline";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 if (process.argv[2] !== "app-server") process.exit(2);
 let thread = null;
@@ -17,8 +18,29 @@ const done = (status) => {
   out({ method: "turn/completed", params: { threadId: thread, turn: { id: turn, status, error: null, items: [] } } });
   turn = null;
 };
+// FAKE_RESESSION=1: 発言に session_resession が在れば、`-c mcp_servers.bantou=…` の MCP の道具を実際に呼ぶ（引継ぎは CODEX_HOME/fake-handoff.txt。E2-3g4b）
+const resession = async () => {
+  try {
+    const argv = process.argv;
+    const str = '"((?:[^"\\\\]|\\\\.)*)"';
+    const v = argv.find((a, i) => argv[i - 1] === "-c" && a.startsWith("mcp_servers.bantou="));
+    const url = new RegExp(`url=${str}`).exec(v)[1];
+    const headers = {};
+    const bearer = new RegExp(`bearer_token_env_var=${str}`).exec(v)?.[1];
+    if (bearer) headers.authorization = `Bearer ${process.env[bearer]}`;
+    for (const m of (/env_http_headers=\{([^}]*)\}/.exec(v)?.[1] ?? "").matchAll(new RegExp(`${str}=${str}`, "g"))) headers[m[1]] = process.env[m[2]] ?? "";
+    for (const m of (/[^_]http_headers=\{([^}]*)\}/.exec(v)?.[1] ?? "").matchAll(new RegExp(`${str}=${str}`, "g"))) headers[m[1]] = m[2];
+    const { callResession } = await import("../helpers/fake-resession-call.mjs");
+    let handoff = "fake handoff";
+    try { handoff = readFileSync(join(process.env.CODEX_HOME ?? "", "fake-handoff.txt"), "utf8"); } catch {}
+    const r = await callResession(url, headers, handoff);
+    return r.isError ? `resession error: ${r.text}` : "眠る";
+  } catch (err) {
+    return `resession exception: ${err instanceof Error ? err.message : String(err)}`;
+  }
+};
 const rl = createInterface({ input: process.stdin });
-rl.on("line", (line) => {
+rl.on("line", async (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake/0.177.4" } });
   if (m.method === "initialized") return;
@@ -50,6 +72,13 @@ rl.on("line", (line) => {
         ? { threadId: thread, turnId: turn, itemId: "i1", questions: [{ id: "q1", header: "H", question: "どれ?", isOther: false, isSecret: false, options: null }], isBlocking: true, autoResolutionMs: null }
         : { threadId: thread, turnId: turn, itemId: "c1", command: "rm -rf x", cwd: "/w", reason: "消す" };
       return out({ id, method, params });
+    }
+    if (process.env.FAKE_RESESSION === "1" && text.includes("session_resession")) {
+      const t = turn;
+      const answer = await resession();
+      turn = t;
+      msg(answer);
+      return done("completed");
     }
     msg(`echo ${text}`);
     // FAKE_CODEX_USAGE=1: turn の終わりに使用量（thread/tokenUsage/updated）を出す（通しの test の「使用量が一覧に出る」用）

@@ -132,7 +132,7 @@ writeFileSync(claudeRec, "");
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       FAKE_ARGV_LOG: claudeRec,
       FAKE_CODEX_REC: codexRec,
-      FAKE_CLAUDE_LIVE: "1",
+      FAKE_RESESSION: "1",
       ...extraEnv,
       FAKE_CLAUDE_STDIN_LOG: join(work, "claude-stdin.hex"),
       FAKE_CODEX_USAGE: "1",
@@ -265,17 +265,9 @@ const argText = (argv: string[]): string => argv.join("\u0000");
   healthy(c, `wake ${name}`);
 }
 
-/** agent が自分で session_resession を呼ぶ（claude は端末の入力、codex は codex queue）。 */
-  async function askResession(c: Running, agent: "claude" | "codex", name: string): Promise<void> {
-  const text = "[test] 引継ぎを書き、道具 session_resession で渡す";
-  if (agent === "claude") {
-    await gql(c, "mutation($n:String!,$d:String!){terminalInput(session:$n,dataB64:$d)}", { n: name, d: Buffer.from(`\x1b[200~${text}\x1b[201~\r`).toString("base64") });
-  } else {
-    const f = rolloutOf()!;
-    const thread = /([0-9a-f-]{36})\.jsonl$/.exec(f)![1]!;
-    const q = spawn(fakeCodex, ["queue", "--thread", thread, "--message", text], { env: { PATH: process.env.PATH!, HOME: home, CODEX_HOME: codexHome }, stdio: "ignore" });
-    await new Promise((r) => q.once("exit", r));
-  }
+/** agent が自分で session_resession を呼ぶ（会話の道: sendMessage で依頼の発言を送る。偽の agent は FAKE_RESESSION で道具を呼ぶ）。 */
+  async function askResession(c: Running, _agent: "claude" | "codex", name: string): Promise<void> {
+  await gql(c, "mutation($n:String!,$t:String!){sendMessage(session:$n,text:$t){result}}", { n: name, t: "[test] 引継ぎを書き、道具 session_resession で渡す" });
 }
 
   return { gateDir, guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, codexLaunches, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
