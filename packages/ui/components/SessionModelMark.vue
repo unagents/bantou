@@ -3,10 +3,10 @@
 // W39: when the header is narrow the model name goes first, then the agent name is cut too (the title keeps the full text).
 // The agent's own pick (claude ⇄ codex) is a later step: this only shows what the session uses.
 import { computed } from "vue";
-import { agentName, modelLabel, sessionModelTip } from "../composables/agentView";
+import { agentDisplayName, modelLabel, sessionModelTip } from "../composables/agentView";
 import type { Session } from "../types";
 
-const props = defineProps<{ session: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string | null } }>();
+const props = defineProps<{ session: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentId?: string | null; agentName?: string | null } }>();
 const tip = computed(() => sessionModelTip(props.session));
 </script>
 
@@ -21,7 +21,7 @@ const tip = computed(() => sessionModelTip(props.session));
     :data-model="session.model ?? ''"
   >
     <UIcon name="i-lucide-cpu" class="size-3 shrink-0" aria-hidden="true" />
-    <span class="min-w-0 truncate" data-testid="session-model-agent">{{ session.agentName ?? agentName(session) }}</span>
+    <span class="min-w-0 truncate" data-testid="session-model-agent">{{ agentDisplayName(session) }}</span>
     <template v-if="session.model !== undefined">
       <span aria-hidden="true">·</span>
       <span class="min-w-0 shrink-[1000] truncate" data-testid="session-model-name">{{ modelLabel(session.model, session.effectiveModel) }}</span>

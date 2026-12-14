@@ -116,10 +116,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     effectiveModel: null,
     backgroundKnown: true,
     capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" },
-    agentId: null,
-    agentName: null,
     model: null,
     ...s,
+    // W58: like the real center, the kind's default agent has agentId / agentName = the kind's id ("claude" / "codex")
+    agentId: (s as { agentId?: string }).agentId ?? (s as { agent?: string }).agent ?? "claude",
+    agentName: (s as { agentName?: string }).agentName ?? (s as { agent?: string }).agent ?? "claude",
   });
   const tool = (name: string) => center.tools.get(name) as Record<string, unknown>[] | undefined;
   center.override = (_method, req, res) => {

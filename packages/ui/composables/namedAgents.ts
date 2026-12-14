@@ -1,4 +1,5 @@
 import type { NamedAgent, NamedAgentLogin } from "../api/center";
+import { namedAgentOf } from "./agentView";
 
 /** The kind as shown (Claude / Codex); an unknown kind as is. */
 export const agentKindLabel = (kind: string): string => (kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : kind);
@@ -27,4 +28,4 @@ export const namedAgentChoices = (list: NamedAgent[], available: (kind: string) 
 
 /** A session runs a named agent other than its kind's default (its name is shown). */
 export const namedAgentShown = (s: { agentId?: string; agentName?: string; agent?: string | null }): boolean =>
-  !!s.agentName && !!s.agentId && s.agentId !== (s.agent ?? "claude");
+  !!s.agentId && namedAgentOf(s) !== null;

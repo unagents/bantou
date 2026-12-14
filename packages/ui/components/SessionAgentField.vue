@@ -7,7 +7,7 @@ import { fetchAgents, type CenterAgent } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { namedAgentList, sessionAgentSet, type NamedAgent } from "../api/center";
 import { agentKindLabel, namedAgentChoices } from "../composables/namedAgents";
-import { agentMissing, agentOf } from "../composables/agentView";
+import { agentMissing, agentOf, namedAgentOf } from "../composables/agentView";
 import type { Session } from "../types";
 
 const props = defineProps<{ name: string; row?: Session; disabled?: boolean }>();
@@ -76,7 +76,8 @@ const currentLabel = computed(() => {
   const k = agentKindLabel(currentKind.value);
   const c = current.value;
   if (c) return c.isDefault ? `${k}（既定）` : `${c.name}（${k}）`;
-  return currentName.value ? `${currentName.value}（${k}）` : k;
+  const n = namedAgentOf({ agent: currentKind.value, agentId: currentId.value, agentName: currentName.value });
+  return n ? `${n}（${k}）` : k;
 });
 
 onMounted(() => {
@@ -109,7 +110,8 @@ async function save(acknowledged = false) {
     currentKind.value = r.agent;
     pick.value = r.agentId;
     repicked.value = true;
-    done.value = (wasRunning ? `agent を ${r.agentName} にして起こし直した` : `agent を ${r.agentName} にした（起こしていない）`) + (wasKindChange ? "。model の設定は既定に戻った" : "");
+    const shown = namedAgentOf(r) ?? agentKindLabel(r.agent);
+    done.value = (wasRunning ? `agent を ${shown} にして起こし直した` : `agent を ${shown} にした（起こしていない）`) + (wasKindChange ? "。model の設定は既定に戻った" : "");
     emit("updated");
   } catch (e) {
     error.value = isSchemaRejection(e) ? oldReason : plainRefusal(e instanceof Error ? e.message : String(e));

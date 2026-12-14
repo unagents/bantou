@@ -332,7 +332,9 @@ export class MockBantou {
       model: (e.model as string | null | undefined) ?? null,
       effectiveModel: (e.model as string | null | undefined) ?? ((e.agent ?? "claude") === "claude" ? this.centerCommonModel : null),
       // W44: the named agent of the session (absent = a center without named agents)
-      ...(e.agentId !== undefined ? { agentId: e.agentId as string, agentName: e.agentName as string } : {}),
+      // W58: like the real center, the kind's default agent has agentId / agentName = the kind's id ("claude" / "codex")
+      agentId: (e.agentId as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
+      agentName: (e.agentName as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
     };
   }
 

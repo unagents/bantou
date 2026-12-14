@@ -35,6 +35,23 @@ const capitalize = (id: string): string => id.charAt(0).toUpperCase() + id.slice
 /** The name to show for an agent: the center's label, else the id. */
 export const agentName = (s: Pick<Session, "agent" | "capabilities"> | undefined): string => s?.capabilities?.label ?? capitalize(agentOf(s));
 
+type AgentIdent = { agent?: string | null; agentId?: string | null; agentName?: string | null };
+
+/**
+ * W58: the name of the session's named agent, or null for the kind's default agent. The center returns `agentId` and
+ * `agentName` even for the default agent (both the kind's id, "claude" / "codex"): that one is shown by the kind's label.
+ * The one place that tells the two apart (the board, the headers, the titles, the session's settings).
+ */
+export function namedAgentOf(s: AgentIdent | undefined): string | null {
+  if (!s?.agentName) return null;
+  const kind = s.agent ?? DEFAULT_AGENT;
+  if (s.agentName === kind || (s.agentId != null && s.agentId === kind)) return null;
+  return s.agentName;
+}
+
+/** W58: the agent's name as shown: a named agent's name, else the kind's label ("Claude", "Codex"). */
+export const agentDisplayName = (s: (Pick<Session, "agent" | "capabilities"> & AgentIdent) | undefined): string => namedAgentOf(s) ?? agentName(s);
+
 /** The output style can be used unless the agent's capabilities say it cannot (unknown capabilities: usable). */
 export const supportsOutputStyle = (outputStyle: boolean | undefined): boolean => outputStyle !== false;
 
@@ -72,10 +89,11 @@ export const modelDefaultNote = (agent: string): string =>
   agent === DEFAULT_AGENT ? "未設定なら center 共通の model 設定、それも無ければ claude の既定" : `未設定なら ${agent} の既定`;
 
 /** W33: the full text of the agent + model mark (its title). `model` absent = an older center that does not tell the model. */
-export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string | null }): string {
+export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & AgentIdent): string {
   // R22: a named agent's name (in full: the mark may cut it), with the kind when it differs
   const kind = agentName(s);
-  const base = `エージェント: ${s.agentName && s.agentName.toLowerCase() !== kind.toLowerCase() ? `${s.agentName}（${kind}）` : kind}`;
+  const named = namedAgentOf(s);
+  const base = `エージェント: ${named && named.toLowerCase() !== kind.toLowerCase() ? `${named}（${kind}）` : kind}`;
   if (s.model === undefined) return base;
   if (s.model) return `${base} / model: ${s.model}`;
   const used = s.effectiveModel ? `（今使う model: ${s.effectiveModel}）` : "";
