@@ -155,10 +155,14 @@ type LoginPhase = "starting" | "waiting-browser" | "waiting-code" | "verifying" 
 
 | 種類 | 共通（既定の home への symlink） | agent ごと（置き場の中の実物） |
 |---|---|---|
-| claude | `skills/`・`commands/`・`agents/`・`plugins/`・`output-styles/`・`CLAUDE.md`・`projects/`・`todos/`・`settings.json` | `.claude.json`（信頼の確認・初回の状態。実測 7）、credential（file か keychain の項目）、その他 claude が作る物 |
-| codex（最初の版） | `prompts/`・`skills/`・`AGENTS.md`・`config.toml` | `auth.json`・`sessions/`・`state_*.sqlite`・`thread_history_*.sqlite`・`session_index.jsonl`・その他全部 |
+| claude | `skills/`・`commands/`・`agents/`・`plugins/`・`output-styles/`・`CLAUDE.md`・`projects/`・`todos/` | `settings.json`（agent ごと。M1・M2）、`.claude.json`（信頼の確認・初回の状態。実測 7）、credential（file か keychain の項目）、その他 claude が作る物 |
+| codex（最初の版） | `prompts/`・`skills/`・`AGENTS.md` | `config.toml`（agent ごと。M1・M2）、`auth.json`・`sessions/`・`state_*.sqlite`・`thread_history_*.sqlite`・`session_index.jsonl`・その他全部 |
 
-- **settings.json を共通にする**（決定）: 実測 6 で symlink 越しに読め、既定の側の mtime は変わらない。危険は TUI の初回の theme の選択が書く事（実測 5）だが、(1) login は TUI を使わない（4.2）、(2) session の起動は bantou が `--settings` を渡す。それでも session の TUI が置き場の settings.json に書くと既定の側に書かれる。これは「設定は共通」という意図に合うので許す。
+- **settings.json（claude）と config.toml（codex）は agent ごと**（決定。2026-12-14 に U7 の「共通」を取り消した）。理由: 認証の設定の素通りと、login 前の書き換えを防ぐ。既定の settings.json の env（ANTHROPIC_API_KEY・ANTHROPIC_BASE_URL 等）・apiKeyHelper・forceLoginMethod が symlink 越しに名前つきの agent に入ると login を分けた意味が無くなり `auth status` が偽の OK を返す。また login していない agent の TUI の初回の流れが置き場の settings.json を書くと、symlink 越しに既定の側が書き換わる。
+  - 結果: 利用者の既定の settings.json の中身（hook・許可・env）は名前つきの agent の session には効かない。効くのは bantou が起動の時に渡す `--settings`（今のまま）と、置き場の settings.json だけ。
+  - codex の config.toml を外す事で失う物: 既定の codex の model・provider・mcp_servers・承認の方針等の設定が名前つきの codex に引き継がれない（置き場の config.toml に別に書く）。
+  - 前の版が張った settings.json・config.toml の symlink は、起動のたびの linkSharedEntries で link だけを外す（先の実体は消さない。置き場に実体が在る時は触らない）。
+  - 既定の置き場（realpath）が置き場そのもの・その下・agent-homes の下に在る時（名前つきの session の中から center が起こされた等）は、共通物を張らずに log を出す（輪を作らない）。
 - **`.claude.json` は agent ごと**（決定）: 信頼の確認・初回の画面が agent ごとに 1 回出る（実測 7）。center は確認の画面に答えない決まりのまま。今の起動の確認の扱い（screen-block → inputLock の unlock → 画面に「確認の画面で止まっている」）にそのまま乗る（新しい作りは要らない）。
 - **projects/ を共通にする**: 会話の記録は既定の側に書かれる（実測 6、設計の意図どおり）。symlink の projects での resume と、会話の持ち主の確認の画面は**未確認**。抜け道の候補 `--allow-account-switch` は `--print` だけなので、TUI の session には使えない（会話の表示への作り替えの後に検討）。
 - **codex の会話は最初の版では agent ごと**（決定）: 実測 11 で、会話は sessions/ だけでなく sqlite（state_5.sqlite・thread_history_1.sqlite）と session_index.jsonl に分かれる。sessions/ だけを共通にすると resume が通らない疑いが強く、sqlite を共通にすると既定の codex と同時に書いて壊す恐れが在る。よって codex は会話を共通にせず、同じ種類の入れ替え（codex → 名前つきの codex）は「新しい会話で始める」（引継ぎの file で文脈を渡す）。共通にする案は別の change（sqlite の同時の書きを codex が許すかの確認が先）。
@@ -410,8 +414,8 @@ L0・L1 は他と独立に先に出せる（今の利用者の再 login を直�
 - **U6（2026-12-14 追加）codex の会話を名前つきの agent と既定で共通にするか**
   - A（推奨）: 最初の版は共通にしない。codex の agent を替えると新しい会話になり、文脈は引継ぎの file で渡る。— 壊れる恐れが無い。
   - B: sessions/ と sqlite 等を共通にする。— 続きから話せるが、resume が通るか未確認で、同時に書いて記録を壊す恐れ。
-- **U7（2026-12-14 追加）claude の settings.json を共通にするか**
-  - A（推奨）: 共通（symlink）。設定・hook・許可が全 agent で同じになる。— 名前つきの agent の session の画面で設定を変えると、既定の claude にも効く。
+- **U7（2026-12-14 追加）claude の settings.json を共通にするか** → **B に決定**（2026-12-14、R27 の M1・M2 を受けて A を取り消し。codex の config.toml も同じく agent ごと。4.4）
+  - A: 共通（symlink）。設定・hook・許可が全 agent で同じになる。— 名前つきの agent の session の画面で設定を変えると、既定の claude にも効く。
   - B: agent ごと（初めは空）。— 名前つきの agent では既定の設定（hook・許可）が効かず、bantou が --settings で渡す物だけになる。
 - **U8（2026-12-14 追加）一覧に account の名前（email）を出すか**
   - A（推奨）: 出さない（「ログイン済み」だけ）。— bantou が認証に付随する値を持たない。どの account か分からないので、名前で区別して使う。

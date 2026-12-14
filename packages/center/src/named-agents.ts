@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
 import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/codex/path.js";
 
 export type AgentKind = "claude" | "codex";
@@ -250,9 +250,25 @@ export interface NamedAgentStoreOpts {
 
 /** 置き場に既定の置き場への symlink を張る共通物（設計 L5。決まった名前だけ）。 */
 export const SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]>> = {
-  claude: ["skills", "commands", "agents", "plugins", "output-styles", "CLAUDE.md", "projects", "todos", "settings.json"],
-  codex: ["prompts", "skills", "AGENTS.md", "config.toml"],
+  claude: ["skills", "commands", "agents", "plugins", "output-styles", "CLAUDE.md", "projects", "todos"],
+  codex: ["prompts", "skills", "AGENTS.md"],
 };
+
+/**
+ * 前の版が共通物として張っていた物（M1・M2: settings.json・config.toml は agent ごとにした）。
+ * 置き場に在るのが symlink の時だけ link を外す（先の実体は消さない。置き場の実体には触らない）。
+ */
+export const FORMER_SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]>> = {
+  claude: ["settings.json"],
+  codex: ["config.toml"],
+};
+
+/** 名前つきの agent の数の上限（M3）。 */
+export const MAX_NAMED_AGENTS = 50;
+export const TOO_MANY_AGENTS_REFUSAL = `名前つきの agent は ${MAX_NAMED_AGENTS} 個までしか作れない。使わない agent を外してから作る`;
+
+/** 名前つきの agent の id の形（置き場の操作をしてよい id）。 */
+export const AGENT_ID_RE = /^a-[0-9a-z]+$/;
 
 /** 既定の置き場（center の env から。今の起動と同じ決め方）。 */
 export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.env): string {
@@ -268,6 +284,24 @@ export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.
  */
 export function linkSharedEntries(kind: AgentKind, home: string, defaultHome: string, log: (m: string) => void = () => undefined): void {
   if (!defaultHome || defaultHome === home) return;
+  // 前の版の link を外す（M1・M2）。symlink の時だけ
+  for (const name of FORMER_SHARED_ENTRIES[kind]) {
+    const at = join(home, name);
+    try {
+      if (lstatSync(at).isSymbolicLink()) unlinkSync(at);
+    } catch { /* 無い・外せない時は何もしない */ }
+  }
+  // 輪の検査（L5）: 既定の置き場が置き場そのもの・置き場の下・agent-homes の下に在る時は張らない
+  let realDefault: string;
+  let realHome: string;
+  try { realDefault = realpathSync(defaultHome); } catch { return; }
+  try { realHome = realpathSync(home); } catch { realHome = home; }
+  const realRoot = dirname(realHome);
+  const underRoot = basename(realRoot) === "agent-homes" && (realDefault === realRoot || realDefault.startsWith(realRoot + sep));
+  if (realDefault === realHome || realDefault.startsWith(realHome + sep) || underRoot) {
+    log(`既定の置き場 ${defaultHome} が名前つきの agent の置き場の下に在るので共通物の symlink を張らない`);
+    return;
+  }
   for (const name of SHARED_ENTRIES[kind]) {
     const target = join(defaultHome, name);
     if (!existsSync(target)) continue;
@@ -377,11 +411,14 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const kind = input.kind;
       const bad = validateName(input.name);
       if (bad) throw new NamedAgentError(bad);
-      if (all(await load()).some((a) => a.name === input.name)) throw new NamedAgentError(`名前「${input.name}」は使われている`);
+      const pre = await load();
+      if (pre.agents.length >= MAX_NAMED_AGENTS) throw new NamedAgentError(TOO_MANY_AGENTS_REFUSAL);
+      if (all(pre).some((a) => a.name === input.name)) throw new NamedAgentError(`名前「${input.name}」は使われている`);
       // 検査（--version）は列の外で先に済ませ、列の中で読み直して重複を確かめてから書く。保存するのは利用者が入れた path
       const p = input.path ? await checkPath(kind, input.path) : undefined;
       return serial(async () => {
       const f = await load();
+      if (f.agents.length >= MAX_NAMED_AGENTS) throw new NamedAgentError(TOO_MANY_AGENTS_REFUSAL);
       if (all(f).some((a) => a.name === input.name)) throw new NamedAgentError(`名前「${input.name}」は使われている`);
       let id = newId();
       while (all(f).some((a) => a.id === id)) id = newId();
@@ -429,6 +466,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         const rec = f.agents[i]!;
         f.agents.splice(i, 1);
         await save(f);
+        // id の形が合わない記録（L4）は、記録だけ外して置き場の logout・rm を流さない
+        if (!AGENT_ID_RE.test(id)) { log(`agent の id が不正（${id}）なので置き場の logout と削除をしない`); return true; }
         const home = join(opts.dir, "agent-homes", id);
         // 置き場の env で logout（L7。置き場が在る時だけ。失敗しても外す）
         if (opts.beforeRemoveHome && existsSync(home)) await opts.beforeRemoveHome(rec, home).catch(() => undefined);
@@ -439,7 +478,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     },
     async ensureHome(id) {
       if (DEFAULT_AGENT_IDS.includes(id)) return null;
-      if (!/^a-[0-9a-z]+$/.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
+      if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
       const root = join(opts.dir, "agent-homes");
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
@@ -469,7 +508,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       // 既定の agent は今の起動のまま（1 byte も変えない）。defaults の path の上書きは次の段で扱う
       if (DEFAULT_AGENT_IDS.includes(id)) return null;
       const missing = { error: `agent「${id}」が見つからない。session の設定で agent を選び直す` };
-      if (!/^a-[0-9a-z]+$/.test(id)) return missing;
+      if (!AGENT_ID_RE.test(id)) return missing;
       let a: NamedAgentRecord | undefined;
       try { a = loadStrictSync().agents.find((x) => x.id === id); } catch (e) { return { error: `${(e as Error).message}。session の設定で agent を選び直す` }; }
       if (!a) return missing;

@@ -35,7 +35,7 @@ test("claude: 既定の側に在る物だけ張り、無い物は張らない。
   const a = await s.create({ name: "c1", kind: "claude" });
   const h = (await s.ensureHome(a.id))!;
   assert.equal(await readlink(join(h, "skills")), join(defClaude, "skills"));
-  assert.equal(await readlink(join(h, "settings.json")), join(defClaude, "settings.json"));
+  assert.equal(existsSync(join(h, "settings.json")), false); // M1・M2: settings.json は agent ごと
   assert.equal(existsSync(join(h, "commands")), false);
   assert.equal(existsSync(join(h, "projects")), false);
   assert.equal(existsSync(join(h, ".claude.json")), false);
@@ -77,8 +77,9 @@ test("置き場に実体が在れば消さず上書きせず log に 1 行。正
   assert.equal(existsSync(join(dir, "elsewhere")), true);
 });
 
-test("codex: prompts・skills・AGENTS.md・config.toml だけ。sessions・sqlite・auth.json は張らない", async () => {
-  assert.deepEqual([...SHARED_ENTRIES.codex], ["prompts", "skills", "AGENTS.md", "config.toml"]);
+test("codex: prompts・skills・AGENTS.md だけ。config.toml・sessions・sqlite・auth.json は張らない", async () => {
+  assert.deepEqual([...SHARED_ENTRIES.codex], ["prompts", "skills", "AGENTS.md"]);
+  assert.equal(SHARED_ENTRIES.claude.includes("settings.json"), false);
   for (const n of ["prompts", "skills", "sessions"]) await mkdir(join(defCodex, n));
   for (const n of ["AGENTS.md", "config.toml", "auth.json", "state_5.sqlite", "session_index.jsonl"]) await writeFile(join(defCodex, n), "x");
   const s = store();
@@ -86,8 +87,8 @@ test("codex: prompts・skills・AGENTS.md・config.toml だけ。sessions・sqli
   const r = s.launchFor(a.id);
   assert.ok(r && !("error" in r));
   const h = r.env.CODEX_HOME!;
-  for (const n of ["prompts", "skills", "AGENTS.md", "config.toml"]) assert.equal(await readlink(join(h, n)), join(defCodex, n));
-  for (const n of ["sessions", "auth.json", "state_5.sqlite", "session_index.jsonl"]) assert.equal(existsSync(join(h, n)), false);
+  for (const n of ["prompts", "skills", "AGENTS.md"]) assert.equal(await readlink(join(h, n)), join(defCodex, n));
+  for (const n of ["config.toml", "sessions", "auth.json", "state_5.sqlite", "session_index.jsonl"]) assert.equal(existsSync(join(h, n)), false);
 });
 
 test("外す時は symlink だけ消え、既定の側の実体は無傷", async () => {
@@ -172,4 +173,58 @@ test("既定の agent には logout を流さない", async () => {
   assert.equal(await mgr.logoutForRemoval({ id: "a-z1", name: "z", kind: "claude", createdAt: "" }, ""), null);
   assert.equal(existsSync(out), false);
   await assert.rejects(store().remove("claude"));
+});
+
+test("M1・M2: 前の版が張った settings.json・config.toml の link は外れ、既定の側の実体は無傷。置き場の実体は触らない", async () => {
+  await writeFile(join(defClaude, "settings.json"), "{\"a\":1}");
+  await writeFile(join(defCodex, "config.toml"), "x=1");
+  await mkdir(join(defClaude, "skills"));
+  const s = store();
+  const c = await s.create({ name: "c1", kind: "claude" });
+  const x = await s.create({ name: "x1", kind: "codex" });
+  const hc = (await s.ensureHome(c.id))!;
+  const hx = (await s.ensureHome(x.id))!;
+  await symlink(join(defClaude, "settings.json"), join(hc, "settings.json"));
+  await symlink(join(defCodex, "config.toml"), join(hx, "config.toml"));
+  s.launchFor(c.id);
+  s.launchFor(x.id);
+  assert.equal(existsSync(join(hc, "settings.json")), false);
+  assert.equal(existsSync(join(hx, "config.toml")), false);
+  assert.equal(await readFile(join(defClaude, "settings.json"), "utf8"), "{\"a\":1}");
+  assert.equal(await readFile(join(defCodex, "config.toml"), "utf8"), "x=1");
+  assert.equal(await readlink(join(hc, "skills")), join(defClaude, "skills"));
+  // 置き場の実体は触らない
+  await writeFile(join(hc, "settings.json"), "{\"own\":1}");
+  s.launchFor(c.id);
+  assert.equal(await readFile(join(hc, "settings.json"), "utf8"), "{\"own\":1}");
+});
+
+test("L5: 既定の置き場が agent-homes の下に在る時は張らずに log", async () => {
+  const logs: string[] = [];
+  const homes = join(dir, "state", "agent-homes");
+  const inner = join(homes, "a-other");
+  await mkdir(join(inner, "skills"), { recursive: true });
+  const s = createNamedAgentStore({ dir: join(dir, "state"), defaultHomes: { claude: inner, codex: defCodex }, newId: () => "a-t1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "9.9.9" }), log: (m) => logs.push(m) });
+  const a = await s.create({ name: "c1", kind: "claude" });
+  const h = (await s.ensureHome(a.id))!;
+  assert.equal(existsSync(join(h, "skills")), false);
+  assert.ok(logs.some((m) => m.includes("置き場の下に在る")));
+});
+
+test("L4: id の形が合わない記録は、記録だけ外し置き場の外に何も起きない", async () => {
+  const st = join(dir, "state");
+  await mkdir(st, { recursive: true });
+  const victim = join(dir, "victim");
+  await mkdir(victim);
+  await writeFile(join(victim, "keep"), "k");
+  await writeFile(join(st, "agents.json"), JSON.stringify({ version: 1, agents: [{ id: "../../victim", name: "bad", kind: "claude", createdAt: "" }] }));
+  let logoutCalled = false;
+  const logs: string[] = [];
+  const s = store({ beforeRemoveHome: async () => { logoutCalled = true; }, log: (m) => logs.push(m) });
+  assert.ok((await s.list()).some((a) => a.id === "../../victim"));
+  assert.equal(await s.remove("../../victim"), true);
+  assert.equal(logoutCalled, false);
+  assert.equal(await readFile(join(victim, "keep"), "utf8"), "k");
+  assert.ok(logs.some((m) => m.includes("id が不正")));
+  assert.equal((await s.list()).some((a) => a.id === "../../victim"), false);
 });
