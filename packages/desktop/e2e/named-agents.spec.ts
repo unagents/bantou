@@ -16,7 +16,7 @@ const mock = <T>(page: Page, fn: (m: M, a: T) => void, arg?: T) =>
   page.evaluate(([f, a]) => (new Function("m", "a", `(${f})(m, a)`) as (m: unknown, a: unknown) => void)((window as unknown as { __BANTOU_MOCK__: unknown }).__BANTOU_MOCK__, a), [fn.toString(), arg] as const);
 const read = <K extends keyof M>(page: Page, k: K) => page.evaluate((key) => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__[key], k) as Promise<M[K]>;
 
-const base = { path: null, version: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
 const AGENTS = [
   { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true, version: "2.0.0" },
   { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },

@@ -19,7 +19,7 @@ const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: 
     [fn.toString(), arg] as [string, A | undefined],
   ) as Promise<T>;
 
-const base = { path: null, version: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
 const AGENTS = [
   { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },
   { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },

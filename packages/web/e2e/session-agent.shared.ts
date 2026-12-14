@@ -3,7 +3,7 @@ import { test, expect } from "./fixtures";
 import type { Stack } from "./stack";
 
 // W44: the session's agent in its settings dialog (setSessionAgent), the same checks as the desktop's e2e/session-agent.spec.ts.
-const base = { path: null, version: null, versionReason: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
 const AGENTS = [
   { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },
   { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },
