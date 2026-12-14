@@ -1,5 +1,6 @@
 // 偽の `codex app-server`（X3 の supervisor の test 用）。turn の振る舞いは発言の文で変える:
-//   "hold" = turn を開けたまま（steer・interrupt を待つ）、"ask" = 許可の request を出し、答えの decision を文で返す、"die" = 落ちる。
+//   "hold" = turn を開けたまま（steer・interrupt を待つ）、"ask" = 許可の request を出し、答えの decision を文で返す、"die" = 落ちる、
+//   "turn-fail" = turn/start を error で断る（turn は始まらない）。
 import { createInterface } from "node:readline";
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 if (process.argv[2] !== "app-server") process.exit(2);
@@ -31,6 +32,7 @@ rl.on("line", (line) => {
     return msg(`resumed ${thread}`);
   }
   if (m.method === "turn/start") {
+    if (m.params.input[0].text === "turn-fail") return out({ id: m.id, error: { code: -32000, message: "turn refused" } });
     turn = `tu-${++seq}`;
     const text = m.params.input[0].text;
     out({ id: m.id, result: { turn: { id: turn, status: "inProgress" } } });

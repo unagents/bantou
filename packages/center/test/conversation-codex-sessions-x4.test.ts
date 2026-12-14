@@ -61,7 +61,7 @@ function fakeTui() {
 }
 
 let n = 0;
-function rig() {
+function rig(extra: Record<string, unknown> = {}) {
   const dir = join(ROOT, `r${++n}`);
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
   const tui = fakeTui();
@@ -76,6 +76,7 @@ function rig() {
     waitMs: 0,
     namedAgentInfo: (id: string) => (id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null),
     conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE], codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX] },
+    ...extra,
   } as Parameters<typeof createSessionManager>[0]);
   cleanups.push(async () => {
     for (const s of mgr.list()) await mgr.stop(s.name).catch(() => {});
@@ -201,4 +202,21 @@ test("X4 関門: codex は CODEX_HOME の config.toml の projects の信頼を�
   // 2 回目は center の記録で信頼済み
   await runLaunchGate({ agent: "codex", configDir: home, cwd: "/srv/other", agentTrusts: (d) => codexTrusts(t, d), checkOwner: false, store, broker });
   assert.equal(asked.length, 1);
+});
+
+test("R35 M3 codex の最初の発言は turn/start の結果で確定する: 失敗したら onFirstMessage(false)（引継ぎが残る）、成功したら released", async () => {
+  const calls: string[] = [];
+  const startup = { begin: (n: string) => void calls.push(`begin:${n}`), abort: (n: string) => void calls.push(`abort:${n}`), release: (n: string) => void calls.push(`release:${n}`), onUnlocked: () => {}, finish: () => {}, pending: () => false };
+  const r = rig({ startup });
+  await r.mgr.create({ name: "cf1", agent: "codex" });
+  await until(() => r.sup("cf1")?.state === "ready");
+  await r.mgr.restartFresh("cf1", { prompt: "turn-fail", settle: () => {} });
+  await until(() => r.events("cf1").some((e) => (e as { code?: string }).code === "turn_start_failed"));
+  await until(() => calls.includes("abort:cf1"));
+  assert.ok(!calls.includes("release:cf1"), "turn/start が失敗したのに「渡った」としない");
+  calls.length = 0;
+  await r.mgr.restartFresh("cf1", { prompt: "ok", settle: () => {} });
+  await until(() => calls.includes("release:cf1"));
+  assert.ok(!calls.includes("abort:cf1"));
+  await r.mgr.delete("cf1");
 });

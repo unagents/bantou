@@ -2098,7 +2098,8 @@ function codexThreadOf(args: readonly string[] | undefined, rec: Pick<SavedSessi
 /**
  * X4: codex の会話の supervisor を claude の supervisor の口（ConversationSupervisor）に合わせる。
  * capabilities は無い（null）。inputLocked は最初の turn が始まるまで（firstMessage が無ければ ready まで。止まった・落ちたら解く）。
- * onFirstMessage は最初の turn の始まり（busy）で送った、その前に止まった・落ちたら送れなかったとする。
+ * onFirstMessage は最初の turn/start の結果で決める（成功 = 送った、失敗 = 送れなかった）。結果の前に止まった・落ちたら送れなかったとする。
+ * busy は turn/start の結果より前に立つので、busy では決めない（R35 M3。失敗した時に引継ぎが「渡った」扱いで失われる）。
  */
 function codexConversation(o: CodexConversationSupervisorOptions, onFirstMessage?: (sent: boolean) => void): ConversationSupervisor {
   let inputLocked = true;
@@ -2107,11 +2108,18 @@ function codexConversation(o: CodexConversationSupervisorOptions, onFirstMessage
     ...o,
     onStateChange: (state, prev) => {
       if (state === "busy" || (state === "ready" && o.firstMessage === undefined) || state === "stopped" || state === "failed") inputLocked = false;
-      if (!firstDone && (state === "busy" || state === "stopped" || state === "failed")) {
+      if (!firstDone && (state === "stopped" || state === "failed")) {
         firstDone = true;
-        onFirstMessage?.(state === "busy");
+        onFirstMessage?.(false);
       }
       o.onStateChange?.(state, prev);
+    },
+    onTurnStart: (ok) => {
+      if (!firstDone) {
+        firstDone = true;
+        onFirstMessage?.(ok);
+      }
+      o.onTurnStart?.(ok);
     },
   });
   return {

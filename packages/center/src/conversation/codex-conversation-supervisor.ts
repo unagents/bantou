@@ -73,6 +73,8 @@ export interface CodexConversationSupervisorOptions {
   askBroker?: AskBroker;
   preflight?: (signal: AbortSignal) => Promise<{ ok: true } | { ok: false; reason: string }>;
   onStateChange?: (state: SupervisorState, prev: SupervisorState) => void;
+  /** turn/start の結果（ok = codex が turn を受けた）。発言が渡ったかの確定に使う（R35 M3。busy は結果より前に立つ） */
+  onTurnStart?: (ok: boolean) => void;
   onSessionId?: (id: string, prev: string | null) => void;
   onRestart?: (info: { attempt: number; sessionId: string | null }) => void;
   initializeTimeoutMs?: number;
@@ -298,6 +300,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
         })
         .then((r) => {
           if (driver !== d) return;
+          o.onTurnStart?.(r.ok);
           if (r.ok) {
             if (typeof r.result.turn?.id === "string" && state === "busy") turnId ??= r.result.turn.id;
           } else {
