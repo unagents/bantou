@@ -56,6 +56,12 @@ export interface AskBroker {
   cancelAll(by?: ClientRef): void;
   pending(): PendingAsk[];
   bindSessionId(get: () => string): void;
+  /**
+   * center の関門の問い（B21: 作業フォルダの信頼・会話の持ち主）。process を起こす前に出す。
+   * 形は permission の ask（toolName は `center:*`）で、答えは allow / deny。最初の 1 つで確定。
+   * 返り値: allow / deny / cancelled（cancelAll・signal の abort）。
+   */
+  requestGate(g: { askId: string; toolName: string; input: unknown; description?: string; signal?: AbortSignal }): Promise<"allow" | "deny" | "cancelled">;
 }
 
 const CLAUDE: ClientRef = { kind: "claude" };
@@ -127,8 +133,22 @@ export function createAskBroker(o: AskBrokerOptions): AskBroker {
     });
   };
 
+  const requestGate: AskBroker["requestGate"] = async (g) => {
+    const signal = g.signal ?? new AbortController().signal;
+    const r = await onCanUseTool({
+      requestId: g.askId,
+      subtype: "can_use_tool",
+      request: { subtype: "can_use_tool", tool_name: g.toolName, input: g.input, ...(g.description ? { description: g.description } : {}) },
+      signal,
+    });
+    if (!r.ok) return "cancelled";
+    const behavior = (r.response as { behavior?: unknown } | undefined)?.behavior;
+    return behavior === "allow" ? "allow" : behavior === "deny" ? "deny" : "cancelled";
+  };
+
   return {
     onCanUseTool,
+    requestGate,
     answer(askId, reply, by) {
       const w = waiting.get(askId);
       if (!w) {

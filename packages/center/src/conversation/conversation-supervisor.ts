@@ -18,7 +18,7 @@ import type { ProcessGuard, GuardClaim } from "./process-guard.js";
 import type { ClassifiedStreamLine, ClientRef, ConversationEventBody } from "./types.js";
 
 export type SupervisorState = "starting" | "ready" | "busy" | "stopped" | "failed";
-export type SupervisorStartResult = { ok: true } | { ok: false; reason: "running" | "locked" | "spawn" | "initialize" | "state"; message?: string };
+export type SupervisorStartResult = { ok: true } | { ok: false; reason: "running" | "locked" | "spawn" | "initialize" | "state" | "gate"; message?: string };
 
 export interface ConversationSupervisorOptions {
   /** bantou の session 名（guard・hub の key） */
@@ -40,6 +40,11 @@ export interface ConversationSupervisorOptions {
   onCanUseTool?: IncomingControlHandler;
   /** B7 の AskBroker を繋ぐ口（onCanUseTool が無い時に使い、session_id を渡し、終了・停止で待ちを解く） */
   askBroker?: AskBroker;
+  /**
+   * 起こす前の関門（B21。launch-gate の runLaunchGate を繋ぐ）。ok でなければ process を起こさず stopped で終える。
+   * 起こし直し（予期しない終了）では呼ばない。signal は stop() で abort する。
+   */
+  preflight?: (signal: AbortSignal) => Promise<{ ok: true } | { ok: false; reason: string }>;
   onStateChange?: (state: SupervisorState, prev: SupervisorState) => void;
   /** claude の session_id が替わった（/clear 等）。prev は前の id（最初は null）。 */
   onSessionId?: (id: string, prev: string | null) => void;
@@ -86,6 +91,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   let restarts = 0;
   /** center の send で無く始まった turn の最中（B22） */
   let selfTurn = false;
+  const gateAbort = new AbortController();
   o.askBroker?.bindSessionId(() => sessionId ?? "");
   const canUseTool = o.onCanUseTool ?? o.askBroker?.onCanUseTool;
 
@@ -233,6 +239,18 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       }
       claim = c;
       o.budget.setState(o.session, "running");
+      if (o.preflight) {
+        const g = await o.preflight(gateAbort.signal);
+        if (stopping) return { ok: false, reason: "state" };
+        if (!g.ok) {
+          log(`conversation-supervisor: 関門で止めた (${o.session}) ${g.reason}`);
+          claim?.release();
+          claim = null;
+          o.budget.setState(o.session, "stopped");
+          setState("stopped");
+          return { ok: false, reason: "gate", message: g.reason };
+        }
+      }
       const r = await launch(o.resumeSessionId ?? null);
       if (stopping) return { ok: false, reason: "state" };
       if (!r.ok) {
@@ -252,6 +270,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     async stop() {
       if (stopping) return;
       stopping = true;
+      gateAbort.abort();
       const d = driver;
       channel?.close("stopped");
       o.askBroker?.cancelAll();
