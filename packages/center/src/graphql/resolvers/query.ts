@@ -13,8 +13,8 @@ import { describeSystemInstructions } from "../../system-instructions.js";
  * 決定 6: launcher 鍵で守っていた項目（memory / mcpServers など）も絞らずに返す（`withoutLauncherKeys` を通さない）。
  */
 /** NamedAgent の GraphQL の形（login は S3 まで UNKNOWN、版は検査の時だけ）。 */
-export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null } = { version: null, versionReason: null }) {
-  return { id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, login: "UNKNOWN", sessions, sessionCount: sessions.length };
+export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null; warning?: string | null } = { version: null, versionReason: null }) {
+  return { id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null, login: "UNKNOWN", sessions, sessionCount: sessions.length };
 }
 
 type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlContext) => unknown;

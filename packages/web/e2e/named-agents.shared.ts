@@ -3,7 +3,7 @@ import { test, expect } from "./fixtures";
 import type { Stack } from "./stack";
 
 // W43: named agents on the web (the same checks as the desktop's e2e/named-agents.spec.ts), at PC and phone width.
-const base = { path: null, version: null, versionReason: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
 const AGENTS = [
   { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true, version: "2.0.0" },
   { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true, versionReason: "版を読めない" },
@@ -63,6 +63,24 @@ export function namedAgentsTests() {
     const work = sec.getByTestId("named-agent-row-work");
     await expect(work.getByTestId("named-agent-row-path")).toHaveText("/opt/claude · 2.1.0");
     await expect(work.getByTestId("named-agent-row-sessions")).toHaveText("session 1");
+  });
+
+  test("named agents: a warning (group write) shows apart from refusals, in the list and the check", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    stack.setNamedAgents([...AGENTS, { ...base, id: "a3", name: "gw", kind: "claude", isDefault: false, path: "/opt/groupw/claude", version: "2.1.0", warning: "path の親の dir に group の書き込み権が在る" }]);
+    await page.goto("/");
+    await page.getByTestId("open-center").click();
+    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+    const sec = page.getByTestId("named-agents");
+    await expect(sec.getByTestId("named-agent-row-gw").getByTestId("named-agent-row-warning")).toHaveText("注意: path の親の dir に group の書き込み権が在る");
+    await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-warning")).toHaveCount(0);
+    await sec.getByTestId("named-agent-add").click();
+    await sec.getByTestId("named-agent-path").fill("/x/groupw/claude");
+    await sec.getByTestId("named-agent-check").click();
+    await expect(sec.getByTestId("named-agent-check-result")).toContainText("9.9.9");
+    await expect(sec.getByTestId("named-agent-check-result")).toHaveClass(/text-cork-muted/);
+    await expect(sec.getByTestId("named-agent-check-warning")).toHaveText("注意: path の親の dir に group の書き込み権が在る");
+    await expect(sec.getByTestId("named-agent-check-warning")).toHaveClass(/text-cork-warning-text/);
   });
 
   test("named agents: add (name → kind → path → check → save) and the center's refusals", async ({ page, stack }) => {

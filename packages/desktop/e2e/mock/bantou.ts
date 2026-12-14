@@ -604,12 +604,12 @@ export class MockBantou {
     };
     if (op === "CheckAgentExecutable") {
       const ok = !String(v.path).includes("missing");
-      return { checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない" } };
+      return { checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない", warning: ok && String(v.path).includes("groupw") ? "path の親の dir に group の書き込み権が在る" : null } };
     }
     if (op === "CreateNamedAgent") {
       if (list.some((a) => a.name === v.name)) fail(`名前が重複しています: ${v.name}`);
       if (String(v.path ?? "").includes("missing")) fail("path の検査に失敗: 実行 file が見つからない");
-      const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+      const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
       list.push(a);
       return { createNamedAgent: structuredClone(a) };
     }
@@ -624,6 +624,7 @@ export class MockBantou {
     if (v.clearPath) a.path = null;
     else if (v.path) a.path = v.path;
     if (!("versionReason" in a)) a.versionReason = null;
+    if (!("warning" in a)) a.warning = null;
     return { updateNamedAgent: structuredClone(a) };
   }
 

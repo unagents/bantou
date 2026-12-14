@@ -115,7 +115,7 @@ export function checkExecutableQuick(p: string): { ok: true; resolvedPath: strin
 }
 
 export type ExecutableCheck =
-  | { ok: true; kind: AgentKind; resolvedPath: string; version: string }
+  | { ok: true; kind: AgentKind; resolvedPath: string; version: string; warning?: string | null }
   | { ok: false; reason: string };
 
 export interface CheckDeps {
@@ -125,7 +125,7 @@ export interface CheckDeps {
   /** shell を通さずに `<path> --version` を走らせ、stdout を返す。 */
   runVersion(p: string): Promise<string>;
   /** 持ち主と書き込み権の検査（無ければ検査しない。既定では ownershipProblemFor。input は入れた path）。 */
-  ownership?(resolved: string, input?: string): string | null;
+  ownership?(resolved: string, input?: string): string | null | { reason: string | null; warning: string | null };
   /** claude の最小の版（無ければ検査しない）。今の center には claude の最小の版の定数が無いので、既定（defaultCheckDeps）では検査しない。 */
   claudeMinVersion?: string;
 }
@@ -134,7 +134,7 @@ export const defaultCheckDeps = (): CheckDeps => ({
   realpath: (p) => realpath(p),
   isFile: async (p) => (await stat(p)).isFile(),
   isExecutable: async (p) => { try { await access(p, fsc.X_OK); return true; } catch { return false; } },
-  ownership: (p, input) => ownershipProblemFor(input ?? p, p).reason,
+  ownership: (p, input) => ownershipProblemFor(input ?? p, p),
   runVersion: (p) => runVersionLimited(p),
 });
 
@@ -214,7 +214,9 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
   try { resolved = await deps.realpath(p); } catch { return { ok: false, reason: "path の file が無い" }; }
   try { if (!(await deps.isFile(resolved))) return { ok: false, reason: "path が通常の file ではない" }; } catch { return { ok: false, reason: "path の file が無い" }; }
   if (!(await deps.isExecutable(resolved))) return { ok: false, reason: "path の file に実行権が無い" };
-  const own = deps.ownership?.(resolved, p) ?? null;
+  const ownR = deps.ownership?.(resolved, p) ?? null;
+  const own = typeof ownR === "object" && ownR !== null ? ownR.reason : ownR;
+  const warning = typeof ownR === "object" && ownR !== null ? ownR.warning : null;
   if (own) return { ok: false, reason: own };
   let out: string;
   try { out = await deps.runVersion(resolved); } catch { return { ok: false, reason: "--version が失敗した" }; }
@@ -222,12 +224,12 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
     const v = parseClaudeVersion(out);
     if (!v) return { ok: false, reason: "claude の実行 file ではない（--version に (Claude Code) が無い）" };
     if (deps.claudeMinVersion && !versionAtLeast(v, deps.claudeMinVersion)) return { ok: false, reason: `claude の版が古い（${v}。${deps.claudeMinVersion} 以上が要る）` };
-    return { ok: true, kind, resolvedPath: resolved, version: v };
+    return { ok: true, kind, resolvedPath: resolved, version: v, ...(warning ? { warning } : {}) };
   }
   const v = out.includes("codex-cli") ? parseCodexVersion(out) : null;
   if (!v) return { ok: false, reason: "codex の実行 file ではない（--version に codex-cli が無い）" };
   if (!versionAtLeast(v, CODEX_MIN_VERSION)) return { ok: false, reason: `codex の版が古い（${v}。${CODEX_MIN_VERSION} 以上が要る）` };
-  return { ok: true, kind, resolvedPath: resolved, version: v };
+  return { ok: true, kind, resolvedPath: resolved, version: v, ...(warning ? { warning } : {}) };
 }
 
 export interface NamedAgentStoreOpts {
@@ -259,7 +261,7 @@ export interface NamedAgentStore {
    * 実行 file の版（`--version`）。path ごとに覚えておき、path が変わった時と refresh の時だけ取り直す。
    * path の無い agent（既定の探し方）は null と理由（版は agents query の解決結果を見る）。
    */
-  versionOf(a: NamedAgent, refresh?: boolean): Promise<{ version: string | null; versionReason: string | null }>;
+  versionOf(a: NamedAgent, refresh?: boolean): Promise<{ version: string | null; versionReason: string | null; warning?: string | null }>;
 }
 
 export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStore {
@@ -269,7 +271,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
   const newId = opts.newId ?? (() => `a-${randomBytes(3).toString("hex")}`);
   const using = opts.sessionsUsing ?? (() => []);
   // 版の覚え（kind と path ごと。path が変われば別の key になるので取り直しになる）
-  const versions = new Map<string, Promise<{ version: string | null; versionReason: string | null }>>();
+  const versions = new Map<string, Promise<{ version: string | null; versionReason: string | null; warning?: string | null }>>();
 
   async function load(): Promise<AgentsFile> {
     let raw: string;
@@ -401,7 +403,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const key = `${a.kind}\0${a.path}\0${fileKey(a.path)}`;
       let p = versions.get(key);
       if (!p || refresh) {
-        const pr = check(a.kind, a.path).then((r) => (r.ok ? { version: r.version, versionReason: null } : { version: null, versionReason: r.reason }));
+        const pr = check(a.kind, a.path).then((r) => (r.ok ? { version: r.version, versionReason: null, warning: r.warning ?? null } : { version: null, versionReason: r.reason, warning: null }));
         p = pr;
         versions.set(key, pr);
         // 失敗した結果は覚えない

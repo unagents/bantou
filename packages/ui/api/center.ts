@@ -200,8 +200,8 @@ export async function serverMaxParallelSet(server: string, maxParallel: number |
 
 export type NamedAgentKind = "claude" | "codex";
 export type NamedAgentLogin = "OK" | "NONE" | "UNKNOWN" | "IN_PROGRESS";
-export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; path: string | null; version: string | null; versionReason?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number };
-export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null };
+export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number };
+export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null; warning?: string | null };
 
 /** Named agents, defaults included (`namedAgents`). Throws a validation error from a center without it (see `isSchemaRejection`). */
 export async function namedAgentList(): Promise<NamedAgent[]> {

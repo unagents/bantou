@@ -43,7 +43,7 @@ const adding = ref(false);
 const newName = ref("");
 const newKind = ref<NamedAgentKind>("claude");
 const newPath = ref("");
-const checkResult = ref<{ ok: boolean; text: string } | null>(null);
+const checkResult = ref<{ ok: boolean; text: string; warning?: string | null } | null>(null);
 const checking = ref(false);
 const saving = ref(false);
 const addError = ref<string | null>(null);
@@ -55,7 +55,7 @@ async function check() {
   try {
     const r = await agentExecutableCheck(newKind.value, newPath.value.trim());
     checkResult.value = r.ok
-      ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}` }
+      ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}`, warning: r.warning ?? null }
       : { ok: false, text: r.reason ?? "使えません" };
   } catch (e) {
     checkResult.value = { ok: false, text: messageOf(e) };
@@ -90,7 +90,7 @@ const editSaving = ref(false);
 /** The sessions the changed path counts for from their next start (the answer's `sessions`). */
 const nextStart = ref<{ id: string; sessions: string[] } | null>(null);
 
-const editCheckResult = ref<{ ok: boolean; text: string } | null>(null);
+const editCheckResult = ref<{ ok: boolean; text: string; warning?: string | null } | null>(null);
 const editChecking = ref(false);
 watch(editPath, () => (editCheckResult.value = null));
 /** R22: the change form's path check (the same as the add form's). */
@@ -100,7 +100,7 @@ async function editCheck(a: NamedAgent) {
   try {
     const r = await agentExecutableCheck(a.kind as NamedAgentKind, editPath.value.trim());
     editCheckResult.value = r.ok
-      ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}` }
+      ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}`, warning: r.warning ?? null }
       : { ok: false, text: r.reason ?? "使えません" };
   } catch (e) {
     editCheckResult.value = { ok: false, text: messageOf(e) };
@@ -212,6 +212,7 @@ const menuOf = (a: NamedAgent) => [
       >
         {{ checkResult.text }}
       </p>
+      <p v-if="checkResult?.warning" class="text-cork-warning-text text-xs whitespace-pre-wrap" data-testid="named-agent-check-warning">注意: {{ checkResult.warning }}</p>
       <p v-if="addError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-add-error">{{ addError }}</p>
       <div class="flex justify-end gap-2">
         <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="adding = false" />
@@ -245,6 +246,7 @@ const menuOf = (a: NamedAgent) => [
             >
               {{ editCheckResult.text }}
             </p>
+            <p v-if="editCheckResult?.warning" class="text-cork-warning-text text-xs whitespace-pre-wrap" data-testid="named-agent-edit-check-warning">注意: {{ editCheckResult.warning }}</p>
             <p v-if="editError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-edit-error">{{ editError }}</p>
             <div class="flex justify-end gap-2">
               <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="editId = null" />
@@ -260,6 +262,7 @@ const menuOf = (a: NamedAgent) => [
               <UBadge v-if="a.isDefault" label="既定" variant="subtle" color="primary" size="sm" data-testid="named-agent-row-default" />
             </div>
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
+            <span v-if="a.warning" class="text-cork-warning-text text-xs" data-testid="named-agent-row-warning">注意: {{ a.warning }}</span>
             <span class="text-cork-muted text-xs">
               <span data-testid="named-agent-row-login" :title="a.login === 'OK' ? undefined : loginHelp">ログイン: {{ loginLabel(a.login) }}</span>
               · <span data-testid="named-agent-row-sessions">session {{ a.sessionCount }}</span>

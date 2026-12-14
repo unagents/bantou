@@ -89,9 +89,9 @@ export const mutationResolvers: Record<string, Resolver> = {
   },
   checkAgentExecutable: async (_p, args) => {
     const kind = String(args.kind);
-    if (!isKind(kind)) return { ok: false, kind: null, resolvedPath: null, version: null, reason: `種類が不明（${kind}）` };
+    if (!isKind(kind)) return { ok: false, kind: null, resolvedPath: null, version: null, reason: `種類が不明（${kind}）`, warning: null };
     const r = await checkExecutable(kind, String(args.path));
-    return r.ok ? { ok: true, kind: r.kind, resolvedPath: r.resolvedPath, version: r.version, reason: null } : { ok: false, kind: null, resolvedPath: null, version: null, reason: r.reason };
+    return r.ok ? { ok: true, kind: r.kind, resolvedPath: r.resolvedPath, version: r.version, reason: null, warning: r.warning ?? null } : { ok: false, kind: null, resolvedPath: null, version: null, reason: r.reason, warning: null };
   },
   createSession: (_p, args, { services }) =>
     run(async () => {

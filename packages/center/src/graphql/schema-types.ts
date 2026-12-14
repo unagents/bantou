@@ -121,6 +121,8 @@ export const typeDefs = /* GraphQL */ `
     version: String
     """ version が null の理由（取れない・既定の探し方）。 """
     versionReason: String
+    """ 使えるが気をつける事（group の書き込み権など）。断る理由ではない。 """
+    warning: String
     login: AgentLoginState!
     """ この agent を使う session の名前。 """
     sessions: [String!]!
@@ -134,6 +136,8 @@ export const typeDefs = /* GraphQL */ `
     resolvedPath: String
     version: String
     reason: String
+    """ 使えるが気をつける事（group の書き込み権など）。断る理由ではない。 """
+    warning: String
   }
 
   """ center が使えるエージェントの 1 件。 """

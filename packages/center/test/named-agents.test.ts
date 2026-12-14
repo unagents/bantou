@@ -97,16 +97,16 @@ test("版の覚え: 同じ path は取り直さず、path が変わった時と 
   const store = createNamedAgentStore({ dir, newId: () => `a-v${++n}`, check: async (k, p) => { calls++; return p.endsWith("bad") ? { ok: false, reason: "--version が失敗した" } : { ok: true, kind: k, resolvedPath: p, version: p.endsWith("2") ? "2.0.0" : "1.0.0" }; } });
   const a = await store.create({ name: "v", kind: "claude", path: "/opt/c1" });
   const base = calls;
-  assert.deepEqual(await store.versionOf(a), { version: "1.0.0", versionReason: null });
-  assert.deepEqual(await store.versionOf(a), { version: "1.0.0", versionReason: null });
+  assert.deepEqual(await store.versionOf(a), { version: "1.0.0", versionReason: null, warning: null });
+  assert.deepEqual(await store.versionOf(a), { version: "1.0.0", versionReason: null, warning: null });
   assert.equal(calls, base + 1);
   await store.versionOf(a, true);
   assert.equal(calls, base + 2);
   const b = await store.update(a.id, { path: "/opt/c2" });
-  assert.deepEqual(await store.versionOf(b), { version: "2.0.0", versionReason: null });
+  assert.deepEqual(await store.versionOf(b), { version: "2.0.0", versionReason: null, warning: null });
   const def = (await store.get("claude"))!;
   assert.deepEqual(await store.versionOf(def), { version: null, versionReason: "既定の探し方の実行 file（版はここでは取らない）" });
-  assert.deepEqual(await store.versionOf({ ...b, path: "/opt/bad" }), { version: null, versionReason: "--version が失敗した" });
+  assert.deepEqual(await store.versionOf({ ...b, path: "/opt/bad" }), { version: null, versionReason: "--version が失敗した", warning: null });
 });
 
 test("launchFor: 既定・無い id は null。名前つきは path と置き場の env（0700 で作る）", async () => {
@@ -203,4 +203,18 @@ test("realpath の先が保存された古い記録もそのまま動く", async
   await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, agents: [{ id: "a-old1", name: "old", kind: "claude", path: exe, createdAt: "2026-01-01T00:00:00.000Z" }] }));
   const store = createNamedAgentStore({ dir });
   assert.equal((store.launchFor("a-old1") as { executable: string }).executable, exe);
+});
+
+test("group の書き込み権は断らず warning（検査の答えと一覧）", async () => {
+  const gdir = join(dir, "gw");
+  await mkdir(gdir);
+  await chmod(gdir, 0o775);
+  const exe = join(gdir, "claude");
+  await writeFile(exe, "#!/bin/sh\necho '2.1.337 (Claude Code)'\n"); await chmod(exe, 0o755);
+  const r = await checkExecutable("claude", exe);
+  assert.equal(r.ok, true);
+  assert.match((r as { warning?: string }).warning ?? "", /group の書き込み権/);
+  const store = createNamedAgentStore({ dir, newId: () => "a-gw1" });
+  const a = await store.create({ name: "gw", kind: "claude", path: exe });
+  assert.match((await store.versionOf(a)).warning ?? "", /group の書き込み権/);
 });
