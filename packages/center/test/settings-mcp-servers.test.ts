@@ -59,7 +59,7 @@ let config: Config;
 let launches: { args: string[]; env: NodeJS.ProcessEnv }[];
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-smcp-"));
-  config = parseConfig({ workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 0, stopGraceMs: 100 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 0, stopGraceMs: 100 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   launches = [];
 });
 afterEach(async () => {
