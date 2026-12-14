@@ -1,6 +1,7 @@
 import { mkdir, rename } from "node:fs/promises";
 import { claudeTranscriptOutputsAsync, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
-import type { NamedLaunch, NamedResolve } from "./remote-control.js";
+import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
+import { errorClassOf } from "./agents/codex/rollout.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
@@ -388,6 +389,8 @@ export function createSessionManager(opts: {
       })();
   /** 会話の起動に失敗した session の原因（TUI の起動の失敗と同じく state を error、lastError に原因を出す。止める・消す・次の起動で消す）。 */
   const convError = new Map<string, string>();
+  /** 会話の turn が error で終わった理由の種類（次の user_message で消す。一覧の lastError に出す）。 */
+  const convTurnError = new Map<string, string>();
   /**
    * B12: 起動の指示（startWith の run）を最初の発言で渡している途中の会話の supervisor（session 名 → supervisor）。
    * 結末は supervisor の onFirstMessage で決める（送った = released、送れなかった = failed）。別の supervisor に替わった後の結末は捨てる。
@@ -420,6 +423,7 @@ export function createSessionManager(opts: {
     const stopSeq = convStopSeq.get(rec.name) ?? 0;
     const backToSleepOnFail = plainWakes.delete(rec.name);
     convError.delete(rec.name);
+    convTurnError.delete(rec.name);
     // 今の TUI の起動と同じ中身（実行 file・model・MCP・--settings・指示・plugin・env・名前つきの agent）を supervisor から引く（B11b）
     const spec = preSpec ?? (supervisor.conversationLaunch ? await supervisor.conversationLaunch(rec.name) : undefined);
     // 組み立ての await の間に stop・remove・sleep が来た（世代が替わった）なら起こさない（端末の道の stopSeq と同じ考え）
@@ -446,6 +450,14 @@ export function createSessionManager(opts: {
     conv.unsub.set(
       rec.name,
       conv.hub.subscribe(rec.name, conv.hub.page(rec.name, { latest: true }, 1).headSeq, conv.hub.epoch, (item) => {
+        if (item.kind === "user_message") {
+          if (convTurnError.delete(rec.name)) opts.events?.publish({ reason: "changed", name: rec.name });
+        } else if (item.kind === "turn_end" && item.result === "error" && item.reason) {
+          // 種類の名前だけ（本文・URL を含みうる文は出さない）
+          const kind = /^[A-Za-z0-9_.-]{1,60}(:\d{3})?$/.test(item.reason) ? item.reason : undefined;
+          convTurnError.set(rec.name, turnErrorText(errorClassOf(item.reason), kind));
+          opts.events?.publish({ reason: "changed", name: rec.name });
+        }
         if (item.kind !== "partial") bridge.onEvent(item);
       }),
     );
@@ -577,6 +589,7 @@ export function createSessionManager(opts: {
     if (!conv) return;
     convStopSeq.set(name, (convStopSeq.get(name) ?? 0) + 1);
     convError.delete(name);
+    convTurnError.delete(name);
     // B13: 起動の失敗で止める時は、原因を止める前に置く（止める間に走る起床の後始末が失敗と見分けられるように）
     if (error !== undefined) convError.set(name, error);
     const s = conv.sessions.get(name);
@@ -885,7 +898,7 @@ export function createSessionManager(opts: {
   const info = (raw: RcStatus): SessionInfo => {
     const sup = conv?.sessions.get(raw.project);
     const ce = convError.get(raw.project);
-    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt, ...(sup.state === "failed" ? { lastError: ce ?? convFailure(raw.project) ?? raw.lastError } : {}) } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
+    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt, ...(sup.state === "failed" ? { lastError: ce ?? convFailure(raw.project) ?? raw.lastError } : convTurnError.has(raw.project) ? { lastError: convTurnError.get(raw.project) } : {}) } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
     const base = infoOfStatus(s);
     if (!sup) return base;
     // 会話の session の「作業中・入力待ち・入力ロック」は会話の道の状態で見る（端末の旗は会話の session では動かない）

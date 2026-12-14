@@ -16,6 +16,7 @@
  *   context                                   → usage（B10。claude は get_context_usage の答え、codex は thread/tokenUsage/updated）
  * 会話の本文は log に出さない。
  */
+import { errorClassOf } from "../agents/codex/rollout.js";
 import type { AgentEvent } from "../agents/types.js";
 import type { SupervisorState } from "./conversation-supervisor.js";
 import type { ConversationEvent } from "./types.js";
@@ -79,7 +80,7 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
           const outcome = ev.result === "success" ? "complete" : ev.result === "interrupted" ? "aborted" : "error";
           const lastMessage = lastText;
           lastText = null;
-          emit({ type: "turn-ended", at, outcome, lastMessage, ...(outcome === "error" && ev.reason ? { errorKind: ev.reason } : {}) });
+          emit({ type: "turn-ended", at, outcome, lastMessage, ...(outcome === "error" && ev.reason ? { errorKind: ev.reason, errorClass: errorClassOf(ev.reason) } : {}) });
           return;
         }
         case "ask":
