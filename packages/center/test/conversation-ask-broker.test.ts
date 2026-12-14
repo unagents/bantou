@@ -4,7 +4,7 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
@@ -36,6 +36,7 @@ const B = { kind: "desktop", id: "c-b" };
 let n = 0;
 async function setup(withBroker = true) {
   const base = join(ROOT, `g${++n}`);
+  const gotFile = join(base, "got.jsonl");
   const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(base, s)) });
   const budget = createBufferBudget({ epoch: "ep1" });
   const hub = createConversationHub({ budget });
@@ -48,18 +49,16 @@ async function setup(withBroker = true) {
     claudePath: process.execPath,
     prefixArgs: [FAKE],
     cwd: process.cwd(),
-    env: { ...process.env },
+    env: { ...process.env, FAKE_GOT_FILE: gotFile },
     maxRestarts: 0,
     ...(withBroker ? { askBroker: broker } : {}),
   });
   sups.push(sup);
   assert.deepEqual(await sup.start(), { ok: true });
   const events = (): ConversationEvent[] => hub.page("sess", { latest: true }, 500).events;
-  /** 偽の claude が受けた control_response（system/fake_got の notice から読む） */
+  /** 偽の claude が受けた control_response（fake が FAKE_GOT_FILE に書いた物を読む） */
   const got = (): { request_id: string; subtype: string; response?: Record<string, unknown>; error?: string }[] =>
-    events()
-      .filter((e) => e.kind === "notice" && e.code === "system:fake_got")
-      .map((e) => (JSON.parse((e as { text: string }).text) as { got: never }).got);
+    existsSync(gotFile) ? readFileSync(gotFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
   const ask = async (id: string, tool: string) => {
     assert.equal(sup.send(`ask ${id} ${tool}`), true);
     if (withBroker) await until(() => broker.pending().some((p) => p.askId === id));

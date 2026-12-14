@@ -121,7 +121,7 @@ test("未知の行・JSON でない行・知らない system は notice（落と
       ["info", "unknown_line", "brand_new"],
       ["info", "unparsed_line", "not json"],
       ["info", "unknown_line", "(type 無し)"],
-      ["info", "system:compact_boundary", '{"type":"system","subtype":"compact_boundary"}'],
+      ["info", "system:compact_boundary", "compact_boundary"],
       ["info", "unknown_line", "assistant"],
     ],
   );
@@ -190,4 +190,12 @@ test("system init の status は running（turn の始めに idle を出さな�
   const evs = events(n.pushText('{"type":"system","subtype":"init","model":"m","permissionMode":"default","session_id":"s-1"}'));
   assert.equal(evs.length, 1);
   assert.equal(evs[0]!.kind === "status" && evs[0]!.state, "running");
+});
+
+test("assistant の知らない block の notice は type の名前だけ（生の JSON を入れない）", () => {
+  const n = createNormalizer();
+  const out = events(n.pushText('{"type":"assistant","message":{"id":"m1","content":[{"type":"server_tool_use","secret":"SECRET-BODY"}]}}'));
+  const notices = out.filter((e) => e.kind === "notice");
+  assert.deepEqual(notices.map((e) => e.kind === "notice" && [e.code, e.text]), [["assistant_block:server_tool_use", "server_tool_use"]]);
+  assert.ok(!JSON.stringify(out).includes("SECRET-BODY"));
 });

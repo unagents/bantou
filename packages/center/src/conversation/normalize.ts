@@ -181,7 +181,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
           }),
         );
       } else {
-        out.push(notice("info", `assistant_block:${String(block.type)}`, short(block)));
+        out.push(notice("info", `assistant_block:${String(block.type)}`, String(block.type)));
       }
     }
     return out;
@@ -271,7 +271,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       // system/status は turn の処理中（claude が出力している間）に来るので state は running
       return [ev({ kind: "status", state: "running", permissionMode: line.permissionMode as string })];
     }
-    return [notice("info", `system:${sub}`, short(line))];
+    return [notice("info", `system:${sub}`, sub)];
   }
 
   function result(line: Extract<ClassifiedStreamLine, { kind: "result" }>["line"]): NormalizedOutput[] {
