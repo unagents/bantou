@@ -1,5 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
-import { claudeTranscriptOutputs, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, readTranscriptTail } from "./conversation/history-import.js";
+import { claudeTranscriptOutputs, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTail } from "./conversation/history-import.js";
 import type { NamedLaunch, NamedResolve } from "./remote-control.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
@@ -448,6 +448,8 @@ export function createSessionManager(opts: {
     // X4: codex の信頼の記録は CODEX_HOME（無ければ ~/.codex）の config.toml の projects。持ち主は確かめない
     const codexHome = env.CODEX_HOME || join(env.HOME || process.env.HOME || "", ".codex");
     // B21: 起動前の関門（作業フォルダ・参照フォルダの信頼、resume する会話の持ち主）
+    // E1d MED-1: 引き継ぎの session は cwd を center の信頼の記録に足して問わない（端末の道ではその dir で動いていた）
+    if (migratedLaunch && trust) await trust.add(rec.agentId ?? rec.agent ?? "claude", resolve(cwd)).catch((e) => log(`信頼の記録に足せない: ${rec.name} ${(e as Error).message}`));
     const preflight = trust
       ? async (signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string }> => {
           const trusted = codex ? readCodexTrustedProjects(codexHome) : undefined;
@@ -456,7 +458,8 @@ export function createSessionManager(opts: {
             ...(trusted ? { agentTrusts: (d: string) => codexTrusts(trusted, d), checkOwner: false, agentLabel: "codex" } : {}),
             configDir: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "",
             cwd,
-            ...(migratedLaunch ? { trustAddDirsWithCwd: true } : {}),
+            ...(migratedLaunch ? { trustAddDirsWithCwd: true, skipOwnerCheck: true } : {}),
+            configDirIsHome: !env.CLAUDE_CONFIG_DIR,
             addDirs: composeAddDirs(common, rec.settings),
             ...(resumeSessionId ? { resumeSessionId } : {}),
             store: trust,
@@ -553,7 +556,8 @@ export function createSessionManager(opts: {
       }
     };
     // 関門が在る時は、答えを待つ間 create などを止めない（起動の失敗は今と同じく state を error・lastError に出す）
-    if (preflight) void run().catch((e) => log(`会話の起動に失敗: ${rec.name} ${(e as Error).message}`));
+    // E1d HIGH-2: 引き継ぎは問いが出ない（上で信頼に足した）ので起動の結果まで待ち、resume の失敗を呼び元が見て fallback できるようにする
+    if (preflight && !migratedLaunch) void run().catch((e) => log(`会話の起動に失敗: ${rec.name} ${(e as Error).message}`));
     else await run();
   };
   /** 会話の supervisor を止める（在れば）。remove なら buffer も捨て、sleep なら buffer を sleeping に。 */
@@ -649,7 +653,30 @@ export function createSessionManager(opts: {
           // B12: 起動の指示は最初の発言で渡す（本文は log に出さない）。前の起動の指示は startWith の begin が片付け済み（古い supervisor の結末で新しい指示を落とさない）
           if (o.prompt !== undefined) firstPending.delete(name);
           await stopConversation(name, "stop");
-          const resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
+          let resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
+          // E1d HIGH-1: 前の center が残した端末の claude・codex（孤児）を、会話の道で起こす前に回収する（同じ会話 id の二重起動を避ける）
+          if (migrated) {
+            try {
+              await t.reapOrphans?.(name);
+            } catch (e) {
+              log(`孤児回収に失敗（引き継ぎは続行）: ${name} ${(e as Error).message}`);
+            }
+          }
+          // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
+          if (migrated && o.resume === true && !resumeId && agentOf(rec.agent) !== "codex") {
+            try {
+              const sp = t.conversationLaunch ? await t.conversationLaunch(name).catch(() => undefined) : undefined;
+              const env = sp && sp.ok ? { ...sp.env, ...opts.conversation?.env } : { ...process.env, ...config.remoteControl.env, ...opts.conversation?.env };
+              resumeId = latestClaudeSessionId(env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", sp && sp.ok ? sp.cwd : rec.path);
+              if (resumeId) {
+                log(`会話の id が無いので cwd の最新の会話で引き継ぐ: ${name}`);
+                rec.conversationId = resumeId;
+                await persist().catch((e) => log(`会話の id を保存できない: ${name} ${(e as Error).message}`));
+              }
+            } catch (e) {
+              log(`最新の会話を探せない（新しい会話で起こす）: ${name} ${(e as Error).message}`);
+            }
+          }
           // E1b: 会話の道で resume する時、hub に前の会話が無ければ transcript（claude の jsonl）から取り込む（codex は supervisor が thread/resume の turns から）
           if (resumeId && agentOf(rec.agent) !== "codex" && hubIsEmpty(conv.hub, name)) {
             try {
@@ -665,7 +692,10 @@ export function createSessionManager(opts: {
           }
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
-          if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {
+          if (migrated) {
+            // E1d LOW-2: 移った session の表示に 1 回だけ区切りを入れる（前の会話はここより上）
+            conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
+          } else if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: wasSleeping ? "wake" : "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }
           if (migrated && o.resume === true && !resumeId) log(`引き継ぐ会話の id が無い。新しい会話で起こす: ${name}`);

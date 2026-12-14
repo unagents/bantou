@@ -14,6 +14,7 @@ if (process.env.FAKE_FAIL_FILE && existsSync(process.env.FAKE_FAIL_FILE)) proces
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const argv = process.argv.slice(2);
 const ri = argv.indexOf("--resume");
+if (ri >= 0 && process.env.FAKE_EXIT_ON_RESUME === "1") process.exit(3); // E1d: --resume で起きた時は起動してすぐ終わる（resume の失敗）
 let sid = ri >= 0 ? argv[ri + 1] : "s1";
 // FAKE_ARGV_OUT があれば、受けた argv・作業 dir・見たい env をその file に書く（秘密の値は書かず、在るかだけ）
 if (process.env.FAKE_ARGV_OUT) writeFileSync(process.env.FAKE_ARGV_OUT, JSON.stringify({ argv, cwd: process.cwd(), env: { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, CLAUDECODE: process.env.CLAUDECODE ?? null, hasToken: !!process.env.BANTOU_SESSION_TOKEN, hasLauncherKey: process.env.BANTOU_CENTER_LAUNCHER_KEY !== undefined } }));

@@ -43,6 +43,25 @@ export function findClaudeTranscript(configDir: string, cwd: string, id: string)
   return undefined;
 }
 
+/** E1d: cwd の project dir で最新（mtime）の jsonl の id（`claude --continue` と同じ選び方）。無ければ undefined。 */
+export function latestClaudeSessionId(configDir: string, cwd: string): string | undefined {
+  if (!configDir) return undefined;
+  let best: { id: string; t: number } | undefined;
+  for (const r of [join(configDir, "projects"), join(configDir, ".claude", "projects")]) {
+    const d = join(r, cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+    try {
+      for (const f of readdirSync(d)) {
+        if (!f.endsWith(".jsonl")) continue;
+        const t = statSync(join(d, f)).mtimeMs;
+        if (!best || t > best.t) best = { id: f.slice(0, -6), t };
+      }
+    } catch {
+      // 無ければ次
+    }
+  }
+  return best?.id;
+}
+
 /** file の末尾（上限まで）を読む。上限で切れたら最初の欠けた行を捨てる。読むだけ。 */
 export function readTranscriptTail(path: string, maxBytes = TRANSCRIPT_MAX_READ_BYTES): string | undefined {
   let fd: number | undefined;

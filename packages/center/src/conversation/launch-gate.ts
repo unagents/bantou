@@ -60,8 +60,9 @@ export function currentAccountUuid(claudeJson: Record<string, unknown> | null): 
 }
 
 /** claude の会話の jsonl の置き場（`<configDir>/projects/<cwd の英数字以外を - にした物>/<id>.jsonl`） */
-export function conversationJsonlPath(configDir: string, cwd: string, sessionId: string): string {
-  return join(configDir, "projects", resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+export function conversationJsonlPath(configDir: string, cwd: string, sessionId: string, configDirIsHome = false): string {
+  // E1d: CLAUDE_CONFIG_DIR が無く HOME を渡された時、claude の置き場は ~/.claude/projects
+  return join(configDirIsHome ? join(configDir, ".claude") : configDir, "projects", resolve(cwd).replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
 }
 
 const OWNER_PREFIX = /^\{\s*"type"\s*:\s*"session-owner"/;
@@ -141,6 +142,10 @@ export interface LaunchGateOptions {
   addDirs?: string[];
   /** resume する claude の session id（在れば持ち主を確かめる） */
   resumeSessionId?: string | null;
+  /** E1d: configDir が HOME（CLAUDE_CONFIG_DIR が無い）か。jsonl は ~/.claude/projects を見る */
+  configDirIsHome?: boolean;
+  /** E1d: 引き継ぎの session。持ち主の確かめを省く（同じ session の記録の id の jsonl を引き継ぐ） */
+  skipOwnerCheck?: boolean;
   /** jsonl の置き場（既定 conversationJsonlPath） */
   jsonlPath?: string;
   store: TrustStore;
@@ -194,10 +199,10 @@ export async function runLaunchGate(o: LaunchGateOptions): Promise<LaunchGateRes
     await o.store.add(o.agent, dir);
     if (dir === resolve(o.cwd)) cwdTrusted = true;
   }
-  if (o.resumeSessionId && o.checkOwner !== false) {
+  if (o.resumeSessionId && o.checkOwner !== false && o.skipOwnerCheck !== true) {
     const current = currentAccountUuid(claudeJson);
     if (current) {
-      const owner = await readSessionOwner(o.jsonlPath ?? conversationJsonlPath(o.configDir, o.cwd, o.resumeSessionId));
+      const owner = await readSessionOwner(o.jsonlPath ?? conversationJsonlPath(o.configDir, o.cwd, o.resumeSessionId, o.configDirIsHome));
       if (owner && owner !== current) {
         log(`launch-gate: 持ち主違いの確認を出す (${o.agent})`);
         const r = await o.broker.requestGate({
