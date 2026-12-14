@@ -1,0 +1,153 @@
+<script setup lang="ts">
+// 会話の表示の外枠（設計 3.4.3・6、計画 UI2）。store の event を古い → 新しいの順に、仮想 scroll で描く。
+// - 下寄せ: 中身が短い時は上に余白を置いて下に付ける。
+// - 一番下に居る時だけ新しい event に付いて行く。上を読んでいる時は見ている行の位置を保ち、「新しい発言 n 件」を出す。
+// 芯（行の並び・高さ・付いて行き）は composables/conversationView.ts。
+import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { useConversationStore } from "../../composables/useConversationStore";
+import { rowsOf, ScrollFollow, VirtualRows, oneLineOf, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
+import MessageUser from "./MessageUser.vue";
+import MessageAssistant from "./MessageAssistant.vue";
+
+const props = defineProps<{ session: string }>();
+const emit = defineEmits<{ (e: "loadedOlder", count: number): void }>();
+
+const { store, version } = useConversationStore();
+const scroller = ref<HTMLElement | null>(null);
+const virtual = new VirtualRows();
+const follow = new ScrollFollow(virtual);
+const rows = shallowRef<ConversationRow[]>([]);
+const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom: 0, total: 0 });
+const unseen = ref(0);
+const viewport = ref(0);
+let loadingOlder = false;
+
+const visible = computed(() => rows.value.slice(range.value.start, range.value.end));
+/** 下寄せの余白（中身が窓より短い時） */
+const bottomAlign = computed(() => Math.max(0, viewport.value - range.value.total));
+
+function recalc() {
+  const el = scroller.value;
+  const top = el?.scrollTop ?? 0;
+  range.value = virtual.range(Math.max(0, top - bottomAlign.value), viewport.value);
+}
+
+/** 行や高さが変わる時: 前の位置を取り、変えて、位置を戻す。 */
+async function relayout(change: () => void) {
+  const el = scroller.value;
+  follow.capture(Math.max(0, (el?.scrollTop ?? 0) - bottomAlign.value));
+  change();
+  const target = follow.resolve(viewport.value);
+  unseen.value = follow.unseen;
+  recalc();
+  await nextTick();
+  if (el) el.scrollTop = target + bottomAlign.value;
+  recalc();
+}
+
+function pull() {
+  const s = store.get(props.session);
+  const next = s ? rowsOf(s.events, s.partials) : [];
+  void relayout(() => {
+    rows.value = next;
+    virtual.setKeys(next.map((r) => r.key));
+    virtual.prune();
+  });
+}
+
+watch(version, pull);
+watch(
+  () => props.session,
+  (now, before) => {
+    if (before) store.close(before);
+    follow.jumpToBottom(viewport.value);
+    void store.open(now).then(pull);
+    pull();
+  },
+);
+
+function measure(key: string, el: Element | null) {
+  if (!el) return;
+  const h = (el as HTMLElement).offsetHeight;
+  if (h > 0 && virtual.measure(key, h)) {
+    // 測った高さで位置を直す（付いて行き / anchor の保持）
+    void relayout(() => {});
+  }
+}
+
+async function onScroll() {
+  const el = scroller.value;
+  if (!el) return;
+  follow.onScroll(Math.max(0, el.scrollTop - bottomAlign.value), viewport.value);
+  unseen.value = follow.unseen;
+  recalc();
+  const s = store.get(props.session);
+  if (el.scrollTop < 200 && s?.hasOlder && !loadingOlder) {
+    loadingOlder = true;
+    try {
+      emit("loadedOlder", await store.loadOlder(props.session));
+    } finally {
+      loadingOlder = false;
+    }
+  }
+}
+
+async function toBottom() {
+  const target = follow.jumpToBottom(viewport.value);
+  unseen.value = 0;
+  if (scroller.value) scroller.value.scrollTop = target + bottomAlign.value;
+  recalc();
+}
+
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  const el = scroller.value;
+  if (el) {
+    viewport.value = el.clientHeight;
+    ro = new ResizeObserver(() => {
+      viewport.value = el.clientHeight;
+      void relayout(() => {});
+    });
+    ro.observe(el);
+  }
+  void store.open(props.session).then(pull);
+  pull();
+});
+onBeforeUnmount(() => {
+  ro?.disconnect();
+  store.close(props.session);
+});
+</script>
+
+<template>
+  <div class="relative h-full min-h-0" data-testid="conversation-view">
+    <div ref="scroller" class="h-full overflow-y-auto px-4" data-testid="conversation-scroller" @scroll.passive="onScroll">
+      <div :style="{ paddingTop: `${bottomAlign + range.padTop}px`, paddingBottom: `${range.padBottom}px` }">
+        <div
+          v-for="row in visible"
+          :key="row.key"
+          :ref="(el) => measure(row.key, el as Element | null)"
+          class="py-1.5"
+          data-testid="conversation-row"
+        >
+          <template v-if="row.type === 'partial'">
+            <MessageAssistant :text="row.partial.text" streaming />
+          </template>
+          <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" />
+          <MessageAssistant v-else-if="row.event.kind === 'assistant_block'" :text="row.event.text" :block="row.event.block" />
+          <div v-else class="truncate text-xs text-(--color-cork-muted)" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>
+        </div>
+      </div>
+    </div>
+    <UButton
+      v-if="unseen > 0"
+      class="absolute bottom-3 left-1/2 -translate-x-1/2"
+      size="sm"
+      color="primary"
+      data-testid="conversation-unseen"
+      @click="toBottom"
+    >
+      新しい発言 {{ unseen }} 件
+    </UButton>
+  </div>
+</template>
