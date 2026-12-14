@@ -266,6 +266,34 @@ export function namedAgentsLoginCloseTests() {
     expect(stack.agentLogin()!.state).toBe("WAITING_CODE");
     expect(cancels()).toBe(0);
   });
+
+  test("agent login (l-a): W77 「ログイン中（続きを開く）」 on an old IN_PROGRESS reads the list again and starts no new login", async ({ page, stack }) => {
+    const starts = () => loginOps(stack).filter((o) => o.name === "startAgentLogin").length;
+    const sec = await openSettings(page, stack, AGENTS.map((a) => (a.id === "a2" ? { ...a, login: "IN_PROGRESS" } : a)));
+    const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-resume");
+    await expect(resume).toBeVisible();
+    stack.setNamedAgents(AGENTS.map((a) => (a.id === "a2" ? { ...a, login: "OK" } : a)));
+    await resume.click();
+    await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login")).toContainText(/済/);
+    await expect(sec.getByTestId("agent-login")).toHaveCount(0);
+    await page.waitForTimeout(300);
+    expect(starts()).toBe(0);
+  });
+
+  test("agent login (l-b): W77 a login left by a tab switch is cancelled once when the settings dialog is closed (×)", async ({ page, stack }) => {
+    const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    const first = stack.agentLogin()!.attemptId;
+    await leave(page);
+    await page.waitForTimeout(300);
+    expect(cancels()).toBe(0);
+    await page.getByRole("dialog").getByRole("button", { name: /^(Close|閉じる)$/ }).click();
+    await expect(page.getByTestId("center-tabs")).toHaveCount(0);
+    await expect.poll(cancels).toBe(1);
+    expect(loginOps(stack).find((o) => o.name === "cancelAgentLogin")!.variables.attemptId).toBe(first);
+  });
 }
 
 export function namedAgentsLoginPhoneTests() {
