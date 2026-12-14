@@ -123,4 +123,45 @@ export function namedAgentsReloginTests(phone: boolean) {
     await expect.poll(() => restarts(stack)).toEqual(["alpha", "beta", "beta"]);
     await expect(dlg).toHaveCount(0);
   });
+
+  test("relogin (g): W75 M2 a failed read of the list after SUCCEEDED restarts nothing; 「やり直す」 reads again and goes only to the sessions still LOGIN_REQUIRED", async ({ page, stack }) => {
+    seed(stack);
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await dlg.getByTestId("agent-login-code").fill("good-code");
+    await dlg.getByTestId("agent-login-submit").click();
+    await expect.poll(() => stack.mutations.some((m) => m.name === "submitAgentLoginCode")).toBe(true);
+    stack.center.tools.set("sessions_unreachable", "center に繋がらない" as never);
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect(dlg.getByTestId("agent-relogin-list-unreachable")).toHaveText("session の一覧を読めなかった。ログインは済んでいる。「やり直す」で起こし直す");
+    await expect(dlg.getByTestId("agent-relogin-restart-retry")).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(restarts(stack)).toEqual([]);
+    stack.center.tools.delete("sessions_unreachable");
+    // meanwhile alpha was restarted elsewhere: only beta is still LOGIN_REQUIRED
+    stack.center.tools.set("session_list", [
+      { name: "alpha", state: "connected", agentId: "a2", agentName: "work", auth: "ok" },
+      { name: "beta", state: "connected", agentId: "a2", agentName: "work", auth: "login_required" },
+      { name: "gamma", state: "connected", agentId: "a2", agentName: "work", auth: "ok" },
+      { name: "delta", state: "connected", auth: "login_required" },
+    ] as never);
+    await dlg.getByTestId("agent-relogin-restart-retry").click();
+    await expect.poll(() => restarts(stack)).toEqual(["beta"]);
+    await expect(dlg).toHaveCount(0);
+  });
+
+  for (const how of ["×", "Esc"] as const) {
+    test(`relogin (h): W75 M1 closing the dialog by ${how} cancels the WAITING_CODE login once`, async ({ page, stack }) => {
+      seed(stack);
+      await openRelogin(page, "alpha", phone);
+      const dlg = page.getByTestId("agent-relogin-dialog");
+      await expect(dlg.getByTestId("agent-login-code")).toBeVisible();
+      if (how === "Esc") await page.keyboard.press("Escape");
+      else await page.getByRole("dialog").getByRole("button", { name: /^(Close|閉じる)$/ }).click();
+      await expect(dlg).toHaveCount(0);
+      await expect.poll(() => stack.mutations.filter((m) => m.name === "cancelAgentLogin").length).toBe(1);
+      await page.waitForTimeout(300);
+      expect(stack.mutations.filter((m) => m.name === "cancelAgentLogin").length).toBe(1);
+    });
+  }
 }

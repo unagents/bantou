@@ -35,9 +35,11 @@ const retrying = ref(false);
 const listUnreachable = ref(false);
 /** W74 (M1): closing the dialog on purpose (×・Esc・background) cancels a login still waiting for a code. */
 const panel = ref<{ cancelPending: () => void } | null>(null);
-watch(open, (v) => {
+// W75: from the modal's own close (× / Esc / outside), before the content goes away; a watcher on `open` ran too late.
+function onModalOpen(v: boolean) {
   if (!v) panel.value?.cancelPending();
-});
+  open.value = v;
+}
 /**
  * W73 (L3): restart, after reading the list again, only the sessions of this agent that still wait for a login (the
  * opened one too). One that no longer waits was restarted by another screen (the same login open on desktop and web).
@@ -78,7 +80,7 @@ async function retryRestart() {
 
 <template>
   <LoginDialog v-if="useAgent === false" v-model:open="open" :session="session" :auth="auth" :login-error="loginError ?? null" @done="(n) => emit('done', n)" />
-  <UModal v-else-if="useAgent" v-model:open="open" :title="`agent『${agentName}』のログイン`" :ui="{ content: 'max-w-lg' }">
+  <UModal v-else-if="useAgent" :open="open" :title="`agent『${agentName}』のログイン`" :ui="{ content: 'max-w-lg' }" @update:open="onModalOpen">
     <template #body>
       <div class="flex flex-col gap-3" data-testid="agent-relogin-dialog">
         <p class="text-sm" data-testid="agent-relogin-note">この agent を使う session は、ログインの後に起こし直される</p>
