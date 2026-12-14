@@ -149,3 +149,12 @@ test("答えた ask は後の control_cancel_request で cancelled にしない"
   // can_use_tool 以外の control_request は driver の物なので出さない
   assert.deepEqual(n.pushText('{"type":"control_request","request_id":"r2","request":{"subtype":"hook_callback"}}'), []);
 });
+
+test("system/status は notice にしない: permissionMode が在れば status（running）、無ければ出さない", () => {
+  const n = createNormalizer();
+  const out = [
+    ...n.pushText('{"type":"system","subtype":"status","status":"compacting","session_id":"x"}'),
+    ...n.pushText('{"type":"system","subtype":"status","status":null,"permissionMode":"plan","session_id":"x"}'),
+  ];
+  assert.deepEqual(events(out).map(strip), [{ kind: "status", state: "running", permissionMode: "plan" }]);
+});

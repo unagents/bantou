@@ -19,7 +19,7 @@
  *   stream_event message_start / content_block_delta(text_delta) → partial（block が assistant で確定したら消える）
  *   system init → status idle（model・permissionMode）。thinking_tokens → 次の thinking block に持ち越すだけ
  *   system task_started / task_updated / task_notification → task
- *   system permission_denied → notice（warn）。system hook_* → 無視。その他の system → notice（info, system:<subtype>）
+ *   system permission_denied → notice（warn）。system hook_* → 無視。system status → permissionMode が在れば status、無ければ出さない。その他の system → notice（info, system:<subtype>）
  *   result → turn_end（success / error / interrupted。reason = terminal_reason か subtype）
  *   control_request can_use_tool → ask（AskUserQuestion = question、ExitPlanMode = plan、他 = permission）。他の subtype は無視（driver の物）
  *   control_cancel_request（待っている ask の）→ ask_resolved cancelled（by = claude）。control_response → 無視（center が書いた物の答え）
@@ -258,6 +258,12 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       return [notice("warn", "permission_denied", tool ? `道具 ${tool} が拒否された` : short(line))];
     }
     if (sub.startsWith("hook_")) return [];
+    if (sub === "status") {
+      // system/status は notice にしない。permissionMode が在れば status の event、無ければ出さない
+      if (!str(line.permissionMode)) return [];
+      // system/status は turn の処理中（claude が出力している間）に来るので state は running
+      return [ev({ kind: "status", state: "running", permissionMode: line.permissionMode as string })];
+    }
     return [notice("info", `system:${sub}`, short(line))];
   }
 
