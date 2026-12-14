@@ -38,8 +38,12 @@ export function listProcesses(): Promise<ProcInfo[] | null> {
  */
 export function matchesRc(command: string, project: string): boolean {
   const tokens = command.split(/\s+/).filter((t) => t !== "");
-  if (!tokens.includes("remote-control")) return false;
   const names = [capSessionName(project), project];
+  // 0.1.101 までの端末の道: `claude --remote-control <名>-cap ...`（親は bantou-pty-wrapper）。token 完全一致。
+  for (let i = 0; i < tokens.length - 1; i++) {
+    if (tokens[i] === "--remote-control" && names.includes(tokens[i + 1])) return true;
+  }
+  if (!tokens.includes("remote-control")) return false;
   for (let i = 0; i < tokens.length - 1; i++) {
     if (tokens[i] === "--name" && names.includes(tokens[i + 1])) return true;
   }

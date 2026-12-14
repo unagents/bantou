@@ -61,8 +61,8 @@ export const TRUNCATE_KEEP_BYTES = 16 * 1024;
 const NOTICE_TEXT_MAX = 512;
 /** center が送っていない発言（peer 等）の本文として残す先頭の長さ（文字） */
 export const PEER_TEXT_MAX = 2000;
-/** origin.kind がこれなら center（stdin）から来た発言の echo と見る */
-const OWN_ORIGIN_KINDS = new Set(["center", "user", "sdk", "stdin"]);
+/** origin.kind がこれなら利用者（自分）の発言と見る。human は端末で利用者が打った発言（transcript の実測） */
+const OWN_ORIGIN_KINDS = new Set(["center", "user", "sdk", "stdin", "human"]);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 

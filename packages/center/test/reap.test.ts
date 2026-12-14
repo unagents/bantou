@@ -108,3 +108,17 @@ test("reapOrphans: ps が取れなければ何もしない / 一致なしなら 
   assert.equal(await reapOrphans("proj-a", g.deps), 0);
   assert.deepEqual(g.sent, []);
 });
+
+test("matchesRc: 端末の道（0.1.101 まで）の claude --remote-control <名>-cap も合う。名前は完全一致", () => {
+  const T = "claude --remote-control proj-a-cap --permission-mode auto";
+  assert.equal(matchesRc(T, "proj-a"), true);
+  assert.equal(matchesRc("claude --remote-control proj-a", "proj-a"), true);
+  assert.equal(matchesRc("claude --remote-control proj-ab-cap", "proj-a"), false);
+  assert.equal(matchesRc("claude --remote-control proj-a-cap-cap", "proj-a"), false);
+  assert.equal(matchesRc("claude --remote-control proj-b-cap", "proj-a"), false);
+  assert.equal(matchesRc("claude --remote-control=proj-a-cap", "proj-a"), false);
+  assert.equal(matchesRc("claude --remote-control", "proj-a"), false);
+  assert.equal(matchOrphan(proc({ command: T }), "proj-a"), true);
+  assert.equal(matchOrphan(proc({ command: T, ppid: 777 }), "proj-a"), false);
+  assert.equal(matchOrphan(proc({ command: T, pid: 9 }), "proj-a", { ownPids: new Set([9]) }), false);
+});

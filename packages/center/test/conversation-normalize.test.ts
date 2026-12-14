@@ -199,3 +199,10 @@ test("assistant の知らない block の notice は type の名前だけ（生�
   assert.deepEqual(notices.map((e) => e.kind === "notice" && [e.code, e.text]), [["assistant_block:server_tool_use", "server_tool_use"]]);
   assert.ok(!JSON.stringify(out).includes("SECRET-BODY"));
 });
+
+test("isExternalUserLine: origin.kind human は自分の発言（外ではない）。live の normalizer も出さない", async () => {
+  const { isExternalUserLine } = await import("../src/conversation/normalize.js");
+  assert.equal(isExternalUserLine({ type: "user", origin: { kind: "human" } }), false);
+  assert.equal(isExternalUserLine({ type: "user", origin: { kind: "peer" } }), true);
+  assert.equal(isExternalUserLine({ type: "user", isSynthetic: true, origin: { kind: "human" } }), true);
+});

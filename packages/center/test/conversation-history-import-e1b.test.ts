@@ -106,3 +106,15 @@ test("E1f MED-3: 非同期の読み・解釈は同期版と同じ結果（上限
   assert.deepEqual(a, claudeTranscriptOutputs(big, "sid", () => 1));
   assert.equal(a.length, 1000);
 });
+
+test("transcript の origin.kind が human の発言は利用者の発言（from.kind user）。peer・synthetic は peer のまま", () => {
+  const text = [
+    line({ type: "user", origin: { kind: "human" }, message: { role: "user", content: "端末で打った" } }),
+    line({ type: "user", origin: { kind: "peer", from: "x" }, message: { role: "user", content: "他から" } }),
+    line({ type: "user", isSynthetic: true, origin: { kind: "human" }, message: { role: "user", content: "合成" } }),
+  ].join("\n");
+  const hub = mk();
+  importHistoryIfEmpty(hub, "s", claudeTranscriptOutputs(text, "sid"));
+  const evs = hub.page("s", { latest: true }, 40).events as Array<{ kind: string; text: string; from: { kind: string } }>;
+  assert.deepEqual(evs.map((e) => [e.text, e.from.kind]), [["端末で打った", "user"], ["他から", "peer"], ["合成", "peer"]]);
+});
