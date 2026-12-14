@@ -174,6 +174,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
           if (agentLoginRefuse) return gqlError(agentLoginRefuse, "OPERATION_FAILED");
           const ag = namedAgents.find((x) => x.id === v.agentId);
           if (!ag || ag.isDefault) return gqlError("既定の agent は login できない", "OPERATION_FAILED");
+          // W74: like the center, a running attempt of the same agent comes back as is
+          if (agentLogin && agentLogin.agentId === ag.id && ["STARTING", "WAITING_CODE", "WAITING_DEVICE", "VERIFYING"].includes(String(agentLogin.state))) return jsonT({ startAgentLogin: structuredClone(agentLogin) });
           const t = Date.now();
           const claude = ag.kind === "claude";
           agentLogin = { attemptId: `t${mutations.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1&padding=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };

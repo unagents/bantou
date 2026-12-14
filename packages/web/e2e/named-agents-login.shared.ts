@@ -155,18 +155,41 @@ const leave = (page: Page) => page.getByTestId("center-tabs").getByRole("tab").f
 
 /** W72: the panel going away (M1), polls failing (M2), polling stops after close (M3). */
 export function namedAgentsLoginCloseTests() {
-  test("agent login (h): closing claude's WAITING_CODE cancels once; codex's WAITING_DEVICE is left to finish", async ({ page, stack }) => {
+  test("agent login (h): a tab switch does not cancel; back, the same attempt goes on. 「やめる」 and closing cancel claude's WAITING_CODE once; codex's WAITING_DEVICE is left", async ({ page, stack }) => {
+    const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
     const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
     const panel = await openLogin(page, sec, "work");
     await expect(panel.getByTestId("agent-login-code")).toBeVisible();
-    await leave(page);
-    await expect.poll(() => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length).toBe(1);
-    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
-    const p2 = await openLogin(page, sec, "cx");
-    await expect(p2.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+    const first = stack.agentLogin()!.attemptId;
     await leave(page);
     await page.waitForTimeout(500);
-    expect(loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length).toBe(1);
+    expect(cancels()).toBe(0);
+    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+    const back = await openLogin(page, sec, "work");
+    await expect(back.getByTestId("agent-login-url")).toHaveText(URL_);
+    expect(stack.agentLogin()!.attemptId).toBe(first);
+    expect(stack.agentLogin()!.state).toBe("WAITING_CODE");
+    // closing on purpose (the card's 「ログイン」 again) cancels once
+    await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
+    await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+    await expect(sec.getByTestId("agent-login")).toHaveCount(0);
+    await expect.poll(cancels).toBe(1);
+    // 「やめる」 cancels once
+    await page.clock.fastForward(11_000);
+    const p3 = await openLogin(page, sec, "work");
+    await expect(p3.getByTestId("agent-login-code")).toBeVisible();
+    await p3.getByTestId("agent-login-cancel").click();
+    await expect.poll(cancels).toBe(2);
+    await p3.getByTestId("agent-login-close").click();
+    // codex: closing WAITING_DEVICE does not cancel
+    const p2 = await openLogin(page, sec, "cx");
+    await expect(p2.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+    await sec.getByTestId("named-agent-row-cx").getByTestId("named-agent-row-menu").click();
+    await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+    await expect(sec.getByTestId("agent-login")).toHaveCount(0);
+    await leave(page);
+    await page.waitForTimeout(500);
+    expect(cancels()).toBe(2);
   });
 
   test("agent login (i): 3 failed polls say the center is unreachable; a null attempt offers retry and stops polling", async ({ page, stack }) => {
