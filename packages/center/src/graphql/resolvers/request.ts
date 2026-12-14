@@ -51,7 +51,12 @@ export const requestQueryResolvers: Record<string, Resolver> = {
 export const requestMutationResolvers: Record<string, Resolver> = {
   deleteSessionRequest: async (_p, args, { services }) => {
     try {
-      return await services.deleteSessionRequest(checkSessionName(String(args.session)), String(args.id));
+      // 削除は取り返しがつかないので、center に実在する session の名前の時だけ通す（名前の形が合うだけの store には届かせない）
+      const session = checkSessionName(String(args.session));
+      if (!services.sessions.list().some((s) => s.name === session)) {
+        throw new GraphQLError("未定義の session", { extensions: { code: "NOT_FOUND" } });
+      }
+      return await services.deleteSessionRequest(session, String(args.id));
     } catch (e) {
       return requestFailure(e);
     }

@@ -550,7 +550,7 @@ test("createSession: agent は任意。渡した時だけ sessions.create に届
 // ---- 依頼の削除（deleteSessionRequest）----
 
 test("deleteSessionRequest: passes the session and the id and returns what was deleted", async () => {
-  const t = await boot({ deleteSessionRequest: async (...a: unknown[]) => ({ id: a[1], title: "依頼 1", change: "c1" }) });
+  const t = await boot({ sessions: { list: () => [info("Work_1-x")] }, deleteSessionRequest: async (...a: unknown[]) => ({ id: a[1], title: "依頼 1", change: "c1" }) });
   try {
     const r = await t.call(`mutation($s: String!, $i: String!){ deleteSessionRequest(session:$s, id:$i){ id title change } }`, { s: "Work_1-x", i: "r1" });
     assert.equal(r.errors, undefined);
@@ -572,7 +572,7 @@ test("deleteSessionRequest: every refusal and failure carries extensions.code an
     gone: new RequestError("NOT_FOUND", "既に消えています"),
     down: new RequestError("EXTERNAL_UNAVAILABLE", "OpenSpec MCP に届かないため、何も消していません"),
   };
-  const t = await boot({ deleteSessionRequest: async (_s: string, id: string) => { throw failures[id]; } });
+  const t = await boot({ sessions: { list: () => [info("s")] }, deleteSessionRequest: async (_s: string, id: string) => { throw failures[id]; } });
   try {
     for (const [id, e] of Object.entries(failures)) {
       const r = await t.call(`mutation($i: String!){ deleteSessionRequest(session:"s", id:$i){ id } }`, { i: id });
@@ -587,7 +587,10 @@ test("deleteSessionRequest: every refusal and failure carries extensions.code an
 
 test("deleteSessionRequest: a bad session name never reaches the service; any kind of key may delete (the web relay allows it)", async () => {
   let calls = 0;
-  const t = await boot({ deleteSessionRequest: async () => { calls++; return { id: "r1", title: "", change: null }; } });
+  const t = await boot({
+    sessions: { list: () => [info("ab")] },
+    deleteSessionRequest: async () => { calls++; return { id: "r1", title: "", change: null }; },
+  });
   try {
     const bad = await t.call(`mutation{ deleteSessionRequest(session:"a b", id:"r1"){ id } }`);
     assert.match(bad.errors![0].message, /英数字と _ - のみ/);
@@ -595,6 +598,22 @@ test("deleteSessionRequest: a bad session name never reaches the service; any ki
     const ok = await t.call(`mutation{ deleteSessionRequest(session:"ab", id:"r1"){ id change } }`);
     assert.deepEqual(ok.data!.deleteSessionRequest, { id: "r1", change: null });
     assert.equal(calls, 1);
+  } finally {
+    await t.close();
+  }
+});
+
+test("deleteSessionRequest: a session the center does not have is NOT_FOUND and nothing is sent", async () => {
+  let calls = 0;
+  const t = await boot({
+    sessions: { list: () => [info("other")] },
+    deleteSessionRequest: async () => { calls++; return { id: "r1", title: "", change: null }; },
+  });
+  try {
+    const r = await t.call(`mutation{ deleteSessionRequest(session:"ghost", id:"r1"){ id } }`);
+    assert.equal(r.data, null);
+    assert.equal(r.errors![0].extensions.code, "NOT_FOUND");
+    assert.equal(calls, 0);
   } finally {
     await t.close();
   }
