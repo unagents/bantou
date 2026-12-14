@@ -44,6 +44,9 @@ export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid s
 /** `withAgent`: the request names an agent (`agent: String`); a center older than the agents does not know the argument, so it is left out for claude. */
 export const mCreateSession = (f?: SessionFieldSet, withAgent = false) =>
   `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}) { ${sessionFields(f)} } }`;
+/** createSession with a named agent (`agentId`; a center with `namedAgents` only). */
+export const mCreateSessionWithAgentId = (f?: SessionFieldSet) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId) { ${sessionFields(f)} } }`;
 export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 /** Only used with the user's acknowledgement: a center before this argument rejects the document, so the plain one above stays for the normal sleep. */
 export const M_SLEEP_SESSION_ACK = "mutation SleepSessionAck($name: String!, $ack: Boolean) { sleepSession(name: $name, acknowledgeUnknownBackground: $ack) { name state accepted sleeping pending } }";

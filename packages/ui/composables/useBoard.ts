@@ -3,6 +3,7 @@ import { useIntervalFn } from "@vueuse/core";
 import { listSessions, onSessionListChanged } from "../api";
 import { rowSleepBlock } from "./sleepButton";
 import { DEFAULT_AGENT, agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
+import { namedAgentShown } from "./namedAgents";
 import type { ChipKey } from "./useSessionBoard";
 import { capActivity, sessionProgress, UNKNOWN_ACTIVITY_GRACE_MS, startupWaiting, type SessionProgress } from "./sessionStatus";
 import type { CenterAuthState, ContextUsage, RemoteIssue, Session, SessionActivity, SessionList } from "../types";
@@ -45,7 +46,7 @@ export interface SessionGroup {
   /** The agent mark's tooltip. */
   agentTip: string;
   /** W33: what the agent + model mark shows (`model` absent: an older center that does not tell it). */
-  modelMark: Pick<Session, "agent" | "capabilities" | "model">;
+  modelMark: Pick<Session, "agent" | "capabilities" | "model" | "agentName">;
   /** Why this center cannot run the session's agent (null: it can). Such a session has no terminal and cannot be woken or put to sleep. */
   unusable: string | null;
   /** The agent can report the number of background runs (false: not known, so none is counted). */
@@ -147,6 +148,11 @@ export function useBoard() {
       g.agentText = agentMarkText(r);
       g.agentTip = agentTip(r);
       g.modelMark = { agent: r.agent, capabilities: r.capabilities, model: r.model };
+      // W41: a named agent (not the kind's default) is shown by its name (the row and the header mark).
+      if (namedAgentShown(r)) {
+        g.agentText = r.agentName ?? g.agentText;
+        g.modelMark = { ...g.modelMark, agentName: r.agentName };
+      }
       g.unusable = agentUnusable(r);
       g.backgroundKnown = r.backgroundKnown !== false && r.capabilities?.backgroundCount !== false;
       g.auth = r.auth ?? null;

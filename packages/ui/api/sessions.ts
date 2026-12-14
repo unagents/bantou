@@ -12,6 +12,7 @@ import {
   M_SLEEP_SESSION_ACK,
   M_UPDATE_SESSION_SETTINGS,
   mCreateSession,
+  mCreateSessionWithAgentId,
   mUpdateSession,
   mWakeSession,
   Q_AGENTS,
@@ -179,6 +180,12 @@ export const createSession = async (name: string, settings?: ProjectSettings, pa
   const other = agent && agent !== DEFAULT_AGENT ? agent : null;
   const vars = { name, path: path?.trim() || null, settings: settings ?? null, ...(other ? { agent: other } : {}) };
   return toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSession(f, !!other), vars))).createSession);
+};
+
+/** Create a session with a named agent (`agentId`, its kind decides the agent). For a non-default named agent only. */
+export const createSessionWithAgentId = async (name: string, agentId: string, settings?: ProjectSettings, path?: string): Promise<Session> => {
+  const vars = { name, path: path?.trim() || null, settings: settings ?? null, agentId };
+  return toSession((await askSession((f) => graphql.request<{ createSession: GqlSession }>(mCreateSessionWithAgentId(f), vars))).createSession);
 };
 
 /**

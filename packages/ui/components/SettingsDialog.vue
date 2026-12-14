@@ -353,7 +353,7 @@ const sidecarVisible = computed(() => !remoteOnly.value || !!settings.value?.ena
 const anyDirty = computed(() => dirty.value || commonDirty.value);
 
 // The center view's tabs. Each settings tab is marked while it has a change not saved yet.
-type CenterTab = "status" | "local" | "common" | "openspec";
+type CenterTab = "status" | "local" | "common" | "openspec" | "agents";
 const tab = ref<CenterTab>("status");
 const commonTabDirty = computed(
   () =>
@@ -368,6 +368,7 @@ const tabDirty = computed<Record<CenterTab, boolean>>(() => ({
   local: dirty.value,
   common: commonTabDirty.value,
   openspec: openspecTabDirty.value,
+  agents: false,
 }));
 // "この PC の center" only while this PC's center is used (settings.enabled); without it the tab goes (and, if it was
 // open, the view goes back to 状態).
@@ -379,6 +380,7 @@ const tabItems = computed(() =>
       { value: "local", label: "この PC の center" },
       { value: "common", label: "共通の設定" },
       { value: "openspec", label: "OpenSpec" },
+      { value: "agents", label: "エージェント" },
     ] as const
   )
     .filter((t) => t.value !== "local" || localTabVisible.value)
@@ -806,6 +808,9 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           <p v-if="commonError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="center-openspec-error">
             center から読めない・保存できない: {{ commonError }}
           </p>
+        </section>
+        <section v-if="tab === 'agents'" class="flex flex-col gap-2" data-testid="center-agents-section">
+          <NamedAgentsSection :active="open && tab === 'agents'" />
         </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
         <UButton

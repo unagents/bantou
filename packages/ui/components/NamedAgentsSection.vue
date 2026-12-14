@@ -1,0 +1,253 @@
+<script setup lang="ts">
+import { agentExecutableCheck, namedAgentCreate, namedAgentDelete, namedAgentList, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { isSchemaRejection } from "../api/session-changes-util";
+import { agentKindLabel, agentPathLabel, loginLabel } from "../composables/namedAgents";
+
+/** Named agents (the center's `namedAgents`): list, add, change and remove. Read again after every operation (no subscription). */
+const props = defineProps<{ active: boolean }>();
+
+const rows = ref<NamedAgent[]>([]);
+const loading = ref(true);
+const unsupported = ref(false);
+const loadError = ref<string | null>(null);
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
+
+async function load() {
+  loading.value = true;
+  try {
+    rows.value = await namedAgentList();
+    unsupported.value = false;
+    loadError.value = null;
+  } catch (e) {
+    rows.value = [];
+    if (isSchemaRejection(e)) unsupported.value = true;
+    else loadError.value = messageOf(e);
+  } finally {
+    loading.value = false;
+  }
+}
+watch(
+  () => props.active,
+  (v) => {
+    if (v) void load();
+  },
+  { immediate: true },
+);
+
+// --- add ---
+const kindItems = [
+  { label: "Claude", value: "claude" },
+  { label: "Codex", value: "codex" },
+];
+const adding = ref(false);
+const newName = ref("");
+const newKind = ref<NamedAgentKind>("claude");
+const newPath = ref("");
+const checkResult = ref<{ ok: boolean; text: string } | null>(null);
+const checking = ref(false);
+const saving = ref(false);
+const addError = ref<string | null>(null);
+watch([newKind, newPath], () => (checkResult.value = null));
+
+async function check() {
+  if (!newPath.value.trim()) return;
+  checking.value = true;
+  try {
+    const r = await agentExecutableCheck(newKind.value, newPath.value.trim());
+    checkResult.value = r.ok
+      ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}` }
+      : { ok: false, text: r.reason ?? "使えません" };
+  } catch (e) {
+    checkResult.value = { ok: false, text: messageOf(e) };
+  } finally {
+    checking.value = false;
+  }
+}
+
+async function create() {
+  if (!newName.value.trim() || saving.value) return;
+  saving.value = true;
+  addError.value = null;
+  try {
+    await namedAgentCreate(newName.value.trim(), newKind.value, newPath.value.trim() || null);
+    newName.value = "";
+    newPath.value = "";
+    adding.value = false;
+    await load();
+  } catch (e) {
+    addError.value = messageOf(e);
+  } finally {
+    saving.value = false;
+  }
+}
+
+// --- change ---
+const editId = ref<string | null>(null);
+const editName = ref("");
+const editPath = ref("");
+const editError = ref<string | null>(null);
+const editSaving = ref(false);
+/** The sessions the changed path counts for from their next start (the answer's `sessions`). */
+const nextStart = ref<{ id: string; sessions: string[] } | null>(null);
+
+function startEdit(a: NamedAgent) {
+  editId.value = a.id;
+  editName.value = a.name;
+  editPath.value = a.path ?? "";
+  editError.value = null;
+}
+async function saveEdit(a: NamedAgent) {
+  editSaving.value = true;
+  editError.value = null;
+  try {
+    const path = editPath.value.trim();
+    const pathChanged = path !== (a.path ?? "");
+    const res = await namedAgentUpdate(a.id, {
+      ...(editName.value.trim() !== a.name ? { name: editName.value.trim() } : {}),
+      ...(pathChanged ? (path ? { path } : { clearPath: true }) : {}),
+    });
+    nextStart.value = pathChanged && res.sessions.length ? { id: a.id, sessions: res.sessions } : null;
+    editId.value = null;
+    await load();
+  } catch (e) {
+    editError.value = messageOf(e);
+  } finally {
+    editSaving.value = false;
+  }
+}
+
+// --- remove ---
+const removeTarget = ref<NamedAgent | null>(null);
+const removeError = ref<string | null>(null);
+const removing = ref(false);
+async function remove() {
+  const a = removeTarget.value;
+  if (!a) return;
+  removing.value = true;
+  removeError.value = null;
+  try {
+    await namedAgentDelete(a.id);
+    removeTarget.value = null;
+    await load();
+  } catch (e) {
+    removeError.value = messageOf(e);
+  } finally {
+    removing.value = false;
+  }
+}
+
+const menuOf = (a: NamedAgent) => [
+  { label: "変更", icon: "i-lucide-pencil", onSelect: () => startEdit(a) },
+  {
+    label: "外す",
+    icon: "i-lucide-trash-2",
+    color: "error" as const,
+    onSelect: () => {
+      removeError.value = null;
+      removeTarget.value = a;
+    },
+  },
+];
+</script>
+
+<template>
+  <div class="flex flex-col gap-2" data-testid="named-agents">
+    <div class="flex items-center gap-2">
+      <span class="text-sm font-medium">エージェント</span>
+      <UButton
+        v-if="!unsupported && !loading"
+        class="ml-auto"
+        size="xs"
+        icon="i-lucide-plus"
+        label="足す"
+        variant="soft"
+        data-testid="named-agent-add"
+        @click="adding = !adding"
+      />
+    </div>
+    <p v-if="loading" class="text-cork-muted text-xs" data-testid="named-agents-loading">読み込み中…</p>
+    <p v-else-if="unsupported" class="text-cork-muted text-xs" data-testid="named-agents-unsupported">この版の center は名前つきのエージェントを扱えません（center の版が古い）</p>
+    <p v-else-if="loadError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-error">{{ loadError }}</p>
+
+    <div v-if="adding" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-form">
+      <UFormField label="名前">
+        <UInput v-model="newName" class="w-full" placeholder="例: claude-work" data-testid="named-agent-name" />
+      </UFormField>
+      <UFormField label="種類">
+        <URadioGroup v-model="newKind" :items="kindItems" value-key="value" orientation="horizontal" data-testid="named-agent-kind" />
+      </UFormField>
+      <UFormField label="実行 file の path（任意。空なら既定）">
+        <div class="flex gap-2">
+          <UInput v-model="newPath" class="min-w-0 flex-1 font-mono" placeholder="既定" data-testid="named-agent-path" />
+          <UButton size="sm" variant="soft" label="確かめる" :loading="checking" :disabled="!newPath.trim()" data-testid="named-agent-check" @click="check" />
+        </div>
+      </UFormField>
+      <p
+        v-if="checkResult"
+        class="text-xs whitespace-pre-wrap"
+        :class="checkResult.ok ? 'text-cork-muted' : 'text-cork-danger-text'"
+        data-testid="named-agent-check-result"
+      >
+        {{ checkResult.text }}
+      </p>
+      <p v-if="addError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-add-error">{{ addError }}</p>
+      <div class="flex justify-end gap-2">
+        <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="adding = false" />
+        <UButton size="sm" label="保存" :loading="saving" :disabled="!newName.trim()" data-testid="named-agent-save" @click="create" />
+      </div>
+    </div>
+
+    <ul v-if="!loading && !unsupported" class="flex flex-col gap-2" data-testid="named-agent-list">
+      <li
+        v-for="a in rows"
+        :key="a.id"
+        class="border-cork-border flex flex-col gap-1 rounded border p-2 sm:flex-row sm:items-center sm:gap-3"
+        :data-testid="`named-agent-row-${a.name}`"
+      >
+        <template v-if="editId === a.id">
+          <div class="flex min-w-0 flex-1 flex-col gap-2" data-testid="named-agent-edit">
+            <UInput v-model="editName" class="w-full" data-testid="named-agent-edit-name" />
+            <UInput v-model="editPath" class="w-full font-mono" placeholder="既定" data-testid="named-agent-edit-path" />
+            <p v-if="editError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-edit-error">{{ editError }}</p>
+            <div class="flex justify-end gap-2">
+              <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="editId = null" />
+              <UButton size="sm" label="保存" :loading="editSaving" data-testid="named-agent-edit-save" @click="saveEdit(a)" />
+            </div>
+          </div>
+        </template>
+        <template v-else>
+          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+            <div class="flex items-center gap-2">
+              <span class="truncate text-sm font-medium" data-testid="named-agent-row-name">{{ a.name }}</span>
+              <UBadge :label="agentKindLabel(a.kind)" variant="subtle" color="neutral" size="sm" data-testid="named-agent-row-kind" />
+              <UBadge v-if="a.isDefault" label="既定" variant="subtle" color="primary" size="sm" data-testid="named-agent-row-default" />
+            </div>
+            <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
+            <span class="text-cork-muted text-xs">
+              <span data-testid="named-agent-row-login">ログイン: {{ loginLabel(a.login) }}</span>
+              · <span data-testid="named-agent-row-sessions">session {{ a.sessionCount }}</span>
+            </span>
+            <p v-if="nextStart?.id === a.id" class="text-cork-muted text-xs" data-testid="named-agent-next-start">
+              次の起動から使う session: {{ nextStart.sessions.join("、") }}
+            </p>
+          </div>
+          <!-- room for the login action (next stage) -->
+          <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
+            <UDropdownMenu v-if="!a.isDefault" :items="menuOf(a)">
+              <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />
+            </UDropdownMenu>
+          </div>
+        </template>
+      </li>
+    </ul>
+
+    <div v-if="removeTarget" class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="named-agent-remove-confirm">
+      <p class="text-sm">「{{ removeTarget.name }}」を外しますか</p>
+      <p v-if="removeError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-remove-error">{{ removeError }}</p>
+      <div class="flex justify-end gap-2">
+        <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="removeTarget = null" />
+        <UButton size="sm" color="error" label="外す" :loading="removing" data-testid="named-agent-remove-ok" @click="remove" />
+      </div>
+    </div>
+  </div>
+</template>
