@@ -348,7 +348,7 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
    - 形は 3.4.5。center の再起動・app の更新で消え、その後の会話だけが画面に出る（今の端末の出力の持ち方と同じ）。読み込みの形（最新から逆順・scroll で巻き戻すと buffer の古い分を順に取り足す）は利用者の草案のまま 3.4 で進める。
    - 今の決めとの関係: `packages/center/src/agents/claude/transcript.ts` の頭と `docs/design/external-memory.md` の「会話の本文は保存・配布・log に出さない」のうち、**disk に保存しない・log に出さないはそのまま守る**。変わるのは「画面（bantou の client）へ配る」事と「center の memory に持つ」事だけ。実装の単位 B5 の commit で、transcript.ts の注記に「stream の session では `conversation/event-log.ts`（memory だけ）と `conversation-hub.ts` が本文を画面へ配る。disk・log には出さない」を足し、external-memory.md に同じ趣旨の 1 行を足す。
    - 【決定】会話の session の外部記憶への渡しは、橋（`conversation/agent-events.ts`）が `agentEvents` に出す `turn-started`（`user.text`）・`turn-ended`（`lastMessage`）だけにする。claude と codex の両方を覆う。hooks の event は会話の session では流さない（R35 の M1、commit 1f70a63f）。
-3. **remote control（claude.ai / アプリからの操作）**（未決のまま。切り替えの前に実機で確かめる項目に残す）
+3. **remote control（claude.ai / アプリからの操作）**【決定】確かめずに失う事を受け入れる（利用者の決定、2026-12-15）。control `remote_control` の道は実測で有効にできたが、claude.ai / アプリからの実際の操作は確かめない
    - 推奨 (a) 切り替えの前に実機で確かめ、動けば session の画面に「claude.ai で開く」の切り替えを置く（既定は今と同じに合わせる）。
    - (b) やめる: claude.ai / アプリから bantou の session は操作できなくなる（bantou の web が代わり）。
 4. **Agent SDK の注記（claude.ai の login の扱い）**: 推奨 = 今と同じく利用者自身の login の claude を利用者自身の道具が動かす形を続ける（新しい作りでもこの点は変わらない）。気になる場合は API key の利用に限る案も在る（利用料の形が変わる）。

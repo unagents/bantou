@@ -69,8 +69,8 @@
 
 | # | 内容 | 完了の条件 | 前提 |
 |---|---|---|---|
-| D1 | 既定を `conversationView: true` に。release note | 新しい session が全て会話の表示 | 全部 + 利用者の実機の確認 |
-| D2 | claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所、`agents/claude/first-input.ts`・`adapter.ts` の `sendText`、`resession.ts` の `pasteInput`）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | D1 の後 1 版 |
+| D1 | 【済み 567cf0cb】既定を `conversationView: true` に（false で今までの端末の表示に戻る）。release note | 新しい session が全て会話の表示 | 全部 + 利用者の実機の確認 |
+| D2 | claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所、`agents/claude/first-input.ts`・`adapter.ts` の `sendText`、`resession.ts` の `pasteInput`）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | 0.1.101（D1）が動くのを確かめた後の 0.1.102 |
 | D3 | 【U0 で足した】codex も pty を離れた時だけ（決め 1 a、または codex の移行の後）: pty-wrapper の同梱を外す。`desktop/src-tauri/tauri.conf.json:20-22`・`center-app/src-tauri/tauri.conf.json:18-21` の `externalBin`、`desktop/scripts/build-sidecar.ts:58-65`、`center-app/scripts/update-center.sh:705`（app の差し替えで `bantou-pty-wrapper` を回す。`externalBin` と**同じ commit で**直さないと更新が壊れる）、`center-app/test/update-center-world.mjs:28`、README | 更新の test（update-center-world）が通る。古い版からの center-app の更新が通る | D2 + codex の移行 |
 
 ## 並列と順
@@ -242,16 +242,16 @@ D1 → D2 → D3。B19 は予備（U3 の実測で socket の道は自分で気�
 19. 【B22】peer の turn: 待機中の session に messenger の発言が届くと、claude が自分で turn を始め、画面に from peer の発言と作業中が出る。
 20. 【X1〜X4】codex の session（app-server の login の要る所）: turn の event の並び・許可の往復（permission mode の写しどおりに問いが出るか）・login 切れの形。
 21. AskUserQuestion の複数選択の答えの形が claude に正しく届く。
-22. （決め 3 は未決）remote control の有効化と claude.ai / アプリからの操作。
+22. （決め 3 は「確かめずに失う事を受け入れる」と決まった。この項目は実機では確かめない）remote control の有効化と claude.ai / アプリからの操作。
 23. 【R36 M3】iOS の Safari で入力欄に触れても拡大されない（スマホの入力欄の文字は 16px）。
 24. claude が result の後に synthetic な user の行を出して作業中のまま残らないか（割り込みの後に 1 度確かめる）。
 25. web からの添付は画像だけ（今までどおり）。
 26. 【C3・UI8】古い desktop / web で会話の session を開くと「更新して」が 1 回だけ出る。新しい desktop / web で古い center につなぐと「center を更新して」が出る。
 27. 【R35 M1】外部記憶に 1 turn が 1 件ずつ入る。
 
-## 切り替えまでの段取り（master-cap の案。決定ではない）
+## 切り替えまでの段取り（利用者の決定、2026-12-15）
 
-1. `feat/conversation-view` を `develop` に入れ、`conversationView` の既定は false のまま公開する（見た目は今のまま）。
-2. 利用者の手元の center 1 台だけ `conversationView` を入れ、利用者が実機で上の項目を確かめる。
-3. 通ったら D1（既定を true）を公開する。
-4. D2（claude の pty の道を消す）・D3（pty-wrapper を外す。codex も会話の表示に移ったので D2 と一緒に出来る）は D1 の後の版。
+1. 公開の段取りは B: 実機の確かめ（上の項目）は飛ばす。0.1.101 から既定で会話の表示（`conversationView: true`）にする（D1。567cf0cb）。
+2. 0.1.101 には設定で端末の表示に戻す道（`conversationView: false`）を残す。
+3. D2（claude の pty の道を消す）・D3（pty-wrapper を外す）は 0.1.101 では出さない。0.1.101 が動くのを確かめた後の 0.1.102 で出す。
+4. 決め 3（claude.ai・アプリからの remote control）は確かめずに失う事を受け入れる。
