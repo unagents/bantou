@@ -18,11 +18,33 @@ pub const MAX_BYTES: usize = 20 * 1024 * 1024;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const TYPES_HINT: &str = "png / jpeg / gif / webp のみ";
 
-/// What the webview shows: the paths that were typed into the pty, and one short line per refusal.
+/// What the webview shows: the saved paths (typed into the pty of a terminal session), and one short line per refusal.
+/// `attached` is the same images as the conversation's attachments (id = the saved file name, B14): a conversation
+/// session sends them with the next message instead of typing the paths.
 #[derive(Debug, Default, Serialize, PartialEq)]
 pub struct AttachOutcome {
     pub saved: Vec<String>,
     pub errors: Vec<String>,
+    pub attached: Vec<Attached>,
+}
+
+/// One saved image as a conversation attachment.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Attached {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+/// The attachment id of a saved path: its file name (B14).
+pub fn attachment_id(path: &str) -> String {
+    file_name(Path::new(path))
+}
+
+/// The text to type into the pty after saving: none for a conversation session (its attachments go with the next message).
+pub fn pty_text(out: &AttachOutcome, conversation: bool) -> Option<String> {
+    (!conversation && !out.saved.is_empty()).then(|| input_text(&out.saved))
 }
 
 /// The center's answer to a saved image.
@@ -136,7 +158,7 @@ pub async fn upload(
     serde_json::from_str(&text).map_err(|e| format!("center の応答が読めない: {e}"))
 }
 
-async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>) -> CmdResult<AttachOutcome> {
+async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>, conversation: bool) -> CmdResult<AttachOutcome> {
     let t = crate::center_mcp::target(app)?;
     let url = session_url(&t.url, session, "attachments").map_err(CommandError::Other)?;
     let client = app.state::<Terminals>().client();
@@ -153,6 +175,7 @@ async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>) -> Cmd
         match upload(&client, url.clone(), t.token.as_deref(), data, kind).await {
             Ok(s) => {
                 log::info!("attachment [{session}]: saved {} ({} bytes, {})", s.path, s.bytes, s.kind);
+                out.attached.push(Attached { id: attachment_id(&s.path), name: name.clone(), kind: s.kind.clone() });
                 out.saved.push(s.path);
             }
             Err(e) => {
@@ -161,8 +184,7 @@ async fn run(app: &tauri::AppHandle, session: &str, sources: Vec<Source>) -> Cmd
             }
         }
     }
-    if !out.saved.is_empty() {
-        let text = input_text(&out.saved);
+    if let Some(text) = pty_text(&out, conversation) {
         if let Err(e) = post(app, session, "input", json!({ "data": b64(text.as_bytes()) })).await {
             log::warn!("attachment [{session}]: paths saved but typing them failed: {e}");
             out.errors.push(format!("path は保存したが入力に書けなかった: {e}"));
@@ -186,13 +208,13 @@ fn b64(bytes: &[u8]) -> String {
 
 /// Dropped files (paths from the Tauri drag-drop event).
 #[tauri::command]
-pub async fn session_attach_paths(app: tauri::AppHandle, session: String, paths: Vec<String>) -> CmdResult<AttachOutcome> {
-    run(&app, &session, paths.into_iter().map(|p| Source::File(PathBuf::from(p))).collect()).await
+pub async fn session_attach_paths(app: tauri::AppHandle, session: String, paths: Vec<String>, conversation: Option<bool>) -> CmdResult<AttachOutcome> {
+    run(&app, &session, paths.into_iter().map(|p| Source::File(PathBuf::from(p))).collect(), conversation.unwrap_or(false)).await
 }
 
 /// The file dialog (several files); cancel = nothing happens.
 #[tauri::command]
-pub async fn session_attach_pick(app: tauri::AppHandle, session: String) -> CmdResult<AttachOutcome> {
+pub async fn session_attach_pick(app: tauri::AppHandle, session: String, conversation: Option<bool>) -> CmdResult<AttachOutcome> {
     let picked = rfd::AsyncFileDialog::new()
         .add_filter("画像", &["png", "jpg", "jpeg", "gif", "webp"])
         .pick_files()
@@ -201,7 +223,7 @@ pub async fn session_attach_pick(app: tauri::AppHandle, session: String) -> CmdR
     if picked.is_empty() {
         return Ok(AttachOutcome::default());
     }
-    run(&app, &session, picked.into_iter().map(|f| Source::File(f.path().to_path_buf())).collect()).await
+    run(&app, &session, picked.into_iter().map(|f| Source::File(f.path().to_path_buf())).collect(), conversation.unwrap_or(false)).await
 }
 
 #[cfg(test)]
@@ -238,6 +260,21 @@ mod tests {
         assert_eq!(input_text(&["/a/1.png".into()]), " /a/1.png ");
         assert_eq!(input_text(&["/a/1.png".into(), "/a/2.jpg".into()]), " /a/1.png /a/2.jpg ");
         assert!(!input_text(&["/a".into()]).contains('\r') && !input_text(&["/a".into()]).contains('\n'));
+    }
+
+    #[test]
+    fn conversation_session_types_nothing_and_returns_the_attachment_ids() {
+        let out = AttachOutcome {
+            saved: vec!["/c/att/abc123.png".into()],
+            errors: vec![],
+            attached: vec![Attached { id: attachment_id("/c/att/abc123.png"), name: "shot.png".into(), kind: "image/png".into() }],
+        };
+        assert_eq!(out.attached[0].id, "abc123.png");
+        assert_eq!(pty_text(&out, true), None);
+        assert_eq!(pty_text(&out, false).as_deref(), Some(" /c/att/abc123.png "));
+        assert_eq!(pty_text(&AttachOutcome::default(), false), None);
+        let v = serde_json::to_value(&out).unwrap();
+        assert_eq!(v["attached"][0], json!({ "id": "abc123.png", "name": "shot.png", "type": "image/png" }));
     }
 
     #[test]

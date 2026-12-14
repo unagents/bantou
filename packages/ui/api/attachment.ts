@@ -10,6 +10,8 @@ export interface AttachOutcome {
   saved: string[];
   /** One short reason per refused / failed image. */
   errors: string[];
+  /** The saved images as conversation attachments (id = saved file name, B14). Desktop only; a conversation session sends them with the next message. */
+  attached?: { id: string; name: string; type: string }[];
 }
 
 /**
@@ -74,8 +76,8 @@ export async function sessionAttachFiles(session: string, files: File[]): Promis
 }
 
 /** Dropped files (absolute paths from the drag-drop event). */
-export const sessionAttachPaths = (session: string, paths: string[]) =>
-  getTransport().invoke<AttachOutcome>("session_attach_paths", { session, paths });
+export const sessionAttachPaths = (session: string, paths: string[], conversation = false) =>
+  getTransport().invoke<AttachOutcome>("session_attach_paths", { session, paths, ...(conversation ? { conversation } : {}) });
 
 /**
  * Web: open the browser's file picker. Resolves with the chosen files (empty on cancel) and may never resolve when the
@@ -84,10 +86,10 @@ export const sessionAttachPaths = (session: string, paths: string[]) =>
 export const pickBrowserFiles = (): Promise<File[]> | null => browserPick()?.() ?? null;
 
 /** File dialog (several files). Cancel returns empty lists. */
-export async function sessionAttachPick(session: string): Promise<AttachOutcome> {
+export async function sessionAttachPick(session: string, conversation = false): Promise<AttachOutcome> {
   const pick = browserPick();
   if (pick) return sessionAttachFiles(session, await pick());
-  return getTransport().invoke<AttachOutcome>("session_attach_pick", { session });
+  return getTransport().invoke<AttachOutcome>("session_attach_pick", { session, ...(conversation ? { conversation } : {}) });
 }
 
 /** Files dropped on the window: `position` is in physical pixels. */
