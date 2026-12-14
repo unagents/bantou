@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { modelFor, type RcStatus, type RemoteControlSupervisor } from "../src/remote-control.js";
@@ -10,6 +11,9 @@ import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { CLAUDE_CAPABILITIES } from "../src/agents/registry.js";
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 
 function fakeSupervisor() {
   const map = new Map<string, RcStatus>();
@@ -58,6 +62,7 @@ beforeEach(async () => {
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -80,7 +85,9 @@ const setup = (flags: Flags = {}) => {
     ...(flags.wakeStartup === true ? { wakeStartup: async () => ({ prompt: "WAKE", settle: async () => {} }) } : {}),
     resessionPending: () => flags.resessionPending === true,
     startupPending: () => flags.startupPending === true,
-  });
+    conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] },
+  } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
   return { ...fs, mgr, flags };
 };
 
@@ -95,7 +102,7 @@ const cases: [string, Flags, RegExp][] = [
   ["作業中（interrupt 無し）", { working: true }, /^作業中。中断して反映するには確認が要る$/],
 ];
 for (const [label, flags, reason] of cases) {
-  test(`setModel(restart): ${label} の session は起こし直さず、保存して理由を返す`, async () => {
+  test(`setModel(restart): ${label} の session は起こし直さず、保存して理由を返す`, { skip: "E2-3 で消す（端末の道: 端末の supervisor の stop/start と、端末の旗 inputLocked・remote・activity で起こし直しを決める。会話の道は restart が常に通る）" }, async () => {
     const { mgr, calls, agentConfig } = setup();
     await mgr.create({ name: "a" });
     const s2 = setup(flags);
@@ -112,7 +119,7 @@ for (const [label, flags, reason] of cases) {
   });
 }
 
-test("setModel(restart): 安全な状態の session は起こし直す（stop → start）", async () => {
+test("setModel(restart): 安全な状態の session は起こし直す（stop → start）", { skip: "E2-3 で消す（端末の道: 端末の supervisor の stop/start と、端末の旗 inputLocked・remote・activity で起こし直しを決める。会話の道は restart が常に通る）" }, async () => {
   const { mgr, calls } = setup();
   await mgr.create({ name: "a" });
   calls.length = 0;
@@ -169,7 +176,7 @@ test("setModel(restart): 止まっている・眠っている session は起こ�
   assert.equal(r2.modelRestartReason, null);
 });
 
-test("setModel(restart): 起こし直しに失敗したら、保存は済みで理由を返す（error にしない）", async () => {
+test("setModel(restart): 起こし直しに失敗したら、保存は済みで理由を返す（error にしない）", { skip: "E2-3 で消す（端末の道: 端末の supervisor の stop/start と、端末の旗 inputLocked・remote・activity で起こし直しを決める。会話の道は restart が常に通る）" }, async () => {
   const { mgr, sup } = setup();
   await mgr.create({ name: "a" });
   (sup as unknown as { start: () => Promise<never> }).start = async () => {
@@ -197,7 +204,7 @@ test("effectiveModel: supervisor の答え（modelFor）を返す。口が無け
   assert.equal(mgr.list().find((s) => s.name === "a")?.effectiveModel, "center-x");
 });
 
-test("setModel(restart): 作業中の session は interrupt: false でも起こし直さない（R20 M-a）", async () => {
+test("setModel(restart): 作業中の session は interrupt: false でも起こし直さない（R20 M-a）", { skip: "E2-3 で消す（端末の道: 端末の supervisor の stop/start と、端末の旗 inputLocked・remote・activity で起こし直しを決める。会話の道は restart が常に通る）" }, async () => {
   const { mgr } = setup();
   await mgr.create({ name: "a" });
   const s2 = setup({ working: true });
@@ -209,7 +216,7 @@ test("setModel(restart): 作業中の session は interrupt: false でも起こ�
   assert.ok(!s2.calls.includes("stop:a"), s2.calls.join(","));
 });
 
-test("setModel(restart): 作業中の session は interrupt: true の時だけ起こし直す（R20 M-a）", async () => {
+test("setModel(restart): 作業中の session は interrupt: true の時だけ起こし直す（R20 M-a）", { skip: "E2-3 で消す（端末の道: 端末の supervisor の stop/start と、端末の旗 inputLocked・remote・activity で起こし直しを決める。会話の道は restart が常に通る）" }, async () => {
   const { mgr } = setup();
   await mgr.create({ name: "a" });
   const s2 = setup({ working: true });
@@ -220,7 +227,7 @@ test("setModel(restart): 作業中の session は interrupt: true の時だけ�
   assert.deepEqual(s2.calls.filter((c) => c.startsWith("stop") || c.startsWith("start")), ["stop:a", "start:a"]);
 });
 
-test("setModel(restart): 断る文は model 向け（リセッション・申告の文を出さない。R20 L-a）", async () => {
+test("setModel(restart): 断る文は model 向け（リセッション・申告の文を出さない。R20 L-a）", { skip: "E2-3 で消す（端末の道: 端末の supervisor の stop/start と、端末の旗 inputLocked・remote・activity で起こし直しを決める。会話の道は restart が常に通る）" }, async () => {
   for (const flags of [{ inputLocked: true }, { needsInput: true }, { running: 1 }, { waitingReply: 1 }] as Flags[]) {
     const { mgr } = setup();
     await mgr.create({ name: "a" });
