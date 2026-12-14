@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { appendFile, chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAgentEventHub } from "../src/agents/events-hub.js";
@@ -96,6 +97,8 @@ async function body(dir: string): Promise<void> {
   const { contextUsage, claudeUsage } = wireContextUsage({ agentEvents, list: () => mgr.list(), publishContext: (name) => events.publish({ reason: "context", name }), configDir: cdir });
   mgr = createSessionManager({
     config, supervisor, events, log: () => {}, waitMs: 0,
+    // codex の session は会話の道（app-server）。偽の app-server を実行 file にする（PATH 上の偽の codex は --version だけに応える）
+    conversation: { codexPath: process.execPath, codexPrefixArgs: [fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url))] },
     store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {}),
     agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {}),
     activity: (n, startedAt, running) => activity.get(n, startedAt, running),
@@ -138,4 +141,6 @@ async function body(dir: string): Promise<void> {
   await appendFile(join(pdir, "a.jsonl"), "\n");
   await claudeUsage.poll();
   assert.deepEqual(names(), ["c1", "x1"]);
+  // 会話の道の app-server の子 process を止める（残ると test の process が終わらない）
+  for (const n of names()) await mgr.stop(n).catch(() => {});
 }
