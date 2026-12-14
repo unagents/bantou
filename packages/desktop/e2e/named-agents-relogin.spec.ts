@@ -1,0 +1,71 @@
+import type { Page } from "@playwright/test";
+
+import { expect, pickSession, test } from "./fixtures";
+import { boardSeed } from "./seed";
+
+// W67 (L6): a named agent's session that asks for a login opens the agent's login; after it, its sessions are restarted.
+test.use({ seed: boardSeed });
+
+type M = {
+  center: { enabled: boolean };
+  centerSessions: Record<string, unknown>[];
+  namedAgents: Record<string, unknown>[] | null;
+  agentLoginSupported: boolean;
+  agentLogin: Record<string, unknown> | null;
+  loginCalls: { tool: string; name: string; resume?: boolean }[];
+  centerAuth: (name: string, auth: string, loginError?: string | null) => void;
+};
+const mock = <T>(page: Page, fn: (m: M, a: T) => void, arg?: T) =>
+  page.evaluate(([f, a]) => (new Function("m", "a", `(${f})(m, a)`) as (m: unknown, a: unknown) => void)((window as unknown as { __BANTOU_MOCK__: unknown }).__BANTOU_MOCK__, a), [fn.toString(), arg] as const);
+const read = <K extends keyof M>(page: Page, k: K) => page.evaluate((key) => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__[key], k) as Promise<M[K]>;
+
+
+async function setup(page: Page, supported = true) {
+  await page.goto("/");
+  await mock(page, (m, a) => {
+    m.center.enabled = true;
+    m.agentLoginSupported = a;
+    m.namedAgents = [
+      { path: null, version: null, versionReason: null, warning: null, login: "NONE", sessions: [], sessionCount: 0, id: "claude", name: "claude", kind: "claude", isDefault: true },
+      { path: null, version: null, versionReason: null, warning: null, login: "NONE", sessions: [], sessionCount: 0, id: "a2", name: "work", kind: "claude", isDefault: false },
+    ];
+    for (const e of m.centerSessions) if (e.name === "careery" || e.name === "stroke-board") Object.assign(e, { agentId: "a2", agentName: "work" });
+    m.centerAuth("careery", "login_required");
+    m.centerAuth("stroke-board", "login_required");
+    m.centerAuth("agent-messenger", "login_required");
+  }, supported);
+}
+
+const restarts = async (page: Page) => (await read(page, "loginCalls")).filter((c) => c.tool === "rc_start").map((c) => c.name).sort();
+
+test("a named agent's session: the agent's login, then its LOGIN_REQUIRED sessions are restarted", async ({ page }) => {
+  await setup(page);
+  await pickSession(page, "careery");
+  await page.getByTestId("terminal-auth").click();
+  const dlg = page.getByTestId("agent-relogin-dialog");
+  await expect(dlg).toBeVisible();
+  await expect(page.getByText("agent『work』のログイン")).toBeVisible();
+  await expect(dlg.getByTestId("agent-relogin-note")).toHaveText("この agent を使う session は、ログインの後に起こし直される");
+  await expect(page.getByTestId("login-dialog")).toHaveCount(0);
+  await dlg.getByTestId("agent-login-code").fill("good-code");
+  await dlg.getByTestId("agent-login-submit").click();
+  await mock(page, (m) => { m.agentLogin!.state = "SUCCEEDED"; });
+  await expect.poll(() => restarts(page)).toEqual(["careery", "stroke-board"]);
+  await expect(dlg).toHaveCount(0);
+});
+
+test("a default agent's session keeps the session's re-login (LoginDialog)", async ({ page }) => {
+  await setup(page);
+  await pickSession(page, "agent-messenger");
+  await page.getByTestId("terminal-auth").click();
+  await expect(page.getByTestId("login-dialog")).toBeVisible();
+  await expect(page.getByTestId("agent-relogin-dialog")).toHaveCount(0);
+});
+
+test("an older center: a named agent's session keeps LoginDialog", async ({ page }) => {
+  await setup(page, false);
+  await pickSession(page, "careery");
+  await page.getByTestId("terminal-auth").click();
+  await expect(page.getByTestId("login-dialog")).toBeVisible();
+  await expect(page.getByTestId("agent-relogin-dialog")).toHaveCount(0);
+});

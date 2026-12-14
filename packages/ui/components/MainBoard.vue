@@ -360,10 +360,11 @@ defineExpose({ openCenter, openCenterUpdate });
       @renamed="onSessionRenamed"
       @updated="onSessionUpdated"
     />
-    <LoginDialog
+    <AgentReloginDialog
       v-if="loginOpen && selectedGroup"
       v-model:open="loginOpen"
       :session="selectedGroup.name"
+      :rows="centerList.sessions"
       :auth="selectedGroup.auth"
       :login-error="selectedGroup.loginError"
       @done="onLoggedIn"
