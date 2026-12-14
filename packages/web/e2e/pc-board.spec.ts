@@ -49,12 +49,13 @@ test.describe("PC width main screen", () => {
     await expect(page.locator('[data-testid="side-row"][data-name="beta"]')).toHaveAttribute("aria-current", "true");
   });
 
-  test("typing in the terminal reaches the session", async ({ page, stack }) => {
+  test("typing in the composer sends the message to the session", async ({ page, stack }) => {
     stack.setSessions(["alpha"]);
+    stack.sendMessageRequests.length = 0;
     await page.goto("/s/alpha");
-    await page.locator(".xterm").first().click();
-    await page.keyboard.type("hi");
-    await expect.poll(() => stack.inputs.filter((i) => i.session === "alpha").map((i) => i.data).join("")).toContain("hi");
+    await page.getByTestId("composer-input").fill("hi");
+    await page.getByTestId("composer-send").click();
+    await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: "alpha", text: "hi" }]);
   });
 
   test("attaching a picked file uploads its bytes", async ({ page, stack }) => {
@@ -62,7 +63,7 @@ test.describe("PC width main screen", () => {
     await page.goto("/s/alpha");
     const upload = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions/alpha/attachments");
     const chooser = page.waitForEvent("filechooser");
-    await page.getByTestId("terminal-attach").click();
+    await page.getByTestId("composer-attach").click();
     await (await chooser).setFiles({ name: "a.png", mimeType: "image/png", buffer: PNG });
     expect((await upload).headers()["content-type"]).toBe("image/png");
   });
@@ -197,14 +198,14 @@ test.describe("PC width main screen", () => {
   test("dropping a file on the terminal uploads it", async ({ page, stack }) => {
     stack.setSessions(["alpha"]);
     await page.goto("/s/alpha");
-    await expect(page.locator(".xterm").first()).toBeVisible();
+    await expect(page.getByTestId("conversation-session")).toBeVisible();
     const upload = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions/alpha/attachments");
     const dt = await page.evaluateHandle((b64) => {
       const d = new DataTransfer();
       d.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], "a.png", { type: "image/png" }));
       return d;
     }, PNG.toString("base64"));
-    await page.locator(".xterm").first().dispatchEvent("drop", { dataTransfer: dt });
+    await page.getByTestId("conversation-session").dispatchEvent("drop", { dataTransfer: dt });
     expect((await upload).headers()["content-type"]).toBe("image/png");
   });
 

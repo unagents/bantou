@@ -7,7 +7,6 @@ test("an unknown URL shows no board and picks no session", async ({ page, stack 
   await page.goto("/foo");
   await expect(page.getByText("404").first()).toBeVisible();
   await expect(page.getByTestId("side-row")).toHaveCount(0);
-  await expect(page.locator(".xterm")).toHaveCount(0);
   // `/` still shows the board
   await page.goto("/");
   await expect(page.getByTestId("side-row")).toHaveCount(2);

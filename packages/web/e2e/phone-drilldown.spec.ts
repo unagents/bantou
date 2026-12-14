@@ -35,7 +35,7 @@ for (const width of [360, 390]) {
       await expect(page).toHaveURL(/\/s\/alpha$/);
       await expect(page.getByTestId("session-bar-name")).toHaveText("alpha");
       await expect(page.getByText("alpha", { exact: true }).filter({ visible: true })).toHaveCount(1);
-      for (const id of ["web-back", "session-remote-open", "phone-tab-chat", "phone-tab-changes", "session-settings-open", "session-sleep", "terminal-attach"]) await expect(page.getByTestId(id).first()).toBeVisible();
+      for (const id of ["web-back", "session-remote-open", "phone-tab-chat", "phone-tab-changes", "session-settings-open", "session-sleep", "composer-attach"]) await expect(page.getByTestId(id).first()).toBeVisible();
       await noSideScroll(page);
       // the session bar and the tools row: nothing overlaps
       const boxes = await page.locator('[data-testid="phone-session-top"] a, [data-testid="session-remote-open"], [data-testid="phone-session-tools"] button').evaluateAll((els) =>
@@ -135,15 +135,16 @@ for (const width of [360, 390]) {
       await noSideScroll(page);
     });
 
-    test("terminal: typing reaches the session; a picked file is uploaded", async ({ page, stack }) => {
+    test("conversation: sending reaches the session; a picked file is uploaded", async ({ page, stack }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/s/alpha");
-      await page.locator(".xterm").first().click();
-      await page.keyboard.type("hi");
-      await expect.poll(() => stack.inputs.filter((i) => i.session === "alpha").map((i) => i.data).join("")).toContain("hi");
+      stack.sendMessageRequests.length = 0;
+      await page.getByTestId("composer-input").fill("hi");
+      await page.getByTestId("composer-send").click();
+      await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: "alpha", text: "hi" }]);
       const upload = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions/alpha/attachments");
       const chooser = page.waitForEvent("filechooser");
-      await page.getByTestId("terminal-attach").click();
+      await page.getByTestId("composer-attach").click();
       await (await chooser).setFiles({ name: "a.png", mimeType: "image/png", buffer: PNG });
       expect((await upload).headers()["content-type"]).toBe("image/png");
     });
@@ -170,14 +171,14 @@ for (const width of [360, 390]) {
       const tools = (await page.getByTestId("phone-session-tools").boundingBox())!;
       const tabs = (await page.getByTestId("phone-session-tabs").boundingBox())!;
       const term = page.getByTestId("terminal-page");
-      await expect(term.locator(".xterm")).toBeVisible();
+      await expect(term.getByTestId("conversation-session")).toBeVisible();
       const termBox = (await term.boundingBox())!;
       expect(tabs.y).toBeGreaterThanOrEqual(tools.y + tools.height - 0.5);
       expect(termBox.y).toBeGreaterThanOrEqual(tabs.y + tabs.height - 0.5);
       // the count is shown once the changes are read
       await expect(page.getByTestId("phone-tab-changes-count")).toHaveText("1");
       // mark the terminal's element: it must be the same one after the round trip (not made again)
-      await term.locator(".xterm").first().evaluate((e) => e.setAttribute("data-e2e-mark", "kept"));
+      await term.getByTestId("conversation-session").evaluate((e) => e.setAttribute("data-e2e-mark", "kept"));
       await changes.click();
       await expect(changes).toHaveAttribute("aria-selected", "true");
       await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -188,9 +189,9 @@ for (const width of [360, 390]) {
       await chat.click();
       await expect(chat).toHaveAttribute("aria-selected", "true");
       await expect(page.getByTestId("phone-pane-changes")).toHaveCount(0);
-      await expect(term.locator('.xterm[data-e2e-mark="kept"]')).toBeVisible();
-      // fitted to the shown size: the screen of rows fills the terminal's height
-      await expect.poll(async () => (await term.locator(".xterm-screen").boundingBox())?.height ?? 0).toBeGreaterThan(termBox.height * 0.8);
+      await expect(term.locator('[data-testid="conversation-session"][data-e2e-mark="kept"]')).toBeVisible();
+      // fitted to the shown size: the conversation fills the page's height
+      await expect.poll(async () => (await term.getByTestId("conversation-session").boundingBox())?.height ?? 0).toBeGreaterThan(termBox.height * 0.8);
       await noSideScroll(page);
       // another session's page starts on the chat
       await changes.click();

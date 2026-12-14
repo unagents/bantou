@@ -8,8 +8,6 @@ test.describe("phone: a session that is not there, the list's marks, the bar's r
     stack.setSessions(["alpha"]);
     await page.goto("/s/ghost");
     await expect(page.getByTestId("session-missing")).toContainText("その session は無い");
-    await expect(page.locator(".xterm")).toHaveCount(0);
-    expect(stack.outputStreams("ghost")).toBe(0);
     await page.getByTestId("session-missing-back").click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByTestId("side-row")).toHaveCount(1);
@@ -27,7 +25,7 @@ test.describe("phone: a session that is not there, the list's marks, the bar's r
     stack.setSessions(["alpha"]);
     await page.goto("/s/alpha");
     const bar = page.getByTestId("session-bar");
-    await expect(page.locator(".xterm").first()).toBeVisible();
+    await expect(page.getByTestId("conversation-session")).toBeVisible();
     await expect(bar.getByTestId("session-unreachable")).toHaveCount(0);
     stack.center.tools.set("sessions_unreachable", "center down" as never);
     await stack.pushSessionsEvent("changed", "alpha");

@@ -17,11 +17,10 @@ const png = Buffer.from(
 test("a change that comes 3s after the window's focus still attaches the file", async ({ page, stack }) => {
   stack.setSessions(["alpha"]);
   await page.goto("/s/alpha");
-  await expect(page.locator(".xterm").first()).toBeVisible();
-  await page.getByTestId("terminal-attach").click();
+  await expect(page.getByTestId("conversation-session")).toBeVisible();
+  await page.getByTestId("composer-attach").click();
   const input = page.getByTestId("attach-file-input");
   await expect(input).toHaveCount(1);
-  await expect(page.getByTestId("terminal-sending")).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.waitForTimeout(3000);
   await expect(input).toHaveCount(1);
@@ -34,13 +33,12 @@ test("a change that comes 3s after the window's focus still attaches the file", 
 test("a pick closed without a cancel event leaves no sending note and can be picked again", async ({ page, stack }) => {
   stack.setSessions(["alpha"]);
   await page.goto("/s/alpha");
-  await expect(page.locator(".xterm").first()).toBeVisible();
-  await page.getByTestId("terminal-attach").click();
+  await expect(page.getByTestId("conversation-session")).toBeVisible();
+  await page.getByTestId("composer-attach").click();
   await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.getByTestId("terminal-sending")).toHaveCount(0);
   // The next pick has its own input; the earlier one stays for a "change" that may still come.
-  await page.getByTestId("terminal-attach").click();
+  await page.getByTestId("composer-attach").click();
   await expect(page.getByTestId("attach-file-input")).toHaveCount(2);
   const upload = page.waitForRequest((r) => r.url().includes("/attachments") && r.method() === "POST");
   await page.getByTestId("attach-file-input").last().setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
@@ -51,15 +49,15 @@ test("a pick closed without a cancel event leaves no sending note and can be pic
 test("a late change of the first pick still uploads its file after a second pick", async ({ page, stack }) => {
   stack.setSessions(["alpha"]);
   await page.goto("/s/alpha");
-  await expect(page.locator(".xterm").first()).toBeVisible();
+  await expect(page.getByTestId("conversation-session")).toBeVisible();
   const uploads: string[] = [];
   page.on("request", (r) => {
     if (r.url().includes("/attachments") && r.method() === "POST") uploads.push(r.url());
   });
   // First pick: its change is late (not fired yet) when the second pick starts.
-  await page.getByTestId("terminal-attach").click();
+  await page.getByTestId("composer-attach").click();
   await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
-  await page.getByTestId("terminal-attach").click();
+  await page.getByTestId("composer-attach").click();
   await expect(page.getByTestId("attach-file-input")).toHaveCount(2);
   await page.getByTestId("attach-file-input").last().setInputFiles({ name: "second.png", mimeType: "image/png", buffer: png });
   await expect.poll(() => uploads.length).toBe(1);
@@ -73,11 +71,10 @@ test("a late change of the first pick still uploads its file after a second pick
 test("a pick cancelled with the cancel event clears its input and can be picked again", async ({ page, stack }) => {
   stack.setSessions(["alpha"]);
   await page.goto("/s/alpha");
-  await expect(page.locator(".xterm").first()).toBeVisible();
-  await page.getByTestId("terminal-attach").click();
+  await expect(page.getByTestId("conversation-session")).toBeVisible();
+  await page.getByTestId("composer-attach").click();
   await page.getByTestId("attach-file-input").dispatchEvent("cancel");
   await expect(page.getByTestId("attach-file-input")).toHaveCount(0);
-  await expect(page.getByTestId("terminal-sending")).toHaveCount(0);
-  await page.getByTestId("terminal-attach").click();
+  await page.getByTestId("composer-attach").click();
   await expect(page.getByTestId("attach-file-input")).toHaveCount(1);
 });

@@ -28,7 +28,7 @@ test.describe("phone: dialogs fit the screen", () => {
   test("terminal page: session settings, remote", async ({ page, stack }) => {
     stack.setSessions(["alpha"]);
     await page.goto("/s/alpha");
-    await expect(page.locator(".xterm").first()).toBeVisible();
+    await expect(page.getByTestId("conversation-session")).toBeVisible();
     for (const id of ["session-settings-open", "session-remote-open"]) {
       await page.getByTestId(id).first().click();
       await expectFits(page);

@@ -28,13 +28,13 @@ test.describe("phone: the session's model", () => {
     expect(bar.h).toBeLessThanOrEqual(40);
     expect(m.x + m.w).toBeLessThanOrEqual(390);
     // the tabs and the attach button stay where they fit (inside the screen, under the header)
-    for (const id of ["phone-tab-chat", "phone-tab-changes", "terminal-attach"]) {
+    for (const id of ["phone-tab-chat", "phone-tab-changes", "composer-attach"]) {
       const b = await box(page, id);
       expect(b.x + b.w).toBeLessThanOrEqual(390);
       expect(b.y).toBeGreaterThan(bar.y);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-    console.log(`phone header: bar=${JSON.stringify(bar)} tabs=${JSON.stringify(await box(page, "phone-session-tabs"))} attach=${JSON.stringify(await box(page, "terminal-attach"))}`);
+    console.log(`phone header: bar=${JSON.stringify(bar)} tabs=${JSON.stringify(await box(page, "phone-session-tabs"))} attach=${JSON.stringify(await box(page, "composer-attach"))}`);
 
     await page.goto("/s/beta");
     await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Codex");
@@ -51,7 +51,7 @@ test.describe("phone: the session's model", () => {
     const bar = await box(page, "session-bar");
     expect(bar.h).toBeLessThanOrEqual(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-    for (const id of ["session-settings-open", "phone-tab-changes", "terminal-attach"]) {
+    for (const id of ["session-settings-open", "phone-tab-changes", "composer-attach"]) {
       const b = await box(page, id);
       expect(b.x + b.w).toBeLessThanOrEqual(390);
     }
@@ -195,7 +195,7 @@ for (const w of [320, 800]) {
         // the agent's name never spills out of the mark
         const a = await box(page, "session-model-agent");
         expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
-        for (const id of ["session-remote-open", "session-settings-open", "phone-tab-changes", "terminal-attach"]) {
+        for (const id of ["session-remote-open", "session-settings-open", "phone-tab-changes", "composer-attach"]) {
           const b = await box(page, id);
           expect(b.x).toBeGreaterThanOrEqual(0);
           expect(b.x + b.w).toBeLessThanOrEqual(w);

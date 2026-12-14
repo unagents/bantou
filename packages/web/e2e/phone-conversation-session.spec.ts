@@ -37,8 +37,6 @@ test.describe("phone: conversation session (UI7)", () => {
       // the composer's input is inside the visible part
       await expect.poll(async () => { const b = (await conv.getByTestId("composer-input").boundingBox())!; return b.y >= offsetTop && b.y + b.height <= visibleBottom + 0.5; }).toBe(true);
       expect(await noSideScroll(page)).toBe(true);
-      // nothing is sent to a pty while the keyboard moves
-      expect(stack.resizes.filter((r) => r.session === CONV)).toEqual([]);
 
       await page.evaluate(() => {
         const vv = window.visualViewport as unknown as Record<string, unknown>;

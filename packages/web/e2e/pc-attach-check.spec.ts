@@ -9,7 +9,7 @@ test.describe("dropped files are checked like a paste", () => {
     test(label, async ({ page, stack }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/s/alpha");
-      await expect(page.locator(".xterm").first()).toBeVisible();
+      await expect(page.getByTestId("conversation-session")).toBeVisible();
       let uploads = 0;
       page.on("request", (r) => {
         if (r.method() === "POST" && new URL(r.url()).pathname === "/api/sessions/alpha/attachments") uploads++;
@@ -19,7 +19,7 @@ test.describe("dropped files are checked like a paste", () => {
         d.items.add(new File([new Uint8Array(s)], n, { type: t }));
         return d;
       }, [name, type, size] as const);
-      await page.locator(".xterm").first().dispatchEvent("drop", { dataTransfer: dt });
+      await page.getByTestId("conversation-session").dispatchEvent("drop", { dataTransfer: dt });
       await expect(page.getByText(notice).first()).toBeVisible();
       expect(uploads).toBe(0);
     });

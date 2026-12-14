@@ -33,13 +33,6 @@ export interface Stack {
   setSessions(names: string[], locked?: string[]): void;
   /** Point the backend at the fake center (default) or at nothing (settings file removed: "no target"). */
   setTarget(on: boolean): void;
-  /** Send text as one output chunk of `session` to every stream the backend holds open (a late stream replays what it missed, from `after`). */
-  pushOutput(session: string, text: string): void;
-  /** Streams of `session` the backend holds open on the fake center. */
-  outputStreams(session: string): number;
-  /** What the fake center received on `/sessions/<n>/input` (decoded) and `/resize`. */
-  inputs: { session: string; data: string }[];
-  resizes: { session: string; cols: number; rows: number }[];
   /** Every mutation the fake center received through `/graphql` (the first field's name and the variables), in order. */
   mutations: { name: string; variables: Record<string, unknown> }[];
   /** What the fake center got for the request detail, in order: `read <id>`, `artifact <id>/<name>[:<capability>]`, `delete <id>`. */
@@ -99,10 +92,6 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   writeFileSync(settingsFile, settings, { mode: 0o600 });
   const conns: ServerResponse[] = [];
   const kindOf = new Map<ServerResponse, string>();
-  const history = new Map<string, { id: number; b64: string }[]>();
-  const streams = new Map<string, ServerResponse[]>();
-  const inputs: Stack["inputs"] = [];
-  const resizes: Stack["resizes"] = [];
   const mutations: Stack["mutations"] = [];
   const requestLog: string[] = [];
   const sessionChangesReads: number[] = [];
@@ -181,13 +170,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/^\s*subscription/.test(q)) {
       sse(res);
       queryOf.set(res, q);
-      if (/terminalOutput/.test(q)) {
-        const session = String(v.session);
-        const after = Number(v.after ?? -1);
-        for (const c of history.get(session) ?? []) if (c.id > after) next(res, { terminalOutput: { type: "output", id: c.id, data: c.b64, status: null } });
-        streams.set(session, [...(streams.get(session) ?? []), res]);
-        res.on("close", () => streams.set(session, (streams.get(session) ?? []).filter((r) => r !== res)));
-      } else if (/conversation\(/.test(q)) {
+      if (/conversation\(/.test(q)) {
         const session = String(v.session);
         const after = Number(v.after ?? 0);
         for (const e of conversations[session] ?? []) if (e.seq > after) next(res, { conversation: eventOf(session, e) });
@@ -415,10 +398,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       center.tools.set("session_changes", ((tool("session_changes") ?? []) as { requirementId?: string }[]).filter((c) => c.requirementId !== v.id));
       return json({ deleteSessionRequest: { id: String(v.id), title: String(requestOf(String(v.id))?.title ?? ""), change: (requestOf(String(v.id))?.change as string | null | undefined) ?? null } }), true;
     }
-    if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
-    else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
     // add session: the new session is listed from now on (its path is what the screen sent)
-    else if (/createSession\(/.test(q)) {
+    if (/createSession\(/.test(q)) {
       const named = v.agentId ? (namedAgents ?? []).find((a) => a.id === v.agentId) : undefined;
       const made = { name: String(v.name), state: "connected", ...(named ? { agent: String(named.kind), agentId: String(named.id), agentName: String(named.name) } : {}) };
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
@@ -442,7 +423,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     // The PC-width main screen also asks for the approvals ledger and the session's changes (none here).
     else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: approvals.filter((a) => a.status === "asked"), approvals }), true;
     else if (/sessionChanges/.test(q)) return json({ sessionChanges: (tool("session_changes") ?? []).map((c) => ({ title: null, status: null, requirementId: null, ...c })) }), sessionChangesReads.push(1), true;
-    return json({ terminalInput: true, terminalResize: true }), true;
+    return json({}), true;
   };
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
@@ -469,7 +450,6 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const close = async () => {
     child.kill("SIGTERM");
     for (const c of conns) c.end();
-    for (const l of streams.values()) for (const r of l) r.end();
     for (const l of conversationSubs.values()) for (const r of l) r.end();
     await jwks.close();
     await center.close();
@@ -494,21 +474,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     headers,
     setTarget: (on) => (on ? writeFileSync(settingsFile, settings, { mode: 0o600 }) : rmSync(settingsFile, { force: true })),
     setSessions: (names, locked = []) => center.tools.set("session_list", names.map((name) => ({ name, state: "connected", ...(locked.includes(name) ? { inputLocked: true } : {}) }))),
-    inputs,
-    resizes,
     mutations,
     requestLog,
     sessionChangesReads,
     approvalAsk: (a) => {
       approvals.push({ operation: "merge", target: {}, digest: `sha256-${a.id}`, status: "asked", askedAt: new Date().toISOString(), option: null, resolvedBy: null, resolvedAt: null, revokedBy: null, revokedAt: null, withdrawnAt: null, ackedAt: null, declineReason: null, sessionGoneAt: null, ...a });
     },
-    pushOutput: (session, text) => {
-      const list = history.get(session) ?? [];
-      const chunk = { id: (list.at(-1)?.id ?? 0) + 1, b64: Buffer.from(text, "utf8").toString("base64") };
-      history.set(session, [...list, chunk]);
-      for (const r of streams.get(session) ?? []) next(r, { terminalOutput: { type: "output", id: chunk.id, data: chunk.b64, status: null } });
-    },
-    outputStreams: (session) => (streams.get(session) ?? []).length,
     pushSessionsEvent: async (reason, name) => {
       for (let i = 0; i < 100 && conns.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
       for (const c of conns.filter((x) => kindOf.get(x) === "sessionsChanged")) next(c, { sessionsChanged: { reason, name, detail: null } });

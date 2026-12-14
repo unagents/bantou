@@ -1,5 +1,5 @@
 // UI7: a `view: conversation` session opens as the conversation view (status bar + conversation + composer) on the web,
-// at PC width and on the phone, as on the desktop (UI6); a terminal session stays a terminal. The fake center (stack.ts)
+// at PC width and on the phone, as on the desktop (UI6); a terminal-view session shows the notice only. The fake center (stack.ts)
 // answers conversationPage / pendingAsks / sendMessage / answerAsk and feeds the conversation subscription.
 import type { Page } from "@playwright/test";
 
@@ -8,7 +8,7 @@ import type { Stack } from "./stack";
 
 export const CONV = "talk";
 
-/** A `view: conversation` session with one exchange already held by the center (and, with `ask`, a waiting permission ask), beside a terminal session. */
+/** A `view: conversation` session with one exchange already held by the center (and, with `ask`, a waiting permission ask), beside a session. */
 export function putConversationSession(stack: Stack, ask = false) {
   const at = Date.now();
   stack.conversations[CONV] = [
@@ -41,11 +41,8 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     await expect(conv).toBeVisible();
     await expect(conv.getByTestId("status-bar")).toBeVisible();
     await expect(conv.getByTestId("composer")).toBeVisible();
-    await expect(page.locator(".xterm")).toHaveCount(0);
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "最初の応答" })).toBeVisible();
     await expect.poll(() => stack.conversationStreams(CONV)).toBeGreaterThan(0);
-    // nothing is sent to a pty for a conversation session
-    expect(stack.resizes.filter((r) => r.session === CONV)).toEqual([]);
 
     await conv.getByTestId("composer-input").fill("こんにちは");
     await conv.getByTestId("composer-send").click();
@@ -54,7 +51,6 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     stack.conversationPush(CONV, { kind: "assistant_block", messageId: "m2", index: 0, block: "text", text: "応答が届いた" });
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "応答が届いた" })).toBeVisible();
     expect(await noSideScroll(page)).toBe(true);
-    expect(stack.resizes.filter((r) => r.session === CONV)).toEqual([]);
   });
 
   test("answering a permission ask sends answerAsk", async ({ page, stack }) => {
@@ -69,10 +65,11 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
       .toEqual([{ session: CONV, askId: "ask-1", decision: "allow" }]);
   });
 
-  test("a terminal session still opens as the terminal", async ({ page, stack }) => {
+  test("a terminal-view session shows the notice, not a conversation", async ({ page, stack }) => {
     putConversationSession(stack);
+    stack.center.tools.set("session_list", [{ name: CONV, state: "connected", view: "conversation" }, { name: "alpha", state: "connected", view: "terminal" }]);
     await open(page, "alpha");
-    await expect(page.locator(".xterm").first()).toBeVisible();
+    await expect(page.getByTestId("terminal-view-notice")).toBeVisible();
     await expect(page.getByTestId("conversation-session")).toHaveCount(0);
     expect(await noSideScroll(page)).toBe(true);
   });
