@@ -17,13 +17,13 @@
  *     （from = { kind: "peer" }、本文は先頭 PEER_TEXT_MAX 文字）。見分けは isExternalUserLine
  *   command_lifecycle（started / completed）  → 出さない（supervisor が状態の材料にする。notice にしない）
  *   stream_event message_start / content_block_delta(text_delta) → partial（block が assistant で確定したら消える）
- *   system init → status idle（model・permissionMode）。thinking_tokens → 次の thinking block に持ち越すだけ
+ *   system init → status running（turn の始め。帯が待機と出ない）（model・permissionMode）。thinking_tokens → 次の thinking block に持ち越すだけ
  *   system task_started / task_updated / task_notification → task
  *   system permission_denied → notice（warn）。system hook_* → 無視。system status → permissionMode が在れば status、無ければ出さない。その他の system → notice（info, system:<subtype>）
  *   result → turn_end（success / error / interrupted。reason = terminal_reason か subtype）
  *   control_request can_use_tool → ask（AskUserQuestion = question、ExitPlanMode = plan、他 = permission）。他の subtype は無視（driver の物）
  *   control_cancel_request（待っている ask の）→ ask_resolved cancelled（by = claude）。control_response → 無視（center が書いた物の答え）
- *   知らない type・形の崩れた行・JSON でない行 → notice（info, code unknown_line / unparsed_line、本文は先頭 512 文字）
+ *   知らない type → notice（info, unknown_line、本文は type の名前だけ。rate_limit_event・command_lifecycle は読み捨て）。JSON でない行 → notice（unparsed_line、先頭 512 文字）
  * parent_tool_use_id は assistant_block・tool_call・tool_result の parentToolUseId に移す（subagent の親子）。
  */
 import {
@@ -239,7 +239,8 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       return [
         ev({
           kind: "status",
-          state: "idle",
+          // init は turn の始めに出る。会話の帯は最後の status の state を先に見るので、idle を出すと作業中に「待機」と出る
+          state: "running",
           ...(str(line.model) ? { model: line.model as string } : {}),
           ...(str(line.permissionMode) ? { permissionMode: line.permissionMode as string } : {}),
         }),
@@ -326,8 +327,9 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       case "control_response":
         return [];
       case "unknown":
-        if (classified.line.type === "command_lifecycle") return [];
-        return [notice("info", "unknown_line", short(classified.line.type === undefined && "value" in classified.line ? classified.line.value : classified.line))];
+        if (classified.line.type === "command_lifecycle" || classified.line.type === "rate_limit_event") return [];
+        // 生の JSON は出さない（account の利用制限などが入る）。type の名前だけ
+        return [notice("info", "unknown_line", typeof classified.line.type === "string" && classified.line.type !== "" ? classified.line.type : "(type 無し)")];
     }
   }
 

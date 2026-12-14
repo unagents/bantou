@@ -27,7 +27,7 @@ test("fixture の行の列から期待の event 列（seq は付けない）", (
     assert.equal("seq" in e, false);
   }
   assert.deepEqual(evs.map(strip), [
-    { kind: "status", state: "idle", model: "claude-test", permissionMode: "default" },
+    { kind: "status", state: "running", model: "claude-test", permissionMode: "default" },
     { kind: "assistant_block", messageId: "msg_1", index: 0, block: "thinking", text: "", thinkingTokens: 42 },
     { kind: "assistant_block", messageId: "msg_1", index: 1, block: "text", text: "見てみます" },
     { kind: "tool_call", toolUseId: "toolu_1", name: "Task", input: { description: "調べ物", prompt: "作り物" } },
@@ -111,17 +111,18 @@ test("未知の行・JSON でない行・知らない system は notice（落と
     ...n.pushText("[1,2]"),
     ...n.pushText('{"type":"system","subtype":"compact_boundary"}'),
     ...n.pushText('{"type":"assistant"}'),
+    ...n.pushText('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","isUsingOverage":false,"overageStatus":"rejected"}}'),
     ...n.pushText("   "),
     ...n.pushText('{"type":"system","subtype":"hook_response"}'),
   ];
   assert.deepEqual(
     events(out).map((e) => (e.kind === "notice" ? [e.level, e.code, e.text] : e.kind)),
     [
-      ["info", "unknown_line", '{"type":"brand_new","x":1}'],
+      ["info", "unknown_line", "brand_new"],
       ["info", "unparsed_line", "not json"],
-      ["info", "unknown_line", "[1,2]"],
+      ["info", "unknown_line", "(type 無し)"],
       ["info", "system:compact_boundary", '{"type":"system","subtype":"compact_boundary"}'],
-      ["info", "unknown_line", '{"type":"assistant"}'],
+      ["info", "unknown_line", "assistant"],
     ],
   );
 });
@@ -173,4 +174,20 @@ test("task: 実測の形（task_id と tool_use_id は別。task_updated は覚�
   ]);
   // 知らない task の updated は toolUseId 無し
   assert.deepEqual(put({ subtype: "task_updated", task_id: "zzz", patch: {} }), [{ kind: "task", taskId: "zzz", phase: "updated" }]);
+});
+
+test("知らない行の notice は type の名前だけ（生の JSON・利用制限の値を本文に入れない）、rate_limit_event は読み捨て", () => {
+  const n = createNormalizer();
+  const raw = '{"type":"rate_limit_event","rate_limit_info":{"overageStatus":"rejected","secret":"zzz"}}';
+  assert.deepEqual(n.pushText(raw), []);
+  const out = events(n.pushText('{"type":"brand_new","rate_limit_info":{"overageStatus":"rejected"}}'));
+  assert.equal(out.length, 1);
+  assert.equal(out[0]!.kind === "notice" && out[0]!.text, "brand_new");
+});
+
+test("system init の status は running（turn の始めに idle を出さない）", () => {
+  const n = createNormalizer();
+  const evs = events(n.pushText('{"type":"system","subtype":"init","model":"m","permissionMode":"default","session_id":"s-1"}'));
+  assert.equal(evs.length, 1);
+  assert.equal(evs[0]!.kind === "status" && evs[0]!.state, "running");
 });
