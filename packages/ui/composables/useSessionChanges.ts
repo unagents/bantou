@@ -1,6 +1,9 @@
 import { listSessionChanges, type SessionChange } from "../api";
 import { createSessionChangesPoller, type SessionChangesState as PollerState } from "./sessionChangesPoller";
 
+/** The key of the "read the list again now" function that `useSessionChanges` provides to the panel. */
+export const SESSION_CHANGES_REFRESH = "bantou:session-changes-refresh";
+
 export type SessionChangesState = PollerState<SessionChange>;
 
 export function useSessionChanges(selectedSession: () => string | undefined) {
@@ -23,6 +26,10 @@ export function useSessionChanges(selectedSession: () => string | undefined) {
     if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
     poller.dispose();
   });
+
+  // The panel below (SessionChangesPanel) reads the list again at once after a request was deleted: it injects this
+  // instead of every page that shows the panel passing it down.
+  provide(SESSION_CHANGES_REFRESH, () => poller.refreshNow());
 
   return state;
 }

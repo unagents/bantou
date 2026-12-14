@@ -25,6 +25,8 @@ export function createSessionChangesPoller<T>(deps: SessionChangesPollerDeps<T>)
   let generation = 0;
   let timer: unknown;
   let inFlight = false;
+  /** A list has been shown for the selected session (so a failed fetch keeps it instead of showing an error). */
+  let hasList = false;
 
   const stopTimer = () => {
     if (timer !== undefined) deps.clearTimer(timer);
@@ -36,15 +38,18 @@ export function createSessionChangesPoller<T>(deps: SessionChangesPollerDeps<T>)
     if (session !== undefined && deps.isVisible()) timer = deps.setTimer(() => { timer = undefined; void load(false); }, SESSION_CHANGES_REFRESH_MS);
   };
 
-  async function load(initial: boolean) {
+  async function load(initial: boolean, force = false) {
     const mine = generation;
     const name = session;
     if (name === undefined) return;
-    if (!initial && !deps.isVisible()) return;
+    if (!initial && !force && !deps.isVisible()) return;
     inFlight = true;
     try {
       const changes = await deps.fetch(name);
-      if (mine === generation) deps.setState({ status: "ready", changes });
+      if (mine === generation) {
+        hasList = true;
+        deps.setState({ status: "ready", changes });
+      }
     } catch (error) {
       // A failed refresh keeps the last list; only the first fetch of a selection shows the error.
       if (mine === generation && initial) deps.setState({ status: "error", message: String(error) });
@@ -60,6 +65,7 @@ export function createSessionChangesPoller<T>(deps: SessionChangesPollerDeps<T>)
     select(next: string | undefined) {
       generation++;
       inFlight = false;
+      hasList = false;
       stopTimer();
       session = next;
       if (next === undefined) {
@@ -68,6 +74,16 @@ export function createSessionChangesPoller<T>(deps: SessionChangesPollerDeps<T>)
       }
       deps.setState({ status: "loading" });
       void load(true);
+    },
+    /**
+     * Fetch now, without waiting for the 15 s timer (after a request was deleted). An answer still on its way is dropped
+     * (its generation is old); a failure keeps the last list, like any refresh. Does nothing without a selected session.
+     */
+    refreshNow() {
+      if (session === undefined) return;
+      generation++;
+      stopTimer();
+      void load(!hasList, true);
     },
     /** Call when the window's visibility changes: hidden stops the refresh, visible refreshes at once. */
     visibilityChanged() {

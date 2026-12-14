@@ -16,6 +16,8 @@ export const test = base.extend<{ baseURL: string; freshMutations: void }, { sta
   freshMutations: [
     async ({ stack }, use) => {
       stack.mutations.length = 0;
+      stack.requestLog.length = 0;
+      stack.sessionChangesReads.length = 0;
       await use();
     },
     { auto: true },

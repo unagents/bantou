@@ -164,6 +164,8 @@ export interface SessionChange {
   title?: string;
   /** change の status（todo / plan / doing / done）。center がまとめて返す。無い・知らない値の時は無く、タイルに札を出さない。 */
   status?: ChangeStatus;
+  /** 依頼（requirement）の id。center の sessionChanges が返す。無い（古い center）時は行を開けない。 */
+  requirementId?: string;
 }
 
 export async function listSessionChanges(session: string): Promise<SessionChange[]> {

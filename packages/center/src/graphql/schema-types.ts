@@ -154,10 +154,12 @@ export const typeDefs = /* GraphQL */ `
   }
 
   type SessionChange {
+    """ 依頼（requirement）の id。1 件 1 行の行の識別子（同じ change 名の行が複数在り得る）。詳細は sessionRequest(id) で開く。 """
+    requirementId: String!
     name: String!
-    """ change に紐づく依頼（requirement）の title。OpenSpec の list が返さない時は null。 """
+    """ この行の依頼（requirement）の title。OpenSpec の list が返さない時は null。 """
     title: String
-    """ change の status（todo / plan / doing / done）。OpenSpec の list が requirement ごとに返す導出済みの値を、doing > plan > todo > done の順で 1 つにまとめた物（どれか 1 つでも doing なら doing、全部 done の時だけ done）。知らない値はまとめから外し、知っている値が無い時は null。 """
+    """ この行の依頼自身の status（todo / plan / doing / done）。OpenSpec の list が requirement ごとに返す導出済みの値をそのまま返す（まとめない）。知らない値・無い時は null。 """
     status: String
   }
 

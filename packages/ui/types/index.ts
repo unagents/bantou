@@ -348,3 +348,84 @@ export interface CenterUpdate {
   /** When the result (`state` succeeded / failed) was written (ISO8601); null while there is no result. */
   resultAt: string | null;
 }
+
+// -- request detail (the center's `sessionRequest`, `sessionRequestArtifact`, `deleteSessionRequest`) --
+
+/** The approval of one artifact. Shown only with `approved` and a day (`approvedAt`, as written in the document). */
+export interface RequestApproval {
+  approved: boolean;
+  approvedAt?: string | null;
+}
+
+/** One artifact of the request's change, in the order of OpenSpec MCP's `status`. */
+export interface RequestArtifact {
+  name: string;
+  /** Which document of a per-capability artifact (specs). null / absent otherwise. */
+  capability?: string | null;
+  /** OpenSpec MCP's word as it is (`done`, `ready`, `blocked`, …). */
+  status: string;
+  /** true only when `status` is `done`. */
+  present: boolean;
+  approval: RequestApproval;
+}
+
+/** Information the center could not read. Never shown as "empty". */
+export interface RequestMissingSource {
+  /** `body`, `artifact`, `history`, … */
+  item?: string | null;
+  /** The artifact's name on an `artifact` row about one artifact. */
+  artifact?: string | null;
+  service: string;
+  kind: string;
+  /** `body`: change_not_set / show_unsupported / not_found / unavailable. `artifact`: unavailable / unreadable. `history`: no_source. */
+  reason?: string | null;
+  detail: string;
+}
+
+export interface RequestStep {
+  key: string;
+  position: number;
+  status: "done" | "active" | "pending";
+}
+
+export interface RequestHistoryEntry {
+  source: string;
+  atMs: number;
+  summary: string;
+}
+
+/** `SessionRequestDetail`. A null field could not be read (an empty text / list is a value that was read and is empty). */
+export interface SessionRequestDetail {
+  id: string;
+  title: string | null;
+  /** OpenSpec MCP's `list` status word. */
+  lane: string | null;
+  project: string | null;
+  kind: string | null;
+  protocol: string | null;
+  tags: string[] | null;
+  change: string | null;
+  /** ms since the epoch (an ISO string is read too). */
+  updatedAt: number | string | null;
+  body: string | null;
+  /** Always empty (the center has no source; the screen says so). Not asked for. */
+  steps: RequestStep[];
+  /** Always empty (the center has no source; the screen says so). Not asked for. */
+  history: RequestHistoryEntry[];
+  /** null: the artifacts were not read (the reason is in `missingSources`). */
+  artifacts: RequestArtifact[] | null;
+  missingSources: RequestMissingSource[];
+  deletable: boolean;
+}
+
+export interface SessionRequestArtifact {
+  name: string;
+  capability?: string | null;
+  content: string;
+}
+
+export interface DeletedSessionRequest {
+  id: string;
+  title: string;
+  change?: string | null;
+}

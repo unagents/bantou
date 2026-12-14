@@ -152,3 +152,13 @@ export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { d
 /** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
 export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;
 export const M_CHECK_AGENT_EXECUTABLE = `mutation CheckAgentExecutable($kind: String!, $path: String!) { checkAgentExecutable(kind: $kind, path: $path) { ok kind resolvedPath version reason } }`;
+// -- request detail (kept apart from every list query: an older center rejects these documents, and that must not touch the others) --
+/** Same as `Q_SESSION_CHANGES` with `requirementId` (the id of each row's request): a center older than it rejects the field, and `fetchSessionChanges` asks again with `Q_SESSION_CHANGES`. */
+export const Q_SESSION_CHANGES_WITH_ID = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status requirementId } }";
+// `steps` and `history` of `SessionRequestDetail` are always empty on the center (design Decision 14), so they are not asked for.
+const REQUEST_ARTIFACT_FIELDS = "name capability status present approval { approved approvedAt }";
+const REQUEST_MISSING_FIELDS = "item artifact service kind reason detail";
+const REQUEST_DETAIL_FIELDS = `id title lane project kind protocol tags change updatedAt body artifacts { ${REQUEST_ARTIFACT_FIELDS} } missingSources { ${REQUEST_MISSING_FIELDS} } deletable`;
+export const Q_SESSION_REQUEST = `query SessionRequest($session: String!, $id: String!) { sessionRequest(session: $session, id: $id) { ${REQUEST_DETAIL_FIELDS} } }`;
+export const Q_SESSION_REQUEST_ARTIFACT = "query SessionRequestArtifact($session: String!, $id: String!, $name: String!, $capability: String) { sessionRequestArtifact(session: $session, id: $id, name: $name, capability: $capability) { name capability content } }";
+export const M_DELETE_SESSION_REQUEST = "mutation DeleteSessionRequest($session: String!, $id: String!) { deleteSessionRequest(session: $session, id: $id) { id title change } }";

@@ -138,7 +138,7 @@ function renamed(from: string, to: string) {
       </button>
     </nav>
     <div v-if="tab === 'changes'" class="min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="phone-pane-changes">
-      <SessionChangesPanel :session="name" :state="changes" class="w-full" />
+      <SessionChangesPanel :session="name" :state="changes" fullscreen class="w-full" />
     </div>
     <main v-show="tab === 'chat'" class="min-h-0 flex-1" data-testid="terminal-page">
       <div v-if="missing" class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm" role="alert" data-testid="session-missing">

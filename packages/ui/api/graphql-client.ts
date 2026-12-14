@@ -23,11 +23,17 @@ export class GraphqlError extends Error {
   readonly code?: string;
   /** HTTP status when the failure was an HTTP answer. */
   readonly status?: number;
-  constructor(message: string, code?: string, status?: number) {
+  /** `extensions.reason` of the first error, when the center gives one (a refused deletion: not_deletable, change_shared …). */
+  readonly reason?: string;
+  /** `extensions.missing` of the first error: the OpenSpec MCP tools that are lacking. */
+  readonly missing?: string[];
+  constructor(message: string, code?: string, status?: number, extra?: { reason?: string; missing?: string[] }) {
     super(message);
     this.name = "GraphqlError";
     this.code = code;
     this.status = status;
+    if (extra?.reason !== undefined) this.reason = extra.reason;
+    if (extra?.missing !== undefined) this.missing = extra.missing;
   }
   override toString(): string {
     return this.message;
@@ -36,7 +42,7 @@ export class GraphqlError extends Error {
 
 interface GraphqlResult<T> {
   data?: T | null;
-  errors?: { message?: string; extensions?: { code?: string } }[];
+  errors?: { message?: string; extensions?: { code?: string; reason?: unknown; missing?: unknown } }[];
 }
 
 /** An answer that is a redirect: `opaqueredirect` from a real `fetch`, or a 3xx status from a host app's `fetch` (it cannot make an opaque one). */
@@ -44,7 +50,12 @@ const isRedirect = (res: Response) => res.type === "opaqueredirect" || (res.stat
 
 function errorOf(r: GraphqlResult<unknown>, status?: number): GraphqlError {
   const first = r.errors?.[0];
-  return new GraphqlError(first?.message ?? (status ? `HTTP ${status}` : "GraphQL error"), first?.extensions?.code, status);
+  const reason = first?.extensions?.reason;
+  const missing = first?.extensions?.missing;
+  return new GraphqlError(first?.message ?? (status ? `HTTP ${status}` : "GraphQL error"), first?.extensions?.code, status, {
+    ...(typeof reason === "string" ? { reason } : {}),
+    ...(Array.isArray(missing) ? { missing: missing.filter((m): m is string => typeof m === "string") } : {}),
+  });
 }
 
 export interface SubscribeHandlers<T> {

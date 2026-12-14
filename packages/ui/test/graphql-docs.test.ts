@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { inputText, sniffImageType, toBase64 } from "../api/attachment-util";
+import * as docs from "../api/graphql-docs";
 import { dropNulls, SESSION_FIELDS, toRc, toServer, toSession, toSettings, type GqlSession } from "../api/graphql-docs";
 
 const base: GqlSession = {
@@ -110,5 +111,39 @@ describe("toSession backgroundKnown", () => {
     delete older.backgroundKnown;
     assert.equal(toSession(older as unknown as GqlSession).backgroundKnown, true);
     assert.equal(toSession({ ...base, backgroundKnown: false } as unknown as GqlSession).backgroundKnown, false);
+  });
+});
+
+describe("the request detail documents", () => {
+  const names = ["Q_SESSION_CHANGES_WITH_ID", "Q_SESSION_REQUEST", "Q_SESSION_REQUEST_ARTIFACT", "M_DELETE_SESSION_REQUEST"] as const;
+  // graphql is not a dependency of the screens: the schema check of these documents is the center's graphql-ui-docs test.
+  const balanced = (source: string) => {
+    let depth = 0;
+    for (const c of source) {
+      if (c === "{" || c === "(") depth++;
+      if (c === "}" || c === ")") depth--;
+      if (depth < 0) return false;
+    }
+    return depth === 0;
+  };
+
+  test("are the operations of the design (Decision 9) with its arguments", () => {
+    for (const name of names) assert.ok(balanced(docs[name]), name);
+    assert.match(docs.Q_SESSION_CHANGES_WITH_ID, /sessionChanges\(session: \$session\) \{ name title status requirementId \}/);
+    assert.match(docs.Q_SESSION_REQUEST, /sessionRequest\(session: \$session, id: \$id\)/);
+    assert.match(docs.Q_SESSION_REQUEST_ARTIFACT, /\$capability: String\)/);
+    assert.match(docs.Q_SESSION_REQUEST_ARTIFACT, /sessionRequestArtifact\(session: \$session, id: \$id, name: \$name, capability: \$capability\)/);
+    assert.match(docs.M_DELETE_SESSION_REQUEST, /deleteSessionRequest\(session: \$session, id: \$id\)/);
+  });
+
+  test("the detail asks for every field the screen reads (not steps / history, which are always empty)", () => {
+    for (const f of ["title", "lane", "project", "kind", "protocol", "tags", "change", "updatedAt", "body", "deletable", "approval { approved approvedAt }", "missingSources"]) {
+      assert.ok(docs.Q_SESSION_REQUEST.includes(f), f);
+    }
+    assert.ok(!/\b(steps|history)\b/.test(docs.Q_SESSION_REQUEST));
+  });
+
+  test("the first list document is the one from before requirementId (an older center is asked it next)", () => {
+    assert.ok(!/requirementId/.test(docs.Q_SESSION_CHANGES));
   });
 });

@@ -35,3 +35,26 @@ test("every GraphQL document of the approval screen is valid against the schema"
     );
   }
 });
+
+// The change row carries the request (requirement) id; the screens' documents that ask for it must be valid against the schema.
+test("SessionChange has requirementId (the documents the screens send for the list ask for it)", () => {
+  const schema = buildSchema();
+  const source = "query SessionChanges($session: String!) { sessionChanges(session: $session) { requirementId name title status } }";
+  assert.deepEqual(validate(schema, parse(source)).map((e) => e.message), []);
+});
+
+// The documents for the request detail, the artifact and the delete (the screens' own copies are checked by the loop above once they exist).
+test("the request detail, artifact and delete documents are valid against the schema", () => {
+  const schema = buildSchema();
+  const sources: Record<string, string> = {
+    detail: `query D($session: String!, $id: String!) { sessionRequest(session: $session, id: $id) {
+      id title lane project kind protocol tags change updatedAt body steps { id label status } history { source at summary }
+      artifacts { name capability status present approval { approved approvedAt } }
+      missingSources { item artifact service kind reason detail } deletable } }`,
+    artifact: "query A($session: String!, $id: String!, $name: String!, $capability: String) { sessionRequestArtifact(session: $session, id: $id, name: $name, capability: $capability) { name capability content } }",
+    delete: "mutation X($session: String!, $id: String!) { deleteSessionRequest(session: $session, id: $id) { id title change } }",
+  };
+  for (const [name, source] of Object.entries(sources)) {
+    assert.deepEqual(validate(schema, parse(source)).map((e) => e.message), [], name);
+  }
+});
