@@ -31,6 +31,13 @@ onMounted(async () => {
 const restartErrors = ref<{ name: string; reason: string }[]>([]);
 const restarted = ref<string[]>([]);
 const retrying = ref(false);
+/** W74 (M2): the list could not be read after the login; nothing was restarted. */
+const listUnreachable = ref(false);
+/** W74 (M1): closing the dialog on purpose (×・Esc・background) cancels a login still waiting for a code. */
+const panel = ref<{ cancelPending: () => void } | null>(null);
+watch(open, (v) => {
+  if (!v) panel.value?.cancelPending();
+});
 /**
  * W73 (L3): restart, after reading the list again, only the sessions of this agent that still wait for a login (the
  * opened one too). One that no longer waits was restarted by another screen (the same login open on desktop and web).
@@ -38,6 +45,9 @@ const retrying = ref(false);
 async function restartWaiting(only?: string[]) {
   const id = row.value?.agentId;
   const list = await refreshSessions();
+  // W74 (M2): an unreachable read hands back the previous list; do not restart from it (one may already be working)
+  listUnreachable.value = list.reachable === false;
+  if (listUnreachable.value) return;
   const targets = list.sessions.filter((r) => r.agentId === id && r.auth === "login_required" && (!only || only.includes(r.name))).map((r) => r.name);
   restartErrors.value = [];
   for (const name of targets) {
@@ -59,7 +69,7 @@ async function onDone(ok: boolean) {
 async function retryRestart() {
   retrying.value = true;
   try {
-    await restartWaiting(restartErrors.value.map((e) => e.name));
+    await restartWaiting(listUnreachable.value ? undefined : restartErrors.value.map((e) => e.name));
   } finally {
     retrying.value = false;
   }
@@ -72,11 +82,12 @@ async function retryRestart() {
     <template #body>
       <div class="flex flex-col gap-3" data-testid="agent-relogin-dialog">
         <p class="text-sm" data-testid="agent-relogin-note">この agent を使う session は、ログインの後に起こし直される</p>
-        <AgentLoginPanel :agent-id="row!.agentId!" :agent-name="agentName!" @done="onDone" @close="open = false" />
+        <AgentLoginPanel ref="panel" :agent-id="row!.agentId!" :agent-name="agentName!" @done="onDone" @close="open = false" />
         <ul v-if="restartErrors.length" class="text-cork-danger-text text-sm" data-testid="agent-relogin-restart-errors">
           <li v-for="e in restartErrors" :key="e.name">{{ e.name }} を起こし直せなかった: {{ e.reason }}</li>
         </ul>
-        <div v-if="restartErrors.length">
+        <p v-if="listUnreachable" class="text-cork-danger-text text-sm" data-testid="agent-relogin-list-unreachable">session の一覧を読めなかった。ログインは済んでいる。「やり直す」で起こし直す</p>
+        <div v-if="restartErrors.length || listUnreachable">
           <UButton size="sm" variant="soft" :loading="retrying" data-testid="agent-relogin-restart-retry" @click="retryRestart">やり直す</UButton>
         </div>
       </div>

@@ -22,9 +22,11 @@ async function load(quiet = false) {
     loadError.value = null;
     if (loginSupported.value === null) void probeLogin();
   } catch (e) {
-    rows.value = [];
-    if (isSchemaRejection(e)) unsupported.value = true;
-    else loadError.value = messageOf(e);
+    // W74 (M1): a failed read keeps the rows (an open login panel under a card stays)
+    if (isSchemaRejection(e)) {
+      rows.value = [];
+      unsupported.value = true;
+    } else loadError.value = messageOf(e);
   } finally {
     loading.value = false;
   }
@@ -43,8 +45,14 @@ async function probeLogin() {
 /** The agent whose login panel is open (under its card, or in place of the add form). */
 const loginId = ref<string | null>(null);
 const loginNote = ref<{ id: string; text: string; error: boolean } | null>(null);
+/** The open row panel (W74 M1): closing it on purpose cancels a login still waiting for a code. */
+const rowPanel = ref<{ cancelPending: () => void } | null>(null);
+function setRowPanel(el: unknown) {
+  rowPanel.value = (el as { cancelPending: () => void } | null) ?? null;
+}
 function openLogin(a: { id: string }) {
   loginNote.value = null;
+  if (loginId.value === a.id) rowPanel.value?.cancelPending();
   loginId.value = loginId.value === a.id ? null : a.id;
 }
 function onLoginDone(ok: boolean) {
@@ -168,7 +176,7 @@ async function saveEdit(a: NamedAgent) {
     });
     nextStart.value = pathChanged && res.sessions.length ? { id: a.id, sessions: res.sessions } : null;
     editId.value = null;
-    await load();
+    await load(true);
   } catch (e) {
     editError.value = messageOf(e);
   } finally {
@@ -188,7 +196,7 @@ async function remove() {
   try {
     await namedAgentDelete(a.id);
     removeTarget.value = null;
-    await load();
+    await load(true);
   } catch (e) {
     removeError.value = messageOf(e);
   } finally {
@@ -330,12 +338,14 @@ const menuOf = (a: NamedAgent) => [
           <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
             <!-- L4: a named agent not logged in yet gets the login button on the card itself (not only in the menu) -->
             <UButton v-if="!a.isDefault && loginSupported && (a.login === 'NONE' || a.login === 'UNKNOWN') && loginId !== a.id" size="xs" variant="soft" icon="i-lucide-log-in" label="ログイン" data-testid="named-agent-row-login-button" @click="openLogin(a)" />
+            <!-- W74 (M1): a login going on (another panel, or this one before a tab switch) is opened again: start hands back the running attempt (same URL) -->
+            <UButton v-if="!a.isDefault && loginSupported && a.login === 'IN_PROGRESS' && loginId !== a.id" size="xs" variant="soft" icon="i-lucide-log-in" label="ログイン中（続きを開く）" data-testid="named-agent-row-login-resume" @click="openLogin(a)" />
             <UDropdownMenu v-if="!a.isDefault" :items="menuOf(a)">
               <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />
             </UDropdownMenu>
           </div>
           <p v-if="loginNote?.id === a.id" class="w-full text-xs" :class="loginNote.error ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="named-agent-login-note">{{ loginNote.text }}</p>
-          <AgentLoginPanel v-if="loginId === a.id" :key="`row-${a.id}`" :agent-id="a.id" :agent-name="a.name" @done="onLoginDone" @close="loginId = null" />
+          <AgentLoginPanel v-if="loginId === a.id" :ref="setRowPanel" :key="`row-${a.id}`" :agent-id="a.id" :agent-name="a.name" @done="onLoginDone" @close="loginId = null" />
         </template>
       </li>
     </ul>

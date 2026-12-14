@@ -17,7 +17,8 @@ let open = true;
 const RETRY_GAP_MS = 10_000;
 const startedAt = ref<number | null>(null);
 const showRetry = computed(() => (finished.value && state.value !== "SUCCEEDED") || (!attempt.value && !!error.value) || (lost.value && !attempt.value) || (state.value === "WAITING_CODE" && !attempt.value?.loginUrl));
-const retryWait = computed(() => (startedAt.value === null ? 0 : Math.max(0, Math.ceil((startedAt.value + RETRY_GAP_MS - now.value) / 1000))));
+/** W74 (L3): never more than 10 s, even if the clock jumped back. */
+const retryWait = computed(() => (startedAt.value === null ? 0 : Math.min(RETRY_GAP_MS / 1000, Math.max(0, Math.ceil((startedAt.value + RETRY_GAP_MS - now.value) / 1000)))));
 /** Polls failing in a row (M2): 3 or more shows "center に繋がらない". */
 const pollFailures = ref(0);
 /** The attempt came back null (expired, or the center restarted): polling stops and only "やり直す" is offered. */
@@ -67,9 +68,11 @@ async function start() {
   try {
     const cur = attempt.value;
     if (cur && !loginFinished(cur.state)) await agentLoginCancel(cur.attemptId).catch(() => null);
+    const next = await agentLoginStart(props.agentId);
+    // W74 (L2): the 10 s count starts only when a start went through (a refused start does not restart it)
     startedAt.value = Date.now();
     now.value = startedAt.value;
-    set(await agentLoginStart(props.agentId));
+    set(next);
   } catch (e) {
     error.value = messageOf(e);
   } finally {
@@ -105,6 +108,15 @@ async function cancel() {
   }
   schedule();
 }
+/**
+ * W74 (M1): the user closed the login on purpose (the card's 「ログイン」 again, the dialog's ×・Esc・background).
+ * An attempt still starting, or waiting for a claude code, is cancelled; codex's WAITING_DEVICE and VERIFYING are left to finish.
+ */
+function cancelPending() {
+  const a = attempt.value;
+  if (a && (a.state === "STARTING" || a.state === "WAITING_CODE")) void agentLoginCancel(a.attemptId).catch(() => null);
+}
+defineExpose({ cancelPending });
 async function openUrl() {
   const url = attempt.value?.loginUrl;
   if (!url) return;
@@ -140,10 +152,8 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   open = false;
-  // M1: an attempt that is still starting, or waiting for a claude code, is cancelled so the center's process does not stay until it expires.
-  // codex's WAITING_DEVICE (the user may be entering the code in the browser) and VERIFYING (checking after the code was sent) are left to finish.
-  const a = attempt.value;
-  if (a && (a.state === "STARTING" || a.state === "WAITING_CODE")) void agentLoginCancel(a.attemptId).catch(() => null);
+  // W74 (M1): no cancel here. The panel also goes away without the user asking (the list read again, a tab, the width,
+  // the session gone for a moment); the center hands the running attempt to the next start, so a new panel goes on with the same URL.
   if (timer) clearTimeout(timer);
   if (clock) clearInterval(clock);
   document.removeEventListener("visibilitychange", onVisibility);
