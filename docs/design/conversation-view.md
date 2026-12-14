@@ -57,7 +57,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 4. `--include-hook-events` の event の形の細部（作業状態の元に使うかは 3.8 で「使わない」と決めたので、外部記憶の hooks を残す場合だけ要る）。
 5. control の `get_context_usage` を turn 中に呼んだ時の答え（turn の後だけ呼ぶ設計にするので必須ではない）。
 6. `/clear` で session_id が替わった後の `--resume` の id（新しい id を記録すればよい見込み）。
-7. codex の構造の有る出力の mode（`codex exec --json`・`codex app-server` 等）の有無と、許可の問いを構造で受けられるか。この host に codex は無い。
+7. 【答えた（U1、codex-cli 0.177.4）】codex の構造の有る mode は在る。`codex app-server`（stdio の JSONL の JSON-RPC）で、claude と同じ形（1 session = 1 process、発言・許可・割り込みを構造で）に出来る。`codex exec --json` は 1 起動 1 発言で許可を返せないので一部だけ。`codex mcp-server` はこの版に無い。詳細は 5 節。
 8. login が切れた時、`claude auth login` を短命の pty で済ませた後、生きている stream の process がそのまま通るか（process の起こし直しが要るか）。
 9. 画像以外の添付（PDF 等）を content で渡せるか（今は path を文で渡す形にする）。
 10. 【U0 で足した】待機中（turn の無い）の stream の process に messenger の pull の message が届いた時、claude が自分で turn を始めるか（今の TUI で未読に気づく仕組みは `@unagents/messenger` の中で、repo の外）。始めなければ center が「未読がある」の発言を送る（計画 U3・B19）。
@@ -281,7 +281,34 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 ## 5. codex
 
 - 【code】今の codex は pty の TUI（`agents/codex/osc.ts` で title を読む）と rollout の file を追う（`rollout.ts`・`rollout-file.ts`）作り。rollout は道具の呼び出し・結果を持つので、出力の event の元には使える。
-- 入力・許可を構造で渡す道（`codex exec --json`・`codex app-server` 等）の有無は【未確認】（1.1 の 7）。
+- 入力・許可を構造で渡す道は在る（1.1 の 7 の答え）。調べた版 = npm `@openai/codex` 0.177.4（2026-12-14 の最新。作業 dir に入れ、`CODEX_HOME` も作業 dir の中にして測り、後で消した。login はしていない）。
+
+#### 5.1 構造の有る mode の一覧
+- 【実測】`codex --help` の subcommand: `exec`（`--json` = "Print events to stdout as JSONL"）、`app-server`（"[experimental]"。`--listen stdio://`(既定)・`unix://`・`ws://`、`generate-json-schema`・`generate-ts`、`daemon`・`proxy`）、`remote-control`、`exec-server`、`resume`・`fork`・`queue` 等。`codex mcp-server` は無い（`codex mcp-server --help` は subcommand と見なされず、対話の CLI の help が出る。`codex mcp` は外の MCP server の管理だけ）。
+- 【docs】app-server: https://learn.chatgpt.com/docs/app-server （旧 https://developers.openai.com/codex/app-server）、https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md 。exec: https://learn.chatgpt.com/docs/non-interactive-mode （旧 developers.openai.com/codex/noninteractive。github の docs/exec.md はここへの案内だけ）。
+
+#### 5.2 `codex app-server`（推す道）
+- 【実測】`codex app-server`（stdio）に `initialize`（clientInfo）→ `initialized` → `account/read` → `model/list` → `thread/start {cwd}` を送ると、login 無しで全部答えた: initialize は `{userAgent:"probe/0.177.4 …", codexHome, platformOs:"linux"}`、`account/read` は `{account:null, requiresOpenaiAuth:true}`、`model/list` は model の一覧（既定 gpt-6.3-astra 等、reasoning effort 付き）、`thread/start` は `{thread:{id, sessionId, cwd…}}` と通知 `thread/started`。通知 `remoteControl/status/changed` も来た。stderr に Responses WebSocket への接続の失敗の log（login 無しのため）。turn は流していない。
+- 【実測】`generate-json-schema` の protocol: client→server の request 110 種、server→client の request 10 種、server→client の通知 88 種。
+- (a) 会話の継続: 出来る。1 process に thread を持ち、`turn/start {threadId, input}` を何度も送る【docs・schema】。turn 中の追い入力は `turn/steer {threadId, expectedTurnId, input}`【schema】（claude の turn 中の発言の追加に当たる）。
+- (b) 許可の問い: 出来る。server→client の JSON-RPC request `item/commandExecution/requestApproval`（答え decision = `accept`・`acceptForSession`・`acceptWithExecpolicyAmendment`・`decline`・`cancel`）、`item/fileChange/requestApproval`（`accept`・`acceptForSession`・`decline`・`cancel`）、`item/permissions/requestApproval`（network・file の権限）、`item/tool/requestUserInput`（道具からの問い）、`mcpServer/elicitation/request`。旧形 `execCommandApproval`・`applyPatchApproval` も残る。答えた後は通知 `serverRequest/resolved`【schema】。いつ問うかは `turn/start`・`thread/start` の `approvalPolicy`（`untrusted`・`on-request`・`never`・granular）と `sandboxPolicy` で決める【schema・docs】。
+- (c) 割り込み: `turn/interrupt {threadId, turnId}`。止めた turn は `turn/completed` の status `interrupted`【docs】。
+- (d) 出力の event: `turn/started`・`turn/completed`、`item/started`・`item/completed`（item の type = `userMessage`・`agentMessage`・`reasoning`・`commandExecution`・`fileChange`・`mcpToolCall`・`dynamicToolCall`・`webSearch`・`plan`・`imageView`・`contextCompaction`・`collabAgentToolCall`）、差分 `item/agentMessage/delta`・`item/reasoning/*Delta`・`item/commandExecution/outputDelta`・`item/fileChange/outputDelta`・`item/mcpToolCall/progress`、`turn/plan/updated`・`turn/diff/updated`、`thread/tokenUsage/updated`、`account/rateLimits/updated`、`error`・`warning`【schema・docs】。claude の stream-json より細かいが、normalize で 3.1 の会話の event に写せる。
+- (e) 再開: `thread/resume {threadId, model?, approvalPolicy?, cwd?…}`。再開の後、進行中の turn の未完の item は `item/started` で送り直される（best effort）【docs README】。過去の中身は `thread/read`・`thread/turns/list`・`thread/items/list`【schema】。`thread/fork` も在る。
+- (f) model の切り替え: `turn/start` の `model`・`effort` で turn ごとに上書きでき、以後の turn に残る【docs】。一覧は `model/list`（login 無しで答えた【実測】）。
+- (g) login: model の turn には要る。見分け方: `account/read` の `account:null`＋`requiresOpenaiAuth:true` が未 login【実測】。切れは turn の error の `codexErrorInfo` = `unauthorized`（他に `usageLimitExceeded` 等）【schema】と、通知 `account/updated`・`modelProvider/authRecoveryStarted|Completed`【schema】。login は `account/login/start`（→ 通知 `account/login/completed`）で app-server の中から始められる【schema】ので、短命の pty が要らない見込み（未実測）。
+- 注意: CLI の help は app-server を "[experimental]" と書く【実測】。docs は全体を experimental とは書かず、一部の method・field を `initialize` の capability `experimentalApi` の裏に置く、WebSocket の transport は experimental と書く【docs】。版の上げで型が動く恐れ → 版を固め、`generate-json-schema`／`generate-ts` の出力を版ごとに比べる。
+
+#### 5.3 `codex exec --json`（一部だけ）
+- (a) 1 起動 = 1 発言（prompt を引数か stdin で 1 回）。続きは `codex exec resume <SESSION_ID>|--last "<prompt>"` で別 process【docs・実測 help】。
+- (b) 許可は返せない。既定は read-only の sandbox、`--approve-for-me`（自動の審査）か `--dangerously-bypass-approvals-and-sandbox` だけ【docs・実測 help】。
+- (c) 割り込みは process を止めるだけ。(d) JSONL の `thread.started`・`turn.started`・`turn.completed`・`turn.failed`・`item.*`・`error`、item は文・reasoning・コマンド・file の変更・MCP・web 検索・plan【docs】。(e) `exec resume`。(f) `-m`。(g) login 要。
+- → 許可を利用者に問えないので、bantou の会話の表示の元には足りない。
+
+#### 5.4 判定と要る作り
+- 判定: 出来る（`codex app-server` の stdio で）。1 session = 1 の `codex app-server` process ＋ 1 thread とし、発言 = `turn/start`（turn 中は `turn/steer`）、許可 = server→client の requestApproval に答える、割り込み = `turn/interrupt`、再開 = `thread/resume`。
+- codex-driver の見込み: claude-driver と同じ大きさか少し大きい（JSON-RPC の request id の対応、server→client の request の保留と答え、approval の decision の写し、item の delta の normalize）。型は `codex app-server generate-ts` で作れるので手書きは要らない。今の `osc.ts`・`rollout*.ts`・pty の codex の分は不要になる見込み。
+- 未実測（login が要る）: turn の実際の event の並び、承認の往復、login 切れの実際の形、長時間の process。切り替えの前に login 済みの実機で測る。
 - 案（7 節 決め 1）:
   - (a) 一緒に移す: codex の session も会話の表示。調べて道が在れば `conversation/codex-driver.ts` を足し、normalize に codex の型を足す。道が無ければ切り替えが遅れる。
   - (b) 当面 端末の画面のまま: codex の session だけ xterm の画面が残り、desktop とスマホで同時に開くと幅の取り合いが残る。TerminalView・pty-wrapper・remote-control.ts の codex の分は残る。
