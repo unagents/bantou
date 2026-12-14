@@ -516,8 +516,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         const s = sessions.list().find((x) => x.name === name);
         if (s && (s.state === "starting" || s.state === "connected")) {
           const evs = eventsFromHook(payload, Date.now);
-          // 会話の session は橋が同じ event を出す（B16。二重にしない）。外部記憶へだけ渡す
-          routeHookEvents(name, evs, { conversation: isConversationSession(name), publish: (n, e) => agentEvents.publish(n, e), memory: (n, e) => memoryEvents.onEvents(n, e), note: (n, e) => supervisor.noteEvents(n, e) });
+          // 会話の session は橋が同じ event を出す（B16。二重にしない）。外部記憶へも橋の event が agentEvents 経由で入る（R35 M1）
+          routeHookEvents(name, evs, { conversation: isConversationSession(name), publish: (n, e) => agentEvents.publish(n, e), note: (n, e) => supervisor.noteEvents(n, e) });
         }
       },
       core,

@@ -11,6 +11,8 @@ import { createApprovalNotifier } from "../src/approval-notify.js";
 import { createApprovals } from "../src/approvals.js";
 import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
 import { routeHookEvents } from "../src/conversation/hook-routing.js";
+import { createCenterMemoryEvents } from "../src/memory-events.js";
+import type { MemoryEvent, MemoryQueue } from "../src/memory.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 import type { SessionInfo } from "../src/sessions.js";
 import { wireContextUsage } from "../src/usage-wiring.js";
@@ -21,23 +23,28 @@ const stop = (msg: string) => ({ hook_event_name: "Stop", last_assistant_message
 function setup(conversation: boolean) {
   const hub = createAgentEventHub();
   const ended: AgentEvent[] = [];
-  const memory: AgentEvent[] = [];
   const noted: AgentEvent[] = [];
+  // 外部記憶は daemon と同じ配線: agentEvents の購読者が memoryEvents.onEvents へ渡す（積まれた event を控える）
+  const memory: MemoryEvent[] = [];
+  const queue = { enqueue: (_o: string, _t: unknown, e: MemoryEvent) => void memory.push(e), drain: async () => true, close: () => {} } as unknown as MemoryQueue;
+  const memoryEvents = createCenterMemoryEvents({ memoryOf: () => ({ type: "http", url: "http://127.0.0.1:9/mcp" }) as never, log: () => {}, queue, sink: { send: async () => ({ ok: true }) } as never });
   hub.subscribe((_n, evs) => { for (const e of evs) if (e.type === "turn-ended") ended.push(e); });
-  const onHook = (payload: unknown) => routeHookEvents("s1", eventsFromHook(payload, Date.now), { conversation, publish: (n, e) => hub.publish(n, e), memory: (_n, e) => void memory.push(...e), note: (_n, e) => void noted.push(...e) });
+  hub.subscribe((n, evs) => memoryEvents.onEvents(n, evs));
+  const onHook = (payload: unknown) => routeHookEvents("s1", eventsFromHook(payload, Date.now), { conversation, publish: (n, e) => hub.publish(n, e), note: (_n, e) => void noted.push(...e) });
   return { hub, ended, memory, noted, onHook };
 }
 
-test("B16: 会話の session は 1 turn に turn-ended（sessionMessage）が 1 回だけ。hooks の event は外部記憶へは渡る", () => {
+test("B16: 会話の session は 1 turn に turn-ended（sessionMessage）が 1 回だけ。外部記憶へも 1 件ずつだけ（R35 M1）", () => {
   const { hub, ended, memory, noted, onHook } = setup(true);
   const bridge = createConversationAgentEvents({ publish: (evs) => hub.publish("s1", evs) });
+  onHook({ hook_event_name: "UserPromptSubmit", prompt: "hi", prompt_id: "p1" });
   bridge.onEvent({ kind: "user_message", at: 1, text: "hi" } as never);
   bridge.onEvent({ kind: "assistant_block", at: 2, block: "text", text: "最後" } as never);
   bridge.onEvent({ kind: "turn_end", at: 3, result: "success" } as never);
   onHook(stop("最後"));
   assert.equal(ended.length, 1);
   assert.equal((ended[0] as { lastMessage: string | null }).lastMessage, "最後");
-  assert.equal(memory.filter((e) => e.type === "turn-ended").length, 1, "外部記憶へは hooks の event が渡る");
+  assert.deepEqual(memory.map((e) => [e.kind, e.body]), [["user_prompt", "hi"], ["assistant_message", "最後"]], "1 turn で user_prompt・assistant_message が 1 件ずつ");
   assert.equal(noted.length, 0);
 });
 
@@ -46,7 +53,7 @@ test("B16: TUI の session は今のまま hooks から作業状態が動く", (
   onHook(stop("x"));
   assert.equal(ended.length, 1);
   assert.equal(noted.length, 1);
-  assert.equal(memory.length, 0, "外部記憶へは agentEvents の購読者が渡す（直接は渡さない）");
+  assert.deepEqual(memory.map((e) => e.kind), ["assistant_message"], "外部記憶へは agentEvents の購読者が 1 回だけ渡す");
 });
 
 test("B16: 会話の session は statusLine・transcript の usage を contextUsage に入れない（TUI は入る）", async () => {
