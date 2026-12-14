@@ -153,7 +153,8 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
         return [notice("info", "plan", str(item.text) ?? safeJson(item))];
       default: {
         const call = toolCallOf(item);
-        if (!call) return [notice("info", "unknown_item", `item ${String(item.type)}: ${safeJson(item)}`)];
+        // 未知の item は type の名前だけを出す（中身は設定の path や認証の状態を含み得て、全部の購読者に配られる）
+        if (!call) return [notice("info", "unknown_item", `item ${String(item.type)}`)];
         const out: NormalizedOutput[] = [];
         if (!startedTools.has(id)) out.push(toolCallEvent(id, call));
         startedTools.delete(id);
@@ -208,7 +209,8 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
         return [notice("info", "account_updated", `account: ${str(p.authMode) ?? safeJson(p)}`)];
       default:
         if (IGNORED_METHODS.has(n.method)) return [];
-        return [notice("info", "unknown_notification", `${n.method} ${safeJson(n.params ?? null)}`)];
+        // 未知の通知は method の名前だけ（params は設定の path や認証の状態を含み得て、全部の購読者に配られる）
+        return [notice("info", "unknown_notification", n.method)];
     }
   }
 

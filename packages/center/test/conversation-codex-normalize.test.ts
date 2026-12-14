@@ -100,19 +100,22 @@ test("error unauthorized → notice auth_required。他の error・account/updat
   ]);
 });
 
-test("未知の通知 → notice info（先頭 512 文字）。既知で表示に要らない物は出さない", () => {
+test("未知の通知 → notice info（method の名前だけ。params は出さない）。既知で表示に要らない物は出さない", () => {
   const n = mk();
   const out = run(n, [
     { method: "item/reasoning/summaryTextDelta", params: { itemId: "r1", delta: "x" } },
-    { method: "future/thing", params: { a: "y".repeat(2000) } },
+    { method: "future/thing", params: { a: "y".repeat(2000), configPath: "/home/u/.codex/config.toml", authMode: "apikey" } },
+    { method: "item/completed", params: { item: { id: "i9", type: "futureItem", secret: "/home/u/.codex/auth.json" } } },
   ]);
-  assert.equal(out.length, 1);
+  assert.equal(out.length, 2);
   const e = out[0] as { kind: string; level: string; code: string; text: string };
   assert.equal(e.kind, "notice");
   assert.equal(e.level, "info");
   assert.equal(e.code, "unknown_notification");
-  assert.equal(e.text.length, 512);
-  assert.ok(e.text.startsWith("future/thing "));
+  assert.equal(e.text, "future/thing");
+  const i = out[1] as { code: string; text: string };
+  assert.equal(i.code, "unknown_item");
+  assert.equal(i.text, "item futureItem");
 });
 
 test("許可の request → ask の中身", () => {
