@@ -142,6 +142,8 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   let pendingThinkingTokens: number | undefined;
   /** 待っている ask の id */
   const pendingAsks = new Set<string>();
+  /** task_id → 起こした親の tool_use_id（task_updated には tool_use_id が無いので、覚えて埋める）。 */
+  const taskToolUse = new Map<string, string>();
 
   const ev = (body: ConversationEventBody): NormalizedOutput => ({ type: "event", event: { ...body, at: now(), sessionId } });
   const notice = (level: "info" | "warn" | "error", code: string, text: string) => ev({ kind: "notice", level, code, text });
@@ -250,8 +252,12 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     const phase = TASK_PHASES[sub];
     if (phase) {
       const taskId = str(line.task_id) ?? str(line.tool_use_id) ?? "";
+      let toolUseId = str(line.tool_use_id);
+      if (toolUseId !== undefined && taskId !== "") taskToolUse.set(taskId, toolUseId);
+      else toolUseId = taskToolUse.get(taskId);
+      if (phase === "notification") taskToolUse.delete(taskId);
       const summary = str(line.summary) ?? str(line.description) ?? str(line.message);
-      return [ev({ kind: "task", taskId, phase, ...(summary !== undefined ? { summary } : {}) })];
+      return [ev({ kind: "task", taskId, phase, ...(toolUseId !== undefined ? { toolUseId } : {}), ...(summary !== undefined ? { summary } : {}) })];
     }
     if (sub === "permission_denied") {
       const tool = str(line.tool_name);

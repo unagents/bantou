@@ -82,6 +82,17 @@ describe("tool rows (UI3)", () => {
 });
 
 describe("subagent groups (UI3)", () => {
+  test("task binds by toolUseId (task_id differs from the parent tool_use_id)", () => {
+    const parent = call("toolu_P", "Agent", { description: "d", prompt: "p" });
+    const t1 = ev({ kind: "task", taskId: "a81055", toolUseId: "toolu_P", phase: "started", summary: "d" });
+    const t2 = ev({ kind: "task", taskId: "a81055", toolUseId: "toolu_P", phase: "notification", summary: "4" });
+    const stray = ev({ kind: "task", taskId: "a81055", phase: "updated" });
+    const rows = rowsOf([parent, t1, stray, t2, result("toolu_P", "4")]);
+    assert.deepEqual(rows.map((r) => r.type), ["subagent", "event"]);
+    const g = rows[0] as Extract<ConversationRow, { type: "subagent" }>;
+    assert.deepEqual(g.tasks, [t1, t2]);
+  });
+
   test("children with parentToolUseId gather under the parent call", () => {
     const parent = call("ag1", "Task", { description: "調べる", prompt: "..." });
     const c1 = block("child says", "ag1");
@@ -103,6 +114,7 @@ describe("subagent groups (UI3)", () => {
     );
     assert.equal((g.children[1] as Extract<ConversationRow, { type: "tool" }>).result, c3);
     assert.equal(subagentLineOf(g), "subagent: 調べる（2 件）");
+    assert.deepEqual(g.tasks, [task]);
     assert.equal(taskProgressOf(g.tasks), "updated: 半分");
   });
 

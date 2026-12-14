@@ -61,7 +61,8 @@ export type AskBody = {
   suggestions?: unknown;
 };
 export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef };
-export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updated" | "notification"; summary?: string };
+/** taskId は task_id（無ければ tool_use_id）。toolUseId は task を起こした親の tool_use の id（task_updated は覚えた対応で埋める）。 */
+export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updated" | "notification"; toolUseId?: string; summary?: string };
 export type StatusBody = {
   kind: "status";
   state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error";

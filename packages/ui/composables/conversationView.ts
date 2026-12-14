@@ -29,7 +29,7 @@ export const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
  * 描く行の並び。
  * - tool_call と同じ toolUseId の tool_result は 1 つの行（type "tool"）。結果だけ在る（呼び出しが頁の外）時は event の行。
  * - parentToolUseId が在る event は、その toolUseId の呼び出しの行（type "subagent"）の children に入る（入れ子も可）。親が頁の外なら上の層の行。
- * - task の event は、taskId が subagent の toolUseId と同じならその見出しの進みに入る。
+ * - task の event は、toolUseId（無ければ taskId）が subagent の toolUseId と同じならその見出しの進みに入る。
  * - 確定した block と同じ messageId:index の partial は出さない（確定の方を描く）。edge が在れば一番上に置く。
  */
 export function rowsOf(events: readonly ConversationEvent[], partials?: ReadonlyMap<string, PartialText>, edge?: EdgeMark | null): ConversationRow[] {
@@ -52,7 +52,7 @@ export function rowsOf(events: readonly ConversationEvent[], partials?: Readonly
   for (const e of events) {
     if (e.kind === "tool_result" && calls.has(e.toolUseId)) continue; // 呼び出しの行に入る
     if (e.kind === "task") {
-      const g = groups.get(e.taskId);
+      const g = groups.get(e.toolUseId ?? e.taskId);
       if (g) {
         g.tasks.push(e);
         continue;

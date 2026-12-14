@@ -31,10 +31,10 @@ test("fixture の行の列から期待の event 列（seq は付けない）", (
     { kind: "assistant_block", messageId: "msg_1", index: 0, block: "thinking", text: "", thinkingTokens: 42 },
     { kind: "assistant_block", messageId: "msg_1", index: 1, block: "text", text: "見てみます" },
     { kind: "tool_call", toolUseId: "toolu_1", name: "Task", input: { description: "調べ物", prompt: "作り物" } },
-    { kind: "task", taskId: "task_a", phase: "started", summary: "調べ物" },
+    { kind: "task", taskId: "task_a", phase: "started", toolUseId: "toolu_1", summary: "調べ物" },
     { kind: "tool_call", toolUseId: "toolu_2", name: "Bash", input: { command: "ls" }, parentToolUseId: "toolu_1" },
     { kind: "tool_result", toolUseId: "toolu_2", content: "a.txt", isError: false, parentToolUseId: "toolu_1" },
-    { kind: "task", taskId: "task_a", phase: "notification", summary: "終わった" },
+    { kind: "task", taskId: "task_a", phase: "notification", toolUseId: "toolu_1", summary: "終わった" },
     { kind: "tool_result", toolUseId: "toolu_1", content: [{ type: "text", text: "結果" }], isError: false },
     { kind: "ask", askId: "req_1", type: "question", toolName: "AskUserQuestion", input: { questions: [{ question: "どれ？" }] } },
     { kind: "ask", askId: "req_2", type: "plan", toolName: "ExitPlanMode", input: { plan: "作り物" } },
@@ -157,4 +157,20 @@ test("system/status は notice にしない: permissionMode が在れば status�
     ...n.pushText('{"type":"system","subtype":"status","status":null,"permissionMode":"plan","session_id":"x"}'),
   ];
   assert.deepEqual(events(out).map(strip), [{ kind: "status", state: "running", permissionMode: "plan" }]);
+});
+
+test("task: 実測の形（task_id と tool_use_id は別。task_updated は覚えた対応で toolUseId を埋める）", () => {
+  const n = createNormalizer({ now: () => 1 });
+  const put = (o: Record<string, unknown>) => events(n.pushText(JSON.stringify({ type: "system", session_id: "s", ...o }))).map(strip);
+  assert.deepEqual(put({ subtype: "task_started", task_id: "a81055", run_id: "r", tool_use_id: "toolu_01K", description: "調べ物", subagent_type: "general-purpose" }), [
+    { kind: "task", taskId: "a81055", phase: "started", toolUseId: "toolu_01K", summary: "調べ物" },
+  ]);
+  assert.deepEqual(put({ subtype: "task_updated", task_id: "a81055", patch: { status: "completed" } }), [
+    { kind: "task", taskId: "a81055", phase: "updated", toolUseId: "toolu_01K" },
+  ]);
+  assert.deepEqual(put({ subtype: "task_notification", task_id: "a81055", tool_use_id: "toolu_01K", status: "completed", summary: "4" }), [
+    { kind: "task", taskId: "a81055", phase: "notification", toolUseId: "toolu_01K", summary: "4" },
+  ]);
+  // 知らない task の updated は toolUseId 無し
+  assert.deepEqual(put({ subtype: "task_updated", task_id: "zzz", patch: {} }), [{ kind: "task", taskId: "zzz", phase: "updated" }]);
 });
