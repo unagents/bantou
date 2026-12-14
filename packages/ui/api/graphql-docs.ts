@@ -140,7 +140,7 @@ export const Q_SERVER_MAX_PARALLEL = `query ServerMaxParallel { serverMaxParalle
 export const M_SET_SERVER_MAX_PARALLEL = `mutation SetServerMaxParallel($server: String!, $maxParallel: Int) { setServerMaxParallel(server: $server, maxParallel: $maxParallel) { server ok error ${MAX_PARALLEL_FIELDS} } }`;
 
 /** Named agents (docs/design/named-agents.md 5.1). Not used by any screen yet. */
-const NAMED_AGENT_FIELDS = "id name kind isDefault path version login sessions sessionCount";
+const NAMED_AGENT_FIELDS = "id name kind isDefault path version versionReason login sessions sessionCount";
 export const Q_NAMED_AGENTS = `query NamedAgents { namedAgents { ${NAMED_AGENT_FIELDS} } }`;
 export const M_CREATE_NAMED_AGENT = `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { ${NAMED_AGENT_FIELDS} } }`;
 export const M_UPDATE_NAMED_AGENT = `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { ${NAMED_AGENT_FIELDS} } }`;

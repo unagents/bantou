@@ -50,6 +50,8 @@ export interface Stack {
   pushSessionMessage(session: string, text: string, at: string): Promise<void>;
   /** Set the center-wide settings (`centerSettings`; the fields left out are null). */
   setCenterSettings(s: Record<string, unknown>): void;
+  /** Named agents (`namedAgents`); null = an older center (the query is not in its schema). */
+  setNamedAgents(list: Record<string, unknown>[] | null): void;
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
   close(): Promise<void>;
@@ -75,6 +77,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const CENTER_BLANK = { instructions: null, addDirs: null, outputStyle: null, guardrailSchemas: null, openspecUrl: null, workerArgs: null, mcpServers: null, memory: null, projectMemory: null, mcp: null, mcpConnections: null, mcpSecrets: null, coordinator: null };
   let centerSettings: Record<string, unknown> = { ...CENTER_BLANK };
   const approvals: Record<string, unknown>[] = [];
+  // named agents (W43): null = an older center (no namedAgents in its schema)
+  let namedAgents: Record<string, unknown>[] | null = null;
   // The web reaches the center through its GraphQL endpoint (`POST /graphql`; queries / mutations are JSON, subscriptions SSE
   // in graphql-yoga's "distinct connections" form). This stands in for the few operations the screens use in these tests.
   const sse = (res: ServerResponse) => {
@@ -95,6 +99,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     agent: "claude",
     backgroundKnown: true,
     capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" },
+    agentId: null,
+    agentName: null,
+    model: null,
     ...s,
   });
   const tool = (name: string) => center.tools.get(name) as Record<string, unknown>[] | undefined;
@@ -121,6 +128,38 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     const m = /^\s*mutation\b[^{]*\{\s*(\w+)/.exec(q);
     if (m) mutations.push({ name: m[1]!, variables: v });
+    // named agents (W43): the query and the 4 mutations, as the center answers them (duplicate name, path not found, in use)
+    {
+      const gqlError = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|checkAgentExecutable\(/.test(q);
+      if (isNamed && !namedAgents) return gqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+      const list = namedAgents ?? [];
+      if (/checkAgentExecutable\(/.test(q)) {
+        const ok = !String(v.path).includes("missing");
+        return json({ checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない" } }), true;
+      }
+      if (/createNamedAgent\(/.test(q)) {
+        if (list.some((a) => a.name === v.name)) return gqlError(`名前が重複しています: ${v.name}`, "OPERATION_FAILED");
+        if (String(v.path ?? "").includes("missing")) return gqlError("path の検査に失敗: 実行 file が見つからない", "OPERATION_FAILED");
+        const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+        list.push(a);
+        return json({ createNamedAgent: a }), true;
+      }
+      if (/updateNamedAgent\(|deleteNamedAgent\(/.test(q)) {
+        const a = list.find((x) => x.id === v.id);
+        if (!a) return gqlError("agent が無い", "OPERATION_FAILED");
+        if (/deleteNamedAgent\(/.test(q)) {
+          if ((a.sessions as string[]).length) return gqlError(`使っている session が在る: ${(a.sessions as string[]).join(", ")}`, "OPERATION_FAILED");
+          list.splice(list.indexOf(a), 1);
+          return json({ deleteNamedAgent: true }), true;
+        }
+        if (v.name) a.name = v.name;
+        if (v.clearPath) a.path = null;
+        else if (v.path) a.path = v.path;
+        return json({ updateNamedAgent: a }), true;
+      }
+      if (isNamed) return json({ namedAgents: list }), true;
+    }
     if (/resolveApproval\(|rejectApproval\(/.test(q)) {
       const name = /resolveApproval\(/.test(q) ? "resolveApproval" : "rejectApproval";
       const a = approvals.find((x) => x.id === v.id);
@@ -179,7 +218,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
     // add session: the new session is listed from now on (its path is what the screen sent)
     else if (/createSession\(/.test(q)) {
-      const made = { name: String(v.name), state: "connected" };
+      const named = v.agentId ? (namedAgents ?? []).find((a) => a.id === v.agentId) : undefined;
+      const made = { name: String(v.name), state: "connected", ...(named ? { agent: String(named.kind), agentId: String(named.id), agentName: String(named.name) } : {}) };
       center.tools.set("session_list", [...((tool("session_list") ?? []) as { name: string; state: string }[]), made]);
       return json({ createSession: sessionOf(made) }), true;
     }
@@ -192,7 +232,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     // the add dialog's folder placeholder asks for the center's workspace
     else if (/centerInfo\s*\{\s*clientKind/.test(q)) return json({ centerInfo: { clientKind: "desktop" } }), true;
     else if (/centerInfo\s*\{/.test(q)) return json({ centerInfo: { workspace: "/work" } }), true;
-    else if (/agents\s*\{/.test(q)) return json({ agents: [] }), true;
+    else if (/agents\s*\{/.test(q)) return json({ agents: tool("agent_list") ?? [] }), true;
     // The PC-width main screen also asks for the approvals ledger and the session's changes (none here).
     else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: approvals.filter((a) => a.status === "asked"), approvals }), true;
     else if (/sessionChanges/.test(q)) return json({ sessionChanges: (tool("session_changes") ?? []).map((c) => ({ title: null, status: null, ...c })) }), true;
@@ -270,6 +310,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setCenterSettings: (x) => {
       centerSettings = { ...CENTER_BLANK, ...x };
+    },
+    setNamedAgents: (list) => {
+      namedAgents = list ? structuredClone(list) : null;
     },
     logs: () => log,
     close,
