@@ -3,7 +3,8 @@
  * id は保存時の file 名（REST の POST /sessions/<n>/attachments が返す path の basename）。path そのものも受けるが、その session の attachments の直下に限る。
  * 画像（png・jpeg・gif・webp）は上限以下なら base64 で持ち、それ以外は path だけを持つ（発言の文に「 <path> 」で足す）。本文は log に出さない。
  */
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, readFile } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import type { AttachmentRef } from "./types.js";
 
@@ -46,7 +47,8 @@ export async function resolveAttachments(o: { workspace: string | undefined; ses
     const path = join(dir, name);
     let size: number;
     try {
-      const st = await stat(path);
+      // symlink はたどらない（普通の file だけを通す。symlink・dir は断る）
+      const st = await lstat(path);
       if (!st.isFile()) throw new Error("not file");
       size = st.size;
     } catch {
@@ -57,7 +59,7 @@ export async function resolveAttachments(o: { workspace: string | undefined; ses
     const ref: AttachmentRef = { id: name, name, mimeType: imageType ?? OTHER_TYPES[ext] ?? "application/octet-stream" };
     if (imageType) {
       if (size > max) throw new AttachmentInputError(`画像が大きすぎる（${size} bytes。上限 ${max} bytes）: ${name}`);
-      const data = (await readFile(path)).toString("base64");
+      const data = (await readFile(path, { flag: constants.O_RDONLY | constants.O_NOFOLLOW })).toString("base64");
       out.push({ ref, path, image: { mediaType: imageType, data } });
     } else out.push({ ref, path });
   }

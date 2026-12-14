@@ -5,7 +5,7 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execute, parse, type ExecutionResult } from "graphql";
@@ -131,4 +131,18 @@ test("codex: 画像は UserInput の localImage、画像以外は path の文で
   assert.ok(um && um.kind === "user_message");
   assert.equal(um.attachments?.length, 2);
   assert.equal(JSON.stringify(um).includes(PNG.toString("base64")), false);
+});
+
+test("R35 L6 添付の symlink（画像・画像以外・dir への物）と dir は断り、たどらない", async () => {
+  const att = join(WS, "sess", "attachments");
+  writeFileSync(join(ROOT, "secret.txt"), "secret");
+  writeFileSync(join(ROOT, "secret.png"), PNG);
+  symlinkSync(join(ROOT, "secret.txt"), join(att, "link.txt"));
+  symlinkSync(join(ROOT, "secret.png"), join(att, "link.png"));
+  symlinkSync(ROOT, join(att, "linkdir"));
+  mkdirSync(join(att, "adir"));
+  for (const id of ["link.txt", "link.png", "linkdir", "adir", join(att, "link.png")])
+    await assert.rejects(resolveAttachments({ workspace: WS, session: "sess", ids: [id] }), /この session の添付に無い/, id);
+  const ok = await resolveAttachments({ workspace: WS, session: "sess", ids: ["20261214-100000-01.png"] });
+  assert.equal(ok.length, 1, "普通の file は通る");
 });
