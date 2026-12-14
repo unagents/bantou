@@ -209,3 +209,39 @@ export function buildRcArgs(project: Pick<ProjectConfig, "name" | "spawn" | "cap
     ...(plain && opts.continue ? ["--continue"] : []),
   ];
 }
+
+/**
+ * claude の引数（stream の形。会話の表示 = conversation/claude-stream-driver.ts が使う）。
+ * `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio`
+ * に、任意の `--resume <id>`・`--model`・`--append-system-prompt`・`--plugin-dir`・`--mcp-config`・`--settings` を足す。
+ * TUI の形（buildClaudeArgs）は変えない。指示は引数でなく stdin の JSON 行で渡す。
+ */
+export function buildClaudeStreamArgs(opts: {
+  /** 続きにする claude の session id。無ければ新しい会話。 */
+  resume?: string;
+  permissionMode?: string;
+  model?: string;
+  appendSystemPrompt?: string;
+  pluginDirs?: string[];
+  mcpConfig?: string | null;
+  settings?: string | null;
+}): string[] {
+  return [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    ...(opts.permissionMode ? ["--permission-mode", opts.permissionMode] : []),
+    ...(opts.resume ? ["--resume", opts.resume] : []),
+    ...(opts.model ? ["--model", opts.model] : []),
+    ...(opts.appendSystemPrompt ? ["--append-system-prompt", opts.appendSystemPrompt] : []),
+    ...(opts.pluginDirs ?? []).flatMap((d) => ["--plugin-dir", d]),
+    ...(opts.mcpConfig ? ["--mcp-config", opts.mcpConfig] : []),
+    ...(opts.settings ? ["--settings", opts.settings] : []),
+  ];
+}
