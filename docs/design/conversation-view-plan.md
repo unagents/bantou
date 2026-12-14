@@ -2,7 +2,7 @@
 
 - 作成: 2026-12-13。設計は `docs/design/conversation-view.md`（以下「設計」）。改訂: 2026-12-13（S4: 表示し直す時の逆向きの paging = 設計 3.4 を B5・B6・C1・UI1・UI2 に入れ、B20・C4・UI10 を足した。下の「S4 の変化」）。改訂: 2026-12-13（S5: 会話の履歴は memory の中だけの buffer に。file の保存・索引・再起動の後の巻き戻しを消し、B5・B20・C4・UI1 を直した。下の「S5 の変化」）
 - 1 単位 = worker 1 人が 13〜20 分で終える大きさ。各単位は 1 commit（+ test）。
-- 利用者に見える切り替えは段 D の 1 回だけ。それまでは center の設定 `conversationView: false`（既定）で隠す。
+- 利用者に見える切り替えは段 D の 1 回だけ。切り替えは D1 で、center の設定 `conversationView` の既定を true にした。`false` にすると今までの端末の表示に戻せる。
 - 前提: `feat/session-model-agent-switch`・`feat/named-agents` が develop に入っている事（B 段の driver から）。
 
 ## 段と単位

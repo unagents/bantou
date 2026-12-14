@@ -235,3 +235,17 @@ test("R35 L7 readCodexWorkspaceWriteNetworkAccess: [sandbox_workspace_write] の
   assert.equal(readCodexWorkspaceWriteNetworkAccess(home), undefined);
   assert.equal(readCodexWorkspaceWriteNetworkAccess(join(ROOT, "none")), undefined);
 });
+
+test("conversationView を省略した設定（既定）で create すると、claude と codex の session に会話の印が付く", async () => {
+  const dir = join(ROOT, `dflt${++n}`);
+  const config = parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
+  assert.equal(config.conversationView, true);
+  const r = rig({ config });
+  await r.mgr.create({ name: "d-cl" });
+  await r.mgr.create({ name: "d-cx", agent: "codex" });
+  assert.equal(r.saved("d-cl")?.conversation, true);
+  assert.equal(r.saved("d-cx")?.conversation, true);
+  assert.deepEqual(r.tui.calls, []);
+  await r.mgr.delete("d-cl");
+  await r.mgr.delete("d-cx");
+});

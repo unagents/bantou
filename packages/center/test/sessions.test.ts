@@ -139,7 +139,7 @@ test("create: name の重複・既存 project 名（cfg）との衝突・path �
 });
 
 test("create: config に workspace が無く path も無ければ拒否", async () => {
-  config = parseConfig({ conversationView: false, conversationView: false }, join(dir, "c.json"));
+  config = parseConfig({ conversationView: false }, join(dir, "c.json"));
   const { mgr } = setup();
   await assert.rejects(mgr.create({ name: "x" }), /workspace/);
 });
