@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { modelFor, type RcStatus, type RemoteControlSupervisor } from "../src/remote-control.js";
@@ -10,6 +11,9 @@ import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import type { ProjectSettings } from "../src/project-settings.js";
 import { CLAUDE_CAPABILITIES } from "../src/agents/registry.js";
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 
 function fakeSupervisor() {
   const map = new Map<string, RcStatus>();
@@ -58,6 +62,7 @@ beforeEach(async () => {
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -65,7 +70,8 @@ const setup = () => {
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const centerStore = createJsonObjectStore<ProjectSettings>(join(dir, "center-settings.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fs.sup, store, centerStore, log: () => {}, waitMs: 0 });
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, centerStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
   return { ...fs, mgr };
 };
 
