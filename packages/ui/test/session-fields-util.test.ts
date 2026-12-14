@@ -10,12 +10,13 @@ const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
 /** What each version of the center knows (0.1.80: none, 0.1.81: inputLocked only, 0.1.96: no model yet, newer: all). */
 const VERSIONS = {
-  "0.1.80": { inputLocked: false, agent: false, model: false, effectiveModel: false, agentId: false },
-  "0.1.81": { inputLocked: true, agent: false, model: false, effectiveModel: false, agentId: false },
-  "0.1.96": { inputLocked: true, agent: true, model: false, effectiveModel: false, agentId: false },
-  w32: { inputLocked: true, agent: true, model: true, effectiveModel: false, agentId: false },
-  w38: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: false },
-  new: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true },
+  "0.1.80": { inputLocked: false, agent: false, model: false, effectiveModel: false, agentId: false, view: false },
+  "0.1.81": { inputLocked: true, agent: false, model: false, effectiveModel: false, agentId: false, view: false },
+  "0.1.96": { inputLocked: true, agent: true, model: false, effectiveModel: false, agentId: false, view: false },
+  w32: { inputLocked: true, agent: true, model: true, effectiveModel: false, agentId: false, view: false },
+  w38: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: false, view: false },
+  w37: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true, view: false },
+  new: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true, view: true },
 };
 /** A center of that version: validation-rejects (in document order) the first field it does not know; otherwise answers. */
 const center = (v: SessionFieldSet, sent: SessionFieldSet[]) => async (f: SessionFieldSet) => {
@@ -25,6 +26,7 @@ const center = (v: SessionFieldSet, sent: SessionFieldSet[]) => async (f: Sessio
   if (f.model && !v.model) throw rejectField("model");
   if (f.effectiveModel && !v.effectiveModel) throw rejectField("effectiveModel");
   if (f.agentId && !v.agentId) throw rejectField("agentId");
+  if (f.view && !v.view) throw rejectField("view");
   return f;
 };
 
@@ -52,7 +54,7 @@ test("W33: an older center that rejects Session.model drops only the model group
 });
 
 test("every version of the center answers the list, with the fields it knows, and the calls are as few as the unknown groups", async () => {
-  const expected = { "0.1.80": 6, "0.1.81": 5, "0.1.96": 4, w32: 3, w38: 2, new: 1 } as const;
+  const expected = { "0.1.80": 7, "0.1.81": 6, "0.1.96": 5, w32: 4, w38: 3, w37: 2, new: 1 } as const;
   for (const [name, v] of Object.entries(VERSIONS)) {
     const ask = createSessionFieldsFallback(async () => `c-${name}`);
     const sent: SessionFieldSet[] = [];
@@ -71,7 +73,7 @@ test("a center that was switched to is tried with every field again; the same UR
   const ask = createSessionFieldsFallback(async () => key);
   const sent: SessionFieldSet[] = [];
   await ask(center(VERSIONS["0.1.80"], sent));
-  assert.equal(sent.length, 6);
+  assert.equal(sent.length, 7);
   key = "new";
   assert.deepEqual(await ask(center(VERSIONS.new, sent)), VERSIONS.new);
   key = "old";
@@ -92,7 +94,7 @@ test("any other error is thrown as it is and never sent twice (a mutation may ha
     assert.equal(n, 1);
     const sent: SessionFieldSet[] = [];
     await ask(async (f) => { sent.push(f); return 1; });
-    assert.deepEqual(sent, [{ inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true }]); // nothing was remembered
+    assert.deepEqual(sent, [{ inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true, view: true }]); // nothing was remembered
   }
 });
 
@@ -123,7 +125,7 @@ test("a center that knows agent but not capabilities.outputStyle drops the agent
   // outputStyle is part of the capabilities selection of the agent group, not a group of its own
   assert.ok(qSessions({ inputLocked: true, agent: true, model: true }).includes("outputStyle"));
   assert.ok(!qSessions({ inputLocked: true, agent: false, model: true }).includes("outputStyle"));
-  const old = { inputLocked: true, agent: false, model: true, effectiveModel: true, agentId: true };
+  const old = { inputLocked: true, agent: false, model: true, effectiveModel: true, agentId: true, view: true };
   const sent: SessionFieldSet[] = [];
   const ask = createSessionFieldsFallback(async () => "c-cap");
   const got = await ask(async (f) => {
@@ -165,4 +167,13 @@ test("W37: an older center that rejects Session.agentId drops only that group; t
   assert.match(qSessions(), / model effectiveModel agentId agentName/);
   assert.ok(!qSessions({ inputLocked: true, agent: true, model: true, agentId: false }).includes("agentId"));
   assert.ok(!qSessions({ inputLocked: true, agent: true, model: true }).includes("agentId"));
+});
+
+test("UI6: an older center that rejects Session.view drops only that group (its sessions are terminals); the documents ask for view", () => {
+  assert.deepEqual(rejectedSessionFields(rejectField("view")), ["view"]);
+  assert.match(qSessions(), / agentId agentName view/);
+  assert.ok(!qSessions({ inputLocked: true, agent: true, model: true, agentId: true, view: false }).includes(" view"));
+  const base = { name: "a", activity: "idle", remote: null } as unknown as GqlSession;
+  assert.equal(toSession(base).view, undefined);
+  assert.equal(toSession({ ...base, view: "conversation" } as unknown as GqlSession).view, "conversation");
 });

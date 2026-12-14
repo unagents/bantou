@@ -345,7 +345,26 @@ export class MockBantou {
       // W58: like the real center, the kind's default agent has agentId / agentName = the kind's id ("claude" / "codex")
       agentId: (e.agentId as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
       agentName: (e.agentName as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
+      // UI6 (C3): how the screens show the session; absent = terminal
+      ...(e.view !== undefined ? { view: e.view as "conversation" | "terminal" } : {}),
     };
+  }
+
+  /** UI6: the conversation of a `view: conversation` session (the events the center holds, oldest first; `data` = the body without kind / seq / at). */
+  conversations: Record<string, { kind: string; seq: number; at: number; data: Record<string, unknown> }[]> = {};
+  /** UI6: the asks waiting for an answer (`pendingAsks`), by session. */
+  conversationPendingAsks: Record<string, Record<string, unknown>[]> = {};
+  /** UI6: what `sendMessage` / `answerAsk` were asked. */
+  sendMessageRequests: { session: unknown; text: unknown }[] = [];
+  answerAskRequests: { session: unknown; askId: unknown; reply: unknown }[] = [];
+
+  /** UI6: the center adds an event to a session's conversation and feeds the `conversation` subscriptions. */
+  conversationPush(session: string, body: Record<string, unknown>) {
+    const list = (this.conversations[session] ??= []);
+    const { kind, ...data } = body;
+    const e = { kind: kind as string, seq: (list.at(-1)?.seq ?? 0) + 1, at: Date.now(), data };
+    list.push(e);
+    this.feedSubs("Conversation", { conversation: { kind: e.kind, seq: e.seq, at: e.at, sessionId: "sid-" + session, data: e.data } }, session);
   }
 
   /** The center holds (or releases) the input of `name`. `notify` false: the screen is not told (the hold reached the center first). */
@@ -712,6 +731,34 @@ export class MockBantou {
   private async graphqlOperation(op: string, v: Record<string, unknown>): Promise<unknown> {
     const name = v.name as string;
     switch (op) {
+      case "ConversationPage": {
+        const session = v.session as string;
+        const list = this.conversations[session] ?? [];
+        return {
+          conversationPage: {
+            events: list.map((e) => ({ kind: e.kind, seq: e.seq, at: e.at, sessionId: "sid-" + session, data: e.data })),
+            oldestSeq: list[0]?.seq ?? 0,
+            headSeq: list.at(-1)?.seq ?? 0,
+            epoch: "e2e-epoch",
+            hasOlder: false,
+            truncatedBefore: false,
+            partial: [],
+          },
+        };
+      }
+      case "PendingAsks":
+        return { pendingAsks: (this.conversationPendingAsks[v.session as string] ?? []).map((a) => { const { askId, ...data } = a; return { askId, data }; }) };
+      case "SendMessage": {
+        this.sendMessageRequests.push({ session: v.session, text: v.text });
+        this.conversationPush(v.session as string, { kind: "user_message", text: v.text, from: { kind: "desktop", id: "desktop-1" }, queued: false });
+        return { sendMessage: { result: "ok" } };
+      }
+      case "Interrupt":
+        return { interrupt: true };
+      case "AnswerAsk": {
+        this.answerAskRequests.push({ session: v.session, askId: v.askId, reply: v.reply });
+        return { answerAsk: { result: "ok", decision: null, by: null, message: null } };
+      }
       case "Sessions": {
         const l = (await this.invoke("refresh_sessions", {})) as SessionList;
         return { sessions: { reachable: l.reachable, reason: l.reason, sessions: l.sessions.map((s) => this.gqlSession(s)) } };
