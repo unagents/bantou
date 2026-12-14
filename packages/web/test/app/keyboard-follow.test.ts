@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isZoomed, keyboardShown, viewportBox } from "../../app/utils/keyboardFollow";
+import { isZoomed, keyboardShown, viewportBox } from "../../app/utils/keyboardViewport";
 
 test("keyboard follow: off at PC width (1440x900) and without visualViewport", () => {
   assert.equal(viewportBox({ offsetTop: 0, height: 900 }, true), null);

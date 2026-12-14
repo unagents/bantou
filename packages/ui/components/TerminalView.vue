@@ -262,12 +262,16 @@ const RESIZE_DEBOUNCE_MS = 100;
 let lastSent: { session: string; cols: number; rows: number } | null = null;
 let sizeTimer: ReturnType<typeof setTimeout> | null = null;
 let fitFrame = 0;
+// Hold released (keyboard out): the pane may still have the short height for a frame or more (the page box and the hold
+// are not always applied in the same frame). Until its height reads the same on 2 frames in a row nothing is fitted or sent.
+let settleFrame = 0;
+const sizeHeld = () => props.holdSize === true || settleFrame !== 0;
 
 // Sends the size only when it differs from the last one sent for this session.
 function sendSize(session: string) {
   // Size held (keyboard in): nothing is sent, not even the size of a terminal mounted meanwhile (xterm's unfitted 80x24);
   // the size is sent after the fit that follows the release.
-  if (!term || props.holdSize) return;
+  if (!term || sizeHeld()) return;
   const cols = clampSize(term.cols);
   const rows = clampSize(term.rows);
   if (lastSent && lastSent.session === session && lastSent.cols === cols && lastSent.rows === rows) return;
@@ -299,12 +303,39 @@ function revealCursor() {
 }
 
 function fitOrHold() {
+  // Release still settling: the fit after it is the one that counts (no fit to the short pane).
+  if (settleFrame) return;
   if (props.holdSize) {
     // Columns follow the pane's width (no line cut off at the side); rows stay (the pane scrolls), and nothing is sent.
     const d = fit?.proposeDimensions();
     if (term && d && Number.isFinite(d.cols) && d.cols > 0 && d.cols !== term.cols) term.resize(d.cols, term.rows);
     revealCursor();
   } else fit?.fit();
+}
+
+const SETTLE_MAX_FRAMES = 30;
+// Waits until the pane's height reads the same on 2 frames in a row (capped), then fits once and sends that size only.
+function settleAfterRelease() {
+  if (settleFrame) cancelAnimationFrame(settleFrame);
+  if (sizeTimer) clearTimeout(sizeTimer);
+  sizeTimer = null;
+  let last = -1;
+  let frames = 0;
+  const step = () => {
+    const h = host.value?.clientHeight ?? 0;
+    frames += 1;
+    if (h !== last && frames < SETTLE_MAX_FRAMES) {
+      last = h;
+      settleFrame = requestAnimationFrame(step);
+      return;
+    }
+    settleFrame = 0;
+    if (props.holdSize) return;
+    fit?.fit();
+    // The fit may change nothing (no onResize): the size held back meanwhile is sent here (nothing if it is the one sent before the hold).
+    if (current) scheduleSize();
+  };
+  settleFrame = requestAnimationFrame(step);
 }
 
 // Held input shows in the cursor: no blink, a thin grey underline (a held terminal is not one to type in). Focus stays where it is.
@@ -397,12 +428,18 @@ onMounted(async () => {
     () => props.holdSize === true,
     () => {
       revealCursor();
-      if (!props.holdSize) {
-        fit?.fit();
-        // The fit may change nothing (no onResize): the size held back meanwhile is sent here.
-        if (current) scheduleSize();
+      if (props.holdSize) {
+        // Back in hold while settling: the pending release is dropped (no fit, no send).
+        if (settleFrame) cancelAnimationFrame(settleFrame);
+        settleFrame = 0;
+        if (sizeTimer) clearTimeout(sizeTimer);
+        sizeTimer = null;
+        return;
       }
+      settleAfterRelease();
     },
+    // After the render: the page box's new height is in the DOM when the pane is first measured.
+    { flush: "post" },
   );
   await open(props.session);
 });
@@ -431,6 +468,7 @@ onBeforeUnmount(async () => {
   host.value?.removeEventListener("touchcancel", onTouchEnd, { capture: true });
   unlistenDrop?.();
   if (fitFrame) cancelAnimationFrame(fitFrame);
+  if (settleFrame) cancelAnimationFrame(settleFrame);
   if (sizeTimer) clearTimeout(sizeTimer);
   await close();
   term?.dispose();
