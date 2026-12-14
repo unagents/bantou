@@ -437,7 +437,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
 
   // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
-  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, viaNotice: (name, text) => standIn.notify(name, text), blocked: (name) => infoOf(name)?.startupStalled === true, conversationOf: (name) => sessions.conversationOf?.(name)?.supervisor, log });
+  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), viaNotice: (name, text) => standIn.notify(name, text), blocked: (name) => infoOf(name)?.startupStalled === true, conversationOf: (name) => sessions.conversationOf?.(name)?.supervisor, log });
 
   let closing = false;
   let http: HttpHandle | null = null;

@@ -465,25 +465,6 @@ test("知らせ: 改名で件が付け替わっても、cap への知らせは�
   }
 });
 
-test("add-startup-waiting-status 1.3: 起動の途中で止まっている間は、承認の知らせ直しを端末へ書かない", async () => {
-  const dir = await tmp();
-  try {
-    const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
-    const r1 = await a.request("s1", REQ);
-    await a.resolve(r1.id, "merge する", DESKTOP);
-    for (const blocked of [true, false]) {
-      const written: string[] = [];
-      const n = createApprovalNotifier({ approvals: a, notify: async () => ({ ok: true }), exists: () => true, core: { input: (_s: string, d: Buffer) => (written.push(d.toString()), true) }, blocked: () => blocked, log: () => {}, submitDelayMs: 1 });
-      n.onEvents("s1", [{ type: "ready", at: 0, origin: "startup" }], false);
-      await new Promise((r) => setTimeout(r, 30));
-      assert.equal(written.length > 0, !blocked);
-      n.close();
-    }
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
 test("知らせ: 確定・却下・取り消しだけ cap へ知らせる。文面は承認ではなく、状態の名前を書かず approval_get を指す。着手後の取り消しも知らせる", async () => {
   const dir = await tmp();
   try {
@@ -553,21 +534,6 @@ test("知らせ直し: 知らせに失敗した件は suffix の対象。送れ�
     exists = false;
     assert.equal(n.suffixFor("gone"), undefined);
     exists = true;
-    // 起動し直した session（他の最初の入力が無い）には単独で送り、送れたら知らせ済み。他が引き受ける時・startup / resume 以外は送らない
-    const r4 = await a.request("pm", REQ);
-    await a.reject(r4.id, DESKTOP);
-    await tick();
-    onHook(n, "pm", { hook_event_name: "SessionStart", source: "startup" }, true);
-    onHook(n, "pm", { hook_event_name: "SessionStart", source: "compact" }, false);
-    await tick();
-    assert.equal(inputs.length, 0);
-    onHook(n, "pm", { hook_event_name: "SessionStart", source: "resume" }, false);
-    await tick(60);
-    assert.ok(inputs[0]?.includes(r4.id));
-    assert.equal(a.byId(r4.id)!.notifiedStatus, "rejected");
-    onHook(n, "pm", { hook_event_name: "SessionStart", source: "startup" }, false);
-    await tick();
-    assert.equal(inputs.length, 2, "2 回目は送らない（bracketed paste + Enter の 2 つで 1 回分）");
     n.close();
   } finally {
     await rm(dir, { recursive: true, force: true });

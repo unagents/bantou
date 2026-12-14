@@ -124,15 +124,3 @@ test("B18: 会話の session は supervisor が発言を受けられない状態
   notifier.close();
 });
 
-test("B18: TUI の session は今のまま submitFirstInput（pty へ貼る）", async () => {
-  const base = join(ROOT, `g${++n}`);
-  const approvals = await createApprovals(join(base, "approvals.jsonl"), () => {});
-  const r = await approvals.request("tui", REQ as never);
-  await approvals.resolve(r.id, "merge する", DESKTOP as never);
-  const ptyWrites: string[] = [];
-  const notifier = createApprovalNotifier({ approvals, notify: async () => ({ ok: true }), exists: () => true, core: { input: (_s, d) => (ptyWrites.push(d.toString()), true) }, conversationOf: () => undefined, log: () => {}, submitDelayMs: 1 });
-  notifier.onEvents("tui", [{ type: "ready", at: 1, origin: "startup" }], false);
-  await until(() => ptyWrites.length >= 2);
-  assert.match(ptyWrites.join(""), new RegExp(`id=${r.id}`));
-  notifier.close();
-});

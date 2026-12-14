@@ -230,36 +230,6 @@ test("claude の session（stand-in でない）: 起きている間は身代わ
   await r.gate.close();
 });
 
-test("承認の知らせ直し: stand-in の session は端末に貼らず会話へ（enqueueNotice）。claude は今まで通り貼る", async () => {
-  for (const standIn of [true, false]) {
-    const r = rig({ standIn });
-    await r.bridge.onSleepChange("s1", false);
-    const inputs: string[] = [];
-    const rec = { id: "a1", session: "s1", status: "approved" as const };
-    const n = createApprovalNotifier({
-      approvals: { subscribe: () => () => {}, list: () => [rec], markNotified: async () => {} } as never,
-      notify: async () => ({ ok: true }),
-      exists: () => true,
-      core: { input: (_n, d) => (inputs.push(d.toString()), true) },
-      viaNotice: (s, t) => r.bridge.notify(s, t),
-      log: () => {},
-      submitDelayMs: 1,
-    });
-    n.onEvents("s1", [{ type: "ready", at: 1, origin: "startup" }], false);
-    await flush();
-    await flush();
-    if (standIn) {
-      assert.equal(r.queued.length, 1);
-      assert.ok(r.queued[0].includes("approval_get"));
-      assert.deepEqual(inputs, []);
-    } else {
-      assert.equal(r.queued.length, 0);
-      assert.ok(inputs.length > 0);
-    }
-    await r.gate.close();
-  }
-});
-
 test("書きかけで預かった物は、次の turn の始まり（待機中でない変わり目）で、普段の列から入る。起き直しでも試す", async () => {
   const v = { state: "idle" as SessionActivity, draft: true };
   const queued: string[] = [];

@@ -7,7 +7,6 @@
  * 会話の表示の session は、pty へ貼らず supervisor の発言（from は center）で入れる（B18）。
  * center の起動直後の一斉の知らせ直しは持たない（その時は messenger に session の peer がまだ居ない。center の再起動は全 session を起動し直すので、最初の入力で足りる）。
  */
-import { submitFirstInput } from "./agents/registry.js";
 import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
 import type { AgentEvent } from "./agents/types.js";
 import type { ApprovalChange, ApprovalRecord, ApprovalStatus, Approvals } from "./approvals.js";
@@ -44,7 +43,6 @@ export function createApprovalNotifier(deps: {
   exists: (session: string) => boolean;
   /** session のエージェントの語（省略 = claude）。 */
   wordingOf?: (session: string) => AgentWording;
-  core: { input: (name: string, data: Buffer) => boolean };
   /** 端末へ貼らず会話へ入れる session（stand-in）なら、入れて true。false なら今まで通り最初の入力で貼る。 */
   viaNotice?: (session: string, text: string) => boolean;
   /**
@@ -53,10 +51,8 @@ export function createApprovalNotifier(deps: {
    */
   conversationOf?: (session: string) => { readonly state: string; send(text: string): boolean } | undefined;
   log: Logger;
-  submitDelayMs?: number;
 }): ApprovalNotifier {
   const { approvals, log } = deps;
-  const delay = deps.submitDelayMs ?? 400;
 
   const send = async (r: ApprovalRecord): Promise<void> => {
     // 消された session の件は知らせない（同じ名前の新しい session に届けない）
@@ -113,13 +109,7 @@ export function createApprovalNotifier(deps: {
           log(`承認の知らせ直しを会話へ入れる列に渡した: session=${session}`);
           return;
         }
-        void submitFirstInput(deps.core, session, s.text, delay).then(
-          () => {
-            s.sent();
-            log(`承認の知らせ直しの最初の入力を送った: session=${session}`);
-          },
-          (e: unknown) => log(`承認の知らせ直しの最初の入力を送れない: session=${session} ${e instanceof Error ? e.message : String(e)}`),
-        );
+        log(`承認の知らせ直しを入れる道が無い: session=${session}`);
       } catch (e) {
         log(`承認の知らせ直しの hook 処理で例外: session=${session} ${e instanceof Error ? e.message : String(e)}`);
       }
