@@ -130,7 +130,8 @@ test.describe("change tiles", () => {
     await expect(items(page)).toHaveCount(2);
     const a = items(page).nth(0);
     const b = items(page).nth(1);
-    expect(await a.evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("6px");
+    // the rounded border is the row's button (the whole tile is what is pressed)
+    expect(await a.getByTestId("changes-item-open").evaluate((el) => getComputedStyle(el).borderTopLeftRadius)).toBe("6px");
     const boxA = (await a.boundingBox())!;
     const boxB = (await b.boundingBox())!;
     expect(boxB.y - (boxA.y + boxA.height)).toBeGreaterThanOrEqual(4);
@@ -350,5 +351,52 @@ test.describe("a center older than the status field", () => {
     await expect(items(page).nth(0).getByTestId("changes-item-title")).toHaveText("依頼");
     await expect(page.getByTestId("changes-item-status")).toHaveCount(0);
     await expect(page.getByTestId("changes-error")).toHaveCount(0);
+  });
+});
+
+// ---- one row per request, and a row opens its request ----
+
+test.describe("one row per request", () => {
+  test.use({
+    seed: {
+      ...seed,
+      sessions: [first],
+      sessionChanges: {
+        [first]: {
+          // two requests of one change are two rows, in the list's order, each with its own title and status
+          rows: [
+            { name: "shared-change", id: "req-a", title: "一つ目の依頼", status: "doing" },
+            { name: "other-change", id: "req-b", title: "別の依頼", status: "todo" },
+            { name: "shared-change", id: "req-c", title: "二つ目の依頼", status: "done" },
+          ],
+        },
+      },
+    },
+  });
+
+  test("a change with two requests is two rows with their own titles and badges, not merged", async ({ page }) => {
+    await page.goto("/");
+    await expect(items(page)).toHaveCount(3);
+    await expect(items(page).getByTestId("changes-item-name")).toHaveText(["shared-change", "other-change", "shared-change"]);
+    await expect(items(page).getByTestId("changes-item-title")).toHaveText(["一つ目の依頼", "別の依頼", "二つ目の依頼"]);
+    await expect(items(page).getByTestId("changes-item-status")).toHaveText(["doing", "todo", "done"]);
+  });
+});
+
+test.describe("a center without the request id", () => {
+  test.use({
+    seed: { ...seed, sessions: [first], centerWithoutRequirementId: true, sessionChanges: { [first]: { names: ["tile-one"], titles: { "tile-one": "依頼" }, statuses: { "tile-one": "doing" } } } },
+  });
+
+  test("still lists the row with its title and badge; pressing it says the center has no detail and opens nothing", async ({ page }) => {
+    await page.goto("/");
+    await expect(items(page)).toHaveCount(1);
+    await expect(items(page).nth(0).getByTestId("changes-item-title")).toHaveText("依頼");
+    await expect(badge(page, 0)).toHaveText("doing");
+    await expect(page.getByTestId("changes-error")).toHaveCount(0);
+    await items(page).nth(0).getByTestId("changes-item-open").click();
+    await expect(page.getByTestId("changes-detail-unsupported")).toHaveText("この center は詳細に未対応です");
+    await expect(page.getByTestId("request-detail")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 });

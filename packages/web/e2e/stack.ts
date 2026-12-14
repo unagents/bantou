@@ -42,6 +42,10 @@ export interface Stack {
   resizes: { session: string; cols: number; rows: number }[];
   /** Every mutation the fake center received through `/graphql` (the first field's name and the variables), in order. */
   mutations: { name: string; variables: Record<string, unknown> }[];
+  /** What the fake center got for the request detail, in order: `read <id>`, `artifact <id>/<name>[:<capability>]`, `delete <id>`. */
+  requestLog: string[];
+  /** One entry per `sessionChanges` read. */
+  sessionChangesReads: number[];
   /** Put a waiting question (`asked`) in the approval ledger. */
   approvalAsk(a: { id: string; session: string; question: string; options: string[] }): void;
   /** Push a `sessions` event from the center to the web backend. */
@@ -70,6 +74,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const inputs: Stack["inputs"] = [];
   const resizes: Stack["resizes"] = [];
   const mutations: Stack["mutations"] = [];
+  const requestLog: string[] = [];
+  const sessionChangesReads: number[] = [];
   const sessionSettings = new Map<string, Record<string, unknown>>();
   // center-wide settings (CenterSettings): every field answered, null when unset
   const CENTER_BLANK = { instructions: null, addDirs: null, outputStyle: null, guardrailSchemas: null, openspecUrl: null, workerArgs: null, mcpServers: null, memory: null, projectMemory: null, mcp: null, mcpConnections: null, mcpSecrets: null, coordinator: null };
@@ -175,6 +181,41 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       if (row) row.maxParallel = mp;
       return json({ setServerMaxParallel: { server: String(v.server), ok: true, error: null, maxParallel: mp } }), true;
     }
+    // The request detail of the changes list (`center.tools`: request_details by id, request_contents by `id/name[:capability]`,
+    // request_delete_errors by id). Reads and deletions are counted in `requestLog`.
+    const requestOf = (id: string) => ((tool("request_details") as unknown as Record<string, Record<string, unknown>> | undefined) ?? {})[id];
+    const failWith = (message: string, code: string, extra: Record<string, unknown> = {}) =>
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ errors: [{ message, extensions: { code, ...extra } }], data: null }));
+    if (/sessionRequestArtifact\(/.test(q)) {
+      const key = `${v.id}/${v.name}${v.capability ? `:${v.capability}` : ""}`;
+      requestLog.push(`artifact ${key}`);
+      const c = ((tool("request_contents") as unknown as Record<string, string | { error: string }> | undefined) ?? {})[key];
+      if (c === undefined) return failWith(`成果物 ${key} は依頼に無い`, "BAD_USER_INPUT"), true;
+      if (typeof c === "object") return failWith(c.error, "EXTERNAL_UNAVAILABLE"), true;
+      return json({ sessionRequestArtifact: { name: String(v.name), capability: (v.capability as string | null) ?? null, content: c } }), true;
+    }
+    if (/sessionRequest\(/.test(q)) {
+      requestLog.push(`read ${v.id}`);
+      const r = requestOf(String(v.id));
+      if (!r) return failWith("依頼が見つからない", "NOT_FOUND"), true;
+      const artifacts = (r.artifacts as Record<string, unknown>[] | null | undefined) ?? [];
+      return json({
+        sessionRequest: {
+          title: null, lane: "todo", project: "", kind: "", protocol: null, tags: [], change: null, updatedAt: "2026-12-01T09:30:00.000Z", body: "本文", deletable: true,
+          ...r,
+          id: String(v.id),
+          artifacts: r.artifacts === null ? null : artifacts.map((a) => ({ capability: null, approval: { approved: false, approvedAt: null }, ...a })),
+          missingSources: ((r.missingSources as Record<string, unknown>[] | undefined) ?? []).map((m) => ({ artifact: null, service: null, detail: null, ...m })),
+        },
+      }), true;
+    }
+    if (/deleteSessionRequest\(/.test(q)) {
+      requestLog.push(`delete ${v.id}`);
+      const err = ((tool("request_delete_errors") as unknown as Record<string, { message: string; code: string; reason?: string; missing?: string[] }> | undefined) ?? {})[String(v.id)];
+      if (err) return failWith(err.message, err.code, { ...(err.reason ? { reason: err.reason } : {}), ...(err.missing ? { missing: err.missing } : {}) }), true;
+      center.tools.set("session_changes", ((tool("session_changes") ?? []) as { requirementId?: string }[]).filter((c) => c.requirementId !== v.id));
+      return json({ deleteSessionRequest: { id: String(v.id), title: String(requestOf(String(v.id))?.title ?? ""), change: (requestOf(String(v.id))?.change as string | null | undefined) ?? null } }), true;
+    }
     if (/terminalInput/.test(q)) inputs.push({ session: String(v.session), data: Buffer.from(String(v.dataB64 ?? ""), "base64").toString("utf8") });
     else if (/terminalResize/.test(q)) resizes.push({ session: String(v.session), cols: Number(v.cols), rows: Number(v.rows) });
     // add session: the new session is listed from now on (its path is what the screen sent)
@@ -195,7 +236,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     else if (/agents\s*\{/.test(q)) return json({ agents: [] }), true;
     // The PC-width main screen also asks for the approvals ledger and the session's changes (none here).
     else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: approvals.filter((a) => a.status === "asked"), approvals }), true;
-    else if (/sessionChanges/.test(q)) return json({ sessionChanges: (tool("session_changes") ?? []).map((c) => ({ title: null, status: null, ...c })) }), true;
+    else if (/sessionChanges/.test(q)) return json({ sessionChanges: (tool("session_changes") ?? []).map((c) => ({ title: null, status: null, requirementId: null, ...c })) }), sessionChangesReads.push(1), true;
     return json({ terminalInput: true, terminalResize: true }), true;
   };
   const port = await freePort();
@@ -250,6 +291,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     inputs,
     resizes,
     mutations,
+    requestLog,
+    sessionChangesReads,
     approvalAsk: (a) => {
       approvals.push({ operation: "merge", target: {}, digest: `sha256-${a.id}`, status: "asked", askedAt: new Date().toISOString(), option: null, resolvedBy: null, resolvedAt: null, revokedBy: null, revokedAt: null, withdrawnAt: null, ackedAt: null, declineReason: null, sessionGoneAt: null, ...a });
     },

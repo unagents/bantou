@@ -1,9 +1,38 @@
 import type { CenterSettings, Session, SessionList } from "../../../ui/types";
 
 /** One session's SessionChanges answer. statuses: the change's status as the center returns it (any string; unknown ones are dropped by the client). */
-export type SessionChangesReply = { names?: string[]; titles?: Record<string, string>; statuses?: Record<string, string>; error?: string; held?: boolean };
+export type SessionChangesReply = { rows?: { name: string; id: string; title?: string; status?: string }[]; names?: string[]; ids?: Record<string, string>; titles?: Record<string, string>; statuses?: Record<string, string>; error?: string; held?: boolean };
+
+/** One request of the changes list as the center's `sessionRequest` answers it (what OpenSpec MCP holds). */
+export type RequestSeed = {
+  title?: string | null;
+  lane?: string | null;
+  project?: string | null;
+  kind?: string | null;
+  protocol?: string | null;
+  tags?: string[] | null;
+  change?: string | null;
+  updatedAt?: number | string | null;
+  body?: string | null;
+  artifacts?: { name: string; capability?: string | null; status: string; present: boolean; approval?: { approved: boolean; approvedAt?: string | null } }[] | null;
+  missingSources?: { item: string; artifact?: string | null; service?: string | null; kind: string; reason: string; detail?: string | null }[];
+  deletable?: boolean;
+  /** `sessionRequestArtifact` content by `name` or `name:capability`; `{ error }` fails, "" is an empty answer. */
+  contents?: Record<string, string | { error: string }>;
+  /** `sessionRequest` fails with this (a GraphQL error with `code`, e.g. NOT_FOUND / EXTERNAL_UNAVAILABLE). */
+  readError?: { message: string; code: string };
+  /** `deleteSessionRequest` is refused with this (no `error`: it succeeds). `held`: it waits for releaseDelete. */
+  deleteError?: { message: string; code: string; reason?: string; missing?: string[] };
+  deleteHeld?: boolean;
+};
 
 export interface Seed {
+  /** Requests of the changes list by id (a row's `requirementId`; a row without an entry here gets a plain request). */
+  requests?: Record<string, RequestSeed>;
+  /** A center older than `SessionChange.requirementId`: a query asking for it fails GraphQL validation as a whole. */
+  centerWithoutRequirementId?: boolean;
+  /** A center older than the request detail: `sessionRequest` / `sessionRequestArtifact` / `deleteSessionRequest` are unknown to it. */
+  centerWithoutRequestDetail?: boolean;
   /** Names of the sessions the center lists (connected). */
   sessions?: string[];
   /** An older center: its SessionChange has no `title`, so a query asking for it fails GraphQL validation as a whole. */
@@ -36,6 +65,7 @@ class MockGqlError extends Error {
   constructor(
     message: string,
     readonly code: string,
+    readonly extra: { reason?: string; missing?: string[] } = {},
   ) {
     super(message);
   }
@@ -116,6 +146,14 @@ export class MockBantou {
   centerUpdateStartArgs: { version: string; host: string; acknowledgedSessions: string[] }[] = [];
   sessionChangesRequests: string[] = [];
   sessionChangesResponses: string[] = [];
+  centerWithoutRequirementId = false;
+  centerWithoutRequestDetail = false;
+  /** `sessionRequest` reads (request id), `sessionRequestArtifact` reads (`id/name[:capability]`) and `deleteSessionRequest` sends (request id), in order. */
+  requestReads: string[] = [];
+  artifactReads: string[] = [];
+  deleteCalls: string[] = [];
+  private readonly requests: Record<string, RequestSeed>;
+  private heldDelete: (() => void) | null = null;
   private readonly sessionChanges: NonNullable<Seed["sessionChanges"]>;
   private readonly heldSessionChanges = new Map<string, () => void>();
   /** Open GraphQL subscriptions (SSE streams) by request id: what `centerSessionsChanged` / `sessionOutput` … feed. */
@@ -222,6 +260,9 @@ export class MockBantou {
 
   constructor(seed: Seed) {
     this.sessionChanges = seed.sessionChanges ?? {};
+    this.requests = structuredClone(seed.requests ?? {});
+    this.centerWithoutRequirementId = seed.centerWithoutRequirementId ?? false;
+    this.centerWithoutRequestDetail = seed.centerWithoutRequestDetail ?? false;
     this.centerWithoutChangeTitle = seed.centerWithoutChangeTitle ?? false;
     this.centerWithoutChangeStatus = seed.centerWithoutChangeStatus ?? false;
     if (seed.center) Object.assign(this.center, seed.center);
@@ -544,6 +585,19 @@ export class MockBantou {
     this.sessionChanges[session] = reply;
   }
 
+  /** Changes one request in place (what OpenSpec MCP would answer from now on: a status that moved, a new artifact). */
+  setRequest(id: string, patch: RequestSeed) {
+    this.requests[id] = { ...this.requests[id], ...patch };
+  }
+
+  /** Lets the held `deleteSessionRequest` finish. */
+  releaseDelete() {
+    const release = this.heldDelete;
+    if (!release) throw new Error("No held deleteSessionRequest");
+    this.heldDelete = null;
+    release();
+  }
+
   releaseSessionChanges(session: string) {
     const release = this.heldSessionChanges.get(session);
     if (!release) throw new Error(`No held SessionChanges request for ${session}`);
@@ -566,13 +620,64 @@ export class MockBantou {
         if (reply?.held) await new Promise<void>((resolve) => this.heldSessionChanges.set(session, resolve));
         this.sessionChangesResponses.push(session);
         if (reply?.error !== undefined) throw new Error(reply.error);
+        if (reply?.rows) {
+          return { sessionChanges: reply.rows.map((r) => ({ name: r.name, ...(this.centerWithoutRequirementId ? {} : { requirementId: r.id }), ...(r.title ? { title: r.title } : {}), ...(r.status ? { status: r.status } : {}) })) };
+        }
         return {
           sessionChanges: (reply?.names ?? []).map((name) => ({
             name,
+            ...(this.centerWithoutRequirementId ? {} : { requirementId: reply?.ids?.[name] ?? `req-${name}` }),
             ...(reply?.titles?.[name] ? { title: reply.titles[name] } : {}),
             ...(!this.centerWithoutChangeStatus && reply?.statuses?.[name] ? { status: reply.statuses[name] } : {}),
           })),
         };
+      }
+      case "SessionRequest": {
+        const id = v.id as string;
+        this.requestReads.push(id);
+        const r = this.requests[id] ?? {};
+        if (r.readError) throw new MockGqlError(r.readError.message, r.readError.code);
+        const hasArtifacts = r.artifacts !== undefined;
+        return {
+          sessionRequest: {
+            id,
+            title: r.title === undefined ? `依頼 ${id}` : r.title,
+            lane: r.lane === undefined ? "todo" : r.lane,
+            project: r.project === undefined ? "" : r.project,
+            kind: r.kind === undefined ? "" : r.kind,
+            protocol: r.protocol === undefined ? null : r.protocol,
+            tags: r.tags === undefined ? [] : r.tags,
+            change: r.change === undefined ? null : r.change,
+            updatedAt: r.updatedAt === undefined ? "2026-12-01T09:30:00.000Z" : r.updatedAt,
+            body: r.body === undefined ? "本文です。" : r.body,
+            artifacts: hasArtifacts ? (r.artifacts ?? null) && r.artifacts!.map((a) => ({ capability: null, ...a, approval: a.approval ? { approvedAt: null, ...a.approval } : { approved: false, approvedAt: null } })) : [],
+            missingSources: (r.missingSources ?? []).map((m) => ({ artifact: null, service: null, detail: null, ...m })),
+            deletable: r.deletable ?? (r.lane === undefined || r.lane === "todo" || r.lane === "draft"),
+          },
+        };
+      }
+      case "SessionRequestArtifact": {
+        const id = v.id as string;
+        const key = v.capability ? `${v.name}:${v.capability}` : (v.name as string);
+        this.artifactReads.push(`${id}/${key}`);
+        const c = this.requests[id]?.contents?.[key];
+        if (typeof c === "object") throw new MockGqlError(c.error, "EXTERNAL_UNAVAILABLE");
+        if (c === undefined) throw new MockGqlError(`成果物 ${key} は依頼に無い`, "BAD_USER_INPUT");
+        return { sessionRequestArtifact: { name: v.name, capability: v.capability ?? null, content: c } };
+      }
+      case "DeleteSessionRequest": {
+        const id = v.id as string;
+        this.deleteCalls.push(id);
+        const r = this.requests[id] ?? {};
+        if (r.deleteHeld) await new Promise<void>((resolve) => (this.heldDelete = resolve));
+        if (r.deleteError) throw new MockGqlError(r.deleteError.message, r.deleteError.code, { reason: r.deleteError.reason, missing: r.deleteError.missing });
+        // the request (and its change) is gone from every session's list from now on
+        for (const reply of Object.values(this.sessionChanges)) {
+          if (reply.rows) reply.rows = reply.rows.filter((r) => r.id !== id);
+          const gone = (reply.names ?? []).filter((n) => (reply.ids?.[n] ?? `req-${n}`) === id);
+          if (gone.length) reply.names = (reply.names ?? []).filter((n) => !gone.includes(n));
+        }
+        return { deleteSessionRequest: { id, title: r.title ?? `依頼 ${id}`, change: r.change ?? null } };
       }
       case "ServerMaxParallel":
       case "SetServerMaxParallel": {
@@ -943,6 +1048,12 @@ export class MockBantou {
           }
           let result: { data: unknown } | { errors: { message: string }[] };
           try {
+            if (op === "SessionChanges" && this.centerWithoutRequirementId && /\brequirementId\b/.test(query)) {
+              throw new MockGqlError('Cannot query field "requirementId" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
+            }
+            if (this.centerWithoutRequestDetail && (op === "SessionRequest" || op === "SessionRequestArtifact" || op === "DeleteSessionRequest")) {
+              throw new MockGqlError(`Cannot query field "${op === "DeleteSessionRequest" ? "deleteSessionRequest" : op === "SessionRequest" ? "sessionRequest" : "sessionRequestArtifact"}" on type "${op === "DeleteSessionRequest" ? "Mutation" : "Query"}".`, "GRAPHQL_VALIDATION_FAILED");
+            }
             if (op === "SessionChanges" && this.centerWithoutChangeTitle && /\btitle\b/.test(query)) {
               throw new MockGqlError('Cannot query field "title" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
             }
@@ -955,7 +1066,7 @@ export class MockBantou {
             }
             result = { data: await this.graphqlOperation(op, variables ?? {}) };
           } catch (e) {
-            result = { errors: [{ message: e instanceof Error ? e.message : String(e), ...(e instanceof MockGqlError ? { extensions: { code: e.code } } : {}) }] };
+            result = { errors: [{ message: e instanceof Error ? e.message : String(e), ...(e instanceof MockGqlError ? { extensions: { code: e.code, ...e.extra } } : {}) }] };
           }
           if (!this.graphqlLive.delete(id)) return; // cancelled while answering
           send({ kind: "head", status: 200, contentType: "application/json" });
