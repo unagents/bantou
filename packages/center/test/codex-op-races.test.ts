@@ -90,7 +90,7 @@ test("2. setStopping(false) は、無い session の slot を作らない（消�
 });
 
 // ---- sessions 側（偽の supervisor・codex の記録） ----
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach } from "node:test";
@@ -146,7 +146,7 @@ function smgr(idWaitMs = 3_000) {
   } as unknown as RemoteControlSupervisor;
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const mgr = createSessionManager({
-    config, supervisor: sup, store, log: () => {}, waitMs: 0, conversationIdWaitMs: idWaitMs, conversation: {
+    config, supervisor: sup, store, agentStore: createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {}), log: () => {}, waitMs: 0, conversationIdWaitMs: idWaitMs, conversation: {
       codexPath: process.execPath,
       codexPrefixArgs: [FAKE_CODEX_APP_SERVER],
       codexDriverFactory: (o) => {
@@ -167,11 +167,12 @@ test("3. 最初の turn が始まっていて id が未着の改名: id を待�
   const t = smgr();
   await t.mgr.create({ name: "a", path: join(dir, "p"), agent: "codex" } as never);
   t.setFirstTurn(true);
-  setTimeout(() => { t.map.get("a")!.conversationId = "conv-1"; }, 300);
+  // 会話の道では id は thread/start の応答で決まる（fake の thread は th-1）。改名はその id を待ってから、その id で resume する
   await t.mgr.update({ name: "a", newName: "b" });
   const last = t.starts[t.starts.length - 1];
   assert.ok(t.mgr.list().some((x) => x.name === "b"));
-  assert.equal(last.conversationId, "conv-1");
+  assert.equal(last.resume, true);
+  assert.equal(last.conversationId, "th-1");
 });
 
 test("3. 最初の turn がまだなら待たずに進む（新しい会話でよい）", async () => {
@@ -199,8 +200,10 @@ test("5. 改名の列に並んだ noteConversation は、新しい名前の記�
   const ren = t.mgr.update({ name: "a", newName: "b" });
   const note = t.mgr.noteConversation("a", "conv-9"); // 改名の後ろに並ぶ
   await Promise.all([ren, note]);
-  await t.mgr.update({ name: "b", path: join(dir, "p2") });
-  assert.equal(t.starts[t.starts.length - 1].conversationId, "conv-9");
+  // 記録は新しい名前の物に入る（古い名前の記録は無い）。起こし直した会話の id は thread/start の id（th-1）で、note の id は記録に残る
+  const saved = JSON.parse(await readFile(join(dir, "agent-sessions.json"), "utf8")) as { name: string; conversationId?: string }[];
+  assert.equal(saved.some((x) => x.name === "a"), false);
+  assert.equal(saved.find((x) => x.name === "b")?.conversationId, "conv-9");
 });
 
 test("2. 改名の成功・失敗のどちらでも、停止の印は両方の名前で戻る", async () => {
