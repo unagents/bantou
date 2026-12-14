@@ -451,8 +451,9 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     try {
       const askText = sleepAskText(wordingFor(deps.info(session)?.agent));
       // 身代わりが messenger を受ける部品: 知らせと同じ道（enqueueNotice）で会話へ入れる。画面の選択・書きかけに触れない
-      mark.viaNotice = true;
-      if (deps.info(session)?.capabilities?.messenger === "stand-in" && deps.notify?.(session, askText, {
+      // B13: 会話の session は知らせの道（端末の道の単位・probe）を通さず、下の pasteInput（supervisor.send）で入れる
+      mark.viaNotice = !isConv(session);
+      if (!isConv(session) && deps.info(session)?.capabilities?.messenger === "stand-in" && deps.notify?.(session, askText, {
         ttlMs: ASKING_STALE_MS,
         // 渡せない理由が利用者の動き待ち（書きかけ・選択・許可）、または上限を過ぎた: 時間切れまで黙らず、すぐ理由を返して印を外す
         onDropped: (reason) => {

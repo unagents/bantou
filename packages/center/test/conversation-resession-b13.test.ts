@@ -62,7 +62,7 @@ function fakeTui() {
 }
 
 let n = 0;
-function rig() {
+function rig(o: { standIn?: boolean } = {}) {
   const dir = join(ROOT, `r${++n}`);
   const userOut = join(dir, "user.jsonl");
   const failFile = join(dir, "fail");
@@ -77,9 +77,15 @@ function rig() {
   const agentEvents = createAgentEventHub();
   const activity = createSessionActivityTracker();
   const pty = { push: 0, input: 0 };
+  const noticed: string[] = [];
   let mgr: SessionManager;
   const resession = createResessioner({
-    info: (name) => mgr.list().find((x) => x.name === name),
+    info: (name) => {
+      const x = mgr.list().find((y) => y.name === name);
+      // 身代わり（知らせの道）の部品として見せる（会話の session でも依頼を知らせの道へ流さない事を見る）
+      return x && o.standIn ? ({ ...x, capabilities: { ...(x as { capabilities?: object }).capabilities, messenger: "stand-in" } } as typeof x) : x;
+    },
+    notify: o.standIn ? (_n: string, t: string) => (noticed.push(t), true) : undefined,
     restartFresh: (name, st) => mgr.restartFresh(name, st),
     sleepNow: (name, ref) => mgr.sleep(name, ref ? { handoff: ref } : undefined),
     afterWakeDelivered: (name, id) => mgr.clearSleepHandoff(name, id),
@@ -137,7 +143,7 @@ function rig() {
   const events = (name: string) => mgr.conversationOf?.(name)?.hub.page(name, { latest: true }, 200).events ?? [];
   const dividers = (name: string) => events(name).filter((e) => e.kind === "divider").map((e) => (e as { reason?: string }).reason);
   const info = (name: string) => mgr.list().find((x) => x.name === name)!;
-  return { mgr, resession, tui, users, events, dividers, info, pty, logs, failFile, startup };
+  return { noticed, mgr, resession, tui, users, events, dividers, info, pty, logs, failFile, startup };
 }
 
 /** 動いていて待機中（idle）になるまで待つ。 */
@@ -262,4 +268,14 @@ test("W137 リセッション（会話の道）: 同じ名前の登録が center
   assert.deepEqual(r.tui.calls, [], "TUI の start は呼ばない");
   await r.mgr.delete("cr9");
   assert.equal(r.tui.sup.list().filter((s) => s.project === "cr9").length, 0);
+});
+
+test("B13 身代わり（知らせの道）の部品でも、会話の session のスリープの依頼は知らせの道へ流さず supervisor の発言で届く", async () => {
+  const r = rig({ standIn: true });
+  await r.mgr.create({ name: "cs9" });
+  await ready(r, "cs9");
+  await sleepWithHandoff(r, "cs9");
+  assert.deepEqual(r.noticed, [], "知らせの道（端末の道の単位）に依頼を積まない");
+  assert.deepEqual(r.pty, { push: 0, input: 0 });
+  await r.mgr.delete("cs9");
 });
