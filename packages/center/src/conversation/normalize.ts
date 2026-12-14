@@ -13,6 +13,9 @@
  *   assistant の error authentication_failed → notice（error, code auth_required）。block は別に出す
  *   user の tool_result block          → tool_result（同じ切り詰め）。user の文（echo・subagent への指示）は出さない
  *     （発言の user_message は center が送る時に自分で作る。echo を拾うと二重になる）
+ *   user の文で center 由来でない物（B22: messenger の知らせで claude が自分で始めた turn 等）→ user_message
+ *     （from = { kind: "peer" }、本文は先頭 PEER_TEXT_MAX 文字）。見分けは isExternalUserLine
+ *   command_lifecycle（started / completed）  → 出さない（supervisor が状態の材料にする。notice にしない）
  *   stream_event message_start / content_block_delta(text_delta) → partial（block が assistant で確定したら消える）
  *   system init → status idle（model・permissionMode）。thinking_tokens → 次の thinking block に持ち越すだけ
  *   system task_started / task_updated / task_notification → task
@@ -56,6 +59,45 @@ export const TRUNCATE_OVER_BYTES = 64 * 1024;
 /** 切り詰めた時に残す先頭 */
 export const TRUNCATE_KEEP_BYTES = 16 * 1024;
 const NOTICE_TEXT_MAX = 512;
+/** center が送っていない発言（peer 等）の本文として残す先頭の長さ（文字） */
+export const PEER_TEXT_MAX = 2000;
+/** origin.kind がこれなら center（stdin）から来た発言の echo と見る */
+const OWN_ORIGIN_KINDS = new Set(["center", "user", "sdk", "stdin"]);
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * user の行が center の送った発言の echo でなく、外（他の session の messenger の知らせ等）から来た発言か（B22）。
+ *   - isSynthetic が true → 外（center は synthetic の発言を書かない）
+ *   - origin が object で kind が文字列、かつ center の物（OWN_ORIGIN_KINDS）でない → 外（実測: kind "peer"）
+ *   - それ以外（origin が無い・形が違う・kind が文字列でない）→ center の echo と見て出さない（二重にしない）
+ * origin の形が変わっても投げない（知らない形は「外ではない」に倒す）。
+ */
+export function isExternalUserLine(line: { [key: string]: unknown }): boolean {
+  if (line.isSynthetic === true) return true;
+  const origin = line.origin;
+  if (!isRecord(origin) || typeof origin.kind !== "string") return false;
+  return !OWN_ORIGIN_KINDS.has(origin.kind);
+}
+
+/** 外から来た発言の from（peer の印。from・pid は在れば label・id に） */
+function peerRef(origin: unknown): ClientRef {
+  const ref: ClientRef = { kind: "peer" };
+  if (isRecord(origin)) {
+    if (typeof origin.from === "string" && origin.from !== "" && origin.from !== "unknown") ref.label = origin.from;
+    const pid = origin.verifiedPeerPid;
+    if (typeof pid === "number" || (typeof pid === "string" && pid !== "")) ref.id = String(pid);
+  }
+  return ref;
+}
+
+/** user の行の文（string か text の block を繋いだ物）。文が無ければ undefined */
+function userText(content: unknown): string | undefined {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return undefined;
+  const parts = content.filter((b) => isRecord(b) && b.type === "text" && typeof b.text === "string").map((b) => (b as { text: string }).text);
+  return parts.length ? parts.join("\n") : undefined;
+}
 
 const CLAUDE: ClientRef = { kind: "claude" };
 
@@ -146,6 +188,11 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   function user(line: Extract<ClassifiedStreamLine, { kind: "user" }>["line"]): NormalizedOutput[] {
     const out: NormalizedOutput[] = [];
     const content = line.message.content;
+    if (isExternalUserLine(line) && !str(line.parent_tool_use_id)) {
+      const text = userText(content);
+      if (text !== undefined && text.trim() !== "")
+        out.push(ev({ kind: "user_message", text: text.length > PEER_TEXT_MAX ? text.slice(0, PEER_TEXT_MAX) : text, from: peerRef(line.origin), queued: false }));
+    }
     if (!Array.isArray(content)) return out;
     const parentToolUseId = parentOf(line.parent_tool_use_id);
     for (const block of content) {
@@ -267,6 +314,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       case "control_response":
         return [];
       case "unknown":
+        if (classified.line.type === "command_lifecycle") return [];
         return [notice("info", "unknown_line", short(classified.line.type === undefined && "value" in classified.line ? classified.line.value : classified.line))];
     }
   }

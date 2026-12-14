@@ -2,6 +2,8 @@
  * 1 session の stream の process を束ねる（計画の単位 B9）。
  *   起動: guard.claim → driver の起動 → attach → initialize（capabilities）→ ready → 最初の発言。
  *   行: control の行は control-channel、他は normalize → hub.push。session_id を system/init と result から覚える。
+ *   状態: ready → busy は center の send と、center の send の無い turn の始まり（command_lifecycle started・peer の発言。B22）。
+ *     result・command_lifecycle completed で ready。
  *   落ちた時: 予期しない終了は `--resume <覚えた id>` で 1 回だけ起こし直す（divider restart）。2 回目は failed と notice。
  *   会話の本文は log に出さない。
  */
@@ -82,6 +84,8 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   let normalizer: Normalizer = createNormalizer({ now, sessionId: sessionId ?? "" });
   let stopping = false;
   let restarts = 0;
+  /** center の send で無く始まった turn の最中（B22） */
+  let selfTurn = false;
   o.askBroker?.bindSessionId(() => sessionId ?? "");
   const canUseTool = o.onCanUseTool ?? o.askBroker?.onCanUseTool;
 
@@ -111,7 +115,18 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     if (line.kind === "result") rememberSessionId(line.line.session_id);
     const out = normalizer.push(line);
     if (out.length) o.hub.push(o.session, out);
+    if (line.kind === "result") selfTurn = false;
     if (line.kind === "result" && state === "busy") setState("ready");
+    // B22: center の send の無い turn（messenger の知らせで claude が自分で始めた turn 等）も状態に出す
+    const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
+    if (state === "ready" && (lifecycle === "started" || out.some((x) => x.type === "event" && x.event.kind === "user_message"))) {
+      selfTurn = true;
+      setState("busy");
+    } else if (lifecycle === "completed" && selfTurn) {
+      // 遅れて来た completed で center の send の busy を消さない（自分で始めた turn の時だけ）
+      selfTurn = false;
+      if (state === "busy") setState("ready");
+    }
   };
 
   const onRequest: IncomingControlHandler = async (req) => {
@@ -197,6 +212,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     const ok = d.send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: sessionId ?? "" });
     if (!ok) return false;
     pushEvent({ kind: "user_message", text, from, queued: state === "busy" });
+    selfTurn = false;
     setState("busy");
     return true;
   };

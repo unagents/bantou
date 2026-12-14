@@ -1,6 +1,10 @@
 // 偽の claude（supervisor の test 専用）。本物の claude は起こさない。
 //   起動で system/init（session_id は --resume の値、無ければ s1。argv を載せる）。initialize は success。
 //   発言 "crash" → code 3 で終わる。"/clear" → 新しい session_id（s-clear）の system/init と result。他は assistant と result。
+//   FAKE_PEER=1 なら initialize の後、messenger の知らせで自分で始める turn（B22 の実測の並び）を 1 回出す:
+//     command_lifecycle started → system/init → system/status → user（isReplay・isSynthetic・origin peer）→ tool_use → tool_result
+//     → assistant text "peer-reply" → result → command_lifecycle completed。
+//   FAKE_ECHO=1 なら center の発言を command_lifecycle で挟み、user の echo（isReplay、origin 無し）を返す。
 //   FAKE_CRASH_ON_RESUME=1 なら --resume で起きた時も initialize の後すぐ code 3 で終わる。
 import { createInterface } from "node:readline";
 import { writeFileSync } from "node:fs";
@@ -11,11 +15,33 @@ let sid = ri >= 0 ? argv[ri + 1] : "s1";
 // FAKE_ARGV_OUT があれば、受けた argv・作業 dir・見たい env をその file に書く（秘密の値は書かず、在るかだけ）
 if (process.env.FAKE_ARGV_OUT) writeFileSync(process.env.FAKE_ARGV_OUT, JSON.stringify({ argv, cwd: process.cwd(), env: { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, CLAUDECODE: process.env.CLAUDECODE ?? null, hasToken: !!process.env.BANTOU_SESSION_TOKEN } }));
 out({ type: "system", subtype: "init", session_id: sid, argv });
+const echo = process.env.FAKE_ECHO === "1";
+let cmd = 0;
+const peerTurn = () => {
+  const id = `peer-${++cmd}`;
+  out({ type: "command_lifecycle", state: "started", command_id: id });
+  out({ type: "system", subtype: "init", session_id: sid });
+  out({ type: "system", subtype: "status", status: "requesting", session_id: sid });
+  out({
+    type: "user",
+    session_id: sid,
+    isReplay: true,
+    isSynthetic: true,
+    origin: { kind: "peer", from: "unknown", verifiedPeerPid: 4242 },
+    message: { role: "user", content: "Another Claude session sent a message:\n[agent-messenger] 未読 1 件。check_messages で受信してください" },
+  });
+  out({ type: "assistant", session_id: sid, message: { id: `m-${id}-1`, role: "assistant", content: [{ type: "tool_use", id: "tu1", name: "check_messages", input: {} }] } });
+  out({ type: "user", session_id: sid, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "msg" }] } });
+  out({ type: "assistant", session_id: sid, message: { id: `m-${id}-2`, role: "assistant", content: [{ type: "text", text: "peer-reply" }] } });
+  out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: "peer-reply" });
+  out({ type: "command_lifecycle", state: "completed", command_id: id });
+};
 const rl = createInterface({ input: process.stdin });
 rl.on("line", (l) => {
   const v = JSON.parse(l);
   if (v.type === "control_request") {
     out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: v.request.subtype === "initialize" ? { capabilities: ["msg_lifecycle_v1"], commands: [] } : {} } });
+    if (v.request.subtype === "initialize" && process.env.FAKE_PEER === "1") setTimeout(peerTurn, 30);
     if (v.request.subtype === "initialize" && ri >= 0 && process.env.FAKE_CRASH_ON_RESUME === "1") setTimeout(() => process.exit(3), 20);
     return;
   }
@@ -28,8 +54,14 @@ rl.on("line", (l) => {
       out({ type: "system", subtype: "init", session_id: sid });
       return out({ type: "result", subtype: "success", session_id: sid, is_error: false });
     }
+    const id = `c-${++cmd}`;
+    if (echo) {
+      out({ type: "command_lifecycle", state: "started", command_id: id });
+      out({ type: "user", session_id: sid, isReplay: true, message: { role: "user", content: text } });
+    }
     out({ type: "assistant", session_id: sid, message: { id: `m-${Date.now()}`, role: "assistant", content: [{ type: "text", text: "reply" }] } });
     out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: "reply" });
+    if (echo) out({ type: "command_lifecycle", state: "completed", command_id: id });
   }
 });
 rl.on("close", () => process.exit(0));

@@ -8,6 +8,7 @@
  *   supervisor の起こし直し（onRestart）の後の ready → ready（origin: 前の id が在れば resume、無ければ startup）
  *   onSessionId                               → conversation
  *   user_message                              → turn-started（user.text。本文は今の口どおり外部記憶だけが読む）
+ *     center の send の無い turn（peer の発言。B22）も normalize が user_message（from peer）を出すので同じく turn-started
  *   assistant_block（text・親無し）           → その turn の最後の text を控える
  *   turn_end                                  → turn-ended（lastMessage = 控えた最後の text）
  *   ask / ask_resolved                        → awaiting-user / awaiting-cleared
