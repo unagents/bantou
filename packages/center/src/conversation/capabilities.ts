@@ -3,20 +3,20 @@
  *
  * - 保存する物: `commands, models, agents, account, capabilities, remote_control_available`、と答えの全体（raw）。
  * - 知らない版でも落ちない: 形の崩れた field は空にする（投げない）。
- * - 機能の有無（`supports(subtype)`）:
- *     - "yes"     = capabilities に載っている
- *     - "no"      = capabilities が在るのに載っていない、または実際に呼んで unsupported_request が返った（`markUnsupported`）
- *     - "unknown" = capabilities が答えに無い・読めない形（古い版）。呼んで unsupported_request で見分ける
- *   control-channel は "no" の機能を呼ばずに unsupported を返す。
- * - capabilities の形は docs に無い（実測 18）。配列（文字列の名前、または `{name}` / `{subtype}` の object）と、
- *   object（名前 → true / object。false・null は無い扱い）の両方を受ける。
+ * - capabilities（実測 claude 2.1.346）は control の subtype の一覧ではなく、機能の印の文字列の配列
+ *   （`interrupt_receipt_v1`, `msg_lifecycle_v1`, `lifecycle_idle_v1` 等。system/init の行にも同じ物が在る）。
+ *   `features` / `hasFeature(flag)` で引く。control の subtype の有無はこれで決めない。
+ * - control の subtype の有無（`supports(subtype)`）:
+ *     - "no"      = 実際に呼んで unsupported_request が返った（`markUnsupported`）。以後は呼ばない
+ *     - "unknown" = それ以外（呼んでみる。docs に無い subtype も実在する: interrupt, set_model, get_context_usage 等）
+ * - 印の形は docs に無い。配列（文字列、または `{name}` の object）と、object（名前 → true。false・null は無い扱い）を受ける。
  */
 
 type Loose = { [key: string]: unknown };
 
 const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export type CapabilitySupport = "yes" | "no" | "unknown";
+export type CapabilitySupport = "no" | "unknown";
 
 /** initialize の答えの account（実測 15: tokenSource は無い。email, organization, subscriptionType, apiProvider 等）。 */
 export type ClaudeAccount = {
@@ -33,10 +33,17 @@ export type ClaudeCapabilities = {
   readonly agents: unknown[];
   readonly account: ClaudeAccount | null;
   readonly remoteControlAvailable: boolean | null;
-  /** capabilities が答えに在ったか（無ければ機能の有無は全部 "unknown"） */
+  /** capabilities（機能の印）が答えに在ったか */
   readonly capabilitiesKnown: boolean;
+  /** 機能の印（例 `interrupt_receipt_v1`）。答えに無ければ空 */
+  readonly features: ReadonlySet<string>;
+  /** claude の版（`claude_code_version`）。無ければ null */
+  readonly version: string | null;
   /** 答えの全体（知らない field もここに残る） */
   readonly raw: Loose;
+  /** 機能の印が在るか */
+  hasFeature(flag: string): boolean;
+  /** control の subtype を呼んでよいか（"no" = 一度 unsupported_request が返った） */
   supports(subtype: string): CapabilitySupport;
   /** 呼んで unsupported_request が返った機能を覚える（以後 "no"）。 */
   markUnsupported(subtype: string): void;
@@ -50,7 +57,7 @@ function readCapabilityNames(v: unknown): Set<string> | null {
     for (const item of v) {
       if (typeof item === "string") names.add(item);
       else if (isObject(item)) {
-        const n = typeof item.name === "string" ? item.name : typeof item.subtype === "string" ? item.subtype : undefined;
+        const n = typeof item.name === "string" ? item.name : undefined;
         if (n !== undefined && item.supported !== false && item.enabled !== false) names.add(n);
       }
     }
@@ -78,11 +85,14 @@ export function parseInitializeResponse(value: unknown): ClaudeCapabilities {
     account,
     remoteControlAvailable: typeof rca === "boolean" ? rca : null,
     capabilitiesKnown: names !== null,
+    features: names ?? new Set<string>(),
+    version: typeof raw.claude_code_version === "string" ? raw.claude_code_version : null,
     raw,
+    hasFeature(flag) {
+      return names?.has(flag) ?? false;
+    },
     supports(subtype) {
-      if (unsupported.has(subtype)) return "no";
-      if (names === null) return "unknown";
-      return names.has(subtype) ? "yes" : "no";
+      return unsupported.has(subtype) ? "no" : "unknown";
     },
     markUnsupported(subtype) {
       unsupported.add(subtype);

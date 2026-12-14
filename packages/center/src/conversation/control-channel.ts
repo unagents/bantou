@@ -5,7 +5,7 @@
  *   `request(subtype, body)` が `{type:"control_request", request_id:"c-<連番>", request:{subtype, ...body}}` を書き、
  *   同じ request_id の control_response を待つ。結果は投げずに型どおりの値（`ControlResult`）で返す:
  *     ok          = subtype "success"（`response` に答えの中身）
- *     unsupported = claude が unsupported_request を返した、または capabilities で無いと分かっている機能（呼ばない）
+ *     unsupported = claude が unsupported_request を返した subtype（以後は呼ばない。capabilities は機能の印で、subtype の有無に使わない）
  *     error       = subtype "error"（unsupported 以外）
  *     timeout     = 待ちの上限を越えた（既定: initialize 30 s、他 10 s。設計 2.1）
  *     exited      = process が終わった（`close()`）。待ちは全部これで解く
@@ -65,7 +65,7 @@ export interface RequestOptions {
 export interface ControlChannel {
   /** center → claude の control_request。投げない。 */
   request<T = unknown>(subtype: string, body?: Loose, opts?: RequestOptions): Promise<ControlResult<T>>;
-  /** initialize を送り、答えを capabilities として覚える（以後 `request` は無い機能を呼ばない）。 */
+  /** initialize の答えを capabilities として覚える（以後 `request` は unsupported_request が返った subtype を呼ばない）。 */
   setCapabilities(caps: ClaudeCapabilities | null): void;
   readonly capabilities: ClaudeCapabilities | null;
   /** stdout の 1 行を渡す。control の行（control_request / control_response / control_cancel_request）なら扱って true。 */
@@ -85,14 +85,19 @@ type Pending = {
   cleanup: () => void;
 };
 
-/** error の答えが unsupported_request か（形は docs に無い。subtype か error の文で見分ける。実測 8・18）。 */
+/**
+ * error の答えが unsupported_request か。実測（claude 2.1.346）の形は
+ * `{subtype:"error", error:"Unsupported control request subtype: <名>", error_code:"unsupported_request"}`。
+ * error_code で見分け、subtype・error の文は予備。
+ */
 export function isUnsupportedResponse(response: { subtype: string; error?: unknown } & Loose): boolean {
+  if (response.error_code === "unsupported_request") return true;
   if (response.subtype === "unsupported_request") return true;
   const e = response.error;
-  return typeof e === "string" && /unsupported[_ ]request/i.test(e);
+  return typeof e === "string" && /unsupported[_ ]request|unsupported control request/i.test(e);
 }
 
-/** capabilities に載らなくても呼んでよい subtype（無いと何も始まらない物）。 */
+/** 一度 unsupported_request が返っても呼ぶ subtype（無いと何も始まらない物）。 */
 const ALWAYS_CALLABLE = new Set(["initialize"]);
 
 export function createControlChannel(o: ControlChannelOptions): ControlChannel {
@@ -118,7 +123,7 @@ export function createControlChannel(o: ControlChannelOptions): ControlChannel {
   function request<T>(subtype: string, body: Loose = {}, opts: RequestOptions = {}): Promise<ControlResult<T>> {
     if (closed) return Promise.resolve({ ok: false, kind: "exited", subtype, message: closeReason });
     if (caps && !ALWAYS_CALLABLE.has(subtype) && caps.supports(subtype) === "no")
-      return Promise.resolve({ ok: false, kind: "unsupported", subtype, message: "capabilities に無い" });
+      return Promise.resolve({ ok: false, kind: "unsupported", subtype, message: "unsupported_request が返った subtype" });
     if (opts.signal?.aborted) return Promise.resolve({ ok: false, kind: "cancelled", subtype });
     const id = `c-${++seq}`;
     const sent = o.send({ type: "control_request", request_id: id, request: { ...body, subtype } });

@@ -61,8 +61,13 @@ test("initialize → capabilities を覚え、interrupt・set_model・get_contex
     assert.equal(caps.commands.length, 2);
     assert.equal(caps.remoteControlAvailable, false);
     assert.equal(caps.capabilitiesKnown, true);
-    assert.equal(caps.supports("interrupt"), "yes");
-    assert.equal(caps.supports("nope"), "no");
+    assert.equal(caps.version, "2.1.346");
+    assert.equal(caps.hasFeature("interrupt_receipt_v1"), true);
+    assert.equal(caps.hasFeature("lifecycle_idle_v1"), true);
+    assert.equal(caps.hasFeature("interrupt"), false);
+    // capabilities は機能の印。subtype の有無は呼ぶまで分からない
+    assert.equal(caps.supports("interrupt"), "unknown");
+    assert.equal(caps.supports("nope"), "unknown");
 
     assert.deepEqual(await ch.request("interrupt"), { ok: true, response: {} });
     assert.deepEqual(await ch.request("set_model", { model: "sonnet" }), { ok: true, response: { model: "sonnet" } });
@@ -91,17 +96,42 @@ test("unsupported_request は型どおりの unsupported になり、以後そ�
   }
 });
 
-test("capabilities に無い機能は書かずに unsupported を返す", async () => {
+test("capabilities に interrupt の名前が無くても interrupt を送る", async () => {
   const writes: unknown[] = [];
   const ch = createControlChannel({ send: (v) => (writes.push(v), true) });
-  ch.setCapabilities(parseInitializeResponse({ capabilities: { interrupt: true, set_model: false } }));
-  const r = await ch.request("set_model", { model: "x" });
-  assert.deepEqual(r, { ok: false, kind: "unsupported", subtype: "set_model", message: "capabilities に無い" });
-  assert.equal(writes.length, 0);
-  // initialize は capabilities に無くても呼ぶ
-  void ch.request("initialize", {}, { timeoutMs: 10 });
+  ch.setCapabilities(parseInitializeResponse({ capabilities: ["interrupt_receipt_v1", "msg_lifecycle_v1"] }));
+  const p = ch.request("interrupt");
+  assert.deepEqual(writes, [{ type: "control_request", request_id: "c-1", request: { subtype: "interrupt" } }]);
+  ch.handleLine({ kind: "control_response", line: { type: "control_response", response: { subtype: "success", request_id: "c-1", response: {} } } });
+  assert.deepEqual(await p, { ok: true, response: {} });
+  ch.close();
+});
+
+test("一度 unsupported_request が返った subtype だけ書かずに unsupported を返す（initialize は除く）", async () => {
+  const writes: unknown[] = [];
+  const ch = createControlChannel({ send: (v) => (writes.push(v), true) });
+  ch.setCapabilities(parseInitializeResponse({ capabilities: ["interrupt_receipt_v1"] }));
+  const p = ch.request("get_session_messages");
+  ch.handleLine({
+    kind: "control_response",
+    line: {
+      type: "control_response",
+      response: { subtype: "error", request_id: "c-1", error: "Unsupported control request subtype: get_session_messages", error_code: "unsupported_request" },
+    },
+  });
+  const r1 = await p;
+  assert.equal(r1.ok, false);
+  if (!r1.ok) assert.equal(r1.kind, "unsupported");
+  const r2 = await ch.request("get_session_messages");
+  assert.deepEqual(r2, { ok: false, kind: "unsupported", subtype: "get_session_messages", message: "unsupported_request が返った subtype" });
   assert.equal(writes.length, 1);
-  assert.deepEqual(writes[0], { type: "control_request", request_id: "c-1", request: { subtype: "initialize" } });
+  // 他の subtype（capabilities に名前が無い set_model）は送る
+  void ch.request("set_model", { model: "x" }, { timeoutMs: 10 });
+  assert.equal(writes.length, 2);
+  // initialize は unsupported の後でも呼ぶ
+  ch.capabilities?.markUnsupported("initialize");
+  void ch.request("initialize", {}, { timeoutMs: 10 });
+  assert.equal(writes.length, 3);
   ch.close();
 });
 
@@ -212,6 +242,13 @@ test("center の取り消し（AbortSignal）は cancelled になり、control_c
 });
 
 test("error の答え（unsupported 以外）は error、知らない形の initialize の答えでも落ちない", async () => {
+  // 実測の形（error_code で見分ける）
+  assert.equal(
+    isUnsupportedResponse({ subtype: "error", error: "Unsupported control request subtype: x", error_code: "unsupported_request" }),
+    true,
+  );
+  // 予備: 文の一致
+  assert.equal(isUnsupportedResponse({ subtype: "error", error: "Unsupported control request subtype: x" }), true);
   assert.equal(isUnsupportedResponse({ subtype: "error", error: "unsupported_request" }), true);
   assert.equal(isUnsupportedResponse({ subtype: "unsupported_request" }), true);
   assert.equal(isUnsupportedResponse({ subtype: "error", error: "boom" }), false);
