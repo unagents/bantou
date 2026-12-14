@@ -150,3 +150,47 @@ test.describe("phone: the session's model (W39)", () => {
     await expect(d.getByTestId("settings-model-current")).toHaveText("今: sonnet");
   });
 });
+
+// W39 (L5): the header's layout at 320px and 800px. A long session name keeps its room: the mark is cut first (the model name, then the agent's),
+// down to its icon; the full text stays in the title. One line, no sideways scroll, the buttons stay inside the screen.
+const LONG_NAME = "long-session-name-forty-characters-00040";
+const LONG_MODEL = "claude-model-name-that-is-sixty-characters-long-0123456789ab";
+for (const w of [320, 800]) {
+  test.describe(`header layout at ${w}px (W39)`, () => {
+    test.use({ viewport: { width: w, height: 800 } });
+    for (const [label, row] of [
+      ["short name + default", { name: "alpha", state: "connected", model: null, effectiveModel: "opus" }],
+      ["long name + long model", { name: LONG_NAME, state: "connected", model: LONG_MODEL }],
+      ["long name + default (long common model)", { name: LONG_NAME, state: "connected", model: null, effectiveModel: LONG_MODEL }],
+    ] as const) {
+      test(`${label}: the session name stays readable, the mark gives way`, async ({ page, stack }) => {
+        set(stack, [row]);
+        await page.goto(`/s/${row.name}`);
+        await expect(mark(page)).toBeVisible();
+        const name = page.getByTestId("session-bar-name");
+        const nameW = await name.evaluate((el) => ({ cw: el.clientWidth, sw: el.scrollWidth }));
+        // a short name is not cut at all; a long one keeps 80px or more
+        if (row.name === "alpha") expect(nameW.cw).toBeGreaterThanOrEqual(nameW.sw);
+        else expect(nameW.cw).toBeGreaterThanOrEqual(80);
+        await expect(mark(page)).toHaveAttribute("title", row.model ? new RegExp(row.model) : /既定/);
+        const bar = await box(page, "session-bar");
+        const m = await box(page, "session-model-mark");
+        expect(bar.h).toBeLessThanOrEqual(40);
+        expect(m.w).toBeGreaterThanOrEqual(20); // at least the icon
+        expect(m.x + m.w).toBeLessThanOrEqual(bar.x + bar.w);
+        // the agent's name never spills out of the mark
+        const a = await box(page, "session-model-agent");
+        expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
+        for (const id of ["session-remote-open", "session-settings-open", "phone-tab-changes", "terminal-attach"]) {
+          const b = await box(page, id);
+          expect(b.x).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.w).toBeLessThanOrEqual(w);
+        }
+        const r = await box(page, "session-remote-open");
+        expect(r.x).toBeGreaterThanOrEqual(m.x + m.w);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+        if (row.name === "alpha") await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
+      });
+    }
+  });
+}

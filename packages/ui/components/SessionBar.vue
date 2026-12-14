@@ -36,14 +36,15 @@ onBeforeUnmount(() => poll.release());
     :data-session="name"
   >
     <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
-    <span class="font-display truncate text-sm font-semibold" data-testid="session-bar-name">{{ name }}</span>
+    <span class="font-display min-w-0 truncate text-sm font-semibold" data-testid="session-bar-name">{{ name }}</span>
     <UTooltip v-if="unreachable" :text="reason ?? 'center に問い合わせられなかった'">
       <UBadge color="warning" variant="subtle" label="つながらない" data-testid="session-unreachable" />
     </UTooltip>
     <UTooltip v-if="instructions" text="追加指示つきで起動した">
       <UIcon name="i-lucide-scroll-text" class="text-cork-muted size-3.5 shrink-0" data-testid="session-instructions-mark" data-scope="header" />
     </UTooltip>
-    <SessionModelMark v-if="modelMark" :session="modelMark" />
+    <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
+    <SessionModelMark v-if="modelMark" class="min-w-7 shrink-[1000]" :session="modelMark" />
     <ContextUsage :usage="contextUsage" class="ml-auto" data-scope="header" />
     <UButton
       :class="contextUsage ? '' : 'ml-auto'"
