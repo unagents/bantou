@@ -12,7 +12,10 @@ type Mock = {
   conversationPendingAsks: Record<string, Record<string, unknown>[]>;
   conversationPush: (session: string, body: Record<string, unknown>) => void;
   subscribed: (op: string) => boolean;
-  sendMessageRequests: { session: unknown; text: unknown }[];
+  sendMessageRequests: { session: unknown; text: unknown; attachmentIds?: unknown }[];
+  pickFiles: string[];
+  fileDrop: (paths: string[], x: number, y: number) => void;
+  inputs: { session: string; data: string }[];
   answerAskRequests: { session: unknown; askId: unknown; reply: unknown }[];
 };
 
@@ -89,5 +92,35 @@ test.describe("conversation session (UI6)", () => {
     await expect(main.getByTestId("terminal-pane")).toBeVisible();
     await expect(main.getByTestId("conversation-session")).toHaveCount(0);
     await expect.poll(() => withMock(page, (m) => m.subscribed("Conversation"))).toBe(false);
+  });
+
+  test("UI9: files picked and dropped on a conversation session go with the next message's attachmentIds, not into the pty", async ({ page }) => {
+    await page.goto("/");
+    await putConversationSession(page);
+    await pickSession(page, CONV);
+    const main = sessionMain(page, CONV);
+    await expect(main.getByTestId("composer")).toBeVisible();
+
+    await withMock(page, (m) => (m.pickFiles = ["/home/u/one.png"]));
+    await main.getByTestId("composer-attach").click();
+    await expect(main.getByTestId("composer-attachment")).toHaveText(["one.png"]);
+
+    // Dropped on the conversation (window drag-drop, physical pixels)
+    const box = (await main.getByTestId("conversation-session").boundingBox())!;
+    const dpr = await page.evaluate(() => window.devicePixelRatio);
+    await withMock(page, (m, p) => m.fileDrop(["/home/u/two.jpg", "/home/u/three.webp"], p!.x, p!.y), { x: (box.x + box.width / 2) * dpr, y: (box.y + box.height / 2) * dpr });
+    await expect(main.getByTestId("composer-attachment")).toHaveText(["one.png", "two.jpg", "three.webp"]);
+
+    // Removed: not sent
+    await main.getByTestId("composer-attachment").filter({ hasText: "two.jpg" }).getByTestId("composer-attachment-remove").click();
+    await expect(main.getByTestId("composer-attachment")).toHaveText(["one.png", "three.webp"]);
+
+    await main.getByTestId("composer-input").fill("この画像を見て");
+    await main.getByTestId("composer-send").click();
+    await expect.poll(() => withMock(page, (m) => m.sendMessageRequests)).toEqual([
+      { session: CONV, text: "この画像を見て", attachmentIds: ["20261104-024500-01.png", "20261104-024500-03.webp"] },
+    ]);
+    await expect(main.getByTestId("composer-attachments")).toHaveCount(0);
+    expect(await withMock(page, (m) => m.inputs.filter((i) => i.session === "talk"))).toEqual([]);
   });
 });

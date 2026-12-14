@@ -355,7 +355,7 @@ export class MockBantou {
   /** UI6: the asks waiting for an answer (`pendingAsks`), by session. */
   conversationPendingAsks: Record<string, Record<string, unknown>[]> = {};
   /** UI6: what `sendMessage` / `answerAsk` were asked. */
-  sendMessageRequests: { session: unknown; text: unknown }[] = [];
+  sendMessageRequests: { session: unknown; text: unknown; attachmentIds?: unknown }[] = [];
   answerAskRequests: { session: unknown; askId: unknown; reply: unknown }[] = [];
 
   /** UI6: the center adds an event to a session's conversation and feeds the `conversation` subscriptions. */
@@ -595,14 +595,19 @@ export class MockBantou {
   }
 
   /** Mirror of `attachment.rs`: type / size refusals, then "save" and type the path into the pty (inputs). */
-  private attach(session: string, items: { name: string; ext: string | null; big?: boolean }[]) {
-    const out: { saved: string[]; errors: string[] } = { saved: [], errors: [] };
+  /** UI9: `conversation` keeps the saved files as `attached` (id = saved file name) and types nothing into the pty. */
+  private attach(session: string, items: { name: string; ext: string | null; big?: boolean }[], conversation = false) {
+    const out: { saved: string[]; errors: string[]; attached?: { id: string; name: string; type: string }[] } = conversation ? { saved: [], errors: [], attached: [] } : { saved: [], errors: [] };
     for (const it of items) {
       if (it.big) out.errors.push(`${it.name}: 20MB を超えている（1 枚 20MB まで）`);
       else if (!it.ext) out.errors.push(`${it.name}: 画像の型が違う（png / jpeg / gif / webp のみ）`);
-      else out.saved.push(`/ws/${session}/attachments/20261104-024500-${String(++this.attachSeq).padStart(2, "0")}.${it.ext}`);
+      else {
+        const path = `/ws/${session}/attachments/20261104-024500-${String(++this.attachSeq).padStart(2, "0")}.${it.ext}`;
+        out.saved.push(path);
+        out.attached?.push({ id: path.split("/").pop()!, name: it.name, type: `image/${it.ext === "jpg" ? "jpeg" : it.ext}` });
+      }
     }
-    if (out.saved.length > 0) {
+    if (out.saved.length > 0 && !conversation) {
       const text = ` ${out.saved.join(" ")} `;
       this.inputs.push({ session, data: btoa(text) });
     }
@@ -749,7 +754,7 @@ export class MockBantou {
       case "PendingAsks":
         return { pendingAsks: (this.conversationPendingAsks[v.session as string] ?? []).map((a) => { const { askId, ...data } = a; return { askId, data }; }) };
       case "SendMessage": {
-        this.sendMessageRequests.push({ session: v.session, text: v.text });
+        this.sendMessageRequests.push({ session: v.session, text: v.text, ...(v.attachmentIds != null ? { attachmentIds: v.attachmentIds } : {}) });
         this.conversationPush(v.session as string, { kind: "user_message", text: v.text, from: { kind: "desktop", id: "desktop-1" }, queued: false });
         return { sendMessage: { result: "ok" } };
       }
@@ -1139,14 +1144,14 @@ export class MockBantou {
         const session = args.session as string;
         const paths = args.paths as string[];
         this.attachCalls.push({ cmd, session, paths });
-        return this.attach(session, this.fileItems(paths));
+        return this.attach(session, this.fileItems(paths), args.conversation === true);
       }
       case "session_attach_pick": {
         const session = args.session as string;
         const paths = this.pickFiles;
         this.pickFiles = [];
         this.attachCalls.push({ cmd, session, paths });
-        return paths.length > 0 ? this.attach(session, this.fileItems(paths)) : { saved: [], errors: [] };
+        return paths.length > 0 ? this.attach(session, this.fileItems(paths), args.conversation === true) : { saved: [], errors: [] };
       }
       case "session_resize":
         this.resizes.push({ session: args.session as string, cols: args.cols as number, rows: args.rows as number });
