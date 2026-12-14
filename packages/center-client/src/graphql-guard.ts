@@ -27,6 +27,8 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "rejectApproval",
   "revokeApproval",
   "setServerMaxParallel",
+  // the request detail of the changes list: deleting one request (and its change) from OpenSpec MCP (not a session deletion)
+  "deleteSessionRequest",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 

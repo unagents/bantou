@@ -67,6 +67,16 @@ test("refusal: the desktop's approval and server operations pass; update, deleti
   }
 });
 
+test("refusal: deleteSessionRequest (a request of the changes list) passes, by name or variable, while a session deletion stays refused", () => {
+  assert.equal(graphqlRefusal(body('mutation { deleteSessionRequest(session: "s", id: "r") { id title change } }')), undefined);
+  assert.equal(graphqlRefusal(body("mutation M($s: String!, $i: String!) { deleteSessionRequest(session: $s, id: $i) { id } }", { s: "s", i: "r" })), undefined);
+  for (const f of ['deleteSession(name: "a")', 'deleteSessionRequests(session: "s")', 'deleteRequest(id: "r")']) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`))?.status, 403, f);
+  }
+  // an allowed one beside a refused one in the same document is still refused
+  assert.equal(graphqlRefusal(body('mutation { deleteSessionRequest(session: "s", id: "r") { id } deleteSession(name: "a") }'))?.status, 403);
+});
+
 test("refusal: a center-only key in settings is 403 — inline, by variable, null too, behind an alias", () => {
   const bad = [
     body('mutation { updateCenterSettings(settings: { memory: { type: "http" } }) { instructions } }'),
