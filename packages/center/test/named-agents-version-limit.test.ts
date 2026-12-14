@@ -51,3 +51,11 @@ test("timeout の時は子の process の group ごと止める", { timeout: 150
   assert.equal(alive, false, "孫の process が残っていない");
   assert.equal(versionRunStats().active, 0);
 });
+
+test("L2・L4: path の半角の空白は許し、改行・タブ・制御文字・向きを変える文字は断る。名前の C1 と向きを変える文字は断る", async () => {
+  const { validatePathString, validateName } = await import("../src/named-agents.js");
+  assert.equal(validatePathString("/Applications/My Tools/claude"), null);
+  for (const p of ["/a/b\nc", "/a/b\tc", "/a/\u0085b", "/a/‮b", "/a/⁦b", "/a/　b"]) assert.notEqual(validatePathString(p), null, JSON.stringify(p));
+  assert.equal(validateName("work agent"), null);
+  for (const n of ["a\u0085b", "a‮b", "a⁩b", "a\u009fb"]) assert.notEqual(validateName(n), null, JSON.stringify(n));
+});

@@ -41,6 +41,7 @@ const NAME_RE = /^[^\s\u0000-\u001f\u007f/\\][^\u0000-\u001f\u007f/\\]{0,38}[^\s
 export function validateName(name: string): string | null {
   if (typeof name !== "string" || name.length === 0) return "名前が空";
   if ([...name].length > 40) return "名前が長すぎる（40 文字まで）";
+  if (/[\u0080-\u009f\u202a-\u202e\u2066-\u2069]/u.test(name)) return "名前に使えない文字が在る（C1 の制御文字・向きを変える文字）";
   if (!NAME_RE.test(name)) return "名前に使えない文字が在る（前後の空白・制御文字・/ \\）";
   return null;
 }
@@ -49,11 +50,11 @@ export function isKind(k: unknown): k is AgentKind {
   return k === "claude" || k === "codex";
 }
 
-/** shell の記号・空白・制御文字を含む path を断る（shell は元から通さないが、記号を含む path は保存しない）。 */
+/** shell の記号・制御文字・改行・空白以外の空白類を含む path を断る（shell は元から通さないが、記号を含む path は保存しない）。半角の空白は許す。 */
 export function validatePathString(p: string): string | null {
   if (typeof p !== "string" || p.length === 0) return "path が空";
   if (!isAbsolute(p)) return "path は絶対 path にする";
-  if (/[\s\u0000-\u001f\u007f]/u.test(p)) return "path に空白・制御文字を含められない";
+  if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(p) || /[^\S ]/u.test(p)) return "path に制御文字・改行・向きを変える文字・空白以外の空白類を含められない";
   if (/[;&|`$<>(){}*?!"'\\[\]~#]/u.test(p)) return "path に shell の記号を含められない";
   return null;
 }
