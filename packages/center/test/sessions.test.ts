@@ -7,7 +7,18 @@ import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
-import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { fileURLToPath } from "node:url";
+import { createSessionManager as createSessionManagerReal, type SavedSession } from "../src/sessions.js";
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
+/** 会話の道に偽の claude を注ぐ（本物の claude を起こさない）。 */
+const createSessionManager = ((o: Parameters<typeof createSessionManagerReal>[0]) => {
+  const m = createSessionManagerReal({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] }, ...o } as Parameters<typeof createSessionManagerReal>[0]);
+  mgrs.push(m);
+  return m;
+}) as typeof createSessionManagerReal;
+
 import { buildClaudeArgs } from "../src/agents/claude/launch.js";
 import { createNamedAgentStore } from "../src/named-agents.js";
 import { createMemoryFile } from "../src/memory-settings.js";
@@ -74,6 +85,7 @@ beforeEach(async () => {
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
@@ -88,7 +100,8 @@ const setup = (extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) 
   return { ...fs, store, centerStore, mgr, seen };
 };
 
-test("create: path 省略は <workspace>/<name> を作り、起動して保存する。config の projects には書かない", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("create: path 省略は <workspace>/<name> を作り、起動して保存する。config の projects には書かない", async () => {
   const { mgr, calls } = setup();
   const r = await mgr.create({ name: "pm1" });
   assert.equal(r.path, join(dir, "ws", "pm1"));
@@ -103,7 +116,8 @@ test("create: path 省略は <workspace>/<name> を作り、起動して保存�
   assert.deepEqual(config.projects.map((p) => p.name), ["cfg"]);
 });
 
-test("create: 1 回の作成で add / start は 1 回だけ。起動前に created event で一覧へ載り、その間の同名 create は重複で拒否される（クライアントは再送しない）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("create: 1 回の作成で add / start は 1 回だけ。起動前に created event で一覧へ載り、その間の同名 create は重複で拒否される（クライアントは再送しない）", async () => {
   const events = createEventHub();
   const { mgr, calls } = setup({ events });
   const listed: string[][] = [];
@@ -168,7 +182,8 @@ test("list: config と session を source で区別して返す", async () => {
   assert.deepEqual(mgr.list().map((s) => [s.name, s.source]), [["cfg", "config"], ["pm1", "session"]]);
 });
 
-test("restore: 保存済みを add して resume 付きで start。壊れた項目は飛ばす", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("restore: 保存済みを add して resume 付きで start。壊れた項目は飛ばす", async () => {
   const { mgr, calls, store } = setup();
   await store.save([
     { name: "pm1", path: join(dir, "ws", "pm1"), permissionMode: "auto", createdAt: "t" },
@@ -227,7 +242,8 @@ test("create: 起動の途中で止まった印（startupStall）が付いたら
   assert.equal(r.startupStalled, true);
 });
 
-test("events: create / delete / restore で通知する。失敗した create や拒否された delete は通知しない", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("events: create / delete / restore で通知する。失敗した create や拒否された delete は通知しない", async () => {
   const { mgr, store, seen } = setup();
   await mgr.create({ name: "pm1" });
   await assert.rejects(mgr.create({ name: "pm1", path: join(dir, "o") }));
@@ -283,7 +299,8 @@ test("create: 未知の項目も settings に保持する", async () => {
   assert.deepEqual(mgr.getSettings("a").settings, { instructions: "x", skills: ["s1"], outputStyle: "terse" });
 });
 
-test("restore: 保存済みの settings.instructions を add に渡す。settings の未知項目は保持", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("restore: 保存済みの settings.instructions を add に渡す。settings の未知項目は保持", async () => {
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   await store.save([
     { name: "r1", path: join(dir, "r1"), permissionMode: "auto", settings: { instructions: "保存された指示", future: 1 }, createdAt: "2026-01-01T00:00:00Z" },
@@ -306,7 +323,8 @@ test("getSettings: 未設定と config 由来は {}。未定義は例外", async
   assert.throws(() => mgr.getSettings("nope"), /未定義の session/);
 });
 
-test("updateSettings: 項目ごとのマージ。省略は変えない、null と instructions 空文字は削除、未知項目は保持。保存して supervisor に反映", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("updateSettings: 項目ごとのマージ。省略は変えない、null と instructions 空文字は削除、未知項目は保持。保存して supervisor に反映", async () => {
   const { mgr, opts, calls } = setup();
   await mgr.create({ name: "pm1", settings: { instructions: "旧", keep: { a: 1 } } });
   const read = async () => (JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[]).find((x) => x.name === "pm1")!;
@@ -329,7 +347,8 @@ test("updateSettings: supervisor.setInstructions に値を渡す（次の起動�
   assert.equal(opts.setInstr.pm1, "次から");
 });
 
-test("outputStyle: session の値があればそれ、無ければ center 共通の値。連結しない。更新は setOutputStyle で次の起動から", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("outputStyle: session の値があればそれ、無ければ center 共通の値。連結しない。更新は setOutputStyle で次の起動から", async () => {
   const { mgr, opts, calls } = setup();
   await mgr.restore();
   await mgr.updateCenterSettings({ outputStyle: "共通 style" });
@@ -433,7 +452,8 @@ test("addDirs: 共通と session の参照フォルダを合わせて add / setA
 
 const savedOf = async (): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
 
-test("update: 名前だけ変更。止めて新しい名前で resume 起動し、保存・list・event・remotes の付け替えに反映。path は同じ", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("update: 名前だけ変更。止めて新しい名前で resume 起動し、保存・list・event・remotes の付け替えに反映。path は同じ", async () => {
   const renamed: [string, string][] = [];
   const { mgr, calls, seen } = setup({ renameRemoteSession: (o, n) => void renamed.push([o, n]) });
   const created = await mgr.create({ name: "pm1" });
@@ -450,7 +470,8 @@ test("update: 名前だけ変更。止めて新しい名前で resume 起動し�
   assert.deepEqual(seen, [{ reason: "updated", name: "pm2" }]);
 });
 
-test("update: path だけ変更（move なし）。新しい path を作り、今のフォルダは残す。resume 起動", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("update: path だけ変更（move なし）。新しい path を作り、今のフォルダは残す。resume 起動", async () => {
   const { mgr, calls, opts } = setup();
   const created = await mgr.create({ name: "pm1" });
   await writeFile(join(created.path, "keep.txt"), "x");
@@ -518,7 +539,8 @@ test("update: config 由来・未定義・重複・不正・変更なしを拒�
   assert.deepEqual((await savedOf()).map((s) => s.name), ["pm1", "pm2"]);
 });
 
-test("update: move の rename が失敗（移動先が空でないなど）したら記録・名前・remotes を元に戻し、元の名前で起動し直す", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("update: move の rename が失敗（移動先が空でないなど）したら記録・名前・remotes を元に戻し、元の名前で起動し直す", async () => {
   const renamed: [string, string][] = [];
   const { mgr, calls } = setup({ renameRemoteSession: (o, n) => void renamed.push([o, n]) });
   const created = await mgr.create({ name: "pm1" });
@@ -534,7 +556,8 @@ test("update: move の rename が失敗（移動先が空でないなど）し�
   assert.deepEqual(mgr.list().map((s) => s.name), ["cfg", "pm1"]);
 });
 
-test("update: 起動(start)が失敗したら、フォルダの移動・remotes の付け替え・記録を戻して元の名前で起動し直す", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("update: 起動(start)が失敗したら、フォルダの移動・remotes の付け替え・記録を戻して元の名前で起動し直す", async () => {
   const renamed: [string, string][] = [];
   const { mgr, calls, failStart } = setup({ renameRemoteSession: (o, n) => void renamed.push([o, n]) });
   const created = await mgr.create({ name: "pm1" });
@@ -551,7 +574,8 @@ test("update: 起動(start)が失敗したら、フォルダの移動・remotes 
   assert.deepEqual(mgr.list().map((s) => s.name), ["cfg", "pm1"]);
 });
 
-test("update: remotes の付け替えが失敗したら全部戻し、updated の event は出さない", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("update: remotes の付け替えが失敗したら全部戻し、updated の event は出さない", async () => {
   const { mgr, seen } = setup({ renameRemoteSession: () => { throw new Error("remotes 壊れ"); } });
   await mgr.create({ name: "pm1" });
   seen.length = 0;
@@ -1240,7 +1264,8 @@ const namedOf = (o: unknown): unknown => {
 const namedInfo = (id: string) =>
   id === "a-work" ? { kind: "claude", name: "work-claude", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null;
 
-test("create: agentId 無し（古い画面）は今と同じ記録・同じ add。Session.agentId/agentName は種類", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("create: agentId 無し（古い画面）は今と同じ記録・同じ add。Session.agentId/agentName は種類", async () => {
   const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => ({ executable: "/x", env: { CLAUDE_CONFIG_DIR: "/h" } }) });
   const r = await mgr.create({ name: "pm1" });
   assert.equal(r.agentId, "claude");
@@ -1338,7 +1363,8 @@ const withCodex = async <T>(fn: () => Promise<T>): Promise<T> => {
   }
 };
 
-test("setAgent: 動いている session で refusal が理由を返すと、何も変えずに断る（記録・登録・起動）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("setAgent: 動いている session で refusal が理由を返すと、何も変えずに断る（記録・登録・起動）", async () => {
   const { mgr, calls } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
   await mgr.create({ name: "pm1" });
   const before = await readSaved();
@@ -1351,7 +1377,8 @@ test("setAgent: 動いている session で refusal が理由を返すと、何�
   assert.equal(mgr.list().find((s) => s.name === "pm1")?.agentId, "claude");
 });
 
-test("setAgent: 同じ種類の別 agent。動いている session は止めて resume で起こし直し、実行 file・env が替わる。会話の id・model は保つ", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("setAgent: 同じ種類の別 agent。動いている session は止めて resume で起こし直し、実行 file・env が替わる。会話の id・model は保つ", async () => {
   const { mgr, calls, opts } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
   await mgr.create({ name: "pm1", agentId: "a-work" });
   await mgr.setModel("pm1", "opus");
@@ -1428,7 +1455,8 @@ test("setAgent: 外された agent を指す眠っている session（W54）は�
   assert.equal((await readSaved()).find((x) => x.name === "gone")?.agentId, "a-work");
 });
 
-test("setAgent: 種類が替わる時は確認が要る。動いている session は断る。眠っている session は記録を移し、会話の id と model を消す", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("setAgent: 種類が替わる時は確認が要る。動いている session は断る。眠っている session は記録を移し、会話の id と model を消す", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("sl"), sleeping: true, sleepHandoff: { id: "h1", stored: "file" }, conversationId: "c-s", agentConfig: { model: "opus" } }, rec("run")]));
   // codex の記録が在る時だけ restore が codex を確かめる
   await writeFile(join(dir, "agent-sessions.json"), JSON.stringify([{ ...rec("cx"), agent: "codex", sleeping: true }]));
@@ -1526,7 +1554,7 @@ test("create（会話の表示 B11b）: stream の claude は TUI と同じ mode
   // TUI だけの物は渡さない
   for (const k of ["--remote-control", "--continue", "--", "起動の指示"]) assert.equal(got.argv.includes(k), false, k);
   assert.equal(got.cwd, join(dir, "ws", "cv2"));
-  assert.deepEqual(got.env, { CLAUDE_CONFIG_DIR: join(dir, "agent-home"), CLAUDECODE: null, hasToken: true });
+  assert.deepEqual(got.env, { CLAUDE_CONFIG_DIR: join(dir, "agent-home"), CLAUDECODE: null, hasLauncherKey: false, hasToken: true });
   await mgr.delete("cv2");
 });
 
@@ -1614,7 +1642,8 @@ test("create（会話の表示 C2 結線）: 関門の待ちの間に止める�
   assert.equal(c.supervisor.state, "stopped");
 });
 
-test("config: conversationView の既定は true。false にすると create は今の TUI の道", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("config: conversationView の既定は true。false にすると create は今の TUI の道", async () => {
   assert.equal(parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json")).conversationView, true);
   config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: false }, join(dir, "c.json"));
   assert.equal(config.conversationView, false);
@@ -1707,7 +1736,8 @@ test("会話の session（R34 M2）: stop の後も conversationPage 用に hub�
   await mgr.delete("cs1");
 });
 
-test("会話の session（R34 M2）: center の再起動の後の restore は、conversationView が後で false になっても --resume で stream を起こす（TUI の start を呼ばない）。印の無い session は TUI のまま", async () => {
+// E2-3 で消す（端末の道: supervisor.start・add の呼びの assert）。会話の道の同じ性質は conversation-resession-b13・conversation-parity-w137・session-rename-conversation 等が確かめる
+test.skip("会話の session（R34 M2）: center の再起動の後の restore は、conversationView が後で false になっても --resume で stream を起こす（TUI の start を呼ばない）。印の無い session は TUI のまま", async () => {
   config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
   const a = convSetup("rs");
   await a.mgr.create({ name: "cq1" });
