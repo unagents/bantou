@@ -482,6 +482,11 @@ export function createSessionManager(opts: {
           ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}),
           ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}),
           ...codexThreadOf(spec?.args, rec),
+          // TUI の `--add-dir`（書ける dir を足す）を app-server の sandbox の書ける root に写す
+          ...(() => {
+            const d = composeAddDirs(common, rec.settings);
+            return d.length ? { writableRoots: d } : {};
+          })(),
           ...(resumeSessionId ? { resumeSessionId } : {}),
           ...(firstText !== undefined ? { firstMessage: { text: firstText } } : {}),
           onStateChange,

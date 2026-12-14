@@ -44,12 +44,14 @@ function setup(extra: Partial<CodexConversationSupervisorOptions> = {}) {
   const broker = createAskBroker({ session: "sess", hub });
   const states: SupervisorState[] = [];
   const calls: string[] = [];
+  const params: { k: string; p: unknown }[] = [];
   const driverFactory = (o: CodexAppServerDriverOptions) => {
     const d = startCodexAppServer(o);
     const wrap = <K extends "turnStart" | "turnSteer" | "turnInterrupt" | "threadStart" | "threadResume">(k: K) => {
       const orig = d[k].bind(d) as (p: never) => unknown;
       (d as unknown as Record<string, unknown>)[k] = (p: never) => {
         calls.push(k);
+        params.push({ k, p });
         return orig(p);
       };
     };
@@ -74,7 +76,7 @@ function setup(extra: Partial<CodexConversationSupervisorOptions> = {}) {
   const events = () => hub.page("sess", { latest: true }, 200).events;
   const texts = () => events().flatMap((e) => (e.kind === "assistant_block" && e.block === "text" ? [e.text] : []));
   const lockPath = lockFileIn(join(base, "sess"));
-  return { s, hub, broker, states, calls, events, texts, lockPath };
+  return { s, hub, broker, states, calls, params, events, texts, lockPath };
 }
 
 test("起動 → thread/start → ready → 最初の発言が turn/start で流れ、turn/completed で ready に戻る", async () => {
@@ -195,4 +197,32 @@ test("permission mode の写し: default は問いの多い untrusted、acceptEd
     plan: { approvalPolicy: "on-request", sandbox: "read-only" },
     bypassPermissions: { approvalPolicy: "never", sandbox: "danger-full-access" },
   });
+});
+
+test("参照フォルダ（--add-dir）は workspace-write の時だけ thread/start・turn/start の書ける root に載る", async () => {
+  const roots = ["/ref/a", "/ref/b"];
+  const t = setup({ thread: { approvalPolicy: "on-request", sandbox: "workspace-write" }, writableRoots: roots });
+  await t.s.start();
+  const ts = t.params.find((x) => x.k === "threadStart")?.p as { sandbox?: string; config?: { sandbox_workspace_write?: { writable_roots?: string[] } } };
+  assert.equal(ts.sandbox, "workspace-write");
+  assert.deepEqual(ts.config?.sandbox_workspace_write?.writable_roots, roots);
+  assert.equal((await t.s.setPermissionMode("acceptEdits")).ok, true);
+  t.s.send("hi");
+  await until(() => t.params.some((x) => x.k === "turnStart"));
+  const turn = t.params.find((x) => x.k === "turnStart")?.p as { sandboxPolicy?: { type: string; writableRoots?: string[] } };
+  assert.deepEqual(turn.sandboxPolicy?.type, "workspaceWrite");
+  assert.deepEqual(turn.sandboxPolicy?.writableRoots, roots);
+  await until(() => t.s.state === "ready");
+  // read-only・danger-full-access では足さない
+  assert.equal((await t.s.setPermissionMode("plan")).ok, true);
+  t.s.send("again");
+  await until(() => t.params.filter((x) => x.k === "turnStart").length === 2);
+  const turn2 = t.params.filter((x) => x.k === "turnStart")[1]!.p as { sandboxPolicy?: Record<string, unknown> };
+  assert.deepEqual(turn2.sandboxPolicy, { type: "readOnly", networkAccess: false });
+  await t.s.stop();
+  const ro = setup({ thread: { sandbox: "read-only" }, writableRoots: roots });
+  await ro.s.start();
+  const ts2 = ro.params.find((x) => x.k === "threadStart")?.p as { config?: unknown };
+  assert.equal(ts2.config, undefined);
+  await ro.s.stop();
 });

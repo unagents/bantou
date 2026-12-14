@@ -42,12 +42,16 @@ export const PERMISSION_MODE_TO_CODEX: Record<string, { approvalPolicy: AskForAp
   bypassPermissions: { approvalPolicy: "never", sandbox: "danger-full-access" },
 };
 
-/** turn/start の sandboxPolicy（generate-ts 0.177.4 の SandboxPolicy の全 field）。 */
-const SANDBOX_POLICY: Record<SandboxMode, unknown> = {
-  "read-only": { type: "readOnly", networkAccess: false },
-  "workspace-write": { type: "workspaceWrite", writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false },
-  "danger-full-access": { type: "dangerFullAccess" },
-};
+/**
+ * turn/start の sandboxPolicy（generate-ts 0.177.4 の SandboxPolicy の全 field）。
+ * workspace-write の writableRoots は session の参照フォルダ（TUI の `--add-dir` と同じく書ける dir を足す）。他の mode では足さない。
+ */
+export const sandboxPolicyOf = (mode: SandboxMode, writableRoots: readonly string[] = []): unknown =>
+  mode === "read-only"
+    ? { type: "readOnly", networkAccess: false }
+    : mode === "danger-full-access"
+      ? { type: "dangerFullAccess" }
+      : { type: "workspaceWrite", writableRoots: [...writableRoots], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 
 export interface CodexConversationSupervisorOptions {
   session: string;
@@ -61,6 +65,8 @@ export interface CodexConversationSupervisorOptions {
   extraArgs?: string[];
   /** thread/start（resume）に足す物（model・approvalPolicy・sandbox 等） */
   thread?: Omit<ThreadStartParams, "cwd">;
+  /** 書ける root に足す dir（session の参照フォルダ＝TUI の `--add-dir`）。sandbox が workspace-write の時だけ thread/start・turn/start に載せる */
+  writableRoots?: readonly string[];
   /** 続きにする codex の thread id（起動時） */
   resumeSessionId?: string;
   firstMessage?: { text: string; from?: ClientRef };
@@ -127,6 +133,15 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
   let model: string | undefined = typeof o.thread?.model === "string" ? o.thread.model : undefined;
   let perm: { approvalPolicy: AskForApproval; sandbox: SandboxMode } | undefined;
   let askSeq = 0;
+  const roots = [...(o.writableRoots ?? [])];
+  /** thread/start（resume）: sandbox が workspace-write（未指定は codex の既定に任せ足さない）なら config の sandbox_workspace_write.writable_roots に足す。 */
+  const withWritableRoots = <P extends ThreadStartParams>(p: P): P => {
+    if (!roots.length || p.sandbox !== "workspace-write") return p;
+    const config = isRec(p.config) ? p.config : {};
+    const sww = isRec(config.sandbox_workspace_write) ? config.sandbox_workspace_write : {};
+    const prev = Array.isArray(sww.writable_roots) ? (sww.writable_roots as unknown[]).filter((x): x is string => typeof x === "string") : [];
+    return { ...p, config: { ...config, sandbox_workspace_write: { ...sww, writable_roots: [...new Set([...prev, ...roots])] } } };
+  };
   const gateAbort = new AbortController();
   o.askBroker?.bindSessionId(() => sessionId ?? "");
 
@@ -213,7 +228,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
       o.initializeTimeoutMs ? { timeoutMs: o.initializeTimeoutMs } : undefined,
     );
     if (!init.ok) return { ok: false, reason: "initialize", message: init.error?.message ?? init.kind };
-    const params = { ...(o.thread ?? {}), cwd: o.cwd };
+    const params = withWritableRoots({ ...(o.thread ?? {}), cwd: o.cwd });
     const t = resume ? await d.threadResume({ ...params, threadId: resume }) : await d.threadStart(params);
     if (!t.ok) return { ok: false, reason: "initialize", message: t.error?.message ?? t.kind };
     rememberSessionId(t.result.thread?.id);
@@ -279,7 +294,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
           threadId: tid,
           input: input(text, attachments),
           ...(model ? { model } : {}),
-          ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: SANDBOX_POLICY[perm.sandbox] } : {}),
+          ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots) } : {}),
         })
         .then((r) => {
           if (driver !== d) return;
