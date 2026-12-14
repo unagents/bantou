@@ -5,7 +5,6 @@
  * この file では、外部記憶の要る引継ぎ（偽の claude は引継ぎを書けない）を飛ばし、スリープは「理由つきの断り」または受理までを確かめる。
  * 外部記憶つきの引継ぎ（スリープ → 起こす・リセッション・眠ったまま再起動・改名）と、会話の持ち主の確認の画面は daemon-smoke-sleep.test.ts が通す。
  */
-import { ensureWrapperBinary } from "./helpers/wrapper-binary.js";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -60,8 +59,10 @@ const bin = join(work, "bin");
 mkdirSync(bin);
 const fakeClaude = join(work, "fake-claude.mjs");
 const fakeCodex = join(work, "fake-codex.mjs");
-copyFileSync(fileURLToPath(new URL("./helpers/fake-claude.mjs", import.meta.url)), fakeClaude);
-copyFileSync(fileURLToPath(new URL("./helpers/fake-codex.mjs", import.meta.url)), fakeCodex);
+// 会話の道: 偽の claude は stream-json の偽物、偽の codex は app-server の偽物（node で起こす shim）
+const fixture = (n: string): string => fileURLToPath(new URL(`./fixtures/${n}`, import.meta.url));
+writeFileSync(fakeClaude, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fixture("fake-claude-supervisor.mjs"))} "$@"\n`);
+writeFileSync(fakeCodex, `#!/bin/sh\n[ "$1" = "--version" ] && { echo "codex-cli 0.177.4"; exit 0; }\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fixture("fake-codex-conversation.mjs"))} "$@"\n`);
 chmodSync(fakeClaude, 0o755);
 chmodSync(fakeCodex, 0o755);
 symlinkSync(fakeCodex, join(bin, "codex"));
@@ -72,7 +73,6 @@ mkdirSync(stateDir, { recursive: true });
 const claudeRec = join(work, "claude-rec.jsonl");
 const codexRec = join(work, "codex-rec.json");
 writeFileSync(claudeRec, "");
-const wrapper = ensureWrapperBinary();
 
 interface Running {
   child: ChildProcess;
@@ -83,11 +83,15 @@ interface Running {
 
 let lastRunning: Running | undefined;
 async function start(port: number): Promise<Running> {
+  // 会話の道は起動前に作業 dir の信頼を確かめる。test の作業 dir（work）を、claude・codex の信頼の記録に入れておく
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(join(home, ".claude", ".claude.json"), JSON.stringify({ projects: { [work]: { hasTrustDialogAccepted: true } } }));
+  writeFileSync(join(home, ".codex", "config.toml"), `[projects."${work}"]\ntrust_level = "trusted"\n`);
   const cfgPath = join(stateDir, "center.json");
   writeFileSync(
     cfgPath,
     JSON.stringify({
-      conversationView: false,
       projects: [],
       remoteControl: { claude: fakeClaude, restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 800 },
       logDir: join(work, "logs"),
@@ -105,11 +109,11 @@ async function start(port: number): Promise<Running> {
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
       PATH: `${bin}:${process.env.PATH ?? ""}`,
-      BANTOU_PTY_WRAPPER: wrapper,
-      FAKE_CLAUDE_RECORD: claudeRec,
+      FAKE_ARGV_LOG: claudeRec,
+      FAKE_CODEX_REC: codexRec,
+      FAKE_CODEX_USAGE: "1",
       FAKE_CODEX_SCENE: "turn",
       FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("./fixtures/codex/scenes/", import.meta.url)),
-      FAKE_CODEX_RECORD: codexRec,
     }),
   });
   if (child.pid) pids.add(child.pid);
@@ -191,6 +195,8 @@ test("center を本物の process として起こし、2 つの agent の通し�
   const ev = openSse(`${c.url}/events`, { authorization: `Bearer ${TOKEN}` });
   const sub = openSse(`${c.url}/graphql`, { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${TOKEN}` }, JSON.stringify({ query: "subscription{sessionsChanged{reason name}}" }));
   // c. 1 turn の使用量が一覧に出る（claude: statusLine と会話の記録。codex: 会話の記録）
+  // 会話の道: 1 turn は center から発言を送って起こす（端末の入力ではない）
+  for (const n of [names.claude, names.codex]) await gql(c, "mutation($s:String!,$t:String!){sendMessage(session:$s,text:$t){result}}", { s: n, t: "hello" }).catch((e: Error) => { throw e; });
   await until("両方の使用量が一覧に出る", 20_000, async () => {
     const l = await listSessions(c);
     return l.length === 2 && l.every((s) => (s.contextUsage?.usedTokens ?? 0) > 0);
@@ -240,9 +246,9 @@ test("center を本物の process として起こし、2 つの agent の通し�
     return l.length === 2 && l.every((s) => s.state === "connected");
   });
   const launches = readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[] });
-  assert.ok(launches.length > before && launches.at(-1)!.argv.includes("--continue"), "claude は --continue で起きる");
-  const codexArgv = (JSON.parse(readFileSync(codexRec, "utf8")) as { argv: string[] }).argv;
-  assert.equal(codexArgv[0], "resume", "codex は resume で起きる");
+  assert.ok(launches.length > before && launches.at(-1)!.argv.includes("--resume"), "claude は前の会話を --resume で起きる（会話の道。端末の道の --continue に当たる）");
+  const codexLaunches = readFileSync(codexRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { method: string });
+  assert.equal(codexLaunches.at(-1)!.method, "thread/resume", "codex は thread/resume で起きる");
   await listSessions(c);
   healthy(c, "f");
   c.child.kill("SIGTERM");

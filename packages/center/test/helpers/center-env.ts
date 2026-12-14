@@ -39,7 +39,7 @@ export function cleanEnv(extra: Record<string, string>): Record<string, string> 
   const out = { ...env, ...extra };
   for (const k of Object.keys(out)) {
     if (/^(AGENT_MESSENGER_|CLAUDE_|NUXT_)/.test(k) && k !== "CLAUDE_CONFIG_DIR" && !BROKER_ENV_KEYS.includes(k)) throw new Error(`cleanEnv: ${k} は渡さない`);
-    if (/^BANTOU_/.test(k) && k !== "BANTOU_PTY_WRAPPER") throw new Error(`cleanEnv: ${k} は渡さない`);
+    if (/^BANTOU_/.test(k)) throw new Error(`cleanEnv: ${k} は渡さない`);
   }
   return out;
 }

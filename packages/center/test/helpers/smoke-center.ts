@@ -2,7 +2,6 @@
  * daemon-smoke の続き: 外部記憶（fake-memory）をつなぎ、偽の claude・偽の codex が session_resession を実際に呼んで、
  * スリープ → 起こす・リセッション・眠ったままの再起動、と、会話の持ち主の確認の画面で止まる場面を本物の center の process で通す。
  */
-import { ensureWrapperBinary } from "./wrapper-binary.js";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -80,8 +79,10 @@ const bin = join(work, "bin");
 mkdirSync(bin);
 const fakeClaude = join(work, "fake-claude.mjs");
 const fakeCodex = join(work, "fake-codex.mjs");
-copyFileSync(fileURLToPath(new URL("./fake-claude.mjs", import.meta.url)), fakeClaude);
-copyFileSync(fileURLToPath(new URL("./fake-codex.mjs", import.meta.url)), fakeCodex);
+// 会話の道: 偽の claude は stream-json の偽物、偽の codex は app-server の偽物。center は path を実行するので、node で起こす shim を置く
+const fixture = (n: string): string => fileURLToPath(new URL(`../fixtures/${n}`, import.meta.url));
+writeFileSync(fakeClaude, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fixture("fake-claude-supervisor.mjs"))} "$@"\n`);
+writeFileSync(fakeCodex, `#!/bin/sh\n[ "$1" = "--version" ] && { echo "codex-cli 0.177.4"; exit 0; }\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(fixture("fake-codex-conversation.mjs"))} "$@"\n`);
 chmodSync(fakeClaude, 0o755);
 chmodSync(fakeCodex, 0o755);
 copyFileSync(fileURLToPath(new URL("./fake-resession-call.mjs", import.meta.url)), join(work, "fake-resession-call.mjs"));
@@ -96,18 +97,21 @@ const codexRec = join(work, "codex-rec.json");
 const gateDir = join(work, "gate");
 mkdirSync(gateDir, { recursive: true });
 writeFileSync(claudeRec, "");
-const wrapper = ensureWrapperBinary();
 
 
   let lastRunning: Running | undefined;
   /** test の本体を包む。落ちた時だけ、待っていた条件・一覧・log・偽の agent の引数を error に付ける。 */
   const guard = <T>(body: () => Promise<T>): Promise<T> => withDiag(() => ({ c: lastRunning, token: TOKEN, claudeRec, codexRec }), body);
   async function start(port: number): Promise<Running> {
+  // 会話の道は起動前に作業 dir の信頼を確かめる。test の作業 dir（work）を、claude・codex の信頼の記録に入れておく
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  mkdirSync(join(home, ".codex"), { recursive: true });
+  writeFileSync(join(home, ".claude", ".claude.json"), JSON.stringify({ projects: { [work]: { hasTrustDialogAccepted: true } } }));
+  writeFileSync(join(home, ".codex", "config.toml"), `[projects."${work}"]\ntrust_level = "trusted"\n`);
   const cfgPath = join(stateDir, "center.json");
   writeFileSync(
     cfgPath,
     JSON.stringify({
-      conversationView: false,
       projects: [],
       remoteControl: { claude: fakeClaude, restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 800 },
       logDir: join(work, "logs"),
@@ -126,10 +130,11 @@ const wrapper = ensureWrapperBinary();
       CODEX_HOME: join(home, ".codex"),
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
       PATH: `${bin}:${process.env.PATH ?? ""}`,
-      BANTOU_PTY_WRAPPER: wrapper,
-      FAKE_CLAUDE_RECORD: claudeRec,
+      FAKE_ARGV_LOG: claudeRec,
+      FAKE_CODEX_REC: codexRec,
       FAKE_CLAUDE_LIVE: "1",
       FAKE_CLAUDE_STDIN_LOG: join(work, "claude-stdin.hex"),
+      FAKE_CODEX_USAGE: "1",
       FAKE_CODEX_SCENE: "turn",
       FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("../fixtures/codex/scenes/", import.meta.url)),
       FAKE_CODEX_RECORD: codexRec,

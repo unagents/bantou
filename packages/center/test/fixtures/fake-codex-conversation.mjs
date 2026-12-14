@@ -2,6 +2,7 @@
 //   "hold" = turn を開けたまま（steer・interrupt を待つ）、"ask" = 許可の request を出し、答えの decision を文で返す、"die" = 落ちる、
 //   "turn-fail" = turn/start を error で断る（turn は始まらない）。
 import { createInterface } from "node:readline";
+import { appendFileSync } from "node:fs";
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 if (process.argv[2] !== "app-server") process.exit(2);
 let thread = null;
@@ -21,6 +22,8 @@ rl.on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") return out({ id: m.id, result: { userAgent: "fake/0.177.4" } });
   if (m.method === "initialized") return;
+  // FAKE_CODEX_REC があれば、thread/start・thread/resume を 1 行ずつ足す（通しの test が「前の会話の続きで起きた」を確かめる）
+  if (process.env.FAKE_CODEX_REC && (m.method === "thread/start" || m.method === "thread/resume")) appendFileSync(process.env.FAKE_CODEX_REC, JSON.stringify({ method: m.method, threadId: m.params?.threadId ?? null, pid: process.pid }) + "\n");
   if (m.method === "thread/start") {
     thread = "th-1";
     out({ id: m.id, result: { thread: { id: thread }, model: m.params.model ?? "gpt-x" } });
@@ -49,6 +52,8 @@ rl.on("line", (line) => {
       return out({ id, method, params });
     }
     msg(`echo ${text}`);
+    // FAKE_CODEX_USAGE=1: turn の終わりに使用量（thread/tokenUsage/updated）を出す（通しの test の「使用量が一覧に出る」用）
+    if (process.env.FAKE_CODEX_USAGE === "1") out({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn, tokenUsage: { total: { totalTokens: 2000 }, modelContextWindow: 200000 } } });
     return done("completed");
   }
   if (m.method === "turn/steer") {
