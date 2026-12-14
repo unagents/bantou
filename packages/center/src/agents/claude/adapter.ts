@@ -11,10 +11,8 @@ import { buildClaudeWrapperLaunch, buildRcArgs, redactSessionArgs } from "./laun
 import { reapOrphans } from "./reap.js";
 import { claudeConfigDir } from "./context-usage.js";
 import { resolveClaude } from "./path.js";
-import { createClaudeScreen } from "./screen.js";
-import { PROMPT_POLL_MS, PROMPT_POLL_SLOW_MS, promptWritten, snapshotTranscripts, transcriptDir, watchPromptSent, type PromptWatch } from "./transcript.js";
 import type { ReferencePlugins } from "./reference-plugins.js";
-import type { AgentCapabilities, AgentHost, AgentSignals, InteractiveAgentAdapter, LaunchInput, LaunchPlan, SignalSource } from "../types.js";
+import type { AgentCapabilities, AgentHost, InteractiveAgentAdapter, LaunchInput, LaunchPlan } from "../types.js";
 
 export const CLAUDE_CAPABILITIES: AgentCapabilities = {
   label: "Claude",
@@ -42,31 +40,6 @@ export interface ClaudeAdapterDeps {
     labels: string[] | ((ctx: { session: string; memory?: boolean; coordinator?: boolean; resession?: boolean }) => string[]);
   };
   referencePlugins?: ReferencePlugins;
-}
-
-/** 指示が記録に書かれた事を知る読み手。 */
-function createPromptSource(prompt: string, before: Map<string, number>, dir: string): { source: SignalSource; delivered: () => boolean } {
-  let watch: PromptWatch | null = null;
-  return {
-    source: {
-      start(ctx) {
-        watch = watchPromptSent({
-          dir,
-          prompt,
-          before,
-          intervalMs: () => (ctx.slow?.() ? PROMPT_POLL_SLOW_MS : PROMPT_POLL_MS),
-          ...(ctx.promptGiveUp ? { stopWhen: ctx.promptGiveUp } : {}),
-          onSeen: () => ctx.onEvents([{ type: "prompt-delivered", at: Date.now() }]),
-        });
-      },
-      ingest() {},
-      stop() {
-        watch?.stop();
-        watch = null;
-      },
-    },
-    delivered: () => promptWritten(dir, prompt, before),
-  };
 }
 
 export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAdapter {
@@ -129,17 +102,6 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
     },
 
     reapOrphans: (session, log) => reapOrphans(session, { log }),
-
-    createSignals(_host: AgentHost, opts): AgentSignals {
-      const screen = createClaudeScreen({ autoConsent: opts?.autoConsent === true });
-      if (!opts?.prompt) {
-        return { screen, source: { start() {}, ingest() {}, stop() {} }, refresh: async () => {} };
-      }
-      const dir = transcriptDir(opts.cwd ?? process.cwd(), opts.env ?? process.env);
-      const p = createPromptSource(opts.prompt, snapshotTranscripts(dir), dir);
-      const source: SignalSource = p.source;
-      return { screen, source, refresh: async () => {}, promptDeliveredNow: p.delivered };
-    },
 
     // 本文は bracketed paste で 1 回の貼り付けとして入れ、Enter は 400ms 置いて別に送る（resession.ts の pasteInput・approval-notify.ts と同じ間隔と列。まだ本体はこの口を通っていない）
     sendText: (text) => ({ send: true, plan: { steps: [{ bytes: Buffer.from(`\u001b[200~${text}\u001b[201~`), delayAfterMs: 400 }, { bytes: Buffer.from("\r"), delayAfterMs: 0 }] } }),

@@ -11,7 +11,6 @@ import { parseConfig, type Config } from "../src/config.js";
 import { resolveSessionPath } from "../src/path-env.js";
 import { createClaudeAdapter } from "../src/agents/claude/adapter.js";
 import { buildRcArgs } from "../src/agents/claude/launch.js";
-import { detectConnected, extractUrls } from "../src/agents/claude/screen.js";
 import { mergeChildEnv } from "../src/agents/claude/parent-env.js";
 import {
   createRemoteControlSupervisor,
@@ -122,19 +121,6 @@ test("buildRcArgs: worktree / session / capacity 指定は --spawn / --capacity 
       "remote-control", "--name", "p1-cap", "--spawn", "same-dir", "--permission-mode", "auto", "--capacity", "2",
     ]);
   }
-});
-
-test("extractUrls / detectConnected", () => {
-  assert.deepEqual(extractUrls("Open https://claude.ai/code/session_01AbC-d_e now"), {
-    sessionUrl: "https://claude.ai/code/session_01AbC-d_e",
-  });
-  assert.deepEqual(extractUrls("env: https://claude.ai/code?environment=env_01xyz"), {
-    environmentUrl: "https://claude.ai/code?environment=env_01xyz",
-  });
-  assert.deepEqual(extractUrls("nothing here https://example.com/"), {});
-  assert.equal(detectConnected("Remote Control: Connected"), true);
-  assert.equal(detectConnected("Disconnected"), false);
-  assert.equal(detectConnected("connecting..."), false);
 });
 
 test("未定義 project は例外", async () => {

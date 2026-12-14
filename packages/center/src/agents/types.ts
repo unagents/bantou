@@ -308,7 +308,7 @@ export interface InteractiveAgentAdapter {
    * 端末の読み手と画面以外の読み手を、組で作る（起動のたびに 1 組）。prompt = 起動の時に渡した指示（記録に同じ発言が出たら prompt-delivered を出す部品がある）。
    * 読み手の event は、本体が AgentEventHub に渡し、reducer が作業状態にする。
    */
-  createSignals(host: AgentHost, opts?: { prompt?: string; /** 起動する process の cwd と env（記録の場所の決定と、起こす直前の記録の大きさの控え）。 */ cwd?: string; env?: NodeJS.ProcessEnv; /** 有効化の確認に自動で同意するか（設定の autoConsent）。 */ autoConsent?: boolean }): AgentSignals;
+  createSignals?(host: AgentHost, opts?: { prompt?: string; /** 起動する process の cwd と env（記録の場所の決定と、起こす直前の記録の大きさの控え）。 */ cwd?: string; env?: NodeJS.ProcessEnv; /** 有効化の確認に自動で同意するか（設定の autoConsent）。 */ autoConsent?: boolean }): AgentSignals;
 
   /**
    * 端末へ文を送る手順を返す。呼ぶ側が state（本体の作業状態）を渡す。

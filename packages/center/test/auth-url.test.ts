@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { findAuthUrl, isAuthHost, isAuthUrl } from "../src/agents/claude/auth-url.js";
-import { findLoginUrl } from "../src/agents/claude/screen.js";
 
 const SHORT = `https://claude.ai/oauth/authorize?${"a".repeat(43)}`;
 const LONG = "https://claude.com/cai/oauth/authorize?code=true&client_id=abc&response_type=code&state=xyz";
@@ -10,7 +9,6 @@ const PASTE = "Paste code here if prompted > ";
 test("findAuthUrl: 短い形（claude.ai/oauth/authorize?<値>）を拾う", () => {
   const text = `If the browser didn't open, visit:\n\n${SHORT}\n\n${PASTE}`;
   assert.equal(findAuthUrl(text), SHORT);
-  assert.equal(findLoginUrl(text), SHORT);
 });
 
 test("findAuthUrl: 長い形も拾う", () => {
