@@ -38,6 +38,8 @@ export function listProcesses(): Promise<ProcInfo[] | null> {
  */
 export function matchesRc(command: string, project: string): boolean {
   const tokens = command.split(/\s+/).filter((t) => t !== "");
+  // argv[0] の basename が claude の物だけ（同じ名前の手起こしの別 command を殺さない）。
+  if ((tokens[0] ?? "").split("/").pop() !== "claude") return false;
   const names = [capSessionName(project), project];
   // 0.1.101 までの端末の道: `claude --remote-control <名>-cap ...`（親は bantou-pty-wrapper）。token 完全一致。
   for (let i = 0; i < tokens.length - 1; i++) {

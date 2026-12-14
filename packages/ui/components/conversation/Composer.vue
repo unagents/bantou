@@ -7,7 +7,7 @@ import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, escInterrupts, keyActionOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, commandCandidatesOf, escInterrupts, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -52,9 +52,9 @@ async function attach() {
 /** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
 const attachPaths = (paths: string[]) => take(() => sessionAttachPaths(props.session, paths, true));
 const attachFiles = (files: File[]) => take(() => sessionAttachFiles(props.session, files, true));
-/** 貼った画像を保存して添付に載せる（文字だけの貼り付けは今のまま）。web は File を upload、desktop は bytes を保存。 */
+/** 貼った画像を保存して添付に載せる（文字が在る貼り付けは文字をそのまま貼り、画像は足さない）。web は File を upload、desktop は bytes を保存。 */
 async function onPaste(e: ClipboardEvent) {
-  const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+  const files = pastedImagesOf(e.clipboardData);
   if (files.length === 0) return;
   e.preventDefault();
   if (attachesFileObjects()) return void (await attachFiles(files));

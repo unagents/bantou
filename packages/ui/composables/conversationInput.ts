@@ -81,10 +81,20 @@ export function keyActionOf(e: { key: string; shiftKey: boolean; isComposing?: b
   return e.shiftKey ? "newline" : "send";
 }
 
-/** Esc で割り込むか: 作業中で、IME の変換中でなく、command の候補を出していない時だけ。 */
-export function escInterrupts(e: { key: string; isComposing?: boolean; keyCode?: number }, work: WorkState | null | undefined, candidatesShown: boolean): boolean {
-  if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || candidatesShown) return false;
+/** Esc で割り込むか: 作業中で、長押し（repeat）でなく、IME の変換中でなく、command の候補を出していない時だけ。 */
+export function escInterrupts(e: { key: string; isComposing?: boolean; keyCode?: number; repeat?: boolean }, work: WorkState | null | undefined, candidatesShown: boolean): boolean {
+  if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.repeat || candidatesShown) return false;
   return canInterrupt(work ?? null);
+}
+
+/**
+ * 貼り付けで添付に足す画像。clipboard に文字（text/plain が空でない）が在る時は文字を貼る（表計算・Word 等のコピー）ので空。
+ * 文字が無く画像だけの時だけ画像を返す。
+ */
+export function pastedImagesOf(data: { files?: ArrayLike<File> | null; getData?: (type: string) => string } | null | undefined): File[] {
+  if (!data) return [];
+  if ((data.getData?.("text/plain") ?? "") !== "") return [];
+  return Array.from(data.files ?? []).filter((f) => f.type.startsWith("image/"));
 }
 
 export interface SlashCommand {

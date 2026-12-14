@@ -122,3 +122,11 @@ test("matchesRc: 端末の道（0.1.101 まで）の claude --remote-control <�
   assert.equal(matchOrphan(proc({ command: T, ppid: 777 }), "proj-a"), false);
   assert.equal(matchOrphan(proc({ command: T, pid: 9 }), "proj-a", { ownPids: new Set([9]) }), false);
 });
+
+test("matchesRc: argv[0] の basename が claude でない物は合わない（手で起こした別 command）", () => {
+  assert.equal(matchesRc("/usr/local/bin/claude remote-control --name proj-a", "proj-a"), true);
+  assert.equal(matchesRc("nohup claude remote-control --name proj-a", "proj-a"), false);
+  assert.equal(matchesRc("node /x/foo.js remote-control --name proj-a", "proj-a"), false);
+  assert.equal(matchesRc("myclaude --remote-control proj-a-cap", "proj-a"), false);
+  assert.equal(matchOrphan(proc({ command: "nohup claude remote-control --name proj-a" }), "proj-a"), false);
+});

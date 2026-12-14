@@ -8,6 +8,7 @@ import {
   contextLabelOf,
   escInterrupts,
   keyActionOf,
+  pastedImagesOf,
   queuedCountOf,
   sendBlockOf,
   sendNoticeOf,
@@ -75,6 +76,8 @@ describe("composer (UI5)", () => {
     assert.equal(escInterrupts({ key: "Escape", keyCode: 229 }, "working", false), false);
     assert.equal(escInterrupts({ key: "Escape" }, "working", true), false);
     assert.equal(escInterrupts({ key: "a" }, "working", false), false);
+    assert.equal(escInterrupts({ key: "Escape", repeat: true }, "working", false), false);
+    assert.equal(escInterrupts({ key: "Escape", repeat: false }, "working", false), true);
   });
   test("Enter sends, Shift+Enter newline, IME composing does nothing", () => {
     assert.equal(keyActionOf({ key: "Enter", shiftKey: false }), "send");
@@ -100,4 +103,19 @@ test("R36 low5 入力欄は添付の数を送れるかの判断に渡す（添�
   assert.match(src, /sendBlockOf\(\{[^}]*attachments: attachments\.value\.length[^}]*\}\)/);
   assert.equal(sendBlockOf({ text: "", locked: false, sending: false, attachments: 2 }), null);
   assert.equal(sendBlockOf({ text: "", locked: false, sending: false, attachments: 0 }), "empty");
+});
+
+describe("pastedImagesOf", () => {
+  const img = { type: "image/png" } as File;
+  const txt = { type: "text/plain" } as File;
+  test("文字と画像の両方: 文字を貼る（画像は足さない）", () => {
+    assert.deepEqual(pastedImagesOf({ files: [img], getData: (t) => (t === "text/plain" ? "a\tb" : "") }), []);
+  });
+  test("画像だけ: 画像を返す（画像以外は除く）", () => {
+    assert.deepEqual(pastedImagesOf({ files: [img, txt], getData: () => "" }), [img]);
+  });
+  test("文字だけ・何も無い: 空", () => {
+    assert.deepEqual(pastedImagesOf({ files: [], getData: () => "hello" }), []);
+    assert.deepEqual(pastedImagesOf(null), []);
+  });
 });
