@@ -212,7 +212,7 @@
 
 ### その後の review と直し
 - R34: M1・L1・L2・L4（会話の buffer を改名に付いて行かせ、消す時に hub も捨てる。token の revoke・preflight の resume・web の setPermissionMode）fab6a11e。H1・M2 は上の 25d6426e・de11a073。
-- R35: M1 1f70a63f（外部記憶へは橋の event だけ。1 turn に 2 件ずつ入らない）/ M2 e62f8492（古い client の REST output は案内の後も stream を開いたまま）/ M3 17a22f5b（codex の最初の発言は turn/start の結果で確定）/ L1 ba0c1517（止めの後始末は新しい supervisor に触らない）/ L3 69ee42f3（引継ぎの無い wake が関門で拒まれたら眠りに戻す）/ L4 f320bf73（未知の codex の通知は method・type だけを notice に）/ L5 a32e26f4（requireSession が core に無い時に通すのは会話の session だけ）/ L6 98c54688（添付は普通の file だけ）/ L7 18cc290b（codex の networkAccess を config.toml に合わせる）。L2 の commit は log に無い。
+- R35: M1 1f70a63f（外部記憶へは橋の event だけ。1 turn に 2 件ずつ入らない）/ M2 e62f8492（古い client の REST output は案内の後も stream を開いたまま）/ M3 17a22f5b（codex の最初の発言は turn/start の結果で確定）/ L1 ba0c1517（止めの後始末は新しい supervisor に触らない）/ L3 69ee42f3（引継ぎの無い wake が関門で拒まれたら眠りに戻す）/ L4 f320bf73（未知の codex の通知は method・type だけを notice に）/ L5 a32e26f4（requireSession が core に無い時に通すのは会話の session だけ）/ L6 98c54688（添付は普通の file だけ）/ L7 18cc290b（codex の networkAccess を config.toml に合わせる）。L2（codex の起動失敗で失敗の知らせが 2 つ出る）は直していない（low。最後の状態は正しい）。L8（claude が result の後に synthetic な user の行を出すと作業中のまま残り得る）は直していない（実機で確かめる項目 24 へ）。
 - R36（8 件）: M1 77a2b4e6（close された open は購読を始めない）/ M2 c7da418d（行ごとの ResizeObserver）/ M3 ba52fb5c（スマホの入力欄 16px）/ M4 a7f33e5e（基準の行が消えたら一番近い seq の行へ）/ low5 db3d7c68（添付だけでも送れる）/ low6 f3041188・da3d737a（複数選択の答えを label の配列で送り、center が agent ごとに写す）/ low7 a0a677c4（答えを送った後は ask_resolved まで釦を押せない）/ low9 10a44d6a（許可の問いの題と description を折り返す）
 - web の e2e の偽の center: CenterFeatures（centerVersion { protocolFeatures }）の応答と古い center を模す口 f0735c9f、PC の幅の案内の帯の e2e 1669ce9e
 

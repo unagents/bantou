@@ -259,7 +259,7 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 | 発言の待ち行列 | TUI の中 | claude の待ち行列。center は `user_message.queued` で見せる。待ちの取り消しは出来ない（control が無い）【決定: UI に取り消しは出さない】 | 実測（2） |
 | context の使用量 | statusLine・jsonl | turn ごとに `get_context_usage` | 実測（10） |
 | 作業状態と進み | hooks 由来（hooks-inventory.md） | stream から: running / idle（status・turn_end）、許可待ち（can_use_tool）、道具の名前と進み（tool_call / tool_result）、subagent（task）。hooks が要る物は無い【決定: 作業状態に hooks を使わない = 原則 7】 | 実測（4・13） |
-| 外部記憶への渡し | hooks | **今回の範囲では今のまま hooks**（S5）。event を file に持たないので、buffer から渡す道は作らない。hooks を `--settings` で残す（効く: 実測 12）。二重は B16 で止める | 設計 |
+| 外部記憶への渡し | hooks | **【決定】橋（`conversation/agent-events.ts`）が `agentEvents` に出す `turn-started`（`user.text`）・`turn-ended`（`lastMessage`）だけにする**。claude と codex の両方を覆う。hooks の event は会話の session では流さない（R35 の M1、commit 1f70a63f）。buffer（file に持たない）から渡す道は作らない | 設計 + code |
 | remote の cap | center の session を MCP の窓口で。worker の結果・質問は server → messenger の pull → cap の messenger の MCP（`check_messages`） | 【code】`remote_*`・`worker_reply` の道具（`tools.ts`）・起動（`remotes.ts` → `link.launch`）・worker の動き（`worker-ws.ts` の最後の書き込みの時刻）は center の session の端末に依らず、変わらない。server の側の worker は今すでに headless の `claude -p --output-format stream-json`（`server/server/utils/bantou/claude.ts:100-129・265`、pty でない）で範囲の外。待機中の stream の process が messenger の未読で自分で turn を始めるかは repo の外（`@unagents/messenger`）で【未確認】（1.1 の 10。始めなければ center が発言で起こす） | code（U0）。未読の気づきだけ未確認 |
 | 確認の画面（信頼・持ち主の確認） | 画面を読んで自動で答える | 【未確認】（1.1 の 2）。出ない見込みなら消す。control で来れば AskBroker に載せる | 未確認 |
 | login | TUI の login 画面 | `notice(auth_required)` を出し、`claude auth login` を短命の pty（named-agents の部品）。済んだら process を起こし直す | 作り直す（未確認 1.1 の 8） |
@@ -347,7 +347,7 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 2. **会話の本文を center に残すか** → **memory の中だけの buffer。file に書かない、で決まり**（S5、利用者の決定。S4 で書いた「(a) session の dir に file で保存、で確定」は master-cap の早合点で誤り。取り消す）
    - 形は 3.4.5。center の再起動・app の更新で消え、その後の会話だけが画面に出る（今の端末の出力の持ち方と同じ）。読み込みの形（最新から逆順・scroll で巻き戻すと buffer の古い分を順に取り足す）は利用者の草案のまま 3.4 で進める。
    - 今の決めとの関係: `packages/center/src/agents/claude/transcript.ts` の頭と `docs/design/external-memory.md` の「会話の本文は保存・配布・log に出さない」のうち、**disk に保存しない・log に出さないはそのまま守る**。変わるのは「画面（bantou の client）へ配る」事と「center の memory に持つ」事だけ。実装の単位 B5 の commit で、transcript.ts の注記に「stream の session では `conversation/event-log.ts`（memory だけ）と `conversation-hub.ts` が本文を画面へ配る。disk・log には出さない」を足し、external-memory.md に同じ趣旨の 1 行を足す。
-   - 外部記憶への渡しは、event を file に持たないので、今回の範囲では今のまま hooks（計画 B16）。
+   - 【決定】会話の session の外部記憶への渡しは、橋（`conversation/agent-events.ts`）が `agentEvents` に出す `turn-started`（`user.text`）・`turn-ended`（`lastMessage`）だけにする。claude と codex の両方を覆う。hooks の event は会話の session では流さない（R35 の M1、commit 1f70a63f）。
 3. **remote control（claude.ai / アプリからの操作）**（未決のまま。切り替えの前に実機で確かめる項目に残す）
    - 推奨 (a) 切り替えの前に実機で確かめ、動けば session の画面に「claude.ai で開く」の切り替えを置く（既定は今と同じに合わせる）。
    - (b) やめる: claude.ai / アプリから bantou の session は操作できなくなる（bantou の web が代わり）。
