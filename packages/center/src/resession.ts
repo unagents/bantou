@@ -128,6 +128,11 @@ export interface Resessioner {
   forget(session: string): void;
   /** 保存した引継ぎの記録（file に保存した時だけ。memory に保存した時は無い）。無ければ undefined。 */
   record(session: string): HandoffRecord | undefined;
+  /**
+   * 動いている session の agent を入れ替えて（止めて起こし直して）よいか。断る理由（無ければ null）。投げない。
+   * requestSleep と同じ判定（印 = スリープ・リセッションの途中、安全確認、確認の画面、作業中）。印も記録も変えない。
+   */
+  switchRefusal(session: string): string | null;
 }
 
 export interface ResessionDeps {
@@ -502,6 +507,21 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
   };
 
   return {
+    switchRefusal(session) {
+      const s = deps.info(session);
+      if (!s) return `未定義の session: ${session}`;
+      const cur = marks.get(session);
+      if (cur && !isStale(cur)) return "リセッション・スリープの途中なので入れ替えられない（終わってから）";
+      try {
+        check(session, false);
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+      if (deps.startupPending?.(session)) return INPUT_LOCKED_SLEEP_REASON;
+      if (s.activity === "working" || s.background.subagents > 0 || s.background.tasks > 0) return "作業中は入れ替えられない（turn・subagent・background が動いている。終わってから）";
+      return null;
+    },
+
     async requestSleep(session, sleepOpts) {
       cancelled.delete(session);
       late.delete(session);

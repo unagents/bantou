@@ -1,7 +1,8 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, M_CHECK_AGENT_EXECUTABLE, toRc, toServer } from "./graphql-docs";
 import { M_SET_SESSION_MODEL_INTERRUPT } from "./graphql-docs";
+import { M_SET_SESSION_AGENT } from "./graphql-docs";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
@@ -195,4 +196,48 @@ export async function serverMaxParallelList(): Promise<ServerMaxParallelList> {
  */
 export async function serverMaxParallelSet(server: string, maxParallel: number | null): Promise<SetServerMaxParallelResult> {
   return (await graphql.request<{ setServerMaxParallel: SetServerMaxParallelResult }>(M_SET_SERVER_MAX_PARALLEL, { server, maxParallel })).setServerMaxParallel;
+}
+
+export type NamedAgentKind = "claude" | "codex";
+export type NamedAgentLogin = "OK" | "NONE" | "UNKNOWN" | "IN_PROGRESS";
+export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; path: string | null; version: string | null; versionReason?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number };
+export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null };
+
+/** Named agents, defaults included (`namedAgents`). Throws a validation error from a center without it (see `isSchemaRejection`). */
+export async function namedAgentList(): Promise<NamedAgent[]> {
+  return (await graphql.request<{ namedAgents: NamedAgent[] }>(Q_NAMED_AGENTS)).namedAgents;
+}
+/** Create a named agent; the center checks the path (rejects with the reason). */
+export async function namedAgentCreate(name: string, kind: NamedAgentKind, path?: string | null): Promise<NamedAgent> {
+  return (await graphql.request<{ createNamedAgent: NamedAgent }>(M_CREATE_NAMED_AGENT, { name, kind, path: path ?? null })).createNamedAgent;
+}
+/** Rename / change the path (`clearPath` returns to the default lookup). */
+export async function namedAgentUpdate(id: string, patch: { name?: string; path?: string; clearPath?: boolean }): Promise<NamedAgent> {
+  return (await graphql.request<{ updateNamedAgent: NamedAgent }>(M_UPDATE_NAMED_AGENT, { id, name: patch.name ?? null, path: patch.path ?? null, clearPath: patch.clearPath ?? null })).updateNamedAgent;
+}
+/** Remove a named agent (the center refuses a default one and one in use). */
+export async function namedAgentDelete(id: string): Promise<boolean> {
+  return (await graphql.request<{ deleteNamedAgent: boolean }>(M_DELETE_NAMED_AGENT, { id })).deleteNamedAgent;
+}
+/** Check an executable before saving (version or the reason). */
+export async function agentExecutableCheck(kind: NamedAgentKind, path: string): Promise<AgentExecutableCheck> {
+  return (await graphql.request<{ checkAgentExecutable: AgentExecutableCheck }>(M_CHECK_AGENT_EXECUTABLE, { kind, path })).checkAgentExecutable;
+}
+
+/** The answer of setSessionAgent (the session after the switch). */
+export interface SessionAgentSwitch {
+  name: string;
+  agent: string;
+  agentId: string;
+  agentName: string;
+  model: string | null;
+  state: string;
+  sleeping: boolean;
+}
+/**
+ * Switch a session's agent. `acknowledgeNewConversation` only when the user confirmed a kind change (the conversation starts anew).
+ * Throws the center's reason when refused; a validation error from a center without it (see `isSchemaRejection`).
+ */
+export async function sessionAgentSet(name: string, agentId: string, acknowledgeNewConversation = false): Promise<SessionAgentSwitch> {
+  return (await graphql.request<{ setSessionAgent: SessionAgentSwitch }>(M_SET_SESSION_AGENT, { name, agentId, acknowledgeNewConversation: acknowledgeNewConversation ? true : null })).setSessionAgent;
 }

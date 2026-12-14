@@ -67,6 +67,19 @@ test("refusal: the desktop's approval and server operations pass; update, deleti
   }
 });
 
+test("refusal: the named-agent operations pass from the web (same as the desktop)", () => {
+  for (const f of [
+    'createNamedAgent(name: "w", kind: "claude", path: "/opt/c/claude") { id }',
+    'updateNamedAgent(id: "a-1", name: "w2") { id }',
+    'deleteNamedAgent(id: "a-1")',
+    'checkAgentExecutable(kind: "claude", path: "/opt/c/claude") { ok }',
+    'setSessionAgent(name: "a", agentId: "a-1", acknowledgeNewConversation: true) { name agentId }',
+  ]) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`)), undefined, f);
+  }
+  assert.equal(graphqlRefusal(body("query { namedAgents { id name } }")), undefined);
+});
+
 test("refusal: a center-only key in settings is 403 — inline, by variable, null too, behind an alias", () => {
   const bad = [
     body('mutation { updateCenterSettings(settings: { memory: { type: "http" } }) { instructions } }'),

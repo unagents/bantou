@@ -192,6 +192,12 @@ export class MockBantou {
   centerAgents: Record<string, unknown>[] = [
     { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } },
   ];
+  /** W41: named agents (`namedAgents`); null (the default, so the older specs keep their screen) = an older center (no such query). */
+  namedAgents: Record<string, unknown>[] | null = null;
+  /** W41: each named-agent mutation and its variables. */
+  namedAgentOps: { op: string; vars: Record<string, unknown> }[] = [];
+  /** W41: the `agentId` of each createSession (undefined: not sent). */
+  createAgentIds: unknown[] = [];
   /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
   createRequests: { agent: unknown; documentHasAgent: boolean }[] = [];
   /** W33: what each `setSessionModel` carried. */
@@ -204,6 +210,10 @@ export class MockBantou {
   centerCommonModel: string | null = null;
   /** W38: an older center (before W32): its Session has no `model` / `effectiveModel`, so a session document asking for them fails validation. */
   centerWithoutModel = false;
+  /** W44: what each `setSessionAgent` carried. */
+  setAgentRequests: { name: unknown; agentId: unknown; acknowledgeNewConversation: unknown }[] = [];
+  /** W44: when set, `setSessionAgent` fails with this message (the center's refusal). */
+  setAgentError: string | null = null;
   /** Session documents the mock was sent (operation name, and whether it asked for `inputLocked`), validation failures included. */
   sessionDocs: { op: string; withLock: boolean }[] = [];
   /** Inputs the mock center refused because the session's input is held. */
@@ -278,6 +288,8 @@ export class MockBantou {
       ...(e.capabilities !== undefined ? { capabilities: e.capabilities as Session["capabilities"] } : {}),
       model: (e.model as string | null | undefined) ?? null,
       effectiveModel: (e.model as string | null | undefined) ?? ((e.agent ?? "claude") === "claude" ? this.centerCommonModel : null),
+      // W44: the named agent of the session (absent = a center without named agents)
+      ...(e.agentId !== undefined ? { agentId: e.agentId as string, agentName: e.agentName as string } : {}),
     };
   }
 
@@ -540,6 +552,37 @@ export class MockBantou {
   }
 
   /** A `Session` as the GraphQL schema answers it: the enum value cannot hold a `-` (`needs-input` → `needs_input`). */
+  /** W41: the named-agent mutations, as the center answers them (a duplicate name, a path not found, an agent in use). */
+  private namedAgentOp(op: string, v: Record<string, unknown>): unknown {
+    this.namedAgentOps.push({ op, vars: structuredClone(v) });
+    const list = this.namedAgents ?? [];
+    const fail = (m: string) => {
+      throw new MockGqlError(m, "OPERATION_FAILED");
+    };
+    if (op === "CheckAgentExecutable") {
+      const ok = !String(v.path).includes("missing");
+      return { checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない" } };
+    }
+    if (op === "CreateNamedAgent") {
+      if (list.some((a) => a.name === v.name)) fail(`名前が重複しています: ${v.name}`);
+      if (String(v.path ?? "").includes("missing")) fail("path の検査に失敗: 実行 file が見つからない");
+      const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+      list.push(a);
+      return { createNamedAgent: structuredClone(a) };
+    }
+    const a = list.find((x) => x.id === v.id);
+    if (!a) return fail("agent が無い");
+    if (op === "DeleteNamedAgent") {
+      if ((a.sessions as string[]).length) fail(`使っている session が在る: ${(a.sessions as string[]).join(", ")}`);
+      list.splice(list.indexOf(a), 1);
+      return { deleteNamedAgent: true };
+    }
+    if (v.name) a.name = v.name;
+    if (v.clearPath) a.path = null;
+    else if (v.path) a.path = v.path;
+    return { updateNamedAgent: structuredClone(a) };
+  }
+
   private gqlSession(s: unknown): unknown {
     const x = structuredClone(s) as Record<string, unknown>;
     if (x.activity === "needs-input") x.activity = "needs_input";
@@ -665,10 +708,19 @@ export class MockBantou {
       case "Agents":
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         return { agents: structuredClone(this.centerAgents) };
+      case "NamedAgents":
+        if (!this.namedAgents) throw new MockGqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        return { namedAgents: structuredClone(this.namedAgents) };
+      case "CreateNamedAgent":
+      case "UpdateNamedAgent":
+      case "DeleteNamedAgent":
+      case "CheckAgentExecutable":
+        return this.namedAgentOp(op, v);
       case "CreateSession":
         this.createRequests.push({ agent: v.agent, documentHasAgent: "agent" in v });
+        this.createAgentIds.push(v.agentId);
         if (this.centerWithoutAgents && "agent" in v) throw new MockGqlError('Unknown argument "agent" on field "Mutation.createSession".', "GRAPHQL_VALIDATION_FAILED");
-        return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null, ...(v.agent ? { agent: v.agent } : {}) })) };
+        return { createSession: this.gqlSession(await this.invoke("create_session", { name: v.name, path: v.path ?? null, settings: v.settings ?? null, ...(v.agent ? { agent: v.agent } : {}), ...(v.agentId ? { agent: (this.namedAgents ?? []).find((a) => a.id === v.agentId)?.kind ?? "claude" } : {}) })) };
       case "UpdateSession":
         return { updateSession: this.gqlSession(await this.invoke("session_update", { name, newName: v.newName ?? null, path: v.path ?? null, moveDir: v.move ?? null })) };
       case "SleepSessionAck":
@@ -707,6 +759,20 @@ export class MockBantou {
         const reason = refused ?? (asked && e.activity === "working" && v.interrupt !== true ? "作業中。中断して反映するには確認が要る" : null);
         const effectiveModel = m ?? ((e.agent ?? "claude") === "claude" ? this.centerCommonModel : null);
         return { setSessionModel: { name, model: e.model, effectiveModel, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } };
+      }
+      case "SetSessionAgent": {
+        this.setAgentRequests.push({ name: v.name, agentId: v.agentId, acknowledgeNewConversation: v.acknowledgeNewConversation });
+        if (!this.namedAgents) throw new MockGqlError('Cannot query field "setSessionAgent" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
+        if (this.setAgentError) throw new MockGqlError(this.setAgentError, "OPERATION_FAILED");
+        const e = this.centerSessions.find((x) => x.name === name) as (Session & Record<string, unknown>) | undefined;
+        const a = this.namedAgents.find((x) => x.id === v.agentId);
+        if (!e || !a) throw new MockGqlError(`no such session / agent: ${name} ${String(v.agentId)}`, "OPERATION_FAILED");
+        if (a.kind !== (e.agent ?? "claude") && v.acknowledgeNewConversation !== true) throw new MockGqlError("会話は新しく始まる。確認が要る", "OPERATION_FAILED");
+        if (a.kind !== (e.agent ?? "claude")) e.model = null;
+        e.agent = a.kind as string;
+        e.agentId = a.id as string;
+        e.agentName = a.name as string;
+        return { setSessionAgent: { name, agent: e.agent, agentId: e.agentId, agentName: e.agentName, model: e.model ?? null, state: e.state, sleeping: e.sleeping ?? false } };
       }
       case "RestartSession": {
         await this.centerTool("rc_stop", { project: name });

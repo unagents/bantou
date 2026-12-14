@@ -16,7 +16,7 @@ export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name 
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}${f.agentId ? " agentId agentName" : ""}`;
 
 export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
@@ -44,6 +44,9 @@ export const Q_RC_STATUS = "query RcStatus { rcStatus { project path state pid s
 /** `withAgent`: the request names an agent (`agent: String`); a center older than the agents does not know the argument, so it is left out for claude. */
 export const mCreateSession = (f?: SessionFieldSet, withAgent = false) =>
   `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput${withAgent ? ", $agent: String" : ""}) { createSession(name: $name, path: $path, settings: $settings${withAgent ? ", agent: $agent" : ""}) { ${sessionFields(f)} } }`;
+/** createSession with a named agent (`agentId`; a center with `namedAgents` only). */
+export const mCreateSessionWithAgentId = (f?: SessionFieldSet) =>
+  `mutation CreateSession($name: String!, $path: String, $settings: ProjectSettingsInput, $agentId: String) { createSession(name: $name, path: $path, settings: $settings, agentId: $agentId) { ${sessionFields(f)} } }`;
 export const mUpdateSession = (f?: SessionFieldSet) => `mutation UpdateSession($name: String!, $newName: String, $path: String, $move: Boolean) { updateSession(name: $name, newName: $newName, path: $path, move: $move) { ${sessionFields(f)} } }`;
 /** Only used with the user's acknowledgement: a center before this argument rejects the document, so the plain one above stays for the normal sleep. */
 export const M_SLEEP_SESSION_ACK = "mutation SleepSessionAck($name: String!, $ack: Boolean) { sleepSession(name: $name, acknowledgeUnknownBackground: $ack) { name state accepted sleeping pending } }";
@@ -139,3 +142,13 @@ export const M_START_CENTER_UPDATE = "mutation StartCenterUpdate($version: Strin
 const MAX_PARALLEL_FIELDS = "maxParallel { setting default effective }";
 export const Q_SERVER_MAX_PARALLEL = `query ServerMaxParallel { serverMaxParallel { brokerError servers { name connected supported version ${MAX_PARALLEL_FIELDS} } } }`;
 export const M_SET_SERVER_MAX_PARALLEL = `mutation SetServerMaxParallel($server: String!, $maxParallel: Int) { setServerMaxParallel(server: $server, maxParallel: $maxParallel) { server ok error ${MAX_PARALLEL_FIELDS} } }`;
+
+/** Named agents (docs/design/named-agents.md 5.1). Not used by any screen yet. */
+const NAMED_AGENT_FIELDS = "id name kind isDefault path version versionReason login sessions sessionCount";
+export const Q_NAMED_AGENTS = `query NamedAgents { namedAgents { ${NAMED_AGENT_FIELDS} } }`;
+export const M_CREATE_NAMED_AGENT = `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { ${NAMED_AGENT_FIELDS} } }`;
+export const M_UPDATE_NAMED_AGENT = `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { ${NAMED_AGENT_FIELDS} } }`;
+export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { deleteNamedAgent(id: $id) }`;
+/** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
+export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;
+export const M_CHECK_AGENT_EXECUTABLE = `mutation CheckAgentExecutable($kind: String!, $path: String!) { checkAgentExecutable(kind: $kind, path: $path) { ok kind resolvedPath version reason } }`;

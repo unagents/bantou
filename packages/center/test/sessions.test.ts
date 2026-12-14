@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { createNamedAgentStore } from "../src/named-agents.js";
 import { createMemoryFile } from "../src/memory-settings.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
 import { centerSettingsPatchSchema, type ProjectSettings } from "../src/project-settings.js";
@@ -1227,4 +1228,224 @@ test("codex の session の mcpServers / memory も設定 file から読み、�
   await mgr.updateSettings("cx", { instructions: "i" });
   const saved = JSON.parse(await readFile(join(dir, "agent-sessions.json"), "utf8"));
   assert.deepEqual(saved[0].settings, { mcpServers: mcp, memory: MEM_A, instructions: "i" });
+});
+
+// ---- 名前つきの agent（W37）----
+const namedInfo = (id: string) =>
+  id === "a-work" ? { kind: "claude", name: "work-claude", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null;
+
+test("create: agentId 無し（古い画面）は今と同じ記録・同じ add。Session.agentId/agentName は種類", async () => {
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => ({ executable: "/x", env: { CLAUDE_CONFIG_DIR: "/h" } }) });
+  const r = await mgr.create({ name: "pm1" });
+  assert.equal(r.agentId, "claude");
+  assert.equal(r.agentName, "claude");
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.deepEqual(Object.keys(saved[0]).sort(), ["createdAt", "name", "path", "permissionMode"]);
+  assert.equal((opts.add.pm1 as { named?: unknown }).named, undefined);
+});
+
+test("create: 既定の agent の id は記録に書かない（agentId 無しと同じ）", async () => {
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => ({ executable: "/x" }) });
+  await mgr.create({ name: "pm1", agentId: "claude" });
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.equal(saved[0].agentId, undefined);
+  assert.equal((opts.add.pm1 as { named?: unknown }).named, undefined);
+});
+
+test("create: 名前つきの agent は記録に agentId を書き、起動の差分を add に渡す。名前が Session に出る", async () => {
+  const launch = { executable: "/opt/named/claude", env: { CLAUDE_CONFIG_DIR: "/state/agent-homes/a-work" } };
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: (id) => (id === "a-work" ? launch : undefined) });
+  const r = await mgr.create({ name: "pm1", agentId: "a-work" });
+  assert.equal(r.agent, "claude");
+  assert.equal(r.agentId, "a-work");
+  assert.equal(r.agentName, "work-claude");
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.equal(saved[0].agentId, "a-work");
+  assert.equal(saved[0].agent, undefined);
+  assert.deepEqual((opts.add.pm1 as { named?: unknown }).named, launch);
+  assert.deepEqual(mgr.sessionsUsingAgent("a-work"), ["pm1"]);
+  assert.deepEqual(mgr.sessionsUsingAgent("a-other"), []);
+});
+
+test("create: 無い agentId・種類の食い違いは断る（記録も dir も作らない）", async () => {
+  const { mgr } = setup({ namedAgentInfo: namedInfo });
+  await assert.rejects(mgr.create({ name: "pm1", agentId: "a-none" }), /a-none」が無い/);
+  await assert.rejects(mgr.create({ name: "pm2", agentId: "a-work", agent: "codex" }), /種類が食い違う/);
+  await assert.rejects(stat(join(dir, "ws", "pm1")));
+  assert.deepEqual(mgr.sessionsUsingAgent("a-work"), []);
+});
+
+test("古い記録（agentId 無し）と、名前つきの記録を読む: agentId・agentName と使う session", async () => {
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([rec("old"), { ...rec("nm"), agentId: "a-work" }, { ...rec("gone"), agentId: "a-gone" }]));
+  const named: string[] = [];
+  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: (id) => { named.push(id); return id === "a-work" ? { executable: "/n" } : undefined; } });
+  await mgr.restore();
+  const by = Object.fromEntries(mgr.list().map((s) => [s.name, s]));
+  assert.equal(by.old.agentId, "claude");
+  assert.equal(by.nm.agentId, "a-work");
+  assert.equal(by.nm.agentName, "work-claude");
+  assert.equal(by.gone.agentName, "a-gone");
+  assert.deepEqual(mgr.sessionsUsingAgent("a-work"), ["nm"]);
+  assert.equal((opts.add.old as { named?: unknown }).named, undefined);
+  assert.deepEqual((opts.add.nm as { named?: unknown }).named, { executable: "/n" });
+});
+
+test("store とつないだ形: 使う session が在る agent の削除は断られ、session を外すと外せる。一覧の sessions。起動に path と 0700 の置き場が渡る", async () => {
+  let mgrRef: ReturnType<typeof createSessionManager> | undefined;
+  const stateDir = join(dir, "state");
+  const store = createNamedAgentStore({ dir: stateDir, newId: () => "a-w1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "2.1.0" }), sessionsUsing: (id) => mgrRef?.sessionsUsingAgent(id) ?? [] });
+  const a = await store.create({ name: "work-claude", kind: "claude", path: "/opt/named/claude" });
+  const { mgr, opts } = setup({ namedAgentInfo: (id) => store.getSync(id), namedLaunch: (id) => store.launchFor(id) ?? undefined });
+  mgrRef = mgr;
+  await mgr.create({ name: "pm1", agentId: a.id });
+  const home = join(stateDir, "agent-homes", "a-w1");
+  assert.deepEqual((opts.add.pm1 as { named?: unknown }).named, { kind: "claude", executable: "/opt/named/claude", env: { CLAUDE_CONFIG_DIR: home } });
+  assert.equal((await stat(home)).mode & 0o777, 0o700);
+  assert.deepEqual(mgr.sessionsUsingAgent("a-w1"), ["pm1"]);
+  await assert.rejects(store.remove("a-w1"), /pm1/);
+  await mgr.delete("pm1");
+  assert.equal(await store.remove("a-w1"), true);
+});
+
+// ---- agent の入れ替え（setAgent = setSessionAgent。W44）----
+const swInfo = (id: string) =>
+  id === "a-work" ? { kind: "claude", name: "work-claude", isDefault: false } : id === "a-work2" ? { kind: "claude", name: "work2", isDefault: false } : id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null;
+const swLaunch = (id: string) => (id === "a-work" ? { executable: "/opt/w/claude", env: { CLAUDE_CONFIG_DIR: "/state/a-work" } } : id === "a-work2" ? { executable: "/opt/w2/claude", env: { CLAUDE_CONFIG_DIR: "/state/a-work2" } } : undefined);
+const ok = (): string | null => null;
+const readSaved = async (f = "sessions.json"): Promise<SavedSession[]> => (existsSync(join(dir, f)) ? (JSON.parse(await readFile(join(dir, f), "utf8")) as SavedSession[]) : []);
+/** codex を使える形にする（偽の codex を PATH に置いて restore で調べる）。 */
+const withCodex = async <T>(fn: () => Promise<T>): Promise<T> => {
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(join(dir, "bin", "codex"), '#!/bin/sh\necho "codex-cli 0.200.0"\n', { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${join(dir, "bin")}:${oldPath}`;
+  try {
+    return await fn();
+  } finally {
+    process.env.PATH = oldPath;
+  }
+};
+
+test("setAgent: 動いている session で refusal が理由を返すと、何も変えずに断る（記録・登録・起動）", async () => {
+  const { mgr, calls } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
+  await mgr.create({ name: "pm1" });
+  const before = await readSaved();
+  const n = calls.length;
+  for (const why of ["作業中は入れ替えられない", "利用者の入力待ち（needs-input）の間はリセッションしない", "リセッション・スリープの途中"]) {
+    await assert.rejects(mgr.setAgent("pm1", "a-work", { refusal: () => why }), new RegExp(why.replace(/[()（）]/g, ".")));
+  }
+  assert.deepEqual(await readSaved(), before);
+  assert.equal(calls.length, n);
+  assert.equal(mgr.list().find((s) => s.name === "pm1")?.agentId, "claude");
+});
+
+test("setAgent: 同じ種類の別 agent。動いている session は止めて resume で起こし直し、実行 file・env が替わる。会話の id・model は保つ", async () => {
+  const { mgr, calls, opts } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
+  await mgr.create({ name: "pm1", agentId: "a-work" });
+  await mgr.setModel("pm1", "opus");
+  // 記録に会話の id を持たせる
+  const recs = await readSaved();
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...recs[0], conversationId: "conv-1" }]));
+  const { mgr: m2, calls: c2, opts: o2 } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
+  await m2.restore();
+  c2.length = 0;
+  const seenRefusal: string[] = [];
+  const r = await m2.setAgent("pm1", "a-work2", { refusal: (n) => { seenRefusal.push(n); return null; } });
+  assert.deepEqual(seenRefusal, ["pm1"]);
+  assert.equal(r.restarted, true);
+  assert.equal(r.info.agentId, "a-work2");
+  assert.equal(r.info.agentName, "work2");
+  assert.equal(r.info.model, "opus");
+  assert.deepEqual(c2, ["remove:pm1", "add:pm1:auto:wrapper", "start:pm1:resume"]);
+  assert.deepEqual((o2.add.pm1 as { named?: unknown }).named, swLaunch("a-work2"));
+  assert.deepEqual(o2.start.pm1, { resume: true, conversationId: "conv-1" });
+  const saved = await readSaved();
+  assert.equal(saved[0].agentId, "a-work2");
+  assert.equal(saved[0].conversationId, "conv-1");
+  assert.deepEqual(saved[0].agentConfig, { model: "opus" });
+  // 既定の agent へ戻すと agentId を消す
+  const back = await m2.setAgent("pm1", "claude", { refusal: ok });
+  assert.equal(back.info.agentId, "claude");
+  assert.equal((await readSaved())[0].agentId, undefined);
+  assert.equal((o2.add.pm1 as { named?: unknown }).named, undefined);
+  void calls; void opts; void mgr;
+});
+
+test("setAgent: 今と同じ agent は何もしない。無い session・無い agentId は断る", async () => {
+  const { mgr, calls } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
+  await mgr.create({ name: "pm1", agentId: "a-work" });
+  const n = calls.length;
+  const r = await mgr.setAgent("pm1", "a-work", { refusal: () => "呼ばれない" });
+  assert.equal(r.changed, false);
+  assert.equal(r.restarted, false);
+  assert.equal(calls.length, n);
+  await assert.rejects(mgr.setAgent("nope", "a-work", { refusal: ok }), /未定義の session/);
+  await assert.rejects(mgr.setAgent("pm1", "a-none", { refusal: ok }), /a-none」が無い/);
+});
+
+test("setAgent: 眠っている session は起こさず記録だけ替える（引継ぎの参照は保つ）。止まっている session も起こさない", async () => {
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("sl"), sleeping: true, sleepHandoff: { id: "h1", stored: "file" }, conversationId: "c-s" }, rec("st")]));
+  const { mgr, calls, opts } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
+  await mgr.restore();
+  calls.length = 0;
+  const r = await mgr.setAgent("sl", "a-work", { refusal: () => "呼ばれない" });
+  assert.equal(r.restarted, false);
+  assert.equal(r.info.sleeping, true);
+  assert.ok(!calls.some((c) => c.startsWith("start:")));
+  assert.deepEqual((opts.add.sl as { named?: unknown }).named, swLaunch("a-work"));
+  const s = (await readSaved()).find((x) => x.name === "sl")!;
+  assert.equal(s.agentId, "a-work");
+  assert.deepEqual(s.sleepHandoff, { id: "h1", stored: "file" });
+  assert.equal(s.conversationId, "c-s");
+  assert.equal(s.sleeping, true);
+});
+
+test("setAgent: 種類が替わる時は確認が要る。動いている session は断る。眠っている session は記録を移し、会話の id と model を消す", async () => {
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("sl"), sleeping: true, sleepHandoff: { id: "h1", stored: "file" }, conversationId: "c-s", agentConfig: { model: "opus" } }, rec("run")]));
+  // codex の記録が在る時だけ restore が codex を確かめる
+  await writeFile(join(dir, "agent-sessions.json"), JSON.stringify([{ ...rec("cx"), agent: "codex", sleeping: true }]));
+  const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
+  const sleeps: [string, boolean][] = [];
+  const { mgr, calls } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch, agentStore, onSleepChange: (n, v) => { sleeps.push([n, v]); } });
+  await withCodex(() => mgr.restore());
+  // 確認無し
+  await assert.rejects(mgr.setAgent("sl", "a-cx", { refusal: ok }), /会話は新しく始まる。確認が要る/);
+  // 動いている session の種類の入れ替えは断る（確認つきでも）
+  const before = await readSaved();
+  await assert.rejects(mgr.setAgent("run", "a-cx", { acknowledgeNewConversation: true, refusal: ok }), /先にスリープさせてから/);
+  assert.deepEqual(await readSaved(), before);
+  calls.length = 0;
+  sleeps.length = 0;
+  const r = await mgr.setAgent("sl", "a-cx", { acknowledgeNewConversation: true, refusal: ok });
+  assert.equal(r.info.agent, "codex");
+  assert.equal(r.info.agentId, "a-cx");
+  assert.equal(r.info.model, null);
+  assert.ok(!calls.some((c) => c.startsWith("start:")));
+  assert.deepEqual(sleeps, [["sl", true]]);
+  assert.equal((await readSaved()).find((x) => x.name === "sl"), undefined);
+  const moved = (await readSaved("agent-sessions.json")).find((x) => x.name === "sl")!;
+  assert.equal(moved.agent, "codex");
+  assert.equal(moved.agentId, "a-cx");
+  assert.equal(moved.conversationId, undefined);
+  assert.equal(moved.agentConfig, undefined);
+  assert.deepEqual(moved.sleepHandoff, { id: "h1", stored: "file" });
+  // codex の既定へ戻す → claude の既定へ戻す（sessions.json へ戻る）
+  await mgr.setAgent("sl", "claude", { acknowledgeNewConversation: true, refusal: ok });
+  const back = (await readSaved()).find((x) => x.name === "sl")!;
+  assert.equal(back.agent, undefined);
+  assert.equal(back.agentId, undefined);
+  assert.equal((await readSaved("agent-sessions.json")).find((x) => x.name === "sl"), undefined);
+});
+
+test("setAgent: 保存に失敗したら記録を元に戻す（起動の登録も替えない）", async () => {
+  const { mgr, store, calls } = setup({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
+  await mgr.create({ name: "pm1", start: false });
+  const n = calls.length;
+  const orig = store.save.bind(store);
+  store.save = async () => { throw new Error("disk full"); };
+  await assert.rejects(mgr.setAgent("pm1", "a-work", { refusal: ok }), /状態ファイルに保存できない/);
+  store.save = orig;
+  assert.equal(mgr.list().find((s) => s.name === "pm1")?.agentId, "claude");
+  assert.equal(calls.length, n);
+  assert.equal((await readSaved())[0].agentId, undefined);
 });

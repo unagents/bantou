@@ -1,4 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
+import type { NamedLaunch } from "./remote-control.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
@@ -45,6 +46,8 @@ export interface SavedSession {
    * （前の版の center は sessions.json の全件を claude として起こすので、claude 以外をそこに置くと前の版に戻した時に誤って起こされる）。
    */
   agent?: string;
+  /** 名前つきの agent の id（docs/design/named-agents.md 3 章）。無い = 種類の既定の agent（古い記録はそのまま読む）。 */
+  agentId?: string;
   /** エージェントごとの設定（中身は部品が決める。本体は解釈しない）。 */
   agentConfig?: Record<string, unknown>;
   /** 会話の id（部品が知らせた物。無ければ「その dir の直近」）。 */
@@ -103,6 +106,10 @@ export interface SessionInfo {
   loginError: string | null;
   /** エージェントの種類（claude など）。 */
   agent: string;
+  /** 名前つきの agent の id（記録に agentId が無い = 種類の既定の agent の id = 種類）。 */
+  agentId: string;
+  /** 名前つきの agent の名前（引けない時は id）。 */
+  agentName: string;
   /** session ごとに選んだ model（agentConfig.model）。null = 既定（claude は center 共通の remoteControl.model、無ければ部品の既定）。 */
   model: string | null;
   /** 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定。W38）。 */
@@ -138,7 +145,7 @@ export interface SessionManager {
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -190,6 +197,14 @@ export interface SessionManager {
   /** 部品が会話の id を知らせた（conversation event）。記録に残し、center の再起動で同じ会話の続きを指せるようにする。新しい会話の起動で古い id は捨てる。 */
   noteConversation(name: string, conversationId: string): Promise<void>;
   list(): SessionInfo[];
+  /** この名前つきの agent を使う session の名前（sessions.json・agent-sessions.json の両方の記録から）。 */
+  sessionsUsingAgent(agentId: string): string[];
+  /**
+   * session の agent を入れ替える（docs/design/named-agents.md 6 章。setSessionAgent）。serial の中で行う。
+   * refusal = 動いている session を止めてよいかの判定（resession.switchRefusal。理由 = 断る）。断る時は何も変えずに投げる。
+   * restarted = 動いていた session を止めて resume で起こし直したか。
+   */
+  setAgent(name: string, agentId: string, o: { acknowledgeNewConversation?: boolean; refusal: (name: string) => string | null }): Promise<{ info: SessionInfo; restarted: boolean; changed: boolean }>;
 }
 
 /** session ごとの model の名前の上限（W38 L2）。 */
@@ -204,6 +219,10 @@ export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null;
  */
 export function createSessionManager(opts: {
   config: Config;
+  /** 名前つきの agent の起動の差分（agentId から）。無い・既定の agent は undefined = 今と同じ起動。 */
+  namedLaunch?: (agentId: string) => NamedLaunch | undefined;
+  /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
+  namedAgentInfo?: (agentId: string) => { kind: string; name: string; isDefault: boolean } | null;
   supervisor: RemoteControlSupervisor;
   store: JsonListStore<SavedSession>;
   /** claude 以外の session の保存先（agent-sessions.json）。省略時は読まない。この版の center が使えないエージェントの記録は起こさず、書き換えもしない。 */
@@ -408,6 +427,14 @@ export function createSessionManager(opts: {
     if (issues.length) throw new Error(`設定が不正: ${issues.join(" / ")}`);
   };
 
+  /** 記録の agentId と、画面に出す名前。agentId の無い記録は種類の既定の agent（id = 名前 = 種類）。 */
+  const agentIdent = (r: SavedSession | undefined): { agentId: string; agentName: string } => {
+    if (!r?.agentId) {
+      const k = agentOf(r?.agent);
+      return { agentId: k, agentName: k };
+    }
+    return { agentId: r.agentId, agentName: opts.namedAgentInfo?.(r.agentId)?.name ?? r.agentId };
+  };
   const info = (s: RcStatus): SessionInfo => ({
     name: s.project,
     path: s.path,
@@ -429,6 +456,7 @@ export function createSessionManager(opts: {
     loginUrl: s.loginUrl,
     loginError: s.loginError,
     agent: agentOf(saved.get(s.project)?.agent),
+    ...agentIdent(saved.get(s.project)),
     model: modelOf(saved.get(s.project)),
     effectiveModel: supervisor.effectiveModel?.(s.project) ?? modelOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
@@ -457,6 +485,7 @@ export function createSessionManager(opts: {
     loginUrl: null,
     loginError: null,
     agent: agentOf(r.agent),
+    ...agentIdent(r),
     model: modelOf(r),
     effectiveModel: modelOf(r),
     capabilities: null,
@@ -476,7 +505,12 @@ export function createSessionManager(opts: {
   };
 
   /** supervisor.add に渡す物を 1 か所で組む（agent・agentConfig・instructions 等。項目が増えてもここだけ直す）。 */
-  const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings) });
+  const namedOpt = (s: SavedSession): { named?: NamedLaunch } => {
+    if (!s.agentId || !opts.namedLaunch) return {};
+    const n = opts.namedLaunch(s.agentId);
+    return n ? { named: n } : {};
+  };
+  const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings), ...namedOpt(s) });
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
   const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
 
@@ -959,7 +993,17 @@ export function createSessionManager(opts: {
       serial(async () => {
         const { name } = input;
         if (!SESSION_NAME.test(name)) throw new Error("name は英数字と _ - のみ");
-        const agent = agentOf(input.agent);
+        let agentId: string | undefined;
+        let kind = input.agent;
+        if (input.agentId !== undefined) {
+          const na = opts.namedAgentInfo?.(input.agentId) ?? null;
+          if (!na) throw new Error(`agent「${input.agentId}」が無い`);
+          if (input.agent !== undefined && agentOf(input.agent) !== agentOf(na.kind)) throw new Error(`agent の種類が食い違う: 指定 ${input.agent}、agent「${na.name}」は ${na.kind}`);
+          kind = na.kind;
+          // 既定の agent は記録に書かない（今の記録と同じ形を保つ）
+          if (!na.isDefault) agentId = input.agentId;
+        }
+        const agent = agentOf(kind);
         if (!isDefaultAgent(agent)) await probeAgents();
         const av = agentAvailability(agent);
         if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
@@ -993,6 +1037,7 @@ export function createSessionManager(opts: {
           path,
           permissionMode: input.permissionMode ?? "auto",
           ...(!isDefaultAgent(agent) ? { agent } : {}),
+          ...(agentId ? { agentId } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
           createdAt: new Date().toISOString(),
         };
@@ -1572,6 +1617,105 @@ export function createSessionManager(opts: {
         rec.conversationId = conversationId;
         await persist(false);
       }),
+    setAgent: (name, agentId, o) =>
+      serial(async () => {
+        const rec = savedOrThrow(name);
+        const na = opts.namedAgentInfo?.(agentId) ?? null;
+        if (!na) throw new Error(`agent「${agentId}」が無い`);
+        const curId = rec.agentId ?? agentOf(rec.agent);
+        const cur = (): SessionInfo => {
+          const st = supervisor.list().find((p) => p.project === name);
+          return st ? info(st) : foreignInfo(rec);
+        };
+        if (curId === agentId) return { info: cur(), restarted: false, changed: false };
+        const fromKind = agentOf(rec.agent);
+        const toKind = na.kind;
+        const avail = agentAvailability(agentOf(toKind));
+        if (!avail.available) throw new Error(avail.reason ?? `この center では使えない agent の種類: ${toKind}`);
+        const kindChange = toKind !== fromKind;
+        if (rec.waking === true) throw new Error("起こしている途中なので入れ替えられない（起き終わってから）");
+        const state = supervisor.status(name).state;
+        const running = rec.sleeping !== true && state !== "stopped" && state !== "error";
+        if (kindChange && o.acknowledgeNewConversation !== true) throw new Error(`${fromKind} から ${toKind} に替えると会話は新しく始まる。確認が要る（acknowledgeNewConversation）`);
+        if (running) {
+          if (kindChange) throw new Error("動いている session の種類は替えられない。先にスリープさせてから替える");
+          const why = o.refusal(name);
+          if (why) throw new Error(why);
+        }
+        const prev: SavedSession = { ...rec };
+        const next: SavedSession = { ...rec };
+        if (na.isDefault) delete next.agentId;
+        else next.agentId = agentId;
+        if (kindChange) {
+          if (isDefaultAgent(toKind)) delete next.agent;
+          else next.agent = toKind;
+          delete next.conversationId;
+          if (next.agentConfig) {
+            const cfg = { ...next.agentConfig };
+            delete cfg.model;
+            if (Object.keys(cfg).length) next.agentConfig = cfg;
+            else delete next.agentConfig;
+          }
+        }
+        // 動いている session は今の会話の id を控えて resume する（会話は続く）
+        const liveConversationId = running ? await awaitConversationId(name, rec.agent) : undefined;
+        if (liveConversationId) next.conversationId = liveConversationId;
+        replaceSaved(name, next);
+        try {
+          await persist();
+        } catch (e) {
+          replaceSaved(name, prev);
+          throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+        }
+        const label = `${opts.namedAgentInfo?.(curId)?.name ?? curId} -> ${na.name}`;
+        if (!running) {
+          // 眠っている・止まっている session は記録と起動の登録だけ替える（起こさない）。引継ぎの参照・未読は記録・身代わりに残る
+          await supervisor.remove(name).catch((e) => log(`入れ替えの登録外しに失敗（続行）: ${name} ${(e as Error).message}`));
+          supervisor.add(toProject(next), addOpts(next));
+          // 身代わりは種類に従う（眠っていれば置き直し、止まっている session は外す。codex の常駐の身代わりは updated の知らせで置かれる）
+          if (kindChange) await notifySleep(name, rec.sleeping === true);
+          opts.events?.publish({ reason: "updated", name });
+          log(`session の agent を入れ替えた（起こさない）: ${name} ${label}`);
+          return { info: cur(), restarted: false, changed: true };
+        }
+        // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
+        stopping(name, true);
+        const taken = await takeUnreadOf(name, name);
+        try {
+          await supervisor.remove(name);
+        } catch (e) {
+          opts.undoTaken?.(name, taken);
+          stopping(name, false);
+          replaceSaved(name, prev);
+          await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+          throw new Error(`session を止められない（入れ替えない）: ${(e as Error).message}`);
+        }
+        void opts.deliverKept?.(name, taken);
+        // 止めた claude の登録が broker から消えてから起こす（上限つき。restartFresh と同じ）。待つ間に古い登録が受けた物も引き取る
+        const late: unknown[] = [];
+        await waitPeerGone(name, { to: name, taken: late });
+        if (late.length > 0) void opts.deliverKept?.(name, late);
+        supervisor.add(toProject(next), addOpts(next));
+        let st: RcStatus;
+        try {
+          st = await supervisor.start(name, resumeOpts(next));
+        } catch (e) {
+          log(`入れ替えた agent で起動できない。元の agent で起こし直す: ${name} ${(e as Error).message}`);
+          replaceSaved(name, prev);
+          await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+          await supervisor.remove(name).catch(() => {});
+          supervisor.add(toProject(prev), addOpts(prev));
+          await supervisor.start(name, resumeOpts(prev, liveConversationId ?? prev.conversationId)).catch((re) => log(`元の agent での起動も失敗: ${name} ${(re as Error).message}`));
+          stopping(name, false);
+          throw new Error(`入れ替えた agent で起動できない（元に戻した）: ${(e as Error).message}`);
+        }
+        stopping(name, false);
+        opts.events?.publish({ reason: "updated", name });
+        log(`session の agent を入れ替えた（resume で起こし直した）: ${name} ${label}`);
+        return { info: info(await settle(name, st)), restarted: true, changed: true };
+      }),
+
+    sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => r.agentId === agentId).map((r) => r.name))],
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
   return manager;

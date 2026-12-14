@@ -28,6 +28,13 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "rejectApproval",
   "revokeApproval",
   "setServerMaxParallel",
+  // named agents: the web does the same as the desktop (decision U1 = B); the center checks the path itself
+  "createNamedAgent",
+  "updateNamedAgent",
+  "deleteNamedAgent",
+  "checkAgentExecutable",
+  // switching a session's agent (the same screen as the desktop); the center applies the same safety check
+  "setSessionAgent",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 

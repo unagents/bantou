@@ -1,3 +1,4 @@
+import type { NamedAgentStore } from "../named-agents.js";
 import type { Approvals } from "../approvals.js";
 import type { ClientIdentity } from "../client-identity.js";
 import type { CenterUpdate } from "../center-update.js";
@@ -25,7 +26,7 @@ export interface GraphqlServices {
   sessions: SessionManager;
   listSessionChanges: (session: string) => Promise<SessionChangeWithStatus[]>;
   /** session を眠らせる入口（引継ぎを書かせてから眠らせる。MCP の session_sleep と同じ resession.requestSleep。sessions.sleep は直接呼ばない）。 */
-  resession: Pick<Resessioner, "requestSleep">;
+  resession: Pick<Resessioner, "requestSleep"> & Partial<Pick<Resessioner, "switchRefusal">>;
   remotes: RemoteManager;
   login: LoginFlow;
   /** pty 出力の queue と入力・サイズ変更の受け口（terminal 系）。 */
@@ -39,6 +40,10 @@ export interface GraphqlServices {
   /** center の更新（常駐の center-app の control socket への中継。docs/design/center-update-button.md）。 */
   centerUpdate: CenterUpdate;
   log: Logger;
+  /** 名前つきの agent（agents.json）。無ければ namedAgents 系は断る。 */
+  namedAgents?: NamedAgentStore;
+  /** その agent を使う session の名前（削除の判定と一覧の数）。 */
+  namedAgentSessions?: (id: string) => string[];
 }
 
 /** resolver の第 3 引数。リクエストごとに作る。認証は http.ts が済ませてから渡す。 */

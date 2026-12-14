@@ -1,6 +1,7 @@
 import { GraphQLError } from "graphql";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
+import type { NamedAgent } from "../../named-agents.js";
 import { listAgents, probeAgents } from "../../agents/registry.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
@@ -11,6 +12,11 @@ import { describeSystemInstructions } from "../../system-instructions.js";
  * center の service（ctx.services）を、MCP の道具（tools.ts）と同じ関数・同じ引数で呼ぶ。
  * 決定 6: launcher 鍵で守っていた項目（memory / mcpServers など）も絞らずに返す（`withoutLauncherKeys` を通さない）。
  */
+/** NamedAgent の GraphQL の形（login は S3 まで UNKNOWN、版は検査の時だけ）。 */
+export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null } = { version: null, versionReason: null }) {
+  return { id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, login: "UNKNOWN", sessions, sessionCount: sessions.length };
+}
+
 type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlContext) => unknown;
 
 /** service が投げた Error は message ごと client に返す（MCP の道具の `{ error }` と同じ。包まないと mask されて message が消える）。 */
@@ -28,6 +34,14 @@ function checkSessionName(name: string): string {
 export const queryResolvers: Record<string, Resolver> = {
   // session_list。reachable / reason は「desktop が center に聞けたか」の印で、GraphQL に届いた時点で聞けている
   sessions: (_p, _a, { services }) => ({ sessions: services.sessions.list(), reachable: true, reason: null }),
+
+  namedAgents: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) return fail(new Error("名前つきの agent を扱えない center"));
+    const refresh = args.refreshVersions === true;
+    const list = await store.list();
+    return Promise.all(list.map(async (a) => namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a, refresh))));
+  },
 
   agents: async () => {
     await probeAgents();

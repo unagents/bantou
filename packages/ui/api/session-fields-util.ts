@@ -13,9 +13,11 @@ export interface SessionFieldSet {
   model: boolean;
   /** `effectiveModel` (W38: the model a launch really uses; null = the agent's own default) */
   effectiveModel?: boolean;
+  /** `agentId` and `agentName` (W37: the named agent of the session). Optional in the type: a set without it does not ask for them. */
+  agentId?: boolean;
 }
 
-export const ALL_SESSION_FIELDS: SessionFieldSet = { inputLocked: true, agent: true, model: true, effectiveModel: true };
+export const ALL_SESSION_FIELDS: SessionFieldSet = { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -32,6 +34,7 @@ export function rejectedSessionFields(e: unknown): (keyof SessionFieldSet)[] {
   if (/"(agent|capabilities|outputStyle|backgroundKnown)"/.test(m)) out.push("agent");
   if (/"model" on type "Session"/.test(m)) out.push("model");
   if (/"effectiveModel" on type "Session"/.test(m)) out.push("effectiveModel");
+  if (/"(agentId|agentName)" on type "Session"/.test(m)) out.push("agentId");
   return out;
 }
 
