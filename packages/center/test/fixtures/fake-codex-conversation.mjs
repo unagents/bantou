@@ -60,6 +60,8 @@ rl.on("line", async (line) => {
     if (m.params.input[0].text === "turn-fail") return out({ id: m.id, error: { code: -32000, message: "turn refused" } });
     turn = `tu-${++seq}`;
     const text = m.params.input[0].text;
+    // FAKE_CODEX_TURNS があれば、受けた発言の本文を 1 行ずつ足す（起こし・リセッションの最初の入力に引継ぎが入ったかを通しの test が見る）
+    if (process.env.FAKE_CODEX_TURNS) appendFileSync(process.env.FAKE_CODEX_TURNS, JSON.stringify({ text, pid: process.pid }) + "\n");
     out({ id: m.id, result: { turn: { id: turn, status: "inProgress" } } });
     out({ method: "turn/started", params: { threadId: thread, turn: { id: turn, status: "inProgress" } } });
     if (text === "die") process.exit(9);

@@ -92,6 +92,7 @@ const stateDir = join(work, "state");
 mkdirSync(home, { recursive: true });
 mkdirSync(stateDir, { recursive: true });
 const claudeRec = join(work, "claude-rec.jsonl");
+const codexTurns = join(work, "codex-turns.jsonl");
 const claudeUserOut = join(work, "claude-user.jsonl");
 const claudeStdin = join(work, "claude-stdin.hex.smoke-owner");
 const codexRec = join(work, "codex-rec.json");
@@ -133,6 +134,7 @@ writeFileSync(claudeRec, "");
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       FAKE_ARGV_LOG: claudeRec,
       FAKE_USER_OUT: claudeUserOut,
+      FAKE_CODEX_TURNS: codexTurns,
       FAKE_CODEX_REC: codexRec,
       FAKE_RESESSION: "1",
       ...extraEnv,
@@ -201,6 +203,10 @@ const projDir = (n: string): string => {
   mkdirSync(p, { recursive: true });
   return p;
 };
+/** 偽の codex が受けた発言の本文（最初の入力に引継ぎが入ったかを見る） */
+const codexTurnsText = (): string => (existsSync(codexTurns) ? readFileSync(codexTurns, "utf8") : "");
+/** 偽の claude が受けた user 行 */
+const claudeUserText = (): string => (existsSync(claudeUserOut) ? readFileSync(claudeUserOut, "utf8") : "");
 const claudeLaunches = () => readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; pid: number });
 /** 1 行ずつ足された thread/start・thread/resume の記録。codexLaunch は最後の 1 件を、argv（resume なら ["resume", id]、無ければ []）と pid の形で返す */
 const codexLaunches = () => readFileSync(codexRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { method: string; threadId: string | null; pid: number });
@@ -265,12 +271,8 @@ const argText = (argv: string[]): string => argv.join("\u0000");
     healthy(c, `wake ${name}`);
     return;
   }
-  const argv = await until(`${name} の起動の引数`, 20_000, () => {
-    const a = agent === "claude" ? claudeLaunches().at(-1)?.argv : (codexLaunch().argv as string[] | undefined);
-    return a && argText(a).includes(marker) ? a : undefined;
-  });
-  if (agent === "claude") assert.ok(!argv.includes("--continue"), "claude は --continue 無し");
-  else assert.notEqual(argv[0], "resume", "codex は resume 無し");
+  await until(`${name} の最初の入力に引継ぎ`, 20_000, () => (codexTurnsText().includes(marker) ? true : undefined));
+  assert.equal(codexLaunch().argv[0] === "resume", false, "codex は resume 無し");
   await until(`${name} が起きて接続`, 25_000, async () => {
     const row = await rowOf(c, name);
     return row?.state === "connected" && row.sleeping === false;
@@ -283,6 +285,6 @@ const argText = (argv: string[]): string => argv.join("\u0000");
   await gql(c, "mutation($n:String!,$t:String!){sendMessage(session:$n,text:$t){result}}", { n: name, t: "[test] 引継ぎを書き、道具 session_resession で渡す" });
 }
 
-  return { gateDir, guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, codexLaunches, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
+  return { gateDir, guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, codexLaunches, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, codexTurnsText, claudeUserText, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
 }
 export type Smoke = Awaited<ReturnType<typeof createSmoke>>;
