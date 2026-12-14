@@ -826,7 +826,7 @@ export function createSessionManager(opts: {
   const info = (raw: RcStatus): SessionInfo => {
     const sup = conv?.sessions.get(raw.project);
     const ce = convError.get(raw.project);
-    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
+    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt, ...(sup.state === "failed" ? { lastError: ce ?? convFailure(raw.project) ?? raw.lastError } : {}) } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
     const base = infoOfStatus(s);
     if (!sup) return base;
     // 会話の session の「作業中・入力待ち・入力ロック」は会話の道の状態で見る（端末の旗は会話の session では動かない）
@@ -1695,6 +1695,10 @@ export function createSessionManager(opts: {
             st = supervisor.status(newName);
           } else {
             st = await supervisor.start(newName, resumeOpts(newRec));
+            // 会話の道: 同期で分かった起動の失敗（組めない・spawn・initialize）は、端末の道と同じく失敗として巻き戻す。
+            // 関門が在る時の起動は非同期（答え待ち）なので、ここでは待たず、後からの失敗は一覧の error と理由で出る
+            const startFailed = convFailure(newName);
+            if (startFailed !== undefined) throw new Error(startFailed);
           }
           stopping(name, false);
           stopping(newName, false);

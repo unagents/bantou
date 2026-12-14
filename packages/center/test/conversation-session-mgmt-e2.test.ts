@@ -192,7 +192,7 @@ test("E2g1-5b update: move の rename が失敗したら記録・名前・remote
   assert.ok(mgr.conversationOf?.("pm1"));
 });
 
-test("E2g1-5c update: 起動が失敗したら、フォルダの移動・remotes の付け替え・記録を戻して元の名前で起こし直す", { todo: "破れ（要調査）: 偽の claude を起動直後に exit 3 させても update が失敗を返さず戻しも起きない。会話の道は起動の失敗（initialize 前の終了）を start の失敗として update に返していない可能性" }, async () => {
+test("E2g1-5c update: 起動が失敗したら、フォルダの移動・remotes の付け替え・記録を戻して元の名前で起こし直す",  async () => {
   const renamed: [string, string][] = [];
   const r = rig({ renameRemoteSession: (o: string, nn: string) => void renamed.push([o, nn]) });
   const mgr = r.make();
@@ -210,6 +210,28 @@ test("E2g1-5c update: 起動が失敗したら、フォルダの移動・remotes
   await assert.rejects(stat(np));
   assert.deepEqual((await r.saved()).map((s) => [s.name, s.path]), [["pm1", created.path]]);
   assert.deepEqual(mgr.list().map((s) => s.name), ["pm1"]);
+});
+
+test("E2-2i update: 起動が関門の答え待ち（非同期）なら update は待たずに戻り、後からの起動の失敗は一覧の error と理由で出る（戻しは起きない）", async () => {
+  let release: (v: boolean) => void = () => {};
+  let hold: Promise<boolean> | null = null;
+  const trustStore = { trusts: async () => (hold ? await hold : true), add: async () => {} };
+  const renamed: [string, string][] = [];
+  const r = rig({ renameRemoteSession: (o: string, nn: string) => void renamed.push([o, nn]), conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { FAKE_ARGV_OUT: join(ROOT, "gate-argv.json"), FAKE_FAIL_FILE: join(ROOT, "gate-fail") }, trustStore } });
+  const mgr = r.make();
+  await mgr.create({ name: "pm1" });
+  await until(() => mgr.list()[0]!.state === "connected");
+  await writeFile(join(ROOT, "gate-fail"), "1");
+  hold = new Promise<boolean>((res) => (release = res));
+  const u = await mgr.update({ name: "pm1", newName: "pm2" });
+  assert.equal(u.name, "pm2", "関門の答えを待たずに update が成功で戻る");
+  assert.deepEqual(renamed, [["pm1", "pm2"]], "戻しは起きない");
+  assert.deepEqual(mgr.list().map((s) => [s.name, s.state]), [["pm2", "starting"]]);
+  release(true);
+  await until(() => mgr.list()[0]!.state === "error");
+  assert.match(String(mgr.list()[0]!.lastError), /起動失敗/);
+  assert.deepEqual((await r.saved()).map((s) => s.name), ["pm2"]);
+  await rm(join(ROOT, "gate-fail"), { force: true });
 });
 
 test("E2g1-5d update: remotes の付け替えが失敗したら全部戻し、updated の event は出さない", async () => {
