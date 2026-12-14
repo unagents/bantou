@@ -85,6 +85,30 @@ test("re-login: get the URL (session_login), paste the code (session_login_code)
   await expect(sideAuth(page, "careery")).toHaveCount(0);
 });
 
+for (const [label, url] of [
+  ["the short URL of claude 2.1.346", `https://claude.ai/oauth/authorize?${"a".repeat(43)}`],
+  ["no URL, claude waits for a code", null],
+] as const) {
+  test(`re-login with ${label}: the code field shows`, async ({ page }) => {
+    await page.goto("/");
+    await pickSession(page, "careery");
+    await withMock(page, (m, u) => { m.centerLoginUrl = u; m.centerAuth("careery", "login_required"); }, url);
+    await termAuth(page).click();
+    await page.getByTestId("login-start").click();
+    await expect(page.getByTestId("login-code")).toBeVisible();
+    if (url) {
+      await expect(page.getByTestId("login-url")).toHaveText(url);
+      await expect(page.getByTestId("login-url-missing")).toHaveCount(0);
+    } else {
+      await expect(page.getByTestId("login-url")).toHaveCount(0);
+      await expect(page.getByTestId("login-url-missing")).toContainText("端末の画面に出ている URL");
+    }
+    await page.getByTestId("login-code").fill(CODE);
+    await page.getByTestId("login-send").click();
+    await expect(dialog(page)).toHaveCount(0);
+  });
+}
+
 test("re-login failures: Invalid code keeps the code step; a locked keychain says so and goes back to the start", async ({ page }) => {
   await page.goto("/");
   await pickSession(page, "careery");

@@ -206,7 +206,7 @@ export class MockBantou {
   /** sessionUrl `session_create` returns (null: not connected yet). */
   centerSessionUrl: string | null = "https://claude.ai/code/session_mock";
   /** URL `session_login` reports (what claude's `/login` printed). */
-  centerLoginUrl = "https://claude.com/cai/oauth/authorize?code=true&client_id=mock&state=mock-state";
+  centerLoginUrl: string | null = "https://claude.com/cai/oauth/authorize?code=true&client_id=mock&state=mock-state";
   /** What `session_login_code` answers (center `LoginCodeResult` without `name`); `ok: false` is an isError result. */
   centerLoginCodeResult: { ok: boolean; auth: string; error: string | null } = { ok: true, auth: "ok", error: null };
   /** `session_login` / `session_login_code` / `rc_stop` / `rc_start` calls, in order. */
