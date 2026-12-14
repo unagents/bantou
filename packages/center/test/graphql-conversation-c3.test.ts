@@ -115,3 +115,26 @@ test("REST: 会話の session の POST /sessions/<n>/input・resize は 409、TU
   assert.equal((await post("tui", "resize", { cols: 80, rows: 24 })).status, 204);
   assert.ok(inputs.some(([n, s]) => n === "tui" && s === "x"));
 });
+
+test("R35 M2: 古い client（center-client の端末の loop）が会話の session の REST output を開くと、案内は 1 回だけで、つなぎ直しが続かない", async () => {
+  const { createTerminals } = await import("../../center-client/src/terminal.ts");
+  const TOKEN = "c3-m2-token-0123456789ab";
+  const h = await startHttpServer({ createServer: () => { throw new Error("unused"); }, core: core as never, isConversation: (n) => sessions.conversationOf(n) !== undefined, port: 0, bind: "127.0.0.1", token: TOKEN, log: () => {}, keepAliveMs: 20 });
+  stops.push(() => h.close());
+  let sleeps = 0;
+  const outs: string[] = [];
+  const states: string[] = [];
+  const t = createTerminals({
+    getTarget: async () => ({ url: `http://127.0.0.1:${h.port}`, token: TOKEN }) as never,
+    // つなぎ直しの待ちは数えてすぐ返す（つなぎ直しが続けば数が増える）
+    sleep: async () => void sleeps++,
+    readTimeoutMs: 200,
+  });
+  const sub = t.openOutput("conv", { onOutput: (p) => void outs.push(Buffer.from((p as { data: string }).data, "base64").toString()), onStatus: (s) => void states.push(s.state) });
+  // keepalive（20ms）が read の待ち（200ms）より短いので、開いたままなら切れない
+  await new Promise((r) => setTimeout(r, 600));
+  sub.stop();
+  assert.deepEqual(outs, [`${CONVERSATION_VIEW_NOTICE}\r\n`]);
+  assert.equal(sleeps, 0, "つなぎ直していない");
+  assert.deepEqual(states, ["connected"]);
+});

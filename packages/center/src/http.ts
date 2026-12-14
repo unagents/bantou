@@ -448,8 +448,18 @@ export async function startHttpServer(opts: {
           sendJson(res, 405, { error: "method not allowed" }, { allow: "GET" });
           return;
         }
+        // R35 M2: 案内を 1 つ送った後も stream を開いたままにする（閉じると古い client はつなぎ直し、1 秒ごとに案内を書き続ける）。
+        // 途切れた後のつなぎ直し（Last-Event-ID: 0 = 案内を受け取り済み）には案内を書き直さない。keepalive は端末の SSE と同じ
+        const lei = req.headers["last-event-id"];
+        const seen = (Array.isArray(lei) ? lei[0] : lei) === "0";
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-        res.end(`id: 0\nevent: output\ndata: ${Buffer.from(CONVERSATION_VIEW_NOTICE + "\r\n").toString("base64")}\n\n`);
+        res.flushHeaders();
+        if (!seen) res.write(`id: 0\nevent: output\ndata: ${Buffer.from(CONVERSATION_VIEW_NOTICE + "\r\n").toString("base64")}\n\n`);
+        const nka = setInterval(() => {
+          if (!res.writableEnded) res.write(": ka\n\n");
+        }, opts.keepAliveMs ?? SSE_KEEPALIVE_MS);
+        nka.unref();
+        res.once("close", () => clearInterval(nka));
         return;
       }
       sendJson(res, 409, { error: CONVERSATION_INPUT_REFUSED });
