@@ -242,6 +242,8 @@ export class MockBantou {
   agentLoginRefuse: string | null = null;
   /** W72: true = every `AgentLoginAttempt` poll fails (the center is unreachable). */
   agentLoginPollFail = false;
+  /** W73: `RestartSession` of these sessions fails (OPERATION_FAILED). */
+  restartFail: string[] = [];
   /** W41: each named-agent mutation and its variables. */
   namedAgentOps: { op: string; vars: Record<string, unknown> }[] = [];
   /** W41: the `agentId` of each createSession (undefined: not sent). */
@@ -926,6 +928,7 @@ export class MockBantou {
         return { setSessionAgent: { name, agent: e.agent, agentId: e.agentId, agentName: e.agentName, model: e.model ?? null, state: e.state, sleeping: e.sleeping ?? false } };
       }
       case "RestartSession": {
+        if (this.restartFail.includes(name)) throw new MockGqlError(`起こし直せない: ${name}`, "OPERATION_FAILED");
         await this.centerTool("rc_stop", { project: name });
         await this.centerTool("rc_start", { project: name, resume: true });
         return { restartSession: true };

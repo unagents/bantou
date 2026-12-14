@@ -12,6 +12,7 @@ type M = {
   namedAgents: Record<string, unknown>[] | null;
   agentLoginSupported: boolean;
   agentLogin: Record<string, unknown> | null;
+  restartFail: string[];
   loginCalls: { tool: string; name: string; resume?: boolean }[];
   centerAuth: (name: string, auth: string, loginError?: string | null) => void;
 };
@@ -50,6 +51,38 @@ test("a named agent's session: the agent's login, then its LOGIN_REQUIRED sessio
   await dlg.getByTestId("agent-login-code").fill("good-code");
   await dlg.getByTestId("agent-login-submit").click();
   await mock(page, (m) => { m.agentLogin!.state = "SUCCEEDED"; });
+  await expect.poll(() => restarts(page)).toEqual(["careery", "stroke-board"]);
+  await expect(dlg).toHaveCount(0);
+});
+
+test("W73: the opened session no longer waiting for a login (another screen restarted it) is not restarted again", async ({ page }) => {
+  await setup(page);
+  await pickSession(page, "careery");
+  await page.getByTestId("terminal-auth").click();
+  const dlg = page.getByTestId("agent-relogin-dialog");
+  await dlg.getByTestId("agent-login-code").fill("good-code");
+  await dlg.getByTestId("agent-login-submit").click();
+  await mock(page, (m) => {
+    m.centerAuth("careery", "ok");
+    m.agentLogin!.state = "SUCCEEDED";
+  });
+  await expect.poll(() => restarts(page)).toEqual(["stroke-board"]);
+  await expect(dlg).toHaveCount(0);
+});
+
+test("W73: a failed restart shows 「やり直す」, which restarts only the failed one again", async ({ page }) => {
+  await setup(page);
+  await mock(page, (m) => { m.restartFail = ["stroke-board"]; });
+  await pickSession(page, "careery");
+  await page.getByTestId("terminal-auth").click();
+  const dlg = page.getByTestId("agent-relogin-dialog");
+  await dlg.getByTestId("agent-login-code").fill("good-code");
+  await dlg.getByTestId("agent-login-submit").click();
+  await mock(page, (m) => { m.agentLogin!.state = "SUCCEEDED"; });
+  await expect(dlg.getByTestId("agent-relogin-restart-errors")).toContainText("stroke-board を起こし直せなかった");
+  expect(await restarts(page)).toEqual(["careery"]);
+  await mock(page, (m) => { m.restartFail = []; });
+  await dlg.getByTestId("agent-relogin-restart-retry").click();
   await expect.poll(() => restarts(page)).toEqual(["careery", "stroke-board"]);
   await expect(dlg).toHaveCount(0);
 });

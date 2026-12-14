@@ -2,7 +2,7 @@
 // W67 (L6): a named agent's session asks for a login. When the center has the agentLogin API, log the agent in (its
 // own home, AgentLoginPanel) and then restart its sessions that wait for a login; otherwise (an older center) the
 // session's re-login as before (LoginDialog: /login in the session's terminal).
-import { agentLoginAttemptGet, sessionRestart } from "../api";
+import { agentLoginAttemptGet, refreshSessions, sessionRestart } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { namedAgentOf } from "../composables/agentView";
 import type { CenterAuthState } from "../types";
@@ -30,11 +30,15 @@ onMounted(async () => {
 
 const restartErrors = ref<{ name: string; reason: string }[]>([]);
 const restarted = ref<string[]>([]);
-async function onDone(ok: boolean) {
-  if (!ok) return;
+const retrying = ref(false);
+/**
+ * W73 (L3): restart, after reading the list again, only the sessions of this agent that still wait for a login (the
+ * opened one too). One that no longer waits was restarted by another screen (the same login open on desktop and web).
+ */
+async function restartWaiting(only?: string[]) {
   const id = row.value?.agentId;
-  // only the sessions that wait for a login (a working session is never LOGIN_REQUIRED): no confirmation
-  const targets = [props.session, ...props.rows.filter((r) => r.name !== props.session && r.agentId === id && r.auth === "login_required").map((r) => r.name)];
+  const list = await refreshSessions();
+  const targets = list.sessions.filter((r) => r.agentId === id && r.auth === "login_required" && (!only || only.includes(r.name))).map((r) => r.name);
   restartErrors.value = [];
   for (const name of targets) {
     try {
@@ -46,6 +50,19 @@ async function onDone(ok: boolean) {
   }
   if (restarted.value.length) emit("done", props.session);
   if (!restartErrors.value.length) open.value = false;
+}
+async function onDone(ok: boolean) {
+  if (!ok) return;
+  await restartWaiting();
+}
+/** Again only the sessions that failed (and still wait for a login). */
+async function retryRestart() {
+  retrying.value = true;
+  try {
+    await restartWaiting(restartErrors.value.map((e) => e.name));
+  } finally {
+    retrying.value = false;
+  }
 }
 </script>
 
@@ -59,6 +76,9 @@ async function onDone(ok: boolean) {
         <ul v-if="restartErrors.length" class="text-cork-danger-text text-sm" data-testid="agent-relogin-restart-errors">
           <li v-for="e in restartErrors" :key="e.name">{{ e.name }} を起こし直せなかった: {{ e.reason }}</li>
         </ul>
+        <div v-if="restartErrors.length">
+          <UButton size="sm" variant="soft" :loading="retrying" data-testid="agent-relogin-restart-retry" @click="retryRestart">やり直す</UButton>
+        </div>
       </div>
     </template>
   </UModal>
