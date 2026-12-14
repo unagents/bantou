@@ -68,13 +68,14 @@ test("改名: codex の最初の turn が始まっても会話の id が記録�
   const memory = await newMemory();
   const port = await freePort();
   const hold = join(gateDir, "hold-rn-gate");
-  writeFileSync(hold, ""); // 偽の codex は、この file が在る間 thread/start の応答（会話の id）を遅らせる
+  // 偽の codex は、この file が在る間 thread/start の応答（会話の id）を遅らせる。file は restore が済んだ後に作る（前の test の session の restore を止めない）
   const c = await startWithMemory(port, { FAKE_CODEX_START_HOLD: hold });
   try {
     // 前の test の session（rn-codex2・rn-sleep2。同じ state dir）がこの center の restore で resume される。それが済んでから数える
     await until("前の test の session が restore で待機", 30_000, async () => idle(await rowOf(c, "rn-codex2")) && idle(await rowOf(c, "rn-claude2")) && idle(await rowOf(c, "rn-sleep2")));
     let n0 = -1;
     await until("codex の起動の数が落ち着く", 10_000, async () => { await sleep(1000); const n = codexLaunches().length; if (n === n0) return true; n0 = n; return undefined; });
+    writeFileSync(hold, "");
     await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: "rn-gate", p: projDir("rn-gate"), a: "codex" });
     await until("codex が起動した（会話の id はまだ無い）", 8_000, () => (codexLaunches().length > n0 ? true : undefined));
     await sleep(500);
