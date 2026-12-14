@@ -7,7 +7,7 @@
 //   FAKE_ECHO=1 なら center の発言を command_lifecycle で挟み、user の echo（isReplay、origin 無し）を返す。
 //   FAKE_CRASH_ON_RESUME=1 なら --resume で起きた時も initialize の後すぐ code 3 で終わる。
 import { createInterface } from "node:readline";
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const argv = process.argv.slice(2);
 const ri = argv.indexOf("--resume");
@@ -40,6 +40,8 @@ const rl = createInterface({ input: process.stdin });
 rl.on("line", (l) => {
   const v = JSON.parse(l);
   if (v.type === "control_request") {
+    // FAKE_CONTROL_OUT があれば、受けた control の subtype と中身を 1 行ずつ足す
+    if (process.env.FAKE_CONTROL_OUT) appendFileSync(process.env.FAKE_CONTROL_OUT, JSON.stringify(v.request) + "\n");
     out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: v.request.subtype === "initialize" ? { capabilities: ["msg_lifecycle_v1"], commands: [] } : {} } });
     if (v.request.subtype === "initialize" && process.env.FAKE_PEER === "1") setTimeout(peerTurn, 30);
     if (v.request.subtype === "initialize" && ri >= 0 && process.env.FAKE_CRASH_ON_RESUME === "1") setTimeout(() => process.exit(3), 20);

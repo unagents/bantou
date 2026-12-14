@@ -3,6 +3,8 @@ import type { HubDelivery } from "../../conversation/conversation-hub.js";
 import type { ClientRef, ConversationPage } from "../../conversation/types.js";
 import type { GraphqlContext } from "../context.js";
 import { listen } from "./subscription.js";
+import { mutationResolvers } from "./mutation.js";
+import type { AskReply } from "../../conversation/ask-broker.js";
 
 /** conversationPage の limit の上限（設計 3.2）。越えたら丸める。 */
 export const CONVERSATION_PAGE_MAX_LIMIT = 200;
@@ -28,7 +30,34 @@ const sessionArg = (args: Record<string, unknown>): string => {
   return args.session;
 };
 
+const clientOf = (ctx: GraphqlContext): ClientRef => (ctx.client ? { kind: ctx.client.kind, id: ctx.client.id } : { kind: "unknown" });
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** AskReplyInput → AskReply（形が合わなければ null） */
+export function toAskReply(r: unknown): AskReply | null {
+  if (!isRecord(r)) return null;
+  if (r.decision === "allow") {
+    if (r.updatedInput != null && !isRecord(r.updatedInput)) return null;
+    return { decision: "allow", ...(r.remember === true ? { remember: true } : {}), ...(isRecord(r.updatedInput) ? { updatedInput: r.updatedInput } : {}) };
+  }
+  if (r.decision === "deny") return { decision: "deny", ...(typeof r.message === "string" ? { message: r.message } : {}) };
+  if (r.decision === "answer") {
+    if (!isRecord(r.answers) || !Object.values(r.answers).every((v) => typeof v === "string")) return null;
+    return { decision: "answer", answers: r.answers as Record<string, string> };
+  }
+  return null;
+}
+
+const controlFailed = (what: string, r: { kind: string; subtype: string; message?: string }): GraphQLError =>
+  new GraphQLError(`${what} に失敗: ${r.message ?? r.kind}`, { extensions: { code: "OPERATION_FAILED", reason: r.kind } });
+
 export const conversationQueryResolvers: Record<string, Resolver> = {
+  pendingAsks: (_p, args, ctx) => {
+    const c = conv(ctx, sessionArg(args));
+    if (!c) return [];
+    return c.askBroker.pending().map((a) => ({ askId: a.askId, data: a }));
+  },
   conversationPage: (_p, args, ctx) => {
     const session = sessionArg(args);
     const raw = typeof args.limit === "number" ? args.limit : CONVERSATION_PAGE_DEFAULT_LIMIT;
@@ -50,8 +79,41 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     if (Array.isArray(args.attachmentIds) && args.attachmentIds.length > 0) throw badInput("attachmentIds: 添付付きの発言はまだ受けない（空で渡す）");
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
-    const from: ClientRef = ctx.client ? { kind: ctx.client.kind, id: ctx.client.id } : { kind: "unknown" };
-    return { result: c.supervisor.send(args.text, from) ? "ok" : "not_running" };
+    return { result: c.supervisor.send(args.text, clientOf(ctx)) ? "ok" : "not_running" };
+  },
+  answerAsk: (_p, args, ctx) => {
+    const session = sessionArg(args);
+    if (typeof args.askId !== "string" || args.askId === "") throw badInput("askId: 空でない文字列");
+    const c = conv(ctx, session);
+    if (!c) throw notConversation(session);
+    const reply = toAskReply(args.reply);
+    if (!reply) return { result: "invalid", decision: null, by: null, message: "reply の形が違う（decision: allow | deny | answer）" };
+    const r = c.askBroker.answer(args.askId, reply, clientOf(ctx));
+    if (r.ok) return { result: "ok", decision: r.decision, by: null, message: null };
+    if (r.reason === "already_resolved") return { result: "already_resolved", decision: r.decision, by: r.by, message: null };
+    if (r.reason === "invalid") return { result: "invalid", decision: null, by: null, message: r.message };
+    return { result: "unknown", decision: null, by: null, message: null };
+  },
+  setPermissionMode: async (_p, args, ctx) => {
+    const session = sessionArg(args);
+    if (typeof args.mode !== "string" || args.mode === "") throw badInput("mode: 空でない文字列");
+    const c = conv(ctx, session);
+    if (!c) throw notConversation(session);
+    const r = await c.supervisor.setPermissionMode(args.mode);
+    if (!r.ok) throw controlFailed("set_permission_mode", r);
+    return true;
+  },
+  /** 会話の表示の session は記録を更新して control の set_model で今の claude に渡す（起こし直さない）。他は今の道（mutation.ts）のまま。 */
+  setSessionModel: async (p, args, ctx) => {
+    const name = typeof args.name === "string" ? args.name : "";
+    const c = name ? conv(ctx, name) : undefined;
+    if (!c) return mutationResolvers.setSessionModel(p, args, ctx);
+    if (args.model != null && typeof args.model !== "string") throw badInput("model: 文字列");
+    const model = typeof args.model === "string" && args.model !== "" ? args.model : null;
+    const saved = await (mutationResolvers.setSessionModel(p, { name, model, restart: false }, ctx) as Promise<Record<string, unknown>>);
+    const r = await c.supervisor.setModel(model ?? "default");
+    if (!r.ok) throw controlFailed("set_model", r);
+    return { ...saved, modelRestarted: null, modelRestartReason: null };
   },
   interrupt: async (_p, args, ctx) => {
     const session = sessionArg(args);

@@ -45,6 +45,8 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   // the conversation view (design conversation-view.md 3.2, C1): a message and stopping the turn, the same as the desktop
   "sendMessage",
   "interrupt",
+  // C2: answering a question (permission, plan, AskUserQuestion, the center's launch gate); the first reply wins
+  "answerAsk",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 

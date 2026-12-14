@@ -22,7 +22,7 @@ const AUTH = { authorization: `Bearer ${TOKEN}` };
 const QUERY_FIELDS = [
   "sessions", "agents", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "serverMaxParallel", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals", "centerUpdate", "namedAgents", "agentLoginAttempt",
   // 会話の表示（C1）
-  "conversationPage",
+  "conversationPage", "pendingAsks",
   "sessionRequest", "sessionRequestArtifact",
 ];
 const MUTATION_FIELDS = [
@@ -30,7 +30,7 @@ const MUTATION_FIELDS = [
   "restartSession", "setSessionModel", "setServerMaxParallel", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "deleteNamedAgent", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
   // 会話の表示（C1）
-  "sendMessage", "interrupt",
+  "sendMessage", "interrupt", "answerAsk", "setPermissionMode",
 ];
 const SUBSCRIPTION_FIELDS = ["sessionsChanged", "sessionMessage", "terminalOutput", "remotesChanged", "centerStatus", "approvalsChanged", "centerUpdateChanged", "conversation"];
 

@@ -31,7 +31,29 @@ export const conversationTypeDefs = /* GraphQL */ `
   type SendResult {
     result: String!
   }
+  """ answerAsk の返事。decision: allow | deny | answer。remember は permission の allow だけ。answers は問いの文 → 答え（answer の時）。 """
+  input AskReplyInput {
+    decision: String!
+    remember: Boolean
+    message: String
+    answers: JSON
+    updatedInput: JSON
+  }
+  """ answerAsk の結果。result: ok | already_resolved | unknown | invalid。already_resolved なら by（誰が）と decision（何を）。invalid なら message。 """
+  type AnswerAskResult {
+    result: String!
+    decision: String
+    by: JSON
+    message: String
+  }
+  """ 待っている問い（新しく開いた client が出す用）。中身は center の PendingAsk の JSON。 """
+  type PendingAskGql {
+    askId: String!
+    data: JSON!
+  }
   extend type Query {
+    """ 待っている問いの一覧（AskBroker の pending）。会話の表示でない session は空。 """
+    pendingAsks(session: String!): [PendingAskGql!]!
     """ 会話の頁。before 無し = 最新から。limit の既定 40、上限 200（越えたら 200 に丸める）。会話の表示でない session は空の頁（epoch は空文字）。 """
     conversationPage(session: String!, before: Int, limit: Int = 40): ConversationPage!
   }
@@ -44,5 +66,9 @@ export const conversationTypeDefs = /* GraphQL */ `
     sendMessage(session: String!, text: String!, attachmentIds: [String!]): SendResult!
     """ 今の turn を止める（control の interrupt）。届いて claude が受けたら true。 """
     interrupt(session: String!): Boolean!
+    """ 問い（許可・plan・質問・center の関門）に答える。最初の返事で確定し、ask_resolved を全 client に配る。会話の表示でない session は OPERATION_FAILED。 """
+    answerAsk(session: String!, askId: String!, reply: AskReplyInput!): AnswerAskResult!
+    """ 会話の表示の session の permission mode を変える（control の set_permission_mode）。会話の表示でない session は OPERATION_FAILED（not_conversation）。 """
+    setPermissionMode(session: String!, mode: String!): Boolean!
   }
 `;
