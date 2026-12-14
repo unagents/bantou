@@ -12,7 +12,7 @@ import { test } from "node:test";
 import { createCodexAdapter } from "../src/agents/codex/adapter.js";
 import { parseConfig } from "../src/config.js";
 import { createCore } from "../src/core.js";
-import { createRemoteControlSupervisor, type ChildLike, type NamedLaunch, type SpawnImpl } from "../src/remote-control.js";
+import { createRemoteControlSupervisor, type ChildLike, type NamedLaunch, type NamedResolve, type SpawnImpl } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
 
 class Fake extends EventEmitter implements ChildLike {
@@ -39,7 +39,7 @@ class Fake extends EventEmitter implements ChildLike {
 
 interface L { cmd: string; args: string[]; env: Record<string, string> }
 
-async function launchCodex(id: string, named?: NamedLaunch): Promise<L> {
+async function launchCodex(id: string, named?: NamedLaunch, namedResolve?: NamedResolve, out?: { status?: { state: string; lastError?: string | null }; count?: number }): Promise<L> {
   await mkdir(".test-tmp", { recursive: true });
   const dir = resolve(await mkdtemp(join(".test-tmp", "nal-")));
   const proj = join(dir, "proj");
@@ -60,9 +60,11 @@ async function launchCodex(id: string, named?: NamedLaunch): Promise<L> {
       executables: { codex: { path: "/fake/default-codex", source: "test" } },
       wrapper: { core: createCore(), tokens, path: "/fake/bantou-pty-wrapper", mcpUrl: () => null },
     });
-    sup.add({ name: "s1", path: proj, spawn: "same-dir", permissionMode: "default", autostart: false }, { wrapper: true, agent: "codex", ...(named ? { named } : {}) });
-    await sup.start("s1").catch(() => {});
+    sup.add({ name: "s1", path: proj, spawn: "same-dir", permissionMode: "default", autostart: false }, { wrapper: true, agent: "codex", ...(named ? { named } : {}), ...(namedResolve ? { namedResolve } : {}) });
+    const st = await sup.start("s1").catch(() => undefined);
+    if (out) { out.status = st as never; out.count = ls.length; }
     await sup.shutdown();
+    if (out && ls.length === 0) return { cmd: "", args: [], env: {} };
     assert.ok(ls.length >= 1, `${id}: 起動が無い`);
     const l = ls[0]!;
     const tok = l.env.BANTOU_SESSION_TOKEN ?? "";
@@ -88,4 +90,18 @@ test("codex: 既定（named 無し・空の named）は起動が 1 byte も変�
   assert.notEqual(baseHome, CODEX_HOME);
   assert.deepEqual(rest, baseRest);
   console.log(JSON.stringify({ default: { cmd: base.cmd, exe: "/fake/default-codex", CODEX_HOME_set: baseHome !== undefined }, named: { cmd: named.cmd, exe: "/opt/named/codex", CODEX_HOME } }));
+});
+
+test("namedResolve: 起動の直前に引き直す（add の後の path の変更が効く）。引けない時は起こさず error と理由", async () => {
+  let exe = "/opt/old/codex";
+  const r1 = await launchCodex("resolve", undefined, () => ({ executable: exe, env: { CODEX_HOME: "/state/agent-homes/a-r1" } }));
+  assert.ok(r1.args.includes("/opt/old/codex"));
+  exe = "/opt/new/codex";
+  const r2 = await launchCodex("resolve2", { executable: "/opt/old/codex" }, () => ({ executable: exe, env: { CODEX_HOME: "/state/agent-homes/a-r1" } }));
+  assert.ok(r2.args.includes("/opt/new/codex") && !r2.args.includes("/opt/old/codex"));
+  const out: { status?: { state: string; lastError?: string | null }; count?: number } = {};
+  await launchCodex("missing", undefined, () => ({ error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" }), out);
+  assert.equal(out.count, 0);
+  assert.equal(out.status?.state, "error");
+  assert.equal(out.status?.lastError, "起動失敗: agent「a-gone」が見つからない。session の設定で agent を選び直す");
 });

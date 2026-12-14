@@ -7,6 +7,8 @@ export interface NamedLaunch {
   executable?: string;
   env?: Record<string, string>;
 }
+/** 起動の直前に名前つきの agent を引き直す口。error = 引けない・実行 file を使えない（起こさずに理由を出す）。 */
+export type NamedResolve = () => NamedLaunch | { error: string } | undefined;
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
@@ -151,7 +153,7 @@ export interface RemoteControlSupervisor {
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
    */
-  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch }): void;
+  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve }): void;
   /** add で足した project を停止して外す。config 由来の project は外せない。 */
   remove(name: string): Promise<void>;
   /** 追加指示（`--append-system-prompt` の値）を差し替える。次の起動から効く（動いている session は起動し直さない）。空で無し。 */
@@ -275,6 +277,8 @@ interface Entry {
   stop?: StopStrategy;
   /** 名前つきの agent の起動の差分（実行 file・置き場の env）。既定の agent では無し = 今と同じ起動。 */
   named?: NamedLaunch;
+  /** 起動の直前に named を引き直す口（agentId の在る session だけ）。path の変更が次の起動から効く。 */
+  namedResolve?: NamedResolve;
   /** 今の起動の準備完了の口（起動していなければ null）。 */
   markReady: ((via: ReadyVia) => void) | null;
   /** 一覧に出る起動の状態（state・sessionUrl・lastError）を最後に知らせた（または呼び手の知らせで足りるとした）時の値。 */
@@ -608,6 +612,18 @@ export function createRemoteControlSupervisor(opts: {
     const rc = currentRc(name);
     const wd = e.wrapper ? opts.wrapper : undefined;
     const adapter = adapterOf(e.agent);
+    if (e.namedResolve) {
+      const r = e.namedResolve();
+      if (r && "error" in r) {
+        // 引けない agent・使えない実行 file は、既定の実行 file と既定の login で起こさない（設計 5.4）
+        e.status.state = "error";
+        e.status.lastError = `起動失敗: ${r.error}`;
+        opts.inputLock?.unlock(name, "error");
+        if (internal) noteState(e);
+        return;
+      }
+      e.named = r && (r.executable || Object.keys(r.env ?? {}).length > 0) ? r : undefined;
+    }
     const exe = e.named?.executable ? { path: e.named.executable, source: "named-agent" } : exeOf(e.agent);
     if (e.wrapper && !wd) {
       e.status.state = "error";
@@ -1339,11 +1355,12 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
-  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch } = {}): void => {
+  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve } = {}): void => {
     if (entries.has(project.name)) throw new Error(`project が既に存在: ${project.name}`);
     if (addOpts.wrapper && !opts.wrapper) throw new Error("wrapper の設定が無いので wrapper 起動の project は足せない");
     const entry = newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null, addOpts.stop, addOpts.agent, addOpts.agentConfig);
     if (addOpts.named && (addOpts.named.executable || Object.keys(addOpts.named.env ?? {}).length > 0)) entry.named = addOpts.named;
+    if (addOpts.namedResolve) entry.namedResolve = addOpts.namedResolve;
     entries.set(project.name, entry);
     if (addOpts.wrapper) opts.wrapper?.core.register(project.name);
     dynamic.add(project.name);

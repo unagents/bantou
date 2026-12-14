@@ -1,5 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
-import type { NamedLaunch } from "./remote-control.js";
+import type { NamedLaunch, NamedResolve } from "./remote-control.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
@@ -220,7 +220,7 @@ export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null;
 export function createSessionManager(opts: {
   config: Config;
   /** 名前つきの agent の起動の差分（agentId から）。無い・既定の agent は undefined = 今と同じ起動。 */
-  namedLaunch?: (agentId: string) => NamedLaunch | undefined;
+  namedLaunch?: (agentId: string) => NamedLaunch | { error: string } | undefined;
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
   namedAgentInfo?: (agentId: string) => { kind: string; name: string; isDefault: boolean } | null;
   supervisor: RemoteControlSupervisor;
@@ -505,10 +505,12 @@ export function createSessionManager(opts: {
   };
 
   /** supervisor.add に渡す物を 1 か所で組む（agent・agentConfig・instructions 等。項目が増えてもここだけ直す）。 */
-  const namedOpt = (s: SavedSession): { named?: NamedLaunch } => {
+  const namedOpt = (s: SavedSession): { named?: NamedLaunch; namedResolve?: NamedResolve } => {
     if (!s.agentId || !opts.namedLaunch) return {};
-    const n = opts.namedLaunch(s.agentId);
-    return n ? { named: n } : {};
+    const launch = opts.namedLaunch;
+    const id = s.agentId;
+    // 実行 file と置き場は起動のたびに引き直す（start の直前）。add の時には固めない
+    return { namedResolve: () => launch(id) };
   };
   const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings), ...namedOpt(s) });
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
@@ -1670,7 +1672,14 @@ export function createSessionManager(opts: {
         const label = `${opts.namedAgentInfo?.(curId)?.name ?? curId} -> ${na.name}`;
         if (!running) {
           // 眠っている・止まっている session は記録と起動の登録だけ替える（起こさない）。引継ぎの参照・未読は記録・身代わりに残る
-          await supervisor.remove(name).catch((e) => log(`入れ替えの登録外しに失敗（続行）: ${name} ${(e as Error).message}`));
+          try {
+            await supervisor.remove(name);
+          } catch (e) {
+            // 登録を外せなければ記録を巻き戻す（記録と supervisor の登録を食い違わせない）
+            replaceSaved(name, prev);
+            await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+            throw new Error(`session の登録を外せない（入れ替えない）: ${(e as Error).message}`);
+          }
           supervisor.add(toProject(next), addOpts(next));
           // 身代わりは種類に従う（眠っていれば置き直し、止まっている session は外す。codex の常駐の身代わりは updated の知らせで置かれる）
           if (kindChange) await notifySleep(name, rec.sleeping === true);
@@ -1699,6 +1708,8 @@ export function createSessionManager(opts: {
         let st: RcStatus;
         try {
           st = await supervisor.start(name, resumeOpts(next));
+          // 入れ替えた agent が引けない・実行 file を使えない時は start が error の状態で返る（起こさない）。元に戻す
+          if (st.state === "error" && st.lastError) throw new Error(st.lastError);
         } catch (e) {
           log(`入れ替えた agent で起動できない。元の agent で起こし直す: ${name} ${(e as Error).message}`);
           replaceSaved(name, prev);

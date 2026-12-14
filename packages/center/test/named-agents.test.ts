@@ -64,8 +64,9 @@ test("既定の agent は file が無くても在り、file に書かれない�
   const u = await store.update("a-1", { name: "work2", clearPath: true });
   assert.equal(u.name, "work2");
   assert.equal(u.path, undefined);
-  const d = await store.update("claude", { path: "/opt/c2/claude" });
-  assert.equal(d.path, "/opt/c2/claude");
+  // 既定の agent の path は変えられない（起動に効かないので保存しない）
+  await assert.rejects(store.update("claude", { path: "/opt/c2/claude" }), /既定の agent の実行 file は変えられない。別の実行 file を使う時は、名前つきの agent を足す/);
+  await assert.rejects(store.update("claude", { clearPath: true }), /既定の agent の実行 file は変えられない/);
   await assert.rejects(store.update("claude", { name: "x" }), NamedAgentError);
   await assert.rejects(store.remove("claude"), /既定の agent は外せない/);
   users.set("a-1", ["s1"]);
@@ -112,10 +113,53 @@ test("launchFor: 既定・無い id は null。名前つきは path と置き場
   const store = createNamedAgentStore({ dir, newId: () => "a-l1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }) });
   assert.equal(store.launchFor("claude"), null);
   assert.equal(store.launchFor("codex"), null);
-  assert.equal(store.launchFor("a-none"), null);
-  await store.create({ name: "cx", kind: "codex", path: "/opt/codex" });
+  assert.deepEqual(store.launchFor("a-none"), { error: "agent「a-none」が見つからない。session の設定で agent を選び直す" });
+  const exe = await fakeExe("codex-l", "codex-cli 0.180.0");
+  await store.create({ name: "cx", kind: "codex", path: exe });
   const l = store.launchFor("a-l1");
   const home = join(dir, "agent-homes", "a-l1");
-  assert.deepEqual(l, { kind: "codex", executable: "/opt/codex", env: { CODEX_HOME: home } });
+  assert.deepEqual(l, { kind: "codex", executable: exe, env: { CODEX_HOME: home } });
   assert.equal((await stat(home)).mode & 0o777, 0o700);
+});
+
+test("同時の create 10 個が全部保存され、答えが結果と合う。create と update・remove の同時", async () => {
+  let n = 0;
+  const store = createNamedAgentStore({ dir, newId: () => `a-c${++n}`, check: async (k, p) => { await new Promise((r) => setTimeout(r, 5)); return { ok: true, kind: k, resolvedPath: p, version: "1.0.0" }; } });
+  const rs = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => store.create({ name: `w${i}`, kind: "claude", path: `/opt/w${i}` })));
+  assert.ok(rs.every((r) => r.status === "fulfilled"));
+  const saved = JSON.parse(await readFile(join(dir, "agents.json"), "utf8"));
+  assert.deepEqual(saved.agents.map((x: { name: string }) => x.name).sort(), Array.from({ length: 10 }, (_, i) => `w${i}`).sort());
+  // 同じ名前の同時の create は 1 つだけ通り、通った物が残る
+  const dup = await Promise.allSettled([store.create({ name: "same", kind: "claude" }), store.create({ name: "same", kind: "codex" }), store.create({ name: "same", kind: "claude" })]);
+  const ok = dup.filter((r) => r.status === "fulfilled") as PromiseFulfilledResult<{ id: string }>[];
+  assert.equal(ok.length, 1);
+  const after = await store.list();
+  assert.deepEqual(after.filter((a) => a.name === "same").map((a) => a.id), [ok[0]!.value.id]);
+  // create・update・remove の同時
+  const [c, u, d] = await Promise.allSettled([store.create({ name: "x1", kind: "codex" }), store.update("a-c1", { name: "w0b" }), store.remove("a-c2")]);
+  assert.equal(c.status, "fulfilled"); assert.equal(u.status, "fulfilled"); assert.equal(d.status, "fulfilled");
+  const names = (await store.list()).map((a) => a.name);
+  assert.ok(names.includes("x1") && names.includes("w0b") && !names.includes("w1") && !names.includes("w0"));
+});
+
+test("launchFor: 起動の時の再検査（others の書き込み権・消えた file）は起こさない理由。保存するのは realpath", async () => {
+  const store = createNamedAgentStore({ dir, newId: () => "a-q1" });
+  const exe = await fakeExe("claude-q", "2.1.337 (Claude Code)");
+  const { symlink } = await import("node:fs/promises");
+  await symlink(exe, join(dir, "claude-link"));
+  const a = await store.create({ name: "q", kind: "claude", path: join(dir, "claude-link") });
+  assert.equal(a.path, exe);
+  await chmod(exe, 0o757);
+  assert.match((store.launchFor("a-q1") as { error: string }).error, /others の書き込み権/);
+  await rm(exe);
+  assert.match((store.launchFor("a-q1") as { error: string }).error, /path の file が無い/);
+});
+
+test("壊れた agents.json: 起動は理由つきの error、一覧は error で上書きしない", async () => {
+  await writeFile(join(dir, "agents.json"), "{broken");
+  const store = createNamedAgentStore({ dir });
+  assert.match((store.launchFor("a-x") as { error: string }).error, /agents.json が壊れている/);
+  await assert.rejects(store.list(), /agents.json が壊れている/);
+  await assert.rejects(store.create({ name: "n", kind: "claude" }), /agents.json が壊れている/);
+  assert.equal(await readFile(join(dir, "agents.json"), "utf8"), "{broken");
 });
