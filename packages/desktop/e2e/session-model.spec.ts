@@ -138,3 +138,42 @@ test.describe("session model (W33)", () => {
     await expect(dlg.getByTestId("settings-model-current")).toHaveText("今: sonnet");
   });
 });
+
+// W39 (L5): the header at a 800px window. A long session name keeps its room; the mark gives way first (down to its icon, the full text in the title).
+test.describe("session model header at 800px (W39)", () => {
+  test.use({ seed: boardSeed, viewport: { width: 800, height: 700 } });
+  const LONG_NAME = "long-session-name-forty-characters-00040";
+  const LONG_MODEL = "claude-model-name-that-is-sixty-characters-long-0123456789ab";
+
+  for (const [label, row, common] of [
+    ["short name + default", { name: "s1", model: null }, "opus"],
+    ["long name + long model", { name: LONG_NAME, model: LONG_MODEL }, null],
+    ["long name + default (long common model)", { name: LONG_NAME, model: null }, LONG_MODEL],
+  ] as const) {
+    test(label, async ({ page }) => {
+      await page.goto("/");
+      await withMock(page, (m, c) => { m.centerCommonModel = c; }, common);
+      await putSession(page, { ...row });
+      await pickSession(page, row.name);
+      const bar = page.getByTestId("session-main").getByTestId("session-bar");
+      const mark = bar.getByTestId("session-model-mark");
+      await expect(mark).toBeVisible();
+      const name = await bar.getByTestId("session-bar-name").evaluate((el) => ({ cw: el.clientWidth, sw: el.scrollWidth }));
+      if (row.name === "s1") expect(name.cw).toBeGreaterThanOrEqual(name.sw);
+      else expect(name.cw).toBeGreaterThanOrEqual(80);
+      const b = (await bar.boundingBox())!;
+      const m = (await mark.boundingBox())!;
+      const a = (await mark.getByTestId("session-model-agent").boundingBox())!;
+      const r = (await bar.getByTestId("session-remote-open").boundingBox())!;
+      console.log(`desktop 800 ${label}: name=${JSON.stringify(name)} bar=${Math.round(b.width)}x${Math.round(b.height)} mark=${Math.round(m.width)}`);
+      expect(b.height).toBeLessThanOrEqual(40);
+      expect(m.width).toBeGreaterThanOrEqual(20);
+      expect(m.x + m.width).toBeLessThanOrEqual(b.x + b.width);
+      expect(a.x + a.width).toBeLessThanOrEqual(m.x + m.width + 1);
+      expect(r.x).toBeGreaterThanOrEqual(m.x + m.width);
+      expect(r.x + r.width).toBeLessThanOrEqual(800);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+      if (common === "opus") await expect(mark.getByTestId("session-model-name")).toHaveText("既定（opus）");
+    });
+  }
+});
