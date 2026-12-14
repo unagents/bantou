@@ -133,3 +133,69 @@ test("dispose stops the refresh and drops answers in flight", async () => {
   assert.deepEqual(h.states, [{ status: "loading" }]);
   assert.equal(h.timers.size, 0);
 });
+
+test("refreshNow fetches at once, without waiting for the 15 s timer, and re-arms it", async () => {
+  const h = harness();
+  h.poller.select("s");
+  await h.answer([{ name: "a" }]);
+  assert.equal(h.timers.size, 1);
+  h.poller.refreshNow();
+  assert.equal(h.pending.length, 1, "fetched without a tick");
+  assert.equal(h.pending[0]!.session, "s");
+  assert.equal(h.timers.size, 0, "the old timer is dropped while fetching");
+  assert.deepEqual(h.last(), { status: "ready", changes: [{ name: "a" }] }, "the list stays while fetching");
+  await h.answer([]);
+  assert.deepEqual(h.last(), { status: "ready", changes: [] });
+  assert.equal(h.timers.size, 1, "the 15 s refresh is armed again");
+});
+
+test("refreshNow drops the answer of a fetch that was on its way (the old generation)", async () => {
+  const h = harness();
+  h.poller.select("s");
+  await h.answer([{ name: "a" }]);
+  h.tick();
+  h.poller.refreshNow();
+  assert.equal(h.pending.length, 2);
+  // the older fetch answers last, with the list from before the deletion
+  h.pending[1]!.resolve([{ name: "b" }]);
+  await new Promise((r) => setTimeout(r, 0));
+  h.pending[0]!.resolve([{ name: "a" }, { name: "deleted" }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(h.last(), { status: "ready", changes: [{ name: "b" }] });
+});
+
+test("a failed refreshNow keeps the last list", async () => {
+  const h = harness();
+  h.poller.select("s");
+  await h.answer([{ name: "a" }]);
+  h.poller.refreshNow();
+  const before = h.states.length;
+  await h.fail("down");
+  assert.equal(h.states.length, before, "nothing was set: the list stays");
+  assert.deepEqual(h.last(), { status: "ready", changes: [{ name: "a" }] });
+  assert.equal(h.timers.size, 1);
+});
+
+test("refreshNow also fetches while the window is hidden (the user just acted), and does nothing without a session", async () => {
+  const h = harness();
+  h.poller.refreshNow();
+  assert.equal(h.pending.length, 0);
+  h.poller.select("s");
+  await h.answer([{ name: "a" }]);
+  h.setVisible(false);
+  h.poller.refreshNow();
+  assert.equal(h.pending.length, 1);
+});
+
+test("refreshNow during the first load keeps showing the error if that fails too", async () => {
+  const h = harness();
+  h.poller.select("s");
+  h.poller.refreshNow();
+  assert.equal(h.pending.length, 2);
+  h.pending[0]!.resolve([{ name: "stale" }]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(h.last(), { status: "loading" }, "the dropped first answer is not shown");
+  h.pending[1]!.reject(new Error("down"));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(h.last()?.status, "error");
+});
