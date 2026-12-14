@@ -5,7 +5,7 @@
 // 芯（行の並び・高さ・付いて行き）は composables/conversationView.ts。
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { rowsOf, ScrollFollow, VirtualRows, oneLineOf, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
+import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
 
@@ -20,7 +20,7 @@ const rows = shallowRef<ConversationRow[]>([]);
 const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom: 0, total: 0 });
 const unseen = ref(0);
 const viewport = ref(0);
-let loadingOlder = false;
+const older = new OlderLoader();
 
 const visible = computed(() => rows.value.slice(range.value.start, range.value.end));
 /** 下寄せの余白（中身が窓より短い時） */
@@ -47,7 +47,7 @@ async function relayout(change: () => void) {
 
 function pull() {
   const s = store.get(props.session);
-  const next = s ? rowsOf(s.events, s.partials) : [];
+  const next = s ? rowsOf(s.events, s.partials, edgeMarkOf(s)) : [];
   void relayout(() => {
     rows.value = next;
     virtual.setKeys(next.map((r) => r.key));
@@ -61,7 +61,7 @@ watch(
   (now, before) => {
     if (before) store.close(before);
     follow.jumpToBottom(viewport.value);
-    void store.open(now).then(pull);
+    void openAndFill(now);
     pull();
   },
 );
@@ -81,15 +81,27 @@ async function onScroll() {
   follow.onScroll(Math.max(0, el.scrollTop - bottomAlign.value), viewport.value);
   unseen.value = follow.unseen;
   recalc();
+  // 上の端から 1 画面の所で before の頁を取る（重ねて取らない）。足した後の位置は pull → relayout が anchor で保つ。
   const s = store.get(props.session);
-  if (el.scrollTop < 200 && s?.hasOlder && !loadingOlder) {
-    loadingOlder = true;
-    try {
-      emit("loadedOlder", await store.loadOlder(props.session));
-    } finally {
-      loadingOlder = false;
-    }
-  }
+  const n = await older.maybeLoad(el.scrollTop, viewport.value, !!s?.hasOlder, () => store.loadOlder(props.session));
+  if (n !== null) emit("loadedOlder", n);
+}
+
+/** 最初の表示: 描いた高さが窓 × 1.5 に足りなければ、最大 5 頁まで取り足す。 */
+async function openAndFill(session: string) {
+  await store.open(session);
+  pull();
+  await older.fillInitial(
+    viewport.value,
+    () => virtual.total,
+    () => !!store.get(session)?.hasOlder,
+    async () => {
+      const n = await store.loadOlder(session);
+      pull();
+      await nextTick();
+      return n;
+    },
+  );
 }
 
 async function toBottom() {
@@ -110,7 +122,7 @@ onMounted(() => {
     });
     ro.observe(el);
   }
-  void store.open(props.session).then(pull);
+  void openAndFill(props.session);
   pull();
 });
 onBeforeUnmount(() => {
@@ -130,7 +142,14 @@ onBeforeUnmount(() => {
           class="py-1.5"
           data-testid="conversation-row"
         >
-          <template v-if="row.type === 'partial'">
+          <div
+            v-if="row.type === 'edge'"
+            class="text-center text-xs text-(--color-cork-muted)"
+            :data-testid="row.mark.kind === 'start' ? 'conversation-start' : 'conversation-lost'"
+          >
+            {{ row.mark.label }}
+          </div>
+          <template v-else-if="row.type === 'partial'">
             <MessageAssistant :text="row.partial.text" streaming />
           </template>
           <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" />

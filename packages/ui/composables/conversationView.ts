@@ -9,11 +9,14 @@ import type { PartialText } from "./conversationStore";
 export type ConversationRow =
   | { key: string; type: "event"; event: ConversationEvent }
   /** 進行中の block（まだ確定していない文）。 */
-  | { key: string; type: "partial"; partial: PartialText };
+  | { key: string; type: "partial"; partial: PartialText }
+  /** 一番上の印（会話の始まり / ここより前は残っていない）。仮想 scroll の行にして、出た時も anchor で位置を保つ。 */
+  | { key: string; type: "edge"; mark: EdgeMark };
 
-/** 描く行の並び。確定した block と同じ messageId:index の partial は出さない（確定の方を描く）。 */
-export function rowsOf(events: readonly ConversationEvent[], partials?: ReadonlyMap<string, PartialText>): ConversationRow[] {
+/** 描く行の並び。確定した block と同じ messageId:index の partial は出さない（確定の方を描く）。edge が在れば一番上に置く。 */
+export function rowsOf(events: readonly ConversationEvent[], partials?: ReadonlyMap<string, PartialText>, edge?: EdgeMark | null): ConversationRow[] {
   const rows: ConversationRow[] = events.map((event) => ({ key: `e${event.seq}`, type: "event", event }));
+  if (edge) rows.unshift({ key: `edge:${edge.kind}`, type: "edge", mark: edge });
   if (partials && partials.size > 0) {
     const done = new Set<string>();
     for (const e of events) if (e.kind === "assistant_block") done.add(`${e.messageId}:${e.index}`);
@@ -189,13 +192,13 @@ export class ScrollFollow {
   }
 }
 
-/** 他の kind の仮の 1 行（UI3・UI4 で部品にする）。 */
+/** 他の kind の仮の 1 行（UI3・UI4 で部品にする）。長い出力を省いた時は「省略（元の大きさ）」の印を足す。 */
 export function oneLineOf(e: ConversationEvent): string {
   switch (e.kind) {
     case "tool_call":
-      return `tool: ${e.name}`;
+      return withTruncation(`tool: ${e.name}`, e);
     case "tool_result":
-      return `tool result${e.isError ? " (error)" : ""}`;
+      return withTruncation(`tool result${e.isError ? " (error)" : ""}`, e);
     case "ask":
       return `ask: ${e.type} ${e.toolName}`;
     case "ask_resolved":
@@ -217,4 +220,77 @@ export function oneLineOf(e: ConversationEvent): string {
     default:
       return e.kind;
   }
+}
+
+// ---- 上の端での取り足しと終わりの印（設計 3.4.2・3.4.6、計画 UI10） ----
+
+/** 最初の表示で、描いた高さが窓の高さ × この倍に足りなければ取り足す。 */
+export const FILL_RATIO = 1.5;
+/** 最初の表示で取り足す頁の上限。 */
+export const FILL_MAX_PAGES = 5;
+
+/** 上の端から 1 画面の所に来たら before の頁を取る。 */
+export function nearTop(scrollTop: number, viewport: number): boolean {
+  return scrollTop <= viewport;
+}
+
+/**
+ * 上に頁を足す係。取っている最中は重ねて取らない。
+ * - maybeLoad: 上の端から 1 画面の所で hasOlder なら load を呼ぶ（足せた件数を返す。呼ばなかったら null）。
+ * - fillInitial: 描いた高さが窓 × 1.5 に足りない間、最大 5 頁まで取り足す。
+ */
+export class OlderLoader {
+  loading = false;
+
+  async maybeLoad(scrollTop: number, viewport: number, hasOlder: boolean, load: () => Promise<number>): Promise<number | null> {
+    if (!hasOlder || !nearTop(scrollTop, viewport)) return null;
+    return this.run(load);
+  }
+
+  async fillInitial(viewport: number, height: () => number, hasOlder: () => boolean, load: () => Promise<number>): Promise<number> {
+    let pages = 0;
+    while (pages < FILL_MAX_PAGES && hasOlder() && height() < viewport * FILL_RATIO) {
+      const n = await this.run(load);
+      if (n === null) break; // 他の取り足しの最中
+      pages++;
+      if (n === 0) break;
+    }
+    return pages;
+  }
+
+  private async run(load: () => Promise<number>): Promise<number | null> {
+    if (this.loading) return null;
+    this.loading = true;
+    try {
+      return await load();
+    } finally {
+      this.loading = false;
+    }
+  }
+}
+
+/** 一番上の印。hasOlder が残っている間は無し。 */
+export type EdgeMark = { kind: "start"; label: string } | { kind: "lost"; label: string };
+
+export function edgeMarkOf(state: { hasOlder: boolean; truncatedBefore: boolean } | undefined): EdgeMark | null {
+  if (!state || state.hasOlder) return null;
+  return state.truncatedBefore ? { kind: "lost", label: "ここより前は残っていない" } : { kind: "start", label: "会話の始まり" };
+}
+
+/** byte の数を人の読める大きさに。 */
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+/** 長い出力を省いた印（tool_call・tool_result の truncated）。省いていなければ null。 */
+export function truncationMarkOf(e: ConversationEvent): string | null {
+  if ((e.kind !== "tool_call" && e.kind !== "tool_result") || !e.truncated) return null;
+  return e.originalBytes !== undefined ? `省略（元の大きさ ${formatBytes(e.originalBytes)}）` : "省略";
+}
+
+function withTruncation(line: string, e: ConversationEvent): string {
+  const mark = truncationMarkOf(e);
+  return mark ? `${line} ${mark}` : line;
 }
