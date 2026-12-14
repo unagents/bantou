@@ -4,10 +4,11 @@
 // URL・code・token は log・file に書かない（attempt の記録は memory だけ）。
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
 import { LOGIN_CODE } from "./agents/claude/login.js";
+import { SHELL_ENV_EXCLUDE_PATTERNS } from "./agents/codex/mcp.js";
 import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
 
 /** 外す時の logout の上限（L7）。 */
@@ -64,6 +65,10 @@ export const DEFAULT_AGENT_LOGIN_TIMINGS: AgentLoginTimings = {
   verifyMs: 60_000,
 };
 export const AGENT_LOGIN_MAX_CONCURRENT = 2;
+/** center 全体の login の開始の上限（M3: 1 分に 6 回まで）。 */
+export const AGENT_LOGIN_GLOBAL_WINDOW_MS = 60_000;
+export const AGENT_LOGIN_GLOBAL_MAX_STARTS = 6;
+export const TOO_MANY_LOGIN_STARTS = "ログインの開始が多すぎる。少し待ってからやり直す";
 export const STATUS_MAX_CONCURRENT = 2;
 const TAIL_BYTES = 4096;
 const NO_BROWSER = "#!/bin/sh\nexit 0\n";
@@ -88,6 +93,8 @@ export interface AgentLoginManager {
   checkAgentLogin(agentId: string): Promise<AgentLoginCheck>;
   /** 一覧の login（process を起こさない。覚えが無ければ UNKNOWN）。 */
   cachedAgentLogin(agentId: string): AgentLoginListValue;
+  /** path を変えた時など: login の状態の覚えを消す（次の確かめで取り直す）。 */
+  forgetAgentLoginCheck?(agentId: string): void;
   /** center が止まる時: 動いている login を止める。 */
   shutdown(): Promise<void>;
   /**
@@ -123,6 +130,15 @@ interface Attempt {
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g;
 const DEVICE_CODE_RE = /\b[A-Z0-9]{4}-[A-Z0-9]{5}\b/;
 const DEVICE_CODE_FALLBACK_RE = /\b[A-Z0-9]{3,8}-[A-Z0-9]{3,8}\b/;
+/** 伏せる時の code（L1: 1 行の中の全部・小文字も）。 */
+const REDACT_CODE_RE = /\b[A-Za-z0-9]{3,8}-[A-Za-z0-9]{3,8}\b/g;
+/** scheme の無い URL（L1）。 */
+const REDACT_BARE_URL_RE = /\b[a-z0-9.-]+\.[a-z]{2,}\/\S*/gi;
+
+/** 親の env から除く名前（codex の shell の env と同じ。`*` で終わる物は前方一致）。 */
+function excludedByPattern(k: string): boolean {
+  return SHELL_ENV_EXCLUDE_PATTERNS.some((p) => (p.endsWith("*") ? k.startsWith(p.slice(0, -1)) : k === p));
+}
 const OPENAI_URL_RE = /https:\/\/(?:[a-z0-9-]+\.)*openai\.com\/[A-Za-z0-9._~\/?=&%-]*/;
 
 /** 親の env から認証に関わる物を除き、置き場と BROWSER を置く。 */
@@ -131,6 +147,7 @@ export function loginEnv(kind: AgentKind, base: NodeJS.ProcessEnv, home: string,
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined) continue;
     if (/^(CLAUDE|ANTHROPIC)/.test(k)) continue;
+    if (excludedByPattern(k)) continue;
     if (kind === "codex" && (/^CODEX_/.test(k) || k === "OPENAI_API_KEY")) continue;
     env[k] = v;
   }
@@ -143,7 +160,10 @@ export function loginEnv(kind: AgentKind, base: NodeJS.ProcessEnv, home: string,
 export function ensureNoBrowser(dir: string): string {
   const bin = join(dir, "bin");
   mkdirSync(bin, { recursive: true, mode: 0o700 });
+  chmodSync(bin, 0o700);
   const f = join(bin, "bantou-no-browser");
+  // symlink なら消して作り直す（辿って書かない）
+  try { if (lstatSync(f).isSymbolicLink()) unlinkSync(f); } catch { /* 無い */ }
   let cur: string | null = null;
   try { cur = readFileSync(f, "utf8"); } catch { /* 無い */ }
   if (cur !== NO_BROWSER) writeFileSync(f, NO_BROWSER, { mode: 0o700 });
@@ -157,7 +177,8 @@ export function redactTail(text: string, lines = 3): string {
   return ls
     .map((l) => l
       .replace(/https?:\/\/\S+/g, "[url]")
-      .replace(DEVICE_CODE_FALLBACK_RE, "[code]")
+      .replace(REDACT_BARE_URL_RE, "[url]")
+      .replace(REDACT_CODE_RE, "[code]")
       .replace(/[A-Za-z0-9#_\-.]{20,}/g, "[redacted]"))
     .join(" / ");
 }
@@ -175,7 +196,9 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   let statusActive = 0;
   const statusWaiters: (() => void)[] = [];
 
-  const running = () => [...attempts.values()].filter((a) => a.child && !isFinal(a.state)).length;
+  // 同時の数: child の process が生きている物を、final の状態でも数える（M3）
+  const running = () => [...attempts.values()].filter((a) => a.child).length;
+  let globalStarts: number[] = [];
   function isFinal(s: AgentLoginState): boolean { return s === "succeeded" || s === "failed" || s === "cancelled" || s === "timeout"; }
 
   function view(a: Attempt): AgentLoginAttemptView {
@@ -236,7 +259,8 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       }
       if (a.tail.replace(/\s+/g, "").toLowerCase().includes("pastecodehere")) a.sawPrompt = true;
       // URL が出れば code を待つ（待つ文の無い版でも）
-      if (a.url && a.state === "starting") a.state = "waiting-code";
+      // code 待ちの文だけで URL が出ない時も code を受ける（loginUrl は null のまま）
+      if ((a.url || a.sawPrompt) && a.state === "starting") a.state = "waiting-code";
       if ((a.url || a.sawPrompt) && a.stepTimer && a.state !== "verifying") { clearTimeout(a.stepTimer); a.stepTimer = null; }
     } else {
       if (!a.url) { const m = OPENAI_URL_RE.exec(a.tail); if (m) a.url = m[0].replace(/[.,)]+$/, ""); }
@@ -326,6 +350,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   }
 
   const mgr: AgentLoginManager = {
+    forgetAgentLoginCheck(agentId) { checks.delete(agentId); },
     async startAgentLogin(agentId) {
       sweep();
       const curId = byAgent.get(agentId);
@@ -335,9 +360,12 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       const n = now();
       const last = lastStart.get(agentId);
       if (last !== undefined && n - last < t.startIntervalMs) throw new AgentLoginError("login を始めたばかり。少し待ってからやり直す");
+      globalStarts = globalStarts.filter((x) => n - x < AGENT_LOGIN_GLOBAL_WINDOW_MS);
+      if (globalStarts.length >= AGENT_LOGIN_GLOBAL_MAX_STARTS) throw new AgentLoginError(TOO_MANY_LOGIN_STARTS);
       if (running() >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
       const tg = await target(agentId);
       lastStart.set(agentId, n);
+      globalStarts.push(n);
       const args = tg.kind === "claude" ? ["auth", "login", "--claudeai"] : ["login", "--device-auth"];
       const limit = tg.kind === "claude" ? t.claudeMs : t.codexMs;
       const child = spawn(tg.exe, args, { env: tg.env, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -452,6 +480,9 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       } catch { return null; }
       let env: Record<string, string>;
       try { env = loginEnv(agent.kind, baseEnv, home, ensureNoBrowser(opts.dir)); } catch { return null; }
+      // 種類と実行 file が食い違っても既定の置き場に logout が流れないよう、両方を置き場に向ける
+      env.CLAUDE_CONFIG_DIR = home;
+      env.CODEX_HOME = home;
       return new Promise<number | null>((res) => {
         let child: ChildProcess;
         try {

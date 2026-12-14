@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { createAgentLoginManager, loginEnv, redactTail, type AgentLoginManager, type AgentLoginTimings } from "../src/agent-login.js";
+import { createAgentLoginManager, loginEnv, redactTail, ensureNoBrowser, TOO_MANY_LOGIN_STARTS, type AgentLoginManager, type AgentLoginTimings } from "../src/agent-login.js";
 import { createNamedAgentStore, type NamedAgentStore } from "../src/named-agents.js";
 
 // 一時物は package の中（/tmp を使わない）。偽の claude / codex は node の script。
@@ -25,7 +25,7 @@ if (a === "auth status --json") { const ok = fs.existsSync(mark); process.stdout
 if (a === "auth login --claudeai") {
   if (process.env.FAKE_SILENT) { setInterval(() => {}, 1000); return; }
   if (process.env.FAKE_GRANDCHILD) { const c = require("child_process").spawn(process.execPath, ["-e", "fs=require('fs');fs.writeFileSync(process.argv[1], String(process.pid));setInterval(()=>{},1000)", process.env.FAKE_GRANDCHILD], { stdio: "ignore" }); }
-  process.stdout.write("If the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz\\nPaste code here if prompted > ");
+  if (process.env.FAKE_NO_URL) process.stdout.write("Paste code here if prompted > "); else process.stdout.write("If the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz\\nPaste code here if prompted > ");
   let buf = ""; process.stdin.on("data", (d) => { buf += d; if (buf.includes("\\n")) { const c = buf.trim(); if (c === "hang") return; if (c === "ok") { fs.writeFileSync(mark, "1"); process.stdout.write("Login successful\\n"); process.exit(0); } else { process.stdout.write("Invalid code\\n"); process.exit(1); } } });
   setInterval(() => {}, 1000); return;
 }
@@ -207,3 +207,75 @@ test("redactTail は URL・code・長い値を伏せる", () => {
 function readFileSyncSafe(p: string): string | false {
   try { const s = readFileSync(p, "utf8"); return s.length > 0 ? s : false; } catch { return false; }
 }
+
+test("L1: redactTail は 1 行の 2 つ目以降の code・小文字の code・scheme の無い URL も伏せる", () => {
+  const r = redactTail("Enter ABCD-12345 or EFGH-67890\ncode abcd-efgh1\nvisit claude.ai/oauth/authorize?x=1", 3);
+  assert.doesNotMatch(r, /ABCD-12345|EFGH-67890|abcd-efgh1|claude\.ai|oauth/);
+  assert.match(r, /Enter \[code\] or \[code\]/);
+  assert.match(r, /visit \[url\]/);
+});
+
+test("L3: loginEnv は BANTOU_*・messenger の token を除き、HOME・PATH・proxy・NODE_EXTRA_CA_CERTS は残す", () => {
+  const e = loginEnv("claude", { BANTOU_X: "1", AGENT_MESSENGER_TOKEN: "t", CLAUDE_CODE_MESSAGING_TOKEN: "t", HOME: "/home/u", PATH: "p", HTTPS_PROXY: "x", NO_PROXY: "y", NODE_EXTRA_CA_CERTS: "/c" }, "/h", "/b");
+  assert.deepEqual(e, { HOME: "/home/u", PATH: "p", HTTPS_PROXY: "x", NO_PROXY: "y", NODE_EXTRA_CA_CERTS: "/c", CLAUDE_CONFIG_DIR: "/h", BROWSER: "/b" });
+});
+
+test("M3: center 全体で 1 分に 6 回まで。越えたら断る", async () => {
+  let n = 1_000_000;
+  const { store, m: m0 } = await setup({ startIntervalMs: 0 });
+  await m0.shutdown();
+  const m = createAgentLoginManager({ store, dir: join(dir, "center"), baseEnv: process.env, now: () => n, timings: { killStepMs: 300, startIntervalMs: 0 } });
+  mgr = m;
+  const ids: string[] = [];
+  for (let i = 0; i < 7; i++) ids.push((await store.create({ name: `r${i}`, kind: "claude", path: join(dir, "fake", "claude") })).id);
+  for (let i = 0; i < 6; i++) {
+    const v = await m.startAgentLogin(ids[i]!);
+    await m.cancelAgentLogin(v.attemptId);
+    await until(() => m.agentLoginAttempt(v.attemptId)?.state === "cancelled");
+  }
+  await assert.rejects(m.startAgentLogin(ids[6]!), new RegExp(TOO_MANY_LOGIN_STARTS));
+  n += 60_001;
+  const v = await m.startAgentLogin(ids[6]!);
+  await m.cancelAgentLogin(v.attemptId);
+});
+
+test("M3: 名前つきの agent は 50 個まで", async () => {
+  let i = 0;
+  const store = createNamedAgentStore({ dir: join(dir, "c50"), defaultHomes: { claude: join(dir, "c50", "dh"), codex: join(dir, "c50", "dx") }, check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
+  for (let k = 0; k < 50; k++) await store.create({ name: `n${k}`, kind: "claude" });
+  await assert.rejects(store.create({ name: "n50", kind: "claude" }), /50 個まで/);
+});
+
+test("claude が code 待ちの文だけを出し URL を出さない時も waiting-code（loginUrl は null）", async () => {
+  const { claude, m } = await setup({}, { ...process.env, FAKE_NO_URL: "1" });
+  const v0 = await m.startAgentLogin(claude);
+  const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x?.state === "waiting-code" ? x : null; });
+  assert.equal(v.loginUrl, null);
+  const r = await m.submitAgentLoginCode(v0.attemptId, "ok");
+  assert.ok(["verifying", "succeeded"].includes(r.state));
+  await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "succeeded");
+});
+
+test("logoutForRemoval: CLAUDE_CONFIG_DIR と CODEX_HOME の両方が置き場に向く", async () => {
+  const out = join(dir, "env-logout.json");
+  const { claude, store, m } = await setup({}, { PATH: process.env.PATH, HOME: process.env.HOME, CODEX_HOME: "/nope", FAKE_ENV_OUT: out });
+  const home = (await store.ensureHome(claude))!;
+  const rec = (await store.get(claude))!;
+  await m.logoutForRemoval(rec, home);
+  const env = JSON.parse(await readFile(out, "utf8")) as Record<string, string>;
+  assert.equal(env.CLAUDE_CONFIG_DIR, home);
+  assert.equal(env.CODEX_HOME, home);
+});
+
+test("ensureNoBrowser: bin dir の権限を 0700 に直し、symlink の file は作り直す", async () => {
+  const d = join(dir, "nb");
+  await mkdir(join(d, "bin"), { recursive: true, mode: 0o755 });
+  await chmod(join(d, "bin"), 0o755);
+  const other = join(dir, "other");
+  await writeFile(other, "#!/bin/sh\nexit 0\n");
+  await symlink(other, join(d, "bin", "bantou-no-browser"));
+  const f = ensureNoBrowser(d);
+  assert.equal((await stat(join(d, "bin"))).mode & 0o777, 0o700);
+  assert.equal((await lstat(f)).isSymbolicLink(), false);
+  assert.equal((await stat(other)).mode & 0o777, 0o644);
+});

@@ -78,6 +78,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true });
+      if (args.path != null || args.clearPath === true) services.agentLogin?.forgetAgentLoginCheck?.(a.id);
       // path を変えた時は版の覚えが別の key になり取り直す。sessions は「次の起動から新しい実行 file を使う」session（動いている物は起こし直さない）
       return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN");
     } catch (e) { throw opFailed(e); }

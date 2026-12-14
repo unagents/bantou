@@ -110,7 +110,10 @@ type LoginPhase = "starting" | "waiting-browser" | "waiting-code" | "verifying" 
 - **決定: pty は使わず pipe（stdin / stdout / stderr）で足りる**。実測 2: stdin が端末でなくても同じ出力で code を待つ。pty が要らないので node-pty にも session の supervisor にも依らない（作り替えの後も残る）。
   - 起こし方: `spawn(executable, args, { env, stdio: "pipe", detached: true })`（自分の process group）。止める時は group に SIGINT → 2 秒で SIGTERM → 2 秒で SIGKILL（実測 2 は Ctrl-C 1 回で終わるが、版の違いに備える）。
   - 出力の読み: stdout・stderr を合わせ、ANSI の制御列を除いて直近 4 KiB だけを memory に持つ（log・file に書かない）。
-- 1 つの agent に同時に走る login は 1 つ。新しい start は前の attempt を cancel してから起こす。全体の同時の数は M3 の上限（短命の process の実行の上限）に乗せる。
+- 1 つの agent に同時に走る login は 1 つ。動いている attempt が在る時の start は、その attempt を返す（cancel しない）。
+- 開始の制限（R27 M3）: 同じ agent の開始の間隔は 10 秒。center 全体の開始は 1 分に 6 回まで（越えたら「ログインの開始が多すぎる。少し待ってからやり直す」）。同時の数は login 独自の上限 2 で、child の process が生きている物を final の状態でも数える。名前つきの agent は 50 個まで。
+- claude が code 待ちの文だけを出して URL を出さない時も waiting-code にして code を受ける（loginUrl は null。画面は「認証の URL を取れなかった。やり直す」を出す）。
+- 直さない物（事実）: (1) center が落ちた時、login の process が残り得る（claude は stdin の EOF で止まる見込み、codex は最大 15 分）。(2) 他の client も agentId から動いている attempt を読め、操作できる（3 層の守りの内側は同じ利用者、という前提）。(3) 実行 file が env（CLAUDE_CONFIG_DIR・CODEX_HOME）を無視・上書きする時は、logout の守り（両方を置き場に向ける）が効かない。
 - 時間の上限: claude 10 分（URL が出るまで 20 秒）、codex 15 分（device code の有効期限。実測 10）。過ぎたら group を止め `expired`。
 - 認証を始めるたびに相手の server に届く（実測 14）。画面の「やり直す」は前の attempt が終わってから押せる形にし、start は 1 agent で 10 秒に 1 回まで（それより早い要求は「少し待って」で断る）。
 - 実行 file: 名前つきの agent の path（launchFor と同じ checkExecutableQuick の後、解決した path）。path 無し = 既定の探し方（起動と同じ resolveClaude / codex の探し方）。

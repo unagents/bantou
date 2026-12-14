@@ -147,9 +147,9 @@ test("外す時に logout が置き場の env で 1 回呼ばれる（claude: au
   await s.remove(x.id);
   const lines = (await readFile(out, "utf8")).trim().split("\n");
   assert.equal(lines.length, 2);
-  assert.equal(lines[0], `auth logout CLAUDE_CONFIG_DIR=${hc} CODEX_HOME=${defCodex}`);
+  assert.equal(lines[0], `auth logout CLAUDE_CONFIG_DIR=${hc} CODEX_HOME=${hc}`); // 両方を置き場に向ける
   // codex は CODEX_ の env を落として置き場だけを指す（claude の env も落とす）
-  assert.equal(lines[1], `logout CLAUDE_CONFIG_DIR= CODEX_HOME=${hx}`);
+  assert.equal(lines[1], `logout CLAUDE_CONFIG_DIR=${hx} CODEX_HOME=${hx}`);
   assert.ok(!lines.some((l) => l.includes(`CLAUDE_CONFIG_DIR=${defClaude}`) && l.startsWith("auth")));
 });
 
