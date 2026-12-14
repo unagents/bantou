@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { agentExecutableCheck, namedAgentCreate, namedAgentDelete, namedAgentList, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentCreate, namedAgentDelete, namedAgentList, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
+import { loginActionLabel } from "../composables/agentLogin";
 import { agentKindLabel, agentPathLabel, loginLabel } from "../composables/namedAgents";
 
 /** Named agents (the center's `namedAgents`): list, add, change and remove. Read again after every operation (no subscription). */
@@ -18,6 +19,7 @@ async function load() {
     rows.value = await namedAgentList();
     unsupported.value = false;
     loadError.value = null;
+    if (loginSupported.value === null) void probeLogin();
   } catch (e) {
     rows.value = [];
     if (isSchemaRejection(e)) unsupported.value = true;
@@ -26,6 +28,40 @@ async function load() {
     loading.value = false;
   }
 }
+// --- login (L4) ---
+/** null: not known yet; false: an old center without the agentLogin API (no login buttons). */
+const loginSupported = ref<boolean | null>(null);
+async function probeLogin() {
+  try {
+    await agentLoginAttemptGet("probe");
+    loginSupported.value = true;
+  } catch (e) {
+    loginSupported.value = !isSchemaRejection(e);
+  }
+}
+/** The agent whose login panel is open (under its card, or in place of the add form). */
+const loginId = ref<string | null>(null);
+const loginNote = ref<{ id: string; text: string; error: boolean } | null>(null);
+function openLogin(a: { id: string }) {
+  loginNote.value = null;
+  loginId.value = loginId.value === a.id ? null : a.id;
+}
+function onLoginDone(ok: boolean) {
+  if (ok) void load();
+}
+async function checkLogin(a: NamedAgent) {
+  loginNote.value = null;
+  try {
+    const r = await agentLoginCheck(a.id);
+    loginNote.value = { id: a.id, text: `ログイン: ${loginLabel(r.login)}`, error: false };
+    await load();
+  } catch (e) {
+    loginNote.value = { id: a.id, text: messageOf(e), error: true };
+  }
+}
+/** The add form turned into the login panel of the agent just saved. */
+const addedLogin = ref<NamedAgent | null>(null);
+
 watch(
   () => props.active,
   (v) => {
@@ -64,15 +100,16 @@ async function check() {
   }
 }
 
-async function create() {
+async function create(login = false) {
   if (!newName.value.trim() || saving.value) return;
   saving.value = true;
   addError.value = null;
   try {
-    await namedAgentCreate(newName.value.trim(), newKind.value, newPath.value.trim() || null);
+    const created = await namedAgentCreate(newName.value.trim(), newKind.value, newPath.value.trim() || null);
     newName.value = "";
     newPath.value = "";
     adding.value = false;
+    if (login) addedLogin.value = created;
     await load();
   } catch (e) {
     addError.value = messageOf(e);
@@ -159,6 +196,12 @@ async function remove() {
 }
 
 const menuOf = (a: NamedAgent) => [
+  ...(loginSupported.value
+    ? [
+        { label: loginActionLabel(a.login), icon: "i-lucide-log-in", onSelect: () => openLogin(a) },
+        { label: "ログインを確かめる", icon: "i-lucide-shield-check", onSelect: () => void checkLogin(a) },
+      ]
+    : []),
   { label: "変更", icon: "i-lucide-pencil", onSelect: () => startEdit(a) },
   {
     label: "外す",
@@ -216,15 +259,27 @@ const menuOf = (a: NamedAgent) => [
       <p v-if="addError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-add-error">{{ addError }}</p>
       <div class="flex justify-end gap-2">
         <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="adding = false" />
-        <UButton size="sm" label="保存" :loading="saving" :disabled="!newName.trim()" data-testid="named-agent-save" @click="create" />
+        <UButton v-if="loginSupported" size="sm" variant="soft" label="保存だけ" :loading="saving" :disabled="!newName.trim()" data-testid="named-agent-save-only" @click="create(false)" />
+        <UButton v-if="loginSupported" size="sm" label="保存してログイン" :loading="saving" :disabled="!newName.trim()" data-testid="named-agent-save" @click="create(true)" />
+        <UButton v-else size="sm" label="保存" :loading="saving" :disabled="!newName.trim()" data-testid="named-agent-save" @click="create(false)" />
       </div>
     </div>
+
+    <AgentLoginPanel
+      v-if="addedLogin"
+      :key="`added-${addedLogin.id}`"
+      :agent-id="addedLogin.id"
+      :agent-name="addedLogin.name"
+      data-testid="named-agent-added-login"
+      @done="onLoginDone"
+      @close="addedLogin = null"
+    />
 
     <ul v-if="!loading && !unsupported" class="flex flex-col gap-2" data-testid="named-agent-list">
       <li
         v-for="a in rows"
         :key="a.id"
-        class="border-cork-border flex flex-col gap-1 rounded border p-2 sm:flex-row sm:items-center sm:gap-3"
+        class="border-cork-border flex flex-col gap-1 rounded border p-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3"
         :data-testid="`named-agent-row-${a.name}`"
       >
         <template v-if="editId === a.id">
@@ -264,19 +319,20 @@ const menuOf = (a: NamedAgent) => [
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
             <span v-if="a.warning" class="text-cork-warning-text text-xs" data-testid="named-agent-row-warning">注意: {{ a.warning }}</span>
             <span class="text-cork-muted text-xs">
-              <span data-testid="named-agent-row-login" :title="a.login === 'OK' ? undefined : loginHelp">ログイン: {{ loginLabel(a.login) }}</span>
+              <span data-testid="named-agent-row-login" :title="a.login === 'OK' || (!a.isDefault && loginSupported) ? undefined : loginHelp">ログイン: {{ loginLabel(a.login) }}</span>
               · <span data-testid="named-agent-row-sessions">session {{ a.sessionCount }}</span>
             </span>
             <p v-if="nextStart?.id === a.id" class="text-cork-muted text-xs" data-testid="named-agent-next-start">
               次の起動から使う session: {{ nextStart.sessions.join("、") }}
             </p>
           </div>
-          <!-- room for the login action (next stage) -->
           <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
             <UDropdownMenu v-if="!a.isDefault" :items="menuOf(a)">
               <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />
             </UDropdownMenu>
           </div>
+          <p v-if="loginNote?.id === a.id" class="w-full text-xs" :class="loginNote.error ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="named-agent-login-note">{{ loginNote.text }}</p>
+          <AgentLoginPanel v-if="loginId === a.id" :key="`row-${a.id}`" :agent-id="a.id" :agent-name="a.name" @done="onLoginDone" @close="loginId = null" />
         </template>
       </li>
     </ul>

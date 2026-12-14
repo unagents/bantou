@@ -1,0 +1,175 @@
+<script setup lang="ts">
+import { agentLoginAttemptGet, agentLoginCancel, agentLoginStart, agentLoginSubmitCode, openExternalUrl, type AgentLoginAttempt } from "../api/center";
+import { loginFinished, loginStateText, pollInterval, remainingText, shouldPoll } from "../composables/agentLogin";
+
+/** A named agent's login on the screen (L4): start, poll every 1.5 s, the URL and code, cancel, retry. The URL and code never leave the screen. */
+const props = defineProps<{ agentId: string; agentName: string }>();
+const emit = defineEmits<{ done: [ok: boolean]; close: [] }>();
+
+const attempt = ref<AgentLoginAttempt | null>(null);
+const error = ref<string | null>(null);
+const code = ref("");
+const busy = ref(false);
+const copied = ref<string | null>(null);
+const now = ref(Date.now());
+let open = true;
+let timer: ReturnType<typeof setTimeout> | null = null;
+let clock: ReturnType<typeof setInterval> | null = null;
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
+
+function schedule() {
+  if (timer) clearTimeout(timer);
+  timer = null;
+  if (!shouldPoll(attempt.value, open)) return;
+  timer = setTimeout(poll, pollInterval(typeof document !== "undefined" && document.hidden));
+}
+async function poll() {
+  const a = attempt.value;
+  if (!a || !open) return;
+  try {
+    const next = await agentLoginAttemptGet(a.attemptId);
+    if (!open) return;
+    set(next ?? { ...a, state: "TIMEOUT", reason: a.reason ?? "ログインの試みが見つからない" });
+  } catch {
+    // keep polling; the error itself may hold the URL, so it is not shown or logged
+  }
+  schedule();
+}
+function set(a: AgentLoginAttempt) {
+  const was = attempt.value?.state;
+  attempt.value = a;
+  if (loginFinished(a.state) && was !== a.state) emit("done", a.state === "SUCCEEDED");
+}
+
+async function start() {
+  busy.value = true;
+  error.value = null;
+  code.value = "";
+  try {
+    const cur = attempt.value;
+    if (cur && !loginFinished(cur.state)) await agentLoginCancel(cur.attemptId).catch(() => null);
+    set(await agentLoginStart(props.agentId));
+  } catch (e) {
+    error.value = messageOf(e);
+  } finally {
+    busy.value = false;
+  }
+  schedule();
+}
+async function submit() {
+  const a = attempt.value;
+  if (!a || !code.value.trim()) return;
+  busy.value = true;
+  error.value = null;
+  try {
+    set(await agentLoginSubmitCode(a.attemptId, code.value.trim()));
+    code.value = "";
+  } catch (e) {
+    error.value = messageOf(e);
+  } finally {
+    busy.value = false;
+  }
+  schedule();
+}
+async function cancel() {
+  const a = attempt.value;
+  if (!a || loginFinished(a.state)) return emit("close");
+  busy.value = true;
+  try {
+    set(await agentLoginCancel(a.attemptId));
+  } catch (e) {
+    error.value = messageOf(e);
+  } finally {
+    busy.value = false;
+  }
+  schedule();
+}
+async function openUrl() {
+  const url = attempt.value?.loginUrl;
+  if (!url) return;
+  try {
+    await openExternalUrl(url);
+  } catch {
+    error.value = "ブラウザで開けない（URL をコピーして開く）";
+  }
+}
+async function copy(what: "url" | "code") {
+  const v = what === "url" ? attempt.value?.loginUrl : attempt.value?.deviceCode;
+  if (!v) return;
+  try {
+    await navigator.clipboard.writeText(v);
+    copied.value = what;
+    setTimeout(() => (copied.value = null), 1500);
+  } catch {
+    error.value = "コピーできない";
+  }
+}
+function onVisibility() {
+  if (!document.hidden) {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    void poll();
+  }
+}
+
+onMounted(() => {
+  clock = setInterval(() => (now.value = Date.now()), 1000);
+  document.addEventListener("visibilitychange", onVisibility);
+  void start();
+});
+onBeforeUnmount(() => {
+  open = false;
+  if (timer) clearTimeout(timer);
+  if (clock) clearInterval(clock);
+  document.removeEventListener("visibilitychange", onVisibility);
+  attempt.value = null; // drop the URL and code
+  code.value = "";
+});
+
+const state = computed(() => attempt.value?.state ?? null);
+const finished = computed(() => !!state.value && loginFinished(state.value));
+</script>
+
+<template>
+  <div class="border-cork-border flex w-full min-w-0 flex-col gap-2 rounded border p-2" data-testid="agent-login" :data-state="state ?? ''">
+    <div class="flex items-center gap-2">
+      <span class="min-w-0 truncate text-sm font-medium">「{{ agentName }}」のログイン</span>
+      <span v-if="attempt && !finished" class="text-cork-muted ml-auto text-xs" data-testid="agent-login-remaining">残り {{ remainingText(attempt.expiresAt, now) }}</span>
+    </div>
+    <p v-if="!attempt && busy" class="text-cork-muted text-xs">ログインを始めている…</p>
+    <p v-if="attempt" class="text-xs break-words whitespace-pre-wrap" :class="finished && state !== 'SUCCEEDED' ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="agent-login-state">
+      {{ loginStateText(attempt) }}
+    </p>
+
+    <template v-if="state === 'WAITING_CODE' && attempt?.loginUrl">
+      <p class="text-xs">1. 下の URL をブラウザで開いてログインする</p>
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <a :href="attempt.loginUrl" target="_blank" rel="noopener noreferrer" class="text-primary min-w-0 flex-1 font-mono text-xs break-all" data-testid="agent-login-url" @click.prevent="openUrl">{{ attempt.loginUrl }}</a>
+        <UButton size="xs" variant="soft" :label="copied === 'url' ? '写した' : '写す'" data-testid="agent-login-copy-url" @click="copy('url')" />
+      </div>
+      <p class="text-xs">2. 表示されたコードを貼る</p>
+      <form class="flex min-w-0 gap-2" @submit.prevent="submit">
+        <UInput v-model="code" class="min-w-0 flex-1 font-mono" placeholder="コード" autocomplete="off" data-testid="agent-login-code" />
+        <UButton type="submit" size="sm" label="送信" :loading="busy" :disabled="!code.trim()" data-testid="agent-login-submit" />
+      </form>
+    </template>
+
+    <template v-if="state === 'WAITING_DEVICE'">
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <a v-if="attempt?.loginUrl" :href="attempt.loginUrl" target="_blank" rel="noopener noreferrer" class="text-primary min-w-0 flex-1 font-mono text-xs break-all" data-testid="agent-login-url" @click.prevent="openUrl">{{ attempt.loginUrl }}</a>
+        <UButton v-if="attempt?.loginUrl" size="xs" variant="soft" :label="copied === 'url' ? '写した' : '写す'" data-testid="agent-login-copy-url" @click="copy('url')" />
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="font-mono text-2xl font-semibold tracking-widest break-all" data-testid="agent-login-device-code">{{ attempt?.deviceCode }}</span>
+        <UButton size="xs" variant="soft" :label="copied === 'code' ? '写した' : '写す'" data-testid="agent-login-copy-code" @click="copy('code')" />
+      </div>
+    </template>
+
+    <p v-if="error" class="text-cork-danger-text text-xs break-words whitespace-pre-wrap" data-testid="agent-login-error">{{ error }}</p>
+    <div class="flex flex-wrap justify-end gap-2">
+      <UButton v-if="!finished && attempt" size="sm" variant="ghost" color="neutral" label="やめる" :disabled="busy" data-testid="agent-login-cancel" @click="cancel" />
+      <UButton v-if="(finished && state !== 'SUCCEEDED') || (!attempt && error) || (state === 'WAITING_CODE' && !attempt?.loginUrl)" size="sm" label="やり直す" :loading="busy" data-testid="agent-login-retry" @click="start" />
+      <UButton v-if="finished || (!attempt && error)" size="sm" variant="ghost" color="neutral" label="閉じる" data-testid="agent-login-close" @click="emit('close')" />
+    </div>
+  </div>
+</template>
