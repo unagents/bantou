@@ -51,11 +51,9 @@ test.describe("phone: conversation session (UI7)", () => {
     });
   }
 
-  // Not yet: with the keyboard in (the conversation gets shorter), ConversationView's virtual rows and the browser's scroll
-  // anchoring move the scroll back and forth (scrollTop flips between the old and the new bottom, the last row is not kept
-  // in view). Turning the anchoring off (overflow-anchor: none) stops the flip but then the first open no longer reaches the
-  // bottom (a late scroll event clears the follow). Left for the ConversationView fix.
-  test.fixme("the conversation's bottom stays visible with the keyboard in", async ({ page, stack }) => {
+  // With the keyboard in (the conversation gets shorter) and out again, the conversation that was at its bottom stays at
+  // its bottom: the follow is cleared only by the user's own scroll, and the scroll anchoring is off (overflow-anchor: none).
+  test("the conversation's bottom stays visible with the keyboard in and out", async ({ page, stack }) => {
     putConversationSession(stack);
     for (let i = 0; i < 30; i++) stack.conversations[CONV]!.push({ kind: "assistant_block", seq: 3 + i, at: Date.now(), data: { messageId: `f${i}`, index: 0, block: "text", text: `行 ${i}` } });
     await page.goto(`/s/${CONV}`);
@@ -71,6 +69,19 @@ test.describe("phone: conversation session (UI7)", () => {
       const b = await last.boundingBox();
       const c = (await conv.getByTestId("composer").boundingBox())!;
       return !!b && b.y >= 0 && b.y + b.height <= c.y + 1;
+    }).toBe(true);
+    await page.evaluate(() => {
+      const vv = window.visualViewport as unknown as Record<string, unknown>;
+      delete vv.height;
+      window.visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(async () => Math.round((await page.getByTestId("phone-session-page").boundingBox())!.height)).toBe(844);
+    await expect.poll(async () => {
+      const b = await last.boundingBox();
+      const c = (await conv.getByTestId("composer").boundingBox())!;
+      const sc = conv.getByTestId("conversation-scroller");
+      const gap = await sc.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+      return !!b && b.y >= 0 && b.y + b.height <= c.y + 1 && gap <= 24;
     }).toBe(true);
   });
 });

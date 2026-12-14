@@ -62,6 +62,19 @@ async function relayout(change: () => void) {
   await nextTick();
   if (el) el.scrollTop = target + bottomAlign.value;
   recalc();
+  await nextTick();
+  pinBottom();
+}
+
+/**
+ * 付いて行く状態なら、描いた中身の本当の一番下へ置き直す。仮想行の入れ替え（上の行を外して padding を足す）の途中で
+ * ブラウザが scrollTop を短い中身に合わせて切り詰める事があるので、描き直しの後と、利用者でない scroll の後に呼ぶ。
+ */
+function pinBottom() {
+  const el = scroller.value;
+  if (!el || !follow.atBottom) return;
+  const bottom = Math.max(0, el.scrollHeight - el.clientHeight);
+  if (el.scrollTop < bottom - 1) el.scrollTop = bottom;
 }
 
 function pull() {
@@ -119,9 +132,14 @@ function byUser(): boolean {
 async function onScroll() {
   const el = scroller.value;
   if (!el) return;
-  follow.onScroll(Math.max(0, el.scrollTop - bottomAlign.value), viewport.value, byUser());
+  const user = byUser();
+  follow.onScroll(Math.max(0, el.scrollTop - bottomAlign.value), viewport.value, user);
   unseen.value = follow.unseen;
   recalc();
+  if (!user && follow.atBottom) {
+    await nextTick();
+    pinBottom();
+  }
   // 上の端から 1 画面の所で before の頁を取る（重ねて取らない）。足した後の位置は pull → relayout が anchor で保つ。
   const s = store.get(props.session);
   const n = await older.maybeLoad(el.scrollTop, viewport.value, !!s?.hasOlder, () => store.loadOlder(props.session));
