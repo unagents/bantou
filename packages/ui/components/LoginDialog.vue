@@ -165,7 +165,7 @@ async function restart() {
             </div>
           </template>
           <p v-else-if="step === 'code' || step === 'sending'" class="text-cork-warning-text text-xs" data-testid="login-url-missing">
-            認証の URL を取れなかった。session の端末の画面に出ている URL をブラウザで開き、認証後に表示されるコードを下に貼る。
+            認証の URL を取れなかった。session の会話の表示に出ている URL をブラウザで開き、認証後に表示されるコードを下に貼る。
           </p>
         </div>
 

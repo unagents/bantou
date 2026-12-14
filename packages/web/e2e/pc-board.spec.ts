@@ -188,7 +188,7 @@ test.describe("PC width main screen", () => {
       if (url) await expect(page.getByTestId("login-url")).toHaveText(url);
       else {
         await expect(page.getByTestId("login-url")).toHaveCount(0);
-        await expect(page.getByTestId("login-url-missing")).toContainText("端末の画面に出ている URL");
+        await expect(page.getByTestId("login-url-missing")).toContainText("会話の表示に出ている URL");
       }
       await page.getByTestId("login-code").fill("abc123#xyz");
       await page.getByTestId("login-send").click();

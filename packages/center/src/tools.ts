@@ -226,7 +226,7 @@ export function registerTools(
       guard(async () => {
         if (!login) throw new Error("再ログインは使えない（pty 入力が無い）");
         const r = await login.start(name);
-        return json(r.loginUrl === null ? { ...r, note: "認証の URL を取れなかった。session の端末の画面に出ている URL を開き、得た code を session_login_code に渡す" } : r);
+        return json(r.loginUrl === null ? { ...r, note: "認証の URL を取れなかった。session の会話の表示に出ている URL を開き、得た code を session_login_code に渡す" } : r);
       }),
   );
   server.registerTool(

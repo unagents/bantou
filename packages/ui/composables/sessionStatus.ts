@@ -69,7 +69,7 @@ export const SLEEP_CONFIRM_BACKGROUND_UNKNOWN = "裏の作業が在るか分か�
 export const SLEEP_BLOCK_INPUT_LOCKED = "起動の途中なので、エージェントが動き始めてからもう一度";
 
 /** Same wording as the center's refusal (`STARTUP_STALL_REASON`). */
-export const SLEEP_BLOCK_STARTUP_WAITING = "起動の途中で止まっている。端末の画面を確かめるのが先";
+export const SLEEP_BLOCK_STARTUP_WAITING = "起動の途中で止まっている。起動前の問いに答えるのが先（会話の表示の問いに答える）";
 
 /**
  * Why the sleep button cannot be pressed (null: it can). Sleep writes a handoff first, so it is refused (never "wait for Stop")

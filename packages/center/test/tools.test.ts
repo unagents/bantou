@@ -567,7 +567,7 @@ test("session_login / session_login_code は LoginFlow に委譲。ok: false は
     assert.equal(r.isError, undefined);
     const body = JSON.parse(text(r));
     assert.equal(body.loginUrl, loginUrl);
-    if (loginUrl === null) assert.match(body.note, /端末の画面に出ている URL/);
+    if (loginUrl === null) assert.match(body.note, /会話の表示に出ている URL/);
     else assert.equal(body.note, undefined);
     await c2.close();
   }
