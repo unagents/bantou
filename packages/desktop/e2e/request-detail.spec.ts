@@ -468,7 +468,7 @@ test.describe("deletion that fails", () => {
       ...base,
       sessionChanges: {
         [session]: {
-          rows: ["moved", "shared", "stores", "failed", "unknown", "tools", "down", "gone"].map((id) => ({ name: `c-${id}`, id, title: `行 ${id}`, status: "todo" })),
+          rows: ["moved", "shared", "stores", "failed", "unknown", "tools", "down", "gone", "cut"].map((id) => ({ name: `c-${id}`, id, title: `行 ${id}`, status: "todo" })),
         },
       },
       requests: {
@@ -480,6 +480,7 @@ test.describe("deletion that fails", () => {
         tools: failing({ message: "x", code: "EXTERNAL_UNAVAILABLE", reason: "unsupported_by_openspec_mcp", missing: ["delete", "change"] }),
         down: failing({ message: "x", code: "EXTERNAL_UNAVAILABLE" }),
         gone: failing({ message: "x", code: "NOT_FOUND" }),
+        cut: { title: "依頼", change: "foo", lane: "todo", deleteNoAnswer: true },
       },
     },
   });
@@ -507,35 +508,46 @@ test.describe("deletion that fails", () => {
       if (id === "moved") await shot(page, "delete-failed");
       await page.getByTestId("delete-cancel").click();
       await expect(page.getByTestId("delete-modal")).toHaveCount(0);
-      await expect(items(page)).toHaveCount(8);
+      await expect(items(page)).toHaveCount(9);
     });
   }
 
-  for (const [index, id, reason] of [
-    [3, "failed", "openspec-mcp が削除に失敗しました。一部だけ消えている場合があります。"],
-    [4, "unknown", "消えたか分かりません。自動では送り直しません。"],
+  for (const [index, id, reason, closes] of [
+    [3, "failed", "openspec-mcp が削除に失敗しました。一部だけ消えている場合があります。", false],
+    [4, "unknown", "消えたか分かりません。自動では送り直しません。", true],
+    [8, "cut", "削除が届いたか分かりません。一覧で確かめてください。", true],
   ] as const) {
-    test(`${id}: says so, does not send again, and reads the detail again`, async ({ page }) => {
+    test(`${id}: says so, does not send again, reads the detail and the list again; closing the dialog ${closes ? "closes the detail" : "keeps the detail"}`, async ({ page }) => {
       await page.goto("/");
+      const before = await listRequests(page);
       await attempt(page, index);
       await expect(page.getByTestId("delete-reason")).toContainText(reason);
+      if (id === "cut") await expect(page.getByTestId("delete-reason")).not.toContainText("削除できませんでした");
       await expect.poll(() => reads(page)).toEqual([id, id]);
+      await expect.poll(() => listRequests(page)).toBeGreaterThan(before);
       expect(await deleteCalls(page)).toEqual([id]);
       await expect(page.getByTestId("delete-modal")).toBeVisible();
+      await page.getByTestId("delete-cancel").click();
+      await expect(page.getByTestId("delete-modal")).toHaveCount(0);
+      if (closes) await expect(page.getByRole("dialog")).toHaveCount(0);
+      else await expect(detail(page)).toBeVisible();
     });
   }
 
   test("a request that is already gone closes the detail and reads the list again at once", async ({ page }) => {
     await page.clock.install();
     await page.goto("/");
-    await expect(items(page)).toHaveCount(8);
+    await expect(items(page)).toHaveCount(9);
     const before = await listRequests(page);
     await attempt(page, 7);
     await expect(page.getByTestId("delete-reason")).toHaveText("既に消えています。一覧を読み直します。");
+    // nothing is read when the failure is shown (not the detail, not the list): that waits for the dialog to close
+    expect(await reads(page)).toEqual(["gone"]);
+    expect(await listRequests(page)).toBe(before);
     await page.getByTestId("delete-cancel").click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    // the list is read again at once (the clock does not move, so it is not the 15 s refresh)
-    await expect.poll(() => listRequests(page)).toBeGreaterThan(before);
+    // the list is read again once, at once (the clock does not move, so it is not the 15 s refresh)
+    await expect.poll(() => listRequests(page)).toBe(before + 1);
     expect(await deleteCalls(page)).toEqual(["gone"]);
   });
 });

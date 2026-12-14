@@ -24,6 +24,8 @@ export type RequestSeed = {
   /** `deleteSessionRequest` is refused with this (no `error`: it succeeds). `held`: it waits for releaseDelete. */
   deleteError?: { message: string; code: string; reason?: string; missing?: string[] };
   deleteHeld?: boolean;
+  /** `deleteSessionRequest` is sent and no answer comes back: the call fails with no code (the connection broke). */
+  deleteNoAnswer?: boolean;
 };
 
 export interface Seed {
@@ -670,6 +672,7 @@ export class MockBantou {
         this.deleteCalls.push(id);
         const r = this.requests[id] ?? {};
         if (r.deleteHeld) await new Promise<void>((resolve) => (this.heldDelete = resolve));
+        if (r.deleteNoAnswer) throw new Error("つながらない: connection reset");
         if (r.deleteError) throw new MockGqlError(r.deleteError.message, r.deleteError.code, { reason: r.deleteError.reason, missing: r.deleteError.missing });
         // the request (and its change) is gone from every session's list from now on
         for (const reply of Object.values(this.sessionChanges)) {

@@ -54,11 +54,17 @@ describe("the reason of a failure", () => {
     const text = describeDeleteError(err(null, undefined, { unsupported: true }));
     assert.ok(text.startsWith("この center は詳細に未対応です"));
   });
+  test("a failure with no code (the call went out, no answer came back) is told as unknown, never as 'not deleted'", () => {
+    assert.equal(describeDeleteError(err(null)), "削除が届いたか分かりません。一覧で確かめてください。");
+    assert.ok(!describeDeleteError(err(null)).includes("削除できませんでした"));
+  });
   test("has a text for every code, a transport failure included", () => {
     for (const code of [null, "NOT_FOUND", "BAD_USER_INPUT", "EXTERNAL_UNAVAILABLE", "OUTCOME_UNKNOWN", "SOMETHING_NEW"]) assert.ok(describeDeleteError(err(code)).length > 0, String(code));
   });
-  test("asks for the list to be read again only when the request may be gone", () => {
-    assert.equal(shouldSettle(err("NOT_FOUND")), true);
+  test("asks for the detail and the list to be read again at once only when the request may be gone or half gone (not for 'already gone')", () => {
+    assert.equal(shouldSettle(err("NOT_FOUND")), false);
+    assert.equal(shouldSettle(err(null)), true);
+    assert.equal(shouldSettle(err(null, undefined, { unsupported: true })), false);
     assert.equal(shouldSettle(err("OUTCOME_UNKNOWN", "outcome_unknown")), true);
     assert.equal(shouldSettle(err("EXTERNAL_UNAVAILABLE", "delete_failed")), true);
     assert.equal(shouldSettle(err("BAD_USER_INPUT", "not_deletable")), false);
@@ -88,7 +94,7 @@ describe("the dialog's phases", () => {
     const step = stepDelete({ phase: "sending" }, { type: "failed", error: err("BAD_USER_INPUT", "not_deletable") });
     assert.equal(step.send, false);
     assert.equal(step.emit, null);
-    assert.deepEqual(step.state, { phase: "failed", message: "todo より先に進んでいるため削除できません。", detail: "center text", settle: false, after: "none" });
+    assert.deepEqual(step.state, { phase: "failed", message: "todo より先に進んでいるため削除できません。", detail: "center text", settle: false, closes: false, after: "none" });
     assert.equal(canCloseDelete(step.state), true);
     // a failed dialog does not send again by itself, nor by a stray confirm
     assert.equal(stepDelete(step.state, { type: "confirm" }).send, false);
@@ -106,16 +112,19 @@ describe("what a screen does after each answer", () => {
     assert.equal(afterDelete({ type: "failed", error: err("OUTCOME_UNKNOWN") }), "reload");
     assert.equal(afterDelete({ type: "failed", error: err("BAD_USER_INPUT", "outcome_unknown") }), "reload");
     assert.equal(afterDelete({ type: "failed", error: err("EXTERNAL_UNAVAILABLE", "delete_failed") }), "reload");
+    assert.equal(afterDelete({ type: "failed", error: err(null) }), "reload");
     assert.equal(afterDelete({ type: "failed", error: err("BAD_USER_INPUT", "not_deletable") }), "none");
     assert.equal(afterDelete({ type: "failed", error: err("EXTERNAL_UNAVAILABLE") }), "none");
   });
-  test("closing the dialog closes the detail after 'already gone' and after an unknown or partial outcome; not after a refusal", () => {
+  test("closing the dialog closes the detail only after 'already gone' and after an unknown outcome (a partial deletion keeps it); not after a refusal", () => {
     const sending = stepDelete(DELETE_CONFIRM, { type: "confirm" }).state;
     const gone = stepDelete(sending, { type: "failed", error: err("NOT_FOUND") });
-    assert.deepEqual(gone.state, { phase: "failed", message: "既に消えています。一覧を読み直します。", detail: "center text", settle: true, after: "leave" });
+    assert.deepEqual(gone.state, { phase: "failed", message: "既に消えています。一覧を読み直します。", detail: "center text", settle: false, closes: true, after: "leave" });
     assert.equal(leavesOnClose(gone.state), true);
     assert.equal(leavesOnClose(stepDelete(sending, { type: "failed", error: err("OUTCOME_UNKNOWN") }).state), true);
-    assert.equal(leavesOnClose(stepDelete(sending, { type: "failed", error: err("EXTERNAL_UNAVAILABLE", "delete_failed") }).state), true);
+    assert.equal(leavesOnClose(stepDelete(sending, { type: "failed", error: err(null) }).state), true);
+    assert.equal(leavesOnClose(stepDelete(sending, { type: "failed", error: err("EXTERNAL_UNAVAILABLE", "delete_failed") }).state), false);
+    assert.equal(stepDelete(sending, { type: "failed", error: err("EXTERNAL_UNAVAILABLE", "delete_failed") }).state.phase === "failed" && (stepDelete(sending, { type: "failed", error: err("EXTERNAL_UNAVAILABLE", "delete_failed") }).state as { settle: boolean }).settle, true);
     assert.equal(leavesOnClose(stepDelete(sending, { type: "failed", error: err("BAD_USER_INPUT", "not_deletable") }).state), false);
     assert.equal(leavesOnClose(stepDelete(sending, { type: "failed", error: err("EXTERNAL_UNAVAILABLE") }).state), false);
     assert.equal(leavesOnClose(DELETE_CONFIRM), false);

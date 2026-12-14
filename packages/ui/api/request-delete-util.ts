@@ -59,20 +59,36 @@ export function describeDeleteError(error: DeleteFailure): string {
     case "BAD_USER_INPUT":
       return "削除できませんでした（入力の誤りです）。";
     default:
+      // No code: the call went out and no answer came back (the transport cannot tell "never reached" from "reached, no answer").
+      // Never claim it was not deleted (binone: gateway.rs send_failure reports "sent, no answer" as an unknown outcome).
+      if (isOutcomeUnknown(error)) return "削除が届いたか分かりません。一覧で確かめてください。";
       return "削除できませんでした。";
   }
 }
 
-/** After these the list is read again (the request may be gone, or half gone). */
-export function shouldSettle(error: Pick<DeleteFailure, "code" | "reason">): boolean {
-  return error.code === "NOT_FOUND" || error.code === "OUTCOME_UNKNOWN" || error.reason === "outcome_unknown" || error.reason === "delete_failed";
+/**
+ * The deletion may or may not have happened: the center says so, or the call got no answer at all (a failure without a code that
+ * is not the "center does not know it" rejection, which sent nothing). Moved from binone's `outcome_unknown` kind, which its
+ * gateway gives to a mutation that was sent without an answer (src-tauri/src/api/gateway.rs `send_failure`, `read_failure`).
+ */
+export function isOutcomeUnknown(error: Pick<DeleteFailure, "code" | "reason" | "unsupported">): boolean {
+  if (error.code === "OUTCOME_UNKNOWN" || error.reason === "outcome_unknown") return true;
+  return error.code === null && !error.reason && !error.unsupported;
+}
+
+/**
+ * After these the detail and the list are read again at once (the request may be gone, or half gone). "Already gone"
+ * (NOT_FOUND) is not one: nothing is read until the dialog is closed, which closes the detail and reads the list once.
+ */
+export function shouldSettle(error: Pick<DeleteFailure, "code" | "reason" | "unsupported">): boolean {
+  return isOutcomeUnknown(error) || error.reason === "delete_failed";
 }
 
 /** What a screen does with an answer: `leave` (the request is gone: close it), `reload` (it may be gone or half gone: read again), `none`. */
 export type AfterDelete = "leave" | "reload" | "none";
 
 /** `NOT_FOUND` means it is already gone (leave); an unknown or partial outcome is read again; other failures change nothing. */
-export function afterDelete(result: { type: "succeeded" } | { type: "failed"; error: Pick<DeleteFailure, "code" | "reason"> }): AfterDelete {
+export function afterDelete(result: { type: "succeeded" } | { type: "failed"; error: Pick<DeleteFailure, "code" | "reason" | "unsupported"> }): AfterDelete {
   if (result.type === "succeeded") return "leave";
   const { error } = result;
   if (error.code === "NOT_FOUND" && !error.reason) return "leave";
@@ -82,16 +98,17 @@ export function afterDelete(result: { type: "succeeded" } | { type: "failed"; er
 export type DeletePhase =
   | { phase: "confirm" }
   | { phase: "sending" }
-  | { phase: "failed"; message: string; detail: string; settle: boolean; after: AfterDelete };
+  | { phase: "failed"; message: string; detail: string; settle: boolean; closes: boolean; after: AfterDelete };
 
 export const DELETE_CONFIRM: DeletePhase = { phase: "confirm" };
 
 /**
- * When the dialog is closed after a failure that found the request gone, or that left its outcome unknown (or partial), the
- * detail closes too and the list is read again: the detail is not the request any more, or no longer known to be.
+ * When the dialog is closed after a failure that found the request already gone, or that left its outcome unknown, the detail
+ * closes too and the list is read again. A partial deletion (`delete_failed`) keeps the detail (as binone's does): the request
+ * is still there, read again.
  */
 export function leavesOnClose(state: DeletePhase): boolean {
-  return state.phase === "failed" && state.settle;
+  return state.phase === "failed" && state.closes;
 }
 
 /** The dialog may be closed unless a deletion is on its way. */
@@ -117,8 +134,13 @@ export function stepDelete(state: DeletePhase, event: DeleteEvent): DeleteStep {
   if (event.type === "succeeded") return { state: DELETE_CONFIRM, send: false, emit: "deleted" };
   const { error } = event;
   return {
-    state: { phase: "failed", message: describeDeleteError(error), detail: error.detail, settle: shouldSettle(error), after: afterDelete(event) },
+    state: { phase: "failed", message: describeDeleteError(error), detail: error.detail, settle: shouldSettle(error), closes: closesDetail(error), after: afterDelete(event) },
     send: false,
     emit: null,
   };
+}
+
+/** The detail closes with the dialog after: already gone, or an unknown outcome (with success, these are the only three). */
+export function closesDetail(error: Pick<DeleteFailure, "code" | "reason" | "unsupported">): boolean {
+  return (error.code === "NOT_FOUND" && !error.reason) || isOutcomeUnknown(error);
 }
