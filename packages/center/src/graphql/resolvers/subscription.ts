@@ -136,11 +136,10 @@ const fields: Record<string, SubscriptionField> = {
     subscribe: (_p, args, { services }) => {
       const session = String(args.session);
       const after = typeof args.after === "number" ? args.after : undefined;
-      // E2-1: どの session にも案内の 1 行（ANSI 無し）を流して終わる
-      return listen<ReturnType<typeof terminalEvent>>((emit, end) => {
-        emit({ type: "output", id: 0, data: Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64"), status: null });
-        emit({ type: "status", id: null, data: null, status: "end" });
-        end();
+      // E2-1: どの session にも案内の 1 行（ANSI 無し）を 1 回流し、end せず開いたままにする（0.1.100 の client は complete の 1 秒後に再接続する）。
+      // after が付いた購読（再接続）には案内を出し直さない
+      return listen<ReturnType<typeof terminalEvent>>((emit) => {
+        if (after === undefined) emit({ type: "output", id: 0, data: Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64"), status: null });
         return () => {};
       });
     },

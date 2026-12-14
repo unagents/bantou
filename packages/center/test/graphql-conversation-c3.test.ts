@@ -88,17 +88,23 @@ test("attachToSession: 会話の session に添付でき、保存の形は今の
   assert.equal(s.errors?.[0]?.extensions?.code, "NOT_FOUND");
 });
 
-test("古い client が terminalOutput を購読すると、どの session でも案内の 1 行が来て終わる", async () => {
-  const doc = parse(`subscription($s: String!) { terminalOutput(session: $s) { type id data status } }`);
+test("古い client が terminalOutput を購読すると、どの session でも案内の 1 行が 1 回来て、end せず開いたまま。after 付き（再接続）は案内を出し直さない", async () => {
+  const doc = parse(`subscription($s: String!, $a: Int) { terminalOutput(session: $s, after: $a) { type id data status } }`);
   for (const s of ["conv", "tui"]) {
     const it = (await subscribe({ schema, document: doc, contextValue: ctx, variableValues: { s } })) as AsyncIterableIterator<ExecutionResult<Record<string, any>>>;
-    const got: any[] = [];
-    for await (const ev of it) got.push(ev.data!.terminalOutput);
-    assert.equal(got.length, 2, s);
-    assert.equal(got[0].type, "output");
-    assert.equal(Buffer.from(got[0].data, "base64").toString(), `${CONVERSATION_VIEW_NOTICE}\r\n`);
-    assert.doesNotMatch(Buffer.from(got[0].data, "base64").toString(), /\x1b/);
-    assert.equal(got[1].status, "end");
+    const first = await it.next();
+    assert.equal(first.done, false, s);
+    const ev = first.value.data!.terminalOutput;
+    assert.equal(ev.type, "output");
+    assert.equal(Buffer.from(ev.data, "base64").toString(), `${CONVERSATION_VIEW_NOTICE}\r\n`);
+    assert.doesNotMatch(Buffer.from(ev.data, "base64").toString(), /\x1b/);
+    const next = await Promise.race([it.next().then(() => "event"), new Promise((r) => setTimeout(() => r("open"), 150))]);
+    assert.equal(next, "open", "end せず開いたまま");
+    await it.return?.();
+    const re = (await subscribe({ schema, document: doc, contextValue: ctx, variableValues: { s, a: 0 } })) as AsyncIterableIterator<ExecutionResult<Record<string, any>>>;
+    const r2 = await Promise.race([re.next().then(() => "event"), new Promise((r) => setTimeout(() => r("none"), 150))]);
+    assert.equal(r2, "none", "after 付きは案内を出さない");
+    await re.return?.();
   }
 });
 
