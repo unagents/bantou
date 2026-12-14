@@ -133,3 +133,14 @@ export const M_START_CENTER_UPDATE = "mutation StartCenterUpdate($version: Strin
 const MAX_PARALLEL_FIELDS = "maxParallel { setting default effective }";
 export const Q_SERVER_MAX_PARALLEL = `query ServerMaxParallel { serverMaxParallel { brokerError servers { name connected supported version ${MAX_PARALLEL_FIELDS} } } }`;
 export const M_SET_SERVER_MAX_PARALLEL = `mutation SetServerMaxParallel($server: String!, $maxParallel: Int) { setServerMaxParallel(server: $server, maxParallel: $maxParallel) { server ok error ${MAX_PARALLEL_FIELDS} } }`;
+
+// -- request detail (kept apart from every list query: an older center rejects these documents, and that must not touch the others) --
+/** Same as `Q_SESSION_CHANGES` with `requirementId` (the id of each row's request): a center older than it rejects the field, and `fetchSessionChanges` asks again with `Q_SESSION_CHANGES`. */
+export const Q_SESSION_CHANGES_WITH_ID = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status requirementId } }";
+// `steps` and `history` of `SessionRequestDetail` are always empty on the center (design Decision 14), so they are not asked for.
+const REQUEST_ARTIFACT_FIELDS = "name capability status present approval { approved approvedAt }";
+const REQUEST_MISSING_FIELDS = "item artifact service kind reason detail";
+const REQUEST_DETAIL_FIELDS = `id title lane project kind protocol tags change updatedAt body artifacts { ${REQUEST_ARTIFACT_FIELDS} } missingSources { ${REQUEST_MISSING_FIELDS} } deletable`;
+export const Q_SESSION_REQUEST = `query SessionRequest($session: String!, $id: String!) { sessionRequest(session: $session, id: $id) { ${REQUEST_DETAIL_FIELDS} } }`;
+export const Q_SESSION_REQUEST_ARTIFACT = "query SessionRequestArtifact($session: String!, $id: String!, $name: String!, $capability: String) { sessionRequestArtifact(session: $session, id: $id, name: $name, capability: $capability) { name capability content } }";
+export const M_DELETE_SESSION_REQUEST = "mutation DeleteSessionRequest($session: String!, $id: String!) { deleteSessionRequest(session: $session, id: $id) { id title change } }";
