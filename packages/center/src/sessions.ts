@@ -390,10 +390,29 @@ export function createSessionManager(opts: {
    * 結末は supervisor の onFirstMessage で決める（送った = released、送れなかった = failed）。別の supervisor に替わった後の結末は捨てる。
    */
   const firstPending = new Map<string, ConversationSupervisor>();
+  /**
+   * R35 L3: 引継ぎの無い wake で起こしている会話の session。関門（preflight）の答えは wake の返りの後に来るので、
+   * 拒まれた・起こせなかった時は、引継ぎの有る wake（undelivered）と同じく眠りに戻す（error で残さない）。startConversation が取り出す。
+   */
+  const plainWakes = new Set<string>();
+  /** R35 L3: 引継ぎの無い wake の後で起動に失敗した会話の session を眠りに戻す（新しい supervisor が入った・眠り直した・消えた時は触らない）。 */
+  const plainWakeBackToSleep = (name: string): Promise<void> =>
+    serial(async () => {
+      const rec = saved.get(name);
+      if (!rec || rec.sleeping === true || conv?.sessions.has(name)) return;
+      rec.sleeping = true;
+      delete rec.waking;
+      convBackToSleep(name);
+      await persist().catch((e) => log(`起床の取り消しを保存できない: ${name} ${(e as Error).message}`));
+      void notifySleep(name, true);
+      opts.events?.publish({ reason: "sleep", name });
+      log(`session 起床失敗（関門・起動の失敗。眠ったままに戻した）: ${name}`);
+    });
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
   const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
+    const backToSleepOnFail = plainWakes.delete(rec.name);
     convError.delete(rec.name);
     // 今の TUI の起動と同じ中身（実行 file・model・MCP・--settings・指示・plugin・env・名前つきの agent）を supervisor から引く（B11b）
     const spec = supervisor.conversationLaunch ? await supervisor.conversationLaunch(rec.name) : undefined;
@@ -528,6 +547,7 @@ export function createSessionManager(opts: {
         log(msg);
         // 起きなかった supervisor は残さない。TUI の起動の失敗と同じく、記録は残し、state を error・lastError に原因を出して create は成功で返す
         await stopConversation(rec.name, "stop", `起動失敗: ${r.reason}${r.message ? ` ${r.message}` : ""}`);
+        if (backToSleepOnFail && preflight) await plainWakeBackToSleep(rec.name);
       }
     };
     // 関門が在る時は、答えを待つ間 create などを止めない（起動の失敗は今と同じく state を error・lastError に出す）
@@ -1864,11 +1884,15 @@ export function createSessionManager(opts: {
         await releaseStandIn(name);
         // 引継ぎつきの眠りは、新しい会話で起動する（`--continue` を付けない）。引継ぎは起動の指示（引数）で渡す
         let st: RcStatus;
+        // R35 L3: 引継ぎの無い会話の session の wake は、関門で後から拒まれても眠りに戻す（startConversation が取り出す）
+        if (!handoff && isConversation(name)) plainWakes.add(name);
         try {
           st = await (handoff ? startWith(name, {}, run) : supervisor.start(name, resumeOpts(rec)));
+          plainWakes.delete(name);
           // start は失敗を throw せず state=error で返すことがある（指示が長すぎる・spawn の失敗など）。throw と同じ道で眠りに戻す
           if (st.state === "error") throw new Error(st.lastError ?? "起動に失敗");
         } catch (e) {
+          plainWakes.delete(name);
           // 起こせなかった。眠ったままに戻す（フラグと身代わりを元に戻す。引継ぎの参照は記録に残る。身代わりが預かった message を引き継げるように）
           rec.sleeping = true;
           delete rec.waking;

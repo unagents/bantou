@@ -1837,3 +1837,40 @@ test("会話の session（L2）: resume で起こす時、preflight に resumeSe
   assert.deepEqual(p[0]!.input, { sessionId: "s1", agent: "claude" });
   await mgr.delete("ow1");
 });
+
+test("R35 L3 会話の session の引継ぎの無い wake が関門で拒まれたら、error で残らず眠りに戻る", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  const { conversationJsonlPath, GATE_OWNER_TOOL } = await import("../src/conversation/launch-gate.js");
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const home = join(dir, "own-home-l3");
+  await mkdir(home, { recursive: true });
+  const cwd = join(dir, "ws", "ow3");
+  await writeFile(join(home, ".claude.json"), JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } }));
+  const jsonl = conversationJsonlPath(home, cwd, "s1");
+  await mkdir(join(jsonl, ".."), { recursive: true });
+  await writeFile(jsonl, ['{"type":"session-owner","accountUuid":"acc-A","organizationUuid":"o","via":"login"}', ""].join("\n"));
+  const { mgr, sup } = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { CLAUDE_CONFIG_DIR: home }, trustFile: join(dir, "trust-own-l3.json") } });
+  (sup as Record<string, unknown>).stop = async (n: string) => sup.status(n);
+  await mgr.create({ name: "ow3" });
+  const until = async (f: () => boolean) => {
+    const end = Date.now() + 5000;
+    while (!f()) {
+      if (Date.now() > end) throw new Error("timeout");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  await until(() => mgr.conversationOf?.("ow3")?.supervisor?.sessionId === "s1");
+  await mgr.sleep("ow3");
+  await mgr.wake("ow3");
+  await until(() => (mgr.conversationOf?.("ow3")?.askBroker?.pending().length ?? 0) > 0);
+  const p = mgr.conversationOf!("ow3")!.askBroker!.pending();
+  assert.equal(p[0]!.toolName, GATE_OWNER_TOOL);
+  assert.equal(mgr.conversationOf!("ow3")!.askBroker!.answer(p[0]!.askId, { decision: "deny" }, { kind: "client", id: "k1" }).ok, true);
+  await until(() => (mgr.list().find((s) => s.name === "ow3") as { sleeping?: boolean } | undefined)?.sleeping === true);
+  const info = mgr.list().find((s) => s.name === "ow3") as { sleeping?: boolean; state?: string; lastError?: string | null };
+  assert.notEqual(info.state, "error");
+  assert.equal(mgr.conversationOf?.("ow3")?.budget.state("ow3"), "sleeping");
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as { name: string; sleeping?: boolean }[];
+  assert.equal(saved.find((s) => s.name === "ow3")?.sleeping, true);
+  await mgr.delete("ow3");
+});
