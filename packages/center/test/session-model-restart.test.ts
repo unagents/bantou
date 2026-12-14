@@ -61,7 +61,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-type Flags = { inputLocked?: boolean; needsInput?: boolean; stalled?: boolean; running?: number; waitingReply?: number; wakeStartup?: boolean };
+type Flags = { inputLocked?: boolean; needsInput?: boolean; stalled?: boolean; running?: number; waitingReply?: number; wakeStartup?: boolean; resessionPending?: boolean; startupPending?: boolean; working?: boolean };
 const setup = (flags: Flags = {}) => {
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
@@ -75,9 +75,11 @@ const setup = (flags: Flags = {}) => {
     waitMs: 0,
     inputLocked: () => flags.inputLocked === true,
     remote: () => ({ running: flags.running ?? 0, waitingReply: flags.waitingReply ?? 0 }),
-    activity: () => ({ activity: flags.needsInput === true ? "needs-input" : "idle", activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
+    activity: () => ({ activity: flags.needsInput === true ? "needs-input" : flags.working === true ? "working" : "idle", activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
     // 引継ぎつきの wake の指示（settle を呼ばない = 引継ぎが渡ったか未確認のまま = waking が残る）
     ...(flags.wakeStartup === true ? { wakeStartup: async () => ({ prompt: "WAKE", settle: async () => {} }) } : {}),
+    resessionPending: () => flags.resessionPending === true,
+    startupPending: () => flags.startupPending === true,
   });
   return { ...fs, mgr, flags };
 };
@@ -87,6 +89,10 @@ const cases: [string, Flags, RegExp][] = [
   ["needs-input", { needsInput: true }, /needs-input/],
   ["remote.running", { running: 1 }, /未完了の remote の指示/],
   ["remote.waitingReply", { waitingReply: 2 }, /未返答の ask/],
+  // R20 M-a: 眠らせる・リセッションの途中（引継ぎを頼んだ後）、起動の確認の画面、作業中（interrupt 無し）
+  ["スリープ・リセッションの途中", { resessionPending: true }, /^スリープ・リセッションの途中/],
+  ["起動の確認の画面", { startupPending: true }, /^起動の確認の画面で止まっている/],
+  ["作業中（interrupt 無し）", { working: true }, /^作業中。中断して反映するには確認が要る$/],
 ];
 for (const [label, flags, reason] of cases) {
   test(`setModel(restart): ${label} の session は起こし直さず、保存して理由を返す`, async () => {
@@ -189,4 +195,40 @@ test("effectiveModel: supervisor の答え（modelFor）を返す。口が無け
   assert.equal(mgr.list().find((s) => s.name === "a")?.effectiveModel, null);
   (sup as unknown as { effectiveModel: (n: string) => string | null }).effectiveModel = (n) => (n === "a" ? modelFor(CLAUDE_CAPABILITIES, undefined, "center-x") ?? null : null);
   assert.equal(mgr.list().find((s) => s.name === "a")?.effectiveModel, "center-x");
+});
+
+test("setModel(restart): 作業中の session は interrupt: false でも起こし直さない（R20 M-a）", async () => {
+  const { mgr } = setup();
+  await mgr.create({ name: "a" });
+  const s2 = setup({ working: true });
+  await s2.mgr.restore();
+  s2.calls.length = 0;
+  const r = await s2.mgr.setModel("a", "claude-y", { restart: true, interrupt: false });
+  assert.equal(r.modelRestarted, false);
+  assert.match(r.modelRestartReason ?? "", /作業中/);
+  assert.ok(!s2.calls.includes("stop:a"), s2.calls.join(","));
+});
+
+test("setModel(restart): 作業中の session は interrupt: true の時だけ起こし直す（R20 M-a）", async () => {
+  const { mgr } = setup();
+  await mgr.create({ name: "a" });
+  const s2 = setup({ working: true });
+  await s2.mgr.restore();
+  s2.calls.length = 0;
+  const r = await s2.mgr.setModel("a", "claude-y", { restart: true, interrupt: true });
+  assert.equal(r.modelRestarted, true);
+  assert.deepEqual(s2.calls.filter((c) => c.startsWith("stop") || c.startsWith("start")), ["stop:a", "start:a"]);
+});
+
+test("setModel(restart): 断る文は model 向け（リセッション・申告の文を出さない。R20 L-a）", async () => {
+  for (const flags of [{ inputLocked: true }, { needsInput: true }, { running: 1 }, { waitingReply: 1 }] as Flags[]) {
+    const { mgr } = setup();
+    await mgr.create({ name: "a" });
+    const s2 = setup(flags);
+    await s2.mgr.restore();
+    const r = await s2.mgr.setModel("a", "claude-y", { restart: true });
+    const reason = r.modelRestartReason ?? "";
+    assert.match(reason, /の間は起こし直さない。次の起動から反映する$/, reason);
+    assert.doesNotMatch(reason, /リセッション|申告/, reason);
+  }
 });

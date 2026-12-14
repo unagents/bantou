@@ -1,6 +1,7 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
 import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, toRc, toServer } from "./graphql-docs";
+import { M_SET_SESSION_MODEL_INTERRUPT } from "./graphql-docs";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
@@ -115,8 +116,17 @@ export interface SessionModelAnswer {
   modelRestarted?: boolean | null;
   /** W38: why it was not re-launched or the re-launch failed (the model is saved anyway; it takes effect at the next launch). */
   modelRestartReason?: string | null;
+  /** R20: the model the launch uses now (null = the agent's own default). Absent = an older center. */
+  effectiveModel?: string | null;
 }
-export async function sessionSetModel(name: string, model: string | null, restart: boolean): Promise<SessionModelAnswer> {
+export async function sessionSetModel(name: string, model: string | null, restart: boolean, interrupt = false): Promise<SessionModelAnswer> {
+  try {
+    // R20: `interrupt` = re-launch even a working session (the user confirmed). `effectiveModel` = what the launch uses now
+    return (await graphql.request<{ setSessionModel: SessionModelAnswer }>(M_SET_SESSION_MODEL_INTERRUPT, { name, model, restart, interrupt })).setSessionModel;
+  } catch (e) {
+    // a center older than R20 rejects `interrupt` / `effectiveModel` (the document did not run): ask again as before
+    if (!/"interrupt"|"effectiveModel"/.test(e instanceof Error ? e.message : String(e))) throw e;
+  }
   try {
     return (await graphql.request<{ setSessionModel: SessionModelAnswer }>(M_SET_SESSION_MODEL, { name, model, restart })).setSessionModel;
   } catch (e) {

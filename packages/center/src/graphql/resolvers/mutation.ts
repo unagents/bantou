@@ -73,9 +73,9 @@ export const mutationResolvers: Record<string, Resolver> = {
   // session ごとの model を保存する（W32。null で既定）。restart: true かつ動いている session は、起こし直して新しい model で続ける（会話は resume）。眠っている session は起こさない
   setSessionModel: (_p, args, { services }) =>
     run(async () => {
-      const { name, model, restart } = parse({ name: sessionName, model: z.string().max(MODEL_MAX_LENGTH).optional(), restart: z.boolean().optional() }, dropNull(args));
+      const { name, model, restart, interrupt } = parse({ name: sessionName, model: z.string().max(MODEL_MAX_LENGTH).optional(), restart: z.boolean().optional(), interrupt: z.boolean().optional() }, dropNull(args));
       // restart の安全確認・stop / start は sessions の serial の中（W38）。断る・失敗した時も保存は済み、答えの modelRestarted / modelRestartReason で返す
-      return services.sessions.setModel(name, model ?? null, { restart: restart === true });
+      return services.sessions.setModel(name, model ?? null, { restart: restart === true, interrupt: interrupt === true });
     }),
 
   updateSession: (_p, args, { services }) =>

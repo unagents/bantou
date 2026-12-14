@@ -506,8 +506,9 @@ export function createRemoteControlSupervisor(opts: {
       const st = statSync(opts.configPath);
       const key = `${st.mtimeMs}:${st.size}`;
       if (key !== rcFileKey) {
-        lastGoodRc = loadConfigSync(opts.configPath).remoteControl;
+        // 読めなくても key は記録する（壊れた config を一覧のたびに読み直さない。R20 L-b）
         rcFileKey = key;
+        lastGoodRc = loadConfigSync(opts.configPath).remoteControl;
       }
     } catch {
       // 読めない時は直前の値（起動の時の読み直しが log を出す）
@@ -1382,7 +1383,9 @@ export function createRemoteControlSupervisor(opts: {
       const e = entries.get(name);
       if (!e) return undefined;
       const adapter = adapterOf(agentOf(e.agent));
-      return modelFor(adapter?.capabilities ?? {}, e.agentConfig, freshRc().model) ?? null;
+      // 部品が無い session は center 共通の model を使わないので、session の model だけ（R20 L-f）
+      if (!adapter) return modelFor({}, e.agentConfig, undefined) ?? null;
+      return modelFor(adapter.capabilities ?? {}, e.agentConfig, freshRc().model) ?? null;
     },
     stop,
     status: (name) => snapshot(get(name)),

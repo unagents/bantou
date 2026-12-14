@@ -59,6 +59,8 @@ export const M_RESTART_SESSION = "mutation RestartSession($name: String!) { rest
 export const M_SET_SESSION_MODEL = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model modelRestarted modelRestartReason } }";
 /** Same without the restart's answer: for a center older than W38 (its schema rejects `modelRestarted`). */
 export const M_SET_SESSION_MODEL_OLD = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model } }";
+/** R20: `interrupt` (re-launch a working session only when the user confirmed) and the launch's `effectiveModel` in the answer. */
+export const M_SET_SESSION_MODEL_INTERRUPT = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean, $interrupt: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart, interrupt: $interrupt) { name model effectiveModel modelRestarted modelRestartReason } }";
 export const M_TERMINAL_INPUT = "mutation TerminalInput($session: String!, $dataB64: String!) { terminalInput(session: $session, dataB64: $dataB64) }";
 export const M_TERMINAL_RESIZE = "mutation TerminalResize($session: String!, $cols: Int!, $rows: Int!) { terminalResize(session: $session, cols: $cols, rows: $rows) }";
 export const M_ATTACH_TO_SESSION = "mutation AttachToSession($session: String!, $type: String!, $dataB64: String!) { attachToSession(session: $session, type: $type, dataB64: $dataB64) { path bytes } }";

@@ -163,7 +163,7 @@ export interface SessionManager {
    * session ごとの model を保存する（null・空 = 既定に戻す。W32）。保存して次の起動から効く。起こし直しはしない（呼び出し側が restart で行う）。
    * 眠っている session は起こさない。他の session の値は変えない。
    */
-  setModel(name: string, model: string | null, opts?: { restart?: boolean }): Promise<SessionModelResult>;
+  setModel(name: string, model: string | null, opts?: { restart?: boolean; /** 作業中（working）の session も中断して起こし直す（利用者が確認した時だけ true。R20 M-a）。 */ interrupt?: boolean }): Promise<SessionModelResult>;
   delete(name: string): Promise<{ name: string; deleted: true }>;
   /**
    * session を止めて眠らせる primitive（claude の process を止める。設定・remote の記録は残す）。session_create で作った session のみ。眠っている session には何もしない。
@@ -287,6 +287,10 @@ export function createSessionManager(opts: {
   wakeStartup?: (name: string, handoff: SleepHandoffRef) => Promise<StartupRun>;
   /** 止める前に会話の id を待つ上限（ms。既定 3000）。 */
   conversationIdWaitMs?: number;
+  /** スリープ・リセッションの途中か（引継ぎを頼んだ後）。真なら setModel は起こし直さない（R20 M-a）。 */
+  resessionPending?: (name: string) => boolean;
+  /** 起動の確認の画面で止まっているか。真なら setModel は起こし直さない（R20 M-a）。 */
+  startupPending?: (name: string) => boolean;
 }): SessionManager {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
@@ -1420,8 +1424,12 @@ export function createSessionManager(opts: {
         if (rec.waking === true) return skip("引継ぎが渡ったか未確認（起こしている途中）");
         // state が error の session は restartSession と同じく起こし直す（L3）。動いている時だけ入力・remote の状態を見る
         if (saved1.state === "starting" || saved1.state === "connected") {
-          const blocked = restartBlockReason(saved1);
+          // 頼んだ引継ぎの turn・起動の確認を切らない（R20 M-a）
+          if (opts.resessionPending?.(name) === true) return skip("スリープ・リセッションの途中（次の起動から反映）");
+          if (opts.startupPending?.(name) === true) return skip("起動の確認の画面で止まっている（次の起動から反映）");
+          const blocked = restartBlockReason(saved1, { purpose: "model" });
           if (blocked !== null) return skip(blocked);
+          if (saved1.activity === "working" && setOpts?.interrupt !== true) return skip("作業中。中断して反映するには確認が要る");
         }
         try {
           await supervisor.stop(name);

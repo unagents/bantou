@@ -262,6 +262,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     undoTaken: (to, taken) => handoff.undoTaken(to, taken),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
     wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
+    // model の入れ替えの起こし直しで、スリープ・リセッションの途中・起動の確認の画面を切らない（R20 M-a）
+    resessionPending,
+    startupPending: (name) => startupInput.pending(name),
     log,
   });
   // スリープ中の session 宛の message で、その session を起こす（身代わり peer。link は messenger の broker 1 つに繋がる）

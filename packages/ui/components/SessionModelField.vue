@@ -27,6 +27,10 @@ const changed = computed(() => next.value !== (current.value ?? null));
 const help = computed(() => `${agentName(props.row)} の model の名前。空 = 既定（${modelDefaultNote(agentOf(props.row))}）。${modelExample(agentOf(props.row))}`);
 /** The model the launch really uses now (W38; absent on an older center). */
 const effective = ref<string | null | undefined>(props.row?.effectiveModel);
+// follow the row (the list is read again after a save or by another client)
+watch(() => props.row?.effectiveModel, (v) => {
+  effective.value = v;
+});
 /**
  * W38: why "now" cannot re-launch, as far as the row tells (the center checks the same before re-launching, like a resession:
  * input locked, waiting for the user, stalled at startup, a remote cap's work). null = it may.
@@ -56,10 +60,11 @@ async function send(model: string | null, force = false) {
   error.value = null;
   done.value = null;
   try {
-    const r = await sessionSetModel(props.name, model, restart);
+    const r = await sessionSetModel(props.name, model, restart, restart && working.value && force);
     current.value = r.model;
     input.value = r.model ?? "";
-    if (r.model) effective.value = r.model;
+    // the center tells the launch's model (R20). An older one does not: back to the session's own or plain "default"
+    effective.value = r.effectiveModel !== undefined ? r.effectiveModel : r.model;
     done.value = restart && r.modelRestarted === false
       ? `model を ${modelLabel(r.model)} にした（保存は済み）。今は起こし直せない（${r.modelRestartReason ?? "理由不明"}）。次の起動から反映する`
       : restart

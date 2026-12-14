@@ -15,7 +15,7 @@ export const mutationTypeDefs = /* GraphQL */ `
     """ 再起動（今は rc_stop → rc_start(resume) の 2 手）。 """
     restartSession(name: String!): Boolean!
     """ session ごとの model を保存する（null・空 = 既定）。center の再起動後も残る。restart: true で動いている session を起こし直して反映する（会話は続き）。省略・false は次の起動から効く。眠っている session は起こさない。他の session は変わらない。 """
-    setSessionModel(name: String!, model: String, restart: Boolean): Session!
+    setSessionModel(name: String!, model: String, restart: Boolean, interrupt: Boolean): Session!
     """ server の同時実行数を変える（protocol 2.4.0 max-parallel）。maxParallel は 1〜32 の整数か null（既定に戻す）。省くと OPERATION_FAILED（既定に戻すなら null を明示する）。broker に一覧を聞けない時も OPERATION_FAILED（「broker に聞けない: <訳>」）。範囲外・つながっていない・対応していない server には送らず OPERATION_FAILED。答えを 15 秒まで待ち、越えたら OPERATION_FAILED（時間切れ）。server が断った時は ok: false と server の error（maxParallel は変わらない状態）。 """
     setServerMaxParallel(server: String!, maxParallel: Int): SetServerMaxParallelResult!
     """ worker_reply と同じ。server の名前と worker の session-id を指して reply を送る。order は answer / approve / reject（answer は content が本文）。送れたら true。 """
