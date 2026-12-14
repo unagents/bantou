@@ -9,7 +9,7 @@ import { createConversationSupervisor, type ConversationSupervisor, type Convers
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
 import { createCodexConversationSupervisor, type CodexConversationSupervisorOptions } from "./conversation/codex-conversation-supervisor.js";
-import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects } from "./conversation/codex-launch.js";
+import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "./conversation/codex-launch.js";
 import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
 import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
@@ -487,6 +487,8 @@ export function createSessionManager(opts: {
             const d = composeAddDirs(common, rec.settings);
             return d.length ? { writableRoots: d } : {};
           })(),
+          // R35 L7 permission mode を変えた turn/start の networkAccess は利用者の codex の設定に合わせる（無ければ codex の既定）
+          ...(readCodexWorkspaceWriteNetworkAccess(codexHome) === true ? { workspaceWriteNetworkAccess: true } : {}),
           ...(resumeSessionId ? { resumeSessionId } : {}),
           ...(firstText !== undefined ? { firstMessage: { text: firstText } } : {}),
           onStateChange,

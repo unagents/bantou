@@ -68,6 +68,33 @@ export function readCodexTrustedProjects(codexHome: string): Set<string> {
   return out;
 }
 
+/**
+ * `<codexHome>/config.toml` の `sandbox_workspace_write.network_access`（無い・読めない・形が違えば undefined = codex の既定）。
+ * readCodexTrustedProjects と同じく本文は解かず、`[sandbox_workspace_write]` の table の行と、table の外の dotted key だけを見る。
+ */
+export function readCodexWorkspaceWriteNetworkAccess(codexHome: string): boolean | undefined {
+  let text: string;
+  try {
+    text = readFileSync(join(codexHome, "config.toml"), "utf8");
+  } catch {
+    return undefined;
+  }
+  let table: string | null = "";
+  let out: boolean | undefined;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, "").trim();
+    if (line.startsWith("[")) {
+      const m = /^\[\s*([A-Za-z0-9_.\s-]+?)\s*\]$/.exec(line);
+      table = m ? m[1]!.replace(/\s+/g, "") : null;
+      continue;
+    }
+    const key = table === "sandbox_workspace_write" ? /^network_access\s*=\s*(true|false)\b/ : table === "" ? /^sandbox_workspace_write\s*\.\s*network_access\s*=\s*(true|false)\b/ : null;
+    const m = key?.exec(line);
+    if (m) out = m[1] === "true";
+  }
+  return out;
+}
+
 /** codex の側の記録で信頼済みか（祖先を含む） */
 export function codexTrusts(trusted: ReadonlySet<string>, dir: string): boolean {
   return selfAndAncestors(dir).some((d) => trusted.has(d));

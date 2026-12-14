@@ -46,12 +46,12 @@ export const PERMISSION_MODE_TO_CODEX: Record<string, { approvalPolicy: AskForAp
  * turn/start の sandboxPolicy（generate-ts 0.177.4 の SandboxPolicy の全 field）。
  * workspace-write の writableRoots は session の参照フォルダ（TUI の `--add-dir` と同じく書ける dir を足す）。他の mode では足さない。
  */
-export const sandboxPolicyOf = (mode: SandboxMode, writableRoots: readonly string[] = []): unknown =>
+export const sandboxPolicyOf = (mode: SandboxMode, writableRoots: readonly string[] = [], networkAccess = false): unknown =>
   mode === "read-only"
     ? { type: "readOnly", networkAccess: false }
     : mode === "danger-full-access"
       ? { type: "dangerFullAccess" }
-      : { type: "workspaceWrite", writableRoots: [...writableRoots], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+      : { type: "workspaceWrite", writableRoots: [...writableRoots], networkAccess, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 
 export interface CodexConversationSupervisorOptions {
   session: string;
@@ -67,6 +67,11 @@ export interface CodexConversationSupervisorOptions {
   thread?: Omit<ThreadStartParams, "cwd">;
   /** 書ける root に足す dir（session の参照フォルダ＝TUI の `--add-dir`）。sandbox が workspace-write の時だけ thread/start・turn/start に載せる */
   writableRoots?: readonly string[];
+  /**
+   * workspace-write の sandboxPolicy の networkAccess（利用者の codex の設定 `sandbox_workspace_write.network_access`。
+   * 無ければ codex の既定の false）。permission mode を変えた時の turn/start で利用者の設定を上書きしないため。
+   */
+  workspaceWriteNetworkAccess?: boolean;
   /** 続きにする codex の thread id（起動時） */
   resumeSessionId?: string;
   firstMessage?: { text: string; from?: ClientRef };
@@ -302,7 +307,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
           threadId: tid,
           input: input(text, attachments),
           ...(model ? { model } : {}),
-          ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots) } : {}),
+          ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: sandboxPolicyOf(perm.sandbox, roots, o.workspaceWriteNetworkAccess === true) } : {}),
         })
         .then((r) => {
           if (driver !== d) return;

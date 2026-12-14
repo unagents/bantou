@@ -199,6 +199,25 @@ test("permission mode の写し: default は問いの多い untrusted、acceptEd
   });
 });
 
+test("R35 L7 permission mode を変えた turn/start の workspace-write の networkAccess は利用者の設定（workspaceWriteNetworkAccess）に合わせる", async () => {
+  const t = setup({ thread: { approvalPolicy: "on-request", sandbox: "workspace-write" }, workspaceWriteNetworkAccess: true });
+  await t.s.start();
+  assert.equal((await t.s.setPermissionMode("acceptEdits")).ok, true);
+  t.s.send("hi");
+  await until(() => t.params.some((x) => x.k === "turnStart"));
+  const turn = t.params.find((x) => x.k === "turnStart")?.p as { sandboxPolicy?: { type: string; networkAccess?: boolean } };
+  assert.equal(turn.sandboxPolicy?.type, "workspaceWrite");
+  assert.equal(turn.sandboxPolicy?.networkAccess, true);
+  await t.s.stop();
+  const d = setup({ thread: { approvalPolicy: "on-request", sandbox: "workspace-write" } });
+  await d.s.start();
+  assert.equal((await d.s.setPermissionMode("acceptEdits")).ok, true);
+  d.s.send("hi");
+  await until(() => d.params.some((x) => x.k === "turnStart"));
+  assert.equal((d.params.find((x) => x.k === "turnStart")?.p as { sandboxPolicy?: { networkAccess?: boolean } }).sandboxPolicy?.networkAccess, false, "設定が無ければ codex の既定（false）");
+  await d.s.stop();
+});
+
 test("参照フォルダ（--add-dir）は workspace-write の時だけ thread/start・turn/start の書ける root に載る", async () => {
   const roots = ["/ref/a", "/ref/b"];
   const t = setup({ thread: { approvalPolicy: "on-request", sandbox: "workspace-write" }, writableRoots: roots });

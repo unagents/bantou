@@ -12,7 +12,7 @@ import { parseConfig, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
-import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects } from "../src/conversation/codex-launch.js";
+import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../src/conversation/codex-launch.js";
 import { createTrustStore, runLaunchGate } from "../src/conversation/launch-gate.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-x4-"));
@@ -219,4 +219,19 @@ test("R35 M3 codex の最初の発言は turn/start の結果で確定する: �
   await until(() => calls.includes("release:cf1"));
   assert.ok(!calls.includes("abort:cf1"));
   await r.mgr.delete("cf1");
+});
+
+test("R35 L7 readCodexWorkspaceWriteNetworkAccess: [sandbox_workspace_write] の table・dotted key を読み、無ければ undefined（codex の既定）", () => {
+  const home = join(ROOT, "nethome");
+  mkdirSync(home, { recursive: true });
+  const w = (s: string) => writeFileSync(join(home, "config.toml"), s);
+  w(`model = "x"\n[sandbox_workspace_write]\nwritable_roots = ["/a"]\nnetwork_access = true # 開ける\n[projects."/p"]\nnetwork_access = false\n`);
+  assert.equal(readCodexWorkspaceWriteNetworkAccess(home), true);
+  w(`sandbox_workspace_write.network_access = true\n`);
+  assert.equal(readCodexWorkspaceWriteNetworkAccess(home), true);
+  w(`[sandbox_workspace_write]\nnetwork_access = false\n`);
+  assert.equal(readCodexWorkspaceWriteNetworkAccess(home), false);
+  w(`[other]\nnetwork_access = true\n`);
+  assert.equal(readCodexWorkspaceWriteNetworkAccess(home), undefined);
+  assert.equal(readCodexWorkspaceWriteNetworkAccess(join(ROOT, "none")), undefined);
 });
