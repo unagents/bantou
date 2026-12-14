@@ -149,3 +149,19 @@ test("会話の表示でない session: 頁は空、発言・interrupt・購読�
   const a = await run(`mutation { sendMessage(session: "sess", text: "x", attachmentIds: ["a"]) { result } }`);
   assert.equal(a.errors?.[0]?.extensions?.code, "BAD_USER_INPUT");
 });
+
+test("B12: 起動の直後（最初の turn の前）の sendMessage は locked、最初の turn の後は ok", async () => {
+  const lsup = createConversationSupervisor({ session: "lock", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env }, firstMessage: { text: "起動の指示" } });
+  stops.push(() => lsup.stop());
+  sups.set("lock", lsup);
+  const starting = lsup.start();
+  const m1 = await run(`mutation { sendMessage(session: "lock", text: "早すぎる") { result } }`);
+  assert.equal(m1.errors, undefined);
+  assert.equal(m1.data!.sendMessage.result, "locked");
+  assert.deepEqual(await starting, { ok: true });
+  assert.equal(lsup.inputLocked, false);
+  const m2 = await run(`mutation { sendMessage(session: "lock", text: "続き") { result } }`);
+  assert.equal(m2.data!.sendMessage.result, "ok");
+  const users = hub.page("lock", { latest: true }, 200).events.filter((e) => e.kind === "user_message").map((e) => (e as any).text);
+  assert.deepEqual(users, ["起動の指示", "続き"]);
+});

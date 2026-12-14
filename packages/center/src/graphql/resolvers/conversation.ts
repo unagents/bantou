@@ -82,6 +82,8 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
     if (!c.supervisor) return { result: "not_running" };
+    // B12: 起動の指示を渡している間（最初の turn の前）は client の発言を断る
+    if (c.supervisor.inputLocked || ctx.services.sessions.conversationInputLocked?.(session)) return { result: "locked" };
     // B14: その session の添付だけを引く（他の session の id・大きすぎる画像は断る）
     let attachments: UserAttachment[] = [];
     try {
