@@ -110,8 +110,8 @@ export const configSchema = z
     keyRanges: z.array(z.string().refine((s) => parseRange(s) !== undefined, { message: "IP か CIDR（例: 192.168.1.0/24）で指定する" })).optional(),
     /** messenger の broker の URL（`http://host:port`）。在れば discovery を使わずそれに繋ぐ。無ければ通常の解決（env → config → UDP 発見 → ローカル fallback）。起動時に読む。 */
     brokerUrl: z.string().url().optional(),
-    /** 会話の表示（stream-json の supervisor）で claude の新しい session を起こすか。既定 false（今の TUI の道）。 */
-    conversationView: z.boolean().default(false),
+    /** 会話の表示（stream-json の supervisor）で claude の新しい session を起こすか。既定 true。false にすると今までの端末（TUI）の道に戻る。 */
+    conversationView: z.boolean().default(true),
   })
   .superRefine((cfg, ctx) => {
     for (const key of ["projects", "servers"] as const) {
@@ -150,7 +150,7 @@ export interface Config {
   keyRanges?: string[];
   /** messenger の broker の URL（未設定なら通常の解決）。 */
   brokerUrl?: string;
-  /** 会話の表示（stream-json の supervisor）で claude の新しい session を起こすか（既定 false）。 */
+  /** 会話の表示（stream-json の supervisor）で claude の新しい session を起こすか（既定 true。false で端末の道）。 */
   conversationView: boolean;
 }
 

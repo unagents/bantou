@@ -53,7 +53,7 @@ function fakeSupervisor(startMs: Record<string, number> = {}) {
 function setup(sub: string, startMs: Record<string, number> = {}) {
   const dir = join(work, sub);
   mkdirSync(dir, { recursive: true });
-  const config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
+  const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const fs = fakeSupervisor(startMs);
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});

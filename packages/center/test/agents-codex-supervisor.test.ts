@@ -68,7 +68,7 @@ function rig(name: string, scene: string, extra: Partial<Parameters<typeof creat
   const saved = { ...process.env };
   Object.assign(process.env, { CODEX_HOME: home, FAKE_CODEX_SCENE: scene, FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("./fixtures/codex/scenes/", import.meta.url)), FAKE_CODEX_RECORD: join(dir, "rec.json"), FAKE_CODEX_BG: join(dir, "bg.pid"), FAKE_CODEX_LOG: join(dir, "fake.log") });
   const logs: string[] = [];
-  const cfg = parseConfig({ remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const cfg = parseConfig({ conversationView: false, remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const lock = createInputLock({ log: (m) => logs.push(m) });
   const core = createCore({ inputLocked: lock.isLocked });
   const hub = createAgentEventHub();

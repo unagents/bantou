@@ -65,7 +65,7 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
   if (q.FAKE_CODEX_QUEUE_TURN) writeFileSync(join(home, "fake-queue-turn.json"), JSON.stringify(q));
   const logs: string[] = [];
   const log = (m: string) => logs.push(m);
-  const cfg = parseConfig({ remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const cfg = parseConfig({ conversationView: false, remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const unlocked: string[] = [];
   const outcomes: string[] = [];
   const inputLock = createInputLock({ log, onUnlocked: (n, r) => (unlocked.push(r), startupInput.onUnlocked(n, r)) });

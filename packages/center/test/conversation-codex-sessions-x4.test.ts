@@ -160,7 +160,7 @@ test("X4 印の無い codex の session（conversationView が false の時に�
   const dir = join(ROOT, `plain${++n}`);
   const tui = fakeTui();
   const mgr = createSessionManager({
-    config: parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json")),
+    config: parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json")),
     supervisor: tui.sup,
     store: createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {}),
     centerStore: createJsonObjectStore(join(dir, "center-settings.json"), () => {}),

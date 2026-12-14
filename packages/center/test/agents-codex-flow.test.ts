@@ -51,7 +51,7 @@ function build(dir: string, scene: string, sys: { text: string } = { text: "SYS-
   Object.assign(process.env, { CODEX_HOME: home, FAKE_CODEX_SCENE: scene, FAKE_CODEX_SCENES_DIR: fileURLToPath(new URL("./fixtures/codex/scenes/", import.meta.url)), FAKE_CODEX_RECORD: join(dir, "rec.json") });
   const logs: string[] = [];
   const log = (m: string) => logs.push(m);
-  const cfg = parseConfig({ remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const cfg = parseConfig({ conversationView: false, remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const unlocked: string[] = [];
   const outcomes: string[] = [];
   const inputLock = createInputLock({ log, onUnlocked: (n, r) => (unlocked.push(r), startupInput.onUnlocked(n, r)) });

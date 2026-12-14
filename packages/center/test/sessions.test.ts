@@ -71,7 +71,7 @@ let config: Config;
 const project = (name: string, path: string): ProjectConfig => ({ name, path, spawn: "same-dir", permissionMode: "auto", autostart: true });
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-sess-"));
-  config = parseConfig({ workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
+  config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
@@ -139,7 +139,7 @@ test("create: name の重複・既存 project 名（cfg）との衝突・path �
 });
 
 test("create: config に workspace が無く path も無ければ拒否", async () => {
-  config = parseConfig({}, join(dir, "c.json"));
+  config = parseConfig({ conversationView: false, conversationView: false }, join(dir, "c.json"));
   const { mgr } = setup();
   await assert.rejects(mgr.create({ name: "x" }), /workspace/);
 });
@@ -1614,7 +1614,9 @@ test("create（会話の表示 C2 結線）: 関門の待ちの間に止める�
   assert.equal(c.supervisor.state, "stopped");
 });
 
-test("config: conversationView の既定は false（create は今の TUI の道）", async () => {
+test("config: conversationView の既定は true。false にすると create は今の TUI の道", async () => {
+  assert.equal(parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json")).conversationView, true);
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: false }, join(dir, "c.json"));
   assert.equal(config.conversationView, false);
   const { mgr, calls } = setup();
   await mgr.create({ name: "tv1" });

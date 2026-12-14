@@ -33,7 +33,7 @@ let dir: string;
 let config: Config;
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-startup-wiring-"));
-  config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
+  config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
 });
 /** 走っている保存の書き込み（wake が返った後も続く。後片付けの削除と重ならないよう、終わりを待つ）。 */
 const savesInFlight = new Set<Promise<unknown>>();
@@ -238,7 +238,7 @@ test("B: 取り出せない時は『取り出せなかった・理由・置き�
   assert.ok(t1.includes("取り出せなかった") && t1.includes("該当の引継ぎが無い") && t1.includes("置き場") && !t1.includes(BODY));
   await rm(dir, { recursive: true, force: true });
   dir = await mkdtemp(join(tmpdir(), "center-startup-wiring-"));
-  config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
+  config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const d2 = await daemonLike([savedMk("z", { sleeping: true, sleepHandoff: REF })], { read: async () => ({ body: "あ".repeat(300_000) }) }); // 900000 byte > 800000
   await d2.mgr.restore();
   await d2.mgr.wake("z");

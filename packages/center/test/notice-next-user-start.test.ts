@@ -141,7 +141,7 @@ const held = (dir: string): number => files(dir).reduce((n, f) => n + (JSON.pars
 
 /** center 1 つ分（daemon.ts と同じ配線）。state は dir に置く（起動し直しは同じ dir で作り直す）。 */
 function center(dir: string, broker: FakeBroker, claude: ReturnType<typeof fakeClaude>) {
-  const config = parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
+  const config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
   const centerClient: LinkClient = {
     connect: async () => {},
     close: async () => {},

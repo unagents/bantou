@@ -49,7 +49,7 @@ afterEach(async () => {
 
 const rec = (name: string, extra: Partial<SavedSession> = {}): SavedSession => ({ name, path: join(dir, name), permissionMode: "auto", createdAt: "2026-01-01T00:00:00.000Z", ...extra });
 const setup = () => {
-  const config = parseConfig({ workspace: join(dir, "ws") }, join(dir, "c.json"));
+  const config = parseConfig({ conversationView: false, workspace: join(dir, "ws") }, join(dir, "c.json"));
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});

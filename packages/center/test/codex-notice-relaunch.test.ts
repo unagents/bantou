@@ -64,7 +64,7 @@ function build(dir: string, abortOnExit: boolean) {
   writeFileSync(join(home, "fake-queue-turn.json"), JSON.stringify({ FAKE_CODEX_QUEUE_TURN: "1", FAKE_CODEX_QUEUE_USER_MS: "100", FAKE_CODEX_QUEUE_GATE: gate }));
   const logs: string[] = [];
   const log = (m: string) => logs.push(m);
-  const cfg = parseConfig({ remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  const cfg = parseConfig({ conversationView: false, remoteControl: { restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 400 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const inputLock = createInputLock({ log, onUnlocked: (n, r) => startupInput.onUnlocked(n, r) });
   const startupInput = createStartupInput({ lock: inputLock, log });
   const core = createCore({ inputLocked: inputLock.isLocked });
