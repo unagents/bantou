@@ -144,8 +144,8 @@ test("許可の request は broker の ask になり、答えが decision で co
   await until(() => t.broker.pending().length === 1);
   const q = t.broker.pending()[0]!;
   assert.equal(q.type, "question");
-  t.broker.answer(q.askId, { decision: "answer", answers: { "どれ?": "A" } }, { kind: "center" });
-  await until(() => t.texts().includes('reply {"answers":{"q1":{"answers":["A"]}}}'));
+  t.broker.answer(q.askId, { decision: "answer", answers: { "どれ?": ["A", "B"] } }, { kind: "center" });
+  await until(() => t.texts().includes('reply {"answers":{"q1":{"answers":["A","B"]}}}'));
   assert.ok(t.events().some((e) => e.kind === "ask_resolved"));
   await t.s.stop();
 });

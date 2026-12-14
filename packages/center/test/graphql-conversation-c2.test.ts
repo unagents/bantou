@@ -15,6 +15,7 @@ import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { createConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
 import { createAskBroker } from "../src/conversation/ask-broker.js";
+import { toAskReply } from "../src/graphql/resolvers/conversation.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-gql-c2-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
@@ -108,4 +109,14 @@ test("会話でない session: setSessionModel は今の道（sessions.setModel 
   assert.equal(controls().length, before);
   const p = await run(`mutation { setPermissionMode(session: "tui", mode: "plan") }`);
   assert.equal(p.errors?.[0].extensions?.reason, "not_conversation");
+});
+
+test("R36 low6 toAskReply: answers は 問いの文 → label の配列（古い形の文字は要素 1 つに）。他の形は null", () => {
+  assert.deepEqual(toAskReply({ decision: "answer", answers: { "言語は?": ["Go"], "対象は?": ["web", "desktop"] } }), {
+    decision: "answer",
+    answers: { "言語は?": ["Go"], "対象は?": ["web", "desktop"] },
+  });
+  assert.deepEqual(toAskReply({ decision: "answer", answers: { "言語は?": "Go" } }), { decision: "answer", answers: { "言語は?": ["Go"] } });
+  assert.equal(toAskReply({ decision: "answer", answers: { "言語は?": [1] } }), null);
+  assert.equal(toAskReply({ decision: "answer", answers: { "言語は?": { a: 1 } } }), null);
 });

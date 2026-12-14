@@ -23,8 +23,17 @@ export type AskReply =
   | { decision: "allow"; remember?: boolean; updatedInput?: Record<string, unknown> }
   /** 拒否 / plan の差し戻し（message = claude に返す理由） */
   | { decision: "deny"; message?: string }
-  /** AskUserQuestion の答え（question の時だけ）。answers = 問いの文 → 選んだ答え */
-  | { decision: "answer"; answers: Record<string, string> };
+  /** AskUserQuestion の答え（question の時だけ）。answers = 問いの文 → 選んだ label の配列（古い形の文字 1 つも受ける） */
+  | { decision: "answer"; answers: Record<string, string | readonly string[]> };
+
+/** 答えの値 → label の配列（文字 1 つは要素 1 つの配列） */
+export const answerLabels = (v: string | readonly string[]): string[] => (typeof v === "string" ? [v] : [...v]);
+
+/**
+ * onCanUseTool の答え（behavior: allow）に添える「問い → label の配列」。symbol の key なので claude へ送る JSON には出ない
+ * （claude は updatedInput.answers の ", " で繋いだ文字を読む。codex は配列のまま要る）。
+ */
+export const ASK_ANSWER_LISTS: unique symbol = Symbol("bantou.askAnswerLists");
 
 export type AnswerResult =
   | { ok: true; decision: AskResolvedBody["decision"] }
@@ -175,7 +184,13 @@ export function createAskBroker(o: AskBrokerOptions): AskBroker {
         case "answer": {
           if (ask.type !== "question") return { ok: false, reason: "invalid", message: "answer は question の時だけ" };
           if (!isRecord(reply.answers)) return { ok: false, reason: "invalid", message: "answers が無い" };
-          settle(askId, "answered", by, { ok: true, response: { behavior: "allow", updatedInput: { ...input, answers: reply.answers } } });
+          const lists: Record<string, string[]> = {};
+          const joined: Record<string, string> = {};
+          for (const [q, v] of Object.entries(reply.answers)) {
+            lists[q] = answerLabels(v);
+            joined[q] = lists[q].join(", ");
+          }
+          settle(askId, "answered", by, { ok: true, response: { behavior: "allow", updatedInput: { ...input, answers: joined }, [ASK_ANSWER_LISTS]: lists } });
           return { ok: true, decision: "answered" };
         }
         default:

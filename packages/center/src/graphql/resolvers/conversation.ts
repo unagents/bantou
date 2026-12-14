@@ -44,8 +44,15 @@ export function toAskReply(r: unknown): AskReply | null {
   }
   if (r.decision === "deny") return { decision: "deny", ...(typeof r.message === "string" ? { message: r.message } : {}) };
   if (r.decision === "answer") {
-    if (!isRecord(r.answers) || !Object.values(r.answers).every((v) => typeof v === "string")) return null;
-    return { decision: "answer", answers: r.answers as Record<string, string> };
+    // 新しい形 = 問いの文 → 選んだ label の配列。古い形（文字 1 つ）も受ける
+    if (!isRecord(r.answers)) return null;
+    const answers: Record<string, string[]> = {};
+    for (const [q, v] of Object.entries(r.answers)) {
+      if (typeof v === "string") answers[q] = [v];
+      else if (Array.isArray(v) && v.every((x) => typeof x === "string")) answers[q] = [...v];
+      else return null;
+    }
+    return { decision: "answer", answers };
   }
   return null;
 }

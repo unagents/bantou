@@ -156,6 +156,7 @@ test("broker の返事 → codex の decision（allow → accept、remember → 
   assert.deepEqual(askReplyToCodex("item/permissions/requestApproval", { decision: "deny" }, perm), { permissions: {}, scope: "turn" });
   const q = { questions: [{ id: "q1", question: "どの色？" }] };
   assert.deepEqual(askReplyToCodex("item/tool/requestUserInput", { decision: "answer", answers: { "どの色？": "赤" } }, q), { answers: { q1: { answers: ["赤"] } } });
+  assert.deepEqual(askReplyToCodex("item/tool/requestUserInput", { decision: "answer", answers: { "どの色？": ["赤", "青"] } }, q), { answers: { q1: { answers: ["赤", "青"] } } });
   assert.deepEqual(askReplyToCodex("item/tool/requestUserInput", undefined, q), { answers: {} });
 });
 

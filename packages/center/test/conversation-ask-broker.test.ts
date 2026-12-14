@@ -168,3 +168,14 @@ test("onCanUseTool も askBroker も無い時は deny を返す", async () => {
   assert.deepEqual(t.got()[0], { subtype: "success", request_id: "n1", response: { behavior: "deny", message: "no permission handler" } });
   await t.sup.stop();
 });
+
+test("R36 low6 複数選択: 問いの文 → label の配列は claude 向けに \", \" で繋ぐ（古い形の文字も受ける）", async () => {
+  const t = await setup();
+  await t.ask("q1", "AskUserQuestion");
+  assert.deepEqual(t.broker.answer("q1", { decision: "answer", answers: { Q1: ["a", "b"], Q2: ["x"], Q3: "old" } }, A), { ok: true, decision: "answered" });
+  await until(() => t.got().length === 1);
+  const r = t.got()[0]!.response as { updatedInput: { answers: unknown } };
+  assert.deepEqual(r.updatedInput.answers, { Q1: "a, b", Q2: "x", Q3: "old" });
+  assert.equal(JSON.stringify(r).includes("bantou"), false, "配列の添えは JSON に出ない");
+  await t.sup.stop();
+});

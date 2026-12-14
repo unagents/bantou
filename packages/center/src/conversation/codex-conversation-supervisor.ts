@@ -9,7 +9,7 @@
  *   permission mode → codex の approvalPolicy・sandbox（次の turn/start に載せる。`PERMISSION_MODE_TO_CODEX`）。
  *   会話の本文は log に出さない。
  */
-import type { AskBroker, AskReply } from "./ask-broker.js";
+import { ASK_ANSWER_LISTS, type AskBroker, type AskReply } from "./ask-broker.js";
 import { withPathText, type UserAttachment } from "./attachment-input.js";
 import {
   fallbackReply,
@@ -110,9 +110,15 @@ function controlToAskReply(r: { ok: boolean; response?: unknown }): AskReply | u
   if (resp.behavior === "deny") return { decision: "deny", ...(typeof resp.message === "string" ? { message: resp.message } : {}) };
   if (resp.behavior !== "allow") return undefined;
   const ui = isRec(resp.updatedInput) ? resp.updatedInput : {};
+  const lists = (resp as { [ASK_ANSWER_LISTS]?: unknown })[ASK_ANSWER_LISTS];
+  if (isRec(lists)) {
+    const answers: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(lists)) answers[k] = Array.isArray(v) ? v.map(String) : [String(v)];
+    return { decision: "answer", answers };
+  }
   if (isRec(ui.answers)) {
-    const answers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(ui.answers)) answers[k] = String(v);
+    const answers: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(ui.answers)) answers[k] = Array.isArray(v) ? v.map(String) : [String(v)];
     return { decision: "answer", answers };
   }
   return { decision: "allow", remember: resp.updatedPermissions !== undefined };

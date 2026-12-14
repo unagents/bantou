@@ -28,7 +28,7 @@
  * 許可の request → ask の中身（`codexRequestToAsk`）、broker の返事 → codex の答え（`askReplyToCodex`）。
  * 古い形（applyPatchApproval・execCommandApproval）は ask にせず、常に拒む答えを返す（`LEGACY_APPROVAL_METHODS`）。
  */
-import type { AskReply } from "./ask-broker.js";
+import { answerLabels, type AskReply } from "./ask-broker.js";
 import { SERVER_REQUEST_METHODS, NOTIFICATION_METHODS } from "./codex-app-server-types.js";
 import { truncateLarge, type NormalizedOutput, type UnsequencedEvent } from "./normalize.js";
 import type { AskBody, ConversationEventBody, PartialEvent } from "./types.js";
@@ -273,7 +273,7 @@ export function askReplyToCodex(method: string, reply: AskReply | undefined, par
         const questions = Array.isArray(p.questions) ? p.questions.filter(isRec) : [];
         for (const [key, value] of Object.entries(reply.answers)) {
           const q = questions.find((q) => q.id === key || q.question === key);
-          answers[str(q?.id) ?? key] = { answers: [value] };
+          answers[str(q?.id) ?? key] = { answers: answerLabels(value) };
         }
       }
       return { answers };
