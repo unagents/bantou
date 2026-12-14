@@ -227,6 +227,42 @@ test("W74 L1: 利用者が自分で張った別の先の settings.json・config.
   assert.equal(await readFile(join(defClaude, "settings.json"), "utf8"), "{\"a\":1}");
 });
 
+test("W77 L-c: 前の版の link の先が末尾の / 付きでも外す", async () => {
+  await writeFile(join(defClaude, "settings.json"), "{\"a\":1}");
+  const s = store();
+  const c = await s.create({ name: "c1", kind: "claude" });
+  const hc = (await s.ensureHome(c.id))!;
+  await symlink(`${join(defClaude, "settings.json")}/`, join(hc, "settings.json"));
+  s.launchFor(c.id);
+  assert.equal(existsSync(join(hc, "settings.json")), false);
+  assert.equal(await readFile(join(defClaude, "settings.json"), "utf8"), "{\"a\":1}");
+});
+
+test("W77 L-c: 既定の置き場が symlink で、前の版の link がその realpath の下の消えた物を指す時も外す", async () => {
+  const alias = join(dir, "alias-claude");
+  await symlink(defClaude, alias);
+  const s = store({ defaultHomes: { claude: alias, codex: defCodex } });
+  const c = await s.create({ name: "c1", kind: "claude" });
+  const hc = (await s.ensureHome(c.id))!;
+  await symlink(join(defClaude, "settings.json"), join(hc, "settings.json")); // 先は無い（壊れた link）
+  s.launchFor(c.id);
+  assert.equal((await lstat(join(hc, "settings.json")).catch(() => null)), null);
+});
+
+test("W77 L-c: 先が消えた前の版の link（既定の置き場の同じ名前）は外す。別の先の壊れた link は残す", async () => {
+  const s = store();
+  const c = await s.create({ name: "c1", kind: "claude" });
+  const hc = (await s.ensureHome(c.id))!;
+  await symlink(join(defClaude, "settings.json"), join(hc, "settings.json"));
+  const x = await s.create({ name: "x1", kind: "codex" });
+  const hx = (await s.ensureHome(x.id))!;
+  await symlink(join(dir, "gone", "config.toml"), join(hx, "config.toml"));
+  s.launchFor(c.id);
+  s.launchFor(x.id);
+  assert.equal((await lstat(join(hc, "settings.json")).catch(() => null)), null);
+  assert.equal(await readlink(join(hx, "config.toml")), join(dir, "gone", "config.toml"));
+});
+
 test("L5: 既定の置き場が agent-homes の下に在る時は張らずに log", async () => {
   const logs: string[] = [];
   const homes = join(dir, "state", "agent-homes");

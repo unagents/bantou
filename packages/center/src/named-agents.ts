@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
 import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/codex/path.js";
 
 export type AgentKind = "claude" | "codex";
@@ -276,11 +276,16 @@ export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.
   return env.CODEX_HOME || join(homedir(), ".codex");
 }
 
-/** `at`（symlink）が `expected` を指すか。文字の比べと、両方が在れば realpath の比べ */
-function isFormerLink(at: string, expected: string): boolean {
-  const raw = readlinkSync(at);
-  const dest = isAbsolute(raw) ? raw : join(dirname(at), raw);
-  if (dest === expected) return true;
+/**
+ * `at`（symlink）が既定の置き場の `name` を指すか。先を絶対にし末尾の `/` を除いた文字の比べ（既定の置き場そのままと、
+ * その realpath の下の両方。先が無い壊れた link も外せる）と、両方が在れば realpath の比べ（W77 L-c）
+ */
+function isFormerLink(at: string, defaultHome: string, name: string): boolean {
+  const trim = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+  const dest = trim(resolve(dirname(at), readlinkSync(at)));
+  const expected = join(defaultHome, name);
+  if (dest === trim(resolve(expected))) return true;
+  try { if (dest === trim(resolve(realpathSync(defaultHome), name))) return true; } catch { /* 既定の置き場が無い */ }
   try { return realpathSync(at) === realpathSync(expected); } catch { return false; }
 }
 
@@ -297,7 +302,7 @@ export function linkSharedEntries(kind: AgentKind, home: string, defaultHome: st
   for (const name of FORMER_SHARED_ENTRIES[kind]) {
     const at = join(home, name);
     try {
-      if (lstatSync(at).isSymbolicLink() && isFormerLink(at, join(defaultHome, name))) unlinkSync(at);
+      if (lstatSync(at).isSymbolicLink() && isFormerLink(at, defaultHome, name)) unlinkSync(at);
     } catch { /* 無い・外せない時は何もしない */ }
   }
   // 輪の検査（L5）: 既定の置き場が置き場そのもの・置き場の下・agent-homes の下に在る時は張らない
