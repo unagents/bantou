@@ -71,6 +71,17 @@ export interface Stack {
   setAgentLoginPollFail(on: boolean): void;
   /** W76: back to the first state of the login (no attempt, no polls, no refusal, polls answer); the stack is shared by the tests of a worker. */
   resetAgentLogin(): void;
+  /** UI7: the conversation of a `view: conversation` session (oldest first; `data` = the body without kind / seq / at). */
+  conversations: Record<string, { kind: string; seq: number; at: number; data: Record<string, unknown> }[]>;
+  /** UI7: the asks waiting for an answer (`pendingAsks`), by session. */
+  conversationPendingAsks: Record<string, Record<string, unknown>[]>;
+  /** UI7: the center adds an event to a session's conversation and feeds the `conversation` subscriptions. */
+  conversationPush(session: string, body: Record<string, unknown>): void;
+  /** UI7: `conversation` subscriptions the backend holds open for `session`. */
+  conversationStreams(session: string): number;
+  /** UI7: what `sendMessage` / `answerAsk` were asked. */
+  sendMessageRequests: { session: unknown; text: unknown }[];
+  answerAskRequests: { session: unknown; askId: unknown; reply: unknown }[];
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
   close(): Promise<void>;
@@ -129,6 +140,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const sessionOfAll = (s: { name: string; state: string; inputLocked?: boolean }) => ({
     ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError"].map((k) => [k, null])),
     sleeping: false,
+    view: "terminal",
     inputLocked: false,
     agent: "claude",
     model: null,
@@ -142,6 +154,20 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     agentName: (s as { agentName?: string }).agentName ?? (s as { agent?: string }).agent ?? "claude",
   });
   const tool = (name: string) => center.tools.get(name) as Record<string, unknown>[] | undefined;
+  // UI7: the conversation of `view: conversation` sessions (as the desktop mock's UI6 one)
+  const conversations: Stack["conversations"] = {};
+  const conversationPendingAsks: Stack["conversationPendingAsks"] = {};
+  const conversationSubs = new Map<string, ServerResponse[]>();
+  const sendMessageRequests: Stack["sendMessageRequests"] = [];
+  const answerAskRequests: Stack["answerAskRequests"] = [];
+  const eventOf = (session: string, e: { kind: string; seq: number; at: number; data: Record<string, unknown> }) => ({ kind: e.kind, seq: e.seq, at: e.at, sessionId: "sid-" + session, data: e.data });
+  const conversationPush = (session: string, body: Record<string, unknown>) => {
+    const list = (conversations[session] ??= []);
+    const { kind, ...data } = body;
+    const e = { kind: String(kind), seq: (list.at(-1)?.seq ?? 0) + 1, at: Date.now(), data };
+    list.push(e);
+    for (const r of conversationSubs.get(session) ?? []) next(r, { conversation: eventOf(session, e) });
+  };
   center.override = (_method, req, res) => {
     if ((req.url ?? "").split("?")[0] !== "/graphql") return false;
     const body = (center.log.at(-1)?.body ?? {}) as { query?: string; variables?: Record<string, unknown> };
@@ -157,6 +183,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         for (const c of history.get(session) ?? []) if (c.id > after) next(res, { terminalOutput: { type: "output", id: c.id, data: c.b64, status: null } });
         streams.set(session, [...(streams.get(session) ?? []), res]);
         res.on("close", () => streams.set(session, (streams.get(session) ?? []).filter((r) => r !== res)));
+      } else if (/conversation\(/.test(q)) {
+        const session = String(v.session);
+        const after = Number(v.after ?? 0);
+        for (const e of conversations[session] ?? []) if (e.seq > after) next(res, { conversation: eventOf(session, e) });
+        conversationSubs.set(session, [...(conversationSubs.get(session) ?? []), res]);
+        res.on("close", () => conversationSubs.set(session, (conversationSubs.get(session) ?? []).filter((r) => r !== res)));
       } else {
         conns.push(res);
         kindOf.set(res, /sessionMessage/.test(q) ? "sessionMessage" : /approvalsChanged/.test(q) ? "approvalsChanged" : /sessionsChanged/.test(q) ? "sessionsChanged" : "other");
@@ -227,6 +259,21 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         return json({ updateNamedAgent: a }), true;
       }
       if (isNamed) return json({ namedAgents: list }), true;
+    }
+    if (/conversationPage\(/.test(q)) {
+      const session = String(v.session);
+      const list = conversations[session] ?? [];
+      return json({ conversationPage: { events: list.map((e) => eventOf(session, e)), oldestSeq: list[0]?.seq ?? 0, headSeq: list.at(-1)?.seq ?? 0, epoch: "e2e-epoch", hasOlder: false, truncatedBefore: false, partial: [] } }), true;
+    }
+    if (/pendingAsks\(/.test(q)) return json({ pendingAsks: (conversationPendingAsks[String(v.session)] ?? []).map((a) => { const { askId, ...data } = a; return { askId, data }; }) }), true;
+    if (/sendMessage\(/.test(q)) {
+      sendMessageRequests.push({ session: v.session, text: v.text });
+      conversationPush(String(v.session), { kind: "user_message", text: v.text, from: { kind: "web", id: "web-1" }, queued: false });
+      return json({ sendMessage: { result: "ok" } }), true;
+    }
+    if (/answerAsk\(/.test(q)) {
+      answerAskRequests.push({ session: v.session, askId: v.askId, reply: v.reply });
+      return json({ answerAsk: { result: "ok", decision: null, by: null, message: null } }), true;
     }
     if (/resolveApproval\(|rejectApproval\(/.test(q)) {
       const name = /resolveApproval\(/.test(q) ? "resolveApproval" : "rejectApproval";
@@ -414,6 +461,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     child.kill("SIGTERM");
     for (const c of conns) c.end();
     for (const l of streams.values()) for (const r of l) r.end();
+    for (const l of conversationSubs.values()) for (const r of l) r.end();
     await jwks.close();
     await center.close();
     rmSync(dir, { recursive: true, force: true });
@@ -493,6 +541,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (ag) ag.login = login;
       }
     },
+    conversations,
+    conversationPendingAsks,
+    conversationPush,
+    conversationStreams: (session) => (conversationSubs.get(session) ?? []).length,
+    sendMessageRequests,
+    answerAskRequests,
     logs: () => log,
     close,
   };

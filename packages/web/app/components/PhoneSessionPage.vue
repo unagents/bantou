@@ -5,6 +5,13 @@
 // is the shared TerminalView (attach comes with it). The parts are the PC width's own; only the layout differs.
 // At PC width the URL opens the main screen with this session picked.
 // Mounted only below the PC width (pages/s/[name].vue), so its board never runs beside MainBoard's.
+// UI7: a `view: conversation` session shows the conversation (status bar + conversation + composer) instead of the terminal,
+// as the PC width does; nothing is sent to a pty (no holdSize / resize), and the keyboard follow keeps the composer and the
+// conversation's bottom right above the keyboard (the conversation view keeps its bottom when its height shrinks).
+import ConversationView from "../../../ui/components/conversation/ConversationView.vue";
+import StatusBar from "../../../ui/components/conversation/StatusBar.vue";
+import Composer from "../../../ui/components/conversation/Composer.vue";
+
 const props = defineProps<{ name: string }>();
 const name = computed(() => props.name);
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
@@ -33,6 +40,7 @@ const agentGone = computed(() => agentMissing(row.value));
 const agentText = computed(() => agentMarkText(row.value));
 const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 const auth = computed(() => row.value?.auth ?? null);
+const conversation = computed(() => row.value?.view === "conversation");
 const loginNeeded = computed(() => auth.value === "login_required" || auth.value === "keychain_locked");
 
 const changes = useSessionChanges(() => name.value);
@@ -159,6 +167,11 @@ function renamed(from: string, to: string) {
       </div>
       <!-- The terminal is attached only to a session on the center's list (or while the list cannot be asked). -->
       <p v-else-if="!row && centerList.reachable" class="text-cork-muted p-4 text-sm" data-testid="session-loading">読み込み中…</p>
+      <div v-else-if="conversation" :key="name" class="flex h-full min-h-0 min-w-0 flex-col" data-testid="conversation-session">
+        <StatusBar :session="name" :info="row ?? null" />
+        <ConversationView class="min-h-0 flex-1" :session="name" />
+        <Composer :session="name" :locked="inputLocked" />
+      </div>
       <TerminalView
         v-else
         :key="name"
