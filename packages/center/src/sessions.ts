@@ -156,6 +156,13 @@ export interface SessionUpdateInput {
 export interface SessionManager {
   /** 会話の表示（conversationView）で起こした session の supervisor と、center の hub（無効・無ければ undefined）。 */
   conversationOf?(name: string): { supervisor?: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget; askBroker?: AskBroker } | undefined;
+  /** 印の在る claude の session（会話の session。起動の指示を最初の発言で渡す）か（B12）。 */
+  isConversationSession?(name: string): boolean;
+  /**
+   * 会話の session の入力の lock（B12）。最初の turn が始まるまで true（client の sendMessage を locked で断る口。resolver から引く）。
+   * 会話の session でない・supervisor が無ければ false。
+   */
+  conversationInputLocked?(name: string): boolean;
   /** 保存済みの session を supervisor に載せて --continue で復帰させる（失敗時は素の起動へ fallback）。 */
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
@@ -365,8 +372,13 @@ export function createSessionManager(opts: {
       })();
   /** 会話の起動に失敗した session の原因（TUI の起動の失敗と同じく state を error、lastError に原因を出す。止める・消す・次の起動で消す）。 */
   const convError = new Map<string, string>();
+  /**
+   * B12: 起動の指示（startWith の run）を最初の発言で渡している途中の会話の supervisor（session 名 → supervisor）。
+   * 結末は supervisor の onFirstMessage で決める（送った = released、送れなかった = failed）。別の supervisor に替わった後の結末は捨てる。
+   */
+  const firstPending = new Map<string, ConversationSupervisor>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
-  const startConversation = async (rec: SavedSession, resumeSessionId?: string): Promise<void> => {
+  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
     convError.delete(rec.name);
@@ -376,6 +388,8 @@ export function createSessionManager(opts: {
       // TUI の起動の失敗と同じ扱い（remote-control.ts の launch: state を error・lastError を「起動失敗: …」にし、記録は残し、create は成功で返す）
       log(`会話の起動を組めない: ${rec.name} ${spec.error}`);
       convError.set(rec.name, `起動失敗: ${spec.error}`);
+      // B12: 起動の指示は渡らなかった（引継ぎは残す）
+      if (firstText !== undefined) opts.startup?.abort(rec.name);
       return;
     }
     // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
@@ -428,6 +442,18 @@ export function createSessionManager(opts: {
       ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
       ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
       ...(resumeSessionId ? { resumeSessionId } : {}),
+      // B12: 起動の指示（リセッション・起床の引継ぎ、app 再起動の確認、承認の知らせの足し）は最初の発言（from は center）。引数の上限・transcript 待ちは無い
+      ...(firstText !== undefined
+        ? {
+            firstMessage: { text: firstText },
+            onFirstMessage: (sent: boolean) => {
+              if (firstPending.get(rec.name) !== s) return;
+              firstPending.delete(rec.name);
+              if (sent) opts.startup?.release(rec.name);
+              else opts.startup?.abort(rec.name);
+            },
+          }
+        : {}),
       onStateChange: (state, prev) => {
         bridge.onStateChange(state, prev);
         opts.events?.publish({ reason: "changed", name: rec.name });
@@ -447,6 +473,7 @@ export function createSessionManager(opts: {
       log: (m) => log(m),
     });
     conv.sessions.set(rec.name, s);
+    if (firstText !== undefined) firstPending.set(rec.name, s);
     conv.budget.setState(rec.name, "running");
     const run = async (): Promise<void> => {
       const r = await s.start();
@@ -468,6 +495,11 @@ export function createSessionManager(opts: {
     if (!conv) return;
     convError.delete(name);
     const s = conv.sessions.get(name);
+    // B12: 最初の発言を送る前に止めた = 起動の指示は渡らなかった（supervisor の onFirstMessage(false) でも来るが、stop の前に外して二重にしない）
+    if (s && firstPending.get(name) === s) {
+      firstPending.delete(name);
+      opts.startup?.abort(name);
+    }
     conv.brokers.get(name)?.cancelAll();
     conv.brokers.delete(name);
     if (s) {
@@ -507,14 +539,15 @@ export function createSessionManager(opts: {
           if (!isConversation(name)) return t.start(name, o);
           const rec = saved.get(name) as SavedSession;
           const wasSleeping = conv.budget.state(name) === "sleeping";
+          // B12: 起動の指示は最初の発言で渡す（本文は log に出さない）。前の起動の指示は startWith の begin が片付け済み（古い supervisor の結末で新しい指示を落とさない）
+          if (o.prompt !== undefined) firstPending.delete(name);
           await stopConversation(name, "stop");
           const resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: o.resume !== true ? "resession" : "wake", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }
-          if (o.prompt) log(`会話の session に起動の指示（引数）は渡さない: ${name}`);
-          await startConversation(rec, resumeId);
+          await startConversation(rec, resumeId, o.prompt);
           return t.status(name);
         };
       }
@@ -1097,6 +1130,8 @@ export function createSessionManager(opts: {
       opts.startup.abort(name);
       throw e;
     }
+    // B12: 会話の session は最初の発言の結末（onFirstMessage・止めた時）で解く・決める（TUI の状態を見ない）
+    if (isConversation(name)) return st;
     // 起動しなかった返り（停止をすぐ解く。受け手には failed = 引継ぎの参照は残る）。起動した後の error・停止も解く
     if ((st.state !== "starting" && st.state !== "connected") || st.startSeq === startedBefore) opts.startup.abort(name);
     return st;
@@ -1803,6 +1838,8 @@ export function createSessionManager(opts: {
       }
     },
     markStopping: (name, v) => stopping(name, v),
+    isConversationSession: (name) => isConversation(name),
+    conversationInputLocked: (name) => (isConversation(name) ? conv.sessions.get(name)?.inputLocked === true : false),
     conversationOf: (name) => {
       const sup = conv.sessions.get(name);
       const askBroker = conv.brokers.get(name);

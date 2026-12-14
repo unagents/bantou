@@ -172,6 +172,8 @@ export interface ResessionDeps {
   submitDelayMs?: number;
   /** 起動の指示の後ろに足す文（承認の台帳の知らせ直し。approval-notify.ts）。無ければ足さない。別の入力は送らない。 */
   firstInputSuffix?: (session: string) => { text: string; sent: () => void } | undefined;
+  /** 会話の表示（stream）の session か（B12）。true なら起動の指示は最初の発言で渡すので、引数の上限で引継ぎを切らない。省略時は今の TUI と同じ（切る）。 */
+  conversation?: (session: string) => boolean;
   /** 再起動を始めるまでの間。既定は setImmediate（Stop の応答を返した後）。 */
   defer?: (fn: () => void) => void;
   /** スリープに至らなかった事を利用者の画面へ知らせる（events の sleepFailed。session 単位・短い日本語の理由）。投げない物として呼ぶ（呼ぶ側で握る）。 */
@@ -362,7 +364,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     const suffix = deps.firstInputSuffix?.(session);
     const textOf = (r: Fetched): string => firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(key), result: r, kind }) + (suffix ? `\n${suffix.text}` : "");
     let prompt = textOf(result);
-    if (!canPassPromptAsArg(prompt)) {
+    if (deps.conversation?.(session) !== true && !canPassPromptAsArg(prompt)) {
       result = { ok: false, reason: "長すぎて渡せなかった" };
       log(`${what}の引継ぎが長すぎて引数で渡せない: session=${session} id=${mark.id} bytes=${Buffer.byteLength(prompt, "utf8")}`);
       prompt = textOf(result);

@@ -380,6 +380,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     dropNotice: (name) => standIn.dropTransient(name),
     notifySleepFailed: (name, detail) => events.publish({ reason: "sleepFailed", name, detail }),
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
+    // B12: 会話の session の起動の指示は最初の発言（引数の上限で引継ぎを切らない）
+    conversation: (name) => sessions.isConversationSession?.(name) === true,
     dir: join(stateDir, "handoffs"),
     log,
   });

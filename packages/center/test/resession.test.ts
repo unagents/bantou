@@ -526,6 +526,7 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     ...(over.firstInputSuffix ? { firstInputSuffix: over.firstInputSuffix } : {}),
     ...(over.notify ? { notify: over.notify } : {}),
     ...(over.dropNotice ? { dropNotice: over.dropNotice } : {}),
+    ...(over.conversation ? { conversation: over.conversation } : {}),
   });
   return { res, state, logs, inputs, saves, failures, startups, restarts: () => restarts };
 }
@@ -1972,4 +1973,23 @@ test("switchRefusal（agent の入れ替え）: 作業中・needs-input・inputL
   assert.equal(u.res.pending("pm1"), true);
   assert.match(u.res.switchRefusal("pm1") ?? "", /リセッション・スリープの途中/);
   assert.equal(u.res.pending("pm1"), true);
+});
+
+// ---- B12: 会話の session の起動の指示は最初の発言（引数の上限で切らない） ----
+
+test("B12: 会話の session（conversation が true）は、引数の上限を越える長い引継ぎも切らずに起動の指示にする。印の無い session は今のまま「長すぎて渡せなかった」", async () => {
+  // 3 byte の文字 60000 個 = 180000 byte（Linux の 1 引数の上限 131072 を越える。引継ぎの文字数の上限 65536 の内）
+  const LONG = "[引継ぎ]\n" + "あ".repeat(60000);
+  const conv = unit({ conversation: (s) => s === "pm1", saveToMemory: async () => "none" });
+  await toRestart(conv, LONG);
+  const p = promptOf1(conv);
+  assert.ok(p.includes(LONG), "引継ぎの本文がそのまま入る");
+  assert.ok(Buffer.byteLength(p, "utf8") > 131_072);
+  assert.equal(conv.logs.some((l) => l.includes("長すぎて引数で渡せない")), false);
+  assert.equal(conv.logs.some((l) => l.includes("あああ")), false, "本文を log に出さない");
+
+  const tui = unit({ conversation: () => false, saveToMemory: async () => "none" });
+  await toRestart(tui, LONG);
+  assert.equal(promptOf1(tui).includes(LONG), false);
+  assert.match(promptOf1(tui), /長すぎて渡せなかった/);
 });

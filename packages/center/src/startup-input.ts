@@ -36,6 +36,8 @@ export interface StartupInput {
   begin(session: string, run: StartupRun): void;
   /** 起動できなかった（start が投げた・起動しなかった）時: 解く（受け手には failed）。 */
   abort(session: string): void;
+  /** 会話の session（B12）: 指示を最初の発言で送った（最初の turn の始まり）。入力の停止を解き、受け手には released。 */
+  release(session: string): void;
   /** InputLock の onUnlocked へ渡す。released（指示が書かれた）だけを結果とし、他の理由で解けても未配達のまま待つ。 */
   onUnlocked(session: string, reason: InputUnlockReason): void;
   /** 結果が決まった（supervisor の onPromptOutcome）。登録が無ければ何もしない。 */
@@ -70,6 +72,10 @@ export function createStartupInput(deps: { lock: Pick<InputLock, "lock" | "unloc
     abort(session) {
       deps.lock.unlock(session, "error");
       finish(session, "failed");
+    },
+    release(session) {
+      deps.lock.unlock(session, "released");
+      finish(session, "released");
     },
     onUnlocked(session, reason) {
       if (reason === "released") finish(session, "released");

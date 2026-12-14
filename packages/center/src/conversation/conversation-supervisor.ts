@@ -37,8 +37,10 @@ export interface ConversationSupervisorOptions {
   prefixArgs?: string[];
   /** 続きにする claude の session id（起動時） */
   resumeSessionId?: string;
-  /** 起動後に送る最初の発言 */
+  /** 起動後に送る最初の発言（B12: 起動の指示。引数の上限は無い。initialize の後の user の 1 行） */
   firstMessage?: { text: string; from?: ClientRef };
+  /** firstMessage の結末（1 回だけ）。true = 送った（最初の turn の始まり）、false = 送れなかった（起動の失敗・関門・止められた・書けない）。 */
+  onFirstMessage?: (sent: boolean) => void;
   /** can_use_tool の handler（B7 の AskBroker）。無ければ deny。 */
   onCanUseTool?: IncomingControlHandler;
   /** B7 の AskBroker を繋ぐ口（onCanUseTool が無い時に使い、session_id を渡し、終了・停止で待ちを解く） */
@@ -76,6 +78,11 @@ export interface ConversationSupervisor {
   readonly capabilities: ClaudeCapabilities | null;
   readonly pid: number | undefined;
   readonly restarts: number;
+  /**
+   * 入力の lock（B12）。最初の turn が始まるまで true（firstMessage が在れば、それを送るまで。無ければ ready まで）。
+   * 起動の失敗・止めた時も解く。client の発言（sendMessage）はこれが true の間 locked で断る。center の send は止めない。
+   */
+  readonly inputLocked: boolean;
 }
 
 const CENTER: ClientRef = { kind: "center" };
@@ -97,6 +104,19 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   /** center の send で無く始まった turn の最中（B22） */
   let selfTurn = false;
   const gateAbort = new AbortController();
+  /** B12: 最初の turn が始まるまでの入力の lock */
+  let inputLocked = true;
+  let firstSettled = false;
+  const settleFirst = (sent: boolean): void => {
+    inputLocked = false;
+    if (firstSettled || !o.firstMessage) return;
+    firstSettled = true;
+    try {
+      o.onFirstMessage?.(sent);
+    } catch (e) {
+      log(`conversation-supervisor: 最初の発言の受け手で例外 (${o.session}) ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
   const contextPoll = o.contextPoll === false ? null : createContextPoll({ request: (st) => control(st), onContext: (b) => pushEvent(b), log });
   o.askBroker?.bindSessionId(() => sessionId ?? "");
   const canUseTool = o.onCanUseTool ?? o.askBroker?.onCanUseTool;
@@ -192,6 +212,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     claim = null;
     o.budget.setState(o.session, "stopped");
     setState("failed");
+    settleFirst(false);
   };
 
   const onExit = async (e: ClaudeStreamExit) => {
@@ -245,30 +266,43 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       const c = o.guard.claim(o.session);
       if (!c.ok) {
         setState("stopped");
+        settleFirst(false);
         return { ok: false, reason: c.reason };
       }
       claim = c;
       o.budget.setState(o.session, "running");
       if (o.preflight) {
         const g = await o.preflight(gateAbort.signal);
-        if (stopping) return { ok: false, reason: "state" };
+        if (stopping) {
+          settleFirst(false);
+          return { ok: false, reason: "state" };
+        }
         if (!g.ok) {
           log(`conversation-supervisor: 関門で止めた (${o.session}) ${g.reason}`);
           claim?.release();
           claim = null;
           o.budget.setState(o.session, "stopped");
           setState("stopped");
+          settleFirst(false);
           return { ok: false, reason: "gate", message: g.reason };
         }
       }
       const r = await launch(o.resumeSessionId ?? null);
-      if (stopping) return { ok: false, reason: "state" };
+      if (stopping) {
+        settleFirst(false);
+        return { ok: false, reason: "state" };
+      }
       if (!r.ok) {
         await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", "claude の起動に失敗しました");
         return r;
       }
       setState("ready");
-      if (o.firstMessage) sendUser(o.firstMessage.text, o.firstMessage.from ?? CENTER);
+      // B12: 起動の指示は initialize の後の user の 1 行（送った = 最初の turn の始まり。そこで lock を解く）
+      if (o.firstMessage) {
+        const sent = sendUser(o.firstMessage.text, o.firstMessage.from ?? CENTER);
+        if (!sent) log(`conversation-supervisor: 最初の発言を書けない (${o.session})`);
+        settleFirst(sent);
+      } else settleFirst(false);
       return { ok: true };
     },
     send(text, from = CENTER, attachments = []) {
@@ -291,12 +325,16 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       claim = null;
       o.budget.setState(o.session, "stopped");
       setState("stopped");
+      settleFirst(false);
     },
     get state() {
       return state;
     },
     get sessionId() {
       return sessionId;
+    },
+    get inputLocked() {
+      return inputLocked;
     },
     get capabilities() {
       return channel?.capabilities ?? null;
