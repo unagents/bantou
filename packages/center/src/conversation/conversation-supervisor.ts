@@ -6,6 +6,7 @@
  *   会話の本文は log に出さない。
  */
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult, type IncomingControlHandler } from "./control-channel.js";
+import type { AskBroker } from "./ask-broker.js";
 import type { ClaudeCapabilities } from "./capabilities.js";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamDriverOptions, type ClaudeStreamExit } from "./claude-stream-driver.js";
 import type { ConversationHub } from "./conversation-hub.js";
@@ -35,6 +36,8 @@ export interface ConversationSupervisorOptions {
   firstMessage?: { text: string; from?: ClientRef };
   /** can_use_tool の handler（B7 の AskBroker）。無ければ deny。 */
   onCanUseTool?: IncomingControlHandler;
+  /** B7 の AskBroker を繋ぐ口（onCanUseTool が無い時に使い、session_id を渡し、終了・停止で待ちを解く） */
+  askBroker?: AskBroker;
   onStateChange?: (state: SupervisorState, prev: SupervisorState) => void;
   /** claude の session_id が替わった（/clear 等）。prev は前の id（最初は null）。 */
   onSessionId?: (id: string, prev: string | null) => void;
@@ -79,6 +82,8 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   let normalizer: Normalizer = createNormalizer({ now, sessionId: sessionId ?? "" });
   let stopping = false;
   let restarts = 0;
+  o.askBroker?.bindSessionId(() => sessionId ?? "");
+  const canUseTool = o.onCanUseTool ?? o.askBroker?.onCanUseTool;
 
   const setState = (next: SupervisorState) => {
     if (next === state) return;
@@ -111,7 +116,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
 
   const onRequest: IncomingControlHandler = async (req) => {
     if (req.subtype === "can_use_tool") {
-      if (o.onCanUseTool) return o.onCanUseTool(req);
+      if (canUseTool) return canUseTool(req);
       return { ok: true, response: { behavior: "deny", message: "no permission handler" } };
     }
     return { ok: false, error: `unsupported: ${req.subtype}` };
@@ -163,6 +168,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
 
   const onExit = async (e: ClaudeStreamExit) => {
     channel?.close("exited");
+    o.askBroker?.cancelAll();
     if (stopping || state === "stopped" || state === "failed") return;
     log(`conversation-supervisor: process exited unexpectedly (${o.session}) code=${e.code} signal=${e.signal}`);
     if (restarts >= maxRestarts || !sessionId) {
@@ -232,6 +238,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       stopping = true;
       const d = driver;
       channel?.close("stopped");
+      o.askBroker?.cancelAll();
       if (d && !d.exited) await d.stop();
       driver = null;
       channel = null;
