@@ -162,7 +162,7 @@ test("while input is held only the auto-replies are picked out (what the termina
 test("W37: an older center that rejects Session.agentId drops only that group; the documents ask for agentId agentName", () => {
   assert.deepEqual(rejectedSessionFields(rejectField("agentId")), ["agentId"]);
   assert.deepEqual(rejectedSessionFields(rejectField("agentName")), ["agentId"]);
-  assert.match(qSessions(), / model agentId agentName/);
+  assert.match(qSessions(), / model effectiveModel agentId agentName/);
   assert.ok(!qSessions({ inputLocked: true, agent: true, model: true, agentId: false }).includes("agentId"));
   assert.ok(!qSessions({ inputLocked: true, agent: true, model: true }).includes("agentId"));
 });
