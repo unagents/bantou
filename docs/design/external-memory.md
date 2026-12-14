@@ -67,6 +67,7 @@ center を起動した所（desktop の sidecar の設定の画面）の「全 s
 
 - 記憶候補の抽出、確定 / 推測の判定、重複・矛盾の検証、スコープ（private / shared / organizational）と昇格、Graphiti への反映。設計書 §5〜§12 はすべて memory 側。
 - transcript の読み取り。
+- 会話の本文の disk・log への保存。stream の session では `packages/center/src/conversation/event-log.ts`（memory だけ）と `conversation-hub.ts` が本文を画面へ配る。disk・log には出さない（`docs/design/conversation-view.md` 7.2 の決め 2）。
 - session の制御（`--continue` をやめて memory から文脈を組み立て直す、compact の代替）。今回の範囲外。別設計にする。
 
 ## memory 側の実装方針（`packages/memory`）

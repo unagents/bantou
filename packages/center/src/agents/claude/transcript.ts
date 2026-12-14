@@ -1,6 +1,7 @@
 /**
  * claude の会話の記録（transcript）から、起動の指示が書かれた事を知る。startup-prompt.ts から移した（add-agent-adapters task 2.2）。
  * 渡した文が type が user の行として書かれたか、の一致だけを見る。会話の本文は保存・配布・log に出さない。
+ * stream の session では、会話の本文を画面へ配るのは conversation/event-log.ts（memory だけ）と conversation-hub.ts。disk・log には出さない（docs/design/conversation-view.md 7.2 の決め 2）。
  */
 import { closeSync, existsSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
