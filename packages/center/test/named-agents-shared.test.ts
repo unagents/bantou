@@ -199,6 +199,34 @@ test("M1・M2: 前の版が張った settings.json・config.toml の link は外
   assert.equal(await readFile(join(hc, "settings.json"), "utf8"), "{\"own\":1}");
 });
 
+test("W74 L1: 利用者が自分で張った別の先の settings.json・config.toml の symlink は外さない。realpath で既定の物と同じなら外す", async () => {
+  await writeFile(join(defClaude, "settings.json"), "{\"a\":1}");
+  await writeFile(join(defCodex, "config.toml"), "x=1");
+  const own = join(dir, "own");
+  await mkdir(own, { recursive: true });
+  await writeFile(join(own, "settings.json"), "{\"own\":1}");
+  await writeFile(join(own, "config.toml"), "own=1");
+  const s = store();
+  const c = await s.create({ name: "c1", kind: "claude" });
+  const x = await s.create({ name: "x1", kind: "codex" });
+  const hc = (await s.ensureHome(c.id))!;
+  const hx = (await s.ensureHome(x.id))!;
+  await symlink(join(own, "settings.json"), join(hc, "settings.json"));
+  await symlink(join(own, "config.toml"), join(hx, "config.toml"));
+  s.launchFor(c.id);
+  s.launchFor(x.id);
+  assert.equal(await readlink(join(hc, "settings.json")), join(own, "settings.json"));
+  assert.equal(await readlink(join(hx, "config.toml")), join(own, "config.toml"));
+  // 既定の物を別の道（親 dir の link）で指す物は、前の版の物として外す
+  await rm(join(hc, "settings.json"));
+  const alias = join(dir, "alias-claude");
+  await symlink(defClaude, alias);
+  await symlink(join(alias, "settings.json"), join(hc, "settings.json"));
+  s.launchFor(c.id);
+  assert.equal(existsSync(join(hc, "settings.json")), false);
+  assert.equal(await readFile(join(defClaude, "settings.json"), "utf8"), "{\"a\":1}");
+});
+
 test("L5: 既定の置き場が agent-homes の下に在る時は張らずに log", async () => {
   const logs: string[] = [];
   const homes = join(dir, "state", "agent-homes");

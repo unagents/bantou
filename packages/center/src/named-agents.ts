@@ -276,6 +276,14 @@ export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.
   return env.CODEX_HOME || join(homedir(), ".codex");
 }
 
+/** `at`（symlink）が `expected` を指すか。文字の比べと、両方が在れば realpath の比べ */
+function isFormerLink(at: string, expected: string): boolean {
+  const raw = readlinkSync(at);
+  const dest = isAbsolute(raw) ? raw : join(dirname(at), raw);
+  if (dest === expected) return true;
+  try { return realpathSync(at) === realpathSync(expected); } catch { return false; }
+}
+
 /**
  * 置き場に共通物の symlink を張る（足りない物を足す。起動のたびに呼ぶ）。
  * - 既定の側に無い物は張らない（張ってあった壊れた link はそのまま張り直さない）
@@ -284,11 +292,12 @@ export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.
  */
 export function linkSharedEntries(kind: AgentKind, home: string, defaultHome: string, log: (m: string) => void = () => undefined): void {
   if (!defaultHome || defaultHome === home) return;
-  // 前の版の link を外す（M1・M2）。symlink の時だけ
+  // 前の版の link を外す（M1・M2）。前の版の bantou が張った物（既定の置き場の同じ名前を指す symlink）の時だけ。
+  // 利用者が自分で張った別の先の symlink と実体には触れない（W74 L1）
   for (const name of FORMER_SHARED_ENTRIES[kind]) {
     const at = join(home, name);
     try {
-      if (lstatSync(at).isSymbolicLink()) unlinkSync(at);
+      if (lstatSync(at).isSymbolicLink() && isFormerLink(at, join(defaultHome, name))) unlinkSync(at);
     } catch { /* 無い・外せない時は何もしない */ }
   }
   // 輪の検査（L5）: 既定の置き場が置き場そのもの・置き場の下・agent-homes の下に在る時は張らない
