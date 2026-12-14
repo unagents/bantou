@@ -194,6 +194,14 @@ function pollStatus() {
 }
 
 watch(open, (v) => (v ? void load() : stopPolling()), { immediate: true });
+// W75: closing the whole dialog (× / Esc) is an explicit close: a named agent's login still starting or
+// waiting for a code is cancelled (switching tabs is not).
+// Called from the modal's own close (before the content goes away), not from a watcher on `open`.
+const namedAgentsSection = ref<{ cancelPending: () => void } | null>(null);
+function onModalOpen(v: boolean) {
+  if (!v) namedAgentsSection.value?.cancelPending();
+  open.value = v;
+}
 onBeforeUnmount(stopPolling);
 
 const portError = computed(() => {
@@ -489,7 +497,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="centerView ? 'center' : '接続'" :description="centerView ? 'center の状態と設定' : !sidecarVisible ? '接続先 center の設定' : 'この PC の center の起動と、server の center への接続'" :ui="{ content: 'max-w-3xl' }">
+  <UModal :open="open" :title="centerView ? 'center' : '接続'" :description="centerView ? 'center の状態と設定' : !sidecarVisible ? '接続先 center の設定' : 'この PC の center の起動と、server の center への接続'" :ui="{ content: 'max-w-3xl' }" @update:open="onModalOpen">
     <template #body>
       <div v-if="settings && !centerView" class="flex flex-col gap-4" data-testid="settings-dialog">
         <template v-if="sidecarVisible">
@@ -810,7 +818,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </p>
         </section>
         <section v-if="tab === 'agents'" class="flex flex-col gap-2" data-testid="center-agents-section">
-          <NamedAgentsSection :active="open && tab === 'agents'" />
+          <NamedAgentsSection ref="namedAgentsSection" :active="open && tab === 'agents'" />
         </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
         <UButton

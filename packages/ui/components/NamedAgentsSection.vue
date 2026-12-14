@@ -50,6 +50,17 @@ const rowPanel = ref<{ cancelPending: () => void } | null>(null);
 function setRowPanel(el: unknown) {
   rowPanel.value = (el as { cancelPending: () => void } | null) ?? null;
 }
+/** The panel under the add form (after 保存してログイン). */
+const addedPanel = ref<{ cancelPending: () => void } | null>(null);
+function setAddedPanel(el: unknown) {
+  addedPanel.value = (el as { cancelPending: () => void } | null) ?? null;
+}
+/** W75: the settings dialog was closed on purpose (× / Esc): cancel a login still starting or waiting for a code. */
+function cancelPending() {
+  rowPanel.value?.cancelPending();
+  addedPanel.value?.cancelPending();
+}
+defineExpose({ cancelPending });
 function openLogin(a: { id: string }) {
   loginNote.value = null;
   if (loginId.value === a.id) rowPanel.value?.cancelPending();
@@ -277,6 +288,7 @@ const menuOf = (a: NamedAgent) => [
 
     <AgentLoginPanel
       v-if="addedLogin"
+      :ref="setAddedPanel"
       :key="`added-${addedLogin.id}`"
       :agent-id="addedLogin.id"
       :agent-name="addedLogin.name"

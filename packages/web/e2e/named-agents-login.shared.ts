@@ -219,6 +219,53 @@ export function namedAgentsLoginCloseTests() {
     await page.waitForTimeout(4_000);
     expect(stack.agentLoginPolls()).toBe(n);
   });
+
+  test("agent login (k): closing the whole settings dialog (×) cancels claude's WAITING_CODE once", async ({ page, stack }) => {
+    const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: /^(Close|閉じる)$/ }).click();
+    await expect(page.getByTestId("center-tabs")).toHaveCount(0);
+    await expect.poll(cancels).toBe(1);
+  });
+
+  test("agent login (m1-i): changing another named agent keeps the open login panel and does not cancel", async ({ page, stack }) => {
+    const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    const first = stack.agentLogin()!.attemptId;
+    await sec.getByTestId("named-agent-row-cx").getByTestId("named-agent-row-menu").click();
+    await page.getByRole("menuitem", { name: "変更" }).click();
+    await sec.getByTestId("named-agent-edit-name").fill("cx2");
+    await sec.getByTestId("named-agent-edit-save").click();
+    await expect(sec.getByTestId("named-agent-row-cx2")).toBeVisible();
+    await expect(sec.getByTestId("named-agent-row-work").getByTestId("agent-login-code")).toBeVisible();
+    await expect(sec.getByTestId("agent-login-url")).toHaveText(URL_);
+    expect(stack.agentLogin()!.attemptId).toBe(first);
+    await page.waitForTimeout(300);
+    expect(cancels()).toBe(0);
+  });
+
+  test("agent login (m1-ii): 「ログイン中（続きを開く）」 on an IN_PROGRESS card goes on with the same attempt", async ({ page, stack }) => {
+    const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    const first = stack.agentLogin()!.attemptId;
+    await leave(page);
+    stack.setNamedAgents(AGENTS.map((a) => (a.id === "a2" ? { ...a, login: "IN_PROGRESS" } : a)));
+    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+    const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-resume");
+    await expect(resume).toHaveText("ログイン中（続きを開く）");
+    await resume.click();
+    await expect(sec.getByTestId("agent-login-url")).toHaveText(URL_);
+    await expect(sec.getByTestId("agent-login-code")).toBeVisible();
+    expect(stack.agentLogin()!.attemptId).toBe(first);
+    expect(stack.agentLogin()!.state).toBe("WAITING_CODE");
+    expect(cancels()).toBe(0);
+  });
 }
 
 export function namedAgentsLoginPhoneTests() {
