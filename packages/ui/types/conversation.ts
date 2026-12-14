@@ -1,0 +1,69 @@
+/**
+ * 会話の表示（docs/design/conversation-view.md 3.1・3.4.3）の画面の側の型。
+ * center の packages/center/src/conversation/types.ts の ConversationEvent（13 kind）に合わせる。
+ * ui は center の package を import しないので、形を写して持つ。
+ */
+
+export type ClientRef = { kind: string; id?: string; label?: string };
+export type AttachmentRef = { id: string; name?: string; mimeType?: string };
+
+export type ConversationEventHead = { seq: number; at: number; sessionId: string };
+
+export type UserMessageBody = { kind: "user_message"; text: string; attachments?: AttachmentRef[]; from: ClientRef; queued: boolean };
+export type AssistantBlockBody = {
+  kind: "assistant_block";
+  messageId: string;
+  index: number;
+  block: "text" | "thinking";
+  text: string;
+  thinkingTokens?: number;
+  parentToolUseId?: string;
+};
+export type ToolCallBody = { kind: "tool_call"; toolUseId: string; name: string; input: unknown; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
+export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: unknown; isError: boolean; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
+export type AskBody = { kind: "ask"; askId: string; type: "permission" | "question" | "plan"; toolName: string; input: unknown; description?: string; suggestions?: unknown };
+export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef };
+export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updated" | "notification"; summary?: string };
+export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string };
+export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
+export type ContextBody = { kind: "context"; totalTokens: number; percentage: number };
+export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "restart" };
+export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string };
+export type ResyncBody = { kind: "resync"; epoch: string };
+
+export type ConversationEventBody =
+  | UserMessageBody
+  | AssistantBlockBody
+  | ToolCallBody
+  | ToolResultBody
+  | AskBody
+  | AskResolvedBody
+  | TaskBody
+  | StatusBody
+  | TurnEndBody
+  | ContextBody
+  | DividerBody
+  | NoticeBody
+  | ResyncBody;
+
+export type ConversationEvent = ConversationEventHead & ConversationEventBody;
+export type ConversationEventKind = ConversationEventBody["kind"];
+
+/** 進行中の block の文（live だけ。seq を持たない）。 */
+export type PartialEvent = { kind: "partial"; sessionId: string; messageId: string; index: number; textDelta: string };
+
+/** 頁の問い合わせの答え（画面の側の形）。 */
+export type ConversationPage = {
+  events: ConversationEvent[];
+  oldestSeq: number | null;
+  headSeq: number;
+  epoch: string;
+  hasOlder: boolean;
+  truncatedBefore: boolean;
+  partial: PartialEvent[];
+};
+
+/** subscription `conversation` が流す 1 つ（確定の event / partial / resync）。 */
+export type ConversationLiveItem = ConversationEvent | PartialEvent;
+
+export type SendMessageResult = "ok" | "not_running";
