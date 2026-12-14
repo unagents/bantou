@@ -179,20 +179,55 @@ test("(f) an older center: no login buttons, the save is as before", async ({ pa
 const polls = async (page: Page) => (await read(page, "namedAgentOps")).filter((o) => o.op === "AgentLoginAttempt").length;
 const leave = (page: Page) => page.getByTestId("center-tabs").getByRole("tab").first().click();
 
-test("(g) W72 M1: closing claude's WAITING_CODE cancels once; codex's WAITING_DEVICE is left to finish", async ({ page }) => {
+const cancelCount = async (page: Page) => (await loginOps(page)).filter((o) => o.op === "CancelAgentLogin").length;
+const attempt = (page: Page) => read(page, "agentLogin") as Promise<Record<string, unknown>>;
+async function openRowLogin(page: Page, sec: ReturnType<Page["getByTestId"]>, row: string) {
+  await sec.getByTestId(`named-agent-row-${row}`).getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+  return sec.getByTestId("agent-login");
+}
+
+test("(g) W75: a tab switch does not cancel; back, the same attempt goes on. The card's 「ログイン」 and 「やめる」 cancel claude's WAITING_CODE once each; codex's WAITING_DEVICE is left", async ({ page }) => {
   const sec = await openSettings(page, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
-  await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
-  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
-  await expect(sec.getByTestId("agent-login-code")).toBeVisible();
-  await leave(page);
-  await expect.poll(async () => (await loginOps(page)).filter((o) => o.op === "CancelAgentLogin").length).toBe(1);
-  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
-  await sec.getByTestId("named-agent-row-cx").getByTestId("named-agent-row-menu").click();
-  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
-  await expect(sec.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+  const panel = await openRowLogin(page, sec, "work");
+  await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+  const first = (await attempt(page)).attemptId;
+  const url = await panel.getByTestId("agent-login-url").textContent();
   await leave(page);
   await page.waitForTimeout(500);
-  expect((await loginOps(page)).filter((o) => o.op === "CancelAgentLogin").length).toBe(1);
+  expect(await cancelCount(page)).toBe(0);
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  const back = await openRowLogin(page, sec, "work");
+  await expect(back.getByTestId("agent-login-url")).toHaveText(url!);
+  expect((await attempt(page)).attemptId).toBe(first);
+  expect((await attempt(page)).state).toBe("WAITING_CODE");
+  await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+  await expect(sec.getByTestId("agent-login")).toHaveCount(0);
+  await expect.poll(() => cancelCount(page)).toBe(1);
+  await page.clock.fastForward(11_000);
+  const p3 = await openRowLogin(page, sec, "work");
+  await expect(p3.getByTestId("agent-login-code")).toBeVisible();
+  await p3.getByTestId("agent-login-cancel").click();
+  await expect.poll(() => cancelCount(page)).toBe(2);
+  await p3.getByTestId("agent-login-close").click();
+  const p2 = await openRowLogin(page, sec, "cx");
+  await expect(p2.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+  await sec.getByTestId("named-agent-row-cx").getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+  await expect(sec.getByTestId("agent-login")).toHaveCount(0);
+  await leave(page);
+  await page.waitForTimeout(500);
+  expect(await cancelCount(page)).toBe(2);
+});
+
+test("(g2) W75: closing the whole settings dialog (×) cancels claude's WAITING_CODE once", async ({ page }) => {
+  const sec = await openSettings(page);
+  const panel = await openRowLogin(page, sec, "work");
+  await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: /^(Close|閉じる)$/ }).click();
+  await expect(page.getByTestId("center-tabs")).toHaveCount(0);
+  await expect.poll(() => cancelCount(page)).toBe(1);
 });
 
 test("(h) W72 M2: 3 failed polls say the center is unreachable, a success clears it; a null attempt offers retry and stops polling", async ({ page }) => {

@@ -622,6 +622,8 @@ export class MockBantou {
       if (this.agentLoginRefuse) fail(this.agentLoginRefuse);
       const ag = list.find((x) => x.id === v.agentId);
       if (!ag || ag.isDefault) return fail("既定の agent は login できない");
+      // W75: like the center (and the web's fake), a running attempt of the same agent comes back as is
+      if (this.agentLogin && this.agentLogin.agentId === ag.id && ["STARTING", "WAITING_CODE", "WAITING_DEVICE", "VERIFYING"].includes(String(this.agentLogin.state))) return { startAgentLogin: structuredClone(this.agentLogin) };
       const t = Date.now();
       const claude = ag.kind === "claude";
       this.agentLogin = { attemptId: `t${this.namedAgentOps.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };
