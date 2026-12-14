@@ -468,25 +468,4 @@ test.describe("an older center", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator('[data-testid=side-row]').first()).toBeVisible();
   });
-
-  test("the terminal of a session keeps working: keystrokes reach the center and its output is shown", async ({ page }) => {
-    type T = { centerUpdateUnsupported: boolean; center: { enabled: boolean }; outputStarts: { session: string }[]; inputs: { session: string; data: string }[]; sessionOutput: (s: string, id: number, t: string) => void };
-    const tm = <R>(fn: (m: T) => R) => page.evaluate((src) => new Function("m", `return (${src})(m)`)((window as unknown as { __BANTOU_MOCK__: T }).__BANTOU_MOCK__), fn.toString()) as Promise<R>;
-    await page.goto("/");
-    await mock(page, (m) => { m.center.enabled = true; m.centerUpdateUnsupported = true; });
-    await page.getByTestId("open-center-update").click();
-    await expect(page.getByTestId("center-update-unsupported")).toHaveText("この版の center は画面から更新できません");
-    await page.keyboard.press("Escape");
-
-    await pickSession(page, "careery");
-    await expect.poll(() => tm((m) => m.outputStarts.at(-1)?.session)).toBe("careery");
-    await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: T }).__BANTOU_MOCK__.sessionOutput("careery", 1, "old-center-ready\r\n$ "));
-    await expect(page.getByTestId("terminal")).toContainText("old-center-ready");
-
-    await page.locator(".xterm-helper-textarea").focus();
-    await page.keyboard.type("ls -l");
-    await page.keyboard.press("Enter");
-    await expect.poll(() => tm((m) => m.inputs.map((i) => atob(i.data)).join(""))).toBe("ls -l\r");
-    expect((await tm((m) => m.inputs)).every((i) => i.session === "careery")).toBe(true);
-  });
 });

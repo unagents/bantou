@@ -36,7 +36,7 @@ test.describe("changes panel at the old drawer position", () => {
     const row = (await page.getByTestId("pane-row").boundingBox())!;
     expect(Math.round(box.width)).toBe(240);
     expect(Math.abs(box.x + box.width - (row.x + row.width))).toBeLessThanOrEqual(1);
-    const term = (await page.getByTestId("terminal-pane").boundingBox())!;
+    const term = (await page.getByTestId("session-main").boundingBox())!;
     expect(term.x + term.width).toBeLessThanOrEqual(box.x + 0.5);
     await expect(sessionMain(page, "stroke-board")).toBeVisible();
     await shot(page, "changes-panel-1280");
@@ -69,7 +69,7 @@ test.describe("changes panel at the old drawer position", () => {
     const box = (await panel(page).boundingBox())!;
     const row = (await page.getByTestId("pane-row").boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width + 1);
-    const term = (await page.getByTestId("terminal-pane").boundingBox())!;
+    const term = (await page.getByTestId("session-main").boundingBox())!;
     expect(term.x + term.width).toBeLessThanOrEqual(box.x + 0.5);
     await shot(page, "changes-panel-narrow");
   });

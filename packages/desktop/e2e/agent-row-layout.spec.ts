@@ -98,20 +98,6 @@ test("settings of a codex session: neutral help text, no claude-only wording; a 
   await expect(dlg.getByTestId("settings-add-dirs-help")).toContainText("中の .claude の skill・command・agent も使えるようになる");
 });
 
-test("the startup-waiting band shows its whole text at 1280 (no truncation)", async ({ page }) => {
-  await page.goto("/");
-  await withMock(page, (m) => {
-    const s = m.centerSessions.find((x) => x.name === "agent-messenger");
-    if (s) Object.assign(s, { state: "starting", activity: "needs-input", activityAt: "2026-12-08T10:00:00.000Z" });
-    m.centerSessionsChanged("activity", "agent-messenger");
-  });
-  const band = page.getByTestId("terminal-startup-waiting");
-  await expect(band).toContainText("起動の途中で止まっています。下の画面を確認");
-  const m = await band.locator("span").last().evaluate((e) => ({ sw: e.scrollWidth, cw: e.clientWidth, over: e.scrollWidth > e.clientWidth }));
-  console.log(`[measure] band span scroll=${m.sw} client=${m.cw}`);
-  expect(m.over).toBe(false);
-});
-
 const USAGE = { usedTokens: 84_000, windowTokens: 200_000, percent: 42, updatedAt: "2026-11-03T10:00:00.000Z" };
 const COMBOS: [string, Record<string, unknown>][] = [
   ["plain", {}],

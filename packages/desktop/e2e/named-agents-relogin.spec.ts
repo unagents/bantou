@@ -44,7 +44,7 @@ const restarts = async (page: Page) => (await read(page, "loginCalls")).filter((
 test("a named agent's session: the agent's login, then its LOGIN_REQUIRED sessions are restarted", async ({ page }) => {
   await setup(page);
   await pickSession(page, "careery");
-  await page.getByTestId("terminal-auth").click();
+  await page.getByTestId("conversation-auth").click();
   const dlg = page.getByTestId("agent-relogin-dialog");
   await expect(dlg).toBeVisible();
   await expect(page.getByText("agent『work』のログイン")).toBeVisible();
@@ -60,7 +60,7 @@ test("a named agent's session: the agent's login, then its LOGIN_REQUIRED sessio
 test("W73: the opened session no longer waiting for a login (another screen restarted it) is not restarted again", async ({ page }) => {
   await setup(page);
   await pickSession(page, "careery");
-  await page.getByTestId("terminal-auth").click();
+  await page.getByTestId("conversation-auth").click();
   const dlg = page.getByTestId("agent-relogin-dialog");
   await dlg.getByTestId("agent-login-code").fill("good-code");
   await dlg.getByTestId("agent-login-submit").click();
@@ -76,7 +76,7 @@ test("W73: a failed restart shows 「やり直す」, which restarts only the fa
   await setup(page);
   await mock(page, (m) => { m.restartFail = ["stroke-board"]; });
   await pickSession(page, "careery");
-  await page.getByTestId("terminal-auth").click();
+  await page.getByTestId("conversation-auth").click();
   const dlg = page.getByTestId("agent-relogin-dialog");
   await dlg.getByTestId("agent-login-code").fill("good-code");
   await dlg.getByTestId("agent-login-submit").click();
@@ -92,7 +92,7 @@ test("W73: a failed restart shows 「やり直す」, which restarts only the fa
 test("a default agent's session keeps the session's re-login (LoginDialog)", async ({ page }) => {
   await setup(page);
   await pickSession(page, "agent-messenger");
-  await page.getByTestId("terminal-auth").click();
+  await page.getByTestId("conversation-auth").click();
   await expect(page.getByTestId("login-dialog")).toBeVisible();
   await expect(page.getByTestId("agent-relogin-dialog")).toHaveCount(0);
 });
@@ -100,7 +100,7 @@ test("a default agent's session keeps the session's re-login (LoginDialog)", asy
 test("an older center: a named agent's session keeps LoginDialog", async ({ page }) => {
   await setup(page, false);
   await pickSession(page, "careery");
-  await page.getByTestId("terminal-auth").click();
+  await page.getByTestId("conversation-auth").click();
   await expect(page.getByTestId("login-dialog")).toBeVisible();
   await expect(page.getByTestId("agent-relogin-dialog")).toHaveCount(0);
 });
@@ -116,7 +116,7 @@ test("the side row's key mark shows for a named agent's session as for the defau
 test("W76 (W75 M2): a failed read of the list after SUCCEEDED restarts nothing; 「やり直す」 reads again and goes only to the sessions still LOGIN_REQUIRED", async ({ page }) => {
   await setup(page);
   await pickSession(page, "careery");
-  await page.getByTestId("terminal-auth").click();
+  await page.getByTestId("conversation-auth").click();
   const dlg = page.getByTestId("agent-relogin-dialog");
   await dlg.getByTestId("agent-login-code").fill("good-code");
   await dlg.getByTestId("agent-login-submit").click();
@@ -143,7 +143,7 @@ for (const how of ["×", "Esc"] as const) {
   test(`W76 (W75 M1): closing the dialog by ${how} cancels the WAITING_CODE login once`, async ({ page }) => {
     await setup(page);
     await pickSession(page, "careery");
-    await page.getByTestId("terminal-auth").click();
+    await page.getByTestId("conversation-auth").click();
     const dlg = page.getByTestId("agent-relogin-dialog");
     await expect(dlg.getByTestId("agent-login-code")).toBeVisible();
     const cancels = async () => (await read(page, "agentLogin"))?.state === "CANCELLED";
@@ -176,7 +176,7 @@ for (const end of ["SUCCEEDED", "FAILED", "WAITING_CODE"] as const) {
     await setup(page);
     if (end === "SUCCEEDED") await mock(page, (m) => void (m.restartFail = ["stroke-board"]));
     await pickSession(page, "careery");
-    await page.getByTestId("terminal-auth").click();
+    await page.getByTestId("conversation-auth").click();
     const dlg = page.getByTestId("agent-relogin-dialog");
     await expect(dlg.getByTestId("agent-login-code")).toBeVisible();
     const url = await dlg.getByTestId("agent-login-url").getAttribute("href");

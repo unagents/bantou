@@ -176,7 +176,7 @@ test.describe("agents: a session this center cannot run (5.2 / 3)", () => {
     await row.click();
     await expect(page.getByTestId("session-unusable")).toBeVisible();
     await expect(page.getByTestId("session-unusable-reason")).toHaveText(NOT_INSTALLED);
-    await expect(page.getByTestId("terminal")).toHaveCount(0);
+    await expect(page.getByTestId("session-main")).toHaveCount(0);
     // not woken, and the sleep button cannot be pressed (its title is the reason)
     expect(await wakes()).toBe(0);
     const sleep = page.getByTestId("session-sleep").and(page.locator('[data-name="cx-x"]'));
@@ -184,7 +184,7 @@ test.describe("agents: a session this center cannot run (5.2 / 3)", () => {
     await expect(sleep).toHaveAttribute("title", new RegExp(NOT_INSTALLED));
     // a claude session still opens a terminal
     await pickSession(page, "careery");
-    await expect(page.getByTestId("terminal")).toBeVisible();
+    await expect(page.getByTestId("session-main")).toBeVisible();
     await expect(page.getByTestId("session-unusable")).toHaveCount(0);
   });
 });

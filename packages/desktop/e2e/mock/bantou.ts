@@ -350,8 +350,8 @@ export class MockBantou {
       // W58: like the real center, the kind's default agent has agentId / agentName = the kind's id ("claude" / "codex")
       agentId: (e.agentId as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
       agentName: (e.agentName as string | undefined) ?? ((e.agent as string | undefined) ?? "claude"),
-      // UI6 (C3): how the screens show the session; absent = terminal
-      ...(e.view !== undefined ? { view: e.view as "conversation" | "terminal" } : {}),
+      // how the screens show the session: always the conversation (E3a-4)
+      view: ((e.view as "conversation" | "terminal" | undefined) ?? "conversation"),
     };
   }
 

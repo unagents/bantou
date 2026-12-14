@@ -32,7 +32,7 @@ const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: 
 const CODE = "GeMgGyG13uhJ3IOUwmUsu9AnrSijIU8bNKSQrV46RSYdATxU#e62kJfVlI11dSfkwBwbnSOCrymD9OoiBr_FYy2NODus";
 
 const sideAuth = (page: Page, name: string) => sideRow(page, name).getByTestId("side-auth");
-const termAuth = (page: Page) => page.getByTestId("terminal-auth");
+const termAuth = (page: Page) => page.getByTestId("conversation-auth");
 const dialog = (page: Page) => page.getByTestId("login-dialog");
 
 test("the center reports login_required: key icon in the side menu, a button in the terminal header; nothing when ok", async ({ page }) => {

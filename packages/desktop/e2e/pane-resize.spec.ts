@@ -13,9 +13,6 @@ const KEY = "bantou.paneWidths";
 // The changes panel is a fixed 240px. Width-mutation tests use a row wide enough for the dragged values.
 const WIDE = { width: 1600, height: 800 } as const;
 
-type Mock = { resizes: { session: string; cols: number; rows: number }[] };
-const resizes = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: Mock }).__BANTOU_MOCK__.resizes.map((r) => ({ ...r })));
 
 const side = (page: Page) => page.getByRole("navigation", { name: "セッション一覧" });
 const right = (page: Page) => page.getByTestId("right-col");
@@ -25,7 +22,7 @@ const width = async (l: Locator) => Math.round((await l.boundingBox())!.width);
 async function open(page: Page) {
   await page.goto("/");
   await pickSession(page, "careery");
-  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect(page.getByTestId("session-main")).toBeVisible();
 }
 
 /** Drag a divider by dx px in `steps` moves. */
@@ -186,24 +183,4 @@ test("keyboard: arrows, shift, Home, End on the focused divider", async ({ page 
   await page.keyboard.press("End");
   expect(await width(right(page))).toBe(MIN.right);
   expect((await stored(page)).side).toBe(await width(side(page)));
-});
-
-test("terminal follows the width: fit runs and one resize reaches the center, not one per pointer move", async ({ page }) => {
-  await open(page);
-  await expect.poll(async () => (await resizes(page)).length).toBeGreaterThan(0);
-  const before = await resizes(page);
-  const last0 = before.at(-1)!;
-  const n0 = before.length;
-
-  // 60 moves, 200px narrower terminal
-  await drag(page, sep(page), 200, 60);
-  await expect.poll(async () => (await resizes(page)).at(-1)!.cols).toBeLessThan(last0.cols);
-  const after = await resizes(page);
-  expect(after.at(-1)!.session).toBe("careery");
-  expect(after.length - n0).toBeLessThan(15); // debounced (100 ms), far fewer than the 60 moves
-
-  // and back: wider again
-  const narrow = after.at(-1)!.cols;
-  await drag(page, sep(page), -200, 60);
-  await expect.poll(async () => (await resizes(page)).at(-1)!.cols).toBeGreaterThan(narrow);
 });
