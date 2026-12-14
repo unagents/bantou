@@ -192,6 +192,6 @@ function renamed(from: string, to: string) {
       @renamed="renamed"
       @updated="onSessionUpdated"
     />
-    <LoginDialog v-if="loginOpen" v-model:open="loginOpen" :session="name" :auth="auth" :login-error="row?.loginError ?? null" @done="onLoggedIn" />
+    <AgentReloginDialog v-if="loginOpen" v-model:open="loginOpen" :session="name" :rows="centerList.sessions" :auth="auth" :login-error="row?.loginError ?? null" @done="onLoggedIn" />
   </div>
 </template>

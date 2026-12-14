@@ -257,6 +257,13 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       patch(String(v.name), { auth: "ok" });
       return json({ submitSessionLoginCode: { name: String(v.name), ok: true, auth: "ok", error: null, reason: null } }), true;
     }
+    // W68: restartSession(name: String!): Boolean! — `restart_refusal` (a map name → message) makes the center refuse a session's restart.
+    if (/restartSession\(/.test(q)) {
+      const refusal = ((center.tools.get("restart_refusal") as unknown as Record<string, string> | undefined) ?? {})[String(v.name)];
+      if (refusal) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: refusal, extensions: { code: "OPERATION_FAILED" } }] })), true;
+      patch(String(v.name), { auth: "ok" });
+      return json({ restartSession: true }), true;
+    }
     // session settings (ProjectSettings): every field answered, null when unset; the update keeps what the input leaves out.
     const settingsOf = (name: string) => {
       const blank = { instructions: null, addDirs: null, outputStyle: null, servers: null, mcpServers: null, memory: null, projectMemory: null, mcp: null, mcpConnections: null, mcpSecrets: null, coordinator: null };

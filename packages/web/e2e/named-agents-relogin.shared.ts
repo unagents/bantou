@@ -1,0 +1,96 @@
+import type { Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
+import type { Stack } from "./stack";
+
+// W68: a named agent's session that asks for a login opens the agent's login (AgentReloginDialog); after it, its sessions
+// are restarted (the same checks as the desktop's e2e/named-agents-relogin.spec.ts), at PC and phone width.
+const base = { path: null, version: null, versionReason: null, warning: null, login: "NONE", sessions: [], sessionCount: 0 };
+const AGENTS = [
+  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },
+  { ...base, id: "a2", name: "work", kind: "claude", isDefault: false },
+];
+
+function seed(stack: Stack, refusal: Record<string, string> = {}) {
+  stack.setNamedAgents(AGENTS);
+  stack.setAgentLoginSupported(true);
+  stack.setAgentLoginRefuse(null);
+  stack.center.tools.set("restart_refusal", refusal as never);
+  stack.center.tools.set("session_list", [
+    { name: "alpha", state: "connected", agentId: "a2", agentName: "work", auth: "login_required" },
+    { name: "beta", state: "connected", agentId: "a2", agentName: "work", auth: "login_required" },
+    { name: "gamma", state: "connected", agentId: "a2", agentName: "work", auth: "ok" },
+    { name: "delta", state: "connected", auth: "login_required" },
+  ] as never);
+}
+
+const restarts = (stack: Stack) => stack.mutations.filter((m) => m.name === "restartSession").map((m) => String(m.variables.name)).sort();
+
+async function openRelogin(page: Page, name: string, phone: boolean) {
+  await page.goto(`/s/${name}`);
+  if (phone) await page.getByTestId("phone-relogin-open").click();
+  else await page.getByTestId("terminal-auth").first().click();
+}
+
+export function namedAgentsReloginTests(phone: boolean) {
+  test.beforeEach(async ({ page }) => {
+    if (phone) await page.setViewportSize({ width: 390, height: 844 });
+  });
+
+  test.afterEach(({ stack }) => {
+    stack.center.tools.delete("restart_refusal");
+  });
+
+  test("relogin (a): a named agent's session opens the agent's login, not LoginDialog; it fits the width", async ({ page, stack }) => {
+    seed(stack);
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await expect(dlg).toBeVisible();
+    await expect(page.getByText("agent『work』のログイン")).toBeVisible();
+    await expect(dlg.getByTestId("agent-relogin-note")).toHaveText("この agent を使う session は、ログインの後に起こし直される");
+    await expect(page.getByTestId("login-dialog")).toHaveCount(0);
+    const code = dlg.getByTestId("agent-login-code");
+    const send = dlg.getByTestId("agent-login-submit");
+    await expect(code).toBeVisible();
+    await expect(send).toBeVisible();
+    const vw = page.viewportSize()!.width;
+    for (const el of [code, send]) {
+      const b = (await el.boundingBox())!;
+      expect(b.x).toBeGreaterThanOrEqual(0);
+      expect(b.x + b.width).toBeLessThanOrEqual(vw);
+    }
+    const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    expect(sw).toBeLessThanOrEqual(cw!);
+  });
+
+  test("relogin (b): after the login, restartSession goes to the session and the same agent's other LOGIN_REQUIRED sessions", async ({ page, stack }) => {
+    seed(stack);
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await dlg.getByTestId("agent-login-code").fill("good-code");
+    await dlg.getByTestId("agent-login-submit").click();
+    await expect.poll(() => stack.mutations.some((m) => m.name === "submitAgentLoginCode")).toBe(true);
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect.poll(() => restarts(stack)).toEqual(["alpha", "beta"]);
+    await expect(dlg).toHaveCount(0);
+  });
+
+  test("relogin (c): a default agent's session keeps LoginDialog", async ({ page, stack }) => {
+    seed(stack);
+    await openRelogin(page, "delta", phone);
+    await expect(page.getByTestId("login-dialog")).toBeVisible();
+    await expect(page.getByTestId("agent-relogin-dialog")).toHaveCount(0);
+  });
+
+  test("relogin (d): a restart the center refuses is listed and the dialog stays open", async ({ page, stack }) => {
+    seed(stack, { beta: "session が見つからない" });
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await dlg.getByTestId("agent-login-code").fill("good-code");
+    await dlg.getByTestId("agent-login-submit").click();
+    await expect.poll(() => stack.mutations.some((m) => m.name === "submitAgentLoginCode")).toBe(true);
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect(dlg.getByTestId("agent-relogin-restart-errors")).toContainText("beta を起こし直せなかった: session が見つからない");
+    expect(restarts(stack)).toEqual(["alpha", "beta"]);
+    await expect(dlg).toBeVisible();
+  });
+}
