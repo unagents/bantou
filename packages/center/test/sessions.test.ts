@@ -773,6 +773,8 @@ test("memory: 設定 file の書き換え（CLI・運用者の直接の編集）
   await mgr.restore();
   await mgr.create({ name: "a" });
   assert.equal(mgr.memoryOf("a"), undefined);
+  // create の後ろで会話の id の保存（非同期）が走る。それが済む前に直書きすると、その保存に上書きされる（競合）ので、済むまで待つ
+  for (let i = 0; i < 200 && !(await readJson("sessions.json"))[0]?.conversationId; i++) await new Promise((r) => setTimeout(r, 10));
   // CLI 相当: sessions.json の settings.memory を書く
   const list = await readJson("sessions.json");
   list[0].settings = { memory: { type: "http", url: "http://one/mcp" } };
