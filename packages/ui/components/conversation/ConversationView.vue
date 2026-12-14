@@ -10,6 +10,7 @@ import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
+import AskCard from "./AskCard.vue";
 
 const props = defineProps<{ session: string }>();
 // 道具・subagent の開閉は session ごとに覚える（部品が作り直されても残すため、module に 1 つ）。
@@ -65,7 +66,7 @@ async function relayout(change: () => void) {
 
 function pull() {
   const s = store.get(props.session);
-  const next = s ? rowsOf(s.events, s.partials, edgeMarkOf(s)) : [];
+  const next = s ? rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks) : [];
   void relayout(() => {
     rows.value = next;
     virtual.setKeys(next.map((r) => r.key));
@@ -180,6 +181,7 @@ onBeforeUnmount(() => {
             @toggle-full="toggle(`${row.key}:full`)"
           />
           <SubagentGroup v-else-if="row.type === 'subagent'" :row="row" :is-open="isOpen" @toggle="toggle" />
+          <AskCard v-else-if="row.type === 'ask'" :session="session" :ask="row.ask" :resolved="row.resolved" />
           <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" />
           <MessageAssistant v-else-if="row.event.kind === 'assistant_block'" :text="row.event.text" :block="row.event.block" />
           <div v-else class="truncate text-xs text-(--color-cork-muted)" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>

@@ -25,6 +25,8 @@ function fakeCenter(n: number, opts: { truncatedBefore?: boolean; gate?: () => P
     subscribe() { return () => {}; },
     async sendMessage() { return "ok"; },
     async interrupt() { return true; },
+    async answerAsk() { return { result: "ok" as const }; },
+    async pendingAsks() { return []; },
   };
   return { api, calls };
 }

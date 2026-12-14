@@ -35,6 +35,8 @@ function fakeCenter() {
     },
     async sendMessage() { return "ok"; },
     async interrupt() { return true; },
+    async answerAsk() { return { result: "ok" as const }; },
+    async pendingAsks() { return []; },
   };
   return {
     api, pageCalls, subs, log,

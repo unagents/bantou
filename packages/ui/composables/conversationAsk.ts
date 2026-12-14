@@ -1,0 +1,152 @@
+// 問いの 3 種と確定の表示の芯（設計 6・7.1、計画 UI4）。Vue を import しない（test で単独に動かす）。
+import type { AskBody, AskReply, AskResolvedBody, ClientRef } from "../types/conversation";
+
+export type AskKind = "permission" | "question" | "plan";
+
+/** 描く種類。type を正とし、古い形でも道具の名前で分ける。 */
+export function askKindOf(ask: Pick<AskBody, "type" | "toolName">): AskKind {
+  if (ask.type === "question" || ask.toolName === "AskUserQuestion") return "question";
+  if (ask.type === "plan" || ask.toolName === "ExitPlanMode") return "plan";
+  return "permission";
+}
+
+const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+
+/** center の関門（信頼 / 持ち主）の文。関門でなければ null。関門には「今後も許可」を出さない。 */
+export interface AskGate {
+  kind: "trust" | "owner";
+  title: string;
+  allowLabel: string;
+  denyLabel: string;
+}
+
+export function gateOf(ask: Pick<AskBody, "toolName" | "input">): AskGate | null {
+  const input = rec(ask.input);
+  if (ask.toolName === "center:trust_folder") {
+    return { kind: "trust", title: `このフォルダを信頼するか: ${String(input.path ?? "")}`, allowLabel: "信頼する", denyLabel: "やめる" };
+  }
+  if (ask.toolName === "center:session_owner") {
+    return { kind: "owner", title: "別の account の会話。続けるか", allowLabel: "続ける", denyLabel: "やめる" };
+  }
+  return null;
+}
+
+/** 「今後も許可」の釦の文（7.1: cwd の .claude/settings.local.json に書く）。 */
+export const REMEMBER_LABEL = "今後も許可（この dir の設定に書く）";
+
+// ---- 返事の形 ----
+
+export type PermissionChoice = "allow" | "deny" | "always";
+
+/** permission の返事。deny の理由は任意（空なら付けない）。 */
+export function permissionReply(choice: PermissionChoice, message?: string): AskReply {
+  if (choice === "always") return { decision: "allow", remember: true };
+  if (choice === "allow") return { decision: "allow" };
+  const m = message?.trim();
+  return m ? { decision: "deny", message: m } : { decision: "deny" };
+}
+
+/** plan の返事: 承認 = allow、差し戻し = deny（理由を任意で）。 */
+export function planReply(approve: boolean, message?: string): AskReply {
+  return permissionReply(approve ? "allow" : "deny", message);
+}
+
+export interface AskOption {
+  label: string;
+  description?: string;
+}
+export interface AskQuestionItem {
+  question: string;
+  header?: string;
+  options: AskOption[];
+  multiSelect: boolean;
+}
+
+/** AskUserQuestion の input.questions を読む（形の崩れた物は捨てる）。 */
+export function questionsOf(input: unknown): AskQuestionItem[] {
+  const qs = rec(input).questions;
+  if (!Array.isArray(qs)) return [];
+  const out: AskQuestionItem[] = [];
+  for (const q of qs) {
+    const r = rec(q);
+    if (typeof r.question !== "string") continue;
+    const options = (Array.isArray(r.options) ? r.options : [])
+      .map((o) => rec(o))
+      .filter((o) => typeof o.label === "string")
+      .map((o) => ({ label: String(o.label), ...(typeof o.description === "string" ? { description: o.description } : {}) }));
+    out.push({ question: r.question, ...(typeof r.header === "string" ? { header: r.header } : {}), options, multiSelect: r.multiSelect === true });
+  }
+  return out;
+}
+
+/** 選んだ物を 1 つ足す / 外す。単一選択なら置き換える。 */
+export function toggleChoice(current: readonly string[], label: string, multiSelect: boolean): string[] {
+  if (!multiSelect) return [label];
+  return current.includes(label) ? current.filter((l) => l !== label) : [...current, label];
+}
+
+/** 全ての質問に 1 つ以上選んだか。 */
+export function questionsComplete(questions: readonly AskQuestionItem[], picked: readonly (readonly string[])[]): boolean {
+  return questions.length > 0 && questions.every((_, i) => (picked[i]?.length ?? 0) > 0);
+}
+
+/** question の返事: answers = 質問の文 → 選んだ label（複数は ", " で繋ぐ。AskUserQuestion の answers の形）。 */
+export function questionReply(questions: readonly AskQuestionItem[], picked: readonly (readonly string[])[]): AskReply {
+  const answers: Record<string, string> = {};
+  questions.forEach((q, i) => {
+    const p = picked[i] ?? [];
+    if (p.length > 0) answers[q.question] = p.join(", ");
+  });
+  return { decision: "answer", answers };
+}
+
+// ---- 確定の表示 ----
+
+/** 誰が（desktop / web / claude / center、他は label か kind）。 */
+export function whoOf(by: ClientRef | null | undefined): string {
+  if (!by) return "誰か";
+  switch (by.kind) {
+    case "desktop":
+      return "desktop";
+    case "web":
+      return "web";
+    case "claude":
+      return "claude";
+    case "center":
+      return "center";
+    default:
+      return by.label ?? by.kind;
+  }
+}
+
+/** 何を（許可 / 拒否 / 回答 / 取り消し。plan は 承認 / 差し戻し）。 */
+export function whatOf(decision: AskResolvedBody["decision"], kind?: AskKind): string {
+  if (kind === "plan" && decision === "allow") return "承認";
+  if (kind === "plan" && decision === "deny") return "差し戻し";
+  return { allow: "許可", deny: "拒否", answered: "回答", cancelled: "取り消し" }[decision];
+}
+
+/** 確定の 1 行: 「web が 許可」「claude が 取り消し」。 */
+export function resolvedLineOf(r: Pick<AskResolvedBody, "decision" | "by">, kind?: AskKind): string {
+  return `${whoOf(r.by)} が ${whatOf(r.decision, kind)}`;
+}
+
+/** 自分の答えが already_resolved だった時: 「先に <誰> が <何> と答えた」。 */
+export function conflictLineOf(c: Pick<AskResolvedBody, "decision" | "by">, kind?: AskKind): string {
+  return `先に ${whoOf(c.by)} が ${whatOf(c.decision, kind)} と答えた`;
+}
+
+/** 入力の要約（permission の 1 行。長い物は切る）。 */
+export function askInputSummaryOf(input: unknown, max = 200): string {
+  const r = rec(input);
+  for (const k of ["command", "file_path", "path", "url", "pattern", "description"]) {
+    if (typeof r[k] === "string" && r[k]) return String(r[k]).slice(0, max);
+  }
+  let s: string;
+  try {
+    s = typeof input === "string" ? input : JSON.stringify(input) ?? "";
+  } catch {
+    s = String(input);
+  }
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}

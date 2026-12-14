@@ -2,7 +2,15 @@
 // 包み（Vue の反応・本物の api）は useConversationStore.ts。
 
 import type { ConversationApi } from "../api/conversation";
-import type { ConversationEvent, ConversationLiveItem, ConversationPage, PartialEvent } from "../types/conversation";
+import type { AnswerAskResult, AskReply, ClientRef, ConversationEvent, ConversationLiveItem, ConversationPage, PartialEvent } from "../types/conversation";
+
+/** pendingAsks から作った ask（seq は 0。event の ask が来たらそちらを描く）。 */
+export type PendingAskEvent = Extract<ConversationEvent, { kind: "ask" }>;
+/** 自分の答えが already_resolved だった時の、先に答えた方。 */
+export interface AskConflict {
+  by: ClientRef;
+  decision: "allow" | "deny" | "answered" | "cancelled";
+}
 
 /** memory の上限（全 session の合計。設計 3.4.3）。 */
 export const CONVERSATION_MAX_EVENTS = 3000;
@@ -33,6 +41,10 @@ export interface ConversationSessionState {
   bytes: number;
   /** 最後に表示した時の番号（捨てる順に使う） */
   lastUsed: number;
+  /** 開いた時に pendingAsks で引いた待ちの問い（event の ask と重なる物は rowsOf で除く） */
+  pendingAsks: PendingAskEvent[];
+  /** askId → 先に答えた方（自分の答えが already_resolved だった時） */
+  askConflicts: Map<string, AskConflict>;
 }
 
 export interface ConversationStoreOptions {
@@ -59,7 +71,7 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
   const changed = (session: string) => listeners.forEach((f) => f(session));
 
   function fresh(session: string): ConversationSessionState {
-    return { session, events: [], oldestSeq: null, headSeq: 0, epoch: null, hasOlder: false, truncatedBefore: false, partials: new Map(), bytes: 0, lastUsed: ++clock };
+    return { session, events: [], oldestSeq: null, headSeq: 0, epoch: null, hasOlder: false, truncatedBefore: false, partials: new Map(), bytes: 0, lastUsed: ++clock, pendingAsks: [], askConflicts: new Map() };
   }
 
   function addPartial(s: ConversationSessionState, p: PartialEvent) {
@@ -115,7 +127,10 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       sessions.delete(session);
       changed(session);
       await loadLatest(session);
-      if (wasShown) startLive(session);
+      if (wasShown) {
+        startLive(session);
+        await loadPendingAsks(session);
+      }
     })().finally(() => resyncing.delete(session));
     resyncing.set(session, job);
     return job;
@@ -142,6 +157,21 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
     if (item.kind === "assistant_block") s.partials.delete(partialKey(item.messageId, item.index));
     else if (item.kind === "turn_end") s.partials.clear();
     enforceLimits();
+    changed(session);
+  }
+
+  /** 待ちの問いを引いて手元に合わせる（失敗しても表示は続ける）。 */
+  async function loadPendingAsks(session: string) {
+    const s = sessions.get(session);
+    if (!s) return;
+    let list;
+    try {
+      list = await api.pendingAsks(session);
+    } catch {
+      return;
+    }
+    if (sessions.get(session) !== s) return;
+    s.pendingAsks = list.map((p) => ({ ...p, kind: "ask" as const, seq: 0, at: p.at ?? 0, sessionId: session }));
     changed(session);
   }
 
@@ -186,11 +216,13 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
         held.lastUsed = ++clock;
         startLive(session);
         changed(session);
+        await loadPendingAsks(session);
         return;
       }
       const s = await loadLatest(session);
       s.lastUsed = ++clock;
       startLive(session);
+      await loadPendingAsks(session);
     },
     /** 表示をやめる（購読を止める。手元は上限まで覚えておく）。 */
     close(session: string) {
@@ -225,6 +257,16 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
     heldSessions: () => [...sessions.keys()],
     sendMessage: (session: string, text: string, attachmentIds?: string[]) => api.sendMessage(session, text, attachmentIds),
     interrupt: (session: string) => api.interrupt(session),
+    /** 問いに答える。already_resolved なら先に答えた方を覚える（「先に <誰> が <何> と答えた」の表示）。 */
+    async answerAsk(session: string, askId: string, reply: AskReply): Promise<AnswerAskResult> {
+      const r = await api.answerAsk(session, askId, reply);
+      const s = sessions.get(session);
+      if (r.result === "already_resolved" && s && r.by && r.decision) {
+        s.askConflicts.set(askId, { by: r.by, decision: r.decision });
+        changed(session);
+      }
+      return r;
+    },
     onChange(fn: (session: string) => void): () => void {
       listeners.add(fn);
       return () => listeners.delete(fn);

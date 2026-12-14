@@ -10,6 +10,8 @@ type Ev<K extends ConversationEvent["kind"]> = Extract<ConversationEvent, { kind
 export type ToolCallEvent = Ev<"tool_call">;
 export type ToolResultEvent = Ev<"tool_result">;
 export type TaskEvent = Ev<"task">;
+export type AskEvent = Ev<"ask">;
+export type AskResolvedEvent = Ev<"ask_resolved">;
 
 export type ConversationRow =
   | { key: string; type: "event"; event: ConversationEvent }
@@ -20,7 +22,9 @@ export type ConversationRow =
   /** 道具の呼び出しと対の結果（UI3）。key は `t:<toolUseId>`（結果が来ても変わらない）。 */
   | { key: string; type: "tool"; call: ToolCallEvent; result?: ToolResultEvent }
   /** subagent（Task / Agent 等）: 親の呼び出しの下に、parentToolUseId が同じ子をまとめる。key は `t:<toolUseId>`（子が来ても変わらない）。 */
-  | { key: string; type: "subagent"; call: ToolCallEvent; result?: ToolResultEvent; children: ConversationRow[]; tasks: TaskEvent[] };
+  | { key: string; type: "subagent"; call: ToolCallEvent; result?: ToolResultEvent; children: ConversationRow[]; tasks: TaskEvent[] }
+  /** 問いと確定（UI4）。key は `a:<askId>`（pendingAsks から来ても、event の ask が来ても、確定しても変わらない）。 */
+  | { key: string; type: "ask"; ask: AskEvent; resolved?: AskResolvedEvent };
 
 /** subagent を起こす道具の名前（子がまだ無くても subagent として描く）。 */
 export const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
@@ -31,14 +35,26 @@ export const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
  * - parentToolUseId が在る event は、その toolUseId の呼び出しの行（type "subagent"）の children に入る（入れ子も可）。親が頁の外なら上の層の行。
  * - task の event は、toolUseId（無ければ taskId）が subagent の toolUseId と同じならその見出しの進みに入る。
  * - 確定した block と同じ messageId:index の partial は出さない（確定の方を描く）。edge が在れば一番上に置く。
+ * - ask と同じ askId の ask_resolved は 1 つの行（type "ask"）。ask が頁の外の ask_resolved は event の行。
+ * - pendingAsks（開いた時に引いた待ちの問い）は、event に同じ askId の ask・ask_resolved が無い物だけ末尾に置く。
  */
-export function rowsOf(events: readonly ConversationEvent[], partials?: ReadonlyMap<string, PartialText>, edge?: EdgeMark | null): ConversationRow[] {
+export function rowsOf(
+  events: readonly ConversationEvent[],
+  partials?: ReadonlyMap<string, PartialText>,
+  edge?: EdgeMark | null,
+  pendingAsks?: readonly AskEvent[],
+): ConversationRow[] {
+  const asks = new Set<string>();
+  const resolvedOf = new Map<string, AskResolvedEvent>();
+  const placedAsks = new Set<string>();
   const calls = new Map<string, ToolCallEvent>();
   const results = new Map<string, ToolResultEvent>();
   const parents = new Set<string>();
   for (const e of events) {
     if (e.kind === "tool_call") calls.set(e.toolUseId, e);
     else if (e.kind === "tool_result") results.set(e.toolUseId, e);
+    else if (e.kind === "ask") asks.add(e.askId);
+    else if (e.kind === "ask_resolved") resolvedOf.set(e.askId, e);
     const parent = "parentToolUseId" in e ? e.parentToolUseId : undefined;
     if (parent) parents.add(parent);
   }
@@ -51,6 +67,13 @@ export function rowsOf(events: readonly ConversationEvent[], partials?: Readonly
   };
   for (const e of events) {
     if (e.kind === "tool_result" && calls.has(e.toolUseId)) continue; // 呼び出しの行に入る
+    if (e.kind === "ask_resolved" && asks.has(e.askId)) continue; // 問いの行に入る
+    if (e.kind === "ask") {
+      if (placedAsks.has(e.askId)) continue;
+      placedAsks.add(e.askId);
+      rows.push({ key: `a:${e.askId}`, type: "ask", ask: e, resolved: resolvedOf.get(e.askId) });
+      continue;
+    }
     if (e.kind === "task") {
       const g = groups.get(e.toolUseId ?? e.taskId);
       if (g) {
@@ -69,6 +92,11 @@ export function rowsOf(events: readonly ConversationEvent[], partials?: Readonly
       continue;
     }
     into.push({ key: `e${e.seq}`, type: "event", event: e });
+  }
+  for (const a of pendingAsks ?? []) {
+    if (asks.has(a.askId) || resolvedOf.has(a.askId)) continue;
+    asks.add(a.askId);
+    rows.push({ key: `a:${a.askId}`, type: "ask", ask: a });
   }
   if (edge) rows.unshift({ key: `edge:${edge.kind}`, type: "edge", mark: edge });
   if (partials && partials.size > 0) {

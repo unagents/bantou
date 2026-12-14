@@ -69,3 +69,10 @@ export type ConversationLiveItem = ConversationEvent | PartialEvent;
 
 /** locked: 起動直後で入力が止められている（center が返す様になった時の口。今の center は ok | not_running）。 */
 export type SendMessageResult = "ok" | "not_running" | "locked";
+
+/** answerAsk の返事（center の AskReplyInput）。decision: allow / deny / answer。remember は permission の allow だけ。 */
+export type AskReply = { decision: "allow" | "deny" | "answer"; remember?: boolean; message?: string; answers?: Record<string, string>; updatedInput?: unknown };
+/** answerAsk の結果。already_resolved なら by（誰が）と decision（何を）。 */
+export type AnswerAskResult = { result: "ok" | "already_resolved" | "unknown" | "invalid"; decision?: AskResolvedBody["decision"] | null; by?: ClientRef | null; message?: string | null };
+/** pendingAsks の 1 つ（center の PendingAsk = AskBody から kind を除き at を足した物）。 */
+export type PendingAsk = Omit<AskBody, "kind"> & { at: number };
