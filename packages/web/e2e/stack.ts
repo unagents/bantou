@@ -209,7 +209,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const reason = asked ? ((center.tools.get("set_model_restart_refusal") as unknown as string | undefined) ?? null) : null;
       return json({ setSessionModel: { name: String(v.name), model, effectiveModel: model, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } }), true;
     }
-    if (/startSessionLogin\(/.test(q)) return json({ startSessionLogin: { name: String(v.name), loginUrl: "https://login.example.test/oauth?code=e2e" } }), true;
+    if (/startSessionLogin\(/.test(q)) {
+      // W61: `login_url` overrides the URL (a short claude.ai one, or null = claude waits for a code without a URL)
+      const set = center.tools.has("login_url");
+      const loginUrl = set ? ((center.tools.get("login_url") as unknown as string | null) ?? null) : "https://login.example.test/oauth?code=e2e";
+      return json({ startSessionLogin: { name: String(v.name), loginUrl } }), true;
+    }
     if (/submitSessionLoginCode\(/.test(q)) {
       patch(String(v.name), { auth: "ok" });
       return json({ submitSessionLoginCode: { name: String(v.name), ok: true, auth: "ok", error: null, reason: null } }), true;
