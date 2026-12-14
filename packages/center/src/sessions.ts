@@ -8,6 +8,8 @@ import { claudeStreamOptsFromArgs } from "./agents/claude/launch.js";
 import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
+import { createCodexConversationSupervisor, type CodexConversationSupervisorOptions } from "./conversation/codex-conversation-supervisor.js";
+import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects } from "./conversation/codex-launch.js";
 import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
 import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
@@ -350,6 +352,10 @@ export function createSessionManager(opts: {
     /** 起動前の関門（B21）の信頼の記録の file（daemon は <center の状態の dir>/conversation-trust.json）。trustStore が在ればそちら。どちらも無ければ関門を通さない。 */
     trustFile?: string;
     trustStore?: TrustStore;
+    /** X4: codex の会話の session の実行 file（省略時は conversationLaunch の実行 file か "codex"）。prefixArgs・driverFactory は test 用。 */
+    codexPath?: string;
+    codexPrefixArgs?: string[];
+    codexDriverFactory?: CodexConversationSupervisorOptions["driverFactory"];
   };
   /** 会話の表示の session の AgentEvent（B15。daemon は agentEvents.publish に流す）。conversationView が false なら呼ばない。 */
   onConversationAgentEvents?: (name: string, events: AgentEvent[]) => void;
@@ -418,11 +424,16 @@ export function createSessionManager(opts: {
     const env = spec ? { ...spec.env, ...c?.env } : { ...process.env, ...config.remoteControl.env, ...c?.env };
     const cwd = spec ? spec.cwd : rec.path;
     const trust = conv.trust;
+    const codex = agentOf(rec.agent) === "codex";
+    // X4: codex の信頼の記録は CODEX_HOME（無ければ ~/.codex）の config.toml の projects。持ち主は確かめない
+    const codexHome = env.CODEX_HOME || join(env.HOME || process.env.HOME || "", ".codex");
     // B21: 起動前の関門（作業フォルダ・参照フォルダの信頼、resume する会話の持ち主）
     const preflight = trust
       ? async (signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string }> => {
+          const trusted = codex ? readCodexTrustedProjects(codexHome) : undefined;
           const g = await runLaunchGate({
             agent: rec.agentId ?? rec.agent ?? "claude",
+            ...(trusted ? { agentTrusts: (d: string) => codexTrusts(trusted, d), checkOwner: false, agentLabel: "codex" } : {}),
             configDir: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "",
             cwd,
             addDirs: composeAddDirs(common, rec.settings),
@@ -435,7 +446,50 @@ export function createSessionManager(opts: {
           return g.ok ? g : { ok: false, reason: `${g.reason}${g.dir ? ` ${g.dir}` : ""}` };
         }
       : undefined;
-    const s = createConversationSupervisor({
+    const onFirstMessage = (sent: boolean): void => {
+      if (firstPending.get(rec.name) !== s) return;
+      firstPending.delete(rec.name);
+      if (sent) opts.startup?.release(rec.name);
+      else opts.startup?.abort(rec.name);
+    };
+    const onStateChange = (state: SupervisorState, prev: SupervisorState): void => {
+      bridge.onStateChange(state, prev);
+      opts.events?.publish({ reason: "changed", name: rec.name });
+    };
+    const onRestart = (info: { attempt: number; sessionId: string | null }): void => {
+      conv.startedAt.set(rec.name, new Date().toISOString());
+      bridge.onRestart(info);
+    };
+    const onSessionId = (id: string, prev: string | null): void => {
+      bridge.onSessionId(id, prev);
+      const r = saved.get(rec.name);
+      if (r && r.conversationId !== id) {
+        r.conversationId = id;
+        void persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`));
+      }
+    };
+    const s: ConversationSupervisor = codex
+      ? codexConversation({
+          session: rec.name,
+          askBroker,
+          ...(preflight ? { preflight } : {}),
+          guard: conv.guard,
+          hub: conv.hub,
+          budget: conv.budget,
+          codexPath: c?.codexPath ?? (spec ? spec.command : "codex"),
+          cwd,
+          env,
+          ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}),
+          ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}),
+          ...codexThreadOf(spec?.args, rec),
+          ...(resumeSessionId ? { resumeSessionId } : {}),
+          ...(firstText !== undefined ? { firstMessage: { text: firstText } } : {}),
+          onStateChange,
+          onRestart,
+          onSessionId,
+          log: (m) => log(m),
+        }, firstText !== undefined ? onFirstMessage : undefined)
+      : createConversationSupervisor({
       session: rec.name,
       askBroker,
       ...(preflight ? { preflight } : {}),
@@ -450,33 +504,10 @@ export function createSessionManager(opts: {
       ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
       ...(resumeSessionId ? { resumeSessionId } : {}),
       // B12: 起動の指示（リセッション・起床の引継ぎ、app 再起動の確認、承認の知らせの足し）は最初の発言（from は center）。引数の上限・transcript 待ちは無い
-      ...(firstText !== undefined
-        ? {
-            firstMessage: { text: firstText },
-            onFirstMessage: (sent: boolean) => {
-              if (firstPending.get(rec.name) !== s) return;
-              firstPending.delete(rec.name);
-              if (sent) opts.startup?.release(rec.name);
-              else opts.startup?.abort(rec.name);
-            },
-          }
-        : {}),
-      onStateChange: (state, prev) => {
-        bridge.onStateChange(state, prev);
-        opts.events?.publish({ reason: "changed", name: rec.name });
-      },
-      onRestart: (info) => {
-        conv.startedAt.set(rec.name, new Date().toISOString());
-        bridge.onRestart(info);
-      },
-      onSessionId: (id, prev) => {
-        bridge.onSessionId(id, prev);
-        const r = saved.get(rec.name);
-        if (r && r.conversationId !== id) {
-          r.conversationId = id;
-          void persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`));
-        }
-      },
+      ...(firstText !== undefined ? { firstMessage: { text: firstText }, onFirstMessage } : {}),
+      onStateChange,
+      onRestart,
+      onSessionId,
       log: (m) => log(m),
     });
     conv.sessions.set(rec.name, s);
@@ -544,11 +575,8 @@ export function createSessionManager(opts: {
     conv.budget.rename(oldName, newName);
     conv.hub.rename(oldName, newName);
   };
-  /** 印の在る claude の session（会話の session）か。agent を claude 以外に入れ替えた後は TUI の道。 */
-  const isConversation = (name: string): boolean => {
-    const r = saved.get(name);
-    return r?.conversation === true && isDefaultAgent(agentOf(r.agent));
-  };
+  /** 印の在る session（会話の session）か（X4: claude も codex も。supervisor は agent の種類で startConversation が分ける）。 */
+  const isConversation = (name: string): boolean => saved.get(name)?.conversation === true;
   /**
    * TUI の supervisor の入口（H1・M2）。会話の session では TUI の claude を起こさず、stream の supervisor を止める・起こす。
    * rename・restartFresh・setModel(restart)・setSessionAgent・start・wake・restore は全部ここを通る。印の無い session は今のまま TUI へ渡す。
@@ -1327,7 +1355,7 @@ export function createSessionManager(opts: {
           ...(!isDefaultAgent(agent) ? { agent } : {}),
           ...(agentId ? { agentId } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
-          ...(config.conversationView && isDefaultAgent(agent) ? { conversation: true as const } : {}),
+          ...(config.conversationView && (isDefaultAgent(agent) || agentOf(agent) === "codex") ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
         };
         supervisor.add(toProject(rec), addOpts(rec));
@@ -1347,7 +1375,7 @@ export function createSessionManager(opts: {
           return info(supervisor.status(name));
         }
         if (rec.conversation === true) {
-          // 会話の表示（B11）: claude の新しい session は TUI でなく stream の supervisor で起こす。codex は今のまま
+          // 会話の表示（B11・X4）: claude・codex の新しい session は TUI でなく会話の supervisor（claude は stream、codex は app-server）で起こす
           await startConversation(rec);
           log(`session 作成（会話の表示）: ${name} (${path})`);
           return info(supervisor.status(name));
@@ -2054,4 +2082,55 @@ export function createSessionManager(opts: {
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
   return manager;
+}
+
+/** X4: codex の thread/start に渡す物（TUI の起動の引数から `-c` の設定と model、permission mode から approvalPolicy・sandbox）。 */
+function codexThreadOf(args: readonly string[] | undefined, rec: Pick<SavedSession, "permissionMode">): Pick<CodexConversationSupervisorOptions, "extraArgs" | "thread"> {
+  const { extraArgs, model } = codexAppServerFromArgs(args ?? []);
+  return { ...(extraArgs.length ? { extraArgs } : {}), thread: { ...(model ? { model } : {}), ...codexPermissionOf(rec.permissionMode) } };
+}
+
+/**
+ * X4: codex の会話の supervisor を claude の supervisor の口（ConversationSupervisor）に合わせる。
+ * capabilities は無い（null）。inputLocked は最初の turn が始まるまで（firstMessage が無ければ ready まで。止まった・落ちたら解く）。
+ * onFirstMessage は最初の turn の始まり（busy）で送った、その前に止まった・落ちたら送れなかったとする。
+ */
+function codexConversation(o: CodexConversationSupervisorOptions, onFirstMessage?: (sent: boolean) => void): ConversationSupervisor {
+  let inputLocked = true;
+  let firstDone = onFirstMessage === undefined;
+  const inner = createCodexConversationSupervisor({
+    ...o,
+    onStateChange: (state, prev) => {
+      if (state === "busy" || (state === "ready" && o.firstMessage === undefined) || state === "stopped" || state === "failed") inputLocked = false;
+      if (!firstDone && (state === "busy" || state === "stopped" || state === "failed")) {
+        firstDone = true;
+        onFirstMessage?.(state === "busy");
+      }
+      o.onStateChange?.(state, prev);
+    },
+  });
+  return {
+    start: () => inner.start(),
+    send: (text, from, attachments) => inner.send(text, from, attachments),
+    interrupt: () => inner.interrupt(),
+    setModel: (m) => inner.setModel(m),
+    setPermissionMode: (m) => inner.setPermissionMode(m),
+    stop: () => inner.stop(),
+    get state() {
+      return inner.state;
+    },
+    get sessionId() {
+      return inner.sessionId;
+    },
+    capabilities: null,
+    get pid() {
+      return inner.pid;
+    },
+    get restarts() {
+      return inner.restarts;
+    },
+    get inputLocked() {
+      return inputLocked;
+    },
+  };
 }

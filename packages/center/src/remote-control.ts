@@ -1385,7 +1385,9 @@ export function createRemoteControlSupervisor(opts: {
     const wd = opts.wrapper;
     if (!wd) return { ok: false, error: "wrapper の設定が無い" };
     const adapter = adapterOf(e.agent);
-    if (!adapter || !isDefaultAgent(e.agent)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
+    // X4: claude と codex（codex app-server）。他の部品は会話の表示を持たない
+    const isCodex = agentOf(e.agent) === "codex";
+    if (!adapter || !(isDefaultAgent(e.agent) || isCodex)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
     const rc = currentRc(name);
     let named = e.named;
     if (e.namedResolve) {
@@ -1405,6 +1407,25 @@ export function createRemoteControlSupervisor(opts: {
     }
     const configEnv = { ...rc.env, ...e.project.env, ...(named?.env ?? {}) };
     const model = modelFor(adapter.capabilities, e.agentConfig, rc.model);
+    // X4: codex には TUI の起動と同じく、center が組む MCP（bantou・外部記憶・保存した接続）と system 指示を渡す（鍵の実値は env だけ）
+    let mcp: { servers: Record<string, unknown>; env: Record<string, string>; coordinator: boolean } | undefined;
+    const mcpUrl = isCodex ? wd.mcpUrl() : null;
+    if (isCodex) {
+      const saved = safeMcp(name, mcpUrl);
+      mcp = { servers: { ...(saved?.servers ?? {}) } as Record<string, unknown>, env: { ...(saved?.env ?? {}) }, coordinator: saved?.coordinator === true };
+      if (mcpUrl) mcp.servers[BANTOU_SERVER_KEY] = { type: "http", url: mcpUrl, headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": name } };
+      if (memory) {
+        try {
+          const m = memoryEntry(memory, name);
+          mcp.servers[MEMORY_SERVER_KEY] = m.entry;
+          Object.assign(mcp.env, m.env);
+        } catch (err) {
+          log(`外部記憶の設定を載せられない（付けずに起動）: project=${name} ${err instanceof Error ? err.name : "error"}`);
+          memory = null;
+        }
+      }
+      if (saved?.skipped.length) log(`載せなかった MCP の接続: project=${name} ${saved.skipped.map((k) => `${k.name}(${k.reason})`).join(", ")}`);
+    }
     let plan: LaunchPlan;
     try {
       plan = await adapter.buildLaunch(
@@ -1413,14 +1434,15 @@ export function createRemoteControlSupervisor(opts: {
           cwd: e.project.path,
           mode: { kind: "new" },
           ...(model ? { model } : {}),
+          ...(isCodex && opts.systemInstructions ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
           permissionMode: e.project.permissionMode,
           userInstructions: e.instructions,
           addDirs: e.addDirs,
           outputStyle: e.outputStyle,
           memory,
           configEnv,
-          mcp: {},
-          secretEnv: { BANTOU_SESSION_TOKEN: wd.tokens.issue(name) },
+          mcp: (mcp?.servers ?? {}) as Record<string, McpServerDef>,
+          secretEnv: { BANTOU_SESSION_TOKEN: wd.tokens.issue(name), ...(mcp?.env ?? {}) },
           home: adapter.defaultHome(named?.env ? { ...process.env, ...named.env } : process.env),
           cols: DEFAULT_COLS,
           rows: DEFAULT_ROWS,

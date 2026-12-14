@@ -1,0 +1,74 @@
+/**
+ * codex の会話の session の起動の中身（計画の単位 X4）。
+ * 今の codex の TUI の起動（agents/codex/launch.ts の LaunchPlan）から、`codex app-server` に渡す物だけを抜き出す。
+ *   渡す: 実行 file・env（CODEX_HOME・名前つきの agent の env・BANTOU_SESSION_TOKEN 等）・cwd・model（thread/start の model）・
+ *         `-c` の設定（developer_instructions・mcp_servers.*・shell_environment_policy.*）。
+ *   渡さない（TUI だけの物）: `resume <id>`（thread/resume で戻る）・--no-daemon・-C（thread の cwd）・-m（thread の model）・
+ *         --add-dir・-s・-a（thread の approvalPolicy・sandbox）・`-c tui.*`・`-c check_for_update_on_startup`・`-- <指示>`（最初の発言）。
+ * 信頼の記録: `<CODEX_HOME>/config.toml` の `[projects."<絶対 path>"]` の `trust_level = "trusted"`（祖先を含む）。
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { AskForApproval, SandboxMode } from "./codex-app-server-types.js";
+import { PERMISSION_MODE_TO_CODEX } from "./codex-conversation-supervisor.js";
+import { selfAndAncestors } from "./launch-gate.js";
+
+/** TUI だけの `-c` の key（app-server には渡さない） */
+const TUI_ONLY_CONFIG = [/^tui\./, /^check_for_update_on_startup$/];
+
+/** TUI の起動の引数 → app-server の `-c` の引数と model。 */
+export function codexAppServerFromArgs(args: readonly string[]): { extraArgs: string[]; model?: string } {
+  const extraArgs: string[] = [];
+  let model: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") break;
+    if (a === "-m" && i + 1 < args.length) {
+      model = args[++i];
+      continue;
+    }
+    if (a === "-c" && i + 1 < args.length) {
+      const kv = args[++i]!;
+      const key = kv.slice(0, Math.max(0, kv.indexOf("=")));
+      if (!key || TUI_ONLY_CONFIG.some((r) => r.test(key))) continue;
+      extraArgs.push("-c", kv);
+    }
+  }
+  return { extraArgs, ...(model ? { model } : {}) };
+}
+
+/** TUI の codex の既定の許可（launch.ts の `-s workspace-write -a on-request`）。 */
+export const CODEX_DEFAULT_PERMISSION: { approvalPolicy: AskForApproval; sandbox: SandboxMode } = { approvalPolicy: "on-request", sandbox: "workspace-write" };
+
+/** permission mode → thread/start の approvalPolicy・sandbox（写しに無い mode は TUI と同じ既定）。 */
+export const codexPermissionOf = (mode: string | undefined): { approvalPolicy: AskForApproval; sandbox: SandboxMode } =>
+  (mode ? PERMISSION_MODE_TO_CODEX[mode] : undefined) ?? CODEX_DEFAULT_PERMISSION;
+
+/** `<codexHome>/config.toml` の信頼済みの projects の path（無い・読めなければ空）。本文は解かず、`[projects."…"]` の table の trust_level だけを見る。 */
+export function readCodexTrustedProjects(codexHome: string): Set<string> {
+  const out = new Set<string>();
+  let text: string;
+  try {
+    text = readFileSync(join(codexHome, "config.toml"), "utf8");
+  } catch {
+    return out;
+  }
+  let current: string | null = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith("[")) {
+      const m = /^\[\s*projects\s*\.\s*(?:"((?:[^"\\]|\\.)*)"|'([^']*)')\s*\]$/.exec(line);
+      current = m ? (m[1] !== undefined ? m[1].replace(/\\(["\\])/g, "$1") : m[2]!) : null;
+      continue;
+    }
+    if (current === null) continue;
+    const t = /^trust_level\s*=\s*["']([^"']*)["']/.exec(line);
+    if (t && t[1] === "trusted") out.add(current);
+  }
+  return out;
+}
+
+/** codex の側の記録で信頼済みか（祖先を含む） */
+export function codexTrusts(trusted: ReadonlySet<string>, dir: string): boolean {
+  return selfAndAncestors(dir).some((d) => trusted.has(d));
+}

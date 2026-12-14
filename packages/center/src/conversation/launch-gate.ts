@@ -144,6 +144,12 @@ export interface LaunchGateOptions {
   /** jsonl の置き場（既定 conversationJsonlPath） */
   jsonlPath?: string;
   store: TrustStore;
+  /** X4: agent の側の信頼の記録（在れば .claude.json の代わりに使う。codex は CODEX_HOME の config.toml） */
+  agentTrusts?: (dir: string) => boolean;
+  /** X4: 持ち主を確かめるか（既定 true。codex は false） */
+  checkOwner?: boolean;
+  /** 問いの文に出す本体の名前（既定 claude） */
+  agentLabel?: string;
   broker: Pick<AskBroker, "requestGate">;
   /** askId を作る（既定 gate-<種類>-<連番>-<時刻>） */
   newAskId?: (kind: "trust" | "owner") => string;
@@ -159,23 +165,25 @@ let seq = 0;
 export async function runLaunchGate(o: LaunchGateOptions): Promise<LaunchGateResult> {
   const log = o.log ?? (() => {});
   const newId = o.newAskId ?? ((k) => `gate-${k}-${++seq}-${Date.now()}`);
-  const claudeJson = readClaudeJson(o.configDir);
+  const claudeJson = o.agentTrusts ? null : readClaudeJson(o.configDir);
+  const agentTrusts = o.agentTrusts ?? ((d: string) => claudeTrusts(claudeJson, d));
+  const label = o.agentLabel ?? "claude";
   const dirs = [o.cwd, ...(o.addDirs ?? [])].map((d) => resolve(d)).filter((d, i, a) => a.indexOf(d) === i);
   for (const dir of dirs) {
-    if (claudeTrusts(claudeJson, dir) || (await o.store.trusts(o.agent, dir))) continue;
+    if (agentTrusts(dir) || (await o.store.trusts(o.agent, dir))) continue;
     const kind = dir === resolve(o.cwd) ? "cwd" : "add_dir";
     log(`launch-gate: 信頼の確認を出す (${o.agent} ${kind})`);
     const r = await o.broker.requestGate({
       askId: newId("trust"),
       toolName: GATE_TRUST_TOOL,
       input: { path: dir, kind, agent: o.agent },
-      description: kind === "cwd" ? `作業フォルダ ${dir} を信頼して claude を起こしますか` : `追加のフォルダ ${dir} を信頼して claude に渡しますか`,
+      description: kind === "cwd" ? `作業フォルダ ${dir} を信頼して ${label} を起こしますか` : `追加のフォルダ ${dir} を信頼して ${label} に渡しますか`,
       signal: o.signal,
     });
     if (r !== "allow") return { ok: false, reason: r === "deny" ? "trust_denied" : "cancelled", dir };
     await o.store.add(o.agent, dir);
   }
-  if (o.resumeSessionId) {
+  if (o.resumeSessionId && o.checkOwner !== false) {
     const current = currentAccountUuid(claudeJson);
     if (current) {
       const owner = await readSessionOwner(o.jsonlPath ?? conversationJsonlPath(o.configDir, o.cwd, o.resumeSessionId));
