@@ -1,6 +1,6 @@
 # 会話の表示への作り替え: 実装の計画
 
-- 作成: 2026-12-13。設計は `docs/design/conversation-view.md`（以下「設計」）。
+- 作成: 2026-12-13。設計は `docs/design/conversation-view.md`（以下「設計」）。改訂: 2026-12-13（S4: 表示し直す時の逆向きの paging = 設計 3.4 を B5・B6・C1・UI1・UI2 に入れ、B20・C4・UI10 を足した。下の「S4 の変化」）
 - 1 単位 = worker 1 人が 13〜20 分で終える大きさ。各単位は 1 commit（+ test）。
 - 利用者に見える切り替えは段 D の 1 回だけ。それまでは center の設定 `conversationView: false`（既定）で隠す。
 - 前提: `feat/session-model-agent-switch`・`feat/named-agents` が develop に入っている事（B 段の driver から）。
@@ -24,8 +24,9 @@
 | B2 | driver: 起動・JSON 行の読み書き・止める | `conversation/claude-stream-driver.ts`、`agents/claude/launch.ts`（`buildClaudeStreamArgs`） | 偽の claude（test の script）で行の往復と停止が通る | unit（偽の子 process） | B1 |
 | B3 | control の対応づけ・timeout・unsupported | `conversation/control-channel.ts`、`capabilities.ts` | 偽の claude で initialize・interrupt・unsupported が型どおり返る | unit | B2 |
 | B4 | normalize（block の合成・partial・task・notice） | `conversation/normalize.ts` | 実測の行（fixture、本文は作り物）から期待の event 列 | unit（fixture） | B1 |
-| B5 | event-log（seq・ring・file・回し・消し） | `conversation/event-log.ts` | 再起動を模した読み直しで seq が続く。上限で古い file が消える。mode 0600 | unit（作業 dir の一時 dir） | B1 |
-| B6 | hub（subscribe(after)・再生・gap・進行中の block） | `conversation/conversation-hub.ts` | 2 つの購読者が同じ列を受ける。after が古い時 gap | unit | B4・B5 |
+| B5 | event-log の書く側（設計 3.4.5: seg の追記・seq・ring 2 MiB・4 MiB の seg・32 MiB で古い seg を消し `meta.json` の `truncatedFrom`・壊れた末尾の切り捨て・dir 0700 / file 0600・session の削除で消す・改名で付いて行く）。同じ commit で `agents/claude/transcript.ts` の頭の注記と `docs/design/external-memory.md` の注記を直す（設計 7.2 決め 2） | `conversation/event-log.ts`、`transcript.ts`（注記だけ）、`external-memory.md` | 再起動を模した読み直しで seq が続く。末尾の書きかけの行が切り捨てられる。上限で古い seg が消え `truncatedFrom` が書かれる。mode 0600 | unit（作業 dir の一時 dir） | B1 |
+| B20 | 【S4 で足した】event-log の逆向きの口: seg ごとの索引（64 件ごとの seq と offset）、`latest(n)`・`before(seq, n)`・`after(seq)`、索引の作り直し、壊れた行を飛ばす（log に本文を出さない） | `conversation/event-log.ts`（`log-index.ts` に分けてよい） | 1 万件の log で `latest(40)` と `before(seq, 40)` が file を頭から読まない（読んだ byte 数を test で測り、seg 1 本分より少ない）。ring に無い古い分も center の再起動の後に取れる。索引を消しても作り直して同じ答え | unit | B5 |
+| B6 | 【S4 で直した】hub: `page(session, latest \| before, limit)`（新しい方から N 件・古い → 新しいの順で返す・道具 / 問い / subagent の対を境で切らない・`limit + 50` の上限・1 MiB と 64 KiB の切り詰め・`hasOlder` / `truncatedBefore` / `headSeq`・latest の頁に partial）と `subscribe(session, after)`（after より後の live だけ。差分が ring に無い / 大きすぎる時 `resync`）。頭からの再生をしない。進行中の block | `conversation/conversation-hub.ts` | 1 万件の session で、表示し直しの最初の問い合わせが最新の 40 件（+ 対の分）だけを返し、頭からの再生が無い。`before` を繰り返すと重ならず抜けずに始まりまで届き、最後に `hasOlder = false`。2 つの購読者が同じ live を受ける。after が古い時 resync | unit | B4・B20 |
 | B7 | ask-broker（最初の 1 つで確定・確定済みの返事） | `conversation/ask-broker.ts` | 同時の 2 返事で 1 つだけ control_response、他は already_resolved | unit | B3 |
 | B8 | process-guard（map・lock file・残った pid の片づけ） | `conversation/process-guard.ts`、`agents/claude/reap.ts` を使う | 同じ session の 2 回目の起動が断られる | unit | B2 |
 | B9 | supervisor（起動→initialize→最初の発言、落ちたら resume 1 回、/clear の id） | `conversation/conversation-supervisor.ts` | 偽の claude で落ちた後 `--resume <id>` で起こし直す | unit | B3・B6・B8 |
@@ -44,7 +45,8 @@
 
 | # | 内容 | 触る file | 完了の条件 | test | 前提 |
 |---|---|---|---|---|---|
-| C1 | schema と resolver: `conversation`・`sendMessage`・`interrupt` | `graphql/schema-*.ts`、`resolvers/*` | 偽の claude の session に GraphQL で発言し、subscription に event が流れる | 結合 | B11 |
+| C1 | schema と resolver: `conversationPage`（S4）・`conversation(after: Int!)`・`sendMessage`・`interrupt` | `graphql/schema-*.ts`、`resolvers/*` | 偽の claude の session に GraphQL で発言し、subscription に event が流れる。`conversationPage` の `limit` が 200 に丸まる | 結合 | B11 |
+| C4 | 【S4 で足した】結合: 1 万件の event を入れた session で `conversationPage`（before 無し）→ `conversation(after: headSeq)` → `conversationPage(before)` を繰り返す。center を再起動して同じ問い合わせ。大きい `tool_result` の全体を取る `conversationEvent(session, seq)` | `graphql/*`、`conversation/*` の結合 test | 最初の問い合わせが最新の N 件だけ（hub の読んだ件数で確かめる）。頁の間と購読の始めで event が重ならず抜けない。再起動の後も巻き戻せ、seq が続く。保存の上限を越えた session で `truncatedBefore = true` | 結合 | C1・B20 |
 | C2 | `answerAsk`・`setPermissionMode`・`setSessionModel` を set_model に | 同上 | 2 client の同時の返事で 1 つ ok・1 つ already_resolved | 結合 | C1・B7 |
 | C3 | 互換: 古い client への 1 行・`protocolFeatures`・`Session.view`・`commands`（【U0 で足した】入力の口は GraphQL の `terminalInput`（`graphql/resolvers/mutation.ts:156`）の他に REST の `POST /sessions/<n>/input`（`http.ts:499`。desktop の Rust の添付が使う）が在る。stream の session では両方とも 409 / false にする。`attachToSession` の `requireTerminal`（`mutation.ts:57`、`core.has`）を session の有無の確かめに替える） | 同上、`core.ts`、`http.ts` | 古い client の購読で案内の 1 行、`terminalInput` と REST の input が断る。stream の session に添付できる | 結合 | C1 |
 
@@ -52,12 +54,13 @@
 
 | # | 内容 | 触る file | 完了の条件 | test | 前提 |
 |---|---|---|---|---|---|
-| UI1 | store と api（seq・gap・partial の合成、つなぎ直し） | `ui/src/conversation/useConversationStore.ts`、`api/conversation.ts` | 切れて after で続きから受けて重ならない | unit | B1（型） |
-| UI2 | 発言・応答（Markdown・streaming）・仮想 scroll | `ConversationView.vue`、`MessageUser.vue`、`MessageAssistant.vue` | 偽の 2000 event を描いて scroll が滑らか（storybook か test の page） | component | UI1 |
+| UI1 | 【S4 で直した】store と api: session ごとの取った範囲（`oldestSeq`〜`headSeq`）・頁を上に足す・partial の合成・つなぎ直し（after = 手元の headSeq）・`resync` で取り直し・memory の上限（合計 5000 件 / 8 MiB、表示していない古い session から捨てる）・別の session から戻った時は覚えている分 + 差分 | `ui/src/conversation/useConversationStore.ts`、`api/conversation.ts` | 切れて after で続きから受けて重ならない。戻った時に頁の問い合わせが出ない。上限で捨てた session は latest から取り直す | unit | B1（型） |
+| UI2 | 発言・応答（Markdown・streaming）・仮想 scroll・下寄せ・一番下に居る時だけ付いて行く・「新しい発言 n 件」 | `ConversationView.vue`、`MessageUser.vue`、`MessageAssistant.vue` | 偽の 2000 event を描いて scroll が滑らか（storybook か test の page）。上を読んでいる時に live が来ても位置が動かない | component | UI1 |
+| UI10 | 【S4 で足した】上の端での取り足し: 端から 1 画面の所で `before` の頁を取る（重ねて取らない）、足した後に位置を保つ（仮想 scroll の index と offset）、最初の表示で高さ × 1.5 に足りなければ最大 5 頁取り足す、`hasOlder = false` で「会話の始まり」/「ここより前は残っていない」 | `ConversationView.vue`、`useConversationStore.ts` | 1 万件の偽の session を開くと最初の問い合わせは最新の 40 件だけ。上へ scroll すると古い分が足され、見ていた行の画面上の位置が 1 px も動かない（test で測る）。端まで行くと印が出る | component | UI2 |
 | UI3 | 道具・subagent の折りたたみ | `ToolCall.vue`、`SubagentGroup.vue` | 開閉で高さが合う | component | UI2 |
 | UI4 | 問い 3 種（許可・選択肢・plan）と確定の表示 | `AskPermission.vue`、`AskQuestion.vue`、`AskPlan.vue` | 返事の mutation が送られ、確定で「誰が・何を」 | component | UI1 |
 | UI5 | 入力欄・添付・`/` の補完・割り込み・状態の帯 | `Composer.vue`、`StatusBar.vue` | locked で送れない、待ち n 件の表示 | component | UI1 |
-| UI6 | desktop の session の画面を差し替え（設定 on の時） | desktop の session の page、`TerminalView` の使い所 | 設定 on の session が会話の表示で開く | e2e（偽の center） | UI2〜UI5・C1 |
+| UI6 | desktop の session の画面を差し替え（設定 on の時） | desktop の session の page、`TerminalView` の使い所 | 設定 on の session が会話の表示で開く | e2e（偽の center） | UI2〜UI5・UI10・C1 |
 | UI7 | web の PC の幅・スマホの差し替え、`holdSize` を外す | web の `PhoneSessionPage.vue` 等 | スマホの幅で崩れず、keyboard で入力欄が隠れない | web の test | UI6 |
 | UI8 | 古い center への案内（`protocolFeatures` 無し） | ui の session の page | 案内が出る | unit | C3 |
 | UI9 | 【U0 で足した】desktop の Rust の添付: `packages/desktop/src-tauri/src/attachment.rs:166` は保存した path を ` <path> ` の文にして `POST /sessions/<s>/input`（pty の打鍵、Enter 無し）に送る。stream の session では保存の id を返し、入力欄（`Composer.vue`）の添付に載せて `sendMessage` で送る形に替える。`terminal.rs` の `post`・`session_url` は添付の為だけに残っているので、その口を合わせて直す（`center_url` は `center_mcp.rs:171` も使うので残す） | `attachment.rs`、`terminal.rs`、`lib.rs`、`ui/api/attachment.ts` | desktop から drop した file が次の発言の添付になり、pty に文が入らない | Rust の unit + e2e（偽の center） | C3・UI5 |
@@ -72,10 +75,17 @@
 
 ## 並列と順
 
-- 順の鎖: B1 → B2 → B3 → B9 → B11 → C1 → UI6 → UI7 → D1 → D2（最短で 10 単位分の時間）。
-- 並列の組: {U0, U1, U2, U3} / {B4, B5, B8}（B1 の後）/ {B7, B10}（B3 の後）/ B15（B4・B9 の後）/ {B12, B13, B14}（B11・B15 の後）/ {B16, B18, B19}（B15 の後）/ {C2, C3} / {UI1〜UI5}（B1 の後、C と並行）/ {UI8, UI9}。
-- 単位の数: A 4 + B 19 + C 3 + UI 9 + D 3 = **38 単位**（U0 で U3・B18・B19・UI9・D3 を足した。B19 は U3 の結果しだいで要らない。D3 は codex の移行の後）。worker 1 人で約 38 × 17 分 ≈ 10.8 時間。3 人の並列で約 4.5 時間（鎖が律速）。
+- 順の鎖: B1 → B2 → B3 → B9 → B11 → C1 → UI6 → UI7 → D1 → D2（最短で 10 単位分の時間。S4 で変わらない: B5 → B20 → B6 は B2・B3 と並行で進み、B9 の前に終わる）。
+- 並列の組: {U0, U1, U2, U3} / {B4, B5, B8}（B1 の後）/ B20（B5 の後）/ {B7, B10}（B3 の後）/ B15（B4・B9 の後）/ {B12, B13, B14}（B11・B15 の後）/ {B16, B18, B19}（B15 の後）/ {C2, C3, C4} / {UI1〜UI5}（B1 の後、C と並行）/ UI10（UI2 の後、UI6 の前）/ {UI8, UI9}。UI6 の前提に UI10 を足す。
+- 単位の数: A 4 + B 20 + C 4 + UI 10 + D 3 = **41 単位**（U0 で U3・B18・B19・UI9・D3 を足した。S4 で B20・C4・UI10 を足した。B19 は U3 の結果しだいで要らない。D3 は codex の移行の後）。worker 1 人で約 41 × 17 分 ≈ 11.6 時間。3 人の並列で約 4.8 時間（鎖が律速）。
 - review の入れ所: (1) B3・B4 の後（control と event の型。版の上げに効く所）、(2) B9・B7 の後（1 session = 1 process と最初の 1 つで確定）、(3) C3 の後（互換）、(4) UI7 の後（3 つの幅）、(5) D2 の前（消す範囲）。
+
+## S4 の変化（2026-12-13、利用者の指示: 表示し直す時は最新から逆向きに取る）
+
+- 直した: **B5**（file の形を seg・`meta.json` の `truncatedFrom` に。`transcript.ts` の注記と `external-memory.md` の注記を同じ commit で直す）、**B6**（`subscribe(after)` で頭から再生 → `page(latest / before)` + after より後の live だけ。`gap` を `resync` に）、**C1**（`conversationPage` を足し、`conversation` の `after` を必須に）、**UI1**（取った範囲・memory の上限・戻った時の差分）、**UI2**（下寄せ・付いて行く条件）。
+- 足した: **B20**（逆向きの索引と `latest` / `before`）、**C4**（1 万件の結合・再起動の後の巻き戻し）、**UI10**（上の端での取り足しと位置の保持）。
+- 順: B6 の前提が B5 から B20 に、UI6 の前提に UI10 が加わった。鎖の長さは変わらない。38 → 41 単位。
+- 完了の条件（全体）: 1 万件の event の session を開いた時、最初の問い合わせが最新の N 件だけで、頭からの再生が無い（B6・C4・UI10）。scroll で古い分が取り足され、位置が動かない（UI10）。center の再起動の後も巻き戻せる（B20・C4）。
 
 ## U0 の結果（2026-12-13、`develop` b9f26c6 を読んだ）
 
@@ -162,10 +172,11 @@
 7. context の使用量が turn ごとに替わる。`/compact`・`/context`・`/clear` が動く。
 8. model の切り替え（set_model）と permission mode の切り替え。
 9. master-cap の新しい session に最初の指示が入る。リセッション・スリープ・起こしが出来、区切りが出る。
-10. center を再起動した後、会話が続き（resume）、過去の表示が残る（決め 2 が (a) の時）。
+10. center を再起動した後、会話が続き（resume）、scroll で過去を巻き戻せる（決め 2 = (a) で決まり）。
 11. login 切れの知らせと、login の後に続けられる。
 12. 外部記憶・messenger・bantou の MCP が今どおり使える。
 13. 古い desktop / web で開いた時に「更新して」の案内が出る。
 14. 長い会話（数百 turn）で scroll が重くない（スマホ）。
 15. （決め 3 が (a) の時）claude.ai / アプリから操作できる。
 16. codex の session が決め 1 のとおりに動く。
+17. 【S4】長い会話の session を別の session から開き直すと最新の所がすぐ出る。上へ scroll すると古い分が足され、見ている位置が跳ばない。保存の上限を越えた session では一番上に「ここより前は残っていない」が出る。

@@ -1,6 +1,6 @@
 # 会話の表示へ作り替える設計（端末の画面をやめ、構造の有る入出力で claude を動かす）
 
-- 作成: 2026-12-13（S1 の spike の下書き）。改訂: 2026-12-13（S3: login 済みの実測で直し、実装できる細かさにした）
+- 作成: 2026-12-13（S1 の spike の下書き）。改訂: 2026-12-13（S3: login 済みの実測で直し、実装できる細かさにした）。改訂: 2026-12-13（S4: 利用者の指示「表示し直す時は最新から画面に出せる分だけ逆順で取り、scroll で巻き戻したら溜めた分を順に出す」を 3.4・3.5 に入れ、決め 2 を (a) で確定）
 - 基点: `develop` 0726a6b（code を読んだ版）
 - 実測の環境: (S1) login 無しの host、claude 2.1.333。(S3 の元) 別の host、claude 2.1.346、subscription の login 済み。
 - 書き方: 【実測】= command を流して確かめた事。【code】= repo を読んで確かめた事。【docs】= 公式の docs の記述。【未確認】= 確かめていない事（推測を含む）。【決定】= 利用者に見えない事として、この文書で決めた事。
@@ -66,7 +66,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 
 ```
 client (desktop / web PC / スマホ) × N ── GraphQL ──┐  各 client は自分の幅で描く（決定 1・2）
-                                                    │  subscription conversation(session, after)
+                                                    │  query conversationPage(before / latest) + subscription conversation(session, after = 表示した時点の最新)
 center ─ ConversationHub ─ EventLog(session ごと) ─ Normalizer ─ ControlChannel ─ ClaudeStreamDriver ─ claude -p (1 session = 1 process)
                          └ AskBroker（許可・問いの最初の 1 つで確定）            └ ProcessGuard
 ```
@@ -79,8 +79,8 @@ center ─ ConversationHub ─ EventLog(session ごと) ─ Normalizer ─ Contr
 | `control-channel.ts` | control_request / control_response の対応づけ | `request_id` を center が振る（`c-<連番>`）。待ちの map と timeout（initialize 30 s、他 10 s）。`unsupported_request` は型付きの失敗にする。claude から来る control_request（`can_use_tool`）は AskBroker に渡す |
 | `capabilities.ts` | initialize の答えを読む | `commands, models, agents, account, capabilities, remote_control_available` を保存。知らない版でも落ちない（足りない機能は UI に出さない） |
 | `normalize.ts` | stream の行 → `ConversationEvent`（3.1） | block 単位で来る assistant を block の id でまとめる。`stream_event` の部分の文は「進行中の block」として配り、block が閉じたら確定の event 1 つにする（log には確定だけ入れる）。知らない type は `notice`（debug）で素通し |
-| `event-log.ts` | session ごとの event の log | 連番 `seq`（session ごと、center の再起動をまたいで続く）。memory の ring（8 MiB、今の `CORE_QUEUE_MAX_BYTES` を流用）+ file（JSON 行）。file は session の状態の dir に mode 0600、上限 32 MiB で古い方の file から回す（2 本）。session の削除で消す。保存の可否は 7 節 決め 2 |
-| `conversation-hub.ts` | 購読と再生 | `subscribe(session, after)`: `after` より後を ring → 足りなければ file から再生し、以降は live。`after` が ring と file の両方より古い時は `gap` の event を先に出す。進行中の block は購読の始めに今の姿を 1 回出す |
+| `event-log.ts` | session ごとの event の log | 連番 `seq`（session ごと、center の再起動をまたいで続く）。memory の ring（直近の分）+ file（JSON 行の追記、seg に分けて回す、逆向きに読む索引付き）。口は `latest(n)`・`before(seq, n)`・`after(seq)`・`headSeq()`・`oldestSeq()`。形の細部は 3.4.5。保存は 7 節 決め 2 で (a) に決まり |
+| `conversation-hub.ts` | 頁の問い合わせと live の購読 | **頭からの再生をしない**（S4）。`page(session, {latest \| before}, limit)` で最新から / ある seq より前を新しい方から N 件（境で道具の対を切らない。3.4.2）。`subscribe(session, after)` は `after` より後の live だけ（`after` は普通は頁の `headSeq`。つなぎ直しの小さな差分だけ埋め、差分が上限を越えたら `resync` を出して client に頁を取り直させる）。進行中の block は購読の始めに今の姿を 1 回出す。client ごとの状態は持たない（cursor は client が持つ） |
 | `ask-broker.ts` | 許可・AskUserQuestion・ExitPlanMode の問い | 問いを `pending` に置き全 client に配る。**最初に届いた返事 1 つで確定**し control_response を書く。後の返事は「確定済み（誰が・何を）」を返す。返事が来ない間は無期限に待つ（claude も待つ）。今の承認（`approvals.ts`・`approval-notify.ts`）の通知の経路に「許可待ち」を出す |
 | `process-guard.ts` | 1 session = 1 process | session 名 → 動いている driver の map と、session の dir の lock file（pid と claude の session_id）。起動の前に lock を見て、生きた pid が在れば起こさない。center の再起動後は残った pid を `agents/claude/reap.ts` の決まりで片づけてから起こす |
 | `conversation-supervisor.ts` | session の一生 | 起動 → initialize → 最初の発言 → 動作 → 止める / 起こし直す。process が落ちたら `--resume <最後の session_id>` で 1 回だけ自動で起こし直し、続けて落ちたら `error` の状態で止めて知らせる。`/clear` で session_id が替わったら記録を替える。`remote-control.ts` の supervisor の役（状態 `RcStatus`、`AuthState`、起動の止まり `StartupStall`）を claude について引き継ぐ |
@@ -131,18 +131,30 @@ type ConversationEvent = { seq: number; at: number; sessionId: string /* claude 
   | { kind: "context"; totalTokens: number; percentage: number }
   | { kind: "divider"; reason: "resession" | "wake" | "clear" | "restart" }
   | { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string }   // login 切れ = code "auth_required"
-  | { kind: "gap" }
+  | { kind: "resync" }   // live の購読で、after からの差分が大きすぎる / after が log に無い。client は latest の頁から取り直す（S4。旧 gap を置き換え）
 );
 // log に入れない（live だけ）: { kind: "partial"; messageId; index; textDelta }
 ```
 
-- `seq` は session ごと（今の chunk id と同じく `after` に使う）。
+- `seq` は session ごと（今の chunk id と同じく cursor に使う。`before` / `after` の両方向）。
 - 進行中の文は `partial` で live だけ配り、block が閉じたら `assistant_block` を 1 つ log に入れる。
 
 ### 3.2 GraphQL に足す物【決定】
 
 ```graphql
-type Subscription { conversation(session: String!, after: Int): ConversationEventGql! }   # payload は kind と JSON
+type Query {
+  # 表示し直す時の最初の 1 回は before を付けない（= 最新から）。巻き戻しは before = 手元の一番古い seq。
+  conversationPage(session: String!, before: Int, limit: Int = 40): ConversationPage!
+}
+type ConversationPage {
+  events: [ConversationEventGql!]!   # 古い → 新しい の順で返す（取るのは新しい方から。画面は上に足すだけ）
+  oldestSeq: Int                      # この頁の一番古い seq（次の before）。events が空なら null
+  headSeq: Int!                       # 問い合わせた時点の最新の seq（live の購読の after に使う）
+  hasOlder: Boolean!                  # false = これより前は残っていない（保存の上限で消えた / 会話の始まり）
+  truncatedBefore: Boolean!           # hasOlder=false の理由が「保存の上限で消えた」の時 true（画面に「ここより前は残っていない」）
+  partial: [PartialGql!]!             # 進行中の block の今の姿（latest の頁だけ）
+}
+type Subscription { conversation(session: String!, after: Int!): ConversationEventGql! }   # after より後の live だけ。payload は kind と JSON
 type Mutation {
   sendMessage(session: String!, text: String!, attachmentIds: [String!]): SendResult!       # ok | not_running | locked
   answerAsk(session: String!, askId: String!, decision: AskDecision!, updatedInput: JSON, remember: Boolean): AnswerResult!  # ok | already_resolved(by, decision) | unknown
@@ -154,6 +166,7 @@ type Session { view: SessionView! /* TERMINAL | CONVERSATION */ commands: [Slash
 type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 ```
 
+- `limit` の上限は 200（越えたら 200 に丸める）。1 頁の大きさの上限は 1 MiB（JSON）で、越える所で頁を切る（`hasOlder` は true のまま）。道具の結果が大きい物は 3.4.2 の切り詰めを効かせる。
 - 添付は今の `attachToSession` で保存し、返る id を `sendMessage` に付ける（今は path を端末に貼っている物）。
 - `terminalOutput / terminalInput / terminalResize` は切り替えの版でも残す（codex と、古い client の為）。
 
@@ -164,6 +177,68 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 | 新しい center + 古い desktop / web | claude の session の `terminalOutput` は byte が流れない | center は claude の session の `terminalOutput` に、購読の始めに 1 回「この session は新しい画面で表示します。bantou を更新してください」の文（ANSI 無しの 1 行）を流す。`terminalInput` は false を返す。session の一覧・承認・最後のメッセージの窓は今のまま動く |
 | 古い center + 新しい desktop / web | `conversation` の subscription が無い | client は `CenterStatus.protocolFeatures` に `conversation-v1` が無ければ「center を更新してください」を出す（端末の画面は新しい client に残さない。決定 3）。center の更新は今の `centerUpdate` で出来る |
 | desktop の app は center を同梱 | 同じ版で揃う | 揃わないのは web と remote の center だけ |
+
+### 3.4 表示し直す時の読み込み: 最新から逆向きに取る（S4、利用者の指示）【決定】
+
+利用者の指示（趣旨）: 「今はやり取りの stream を全部上から流している。メインでやり取りしている session 以外（別の session から戻った時等）は、最新から画面に出せる分を逆順で取り、scroll で巻き戻した時に溜めた分を順に出す」。
+
+#### 3.4.1 流れ
+
+1. 画面が session を表示する（別の session から戻る、後から開く、app を開き直す、つなぎ直し）時、client は `conversationPage(session)`（`before` 無し = 最新から、`limit` 既定 40）を 1 回問い合わせる。center は log の新しい方から N 件を取り、古い → 新しいの順に並べて返す。**頭からの再生はしない**。
+2. 同時に `conversation(session, after = headSeq)` の subscription を張り、以降の event を live で受ける。頁の問い合わせと購読の間に入った event は `after = headSeq` で埋まる（hub は `after` より後を ring から出してから live に移る。ring に無ければ `resync`）。
+3. 取った分で画面が埋まらなければ（3.4.2）、`before = oldestSeq` で続けて取り足す。
+4. 利用者が上へ scroll して上の端に近づいたら、`before = 手元の一番古い seq` で次の頁を取り、上に足す（3.4.3）。`hasOlder = false` になったら止め、`truncatedBefore` なら「ここより前は残っていない」、そうでなければ「会話の始まり」を出す。
+5. 今 表示して使っている session は live を受け続ける（今までどおり）。表示を離れた session は subscription を切る（今の `detach` と同じ）。
+
+#### 3.4.2 「画面に表示できる分」の決め方
+
+- event の数は高さに比例しない（長い応答 1 つで画面が埋まる、道具の 1 行は低い）。center は画面の高さを知らない（決定 2: 幅・高さは client だけの物）。→ **最初は固定の件数（既定 40 件の確定した event）を取り、client が描いた高さが「見える高さ × 1.5」に足りなければ同じ口で取り足す**。取り足しは 1 回の表示で最大 5 頁（それでも足りないのは会話が短い時だけ）。
+- 数える単位は「確定した event」（log に入る物）。`partial`（進行中の block）は数えず、latest の頁の `partial` に今の姿を 1 つずつ付ける。client はそれを一番下に置き、live の `partial` / `assistant_block` で続ける。
+- 境で切らない: 頁の一番古い端が `tool_result` / `ask_resolved` / `parentToolUseId` 付きの event の時、対になる `tool_call` / `ask` / 親の `tool_call` まで頁を広げる（`limit` を越えてよい。上限は `limit + 50` 件、越えたら切って `hasOlder = true`。client は対の片方が無い `tool_result` を「前の続き」として 1 行で出す）。`assistant_block` は block 単位で確定しているので途中で切れない。
+- 大きい event: 1 頁の JSON の上限 1 MiB。`tool_result.content` が 64 KiB を越える物は頁では先頭 64 KiB と `truncated: true` にし、開いた時に `conversationEvent(session, seq)` で全体を取る（log には全体が在る）。
+
+#### 3.4.3 画面の側（`ui/src/conversation/`）
+
+- 表示は下に寄せる（短い会話でも入力欄の上から積む）。新しい event が来た時、利用者が一番下に居れば下に付いて行き、上を読んでいれば位置を動かさず「新しい発言 n 件」の印を出す。
+- 上の端から 1 画面分の所まで来たら次の頁を取る（取り中は重ねて取らない）。上に足しても見ている位置が動かないよう、足す前の `scrollHeight` と `scrollTop` を覚え、足した後に差を `scrollTop` に足す（仮想 scroll では、先頭に足した行の数だけ index をずらし、見えている先頭の行の offset を保つ。`@tanstack/vue-virtual` の `scrollToIndex` + `measureElement` で行う）。
+- 仮想 scroll との関係: 頁で取り足した event は store の配列の先頭に足す。描くのは見える範囲 ± α だけなので、取った数が多くても描く量は増えない。
+- 覚えておく量（memory の上限）: store は session ごとに「取った event の連続した範囲（`oldestSeq`〜`headSeq`）」を持つ。上限は全 session の合計 5000 件 / 8 MiB の目安で、越えたら「今表示していない session のうち最後に見たのが古い物」から丸ごと捨て、表示中の session は古い側（画面の上の方）から捨てる（捨てた分は `hasOlder = true` に戻し、また scroll で取れる）。
+- 別の session から戻った時: 覚えている分を即座に描き、`conversation(session, after = 手元の headSeq)` で差分だけ受ける（頁の問い合わせ無し）。差分が大きすぎて `resync` が来たら、覚えている分を捨て、latest の頁から取り直す。
+- 覚えていない session（初めて開く・捨てた後）は 3.4.1 の 1 から。
+
+#### 3.4.4 複数の client
+
+- client ごとに「どこまで取ったか」（手元の範囲と cursor）を持つ。center は client ごとの状態を持たず、問い合わせの `before` と購読の `after` だけで答える。desktop・web の PC・スマホが同じ session を別々の範囲で見てよい。
+- 発言・問いへの返事は今までどおり session に 1 つ。どの client で起きた事も event として全員の live に届く。
+
+#### 3.4.5 event-log の file の形
+
+| 項目 | 決め |
+|---|---|
+| 置き場 | center の session の状態の dir の下 `conversation/`。dir 0700・file 0600（本人だけが読める）。決め 2 (a) |
+| 形 | 追記だけの JSON 行（1 行 = 1 event、`seq` 付き）。seg file `events-<最初の seq>.jsonl` に分け、1 本 4 MiB で次の seg へ |
+| 連番 | session ごとに 1 から。center の再起動の後は最後の seg の末尾の行から `seq` を読み、続きから付ける（末尾が壊れていれば 1 つ前の完全な行） |
+| 逆向きに読む索引 | seg ごとに `events-<最初の seq>.idx`（固定長: `seq` と byte の offset を 64 件ごとに 1 つ）。`before(seq, n)` は索引で seg と offset を引き、そこから後ろ向きに block（64 KiB）単位で読んで行に割る。索引が無い / 壊れている時は seg を前から読み直して作り直す |
+| 回す大きさ | session ごとに合計 32 MiB（seg 8 本）。越えたら一番古い seg と索引を消し、`truncatedFrom = 消した seg の最後の seq + 1` を `meta.json` に書く（`truncatedBefore` の元） |
+| 壊れた行 | 読む時に JSON として読めない行は飛ばして log（本文は出さず seg 名と offset だけ）。書く時は 1 行を 1 回の write で書き、center の落ちで書きかけた末尾の行は起動の時に切り捨てる |
+| memory との境 | ring に直近の 2 MiB（目安 数千件）を持つ。`latest` と最近の `before`・`after` は ring から、ring より古い分は file から。ring は file の写しで、正本は file |
+| session を消した時 | `conversation/` を丸ごと消す |
+| 改名 | 置き場は session の状態の dir に付くので、今の改名（状態の dir の付け替え）にそのまま付いて行く。中の event に session 名は書かない（`sessionId` は claude の id） |
+| 移動（別の center へ） | 持って行かない（今の session の移動の範囲に会話は入っていない）。移った先では空から |
+
+#### 3.4.6 巻き戻しの限り
+
+- 保存の上限（32 MiB）を越えて消えた分より前は、`hasOlder = false`・`truncatedBefore = true` で返し、画面に「ここより前は残っていない（保存の上限）」を出す。
+- 保存を始める前（この作りへ切り替える前）の会話は無い。切り替えの後に始めた / resume した session の event からだけ在る（claude から過去を取り直す道は無い: 実測 8）。
+
+### 3.5 今の作り（端末の画面）で同じ事が出来るか【code: `develop` b9f26c6】
+
+- 利用者の理解「今は全部上から流している」は**ほぼ合っている**。正確には:
+  - center（`core.ts:370-382` `subscribe`）は session ごとに出力の byte を chunk の Queue（上限 `CORE_QUEUE_MAX_BYTES` = 8 MiB、`:286` で古い chunk から捨てる）に持ち、購読の `after` が Queue の中に在ればその後だけ、無ければ（初めて開く・`after` が古い）`reset` の後に **Queue に残っている全部（最大 8 MiB）を頭から**流す。GraphQL の `terminalOutput(session, after)`（`graphql/resolvers/subscription.ts:134-150`）がそのまま中継する。
+  - 画面（`ui/components/TerminalView.vue:350-363` `open`）は session を開く度に `term.reset()` し、`ui/composables/useTerminalStore.ts:58-66` `attach` が手元の buffer（`terminalBuffer.ts`、session ごと 2 MiB）を全部 xterm に書き直してから、`lastId` の後を購読する。つまり**別の session から戻った時も、手元の最大 2 MiB を頭から xterm に書き直し**、手元に無ければ center の最大 8 MiB を頭から受ける。
+  - 「全部」は会話の始まりからではなく、上限で切った残り（center 8 MiB / 画面 2 MiB）の頭から。
+- 端末の画面で「最新から逆向き」は**出来ない**。理由: 流れているのは TUI の画面を描く byte（ANSI の cursor の移動・部分の描き直し・alt screen）で、ある chunk の意味はそれより前の全部の byte で作られた画面の状態に依る。途中の chunk から書いても画面は合わない（だから今も `after` が Queue に無い時は `reset` して頭から流している）。後ろ向きに取って上に足す事も、byte の列では「前の行」が定まらないので出来ない。出来るのは「center が今の画面の写し（xterm の headless で描いた結果）を作って送る」形だが、それは幅の取り合い（決定 2）を残し、scroll の巻き戻しも写しの scrollback の範囲だけになるので採らない。→ 逆向きの paging は会話の表示（event の単位で意味が閉じている）で初めて出来る。
+- codex を当面 端末の画面に残す場合（決め 1 b）、codex の session は今のまま頭から流す。
 
 ## 4. 今の機能の対応（実測で埋めた）
 
@@ -207,12 +282,12 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 ## 6. ui
 
 - 部品は `packages/ui/src/conversation/` に置き、desktop・web の PC の幅・スマホで共用【決定】。幅は client の CSS だけで決め、center に送らない。
-  - `ConversationView.vue`（外枠。購読・再生・自動の scroll）、`useConversationStore.ts`（seq・gap・partial の合成）、`api/conversation.ts`（subscription と mutation）
+  - `ConversationView.vue`（外枠。最新の頁・live の購読・下寄せ・上の端での取り足しと位置の保持。3.4.3）、`useConversationStore.ts`（session ごとの取った範囲・partial の合成・`resync`・memory の上限で捨てる）、`api/conversation.ts`（頁の query・subscription・mutation）
   - `MessageUser.vue`（待ちの印つき）、`MessageAssistant.vue`（Markdown・streaming）、`ToolCall.vue`（名前と要約の 1 行、開くと入力と結果。長い結果は先頭 N 行）、`SubagentGroup.vue`（parent_tool_use_id でまとめる）
   - `AskPermission.vue`（許可 / 拒否 / 今後も許可、入力の書き換えは出さない【決定: 最初は出さない】）、`AskQuestion.vue`（選択肢）、`AskPlan.vue`（plan の Markdown と承認 / 差し戻し）。確定後は「誰が・何を」を出す
   - `StatusBar.vue`（作業状態・context・model・permission mode・割り込みの button）、`Composer.vue`（入力欄・添付・`/` の補完）
 - Markdown: 既存の依存を確かめ、無ければ `markdown-it` + code の色づけは `shiki` を遅延で読む【決定】。HTML の生の埋め込みは無効。
-- 長い会話: 仮想 scroll（既存の依存を確かめ、無ければ `@tanstack/vue-virtual`）。高さの変わる行（開閉）に対応。
+- 長い会話: 仮想 scroll（既存の依存を確かめ、無ければ `@tanstack/vue-virtual`）。高さの変わる行（開閉）に対応。先頭に足した時の位置の保持は 3.4.3。
 - 置き換える: `TerminalView.vue`・`useTerminalStore.ts`・`api/terminal.ts`（claude の session）、web の `PhoneSessionPage.vue` の端末の部分、`holdSize` の手当て。
 
 ## 7. 守る物と、利用者に決めてもらう点
@@ -222,17 +297,19 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 - 許可の問いに答えられるのは、その session を操作できる client（今の session の操作の権限と同じ。web は今の pair 済みの client）。最初の返事で確定し、確定は全 client に配る。
 - web からの操作: 今の GraphQL の認証の上に足すだけ。新しい経路は作らない。
 - 「今後も許可」は cwd の `.claude/settings.local.json` を書き換える（実測 19）。UI の button に「この dir の設定に書く」と出す。
-- center の log（`log.ts`）には会話の本文を出さない（今の決めのまま）。event-log だけが本文を持つ。
+- center の log（`log.ts`）には会話の本文を出さない（今の決めのまま）。event-log だけが本文を持つ（file は 0600、3.4.5）。
 
 ### 7.2 利用者に決めてもらう点（推奨を先頭に）
 
 1. **codex の session**
    - 推奨 (b) 当面 端末の画面のまま: 切り替えが遅れない。codex だけ desktop とスマホの幅の取り合いが残る。理由: codex の構造の道が未確認で、claude の切り替えを止めない為。
    - (a) 一緒に移す: 全部の session が会話の表示になるが、codex の道が無ければ切り替え全体が遅れる。
-2. **会話の本文を center に残すか**（今の決め「会話の本文は保存・配布・log に出さない」= `transcript.ts` の頭と `external-memory.md` 2 節を変える）
-   - 推奨 (a) center の session の dir に保存（本人だけが読める権限、上限 32 MiB、session を消すと消える）: center を再起動しても、後から開いたスマホでも過去の会話が見える。理由: claude から履歴を取り直す道が無い（実測 8）。
-   - (b) memory だけ: center を再起動すると過去の会話は見えない（新しい発言から）。
-   - どちらでも「配布」（client への配信）は必要になる。外部記憶に event-log から渡すかは別に (a) の後で決める（それまで hooks のまま）。
+2. **会話の本文を center に残すか** → **(a) で決まり**（S4。利用者の指示「scroll で巻き戻したら溜めたストリームを吐き出す」が溜めて持つ事を前提にしている為。master-cap の決め）
+   - center の session の状態の dir に保存（本人だけが読める 0600、session ごと上限 32 MiB、session を消すと消える）。center を再起動しても、後から開いた client でも巻き戻せる。形は 3.4.5。
+   - 関わる今の決めの直し方（実装の単位 B5 の commit で一緒に直す）:
+     - `packages/center/src/agents/claude/transcript.ts` の頭の注記「会話の本文は保存・配布・log に出さない」: この file は transcript の一致を見るだけで、stream の session では使わなくなる（2.2）。注記を「この file は本文を保存・配布・log に出さない。会話の本文の保存と配布は `conversation/event-log.ts`（0600、session の削除で消す）と `conversation-hub.ts` だけが行い、log には出さない」に替える。D2 で file ごと消す時に注記も消える。
+     - `docs/design/external-memory.md` の「書き込み（bantou → memory）」の 2（利用者の発言は hook の payload、応答の本文は `Stop` の `last_assistant_message`、transcript は読まない、pty の text は素材にしない）: 「stream の session では event-log の `user_message` と `turn_end` の直前の `assistant_block` を素材にできる。どちらを元にするかは外部記憶への渡しを event-log から行うかの決め（下）の後で直す。それまで hooks の元のまま」の注記を足す。本文を center の disk に置く事（0600、session の削除で消す）を「何を決めたか」に 1 行足す。
+   - 外部記憶に event-log から渡すかは別に後で決める（それまで hooks のまま。計画 B16）。
 3. **remote control（claude.ai / アプリからの操作）**
    - 推奨 (a) 切り替えの前に実機で確かめ、動けば session の画面に「claude.ai で開く」の切り替えを置く（既定は今と同じに合わせる）。
    - (b) やめる: claude.ai / アプリから bantou の session は操作できなくなる（bantou の web が代わり）。
