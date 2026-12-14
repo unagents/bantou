@@ -81,15 +81,21 @@ test.describe("conversation session (UI6)", () => {
     ]);
   });
 
-  test("a terminal session still opens as the terminal; switching away closes the conversation", async ({ page }) => {
+  test("a terminal-view session (an old center) shows the notice, not a terminal; switching away closes the conversation", async ({ page }) => {
     await page.goto("/");
     await putConversationSession(page);
     await pickSession(page, CONV);
     await expect(sessionMain(page, CONV).getByTestId("conversation-session")).toBeVisible();
     await expect.poll(() => withMock(page, (m) => m.subscribed("Conversation"))).toBe(true);
+    await withMock(page, (m) => {
+      const c = m.centerSessions.find((x) => x.name === "careery");
+      if (c) c.view = "terminal";
+      m.centerSessionsChanged("updated", "careery");
+    });
     await pickSession(page, "careery");
     const main = sessionMain(page, "careery");
-    await expect(main.getByTestId("terminal-pane")).toBeVisible();
+    await expect(main.getByTestId("terminal-view-notice")).toBeVisible();
+    await expect(main.getByTestId("terminal-pane")).toHaveCount(0);
     await expect(main.getByTestId("conversation-session")).toHaveCount(0);
     await expect.poll(() => withMock(page, (m) => m.subscribed("Conversation"))).toBe(false);
   });

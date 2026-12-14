@@ -269,7 +269,6 @@ export class MockBantou {
   /** Session documents the mock was sent (operation name, and whether it asked for `inputLocked`), validation failures included. */
   sessionDocs: { op: string; withLock: boolean }[] = [];
   /** Inputs the mock center refused because the session's input is held. */
-  refusedInputs: string[] = [];
   /** The center has no approval ledger (a version before it): the documents fail GraphQL validation. */
   approvalsUnsupported = false;
   /** UI8: the center has no `protocolFeatures` (a version before C3): the document fails GraphQL validation. */
@@ -281,11 +280,8 @@ export class MockBantou {
   /** Ids whose next revoke loses to another client (it revoked first): the press answers an error and the ledger says `revoked`. */
   private revokeRace = new Set<string>();
   lanBlockedByRelaunch = false;
-  /** Terminal: `session_output_start` / `session_output_stop` calls, keystrokes (base64) and size changes sent. */
-  outputStarts: { session: string; after: number | null }[] = [];
-  outputStops: string[] = [];
+  /** What `attach` typed into a pty (the conversation path types nothing). */
   inputs: { session: string; data: string }[] = [];
-  resizes: { session: string; cols: number; rows: number }[] = [];
   /** Attachments: every `session_attach_*` call, what the pick dialog returns, and the paths "saved" so far. */
   attachCalls: { cmd: string; session: string; paths?: string[]; bytes?: number }[] = [];
   pickFiles: string[] = [];
@@ -379,15 +375,6 @@ export class MockBantou {
     if (notify) this.centerSessionsChanged("changed", name);
   }
 
-  /** The center's refusal of an input while the session's input is held (terminal auto-replies pass). */
-  private checkInputLock(session: string, dataB64: string) {
-    if (this.centerSessions.find((e) => e.name === session)?.inputLocked !== true) return;
-    const data = atob(dataB64);
-    if (/^(\x1b\[\?[0-9;]*c)+$/.test(data)) return;
-    this.refusedInputs.push(data);
-    throw new Error("center が指示を送っています。エージェントが動き始めると入力できます");
-  }
-
   /** The center read an auth change from the session's pty: set it and report it like `GET /events` does. */
   centerAuth(name: string, auth: string, loginError: string | null = null) {
     const s = this.centerSessions.find((e) => e.name === name);
@@ -404,29 +391,6 @@ export class MockBantou {
   /** Files released over the window (Tauri drag-drop event; position in physical pixels). */
   fileDrop(paths: string[], x: number, y: number) {
     this.emitter("tauri://drag-drop", { paths, position: { x, y } });
-  }
-
-  sessionOutput(session: string, id: number, text: string) {
-    const bytes = new TextEncoder().encode(text);
-    let bin = "";
-    for (const b of bytes) bin += String.fromCharCode(b);
-    this.emitter("session-output", { session, id, data: btoa(bin), reset: false });
-    this.feedSubs("TerminalOutput", { terminalOutput: { type: "output", id, data: btoa(bin), status: null } }, session);
-  }
-
-  /** The center sent `reset` (the held position is too old): the view clears and repaints from what follows. */
-  sessionReset(session: string) {
-    this.emitter("session-output", { session, id: 0, data: "", reset: true });
-    this.feedSubs("TerminalOutput", { terminalOutput: { type: "reset", id: null, data: null, status: null } }, session);
-  }
-
-  /** Connection state of the output stream. */
-  sessionOutputStatus(session: string, state: "connected" | "retrying" | "rejected", message: string | null = null) {
-    this.emitter("session-output-status", { session, state, message });
-    // The GraphQL stream: a `status` event is shown as "retrying"; "connected" is what a reopened stream reports, so end it (the
-    // client reconnects after its first back-off and reports it). "rejected" has no mid-stream form and is not mocked.
-    if (state === "retrying") this.feedSubs("TerminalOutput", { terminalOutput: { type: "status", id: null, data: null, status: "end" } }, session);
-    else if (state === "connected") this.feedSubs("TerminalOutput", undefined, session, true);
   }
 
   /** A cap put a question (`approval_request`): the entry is `asked` and `approvalsChanged` reports it. */
@@ -994,13 +958,6 @@ export class MockBantou {
         await this.centerTool("rc_start", { project: name, resume: true });
         return { restartSession: true };
       }
-      case "TerminalInput":
-        this.checkInputLock(v.session as string, v.dataB64 as string);
-        await this.invoke("session_input", { session: v.session, dataB64: v.dataB64 });
-        return { terminalInput: true };
-      case "TerminalResize":
-        await this.invoke("session_resize", { session: v.session, cols: v.cols, rows: v.rows });
-        return { terminalResize: true };
       case "AttachToSession": {
         // The clipboard image: saved on the center, answers its path; the ui then types it (`terminalInput`), so nothing is typed here.
         const session = v.session as string;
@@ -1133,15 +1090,6 @@ export class MockBantou {
         else delete this.centerSettings[name];
         return structuredClone(next);
       }
-      case "session_output_start":
-        this.outputStarts.push({ session: args.session as string, after: (args.after as number | null) ?? null });
-        return null;
-      case "session_output_stop":
-        this.outputStops.push(args.session as string);
-        return null;
-      case "session_input":
-        this.inputs.push({ session: args.session as string, data: args.dataB64 as string });
-        return null;
       case "session_attach_bytes": {
         const bytes = raw as Uint8Array;
         const session = options?.headers?.["x-bantou-session"] ?? "";
@@ -1162,9 +1110,6 @@ export class MockBantou {
         this.attachCalls.push({ cmd, session, paths });
         return paths.length > 0 ? this.attach(session, this.fileItems(paths), args.conversation === true) : { saved: [], errors: [] };
       }
-      case "session_resize":
-        this.resizes.push({ session: args.session as string, cols: args.cols as number, rows: args.rows as number });
-        return null;
       case "center_get_settings":
         return { ...structuredClone(this.center), bind: this.center.bind || defaultIp(this.localIps) };
       case "center_set_settings":
@@ -1258,7 +1203,6 @@ export class MockBantou {
               send({ kind: "end" });
             };
             this.graphqlSubs.set(id, { op, session: vars.session as string | undefined, send: emit, end });
-            if (op === "TerminalOutput") this.invoke("session_output_start", { session: vars.session, after: vars.after ?? null });
             send({ kind: "head", status: 200, contentType: "text/event-stream" });
             return;
           }
@@ -1297,11 +1241,7 @@ export class MockBantou {
       case "center_graphql_cancel": {
         const id = (args as { id: number }).id;
         this.graphqlLive.delete(id);
-        const sub = this.graphqlSubs.get(id);
-        if (sub) {
-          this.graphqlSubs.delete(id);
-          if (sub.op === "TerminalOutput") this.invoke("session_output_stop", { session: sub.session });
-        }
+        this.graphqlSubs.delete(id);
         return null;
       }
       case "center_call": {
