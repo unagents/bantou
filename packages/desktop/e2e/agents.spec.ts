@@ -147,9 +147,9 @@ test.describe("agents: list and terminal (5.2)", () => {
     await expect(sideRow(page, "cx-a").getByTestId("agent-mark")).toHaveAttribute("aria-label", /^エージェント: Codex/);
     await expect(sideRow(page, "careery").getByTestId("agent-mark")).toHaveCount(0);
     await pickSession(page, "cx-a");
-    await expect(page.getByTestId("right-col").getByTestId("agent-mark")).toHaveText("Codex");
+    await expect(page.getByTestId("session-bar").getByTestId("session-model-agent")).toHaveText("Codex");
     await pickSession(page, "careery");
-    await expect(page.getByTestId("right-col").getByTestId("agent-mark")).toHaveCount(0);
+    await expect(page.getByTestId("session-bar").getByTestId("session-model-mark")).toHaveAttribute("data-agent", "claude");
     await page.screenshot({ path: resolve(SHOT_DIR, "agent-list.png"), fullPage: true });
   });
 
@@ -176,15 +176,15 @@ test.describe("agents: a session this center cannot run (5.2 / 3)", () => {
     await row.click();
     await expect(page.getByTestId("session-unusable")).toBeVisible();
     await expect(page.getByTestId("session-unusable-reason")).toHaveText(NOT_INSTALLED);
-    await expect(page.getByTestId("session-main")).toHaveCount(0);
+    await expect(page.getByTestId("conversation-session")).toHaveCount(0);
     // not woken, and the sleep button cannot be pressed (its title is the reason)
     expect(await wakes()).toBe(0);
     const sleep = page.getByTestId("session-sleep").and(page.locator('[data-name="cx-x"]'));
     await expect(sleep).toBeDisabled();
     await expect(sleep).toHaveAttribute("title", new RegExp(NOT_INSTALLED));
-    // a claude session still opens a terminal
+    // a claude session still opens a conversation
     await pickSession(page, "careery");
-    await expect(page.getByTestId("session-main")).toBeVisible();
+    await expect(page.getByTestId("conversation-session")).toBeVisible();
     await expect(page.getByTestId("session-unusable")).toHaveCount(0);
   });
 });
