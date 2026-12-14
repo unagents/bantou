@@ -80,6 +80,19 @@ test("refusal: the named-agent operations pass from the web (same as the desktop
   assert.equal(graphqlRefusal(body("query { namedAgents { id name } }")), undefined);
 });
 
+test("refusal: the named-agent login operations pass from the web (same as the desktop)", () => {
+  for (const f of [
+    'startAgentLogin(agentId: "a-1") { attemptId state }',
+    'submitAgentLoginCode(attemptId: "x", code: "abc") { state }',
+    'cancelAgentLogin(attemptId: "x") { state }',
+    'checkAgentLogin(agentId: "a-1") { id login }',
+  ]) {
+    assert.equal(graphqlRefusal(body(`mutation { ${f} }`)), undefined, f);
+  }
+  assert.equal(graphqlRefusal(body("mutation M($i: String!, $c: String!) { submitAgentLoginCode(attemptId: $i, code: $c) { state } }", { i: "x", c: "abc" })), undefined);
+  assert.equal(graphqlRefusal(body('query { agentLoginAttempt(attemptId: "x") { state loginUrl } }')), undefined);
+});
+
 test("refusal: deleteSessionRequest (a request of the changes list) passes, by name or variable, while a session deletion stays refused", () => {
   assert.equal(graphqlRefusal(body('mutation { deleteSessionRequest(session: "s", id: "r") { id title change } }')), undefined);
   assert.equal(graphqlRefusal(body("mutation M($s: String!, $i: String!) { deleteSessionRequest(session: $s, id: $i) { id } }", { s: "s", i: "r" })), undefined);

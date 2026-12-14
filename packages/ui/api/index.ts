@@ -26,6 +26,9 @@ export {
   centerStatus,
 } from "./center";
 export { GraphqlError } from "./graphql";
+// a named agent's login (not used by any screen yet)
+export { agentLoginStart, agentLoginAttemptGet, agentLoginSubmitCode, agentLoginCancel, agentLoginCheck } from "./center";
+export type { AgentLoginAttempt, AgentLoginAttemptState } from "./center";
 export {
   createSession,
   createSessionWithAgentId,

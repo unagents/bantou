@@ -1,6 +1,6 @@
 import { getPlatform, getTransport } from "~/tauri";
 import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, M_CHECK_AGENT_EXECUTABLE, toRc, toServer } from "./graphql-docs";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, M_CHECK_AGENT_EXECUTABLE, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
 import { M_SET_SESSION_MODEL_INTERRUPT } from "./graphql-docs";
 import { M_SET_SESSION_AGENT } from "./graphql-docs";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
@@ -222,6 +222,33 @@ export async function namedAgentDelete(id: string): Promise<boolean> {
 /** Check an executable before saving (version or the reason). */
 export async function agentExecutableCheck(kind: NamedAgentKind, path: string): Promise<AgentExecutableCheck> {
   return (await graphql.request<{ checkAgentExecutable: AgentExecutableCheck }>(M_CHECK_AGENT_EXECUTABLE, { kind, path })).checkAgentExecutable;
+}
+
+// -- a named agent's login (not used by any screen yet) --
+export type AgentLoginAttemptState = "STARTING" | "WAITING_CODE" | "WAITING_DEVICE" | "VERIFYING" | "SUCCEEDED" | "FAILED" | "CANCELLED" | "TIMEOUT";
+export type AgentLoginAttempt = {
+  attemptId: string; agentId: string; kind: string; state: AgentLoginAttemptState;
+  loginUrl: string | null; deviceCode: string | null; reason: string | null; startedAt: number; expiresAt: number;
+};
+/** Start a named agent's login (the center refuses a default agent, the 10 s interval, the concurrency limit). */
+export async function agentLoginStart(agentId: string): Promise<AgentLoginAttempt> {
+  return (await graphql.request<{ startAgentLogin: AgentLoginAttempt }>(M_START_AGENT_LOGIN, { agentId })).startAgentLogin;
+}
+/** Poll an attempt; null when it is gone or expired. */
+export async function agentLoginAttemptGet(attemptId: string): Promise<AgentLoginAttempt | null> {
+  return (await graphql.request<{ agentLoginAttempt: AgentLoginAttempt | null }>(Q_AGENT_LOGIN_ATTEMPT, { attemptId })).agentLoginAttempt;
+}
+/** Send the code of a claude login. */
+export async function agentLoginSubmitCode(attemptId: string, code: string): Promise<AgentLoginAttempt> {
+  return (await graphql.request<{ submitAgentLoginCode: AgentLoginAttempt }>(M_SUBMIT_AGENT_LOGIN_CODE, { attemptId, code })).submitAgentLoginCode;
+}
+/** Cancel an attempt. */
+export async function agentLoginCancel(attemptId: string): Promise<AgentLoginAttempt> {
+  return (await graphql.request<{ cancelAgentLogin: AgentLoginAttempt }>(M_CANCEL_AGENT_LOGIN, { attemptId })).cancelAgentLogin;
+}
+/** Check the login again; returns the agent with the new login value. */
+export async function agentLoginCheck(agentId: string): Promise<NamedAgent> {
+  return (await graphql.request<{ checkAgentLogin: NamedAgent }>(M_CHECK_AGENT_LOGIN, { agentId })).checkAgentLogin;
 }
 
 /** The answer of setSessionAgent (the session after the switch). */

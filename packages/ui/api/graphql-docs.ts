@@ -152,6 +152,13 @@ export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { d
 /** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
 export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;
 export const M_CHECK_AGENT_EXECUTABLE = `mutation CheckAgentExecutable($kind: String!, $path: String!) { checkAgentExecutable(kind: $kind, path: $path) { ok kind resolvedPath version reason warning } }`;
+/** A named agent's login (docs/design/named-agents.md, credential). Kept apart: an older center rejects these documents. Not used by any screen yet. */
+const AGENT_LOGIN_ATTEMPT_FIELDS = "attemptId agentId kind state loginUrl deviceCode reason startedAt expiresAt";
+export const Q_AGENT_LOGIN_ATTEMPT = `query AgentLoginAttempt($attemptId: String!) { agentLoginAttempt(attemptId: $attemptId) { ${AGENT_LOGIN_ATTEMPT_FIELDS} } }`;
+export const M_START_AGENT_LOGIN = `mutation StartAgentLogin($agentId: String!) { startAgentLogin(agentId: $agentId) { ${AGENT_LOGIN_ATTEMPT_FIELDS} } }`;
+export const M_SUBMIT_AGENT_LOGIN_CODE = `mutation SubmitAgentLoginCode($attemptId: String!, $code: String!) { submitAgentLoginCode(attemptId: $attemptId, code: $code) { ${AGENT_LOGIN_ATTEMPT_FIELDS} } }`;
+export const M_CANCEL_AGENT_LOGIN = `mutation CancelAgentLogin($attemptId: String!) { cancelAgentLogin(attemptId: $attemptId) { ${AGENT_LOGIN_ATTEMPT_FIELDS} } }`;
+export const M_CHECK_AGENT_LOGIN = `mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { ${NAMED_AGENT_FIELDS} } }`;
 // -- request detail (kept apart from every list query: an older center rejects these documents, and that must not touch the others) --
 /** Same as `Q_SESSION_CHANGES` with `requirementId` (the id of each row's request): a center older than it rejects the field, and `fetchSessionChanges` asks again with `Q_SESSION_CHANGES`. */
 export const Q_SESSION_CHANGES_WITH_ID = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status requirementId } }";

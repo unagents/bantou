@@ -644,3 +644,115 @@ test("deleteSessionRequest: a session the center does not have is NOT_FOUND and 
     await t.close();
   }
 });
+
+// ---- 名前つきの agent の login（偽の実行 file。本物の claude / codex は使わない）----
+
+const FAKE_LOGIN_CLAUDE = `#!/usr/bin/env node
+const fs = require("fs"); const path = require("path");
+const mark = path.join(process.env.CLAUDE_CONFIG_DIR, "logged-in");
+const a = process.argv.slice(2).join(" ");
+if (a === "auth status --json") { const ok = fs.existsSync(mark); process.stdout.write(JSON.stringify({ loggedIn: ok })); process.exit(ok ? 0 : 1); }
+if (a === "auth login --claudeai") {
+  process.stdout.write("visit:\\nhttps://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz\\nPaste code here if prompted > ");
+  let buf = ""; process.stdin.on("data", (d) => { buf += d; if (buf.includes("\\n")) { if (buf.trim() === "secret-ok-code") { fs.writeFileSync(mark, "1"); process.exit(0); } else { process.exit(1); } } });
+  setInterval(() => {}, 1000); return;
+}
+process.exit(2);
+`;
+
+async function bootAgentLogin() {
+  const { mkdir, writeFile, chmod } = await import("node:fs/promises");
+  const { resolve } = await import("node:path");
+  const { createNamedAgentStore } = await import("../src/named-agents.js");
+  const { createAgentLoginManager } = await import("../src/agent-login.js");
+  const base = resolve(import.meta.dirname ?? ".", "..", ".test-tmp");
+  await mkdir(base, { recursive: true });
+  const dir = await mkdtemp(join(base, "gql-agent-login-"));
+  const bin = join(dir, "fake");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "package.json"), '{"type":"commonjs"}');
+  const cl = join(bin, "claude");
+  await writeFile(cl, FAKE_LOGIN_CLAUDE);
+  await chmod(cl, 0o755);
+  let i = 0;
+  const store = createNamedAgentStore({ dir: join(dir, "center"), check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
+  const a = await store.create({ name: "c1", kind: "claude", path: cl });
+  const mgr = createAgentLoginManager({ store, dir: join(dir, "center"), timings: { killStepMs: 300 } });
+  const logs: string[] = [];
+  const t = await boot({ namedAgents: store, namedAgentSessions: () => [], agentLogin: mgr, log: (s: string) => logs.push(s) });
+  return {
+    ...t, id: a.id, logs, mgr,
+    close: async () => { await mgr.shutdown(); await t.close(); await rm(dir, { recursive: true, force: true }); },
+  };
+}
+
+const ATTEMPT = "attemptId agentId kind state loginUrl deviceCode reason startedAt expiresAt";
+
+test("agent login: start → attempt を poll → code → SUCCEEDED。一覧の login は UNKNOWN → IN_PROGRESS → OK", async () => {
+  const t = await bootAgentLogin();
+  try {
+    const l0 = await t.call(`{ namedAgents { id login } }`);
+    assert.equal(l0.data!.namedAgents.find((x: { id: string }) => x.id === t.id).login, "UNKNOWN");
+    assert.equal(l0.data!.namedAgents.find((x: { id: string }) => x.id === "claude").login, "UNKNOWN");
+    const s = await t.call(`mutation($id: String!){ startAgentLogin(agentId: $id){ ${ATTEMPT} } }`, { id: t.id });
+    assert.equal(s.errors, undefined);
+    const at = s.data!.startAgentLogin;
+    assert.equal(at.kind, "claude");
+    let v: Record<string, unknown> | null = null;
+    for (let n = 0; n < 250; n++) {
+      v = (await t.call(`query($a: String!){ agentLoginAttempt(attemptId: $a){ ${ATTEMPT} } }`, { a: at.attemptId })).data!.agentLoginAttempt;
+      if (v?.state === "WAITING_CODE") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(v?.state, "WAITING_CODE");
+    assert.match(String(v?.loginUrl), /^https:\/\/claude\.ai\/oauth\/authorize/);
+    const l1 = await t.call(`{ namedAgents { id login } }`);
+    assert.equal(l1.data!.namedAgents.find((x: { id: string }) => x.id === t.id).login, "IN_PROGRESS");
+    const c = await t.call(`mutation($a: String!, $c: String!){ submitAgentLoginCode(attemptId: $a, code: $c){ state } }`, { a: at.attemptId, c: "secret-ok-code" });
+    assert.equal(c.errors, undefined);
+    for (let n = 0; n < 250; n++) {
+      v = (await t.call(`query($a: String!){ agentLoginAttempt(attemptId: $a){ ${ATTEMPT} } }`, { a: at.attemptId })).data!.agentLoginAttempt;
+      if (v?.state === "SUCCEEDED") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.equal(v?.state, "SUCCEEDED");
+    assert.equal(v?.loginUrl, null);
+    const l2 = await t.call(`{ namedAgents { id login } }`);
+    assert.equal(l2.data!.namedAgents.find((x: { id: string }) => x.id === t.id).login, "OK");
+    const ck = await t.call(`mutation($id: String!){ checkAgentLogin(agentId: $id){ id login } }`, { id: t.id });
+    assert.deepEqual(ck.data!.checkAgentLogin, { id: t.id, login: "OK" });
+    assert.equal((await t.call(`{ agentLoginAttempt(attemptId: "nope"){ state } }`)).data!.agentLoginAttempt, null);
+    // log に URL・code が出ない
+    assert.equal(t.logs.some((s) => s.includes("secret-ok-code") || s.includes("oauth/authorize")), false);
+  } finally {
+    await t.close();
+  }
+});
+
+test("agent login: 断る時は OPERATION_FAILED と理由（既定の agent・無い agent・10 秒の間隔・形の違う code）。code は error に出ない", async () => {
+  const t = await bootAgentLogin();
+  try {
+    const def = await t.call(`mutation{ startAgentLogin(agentId: "claude"){ state } }`);
+    assert.equal(def.errors?.[0]?.extensions.code, "OPERATION_FAILED");
+    assert.match(def.errors![0].message, /既定の agent/);
+    const none = await t.call(`mutation{ startAgentLogin(agentId: "a-none"){ state } }`);
+    assert.equal(none.errors?.[0]?.extensions.code, "OPERATION_FAILED");
+    assert.match(none.errors![0].message, /見つからない/);
+    const s = await t.call(`mutation($id: String!){ startAgentLogin(agentId: $id){ attemptId } }`, { id: t.id });
+    const id = s.data!.startAgentLogin.attemptId as string;
+    const bad = await t.call(`mutation($a: String!, $c: String!){ submitAgentLoginCode(attemptId: $a, code: $c){ state } }`, { a: id, c: "bad code! secret" });
+    assert.equal(bad.errors?.[0]?.extensions.code, "OPERATION_FAILED");
+    assert.doesNotMatch(bad.errors![0].message, /secret/);
+    const cx = await t.call(`mutation($a: String!){ cancelAgentLogin(attemptId: $a){ state reason loginUrl } }`, { a: id });
+    assert.equal(cx.data!.cancelAgentLogin.state, "CANCELLED");
+    assert.equal(cx.data!.cancelAgentLogin.loginUrl, null);
+    const again = await t.call(`mutation($id: String!){ startAgentLogin(agentId: $id){ state } }`, { id: t.id });
+    assert.equal(again.errors?.[0]?.extensions.code, "OPERATION_FAILED");
+    assert.match(again.errors![0].message, /少し待って/);
+    const chkDef = await t.call(`mutation{ checkAgentLogin(agentId: "claude"){ login } }`);
+    assert.equal(chkDef.errors?.[0]?.extensions.code, "OPERATION_FAILED");
+    assert.equal(t.logs.some((x) => x.includes("secret")), false);
+  } finally {
+    await t.close();
+  }
+});

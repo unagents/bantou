@@ -33,6 +33,11 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "updateNamedAgent",
   "deleteNamedAgent",
   "checkAgentExecutable",
+  // a named agent's login (the same as the desktop); the center refuses a default agent and checks the code itself
+  "startAgentLogin",
+  "submitAgentLoginCode",
+  "cancelAgentLogin",
+  "checkAgentLogin",
   // switching a session's agent (the same screen as the desktop); the center applies the same safety check
   "setSessionAgent",
   // the request detail of the changes list: deleting one request (and its change) from OpenSpec MCP (not a session deletion)
