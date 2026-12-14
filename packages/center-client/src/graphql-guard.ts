@@ -42,6 +42,9 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "setSessionAgent",
   // the request detail of the changes list: deleting one request (and its change) from OpenSpec MCP (not a session deletion)
   "deleteSessionRequest",
+  // the conversation view (design conversation-view.md 3.2, C1): a message and stopping the turn, the same as the desktop
+  "sendMessage",
+  "interrupt",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 

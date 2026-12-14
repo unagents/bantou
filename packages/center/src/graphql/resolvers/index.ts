@@ -3,6 +3,7 @@ import { enumValues } from "./enums.js";
 import { mutationResolvers } from "./mutation.js";
 import { queryResolvers } from "./query.js";
 import { subscriptionResolvers } from "./subscription.js";
+import { conversationMutationResolvers, conversationQueryResolvers, conversationSubscriptionResolvers } from "./conversation.js";
 
 /** 任意の JSON 値をそのまま通す scalar。 */
 const JSONScalar = new GraphQLScalarType({
@@ -33,7 +34,7 @@ const JSONScalar = new GraphQLScalarType({
 export const resolvers = {
   JSON: JSONScalar,
   ...enumValues,
-  Query: queryResolvers,
-  Mutation: mutationResolvers,
-  Subscription: subscriptionResolvers,
+  Query: { ...queryResolvers, ...conversationQueryResolvers },
+  Mutation: { ...mutationResolvers, ...conversationMutationResolvers },
+  Subscription: { ...subscriptionResolvers, ...conversationSubscriptionResolvers },
 };
