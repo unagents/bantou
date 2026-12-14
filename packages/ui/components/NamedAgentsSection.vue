@@ -6,6 +6,11 @@ import { agentKindLabel, agentPathLabel, loginLabel } from "../composables/named
 
 /** Named agents (the center's `namedAgents`): list, add, change and remove. Read again after every operation (no subscription). */
 const props = defineProps<{ active: boolean }>();
+/**
+ * W77 (L-b): `left`: the section goes away (a tab switch) with these attempts still starting or waiting for a code; the
+ * settings dialog cancels them if it is closed on purpose. `resumed`: one of them was opened again here.
+ */
+const emit = defineEmits<{ left: [attemptIds: string[]]; resumed: [attemptId: string] }>();
 
 const rows = ref<NamedAgent[]>([]);
 const loading = ref(true);
@@ -46,15 +51,31 @@ async function probeLogin() {
 const loginId = ref<string | null>(null);
 const loginNote = ref<{ id: string; text: string; error: boolean } | null>(null);
 /** The open row panel (W74 M1): closing it on purpose cancels a login still waiting for a code. */
-const rowPanel = ref<{ cancelPending: () => void } | null>(null);
+type Panel = { cancelPending: () => void; pendingId: () => string | null };
+const rowPanel = ref<Panel | null>(null);
 function setRowPanel(el: unknown) {
-  rowPanel.value = (el as { cancelPending: () => void } | null) ?? null;
+  rowPanel.value = (el as Panel | null) ?? null;
 }
 /** The panel under the add form (after 保存してログイン). */
-const addedPanel = ref<{ cancelPending: () => void } | null>(null);
+const addedPanel = ref<Panel | null>(null);
 function setAddedPanel(el: unknown) {
-  addedPanel.value = (el as { cancelPending: () => void } | null) ?? null;
+  addedPanel.value = (el as Panel | null) ?? null;
 }
+/**
+ * W77 (M-A): a panel starts a login by itself only right after the user's action (「ログイン」「ログインし直す」「続きを開く」
+ * 「保存してログイン」); used once when the panel mounts. A panel made again (the list read again) only reads the attempt
+ * this section started for that agent.
+ */
+const loginAuto = ref(false);
+const attempts = reactive<Record<string, string>>({});
+function onStarted(id: string, attemptId: string) {
+  attempts[id] = attemptId;
+  emit("resumed", attemptId);
+}
+onBeforeUnmount(() => {
+  const ids = [rowPanel.value?.pendingId(), addedPanel.value?.pendingId()].filter((x): x is string => !!x);
+  if (ids.length) emit("left", ids);
+});
 /** W75: the settings dialog was closed on purpose (× / Esc): cancel a login still starting or waiting for a code. */
 function cancelPending() {
   rowPanel.value?.cancelPending();
@@ -64,7 +85,19 @@ defineExpose({ cancelPending });
 function openLogin(a: { id: string }) {
   loginNote.value = null;
   if (loginId.value === a.id) rowPanel.value?.cancelPending();
+  else {
+    delete attempts[a.id];
+    loginAuto.value = true;
+  }
   loginId.value = loginId.value === a.id ? null : a.id;
+}
+/**
+ * W77 (L-a): 「ログイン中（続きを開く）」 reads the list again first. Still IN_PROGRESS: open it (start hands back the
+ * running attempt). Not any more (the list was old): only the list shows the new state; no new login starts.
+ */
+async function resumeLogin(a: { id: string }) {
+  await load(true);
+  if (rows.value.find((r) => r.id === a.id)?.login === "IN_PROGRESS" && loginId.value !== a.id) openLogin(a);
 }
 function onLoginDone(ok: boolean) {
   if (ok) void load(true);
@@ -129,7 +162,11 @@ async function create(login = false) {
     newName.value = "";
     newPath.value = "";
     adding.value = false;
-    if (login) addedLogin.value = created;
+    if (login) {
+      delete attempts[created.id];
+      loginAuto.value = true;
+      addedLogin.value = created;
+    }
     await load(true);
   } catch (e) {
     addError.value = messageOf(e);
@@ -292,6 +329,10 @@ const menuOf = (a: NamedAgent) => [
       :key="`added-${addedLogin.id}`"
       :agent-id="addedLogin.id"
       :agent-name="addedLogin.name"
+      :auto-start="loginAuto"
+      :attempt-id="attempts[addedLogin.id] ?? null"
+      @vue:mounted="loginAuto = false"
+      @started="(id: string) => onStarted(addedLogin!.id, id)"
       @done="onLoginDone"
       @close="addedLogin = null"
     />
@@ -351,13 +392,25 @@ const menuOf = (a: NamedAgent) => [
             <!-- L4: a named agent not logged in yet gets the login button on the card itself (not only in the menu) -->
             <UButton v-if="!a.isDefault && loginSupported && (a.login === 'NONE' || a.login === 'UNKNOWN') && loginId !== a.id" size="xs" variant="soft" icon="i-lucide-log-in" label="ログイン" data-testid="named-agent-row-login-button" @click="openLogin(a)" />
             <!-- W74 (M1): a login going on (another panel, or this one before a tab switch) is opened again: start hands back the running attempt (same URL) -->
-            <UButton v-if="!a.isDefault && loginSupported && a.login === 'IN_PROGRESS' && loginId !== a.id" size="xs" variant="soft" icon="i-lucide-log-in" label="ログイン中（続きを開く）" data-testid="named-agent-row-login-resume" @click="openLogin(a)" />
+            <UButton v-if="!a.isDefault && loginSupported && a.login === 'IN_PROGRESS' && loginId !== a.id" size="xs" variant="soft" icon="i-lucide-log-in" label="ログイン中（続きを開く）" data-testid="named-agent-row-login-resume" @click="resumeLogin(a)" />
             <UDropdownMenu v-if="!a.isDefault" :items="menuOf(a)">
               <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />
             </UDropdownMenu>
           </div>
           <p v-if="loginNote?.id === a.id" class="w-full text-xs" :class="loginNote.error ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="named-agent-login-note">{{ loginNote.text }}</p>
-          <AgentLoginPanel v-if="loginId === a.id" :ref="setRowPanel" :key="`row-${a.id}`" :agent-id="a.id" :agent-name="a.name" @done="onLoginDone" @close="loginId = null" />
+          <AgentLoginPanel
+            v-if="loginId === a.id"
+            :ref="setRowPanel"
+            :key="`row-${a.id}`"
+            :agent-id="a.id"
+            :agent-name="a.name"
+            :auto-start="loginAuto"
+            :attempt-id="attempts[a.id] ?? null"
+            @vue:mounted="loginAuto = false"
+            @started="(id: string) => onStarted(a.id, id)"
+            @done="onLoginDone"
+            @close="loginId = null"
+          />
         </template>
       </li>
     </ul>

@@ -14,8 +14,21 @@ const props = defineProps<{ session: string; auth: CenterAuthState | null; login
 const emit = defineEmits<{ done: [name: string] }>();
 const open = defineModel<boolean>("open", { required: true });
 
-const row = computed(() => props.rows.find((r) => r.name === props.session));
+const liveRow = computed(() => props.rows.find((r) => r.name === props.session));
+/**
+ * W77 (M-A): the session's row as it was when the dialog opened. The session may leave the list for a moment (restarting,
+ * renamed, the list read again); the dialog and its login stay as they are, not made again.
+ */
+const kept = ref<Row | undefined>(liveRow.value);
+watch(liveRow, (r) => {
+  if (r) kept.value = r;
+});
+const row = computed(() => kept.value);
 const agentName = computed(() => namedAgentOf(row.value as never));
+/** W77 (M-A): the dialog opened by the user starts one login; a panel made again only reads that attempt again. */
+const attemptId = ref<string | null>(null);
+/** The one automatic start of this opening is used once the panel is mounted (a failed start is not tried again by itself). */
+const autoUsed = ref(false);
 /** null: not known yet; true: the agent's login; false: the session's re-login (a default agent or an older center). */
 const useAgent = ref<boolean | null>(null);
 onMounted(async () => {
@@ -84,7 +97,17 @@ async function retryRestart() {
     <template #body>
       <div class="flex flex-col gap-3" data-testid="agent-relogin-dialog">
         <p class="text-sm" data-testid="agent-relogin-note">この agent を使う session は、ログインの後に起こし直される</p>
-        <AgentLoginPanel ref="panel" :agent-id="row!.agentId!" :agent-name="agentName!" @done="onDone" @close="open = false" />
+        <AgentLoginPanel
+          ref="panel"
+          :agent-id="row!.agentId!"
+          :agent-name="agentName!"
+          :auto-start="!autoUsed"
+          :attempt-id="attemptId"
+          @vue:mounted="autoUsed = true"
+          @started="(id) => (attemptId = id)"
+          @done="onDone"
+          @close="open = false"
+        />
         <ul v-if="restartErrors.length" class="text-cork-danger-text text-sm" data-testid="agent-relogin-restart-errors">
           <li v-for="e in restartErrors" :key="e.name">{{ e.name }} を起こし直せなかった: {{ e.reason }}</li>
         </ul>

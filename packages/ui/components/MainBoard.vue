@@ -64,6 +64,16 @@ const confirmSleep = (): void => {
   a?.proceed();
 };
 const changes = useSessionChanges(() => selectedGroup.value?.name);
+/**
+ * W77 (M-A): the session the re-login dialog was opened for. The dialog stays (not made again) while that session leaves
+ * the list for a moment; only the user's 『要再ログイン』 opens it.
+ */
+const loginFor = ref<string | null>(null);
+watch(loginOpen, (v) => {
+  if (v && !loginFor.value) loginFor.value = selectedGroup.value?.name ?? null;
+  if (!v) loginFor.value = null;
+});
+const loginRow = computed(() => centerList.value.sessions.find((s) => s.name === loginFor.value));
 // The Changes panel shares the row's horizontal scroll and keeps a fixed width.
 const changesWidth = 240;
 const paneRow = ref<HTMLElement | null>(null);
@@ -361,12 +371,12 @@ defineExpose({ openCenter, openCenterUpdate });
       @updated="onSessionUpdated"
     />
     <AgentReloginDialog
-      v-if="loginOpen && selectedGroup"
+      v-if="loginOpen && loginFor"
       v-model:open="loginOpen"
-      :session="selectedGroup.name"
+      :session="loginFor"
       :rows="centerList.sessions"
-      :auth="selectedGroup.auth"
-      :login-error="selectedGroup.loginError"
+      :auth="loginRow?.auth ?? null"
+      :login-error="loginRow?.loginError ?? null"
       @done="onLoggedIn"
     />
     <SettingsDialog v-if="settingsOpen" v-model:open="settingsOpen" />

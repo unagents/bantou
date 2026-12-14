@@ -3,8 +3,13 @@ import { agentLoginAttemptGet, agentLoginCancel, agentLoginStart, agentLoginSubm
 import { loginFinished, loginStateText, pollInterval, remainingText, shouldPoll } from "../composables/agentLogin";
 
 /** A named agent's login on the screen (L4): start, poll every 1.5 s, the URL and code, cancel, retry. The URL and code never leave the screen. */
-const props = defineProps<{ agentId: string; agentName: string }>();
-const emit = defineEmits<{ done: [ok: boolean]; close: [] }>();
+/**
+ * W77 (M-A): `autoStart` starts a login on mount; only a user's action passes it (the parent clears it once the attempt is
+ * known, see `started`). `attemptId` takes over an attempt this panel's parent started before (the panel made again):
+ * its state is read again, never a new start. With neither, nothing starts until 「やり直す」.
+ */
+const props = withDefaults(defineProps<{ agentId: string; agentName: string; autoStart?: boolean; attemptId?: string | null }>(), { autoStart: false, attemptId: null });
+const emit = defineEmits<{ done: [ok: boolean]; close: []; started: [attemptId: string] }>();
 
 const attempt = ref<AgentLoginAttempt | null>(null);
 const error = ref<string | null>(null);
@@ -73,6 +78,7 @@ async function start() {
     startedAt.value = Date.now();
     now.value = startedAt.value;
     set(next);
+    emit("started", next.attemptId);
   } catch (e) {
     error.value = messageOf(e);
   } finally {
@@ -116,7 +122,12 @@ function cancelPending() {
   const a = attempt.value;
   if (a && (a.state === "STARTING" || a.state === "WAITING_CODE")) void agentLoginCancel(a.attemptId).catch(() => null);
 }
-defineExpose({ cancelPending });
+/** W77 (L-b): the attempt still starting or waiting for a code (the settings dialog cancels it when closed after a tab switch). */
+function pendingId(): string | null {
+  const a = attempt.value;
+  return a && (a.state === "STARTING" || a.state === "WAITING_CODE") ? a.attemptId : null;
+}
+defineExpose({ cancelPending, pendingId });
 async function openUrl() {
   const url = attempt.value?.loginUrl;
   if (!url) return;
@@ -148,8 +159,24 @@ function onVisibility() {
 onMounted(() => {
   clock = setInterval(() => (now.value = Date.now()), 1000);
   document.addEventListener("visibilitychange", onVisibility);
-  void start();
+  if (props.attemptId) void resume(props.attemptId);
+  else if (props.autoStart) void start();
 });
+/** W77 (M-A): the panel made again: read the attempt this parent started; a finished one shows how it ended (no new start). */
+async function resume(id: string) {
+  busy.value = true;
+  try {
+    const a = await agentLoginAttemptGet(id);
+    if (!open) return;
+    if (!a) lost.value = true;
+    else attempt.value = a; // not set(): its end was already told to the parent
+  } catch (e) {
+    if (open) error.value = messageOf(e);
+  } finally {
+    busy.value = false;
+  }
+  schedule();
+}
 onBeforeUnmount(() => {
   open = false;
   // W74 (M1): no cancel here. The panel also goes away without the user asking (the list read again, a tab, the width,

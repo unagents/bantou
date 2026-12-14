@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { getPlatform } from "~/tauri";
 import {
+  agentLoginCancel,
   fetchAgents,
   centerCommonSettingsGet,
   centerConnection,
@@ -198,8 +199,20 @@ watch(open, (v) => (v ? void load() : stopPolling()), { immediate: true });
 // waiting for a code is cancelled (switching tabs is not).
 // Called from the modal's own close (before the content goes away), not from a watcher on `open`.
 const namedAgentsSection = ref<{ cancelPending: () => void } | null>(null);
+/** W77 (L-b): logins left starting or waiting for a code when the agents tab was left; cancelled only on an explicit close. */
+const leftLogins = ref<string[]>([]);
+function onAgentsLeft(ids: string[]) {
+  leftLogins.value = [...new Set([...leftLogins.value, ...ids])];
+}
+function onAgentsResumed(id: string) {
+  leftLogins.value = leftLogins.value.filter((x) => x !== id);
+}
 function onModalOpen(v: boolean) {
-  if (!v) namedAgentsSection.value?.cancelPending();
+  if (!v) {
+    namedAgentsSection.value?.cancelPending();
+    for (const id of leftLogins.value) void agentLoginCancel(id).catch(() => null);
+    leftLogins.value = [];
+  }
   open.value = v;
 }
 onBeforeUnmount(stopPolling);
@@ -818,7 +831,7 @@ const stateBadgeColor = computed(() => (status.value ? (attached.value && status
           </p>
         </section>
         <section v-if="tab === 'agents'" class="flex flex-col gap-2" data-testid="center-agents-section">
-          <NamedAgentsSection ref="namedAgentsSection" :active="open && tab === 'agents'" />
+          <NamedAgentsSection ref="namedAgentsSection" :active="open && tab === 'agents'" @left="onAgentsLeft" @resumed="onAgentsResumed" />
         </section>
         <p v-if="error" class="text-cork-danger-text text-xs" data-testid="settings-error">{{ error }}</p>
         <UButton
