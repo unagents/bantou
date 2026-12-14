@@ -94,10 +94,32 @@ function measure(key: string, el: Element | null) {
   }
 }
 
+// 利用者の操作の印。付いて行く状態は、この印が在る scroll でだけ外れる（プログラム・anchoring・窓の大きさの変化では外れない）。
+let touching = false;
+let lastInput = 0;
+const USER_WINDOW = 500;
+function noteInput() {
+  lastInput = Date.now();
+}
+function onKey(e: KeyboardEvent) {
+  if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) noteInput();
+}
+function onTouchStart() {
+  touching = true;
+  noteInput();
+}
+function onTouchEnd() {
+  touching = false;
+  noteInput(); // 指を離した後の慣性の scroll も利用者の物
+}
+function byUser(): boolean {
+  return touching || Date.now() - lastInput < USER_WINDOW;
+}
+
 async function onScroll() {
   const el = scroller.value;
   if (!el) return;
-  follow.onScroll(Math.max(0, el.scrollTop - bottomAlign.value), viewport.value);
+  follow.onScroll(Math.max(0, el.scrollTop - bottomAlign.value), viewport.value, byUser());
   unseen.value = follow.unseen;
   recalc();
   // 上の端から 1 画面の所で before の頁を取る（重ねて取らない）。足した後の位置は pull → relayout が anchor で保つ。
@@ -152,7 +174,20 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="relative h-full min-h-0" data-testid="conversation-view">
-    <div ref="scroller" class="h-full overflow-y-auto px-4" data-testid="conversation-scroller" @scroll.passive="onScroll">
+    <div
+      ref="scroller"
+      class="h-full overflow-y-auto px-4"
+      style="overflow-anchor: none"
+      data-testid="conversation-scroller"
+      @scroll.passive="onScroll"
+      @wheel.passive="noteInput"
+      @touchstart.passive="onTouchStart"
+      @touchmove.passive="noteInput"
+      @touchend.passive="onTouchEnd"
+      @touchcancel.passive="onTouchEnd"
+      @pointerdown.passive="noteInput"
+      @keydown="onKey"
+    >
       <div :style="{ paddingTop: `${bottomAlign + range.padTop}px`, paddingBottom: `${range.padBottom}px` }">
         <div
           v-for="row in visible"

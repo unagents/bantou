@@ -364,9 +364,14 @@ export class ScrollFollow {
 
   constructor(private readonly rows: VirtualRows) {}
 
-  /** 利用者が scroll した時 */
-  onScroll(scrollTop: number, viewport: number): void {
-    this.atBottom = isAtBottom(scrollTop, viewport, this.rows.total);
+  /**
+   * scroll した時。付いて行く状態は、利用者の操作（byUser: wheel・touch・key・scrollbar の drag）で一番下から離れた時だけ外す。
+   * プログラムが設定した scroll・scroll anchoring・窓の大きさの変化による動きでは外さない（一番下に着いたら付ける）。
+   */
+  onScroll(scrollTop: number, viewport: number, byUser = true): void {
+    const bottom = isAtBottom(scrollTop, viewport, this.rows.total);
+    if (bottom) this.atBottom = true;
+    else if (byUser) this.atBottom = false;
     if (this.atBottom) this.unseen = 0;
   }
 
