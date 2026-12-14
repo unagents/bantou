@@ -208,9 +208,18 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
     }
   }
 
+  /** open / close ごとに進める世代。頁の取得の間に close（や次の open）が走ったら、古い open は購読を始めない。 */
+  const openGen = new Map<string, number>();
+  const bumpGen = (session: string) => {
+    const g = (openGen.get(session) ?? 0) + 1;
+    openGen.set(session, g);
+    return g;
+  };
+
   return {
     /** 表示を始める。覚えている分が在り epoch が今の center と同じなら、頁を問い合わせず差分（after = headSeq）だけ受ける。 */
     async open(session: string): Promise<void> {
+      const gen = bumpGen(session);
       const held = sessions.get(session);
       if (held && held.epoch !== null && held.epoch === centerEpoch) {
         held.lastUsed = ++clock;
@@ -221,11 +230,13 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       }
       const s = await loadLatest(session);
       s.lastUsed = ++clock;
+      if (openGen.get(session) !== gen) return;
       startLive(session);
       await loadPendingAsks(session);
     },
     /** 表示をやめる（購読を止める。手元は上限まで覚えておく）。 */
     close(session: string) {
+      bumpGen(session);
       shown.get(session)?.();
       shown.delete(session);
       enforceLimits();

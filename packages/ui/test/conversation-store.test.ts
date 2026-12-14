@@ -192,3 +192,17 @@ test("fromGql: data を頭に広げ、partial を見分ける", () => {
   assert.deepEqual(fromGql({ kind: "partial", seq: null, at: null, sessionId: "x", data: { messageId: "m", index: 1, textDelta: "d" } }),
     { kind: "partial", sessionId: "x", messageId: "m", index: 1, textDelta: "d" });
 });
+
+test("R36 M1 頁の取得の間に close したら、後から購読を始めない（表示中扱いにならない）", async () => {
+  const c = fakeCenter();
+  c.put("a", 3);
+  c.put("b", 3);
+  const st = createConversationStore(c.api);
+  const opening = st.open("a");
+  st.close("a");
+  await st.open("b");
+  await opening;
+  assert.equal(st.isShown("a"), false);
+  assert.equal(c.subs.filter((s) => s.session === "a" && !s.stopped).length, 0);
+  assert.equal(st.isShown("b"), true);
+});
