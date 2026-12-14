@@ -12,6 +12,7 @@ import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
 import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
 import type { SupervisorState } from "./conversation/conversation-supervisor.js";
+import type { NormalizedOutput } from "./conversation/normalize.js";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
 import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
 import { isLegacyEntry, migrateEntry, type LegacyCtx } from "./mcp-legacy.js";
@@ -38,6 +39,8 @@ export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 /** center が自前で保存する session（config の projects には書かない）。 */
 export interface SavedSession {
   name: string;
+  /** 会話の表示（stream）で動かす session の印（create で付ける。conversationView の設定が後で替わっても、この session は会話の session のまま）。 */
+  conversation?: true;
   path: string;
   permissionMode: ProjectConfig["permissionMode"];
   /** プロジェクトごとの設定（instructions など。未知の項目も保持）。無ければ未設定。 */
@@ -152,7 +155,7 @@ export interface SessionUpdateInput {
 
 export interface SessionManager {
   /** 会話の表示（conversationView）で起こした session の supervisor と、center の hub（無効・無ければ undefined）。 */
-  conversationOf?(name: string): { supervisor: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget; askBroker: AskBroker } | undefined;
+  conversationOf?(name: string): { supervisor?: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget; askBroker?: AskBroker } | undefined;
   /** 保存済みの session を supervisor に載せて --continue で復帰させる（失敗時は素の起動へ fallback）。 */
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
@@ -337,14 +340,14 @@ export function createSessionManager(opts: {
   /** 会話の表示の session の AgentEvent（B15。daemon は agentEvents.publish に流す）。conversationView が false なら呼ばない。 */
   onConversationAgentEvents?: (name: string, events: AgentEvent[]) => void;
 }): SessionManager {
-  const { config, supervisor, store, log } = opts;
+  const { config, supervisor: tui, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
   /**
-   * 会話の表示（B11）。config.conversationView が true の時だけ作る。hub・buffer-budget・process-guard は center に 1 つずつ（この manager が center に 1 つ）。
+   * 会話の表示（B11）。hub・buffer-budget・process-guard は center に 1 つずつ（この manager が center に 1 つ）。
    * lock は session の置き場の dir（記録の path）の conversation.lock。conversations は session 名 → supervisor。
    */
-  const conv = config.conversationView
-    ? (() => {
+  // 印の在る session（会話の session）は設定が後で替わっても stream で動かすので、hub・budget・guard は設定に依らず作る（新しく会話の session を作るかは config.conversationView で決める）
+  const conv = (() => {
         const budget = opts.conversation?.budget ?? createBufferBudget();
         const hub = opts.conversation?.hub ?? createConversationHub({ budget });
         const guard =
@@ -359,12 +362,11 @@ export function createSessionManager(opts: {
           });
         const trust = opts.conversation?.trustStore ?? (opts.conversation?.trustFile ? createTrustStore(opts.conversation.trustFile) : undefined);
         return { budget, hub, guard, trust, brokers: new Map<string, AskBroker>(), sessions: new Map<string, ConversationSupervisor>(), startedAt: new Map<string, string>(), unsub: new Map<string, () => void>() };
-      })()
-    : undefined;
+      })();
   /** 会話の起動に失敗した session の原因（TUI の起動の失敗と同じく state を error、lastError に原因を出す。止める・消す・次の起動で消す）。 */
   const convError = new Map<string, string>();
-  /** 新しい claude の session を supervisor で起こす（conversationView が true の時だけ呼ぶ）。 */
-  const startConversation = async (rec: SavedSession): Promise<void> => {
+  /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
+  const startConversation = async (rec: SavedSession, resumeSessionId?: string): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
     convError.delete(rec.name);
@@ -422,6 +424,7 @@ export function createSessionManager(opts: {
       stream: spec ? claudeStreamOptsFromArgs(spec.args) : { permissionMode: rec.permissionMode },
       ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
       ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
+      ...(resumeSessionId ? { resumeSessionId } : {}),
       onStateChange: (state, prev) => {
         bridge.onStateChange(state, prev);
         opts.events?.publish({ reason: "changed", name: rec.name });
@@ -474,6 +477,43 @@ export function createSessionManager(opts: {
     if (mode === "remove") conv.budget.remove(name);
     else if (conv.budget.state(name) !== undefined || s) conv.budget.setState(name, mode === "sleep" ? "sleeping" : "stopped");
   };
+  /** 印の在る claude の session（会話の session）か。agent を claude 以外に入れ替えた後は TUI の道。 */
+  const isConversation = (name: string): boolean => {
+    const r = saved.get(name);
+    return r?.conversation === true && isDefaultAgent(agentOf(r.agent));
+  };
+  /**
+   * TUI の supervisor の入口（H1・M2）。会話の session では TUI の claude を起こさず、stream の supervisor を止める・起こす。
+   * rename・restartFresh・setModel(restart)・setSessionAgent・start・wake・restore は全部ここを通る。印の無い session は今のまま TUI へ渡す。
+   */
+  const supervisor: typeof tui = new Proxy(tui, {
+    get(t, k) {
+      if (k === "start") {
+        return async (name: string, o: { resume?: boolean; conversationId?: string; prompt?: string } = {}): Promise<RcStatus> => {
+          if (!isConversation(name)) return t.start(name, o);
+          const rec = saved.get(name) as SavedSession;
+          const wasSleeping = conv.budget.state(name) === "sleeping";
+          await stopConversation(name, "stop");
+          const resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
+          // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
+          if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {
+            conv.hub.push(name, { type: "event", event: { kind: "divider", reason: o.resume !== true ? "resession" : "wake", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
+          }
+          if (o.prompt) log(`会話の session に起動の指示（引数）は渡さない: ${name}`);
+          await startConversation(rec, resumeId);
+          return t.status(name);
+        };
+      }
+      if (k === "stop" || k === "remove") {
+        return async (name: string): Promise<unknown> => {
+          if (conv.sessions.has(name)) await stopConversation(name, "stop");
+          return k === "stop" ? t.stop(name) : t.remove(name);
+        };
+      }
+      const v = Reflect.get(t, k) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+    },
+  });
   const stopping = (name: string, v: boolean): void => {
     try {
       opts.onStopping?.(name, v);
@@ -687,6 +727,8 @@ export function createSessionManager(opts: {
 
   /** 接続（URL 取得）か失敗までを少し待つ。待ちきれなければ starting のまま返す。 */
   const settle = async (name: string, first: RcStatus): Promise<RcStatus> => {
+    // 会話の session は TUI の接続を待たない（状態は info が stream の supervisor から出す）
+    if (isConversation(name)) return first;
     let st = first;
     const deadline = Date.now() + waitMs;
     // 一度でも終了したら（trust 未承認などの即死）待たずに、原因（lastError）付きで返す
@@ -1210,6 +1252,7 @@ export function createSessionManager(opts: {
           ...(!isDefaultAgent(agent) ? { agent } : {}),
           ...(agentId ? { agentId } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
+          ...(config.conversationView && isDefaultAgent(agent) ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
         };
         supervisor.add(toProject(rec), addOpts(rec));
@@ -1228,7 +1271,7 @@ export function createSessionManager(opts: {
           log(`session 作成（起動しない）: ${name} (${path})`);
           return info(supervisor.status(name));
         }
-        if (conv && isDefaultAgent(agent)) {
+        if (rec.conversation === true) {
           // 会話の表示（B11）: claude の新しい session は TUI でなく stream の supervisor で起こす。codex は今のまま
           await startConversation(rec);
           log(`session 作成（会話の表示）: ${name} (${path})`);
@@ -1744,9 +1787,11 @@ export function createSessionManager(opts: {
     },
     markStopping: (name, v) => stopping(name, v),
     conversationOf: (name) => {
-      const sup = conv?.sessions.get(name);
-      const askBroker = conv?.brokers.get(name);
-      return conv && sup && askBroker ? { supervisor: sup, hub: conv.hub, budget: conv.budget, askBroker } : undefined;
+      const sup = conv.sessions.get(name);
+      const askBroker = conv.brokers.get(name);
+      if (sup && askBroker) return { supervisor: sup, hub: conv.hub, budget: conv.budget, askBroker };
+      // 止めた・眠った会話の session も hub・budget を返す（残した buffer を頁で見せる。発言・interrupt は not_running）
+      return isConversation(name) || conv.budget.state(name) !== undefined ? { hub: conv.hub, budget: conv.budget } : undefined;
     },
     restartFresh: (name, startup) =>
       serial(async () => {

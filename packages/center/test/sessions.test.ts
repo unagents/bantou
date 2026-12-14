@@ -1621,3 +1621,103 @@ test("config: conversationView の既定は false（create は今の TUI の道�
   assert.deepEqual(calls, ["add:tv1:auto:wrapper", "start:tv1"]);
   assert.equal(mgr.conversationOf?.("tv1"), undefined);
 });
+
+// H1・M2（R34）: 会話の session（印の在る session）の操作は TUI の supervisor.start を呼ばず、stream の道で止めて起こし直す
+const convSetup = (name: string, extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  const out = join(dir, `argv-${name}.json`);
+  const s = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { FAKE_ARGV_OUT: out } }, ...extra });
+  (s.sup as Record<string, unknown>).stop = async (n: string) => {
+    s.calls.push(`stop:${n}`);
+    return s.sup.status(n);
+  };
+  const argv = async (): Promise<string[]> => (JSON.parse(await readFile(out, "utf8")) as { argv: string[] }).argv;
+  const resumeOf = async (): Promise<string | undefined> => {
+    const a = await argv();
+    const i = a.indexOf("--resume");
+    return i >= 0 ? a[i + 1] : undefined;
+  };
+  const tuiStarts = () => s.calls.filter((c) => c.startsWith("start:"));
+  return { ...s, out, resumeOf, tuiStarts };
+};
+
+test("会話の session（R34 H1）: create で印が付き、rename は stream を止めて新しい名前で --resume で起こす（TUI の start を呼ばない）", async () => {
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr, tuiStarts, resumeOf } = convSetup("rn");
+  await mgr.create({ name: "cr1" });
+  assert.equal((await readSaved()).find((x) => x.name === "cr1")?.conversation, true);
+  const before = mgr.conversationOf?.("cr1")?.supervisor;
+  assert.equal(before?.state, "ready");
+  await mgr.update({ name: "cr1", newName: "cr2" });
+  assert.deepEqual(tuiStarts(), []);
+  assert.equal(before?.state, "stopped");
+  const after = mgr.conversationOf?.("cr2")?.supervisor;
+  assert.equal(after?.state, "ready");
+  assert.notEqual(after, before);
+  assert.equal(await resumeOf(), "s1");
+  const path2 = (await readSaved()).find((x) => x.name === "cr2")?.path;
+  assert.ok(path2 && existsSync(join(path2, "conversation.lock")));
+  assert.equal(mgr.conversationOf?.("cr1")?.supervisor, undefined);
+  await mgr.delete("cr2");
+});
+
+test("会話の session（R34 H1）: restartFresh は resume 無しで stream を起こし直し、buffer に divider(resession) を入れる。setModel(restart) は --resume で起こし直す", async () => {
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr, tuiStarts, resumeOf } = convSetup("rf");
+  await mgr.create({ name: "cf1" });
+  const first = mgr.conversationOf?.("cf1")?.supervisor;
+  await mgr.restartFresh("cf1");
+  assert.deepEqual(tuiStarts(), []);
+  assert.equal(first?.state, "stopped");
+  const c = mgr.conversationOf?.("cf1");
+  assert.equal(c?.supervisor?.state, "ready");
+  assert.equal(await resumeOf(), undefined);
+  assert.ok(c?.hub.page("cf1", { latest: true }, 50).events.some((e) => e.kind === "divider" && e.reason === "resession"));
+  const second = c?.supervisor;
+  const r = await mgr.setModel("cf1", "opus-x", { restart: true });
+  assert.deepEqual(tuiStarts(), []);
+  assert.equal(r.modelRestarted, true, r.modelRestartReason ?? "");
+  assert.equal(second?.state, "stopped");
+  assert.equal(mgr.conversationOf?.("cf1")?.supervisor?.state, "ready");
+  assert.equal(await resumeOf(), "s1");
+  await mgr.delete("cf1");
+});
+
+test("会話の session（R34 M2）: stop の後も conversationPage 用に hub・budget を返し（supervisor は無い）、sleep → wake は --resume で stream を起こし divider(wake) を入れる", async () => {
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr, tuiStarts, resumeOf } = convSetup("sw");
+  await mgr.create({ name: "cs1" });
+  await mgr.stop("cs1");
+  const stopped = mgr.conversationOf?.("cs1");
+  assert.ok(stopped);
+  assert.equal(stopped.supervisor, undefined);
+  assert.equal(stopped.budget.state("cs1"), "stopped");
+  assert.ok(stopped.hub.page("cs1", { latest: true }, 50).events.length > 0);
+  await mgr.wake("cs1").catch(() => {});
+  await mgr.sleep("cs1");
+  assert.equal(mgr.conversationOf?.("cs1")?.budget.state("cs1"), "sleeping");
+  await mgr.wake("cs1");
+  assert.deepEqual(tuiStarts(), []);
+  const c = mgr.conversationOf?.("cs1");
+  assert.equal(c?.supervisor?.state, "ready");
+  assert.equal(await resumeOf(), "s1");
+  assert.ok(c?.hub.page("cs1", { latest: true }, 50).events.some((e) => e.kind === "divider" && e.reason === "wake"));
+  await mgr.delete("cs1");
+});
+
+test("会話の session（R34 M2）: center の再起動の後の restore は、conversationView が後で false になっても --resume で stream を起こす（TUI の start を呼ばない）。印の無い session は TUI のまま", async () => {
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const a = convSetup("rs");
+  await a.mgr.create({ name: "cq1" });
+  await a.mgr.stop("cq1");
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: false }, join(dir, "c.json"));
+  const b = convSetup("rs");
+  await b.mgr.restore();
+  await b.mgr.create({ name: "tq1" });
+  assert.deepEqual(b.tuiStarts(), ["start:tq1"]);
+  assert.equal(b.mgr.conversationOf?.("cq1")?.supervisor?.state, "ready");
+  assert.equal(await b.resumeOf(), "s1");
+  assert.equal(b.mgr.conversationOf?.("tq1"), undefined);
+  await b.mgr.delete("cq1");
+  await b.mgr.delete("tq1");
+});

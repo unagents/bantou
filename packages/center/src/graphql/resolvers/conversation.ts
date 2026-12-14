@@ -55,7 +55,7 @@ const controlFailed = (what: string, r: { kind: string; subtype: string; message
 export const conversationQueryResolvers: Record<string, Resolver> = {
   pendingAsks: (_p, args, ctx) => {
     const c = conv(ctx, sessionArg(args));
-    if (!c) return [];
+    if (!c?.askBroker) return [];
     return c.askBroker.pending().map((a) => ({ askId: a.askId, data: a }));
   },
   conversationPage: (_p, args, ctx) => {
@@ -79,6 +79,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     if (Array.isArray(args.attachmentIds) && args.attachmentIds.length > 0) throw badInput("attachmentIds: 添付付きの発言はまだ受けない（空で渡す）");
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
+    if (!c.supervisor) return { result: "not_running" };
     return { result: c.supervisor.send(args.text, clientOf(ctx)) ? "ok" : "not_running" };
   },
   answerAsk: (_p, args, ctx) => {
@@ -86,6 +87,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     if (typeof args.askId !== "string" || args.askId === "") throw badInput("askId: 空でない文字列");
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
+    if (!c.askBroker) return { result: "unknown", decision: null, by: null, message: null };
     const reply = toAskReply(args.reply);
     if (!reply) return { result: "invalid", decision: null, by: null, message: "reply の形が違う（decision: allow | deny | answer）" };
     const r = c.askBroker.answer(args.askId, reply, clientOf(ctx));
@@ -99,6 +101,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     if (typeof args.mode !== "string" || args.mode === "") throw badInput("mode: 空でない文字列");
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
+    if (!c.supervisor) throw controlFailed("set_permission_mode", { kind: "not_running", subtype: "set_permission_mode" });
     const r = await c.supervisor.setPermissionMode(args.mode);
     if (!r.ok) throw controlFailed("set_permission_mode", r);
     return true;
@@ -107,7 +110,8 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
   setSessionModel: async (p, args, ctx) => {
     const name = typeof args.name === "string" ? args.name : "";
     const c = name ? conv(ctx, name) : undefined;
-    if (!c) return mutationResolvers.setSessionModel(p, args, ctx);
+    // 止めた・眠った会話の session は記録だけ更新する（次の起動から反映。起こし直しは stream の道）
+    if (!c?.supervisor) return mutationResolvers.setSessionModel(p, args, ctx);
     if (args.model != null && typeof args.model !== "string") throw badInput("model: 文字列");
     const model = typeof args.model === "string" && args.model !== "" ? args.model : null;
     const saved = await (mutationResolvers.setSessionModel(p, { name, model, restart: false }, ctx) as Promise<Record<string, unknown>>);
@@ -119,6 +123,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     const session = sessionArg(args);
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
+    if (!c.supervisor) return false;
     const r = await c.supervisor.interrupt();
     return r.ok;
   },
