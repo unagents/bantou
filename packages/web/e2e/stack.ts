@@ -58,6 +58,14 @@ export interface Stack {
   setNamedAgents(list: Record<string, unknown>[] | null): void;
   /** W44: when set, `setSessionAgent` fails with this message (the center's refusal). */
   setAgentError(message: string | null): void;
+  /** W67: the agentLogin API (false = an older center without it: a validation error, like the desktop mock). */
+  setAgentLoginSupported(on: boolean): void;
+  /** W67: when set, `startAgentLogin` fails with this message (the center's refusal). */
+  setAgentLoginRefuse(message: string | null): void;
+  /** W67: the one fake login attempt (null = none); a spec moves its `state` with `patchAgentLogin`. */
+  agentLogin(): Record<string, unknown> | null;
+  /** W67: merge into the attempt (e.g. `{ state: "SUCCEEDED" }`); `agentLogin` also sets that agent's `login`. */
+  patchAgentLogin(patch: Record<string, unknown>, agentLogin?: string): void;
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
   close(): Promise<void>;
@@ -87,6 +95,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const approvals: Record<string, unknown>[] = [];
   // named agents (W43): null = an older center (no namedAgents in its schema)
   let namedAgents: Record<string, unknown>[] | null = null;
+  // W67: agent login (false = an older center: the 5 fields are not in its schema)
+  let agentLoginSupported = false;
+  let agentLoginRefuse: string | null = null;
+  let agentLogin: Record<string, unknown> | null = null;
   // W44: the center's refusal of setSessionAgent (null = it switches)
   let setAgentError: string | null = null;
   // The web reaches the center through its GraphQL endpoint (`POST /graphql`; queries / mutations are JSON, subscriptions SSE
@@ -149,6 +161,32 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     // named agents (W43): the query and the 4 mutations, as the center answers them (duplicate name, path not found, in use)
     {
       const gqlError = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      if (/startAgentLogin\(|agentLoginAttempt\(|submitAgentLoginCode\(|cancelAgentLogin\(|checkAgentLogin\(/.test(q)) {
+        const jsonT = (d: unknown) => (json(d), true);
+        const field = /(startAgentLogin|agentLoginAttempt|submitAgentLoginCode|cancelAgentLogin|checkAgentLogin)\(/.exec(q)![1]!;
+        if (!agentLoginSupported || !namedAgents) return gqlError(`Cannot query field "${field}" on type "${field === "agentLoginAttempt" ? "Query" : "Mutation"}".`, "GRAPHQL_VALIDATION_FAILED");
+        if (field === "startAgentLogin") {
+          if (agentLoginRefuse) return gqlError(agentLoginRefuse, "OPERATION_FAILED");
+          const ag = namedAgents.find((x) => x.id === v.agentId);
+          if (!ag || ag.isDefault) return gqlError("既定の agent は login できない", "OPERATION_FAILED");
+          const t = Date.now();
+          const claude = ag.kind === "claude";
+          agentLogin = { attemptId: `t${mutations.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1&padding=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };
+          return jsonT({ startAgentLogin: structuredClone(agentLogin) });
+        }
+        if (field === "agentLoginAttempt") return jsonT({ agentLoginAttempt: agentLogin && agentLogin.attemptId === v.attemptId ? structuredClone(agentLogin) : null });
+        if (field === "submitAgentLoginCode" || field === "cancelAgentLogin") {
+          const at = agentLogin;
+          if (!at || at.attemptId !== v.attemptId) return gqlError("login の試みが無い", "OPERATION_FAILED");
+          if (field === "cancelAgentLogin") Object.assign(at, { state: "CANCELLED", reason: "やめた" });
+          else if (v.code === "bad") Object.assign(at, { state: "FAILED", reason: "コードが違う" });
+          else at.state = "VERIFYING";
+          return jsonT({ [field]: structuredClone(at) });
+        }
+        const ag = namedAgents.find((x) => x.id === v.agentId);
+        if (!ag || ag.isDefault) return gqlError("既定の agent は login を確かめられない", "OPERATION_FAILED");
+        return jsonT({ checkAgentLogin: structuredClone(ag) });
+      }
       const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|checkAgentExecutable\(/.test(q);
       if (isNamed && !namedAgents) return gqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
       const list = namedAgents ?? [];
@@ -411,6 +449,20 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setAgentError: (m) => {
       setAgentError = m;
+    },
+    setAgentLoginSupported: (on) => {
+      agentLoginSupported = on;
+    },
+    setAgentLoginRefuse: (m) => {
+      agentLoginRefuse = m;
+    },
+    agentLogin: () => (agentLogin ? structuredClone(agentLogin) : null),
+    patchAgentLogin: (patch, login) => {
+      if (agentLogin) Object.assign(agentLogin, patch);
+      if (login && agentLogin) {
+        const ag = (namedAgents ?? []).find((x) => x.id === agentLogin!.agentId);
+        if (ag) ag.login = login;
+      }
     },
     logs: () => log,
     close,

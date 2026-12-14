@@ -1,0 +1,133 @@
+import type { Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
+import type { Stack } from "./stack";
+
+// W67: logging a named agent in on the web (the same checks as the desktop's e2e/named-agents-login.spec.ts), at PC and phone width.
+const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const AGENTS = [
+  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true, version: "2.0.0" },
+  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },
+  { ...base, id: "a2", name: "work", kind: "claude", isDefault: false, path: "/opt/claude", version: "2.1.0", sessions: ["pm-a"], sessionCount: 1 },
+];
+const URL_ = "https://login.example.invalid/oauth?x=1&padding=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+const loginOps = (stack: Stack) => stack.mutations.filter((m) => /AgentLogin/.test(m.name));
+
+async function openSettings(page: Page, stack: Stack, named: Record<string, unknown>[] = AGENTS, supported = true) {
+  stack.setSessions(["alpha"]);
+  stack.setNamedAgents(named);
+  stack.setAgentLoginSupported(supported);
+  stack.setAgentLoginRefuse(null);
+  await page.goto("/");
+  await page.getByTestId("open-center").click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  const sec = page.getByTestId("named-agents");
+  await expect(sec.getByTestId("named-agent-list")).toBeVisible();
+  return sec;
+}
+
+async function openLogin(page: Page, sec: ReturnType<Page["getByTestId"]>, row: string) {
+  await sec.getByTestId(`named-agent-row-${row}`).getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+  return sec.getByTestId("agent-login");
+}
+
+export function namedAgentsLoginTests() {
+  test("agent login (a): save and log in → URL and code → send → verifying → logged in → the list says so", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    await sec.getByTestId("named-agent-add").click();
+    await sec.getByTestId("named-agent-name").fill("w2");
+    await expect(sec.getByTestId("named-agent-save")).toHaveText("保存してログイン");
+    await expect(sec.getByTestId("named-agent-save-only")).toBeVisible();
+    await sec.getByTestId("named-agent-save").click();
+    const panel = sec.getByTestId("agent-login");
+    await expect(sec.getByTestId("named-agent-form")).toHaveCount(0);
+    await expect(panel.getByTestId("agent-login-url")).toHaveText(URL_);
+    await panel.getByTestId("agent-login-code").fill("good-code");
+    await panel.getByTestId("agent-login-submit").click();
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("確かめている…");
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできた");
+    await expect(sec.getByTestId("named-agent-row-w2").getByTestId("named-agent-row-login")).toContainText("済み");
+    const ops = loginOps(stack);
+    expect(ops.map((o) => o.name)).toEqual(["startAgentLogin", "submitAgentLoginCode"]);
+    expect(ops[1]!.variables.code).toBe("good-code");
+  });
+
+  test("agent login (b): codex shows the URL and the device code, no input", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const panel = await openLogin(page, sec, "cx");
+    await expect(panel.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+    await expect(panel.getByTestId("agent-login-url")).toBeVisible();
+    await expect(panel.getByTestId("agent-login-code")).toHaveCount(0);
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできた");
+  });
+
+  test("agent login (c): a wrong code, a timeout and cancel show the reason and retry", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await panel.getByTestId("agent-login-code").fill("bad");
+    await panel.getByTestId("agent-login-submit").click();
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできなかった: コードが違う");
+    await panel.getByTestId("agent-login-retry").click();
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    stack.patchAgentLogin({ state: "TIMEOUT", reason: "10 分を過ぎた" });
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("時間切れ: 10 分を過ぎた");
+    await panel.getByTestId("agent-login-retry").click();
+    await panel.getByTestId("agent-login-cancel").click();
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("やめた: やめた");
+    await expect(panel.getByTestId("agent-login-retry")).toBeVisible();
+  });
+
+  test("agent login (d): the menu has log in / log in again / check; none on the defaults", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "ok", kind: "claude", isDefault: false, login: "OK" }]);
+    await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-menu")).toHaveCount(0);
+    await expect(sec.getByTestId("named-agent-row-codex").getByTestId("named-agent-row-menu")).toHaveCount(0);
+    await sec.getByTestId("named-agent-row-ok").getByTestId("named-agent-row-menu").click();
+    await expect(page.getByRole("menuitem", { name: "ログインし直す" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "ログインを確かめる" }).click();
+    await expect(sec.getByTestId("named-agent-row-ok").getByTestId("named-agent-login-note")).toHaveText("ログイン: 済み");
+    expect(loginOps(stack).map((o) => [o.name, o.variables.agentId])).toEqual([["checkAgentLogin", "a3"]]);
+  });
+
+  test("agent login (e): the center's refusal is shown", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    stack.setAgentLoginRefuse("同じ agent の login は 10 秒に 1 回まで");
+    await openLogin(page, sec, "work");
+    await expect(sec.getByTestId("agent-login-error")).toHaveText("同じ agent の login は 10 秒に 1 回まで");
+    await expect(sec.getByTestId("agent-login-retry")).toBeVisible();
+  });
+
+  test("agent login (f): an older center shows no login buttons", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, AGENTS, false);
+    await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
+    await expect(page.getByRole("menuitem", { name: "変更" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /ログイン/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await sec.getByTestId("named-agent-add").click();
+    await expect(sec.getByTestId("named-agent-save")).toHaveText("保存");
+    await expect(sec.getByTestId("named-agent-save-only")).toHaveCount(0);
+  });
+}
+
+export function namedAgentsLoginPhoneTests() {
+  test("agent login (g): at 390x844 no sideways scroll, the URL wraps, the send button sits beside or right under the input", async ({ page, stack }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    const url = panel.getByTestId("agent-login-url");
+    await expect(url).toHaveText(URL_);
+    const over = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+    expect(over[0]).toBeLessThanOrEqual(over[1]!);
+    const ub = (await url.boundingBox())!;
+    expect(ub.x + ub.width).toBeLessThanOrEqual(390);
+    expect(ub.height).toBeGreaterThan(30); // more than one line: it wrapped
+    const ib = (await panel.getByTestId("agent-login-code").boundingBox())!;
+    const sb = (await panel.getByTestId("agent-login-submit").boundingBox())!;
+    const beside = Math.abs(sb.y + sb.height / 2 - (ib.y + ib.height / 2)) < ib.height && sb.x >= ib.x + ib.width - 1;
+    const under = sb.y >= ib.y + ib.height - 1 && sb.y - (ib.y + ib.height) < 40;
+    expect(beside || under).toBe(true);
+    expect(sb.x + sb.width).toBeLessThanOrEqual(390);
+  });
+}
