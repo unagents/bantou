@@ -16,6 +16,8 @@ export function wireContextUsage(opts: {
   model?: string;
   log?: (msg: string) => void;
   configDir?: string;
+  /** 使用量を橋（stream の usage）だけから受ける session（会話の session。B16）。claude の元（statusLine・transcript の末尾）を読まない。 */
+  bridged?: (name: string) => boolean;
 }): { contextUsage: ContextUsageTracker; claudeUsage: ReturnType<typeof createClaudeUsageSource> } {
   const targets = (): UsageTarget[] =>
     opts
@@ -24,13 +26,16 @@ export function wireContextUsage(opts: {
       .map((s) => ({ name: s.name, path: s.path, startedAt: s.startedAt, running: s.state === "starting" || s.state === "connected", freshStart: !isDefaultAgent(s.agent) }));
   const contextUsage = createContextUsageTracker({ targets, onChange: opts.publishContext });
   contextUsage.attach(opts.agentEvents);
-  const claudeUsage = createClaudeUsageSource({
-    targets,
+  const raw = createClaudeUsageSource({
+    targets: () => (opts.bridged ? targets().filter((t) => !opts.bridged?.(t.name)) : targets()),
     emit: (name, e) => opts.agentEvents.publish(name, [e]),
     afterPoll: () => contextUsage.sweep(),
     ...(opts.model ? { model: opts.model } : {}),
     ...(opts.log ? { log: opts.log } : {}),
     ...(opts.configDir ? { configDir: opts.configDir } : {}),
   });
+  // 会話の session は statusLine も受けない（B16。-p では呼ばれないが念のため）
+  const bridged = opts.bridged;
+  const claudeUsage = bridged ? { ...raw, applyStatusLine: (name: string, payload: unknown, startedAt: string | null) => (bridged(name) ? false : raw.applyStatusLine(name, payload, startedAt)) } : raw;
   return { contextUsage, claudeUsage };
 }

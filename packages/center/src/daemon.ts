@@ -1,4 +1,5 @@
 import { hostname } from "node:os";
+import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { createAgentLoginManager } from "./agent-login.js";
 import { resolveCodex } from "./agents/codex/path.js";
@@ -178,11 +179,15 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   /** 身代わりの子が受けた message の控え（peer 名ごとの dir）。 */
   const standInSpoolRoot = join(stateDir, "stand-in-spool");
   const agentEvents = createAgentEventHub();
+  // 会話の表示（stream）の session か（B16。AgentEvent は橋から来るので、hooks・statusLine・transcript からは流さない）。sessions は下で作る
+  const isConversationSession = (name: string): boolean => sessions.conversationOf?.(name) !== undefined;
   // 使用量は正規化 event の usage で受ける（本体は元の形を知らない）。claude の元（statusLine と記録）は部品が読む。配線は usage-wiring.ts
   const { contextUsage, claudeUsage } = wireContextUsage({
     agentEvents,
     list: () => sessions.list(),
     publishContext: (name) => events.publish({ reason: "context", name }),
+    // 会話の session は橋の usage だけ（B16。transcript の末尾を読まない。sessions は下で作る。呼ばれるのは作られた後）
+    bridged: (name) => isConversationSession(name),
     ...(config.remoteControl.model ? { model: config.remoteControl.model } : {}),
     log,
   });
@@ -426,7 +431,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
 
   // 承認の台帳の動きを cap へ知らせる（完了の通知と同じ messenger の message。pull）。知らせ直しは session の起動し直しの最初の入力（起動直後の一斉の知らせは、その時 session の peer が居ないので持たない）
-  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, viaNotice: (name, text) => standIn.notify(name, text), blocked: (name) => infoOf(name)?.startupStalled === true, log });
+  approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), core, viaNotice: (name, text) => standIn.notify(name, text), blocked: (name) => infoOf(name)?.startupStalled === true, conversation: isConversationSession, log });
 
   let closing = false;
   let http: HttpHandle | null = null;
@@ -497,15 +502,16 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       workerTracker: tracker,
       onStatusLine: (name, payload) => {
         const s = sessions.list().find((x) => x.name === name);
-        if (s && (s.state === "starting" || s.state === "connected")) claudeUsage.applyStatusLine(name, payload, s.startedAt);
+        // 会話の session は橋の usage だけ（B16。-p では呼ばれないが念のため）
+        if (s && (s.state === "starting" || s.state === "connected") && !isConversationSession(name)) claudeUsage.applyStatusLine(name, payload, s.startedAt);
       },
       onHook: (name, payload) => {
         // hook の payload を読むのは claude の部品の 1 か所だけ。出た event の列を 1 つのまとまりとして配る
         const s = sessions.list().find((x) => x.name === name);
         if (s && (s.state === "starting" || s.state === "connected")) {
           const evs = eventsFromHook(payload, Date.now);
-          agentEvents.publish(name, evs);
-          supervisor.noteEvents(name, evs);
+          // 会話の session は橋が同じ event を出す（B16。二重にしない）。外部記憶へだけ渡す
+          routeHookEvents(name, evs, { conversation: isConversationSession(name), publish: (n, e) => agentEvents.publish(n, e), memory: (n, e) => memoryEvents.onEvents(n, e), note: (n, e) => supervisor.noteEvents(n, e) });
         }
       },
       core,
