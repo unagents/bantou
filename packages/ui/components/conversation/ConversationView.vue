@@ -5,11 +5,15 @@
 // 芯（行の並び・高さ・付いて行き）は composables/conversationView.ts。
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
+import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
+import ToolCall from "./ToolCall.vue";
+import SubagentGroup from "./SubagentGroup.vue";
 
 const props = defineProps<{ session: string }>();
+// 道具・subagent の開閉は session ごとに覚える（部品が作り直されても残すため、module に 1 つ）。
+const expand = conversationExpand;
 const emit = defineEmits<{ (e: "loadedOlder", count: number): void }>();
 
 const { store, version } = useConversationStore();
@@ -21,6 +25,20 @@ const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom:
 const unseen = ref(0);
 const viewport = ref(0);
 const older = new OlderLoader();
+const expandVersion = ref(0);
+
+function isOpen(key: string): boolean {
+  void expandVersion.value; // 開閉で描き直す
+  return expand.isOpen(props.session, key);
+}
+
+/** 開閉: 前の位置を取ってから変える。変わった高さは描き直しの後の measure が直し、anchor の行の位置を保つ。 */
+function toggle(key: string) {
+  void relayout(() => {
+    expand.toggle(props.session, key);
+    expandVersion.value = expand.version;
+  });
+}
 
 const visible = computed(() => rows.value.slice(range.value.start, range.value.end));
 /** 下寄せの余白（中身が窓より短い時） */
@@ -152,6 +170,16 @@ onBeforeUnmount(() => {
           <template v-else-if="row.type === 'partial'">
             <MessageAssistant :text="row.partial.text" streaming />
           </template>
+          <ToolCall
+            v-else-if="row.type === 'tool'"
+            :call="row.call"
+            :result="row.result"
+            :open="isOpen(row.key)"
+            :full="isOpen(`${row.key}:full`)"
+            @toggle="toggle(row.key)"
+            @toggle-full="toggle(`${row.key}:full`)"
+          />
+          <SubagentGroup v-else-if="row.type === 'subagent'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" />
           <MessageAssistant v-else-if="row.event.kind === 'assistant_block'" :text="row.event.text" :block="row.event.block" />
           <div v-else class="truncate text-xs text-(--color-cork-muted)" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>

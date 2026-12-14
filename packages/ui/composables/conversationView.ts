@@ -3,19 +3,73 @@
 // - VirtualRows: 行の高さ（測った物 / 見積もり）から、描く範囲と上下の余白を出す。高さの変わる行は measure で直す。
 // - ScrollFollow: 一番下に居る時だけ付いて行く。上を読んでいる時は、見ている行（anchor）の位置を保つ。
 
-import type { ConversationEvent } from "../types/conversation";
+import type { ConversationEvent, TaskBody, ToolCallBody, ToolResultBody } from "../types/conversation";
 import type { PartialText } from "./conversationStore";
+
+type Ev<K extends ConversationEvent["kind"]> = Extract<ConversationEvent, { kind: K }>;
+export type ToolCallEvent = Ev<"tool_call">;
+export type ToolResultEvent = Ev<"tool_result">;
+export type TaskEvent = Ev<"task">;
 
 export type ConversationRow =
   | { key: string; type: "event"; event: ConversationEvent }
   /** 進行中の block（まだ確定していない文）。 */
   | { key: string; type: "partial"; partial: PartialText }
   /** 一番上の印（会話の始まり / ここより前は残っていない）。仮想 scroll の行にして、出た時も anchor で位置を保つ。 */
-  | { key: string; type: "edge"; mark: EdgeMark };
+  | { key: string; type: "edge"; mark: EdgeMark }
+  /** 道具の呼び出しと対の結果（UI3）。key は `t:<toolUseId>`（結果が来ても変わらない）。 */
+  | { key: string; type: "tool"; call: ToolCallEvent; result?: ToolResultEvent }
+  /** subagent（Task / Agent 等）: 親の呼び出しの下に、parentToolUseId が同じ子をまとめる。key は `t:<toolUseId>`（子が来ても変わらない）。 */
+  | { key: string; type: "subagent"; call: ToolCallEvent; result?: ToolResultEvent; children: ConversationRow[]; tasks: TaskEvent[] };
 
-/** 描く行の並び。確定した block と同じ messageId:index の partial は出さない（確定の方を描く）。edge が在れば一番上に置く。 */
+/** subagent を起こす道具の名前（子がまだ無くても subagent として描く）。 */
+export const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
+
+/**
+ * 描く行の並び。
+ * - tool_call と同じ toolUseId の tool_result は 1 つの行（type "tool"）。結果だけ在る（呼び出しが頁の外）時は event の行。
+ * - parentToolUseId が在る event は、その toolUseId の呼び出しの行（type "subagent"）の children に入る（入れ子も可）。親が頁の外なら上の層の行。
+ * - task の event は、taskId が subagent の toolUseId と同じならその見出しの進みに入る。
+ * - 確定した block と同じ messageId:index の partial は出さない（確定の方を描く）。edge が在れば一番上に置く。
+ */
 export function rowsOf(events: readonly ConversationEvent[], partials?: ReadonlyMap<string, PartialText>, edge?: EdgeMark | null): ConversationRow[] {
-  const rows: ConversationRow[] = events.map((event) => ({ key: `e${event.seq}`, type: "event", event }));
+  const calls = new Map<string, ToolCallEvent>();
+  const results = new Map<string, ToolResultEvent>();
+  const parents = new Set<string>();
+  for (const e of events) {
+    if (e.kind === "tool_call") calls.set(e.toolUseId, e);
+    else if (e.kind === "tool_result") results.set(e.toolUseId, e);
+    const parent = "parentToolUseId" in e ? e.parentToolUseId : undefined;
+    if (parent) parents.add(parent);
+  }
+  const groups = new Map<string, Extract<ConversationRow, { type: "subagent" }>>();
+  const rows: ConversationRow[] = [];
+  const placeOf = (e: ConversationEvent): ConversationRow[] => {
+    const parent = "parentToolUseId" in e ? e.parentToolUseId : undefined;
+    const g = parent ? groups.get(parent) : undefined;
+    return g ? g.children : rows;
+  };
+  for (const e of events) {
+    if (e.kind === "tool_result" && calls.has(e.toolUseId)) continue; // 呼び出しの行に入る
+    if (e.kind === "task") {
+      const g = groups.get(e.taskId);
+      if (g) {
+        g.tasks.push(e);
+        continue;
+      }
+    }
+    const into = placeOf(e);
+    if (e.kind === "tool_call") {
+      const result = results.get(e.toolUseId);
+      if (parents.has(e.toolUseId) || SUBAGENT_TOOLS.has(e.name)) {
+        const g = { key: `t:${e.toolUseId}`, type: "subagent" as const, call: e, result, children: [], tasks: [] };
+        groups.set(e.toolUseId, g);
+        into.push(g);
+      } else into.push({ key: `t:${e.toolUseId}`, type: "tool", call: e, result });
+      continue;
+    }
+    into.push({ key: `e${e.seq}`, type: "event", event: e });
+  }
   if (edge) rows.unshift({ key: `edge:${edge.kind}`, type: "edge", mark: edge });
   if (partials && partials.size > 0) {
     const done = new Set<string>();
@@ -24,6 +78,140 @@ export function rowsOf(events: readonly ConversationEvent[], partials?: Readonly
   }
   return rows;
 }
+
+// ---- 道具の呼び出しの 1 行と結果（UI3） ----
+
+export type ToolState = "running" | "success" | "error";
+
+export function toolStateOf(result: Pick<ToolResultBody, "isError"> | undefined): ToolState {
+  if (!result) return "running";
+  return result.isError ? "error" : "success";
+}
+
+export const TOOL_STATE_LABEL: Record<ToolState, string> = { running: "実行中", success: "成功", error: "error" };
+
+/** 要約の長さの上限（文字） */
+export const SUMMARY_MAX = 160;
+
+const SUMMARY_FIELDS: Record<string, string[]> = {
+  Bash: ["command"],
+  Read: ["file_path"],
+  Edit: ["file_path"],
+  MultiEdit: ["file_path"],
+  Write: ["file_path"],
+  NotebookEdit: ["notebook_path"],
+  Grep: ["pattern"],
+  Glob: ["pattern"],
+  WebFetch: ["url"],
+  WebSearch: ["query"],
+  Task: ["description", "prompt"],
+  Agent: ["description", "prompt"],
+};
+
+function clip(text: string, max = SUMMARY_MAX): string {
+  const one = text.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+function stringOf(v: unknown): string {
+  if (typeof v === "string") return v;
+  try {
+    return JSON.stringify(v) ?? "";
+  } catch {
+    return String(v);
+  }
+}
+
+/** 入力の要約の 1 行。Bash は command、Read・Edit は file の path 等。知らない道具は入力の先頭。 */
+export function toolSummaryOf(call: Pick<ToolCallBody, "name" | "input">): string {
+  const input = call.input;
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const rec = input as Record<string, unknown>;
+    for (const f of SUMMARY_FIELDS[call.name] ?? []) {
+      const v = rec[f];
+      if (typeof v === "string" && v) return clip(v);
+    }
+    const first = Object.values(rec)[0];
+    if (first !== undefined) return clip(stringOf(first));
+    return "";
+  }
+  return input === undefined || input === null ? "" : clip(stringOf(input));
+}
+
+/** 閉じている時の 1 行（名前と要約）。 */
+export function toolLineOf(call: Pick<ToolCallBody, "name" | "input">): string {
+  const s = toolSummaryOf(call);
+  return s ? `${call.name}: ${s}` : call.name;
+}
+
+/** 入力を整形した JSON */
+export function formatInput(input: unknown): string {
+  if (typeof input === "string") return input;
+  try {
+    return JSON.stringify(input, null, 2) ?? "";
+  } catch {
+    return String(input);
+  }
+}
+
+/** 結果の中身を文に（文字列 / text block の配列 / その他は JSON）。 */
+export function resultTextOf(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((b) => (b && typeof b === "object" && "text" in b && typeof (b as { text: unknown }).text === "string" ? (b as { text: string }).text : formatInput(b)))
+      .join("\n");
+  }
+  if (content === undefined || content === null) return "";
+  return formatInput(content);
+}
+
+/** 長い結果の、最初に見せる行の数 */
+export const RESULT_HEAD_LINES = 20;
+
+/** 先頭 n 行と、残りの行の数。 */
+export function headLines(text: string, n = RESULT_HEAD_LINES): { head: string; rest: number } {
+  const lines = text.split("\n");
+  if (lines.length <= n) return { head: text, rest: 0 };
+  return { head: lines.slice(0, n).join("\n"), rest: lines.length - n };
+}
+
+/** subagent の見出しの 1 行: 「subagent: 説明（n 件）」と最後の task の進み。 */
+export function subagentLineOf(row: { call: Pick<ToolCallBody, "name" | "input">; children: readonly unknown[] }): string {
+  return `subagent: ${toolSummaryOf(row.call) || row.call.name}（${row.children.length} 件）`;
+}
+
+export function taskProgressOf(tasks: readonly Pick<TaskBody, "phase" | "summary">[]): string | null {
+  const last = tasks[tasks.length - 1];
+  if (!last) return null;
+  return last.summary ? `${last.phase}: ${clip(last.summary)}` : last.phase;
+}
+
+/**
+ * 開閉の状態を session ごとに覚える（行の key で）。session を切り替えて戻っても開いた行は開いたまま。
+ * version は変わる度に増える（画面の側が描き直しの合図に使う）。
+ */
+export class ExpandState {
+  private open = new Map<string, Set<string>>();
+  version = 0;
+
+  isOpen(session: string, key: string): boolean {
+    return this.open.get(session)?.has(key) ?? false;
+  }
+
+  toggle(session: string, key: string, to?: boolean): boolean {
+    let set = this.open.get(session);
+    if (!set) this.open.set(session, (set = new Set()));
+    const next = to ?? !set.has(key);
+    if (next) set.add(key);
+    else set.delete(key);
+    this.version++;
+    return next;
+  }
+}
+
+/** 画面が使う 1 つ（部品が作り直されても開閉を覚えている）。 */
+export const conversationExpand = new ExpandState();
 
 export interface VirtualRange {
   start: number;
