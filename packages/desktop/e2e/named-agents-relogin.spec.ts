@@ -12,6 +12,7 @@ type M = {
   namedAgents: Record<string, unknown>[] | null;
   agentLoginSupported: boolean;
   agentLogin: Record<string, unknown> | null;
+  namedAgentOps: { op: string; vars: Record<string, unknown> }[];
   restartFail: string[];
   loginCalls: { tool: string; name: string; resume?: boolean }[];
   centerAuth: (name: string, auth: string, loginError?: string | null) => void;
@@ -37,6 +38,7 @@ async function setup(page: Page, supported = true) {
   }, supported);
 }
 
+const cancelOps = async (page: Page) => (await read(page, "namedAgentOps")).filter((o) => o.op === "CancelAgentLogin").length;
 const restarts = async (page: Page) => (await read(page, "loginCalls")).filter((c) => c.tool === "rc_start").map((c) => c.name).sort();
 
 test("a named agent's session: the agent's login, then its LOGIN_REQUIRED sessions are restarted", async ({ page }) => {
@@ -110,3 +112,46 @@ test("the side row's key mark shows for a named agent's session as for the defau
     await expect(row.getByTestId("side-auth"), name).toHaveAttribute("data-auth", "login_required");
   }
 });
+
+test("W76 (W75 M2): a failed read of the list after SUCCEEDED restarts nothing; 「やり直す」 reads again and goes only to the sessions still LOGIN_REQUIRED", async ({ page }) => {
+  await setup(page);
+  await pickSession(page, "careery");
+  await page.getByTestId("terminal-auth").click();
+  const dlg = page.getByTestId("agent-relogin-dialog");
+  await dlg.getByTestId("agent-login-code").fill("good-code");
+  await dlg.getByTestId("agent-login-submit").click();
+  await expect.poll(async () => (await read(page, "agentLogin"))?.state).toBe("VERIFYING");
+  await mock(page, (m) => {
+    (m as unknown as { centerUnreachableError: string | null }).centerUnreachableError = "center に繋がらない";
+    m.agentLogin!.state = "SUCCEEDED";
+  });
+  await expect(dlg.getByTestId("agent-relogin-list-unreachable")).toHaveText("session の一覧を読めなかった。ログインは済んでいる。「やり直す」で起こし直す");
+  await expect(dlg.getByTestId("agent-relogin-restart-retry")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(await restarts(page)).toEqual([]);
+  // meanwhile careery was restarted elsewhere: only stroke-board is still LOGIN_REQUIRED
+  await mock(page, (m) => {
+    (m as unknown as { centerUnreachableError: string | null }).centerUnreachableError = null;
+    m.centerAuth("careery", "ok");
+  });
+  await dlg.getByTestId("agent-relogin-restart-retry").click();
+  await expect.poll(() => restarts(page)).toEqual(["stroke-board"]);
+  await expect(dlg).toHaveCount(0);
+});
+
+for (const how of ["×", "Esc"] as const) {
+  test(`W76 (W75 M1): closing the dialog by ${how} cancels the WAITING_CODE login once`, async ({ page }) => {
+    await setup(page);
+    await pickSession(page, "careery");
+    await page.getByTestId("terminal-auth").click();
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await expect(dlg.getByTestId("agent-login-code")).toBeVisible();
+    const cancels = async () => (await read(page, "agentLogin"))?.state === "CANCELLED";
+    if (how === "Esc") await page.keyboard.press("Escape");
+    else await page.getByRole("dialog").getByRole("button", { name: /^(Close|閉じる)$/ }).click();
+    await expect(dlg).toHaveCount(0);
+    await expect.poll(cancels).toBe(true);
+    await page.waitForTimeout(300);
+    expect(await cancelOps(page)).toBe(1);
+  });
+}

@@ -276,3 +276,40 @@ test("(k) W72 L4: an older center has no login button on the card", async ({ pag
   await expect(sec.getByTestId("named-agent-row-work")).toBeVisible();
   await expect(sec.getByTestId("named-agent-row-login-button")).toHaveCount(0);
 });
+
+test("(m1-i) W76: changing another named agent keeps the open login panel and does not cancel", async ({ page }) => {
+  const sec = await openSettings(page, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+  const panel = await openRowLogin(page, sec, "work");
+  await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+  const first = (await attempt(page)).attemptId;
+  const url = await panel.getByTestId("agent-login-url").textContent();
+  await sec.getByTestId("named-agent-row-cx").getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: "変更" }).click();
+  await sec.getByTestId("named-agent-edit-name").fill("cx2");
+  await sec.getByTestId("named-agent-edit-save").click();
+  await expect(sec.getByTestId("named-agent-row-cx2")).toBeVisible();
+  await expect(sec.getByTestId("named-agent-row-work").getByTestId("agent-login-code")).toBeVisible();
+  await expect(sec.getByTestId("agent-login-url")).toHaveText(url!);
+  expect((await attempt(page)).attemptId).toBe(first);
+  await page.waitForTimeout(300);
+  expect(await cancelCount(page)).toBe(0);
+});
+
+test("(m1-ii) W76: 「ログイン中（続きを開く）」 on an IN_PROGRESS card goes on with the same attempt", async ({ page }) => {
+  const sec = await openSettings(page);
+  const panel = await openRowLogin(page, sec, "work");
+  await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+  const first = (await attempt(page)).attemptId;
+  const url = await panel.getByTestId("agent-login-url").textContent();
+  await leave(page);
+  await mock(page, (m) => { for (const x of m.namedAgents!) if (x.id === "a2") x.login = "IN_PROGRESS"; });
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-resume");
+  await expect(resume).toHaveText("ログイン中（続きを開く）");
+  await resume.click();
+  await expect(sec.getByTestId("agent-login-url")).toHaveText(url!);
+  await expect(sec.getByTestId("agent-login-code")).toBeVisible();
+  expect((await attempt(page)).attemptId).toBe(first);
+  expect((await attempt(page)).state).toBe("WAITING_CODE");
+  expect(await cancelCount(page)).toBe(0);
+});
