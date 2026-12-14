@@ -170,6 +170,8 @@ export type AgentEvent =
   | { type: "login-required"; at: number; reason: "not-logged-in" | "expired" | "keychain-locked"; /** 画面に出た失敗の文（keychain-locked の時。本体が loginError として持つ）。 */ message?: string }
   /** 認証の URL が画面に出た（部品が決めた形の完全な URL）。 */
   | { type: "login-url"; at: number; url: string }
+  /** `/login` が code の入力を待っている（URL を拾えなくても code を送れる）。 */
+  | { type: "login-code-prompt"; at: number }
   /** 認証のコードの失敗（message = 画面の文。本体が loginError として持つ）。 */
   | { type: "login-error"; at: number; message: string }
   /** 認証が通った。 */

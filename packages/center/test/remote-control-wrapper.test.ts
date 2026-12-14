@@ -897,6 +897,15 @@ test("wrapper 起動: pty の text から認証状態を拾い、変わった時
   // resetLogin は URL と失敗理由だけ消す
   sup.resetLogin("pm1");
   assert.deepEqual([sup.status("pm1").auth, sup.status("pm1").loginUrl, sup.status("pm1").loginError], ["keychain_locked", null, null]);
+  assert.equal(sup.loginCodePrompted?.("pm1"), false);
+
+  // claude 2.1.346 の短い形の URL も拾い、code 待ちの文も目印にする
+  const SHORT_URL = `https://claude.ai/oauth/authorize?${"a".repeat(43)}`;
+  w.text(`If the browser didn't open, visit:\n\n${SHORT_URL}\n\nPaste code here if prompted > `);
+  await until(() => sup.status("pm1").loginUrl === SHORT_URL);
+  assert.equal(sup.loginCodePrompted?.("pm1"), true);
+  sup.resetLogin("pm1");
+  assert.equal(sup.loginCodePrompted?.("pm1"), false);
 
   // コード不正
   w.text("Invalid code. Please make sure the full code was copied\n");
@@ -910,6 +919,8 @@ test("wrapper 起動: pty の text から認証状態を拾い、変わった時
     ["login_required", null, null],
     ["login_required", LOGIN_URL, null],
     ["keychain_locked", LOGIN_URL, "Couldn't save your login"],
+    ["keychain_locked", null, null],
+    ["keychain_locked", `https://claude.ai/oauth/authorize?${"a".repeat(43)}`, null],
     ["keychain_locked", null, null],
     ["keychain_locked", null, "Invalid code"],
     ["ok", null, null],

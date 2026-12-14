@@ -219,13 +219,14 @@ export function registerTools(
     {
       title: "session 再ログイン開始",
       description:
-        "session の claude に `/login` を打ち込み（Claude account with subscription）、認証 URL が出るまで待って返す。session_list の auth が login_required / keychain_locked の時に使う。URL をブラウザで開いて得たコードを session_login_code に渡す",
+        "session の claude に `/login` を打ち込み（Claude account with subscription）、認証 URL が出るまで待って返す（URL を拾えず code 待ちの時は loginUrl: null と note。URL は session の端末の画面に出ている）。session_list の auth が login_required / keychain_locked の時に使う。URL をブラウザで開いて得たコードを session_login_code に渡す",
       inputSchema: { name: sessionName },
     },
     ({ name }) =>
       guard(async () => {
         if (!login) throw new Error("再ログインは使えない（pty 入力が無い）");
-        return json(await login.start(name));
+        const r = await login.start(name);
+        return json(r.loginUrl === null ? { ...r, note: "認証の URL を取れなかった。session の端末の画面に出ている URL を開き、得た code を session_login_code に渡す" } : r);
       }),
   );
   server.registerTool(

@@ -313,7 +313,8 @@ export interface CenterSession {
 /** `session_login` result: the URL the user opens in a browser to get the code. */
 export interface CenterLoginStart {
   name: string;
-  loginUrl: string;
+  /** null: the URL could not be read from the screen, but claude waits for a code (the URL is on the session's terminal). */
+  loginUrl: string | null;
 }
 
 /** `session_login_code` result. `error`: `Invalid code` or `Couldn't save your login` (keychain locked). */

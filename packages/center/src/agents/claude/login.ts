@@ -85,10 +85,20 @@ export function createClaudeLoginFlow(opts: {
       await sleep(t.menuMs);
       // ログイン方法の選択: 先頭（Claude account with subscription）
       send(name, ENTER);
-      const got = await waitFor(() => supervisor.status(name).loginUrl !== null, t.urlTimeoutMs);
-      const st = supervisor.status(name);
-      if (!got || !st.loginUrl) throw new Error(`認証 URL が出ない（${t.urlTimeoutMs}ms）: ${name}`);
-      return { name, loginUrl: st.loginUrl };
+      const prompted = (): boolean => supervisor.loginCodePrompted?.(name) === true;
+      await waitFor(() => supervisor.status(name).loginUrl !== null || prompted(), t.urlTimeoutMs);
+      let st = supervisor.status(name);
+      // code 待ちの文が先に出た時は、URL が続けて描かれる分だけ少し待つ
+      if (!st.loginUrl && prompted()) {
+        await waitFor(() => supervisor.status(name).loginUrl !== null, Math.min(t.urlTimeoutMs, 1000));
+        st = supervisor.status(name);
+      }
+      if (st.loginUrl) return { name, loginUrl: st.loginUrl };
+      if (prompted()) {
+        log(`session 再ログイン: ${name} 認証 URL を拾えず code 待ち（端末の URL を使う）`);
+        return { name, loginUrl: null };
+      }
+      throw new Error(`認証 URL が出ない（${t.urlTimeoutMs}ms）: ${name}`);
     },
 
     async code(name, code) {

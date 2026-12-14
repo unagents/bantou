@@ -559,6 +559,19 @@ test("session_login / session_login_code は LoginFlow に委譲。ok: false は
   assert.deepEqual(calls, [["start", "pm1"], ["code", "pm1", "AbC123#state_-"]]);
   await close();
 
+  // 短い形の URL はそのまま返す。URL が無い（code 待ち）時は loginUrl: null と案内
+  for (const loginUrl of [`https://claude.ai/oauth/authorize?${"a".repeat(43)}`, null]) {
+    const l2: LoginFlow = { start: async (name) => ({ name, loginUrl }), code: login.code };
+    const c2 = await connect({}, { login: l2 });
+    const r = await c2.client.callTool({ name: "session_login", arguments: { name: "pm1" } });
+    assert.equal(r.isError, undefined);
+    const body = JSON.parse(text(r));
+    assert.equal(body.loginUrl, loginUrl);
+    if (loginUrl === null) assert.match(body.note, /端末の画面に出ている URL/);
+    else assert.equal(body.note, undefined);
+    await c2.close();
+  }
+
   const none = await connect();
   const r = await none.client.callTool({ name: "session_login", arguments: { name: "pm1" } });
   assert.equal(r.isError, true);

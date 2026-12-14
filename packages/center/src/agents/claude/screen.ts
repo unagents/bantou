@@ -49,6 +49,8 @@ export const CONNECTED_TEXT = "/remote-control is active";
 export const CONNECTED_DROPS = 2;
 /** 認証 URL の照合に残す直近の text（文字数）。URL は 500 文字前後で、TUI の折返しで複数チャンクに分かれる。 */
 export const LOGIN_URL_TAIL = 2048;
+/** `/login` が code を待つ時の文。 */
+export const LOGIN_CODE_PROMPT_TEXT = "Paste code here";
 
 
 /**
@@ -192,6 +194,7 @@ export function createClaudeScreen(opts: { autoConsent: boolean }): ScreenReader
   let blockOpen = false;
   let settleAt: number | null = null;
   let lastUrl: string | undefined;
+  let promptTail = "";
   return {
     feed(chunk, now) {
       const text = chunk.text;
@@ -204,6 +207,10 @@ export function createClaudeScreen(opts: { autoConsent: boolean }): ScreenReader
       urlTail = (urlTail + text).slice(-LOGIN_URL_TAIL);
       if (lurl) urlTail = "";
       out.push(...authEvents(ev, lurl, now));
+      if ((promptTail + text).includes(LOGIN_CODE_PROMPT_TEXT)) {
+        promptTail = "";
+        out.push({ type: "login-code-prompt", at: now });
+      } else promptTail = (promptTail + text).slice(-LOGIN_CODE_PROMPT_TEXT.length);
       // 利用者の返事を待つ画面
       const sh = (setupTail + text).replace(/\s+/g, "");
       setupTail = sh.slice(-SETUP_TAIL);

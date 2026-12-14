@@ -340,7 +340,7 @@ export const typeDefs = /* GraphQL */ `
 
   type LoginStart {
     name: String!
-    loginUrl: String!
+    loginUrl: String
   }
 
   type LoginCodeResult {

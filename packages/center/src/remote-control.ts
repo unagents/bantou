@@ -173,6 +173,8 @@ export interface RemoteControlSupervisor {
   list(): RcStatus[];
   /** `/login` を始める前に loginUrl / loginError を消す（auth は変えない）。 */
   resetLogin(project: string): void;
+  /** resetLogin の後に `/login` が code の入力を待つ文を出したか（URL を拾えない時の目印）。 */
+  loginCodePrompted?(project: string): boolean;
   shutdown(): Promise<void>;
   /**
    * 準備完了を知らせる（部品の event `ready` など、画面の読み取り以外の元）。starting の時だけ state を connected にする。遠隔の URL は要らない。
@@ -221,6 +223,8 @@ const CLOSE_WAIT_MS = 2000;
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 interface Entry {
+  /** resetLogin の後に code 待ちの文が出た。 */
+  loginCodePrompt?: boolean;
   project: ProjectConfig;
   status: RcStatus;
   child: ChildLike | null;
@@ -998,6 +1002,9 @@ export function createRemoteControlSupervisor(opts: {
           case "login-url":
             setAuth(e, { loginUrl: ev.url });
             break;
+          case "login-code-prompt":
+            e.loginCodePrompt = true;
+            break;
           case "send-input":
             log(`remote-control の有効化確認に ${ev.data.trim()} を送信: project=${name}`);
             writeInput(ev.data);
@@ -1522,7 +1529,12 @@ export function createRemoteControlSupervisor(opts: {
         return { queued: false, reason: err instanceof Error ? err.message : String(err) };
       }
     },
-    resetLogin: (name) => setAuth(get(name), { loginUrl: null, loginError: null }),
+    resetLogin: (name) => {
+      const e = get(name);
+      e.loginCodePrompt = false;
+      setAuth(e, { loginUrl: null, loginError: null });
+    },
+    loginCodePrompted: (name) => get(name).loginCodePrompt === true,
     shutdown: async () => {
       closing = true;
       await Promise.all([...entries.keys()].map((n) => stop(n)));

@@ -16,7 +16,9 @@ function fakeSupervisor(names: string[]) {
     });
   }
   const resets: string[] = [];
+  const prompted = new Set<string>();
   const sup = {
+    loginCodePrompted: (n: string) => prompted.has(n),
     status: (n: string) => {
       const s = map.get(n);
       if (!s) throw new Error(`未定義の project: ${n}`);
@@ -24,12 +26,13 @@ function fakeSupervisor(names: string[]) {
     },
     resetLogin: (n: string) => {
       resets.push(n);
+      prompted.delete(n);
       const s = map.get(n)!;
       s.loginUrl = null;
       s.loginError = null;
     },
   } as unknown as RemoteControlSupervisor;
-  return { sup, map, resets };
+  return { sup, map, resets, prompted };
 }
 
 /** core に実行中の sink を繋ぎ、届いた入力を文字列で溜める。 */
@@ -65,6 +68,31 @@ test("start: Esc → /login → Enter（方法 1）の順に打ち、URL が出�
   map.get("pm1")!.loginUrl = URL;
   assert.deepEqual(await p, { name: "pm1", loginUrl: URL });
   assert.deepEqual(resets, ["pm1"]);
+});
+
+test("start: 短い形の URL（claude.ai/oauth/authorize?<値>）も返す", async () => {
+  const { sup, map } = fakeSupervisor(["pm1"]);
+  const { core, inputs } = runningCore("pm1");
+  const flow = createLoginFlow({ supervisor: sup, core, log: () => {}, timings: { ...timings, urlTimeoutMs: 5000 } });
+  const p = flow.start("pm1");
+  await waitFor(() => inputs.length >= 3);
+  const short = `https://claude.ai/oauth/authorize?${"a".repeat(43)}`;
+  map.get("pm1")!.loginUrl = short;
+  assert.deepEqual(await p, { name: "pm1", loginUrl: short });
+});
+
+test("start: URL が拾えなくても code 待ちの文が出たら URL 無しで返し、code を送れる", async () => {
+  const { sup, map, prompted } = fakeSupervisor(["pm1"]);
+  const { core, inputs } = runningCore("pm1");
+  const flow = createLoginFlow({ supervisor: sup, core, log: () => {}, timings: { ...timings, urlTimeoutMs: 5000 } });
+  const p = flow.start("pm1");
+  await waitFor(() => inputs.length >= 3);
+  prompted.add("pm1");
+  assert.deepEqual(await p, { name: "pm1", loginUrl: null });
+  const c = flow.code("pm1", "abc#def");
+  await waitFor(() => inputs.length >= 5);
+  Object.assign(map.get("pm1")!, { auth: "ok", loginUrl: null, loginError: null });
+  assert.equal((await c).ok, true);
 });
 
 test("start: 実行中でない session・未定義の session・URL が出ない時は投げる", async () => {

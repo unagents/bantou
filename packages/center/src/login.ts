@@ -6,8 +6,8 @@ import type { AuthState } from "./remote-control.js";
 
 export interface LoginStartResult {
   name: string;
-  /** ブラウザで開く認証 URL。 */
-  loginUrl: string;
+  /** ブラウザで開く認証 URL。拾えなかった時は null（code は送れる。URL は session の端末に出ている）。 */
+  loginUrl: string | null;
 }
 
 /** 失敗の理由の種類（文言を読まずに分けるため）。 */
