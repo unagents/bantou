@@ -255,3 +255,109 @@ D1 → D2 → D3。B19 は予備（U3 の実測で socket の道は自分で気�
 2. 0.1.101 には設定で端末の表示に戻す道（`conversationView: false`）を残す。
 3. D2（claude の pty の道を消す）・D3（pty-wrapper を外す）は 0.1.101 では出さない。0.1.101 が動くのを確かめた後の 0.1.102 で出す。
 4. 決め 3（claude.ai・アプリからの remote control）は確かめずに失う事を受け入れる。
+
+## 0.1.102 で消す範囲（R38、2026-12-14、`feat/conv-0102` 4cfd050a を読んだ）
+
+D2・D3 の前の review。master-cap の決め（E1 引き継ぎ・conversationView=false は読み捨て＋警告 1 行・terminal 系の口は C3 の案内 1 行で残す・決め 3 は失う・外部記憶の橋と login spawn と claude-parent-env と hooks の --settings は残す）に従う。行数は `wc -l` の実測（file 全体）。**file:行 の細目は E2 以降の worker が着手時に grep で確定する**（この review は file 単位。下の「見ていない範囲」を参照）。
+
+### 全体の見積り
+
+| 単位 | 消す行 | 触る file | 備考 |
+|---|---|---|---|
+| E2 center | 約 2,000〜2,600 | 約 30 | src の端末の部品 + remote-control.ts の pty の道（約 600〜900 行） |
+| E3a ui・web 画面 + e2e | 約 1,000〜1,300 | 約 25 | TerminalView.vue 575 ほか |
+| E3b center-client・web server・desktop Rust | 約 700〜900 | 約 15 | terminal.ts 362、handlers.ts 176、terminal.rs 107 ほか |
+| E4 pty-wrapper | 約 945（Cargo.lock 318 含む）+ 設定の数行 | 約 12 | package ごと削除 |
+| E5 test・docs | test 約 4,000〜6,000 | 約 60 | 下の振り分け |
+
+W141 の概算（3000〜4000 行・80〜100 file）は src だけなら合う。test を含めると超える。
+
+### E2 center の pty の道を消す
+
+**消す file（全体）**: `src/wrapper.ts`（73）のうち下記「残す」を除く部分 / `agents/claude/screen.ts`（319）/ `agents/claude/setup-screens.ts`（39）/ `agents/claude/first-input.ts`（10）/ `agents/claude/transcript.ts`（178。使うのは adapter.ts の prompt 監視だけ。`claudeConfigDir`・`projectDirName` は context-usage.ts 側に在り、消さない）/ `agents/codex/signals.ts`（390）/ `agents/codex/osc.ts`（107）/ `agents/codex/queue.ts`（55。import 元が無い）/ `startup-input.ts`（86）と `input-lock.ts`（94）は pty の入力の排他（利用者の draft）なので消す方向だが、`daemon.ts`・`graphql/resolvers/mutation.ts` が使っているため **E2 の最後に import を外して消す**（先に外さない）。
+
+**変える file（要点）**
+- `remote-control.ts`（1667）: 境は「**supervisor は残し、pty の道だけ消す**」。根拠: supervisor（Entry・状態・再起動・ready・stall）は `conversationLaunch`／`conversationRevoke`（176–178 行）と codex・claude の stream の起動が共有し、sessions.ts が全面で使う。消す: `wrapper`・`livePty`・`screenBlock`・`ReadyVia = "screen"`・`startupStall.cause = "screen"`（42–54, 254–307 行）、`add` の `wrapper` 引数、`encodeInput/encodeResize/encodeStop/parseWrapperLine`、`createSubmitTracker`、`draftBase`、`screen.poll`（1040–1049 行付近）、`onAgentEvents` の `from: "screen"` 枝、`wrapperStopHow`、`close-pty` の猶予（117 行）、`noticeProbe` の `enterPendingAt`、`hasNotice/beginNotice/pastNotice`（pty 用の知らせの入れ方。会話の道は `notice-delivery.ts` が stream へ入れる）。ここが一番大きく、**E2 の中で最後に切る**。
+- `core.ts`（459）: 境は「**file ごと消す**」。pty 出力の queue（`push`・`chunks`・`CORE_QUEUE_MAX_BYTES`）、draft の推定（`applyDraftInput`・`SubmitTracker`）、区切りの push は端末だけの物。残す物は `http.ts` の案内に要る `CONVERSATION_VIEW_NOTICE`（C3 の 1 行）の定数だけで、`http.ts`／`conversation-compat.ts` に移す。importer: http.ts・daemon.ts・remote-control.ts・agents/types.ts・agents/claude/login.ts・graphql/context.ts・graphql/resolvers/subscription.ts。
+- `http.ts`（807）: 境は「**route は残し、中身を案内の 1 行に**」。`CORE_PATH`（40）の `output|input|resize|attachments` を残す（決めどおり）。output は案内 1 行を流して閉じる（457 行の枝を全 session に）、input・resize は 409 + 案内、attachments は残す（会話の添付で使用）。`core` 引数・`isConversation` 判定・`chunk` の流し（492）・`INPUT_LOCKED_MESSAGE` を消す。
+- `sessions.ts`（2181）: 856 行 `wrapper: true`、248 行コメント、`config.conversationView` の分岐（1391）を「常に会話」に。E1・E2 の引き継ぎ（E2 で無条件）をここで。`usage-wiring.ts`・`daemon.ts`・`resession.ts`（690。`pasteInput` を消す）も同様に pty の分を外す。
+- `agents/claude/adapter.ts`（157）: `sendText`・screen・transcript の配線を消す。`agents/claude/launch.ts`（279）: wrapper 用の引数（`buildWrapperPrefix` 系）を消し、`buildClaudeStreamArgs` は残す。`agents/claude/login.ts`（127）: screen・core を使う分を消し、**agent-login.ts の spawn は残す**。`agents/claude/mcp.ts`・`mcp-session.ts`: wrapper.ts の `BANTOU_SERVER_KEY`・`MEMORY_SERVER_KEY` の定数 import を維持（残す。下）。`agents/claude/settings.ts`・`status-line.ts`（99）・`cli.ts`・`stand-in.ts`・`coordinator-mcp.ts`: statusLine の設定が **context 使用量の取得に使われていないか**を確かめてから消す（会話の道は stream の usage を使う。判断は E2 の worker が grep で。外すなら `agents/claude/context-usage.ts` の `parseStatusLine`・`StatusLineContext` だけ）。
+- `agents/types.ts`（348）・`agents/registry.ts`: `createProjectScreen`・`first-input`・`plan.pty`・`sendText` を型から外す。`config.ts`（114・154 行）: `conversationView` は**消さない**。読み捨て、false なら起動の log に警告 1 行。`graphql/schema-types.ts`・`resolvers/subscription.ts`（195）: terminal 系は残し、中身を C3 の案内に。`notice-delivery.ts`（664）は pty の入れ方の分岐だけ（`livePty`・`enterPending`）を消す。
+
+**残す file と理由**
+- `wrapper.ts` の定数（`BANTOU_SERVER_KEY`・`MEMORY_SERVER_KEY`）と、`agents/claude/parent-env.ts`・`agent-login.ts`・`agents/claude/hook-config.ts`・`hook-events.ts`・`conversation/hook-routing.ts`: hooks の `--settings`・橋・login は決めで残す。wrapper.ts の残りを別 file（例 `server-keys.ts`）へ移して `wrapper.ts` を消す案を推奨。
+- `agents/claude/context-usage.ts`（301）・`src/context-usage.ts`（94）: 会話の道が使う（`usage-wiring`・`daemon`・`sessions`）。`agents/claude/reap.ts`（157）: `conversation/process-guard.ts:20` が `isPidAlive`・`listProcesses` を使うので残す（`matchesRc`・`reapOrphans` の pty の分が未使用になれば後で削る。今回は触らない）。
+- `agents/codex/rollout.ts`・`rollout-file.ts`・`resume.ts`: `agents/codex/past-notice.ts` と `codex/resume.ts` が使う。会話の道（`conversation/codex-launch.ts`・`codex-conversation-supervisor.ts`）が `resume.ts` を使うかを E2 で確認し、使わなければ rollout・past-notice も消す（推奨: 消す。決まっていない点 3）。`agents/codex/{notice,merge,mcp,toml,path,launch,wording,adapter}.ts`: launch・merge・mcp は codex の stream の起動が使う。`adapter.ts` の signals の配線だけ消す。
+- `input-lock.ts`: 会話の道の入力の排他は `conversation/` 側に別に在る。pty 用だけなら消す。
+
+**完了の条件**: `bun run build` と center の test が通る。claude・codex の session を起こしても pty・wrapper の process が出ない（`pgrep -f pty-wrapper` が空）。conversationView=false で起動しても落ちず、log に警告 1 行。印の無い既存 session が次の起床で会話の道になる。terminal 系の GraphQL・REST に古い client が繋いでも案内 1 行が返る。
+
+### E3a ui・web の画面と e2e
+
+**消す**: `ui/components/TerminalView.vue`（575）、`ui/composables/{terminalSendQueue(97),useTerminalStore(82),terminalBuffer(41),terminalKeys(28)}.ts`、`ui/api/{terminal(66),terminal-events(37)}.ts`。
+**変える**: `ui/api/index.ts`・`sessions.ts`・`types/index.ts`（terminal の型）、`MainBoard.vue`・`SessionBar.vue`・`AppHeader.vue`・`useSessionBoard.ts`・`agentView.ts`（view が terminal の session には「center を更新して」の 1 行）、`web/app/components/PhoneSessionPage.vue`（225）・`PhoneSessionList.vue`（213）・`pages/s/[name].vue`・`web/app/utils/keyboard{Follow,Viewport}.ts`（端末のキーボード追従。会話の入力欄が使うなら残す。要確認）、`web/app/tauri/transport.ts`（terminal の分）。
+**残す**: `conversation/Composer.vue`・`composables/conversationInput.ts`・`useConversationDrop.ts`・`ui/api/attachment.ts`（会話の添付）。
+**完了**: `bun run build`・ui 単体・web の e2e が通る。画面に端末が出ない。
+
+### E3b center-client・web の server・desktop の Rust
+
+**消す**: `center-client/src/terminal.ts`（362。index.ts の export を外す）、`web/server/utils/terminal/handlers.ts`（176）。`web/server/api/sessions/[name]/{output.get,input.post,resize.post}.ts` は **route を残して案内 1 行を返す**（古い client 対策。決め 3 に準ずる）。`desktop/src-tauri/src/terminal.rs`（107）の `post`・`session_url`（UI9 の注: `center_url` は `center_mcp.rs:171` が使うので残す）。
+**変える**: `desktop/src-tauri/src/attachment.rs:166`（pty への打鍵をやめ、保存 id を返す。UI9）、`lib.rs`（command の登録）、`center.rs`（1834）・`launch.rs`（506）・`center_graphql.rs`（910）の terminal の分（要確認）。`center-client/test/rust-parity.test.ts` は Rust との対応表なので同時に直す。
+**完了**: `cargo test`・center-client の test・`bun run build`。
+
+### E4 pty-wrapper を外す
+
+**消す**: `packages/pty-wrapper/`（`main.rs` 343・`strip.rs` 159・`proto.rs` 92・`lib.rs`・`Cargo.toml`・`Cargo.lock` 318）。
+**変える（同じ commit）**: `desktop/src-tauri/tauri.conf.json:20-22`・`center-app/src-tauri/tauri.conf.json:18-21` の `externalBin`、`desktop/scripts/build-sidecar.ts:58-65`、`desktop/scripts/bundle-center-app.sh`、`center-app/scripts/update-center.sh:705`、`center-app/test/update-center-world.mjs:28`、`README`（root・desktop・center）、`desktop/package.json`、root の workspace 設定、`desktop/scripts/release.sh`。`center/src/wrapper.ts` の `resolveWrapperPath` は E2 で消える。
+**注意（更新の互換）**: 古い版の center-app から更新する時、`update-center.sh` が `bantou-pty-wrapper` を回す。`externalBin` と同じ commit で直さないと更新が壊れる。古い版の update-center.sh が新しい bundle に `bantou-pty-wrapper` が無い事で落ちないか、`update-center-world.mjs` の「古い版 → 新しい版」で確かめる。
+**完了**: `update-center-world` と `update-center.test.mjs` が通る。bundle に pty-wrapper が入らない。
+
+### E5 test の整理と docs
+
+ここに下の test の振り分けの (i)(ii) を実施し、README・計画・release note を直す。
+
+### 並行と順
+
+1. **E1**（別 worker、sessions.ts・resession.ts を触る）→ **E2**（E1 と同じ file を触るので E1 の後）。
+2. E2 の中の順: (a) http.ts・graphql の案内化（先に出せる。他と衝突しない）→ (b) claude/codex の adapter・screen・signals 等を消す → (c) core.ts・startup-input・input-lock → (d) remote-control.ts と sessions.ts の整理。(d) は同じ worker が一続きでやる。
+3. **E3a と E3b は E2 と並行可**（ui・web・desktop は center の src に触れない）。ただし E3a・E3b は「古い center に新しい画面」が出ないよう、案内の 1 行（E2 (a)）が出た後に版を出す。E3a と E3b は web の `transport.ts`・`web/server` で触る file が分かれるなら並行可、`web/app/tauri/transport.ts` だけ E3a に寄せる。
+4. **E4 は E2 の後**（`wrapper.ts` の import が全部消えてから）。E3b と file は被らない（`desktop/scripts`・`tauri.conf.json` を E3b が触らない約束）。
+5. **E5 は各単位の test を各単位の中で直し、残り・docs だけを最後に**。test は src と同じ commit で直す（build が落ちる為）。
+
+### center の test の振り分け（197 file、端末・wrapper に触れる物）
+
+conversationView:false を明示した 24 file は全部下に入れた（567cf0cb の 19 file と 69bd84a3 の 6 file のうち、いま branch に在る物。1 file は重複）。方針: false を消し「会話の道が既定」で確かめる。
+
+**(i) 消す（端末の部品そのもの）**: `remote-control-wrapper.test.ts`（1439）、`core.test.ts`、`setup-screens.test.ts`、`agents-codex-signals.test.ts`（627）、`agents-codex-osc.test.ts`、`agent-claude-golden.test.ts`（608。screen の golden）、`startup-prompt.test.ts`・`startup-prompt-supervisor.test.ts`（pty の初回の指示。会話の初回は `conversation-first-message-b12.test.ts` が確かめる）、`draft-input-random.test.ts`、`codex-paste-hold*.test.ts`（3）、`not-connected-when-stalled.test.ts`、`connected-notify.test.ts`、`input-lock.test.ts`、`remote-control-turn-reset.test.ts`、`codex-live3b.test.ts`、`fake-codex-input.ts`・`helpers/wrapper-binary.ts`・`helpers/codex-replay.ts`（helper）、`agents-codex-launch.test.ts`（pty の引数。stream の分は `conversation-*` に在るか要確認）、`auth-url.test.ts`（login の screen の分のみ。agent-login の分は残す）。**約 20 file**。
+
+**(ii) 会話の道に書き換える（共通の仕様）**: conversationView:false の 24 file のうち、`sessions.test.ts`（false 5 箇所）・`resession.test.ts`・`session-sleep.test.ts`・`session-stopping.test.ts`・`session-model.test.ts`・`session-model-restart.test.ts`・`agent-store.test.ts`・`settings-mcp-servers.test.ts`・`startup-input-wiring.test.ts`（pty の分は消し、会話の入力の分を残す）・`notice-next-user-start.test.ts`・`claude-notice-race.test.ts`・`claude-notice-wiring.test.ts`・`codex-notice-{relaunch,resession,rewake}.test.ts`・`codex-op-races.test.ts`・`agents-codex-{flow,live-flow,supervisor}.test.ts`・`review-agent-codex-flow.test.ts`・`conversation-codex-sessions-x4.test.ts`・`daemon-smoke.test.ts`・`helpers/{lifecycle-scenarios,smoke-center}.ts`（**helper は先に直す**。多数の file が使う）。うち `conversation-resession-b13`・`conversation-approval-renotice-b18`・`conversation-parity-w137`・`conversation-hooks-b16` が既に会話の道で同じ事を確かめているので、`codex-notice-resession`・`notice-next-user-start` の pty 側の分は「名を挙げて消す」でよい。そのほか端末の語を含む共通の spec: `approvals.test.ts`・`graphql{,-query,-mutation,-subscription,-subscription-leak,-ui-docs}.test.ts`・`http*.test.ts`・`remote-control.test.ts`・`remotes.test.ts`・`resession`・`tools.test.ts`・`coordinator.test.ts`・`login.test.ts`・`notice-delivery-{model,random}.test.ts`・`notice-old-format.test.ts`・`agents-codex-{notice,delivery,adapter}.test.ts`・`named-agents-launch.test.ts`・`agent-launch-race.test.ts`・`review-turn-error.test.ts`・`schema-server.test.ts`（語の出方は screen・terminal・pty の混在。**書き換えか残すかは各 file の 1 回の読みで決める**）。**約 24 file（false の 24 を含む）+ 約 25 file（語を含む共通）**。
+
+**(iii) そのまま残す**: `conversation-*.test.ts`・`graphql-conversation-c{2,3}.test.ts`（C3 の案内の test。E2 (a) で期待が変わらないか見る）・`remote-control-conversation-launch.test.ts`・`client-keys`・`request-*`・`session-changes`・`stand-in-bridge`・`mcp-assign`・`daemon-smoke-owner`・`notice-continue-wiring` など、語の出現が 1〜3 でコメント・変数名程度の物（約 110 file）。
+
+### 他の package の test の振り分け
+
+- **ui（単体）**: 消す: `terminal-send-queue.test.ts`・`terminal-events.test.ts`（terminal-keys・buffer の test があれば同様）。書き換え: なし。残す: `conversation-input.test.ts`・`graphql-docs.test.ts`（terminal の document を外すなら期待を直す）ほか。
+- **center-client**: 消す: `terminal.test.ts`。書き換え: `rust-parity.test.ts`（Rust の terminal.rs の変更に合わせる）・`client.test.ts`・`events.test.ts`・`sessions.test.ts`（terminal の分のみ）。残す: `mcp`・`center-settings`・`center-error`。
+- **web**: 単体 — 消す: `test/server/utils/terminal/output-redact.test.ts`・`output-address.test.ts`（handlers.ts が消えるなら。route を残して案内だけなら redact・address は不要）、書き換え: `nitro-wiring.test.ts`。e2e — 消す: `terminal.spec.ts`・`phone-terminal-scroll.spec.ts`・`phone-keyboard-{hold,bottom,follow}.spec.ts`（端末のキーボード。会話の入力欄で同じ挙動を保つなら書き換え。推奨: 会話の入力欄で同等が既に在るか確認し、無ければ書き換え）。書き換え: `phone-drilldown`・`phone-session-state`・`session-list`・`session-wake`・`session-model`・`message-drawer`・`attach-pick-cancel`・`pc-attach-check`・`pc-board`（偽の center が terminal の session を返す所を会話に）。残す: `phone-conversation-session`・`request-detail`・`settings`・`pc-unknown-url`・`phone-dialogs-fit`。
+- **desktop e2e**: 消す: `terminal.spec.ts`・`terminal-keys.spec.ts`・`terminal-buffer.spec.ts`・`fixed-columns.spec.ts`・`input-lock.spec.ts`・`startup-waiting.spec.ts`（端末の列・待ち表示。会話の道に同じ物が在るか E3a で確認）。書き換え: `attachment.spec.ts`（UI9）・`session-add`・`session-bar`・`agents`・`login`・`named-agents-relogin`・`context-usage`・`agent-row-layout`・`session-path`・`session-servers`。残す: `conversation-session.spec.ts`・`center-update`・`settings*`・`request-detail`・`session-changes`・`pane-resize`・`server-max-parallel`・`local-network`・`message-drawer`。
+- **center-app**: `update-center-world.mjs`・`update-center.test.mjs` は E4 で書き換え（pty-wrapper の期待を外す）。`settings.test.mjs` は残す。
+- **Rust**: `desktop` の `terminal.rs`・`attachment.rs` の unit を E3b で書き換え。`pty-wrapper` の test は package ごと消す。
+
+数の見積り（center）: (i) 約 20、(ii) 約 49、(iii) 約 128（197 の内。端末・wrapper に触れない約 80 を含む）。web・desktop・ui・center-client の個別の数は上の列挙どおり（消す約 17、書き換え約 25、残す約 30）。
+
+### 決まっていない点（計画・決めに無い事）
+
+1. **statusLine の扱い**: claude の statusLine（context 使用量の取り込み）を消すと、会話の道が使う usage が欠けないか。案 A（推奨）: 会話の道は stream の usage を使うので statusLine を消す。案 B: 残す。利用者から見える差: A は session の context 表示が stream 由来だけになる（取れない間は空）、B は差なし。
+2. **端末のキーボード追従（web の phone の e2e）**: 端末が消えた後も phone の入力欄でキーボードの高さを追う物が要るか。案 A（推奨）: 会話の入力欄の追従へ書き換え、`keyboardFollow.ts` は残す。案 B: 消す。差: B は phone でキーボードが入力欄に重なる恐れ。
+3. **codex の rollout・past-notice**: 会話の道が `resume.ts` を使わないなら消せる。案 A（推奨）: 使われない物は E2 で消す。案 B: 0.1.103 まで残す。差: 利用者に見える差は無い（消す量が違うだけ）。
+4. **web の `/api/sessions/[name]/{output,input,resize}`**: 案 A（推奨）: route を残して案内 1 行。案 B: 消して 404。差: B は古い phone/PWA が空の画面ではなく失敗で止まる。
+5. **`agents/claude/reap.ts` の `reapOrphans`**: pty の孤児の掃除が会話の道で不要か。案 A: 今回は残す（`process-guard` が使う分があるため）。案 B: 後で削る。差: 無し。
+6. **E1 と E2 の順**: E1（別 worker）が `sessions.ts`・`resession.ts` を同時に触っている。E2 の (d) は E1 の merge 後。
+
+### 見ていない範囲
+
+- `remote-control.ts` の 1049 行以降、`sessions.ts`・`resession.ts`・`daemon.ts` の本文（grep と先頭の読みのみ）。行番号は 4cfd050a の物で、E1 の push で動く。
+- desktop の Rust（`center.rs`・`launch.rs`・`center_graphql.rs` の terminal の分）、`center-app/src-tauri`、`release.sh` の中身。
+- ui の `SettingsDialog.vue`・`useBoard.ts` などの terminal 語の中身（語の一致のみ）。
+- center の test の中身（語の出現数と file 名からの振り分け。各 file の読みはしていない）。web・desktop の e2e も file 名と語の一致のみ。
+- 約 128 file の (iii) は個別に挙げていない。
