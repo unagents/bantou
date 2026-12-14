@@ -88,9 +88,13 @@ export interface CodexAppServerDriver {
 
 const APPROVAL_METHODS = new Set<string>([SERVER_REQUEST_METHODS.commandExecutionApproval, SERVER_REQUEST_METHODS.fileChangeApproval]);
 
+const LEGACY_APPROVAL_METHODS = new Set<string>(["applyPatchApproval", "execCommandApproval"]);
+
 /** handler が無い・投げた時の答え。許可は decline、他は error。 */
 export function fallbackReply(method: string, message: string): ServerRequestReply {
   if (APPROVAL_METHODS.has(method)) return { result: { decision: "decline" } };
+  // 古い形（applyPatchApproval・execCommandApproval）は ReviewDecision の拒否 "denied"（X2）
+  if (LEGACY_APPROVAL_METHODS.has(method)) return { result: { decision: "denied" } };
   return { error: { code: RPC_INTERNAL_ERROR, message } };
 }
 
