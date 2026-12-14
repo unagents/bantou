@@ -114,3 +114,8 @@ export function queuedCountOf(events: readonly ConversationEvent[]): number {
   }
   return n;
 }
+
+/** The session's claude needs a re-login (the StatusBar's 「要再ログイン」 shows for these auth states). */
+export function loginNeededOf(auth: string | null | undefined): boolean {
+  return auth === "login_required" || auth === "keychain_locked";
+}

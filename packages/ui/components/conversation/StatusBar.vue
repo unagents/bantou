@@ -3,10 +3,12 @@
 // 値の元: 会話の event（status・context）を先に、無ければ Session の field（activity・contextUsage）。芯は composables/conversationInput.ts。
 import { computed, ref } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { canInterrupt, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
+import { canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
 import type { Session } from "../../types/index";
 
-const props = defineProps<{ session: string; info?: Session | null }>();
+const props = defineProps<{ session: string; info?: Session | null; auth?: string | null }>();
+const emit = defineEmits<{ relogin: [] }>();
+const loginNeeded = computed(() => loginNeededOf(props.auth));
 const { store, version } = useConversationStore();
 
 const events = computed(() => {
@@ -38,6 +40,21 @@ async function interrupt() {
     <span v-if="contextLabel" data-testid="status-context">{{ contextLabel }}</span>
     <span v-if="status.model" data-testid="status-model">{{ status.model }}</span>
     <span v-if="status.permissionMode" data-testid="status-permission">{{ status.permissionMode }}</span>
+    <UTooltip
+      v-if="loginNeeded"
+      :text="auth === 'keychain_locked' ? 'ログインを保存できなかった。ホストの keychain を解錠してから再ログイン' : 'claude の認証が切れた。再ログインが要る'"
+    >
+      <UButton
+        size="xs"
+        :color="auth === 'keychain_locked' ? 'error' : 'warning'"
+        variant="subtle"
+        icon="i-lucide-key-round"
+        :label="auth === 'keychain_locked' ? 'keychain ロック中' : '要再ログイン'"
+        data-testid="conversation-auth"
+        :data-auth="auth"
+        @click="emit('relogin')"
+      />
+    </UTooltip>
     <UButton
       v-if="canInterrupt(status.work)"
       class="ml-auto"

@@ -161,6 +161,40 @@ test.describe("PC width main screen", () => {
     await expect.poll(() => stack.mutations.filter((m) => m.name === "wakeSession")).toEqual([{ name: "wakeSession", variables: { name: "beta" } }]);
   });
 
+  test("re-login: the session's 要再ログイン opens the dialog; the URL shows and the code is sent", async ({ page, stack }) => {
+    stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", auth: "login_required" }]);
+    await page.goto("/s/alpha");
+    await page.getByTestId("conversation-auth").first().click();
+    await expect(page.getByTestId("login-dialog")).toBeVisible();
+    await page.getByTestId("login-start").click();
+    await expect(page.getByTestId("login-url")).toHaveText("https://login.example.test/oauth?code=e2e");
+    await page.getByTestId("login-code").fill("abc123#xyz");
+    await page.getByTestId("login-send").click();
+    await expect.poll(() => stack.mutations.filter((m) => m.name === "submitSessionLoginCode")).toEqual([{ name: "submitSessionLoginCode", variables: { name: "alpha", code: "abc123#xyz" } }]);
+    await expect(page.getByTestId("login-dialog")).toBeHidden();
+    expect(stack.mutations.filter((m) => m.name === "startSessionLogin")).toEqual([{ name: "startSessionLogin", variables: { name: "alpha" } }]);
+  });
+  for (const [label, url] of [
+    ["the short claude.ai URL", `https://claude.ai/oauth/authorize?${"a".repeat(43)}`],
+    ["no URL (claude waits for a code)", null],
+  ] as const) {
+    test(`re-login with ${label}: the code field shows and the code is sent`, async ({ page, stack }) => {
+      stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", auth: "login_required" }]);
+      stack.center.tools.set("login_url", url as never);
+      await page.goto("/s/alpha");
+      await page.getByTestId("conversation-auth").first().click();
+      await page.getByTestId("login-start").click();
+      await expect(page.getByTestId("login-code")).toBeVisible();
+      if (url) await expect(page.getByTestId("login-url")).toHaveText(url);
+      else {
+        await expect(page.getByTestId("login-url")).toHaveCount(0);
+        await expect(page.getByTestId("login-url-missing")).toContainText("端末の画面に出ている URL");
+      }
+      await page.getByTestId("login-code").fill("abc123#xyz");
+      await page.getByTestId("login-send").click();
+      await expect(page.getByTestId("login-dialog")).toBeHidden();
+    });
+  }
   test("dropping a file on the conversation uploads it", async ({ page, stack }) => {
     stack.setSessions(["alpha"]);
     await page.goto("/s/alpha");

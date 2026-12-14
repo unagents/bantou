@@ -28,7 +28,7 @@ const restarts = (stack: Stack) => stack.mutations.filter((m) => m.name === "res
 async function openRelogin(page: Page, name: string, phone: boolean) {
   await page.goto(`/s/${name}`);
   if (phone) await page.getByTestId("phone-relogin-open").click();
-  else await page.getByTestId("terminal-auth").first().click();
+  else await page.getByTestId("conversation-auth").first().click();
 }
 
 export function namedAgentsReloginTests(phone: boolean) {

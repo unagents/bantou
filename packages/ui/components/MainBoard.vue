@@ -335,7 +335,7 @@ defineExpose({ openCenter, openCenterUpdate });
               @dragover="conversationDrop.onDragOver"
               @drop="conversationDrop.onDrop"
             >
-              <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" />
+              <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
               <ConversationView class="min-h-0 flex-1" :session="selectedGroup.name" />
               <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" />
             </div>
