@@ -3,7 +3,8 @@
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
 import { computed, ref } from "vue";
-import { sessionAttachPick } from "../../api/attachment";
+import { sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
+import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { applyCommand, commandCandidatesOf, keyActionOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
@@ -22,20 +23,31 @@ const sending = ref(false);
 const notice = ref<string | null>(null);
 const picked = ref(0);
 /** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れたら空にする */
-const attachments = ref<{ id: string; name: string }[]>([]);
+const attachments = ref<PendingAttachment[]>([]);
 
-/** UI9: 添付の釦。desktop は file を選んで center に保存し、返った id を次の発言の添付にする（pty には打たない） */
-async function attach() {
-  emit("attach");
+/** 保存の結果を受ける（attached を貯め、断りを知らせに出す）。 */
+async function take(saving: () => Promise<AttachOutcome>) {
   try {
-    const r = await sessionAttachPick(props.session, true);
-    attachments.value.push(...(r.attached ?? []).map((a) => ({ id: a.id, name: a.name })));
-    if (r.errors.length) notice.value = r.errors.join("\n");
+    const r = await saving();
+    attachments.value = addAttached(attachments.value, r.attached);
+    notice.value = r.errors.length ? r.errors.join("\n") : null;
   } catch (e) {
     notice.value = e instanceof Error ? e.message : String(e);
   }
 }
-defineExpose({ attachments });
+
+/** UI9: 添付の釦。file を選んで center に保存し、返った id を次の発言の添付にする（pty には打たない） */
+async function attach() {
+  emit("attach");
+  await take(() => sessionAttachPick(props.session, true));
+}
+/** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
+const attachPaths = (paths: string[]) => take(() => sessionAttachPaths(props.session, paths, true));
+const attachFiles = (files: File[]) => take(() => sessionAttachFiles(props.session, files, true));
+function detach(id: string) {
+  attachments.value = removeAttached(attachments.value, id);
+}
+defineExpose({ attachments, attachPaths, attachFiles, detach });
 
 const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
@@ -45,12 +57,11 @@ async function send() {
   sending.value = true;
   notice.value = null;
   try {
-    const ids = attachments.value.map((a) => a.id);
-    const result = await store.sendMessage(props.session, text.value, ids.length ? ids : undefined);
+    const { result, rest } = await sendWithAttachments(store.sendMessage, props.session, text.value, attachments.value);
     notice.value = sendNoticeOf(result);
     if (result === "ok") {
       text.value = "";
-      attachments.value = [];
+      attachments.value = rest;
       emit("sent");
     }
   } catch (e) {
@@ -101,6 +112,12 @@ function onKeydown(e: KeyboardEvent) {
     </ul>
     <p v-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
     <p v-else-if="notice" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
+    <ul v-if="attachments.length > 0" class="mb-1 flex flex-wrap gap-1" data-testid="composer-attachments">
+      <li v-for="a in attachments" :key="a.id" class="flex items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs" data-testid="composer-attachment">
+        <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
+        <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
+      </li>
+    </ul>
     <div class="flex items-end gap-2">
       <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" aria-label="添付" data-testid="composer-attach" @click="attach" />
       <UTextarea

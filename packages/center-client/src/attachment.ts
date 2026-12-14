@@ -19,6 +19,8 @@ const TYPES_HINT = "png / jpeg / gif / webp のみ";
 export interface AttachOutcome {
   saved: string[];
   errors: string[];
+  /** UI9: a conversation session's saved images (id = saved file name), sent with the next message instead of typed into the pty. */
+  attached?: { id: string; name: string; type: string }[];
 }
 
 /** The center's answer to a saved image. */
@@ -138,10 +140,11 @@ export interface ByteSource {
 export function createAttachments(terminals: Terminals, opts: AttachmentsOptions = {}) {
   const log = opts.log;
   return {
-    async attachBytes(sessionName: string, sources: ByteSource[]): Promise<AttachOutcome> {
+    /** `conversation`: keep the saved files as attachments (`attached`) and type nothing into the pty (UI9). */
+    async attachBytes(sessionName: string, sources: ByteSource[], conversation = false): Promise<AttachOutcome> {
       const session = checkSessionName(sessionName);
       const target = await terminals.getTarget();
-      const out: AttachOutcome = { saved: [], errors: [] };
+      const out: AttachOutcome = conversation ? { saved: [], errors: [], attached: [] } : { saved: [], errors: [] };
       for (const src of sources) {
         let loaded: ReturnType<typeof loadBytes>;
         try {
@@ -156,13 +159,14 @@ export function createAttachments(terminals: Terminals, opts: AttachmentsOptions
           const s = await upload({ fetch: opts.fetch, target, session, data: loaded.data, kind: loaded.kind, log: opts.log });
           log?.info(`attachment [${session}]: saved ${s.path} (${s.bytes} bytes, ${s.type})`);
           out.saved.push(s.path);
+          out.attached?.push({ id: s.path.split(/[\\/]/).pop()!, name: loaded.name, type: s.type });
         } catch (e) {
           const m = (e as Error).message;
           log?.warn(`attachment [${session}]: ${loaded.name}: ${m}`);
           out.errors.push(`${loaded.name}: ${m}`);
         }
       }
-      if (out.saved.length > 0) {
+      if (out.saved.length > 0 && !conversation) {
         try {
           await terminals.input(session, toBase64(new TextEncoder().encode(inputText(out.saved))));
         } catch (e) {

@@ -11,6 +11,7 @@
 import ConversationView from "../../../ui/components/conversation/ConversationView.vue";
 import StatusBar from "../../../ui/components/conversation/StatusBar.vue";
 import Composer from "../../../ui/components/conversation/Composer.vue";
+import { useConversationDrop } from "../../../ui/composables/useConversationDrop";
 
 const props = defineProps<{ name: string }>();
 const name = computed(() => props.name);
@@ -42,6 +43,10 @@ const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 const auth = computed(() => row.value?.auth ?? null);
 const conversation = computed(() => row.value?.view === "conversation");
 const loginNeeded = computed(() => auth.value === "login_required" || auth.value === "keychain_locked");
+// UI9: a file dropped on the conversation goes to the composer's attachments (not typed into the pty).
+const conversationFrame = ref<HTMLElement | null>(null);
+const conversationComposer = ref<InstanceType<typeof Composer> | null>(null);
+const conversationDrop = useConversationDrop(conversationFrame, conversationComposer, () => inputLocked.value);
 
 const changes = useSessionChanges(() => name.value);
 // The body's tab (page state, not in the URL); another session's page starts on the chat. The terminal stays mounted
@@ -167,10 +172,18 @@ function renamed(from: string, to: string) {
       </div>
       <!-- The terminal is attached only to a session on the center's list (or while the list cannot be asked). -->
       <p v-else-if="!row && centerList.reachable" class="text-cork-muted p-4 text-sm" data-testid="session-loading">読み込み中…</p>
-      <div v-else-if="conversation" :key="name" class="flex h-full min-h-0 min-w-0 flex-col" data-testid="conversation-session">
+      <div
+        v-else-if="conversation"
+        :key="name"
+        class="flex h-full min-h-0 min-w-0 flex-col"
+        data-testid="conversation-session"
+        ref="conversationFrame"
+        @dragover="conversationDrop.onDragOver"
+        @drop="conversationDrop.onDrop"
+      >
         <StatusBar :session="name" :info="row ?? null" />
         <ConversationView class="min-h-0 flex-1" :session="name" />
-        <Composer :session="name" :locked="inputLocked" />
+        <Composer ref="conversationComposer" :session="name" :locked="inputLocked" />
       </div>
       <TerminalView
         v-else

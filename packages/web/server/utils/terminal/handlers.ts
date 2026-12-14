@@ -161,9 +161,11 @@ export function createAttachmentsHandler(getClient: () => CenterClient): EventHa
     const data = new Uint8Array(body);
     if (sniffType(data) !== type) throw createError({ statusCode: 415, statusMessage: "unsupported_media_type", data: { error: "画像の型が違う" } });
     try {
-      const got = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }]));
+      // UI9: 会話の session（x-bantou-conversation: 1）は pty に打たず、次の発言の添付（attached の id）にする
+      const conversation = getHeader(event, "x-bantou-conversation") === "1";
+      const got = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }], conversation));
       // 断りの文（center への接続の error の原文が入りうる）は address を含まない形に
-      const out = { saved: got.saved, errors: await Promise.all(got.errors.map((m) => c.safeText(m))) };
+      const out = { saved: got.saved, errors: await Promise.all(got.errors.map((m) => c.safeText(m))), ...(got.attached ? { attached: got.attached } : {}) };
       if (out.saved.length === 0) throw createError({ statusCode: 502, statusMessage: "center_error", data: out });
       return out;
     } catch (e) {

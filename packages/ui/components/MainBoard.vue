@@ -7,6 +7,7 @@ import { useElementSize } from "@vueuse/core";
 import ConversationView from "./conversation/ConversationView.vue";
 import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
+import { useConversationDrop } from "../composables/useConversationDrop";
 
 const props = defineProps<{
   /** A session to show picked (web: the URL `/s/<name>` opened at PC width). Unset: the board picks as usual. */
@@ -115,6 +116,10 @@ watch([centerOpen, settingsOpen], ([c, s]) => {
 
 let stopApprovals: (() => void) | undefined;
 onMounted(() => (stopApprovals = approvalsStore.start()));
+// UI9: a file dropped on a conversation session goes to its composer's attachments (not typed into the pty).
+const conversationFrame = ref<HTMLElement | null>(null);
+const conversationComposer = ref<InstanceType<typeof Composer> | null>(null);
+const conversationDrop = useConversationDrop(conversationFrame, conversationComposer, () => selectedGroup.value?.inputLocked === true);
 onBeforeUnmount(() => stopApprovals?.());
 
 /** What the header needs: counts, the center's state, and the ways to open the dialogs. */
@@ -322,10 +327,13 @@ defineExpose({ openCenter, openCenterUpdate });
               :key="selectedGroup.name"
               class="flex h-full min-h-0 flex-col"
               data-testid="conversation-session"
+              ref="conversationFrame"
+              @dragover="conversationDrop.onDragOver"
+              @drop="conversationDrop.onDrop"
             >
               <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" />
               <ConversationView class="min-h-0 flex-1" :session="selectedGroup.name" />
-              <Composer :session="selectedGroup.name" :locked="selectedGroup.inputLocked" />
+              <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" />
             </div>
             <TerminalView
               v-else

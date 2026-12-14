@@ -54,8 +54,8 @@ export function attachImageProblem(f: { type: string; size: number }): string | 
 }
 
 /** Files the browser holds (picked or dropped): each image's bytes go to the backend's upload (`/api/sessions/:name/attachments`). */
-export async function sessionAttachFiles(session: string, files: File[]): Promise<AttachOutcome> {
-  const out: AttachOutcome = { saved: [], errors: [] };
+export async function sessionAttachFiles(session: string, files: File[], conversation = false): Promise<AttachOutcome> {
+  const out: AttachOutcome = conversation ? { saved: [], errors: [], attached: [] } : { saved: [], errors: [] };
   for (const f of files) {
     // The same check as a paste, before the file is read: a wrong type or a file over 20MB is not read nor sent.
     const bad = attachImageProblem(f);
@@ -65,8 +65,12 @@ export async function sessionAttachFiles(session: string, files: File[]): Promis
     }
     const bytes = new Uint8Array(await f.arrayBuffer());
     try {
-      const r = await getTransport().invoke<AttachOutcome>("session_attach_bytes", undefined, { headers: { "x-bantou-session": session }, body: bytes });
+      const headers: Record<string, string> = { "x-bantou-session": session };
+      // UI9: a conversation session keeps the saved file as an attachment of the next message (not typed into the pty).
+      if (conversation) headers["x-bantou-conversation"] = "1";
+      const r = await getTransport().invoke<AttachOutcome>("session_attach_bytes", undefined, { headers, body: bytes });
       out.saved.push(...r.saved);
+      if (out.attached) out.attached.push(...(r.attached ?? r.saved.map((p) => ({ id: p.split(/[\\/]/).pop()!, name: f.name, type: f.type }))));
       out.errors.push(...r.errors);
     } catch (e) {
       out.errors.push(`${f.name}: ${e instanceof Error ? e.message : String(e)}`);
@@ -88,7 +92,7 @@ export const pickBrowserFiles = (): Promise<File[]> | null => browserPick()?.() 
 /** File dialog (several files). Cancel returns empty lists. */
 export async function sessionAttachPick(session: string, conversation = false): Promise<AttachOutcome> {
   const pick = browserPick();
-  if (pick) return sessionAttachFiles(session, await pick());
+  if (pick) return sessionAttachFiles(session, await pick(), conversation);
   return getTransport().invoke<AttachOutcome>("session_attach_pick", { session, ...(conversation ? { conversation } : {}) });
 }
 
