@@ -37,11 +37,21 @@ const peerTurn = () => {
   out({ type: "command_lifecycle", state: "completed", command_id: id });
 };
 const rl = createInterface({ input: process.stdin });
+let ctxCalls = 0;
 rl.on("line", (l) => {
   const v = JSON.parse(l);
   if (v.type === "control_request") {
     // FAKE_CONTROL_OUT があれば、受けた control の subtype と中身を 1 行ずつ足す
     if (process.env.FAKE_CONTROL_OUT) appendFileSync(process.env.FAKE_CONTROL_OUT, JSON.stringify(v.request) + "\n");
+    // get_context_usage（B10）: FAKE_CTX=unsupported で unsupported_request、FAKE_CTX_DELAY_MS で答えを遅らせる。答えの totalTokens は呼びごとに 1000 ずつ増える
+    if (v.request.subtype === "get_context_usage") {
+      if (process.env.FAKE_CTX === "unsupported") return out({ type: "control_response", response: { subtype: "error", request_id: v.request_id, error: "Unsupported control request subtype: get_context_usage", error_code: "unsupported_request" } });
+      ctxCalls++;
+      const body = { totalTokens: ctxCalls * 1000, maxTokens: 200000, percentage: ctxCalls * 0.5, model: "claude-x", categories: [] };
+      const reply = () => out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: body } });
+      const d = Number(process.env.FAKE_CTX_DELAY_MS ?? 0);
+      return d > 0 ? void setTimeout(reply, d) : reply();
+    }
     out({ type: "control_response", response: { subtype: "success", request_id: v.request_id, response: v.request.subtype === "initialize" ? { capabilities: ["msg_lifecycle_v1"], commands: [] } : {} } });
     if (v.request.subtype === "initialize" && process.env.FAKE_PEER === "1") setTimeout(peerTurn, 30);
     if (v.request.subtype === "initialize" && ri >= 0 && process.env.FAKE_CRASH_ON_RESUME === "1") setTimeout(() => process.exit(3), 20);

@@ -195,7 +195,7 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
         if (total === undefined) return [];
         const window = num(usage.modelContextWindow);
         const percentage = window && window > 0 ? Math.round((total / window) * 1000) / 10 : 0;
-        return [ev({ kind: "context", totalTokens: total, percentage })];
+        return [ev({ kind: "context", totalTokens: total, percentage, ...(window !== undefined ? { windowTokens: window } : {}) })];
       }
       case NOTIFICATION_METHODS.error: {
         const err = isRec(p.error) ? p.error : {};

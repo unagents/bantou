@@ -70,7 +70,8 @@ export type StatusBody = {
   model?: string;
 };
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
-export type ContextBody = { kind: "context"; totalTokens: number; percentage: number };
+/** windowTokens・model は分かる時だけ（B10。claude の get_context_usage、codex の modelContextWindow） */
+export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string };
 export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "restart" };
 /** login 切れ = code "auth_required" */
 export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string };

@@ -4,9 +4,11 @@
  *   行: control の行は control-channel、他は normalize → hub.push。session_id を system/init と result から覚える。
  *   状態: ready → busy は center の send と、center の send の無い turn の始まり（command_lifecycle started・peer の発言。B22）。
  *     result・command_lifecycle completed で ready。
+ *   context: result の後に control の get_context_usage を 1 回聞き、context の event を hub に入れる（B10。context-poll.ts）。
  *   落ちた時: 予期しない終了は `--resume <覚えた id>` で 1 回だけ起こし直す（divider restart）。2 回目は failed と notice。
  *   会話の本文は log に出さない。
  */
+import { createContextPoll } from "./context-poll.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult, type IncomingControlHandler } from "./control-channel.js";
 import type { AskBroker } from "./ask-broker.js";
 import type { ClaudeCapabilities } from "./capabilities.js";
@@ -51,6 +53,8 @@ export interface ConversationSupervisorOptions {
   /** 起こし直した（origin を後の B15 が使う） */
   onRestart?: (info: { attempt: number; sessionId: string | null }) => void;
   initializeTimeoutMs?: number;
+  /** result の後に get_context_usage を聞くか（既定 true。B10） */
+  contextPoll?: boolean;
   /** 起こし直しの上限（既定 1） */
   maxRestarts?: number;
   driverFactory?: (o: ClaudeStreamDriverOptions) => ClaudeStreamDriver;
@@ -92,6 +96,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   /** center の send で無く始まった turn の最中（B22） */
   let selfTurn = false;
   const gateAbort = new AbortController();
+  const contextPoll = o.contextPoll === false ? null : createContextPoll({ request: (st) => control(st), onContext: (b) => pushEvent(b), log });
   o.askBroker?.bindSessionId(() => sessionId ?? "");
   const canUseTool = o.onCanUseTool ?? o.askBroker?.onCanUseTool;
 
@@ -123,6 +128,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     if (out.length) o.hub.push(o.session, out);
     if (line.kind === "result") selfTurn = false;
     if (line.kind === "result" && state === "busy") setState("ready");
+    if (line.kind === "result") contextPoll?.afterTurn();
     // B22: center の send の無い turn（messenger の知らせで claude が自分で始めた turn 等）も状態に出す
     const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
     if (state === "ready" && (lifecycle === "started" || out.some((x) => x.type === "event" && x.event.kind === "user_message"))) {
@@ -202,6 +208,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     // 起こし直し: buffer は残し divider(restart) を入れる（hub 経由で購読者にも届ける）
     pushEvent({ kind: "divider", reason: "restart" });
     o.budget.setState(o.session, "running");
+    contextPoll?.reset();
     o.onRestart?.({ attempt: restarts, sessionId });
     const r = await launch(sessionId);
     if (stopping) return;

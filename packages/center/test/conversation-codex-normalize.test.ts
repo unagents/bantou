@@ -44,7 +44,7 @@ test("1 turn の通知の列 → 期待の event 列", () => {
     { kind: "tool_result", toolUseId: "w1", content: "", isError: false },
     { kind: "notice", level: "info", code: "plan", text: "1. やる" },
     { kind: "assistant_block", messageId: "a1", index: 0, block: "text", text: "終わり" },
-    { kind: "context", totalTokens: 5000, percentage: 2.5 },
+    { kind: "context", totalTokens: 5000, percentage: 2.5, windowTokens: 200000 },
     { kind: "turn_end", result: "success" },
   ]);
 });

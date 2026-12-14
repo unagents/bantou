@@ -13,7 +13,7 @@
  *   turn_end                                  → turn-ended（lastMessage = 控えた最後の text）
  *   ask / ask_resolved                        → awaiting-user / awaiting-cleared
  *   task                                      → background（subagent でない作業の数。started +1 / notification −1）
- *   usage                                     → 口だけ（B10 の get_context_usage で値を入れる）
+ *   context                                   → usage（B10。claude は get_context_usage の答え、codex は thread/tokenUsage/updated）
  * 会話の本文は log に出さない。
  */
 import type { AgentEvent } from "../agents/types.js";
@@ -97,6 +97,9 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
           if (tasks.size !== before) emit({ type: "background", at, subagents: null, tasks: tasks.size });
           return;
         }
+        case "context":
+          emit({ type: "usage", at, usedTokens: ev.totalTokens, windowTokens: ev.windowTokens ?? null, percent: ev.percentage, ...(ev.model ? { model: ev.model } : {}) });
+          return;
         default:
           return;
       }
