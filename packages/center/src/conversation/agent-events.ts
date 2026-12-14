@@ -1,0 +1,107 @@
+/**
+ * 会話の表示の session（stream の claude）から、今の AgentEvent を作る（計画の単位 B15）。
+ * supervisor の状態と、hub に入った確定の event を受け、daemon の agentEvents.publish へ渡す列を作る。
+ * これで今の購読者（作業状態・最終メッセージの窓・リセッション・承認の知らせ直し 等）が hooks 無しで動く。
+ *
+ * 対応:
+ *   supervisor starting → ready（初回）      → ready（origin: resume の id で起こしたら resume、それ以外 startup）
+ *   supervisor の起こし直し（onRestart）の後の ready → ready（origin: 前の id が在れば resume、無ければ startup）
+ *   onSessionId                               → conversation
+ *   user_message                              → turn-started（user.text。本文は今の口どおり外部記憶だけが読む）
+ *   assistant_block（text・親無し）           → その turn の最後の text を控える
+ *   turn_end                                  → turn-ended（lastMessage = 控えた最後の text）
+ *   ask / ask_resolved                        → awaiting-user / awaiting-cleared
+ *   task                                      → background（subagent でない作業の数。started +1 / notification −1）
+ *   usage                                     → 口だけ（B10 の get_context_usage で値を入れる）
+ * 会話の本文は log に出さない。
+ */
+import type { AgentEvent } from "../agents/types.js";
+import type { SupervisorState } from "./conversation-supervisor.js";
+import type { ConversationEvent } from "./types.js";
+
+export type ConversationAgentEventsOptions = {
+  publish: (events: AgentEvent[]) => void;
+  /** 起動の時に続きの id を渡したか（origin = resume） */
+  resumed?: boolean;
+  now?: () => number;
+};
+
+export interface ConversationAgentEvents {
+  onStateChange(state: SupervisorState, prev: SupervisorState): void;
+  onSessionId(id: string, prev: string | null): void;
+  onRestart(info: { attempt: number; sessionId: string | null }): void;
+  /** hub に入った確定の event（購読で受けた物。partial は渡さない） */
+  onEvent(ev: ConversationEvent): void;
+  /** 使用量（B10 が値を入れる口） */
+  usage(u: { usedTokens: number | null; windowTokens: number | null; percent: number | null; model?: string }): void;
+}
+
+const ASK_KIND = { permission: "permission", question: "question", plan: "plan" } as const;
+
+export function createConversationAgentEvents(o: ConversationAgentEventsOptions): ConversationAgentEvents {
+  const now = o.now ?? Date.now;
+  let origin: "startup" | "resume" = o.resumed ? "resume" : "startup";
+  let readySent = false;
+  let lastText: string | null = null;
+  const openAsks = new Set<string>();
+  const tasks = new Set<string>();
+  const emit = (ev: AgentEvent) => o.publish([ev]);
+
+  return {
+    onStateChange(state, prev) {
+      if (state === "ready" && (prev === "starting" || !readySent)) {
+        readySent = true;
+        emit({ type: "ready", at: now(), origin });
+      }
+    },
+    onSessionId(id) {
+      emit({ type: "conversation", at: now(), conversationId: id });
+    },
+    onRestart(info) {
+      origin = info.sessionId ? "resume" : "startup";
+      readySent = false;
+      lastText = null;
+      openAsks.clear();
+      tasks.clear();
+    },
+    onEvent(ev) {
+      const at = ev.at;
+      switch (ev.kind) {
+        case "user_message":
+          lastText = null;
+          emit({ type: "turn-started", at, user: { text: ev.text } });
+          return;
+        case "assistant_block":
+          if (ev.block === "text" && !ev.parentToolUseId && ev.text.trim() !== "") lastText = ev.text;
+          return;
+        case "turn_end": {
+          const outcome = ev.result === "success" ? "complete" : ev.result === "interrupted" ? "aborted" : "error";
+          const lastMessage = lastText;
+          lastText = null;
+          emit({ type: "turn-ended", at, outcome, lastMessage, ...(outcome === "error" && ev.reason ? { errorKind: ev.reason } : {}) });
+          return;
+        }
+        case "ask":
+          openAsks.add(ev.askId);
+          emit({ type: "awaiting-user", at, kind: ASK_KIND[ev.type] ?? "unknown" });
+          return;
+        case "ask_resolved":
+          if (!openAsks.delete(ev.askId)) return;
+          emit({ type: "awaiting-cleared", at });
+          return;
+        case "task": {
+          const before = tasks.size;
+          if (ev.phase === "started") tasks.add(ev.taskId);
+          else if (ev.phase === "notification") tasks.delete(ev.taskId);
+          if (tasks.size !== before) emit({ type: "background", at, subagents: null, tasks: tasks.size });
+          return;
+        }
+        default:
+          return;
+      }
+    },
+    usage(u) {
+      emit({ type: "usage", at: now(), ...u });
+    },
+  };
+}

@@ -6,6 +6,9 @@ import { createBufferBudget, type BufferBudget } from "./conversation/buffer-bud
 import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
 import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
+import { createConversationAgentEvents } from "./conversation/agent-events.js";
+import type { AgentEvent } from "./agents/types.js";
+import type { SupervisorState } from "./conversation/conversation-supervisor.js";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
 import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
 import { isLegacyEntry, migrateEntry, type LegacyCtx } from "./mcp-legacy.js";
@@ -325,6 +328,8 @@ export function createSessionManager(opts: {
     budget?: BufferBudget;
     guard?: ProcessGuard;
   };
+  /** 会話の表示の session の AgentEvent（B15。daemon は agentEvents.publish に流す）。conversationView が false なら呼ばない。 */
+  onConversationAgentEvents?: (name: string, events: AgentEvent[]) => void;
 }): SessionManager {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
@@ -346,13 +351,23 @@ export function createSessionManager(opts: {
             },
             log: (m) => log(m),
           });
-        return { budget, hub, guard, sessions: new Map<string, ConversationSupervisor>() };
+        return { budget, hub, guard, sessions: new Map<string, ConversationSupervisor>(), startedAt: new Map<string, string>(), unsub: new Map<string, () => void>() };
       })()
     : undefined;
   /** 新しい claude の session を supervisor で起こす（conversationView が true の時だけ呼ぶ）。 */
   const startConversation = async (rec: SavedSession): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
+    // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
+    const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, evs) });
+    conv.unsub.get(rec.name)?.();
+    conv.startedAt.set(rec.name, new Date().toISOString());
+    conv.unsub.set(
+      rec.name,
+      conv.hub.subscribe(rec.name, conv.hub.page(rec.name, { latest: true }, 1).headSeq, conv.hub.epoch, (item) => {
+        if (item.kind !== "partial") bridge.onEvent(item);
+      }),
+    );
     const s = createConversationSupervisor({
       session: rec.name,
       guard: conv.guard,
@@ -364,7 +379,16 @@ export function createSessionManager(opts: {
       stream: { permissionMode: rec.permissionMode },
       ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
       ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
-      onSessionId: (id) => {
+      onStateChange: (state, prev) => {
+        bridge.onStateChange(state, prev);
+        opts.events?.publish({ reason: "changed", name: rec.name });
+      },
+      onRestart: (info) => {
+        conv.startedAt.set(rec.name, new Date().toISOString());
+        bridge.onRestart(info);
+      },
+      onSessionId: (id, prev) => {
+        bridge.onSessionId(id, prev);
         const r = saved.get(rec.name);
         if (r && r.conversationId !== id) {
           r.conversationId = id;
@@ -386,6 +410,9 @@ export function createSessionManager(opts: {
       await s.stop();
       conv.sessions.delete(name);
     }
+    conv.unsub.get(name)?.();
+    conv.unsub.delete(name);
+    conv.startedAt.delete(name);
     if (mode === "remove") conv.budget.remove(name);
     else if (conv.budget.state(name) !== undefined || s) conv.budget.setState(name, mode === "sleep" ? "sleeping" : "stopped");
   };
@@ -511,7 +538,14 @@ export function createSessionManager(opts: {
     }
     return { agentId: r.agentId, agentName: opts.namedAgentInfo?.(r.agentId)?.name ?? r.agentId };
   };
-  const info = (s: RcStatus): SessionInfo => ({
+  /** 会話の表示の session は、一覧の状態を supervisor の実態から出す（B15。TUI の RemoteControlSupervisor は stopped のまま）。 */
+  const convState = (st: SupervisorState): RcStatus["state"] => (st === "starting" ? "starting" : st === "ready" || st === "busy" ? "connected" : st === "failed" ? "error" : "stopped");
+  const info = (raw: RcStatus): SessionInfo => {
+    const sup = conv?.sessions.get(raw.project);
+    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt } : raw;
+    return infoOfStatus(s);
+  };
+  const infoOfStatus = (s: RcStatus): SessionInfo => ({
     name: s.project,
     path: s.path,
     state: s.state,

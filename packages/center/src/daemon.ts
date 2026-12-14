@@ -232,6 +232,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
   });
   const sessions = createSessionManager({
+    // 会話の表示の session（stream）の AgentEvent を今の購読者へ（B15。conversationView が false なら来ない）
+    onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,
     namedAgentInfo: (agentId) => namedAgents.getSync(agentId),
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
