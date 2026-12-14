@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createApprovals } from "../src/approvals.js";
@@ -14,6 +15,9 @@ import type { LinkClient, LinkInbound, PeerMark } from "../src/server-link.js";
 import { createJsonListStore } from "../src/store.js";
 import { createInputLock } from "../src/input-lock.js";
 import { createStartupInput, type StartupOutcome, type StartupRun } from "../src/startup-input.js";
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 
 /** supervisor の偽物（stop を持つ）。 */
 function fakeSupervisor(initial: ProjectConfig[]) {
@@ -69,6 +73,7 @@ beforeEach(async () => {
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
@@ -82,13 +87,16 @@ const setup = (extra: Partial<Parameters<typeof createSessionManager>[0]> = {}) 
   const mgr = createSessionManager({
     config, supervisor: fs.sup, store, log: () => {}, waitMs: 0, events,
     onSleepChange: (n, s) => changes.push(`${n}:${s}`),
+    conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] },
     ...extra,
-  });
+  } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
   return { ...fs, store, mgr, seen, changes };
 };
 const savedOf = async (): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
 
-test("sleep: claude を止め（stop）、sleeping を保存し、一覧は state=stopped・sleeping=true。event と身代わり通知が出る。remove はしない（記録は残る）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("sleep: claude を止め（stop）、sleeping を保存し、一覧は state=stopped・sleeping=true。event と身代わり通知が出る。remove はしない（記録は残る）", async () => {
   const { mgr, calls, seen, changes } = setup();
   await mgr.create({ name: "pm1" });
   const r = await mgr.sleep("pm1");
@@ -118,7 +126,8 @@ test("sleep / wake: config 由来・未定義の session は error", async () =>
   await assert.rejects(() => mgr.wake("nope"), /未定義の session: nope/);
 });
 
-test("wake: スリープを解いて --continue（resume）で起動し直す。保存・event・身代わり解除の通知が出る", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("wake: スリープを解いて --continue（resume）で起動し直す。保存・event・身代わり解除の通知が出る", async () => {
   const { mgr, calls, seen, changes } = setup();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1");
@@ -131,7 +140,8 @@ test("wake: スリープを解いて --continue（resume）で起動し直す。
   assert.equal(seen.filter((e) => e.reason === "sleep").length, 2);
 });
 
-test("wake: supervisor.start が失敗したら、眠ったままに戻す（sleeping を保存、身代わりを置き直す通知、エラーを返す）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("wake: supervisor.start が失敗したら、眠ったままに戻す（sleeping を保存、身代わりを置き直す通知、エラーを返す）", async () => {
   const { mgr, sup, changes } = setup();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1");
@@ -150,7 +160,8 @@ test("wake: supervisor.start が失敗したら、眠ったままに戻す（sle
   assert.equal(r.sleeping, false);
 });
 
-test("wake: 眠っていない session には何もしない（start しない）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("wake: 眠っていない session には何もしない（start しない）", async () => {
   const { mgr, calls } = setup();
   await mgr.create({ name: "pm1" });
   const r = await mgr.wake("pm1");
@@ -158,7 +169,8 @@ test("wake: 眠っていない session には何もしない（start しない�
   assert.deepEqual(calls, ["add:pm1", "start:pm1"]);
 });
 
-test("restore: 眠っていた session は起動せず眠ったまま復帰し、身代わりの通知が出る。眠っていない session は --continue で復帰する", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("restore: 眠っていた session は起動せず眠ったまま復帰し、身代わりの通知が出る。眠っていない session は --continue で復帰する", async () => {
   const mk = (name: string, sleeping?: boolean): SavedSession => ({ name, path: join(dir, name), permissionMode: "auto", createdAt: "2026-11-21T00:00:00Z", ...(sleeping ? { sleeping } : {}) });
   await writeFile(join(dir, "sessions.json"), JSON.stringify([mk("zzz", true), mk("awake")]));
   const { mgr, calls, changes } = setup();
@@ -182,7 +194,8 @@ const setupStartup = (extra: Partial<Parameters<typeof createSessionManager>[0]>
   return { ...setup({ startup, restoreStartup: (n) => run(n), ...extra }), lock, outcomes, startup, run };
 };
 
-test("restore: 起動の指示は非スリープ・成功の session にだけ。lock してから supervisor.start(resume・prompt)。released で解け、渡し終えになる（A）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("restore: 起動の指示は非スリープ・成功の session にだけ。lock してから supervisor.start(resume・prompt)。released で解け、渡し終えになる（A）", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([savedMk("zzz", true), savedMk("awake")]));
   const { mgr, starts, lock, outcomes } = setupStartup();
   await mgr.restore();
@@ -194,7 +207,8 @@ test("restore: 起動の指示は非スリープ・成功の session にだけ�
   assert.equal(lock.isLocked("awake"), false);
 });
 
-test("restore: 起動の指示を作らない（リセッション待ち等）session は指示も入力の停止も無い。新規・手で起動し直す・スリープ→wake（引継ぎ無し）・自動の再起動の経路にも無い（A・3 つ以外）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("restore: 起動の指示を作らない（リセッション待ち等）session は指示も入力の停止も無い。新規・手で起動し直す・スリープ→wake（引継ぎ無し）・自動の再起動の経路にも無い（A・3 つ以外）", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([savedMk("zzz", true), savedMk("busy")]));
   const { mgr, starts, lock } = setupStartup({ restoreStartup: () => undefined });
   await mgr.restore();
@@ -207,7 +221,8 @@ test("restore: 起動の指示を作らない（リセッション待ち等）se
   for (const n of ["zzz", "busy", "fresh"]) assert.equal(lock.isLocked(n), false, n);
 });
 
-test("restore: supervisor.start が投げたら入力の停止を解き（指示は渡らなかった扱い）、次の session へ進む", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("restore: supervisor.start が投げたら入力の停止を解き（指示は渡らなかった扱い）、次の session へ進む", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([savedMk("bad"), savedMk("good")]));
   const { mgr, sup, lock, outcomes } = setupStartup();
   const realStart = sup.start;
@@ -239,7 +254,8 @@ test("startup-input: 入力の停止が解けただけでは結果を決めな�
   assert.equal(outcomes.length, reasons.length, "settle は 1 回だけ");
 });
 
-test("update（名前の変更）は止めて起動し直す操作なので、眠っていた session も起きる", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("update（名前の変更）は止めて起動し直す操作なので、眠っていた session も起きる", async () => {
   const { mgr, calls, changes } = setup();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1");
@@ -292,7 +308,8 @@ const setupGated = (extra: Partial<Parameters<typeof createSessionManager>[0]> =
   return { ...s, ev, releases, logs, flush };
 };
 
-test("wake: 身代わりを外し終える（onSleepChange(false) の Promise が済む）までは supervisor.start を呼ばない", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("wake: 身代わりを外し終える（onSleepChange(false) の Promise が済む）までは supervisor.start を呼ばない", async () => {
   const g = setupGated();
   await g.mgr.create({ name: "pm1" });
   await g.mgr.sleep("pm1");
@@ -306,7 +323,8 @@ test("wake: 身代わりを外し終える（onSleepChange(false) の Promise �
   assert.deepEqual(g.ev, ["add:pm1", "start:pm1", "stop:pm1", "pm1:true", "pm1:false", "released:pm1", "start:pm1:resume"]);
 });
 
-test("wake: 身代わりを外し終えるのを待つのは上限（standInTimeoutMs）まで。過ぎたら log に残して起動する", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("wake: 身代わりを外し終えるのを待つのは上限（standInTimeoutMs）まで。過ぎたら log に残して起動する", async () => {
   const g = setupGated({ standInTimeoutMs: 30 });
   await g.mgr.create({ name: "pm1" });
   await g.mgr.sleep("pm1");
@@ -315,7 +333,8 @@ test("wake: 身代わりを外し終えるのを待つのは上限（standInTime
   assert.ok(g.logs.some((l) => l.includes("身代わりを外し終えるのを待ち切れない")));
 });
 
-test("update（名前の変更）: 眠っていた session は、身代わりを外し終えるまで新しい名前の supervisor.start を呼ばない", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("update（名前の変更）: 眠っていた session は、身代わりを外し終えるまで新しい名前の supervisor.start を呼ばない", async () => {
   const g = setupGated();
   await g.mgr.create({ name: "pm1" });
   await g.mgr.sleep("pm1");
@@ -330,7 +349,8 @@ test("update（名前の変更）: 眠っていた session は、身代わりを
   assert.ok(i >= 0 && g.ev.indexOf("start:pm2:resume") > i, g.ev.join(","));
 });
 
-test("restartFresh: 止めた後に身代わりを置き、外し終えてから新しい claude を start する（start の後に身代わりを外さない）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("restartFresh: 止めた後に身代わりを置き、外し終えてから新しい claude を start する（start の後に身代わりを外さない）", async () => {
   const g = setupGated();
   await g.mgr.create({ name: "pm1" });
   const p = g.mgr.restartFresh("pm1");
@@ -343,7 +363,8 @@ test("restartFresh: 止めた後に身代わりを置き、外し終えてから
   assert.deepEqual(g.ev, ["add:pm1", "start:pm1", "stop:pm1", "pm1:true", "pm1:false", "released:pm1", "start:pm1"]);
 });
 
-test("restartFresh: 新しい会話の起動に失敗しても、身代わりは start の前に外れている（後から置き直さない）", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("restartFresh: 新しい会話の起動に失敗しても、身代わりは start の前に外れている（後から置き直さない）", async () => {
   const g = setupGated();
   await g.mgr.create({ name: "pm1" });
   const orig = g.sup.start.bind(g.sup);
@@ -417,7 +438,8 @@ test("sleep: 登録を調べられない（peerPresent が null・投げる）�
   assert.ok(c.ev.includes("pm1:true"));
 });
 
-test("restartFresh: 止めた claude の古い登録が消えるのを待ち（上限で抜ける）、その後に身代わりを置き、外してから start する", async () => {
+// E2-3 で消す（端末の道: supervisor.start・stop の呼びの assert）。sleep/wake の性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("restartFresh: 止めた claude の古い登録が消えるのを待ち（上限で抜ける）、その後に身代わりを置き、外してから start する", async () => {
   const order: string[] = [];
   const g = setupGated({
     peerPresent: async () => {
@@ -934,7 +956,8 @@ const setupWake = () => {
   return { ...s, wakes, outcomes, lock };
 };
 
-test("T1: sleep(handoff) は sleeping と sleepHandoff を保存して止める", async () => {
+// E2-3 で消す（端末の道: supervisor.start の呼びの assert）。同じ性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("T1: sleep(handoff) は sleeping と sleepHandoff を保存して止める", async () => {
   const { mgr, calls } = setupWake();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1", { handoff: REF });
@@ -967,7 +990,8 @@ test("sleep(handoff 無し) は前の（渡し終えていない）参照を引�
   assert.equal((await savedOf())[0].sleepHandoff, undefined);
 });
 
-test("T5/T9: 引継ぎつきの眠りの wake は入力を止めて resume 無し・prompt つきで起動し、起動の前に wakeStartup が参照つきで呼ばれる。released で渡し終え。clearSleepHandoff は id が一致する時だけ参照を外す", async () => {
+// E2-3 で消す（端末の道: supervisor.start の呼びの assert）。同じ性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("T5/T9: 引継ぎつきの眠りの wake は入力を止めて resume 無し・prompt つきで起動し、起動の前に wakeStartup が参照つきで呼ばれる。released で渡し終え。clearSleepHandoff は id が一致する時だけ参照を外す", async () => {
   const { mgr, calls, wakes, starts, lock, outcomes } = setupWake();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1", { handoff: REF });
@@ -988,7 +1012,8 @@ test("T5/T9: 引継ぎつきの眠りの wake は入力を止めて resume 無�
   assert.equal((await savedOf())[0].sleepHandoff, undefined);
 });
 
-test("T7: 引継ぎつきの wake で起動が失敗したら眠ったままに戻る（sleepHandoff が残る）。入力の停止は解け、指示は failed。次の wake でまた起動できる", async () => {
+// E2-3 で消す（端末の道: supervisor.start の呼びの assert）。同じ性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("T7: 引継ぎつきの wake で起動が失敗したら眠ったままに戻る（sleepHandoff が残る）。入力の停止は解け、指示は failed。次の wake でまた起動できる", async () => {
   const { mgr, sup, outcomes, lock, wakes, calls } = setupWake();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1", { handoff: REF });
@@ -1010,7 +1035,8 @@ test("T7: 引継ぎつきの wake で起動が失敗したら眠ったままに�
   assert.equal(calls.at(-1), "start:pm1");
 });
 
-test("T8: center の再起動（新しい manager + restore）: 眠ったままで起こされず、sleepHandoff が残り、その後の wake で渡る（resume 無し）", async () => {
+// E2-3 で消す（端末の道: supervisor.start の呼びの assert）。同じ性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("T8: center の再起動（新しい manager + restore）: 眠ったままで起こされず、sleepHandoff が残り、その後の wake で渡る（resume 無し）", async () => {
   const first = setupWake();
   await first.mgr.create({ name: "pm1" });
   await first.mgr.sleep("pm1", { handoff: REF });
@@ -1026,7 +1052,8 @@ test("T8: center の再起動（新しい manager + restore）: 眠ったまま�
   assert.deepEqual(second.wakes.map((w) => w.ref), [REF]);
 });
 
-test("T10: 眠っている session 宛の message（sleep-gate）で起きる時も、新しい会話（resume 無し）で起動し、起動の前に wakeStartup が呼ばれる", async () => {
+// E2-3 で消す（端末の道: supervisor.start の呼びの assert）。同じ性質は conversation-resession-b13・conversation-first-message-b12 が会話の道で確かめる
+test.skip("T10: 眠っている session 宛の message（sleep-gate）で起きる時も、新しい会話（resume 無し）で起動し、起動の前に wakeStartup が呼ばれる", async () => {
   const { mgr, calls, wakes } = setupWake();
   await mgr.create({ name: "pm1" });
   await mgr.sleep("pm1", { handoff: REF });
