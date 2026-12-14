@@ -185,3 +185,19 @@ test("(i) W72 M3: after the panel is closed, no more AgentLoginAttempt polls for
   await page.waitForTimeout(4_000);
   expect(await polls(page)).toBe(n);
 });
+
+test("(j) W72 L4: a named agent not logged in has the login button on the card; none when logged in, on the defaults, or on an older center", async ({ page }) => {
+  const sec = await openSettings(page, [...AGENTS, { ...base, id: "a3", name: "ok", kind: "claude", isDefault: false, login: "OK" }, { ...base, id: "a4", name: "no", kind: "codex", isDefault: false, login: "NONE" }]);
+  await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-button")).toBeVisible();
+  await expect(sec.getByTestId("named-agent-row-no").getByTestId("named-agent-row-login-button")).toBeVisible();
+  await expect(sec.getByTestId("named-agent-row-ok").getByTestId("named-agent-row-login-button")).toHaveCount(0);
+  await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-login-button")).toHaveCount(0);
+  await sec.getByTestId("named-agent-row-no").getByTestId("named-agent-row-login-button").click();
+  await expect(sec.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+});
+
+test("(k) W72 L4: an older center has no login button on the card", async ({ page }) => {
+  const sec = await openSettings(page, OLD);
+  await expect(sec.getByTestId("named-agent-row-work")).toBeVisible();
+  await expect(sec.getByTestId("named-agent-row-login-button")).toHaveCount(0);
+});

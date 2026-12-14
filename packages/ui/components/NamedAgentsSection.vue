@@ -328,6 +328,8 @@ const menuOf = (a: NamedAgent) => [
             </p>
           </div>
           <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
+            <!-- L4: a named agent not logged in yet gets the login button on the card itself (not only in the menu) -->
+            <UButton v-if="!a.isDefault && loginSupported && (a.login === 'NONE' || a.login === 'UNKNOWN') && loginId !== a.id" size="xs" variant="soft" icon="i-lucide-log-in" label="ログイン" data-testid="named-agent-row-login-button" @click="openLogin(a)" />
             <UDropdownMenu v-if="!a.isDefault" :items="menuOf(a)">
               <UButton size="xs" variant="ghost" color="neutral" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />
             </UDropdownMenu>
