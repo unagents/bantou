@@ -1,0 +1,68 @@
+import type { Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
+import type { Stack } from "./stack";
+
+// W44: the session's agent in its settings dialog (setSessionAgent), the same checks as the desktop's e2e/session-agent.spec.ts.
+const base = { path: null, version: null, versionReason: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const AGENTS = [
+  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },
+  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },
+  { ...base, id: "a2", name: "work", kind: "claude", isDefault: false, path: "/opt/claude" },
+];
+const BOTH = [
+  { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } },
+  { id: "codex", label: "Codex", available: true, reason: null, capabilities: { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" } },
+];
+const ops = (stack: Stack) => stack.mutations.filter((m) => m.name === "setSessionAgent").map((m) => m.variables);
+
+/** Lists one session (claude, the default agent unless given) on a center with named agents (null = an older center) and opens its settings. */
+async function open(page: Page, stack: Stack, phone: boolean, e: Record<string, unknown> = {}, named: unknown = AGENTS) {
+  stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", agent: "claude", agentId: "claude", agentName: "claude", activity: "idle", ...e }]);
+  stack.center.tools.set("agent_list", BOTH);
+  stack.setNamedAgents(named as Record<string, unknown>[] | null);
+  await page.goto(phone ? "/s/alpha" : "/");
+  await (phone ? page.getByTestId("session-settings-open").first() : page.locator('[data-testid="session-settings-open"][data-name="alpha"]')).click();
+  const f = page.getByTestId("settings-agent");
+  await expect(f).toBeVisible();
+  return f;
+}
+
+export function sessionAgentTests(phone: boolean) {
+  test("session agent: the current one; the same kind sends name/agentId and the field follows", async ({ page, stack }) => {
+    const f = await open(page, stack, phone);
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Claude（既定）");
+    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await expect(f.getByTestId("settings-agent-note")).toHaveText("session を起こし直して切り替える（会話は続く）");
+    await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
+    await f.getByTestId("settings-agent-save").click();
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: work（Claude）");
+    expect(ops(stack)).toEqual([{ name: "alpha", agentId: "a2", acknowledgeNewConversation: null }]);
+  });
+
+  test("session agent: a kind change asks first (acknowledgeNewConversation only then); a running session cannot", async ({ page, stack }) => {
+    let f = await open(page, stack, phone);
+    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
+    await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
+    f = await open(page, stack, phone, { state: "stopped", sleeping: true });
+    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-save").click();
+    await expect(f.getByTestId("settings-agent-confirm")).toBeVisible();
+    expect(ops(stack)).toEqual([]);
+    await f.getByTestId("settings-agent-confirm-ok").click();
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Codex（既定）");
+    expect(ops(stack)).toEqual([{ name: "alpha", agentId: "codex", acknowledgeNewConversation: true }]);
+  });
+
+  test("session agent: the center's refusal is shown; an older center turns the field off", async ({ page, stack }) => {
+    stack.setAgentError("作業中は入れ替えられない（終わってから）");
+    let f = await open(page, stack, phone);
+    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-save").click();
+    await expect(f.getByTestId("settings-agent-error")).toContainText("作業中は入れ替えられない");
+    stack.setAgentError(null);
+    f = await open(page, stack, phone, { agentId: null, agentName: null }, null);
+    await expect(f).toContainText("center の更新が要る");
+    await expect(f.getByTestId("settings-agent-save")).toHaveCount(0);
+  });
+}

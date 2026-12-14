@@ -204,6 +204,10 @@ export class MockBantou {
   setModelRequests: { name: unknown; model: unknown; restart: unknown }[] = [];
   /** W33: when set, `setSessionModel` fails with this message (the center's refusal). */
   setModelError: string | null = null;
+  /** W44: what each `setSessionAgent` carried. */
+  setAgentRequests: { name: unknown; agentId: unknown; acknowledgeNewConversation: unknown }[] = [];
+  /** W44: when set, `setSessionAgent` fails with this message (the center's refusal). */
+  setAgentError: string | null = null;
   /** Session documents the mock was sent (operation name, and whether it asked for `inputLocked`), validation failures included. */
   sessionDocs: { op: string; withLock: boolean }[] = [];
   /** Inputs the mock center refused because the session's input is held. */
@@ -277,6 +281,8 @@ export class MockBantou {
       ...(e.agent !== undefined ? { agent: e.agent as string } : {}),
       ...(e.capabilities !== undefined ? { capabilities: e.capabilities as Session["capabilities"] } : {}),
       model: (e.model as string | null | undefined) ?? null,
+      // W44: the named agent of the session (absent = a center without named agents)
+      ...(e.agentId !== undefined ? { agentId: e.agentId as string, agentName: e.agentName as string } : {}),
     };
   }
 
@@ -730,6 +736,20 @@ export class MockBantou {
         if (!e) throw new MockGqlError(`no such session: ${name}`, "BAD_USER_INPUT");
         e.model = (v.model as string | null | undefined) ?? null;
         return { setSessionModel: { name, model: e.model } };
+      }
+      case "SetSessionAgent": {
+        this.setAgentRequests.push({ name: v.name, agentId: v.agentId, acknowledgeNewConversation: v.acknowledgeNewConversation });
+        if (!this.namedAgents) throw new MockGqlError('Cannot query field "setSessionAgent" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
+        if (this.setAgentError) throw new MockGqlError(this.setAgentError, "OPERATION_FAILED");
+        const e = this.centerSessions.find((x) => x.name === name) as (Session & Record<string, unknown>) | undefined;
+        const a = this.namedAgents.find((x) => x.id === v.agentId);
+        if (!e || !a) throw new MockGqlError(`no such session / agent: ${name} ${String(v.agentId)}`, "OPERATION_FAILED");
+        if (a.kind !== (e.agent ?? "claude") && v.acknowledgeNewConversation !== true) throw new MockGqlError("会話は新しく始まる。確認が要る", "OPERATION_FAILED");
+        if (a.kind !== (e.agent ?? "claude")) e.model = null;
+        e.agent = a.kind as string;
+        e.agentId = a.id as string;
+        e.agentName = a.name as string;
+        return { setSessionAgent: { name, agent: e.agent, agentId: e.agentId, agentName: e.agentName, model: e.model ?? null, state: e.state, sleeping: e.sleeping ?? false } };
       }
       case "RestartSession": {
         await this.centerTool("rc_stop", { project: name });

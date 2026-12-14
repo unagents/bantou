@@ -52,6 +52,8 @@ export interface Stack {
   setCenterSettings(s: Record<string, unknown>): void;
   /** Named agents (`namedAgents`); null = an older center (the query is not in its schema). */
   setNamedAgents(list: Record<string, unknown>[] | null): void;
+  /** W44: when set, `setSessionAgent` fails with this message (the center's refusal). */
+  setAgentError(message: string | null): void;
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
   close(): Promise<void>;
@@ -79,6 +81,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const approvals: Record<string, unknown>[] = [];
   // named agents (W43): null = an older center (no namedAgents in its schema)
   let namedAgents: Record<string, unknown>[] | null = null;
+  // W44: the center's refusal of setSessionAgent (null = it switches)
+  let setAgentError: string | null = null;
   // The web reaches the center through its GraphQL endpoint (`POST /graphql`; queries / mutations are JSON, subscriptions SSE
   // in graphql-yoga's "distinct connections" form). This stands in for the few operations the screens use in these tests.
   const sse = (res: ServerResponse) => {
@@ -207,6 +211,20 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       return json({ updateCenterSettings: centerSettings }), true;
     }
     if (/centerSettings\s*\{/.test(q)) return json({ centerSettings }), true;
+    // W44: switch a session's agent (the list follows; a kind change needs the acknowledgement)
+    if (/setSessionAgent\(/.test(q)) {
+      const fail = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      if (!namedAgents) return fail('Cannot query field "setSessionAgent" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
+      if (setAgentError) return fail(setAgentError, "OPERATION_FAILED");
+      const rows = (tool("session_list") ?? []) as Record<string, unknown>[];
+      const row = rows.find((x) => x.name === v.name);
+      const a = namedAgents.find((x) => x.id === v.agentId);
+      if (!row || !a) return fail("no such session / agent", "OPERATION_FAILED");
+      if (a.kind !== (row.agent ?? "claude") && v.acknowledgeNewConversation !== true) return fail("会話は新しく始まる。確認が要る", "OPERATION_FAILED");
+      Object.assign(row, { agent: String(a.kind), agentId: String(a.id), agentName: String(a.name) });
+      const s2 = sessionOf(row as { name: string; state: string });
+      return json({ setSessionAgent: { name: s2.name, agent: s2.agent, agentId: s2.agentId, agentName: s2.agentName, model: s2.model, state: s2.state, sleeping: s2.sleeping } }), true;
+    }
     if (/sessionSettings\(/.test(q)) return json({ sessionSettings: settingsOf(String(v.name)) }), true;
     if (/setServerMaxParallel\(/.test(q)) {
       const row = (tool("server_max_parallel") ?? []).find((x) => x.name === v.server) as { maxParallel: { setting: number | null; default: number; effective: number } } | undefined;
@@ -313,6 +331,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setNamedAgents: (list) => {
       namedAgents = list ? structuredClone(list) : null;
+    },
+    setAgentError: (m) => {
+      setAgentError = m;
     },
     logs: () => log,
     close,
