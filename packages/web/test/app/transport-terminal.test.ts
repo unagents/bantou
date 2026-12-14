@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { getTransport, RpcError } from "../../app/tauri/transport";
 
-// 端末系 command の HTTP への写し（設計 3.2 / 5.1）。fetch と EventSource を注入して、送る先・body・header と、
+// 端末系 command の HTTP への写し（設計 3.2 / 5.1）。fetch を注入して、送る先・body・header を確かめる。（input・resize・output は E3a で web の transport から外した）
 // SSE の frame が desktop の `session-output` / `session-output-status` event になる所を確かめる。
 const g = globalThis as unknown as Record<string, unknown>;
 const saved = { fetch: g.fetch, EventSource: g.EventSource, sessionStorage: g.sessionStorage, location: g.location, document: g.document, window: g.window };
@@ -52,25 +52,6 @@ afterEach(() => {
   Object.assign(g, saved);
 });
 
-describe("session_input / session_resize", () => {
-  it("input は JSON {data} を /api/sessions/:n/input へ POST（session は path、args の dataB64 が data）", async () => {
-    await getTransport().invoke("session_input", { session: "a b", dataB64: "bHM=" });
-    assert.equal(calls[0]!.url, "/api/sessions/a%20b/input");
-    assert.equal(calls[0]!.init.method, "POST");
-    assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), { data: "bHM=" });
-    assert.equal((calls[0]!.init.headers as Record<string, string>)["content-type"], "application/json");
-  });
-  it("resize は {cols, rows} を /resize へ POST", async () => {
-    await getTransport().invoke("session_resize", { session: "alpha", cols: 80, rows: 24 });
-    assert.equal(calls[0]!.url, "/api/sessions/alpha/resize");
-    assert.deepEqual(JSON.parse(String(calls[0]!.init.body)), { cols: 80, rows: 24 });
-  });
-  it("RPC の route（/api/rpc/）は通さない", async () => {
-    await getTransport().invoke("session_input", { session: "alpha", dataB64: "" });
-    assert.ok(!calls[0]!.url.startsWith("/api/rpc/"));
-  });
-});
-
 describe("session_attach_bytes", () => {
   const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
   it("body の bytes を画像の Content-Type で /attachments へ POST（x-bantou-session は header に出さない）", async () => {
@@ -104,78 +85,5 @@ describe("session_attach_bytes", () => {
   it("端末系以外の command に body は付けられない", async () => {
     await assert.rejects(getTransport().invoke("center_get_settings", undefined, { body: png }), (e) => e instanceof RpcError);
     assert.equal(calls.length, 0);
-  });
-});
-
-describe("session_output_start / stop", () => {
-  const collect = async () => {
-    const out: unknown[] = [];
-    const status: unknown[] = [];
-    const un1 = await getTransport().listen("session-output", (p) => out.push(p));
-    const un2 = await getTransport().listen("session-output-status", (p) => status.push(p));
-    return { out, status, stop: () => (un1(), un2()) };
-  };
-
-  it("start は /api/sessions/:n/output を開く（after があれば ?after=）。frame が desktop の event になる", async () => {
-    const { out, status, stop } = await collect();
-    await getTransport().invoke("session_output_start", { session: "alpha", after: 41 });
-    const es = FakeES.all.at(-1)!;
-    assert.equal(es.url, "/api/sessions/alpha/output?after=41");
-    es.emit("output", { data: "aGk=", lastEventId: "42" });
-    es.emit("reset");
-    es.emit("status", { data: JSON.stringify({ session: "alpha", state: "connected", message: null }) });
-    assert.deepEqual(out, [
-      { session: "alpha", id: 42, data: "aGk=", reset: false },
-      { session: "alpha", id: 0, data: "", reset: true },
-    ]);
-    assert.deepEqual(status, [{ session: "alpha", state: "connected", message: null }]);
-    stop();
-  });
-  it("after が null なら query 無し。id が整数でない frame は捨てる", async () => {
-    const { out, stop } = await collect();
-    await getTransport().invoke("session_output_start", { session: "alpha", after: null });
-    const es = FakeES.all.at(-1)!;
-    assert.equal(es.url, "/api/sessions/alpha/output");
-    es.emit("output", { data: "aGk=", lastEventId: "" });
-    es.emit("output", { data: "aGk=", lastEventId: "x" });
-    assert.deepEqual(out, []);
-    stop();
-  });
-  it("stop は stream を閉じ、閉じた後の frame は event にならない。同じ session の再 start は前を閉じる", async () => {
-    const { out, stop } = await collect();
-    await getTransport().invoke("session_output_start", { session: "alpha", after: null });
-    const first = FakeES.all.at(-1)!;
-    await getTransport().invoke("session_output_start", { session: "alpha", after: 1 });
-    assert.ok(first.closed);
-    const second = FakeES.all.at(-1)!;
-    await getTransport().invoke("session_output_stop", { session: "alpha" });
-    assert.ok(second.closed);
-    assert.equal(calls.length, 0, "start / stop は fetch しない");
-    stop();
-    assert.deepEqual(out, []);
-  });
-  it("browser が再接続の途中なら retrying、その後 open で connected", async () => {
-    const { status, stop } = await collect();
-    await getTransport().invoke("session_output_start", { session: "alpha", after: null });
-    const es = FakeES.all.at(-1)!;
-    es.emit("open");
-    es.emit("error"); // readyState は CLOSED でない
-    es.emit("open");
-    assert.deepEqual(status, [
-      { session: "alpha", state: "retrying", message: null },
-      { session: "alpha", state: "connected", message: null },
-    ]);
-    await getTransport().invoke("session_output_stop", { session: "alpha" });
-    stop();
-  });
-  it("browser が諦めた（CLOSED）ら、session を確かめた後に rejected", async () => {
-    const { status, stop } = await collect();
-    await getTransport().invoke("session_output_start", { session: "alpha", after: null });
-    const es = FakeES.all.at(-1)!;
-    es.readyState = 2;
-    es.emit("error");
-    await new Promise((r) => setTimeout(r, 30));
-    assert.deepEqual(status, [{ session: "alpha", state: "rejected", message: "output stream closed" }]);
-    stop();
   });
 });
