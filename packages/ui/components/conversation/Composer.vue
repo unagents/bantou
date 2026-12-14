@@ -3,6 +3,7 @@
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
 import { computed, ref } from "vue";
+import { sessionAttachPick } from "../../api/attachment";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { applyCommand, commandCandidatesOf, keyActionOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
@@ -20,6 +21,21 @@ const text = ref("");
 const sending = ref(false);
 const notice = ref<string | null>(null);
 const picked = ref(0);
+/** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れたら空にする */
+const attachments = ref<{ id: string; name: string }[]>([]);
+
+/** UI9: 添付の釦。desktop は file を選んで center に保存し、返った id を次の発言の添付にする（pty には打たない） */
+async function attach() {
+  emit("attach");
+  try {
+    const r = await sessionAttachPick(props.session, true);
+    attachments.value.push(...(r.attached ?? []).map((a) => ({ id: a.id, name: a.name })));
+    if (r.errors.length) notice.value = r.errors.join("\n");
+  } catch (e) {
+    notice.value = e instanceof Error ? e.message : String(e);
+  }
+}
+defineExpose({ attachments });
 
 const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
@@ -29,10 +45,12 @@ async function send() {
   sending.value = true;
   notice.value = null;
   try {
-    const result = await store.sendMessage(props.session, text.value);
+    const ids = attachments.value.map((a) => a.id);
+    const result = await store.sendMessage(props.session, text.value, ids.length ? ids : undefined);
     notice.value = sendNoticeOf(result);
     if (result === "ok") {
       text.value = "";
+      attachments.value = [];
       emit("sent");
     }
   } catch (e) {
@@ -84,7 +102,7 @@ function onKeydown(e: KeyboardEvent) {
     <p v-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
     <p v-else-if="notice" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
     <div class="flex items-end gap-2">
-      <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" aria-label="添付" data-testid="composer-attach" @click="emit('attach')" />
+      <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" aria-label="添付" data-testid="composer-attach" @click="attach" />
       <UTextarea
         v-model="text"
         class="flex-1"
