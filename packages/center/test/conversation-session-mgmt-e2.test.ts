@@ -26,9 +26,9 @@ after(async () => {
   rmSync(ROOT, { recursive: true, force: true });
 });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const until = async (f: () => boolean, ms = 8000) => {
+const until = async (f: () => boolean | Promise<boolean>, ms = 8000) => {
   const end = Date.now() + ms;
-  while (!f()) {
+  while (!(await f())) {
     if (Date.now() > end) throw new Error("timeout");
     await sleep(10);
   }
@@ -254,6 +254,8 @@ test("E2g1-6a setAgent: refusal が理由を返すと、何も変えずに断る
   await mgr.create({ name: "pm1" });
   await until(() => existsSync(r.out));
   await until(() => mgr.list()[0]!.state === "connected");
+  // 会話の id の保存は非同期（connected の後）。保存が済むのを条件で待ってから比べる
+  await until(async () => (await r.saved()).find((x) => x.name === "pm1")?.conversationId !== undefined);
   const before = await r.saved();
   const pid = mgr.list()[0]!.pid;
   for (const why of ["作業中は入れ替えられない", "リセッション・スリープの途中"]) {
@@ -281,6 +283,7 @@ test("E2g1-6b setAgent: 種類が替わる時は確認が要る。動いてい�
     const mgr = r.make();
     await mgr.restore();
     await until(() => mgr.list().find((x) => x.name === "run")?.state === "connected");
+    await until(async () => (await r.saved()).find((x) => x.name === "run")?.conversationId !== undefined);
     await assert.rejects(mgr.setAgent("sl", "a-cx", { refusal: () => null }), /会話は新しく始まる。確認が要る/);
     const before = await r.saved();
     assert.deepEqual(await r.saved(), before);
@@ -391,6 +394,7 @@ test("E2g1-6c setAgent: 動いている session の種類の入れ替えは（�
   const mgr = r.make();
   await mgr.create({ name: "run" });
   await until(() => mgr.list()[0]!.state === "connected");
+  await until(async () => (await r.saved()).find((x) => x.name === "run")?.conversationId !== undefined);
   const before = await r.saved();
   await assert.rejects(mgr.setAgent("run", "a-cx", { acknowledgeNewConversation: true, refusal: () => null }), /先にスリープさせてから/);
   assert.deepEqual(await r.saved(), before);
