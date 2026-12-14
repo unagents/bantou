@@ -62,10 +62,12 @@ function requireTerminal(ctx: GraphqlContext, session: string): void {
   if (!ctx.services.core.has(session)) throw new GraphQLError("未定義の session", { extensions: { code: "NOT_FOUND" } });
 }
 
-/** 添付を受ける session か（C3: 会話の session は core に端末が無くても受ける。添付の保存は端末と同じ）。 */
+/**
+ * 添付を受ける session か（C3: 会話の session は core に端末が無くても受ける。添付の保存は端末と同じ）。
+ * 印の無い session（TUI）は前と同じく core に在る時だけ（保存されていても core に無ければ NOT_FOUND）。
+ */
 function requireSession(ctx: GraphqlContext, session: string): void {
   if (ctx.services.core.has(session) || isConversation(ctx, session)) return;
-  if (ctx.services.sessions.list().some((s) => s.name === session)) return;
   throw new GraphQLError("未定義の session", { extensions: { code: "NOT_FOUND" } });
 }
 

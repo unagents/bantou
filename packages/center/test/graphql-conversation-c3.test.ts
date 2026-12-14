@@ -82,6 +82,10 @@ test("attachToSession: 会話の session に添付でき、保存の形は今の
   assert.equal(t.errors, undefined);
   const n = await run(`mutation($d: String!) { attachToSession(session: "nope", type: "image/png", dataB64: $d) { bytes } }`, { d: PNG.toString("base64") });
   assert.equal(n.errors?.[0]?.extensions?.code, "NOT_FOUND");
+  // R35 L5 印の無い session は保存されていても core に無ければ前と同じく NOT_FOUND（会話の session だけが core 無しで通る）
+  const stoppedCtx = { ...ctx, services: { ...ctx.services, sessions: { ...sessions, list: () => [{ name: "tui" }, { name: "conv" }, { name: "tui-stopped" }] } } } as unknown as GraphqlContext;
+  const s = (await execute({ schema, document: parse(`mutation($d: String!) { attachToSession(session: "tui-stopped", type: "image/png", dataB64: $d) { bytes } }`), contextValue: stoppedCtx, variableValues: { d: PNG.toString("base64") } })) as ExecutionResult<Record<string, any>>;
+  assert.equal(s.errors?.[0]?.extensions?.code, "NOT_FOUND");
 });
 
 test("古い client が会話の session を terminalOutput で購読すると、案内の 1 行が来て終わる。TUI の session は今のまま", async () => {
