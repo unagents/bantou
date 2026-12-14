@@ -1908,3 +1908,33 @@ test("R35 L3 会話の session の引継ぎの無い wake が関門で拒まれ�
   assert.equal(saved.find((s) => s.name === "ow3")?.sleeping, true);
   await mgr.delete("ow3");
 });
+
+test("E2-3g3 persist: 保存の途中（書く直前）に外から sessions.json の settings.memory が書かれても、その値を取り込んで書く（上書きで消さない）", async () => {
+  const { createMcpSource } = await import("../src/mcp-source.js");
+  const source = createMcpSource(join(dir, "center-settings.json"), join(dir, "sessions.json"));
+  const real = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  const MEM = { type: "http", url: "http://gap/mcp" };
+  let injectAt = -1;
+  let n = 0;
+  // 実の store を包み、「保存の始めの取り込み」と「書く直前」の間（関数を呼ぶ前）に外から書かれた事にする
+  const store = {
+    lazy: true as const,
+    load: () => real.load(),
+    save: async (items: SavedSession[] | (() => SavedSession[])) => {
+      if (typeof items === "function" && n++ === injectAt) {
+        const cur = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+        cur[0].settings = { memory: MEM } as never;
+        await writeFile(join(dir, "sessions.json"), JSON.stringify(cur));
+      }
+      return real.save(items as never);
+    },
+  };
+  const { mgr } = setup({ mcpSource: source, store: store as never });
+  await mgr.restore();
+  await mgr.create({ name: "a" });
+  for (let i = 0; i < 200 && !(await readJson("sessions.json"))[0]?.conversationId; i++) await new Promise((r) => setTimeout(r, 10));
+  injectAt = n;
+  await mgr.create({ name: "b" }); // 保存（persist(adopt)）の始めと書く直前の間に、a の memory が外から書かれる
+  const rec = (await readJson("sessions.json")).find((r: { name: string }) => r.name === "a");
+  assert.deepEqual(rec.settings?.memory, MEM, "外から書かれた memory が消えない");
+});

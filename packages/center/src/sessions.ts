@@ -873,13 +873,25 @@ export function createSessionManager(opts: {
     if (adopt) adoptMcpFromDisk();
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
     const isClaude = (r: SavedSession): boolean => isDefaultAgent(r.agent);
+    const mainItems = (): SavedSession[] => {
+      const savedNow = new Set(saved.values());
+      const pending = [...restorePending].filter((r) => !savedNow.has(r) && isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
+      return [...[...saved.values()].filter(isClaude), ...pending, ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))];
+    };
+    const othersItems = (): SavedSession[] => [...[...saved.values()].filter((r) => !isClaude(r)), ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))];
+    // E2-3g3: 書く直前にもう一度、設定 file の外からの変更を取り込む（取り込みと書き込みの間の窓を狭める）。書く側が関数を受ける store だけ
+    const lazy = <T,>(st: { lazy?: boolean } | undefined, build: () => T[]): T[] | (() => T[]) =>
+      st?.lazy === true && adopt
+        ? () => {
+            adoptMcpFromDisk();
+            return build();
+          }
+        : build();
     const others = [...saved.values()].filter((r) => !isClaude(r));
-    const savedNow = new Set(saved.values());
-    const pending = [...restorePending].filter((r) => !savedNow.has(r) && isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
-    const main = store.save([...[...saved.values()].filter(isClaude), ...pending, ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))]);
+    const main = store.save(lazy(store, mainItems) as never);
     if (opts.agentStore && (others.length > 0 || agentDirty)) {
       agentDirty = others.length > 0;
-      return main.then(() => opts.agentStore?.save([...others, ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))]));
+      return main.then(() => opts.agentStore?.save(lazy(opts.agentStore, othersItems) as never));
     }
     return main;
   };

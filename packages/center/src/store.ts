@@ -8,11 +8,14 @@ let tmpSeq = 0;
 /** center の状態ファイル（JSON 配列）。壊れた・無いファイルは空として読み、書込は tmp + rename。 */
 export interface JsonListStore<T> {
   load(): Promise<T[]>;
-  save(items: T[]): Promise<void>;
+  /** items が関数なら、書く直前（tmp を書く前）に呼んで中身を決める（呼ぶ前に外から書かれた変更を取り込み直せる）。lazy = 関数を受ける。 */
+  save(items: T[] | (() => T[])): Promise<void>;
+  readonly lazy?: boolean;
 }
 
 export function createJsonListStore<T>(path: string, log: (m: string) => void): JsonListStore<T> {
   return {
+    lazy: true,
     async load() {
       let raw: string;
       try {
@@ -34,7 +37,8 @@ export function createJsonListStore<T>(path: string, log: (m: string) => void): 
     async save(items) {
       await mkdir(dirname(path), { recursive: true });
       const tmp = `${path}.${process.pid}.${++tmpSeq}.tmp`;
-      await writeFile(tmp, `${JSON.stringify(items, null, 2)}\n`, { mode: 0o600 });
+      const body = `${JSON.stringify(typeof items === "function" ? items() : items, null, 2)}\n`;
+      await writeFile(tmp, body, { mode: 0o600 });
       await rename(tmp, path);
     },
   };
