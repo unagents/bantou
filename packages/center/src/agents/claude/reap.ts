@@ -88,6 +88,9 @@ const defaultIsAlive = (pid: number): boolean => {
   }
 };
 
+/** pid が生きているか（signal 0。EPERM は生きている扱い）。conversation/process-guard.ts も使う。 */
+export const isPidAlive = defaultIsAlive;
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
