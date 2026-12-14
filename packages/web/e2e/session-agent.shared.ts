@@ -55,6 +55,25 @@ export function sessionAgentTests(phone: boolean) {
     expect(ops(stack)).toEqual([{ name: "alpha", agentId: "codex", acknowledgeNewConversation: true }]);
   });
 
+  test("session agent (W54): a session whose agent cannot be found shows the reason, and the agent field picks another", async ({ page, stack }) => {
+    const reason = "agent「a-gone」が見つからない。session の設定で agent を選び直す";
+    stack.center.tools.set("session_list", [{ name: "alpha", state: "error", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "a-gone", agentName: "a-gone", activity: "idle" }]);
+    stack.center.tools.set("agent_list", BOTH);
+    stack.setNamedAgents(AGENTS as Record<string, unknown>[]);
+    await page.goto(phone ? "/s/alpha" : "/");
+    if (!phone) await page.locator('[data-testid="side-row"][data-name="alpha"]').click();
+    await expect(page.getByTestId("session-agent-missing-reason")).toHaveText(reason);
+    await page.getByTestId("session-agent-missing-settings").click();
+    const f = page.getByTestId("settings-agent");
+    await expect(f.getByTestId("settings-agent-missing")).toContainText("今の agent が見つからない");
+    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
+    await f.getByTestId("settings-agent-save").click();
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: work（Claude）");
+    await expect(f.getByTestId("settings-agent-missing")).toHaveCount(0);
+    expect(ops(stack)).toEqual([{ name: "alpha", agentId: "a2", acknowledgeNewConversation: null }]);
+  });
+
   test("session agent: the center's refusal is shown; an older center turns the field off", async ({ page, stack }) => {
     stack.setAgentError("作業中は入れ替えられない（終わってから）");
     let f = await open(page, stack, phone);

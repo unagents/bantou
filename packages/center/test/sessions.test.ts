@@ -1411,6 +1411,22 @@ test("setAgent: 眠っている session は起こさず記録だけ替える（�
   assert.equal(s.sleeping, true);
 });
 
+test("setAgent: 外された agent を指す眠っている session（W54）は理由つきで起こせず、別の agent を選び直すと次の起動から引ける", async () => {
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("gone"), sleeping: true, agentId: "a-gone" }]));
+  const launch = (id: string) => swLaunch(id) ?? (id === "a-gone" ? { error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" } : undefined);
+  const { mgr, calls, opts } = setup({ namedAgentInfo: swInfo, namedLaunch: launch });
+  await mgr.restore();
+  assert.deepEqual(namedOf(opts.add.gone), { error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" });
+  assert.equal(mgr.list().find((s) => s.name === "gone")?.agentName, "a-gone");
+  calls.length = 0;
+  const r = await mgr.setAgent("gone", "a-work", { refusal: ok });
+  assert.equal(r.changed, true);
+  assert.equal(r.info.agentId, "a-work");
+  assert.ok(!calls.some((c) => c.startsWith("start:")));
+  assert.deepEqual(namedOf(opts.add.gone), swLaunch("a-work"));
+  assert.equal((await readSaved()).find((x) => x.name === "gone")?.agentId, "a-work");
+});
+
 test("setAgent: 種類が替わる時は確認が要る。動いている session は断る。眠っている session は記録を移し、会話の id と model を消す", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("sl"), sleeping: true, sleepHandoff: { id: "h1", stored: "file" }, conversationId: "c-s", agentConfig: { model: "opus" } }, rec("run")]));
   // codex の記録が在る時だけ restore が codex を確かめる

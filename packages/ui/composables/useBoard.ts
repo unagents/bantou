@@ -2,7 +2,7 @@ import type { UnlistenFn } from "~/tauri";
 import { useIntervalFn } from "@vueuse/core";
 import { listSessions, onSessionListChanged } from "../api";
 import { rowSleepBlock } from "./sleepButton";
-import { DEFAULT_AGENT, agentMarkText, agentOf, agentTip, agentUnusable } from "./agentView";
+import { DEFAULT_AGENT, agentMarkText, agentMissing, agentOf, agentTip, agentUnusable } from "./agentView";
 import { namedAgentShown } from "./namedAgents";
 import type { ChipKey } from "./useSessionBoard";
 import { capActivity, sessionProgress, UNKNOWN_ACTIVITY_GRACE_MS, startupWaiting, type SessionProgress } from "./sessionStatus";
@@ -49,6 +49,8 @@ export interface SessionGroup {
   modelMark: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel" | "agentName">;
   /** Why this center cannot run the session's agent (null: it can). Such a session has no terminal and cannot be woken or put to sleep. */
   unusable: string | null;
+  /** W54: the session's named agent cannot be found (the reason; null = found). */
+  agentMissing: string | null;
   /** The agent can report the number of background runs (false: not known, so none is counted). */
   backgroundKnown: boolean;
   /** The claude's auth state as the center reports it (null: not reported). */
@@ -129,6 +131,7 @@ export function useBoard() {
           agentTip: "",
           modelMark: {},
           unusable: null,
+          agentMissing: null,
           backgroundKnown: true,
           sleeping: false,
           sleepBlock: null,
@@ -154,6 +157,7 @@ export function useBoard() {
         g.modelMark = { ...g.modelMark, agentName: r.agentName };
       }
       g.unusable = agentUnusable(r);
+      g.agentMissing = agentMissing(r);
       g.backgroundKnown = r.backgroundKnown !== false && r.capabilities?.backgroundCount !== false;
       g.auth = r.auth ?? null;
       g.loginError = r.loginError ?? null;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { mCreateSession } from "../api/graphql-docs";
-import { agentMarkText, agentTip, agentUnusable, commonNotes, showAgentPicker, supportsOutputStyle } from "../composables/agentView";
+import { agentMarkText, agentMissing, agentTip, agentUnusable, commonNotes, showAgentPicker, supportsOutputStyle } from "../composables/agentView";
 import type { CenterAgent } from "../api/sessions";
 
 const caps = { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" };
@@ -54,5 +54,19 @@ describe("agent view", () => {
     assert.ok(!mCreateSession().includes("agent:"));
     assert.ok(mCreateSession(undefined, true).includes("$agent: String"));
     assert.ok(mCreateSession(undefined, true).includes("agent: $agent"));
+  });
+});
+
+describe("W54: the session's agent cannot be found", () => {
+  const reason = "agent「a-gone1」が見つからない。session の設定で agent を選び直す";
+  test("an error session whose named agent is missing shows the center's reason (without 起動失敗:)", () => {
+    assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "a-gone1" }), reason);
+  });
+  test("other cases are not that", () => {
+    assert.equal(agentMissing(undefined), null);
+    assert.equal(agentMissing({ state: "running", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "a-gone1" }), null);
+    assert.equal(agentMissing({ state: "error", lastError: "起動失敗: 別の理由", agent: "claude", agentId: "a-gone1" }), null);
+    assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "claude" }), null);
+    assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${reason}`, agent: "claude" }), null);
   });
 });

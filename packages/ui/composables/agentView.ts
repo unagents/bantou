@@ -19,6 +19,17 @@ export function agentUnusable(s: Pick<Session, "agent" | "capabilities" | "lastE
   return s.lastError || "この center では使えないエージェント";
 }
 
+/**
+ * W54: the session's named agent cannot be found (removed, or agents.json is broken): the center keeps the session in `error`
+ * without starting it, and its `lastError` says why ("…session の設定で agent を選び直す"). The reason without "起動失敗: ";
+ * null = not that case. Picking another agent in the session's settings clears it.
+ */
+export function agentMissing(s: Pick<Session, "state" | "lastError" | "agent" | "agentId"> | undefined): string | null {
+  if (!s || s.state !== "error" || !s.lastError || !s.agentId || s.agentId === agentOf(s)) return null;
+  if (!s.lastError.includes("agent を選び直す")) return null;
+  return s.lastError.replace(/^起動失敗:\s*/, "");
+}
+
 const capitalize = (id: string): string => id.charAt(0).toUpperCase() + id.slice(1);
 
 /** The name to show for an agent: the center's label, else the id. */

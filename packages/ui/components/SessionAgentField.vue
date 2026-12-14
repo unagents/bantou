@@ -7,7 +7,7 @@ import { fetchAgents, type CenterAgent } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { namedAgentList, sessionAgentSet, type NamedAgent } from "../api/center";
 import { agentKindLabel, namedAgentChoices } from "../composables/namedAgents";
-import { agentOf } from "../composables/agentView";
+import { agentMissing, agentOf } from "../composables/agentView";
 import type { Session } from "../types";
 
 const props = defineProps<{ name: string; row?: Session; disabled?: boolean }>();
@@ -69,6 +69,9 @@ const note = computed(() => {
   if (kindChange.value) return `${agentKindLabel(currentKind.value)} から ${agentKindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。model の設定も既定に戻る。眠る時に書いた引継ぎは次に起こした時に渡る`;
   return running.value ? "session を起こし直して切り替える（会話は続く）" : "保存だけする（止まっている・眠っている session は起こさない。次の起動から使う）";
 });
+/** W54: the session's agent cannot be found (the center keeps it in error with the reason); gone once another agent is saved. */
+const repicked = ref(false);
+const missing = computed(() => (repicked.value ? null : agentMissing(props.row)));
 const currentLabel = computed(() => {
   const k = agentKindLabel(currentKind.value);
   const c = current.value;
@@ -105,6 +108,7 @@ async function save(acknowledged = false) {
     currentName.value = r.agentName;
     currentKind.value = r.agent;
     pick.value = r.agentId;
+    repicked.value = true;
     done.value = (wasRunning ? `agent を ${r.agentName} にして起こし直した` : `agent を ${r.agentName} にした（起こしていない）`) + (wasKindChange ? "。model の設定は既定に戻った" : "");
     emit("updated");
   } catch (e) {
@@ -119,6 +123,7 @@ async function save(acknowledged = false) {
   <div class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="settings-agent">
     <UFormField label="エージェント" :help="supported ? '設定の「エージェント」で登録した agent から選ぶ' : list === null ? undefined : oldReason">
       <p class="text-cork-muted text-xs" data-testid="settings-agent-current">今: {{ currentLabel }}</p>
+      <p v-if="missing" class="text-cork-danger-text text-xs whitespace-pre-wrap" role="alert" data-testid="settings-agent-missing">今の agent が見つからない。下から選び直して保存する（{{ missing }}）</p>
     </UFormField>
     <template v-if="supported">
       <URadioGroup v-model="pick" :items="items" value-key="value" :disabled="disabled || busy" data-testid="settings-agent-pick" />

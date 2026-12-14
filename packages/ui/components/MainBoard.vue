@@ -290,6 +290,17 @@ defineExpose({ openCenter, openCenterUpdate });
               <p class="font-semibold">このセッションは開けません（{{ selectedGroup.agentText ?? selectedGroup.agent }}）</p>
               <p class="whitespace-pre-wrap" data-testid="session-unusable-reason">{{ selectedGroup.unusable }}</p>
             </div>
+            <div
+              v-else-if="selectedGroup.agentMissing"
+              class="text-cork-muted flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm"
+              role="alert"
+              data-testid="session-agent-missing"
+            >
+              <UIcon name="i-lucide-triangle-alert" class="text-warning size-6" aria-hidden="true" />
+              <p class="font-semibold">このセッションの agent が見つからない</p>
+              <p class="whitespace-pre-wrap" data-testid="session-agent-missing-reason">{{ selectedGroup.agentMissing }}</p>
+              <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-agent-missing-settings" @click="openSettings(selectedGroup.name)" />
+            </div>
             <TerminalView
               v-else
               :session="selectedGroup.name"
