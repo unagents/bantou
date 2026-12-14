@@ -21,7 +21,9 @@ const emit = defineEmits<{ (e: "loadedOlder", count: number): void }>();
 const { store, version } = useConversationStore();
 const scroller = ref<HTMLElement | null>(null);
 const virtual = new VirtualRows();
-const follow = new ScrollFollow(virtual);
+/** 行の key → seq（基準の行が消えた時に一番近い行を探す） */
+let seqOfKey = new Map<string, number>();
+const follow = new ScrollFollow(virtual, (key) => seqOfKey.get(key));
 const rows = shallowRef<ConversationRow[]>([]);
 const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom: 0, total: 0 });
 const unseen = ref(0);
@@ -78,10 +80,21 @@ function pinBottom() {
   if (el.scrollTop < bottom - 1) el.scrollTop = bottom;
 }
 
+function rowSeq(r: ConversationRow): number | undefined {
+  if (r.type === "event") return r.event.seq;
+  if (r.type === "tool" || r.type === "subagent") return r.call.seq;
+  if (r.type === "ask") return r.ask.seq || undefined;
+  return undefined;
+}
+
 function pull() {
   const s = store.get(props.session);
   const next = s ? rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks) : [];
   void relayout(() => {
+    seqOfKey = new Map(next.flatMap((r) => {
+      const seq = rowSeq(r);
+      return seq ? [[r.key, seq] as [string, number]] : [];
+    }));
     rows.value = next;
     virtual.setKeys(next.map((r) => r.key));
     virtual.prune();
@@ -150,6 +163,8 @@ async function onScroll() {
     pinBottom();
   }
   // 上の端から 1 画面の所で before の頁を取る（重ねて取らない）。足した後の位置は pull → relayout が anchor で保つ。
+  // 基準の行が消えて置き直した後は、利用者が scroll するまで古い頁を取らない
+  if (follow.holdOlder) return;
   const s = store.get(props.session);
   const n = await older.maybeLoad(el.scrollTop, viewport.value, !!s?.hasOlder, () => store.loadOlder(props.session));
   if (n !== null) emit("loadedOlder", n);

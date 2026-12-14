@@ -341,6 +341,8 @@ export class VirtualRows {
 export interface ScrollAnchor {
   key: string;
   offset: number;
+  /** その行の seq（resync や memory の上限で行が消えた時に、一番近い行を探す） */
+  seq?: number;
 }
 
 /** 一番下と見なす余裕（px） */
@@ -361,8 +363,17 @@ export class ScrollFollow {
   unseen = 0;
   private anchor: ScrollAnchor | null = null;
   private lastKey: string | undefined;
+  /**
+   * 基準の行が消えて、近い行へ置き直した印。利用者が scroll するまで古い頁を取りに行かない
+   * （置き直した先が上の端に近くても、続けて before の頁を取らない）。
+   */
+  holdOlder = false;
 
-  constructor(private readonly rows: VirtualRows) {}
+  /** seqOf: 行の key → seq（seq を持たない行は undefined） */
+  constructor(
+    private readonly rows: VirtualRows,
+    private readonly seqOf: (key: string) => number | undefined = () => undefined,
+  ) {}
 
   /**
    * scroll した時。付いて行く状態は、利用者の操作（byUser: wheel・touch・key・scrollbar の drag）で一番下から離れた時だけ外す。
@@ -372,6 +383,7 @@ export class ScrollFollow {
     const bottom = isAtBottom(scrollTop, viewport, this.rows.total);
     if (bottom) this.atBottom = true;
     else if (byUser) this.atBottom = false;
+    if (byUser) this.holdOlder = false;
     if (this.atBottom) this.unseen = 0;
   }
 
@@ -382,7 +394,7 @@ export class ScrollFollow {
     }
     const i = this.rows.indexAt(scrollTop);
     const key = this.rows.keyAt(i);
-    this.anchor = key === undefined ? null : { key, offset: scrollTop - this.rows.offsetOf(i) };
+    this.anchor = key === undefined ? null : { key, offset: scrollTop - this.rows.offsetOf(i), seq: this.seqOf(key) };
     this.lastKey = this.rows.keyAt(this.rows.count - 1);
   }
 
@@ -401,8 +413,29 @@ export class ScrollFollow {
     this.lastKey = this.rows.keyAt(this.rows.count - 1);
     if (!this.anchor) return 0;
     const i = this.rows.indexOfKey(this.anchor.key);
-    if (i < 0) return 0;
+    if (i < 0) return this.nearest(this.anchor.seq, bottom);
     return Math.min(bottom, this.rows.offsetOf(i) + this.anchor.offset);
+  }
+
+  /** 基準の行が消えた時（resync・memory の上限）: 残っている行の中で seq が一番近い行の上端。無ければ一番下。 */
+  private nearest(seq: number | undefined, bottom: number): number {
+    this.holdOlder = true;
+    if (seq === undefined) return bottom;
+    let best = -1;
+    let dist = Infinity;
+    for (let j = 0; j < this.rows.count; j++) {
+      const k = this.rows.keyAt(j);
+      const s = k === undefined ? undefined : this.seqOf(k);
+      if (s === undefined) continue;
+      const d = Math.abs(s - seq);
+      if (d < dist) {
+        dist = d;
+        best = j;
+      }
+    }
+    if (best < 0) return bottom;
+    this.anchor = { key: this.rows.keyAt(best)!, offset: 0, seq: this.seqOf(this.rows.keyAt(best)!) };
+    return Math.min(bottom, this.rows.offsetOf(best));
   }
 
   /** 「新しい発言 n 件」を押した時 */
