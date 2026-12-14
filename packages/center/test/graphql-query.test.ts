@@ -520,6 +520,24 @@ test("query sessionRequestArtifact: passes the name and the capability (null = n
   }
 });
 
+test("query sessionRequestArtifact: a bad session name is an error and never reaches the reader", async () => {
+  let calls = 0;
+  const { h, q } = await boot({
+    readSessionRequestArtifact: async () => {
+      calls++;
+      return { name: "proposal", capability: null, content: "x" };
+    },
+  });
+  try {
+    const bad = await q('query { sessionRequestArtifact(session: "a b", id: "r1", name: "proposal") { content } }');
+    assert.equal(bad.data, null);
+    assert.match(bad.errors?.[0]?.message ?? "", /英数字と _ - のみ/);
+    assert.equal(calls, 0);
+  } finally {
+    await h.close();
+  }
+});
+
 test("query sessionRequestArtifact: an input error is BAD_USER_INPUT", async () => {
   const { RequestError } = await import("../src/request-openspec.js");
   const { h, q } = await boot({
