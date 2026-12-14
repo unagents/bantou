@@ -13,8 +13,9 @@ const unsupported = ref(false);
 const loadError = ref<string | null>(null);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
 
-async function load() {
-  loading.value = true;
+/** `quiet`: read again without hiding the list (an open login panel under a card stays). */
+async function load(quiet = false) {
+  if (!quiet) loading.value = true;
   try {
     rows.value = await namedAgentList();
     unsupported.value = false;
@@ -47,14 +48,14 @@ function openLogin(a: { id: string }) {
   loginId.value = loginId.value === a.id ? null : a.id;
 }
 function onLoginDone(ok: boolean) {
-  if (ok) void load();
+  if (ok) void load(true);
 }
 async function checkLogin(a: NamedAgent) {
   loginNote.value = null;
   try {
     const r = await agentLoginCheck(a.id);
     loginNote.value = { id: a.id, text: `ログイン: ${loginLabel(r.login)}`, error: false };
-    await load();
+    await load(true);
   } catch (e) {
     loginNote.value = { id: a.id, text: messageOf(e), error: true };
   }
@@ -110,7 +111,7 @@ async function create(login = false) {
     newPath.value = "";
     adding.value = false;
     if (login) addedLogin.value = created;
-    await load();
+    await load(true);
   } catch (e) {
     addError.value = messageOf(e);
   } finally {
@@ -270,7 +271,6 @@ const menuOf = (a: NamedAgent) => [
       :key="`added-${addedLogin.id}`"
       :agent-id="addedLogin.id"
       :agent-name="addedLogin.name"
-      data-testid="named-agent-added-login"
       @done="onLoginDone"
       @close="addedLogin = null"
     />

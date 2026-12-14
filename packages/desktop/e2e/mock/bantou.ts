@@ -234,6 +234,12 @@ export class MockBantou {
   ];
   /** W41: named agents (`namedAgents`); null (the default, so the older specs keep their screen) = an older center (no such query). */
   namedAgents: Record<string, unknown>[] | null = null;
+  /** W65: the agentLogin API (false = an older center without it, so the older specs keep their screen). */
+  agentLoginSupported = false;
+  /** W65: the one fake login attempt; a spec moves its `state` (and the agent's `login`). */
+  agentLogin: Record<string, unknown> | null = null;
+  /** W65: the center's refusal of the next start (e.g. the 10 s interval). */
+  agentLoginRefuse: string | null = null;
   /** W41: each named-agent mutation and its variables. */
   namedAgentOps: { op: string; vars: Record<string, unknown> }[] = [];
   /** W41: the `agentId` of each createSession (undefined: not sent). */
@@ -608,6 +614,29 @@ export class MockBantou {
       const ok = !String(v.path).includes("missing");
       return { checkAgentExecutable: { ok, kind: v.kind, resolvedPath: ok ? v.path : null, version: ok ? "9.9.9" : null, reason: ok ? null : "実行 file が見つからない", warning: ok && String(v.path).includes("groupw") ? "path の親の dir に group の書き込み権が在る" : null } };
     }
+    if (op === "StartAgentLogin") {
+      if (this.agentLoginRefuse) fail(this.agentLoginRefuse);
+      const ag = list.find((x) => x.id === v.agentId);
+      if (!ag || ag.isDefault) return fail("既定の agent は login できない");
+      const t = Date.now();
+      const claude = ag.kind === "claude";
+      this.agentLogin = { attemptId: `t${this.namedAgentOps.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };
+      return { startAgentLogin: structuredClone(this.agentLogin) };
+    }
+    if (op === "AgentLoginAttempt") return { agentLoginAttempt: this.agentLogin && this.agentLogin.attemptId === v.attemptId ? structuredClone(this.agentLogin) : null };
+    if (op === "SubmitAgentLoginCode" || op === "CancelAgentLogin") {
+      const at = this.agentLogin;
+      if (!at || at.attemptId !== v.attemptId) return fail("login の試みが無い");
+      if (op === "CancelAgentLogin") Object.assign(at, { state: "CANCELLED", reason: "やめた" });
+      else if (v.code === "bad") Object.assign(at, { state: "FAILED", reason: "コードが違う" });
+      else at.state = "VERIFYING";
+      return { [op === "CancelAgentLogin" ? "cancelAgentLogin" : "submitAgentLoginCode"]: structuredClone(at) };
+    }
+    if (op === "CheckAgentLogin") {
+      const ag = list.find((x) => x.id === v.agentId);
+      if (!ag || ag.isDefault) return fail("既定の agent は login を確かめられない");
+      return { checkAgentLogin: structuredClone(ag) };
+    }
     if (op === "CreateNamedAgent") {
       if (list.some((a) => a.name === v.name)) fail(`名前が重複しています: ${v.name}`);
       if (String(v.path ?? "").includes("missing")) fail("path の検査に失敗: 実行 file が見つからない");
@@ -827,6 +856,13 @@ export class MockBantou {
       case "UpdateNamedAgent":
       case "DeleteNamedAgent":
       case "CheckAgentExecutable":
+        return this.namedAgentOp(op, v);
+      case "StartAgentLogin":
+      case "AgentLoginAttempt":
+      case "SubmitAgentLoginCode":
+      case "CancelAgentLogin":
+      case "CheckAgentLogin":
+        if (!this.agentLoginSupported) throw new MockGqlError(`Cannot query field "${op[0].toLowerCase() + op.slice(1)}" on type "Mutation".`, "GRAPHQL_VALIDATION_FAILED");
         return this.namedAgentOp(op, v);
       case "CreateSession":
         this.createRequests.push({ agent: v.agent, documentHasAgent: "agent" in v });
