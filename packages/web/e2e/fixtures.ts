@@ -18,6 +18,10 @@ export const test = base.extend<{ baseURL: string; freshMutations: void }, { sta
       stack.mutations.length = 0;
       stack.requestLog.length = 0;
       stack.sessionChangesReads.length = 0;
+      // W76: the fake's login (a running attempt of an agent comes back as is on start) and what the relogin tests set
+      stack.resetAgentLogin();
+      stack.center.tools.delete("sessions_unreachable");
+      stack.center.tools.delete("restart_refusal");
       await use();
     },
     { auto: true },

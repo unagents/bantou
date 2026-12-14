@@ -69,6 +69,8 @@ export interface Stack {
   /** W72: how many `agentLoginAttempt` queries came; `setAgentLoginPollFail(true)` makes them fail. */
   agentLoginPolls(): number;
   setAgentLoginPollFail(on: boolean): void;
+  /** W76: back to the first state of the login (no attempt, no polls, no refusal, polls answer); the stack is shared by the tests of a worker. */
+  resetAgentLogin(): void;
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
   close(): Promise<void>;
@@ -477,6 +479,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     agentLoginPolls: () => agentLoginPolls,
     setAgentLoginPollFail: (on) => {
       agentLoginPollFail = on;
+    },
+    resetAgentLogin: () => {
+      agentLogin = null;
+      agentLoginPolls = 0;
+      agentLoginPollFail = false;
+      agentLoginRefuse = null;
     },
     patchAgentLogin: (patch, login) => {
       if (agentLogin) Object.assign(agentLogin, patch);
