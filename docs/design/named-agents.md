@@ -62,10 +62,12 @@ desktop（bantou-center.app・desktop 版）と web で同じ画面・同じ操�
 
 ### 2.4 login の段（画面上で credential を取る）
 
+（詳しい形は 4 章。claude は URL を開き code を貼る、codex は画面の code を browser に入れる。成功は claude / codex の終了 code と状態の確認で決める）
+
 共通の形（種類で文言だけ違う）:
 1. center が login を始める → 画面に「認証 URL」（開く button と copy）を出す。
 2. 利用者が browser で開いて認可し、出たコードを画面の欄に貼る（claude）／画面に出たコードを browser 側に入れる（codex の device code）。
-3. center が結果を待つ → 「ログイン済み（アカウントの表示名 / email はclaude / codex が出す物を出すだけ）」または理由つきの失敗（コード違い・保存失敗・時間切れ）と「やり直す」。
+3. center が結果を待つ → 「ログイン済み」（アカウントの表示名・email は出さない。4.2）または理由つきの失敗（コード違い・保存失敗・時間切れ）と「やり直す」。
 
 bantou は URL・コード・結果の文言を中継するだけで、token を受け取らず・読まず・保存しない（保存は claude / codex 自身が置き場の dir に行う）。
 
@@ -85,46 +87,130 @@ bantou は URL・コード・結果の文言を中継するだけで、token を
 
 ## 4. credential を画面上で取る道
 
+（2026-12-14 改訂。login 済みの macOS・claude 2.1.346・codex-cli 0.174.0 の実測で直した。実測は login を完了させていない。以下「実測 n」は改訂の元の実測の番号）
+
 ### 4.1 部品の分け方（作り替えの後も残る形）
 
-login を **session に紐づかない部品** に切り出す:
+login を **session に紐づかない部品** に切り出す（agents/claude/login-runner.ts、agents/codex/login-runner.ts、共通の型は agents/login-runner.ts）:
 
 ```ts
-interface AgentLoginRunner {            // 種類ごとに 1 つ（agents/claude/login-runner.ts, agents/codex/login-runner.ts）
-  start(t: LoginTarget): Promise<{ loginUrl: string; userCode?: string }>;
-  code?(t: LoginTarget, code: string): Promise<LoginCodeResult>;   // claude: コードを貼る型。codex の device code は無し
-  status(t: LoginTarget): Promise<"ok" | "none" | "unknown">;
-  cancel(t: LoginTarget): Promise<void>;
+interface AgentLoginRunner {            // 種類ごとに 1 つ
+  start(t: LoginTarget): Promise<LoginAttempt>;          // 短命の process を起こし、URL（と codex は user code）が出るまで待つ
+  code?(attemptId: string, code: string): Promise<void>; // claude だけ: stdin に code + "\n" を書く。codex は無し
+  cancel(attemptId: string): Promise<void>;              // process を group ごと止める
+  status(t: LoginTarget): Promise<LoginStatus>;          // auth status / login status を短命で走らせる
 }
-interface LoginTarget { agentId: string; executable: string; home: AgentHome }
+interface LoginTarget { agentId: string; kind: AgentKind; executable: string | null; home: string }
+interface LoginAttempt { attemptId: string; url: string; userCode: string | null; expiresAt: number }
+type LoginStatus = "logged-in" | "logged-out" | "unknown";
+type LoginPhase = "starting" | "waiting-browser" | "waiting-code" | "verifying" | "done" | "failed" | "cancelled" | "expired";
 ```
 
-- 今の `createClaudeLoginFlow`（動いている session の pty に `/login` を打つ）は「session の上でのログインし直し」として残し、実装を「pty に打つ物（sender）」と「URL・結果を読む物（screen）」の 2 つに分ける。新しい runner は **専用の短命の pty** を center が起こして同じ sender・screen を使う。session の pty か専用の pty かは差し替えの部品。
-- conversation-view（stream-json）への作り替えの後は、session の上の `/login` が使えなくなる（端末が要る）が、専用の pty の runner は session と無関係なので形が残る。session の上のログインし直しは、runner を同じ home で走らせる操作に置き換える。
+- **決定: 対話の TUI（pty の `/login`）は使わない**。理由（実測 5）: 置き場の TUI は theme の選択 → `Select login method` → URL の順で画面が多く、置き場に settings.json を書き、Ctrl-C 3 回でも終わらず SIGKILL が要った。代わりに `auth login` を **短命の子 process（pipe）** で起こす。
+- **決定: pty は使わず pipe（stdin / stdout / stderr）で足りる**。実測 2: stdin が端末でなくても同じ出力で code を待つ。pty が要らないので node-pty にも session の supervisor にも依らない（作り替えの後も残る）。
+  - 起こし方: `spawn(executable, args, { env, stdio: "pipe", detached: true })`（自分の process group）。止める時は group に SIGINT → 2 秒で SIGTERM → 2 秒で SIGKILL（実測 2 は Ctrl-C 1 回で終わるが、版の違いに備える）。
+  - 出力の読み: stdout・stderr を合わせ、ANSI の制御列を除いて直近 4 KiB だけを memory に持つ（log・file に書かない）。
+- 1 つの agent に同時に走る login は 1 つ。新しい start は前の attempt を cancel してから起こす。全体の同時の数は M3 の上限（短命の process の実行の上限）に乗せる。
+- 時間の上限: claude 10 分（URL が出るまで 20 秒）、codex 15 分（device code の有効期限。実測 10）。過ぎたら group を止め `expired`。
+- 認証を始めるたびに相手の server に届く（実測 14）。画面の「やり直す」は前の attempt が終わってから押せる形にし、start は 1 agent で 10 秒に 1 回まで（それより早い要求は「少し待って」で断る）。
+- 実行 file: 名前つきの agent の path（launchFor と同じ checkExecutableQuick の後、解決した path）。path 無し = 既定の探し方（起動と同じ resolveClaude / codex の探し方）。
+- env（両方の種類に共通の作り）: center の process の env を元に、
+  - 除く: `CLAUDE*`・`ANTHROPIC*`（親が bantou の session の中で動く等で入っている物。実測 13）、codex 側は `CODEX_*`・`OPENAI_API_KEY`。
+  - 置く: home の env（`CLAUDE_CONFIG_DIR` / `CODEX_HOME` = 置き場）、`BROWSER` = 何もしない実行 file（下）。
+- **BROWSER の実行 file**（実測 4）: center が `<center の設定 dir>/bin/bantou-no-browser`（dir 0700、file 0700、中身は `#!/bin/sh\nexit 0`）を起動の時に作る（在って中身が同じなら触らない）。claude は BROWSER が在るとそれを呼び、browser を開かない。BROWSER を置かない時に macOS の `open` を使うかは未確認なので、必ず置く。引数（長い URL。実測 3）は捨てる（読まない・記録しない）。
 
 ### 4.2 claude
 
-- 置き場: `CLAUDE_CONFIG_DIR=<agent-homes/<id>>` で `<path> auth login --claudeai` を専用の pty で起こす（2.1.330 の `claude auth login --help` に在る。`--console`・`--sso` も在る）。
-  - **未確認**: `claude auth login` が端末の無い所で URL を出しコードの入力を待つ形か（browser を同じ host で開こうとする形なら、pty で URL の行を拾い、コードの入力欄に貼る今の流れと同じになる見込み）。出来なければ代案: 同じ env で `<path>` の TUI を pty で起こし、今の login.ts の流れ（Esc → /login → Enter → URL → コード）をそのまま使う。初回の起動は信頼の確認・テーマ等の初期画面が出るので、setup-screens.ts の既存の通し方を使う。
-- 状態: `<path> auth status --json`（同じ env）。出力のうち「ログインの有無」だけを使い、他の値は保存しない・log に出さない。
-- 共通物の共有（proposal の決まり）: `CLAUDE_CONFIG_DIR` は設定・skill・会話の記録（`projects/`）を全部その dir に置く作り。そこで agent 専用の dir に、既定の `~/.claude` の共通物への **symlink** を center が作る:
-  `settings.json, CLAUDE.md, skills/, commands/, agents/, plugins/, output-styles/, projects/, todos/`（一覧は種類の部品が持つ定数）。credential と `.claude.json`（login の付随の状態）は symlink にしない。
-  - **未確認**: (a) macOS で credential の置き場が keychain の時、CLAUDE_CONFIG_DIR ごとに別の項目になるか（Linux は dir の中の file）。(b) symlink の `projects/` で `--resume`/`--continue` が既定の login で始めた会話を読めるか。(c) 2.1.339 は会話の持ち主と login が違うと確認の画面で止まる（記録）。→ 同じ種類の入れ替えで会話を続ける事は「出来る見込み、ただし版によって確認の画面で止まる」とし、center は確認の画面に答えない（利用者の前の決定）。止まった事は画面に「claude が確認を求めている。session の画面で答える」と出す。
-- 実行 file の path が指定された時は、login も状態の確認も **その path の実行 file** で行う（login の形式が版で違う事が在るため）。
+- 起こす物: `<executable> auth login --claudeai`（env は 4.1）。**`--console`・`--sso` は使わない**（実測 8: Console の sign-in は置き場の外に保存される事が在り、agent ごとに分からない）。
+- 出力の形（実測 2・3）: 4 行ほど。`If the browser didn't open, visit:` → URL の行 → `Paste code here if prompted > ` で stdin を待つ。theme・方法の選択は出ない。
+- URL の拾い方（版で変わる前提で広く拾う。今の短い形と前の長い形の両方に当たる）:
+  ```ts
+  // https:// で始まり、host が claude.ai / claude.com / anthropic.com（とその sub domain）、path に oauth を含む物。query は任意の長さ
+  const AUTH_URL_RE = /https:\/\/(?:[a-z0-9-]+\.)*(?:claude\.ai|claude\.com|anthropic\.com)\/[A-Za-z0-9._~\/-]*oauth[A-Za-z0-9._~\/-]*(?:\?[A-Za-z0-9._~%&=+\/:#-]*)?/
+  ```
+  - 当たらない時の控え: `visit:` の直後の行の `https://` で始まる語を採る（host の検査はする: 上の 3 つの domain 以外は採らない。画面に出す URL は利用者が開くので、他の host に誘う文を出さない）。
+  - 当たった URL は画面へ出すだけ。log には host と path だけ（query は書かない）。
+- 待つ文: `Paste code here` を含む行（照合は空白を詰めて小文字で `pastecodehere`）。URL と待つ文の両方が揃ったら `waiting-code`。URL が出て待つ文が出ない版でも、URL が出れば `waiting-code` にする（code は stdin に書けば読まれる見込み）。
+- code の投入: 画面の欄の値を今の `LOGIN_CODE`（英数字と `# _ -`、512 文字まで）で検査し、stdin に `code + "\n"` を書く。書いたら `verifying`。値は保存しない・log に出さない。
+- 成功・失敗の判定（実測 12。文言に頼らない）:
+  1. process の終了を待つ（code の投入から 60 秒まで）。
+  2. 終了 code 0 → 直後に `<executable> auth status --json`（同じ env、5 秒）。json の loggedIn が true なら `done`。それ以外は `failed`（「ログインは終わったが確かめられない」）。
+  3. 終了 code ≠ 0 → `failed`。画面に出す理由は出力の最後の 3 行（URL・code に当たる文字列は伏せる）と、知っている文言の読み替え（`Invalid code` → 「コードが違う」、`Couldn't save your login` → 「保存できない（keychain）」）。読み替えに当たらなくても失敗は終了 code で決める。
+  4. 60 秒で終わらない → cancel して `failed`（「結果が出ない」）。code の投入の後の出力（成功・code 違い）は未実測なので、判定を出力に依らせない。
+- 状態: `<executable> auth status --json`。読むのは loggedIn（真偽）だけ。他の項目（email 等）は 1 つも保存しない・返さない（画面に出す「アカウントの表示名」は出さない事にした。理由: 認証の情報の扱いを最小にする）。終了 code 1 + loggedIn=false = `logged-out`（実測 1）。json が読めない・時間切れ = `unknown`。
+- keychain（macOS）: 項目は置き場ごとに分かれる（実測 1、docs も同旨）。既定の項目が在っても読まない。
 
 ### 4.3 codex
 
-- 置き場: `CODEX_HOME=<agent-homes/<id>>`。今の adapter も `CODEX_HOME` を home として渡している（agents/codex/adapter.ts）。
-- login: `<path> login --device-auth`（device code。URL とコードを出し、利用者が browser でコードを入れる。端末の上の callback を要らない）。既定の `codex login` は host の localhost に callback を受ける形で、browser が別の機器だと届かないため使わない。
-  - **未確認**: この host に codex が無く、`--device-auth` の有無・出力の形を確かめていない（記録の実測は codex-cli 0.174.0）。device auth が使えない版では、その agent の「画面上の login」は出来ないと出す（「端末で `CODEX_HOME=… codex login` を行う」と案内）。
-- 状態: `<path> login status`（同じ env。終了の code だけ使う）。
-- 共通物の共有: `config.toml`（ただし bantou が session ごとに `-c` で渡す物とは別）、`prompts/`、`skills/`（在れば）、`sessions/`（会話の記録）、`AGENTS.md` を既定の `~/.codex` への symlink にする。`auth.json` は分ける。**未確認**: codex が `sessions/` の symlink を辿って resume できるか。
+- 起こす物: `<executable> login --device-auth`（env は 4.1）。既定の `codex login`（localhost の callback）は使わない。
+- 出力（実測 10）: 固定の URL `https://auth.openai.com/codex/device` と、`[A-Z0-9]{4}-[A-Z0-9]{5}` の形の code（15 分有効）。入力は要らない。browser も開かない（BROWSER は念のため置く）。
+- 拾い方: URL は `https://` で始まり host が `openai.com`（sub domain 含む）の物、code は `\b[A-Z0-9]{4}-[A-Z0-9]{5}\b`（版で桁が変わる前提で `\b[A-Z0-9]{3,8}-[A-Z0-9]{3,8}\b` を控えにする）。両方が揃ったら `waiting-browser`。
+- 判定: process の終了 code 0 → 直後に `<executable> login status`（同じ env）の終了 code 0 で `done`。他は `failed`。15 分で `expired`。
+- 状態: `<executable> login status` の終了 code だけ（0 = logged-in、1 = logged-out。実測 10: 空の CODEX_HOME で `Not logged in`・1）。出力の文は使わない。
+- auth.json は置き場の下（keychain は使わない。実測 10）。center は読まない。
 
-### 4.4 bantou は token を持たない事との整合
+### 4.4 置き場の中身（共通にする物・agent ごとの物）
 
-- center が扱うのは dir の path と、claude / codex が画面（pty）に出す URL・コード・結果の文言だけ。credential の file・keychain を読まない、copy しない、GraphQL・log・記録に載せない。
-- 利用者が画面に貼る「認証コード」は 1 回限りの物で、pty に打つだけで保存しない（今の login.ts と同じ）。
-- agent を外す時に dir を消すのは center（中身を読まずに dir ごと消す）。
+0.1.98 の ensureHome は空の dir を作るだけ（symlink は作っていない）。S3 で次の一覧を足す。一覧は種類の部品の定数。作る時は、在る物を上書きしない（lstat で在れば触らない）。共通物の元が無い物は張らない。
+
+| 種類 | 共通（既定の home への symlink） | agent ごと（置き場の中の実物） |
+|---|---|---|
+| claude | `skills/`・`commands/`・`agents/`・`plugins/`・`output-styles/`・`CLAUDE.md`・`projects/`・`todos/`・`settings.json` | `.claude.json`（信頼の確認・初回の状態。実測 7）、credential（file か keychain の項目）、その他 claude が作る物 |
+| codex（最初の版） | `prompts/`・`skills/`・`AGENTS.md`・`config.toml` | `auth.json`・`sessions/`・`state_*.sqlite`・`thread_history_*.sqlite`・`session_index.jsonl`・その他全部 |
+
+- **settings.json を共通にする**（決定）: 実測 6 で symlink 越しに読め、既定の側の mtime は変わらない。危険は TUI の初回の theme の選択が書く事（実測 5）だが、(1) login は TUI を使わない（4.2）、(2) session の起動は bantou が `--settings` を渡す。それでも session の TUI が置き場の settings.json に書くと既定の側に書かれる。これは「設定は共通」という意図に合うので許す。
+- **`.claude.json` は agent ごと**（決定）: 信頼の確認・初回の画面が agent ごとに 1 回出る（実測 7）。center は確認の画面に答えない決まりのまま。今の起動の確認の扱い（screen-block → inputLock の unlock → 画面に「確認の画面で止まっている」）にそのまま乗る（新しい作りは要らない）。
+- **projects/ を共通にする**: 会話の記録は既定の側に書かれる（実測 6、設計の意図どおり）。symlink の projects での resume と、会話の持ち主の確認の画面は**未確認**。抜け道の候補 `--allow-account-switch` は `--print` だけなので、TUI の session には使えない（会話の表示への作り替えの後に検討）。
+- **codex の会話は最初の版では agent ごと**（決定）: 実測 11 で、会話は sessions/ だけでなく sqlite（state_5.sqlite・thread_history_1.sqlite）と session_index.jsonl に分かれる。sessions/ だけを共通にすると resume が通らない疑いが強く、sqlite を共通にすると既定の codex と同時に書いて壊す恐れが在る。よって codex は会話を共通にせず、同じ種類の入れ替え（codex → 名前つきの codex）は「新しい会話で始める」（引継ぎの file で文脈を渡す）。共通にする案は別の change（sqlite の同時の書きを codex が許すかの確認が先）。
+- 外す時: symlink は辿らずに link だけ消す（今の rm と同じ）。
+
+### 4.5 一覧の「ログイン」の状態
+
+- NamedAgent.login: `LOGGED_IN | LOGGED_OUT | UNKNOWN | CHECKING`（memory だけ。file に書かない）。既定の agent は `UNKNOWN`（既定の login は今の道で扱い、ここで status を走らせない。走らせると既定の home を触る command が増えるため）。
+- 取る時: (1) 設定画面の一覧を開いた時（その時点で 60 秒より古い物だけ）、(2) login の attempt が終わった時、(3) 明示の「確かめる」の釦、(4) 名前つきの agent の session が login_required になった時（`LOGGED_OUT` にする。status は走らせない）。
+- 同時の実行は M3 の上限に乗せる。1 agent に 1 本（走っている間の要求は同じ結果を待つ）。
+
+### 4.6 agent を外す時・変える時
+
+- 外す時: 置き場を消す前に、claude は `<executable> auth logout`（同じ env、10 秒、失敗は無視して続ける）を流す。理由: macOS では keychain の項目が置き場の外に残る（実測 13）。codex は auth.json が置き場の中なので dir を消せば足りる。外す確認の文に「このエージェントのログインを消す」と出す。
+- path を変えた時: login はそのまま（置き場は id に紐づく）。変えた後に status を取り直す。
+- 種類は変えられない（前の決定のまま）。
+
+### 4.7 GraphQL と画面
+
+```graphql
+type NamedAgent { …; login: AgentLoginState! }
+enum AgentLoginState { LOGGED_IN LOGGED_OUT UNKNOWN CHECKING }
+type AgentLoginAttempt { attemptId: ID!, agentId: ID!, phase: String!, url: String, userCode: String, expiresAt: String, error: String }
+
+mutation startAgentLogin(agentId: ID!): AgentLoginAttempt!
+mutation submitAgentLoginCode(attemptId: ID!, code: String!): AgentLoginAttempt!   # claude だけ
+mutation cancelAgentLogin(attemptId: ID!): Boolean!
+mutation checkAgentLogin(agentId: ID!): NamedAgent!
+query agentLoginAttempt(attemptId: ID!): AgentLoginAttempt                         # 画面は 1 秒で poll
+```
+
+- 購読でなく poll（決定）: 今の center の GraphQL に subscription が無く、SSE の events は session の変化の通知。attempt は数分の物なので poll で足りる。events に `agent-login` の changed を足す案は後で。
+- 許可一覧（center-client/src/graphql-guard.ts）に上の 5 つを足す（U1 = B: web は desktop と同じ操作）。
+- 守り: URL と user code は attempt を始めた呼び手だけでなく、同じ center の画面に流れる（attemptId を知る者）。attemptId は推測できない乱数（128 bit）。attempt が終わったら url・userCode を memory から消す（以後の poll は phase と error だけ）。URL・code・利用者の貼った code は log・記録・events に載せない。
+- ui の流れ: 設定 → エージェント → 「保存」→ そのまま login の段（dialog の中で続ける）。
+  - claude: URL（「開く」= openExternalUrl・「写す」）→ code の欄（貼る）→「送信」→ 確かめ中 →「ログイン済み」。
+  - codex: URL（開く・写す）と code（大きく、写す釦）→「browser で code を入れて承認する」→ 終わるまで待つ（残り時間を出す）→「ログイン済み」。
+  - 失敗: 理由（4.2 の 3、4.3）と「やり直す」。取り消し: 「やめる」で cancel（agent は保存のまま、一覧で「未ログイン」）。
+  - 一覧の行: 「ログイン済み」「未ログイン」「不明」の札と、「ログイン」（未ログイン）・「ログインし直す」（済み）・「確かめる」の釦。
+  - LoginDialog.vue の URL の行と code の欄の部品は共用する（session の再 login と見た目を揃える）。
+
+### 4.8 session 上の再 login との関係
+
+- 名前つきの agent の session が login_required（`Please run /login`）になった時: session の端末に `/login` を打たず、この runner を同じ置き場で走らせる。画面の「再ログイン」は agentId が在れば startAgentLogin を呼ぶ。login が済んだら session を再起動する（今の LoginDialog の再起動の釦と同じ）。
+- 既定の agent（claude）の session は今の道（session の pty に `/login`）のまま。ただし 9.1 の正規表現の直しが要る。
+- 会話の表示への作り替え（branch design/conversation-view）: stream-json の session には `/login` を打てないので、session の再 login は既定の agent も含めてこの runner に寄せる（既定の agent の置き場 = 今の home。env の CLAUDE_CONFIG_DIR を置かない）。runner は pty・session に依らないので、そのまま共用できる。
+
+### 4.9 bantou は token を持たない事との整合
+
+- center が扱うのは置き場の path と、claude / codex が出す URL・user code・終了 code・status の真偽だけ。credential の file・keychain を読まない、copy しない、GraphQL・log・記録に載せない。
+- 利用者が貼る code は 1 回限りの物で、stdin に書くだけで保存しない。
+- 外す時に dir を消すのは center（中身を読まずに dir ごと消す）。
 
 ## 5. center の中の形
 
@@ -233,12 +319,59 @@ extend type Subscription { namedAgentsChanged: [NamedAgent!]! }
 |---|---|---|---|
 | S1 | 起動の入口に executable・home を通す（LaunchInput・addOpts）。既定の agent だけで振る舞いは今と同じ | 既存の test が全部通る。claude / codex の session が今と同じ path・env で起きる（unit で plan を比べる） | center unit: launch plan の executable・env |
 | S2 | agents.json・NamedAgent の型・`namedAgents`・create/update/delete・path の検査。session の追加で選べる（login は端末で済ませた物を使う） | 設定画面に一覧が出る。path つきの agent を足し、その agent で session を作ると、その実行 file で起動している（ps の実行 file） | unit: 検査（相対・存在しない・実行権なし・違う種類・低い版）、store の読み書き、古い記録の読み。e2e（web/desktop mock）: 足す → session の追加の選択肢に出る |
-| S3 | credential の置き場と login の runner（claude）。共通物の symlink。設定画面から login | 「保存してログイン」→ URL → コード → 「ログイン済み」。その agent の session で skill・過去の会話が見える | unit: runner（fake pty で URL・結果の読み）、symlink の作り・消し（先を消さない）。e2e: mock の runner で画面の流れ |
-| S4 | codex の login（device auth）と symlink | 同上（codex） | 同上 |
+| S3 | login の runner と置き場（細かい単位は 9.2 の L1〜L7） | 「保存」→ URL → code →「ログイン済み」。その agent の session で skill が見える | 9.2 の各単位 |
+| S4 | codex の login（device auth）。会話は agent ごと（4.4） | 同上（codex） | 9.2 の L4 |
 | S5 | setSessionAgent（同じ種類・違う種類。状態ごと）と画面 | 入れ替えた session の agentName が替わり、同じ種類は続きから（または確認の画面で止まり、その事が出る）、違う種類は新しい会話 | unit: 状態ごとの可否・記録の移動・会話の id・model の扱い。e2e: 入れ替えの確認の文 |
 | S6 | web の許可一覧（名前つきの agent の query・mutation を全部足す。S2 で先に足した） | web からも作成・編集・削除・確かめる・login が出来る | unit: graphql-guard |
 
-S1・S2 は conversation-view の作り替えと独立に出せる。S3 の runner は専用の pty を使うので作り替えの後も残る。
+S1・S2 は conversation-view の作り替えと独立に出せる。S3 の runner は pty も session も使わない短命の process なので、作り替えの後も残る（4.8）。
+
+### 9.1 既存の再 login への影響（claude 2.1.346 の短い URL）
+
+**結論: 今の session 上の再 login は、claude 2.1.346 では URL が拾えず、画面から login を終えられない（code を読んだ結論。実機は未確認）。** 「ログインが要る」事の表示は今のまま出る。
+
+- 根拠:
+  - `packages/center/src/agents/claude/screen.ts:54` の `LOGIN_URL_RE` は `https://claude\.com/cai/oauth/authorize\?…` だけに当たる。2.1.346 が画面に出す `https://claude.ai/oauth/authorize?<値>`（実測 3）には当たらない。`findLoginUrl`（:60）は undefined を返し、`authEvents`（:152 付近）は `login-url` の event を出さない。
+  - よって `remote-control.ts:998` の `setAuth(e, { loginUrl })` が呼ばれず、status の loginUrl は null のまま。
+  - `agents/claude/login.ts:88-90` の start は loginUrl を `urlTimeoutMs`（15 秒、:40）待って「認証 URL が出ない」を投げる。
+  - `packages/ui/components/LoginDialog.vue:43` の start が失敗 → step は idle に戻り、URL の行（:145 の `v-if="loginUrl"`）も code の欄（`step === 'code'` の時だけ）も出ない。利用者は code を送れない。MCP の session_login（tools.ts:222）も同じく失敗する。
+  - 一方、`Please run /login` の文言（screen.ts:32）の照合は URL と別なので、login_required の札（TerminalView.vue:523、MainBoard.vue:185、PhoneSessionPage.vue:36）は今のまま出る。
+  - 副作用: start は Esc・`/login`・Enter を session に打った後に失敗するので、session の端末に login の画面（URL と code 待ち）が開いたまま残る。端末を直接見れば URL は見え、端末に code を打てば通る見込み（未確認）。
+  - 2.1.346 の session 内の `/login` で、方法の選択の先頭が今も「Claude account with subscription」かは未確認（login.ts:85 は Enter で先頭を選ぶ）。
+- test の fixture: `packages/center/test/login.test.ts`・`remote-control-wrapper.test.ts`・`not-connected-when-stalled.test.ts`・`sessions.test.ts`・`tools.test.ts`・`agent-claude-golden.test.ts`・`test/golden/claude/screen.md`、`packages/center-client/test/sessions.test.ts` は全部 `https://claude.com/cai/oauth/authorize?…` の長い形だけを使う。短い形の test は無い。
+- 直し方（次の worker。直す file）:
+  1. `screen.ts`: `LOGIN_URL_RE` を 4.2 の `AUTH_URL_RE` と同じ広い形にする（claude.ai・claude.com・anthropic.com と sub domain、path に oauth、query は任意）。`LOGIN_URL_CHARS` に `~` を足す。正規表現は runner と 1 か所で共有する（agents/claude/auth-url.ts 等）。末尾の切れ（直後に URL 以外の文字が要る）の決まりは保つ。
+  2. `login.ts`: URL が拾えなくても、`/login` の後に code 待ちの文（`Paste code here`）が出たら start を「URL 無し」で返す（loginUrl: null、「session の端末に出た URL を開く」と案内）。code の投入はそのまま出来るようにする。
+  3. `LoginDialog.vue`: loginUrl が null の返りでも code の欄を出す（URL の行の代わりに「端末に出た URL を開く」の文）。型 `CenterLoginStart.loginUrl` を nullable にする（ui/types/index.ts:316、center の GraphQL の型も）。古い center は今のまま非 null を返すので互換。
+  4. test: 上の fixture に短い形（`https://claude.ai/oauth/authorize?` + 43 文字）の場合を足す（screen の golden、login.test の start が URL を返す、折返しで分かれた短い URL）。長い形の場合は残す。
+
+### 9.2 login の段の単位（13 分の worker の単位）
+
+偽の実行 file は test の中で作る node の script（`#!/usr/bin/env node`、tmp の dir は test の作業 dir の下）。外の server・本物の claude / codex は使わない。
+
+| 単位 | 内容 | 触る file | 完了の条件 | test |
+|---|---|---|---|---|
+| L0 | 既存の再 login の URL の直し（9.1 の 1・4） | agents/claude/screen.ts、新 agents/claude/auth-url.ts、test/login.test.ts・golden | 短い形・長い形の両方で session の loginUrl が埋まる | screen の golden に短い形、折返し、domain の外の URL を採らない |
+| L1 | 9.1 の 2・3（URL 無しでも code の欄） | agents/claude/login.ts、center の GraphQL の型、ui/components/LoginDialog.vue、ui/types | URL が拾えない時も dialog に code の欄が出て送れる | login.test（URL 無し + `Paste code here`）、ui の unit |
+| L2 | runner の共通部（spawn・group の停止・出力の尾・時間切れ・env の除き・BROWSER の file・attempt の表） | 新 agents/login-runner.ts、新 test/login-runner.test.ts | 偽の実行 file を起こし、止め、時間切れで group ごと消える | 偽: 何も出さず待つ物（時間切れ）、子を作る物（孫が残らない）、env を出力する物（CLAUDE*・ANTHROPIC* が無い、BROWSER が在る） |
+| L3 | claude の runner（auth login --claudeai、URL・待つ文、stdin、終了 code + auth status） | 新 agents/claude/login-runner.ts、test | 偽の claude で done・failed・expired・cancelled が出る | 偽 claude: URL（短い形 / 長い形）と `Paste code here` を出し stdin を読む。code が `ok` なら 0 で終わり auth status は loggedIn=true、`bad` なら `Invalid code` で 1、何も来なければ待ち続ける |
+| L4 | codex の runner（login --device-auth、URL と user code、login status） | 新 agents/codex/login-runner.ts、test | 偽の codex で done・failed・expired | 偽 codex: 固定 URL と `ABCD-12345` を出し、環境変数で決めた秒で 0 / 1 で終わる。login status は置き場の印の file で 0 / 1 |
+| L5 | 置き場の symlink の一覧（4.4）と、外す時の auth logout | named-agents.ts（ensureHome・remove）、種類の定数、test | 一覧の物だけが symlink、在る物を上書きしない、外す時に先を消さない、logout を呼ぶ | tmp の偽の既定 home、lstat で確かめ、偽 claude の auth logout が呼ばれた事 |
+| L6 | GraphQL（4.7 の 5 つ）・NamedAgent.login・状態の取り方（4.5）・許可一覧 | center の schema / resolver、center-client/src/graphql-guard.ts、test | mutation で attempt が進み、poll で phase が変わる。終わると url が消える | resolver の unit（runner は偽）、graphql-guard の unit |
+| L7 | ui: 保存 → login の段、一覧の札と釦、session の再ログインを agentId で runner に寄せる（4.8） | ui の設定のエージェントの画面、LoginDialog の部品、TerminalView の再ログインの道、web | 画面で claude・codex の流れが最後まで進む（mock） | e2e（desktop / web の mock）: claude の code、codex の待ち、失敗とやり直し、取り消し |
+
+L0・L1 は他と独立に先に出せる（今の利用者の再 login を直す）。L2 → L3・L4 → L5 → L6 → L7 の順。
+
+### 9.3 実機でしか確かめられない項目（利用者が実際に login する時に見る物）
+
+1. claude: 「保存」の後の URL を開き、認可して出た code を貼ると「ログイン済み」になる。code を貼った後の出力（成功・code 違い）の実際の文（未実測）。
+2. claude: login した agent の session が、その agent の account で動く（既定の account でない）。既定の claude の login が変わっていない（既定の session が今のまま動く）。
+3. macOS: keychain の確認の dialog が出るか、出たら何を押すか。外した後に keychain の項目が消えるか（auth logout）。
+4. claude: 置き場の初回の session で信頼の確認が出て、画面に「確認の画面で止まっている」と出る（center は答えない）。
+5. claude: 共通の projects/ で、既定の login で始めた会話を名前つきの agent で resume できるか。持ち主の確認の画面が出るか。
+6. codex: device code を browser に入れて承認すると「ログイン済み」になる。15 分を過ぎると時間切れが出る。
+7. BROWSER の file により browser が勝手に開かない（macOS・Linux の desktop）。
+8. 既定の claude の session の再 login（L0・L1 の後）: 2.1.346 で URL が画面に出て code が通る。
 
 ## 10. 決めた事（worker の判断）
 
@@ -248,6 +381,11 @@ S1・S2 は conversation-view の作り替えと独立に出せる。S3 の runn
 - session の記録は種類（agent）と id（agentId）の両方を持つ（古い center が種類で file を分ける決まりを壊さない）。
 - 上限に当たっても自動で切り替えない（proposal のまま）。
 - login の状態は memory だけに置き、file に書かない。
+
+- （2026-12-14 追加）login は対話の TUI でなく `auth login --claudeai` / `login --device-auth` の短命の process（pipe、pty なし）で行う。BROWSER は必ず何もしない実行 file にする。親の CLAUDE*・ANTHROPIC* は渡さない（4.1）。
+- 成功の判定は文言でなく終了 code と直後の状態の確認（4.2・4.3）。
+- 状態の通知は poll（4.7）。名前つきの agent の session の再 login はこの runner に寄せ、既定の agent は今の道（4.8）。
+- agent を外す時は claude の `auth logout` をその置き場に流してから消す（4.6）。
 
 ## 11. 利用者に決めてもらう点
 
@@ -269,16 +407,28 @@ S1・S2 は conversation-view の作り替えと独立に出せる。S3 の runn
 - **U5 remote の cap で名前つきの agent を選べるか**
   - A（推奨）: 選べない（remote の server の login は変えない、proposal のまま）。
   - B: remote の server 側にも同じ一覧を作る（別の change）。
+- **U6（2026-12-14 追加）codex の会話を名前つきの agent と既定で共通にするか**
+  - A（推奨）: 最初の版は共通にしない。codex の agent を替えると新しい会話になり、文脈は引継ぎの file で渡る。— 壊れる恐れが無い。
+  - B: sessions/ と sqlite 等を共通にする。— 続きから話せるが、resume が通るか未確認で、同時に書いて記録を壊す恐れ。
+- **U7（2026-12-14 追加）claude の settings.json を共通にするか**
+  - A（推奨）: 共通（symlink）。設定・hook・許可が全 agent で同じになる。— 名前つきの agent の session の画面で設定を変えると、既定の claude にも効く。
+  - B: agent ごと（初めは空）。— 名前つきの agent では既定の設定（hook・許可）が効かず、bantou が --settings で渡す物だけになる。
+- **U8（2026-12-14 追加）一覧に account の名前（email）を出すか**
+  - A（推奨）: 出さない（「ログイン済み」だけ）。— bantou が認証に付随する値を持たない。どの account か分からないので、名前で区別して使う。
+  - B: `auth status` の email を画面に出す（保存はしない）。— 取り違えに気付けるが、web にも流れる。
 
 ## 12. 未確認の点
 
-1. `claude auth login` が端末の無い pty で URL を出し、コードの入力を待つ形か（2.1.330 の help には在る）。駄目なら TUI の `/login` の流れを専用 pty で使う。
-2. macOS の keychain の項目が CLAUDE_CONFIG_DIR ごとに分かれるか。
-3. symlink の `projects/`（claude）・`sessions/`（codex）で resume が動くか。
-4. 2.1.339 以降の持ち主の確認の画面の出方（同じ種類の入れ替え）。
-5. codex の `login --device-auth`・`login status` の有無と出力（この host に codex が無く未確認）。
+（2026-12-14 改訂。前の 1・2・5 は実測で解けた: `claude auth login` は端末なしで URL を出し code を待つ、keychain の項目は置き場ごと、codex の `login --device-auth`・`login status` は在る）
+
+1. symlink の `projects/`（claude）での resume と、会話の持ち主の確認の画面の出方（4.4、9.3 の 5）。
+2. codex の会話（sessions/・sqlite・session_index.jsonl）を共通にして resume できるか、同時に書いて壊れないか（最初の版は共通にしない。4.4）。
+3. `claude auth login` の code の投入の後の出力（成功・code 違い）。判定は終了 code と auth status なので、文は失敗の理由の表示だけに使う。
+4. BROWSER を置かない時に macOS の `open` を使うか（runner は必ず置くので影響は無い）。
+5. 2.1.346 の session 内の `/login` の方法の選択の並び（9.1）。今の session 上の再 login が実機で URL を拾えない事（code を読んだ結論、9.1）。
 6. 古い center が sessions.json の未知の項目（agentId）を保って書き直すか。
-7. openspec の store は読めなかった（repo に openspec の dir が無く、この worker に openspec の MCP の道具が無い）。proposal の要点は cap の指示の要約に依った。
+7. `--allow-account-switch` を会話の表示（`--print`）の session で使えるか。
+8. openspec の store は読めなかった（前の版と同じ）。
 
 ## 13. openspec へ反映する差分（add-agent-logins）
 
