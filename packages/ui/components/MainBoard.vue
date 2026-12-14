@@ -337,14 +337,27 @@ defineExpose({ openCenter, openCenterUpdate });
             >
               <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
               <ConversationView class="min-h-0 flex-1" :session="selectedGroup.name" />
-              <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" />
+              <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" :info="selectedSessionInfo" />
             </div>
-            <p
-              v-else
-              class="text-cork-muted flex h-full items-center justify-center p-6 text-center text-sm"
-              role="status"
-              data-testid="terminal-view-notice"
-            >{{ TERMINAL_VIEW_NOTICE }}</p>
+            <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
+              <p role="status" data-testid="terminal-view-notice">{{ TERMINAL_VIEW_NOTICE }}</p>
+              <!-- 案内だけで止めない: 設定（削除はその中）とスリープの入口を残す -->
+              <div class="flex gap-2">
+                <UButton size="sm" variant="soft" color="neutral" icon="i-lucide-settings" label="設定" :disabled="fromConfig(selectedGroup.name)" data-testid="terminal-view-settings" @click="openSettings(selectedGroup.name)" />
+                <UButton
+                  v-if="!fromConfig(selectedGroup.name)"
+                  size="sm"
+                  variant="soft"
+                  color="neutral"
+                  icon="i-lucide-moon"
+                  label="スリープ"
+                  :disabled="sleepButtonState(selectedGroup).disabled"
+                  :title="sleepButtonState(selectedGroup).title"
+                  data-testid="terminal-view-sleep"
+                  @click="clickSleep(selectedGroup, sleep, askSleep)"
+                />
+              </div>
+            </div>
           </div>
         </main>
         <main v-else-if="selectMissing" class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6" role="alert" data-testid="session-missing">

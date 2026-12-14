@@ -93,3 +93,13 @@ export function createAttachmentsHandler(getClient: () => CenterClient): EventHa
     }
   });
 }
+
+/** output だけは EventSource が読む: text/event-stream で案内を 1 回送り、開いたままにする（JSON を 200 で返すと古い client は閉じて案内が出ない）。 */
+export function createTerminalGoneStreamHandler(): EventHandler {
+  return defineEventHandler((event) => {
+    const res = event.node.res;
+    res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
+    res.write(`event: notice\ndata: ${JSON.stringify({ ok: false, notice: TERMINAL_GONE_NOTICE })}\n\n`);
+    return new Promise<void>((resolve) => event.node.req.on("close", () => resolve()));
+  });
+}

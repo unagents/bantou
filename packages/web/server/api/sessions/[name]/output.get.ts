@@ -1,3 +1,3 @@
-import { createTerminalGoneHandler } from "../../../utils/terminal/handlers";
+import { createTerminalGoneStreamHandler } from "../../../utils/terminal/handlers";
 
-export default createTerminalGoneHandler();
+export default createTerminalGoneStreamHandler();

@@ -73,4 +73,45 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     await expect(page.getByTestId("conversation-session")).toHaveCount(0);
     expect(await noSideScroll(page)).toBe(true);
   });
+
+  // M1: a session stopped at a start-up gate (starting + needs-input) answers it in the conversation (AskCard), not in a terminal.
+  test("a starting session waiting at a gate shows the ask and answers it", async ({ page, stack }) => {
+    putConversationSession(stack, true);
+    stack.center.tools.set("session_list", [{ name: CONV, state: "starting", activity: "needs-input", view: "conversation" }, { name: "alpha", state: "connected" }]);
+    await open(page, CONV);
+    const ask = page.getByTestId("conversation-session").getByTestId("ask-permission");
+    await expect(ask).toBeVisible();
+    await ask.getByTestId("ask-allow").click();
+    await expect.poll(() => stack.answerAskRequests.length).toBe(1);
+  });
+
+  // M2: the notice does not leave the session without settings / sleep.
+  test("a terminal-view session keeps the settings and sleep entrances under the notice", async ({ page, stack }) => {
+    putConversationSession(stack);
+    stack.center.tools.set("session_list", [{ name: CONV, state: "connected", view: "conversation" }, { name: "alpha", state: "connected", view: "terminal" }]);
+    await open(page, "alpha");
+    await expect(page.getByTestId("terminal-view-notice")).toBeVisible();
+    await expect(page.getByTestId("terminal-view-sleep")).toBeVisible();
+    await page.getByTestId("terminal-view-settings").click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+  });
+
+  // L2: a pasted image is saved and put on the composer as an attachment; an attachment alone can be sent.
+  test("a pasted image becomes an attachment", async ({ page, stack }) => {
+    putConversationSession(stack);
+    await page.route(`**/api/sessions/${CONV}/attachments`, (r) =>
+      r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ saved: ["/saved/p.png"], errors: [], attached: [{ id: "p.png", name: "image", type: "image/png" }] }) }),
+    );
+    await open(page, CONV);
+    const input = page.getByTestId("conversation-session").getByTestId("composer-input");
+    await expect(input).toBeVisible();
+    await input.evaluate((el) => {
+      const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+      const dt = new DataTransfer();
+      dt.items.add(new File([png], "x.png", { type: "image/png" }));
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    });
+    await expect(page.getByTestId("composer-attachment")).toHaveCount(1);
+    await expect(page.getByTestId("composer-send")).toBeEnabled();
+  });
 }

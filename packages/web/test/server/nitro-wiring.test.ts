@@ -581,7 +581,11 @@ describe("Nitro build の配線", { timeout: 300_000 }, () => {
       const n = term.seen.length;
       const g = await fetch(base + "/api/sessions/live/output", { headers: ok() });
       assert.equal(g.status, 200);
-      assert.equal(((await g.json()) as { ok: boolean }).ok, false);
+      assert.match(g.headers.get("content-type") ?? "", /^text\/event-stream/);
+      const reader = g.body!.getReader();
+      const first = new TextDecoder().decode((await reader.read()).value);
+      assert.match(first, /^event: notice\ndata: \{"ok":false,"notice":".+"\}\n\n$/);
+      await reader.cancel();
       for (const tail of ["input", "resize"]) {
         const r = await post(`/api/sessions/live/${tail}`, { data: "QQ==" });
         assert.equal(r.status, 200, tail);

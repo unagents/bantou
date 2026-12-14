@@ -6,6 +6,7 @@ import {
   canInterrupt,
   commandCandidatesOf,
   contextLabelOf,
+  escInterrupts,
   keyActionOf,
   queuedCountOf,
   sendBlockOf,
@@ -66,6 +67,14 @@ describe("composer (UI5)", () => {
     assert.equal(sendNoticeOf("ok"), null);
     assert.match(sendNoticeOf("not_running")!, /動いていない/);
     assert.match(sendNoticeOf("locked")!, /止められて/);
+  });
+  test("Esc interrupts only while working, not while composing or with candidates shown", () => {
+    assert.equal(escInterrupts({ key: "Escape" }, "working", false), true);
+    assert.equal(escInterrupts({ key: "Escape" }, "idle", false), false);
+    assert.equal(escInterrupts({ key: "Escape", isComposing: true }, "working", false), false);
+    assert.equal(escInterrupts({ key: "Escape", keyCode: 229 }, "working", false), false);
+    assert.equal(escInterrupts({ key: "Escape" }, "working", true), false);
+    assert.equal(escInterrupts({ key: "a" }, "working", false), false);
   });
   test("Enter sends, Shift+Enter newline, IME composing does nothing", () => {
     assert.equal(keyActionOf({ key: "Enter", shiftKey: false }), "send");

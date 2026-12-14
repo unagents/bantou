@@ -187,9 +187,16 @@ function renamed(from: string, to: string) {
       >
         <StatusBar :session="name" :info="row ?? null" />
         <ConversationView class="min-h-0 flex-1" :session="name" />
-        <Composer ref="conversationComposer" :session="name" :locked="inputLocked" />
+        <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" />
       </div>
-      <p v-else class="text-cork-muted flex h-full items-center justify-center p-6 text-center text-sm" role="status" data-testid="terminal-view-notice">{{ TERMINAL_VIEW_NOTICE }}</p>
+      <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
+        <p role="status" data-testid="terminal-view-notice">{{ TERMINAL_VIEW_NOTICE }}</p>
+        <!-- 案内だけで止めない: 設定（削除はその中）とスリープの入口を残す -->
+        <div class="flex gap-2">
+          <UButton size="sm" variant="soft" color="neutral" icon="i-lucide-settings" label="設定" :disabled="fromConfig(name)" data-testid="terminal-view-settings" @click="openSettings(name)" />
+          <UButton v-if="!fromConfig(name)" size="sm" variant="soft" color="neutral" icon="i-lucide-moon" label="スリープ" :disabled="sleepState.disabled" :title="sleepState.title" data-testid="terminal-view-sleep" @click="clickSleepHere" />
+        </div>
+      </div>
     </main>
 
     <UModal v-model:open="sleepAskOpen" :title="`${name} をスリープさせる`" :description="sleepAsk?.message">

@@ -11,6 +11,15 @@ test.describe("phone: conversation session (UI7)", () => {
     await expect(page.getByTestId("phone-session-page")).toBeVisible();
   });
 
+  // L4: iOS zooms into an input under 16px.
+  test("the composer input is 16px or larger", async ({ page, stack }) => {
+    putConversationSession(stack);
+    await page.goto(`/s/${CONV}`);
+    const input = page.getByTestId("conversation-session").getByTestId("composer-input");
+    await expect(input).toBeVisible();
+    expect(await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16);
+  });
+
   for (const offsetTop of [0, 40]) {
     test(`the keyboard does not hide the composer (offsetTop ${offsetTop})`, async ({ page, stack }) => {
       putConversationSession(stack);

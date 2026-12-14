@@ -26,7 +26,8 @@ export async function sessionAttachBytes(session: string, bytes: Uint8Array): Pr
   } catch (e) {
     return { saved: [], errors: [e instanceof Error ? e.message : String(e)] };
   }
-  return { saved: [path], errors: [] };
+  // 会話の session の添付（B14: id = 保存した file 名）。端末の貼り付けの呼び手は attached を使わない
+  return { saved: [path], errors: [], attached: [{ id: path.split(/[\\/]/).pop()!, name: "image", type }] };
 }
 
 /** A browser shell (web) picks files with a file input and uploads their bytes; the desktop has neither. */

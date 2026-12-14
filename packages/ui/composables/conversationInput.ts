@@ -81,6 +81,12 @@ export function keyActionOf(e: { key: string; shiftKey: boolean; isComposing?: b
   return e.shiftKey ? "newline" : "send";
 }
 
+/** Esc で割り込むか: 作業中で、IME の変換中でなく、command の候補を出していない時だけ。 */
+export function escInterrupts(e: { key: string; isComposing?: boolean; keyCode?: number }, work: WorkState | null | undefined, candidatesShown: boolean): boolean {
+  if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || candidatesShown) return false;
+  return canInterrupt(work ?? null);
+}
+
 export interface SlashCommand {
   name: string;
   description?: string;

@@ -17,7 +17,7 @@ pub const MAX_BYTES: usize = 20 * 1024 * 1024;
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 const TYPES_HINT: &str = "png / jpeg / gif / webp のみ";
 
-/// What the webview shows: the saved paths , and one short line per refusal.
+/// What the webview shows: the saved paths, and one short line per refusal.
 /// `attached` is the same images as the conversation's attachments (id = the saved file name, B14): a conversation
 /// session sends them with the next message instead of typing the paths.
 #[derive(Debug, Default, Serialize, PartialEq)]

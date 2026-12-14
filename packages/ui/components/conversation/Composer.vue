@@ -3,25 +3,33 @@
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
 import { computed, ref } from "vue";
-import { sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
+import type { Session } from "../../types/index";
+import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, keyActionOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, commandCandidatesOf, escInterrupts, keyActionOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
   /** 起動直後の入力の lock（Session.inputLocked） */
   locked?: boolean;
+  /** Esc の割り込みの判定に使う（StatusBar と同じ元） */
+  info?: Session | null;
   /** session の commands（口が出来るまでは空） */
   commands?: readonly SlashCommand[];
 }>();
 const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void }>();
 
-const { store } = useConversationStore();
+const { store, version } = useConversationStore();
 const text = ref("");
 const sending = ref(false);
 const notice = ref<string | null>(null);
 const picked = ref(0);
+const events = computed(() => {
+  void version.value;
+  return store.get(props.session)?.events ?? [];
+});
+const work = computed(() => statusOf(props.info, events.value).work);
 /** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れたら空にする */
 const attachments = ref<PendingAttachment[]>([]);
 
@@ -44,6 +52,35 @@ async function attach() {
 /** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
 const attachPaths = (paths: string[]) => take(() => sessionAttachPaths(props.session, paths, true));
 const attachFiles = (files: File[]) => take(() => sessionAttachFiles(props.session, files, true));
+/** 貼った画像を保存して添付に載せる（文字だけの貼り付けは今のまま）。web は File を upload、desktop は bytes を保存。 */
+async function onPaste(e: ClipboardEvent) {
+  const files = Array.from(e.clipboardData?.files ?? []).filter((f) => f.type.startsWith("image/"));
+  if (files.length === 0) return;
+  e.preventDefault();
+  if (attachesFileObjects()) return void (await attachFiles(files));
+  await take(async () => {
+    const out: AttachOutcome = { saved: [], errors: [], attached: [] };
+    for (const f of files) {
+      const bad = attachImageProblem(f);
+      if (bad) {
+        out.errors.push(bad);
+        continue;
+      }
+      const r = await sessionAttachBytes(props.session, new Uint8Array(await f.arrayBuffer()));
+      out.saved.push(...r.saved);
+      out.attached!.push(...(r.attached ?? []));
+      out.errors.push(...r.errors);
+    }
+    return out;
+  });
+}
+async function interruptNow() {
+  try {
+    await store.interrupt(props.session);
+  } catch (e) {
+    notice.value = e instanceof Error ? e.message : String(e);
+  }
+}
 function detach(id: string) {
   attachments.value = removeAttached(attachments.value, id);
 }
@@ -78,6 +115,11 @@ function pick(c: SlashCommand) {
 
 function onKeydown(e: KeyboardEvent) {
   const list = candidates.value;
+  if (escInterrupts(e, work.value, list.length > 0)) {
+    e.preventDefault();
+    void interruptNow();
+    return;
+  }
   if (list.length > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault();
     picked.value = (picked.value + (e.key === "ArrowDown" ? 1 : list.length - 1)) % list.length;
@@ -131,6 +173,7 @@ function onKeydown(e: KeyboardEvent) {
         placeholder="発言（Enter で送る、Shift+Enter で改行、/ で command）"
         data-testid="composer-input"
         @keydown="onKeydown"
+        @paste="onPaste"
       />
       <UButton icon="i-lucide-send" size="sm" :disabled="!!block" :loading="sending" aria-label="送る" data-testid="composer-send" @click="send" />
     </div>
