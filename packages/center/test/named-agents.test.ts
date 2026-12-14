@@ -135,8 +135,10 @@ test("同時の create 10 個が全部保存され、答えが結果と合う。
   assert.equal(ok.length, 1);
   const after = await store.list();
   assert.deepEqual(after.filter((a) => a.name === "same").map((a) => a.id), [ok[0]!.value.id]);
-  // create・update・remove の同時
-  const [c, u, d] = await Promise.allSettled([store.create({ name: "x1", kind: "codex" }), store.update("a-c1", { name: "w0b" }), store.remove("a-c2")]);
+  // create・update・remove の同時（id は呼んだ順に付くとは限らないので、名前で引く）
+  const id0 = saved.agents.find((x: { name: string; id: string }) => x.name === "w0").id;
+  const id1 = saved.agents.find((x: { name: string; id: string }) => x.name === "w1").id;
+  const [c, u, d] = await Promise.allSettled([store.create({ name: "x1", kind: "codex" }), store.update(id0, { name: "w0b" }), store.remove(id1)]);
   assert.equal(c.status, "fulfilled"); assert.equal(u.status, "fulfilled"); assert.equal(d.status, "fulfilled");
   const names = (await store.list()).map((a) => a.name);
   assert.ok(names.includes("x1") && names.includes("w0b") && !names.includes("w1") && !names.includes("w0"));
