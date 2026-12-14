@@ -8,7 +8,7 @@
  * - 64 KiB 超の `tool_result.content` / `tool_call.input` は先頭 16 KiB と `truncated`・`originalBytes` だけで持つ
  *   （normalize で切られていても念のためもう一度見る）。
  * - 読む口は `latest(n)`・`before(seq, n)`・`after(seq)`（二分探索）。返す配列は古い → 新しいの順。
- *   頁の組み立て（対を切らない・`hasOlder` 等）は hub（B6）、epoch・全体の上限・resume は B20 が受け持つ。
+ *   頁の組み立て（対を切らない・`hasOlder` 等）は hub（B6）、epoch・全体の上限・resume は B20（`buffer-budget.ts`）が受け持つ。
  */
 import type { ConversationEvent } from "./types.js";
 import { truncateLarge, type UnsequencedEvent } from "./normalize.js";
@@ -45,6 +45,11 @@ export type EventLog = {
   bytes(): number;
   /** 全部捨てる（session を消した時。seq は戻さない） */
   clear(): void;
+  /**
+   * 古い方から 1 件捨て、捨てた byte を返す（全体の上限 = B20 の集まりが使う）。残りが keep 件以下なら捨てずに 0。
+   * 捨てた境は `droppedBefore` に覚える（空になったら次に振る seq）。
+   */
+  dropOldest(keep?: number): number;
 };
 
 const jsonBytes = (e: ConversationEvent): number => Buffer.byteLength(JSON.stringify(e), "utf8");
@@ -139,6 +144,21 @@ export function createEventLog(opts: EventLogOptions = {}): EventLog {
     droppedBefore: () => dropped,
     size: live,
     bytes: () => total,
+    dropOldest(keep = 0) {
+      if (live() <= Math.max(0, keep)) return 0;
+      const b = sizes[start]!;
+      total -= b;
+      start++;
+      dropped = live() > 0 ? events[start]!.seq : seq + 1;
+      compact();
+      if (live() === 0) {
+        events = [];
+        sizes = [];
+        start = 0;
+      }
+      opts.onDrop?.({ dropped: 1, droppedBefore: dropped });
+      return b;
+    },
     clear() {
       if (live() > 0) dropped = seq + 1;
       events = [];
