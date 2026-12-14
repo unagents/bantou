@@ -157,7 +157,7 @@ test("B12 wake: 引継ぎつきの起床の指示が会話の session の最初�
   await until(() => wakeOutcomes.length >= 1);
   assert.deepEqual(wakeOutcomes, ["released"]);
   assert.equal(r.inputLock.isLocked("cw1"), false);
-  // 引継ぎつきの起床は新しい会話（resume 無し）なので、今の Proxy の区切りは resession（区切りの種類は B13 の範囲）
+  // 引継ぎつきの起床は新しい会話（resume 無し）でも、眠りからの起こしなので区切りは wake（B13）
   assert.ok(r.mgr.conversationOf?.("cw1")?.hub.page("cw1", { latest: true }, 200).events.some((e) => e.kind === "divider"));
   assert.deepEqual(r.tui.calls.filter((c) => c.startsWith("start:")), []);
   await r.mgr.delete("cw1");

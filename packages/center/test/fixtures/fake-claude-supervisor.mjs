@@ -6,8 +6,11 @@
 //     → assistant text "peer-reply" → result → command_lifecycle completed。
 //   FAKE_ECHO=1 なら center の発言を command_lifecycle で挟み、user の echo（isReplay、origin 無し）を返す。
 //   FAKE_CRASH_ON_RESUME=1 なら --resume で起きた時も initialize の後すぐ code 3 で終わる。
+//   FAKE_FAIL_FILE の file が在れば、起動してすぐ code 3 で終わる（起動の失敗。B13 の起床の失敗）。
+//   FAKE_SLOW_MARK を含む発言は、応答（assistant・result）を FAKE_SLOW_MS（既定 300）遅らせる（turn の最中に道具を呼ぶ間を作る。B13）。
 import { createInterface } from "node:readline";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+if (process.env.FAKE_FAIL_FILE && existsSync(process.env.FAKE_FAIL_FILE)) process.exit(3);
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 const argv = process.argv.slice(2);
 const ri = argv.indexOf("--resume");
@@ -77,6 +80,12 @@ rl.on("line", (l) => {
       return out({ type: "result", subtype: "success", session_id: sid, is_error: false });
     }
     const id = `c-${++cmd}`;
+    if (process.env.FAKE_SLOW_MARK && typeof text === "string" && text.includes(process.env.FAKE_SLOW_MARK)) {
+      return void setTimeout(() => {
+        out({ type: "assistant", session_id: sid, message: { id: `m-${id}`, role: "assistant", content: [{ type: "text", text: "眠る" }] } });
+        out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: "眠る" });
+      }, Number(process.env.FAKE_SLOW_MS ?? 300));
+    }
     if (echo) {
       out({ type: "command_lifecycle", state: "started", command_id: id });
       out({ type: "user", session_id: sid, isReplay: true, message: { role: "user", content: text } });

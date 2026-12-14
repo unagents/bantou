@@ -32,7 +32,7 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { agentAvailability, agentOf, isDefaultAgent, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
-import { restartBlockReason } from "./restart-safety.js";
+import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -163,6 +163,13 @@ export interface SessionManager {
    * 会話の session でない・supervisor が無ければ false。
    */
   conversationInputLocked?(name: string): boolean;
+  /** B13: 会話の session に center の発言（from は center）を入れる（スリープの依頼）。入れたら true。会話の session でない・supervisor が無ければ false。 */
+  conversationSend?(name: string, text: string): boolean;
+  /**
+   * B13: 会話の session に center の依頼を入れられない理由（supervisor の状態で見る。画面の読み取りの代わり）。
+   * 起動中（関門の答え待ちを含む）・失敗・止まっている・起動の指示の lock の間は理由、入れられるなら null。会話の session でなければ null。
+   */
+  conversationBlock?(name: string): string | null;
   /** 保存済みの session を supervisor に載せて --continue で復帰させる（失敗時は素の起動へ fallback）。 */
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
@@ -482,8 +489,7 @@ export function createSessionManager(opts: {
         const msg = `会話の supervisor を起こせない: ${rec.name} ${r.reason}${r.message ? ` ${r.message}` : ""}`;
         log(msg);
         // 起きなかった supervisor は残さない。TUI の起動の失敗と同じく、記録は残し、state を error・lastError に原因を出して create は成功で返す
-        await stopConversation(rec.name, "stop");
-        convError.set(rec.name, `起動失敗: ${r.reason}${r.message ? ` ${r.message}` : ""}`);
+        await stopConversation(rec.name, "stop", `起動失敗: ${r.reason}${r.message ? ` ${r.message}` : ""}`);
       }
     };
     // 関門が在る時は、答えを待つ間 create などを止めない（起動の失敗は今と同じく state を error・lastError に出す）
@@ -491,9 +497,11 @@ export function createSessionManager(opts: {
     else await run();
   };
   /** 会話の supervisor を止める（在れば）。remove なら buffer も捨て、sleep なら buffer を sleeping に。 */
-  const stopConversation = async (name: string, mode: "stop" | "remove" | "sleep"): Promise<void> => {
+  const stopConversation = async (name: string, mode: "stop" | "remove" | "sleep", error?: string): Promise<void> => {
     if (!conv) return;
     convError.delete(name);
+    // B13: 起動の失敗で止める時は、原因を止める前に置く（止める間に走る起床の後始末が失敗と見分けられるように）
+    if (error !== undefined) convError.set(name, error);
     const s = conv.sessions.get(name);
     // B12: 最初の発言を送る前に止めた = 起動の指示は渡らなかった（supervisor の onFirstMessage(false) でも来るが、stop の前に外して二重にしない）
     if (s && firstPending.get(name) === s) {
@@ -516,6 +524,19 @@ export function createSessionManager(opts: {
       conv.hub.remove(name);
       conv.budget.remove(name);
     } else if (conv.budget.state(name) !== undefined || s) conv.budget.setState(name, mode === "sleep" ? "sleeping" : "stopped");
+  };
+  /** B13: 会話の起動が失敗しているなら、その理由（convError・supervisor の failed）。会話の session でない・失敗していなければ undefined。 */
+  const convFailure = (name: string): string | undefined => {
+    if (!conv || !isConversation(name)) return undefined;
+    const ce = convError.get(name);
+    if (ce !== undefined) return ce;
+    return conv.sessions.get(name)?.state === "failed" ? "起動失敗: 会話の claude が動かない（failed）" : undefined;
+  };
+  /** B13: 起こせなかった会話の session を眠りに戻す（supervisor は止め済み。原因を消し、buffer を sleeping に。次に起こした時の区切りが wake になる）。 */
+  const convBackToSleep = (name: string): void => {
+    if (!conv || !isConversation(name)) return;
+    convError.delete(name);
+    if (conv.budget.state(name) !== undefined) conv.budget.setState(name, "sleeping");
   };
   /** 改名: 会話の buffer（budget）と hub の状態を新しい名前へ移す（購読者には resync が 1 つ届く） */
   const renameConversationBuffer = (oldName: string, newName: string): void => {
@@ -544,11 +565,14 @@ export function createSessionManager(opts: {
           await stopConversation(name, "stop");
           const resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
+          // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
           if (conv.budget.state(name) !== undefined && (o.resume !== true || wasSleeping)) {
-            conv.hub.push(name, { type: "event", event: { kind: "divider", reason: o.resume !== true ? "resession" : "wake", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
+            conv.hub.push(name, { type: "event", event: { kind: "divider", reason: wasSleeping ? "wake" : "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }
           await startConversation(rec, resumeId, o.prompt);
-          return t.status(name);
+          // B13: 会話の起動の失敗（組めない・supervisor の start が ok:false・failed）は state=error で返す（wake が TUI と同じく眠りに戻す）
+          const failed = convFailure(name);
+          return failed !== undefined ? { ...t.status(name), state: "error", lastError: failed } : t.status(name);
         };
       }
       if (k === "stop" || k === "remove") {
@@ -1149,11 +1173,13 @@ export function createSessionManager(opts: {
       // 眠り直した・消えた・次の起床が始まっている・wake の失敗の道が先に戻した時は、何もしない
       if (!rec || rec.waking !== true || wakeNos.get(name) !== wakeNo) return;
       delete rec.waking;
-      const back = supervisor.status(name).state === "error";
+      // B13: 会話の session は supervisor の失敗（convFailure）で見る（Proxy は status を TUI から引くので error にならない）
+      const back = supervisor.status(name).state === "error" || convFailure(name) !== undefined;
       if (back) {
         rec.sleeping = true;
         // 眠りの判定（state=stopped）に合わせる
         await supervisor.stop(name).catch((e) => log(`眠りに戻す時に停止できない: ${name} ${(e as Error).message}`));
+        convBackToSleep(name);
       }
       await persist().catch((e) => log(`引継ぎが渡らなかった事を保存できない: ${name} ${(e as Error).message}`));
       if (!back) return;
@@ -1807,6 +1833,7 @@ export function createSessionManager(opts: {
           delete rec.waking;
           // state=error で返った時は、眠りの判定（state=stopped）に合わせて止めた状態に戻す
           if (supervisor.status(name).state === "error") await supervisor.stop(name).catch((se) => log(`起床の失敗の後始末で停止できない: ${name} ${(se as Error).message}`));
+          convBackToSleep(name);
           await persist().catch((pe) => log(`起床の取り消しを保存できない: ${name} ${(pe as Error).message}`));
           void notifySleep(name, true);
           opts.events?.publish({ reason: "sleep", name });
@@ -1840,6 +1867,21 @@ export function createSessionManager(opts: {
     markStopping: (name, v) => stopping(name, v),
     isConversationSession: (name) => isConversation(name),
     conversationInputLocked: (name) => (isConversation(name) ? conv.sessions.get(name)?.inputLocked === true : false),
+    conversationSend: (name, text) => {
+      if (!isConversation(name)) return false;
+      const s = conv.sessions.get(name);
+      return s ? s.send(text) : false;
+    },
+    conversationBlock: (name) => {
+      if (!isConversation(name)) return null;
+      const s = conv.sessions.get(name);
+      const failed = convFailure(name);
+      if (failed !== undefined) return `会話の claude の起動に失敗している（${failed}）`;
+      if (!s || s.state === "stopped") return "session が実行中でない";
+      if (s.state === "starting") return "起動の途中（関門の答え待ちを含む）なので、エージェントが動き始めてからもう一度";
+      if (s.inputLocked) return INPUT_LOCKED_SLEEP_REASON;
+      return null;
+    },
     conversationOf: (name) => {
       const sup = conv.sessions.get(name);
       const askBroker = conv.brokers.get(name);

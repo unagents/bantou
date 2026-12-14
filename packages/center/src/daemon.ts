@@ -382,6 +382,9 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     firstInputSuffix: (name) => approvalNotifier?.suffixFor(name),
     // B12: 会話の session の起動の指示は最初の発言（引数の上限で引継ぎを切らない）
     conversation: (name) => sessions.isConversationSession?.(name) === true,
+    // B13: 会話の session のスリープの依頼は supervisor の発言（from は center）で入れ、入れられるかは supervisor の状態で見る（pty・画面に触らない）
+    conversationSend: (name, text) => sessions.conversationSend?.(name, text) === true,
+    conversationBlock: (name) => sessions.conversationBlock?.(name) ?? null,
     dir: join(stateDir, "handoffs"),
     log,
   });

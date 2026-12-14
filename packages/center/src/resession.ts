@@ -174,6 +174,13 @@ export interface ResessionDeps {
   firstInputSuffix?: (session: string) => { text: string; sent: () => void } | undefined;
   /** 会話の表示（stream）の session か（B12）。true なら起動の指示は最初の発言で渡すので、引数の上限で引継ぎを切らない。省略時は今の TUI と同じ（切る）。 */
   conversation?: (session: string) => boolean;
+  /**
+   * B13: 会話の session に center の発言（from は center）を入れる（supervisor の send）。入れたら true。
+   * 会話の session のスリープの依頼は pty への貼り付け（core.input）でなく、ここを通す。
+   */
+  conversationSend?: (session: string, text: string) => boolean;
+  /** B13: 会話の session に依頼を入れられない理由（supervisor の状態: 起動中・関門の待ち・失敗・lock）。入れられるなら null。画面の読み取り（startupStalled）の代わり。 */
+  conversationBlock?: (session: string) => string | null;
   /** 再起動を始めるまでの間。既定は setImmediate（Stop の応答を返した後）。 */
   defer?: (fn: () => void) => void;
   /** スリープに至らなかった事を利用者の画面へ知らせる（events の sleepFailed。session 単位・短い日本語の理由）。投げない物として呼ぶ（呼ぶ側で握る）。 */
@@ -238,6 +245,8 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     }
   };
   const dirReady: { p?: Promise<void> } = {};
+  /** 会話の表示（stream）の session か（B12・B13）。区切りは sessions の起動（Proxy の start）が hub の divider で入れるので、ここでは core.push しない。 */
+  const isConv = (session: string): boolean => deps.conversation?.(session) === true;
 
   /** 印を外す（期限の timer も止める）。 */
   const dropMark = (session: string): void => {
@@ -333,10 +342,13 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       return;
     }
     mark.phase = "restarting";
-    try {
-      deps.core.push(session, Buffer.from(RESESSION_DIVIDER));
-    } catch (e) {
-      log(`リセッションの区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
+    // 会話の session の区切り（divider reason=resession）は、restartFresh の起動（sessions の Proxy の start）が hub に 1 つ入れる
+    if (!isConv(session)) {
+      try {
+        deps.core.push(session, Buffer.from(RESESSION_DIVIDER));
+      } catch (e) {
+        log(`リセッションの区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
+      }
     }
     try {
       // 引継ぎを取り出して起動の指示にし、入力を止めて起動し直す（restartFresh の中で lock → start に prompt）。取り出しの上限は memory の読み口（readHandoff の 20 秒）が持つ
@@ -364,7 +376,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     const suffix = deps.firstInputSuffix?.(session);
     const textOf = (r: Fetched): string => firstInputText({ id: mark.id, stored: mark.stored, session, file: fileOf(key), result: r, kind }) + (suffix ? `\n${suffix.text}` : "");
     let prompt = textOf(result);
-    if (deps.conversation?.(session) !== true && !canPassPromptAsArg(prompt)) {
+    if (!isConv(session) && !canPassPromptAsArg(prompt)) {
       result = { ok: false, reason: "長すぎて渡せなかった" };
       log(`${what}の引継ぎが長すぎて引数で渡せない: session=${session} id=${mark.id} bytes=${Buffer.byteLength(prompt, "utf8")}`);
       prompt = textOf(result);
@@ -400,6 +412,13 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
 
   /** 本文は bracketed paste で 1 回の貼り付けとして入れ、Enter は少し置いて別に送る（改行で途中の確定をさせない）。入れられなければ投げる。 */
   const pasteInput = async (session: string, text: string): Promise<void> => {
+    // B13: 会話の session は pty に触らず、supervisor の発言（from は center）で入れる。turn の始まり・終わりは hub の event（turn-started・turn-ended）で来る
+    if (isConv(session)) {
+      const blocked = deps.conversationBlock?.(session) ?? null;
+      if (blocked !== null) throw new Error(blocked);
+      if (!deps.conversationSend?.(session, text)) throw new Error("session が実行中でない");
+      return;
+    }
     if (deps.info(session)?.startupStalled) throw new Error(deps.stallReason?.(session) ?? STARTUP_STALL_REASON);
     if (!deps.core.input(session, Buffer.from(`\u001b[200~${text}\u001b[201~`))) throw new Error("session が実行中でない");
     await sleep(submitDelayMs);
@@ -570,10 +589,13 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
     },
 
     async prepareWake(session, handoff) {
-      try {
-        deps.core.push(session, Buffer.from(WAKE_DIVIDER));
-      } catch (e) {
-        log(`起床の区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
+      // 会話の session の区切り（divider reason=wake）は、起こす起動（sessions の Proxy の start）が hub に 1 つ入れる
+      if (!isConv(session)) {
+        try {
+          deps.core.push(session, Buffer.from(WAKE_DIVIDER));
+        } catch (e) {
+          log(`起床の区切りを積めない（続行）: session=${session} ${(e as Error).message}`);
+        }
       }
       log(`スリープの起床の引継ぎを取り出す: session=${session} id=${handoff.id} stored=${handoff.stored}`);
       return buildStartup(session, handoff, "wake");
