@@ -31,7 +31,7 @@ export const conversationTypeDefs = /* GraphQL */ `
   type SendResult {
     result: String!
   }
-  """ answerAsk の返事。decision: allow | deny | answer。remember は permission の allow だけ。answers は問いの文 → 答え（answer の時）。 """
+  """ answerAsk の返事。decision: allow | deny | answer。remember は permission の allow だけ。answers は問いの文 → 選んだ label の配列（answer の時。古い形の文字 1 つも受ける）。 """
   input AskReplyInput {
     decision: String!
     remember: Boolean
