@@ -288,18 +288,38 @@ function scheduleSize() {
   }, RESIZE_DEBOUNCE_MS);
 }
 
-// Size held (keyboard in): the pane shows the part of the terminal around the cursor's line (its bottom edge).
+// Size held (keyboard in): the pane shows the bottom of the terminal's content — the last row with text on it (a TUI draws
+// rows below its input line: the box's bottom edge, hints, a status line), at least the cursor's row — whole, with a small
+// gap (8px + the safe area) above the keyboard. Empty rows below the content are not scrolled to.
+const HOLD_GAP = "calc(8px + env(safe-area-inset-bottom, 0px))";
+function lastContentRow(): number {
+  if (!term) return 0;
+  const buf = term.buffer.active;
+  let last = buf.cursorY;
+  for (let y = term.rows - 1; y > last; y--) {
+    const line = buf.getLine(buf.viewportY + y);
+    if (line && line.translateToString(true).trim() !== "") {
+      last = y;
+      break;
+    }
+  }
+  return last;
+}
 function revealCursor() {
   const el = host.value;
   if (!el) return;
   if (!props.holdSize || !term) {
+    el.style.paddingBottom = "";
     el.scrollTop = 0;
     return;
   }
+  el.style.paddingBottom = HOLD_GAP;
   const h = rowHeight();
-  const pad = parseFloat(getComputedStyle(el).paddingTop) || 0;
-  const cursorBottom = pad + (term.buffer.active.cursorY + 1) * h;
-  el.scrollTop = Math.max(0, Math.ceil(cursorBottom + pad - el.clientHeight));
+  const style = getComputedStyle(el);
+  const pad = parseFloat(style.paddingTop) || 0;
+  const gap = parseFloat(style.paddingBottom) || 0;
+  const bottom = pad + (lastContentRow() + 1) * h;
+  el.scrollTop = Math.max(0, Math.ceil(bottom + gap - el.clientHeight));
 }
 
 function fitOrHold() {
