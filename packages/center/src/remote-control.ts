@@ -595,6 +595,13 @@ export function createRemoteControlSupervisor(opts: {
    */
   const launch = async (e: Entry, useContinue: boolean, fallback = false, prompt = "", internal = false): Promise<void> => {
     const name = e.project.name;
+    // E2-3c2 段 1 の門: 端末（pty）の道は 0.1.102 で無くなった。起動せず error にする（例外で center を落とさない）
+    e.status.state = "error";
+    e.status.lastError = "端末の道は 0.1.102 で無くなった";
+    log(`端末の道の起動を拒否: project=${name}（0.1.102 で無くなった）`);
+    opts.inputLock?.unlock(name, "error");
+    if (internal) noteState(e);
+    if (true as boolean) return;
     e.signals?.source.stop();
     e.signals = null;
     e.prompt = null;
