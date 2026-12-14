@@ -95,7 +95,7 @@ function settled() {
     :title="title"
     description="依頼の中身、レーン、protocol の手順、成果物、履歴"
     :fullscreen="fullscreen"
-    :ui="{ content: fullscreen ? '' : 'max-w-3xl' }"
+    :ui="{ content: fullscreen ? '' : 'max-w-3xl', header: 'shrink-0 pe-12 sm:pe-14', footer: 'shrink-0' }"
   >
     <template #body>
       <div class="flex flex-col gap-3" data-testid="request-detail">

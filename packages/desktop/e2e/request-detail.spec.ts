@@ -229,6 +229,43 @@ test.describe("steps, history and the notice", () => {
   });
 });
 
+// ---- a title of three lines ----
+
+test.describe("a long title", () => {
+  test.use({
+    seed: withRequest(
+      "r1",
+      {
+        title: "プロジェクトでの絞り込みを全メニュー横断の機能にし、メニュー選択の上部にプロジェクトのセレクトボックスを出す。選択の解除も同じ箱でできるようにし、つけ外しのたびに表示を切り替える",
+        change: "add-global-filter",
+        lane: "doing",
+        body: Array.from({ length: 30 }, (_, i) => `段落 ${i + 1}。`).join("\n\n"),
+        artifacts: [{ name: "proposal", status: "done", present: true }, { name: "design", status: "done", present: true }],
+        contents: { proposal: PROPOSAL, design: PROPOSAL },
+      },
+      "doing",
+    ),
+  });
+
+  test("the header keeps its padding (the body does not squeeze it)", async ({ page }) => {
+    await page.goto("/");
+    await open(page);
+    const dialog = page.getByRole("dialog");
+    const title = dialog.getByRole("heading").first();
+    await expect(title).toBeVisible();
+    const t = (await title.boundingBox())!;
+    const d = (await dialog.boundingBox())!;
+    // the title starts inside the dialog by the header's own padding (16 px), not at its edge
+    expect(t.y - d.y).toBeGreaterThanOrEqual(16);
+    // and it stops short of the close button (which sits in the header's corner)
+    const close = (await dialog.getByRole("button").first().boundingBox())!;
+    expect(t.x + t.width).toBeLessThanOrEqual(close.x);
+    await shot(page, "detail-long-title");
+    await page.getByTestId("artifact-step-open").last().scrollIntoViewIfNeeded();
+    await shot(page, "detail-long-title-artifacts");
+  });
+});
+
 // ---- artifacts and the preview ----
 
 test.describe("artifacts", () => {
