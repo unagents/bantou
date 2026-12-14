@@ -12,6 +12,7 @@ import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { startCodexAppServer, type CodexAppServerDriverOptions } from "../src/conversation/codex-app-server-driver.js";
 import {
   createCodexConversationSupervisor,
+  PERMISSION_MODE_TO_CODEX,
   type CodexConversationSupervisorOptions,
   type SupervisorState,
 } from "../src/conversation/codex-conversation-supervisor.js";
@@ -185,4 +186,13 @@ test("preflight が拒めば process を起こさず stopped", async () => {
   assert.equal(t.s.state, "stopped");
   assert.equal(t.s.pid, undefined);
   assert.ok(!existsSync(t.lockPath));
+});
+
+test("permission mode の写し: default は問いの多い untrusted、acceptEdits は on-request、plan・bypassPermissions は今のまま", () => {
+  assert.deepEqual(PERMISSION_MODE_TO_CODEX, {
+    default: { approvalPolicy: "untrusted", sandbox: "workspace-write" },
+    acceptEdits: { approvalPolicy: "on-request", sandbox: "workspace-write" },
+    plan: { approvalPolicy: "on-request", sandbox: "read-only" },
+    bypassPermissions: { approvalPolicy: "never", sandbox: "danger-full-access" },
+  });
 });

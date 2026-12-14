@@ -30,10 +30,13 @@ import type { SupervisorState, SupervisorStartResult } from "./conversation-supe
 
 export type { SupervisorState, SupervisorStartResult };
 
-/** claude の permission mode → codex の approvalPolicy・sandbox。無い mode は unsupported。 */
+/**
+ * claude の permission mode → codex の approvalPolicy・sandbox。無い mode は unsupported。
+ * claude の default は編集もコマンドも問うので、codex では問いの多い untrusted に寄せる。acceptEdits（編集は問わない）は on-request。
+ */
 export const PERMISSION_MODE_TO_CODEX: Record<string, { approvalPolicy: AskForApproval; sandbox: SandboxMode }> = {
-  default: { approvalPolicy: "on-request", sandbox: "workspace-write" },
-  acceptEdits: { approvalPolicy: "untrusted", sandbox: "workspace-write" },
+  default: { approvalPolicy: "untrusted", sandbox: "workspace-write" },
+  acceptEdits: { approvalPolicy: "on-request", sandbox: "workspace-write" },
   plan: { approvalPolicy: "on-request", sandbox: "read-only" },
   bypassPermissions: { approvalPolicy: "never", sandbox: "danger-full-access" },
 };
