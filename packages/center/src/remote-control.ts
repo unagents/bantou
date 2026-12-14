@@ -1,6 +1,6 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { agentOf, createAdapters, isDefaultAgent, defaultClaudeExecutable, executableFor, wordingFor } from "./agents/registry.js";
-import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
+import { agentOf, createAdapters, isDefaultAgent, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
+import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 
 /** 名前つきの agent の起動の差分。executable = 実行 file の path（無ければ今の解決結果）。env = 置き場の env（CLAUDE_CONFIG_DIR / CODEX_HOME）。既定の agent では渡さない。 */
 export interface NamedLaunch {
@@ -12,17 +12,16 @@ export type NamedResolve = () => NamedLaunch | { error: string } | undefined;
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
-import { createWriteStream, statSync, type WriteStream } from "node:fs";
+import { statSync, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { ResolvedClaude } from "./agents/registry.js";
 import { loadConfigSync, type Config, type ProjectConfig } from "./config.js";
 import type { InputLock } from "./input-lock.js";
 import type { Logger } from "./log.js";
-import { createSubmitTracker, type Core, type SubmitTracker } from "./core.js";
+import { type Core, type SubmitTracker } from "./core.js";
 import type { SessionTokens } from "./session-auth.js";
-import { BANTOU_SERVER_KEY, buildWrapperPrefix, DEFAULT_COLS, DEFAULT_ROWS, encodeInput, encodeResize, encodeStop, parseWrapperLine, resolveWrapperPath, MEMORY_SERVER_KEY } from "./wrapper.js";
+import { BANTOU_SERVER_KEY, DEFAULT_COLS, DEFAULT_ROWS, encodeStop, MEMORY_SERVER_KEY } from "./wrapper.js";
 import { startupStallReason, type StartupOutcome } from "./startup-input.js";
 import type { ReferencePlugins } from "./agents/registry.js";
 import { MCP_KEY_ENV_PREFIX, memoryEntry, type SessionMcp } from "./mcp-session.js";
@@ -230,9 +229,7 @@ export const PROMPT_WATCH_GRACE_MS = 10 * 60_000;
 export const CONTINUE_FALLBACK_WINDOW_MS = 30_000;
 
 /** exit 後に close が来ない（孫プロセスが pipe を握っている等）場合にログを閉じるまでの待ち。 */
-const CLOSE_WAIT_MS = 2000;
 
-const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
 interface Entry {
   /** resetLogin の後に code 待ちの文が出た。 */
