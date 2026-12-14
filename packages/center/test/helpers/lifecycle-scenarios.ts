@@ -98,7 +98,7 @@ async function setup(m: Mods, savedBefore?: unknown[]): Promise<Env> {
   process.env.CLAUDE_CONFIG_DIR = join(dir, "claudecfg");
   const trace: unknown[] = [];
   const t = (e: unknown) => trace.push(e);
-  const cfg = m.parseConfig({ workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 2, stopGraceMs: 200, startTimeoutMs: 1500 }, logDir: join(dir, "logs"), projects: [] }, join(dir, "c.json"));
+  const cfg = m.parseConfig({ conversationView: false, workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 2, stopGraceMs: 200, startTimeoutMs: 1500 }, logDir: join(dir, "logs"), projects: [] }, join(dir, "c.json"));
   const children: Fake[] = [];
   const mode: Env["mode"] = { next: [], def: "connect" };
   const norm = (s: string): string =>

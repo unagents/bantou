@@ -109,7 +109,7 @@ beforeEach(async () => {
   await writeFile(join(dir, "bin", "codex"), "#!/bin/sh\necho 'codex-cli 9.9.9'\n", { mode: 0o755 });
   savedPath = process.env.PATH;
   process.env.PATH = `${join(dir, "bin")}:${savedPath ?? ""}`;
-  config = parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
+  config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
 });
 afterEach(async () => {
   process.env.PATH = savedPath;

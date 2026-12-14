@@ -87,6 +87,7 @@ async function start(port: number): Promise<Running> {
   writeFileSync(
     cfgPath,
     JSON.stringify({
+      conversationView: false,
       projects: [],
       remoteControl: { claude: fakeClaude, restartDelayMs: 50, maxRestarts: 3, stopGraceMs: 800 },
       logDir: join(work, "logs"),

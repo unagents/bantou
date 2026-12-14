@@ -213,7 +213,7 @@ async function rig(opts: { withMemory?: boolean; failFresh?: boolean; stallMs?: 
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-resession-"));
-  cfg = parseConfig({ workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 2, stopGraceMs: 200, env: { CLAUDE_CONFIG_DIR: join(dir, "cc") } }, logDir: join(dir, "logs") }, join(dir, "c.json"));
+  cfg = parseConfig({ conversationView: false, workspace: join(dir, "ws"), remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 2, stopGraceMs: 200, env: { CLAUDE_CONFIG_DIR: join(dir, "cc") } }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   launches = [];
   memDown = false;
   mem = await startFakeMemory();
