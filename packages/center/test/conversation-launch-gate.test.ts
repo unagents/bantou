@@ -33,10 +33,13 @@ function setup(claudeJson: unknown = {}) {
   return { base, config, work, extra, hub, budget, broker, store, trustFile, guard };
 }
 
-const tick = () => new Promise((r) => setImmediate(r));
-async function nextAsk(broker: ReturnType<typeof createAskBroker>) {
-  for (let i = 0; i < 50 && broker.pending().length === 0; i++) await tick();
-  return broker.pending()[0];
+/** 問いが出るまで待つ（条件で待つ。上限 5 秒。重い組で tick の数が足りず揺れない様に） */
+async function nextAsk(broker: ReturnType<typeof createAskBroker>, timeoutMs = 5000) {
+  const end = Date.now() + timeoutMs;
+  while (broker.pending().length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 5));
+  const p = broker.pending()[0];
+  assert.ok(p, `${timeoutMs}ms 待っても問いが出ない`);
+  return p;
 }
 const by = { kind: "client" as const, clientId: "c1" };
 

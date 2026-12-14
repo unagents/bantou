@@ -202,3 +202,8 @@ test("refusal: combinations that hide a mutation not on the list behind an allow
     assert.equal(graphqlRefusal(text)?.status, 403, q);
   }
 });
+
+test("refusal: the conversation view's setPermissionMode passes from the web (L4: the same as the desktop)", () => {
+  assert.equal(graphqlRefusal(body('mutation { setPermissionMode(session: "s", mode: "plan") }')), undefined);
+  assert.equal(graphqlRefusal(body("mutation M($s: String!, $m: String!) { setPermissionMode(session: $s, mode: $m) }", { s: "s", m: "plan" })), undefined);
+});

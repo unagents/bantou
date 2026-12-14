@@ -47,6 +47,8 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "interrupt",
   // C2: answering a question (permission, plan, AskUserQuestion, the center's launch gate); the first reply wins
   "answerAsk",
+  // L4: the permission mode of a session (the user's decision: the web does the same as the desktop)
+  "setPermissionMode",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 

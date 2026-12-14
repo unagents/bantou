@@ -206,3 +206,44 @@ test("購読者の 1 つが投げても他は受ける", () => {
   hub.push("s", text(0));
   assert.equal(got.length, 1);
 });
+
+test("rename: buffer・index・partials・購読者が新しい名前へ移り、購読者には resync が 1 つ届く。古い名前は空", () => {
+  const { hub, budget } = mk();
+  hub.push("a", [call("t1"), text(1), result("t1")]);
+  hub.push("a", { type: "partial", partial: { kind: "partial", messageId: "m9", index: 0, block: "text", textDelta: "par", at: 0, sessionId: SID } } as NormalizedOutput);
+  const got: HubDelivery[] = [];
+  const off = hub.subscribe("a", 3, hub.epoch, (d) => got.push(d));
+  budget.rename("a", "b");
+  hub.rename("a", "b");
+  assert.deepEqual(got.map((d) => d.kind), ["resync"]);
+  assert.equal((got[0] as ConversationEvent).seq, 3);
+  const p = hub.page("b", { latest: true }, 1);
+  // 対（tool_call ↔ tool_result）の index も付いて来る（limit 1 でも tool_call を取り足す）
+  assert.deepEqual(seqs(p.events), [1, 2, 3]);
+  assert.equal(p.partial.length, 1);
+  assert.equal(hub.page("a", { latest: true }).events.length, 0);
+  assert.equal(hub.subscribers("a"), 0);
+  assert.equal(hub.subscribers("b"), 1);
+  hub.push("b", text(4));
+  assert.equal(got.at(-1)?.kind, "assistant_block");
+  off();
+  assert.equal(hub.subscribers("b"), 0);
+});
+
+test("remove: index・partials を捨て、購読者に resync を送って外す。同じ名前で作り直すと seq は 1 から・古い対を引かない", () => {
+  const { hub, budget } = mk();
+  hub.push("a", [call("t1"), text(1)]);
+  const got: HubDelivery[] = [];
+  hub.subscribe("a", 2, hub.epoch, (d) => got.push(d));
+  hub.remove("a");
+  budget.remove("a");
+  assert.deepEqual(got.map((d) => d.kind), ["resync"]);
+  assert.equal(hub.subscribers("a"), 0);
+  assert.equal(hub.partials("a").length, 0);
+  const [e] = hub.push("a", text(5));
+  assert.equal(e!.seq, 1);
+  hub.push("a", result("t1"));
+  // 古い index（t1 → seq 1）が残っていれば、seq 1 の text を対として取り足してしまう
+  assert.deepEqual(seqs(hub.page("a", { latest: true }, 1).events), [2]);
+  assert.equal(got.length, 1);
+});

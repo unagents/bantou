@@ -1721,3 +1721,119 @@ test("会話の session（R34 M2）: center の再起動の後の restore は、
   await b.mgr.delete("cq1");
   await b.mgr.delete("tq1");
 });
+
+test("会話の session の改名（W100 の残り）: buffer・hub の状態が新しい名前へ付いて行き、頁が前の event を返す", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr } = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE] } });
+  await mgr.create({ name: "rn1" });
+  const c = mgr.conversationOf?.("rn1");
+  assert.ok(c);
+  c.hub.push("rn1", { type: "event", event: { kind: "assistant_block", messageId: "m-old", index: 0, block: "text", text: "前の発言", at: 1, sessionId: "s1" } } as never);
+  const before = c.hub.page("rn1", { latest: true }, 100).events.map((e) => e.seq);
+  assert.ok(before.length > 0);
+  await mgr.update({ name: "rn1", newName: "rn2" });
+  const c2 = mgr.conversationOf?.("rn2");
+  assert.ok(c2?.supervisor);
+  const p = c2.hub.page("rn2", { latest: true }, 100);
+  assert.ok(p.events.some((e) => e.kind === "assistant_block" && e.text === "前の発言"));
+  for (const s of before) assert.ok(p.events.some((e) => e.seq === s));
+  assert.equal(c2.budget.peek("rn1"), undefined);
+  assert.equal(c2.hub.page("rn1", { latest: true }).events.length, 0);
+  await mgr.delete("rn2");
+});
+
+test("会話の session の削除（M1）: hub の購読者に resync を送って外し、同じ名前で作り直すと seq は 1 から", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr } = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE] } });
+  await mgr.create({ name: "rm1" });
+  const c = mgr.conversationOf?.("rm1");
+  assert.ok(c);
+  for (let i = 0; i < 5; i++) c.hub.push("rm1", { type: "event", event: { kind: "assistant_block", messageId: `m${i}`, index: 0, block: "text", text: "x", at: 1, sessionId: "s1" } } as never);
+  const got: string[] = [];
+  c.hub.subscribe("rm1", c.hub.page("rm1", { latest: true }, 1).headSeq, c.hub.epoch, (d) => got.push(d.kind));
+  await mgr.delete("rm1");
+  assert.deepEqual(got, ["resync"]);
+  assert.equal(c.hub.subscribers("rm1"), 0);
+  await mgr.create({ name: "rm1" });
+  const [e] = c.hub.push("rm1", { type: "event", event: { kind: "assistant_block", messageId: "n", index: 0, block: "text", text: "y", at: 1, sessionId: "s1" } } as never);
+  assert.ok(e!.seq < 5, `seq ${e!.seq}`);
+  await mgr.delete("rm1");
+});
+
+test("会話の session（L1）: 会話の起動で出した token を stop・sleep・delete で revoke する。印の無い session では revoke しない", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr, sup } = setup({ conversation: { prefixArgs: [FAKE] } });
+  const issued: string[] = [];
+  const revoked: string[] = [];
+  (sup as Record<string, unknown>).conversationLaunch = async (name: string) => {
+    issued.push(name);
+    const env: NodeJS.ProcessEnv = { ...process.env, BANTOU_SESSION_TOKEN: "x" };
+    delete env.CLAUDECODE;
+    return { ok: true, command: process.execPath, args: [], env, cwd: join(dir, "ws", name) };
+  };
+  (sup as Record<string, unknown>).conversationRevoke = (name: string) => revoked.push(name);
+  (sup as Record<string, unknown>).stop = async (n: string) => sup.status(n);
+  await mgr.create({ name: "tk1" });
+  assert.deepEqual([issued, revoked], [["tk1"], []]);
+  await mgr.stop("tk1");
+  assert.deepEqual(revoked, ["tk1"]);
+  // 止まった物を重ねて止めても revoke は 1 回
+  await mgr.stop("tk1");
+  assert.deepEqual(revoked, ["tk1"]);
+  await mgr.restartFresh("tk1");
+  assert.deepEqual(issued, ["tk1", "tk1"]);
+  await mgr.sleep("tk1");
+  assert.deepEqual(revoked, ["tk1", "tk1"]);
+  await mgr.wake("tk1");
+  assert.equal(issued.length, 3);
+  await mgr.delete("tk1");
+  assert.deepEqual(revoked, ["tk1", "tk1", "tk1"]);
+  // 印の無い（TUI の）session の stop・delete では呼ばない
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: false }, join(dir, "c.json"));
+  const t = setup();
+  const rv: string[] = [];
+  (t.sup as Record<string, unknown>).conversationRevoke = (name: string) => rv.push(name);
+  (t.sup as Record<string, unknown>).stop = async (n: string) => t.sup.status(n);
+  await t.mgr.create({ name: "tui1" });
+  await t.mgr.stop("tui1");
+  await t.mgr.delete("tui1");
+  assert.deepEqual(rv, []);
+});
+
+test("会話の session（L2）: resume で起こす時、preflight に resumeSessionId を渡し、持ち主違いの問いが出る", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  const { conversationJsonlPath, GATE_OWNER_TOOL } = await import("../src/conversation/launch-gate.js");
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const home = join(dir, "own-home");
+  await mkdir(home, { recursive: true });
+  const cwd = join(dir, "ws", "ow1");
+  await writeFile(join(home, ".claude.json"), JSON.stringify({ projects: { [cwd]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } }));
+  const jsonl = conversationJsonlPath(home, cwd, "s1");
+  await mkdir(join(jsonl, ".."), { recursive: true });
+  await writeFile(jsonl, ['{"type":"session-owner","accountUuid":"acc-A","organizationUuid":"o","via":"login"}', ""].join("\n"));
+  const { mgr, sup } = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { CLAUDE_CONFIG_DIR: home }, trustFile: join(dir, "trust-own.json") } });
+  (sup as Record<string, unknown>).stop = async (n: string) => sup.status(n);
+  await mgr.create({ name: "ow1" });
+  const waitAsk = async (name: string) => {
+    const end = Date.now() + 5000;
+    for (;;) {
+      const p = mgr.conversationOf?.(name)?.askBroker?.pending() ?? [];
+      if (p.length > 0 || Date.now() > end) return p;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  // 新しい会話では持ち主を問わない（cwd は信頼済み）
+  const end = Date.now() + 5000;
+  while (mgr.conversationOf?.("ow1")?.supervisor?.sessionId !== "s1" && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mgr.conversationOf?.("ow1")?.askBroker?.pending().length, 0);
+  await mgr.sleep("ow1");
+  await mgr.wake("ow1");
+  const p = await waitAsk("ow1");
+  assert.equal(p.length, 1);
+  assert.equal(p[0]!.toolName, GATE_OWNER_TOOL);
+  assert.deepEqual(p[0]!.input, { sessionId: "s1", agent: "claude" });
+  await mgr.delete("ow1");
+});

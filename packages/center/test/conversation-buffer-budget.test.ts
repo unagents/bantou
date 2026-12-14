@@ -107,3 +107,18 @@ test("dropOldest は keep 件を残し、空にすると境は次の seq", () =>
   assert.equal(log.droppedBefore(), 4);
   assert.equal(b.append("k", text("s1", 9, 10)).seq, 4);
 });
+
+test("rename: buffer と状態を新しい key へ移す。新しい key の前の buffer は捨てる", () => {
+  const b = createBufferBudget({ epoch: "e" });
+  b.append("a", text("s1", 1, 10));
+  b.append("a", text("s1", 2, 10));
+  b.setState("a", "sleeping");
+  b.append("b", text("s2", 9, 10));
+  b.rename("a", "b");
+  assert.equal(b.peek("a"), undefined);
+  assert.deepEqual(seqs(b.peek("b")!.latest(10)), [1, 2]);
+  assert.equal(b.state("b"), "sleeping");
+  assert.deepEqual(b.keys(), ["b"]);
+  b.rename("none", "c");
+  assert.equal(b.peek("c"), undefined);
+});

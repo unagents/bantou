@@ -47,6 +47,8 @@ export type BufferBudget = {
   resume(key: string, info: { at: number; sessionId: string }): ConversationEvent;
   /** session を消した: buffer を捨てる */
   remove(key: string): void;
+  /** 改名: buffer と状態を新しい key へ移す（新しい key に前の buffer が在れば捨てる） */
+  rename(oldKey: string, newKey: string): void;
   /** 全体の大きさ（byte） */
   totalBytes(): number;
   keys(): string[];
@@ -128,6 +130,18 @@ export function createBufferBudget(opts: BufferBudgetOptions = {}): BufferBudget
       if (!e) return;
       e.log.clear();
       entries.delete(key);
+    },
+    rename(oldKey, newKey) {
+      if (oldKey === newKey) return;
+      const e = entries.get(oldKey);
+      const prev = entries.get(newKey);
+      if (prev) {
+        prev.log.clear();
+        entries.delete(newKey);
+      }
+      if (!e) return;
+      entries.delete(oldKey);
+      entries.set(newKey, e);
     },
     totalBytes: total,
     keys: () => [...entries.keys()],

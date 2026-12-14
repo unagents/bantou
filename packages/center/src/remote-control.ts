@@ -174,6 +174,8 @@ export interface RemoteControlSupervisor {
    * 起動はしない（TUI の state も変えない）。引けない時は error。
    */
   conversationLaunch?(name: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }>;
+  /** 会話の起動（conversationLaunch）で出した BANTOU_SESSION_TOKEN を revoke する（会話を止める・消す・眠らせる時） */
+  conversationRevoke?(name: string): void;
   /** 次の起動で部品へ渡す model（modelFor の結果。W38）。部品の既定に任せる時は null。未登録は undefined。 */
   effectiveModel?(name: string): string | null | undefined;
   stop(project: string): Promise<RcStatus>;
@@ -1494,6 +1496,9 @@ export function createRemoteControlSupervisor(opts: {
     setMemory,
     setAgentConfig,
     conversationLaunch,
+    conversationRevoke: (name) => {
+      opts.wrapper?.tokens.revoke(name);
+    },
     effectiveModel: (name) => {
       const e = entries.get(name);
       if (!e) return undefined;

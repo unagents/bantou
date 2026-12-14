@@ -361,7 +361,7 @@ export function createSessionManager(opts: {
             log: (m) => log(m),
           });
         const trust = opts.conversation?.trustStore ?? (opts.conversation?.trustFile ? createTrustStore(opts.conversation.trustFile) : undefined);
-        return { budget, hub, guard, trust, brokers: new Map<string, AskBroker>(), sessions: new Map<string, ConversationSupervisor>(), startedAt: new Map<string, string>(), unsub: new Map<string, () => void>() };
+        return { budget, hub, guard, trust, brokers: new Map<string, AskBroker>(), tokens: new Set<string>(), sessions: new Map<string, ConversationSupervisor>(), startedAt: new Map<string, string>(), unsub: new Map<string, () => void>() };
       })();
   /** 会話の起動に失敗した session の原因（TUI の起動の失敗と同じく state を error、lastError に原因を出す。止める・消す・次の起動で消す）。 */
   const convError = new Map<string, string>();
@@ -378,6 +378,8 @@ export function createSessionManager(opts: {
       convError.set(rec.name, `起動失敗: ${spec.error}`);
       return;
     }
+    // L1: conversationLaunch が出した BANTOU_SESSION_TOKEN（止める時に revoke する）
+    if (spec) conv.tokens.add(rec.name);
     // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
     const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, evs) });
     conv.unsub.get(rec.name)?.();
@@ -403,6 +405,7 @@ export function createSessionManager(opts: {
             configDir: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "",
             cwd,
             addDirs: composeAddDirs(common, rec.settings),
+            ...(resumeSessionId ? { resumeSessionId } : {}),
             store: trust,
             broker: askBroker,
             signal,
@@ -474,8 +477,19 @@ export function createSessionManager(opts: {
     conv.unsub.get(name)?.();
     conv.unsub.delete(name);
     conv.startedAt.delete(name);
-    if (mode === "remove") conv.budget.remove(name);
-    else if (conv.budget.state(name) !== undefined || s) conv.budget.setState(name, mode === "sleep" ? "sleeping" : "stopped");
+    // L1: 会話の起動で出した token を止める時に revoke する（起動ごとに出し直す）。印の無い session の token には触らない
+    if (conv.tokens.delete(name)) tui.conversationRevoke?.(name);
+    if (mode === "remove") {
+      // M1: hub の index・partials・購読者も捨てる（同じ名前で作り直した時に古い seq・対の鍵が残らない）
+      conv.hub.remove(name);
+      conv.budget.remove(name);
+    } else if (conv.budget.state(name) !== undefined || s) conv.budget.setState(name, mode === "sleep" ? "sleeping" : "stopped");
+  };
+  /** 改名: 会話の buffer（budget）と hub の状態を新しい名前へ移す（購読者には resync が 1 つ届く） */
+  const renameConversationBuffer = (oldName: string, newName: string): void => {
+    if (!conv || oldName === newName) return;
+    conv.budget.rename(oldName, newName);
+    conv.hub.rename(oldName, newName);
   };
   /** 印の在る claude の session（会話の session）か。agent を claude 以外に入れ替えた後は TUI の道。 */
   const isConversation = (name: string): boolean => {
@@ -1467,6 +1481,8 @@ export function createSessionManager(opts: {
           }
           replaceSaved(name, newRec);
           swapped = true;
+          // 会話の buffer・hub の状態は session の名前で引くので、新しい名前へ移す（W100 の残り）
+          if (renaming) renameConversationBuffer(name, newName);
           try {
             if (renaming) diskAlias.set(newName, name);
             await persist();
@@ -1527,6 +1543,7 @@ export function createSessionManager(opts: {
           if (renamedRemotes) await undo("remotes の付け替え", () => opts.renameRemoteSession?.(newName, name));
           if (swapped) {
             replaceSaved(newName, oldRec);
+            if (renaming) renameConversationBuffer(newName, name);
             // 保存が済んでいれば disk は新しい名前。旧い名前の mcpServers を新しい名前から引く
             diskAlias.set(name, newName);
             await undo("状態ファイルの復元", persist);

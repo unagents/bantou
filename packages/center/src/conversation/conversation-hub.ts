@@ -51,6 +51,13 @@ export type ConversationHub = {
   partials(session: string): PartialEvent[];
   /** 購読者の数（test・debug 用） */
   subscribers(session: string): number;
+  /**
+   * 改名: index・partials・購読者を新しい名前へ移す（buffer は budget.rename で移す）。購読者には resync を 1 つ送る。
+   * 新しい名前に前の状態が在れば捨てる。
+   */
+  rename(oldName: string, newName: string): void;
+  /** 消す: index・partials を捨て、購読者に resync を送ってから外す（同じ名前で作り直した時に古い物が残らない）。 */
+  remove(session: string): void;
 };
 
 const jsonBytes = (v: unknown): number => Buffer.byteLength(JSON.stringify(v), "utf8");
@@ -238,5 +245,27 @@ export function createConversationHub(opts: ConversationHubOptions): Conversatio
     },
 
     subscribers: (session) => sessions.get(session)?.listeners.size ?? 0,
+
+    rename(oldName, newName) {
+      if (oldName === newName) return;
+      const s = sessions.get(oldName);
+      sessions.delete(newName);
+      if (!s) return;
+      sessions.delete(oldName);
+      sessions.set(newName, s);
+      const log = budget.peek(newName);
+      deliver(s, resyncEvent(newName, log?.headSeq() ?? 0, log?.latest(1)[0]?.sessionId ?? newName));
+    },
+
+    remove(session) {
+      const s = sessions.get(session);
+      if (!s) return;
+      sessions.delete(session);
+      s.index.clear();
+      s.partials.clear();
+      const log = budget.peek(session);
+      deliver(s, resyncEvent(session, log?.headSeq() ?? 0, log?.latest(1)[0]?.sessionId ?? session));
+      s.listeners.clear();
+    },
   };
 }
