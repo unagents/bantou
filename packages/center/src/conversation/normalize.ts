@@ -1,0 +1,284 @@
+/**
+ * stream-json の行 → 会話の event（docs/design/conversation-view.md 2・3.1・3.4.5）。計画の単位 B4。
+ *
+ * 口: `createNormalizer()` が返す `push(line)`（見分けた行）と `pushText(text)`（stdout の 1 行の文字列）。
+ * どちらも `NormalizedOutput[]` を返す。
+ *   - `{ type: "event", event }`   確定の event。seq は付けない（B5 の buffer が付ける）。`UnsequencedEvent` = ConversationEvent − seq
+ *   - `{ type: "partial", partial }` 進行中の block の文の差分（live だけ。buffer に入れない）
+ *
+ * 行の種類 → event:
+ *   assistant の text / thinking block → assistant_block（messageId + message 内の block の順の index。thinking の本文は空、
+ *     直前の system/thinking_tokens の見積りを thinkingTokens に）
+ *   assistant の tool_use block        → tool_call（input が 64 KiB 超なら先頭 16 KiB の文字列と truncated・originalBytes）
+ *   assistant の error authentication_failed → notice（error, code auth_required）。block は別に出す
+ *   user の tool_result block          → tool_result（同じ切り詰め）。user の文（echo・subagent への指示）は出さない
+ *     （発言の user_message は center が送る時に自分で作る。echo を拾うと二重になる）
+ *   stream_event message_start / content_block_delta(text_delta) → partial（block が assistant で確定したら消える）
+ *   system init → status idle（model・permissionMode）。thinking_tokens → 次の thinking block に持ち越すだけ
+ *   system task_started / task_updated / task_notification → task
+ *   system permission_denied → notice（warn）。system hook_* → 無視。その他の system → notice（info, system:<subtype>）
+ *   result → turn_end（success / error / interrupted。reason = terminal_reason か subtype）
+ *   control_request can_use_tool → ask（AskUserQuestion = question、ExitPlanMode = plan、他 = permission）。他の subtype は無視（driver の物）
+ *   control_cancel_request（待っている ask の）→ ask_resolved cancelled（by = claude）。control_response → 無視（center が書いた物の答え）
+ *   知らない type・形の崩れた行・JSON でない行 → notice（info, code unknown_line / unparsed_line、本文は先頭 512 文字）
+ * parent_tool_use_id は assistant_block・tool_call・tool_result の parentToolUseId に移す（subagent の親子）。
+ */
+import {
+  parseStreamLine,
+  type ClassifiedStreamLine,
+  type ClientRef,
+  type ConversationEventBody,
+  type PartialEvent,
+  type StreamContentBlock,
+} from "./types.js";
+
+export type UnsequencedEvent = ConversationEventBody & { at: number; sessionId: string };
+
+export type NormalizedOutput = { type: "event"; event: UnsequencedEvent } | { type: "partial"; partial: PartialEvent };
+
+export type NormalizerOptions = {
+  now?: () => number;
+  /** 行に session_id が無い時の既定 */
+  sessionId?: string;
+};
+
+export type Normalizer = {
+  push(line: ClassifiedStreamLine): NormalizedOutput[];
+  pushText(text: string): NormalizedOutput[];
+  /** 今の進行中の block（latest の頁に付ける用。B6） */
+  partials(): PartialEvent[];
+  /** center が ask に答えた時に呼ぶ（後の control_cancel_request を cancelled にしない。B7 が使う） */
+  forgetAsk(askId: string): void;
+};
+
+/** これを越えたら切り詰める（設計 3.4.5） */
+export const TRUNCATE_OVER_BYTES = 64 * 1024;
+/** 切り詰めた時に残す先頭 */
+export const TRUNCATE_KEEP_BYTES = 16 * 1024;
+const NOTICE_TEXT_MAX = 512;
+
+const CLAUDE: ClientRef = { kind: "claude" };
+
+/** 大きければ先頭 16 KiB の文字列にする。文字列はそのまま、他は JSON にして測る。 */
+export function truncateLarge(value: unknown): { value: unknown; truncated?: true; originalBytes?: number } {
+  const text = typeof value === "string" ? value : JSON.stringify(value ?? null);
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes <= TRUNCATE_OVER_BYTES) return { value };
+  // UTF-8 の途中で切らない（切れた尾の文字は toString で U+FFFD になるので落とす）
+  let head = Buffer.from(text, "utf8").subarray(0, TRUNCATE_KEEP_BYTES).toString("utf8");
+  if (head.endsWith("�")) head = head.replace(/�+$/, "");
+  return { value: head, truncated: true, originalBytes: bytes };
+}
+
+const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+const short = (v: unknown): string => {
+  let s: string;
+  try {
+    s = typeof v === "string" ? v : JSON.stringify(v);
+  } catch {
+    s = String(v);
+  }
+  return s.length > NOTICE_TEXT_MAX ? s.slice(0, NOTICE_TEXT_MAX) : s;
+};
+
+const TASK_PHASES: Record<string, "started" | "updated" | "notification"> = {
+  task_started: "started",
+  task_updated: "updated",
+  task_notification: "notification",
+};
+
+export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
+  const now = options.now ?? Date.now;
+  let sessionId = options.sessionId ?? "";
+  /** message id → 次の block の index（block 単位で来る assistant を数える） */
+  const blockCounts = new Map<string, number>();
+  /** stream_event の今の message id */
+  let streamingMessageId: string | undefined;
+  /** "messageId:index" → 進行中の block */
+  const open = new Map<string, PartialEvent>();
+  let pendingThinkingTokens: number | undefined;
+  /** 待っている ask の id */
+  const pendingAsks = new Set<string>();
+
+  const ev = (body: ConversationEventBody): NormalizedOutput => ({ type: "event", event: { ...body, at: now(), sessionId } });
+  const notice = (level: "info" | "warn" | "error", code: string, text: string) => ev({ kind: "notice", level, code, text });
+  const parentOf = (v: unknown) => str(v) ?? undefined;
+
+  function assistant(line: Extract<ClassifiedStreamLine, { kind: "assistant" }>["line"]): NormalizedOutput[] {
+    const out: NormalizedOutput[] = [];
+    const msg = line.message;
+    const messageId = str(msg.id) ?? str(line.uuid) ?? "";
+    const parentToolUseId = parentOf(line.parent_tool_use_id);
+    if (line.error === "authentication_failed") out.push(notice("error", "auth_required", "claude の login が切れている（authentication_failed）"));
+    else if (str(line.error)) out.push(notice("error", `assistant:${line.error}`, short(line.error)));
+    const blocks: StreamContentBlock[] = typeof msg.content === "string" ? [{ type: "text", text: msg.content }] : (msg.content ?? []);
+    for (const block of blocks) {
+      const index = blockCounts.get(messageId) ?? 0;
+      blockCounts.set(messageId, index + 1);
+      open.delete(`${messageId}:${index}`);
+      const parent = parentToolUseId ? { parentToolUseId } : {};
+      if (block.type === "text") {
+        out.push(ev({ kind: "assistant_block", messageId, index, block: "text", text: str(block.text) ?? "", ...parent }));
+      } else if (block.type === "thinking") {
+        const tokens = pendingThinkingTokens;
+        pendingThinkingTokens = undefined;
+        out.push(ev({ kind: "assistant_block", messageId, index, block: "thinking", text: "", ...(tokens !== undefined ? { thinkingTokens: tokens } : {}), ...parent }));
+      } else if (block.type === "tool_use") {
+        const t = truncateLarge(block.input);
+        out.push(
+          ev({
+            kind: "tool_call",
+            toolUseId: str(block.id) ?? "",
+            name: str(block.name) ?? "",
+            input: t.value,
+            ...parent,
+            ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}),
+          }),
+        );
+      } else {
+        out.push(notice("info", `assistant_block:${String(block.type)}`, short(block)));
+      }
+    }
+    return out;
+  }
+
+  function user(line: Extract<ClassifiedStreamLine, { kind: "user" }>["line"]): NormalizedOutput[] {
+    const out: NormalizedOutput[] = [];
+    const content = line.message.content;
+    if (!Array.isArray(content)) return out;
+    const parentToolUseId = parentOf(line.parent_tool_use_id);
+    for (const block of content) {
+      if (block.type !== "tool_result") continue;
+      const t = truncateLarge(block.content ?? "");
+      out.push(
+        ev({
+          kind: "tool_result",
+          toolUseId: str(block.tool_use_id) ?? "",
+          content: t.value,
+          isError: block.is_error === true,
+          ...(parentToolUseId ? { parentToolUseId } : {}),
+          ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}),
+        }),
+      );
+    }
+    return out;
+  }
+
+  function streamEvent(line: Extract<ClassifiedStreamLine, { kind: "stream_event" }>["line"]): NormalizedOutput[] {
+    const e = line.event;
+    if (e.type === "message_start") {
+      const m = e.message as { id?: unknown } | undefined;
+      streamingMessageId = str(m?.id);
+      return [];
+    }
+    if (e.type === "content_block_delta" && e.delta?.type === "text_delta" && streamingMessageId !== undefined && num(e.index) !== undefined) {
+      const index = e.index as number;
+      const textDelta = str(e.delta.text) ?? "";
+      const key = `${streamingMessageId}:${index}`;
+      const cur = open.get(key);
+      if (cur) cur.textDelta += textDelta;
+      else open.set(key, { kind: "partial", sessionId, messageId: streamingMessageId, index, textDelta });
+      return [{ type: "partial", partial: { kind: "partial", sessionId, messageId: streamingMessageId, index, textDelta } }];
+    }
+    return [];
+  }
+
+  function system(line: Extract<ClassifiedStreamLine, { kind: "system" }>["line"]): NormalizedOutput[] {
+    const sub = line.subtype;
+    if (sub === "init") {
+      return [
+        ev({
+          kind: "status",
+          state: "idle",
+          ...(str(line.model) ? { model: line.model as string } : {}),
+          ...(str(line.permissionMode) ? { permissionMode: line.permissionMode as string } : {}),
+        }),
+      ];
+    }
+    if (sub === "thinking_tokens") {
+      pendingThinkingTokens = num(line.tokens) ?? num(line.thinking_tokens) ?? num(line.estimated_tokens) ?? num(line.count);
+      return [];
+    }
+    const phase = TASK_PHASES[sub];
+    if (phase) {
+      const taskId = str(line.task_id) ?? str(line.tool_use_id) ?? "";
+      const summary = str(line.summary) ?? str(line.description) ?? str(line.message);
+      return [ev({ kind: "task", taskId, phase, ...(summary !== undefined ? { summary } : {}) })];
+    }
+    if (sub === "permission_denied") {
+      const tool = str(line.tool_name);
+      return [notice("warn", "permission_denied", tool ? `道具 ${tool} が拒否された` : short(line))];
+    }
+    if (sub.startsWith("hook_")) return [];
+    return [notice("info", `system:${sub}`, short(line))];
+  }
+
+  function result(line: Extract<ClassifiedStreamLine, { kind: "result" }>["line"]): NormalizedOutput[] {
+    open.clear();
+    streamingMessageId = undefined;
+    const reasonText = str(line.terminal_reason);
+    const interrupted = /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
+    const isError = line.is_error === true || line.subtype !== "success";
+    const res: "success" | "error" | "interrupted" = interrupted ? "interrupted" : isError ? "error" : "success";
+    const reason = res === "success" ? undefined : (reasonText ?? (line.subtype !== "success" ? line.subtype : (str(line.result) ?? line.subtype)));
+    return [ev({ kind: "turn_end", result: res, ...(reason !== undefined ? { reason } : {}) })];
+  }
+
+  function push(classified: ClassifiedStreamLine): NormalizedOutput[] {
+    const sid = str((classified.line as { session_id?: unknown }).session_id);
+    if (sid) sessionId = sid;
+    switch (classified.kind) {
+      case "assistant":
+        return assistant(classified.line);
+      case "user":
+        return user(classified.line);
+      case "stream_event":
+        return streamEvent(classified.line);
+      case "system":
+        return system(classified.line);
+      case "result":
+        return result(classified.line);
+      case "control_request": {
+        const r = classified.line.request;
+        if (r.subtype !== "can_use_tool") return [];
+        const toolName = str(r.tool_name) ?? "";
+        const askId = classified.line.request_id;
+        pendingAsks.add(askId);
+        const type = toolName === "AskUserQuestion" ? "question" : toolName === "ExitPlanMode" ? "plan" : "permission";
+        return [
+          ev({
+            kind: "ask",
+            askId,
+            type,
+            toolName,
+            input: r.input,
+            ...(str(r.description) ? { description: r.description as string } : {}),
+            ...(r.permission_suggestions !== undefined ? { suggestions: r.permission_suggestions } : {}),
+          }),
+        ];
+      }
+      case "control_cancel_request": {
+        const askId = classified.line.request_id;
+        if (!pendingAsks.delete(askId)) return [];
+        return [ev({ kind: "ask_resolved", askId, decision: "cancelled", by: CLAUDE })];
+      }
+      case "control_response":
+        return [];
+      case "unknown":
+        return [notice("info", "unknown_line", short(classified.line.type === undefined && "value" in classified.line ? classified.line.value : classified.line))];
+    }
+  }
+
+  return {
+    push,
+    pushText(text) {
+      const c = parseStreamLine(text);
+      if (c) return push(c);
+      if (text.trim() === "") return [];
+      return [notice("info", "unparsed_line", short(text.trim()))];
+    },
+    partials: () => [...open.values()].map((p) => ({ ...p })),
+    forgetAsk: (askId) => void pendingAsks.delete(askId),
+  };
+}

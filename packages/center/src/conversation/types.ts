@@ -48,8 +48,9 @@ export type AssistantBlockBody = {
   thinkingTokens?: number;
   parentToolUseId?: string;
 };
-export type ToolCallBody = { kind: "tool_call"; toolUseId: string; name: string; input: unknown; parentToolUseId?: string; truncated?: boolean };
-export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: unknown; isError: boolean; parentToolUseId?: string; truncated?: boolean };
+/** `truncated` の時 `originalBytes` = 切り詰める前の大きさ（JSON の UTF-8 の byte。設計 3.4.5） */
+export type ToolCallBody = { kind: "tool_call"; toolUseId: string; name: string; input: unknown; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
+export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: unknown; isError: boolean; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
 export type AskBody = {
   kind: "ask";
   askId: string;

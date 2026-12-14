@@ -1,0 +1,151 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { createNormalizer, TRUNCATE_KEEP_BYTES, type NormalizedOutput, type UnsequencedEvent } from "../src/conversation/normalize.js";
+import { classifyStreamLine } from "../src/conversation/types.js";
+
+const fixture = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "conversation", name), "utf8").split("\n");
+const events = (out: NormalizedOutput[]) => out.flatMap((o) => (o.type === "event" ? [o.event] : []));
+const strip = (e: UnsequencedEvent) => {
+  const { at: _a, sessionId: _s, ...rest } = e;
+  return rest;
+};
+
+function runFixture() {
+  const n = createNormalizer({ now: () => 1000 });
+  const out = fixture("stream-basic.jsonl").flatMap((l) => n.pushText(l));
+  return { n, out };
+}
+
+test("fixture の行の列から期待の event 列（seq は付けない）", () => {
+  const { out } = runFixture();
+  const evs = events(out);
+  for (const e of evs) {
+    assert.equal(e.sessionId, "s-1");
+    assert.equal(e.at, 1000);
+    assert.equal("seq" in e, false);
+  }
+  assert.deepEqual(evs.map(strip), [
+    { kind: "status", state: "idle", model: "claude-test", permissionMode: "default" },
+    { kind: "assistant_block", messageId: "msg_1", index: 0, block: "thinking", text: "", thinkingTokens: 42 },
+    { kind: "assistant_block", messageId: "msg_1", index: 1, block: "text", text: "見てみます" },
+    { kind: "tool_call", toolUseId: "toolu_1", name: "Task", input: { description: "調べ物", prompt: "作り物" } },
+    { kind: "task", taskId: "task_a", phase: "started", summary: "調べ物" },
+    { kind: "tool_call", toolUseId: "toolu_2", name: "Bash", input: { command: "ls" }, parentToolUseId: "toolu_1" },
+    { kind: "tool_result", toolUseId: "toolu_2", content: "a.txt", isError: false, parentToolUseId: "toolu_1" },
+    { kind: "task", taskId: "task_a", phase: "notification", summary: "終わった" },
+    { kind: "tool_result", toolUseId: "toolu_1", content: [{ type: "text", text: "結果" }], isError: false },
+    { kind: "ask", askId: "req_1", type: "question", toolName: "AskUserQuestion", input: { questions: [{ question: "どれ？" }] } },
+    { kind: "ask", askId: "req_2", type: "plan", toolName: "ExitPlanMode", input: { plan: "作り物" } },
+    { kind: "ask", askId: "req_3", type: "permission", toolName: "Bash", input: { command: "rm x" }, description: "消す", suggestions: [{ type: "addRules" }] },
+    { kind: "ask_resolved", askId: "req_3", decision: "cancelled", by: { kind: "claude" } },
+    { kind: "notice", level: "warn", code: "permission_denied", text: "道具 Write が拒否された" },
+    { kind: "turn_end", result: "success" },
+  ]);
+});
+
+test("partial の合成: 差分は partial で出し、確定の assistant で消える", () => {
+  const n = createNormalizer();
+  const lines = fixture("stream-basic.jsonl");
+  const partials: NormalizedOutput[] = [];
+  for (const l of lines.slice(0, 8)) partials.push(...n.pushText(l).filter((o) => o.type === "partial"));
+  assert.deepEqual(
+    partials.map((o) => (o.type === "partial" ? o.partial : null)),
+    [
+      { kind: "partial", sessionId: "s-1", messageId: "msg_1", index: 1, textDelta: "見て" },
+      { kind: "partial", sessionId: "s-1", messageId: "msg_1", index: 1, textDelta: "みます" },
+    ],
+  );
+  // 進行中の block の今の姿は差分を合わせた文
+  assert.deepEqual(n.partials(), [{ kind: "partial", sessionId: "s-1", messageId: "msg_1", index: 1, textDelta: "見てみます" }]);
+  const done = events(n.pushText(lines[8]!));
+  assert.equal(done.length, 1);
+  assert.equal(done[0]!.kind, "assistant_block");
+  assert.deepEqual(n.partials(), []);
+});
+
+test("tool_call と tool_result の id が対になり、subagent の子は親の tool_use_id を持つ", () => {
+  const evs = events(runFixture().out);
+  const calls = evs.filter((e) => e.kind === "tool_call");
+  const results = evs.filter((e) => e.kind === "tool_result");
+  assert.deepEqual(calls.map((e) => e.kind === "tool_call" && e.toolUseId).sort(), results.map((e) => e.kind === "tool_result" && e.toolUseId).sort());
+  const child = evs.filter((e) => (e.kind === "tool_call" || e.kind === "tool_result") && e.parentToolUseId === "toolu_1");
+  assert.equal(child.length, 2);
+  // 親の Task の tool_use と task の印
+  assert.ok(evs.some((e) => e.kind === "task" && e.phase === "started"));
+});
+
+test("64 KiB 超の tool_result・tool_call.input は先頭 16 KiB と truncated", () => {
+  const n = createNormalizer({ sessionId: "s-2" });
+  const big = "あ".repeat(30000); // 90000 byte
+  const [r] = events(
+    n.push(classifyStreamLine({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: big, is_error: true }] } })),
+  );
+  assert.ok(r && r.kind === "tool_result");
+  assert.equal(r.truncated, true);
+  assert.equal(r.originalBytes, 90000);
+  assert.equal(r.isError, true);
+  assert.ok(typeof r.content === "string" && Buffer.byteLength(r.content) <= TRUNCATE_KEEP_BYTES);
+  assert.equal((r.content as string).length, Math.floor(TRUNCATE_KEEP_BYTES / 3)); // 文字の途中で切らない
+  assert.equal(r.sessionId, "s-2");
+
+  const input = { content: "x".repeat(70 * 1024) };
+  const [c] = events(n.push(classifyStreamLine({ type: "assistant", message: { id: "m", content: [{ type: "tool_use", id: "t2", name: "Write", input }] } })));
+  assert.ok(c && c.kind === "tool_call");
+  assert.equal(c.truncated, true);
+  assert.equal(typeof c.input, "string");
+  assert.equal(Buffer.byteLength(c.input as string), TRUNCATE_KEEP_BYTES);
+
+  // 64 KiB 丁度は切らない
+  const [ok] = events(n.push(classifyStreamLine({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t3", content: "y".repeat(64 * 1024) }] } })));
+  assert.ok(ok && ok.kind === "tool_result");
+  assert.equal(ok.truncated, undefined);
+});
+
+test("未知の行・JSON でない行・知らない system は notice（落とさない）、空行・hook は出さない", () => {
+  const n = createNormalizer();
+  const out = [
+    ...n.pushText('{"type":"brand_new","x":1}'),
+    ...n.pushText("not json"),
+    ...n.pushText("[1,2]"),
+    ...n.pushText('{"type":"system","subtype":"compact_boundary"}'),
+    ...n.pushText('{"type":"assistant"}'),
+    ...n.pushText("   "),
+    ...n.pushText('{"type":"system","subtype":"hook_response"}'),
+  ];
+  assert.deepEqual(
+    events(out).map((e) => (e.kind === "notice" ? [e.level, e.code, e.text] : e.kind)),
+    [
+      ["info", "unknown_line", '{"type":"brand_new","x":1}'],
+      ["info", "unparsed_line", "not json"],
+      ["info", "unknown_line", "[1,2]"],
+      ["info", "system:compact_boundary", '{"type":"system","subtype":"compact_boundary"}'],
+      ["info", "unknown_line", '{"type":"assistant"}'],
+    ],
+  );
+});
+
+test("login 切れ: assistant の authentication_failed は notice auth_required、result は turn_end error", () => {
+  const n = createNormalizer();
+  const evs = events([
+    ...n.pushText('{"type":"assistant","message":{"id":"m9","content":[{"type":"text","text":"Not logged in"}]},"error":"authentication_failed","session_id":"s-3"}'),
+    ...n.pushText('{"type":"result","subtype":"success","is_error":true,"result":"Not logged in","session_id":"s-3"}'),
+    ...n.pushText('{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"interrupted","session_id":"s-3"}'),
+  ]).map(strip);
+  assert.deepEqual(evs, [
+    { kind: "notice", level: "error", code: "auth_required", text: "claude の login が切れている（authentication_failed）" },
+    { kind: "assistant_block", messageId: "m9", index: 0, block: "text", text: "Not logged in" },
+    { kind: "turn_end", result: "error", reason: "Not logged in" },
+    { kind: "turn_end", result: "interrupted", reason: "interrupted" },
+  ]);
+});
+
+test("答えた ask は後の control_cancel_request で cancelled にしない", () => {
+  const n = createNormalizer();
+  n.pushText('{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{}}}');
+  n.forgetAsk("r1");
+  assert.deepEqual(n.pushText('{"type":"control_cancel_request","request_id":"r1"}'), []);
+  // can_use_tool 以外の control_request は driver の物なので出さない
+  assert.deepEqual(n.pushText('{"type":"control_request","request_id":"r2","request":{"subtype":"hook_callback"}}'), []);
+});
