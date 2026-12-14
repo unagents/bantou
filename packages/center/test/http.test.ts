@@ -39,7 +39,7 @@ async function boot(
     shutdown: async () => {},
   } as unknown as RemoteControlSupervisor;
   const link = { serverVersionOf: () => undefined } as unknown as ServerLink;
-  const sessions = {} as unknown as SessionManager;
+  const sessions = { list: () => [] } as unknown as SessionManager;
   const remotes = {
     scopeOf: () => ({ servers: undefined, out_of_scope: 0 }),
     list: (f?: { owner?: string }) => [{ remote_id: "pm-cap", owner: f?.owner ?? "(all)" }],

@@ -226,7 +226,10 @@ test("E2g3-i 会話の道: agent の入れ替えの起動が失敗したら、�
 
 test("E2g3-h 会話の道の restore: claude の記録を先に起こし、codex の起動が遅くても claude は待たない", async () => {
   const slow = join(ROOT, "slow-codex.mjs");
-  writeFileSync(slow, `await new Promise((r) => setTimeout(r, 1500));\nawait import(${JSON.stringify(FAKE_CODEX)});\n`);
+  const gate = join(ROOT, "codex-gate");
+  rmSync(gate, { force: true });
+  // 時間でなく門（file）で codex の起動を止める。門が開くまで codex は起動しない
+  writeFileSync(slow, `import { existsSync } from "node:fs";\nwhile (!existsSync(${JSON.stringify(gate)})) await new Promise((r) => setTimeout(r, 20));\nawait import(${JSON.stringify(FAKE_CODEX)});\n`);
   const binDir = join(ROOT, "bin");
   mkdirSync(binDir, { recursive: true });
   const w = world("h1", { conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { FAKE_ARGV_OUT: join(ROOT, "h1", "argv.json") }, codexPath: process.execPath, codexPrefixArgs: [slow] }, namedAgentInfo: (id: string) => (id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null) });
@@ -240,10 +243,11 @@ test("E2g3-h 会話の道の restore: claude の記録を先に起こし、codex
   process.env.PATH = `${binDir}:${oldPath}`;
   try {
     const r = w.make();
-    const t0 = Date.now();
     const restoring = r.mgr.restore();
-    await until(() => r.mgr.conversationOf?.("hc")?.supervisor.state === "ready", 1200);
-    assert.ok(Date.now() - t0 < 1400, "claude は codex の起動（1.5 秒）を待たずに準備完了");
+    // 門が閉じている間（codex は起動できない）に claude が準備完了になる = claude は codex を待たない
+    await until(() => r.mgr.conversationOf?.("hc")?.supervisor.state === "ready", 15000);
+    assert.ok(!existsSync(gate), "claude の準備完了は codex の門が開く前");
+    writeFileSync(gate, "1");
     await restoring;
     assert.ok(r.mgr.list().some((s) => s.name === "hx"), "codex の記録も復帰する");
   } finally {
