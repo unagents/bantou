@@ -18,6 +18,7 @@ async function openSettings(page: Page, stack: Stack, named: Record<string, unkn
   stack.setNamedAgents(named);
   stack.setAgentLoginSupported(supported);
   stack.setAgentLoginRefuse(null);
+  stack.setAgentLoginPollFail(false);
   await page.goto("/");
   await page.getByTestId("open-center").click();
   await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
@@ -136,6 +137,53 @@ export function namedAgentsLoginTests() {
     await sec.getByTestId("named-agent-add").click();
     await expect(sec.getByTestId("named-agent-save")).toHaveText("保存");
     await expect(sec.getByTestId("named-agent-save-only")).toHaveCount(0);
+  });
+}
+
+const leave = (page: Page) => page.getByTestId("center-tabs").getByRole("tab").first().click();
+
+/** W72: the panel going away (M1), polls failing (M2), polling stops after close (M3). */
+export function namedAgentsLoginCloseTests() {
+  test("agent login (h): closing claude's WAITING_CODE cancels once; codex's WAITING_DEVICE is left to finish", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    await leave(page);
+    await expect.poll(() => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length).toBe(1);
+    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+    const p2 = await openLogin(page, sec, "cx");
+    await expect(p2.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+    await leave(page);
+    await page.waitForTimeout(500);
+    expect(loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length).toBe(1);
+  });
+
+  test("agent login (i): 3 failed polls say the center is unreachable; a null attempt offers retry and stops polling", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    stack.setAgentLoginPollFail(true);
+    await expect(panel.getByTestId("agent-login-unreachable")).toHaveText("center に繋がらない（再試行している）", { timeout: 10_000 });
+    stack.setAgentLoginPollFail(false);
+    await expect(panel.getByTestId("agent-login-unreachable")).toHaveCount(0, { timeout: 5_000 });
+    stack.patchAgentLogin({ attemptId: "gone" });
+    await expect(panel.getByTestId("agent-login-lost")).toHaveText("ログインの状態が分からなくなった。やり直す", { timeout: 5_000 });
+    await expect(panel.getByTestId("agent-login-retry")).toBeVisible();
+    const n = stack.agentLoginPolls();
+    await page.waitForTimeout(3_500);
+    expect(stack.agentLoginPolls()).toBe(n);
+  });
+
+  test("agent login (j): after the panel is closed, no more agentLoginAttempt queries for 4 s", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const panel = await openLogin(page, sec, "cx");
+    await expect(panel.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
+    await expect.poll(() => stack.agentLoginPolls(), { timeout: 5_000 }).toBeGreaterThan(0);
+    await leave(page);
+    await page.waitForTimeout(300);
+    const n = stack.agentLoginPolls();
+    await page.waitForTimeout(4_000);
+    expect(stack.agentLoginPolls()).toBe(n);
   });
 }
 

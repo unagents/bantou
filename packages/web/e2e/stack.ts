@@ -66,6 +66,9 @@ export interface Stack {
   agentLogin(): Record<string, unknown> | null;
   /** W67: merge into the attempt (e.g. `{ state: "SUCCEEDED" }`); `agentLogin` also sets that agent's `login`. */
   patchAgentLogin(patch: Record<string, unknown>, agentLogin?: string): void;
+  /** W72: how many `agentLoginAttempt` queries came; `setAgentLoginPollFail(true)` makes them fail. */
+  agentLoginPolls(): number;
+  setAgentLoginPollFail(on: boolean): void;
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
   close(): Promise<void>;
@@ -98,6 +101,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   // W67: agent login (false = an older center: the 5 fields are not in its schema)
   let agentLoginSupported = false;
   let agentLoginRefuse: string | null = null;
+  let agentLoginPolls = 0;
+  let agentLoginPollFail = false;
   let agentLogin: Record<string, unknown> | null = null;
   // W44: the center's refusal of setSessionAgent (null = it switches)
   let setAgentError: string | null = null;
@@ -174,6 +179,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
           agentLogin = { attemptId: `t${mutations.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1&padding=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };
           return jsonT({ startAgentLogin: structuredClone(agentLogin) });
         }
+        if (field === "agentLoginAttempt") agentLoginPolls++;
+        if (field === "agentLoginAttempt" && agentLoginPollFail) return gqlError("center に繋がらない", "OPERATION_FAILED");
         if (field === "agentLoginAttempt") return jsonT({ agentLoginAttempt: agentLogin && agentLogin.attemptId === v.attemptId ? structuredClone(agentLogin) : null });
         if (field === "submitAgentLoginCode" || field === "cancelAgentLogin") {
           const at = agentLogin;
@@ -465,6 +472,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agentLoginRefuse = m;
     },
     agentLogin: () => (agentLogin ? structuredClone(agentLogin) : null),
+    agentLoginPolls: () => agentLoginPolls,
+    setAgentLoginPollFail: (on) => {
+      agentLoginPollFail = on;
+    },
     patchAgentLogin: (patch, login) => {
       if (agentLogin) Object.assign(agentLogin, patch);
       if (login && agentLogin) {
