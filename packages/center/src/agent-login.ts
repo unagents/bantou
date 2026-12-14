@@ -12,6 +12,8 @@ import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, t
 
 export type AgentLoginState = "starting" | "waiting-code" | "waiting-device" | "verifying" | "succeeded" | "failed" | "cancelled" | "timeout";
 export type AgentLoginCheck = "OK" | "NONE" | "UNKNOWN";
+/** 一覧の login の値（login が動いている最中は IN_PROGRESS）。 */
+export type AgentLoginListValue = AgentLoginCheck | "IN_PROGRESS";
 
 export interface AgentLoginAttemptView {
   attemptId: string;
@@ -35,6 +37,10 @@ export interface AgentLoginTimings {
   checkCacheMs: number;
   statusTimeoutMs: number;
   killStepMs: number;
+  /** claude: URL も code 待ちの文も出ない時の上限（設計 4.2）。 */
+  urlMs: number;
+  /** claude: code を入れてから process が終わるまでの上限（設計 4.2）。 */
+  verifyMs: number;
 }
 export const DEFAULT_AGENT_LOGIN_TIMINGS: AgentLoginTimings = {
   claudeMs: 10 * 60_000,
@@ -44,6 +50,8 @@ export const DEFAULT_AGENT_LOGIN_TIMINGS: AgentLoginTimings = {
   checkCacheMs: 60_000,
   statusTimeoutMs: 5_000,
   killStepMs: 2_000,
+  urlMs: 20_000,
+  verifyMs: 60_000,
 };
 export const AGENT_LOGIN_MAX_CONCURRENT = 2;
 export const STATUS_MAX_CONCURRENT = 2;
@@ -58,7 +66,7 @@ export interface AgentLoginOpts {
   /** 元の env（既定 process.env）。 */
   baseEnv?: NodeJS.ProcessEnv;
   /** path の無い agent の実行 file（既定: 種類の名前を PATH で探す）。 */
-  defaultExecutable?: (kind: AgentKind) => string;
+  defaultExecutable?: (kind: AgentKind) => string | Promise<string>;
   now?: () => number;
 }
 
@@ -69,7 +77,7 @@ export interface AgentLoginManager {
   agentLoginAttempt(attemptId: string): AgentLoginAttemptView | null;
   checkAgentLogin(agentId: string): Promise<AgentLoginCheck>;
   /** 一覧の login（process を起こさない。覚えが無ければ UNKNOWN）。 */
-  cachedAgentLogin(agentId: string): AgentLoginCheck;
+  cachedAgentLogin(agentId: string): AgentLoginListValue;
   /** center が止まる時: 動いている login を止める。 */
   shutdown(): Promise<void>;
 }
@@ -91,6 +99,7 @@ interface Attempt {
   exe: string;
   env: Record<string, string>;
   timer: NodeJS.Timeout | null;
+  stepTimer: NodeJS.Timeout | null;
   exited: Promise<number | null>;
   finishing: boolean;
   removeAt: number;
@@ -173,6 +182,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     a.tail = "";
     a.removeAt = now() + t.keepFinishedMs;
     if (a.timer) { clearTimeout(a.timer); a.timer = null; }
+    if (a.stepTimer) { clearTimeout(a.stepTimer); a.stepTimer = null; }
     checks.delete(a.agentId);
   }
 
@@ -212,6 +222,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       if (a.tail.replace(/\s+/g, "").toLowerCase().includes("pastecodehere")) a.sawPrompt = true;
       // URL が出れば code を待つ（待つ文の無い版でも）
       if (a.url && a.state === "starting") a.state = "waiting-code";
+      if ((a.url || a.sawPrompt) && a.stepTimer && a.state !== "verifying") { clearTimeout(a.stepTimer); a.stepTimer = null; }
     } else {
       if (!a.url) { const m = OPENAI_URL_RE.exec(a.tail); if (m) a.url = m[0].replace(/[.,)]+$/, ""); }
       if (!a.deviceCode) {
@@ -273,7 +284,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       const q = checkExecutableQuick(a.path);
       if (!q.ok) throw new AgentLoginError(`agent「${a.name}」の実行 file を使えない: ${q.reason}`);
       exe = q.resolvedPath;
-    } else exe = defaultExe(a.kind);
+    } else exe = await defaultExe(a.kind);
     const home = await opts.store.ensureHome(agentId);
     if (!home) throw new AgentLoginError(`agent「${agentId}」の置き場を作れない`);
     const browser = ensureNoBrowser(opts.dir);
@@ -319,7 +330,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       const exited = new Promise<number | null>((r) => { resolveExit = r; });
       const a: Attempt = {
         id: randomBytes(16).toString("hex"), agentId, kind: tg.kind, state: "starting", url: null, deviceCode: null, sawPrompt: false, reason: null,
-        startedAt: n, expiresAt: n + limit, child, pgid: child.pid ?? null, tail: "", exe: tg.exe, env: tg.env, timer: null, exited, finishing: false, removeAt: Infinity,
+        startedAt: n, expiresAt: n + limit, child, pgid: child.pid ?? null, tail: "", exe: tg.exe, env: tg.env, timer: null, stepTimer: null, exited, finishing: false, removeAt: Infinity,
       };
       attempts.set(a.id, a);
       byAgent.set(agentId, a.id);
@@ -340,6 +351,16 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
         void stopGroup(a);
       }, limit);
       a.timer.unref?.();
+      if (tg.kind === "claude") {
+        // URL も code 待ちの文も出なければ止める
+        a.stepTimer = setTimeout(() => {
+          a.stepTimer = null;
+          if (isFinal(a.state) || a.url || a.sawPrompt) return;
+          finish(a, "failed", "認証の URL が出ない");
+          void stopGroup(a);
+        }, t.urlMs);
+        a.stepTimer.unref?.();
+      }
       return view(a);
     },
     async submitAgentLoginCode(attemptId, code) {
@@ -349,6 +370,15 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       if (a.state !== "waiting-code") throw new AgentLoginError(`code を受けられる状態ではない（${a.state}）`);
       if (!LOGIN_CODE.test(code)) throw new AgentLoginError("code は英数字と # _ - のみ（512 文字まで）");
       a.state = "verifying";
+      if (a.stepTimer) clearTimeout(a.stepTimer);
+      // code を入れてから process が終わらなければ止める
+      a.stepTimer = setTimeout(() => {
+        a.stepTimer = null;
+        if (isFinal(a.state) || !a.child) return;
+        finish(a, "failed", "認証の結果が出ない");
+        void stopGroup(a);
+      }, t.verifyMs);
+      a.stepTimer.unref?.();
       await new Promise<void>((res) => { a.child?.stdin?.write(`${code}\n`, () => res()) ?? res(); });
       return view(a);
     },
@@ -382,6 +412,9 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     },
     cachedAgentLogin(agentId) {
       if (DEFAULT_AGENT_IDS.includes(agentId)) return "UNKNOWN";
+      const curId = byAgent.get(agentId);
+      const cur = curId ? attempts.get(curId) : undefined;
+      if (cur && !isFinal(cur.state)) return "IN_PROGRESS";
       const c = checks.get(agentId);
       return c && now() - c.at < t.checkCacheMs ? c.v : "UNKNOWN";
     },

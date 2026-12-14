@@ -7,6 +7,14 @@ export const mutationTypeDefs = /* GraphQL */ `
     updateNamedAgent(id: String!, name: String, path: String, clearPath: Boolean): NamedAgent!
     """ 外す。既定の agent と、使う session が在る agent は断る（OPERATION_FAILED）。 """
     deleteNamedAgent(id: String!): Boolean!
+    """ 名前つきの agent の login を始める（docs/design/named-agents.md の credential の取得）。既定の agent・無い agent・10 秒の間隔・同時の上限は OPERATION_FAILED。動いている login が在ればそれを返す。 """
+    startAgentLogin(agentId: String!): AgentLoginAttempt!
+    """ claude の login に code を入れる。形の違う code・codex・code を受けられない状態は OPERATION_FAILED。 """
+    submitAgentLoginCode(attemptId: String!, code: String!): AgentLoginAttempt!
+    """ login を取り消す（process を止める）。 """
+    cancelAgentLogin(attemptId: String!): AgentLoginAttempt!
+    """ login の状態を確かめ直し（status を流す）、新しい login の値の入った agent を返す。既定の agent は OPERATION_FAILED。 """
+    checkAgentLogin(agentId: String!): NamedAgent!
     """ 保存前の実行 file の検査（版・理由）。 """
     checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
     createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String): Session!

@@ -20,12 +20,12 @@ const AUTH = { authorization: `Bearer ${TOKEN}` };
 
 /** 設計書 3.1〜3.3 の表（変更後の名前）。schema がこれを漏れなく持つ事を確かめる。 */
 const QUERY_FIELDS = [
-  "sessions", "agents", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "serverMaxParallel", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals", "centerUpdate", "namedAgents",
+  "sessions", "agents", "session", "sessionChanges", "sessionSettings", "centerSettings", "centerInfo", "centerVersion", "remotes", "servers", "serverMaxParallel", "rcStatus", "terminalOutputSince", "pendingApprovals", "approvals", "centerUpdate", "namedAgents", "agentLoginAttempt",
   "sessionRequest", "sessionRequestArtifact",
 ];
 const MUTATION_FIELDS = [
   "createSession", "updateSession", "sleepSession", "wakeSession", "updateSessionSettings", "updateCenterSettings", "startSessionLogin", "submitSessionLoginCode",
-  "restartSession", "setSessionModel", "setServerMaxParallel", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "deleteNamedAgent", "checkAgentExecutable", "setSessionAgent",
+  "restartSession", "setSessionModel", "setServerMaxParallel", "replyWorker","terminalInput", "terminalResize", "attachToSession", "resolveApproval", "rejectApproval", "revokeApproval", "checkCenterUpdate", "startCenterUpdate", "createNamedAgent", "updateNamedAgent", "deleteNamedAgent", "checkAgentExecutable", "setSessionAgent", "startAgentLogin", "submitAgentLoginCode", "cancelAgentLogin", "checkAgentLogin",
   "deleteSessionRequest",
 ];
 const SUBSCRIPTION_FIELDS = ["sessionsChanged", "sessionMessage", "terminalOutput", "remotesChanged", "centerStatus", "approvalsChanged", "centerUpdateChanged"];

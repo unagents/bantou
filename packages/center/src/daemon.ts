@@ -1,5 +1,7 @@
 import { hostname } from "node:os";
 import { createNamedAgentStore } from "./named-agents.js";
+import { createAgentLoginManager } from "./agent-login.js";
+import { resolveCodex } from "./agents/codex/path.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
@@ -189,6 +191,17 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // （sessions は下で作る。呼ばれるのは作られた後）
   const namedAgentSessions = (id: string): string[] => sessions.sessionsUsingAgent(id);
   const namedAgents = createNamedAgentStore({ dir: stateDir, sessionsUsing: namedAgentSessions });
+  // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
+  let codexExe: Promise<string> | undefined;
+  const agentLogin = createAgentLoginManager({
+    store: namedAgents,
+    dir: stateDir,
+    defaultExecutable: (kind) => {
+      if (kind === "claude") return claude.path;
+      codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
+      return codexExe;
+    },
+  });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
@@ -425,7 +438,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       coordChild?.stop();
       claudeUsage.stop();
       memoryEvents.close();
-      const results = await Promise.allSettled([supervisor.shutdown(), http?.close(), link.close(), sleepGate.close()]);
+      const results = await Promise.allSettled([supervisor.shutdown(), agentLogin.shutdown(), http?.close(), link.close(), sleepGate.close()]);
       for (const r of results) {
         if (r.status === "rejected") throw r.reason;
       }
@@ -490,7 +503,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
-          namedAgents, namedAgentSessions,
+          namedAgents, namedAgentSessions, agentLogin,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),

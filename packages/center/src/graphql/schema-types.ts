@@ -129,6 +129,26 @@ export const typeDefs = /* GraphQL */ `
     sessionCount: Int!
   }
 
+  enum AgentLoginAttemptState { STARTING WAITING_CODE WAITING_DEVICE VERIFYING SUCCEEDED FAILED CANCELLED TIMEOUT }
+
+  """ 名前つきの agent の login の試み（loginUrl・deviceCode は終わると消える）。 """
+  type AgentLoginAttempt {
+    attemptId: String!
+    agentId: String!
+    """ claude | codex """
+    kind: String!
+    state: AgentLoginAttemptState!
+    loginUrl: String
+    """ codex の device code。 """
+    deviceCode: String
+    """ failed・timeout・cancelled の理由。 """
+    reason: String
+    """ epoch ms """
+    startedAt: Float!
+    """ epoch ms """
+    expiresAt: Float!
+  }
+
   """ 実行 file の検査の結果。 """
   type ExecutableCheck {
     ok: Boolean!

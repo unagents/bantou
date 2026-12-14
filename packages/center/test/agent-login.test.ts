@@ -26,7 +26,7 @@ if (a === "auth login --claudeai") {
   if (process.env.FAKE_SILENT) { setInterval(() => {}, 1000); return; }
   if (process.env.FAKE_GRANDCHILD) { const c = require("child_process").spawn(process.execPath, ["-e", "fs=require('fs');fs.writeFileSync(process.argv[1], String(process.pid));setInterval(()=>{},1000)", process.env.FAKE_GRANDCHILD], { stdio: "ignore" }); }
   process.stdout.write("If the browser didn't open, visit:\\nhttps://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz\\nPaste code here if prompted > ");
-  let buf = ""; process.stdin.on("data", (d) => { buf += d; if (buf.includes("\\n")) { const c = buf.trim(); if (c === "ok") { fs.writeFileSync(mark, "1"); process.stdout.write("Login successful\\n"); process.exit(0); } else { process.stdout.write("Invalid code\\n"); process.exit(1); } } });
+  let buf = ""; process.stdin.on("data", (d) => { buf += d; if (buf.includes("\\n")) { const c = buf.trim(); if (c === "hang") return; if (c === "ok") { fs.writeFileSync(mark, "1"); process.stdout.write("Login successful\\n"); process.exit(0); } else { process.stdout.write("Invalid code\\n"); process.exit(1); } } });
   setInterval(() => {}, 1000); return;
 }
 process.exit(2);
@@ -73,7 +73,8 @@ test("claude: URL を拾い、正しい code で succeeded。終わると URL �
   assert.match(v0.attemptId, /^[0-9a-f]{32}$/);
   const v1 = await until(() => { const v = m.agentLoginAttempt(v0.attemptId); return v?.state === "waiting-code" ? v : null; });
   assert.equal(v1.loginUrl, "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=xyz");
-  assert.equal(m.cachedAgentLogin(claude), "UNKNOWN");
+  // login が動いている最中の一覧の値
+  assert.equal(m.cachedAgentLogin(claude), "IN_PROGRESS");
   // 動いている間の start は同じ attempt を返す
   assert.equal((await m.startAgentLogin(claude)).attemptId, v0.attemptId);
   await m.submitAgentLoginCode(v0.attemptId, "ok");
@@ -126,6 +127,32 @@ test("時間切れ: 何も出さない login は timeout になり止まる", as
   assert.equal(v0.state, "starting");
   const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x?.state === "timeout" ? x : null; });
   assert.equal(v.reason, "時間切れ");
+});
+
+test("個別の上限: claude で URL も code 待ちの文も出なければ failed（認証の URL が出ない）", async () => {
+  const { claude, m } = await setup({ urlMs: 300 }, { ...process.env, FAKE_SILENT: "1" });
+  const v0 = await m.startAgentLogin(claude);
+  assert.equal(m.cachedAgentLogin(claude), "IN_PROGRESS");
+  const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x?.state === "failed" ? x : null; });
+  assert.equal(v.reason, "認証の URL が出ない");
+  assert.equal(m.cachedAgentLogin(claude), "UNKNOWN");
+});
+
+test("個別の上限: URL が出れば URL の上限では止めない", async () => {
+  const { claude, m } = await setup({ urlMs: 200 });
+  const v0 = await m.startAgentLogin(claude);
+  await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(m.agentLoginAttempt(v0.attemptId)?.state, "waiting-code");
+});
+
+test("個別の上限: code を入れてから process が終わらなければ止めて failed（認証の結果が出ない）", async () => {
+  const { claude, m } = await setup({ verifyMs: 300 });
+  const v0 = await m.startAgentLogin(claude);
+  await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
+  await m.submitAgentLoginCode(v0.attemptId, "hang");
+  const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x?.state === "failed" ? x : null; });
+  assert.equal(v.reason, "認証の結果が出ない");
 });
 
 test("env: CLAUDE_CONFIG_DIR と BROWSER が渡り、親の CLAUDE*・ANTHROPIC* は渡らない", async () => {

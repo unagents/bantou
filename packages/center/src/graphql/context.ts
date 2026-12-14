@@ -1,4 +1,5 @@
 import type { NamedAgentStore } from "../named-agents.js";
+import type { AgentLoginManager } from "../agent-login.js";
 import type { Approvals } from "../approvals.js";
 import type { ClientIdentity } from "../client-identity.js";
 import type { CenterUpdate } from "../center-update.js";
@@ -47,6 +48,8 @@ export interface GraphqlServices {
   namedAgents?: NamedAgentStore;
   /** その agent を使う session の名前（削除の判定と一覧の数）。 */
   namedAgentSessions?: (id: string) => string[];
+  /** 名前つきの agent の login（無ければ login 系は断る、一覧の login は UNKNOWN）。 */
+  agentLogin?: AgentLoginManager;
   /** 依頼 1 件の詳細（開くたびに OpenSpec MCP を読む。答えを残さない）。 */
   readSessionRequest: (session: string, id: string) => Promise<RequestDetail>;
   /** 成果物の中身（開くたびに読む。残さない）。 */

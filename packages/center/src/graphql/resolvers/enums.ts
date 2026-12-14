@@ -4,4 +4,8 @@
  */
 export const enumValues = {
   SessionActivityState: { working: "working", needs_input: "needs-input", idle: "idle", unknown: "unknown" },
+  AgentLoginAttemptState: {
+    STARTING: "starting", WAITING_CODE: "waiting-code", WAITING_DEVICE: "waiting-device", VERIFYING: "verifying",
+    SUCCEEDED: "succeeded", FAILED: "failed", CANCELLED: "cancelled", TIMEOUT: "timeout",
+  },
 } as const;
