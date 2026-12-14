@@ -548,6 +548,12 @@ export function createSessionManager(opts: {
     conv.brokers.delete(name);
     if (s) {
       await s.stop();
+      // R35 L1: 止めている間に新しい supervisor が入った（直列化された start の restartFresh・wake）なら、名前の entry・token・購読・broker・原因は新しい方の物。
+      // 名前だけで消すと新しい process が追跡から外れる（止められない）。ここで置いた原因だけを外して戻る
+      if (conv.sessions.get(name) !== s) {
+        if (error !== undefined && convError.get(name) === error) convError.delete(name);
+        return;
+      }
       conv.sessions.delete(name);
     }
     conv.unsub.get(name)?.();
