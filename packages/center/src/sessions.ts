@@ -416,13 +416,17 @@ export function createSessionManager(opts: {
     });
   /** 会話の stop の世代（stopConversation で進む。起動の組み立ての await の後に替わっていたら起こさない） */
   const convStopSeq = new Map<string, number>();
+  /** E1i low: 会話の起動が失敗した理由の種類（supervisor の start の reason。resume の失敗の判定に文言でなくこれを使う）。 */
+  const convFailKind = new Map<string, string>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
-  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false, preSpec?: Awaited<ReturnType<NonNullable<typeof opts.supervisor.conversationLaunch>>>): Promise<void> => {
+  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false, preSpec?: Awaited<ReturnType<NonNullable<typeof opts.supervisor.conversationLaunch>>>, gen?: number): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
-    const stopSeq = convStopSeq.get(rec.name) ?? 0;
+    // E1i M2: 呼び元（プロキシの start）が入口で取った世代が在ればそれ。無ければ今の世代
+    const stopSeq = gen ?? convStopSeq.get(rec.name) ?? 0;
     const backToSleepOnFail = plainWakes.delete(rec.name);
     convError.delete(rec.name);
+    convFailKind.delete(rec.name);
     convTurnError.delete(rec.name);
     // 今の TUI の起動と同じ中身（実行 file・model・MCP・--settings・指示・plugin・env・名前つきの agent）を supervisor から引く（B11b）
     const spec = preSpec ?? (supervisor.conversationLaunch ? await supervisor.conversationLaunch(rec.name) : undefined);
@@ -450,7 +454,8 @@ export function createSessionManager(opts: {
     conv.unsub.set(
       rec.name,
       conv.hub.subscribe(rec.name, conv.hub.page(rec.name, { latest: true }, 1).headSeq, conv.hub.epoch, (item) => {
-        if (item.kind === "user_message") {
+        if (item.kind === "user_message" || (item.kind === "turn_end" && item.result === "success")) {
+          // 次の turn が user_message 無しで成功した時（turn_end の success）も前の error を消す
           if (convTurnError.delete(rec.name)) opts.events?.publish({ reason: "changed", name: rec.name });
         } else if (item.kind === "turn_end" && item.result === "error" && item.reason) {
           // 種類の名前だけ（本文・URL を含みうる文は出さない）
@@ -575,6 +580,7 @@ export function createSessionManager(opts: {
         const msg = `会話の supervisor を起こせない: ${rec.name} ${r.reason}${r.message ? ` ${r.message}` : ""}`;
         log(msg);
         // 起きなかった supervisor は残さない。TUI の起動の失敗と同じく、記録は残し、state を error・lastError に原因を出して create は成功で返す
+        convFailKind.set(rec.name, r.reason);
         await stopConversation(rec.name, "stop", `起動失敗: ${r.reason}${r.message ? ` ${r.message}` : ""}`);
         if (backToSleepOnFail && preflight) await plainWakeBackToSleep(rec.name);
       }
@@ -637,6 +643,13 @@ export function createSessionManager(opts: {
   /** 改名: 会話の buffer（budget）と hub の状態を新しい名前へ移す（購読者には resync が 1 つ届く） */
   const renameConversationBuffer = (oldName: string, newName: string): void => {
     if (!conv || oldName === newName) return;
+    // E1i low: 一覧の lastError の元・停止の世代・失敗の種類も新しい名前へ移す
+    for (const m of [convTurnError, convStopSeq, convFailKind] as Map<string, unknown>[]) {
+      if (m.has(oldName)) {
+        m.set(newName, m.get(oldName));
+        m.delete(oldName);
+      }
+    }
     conv.budget.rename(oldName, newName);
     conv.hub.rename(oldName, newName);
   };
@@ -652,6 +665,15 @@ export function createSessionManager(opts: {
       if (k === "start") {
         return async (name: string, o: { resume?: boolean; conversationId?: string; prompt?: string } = {}): Promise<RcStatus> => {
           let migrated = false;
+          // E1i M2: 入口で stop の世代を取る。reap・取り込み・id の探し・組み立ての各 await の後で、替わっていたら（stop・remove・sleep が来た）起こさない
+          let gen = convStopSeq.get(name) ?? 0;
+          const cancelled = (): boolean => (convStopSeq.get(name) ?? 0) !== gen;
+          const abortStart = (where: string): RcStatus => {
+            log(`会話の起動中止（${where}の間に停止要求あり）: ${name}`);
+            if (o.prompt !== undefined) opts.startup?.abort(name);
+            if (specCache?.ok) t.conversationRevoke?.(name);
+            return t.status(name);
+          };
           // MED-3: 起動の spec は 1 回だけ組んで、最新の id の探しと transcript の取り込みで使い回す（token を発行し直さない）
           let specCache: Awaited<ReturnType<NonNullable<typeof t.conversationLaunch>>> | undefined;
           if (!isConversation(name)) {
@@ -669,6 +691,7 @@ export function createSessionManager(opts: {
                 return { ...t.status(name), state: "error", lastError: `会話の起動を組めない: ${sp.error}` };
               }
               specCache = sp;
+              if (cancelled()) return abortStart("起動の組み立て");
             }
             r0.conversation = true;
             migrated = true;
@@ -680,7 +703,10 @@ export function createSessionManager(opts: {
           const wasSleeping = conv.budget.state(name) === "sleeping";
           // B12: 起動の指示は最初の発言で渡す（本文は log に出さない）。前の起動の指示は startWith の begin が片付け済み（古い supervisor の結末で新しい指示を落とさない）
           if (o.prompt !== undefined) firstPending.delete(name);
+          if (cancelled()) return abortStart("引き継ぎの準備");
           await stopConversation(name, "stop");
+          // 自分の stop で進んだ世代を取り直す（以降の await の間に来た外からの stop だけを見張る）
+          gen = convStopSeq.get(name) ?? 0;
           let resumeId = o.resume === true ? (o.conversationId ?? rec.conversationId) : undefined;
           // E1d HIGH-1: 前の center が残した端末の claude・codex（孤児）を、会話の道で起こす前に回収する（同じ会話 id の二重起動を避ける）
           if (migrated) {
@@ -690,12 +716,14 @@ export function createSessionManager(opts: {
               log(`孤児回収に失敗（引き継ぎは続行）: ${name} ${(e as Error).message}`);
             }
           }
+          if (cancelled()) return abortStart("孤児の回収");
           // E2-3g4b: 前の center が SIGKILL 等で残した会話の道の claude（lock に pid が残る）を、起こす前に止める（止めないと claim が locked で断られる）
           try {
             await conv.guard.reapStale(name);
           } catch (e) {
             log(`残った claude の回収に失敗（起動は続行）: ${name} ${(e as Error).message}`);
           }
+          if (cancelled()) return abortStart("残った claude の回収");
           // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
           const specOnce = async () => {
             if (specCache === undefined && t.conversationLaunch) specCache = await t.conversationLaunch(name).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
@@ -734,6 +762,7 @@ export function createSessionManager(opts: {
               log(`前の会話の取り込みに失敗（会話は新しく始まる）: ${name} ${(e as Error).message}`);
             }
           }
+          if (cancelled()) return abortStart("会話の取り込み");
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
           if (migrated) {
@@ -743,15 +772,16 @@ export function createSessionManager(opts: {
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: wasSleeping ? "wake" : "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }
           if (migrated && o.resume === true && !resumeId) log(`引き継ぐ会話の id が無い。新しい会話で起こす: ${name}`);
-          await startConversation(rec, resumeId, o.prompt, migrated, specCache);
+          await startConversation(rec, resumeId, o.prompt, migrated, specCache, gen);
           let failed = convFailure(name);
-          if (migrated && resumeId && failed !== undefined && /^起動失敗: initialize/.test(failed)) {
+          if (migrated && resumeId && failed !== undefined && convFailKind.get(name) === "initialize") {
             // E1: 引き継げなかった（resume が失敗）。新しい会話で起こし直す
             log(`会話の引き継ぎに失敗。新しい会話で起こす: ${name} ${failed}`);
             await stopConversation(name, "stop");
+            gen = convStopSeq.get(name) ?? 0;
             delete rec.conversationId;
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: "resession", at: Date.now(), sessionId: "" } } as NormalizedOutput);
-            await startConversation(rec, undefined, o.prompt, migrated);
+            await startConversation(rec, undefined, o.prompt, migrated, undefined, gen);
             failed = convFailure(name);
             migStats.fresh++;
           }
@@ -766,6 +796,8 @@ export function createSessionManager(opts: {
       if (k === "stop" || k === "remove") {
         return async (name: string): Promise<unknown> => {
           if (conv.sessions.has(name)) await stopConversation(name, "stop");
+          // E1i M2: supervisor が未だ無い（移行の途中）でも世代を進め、途中の start が claude を起こさないようにする
+          else convStopSeq.set(name, (convStopSeq.get(name) ?? 0) + 1);
           return k === "stop" ? t.stop(name) : t.remove(name);
         };
       }
@@ -878,7 +910,12 @@ export function createSessionManager(opts: {
       const pending = [...restorePending].filter((r) => !savedNow.has(r) && isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
       return [...[...saved.values()].filter(isClaude), ...pending, ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))];
     };
-    const othersItems = (): SavedSession[] => [...[...saved.values()].filter((r) => !isClaude(r)), ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))];
+    const othersItems = (): SavedSession[] => {
+      const savedNow = new Set(saved.values());
+      // E1i M1: restore の途中の保存で、まだ起こしていない agent-sessions.json の記録（codex 等）を落とさない（mainItems と同じ形）
+      const pending = [...restorePending].filter((r) => !savedNow.has(r) && !isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
+      return [...[...saved.values()].filter((r) => !isClaude(r)), ...pending, ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))];
+    };
     // E2-3g3: 書く直前にもう一度、設定 file の外からの変更を取り込む（取り込みと書き込みの間の窓を狭める）。書く側が関数を受ける store だけ
     const lazy = <T,>(st: { lazy?: boolean } | undefined, build: () => T[]): T[] | (() => T[]) =>
       st?.lazy === true && adopt
@@ -889,8 +926,8 @@ export function createSessionManager(opts: {
         : build();
     const others = [...saved.values()].filter((r) => !isClaude(r));
     const main = store.save(lazy(store, mainItems) as never);
-    if (opts.agentStore && (others.length > 0 || agentDirty)) {
-      agentDirty = others.length > 0;
+    if (opts.agentStore && (others.length > 0 || agentDirty || [...restorePending].some((r) => !isClaude(r)))) {
+      agentDirty = others.length > 0 || [...restorePending].some((r) => !isClaude(r));
       return main.then(() => opts.agentStore?.save(lazy(opts.agentStore, othersItems) as never));
     }
     return main;
@@ -1448,7 +1485,7 @@ export function createSessionManager(opts: {
       const rewake: string[] = [];
       // claude の記録（sessions.json）を先に起こす（0.1.81 と同じ順。codex の起動が遅くても claude を待たせない）
       const order = [...list.filter((s) => !holdForeign(s, true)), ...usable];
-      for (const s of list) if (order.includes(s)) restorePending.add(s);
+      for (const s of order) restorePending.add(s);
       for (const s of order) {
         restorePending.delete(s);
         try {
@@ -1875,6 +1912,8 @@ export function createSessionManager(opts: {
         stopping(name, true);
         try {
           await stopConversation(name, "remove");
+          // convStopSeq は消さない（途中の start が世代 0 で取っていると、消した 0 と一致して起きてしまう）
+          convFailKind.delete(name);
           await supervisor.remove(name);
         } catch (e) {
           stopping(name, false);

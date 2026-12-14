@@ -52,6 +52,8 @@ export interface MatchOptions {
   selfPid?: number;
   /** 自分の子の pid（除外する）。 */
   ownPids?: ReadonlySet<number>;
+  /** argv の照合（既定は claude の remote-control）。codex など他の agent の孤児の回収が差し替える。 */
+  matchCommand?: (command: string, project: string) => boolean;
 }
 
 const defaultIsOrphan = (p: ProcInfo): boolean => p.ppid === 1;
@@ -61,7 +63,7 @@ export function matchOrphan(proc: ProcInfo, project: string, opts: MatchOptions 
   if (proc.pid === (opts.selfPid ?? process.pid)) return false;
   if (opts.ownPids?.has(proc.pid)) return false;
   if (!(opts.isOrphan ?? defaultIsOrphan)(proc)) return false;
-  return matchesRc(proc.command, project);
+  return (opts.matchCommand ?? matchesRc)(proc.command, project);
 }
 
 export interface ReapDeps {
