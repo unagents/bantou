@@ -159,6 +159,8 @@ export interface SessionUpdateInput {
 
 export interface SessionManager {
   /** 会話の表示（conversationView）で起こした session の supervisor と、center の hub（無効・無ければ undefined）。 */
+  /** まだ終わっていない保存（会話の id の persist 等）を、上限 timeoutMs まで待つ（center の終わる道。待ち切れなければ戻る）。 */
+  flushPersists?(timeoutMs: number): Promise<void>;
   conversationOf?(name: string): { supervisor?: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget; askBroker?: AskBroker } | undefined;
   /** 印の在る claude の session（会話の session。起動の指示を最初の発言で渡す）か（B12）。 */
   isConversationSession?(name: string): boolean;
@@ -518,7 +520,7 @@ export function createSessionManager(opts: {
       const r = saved.get(rec.name);
       if (r && r.conversationId !== id) {
         r.conversationId = id;
-        void persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`));
+        trackPersist(persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`)));
       }
     };
     const s: ConversationSupervisor = codex
@@ -905,6 +907,12 @@ export function createSessionManager(opts: {
   const restorePending = new Set<SavedSession>();
   /** agent-sessions.json に使える agent の記録を書いた事があるか（全部消えた時も書き直す）。 */
   let agentDirty = false;
+  /** 待たずに投げた保存（会話の id）。center の終わりで flushPersists が待つ。 */
+  const pendingPersists = new Set<Promise<void>>();
+  const trackPersist = (p: Promise<void>): void => {
+    pendingPersists.add(p);
+    void p.finally(() => pendingPersists.delete(p));
+  };
   /** 記録を保存する。adopt = 先に設定 file の mcpServers / memory を写す（更新の保存では、更新の前に写してから false で呼ぶ）。 */
   const persist = (adopt = true): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
@@ -1453,6 +1461,23 @@ export function createSessionManager(opts: {
   };
 
   const manager: SessionManager = {
+    async flushPersists(timeoutMs) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<void>((r) => (timer = setTimeout(r, timeoutMs)));
+      try {
+        // 待つ間に増えた保存も待つ
+        while (pendingPersists.size > 0) {
+          let timedOut = true;
+          await Promise.race([Promise.allSettled([...pendingPersists]).then(() => void (timedOut = false)), limit]);
+          if (timedOut) {
+            log(`終わりの保存待ちが上限（${timeoutMs}ms）に達した`);
+            break;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     async restore() {
       let rawCommon: unknown = opts.centerStore ? await opts.centerStore.load() : undefined;
       const list = await store.load();

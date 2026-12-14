@@ -1940,3 +1940,21 @@ test("E2-3g3 persist: 保存の途中（書く直前）に外から sessions.jso
   const rec = (await readJson("sessions.json")).find((r: { name: string }) => r.name === "a");
   assert.deepEqual(rec.settings?.memory, MEM, "外から書かれた memory が消えない");
 });
+
+test("終わる道: flushPersists は、まだ終わっていない会話の id の保存を待つ。待つ間に増えた保存も待ち、遅い保存は上限で諦める", async () => {
+  const real = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
+  let delay = 0;
+  const store = { ...real, save: async (items: SavedSession[] | (() => SavedSession[])) => { await new Promise((r) => setTimeout(r, delay)); return real.save(items as never); } };
+  const { mgr } = setup({ store: store as never });
+  await mgr.restore();
+  delay = 300; // 保存を遅くする。会話の id の保存は create の戻りの後で走り、記録に入るまで 300ms かかる
+  await mgr.create({ name: "a" });
+  await new Promise((r) => setTimeout(r, 30)); // id が出て保存が始まった所
+  assert.equal((await readJson("sessions.json"))[0]?.conversationId, undefined, "待つ前は id が記録に無い（保存の途中）");
+  await mgr.flushPersists!(2000);
+  assert.ok((await readJson("sessions.json"))[0]?.conversationId, "flush の後には会話の id が記録に在る");
+  delay = 5000;
+  const t = Date.now();
+  await mgr.flushPersists!(100);
+  assert.ok(Date.now() - t < 1000, "待ち切れない時は上限で戻る");
+});

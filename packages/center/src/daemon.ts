@@ -70,6 +70,8 @@ import { createApprovalNotifier } from "./approval-notify.js";
 import { capSessionName } from "./session-name.js";
 import { launchWorkerArgsOf } from "./worker-args.js";
 
+/** 終わる時に、未保存の記録（会話の id 等）を待つ上限。 */
+const PERSIST_FLUSH_MS = 2000;
 /** 強制終了の猶予に足す余裕（stop は SIGTERM 待ち stopGraceMs の後、SIGKILL 待ちで最大 5 秒）。 */
 const HARD_EXIT_MARGIN_MS = 5_000;
 
@@ -452,6 +454,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     }, config.remoteControl.stopGraceMs + HARD_EXIT_MARGIN_MS);
     hard.unref();
     try {
+      // まだ終わっていない保存（会話の id 等）を待ってから止める（上限あり。SIGKILL は対象外）
+      await sessions.flushPersists?.(PERSIST_FLUSH_MS);
       // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
       remotes.close();
       // 身代わりが常に受ける session（codex 等）は除く（身代わりが受けた物は身代わりの側で預かる）
