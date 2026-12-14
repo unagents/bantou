@@ -67,8 +67,7 @@ function rig() {
   return { mgr, sup, out };
 }
 
-// TODO(E2-3g1): 会話の道では、組み立て（conversationLaunch の await）の間の stop が効かず、起きてしまい connected で残る（端末の道は stopSeq で防いでいた）。直しは sessions.ts の startConversation に stop の世代を持たせる事。
-test("組み立ての間に stop: 停止のまま残る（starting・connected に戻らない）", { todo: true }, async () => {
+test("組み立ての間に stop: 停止のまま残る（starting・connected に戻らない）", async () => {
   const r = rig();
   await r.mgr.restore();
   const a = r.mgr.create({ name: "pm1" });

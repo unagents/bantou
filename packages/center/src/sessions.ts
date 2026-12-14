@@ -409,14 +409,24 @@ export function createSessionManager(opts: {
       opts.events?.publish({ reason: "sleep", name });
       log(`session 起床失敗（関門・起動の失敗。眠ったままに戻した）: ${name}`);
     });
+  /** 会話の stop の世代（stopConversation で進む。起動の組み立ての await の後に替わっていたら起こさない） */
+  const convStopSeq = new Map<string, number>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
   const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
+    const stopSeq = convStopSeq.get(rec.name) ?? 0;
     const backToSleepOnFail = plainWakes.delete(rec.name);
     convError.delete(rec.name);
     // 今の TUI の起動と同じ中身（実行 file・model・MCP・--settings・指示・plugin・env・名前つきの agent）を supervisor から引く（B11b）
     const spec = supervisor.conversationLaunch ? await supervisor.conversationLaunch(rec.name) : undefined;
+    // 組み立ての await の間に stop・remove・sleep が来た（世代が替わった）なら起こさない（端末の道の stopSeq と同じ考え）
+    if ((convStopSeq.get(rec.name) ?? 0) !== stopSeq) {
+      log(`会話の起動中止（組み立ての間に停止要求あり）: ${rec.name}`);
+      if (spec?.ok) supervisor.conversationRevoke?.(rec.name);
+      if (firstText !== undefined) opts.startup?.abort(rec.name);
+      return;
+    }
     if (spec && !spec.ok) {
       // TUI の起動の失敗と同じ扱い（remote-control.ts の launch: state を error・lastError を「起動失敗: …」にし、記録は残し、create は成功で返す）
       log(`会話の起動を組めない: ${rec.name} ${spec.error}`);
@@ -563,6 +573,7 @@ export function createSessionManager(opts: {
   /** 会話の supervisor を止める（在れば）。remove なら buffer も捨て、sleep なら buffer を sleeping に。 */
   const stopConversation = async (name: string, mode: "stop" | "remove" | "sleep", error?: string): Promise<void> => {
     if (!conv) return;
+    convStopSeq.set(name, (convStopSeq.get(name) ?? 0) + 1);
     convError.delete(name);
     // B13: 起動の失敗で止める時は、原因を止める前に置く（止める間に走る起床の後始末が失敗と見分けられるように）
     if (error !== undefined) convError.set(name, error);
