@@ -2,6 +2,10 @@ import { mkdir, rename } from "node:fs/promises";
 import type { NamedLaunch, NamedResolve } from "./remote-control.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
+import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
+import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
+import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
+import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
 import { MODEL_PATTERN } from "@agent-hand/bantou-protocol";
 import { isLegacyEntry, migrateEntry, type LegacyCtx } from "./mcp-legacy.js";
@@ -141,6 +145,8 @@ export interface SessionUpdateInput {
 }
 
 export interface SessionManager {
+  /** 会話の表示（conversationView）で起こした session の supervisor と、center の hub（無効・無ければ undefined）。 */
+  conversationOf?(name: string): { supervisor: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget } | undefined;
   /** 保存済みの session を supervisor に載せて --continue で復帰させる（失敗時は素の起動へ fallback）。 */
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
@@ -310,9 +316,79 @@ export function createSessionManager(opts: {
   resessionPending?: (name: string) => boolean;
   /** 起動の確認の画面で止まっているか。真なら setModel は起こし直さない（R20 M-a）。 */
   startupPending?: (name: string) => boolean;
+  /**
+   * 会話の表示（config.conversationView が true の時だけ使う）。hub・budget・guard を渡せば使い、無ければ center に 1 つずつ作る。
+   * claudePath は省略時 config.remoteControl.claude ?? "claude"。prefixArgs・driverFactory は test 用。
+   */
+  conversation?: Partial<Pick<ConversationSupervisorOptions, "claudePath" | "prefixArgs" | "driverFactory" | "env">> & {
+    hub?: ConversationHub;
+    budget?: BufferBudget;
+    guard?: ProcessGuard;
+  };
 }): SessionManager {
   const { config, supervisor, store, log } = opts;
   const waitMs = opts.waitMs ?? 15_000;
+  /**
+   * 会話の表示（B11）。config.conversationView が true の時だけ作る。hub・buffer-budget・process-guard は center に 1 つずつ（この manager が center に 1 つ）。
+   * lock は session の置き場の dir（記録の path）の conversation.lock。conversations は session 名 → supervisor。
+   */
+  const conv = config.conversationView
+    ? (() => {
+        const budget = opts.conversation?.budget ?? createBufferBudget();
+        const hub = opts.conversation?.hub ?? createConversationHub({ budget });
+        const guard =
+          opts.conversation?.guard ??
+          createProcessGuard({
+            lockPath: (s) => {
+              const path = saved.get(s)?.path;
+              if (!path) throw new Error(`session の置き場が分からない: ${s}`);
+              return lockFileIn(path);
+            },
+            log: (m) => log(m),
+          });
+        return { budget, hub, guard, sessions: new Map<string, ConversationSupervisor>() };
+      })()
+    : undefined;
+  /** 新しい claude の session を supervisor で起こす（conversationView が true の時だけ呼ぶ）。 */
+  const startConversation = async (rec: SavedSession): Promise<void> => {
+    if (!conv) throw new Error("conversationView が無効");
+    const c = opts.conversation;
+    const s = createConversationSupervisor({
+      session: rec.name,
+      guard: conv.guard,
+      hub: conv.hub,
+      budget: conv.budget,
+      claudePath: c?.claudePath ?? config.remoteControl.claude ?? "claude",
+      cwd: rec.path,
+      env: { ...process.env, ...config.remoteControl.env, ...c?.env },
+      stream: { permissionMode: rec.permissionMode },
+      ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
+      ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
+      onSessionId: (id) => {
+        const r = saved.get(rec.name);
+        if (r && r.conversationId !== id) {
+          r.conversationId = id;
+          void persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`));
+        }
+      },
+      log: (m) => log(m),
+    });
+    conv.sessions.set(rec.name, s);
+    conv.budget.setState(rec.name, "running");
+    const r = await s.start();
+    if (!r.ok) log(`会話の supervisor を起こせない: ${rec.name} ${r.reason}${r.message ? ` ${r.message}` : ""}`);
+  };
+  /** 会話の supervisor を止める（在れば）。remove なら buffer も捨て、sleep なら buffer を sleeping に。 */
+  const stopConversation = async (name: string, mode: "stop" | "remove" | "sleep"): Promise<void> => {
+    if (!conv) return;
+    const s = conv.sessions.get(name);
+    if (s) {
+      await s.stop();
+      conv.sessions.delete(name);
+    }
+    if (mode === "remove") conv.budget.remove(name);
+    else if (conv.budget.state(name) !== undefined || s) conv.budget.setState(name, mode === "sleep" ? "sleeping" : "stopped");
+  };
   const stopping = (name: string, v: boolean): void => {
     try {
       opts.onStopping?.(name, v);
@@ -1059,6 +1135,12 @@ export function createSessionManager(opts: {
           log(`session 作成（起動しない）: ${name} (${path})`);
           return info(supervisor.status(name));
         }
+        if (conv && isDefaultAgent(agent)) {
+          // 会話の表示（B11）: claude の新しい session は TUI でなく stream の supervisor で起こす。codex は今のまま
+          await startConversation(rec);
+          log(`session 作成（会話の表示）: ${name} (${path})`);
+          return info(supervisor.status(name));
+        }
         const st = await supervisor.start(name);
         log(`session 作成: ${name} (${path})`);
         return info(await settle(name, st));
@@ -1353,6 +1435,7 @@ export function createSessionManager(opts: {
         }
         stopping(name, true);
         try {
+          await stopConversation(name, "remove");
           await supervisor.remove(name);
         } catch (e) {
           stopping(name, false);
@@ -1406,6 +1489,7 @@ export function createSessionManager(opts: {
         let st: RcStatus;
         const taken = await takeUnreadOf(name, name);
         try {
+          await stopConversation(name, "sleep");
           st = await supervisor.stop(name);
         } catch (e) {
           opts.undoTaken?.(name, taken);
@@ -1558,6 +1642,7 @@ export function createSessionManager(opts: {
     stop: async (name) => {
       stopping(name, true);
       try {
+        await stopConversation(name, "stop");
         return await supervisor.stop(name);
       } catch (e) {
         stopping(name, false);
@@ -1565,6 +1650,10 @@ export function createSessionManager(opts: {
       }
     },
     markStopping: (name, v) => stopping(name, v),
+    conversationOf: (name) => {
+      const sup = conv?.sessions.get(name);
+      return conv && sup ? { supervisor: sup, hub: conv.hub, budget: conv.budget } : undefined;
+    },
     restartFresh: (name, startup) =>
       serial(async () => {
         const rec = savedOrThrow(name);

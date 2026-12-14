@@ -1476,3 +1476,30 @@ test("setAgent: 保存に失敗したら記録を元に戻す（起動の登録�
   assert.equal(calls.length, n);
   assert.equal((await readSaved())[0].agentId, undefined);
 });
+
+test("create: conversationView が true なら claude の新しい session は会話の supervisor（偽の claude）で起き、TUI の start を呼ばない。delete で止めて buffer を捨てる", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr, calls } = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE] } });
+  await mgr.create({ name: "cv1" });
+  assert.deepEqual(calls, ["add:cv1:auto:wrapper"]);
+  const c = mgr.conversationOf?.("cv1");
+  assert.ok(c);
+  assert.equal(c.supervisor.state, "ready");
+  assert.equal(c.supervisor.sessionId, "s1");
+  assert.ok(existsSync(join(dir, "ws", "cv1", "conversation.lock")));
+  assert.equal(c.budget.state("cv1"), "running");
+  await mgr.delete("cv1");
+  assert.equal(mgr.conversationOf?.("cv1"), undefined);
+  assert.equal(c.supervisor.state, "stopped");
+  assert.equal(c.budget.peek("cv1"), undefined);
+  assert.equal(existsSync(join(dir, "ws", "cv1", "conversation.lock")), false);
+});
+
+test("config: conversationView の既定は false（create は今の TUI の道）", async () => {
+  assert.equal(config.conversationView, false);
+  const { mgr, calls } = setup();
+  await mgr.create({ name: "tv1" });
+  assert.deepEqual(calls, ["add:tv1:auto:wrapper", "start:tv1"]);
+  assert.equal(mgr.conversationOf?.("tv1"), undefined);
+});
