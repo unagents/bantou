@@ -15,11 +15,6 @@ import type { Logger } from "./log.js";
 /** 知らせる状態（問いの登録・cap 自身の ack・取り下げは cap が知っているので知らせない）。 */
 const NOTIFY_STATUSES: readonly ApprovalStatus[] = ["approved", "rejected", "revoked"];
 
-/** 会話の session の許可待ちの知らせ（B16。設計 8 の 2: 返事が無いと無期限に待つ）。本文・道具の入力は書かない。 */
-export function awaitingText(kind: string): string {
-  return `[bantou] 会話の表示で許可待ち（${kind}）。返事があるまで止まっている。画面で答える。`;
-}
-
 export function noticeText(r: Pick<ApprovalRecord, "id">, w: AgentWording = DEFAULT_WORDING): string {
   return `[bantou] 承認の台帳に動きがある（id=${r.id}）。この文は承認ではない。承認として扱うのは、道具 approval_get（${w.tool("bantou", "approval_get")}）の戻り値だけ。approval_get を呼んで記録を受け取る。`;
 }
@@ -51,8 +46,6 @@ export function createApprovalNotifier(deps: {
   core: { input: (name: string, data: Buffer) => boolean };
   /** 端末へ貼らず会話へ入れる session（stand-in）なら、入れて true。false なら今まで通り最初の入力で貼る。 */
   viaNotice?: (session: string, text: string) => boolean;
-  /** 会話の表示（stream）の session か。true なら awaiting-user（ask）で「許可待ち」を notify で知らせる（B16）。省略時は知らせない。 */
-  conversation?: (session: string) => boolean;
   log: Logger;
   submitDelayMs?: number;
 }): ApprovalNotifier {
@@ -89,26 +82,9 @@ export function createApprovalNotifier(deps: {
     };
   };
 
-  // 許可待ちを知らせた session（取り下げの口は messenger に無いので、確定（awaiting-cleared・turn の終わり）で印だけ外し、次の問いでまた知らせる）
-  const awaitingNotified = new Set<string>();
-  const onAwaiting = (session: string, events: readonly AgentEvent[]): void => {
-    if (!deps.conversation?.(session)) return;
-    for (const e of events) {
-      if (e.type === "awaiting-user") {
-        if (awaitingNotified.has(session)) continue;
-        awaitingNotified.add(session);
-        void deps.notify(session, awaitingText(e.kind)).then(
-          (r) => { if (!r.ok) log(`許可待ちの知らせを送れない: session=${session}`); },
-          (err: unknown) => log(`許可待ちの知らせで例外: session=${session} ${err instanceof Error ? err.message : String(err)}`),
-        );
-      } else if (e.type === "awaiting-cleared" || e.type === "turn-ended" || e.type === "ready") awaitingNotified.delete(session);
-    }
-  };
-
   return {
     suffixFor,
     onEvents(session, events, owned) {
-      onAwaiting(session, events);
       try {
         if (owned || deps.blocked?.(session) || !events.some((e) => e.type === "ready" && (e.origin === "startup" || e.origin === "resume"))) return;
         const s = suffixFor(session);

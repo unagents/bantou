@@ -1,4 +1,4 @@
-/** B16: 会話の session で hooks・statusLine・transcript から AgentEvent・使用量を二重に流さない。許可待ちの知らせ。 */
+/** B16: 会話の session で hooks・statusLine・transcript から AgentEvent・使用量を二重に流さない。許可待ちは一覧の作業状態で出す（messenger で知らせない）。 */
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import { createApprovalNotifier } from "../src/approval-notify.js";
 import { createApprovals } from "../src/approvals.js";
 import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
 import { routeHookEvents } from "../src/conversation/hook-routing.js";
+import { createSessionActivityTracker } from "../src/session-activity.js";
 import type { SessionInfo } from "../src/sessions.js";
 import { wireContextUsage } from "../src/usage-wiring.js";
 
@@ -74,25 +75,22 @@ test("B16: 会話の session は statusLine・transcript の usage を contextUs
   }
 });
 
-test("B16: 会話の session の ask で許可待ちを知らせる（確定までは 1 回。TUI の session には出さない）", async () => {
+test("B16: 会話の session の ask は messenger で知らせず、一覧の作業状態（問い待ち）に出る", async () => {
   const dir = await work();
   try {
     const a = await createApprovals(join(dir, "approvals.jsonl"), () => {});
     const sent: { s: string; t: string }[] = [];
-    const n = createApprovalNotifier({ approvals: a, notify: async (s, t) => (sent.push({ s, t }), { ok: true }), exists: () => true, core: { input: () => true }, conversation: (s) => s === "conv", log: () => {}, submitDelayMs: 1 });
+    const n = createApprovalNotifier({ approvals: a, notify: async (s, t) => (sent.push({ s, t }), { ok: true }), exists: () => true, core: { input: () => true }, log: () => {}, submitDelayMs: 1 });
+    const tracker = createSessionActivityTracker();
     const hub = createAgentEventHub();
-    hub.subscribe((name, evs) => n.onEvents(name, evs, false));
+    hub.subscribe((name, evs) => { tracker.applyEvents(name, evs, "t0"); n.onEvents(name, evs, false); });
     const bridge = createConversationAgentEvents({ publish: (evs) => hub.publish("conv", evs) });
     bridge.onEvent({ kind: "ask", at: 1, askId: "a1", type: "permission" } as never);
-    bridge.onEvent({ kind: "ask", at: 2, askId: "a2", type: "permission" } as never);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0]!.s, "conv");
-    assert.match(sent[0]!.t, /許可待ち/);
-    bridge.onEvent({ kind: "ask_resolved", at: 3, askId: "a1" } as never);
-    bridge.onEvent({ kind: "ask", at: 4, askId: "a3", type: "question" } as never);
-    assert.equal(sent.length, 2, "確定の後の次の問いでまた知らせる");
-    hub.publish("tui", [{ type: "awaiting-user", at: 5, kind: "permission" }]);
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, 0, "問いで止まっている session 自身へは知らせない");
+    assert.equal(tracker.get("conv", "t0", true).activity, "needs-input");
+    bridge.onEvent({ kind: "ask_resolved", at: 2, askId: "a1" } as never);
+    assert.notEqual(tracker.get("conv", "t0", true).activity, "needs-input");
+    assert.equal(sent.length, 0);
     n.close();
   } finally {
     await rm(dir, { recursive: true, force: true });
