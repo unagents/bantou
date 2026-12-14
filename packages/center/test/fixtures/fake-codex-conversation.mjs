@@ -2,7 +2,7 @@
 //   "hold" = turn を開けたまま（steer・interrupt を待つ）、"ask" = 許可の request を出し、答えの decision を文で返す、"die" = 落ちる、
 //   "turn-fail" = turn/start を error で断る（turn は始まらない）。
 import { createInterface } from "node:readline";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 if (process.argv[2] !== "app-server") process.exit(2);
@@ -47,6 +47,8 @@ rl.on("line", async (line) => {
   // FAKE_CODEX_REC があれば、thread/start・thread/resume を 1 行ずつ足す（通しの test が「前の会話の続きで起きた」を確かめる）
   if (process.env.FAKE_CODEX_REC && (m.method === "thread/start" || m.method === "thread/resume")) appendFileSync(process.env.FAKE_CODEX_REC, JSON.stringify({ method: m.method, threadId: m.params?.threadId ?? null, pid: process.pid, argv: process.argv.slice(2) }) + "\n");
   if (m.method === "thread/start") {
+    // FAKE_CODEX_START_HOLD=<file>: その file が在る間、thread/start の応答を返さない（会話の id が出る前の場面。無ければ待たない）
+    if (process.env.FAKE_CODEX_START_HOLD) while (existsSync(process.env.FAKE_CODEX_START_HOLD)) await new Promise((r) => setTimeout(r, 50));
     thread = "th-1";
     out({ id: m.id, result: { thread: { id: thread }, model: m.params.model ?? "gpt-x" } });
     return out({ method: "thread/started", params: { thread: { id: thread } } });

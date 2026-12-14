@@ -821,7 +821,10 @@ export function createSessionManager(opts: {
    * turn が始まった印 = 記録の turn・端末の作業中・起動の指示を渡した・利用者の入力。どれも無ければ会話が無いので待たない。待っても来なければ、そのまま進む（直近の会話に戻る）。
    */
   const awaitConversationId = async (name: string, agent: string | undefined): Promise<string | undefined> => {
-    const known = supervisor.status(name).conversationId;
+    // 会話の道の codex: thread/start の応答（id）が出るまで会話が無い。応答を待ってから進める（noteConversation は serial の後ろなので、supervisor の sessionId を直接見る）
+    const convSup = (): ConversationSupervisor | undefined => (isConversation(name) ? conv?.sessions.get(name) : undefined);
+    const convId = (): string | undefined => convSup()?.sessionId || undefined;
+    const known = supervisor.status(name).conversationId || convId();
     if (agentAvailability(agentOf(agent)).capabilities?.conversationId !== "agent-assigned") return known;
     // 利用者が Enter を送った後、その発言が記録に出る（turn が始まる）までは止めに掛からない（上限 idWaitMs）。id が分かっていても待つ
     const pending = (): boolean => {
@@ -829,16 +832,18 @@ export function createSessionManager(opts: {
       return at > 0 && Date.now() - at < idWaitMs;
     };
     const needsId = (): boolean => {
+      const cs = convSup();
+      if (cs) return cs.state === "starting";
       const probe = supervisor.noticeProbe?.(name);
       return probe?.firstTurnStarted === true || probe?.turnBegun === true;
     };
     const end = Date.now() + idWaitMs;
     while (Date.now() < end) {
-      const id = supervisor.status(name).conversationId;
+      const id = supervisor.status(name).conversationId || convId();
       if (!pending() && (id || !needsId())) return id || undefined;
       await new Promise((r) => setTimeout(r, 50));
     }
-    const id = supervisor.status(name).conversationId;
+    const id = supervisor.status(name).conversationId || convId();
     if (!id && needsId()) log(`会話の id が分からないまま進む（${idWaitMs} ms 待った）: ${name}`);
     return id || undefined;
   };

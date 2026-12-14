@@ -209,7 +209,7 @@ const codexTurnsText = (): string => (existsSync(codexTurns) ? readFileSync(code
 const claudeUserText = (): string => (existsSync(claudeUserOut) ? readFileSync(claudeUserOut, "utf8") : "");
 const claudeLaunches = () => readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; pid: number });
 /** 1 行ずつ足された thread/start・thread/resume の記録。codexLaunch は最後の 1 件を、argv（resume なら ["resume", id]、無ければ []）と pid の形で返す */
-const codexLaunches = () => readFileSync(codexRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { method: string; threadId: string | null; pid: number });
+const codexLaunches = () => (existsSync(codexRec) ? readFileSync(codexRec, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { method: string; threadId: string | null; pid: number });
 const codexLaunch = () => {
   const r = codexLaunches().at(-1);
   return { argv: r?.method === "thread/resume" ? ["resume", r.threadId ?? ""] : [], pid: r?.pid ?? 0 };
@@ -229,9 +229,9 @@ const idle = (r: Row | undefined): boolean => r?.state === "connected" && r.slee
 const sleepOf = (c: Running, name: string) => gql(c, "mutation($n:String!){sleepSession(name:$n){accepted sleeping pending}}", { n: name });
 const argText = (argv: string[]): string => argv.join("\u0000");
 
-  async function startWithMemory(port: number): Promise<Running> {
+  async function startWithMemory(port: number, extraEnv: Record<string, string> = {}): Promise<Running> {
   writeFileSync(join(stateDir, "center-settings.json"), JSON.stringify({ memory: { type: "http", url: memory.url, headers: { Authorization: `Bearer ${memToken}` } } }));
-  return start(port);
+  return start(port, extraEnv);
 }
 
 /** claude / codex を眠らせる。引継ぎが外部記憶に入り、眠り、process が残らない。 */
