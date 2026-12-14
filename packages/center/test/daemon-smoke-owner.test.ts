@@ -4,7 +4,7 @@
  * answerAsk で答えると進む／断ると起きない（入力は 0 byte）。
  */
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
@@ -30,6 +30,9 @@ for (const decision of ["allow", "deny"] as const) {
     try {
       await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: name, p: projDir(name), a: "claude" });
       await until("起きて接続", 30_000, async () => (await rowOf(c, name))?.state === "connected");
+      // 会話の id は connected より後に記録へ入る。入る前に止めると、再起動は --resume でなく新しい会話で起きて ask が出ない
+      const savedFile = join(S.stateDir, "sessions.json");
+      await until("会話の id が記録に入る", 30_000, async () => existsSync(savedFile) && (JSON.parse(readFileSync(savedFile, "utf8")) as { name: string; conversationId?: string }[]).some((r) => r.name === name && r.conversationId === "s1"));
       c.child.kill("SIGTERM");
       await c.exit;
       plant(projDir(name), "s1");
