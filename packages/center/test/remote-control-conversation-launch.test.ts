@@ -5,6 +5,9 @@ import { createCore } from "../src/core.js";
 import { claudeStreamOptsFromArgs } from "../src/agents/claude/launch.js";
 import { createRemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionTokens } from "../src/session-auth.js";
+import { CLAUDE_PARENT_SESSION_ENV_NAMES } from "../src/agents/claude/parent-env.js";
+import { buildSessionMcp } from "../src/mcp-session.js";
+import type { ConnectionsData } from "../src/mcp-connections.js";
 
 // B11b: conversationLaunch は本物の adapter（claude の buildLaunch）を通し、TUI と同じ起動の中身を返す（起動はしない）
 test("conversationLaunch: 名前つきの agent の実行 file・CLAUDE_CONFIG_DIR・model・mcp-config が入り、stream に渡す形に statusLine と --remote-control が入らない", async () => {
@@ -45,4 +48,53 @@ test("conversationLaunch: 名前つきの agent の実行 file・CLAUDE_CONFIG_D
   sup.add({ ...project, name: "cv2", path: "/nonexistent/ws/cv2" }, { wrapper: true, namedResolve: () => ({ error: "agent が無い" }) });
   const bad = await sup.conversationLaunch("cv2");
   assert.deepEqual(bad, { ok: false, error: "agent が無い" });
+});
+
+// 端末の golden（env・--mcp-config・--settings）を消した代わりに、会話の道の起動でも要る性質をここで確かめる
+test("conversationLaunch: 親 session の env と古い token は渡さず、鍵の実値は引数に出ず、memory・利用者の MCP が --mcp-config に入り、--settings に statusLine が無い", async () => {
+  const SECRETS = ["FAKE-MEM-BEARER", "FAKE-ENV-SECRET", "FAKE-API-SECRET"];
+  const saved: Record<string, string | undefined> = {};
+  const inject: Record<string, string> = { PASSTHRU_PLAIN: "plain", TMUX: "/tmp/tmux-0/default,1,0", AGENT_MESSENGER_NAME: "inherited-name", BANTOU_SESSION_TOKEN: "stale-inherited-token", BANTOU_MEMORY_TOKEN: "FAKE-API-SECRET" };
+  for (const n of CLAUDE_PARENT_SESSION_ENV_NAMES) inject[n] = "parent";
+  for (const [k, v] of Object.entries(inject)) {
+    saved[k] = process.env[k];
+    process.env[k] = v;
+  }
+  try {
+    const cfg = parseConfig({ remoteControl: { claude: "fake-claude" }, logDir: "/nonexistent/logs" }, "/nonexistent/c.json");
+    const conns: ConnectionsData = { version: 1, common: { std: { type: "stdio", command: "echo", args: ["x"], env: { SECRET_ENV: "FAKE-ENV-SECRET" } } }, sessions: {} };
+    const memory = { type: "http", url: "https://memory.example/mcp", headers: { Authorization: "Bearer FAKE-MEM-BEARER" } };
+    const sup = createRemoteControlSupervisor({
+      config: cfg,
+      log: () => {},
+      spawnImpl: () => {
+        throw new Error("起こさない");
+      },
+      memoryOf: () => memory,
+      mcpOf: (name: string) => buildSessionMcp(conns, { get: () => undefined } as never, name, { port: 7911 }),
+      wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => "http://127.0.0.1:4567/mcp/session", statusLineSelf: ["/fake/bantou-center"] },
+    });
+    sup.add({ name: "cv3", path: "/nonexistent/ws/cv3", spawn: "same-dir", permissionMode: "plan", autostart: false }, { wrapper: true });
+    const r = await sup.conversationLaunch!("cv3");
+    assert.ok(r.ok, r.ok ? "" : r.error);
+    assert.equal(r.env.PASSTHRU_PLAIN, "plain");
+    for (const n of CLAUDE_PARENT_SESSION_ENV_NAMES) assert.equal(n in r.env, false, n);
+    assert.equal("TMUX" in r.env, false);
+    assert.notEqual(r.env.BANTOU_SESSION_TOKEN, "stale-inherited-token");
+    assert.ok((r.env.BANTOU_SESSION_TOKEN ?? "").length > 0);
+    const argv = r.args.join("\0");
+    for (const s of SECRETS) assert.ok(!argv.includes(s), s);
+    assert.ok(!argv.includes(r.env.BANTOU_SESSION_TOKEN ?? "\0"));
+    const s = claudeStreamOptsFromArgs(r.args);
+    const servers = Object.keys((JSON.parse(s.mcpConfig!) as { mcpServers: Record<string, unknown> }).mcpServers);
+    assert.ok(servers.includes("bantou"), servers.join(","));
+    assert.ok(servers.length >= 3, servers.join(","));
+    assert.equal(s.permissionMode, "plan");
+    if (s.settings) assert.equal("statusLine" in (JSON.parse(s.settings) as Record<string, unknown>), false);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });
