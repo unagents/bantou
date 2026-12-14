@@ -13,6 +13,10 @@ const busy = ref(false);
 const copied = ref<string | null>(null);
 const now = ref(Date.now());
 let open = true;
+/** Polls failing in a row (M2): 3 or more shows "center に繋がらない". */
+const pollFailures = ref(0);
+/** The attempt came back null (expired, or the center restarted): polling stops and only "やり直す" is offered. */
+const lost = ref(false);
 let timer: ReturnType<typeof setTimeout> | null = null;
 let clock: ReturnType<typeof setInterval> | null = null;
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
@@ -29,9 +33,17 @@ async function poll() {
   try {
     const next = await agentLoginAttemptGet(a.attemptId);
     if (!open) return;
-    set(next ?? { ...a, state: "TIMEOUT", reason: a.reason ?? "ログインの試みが見つからない" });
+    pollFailures.value = 0;
+    if (!next) {
+      lost.value = true;
+      attempt.value = null; // drop the URL and code; polling stops
+      return;
+    }
+    set(next);
   } catch {
     // keep polling; the error itself may hold the URL, so it is not shown or logged
+    if (!open) return;
+    pollFailures.value++;
   }
   schedule();
 }
@@ -45,6 +57,8 @@ async function start() {
   busy.value = true;
   error.value = null;
   code.value = "";
+  lost.value = false;
+  pollFailures.value = 0;
   try {
     const cur = attempt.value;
     if (cur && !loginFinished(cur.state)) await agentLoginCancel(cur.attemptId).catch(() => null);
@@ -58,7 +72,7 @@ async function start() {
 }
 async function submit() {
   const a = attempt.value;
-  if (!a || !code.value.trim()) return;
+  if (!a || busy.value || !code.value.trim()) return;
   busy.value = true;
   error.value = null;
   try {
@@ -119,6 +133,10 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   open = false;
+  // M1: an attempt that is still starting, or waiting for a claude code, is cancelled so the center's process does not stay until it expires.
+  // codex's WAITING_DEVICE (the user may be entering the code in the browser) and VERIFYING (checking after the code was sent) are left to finish.
+  const a = attempt.value;
+  if (a && (a.state === "STARTING" || a.state === "WAITING_CODE")) void agentLoginCancel(a.attemptId).catch(() => null);
   if (timer) clearTimeout(timer);
   if (clock) clearInterval(clock);
   document.removeEventListener("visibilitychange", onVisibility);
@@ -137,6 +155,8 @@ const finished = computed(() => !!state.value && loginFinished(state.value));
       <span v-if="attempt && !finished" class="text-cork-muted ml-auto text-xs" data-testid="agent-login-remaining">残り {{ remainingText(attempt.expiresAt, now) }}</span>
     </div>
     <p v-if="!attempt && busy" class="text-cork-muted text-xs">ログインを始めている…</p>
+    <p v-if="lost && !attempt && !busy" class="text-cork-danger-text text-xs" data-testid="agent-login-lost">ログインの状態が分からなくなった。やり直す</p>
+    <p v-if="attempt && !finished && pollFailures >= 3" class="text-cork-danger-text text-xs" data-testid="agent-login-unreachable">center に繋がらない（再試行している）</p>
     <p v-if="attempt" class="text-xs break-words whitespace-pre-wrap" :class="finished && state !== 'SUCCEEDED' ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="agent-login-state">
       {{ loginStateText(attempt) }}
     </p>
@@ -149,14 +169,14 @@ const finished = computed(() => !!state.value && loginFinished(state.value));
       </div>
       <p class="text-xs">2. 表示されたコードを貼る</p>
       <form class="flex min-w-0 gap-2" @submit.prevent="submit">
-        <UInput v-model="code" class="min-w-0 flex-1 font-mono" placeholder="コード" autocomplete="off" data-testid="agent-login-code" />
-        <UButton type="submit" size="sm" label="送信" :loading="busy" :disabled="!code.trim()" data-testid="agent-login-submit" />
+        <UInput v-model="code" class="min-w-0 flex-1 font-mono" placeholder="コード" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-testid="agent-login-code" />
+        <UButton type="submit" size="sm" label="送信" :loading="busy" :disabled="busy || !code.trim()" data-testid="agent-login-submit" />
       </form>
     </template>
 
     <form v-if="state === 'WAITING_CODE' && !attempt?.loginUrl" class="flex min-w-0 gap-2" @submit.prevent="submit">
-      <UInput v-model="code" class="min-w-0 flex-1 font-mono" placeholder="コード" autocomplete="off" data-testid="agent-login-code" />
-      <UButton type="submit" size="sm" label="送信" :loading="busy" :disabled="!code.trim()" data-testid="agent-login-submit" />
+      <UInput v-model="code" class="min-w-0 flex-1 font-mono" placeholder="コード" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-testid="agent-login-code" />
+      <UButton type="submit" size="sm" label="送信" :loading="busy" :disabled="busy || !code.trim()" data-testid="agent-login-submit" />
     </form>
 
     <template v-if="state === 'WAITING_DEVICE'">
@@ -173,8 +193,8 @@ const finished = computed(() => !!state.value && loginFinished(state.value));
     <p v-if="error" class="text-cork-danger-text text-xs break-words whitespace-pre-wrap" data-testid="agent-login-error">{{ error }}</p>
     <div class="flex flex-wrap justify-end gap-2">
       <UButton v-if="!finished && attempt" size="sm" variant="ghost" color="neutral" label="やめる" :disabled="busy" data-testid="agent-login-cancel" @click="cancel" />
-      <UButton v-if="(finished && state !== 'SUCCEEDED') || (!attempt && error) || (state === 'WAITING_CODE' && !attempt?.loginUrl)" size="sm" label="やり直す" :loading="busy" data-testid="agent-login-retry" @click="start" />
-      <UButton v-if="finished || (!attempt && error)" size="sm" variant="ghost" color="neutral" label="閉じる" data-testid="agent-login-close" @click="emit('close')" />
+      <UButton v-if="(finished && state !== 'SUCCEEDED') || (!attempt && error) || (lost && !attempt) || (state === 'WAITING_CODE' && !attempt?.loginUrl)" size="sm" label="やり直す" :loading="busy" data-testid="agent-login-retry" @click="start" />
+      <UButton v-if="finished || (!attempt && error) || (lost && !attempt)" size="sm" variant="ghost" color="neutral" label="閉じる" data-testid="agent-login-close" @click="emit('close')" />
     </div>
   </div>
 </template>

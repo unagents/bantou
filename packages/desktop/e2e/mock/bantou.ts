@@ -240,6 +240,8 @@ export class MockBantou {
   agentLogin: Record<string, unknown> | null = null;
   /** W65: the center's refusal of the next start (e.g. the 10 s interval). */
   agentLoginRefuse: string | null = null;
+  /** W72: true = every `AgentLoginAttempt` poll fails (the center is unreachable). */
+  agentLoginPollFail = false;
   /** W41: each named-agent mutation and its variables. */
   namedAgentOps: { op: string; vars: Record<string, unknown> }[] = [];
   /** W41: the `agentId` of each createSession (undefined: not sent). */
@@ -623,6 +625,7 @@ export class MockBantou {
       this.agentLogin = { attemptId: `t${this.namedAgentOps.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };
       return { startAgentLogin: structuredClone(this.agentLogin) };
     }
+    if (op === "AgentLoginAttempt" && this.agentLoginPollFail) fail("center に繋がらない");
     if (op === "AgentLoginAttempt") return { agentLoginAttempt: this.agentLogin && this.agentLogin.attemptId === v.attemptId ? structuredClone(this.agentLogin) : null };
     if (op === "SubmitAgentLoginCode" || op === "CancelAgentLogin") {
       const at = this.agentLogin;
