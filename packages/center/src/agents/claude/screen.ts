@@ -3,6 +3,7 @@
  * 接続の判定、遠隔の URL、認証、信頼・参照フォルダの確認の画面、自動の同意。文言は claude のもの。
  */
 import { SETUP_SCREENS, type SetupScreen } from "./setup-screens.js";
+import { findAuthUrl } from "./auth-url.js";
 import type { AgentEvent, ScreenReader } from "../types.js";
 
 const SESSION_URL = /https:\/\/claude\.ai\/code\/session_[A-Za-z0-9_-]+/;
@@ -49,16 +50,13 @@ export const CONNECTED_DROPS = 2;
 /** 認証 URL の照合に残す直近の text（文字数）。URL は 500 文字前後で、TUI の折返しで複数チャンクに分かれる。 */
 export const LOGIN_URL_TAIL = 2048;
 
-// URL に使われる文字。TUI は端末幅で折り返す（単独の改行を挟む）ので、照合前に単独の改行を除く
-const LOGIN_URL_CHARS = "A-Za-z0-9%&=_.+\\-?:/";
-const LOGIN_URL_RE = new RegExp(`https://claude\\.com/cai/oauth/authorize\\?[${LOGIN_URL_CHARS}]+(?=[^${LOGIN_URL_CHARS}])`);
 
 /**
  * text から `/login` の認証 URL を拾う。折返しの単独改行は除き、URL の直後に URL 以外の文字（空行等）が続くものだけ
  * （チャンクの末尾で切れた途中の URL は採らない）。
  */
 export function findLoginUrl(text: string): string | undefined {
-  return LOGIN_URL_RE.exec(text.replace(/(?<!\n)\n(?!\n)/g, ""))?.[0];
+  return findAuthUrl(text);
 }
 
 export type AuthEvent =

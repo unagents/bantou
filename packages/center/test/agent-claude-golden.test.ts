@@ -489,7 +489,15 @@ test("golden 6: 画面の読み取り（接続の判定・遠隔 URL・login の
   for (const t of [`Session: ${S}\nEnvironment: https://claude.ai/x?environment=env_ABC123&y=1`, "no urls", `${S}`]) add(`extractUrls(${JSON.stringify(t)})`, extractUrls(t));
   for (const t of ["Connected", "Connected to x", "Disconnected", "xConnected"]) add(`detectConnected(${JSON.stringify(t)})`, detectConnected(t));
   const wrapped = `${LOGIN.slice(0, 60)}\n${LOGIN.slice(60)}\n\n`;
-  for (const t of [`${LOGIN}\n\n`, wrapped, `${LOGIN}`, "https://claude.com/cai/oauth/authorize?code=tr"]) add(`findLoginUrl(${JSON.stringify(t)})`, findLoginUrl(t) ?? null);
+  for (const t of [
+    `${LOGIN}\n\n`,
+    wrapped,
+    `${LOGIN}`,
+    "https://claude.com/cai/oauth/authorize?code=tr",
+    // claude 2.1.346 の短い形（visit: の行の後、code 待ちの前）
+    "If the browser didn't open, visit:\n\nhttps://claude.ai/oauth/authorize?FAKE_VALUE_FAKE_VALUE_FAKE_VALUE_FAKE_VALUE\n\nPaste code here if prompted > ",
+    "https://evil.example/oauth/authorize?x=1\n\n",
+  ]) add(`findLoginUrl(${JSON.stringify(t)})`, findLoginUrl(t) ?? null);
   for (const t of ["Please run /login", "Couldn't save your login. If your Mac's keychain is locked", "Login successful", "Invalid code", "Could't ave yo login.IfyourMac'skeyhainislocked", "Pleaserun/login", "Login successful Please run /login", "unrelated text"]) add(`detectAuthEvent(${JSON.stringify(t)})`, detectAuthEvent(t) ?? null);
   for (const [h, nd, d] of [["abcdefgh", "cdef", 0], ["abcdefgh", "cxef", 1], ["abcdefgh", "cxef", 0], ["abc", "a b c", 0], ["abc", "", 2]] as [string, string, number][]) add(`fuzzyIndexOf(${JSON.stringify(h)}, ${JSON.stringify(nd)}, ${d})`, fuzzyIndexOf(h, nd, d));
   add("constants", { TRUST_PROMPT_TEXT, TRUST_PROMPT_DROPS, CONSENT_PROMPT, AUTH_TAIL });

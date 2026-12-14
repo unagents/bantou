@@ -72,6 +72,12 @@ findLoginUrl("https://claude.com/cai/oauth/authorize?code=true&client_id=FAKE-ID
 findLoginUrl("https://claude.com/cai/oauth/authorize?code=tr")
   => null
 
+findLoginUrl("If the browser didn't open, visit:\n\nhttps://claude.ai/oauth/authorize?FAKE_VALUE_FAKE_VALUE_FAKE_VALUE_FAKE_VALUE\n\nPaste code here if prompted > ")
+  => "https://claude.ai/oauth/authorize?FAKE_VALUE_FAKE_VALUE_FAKE_VALUE_FAKE_VALUE"
+
+findLoginUrl("https://evil.example/oauth/authorize?x=1\n\n")
+  => null
+
 detectAuthEvent("Please run /login")
   => {
       "kind": "login_required"
