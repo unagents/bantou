@@ -26,7 +26,7 @@ export interface GraphqlServices {
   sessions: SessionManager;
   listSessionChanges: (session: string) => Promise<SessionChangeWithStatus[]>;
   /** session を眠らせる入口（引継ぎを書かせてから眠らせる。MCP の session_sleep と同じ resession.requestSleep。sessions.sleep は直接呼ばない）。 */
-  resession: Pick<Resessioner, "requestSleep">;
+  resession: Pick<Resessioner, "requestSleep"> & Partial<Pick<Resessioner, "switchRefusal">>;
   remotes: RemoteManager;
   login: LoginFlow;
   /** pty 出力の queue と入力・サイズ変更の受け口（terminal 系）。 */

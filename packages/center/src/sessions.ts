@@ -196,6 +196,12 @@ export interface SessionManager {
   list(): SessionInfo[];
   /** この名前つきの agent を使う session の名前（sessions.json・agent-sessions.json の両方の記録から）。 */
   sessionsUsingAgent(agentId: string): string[];
+  /**
+   * session の agent を入れ替える（docs/design/named-agents.md 6 章。setSessionAgent）。serial の中で行う。
+   * refusal = 動いている session を止めてよいかの判定（resession.switchRefusal。理由 = 断る）。断る時は何も変えずに投げる。
+   * restarted = 動いていた session を止めて resume で起こし直したか。
+   */
+  setAgent(name: string, agentId: string, o: { acknowledgeNewConversation?: boolean; refusal: (name: string) => string | null }): Promise<{ info: SessionInfo; restarted: boolean; changed: boolean }>;
 }
 
 /**
@@ -1565,6 +1571,104 @@ export function createSessionManager(opts: {
         rec.conversationId = conversationId;
         await persist(false);
       }),
+    setAgent: (name, agentId, o) =>
+      serial(async () => {
+        const rec = savedOrThrow(name);
+        const na = opts.namedAgentInfo?.(agentId) ?? null;
+        if (!na) throw new Error(`agent「${agentId}」が無い`);
+        const curId = rec.agentId ?? agentOf(rec.agent);
+        const cur = (): SessionInfo => {
+          const st = supervisor.list().find((p) => p.project === name);
+          return st ? info(st) : foreignInfo(rec);
+        };
+        if (curId === agentId) return { info: cur(), restarted: false, changed: false };
+        const fromKind = agentOf(rec.agent);
+        const toKind = na.kind;
+        const avail = agentAvailability(agentOf(toKind));
+        if (!avail.available) throw new Error(avail.reason ?? `この center では使えない agent の種類: ${toKind}`);
+        const kindChange = toKind !== fromKind;
+        if (rec.waking === true) throw new Error("起こしている途中なので入れ替えられない（起き終わってから）");
+        const state = supervisor.status(name).state;
+        const running = rec.sleeping !== true && state !== "stopped" && state !== "error";
+        if (kindChange && o.acknowledgeNewConversation !== true) throw new Error(`${fromKind} から ${toKind} に替えると会話は新しく始まる。確認が要る（acknowledgeNewConversation）`);
+        if (running) {
+          if (kindChange) throw new Error("動いている session の種類は替えられない。先にスリープさせてから替える");
+          const why = o.refusal(name);
+          if (why) throw new Error(why);
+        }
+        const prev: SavedSession = { ...rec };
+        const next: SavedSession = { ...rec };
+        if (na.isDefault) delete next.agentId;
+        else next.agentId = agentId;
+        if (kindChange) {
+          if (isDefaultAgent(toKind)) delete next.agent;
+          else next.agent = toKind;
+          delete next.conversationId;
+          if (next.agentConfig) {
+            const cfg = { ...next.agentConfig };
+            delete cfg.model;
+            if (Object.keys(cfg).length) next.agentConfig = cfg;
+            else delete next.agentConfig;
+          }
+        }
+        // 動いている session は今の会話の id を控えて resume する（会話は続く）
+        const liveConversationId = running ? await awaitConversationId(name, rec.agent) : undefined;
+        if (liveConversationId) next.conversationId = liveConversationId;
+        replaceSaved(name, next);
+        try {
+          await persist();
+        } catch (e) {
+          replaceSaved(name, prev);
+          throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+        }
+        const label = `${opts.namedAgentInfo?.(curId)?.name ?? curId} -> ${na.name}`;
+        if (!running) {
+          // 眠っている・止まっている session は記録と起動の登録だけ替える（起こさない）。引継ぎの参照・未読は記録・身代わりに残る
+          await supervisor.remove(name).catch((e) => log(`入れ替えの登録外しに失敗（続行）: ${name} ${(e as Error).message}`));
+          supervisor.add(toProject(next), addOpts(next));
+          // 身代わりは種類に従う（眠っていれば置き直し、止まっている session は外す。codex の常駐の身代わりは updated の知らせで置かれる）
+          if (kindChange) await notifySleep(name, rec.sleeping === true);
+          opts.events?.publish({ reason: "updated", name });
+          log(`session の agent を入れ替えた（起こさない）: ${name} ${label}`);
+          return { info: cur(), restarted: false, changed: true };
+        }
+        // 動いている session: 止めて、新しい実行 file・置き場で元の会話を resume する
+        stopping(name, true);
+        const taken = await takeUnreadOf(name, name);
+        try {
+          await supervisor.remove(name);
+        } catch (e) {
+          opts.undoTaken?.(name, taken);
+          stopping(name, false);
+          replaceSaved(name, prev);
+          await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+          throw new Error(`session を止められない（入れ替えない）: ${(e as Error).message}`);
+        }
+        void opts.deliverKept?.(name, taken);
+        // 止めた claude の登録が broker から消えてから起こす（上限つき。restartFresh と同じ）。待つ間に古い登録が受けた物も引き取る
+        const late: unknown[] = [];
+        await waitPeerGone(name, { to: name, taken: late });
+        if (late.length > 0) void opts.deliverKept?.(name, late);
+        supervisor.add(toProject(next), addOpts(next));
+        let st: RcStatus;
+        try {
+          st = await supervisor.start(name, resumeOpts(next));
+        } catch (e) {
+          log(`入れ替えた agent で起動できない。元の agent で起こし直す: ${name} ${(e as Error).message}`);
+          replaceSaved(name, prev);
+          await persist().catch((pe) => log(`入れ替えの取り消しを保存できない: ${name} ${(pe as Error).message}`));
+          await supervisor.remove(name).catch(() => {});
+          supervisor.add(toProject(prev), addOpts(prev));
+          await supervisor.start(name, resumeOpts(prev, liveConversationId ?? prev.conversationId)).catch((re) => log(`元の agent での起動も失敗: ${name} ${(re as Error).message}`));
+          stopping(name, false);
+          throw new Error(`入れ替えた agent で起動できない（元に戻した）: ${(e as Error).message}`);
+        }
+        stopping(name, false);
+        opts.events?.publish({ reason: "updated", name });
+        log(`session の agent を入れ替えた（resume で起こし直した）: ${name} ${label}`);
+        return { info: info(await settle(name, st)), restarted: true, changed: true };
+      }),
+
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => r.agentId === agentId).map((r) => r.name))],
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };

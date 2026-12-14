@@ -10,6 +10,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     """ 保存前の実行 file の検査（版・理由）。 """
     checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
     createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String): Session!
+    """ session の agent を入れ替える（名前つきの agent の id。同じ種類は動いていれば resume で起こし直す。種類が替わる時は acknowledgeNewConversation: true が要り、眠っている・止まっている session だけ） """
+    setSessionAgent(name: String!, agentId: String!, acknowledgeNewConversation: Boolean): Session!
     updateSession(name: String!, newName: String, path: String, move: Boolean): Session!
     """ session をスリープさせる（MCP の session_sleep と同じ入口。起動しないリセッション）。その session の agent に引継ぎを書かせ、turn が終わった後に止める。受理して即返す: { accepted: true, sleeping: false, pending: true }（眠るのは引継ぎが渡って turn が終わった後。眠った事は sessionsChanged の reason sleep と Session.sleeping で分かる）。作業中・利用者の入力待ち・未完了の remote の指示・未返答の worker_reply がある時・動いていない session は、眠らせず理由つきの error（OPERATION_FAILED）で断る。すでに眠っていれば何もしない（sleeping: true・pending: false）。裏の作業が在るか分からない session（数を数えられない agent）は断るが、acknowledgeUnknownBackground: true（利用者が画面で承知した印。省略可。省略は false と同じ）の時だけ眠らせる。 """
     sleepSession(name: String!, acknowledgeUnknownBackground: Boolean): SleepSessionResult!

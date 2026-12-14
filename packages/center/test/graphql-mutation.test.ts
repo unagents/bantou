@@ -546,3 +546,29 @@ test("createSession: agent は任意。渡した時だけ sessions.create に届
     await t.close();
   }
 });
+
+test("setSessionAgent: sessions.setAgent へ name・agentId・確認の印と resession.switchRefusal を渡し、Session を返す。断る理由は error で返る", async () => {
+  const seen: unknown[][] = [];
+  const t = await boot({
+    resession: { requestSleep: async () => ({}), switchRefusal: (n: string) => (n === "busy" ? "作業中は入れ替えられない" : null) },
+    sessions: {
+      list: () => [],
+      setAgent: async (name: string, agentId: string, o: { acknowledgeNewConversation?: boolean; refusal: (n: string) => string | null }) => {
+        seen.push([name, agentId, o.acknowledgeNewConversation, o.refusal(name)]);
+        if (o.refusal(name)) throw new Error(o.refusal(name)!);
+        return { info: info(name, { agent: "claude", agentId, agentName: "work-claude", model: null, capabilities: null }), restarted: true, changed: true };
+      },
+    },
+  });
+  try {
+    const r = await t.call(`mutation{ a: setSessionAgent(name:"a", agentId:"a-work"){ name agentId agentName } }`);
+    assert.equal(r.errors, undefined);
+    assert.deepEqual(r.data!.a, { name: "a", agentId: "a-work", agentName: "work-claude" });
+    await t.call(`mutation{ setSessionAgent(name:"a", agentId:"a-cx", acknowledgeNewConversation: true){ name } }`);
+    const bad = await t.call(`mutation{ setSessionAgent(name:"busy", agentId:"a-work"){ name } }`);
+    assert.match(bad.errors?.[0]?.message ?? "", /作業中は入れ替えられない/);
+    assert.deepEqual(seen, [["a", "a-work", undefined, null], ["a", "a-cx", true, null], ["busy", "a-work", undefined, "作業中は入れ替えられない"]]);
+  } finally {
+    await t.close();
+  }
+});

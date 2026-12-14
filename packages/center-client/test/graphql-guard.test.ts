@@ -73,6 +73,7 @@ test("refusal: the named-agent operations pass from the web (same as the desktop
     'updateNamedAgent(id: "a-1", name: "w2") { id }',
     'deleteNamedAgent(id: "a-1")',
     'checkAgentExecutable(kind: "claude", path: "/opt/c/claude") { ok }',
+    'setSessionAgent(name: "a", agentId: "a-1", acknowledgeNewConversation: true) { name agentId }',
   ]) {
     assert.equal(graphqlRefusal(body(`mutation { ${f} }`)), undefined, f);
   }

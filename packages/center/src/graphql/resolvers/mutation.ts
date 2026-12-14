@@ -102,6 +102,15 @@ export const mutationResolvers: Record<string, Resolver> = {
       return services.sessions.create({ name, ...(path !== undefined ? { path } : {}), ...(settings !== undefined ? { settings } : {}), ...(agent !== undefined ? { agent } : {}), ...(agentId !== undefined ? { agentId } : {}) });
     }),
 
+  // session の agent を入れ替える（docs/design/named-agents.md 6 章）。動いている session は resession と同じ安全確認を通す
+  setSessionAgent: (_p, args, { services }) =>
+    run(async () => {
+      const { name, agentId, acknowledgeNewConversation } = parse({ name: sessionName, agentId: z.string().min(1).max(64), acknowledgeNewConversation: z.boolean().optional() }, dropNull(args));
+      const refusal = (n: string): string | null => (services.resession.switchRefusal ? services.resession.switchRefusal(n) : "この center では動いている session の安全確認ができない");
+      const r = await services.sessions.setAgent(name, agentId, { ...(acknowledgeNewConversation !== undefined ? { acknowledgeNewConversation } : {}), refusal });
+      return r.info;
+    }),
+
   // session ごとの model を保存する（W32。null で既定）。restart: true かつ動いている session は、起こし直して新しい model で続ける（会話は resume）。眠っている session は起こさない
   setSessionModel: (_p, args, { services }) =>
     run(async () => {

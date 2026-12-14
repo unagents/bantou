@@ -1955,3 +1955,21 @@ for (const how of ["resession", "message"] as const)
       await b.close();
     }
   });
+
+test("switchRefusal（agent の入れ替え）: 作業中・needs-input・inputLocked・startupStalled・remote・動いていない・未定義・申告の途中は理由を返し、印も変えない。待機中は null", async () => {
+  const idle = { activity: "idle", background: { subagents: 0, tasks: 0 } } as Partial<SessionInfo>;
+  assert.equal(unit({ info: idle }).res.switchRefusal("pm1"), null);
+  assert.match(unit({ info: { ...idle, activity: "working" } }).res.switchRefusal("pm1") ?? "", /作業中は入れ替えられない/);
+  assert.match(unit({ info: { ...idle, background: { subagents: 1, tasks: 0 } } }).res.switchRefusal("pm1") ?? "", /作業中/);
+  assert.match(unit({ info: { ...idle, activity: "needs-input" } }).res.switchRefusal("pm1") ?? "", /needs-input/);
+  assert.ok(unit({ info: { ...idle, inputLocked: true } }).res.switchRefusal("pm1"));
+  assert.ok(unit({ info: { ...idle, startupStalled: true } }).res.switchRefusal("pm1"));
+  assert.match(unit({ info: { ...idle, remote: { running: 1, waitingReply: 0 } } }).res.switchRefusal("pm1") ?? "", /remote/);
+  assert.match(unit({ info: { ...idle, state: "stopped" } as Partial<SessionInfo> }).res.switchRefusal("pm1") ?? "", /動いていない/);
+  assert.match(unit({ info: null }).res.switchRefusal("pm1") ?? "", /未定義の session/);
+  const u = unit({ info: idle });
+  await u.res.request("pm1", HANDOFF);
+  assert.equal(u.res.pending("pm1"), true);
+  assert.match(u.res.switchRefusal("pm1") ?? "", /リセッション・スリープの途中/);
+  assert.equal(u.res.pending("pm1"), true);
+});
