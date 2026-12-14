@@ -882,6 +882,13 @@ test("wrapper 起動: pty の text から認証状態を拾い、変わった時
   await sleep(30);
   assert.deepEqual(changes, [["pm1", "login_required", null, null]]);
 
+  // login を始めていない時に端末に流れた認証の形の URL は loginUrl に載せない
+  w.text(`If the browser didn't open, visit:\n\nhttps://claude.ai/oauth/authorize?${"b".repeat(43)}\n\nPaste code here if prompted > `);
+  await sleep(30);
+  assert.equal(sup.status("pm1").loginUrl, null);
+  // /login を始める（resetLogin）。URL 等は空のままなので通知は増えない
+  sup.resetLogin("pm1");
+
   // /login の URL（折返し・複数チャンク）
   w.text(`Browser didn't open? Use the url below to sign in (c to copy)\n${LOGIN_URL.slice(0, 200)}\n`);
   w.text(`${LOGIN_URL.slice(200)}\n\n\nPaste code here if prompted >\n`);

@@ -148,7 +148,7 @@ test("login を求める画面（login の URL が出る画面）の間は conne
     extra: (sup) => {
       const st = sup.status("pm1");
       assert.equal(st.auth, "login_required", "login が要る事は拾っている");
-      assert.equal(st.loginUrl, LOGIN_URL, "login の URL は拾っている");
+      assert.equal(st.loginUrl, null, "bantou が /login を始めていないので login の URL は loginUrl に載せない");
       assert.equal(st.sessionUrl ?? null, null, "login の URL を session の URL と取り違えない");
     },
   });

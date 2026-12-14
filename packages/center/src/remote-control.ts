@@ -117,6 +117,8 @@ export type SpawnImpl = (
 /** wrapper が pty を閉じて待つ猶予（5 秒）+ SIGTERM の猶予（3 秒）。close-pty の時、center の SIGKILL はこの後に送る。 */
 export const WRAPPER_CLOSE_FALLBACK_MS = 8000;
 const SWEEP_GRACE_MS = 2000;
+/** login の流れ（resetLogin から）の上限。これを過ぎると端末に流れた認証 URL を loginUrl に載せない。 */
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
 /** 子へ signal を送る。既定は process group ごと（孫まで止める）。 */
 export type KillImpl = (child: ChildLike, signal: NodeJS.Signals) => void;
@@ -175,6 +177,8 @@ export interface RemoteControlSupervisor {
   resetLogin(project: string): void;
   /** resetLogin の後に `/login` が code の入力を待つ文を出したか（URL を拾えない時の目印）。 */
   loginCodePrompted?(project: string): boolean;
+  /** login の流れを終える（時間切れ・取り消し）。以後、端末に流れた認証 URL を loginUrl に載せない。 */
+  endLogin?(project: string): void;
   shutdown(): Promise<void>;
   /**
    * 準備完了を知らせる（部品の event `ready` など、画面の読み取り以外の元）。starting の時だけ state を connected にする。遠隔の URL は要らない。
@@ -225,6 +229,8 @@ const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 interface Entry {
   /** resetLogin の後に code 待ちの文が出た。 */
   loginCodePrompt?: boolean;
+  /** login の流れの最中（resetLogin から成功・失敗・終わりまで）の期限（epoch ms）。この間だけ認証 URL を loginUrl に載せる。 */
+  loginUntil?: number;
   project: ProjectConfig;
   status: RcStatus;
   child: ChildLike | null;
@@ -994,13 +1000,16 @@ export function createRemoteControlSupervisor(opts: {
             break;
           }
           case "login-error":
+            e.loginUntil = undefined;
             if (setAuth(e, { loginError: ev.message })) log(`remote-control 認証: project=${name} invalid_code`);
             break;
           case "login-ok":
+            e.loginUntil = undefined;
             if (setAuth(e, { auth: "ok", loginUrl: null, loginError: null })) log(`remote-control 認証: project=${name} success`);
             break;
           case "login-url":
-            setAuth(e, { loginUrl: ev.url });
+            // login の流れの最中だけ載せる（login を始めていない session の端末に流れた URL は採らない）
+            if (e.loginUntil !== undefined && Date.now() < e.loginUntil) setAuth(e, { loginUrl: ev.url });
             break;
           case "login-code-prompt":
             e.loginCodePrompt = true;
@@ -1532,7 +1541,11 @@ export function createRemoteControlSupervisor(opts: {
     resetLogin: (name) => {
       const e = get(name);
       e.loginCodePrompt = false;
+      e.loginUntil = Date.now() + LOGIN_WINDOW_MS;
       setAuth(e, { loginUrl: null, loginError: null });
+    },
+    endLogin: (name) => {
+      get(name).loginUntil = undefined;
     },
     loginCodePrompted: (name) => get(name).loginCodePrompt === true,
     shutdown: async () => {

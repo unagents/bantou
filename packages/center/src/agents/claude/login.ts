@@ -98,6 +98,7 @@ export function createClaudeLoginFlow(opts: {
         log(`session 再ログイン: ${name} 認証 URL を拾えず code 待ち（端末の URL を使う）`);
         return { name, loginUrl: null };
       }
+      supervisor.endLogin?.(name);
       throw new Error(`認証 URL が出ない（${t.urlTimeoutMs}ms）: ${name}`);
     },
 
@@ -116,6 +117,7 @@ export function createClaudeLoginFlow(opts: {
       };
       const done = await waitFor(settled, t.codeTimeoutMs);
       const st = supervisor.status(name);
+      if (!done) supervisor.endLogin?.(name);
       if (!done) throw new Error(`ログインの結果が出ない（${t.codeTimeoutMs}ms）: ${name}`);
       const ok = st.loginError === null && st.auth === "ok";
       log(`session 再ログイン結果: ${name} ok=${ok} auth=${st.auth}${st.loginError ? ` error=${st.loginError}` : ""}`);

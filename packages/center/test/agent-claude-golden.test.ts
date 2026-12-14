@@ -540,6 +540,8 @@ test("golden 6: 画面の読み取り（接続の判定・遠隔 URL・login の
       await step("trust screen", "❯ 1. Yes, I trust this folder\n  2. No, exit");
       await step("session url", `Remote Control ${S}\n`);
       await step("login required", "Please run /login");
+      // bantou が /login を始めた（resetLogin）後だけ、認証 URL を loginUrl に載せる（URL も失敗理由も空なので trace は変わらない）
+      sup.resetLogin("pm1");
       await step("login url", `${LOGIN}\n\n`);
       await step("invalid code", "Invalid code");
       await step("save failed", "Couldn't save your login");
