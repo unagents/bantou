@@ -44,7 +44,8 @@ export function sessionAgentTests(phone: boolean) {
     await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
     await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
     await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
-    f = await open(page, stack, phone, { state: "stopped", sleeping: true });
+    // stopped, not asleep: opening (selecting) a sleeping session wakes it (useSessionBoard), which makes it running again.
+    f = await open(page, stack, phone, { state: "stopped" });
     await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-confirm")).toBeVisible();
