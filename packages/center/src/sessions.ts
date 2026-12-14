@@ -229,6 +229,8 @@ export interface SessionManager {
   /** 部品が会話の id を知らせた（conversation event）。記録に残し、center の再起動で同じ会話の続きを指せるようにする。新しい会話の起動で古い id は捨てる。 */
   noteConversation(name: string, conversationId: string): Promise<void>;
   list(): SessionInfo[];
+  /** 会話の道を含む起動の入口（rc_start・autostart）。会話の session は会話の supervisor を起こし、状態は SessionInfo で返す。 */
+  start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
   /** この名前つきの agent を使う session の名前（sessions.json・agent-sessions.json の両方の記録から）。 */
   sessionsUsingAgent(agentId: string): string[];
   /**
@@ -2236,6 +2238,7 @@ export function createSessionManager(opts: {
       }),
 
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => r.agentId === agentId).map((r) => r.name))],
+    start: async (name, o = {}) => info(await supervisor.start(name, o.resume ? { resume: true } : {})),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
   return manager;

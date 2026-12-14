@@ -315,7 +315,7 @@ export function registerTools(
   server.registerTool(
     "rc_list",
     { title: "remote-control 一覧", description: "全 project の claude remote-control の状態を返す" },
-    () => guard(() => json(supervisor.list())),
+    () => guard(() => json(sessions.list())),
   );
   server.registerTool(
     "rc_start",
@@ -329,7 +329,7 @@ export function registerTools(
         // スリープ中の session は、起動の前にスリープを解く（身代わり peer を外し、元の会話で起こす）
         if (sessions.list().some((s) => s.name === project && s.sleeping)) return json(await sessions.wake(project));
         sessions.markStopping(project, false);
-        return json(await supervisor.start(project, resume ? { resume: true } : {}));
+        return json(await sessions.start(project, resume ? { resume: true } : {}));
       }),
   );
   server.registerTool(
@@ -348,7 +348,7 @@ export function registerTools(
       description: "project の claude remote-control の状態（state / URL / 再起動回数など）を返す",
       inputSchema: { project: projectName },
     },
-    ({ project }) => guard(() => json(supervisor.status(project))),
+    ({ project }) => guard(() => json(sessions.list().find((s) => s.name === project) ?? supervisor.status(project))),
   );
 }
 

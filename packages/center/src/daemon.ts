@@ -591,7 +591,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     .then(() => sleepGate.restoreStored());
   for (const p of config.projects) {
     if (!p.autostart) continue;
-    supervisor.start(p.name).catch((e: unknown) => {
+    sessions.start(p.name).catch((e: unknown) => {
       log(`autostart 失敗: project=${p.name} ${e instanceof Error ? e.message : String(e)}`);
     });
   }

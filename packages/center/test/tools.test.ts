@@ -50,7 +50,7 @@ async function connect(link: Partial<ServerLink> = {}, mgrs: { sessions?: Partia
     close: async () => {},
     ...link,
   };
-  const sessions = { create: async (i: unknown) => ({ called: "create", i }), getSettings: (n: string) => ({ called: "get", n, settings: {} }), updateSettings: async (n: string, p: unknown) => ({ called: "update", n, p, settings: {} }), delete: async (n: string) => ({ name: n, deleted: true }), list: () => [], stop: async (n: string) => supervisor.stop(n), markStopping: () => {}, ...mgrs.sessions } as unknown as SessionManager;
+  const sessions = { create: async (i: unknown) => ({ called: "create", i }), getSettings: (n: string) => ({ called: "get", n, settings: {} }), updateSettings: async (n: string, p: unknown) => ({ called: "update", n, p, settings: {} }), delete: async (n: string) => ({ name: n, deleted: true }), list: () => [], start: async (n: string) => supervisor.start(n), stop: async (n: string) => supervisor.stop(n), markStopping: () => {}, ...mgrs.sessions } as unknown as SessionManager;
   const remotes = {
     send: async (i: unknown) => (calls.push({ remoteSend: i }), { remote_id: "pm1-cap", server: (i as { server: string }).server, model: (i as { model?: string }).model ?? "sonnet", sent: true }),
     reply: async (i: unknown) => (calls.push({ reply: i }), { server: "srv-a", session_id: "s-1", order: "answer", sent: true }),
@@ -189,10 +189,10 @@ test("session 向けの tool は remote_send / remote_create（別名）/ remote
 });
 
 test("rc_list は RcStatus[] を JSON で返す", async () => {
-  const { client, close } = await connect();
+  const { client, close } = await connect({}, { sessions: { list: () => [{ name: "a" }, { name: "b" }] as never } });
   const r = await client.callTool({ name: "rc_list", arguments: {} });
   assert.notEqual(r.isError, true);
-  assert.deepEqual((JSON.parse(text(r)) as RcStatus[]).map((s) => s.project), ["a", "b"]);
+  assert.deepEqual((JSON.parse(text(r)) as { name: string }[]).map((s) => s.name), ["a", "b"]);
   await close();
 });
 
@@ -592,7 +592,7 @@ test("rc_start: resume: true は supervisor.start に resume を渡し、無け�
     shutdown: async () => {},
   } as unknown as RemoteControlSupervisor;
   const server = createCenterServer({
-    config: parseConfig({}, "/x/c.json"), supervisor, link: {} as ServerLink, sessions: { list: () => [], markStopping: () => {} } as unknown as SessionManager, remotes: {} as RemoteManager,
+    config: parseConfig({}, "/x/c.json"), supervisor, link: {} as ServerLink, sessions: { list: () => [], markStopping: () => {}, start: async (p: string, o?: { resume?: boolean }) => (seen.push([p, o]), rc(p)) } as unknown as SessionManager, remotes: {} as RemoteManager,
   });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const c = new Client({ name: "t", version: "0" });
@@ -663,7 +663,7 @@ test("rc_start: スリープ中の session は supervisor.start ではなく wak
   const woken: string[] = [];
   const started: string[] = [];
   const supervisor = { start: async (p: string) => (started.push(p), rc(p)), list: () => [] } as unknown as RemoteControlSupervisor;
-  const sessions = { markStopping: () => {}, list: () => [{ name: "zzz", sleeping: true }, { name: "awake", sleeping: false }], wake: async (n: string) => (woken.push(n), { name: n, sleeping: false }) } as unknown as SessionManager;
+  const sessions = { markStopping: () => {}, start: async (p: string) => (started.push(p), rc(p)), list: () => [{ name: "zzz", sleeping: true }, { name: "awake", sleeping: false }], wake: async (n: string) => (woken.push(n), { name: n, sleeping: false }) } as unknown as SessionManager;
   const server = createCenterServer({ config: parseConfig({}, "/x/c.json"), supervisor, link: {} as ServerLink, sessions, remotes: {} as RemoteManager });
   const [ct, st] = InMemoryTransport.createLinkedPair();
   const c = new Client({ name: "t", version: "0" });
@@ -672,5 +672,19 @@ test("rc_start: スリープ中の session は supervisor.start ではなく wak
   await c.callTool({ name: "rc_start", arguments: { project: "awake" } });
   assert.deepEqual(woken, ["zzz"]);
   assert.deepEqual(started, ["awake"]);
+  await c.close();
+});
+
+test("E1e rc_list・rc_status・rc_start は sessions 経由（会話の session の状態を返し、端末の supervisor を直に使わない）", async () => {
+  const supervisor = { start: async () => { throw new Error("supervisor 直は使わない"); }, status: () => ({ project: "c1", state: "stopped" }), list: () => [{ project: "c1", state: "stopped" }] } as unknown as RemoteControlSupervisor;
+  const sessions = { markStopping: () => {}, list: () => [{ name: "c1", state: "connected", sleeping: false }], start: async (p: string) => ({ name: p, state: "starting" }) } as unknown as SessionManager;
+  const server = createCenterServer({ config: parseConfig({}, "/x/c.json"), supervisor, link: {} as ServerLink, sessions, remotes: {} as RemoteManager });
+  const [ct, st] = InMemoryTransport.createLinkedPair();
+  const c = new Client({ name: "t", version: "0" });
+  await Promise.all([server.connect(st), c.connect(ct)]);
+  const text = async (name: string, args: Record<string, unknown> = {}) => JSON.parse(((await c.callTool({ name, arguments: args })).content as { text: string }[])[0]!.text);
+  assert.equal((await text("rc_list"))[0].state, "connected");
+  assert.equal((await text("rc_status", { project: "c1" })).state, "connected");
+  assert.equal((await text("rc_start", { project: "c1" })).state, "starting");
   await c.close();
 });
