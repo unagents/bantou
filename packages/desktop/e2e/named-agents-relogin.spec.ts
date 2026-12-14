@@ -69,3 +69,11 @@ test("an older center: a named agent's session keeps LoginDialog", async ({ page
   await expect(page.getByTestId("login-dialog")).toBeVisible();
   await expect(page.getByTestId("agent-relogin-dialog")).toHaveCount(0);
 });
+
+test("the side row's key mark shows for a named agent's session as for the default agent's", async ({ page }) => {
+  await setup(page);
+  for (const name of ["careery", "stroke-board", "agent-messenger"]) {
+    const row = page.locator(`[data-testid="side-row"][data-name="${name}"]`);
+    await expect(row.getByTestId("side-auth"), name).toHaveAttribute("data-auth", "login_required");
+  }
+});
