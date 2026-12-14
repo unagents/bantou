@@ -100,6 +100,16 @@ export function questionReply(questions: readonly AskQuestionItem[], picked: rea
   return { decision: "answer", answers };
 }
 
+/** 答えを送った後、ask_resolved が届くまで釦を押せなくしておくか（ok で届いた時だけ。断られた・在らない時は押し直せる）。 */
+export function awaitsResolvedAfter(result: string): boolean {
+  return result === "ok";
+}
+
+/** 釦を押せない状態（送っている・ok で ask_resolved 待ち・確定済み）。 */
+export function askBusyOf(o: { sending: boolean; awaiting: boolean; done: boolean }): boolean {
+  return o.sending || o.awaiting || o.done;
+}
+
 // ---- 確定の表示 ----
 
 /** 誰が（desktop / web / claude / center、他は label か kind）。 */

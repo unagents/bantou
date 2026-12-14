@@ -153,3 +153,14 @@ test("api: pendingAsks の data を ask の形に広げる（fromGql と同じ�
   const e = fromGql({ kind: "ask", seq: 3, at: 3, sessionId: "s", data: { askId: "k", type: "plan", toolName: "ExitPlanMode", input: { plan: "# p" } } });
   assert.equal(e.kind === "ask" && askKindOf(e), "plan");
 });
+
+test("R36 low7 ok で送れた後は ask_resolved が届くまで釦を押せない。断られた・在らない時は押し直せる", async () => {
+  const { askBusyOf, awaitsResolvedAfter } = await import("../composables/conversationAsk");
+  assert.equal(awaitsResolvedAfter("ok"), true);
+  assert.equal(awaitsResolvedAfter("invalid"), false);
+  assert.equal(awaitsResolvedAfter("unknown"), false);
+  assert.equal(askBusyOf({ sending: false, awaiting: true, done: false }), true);
+  assert.equal(askBusyOf({ sending: true, awaiting: false, done: false }), true);
+  assert.equal(askBusyOf({ sending: false, awaiting: false, done: true }), true);
+  assert.equal(askBusyOf({ sending: false, awaiting: false, done: false }), false);
+});
