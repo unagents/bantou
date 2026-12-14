@@ -43,6 +43,9 @@ import { createEventHub } from "./events.js";
 import { createSessionTokens } from "./session-auth.js";
 import { createGraphqlHandler } from "./graphql/server.js";
 import { coalesceBySession, listSessionChangesWithStatus } from "./session-changes.js";
+import { readRequestArtifact } from "./request-artifact.js";
+import { deleteRequest } from "./request-delete.js";
+import { readRequestDetail } from "./request-detail.js";
 import { wireContextUsage } from "./usage-wiring.js";
 import { createSessionActivityTracker, publishLastMessage } from "./session-activity.js";
 import { createAgentEventHub } from "./agents/events-hub.js";
@@ -480,6 +483,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),
+          // 依頼の詳細・成果物・削除（開くたびに OpenSpec MCP を読む。答えを残さず、同時の要求の分け合いもしない）
+          readSessionRequest: (session, id) => readRequestDetail(session, id, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() }),
+          readSessionRequestArtifact: (session, id, name, capability) => readRequestArtifact(session, id, name, capability, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() }),
+          deleteSessionRequest: (session, id) => deleteRequest(session, id, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() }),
         },
         log,
         launcherKey ? { launcherKey } : {},

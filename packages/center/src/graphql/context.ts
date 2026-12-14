@@ -7,6 +7,9 @@ import type { EventHub } from "../events.js";
 import type { LoginFlow } from "../login.js";
 import type { Logger } from "../log.js";
 import type { SessionChangeWithStatus } from "../session-changes.js";
+import type { RequestArtifactContent } from "../request-artifact.js";
+import type { DeletedRequest } from "../request-delete.js";
+import type { RequestDetail } from "../request-detail.js";
 import type { Resessioner } from "../resession.js";
 import type { RemoteControlSupervisor } from "../remote-control.js";
 import type { RemoteManager } from "../remotes.js";
@@ -39,6 +42,12 @@ export interface GraphqlServices {
   /** center の更新（常駐の center-app の control socket への中継。docs/design/center-update-button.md）。 */
   centerUpdate: CenterUpdate;
   log: Logger;
+  /** 依頼 1 件の詳細（開くたびに OpenSpec MCP を読む。答えを残さない）。 */
+  readSessionRequest: (session: string, id: string) => Promise<RequestDetail>;
+  /** 成果物の中身（開くたびに読む。残さない）。 */
+  readSessionRequestArtifact: (session: string, id: string, name: string, capability?: string) => Promise<RequestArtifactContent>;
+  /** 依頼の削除（直前に list を読み直して判断する。送った後の失敗は送り直さない）。 */
+  deleteSessionRequest: (session: string, id: string) => Promise<DeletedRequest>;
 }
 
 /** resolver の第 3 引数。リクエストごとに作る。認証は http.ts が済ませてから渡す。 */

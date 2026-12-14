@@ -399,3 +399,159 @@ test("query sessions: agent と capabilities が返る。使えないエージ�
     await h.close();
   }
 });
+
+// ---- 依頼の詳細・成果物（sessionRequest・sessionRequestArtifact）----
+
+const DETAIL = {
+  id: "r1",
+  title: "依頼 1",
+  lane: "todo",
+  project: "",
+  kind: "",
+  protocol: "",
+  tags: [] as string[],
+  change: "c1",
+  updatedAt: Date.UTC(2026, 11, 1, 3, 4, 5),
+  body: "# 本文\n",
+  steps: [],
+  history: [],
+  artifacts: [
+    { name: "proposal", capability: null, status: "done", present: true, approval: { approved: true, approvedAt: "2026-12-01" } },
+    { name: "specs", capability: "alpha", status: "done", present: true, approval: { approved: false } },
+  ],
+  missingSources: [{ service: "bantou", kind: "not_found", item: "history", reason: "no_source", artifact: null, detail: "履歴を取り出せる元がありません" }],
+  deletable: true,
+};
+
+const DETAIL_QUERY = `query D($session: String!, $id: String!) { sessionRequest(session: $session, id: $id) {
+  id title lane project kind protocol tags change updatedAt body steps { id } history { source at summary }
+  artifacts { name capability status present approval { approved approvedAt } }
+  missingSources { item artifact service kind reason detail } deletable } }`;
+
+test("query sessionRequest: passes the session and the id, returns the detail with the time as an ISO string, null for what cannot be read", async () => {
+  const asked: unknown[][] = [];
+  const { h, q } = await boot({
+    readSessionRequest: async (...a: unknown[]) => {
+      asked.push(a);
+      return { ...DETAIL };
+    },
+  });
+  try {
+    const r = await q(DETAIL_QUERY, {}, { session: "Work_1-x", id: "r1" });
+    assert.equal(r.errors, undefined);
+    assert.deepEqual(asked, [["Work_1-x", "r1"]]);
+    const d = r.data?.sessionRequest as Json;
+    assert.equal(d.updatedAt, "2026-12-01T03:04:05.000Z");
+    assert.deepEqual(d.artifacts, DETAIL.artifacts.map((a) => ({ ...a, approval: { approved: a.approval.approved, approvedAt: (a.approval as { approvedAt?: string }).approvedAt ?? null } })));
+    assert.deepEqual(d.steps, []);
+    assert.deepEqual(d.history, []);
+    assert.equal(d.deletable, true);
+    assert.deepEqual(d.missingSources, [{ item: "history", artifact: null, service: "bantou", kind: "not_found", reason: "no_source", detail: "履歴を取り出せる元がありません" }]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessionRequest: an unreadable detail comes back as nulls (artifacts null, updatedAt null)", async () => {
+  const { h, q } = await boot({
+    readSessionRequest: async () => ({ ...DETAIL, title: null, lane: null, project: null, kind: null, protocol: null, tags: null, change: null, updatedAt: null, body: null, artifacts: null, deletable: false }),
+  });
+  try {
+    const r = await q(DETAIL_QUERY, {}, { session: "s", id: "r1" });
+    assert.equal(r.errors, undefined);
+    const d = r.data?.sessionRequest as Json;
+    assert.deepEqual([d.title, d.lane, d.project, d.kind, d.protocol, d.tags, d.change, d.updatedAt, d.body, d.artifacts, d.deletable], [null, null, null, null, null, null, null, null, null, null, false]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessionRequest: a failure carries extensions.code, reason and missing; a bad session name never reaches the service", async () => {
+  const { RequestError } = await import("../src/request-openspec.js");
+  let calls = 0;
+  const { h, q } = await boot({
+    readSessionRequest: async (_session: string, id: string) => {
+      calls++;
+      if (id === "gone") throw new RequestError("NOT_FOUND", "依頼 gone が OpenSpec MCP に無い");
+      throw new RequestError("EXTERNAL_UNAVAILABLE", "OpenSpec MCP に show が無い", { reason: "unsupported_by_openspec_mcp", missing: ["show"] });
+    },
+  });
+  try {
+    const gone = await q(DETAIL_QUERY, {}, { session: "s", id: "gone" });
+    assert.equal(gone.data, null);
+    assert.deepEqual(gone.errors?.[0]?.extensions, { code: "NOT_FOUND" });
+    const unsupported = await q(DETAIL_QUERY, {}, { session: "s", id: "r1" });
+    assert.deepEqual(unsupported.errors?.[0]?.extensions, { code: "EXTERNAL_UNAVAILABLE", reason: "unsupported_by_openspec_mcp", missing: ["show"] });
+    const bad = await q(DETAIL_QUERY, {}, { session: "a b", id: "r1" });
+    assert.match(bad.errors?.[0]?.message ?? "", /英数字と _ - のみ/);
+    assert.equal(calls, 2);
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessionRequest: needs a key like sessionChanges (401 without one) and any kind of key may ask", async () => {
+  const { h, url } = await boot({ readSessionRequest: async () => ({ ...DETAIL }) });
+  try {
+    const none = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: DETAIL_QUERY, variables: { session: "s", id: "r1" } }) });
+    assert.equal(none.status, 401);
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessionRequestArtifact: passes the name and the capability (null = none) and returns the content", async () => {
+  const asked: unknown[][] = [];
+  const { h, q } = await boot({
+    readSessionRequestArtifact: async (...a: unknown[]) => {
+      asked.push(a);
+      return { name: a[2], capability: a[3] ?? null, content: "# 中身\n" };
+    },
+  });
+  try {
+    const query = "query A($session: String!, $id: String!, $name: String!, $capability: String) { sessionRequestArtifact(session: $session, id: $id, name: $name, capability: $capability) { name capability content } }";
+    const specs = await q(query, {}, { session: "s", id: "r1", name: "specs", capability: "alpha" });
+    assert.deepEqual(specs, { data: { sessionRequestArtifact: { name: "specs", capability: "alpha", content: "# 中身\n" } } });
+    const plain = await q(query, {}, { session: "s", id: "r1", name: "proposal", capability: null });
+    assert.deepEqual(plain, { data: { sessionRequestArtifact: { name: "proposal", capability: null, content: "# 中身\n" } } });
+    assert.deepEqual(asked, [["s", "r1", "specs", "alpha"], ["s", "r1", "proposal", undefined]]);
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessionRequestArtifact: an input error is BAD_USER_INPUT", async () => {
+  const { RequestError } = await import("../src/request-openspec.js");
+  const { h, q } = await boot({
+    readSessionRequestArtifact: async () => {
+      throw new RequestError("BAD_USER_INPUT", "成果物 \"x\" はこの change の成果物に無い");
+    },
+  });
+  try {
+    const r = await q('query { sessionRequestArtifact(session: "s", id: "r1", name: "x") { content } }');
+    assert.equal(r.errors?.[0]?.extensions?.code, "BAD_USER_INPUT");
+  } finally {
+    await h.close();
+  }
+});
+
+test("query sessionRequest: the real reader over a mock OpenSpec MCP answers through GraphQL (list → show → status), and a missing request is NOT_FOUND", async () => {
+  const { readRequestDetail } = await import("../src/request-detail.js");
+  const { json, mockOpenspec } = await import("./helpers/openspec-mock.js");
+  const mock = mockOpenspec({
+    list: () => json({ requirements: [{ id: "r1", title: "T", status: "plan", change: "c1", store: ["s"], updatedAt: 1000 }] }),
+    show: (args) => json({ requirements: [{ id: args.id, title: "T", change: "c1", updatedAt: 2000, body: "---\nproject: p\n---\nB" }] }),
+    status: () => json({ changeName: "c1", artifacts: [{ id: "proposal", status: "ready" }], artifactPaths: { proposal: { outputPath: "proposal.md", existingOutputPaths: [] } } }),
+  });
+  const { h, q } = await boot({ readSessionRequest: (session: string, id: string) => readRequestDetail(session, id, mock.options) });
+  try {
+    const ok = await q("query { sessionRequest(session: \"s\", id: \"r1\") { lane project body updatedAt deletable artifacts { name status present } } }");
+    assert.deepEqual(ok, {
+      data: { sessionRequest: { lane: "plan", project: "p", body: "B", updatedAt: "1970-01-01T00:00:02.000Z", deletable: false, artifacts: [{ name: "proposal", status: "ready", present: false }] } },
+    });
+    const gone = await q("query { sessionRequest(session: \"s\", id: \"nope\") { id } }");
+    assert.equal(gone.errors?.[0]?.extensions?.code, "NOT_FOUND");
+  } finally {
+    await h.close();
+  }
+});
