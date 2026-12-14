@@ -11,9 +11,10 @@
 
 | # | 内容 | 触る file | 完了の条件 | test | 前提 |
 |---|---|---|---|---|---|
-| U0 | remote の cap・server の側の worker が pty / remote-control に依るかを読む | 読むだけ。設計 4 節の該当行を直す | 設計の「remote の cap」の行が【code】に替わる | — | — |
+| U0 | remote の cap・server の側の worker が pty / remote-control に依るかを読む | 読むだけ。設計 4 節の該当行を直す | 設計の「remote の cap」の行が【code】に替わる（**済み**。下の「U0 の結果」） | — | — |
 | U1 | codex の構造の道を調べる（help・docs。実行は codex の有る host で） | 設計 5 節 | 1.1 の 7 が答えに替わる | — | — |
 | U2 | 実機の確かめ（login 済みの host）: 信頼の確認・持ち主の確認・login 後の process・remote control の実際の操作 | 設計 1.1 | 1.1 の 1・2・8 が実測に替わる | — | — |
+| U3 | 【U0 で足した】messenger の未読が stream の process に届くか（実機）: turn の無い待機中の `claude -p --input-format stream-json` に、`@unagents/messenger` の MCP へ pull の message が来た時、claude が自分で turn を始めるか。始めなければ center が「未読がある」の発言を送る要る（server からの worker の結果・質問、承認の知らせ、server の範囲の変更の知らせが全部この道） | 設計 1.1（10 を足す） | 「自分で気づく / center が発言で起こす要る」のどちらかに替わる | — | — |
 
 ### 段 B: center（順の鎖 B1→B2→B3→B6、他は並列）
 
@@ -28,13 +29,15 @@
 | B7 | ask-broker（最初の 1 つで確定・確定済みの返事） | `conversation/ask-broker.ts` | 同時の 2 返事で 1 つだけ control_response、他は already_resolved | unit | B3 |
 | B8 | process-guard（map・lock file・残った pid の片づけ） | `conversation/process-guard.ts`、`agents/claude/reap.ts` を使う | 同じ session の 2 回目の起動が断られる | unit | B2 |
 | B9 | supervisor（起動→initialize→最初の発言、落ちたら resume 1 回、/clear の id） | `conversation/conversation-supervisor.ts` | 偽の claude で落ちた後 `--resume <id>` で起こし直す | unit | B3・B6・B8 |
-| B10 | context-poll | `conversation/context-poll.ts`、`context-usage.ts` | result の後に get_context_usage を呼び Session の値が替わる | unit | B3 |
+| B10 | context-poll（【U0 で直した】値は今の `usage` の `AgentEvent` にして `agentEvents` に流す。`usage-wiring.ts` の `contextUsage` がそのまま受け、`events` の `context` も今のまま出る。statusLine（`daemon.ts` の `onStatusLine` → `claudeUsage.applyStatusLine`）と transcript の読み取りは stream の session では使わない） | `conversation/context-poll.ts`、`usage-wiring.ts` | result の後に get_context_usage を呼び Session の値が替わる | unit | B3 |
 | B11 | sessions.ts の入口を設定で振り分け | `sessions.ts`、`config.ts` | 設定 on の新しい session が supervisor で起きる。off は今のまま | 既存の sessions の test が通る + 1 本 | B9 |
-| B12 | 最初の指示・input-lock | `startup-input.ts`・`first-input.ts`（stream の分岐）、`input-lock.ts` | 最初の turn が始まるまで locked、その後 ok | unit | B11 |
-| B13 | resession / sleep / wake | `resession.ts` | 依頼の発言 → turn_end → 新しい process に引継ぎ、`divider` が出る | unit | B11 |
+| B12 | 最初の指示・input-lock（【U0 で足した】今は指示を `-- <prompt>` の引数で渡し（`agents/claude/launch.ts:159`、長さの上限 `canPassPromptAsArg`）、transcript に出たら解く（`remote-control.ts:560` `promptDeliveredNow`）。stream では initialize の後の `user` の 1 行にし、引数の上限と transcript 待ちを外す。app 再起動の確認（`restart-check.ts`）・リセッション・起床の指示も同じ口） | `startup-input.ts`・`first-input.ts`（stream の分岐）、`input-lock.ts`、`restart-check.ts` | 最初の turn が始まるまで locked、その後 ok。長い引継ぎも引数の上限で切られない | unit | B11 |
+| B13 | resession / sleep / wake（【U0 で足した】スリープの依頼の貼り付け `resession.ts:398-403` `pasteInput`（bracketed paste + 400 ms 後の Enter、`:446` から）を発言に、区切りの `core.push(RESESSION_DIVIDER / WAKE_DIVIDER)`（`:333`・`:555`）を `divider` の event に。`startupStalled`（画面の読み取り）の確かめは supervisor の状態に替える） | `resession.ts` | 依頼の発言 → turn_end → 新しい process に引継ぎ、`divider` が出る | unit | B11 |
+| B18 | 【U0 で足した】承認の知らせ直しを発言に: `approval-notify.ts:97` の `submitFirstInput`（`agents/claude/first-input.ts:6-10`。bracketed paste + Enter。claude で使うのはここだけ）を supervisor の発言に替え、`blocked`（`daemon.ts:393` の `startupStalled`）を supervisor の状態に替える。ついでに `agents/claude/adapter.ts:147` の `sendText`（未使用の貼り付けの plan）を stream の session で使わない | `approval-notify.ts`、`daemon.ts` | 起こし直した stream の session（ready の origin = startup / resume）に、ack の無い承認の知らせが発言で 1 回入る | unit | B15 |
+| B19 | 【U0 で足した】U3 の結果が「center が起こす要る」の時だけ: messenger の未読を center が知り（`link` の broker の表か、cap の peer の未読の数）、待機中の stream の session に「未読がある。check_messages で読む」の発言を送る | `conversation/unread-kick.ts`（新）、`server-link.ts` | 待機中の session に pull の message が届くと turn が始まる | unit | U3・B15 |
 | B14 | 添付（画像は base64） | `attachments.ts`、supervisor | 画像の id 付きの発言が image の content で書かれる | unit | B11 |
-| B15 | 作業状態を stream から | `session-activity.ts`、`agents/activity.ts` | running / idle / 許可待ちが hooks 無しで替わる | unit | B6・B7 |
-| B16 | 最終メッセージの窓・承認の通知に許可待ち | `events.ts`（session-message）、`approval-notify.ts` | turn_end で sessionMessage が出る。許可待ちで通知 | unit | B15 |
+| B15 | 【U0 で直した】stream → 今の `AgentEvent` の橋: normalize の出力から `ready`（origin は supervisor が startup / resume を知っている）・`conversation`・`turn-started`（user）・`turn-ended`（lastMessage = 最後の text の block）・`awaiting-user` / `awaiting-cleared`（can_use_tool と確定）・`background`（task）・`usage`（get_context_usage）を作り、`daemon.ts` の `agentEvents.publish` に流す。作業状態・最終メッセージの窓・外部記憶・承認の知らせ直し・リセッション・未読の引き渡し（`wireReadyHandoff`）・会話の id の記録は、今の購読者のまま動く | `conversation/agent-events.ts`（新）、supervisor | 偽の claude の 1 turn で、今の購読者（activity・publishLastMessage・resession.onEvents）が hooks 無しで動く | unit | B4・B9 |
+| B16 | 【U0 で直した】hooks の二重を止める: 外部記憶の為に `--settings` の hooks を残すと `http.ts` の `onHook` → `eventsFromHook` からも同じ turn-ended 等が出る。stream の session では `onHook` の event を `agentEvents` に流さない（外部記憶へだけ渡す）か、hooks を付けない。承認の台帳の通知に「許可待ち」（AskBroker）を足す | `daemon.ts`（`onHook`）、`approval-notify.ts` | stream の session で sessionMessage が 1 turn に 1 回だけ出る。許可待ちで通知 | unit | B15・B7 |
 | B17 | login 切れ → notice → 短命の pty の login → 起こし直し | supervisor、named-agents の login の部品 | 偽の claude の authentication_failed で notice、login の完了で起こし直す | unit | B9 + named-agents |
 
 ### 段 C: protocol / GraphQL（B6・B7 の後、並列）
@@ -43,7 +46,7 @@
 |---|---|---|---|---|---|
 | C1 | schema と resolver: `conversation`・`sendMessage`・`interrupt` | `graphql/schema-*.ts`、`resolvers/*` | 偽の claude の session に GraphQL で発言し、subscription に event が流れる | 結合 | B11 |
 | C2 | `answerAsk`・`setPermissionMode`・`setSessionModel` を set_model に | 同上 | 2 client の同時の返事で 1 つ ok・1 つ already_resolved | 結合 | C1・B7 |
-| C3 | 互換: 古い client への 1 行・`protocolFeatures`・`Session.view`・`commands` | 同上、`core.ts` | 古い client の購読で案内の 1 行、`terminalInput` が false | 結合 | C1 |
+| C3 | 互換: 古い client への 1 行・`protocolFeatures`・`Session.view`・`commands`（【U0 で足した】入力の口は GraphQL の `terminalInput`（`graphql/resolvers/mutation.ts:156`）の他に REST の `POST /sessions/<n>/input`（`http.ts:499`。desktop の Rust の添付が使う）が在る。stream の session では両方とも 409 / false にする。`attachToSession` の `requireTerminal`（`mutation.ts:57`、`core.has`）を session の有無の確かめに替える） | 同上、`core.ts`、`http.ts` | 古い client の購読で案内の 1 行、`terminalInput` と REST の input が断る。stream の session に添付できる | 結合 | C1 |
 
 ### 段 U: ui（C1 の型が決まれば並列。偽の event 列で作れる）
 
@@ -57,20 +60,96 @@
 | UI6 | desktop の session の画面を差し替え（設定 on の時） | desktop の session の page、`TerminalView` の使い所 | 設定 on の session が会話の表示で開く | e2e（偽の center） | UI2〜UI5・C1 |
 | UI7 | web の PC の幅・スマホの差し替え、`holdSize` を外す | web の `PhoneSessionPage.vue` 等 | スマホの幅で崩れず、keyboard で入力欄が隠れない | web の test | UI6 |
 | UI8 | 古い center への案内（`protocolFeatures` 無し） | ui の session の page | 案内が出る | unit | C3 |
+| UI9 | 【U0 で足した】desktop の Rust の添付: `packages/desktop/src-tauri/src/attachment.rs:166` は保存した path を ` <path> ` の文にして `POST /sessions/<s>/input`（pty の打鍵、Enter 無し）に送る。stream の session では保存の id を返し、入力欄（`Composer.vue`）の添付に載せて `sendMessage` で送る形に替える。`terminal.rs` の `post`・`session_url` は添付の為だけに残っているので、その口を合わせて直す（`center_url` は `center_mcp.rs:171` も使うので残す） | `attachment.rs`、`terminal.rs`、`lib.rs`、`ui/api/attachment.ts` | desktop から drop した file が次の発言の添付になり、pty に文が入らない | Rust の unit + e2e（偽の center） | C3・UI5 |
 
 ### 段 D: 切り替え（順）
 
 | # | 内容 | 完了の条件 | 前提 |
 |---|---|---|---|
 | D1 | 既定を `conversationView: true` に。release note | 新しい session が全て会話の表示 | 全部 + 利用者の実機の確認 |
-| D2 | claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | D1 の後 1 版 |
+| D2 | claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所、`agents/claude/first-input.ts`・`adapter.ts` の `sendText`、`resession.ts` の `pasteInput`）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | D1 の後 1 版 |
+| D3 | 【U0 で足した】codex も pty を離れた時だけ（決め 1 a、または codex の移行の後）: pty-wrapper の同梱を外す。`desktop/src-tauri/tauri.conf.json:20-22`・`center-app/src-tauri/tauri.conf.json:18-21` の `externalBin`、`desktop/scripts/build-sidecar.ts:58-65`、`center-app/scripts/update-center.sh:705`（app の差し替えで `bantou-pty-wrapper` を回す。`externalBin` と**同じ commit で**直さないと更新が壊れる）、`center-app/test/update-center-world.mjs:28`、README | 更新の test（update-center-world）が通る。古い版からの center-app の更新が通る | D2 + codex の移行 |
 
 ## 並列と順
 
 - 順の鎖: B1 → B2 → B3 → B9 → B11 → C1 → UI6 → UI7 → D1 → D2（最短で 10 単位分の時間）。
-- 並列の組: {U0, U1, U2} / {B4, B5, B8}（B1 の後）/ {B7, B10}（B3 の後）/ {B12, B13, B14, B15}（B11 の後）/ {C2, C3} / {UI1〜UI5}（B1 の後、C と並行）/ {UI8}。
-- 単位の数: A 3 + B 17 + C 3 + UI 8 + D 2 = **33 単位**。worker 1 人で約 33 × 17 分 ≈ 9.5 時間。3 人の並列で約 4 時間（鎖が律速）。
+- 並列の組: {U0, U1, U2, U3} / {B4, B5, B8}（B1 の後）/ {B7, B10}（B3 の後）/ B15（B4・B9 の後）/ {B12, B13, B14}（B11・B15 の後）/ {B16, B18, B19}（B15 の後）/ {C2, C3} / {UI1〜UI5}（B1 の後、C と並行）/ {UI8, UI9}。
+- 単位の数: A 4 + B 19 + C 3 + UI 9 + D 3 = **38 単位**（U0 で U3・B18・B19・UI9・D3 を足した。B19 は U3 の結果しだいで要らない。D3 は codex の移行の後）。worker 1 人で約 38 × 17 分 ≈ 10.8 時間。3 人の並列で約 4.5 時間（鎖が律速）。
 - review の入れ所: (1) B3・B4 の後（control と event の型。版の上げに効く所）、(2) B9・B7 の後（1 session = 1 process と最初の 1 つで確定）、(3) C3 の後（互換）、(4) UI7 の後（3 つの幅）、(5) D2 の前（消す範囲）。
+
+## U0 の結果（2026-12-13、`develop` b9f26c6 を読んだ）
+
+要点: **remote の cap の仕組み（remote_send / remote_wait / remote_list / worker_reply / remote_stop）は center の session の端末に依っていない**。worker の結果・質問は center を通らず、server → messenger（pull）→ cap の session の messenger の MCP に届く。端末に依るのは、center が session に文を「入れる」所（貼り付け 3 か所 + 起動の指示の引数 1 か所）と、session の状態を画面と hooks から作る所。状態は今も `AgentEvent`（`agents/types.ts:118-`）という正規化の層を通って配られているので、stream から同じ `AgentEvent` を作れば購読者の大半はそのまま動く（B15）。server の側の worker は今すでに headless（pty でない）で、範囲の外。
+
+数: 端末に依る所 = 貼り付け 3（`resession.ts` `pasteInput`、`first-input.ts` `submitFirstInput`、`http.ts` / GraphQL の利用者の入力。desktop の Rust の添付はこの REST を使う）、区切りの出力への積み込み 2（`core.push` の RESESSION / WAKE の区切り）、起動の指示の引数と transcript 待ち 1、画面の読み取り由来の状態 3（`ready`・`startupStall`・`screen-block`）、書きかけの追跡 1（codex だけ）。置き換えが難しい物: (1) messenger の未読に待機中の claude が気づく仕組みが repo の外（`@unagents/messenger`）に在り、stream の process で同じに動くか分からない（U3）。(2) hooks を外部記憶の為に残すと、stream 由来と hooks 由来の `AgentEvent` が二重になる（B16）。
+
+### 1. remote の cap と server の側の worker
+
+| 依っている所 | file と行 | 端末への依り | 新しい作り | 単位 |
+|---|---|---|---|---|
+| MCP の道具 `remote_list`・`worker_reply`・`remote_wait`・`remote_send`・`remote_stop` | `center/src/tools.ts:272・287（handler :31）・298・380・410` | 無し（MCP の戻り値だけ） | 変わらない | — |
+| worker の起動 | `center/src/remotes.ts:455-484` `send` → `link.launch`（`server-link.ts`） | 無し | 変わらない | — |
+| worker の動き（running / 止まっている） | `center/src/worker-ws.ts:12`（`SILENT_MS` 60 s）・`:39` `createWorkerTracker`・`:158` `tracker.note`。server の tracker が出力の在る間 5 秒ごとに 1 行。`remotes.ts:258` `stateOf`、`:576-585` `wait` | 無し（ws の最後の書き込みの時刻） | 変わらない | — |
+| worker の結果・質問を master-cap へ | server `server/server/utils/bantou/worker.ts:234` `sendToCap` → messenger の pull で peer `<session>-cap` へ。その peer は center が cap の `--mcp-config` に付ける messenger の stdio MCP（`center/src/agents/claude/mcp.ts:47-56`）。claude が `check_messages` で読む（`server-link.ts:148` の注記） | center の端末には依らない。ただし待機中の claude が未読に気づく仕組みは `@unagents/messenger`（repo の外）の中【未確認】 | 道は変わらない。待機中の stream の process が自分で turn を始めない時は、center が「未読がある」の発言を送る | U3・B19 |
+| center からの知らせ（server の範囲の変更・スリープ中の転送・承認の動き） | `link.notifyPeer`（`server-link.ts:663`）。呼び元 `daemon.ts:251・275・393` | 無し（messenger の pull） | 変わらない（上と同じ U3 の確かめが要る） | U3・B19 |
+| 未返答の質問の数 | `remotes.ts:272` `summarize`（`waitingReply` は 0 固定。center は質問を受けない） | 無し | 変わらない | — |
+| server の側の worker の起動 | `server/server/utils/bantou/claude.ts:100-129` `buildClaudeArgs`（`-p --output-format stream-json --verbose … -- <prompt>`）、`:265` `spawn`（`stdio: ["ignore","pipe","pipe"]`、`detached`）。返事は `--resume` で起こし直す（`worker.ts:268`） | 無し。pty でない headless の 1 回実行 | **範囲の外**（今回は触らない。stdin の `--input-format stream-json` も使っていない） | — |
+| `packages/protocol` | `protocol/src/terminal-auto-reply.ts` は pty の入力の停止と ui が使う。remote の流れは使わない | remote は無し | 端末の自動応答の部品は D2 で claude の使い所を外す | D2 |
+| plugin | develop に `packages/plugin` は無い。参照の plugin は `center/src/agents/claude/reference-plugins.ts` が取ってきて `--plugin-dir` で渡す | 無し | 変わらない（`--plugin-dir` は stream でも効く: 設計 1 の 12） | — |
+
+### 2. 統括・身代わり・未読・app 再起動・リセッション・スリープ
+
+| 依っている所 | file と行 | 端末への依り | 新しい作り | 単位 |
+|---|---|---|---|---|
+| 統括の session | `center/src/coordinator.ts:48` `buildSessionBrief`・`:100-`、`coordinator-mcp.ts`（center の `/mcp` の `session_list` 等を呼ぶ） | 無し（`session_list` の `activity` を読むだけ） | 変わらない（`activity` は B15 の橋で今の値が出る） | B15 |
+| messenger の身代わり（stand-in） | `stand-in.ts`・`stand-in-bridge.ts`・`notice-delivery.ts`・`notice-store.ts`。対象は `capabilities.messenger === "stand-in"` の部品だけ（codex）。claude は `"in-session"`（`agents/claude/adapter.ts:26`） | codex では端末の道（`remote-control.ts:1404-1455` `enqueueNotice` → `core.input` `:1450`）と書きかけの追跡（`core.userInputCount` 等 `:771・885・1365・1439`、`sessions.ts:296-301`） | claude には関係しない。codex を pty に残す間（決め 1 b）はそのまま | — |
+| 未読の引き取り・渡し | `unread-handoff.ts:35` `createUnreadHandoff`、`:82` `wireReadyHandoff`（`ready` を待って渡す）、`sleep-gate.ts:383` `kick` | 渡しは messenger（端末に依らない）。契機の `ready` は今 画面の読み取り由来（`agents/claude/screen.ts:237・283`） | `ready` を stream の initialize / `system/init` から出す | B15 |
+| app 再起動の最初の入力 | `restart-check.ts:42-50` `prepare` → `startup-input.ts` → 引数 `-- <prompt>`（`agents/claude/launch.ts:159`）。届いた事は transcript（`remote-control.ts:560` `promptDeliveredNow`）、それまで input-lock | 貼り付けではなく引数。ただし長さの上限（`canPassPromptAsArg`）・transcript 待ち・確認の画面（`startupStall`）に依る | initialize の後の `user` の 1 行。届いた事は turn の始まり | B12 |
+| リセッションの引継ぎの渡し | `resession.ts:357-` `buildStartup` → 起動の指示（引数）。区切りは `core.push(RESESSION_DIVIDER)`（`:333`） | 引数 + 出力の Queue への ANSI の文 | 最初の発言 + `divider` の event | B12・B13 |
+| スリープの依頼（引継ぎを書かせる） | `resession.ts:446` → `pasteInput` `:398-403`（`\x1b[200~…\x1b[201~` → 400 ms → `\r`、`core.input`）。`startupStalled` の確かめ `:399` | **bracketed paste と Enter** | 発言を 1 つ送る | B13 |
+| スリープからの起こし | `resession.ts` の wake の `buildStartup`（引数）、区切り `core.push(WAKE_DIVIDER)`（`:555`）、`sleep-gate.ts` の `onReady` | 引数 + 出力の Queue + 画面由来の `ready` | 最初の発言 + `divider` + stream 由来の `ready` | B12・B13・B15 |
+
+### 3. 承認・最終メッセージの窓・Changes の view・作業状態・context・入力の排他
+
+| 機能 | 今の元と口 | core / remote-control / screen への依り | 作り替えで | 単位 |
+|---|---|---|---|---|
+| 承認（approval-via-center）の台帳 | `approvals.ts`（`approvals.jsonl`、道具 `approval_*`） | 無し | **残る** | — |
+| 承認の知らせ | `approval-notify.ts:56-65` `send` → `link.notifyPeer`（messenger の pull、`daemon.ts:393`） | 無し | **残る**（U3 の確かめは要る） | U3 |
+| 承認の知らせ直し | `approval-notify.ts:86-105` `onEvents`: `ready`（origin startup / resume）で `submitFirstInput`（`agents/claude/first-input.ts:6-10`、bracketed paste + Enter）。起動の指示が在る時は `suffixFor` で指示に足す（`resession.ts:360`、`daemon.ts:192`）。`blocked` は `startupStalled`（画面） | **壊れる**（`core.input`、画面由来の `ready` と `startupStalled`） | 発言で送る。`ready` の origin は supervisor が知っている | B18 |
+| 最終メッセージの窓（MessageDrawer の元） | `session-activity.ts:9-12` `publishLastMessage` ← `agentEvents` の `turn-ended.lastMessage` ← hooks の `Stop` の `last_assistant_message`（`agents/claude/hook-events.ts:61-67`）。購読は `daemon.ts:356`、配るのは `events.ts:11-` `SessionMessage` → GraphQL `sessionMessage`（`graphql/resolvers/subscription.ts:131`）と SSE | core・screen には依らない（hooks 由来） | 口（`publishMessage`・`sessionMessage`）は**残る**。元を stream の `turn-ended` に替える。hooks を残すなら二重を止める | B15・B16 |
+| Changes の view（`sessionChanges`） | `session-changes.ts:52-91` `listSessionChangesWithStatus`: **git ではなく OpenSpec の MCP**（`openspecUrl`）の `list`（`store = session 名`、`artifact: requirement`）を呼ぶ。`daemon.ts:482`（`coalesceBySession`）→ `graphql/resolvers/query.ts:39` | 無し（session 名と OpenSpec の MCP だけ） | **変わらない** | — |
+| 作業状態と進み | `daemon.ts:346-351` `activityTracker.applyEvents` ← `agentEvents`。元は hooks（`http.ts` の `onHook` → `eventsFromHook`、`daemon.ts:466-473`）と画面（`remote-control.ts:871` `onAgentEvents(…, "screen")`、`:976-1057`） | 画面の分が壊れる。hooks の分は残せる | 元を stream に替える（B15）。口（`SessionActivity`・`events` の `activity`）は残る | B15・B16 |
+| context の使用量 | `usage-wiring.ts`（`wireContextUsage`、`daemon.ts:176`）← `usage` の `AgentEvent` ← statusLine（`daemon.ts:462-465` `onStatusLine`）と transcript の末尾（`agents/claude/context-usage.ts:87-141`） | core には依らない。statusLine は `-p` で呼ばれない（設計 1 の 10） | 口は残る。元を `get_context_usage` の `usage` event に | B10 |
+| 入力の排他（input-lock） | `input-lock.ts`。効かせる所は `core.ts:344-359` `userInput`（locked なら自動応答の部分だけ通す）。解く所は `remote-control.ts:517・528・555・590・611・784・931`（login・指示の到達・error・信頼の画面） | **壊れる**（core の打鍵の口と、画面・transcript の契機） | 発言の mutation の受付で効かせ、解く契機は最初の turn の始まり | B12 |
+| 書きかけの追跡 | `core.ts:112-140` `applyDraftInput`、`:421-` `SubmitTracker`、`remote-control.ts:237・771・885・1365・1439` | core の打鍵 | claude では消える（発言の単位になる）。読む側は codex の `agents/codex/notice.ts:94` と `sessions.ts:296-301`（codex の会話の id 待ち）だけ | D2 |
+| 利用者の入力の口 | GraphQL `terminalInput`（`graphql/resolvers/mutation.ts:156`）、REST `POST /sessions/<n>/input`（`http.ts:499`）、`attachToSession` の `requireTerminal`（`mutation.ts:57`、`core.has`） | core | stream の session では断り、`sendMessage` と添付の id にする | C3・UI9 |
+| login のコードの入力 | `agents/claude/login.ts:63` `core.input` | core | 短命の pty（named-agents）へ | B17 |
+
+### 4. desktop（Tauri の Rust）と bantou-center.app
+
+| 物 | file と行 | 影響 | 単位 |
+|---|---|---|---|
+| 添付の path を pty に打つ | `desktop/src-tauri/src/attachment.rs:3-4・21・67`（` <path> ` を Enter 無し）、`:166` `post(app, session, "input", {data})` → center の REST の input | **直す**（pty に文が入らなくなる） | UI9 |
+| 添付の為の REST の部品 | `desktop/src-tauri/src/terminal.rs:1-6`（添付の為だけに残る）、`:27` `session_url`、`:61` `post`、`:32` `center_url`（`center_mcp.rs:171` も使う） | 直す（`center_url` は残す） | UI9 |
+| command の登録 | `desktop/src-tauri/src/lib.rs:11・70・84-85`（`mod terminal`、`Terminals`、`session_attach_paths` / `session_attach_pick`） | terminal.rs を縮めれば合わせて直す | UI9 |
+| center の起動・claude の path | `desktop/src-tauri/src/center.rs:27・239`（sidecar の起動）、`:102-104・167-170・220-221・265`（設定 `remoteControl.claude` の path） | 影響無し（設定の key を変えなければ） | — |
+| GraphQL の中継 | `desktop/src-tauri/src/center_graphql.rs`（汎用の fetch / SSE の中継） | 影響無し（`conversation` の subscription もそのまま通る） | — |
+| pty-wrapper の同梱 | `desktop/src-tauri/tauri.conf.json:20-22` `externalBin`、`desktop/scripts/build-sidecar.ts:58-65`、`desktop/scripts/bundle-center-app.sh:6`（注記）、`launch.rs:6`（注記） | codex も pty を離れた時に消す | D3 |
+| bantou-center.app | `center-app/src-tauri/tauri.conf.json:18-21` `externalBin`（pty-wrapper）、`center-app/scripts/update-center.sh:705`（差し替えで pty-wrapper を回す）、`center-app/test/update-center-world.mjs:28`、`README.md:60` | 同上。`externalBin` と `update-center.sh` は同じ commit で | D3 |
+| claude の親の印を消す env | `center-app/src-tauri/src/center.rs:126-152`（`CLAUDE_PARENT_SESSION_ENV`、`packages/center/src/claude-parent-env.ts` の写し）、`:262・366`、`update_run.rs:65` | 影響無し（`claude -p` でも要る） | — |
+| statusLine・hooks | Rust の側には無い | 影響無し | — |
+| 画面の側（`packages/desktop/src` には端末の部品は無い。全部 `packages/ui`） | `ui/components/TerminalView.vue`・`MainBoard.vue`、`ui/composables/useTerminalStore.ts`、`ui/api/terminal.ts`・`terminal-events.ts`・`graphql-docs.ts`・`attachment.ts`、`ui/types/index.ts` | 差し替え | UI6・UI9・D2 |
+
+### 5. 計画に足した・直した単位
+
+- 足した: **U3**（messenger の未読が stream の process に届くか、実機）、**B18**（承認の知らせ直しを発言に）、**B19**（U3 しだい: 未読を center が発言で起こす）、**UI9**（desktop の Rust の添付）、**D3**（pty-wrapper の同梱を外す。codex の移行の後）。
+- 直した: **B15**（作業状態を作り直すのでなく、stream → 今の `AgentEvent` の橋にする。前提を B6・B7 から B4・B9 に）、**B16**（hooks との二重を止める + 許可待ちの通知）、**B10**（`usage` の `AgentEvent` に流す）、**B12**（起動の指示は貼り付けでなく引数。引数の上限と transcript 待ちを外す。`restart-check.ts` を含める）、**B13**（`pasteInput` と区切りの `core.push` を名指し）、**C3**（REST の input と `attachToSession` の `requireTerminal`）、**D2**（`first-input.ts`・`sendText`・`pasteInput` を消す物に足す）。
+- 順の誤り: 元の B15 は B6・B7（hub・ask-broker）の後にしていたが、作業状態・最終メッセージの窓・リセッション・承認の知らせ直し・未読の渡しは全部 `AgentEvent` の購読者なので、橋（B15）は normalize（B4）と supervisor（B9）が在れば作れる。B12・B13・B18 の test も B15 の `ready` / `turn-ended` に依るので、B15 を {B12, B13, B14} の前に置くのがよい。
+
+### 読み切れなかった所
+
+- `@unagents/messenger`（repo の外）が、待機中の claude に未読をどう気づかせているか（TUI の claude で動いている仕組みが stream の process でも動くか）→ U3。
+- `remote-control.ts`（1479 行）は、claude の分の消す範囲（D2）を決める程には読んでいない。今回読んだのは入力の停止・起動の指示・`onAgentEvents`・`noticeProbe`・`enqueueNotice` の所。
 
 ## 切り替えの前に利用者が実機で確かめる項目
 

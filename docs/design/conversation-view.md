@@ -60,6 +60,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 7. codex の構造の有る出力の mode（`codex exec --json`・`codex app-server` 等）の有無と、許可の問いを構造で受けられるか。この host に codex は無い。
 8. login が切れた時、`claude auth login` を短命の pty で済ませた後、生きている stream の process がそのまま通るか（process の起こし直しが要るか）。
 9. 画像以外の添付（PDF 等）を content で渡せるか（今は path を文で渡す形にする）。
+10. 【U0 で足した】待機中（turn の無い）の stream の process に messenger の pull の message が届いた時、claude が自分で turn を始めるか（今の TUI で未読に気づく仕組みは `@unagents/messenger` の中で、repo の外）。始めなければ center が「未読がある」の発言を送る（計画 U3・B19）。
 
 ## 2. 新しい作りの全体
 
@@ -104,7 +105,7 @@ center ─ ConversationHub ─ EventLog(session ごと) ─ Normalizer ─ Contr
 | `agents/claude/context-usage.ts`・`transcript.ts` | 縮める | jsonl を読む処理は使わなくなる。transcript.ts の頭の決め（本文を保存しない）は 7 節 決め 2 で替わる |
 | `session-activity.ts`・`agents/activity.ts`・`hook-events.ts` | 元を替える | 作業状態は stream の event から（3.8） |
 | `graphql/*` | 足す | 3.2 |
-| `session-changes.ts` | 残す | Changes の view は git から取る作りなので影響無し【code: 名前からの見込み、実装の単位で確かめる】 |
+| `session-changes.ts` | 残す | Changes の view は OpenSpec の MCP の `list` から取る作り（git ではない）で、端末に依らないので影響無し【code: U0】 |
 
 ### 2.3 並行の branch との合わせ
 
@@ -178,12 +179,12 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 | context の使用量 | statusLine・jsonl | turn ごとに `get_context_usage` | 実測（10） |
 | 作業状態と進み | hooks 由来（hooks-inventory.md） | stream から: running / idle（status・turn_end）、許可待ち（can_use_tool）、道具の名前と進み（tool_call / tool_result）、subagent（task）。hooks が要る物は無い【決定: 作業状態に hooks を使わない = 原則 7】 | 実測（4・13） |
 | 外部記憶への渡し | hooks | center が event-log から渡す（本文を扱う事になる → 7 節 決め 2）。決まるまでは今の hooks を `--settings` で残す（効く: 実測 12） | 設計 |
-| remote の cap | center の session を MCP の窓口で | center の中の session として同じ作り。server の側の worker（`worker-ws.ts`・`worker-args.ts`）は別の仕組みで、pty を使っていないなら影響無し【未確認: 単位 U0 で確かめる】 | 未確認 |
+| remote の cap | center の session を MCP の窓口で。worker の結果・質問は server → messenger の pull → cap の messenger の MCP（`check_messages`） | 【code】`remote_*`・`worker_reply` の道具（`tools.ts`）・起動（`remotes.ts` → `link.launch`）・worker の動き（`worker-ws.ts` の最後の書き込みの時刻）は center の session の端末に依らず、変わらない。server の側の worker は今すでに headless の `claude -p --output-format stream-json`（`server/server/utils/bantou/claude.ts:100-129・265`、pty でない）で範囲の外。待機中の stream の process が messenger の未読で自分で turn を始めるかは repo の外（`@unagents/messenger`）で【未確認】（1.1 の 10。始めなければ center が発言で起こす） | code（U0）。未読の気づきだけ未確認 |
 | 確認の画面（信頼・持ち主の確認） | 画面を読んで自動で答える | 【未確認】（1.1 の 2）。出ない見込みなら消す。control で来れば AskBroker に載せる | 未確認 |
 | login | TUI の login 画面 | `notice(auth_required)` を出し、`claude auth login` を短命の pty（named-agents の部品）。済んだら process を起こし直す | 作り直す（未確認 1.1 の 8） |
 | /command | 端末に打つ | 発言として送る。補完は initialize の `commands`。`/model` は `set_model`、permission mode は `set_permission_mode` で UI の部品にする。`/config`・`/login` の様な画面の command は使えない | 実測（11） |
-| Changes の view | git から | 変わらない | code の見込み |
-| 最終メッセージの窓 | turn の終わりの最後の応答（`sessionMessage`） | `turn_end` の直前の `assistant_block`（text）から作る。transcript を読まない | 設計 |
+| Changes の view | git ではなく OpenSpec の MCP（`openspecUrl`）の `list`（`store = session 名`、`session-changes.ts:52-91`） | 変わらない（session 名だけを使い、端末・core に依らない） | code（U0） |
+| 最終メッセージの窓 | turn の終わりの最後の応答（`sessionMessage`）。元は hooks の `Stop` の `last_assistant_message` → `AgentEvent` の `turn-ended` → `publishLastMessage`（`session-activity.ts:9`） | `turn_end` の直前の `assistant_block`（text）から `turn-ended` の `AgentEvent` を作り、今の `publishLastMessage` に流す。hooks を残すなら二重を止める（計画 B15・B16） | 設計 + code（U0） |
 | statusLine | 呼ばれる | 呼ばれない。値は context・status の event から | 実測（10） |
 | remote control（claude.ai / アプリ） | 起動の引数 | control `remote_control` で有効にできる見込み。実際の操作は要確認 | 一部実測（14） |
 | permission mode | TUI の Shift+Tab | `set_permission_mode`。plan の承認で default に戻る | 実測（5・11） |
