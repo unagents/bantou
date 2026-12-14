@@ -132,12 +132,12 @@ test("E1 id が無い時は新しい会話で起こし、log に 1 行", async (
   assert.equal(r.saved("c3")?.conversation, true);
 });
 
-test("E1 conversationView=false は端末の道のまま（印を付けない）", async () => {
+test("E2-2 conversationView=false でも印の無い session は会話の道へ移る（設定は読み捨て）", async () => {
   const r = await rig([{ name: "c4", conversationId: "cl-old" }], { view: false });
   await r.mgr.restore();
-  assert.ok(r.tui.calls.includes("start:c4"));
-  assert.equal(r.saved("c4")?.conversation, undefined);
-  assert.equal(r.sup("c4"), undefined);
+  await until(() => r.sup("c4")?.state === "ready");
+  assert.equal(r.tui.calls.includes("start:c4"), false);
+  assert.equal(r.saved("c4")?.conversation, true);
 });
 
 test("E1 動いている端末の session は止めず・印も付けない", async () => {
@@ -148,11 +148,13 @@ test("E1 動いている端末の session は止めず・印も付けない", as
   assert.equal(r.sup("c5"), undefined);
 });
 
-test("R39 M1: spec が組めない移る session は印を付けず、会話の id も残す", async () => {
+test("E2-2 M1: spec が組めない移る session は印を付けず端末の道へも渡さず、error の状態と理由を返し、会話の id も残す", async () => {
   const r = await rig([{ name: "m1", conversationId: "cl-keep" }], { launchFail: "boom" });
   await r.mgr.restore();
+  assert.equal(r.tui.calls.includes("start:m1"), false);
   assert.equal(r.saved("m1")?.conversation, undefined);
   assert.equal(r.saved("m1")?.conversationId, "cl-keep");
+  assert.ok(r.logs.some((l) => l.includes("会話の起動を組めない") && l.includes("m1")));
 });
 
 test("R39 H2: 印の在る session の spec 失敗では会話の id を消さず、error の理由が出る", async () => {
@@ -168,4 +170,14 @@ test("R39 L1・L2: 名前つきの claude 系（agentId つき）も移り、res
   await until(() => r.sup("n1")?.state === "ready");
   assert.equal(r.saved("n1")?.conversation, true);
   assert.ok(r.logs.some((l) => l.includes("会話の道へ移した 2 件（新しい会話 0 件・error 0 件）")));
+});
+
+test("E2-2 conversationView=false でも create は常に印を付けて会話の道で起こす（claude・codex）", async () => {
+  const r = await rig([], { view: false });
+  await r.mgr.create({ name: "n1" });
+  await r.mgr.create({ name: "n2", agent: "codex" });
+  assert.equal(r.saved("n1")?.conversation, true);
+  assert.equal(r.saved("n2")?.conversation, true);
+  assert.equal(r.mgr.isConversationSession?.("n1"), true);
+  assert.equal(r.mgr.isConversationSession?.("n2"), true);
 });

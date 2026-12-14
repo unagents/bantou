@@ -627,13 +627,14 @@ export function createSessionManager(opts: {
             const r0 = saved.get(name);
             const st0 = t.status(name).state;
             const termLive = st0 === "starting" || st0 === "connected";
-            if (!conv || !r0 || config.conversationView !== true || termLive || !(isDefaultAgent(r0.agent) || agentOf(r0.agent) === "codex")) return t.start(name, o);
+            if (!conv || !r0 || termLive || !(isDefaultAgent(r0.agent) || agentOf(r0.agent) === "codex")) return t.start(name, o);
             // R39 M1: 起動の spec を先に組んで確かめる。組めなければ印を付けず、今の道（端末）へ渡す
             if (t.conversationLaunch) {
               const sp = await t.conversationLaunch(name).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
               if (!sp.ok) {
-                log(`会話の起動を組めないので、印を付けず今の道で起こす: ${name} ${sp.error}`);
-                return t.start(name, o);
+                // E2-2: 端末の道へ渡さない。印も付けず、error の状態と理由を返す
+                log(`会話の起動を組めないので error にする（端末の道へは渡さない）: ${name} ${sp.error}`);
+                return { ...t.status(name), state: "error", lastError: `会話の起動を組めない: ${sp.error}` };
               }
               tui.conversationRevoke?.(name);
             }
@@ -1444,7 +1445,7 @@ export function createSessionManager(opts: {
           ...(!isDefaultAgent(agent) ? { agent } : {}),
           ...(agentId ? { agentId } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
-          ...(config.conversationView && (isDefaultAgent(agent) || agentOf(agent) === "codex") ? { conversation: true as const } : {}),
+          ...((isDefaultAgent(agent) || agentOf(agent) === "codex") ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
         };
         supervisor.add(toProject(rec), addOpts(rec));

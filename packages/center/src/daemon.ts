@@ -84,6 +84,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const configPath = args.config;
   log(`起動: app の版 ${appVersion() ?? UNKNOWN_VERSION}（center の package ${packageVersion()}）`);
   const config = await loadConfig(configPath, log);
+  if (config.conversationView === false) log("conversationView=false は 0.1.102 から効かない。全 session は会話の表示");
   log(
     `設定読込: ${configPath} (projects=${config.projects.length} servers=${config.servers.length} logDir=${config.logDir})`,
   );
