@@ -244,3 +244,22 @@ test("B13 会話の session の依頼は supervisor の状態で断る（起動�
   assert.deepEqual(r.pty, { push: 0, input: 0 });
   await r.mgr.delete("cb1");
 });
+
+test("W137 リセッション（会話の道）: 同じ名前の登録が center の一覧・保存・TUI の supervisor のどれにも 1 つだけで、新しい process に引継ぎが渡る。TUI の start は呼ばない", async () => {
+  const r = rig();
+  await r.mgr.create({ name: "cr9" });
+  await ready(r, "cr9");
+  assert.equal(r.mgr.conversationSend?.("cr9", "スリープの依頼ではない遅い作業"), true);
+  await until(() => r.info("cr9").activity === "working");
+  const acc = await r.resession.request("cr9", HANDOFF);
+  assert.equal(acc.accepted, true);
+  const before = r.users().length;
+  await until(() => r.users().length > before);
+  assert.ok(r.users().at(-1)!.includes(HANDOFF));
+  await until(() => r.resession.pending("cr9") === false);
+  assert.equal(r.mgr.list().filter((s) => s.name === "cr9").length, 1, "一覧に 1 つ");
+  assert.equal(r.tui.sup.list().filter((s) => s.project === "cr9").length, 1, "supervisor の登録は 1 つ");
+  assert.deepEqual(r.tui.calls, [], "TUI の start は呼ばない");
+  await r.mgr.delete("cr9");
+  assert.equal(r.tui.sup.list().filter((s) => s.project === "cr9").length, 0);
+});
