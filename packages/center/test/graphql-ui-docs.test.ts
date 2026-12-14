@@ -35,3 +35,10 @@ test("every GraphQL document of the approval screen is valid against the schema"
     );
   }
 });
+
+// The change row carries the request (requirement) id; the screens' documents that ask for it must be valid against the schema.
+test("SessionChange has requirementId (the documents the screens send for the list ask for it)", () => {
+  const schema = buildSchema();
+  const source = "query SessionChanges($session: String!) { sessionChanges(session: $session) { requirementId name title status } }";
+  assert.deepEqual(validate(schema, parse(source)).map((e) => e.message), []);
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { changeStatusOf, coalesceBySession, listSessionChanges, listSessionChangesWithStatus } from "../src/session-changes.js";
+import { coalesceBySession, listSessionChanges, listSessionChangesWithStatus } from "../src/session-changes.js";
 
 const url = "http://openspec.example/mcp";
 type Fetch = NonNullable<StreamableHTTPClientTransportOptions["fetch"]>;
@@ -39,7 +39,7 @@ function mockMcp(result: { content: { type: "text"; text: string }[]; isError?: 
 
 const textResult = (text: string) => ({ content: [{ type: "text" as const, text }] });
 
-test("listSessionChanges lists non-draft requirements and returns each change once, in response order", async () => {
+test("listSessionChanges returns one row per request that has a change, in the order of the list", async () => {
   const mock = mockMcp(textResult(JSON.stringify({
     requirements: [
       { id: "a", change: "upgrade-mini10-broker", status: "todo" },
@@ -51,7 +51,9 @@ test("listSessionChanges lists non-draft requirements and returns each change on
   })));
   const schema = { type: "http" as const, url: "http://example.test/mcp/schemas" };
   assert.deepEqual(await listSessionChanges("Work_1-x", { url, schema, fetch: mock.fetch }), [
-    { name: "upgrade-mini10-broker", title: "ブローカー更新" }, { name: "another-change" },
+    { requirementId: "a", name: "upgrade-mini10-broker" },
+    { requirementId: "d", name: "another-change" },
+    { requirementId: "e", name: "upgrade-mini10-broker", title: "ブローカー更新" },
   ]);
   assert.deepEqual(mock.calls, [
     { method: "initialize" },
@@ -119,59 +121,65 @@ test("listSessionChanges accepts a null title from the list (a null title no lon
       { id: "c", change: "c2", title: "T2", status: "doing" },
     ],
   })));
-  assert.deepEqual(await listSessionChanges("s", { url, fetch: mock.fetch }), [{ name: "c1" }, { name: "c2", title: "T2" }]);
+  assert.deepEqual(await listSessionChanges("s", { url, fetch: mock.fetch }), [{ requirementId: "a", name: "c1" }, { requirementId: "c", name: "c2", title: "T2" }]);
 });
 
-test("listSessionChangesWithStatus reads each change's status and combines statuses doing > plan > todo > done", async () => {
+test("listSessionChangesWithStatus: two requests of one change are two rows and their statuses are not combined", async () => {
   const mock = mockMcp(textResult(JSON.stringify({
     requirements: [
-      { id: "a", change: "mixed", status: "done" },
-      { id: "b", change: "mixed", status: "todo" },
-      { id: "c", change: "mixed", status: "doing", title: "T" },
-      { id: "d", change: "plan-wins", status: "todo" },
-      { id: "e", change: "plan-wins", status: "plan" },
-      { id: "f", change: "plan-wins", status: "done" },
-      { id: "g", change: "todo-wins", status: "done" },
-      { id: "h", change: "todo-wins", status: "todo" },
-      { id: "i", change: "all-done", status: "done" },
-      { id: "j", change: "all-done", status: "done" },
+      { id: "a", change: "mixed", status: "done", title: "A" },
+      { id: "b", change: "other", status: "todo" },
+      { id: "c", change: "mixed", status: "doing", title: "C" },
+      { id: "d", change: "mixed", status: "plan" },
+      { id: "e", change: "other", status: "done" },
     ],
   })));
   assert.deepEqual(await listSessionChangesWithStatus("s", { url, fetch: mock.fetch }), [
-    { name: "mixed", title: "T", status: "doing" },
-    { name: "plan-wins", status: "plan" },
-    { name: "todo-wins", status: "todo" },
-    { name: "all-done", status: "done" },
+    { requirementId: "a", name: "mixed", title: "A", status: "done" },
+    { requirementId: "b", name: "other", status: "todo" },
+    { requirementId: "c", name: "mixed", title: "C", status: "doing" },
+    { requirementId: "d", name: "mixed", status: "plan" },
+    { requirementId: "e", name: "other", status: "done" },
   ]);
 });
 
-test("listSessionChangesWithStatus leaves unknown statuses out of the combination", async () => {
+test("listSessionChangesWithStatus: a request with no change does not show, and the list is asked for non-draft requirements only", async () => {
   const mock = mockMcp(textResult(JSON.stringify({
     requirements: [
-      { id: "a", change: "known-and-unknown", status: "blocked" },
-      { id: "b", change: "known-and-unknown", status: "done" },
-      { id: "c", change: "only-unknown", status: "blocked" },
-      { id: "d", change: "only-unknown", status: 3 },
+      { id: "a", change: "has-change", status: "todo" },
+      { id: "b", status: "todo" },
+      { id: "c", change: "", status: "doing" },
+    ],
+  })));
+  const rows = await listSessionChangesWithStatus("s", { url, fetch: mock.fetch });
+  const called = mock.calls.find((call) => call.method === "tools/call");
+  assert.deepEqual((called?.params as { arguments: unknown }).arguments, {
+    store: "s", artifact: "requirement", filter: { key: "status", value: "draft", not: true },
+  });
+  // a draft is left out by that filter of the list (the mock does not filter); a request with no change is left out here
+  assert.deepEqual(rows.map((row) => row.requirementId), ["a"]);
+});
+
+test("listSessionChangesWithStatus: an unknown status is null (left out), a missing one too", async () => {
+  const mock = mockMcp(textResult(JSON.stringify({
+    requirements: [
+      { id: "a", change: "c1", status: "blocked" },
+      { id: "b", change: "c2", status: 3 },
+      { id: "c", change: "c3", title: "T3" },
+      { id: "d", change: "c4", status: null },
     ],
   })));
   assert.deepEqual(await listSessionChangesWithStatus("s", { url, fetch: mock.fetch }), [
-    { name: "known-and-unknown", status: "done" },
-    { name: "only-unknown" },
+    { requirementId: "a", name: "c1" },
+    { requirementId: "b", name: "c2" },
+    { requirementId: "c", name: "c3", title: "T3" },
+    { requirementId: "d", name: "c4" },
   ]);
 });
 
-test("listSessionChangesWithStatus lists changes without a status when the response has none", async () => {
-  const mock = mockMcp(textResult(JSON.stringify({ requirements: [{ id: "a", change: "c1", title: "T1" }, { id: "b", change: "c2", status: null }] })));
-  assert.deepEqual(await listSessionChangesWithStatus("s", { url, fetch: mock.fetch }), [{ name: "c1", title: "T1" }, { name: "c2" }]);
-});
-
-test("changeStatusOf: any doing → doing, all done → done, nothing known → undefined", () => {
-  assert.equal(changeStatusOf(["done", "doing", "plan"]), "doing");
-  assert.equal(changeStatusOf(["done", "plan"]), "plan");
-  assert.equal(changeStatusOf(["done", "todo"]), "todo");
-  assert.equal(changeStatusOf(["done", "done"]), "done");
-  assert.equal(changeStatusOf(["draft", undefined, "x"]), undefined);
-  assert.equal(changeStatusOf([]), undefined);
+test("listSessionChangesWithStatus: a row with no id is an unreadable list", async () => {
+  const mock = mockMcp(textResult(JSON.stringify({ requirements: [{ change: "c1", status: "todo" }] })));
+  await assert.rejects(listSessionChangesWithStatus("s", { url, fetch: mock.fetch }), /一覧を読み取れません/);
 });
 
 test("coalesceBySession: concurrent asks for the same session share one list call; a later ask calls again", async () => {

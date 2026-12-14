@@ -120,13 +120,15 @@ test("query sessionSettings: 7 項目も絞らずに返す（決定 6）。未�
   }
 });
 
-test("query sessionChanges returns each change's status (null when there is none)", async () => {
+test("query sessionChanges returns one row per request with its requirementId and own status (null when there is none)", async () => {
   const { h, q } = await boot({
-    listSessionChanges: async () => [{ name: "a", title: "T", status: "doing" as const }, { name: "b" }],
+    listSessionChanges: async () => [{ requirementId: "r-a", name: "a", title: "T", status: "doing" as const }, { requirementId: "r-b", name: "a" }],
   });
   try {
-    const r = await q("query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status } }", {}, { session: "s" });
-    assert.deepEqual(r, { data: { sessionChanges: [{ name: "a", title: "T", status: "doing" }, { name: "b", title: null, status: null }] } });
+    const r = await q("query SessionChanges($session: String!) { sessionChanges(session: $session) { requirementId name title status } }", {}, { session: "s" });
+    assert.deepEqual(r, {
+      data: { sessionChanges: [{ requirementId: "r-a", name: "a", title: "T", status: "doing" }, { requirementId: "r-b", name: "a", title: null, status: null }] },
+    });
   } finally {
     await h.close();
   }
@@ -139,13 +141,13 @@ test("query sessionChanges passes the session name and returns changes, an empty
       calls.push(name);
       if (name === "empty") return [];
       if (name === "unavailable") throw new Error("OpenSpec MCP の requirement 一覧を取得できません");
-      return [{ name: "second" }, { name: "first" }];
+      return [{ requirementId: "r2", name: "second" }, { requirementId: "r1", name: "first" }];
     },
   });
   try {
-    const query = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name } }";
+    const query = "query SessionChanges($session: String!) { sessionChanges(session: $session) { requirementId name } }";
     const ask = (session: string) => q(query, {}, { session });
-    assert.deepEqual(await ask("Work_1-x"), { data: { sessionChanges: [{ name: "second" }, { name: "first" }] } });
+    assert.deepEqual(await ask("Work_1-x"), { data: { sessionChanges: [{ requirementId: "r2", name: "second" }, { requirementId: "r1", name: "first" }] } });
     assert.deepEqual(await ask("empty"), { data: { sessionChanges: [] } });
     const failure = await ask("unavailable");
     assert.equal(failure.data, null);
