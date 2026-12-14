@@ -142,13 +142,13 @@ test("同時の create 10 個が全部保存され、答えが結果と合う。
   assert.ok(names.includes("x1") && names.includes("w0b") && !names.includes("w1") && !names.includes("w0"));
 });
 
-test("launchFor: 起動の時の再検査（others の書き込み権・消えた file）は起こさない理由。保存するのは realpath", async () => {
+test("launchFor: 起動の時の再検査（others の書き込み権・消えた file）は起こさない理由。保存するのは入れた path", async () => {
   const store = createNamedAgentStore({ dir, newId: () => "a-q1" });
   const exe = await fakeExe("claude-q", "2.1.337 (Claude Code)");
   const { symlink } = await import("node:fs/promises");
   await symlink(exe, join(dir, "claude-link"));
   const a = await store.create({ name: "q", kind: "claude", path: join(dir, "claude-link") });
-  assert.equal(a.path, exe);
+  assert.equal(a.path, join(dir, "claude-link"));
   await chmod(exe, 0o757);
   assert.match((store.launchFor("a-q1") as { error: string }).error, /others の書き込み権/);
   await rm(exe);
@@ -162,4 +162,45 @@ test("壊れた agents.json: 起動は理由つきの error、一覧は error �
   await assert.rejects(store.list(), /agents.json が壊れている/);
   await assert.rejects(store.create({ name: "n", kind: "claude" }), /agents.json が壊れている/);
   assert.equal(await readFile(join(dir, "agents.json"), "utf8"), "{broken");
+});
+
+test("symlink の先の差し替え（自動更新）: 入れた path を保存し、起動・版は新しい先。先が消えたら理由。親の dir が others 書き込み可なら断る", async () => {
+  const { symlink, unlink } = await import("node:fs/promises");
+  const vers = join(dir, "versions");
+  await mkdir(vers, { recursive: true });
+  const v1 = join(vers, "2.1.1");
+  await writeFile(v1, "#!/bin/sh\necho '2.1.1 (Claude Code)'\n"); await chmod(v1, 0o755);
+  const bin = join(dir, "bin");
+  await mkdir(bin, { recursive: true });
+  const link = join(bin, "claude");
+  await symlink(v1, link);
+  const store = createNamedAgentStore({ dir, newId: () => "a-up1" });
+  const a = await store.create({ name: "up", kind: "claude", path: link });
+  assert.equal(a.path, link);
+  assert.equal((store.launchFor("a-up1") as { executable: string }).executable, v1);
+  assert.equal((await store.versionOf(a)).version, "2.1.1");
+  // 自動更新: 新しい版を置き、symlink を差し替え、古い版を消す
+  const v2 = join(vers, "2.1.2");
+  await writeFile(v2, "#!/bin/sh\necho '2.1.2 (Claude Code)'\n"); await chmod(v2, 0o755);
+  await unlink(link); await symlink(v2, link); await rm(v1);
+  assert.equal((store.launchFor("a-up1") as { executable: string }).executable, v2);
+  assert.equal((await store.versionOf(a)).version, "2.1.2");
+  assert.equal((await store.get("a-up1"))?.path, link);
+  // 先が消えたら起こさない
+  await rm(v2);
+  assert.match((store.launchFor("a-up1") as { error: string }).error, /path の file が無い/);
+  // symlink の親の dir が others に書き込める時は断る（保存も起動も）
+  await writeFile(v2, "#!/bin/sh\necho '2.1.2 (Claude Code)'\n"); await chmod(v2, 0o755);
+  await chmod(bin, 0o777);
+  try {
+    assert.match((store.launchFor("a-up1") as { error: string }).error, /入れた path の親の dir に others の書き込み権/);
+    await assert.rejects(store.create({ name: "up2", kind: "claude", path: link }), /入れた path の親の dir に others の書き込み権/);
+  } finally { await chmod(bin, 0o755); }
+});
+
+test("realpath の先が保存された古い記録もそのまま動く", async () => {
+  const exe = await fakeExe("claude-old-rec", "2.1.337 (Claude Code)");
+  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, agents: [{ id: "a-old1", name: "old", kind: "claude", path: exe, createdAt: "2026-01-01T00:00:00.000Z" }] }));
+  const store = createNamedAgentStore({ dir });
+  assert.equal((store.launchFor("a-old1") as { executable: string }).executable, exe);
 });

@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
-import { accessSync, constants as fscSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants as fscSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/codex/path.js";
 
@@ -81,6 +81,26 @@ export function ownershipProblem(resolved: string, uid: number | undefined = pro
   return { reason: null, warning };
 }
 
+/**
+ * 入れた path（symlink の時は link 自体とその親の dir）と、解いた先（とその親の dir）の両方の持ち主と書き込み権の検査。
+ * symlink を他の user が差し替えられる場所を断る。
+ */
+export function ownershipProblemFor(input: string, resolved: string, uid: number | undefined = process.getuid?.()): { reason: string | null; warning: string | null } {
+  let warning: string | null = null;
+  if (input !== resolved) {
+    let lst;
+    try { lst = lstatSync(input); } catch { return { reason: "入れた path が読めない", warning }; }
+    if (lst.isSymbolicLink() && uid !== undefined && lst.uid !== uid && lst.uid !== 0) return { reason: "入れた path の symlink の持ち主が center の user でも root でもない", warning };
+    let st;
+    try { st = statSync(dirname(input)); } catch { return { reason: "入れた path の親の dir が読めない", warning }; }
+    if (uid !== undefined && st.uid !== uid && st.uid !== 0) return { reason: "入れた path の親の dir の持ち主が center の user でも root でもない", warning };
+    if (st.mode & 0o002) return { reason: "入れた path の親の dir に others の書き込み権が在る", warning };
+    if (st.mode & 0o020) warning = "入れた path の親の dir に group の書き込み権が在る";
+  }
+  const o = ownershipProblem(resolved, uid);
+  return { reason: o.reason, warning: o.warning ?? warning };
+}
+
 /** 起動の時の軽い再検査（同期。--version は走らせない）: realpath・通常の file・実行権・持ち主と書き込み権。成功なら解決した path。 */
 export function checkExecutableQuick(p: string): { ok: true; resolvedPath: string } | { ok: false; reason: string } {
   const bad = validatePathString(p);
@@ -89,7 +109,7 @@ export function checkExecutableQuick(p: string): { ok: true; resolvedPath: strin
   try { resolved = realpathSync(p); } catch { return { ok: false, reason: "path の file が無い" }; }
   try { if (!statSync(resolved).isFile()) return { ok: false, reason: "path が通常の file ではない" }; } catch { return { ok: false, reason: "path の file が無い" }; }
   try { accessSync(resolved, fscSync.X_OK); } catch { return { ok: false, reason: "path の file に実行権が無い" }; }
-  const o = ownershipProblem(resolved);
+  const o = ownershipProblemFor(p, resolved);
   if (o.reason) return { ok: false, reason: o.reason };
   return { ok: true, resolvedPath: resolved };
 }
@@ -104,8 +124,8 @@ export interface CheckDeps {
   isExecutable(p: string): Promise<boolean>;
   /** shell を通さずに `<path> --version` を走らせ、stdout を返す。 */
   runVersion(p: string): Promise<string>;
-  /** 持ち主と書き込み権の検査（無ければ検査しない。既定では ownershipProblem）。 */
-  ownership?(resolved: string): string | null;
+  /** 持ち主と書き込み権の検査（無ければ検査しない。既定では ownershipProblemFor。input は入れた path）。 */
+  ownership?(resolved: string, input?: string): string | null;
   /** claude の最小の版（無ければ検査しない）。今の center には claude の最小の版の定数が無いので、既定（defaultCheckDeps）では検査しない。 */
   claudeMinVersion?: string;
 }
@@ -114,7 +134,7 @@ export const defaultCheckDeps = (): CheckDeps => ({
   realpath: (p) => realpath(p),
   isFile: async (p) => (await stat(p)).isFile(),
   isExecutable: async (p) => { try { await access(p, fsc.X_OK); return true; } catch { return false; } },
-  ownership: (p) => ownershipProblem(p).reason,
+  ownership: (p, input) => ownershipProblemFor(input ?? p, p).reason,
   runVersion: (p) => runVersionLimited(p),
 });
 
@@ -164,12 +184,25 @@ function spawnVersion(p: string): Promise<string> {
 /** 同時数の上限（2）と、同じ path の短い覚え（10 秒）を通した `--version`。 */
 export function runVersionLimited(p: string): Promise<string> {
   const now = Date.now();
-  const c = versionCache.get(p);
+  // key は解いた先の path と mtime・大きさ（先が替わったら取り直す）
+  const key = fileKey(p);
+  const c = versionCache.get(key);
   if (c && now - c.at < VERSION_CACHE_MS) return c.p;
   const pr = withVersionSlot(() => spawnVersion(p));
-  versionCache.set(p, { at: now, p: pr });
+  versionCache.set(key, { at: now, p: pr });
+  // 失敗した結果は覚えない
+  pr.catch(() => { if (versionCache.get(key)?.p === pr) versionCache.delete(key); });
   for (const [k, v] of versionCache) if (now - v.at >= VERSION_CACHE_MS) versionCache.delete(k);
   return pr;
+}
+
+/** 解いた先の path と mtime・大きさの key（読めなければ path だけ）。 */
+export function fileKey(p: string): string {
+  try {
+    const r = realpathSync(p);
+    const st = statSync(r);
+    return `${r}\0${st.mtimeMs}\0${st.size}`;
+  } catch { return p; }
 }
 
 /** 7.1 の検査: 絶対 path・記号なし・realpath・通常の file・実行権・`--version` で種類と最小の版。 */
@@ -181,7 +214,7 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
   try { resolved = await deps.realpath(p); } catch { return { ok: false, reason: "path の file が無い" }; }
   try { if (!(await deps.isFile(resolved))) return { ok: false, reason: "path が通常の file ではない" }; } catch { return { ok: false, reason: "path の file が無い" }; }
   if (!(await deps.isExecutable(resolved))) return { ok: false, reason: "path の file に実行権が無い" };
-  const own = deps.ownership?.(resolved) ?? null;
+  const own = deps.ownership?.(resolved, p) ?? null;
   if (own) return { ok: false, reason: own };
   let out: string;
   try { out = await deps.runVersion(resolved); } catch { return { ok: false, reason: "--version が失敗した" }; }
@@ -285,7 +318,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
   async function checkPath(kind: AgentKind, p: string): Promise<string> {
     const r = await check(kind, p);
     if (!r.ok) throw new NamedAgentError(r.reason);
-    return r.resolvedPath;
+    // 保存するのは利用者が入れた path（realpath は検査と起動のたびに解き直す。自動更新で版の dir が替わっても動く）
+    return p;
   }
 
   return {
@@ -297,7 +331,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const bad = validateName(input.name);
       if (bad) throw new NamedAgentError(bad);
       if (all(await load()).some((a) => a.name === input.name)) throw new NamedAgentError(`名前「${input.name}」は使われている`);
-      // 検査（--version）は列の外で先に済ませ、列の中で読み直して重複を確かめてから書く。保存するのは realpath で解決した path
+      // 検査（--version）は列の外で先に済ませ、列の中で読み直して重複を確かめてから書く。保存するのは利用者が入れた path
       const p = input.path ? await checkPath(kind, input.path) : undefined;
       return serial(async () => {
       const f = await load();
@@ -363,11 +397,15 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     },
     async versionOf(a, refresh) {
       if (!a.path) return { version: null, versionReason: "既定の探し方の実行 file（版はここでは取らない）" };
-      const key = `${a.kind}\0${a.path}`;
+      // key は kind・入れた path・解いた先の path と mtime・大きさ（symlink の先が替わったら取り直す）
+      const key = `${a.kind}\0${a.path}\0${fileKey(a.path)}`;
       let p = versions.get(key);
       if (!p || refresh) {
-        p = check(a.kind, a.path).then((r) => (r.ok ? { version: r.version, versionReason: null } : { version: null, versionReason: r.reason }));
-        versions.set(key, p);
+        const pr = check(a.kind, a.path).then((r) => (r.ok ? { version: r.version, versionReason: null } : { version: null, versionReason: r.reason }));
+        p = pr;
+        versions.set(key, pr);
+        // 失敗した結果は覚えない
+        void pr.then((r) => { if (r.version === null && versions.get(key) === pr) versions.delete(key); });
       }
       return p;
     },
