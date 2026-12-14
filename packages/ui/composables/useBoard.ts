@@ -45,7 +45,7 @@ export interface SessionGroup {
   /** The agent mark's tooltip. */
   agentTip: string;
   /** W33: what the agent + model mark shows (`model` absent: an older center that does not tell it). */
-  modelMark: Pick<Session, "agent" | "capabilities" | "model">;
+  modelMark: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel">;
   /** Why this center cannot run the session's agent (null: it can). Such a session has no terminal and cannot be woken or put to sleep. */
   unusable: string | null;
   /** The agent can report the number of background runs (false: not known, so none is counted). */
@@ -146,7 +146,7 @@ export function useBoard() {
       g.agent = agentOf(r);
       g.agentText = agentMarkText(r);
       g.agentTip = agentTip(r);
-      g.modelMark = { agent: r.agent, capabilities: r.capabilities, model: r.model };
+      g.modelMark = { agent: r.agent, capabilities: r.capabilities, model: r.model, effectiveModel: r.effectiveModel };
       g.unusable = agentUnusable(r);
       g.backgroundKnown = r.backgroundKnown !== false && r.capabilities?.backgroundCount !== false;
       g.auth = r.auth ?? null;

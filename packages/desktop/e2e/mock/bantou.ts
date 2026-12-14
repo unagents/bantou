@@ -198,6 +198,12 @@ export class MockBantou {
   setModelRequests: { name: unknown; model: unknown; restart: unknown }[] = [];
   /** W33: when set, `setSessionModel` fails with this message (the center's refusal). */
   setModelError: string | null = null;
+  /** W38: when set, `setSessionModel` with restart saves but does not re-launch, answering this reason (the center's safety check). */
+  setModelRestartRefusal: string | null = null;
+  /** W38: the center's common model (claude only): a session without its own model answers it as `effectiveModel`. */
+  centerCommonModel: string | null = null;
+  /** W38: an older center (before W32): its Session has no `model` / `effectiveModel`, so a session document asking for them fails validation. */
+  centerWithoutModel = false;
   /** Session documents the mock was sent (operation name, and whether it asked for `inputLocked`), validation failures included. */
   sessionDocs: { op: string; withLock: boolean }[] = [];
   /** Inputs the mock center refused because the session's input is held. */
@@ -271,6 +277,7 @@ export class MockBantou {
       ...(e.agent !== undefined ? { agent: e.agent as string } : {}),
       ...(e.capabilities !== undefined ? { capabilities: e.capabilities as Session["capabilities"] } : {}),
       model: (e.model as string | null | undefined) ?? null,
+      effectiveModel: (e.model as string | null | undefined) ?? ((e.agent ?? "claude") === "claude" ? this.centerCommonModel : null),
     };
   }
 
@@ -541,6 +548,10 @@ export class MockBantou {
       delete x.agent;
       delete x.capabilities;
     }
+    if (this.centerWithoutModel) {
+      delete x.model;
+      delete x.effectiveModel;
+    }
     return x;
   }
 
@@ -682,8 +693,17 @@ export class MockBantou {
         if (this.setModelError) throw new MockGqlError(this.setModelError, "BAD_USER_INPUT");
         const e = this.centerSessions.find((x) => x.name === name);
         if (!e) throw new MockGqlError(`no such session: ${name}`, "BAD_USER_INPUT");
-        e.model = (v.model as string | null | undefined) ?? null;
-        return { setSessionModel: { name, model: e.model } };
+        // the same checks as the center (W38 L2): the name's characters and at most 200 of them
+        const m = (v.model as string | null | undefined) || null;
+        if (m !== null && !/^[A-Za-z0-9._\[\]][A-Za-z0-9._\[\]-]*$/.test(m)) throw new MockGqlError("model は英数字と . _ [ ] - のみ（先頭は - 不可）", "OPERATION_FAILED");
+        if (m !== null && m.length > 200) throw new MockGqlError("model の名前が長すぎる（200 文字まで）", "BAD_USER_INPUT");
+        e.model = m;
+        // the center's answer (W38): re-launched or not, and why not (the model is saved anyway)
+        const running = !e.sleeping && (e.state === "connected" || e.state === "starting");
+        const asked = v.restart === true;
+        const refused = !asked ? null : !running ? "止まっている（次の起動から反映）" : this.setModelRestartRefusal;
+        this.centerSessionsChanged("changed", name);
+        return { setSessionModel: { name, model: e.model, modelRestarted: asked ? refused === null : null, modelRestartReason: refused } };
       }
       case "RestartSession": {
         await this.centerTool("rc_stop", { project: name });
@@ -963,6 +983,9 @@ export class MockBantou {
               throw new MockGqlError('Cannot query field "status" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
             }
             if (/\binputLocked\b/.test(query) || /\bsleeping\b/.test(query)) this.sessionDocs.push({ op, withLock: /\binputLocked\b/.test(query) });
+            if (this.centerWithoutModel && /\bsleeping\b/.test(query) && /\b(model|effectiveModel)\b/.test(query)) {
+              throw new MockGqlError(`Cannot query field "${/\bmodel\b/.test(query) ? "model" : "effectiveModel"}" on type "Session".`, "GRAPHQL_VALIDATION_FAILED");
+            }
             if (this.centerWithoutInputLock && /\binputLocked\b/.test(query)) {
               throw new MockGqlError('Cannot query field "inputLocked" on type "Session".', "GRAPHQL_VALIDATION_FAILED");
             }

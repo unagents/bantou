@@ -94,6 +94,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     inputLocked: false,
     agent: "claude",
     model: null,
+    effectiveModel: null,
     backgroundKnown: true,
     capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" },
     ...s,
@@ -143,9 +144,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/setSessionModel\(/.test(q)) {
       const err = center.tools.get("set_model_error") as unknown as string | undefined;
       if (err) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: err }] })), true;
-      const model = (v.model as string | null | undefined) ?? null;
-      patch(String(v.name), { model });
-      return json({ setSessionModel: { name: String(v.name), model } }), true;
+      // the same checks as the center (W38 L2) and its answer: re-launched or not, and why not (`set_model_restart_refusal`)
+      const model = (v.model as string | null | undefined) || null;
+      const refuse = (message: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message }] })), true);
+      if (model !== null && !/^[A-Za-z0-9._\[\]][A-Za-z0-9._\[\]-]*$/.test(model)) return refuse("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
+      if (model !== null && model.length > 200) return refuse("model の名前が長すぎる（200 文字まで）");
+      patch(String(v.name), { model, effectiveModel: model });
+      const asked = v.restart === true;
+      const reason = asked ? ((center.tools.get("set_model_restart_refusal") as unknown as string | undefined) ?? null) : null;
+      return json({ setSessionModel: { name: String(v.name), model, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } }), true;
     }
     if (/startSessionLogin\(/.test(q)) return json({ startSessionLogin: { name: String(v.name), loginUrl: "https://login.example.test/oauth?code=e2e" } }), true;
     if (/submitSessionLoginCode\(/.test(q)) {

@@ -10,7 +10,7 @@ const props = defineProps<{
   reason?: string | null;
   instructions?: boolean;
   /** W33: the session's agent and model (shown as a small mark; absent: not shown). */
-  modelMark?: Pick<Session, "agent" | "capabilities" | "model"> | null;
+  modelMark?: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> | null;
 }>();
 
 const remoteOpen = ref(false);
