@@ -35,7 +35,7 @@ const sign = () => (props.resizes === "before" ? 1 : -1);
 
 function onPointerDown(ev: PointerEvent) {
   if (ev.button !== 0 || dragging.value || !el.value) return;
-  // No text selection / native drag from here on; the capture keeps the moves coming over xterm, iframes and outside the window.
+  // No text selection / native drag from here on; the capture keeps the moves coming over iframes and outside the window.
   ev.preventDefault();
   el.value.focus({ preventScroll: true });
   el.value.setPointerCapture(ev.pointerId);

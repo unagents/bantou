@@ -64,8 +64,6 @@ export const M_SET_SESSION_MODEL = "mutation SetSessionModel($name: String!, $mo
 export const M_SET_SESSION_MODEL_OLD = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart) { name model } }";
 /** R20: `interrupt` (re-launch a working session only when the user confirmed) and the launch's `effectiveModel` in the answer. */
 export const M_SET_SESSION_MODEL_INTERRUPT = "mutation SetSessionModel($name: String!, $model: String, $restart: Boolean, $interrupt: Boolean) { setSessionModel(name: $name, model: $model, restart: $restart, interrupt: $interrupt) { name model effectiveModel modelRestarted modelRestartReason } }";
-export const M_TERMINAL_INPUT = "mutation TerminalInput($session: String!, $dataB64: String!) { terminalInput(session: $session, dataB64: $dataB64) }";
-export const M_TERMINAL_RESIZE = "mutation TerminalResize($session: String!, $cols: Int!, $rows: Int!) { terminalResize(session: $session, cols: $cols, rows: $rows) }";
 export const M_ATTACH_TO_SESSION = "mutation AttachToSession($session: String!, $type: String!, $dataB64: String!) { attachToSession(session: $session, type: $type, dataB64: $dataB64) { path bytes } }";
 
 // -- subscription documents ---------------------------------------------------------------------------------
@@ -74,7 +72,6 @@ export const S_SESSIONS_CHANGED = "subscription SessionsChanged { sessionsChange
 /** For a center whose schema has no `detail` yet (an older host): the same stream without it. */
 export const S_SESSIONS_CHANGED_NO_DETAIL = "subscription SessionsChanged { sessionsChanged { reason name } }";
 export const S_SESSION_MESSAGE = "subscription SessionMessage { sessionMessage { session text at } }";
-export const S_TERMINAL_OUTPUT = "subscription TerminalOutput($session: String!, $after: Int) { terminalOutput(session: $session, after: $after) { type id data status } }";
 
 // -- answers -> screen types ------------------------------------------------------------------------------
 

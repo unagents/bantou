@@ -75,14 +75,4 @@ export {
 export { errorText, logWebview } from "./log";
 export { deleteSessionRequest, getSessionRequest, getSessionRequestArtifact } from "./request-detail";
 export { CENTER_DETAIL_UNSUPPORTED, RequestDetailError } from "./session-changes-util";
-export {
-  onSessionOutput,
-  onSessionOutputStatus,
-  sessionInput,
-  sessionOutputStart,
-  sessionOutputStop,
-  sessionResize,
-  type SessionOutput,
-  type SessionOutputStatus,
-} from "./terminal";
 export { pickDirectory } from "./workspace";

@@ -64,15 +64,10 @@ function sniffImageType(b: Uint8Array): string | undefined {
 const sessionPath = (session: unknown, tail: string) => `/api/sessions/${encodeURIComponent(String(session ?? ""))}/${tail}`;
 
 /**
- * Terminal commands that are not an RPC: each has its own route (design 5.1). Returns undefined for any other command.
- * `session_output_start` / `_stop` are not here (they open and close an EventSource, see `startOutput`).
+ * Commands that are not an RPC: each has its own route (design 5.1). Returns undefined for any other command.
  */
 function terminalRequest(cmd: string, args: Record<string, unknown> | undefined, opts: InvokeOptions | undefined): { path: string; headers: Record<string, string>; body: BodyInit } | undefined {
   switch (cmd) {
-    case "session_input":
-      return { path: sessionPath(args?.session, "input"), headers: { "content-type": "application/json" }, body: JSON.stringify({ data: args?.dataB64 }) };
-    case "session_resize":
-      return { path: sessionPath(args?.session, "resize"), headers: { "content-type": "application/json" }, body: JSON.stringify({ cols: args?.cols, rows: args?.rows }) };
     case "session_attach_bytes": {
       const { "x-bantou-session": session, ...rest } = opts?.headers ?? {};
       if (!opts?.body) throw new RpcError(0, "画像の body が無い");
@@ -86,8 +81,6 @@ function terminalRequest(cmd: string, args: Record<string, unknown> | undefined,
 }
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>, opts?: InvokeOptions): Promise<T> {
-  if (cmd === "session_output_start") return startOutput(String(args?.session ?? ""), (args?.after as number | null | undefined) ?? null) as T;
-  if (cmd === "session_output_stop") return stopOutput(String(args?.session ?? "")) as T;
   const term = terminalRequest(cmd, args, opts);
   if (!term && opts?.body) throw new RpcError(0, `${cmd} は body を送れない`);
   let res: Response;
@@ -127,57 +120,6 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>, opts?: Inv
     throw new RpcError(res.status, "応答が JSON でない（ログイン画面かもしれない）");
   }
   return json as T;
-}
-
-// -- terminal output: one EventSource per session, re-presented as the desktop's `session-output` /
-// `session-output-status` events so `useTerminalStore` runs unchanged. The browser reconnects by itself with `Last-Event-ID`.
-const SESSION_OUTPUT_EVENT = "session-output";
-const SESSION_OUTPUT_STATUS_EVENT = "session-output-status";
-const outputs = new Map<string, EventSource>();
-
-function stopOutput(session: string): void {
-  outputs.get(session)?.close();
-  outputs.delete(session);
-}
-
-function startOutput(session: string, after: number | null): void {
-  stopOutput(session);
-  const url = sessionPath(session, "output") + (after !== null ? `?after=${after}` : "");
-  const es = new EventSource(url);
-  outputs.set(session, es);
-  const status = (state: "connected" | "retrying" | "rejected", message: string | null) => dispatch(SESSION_OUTPUT_STATUS_EVENT, { session, state, message });
-  es.addEventListener("output", (e) => {
-    const m = e as MessageEvent<string>;
-    if (!/^\d+$/.test(m.lastEventId)) return;
-    const id = Number(m.lastEventId);
-    if (!Number.isSafeInteger(id)) return;
-    dispatch(SESSION_OUTPUT_EVENT, { session, id, data: m.data, reset: false });
-  });
-  es.addEventListener("reset", () => dispatch(SESSION_OUTPUT_EVENT, { session, id: 0, data: "", reset: true }));
-  es.addEventListener("status", (e) => {
-    try {
-      const p = JSON.parse((e as MessageEvent<string>).data) as { state?: string; message?: string | null };
-      if (p.state === "connected" || p.state === "retrying" || p.state === "rejected") status(p.state, p.message ?? null);
-    } catch {
-      // a frame that is not JSON carries no state
-    }
-  });
-  // A dropped connection is retried by the browser (`retrying`); `open` after that is `connected`. When the browser gave up
-  // (a non-200 answer or an expired Access session) the watch checks the session, then we say `rejected`.
-  let everOpen = false;
-  startSessionWatch(es, () => {
-    if (outputs.get(session) !== es) return;
-    es.close();
-    outputs.delete(session);
-    status("rejected", "output stream closed");
-  });
-  es.addEventListener("open", () => {
-    if (everOpen) status("connected", null);
-    everOpen = true;
-  });
-  es.addEventListener("error", () => {
-    if (es.readyState !== EventSource.CLOSED) status("retrying", null);
-  });
 }
 
 // One EventSource for every listener (the backend fans the center's events out to all browsers; one stream per tab is enough).
@@ -227,9 +169,8 @@ function ensureSource() {
   for (const event of listeners.keys()) attach(event);
 }
 
-/** Events this file raises itself (the browser's own, and the per-session terminal streams): not on `GET /api/events`. */
-const isLocalEvent = (event: string) =>
-  event === OS_WAKE_EVENT || event === OS_NETWORK_EVENT || event === SESSION_OUTPUT_EVENT || event === SESSION_OUTPUT_STATUS_EVENT;
+/** Events this file raises itself (the browser's own): not on `GET /api/events`. */
+const isLocalEvent = (event: string) => event === OS_WAKE_EVENT || event === OS_NETWORK_EVENT;
 
 function attach(event: string) {
   if (!source || sourceListeners.has(event) || isLocalEvent(event)) return;

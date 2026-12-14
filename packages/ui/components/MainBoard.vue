@@ -8,7 +8,7 @@ import ConversationView from "./conversation/ConversationView.vue";
 import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
 import { useConversationDrop } from "../composables/useConversationDrop";
-import { useCenterOld, CENTER_OLD_NOTICE } from "../composables/useCenterOld";
+import { useCenterOld, CENTER_OLD_NOTICE, TERMINAL_VIEW_NOTICE } from "../composables/useCenterOld";
 
 const props = defineProps<{
   /** A session to show picked (web: the URL `/s/<name>` opened at PC width). Unset: the board picks as usual. */
@@ -300,7 +300,7 @@ defineExpose({ openCenter, openCenterUpdate });
             :instructions="selectedGroup.instructions"
             :model-mark="selectedGroup.modelMark"
           />
-          <!-- the session's terminal -->
+          <!-- the session's conversation (a terminal-view session only gets a notice) -->
           <div
             class="min-h-0 min-w-0 flex-1 overflow-hidden"
             data-testid="right-col"
@@ -339,16 +339,12 @@ defineExpose({ openCenter, openCenterUpdate });
               <ConversationView class="min-h-0 flex-1" :session="selectedGroup.name" />
               <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" />
             </div>
-            <TerminalView
+            <p
               v-else
-              :session="selectedGroup.name"
-              :auth="selectedGroup.auth"
-              :input-locked="selectedGroup.inputLocked"
-              :startup-waiting="selectedGroup.startupWaiting"
-              :agent-text="selectedGroup.agentText"
-              :agent-tip="selectedGroup.agentTip"
-              @relogin="loginOpen = true"
-            />
+              class="text-cork-muted flex h-full items-center justify-center p-6 text-center text-sm"
+              role="status"
+              data-testid="terminal-view-notice"
+            >{{ TERMINAL_VIEW_NOTICE }}</p>
           </div>
         </main>
         <main v-else-if="selectMissing" class="min-h-0 min-w-0 flex-1 overflow-y-auto p-6" role="alert" data-testid="session-missing">

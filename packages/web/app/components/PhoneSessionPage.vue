@@ -13,6 +13,8 @@ import StatusBar from "../../../ui/components/conversation/StatusBar.vue";
 import Composer from "../../../ui/components/conversation/Composer.vue";
 import { useConversationDrop } from "../../../ui/composables/useConversationDrop";
 
+import { TERMINAL_VIEW_NOTICE } from "../../../ui/composables/useCenterOld";
+
 const props = defineProps<{ name: string }>();
 const name = computed(() => props.name);
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
@@ -187,19 +189,7 @@ function renamed(from: string, to: string) {
         <ConversationView class="min-h-0 flex-1" :session="name" />
         <Composer ref="conversationComposer" :session="name" :locked="inputLocked" />
       </div>
-      <TerminalView
-        v-else
-        :key="name"
-        :session="name"
-        hide-name
-        :auth="auth"
-        :input-locked="inputLocked"
-        :startup-waiting="startupWait"
-        :agent-text="agentText"
-        :agent-tip="tip"
-        :hold-size="keyboardBox?.keyboard === true"
-        @relogin="loginOpen = true"
-      />
+      <p v-else class="text-cork-muted flex h-full items-center justify-center p-6 text-center text-sm" role="status" data-testid="terminal-view-notice">{{ TERMINAL_VIEW_NOTICE }}</p>
     </main>
 
     <UModal v-model:open="sleepAskOpen" :title="`${name} をスリープさせる`" :description="sleepAsk?.message">

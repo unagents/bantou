@@ -1,12 +1,11 @@
 import { getPlatform, getTransport } from "~/tauri";
-import { inputText, sniffImageType, toBase64 } from "./attachment-util";
+import { sniffImageType, toBase64 } from "./attachment-util";
 import { graphql } from "./graphql";
 import { M_ATTACH_TO_SESSION } from "./graphql-docs";
-import { sessionInput } from "./terminal";
 
 /** Mirror of `src-tauri/src/attachment.rs::AttachOutcome`. */
 export interface AttachOutcome {
-  /** Paths (on the center host) already typed into the session's pty. */
+  /** Paths (on the center host) of the saved files. */
   saved: string[];
   /** One short reason per refused / failed image. */
   errors: string[];
@@ -15,7 +14,7 @@ export interface AttachOutcome {
 }
 
 /**
- * Clipboard image: saved on the center (`attachToSession`), then its path is typed into the session's pty (`terminalInput`).
+ * Clipboard image: saved on the center (`attachToSession`), its path is returned (nothing is typed into a session).
  * A refusal comes back in `errors` (one short reason), like the paths of dropped files.
  */
 export async function sessionAttachBytes(session: string, bytes: Uint8Array): Promise<AttachOutcome> {
@@ -27,13 +26,7 @@ export async function sessionAttachBytes(session: string, bytes: Uint8Array): Pr
   } catch (e) {
     return { saved: [], errors: [e instanceof Error ? e.message : String(e)] };
   }
-  const out: AttachOutcome = { saved: [path], errors: [] };
-  try {
-    await sessionInput(session, toBase64(new TextEncoder().encode(inputText(out.saved))));
-  } catch (e) {
-    out.errors.push(`path は保存したが入力に書けなかった: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  return out;
+  return { saved: [path], errors: [] };
 }
 
 /** A browser shell (web) picks files with a file input and uploads their bytes; the desktop has neither. */

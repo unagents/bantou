@@ -144,7 +144,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const sessionOfAll = (s: { name: string; state: string; inputLocked?: boolean }) => ({
     ...Object.fromEntries(["sessionUrl", "source", "lastError", "path", "contextUsage", "instructions", "activity", "activityAt", "background", "remote", "auth", "loginUrl", "loginError"].map((k) => [k, null])),
     sleeping: false,
-    view: "terminal",
+    view: "conversation",
     inputLocked: false,
     agent: "claude",
     model: null,
