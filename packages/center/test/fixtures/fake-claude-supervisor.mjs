@@ -99,4 +99,5 @@ rl.on("line", (l) => {
     if (echo) out({ type: "command_lifecycle", state: "completed", command_id: id });
   }
 });
-rl.on("close", () => process.exit(0));
+// FAKE_STAY_ON_CLOSE=1: stdin が閉じても終わらない（center が SIGKILL された後に残る孤児の再現。E2-3g4b）
+rl.on("close", () => { if (process.env.FAKE_STAY_ON_CLOSE === "1") return void setInterval(() => {}, 1000); process.exit(0); });

@@ -102,7 +102,7 @@ writeFileSync(claudeRec, "");
   let lastRunning: Running | undefined;
   /** test の本体を包む。落ちた時だけ、待っていた条件・一覧・log・偽の agent の引数を error に付ける。 */
   const guard = <T>(body: () => Promise<T>): Promise<T> => withDiag(() => ({ c: lastRunning, token: TOKEN, claudeRec, codexRec }), body);
-  async function start(port: number): Promise<Running> {
+  async function start(port: number, extraEnv: Record<string, string> = {}): Promise<Running> {
   // 会話の道は起動前に作業 dir の信頼を確かめる。test の作業 dir（work）を、claude・codex の信頼の記録に入れておく
   mkdirSync(join(home, ".claude"), { recursive: true });
   mkdirSync(join(home, ".codex"), { recursive: true });
@@ -133,6 +133,7 @@ writeFileSync(claudeRec, "");
       FAKE_ARGV_LOG: claudeRec,
       FAKE_CODEX_REC: codexRec,
       FAKE_CLAUDE_LIVE: "1",
+      ...extraEnv,
       FAKE_CLAUDE_STDIN_LOG: join(work, "claude-stdin.hex"),
       FAKE_CODEX_USAGE: "1",
       FAKE_CODEX_SCENE: "turn",
@@ -199,7 +200,12 @@ const projDir = (n: string): string => {
   return p;
 };
 const claudeLaunches = () => readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; pid: number });
-const codexLaunch = () => JSON.parse(readFileSync(codexRec, "utf8")) as { argv: string[]; pid: number };
+/** 1 行ずつ足された thread/start・thread/resume の記録。codexLaunch は最後の 1 件を、argv（resume なら ["resume", id]、無ければ []）と pid の形で返す */
+const codexLaunches = () => readFileSync(codexRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { method: string; threadId: string | null; pid: number });
+const codexLaunch = () => {
+  const r = codexLaunches().at(-1);
+  return { argv: r?.method === "thread/resume" ? ["resume", r.threadId ?? ""] : [], pid: r?.pid ?? 0 };
+};
 const walk = (d: string): string[] => {
   const out: string[] = [];
   try {
@@ -272,6 +278,6 @@ const argText = (argv: string[]): string => argv.join("\u0000");
   }
 }
 
-  return { gateDir, guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
+  return { gateDir, guard, sleep, TOKEN, work, pids, until, freePort, bin, fakeClaude, fakeCodex, home, stateDir, claudeRec, claudeStdin, codexRec, start, BAD, healthy, gql, listSessions, PORT_SESSIONS, claudeHome, codexHome, memToken, setHandoff, projDir, claudeLaunches, codexLaunch, codexLaunches, alive, walk, rolloutOf, completes, rows, rowOf, idle, sleepOf, argText, startWithMemory, sleepAndCheck, wakeAndCheck, askResession, newMemory, centerDir, stopAll, get memory() { return memory; }, get broker() { return broker; } };
 }
 export type Smoke = Awaited<ReturnType<typeof createSmoke>>;

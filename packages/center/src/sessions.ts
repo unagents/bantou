@@ -690,6 +690,12 @@ export function createSessionManager(opts: {
               log(`孤児回収に失敗（引き継ぎは続行）: ${name} ${(e as Error).message}`);
             }
           }
+          // E2-3g4b: 前の center が SIGKILL 等で残した会話の道の claude（lock に pid が残る）を、起こす前に止める（止めないと claim が locked で断られる）
+          try {
+            await conv.guard.reapStale(name);
+          } catch (e) {
+            log(`残った claude の回収に失敗（起動は続行）: ${name} ${(e as Error).message}`);
+          }
           // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
           const specOnce = async () => {
             if (specCache === undefined && t.conversationLaunch) specCache = await t.conversationLaunch(name).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
