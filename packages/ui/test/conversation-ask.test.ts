@@ -29,7 +29,7 @@ test("plan の返事: 承認 = allow、差し戻し = deny + 理由", () => {
   assert.deepEqual(planReply(false), { decision: "deny" });
 });
 
-test("question の返事: answers は 質問の文 → label（複数選択は , で繋ぐ）", () => {
+test("question の返事: answers は 質問の文 → 選んだ label の配列（R36 low6: 複数選択を 1 つの文字列に繋がない）", () => {
   const qs = questionsOf({
     questions: [
       { question: "言語は?", header: "lang", options: [{ label: "TS", description: "typed" }, { label: "Go" }], multiSelect: false },
@@ -49,7 +49,7 @@ test("question の返事: answers は 質問の文 → label（複数選択は ,
   assert.deepEqual(toggleChoice(b, "web", true), ["desktop"]);
   assert.equal(questionsComplete(qs, [a]), false);
   assert.equal(questionsComplete(qs, [a, b]), true);
-  assert.deepEqual(questionReply(qs, [a, b]), { decision: "answer", answers: { "言語は?": "Go", "対象は?": "web, desktop" } });
+  assert.deepEqual(questionReply(qs, [a, b]), { decision: "answer", answers: { "言語は?": ["Go"], "対象は?": ["web", "desktop"] } });
 });
 
 test("種類: type と道具の名前で分ける", () => {

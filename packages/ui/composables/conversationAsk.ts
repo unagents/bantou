@@ -90,12 +90,15 @@ export function questionsComplete(questions: readonly AskQuestionItem[], picked:
   return questions.length > 0 && questions.every((_, i) => (picked[i]?.length ?? 0) > 0);
 }
 
-/** question の返事: answers = 質問の文 → 選んだ label（複数は ", " で繋ぐ。AskUserQuestion の answers の形）。 */
+/**
+ * question の返事: answers = 質問の文 → 選んだ label の配列（単一選択も 1 つの配列）。
+ * agent ごとの形への写し（claude: "a, b" の文字列、codex: 配列のまま）は center がする。
+ */
 export function questionReply(questions: readonly AskQuestionItem[], picked: readonly (readonly string[])[]): AskReply {
-  const answers: Record<string, string> = {};
+  const answers: Record<string, string[]> = {};
   questions.forEach((q, i) => {
     const p = picked[i] ?? [];
-    if (p.length > 0) answers[q.question] = p.join(", ");
+    if (p.length > 0) answers[q.question] = [...p];
   });
   return { decision: "answer", answers };
 }

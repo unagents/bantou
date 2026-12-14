@@ -71,7 +71,7 @@ export type ConversationLiveItem = ConversationEvent | PartialEvent;
 export type SendMessageResult = "ok" | "not_running" | "locked";
 
 /** answerAsk の返事（center の AskReplyInput）。decision: allow / deny / answer。remember は permission の allow だけ。 */
-export type AskReply = { decision: "allow" | "deny" | "answer"; remember?: boolean; message?: string; answers?: Record<string, string>; updatedInput?: unknown };
+export type AskReply = { decision: "allow" | "deny" | "answer"; remember?: boolean; message?: string; /** question の答え: 質問の文 → 選んだ label の配列（単一選択も配列。claude の形 "a, b" への写しは center がする） */ answers?: Record<string, string[]>; updatedInput?: unknown };
 /** answerAsk の結果。already_resolved なら by（誰が）と decision（何を）。 */
 export type AnswerAskResult = { result: "ok" | "already_resolved" | "unknown" | "invalid"; decision?: AskResolvedBody["decision"] | null; by?: ClientRef | null; message?: string | null };
 /** pendingAsks の 1 つ（center の PendingAsk = AskBody から kind を除き at を足した物）。 */
