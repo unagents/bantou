@@ -90,8 +90,30 @@ const editSaving = ref(false);
 /** The sessions the changed path counts for from their next start (the answer's `sessions`). */
 const nextStart = ref<{ id: string; sessions: string[] } | null>(null);
 
+const editCheckResult = ref<{ ok: boolean; text: string } | null>(null);
+const editChecking = ref(false);
+watch(editPath, () => (editCheckResult.value = null));
+/** R22: the change form's path check (the same as the add form's). */
+async function editCheck(a: NamedAgent) {
+  if (!editPath.value.trim()) return;
+  editChecking.value = true;
+  try {
+    const r = await agentExecutableCheck(a.kind, editPath.value.trim());
+    editCheckResult.value = r.ok
+      ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}` }
+      : { ok: false, text: r.reason ?? "使えません" };
+  } catch (e) {
+    editCheckResult.value = { ok: false, text: messageOf(e) };
+  } finally {
+    editChecking.value = false;
+  }
+}
+/** R22: what "ログイン: 未確認" means (this screen has no login yet). */
+const loginHelp = "この画面からのログインは未対応。今は、その agent で session を起こし、その session のログイン（ログインの印、または claude / codex の画面）でログインする";
+
 function startEdit(a: NamedAgent) {
   editId.value = a.id;
+  editCheckResult.value = null;
   editName.value = a.name;
   editPath.value = a.path ?? "";
   editError.value = null;
@@ -206,8 +228,23 @@ const menuOf = (a: NamedAgent) => [
       >
         <template v-if="editId === a.id">
           <div class="flex min-w-0 flex-1 flex-col gap-2" data-testid="named-agent-edit">
-            <UInput v-model="editName" class="w-full" data-testid="named-agent-edit-name" />
-            <UInput v-model="editPath" class="w-full font-mono" placeholder="既定" data-testid="named-agent-edit-path" />
+            <UFormField label="名前">
+              <UInput v-model="editName" class="w-full" data-testid="named-agent-edit-name" />
+            </UFormField>
+            <UFormField label="実行 file の path（任意。空なら既定）">
+              <div class="flex gap-2">
+                <UInput v-model="editPath" class="min-w-0 flex-1 font-mono" placeholder="既定" data-testid="named-agent-edit-path" />
+                <UButton size="sm" variant="soft" label="確かめる" :loading="editChecking" :disabled="!editPath.trim()" data-testid="named-agent-edit-check" @click="editCheck(a)" />
+              </div>
+            </UFormField>
+            <p
+              v-if="editCheckResult"
+              class="text-xs whitespace-pre-wrap"
+              :class="editCheckResult.ok ? 'text-cork-muted' : 'text-cork-danger-text'"
+              data-testid="named-agent-edit-check-result"
+            >
+              {{ editCheckResult.text }}
+            </p>
             <p v-if="editError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agent-edit-error">{{ editError }}</p>
             <div class="flex justify-end gap-2">
               <UButton size="sm" variant="ghost" color="neutral" label="やめる" @click="editId = null" />
@@ -224,7 +261,7 @@ const menuOf = (a: NamedAgent) => [
             </div>
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
             <span class="text-cork-muted text-xs">
-              <span data-testid="named-agent-row-login">ログイン: {{ loginLabel(a.login) }}</span>
+              <span data-testid="named-agent-row-login" :title="a.login === 'OK' ? undefined : loginHelp">ログイン: {{ loginLabel(a.login) }}</span>
               · <span data-testid="named-agent-row-sessions">session {{ a.sessionCount }}</span>
             </span>
             <p v-if="nextStart?.id === a.id" class="text-cork-muted text-xs" data-testid="named-agent-next-start">

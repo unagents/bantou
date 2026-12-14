@@ -109,7 +109,7 @@ async function create() {
         >
           <PathField v-model="folder" :can-pick="canPick" :placeholder="folderPlaceholder" testid="add-folder" @enter="create" @error="actionError = $event" />
         </UFormField>
-        <UFormField v-if="named" label="エージェント">
+        <UFormField v-if="named" label="エージェント" help="設定 → エージェント で足せる">
           <URadioGroup v-model="namedPick" :items="namedItems" value-key="value" data-testid="add-named-agent" />
         </UFormField>
         <UFormField v-else-if="picker" label="エージェント">
