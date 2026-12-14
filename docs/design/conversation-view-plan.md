@@ -182,7 +182,7 @@
 | X1 | codex の app-server の driver（JSON-RPC） | 済み（82e2d922） |
 | X2 | codex の normalize と許可の写し | 済み（6838e7af、1f8fc6db） |
 | X3 | codex の supervisor（permission mode の写しの直し 0a7bc2f4） | 済み（e8b6f3c7） |
-| X4 | sessions で codex の会話の session を振り分ける | 未 |
+| X4 | sessions で codex の会話の session を振り分ける | 済み（20079135、test d37a5d7c。`--add-dir` → app-server の `writableRoots` 70b0fbd9） |
 
 ### 済んだ単位
 - U0〜U3: 調べ（文書。U1 = 374d5b6f を merge。U2・U3 の答えは設計 1.1 の 2・10）
@@ -195,8 +195,29 @@
 - R33: 中断の判定・壊れた control_request・停止の timer 等を直した（bed7f33c）。lock の競り・生きた center の lock・process group を直した（24cdadc6）。
 - R34: H1・M2（会話の session の全部の操作を stream の道に通す）を直した（25d6426e）。起動に失敗した session の test を足した（de11a073）。
 
+### その後に済んだ単位（2026-12-14、`8b256023..origin/feat/conversation-view` の log から）
+- B10 0bc3a68d（result の後に get_context_usage を聞き usage の AgentEvent に流す）
+- B12 860c38a4・test 8b8e5e23（起動の指示を最初の発言に、最初の turn まで lock）。lock の結線 7c234b95（sendMessage を最初の turn の前は locked で断る）
+- B13 f5154d81（リセッション・スリープ・起こし。依頼は center の発言、区切りは hub の divider 1 つ、起こしの失敗は眠りに戻す）
+- B14 6f1b6efc（sendMessage の attachmentIds。画像は base64 の image の block、他は path の文）
+- B16 fa8a2f89（hooks・statusLine・transcript の二重を止める）。許可待ちの messenger の知らせ（onAwaiting）は e6d77cde で外した（設計 8 節の 2 の決定）
+- B18 8860da84（承認の知らせ直しを supervisor の発言で入れる）
+- C3 5bdbce6c（protocolFeatures・Session.view・会話の session の端末の口を断る・添付・古い client への案内）
+- C4 d4f2ba2e（1 万件の結合 test）
+- X4 20079135・test d37a5d7c。codex の `--add-dir` → app-server の sandbox の `writableRoots` 70b0fbd9
+- UI6 4f1eaa51・test f761eb57（偽の center に会話の session の口と e2e）
+- UI7 1b231678。付いて行く状態の直し 27206bec（利用者の操作で外す・overflow-anchor を外す）・27ef3b04（描き直しの後に本当の一番下へ置き直す・web の e2e の keyboard）
+- UI8 034e44c5（古い center への案内・desktop の e2e に窓の大きさの変化）
+- UI9 cf932599（desktop の Rust の添付は id を返す）・fe20a91f（Composer の添付の釦）・3d144b1a（drop を入力欄の添付へ）・e2e 7e046bf7
+
+### その後の review と直し
+- R34: M1・L1・L2・L4（会話の buffer を改名に付いて行かせ、消す時に hub も捨てる。token の revoke・preflight の resume・web の setPermissionMode）fab6a11e。H1・M2 は上の 25d6426e・de11a073。
+- R35: M1 1f70a63f（外部記憶へは橋の event だけ。1 turn に 2 件ずつ入らない）/ M2 e62f8492（古い client の REST output は案内の後も stream を開いたまま）/ M3 17a22f5b（codex の最初の発言は turn/start の結果で確定）/ L1 ba0c1517（止めの後始末は新しい supervisor に触らない）/ L3 69ee42f3（引継ぎの無い wake が関門で拒まれたら眠りに戻す）/ L4 f320bf73（未知の codex の通知は method・type だけを notice に）/ L5 a32e26f4（requireSession が core に無い時に通すのは会話の session だけ）/ L6 98c54688（添付は普通の file だけ）/ L7 18cc290b（codex の networkAccess を config.toml に合わせる）。L2 の commit は log に無い。
+- R36（8 件）: M1 77a2b4e6（close された open は購読を始めない）/ M2 c7da418d（行ごとの ResizeObserver）/ M3 ba52fb5c（スマホの入力欄 16px）/ M4 a7f33e5e（基準の行が消えたら一番近い seq の行へ）/ low5 db3d7c68（添付だけでも送れる）/ low6 f3041188・da3d737a（複数選択の答えを label の配列で送り、center が agent ごとに写す）/ low7 a0a677c4（答えを送った後は ask_resolved まで釦を押せない）/ low9 10a44d6a（許可の問いの題と description を折り返す）
+- web の e2e の偽の center: CenterFeatures（centerVersion { protocolFeatures }）の応答と古い center を模す口 f0735c9f、PC の幅の案内の帯の e2e 1669ce9e
+
 ### 残りの単位と順
-B10 → B12 → B13 → B14 → B16 → B18 → B19（予備。B22 で足りなければ）→ C3 → C4 → UI6〜UI9 → X4 → D1 → D2 → D3
+D1 → D2 → D3。B19 は予備（U3 の実測で socket の道は自分で気づくので、実機で気づかない時だけ作る）。D3（pty-wrapper を外す）は codex も会話の表示に移った（X4 済み）ので D2 と一緒に出来る。
 
 ## 切り替えの前に利用者が実機で確かめる項目
 
@@ -222,3 +243,15 @@ B10 → B12 → B13 → B14 → B16 → B18 → B19（予備。B22 で足りな�
 20. 【X1〜X4】codex の session（app-server の login の要る所）: turn の event の並び・許可の往復（permission mode の写しどおりに問いが出るか）・login 切れの形。
 21. AskUserQuestion の複数選択の答えの形が claude に正しく届く。
 22. （決め 3 は未決）remote control の有効化と claude.ai / アプリからの操作。
+23. 【R36 M3】iOS の Safari で入力欄に触れても拡大されない（スマホの入力欄の文字は 16px）。
+24. claude が result の後に synthetic な user の行を出して作業中のまま残らないか（割り込みの後に 1 度確かめる）。
+25. web からの添付は画像だけ（今までどおり）。
+26. 【C3・UI8】古い desktop / web で会話の session を開くと「更新して」が 1 回だけ出る。新しい desktop / web で古い center につなぐと「center を更新して」が出る。
+27. 【R35 M1】外部記憶に 1 turn が 1 件ずつ入る。
+
+## 切り替えまでの段取り（master-cap の案。決定ではない）
+
+1. `feat/conversation-view` を `develop` に入れ、`conversationView` の既定は false のまま公開する（見た目は今のまま）。
+2. 利用者の手元の center 1 台だけ `conversationView` を入れ、利用者が実機で上の項目を確かめる。
+3. 通ったら D1（既定を true）を公開する。
+4. D2（claude の pty の道を消す）・D3（pty-wrapper を外す。codex も会話の表示に移ったので D2 と一緒に出来る）は D1 の後の版。
