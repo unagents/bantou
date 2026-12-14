@@ -92,6 +92,7 @@ const stateDir = join(work, "state");
 mkdirSync(home, { recursive: true });
 mkdirSync(stateDir, { recursive: true });
 const claudeRec = join(work, "claude-rec.jsonl");
+const claudeUserOut = join(work, "claude-user.jsonl");
 const claudeStdin = join(work, "claude-stdin.hex.smoke-owner");
 const codexRec = join(work, "codex-rec.json");
 const gateDir = join(work, "gate");
@@ -131,6 +132,7 @@ writeFileSync(claudeRec, "");
       CLAUDE_CONFIG_DIR: join(home, ".claude"),
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       FAKE_ARGV_LOG: claudeRec,
+      FAKE_USER_OUT: claudeUserOut,
       FAKE_CODEX_REC: codexRec,
       FAKE_RESESSION: "1",
       ...extraEnv,
@@ -252,6 +254,17 @@ const argText = (argv: string[]): string => argv.join("\u0000");
 /** 起こす → 新しい会話（--continue / resume 無し）で、引継ぎの本文が最初の入力で渡る。 */
   async function wakeAndCheck(c: Running, agent: "claude" | "codex", name: string, marker: string): Promise<void> {
   await gql(c, "mutation($n:String!){wakeSession(name:$n){name}}", { n: name });
+  // 会話の道: claude の最初の入力は stream-json の user 行（偽の claude が FAKE_USER_OUT に足す）で渡る。argv には入らない
+  if (agent === "claude") {
+    await until(`${name} の最初の入力に引継ぎ`, 20_000, () => (existsSync(claudeUserOut) ? readFileSync(claudeUserOut, "utf8") : "").includes(marker));
+    assert.ok(!claudeLaunches().at(-1)!.argv.includes("--continue"), "claude は --continue 無し");
+    await until(`${name} が起きて接続`, 25_000, async () => {
+      const row = await rowOf(c, name);
+      return row?.state === "connected" && row.sleeping === false;
+    });
+    healthy(c, `wake ${name}`);
+    return;
+  }
   const argv = await until(`${name} の起動の引数`, 20_000, () => {
     const a = agent === "claude" ? claudeLaunches().at(-1)?.argv : (codexLaunch().argv as string[] | undefined);
     return a && argText(a).includes(marker) ? a : undefined;
