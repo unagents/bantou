@@ -1556,6 +1556,64 @@ test("create（会話の表示 B11b）: 起動の中身を組めない（名前�
   assert.ok((await readSaved()).some((x) => x.name === "cv4"));
 });
 
+test("create（会話の表示 C2 結線）: 信頼していない dir では関門の ask が出て process は起きず、allow で起きて信頼を記録する。can_use_tool は session の AskBroker に届く", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const home = join(dir, "gate-home");
+  await mkdir(home, { recursive: true });
+  const askOut = join(dir, "ask.json");
+  const trustFile = join(dir, "conversation-trust.json");
+  const { mgr } = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { CLAUDE_CONFIG_DIR: home, FAKE_ASK_OUT: askOut }, trustFile } });
+  await mgr.create({ name: "cv5" });
+  const c = mgr.conversationOf?.("cv5");
+  assert.ok(c);
+  const until = async (f: () => boolean) => {
+    const end = Date.now() + 5000;
+    while (!f()) {
+      if (Date.now() > end) throw new Error("timeout");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  };
+  await until(() => c.askBroker.pending().length === 1);
+  const gate = c.askBroker.pending()[0];
+  assert.equal(gate.toolName, "center:trust_folder");
+  // 答えるまで process は起きない
+  assert.equal(c.supervisor.pid, undefined);
+  assert.notEqual(c.supervisor.state, "ready");
+  assert.deepEqual(c.askBroker.answer(gate.askId, { decision: "allow" }, { kind: "client", id: "k1" }), { ok: true, decision: "allow" });
+  await until(() => c.supervisor.state === "ready");
+  assert.ok(c.supervisor.pid);
+  assert.ok(existsSync(trustFile));
+  // can_use_tool は broker に届き、答えが claude に返る
+  assert.ok(c.supervisor.send("ask"));
+  await until(() => c.askBroker.pending().length === 1);
+  const ask = c.askBroker.pending()[0];
+  assert.equal(ask.toolName, "Bash");
+  assert.equal(c.askBroker.answer(ask.askId, { decision: "deny", message: "no" }, { kind: "client", id: "k1" }).ok, true);
+  await until(() => existsSync(askOut));
+  const got = JSON.parse(await readFile(askOut, "utf8")) as { response?: { behavior?: string } };
+  assert.equal(got.response?.behavior, "deny");
+  await mgr.delete("cv5");
+});
+
+test("create（会話の表示 C2 結線）: 関門の待ちの間に止めると待ちは解け、process は起きない", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const home = join(dir, "gate-home2");
+  await mkdir(home, { recursive: true });
+  const { mgr } = setup({ conversation: { claudePath: process.execPath, prefixArgs: [FAKE], env: { CLAUDE_CONFIG_DIR: home }, trustFile: join(dir, "trust2.json") } });
+  await mgr.create({ name: "cv6" });
+  const c = mgr.conversationOf?.("cv6");
+  assert.ok(c);
+  const end = Date.now() + 5000;
+  while (c.askBroker.pending().length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(c.askBroker.pending().length, 1);
+  await mgr.delete("cv6");
+  assert.equal(c.askBroker.pending().length, 0);
+  assert.equal(c.supervisor.pid, undefined);
+  assert.equal(c.supervisor.state, "stopped");
+});
+
 test("config: conversationView の既定は false（create は今の TUI の道）", async () => {
   assert.equal(config.conversationView, false);
   const { mgr, calls } = setup();

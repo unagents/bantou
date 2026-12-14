@@ -45,10 +45,18 @@ rl.on("line", (l) => {
     if (v.request.subtype === "initialize" && ri >= 0 && process.env.FAKE_CRASH_ON_RESUME === "1") setTimeout(() => process.exit(3), 20);
     return;
   }
-  if (v.type === "control_response") return;
+  // "ask" の発言には can_use_tool を出し、その返事を FAKE_ASK_OUT に書いて result で終える
+  if (v.type === "control_response") {
+    if (v.response?.request_id === "cu1") {
+      if (process.env.FAKE_ASK_OUT) writeFileSync(process.env.FAKE_ASK_OUT, JSON.stringify(v.response));
+      out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: "asked" });
+    }
+    return;
+  }
   if (v.type === "user") {
     const text = v.message?.content;
     if (text === "crash") return setTimeout(() => process.exit(3), 10);
+    if (text === "ask") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu-ask" } });
     if (text === "/clear") {
       sid = "s-clear";
       out({ type: "system", subtype: "init", session_id: sid });

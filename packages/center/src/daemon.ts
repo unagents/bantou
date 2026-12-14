@@ -232,6 +232,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     },
   });
   const sessions = createSessionManager({
+    // 起動前の関門（B21）の信頼の記録
+    conversation: { trustFile: join(stateDir, "conversation-trust.json") },
     // 会話の表示の session（stream）の AgentEvent を今の購読者へ（B15。conversationView が false なら来ない）
     onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,

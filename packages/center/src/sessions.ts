@@ -8,6 +8,8 @@ import { claudeStreamOptsFromArgs } from "./agents/claude/launch.js";
 import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
+import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
+import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
 import type { SupervisorState } from "./conversation/conversation-supervisor.js";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
@@ -150,7 +152,7 @@ export interface SessionUpdateInput {
 
 export interface SessionManager {
   /** 会話の表示（conversationView）で起こした session の supervisor と、center の hub（無効・無ければ undefined）。 */
-  conversationOf?(name: string): { supervisor: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget } | undefined;
+  conversationOf?(name: string): { supervisor: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget; askBroker: AskBroker } | undefined;
   /** 保存済みの session を supervisor に載せて --continue で復帰させる（失敗時は素の起動へ fallback）。 */
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
@@ -328,6 +330,9 @@ export function createSessionManager(opts: {
     hub?: ConversationHub;
     budget?: BufferBudget;
     guard?: ProcessGuard;
+    /** 起動前の関門（B21）の信頼の記録の file（daemon は <center の状態の dir>/conversation-trust.json）。trustStore が在ればそちら。どちらも無ければ関門を通さない。 */
+    trustFile?: string;
+    trustStore?: TrustStore;
   };
   /** 会話の表示の session の AgentEvent（B15。daemon は agentEvents.publish に流す）。conversationView が false なら呼ばない。 */
   onConversationAgentEvents?: (name: string, events: AgentEvent[]) => void;
@@ -352,7 +357,8 @@ export function createSessionManager(opts: {
             },
             log: (m) => log(m),
           });
-        return { budget, hub, guard, sessions: new Map<string, ConversationSupervisor>(), startedAt: new Map<string, string>(), unsub: new Map<string, () => void>() };
+        const trust = opts.conversation?.trustStore ?? (opts.conversation?.trustFile ? createTrustStore(opts.conversation.trustFile) : undefined);
+        return { budget, hub, guard, trust, brokers: new Map<string, AskBroker>(), sessions: new Map<string, ConversationSupervisor>(), startedAt: new Map<string, string>(), unsub: new Map<string, () => void>() };
       })()
     : undefined;
   /** 会話の起動に失敗した session の原因（TUI の起動の失敗と同じく state を error、lastError に原因を出す。止める・消す・次の起動で消す）。 */
@@ -380,14 +386,39 @@ export function createSessionManager(opts: {
         if (item.kind !== "partial") bridge.onEvent(item);
       }),
     );
+    // C2: session ごとの AskBroker（can_use_tool と関門の問いを client に出し、最初の返事で確定）
+    conv.brokers.get(rec.name)?.cancelAll();
+    const askBroker = createAskBroker({ session: rec.name, hub: conv.hub, log: (m) => log(m) });
+    conv.brokers.set(rec.name, askBroker);
+    const env = spec ? { ...spec.env, ...c?.env } : { ...process.env, ...config.remoteControl.env, ...c?.env };
+    const cwd = spec ? spec.cwd : rec.path;
+    const trust = conv.trust;
+    // B21: 起動前の関門（作業フォルダ・参照フォルダの信頼、resume する会話の持ち主）
+    const preflight = trust
+      ? async (signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string }> => {
+          const g = await runLaunchGate({
+            agent: rec.agentId ?? rec.agent ?? "claude",
+            configDir: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "",
+            cwd,
+            addDirs: composeAddDirs(common, rec.settings),
+            store: trust,
+            broker: askBroker,
+            signal,
+            log: (m) => log(m),
+          });
+          return g.ok ? g : { ok: false, reason: `${g.reason}${g.dir ? ` ${g.dir}` : ""}` };
+        }
+      : undefined;
     const s = createConversationSupervisor({
       session: rec.name,
+      askBroker,
+      ...(preflight ? { preflight } : {}),
       guard: conv.guard,
       hub: conv.hub,
       budget: conv.budget,
       claudePath: c?.claudePath ?? (spec ? spec.command : (config.remoteControl.claude ?? "claude")),
-      cwd: spec ? spec.cwd : rec.path,
-      env: spec ? { ...spec.env, ...c?.env } : { ...process.env, ...config.remoteControl.env, ...c?.env },
+      cwd,
+      env,
       stream: spec ? claudeStreamOptsFromArgs(spec.args) : { permissionMode: rec.permissionMode },
       ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
       ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
@@ -411,20 +442,28 @@ export function createSessionManager(opts: {
     });
     conv.sessions.set(rec.name, s);
     conv.budget.setState(rec.name, "running");
-    const r = await s.start();
-    if (!r.ok) {
-      const msg = `会話の supervisor を起こせない: ${rec.name} ${r.reason}${r.message ? ` ${r.message}` : ""}`;
-      log(msg);
-      // 起きなかった supervisor は残さない。TUI の起動の失敗と同じく、記録は残し、state を error・lastError に原因を出して create は成功で返す
-      await stopConversation(rec.name, "stop");
-      convError.set(rec.name, `起動失敗: ${r.reason}${r.message ? ` ${r.message}` : ""}`);
-    }
+    const run = async (): Promise<void> => {
+      const r = await s.start();
+      // 待ちの間に止められた・起こし直された（別の supervisor に替わった）なら触らない
+      if (!r.ok && conv.sessions.get(rec.name) === s) {
+        const msg = `会話の supervisor を起こせない: ${rec.name} ${r.reason}${r.message ? ` ${r.message}` : ""}`;
+        log(msg);
+        // 起きなかった supervisor は残さない。TUI の起動の失敗と同じく、記録は残し、state を error・lastError に原因を出して create は成功で返す
+        await stopConversation(rec.name, "stop");
+        convError.set(rec.name, `起動失敗: ${r.reason}${r.message ? ` ${r.message}` : ""}`);
+      }
+    };
+    // 関門が在る時は、答えを待つ間 create などを止めない（起動の失敗は今と同じく state を error・lastError に出す）
+    if (preflight) void run().catch((e) => log(`会話の起動に失敗: ${rec.name} ${(e as Error).message}`));
+    else await run();
   };
   /** 会話の supervisor を止める（在れば）。remove なら buffer も捨て、sleep なら buffer を sleeping に。 */
   const stopConversation = async (name: string, mode: "stop" | "remove" | "sleep"): Promise<void> => {
     if (!conv) return;
     convError.delete(name);
     const s = conv.sessions.get(name);
+    conv.brokers.get(name)?.cancelAll();
+    conv.brokers.delete(name);
     if (s) {
       await s.stop();
       conv.sessions.delete(name);
@@ -1706,7 +1745,8 @@ export function createSessionManager(opts: {
     markStopping: (name, v) => stopping(name, v),
     conversationOf: (name) => {
       const sup = conv?.sessions.get(name);
-      return conv && sup ? { supervisor: sup, hub: conv.hub, budget: conv.budget } : undefined;
+      const askBroker = conv?.brokers.get(name);
+      return conv && sup && askBroker ? { supervisor: sup, hub: conv.hub, budget: conv.budget, askBroker } : undefined;
     },
     restartFresh: (name, startup) =>
       serial(async () => {
