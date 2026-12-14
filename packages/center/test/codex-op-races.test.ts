@@ -96,9 +96,14 @@ import { join } from "node:path";
 import { afterEach, beforeEach } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
+import { fileURLToPath } from "node:url";
+import { startCodexAppServer } from "../src/conversation/codex-app-server-driver.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 
+// codex の session は常に会話の道（app-server）。偽の app-server（initialize → thread/start 等に応える）を実行 file にする
+const FAKE_CODEX_APP_SERVER = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 let dir: string;
 let savedPath: string | undefined;
 let config: Config;
@@ -112,23 +117,25 @@ beforeEach(async () => {
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const s of m.list()) await m.stop(s.name).catch(() => {});
   process.env.PATH = savedPath;
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 function smgr(idWaitMs = 3_000) {
   const map = new Map<string, RcStatus & { conversationId?: string }>();
-  const starts: { name: string; conversationId?: string; resume: boolean }[] = [];
+  // 会話の道の起動（app-server の thread/start・thread/resume）の記録。端末の道の supervisor.start は通らない
+  const starts: { conversationId?: string; resume: boolean }[] = [];
   let firstTurnStarted = false;
   const trace: string[] = [];
+  let startedN = 0;
   const mk = (p: ProjectConfig): RcStatus => ({ project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null, restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" }, auth: "ok", loginUrl: null, loginError: null }) as RcStatus;
   const sup = {
     add: (p: ProjectConfig) => void map.set(p.name, mk(p)),
     remove: async (n: string) => void map.delete(n),
     start: async (n: string, o?: { resume?: boolean; conversationId?: string }) => {
-      starts.push({ name: n, resume: o?.resume === true, ...(o?.conversationId ? { conversationId: o.conversationId } : {}) });
       const s = map.get(n)!;
-      s.state = "connected"; s.pid = 1; s.startedAt = `t${starts.length}`; s.startSeq = (s.startSeq ?? 0) + 1;
+      s.state = "connected"; s.pid = 1; s.startedAt = `t${++startedN}`; s.startSeq = (s.startSeq ?? 0) + 1;
       return { ...s };
     },
     stop: async (n: string) => { const s = map.get(n)!; s.state = "stopped"; return { ...s }; },
@@ -139,9 +146,20 @@ function smgr(idWaitMs = 3_000) {
   } as unknown as RemoteControlSupervisor;
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const mgr = createSessionManager({
-    config, supervisor: sup, store, log: () => {}, waitMs: 0, conversationIdWaitMs: idWaitMs, 
+    config, supervisor: sup, store, log: () => {}, waitMs: 0, conversationIdWaitMs: idWaitMs, conversation: {
+      codexPath: process.execPath,
+      codexPrefixArgs: [FAKE_CODEX_APP_SERVER],
+      codexDriverFactory: (o) => {
+        const d = startCodexAppServer(o);
+        const ts = d.threadStart.bind(d), tr = d.threadResume.bind(d);
+        d.threadStart = (p) => { starts.push({ resume: false }); return ts(p); };
+        d.threadResume = (p) => { starts.push({ resume: true, conversationId: p.threadId }); return tr(p); };
+        return d;
+      },
+    }, 
     onStopping: (n, v) => void trace.push(`${n}:${v}`),
   });
+  mgrs.push(mgr);
   return { mgr, map, starts, trace, setFirstTurn: (v: boolean) => { firstTurnStarted = v; } };
 }
 
@@ -152,7 +170,7 @@ test("3. 最初の turn が始まっていて id が未着の改名: id を待�
   setTimeout(() => { t.map.get("a")!.conversationId = "conv-1"; }, 300);
   await t.mgr.update({ name: "a", newName: "b" });
   const last = t.starts[t.starts.length - 1];
-  assert.equal(last.name, "b");
+  assert.ok(t.mgr.list().some((x) => x.name === "b"));
   assert.equal(last.conversationId, "conv-1");
 });
 
@@ -162,7 +180,8 @@ test("3. 最初の turn がまだなら待たずに進む（新しい会話で�
   const t0 = Date.now();
   await t.mgr.update({ name: "a", newName: "b" });
   assert.ok(Date.now() - t0 < 1_000);
-  assert.equal(t.starts[t.starts.length - 1].conversationId, undefined);
+  // 会話の道では id は thread/start の時に決まる（fake の thread は th-1）ので、待たずに、その会話で起きる
+  assert.equal(t.starts[t.starts.length - 1].conversationId, "th-1");
 });
 
 test("3. id が来ないまま上限を過ぎたら、そのまま進む", async () => {
@@ -170,7 +189,8 @@ test("3. id が来ないまま上限を過ぎたら、そのまま進む", async
   await t.mgr.create({ name: "a", path: join(dir, "p"), agent: "codex" } as never);
   t.setFirstTurn(true);
   await t.mgr.update({ name: "a", newName: "b" });
-  assert.equal(t.starts[t.starts.length - 1].name, "b");
+  assert.ok(t.mgr.list().some((x) => x.name === "b"));
+  assert.ok(t.starts.length >= 2, "改名で起こし直した");
 });
 
 test("5. 改名の列に並んだ noteConversation は、新しい名前の記録へ入る（捨てない）", async () => {

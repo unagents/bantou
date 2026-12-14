@@ -6,6 +6,7 @@ import { ABORT_PREFIX, NUDGE_TEXT } from "../src/notice-delivery.js";
 import { createCodexEnqueueNotice, DRAFT_IDLE_QUEUE_MS } from "../src/agents/codex/notice.js";
 import { applyDraftInput, createCore, type DraftEstimate } from "../src/core.js";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
+import { fileURLToPath } from "node:url";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createJsonListStore } from "../src/store.js";
@@ -15,6 +16,9 @@ import type { SessionActivity } from "../src/session-activity.js";
 const home: AgentHome = { id: "default", env: { CODEX_HOME: "/h" }, dir: "/h" };
 
 // ---- 1. 発言の直後の止め ----
+// codex の session は常に会話の道（app-server）。偽の app-server（initialize → thread/start 等に応える）を実行 file にする
+const FAKE_CODEX_APP_SERVER = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 let dir: string;
 let savedPath: string | undefined;
 let config: Config;
@@ -27,6 +31,7 @@ beforeEach(async () => {
   config = parseConfig({ workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const s of m.list()) await m.stop(s.name).catch(() => {});
   process.env.PATH = savedPath;
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
@@ -47,7 +52,8 @@ function smgr(idWaitMs: number, pendingFor: () => number) {
     noticeProbe: () => ({ running: true, afterAbort: false, firstTurnStarted: true, busyStartup: false, ready: true, enterPendingAt: enterAt > 0 && Date.now() - enterAt < pendingFor() ? enterAt : 0 }),
   } as unknown as RemoteControlSupervisor;
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: sup, store, log: () => {}, waitMs: 0, conversationIdWaitMs: idWaitMs });
+  const mgr = createSessionManager({ config, supervisor: sup, store, log: () => {}, waitMs: 0, conversationIdWaitMs: idWaitMs, conversation: { codexPath: process.execPath, codexPrefixArgs: [FAKE_CODEX_APP_SERVER] } });
+  mgrs.push(mgr);
   return { mgr, map, enter: () => void (enterAt = Date.now()), stoppedAt: () => stoppedAt };
 }
 
