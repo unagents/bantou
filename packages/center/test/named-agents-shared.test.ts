@@ -1,0 +1,175 @@
+// 設計 L5（置き場の共通物の symlink）と L7（外す時の logout）。偽の既定の置き場と偽の実行 file だけを使う（本物の ~/.claude・~/.codex に触れない）。
+import assert from "node:assert/strict";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+import { createNamedAgentStore, linkSharedEntries, SHARED_ENTRIES, type NamedAgentStore } from "../src/named-agents.js";
+import { createAgentLoginManager, logoutArgs } from "../src/agent-login.js";
+
+let dir: string;
+let defClaude: string;
+let defCodex: string;
+beforeEach(async () => {
+  const base = resolve(import.meta.dirname ?? ".", "..", ".test-tmp");
+  await mkdir(base, { recursive: true });
+  dir = await mkdtemp(join(base, "named-shared-"));
+  defClaude = join(dir, "def-claude");
+  defCodex = join(dir, "def-codex");
+  await mkdir(defClaude);
+  await mkdir(defCodex);
+});
+afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+function store(extra: Partial<Parameters<typeof createNamedAgentStore>[0]> = {}): NamedAgentStore {
+  let n = 0;
+  return createNamedAgentStore({ dir: join(dir, "state"), defaultHomes: { claude: defClaude, codex: defCodex }, newId: () => `a-t${++n}`, check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "9.9.9" }), ...extra });
+}
+
+test("claude: 既定の側に在る物だけ張り、無い物は張らない。.claude.json 等は張らない", async () => {
+  await mkdir(join(defClaude, "skills"));
+  await writeFile(join(defClaude, "settings.json"), "{}");
+  await writeFile(join(defClaude, ".claude.json"), "{}");
+  await writeFile(join(defClaude, ".credentials.json"), "x");
+  const s = store();
+  const a = await s.create({ name: "c1", kind: "claude" });
+  const h = (await s.ensureHome(a.id))!;
+  assert.equal(await readlink(join(h, "skills")), join(defClaude, "skills"));
+  assert.equal(await readlink(join(h, "settings.json")), join(defClaude, "settings.json"));
+  assert.equal(existsSync(join(h, "commands")), false);
+  assert.equal(existsSync(join(h, "projects")), false);
+  assert.equal(existsSync(join(h, ".claude.json")), false);
+  assert.equal(existsSync(join(h, ".credentials.json")), false);
+  assert.equal((await stat(h)).mode & 0o777, 0o700);
+});
+
+test("起動のたび（launchFor）に、後で既定の側に出来た物の symlink を足す", async () => {
+  const s = store();
+  const a = await s.create({ name: "c1", kind: "claude" });
+  const r1 = s.launchFor(a.id);
+  assert.ok(r1 && !("error" in r1));
+  const h = r1.env.CLAUDE_CONFIG_DIR!;
+  assert.equal(existsSync(join(h, "projects")), false);
+  await mkdir(join(defClaude, "projects"));
+  await writeFile(join(defClaude, "CLAUDE.md"), "x");
+  s.launchFor(a.id);
+  assert.equal(await readlink(join(h, "projects")), join(defClaude, "projects"));
+  assert.equal(await readlink(join(h, "CLAUDE.md")), join(defClaude, "CLAUDE.md"));
+});
+
+test("置き場に実体が在れば消さず上書きせず log に 1 行。正しい link は触らず、別を指す link は張り直す", async () => {
+  for (const n of ["skills", "commands", "agents"]) await mkdir(join(defClaude, n));
+  const h = join(dir, "home");
+  await mkdir(h);
+  await mkdir(join(h, "skills"));
+  await writeFile(join(h, "skills", "mine"), "keep");
+  await symlink(join(defClaude, "commands"), join(h, "commands"));
+  const before = await lstat(join(h, "commands"));
+  await mkdir(join(dir, "elsewhere"));
+  await symlink(join(dir, "elsewhere"), join(h, "agents"));
+  const logs: string[] = [];
+  linkSharedEntries("claude", h, defClaude, (m) => logs.push(m));
+  assert.equal((await lstat(join(h, "skills"))).isDirectory(), true);
+  assert.equal(await readFile(join(h, "skills", "mine"), "utf8"), "keep");
+  assert.equal(logs.filter((l) => l.includes("skills")).length, 1);
+  assert.equal((await lstat(join(h, "commands"))).ino, before.ino);
+  assert.equal(await readlink(join(h, "agents")), join(defClaude, "agents"));
+  assert.equal(existsSync(join(dir, "elsewhere")), true);
+});
+
+test("codex: prompts・skills・AGENTS.md・config.toml だけ。sessions・sqlite・auth.json は張らない", async () => {
+  assert.deepEqual([...SHARED_ENTRIES.codex], ["prompts", "skills", "AGENTS.md", "config.toml"]);
+  for (const n of ["prompts", "skills", "sessions"]) await mkdir(join(defCodex, n));
+  for (const n of ["AGENTS.md", "config.toml", "auth.json", "state_5.sqlite", "session_index.jsonl"]) await writeFile(join(defCodex, n), "x");
+  const s = store();
+  const a = await s.create({ name: "x1", kind: "codex" });
+  const r = s.launchFor(a.id);
+  assert.ok(r && !("error" in r));
+  const h = r.env.CODEX_HOME!;
+  for (const n of ["prompts", "skills", "AGENTS.md", "config.toml"]) assert.equal(await readlink(join(h, n)), join(defCodex, n));
+  for (const n of ["sessions", "auth.json", "state_5.sqlite", "session_index.jsonl"]) assert.equal(existsSync(join(h, n)), false);
+});
+
+test("外す時は symlink だけ消え、既定の側の実体は無傷", async () => {
+  await mkdir(join(defClaude, "projects"));
+  await writeFile(join(defClaude, "projects", "rec.jsonl"), "keep");
+  await writeFile(join(defClaude, "settings.json"), "{\"a\":1}");
+  const s = store();
+  const a = await s.create({ name: "c1", kind: "claude" });
+  const h = (await s.ensureHome(a.id))!;
+  assert.equal(existsSync(join(h, "projects", "rec.jsonl")), true);
+  await s.remove(a.id);
+  assert.equal(existsSync(h), false);
+  assert.equal(await readFile(join(defClaude, "projects", "rec.jsonl"), "utf8"), "keep");
+  assert.equal(await readFile(join(defClaude, "settings.json"), "utf8"), "{\"a\":1}");
+});
+
+test("既定の agent は置き場なし（何も張らない）", async () => {
+  await mkdir(join(defClaude, "skills"));
+  const s = store();
+  assert.equal(await s.ensureHome("claude"), null);
+  assert.equal(s.launchFor("claude"), null);
+  assert.equal(s.launchFor("codex"), null);
+  assert.equal(existsSync(join(dir, "state", "agent-homes")), false);
+});
+
+// ---- L7 ----
+
+async function fakeLogout(code: number): Promise<{ exe: string; out: string }> {
+  const bin = join(dir, "bin");
+  await mkdir(bin, { recursive: true, mode: 0o700 });
+  const out = join(dir, "calls.txt");
+  const exe = join(bin, "fake-agent");
+  await writeFile(exe, `#!/bin/sh\necho "$* CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR CODEX_HOME=$CODEX_HOME" >> '${out}'\nexit ${code}\n`);
+  await chmod(exe, 0o755);
+  return { exe, out };
+}
+
+function wired(exe: string): { s: NamedAgentStore } {
+  // eslint-disable-next-line prefer-const
+  let mgr: ReturnType<typeof createAgentLoginManager>;
+  const s = store({ beforeRemoveHome: async (a, h) => { await mgr.logoutForRemoval(a, h); } });
+  mgr = createAgentLoginManager({ store: s, dir: join(dir, "state"), baseEnv: { PATH: process.env.PATH ?? "", CLAUDE_CONFIG_DIR: defClaude, CODEX_HOME: defCodex }, defaultExecutable: () => exe });
+  return { s };
+}
+
+test("外す時に logout が置き場の env で 1 回呼ばれる（claude: auth logout、codex: logout）", async () => {
+  assert.deepEqual(logoutArgs("claude"), ["auth", "logout"]);
+  assert.deepEqual(logoutArgs("codex"), ["logout"]);
+  const { exe, out } = await fakeLogout(0);
+  const { s } = wired(exe);
+  const c = await s.create({ name: "c1", kind: "claude" });
+  const x = await s.create({ name: "x1", kind: "codex", path: exe });
+  const hc = (await s.ensureHome(c.id))!;
+  const hx = (await s.ensureHome(x.id))!;
+  await s.remove(c.id);
+  await s.remove(x.id);
+  const lines = (await readFile(out, "utf8")).trim().split("\n");
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], `auth logout CLAUDE_CONFIG_DIR=${hc} CODEX_HOME=${defCodex}`);
+  // codex は CODEX_ の env を落として置き場だけを指す（claude の env も落とす）
+  assert.equal(lines[1], `logout CLAUDE_CONFIG_DIR= CODEX_HOME=${hx}`);
+  assert.ok(!lines.some((l) => l.includes(`CLAUDE_CONFIG_DIR=${defClaude}`) && l.startsWith("auth")));
+});
+
+test("logout が失敗しても外れる。置き場が無ければ流さない", async () => {
+  const { exe, out } = await fakeLogout(3);
+  const { s } = wired(exe);
+  const a = await s.create({ name: "c1", kind: "claude" });
+  await s.ensureHome(a.id);
+  assert.equal(await s.remove(a.id), true);
+  assert.equal((await s.get(a.id)), null);
+  assert.equal((await readFile(out, "utf8")).trim().split("\n").length, 1);
+  const b = await s.create({ name: "c2", kind: "claude" });
+  await s.remove(b.id);
+  assert.equal((await readFile(out, "utf8")).trim().split("\n").length, 1);
+});
+
+test("既定の agent には logout を流さない", async () => {
+  const { exe, out } = await fakeLogout(0);
+  const mgr = createAgentLoginManager({ store: store(), dir: join(dir, "state"), defaultExecutable: () => exe });
+  assert.equal(await mgr.logoutForRemoval({ id: "claude", name: "claude", kind: "claude", createdAt: "" }, join(dir, "x")), null);
+  assert.equal(await mgr.logoutForRemoval({ id: "a-z1", name: "z", kind: "claude", createdAt: "" }, ""), null);
+  assert.equal(existsSync(out), false);
+  await assert.rejects(store().remove("claude"));
+});

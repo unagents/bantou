@@ -190,7 +190,13 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 名前つきの agent（agents.json）。使う session は session の記録（sessions.json・agent-sessions.json）の agentId から引く
   // （sessions は下で作る。呼ばれるのは作られた後）
   const namedAgentSessions = (id: string): string[] => sessions.sessionsUsingAgent(id);
-  const namedAgents = createNamedAgentStore({ dir: stateDir, sessionsUsing: namedAgentSessions });
+  // 外す時は置き場を消す前に、置き場の env で logout を流す（L7。agentLogin は下で作る。呼ばれるのは作られた後）
+  const namedAgents = createNamedAgentStore({
+    dir: stateDir,
+    sessionsUsing: namedAgentSessions,
+    beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a, home); },
+    log,
+  });
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
   let codexExe: Promise<string> | undefined;
   const agentLogin = createAgentLoginManager({

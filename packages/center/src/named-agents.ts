@@ -3,7 +3,8 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
-import { accessSync, constants as fscSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/codex/path.js";
 
@@ -240,6 +241,48 @@ export interface NamedAgentStoreOpts {
   sessionsUsing?: (id: string) => string[];
   now?: () => Date;
   newId?: () => string;
+  /** 既定の置き場（共通物の symlink の先）。省く = center の env（CLAUDE_CONFIG_DIR / CODEX_HOME）、無ければ ~/.claude・~/.codex。 */
+  defaultHomes?: Partial<Record<AgentKind, string>>;
+  /** 置き場を消す前に呼ぶ（L7: 置き場の env で logout）。失敗しても外す処理は続ける。 */
+  beforeRemoveHome?: (agent: NamedAgentRecord, home: string) => Promise<void>;
+  log?: (msg: string) => void;
+}
+
+/** 置き場に既定の置き場への symlink を張る共通物（設計 L5。決まった名前だけ）。 */
+export const SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]>> = {
+  claude: ["skills", "commands", "agents", "plugins", "output-styles", "CLAUDE.md", "projects", "todos", "settings.json"],
+  codex: ["prompts", "skills", "AGENTS.md", "config.toml"],
+};
+
+/** 既定の置き場（center の env から。今の起動と同じ決め方）。 */
+export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.env): string {
+  if (kind === "claude") return env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  return env.CODEX_HOME || join(homedir(), ".codex");
+}
+
+/**
+ * 置き場に共通物の symlink を張る（足りない物を足す。起動のたびに呼ぶ）。
+ * - 既定の側に無い物は張らない（張ってあった壊れた link はそのまま張り直さない）
+ * - 置き場に同じ名前の実体（file・dir）が在れば、消さず・上書きせず log に 1 行
+ * - 正しい symlink は何もしない。別の所を指す symlink は張り直す
+ */
+export function linkSharedEntries(kind: AgentKind, home: string, defaultHome: string, log: (m: string) => void = () => undefined): void {
+  if (!defaultHome || defaultHome === home) return;
+  for (const name of SHARED_ENTRIES[kind]) {
+    const target = join(defaultHome, name);
+    if (!existsSync(target)) continue;
+    const at = join(home, name);
+    let lst;
+    try { lst = lstatSync(at); } catch { lst = null; }
+    if (lst) {
+      if (!lst.isSymbolicLink()) { log(`置き場 ${home} に ${name} の実体が在るので共通物の symlink を張らない`); continue; }
+      let cur: string | null = null;
+      try { cur = readlinkSync(at); } catch { cur = null; }
+      if (cur === target) continue;
+      try { unlinkSync(at); } catch { log(`置き場 ${home} の ${name} の symlink を張り直せない`); continue; }
+    }
+    try { symlinkSync(target, at); } catch (e) { log(`置き場 ${home} に ${name} の symlink を張れない: ${(e as Error).message}`); }
+  }
 }
 
 export interface NamedAgentStore {
@@ -270,6 +313,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
   const now = opts.now ?? (() => new Date());
   const newId = opts.newId ?? (() => `a-${randomBytes(3).toString("hex")}`);
   const using = opts.sessionsUsing ?? (() => []);
+  const log = opts.log ?? (() => undefined);
+  const homeFor = (k: AgentKind): string => opts.defaultHomes?.[k] ?? defaultHomeOf(k);
   // 版の覚え（kind と path ごと。path が変われば別の key になるので取り直しになる）
   const versions = new Map<string, Promise<{ version: string | null; versionReason: string | null; warning?: string | null }>>();
 
@@ -381,10 +426,14 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         // 使う session の判定は書く直前（列の中）で行う。session の作成は launchFor・getSync で file を読み直すので、外した後に作られた session は「見つからない」で止まる
         const s = using(id);
         if (s.length > 0) throw new NamedAgentError(`この agent を使う session が在る: ${s.join(", ")}`);
+        const rec = f.agents[i]!;
         f.agents.splice(i, 1);
         await save(f);
+        const home = join(opts.dir, "agent-homes", id);
+        // 置き場の env で logout（L7。置き場が在る時だけ。失敗しても外す）
+        if (opts.beforeRemoveHome && existsSync(home)) await opts.beforeRemoveHome(rec, home).catch(() => undefined);
         // 置き場を消す（symlink は辿らない: rm は link 自体を消す）
-        await rm(join(opts.dir, "agent-homes", id), { recursive: true, force: true }).catch(() => undefined);
+        await rm(home, { recursive: true, force: true }).catch(() => undefined);
         return true;
       });
     },
@@ -395,6 +444,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
       await mkdir(d, { recursive: true, mode: 0o700 });
+      const a = loadSync().agents.find((x) => x.id === id);
+      if (a) linkSharedEntries(a.kind, d, homeFor(a.kind), log);
       return d;
     },
     async versionOf(a, refresh) {
@@ -433,6 +484,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       mkdirSync(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
       mkdirSync(d, { recursive: true, mode: 0o700 });
+      linkSharedEntries(a.kind, d, homeFor(a.kind), log);
       return { kind: a.kind, ...(executable ? { executable } : {}), env: { [homeEnvName(a.kind)]: d } };
     },
   };

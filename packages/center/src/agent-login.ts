@@ -8,7 +8,15 @@ import { mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
 import { LOGIN_CODE } from "./agents/claude/login.js";
-import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, type NamedAgentStore } from "./named-agents.js";
+import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
+
+/** 外す時の logout の上限（L7）。 */
+export const LOGOUT_TIMEOUT_MS = 5000;
+
+/** logout の引数（L7）。claude: `auth logout`、codex: `logout`。 */
+export function logoutArgs(kind: AgentKind): string[] {
+  return kind === "claude" ? ["auth", "logout"] : ["logout"];
+}
 
 export type AgentLoginState = "starting" | "waiting-code" | "waiting-device" | "verifying" | "succeeded" | "failed" | "cancelled" | "timeout";
 export type AgentLoginCheck = "OK" | "NONE" | "UNKNOWN";
@@ -41,6 +49,8 @@ export interface AgentLoginTimings {
   urlMs: number;
   /** claude: code を入れてから process が終わるまでの上限（設計 4.2）。 */
   verifyMs: number;
+  /** 外す時の logout の上限（L7。省く = 5 秒）。 */
+  logoutMs?: number;
 }
 export const DEFAULT_AGENT_LOGIN_TIMINGS: AgentLoginTimings = {
   claudeMs: 10 * 60_000,
@@ -80,6 +90,11 @@ export interface AgentLoginManager {
   cachedAgentLogin(agentId: string): AgentLoginListValue;
   /** center が止まる時: 動いている login を止める。 */
   shutdown(): Promise<void>;
+  /**
+   * agent を外す時（L7）: 動いている login を止め、置き場の env で logout を 1 回流す（shell を通さない・上限 5 秒・失敗は無視）。
+   * 既定の agent・置き場が空の時は何もしない。結果は終了 code（流さなかった・失敗は null）。
+   */
+  logoutForRemoval(agent: NamedAgentRecord, home: string): Promise<number | null>;
 }
 
 interface Attempt {
@@ -417,6 +432,37 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       if (cur && !isFinal(cur.state)) return "IN_PROGRESS";
       const c = checks.get(agentId);
       return c && now() - c.at < t.checkCacheMs ? c.v : "UNKNOWN";
+    },
+    async logoutForRemoval(agent, home) {
+      if (DEFAULT_AGENT_IDS.includes(agent.id) || !home) return null;
+      const curId = byAgent.get(agent.id);
+      const cur = curId ? attempts.get(curId) : undefined;
+      if (cur && (!isFinal(cur.state) || cur.child)) {
+        if (!isFinal(cur.state)) finish(cur, "cancelled", "agent を外した");
+        await stopGroup(cur);
+      }
+      checks.delete(agent.id);
+      let exe: string;
+      try {
+        if (agent.path) {
+          const q = checkExecutableQuick(agent.path);
+          if (!q.ok) return null;
+          exe = q.resolvedPath;
+        } else exe = await defaultExe(agent.kind);
+      } catch { return null; }
+      let env: Record<string, string>;
+      try { env = loginEnv(agent.kind, baseEnv, home, ensureNoBrowser(opts.dir)); } catch { return null; }
+      return new Promise<number | null>((res) => {
+        let child: ChildProcess;
+        try {
+          child = spawn(exe, logoutArgs(agent.kind), { env, shell: false, detached: true, stdio: ["ignore", "ignore", "ignore"] });
+        } catch { res(null); return; }
+        let done = false;
+        const killGroup = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* 既に居ない */ } };
+        const timer = setTimeout(() => { if (!done) { done = true; killGroup(); res(null); } }, t.logoutMs ?? LOGOUT_TIMEOUT_MS);
+        child.on("error", () => { if (!done) { done = true; clearTimeout(timer); res(null); } });
+        child.on("close", (code) => { clearTimeout(timer); killGroup(); if (!done) { done = true; res(code); } });
+      });
     },
     async shutdown() {
       await Promise.all([...attempts.values()].filter((a) => !isFinal(a.state) || a.child).map(async (a) => {
