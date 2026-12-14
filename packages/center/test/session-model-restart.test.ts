@@ -61,7 +61,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-type Flags = { inputLocked?: boolean; needsInput?: boolean; stalled?: boolean; running?: number; waitingReply?: number };
+type Flags = { inputLocked?: boolean; needsInput?: boolean; stalled?: boolean; running?: number; waitingReply?: number; wakeStartup?: boolean };
 const setup = (flags: Flags = {}) => {
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
@@ -76,6 +76,8 @@ const setup = (flags: Flags = {}) => {
     inputLocked: () => flags.inputLocked === true,
     remote: () => ({ running: flags.running ?? 0, waitingReply: flags.waitingReply ?? 0 }),
     activity: () => ({ activity: flags.needsInput === true ? "needs-input" : "idle", activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
+    // 引継ぎつきの wake の指示（settle を呼ばない = 引継ぎが渡ったか未確認のまま = waking が残る）
+    ...(flags.wakeStartup === true ? { wakeStartup: async () => ({ prompt: "WAKE", settle: async () => {} }) } : {}),
   });
   return { ...fs, mgr, flags };
 };
@@ -112,6 +114,24 @@ test("setModel(restart): 安全な状態の session は起こし直す（stop �
   assert.equal(r.modelRestarted, true);
   assert.equal(r.modelRestartReason, null);
   assert.deepEqual(calls.filter((c) => c.startsWith("stop") || c.startsWith("start")), ["stop:a", "start:a"]);
+});
+
+test("setModel(restart): 起こしている途中（waking。引継ぎが渡ったか未確認）の session は起こし直さず、保存して理由を返す", async () => {
+  const { mgr, calls, agentConfig } = setup({ wakeStartup: true });
+  await mgr.create({ name: "a" });
+  await mgr.sleep("a", { handoff: { id: "c1:handoff-1", stored: "memory" } });
+  await mgr.wake("a");
+  const saved0 = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.equal(saved0.find((x) => x.name === "a")?.waking, true, "前提: waking が保存されている");
+  calls.length = 0;
+  const r = await mgr.setModel("a", "claude-y", { restart: true });
+  assert.equal(r.model, "claude-y");
+  assert.equal(r.modelRestarted, false);
+  assert.match(r.modelRestartReason ?? "", /起こしている途中/);
+  assert.deepEqual(agentConfig.get("a"), { model: "claude-y" });
+  assert.ok(!calls.includes("stop:a"), calls.join(","));
+  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.deepEqual(saved.find((x) => x.name === "a")?.agentConfig, { model: "claude-y" });
 });
 
 test("setModel(restart): 起動の途中で止まった session（startupStalled）は起こし直さない", async () => {
