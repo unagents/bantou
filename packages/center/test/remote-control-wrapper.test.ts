@@ -780,6 +780,24 @@ test("読み直し: ファイルが壊れている・無い・検証 NG の時�
   await sup.shutdown();
 });
 
+test("読み直し: 一覧の effectiveModel は、起動を待たずに config の今の model を返す（W39。起動していなくても新しい値）", async () => {
+  const path = join(dir, "reload-effective.json");
+  await writeRc(path, { model: "opus" });
+  cfg = parseConfig(JSON.parse(await readFile(path, "utf8")), path);
+  const { sup } = make({ configPath: path });
+  assert.equal(sup.effectiveModel?.("pm1"), "opus");
+  // mtime が同じ刻みにならないよう大きさも変える（key は mtime と大きさ）
+  await writeRc(path, { model: "sonnet-longer-name" });
+  assert.equal(sup.effectiveModel?.("pm1"), "sonnet-longer-name", "起動の前でも新しい値");
+  assert.equal(launches.length, 0);
+  // 壊れた config は直前の値のまま
+  await writeFile(path, "{ broken");
+  assert.equal(sup.effectiveModel?.("pm1"), "sonnet-longer-name");
+  // session の model が在ればそちら
+  sup.setAgentConfig?.("pm1", { model: "haiku" });
+  assert.equal(sup.effectiveModel?.("pm1"), "haiku");
+});
+
 test("読み直し: configPath 無しなら起動時の値のまま（従来動作）", async () => {
   const { sup } = make({ instructions: "固定" });
   await sup.start("pm1");

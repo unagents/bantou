@@ -4,7 +4,7 @@ import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchInput, LaunchP
 import type { SessionActivity } from "./session-activity.js";
 import type { AgentSignals } from "./agents/types.js";
 import { spawn as nodeSpawn } from "node:child_process";
-import { createWriteStream, type WriteStream } from "node:fs";
+import { createWriteStream, statSync, type WriteStream } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
@@ -494,6 +494,23 @@ export function createRemoteControlSupervisor(opts: {
       lastGoodRc = loadConfigSync(opts.configPath).remoteControl;
     } catch (err) {
       log(`config の読み直しに失敗。直前の値で起動: project=${project} ${(err as Error).message}`);
+    }
+    return lastGoodRc;
+  };
+
+  /** 一覧の effectiveModel 用（W39）。config ファイルが変わっていれば（mtime・大きさ）読み直して lastGoodRc を新しくする。読めなければ直前の値（log は出さない）。 */
+  let rcFileKey: string | undefined;
+  const freshRc = (): Config["remoteControl"] => {
+    if (!opts.configPath) return rc;
+    try {
+      const st = statSync(opts.configPath);
+      const key = `${st.mtimeMs}:${st.size}`;
+      if (key !== rcFileKey) {
+        lastGoodRc = loadConfigSync(opts.configPath).remoteControl;
+        rcFileKey = key;
+      }
+    } catch {
+      // 読めない時は直前の値（起動の時の読み直しが log を出す）
     }
     return lastGoodRc;
   };
@@ -1365,7 +1382,7 @@ export function createRemoteControlSupervisor(opts: {
       const e = entries.get(name);
       if (!e) return undefined;
       const adapter = adapterOf(agentOf(e.agent));
-      return modelFor(adapter?.capabilities ?? {}, e.agentConfig, lastGoodRc.model) ?? null;
+      return modelFor(adapter?.capabilities ?? {}, e.agentConfig, freshRc().model) ?? null;
     },
     stop,
     status: (name) => snapshot(get(name)),
