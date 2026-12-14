@@ -7,7 +7,11 @@ import { parseConfig, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
+import { fileURLToPath } from "node:url";
 import { listAgents } from "../src/agents/registry.js";
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 
 function fakeSupervisor() {
   const map = new Map<string, RcStatus>();
@@ -44,6 +48,7 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-agent-store-"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true });
 });
 
@@ -53,7 +58,8 @@ const setup = () => {
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
-  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0 });
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0, conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
   return { ...fs, mgr };
 };
 const raw = (f: string) => readFile(join(dir, f), "utf8");
@@ -63,18 +69,23 @@ test("項目の無い保存は claude として読め、起こされ、保存は
   await writeFile(join(dir, "sessions.json"), body);
   const { mgr, calls } = setup();
   await mgr.restore();
-  assert.deepEqual(calls, ["add:old", "start:old"]);
+  // 0.1.102: 会話の道で起こす（端末の start は呼ばない）
+  assert.deepEqual(calls, ["add:old"]);
+  assert.equal(mgr.isConversationSession?.("old"), true);
   const [s] = mgr.list();
   assert.equal(s.agent, "claude");
   assert.equal(s.capabilities?.label, "Claude");
-  assert.equal(await raw("sessions.json"), body);
+  // 0.1.102: 印の無い保存は会話の道へ引き継ぐので、会話の印だけ書き足される（agent の項目は書かない）
+  const after = JSON.parse(await raw("sessions.json")) as SavedSession[];
+  assert.deepEqual(after.map((r) => ({ ...r, conversationId: undefined })), [{ ...rec("old"), conversation: true, conversationId: undefined }]);
+  assert.equal(after[0].agent, undefined);
 });
 
 test("claude の session を作っても、claude の記録に agent の項目は書かない。agent-sessions.json も作らない", async () => {
   const { mgr } = setup();
   await mgr.create({ name: "a", agent: "claude" });
   const saved = JSON.parse(await raw("sessions.json")) as SavedSession[];
-  assert.deepEqual(Object.keys(saved[0]).sort(), ["createdAt", "name", "path", "permissionMode"]);
+  assert.deepEqual(Object.keys(saved[0]).filter((k) => k !== "conversationId").sort(), ["conversation", "createdAt", "name", "path", "permissionMode"]);
   await assert.rejects(raw("agent-sessions.json"));
 });
 
@@ -86,7 +97,8 @@ test("この版で使えないエージェントの session（agent-sessions.jso
   await writeFile(join(dir, "sessions.json"), `${JSON.stringify([rec("cl"), mainOdd], null, 2)}\n`);
   const { mgr, calls } = setup();
   await mgr.restore();
-  assert.deepEqual(calls, ["add:cl", "start:cl"]);
+  assert.deepEqual(calls, ["add:cl"]);
+  assert.equal(mgr.isConversationSession?.("cl"), true);
   const byName = Object.fromEntries(mgr.list().map((s) => [s.name, s]));
   assert.equal(byName.cx.agent, "gemini");
   assert.equal(byName.cx.capabilities, null);
