@@ -120,7 +120,7 @@ test("delete: an answer that cannot be read after the send is outcome_unknown (e
   }
 });
 
-test("delete: a bare token or a JSON string answer is a success", async () => {
+test("delete: a bare word or a JSON string answer is a success", async () => {
   for (const text of ["r1", '"r1"']) {
     const mock = mockOpenspec(handlers([listRow({ change: undefined })], { delete: () => ({ text }) }));
     assert.equal((await deleteRequest("s", "r1", mock.options)).id, "r1");
