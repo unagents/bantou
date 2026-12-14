@@ -492,6 +492,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     const clientKeys = await createClientKeys(join(stateDir, "client-keys.json"), log);
     const keyRange = createRangeCheck(config.keyRanges ?? []);
     http = await startHttpServer({
+      isConversation: isConversationSession,
       clientKeys,
       keyRange,
       createServer: (launcher) => makeServer(launcher === true),

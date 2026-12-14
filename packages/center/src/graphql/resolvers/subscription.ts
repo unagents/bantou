@@ -1,3 +1,4 @@
+import { CONVERSATION_VIEW_NOTICE, PROTOCOL_FEATURES } from "../../conversation-compat.js";
 import { GraphQLError } from "graphql";
 import { CORE_QUEUE_MAX_BYTES, type CoreEvent } from "../../core.js";
 import { appVersion } from "../../version.js";
@@ -135,6 +136,15 @@ const fields: Record<string, SubscriptionField> = {
     subscribe: (_p, args, { services }) => {
       const session = String(args.session);
       const after = typeof args.after === "number" ? args.after : undefined;
+      // 会話の session（C3）: 古い client へ案内の 1 行（ANSI 無し）を流して終わる
+      if ((services.sessions as typeof services.sessions | undefined)?.conversationOf?.(session)) {
+        return listen<ReturnType<typeof terminalEvent>>((emit, end) => {
+          emit({ type: "output", id: 0, data: Buffer.from(`${CONVERSATION_VIEW_NOTICE}\r\n`).toString("base64"), status: null });
+          emit({ type: "status", id: null, data: null, status: "end" });
+          end();
+          return () => {};
+        });
+      }
       // 未登録の session は /sessions/<n>/output の 404 と同じ扱い
       if (!services.core.has(session)) throw new GraphQLError(`未定義の session: ${session}`, { extensions: { code: "NOT_FOUND" } });
       return listen<ReturnType<typeof terminalEvent>>(
@@ -174,7 +184,7 @@ const fields: Record<string, SubscriptionField> = {
   centerStatus: {
     subscribe: () =>
       listen((emit) => {
-        emit({ version: appVersion() ?? null, running: true, authRequired: null });
+        emit({ version: appVersion() ?? null, running: true, authRequired: null, protocolFeatures: [...PROTOCOL_FEATURES] });
         return () => {};
       }),
   },

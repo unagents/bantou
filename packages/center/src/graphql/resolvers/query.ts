@@ -1,3 +1,4 @@
+import { PROTOCOL_FEATURES } from "../../conversation-compat.js";
 import { GraphQLError } from "graphql";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
@@ -75,9 +76,10 @@ export const queryResolvers: Record<string, Resolver> = {
     launcher,
     clientKind: client?.kind ?? null,
     systemInstructions: describeSystemInstructions(),
+    protocolFeatures: [...PROTOCOL_FEATURES],
   }),
 
-  centerVersion: () => ({ version: appVersion() ?? null }),
+  centerVersion: () => ({ version: appVersion() ?? null, protocolFeatures: [...PROTOCOL_FEATURES] }),
 
   // remote_list（owner を付けない呼び出し = 全件）
   remotes: (_p, _a, { services }) => services.remotes.list({}),

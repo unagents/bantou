@@ -1,3 +1,4 @@
+import type { GraphqlContext } from "../context.js";
 import { GraphQLScalarType } from "graphql";
 import { enumValues } from "./enums.js";
 import { mutationResolvers } from "./mutation.js";
@@ -33,6 +34,10 @@ const JSONScalar = new GraphQLScalarType({
 /** schema に渡す resolver 全体。query / mutation / subscription は別 file（並行で埋める）。 */
 export const resolvers = {
   JSON: JSONScalar,
+  // C3: 会話の session（conversationOf が在る）は conversation、それ以外は terminal
+  Session: {
+    view: (s: { name: string }, _a: unknown, ctx: GraphqlContext) => (ctx.services.sessions.conversationOf?.(s.name) ? "conversation" : "terminal"),
+  },
   ...enumValues,
   Query: { ...queryResolvers, ...conversationQueryResolvers },
   Mutation: { ...mutationResolvers, ...conversationMutationResolvers },

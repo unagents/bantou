@@ -1,3 +1,4 @@
+import { CONVERSATION_INPUT_REFUSED, CONVERSATION_VIEW_NOTICE } from "./conversation-compat.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -174,6 +175,8 @@ export async function startHttpServer(opts: {
   sessionAuth?: SessionTokens;
   /** pty 出力の core。渡すと /sessions/<name>/{output,input,resize} を外向け token で提供する。 */
   core?: Core;
+  /** 会話の表示の session か（C3）。渡すと、その session の input・resize は 409、output は案内の 1 行を流して閉じ、attachments は core に無くても受ける。 */
+  isConversation?: (name: string) => boolean;
   /** 添付画像の置き場所の親（<workspace>/<session 名>/attachments/）。省略時、添付は 409 で断る。 */
   workspace?: string;
   /** session の claude の statusLine が渡した JSON（POST /sessions/<name>/status-line、session token 認証）。渡すと提供する。sessionAuth と一緒に渡す。 */
@@ -435,6 +438,23 @@ export async function startHttpServer(opts: {
   ): Promise<void> => {
     const core = opts.core!;
     const method = req.method ?? "";
+    if (opts.isConversation?.(name)) {
+      if (kind === "attachments") {
+        await handleAttachment(req, res, name);
+        return;
+      }
+      if (kind === "output") {
+        if (method !== "GET") {
+          sendJson(res, 405, { error: "method not allowed" }, { allow: "GET" });
+          return;
+        }
+        res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+        res.end(`id: 0\nevent: output\ndata: ${Buffer.from(CONVERSATION_VIEW_NOTICE + "\r\n").toString("base64")}\n\n`);
+        return;
+      }
+      sendJson(res, 409, { error: CONVERSATION_INPUT_REFUSED });
+      return;
+    }
     if (!core.has(name)) {
       sendJson(res, 404, { error: "未定義の session" });
       return;

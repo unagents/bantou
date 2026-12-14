@@ -56,8 +56,16 @@ export const typeDefs = /* GraphQL */ `
     stopped: [RemoteIssue!]
   }
 
+  """ session の表示の種類（C3）。conversation = 会話の表示（端末の入力・出力は無い）、terminal = 端末（TUI）。 """
+  enum SessionView {
+    conversation
+    terminal
+  }
+
   type Session {
     name: String!
+    """ 会話の表示の session は conversation、端末（TUI）の session は terminal（C3）。 """
+    view: SessionView!
     state: SessionState
     sessionUrl: String
     source: SessionSource
@@ -283,11 +291,15 @@ export const typeDefs = /* GraphQL */ `
     """ この呼び出しの鍵の種類（desktop / mcp）。素性が無い時は null。承認を確定できるのは desktop だけ。画面が確定の button を出すかを決めるだけで、権限は変えない。 """
     clientKind: String
     systemInstructions: [SystemInstructionPart!]!
+    """ center が持つ機能の印（C3。少なくとも conversation-v1）。無い center は古い center（docs/design/conversation-view.md 3.3）。 """
+    protocolFeatures: [String!]!
   }
 
   """ client が center の版を取って、自分の版と比べる（#13 案 A）。version は center を同梱して配っている app の版。埋め込みの無い center（開発で直に動かす）は null。 """
   type CenterVersion {
     version: String
+    """ center が持つ機能の印（C3。少なくとも conversation-v1）。無い center は古い center（docs/design/conversation-view.md 3.3）。 """
+    protocolFeatures: [String!]!
   }
 
   # ---- remote / server / rc ----
@@ -458,6 +470,8 @@ export const typeDefs = /* GraphQL */ `
   """ center 自身の状態。 """
   type CenterStatus {
     version: String
+    """ center が持つ機能の印（C3。少なくとも conversation-v1）。無い center は古い center（docs/design/conversation-view.md 3.3）。 """
+    protocolFeatures: [String!]!
     running: Boolean!
     authRequired: Boolean
   }

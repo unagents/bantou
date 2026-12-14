@@ -62,6 +62,16 @@ function requireTerminal(ctx: GraphqlContext, session: string): void {
   if (!ctx.services.core.has(session)) throw new GraphQLError("未定義の session", { extensions: { code: "NOT_FOUND" } });
 }
 
+/** 添付を受ける session か（C3: 会話の session は core に端末が無くても受ける。添付の保存は端末と同じ）。 */
+function requireSession(ctx: GraphqlContext, session: string): void {
+  if (ctx.services.core.has(session) || isConversation(ctx, session)) return;
+  if (ctx.services.sessions.list().some((s) => s.name === session)) return;
+  throw new GraphQLError("未定義の session", { extensions: { code: "NOT_FOUND" } });
+}
+
+/** 会話の表示の session か（C3。端末の入力・大きさの変更は false を返して断る。docs/design/conversation-view.md 3.3）。 */
+const isConversation = (ctx: GraphqlContext, session: string): boolean => ctx.services.sessions.conversationOf?.(session) !== undefined;
+
 const notRunning = (): GraphQLError => new GraphQLError("session が実行中でない", { extensions: { code: "OPERATION_FAILED" } });
 
 export const mutationResolvers: Record<string, Resolver> = {
@@ -230,6 +240,7 @@ export const mutationResolvers: Record<string, Resolver> = {
   terminalInput: (_p, args, ctx) =>
     run(() => {
       const { session, dataB64 } = parse({ session: sessionName, dataB64: z.string().min(1, "base64 文字列").regex(BASE64_STRICT, "base64 文字列") }, args);
+      if (isConversation(ctx, session)) return false;
       requireTerminal(ctx, session);
       const result = ctx.services.core.userInput(session, Buffer.from(dataB64, "base64"));
       if (result === "not_running") throw notRunning();
@@ -241,6 +252,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     run(() => {
       const size = z.number().int().min(1).max(1000);
       const { session, cols, rows } = parse({ session: sessionName, cols: size, rows: size }, args);
+      if (isConversation(ctx, session)) return false;
       requireTerminal(ctx, session);
       if (!ctx.services.core.resize(session, cols, rows)) throw notRunning();
       return true;
@@ -250,7 +262,7 @@ export const mutationResolvers: Record<string, Resolver> = {
   attachToSession: (_p, args, ctx) =>
     run(async () => {
       const { session, type: rawType, dataB64 } = parse({ session: sessionName, type: z.string(), dataB64: z.string() }, args);
-      requireTerminal(ctx, session);
+      requireSession(ctx, session);
       const { workspace, log } = ctx.services;
       const refuse = (message: string): never => {
         log(`添付を拒否: session=${session} reason=${message}`);
