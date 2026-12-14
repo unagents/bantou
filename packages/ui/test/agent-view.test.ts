@@ -64,7 +64,7 @@ describe("W54: the session's agent cannot be found", () => {
   });
   test("other cases are not that", () => {
     assert.equal(agentMissing(undefined), null);
-    assert.equal(agentMissing({ state: "running", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "a-gone1" }), null);
+    assert.equal(agentMissing({ state: "connected", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "a-gone1" }), null);
     assert.equal(agentMissing({ state: "error", lastError: "起動失敗: 別の理由", agent: "claude", agentId: "a-gone1" }), null);
     assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "claude" }), null);
     assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${reason}`, agent: "claude" }), null);
