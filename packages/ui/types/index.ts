@@ -50,6 +50,8 @@ export interface Session {
   agentName?: string;
   /** What the agent can do; null when the center did not return it (an older center) or, with `agent` returned, when this center cannot run that agent (`lastError` has the reason). */
   capabilities?: SessionCapabilities | null;
+  /** C3: how the screens show the session (`conversation`: the conversation view, `terminal`: the terminal). Absent = an older center (terminal). */
+  view?: "conversation" | "terminal";
 }
 
 /** The agent's abilities the screens use (`Session.capabilities`). */

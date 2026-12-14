@@ -61,6 +61,8 @@ export interface SessionGroup {
   startupWaiting: boolean;
   /** Why the last `/login` failed (center's `loginError`). */
   loginError: string | null;
+  /** C3: the session is shown as a conversation (`conversation`) or a terminal (`terminal`; also an older center). */
+  view: "conversation" | "terminal";
 }
 
 /** Board state: the connected center's sessions, one row each. */
@@ -139,6 +141,7 @@ export function useBoard() {
           inputLocked: false,
           startupWaiting: false,
           loginError: null,
+          view: "terminal",
         };
         map.set(name, g);
       }
@@ -162,6 +165,7 @@ export function useBoard() {
       g.auth = r.auth ?? null;
       g.loginError = r.loginError ?? null;
       g.inputLocked = r.inputLocked === true;
+      g.view = r.view === "conversation" ? "conversation" : "terminal";
       g.startupWaiting = startupWaiting(r);
     }
     for (const g of map.values()) g.sleepBlock = g.unusable ? `使えない: ${g.unusable}` : rowSleepBlock(find(g.name), centerList.value.reachable, g.activity);

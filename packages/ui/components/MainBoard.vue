@@ -3,6 +3,10 @@
 // session is picked, and the dialogs it opens (add session, approvals, re-login, project settings, sleep check, center,
 // connection). The header is the caller's (slot `header`): each app shows its own controls and is handed what they need.
 import { useElementSize } from "@vueuse/core";
+// UI6: a `view: conversation` session is shown as a conversation (the parts are named here: no auto-import prefix guessing).
+import ConversationView from "./conversation/ConversationView.vue";
+import StatusBar from "./conversation/StatusBar.vue";
+import Composer from "./conversation/Composer.vue";
 
 const props = defineProps<{
   /** A session to show picked (web: the URL `/s/<name>` opened at PC width). Unset: the board picks as usual. */
@@ -49,6 +53,8 @@ watch(
 );
 // The asked-for session is not on the center's list. Only said once the list was read from a reachable center
 // (not while loading, nor while the center cannot be asked); no other session is shown in its place.
+/** UI6: the selected session's row from the center (StatusBar reads activity / contextUsage / model from it). */
+const selectedSessionInfo = computed(() => centerList.value.sessions.find((s) => s.name === selectedName.value) ?? null);
 const selectMissing = computed(
   () => !!props.select && centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === props.select),
 );
@@ -310,6 +316,16 @@ defineExpose({ openCenter, openCenterUpdate });
               <p class="font-semibold">このセッションの agent が見つからない</p>
               <p class="whitespace-pre-wrap" data-testid="session-agent-missing-reason">{{ selectedGroup.agentMissing }}</p>
               <UButton size="sm" variant="soft" label="session の設定を開く" data-testid="session-agent-missing-settings" @click="openSettings(selectedGroup.name)" />
+            </div>
+            <div
+              v-else-if="selectedGroup.view === 'conversation'"
+              :key="selectedGroup.name"
+              class="flex h-full min-h-0 flex-col"
+              data-testid="conversation-session"
+            >
+              <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" />
+              <ConversationView class="min-h-0 flex-1" :session="selectedGroup.name" />
+              <Composer :session="selectedGroup.name" :locked="selectedGroup.inputLocked" />
             </div>
             <TerminalView
               v-else
