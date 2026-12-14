@@ -61,8 +61,10 @@ export const modelDefaultNote = (agent: string): string =>
   agent === DEFAULT_AGENT ? "未設定なら center 共通の model 設定、それも無ければ claude の既定" : `未設定なら ${agent} の既定`;
 
 /** W33: the full text of the agent + model mark (its title). `model` absent = an older center that does not tell the model. */
-export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel">): string {
-  const base = `エージェント: ${agentName(s)}`;
+export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string | null }): string {
+  // R22: a named agent's name (in full: the mark may cut it), with the kind when it differs
+  const kind = agentName(s);
+  const base = `エージェント: ${s.agentName && s.agentName.toLowerCase() !== kind.toLowerCase() ? `${s.agentName}（${kind}）` : kind}`;
   if (s.model === undefined) return base;
   if (s.model) return `${base} / model: ${s.model}`;
   const used = s.effectiveModel ? `（今使う model: ${s.effectiveModel}）` : "";

@@ -209,3 +209,24 @@ test.describe("session model header at 800px (W39)", () => {
     });
   }
 });
+
+// R22: a named agent with a long name (40 characters) in the header: the session name keeps 80px, no sideways scroll, the full name in the title.
+for (const width of [320, 800]) {
+  test.describe(`session model header with a long agent name at ${width}px (R22)`, () => {
+    test.use({ seed: boardSeed, viewport: { width, height: 700 } });
+    const LONG_AGENT = "named-agent-with-a-long-name-forty-chars";
+    test("the mark's title has the agent's full name", async ({ page }) => {
+      await page.goto("/");
+      await putSession(page, { name: "la1", model: null, agent: "claude", agentId: "a9", agentName: LONG_AGENT });
+      await pickSession(page, "la1");
+      const bar = page.getByTestId("session-main").getByTestId("session-bar");
+      const mark = bar.getByTestId("session-model-mark");
+      await expect(mark).toBeVisible();
+      await expect(mark).toHaveAttribute("title", new RegExp(LONG_AGENT));
+      await expect(mark).toHaveAttribute("aria-label", new RegExp(LONG_AGENT));
+      const name = await bar.getByTestId("session-bar-name").evaluate((el) => ({ cw: el.clientWidth, sw: el.scrollWidth }));
+      expect(name.cw).toBeGreaterThanOrEqual(Math.min(80, name.sw));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    });
+  });
+}

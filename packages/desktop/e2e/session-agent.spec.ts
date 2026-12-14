@@ -107,6 +107,34 @@ test.describe("session agent (W44)", () => {
     await expect(f.getByTestId("settings-agent-save")).toHaveCount(0);
   });
 
+  test("R22: a kind change brings the model field (and its 今:) back to the default; agent then model in a row", async ({ page }) => {
+    await setup(page, { name: "r22", state: "stopped", sleeping: true, pid: null, model: "opus" });
+    const f = await openSettings(page, "r22");
+    const dlg = page.getByTestId("settings-dialog");
+    await expect(dlg.getByTestId("settings-model-current")).toContainText("opus");
+    await expect(dlg.getByTestId("settings-model-input")).toHaveValue("opus");
+    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await expect(f.getByTestId("settings-agent-note")).toContainText("model の設定も既定に戻る");
+    await f.getByTestId("settings-agent-save").click();
+    await f.getByTestId("settings-agent-confirm-ok").click();
+    await expect(f.getByTestId("settings-agent-done")).toContainText("model の設定は既定に戻った");
+    await expect(dlg.getByTestId("settings-model-current")).toContainText("既定");
+    await expect(dlg.getByTestId("settings-model-current")).not.toContainText("opus");
+    await expect(dlg.getByTestId("settings-model-input")).toHaveValue("");
+    await dlg.getByTestId("settings-model-input").fill("gpt-5");
+    await dlg.getByTestId("settings-model-save").click();
+    await expect(dlg.getByTestId("settings-model-current")).toContainText("gpt-5");
+    await expect(dlg.getByTestId("settings-model-input")).toHaveValue("gpt-5");
+  });
+
+  test("R22: a running session does not say it only saves", async ({ page }) => {
+    await setup(page, { name: "r22b" });
+    await openSettings(page, "r22b");
+    const dlg = page.getByTestId("settings-dialog");
+    await expect(dlg.getByTestId("settings-model-when")).toBeVisible();
+    await expect(dlg.getByTestId("settings-model-stopped-note")).toHaveCount(0);
+  });
+
   test.describe("(g) phone width", () => {
     test.use({ viewport: { width: 390, height: 844 } });
     test("the field is reachable and saves", async ({ page }) => {

@@ -29,7 +29,24 @@ const confirming = ref(false);
 
 const supported = computed(() => Array.isArray(list.value) && currentId.value !== undefined);
 const oldReason = "この center は session ごとの agent の入れ替えに対応していない（center の更新が要る）";
-const running = computed(() => !!props.row && !props.row.sleeping && (props.row.state === "connected" || props.row.state === "starting"));
+// the same as the center: not asleep and not stopped / error = running (R22)
+const running = computed(() => !!props.row && !props.row.sleeping && props.row.state !== "stopped" && props.row.state !== "error");
+/**
+ * R22: why the session cannot switch now, as far as the row tells (the center checks the same; the model field's restartBlocked).
+ * A switch always re-launches a running session, so there is no "from the next launch" way: save stays off. null = it may.
+ */
+const busyReason = computed<string | null>(() => {
+  const r = props.row;
+  if (!r || !running.value) return null;
+  if (r.activity === "working") return "作業中";
+  if (r.inputLocked) return "起動の途中（入力の停止中）";
+  if (r.activity === "needs-input") return "許可や問いの返答待ち（needs-input）";
+  if (r.remote && r.remote.running > 0) return `remote の指示が ${r.remote.running} 件動いている`;
+  if (r.remote && r.remote.waitingReply > 0) return `返答待ちの ask / approve が ${r.remote.waitingReply} 件ある`;
+  return null;
+});
+/** The center's refusal without the internal argument's name in parentheses (e.g. "（acknowledgeNewConversation …）"). */
+const plainRefusal = (m: string) => m.replace(/[（(][^（）()]*acknowledgeNewConversation[^（）()]*[）)]/g, "").trim();
 const items = computed(() =>
   namedAgentChoices(Array.isArray(list.value) ? list.value : [], (kind) => {
     const a = kinds.value.find((x) => x.id === kind);
@@ -41,12 +58,15 @@ const current = computed(() => (Array.isArray(list.value) ? list.value.find((a) 
 const changed = computed(() => !!picked.value && picked.value.id !== currentId.value);
 const kindChange = computed(() => !!picked.value && picked.value.kind !== currentKind.value);
 /** Why the save is not possible here (before asking the center). */
-const blocked = computed(() =>
-  changed.value && kindChange.value && running.value ? `種類が替わる（${agentKindLabel(currentKind.value)} → ${agentKindLabel(picked.value!.kind)}）入れ替えは、先に session をスリープさせてから替えられる` : null,
-);
+const blocked = computed(() => {
+  if (!changed.value) return null;
+  if (kindChange.value && running.value) return `種類が替わる（${agentKindLabel(currentKind.value)} → ${agentKindLabel(picked.value!.kind)}）入れ替えは、先に session をスリープさせてから替えられる`;
+  if (busyReason.value) return `今は入れ替えられない（${busyReason.value}）。終わってから、またはスリープさせてから替える`;
+  return null;
+});
 const note = computed(() => {
   if (!changed.value || blocked.value) return null;
-  if (kindChange.value) return `${agentKindLabel(currentKind.value)} から ${agentKindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。眠る時に書いた引継ぎは次に起こした時に渡る`;
+  if (kindChange.value) return `${agentKindLabel(currentKind.value)} から ${agentKindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。model の設定も既定に戻る。眠る時に書いた引継ぎは次に起こした時に渡る`;
   return running.value ? "session を起こし直して切り替える（会話は続く）" : "保存だけする（止まっている・眠っている session は起こさない。次の起動から使う）";
 });
 const currentLabel = computed(() => {
@@ -78,16 +98,17 @@ async function save(acknowledged = false) {
   error.value = null;
   done.value = null;
   const wasRunning = running.value;
+  const wasKindChange = kindChange.value;
   try {
     const r = await sessionAgentSet(props.name, picked.value.id, kindChange.value && acknowledged);
     currentId.value = r.agentId;
     currentName.value = r.agentName;
     currentKind.value = r.agent;
     pick.value = r.agentId;
-    done.value = wasRunning ? `agent を ${r.agentName} にして起こし直した` : `agent を ${r.agentName} にした（起こしていない）`;
+    done.value = (wasRunning ? `agent を ${r.agentName} にして起こし直した` : `agent を ${r.agentName} にした（起こしていない）`) + (wasKindChange ? "。model の設定は既定に戻った" : "");
     emit("updated");
   } catch (e) {
-    error.value = isSchemaRejection(e) ? oldReason : e instanceof Error ? e.message : String(e);
+    error.value = isSchemaRejection(e) ? oldReason : plainRefusal(e instanceof Error ? e.message : String(e));
   } finally {
     busy.value = false;
   }

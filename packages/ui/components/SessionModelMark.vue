@@ -6,7 +6,7 @@ import { computed } from "vue";
 import { agentName, modelLabel, sessionModelTip } from "../composables/agentView";
 import type { Session } from "../types";
 
-const props = defineProps<{ session: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string } }>();
+const props = defineProps<{ session: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string | null } }>();
 const tip = computed(() => sessionModelTip(props.session));
 </script>
 

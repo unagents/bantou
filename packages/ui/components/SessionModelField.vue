@@ -31,6 +31,14 @@ const effective = ref<string | null | undefined>(props.row?.effectiveModel);
 watch(() => props.row?.effectiveModel, (v) => {
   effective.value = v;
 });
+// R22: the agent's kind changed in the same dialog (the center drops the model) or another client saved: follow the row's model.
+// What the user is typing (input differs from the shown "current") is kept.
+watch(() => props.row?.model, (v) => {
+  if (v === current.value) return;
+  const typing = input.value.trim() !== (current.value ?? "");
+  current.value = v;
+  if (!typing) input.value = v ?? "";
+});
 /**
  * W38: why "now" cannot re-launch, as far as the row tells (the center checks the same before re-launching, like a resession:
  * input locked, waiting for the user, stalled at startup, a remote cap's work). null = it may.
@@ -119,7 +127,7 @@ async function send(model: string | null, force = false) {
     <p v-if="supported && running && restartBlocked" class="text-cork-muted text-xs" data-testid="settings-model-restart-blocked">
       今は起こし直せない（{{ restartBlocked }}）。次の起動から反映する
     </p>
-    <p v-else-if="supported" class="text-cork-muted text-xs" data-testid="settings-model-stopped-note">
+    <p v-else-if="supported && !running" class="text-cork-muted text-xs" data-testid="settings-model-stopped-note">
       この session は動いていないので、保存だけする（次の起動から使う）
     </p>
     <div v-if="confirming" class="border-warning flex flex-wrap items-center gap-2 rounded border p-2 text-xs" role="alert" data-testid="settings-model-confirm">

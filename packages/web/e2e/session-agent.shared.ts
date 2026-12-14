@@ -66,4 +66,23 @@ export function sessionAgentTests(phone: boolean) {
     await expect(f).toContainText("center の更新が要る");
     await expect(f.getByTestId("settings-agent-save")).toHaveCount(0);
   });
+  test("session agent (R22): a kind change brings the model field back to the default; agent then model; running: no 'only saves'", async ({ page, stack }) => {
+    let f = await open(page, stack, phone);
+    const model = page.getByTestId("settings-model");
+    await expect(model.getByTestId("settings-model-when")).toBeVisible();
+    await expect(model.getByTestId("settings-model-stopped-note")).toHaveCount(0);
+    f = await open(page, stack, phone, { state: "stopped", model: "opus", effectiveModel: "opus" });
+    await expect(model.getByTestId("settings-model-current")).toContainText("opus");
+    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
+    await f.getByTestId("settings-agent-save").click();
+    await f.getByTestId("settings-agent-confirm-ok").click();
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Codex（既定）");
+    await expect(model.getByTestId("settings-model-current")).toContainText("既定");
+    await expect(model.getByTestId("settings-model-current")).not.toContainText("opus");
+    await expect(model.getByTestId("settings-model-input")).toHaveValue("");
+    await model.getByTestId("settings-model-input").fill("gpt-5");
+    await model.getByTestId("settings-model-save").click();
+    await expect(model.getByTestId("settings-model-current")).toContainText("gpt-5");
+  });
 }
