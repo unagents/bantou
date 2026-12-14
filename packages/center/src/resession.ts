@@ -517,7 +517,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       } catch (e) {
         return e instanceof Error ? e.message : String(e);
       }
-      if (deps.startupPending?.(session)) return INPUT_LOCKED_SLEEP_REASON;
+      if (deps.startupPending?.(session)) return INPUT_LOCKED_REASON;
       if (s.activity === "working" || s.background.subagents > 0 || s.background.tasks > 0) return "作業中は入れ替えられない（turn・subagent・background が動いている。終わってから）";
       return null;
     },
