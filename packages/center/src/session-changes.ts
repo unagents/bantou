@@ -1,8 +1,5 @@
-import type { SchemaDiscovery } from "@agent-hand/bantou-protocol";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport, type StreamableHTTPClientTransportOptions } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { withSchemaSource } from "./schema-server.js";
+import { OpenspecFailure, withOpenspecSession, type OpenspecOptions } from "./openspec-session.js";
 
 const requirementList = z.object({
   requirements: z.array(z.object({ change: z.string().optional(), title: z.string().nullish(), status: z.unknown().optional() })),
@@ -41,52 +38,35 @@ function changesOf(requirements: { change?: string; title?: string | null; statu
 }
 
 /** The changes of a session (name and title), without the status. */
-export async function listSessionChanges(
-  session: string,
-  options: { url?: string; schema?: SchemaDiscovery; fetch?: StreamableHTTPClientTransportOptions["fetch"] },
-): Promise<SessionChange[]> {
+export async function listSessionChanges(session: string, options: OpenspecOptions): Promise<SessionChange[]> {
   return (await listSessionChangesWithStatus(session, options)).map(({ status: _status, ...change }) => change);
 }
 
 /** The changes of a session with each change's status (absent when the list gives no known status). */
-export async function listSessionChangesWithStatus(
-  session: string,
-  { url, schema, fetch }: { url?: string; schema?: SchemaDiscovery; fetch?: StreamableHTTPClientTransportOptions["fetch"] },
-): Promise<SessionChangeWithStatus[]> {
-  if (!url) throw new Error("OpenSpec MCP の URL（openspecUrl）が未設定です");
-
-  const client = new Client({ name: "bantou-center", version: "1" });
-  const transport = new StreamableHTTPClientTransport(new URL(withSchemaSource(url, schema?.url)), {
-    fetch,
-  });
-  try {
-    const result = await (async () => {
-      try {
-        await client.connect(transport);
-        return await client.callTool({
-          name: "list",
-          arguments: {
-            store: session,
-            artifact: "requirement",
-            filter: { key: "status", value: "draft", not: true },
-          },
-        });
-      } catch (cause) {
-        throw new Error("OpenSpec MCP の requirement 一覧を取得できません", { cause });
-      }
-    })();
-    if (result.isError) throw new Error("OpenSpec MCP の list がエラーを返しました");
-
-    const content = Array.isArray(result.content) ? result.content.find((entry) => entry.type === "text") : undefined;
+export async function listSessionChangesWithStatus(session: string, options: OpenspecOptions): Promise<SessionChangeWithStatus[]> {
+  const result = await withOpenspecSession(options, async (openspec) => {
     try {
-      if (content?.type !== "text") throw new Error("text content is missing");
-      return changesOf(requirementList.parse(JSON.parse(content.text)).requirements);
+      return await openspec.callRaw("list", {
+        store: session,
+        artifact: "requirement",
+        filter: { key: "status", value: "draft", not: true },
+      });
     } catch (cause) {
-      throw new Error("OpenSpec MCP の requirement 一覧を読み取れません", { cause });
+      throw new Error("OpenSpec MCP の requirement 一覧を取得できません", { cause });
     }
-  } finally {
-    await transport.terminateSession().catch(() => {});
-    await client.close().catch(() => {});
+  }).catch((failure: unknown) => {
+    // つなげなかった時も、SDK の例外を cause にして同じ文で返す（今までと同じ）
+    if (failure instanceof OpenspecFailure && failure.kind === "unavailable") {
+      throw new Error("OpenSpec MCP の requirement 一覧を取得できません", { cause: failure.cause });
+    }
+    throw failure;
+  });
+  if (result.isError) throw new Error("OpenSpec MCP の list がエラーを返しました");
+  try {
+    if (result.text === undefined) throw new Error("text content is missing");
+    return changesOf(requirementList.parse(JSON.parse(result.text)).requirements);
+  } catch (cause) {
+    throw new Error("OpenSpec MCP の requirement 一覧を読み取れません", { cause });
   }
 }
 
