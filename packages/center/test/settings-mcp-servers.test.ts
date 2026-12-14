@@ -66,6 +66,15 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** 会話の道の起動の中身（conversationLaunch）を組み、launches に積む。端末の起動（sup.start）は 0.1.102 で無くなった。 */
+async function go(sup: RemoteControlSupervisor, name: string): Promise<{ args: string[]; env: NodeJS.ProcessEnv }> {
+  const r = await sup.conversationLaunch!(name);
+  assert.ok(r.ok, r.ok ? "" : r.error);
+  const l = { args: r.args, env: r.env };
+  launches.push(l);
+  return l;
+}
+
 const MCP_URL = "http://127.0.0.1:4567/mcp/session";
 const readJson = async (f: string): Promise<any> => JSON.parse(await readFile(join(dir, f), "utf8"));
 const valueOf = (args: string[], flag: string): string | undefined => {
@@ -123,8 +132,8 @@ test("mcpServers: stdio と Bearer 付き http を共通と session ごとに保
   assert.deepEqual(mgr.getSettings("pm1").settings, { mcpServers: { web: HTTP } });
   assert.deepEqual((await readJson("center-settings.json")).mcpServers, { tools: STDIO });
   assert.deepEqual((await readJson("sessions.json"))[0].settings.mcpServers, { web: HTTP });
-  await sup.start("pm1");
-  await sup.start("pm2");
+  await go(sup, "pm1");
+  await go(sup, "pm2");
   const [l1, l2] = launches;
   const m1 = mcpOf(l1!.args);
   // 共通 + session ごと。書いた項目はそのまま（値だけ参照）
@@ -149,7 +158,7 @@ test("mcpServers: stdio と Bearer 付き http を共通と session ごとに保
   await b.mgr.restore();
   assert.deepEqual(b.mgr.getCenterSettings().settings, { mcpServers: { tools: STDIO } });
   assert.deepEqual(b.mgr.getSettings("pm1").settings, { mcpServers: { web: HTTP } });
-  const lb = launches.find((l) => valueOf(l.args, "--remote-control") === "pm1-cap")!;
+  const lb = await go(b.sup, "pm1");
   assert.deepEqual(expand(mcpOf(lb.args).web, lb.env), HTTP);
   await b.sup.shutdown();
 });
@@ -159,7 +168,7 @@ test("mcpServers: session の同じ名前は共通を丸ごと置き換える（
   await mgr.restore();
   await mgr.updateCenterSettings({ mcpServers: { tools: STDIO, other: { command: "other-mcp" } } } as never);
   await mgr.create({ name: "pm1", settings: { mcpServers: { tools: HTTP, other: null, "bantou-coordinator": COORD } } as never, start: false });
-  await sup.start("pm1");
+  await go(sup, "pm1");
   const l = launches[0]!;
   const m = mcpOf(l.args);
   assert.deepEqual(expand(m.tools, l.env), HTTP, "共通の stdio の項目（command・args・env）は残らない");
@@ -178,8 +187,8 @@ test("memory: 外部記憶の欄で Bearer を設定でき（共通・session）
   await mgr.updateSettings("pm2", { memory: own } as never);
   assert.deepEqual(mgr.getCenterSettings().settings, { memory: MEMORY });
   assert.deepEqual((await readJson("center-settings.json")).memory, MEMORY);
-  await sup.start("pm1");
-  await sup.start("pm2");
+  await go(sup, "pm1");
+  await go(sup, "pm2");
   const [l1, l2] = launches;
   const mem1 = mcpOf(l1!.args).memory!;
   assert.match(mem1.headers.Authorization, /^\$\{BANTOU_MEMORY_SECRET_\d+\}$/);
@@ -243,8 +252,7 @@ test("旧 memory の設定が移る: memory-settings.json（共通・session）�
   assert.ok(!existsSync(memoryFile.path) && existsSync(`${memoryFile.path}.migrated`));
   for (const l of logs) assert.ok(!/TOKEN/.test(l), l);
   // restore が起動した session の --mcp-config に載る
-  await new Promise((r) => setTimeout(r, 50));
-  const l1 = launches.find((l) => valueOf(l.args, "--remote-control") === "pm1-cap")!;
+  const l1 = await go(sup, "pm1");
   assert.deepEqual(expand(mcpOf(l1.args).memory, l1.env), { type: "http", url: "https://legacy1.example/mcp", headers: { Authorization: "Bearer LEGACY1-TOKEN", "X-Agent-Id": "pm1" } });
   assert.ok(!JSON.stringify(l1.args).includes("LEGACY1-TOKEN"));
   await sup.shutdown();
@@ -365,21 +373,7 @@ test("http: /mcp の initialize に起動元の鍵（x-bantou-launcher）が一�
   assert.equal(launcherMatches([KEY], KEY), true);
 });
 
-test("起動元の鍵（BANTOU_CENTER_LAUNCHER_KEY）は session の子 process の env に渡さない", async () => {
-  const prev = process.env[LAUNCHER_KEY_ENV];
-  process.env[LAUNCHER_KEY_ENV] = KEY;
-  try {
-    const { sup, mgr } = boot();
-    await mgr.restore();
-    await mgr.create({ name: "pm1" });
-    assert.ok(launches.length >= 1);
-    for (const l of launches) assert.equal(l.env[LAUNCHER_KEY_ENV], undefined);
-    await sup.shutdown();
-  } finally {
-    if (prev === undefined) delete process.env[LAUNCHER_KEY_ENV];
-    else process.env[LAUNCHER_KEY_ENV] = prev;
-  }
-});
+// 「起動元の鍵を子 process の env に渡さない」は conversation-parity-w137.test.ts（W137-1: 偽の stream の claude の env と conversationLaunch の env）が見ている
 
 test("起動元の鍵: center の起動の最初に env から取り出して消す（login shell・claude の解決などの子 process に渡さない）", () => {
   const env: NodeJS.ProcessEnv = { [LAUNCHER_KEY_ENV]: "k".repeat(32), OTHER: "x" };

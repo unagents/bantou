@@ -790,6 +790,8 @@ export function createSessionManager(opts: {
     put(common, "projectMemory", src.projectMemory);
   };
 
+  /** restore の途中で、まだ起こしていない sessions.json の記録。途中の保存（会話の印など）が、後ろの session の記録（settings の mcpServers・memory）を落とさないよう、一緒に書く。 */
+  const restorePending = new Set<SavedSession>();
   /** agent-sessions.json に使える agent の記録を書いた事があるか（全部消えた時も書き直す）。 */
   let agentDirty = false;
   /** 記録を保存する。adopt = 先に設定 file の mcpServers / memory を写す（更新の保存では、更新の前に写してから false で呼ぶ）。 */
@@ -798,7 +800,9 @@ export function createSessionManager(opts: {
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
     const isClaude = (r: SavedSession): boolean => isDefaultAgent(r.agent);
     const others = [...saved.values()].filter((r) => !isClaude(r));
-    const main = store.save([...[...saved.values()].filter(isClaude), ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))]);
+    const savedNow = new Set(saved.values());
+    const pending = [...restorePending].filter((r) => !savedNow.has(r) && isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
+    const main = store.save([...[...saved.values()].filter(isClaude), ...pending, ...[...foreign.values()].filter((r) => foreignInMain.has(r.name))]);
     if (opts.agentStore && (others.length > 0 || agentDirty)) {
       agentDirty = others.length > 0;
       return main.then(() => opts.agentStore?.save([...others, ...[...foreign.values()].filter((r) => !foreignInMain.has(r.name))]));
@@ -1357,7 +1361,10 @@ export function createSessionManager(opts: {
       /** 起こした後、引継ぎが渡る前に center が終わった session（眠りに戻してから、同じ引継ぎで起こす）。 */
       const rewake: string[] = [];
       // claude の記録（sessions.json）を先に起こす（0.1.81 と同じ順。codex の起動が遅くても claude を待たせない）
-      for (const s of [...list.filter((s) => !holdForeign(s, true)), ...usable]) {
+      const order = [...list.filter((s) => !holdForeign(s, true)), ...usable];
+      for (const s of list) if (order.includes(s)) restorePending.add(s);
+      for (const s of order) {
+        restorePending.delete(s);
         try {
           if (!SESSION_NAME.test(s.name) || !isAbsolute(s.path)) throw new Error("保存内容が不正");
           supervisor.add(toProject(s), addOpts(s));
@@ -1399,6 +1406,7 @@ export function createSessionManager(opts: {
           }
         }
       }
+      restorePending.clear();
       if (migStats.n > 0) log(`会話の道へ移した ${migStats.n} 件（新しい会話 ${migStats.fresh} 件・error ${migStats.err} 件）`);
       if (migrated) await persist();
       for (const name of rewake) void manager.wake(name).catch((e) => log(`引継ぎを渡せていない session を起こし直せない（眠ったまま）: ${name} ${e instanceof Error ? e.message : String(e)}`));
