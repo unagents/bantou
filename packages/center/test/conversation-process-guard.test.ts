@@ -6,7 +6,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createProcessGuard, lockFileIn, type GuardClaim, type GuardRefusal } from "../src/conversation/process-guard.js";
@@ -125,11 +125,57 @@ test("center の起動時: 残った lock の pid が死んでいれば lock を
 
 test("center の起動時: pid が使い回されて stream の claude でなければ signal を送らず lock を消す", async () => {
   const sent: number[] = [];
-  const { base, guard } = newGuard({ kill: (pid) => void sent.push(pid), isAlive: () => true, list: async () => [{ pid: 777, ppid: 1, pgid: 777, command: "/usr/bin/vim notes.txt" }] });
+  const { base, guard } = newGuard({ kill: (pid) => void sent.push(pid), isAlive: (p) => p === 777, list: async () => [{ pid: 777, ppid: 1, pgid: 777, command: "/usr/bin/vim notes.txt" }] });
   mkdirSync(join(base, "s1"), { recursive: true });
   writeFileSync(lockFileIn(join(base, "s1")), JSON.stringify({ v: 1, centerPid: 999999, pid: 777, startedAt: 1, sessionId: null }));
   assert.equal(await guard.reapStale("s1"), "removed");
   assert.deepEqual(sent, []);
+});
+
+test("center の起動時: lock の centerPid が自分でなく生きていれば、その claude を止めない（kept）", async () => {
+  const sent: number[] = [];
+  const { base, guard } = newGuard({ kill: (pid) => void sent.push(pid), isAlive: () => true, list: async () => [{ pid: 777, ppid: 1, pgid: 777, command: "claude --input-format stream-json" }] });
+  mkdirSync(join(base, "s1"), { recursive: true });
+  writeFileSync(lockFileIn(join(base, "s1")), JSON.stringify({ v: 1, centerPid: 4242, pid: 777, startedAt: 1, sessionId: null }));
+  assert.equal(await guard.reapStale("s1"), "kept");
+  assert.deepEqual(sent, []);
+  assert.equal(existsSync(lockFileIn(join(base, "s1"))), true);
+});
+
+test("center の起動時: 残りの pid が group の leader なら group（-pid）へ signal を送る", async () => {
+  const sent: number[] = [];
+  let alive = true;
+  const { base, guard } = newGuard({
+    kill: (pid) => {
+      sent.push(pid);
+      alive = false;
+    },
+    isAlive: (p) => p === 777 && alive,
+    list: async () => [{ pid: 777, ppid: 1, pgid: 777, command: "claude --input-format stream-json" }],
+  });
+  mkdirSync(join(base, "s1"), { recursive: true });
+  writeFileSync(lockFileIn(join(base, "s1")), JSON.stringify({ v: 1, centerPid: 999999, pid: 777, startedAt: 1, sessionId: null }));
+  assert.equal(await guard.reapStale("s1"), "reaped");
+  assert.deepEqual(sent, [-777]);
+});
+
+test("死んだ lock を消す直前に別の center が書き換えていれば、その新しい lock を消さない", () => {
+  const { base } = newGuard();
+  const path = lockFileIn(join(base, "s1"));
+  mkdirSync(join(base, "s1"), { recursive: true });
+  writeFileSync(path, JSON.stringify({ v: 1, centerPid: 999999, pid: 888, startedAt: 1, sessionId: null }));
+  // 読んだ後・消す前の書き換えを、読み直しの時に起こす
+  let reads = 0;
+  const g2 = createProcessGuard({
+    lockPath: () => {
+      if (++reads === 2) writeFileSync(path, JSON.stringify({ v: 1, centerPid: 5555, pid: null, startedAt: 2, sessionId: null }));
+      return path;
+    },
+    isAlive: (p) => p === 5555,
+  });
+  const r = g2.claim("s1");
+  assert.equal(r.ok, false);
+  assert.equal(JSON.parse(readFileSync(path, "utf8")).centerPid, 5555);
 });
 
 test("lock file は本人だけ読み書きできる（0600）", { skip: process.platform === "win32" }, () => {

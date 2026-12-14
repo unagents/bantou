@@ -119,6 +119,24 @@ test("終わりは stdout を読み終えた後: leader の exit の後に届く
   assert.equal(lines[1]?.kind, "result");
 });
 
+test("leader が先に終わっても、stop で子の process group（孫）に signal が届く", async () => {
+  const { d, lines, exit } = run("orphan");
+  await exit;
+  const g = (lines[0]?.line as { grandchild?: number }).grandchild!;
+  assert.equal(typeof g, "number");
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.equal(alive(g), true);
+  await d.stop();
+  await until(() => !alive(g));
+});
+
 test("子の異常終了: code を知らせる", async () => {
   const exits: unknown[] = [];
   const { d, lines, exit } = run("crash", { onExit: (e) => exits.push(e) });

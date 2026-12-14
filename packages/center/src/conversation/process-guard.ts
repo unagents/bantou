@@ -106,6 +106,19 @@ export function createProcessGuard(o: ProcessGuardOptions): ProcessGuard {
     }
     return parseLock(text);
   };
+  const readRaw = (session: string): string | null => {
+    try {
+      return readFileSync(o.lockPath(session), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  /** 読んだ時と中身が同じ時だけ消す（2 つの center が同じ死んだ lock を見た時、後の方が先の方の新しい lock を消さない）。 */
+  const removeLockIfSame = (session: string, seen: string): boolean => {
+    if (readRaw(session) !== seen) return false;
+    removeLock(session);
+    return true;
+  };
   const removeLock = (session: string) => {
     try {
       unlinkSync(o.lockPath(session));
@@ -150,12 +163,16 @@ export function createProcessGuard(o: ProcessGuardOptions): ProcessGuard {
   return {
     claim(session) {
       if (running.has(session)) return { ok: false, reason: "running" };
-      const lock = readLock(session);
-      if (lock) {
+      const raw = readRaw(session);
+      const lock = raw === null ? null : parseLock(raw);
+      if (raw !== null && lock) {
         const alive = holderAlive(lock);
         if (alive !== null) return { ok: false, reason: "locked", pid: alive };
         log(`process-guard: 死んだ lock を消す session=${session} pid=${lock.pid ?? lock.centerPid}`);
-        removeLock(session);
+        // 消す直前に読み直し、別の center が書き換えていれば消さない（下の排他の作成で断られる）
+        removeLockIfSame(session, raw);
+      } else if (raw !== null) {
+        removeLockIfSame(session, raw);
       }
       const base: GuardLock = { v: 1, centerPid: selfPid, pid: null, startedAt: now(), sessionId: null };
       if (!writeLock(session, base, true)) {
@@ -187,14 +204,22 @@ export function createProcessGuard(o: ProcessGuardOptions): ProcessGuard {
       if (running.has(session)) return "kept";
       const lock = readLock(session);
       if (!lock) return "none";
+      // 別の生きた center が持つ lock（その center の claude）は止めない
+      if (lock.centerPid !== selfPid && isAlive(lock.centerPid)) {
+        log(`process-guard: lock は生きた別の center (pid=${lock.centerPid}) の物。止めない session=${session}`);
+        return "kept";
+      }
       if (lock.pid === null || !isAlive(lock.pid)) {
         removeLock(session);
         return "removed";
       }
       const pid = lock.pid;
+      let groupLeader = false;
       const match = async (): Promise<boolean> => {
         const p = (await list())?.find((x) => x.pid === pid);
-        return p !== undefined && isStream(p, lock);
+        if (p === undefined || !isStream(p, lock)) return false;
+        groupLeader = p.pgid === pid;
+        return true;
       };
       if (!(await match())) {
         log(`process-guard: lock の pid=${pid} は stream の claude でない（使い回し）。signal を送らず lock を消す session=${session}`);
@@ -202,6 +227,15 @@ export function createProcessGuard(o: ProcessGuardOptions): ProcessGuard {
         return "removed";
       }
       const send = (sig: NodeJS.Signals) => {
+        // group の leader なら group へ（孫の MCP server 等も止める）
+        if (groupLeader) {
+          try {
+            kill(-pid, sig);
+            return;
+          } catch {
+            /* group が無ければ pid へ */
+          }
+        }
         try {
           kill(pid, sig);
         } catch (e) {

@@ -129,19 +129,32 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
     finish(leaderExit ?? { code, signal });
   });
 
+  /** 子の process group が残っているか（leader が先に終わっても、孫の MCP server 等が居れば true）。 */
+  function groupAlive(): boolean {
+    if (child.pid === undefined) return false;
+    try {
+      process.kill(-child.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   function finish(e: ClaudeStreamExit) {
     if (exited) return;
     exited = e;
-    for (const t of timers) clearTimeout(t);
+    // 止める途中で leader が先に終わり group が残っていれば、group への SIGTERM・SIGKILL の timer は残す
+    if (!(stopArmed && groupAlive())) for (const t of timers) clearTimeout(t);
     o.onExit?.(e);
     for (const w of waiters.splice(0)) w(e);
   }
 
   function killGroup(sig: NodeJS.Signals) {
-    if (exited || child.pid === undefined) return;
+    if (child.pid === undefined) return;
     try {
       process.kill(-child.pid, sig);
     } catch {
+      if (exited || leaderExit) return;
       try {
         child.kill(sig);
       } catch {
@@ -163,7 +176,11 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
       return true;
     },
     stop() {
-      if (exited) return Promise.resolve(exited);
+      if (exited) {
+        // leader は終わっても group（孫）が残っていれば止める
+        if (groupAlive()) killGroup("SIGTERM");
+        return Promise.resolve(exited);
+      }
       const p = new Promise<ClaudeStreamExit>((r) => waiters.push(r));
       if (stdinOpen) {
         stdinOpen = false;
