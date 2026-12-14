@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
+import { claudeStreamOptsFromArgs } from "./agents/claude/launch.js";
 import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
@@ -354,10 +355,21 @@ export function createSessionManager(opts: {
         return { budget, hub, guard, sessions: new Map<string, ConversationSupervisor>(), startedAt: new Map<string, string>(), unsub: new Map<string, () => void>() };
       })()
     : undefined;
+  /** 会話の起動に失敗した session の原因（TUI の起動の失敗と同じく state を error、lastError に原因を出す。止める・消す・次の起動で消す）。 */
+  const convError = new Map<string, string>();
   /** 新しい claude の session を supervisor で起こす（conversationView が true の時だけ呼ぶ）。 */
   const startConversation = async (rec: SavedSession): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
+    convError.delete(rec.name);
+    // 今の TUI の起動と同じ中身（実行 file・model・MCP・--settings・指示・plugin・env・名前つきの agent）を supervisor から引く（B11b）
+    const spec = supervisor.conversationLaunch ? await supervisor.conversationLaunch(rec.name) : undefined;
+    if (spec && !spec.ok) {
+      // TUI の起動の失敗と同じ扱い（remote-control.ts の launch: state を error・lastError を「起動失敗: …」にし、記録は残し、create は成功で返す）
+      log(`会話の起動を組めない: ${rec.name} ${spec.error}`);
+      convError.set(rec.name, `起動失敗: ${spec.error}`);
+      return;
+    }
     // B15: supervisor の状態と hub の event から今の AgentEvent を作り、daemon の購読者へ流す
     const bridge = createConversationAgentEvents({ publish: (evs) => opts.onConversationAgentEvents?.(rec.name, evs) });
     conv.unsub.get(rec.name)?.();
@@ -373,10 +385,10 @@ export function createSessionManager(opts: {
       guard: conv.guard,
       hub: conv.hub,
       budget: conv.budget,
-      claudePath: c?.claudePath ?? config.remoteControl.claude ?? "claude",
-      cwd: rec.path,
-      env: { ...process.env, ...config.remoteControl.env, ...c?.env },
-      stream: { permissionMode: rec.permissionMode },
+      claudePath: c?.claudePath ?? (spec ? spec.command : (config.remoteControl.claude ?? "claude")),
+      cwd: spec ? spec.cwd : rec.path,
+      env: spec ? { ...spec.env, ...c?.env } : { ...process.env, ...config.remoteControl.env, ...c?.env },
+      stream: spec ? claudeStreamOptsFromArgs(spec.args) : { permissionMode: rec.permissionMode },
       ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
       ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
       onStateChange: (state, prev) => {
@@ -400,11 +412,18 @@ export function createSessionManager(opts: {
     conv.sessions.set(rec.name, s);
     conv.budget.setState(rec.name, "running");
     const r = await s.start();
-    if (!r.ok) log(`会話の supervisor を起こせない: ${rec.name} ${r.reason}${r.message ? ` ${r.message}` : ""}`);
+    if (!r.ok) {
+      const msg = `会話の supervisor を起こせない: ${rec.name} ${r.reason}${r.message ? ` ${r.message}` : ""}`;
+      log(msg);
+      // 起きなかった supervisor は残さない。TUI の起動の失敗と同じく、記録は残し、state を error・lastError に原因を出して create は成功で返す
+      await stopConversation(rec.name, "stop");
+      convError.set(rec.name, `起動失敗: ${r.reason}${r.message ? ` ${r.message}` : ""}`);
+    }
   };
   /** 会話の supervisor を止める（在れば）。remove なら buffer も捨て、sleep なら buffer を sleeping に。 */
   const stopConversation = async (name: string, mode: "stop" | "remove" | "sleep"): Promise<void> => {
     if (!conv) return;
+    convError.delete(name);
     const s = conv.sessions.get(name);
     if (s) {
       await s.stop();
@@ -542,7 +561,8 @@ export function createSessionManager(opts: {
   const convState = (st: SupervisorState): RcStatus["state"] => (st === "starting" ? "starting" : st === "ready" || st === "busy" ? "connected" : st === "failed" ? "error" : "stopped");
   const info = (raw: RcStatus): SessionInfo => {
     const sup = conv?.sessions.get(raw.project);
-    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt } : raw;
+    const ce = convError.get(raw.project);
+    const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
     return infoOfStatus(s);
   };
   const infoOfStatus = (s: RcStatus): SessionInfo => ({

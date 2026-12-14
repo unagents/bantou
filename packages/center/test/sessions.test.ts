@@ -8,6 +8,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
+import { buildClaudeArgs } from "../src/agents/claude/launch.js";
 import { createNamedAgentStore } from "../src/named-agents.js";
 import { createMemoryFile } from "../src/memory-settings.js";
 import { createJsonListStore, createJsonObjectStore } from "../src/store.js";
@@ -1494,6 +1495,65 @@ test("create: conversationView が true なら claude の新しい session は�
   assert.equal(c.supervisor.state, "stopped");
   assert.equal(c.budget.peek("cv1"), undefined);
   assert.equal(existsSync(join(dir, "ws", "cv1", "conversation.lock")), false);
+});
+
+test("create（会話の表示 B11b）: stream の claude は TUI と同じ model・mcp-config・settings（statusLine を除く）・append-system-prompt・plugin-dir・実行 file・CLAUDE_CONFIG_DIR で起きる", async () => {
+  const FAKE = new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url).pathname;
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const out = join(dir, "argv.json");
+  const settings = { statusLine: { type: "command", command: "sl" }, hooks: { Stop: [{ hooks: [{ type: "command", command: "hk" }] }] }, permissions: { allow: ["mcp__bantou"] } };
+  const mcp = JSON.stringify({ mcpServers: { "bantou-messenger": { type: "stdio", command: "m" } } });
+  const tuiArgs = buildClaudeArgs({ name: "cv2", permissionMode: "auto", mcpConfig: mcp, settings: JSON.stringify(settings), resume: false, model: "opus-x", appendSystemPrompt: "cap の指示", pluginDirs: ["/p1", "/p2"], prompt: "起動の指示" });
+  const { mgr, sup } = setup({ conversation: { prefixArgs: [FAKE], env: { FAKE_ARGV_OUT: out } } });
+  const seen: string[] = [];
+  (sup as Record<string, unknown>).conversationLaunch = async (name: string) => {
+    seen.push(name);
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: join(dir, "agent-home"), BANTOU_SESSION_TOKEN: "x" };
+    delete env.CLAUDECODE;
+    return { ok: true, command: process.execPath, args: tuiArgs, env, cwd: join(dir, "ws", "cv2") };
+  };
+  await mgr.create({ name: "cv2" });
+  assert.deepEqual(seen, ["cv2"]);
+  const got = JSON.parse(await readFile(out, "utf8")) as { argv: string[]; cwd: string; env: Record<string, unknown> };
+  const val = (k: string) => got.argv[got.argv.indexOf(k) + 1];
+  assert.ok(got.argv.includes("-p") && got.argv.includes("stream-json"));
+  assert.equal(val("--permission-mode"), "auto");
+  assert.equal(val("--model"), "opus-x");
+  assert.equal(val("--append-system-prompt"), "cap の指示");
+  assert.equal(val("--mcp-config"), mcp);
+  assert.deepEqual(JSON.parse(val("--settings")), { hooks: settings.hooks, permissions: settings.permissions });
+  assert.deepEqual(got.argv.flatMap((a, i) => (a === "--plugin-dir" ? [got.argv[i + 1]] : [])), ["/p1", "/p2"]);
+  // TUI だけの物は渡さない
+  for (const k of ["--remote-control", "--continue", "--", "起動の指示"]) assert.equal(got.argv.includes(k), false, k);
+  assert.equal(got.cwd, join(dir, "ws", "cv2"));
+  assert.deepEqual(got.env, { CLAUDE_CONFIG_DIR: join(dir, "agent-home"), CLAUDECODE: null, hasToken: true });
+  await mgr.delete("cv2");
+});
+
+test("create（会話の表示 B11b）: supervisor の start が失敗したら、TUI の起動の失敗と同じく記録を残し、state を error・lastError に原因を出して create は成功で返す（supervisor は残さない）", async () => {
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr, sup } = setup({ conversation: { claudePath: join(dir, "no-such-claude") } });
+  (sup as Record<string, unknown>).stop = async (n: string) => sup.status(n);
+  const got = await mgr.create({ name: "cv3" });
+  assert.equal(got.state, "error");
+  assert.match(got.lastError ?? "", /^起動失敗: spawn/);
+  assert.equal(mgr.conversationOf?.("cv3"), undefined);
+  assert.ok((await readSaved()).some((x) => x.name === "cv3"));
+  assert.equal(mgr.list().find((s) => s.name === "cv3")?.state, "error");
+  // 止めれば原因は消える
+  await mgr.stop("cv3");
+  assert.equal(mgr.list().find((s) => s.name === "cv3")?.state, "stopped");
+});
+
+test("create（会話の表示 B11b）: 起動の中身を組めない（名前つきの agent を引けない等）なら、TUI と同じく記録を残し state を error にして create は成功で返す", async () => {
+  config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true }, join(dir, "c.json"));
+  const { mgr, sup } = setup({ conversation: { claudePath: process.execPath } });
+  (sup as Record<string, unknown>).conversationLaunch = async () => ({ ok: false, error: "agent が無い" });
+  const got = await mgr.create({ name: "cv4" });
+  assert.equal(got.state, "error");
+  assert.equal(got.lastError, "起動失敗: agent が無い");
+  assert.equal(mgr.conversationOf?.("cv4"), undefined);
+  assert.ok((await readSaved()).some((x) => x.name === "cv4"));
 });
 
 test("config: conversationView の既定は false（create は今の TUI の道）", async () => {

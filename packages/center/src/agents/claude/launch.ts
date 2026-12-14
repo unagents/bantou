@@ -245,3 +245,35 @@ export function buildClaudeStreamArgs(opts: {
     ...(opts.settings ? ["--settings", opts.settings] : []),
   ];
 }
+
+/** stream の起動に渡す物（buildClaudeStreamArgs の引数のうち resume 以外）。 */
+export type ClaudeStreamLaunchOpts = Omit<Parameters<typeof buildClaudeStreamArgs>[0], "resume">;
+
+/**
+ * 今の TUI の引数（buildClaudeArgs の形）から、stream の起動に同じ中身で渡す物を抜く（会話の表示 B11b）。
+ * --permission-mode・--model・--append-system-prompt・--plugin-dir・--mcp-config・--settings を同じ値で渡す。
+ * TUI だけに要る物（--remote-control・--continue・起動の指示 `-- <文>`・--settings の statusLine）は渡さない。
+ */
+export function claudeStreamOptsFromArgs(args: readonly string[]): ClaudeStreamLaunchOpts {
+  const out: ClaudeStreamLaunchOpts = {};
+  const pluginDirs: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--") break;
+    const v = args[i + 1];
+    if (v === undefined) break;
+    if (a === "--permission-mode") out.permissionMode = v;
+    else if (a === "--model") out.model = v;
+    else if (a === "--append-system-prompt") out.appendSystemPrompt = v;
+    else if (a === "--plugin-dir") pluginDirs.push(v);
+    else if (a === "--mcp-config") out.mcpConfig = v;
+    else if (a === "--settings") {
+      const s = JSON.parse(v) as Record<string, unknown>;
+      delete s.statusLine;
+      if (Object.keys(s).length) out.settings = JSON.stringify(s);
+    } else continue;
+    i++;
+  }
+  if (pluginDirs.length) out.pluginDirs = pluginDirs;
+  return out;
+}

@@ -168,6 +168,12 @@ export interface RemoteControlSupervisor {
   setMemory(name: string, memory: MemorySetting | undefined): void;
   /** エージェントごとの設定（agentConfig。model など）を差し替える（次の起動から効く。動いている session は起動し直さない）。 */
   setAgentConfig?(name: string, agentConfig: Record<string, unknown> | undefined): void;
+  /**
+   * 会話の表示（B11b）: claude の session を stream で起こす時の、今の TUI の起動と同じ中身（実行 file・claude の引数・env・作業 dir）。
+   * 名前つきの agent（実行 file・CLAUDE_CONFIG_DIR 等）、model、MCP、--settings、指示、参照の plugin、env の除外を TUI の launch と同じに組む。
+   * 起動はしない（TUI の state も変えない）。引けない時は error。
+   */
+  conversationLaunch?(name: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }>;
   /** 次の起動で部品へ渡す model（modelFor の結果。W38）。部品の既定に任せる時は null。未登録は undefined。 */
   effectiveModel?(name: string): string | null | undefined;
   stop(project: string): Promise<RcStatus>;
@@ -1371,6 +1377,70 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
+  const conversationLaunch = async (name: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }> => {
+    const e = entries.get(name);
+    if (!e) return { ok: false, error: `未定義の project: ${name}` };
+    const wd = opts.wrapper;
+    if (!wd) return { ok: false, error: "wrapper の設定が無い" };
+    const adapter = adapterOf(e.agent);
+    if (!adapter || !isDefaultAgent(e.agent)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
+    const rc = currentRc(name);
+    let named = e.named;
+    if (e.namedResolve) {
+      const r = e.namedResolve();
+      if (r && "error" in r) return { ok: false, error: r.error };
+      named = r && (r.executable || Object.keys(r.env ?? {}).length > 0) ? r : undefined;
+    }
+    const exe = named?.executable ? { path: named.executable, source: "named-agent" } : exeOf(e.agent);
+    let memory: MemorySetting | null = e.memory;
+    if (opts.memoryOf) {
+      try {
+        memory = opts.memoryOf(name) ?? null;
+      } catch (err) {
+        log(`外部記憶の設定を取れない（付けずに起動）: project=${name} ${err instanceof Error ? err.name : "error"}`);
+        memory = null;
+      }
+    }
+    const configEnv = { ...rc.env, ...e.project.env, ...(named?.env ?? {}) };
+    const model = modelFor(adapter.capabilities, e.agentConfig, rc.model);
+    let plan: LaunchPlan;
+    try {
+      plan = await adapter.buildLaunch(
+        {
+          session: name,
+          cwd: e.project.path,
+          mode: { kind: "new" },
+          ...(model ? { model } : {}),
+          permissionMode: e.project.permissionMode,
+          userInstructions: e.instructions,
+          addDirs: e.addDirs,
+          outputStyle: e.outputStyle,
+          memory,
+          configEnv,
+          mcp: {},
+          secretEnv: { BANTOU_SESSION_TOKEN: wd.tokens.issue(name) },
+          home: adapter.defaultHome(named?.env ? { ...process.env, ...named.env } : process.env),
+          cols: DEFAULT_COLS,
+          rows: DEFAULT_ROWS,
+          host: { hookUrl: () => null, log },
+        },
+        exe,
+        process.env,
+      );
+    } catch (err) {
+      wd.tokens.revoke(name);
+      return { ok: false, error: `組み立てに失敗: ${err instanceof Error ? err.name : "error"}` };
+    }
+    if (plan.refuse) {
+      wd.tokens.revoke(name);
+      return { ok: false, error: plan.refuse };
+    }
+    const env = { ...plan.env };
+    for (const k of Object.keys(env)) if (k.startsWith(MCP_KEY_ENV_PREFIX)) delete env[k];
+    delete env[LAUNCHER_KEY_ENV];
+    return { ok: true, command: plan.command, args: plan.args, env, cwd: e.project.path };
+  };
+
   const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting; stop?: StopStrategy; agent?: AgentId; agentConfig?: Record<string, unknown>; named?: NamedLaunch; namedResolve?: NamedResolve } = {}): void => {
     if (entries.has(project.name)) throw new Error(`project が既に存在: ${project.name}`);
     if (addOpts.wrapper && !opts.wrapper) throw new Error("wrapper の設定が無いので wrapper 起動の project は足せない");
@@ -1423,6 +1493,7 @@ export function createRemoteControlSupervisor(opts: {
     setOutputStyle,
     setMemory,
     setAgentConfig,
+    conversationLaunch,
     effectiveModel: (name) => {
       const e = entries.get(name);
       if (!e) return undefined;
