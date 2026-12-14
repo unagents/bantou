@@ -98,3 +98,38 @@ test("conversationLaunch: 親 session の env と古い token は渡さず、鍵
     }
   }
 });
+
+// 端末の道の remote-control.test が見ていた PATH の性質を、会話の起動でも確かめる（center の PATH 補完 = process.env.PATH を引き継ぐ。config の env.PATH が優先）
+test("conversationLaunch: env.PATH は center の補完済みの PATH（追加 dir 入り）を引き継ぎ、config の env.PATH（project.env > remoteControl.env）が優先される", async () => {
+  const saved = process.env.PATH;
+  try {
+    process.env.PATH = "/opt/homebrew/bin:/Users/u/.bun/bin:/usr/bin:/bin";
+    const cfg = parseConfig({ remoteControl: { claude: "fake-claude", env: { PATH: "/rc/bin" } }, logDir: "/nonexistent/logs" }, "/nonexistent/c.json");
+    const sup = createRemoteControlSupervisor({
+      config: cfg,
+      log: () => {},
+      spawnImpl: () => {
+        throw new Error("起こさない");
+      },
+      wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => null },
+    });
+    const base: ProjectConfig = { name: "p1", path: "/nonexistent/ws/p1", spawn: "same-dir", permissionMode: "auto", autostart: false };
+    sup.add(base, { wrapper: true });
+    sup.add({ ...base, name: "p2", path: "/nonexistent/ws/p2", env: { PATH: "/proj/bin" } }, { wrapper: true });
+    const a = await sup.conversationLaunch!("p1");
+    const b = await sup.conversationLaunch!("p2");
+    assert.ok(a.ok && b.ok);
+    assert.equal(a.env.PATH, "/rc/bin");
+    assert.equal(b.env.PATH, "/proj/bin");
+    // config に PATH が無ければ、補完済みの process.env.PATH がそのまま入る
+    const cfg2 = parseConfig({ remoteControl: { claude: "fake-claude" }, logDir: "/nonexistent/logs" }, "/nonexistent/c.json");
+    const sup2 = createRemoteControlSupervisor({ config: cfg2, log: () => {}, spawnImpl: () => { throw new Error("起こさない"); }, wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/bantou-pty-wrapper", mcpUrl: () => null } });
+    sup2.add(base, { wrapper: true });
+    const c = await sup2.conversationLaunch!("p1");
+    assert.ok(c.ok);
+    assert.equal(c.env.PATH, "/opt/homebrew/bin:/Users/u/.bun/bin:/usr/bin:/bin");
+  } finally {
+    if (saved === undefined) delete process.env.PATH;
+    else process.env.PATH = saved;
+  }
+});
