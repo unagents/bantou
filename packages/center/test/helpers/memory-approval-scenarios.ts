@@ -103,11 +103,11 @@ export async function recordApproval(root: string, kind: "old" | "new"): Promise
   };
   const start = (source: string, extra: object = {}): unknown => ({ hook_event_name: "SessionStart", source, ...extra });
   const recs = [rec("a1", "approved"), rec("a2", "rejected"), rec("a3", "revoked", { notifiedStatus: "revoked" }), rec("a4", "asked")];
-  for (const src of ["startup", "resume", "clear", "compact"]) out[`approval: SessionStart ${src}`] = await run([start(src)], false, recs);
+  // SessionStart の承認の知らせ直し（端末の道の core.input への最初の入力）は、会話の道（conversation-approval-renotice-b18.test.ts）の性質なので 0.1.81 との比較から外した
+  for (const src of ["clear", "compact"]) out[`approval: SessionStart ${src}`] = await run([start(src)], false, recs);
   out["approval: SessionStart startup（他の最初の入力が引き受ける）"] = await run([start("startup")], true, recs);
   out["approval: SessionStart startup（件無し）"] = await run([start("startup")], false, []);
   out["approval: 他の hook"] = await run([{ hook_event_name: "UserPromptSubmit", prompt: "x" }, "x", null], false, recs);
-  out["approval: SessionStart が 2 回"] = await run([start("startup"), start("resume")], false, recs);
   return out;
 }
 

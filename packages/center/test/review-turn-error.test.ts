@@ -1,66 +1,17 @@
 /**
- * turn の開始で、中断の印（afterAbort）と書きかけの基準（draftBase / draftLeft）が消える事を、偽の child（wrapper を使わない）で確かめる。
- * 知らせを会話へ入れる口（enqueueNotice）に渡る session の値で見る。
+ * review の turn が error（usage-limit 等）で終わった時、その種類が利用者に見える事（会話の道）。
+ * 会話の道の橋（conversation/agent-events.ts）は turn-ended に errorClass を付けず、lastError へ出す道も無い（turnErrorText は使われていない）。
+ * 直しは sessions / remote-control / agent-events に跨るので todo にした。
  */
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PassThrough, Writable } from "node:stream";
 import { test } from "node:test";
-import { createClaudeAdapter } from "../src/agents/claude/adapter.js";
-import type { AgentAdapter, AgentEvent, NoticeSession } from "../src/agents/types.js";
-import { parseConfig, type ProjectConfig } from "../src/config.js";
-import { createCore } from "../src/core.js";
-import { createRemoteControlSupervisor, type ChildLike } from "../src/remote-control.js";
-import { createSessionTokens } from "../src/session-auth.js";
+import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
+import type { AgentEvent } from "../src/agents/types.js";
 
-class Child extends EventEmitter implements ChildLike {
-  pid = 4242;
-  stdout = new PassThrough();
-  stderr = new PassThrough();
-  stdin: Writable = new Writable({ write: (_c, _e, cb) => cb() });
-  kill(): boolean {
-    return true;
-  }
-}
-
-test("turn が error で終わる → 理由が status.lastError に出る → 次の turn の始まりで消える（supervisor 経由）", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "center-turn-err-"));
-  try {
-    const cfg = parseConfig({ remoteControl: { claude: "fake-claude", restartDelayMs: 30, maxRestarts: 1, stopGraceMs: 100 }, logDir: join(dir, "logs") }, join(dir, "c.json"));
-    await mkdir(join(dir, "p"), { recursive: true });
-    let emit: (events: readonly AgentEvent[]) => void = () => {};
-    const base = createClaudeAdapter({ log: () => {}, mcpUrl: () => null });
-    const adapter: AgentAdapter = {
-      ...base,
-      createSignals: (...a) => {
-        const s = base.createSignals(...a);
-        return { ...s, source: { ...s.source, start: (ctx) => void (emit = ctx.onEvents) } };
-      },
-    };
-    const project: ProjectConfig = { name: "pe1", path: join(dir, "p"), spawn: "same-dir", permissionMode: "plan", autostart: false };
-    const sup = createRemoteControlSupervisor({
-      config: cfg,
-      log: () => {},
-      spawnImpl: () => new Child(),
-      adapters: { claude: adapter },
-      wrapper: { core: createCore(), tokens: createSessionTokens(), path: "/fake/wrapper", mcpUrl: () => null },
-    });
-    sup.add(project, { wrapper: true });
-    await sup.start("pe1");
-    emit([{ type: "turn-started", at: 1 }, { type: "turn-ended", at: 2, outcome: "error", lastMessage: null, errorKind: "usage_limit_exceeded", errorClass: "usage-limit" }] as unknown as AgentEvent[]);
-    const err = sup.status("pe1").lastError ?? "";
-    assert.match(err, /usage-limit/);
-    assert.doesNotMatch(err, /https:\/\//, "元の文は出さない");
-    emit([{ type: "turn-started", at: 3 }] as AgentEvent[]);
-    assert.equal(sup.status("pe1").lastError, undefined, "次の turn で消える");
-    // errorClass が無い error（claude）は今までどおり lastError に出さない
-    emit([{ type: "turn-ended", at: 4, outcome: "error", lastMessage: null, errorKind: "x" }] as unknown as AgentEvent[]);
-    assert.equal(sup.status("pe1").lastError, undefined);
-    await sup.stop("pe1");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+test("会話の道: turn が usage-limit の error で終わると、turn-ended に errorClass: usage-limit が付く", { todo: "会話の道に turn の error の種類を利用者へ出す道が無い（端末の道の lastError 経路は E2-3c3 で消えた）" }, () => {
+  const seen: AgentEvent[] = [];
+  const b = createConversationAgentEvents({ publish: (evs: AgentEvent[]) => void seen.push(...evs) });
+  b.onEvent({ kind: "turn_end", result: "error", reason: "usage_limit_exceeded", at: 1 } as never);
+  const ended = seen.find((e) => e.type === "turn-ended") as { errorClass?: string } | undefined;
+  assert.equal(ended?.errorClass, "usage-limit");
 });
