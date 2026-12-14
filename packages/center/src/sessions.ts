@@ -827,7 +827,16 @@ export function createSessionManager(opts: {
     const sup = conv?.sessions.get(raw.project);
     const ce = convError.get(raw.project);
     const s: RcStatus = sup ? { ...raw, state: convState(sup.state), pid: sup.pid ?? raw.pid, startedAt: conv?.startedAt.get(raw.project) ?? raw.startedAt } : ce && raw.state === "stopped" ? { ...raw, state: "error", lastError: ce } : raw;
-    return infoOfStatus(s);
+    const base = infoOfStatus(s);
+    if (!sup) return base;
+    // 会話の session の「作業中・入力待ち・入力ロック」は会話の道の状態で見る（端末の旗は会話の session では動かない）
+    const asking = (conv.brokers.get(raw.project)?.pending().length ?? 0) > 0;
+    const live = sup.state === "starting" || sup.state === "ready" || sup.state === "busy";
+    return {
+      ...base,
+      inputLocked: live && sup.inputLocked,
+      ...(live && asking ? { activity: "needs-input" as const } : live && sup.state === "busy" && base.activity !== "needs-input" ? { activity: "working" as const } : {}),
+    };
   };
   const infoOfStatus = (s: RcStatus): SessionInfo => ({
     name: s.project,
@@ -2082,8 +2091,9 @@ export function createSessionManager(opts: {
         if (!avail.available) throw new Error(avail.reason ?? `この center では使えない agent の種類: ${toKind}`);
         const kindChange = toKind !== fromKind;
         if (rec.waking === true) throw new Error("起こしている途中なので入れ替えられない（起き終わってから）");
-        const state = supervisor.status(name).state;
-        const running = rec.sleeping !== true && state !== "stopped" && state !== "error";
+        // 動いているか: 会話の session は会話の supervisor の状態、端末の session は端末の supervisor の状態
+        const convSup = isConversation(name) ? conv.sessions.get(name) : undefined;
+        const running = convSup ? rec.sleeping !== true && (convSup.state === "starting" || convSup.state === "ready" || convSup.state === "busy") : rec.sleeping !== true && supervisor.status(name).state !== "stopped" && supervisor.status(name).state !== "error";
         if (kindChange && o.acknowledgeNewConversation !== true) throw new Error(`${fromKind} から ${toKind} に替えると会話は新しく始まる。確認が要る（acknowledgeNewConversation）`);
         if (running) {
           if (kindChange) throw new Error("動いている session の種類は替えられない。先にスリープさせてから替える");

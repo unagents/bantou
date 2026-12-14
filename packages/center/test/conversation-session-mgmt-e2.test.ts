@@ -226,7 +226,7 @@ test("E2g1-5d update: remotes の付け替えが失敗したら全部戻し、up
 const swInfo = (id: string) => (id === "a-work" ? { kind: "claude", name: "work-claude", isDefault: false } : id === "a-cx" ? { kind: "codex", name: "work-codex", isDefault: false } : id === "claude" || id === "codex" ? { kind: id, name: id, isDefault: true } : null);
 const swLaunch = (id: string) => (id === "a-work" ? { executable: process.execPath, env: {} } : undefined);
 
-test("E2g1-6a setAgent: refusal が理由を返すと、何も変えずに断る（記録・起動）", { todo: "破れ: setAgent が起動中かを supervisor.status(name).state（端末の道の状態。会話の session では常に stopped）で見る（src/sessions.ts:2085）ため、会話の session は動いていても running=false になり、refusal が呼ばれず、種類替えも断られない" }, async () => {
+test("E2g1-6a setAgent: refusal が理由を返すと、何も変えずに断る（記録・起動）", async () => {
   const r = rig({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
   const mgr = r.make();
   await mgr.create({ name: "pm1" });
@@ -364,7 +364,7 @@ test("E2g1-9b path の変更（起きている session）: 会話の id と agen
 });
 
 
-test("E2g1-6c setAgent: 動いている session の種類の入れ替えは（確認つきでも）断る", { todo: "破れ: setAgent が起動中かを supervisor.status(name).state（端末の道の状態。会話の session では常に stopped）で見る（src/sessions.ts:2085）ため、会話の session は動いていても running=false になり、refusal が呼ばれず、種類替えも断られない" }, async () => {
+test("E2g1-6c setAgent: 動いている session の種類の入れ替えは（確認つきでも）断る", async () => {
   const r = rig({ namedAgentInfo: swInfo, namedLaunch: swLaunch });
   const mgr = r.make();
   await mgr.create({ name: "run" });
