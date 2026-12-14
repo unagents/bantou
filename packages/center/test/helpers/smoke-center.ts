@@ -108,7 +108,7 @@ writeFileSync(claudeRec, "");
   // 会話の道は起動前に作業 dir の信頼を確かめる。test の作業 dir（work）を、claude・codex の信頼の記録に入れておく
   mkdirSync(join(home, ".claude"), { recursive: true });
   mkdirSync(join(home, ".codex"), { recursive: true });
-  writeFileSync(join(home, ".claude", ".claude.json"), JSON.stringify({ projects: { [work]: { hasTrustDialogAccepted: true } } }));
+  writeFileSync(join(home, ".claude", ".claude.json"), JSON.stringify({ projects: { [work]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } })); // 今の login（持ち主の確かめの test が、別の持ち主の会話の記録と見比べる）
   writeFileSync(join(home, ".codex", "config.toml"), `[projects."${work}"]\ntrust_level = "trusted"\n`);
   const cfgPath = join(stateDir, "center.json");
   writeFileSync(

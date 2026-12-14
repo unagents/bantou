@@ -1,37 +1,58 @@
 /**
- * daemon-smoke の続き（3/3）: 会話の持ち主の確認の画面で止まる場面（needs-input・スリープは断られ入力は 0 byte・続けると起動中から抜ける）。
+ * daemon-smoke の続き（3/3）: 会話の持ち主の確かめ（B21 の起動前の関門）。
+ * 会話の道には端末の確認の画面が無い。持ち主違いの jsonl を --resume する時に ask（center:session_owner）が出て、
+ * answerAsk で答えると進む／断ると起きない（入力は 0 byte）。
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { createSmoke } from "./helpers/smoke-center.js";
+import { conversationJsonlPath, GATE_OWNER_TOOL } from "../src/conversation/launch-gate.js";
 
 const S = await createSmoke("owner");
-const { guard, gql, until, sleep, freePort, projDir, rows, rowOf, idle, completes, rolloutOf, healthy, sleepAndCheck, wakeAndCheck, askResession, claudeLaunches, codexLaunch, setHandoff, argText, startWithMemory, newMemory, sleepOf, claudeStdin, PORT_SESSIONS, BAD } = S;
+const { guard, gql, until, sleep, freePort, projDir, rowOf, healthy, claudeLaunches, startWithMemory, newMemory, claudeHome } = S;
 
-test("会話の持ち主の確認の画面で止まる: needs-input・スリープは断られ入力は 0 byte・続けると起動中から抜ける", { timeout: 60_000 }, (): Promise<void> => guard(async () => {
-  const memory = await newMemory();
-  const c = await startWithMemory(await freePort());
-  try {
-    await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: "smoke-owner", p: projDir("smoke-owner"), a: "claude" });
-    const stalled = await until("画面で止まる（needs-input）", 30_000, async () => {
-      const r = await rowOf(c, "smoke-owner");
-      return r && /needs.?input/i.test(r.activity ?? "") ? r : undefined;
-    });
-    assert.equal(stalled.state, "starting", "起動中のまま");
-    const r = await sleepOf(c, "smoke-owner").catch((e: Error) => e);
-    assert.ok(r instanceof Error || r.sleepSession.accepted !== true, `スリープは断られる: ${JSON.stringify(r)}`);
-    await sleep(300);
-    assert.equal(existsSync(claudeStdin) ? readFileSync(claudeStdin, "utf8") : "", "", "偽の claude が受け取った byte は 0");
-    // 続ける方（3 つ目: 下へ 2 回 + Enter）
-    await gql(c, "mutation($n:String!,$d:String!){terminalInput(session:$n,dataB64:$d)}", { n: "smoke-owner", d: Buffer.from("\x1b[B\x1b[B\r").toString("base64") });
-    await until("起動中から抜ける", 25_000, async () => (await rowOf(c, "smoke-owner"))?.state === "connected");
-    assert.ok(readFileSync(claudeStdin, "utf8").length > 0, "続ける入力は届く");
-    healthy(c, "4");
-  } finally {
-    c.child.kill("SIGTERM");
-    await Promise.race([c.exit, sleep(4000)]);
-    await memory.close();
-  }
-}));
+/** 持ち主違いの会話の記録を置く（今の login は start が .claude.json に書く acc-B。置くのは center を止めている間） */
+const plant = (cwd: string, sessionId: string): void => {
+  const jsonl = conversationJsonlPath(claudeHome, cwd, sessionId);
+  mkdirSync(dirname(jsonl), { recursive: true });
+  writeFileSync(jsonl, '{"type":"session-owner","accountUuid":"acc-A","organizationUuid":"o","via":"login"}\n');
+};
+const asksOf = (c: Parameters<typeof gql>[0], n: string) => gql(c, "query($n:String!){pendingAsks(session:$n){askId data}}", { n }).then((d) => d.pendingAsks as { askId: string; data: { toolName?: string } }[]);
+
+for (const decision of ["allow", "deny"] as const) {
+  test(`会話の持ち主の確かめ: 持ち主違いの会話を resume する時に ask が出る（${decision}）`, { timeout: 90_000 }, (): Promise<void> => guard(async () => {
+    const name = `smoke-owner-${decision}`;
+    const port = await freePort();
+    const memory = await newMemory();
+    let c = await startWithMemory(port);
+    try {
+      await gql(c, "mutation($n:String!,$p:String,$a:String){createSession(name:$n,path:$p,agent:$a){name}}", { n: name, p: projDir(name), a: "claude" });
+      await until("起きて接続", 30_000, async () => (await rowOf(c, name))?.state === "connected");
+      c.child.kill("SIGTERM");
+      await c.exit;
+      plant(projDir(name), "s1");
+      c = await startWithMemory(port);
+      const ask = await until("持ち主の確かめの ask が出る", 30_000, async () => (await asksOf(c, name).catch(() => [])).find((a) => a.data.toolName === GATE_OWNER_TOOL));
+      assert.equal(ask.data.toolName, GATE_OWNER_TOOL);
+      const row = await rowOf(c, name);
+      assert.notEqual(row?.state, "connected", "答える前は起きない");
+      const before = claudeLaunches().length;
+      const r = await gql(c, "mutation($n:String!,$a:String!,$d:String!){answerAsk(session:$n,askId:$a,reply:{decision:$d}){result}}", { n: name, a: ask.askId, d: decision });
+      assert.equal(r.answerAsk.result, "ok");
+      if (decision === "allow") {
+        await until("続けると起きる（--resume）", 25_000, async () => claudeLaunches().length > before && claudeLaunches().at(-1)!.argv.includes("--resume") && (await rowOf(c, name))?.state === "connected");
+      } else {
+        await sleep(1500);
+        assert.equal(claudeLaunches().length, before, "断ると起きない（process を起こさない）");
+        assert.notEqual((await rowOf(c, name))?.state, "connected");
+      }
+      healthy(c, `owner ${decision}`);
+    } finally {
+      c.child.kill("SIGTERM");
+      await Promise.race([c.exit, sleep(4000)]);
+      await memory.close();
+    }
+  }));
+}
