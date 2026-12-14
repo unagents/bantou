@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import { createApprovals } from "../src/approvals.js";
@@ -13,6 +14,9 @@ import type { LinkClient, LinkInbound, PeerMark } from "../src/server-link.js";
 import { createJsonListStore } from "../src/store.js";
 import { createInputLock } from "../src/input-lock.js";
 import { createStartupInput, type StartupOutcome, type StartupRun } from "../src/startup-input.js";
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 
 /** supervisor の偽物（stop を持つ）。 */
 function fakeSupervisor(initial: ProjectConfig[]) {
@@ -68,6 +72,7 @@ beforeEach(async () => {
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
 afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
@@ -105,7 +110,9 @@ const setup = () => {
       flag.set(n, v);
       trace.push(`${n}:${v}`);
     },
-  });
+    conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] },
+  } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
   return { ...fs, mgr, trace, flag, held, delivered, flush };
 };
 
