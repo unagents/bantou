@@ -1,0 +1,259 @@
+/**
+ * 1 session の stream の process を束ねる（計画の単位 B9）。
+ *   起動: guard.claim → driver の起動 → attach → initialize（capabilities）→ ready → 最初の発言。
+ *   行: control の行は control-channel、他は normalize → hub.push。session_id を system/init と result から覚える。
+ *   落ちた時: 予期しない終了は `--resume <覚えた id>` で 1 回だけ起こし直す（divider restart）。2 回目は failed と notice。
+ *   会話の本文は log に出さない。
+ */
+import { createControlChannel, initializeControl, type ControlChannel, type ControlResult, type IncomingControlHandler } from "./control-channel.js";
+import type { ClaudeCapabilities } from "./capabilities.js";
+import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamDriverOptions, type ClaudeStreamExit } from "./claude-stream-driver.js";
+import type { ConversationHub } from "./conversation-hub.js";
+import type { BufferBudget } from "./buffer-budget.js";
+import { createNormalizer, type Normalizer, type NormalizedOutput } from "./normalize.js";
+import type { ProcessGuard, GuardClaim } from "./process-guard.js";
+import type { ClassifiedStreamLine, ClientRef, ConversationEventBody } from "./types.js";
+
+export type SupervisorState = "starting" | "ready" | "busy" | "stopped" | "failed";
+export type SupervisorStartResult = { ok: true } | { ok: false; reason: "running" | "locked" | "spawn" | "initialize" | "state"; message?: string };
+
+export interface ConversationSupervisorOptions {
+  /** bantou の session 名（guard・hub の key） */
+  session: string;
+  guard: ProcessGuard;
+  hub: ConversationHub;
+  budget: BufferBudget;
+  claudePath: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  /** buildClaudeStreamArgs の引数（resume は supervisor が決める） */
+  stream?: Omit<NonNullable<ClaudeStreamDriverOptions["stream"]>, "resume">;
+  prefixArgs?: string[];
+  /** 続きにする claude の session id（起動時） */
+  resumeSessionId?: string;
+  /** 起動後に送る最初の発言 */
+  firstMessage?: { text: string; from?: ClientRef };
+  /** can_use_tool の handler（B7 の AskBroker）。無ければ deny。 */
+  onCanUseTool?: IncomingControlHandler;
+  onStateChange?: (state: SupervisorState, prev: SupervisorState) => void;
+  /** claude の session_id が替わった（/clear 等）。prev は前の id（最初は null）。 */
+  onSessionId?: (id: string, prev: string | null) => void;
+  /** 起こし直した（origin を後の B15 が使う） */
+  onRestart?: (info: { attempt: number; sessionId: string | null }) => void;
+  initializeTimeoutMs?: number;
+  /** 起こし直しの上限（既定 1） */
+  maxRestarts?: number;
+  driverFactory?: (o: ClaudeStreamDriverOptions) => ClaudeStreamDriver;
+  now?: () => number;
+  log?: (msg: string) => void;
+}
+
+export interface ConversationSupervisor {
+  start(): Promise<SupervisorStartResult>;
+  /** 発言を送る（user の JSON 行）。center が user_message の event を hub に入れる。 */
+  send(text: string, from?: ClientRef): boolean;
+  interrupt(): Promise<ControlResult>;
+  setModel(model: string): Promise<ControlResult>;
+  setPermissionMode(mode: string): Promise<ControlResult>;
+  stop(): Promise<void>;
+  readonly state: SupervisorState;
+  readonly sessionId: string | null;
+  readonly capabilities: ClaudeCapabilities | null;
+  readonly pid: number | undefined;
+  readonly restarts: number;
+}
+
+const CENTER: ClientRef = { kind: "center" };
+
+export function createConversationSupervisor(o: ConversationSupervisorOptions): ConversationSupervisor {
+  const log = o.log ?? (() => {});
+  const now = o.now ?? Date.now;
+  const maxRestarts = o.maxRestarts ?? 1;
+  const factory = o.driverFactory ?? startClaudeStream;
+  let state: SupervisorState = "starting";
+  let started = false;
+  let sessionId: string | null = o.resumeSessionId ?? null;
+  let claim: GuardClaim | null = null;
+  let driver: ClaudeStreamDriver | null = null;
+  let channel: ControlChannel | null = null;
+  let normalizer: Normalizer = createNormalizer({ now, sessionId: sessionId ?? "" });
+  let stopping = false;
+  let restarts = 0;
+
+  const setState = (next: SupervisorState) => {
+    if (next === state) return;
+    const prev = state;
+    state = next;
+    o.onStateChange?.(next, prev);
+  };
+
+  const pushEvent = (body: ConversationEventBody) => {
+    o.hub.push(o.session, { type: "event", event: { ...body, at: now(), sessionId: sessionId ?? "" } } as NormalizedOutput);
+  };
+
+  const rememberSessionId = (id: unknown) => {
+    if (typeof id !== "string" || !id || id === sessionId) return;
+    const prev = sessionId;
+    sessionId = id;
+    claim?.attach(driver?.pid ?? 0, id);
+    log(`conversation-supervisor: session id changed (${o.session})`);
+    o.onSessionId?.(id, prev);
+  };
+
+  const onLine = (line: ClassifiedStreamLine) => {
+    if (channel?.handleLine(line)) return;
+    if (line.kind === "system" && line.line.subtype === "init") rememberSessionId(line.line.session_id);
+    if (line.kind === "result") rememberSessionId(line.line.session_id);
+    const out = normalizer.push(line);
+    if (out.length) o.hub.push(o.session, out);
+    if (line.kind === "result" && state === "busy") setState("ready");
+  };
+
+  const onRequest: IncomingControlHandler = async (req) => {
+    if (req.subtype === "can_use_tool") {
+      if (o.onCanUseTool) return o.onCanUseTool(req);
+      return { ok: true, response: { behavior: "deny", message: "no permission handler" } };
+    }
+    return { ok: false, error: `unsupported: ${req.subtype}` };
+  };
+
+  /** 1 つの process を起こして initialize まで。 */
+  const launch = async (resume: string | null): Promise<SupervisorStartResult> => {
+    normalizer = createNormalizer({ now, sessionId: sessionId ?? "" });
+    let spawnError: Error | null = null;
+    const d = factory({
+      claudePath: o.claudePath,
+      cwd: o.cwd,
+      env: o.env,
+      prefixArgs: o.prefixArgs,
+      stream: { ...(o.stream ?? {}), ...(resume ? { resume } : {}) },
+      onLine: (l) => {
+        if (driver === d) onLine(l);
+      },
+      onExit: (e) => {
+        if (driver === d) void onExit(e);
+      },
+      onError: (e) => {
+        spawnError = e;
+      },
+      log,
+    });
+    driver = d;
+    const ch = createControlChannel({ send: (v) => d.send(v), onRequest, log });
+    channel = ch;
+    if (d.pid === undefined || spawnError) return { ok: false, reason: "spawn", message: (spawnError as Error | null)?.message };
+    claim!.attach(d.pid, sessionId);
+    const init = await initializeControl(ch, {}, o.initializeTimeoutMs ? { timeoutMs: o.initializeTimeoutMs } : undefined);
+    if (!init.ok) return { ok: false, reason: "initialize", message: init.message ?? init.kind };
+    return { ok: true };
+  };
+
+  const fail = async (code: string, text: string) => {
+    pushEvent({ kind: "notice", level: "error", code, text });
+    const d = driver;
+    driver = null;
+    channel?.close("failed");
+    channel = null;
+    if (d && !d.exited) await d.stop();
+    claim?.release();
+    claim = null;
+    o.budget.setState(o.session, "stopped");
+    setState("failed");
+  };
+
+  const onExit = async (e: ClaudeStreamExit) => {
+    channel?.close("exited");
+    if (stopping || state === "stopped" || state === "failed") return;
+    log(`conversation-supervisor: process exited unexpectedly (${o.session}) code=${e.code} signal=${e.signal}`);
+    if (restarts >= maxRestarts || !sessionId) {
+      driver = null;
+      await fail("process_exited", "claude の process が止まりました");
+      return;
+    }
+    restarts++;
+    setState("starting");
+    // 起こし直し: buffer は残し divider(restart) を入れる（hub 経由で購読者にも届ける）
+    pushEvent({ kind: "divider", reason: "restart" });
+    o.budget.setState(o.session, "running");
+    o.onRestart?.({ attempt: restarts, sessionId });
+    const r = await launch(sessionId);
+    if (stopping) return;
+    if (!r.ok) {
+      await fail("restart_failed", "claude の起こし直しに失敗しました");
+      return;
+    }
+    setState("ready");
+  };
+
+  const sendUser = (text: string, from: ClientRef): boolean => {
+    const d = driver;
+    if (!d || (state !== "ready" && state !== "busy")) return false;
+    const ok = d.send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: sessionId ?? "" });
+    if (!ok) return false;
+    pushEvent({ kind: "user_message", text, from, queued: state === "busy" });
+    setState("busy");
+    return true;
+  };
+
+  const control = (subtype: string, body: Record<string, unknown> = {}): Promise<ControlResult> => {
+    if (!channel) return Promise.resolve({ ok: false, kind: "not_sent", subtype });
+    return channel.request(subtype, body);
+  };
+
+  return {
+    async start() {
+      if (started) return { ok: false, reason: "state" };
+      started = true;
+      const c = o.guard.claim(o.session);
+      if (!c.ok) {
+        setState("stopped");
+        return { ok: false, reason: c.reason };
+      }
+      claim = c;
+      o.budget.setState(o.session, "running");
+      const r = await launch(o.resumeSessionId ?? null);
+      if (stopping) return { ok: false, reason: "state" };
+      if (!r.ok) {
+        await fail(r.reason === "spawn" ? "spawn_failed" : "initialize_failed", "claude の起動に失敗しました");
+        return r;
+      }
+      setState("ready");
+      if (o.firstMessage) sendUser(o.firstMessage.text, o.firstMessage.from ?? CENTER);
+      return { ok: true };
+    },
+    send(text, from = CENTER) {
+      return sendUser(text, from);
+    },
+    interrupt: () => control("interrupt"),
+    setModel: (model) => control("set_model", { model }),
+    setPermissionMode: (mode) => control("set_permission_mode", { mode }),
+    async stop() {
+      if (stopping) return;
+      stopping = true;
+      const d = driver;
+      channel?.close("stopped");
+      if (d && !d.exited) await d.stop();
+      driver = null;
+      channel = null;
+      claim?.release();
+      claim = null;
+      o.budget.setState(o.session, "stopped");
+      setState("stopped");
+    },
+    get state() {
+      return state;
+    },
+    get sessionId() {
+      return sessionId;
+    },
+    get capabilities() {
+      return channel?.capabilities ?? null;
+    },
+    get pid() {
+      return driver?.pid;
+    },
+    get restarts() {
+      return restarts;
+    },
+  };
+}
