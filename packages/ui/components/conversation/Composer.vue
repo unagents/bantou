@@ -49,7 +49,7 @@ function detach(id: string) {
 }
 defineExpose({ attachments, attachPaths, attachFiles, detach });
 
-const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value }));
+const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
 
 async function send() {

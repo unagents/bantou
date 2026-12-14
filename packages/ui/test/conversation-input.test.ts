@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import {
   applyCommand,
@@ -83,4 +84,11 @@ describe("composer (UI5)", () => {
     assert.deepEqual(commandCandidatesOf("/c", []), []);
     assert.equal(applyCommand({ name: "/mcp-clear" }), "/mcp-clear ");
   });
+});
+
+test("R36 low5 入力欄は添付の数を送れるかの判断に渡す（添付だけでも送れる）", () => {
+  const src = readFileSync(new URL("../components/conversation/Composer.vue", import.meta.url), "utf8");
+  assert.match(src, /sendBlockOf\(\{[^}]*attachments: attachments\.value\.length[^}]*\}\)/);
+  assert.equal(sendBlockOf({ text: "", locked: false, sending: false, attachments: 2 }), null);
+  assert.equal(sendBlockOf({ text: "", locked: false, sending: false, attachments: 0 }), "empty");
 });
