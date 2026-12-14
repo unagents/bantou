@@ -361,3 +361,14 @@ S1 の未決 #3（再起動をまたぐ履歴）は 2 で「またがない」�
 2. 許可の問いは返事が無いと無期限に待つ（実測 4）。誰も見ていない時に止まる。【決定】会話の session の許可待ちは、一覧の作業状態（問い待ち = needs-input）と画面の状態の帯で出す。messenger の知らせは送らない（宛先が止まっている session 自身で利用者に届かず、U3 の実測では messenger の知らせで余計な turn が起きる恐れがある。B16 の onAwaiting を外した e6d77cde）。center は答えない（起動前の関門の問いも同じ）。期限は設けない（stop・delete で解ける）。
 3. 二重の起動で jsonl が壊れる（実測 9）→ ProcessGuard。
 4. subscription の login で長時間の process（1.1 の 3）。
+
+## 0.1.102 の決定（`feat/conv-0102`）
+
+0.1.101（決定 B。既定 `conversationView: true`、`false` で端末の表示に戻せる）が動くのを確かめた後の 0.1.102 で、端末の道を消した。上の本文のうち端末の画面・pty・pty-wrapper を「残す」「当面」と書いた所は、この節が正。
+
+1. 全 session を会話の道にする。create は常に印を付ける。印の無い既存の端末の session は、次に起こす時に会話の道へ移る（孤児の回収、cwd を信頼の記録に足して問わない、id は記録の物・無ければ cwd の最新の jsonl、transcript から前の会話を会話の表示に取り込む、移った印は divider `migrated`）。`conversationView=false` は読み捨てて警告を 1 行出す。
+2. 端末の道を消した。`remote-control.ts` の launch は門だけ（起動せず error）。端末の部品と test を消した。GraphQL・REST の端末の口は、古い client に案内 1 行だけを返す形で残す。画面の `TerminalView` を消し、view が terminal の session には「center を更新して」を出す。PC の再ログインは会話の表示の StatusBar の `conversation-auth`。statusLine も消した（使用量は stream 由来）。
+3. D3: `packages/pty-wrapper` を消し、`externalBin` から外した（古い版からの center の更新は通る）。codex も会話の道（app-server）なので pty を使わない。
+4. 決め 3（claude.ai・アプリからの remote control）は失う事を利用者が受け入れた。
+5. 会話の道の破れの直し: turn の error を `lastError` に出す、組み立て中の stop、restore の途中の保存で後ろの session の設定が消える件、`reapStale`（再起動で前の center の claude を回収）、update の起動失敗の戻し、`setAgent`・`setModel(restart)` の動いているかの判定。
+6. 残す物: 外部記憶の橋、login の spawn、claude-parent-env、hooks の `--settings`。

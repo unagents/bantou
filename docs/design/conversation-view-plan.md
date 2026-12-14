@@ -69,9 +69,9 @@
 
 | # | 内容 | 完了の条件 | 前提 |
 |---|---|---|---|
-| D1 | 【済み 567cf0cb】既定を `conversationView: true` に（false で今までの端末の表示に戻る）。release note | 新しい session が全て会話の表示 | 全部 + 利用者の実機の確認 |
-| D2 | claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所、`agents/claude/first-input.ts`・`adapter.ts` の `sendText`、`resession.ts` の `pasteInput`）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | 0.1.101（D1）が動くのを確かめた後の 0.1.102 |
-| D3 | 【U0 で足した】codex も pty を離れた時だけ（決め 1 a、または codex の移行の後）: pty-wrapper の同梱を外す。`desktop/src-tauri/tauri.conf.json:20-22`・`center-app/src-tauri/tauri.conf.json:18-21` の `externalBin`、`desktop/scripts/build-sidecar.ts:58-65`、`center-app/scripts/update-center.sh:705`（app の差し替えで `bantou-pty-wrapper` を回す。`externalBin` と**同じ commit で**直さないと更新が壊れる）、`center-app/test/update-center-world.mjs:28`、README | 更新の test（update-center-world）が通る。古い版からの center-app の更新が通る | D2 + codex の移行 |
+| D1 | 【済み 567cf0cb。0.1.101 で公開】既定を `conversationView: true` に（false で今までの端末の表示に戻る）。release note | 新しい session が全て会話の表示 | 全部 + 利用者の実機の確認 |
+| D2 | 【済み 0.1.102 の E2・E3a。statusLine も消した】claude の pty の道を消す（screen・setup-screens・remote-control の claude の分・statusLine・TerminalView の claude の使い所、`agents/claude/first-input.ts`・`adapter.ts` の `sendText`、`resession.ts` の `pasteInput`）。codex を残す場合（決め 1 b）は pty-wrapper を残す | build と test が通る。claude の session で pty が起きない | 0.1.101（D1）が動くのを確かめた後の 0.1.102 |
+| D3 | 【済み 0.1.102 の E4 e054b607】【U0 で足した】codex も pty を離れた時だけ（決め 1 a、または codex の移行の後）: pty-wrapper の同梱を外す。`desktop/src-tauri/tauri.conf.json:20-22`・`center-app/src-tauri/tauri.conf.json:18-21` の `externalBin`、`desktop/scripts/build-sidecar.ts:58-65`、`center-app/scripts/update-center.sh:705`（app の差し替えで `bantou-pty-wrapper` を回す。`externalBin` と**同じ commit で**直さないと更新が壊れる）、`center-app/test/update-center-world.mjs:28`、README | 更新の test（update-center-world）が通る。古い版からの center-app の更新が通る | D2 + codex の移行 |
 
 ## 並列と順
 
@@ -216,8 +216,19 @@
 - R36（8 件）: M1 77a2b4e6（close された open は購読を始めない）/ M2 c7da418d（行ごとの ResizeObserver）/ M3 ba52fb5c（スマホの入力欄 16px）/ M4 a7f33e5e（基準の行が消えたら一番近い seq の行へ）/ low5 db3d7c68（添付だけでも送れる）/ low6 f3041188・da3d737a（複数選択の答えを label の配列で送り、center が agent ごとに写す）/ low7 a0a677c4（答えを送った後は ask_resolved まで釦を押せない）/ low9 10a44d6a（許可の問いの題と description を折り返す）
 - web の e2e の偽の center: CenterFeatures（centerVersion { protocolFeatures }）の応答と古い center を模す口 f0735c9f、PC の幅の案内の帯の e2e 1669ce9e
 
+### 0.1.101 の公開（2026-12-15）
+- 決定 B で公開した（c3c3e1f6 `bantou 0.1.101`、cask b82a9971）。D1（567cf0cb、既定 `conversationView: true`）を含む。
+- 0.1.101 の実測: 本物の claude の会話の往復、端末の session の id の引き継ぎの実測（S1）が済んだ。
+
+### 0.1.102 の単位（`feat/conv-0102`、済み。先頭 97f90b2a 以降も同じ branch で続く）
+- E0（e7f94638 ほか。notice の直し）、E1（4675d8d1 印の無い端末の session を次に起こす時に会話の道へ引き継ぐ。5595e448 前の会話を transcript から取り込む。d53b062b・5a99ee24・6dfb8e3d・90d64b02 の直し）。
+- E2（6dbd7214 session を常に会話の道で起こす・conversationView=false は読み捨てと警告。749048a3 端末の口を古い client への案内 1 行に。78dced69・c6520530 remote-control の launch は門だけ。E2-3 で端末の test を整理・消去）。
+- E3a（0682eac2 画面から端末の表示を外す。4fc850dc 再login は会話の表示の conversation-auth）、E3b（1ff584e2・5eca299c Rust・center-client・web の端末の中継を外す）。
+- E4（e054b607 pty-wrapper を外す。D3）。E5 = 本 docs の整理（この commit）。
+- R38（46f0d61a 範囲）、R39（3613c2a4）、R40 と直し: turn の error を lastError に（51a0407b）、組み立て中の stop（fa30cd0c）、restore の途中の保存で後ろの session の設定が消える件（1aa25613）、reapStale（d72147f5）、update の起動失敗の戻し（1a8e9711）、setAgent・setModel(restart) の動いているかの判定（1b1e63f3）。
+
 ### 残りの単位と順
-D1 → D2 → D3。B19 は予備（U3 の実測で socket の道は自分で気づくので、実機で気づかない時だけ作る）。D3（pty-wrapper を外す）は codex も会話の表示に移った（X4 済み）ので D2 と一緒に出来る。
+D1（567cf0cb）・D2（claude の pty の道を消す。E2）・D3（pty-wrapper を外す。E4）は済み。B19 は予備（U3 の実測で socket の道は自分で気づくので、実機で気づかない時だけ作る）。残り: sleep の会話の道への移行の仕上げ（f8ecd8e8 は途中。sleep の test 2 件が未達）、0.1.102 の実機の確かめと公開。決め 3（claude.ai・アプリからの remote control）は失う事を利用者が受け入れた。
 
 ## 切り替えの前に利用者が実機で確かめる項目
 
@@ -312,7 +323,7 @@ W141 の概算（3000〜4000 行・80〜100 file）は src だけなら合う。
 **注意（更新の互換）**: 古い版の center-app から更新する時、`update-center.sh` が `bantou-pty-wrapper` を回す。`externalBin` と同じ commit で直さないと更新が壊れる。古い版の update-center.sh が新しい bundle に `bantou-pty-wrapper` が無い事で落ちないか、`update-center-world.mjs` の「古い版 → 新しい版」で確かめる。
 **完了**: `update-center-world` と `update-center.test.mjs` が通る。bundle に pty-wrapper が入らない。
 
-### E5 test の整理と docs
+### E5 test の整理と docs（docs は済み。0.1.102 の今に合わせた）
 
 ここに下の test の振り分けの (i)(ii) を実施し、README・計画・release note を直す。
 
