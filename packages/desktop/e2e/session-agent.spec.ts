@@ -66,6 +66,21 @@ test.describe("session agent (W44)", () => {
     await expect(page.getByTestId("session-main").getByTestId("session-model-agent")).toHaveText("work");
   });
 
+  test("(W54) a session whose agent cannot be found shows the reason where it opens, and the agent field picks another", async ({ page }) => {
+    const reason = "agent「a-gone」が見つからない。session の設定で agent を選び直す";
+    await setup(page, { name: "s9", state: "error", pid: null, lastError: `起動失敗: ${reason}`, agentId: "a-gone", agentName: "a-gone" });
+    await pickSession(page, "s9");
+    await expect(page.getByTestId("session-agent-missing-reason")).toHaveText(reason);
+    await page.getByTestId("session-agent-missing-settings").click();
+    const f = page.getByTestId("settings-dialog").getByTestId("settings-agent");
+    await expect(f.getByTestId("settings-agent-missing")).toContainText("今の agent が見つからない");
+    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-save").click();
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: work（Claude）");
+    await expect(f.getByTestId("settings-agent-missing")).toHaveCount(0);
+    expect(await withMock(page, (m) => m.setAgentRequests)).toEqual([{ name: "s9", agentId: "a2", acknowledgeNewConversation: null }]);
+  });
+
   test("(c) a kind change asks first; acknowledgeNewConversation is true only after the confirmation", async ({ page }) => {
     await setup(page, { name: "s2", state: "stopped", sleeping: true, pid: null });
     const f = await openSettings(page, "s2");
