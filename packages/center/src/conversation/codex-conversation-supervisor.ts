@@ -10,6 +10,7 @@
  *   会話の本文は log に出さない。
  */
 import type { AskBroker, AskReply } from "./ask-broker.js";
+import { withPathText, type UserAttachment } from "./attachment-input.js";
 import {
   fallbackReply,
   startCodexAppServer,
@@ -18,7 +19,7 @@ import {
   type CodexAppServerExit,
   type ServerRequestHandler,
 } from "./codex-app-server-driver.js";
-import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams } from "./codex-app-server-types.js";
+import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./codex-app-server-types.js";
 import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type CodexNormalizer } from "./codex-normalize.js";
 import type { ControlResult } from "./control-channel.js";
 import type { ConversationHub } from "./conversation-hub.js";
@@ -78,7 +79,7 @@ export interface CodexConversationSupervisorOptions {
 
 export interface CodexConversationSupervisor {
   start(): Promise<SupervisorStartResult>;
-  send(text: string, from?: ClientRef): boolean;
+  send(text: string, from?: ClientRef, attachments?: readonly UserAttachment[]): boolean;
   interrupt(): Promise<ControlResult>;
   setModel(model: string): Promise<ControlResult>;
   setPermissionMode(mode: string): Promise<ControlResult>;
@@ -254,15 +255,21 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
     setState("ready");
   };
 
-  const input = (text: string) => [{ type: "text" as const, text, text_elements: [] }];
+  /** B14: 画像は UserInput の localImage（codex 0.177.4 の型に在る）、それ以外は path を文に足す。 */
+  const input = (text: string, attachments: readonly UserAttachment[] = []): UserInput[] => [
+    ...attachments.filter((a) => a.image).map((a) => ({ type: "localImage" as const, path: a.path })),
+    { type: "text" as const, text: withPathText(text, attachments.filter((a) => !a.image).map((a) => a.path)), text_elements: [] },
+  ];
 
-  const sendUser = (text: string, from: ClientRef): boolean => {
+  const sendUser = (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): boolean => {
     const d = driver;
     const tid = sessionId;
     if (!d || !tid || (state !== "ready" && state !== "busy")) return false;
+    // event には AttachmentRef だけを入れる（base64 は入れない。codex の userMessage の echo は normalize が捨てる）
+    pushEvent({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: state === "busy" });
     if (state === "busy" && turnId) {
       const expected = turnId;
-      void d.turnSteer({ threadId: tid, input: input(text), expectedTurnId: expected }).then((r) => {
+      void d.turnSteer({ threadId: tid, input: input(text, attachments), expectedTurnId: expected }).then((r) => {
         if (!r.ok && driver === d) pushEvent({ kind: "notice", level: "warn", code: "steer_failed", text: r.error?.message ?? r.kind });
       });
     } else {
@@ -270,7 +277,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
       void d
         .turnStart({
           threadId: tid,
-          input: input(text),
+          input: input(text, attachments),
           ...(model ? { model } : {}),
           ...(perm ? { approvalPolicy: perm.approvalPolicy, sandboxPolicy: SANDBOX_POLICY[perm.sandbox] } : {}),
         })
@@ -319,8 +326,8 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
       if (o.firstMessage) sendUser(o.firstMessage.text, o.firstMessage.from ?? CENTER);
       return { ok: true };
     },
-    send(text, from = CENTER) {
-      return sendUser(text, from);
+    send(text, from = CENTER, attachments = []) {
+      return sendUser(text, from, attachments);
     },
     async interrupt() {
       const d = driver;

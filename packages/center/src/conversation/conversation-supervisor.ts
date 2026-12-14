@@ -9,6 +9,7 @@
  *   会話の本文は log に出さない。
  */
 import { createContextPoll } from "./context-poll.js";
+import { claudeUserContent, type UserAttachment } from "./attachment-input.js";
 import { createControlChannel, initializeControl, type ControlChannel, type ControlResult, type IncomingControlHandler } from "./control-channel.js";
 import type { AskBroker } from "./ask-broker.js";
 import type { ClaudeCapabilities } from "./capabilities.js";
@@ -65,7 +66,7 @@ export interface ConversationSupervisorOptions {
 export interface ConversationSupervisor {
   start(): Promise<SupervisorStartResult>;
   /** 発言を送る（user の JSON 行）。center が user_message の event を hub に入れる。 */
-  send(text: string, from?: ClientRef): boolean;
+  send(text: string, from?: ClientRef, attachments?: readonly UserAttachment[]): boolean;
   interrupt(): Promise<ControlResult>;
   setModel(model: string): Promise<ControlResult>;
   setPermissionMode(mode: string): Promise<ControlResult>;
@@ -219,12 +220,14 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     setState("ready");
   };
 
-  const sendUser = (text: string, from: ClientRef): boolean => {
+  const sendUser = (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): boolean => {
     const d = driver;
     if (!d || (state !== "ready" && state !== "busy")) return false;
-    const ok = d.send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: sessionId ?? "" });
+    const content = claudeUserContent(text, attachments);
+    const ok = d.send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId ?? "" });
     if (!ok) return false;
-    pushEvent({ kind: "user_message", text, from, queued: state === "busy" });
+    // event には AttachmentRef だけを入れる（base64 は入れない）
+    pushEvent({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: state === "busy" });
     selfTurn = false;
     setState("busy");
     return true;
@@ -268,8 +271,8 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       if (o.firstMessage) sendUser(o.firstMessage.text, o.firstMessage.from ?? CENTER);
       return { ok: true };
     },
-    send(text, from = CENTER) {
-      return sendUser(text, from);
+    send(text, from = CENTER, attachments = []) {
+      return sendUser(text, from, attachments);
     },
     interrupt: () => control("interrupt"),
     setModel: (model) => control("set_model", { model }),

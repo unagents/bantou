@@ -5,6 +5,7 @@ import type { GraphqlContext } from "../context.js";
 import { listen } from "./subscription.js";
 import { mutationResolvers } from "./mutation.js";
 import type { AskReply } from "../../conversation/ask-broker.js";
+import { AttachmentInputError, resolveAttachments, type UserAttachment } from "../../conversation/attachment-input.js";
 
 /** conversationPage の limit の上限（設計 3.2）。越えたら丸める。 */
 export const CONVERSATION_PAGE_MAX_LIMIT = 200;
@@ -73,14 +74,23 @@ export const conversationQueryResolvers: Record<string, Resolver> = {
 };
 
 export const conversationMutationResolvers: Record<string, Resolver> = {
-  sendMessage: (_p, args, ctx) => {
+  sendMessage: async (_p, args, ctx) => {
     const session = sessionArg(args);
     if (typeof args.text !== "string" || args.text.trim() === "") throw badInput("text: 空でない文字列");
-    if (Array.isArray(args.attachmentIds) && args.attachmentIds.length > 0) throw badInput("attachmentIds: 添付付きの発言はまだ受けない（空で渡す）");
+    const ids = Array.isArray(args.attachmentIds) ? args.attachmentIds : [];
+    if (ids.some((x) => typeof x !== "string")) throw badInput("attachmentIds: 文字列の配列");
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
     if (!c.supervisor) return { result: "not_running" };
-    return { result: c.supervisor.send(args.text, clientOf(ctx)) ? "ok" : "not_running" };
+    // B14: その session の添付だけを引く（他の session の id・大きすぎる画像は断る）
+    let attachments: UserAttachment[] = [];
+    try {
+      attachments = await resolveAttachments({ workspace: ctx.services.workspace, session, ids: ids as string[] });
+    } catch (e) {
+      if (e instanceof AttachmentInputError) throw badInput(`attachmentIds: ${e.message}`);
+      throw e;
+    }
+    return { result: c.supervisor.send(args.text, clientOf(ctx), attachments) ? "ok" : "not_running" };
   },
   answerAsk: (_p, args, ctx) => {
     const session = sessionArg(args);

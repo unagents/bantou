@@ -66,6 +66,8 @@ rl.on("line", (l) => {
     return;
   }
   if (v.type === "user") {
+    // B14: FAKE_USER_OUT があれば、受けた user の行をその file に足す
+    if (process.env.FAKE_USER_OUT) appendFileSync(process.env.FAKE_USER_OUT, JSON.stringify(v) + "\n");
     const text = v.message?.content;
     if (text === "crash") return setTimeout(() => process.exit(3), 10);
     if (text === "ask") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu-ask" } });

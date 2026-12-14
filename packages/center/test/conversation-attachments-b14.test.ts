@@ -1,0 +1,134 @@
+/**
+ * B14: sendMessage の attachmentIds。画像は claude の user の content に base64 の image の block、画像以外は path の文、
+ * 他の session の id・大きすぎる画像は断る、user_message の event に base64 は入らない、codex は localImage。
+ * 偽の claude（fixtures/fake-claude-supervisor.mjs）・偽の codex を使う。本物は起こさない。
+ */
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { execute, parse, type ExecutionResult } from "graphql";
+import { buildSchema } from "../src/graphql/schema.js";
+import type { GraphqlContext } from "../src/graphql/context.js";
+import { createConversationHub } from "../src/conversation/conversation-hub.js";
+import { createBufferBudget } from "../src/conversation/buffer-budget.js";
+import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
+import { createConversationSupervisor } from "../src/conversation/conversation-supervisor.js";
+import { createCodexConversationSupervisor } from "../src/conversation/codex-conversation-supervisor.js";
+import { startCodexAppServer, type CodexAppServerDriverOptions } from "../src/conversation/codex-app-server-driver.js";
+import { resolveAttachments } from "../src/conversation/attachment-input.js";
+
+const ROOT = mkdtempSync(join(fileURLToPath(new URL(".", import.meta.url)), ".tmp-b14-"));
+const stops: (() => Promise<void> | void)[] = [];
+after(async () => {
+  for (const s of stops) await s();
+  rmSync(ROOT, { recursive: true, force: true });
+});
+const until = async (f: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!f()) {
+    if (Date.now() > end) throw new Error("timeout");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+
+const WS = join(ROOT, "ws");
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("fakepngbody")]);
+for (const s of ["sess", "other"]) mkdirSync(join(WS, s, "attachments"), { recursive: true });
+writeFileSync(join(WS, "sess", "attachments", "20261214-100000-01.png"), PNG);
+writeFileSync(join(WS, "sess", "attachments", "doc.pdf"), "%PDF-1.4");
+writeFileSync(join(WS, "sess", "attachments", "big.png"), Buffer.alloc(4 * 1024 * 1024));
+writeFileSync(join(WS, "other", "attachments", "20261214-100000-02.png"), PNG);
+
+const FAKE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const USER_OUT = join(ROOT, "user-lines.jsonl");
+const budget = createBufferBudget({ epoch: "ep1" });
+const hub = createConversationHub({ budget });
+const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "locks", s)) });
+const sup = createConversationSupervisor({ session: "sess", guard, hub, budget, claudePath: process.execPath, prefixArgs: [FAKE], cwd: process.cwd(), env: { ...process.env, FAKE_USER_OUT: USER_OUT } });
+stops.push(() => sup.stop());
+const ctx = {
+  services: { sessions: { conversationOf: (n: string) => (n === "sess" ? { supervisor: sup, hub, budget } : undefined) }, workspace: WS },
+  launcher: false,
+  client: { kind: "desktop", id: "d1" },
+} as unknown as GraphqlContext;
+const schema = buildSchema();
+const send = async (ids: string[]) =>
+  (await execute({ schema, document: parse(`mutation($i: [String!]) { sendMessage(session: "sess", text: "見て", attachmentIds: $i) { result } }`), contextValue: ctx, variableValues: { i: ids } })) as ExecutionResult<Record<string, any>>;
+const userLines = () => (existsSync(USER_OUT) ? readFileSync(USER_OUT, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+test("画像の id 付きの発言は image の content で、画像以外は path の文で書かれ、event に base64 が入らない", async () => {
+  assert.deepEqual(await sup.start(), { ok: true });
+  const r = await send(["20261214-100000-01.png", "doc.pdf"]);
+  assert.equal(r.errors, undefined);
+  assert.equal(r.data!.sendMessage.result, "ok");
+  await until(() => userLines().length >= 1);
+  const content = userLines()[0].message.content;
+  assert.ok(Array.isArray(content));
+  assert.deepEqual(content[0], { type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } });
+  assert.deepEqual(content[1], { type: "text", text: `見て ${join(WS, "sess", "attachments", "doc.pdf")} ` });
+  const um = hub.page("sess", { latest: true }, 200).events.find((e) => e.kind === "user_message");
+  assert.ok(um && um.kind === "user_message");
+  assert.deepEqual(um.attachments, [
+    { id: "20261214-100000-01.png", name: "20261214-100000-01.png", mimeType: "image/png" },
+    { id: "doc.pdf", name: "doc.pdf", mimeType: "application/pdf" },
+  ]);
+  assert.equal(JSON.stringify(um).includes(PNG.toString("base64")), false);
+  await until(() => sup.state === "ready");
+});
+
+test("他の session の id・無い id・大きすぎる画像・path の抜けは BAD_USER_INPUT で断り、送らない", async () => {
+  const before = userLines().length;
+  for (const ids of [["20261214-100000-02.png"], [join(WS, "other", "attachments", "20261214-100000-02.png")], ["../other/attachments/20261214-100000-02.png"], ["big.png"], ["nope.png"]]) {
+    const r = await send(ids);
+    assert.equal(r.errors?.[0]?.extensions?.code, "BAD_USER_INPUT", JSON.stringify(ids));
+  }
+  assert.equal(userLines().length, before);
+});
+
+test("workspace の path そのものも、その session の物なら受ける", async () => {
+  const a = await resolveAttachments({ workspace: WS, session: "sess", ids: [join(WS, "sess", "attachments", "doc.pdf")] });
+  assert.equal(a[0].ref.id, "doc.pdf");
+  assert.equal(a[0].image, undefined);
+  await assert.rejects(resolveAttachments({ workspace: undefined, session: "sess", ids: ["doc.pdf"] }));
+});
+
+test("codex: 画像は UserInput の localImage、画像以外は path の文で turn/start に載り、event に AttachmentRef", async () => {
+  const CODEX = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));
+  const chub = createConversationHub({ budget: createBufferBudget({ epoch: "ep1" }) });
+  const starts: any[] = [];
+  const driverFactory = (o: CodexAppServerDriverOptions) => {
+    const d = startCodexAppServer(o);
+    const orig = d.turnStart.bind(d);
+    d.turnStart = (p) => {
+      starts.push(p);
+      return orig(p);
+    };
+    return d;
+  };
+  const c = createCodexConversationSupervisor({
+    session: "sess",
+    guard: createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "clocks", s)) }),
+    hub: chub,
+    budget: createBufferBudget({ epoch: "ep1" }),
+    codexPath: process.execPath,
+    prefixArgs: [CODEX],
+    cwd: process.cwd(),
+    env: { ...process.env },
+    driverFactory,
+  });
+  stops.push(() => c.stop());
+  assert.deepEqual(await c.start(), { ok: true });
+  const att = await resolveAttachments({ workspace: WS, session: "sess", ids: ["20261214-100000-01.png", "doc.pdf"] });
+  assert.equal(c.send("見て", undefined, att), true);
+  await until(() => starts.length >= 1);
+  assert.deepEqual(starts[0].input, [
+    { type: "localImage", path: join(WS, "sess", "attachments", "20261214-100000-01.png") },
+    { type: "text", text: `見て ${join(WS, "sess", "attachments", "doc.pdf")} `, text_elements: [] },
+  ]);
+  const um = chub.page("sess", { latest: true }, 200).events.find((e) => e.kind === "user_message");
+  assert.ok(um && um.kind === "user_message");
+  assert.equal(um.attachments?.length, 2);
+  assert.equal(JSON.stringify(um).includes(PNG.toString("base64")), false);
+});
