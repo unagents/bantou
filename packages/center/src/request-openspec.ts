@@ -157,6 +157,12 @@ export async function documentText(openspec: OpenspecSession, store: string, cha
 /** archive 済みの change の依頼か（list の status の語が archived）。 */
 export const isArchived = (row: Pick<ListedRequirement, "status">): boolean => row.status === "archived";
 
+/** `list` の status が draft / todo の時だけ消せる（status が無い・空は消せない）。 */
+export function isDeletableRow(requirement: Pick<ListedRequirement, "status">): boolean {
+  const { status } = requirement;
+  return typeof status === "string" && status.trim() !== "" && (status === "draft" || status === "todo");
+}
+
 /** list の artifacts の状態の語（文字列でなければ JSON の形のまま）。 */
 export const wordOf = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
 

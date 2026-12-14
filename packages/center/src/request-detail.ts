@@ -9,6 +9,7 @@ import {
   documentText,
   documentsOf,
   isArchived,
+  isDeletableRow,
   kindOf,
   listRequirements,
   listSchemas,
@@ -70,12 +71,6 @@ const row = (init: Partial<MissingSource> & Pick<MissingSource, "kind" | "detail
   artifact: null,
   ...init,
 });
-
-/** `list` の status が draft / todo の時だけ消せる（status が無い・空は消せない）。 */
-export function isDeletableRow(requirement: Pick<ListedRequirement, "status">): boolean {
-  const { status } = requirement;
-  return typeof status === "string" && status.trim() !== "" && (status === "draft" || status === "todo");
-}
 
 /** 本文の行（show を読めなかった理由）。reason は show_unsupported / not_found / unavailable。 */
 function bodyRow(id: string, reason: "show_unsupported" | "not_found" | "unavailable", cause?: string): MissingSource {
