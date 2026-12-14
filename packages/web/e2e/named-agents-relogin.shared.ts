@@ -164,4 +164,58 @@ export function namedAgentsReloginTests(phone: boolean) {
       expect(stack.mutations.filter((m) => m.name === "cancelAgentLogin").length).toBe(1);
     });
   }
+
+  // W77 (M-A): the opened session leaving the list for a moment does not make the dialog again (no new start, no cancel)
+  async function blink(page: Page, stack: Stack, name: string) {
+    const list = stack.center.tools.get("session_list") as unknown as Record<string, unknown>[];
+    stack.center.tools.set("session_list", list.filter((r) => r.name !== name) as never);
+    await stack.pushSessionsEvent("removed", name);
+    await page.waitForTimeout(800);
+    stack.center.tools.set("session_list", list as never);
+    await stack.pushSessionsEvent("created", name);
+    await page.waitForTimeout(800);
+  }
+  const count = (stack: Stack, name: string) => stack.mutations.filter((m) => m.name === name).length;
+
+  test("relogin (i): W77 M-A after SUCCEEDED with a refused restart, the session leaving and coming back starts no new login", async ({ page, stack }) => {
+    seed(stack, { beta: "session が見つからない" });
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await dlg.getByTestId("agent-login-code").fill("good-code");
+    await dlg.getByTestId("agent-login-submit").click();
+    await expect.poll(() => count(stack, "submitAgentLoginCode")).toBe(1);
+    stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
+    await expect(dlg.getByTestId("agent-relogin-restart-errors")).toBeVisible();
+    const starts = count(stack, "startAgentLogin");
+    await blink(page, stack, "alpha");
+    await expect(page.getByTestId("agent-relogin-dialog")).toBeVisible();
+    expect(count(stack, "startAgentLogin")).toBe(starts);
+  });
+
+  test("relogin (ii): W77 M-A a FAILED login, the session leaving and coming back starts no new login", async ({ page, stack }) => {
+    seed(stack);
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    await expect(dlg.getByTestId("agent-login-code")).toBeVisible();
+    stack.patchAgentLogin({ state: "FAILED", reason: "だめだった" });
+    await expect(dlg.getByTestId("agent-login-retry")).toBeVisible();
+    const starts = count(stack, "startAgentLogin");
+    await blink(page, stack, "alpha");
+    await expect(page.getByTestId("agent-relogin-dialog").getByTestId("agent-login")).toHaveAttribute("data-state", "FAILED");
+    expect(count(stack, "startAgentLogin")).toBe(starts);
+  });
+
+  test("relogin (iii): W77 M-A waiting for a code, the session leaving and coming back keeps the same attempt and URL", async ({ page, stack }) => {
+    seed(stack);
+    await openRelogin(page, "alpha", phone);
+    const dlg = page.getByTestId("agent-relogin-dialog");
+    const url = await dlg.getByTestId("agent-login-url").getAttribute("href");
+    const id = String(stack.agentLogin()?.attemptId);
+    const starts = count(stack, "startAgentLogin");
+    await blink(page, stack, "alpha");
+    await expect(page.getByTestId("agent-relogin-dialog").getByTestId("agent-login-url")).toHaveAttribute("href", url!);
+    expect(String(stack.agentLogin()?.attemptId)).toBe(id);
+    expect(count(stack, "startAgentLogin")).toBe(starts);
+    expect(count(stack, "cancelAgentLogin")).toBe(0);
+  });
 }
