@@ -702,7 +702,7 @@ V="$(version_of "$SRC")"
 [ "$(plist_value "$SRC" CFBundleIdentifier)" = "$BUNDLE_ID" ] ||
   fail "dmg の bantou-center.app の CFBundleIdentifier が ${BUNDLE_ID} でない"
 sig_ok "$SRC" || fail "dmg の bantou-center.app の署名: ${SIG_ERR}"
-for f in Contents/MacOS/bantou-center-app Contents/MacOS/bantou-center Contents/MacOS/bantou-pty-wrapper "Contents/Library/LaunchAgents/${LABEL}.plist"; do
+for f in Contents/MacOS/bantou-center-app Contents/MacOS/bantou-center "Contents/Library/LaunchAgents/${LABEL}.plist"; do
   [ -e "$SRC/$f" ] || fail "dmg の bantou-center.app に ${f} が無い"
 done
 say "  dmg: sha256 が一致。bantou-center.app は版 ${V}、署名 OK、中身が揃っている"

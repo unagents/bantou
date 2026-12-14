@@ -19,13 +19,13 @@ export const TOKEN = "a-token-nobody-may-see";
 export const AUTHORITY = "bantou code signing";
 const PORT = "17910";
 
-export function writeApp(dir, version, { signature = `valid|${AUTHORITY}|${LABEL}`, identifier = LABEL } = {}) {
+export function writeApp(dir, version, { signature = `valid|${AUTHORITY}|${LABEL}`, identifier = LABEL, legacyPtyWrapper = false } = {}) {
   mkdirSync(join(dir, "Contents/MacOS"), { recursive: true });
   mkdirSync(join(dir, "Contents/Library/LaunchAgents"), { recursive: true });
   writeFileSync(join(dir, "Contents/Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${identifier}</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>
 `);
-  for (const f of ["bantou-center-app", "bantou-center", "bantou-pty-wrapper"]) writeFileSync(join(dir, "Contents/MacOS", f), `${f} ${version}`);
+  for (const f of ["bantou-center-app", "bantou-center", ...(legacyPtyWrapper ? ["bantou-pty-wrapper"] : [])]) writeFileSync(join(dir, "Contents/MacOS", f), `${f} ${version}`);
   writeFileSync(join(dir, `Contents/Library/LaunchAgents/${LABEL}.plist`), "");
   writeFileSync(join(dir, "Contents/signature"), signature + "\n");
 }
@@ -45,7 +45,7 @@ export function makeWorld() {
     .map(([k, v]) => `${k}='${v}'\n`).join(""));
   writeFileSync(at("share/center-server.json"), JSON.stringify({ workspace: "/w", token: TOKEN, remoteControl: null }));
   writeFileSync(at("release.dmg"), "the dmg");
-  writeApp(app, OLD);
+  writeApp(app, OLD, { legacyPtyWrapper: true }); // 古い版の app には pty-wrapper が在る（入れ替えが通る事を保つ）
   writeApp(at("release/bantou-center.app"), NEW);
 
   const runs = [];

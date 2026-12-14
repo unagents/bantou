@@ -3,7 +3,7 @@
 # Usage: packages/desktop/scripts/bundle-center-app.sh <dmg>
 #   dmg : desktop の `tauri build` が作った dmg（例 .../bundle/dmg/bantou_0.1.66_aarch64.dmg）。その場で書き換える
 # 前提: desktop の `tauri build`（beforeBuildCommand の build:sidecar）が済み、packages/desktop/src-tauri/binaries/ に
-#       center・pty-wrapper が在る（center-app の externalBin がそこを指す）。署名は APPLE_SIGNING_IDENTITY（無ければ ad-hoc）。
+#       center が在る（center-app の externalBin がそこを指す）。署名は APPLE_SIGNING_IDENTITY（無ければ ad-hoc）。
 # tauri の dmg 設定には追加の file を入れる口が無いので、できた dmg を読み書き可で開いて app を足し、圧縮し直す。
 # updater の成果物（bantou.app.tar.gz）は bantou.app だけ。bantou-center.app は updater の対象外。
 set -euo pipefail

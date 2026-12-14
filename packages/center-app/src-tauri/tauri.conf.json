@@ -16,8 +16,7 @@
   "bundle": {
     "active": true,
     "externalBin": [
-      "../../desktop/src-tauri/binaries/bantou-center",
-      "../../desktop/src-tauri/binaries/bantou-pty-wrapper"
+      "../../desktop/src-tauri/binaries/bantou-center"
     ],
     "resources": {
       "../scripts/update-center.sh": "update-center.sh"

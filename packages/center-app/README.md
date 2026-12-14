@@ -57,5 +57,5 @@ Rust 側: `update.rs`（状態、確認、開始）、`update_release.rs`（GitH
 
 ## build
 
-- 同梱する center と pty-wrapper は desktop の `bun run build:sidecar`（`packages/desktop/src-tauri/binaries/`）を使う。`tauri.conf.json` の `externalBin` がそこを指す。
+- 同梱する center は desktop の `bun run build:sidecar`（`packages/desktop/src-tauri/binaries/`）を使う。`tauri.conf.json` の `externalBin` がそこを指す。
 - `bun run tauri build --bundles app`（`packages/desktop/scripts/bundle-center-app.sh` が dmg に足す時に流す）。設定の画面（`ui/`）は binary に埋め込まれる（build の前段は無い）。署名は desktop と同じ自己署名の identity「bantou code signing」（`signingIdentity: "bantou code signing"`）。

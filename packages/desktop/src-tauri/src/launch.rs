@@ -3,7 +3,7 @@
 //! macOS attributes the Local Network privilege of a process to its "responsible process" (Apple TN3179).
 //! An app started by LaunchServices (Finder, Dock, `open`) is responsible for itself. A process spawned directly
 //! by another one inherits that one's responsible process. Tauri's `relaunch()` spawns the new app's executable
-//! as a direct child of the old app and exits: the new app, and every child of it (center, pty-wrapper, claude,
+//! as a direct child of the old app and exits: the new app, and every child of it (center, claude,
 //! node, bun), is then under a responsible process that no longer exists, and macOS silently drops the LAN
 //! connections of the children (`EHOSTUNREACH`). Record and sources: `docs/ops/desktop-signing.md`.
 //!
