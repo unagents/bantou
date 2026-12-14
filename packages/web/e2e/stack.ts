@@ -60,6 +60,8 @@ export interface Stack {
   setAgentError(message: string | null): void;
   /** W67: the agentLogin API (false = an older center without it: a validation error, like the desktop mock). */
   setAgentLoginSupported(on: boolean): void;
+  /** UI8: true = an older center without `centerVersion { protocolFeatures }` (a validation error, like the desktop mock's `protocolFeaturesUnsupported`). */
+  setProtocolFeaturesUnsupported(on: boolean): void;
   /** W67: when set, `startAgentLogin` fails with this message (the center's refusal). */
   setAgentLoginRefuse(message: string | null): void;
   /** W67: the one fake login attempt (null = none); a spec moves its `state` with `patchAgentLogin`. */
@@ -113,6 +115,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let namedAgents: Record<string, unknown>[] | null = null;
   // W67: agent login (false = an older center: the 5 fields are not in its schema)
   let agentLoginSupported = false;
+  // UI8: true = an older center (no `protocolFeatures` in its schema: the ui shows the "center が古い" notice)
+  let protocolFeaturesUnsupported = false;
   let agentLoginRefuse: string | null = null;
   let agentLoginPolls = 0;
   let agentLoginPollFail = false;
@@ -229,6 +233,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         const ag = namedAgents.find((x) => x.id === v.agentId);
         if (!ag || ag.isDefault) return gqlError("既定の agent は login を確かめられない", "OPERATION_FAILED");
         return jsonT({ checkAgentLogin: structuredClone(ag) });
+      }
+      // UI8: MainBoard's CenterFeatures (conversation-v1 = the center answers the conversation view)
+      if (/centerVersion\s*\{\s*protocolFeatures/.test(q)) {
+        if (protocolFeaturesUnsupported) return gqlError('Cannot query field "protocolFeatures" on type "CenterVersion".', "GRAPHQL_VALIDATION_FAILED");
+        return json({ centerVersion: { protocolFeatures: ["conversation-v1"] } }), true;
       }
       const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|checkAgentExecutable\(/.test(q);
       if (isNamed && !namedAgents) return gqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
@@ -519,6 +528,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setAgentLoginSupported: (on) => {
       agentLoginSupported = on;
+    },
+    setProtocolFeaturesUnsupported: (on) => {
+      protocolFeaturesUnsupported = on;
     },
     setAgentLoginRefuse: (m) => {
       agentLoginRefuse = m;
