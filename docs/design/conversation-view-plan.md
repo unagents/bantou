@@ -171,6 +171,33 @@
 - `@unagents/messenger`（repo の外）が、待機中の claude に未読をどう気づかせているか（TUI の claude で動いている仕組みが stream の process でも動くか）→ U3。
 - `remote-control.ts`（1479 行）は、claude の分の消す範囲（D2）を決める程には読んでいない。今回読んだのは入力の停止・起動の指示・`onAgentEvents`・`noticeProbe`・`enqueueNotice` の所。
 
+## 進み（2026-12-14、`origin/feat/conversation-view` の log から）
+
+### 足した単位
+| # | 内容 | 状態 |
+|---|---|---|
+| B11b | stream の起動の引数と env を TUI と同じに（conversationLaunch） | 済み（764a04ef） |
+| B21 | 起動前の関門（作業フォルダの信頼・`--add-dir`・会話の持ち主。設計 1.1 の 2） | 済み（10838e74、結線 493e5611） |
+| B22 | center が始めていない turn（peer）を user_message（from peer）と作業中で出す（設計 1.1 の 10） | 済み（986f1970） |
+| X1 | codex の app-server の driver（JSON-RPC） | 済み（82e2d922） |
+| X2 | codex の normalize と許可の写し | 済み（6838e7af、1f8fc6db） |
+| X3 | codex の supervisor（permission mode の写しの直し 0a7bc2f4） | 済み（e8b6f3c7） |
+| X4 | sessions で codex の会話の session を振り分ける | 未 |
+
+### 済んだ単位
+- U0〜U3: 調べ（文書。U1 = 374d5b6f を merge。U2・U3 の答えは設計 1.1 の 2・10）
+- B1 2619b450 / B2 20210d34 / B3 b858a91a・81370e16 / B4 f867f984 / B5 5789988b / B6 d36ffd28 / B7 aebcb097 / B8 1f1af92c / B9 a9e77da6 / B11 488abf40 / B11b 764a04ef / B15 141178df・15e0610b / B20 9ebdddb7 / B21 10838e74 / B22 986f1970（直し 93d70556）
+- C1 1f8b760b / C2 3bb34993（結線 493e5611）
+- UI1 64f12468 / UI2 41a84087 / UI3 f02b35f0（直し 52b15e7d）/ UI4 6dccc6f5 / UI5 4460f76a / UI10 49224d0e
+- X1 82e2d922 / X2 6838e7af・1f8fc6db / X3 e8b6f3c7
+
+### review
+- R33: 中断の判定・壊れた control_request・停止の timer 等を直した（bed7f33c）。lock の競り・生きた center の lock・process group を直した（24cdadc6）。
+- R34: H1・M2（会話の session の全部の操作を stream の道に通す）を直した（25d6426e）。起動に失敗した session の test を足した（de11a073）。
+
+### 残りの単位と順
+B10 → B12 → B13 → B14 → B16 → B18 → B19（予備。B22 で足りなければ）→ C3 → C4 → UI6〜UI9 → X4 → D1 → D2 → D3
+
 ## 切り替えの前に利用者が実機で確かめる項目
 
 1. desktop とスマホで同じ session を同時に開き、両方がそれぞれの幅で崩れずに表示される。
@@ -190,3 +217,8 @@
 15. （決め 3 が (a) の時）claude.ai / アプリから操作できる。
 16. codex の session が決め 1 のとおりに動く。
 17. 【S4】長い会話の session を別の session から開き直すと最新の所がすぐ出る。上へ scroll すると古い分が足され、見ている位置が跳ばない。buffer の上限を越えた session では一番上に「ここより前は残っていない」が出る。長い道具の出力は「省略」と出る。
+18. 【B21】信頼の関門: 未信頼の作業フォルダ・`--add-dir`・持ち主違いの会話で問い（`center:trust_folder` / `center:session_owner`）が出て、やめるで起きず、信頼するで起き次は問わない。
+19. 【B22】peer の turn: 待機中の session に messenger の発言が届くと、claude が自分で turn を始め、画面に from peer の発言と作業中が出る。
+20. 【X1〜X4】codex の session（app-server の login の要る所）: turn の event の並び・許可の往復（permission mode の写しどおりに問いが出るか）・login 切れの形。
+21. AskUserQuestion の複数選択の答えの形が claude に正しく届く。
+22. （決め 3 は未決）remote control の有効化と claude.ai / アプリからの操作。

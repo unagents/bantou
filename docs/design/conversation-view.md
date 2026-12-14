@@ -52,7 +52,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 ### 1.1 残る未確認（実装の中か、切り替えの前の実機で確かめる）
 
 1. claude.ai / アプリから、control `remote_control` で有効にした session を実際に操作できるか（14）。
-2. 信頼の確認（workspace trust）・持ち主の確認など、今 TUI に画面で出て `remote-control.ts`・`setup-screens.ts` が自動で答えている物が、stream の process でどうなるか（出ずに進む / error で止まる / control で来る）。
+2. 【答えた（U2、claude 2.1.346）】【実測】stream の process では、作業フォルダの信頼・`--add-dir` の確認・会話の持ち主の確認の 3 つは出ずに「Yes」相当で進む（信頼していない dir の project の hook も問い無しで動く。持ち主違いの `--resume` も黙って同じ jsonl に追記する。initialize の `pending_user_dialog_requests` は空。`~/.claude.json` に記録も付かない）。center が自動で答えていたのは remote control の有効化の確認だけ（同意が記録済みのため測れず）。→【決定】利用者が判断する今の決めを保つため、center が起動前に関門を作り直す（計画 B21）: 信頼は `.claude.json` の `hasTrustDialogAccepted` を祖先まで見る + center の記録 `<stateDir>/conversation-trust.json`。持ち主は jsonl の session-owner の 1 行だけを見る。問いは permission の形（toolName `center:trust_folder` / `center:session_owner`）、期限なし、center は自分で答えない。
 3. 長時間の process（数日）と subscription の扱い・制限（17 の注記を含む）。
 4. `--include-hook-events` の event の形の細部（作業状態の元に使うかは 3.8 で「使わない」と決めたので、外部記憶の hooks を残す場合だけ要る）。
 5. control の `get_context_usage` を turn 中に呼んだ時の答え（turn の後だけ呼ぶ設計にするので必須ではない）。
@@ -60,7 +60,7 @@ claude -p --input-format stream-json --output-format stream-json --verbose --inc
 7. 【答えた（U1、codex-cli 0.177.4）】codex の構造の有る mode は在る。`codex app-server`（stdio の JSONL の JSON-RPC）で、claude と同じ形（1 session = 1 process、発言・許可・割り込みを構造で）に出来る。`codex exec --json` は 1 起動 1 発言で許可を返せないので一部だけ。`codex mcp-server` はこの版に無い。詳細は 5 節。
 8. login が切れた時、`claude auth login` を短命の pty で済ませた後、生きている stream の process がそのまま通るか（process の起こし直しが要るか）。
 9. 画像以外の添付（PDF 等）を content で渡せるか（今は path を文で渡す形にする）。
-10. 【U0 で足した】待機中（turn の無い）の stream の process に messenger の pull の message が届いた時、claude が自分で turn を始めるか（今の TUI で未読に気づく仕組みは `@unagents/messenger` の中で、repo の外）。始めなければ center が「未読がある」の発言を送る（計画 U3・B19）。
+10. 【答えた（U3）】【実測】messenger の既定（delivery auto）では、client が claude の inbox の socket（`CLAUDE_CODE_MESSAGING_SOCKET`。`-p` でも MCP の子に渡る）に発言を書き、待機中の stream の process は約 0.4 秒で自分で turn を始める（`command_lifecycle` started、user の `isSynthetic`・`origin.kind` peer）。channel だけ（`--dangerously-load-development-channels` 無し）では気づかない → 計画 B19（center が起こす発言）は予備に下げる。【決定】center が始めていない turn（peer）は `user_message`（from peer）と作業中で出す（計画 B22）。
 
 ## 2. 新しい作りの全体
 
@@ -335,14 +335,20 @@ type CenterStatus { protocolFeatures: [String!]! }   # "conversation-v1"
 
 ### 7.2 利用者に決めてもらう点（推奨を先頭に）
 
-1. **codex の session**
-   - 推奨 (b) 当面 端末の画面のまま: 切り替えが遅れない。codex だけ desktop とスマホの幅の取り合いが残る。理由: codex の構造の道が未確認で、claude の切り替えを止めない為。
-   - (a) 一緒に移す: 全部の session が会話の表示になるが、codex の道が無ければ切り替え全体が遅れる。
+1. **codex の session** → 【決定】(a) 一緒に移す（利用者の決定 2・3 から導いた。U1 で app-server の道が在ると分かった）。codex は `codex app-server`（JSON-RPC）で動かす（計画 X1〜X4）。permission mode の写し【code: `codex-conversation-supervisor.ts`】:
+
+   | claude の mode | approvalPolicy | sandbox | 理由 |
+   |---|---|---|---|
+   | default | untrusted | workspace-write | claude の default は編集もコマンドも問うので、問いの多い方に寄せる |
+   | acceptEdits | on-request | workspace-write | 編集は問わない |
+   | plan | on-request | read-only | |
+   | bypassPermissions | never | danger-full-access | |
+   | 他 | — | — | unsupported |
 2. **会話の本文を center に残すか** → **memory の中だけの buffer。file に書かない、で決まり**（S5、利用者の決定。S4 で書いた「(a) session の dir に file で保存、で確定」は master-cap の早合点で誤り。取り消す）
    - 形は 3.4.5。center の再起動・app の更新で消え、その後の会話だけが画面に出る（今の端末の出力の持ち方と同じ）。読み込みの形（最新から逆順・scroll で巻き戻すと buffer の古い分を順に取り足す）は利用者の草案のまま 3.4 で進める。
    - 今の決めとの関係: `packages/center/src/agents/claude/transcript.ts` の頭と `docs/design/external-memory.md` の「会話の本文は保存・配布・log に出さない」のうち、**disk に保存しない・log に出さないはそのまま守る**。変わるのは「画面（bantou の client）へ配る」事と「center の memory に持つ」事だけ。実装の単位 B5 の commit で、transcript.ts の注記に「stream の session では `conversation/event-log.ts`（memory だけ）と `conversation-hub.ts` が本文を画面へ配る。disk・log には出さない」を足し、external-memory.md に同じ趣旨の 1 行を足す。
    - 外部記憶への渡しは、event を file に持たないので、今回の範囲では今のまま hooks（計画 B16）。
-3. **remote control（claude.ai / アプリからの操作）**
+3. **remote control（claude.ai / アプリからの操作）**（未決のまま。切り替えの前に実機で確かめる項目に残す）
    - 推奨 (a) 切り替えの前に実機で確かめ、動けば session の画面に「claude.ai で開く」の切り替えを置く（既定は今と同じに合わせる）。
    - (b) やめる: claude.ai / アプリから bantou の session は操作できなくなる（bantou の web が代わり）。
 4. **Agent SDK の注記（claude.ai の login の扱い）**: 推奨 = 今と同じく利用者自身の login の claude を利用者自身の道具が動かす形を続ける（新しい作りでもこの点は変わらない）。気になる場合は API key の利用に限る案も在る（利用料の形が変わる）。
