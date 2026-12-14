@@ -414,14 +414,14 @@ export function createSessionManager(opts: {
   /** 会話の stop の世代（stopConversation で進む。起動の組み立ての await の後に替わっていたら起こさない） */
   const convStopSeq = new Map<string, number>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
-  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false): Promise<void> => {
+  const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false, preSpec?: Awaited<ReturnType<NonNullable<typeof opts.supervisor.conversationLaunch>>>): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
     const stopSeq = convStopSeq.get(rec.name) ?? 0;
     const backToSleepOnFail = plainWakes.delete(rec.name);
     convError.delete(rec.name);
     // 今の TUI の起動と同じ中身（実行 file・model・MCP・--settings・指示・plugin・env・名前つきの agent）を supervisor から引く（B11b）
-    const spec = supervisor.conversationLaunch ? await supervisor.conversationLaunch(rec.name) : undefined;
+    const spec = preSpec ?? (supervisor.conversationLaunch ? await supervisor.conversationLaunch(rec.name) : undefined);
     // 組み立ての await の間に stop・remove・sleep が来た（世代が替わった）なら起こさない（端末の道の stopSeq と同じ考え）
     if ((convStopSeq.get(rec.name) ?? 0) !== stopSeq) {
       log(`会話の起動中止（組み立ての間に停止要求あり）: ${rec.name}`);
@@ -656,7 +656,6 @@ export function createSessionManager(opts: {
                 return { ...t.status(name), state: "error", lastError: `会話の起動を組めない: ${sp.error}` };
               }
               specCache = sp;
-              tui.conversationRevoke?.(name);
             }
             r0.conversation = true;
             migrated = true;
@@ -707,7 +706,7 @@ export function createSessionManager(opts: {
           if (resumeId && agentOf(rec.agent) !== "codex" && hubIsEmpty(conv.hub, name)) {
             try {
               const d = await dirsOf();
-              const file = findClaudeTranscript(d.home, d.cwd, resumeId);
+              const file = await findClaudeTranscript(d.home, d.cwd, resumeId);
               const text = file ? await readTranscriptTailAsync(file) : undefined;
               const outs = text ? await claudeTranscriptOutputsAsync(text, resumeId) : [];
               const n = outs.length ? importHistoryIfEmpty(conv.hub, name, outs) : 0;
@@ -725,7 +724,7 @@ export function createSessionManager(opts: {
             conv.hub.push(name, { type: "event", event: { kind: "divider", reason: wasSleeping ? "wake" : "resession", at: Date.now(), sessionId: resumeId ?? "" } } as NormalizedOutput);
           }
           if (migrated && o.resume === true && !resumeId) log(`引き継ぐ会話の id が無い。新しい会話で起こす: ${name}`);
-          await startConversation(rec, resumeId, o.prompt, migrated);
+          await startConversation(rec, resumeId, o.prompt, migrated, specCache);
           let failed = convFailure(name);
           if (migrated && resumeId && failed !== undefined && /^起動失敗: initialize/.test(failed)) {
             // E1: 引き継げなかった（resume が失敗）。新しい会話で起こし直す

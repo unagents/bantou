@@ -46,15 +46,15 @@ test("上限で古い側が切れ、新しい側が残り、印（droppedBefore�
   assert.ok(p.events[0].seq > 1);
 });
 
-test("jsonl の場所を CLAUDE_CONFIG_DIR / HOME の下から見つけ、読むだけ（file は変わらない）", () => {
+test("jsonl の場所を CLAUDE_CONFIG_DIR / HOME の下から見つけ、読むだけ（file は変わらない）", async () => {
   const dir = mkdtempSync(join(tmpdir(), "e1b-"));
   const proj = join(dir, "projects", "-work-x");
   mkdirSync(proj, { recursive: true });
   const f = join(proj, "abc.jsonl");
   writeFileSync(f, jsonl);
-  assert.equal(findClaudeTranscript(dir, "/work/x", "abc"), f);
-  assert.equal(findClaudeTranscript(dir, "/elsewhere", "abc"), undefined, "E1f: 他の cwd の dir は探さない");
-  assert.equal(findClaudeTranscript(dir, "/work/x", "zzz"), undefined);
+  assert.equal(await findClaudeTranscript(dir, "/work/x", "abc"), f);
+  assert.equal(await findClaudeTranscript(dir, "/elsewhere", "abc"), f, "E1g: id が在れば cwd の dir に無くても projects の下を id で探す");
+  assert.equal(await findClaudeTranscript(dir, "/work/x", "zzz"), undefined);
   assert.equal(readTranscriptTail(f), jsonl);
   assert.equal(readFileSync(f, "utf8"), jsonl);
   assert.equal(readTranscriptTail(f, 40)?.split("\n").every((l) => l === "" || l.startsWith("{")), true);

@@ -172,3 +172,28 @@ test("E1d MED-2: id の無い claude は cwd の最新の jsonl の id で戻り
   await until(() => r.saved("i1")?.conversationId === "newer");
   assert.equal(dividers(r, "i1"), 1);
 });
+
+test("E1g: id が在り cwd の dir に無い（cwd が替わった）session の jsonl は projects の下を id で探して取り込む", async () => {
+  const cfg = join(ROOT, "cfgg");
+  const r = await rig([{ name: "g1", conversationId: "moved1" }], { env: { CLAUDE_CONFIG_DIR: cfg } });
+  mkdirSync(join(cfg, "projects", "-some-old-cwd"), { recursive: true });
+  writeFileSync(join(cfg, "projects", "-some-old-cwd", "moved1.jsonl"), JSON.stringify({ type: "user", sessionId: "moved1", message: { role: "user", content: "OLD-CWD-TEXT" } }) + "\n");
+  await r.mgr.restore();
+  await until(() => r.sup("g1")?.state === "ready").catch((e) => { console.log(r.logs.join("\n")); throw e; });
+  assert.ok(r.texts("g1").includes("OLD-CWD-TEXT"));
+});
+
+test("E1g: 移りながら resume する時、conversationLaunch は 1 回だけ（取り込みと起動で spec を使い回す）", async () => {
+  const cfg = join(ROOT, "cfgh");
+  const r = await rig([{ name: "g2", conversationId: "same1" }], { env: { CLAUDE_CONFIG_DIR: cfg } });
+  const launched: string[] = [];
+  (r.tui.sup as unknown as Record<string, unknown>).conversationLaunch = async (name: string) => {
+    launched.push(name);
+    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: cfg };
+    delete env.CLAUDECODE;
+    return { ok: true, command: process.execPath, args: [FAKE_CLAUDE], env, cwd: join(r.dir, "ws", name) };
+  };
+  await r.mgr.restore();
+  await until(() => r.sup("g2")?.state === "ready").catch((e) => { console.log(r.logs.join("\n")); throw e; });
+  assert.deepEqual(launched, ["g2"]);
+});

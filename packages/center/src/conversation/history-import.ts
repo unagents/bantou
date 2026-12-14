@@ -7,7 +7,7 @@
  * - 出すのは新しい側から hub の上限まで（event-log が古い側を捨て、droppedBefore が付く）。transcript は読むだけ。
  */
 import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
-import { open, stat } from "node:fs/promises";
+import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ConversationHub } from "./conversation-hub.js";
 import { createCodexNormalizer } from "./codex-normalize.js";
@@ -24,12 +24,32 @@ export function hubIsEmpty(hub: ConversationHub, session: string): boolean {
   return hub.page(session, { latest: true }, 1).headSeq === 0;
 }
 
-/** claude の jsonl の場所。その session の cwd の project dir だけを見る（projects の全 dir は走らない）。 */
-export function findClaudeTranscript(configDir: string, cwd: string, id: string): string | undefined {
+/**
+ * claude の jsonl の場所。id が在れば、cwd の project dir を先に見て、無ければ projects の下の各 dir を `<id>.jsonl` で探す（非同期）。
+ * （path の変更などで cwd が替わった session の履歴も出す。id が無い時の探し = latestClaudeSessionId は cwd の dir だけ）
+ */
+export async function findClaudeTranscript(configDir: string, cwd: string, id: string): Promise<string | undefined> {
   if (!configDir || !id || /[\\/]/.test(id)) return undefined;
-  for (const r of [join(configDir, "projects"), join(configDir, ".claude", "projects")]) {
+  const roots = [join(configDir, "projects"), join(configDir, ".claude", "projects")];
+  for (const r of roots) {
     const direct = join(r, cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${id}.jsonl`);
     if (existsSync(direct)) return direct;
+  }
+  for (const r of roots) {
+    let dirs: string[];
+    try {
+      dirs = await readdir(r);
+    } catch {
+      continue;
+    }
+    for (const d of dirs) {
+      const f = join(r, d, `${id}.jsonl`);
+      try {
+        if ((await stat(f)).isFile()) return f;
+      } catch {
+        // 無ければ次
+      }
+    }
   }
   return undefined;
 }
