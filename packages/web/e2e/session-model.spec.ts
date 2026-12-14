@@ -67,7 +67,7 @@ test.describe("phone: the session's model", () => {
     await d.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await d.getByTestId("settings-model-save").click();
     await expect(d.getByTestId("settings-model-done")).toContainText("claude-opus-4");
-    expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables)).toEqual([{ name: "alpha", model: "claude-opus-4", restart: true }]);
+    expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables)).toEqual([{ name: "alpha", model: "claude-opus-4", restart: true, interrupt: false }]);
     await expect(d.getByTestId("settings-model-current")).toContainText("claude-opus-4");
     await d.getByTestId("settings-model-default").click();
     await expect(d.getByTestId("settings-model-current")).toContainText("既定");
@@ -75,6 +75,20 @@ test.describe("phone: the session's model", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
+  });
+
+  test("R20 M-b: back to the default right after a model, the old model's name does not stay", async ({ page, stack }) => {
+    set(stack, [{ name: "alpha", state: "connected" }]);
+    await page.goto("/s/alpha");
+    await page.getByTestId("session-settings-open").first().click();
+    const d = page.getByRole("dialog").last();
+    await d.getByTestId("settings-model-input").fill("claude-sonnet-4");
+    await d.getByTestId("settings-model-save").click();
+    await expect(d.getByTestId("settings-model-current")).toContainText("claude-sonnet-4");
+    await d.getByTestId("settings-model-default").click();
+    await expect(d.getByTestId("settings-model-done")).toBeVisible();
+    await expect(d.getByTestId("settings-model-current")).toHaveText(/今: 既定/);
+    await expect(d.getByTestId("settings-model-current")).not.toContainText("claude-sonnet-4");
   });
 
   test("the header's mark follows a saved model", async ({ page, stack }) => {
@@ -85,7 +99,7 @@ test.describe("phone: the session's model", () => {
     await d.getByTestId("settings-model-input").fill("claude-sonnet-4");
     await d.getByTestId("settings-model-save").click();
     await expect(d.getByTestId("settings-model-done")).toContainText("次の起動から");
-    expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables)).toEqual([{ name: "alpha", model: "claude-sonnet-4", restart: false }]);
+    expect(stack.mutations.filter((x) => x.name === "setSessionModel").map((x) => x.variables)).toEqual([{ name: "alpha", model: "claude-sonnet-4", restart: false, interrupt: false }]);
     await page.keyboard.press("Escape");
     await expect(mark(page).getByTestId("session-model-name")).toHaveText("claude-sonnet-4");
   });

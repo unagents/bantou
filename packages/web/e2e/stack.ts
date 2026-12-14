@@ -157,7 +157,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       patch(String(v.name), { model, effectiveModel: model });
       const asked = v.restart === true;
       const reason = asked ? ((center.tools.get("set_model_restart_refusal") as unknown as string | undefined) ?? null) : null;
-      return json({ setSessionModel: { name: String(v.name), model, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } }), true;
+      return json({ setSessionModel: { name: String(v.name), model, effectiveModel: model, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } }), true;
     }
     if (/startSessionLogin\(/.test(q)) return json({ startSessionLogin: { name: String(v.name), loginUrl: "https://login.example.test/oauth?code=e2e" } }), true;
     if (/submitSessionLoginCode\(/.test(q)) {

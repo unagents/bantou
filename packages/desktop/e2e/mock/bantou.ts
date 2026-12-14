@@ -195,7 +195,7 @@ export class MockBantou {
   /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
   createRequests: { agent: unknown; documentHasAgent: boolean }[] = [];
   /** W33: what each `setSessionModel` carried. */
-  setModelRequests: { name: unknown; model: unknown; restart: unknown }[] = [];
+  setModelRequests: { name: unknown; model: unknown; restart: unknown; interrupt?: unknown }[] = [];
   /** W33: when set, `setSessionModel` fails with this message (the center's refusal). */
   setModelError: string | null = null;
   /** W38: when set, `setSessionModel` with restart saves but does not re-launch, answering this reason (the center's safety check). */
@@ -689,7 +689,7 @@ export class MockBantou {
         return { submitSessionLoginCode: JSON.parse(r.content[0].text) };
       }
       case "SetSessionModel": {
-        this.setModelRequests.push({ name: v.name, model: v.model, restart: v.restart });
+        this.setModelRequests.push({ name: v.name, model: v.model, restart: v.restart, interrupt: v.interrupt });
         if (this.setModelError) throw new MockGqlError(this.setModelError, "BAD_USER_INPUT");
         const e = this.centerSessions.find((x) => x.name === name);
         if (!e) throw new MockGqlError(`no such session: ${name}`, "BAD_USER_INPUT");
@@ -703,7 +703,10 @@ export class MockBantou {
         const asked = v.restart === true;
         const refused = !asked ? null : !running ? "止まっている（次の起動から反映）" : this.setModelRestartRefusal;
         this.centerSessionsChanged("changed", name);
-        return { setSessionModel: { name, model: e.model, modelRestarted: asked ? refused === null : null, modelRestartReason: refused } };
+        // R20: a working session is re-launched only with interrupt: true (the user confirmed)
+        const reason = refused ?? (asked && e.activity === "working" && v.interrupt !== true ? "作業中。中断して反映するには確認が要る" : null);
+        const effectiveModel = m ?? ((e.agent ?? "claude") === "claude" ? this.centerCommonModel : null);
+        return { setSessionModel: { name, model: e.model, effectiveModel, modelRestarted: asked ? reason === null : null, modelRestartReason: reason } };
       }
       case "RestartSession": {
         await this.centerTool("rc_stop", { project: name });

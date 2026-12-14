@@ -7,7 +7,7 @@ import { boardSeed } from "./seed";
 type Mock = {
   centerSessions: Record<string, unknown>[];
   centerSessionsChanged: (reason?: string | null, name?: string | null) => void;
-  setModelRequests: { name: unknown; model: unknown; restart: unknown }[];
+  setModelRequests: { name: unknown; model: unknown; restart: unknown; interrupt?: unknown }[];
   setModelError: string | null;
   setModelRestartRefusal: string | null;
   centerCommonModel: string | null;
@@ -37,6 +37,38 @@ const openSettings = async (page: Page, name: string) => {
 test.describe("session model (W33)", () => {
   test.use({ seed: boardSeed });
 
+  test("R20 M-b: back to the default right after a model, the old model's name does not stay", async ({ page }) => {
+    await page.goto("/");
+    await withMock(page, (m) => {
+      m.centerCommonModel = "center-common";
+    });
+    await putSession(page, { name: "mb", model: null });
+    await pickSession(page, "mb");
+    const dlg = await openSettings(page, "mb");
+    await dlg.getByTestId("settings-model-input").fill("sonnet");
+    await dlg.getByTestId("settings-model-save").click();
+    await expect(dlg.getByTestId("settings-model-current")).toContainText("sonnet");
+    await dlg.getByTestId("settings-model-default").click();
+    await expect(dlg.getByTestId("settings-model-done")).toBeVisible();
+    await expect(dlg.getByTestId("settings-model-current")).toContainText("既定（center-common）");
+    await expect(dlg.getByTestId("settings-model-current")).not.toContainText("sonnet");
+  });
+
+  test("R20 L-a: the center's refusal for a model is about the next launch, not a resession", async ({ page }) => {
+    await page.goto("/");
+    await withMock(page, (m) => {
+      m.setModelRestartRefusal = "未完了の remote の指示が 1 件あるの間は起こし直さない。次の起動から反映する";
+    });
+    await putSession(page, { name: "la", model: null });
+    await pickSession(page, "la");
+    const dlg = await openSettings(page, "la");
+    await dlg.getByTestId("settings-model-input").fill("opus");
+    await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
+    await dlg.getByTestId("settings-model-save").click();
+    await expect(dlg.getByTestId("settings-model-done")).toContainText("次の起動から反映する");
+    await expect(dlg.getByTestId("settings-model-done")).not.toContainText("リセッション");
+  });
+
   test("the header shows the agent and the model (the default too); saving a model sends name/model/restart and the header follows", async ({ page }) => {
     await page.goto("/");
     await putSession(page, { name: "m1", model: null });
@@ -50,14 +82,14 @@ test.describe("session model (W33)", () => {
     await dlg.getByTestId("settings-model-when").getByText("今すぐ起こし直して反映する").click();
     await dlg.getByTestId("settings-model-save").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("起こし直した");
-    expect(await withMock(page, (m) => m.setModelRequests)).toEqual([{ name: "m1", model: "sonnet", restart: true }]);
+    expect(await withMock(page, (m) => m.setModelRequests)).toEqual([{ name: "m1", model: "sonnet", restart: true, interrupt: false }]);
     await expect(mark.getByTestId("session-model-name")).toHaveText("sonnet");
 
     // back to the default: model null (next launch)
     await dlg.getByTestId("settings-model-when").getByText("次の起動から反映する").click();
     await dlg.getByTestId("settings-model-default").click();
     await expect(dlg.getByTestId("settings-model-done")).toContainText("次の起動から");
-    expect((await withMock(page, (m) => m.setModelRequests))[1]).toEqual({ name: "m1", model: null, restart: false });
+    expect((await withMock(page, (m) => m.setModelRequests))[1]).toEqual({ name: "m1", model: null, restart: false, interrupt: false });
     await expect(mark.getByTestId("session-model-name")).toHaveText("既定");
   });
 
@@ -73,7 +105,7 @@ test.describe("session model (W33)", () => {
     expect(await withMock(page, (m) => m.setModelRequests)).toEqual([]);
     await dlg.getByTestId("settings-model-confirm-ok").click();
     await expect(dlg.getByTestId("settings-model-done")).toBeVisible();
-    expect(await withMock(page, (m) => m.setModelRequests)).toEqual([{ name: "busy", model: "opus", restart: true }]);
+    expect(await withMock(page, (m) => m.setModelRequests)).toEqual([{ name: "busy", model: "opus", restart: true, interrupt: true }]);
     await page.keyboard.press("Escape");
     await expect(dlg).toBeHidden();
 
