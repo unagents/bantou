@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import type { RequestSeed, SessionChangesReply } from "./mock/bantou";
@@ -32,6 +32,22 @@ const session = "agent-messenger";
 const items = (page: Page) => page.getByTestId("changes-item");
 const detail = (page: Page) => page.getByTestId("request-detail");
 const open = (page: Page, index = 0) => items(page).nth(index).getByTestId("changes-item-open").click();
+
+/** Waits until the element's scale-in is over: its transform is the identity and its box stays the same for 2 frames. */
+const settled = (el: Locator) =>
+  expect
+    .poll(() =>
+      el.evaluate(
+        (node) =>
+          new Promise<boolean>((done) => {
+            const box = () => JSON.stringify(node.getBoundingClientRect());
+            const still = () => getComputedStyle(node).transform === "none" || new DOMMatrix(getComputedStyle(node).transform).isIdentity;
+            const a = box();
+            requestAnimationFrame(() => requestAnimationFrame(() => done(still() && box() === a)));
+          }),
+      ),
+    )
+    .toBe(true);
 
 async function shot(page: Page, name: string) {
   // wait out the modal's fade so the picture shows it settled
@@ -253,6 +269,8 @@ test.describe("a long title", () => {
     const dialog = page.getByRole("dialog");
     const title = dialog.getByRole("heading").first();
     await expect(title).toBeVisible();
+    // the modal scales in (200 ms): measure once it has settled (no transform, the same box for 2 frames)
+    await settled(dialog);
     const t = (await title.boundingBox())!;
     const d = (await dialog.boundingBox())!;
     // the title starts inside the dialog by the header's own padding (16 px), not at its edge
