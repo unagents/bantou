@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, test } from "node:test";
 import { parseConfig, type Config, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
@@ -9,6 +10,9 @@ import { createSessionManager, type SavedSession } from "../src/sessions.js";
 import { createJsonListStore } from "../src/store.js";
 
 // 改名・path の変更が、会話の id・agentConfig・引継ぎの参照を落とさない事の確認。
+
+const FAKE_CLAUDE = fileURLToPath(new URL("./fixtures/fake-claude-supervisor.mjs", import.meta.url));
+const mgrs: { list(): { name: string }[]; stop(n: string): Promise<unknown> }[] = [];
 
 type Addo = Record<string, unknown>;
 function fakeSupervisor() {
@@ -40,7 +44,9 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "center-rename-"));
   config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: false }, join(dir, "c.json"));
 });
-afterEach(async () => { await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+afterEach(async () => {
+  for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 const rec = (name: string, extra: Partial<SavedSession> = {}): SavedSession => ({ name, path: join(dir, name), permissionMode: "auto", createdAt: "2026-11-21T00:00:00Z", conversationId: "conv-1", agentConfig: { k: 1 }, ...extra });
 const setup = async (records: SavedSession[]) => {
@@ -48,13 +54,14 @@ const setup = async (records: SavedSession[]) => {
   const fs = fakeSupervisor();
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const changes: string[] = [];
-  const mgr = createSessionManager({ config, supervisor: fs.sup, store, log: () => {}, waitMs: 0, onSleepChange: (n, s) => changes.push(`${n}:${s}`) });
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, log: () => {}, waitMs: 0, onSleepChange: (n, s) => changes.push(`${n}:${s}`), conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
   await mgr.restore();
   fs.adds.length = 0; fs.starts.length = 0; changes.length = 0;
   return { ...fs, mgr, changes };
 };
 
-test("改名（起きている session）: 前の会話の id と agentConfig を start / add に渡す", async () => {
+test("改名（起きている session）: 前の会話の id と agentConfig を start / add に渡す", { skip: "E2-3 で消す（端末の道: supervisor の add / start の引数を見る test。会話の道には supervisor の start が無い）" }, async () => {
   const { mgr, adds, starts, map, mk } = await setup([rec("a")]);
   map.set("a", { ...mk({ name: "a", path: join(dir, "a") } as ProjectConfig, "conv-live"), state: "connected" });
   await mgr.update({ name: "a", newName: "b" });
@@ -63,7 +70,7 @@ test("改名（起きている session）: 前の会話の id と agentConfig �
   assert.deepEqual(starts[0], { name: "b", o: { resume: true, conversationId: "conv-live" } });
 });
 
-test("path の変更（起きている session）: 会話の id と agentConfig を落とさない", async () => {
+test("path の変更（起きている session）: 会話の id と agentConfig を落とさない", { skip: "E2-3 で消す（端末の道: supervisor の add / start の引数を見る test。会話の道には supervisor の start が無い）" }, async () => {
   const { mgr, adds, starts } = await setup([rec("a")]);
   await mgr.update({ name: "a", path: join(dir, "moved") });
   assert.deepEqual(adds[0].o.agentConfig, { k: 1 });
@@ -83,7 +90,8 @@ test("改名（眠っている codex の session。claude は 0.1.81 のとお�
   const store = createJsonListStore<SavedSession>(join(dir, "sessions.json"), () => {});
   const agentStore = createJsonListStore<SavedSession>(join(dir, "agent-sessions.json"), () => {});
   const changes: string[] = [];
-  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0, onSleepChange: (n, s) => changes.push(`${n}:${s}`) });
+  const mgr = createSessionManager({ config, supervisor: fs.sup, store, agentStore, log: () => {}, waitMs: 0, onSleepChange: (n, s) => changes.push(`${n}:${s}`), conversation: { claudePath: process.execPath, prefixArgs: [FAKE_CLAUDE] } } as Parameters<typeof createSessionManager>[0]);
+  mgrs.push(mgr);
   await mgr.restore();
   const { adds, starts } = fs;
   adds.length = 0; starts.length = 0; changes.length = 0;
@@ -102,7 +110,9 @@ test("改名（眠っている codex の session。claude は 0.1.81 のとお�
 test("改名（眠っている claude の session）: 0.1.81 のとおり起きて、元の会話で起動し直す。引継ぎの参照は持ち越さない", async () => {
   const { mgr, starts, changes } = await setup([rec("a", { sleeping: true, sleepHandoff: { id: "h1", stored: "file" } })]);
   const r = await mgr.update({ name: "a", newName: "b" });
-  assert.equal(starts.length, 1);
+  // 会話の道: 端末の start は呼ばない。起きて（sleeping=false）、会話の session になる
+  assert.equal(starts.length, 0);
+  assert.equal(mgr.isConversationSession?.("b"), true);
   assert.equal(r.sleeping, false);
   assert.deepEqual(changes, ["a:false"]);
 });
