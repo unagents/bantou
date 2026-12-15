@@ -51,7 +51,7 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       expect(await noSideScroll(page)).toBe(true);
     });
 
-    test("empty and unfocused: one row, clip left and send right; focus: 2+ rows with both in the lower row; blur when empty: back to one row", async ({ page, stack }) => {
+    test("empty and unfocused: one row, clip left and send right; focus: one text row with both in the lower row; blur when empty: back to one row", async ({ page, stack }) => {
       const { conv, input, field, clip, send } = await open(page, stack);
       await expect(send).toBeDisabled();
       const f0 = await box(field);
@@ -65,7 +65,8 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       const i1 = await box(input);
       const c1 = await box(clip);
       const s1 = await box(send);
-      expect(i1.height).toBeGreaterThanOrEqual(2 * 24);
+      expect(i1.height).toBeGreaterThanOrEqual(44);
+      expect(i1.height).toBeLessThan(60);
       expect(c1.y).toBeGreaterThanOrEqual(i1.y + i1.height - 1);
       expect(Math.abs(c1.y - s1.y)).toBeLessThan(2);
       expect(c1.x).toBeLessThan(s1.x);

@@ -350,7 +350,7 @@ function twoRowFits(r: HTMLElement): boolean {
   const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
   const room = frame.clientHeight - used - MIN_VIEW;
   const hasTop = attachments.value.length > 0 || failedReasons.value.length > 0;
-  const need = 32 + 10 + 44 + 72 + (hasTop ? 48 + 24 : 0) + (notice.value ? 20 : 0) + 8;
+  const need = 32 + 10 + 44 + 48 + (hasTop ? 48 + 24 : 0) + (notice.value ? 20 : 0) + 8;
   return room >= need;
 }
 function fit() {
@@ -388,7 +388,7 @@ function fit() {
   ta.style.overflowY = "hidden";
   const want = ta.scrollHeight;
   const one = lh + pad;
-  const min = expanded.value ? Math.max(one, 72) : one;
+  const min = expanded.value ? Math.max(one, 48) : one;
   let cap = 10 * lh + pad;
   const frame = r.parentElement;
   if (frame && frame.clientHeight > 0) {
