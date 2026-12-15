@@ -7,6 +7,7 @@ import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
 import { claudeStreamOptsFromArgs } from "./agents/claude/launch.js";
+import { closeOpenTurn } from "./conversation/interrupted-turn.js";
 import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
@@ -752,7 +753,8 @@ export function createSessionManager(opts: {
           }
           // E1b: 会話の道で resume する時、hub に前の会話が無ければ transcript（claude の jsonl）から取り込む（codex は supervisor が thread/resume の turns から）
           // MED-3: 読みも解釈も非同期（chunk・一定の行ごとに loop へ譲る）。上限 16 MiB は保つ。探しは cwd の project dir だけ
-          if (resumeId && agentOf(rec.agent) !== "codex" && hubIsEmpty(conv.hub, name)) {
+          const hubWasEmpty = hubIsEmpty(conv.hub, name);
+          if (resumeId && agentOf(rec.agent) !== "codex" && hubWasEmpty) {
             try {
               const d = await dirsOf();
               const file = await findClaudeTranscript(d.home, d.cwd, resumeId);
@@ -765,6 +767,8 @@ export function createSessionManager(opts: {
             }
           }
           if (cancelled()) return abortStart("会話の取り込み");
+          // E3-A: 起き直し（restore・更新・起床）で、最後の turn が turn_end なしで切れていれば interrupted を 1 回足す。取り込んだだけの会話は切れた形が確かな時だけ
+          if (resumeId && !migrated && agentOf(rec.agent) !== "codex") closeOpenTurn(conv.hub, name, { sessionId: resumeId, imported: hubWasEmpty });
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
           if (migrated) {

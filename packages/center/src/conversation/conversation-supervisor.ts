@@ -15,6 +15,7 @@ import type { AskBroker } from "./ask-broker.js";
 import type { ClaudeCapabilities } from "./capabilities.js";
 import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamDriverOptions, type ClaudeStreamExit } from "./claude-stream-driver.js";
 import type { ConversationHub } from "./conversation-hub.js";
+import { closeOpenTurn } from "./interrupted-turn.js";
 import type { BufferBudget } from "./buffer-budget.js";
 import { createNormalizer, type Normalizer, type NormalizedOutput } from "./normalize.js";
 import type { ProcessGuard, GuardClaim } from "./process-guard.js";
@@ -254,6 +255,8 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     }
     restarts++;
     setState("starting");
+    // E3-A: 途中で切れた turn に interrupted を 1 回足す（起き直した process はその turn を知らない）
+    closeOpenTurn(o.hub, o.session, { sessionId: sessionId ?? "", now });
     // 起こし直し: buffer は残し divider(restart) を入れる（hub 経由で購読者にも届ける）
     pushEvent({ kind: "divider", reason: "restart" });
     o.budget.setState(o.session, "running");

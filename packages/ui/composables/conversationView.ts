@@ -462,7 +462,7 @@ export function oneLineOf(e: ConversationEvent): string {
     case "status":
       return `status: ${e.state}`;
     case "turn_end":
-      return `turn end: ${e.result}`;
+      return `turn end: ${e.result}${e.reason === "restart" ? "（再起動で中断した）" : ""}`;
     case "context":
       return `context: ${Math.round(e.percentage)}%`;
     case "divider":
