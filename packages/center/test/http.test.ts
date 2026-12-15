@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { request } from "node:http";
 import { test } from "node:test";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -806,4 +806,33 @@ test("close: 読みっぱなしの /events の購読が開いたままでも、�
   const t = Date.now();
   await h.close();
   assert.ok(Date.now() - t < 2000, `close に ${Date.now() - t}ms`);
+});
+
+test("添付の読み出し: 認証・session 確認・型・nosniff。外の file・symlink・偽の画像・拡張子違いは 404", async () => {
+  const t = await bootAttach();
+  try {
+    const saved = (await (await t.post("s1", PNG, "image/png")).json()) as { path: string };
+    const file = saved.path.split("/").pop()!;
+    const url = `${t.base}/sessions/s1/attachments/${file}`;
+    assert.equal((await fetch(url)).status, 401); // 認証なし
+    const ok = await fetch(url, { headers: AUTH });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get("content-type"), "image/png");
+    assert.equal(ok.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(Buffer.from(await ok.arrayBuffer()), PNG);
+    assert.equal((await fetch(`${t.base}/sessions/nope/attachments/${file}`, { headers: AUTH })).status, 404);
+    assert.equal((await fetch(`${t.base}/sessions/s1/attachments/nothere.png`, { headers: AUTH })).status, 404);
+    assert.equal((await fetch(`${t.base}/sessions/s1/attachments/..%2Fx.png`, { headers: AUTH })).status, 404);
+    assert.equal((await fetch(`${t.base}/sessions/s1/attachments/%2e%2e%2f%2e%2e%2fs1%2fattachments%2F${file}`, { headers: AUTH })).status, 404);
+    assert.equal((await fetch(url, { method: "POST", headers: { ...AUTH, "content-type": "image/png" }, body: PNG })).status, 405); // 読み出しの口に POST は不可
+    assert.equal((await fetch(url, { method: "DELETE", headers: AUTH })).status, 405);
+    const dir = join(t.ws, "s1", "attachments");
+    await writeFile(join(dir, "fake.png"), "not an image");
+    await writeFile(join(dir, "note.txt"), "x");
+    await writeFile(join(t.ws, "secret.png"), PNG);
+    await symlink(join(t.ws, "secret.png"), join(dir, "link.png"));
+    for (const f of ["fake.png", "note.txt", "link.png"]) assert.equal((await fetch(`${t.base}/sessions/s1/attachments/${f}`, { headers: AUTH })).status, 404, f);
+  } finally {
+    await t.done();
+  }
 });

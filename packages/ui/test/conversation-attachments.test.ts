@@ -45,3 +45,17 @@ describe("composer attachments (UI9)", () => {
     assert.deepEqual(addAttached([], undefined), []);
   });
 });
+
+import { attachmentImageUrl } from "../composables/conversationAttachments";
+describe("attachmentImageUrl (message images)", () => {
+  test("web: a saved image id maps to the session's attachments route", () => {
+    assert.equal(attachmentImageUrl("talk", { id: "20261215-010101-01.png", mimeType: "image/png" }, true), "/api/sessions/talk/attachments/20261215-010101-01.png");
+  });
+  test("desktop, non-image, odd names and odd sessions give null (the file name mark is shown)", () => {
+    assert.equal(attachmentImageUrl("talk", { id: "a.png" }, false), null);
+    assert.equal(attachmentImageUrl("talk", { id: "doc.pdf", mimeType: "application/pdf" }, true), null);
+    assert.equal(attachmentImageUrl("talk", { id: "../x.png" }, true), null);
+    assert.equal(attachmentImageUrl("talk", { id: "a/b.png" }, true), null);
+    assert.equal(attachmentImageUrl("a/b", { id: "a.png" }, true), null);
+  });
+});
