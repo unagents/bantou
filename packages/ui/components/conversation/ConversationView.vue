@@ -6,11 +6,13 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { createRowResize } from "../../composables/conversationRowResize";
+import { groupToolRuns } from "../../composables/toolRun";
 import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
+import ToolRun from "./ToolRun.vue";
 import AskCard from "./AskCard.vue";
 
 const props = defineProps<{ session: string }>();
@@ -83,13 +85,14 @@ function pinBottom() {
 function rowSeq(r: ConversationRow): number | undefined {
   if (r.type === "event") return r.event.seq;
   if (r.type === "tool" || r.type === "subagent") return r.call.seq;
+  if (r.type === "toolrun") return r.items[0]?.call.seq;
   if (r.type === "ask") return r.ask.seq || undefined;
   return undefined;
 }
 
 function pull() {
   const s = store.get(props.session);
-  const next = s ? rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks) : [];
+  const next = s ? groupToolRuns(rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks)) : [];
   void relayout(() => {
     seqOfKey = new Map(next.flatMap((r) => {
       const seq = rowSeq(r);
@@ -219,7 +222,7 @@ onBeforeUnmount(() => {
   <div class="relative h-full min-h-0" data-testid="conversation-view">
     <div
       ref="scroller"
-      class="h-full overflow-y-auto px-4"
+      class="h-full overflow-y-auto overscroll-none px-4"
       style="overflow-anchor: none"
       data-testid="conversation-scroller"
       @scroll.passive="onScroll"
@@ -249,6 +252,7 @@ onBeforeUnmount(() => {
           <template v-else-if="row.type === 'partial'">
             <MessageAssistant :text="row.partial.text" streaming />
           </template>
+          <ToolRun v-else-if="row.type === 'toolrun'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <ToolCall
             v-else-if="row.type === 'tool'"
             :call="row.call"

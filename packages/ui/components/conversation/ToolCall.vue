@@ -3,26 +3,27 @@
 // 開くと入力（整形した JSON）と結果（先頭 N 行。「続きを開く」で全部）。省いた出力は「省略（元の大きさ）」の印。
 // 開閉の状態は親（ConversationView の ExpandState）が session ごとに持つ。開閉の度に親が行の高さを測り直す。
 import type { ToolCallEvent, ToolResultEvent } from "../../composables/conversationView";
-import { formatInput, headLines, resultTextOf, toolLineOf, toolStateOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
+import { toolShortLineOf } from "../../composables/toolRun";
+import { formatInput, headLines, resultTextOf, toolStateOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
 
 const props = defineProps<{ call: ToolCallEvent; result?: ToolResultEvent; open: boolean; full?: boolean }>();
 const emit = defineEmits<{ (e: "toggle"): void; (e: "toggleFull"): void }>();
 
 const state = computed(() => toolStateOf(props.result));
-const line = computed(() => toolLineOf(props.call));
+const line = computed(() => toolShortLineOf(props.call));
 const callMark = computed(() => truncationMarkOf(props.call));
 const resultMark = computed(() => (props.result ? truncationMarkOf(props.result) : null));
 const input = computed(() => formatInput(props.call.input));
 const resultText = computed(() => (props.result ? resultTextOf(props.result.content) : ""));
 const head = computed(() => headLines(resultText.value));
 const stateClass = computed(() =>
-  state.value === "error" ? "text-red-500" : state.value === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-green-600",
+  state.value === "error" ? "text-(--color-cork-danger-text)" : state.value === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)",
 );
 </script>
 
 <template>
   <div class="text-xs" data-testid="tool-call" :data-state="state">
-    <button type="button" class="flex w-full min-w-0 items-center gap-2 text-left" data-testid="tool-call-line" @click="emit('toggle')">
+    <button type="button" class="flex w-full min-w-0 items-center gap-2 text-left" :aria-expanded="open" data-testid="tool-call-line" @click="emit('toggle')">
       <span class="shrink-0 text-(--color-cork-muted)">{{ open ? "▾" : "▸" }}</span>
       <span class="min-w-0 flex-1 truncate font-mono">{{ line }}</span>
       <span v-if="callMark || resultMark" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-call-truncated">{{ resultMark ?? callMark }}</span>

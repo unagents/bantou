@@ -329,7 +329,7 @@ defineExpose({ openCenter, openCenterUpdate });
             <div
               v-else-if="selectedGroup.view === 'conversation'"
               :key="selectedGroup.name"
-              class="flex h-full min-h-0 flex-col"
+              class="chat-surface dark flex h-full min-h-0 flex-col"
               data-testid="conversation-session"
               ref="conversationFrame"
               @dragover="conversationDrop.onDragOver"

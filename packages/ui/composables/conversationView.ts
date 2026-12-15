@@ -24,7 +24,12 @@ export type ConversationRow =
   /** subagent（Task / Agent 等）: 親の呼び出しの下に、parentToolUseId が同じ子をまとめる。key は `t:<toolUseId>`（子が来ても変わらない）。 */
   | { key: string; type: "subagent"; call: ToolCallEvent; result?: ToolResultEvent; children: ConversationRow[]; tasks: TaskEvent[] }
   /** 問いと確定（UI4）。key は `a:<askId>`（pendingAsks から来ても、event の ask が来ても、確定しても変わらない）。 */
-  | { key: string; type: "ask"; ask: AskEvent; resolved?: AskResolvedEvent };
+  | { key: string; type: "ask"; ask: AskEvent; resolved?: AskResolvedEvent }
+  /** 間に文章が入らず続く道具の呼び出し（thinking を挟む物も）の 1 つのまとまり（toolRun.ts の groupToolRuns が作る）。key は `r:<先頭の呼び出しの key>`。 */
+  | { key: string; type: "toolrun"; items: ToolRunItem[] };
+
+/** まとまりの 1 つ（道具か subagent の行）。 */
+export type ToolRunItem = Extract<ConversationRow, { type: "tool" | "subagent" }>;
 
 /** subagent を起こす道具の名前（子がまだ無くても subagent として描く）。 */
 export const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);

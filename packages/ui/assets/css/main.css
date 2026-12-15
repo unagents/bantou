@@ -75,3 +75,10 @@
     app-region: no-drag;
   }
 }
+
+/* 会話の表示の領域は、app の light / dark の設定に関わらず黒（0.1.101 までの端末の画面と同じ。TerminalView の xterm theme.background）。 */
+.chat-surface {
+  background-color: #020617;
+  color: #f1f5f9;
+  color-scheme: dark;
+}
