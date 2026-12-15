@@ -326,7 +326,8 @@ test("I8-6: 状態の印の隣に 裏の数（0 と不明は出さない）", ()
 test("I12 画像だけの発言（文が空）は MessageUser が添付の印を出し、空の文の行を出さない", () => {
   const src = readFileSync(new URL("../components/conversation/MessageUser.vue", import.meta.url), "utf8");
   assert.match(src, /v-if="message\.text\.trim\(\) !== ''"/);
-  assert.match(src, /data-testid="message-user-attachment"/);
+  assert.match(src, /data-testid="message-user-image"/);
+  assert.match(src, /data-testid="message-user-image-missing"/);
 });
 
 describe("入力欄の下書き（session ごと）", () => {
