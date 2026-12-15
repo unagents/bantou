@@ -45,7 +45,6 @@ export function attachImageProblem(f: { type: string; size: number; name?: strin
   if (f.size === 0) return "空のファイル（0 byte）は付けられない";
   if (/^image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name ?? "")) return "HEIC は付けられない（png / jpeg / gif / webp のみ）";
   if (!ATTACH_IMAGE_TYPES.includes(f.type)) return `画像の型が違う（${f.type}。png / jpeg / gif / webp のみ）`;
-  if (f.size === 0) return "中身が空の画像（0 バイト）は付けられない";
   if (f.size > ATTACH_MAX_IMAGE_BYTES) return "20MB を超えている（1 枚 20MB まで）";
   return null;
 }

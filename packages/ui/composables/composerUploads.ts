@@ -28,7 +28,7 @@ function run(session: string, key: string, file: File, uploadOne: UploadOne): Pr
       it.error = undefined;
     } else {
       it.status = "failed";
-      it.error = err.startsWith("保存できなかった") ? err : `送れなかった（${err}）`;
+      it.error = /^(保存できなかった|画像を送れなかった)/.test(err) ? err : `送れなかった（${err}）`;
     }
   })().finally(() => inflight.delete(key));
   inflight.set(key, p);
