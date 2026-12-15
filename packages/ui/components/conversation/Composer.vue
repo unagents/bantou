@@ -184,7 +184,7 @@ function onKeydown(e: KeyboardEvent) {
       </li>
     </ul>
     <div class="flex items-end gap-2">
-      <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" aria-label="添付" data-testid="composer-attach" @click="attach" />
+      <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" class="max-lg:min-h-11" aria-label="添付" data-testid="composer-attach" @click="attach" />
       <UTextarea
         v-model="text"
         class="min-w-0 flex-1"
@@ -192,7 +192,7 @@ function onKeydown(e: KeyboardEvent) {
         autoresize
         :maxrows="10"
         :disabled="locked"
-        :ui="{ base: 'max-sm:text-base placeholder:text-(--color-cork-muted)' }"
+        :ui="{ base: 'max-sm:text-base max-lg:min-h-11 max-lg:py-2.5 placeholder:text-(--color-cork-muted)' }"
         :placeholder="placeholder"
         data-testid="composer-input"
         @keydown="onKeydown"
@@ -218,7 +218,7 @@ function onKeydown(e: KeyboardEvent) {
       <UButton
         icon="i-lucide-send"
         size="sm"
-        class="max-lg:ml-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
+        class="max-lg:ml-2 max-[359px]:ml-0 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
         :disabled="!!block"
         :loading="sending"
         aria-label="送る"

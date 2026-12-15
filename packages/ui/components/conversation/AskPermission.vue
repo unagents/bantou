@@ -22,16 +22,16 @@ const reason = ref("");
       <div v-if="ask.description" class="text-xs text-(--color-cork-muted) [overflow-wrap:anywhere]" data-testid="ask-description">{{ ask.description }}</div>
     </template>
     <div v-if="!done" class="mt-2 flex flex-wrap items-center gap-2">
-      <UButton size="xs" :disabled="sending" data-testid="ask-allow" @click="emit('answer', permissionReply('allow'))">{{ gate ? gate.allowLabel : "許可" }}</UButton>
+      <UButton size="xs" class="max-lg:min-h-11" :disabled="sending" data-testid="ask-allow" @click="emit('answer', permissionReply('allow'))">{{ gate ? gate.allowLabel : "許可" }}</UButton>
       <template v-if="gate">
-        <UButton size="xs" color="neutral" variant="outline" :disabled="sending" data-testid="ask-deny" @click="emit('answer', permissionReply('deny'))">{{ gate.denyLabel }}</UButton>
+        <UButton size="xs" class="max-lg:min-h-11" color="neutral" variant="outline" :disabled="sending" data-testid="ask-deny" @click="emit('answer', permissionReply('deny'))">{{ gate.denyLabel }}</UButton>
       </template>
       <template v-else>
-        <UButton size="xs" color="neutral" variant="outline" :disabled="sending" data-testid="ask-always" @click="emit('answer', permissionReply('always'))">{{ REMEMBER_LABEL }}</UButton>
-        <UButton v-if="!denying" size="xs" color="error" variant="outline" :disabled="sending" data-testid="ask-deny" @click="denying = true">拒否</UButton>
+        <UButton size="xs" class="max-lg:min-h-11" color="neutral" variant="outline" :disabled="sending" data-testid="ask-always" @click="emit('answer', permissionReply('always'))">{{ REMEMBER_LABEL }}</UButton>
+        <UButton v-if="!denying" size="xs" class="max-lg:min-h-11" color="error" variant="outline" :disabled="sending" data-testid="ask-deny" @click="denying = true">拒否</UButton>
         <template v-else>
           <UInput v-model="reason" size="xs" placeholder="理由（任意）" data-testid="ask-deny-reason" />
-          <UButton size="xs" color="error" :disabled="sending" data-testid="ask-deny-send" @click="emit('answer', permissionReply('deny', reason))">拒否する</UButton>
+          <UButton size="xs" class="max-lg:min-h-11" color="error" :disabled="sending" data-testid="ask-deny-send" @click="emit('answer', permissionReply('deny', reason))">拒否する</UButton>
         </template>
       </template>
     </div>

@@ -59,7 +59,7 @@ async function interrupt() {
     </UTooltip>
     <UButton
       v-if="canInterrupt(status.work, info?.background?.subagents ?? 0)"
-      class="ml-auto"
+      class="ml-auto max-lg:min-h-11"
       size="xs"
       color="error"
       variant="soft"

@@ -105,7 +105,8 @@ test.describe("phone: newline button (N1)", () => {
 
 // N2: pressing the button while an IME composition is open commits the composing text as it looks, then inserts one newline after it.
 test.describe("phone: newline button during IME composition (N2)", () => {
-  test("commits the composition, then one newline; nothing lost or doubled; placeholder is short on phone", async ({ page, stack }) => {
+  test("commits the composition, then one newline; nothing lost or doubled; placeholder is short on phone", async ({ page, stack, browserName }) => {
+    test.skip(browserName === "webkit", "CDP (Input.imeSetComposition) is Chromium only");
     const { input, nl } = await open(page, stack);
     await expect(input).toHaveAttribute("placeholder", "メッセージ");
     await input.click();
