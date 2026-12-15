@@ -61,11 +61,22 @@ export function permissionCheckingOf(rows: readonly Row[]): boolean {
   for (const r of rows) {
     const e = eventOf(r);
     if (!e) continue;
-    if (e.kind === "turn_end") checking = false;
+    // turn の終わり・中断・停止・再起動・session の替わりでは、done が来ないまま終わっても印を残さない
+    if (e.kind === "turn_end" || e.kind === "divider" || (e.kind === "status" && (e.state === "stopped" || e.state === "error" || e.state === "starting"))) checking = false;
     const c = permissionCheckOf(e);
     if (c) checking = c === "checking";
   }
   return checking;
+}
+
+/** 行の先頭の seq（位置の保持の基準）。通知の行も返す。 */
+export function rowSeqOf(r: Row): number | undefined {
+  if (r.type === "event") return r.event.seq;
+  if (r.type === "tool" || r.type === "subagent") return r.call.seq;
+  if (r.type === "toolrun") return r.items[0]?.call.seq;
+  if (r.type === "ask") return r.ask.seq || undefined;
+  if (r.type === "notices") return r.notices[0]?.seq;
+  return undefined;
 }
 
 export function groupToolRuns(input: readonly Row[]): Row[] {

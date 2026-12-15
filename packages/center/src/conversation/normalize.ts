@@ -401,7 +401,10 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     if (sub === "permission_check_status") return [notice("info", "system:permission_check_status", str(line.status) ?? sub)];
     // 知らない system: 画面が「通知 N 件」にまとめ、開くと中身が読めるよう、subtype の他の項目を text に添える
     const { type: _t, subtype: _s, uuid: _u, session_id: _i, ...rest } = line as Record<string, unknown>;
-    return [notice("info", `system:${sub}`, Object.keys(rest).length > 0 ? `${sub}: ${short(rest)}` : sub)];
+    // 通知に重さ（level）が在れば残す（warning / error は画面が独立して出す）
+    const lv = str(line.level)?.toLowerCase();
+    const level = lv === "error" ? "error" : lv === "warning" || lv === "warn" ? "warn" : "info";
+    return [notice(level, `system:${sub}`, Object.keys(rest).length > 0 ? `${sub}: ${short(rest)}` : sub)];
   }
 
   function result(line: Extract<ClassifiedStreamLine, { kind: "result" }>["line"]): NormalizedOutput[] {

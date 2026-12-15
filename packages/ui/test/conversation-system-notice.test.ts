@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { rowsOf } from "../composables/conversationView";
-import { barPermissionCheckingOf, groupToolRuns } from "../composables/toolRun";
+import { barPermissionCheckingOf, groupToolRuns, rowSeqOf } from "../composables/toolRun";
 import { noticeClassOf } from "../composables/systemNotice";
 import type { ConversationEvent } from "../types/conversation";
 
@@ -58,5 +58,40 @@ describe("system notices", () => {
     assert.equal(noticeClassOf(notice("system:zzz", "zzz")), "group");
     assert.equal(noticeClassOf(notice("system:hook_x", "x")), "hide");
     assert.equal(noticeClassOf(notice("system:ui_whatever", "x")), "hide");
+  });
+
+  test("model_fallback は独立して出す、peer_message_hold はまとめる", () => {
+    assert.equal(noticeClassOf(notice("system:model_fallback", "x")), "show");
+    assert.equal(noticeClassOf(notice("system:peer_message_hold", "x")), "group");
+  });
+
+  test("warn / error の重さの通知は、まとめる種類でも独立して出す（hide は変えない）", () => {
+    for (const sub of ["informational", "notification", "zzz_new"]) {
+      assert.equal(noticeClassOf(notice(`system:${sub}`, "x", "warn")), "show");
+      assert.equal(noticeClassOf(notice(`system:${sub}`, "x", "error")), "show");
+      assert.equal(noticeClassOf(notice(`system:${sub}`, "x", "info")), "group");
+    }
+    assert.equal(noticeClassOf(notice("system:permission_check_status", "checking", "warn")), "hide");
+  });
+
+  test("done が来ないまま turn の終わり・中断・停止・再起動で、許可を確認中が残らない", () => {
+    const ends = [
+      ev({ kind: "turn_end", result: "success" }),
+      ev({ kind: "turn_end", result: "interrupted" }),
+      ev({ kind: "status", state: "stopped" }),
+      ev({ kind: "divider", reason: "restart" }),
+    ];
+    for (const end of ends) {
+      assert.equal(barPermissionCheckingOf([user("q"), pcs("checking"), end]), false, JSON.stringify(end));
+      const out = rows([user("q"), call("a"), pcs("checking"), end]);
+      assert.equal(out.some((r) => (r as { checking?: boolean }).checking), false, JSON.stringify(end));
+    }
+  });
+
+  test("rowSeqOf は通知の行の seq を返す", () => {
+    const n1 = notice("system:a_new", "a_new");
+    const out = rows([user("q"), n1, notice("system:b_new", "b_new")]);
+    assert.equal(rowSeqOf(out[1]!), n1.seq);
+    assert.equal(out.every((r) => rowSeqOf(r) !== undefined), true);
   });
 });

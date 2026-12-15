@@ -6,7 +6,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { createRowResize } from "../../composables/conversationRowResize";
-import { groupToolRuns } from "../../composables/toolRun";
+import { groupToolRuns, rowSeqOf } from "../../composables/toolRun";
 import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, oneLineDanger, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
@@ -93,20 +93,12 @@ function pinBottom() {
   if (el.scrollTop < bottom - 1) el.scrollTop = bottom;
 }
 
-function rowSeq(r: ConversationRow): number | undefined {
-  if (r.type === "event") return r.event.seq;
-  if (r.type === "tool" || r.type === "subagent") return r.call.seq;
-  if (r.type === "toolrun") return r.items[0]?.call.seq;
-  if (r.type === "ask") return r.ask.seq || undefined;
-  return undefined;
-}
-
 function pull() {
   const s = store.get(props.session);
   const next = s ? groupToolRuns(rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks)) : [];
   void relayout(() => {
     seqOfKey = new Map(next.flatMap((r) => {
-      const seq = rowSeq(r);
+      const seq = rowSeqOf(r);
       return seq ? [[r.key, seq] as [string, number]] : [];
     }));
     rows.value = next;

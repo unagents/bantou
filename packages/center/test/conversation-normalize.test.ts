@@ -222,3 +222,14 @@ test("system permission_check_status は text に status（checking / done）を
     [["system:permission_check_status", "checking"], ["system:permission_check_status", "done"], ["system:brand_new_one", 'brand_new_one: {"foo":1}']],
   );
 });
+
+test("知らない system の level（warning / error）は notice の level に残す", () => {
+  const n = createNormalizer({ now: () => 1000 });
+  const out = [
+    ...n.pushText('{"type":"system","subtype":"new_a","level":"warning"}'),
+    ...n.pushText('{"type":"system","subtype":"new_b","level":"error"}'),
+    ...n.pushText('{"type":"system","subtype":"new_c","level":"info"}'),
+    ...n.pushText('{"type":"system","subtype":"new_d"}'),
+  ];
+  assert.deepEqual(events(out).map((e) => (e.kind === "notice" ? e.level : e.kind)), ["warn", "error", "info", "info"]);
+});

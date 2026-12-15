@@ -18,16 +18,16 @@ export const SYSTEM_NOTICE_CLASS: Readonly<Record<string, NoticeClass>> = {
   per_turn_effort_changed: "hide", file_attachments_missing: "hide", files_persisted: "hide", file_snapshot: "hide",
   code_change_published: "hide", elicitation_complete: "hide", control_request_progress: "hide", feedback_draft_queued: "hide",
   vcs_state_changed: "hide", shell_cwd: "hide", dev_intent: "hide", turn_preempted: "hide", turn_duration: "hide",
-  post_turn_summary: "hide", peer_message_hold: "hide", cloud_session_delta: "hide", upgrade_relay_marker: "hide",
+  post_turn_summary: "hide", cloud_session_delta: "hide", upgrade_relay_marker: "hide",
   ui_focus: "hide", ui_invalidate: "hide", ui_log: "hide", ui_notify: "hide", ui_notify_cancel: "hide",
   ui_panes: "hide", ui_placed: "hide", ui_scroll: "hide", ui_status: "hide", ui_toast: "hide",
   // 独立して出す: 拒否・API の再試行と失敗・圧縮・利用者が知る必要が在る物
   api_retry: "show", api_error: "show", permission_denied: "show", compact: "show", compact_boundary: "show",
   model_refusal_fallback: "show", model_refusal_no_fallback: "show", session_writes_lost: "show", mirror_error: "show",
-  instruction_size_warning: "show", worker_shutting_down: "show", late_allow_not_run: "show", agents_killed: "show",
-  // まとめる: 上の 2 つ以外（informational・notification・local_command_output・memory_*・model_fallback・plugin_install・scheduled_task_fire 等と、表に無い物）
+  instruction_size_warning: "show", model_fallback: "show", worker_shutting_down: "show", late_allow_not_run: "show", agents_killed: "show",
+  // まとめる: 上の 2 つ以外（informational・notification・local_command_output・memory_*・plugin_install・scheduled_task_fire 等と、表に無い物）
   informational: "group", notification: "group", local_command_output: "group", memory_recall: "group", memory_saved: "group",
-  model_fallback: "group", model_consent_fallback: "group", permission_retry: "group", plugin_install: "group",
+  peer_message_hold: "group", model_consent_fallback: "group", permission_retry: "group", plugin_install: "group",
   scheduled_task_fire: "group", stop_hook_summary: "group", away_summary: "group", inherited_asks_settled: "group", turn_handoff_available: "group",
   slack_tag_title: "group", tool_host_result: "group",
 };
@@ -40,7 +40,10 @@ export function noticeClassOf(e: ConversationEvent): NoticeClass | null {
   if (!e.code.startsWith(PREFIX)) return "show";
   const sub = e.code.slice(PREFIX.length);
   if (sub.startsWith("hook_") || sub.startsWith("ui_")) return "hide";
-  return SYSTEM_NOTICE_CLASS[sub] ?? "group";
+  const c = SYSTEM_NOTICE_CLASS[sub] ?? "group";
+  // 重さが warn / error の物は、まとめる対象でも独立して出す（hide は変えない）
+  if (c === "group" && (e.level === "warn" || e.level === "error")) return "show";
+  return c;
 }
 
 /** 許可の判定の途中の印。center は新しい物の text を "checking" / "done" にする（保存済みの古い物は subtype の名前のままなので、どちらでもない = 印にしない）。 */
