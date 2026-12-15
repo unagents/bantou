@@ -149,11 +149,16 @@ export function conflictLineOf(c: Pick<AskResolvedBody, "decision" | "by">, kind
   return `先に ${whoOf(c.by)} が ${whatOf(c.decision, kind)} と答えた`;
 }
 
-/** 入力の要約（permission の 1 行。長い物は切る）。 */
-export function askInputSummaryOf(input: unknown, max = 200): string {
+/** 切った時の印: 「…（残り n 文字）」。全文を見ずに許可する形にしない。 */
+function cutMark(s: string, max: number): string {
+  return s.length > max ? `${s.slice(0, max)}…（残り ${s.length - max} 文字）` : s;
+}
+
+/** 入力の要約（permission の欄。上限を超えた時は残りの文字数つきの印を付ける）。 */
+export function askInputSummaryOf(input: unknown, max = 20000): string {
   const r = rec(input);
   for (const k of ["command", "file_path", "path", "url", "pattern", "description"]) {
-    if (typeof r[k] === "string" && r[k]) return String(r[k]).slice(0, max);
+    if (typeof r[k] === "string" && r[k]) return cutMark(String(r[k]), max);
   }
   let s: string;
   try {
@@ -161,5 +166,5 @@ export function askInputSummaryOf(input: unknown, max = 200): string {
   } catch {
     s = String(input);
   }
-  return s.length > max ? `${s.slice(0, max)}…` : s;
+  return cutMark(s, max);
 }

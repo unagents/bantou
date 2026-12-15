@@ -164,3 +164,20 @@ test("R36 low7 ok で送れた後は ask_resolved が届くまで釦を押せな
   assert.equal(askBusyOf({ sending: false, awaiting: false, done: true }), true);
   assert.equal(askBusyOf({ sending: false, awaiting: false, done: false }), false);
 });
+
+describe("askInputSummaryOf: 切った印", () => {
+  test("command が上限を超えたら 残り文字数つきの印が付く", async () => {
+    const { askInputSummaryOf } = await import("../composables/conversationAsk");
+    const s = askInputSummaryOf({ command: "a".repeat(250) }, 200);
+    expect(s).toBe(`${"a".repeat(200)}…（残り 50 文字）`);
+  });
+  test("既定の上限は 20000、収まれば印なし", async () => {
+    const { askInputSummaryOf } = await import("../composables/conversationAsk");
+    expect(askInputSummaryOf({ command: "b".repeat(5000) })).toBe("b".repeat(5000));
+    expect(askInputSummaryOf({ command: "b".repeat(20005) })).toContain("（残り 5 文字）");
+  });
+  test("他の入力の切りにも 印", async () => {
+    const { askInputSummaryOf } = await import("../composables/conversationAsk");
+    expect(askInputSummaryOf({ x: "c".repeat(300) }, 50)).toContain("…（残り ");
+  });
+});
