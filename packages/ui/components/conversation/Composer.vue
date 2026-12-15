@@ -5,6 +5,7 @@
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import ImageBig from "./ImageBig.vue";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, pickBrowserFiles, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, sendWithAttachments } from "../../composables/conversationAttachments";
@@ -100,7 +101,8 @@ function detach(id: string) {
   removeLocal(props.session, id);
   if (d.attachments.length === 0) d.waiting = false;
 }
-const retry = (id: string) => retryUpload(props.session, id, uploaderOf(props.session));
+const retryAll = () => attachments.value.filter(isFailed).forEach((a) => retryUpload(props.session, a.id, uploaderOf(props.session)));
+const failedReasons = computed(() => [...new Set(attachments.value.filter(isFailed).map((a) => (a.error ?? "送れなかった").replace(`${a.name}: `, "")))]);
 const big = ref<string | null>(null);
 // 大きく見ている写真が外された（送れた・外した・session が替わった）時は閉じる（revoke した URL を表示し続けない）
 watch([() => attachments.value.map((a) => a.url), () => props.session], () => {
@@ -238,7 +240,7 @@ function onBlur(e: FocusEvent) {
 const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
 const fieldStyle = computed(() => ({
   gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
-  gridTemplateAreas: !isWeb.value ? '"chips chips" "clip input"' : expanded.value ? '"chips chips chips" "input input input" "clip . send"' : '"clip input send"',
+  gridTemplateAreas: !isWeb.value ? '"chips chips" "fail fail" "clip input"' : expanded.value ? '"chips chips chips" "fail fail fail" "input input input" "clip . send"' : '"clip input send"',
 }));
 /** 1 段の web 版は釦を上下の中央に置く（枠の中の上下が同じ）。それ以外は下に寄せる。 */
 const btnSelf = computed(() => (isWeb.value && !expanded.value ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
@@ -253,7 +255,7 @@ function fit() {
   const lh = Number.parseFloat(cs.lineHeight) || 24;
   const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
   const fh = r.parentElement?.clientHeight ?? 0;
-  thumb.value = fh > 0 && fh < 460 ? 44 : 64;
+  thumb.value = fh > 0 && fh < 460 ? 56 : 64;
   ta.style.height = "auto";
   ta.style.overflowY = "hidden";
   const want = ta.scrollHeight;
@@ -343,7 +345,7 @@ function onKeydown(e: KeyboardEvent) {
       :data-expanded="expanded ? '' : undefined"
       data-testid="composer-field"
     >
-      <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-1 overflow-x-auto px-2 pb-1 pt-1 [grid-area:chips]" data-testid="composer-attachments">
+      <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-8 overflow-x-auto pb-1 pl-2 pr-9 pt-3.5 [grid-area:chips]" data-testid="composer-attachments">
         <li
           v-for="a in attachments"
           :key="a.id"
@@ -373,19 +375,15 @@ function onKeydown(e: KeyboardEvent) {
             </button>
             <button
               type="button"
-              class="absolute -right-1 -top-1 grid size-8 place-items-center"
+              class="absolute -right-[30px] -top-3.5 flex size-11 items-start justify-start"
               aria-label="画像を外す"
               data-testid="composer-attachment-remove"
               @pointerdown.prevent
               @mousedown.prevent
               @click="detach(a.id)"
             >
-              <span class="grid size-5 place-items-center rounded-full bg-slate-950/80 text-white"><UIcon name="i-lucide-x" class="size-3.5" /></span>
+              <span class="grid size-6 place-items-center rounded-full bg-slate-950/90 text-white ring-1 ring-white/40"><UIcon name="i-lucide-x" class="size-4" /></span>
             </button>
-            <div v-if="a.status === 'failed'" role="alert" class="mt-0.5 flex items-center gap-1 text-xs text-(--ui-error)" :style="{ maxWidth: `${thumb + 40}px` }" data-testid="composer-attachment-error">
-              <span class="min-w-0 truncate" :title="a.error">{{ a.error }}</span>
-              <button type="button" class="shrink-0 underline" data-testid="composer-attachment-retry" :aria-label="`${a.name} をやり直す`" @pointerdown.prevent @mousedown.prevent @click="retry(a.id)">やり直す</button>
-            </div>
           </template>
           <template v-else>
             <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
@@ -393,13 +391,17 @@ function onKeydown(e: KeyboardEvent) {
           </template>
         </li>
       </ul>
+      <div v-if="failedReasons.length > 0" role="alert" class="flex min-w-0 items-center gap-2 px-2 pb-1 text-xs text-(--ui-error) [grid-area:fail]" data-testid="composer-attachment-error">
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ failedReasons.join(" / ") }}</span>
+        <button type="button" class="min-h-11 shrink-0 px-3 underline" data-testid="composer-attachment-retry" aria-label="失敗した画像をやり直す" @pointerdown.prevent @mousedown.prevent @click="retryAll">やり直す</button>
+      </div>
       <UTextarea
         v-model="text"
         class="min-w-0 [grid-area:input]"
         variant="none"
         :rows="1"
         :disabled="locked"
-        :ui="{ base: 'resize-none px-3 py-3 text-base placeholder:text-(--color-cork-muted)' }"
+        :ui="{ base: 'resize-none px-3 py-3 text-base pointer-coarse:text-base placeholder:text-(--color-cork-muted)' }"
         :placeholder="placeholder"
         :enterkeyhint="isWeb ? 'enter' : undefined"
         data-testid="composer-input"
@@ -439,10 +441,6 @@ function onKeydown(e: KeyboardEvent) {
         <UIcon :name="sending || waiting ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending || waiting ? 'animate-spin' : ''" />
       </button>
     </div>
-    <Teleport to="body">
-      <div v-if="big" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-2" data-testid="composer-image-big" @click="big = null">
-        <img :src="big" alt="" class="max-h-full max-w-full object-contain" />
-      </div>
-    </Teleport>
+    <ImageBig v-if="big" :url="big" testid="composer-image-big" @close="big = null" />
   </div>
 </template>

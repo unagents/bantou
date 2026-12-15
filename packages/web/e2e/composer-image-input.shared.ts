@@ -101,8 +101,8 @@ export function imageInputTests(vp: { width: number; height: number }) {
       const x = page.getByTestId("composer-attachment-remove");
       await expect(x).toHaveAttribute("aria-label", "画像を外す");
       const xb = (await x.boundingBox())!;
-      expect(xb.width).toBeGreaterThanOrEqual(32);
-      expect(xb.height).toBeGreaterThanOrEqual(32);
+      expect(xb.width).toBeGreaterThanOrEqual(44);
+      expect(xb.height).toBeGreaterThanOrEqual(44);
       await photo.click();
       await expect(page.getByTestId("composer-image-big")).toBeVisible();
       await page.getByTestId("composer-image-big").click();
