@@ -1,5 +1,6 @@
 // 偽の claude（supervisor の test 専用）。本物の claude は起こさない。
 //   起動で system/init（session_id は --resume の値、無ければ s1。argv を載せる）。initialize は success。
+//   発言 "midturn" → assistant の text だけ出して result を出さない（turn の途中）。
 //   発言 "crash" → code 3 で終わる。"/clear" → 新しい session_id（s-clear）の system/init と result。他は assistant と result。
 //   FAKE_PEER=1 なら initialize の後、messenger の知らせで自分で始める turn（B22 の実測の並び）を 1 回出す:
 //     command_lifecycle started → system/init → system/status → user（isReplay・isSynthetic・origin peer）→ tool_use → tool_result
@@ -94,6 +95,8 @@ rl.on("line", async (l) => {
       out({ type: "assistant", session_id: sid, message: { id: `m-${Date.now()}`, role: "assistant", content: [{ type: "text", text: answer }] } });
       return out({ type: "result", subtype: "success", session_id: sid, is_error: false, result: answer });
     }
+    // "midturn": 文章を出したまま result を出さない（turn の途中。center の SIGTERM の test 用）
+    if (text === "midturn") return out({ type: "assistant", session_id: sid, message: { id: `m-mid-${Date.now()}`, role: "assistant", content: [{ type: "text", text: "partway" }] } });
     if (text === "crash") return setTimeout(() => process.exit(3), 10);
     if (text === "ask") return out({ type: "control_request", request_id: "cu1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu-ask" } });
     if (text === "/clear") {

@@ -1558,3 +1558,34 @@ test("daemon 送信箱 (b): 送れないまま daemon を起こし直しても�
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+const askRunner = { run: async () => ({ ok: true as const, sessionId: "44444444-4444-4444-8444-444444444444", resultText: "", structuredOutput: { lastType: "message", status: "ask", content: "どちら？" }, durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+
+test("daemon 送信箱 (c): stop で、送信箱に残る質問は消えて届かない（cap が戻っても 1 通も来ない）", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-outbox-c-"));
+  const origLog = console.log;
+  console.log = () => {};
+  const state = { down: true, sent: [] as Array<{ to: string; text: string }>, attempts: 0, handlers: [] as Array<(m: InboundMessage) => void> };
+  let stopD = async (): Promise<void> => {};
+  try {
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const ws = join(dir, "ws");
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: askRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
+    stopD = () => d.stop();
+    state.handlers[0]!(msg(launchBody) as never);
+    for (let i = 0; i < 200 && state.attempts < 2; i++) await sleep(25);
+    assert.ok(state.attempts >= 2, "質問を送ろうとして失敗している");
+    const outboxFiles = async () => (await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json"));
+    assert.equal((await outboxFiles()).length, 1, "質問は送信箱の file になっている");
+    state.handlers[0]!(msg({ protocol: "bantou", callType: "invoke", order: "stop", "parent-id": "cap-1" }) as never);
+    for (let i = 0; i < 200 && (await outboxFiles()).length > 0; i++) await sleep(25);
+    assert.equal((await outboxFiles()).length, 0, "stop で質問の file が消える");
+    state.down = false;
+    await sleep(500);
+    assert.ok(!state.sent.some((s) => s.to === "cap-1" && (JSON.parse(s.text) as { status?: string }).status === "ask"), "質問は届かない");
+  } finally {
+    await stopD();
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
