@@ -151,13 +151,16 @@ test("答えた ask は後の control_cancel_request で cancelled にしない"
   assert.deepEqual(n.pushText('{"type":"control_request","request_id":"r2","request":{"subtype":"hook_callback"}}'), []);
 });
 
-test("system/status は notice にしない: permissionMode が在れば status（running）、無ければ出さない", () => {
+test("system/status は notice にしない: permissionMode が在れば status（turn の途中は running、待機中は idle）、無ければ出さない", () => {
   const n = createNormalizer();
-  const out = [
-    ...n.pushText('{"type":"system","subtype":"status","status":"compacting","session_id":"x"}'),
-    ...n.pushText('{"type":"system","subtype":"status","status":null,"permissionMode":"plan","session_id":"x"}'),
-  ];
-  assert.deepEqual(events(out).map(strip), [{ kind: "status", state: "running", permissionMode: "plan" }]);
+  const mode = '{"type":"system","subtype":"status","status":null,"permissionMode":"plan","session_id":"x"}';
+  const idle = { kind: "status", state: "idle", permissionMode: "plan" };
+  assert.deepEqual(events(n.pushText('{"type":"system","subtype":"status","status":"compacting","session_id":"x"}')), []);
+  assert.deepEqual(events(n.pushText(mode)).map(strip), [idle]);
+  n.pushText('{"type":"system","subtype":"init","session_id":"x"}');
+  assert.deepEqual(events(n.pushText(mode)).map(strip), [{ kind: "status", state: "running", permissionMode: "plan" }]);
+  n.pushText('{"type":"result","subtype":"success","session_id":"x"}');
+  assert.deepEqual(events(n.pushText(mode)).map(strip), [idle]);
 });
 
 test("task: 実測の形（task_id と tool_use_id は別。task_updated は覚えた対応で toolUseId を埋める）", () => {
@@ -170,7 +173,7 @@ test("task: 実測の形（task_id と tool_use_id は別。task_updated は覚�
     { kind: "task", taskId: "a81055", phase: "updated", toolUseId: "toolu_01K" },
   ]);
   assert.deepEqual(put({ subtype: "task_notification", task_id: "a81055", tool_use_id: "toolu_01K", status: "completed", summary: "4" }), [
-    { kind: "task", taskId: "a81055", phase: "notification", toolUseId: "toolu_01K", summary: "4" },
+    { kind: "task", taskId: "a81055", phase: "notification", toolUseId: "toolu_01K", summary: "4", taskStatus: "completed" },
   ]);
   // 知らない task の updated は toolUseId 無し
   assert.deepEqual(put({ subtype: "task_updated", task_id: "zzz", patch: {} }), [{ kind: "task", taskId: "zzz", phase: "updated" }]);

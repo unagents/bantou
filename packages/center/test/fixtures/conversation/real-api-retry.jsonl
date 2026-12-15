@@ -1,0 +1,6 @@
+{"dir":"in","line":{"type":"user","message":{"role":"user","content":"go"}}}
+{"dir":"out","line":{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-test","permissionMode":"default"}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"system","subtype":"api_retry","session_id":"sess-1","attempt":1,"max_retries":1,"retry_delay_ms":622,"error_status":null,"error":"unknown"}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"error":"server_error","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"}]}}}
+{"dir":"out","line":{"type":"result","subtype":"success","session_id":"sess-1","is_error":true,"stop_reason":"stop_sequence","terminal_reason":"api_error","result":"API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"}}

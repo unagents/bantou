@@ -12,7 +12,8 @@
  *   assistant_block（text・親無し）           → その turn の最後の text を控える
  *   turn_end                                  → turn-ended（lastMessage = 控えた最後の text）
  *   ask / ask_resolved                        → awaiting-user / awaiting-cleared
- *   task                                      → background（subagents = Task・Agent の tool_use に結び付く task、tasks = それ以外。id の対で数え、started +1 / notification −1。起こし直しで 0）
+ *   task                                      → background（subagents = taskType "local_agent"、tasks = それ以外で background の物。前景の Bash（backgrounded false）は数えず、途中で background に移ったら数える。
+ *                                               taskType の無い古い claude は Task・Agent の tool_use に結び付く task を subagent とする。id の対で数え、started +1 / notification −1。起こし直しで 0）
  *   context                                   → usage（B10。claude は get_context_usage の答え、codex は thread/tokenUsage/updated）
  * 会話の本文は log に出さない。
  */
@@ -119,9 +120,11 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
         case "task": {
           if (ev.taskId === "") return;
           const before = tasks.size + subagents.size * 1000;
-          if (ev.phase === "started") {
+          if (ev.phase === "started" || (ev.phase === "updated" && ev.backgrounded === true)) {
             const name = ev.toolUseId ? toolNames.get(ev.toolUseId) : undefined;
-            (name === "Task" || name === "Agent" ? subagents : tasks).add(ev.taskId);
+            const isSubagent = ev.taskType !== undefined ? ev.taskType === "local_agent" : name === "Task" || name === "Agent";
+            if (isSubagent) subagents.add(ev.taskId);
+            else if (ev.backgrounded !== false) tasks.add(ev.taskId);
           } else if (ev.phase === "notification") {
             tasks.delete(ev.taskId);
             subagents.delete(ev.taskId);

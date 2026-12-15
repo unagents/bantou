@@ -20,11 +20,29 @@ export type AssistantBlockBody = {
   parentToolUseId?: string;
 };
 export type ToolCallBody = { kind: "tool_call"; toolUseId: string; name: string; input: unknown; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
-export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: unknown; isError: boolean; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
+/**
+ * outcome は道具が失敗した訳でない時だけ付く: denied = 許可されなかった、interrupted = 利用者の中断・再起動で止まった（どちらも isError は true のまま。本当の失敗・成功では付かない）。
+ * backgrounded は「background で起動した」知らせの結果（作業はまだ続く）。終わりは同じ toolUseId の task の phase "notification"。
+ */
+export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: unknown; isError: boolean; outcome?: "denied" | "interrupted"; backgrounded?: true; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
 export type AskBody = { kind: "ask"; askId: string; type: "permission" | "question" | "plan"; toolName: string; input: unknown; description?: string; suggestions?: unknown };
 export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef };
 /** toolUseId = task を起こした親の tool_use の id（task_id とは別の値。古い event には無い）。 */
-export type TaskBody = { kind: "task"; taskId: string; phase: "started" | "updated" | "notification"; toolUseId?: string; summary?: string };
+export type TaskBody = {
+  kind: "task";
+  taskId: string;
+  phase: "started" | "updated" | "notification";
+  toolUseId?: string;
+  summary?: string;
+  /** claude の task_type（"local_agent" = subagent、"local_bash" = shell 等）。古い claude には無い */
+  taskType?: string;
+  /** false = 前景（本体の turn が待っている）、true = background。updated の true は途中で background に移った印。古い claude には無い */
+  backgrounded?: boolean;
+  /** 終わり方（phase "notification" だけ）。claude の status のまま: "completed" / "failed"（0 以外の終了）/ "stopped"（中断・停止） */
+  taskStatus?: string;
+  /** subagent の中で起きた task */
+  ownedBySubagent?: true;
+};
 export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running" | "waiting_ask" | "stopped" | "error"; permissionMode?: string; model?: string };
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
 export type ContextBody = { kind: "context"; totalTokens: number; percentage: number };

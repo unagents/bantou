@@ -2,8 +2,9 @@
  * 1 session の stream の process を束ねる（計画の単位 B9）。
  *   起動: guard.claim → driver の起動 → attach → initialize（capabilities）→ ready → 最初の発言。
  *   行: control の行は control-channel、他は normalize → hub.push。session_id を system/init と result から覚える。
- *   状態: ready → busy は center の send と、center の send の無い turn の始まり（command_lifecycle started・peer の発言。B22）。
- *     result・command_lifecycle completed で ready。
+ *   状態: ready → busy は center の send と、center の send の無い turn の始まり（command_lifecycle started・peer の発言。B22、
+ *     system/init の後の system/status requesting、assistant の出力）。result・command_lifecycle completed で ready。
+ *     subagent の行（parent_tool_use_id 在り）では busy にしない（background の subagent は本体の turn が終わった後も行を出し、本体の result は来ない）。
  *   context: result の後に control の get_context_usage を 1 回聞き、context の event を hub に入れる（B10。context-poll.ts）。
  *   落ちた時: 予期しない終了は `--resume <覚えた id>` で 1 回だけ起こし直す（divider restart）。2 回目は failed と notice。
  *   会話の本文は log に出さない。
@@ -51,7 +52,7 @@ export interface ConversationSupervisorOptions {
    * 起こし直し（予期しない終了）では呼ばない。signal は stop() で abort する。
    */
   preflight?: (signal: AbortSignal) => Promise<{ ok: true } | { ok: false; reason: string }>;
-  /** cause = "output": user の行も command_lifecycle も無く、claude の出力（assistant・partial）で busy になった（E2-2） */
+  /** cause = "output": user の行も command_lifecycle も無く、claude の側の行（assistant・partial・init の後の requesting）で busy になった（E2-2） */
   onStateChange?: (state: SupervisorState, prev: SupervisorState, cause?: "output") => void;
   /** claude の session_id が替わった（/clear 等）。prev は前の id（最初は null）。 */
   onSessionId?: (id: string, prev: string | null) => void;
@@ -107,6 +108,8 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   let selfTurn = false;
   /** 見た assistant の message id（上限つき）。result の後に遅れて来た同じ turn の断片を、新しい turn と取り違えない為 */
   const seenMessageIds = new Set<string>();
+  /** 最後の result の後に system/init を見た（turn の始まりの候補。result で消す） */
+  let initSeen = false;
   /** stream_event の今の message id（message_start で替わる） */
   let streamingId: string | null = null;
   const gateAbort = new AbortController();
@@ -147,8 +150,9 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     o.onSessionId?.(id, prev);
   };
 
-  /** turn の出力の行の message id。出力で無い行・replay は undefined、id の分からない partial は null。 */
+  /** 本体の turn の出力の行の message id。出力で無い行・replay・subagent の行は undefined、id の分からない partial は null。 */
   const turnOutputId = (line: ClassifiedStreamLine): string | null | undefined => {
+    if ((line.line as { parent_tool_use_id?: unknown }).parent_tool_use_id) return undefined;
     if (line.kind === "assistant") {
       if ((line.line as { isReplay?: unknown }).isReplay) return undefined;
       return typeof line.line.message.id === "string" && line.line.message.id ? line.line.message.id : (line.line.uuid ?? null);
@@ -174,14 +178,20 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       seenMessageIds.add(outputId);
       if (seenMessageIds.size > 500) seenMessageIds.delete(seenMessageIds.values().next().value as string);
     }
+    // 自分で始めた turn の最初の印（実測 2.1.347）: system/init のすぐ後に system/status requesting。init だけでは busy にしない
+    // （/compact・/clear・/model の init には requesting が付かない。requesting だけが遅れて来た物も turn の始まりと見ない）
+    if (line.kind === "system" && line.line.subtype === "init") initSeen = true;
+    const turnStart = initSeen && line.kind === "system" && line.line.subtype === "status" && line.line.status === "requesting";
+    if (line.kind === "result") initSeen = false;
     if (line.kind === "result") selfTurn = false;
     if (line.kind === "result" && state === "busy") setState("ready");
     if (line.kind === "result") contextPoll?.afterTurn();
     // B22: center の send の無い turn（messenger の知らせで claude が自分で始めた turn 等）も状態に出す
     const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
-    if (state === "ready" && (fresh || lifecycle === "started" || out.some((x) => x.type === "event" && x.event.kind === "user_message"))) {
+    const external = out.some((x) => x.type === "event" && x.event.kind === "user_message");
+    if (state === "ready" && (fresh || turnStart || lifecycle === "started" || external)) {
       selfTurn = true;
-      setState("busy", fresh && lifecycle !== "started" && !out.some((x) => x.type === "event" && x.event.kind === "user_message") ? "output" : undefined);
+      setState("busy", lifecycle !== "started" && !external ? "output" : undefined);
     } else if (lifecycle === "completed" && selfTurn) {
       // 遅れて来た completed で center の send の busy を消さない（自分で始めた turn の時だけ）
       selfTurn = false;
@@ -201,6 +211,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   const launch = async (resume: string | null): Promise<SupervisorStartResult> => {
     normalizer = createNormalizer({ now, sessionId: sessionId ?? "" });
     streamingId = null;
+    initSeen = false;
     let spawnError: Error | null = null;
     const d = factory({
       claudePath: o.claudePath,
@@ -229,6 +240,12 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     return { ok: true };
   };
 
+  /** process が終わった: 終わりの知らせの来ない subagent・background の task と、その子の tool_call を閉じる（残すと「実行中」のまま） */
+  const closeRunning = () => {
+    const out = normalizer.closeRunning();
+    if (out.length) o.hub.push(o.session, out);
+  };
+
   const fail = async (code: string, text: string) => {
     pushEvent({ kind: "notice", level: "error", code, text });
     const d = driver;
@@ -247,6 +264,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     channel?.close("exited");
     o.askBroker?.cancelAll();
     if (stopping || state === "stopped" || state === "failed") return;
+    closeRunning();
     log(`conversation-supervisor: process exited unexpectedly (${o.session}) code=${e.code} signal=${e.signal}`);
     if (restarts >= maxRestarts || !sessionId) {
       driver = null;
@@ -349,6 +367,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       channel?.close("stopped");
       o.askBroker?.cancelAll();
       if (d && !d.exited) await d.stop();
+      closeRunning();
       driver = null;
       channel = null;
       claim?.release();

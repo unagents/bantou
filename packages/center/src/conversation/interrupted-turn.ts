@@ -4,6 +4,8 @@
  * 答えを待ったままの ask は cancelled で確定する（起き直した process はその ask を覚えていない）。
  *
  * 足さない時: 最後の意味のある event が turn_end（正常に終わった・既に足した後）、発言がまだ無い。
+ * subagent の event（parentToolUseId 在り）と問いは、turn の終わりの見分けに使わない（background の subagent は turn_end の後も event を出す。
+ * 本体の turn の途中なら、結果の無い親の tool_call が必ず残っている）。
  * imported = transcript から取り込んだだけの会話。transcript に turn_end は無いので、切れた形が確かな時
  * （最後が user_message・tool_call・tool_result。assistant の text で終わっていれば正常に終わったとみなす）だけ足す。
  */
@@ -20,9 +22,11 @@ export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessio
   const events = hub.page(session, { latest: true }, SCAN).events;
   let last: ConversationEvent | undefined;
   for (let i = events.length - 1; i >= 0; i--) {
-    const k = events[i]!.kind;
-    if (k === "user_message" || k === "assistant_block" || k === "tool_call" || k === "tool_result" || k === "ask" || k === "turn_end") {
-      last = events[i];
+    const e = events[i]!;
+    const k = e.kind;
+    if ("parentToolUseId" in e && e.parentToolUseId) continue;
+    if (k === "user_message" || k === "assistant_block" || k === "tool_call" || k === "tool_result" || k === "turn_end") {
+      last = e;
       break;
     }
   }
@@ -39,7 +43,7 @@ export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessio
   for (const e of tail) {
     if (e.kind === "tool_call" && !results.has(e.toolUseId)) {
       results.add(e.toolUseId);
-      push({ kind: "tool_result", toolUseId: e.toolUseId, content: RESTART_INTERRUPT_TEXT, isError: true, ...(e.parentToolUseId ? { parentToolUseId: e.parentToolUseId } : {}) });
+      push({ kind: "tool_result", toolUseId: e.toolUseId, content: RESTART_INTERRUPT_TEXT, isError: true, outcome: "interrupted", ...(e.parentToolUseId ? { parentToolUseId: e.parentToolUseId } : {}) });
     } else if (e.kind === "ask" && !resolved.has(e.askId)) {
       resolved.add(e.askId);
       push({ kind: "ask_resolved", askId: e.askId, decision: "cancelled", by: CENTER });
