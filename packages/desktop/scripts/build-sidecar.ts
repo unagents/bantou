@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -55,6 +55,21 @@ function targetFromArgs(argv: string[]): string | undefined {
   return undefined;
 }
 
+// 0.1.102 removed bantou-pty-wrapper, but the update path of 0.1.101 and earlier requires
+// Contents/MacOS/bantou-pty-wrapper in bantou-center.app. Build the stub (packages/legacy-wrapper-stub) and stage it.
+// Keep it for as long as updates from 0.1.101 and earlier are accepted.
+function buildLegacyWrapperStub(triple: string, binariesDir: string) {
+  const crateDir = join(packagesDir, "legacy-wrapper-stub");
+  const cross = triple !== hostTargetTriple();
+  console.log(`Building bantou-pty-wrapper stub (${triple})...`);
+  execFileSync("cargo", ["build", "--release", ...(cross ? ["--target", triple] : [])], { cwd: crateDir, stdio: "inherit" });
+  const built = join(crateDir, "target", ...(cross ? [triple] : []), "release", "bantou-pty-wrapper");
+  const dest = join(binariesDir, `bantou-pty-wrapper-${triple}`);
+  copyFileSync(built, dest);
+  chmodSync(dest, 0o755);
+  console.log(`Sidecar staged: ${dest}`);
+}
+
 function main() {
   const triple = targetFromArgs(process.argv.slice(2)) || process.env.TAURI_ENV_TARGET_TRIPLE || hostTargetTriple();
   const bunTarget = BUN_TARGETS[triple];
@@ -90,6 +105,8 @@ function main() {
   chmodSync(dest, 0o755);
 
   console.log(`Sidecar staged: ${dest}`);
+
+  buildLegacyWrapperStub(triple, binariesDir);
 }
 
 main();

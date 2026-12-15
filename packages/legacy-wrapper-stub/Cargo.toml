@@ -1,0 +1,15 @@
+[package]
+name = "bantou-pty-wrapper"
+version = "0.1.0"
+edition = "2021"
+description = "Stub of the removed bantou-pty-wrapper. Only here so that updaters of 0.1.101 and earlier (which require the file in bantou-center.app) accept the bundle."
+publish = false
+
+[[bin]]
+name = "bantou-pty-wrapper"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
