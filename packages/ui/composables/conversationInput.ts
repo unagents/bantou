@@ -91,10 +91,11 @@ export function sendNoticeOf(result: SendMessageResult): string | null {
   return "session が動いていないので送れませんでした";
 }
 
-/** key の扱い: Enter で送る、Shift+Enter で改行、IME の変換中は何もしない。 */
-export function keyActionOf(e: { key: string; shiftKey: boolean; isComposing?: boolean; keyCode?: number }): "send" | "newline" | null {
+/** key の扱い。desktop 版: Enter で送る、Shift+Enter で改行。web 版: keyboard からは送らない（Enter は textarea の改行のまま）。IME の変換中は何もしない。 */
+export function keyActionOf(e: { key: string; shiftKey: boolean; isComposing?: boolean; keyCode?: number }, variant: "desktop" | "web" = "desktop"): "send" | "newline" | null {
   if (e.key !== "Enter") return null;
   if (e.isComposing || e.keyCode === 229) return null;
+  if (variant === "web") return null;
   return e.shiftKey ? "newline" : "send";
 }
 
@@ -105,8 +106,7 @@ export function escInterrupts(e: { key: string; isComposing?: boolean; keyCode?:
 }
 
 /**
- * 貼り付けで添付に足す画像。clipboard に文字（text/plain が空でない）が在る時は文字を貼る（表計算・Word 等のコピー）ので空。
- * 文字が無く画像だけの時だけ画像を返す。
+ * 貼り付けで添付に足す画像。text/plain が空でない時は文だけを貼る（表計算の表は同じ中身の画像も clipboard に入るため）ので空。
  */
 export function pastedImagesOf(data: { files?: ArrayLike<File> | null; getData?: (type: string) => string } | null | undefined): File[] {
   if (!data) return [];
@@ -153,17 +153,16 @@ export function loginNeededOf(auth: string | null | undefined): boolean {
   return auth === "login_required" || auth === "keychain_locked";
 }
 
+
 /**
- * 改行の釦: textarea の caret の位置に改行を 1 つ入れる（選んだ文字は置き換える）。送らない。
- * execCommand("insertText") は browser の undo の履歴に載り（元に戻せる）、input event も出る（v-model が追従する）。
- * 使えない（false を返す / 例外）時は setRangeText で入れ、input event を自分で出す（この時は undo に載らない）。
- * 変換中（composing）は、確定（blur → focus）してから入れる。まだ変換中なら onPending を呼んで false（保留）。入れたら true。
+ * 変換中の文字を確定させてから動くための前処理（送信の釦）。
+ * 変換中（composing）は、同じ event の中で同期に blur → focus して変換中の文字を今の見た目のまま確定し（keyboard を閉じない）、caret を戻す。
+ * まだ変換中なら onPending を呼んで false（保留）。動いてよい（確定済み）なら true。
  */
-export function insertNewline(el: HTMLTextAreaElement, composing: boolean | (() => boolean) = false, onPending?: () => void): boolean {
+export function commitComposition(el: HTMLTextAreaElement, composing: boolean | (() => boolean) = false, onPending?: () => void): boolean {
   const isComposing = () => (typeof composing === "function" ? composing() : composing);
   if (el.disabled || el.readOnly) return false;
   if (isComposing()) {
-    // N2: 変換中は、同じ event の中で同期に blur → focus して変換中の文字を今の見た目のまま確定し（keyboard を閉じない）、caret を戻す。
     const a = el.selectionStart;
     const b = el.selectionEnd;
     el.blur();
@@ -174,41 +173,29 @@ export function insertNewline(el: HTMLTextAreaElement, composing: boolean | (() 
       // 選択を戻せない時は、確定後の caret のまま
     }
     if (typeof composing !== "function" || isComposing()) {
-      // まだ変換中: compositionend の直後に 1 回だけ入れる（保留）
       onPending?.();
       return false;
     }
   }
-  el.focus({ preventScroll: true });
-  let done = false;
-  try {
-    done = document.execCommand("insertText", false, "\n");
-  } catch {
-    done = false;
-  }
-  if (!done) {
-    el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end");
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }
   return true;
 }
 
-/** 変換中に押した改行の保留を取り消して入れるまでの時間（ms）。compositionend が来ない環境でも、釦が効かなくならない。 */
-export const NEWLINE_PENDING_MS = 300;
+/** 変換中に押した釦の保留を取り消して動くまでの時間（ms）。compositionend が来ない環境でも、釦が効かなくならない。 */
+export const COMMIT_PENDING_MS = 300;
 
 /**
- * 改行の釦の状態（composing と保留）。Vue を import しない。
+ * 送信の釦の状態（composing と保留）。Vue を import しない。
  * - blur でも composing を false にする（変換中に blur → focus しても compositionend が来ない環境の対策）。
- * - 保留は NEWLINE_PENDING_MS で取り消し、その時に 1 回だけ入れる（文字を失わない。compositionend が先に来れば、そちらで 1 回だけ入れて timer は消す = 二重に入らない）。
- *   取り消すだけだと押したのに改行が消える（文字を失う）ので、入れる方を選んだ。
+ * - 保留は COMMIT_PENDING_MS で取り消し、その時に 1 回だけ run する（compositionend が先に来れば、そちらで 1 回だけ run して timer は消す = 二重に動かない）。
  */
-export function createNewlineGate(o: {
+export function createCommitGate(o: {
   el: () => HTMLTextAreaElement | null;
-  insert?: typeof insertNewline;
+  run: (el: HTMLTextAreaElement) => void;
+  /** 保留が時間切れで変換中の印を戻した時（画面の側の印も戻す） */
+  onTimeout?: () => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
 }) {
-  const insert = o.insert ?? insertNewline;
   const setT = o.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearT = o.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
   let composing = false;
@@ -219,10 +206,10 @@ export function createNewlineGate(o: {
     if (timer != null) clearT(timer);
     timer = null;
   };
-  const flush = () => {
+  const fire = () => {
     clear();
     const el = o.el();
-    if (el && !composing) insert(el);
+    if (el) o.run(el);
   };
   return {
     get composing() {
@@ -241,7 +228,7 @@ export function createNewlineGate(o: {
       timer = setT(() => {
         timer = null;
         const el = o.el();
-        if (el && !composing) insert(el);
+        if (el && !composing) o.run(el);
       }, 0);
     },
     blur() {
@@ -249,8 +236,8 @@ export function createNewlineGate(o: {
     },
     press() {
       const el = o.el();
-      if (!el || pending) return; // 保留中は二重に入れない
-      insert(
+      if (!el || pending) return; // 保留中は二重に動かさない
+      const ready = commitComposition(
         el,
         () => composing,
         () => {
@@ -258,10 +245,12 @@ export function createNewlineGate(o: {
           timer = setT(() => {
             if (!pending) return;
             composing = false;
-            flush();
-          }, NEWLINE_PENDING_MS);
+            o.onTimeout?.();
+            fire();
+          }, COMMIT_PENDING_MS);
         },
       );
+      if (ready) o.run(el);
     },
     cancel: clear,
   };

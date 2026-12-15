@@ -54,7 +54,7 @@ test.describe("PC width main screen", () => {
     stack.sendMessageRequests.length = 0;
     await page.goto("/s/alpha");
     await page.getByTestId("composer-input").fill("hi");
-    await page.getByTestId("composer-send").click();
+    await page.getByTestId("composer-input").press("Enter");
     await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: "alpha", text: "hi" }]);
   });
 

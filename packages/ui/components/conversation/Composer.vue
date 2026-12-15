@@ -1,14 +1,19 @@
 <script setup lang="ts">
-// 入力欄（設計 6、計画 UI5）。複数行、Enter で送る / Shift+Enter で改行（スマホは送る釦）、`/` の command の補完、添付の釦（中身は UI9・C3）。
+// 入力欄（設計 6、計画 UI5、0.1.105 で作り直し）。複数行、`/` の command の補完、添付（クリップ）。版は composables/composerVariant.ts の 1 か所で決める。
+// desktop 版: Enter で送る / Shift+Enter で改行、送信ボタン無し、クリップは枠の中に浮かせる。
+// web 版: keyboard からは送らない（Enter は改行）、送信は右の釦。フォーカス・中身が無い間は 1 段（左にクリップ、右に送信）、在る間は 2 段以上（文字の下の段に両端）。
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Session } from "../../types/index";
-import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
-import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
+import { attachesFileObjects, pickBrowserFiles, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
+import { addAttached, sendWithAttachments } from "../../composables/conversationAttachments";
 import { sessionEventsOf } from "../../composables/conversationEvents";
+import { composerAfterSent, composerDraftOf, peekComposerDraft } from "../../composables/composerDrafts";
+import { addLocalFiles, isFailed, isUploading, removeLocal, retryUpload, settleUploads, type UploadOne } from "../../composables/composerUploads";
+import { composerOverrideOf, composerVariantOf, PC_BROWSER_QUERY, type ComposerVariant } from "../../composables/composerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, escInterrupts, createNewlineGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -22,112 +27,267 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void }>();
 
 const { store, version } = useConversationStore();
-const text = ref("");
-const sending = ref(false);
-const notice = ref<string | null>(null);
 const picked = ref(0);
 const events = sessionEventsOf(store, version, () => props.session);
 const work = computed(() => statusOf(props.info, events.value).work);
-/** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れたら空にする */
-const attachments = ref<PendingAttachment[]>([]);
+/** 下書き（文・添付・送信中・知らせ）は session ごと（composables/composerDrafts.ts）。送信・upload は始めた session の下書きにだけ書く。 */
+const text = computed({
+  get: () => peekComposerDraft(props.session)?.text ?? "",
+  set: (v: string) => void (composerDraftOf(props.session).text = v),
+});
+const sending = computed(() => peekComposerDraft(props.session)?.sending ?? false);
+const notice = computed(() => peekComposerDraft(props.session)?.notice ?? null);
+/** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れた分だけ外す */
+const attachments = computed(() => peekComposerDraft(props.session)?.attachments ?? []);
 
-/** 保存の結果を受ける（attached を貯め、断りを知らせに出す）。 */
-async function take(saving: () => Promise<AttachOutcome>) {
+/** 保存の結果を受ける（attached を貯め、断りを知らせに出す）。始めた session の下書きに書く。 */
+async function take(session: string, saving: () => Promise<AttachOutcome>) {
   try {
     const r = await saving();
-    attachments.value = addAttached(attachments.value, r.attached);
-    notice.value = r.errors.length ? r.errors.join("\n") : null;
+    const d = composerDraftOf(session);
+    d.attachments = addAttached(d.attachments, r.attached);
+    d.notice = r.errors.length ? r.errors.join("\n") : null;
   } catch (e) {
-    notice.value = e instanceof Error ? e.message : String(e);
+    composerDraftOf(session).notice = e instanceof Error ? e.message : String(e);
   }
 }
 
+/** 手元の file を写真として足す（版に依らず同じ動き。web は File を upload、desktop の app は bytes を保存）。 */
+function uploaderOf(s: string): UploadOne {
+  if (attachesFileObjects()) return (f) => sessionAttachFiles(s, [f], true);
+  return async (f) => (f.size === 0 ? { saved: [], errors: ["空のファイル（0 byte）は付けられない"] } : sessionAttachBytes(s, new Uint8Array(await f.arrayBuffer())));
+}
+function addFiles(files: File[]) {
+  const s = props.session;
+  const errs = addLocalFiles(s, files, uploaderOf(s));
+  composerDraftOf(s).notice = errs.length ? errs.join("\n") : null;
+}
 /** UI9: 添付の釦。file を選んで center に保存し、返った id を次の発言の添付にする（pty には打たない） */
 async function attach() {
   emit("attach");
-  await take(() => sessionAttachPick(props.session, true));
+  const s = props.session;
+  const picking = pickBrowserFiles();
+  if (picking) {
+    const files = await picking;
+    composerDraftOf(s).notice = null;
+    if (files.length > 0) addFiles(files);
+    return;
+  }
+  await take(s, () => sessionAttachPick(s, true));
 }
 /** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
-const attachPaths = (paths: string[]) => take(() => sessionAttachPaths(props.session, paths, true));
-const attachFiles = (files: File[]) => take(() => sessionAttachFiles(props.session, files, true));
-/** 貼った画像を保存して添付に載せる（文字が在る貼り付けは文字をそのまま貼り、画像は足さない）。web は File を upload、desktop は bytes を保存。 */
-async function onPaste(e: ClipboardEvent) {
+const attachPaths = (paths: string[]) => {
+  const s = props.session;
+  return take(s, () => sessionAttachPaths(s, paths, true));
+};
+const attachFiles = async (files: File[]) => addFiles(files);
+/** 貼った画像を写真として足す。文字が在る時は文字だけを貼り、画像は付けない。 */
+function onPaste(e: ClipboardEvent) {
   const files = pastedImagesOf(e.clipboardData);
   if (files.length === 0) return;
   e.preventDefault();
-  if (attachesFileObjects()) return void (await attachFiles(files));
-  await take(async () => {
-    const out: AttachOutcome = { saved: [], errors: [], attached: [] };
-    for (const f of files) {
-      const bad = attachImageProblem(f);
-      if (bad) {
-        out.errors.push(bad);
-        continue;
-      }
-      const r = await sessionAttachBytes(props.session, new Uint8Array(await f.arrayBuffer()));
-      out.saved.push(...r.saved);
-      out.attached!.push(...(r.attached ?? []));
-      out.errors.push(...r.errors);
-    }
-    return out;
-  });
+  addFiles(files);
 }
 async function interruptNow() {
   try {
     await store.interrupt(props.session);
   } catch (e) {
-    notice.value = e instanceof Error ? e.message : String(e);
+    composerDraftOf(props.session).notice = e instanceof Error ? e.message : String(e);
   }
 }
 function detach(id: string) {
-  attachments.value = removeAttached(attachments.value, id);
+  const d = composerDraftOf(props.session);
+  removeLocal(props.session, id);
+  if (d.attachments.length === 0) d.waiting = false;
 }
+const retry = (id: string) => retryUpload(props.session, id, uploaderOf(props.session));
+const big = ref<string | null>(null);
+// 大きく見ている写真が外された（送れた・外した・session が替わった）時は閉じる（revoke した URL を表示し続けない）
+watch([() => attachments.value.map((a) => a.url), () => props.session], () => {
+  if (big.value && !attachments.value.some((a) => a.url === big.value)) big.value = null;
+});
+const waiting = computed(() => peekComposerDraft(props.session)?.waiting ?? false);
+const thumb = ref(64);
 defineExpose({ attachments, attachPaths, attachFiles, detach });
 
-const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length }));
+/** 変換中は v-model がまだ文を持たない事が在るので、送れる物として数える（確定してから送る）。 */
+const composing = ref(false);
+const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
 
+const peekLocked = (s: string) => (s === props.session ? props.locked : false);
+const FAILED_NOTICE = "送れなかった画像があります";
+const WAITING_NOTICE = "画像を送っています";
 async function send() {
+  const s = props.session;
+  const d = composerDraftOf(s);
+  if (d.waiting) {
+    // もう一度押すと待ちを戻す
+    d.waiting = false;
+    d.notice = null;
+    return;
+  }
   if (block.value) return;
+  if (d.attachments.some(isFailed)) {
+    d.notice = FAILED_NOTICE;
+    return;
+  }
+  // 押した時の文と写真を送る（待っている間の打ち足し・足した写真は欄に残す）
+  const pressedText = d.text;
+  const pressedIds = new Set(d.attachments.map((a) => a.id));
+  if (d.attachments.some(isUploading)) {
+    gate.cancel();
+    d.waiting = true;
+    d.notice = WAITING_NOTICE;
+    await settleUploads(s, () => !!d.waiting, pressedIds);
+    if (!d.waiting) return;
+    d.waiting = false;
+    if (d.attachments.some((a) => pressedIds.has(a.id) && isFailed(a))) {
+      d.notice = FAILED_NOTICE;
+      return;
+    }
+    d.notice = null;
+    if (sendBlockOf({ text: pressedText, locked: !!peekLocked(s), sending: d.sending, attachments: d.attachments.filter((a) => pressedIds.has(a.id)).length })) return;
+  }
+  if (d.sending) return;
   gate.cancel();
-  sending.value = true;
-  notice.value = null;
+  const sentRaw = pressedText;
+  const sentText = sentRaw.trim() === "" ? "" : sentRaw;
+  const sentList = d.attachments.filter((a) => pressedIds.has(a.id));
+  d.sending = true;
+  d.notice = null;
   try {
-    const { result, rest } = await sendWithAttachments(store.sendMessage, props.session, text.value, attachments.value);
-    notice.value = sendNoticeOf(result);
+    const { result } = await sendWithAttachments(store.sendMessage, s, sentText, sentList);
+    d.notice = sendNoticeOf(result);
     if (result === "ok") {
-      text.value = "";
-      attachments.value = rest;
-      emit("sent");
+      // 送った分だけ消す（送信中に打ち足した文・足した添付は残す）
+      composerAfterSent(d, sentRaw, sentList.map((a) => a.id));
+      if (props.session === s) emit("sent");
     }
   } catch (e) {
-    notice.value = e instanceof Error ? e.message : String(e);
+    d.notice = e instanceof Error ? e.message : String(e);
   } finally {
-    sending.value = false;
+    d.sending = false;
   }
 }
 
-/** 改行の釦（スマホ幅だけ）。caret の位置に改行を入れる。送らない。変換中は確定してから入れる（まだ変換中なら compositionend の直後に 1 回だけ）。 */
 const root = ref<HTMLElement | null>(null);
-const PC_QUERY = "(min-width: 1024px)";
-const wide = ref(true);
-let mq: MediaQueryList | null = null;
-const onMq = () => { wide.value = !!mq?.matches; };
-onMounted(() => {
-  mq = window.matchMedia(PC_QUERY);
-  onMq();
-  mq.addEventListener("change", onMq);
-});
-const placeholder = computed(() => (wide.value ? "発言（Enter で送る、Shift+Enter で改行、/ で command）" : "メッセージ"));
+/** 版（1 か所の判定 composerVariantOf）。環境（窓の幅・回転・pointer の種類）に追従する。textarea は作り直さない。
+ *  ?composer= の上書きは、開発と e2e 用の build（VITE_BANTOU_E2E=1）でだけ効く。 */
+const overrideAllowed = import.meta.env.DEV || import.meta.env.VITE_BANTOU_E2E === "1";
+const override = overrideAllowed && typeof location !== "undefined" ? composerOverrideOf(location.search) : null;
+const pcBrowser = ref(typeof matchMedia === "function" && matchMedia(PC_BROWSER_QUERY).matches);
+let mql: MediaQueryList | null = null;
+const onMedia = () => (pcBrowser.value = !!mql?.matches);
+if (typeof matchMedia === "function") {
+  mql = matchMedia(PC_BROWSER_QUERY);
+  mql.addEventListener("change", onMedia);
+}
+onBeforeUnmount(() => mql?.removeEventListener("change", onMedia));
+const variant = computed<ComposerVariant>(() => composerVariantOf({ desktopApp: !attachesFileObjects(), pcBrowser: pcBrowser.value, override }));
+const isWeb = computed(() => variant.value === "web");
+const placeholder = computed(() => isWeb.value ? (expanded.value ? "メッセージ（/ で command）" : "メッセージ") : "発言（Enter で送る、Shift+Enter で改行、/ で command）");
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
 }
-const gate = createNewlineGate({ el: textareaEl });
-const newline = () => gate.press();
-onBeforeUnmount(() => {
-  gate.cancel();
-  mq?.removeEventListener("change", onMq);
+/** 送信の釦: 変換中なら確定してから 1 回だけ送る。送った後もフォーカスを保つ。 */
+const gate = createCommitGate({
+  el: textareaEl,
+  run: (el) => {
+    text.value = el.value;
+    const s = props.session;
+    void send().then(() => {
+      if (props.session === s) el.focus({ preventScroll: true });
+    });
+  },
+  onTimeout: () => (composing.value = false),
 });
+onBeforeUnmount(() => gate.cancel());
+
+/** web 版の形: フォーカスが在る・文や添付が在る間は 2 段以上。ウィンドウごと外れた時（添付の選択の画面など）はフォーカス有りのままにする。 */
+const focused = ref(false);
+function onCompStart() {
+  composing.value = true;
+  gate.start();
+}
+function onCompEnd() {
+  composing.value = false;
+  gate.end();
+}
+/** 入力欄が外される途中（blur が来ても、フォーカスは外れていない物として残す） */
+let leaving = false;
+onBeforeUnmount(() => {
+  leaving = true;
+  const d = peekComposerDraft(props.session);
+  if (d) d.focused = textareaEl() === document.activeElement;
+});
+function onFocus() {
+  focused.value = true;
+  composerDraftOf(props.session).focused = true;
+}
+function onBlur(e: FocusEvent) {
+  gate.blur();
+  composing.value = false;
+  if (typeof document === "undefined" || document.hasFocus()) {
+    focused.value = false;
+    // 要素が外される時の blur は数えない（作り直しの後でフォーカスを戻す）
+    const d = peekComposerDraft(props.session);
+    if (d && !leaving && (e.target as HTMLElement).isConnected) d.focused = false;
+  }
+}
+const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
+const fieldStyle = computed(() => ({
+  gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
+  gridTemplateAreas: !isWeb.value ? '"chips chips" "clip input"' : expanded.value ? '"chips chips chips" "input input input" "clip . send"' : '"clip input send"',
+}));
+/** 1 段の web 版は釦を上下の中央に置く（枠の中の上下が同じ）。それ以外は下に寄せる。 */
+const btnSelf = computed(() => (isWeb.value && !expanded.value ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
+
+/** 文字の範囲の高さ（autoResize は使わない）。上限 = 「10 行」と「残りの高さ（会話の窓に最低 1 行を残す）」の小さい方。越えた文は中で scroll する。 */
+const MIN_VIEW = 48;
+function fit() {
+  const ta = textareaEl();
+  const r = root.value;
+  if (!ta || !r) return;
+  const cs = getComputedStyle(ta);
+  const lh = Number.parseFloat(cs.lineHeight) || 24;
+  const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
+  const fh = r.parentElement?.clientHeight ?? 0;
+  thumb.value = fh > 0 && fh < 460 ? 44 : 64;
+  ta.style.height = "auto";
+  ta.style.overflowY = "hidden";
+  const want = ta.scrollHeight;
+  const one = lh + pad;
+  const min = expanded.value ? Math.max(one, 72) : one;
+  let cap = 10 * lh + pad;
+  const frame = r.parentElement;
+  if (frame && frame.clientHeight > 0) {
+    const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
+    const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
+    const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
+    const chrome = r.offsetHeight - ta.offsetHeight;
+    cap = Math.min(cap, frame.clientHeight - used - MIN_VIEW - chrome);
+  }
+  cap = Math.max(cap, one);
+  const h = Math.min(Math.max(want, min), cap);
+  ta.style.height = `${h}px`;
+  ta.style.overflowY = want > h + 1 ? "auto" : "hidden";
+}
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  if (peekComposerDraft(props.session)?.focused) {
+    focused.value = true;
+    textareaEl()?.focus({ preventScroll: true });
+  }
+  void nextTick(fit);
+  const frame = root.value?.parentElement;
+  if (frame && typeof ResizeObserver === "function") {
+    ro = new ResizeObserver(() => fit());
+    ro.observe(frame);
+  }
+});
+onBeforeUnmount(() => ro?.disconnect());
+watch([text, expanded, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -151,7 +311,7 @@ function onKeydown(e: KeyboardEvent) {
     pick(list[Math.min(picked.value, list.length - 1)]!);
     return;
   }
-  const action = keyActionOf(e);
+  const action = keyActionOf(e, variant.value);
   if (action === "send") {
     e.preventDefault();
     void send();
@@ -160,7 +320,7 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-2 lg:pb-4" data-testid="composer">
+  <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-3 lg:pb-4 lg:pt-4" data-testid="composer">
     <ul v-if="candidates.length > 0" class="absolute bottom-full left-4 right-4 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
       <li
         v-for="(c, i) in candidates"
@@ -174,55 +334,115 @@ function onKeydown(e: KeyboardEvent) {
       </li>
     </ul>
     <p v-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
-    <p v-else-if="notice" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
-    <ul v-if="attachments.length > 0" class="mb-1 flex flex-wrap gap-1" data-testid="composer-attachments">
-      <li v-for="a in attachments" :key="a.id" class="flex items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs" data-testid="composer-attachment">
-        <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
-        <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
-      </li>
-    </ul>
-    <div class="flex items-end gap-2">
-      <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" class="max-lg:min-h-11" aria-label="添付" data-testid="composer-attach" @click="attach" />
+    <p v-else-if="notice" role="status" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
+    <div
+      class="grid items-end gap-x-1 rounded-2xl border border-slate-700 bg-slate-900 p-1 focus-within:border-slate-500"
+      :class="isWeb && expanded ? 'gap-y-0' : ''"
+      :style="fieldStyle"
+      :data-variant="variant"
+      :data-expanded="expanded ? '' : undefined"
+      data-testid="composer-field"
+    >
+      <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-1 overflow-x-auto px-2 pb-1 pt-1 [grid-area:chips]" data-testid="composer-attachments">
+        <li
+          v-for="a in attachments"
+          :key="a.id"
+          :class="a.url ? 'relative shrink-0' : 'flex max-w-full shrink-0 items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs'"
+          :data-status="a.status ?? 'ready'"
+          data-testid="composer-attachment"
+        >
+          <template v-if="a.url">
+            <button
+              type="button"
+              class="relative block overflow-hidden rounded-xl"
+              :class="a.status === 'failed' ? 'ring-2 ring-(--ui-error)' : ''"
+              :style="{ width: `${thumb}px`, height: `${thumb}px` }"
+              :aria-label="`${a.name} を大きく見る`"
+              data-testid="composer-attachment-image"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="big = a.url!"
+            >
+              <img :src="a.url" :alt="a.name" class="size-full object-cover" :class="a.status ? 'opacity-60' : ''" />
+              <span v-if="a.status === 'uploading'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-progress" role="status" aria-label="画像を送っています">
+                <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-white" />
+              </span>
+              <span v-else-if="a.status === 'failed'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-failed" aria-hidden="true">
+                <UIcon name="i-lucide-circle-alert" class="size-6 text-(--ui-error)" />
+              </span>
+            </button>
+            <button
+              type="button"
+              class="absolute -right-1 -top-1 grid size-8 place-items-center"
+              aria-label="画像を外す"
+              data-testid="composer-attachment-remove"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="detach(a.id)"
+            >
+              <span class="grid size-5 place-items-center rounded-full bg-slate-950/80 text-white"><UIcon name="i-lucide-x" class="size-3.5" /></span>
+            </button>
+            <div v-if="a.status === 'failed'" role="alert" class="mt-0.5 flex items-center gap-1 text-xs text-(--ui-error)" :style="{ maxWidth: `${thumb + 40}px` }" data-testid="composer-attachment-error">
+              <span class="min-w-0 truncate" :title="a.error">{{ a.error }}</span>
+              <button type="button" class="shrink-0 underline" data-testid="composer-attachment-retry" :aria-label="`${a.name} をやり直す`" @pointerdown.prevent @mousedown.prevent @click="retry(a.id)">やり直す</button>
+            </div>
+          </template>
+          <template v-else>
+            <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
+            <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
+          </template>
+        </li>
+      </ul>
       <UTextarea
         v-model="text"
-        class="min-w-0 flex-1"
+        class="min-w-0 [grid-area:input]"
+        variant="none"
         :rows="1"
-        autoresize
-        :maxrows="10"
         :disabled="locked"
-        :ui="{ base: 'max-sm:text-base max-lg:min-h-11 max-lg:py-2.5 placeholder:text-(--color-cork-muted)' }"
+        :ui="{ base: 'resize-none px-3 py-3 text-base placeholder:text-(--color-cork-muted)' }"
         :placeholder="placeholder"
+        :enterkeyhint="isWeb ? 'enter' : undefined"
         data-testid="composer-input"
         @keydown="onKeydown"
         @paste="onPaste"
-        @compositionstart="gate.start()"
-        @compositionend="gate.end()"
-        @blur="gate.blur()"
+        @focus="onFocus"
+        @compositionstart="onCompStart"
+        @compositionend="onCompEnd"
+        @blur="onBlur"
       />
-      <!-- スマホ幅（lg 未満 = PC_WIDTH_QUERY の外）だけ。pointerdown / mousedown で focus を奪わない（keyboard を閉じない） -->
-      <UButton
-        icon="i-lucide-corner-down-left"
-        size="sm"
-        color="neutral"
-        variant="soft"
-        class="min-h-11 min-w-11 justify-center lg:hidden"
-        :disabled="!!locked"
-        aria-label="改行"
-        data-testid="composer-newline"
+      <!-- fab。pointerdown / mousedown で focus を奪わない（keyboard を閉じない・押す前に形が変わらない） -->
+      <button
+        type="button"
+        class="grid size-11 place-items-center rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:clip] hover:bg-slate-700 disabled:text-slate-600"
+        :class="btnSelf"
+        aria-label="画像を添付"
+        data-testid="composer-attach"
         @pointerdown.prevent
         @mousedown.prevent
-        @click="newline"
-      />
-      <UButton
-        icon="i-lucide-send"
-        size="sm"
-        class="min-[360px]:max-lg:ml-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
+        @click="attach"
+      >
+        <UIcon name="i-lucide-paperclip" class="size-5" />
+      </button>
+      <button
+        v-if="isWeb"
+        type="button"
+        class="grid size-11 place-items-center rounded-full shadow-md [grid-area:send]"
+        :class="[btnSelf, block ? 'bg-slate-800 text-slate-600' : 'bg-sky-600 text-white hover:bg-sky-500']"
         :disabled="!!block"
-        :loading="sending"
-        aria-label="送る"
+        aria-label="送信"
+        :aria-busy="sending || waiting ? 'true' : undefined"
         data-testid="composer-send"
-        @click="send"
-      />
+        @pointerdown.prevent
+        @mousedown.prevent
+        @click="gate.press()"
+      >
+        <UIcon :name="sending || waiting ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending || waiting ? 'animate-spin' : ''" />
+      </button>
     </div>
+    <Teleport to="body">
+      <div v-if="big" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-2" data-testid="composer-image-big" @click="big = null">
+        <img :src="big" alt="" class="max-h-full max-w-full object-contain" />
+      </div>
+    </Teleport>
   </div>
 </template>

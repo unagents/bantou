@@ -78,6 +78,8 @@ export interface Stack {
   conversationStreams(session: string): number;
   /** UI7: what `sendMessage` / `answerAsk` were asked. */
   sendMessageRequests: { session: unknown; text: unknown }[];
+  /** the attachmentIds each sendMessage carried (same order as sendMessageRequests) */
+  sendMessageAttachments: unknown[];
   answerAskRequests: { session: unknown; askId: unknown; reply: unknown }[];
   /** What the backend process wrote to stdout / stderr so far. */
   logs(): string;
@@ -155,6 +157,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   const conversationPaged: Record<string, number> = {};
   const conversationSubs = new Map<string, ServerResponse[]>();
   const sendMessageRequests: Stack["sendMessageRequests"] = [];
+  const sendMessageAttachments: unknown[] = [];
   const answerAskRequests: Stack["answerAskRequests"] = [];
   const eventOf = (session: string, e: { kind: string; seq: number; at: number; data: Record<string, unknown> }) => ({ kind: e.kind, seq: e.seq, at: e.at, sessionId: "sid-" + session, data: e.data });
   const conversationPush = (session: string, body: Record<string, unknown>) => {
@@ -269,7 +272,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/pendingAsks\(/.test(q)) return json({ pendingAsks: (conversationPendingAsks[String(v.session)] ?? []).map((a) => { const { askId, ...data } = a; return { askId, data }; }) }), true;
     if (/sendMessage\(/.test(q)) {
       sendMessageRequests.push({ session: v.session, text: v.text });
-      conversationPush(String(v.session), { kind: "user_message", text: v.text, from: { kind: "web", id: "web-1" }, queued: false });
+      sendMessageAttachments.push(v.attachmentIds);
+      // the center takes an empty text when attachments come along (fix/image-only-send-0105)
+      const ids = Array.isArray(v.attachmentIds) ? (v.attachmentIds as string[]) : [];
+      conversationPush(String(v.session), { kind: "user_message", text: v.text, ...(ids.length ? { attachments: ids.map((id) => ({ id, name: "image", mimeType: "image/png" })) } : {}), from: { kind: "web", id: "web-1" }, queued: false });
       return json({ sendMessage: { result: "ok" } }), true;
     }
     if (/answerAsk\(/.test(q)) {
@@ -539,6 +545,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     conversationPaged,
     conversationStreams: (session) => (conversationSubs.get(session) ?? []).length,
     sendMessageRequests,
+    sendMessageAttachments,
     answerAskRequests,
     logs: () => log,
     close,

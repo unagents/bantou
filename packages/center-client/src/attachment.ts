@@ -140,6 +140,28 @@ export interface ByteSource {
 export function createAttachments(terminals: Terminals, opts: AttachmentsOptions = {}) {
   const log = opts.log;
   return {
+    /** One saved image of the session (`GET /sessions/<name>/attachments/<file>`); `undefined` when the center has none (404 and the like). */
+    async read(sessionName: string, file: string): Promise<{ type: string; data: Uint8Array } | undefined> {
+      const session = checkSessionName(sessionName);
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|gif|webp)$/i.test(file)) return undefined;
+      const target = await terminals.getTarget();
+      const url = sessionUrl(target.url, session, `attachments/${encodeURIComponent(file)}`);
+      const headers: Record<string, string> = {};
+      if (target.token) headers.authorization = `Bearer ${target.token}`;
+      let resp: Response;
+      try {
+        resp = await (opts.fetch ?? fetch)(url, { headers, signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS) });
+      } catch (e) {
+        throw new TerminalError(new CenterUnreachableError(connectKind(e)).message);
+      }
+      if (!resp.ok) {
+        if (resp.status === 404) return undefined;
+        throw new TerminalError(fixedStatusText(resp.status) ?? statusText(resp.status), resp.status);
+      }
+      const type = (resp.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+      if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(type)) return undefined;
+      return { type, data: new Uint8Array(await resp.arrayBuffer()) };
+    },
     async attachBytes(sessionName: string, sources: ByteSource[]): Promise<AttachOutcome> {
       const session = checkSessionName(sessionName);
       const target = await terminals.getTarget();

@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
           />
           <SubagentGroup v-else-if="row.type === 'subagent'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <AskCard v-else-if="row.type === 'ask'" :session="session" :ask="row.ask" :resolved="row.resolved" />
-          <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" />
+          <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" :session="session" />
           <MessageAssistant v-else-if="row.event.kind === 'assistant_block'" :text="row.event.text" :block="row.event.block" />
           <div v-else class="text-xs" :class="oneLineDanger(row.event) ? 'text-(--color-cork-danger-text) [overflow-wrap:anywhere]' : 'truncate text-(--color-cork-muted)'" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>
         </div>

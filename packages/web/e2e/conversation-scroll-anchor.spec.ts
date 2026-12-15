@@ -116,7 +116,8 @@ for (const size of SIZES) {
       // open a notice group above the pinned line (if one is in the DOM) and keep it open
       const group = conv.getByTestId("notice-group-line").first();
       if (await group.isVisible()) {
-        await group.click();
+        // dispatch, not click(): click() scrolls an off-screen line into view first, which is the user's scroll, not an anchor failure
+        await group.dispatchEvent("click");
         await page.waitForTimeout(400);
         expect(await drift()).toBeLessThanOrEqual(2);
       }

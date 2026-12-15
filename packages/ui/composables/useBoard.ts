@@ -1,6 +1,7 @@
 import type { UnlistenFn } from "~/tauri";
 import { useIntervalFn } from "@vueuse/core";
 import { listSessions, onSessionListChanged } from "../api";
+import { pruneComposerDrafts } from "./composerDrafts";
 import { rowSleepBlock } from "./sleepButton";
 import { DEFAULT_AGENT, agentMarkText, agentMissing, agentOf, agentTip, agentUnusable } from "./agentView";
 import { namedAgentShown } from "./namedAgents";
@@ -78,6 +79,7 @@ export function useBoard() {
   function setCenterList(next: SessionList) {
     if (next.rev < centerList.value.rev) return;
     centerList.value = next;
+    if (next.reachable && next.rev >= 0) pruneComposerDrafts(next.sessions.map((s) => s.name));
     // When each session was first seen connected (an `unknown` activity is shown only after `UNKNOWN_ACTIVITY_GRACE_MS`).
     const t = Date.now();
     const seen: Record<string, number> = {};

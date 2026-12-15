@@ -22,6 +22,7 @@ export function putConversationSession(stack: Stack, ask = false) {
     stack.conversationPendingAsks[CONV] = [{ ...body, at }];
   }
   stack.sendMessageRequests.length = 0;
+  stack.sendMessageAttachments.length = 0;
   stack.answerAskRequests.length = 0;
   stack.center.tools.set("session_list", [
     { name: CONV, state: "connected", view: "conversation" },
@@ -29,6 +30,12 @@ export function putConversationSession(stack: Stack, ask = false) {
   ]);
 }
 
+/** Sends from the composer the way its version does: the web version's button, or Enter in the desktop version (PC browsers). */
+export async function submit(page: Page) {
+  const send = page.getByTestId("composer-send");
+  if ((await send.count()) > 0) await send.click();
+  else await page.getByTestId("composer-input").press("Enter");
+}
 /** No horizontal scroll on the page (nothing wider than the window). */
 export const noSideScroll = (page: Page) =>
   page.evaluate(() => {
@@ -49,7 +56,7 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     await expect.poll(() => stack.conversationStreams(CONV)).toBeGreaterThan(0);
 
     await conv.getByTestId("composer-input").fill("こんにちは");
-    await conv.getByTestId("composer-send").click();
+    await submit(page);
     await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: CONV, text: "こんにちは" }]);
     await expect(conv.getByText("こんにちは")).toBeVisible();
     stack.conversationPush(CONV, { kind: "assistant_block", messageId: "m2", index: 0, block: "text", text: "応答が届いた" });
@@ -208,6 +215,6 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
       el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
     });
     await expect(page.getByTestId("composer-attachment")).toHaveCount(1);
-    await expect(page.getByTestId("composer-send")).toBeEnabled();
+    if ((await page.getByTestId("composer-send").count()) > 0) await expect(page.getByTestId("composer-send")).toBeEnabled();
   });
 }
