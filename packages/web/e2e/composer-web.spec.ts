@@ -105,8 +105,10 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       await input.fill("hi");
       const bgOn = await send.evaluate((el) => getComputedStyle(el).backgroundColor);
       expect(bgOn).not.toBe(bgOff);
+      // pointerdown は止めない（止めると WebKit の tap で click が来ない）。focus を奪う mousedown だけ止める
       const prevented = await send.evaluate((el) => ["pointerdown", "mousedown"].map((t) => el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true })) === false));
-      expect(prevented).toEqual([true, true]);
+      expect(prevented).toEqual([false, true]);
+      await expect(input).toBeFocused();
       await input.fill("");
       await clip.click();
       await expect(page.getByTestId("attach-file-input")).toHaveCount(1);

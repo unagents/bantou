@@ -227,16 +227,55 @@ function onFocus() {
   focused.value = true;
   composerDraftOf(props.session).focused = true;
 }
+/** pointer が下りている間の blur は、その pointer の click が届くまで枠の大きさを変えない（押した瞬間に縮んで click が外れるのを防ぐ）。上限 400ms。 */
+let ptrDown = false;
+let deferTimer: ReturnType<typeof setTimeout> | null = null;
+let deferred: (() => void) | null = null;
+function flushBlur() {
+  if (deferTimer) clearTimeout(deferTimer);
+  deferTimer = null;
+  const f = deferred;
+  deferred = null;
+  f?.();
+}
+function onPtrDown() {
+  ptrDown = true;
+}
+function onPtrEnd() {
+  ptrDown = false;
+  if (deferred) requestAnimationFrame(() => requestAnimationFrame(flushBlur));
+}
 function onBlur(e: FocusEvent) {
   gate.blur();
   composing.value = false;
-  if (typeof document === "undefined" || document.hasFocus()) {
-    focused.value = false;
-    // 要素が外される時の blur は数えない（作り直しの後でフォーカスを戻す）
-    const d = peekComposerDraft(props.session);
-    if (d && !leaving && (e.target as HTMLElement).isConnected) d.focused = false;
+  const apply = () => {
+    if (typeof document === "undefined" || document.hasFocus()) {
+      focused.value = false;
+      // 要素が外される時の blur は数えない（作り直しの後でフォーカスを戻す）
+      const d = peekComposerDraft(props.session);
+      if (d && !leaving && (e.target as HTMLElement).isConnected) d.focused = false;
+    }
+  };
+  if (ptrDown && !leaving && text.value === "" && attachments.value.length === 0) {
+    flushBlur();
+    deferred = apply;
+    deferTimer = setTimeout(flushBlur, 400);
+    return;
   }
+  apply();
 }
+onMounted(() => {
+  document.addEventListener("pointerdown", onPtrDown, true);
+  document.addEventListener("pointerup", onPtrEnd, true);
+  document.addEventListener("pointercancel", onPtrEnd, true);
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("pointerdown", onPtrDown, true);
+  document.removeEventListener("pointerup", onPtrEnd, true);
+  document.removeEventListener("pointercancel", onPtrEnd, true);
+  if (deferTimer) clearTimeout(deferTimer);
+  deferred = null;
+});
 const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
 const fieldStyle = computed(() => ({
   gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
@@ -255,7 +294,6 @@ function fit() {
   const lh = Number.parseFloat(cs.lineHeight) || 24;
   const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
   const fh = r.parentElement?.clientHeight ?? 0;
-  thumb.value = fh > 0 && fh < 460 ? 56 : 64;
   ta.style.height = "auto";
   ta.style.overflowY = "hidden";
   const want = ta.scrollHeight;
@@ -271,6 +309,19 @@ function fit() {
     cap = Math.min(cap, frame.clientHeight - used - MIN_VIEW - chrome);
   }
   cap = Math.max(cap, one);
+  if (frame && frame.clientHeight > 0 && attachments.value.length > 0) {
+    // 詰める順: 失敗の理由は 2 行（残りは中で scroll）→ 文字の範囲は 1 行 → 写真 56px を 48px へ。会話の窓は最低 MIN_VIEW。
+    const base = Math.max(56, thumb.value);
+    const withBase = (t: number) => r.offsetHeight - ta.offsetHeight + one - (thumb.value - t);
+    const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
+    const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
+    const used2 = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
+    const room = frame.clientHeight - used2 - MIN_VIEW;
+    const next = fh < 460 ? (withBase(base) > room ? 48 : 56) : 64;
+    if (next !== thumb.value) thumb.value = next;
+  } else {
+    thumb.value = fh > 0 && fh < 460 ? 56 : 64;
+  }
   const h = Math.min(Math.max(want, min), cap);
   ta.style.height = `${h}px`;
   ta.style.overflowY = want > h + 1 ? "auto" : "hidden";
@@ -336,7 +387,7 @@ function onKeydown(e: KeyboardEvent) {
       </li>
     </ul>
     <p v-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
-    <p v-else-if="notice" role="status" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
+    <p v-else-if="notice" role="status" class="mb-1 max-h-8 overflow-y-auto text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
     <div
       class="grid items-end gap-x-1 rounded-2xl border border-slate-700 bg-slate-900 p-1 focus-within:border-slate-500"
       :class="isWeb && expanded ? 'gap-y-0' : ''"
@@ -345,7 +396,7 @@ function onKeydown(e: KeyboardEvent) {
       :data-expanded="expanded ? '' : undefined"
       data-testid="composer-field"
     >
-      <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-8 overflow-x-auto pb-1 pl-2 pr-9 pt-3.5 [grid-area:chips]" data-testid="composer-attachments">
+      <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-9 overflow-x-auto overflow-y-hidden pb-1 pl-2 pr-10 pt-5 [grid-area:chips]" data-testid="composer-attachments">
         <li
           v-for="a in attachments"
           :key="a.id"
@@ -361,7 +412,6 @@ function onKeydown(e: KeyboardEvent) {
               :style="{ width: `${thumb}px`, height: `${thumb}px` }"
               :aria-label="`${a.name} を大きく見る`"
               data-testid="composer-attachment-image"
-              @pointerdown.prevent
               @mousedown.prevent
               @click="big = a.url!"
             >
@@ -375,10 +425,10 @@ function onKeydown(e: KeyboardEvent) {
             </button>
             <button
               type="button"
-              class="absolute -right-[30px] -top-3.5 flex size-11 items-start justify-start"
+              class="absolute -top-4 flex size-11 items-start justify-start"
+              :style="{ right: thumb < 56 ? '-34px' : '-30px' }"
               aria-label="画像を外す"
               data-testid="composer-attachment-remove"
-              @pointerdown.prevent
               @mousedown.prevent
               @click="detach(a.id)"
             >
@@ -392,8 +442,8 @@ function onKeydown(e: KeyboardEvent) {
         </li>
       </ul>
       <div v-if="failedReasons.length > 0" role="alert" class="flex min-w-0 items-center gap-2 px-2 pb-1 text-xs text-(--ui-error) [grid-area:fail]" data-testid="composer-attachment-error">
-        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ failedReasons.join(" / ") }}</span>
-        <button type="button" class="min-h-11 shrink-0 px-3 underline" data-testid="composer-attachment-retry" aria-label="失敗した画像をやり直す" @pointerdown.prevent @mousedown.prevent @click="retryAll">やり直す</button>
+        <span class="max-h-8 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">{{ failedReasons.join(" / ") }}</span>
+        <button type="button" class="min-h-11 shrink-0 px-3 underline" data-testid="composer-attachment-retry" aria-label="失敗した画像をやり直す" @mousedown.prevent @click="retryAll">やり直す</button>
       </div>
       <UTextarea
         v-model="text"
@@ -412,14 +462,13 @@ function onKeydown(e: KeyboardEvent) {
         @compositionend="onCompEnd"
         @blur="onBlur"
       />
-      <!-- fab。pointerdown / mousedown で focus を奪わない（keyboard を閉じない・押す前に形が変わらない） -->
+      <!-- fab。mousedown で focus を奪わない（keyboard を閉じない・押す前に形が変わらない） -->
       <button
         type="button"
         class="grid size-11 place-items-center rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:clip] hover:bg-slate-700 disabled:text-slate-600"
         :class="btnSelf"
         aria-label="画像を添付"
         data-testid="composer-attach"
-        @pointerdown.prevent
         @mousedown.prevent
         @click="attach"
       >
@@ -434,7 +483,6 @@ function onKeydown(e: KeyboardEvent) {
         aria-label="送信"
         :aria-busy="sending || waiting ? 'true' : undefined"
         data-testid="composer-send"
-        @pointerdown.prevent
         @mousedown.prevent
         @click="gate.press()"
       >
