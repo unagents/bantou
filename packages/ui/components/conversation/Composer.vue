@@ -230,6 +230,9 @@ function onFocus() {
 }
 /** pointer が下りている間の blur は、その pointer の click が届くまで枠の大きさを変えない（押した瞬間に縮んで click が外れるのを防ぐ）。上限 400ms。 */
 let ptrDown = false;
+/** pointerup の後、click が届く（または 400ms）までも操作の途中。指では pointerup → blur → click の順で来る。 */
+let ptrAwaitClick = false;
+let clickTimer: ReturnType<typeof setTimeout> | null = null;
 let deferTimer: ReturnType<typeof setTimeout> | null = null;
 let deferred: (() => void) | null = null;
 function flushBlur() {
@@ -239,12 +242,39 @@ function flushBlur() {
   deferred = null;
   f?.();
 }
-function onPtrDown() {
-  ptrDown = true;
+function endAwait() {
+  ptrAwaitClick = false;
+  if (clickTimer) clearTimeout(clickTimer);
+  clickTimer = null;
 }
-function onPtrEnd() {
-  ptrDown = false;
+function flushSoon() {
   if (deferred) requestAnimationFrame(() => requestAnimationFrame(flushBlur));
+}
+function onPtrDown(e: Event) {
+  endAwait();
+  // 入力欄の中で始まった操作は、縮みを待たせない
+  ptrDown = !(e.target instanceof Node && root.value?.contains(e.target));
+}
+function onPtrUp() {
+  if (!ptrDown) return;
+  ptrDown = false;
+  ptrAwaitClick = true;
+  if (clickTimer) clearTimeout(clickTimer);
+  clickTimer = setTimeout(() => {
+    endAwait();
+    flushSoon();
+  }, 400);
+}
+function onPtrCancel() {
+  // scroll・長押しなどで click は来ない
+  ptrDown = false;
+  endAwait();
+  flushSoon();
+}
+function onClickAfter() {
+  if (!ptrAwaitClick) return;
+  endAwait();
+  flushSoon();
 }
 function onBlur(e: FocusEvent) {
   gate.blur();
@@ -257,7 +287,7 @@ function onBlur(e: FocusEvent) {
       if (d && !leaving && (e.target as HTMLElement).isConnected) d.focused = false;
     }
   };
-  if (ptrDown && !leaving && text.value === "" && attachments.value.length === 0) {
+  if ((ptrDown || ptrAwaitClick) && !leaving && text.value === "" && attachments.value.length === 0) {
     flushBlur();
     deferred = apply;
     deferTimer = setTimeout(flushBlur, 400);
@@ -267,13 +297,16 @@ function onBlur(e: FocusEvent) {
 }
 onMounted(() => {
   document.addEventListener("pointerdown", onPtrDown, true);
-  document.addEventListener("pointerup", onPtrEnd, true);
-  document.addEventListener("pointercancel", onPtrEnd, true);
+  document.addEventListener("pointerup", onPtrUp, true);
+  document.addEventListener("pointercancel", onPtrCancel, true);
+  document.addEventListener("click", onClickAfter, true);
 });
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onPtrDown, true);
-  document.removeEventListener("pointerup", onPtrEnd, true);
-  document.removeEventListener("pointercancel", onPtrEnd, true);
+  document.removeEventListener("pointerup", onPtrUp, true);
+  document.removeEventListener("pointercancel", onPtrCancel, true);
+  document.removeEventListener("click", onClickAfter, true);
+  endAwait();
   if (deferTimer) clearTimeout(deferTimer);
   deferred = null;
 });
