@@ -200,7 +200,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   let afterCompact = false;
   /** 直前に出した利用制限の状態（同じ状態が続く間は 1 回だけ出す。allowed に戻ったら消す） */
   let lastRateLimit = "";
-  const rateLimitNotice = (line: Record<string, unknown>): PartialEvent[] => {
+  const rateLimitNotice = (line: Record<string, unknown>): NormalizedOutput[] => {
     const info = isRecord(line.rate_limit_info) ? line.rate_limit_info : undefined;
     const status = info !== undefined && typeof info.status === "string" ? info.status : "";
     if (status === "") return [];
