@@ -45,7 +45,7 @@ export function sessionUrl(mcpUrl: string, session: string, tail: string): strin
   try {
     const u = new URL(mcpUrl);
     if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("scheme");
-    return centerUrl(mcpUrl, ["sessions", session, tail]).href;
+    return centerUrl(mcpUrl, ["sessions", session, ...tail.split("/")]).href;
   } catch {
     throw new TerminalError("center の URL が不正");
   }

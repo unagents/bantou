@@ -41,7 +41,24 @@ async function setup(page: Page, stack: Parameters<typeof putConversationSession
     if (up.fail) return r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "保存できなかった（e2e）" }) });
     await r.fulfill({ json: { saved: [`/saved/up${n}.png`], errors: [], attached: [{ id: `up${n}.png`, name: "p.png" }] } });
   });
-  await page.route("**/api/sessions/*/attachments/*", (r) => r.fulfill({ status: 200, contentType: "image/png", body: png }));
+  // An image over 192KiB goes in parts (begin → parts/<n>; the last part answers like the single route). Answered in the real shapes.
+  const begun = new Map<string, { count: number; got: Set<number> }>();
+  await page.route("**/api/sessions/*/attachments/uploads", async (r) => {
+    const { size, partSize } = r.request().postDataJSON() as { size: number; partSize: number };
+    const id = `u${begun.size + 1}`;
+    begun.set(id, { count: Math.ceil(size / partSize), got: new Set() });
+    await r.fulfill({ json: { id, partSize, count: begun.get(id)!.count } });
+  });
+  await page.route("**/api/sessions/*/attachments/uploads/*/parts/*", async (r) => {
+    const [, id, index] = /uploads\/([^/]+)\/parts\/(\d+)$/.exec(new URL(r.request().url()).pathname)!;
+    const u = begun.get(id!)!;
+    u.got.add(Number(index));
+    if (u.got.size < u.count) return r.fulfill({ json: { received: u.got.size, count: u.count } });
+    const n = ++up.count;
+    await r.fulfill({ json: { saved: [`/saved/up${n}.png`], errors: [], attached: [{ id: `up${n}.png`, name: "p.png" }] } });
+  });
+  // a saved image is read back (GET only; the POSTs above are not images)
+  await page.route("**/api/sessions/*/attachments/*", (r) => (r.request().method() === "GET" ? r.fulfill({ status: 200, contentType: "image/png", body: png }) : r.fallback()));
   await page.goto(`/s/${CONV}`);
   await expect(page.getByTestId("composer-input")).toBeVisible();
   return up;

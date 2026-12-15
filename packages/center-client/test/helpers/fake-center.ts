@@ -79,6 +79,7 @@ export class FakeCenter {
     }
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
+    (req as IncomingMessage & { rawBody?: Buffer }).rawBody = Buffer.concat(chunks);
     let body: any = null;
     try {
       body = JSON.parse(Buffer.concat(chunks).toString("utf8"));

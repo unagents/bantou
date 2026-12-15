@@ -145,7 +145,7 @@ export function createAttachments(terminals: Terminals, opts: AttachmentsOptions
       const session = checkSessionName(sessionName);
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|gif|webp)$/i.test(file)) return undefined;
       const target = await terminals.getTarget();
-      const url = sessionUrl(target.url, session, `attachments/${encodeURIComponent(file)}`);
+      const url = sessionUrl(target.url, session, `attachments/${file}`);
       const headers: Record<string, string> = {};
       if (target.token) headers.authorization = `Bearer ${target.token}`;
       let resp: Response;
