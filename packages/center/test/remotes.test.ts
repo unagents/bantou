@@ -698,3 +698,30 @@ test("往復の通数（center の実物 × server の実物）: 起動時の聞
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("E5 wait: ws がつながっている間は 60 秒を越える無音でも返らない。切れて 15 秒で返る。終わった（ended）close はすぐ返る", async () => {
+  const s = setup();
+  await s.manager.send({ owner: "pm1", server: "srv", prompt: "x" });
+  s.tracker.bind("c1", "pm1-cap");
+  s.tracker.note("pm1-cap");
+  const waiting = s.manager.wait({ owner: "pm1", timeoutSec: 600 });
+  let settled = false;
+  void waiting.then(() => void (settled = true));
+  s.clock.advance(5 * 60_000);
+  s.tracker.note("other-cap"); // 起こす
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(settled, false, "つながっている間は長い無音で返らない");
+  s.tracker.unbind("c1", { ended: false });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(settled, false, "猶予の間");
+  s.clock.advance(15_000);
+  s.tracker.note("other-cap");
+  const v = await waiting;
+  assert.equal(v.state, "stopped");
+  // 終わった close
+  s.tracker.bind("c2", "pm1-cap");
+  const w2 = s.manager.wait({ owner: "pm1", timeoutSec: 600 });
+  await new Promise((r) => setTimeout(r, 30));
+  s.tracker.unbind("c2", { ended: true });
+  assert.equal((await w2).state, "stopped");
+});

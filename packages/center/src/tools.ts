@@ -275,7 +275,7 @@ export function registerTools(
     {
       title: "remote 一覧",
       description:
-        "center が保持する remote の控え（session × server の cap 単位）の一覧。各要素は remote_id（`<parent-id>@<server>`。parent-id = launch の parent-id = cap の名前）, session, server（server の agent-messenger の名前）, serverName, server_label, state（running = worker の ws の最後の書き込みから 60 秒以内 / stopped = 止まっている = 60 秒無音）, finishedAt（止まっている時だけ。ws の最後の書き込みの時刻）, model, createdAt, owners。owner が分かれば（header / query / 引数）その session の cap だけ、分からなければ全件。結果・report・質問は server から cap の名前に直接届くので、center の一覧には載らない。",
+        "center が保持する remote の控え（session × server の cap 単位）の一覧。各要素は remote_id（`<parent-id>@<server>`。parent-id = launch の parent-id = cap の名前）, session, server（server の agent-messenger の名前）, serverName, server_label, state（running = worker の ws がつながっている間（切れても 15 秒の猶予）/ 旧い server は最後の書き込みから 60 秒以内 / stopped = 止まっている（ws が切れて 15 秒、または終わった））, finishedAt（止まっている時だけ。ws の最後の書き込みの時刻）, model, createdAt, owners。owner が分かれば（header / query / 引数）その session の cap だけ、分からなければ全件。結果・report・質問は server から cap の名前に直接届くので、center の一覧には載らない。",
       inputSchema: { owner: ownerArg },
     },
     ({ owner }, extra) =>
@@ -300,7 +300,7 @@ export function registerTools(
     "remote_wait",
     {
       title: "remote 完了待ち",
-      description: "cap の worker が止まる（ws の最後の書き込みから 60 秒無音）まで待って、その cap の控え（state など）を返す。report は center が受けないので、書き込みが止まってから 60 秒で返る。remote_id 省略時は owner の cap のどれかが止まるまで。timeout_sec（既定 "+WAIT_DEFAULT_SEC+"、上限 1800）を超えたら state=running のまま返す",
+      description: "cap の worker が止まる（ws が切れて 15 秒、または終わった。つながっている間は長い無音でも返らない。旧い server は最後の書き込みから 60 秒無音）まで待って、その cap の控え（state など）を返す。remote_id 省略時は owner の cap のどれかが止まるまで。timeout_sec（既定 "+WAIT_DEFAULT_SEC+"、上限 1800）を超えたら state=running のまま返す",
       inputSchema: { ...remoteWaitSchema, owner: ownerArg },
     },
     ({ remote_id, server, timeout_sec, owner }, extra) =>
@@ -367,7 +367,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
       {
         title: "リセッション（引継ぎを残して新しい会話で起動し直す）",
         description:
-          `自分（呼び出し元 session）のリセッションを申告する（center がスリープの引継ぎを頼んできた時は、この道具で引継ぎを渡す。受理の後に turn を終えると center が session を止めて眠らせる）。引継ぎ（handoff）を center が保存して受理を返し、この turn が終わったあと center が ${w.name} を新しい会話（${w.continueWord} 無し）で起動し直す。起動し直した最初の入力で、center が引継ぎの本文（取り出せなかった時はその事と置き場）を渡す。新しい会話が自分で引きに行く必要は無い。他の session は指せない。利用者の入力待ち・動いている worker（remote の cap の ws が 60 秒以内に書いている）がある間は断られる。返り値 { accepted, handoff_id, stored（memory = 外部記憶に保存 / file = 外部記憶に届かず center の file に保存。どちらも center が保存先から取り出して渡す）, restart }。受理されたら短く再起動すると言って turn を終える`,
+          `自分（呼び出し元 session）のリセッションを申告する（center がスリープの引継ぎを頼んできた時は、この道具で引継ぎを渡す。受理の後に turn を終えると center が session を止めて眠らせる）。引継ぎ（handoff）を center が保存して受理を返し、この turn が終わったあと center が ${w.name} を新しい会話（${w.continueWord} 無し）で起動し直す。起動し直した最初の入力で、center が引継ぎの本文（取り出せなかった時はその事と置き場）を渡す。新しい会話が自分で引きに行く必要は無い。他の session は指せない。利用者の入力待ち・動いている worker（remote の cap の ws がつながっている・切れて 15 秒以内・旧い server は 60 秒以内に書いている）がある間は断られる。返り値 { accepted, handoff_id, stored（memory = 外部記憶に保存 / file = 外部記憶に届かず center の file に保存。どちらも center が保存先から取り出して渡す）, restart }。受理されたら短く再起動すると言って turn を終える`,
         inputSchema: { handoff: z.string().min(1).max(65536).describe("引継ぎの本文。仕掛かり・止まっている事・次の一手 / 決定と番号つきの未決 / 今の窓口") },
       },
       ({ handoff }) => guard(async () => json(await resession.request(owner, handoff))),
@@ -383,7 +383,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     {
       title: "remote-cap へ指示",
       description:
-        "server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws の最後の書き込みから running / 止まっている = 60 秒無音）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error。center 共通の設定の workerArgs（worker の claude に足す引数）を引数に分けられない（閉じていない引用符・NUL）時も launch を送らず error",
+        "server に worker の起動（launch）を送る。server は agent-messenger の名前（そのまま宛先）。parent-id にはこの session の cap の名前（<session 名>-cap）が入り、本文に server・worker の指定は入らない。model を省くと launch に model を入れない（server は --model を付けない）。center の居場所（届く address の候補の全部）も一緒に送り、worker の tracker が届く 1 個を選んでそこへ書く。返り値は送った事だけ { remote_id, server, model, sent: true }。worker の結果・report・質問は server から cap の名前（この session）に直接届く（center は転送しない）。worker の動きは remote_list / remote_wait（ws がつながっている間は running / 切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。この session に使う server の範囲（settings.servers）の外の server には送れない。center の ws の宛先が決まらない（center に届く address の候補が 0 個: loopback で待ち受けていて config の publicHost も無い）時は送らず error。center 共通の設定の workerArgs（worker の claude に足す引数）を引数に分けられない（閉じていない引用符・NUL）時も launch を送らず error",
       inputSchema: remoteSendSchema,
     },
     sendHandler,
@@ -421,7 +421,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     "remote_list",
     {
       title: "remote 一覧",
-      description: "この session の remote-cap の控え。使う server の範囲（session の設定 settings.servers）が決まっている時は、先頭の要素 { scope: { servers, out_of_scope_caps, note } } に範囲を出し、範囲外の server の cap は既定では出さない（include_out_of_scope: true で出す。範囲の指定が無ければ scope は付かない）。cap は server ごとに 1 つ: remote_id（`<parent-id>@<server>`。parent-id = cap の名前）, session, server（server の agent-messenger の名前）, serverName, server_label, state（running = worker の ws の最後の書き込みから 60 秒以内 / stopped = 止まっている = 60 秒無音）, finishedAt（止まっている時だけ。ws の最後の書き込みの時刻）, model, createdAt, owners。結果・report・質問は server から cap の名前（この session）に直接届くので、この一覧には載らない",
+      description: "この session の remote-cap の控え。使う server の範囲（session の設定 settings.servers）が決まっている時は、先頭の要素 { scope: { servers, out_of_scope_caps, note } } に範囲を出し、範囲外の server の cap は既定では出さない（include_out_of_scope: true で出す。範囲の指定が無ければ scope は付かない）。cap は server ごとに 1 つ: remote_id（`<parent-id>@<server>`。parent-id = cap の名前）, session, server（server の agent-messenger の名前）, serverName, server_label, state（running = worker の ws がつながっている間（切れても 15 秒の猶予）/ 旧い server は最後の書き込みから 60 秒以内 / stopped = 止まっている（ws が切れて 15 秒、または終わった））, finishedAt（止まっている時だけ。ws の最後の書き込みの時刻）, model, createdAt, owners。結果・report・質問は server から cap の名前（この session）に直接届くので、この一覧には載らない",
       inputSchema: {
         include_out_of_scope: z.boolean().optional().describe("true で、この session の使う server の範囲（settings.servers）の外の server の cap も出す（既定は出さない）"),
       },
@@ -442,7 +442,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     {
       title: "cap の状態確認",
       description:
-        "この session の cap ごとに 1 行の状態確認（本文は入らない）。返り値 { at, caps: [{ remote_id, server, line }], servers（この session の cap のある server ごとの版。server-info の答えを控えた物。未取得は不明）, truncated, omitted }。line は `<remote_id> | <実行中 / 止まっている> [| 最後の書き込み <分> 分前]`（状態は ws の最後の書き込みから。60 秒無音で止まっている）。1 回 40 行まで。他の session の cap は見えない。remote_id で 1 つの cap に絞れる",
+        "この session の cap ごとに 1 行の状態確認（本文は入らない）。返り値 { at, caps: [{ remote_id, server, line }], servers（この session の cap のある server ごとの版。server-info の答えを控えた物。未取得は不明）, truncated, omitted }。line は `<remote_id> | <実行中 / 止まっている> [| 最後の書き込み <分> 分前]`（状態は ws の接続から。切れて 15 秒で止まっている。旧い server は最後の書き込みから 60 秒）。1 回 40 行まで。他の session の cap は見えない。remote_id で 1 つの cap に絞れる",
       inputSchema: { remote_id: z.string().min(1).optional() },
     },
     ({ remote_id }) => guard(() => json(buildTaskStatus(remotes.list({ owner, includeOutOfScope: true }), owner, Date.now(), remote_id ? { remote_id } : undefined, link ? (s) => link.serverVersionOf(s) : undefined))),
@@ -451,7 +451,7 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     "remote_wait",
     {
       title: "remote 完了待ち",
-      description: "cap の worker が止まる（ws の最後の書き込みから 60 秒無音）まで待って、その cap の控え（state など）を返す。report は center が受けないので、書き込みが止まってから 60 秒で返る。remote_id・server 省略時はこの session の cap のどれかが止まるまで。timeout_sec（既定 "+WAIT_DEFAULT_SEC+"、上限 1800）を超えたら state=running のまま返す",
+      description: "cap の worker が止まる（ws が切れて 15 秒、または終わった。つながっている間は長い無音でも返らない。旧い server は最後の書き込みから 60 秒無音）まで待って、その cap の控え（state など）を返す。remote_id・server 省略時はこの session の cap のどれかが止まるまで。timeout_sec（既定 "+WAIT_DEFAULT_SEC+"、上限 1800）を超えたら state=running のまま返す",
       inputSchema: remoteWaitSchema,
     },
     ({ remote_id, server: srv, timeout_sec }) =>

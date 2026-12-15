@@ -7,12 +7,20 @@ import { createTracker, TRACKER_INTERVAL_MS, type TrackerSocket } from "../../..
 class FakeSocket implements TrackerSocket {
   readyState = 0;
   sent: string[] = [];
+  /** 開いた時にすぐ書く 1 行（E5）。sent（出力・待ちで書く行）とは分ける */
+  hello: string[] = [];
+  private helloDone = false;
   closed = false;
   private l: Record<string, Array<() => void>> = {};
   send(d: string): void {
+    if (!this.helloDone) {
+      this.helloDone = true;
+      this.hello.push(d);
+      return;
+    }
     this.sent.push(d);
   }
-  close(): void {
+  close(_code?: number, _reason?: string): void {
     this.closed = true;
     this.readyState = 3;
   }
@@ -20,7 +28,10 @@ class FakeSocket implements TrackerSocket {
     (this.l[t] ??= []).push(fn);
   }
   emit(t: "open" | "error" | "close"): void {
-    if (t === "open") this.readyState = 1;
+    if (t === "open") {
+      this.readyState = 1;
+      this.helloDone = false;
+    }
     for (const fn of this.l[t] ?? []) fn();
   }
 }
@@ -215,7 +226,7 @@ test("tracker: 実 WebSocket（global）で ws の受け側に 1 行届く", asy
   try {
     await sleep(100); // 接続を待つ
     t.touch();
-    await sleep(100);
+    assert.ok(received.length >= 1, "開いた時の 1 行が届く（この受け側は 1 data に 1 frame だけ読む）");
     assert.equal(received.length, 1);
     const body = JSON.parse(received[0] as string) as Record<string, string>;
     assert.equal(body["parent-id"], "cap-9");
@@ -471,4 +482,28 @@ test("tracker: 待ち中（setWaiting(true)）は出力が無くても間隔ご�
   await sleep(100);
   assert.equal(sock.sent.length, n, "待ちが終われば無音の間は書かない");
   t.close();
+});
+
+test("tracker(E5): ws が開くたびにすぐ 1 行書く（無音でも。つなぎ直しの後も）。形は列で待つ時と同じ", async () => {
+  const socks: FakeSocket[] = [];
+  const t = createTracker({ parentId: "cap-1", ws: "ws://x", intervalMs: 10_000, reconnectMs: 20, connect: () => { const s = new FakeSocket(); socks.push(s); return s; }, now: () => new Date("2026-11-23T01:02:03.000Z") });
+  socks[0]!.emit("open");
+  assert.equal(socks[0]!.hello.length, 1, "開いた時に書く");
+  assert.deepEqual(JSON.parse(socks[0]!.hello[0] as string), { "parent-id": "cap-1", at: "2026-11-23T01:02:03.000Z" });
+  socks[0]!.emit("close");
+  await sleep(60);
+  assert.equal(socks.length, 2);
+  socks[1]!.emit("open");
+  assert.equal(socks[1]!.hello.length, 1, "つなぎ直しの後にも書く");
+  t.close();
+});
+
+test("tracker(E5): 終わりの close は code 1000 で閉じる（center が終わった worker と分かる）", () => {
+  const sock = new FakeSocket();
+  sock.readyState = 1;
+  let code: number | undefined;
+  sock.close = (c?: number): void => { code = c; sock.readyState = 3; };
+  const t = createTracker({ parentId: "cap-1", ws: "ws://x", connect: () => sock });
+  t.close();
+  assert.equal(code, 1000);
 });

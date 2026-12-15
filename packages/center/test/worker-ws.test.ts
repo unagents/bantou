@@ -188,3 +188,104 @@ test("互換: server の tracker が、center の候補（届かない候補 + �
     await s.close();
   }
 });
+
+// -- E5: ws の接続を実行中の判定に使う --------------------------------------------------------
+
+test("E5 tracker: つながっている間は 60 秒を越える無音でも running。切れたら 15 秒の猶予の後に stopped。旧い server（結び付けなし）は 60 秒の判定のまま", () => {
+  let t = 1_000_000;
+  const tr = createWorkerTracker({ now: () => t });
+  tr.bind("c1", "a-cap");
+  t += 10 * 60_000;
+  assert.equal(tr.stateOf("a-cap"), "running", "つながっている間の長い無音");
+  tr.unbind("c1", { ended: false });
+  t += 14_999;
+  assert.equal(tr.stateOf("a-cap"), "running", "猶予の間");
+  t += 1;
+  assert.equal(tr.stateOf("a-cap"), "stopped", "15 秒で止まる");
+  // 旧い server: 結び付かない。最後の書き込みから 60 秒
+  tr.note("old-cap");
+  t += 59_999;
+  assert.equal(tr.stateOf("old-cap"), "running");
+  t += 1;
+  assert.equal(tr.stateOf("old-cap"), "stopped");
+  // 最後の書き込みから 60 秒以内に切れた物は、猶予が過ぎても 60 秒までは running
+  tr.note("n-cap");
+  tr.bind("c2", "n-cap");
+  tr.unbind("c2", { ended: false });
+  t += 20_000;
+  assert.equal(tr.stateOf("n-cap"), "running");
+});
+
+test("E5 tracker: 同じ parent-id の ws が複数ある時は 1 つでもつながっていれば running。終わった（ended）close は猶予を待たず stopped", () => {
+  let t = 1_000_000;
+  const tr = createWorkerTracker({ now: () => t });
+  tr.bind("c1", "a-cap");
+  tr.bind("c2", "a-cap");
+  tr.unbind("c1", { ended: false });
+  t += 5 * 60_000;
+  assert.equal(tr.stateOf("a-cap"), "running");
+  tr.unbind("c2", { ended: true });
+  assert.equal(tr.stateOf("a-cap"), "stopped", "終わった worker はすぐ stopped");
+  assert.equal(tr.stopAt("a-cap"), t);
+  tr.note("a-cap");
+  assert.equal(tr.stateOf("a-cap"), "running", "書き込みが来れば戻る");
+});
+
+test("E5 ws の口: center を起こし直した後、無音の worker が first line で結び付き running に戻る。つながったまま無音でも running。切れて 15 秒で stopped。終わりの close(1000) はすぐ stopped", async () => {
+  let now = 5_000_000;
+  const tracker = createWorkerTracker({ now: () => now });
+  const http: Server = createServer((_req, res) => res.writeHead(404).end());
+  const ws = attachWorkerWs(http, { token: TOKEN, tracker, log: () => {} });
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  const port = (http.address() as AddressInfo).port;
+  const url = `ws://127.0.0.1:${port}${WORKER_WS_PATH}?token=${workerTokenOf(TOKEN)}`;
+  try {
+    assert.equal(tracker.stateOf("w-cap"), "stopped", "起こし直した直後は何も知らない");
+    const a = await open(url);
+    a.send(JSON.stringify({ "parent-id": "w-cap", at: new Date(now).toISOString() }));
+    await until(() => tracker.stateOf("w-cap") === "running");
+    now += 10 * 60_000;
+    assert.equal(tracker.stateOf("w-cap"), "running", "つながったまま 60 秒を越える無音");
+    a.terminate(); // 異常な切れ（close frame 無し）
+    await until(() => tracker.stopAt("w-cap") !== Infinity);
+    now += 14_000;
+    assert.equal(tracker.stateOf("w-cap"), "running");
+    now += 1_000;
+    assert.equal(tracker.stateOf("w-cap"), "stopped", "切れて 15 秒");
+    const b = await open(url);
+    b.send(JSON.stringify({ "parent-id": "w-cap", at: new Date(now).toISOString() }));
+    await until(() => tracker.stateOf("w-cap") === "running");
+    b.close(1000, "done");
+    await until(() => tracker.stateOf("w-cap") === "stopped");
+  } finally {
+    ws.close();
+    http.closeAllConnections();
+    await new Promise<void>((r) => http.close(() => r()));
+  }
+});
+
+test("E5 ws の口: 相手が消えた half-open（pong が返らない）の ws は ping が 2 回続けて答えられなければ閉じる。答える ws は閉じない", async () => {
+  const tracker = createWorkerTracker();
+  const http: Server = createServer((_req, res) => res.writeHead(404).end());
+  const ws = attachWorkerWs(http, { token: TOKEN, tracker, log: () => {}, pingMs: 30, pingMisses: 2 });
+  await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
+  const port = (http.address() as AddressInfo).port;
+  const url = `ws://127.0.0.1:${port}${WORKER_WS_PATH}?token=${workerTokenOf(TOKEN)}`;
+  try {
+    const dead = await open(url.replace("ws://", "ws://"));
+    (dead as unknown as { _receiver: { removeAllListeners(e: string): void } })._receiver.removeAllListeners("ping"); // pong を返さない
+    const alive = await open(url);
+    dead.send(JSON.stringify({ "parent-id": "d-cap", at: new Date().toISOString() }));
+    alive.send(JSON.stringify({ "parent-id": "l-cap", at: new Date().toISOString() }));
+    let deadClosed = false;
+    dead.on("close", () => (deadClosed = true));
+    await until(() => deadClosed, 1500);
+    assert.equal(alive.readyState, WebSocket.OPEN);
+    assert.equal(tracker.stateOf("l-cap"), "running");
+    alive.close();
+  } finally {
+    ws.close();
+    http.closeAllConnections();
+    await new Promise<void>((r) => http.close(() => r()));
+  }
+});

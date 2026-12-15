@@ -8,8 +8,15 @@ import type { Logger } from "./log.js";
 /** worker の ws の口の path。server の worker の tracker が launch の `ws` の宛先（`ws://<host>:<port>/ws/worker?token=<token>`）に繋ぐ。 */
 export const WORKER_WS_PATH = "/ws/worker";
 
-/** 最後の書き込みからこれだけ無音なら「止まっている」。 */
+/** 最後の書き込みからこれだけ無音なら「止まっている」（ws に結び付かない旧い server の判定。結び付いた ws が切れた後も、この長さは running のまま）。 */
 export const SILENT_MS = 60_000;
+
+/** 結び付いた ws が切れてから「止まっている」までの猶予（tracker のつなぎ直しのため）。 */
+export const GRACE_MS = 15_000;
+
+/** half-open の見分け: ping の間隔と、答えが無いまま続けて何回で閉じるか。 */
+export const PING_MS = 30_000;
+export const PING_MISSES = 2;
 
 /** worker の tracker が 1 行書く内容（出力が在った時だけ、5 秒間隔）。 */
 export interface WorkerLine {
@@ -30,16 +37,29 @@ export interface WorkerTracker {
   forget(parentId: string): void;
   /** 最後の書き込みの時刻（ms）。無ければ undefined。 */
   lastAt(parentId: string): number | undefined;
-  /** 最後の書き込みの時刻から SILENT_MS 以内なら running、それ以外は stopped。 */
+  /** ws を parent-id に結び付ける（1 行目が届いた時）。つながっている間は running。 */
+  bind(connId: object | string, parentId: string): void;
+  /** 結び付いた ws が切れた。ended = 終わりの close（code 1000）なら猶予を待たず stopped。 */
+  unbind(connId: object | string, opts: { ended: boolean }): void;
+  /** running = つながっている ws が 1 つでも在る / 最後の書き込みから SILENT_MS 以内 / 切れてから猶予（GRACE_MS）以内。それ以外は stopped。 */
   stateOf(parentId: string): WorkerState;
+  /** 「止まっている」へ変わる時刻（ms）。つながっている間は Infinity、止まっていれば過去の時刻、何も知らなければ undefined。 */
+  stopAt(parentId: string): number | undefined;
   /** 状態が変わりうる（書き込みを受けた・消えた）時に呼ぶ。 */
   onChange(fn: (parentId: string) => void): () => void;
 }
 
-export function createWorkerTracker(opts: { now?: () => number; silentMs?: number } = {}): WorkerTracker {
+export function createWorkerTracker(opts: { now?: () => number; silentMs?: number; graceMs?: number } = {}): WorkerTracker {
   const now = opts.now ?? Date.now;
   const silentMs = opts.silentMs ?? SILENT_MS;
+  const graceMs = opts.graceMs ?? GRACE_MS;
   const last = new Map<string, number>();
+  const conns = new Map<object | string, string>();
+  const connected = new Map<string, number>();
+  /** 結び付いた ws が最後に切れた時刻。 */
+  const droppedAt = new Map<string, number>();
+  /** 終わりの close を受けた（次の書き込み・結び付きまで stopped）。 */
+  const ended = new Set<string>();
   const listeners = new Set<(parentId: string) => void>();
   const emit = (id: string): void => {
     for (const l of [...listeners]) l(id);
@@ -48,16 +68,49 @@ export function createWorkerTracker(opts: { now?: () => number; silentMs?: numbe
     silentMs,
     note(id) {
       last.set(id, now());
+      ended.delete(id);
       emit(id);
     },
     forget(id) {
       last.delete(id);
+      droppedAt.delete(id);
+      ended.delete(id);
+      for (const [c, p] of [...conns]) if (p === id) conns.delete(c);
+      connected.delete(id);
       emit(id);
     },
     lastAt: (id) => last.get(id),
+    bind(c, id) {
+      if (conns.has(c)) return;
+      conns.set(c, id);
+      connected.set(id, (connected.get(id) ?? 0) + 1);
+      ended.delete(id);
+      emit(id);
+    },
+    unbind(c, o) {
+      const id = conns.get(c);
+      if (id === undefined) return;
+      conns.delete(c);
+      const n = (connected.get(id) ?? 1) - 1;
+      if (n > 0) connected.set(id, n);
+      else {
+        connected.delete(id);
+        droppedAt.set(id, now());
+        if (o.ended) ended.add(id);
+      }
+      emit(id);
+    },
+    stopAt(id) {
+      if ((connected.get(id) ?? 0) > 0) return Infinity;
+      const l = last.get(id);
+      const d = droppedAt.get(id);
+      if (l === undefined && d === undefined) return undefined;
+      if (ended.has(id) && d !== undefined) return d;
+      return Math.max(l !== undefined ? l + silentMs : -Infinity, d !== undefined ? d + graceMs : -Infinity);
+    },
     stateOf(id) {
-      const t = last.get(id);
-      return t !== undefined && now() - t < silentMs ? "running" : "stopped";
+      const at = this.stopAt(id);
+      return at !== undefined && now() < at ? "running" : "stopped";
     },
     onChange(fn) {
       listeners.add(fn);
@@ -132,8 +185,10 @@ const reject = (socket: Duplex, status: string): void => {
  * http server の upgrade に WORKER_WS_PATH の ws の口を付ける。認証は派生 token（workerTokenOf。旧い形の center の token も受ける）を query `?token=`（無ければ Authorization: Bearer）で受ける。
  * 受けた 1 行ごとに tracker.note(parent-id)。返事は書かない。戻り値は後始末。
  */
-export function attachWorkerWs(http: Server, opts: { token: string; tracker: WorkerTracker; log: Logger }): { close: () => void } {
+export function attachWorkerWs(http: Server, opts: { token: string; tracker: WorkerTracker; log: Logger; pingMs?: number; pingMisses?: number }): { close: () => void } {
   const { token, tracker, log } = opts;
+  const pingMs = opts.pingMs ?? PING_MS;
+  const pingMisses = opts.pingMisses ?? PING_MISSES;
   const wss = new WebSocketServer({ noServer: true });
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
     let url: URL;
@@ -153,11 +208,43 @@ export function attachWorkerWs(http: Server, opts: { token: string; tracker: Wor
     wss.handleUpgrade(req, socket, head, (ws) => {
       // 届いた事の記録: どの address で受けたか（local）と相手（from）。届かない時に、どの候補が使われたかを log で追える
       log(`worker ws: 接続 local=${req.socket.localAddress ?? "?"} from=${req.socket.remoteAddress ?? "?"}`);
+      // 1 行目で parent-id に結び付ける。この ws がつながっている間は running（旧い server は 1 行目が出力の時だけ。結び付いても判定は壊れない）
+      let bound: string | undefined;
       ws.on("message", (data: RawData, isBinary: boolean) => {
         if (isBinary) return;
-        for (const l of parseWorkerLines(data.toString("utf8"))) tracker.note(l["parent-id"]);
+        missed = 0;
+        for (const l of parseWorkerLines(data.toString("utf8"))) {
+          if (bound === undefined) {
+            bound = l["parent-id"];
+            tracker.bind(ws, bound);
+          }
+          tracker.note(l["parent-id"]);
+        }
       });
-      ws.on("close", () => log("worker ws: 切断"));
+      // half-open（相手が消えて close が来ない）の見分け: ping に pong が pingMisses 回続けて無ければ閉じる
+      let missed = 0;
+      ws.on("pong", () => {
+        missed = 0;
+      });
+      const pinger = setInterval(() => {
+        if (missed >= pingMisses) {
+          log("worker ws: ping に答えが無いので閉じる");
+          ws.terminate();
+          return;
+        }
+        missed++;
+        try {
+          ws.ping();
+        } catch {
+          // 閉じる途中
+        }
+      }, pingMs);
+      pinger.unref?.();
+      ws.on("close", (code: number) => {
+        clearInterval(pinger);
+        if (bound !== undefined) tracker.unbind(ws, { ended: code === 1000 });
+        log("worker ws: 切断");
+      });
       ws.on("error", (e) => log(`worker ws: error ${e.message}`));
     });
   };
