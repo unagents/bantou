@@ -323,9 +323,11 @@ const btnSelf = computed(() => (isWeb.value && (!expanded.value || tight.value) 
 /** 文字の範囲の高さ（autoResize は使わない）。上限 = 「10 行」と「残りの高さ（会話の窓に最低 1 行を残す）」の小さい方。越えた文は中で scroll する。 */
 const MIN_VIEW = 48;
 /** 1 段に詰めた時（高さが足りない）は、釦を見える範囲に残すのを優先し、会話の窓の最低は 16px まで譲る。 */
-const viewMin = () => (ladder() ? 0 : tight.value ? 16 : MIN_VIEW);
+const viewMin = () => (ladder() ? 0 : tight.value && wide() ? 16 : MIN_VIEW);
+/** 横置きの低い画面（幅 600px 以上で、幅 >= 高さ）だけ、1 段に詰める新しい条件と窓の譲りを効かせる。縦置きは従来のまま。 */
+const wide = () => typeof window !== "undefined" && window.innerWidth >= 600 && window.innerWidth >= window.innerHeight;
 /** 1 段で写真がある時（と、さらに詰めた時）は、会話の窓 0px・写真の列 24px・0px まで譲る。 */
-const ladder = () => squeeze.value || (tight.value && attachments.value.length > 0);
+const ladder = () => wide() && (squeeze.value || (tight.value && attachments.value.length > 0));
 /** 1 段に詰めても入らない時は、写真の列（top）を 0px にして、クリップの上に枚数の印を出す。 */
 const topHidden = ref(false);
 /** 1 段の形で、写真の列を譲れる下限（scroll の範囲）。 */
@@ -359,10 +361,10 @@ function fit() {
   const lh = Number.parseFloat(cs.lineHeight) || 24;
   const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
   const fh = r.parentElement?.clientHeight ?? 0;
-  const nowTight = fh > 0 && (fh < 120 || (expanded.value && !twoRowFits(r)));
+  const nowTight = fh > 0 && (fh < 120 || (wide() && expanded.value && !twoRowFits(r)));
   r.style.marginTop = "";
   let nowSqueeze = false;
-  if (nowTight) {
+  if (nowTight && wide()) {
     const fr = r.parentElement!;
     const vw = fr.querySelector<HTMLElement>('[data-testid="conversation-view"]');
     const outs = Array.from(fr.children).filter((c) => c !== r && c !== vw && !(vw && c.contains(vw)));
