@@ -91,7 +91,7 @@ const candidates = computed(() => commandCandidatesOf(text.value, props.commands
 
 async function send() {
   if (block.value) return;
-  cancelPending();
+  gate.cancel();
   sending.value = true;
   notice.value = null;
   try {
