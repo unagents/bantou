@@ -2,7 +2,7 @@
 // 続く道具の呼び出しの 1 行（まとめ）。閉じた形は要約（種類ごとの数）。動作中は今の動きと印、失敗は「失敗 N」。
 // 開くと 1 呼び出し 1 行の一覧（各行を押すと今までの詳しい中身）。開閉は親（ConversationView）が session ごとに持つ。
 import type { ConversationRow } from "../../composables/conversationView";
-import { runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runRunningOf, runSummaryOf, runToggleKeys, toolShortLineOf } from "../../composables/toolRun";
+import { runBackgroundOf, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runRunningOf, runSummaryOf, runToggleKeys, toolShortLineOf } from "../../composables/toolRun";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
 
@@ -16,6 +16,7 @@ const failed = computed(() => runFailedOf(props.row.items));
 const denied = computed(() => runDeniedOf(props.row.items));
 const interrupted = computed(() => runInterruptedOf(props.row.items));
 const running = computed(() => runRunningOf(props.row.items));
+const background = computed(() => runBackgroundOf(props.row.items));
 </script>
 
 <template>
@@ -33,6 +34,7 @@ const running = computed(() => runRunningOf(props.row.items));
       <span v-if="failed > 0" class="shrink-0 font-semibold text-(--color-cork-danger-text)" data-testid="tool-run-failed">失敗 {{ failed }}</span>
       <span v-if="denied > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-denied">許可しなかった {{ denied }}</span>
       <span v-if="interrupted > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-interrupted">中断</span>
+      <span v-if="background > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-background">裏で {{ background }}</span>
       <span v-if="running" class="min-w-0 flex-1 truncate font-mono" data-testid="tool-run-now">{{ toolShortLineOf(running.call) }}</span>
     </button>
     <div v-if="open" class="mt-1 space-y-1 border-l border-(--color-cork-elevated) pl-3" data-testid="tool-run-list">
@@ -44,6 +46,7 @@ const running = computed(() => runRunningOf(props.row.items));
           :result="it.result"
           :ended="it.ended"
           :outcome="it.outcome"
+          :background="it.background"
           :open="isOpen(it.key)"
           :full="isOpen(`${it.key}:full`)"
           @toggle="emit('toggle', it.key)"

@@ -35,7 +35,7 @@ export type RunTask = { key: string; text: string; danger: boolean };
  * outcome: error の結果の理由。denied=利用者が許可を断った（ask_resolved deny の後の同じ道具の error）、
  * interrupted=直後の turn_end が interrupted（利用者の中断・再起動の中断）。無ければ道具そのものの error。
  */
-export type ToolEnd = { ended?: boolean; outcome?: "denied" | "interrupted"; /** 許可の問いに答えが無く、実行前 */ waiting?: boolean };
+export type ToolEnd = { ended?: boolean; outcome?: "denied" | "interrupted"; /** 許可の問いに答えが無く、実行前 */ waiting?: boolean; /** background で起動し、同じ toolUseId の task の notification がまだ来ていない（裏で実行中） */ background?: boolean };
 
 /** まとまりの 1 つ（道具か subagent の行）。 */
 export type ToolRunItem = Extract<ConversationRow, { type: "tool" | "subagent" }>;
@@ -98,15 +98,19 @@ export function rowsOf(
     const hit = cands.find((x) => inputKey(calls.get(x.toolUseId)!.input) === inputKey(ask.input)) ?? cands[0];
     if (hit) denied.add(hit.toolUseId);
   }
+  const notified = new Set<string>();
+  for (const e of events) if (e.kind === "task" && e.phase === "notification" && e.toolUseId) notified.add(e.toolUseId);
   const endOf = (call: ToolCallEvent, result: ToolResultEvent | undefined): ToolEnd => {
     const te = endAfter(call.seq);
     const out: ToolEnd = {};
+    if (result?.backgrounded && !notified.has(call.toolUseId)) out.background = true;
     if (te) out.ended = true;
     if (!result && !te) {
       const hit = events.find((x): x is AskEvent => x.kind === "ask" && x.seq < call.seq + 1000000 && x.toolName === call.name && !resolvedOf.has(x.askId) && inputKey(x.input) === inputKey(call.input));
       if (hit) out.waiting = true;
     }
-    if (result?.isError) {
+    if (result?.isError && result.outcome) out.outcome = result.outcome; // center が分けた理由。無い（古い center）時だけ、下の推測
+    else if (result?.isError) {
       if (denied.has(call.toolUseId)) out.outcome = "denied";
       else if (isRestartInterrupt(result.content)) out.outcome = "interrupted";
       else {
@@ -175,18 +179,19 @@ export function toolStateOf(result: Pick<ToolResultBody, "isError"> | undefined)
 }
 
 /** 行の表示の状態: 道具の状態に、断られた / 中断（結果の無いまま turn が終わった物も）を足す。 */
-export type ToolRowState = ToolState | "denied" | "interrupted" | "waiting";
+export type ToolRowState = ToolState | "denied" | "interrupted" | "waiting" | "background";
 
-export function toolRowStateOf(it: { result?: Pick<ToolResultBody, "isError">; ended?: boolean; outcome?: "denied" | "interrupted"; waiting?: boolean }): ToolRowState {
+export function toolRowStateOf(it: { result?: Pick<ToolResultBody, "isError">; ended?: boolean; outcome?: "denied" | "interrupted"; waiting?: boolean; background?: boolean }): ToolRowState {
   if (!it.result) return it.ended ? "interrupted" : it.waiting ? "waiting" : "running";
+  if (it.background && !it.result.isError) return "background";
   if (it.result.isError && it.outcome) return it.outcome;
   return toolStateOf(it.result);
 }
 
-export const TOOL_STATE_LABEL: Record<ToolRowState, string> = { running: "実行中", success: "成功", error: "error", denied: "許可しなかった", interrupted: "中断", waiting: "許可待ち" };
+export const TOOL_STATE_LABEL: Record<ToolRowState, string> = { running: "実行中", success: "成功", error: "error", denied: "許可しなかった", interrupted: "中断", waiting: "許可待ち", background: "実行中（裏）" };
 
 export function toolStateClassOf(state: ToolRowState): string {
-  return state === "error" ? "text-(--color-cork-danger-text)" : state === "denied" || state === "interrupted" || state === "waiting" ? "text-(--color-cork-muted)" : state === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)";
+  return state === "error" ? "text-(--color-cork-danger-text)" : state === "denied" || state === "interrupted" || state === "waiting" || state === "background" ? "text-(--color-cork-muted)" : state === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)";
 }
 
 /** 要約の長さの上限（文字） */
@@ -275,14 +280,21 @@ export function headLines(text: string, n = RESULT_HEAD_LINES): { head: string; 
   return { head: lines.slice(0, n).join("\n"), rest: lines.length - n };
 }
 
+/** 裏の作業の終わりの文（claude の status のまま。subagent の物は「サブエージェント」と書く）。 */
+export function taskStatusText(status: string, taskType?: string): string {
+  const who = taskType === "local_agent" ? "裏のサブエージェント" : "裏の作業";
+  return status === "failed" ? `${who}が失敗` : status === "stopped" ? `${who}を止めた` : `${who}が終わった`;
+}
+
 /** subagent の見出しの 1 行: 「subagent: 説明（n 件）」と最後の task の進み。 */
 export function subagentLineOf(row: { call: Pick<ToolCallBody, "name" | "input">; children: readonly unknown[] }): string {
   return `subagent: ${toolSummaryOf(row.call) || row.call.name}（${row.children.length} 件）`;
 }
 
-export function taskProgressOf(tasks: readonly Pick<TaskBody, "phase" | "summary">[]): string | null {
+export function taskProgressOf(tasks: readonly Pick<TaskBody, "phase" | "summary" | "taskStatus" | "taskType">[]): string | null {
   const last = tasks[tasks.length - 1];
   if (!last) return null;
+  if (last.phase === "notification" && last.taskStatus) return `${taskStatusText(last.taskStatus, last.taskType)}${last.summary ? `: ${clip(last.summary)}` : ""}`;
   return last.summary ? `${last.phase}: ${clip(last.summary)}` : last.phase;
 }
 
@@ -541,7 +553,7 @@ export function oneLineOf(e: ConversationEvent): string {
     case "context":
       return `context: ${Math.round(e.percentage)}%`;
     case "divider":
-      return e.reason === "migrated" ? "— 会話の表示へ移った（前の会話はここより上） —" : `— ${e.reason} —`;
+      return e.reason === "migrated" ? "— 会話の表示へ移った（前の会話はここより上） —" : e.reason === "compact" ? "— 会話を圧縮した —" : e.reason === "clear" ? "— 会話を新しくした —" : `— ${e.reason} —`;
     case "notice":
       return `${e.level}: ${e.text}`;
     case "resync":

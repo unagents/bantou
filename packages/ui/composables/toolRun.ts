@@ -2,7 +2,7 @@
 // rowsOf の結果（古い → 新しい）を受け、間に文章が入らず続く tool / subagent の行（thinking を挟む物も）を type "toolrun" の 1 行にする。
 // ask・assistant の文章・利用者の発言・divider・error 等は切れ目になり、そのまま残る。
 import type { ConversationRow, RunTask, ToolRunItem } from "./conversationView";
-import { toolRowStateOf } from "./conversationView";
+import { taskStatusText, toolRowStateOf } from "./conversationView";
 import type { ConversationEvent } from "../types/conversation";
 
 type Row = ConversationRow;
@@ -16,10 +16,31 @@ function isTool(r: Row): r is ToolRunItem {
 }
 
 const FAIL_RE = /fail|error|失敗|エラー/i;
-function taskLineOf(e: Extract<ConversationEvent, { kind: "task" }>): RunTask | null {
+type TaskMeta = { backgrounded?: boolean; taskType?: string };
+/** taskId ごとの印（backgrounded は true を見たら true。taskType は在れば覚える）。 */
+function taskMetaOf(rows: readonly Row[]): Map<string, TaskMeta> {
+  const m = new Map<string, TaskMeta>();
+  for (const r of rows) {
+    const e = eventOf(r);
+    if (e?.kind !== "task") continue;
+    const cur = m.get(e.taskId) ?? {};
+    if (e.backgrounded === true) cur.backgrounded = true;
+    else if (e.backgrounded === false && cur.backgrounded === undefined) cur.backgrounded = false;
+    if (e.taskType) cur.taskType = e.taskType;
+    m.set(e.taskId, cur);
+  }
+  return m;
+}
+function taskLineOf(e: Extract<ConversationEvent, { kind: "task" }>, meta: TaskMeta | undefined): RunTask | null {
   if (e.phase !== "notification") return null;
-  const failed = !!e.summary && FAIL_RE.test(e.summary);
-  return { key: `e${e.seq}`, danger: failed, text: failed ? `裏の作業が失敗: ${e.summary}` : `裏の作業が終わった${e.summary ? `: ${e.summary}` : ""}` };
+  if (e.ownedBySubagent) return null;
+  // 前景の Bash も約 3 秒で task の event が出る。backgrounded を見た物だけ出す（backgrounded の項目が無い古い center は、今まで通り全部）
+  if (meta?.backgrounded === false) return null;
+  const type = e.taskType ?? meta?.taskType;
+  const status = e.taskStatus;
+  const failed = status ? status === "failed" : !!e.summary && FAIL_RE.test(e.summary);
+  const head = status ? taskStatusText(status, type) : failed ? taskStatusText("failed", type) : taskStatusText("completed", type);
+  return { key: `e${e.seq}`, danger: failed, text: `${head}${e.summary ? `: ${e.summary}` : ""}` };
 }
 const eventOf = (r: Row) => (r.type === "event" ? r.event : null);
 
@@ -34,6 +55,7 @@ function isHidden(r: Row): boolean {
 
 export function groupToolRuns(input: readonly Row[]): Row[] {
   const rows = input.filter((r) => !isHidden(r));
+  const metas = taskMetaOf(input);
   const out: Row[] = [];
   let run: ToolRunItem[] | null = null;
   let tasks: RunTask[] = [];
@@ -52,7 +74,7 @@ export function groupToolRuns(input: readonly Row[]): Row[] {
       else run = [r];
       pending = [];
     } else if (e?.kind === "task") {
-      const t = taskLineOf(e);
+      const t = taskLineOf(e, metas.get(e.taskId));
       if (run) {
         if (t) tasks.push(t);
       } else if (t?.danger) out.push({ key: t.key, type: "event", event: { kind: "notice", level: "error", code: "task", text: t.text, seq: e.seq, at: e.at, sessionId: e.sessionId } as ConversationEvent });
@@ -180,4 +202,10 @@ export function toolTargetOf(call: { name: string; input: unknown }): string {
 export function toolShortLineOf(call: { name: string; input: unknown }): string {
   const t = toolTargetOf(call);
   return t ? `${call.name}: ${t}` : call.name;
+}
+
+
+/** 裏（background）で動いている数。まとめの「動いている印」は前景（runRunningOf）だけで回し、裏は数で出す。 */
+export function runBackgroundOf(items: readonly ToolRunItem[]): number {
+  return items.filter((it) => toolRowStateOf(it) === "background").length;
 }

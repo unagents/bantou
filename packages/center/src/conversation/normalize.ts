@@ -183,6 +183,8 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
 
   const ev = (body: ConversationEventBody): NormalizedOutput => ({ type: "event", event: { ...body, at: now(), sessionId } });
   const notice = (level: "info" | "warn" | "error", code: string, text: string) => ev({ kind: "notice", level, code, text });
+  /** compact_boundary の後、要約の発言（synthetic の user）が来るまで。要約は他の session の発言として出さない。 */
+  let afterCompact = false;
   const parentOf = (v: unknown) => str(v) ?? undefined;
 
   /**
@@ -264,7 +266,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   function user(line: Extract<ClassifiedStreamLine, { kind: "user" }>["line"]): NormalizedOutput[] {
     const out: NormalizedOutput[] = [];
     const content = line.message.content;
-    if (isExternalUserLine(line) && !str(line.parent_tool_use_id)) {
+    if (isExternalUserLine(line) && !str(line.parent_tool_use_id) && !(afterCompact && line.isSynthetic === true)) {
       const text = userText(content);
       if (text !== undefined && text.trim() !== "")
         out.push(ev({ kind: "user_message", text: text.length > PEER_TEXT_MAX ? text.slice(0, PEER_TEXT_MAX) : text, from: peerRef(line.origin), queued: false }));
@@ -391,6 +393,10 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       // turn の途中（plan を抜けた時等）は running。待機中に mode を替えた時にも来るので、その時は idle（running だと次の turn まで作業中と出る）
       return [ev({ kind: "status", state: inTurn ? "running" : "idle", permissionMode: line.permissionMode as string })];
     }
+    if (sub === "compact_boundary") {
+      afterCompact = true;
+      return [ev({ kind: "divider", reason: "compact" })];
+    }
     return [notice("info", `system:${sub}`, sub)];
   }
 
@@ -398,6 +404,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     open.clear();
     streamingMessageId = undefined;
     inTurn = false;
+    afterCompact = false;
     const reasonText = str(line.terminal_reason);
     // 実測: interrupt で止めた turn は subtype "error_during_execution"・terminal_reason "aborted_streaming"（文の途中）か "aborted_tools"（道具の実行中・許可待ち）
     const interrupted = reasonText?.startsWith("aborted_") === true || /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
@@ -448,6 +455,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       case "control_response":
         return [];
       case "unknown":
+        if (classified.line.type === "conversation_reset") return [ev({ kind: "divider", reason: "clear" })];
         if (classified.line.type === "command_lifecycle" || classified.line.type === "rate_limit_event") return [];
         // 生の JSON は出さない（account の利用制限などが入る）。type の名前だけ
         return [notice("info", "unknown_line", typeof classified.line.type === "string" && classified.line.type !== "" ? classified.line.type : "(type 無し)")];

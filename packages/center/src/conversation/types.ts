@@ -90,7 +90,7 @@ export type StatusBody = {
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
 /** windowTokens・model は分かる時だけ（B10。claude の get_context_usage、codex の modelContextWindow） */
 export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string };
-export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "restart" | "migrated" };
+export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "compact" | "restart" | "migrated" };
 /** login 切れ = code "auth_required" */
 export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string };
 /** client は覚えている分を捨て latest の頁から取り直す（S4・S5）。`epoch` は今の center の起動の印 */

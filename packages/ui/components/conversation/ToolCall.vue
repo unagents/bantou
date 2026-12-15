@@ -6,7 +6,7 @@ import type { ToolCallEvent, ToolResultEvent } from "../../composables/conversat
 import { toolShortLineOf } from "../../composables/toolRun";
 import { formatInput, headLines, resultTextOf, toolRowStateOf, toolStateClassOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
 
-const props = defineProps<{ call: ToolCallEvent; result?: ToolResultEvent; ended?: boolean; outcome?: "denied" | "interrupted"; open: boolean; full?: boolean }>();
+const props = defineProps<{ call: ToolCallEvent; result?: ToolResultEvent; ended?: boolean; outcome?: "denied" | "interrupted"; background?: boolean; open: boolean; full?: boolean }>();
 const emit = defineEmits<{ (e: "toggle"): void; (e: "toggleFull"): void }>();
 
 const state = computed(() => toolRowStateOf(props));
