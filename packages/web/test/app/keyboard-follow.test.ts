@@ -35,3 +35,9 @@ test("keyboard follow: a shorter visual viewport at the same width is the keyboa
   assert.equal(keyboardShown({ width: 844, height: 200 }, 390, base), true);
   assert.equal(keyboardShown({ width: 390, height: 844 }, 844, null), false);
 });
+
+test("keyboard follow: a touch device at PC width (iPad landscape) is pinned; a mouse is not", () => {
+  assert.deepEqual(viewportBox({ offsetTop: 0, height: 420 }, true, true), { top: 0, height: 420 });
+  assert.equal(viewportBox({ offsetTop: 0, height: 420 }, true, false), null);
+  assert.equal(viewportBox(null, true, true), null);
+});
