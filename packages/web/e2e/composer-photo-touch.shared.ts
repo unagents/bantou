@@ -114,3 +114,14 @@ export function photoTouchTests(vp: { width: number; height: number }, touch: bo
     });
   });
 }
+
+export function ipadInputFontTest(vp: { width: number; height: number }) {
+  test.describe(`composer input font touch ${vp.width}x${vp.height}`, () => {
+    test.use({ viewport: vp, hasTouch: true, isMobile: true });
+    test("the composer input is 16px (no iOS zoom)", async ({ page, stack }) => {
+      await setup(page, stack, { fail: false, n: 0 });
+      const input = page.getByTestId("composer-input");
+      expect(await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBe(16);
+    });
+  });
+}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { rowsOf } from "../composables/conversationView";
 import { barPermissionCheckingOf, groupToolRuns, noticeGroupOpen, noticeGroupToggleKeys, permissionCheckPlaceOf, rowSeqOf } from "../composables/toolRun";
-import { noticeClassOf } from "../composables/systemNotice";
+import { NON_SYSTEM_LINE_CLASS, noticeClassOf } from "../composables/systemNotice";
 import type { ConversationEvent } from "../types/conversation";
 
 let seq = 0;
@@ -164,4 +164,9 @@ describe("S5 review fixes", () => {
     noticeGroupToggleKeys(isOpen, [c, a, b]).forEach((k) => open.delete(k));
     assert.equal(noticeGroupOpen(isOpen, [c, a, b]), false);
   });
+});
+
+test("rate_limit の notice（center が日本語で出す物）は show、rate_limit_event の unknown_line はもう hide でない", () => {
+  assert.equal(noticeClassOf({ kind: "notice", level: "warn", code: "rate_limit", text: "使用量の上限に近い" } as never), "show");
+  assert.notEqual(NON_SYSTEM_LINE_CLASS["rate_limit_event"], "hide");
 });

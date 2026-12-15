@@ -276,3 +276,20 @@ test("file_attachments_missing・files_persisted・plugin_install・圧縮の失
   assert.equal(pick({ subtype: "status", compact_result: "failed" }).length, 1);
   assert.deepEqual(pick({ subtype: "status", compact_result: "success" }), []);
 });
+
+test("rate_limit_event: allowed は出さず、allowed 以外は日本語 1 行で、同じ状態が続く間は 1 回だけ", () => {
+  const n = createNormalizer();
+  const line = (status: string, extra = "") => `{"type":"rate_limit_event","rate_limit_info":{"status":"${status}"${extra}}}`;
+  assert.deepEqual(n.pushText(line("allowed")), []);
+  const w1 = events(n.pushText(line("allowed_warning", ',"rateLimitType":"five_hour","resetsAt":1800000000')));
+  assert.equal(w1.length, 1);
+  const e1 = w1[0]!;
+  assert.ok(e1.kind === "notice" && e1.level === "warn" && e1.code === "rate_limit");
+  assert.equal(e1.kind === "notice" && e1.text, "使用量の上限に近い（01-15 08:00 UTC に戻る）");
+  assert.deepEqual(n.pushText(line("allowed_warning", ',"rateLimitType":"five_hour"')), []);
+  const r = events(n.pushText(line("rejected", ',"rateLimitType":"five_hour"')));
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.kind === "notice" && r[0]!.text, "使用量の上限に達した");
+  assert.deepEqual(n.pushText(line("allowed")), []);
+  assert.equal(events(n.pushText(line("rejected", ',"rateLimitType":"five_hour"'))).length, 1);
+});

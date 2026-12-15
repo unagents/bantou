@@ -38,7 +38,7 @@ export const SYSTEM_NOTICE_CLASS: Readonly<Record<string, NoticeClass>> = {
  */
 export const NON_SYSTEM_LINE_CLASS: Readonly<Record<string, NoticeClass>> = {
   tool_progress: "hide", keep_alive: "hide", ping: "hide", stream_request_start: "hide", compact_progress: "hide",
-  sdk_status: "hide", session_state_changed: "hide", prompt_suggestion: "hide", command_lifecycle: "hide", rate_limit_event: "hide",
+  sdk_status: "hide", session_state_changed: "hide", prompt_suggestion: "hide", command_lifecycle: "hide",
 };
 
 const PREFIX = "system:";

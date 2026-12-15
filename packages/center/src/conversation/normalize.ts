@@ -26,7 +26,7 @@
  *   result → turn_end（success / error / interrupted。reason = terminal_reason か subtype）
  *   control_request can_use_tool → ask（AskUserQuestion = question、ExitPlanMode = plan、他 = permission）。他の subtype は無視（driver の物）
  *   control_cancel_request（待っている ask の）→ ask_resolved cancelled（by = claude）。control_response → 無視（center が書いた物の答え）
- *   知らない type → notice（info, unknown_line、本文は type の名前だけ。rate_limit_event・command_lifecycle は読み捨て）。JSON でない行 → notice（unparsed_line、先頭 512 文字）
+ *   知らない type → notice（info, unknown_line、本文は type の名前だけ。command_lifecycle は読み捨て、rate_limit_event は allowed 以外だけ notice（rate_limit））。JSON でない行 → notice（unparsed_line、先頭 512 文字）
  * parent_tool_use_id は assistant_block・tool_call・tool_result の parentToolUseId に移す（subagent の親子）。
  */
 import {
@@ -75,11 +75,11 @@ export const PEER_TEXT_MAX = 2000;
 /**
  * system 以外で、進み具合・内部の状態だけの行の type（会話に出さない）。claude 2.1.330 の本体の出力の type から:
  * tool_progress（長い道具の経過・heartbeat）・keep_alive・ping・stream_request_start・compact_progress・sdk_status・session_state_changed・
- * command_lifecycle・rate_limit_event（account の情報）・prompt_suggestion。UI の表（systemNotice.ts の NON_SYSTEM_LINE_CLASS）と同じ顔ぶれ。
+ * command_lifecycle・prompt_suggestion。rate_limit_event は status が allowed 以外の時だけ notice（下の rateLimitNotice）。UI の表（systemNotice.ts の NON_SYSTEM_LINE_CLASS）と同じ顔ぶれ。
  * これ以外の知らない type は unknown_line の notice（UI が「通知 N 件」にまとめる）。
  */
 export const SILENT_LINE_TYPES: ReadonlySet<string> = new Set([
-  "command_lifecycle", "rate_limit_event", "tool_progress", "keep_alive", "ping", "stream_request_start",
+  "command_lifecycle", "tool_progress", "keep_alive", "ping", "stream_request_start",
   "compact_progress", "sdk_status", "session_state_changed", "prompt_suggestion",
 ]);
 
@@ -198,6 +198,26 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   const notice = (level: "info" | "warn" | "error", code: string, text: string) => ev({ kind: "notice", level, code, text });
   /** compact_boundary の後、要約の発言（synthetic の user）が来るまで。要約は他の session の発言として出さない。 */
   let afterCompact = false;
+  /** 直前に出した利用制限の状態（同じ状態が続く間は 1 回だけ出す。allowed に戻ったら消す） */
+  let lastRateLimit = "";
+  const rateLimitNotice = (line: Record<string, unknown>): PartialEvent[] => {
+    const info = isRecord(line.rate_limit_info) ? line.rate_limit_info : undefined;
+    const status = info !== undefined && typeof info.status === "string" ? info.status : "";
+    if (status === "") return [];
+    if (status === "allowed") { lastRateLimit = ""; return []; }
+    const type = typeof info!.rateLimitType === "string" ? info!.rateLimitType : "";
+    const key = `${status}:${type}`;
+    if (key === lastRateLimit) return [];
+    lastRateLimit = key;
+    const reached = status === "rejected";
+    let text = reached ? "使用量の上限に達した" : "使用量の上限に近い";
+    const at = info!.resetsAt;
+    if (typeof at === "number" && Number.isFinite(at) && at > 0) {
+      const d = new Date(at < 1e12 ? at * 1000 : at);
+      if (!Number.isNaN(d.getTime())) text += `（${d.toISOString().slice(5, 16).replace("T", " ")} UTC に戻る）`;
+    }
+    return [notice(reached ? "error" : "warn", "rate_limit", text)];
+  };
   const parentOf = (v: unknown) => str(v) ?? undefined;
 
   /**
@@ -518,6 +538,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
         return [];
       case "unknown":
         if (classified.line.type === "conversation_reset") return [ev({ kind: "divider", reason: "clear" })];
+        if (classified.line.type === "rate_limit_event") return rateLimitNotice(classified.line);
         if (typeof classified.line.type === "string" && SILENT_LINE_TYPES.has(classified.line.type)) return [];
         // 生の JSON は出さない（account の利用制限などが入る）。type の名前だけ
         return [notice("info", "unknown_line", typeof classified.line.type === "string" && classified.line.type !== "" ? classified.line.type : "(type 無し)")];
