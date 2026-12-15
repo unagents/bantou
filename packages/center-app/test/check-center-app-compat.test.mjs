@@ -37,11 +37,21 @@ const mkApp = (name, { stub = true } = {}) => {
   }
   return app;
 };
-const run = (app, tag) => spawnSync("bash", [join(repo, "packages/desktop/scripts/check-center-app-compat.sh"), app, tag], { encoding: "utf8" });
+// 模した app には署名が無く、macOS の本物の codesign は正しく弾く。script の確かめは弱めず、test では PATH の先に置いた偽の codesign（常に成功）で署名の段を通す。
+let fakeBin;
+const run = (app, tag) =>
+  spawnSync("bash", [join(repo, "packages/desktop/scripts/check-center-app-compat.sh"), app, tag], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` },
+  });
 
 before(() => {
   tmp = mkdtempSync(join(here, ".tmp-compat-"));
   repo = join(tmp, "repo");
+  fakeBin = join(tmp, "fakebin");
+  mkdirSync(fakeBin, { recursive: true });
+  writeFileSync(join(fakeBin, "codesign"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(fakeBin, "codesign"), 0o755);
   mkdirSync(join(repo, "packages/desktop/scripts"), { recursive: true });
   copyFileSync(real, join(repo, "packages/desktop/scripts/check-center-app-compat.sh"));
   git("init", "-q");

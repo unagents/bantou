@@ -227,6 +227,11 @@
 - E4（e054b607 pty-wrapper を外す。D3）。E5 = 本 docs の整理（この commit）。
 - R38（46f0d61a 範囲）、R39（3613c2a4）、R40 と直し: turn の error を lastError に（51a0407b）、組み立て中の stop（fa30cd0c）、restore の途中の保存で後ろの session の設定が消える件（1aa25613）、reapStale（d72147f5）、update の起動失敗の戻し（1a8e9711）、setAgent・setModel(restart) の動いているかの判定（1b1e63f3）。
 
+### 0.1.102・0.1.103 の公開（2026-12-15）
+- 0.1.102 を公開した（D2・D3 = 端末の道と packages/pty-wrapper を消した。既存の session は会話の道へ移る）。
+- 0.1.101 → 0.1.102 の更新が、0.1.101 の入れ替え役の必須 file の確かめで失敗した（bantou-center.app から bantou-pty-wrapper を外したため、必須 file が無いと弾かれた）。直しとして bantou-center.app に bantou-pty-wrapper の stub（実行すると警告を出して非 0 で終わる）を戻し、0.1.103 を hotfix として公開した。旧 tag の必須 file 一覧は `check-center-app-compat.sh` が各 tag の update-center.sh から機械的に取って確かめる。
+- 残りの整理（端末の部品の残り、設計の文書の本文の書き直し等）は 0.1.104 に回した。
+
 ### 残りの単位と順
 D1（567cf0cb）・D2（claude の pty の道を消す。E2）・D3（pty-wrapper を外す。E4）は済み。B19 は予備（U3 の実測で socket の道は自分で気づくので、実機で気づかない時だけ作る）。残り: sleep の会話の道への移行の仕上げ（f8ecd8e8 は途中。sleep の test 2 件が未達）、0.1.102 の実機の確かめと公開。決め 3（claude.ai・アプリからの remote control）は失う事を利用者が受け入れた。
 
