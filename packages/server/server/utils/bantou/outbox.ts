@@ -18,6 +18,8 @@ export const OUTBOX_RETRY_MIN_MS = 5_000;
 export const OUTBOX_RETRY_MAX_MS = 60_000;
 export const OUTBOX_VERIFY_MS = 120_000;
 /** broker が名前で預かる最初の版。 */
+/** 同じ理由で送れない時の log の間隔。 */
+export const FAIL_LOG_EVERY_MS = 10 * 60_000;
 export const BROKER_HOLDS_FROM = "0.14.2";
 
 export interface OutboxItem {
@@ -90,6 +92,8 @@ export async function createOutbox(o: {
   const items = new Map<string, OutboxItem>();
   /** cap ごとの送り直しの状態（メモリだけ）。 */
   const backoff = new Map<string, { delay: number; at: number }>();
+  /** cap ごとの、最後に log へ出した送れない理由（同じ理由の連続は間引く）。 */
+  const lastFail = new Map<string, { msg: string; at: number }>();
   let timer: ReturnType<typeof setInterval> | undefined;
   let running: Promise<void> | undefined;
   let closed = false;
@@ -160,10 +164,16 @@ export async function createOutbox(o: {
       const b = backoff.get(it.to);
       const delay = b === undefined ? minMs : Math.min(maxMs, b.delay * 2);
       backoff.set(it.to, { delay, at: now() + delay });
-      o.log(`送信箱: 送れない（${Math.round(delay / 1000)} 秒後に送り直す） id=${it.id} to=${it.to} ${errMsg(e)}`);
+      const msg = errMsg(e);
+      const lf = lastFail.get(it.to);
+      if (lf === undefined || lf.msg !== msg || now() - lf.at >= FAIL_LOG_EVERY_MS) {
+        lastFail.set(it.to, { msg, at: now() });
+        o.log(`送信箱: 送れない（${Math.round(delay / 1000)} 秒後に送り直す。同じ理由は ${FAIL_LOG_EVERY_MS / 60_000} 分に 1 回だけ log） id=${it.id} to=${it.to} ${msg}`);
+      }
       return false;
     }
     backoff.delete(it.to);
+    lastFail.delete(it.to);
     o.log(`送信箱: ${resend ? "送り直した" : "送った"} id=${it.id} to=${it.to} worker_id=${it.worker_id}`);
     let ver: string | undefined;
     try {

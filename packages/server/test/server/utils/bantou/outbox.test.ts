@@ -161,3 +161,38 @@ test("壊れた file があっても起動でき、捨てる", async () => {
   assert.equal((await m.files()).length, 0);
   await rm(m.ws, { recursive: true });
 });
+
+test("outbox: 同じ理由（ambiguous など）で送れない状態が続いても、log は 1 回だけ（理由が変われば出す）", async () => {
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const ws = await mkdtemp(join(tmpdir(), "bantou-outbox-log-"));
+  try {
+    let t = 1_000_000;
+    let reason = 'Peer "cap-x" is ambiguous';
+    const logs: string[] = [];
+    const box = await createOutbox({
+      workspace: ws,
+      send: async () => {
+        throw new Error(reason);
+      },
+      brokerVersion: async () => "0.14.2",
+      peerAlive: async () => true,
+      log: (m) => void logs.push(m),
+      now: () => t,
+    });
+    await box.enqueue({ id: "r-a", to: "cap-x", worker_id: "w-a", body: {} });
+    for (let i = 0; i < 30; i++) {
+      t += 61_000;
+      await box.flush();
+    }
+    assert.equal(logs.filter((l) => l.includes("送れない")).length, 4, "30 分で 3 回の間隔 + 最初の 1 回");
+    reason = 'Peer "cap-x" not found';
+    t += 61_000;
+    await box.flush();
+    assert.ok(logs[logs.length - 1]!.includes("not found"));
+    box.close();
+  } finally {
+    await rm(ws, { recursive: true, force: true });
+  }
+});

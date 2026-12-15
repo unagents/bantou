@@ -373,7 +373,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     send: async (to, text) => {
       if (closing) throw new Error("停止中");
       const r = (await client.send(to, text, "pull")) as { to_id?: string };
-      return { to_id: r.to_id };
+      return { to_id: r?.to_id };
     },
     brokerVersion: async () => {
       const reg = client.registry as unknown as { broker?: { health?: () => Promise<{ version?: string } | null> } };
