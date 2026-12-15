@@ -149,7 +149,8 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
       try {
         res = await doFetch(url, { method: "POST", headers, body, signal: ac.signal, redirect: "manual" });
       } catch (e) {
-        opts.log?.warn(scrub(`graphql: ${redactUrl(url.href)} につながらない: ${e instanceof Error ? e.message : String(e)}`, target.url, target.token));
+        // the browser went away: our own abort, not a failure of the center (no log per disconnect)
+        if (!signal?.aborted) opts.log?.warn(scrub(`graphql: ${redactUrl(url.href)} につながらない: ${e instanceof Error ? e.message : String(e)}`, target.url, target.token));
         return jsonReply(502, "center につながらない");
       }
       const ct = res.headers.get("content-type");
