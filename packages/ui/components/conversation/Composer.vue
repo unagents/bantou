@@ -7,7 +7,7 @@ import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, escInterrupts, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, commandCandidatesOf, escInterrupts, insertNewline, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -108,6 +108,14 @@ async function send() {
   }
 }
 
+/** 改行の釦（スマホ幅だけ）。caret の位置に改行を入れる。送らない。変換中は何もしない。 */
+const root = ref<HTMLElement | null>(null);
+const composing = ref(false);
+function newline() {
+  const el = root.value?.querySelector<HTMLTextAreaElement>("textarea");
+  if (el) insertNewline(el, composing.value);
+}
+
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
   picked.value = 0;
@@ -139,7 +147,7 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="relative border-t border-(--color-cork-border) px-3 py-2" data-testid="composer">
+  <div ref="root" class="relative border-t border-(--color-cork-border) px-3 py-2" data-testid="composer">
     <ul v-if="candidates.length > 0" class="absolute bottom-full left-3 right-3 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
       <li
         v-for="(c, i) in candidates"
@@ -164,7 +172,7 @@ function onKeydown(e: KeyboardEvent) {
       <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" aria-label="添付" data-testid="composer-attach" @click="attach" />
       <UTextarea
         v-model="text"
-        class="flex-1"
+        class="min-w-0 flex-1"
         :rows="1"
         autoresize
         :maxrows="10"
@@ -174,8 +182,33 @@ function onKeydown(e: KeyboardEvent) {
         data-testid="composer-input"
         @keydown="onKeydown"
         @paste="onPaste"
+        @compositionstart="composing = true"
+        @compositionend="composing = false"
       />
-      <UButton icon="i-lucide-send" size="sm" :disabled="!!block" :loading="sending" aria-label="送る" data-testid="composer-send" @click="send" />
+      <!-- スマホ幅（lg 未満 = PC_WIDTH_QUERY の外）だけ。pointerdown / mousedown で focus を奪わない（keyboard を閉じない） -->
+      <UButton
+        icon="i-lucide-corner-down-left"
+        size="sm"
+        color="neutral"
+        variant="soft"
+        class="min-h-11 min-w-11 justify-center lg:hidden"
+        :disabled="!!locked"
+        aria-label="改行"
+        data-testid="composer-newline"
+        @pointerdown.prevent
+        @mousedown.prevent
+        @click="newline"
+      />
+      <UButton
+        icon="i-lucide-send"
+        size="sm"
+        class="max-lg:ml-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
+        :disabled="!!block"
+        :loading="sending"
+        aria-label="送る"
+        data-testid="composer-send"
+        @click="send"
+      />
     </div>
   </div>
 </template>

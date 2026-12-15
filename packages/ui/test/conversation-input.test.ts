@@ -7,6 +7,7 @@ import {
   commandCandidatesOf,
   contextLabelOf,
   escInterrupts,
+  insertNewline,
   keyActionOf,
   pastedImagesOf,
   queuedCountOf,
@@ -117,5 +118,48 @@ describe("pastedImagesOf", () => {
   test("文字だけ・何も無い: 空", () => {
     assert.deepEqual(pastedImagesOf({ files: [], getData: () => "hello" }), []);
     assert.deepEqual(pastedImagesOf(null), []);
+  });
+});
+
+describe("insertNewline (N1)", () => {
+  const fake = (over: Record<string, unknown> = {}) => {
+    const el = { disabled: false, readOnly: false, value: "abcd", selectionStart: 2, selectionEnd: 2, focused: 0, events: [] as string[],
+      focus() { this.focused++; },
+      setRangeText(t: string, a: number, b: number) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionStart = this.selectionEnd = a + t.length; },
+      dispatchEvent(e: { type: string }) { this.events.push(e.type); return true; }, ...over };
+    return el;
+  };
+  const withDoc = (exec: (c: string, s: boolean, v: string) => boolean, run: () => void) => {
+    const g = globalThis as unknown as { document?: unknown };
+    const old = g.document;
+    g.document = { execCommand: exec };
+    try { run(); } finally { g.document = old; }
+  };
+  test("uses execCommand insertText first", () => {
+    const calls: string[] = [];
+    const el = fake();
+    withDoc((c, _s, v) => (calls.push(`${c}:${JSON.stringify(v)}`), true), () => assert.equal(insertNewline(el as unknown as HTMLTextAreaElement), true));
+    assert.deepEqual(calls, ['insertText:"\\n"']);
+    assert.equal(el.focused, 1);
+    assert.equal(el.value, "abcd");
+  });
+  test("falls back to setRangeText + input event (selection replaced)", () => {
+    const el = fake({ selectionStart: 1, selectionEnd: 3 });
+    withDoc(() => false, () => insertNewline(el as unknown as HTMLTextAreaElement));
+    assert.equal(el.value, "a\nd");
+    assert.deepEqual(el.events, ["input"]);
+  });
+  test("a throwing execCommand also falls back", () => {
+    const el = fake();
+    withDoc(() => { throw new Error("x"); }, () => insertNewline(el as unknown as HTMLTextAreaElement));
+    assert.equal(el.value, "ab\ncd");
+  });
+  test("does nothing while composing / disabled", () => {
+    const el = fake();
+    withDoc(() => true, () => {
+      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, true), false);
+      assert.equal(insertNewline(fake({ disabled: true }) as unknown as HTMLTextAreaElement), false);
+    });
+    assert.equal(el.focused, 0);
   });
 });
