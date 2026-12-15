@@ -1,6 +1,6 @@
 #!/bin/bash
 # Release prep (Mac, local): does a built bantou-center.app pass the bundle check of an OLD updater?
-# Usage: scripts/check-center-app-compat.sh <bantou-center.app dir> [old-tag ...]   (default old tag: v0.1.101)
+# Usage: scripts/check-center-app-compat.sh <bantou-center.app dir> [old-tag ...]   (default old tags: v0.1.100 v0.1.101)
 #
 # For each old tag, the required-file list is taken mechanically from that tag's
 # packages/center-app/scripts/update-center.sh (the `for f in ... ; do [ -e "$SRC/$f" ]` loop in the dmg check, not a
@@ -11,7 +11,7 @@ APP="${1:-}"
 [ -d "$APP" ] || { echo "usage: $0 <bantou-center.app> [old-tag ...]" >&2; exit 2; }
 shift
 TAGS=("$@")
-[ "${#TAGS[@]}" -gt 0 ] || TAGS=(v0.1.101)
+[ "${#TAGS[@]}" -gt 0 ] || TAGS=(v0.1.100 v0.1.101)
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 2
 LABEL="jp.grrow.bantou-center"
 rc=0
@@ -27,7 +27,8 @@ for tag in "${TAGS[@]}"; do
     w="${w%\"}"; w="${w#\"}"
     files+=("${w//\$\{LABEL\}/$LABEL}")
   done
-  for f in "${files[@]}"; do
+  [ "${#files[@]}" -gt 0 ] || { echo "FAIL: ${tag} の要求の一覧が 0 件" >&2; rc=1; continue; }
+  for f in ${files[@]+"${files[@]}"}; do
     if [ -e "$APP/$f" ]; then echo "ok   ${tag}: $f"; else echo "FAIL ${tag}: $f が無い" >&2; rc=1; fi
   done
 done
