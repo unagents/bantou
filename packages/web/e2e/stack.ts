@@ -72,6 +72,8 @@ export interface Stack {
   conversationPendingAsks: Record<string, Record<string, unknown>[]>;
   /** UI7: the center adds an event to a session's conversation and feeds the `conversation` subscriptions. */
   conversationPush(session: string, body: Record<string, unknown>): void;
+  /** session -> page size; set to make conversationPage serve older pages (before / hasOlder) */
+  conversationPaged: Record<string, number>;
   /** UI7: `conversation` subscriptions the backend holds open for `session`. */
   conversationStreams(session: string): number;
   /** UI7: what `sendMessage` / `answerAsk` were asked. */
@@ -150,6 +152,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   // UI7: the conversation of `view: conversation` sessions (as the desktop mock's UI6 one)
   const conversations: Stack["conversations"] = {};
   const conversationPendingAsks: Stack["conversationPendingAsks"] = {};
+  const conversationPaged: Record<string, number> = {};
   const conversationSubs = new Map<string, ServerResponse[]>();
   const sendMessageRequests: Stack["sendMessageRequests"] = [];
   const answerAskRequests: Stack["answerAskRequests"] = [];
@@ -255,7 +258,13 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/conversationPage\(/.test(q)) {
       const session = String(v.session);
       const list = conversations[session] ?? [];
-      return json({ conversationPage: { events: list.map((e) => eventOf(session, e)), oldestSeq: list[0]?.seq ?? 0, headSeq: list.at(-1)?.seq ?? 0, epoch: "e2e-epoch", hasOlder: false, truncatedBefore: false, partial: [] } }), true;
+      // paged (older reads) only when the test sets conversationPaged[session] = page size; otherwise the whole list as before
+      const size = conversationPaged[session];
+      const before = v.before === undefined || v.before === null ? Infinity : Number(v.before);
+      const upto = size ? list.filter((e) => e.seq < before) : list;
+      const page = size ? upto.slice(-size) : upto;
+      const hasOlder = size ? upto.length > page.length : false;
+      return json({ conversationPage: { events: page.map((e) => eventOf(session, e)), oldestSeq: page[0]?.seq ?? 0, headSeq: list.at(-1)?.seq ?? 0, epoch: "e2e-epoch", hasOlder, truncatedBefore: false, partial: [] } }), true;
     }
     if (/pendingAsks\(/.test(q)) return json({ pendingAsks: (conversationPendingAsks[String(v.session)] ?? []).map((a) => { const { askId, ...data } = a; return { askId, data }; }) }), true;
     if (/sendMessage\(/.test(q)) {
@@ -527,6 +536,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     conversations,
     conversationPendingAsks,
     conversationPush,
+    conversationPaged,
     conversationStreams: (session) => (conversationSubs.get(session) ?? []).length,
     sendMessageRequests,
     answerAskRequests,
