@@ -200,6 +200,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   let afterCompact = false;
   /** 直前に出した利用制限の状態（同じ状態が続く間は 1 回だけ出す。allowed に戻ったら消す） */
   let lastRateLimit = "";
+  const pad2 = (n: number) => String(n).padStart(2, "0");
   const rateLimitNotice = (line: Record<string, unknown>): NormalizedOutput[] => {
     const info = isRecord(line.rate_limit_info) ? line.rate_limit_info : undefined;
     const status = info !== undefined && typeof info.status === "string" ? info.status : "";
@@ -214,7 +215,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     const at = info!.resetsAt;
     if (typeof at === "number" && Number.isFinite(at) && at > 0) {
       const d = new Date(at < 1e12 ? at * 1000 : at);
-      if (!Number.isNaN(d.getTime())) text += `（${d.toISOString().slice(5, 16).replace("T", " ")} UTC に戻る）`;
+      if (!Number.isNaN(d.getTime())) text += `（${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())} に戻る）`;
     }
     return [notice(reached ? "error" : "warn", "rate_limit", text)];
   };
