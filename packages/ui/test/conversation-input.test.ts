@@ -293,3 +293,13 @@ describe("turn_end の文（中断の意味）", () => {
     assert.equal(oneLineOf(ev({ kind: "turn_end", result: "error", reason: "x" })), "エラーで終わった: x");
   });
 });
+
+import { test as t8 } from "node:test";
+t8("I8: 残る英語", () => {
+  assert.equal(oneLineOf(ev({ kind: "divider", reason: "resession" })), "— リセッション —");
+  assert.equal(oneLineOf(ev({ kind: "notice", level: "warn", code: "x", text: "遅い" })), "遅い");
+  assert.equal(oneLineOf(ev({ kind: "notice", level: "error", code: "x", text: "壊れた" })), "壊れた");
+  assert.equal(oneLineOf(ev({ kind: "notice", level: "info", code: "system:compact", text: "compact" })), "— 会話を圧縮した —");
+  assert.equal(oneLineOf(ev({ kind: "turn_end", result: "error", reason: "error_max_turns" })), "エラーで終わった: 回数の上限");
+  assert.equal(oneLineOf(ev({ kind: "turn_end", result: "error", reason: "zzz" })), "エラーで終わった: zzz");
+});

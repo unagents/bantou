@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { rowsOf } from "../composables/conversationView";
-import { groupToolRuns, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runToggleKeys, runRunningOf, runSummaryOf, toolShortLineOf } from "../composables/toolRun";
+import { groupToolRuns, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runToggleKeys, runRunningOf, runSummaryOf, runTaskFailedOf, toolShortLineOf } from "../composables/toolRun";
 import type { ConversationEvent } from "../types/conversation";
 
 let seq = 0;
@@ -152,5 +152,28 @@ describe("I3 本物の event の並び", () => {
   test("要約の言葉が短い", () => {
     const items = itemsOf([call("1", "Bash"), call("2", "Bash"), call("3", "Read"), call("4", "Task")]);
     assert.equal(runSummaryOf(items), "コマンド 2 回、読み取り 1 件、サブエージェント 1 回");
+  });
+});
+
+describe("I8 裏の作業の失敗", () => {
+  const ntask = (id: string, summary: string, taskStatus?: string) =>
+    ev({ kind: "task", taskId: id, phase: "notification", summary, backgrounded: true, ...(taskStatus ? { taskStatus } : {}) });
+  type R = { tasks?: { text: string; danger: boolean }[] };
+  test("まとめの中の task で失敗した数を数える", () => {
+    const rows = groupToolRuns(rowsOf([call("a", "Bash"), ntask("t1", "x", "failed"), ntask("t2", "ok", "completed"), ntask("t3", "y", "failed")]));
+    assert.equal(runTaskFailedOf((rows[0] as R).tasks), 2);
+    assert.equal(runTaskFailedOf(undefined), 0);
+  });
+  test("taskStatus が在れば、名前に エラー / fail を含んでも成功は失敗にしない", () => {
+    const rows = groupToolRuns(rowsOf([call("a", "Bash"), ntask("t1", "エラー処理の fail テスト", "completed")]));
+    const t = (rows[0] as R).tasks![0]!;
+    assert.equal(t.danger, false);
+    assert.match(t.text, /^裏の作業が終わった/);
+  });
+  test("stopped は 止めた と出て失敗ではない", () => {
+    const rows = groupToolRuns(rowsOf([call("a", "Bash"), ntask("t1", "error", "stopped")]));
+    const t = (rows[0] as R).tasks![0]!;
+    assert.equal(t.danger, false);
+    assert.match(t.text, /^裏の作業を止めた/);
   });
 });

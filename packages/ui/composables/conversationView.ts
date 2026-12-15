@@ -539,6 +539,14 @@ export function oneLineDanger(e: ConversationEvent): boolean {
   return (e.kind === "turn_end" && e.result === "error") || (e.kind === "notice" && e.level === "error");
 }
 
+/** turn の終わりの、よく出る理由（知らない物はそのまま出す）。 */
+const TURN_REASON: Record<string, string> = {
+  error_max_turns: "回数の上限",
+  error_during_execution: "実行中のエラー",
+  error_max_budget_usd: "費用の上限",
+  error_max_structured_output_retries: "構造化出力の再試行の上限",
+};
+
 /** 他の kind の仮の 1 行（UI3・UI4 で部品にする）。長い出力を省いた時は「省略（元の大きさ）」の印を足す。 */
 export function oneLineOf(e: ConversationEvent): string {
   switch (e.kind) {
@@ -555,13 +563,14 @@ export function oneLineOf(e: ConversationEvent): string {
     case "status":
       return `status: ${e.state}`;
     case "turn_end":
-      return e.result === "interrupted" ? (e.reason === "restart" ? "再起動で中断した" : "中断した") : e.result === "error" ? `エラーで終わった${e.reason ? `: ${e.reason}` : ""}` : "終わった";
+      return e.result === "interrupted" ? (e.reason === "restart" ? "再起動で中断した" : "中断した") : e.result === "error" ? `エラーで終わった${e.reason ? `: ${TURN_REASON[e.reason] ?? e.reason}` : ""}` : "終わった";
     case "context":
       return `context: ${Math.round(e.percentage)}%`;
     case "divider":
-      return e.reason === "migrated" ? "— 会話の表示へ移った（前の会話はここより上） —" : e.reason === "compact" ? "— 会話を圧縮した —" : e.reason === "clear" ? "— 会話を新しくした —" : `— ${e.reason} —`;
+      return e.reason === "migrated" ? "— 会話の表示へ移った（前の会話はここより上） —" : e.reason === "compact" ? "— 会話を圧縮した —" : e.reason === "clear" ? "— 会話を新しくした —" : e.reason === "resession" ? "— リセッション —" : `— ${e.reason} —`;
     case "notice":
-      return `${e.level}: ${e.text}`;
+      if (e.code === "system:compact") return "— 会話を圧縮した —";
+      return e.level === "info" ? `info: ${e.text}` : e.text;
     case "resync":
       return "resync";
     default:

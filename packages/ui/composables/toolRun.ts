@@ -137,6 +137,10 @@ export function runSummaryOf(items: readonly ToolRunItem[]): string {
 export function runFailedOf(items: readonly ToolRunItem[]): number {
   return items.filter((it) => toolRowStateOf(it) === "error").length;
 }
+/** まとめの中の裏の作業（task）で失敗した数。 */
+export function runTaskFailedOf(tasks: readonly RunTask[] | undefined): number {
+  return (tasks ?? []).filter((x) => x.danger).length;
+}
 /** 利用者が許可しなかった数。 */
 export function runDeniedOf(items: readonly ToolRunItem[]): number {
   return items.filter((it) => toolRowStateOf(it) === "denied").length;
