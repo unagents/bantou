@@ -206,3 +206,75 @@ test("R36 M1 頁の取得の間に close したら、後から購読を始めな
   assert.equal(c.subs.filter((s) => s.session === "a" && !s.stopped).length, 0);
   assert.equal(st.isShown("b"), true);
 });
+
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+test("resync: pendingAsks を待つ間に届いた event を捨てない", async () => {
+  const c = fakeCenter();
+  c.put("a", 3);
+  const gate = deferred<[]>();
+  let hold = false;
+  const api = { ...c.api, pendingAsks: () => (hold ? gate.promise : Promise.resolve([])) };
+  const st = createConversationStore(api);
+  await st.open("a");
+  const old = c.live("a");
+  hold = true;
+  old.onItem({ kind: "resync", seq: 0, at: 0, sessionId: "a", epoch: "e1" });
+  await tick();
+  await tick();
+  const sub = c.live("a");
+  assert.notEqual(sub, old);
+  assert.deepEqual(sub.vars(), { after: 3, epoch: "e1" });
+  sub.onItem(ev(4, "a"));
+  sub.onItem(ev(4, "a"));
+  assert.deepEqual(st.get("a")!.events.map((e) => e.seq), [1, 2, 3, 4]);
+  gate.resolve([]);
+  await tick();
+  assert.deepEqual(st.get("a")!.events.map((e) => e.seq), [1, 2, 3, 4]);
+});
+
+test("resync: 頁の取得が遅くても、購読の after は頁の最後の番号", async () => {
+  const c = fakeCenter();
+  c.put("a", 3);
+  const gate = deferred<void>();
+  let hold = false;
+  const api = { ...c.api, page: async (...args: Parameters<ConversationApi["page"]>) => { if (hold) await gate.promise; return c.api.page(...args); } };
+  const st = createConversationStore(api);
+  await st.open("a");
+  hold = true;
+  const p = st.resync("a");
+  await tick();
+  c.push("a", ev(4, "a"));
+  gate.resolve();
+  await p;
+  assert.deepEqual(c.live("a").vars(), { after: 4, epoch: "e1" });
+  assert.deepEqual(st.get("a")!.events.map((e) => e.seq), [1, 2, 3, 4]);
+});
+
+test("resync が重なったら、終わった後にもう一度取り直し、印は残らない", async () => {
+  const c = fakeCenter();
+  c.put("a", 2);
+  const gate = deferred<void>();
+  let hold = false;
+  const api = { ...c.api, page: async (...args: Parameters<ConversationApi["page"]>) => { if (hold) await gate.promise; return c.api.page(...args); } };
+  const st = createConversationStore(api);
+  await st.open("a");
+  hold = true;
+  const p1 = st.resync("a");
+  await tick();
+  const p2 = st.resync("a");
+  c.push("a", ev(3, "a"));
+  hold = false;
+  gate.resolve();
+  await Promise.all([p1, p2]);
+  await tick();
+  await tick();
+  assert.equal(c.subs.filter((s) => s.session === "a" && !s.stopped).length, 1);
+  assert.deepEqual(st.get("a")!.events.map((e) => e.seq), [1, 2, 3]);
+  c.live("a").onItem(ev(4, "a"));
+  assert.equal(st.get("a")!.headSeq, 4);
+});

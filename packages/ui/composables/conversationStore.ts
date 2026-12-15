@@ -115,23 +115,52 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
     shown.set(session, stop);
   }
 
+  /** open / close ごとに進める世代。頁の取得の間に close（や次の open）が走ったら、古い open は購読を始めない。 */
+  const openGen = new Map<string, number>();
+  const bumpGen = (session: string) => {
+    const g = (openGen.get(session) ?? 0) + 1;
+    openGen.set(session, g);
+    return g;
+  };
+
   const resyncing = new Map<string, Promise<void>>();
+  /** 取り直しの途中でもう一度 resync が来た session（今の取り直しが終わったら、もう一度だけ取り直す） */
+  const resyncAgain = new Map<string, string | null>();
   function resync(session: string, epoch: string | null): Promise<void> {
     const running = resyncing.get(session);
-    if (running) return running;
+    if (running) {
+      resyncAgain.set(session, epoch);
+      return running;
+    }
     if (epoch) centerEpoch = epoch;
-    const job = (async () => {
+    const job: Promise<void> = (async () => {
       const wasShown = shown.has(session);
+      const gen = bumpGen(session);
       shown.get(session)?.();
       shown.delete(session);
       sessions.delete(session);
       changed(session);
-      await loadLatest(session);
-      if (wasShown) {
-        startLive(session);
-        await loadPendingAsks(session);
+      let asks: Promise<void> | null = null;
+      try {
+        await loadLatest(session);
+        // 取得の間に close / open / reset が走ったら、購読を始めない
+        if (wasShown && openGen.get(session) === gen && sessions.has(session)) {
+          startLive(session);
+          // 頁を取り終えた。印を外し、待つ間に届く event を捨てない（購読の after は頁の最後の番号）
+          if (resyncing.get(session) === job) resyncing.delete(session);
+          asks = loadPendingAsks(session);
+        }
+      } finally {
+        if (resyncing.get(session) === job) resyncing.delete(session);
       }
-    })().finally(() => resyncing.delete(session));
+      if (resyncAgain.has(session)) {
+        const e = resyncAgain.get(session) ?? null;
+        resyncAgain.delete(session);
+        void resync(session, e);
+        return;
+      }
+      await asks;
+    })();
     resyncing.set(session, job);
     return job;
   }
@@ -142,7 +171,7 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       return;
     }
     const s = sessions.get(session);
-    if (!s || resyncing.has(session)) return;
+    if (!s) return;
     if (item.kind === "partial") {
       addPartial(s, item);
       changed(session);
@@ -207,14 +236,6 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       }
     }
   }
-
-  /** open / close ごとに進める世代。頁の取得の間に close（や次の open）が走ったら、古い open は購読を始めない。 */
-  const openGen = new Map<string, number>();
-  const bumpGen = (session: string) => {
-    const g = (openGen.get(session) ?? 0) + 1;
-    openGen.set(session, g);
-    return g;
-  };
 
   return {
     /** 表示を始める。覚えている分が在り epoch が今の center と同じなら、頁を問い合わせず差分（after = headSeq）だけ受ける。 */
