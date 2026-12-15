@@ -1,0 +1,11 @@
+{"dir":"in","line":{"type":"user","message":{"role":"user","content":"go"}}}
+{"dir":"out","line":{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-test","permissionMode":"default"}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"stream_event","session_id":"sess-1","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[]}}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"touch ask.txt","description":"Create empty ask.txt file"}}]}}}
+{"dir":"out","line":{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"touch ask.txt","description":"Create empty ask.txt file"},"tool_use_id":"toolu_1"}}}
+{"dir":"in","line":{"type":"control_request","request":{"subtype":"interrupt"}}}
+{"dir":"out","line":{"type":"control_cancel_request","request_id":"ask-1"}}
+{"dir":"out","line":{"type":"user","session_id":"sess-1","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"The user doesn't want to proceed with this tool use.","is_error":true}]},"tool_use_result":"User rejected tool use","tool_result_meta":[{"id":"toolu_1","non_execution_kind":"user-rejected","call_ended":"stopped_before_run"}]}}
+{"dir":"out","line":{"type":"user","session_id":"sess-1","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}}
+{"dir":"out","line":{"type":"result","subtype":"error_during_execution","session_id":"sess-1","is_error":true,"stop_reason":"tool_use","terminal_reason":"aborted_tools"}}

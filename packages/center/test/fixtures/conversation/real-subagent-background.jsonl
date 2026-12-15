@@ -1,0 +1,29 @@
+{"dir":"in","line":{"type":"user","message":{"role":"user","content":"go"}}}
+{"dir":"out","line":{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-test","permissionMode":"default"}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"stream_event","session_id":"sess-1","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[]}}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_1","role":"assistant","content":[{"type":"thinking","thinking":""}]}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Agent","input":{"description":"Run background node timer","prompt":"Run this Bash command once in the foreground: node -e \"setTimeout(()=>console.log(1),9000)\" . Then reply with just: ok","subagent_type":"general-purpose","run_in_background":true}}]}}}
+{"dir":"out","line":{"type":"system","subtype":"background_tasks_changed","session_id":"sess-1","tasks":[{"task_id":"task-1","task_type":"local_agent","subagent_type":"general-purpose","description":"Run background node timer"}]}}
+{"dir":"out","line":{"type":"system","subtype":"task_started","session_id":"sess-1","task_id":"task-1","tool_use_id":"toolu_1","description":"Run background node timer","task_type":"local_agent","subagent_type":"general-purpose","is_backgrounded":true}}
+{"dir":"out","line":{"type":"user","session_id":"sess-1","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"tool_use_result":{"isAsync":true,"status":"async_launched","agentId":"task-1"},"tool_result_meta":[{"id":"toolu_1","permission_decision":{"decision":"accept","source":"config"}}]}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"stream_event","session_id":"sess-1","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_2","role":"assistant","content":[]}}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"launched"}]}}}
+{"dir":"out","line":{"type":"result","subtype":"success","session_id":"sess-1","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","result":"launched"}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":"toolu_1","agent_id":"task-1","message":{"id":"msg_3","role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"node -e \"setTimeout(()=>console.log(1),9000)\"","description":"Run node timer script in foreground"}}]}}}
+{"dir":"out","line":{"type":"system","subtype":"task_progress","session_id":"sess-1","task_id":"task-1","tool_use_id":"toolu_1","description":"Running Run node timer script in foreground","subagent_type":"general-purpose","last_tool_name":"Bash"}}
+{"dir":"out","line":{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"node -e \"setTimeout(()=>console.log(1),9000)\"","description":"Run node timer script in foreground"},"tool_use_id":"toolu_2","agent_id":"task-1"}}}
+{"dir":"in","line":{"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":{"behavior":"allow"}}}}
+{"dir":"out","line":{"type":"system","subtype":"task_started","session_id":"sess-1","task_id":"task-2","tool_use_id":"toolu_2","description":"Run node timer script in foreground","task_type":"local_bash","is_backgrounded":false,"owned_by_subagent":true,"parent_task_id":"task-1"}}
+{"dir":"out","line":{"type":"system","subtype":"task_notification","session_id":"sess-1","task_id":"task-2","tool_use_id":"toolu_2","summary":"Run node timer script in foreground","owned_by_subagent":true,"status":"completed"}}
+{"dir":"out","line":{"type":"user","session_id":"sess-1","parent_tool_use_id":"toolu_1","agent_id":"task-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"1","is_error":false}]},"tool_result_meta":[{"id":"toolu_2","permission_decision":{"decision":"accept","source":"user_temporary"}}]}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":"toolu_1","agent_id":"task-1","message":{"id":"msg_4","role":"assistant","content":[{"type":"text","text":"ok"}]}}}
+{"dir":"out","line":{"type":"system","subtype":"task_updated","session_id":"sess-1","task_id":"task-1","patch":{"status":"completed"}}}
+{"dir":"out","line":{"type":"system","subtype":"task_notification","session_id":"sess-1","task_id":"task-1","tool_use_id":"toolu_1","summary":"ok","status":"completed"}}
+{"dir":"out","line":{"type":"system","subtype":"background_tasks_changed","session_id":"sess-1","tasks":[]}}
+{"dir":"out","line":{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-test","permissionMode":"default"}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"stream_event","session_id":"sess-1","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_5","role":"assistant","content":[]}}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_5","role":"assistant","content":[{"type":"text","text":"finished"}]}}}
+{"dir":"out","line":{"type":"result","subtype":"success","session_id":"sess-1","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","result":"finished","origin":{"kind":"task-notification"}}}

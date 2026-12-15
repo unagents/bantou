@@ -170,7 +170,7 @@ test("task: 実測の形（task_id と tool_use_id は別。task_updated は覚�
     { kind: "task", taskId: "a81055", phase: "updated", toolUseId: "toolu_01K" },
   ]);
   assert.deepEqual(put({ subtype: "task_notification", task_id: "a81055", tool_use_id: "toolu_01K", status: "completed", summary: "4" }), [
-    { kind: "task", taskId: "a81055", phase: "notification", toolUseId: "toolu_01K", summary: "4" },
+    { kind: "task", taskId: "a81055", phase: "notification", toolUseId: "toolu_01K", summary: "4", taskStatus: "completed" },
   ]);
   // 知らない task の updated は toolUseId 無し
   assert.deepEqual(put({ subtype: "task_updated", task_id: "zzz", patch: {} }), [{ kind: "task", taskId: "zzz", phase: "updated" }]);

@@ -1,0 +1,24 @@
+{"dir":"in","line":{"type":"control_request","request":{"subtype":"interrupt"}}}
+{"dir":"in","line":{"type":"user","message":{"role":"user","content":"go"}}}
+{"dir":"out","line":{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-test","permissionMode":"default"}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"stream_event","session_id":"sess-1","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_1","role":"assistant","content":[]}}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_1","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"node -e \"setTimeout(()=>console.log('late'),12000)\"","description":"Run node script with 4s timeout","timeout":4000,"run_in_background":false}}]}}}
+{"dir":"out","line":{"type":"control_request","request_id":"ask-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"node -e \"setTimeout(()=>console.log('late'),12000)\"","timeout":4000,"description":"Run node script with 4s timeout","run_in_background":false},"tool_use_id":"toolu_1"}}}
+{"dir":"in","line":{"type":"control_response","response":{"subtype":"success","request_id":"ask-1","response":{"behavior":"allow"}}}}
+{"dir":"out","line":{"type":"system","subtype":"task_started","session_id":"sess-1","task_id":"task-1","tool_use_id":"toolu_1","description":"Run node script with 4s timeout","task_type":"local_bash","is_backgrounded":false}}
+{"dir":"out","line":{"type":"system","subtype":"background_tasks_changed","session_id":"sess-1","tasks":[{"task_id":"task-1","task_type":"local_bash","description":"Run node script with 4s timeout"}]}}
+{"dir":"out","line":{"type":"system","subtype":"task_updated","session_id":"sess-1","task_id":"task-1","patch":{"is_backgrounded":true}}}
+{"dir":"out","line":{"type":"user","session_id":"sess-1","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Command did not complete within its 4s timeout and was moved to the background (ID: task-1). Output is being written to: /tmp/task.output You will be notified when it completes. If it is still running after 30m in the background, it will be stopped and you will be notified. It is running now: do not start a second copy while it runs. No output had been read from it when it was moved. A program that buffers its output, or a pipe into one such as tail, can keep the output file empty until the command finishes. To check interim output, use Read on that file path.","is_error":false}]},"tool_use_result":{"interrupted":false,"timedOutAfterMs":4000,"backgroundTaskId":"task-1"},"tool_result_meta":[{"id":"toolu_1","permission_decision":{"decision":"accept","source":"user_temporary"}}]}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"stream_event","session_id":"sess-1","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_2","role":"assistant","content":[]}}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"moved."}]}}}
+{"dir":"out","line":{"type":"result","subtype":"success","session_id":"sess-1","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","result":"moved."}}
+{"dir":"out","line":{"type":"system","subtype":"task_updated","session_id":"sess-1","task_id":"task-1","patch":{"status":"completed"}}}
+{"dir":"out","line":{"type":"system","subtype":"task_notification","session_id":"sess-1","task_id":"task-1","tool_use_id":"toolu_1","summary":"Background command \"Run node script with 4s timeout\" completed (exit code 0)","status":"completed"}}
+{"dir":"out","line":{"type":"system","subtype":"background_tasks_changed","session_id":"sess-1","tasks":[]}}
+{"dir":"out","line":{"type":"system","subtype":"init","session_id":"sess-1","model":"claude-test","permissionMode":"default"}}
+{"dir":"out","line":{"type":"system","subtype":"status","session_id":"sess-1","status":"requesting"}}
+{"dir":"out","line":{"type":"stream_event","session_id":"sess-1","parent_tool_use_id":null,"event":{"type":"message_start","message":{"id":"msg_3","role":"assistant","content":[]}}}}
+{"dir":"out","line":{"type":"assistant","session_id":"sess-1","parent_tool_use_id":null,"message":{"id":"msg_3","role":"assistant","content":[{"type":"text","text":"noted."}]}}}
+{"dir":"out","line":{"type":"result","subtype":"success","session_id":"sess-1","is_error":false,"stop_reason":"end_turn","terminal_reason":"completed","result":"noted.","origin":{"kind":"task-notification"}}}

@@ -39,7 +39,7 @@ export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessio
   for (const e of tail) {
     if (e.kind === "tool_call" && !results.has(e.toolUseId)) {
       results.add(e.toolUseId);
-      push({ kind: "tool_result", toolUseId: e.toolUseId, content: RESTART_INTERRUPT_TEXT, isError: true, ...(e.parentToolUseId ? { parentToolUseId: e.parentToolUseId } : {}) });
+      push({ kind: "tool_result", toolUseId: e.toolUseId, content: RESTART_INTERRUPT_TEXT, isError: true, outcome: "interrupted", ...(e.parentToolUseId ? { parentToolUseId: e.parentToolUseId } : {}) });
     } else if (e.kind === "ask" && !resolved.has(e.askId)) {
       resolved.add(e.askId);
       push({ kind: "ask_resolved", askId: e.askId, decision: "cancelled", by: CENTER });

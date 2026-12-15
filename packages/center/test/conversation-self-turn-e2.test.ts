@@ -102,8 +102,10 @@ test("result の後に遅れて来た同じ turn の断片・replay・system の
   t.feed({ type: "stream_event", session_id: "s1", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "a" } } });
   assert.equal(t.s.state, "ready");
   t.feed(asst("old", [{ type: "text", text: "past" }], { isReplay: true }));
-  t.feed({ type: "system", subtype: "init", session_id: "s1" });
+  // requesting だけ・init だけでは busy にしない（init の後の requesting は次の turn の始まり。conversation-real-stream の #7）
   t.feed({ type: "system", subtype: "status", status: "requesting", session_id: "s1" });
+  assert.equal(t.s.state, "ready");
+  t.feed({ type: "system", subtype: "init", session_id: "s1" });
   assert.equal(t.s.state, "ready");
   // 新しい message id なら次の turn
   t.feed(asst("m2"));

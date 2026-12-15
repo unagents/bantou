@@ -18,8 +18,11 @@
  *   command_lifecycle（started / completed）  → 出さない（supervisor が状態の材料にする。notice にしない）
  *   stream_event message_start / content_block_delta(text_delta) → partial（block が assistant で確定したら消える）
  *   system init → status running（turn の始め。帯が待機と出ない）（model・permissionMode）。thinking_tokens → 次の thinking block に持ち越すだけ
- *   system task_started / task_updated / task_notification → task
+ *   system task_started / task_updated / task_notification → task（task_type・is_backgrounded・status・owned_by_subagent も写す）
+ *   system background_tasks_changed・task_progress → 出さない（task の event と重なる）。system api_retry → notice（warn, api_retry。再試行中）
  *   system permission_denied → notice（warn）。system hook_* → 無視。system status → permissionMode が在れば status、無ければ出さない。その他の system → notice（info, system:<subtype>）
+ *   tool_result の outcome（denied / interrupted）は tool_result_meta から。background で起動した知らせの結果には backgrounded: true
+ *   結果の来ない子（parentToolUseId の在る tool_call。前景の subagent を中断した時）→ 親の結果か turn_end の前に interrupted の tool_result で閉じる。background の subagent の子は閉じない
  *   result → turn_end（success / error / interrupted。reason = terminal_reason か subtype）
  *   control_request can_use_tool → ask（AskUserQuestion = question、ExitPlanMode = plan、他 = permission）。他の subtype は無視（driver の物）
  *   control_cancel_request（待っている ask の）→ ask_resolved cancelled（by = claude）。control_response → 無視（center が書いた物の答え）
@@ -50,6 +53,8 @@ export type Normalizer = {
   pushText(text: string): NormalizedOutput[];
   /** 今の進行中の block（latest の頁に付ける用。B6） */
   partials(): PartialEvent[];
+  /** process が終わった時に呼ぶ: 結果の来ていない子の tool_call と、終わりの知らせの来ていない task を閉じる event を返す（2 回目は空） */
+  closeRunning(): NormalizedOutput[];
   /** center が ask に答えた時に呼ぶ（後の control_cancel_request を cancelled にしない。B7 が使う） */
   forgetAsk(askId: string): void;
 };
@@ -59,6 +64,10 @@ export const TRUNCATE_OVER_BYTES = 64 * 1024;
 /** 切り詰めた時に残す先頭 */
 export const TRUNCATE_KEEP_BYTES = 16 * 1024;
 const NOTICE_TEXT_MAX = 512;
+/** 結果の来ない子の tool_call を閉じる時の本文 */
+export const INTERRUPTED_TEXT = "中断した";
+/** 子の tool_call の対応を覚える上限 */
+const CALLS_MAX = 2000;
 /** center が送っていない発言（peer 等）の本文として残す先頭の長さ（文字） */
 export const PEER_TEXT_MAX = 2000;
 /** origin.kind がこれなら利用者（自分）の発言と見る。human は端末で利用者が打った発言（transcript の実測） */
@@ -130,6 +139,22 @@ const TASK_PHASES: Record<string, "started" | "updated" | "notification"> = {
   task_notification: "notification",
 };
 
+/**
+ * 道具が失敗した訳でない tool_result の種類（実測 2.1.347）。
+ *   denied      = 許可の問いでの拒否・規則での拒否（permission_decision.decision "reject"、non_execution_kind "permission-rule"）
+ *   interrupted = 中断（non_execution_kind "user-rejected"）。background の subagent の中の道具は meta が無く、tool_use_result の文だけで分かる
+ * 本当の失敗・成功・知らない形は undefined。
+ */
+export function toolOutcomeOf(line: { [key: string]: unknown }, block: { [key: string]: unknown }): "denied" | "interrupted" | undefined {
+  if (block.is_error !== true) return undefined;
+  const metas = Array.isArray(line.tool_result_meta) ? line.tool_result_meta.filter(isRecord) : [];
+  const meta = metas.find((m) => m.id === block.tool_use_id);
+  if (!meta) return line.tool_use_result === "User rejected tool use" ? "interrupted" : undefined;
+  if (meta.non_execution_kind === "user-rejected") return "interrupted";
+  if (meta.non_execution_kind === "permission-rule" || (isRecord(meta.permission_decision) && meta.permission_decision.decision === "reject")) return "denied";
+  return undefined;
+}
+
 export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   const now = options.now ?? Date.now;
   let sessionId = options.sessionId ?? "";
@@ -142,12 +167,46 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   let pendingThinkingTokens: number | undefined;
   /** 待っている ask の id */
   const pendingAsks = new Set<string>();
-  /** task_id → 起こした親の tool_use_id（task_updated には tool_use_id が無いので、覚えて埋める）。 */
-  const taskToolUse = new Map<string, string>();
+  /** 動いている task: task_id → 起こした親の tool_use_id と種類（task_updated には無いので、覚えて埋める）。 */
+  const tasks = new Map<string, { toolUseId?: string; taskType?: string }>();
+  /** 子の tool_call の id → 親の id（入れ子を上へたどる為。上限つき） */
+  const parentOfCall = new Map<string, string>();
+  /** 結果の来ていない子の tool_call */
+  const openChildren = new Set<string>();
+  /** background で動いている道具の id（本体の turn が終わっても、その子は動き続ける） */
+  const detached = new Set<string>();
 
   const ev = (body: ConversationEventBody): NormalizedOutput => ({ type: "event", event: { ...body, at: now(), sessionId } });
   const notice = (level: "info" | "warn" | "error", code: string, text: string) => ev({ kind: "notice", level, code, text });
   const parentOf = (v: unknown) => str(v) ?? undefined;
+
+  /**
+   * 結果の来ていない子の tool_call を interrupted の tool_result で閉じる。
+   * root = その道具の下だけ、"turn" = background で動いている物の下を除く全部、"all" = 全部（process の終わり）。
+   */
+  function closeChildren(scope: { root: string } | "turn" | "all"): NormalizedOutput[] {
+    const out: NormalizedOutput[] = [];
+    for (const id of [...openChildren]) {
+      const parentToolUseId = parentOfCall.get(id);
+      let hit = scope === "all" || scope === "turn";
+      if (scope !== "all") {
+        for (let p = parentToolUseId, n = 0; p !== undefined && n < 100; p = parentOfCall.get(p), n++) {
+          if (scope !== "turn" && p === scope.root) {
+            hit = true;
+            break;
+          }
+          if (detached.has(p)) {
+            hit = false;
+            break;
+          }
+        }
+      }
+      if (!hit) continue;
+      openChildren.delete(id);
+      out.push(ev({ kind: "tool_result", toolUseId: id, content: INTERRUPTED_TEXT, isError: true, outcome: "interrupted", ...(parentToolUseId ? { parentToolUseId } : {}) }));
+    }
+    return out;
+  }
 
   function assistant(line: Extract<ClassifiedStreamLine, { kind: "assistant" }>["line"]): NormalizedOutput[] {
     const out: NormalizedOutput[] = [];
@@ -170,6 +229,16 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
         out.push(ev({ kind: "assistant_block", messageId, index, block: "thinking", text: "", ...(tokens !== undefined ? { thinkingTokens: tokens } : {}), ...parent }));
       } else if (block.type === "tool_use") {
         const t = truncateLarge(block.input);
+        const callId = str(block.id);
+        if (callId && parentToolUseId) {
+          parentOfCall.set(callId, parentToolUseId);
+          openChildren.add(callId);
+          if (parentOfCall.size > CALLS_MAX) {
+            const oldest = parentOfCall.keys().next().value as string;
+            parentOfCall.delete(oldest);
+            openChildren.delete(oldest);
+          }
+        }
         out.push(
           ev({
             kind: "tool_call",
@@ -197,15 +266,28 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     }
     if (!Array.isArray(content)) return out;
     const parentToolUseId = parentOf(line.parent_tool_use_id);
+    const use = line.tool_use_result;
+    const asyncAgent = isRecord(use) && use.isAsync === true;
+    const launched = asyncAgent || (isRecord(use) && typeof use.backgroundTaskId === "string" && use.backgroundTaskId !== "");
     for (const block of content) {
       if (block.type !== "tool_result") continue;
       const t = truncateLarge(block.content ?? "");
+      const id = str(block.tool_use_id);
+      const outcome = toolOutcomeOf(line, block);
+      if (id) {
+        openChildren.delete(id);
+        if (asyncAgent) detached.add(id);
+        // 前景の subagent が終わった（中断も）。結果の来なかった子はここで閉じる
+        else if (!detached.has(id)) out.push(...closeChildren({ root: id }));
+      }
       out.push(
         ev({
           kind: "tool_result",
           toolUseId: str(block.tool_use_id) ?? "",
           content: t.value,
           isError: block.is_error === true,
+          ...(outcome ? { outcome } : {}),
+          ...(launched ? { backgrounded: true as const } : {}),
           ...(parentToolUseId ? { parentToolUseId } : {}),
           ...(t.truncated ? { truncated: true, originalBytes: t.originalBytes } : {}),
         }),
@@ -253,12 +335,44 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     const phase = TASK_PHASES[sub];
     if (phase) {
       const taskId = str(line.task_id) ?? str(line.tool_use_id) ?? "";
-      let toolUseId = str(line.tool_use_id);
-      if (toolUseId !== undefined && taskId !== "") taskToolUse.set(taskId, toolUseId);
-      else toolUseId = taskToolUse.get(taskId);
-      if (phase === "notification") taskToolUse.delete(taskId);
+      const known = tasks.get(taskId);
+      const toolUseId = str(line.tool_use_id) ?? known?.toolUseId;
+      const taskType = str(line.task_type) ?? known?.taskType;
+      // started は is_backgrounded、前景から background に移った時は task_updated の patch（実測: Bash の timeout）
+      const bg = phase === "updated" && isRecord(line.patch) ? line.patch.is_backgrounded : line.is_backgrounded;
+      const backgrounded = typeof bg === "boolean" ? bg : undefined;
+      if (phase === "notification") {
+        tasks.delete(taskId);
+        if (toolUseId !== undefined) detached.delete(toolUseId);
+      } else {
+        if (taskId !== "" && (phase === "started" || known)) tasks.set(taskId, { ...(toolUseId !== undefined ? { toolUseId } : {}), ...(taskType !== undefined ? { taskType } : {}) });
+        // 項目の無い古い claude では前景か分からないので、子を閉じない側に倒す
+        if (toolUseId !== undefined && (phase === "started" ? backgrounded !== false : backgrounded === true)) detached.add(toolUseId);
+      }
       const summary = str(line.summary) ?? str(line.description) ?? str(line.message);
-      return [ev({ kind: "task", taskId, phase, ...(toolUseId !== undefined ? { toolUseId } : {}), ...(summary !== undefined ? { summary } : {}) })];
+      const taskStatus = phase === "notification" ? str(line.status) : undefined;
+      return [
+        ev({
+          kind: "task",
+          taskId,
+          phase,
+          ...(toolUseId !== undefined ? { toolUseId } : {}),
+          ...(summary !== undefined ? { summary } : {}),
+          ...(taskType !== undefined ? { taskType } : {}),
+          ...(backgrounded !== undefined ? { backgrounded } : {}),
+          ...(taskStatus !== undefined ? { taskStatus } : {}),
+          ...(line.owned_by_subagent === true ? { ownedBySubagent: true as const } : {}),
+        }),
+      ];
+    }
+    // 裏の作業の一覧と途中の進み。数と終わりは task の event で出しているので、会話には出さない
+    if (sub === "background_tasks_changed" || sub === "task_progress") return [];
+    if (sub === "api_retry") {
+      const attempt = num(line.attempt);
+      const max = num(line.max_retries);
+      const status = num(line.error_status);
+      const detail = [attempt !== undefined ? `${attempt}${max !== undefined ? `/${max}` : ""} 回目` : "", status !== undefined ? `HTTP ${status}` : ""].filter((x) => x !== "").join("、");
+      return [notice("warn", "api_retry", `API の呼び出しに失敗したので再試行中${detail ? `（${detail}）` : ""}`)];
     }
     if (sub === "permission_denied") {
       const tool = str(line.tool_name);
@@ -278,12 +392,12 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     open.clear();
     streamingMessageId = undefined;
     const reasonText = str(line.terminal_reason);
-    // 実測: interrupt で止めた turn は subtype "error_during_execution"・terminal_reason "aborted_streaming"
-    const interrupted = reasonText === "aborted_streaming" || /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
+    // 実測: interrupt で止めた turn は subtype "error_during_execution"・terminal_reason "aborted_streaming"（文の途中）か "aborted_tools"（道具の実行中・許可待ち）
+    const interrupted = reasonText?.startsWith("aborted_") === true || /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
     const isError = line.is_error === true || line.subtype !== "success";
     const res: "success" | "error" | "interrupted" = interrupted ? "interrupted" : isError ? "error" : "success";
     const reason = res === "success" ? undefined : (reasonText ?? (line.subtype !== "success" ? line.subtype : (str(line.result) ?? line.subtype)));
-    return [ev({ kind: "turn_end", result: res, ...(reason !== undefined ? { reason } : {}) })];
+    return [...closeChildren("turn"), ev({ kind: "turn_end", result: res, ...(reason !== undefined ? { reason } : {}) })];
   }
 
   function push(classified: ClassifiedStreamLine): NormalizedOutput[] {
@@ -342,6 +456,13 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       return [notice("info", "unparsed_line", short(text.trim()))];
     },
     partials: () => [...open.values()].map((p) => ({ ...p })),
+    closeRunning() {
+      const out = closeChildren("all");
+      for (const [taskId, t] of tasks) out.push(ev({ kind: "task", taskId, phase: "notification", ...t, taskStatus: "stopped" }));
+      tasks.clear();
+      detached.clear();
+      return out;
+    },
     forgetAsk: (askId) => void pendingAsks.delete(askId),
   };
 }
