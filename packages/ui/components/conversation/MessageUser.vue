@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 利用者の発言（設計 3.4.3）。待ちの印（queued）と送り手の印（from: desktop / web / peer）。添付は小さな写真で出す（押すと大きく。読めない時は file 名と「画像」の印）。
 import { attachesFileObjects } from "../../api/attachment";
+import ImageBig from "./ImageBig.vue";
 import { attachmentImageUrl } from "../../composables/conversationAttachments";
 import type { UserMessageBody } from "../../types/conversation";
 
@@ -42,10 +43,6 @@ const markBroken = (id: string) => (broken.value = new Set(broken.value).add(id)
       </div>
       <div v-if="message.text.trim() !== ''" class="whitespace-pre-wrap break-words">{{ message.text }}</div>
     </div>
-    <Teleport to="body">
-      <div v-if="big" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-2" data-testid="message-user-image-big" @click="big = null">
-        <img :src="big" alt="" class="max-h-full max-w-full object-contain" />
-      </div>
-    </Teleport>
+    <ImageBig v-if="big" :url="big" testid="message-user-image-big" @close="big = null" />
   </div>
 </template>
