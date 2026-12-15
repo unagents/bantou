@@ -75,9 +75,14 @@ for (const size of SIZES) {
       }
 
       // pin a line, then older read / new line / group growth must not move it
-      await sc.evaluate((el) => { el.scrollTop = el.scrollHeight / 2; });
+      // Reading is a user's scroll (a wheel), not a script's scrollTop: a programmatic scroll never leaves the tail, so the view
+      // would keep following it and a new line would (rightly) move the line being looked at by its own height.
+      const box = (await sc.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.wheel(0, -700);
       await page.waitForTimeout(800);
       const pin = await probe(page);
+      expect(pin.gap, "pinned in the middle, not at the tail").toBeGreaterThan(100);
       await page.waitForTimeout(500);
       // idle baseline: nothing arrives, the line must not move by itself
       expect(Math.abs(((await yOf(page, pin.text)) ?? 9999) - pin.y), "idle").toBeLessThanOrEqual(2);
@@ -89,6 +94,25 @@ for (const size of SIZES) {
       stack.conversationPush(CONV, { kind: "notice", level: "info", code: "system:delta_new", text: "delta_new: y" });
       await page.waitForTimeout(400);
       expect(await drift()).toBeLessThanOrEqual(2);
+      // a tool run arrives and grows; a notice group grows ("通知 N 件"); "許可を確認中" appears and goes
+      stack.conversationPush(CONV, { kind: "tool_call", toolUseId: "tx1", name: "Bash", input: { command: "ls", description: "一覧" } });
+      await page.waitForTimeout(400);
+      expect(await drift(), "tool run arrives").toBeLessThanOrEqual(2);
+      stack.conversationPush(CONV, { kind: "tool_call", toolUseId: "tx2", name: "Read", input: { file_path: "/x/y.ts" } });
+      stack.conversationPush(CONV, { kind: "tool_result", toolUseId: "tx1", content: "a\nb", isError: false });
+      await page.waitForTimeout(400);
+      expect(await drift(), "tool run grows").toBeLessThanOrEqual(2);
+      stack.conversationPush(CONV, { kind: "notice", level: "info", code: "system:eps_new", text: "eps_new: y" });
+      await page.waitForTimeout(300);
+      stack.conversationPush(CONV, { kind: "notice", level: "info", code: "system:zeta_new", text: "zeta_new: y" });
+      await page.waitForTimeout(400);
+      expect(await drift(), "notice group grows").toBeLessThanOrEqual(2);
+      stack.conversationPush(CONV, { kind: "notice", level: "info", code: "system:permission_check_status", text: "checking", toolUseId: "tx2" });
+      await page.waitForTimeout(400);
+      expect(await drift(), "permission check appears").toBeLessThanOrEqual(2);
+      stack.conversationPush(CONV, { kind: "notice", level: "info", code: "system:permission_check_status", text: "done", toolUseId: "tx2" });
+      await page.waitForTimeout(400);
+      expect(await drift(), "permission check goes").toBeLessThanOrEqual(2);
       // open a notice group above the pinned line (if one is in the DOM) and keep it open
       const group = conv.getByTestId("notice-group-line").first();
       if (await group.isVisible()) {
