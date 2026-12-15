@@ -16,7 +16,7 @@ import { createCodexNormalizer } from "./codex-normalize.js";
 import { createNormalizer, isExternalUserLine, type NormalizedOutput } from "./normalize.js";
 import { classifyStreamLine, type ClientRef } from "./types.js";
 import { readImageDims, type ImageDims } from "./image-dims.js";
-import { createSentClaimer, type SentEntry } from "./sent-log.js";
+import { alignThreadSent, createSentClaimer, type SentEntry } from "./sent-log.js";
 
 /** 読む jsonl の上限（末尾からこれだけ）。hub の上限（2 MiB・2000 件）より十分大きい */
 export const TRANSCRIPT_MAX_READ_BYTES = 16 * 1024 * 1024;
@@ -273,36 +273,40 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
   const claimer = sent && sent.length > 0 ? createSentClaimer(sent) : undefined;
   // 画像に当てた file（記録の file・sha256 が合った file・寸法で決めた file）。同じ file を 2 つの発言に当てない
   const used = new Set<string>(claimer ? claimer.claimedFiles() : []);
-  let prevUserTs: number | undefined;
-  // 縮められた画像（印のまま）を持つ直近の発言。次の meta の行の「original WxH」で決める
-  let pend: { refs: AttachmentRef[]; idx: number[]; ts: number | undefined; prev: number | undefined; dims: { w: number; h: number }[] } | undefined;
+  // 縮められた画像（印のまま）を持つ発言。次の meta の行の「original WxH」で寸法が分かる。決めるのは最後（sha256・記録で決まる物を全部決めてから）
+  type Pend = { refs: AttachmentRef[]; idx: number[]; ts: number | undefined; dims: { w: number; h: number }[] };
+  const pends: Pend[] = [];
+  let pend: Pend | undefined;
   const flushPending = (): void => {
-    const p = pend;
     pend = undefined;
-    if (!p || !matcher?.byDims || p.ts === undefined || p.dims.length !== p.idx.length) return;
-    // 同じ寸法ごと: 前の発言より後・この発言まで（保存の時刻）で未使用の file がちょうど同じ数なら、時刻の順に当てる。違う数（決まらない）は印のまま
-    const groups = new Map<string, number[]>();
-    p.idx.forEach((ri, k) => {
-      const d = p.dims[k]!;
-      const key = `${d.w}x${d.h}`;
-      const l = groups.get(key);
-      if (l) l.push(ri);
-      else groups.set(key, [ri]);
-    });
-    for (const [key, list] of groups) {
-      const [w, h] = key.split("x").map(Number) as [number, number];
-      const cands = matcher.byDims(w, h, p.prev ?? -Infinity, p.ts + SAVE_SLACK_MS).filter((f) => !used.has(f));
-      if (cands.length !== list.length) continue;
-      list.forEach((ri, k) => {
-        used.add(cands[k]!);
-        p.refs[ri] = savedRef(cands[k]!, p.refs[ri]!.mimeType);
+  };
+  const settleDims = (): void => {
+    if (!matcher?.byDims) return;
+    for (const p of pends) {
+      if (p.ts === undefined || p.dims.length !== p.idx.length) continue;
+      const groups = new Map<string, number[]>();
+      p.idx.forEach((ri, k) => {
+        const d = p.dims[k]!;
+        const key = `${d.w}x${d.h}`;
+        const l = groups.get(key);
+        if (l) l.push(ri);
+        else groups.set(key, [ri]);
       });
+      for (const [key, list] of groups) {
+        // この発言の同じ寸法の未決の画像が 1 つだけ、かつ（発言の時刻 +2 秒以内に保存された）未決の同じ寸法の file が session 全体で 1 つだけの時だけ当てる
+        if (list.length !== 1) continue;
+        const [w, h] = key.split("x").map(Number) as [number, number];
+        const cands = matcher.byDims(w, h, -Infinity, p.ts + SAVE_SLACK_MS).filter((f) => !used.has(f));
+        if (cands.length !== 1) continue;
+        used.add(cands[0]!);
+        p.refs[list[0]!] = savedRef(cands[0]!, p.refs[list[0]!]!.mimeType);
+      }
     }
   };
   /** 発言の画像の印と送り手。記録（在れば）→ sha256 → 後で寸法、の順 */
-  const resolve = (content: unknown, text: string, uuids: (string | undefined)[], ts: number | undefined, claimable: boolean): { refs: AttachmentRef[]; from?: ClientRef } => {
+  const resolve = (content: unknown, uuids: (string | undefined)[], ts: number | undefined, claimable: boolean): { refs: AttachmentRef[]; from?: ClientRef } => {
     const n = Array.isArray(content) ? content.filter((b) => isRec(b) && b.type === "image").length : 0;
-    const e = claimable && claimer ? claimer.claim({ text, images: n, uuids, ts }) : undefined;
+    const e = claimable && claimer ? claimer.claim({ images: n, uuids }) : undefined;
     if (e && n > 0) {
       const mimes = blockMimes(content);
       return { refs: e.files.map((f, i) => savedRef(f, mimes[i])), from: e.from };
@@ -310,7 +314,10 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
     const refs = imageRefs(content, matcher);
     const idx: number[] = [];
     refs.forEach((r, i) => (r.id.startsWith("history-image-") ? idx.push(i) : used.add(r.id)));
-    if (idx.length > 0 && matcher?.byDims) pend = { refs, idx, ts, prev: prevUserTs, dims: [] };
+    if (idx.length > 0 && matcher?.byDims) {
+      pend = { refs, idx, ts, dims: [] };
+      pends.push(pend);
+    }
     return { refs, ...(e ? { from: e.from } : {}) };
   };
   // 動作中に送った発言（queued_command）の文。同じ発言は直後の user の行にも在るので、二重に出さない（assistant の行が来たら捨てる）
@@ -338,9 +345,8 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
       if (t.trim() === "" && !hasImg) return;
       flushPending();
       const ts = tsOf(value);
-      const uuids = [typeof att.uuid === "string" ? att.uuid : undefined, typeof att.source_uuid === "string" ? att.source_uuid : undefined, typeof value.uuid === "string" ? value.uuid : undefined];
-      const r = resolve(att.prompt, t, uuids, ts, from === "user");
-      if (ts !== undefined) prevUserTs = ts;
+      const uuids = [typeof att.source_uuid === "string" ? att.source_uuid : undefined];
+      const r = resolve(att.prompt, uuids, ts, from === "user");
       pendingQueued.push({ ...(typeof value.uuid === "string" ? { uuid: value.uuid } : {}), text: t.trim() });
       out.push({ type: "event", event: { kind: "user_message", text: t, ...(r.refs.length > 0 ? { attachments: r.refs } : {}), from: r.from ?? { kind: from }, queued: false, at: now(), sessionId } });
       return;
@@ -377,9 +383,8 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
           const ts = tsOf(value);
           const hasImg = Array.isArray(content) && content.some((b) => isRec(b) && b.type === "image");
           if (t.trim() !== "" || hasImg) {
-            const r = resolve(content, t, [typeof value.uuid === "string" ? value.uuid : undefined], ts, !external);
-            if (ts !== undefined) prevUserTs = ts;
-            out.push({ type: "event", event: { kind: "user_message", text: t, ...(r.refs.length > 0 ? { attachments: r.refs } : {}), from: r.from ?? { kind: external ? "peer" : "user" }, queued: false, at: now(), sessionId } });
+            const r = resolve(content, [typeof value.uuid === "string" ? value.uuid : undefined], ts, !external);
+                  out.push({ type: "event", event: { kind: "user_message", text: t, ...(r.refs.length > 0 ? { attachments: r.refs } : {}), from: r.from ?? { kind: external ? "peer" : "user" }, queued: false, at: now(), sessionId } });
           }
         }
         out.push(...normalizer.push(c).filter((o) => !(o.type === "event" && o.event.kind === "user_message")));
@@ -395,6 +400,7 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
     line,
     result: () => {
       flushPending();
+      settleDims();
       return out.filter((o) => o.type === "event");
     },
   };
@@ -425,20 +431,31 @@ export async function claudeTranscriptOutputsAsync(text: string, sessionId: stri
 /** codex の thread の turns → 会話の event（古い → 新しい）。 */
 export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher, sent?: readonly SentEntry[]): NormalizedOutput[] {
   if (!Array.isArray(turns)) return [];
-  const claimer = sent && sent.length > 0 ? createSentClaimer(sent) : undefined;
   const n = createCodexNormalizer({ now, sessionId });
   const out: NormalizedOutput[] = [];
+  const userParts = (item: Record<string, unknown>): unknown[] => (Array.isArray(item.content) ? item.content : []);
+  const isImg = (p: unknown): p is Record<string, unknown> => isRec(p) && (p.type === "image" || p.type === "localImage");
+  const textOf = (item: Record<string, unknown>): string => userParts(item).filter((p) => isRec(p) && p.type === "text" && typeof p.text === "string").map((p) => (p as { text: string }).text).join("\n");
+  // 記録は、会話の id（thread の id）が一致し、順・文・枚数が全部合う時だけ使う
+  const all: { text: string; images: number }[] = [];
+  for (const turn of turns) {
+    if (!isRec(turn)) continue;
+    for (const item of Array.isArray(turn.items) ? turn.items : []) {
+      if (isRec(item) && item.type === "userMessage" && (textOf(item).trim() !== "" || userParts(item).some(isImg))) all.push({ text: textOf(item), images: userParts(item).filter(isImg).length });
+    }
+  }
+  const aligned = sent && sent.length > 0 ? alignThreadSent(sent, sessionId, all) : [];
+  let k = 0;
   for (const turn of turns) {
     if (!isRec(turn)) continue;
     for (const item of Array.isArray(turn.items) ? turn.items : []) {
       if (!isRec(item)) continue;
       try {
         if (item.type === "userMessage") {
-          const parts = Array.isArray(item.content) ? item.content : [];
-          const t = parts.filter((p) => isRec(p) && p.type === "text" && typeof p.text === "string").map((p) => (p as { text: string }).text).join("\n");
+          const t = textOf(item);
           const imgs: AttachmentRef[] = [];
-          for (const p of parts) {
-            if (!isRec(p) || (p.type !== "image" && p.type !== "localImage")) continue;
+          for (const p of userParts(item)) {
+            if (!isImg(p)) continue;
             let file: string | undefined;
             if (matcher && p.type === "localImage" && typeof p.path === "string") file = matcher.byPath(p.path);
             else if (matcher && typeof p.url === "string") {
@@ -447,10 +464,11 @@ export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => 
             }
             imgs.push(file ? savedRef(file, undefined) : placeholder(imgs.length));
           }
-          const e = claimer?.claim({ text: t, images: imgs.length });
-          // 記録が在れば、保存した file の順と送り手をそのまま使う
-          const refs = e && imgs.length > 0 ? e.files.map((f) => savedRef(f, undefined)) : imgs;
-          if (t.trim() !== "" || imgs.length > 0) out.push({ type: "event", event: { kind: "user_message", text: t, ...(refs.length > 0 ? { attachments: refs } : {}), from: e?.from ?? { kind: "user" }, queued: false, at: now(), sessionId } });
+          const shown = t.trim() !== "" || imgs.length > 0;
+          const e = shown ? aligned[k++] : undefined;
+          // rollout の path・data で決まった写真を先に使う。決まらない所だけ、合った記録の file で埋める（食い違えば rollout の物）
+          const refs = e && imgs.length > 0 ? imgs.map((r, i) => (r.id.startsWith("history-image-") && e.files[i] ? savedRef(e.files[i]!, undefined) : r)) : imgs;
+          if (shown) out.push({ type: "event", event: { kind: "user_message", text: t, ...(refs.length > 0 ? { attachments: refs } : {}), from: e?.from ?? { kind: "user" }, queued: false, at: now(), sessionId } });
           continue;
         }
         out.push(...n.push({ method: "item/completed", params: { item } }));

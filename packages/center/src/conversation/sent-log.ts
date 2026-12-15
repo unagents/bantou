@@ -4,7 +4,7 @@
  * 起こし直した時の履歴は、transcript から作る前にこの記録を使う（claude が 2576px 超の画像を縮めて transcript に書くと sha256 が合わない為）。
  * 壊れていても・無くても起動を止めない（読めない行は飛ばす）。権限 600。大きさに上限（新しい方から SENT_LOG_MAX 件）。
  */
-import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, openSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { ClientRef } from "./types.js";
 
@@ -21,6 +21,8 @@ export interface SentEntry {
   from: ClientRef;
   /** claude へ付けた uuid（transcript に同じ uuid が残る時の結び付け） */
   uuid?: string;
+  /** codex の会話の id（thread の id）。codex の発言は、会話の id と順が合う時だけ使う */
+  thread?: string;
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -29,7 +31,7 @@ const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object
 export function appendSent(path: string | undefined, e: SentEntry): void {
   if (!path) return;
   try {
-    mkdirSync(dirname(path), { recursive: true });
+    // 消された session の dir は作り直さない（dir が無ければ追記は失敗して握りつぶす）
     const line = JSON.stringify({ ...e, text: e.text.length > TEXT_MAX ? e.text.slice(0, TEXT_MAX) : e.text }) + "\n";
     appendFileSync(path, line, { mode: 0o600 });
     try {
@@ -45,9 +47,15 @@ export function appendSent(path: string | undefined, e: SentEntry): void {
 
 function compactSent(path: string): void {
   try {
-    const keep = readSent(path);
+    let keep = readSent(path);
+    let body = keep.map((x) => JSON.stringify(x) + "\n").join("");
+    // 2,000 件でも大きい時は、件数を半分ずつ減らして閾値の半分以下にする（次の発言でまた詰め直さない）
+    while (keep.length > 1 && Buffer.byteLength(body) > READ_MAX_BYTES / 2) {
+      keep = keep.slice(Math.ceil(keep.length / 2));
+      body = keep.map((x) => JSON.stringify(x) + "\n").join("");
+    }
     const tmp = `${path}.tmp`;
-    writeFileSync(tmp, keep.map((x) => JSON.stringify(x)).join("\n") + (keep.length ? "\n" : ""), { mode: 0o600 });
+    writeFileSync(tmp, body, { mode: 0o600 });
     renameSync(tmp, path);
   } catch {
     // 詰められなくても続ける
@@ -76,7 +84,7 @@ export function readSent(path: string | undefined, max = SENT_LOG_MAX): SentEntr
         const from: ClientRef = { kind: v.from.kind };
         if (typeof v.from.id === "string") from.id = v.from.id;
         if (typeof v.from.label === "string") from.label = v.from.label;
-        out.push({ at: v.at, text: v.text, files: v.files as string[], from, ...(typeof v.uuid === "string" ? { uuid: v.uuid } : {}) });
+        out.push({ at: v.at, text: v.text, files: v.files as string[], from, ...(typeof v.uuid === "string" ? { uuid: v.uuid } : {}), ...(typeof v.thread === "string" ? { thread: v.thread } : {}) });
       } catch {
         // 壊れた行は飛ばす
       }
@@ -94,27 +102,20 @@ export function sentLogPathOf(attachmentsDir: string): string {
   return `${dirname(attachmentsDir)}/sent-messages.jsonl`;
 }
 
-/** 記録を発言に突き合わせる物（transcript / codex の turns を古い → 新しいへ読む間、使った行を覚える） */
+/** 記録を発言に突き合わせる物（transcript を古い → 新しいへ読む間、使った行を覚える） */
 export interface SentClaimer {
-  /** uuid（在れば）→ 文・画像の枚数・時刻の近さ・順の順で 1 件取る。取った行は二度使わない。 */
-  claim(q: { text: string; images: number; uuids?: (string | undefined)[]; ts?: number }): SentEntry | undefined;
-  /** まだ使っていない行が使う file（他の発言の画像の候補から外す為） */
+  /** uuid が一致する記録を 1 件取る（uuid の無い記録・uuid が違う記録は使わない）。枚数が違えば使わない。取った行は二度使わない。 */
+  claim(q: { images: number; uuids?: (string | undefined)[] }): SentEntry | undefined;
+  /** 記録が使う file（他の発言の画像の候補から外す為） */
   claimedFiles(): Set<string>;
 }
-
-const NEAR_MS = 10 * 60 * 1000;
 
 export function createSentClaimer(entries: readonly SentEntry[]): SentClaimer {
   const used = new Set<SentEntry>();
   const byUuid = new Map<string, SentEntry>();
   for (const e of entries) if (e.uuid) byUuid.set(e.uuid, e);
-  const textOk = (e: SentEntry, text: string): boolean => {
-    const a = e.text.trim();
-    const b = text.trim();
-    return b === a || (a !== "" && b.startsWith(a)) || (a === "" && e.files.length > 0);
-  };
   return {
-    claim({ text, images, uuids, ts }) {
+    claim({ images, uuids }) {
       for (const u of uuids ?? []) {
         const e = u ? byUuid.get(u) : undefined;
         if (e && !used.has(e) && e.files.length === images) {
@@ -122,22 +123,7 @@ export function createSentClaimer(entries: readonly SentEntry[]): SentClaimer {
           return e;
         }
       }
-      let best: SentEntry | undefined;
-      let bestD = Infinity;
-      for (const e of entries) {
-        if (used.has(e) || e.files.length !== images || !textOk(e, text)) continue;
-        if (ts === undefined) {
-          best = e; // 時刻が無ければ順（最初の未使用）
-          break;
-        }
-        const d = Math.abs(e.at - ts);
-        if (d <= NEAR_MS && d < bestD) {
-          best = e;
-          bestD = d;
-        }
-      }
-      if (best) used.add(best);
-      return best;
+      return undefined;
     },
     claimedFiles() {
       const s = new Set<string>();
@@ -145,4 +131,24 @@ export function createSentClaimer(entries: readonly SentEntry[]): SentClaimer {
       return s;
     },
   };
+}
+
+/**
+ * codex: この会話（thread）の記録を、rollout の利用者の発言（古い → 新しい）へ後ろから順に当てる。
+ * 全部の組で文（記録の文が先頭に合う）と画像の枚数が合う時だけ当てる。1 つでも合わなければ全部使わない（違う写真を出さない）。
+ */
+export function alignThreadSent(entries: readonly SentEntry[], thread: string, msgs: readonly { text: string; images: number }[]): (SentEntry | undefined)[] {
+  const mine = entries.filter((e) => e.thread === thread);
+  const out: (SentEntry | undefined)[] = msgs.map(() => undefined);
+  if (mine.length === 0 || mine.length > msgs.length) return out;
+  const off = msgs.length - mine.length;
+  for (let i = 0; i < mine.length; i++) {
+    const e = mine[i]!;
+    const m = msgs[off + i]!;
+    const a = e.text.trim();
+    const b = m.text.trim();
+    if (e.files.length !== m.images || !(b === a || (a !== "" && b.startsWith(a)))) return out;
+  }
+  for (let i = 0; i < mine.length; i++) out[off + i] = mine[i];
+  return out;
 }

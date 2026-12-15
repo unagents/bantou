@@ -313,7 +313,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
     const d = driver;
     const tid = sessionId;
     if (!d || !tid || (state !== "ready" && state !== "busy")) return false;
-    appendSent(o.sentLog, { at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from });
+    appendSent(o.sentLog, { at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from, thread: tid });
     // event には AttachmentRef だけを入れる（base64 は入れない。codex の userMessage の echo は normalize が捨てる）
     pushEvent({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: state === "busy" });
     if (state === "busy" && turnId) {

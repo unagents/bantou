@@ -63,9 +63,9 @@ test("1 記録: 縮んだ画像（sha256 不一致）でも記録の file が付
   await withDir(async (dir, root) => {
     save(dir, "a.png", png(4032, 3024, "orig"), T0 - 5000);
     const m = await createAttachmentMatcher(dir);
-    const t = [userLine([{ type: "text", text: "見て" }, imgB(png(2576, 1932, "small"))], T0)].join("\n");
+    const t = [userLine([{ type: "text", text: "見て" }, imgB(png(2576, 1932, "small"))], T0, { uuid: "u1" })].join("\n");
     const log = join(root, "sent-messages.jsonl");
-    appendSent(log, { at: T0, text: "見て", files: ["a.png"], from: { kind: "web", id: "c1" } });
+    appendSent(log, { at: T0, text: "見て", files: ["a.png"], from: { kind: "web", id: "c1" }, uuid: "u1" });
     assert.equal(statSync(log).mode & 0o777, 0o600);
     const [u] = msgs(claudeTranscriptOutputs(t, "s", () => 1, m, readSent(log)));
     assert.deepEqual(ids(u), ["a.png"]);
@@ -73,7 +73,7 @@ test("1 記録: 縮んだ画像（sha256 不一致）でも記録の file が付
     // 記録が無い
     assert.deepEqual(ids(msgs(claudeTranscriptOutputs(t, "s", () => 1, m, readSent(join(root, "none"))))[0]), ["history-image-1"]);
     // 壊れている（読めない行だけ・途中の壊れた行は飛ばす）
-    writeFileSync(log, "{not json\n[1]\n" + JSON.stringify({ at: "x" }) + "\n" + JSON.stringify({ at: T0, text: "見て", files: ["a.png"], from: { kind: "web" } }) + "\n{trunc");
+    writeFileSync(log, "{not json\n[1]\n" + JSON.stringify({ at: "x" }) + "\n" + JSON.stringify({ at: T0, text: "見て", files: ["a.png"], from: { kind: "web" }, uuid: "u1" }) + "\n{trunc");
     assert.equal(readSent(log).length, 1);
     writeFileSync(log, "\u0000\u0001garbage");
     assert.deepEqual(readSent(log), []);
@@ -90,10 +90,10 @@ test("1 記録: 上限（新しい方から）・同じ文の 2 回目は時刻�
     assert.equal(r[r.length - 1]!.text, `m${SENT_LOG_MAX + 4}`);
     const t = [userLine("同じ", T0 + 60_000, { uuid: "u2" }), userLine("同じ", T0 + 120_000, { uuid: "u3" })].join("\n");
     const sent = [
-      { at: T0 + 60_000, text: "同じ", files: [], from: { kind: "a" } },
+      { at: T0 + 60_000, text: "同じ", files: [], from: { kind: "a" }, uuid: "u2" },
       { at: T0 + 120_000, text: "同じ", files: [], from: { kind: "b" }, uuid: "u3" },
     ];
-    // uuid の u3 は 2 つ目へ、1 つ目は時刻で a
+    // uuid で 1 つずつ
     assert.deepEqual(msgs(claudeTranscriptOutputs(t, "s", () => 1, undefined, sent)).map((u) => u.from.kind), ["a", "b"]);
   });
 });
@@ -105,7 +105,7 @@ test("1 動作中に送った発言（queued_command）にも記録の画像と�
     const t = [
       userLine("最初", T0 - 60_000),
       asst("m1"),
-      line({ type: "attachment", uuid: "x", timestamp: iso(T0), attachment: { type: "queued_command", prompt: [{ type: "text", text: "途中" }, imgB(png(2576, 1717, "s"))], commandMode: "prompt", uuid: "qq" } }),
+      line({ type: "attachment", uuid: "x", timestamp: iso(T0), attachment: { type: "queued_command", prompt: [{ type: "text", text: "途中" }, imgB(png(2576, 1717, "s"))], commandMode: "prompt", source_uuid: "qq" } }),
       asst("m2"),
     ].join("\n");
     const sent = [{ at: T0, text: "途中", files: ["q.png"], from: { kind: "web" }, uuid: "qq" }];
@@ -142,9 +142,9 @@ test("2 同じ寸法の写真が 2 枚: 時刻と順で決まる時は付け、�
     const m2 = await createAttachmentMatcher(dir);
     const one = [userLine([small()], T0), meta(dim, T0), asst("m1")].join("\n");
     assert.deepEqual(ids(msgs(claudeTranscriptOutputs(one, "s", () => 1, m2))[0]), ["history-image-1"]);
-    // 1 発言に同じ寸法 2 枚 + 窓に 2 枚 → 時刻の順で当てる
+    // 1 発言に同じ寸法 2 枚（順が逆でも分からない）→ 印のまま
     const two = [userLine([small(), small()], T0), meta(dim, T0), meta(dim, T0), asst("m1")].join("\n");
-    assert.deepEqual(ids(msgs(claudeTranscriptOutputs(two, "s", () => 1, m2))[0]), ["a.png", "c.png"]);
+    assert.deepEqual(ids(msgs(claudeTranscriptOutputs(two, "s", () => 1, m2))[0]), ["history-image-1", "history-image-2"]);
   });
 });
 
@@ -167,7 +167,7 @@ test("3 codex: 記録が在れば file と送り手を使う（無ければ今�
     const m = await createAttachmentMatcher(dir);
     const turns = [{ status: "completed", items: [{ type: "userMessage", content: [{ type: "text", text: "x" }, { type: "image", url: `data:image/png;base64,${png(10, 10, "zz").toString("base64")}` }] }] }];
     assert.deepEqual(ids(msgs(codexTurnsOutputs(turns, "s", () => 1, m))[0]), ["history-image-1"]);
-    const u = msgs(codexTurnsOutputs(turns, "s", () => 1, m, [{ at: T0, text: "x", files: ["c1.png"], from: { kind: "web" } }]))[0]!;
+    const u = msgs(codexTurnsOutputs(turns, "s", () => 1, m, [{ at: T0, text: "x", files: ["c1.png"], from: { kind: "web" }, thread: "s" }]))[0]!;
     assert.deepEqual(ids(u), ["c1.png"]);
     assert.equal(u.from.kind, "web");
   });
@@ -175,9 +175,9 @@ test("3 codex: 記録が在れば file と送り手を使う（無ければ今�
 
 test("4 送り手: 記録に center の発言（再起動の知らせ）が在れば、2 回目の起こし直しでも center", async () => {
   const text = "[bantou] app が再起動した";
-  const t = userLine(text, T0);
+  const t = userLine(text, T0, { uuid: "r1" });
   assert.equal(msgs(claudeTranscriptOutputs(t, "s", () => 1))[0]!.from.kind, "user");
-  assert.equal(msgs(claudeTranscriptOutputs(t, "s", () => 1, undefined, [{ at: T0, text, files: [], from: centerRef }]))[0]!.from.kind, "center");
+  assert.equal(msgs(claudeTranscriptOutputs(t, "s", () => 1, undefined, [{ at: T0, text, files: [], from: centerRef, uuid: "r1" }]))[0]!.from.kind, "center");
 });
 
 test("3 起動: 添付 1,000 個で、合わない画像が在っても寸法は時刻の窓だけ読む（時間を測る）", async () => {

@@ -56,6 +56,7 @@ export function parseImageDims(b: Buffer): ImageDims | undefined {
     if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
       let o = 2;
       let orient = 1;
+      let exifSeen = false;
       while (o + 4 <= b.length) {
         if (b[o] !== 0xff) {
           o++;
@@ -71,7 +72,11 @@ export function parseImageDims(b: Buffer): ImageDims | undefined {
           continue;
         }
         const len = b.readUInt16BE(o + 2);
-        if (m === 0xe1) orient = jpegOrientation(b, o + 4, Math.min(b.length, o + 2 + len));
+        // Exif の header を持つ最初の APP1 の向きだけを使う（XMP や 2 つ目の Exif で向きを戻さない）
+        if (m === 0xe1 && !exifSeen && b.toString("latin1", o + 4, o + 10) === "Exif\0\0") {
+          exifSeen = true;
+          orient = jpegOrientation(b, o + 4, Math.min(b.length, o + 2 + len));
+        }
         if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) {
           const h = b.readUInt16BE(o + 5);
           const w = b.readUInt16BE(o + 7);
