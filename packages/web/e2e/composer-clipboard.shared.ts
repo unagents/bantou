@@ -35,8 +35,10 @@ async function open(page: Page, stack: Parameters<typeof putConversationSession>
 }
 
 export function clipboardTests(url: string, ready: string) {
-  test.beforeEach(async ({ context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+  test.beforeEach(async ({ context, browserName }) => {
+    // Playwright's WebKit knows only "clipboard-read" (writing needs no grant there); naming "clipboard-write" makes its
+    // next newPage throw "Unknown permission", which the catch below cannot see.
+    await context.grantPermissions(browserName === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"]).catch(() => {});
   });
 
   test("Ctrl/Cmd+V pastes multi-line and long text", async ({ page, stack }) => {
@@ -66,21 +68,38 @@ export function clipboardTests(url: string, ready: string) {
     await upload;
   });
 
-  test("select-all, copy, cut and undo work in the input", async ({ page, stack }) => {
+  test("select-all, copy, cut and undo work in the input", async ({ page, stack, browserName }) => {
     const input = await open(page, stack, url, ready);
     await input.fill("hello world");
     await page.keyboard.press(`${MOD}+A`);
     await page.keyboard.press(`${MOD}+C`);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("hello world");
-    await page.keyboard.press("End");
+    // ArrowRight collapses the selection to its end everywhere; "End" on macOS (Safari, WebKit, Chrome) only scrolls, so
+    // the "!" would replace the selected text there.
+    await page.keyboard.press("ArrowRight");
     await page.keyboard.type("!");
+    await expect(input).toHaveValue("hello world!");
     await page.keyboard.press(`${MOD}+A`);
     await page.keyboard.press(`${MOD}+X`);
     await expect(input).toHaveValue("");
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("hello world!");
+    // The value each undo step leaves, as the textarea's own input events see it.
+    await input.evaluate((el: HTMLTextAreaElement) => {
+      const w = window as unknown as { __undo: string[] };
+      w.__undo = [];
+      el.addEventListener("input", (e) => (e as InputEvent).inputType === "historyUndo" && w.__undo.push(el.value));
+    });
     await page.keyboard.press(`${MOD}+Z`);
-    await expect(input).toHaveValue("hello world!");
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __undo: string[] }).__undo[0])).toBe("hello world!");
+    // Playwright's WebKit runs two undo steps for one undo after a Cmd+X it synthesized (a plain <textarea> with no app
+    // code does the same; Chromium runs one), so the typing before the cut goes too. The step that undoes the cut is
+    // checked above on every engine; the value it leaves is checked here where one undo is one step. Everywhere the input
+    // keeps what the browser's last undo step left (the app does not write over it).
+    if (browserName !== "webkit") await expect(input).toHaveValue("hello world!");
+    await expect.poll(() => input.evaluate((el: HTMLTextAreaElement) => el.value === (window as unknown as { __undo: string[] }).__undo.at(-1))).toBe(true);
     const ev = await page.evaluate(() => (window as unknown as { __ev: string[] }).__ev);
+    expect(ev.some((e) => e.startsWith("copy:"))).toBe(true);
+    expect(ev.some((e) => e.startsWith("cut:"))).toBe(true);
     expect(ev.filter((e) => /^(copy|cut):/.test(e)).every((e) => e.endsWith(":false"))).toBe(true);
   });
 
