@@ -1,8 +1,9 @@
 // 続く道具の呼び出しを 1 つの行にまとめる芯（Vue・DOM を import しない）。
 // rowsOf の結果（古い → 新しい）を受け、間に文章が入らず続く tool / subagent の行（thinking を挟む物も）を type "toolrun" の 1 行にする。
 // ask・assistant の文章・利用者の発言・divider・error 等は切れ目になり、そのまま残る。
-import type { ConversationRow, ToolRunItem } from "./conversationView";
+import type { ConversationRow, RunTask, ToolRunItem } from "./conversationView";
 import { toolRowStateOf } from "./conversationView";
+import type { ConversationEvent } from "../types/conversation";
 
 type Row = ConversationRow;
 type Run = Extract<Row, { type: "toolrun" }>;
@@ -14,21 +15,47 @@ function isTool(r: Row): r is ToolRunItem {
   return r.type === "tool" || r.type === "subagent";
 }
 
-export function groupToolRuns(rows: readonly Row[]): Row[] {
+const FAIL_RE = /fail|error|失敗|エラー/i;
+function taskLineOf(e: Extract<ConversationEvent, { kind: "task" }>): RunTask | null {
+  if (e.phase !== "notification") return null;
+  const failed = !!e.summary && FAIL_RE.test(e.summary);
+  return { key: `e${e.seq}`, danger: failed, text: failed ? `裏の作業が失敗: ${e.summary}` : `裏の作業が終わった${e.summary ? `: ${e.summary}` : ""}` };
+}
+const eventOf = (r: Row) => (r.type === "event" ? r.event : null);
+
+/** 発言の一覧に出さない event（状態・context・成功の turn_end・本文が空の thinking）。 */
+function isHidden(r: Row): boolean {
+  const e = eventOf(r);
+  if (!e) return false;
+  if (e.kind === "status" || e.kind === "context") return true;
+  if (e.kind === "turn_end") return e.result === "success";
+  return e.kind === "assistant_block" && e.block === "thinking" && !e.text.trim();
+}
+
+export function groupToolRuns(input: readonly Row[]): Row[] {
+  const rows = input.filter((r) => !isHidden(r));
   const out: Row[] = [];
   let run: ToolRunItem[] | null = null;
+  let tasks: RunTask[] = [];
   let pending: Row[] = []; // run の後ろに付いた thinking（次が道具なら吸収、違えば run の外へ）
   const flush = () => {
-    if (run) out.push({ key: `r:${run[0]!.key}`, type: "toolrun", items: run } satisfies Run);
+    if (run) out.push({ key: `r:${run[0]!.key}`, type: "toolrun", items: run, ...(tasks.length ? { tasks } : {}) } satisfies Run);
     out.push(...pending);
     run = null;
+    tasks = [];
     pending = [];
   };
   for (const r of rows) {
+    const e = eventOf(r);
     if (isTool(r)) {
       if (run) run.push(r);
       else run = [r];
       pending = [];
+    } else if (e?.kind === "task") {
+      const t = taskLineOf(e);
+      if (run) {
+        if (t) tasks.push(t);
+      } else if (t?.danger) out.push({ key: t.key, type: "event", event: { kind: "notice", level: "error", code: "task", text: t.text, seq: e.seq, at: e.at, sessionId: e.sessionId } as ConversationEvent });
     } else if (run && isThinking(r)) {
       pending.push(r);
     } else {
@@ -64,14 +91,14 @@ export function toolKindOf(name: string): ToolKind {
 
 const KIND_ORDER: ToolKind[] = ["command", "read", "edit", "search", "web", "subagent", "mcp", "other"];
 const KIND_PHRASE: Record<ToolKind, (n: number) => string> = {
-  command: (n) => `コマンドを ${n} 回実行`,
-  read: (n) => `ファイルを ${n} 件読み取り`,
-  edit: (n) => `ファイルを ${n} 件編集`,
-  search: (n) => `ファイルを ${n} 回検索`,
-  web: (n) => `Web を ${n} 回調査`,
-  subagent: (n) => `サブエージェントを ${n} 回実行`,
-  mcp: (n) => `MCP ツールを ${n} 回使用`,
-  other: (n) => `ツールを ${n} 回使用`,
+  command: (n) => `コマンド ${n} 回`,
+  read: (n) => `読み取り ${n} 件`,
+  edit: (n) => `編集 ${n} 件`,
+  search: (n) => `検索 ${n} 回`,
+  web: (n) => `Web ${n} 回`,
+  subagent: (n) => `サブエージェント ${n} 回`,
+  mcp: (n) => `MCP ${n} 回`,
+  other: (n) => `他のツール ${n} 回`,
 };
 
 /** 道具の種類ごとの数を言葉にした要約（「コマンドを 4 回実行、ファイルを 2 件読み取り」）。 */

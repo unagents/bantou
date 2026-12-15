@@ -26,14 +26,16 @@ export type ConversationRow =
   /** 問いと確定（UI4）。key は `a:<askId>`（pendingAsks から来ても、event の ask が来ても、確定しても変わらない）。 */
   | { key: string; type: "ask"; ask: AskEvent; resolved?: AskResolvedEvent }
   /** 間に文章が入らず続く道具の呼び出し（thinking を挟む物も）の 1 つのまとまり（toolRun.ts の groupToolRuns が作る）。key は `r:<先頭の呼び出しの key>`。 */
-  | { key: string; type: "toolrun"; items: ToolRunItem[] };
+  | { key: string; type: "toolrun"; items: ToolRunItem[]; tasks?: RunTask[] };
+/** まとめの中に 1 行で出す裏の作業の終わり。 */
+export type RunTask = { key: string; text: string; danger: boolean };
 
 /**
  * 呼び出しの終わり方。ended: この呼び出しより後に turn_end が在る（結果が無ければ動作中ではない）。
  * outcome: error の結果の理由。denied=利用者が許可を断った（ask_resolved deny の後の同じ道具の error）、
  * interrupted=直後の turn_end が interrupted（利用者の中断・再起動の中断）。無ければ道具そのものの error。
  */
-export type ToolEnd = { ended?: boolean; outcome?: "denied" | "interrupted" };
+export type ToolEnd = { ended?: boolean; outcome?: "denied" | "interrupted"; /** 許可の問いに答えが無く、実行前 */ waiting?: boolean };
 
 /** まとまりの 1 つ（道具か subagent の行）。 */
 export type ToolRunItem = Extract<ConversationRow, { type: "tool" | "subagent" }>;
@@ -94,6 +96,10 @@ export function rowsOf(
     const te = endAfter(call.seq);
     const out: ToolEnd = {};
     if (te) out.ended = true;
+    if (!result && !te) {
+      const hit = events.find((x): x is AskEvent => x.kind === "ask" && x.seq < call.seq + 1000000 && x.toolName === call.name && !resolvedOf.has(x.askId) && inputKey(x.input) === inputKey(call.input));
+      if (hit) out.waiting = true;
+    }
     if (result?.isError) {
       if (denied.has(call.toolUseId)) out.outcome = "denied";
       else {
@@ -162,15 +168,19 @@ export function toolStateOf(result: Pick<ToolResultBody, "isError"> | undefined)
 }
 
 /** 行の表示の状態: 道具の状態に、断られた / 中断（結果の無いまま turn が終わった物も）を足す。 */
-export type ToolRowState = ToolState | "denied" | "interrupted";
+export type ToolRowState = ToolState | "denied" | "interrupted" | "waiting";
 
-export function toolRowStateOf(it: { result?: Pick<ToolResultBody, "isError">; ended?: boolean; outcome?: "denied" | "interrupted" }): ToolRowState {
-  if (!it.result) return it.ended ? "interrupted" : "running";
+export function toolRowStateOf(it: { result?: Pick<ToolResultBody, "isError">; ended?: boolean; outcome?: "denied" | "interrupted"; waiting?: boolean }): ToolRowState {
+  if (!it.result) return it.ended ? "interrupted" : it.waiting ? "waiting" : "running";
   if (it.result.isError && it.outcome) return it.outcome;
   return toolStateOf(it.result);
 }
 
-export const TOOL_STATE_LABEL: Record<ToolRowState, string> = { running: "実行中", success: "成功", error: "error", denied: "許可しなかった", interrupted: "中断" };
+export const TOOL_STATE_LABEL: Record<ToolRowState, string> = { running: "実行中", success: "成功", error: "error", denied: "許可しなかった", interrupted: "中断", waiting: "許可待ち" };
+
+export function toolStateClassOf(state: ToolRowState): string {
+  return state === "error" ? "text-(--color-cork-danger-text)" : state === "denied" || state === "interrupted" || state === "waiting" ? "text-(--color-cork-muted)" : state === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)";
+}
 
 /** 要約の長さの上限（文字） */
 export const SUMMARY_MAX = 160;
@@ -500,6 +510,10 @@ export class ScrollFollow {
   }
 }
 
+export function oneLineDanger(e: ConversationEvent): boolean {
+  return (e.kind === "turn_end" && e.result === "error") || (e.kind === "notice" && e.level === "error");
+}
+
 /** 他の kind の仮の 1 行（UI3・UI4 で部品にする）。長い出力を省いた時は「省略（元の大きさ）」の印を足す。 */
 export function oneLineOf(e: ConversationEvent): string {
   switch (e.kind) {
@@ -516,7 +530,7 @@ export function oneLineOf(e: ConversationEvent): string {
     case "status":
       return `status: ${e.state}`;
     case "turn_end":
-      return `turn end: ${e.result}`;
+      return e.result === "interrupted" ? "中断した" : e.result === "error" ? `エラーで終わった${e.reason ? `: ${e.reason}` : ""}` : "終わった";
     case "context":
       return `context: ${Math.round(e.percentage)}%`;
     case "divider":

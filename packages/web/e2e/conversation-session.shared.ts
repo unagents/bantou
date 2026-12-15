@@ -30,7 +30,11 @@ export function putConversationSession(stack: Stack, ask = false) {
 }
 
 /** No horizontal scroll on the page (nothing wider than the window). */
-export const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+export const noSideScroll = (page: Page) =>
+  page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>('[data-testid="conversation-scroller"]');
+    return document.documentElement.scrollWidth <= window.innerWidth && (!sc || sc.scrollWidth <= sc.clientWidth);
+  });
 
 /** The tests, with `open` showing a session (PC: the URL picks it on the main screen; phone: its own page). */
 export function conversationTests(open: (page: Page, name: string) => Promise<void>) {
@@ -153,10 +157,14 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
       await expect(run).toHaveCount(1);
       const line = run.getByTestId("tool-run-line");
       await expect(line).toHaveAttribute("aria-expanded", "false");
-      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンドを 2 回実行、ファイルを 1 件読み取り");
+      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンド 2 回、読み取り 1 件");
       await expect(run.getByTestId("tool-run-failed")).toHaveText("失敗 1");
       await expect(run.getByTestId("tool-run-now")).toContainText("sleep 9");
       await expect(conv.getByTestId("ask-permission")).toBeVisible();
+      expect(await noSideScroll(page)).toBe(true);
+      // fold line, closed and finished: the summary + "失敗 N" stay inside the window
+      const m = await conv.getByTestId("conversation-scroller").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+      console.log(`I3 measure width=${page.viewportSize()!.width} scrollWidth=${m.sw} clientWidth=${m.cw} summary=${(await run.getByTestId("tool-run-summary").boundingBox())?.width}`);
       // black background, same as the 0.1.101 terminal (#020617)
       for (const t of ["conversation-session", "conversation-scroller", "composer"]) {
         const bg = await (t === "conversation-session" ? conv : conv.getByTestId(t)).evaluate((el) => {
@@ -175,7 +183,7 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
       await expect(run.getByTestId("tool-call-input")).toBeVisible();
       if (process.env.L1_SHOTS) await page.screenshot({ path: `${process.env.L1_SHOTS}/after-open-${scheme}-${page.viewportSize()!.width}.png` });
       stack.conversationPush(CONV, { kind: "tool_call", toolUseId: "t4", name: "Read", input: { file_path: "/z.ts" } });
-      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンドを 2 回実行、ファイルを 2 件読み取り");
+      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンド 2 回、読み取り 2 件");
       await expect(conv.getByTestId("tool-run")).toHaveCount(1);
       await expect(line).toHaveAttribute("aria-expanded", "true"); // stays open on a new event
       await line.click();

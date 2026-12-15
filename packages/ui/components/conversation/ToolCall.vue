@@ -4,7 +4,7 @@
 // 開閉の状態は親（ConversationView の ExpandState）が session ごとに持つ。開閉の度に親が行の高さを測り直す。
 import type { ToolCallEvent, ToolResultEvent } from "../../composables/conversationView";
 import { toolShortLineOf } from "../../composables/toolRun";
-import { formatInput, headLines, resultTextOf, toolRowStateOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
+import { formatInput, headLines, resultTextOf, toolRowStateOf, toolStateClassOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
 
 const props = defineProps<{ call: ToolCallEvent; result?: ToolResultEvent; ended?: boolean; outcome?: "denied" | "interrupted"; open: boolean; full?: boolean }>();
 const emit = defineEmits<{ (e: "toggle"): void; (e: "toggleFull"): void }>();
@@ -16,14 +16,12 @@ const resultMark = computed(() => (props.result ? truncationMarkOf(props.result)
 const input = computed(() => formatInput(props.call.input));
 const resultText = computed(() => (props.result ? resultTextOf(props.result.content) : ""));
 const head = computed(() => headLines(resultText.value));
-const stateClass = computed(() =>
-  state.value === "error" ? "text-(--color-cork-danger-text)" : state.value === "denied" || state.value === "interrupted" ? "text-(--color-cork-muted)" : state.value === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)",
-);
+const stateClass = computed(() => toolStateClassOf(state.value));
 </script>
 
 <template>
   <div class="text-xs" data-testid="tool-call" :data-state="state">
-    <button type="button" class="flex w-full min-w-0 items-center gap-2 text-left" :aria-expanded="open" data-testid="tool-call-line" @click="emit('toggle')">
+    <button type="button" class="flex w-full min-w-0 items-center gap-2 text-left max-lg:min-h-10" :aria-expanded="open" data-testid="tool-call-line" @click="emit('toggle')">
       <span class="shrink-0 text-(--color-cork-muted)">{{ open ? "▾" : "▸" }}</span>
       <span class="min-w-0 flex-1 truncate font-mono">{{ line }}</span>
       <span v-if="callMark || resultMark" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-call-truncated">{{ resultMark ?? callMark }}</span>

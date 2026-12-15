@@ -192,7 +192,7 @@ function onKeydown(e: KeyboardEvent) {
         autoresize
         :maxrows="10"
         :disabled="locked"
-        :ui="{ base: 'max-sm:text-base' }"
+        :ui="{ base: 'max-sm:text-base placeholder:text-(--color-cork-muted)' }"
         :placeholder="placeholder"
         data-testid="composer-input"
         @keydown="onKeydown"

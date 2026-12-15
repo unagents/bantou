@@ -51,7 +51,7 @@ describe("runSummaryOf", () => {
     const items = (group(evs)[0] as { items: Parameters<typeof runSummaryOf>[0] }).items;
     assert.equal(
       runSummaryOf(items),
-      "コマンドを 2 回実行、ファイルを 1 件読み取り、ファイルを 1 件編集、ファイルを 1 回検索、Web を 1 回調査、サブエージェントを 1 回実行、MCP ツールを 1 回使用、ツールを 1 回使用",
+      "コマンド 2 回、読み取り 1 件、編集 1 件、検索 1 回、Web 1 回、サブエージェント 1 回、MCP 1 回、他のツール 1 回",
     );
   });
 });
@@ -115,5 +115,36 @@ describe("I2-4 まとまりの開閉の key", () => {
     const items = itemsOf([call("a", "Bash"), call("b", "Bash")]);
     open.add("t:a:run");
     assert.deepEqual(runToggleKeys(items, (k) => open.has(k)), ["t:a:run"]);
+  });
+});
+
+describe("I3 本物の event の並び", () => {
+  const status = (state: string) => ev({ kind: "status", state });
+  const context = () => ev({ kind: "context", totalTokens: 1, percentage: 41 });
+  const task = (phase: string, summary?: string) => ev({ kind: "task", taskId: "tk", phase, ...(summary ? { summary } : {}) });
+  const emptyThink = () => ev({ kind: "assistant_block", messageId: "m", index: 0, block: "thinking", text: "" });
+  const real = () => [status("running"), emptyThink(), call("a", "Bash"), task("started", "bg"), call("b", "Read"), text("done"), turnEnd("success"), context()];
+  test("status | thinking | tool | task | tool | text | turn_end | context は toolrun(2) | text", () => {
+    const rows = group(real());
+    assert.deepEqual(rows.map((r) => r.type), ["toolrun", "event"]);
+    assert.equal((rows[0] as { items: unknown[] }).items.length, 2);
+  });
+  test("成功の task の終わりはまとめの中の 1 行、失敗は danger", () => {
+    const rows = group([call("a", "Bash"), task("notification", "ok"), call("b", "Read"), task("notification", "failed: boom")]);
+    const run = rows[0] as { tasks?: { text: string; danger: boolean }[] };
+    assert.equal(rows.length, 1);
+    assert.equal(run.tasks?.length, 2);
+    assert.equal(run.tasks?.[1]?.danger, true);
+    assert.match(run.tasks![1]!.text, /^裏の作業が失敗: /);
+    assert.equal(run.tasks?.[0]?.danger, false);
+  });
+  test("error / interrupted の turn_end は残る。空の thinking は外す", () => {
+    assert.deepEqual(types([text("a"), turnEnd("error", "x"), turnEnd("interrupted")]), ["event", "event", "event"]);
+    const empty = ev({ kind: "assistant_block", messageId: "m", index: 0, block: "thinking", text: "" });
+    assert.deepEqual(types([text("a"), empty]), ["event"]);
+  });
+  test("要約の言葉が短い", () => {
+    const items = itemsOf([call("1", "Bash"), call("2", "Bash"), call("3", "Read"), call("4", "Task")]);
+    assert.equal(runSummaryOf(items), "コマンド 2 回、読み取り 1 件、サブエージェント 1 回");
   });
 });
