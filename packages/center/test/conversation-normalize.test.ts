@@ -109,7 +109,7 @@ test("未知の行・JSON でない行・知らない system は notice（落と
     ...n.pushText('{"type":"brand_new","x":1}'),
     ...n.pushText("not json"),
     ...n.pushText("[1,2]"),
-    ...n.pushText('{"type":"system","subtype":"compact_boundary"}'),
+    ...n.pushText('{"type":"system","subtype":"some_new_subtype"}'),
     ...n.pushText('{"type":"assistant"}'),
     ...n.pushText('{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","isUsingOverage":false,"overageStatus":"rejected"}}'),
     ...n.pushText("   "),
@@ -121,7 +121,7 @@ test("未知の行・JSON でない行・知らない system は notice（落と
       ["info", "unknown_line", "brand_new"],
       ["info", "unparsed_line", "not json"],
       ["info", "unknown_line", "(type 無し)"],
-      ["info", "system:compact_boundary", "compact_boundary"],
+      ["info", "system:some_new_subtype", "some_new_subtype"],
       ["info", "unknown_line", "assistant"],
     ],
   );
