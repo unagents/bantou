@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ContextUsage } from "../types";
 
-const props = defineProps<{ usage: ContextUsage | null; percentOnly?: boolean }>();
+const props = defineProps<{ usage: ContextUsage | null; percentOnly?: boolean; bar?: boolean }>();
 
 /** At or above this percent the usage is shown in the warning colour. */
 const WARN_PERCENT = 80;
@@ -29,12 +29,39 @@ const title = computed(() => {
   const base = u?.updatedAt ? `コンテキスト使用量（${u.updatedAt} 時点）` : "コンテキスト使用量";
   return tokens ? `${base} ${tokens}` : base;
 });
+/** Bar mode: the rounded percent clamped to 0..100; null while unknown. */
+const percent = computed(() => (props.usage?.percent == null ? null : Math.min(100, Math.max(0, Math.round(props.usage.percent)))));
+const level = computed(() => (percent.value !== null && percent.value >= 95 ? "danger" : percent.value !== null && percent.value >= WARN_PERCENT ? "warn" : "normal"));
 const warn = computed(() => props.usage?.percent != null && Math.round(props.usage.percent) >= WARN_PERCENT);
 </script>
 
 <template>
+  <!-- Phone header: a bar (used part filled) + "22%" only; nothing while the percent is unknown. -->
   <span
-    v-if="label"
+    v-if="bar && percent !== null"
+    role="meter"
+    aria-valuemin="0"
+    aria-valuemax="100"
+    :aria-valuenow="percent"
+    :aria-label="`context の使用量 ${percent}%`"
+    data-testid="context-usage"
+    data-variant="bar"
+    :data-level="level"
+    class="flex shrink-0 items-center gap-1.5 text-xs font-normal tabular-nums"
+    :class="level === 'danger' ? 'text-error' : level === 'warn' ? 'text-warning' : 'text-cork-muted'"
+    :title="title"
+  >
+    <span class="bg-cork-muted/40 relative block h-1.5 w-12 overflow-hidden rounded-full" data-testid="context-usage-bar" aria-hidden="true">
+      <span
+        class="absolute inset-y-0 left-0 rounded-full"
+        :class="level === 'danger' ? 'bg-error' : level === 'warn' ? 'bg-warning' : 'bg-cork-accent'"
+        :style="{ width: `${percent}%` }"
+      />
+    </span>
+    <span class="inline-block min-w-[4ch] text-left" data-testid="context-usage-percent">{{ percent }}%</span>
+  </span>
+  <span
+    v-else-if="label && !bar"
     data-testid="context-usage"
     :data-level="warn ? 'warn' : 'normal'"
     class="shrink-0 text-xs font-normal tabular-nums"

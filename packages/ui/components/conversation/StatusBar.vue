@@ -6,9 +6,9 @@ import { sessionEventsOf } from "../../composables/conversationEvents";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { barPermissionCheckingOf } from "../../composables/toolRun";
 import { backgroundMarksOf, canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
-import type { Session } from "../../types/index";
+import type { ContextUsage as ContextUsageT, Session } from "../../types/index";
 
-const props = defineProps<{ session: string; info?: Session | null; auth?: string | null }>();
+const props = defineProps<{ session: string; info?: Session | null; auth?: string | null; phone?: boolean }>();
 const emit = defineEmits<{ relogin: [] }>();
 const loginNeeded = computed(() => loginNeededOf(props.auth));
 const { store, version } = useConversationStore();
@@ -16,6 +16,13 @@ const { store, version } = useConversationStore();
 const events = sessionEventsOf(store, version, () => props.session);
 const status = computed(() => statusOf(props.info, events.value));
 const contextLabel = computed(() => contextLabelOf(status.value.context));
+// Phone: ctx is a bar + percent (ContextUsage bar). Value: the band's own (conversation event) first, else the session list's.
+const barUsage = computed<ContextUsageT | null>(() => {
+  const c = status.value.context;
+  if (!c || c.percentage === null) return null;
+  const u = props.info?.contextUsage;
+  return { usedTokens: c.totalTokens, windowTokens: u?.windowTokens ?? null, percent: c.percentage, updatedAt: u?.updatedAt ?? null } as ContextUsageT;
+});
 const bgMarks = computed(() => backgroundMarksOf(props.info?.background));
 const queued = computed(() => queuedCountOf(events.value));
 const permissionChecking = computed(() => barPermissionCheckingOf(events.value));
@@ -33,16 +40,22 @@ async function interrupt() {
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center gap-2 px-4 py-1 text-xs text-(--color-cork-muted)" data-testid="status-bar">
-    <UBadge v-if="status.work" size="sm" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
+  <div
+    class="flex items-center text-xs text-(--color-cork-muted)"
+    :class="phone ? 'min-w-0 flex-nowrap gap-1.5 overflow-hidden px-3 py-1' : 'flex-wrap gap-2 px-4 py-1'"
+    data-testid="status-bar"
+    :data-phone="phone ? '' : undefined"
+  >
+    <UBadge v-if="status.work" size="sm" :class="phone ? 'shrink-0' : ''" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
       {{ WORK_LABEL[status.work] }}
     </UBadge>
-    <span v-if="permissionChecking" data-testid="status-permission-checking">許可を確認中</span>
-    <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" data-testid="status-background">{{ m }}</span>
-    <span v-if="queued > 0" data-testid="status-queued">待ち {{ queued }} 件</span>
-    <span v-if="contextLabel" data-testid="status-context">{{ contextLabel }}</span>
-    <span v-if="status.model" data-testid="status-model">{{ status.model }}</span>
-    <span v-if="status.permissionMode" data-testid="status-permission">{{ status.permissionMode }}</span>
+    <span v-if="permissionChecking" :class="phone ? 'min-w-0 shrink-[100] truncate' : ''" data-testid="status-permission-checking">許可を確認中</span>
+    <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" :class="phone ? 'min-w-0 shrink-[200] truncate' : 'shrink-0'" data-testid="status-background">{{ m }}</span>
+    <span v-if="queued > 0" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-queued">待ち {{ queued }} 件</span>
+    <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
+    <span v-if="status.model" :class="phone ? 'min-w-0 shrink-[1000] truncate' : ''" data-testid="status-model">{{ status.model }}</span>
+    <ContextUsage v-if="phone" :usage="barUsage" bar data-scope="status" />
+    <span v-if="status.permissionMode" :class="phone ? 'min-w-0 shrink-[500] truncate' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
     <UTooltip
       v-if="loginNeeded"
       :text="auth === 'keychain_locked' ? 'ログインを保存できなかった。ホストの keychain を解錠してから再ログイン' : 'claude の認証が切れた。再ログインが要る'"
@@ -60,7 +73,9 @@ async function interrupt() {
     </UTooltip>
     <UButton
       v-if="canInterrupt(status.work, info?.background?.subagents ?? 0)"
-      class="ml-auto max-lg:min-h-11"
+      class="ml-auto shrink-0 max-lg:min-h-11"
+      :aria-label="phone ? '割り込み' : undefined"
+      :title="phone ? '割り込み' : undefined"
       size="xs"
       color="error"
       variant="soft"
@@ -69,7 +84,7 @@ async function interrupt() {
       data-testid="status-interrupt"
       @click="interrupt"
     >
-      割り込み
+      <template v-if="!phone">割り込み</template>
     </UButton>
   </div>
 </template>
