@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { rowsOf } from "../composables/conversationView";
-import { groupToolRuns, runFailedOf, runRunningOf, runSummaryOf, toolShortLineOf } from "../composables/toolRun";
+import { groupToolRuns, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runToggleKeys, runRunningOf, runSummaryOf, toolShortLineOf } from "../composables/toolRun";
 import type { ConversationEvent } from "../types/conversation";
 
 let seq = 0;
@@ -53,5 +53,67 @@ describe("runSummaryOf", () => {
       runSummaryOf(items),
       "コマンドを 2 回実行、ファイルを 1 件読み取り、ファイルを 1 件編集、ファイルを 1 回検索、Web を 1 回調査、サブエージェントを 1 回実行、MCP ツールを 1 回使用、ツールを 1 回使用",
     );
+  });
+});
+
+const turnEnd = (result: "success" | "error" | "interrupted", reason?: string) => ev({ kind: "turn_end", result, ...(reason ? { reason } : {}) });
+const resolved = (id: string, decision: string) => ev({ kind: "ask_resolved", askId: id, decision, by: { kind: "user" } });
+type Items = Parameters<typeof runFailedOf>[0];
+const itemsOf = (events: ConversationEvent[]) => (group(events).find((r) => r.type === "toolrun") as { items: Items }).items;
+
+describe("I2-1 終わった turn の動作中の印", () => {
+  test("後に turn_end が在れば動作中にしない（中断）", () => {
+    const items = itemsOf([call("a", "Bash"), turnEnd("interrupted")]);
+    assert.equal(runRunningOf(items), null);
+    assert.equal(runInterruptedOf(items), 1);
+  });
+  test("同じ turn の後ろに別の event が在るだけでは止めない（並列）", () => {
+    const items = itemsOf([call("a", "Bash"), call("b", "Read"), res("b")]);
+    assert.equal(runRunningOf(items)?.call.name, "Bash");
+  });
+  test("turn_end が呼び出しより前なら動作中のまま", () => {
+    const items = itemsOf([turnEnd("success"), call("a", "Bash")]);
+    assert.equal(runRunningOf(items)?.call.name, "Bash");
+  });
+});
+
+describe("I2-2 失敗の数え方", () => {
+  test("道具の error だけ失敗", () => {
+    const items = itemsOf([call("a", "Bash"), res("a", true), turnEnd("success")]);
+    assert.equal(runFailedOf(items), 1);
+  });
+  test("許可しなかった（ask_resolved deny の後の同じ道具の error）は失敗でない", () => {
+    const items = itemsOf([call("a", "Bash", { command: "x" }), ask("k1"), resolved("k1", "deny"), res("a", true), turnEnd("success")]);
+    assert.equal(runFailedOf(items), 0);
+    assert.equal(runDeniedOf(items), 1);
+  });
+  test("中断（直後の turn_end が interrupted。再起動も）は失敗でない", () => {
+    const items = itemsOf([call("a", "Bash"), call("b", "Bash"), res("a", true), res("b", true), turnEnd("interrupted", "restart")]);
+    assert.equal(runFailedOf(items), 0);
+    assert.equal(runInterruptedOf(items), 2);
+  });
+  test("普通の error の後の interrupted でない turn_end は失敗のまま", () => {
+    assert.equal(runFailedOf(itemsOf([call("a", "Bash"), res("a", true), turnEnd("error")])), 1);
+  });
+});
+
+describe("I2-4 まとまりの開閉の key", () => {
+  test("前に足されても、後ろに増えても開いたまま", () => {
+    const open = new Set<string>();
+    const isOpen = (k: string) => open.has(k);
+    const a = call("a", "Bash");
+    const b = call("b", "Bash");
+    const c = call("c", "Bash");
+    const first = itemsOf([a, b]);
+    for (const k of runToggleKeys(first, isOpen)) open.add(k);
+    assert.equal(runIsOpen(first, isOpen), true);
+    assert.equal(runIsOpen(itemsOf([a, b, c]), isOpen), true);
+    assert.equal(runIsOpen(itemsOf([call("z", "Bash"), a, b]), isOpen), true);
+  });
+  test("開いていれば閉じる key（印を持つ全部）を返す", () => {
+    const open = new Set<string>();
+    const items = itemsOf([call("a", "Bash"), call("b", "Bash")]);
+    open.add("t:a:run");
+    assert.deepEqual(runToggleKeys(items, (k) => open.has(k)), ["t:a:run"]);
   });
 });

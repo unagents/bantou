@@ -267,6 +267,8 @@ onBeforeUnmount(() => {
             v-else-if="row.type === 'tool'"
             :call="row.call"
             :result="row.result"
+            :ended="row.ended"
+            :outcome="row.outcome"
             :open="isOpen(row.key)"
             :full="isOpen(`${row.key}:full`)"
             @toggle="toggle(row.key)"

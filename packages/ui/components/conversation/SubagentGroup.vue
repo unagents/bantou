@@ -3,7 +3,7 @@
 // 閉じている時は「subagent: 説明（n 件）」の 1 行と task の進み。開くと子（応答・道具・入れ子の subagent）を描く。
 // 開閉の状態は親（ConversationView の ExpandState）が session ごとに持つ。子の開閉も key で同じ所に出す。
 import type { ConversationRow } from "../../composables/conversationView";
-import { oneLineOf, subagentLineOf, taskProgressOf, toolStateOf, TOOL_STATE_LABEL } from "../../composables/conversationView";
+import { oneLineOf, subagentLineOf, taskProgressOf, toolRowStateOf, TOOL_STATE_LABEL } from "../../composables/conversationView";
 import MessageAssistant from "./MessageAssistant.vue";
 import MessageUser from "./MessageUser.vue";
 import ToolCall from "./ToolCall.vue";
@@ -16,7 +16,7 @@ const emit = defineEmits<{ (e: "toggle", key: string): void }>();
 const open = computed(() => props.isOpen(props.row.key));
 const line = computed(() => subagentLineOf(props.row));
 const progress = computed(() => taskProgressOf(props.row.tasks));
-const state = computed(() => toolStateOf(props.row.result));
+const state = computed(() => toolRowStateOf(props.row));
 </script>
 
 <template>
@@ -31,6 +31,8 @@ const state = computed(() => toolStateOf(props.row.result));
       <ToolCall
         :call="row.call"
         :result="row.result"
+        :ended="row.ended"
+        :outcome="row.outcome"
         :open="isOpen(`${row.key}:call`)"
         :full="isOpen(`${row.key}:call:full`)"
         @toggle="emit('toggle', `${row.key}:call`)"
@@ -42,6 +44,8 @@ const state = computed(() => toolStateOf(props.row.result));
           v-else-if="child.type === 'tool'"
           :call="child.call"
           :result="child.result"
+          :ended="child.ended"
+          :outcome="child.outcome"
           :open="isOpen(child.key)"
           :full="isOpen(`${child.key}:full`)"
           @toggle="emit('toggle', child.key)"

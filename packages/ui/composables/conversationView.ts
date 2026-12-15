@@ -20,13 +20,20 @@ export type ConversationRow =
   /** 一番上の印（会話の始まり / ここより前は残っていない）。仮想 scroll の行にして、出た時も anchor で位置を保つ。 */
   | { key: string; type: "edge"; mark: EdgeMark }
   /** 道具の呼び出しと対の結果（UI3）。key は `t:<toolUseId>`（結果が来ても変わらない）。 */
-  | { key: string; type: "tool"; call: ToolCallEvent; result?: ToolResultEvent }
+  | ({ key: string; type: "tool"; call: ToolCallEvent; result?: ToolResultEvent } & ToolEnd)
   /** subagent（Task / Agent 等）: 親の呼び出しの下に、parentToolUseId が同じ子をまとめる。key は `t:<toolUseId>`（子が来ても変わらない）。 */
-  | { key: string; type: "subagent"; call: ToolCallEvent; result?: ToolResultEvent; children: ConversationRow[]; tasks: TaskEvent[] }
+  | ({ key: string; type: "subagent"; call: ToolCallEvent; result?: ToolResultEvent; children: ConversationRow[]; tasks: TaskEvent[] } & ToolEnd)
   /** 問いと確定（UI4）。key は `a:<askId>`（pendingAsks から来ても、event の ask が来ても、確定しても変わらない）。 */
   | { key: string; type: "ask"; ask: AskEvent; resolved?: AskResolvedEvent }
   /** 間に文章が入らず続く道具の呼び出し（thinking を挟む物も）の 1 つのまとまり（toolRun.ts の groupToolRuns が作る）。key は `r:<先頭の呼び出しの key>`。 */
   | { key: string; type: "toolrun"; items: ToolRunItem[] };
+
+/**
+ * 呼び出しの終わり方。ended: この呼び出しより後に turn_end が在る（結果が無ければ動作中ではない）。
+ * outcome: error の結果の理由。denied=利用者が許可を断った（ask_resolved deny の後の同じ道具の error）、
+ * interrupted=直後の turn_end が interrupted（利用者の中断・再起動の中断）。無ければ道具そのものの error。
+ */
+export type ToolEnd = { ended?: boolean; outcome?: "denied" | "interrupted" };
 
 /** まとまりの 1 つ（道具か subagent の行）。 */
 export type ToolRunItem = Extract<ConversationRow, { type: "tool" | "subagent" }>;
@@ -63,6 +70,39 @@ export function rowsOf(
     const parent = "parentToolUseId" in e ? e.parentToolUseId : undefined;
     if (parent) parents.add(parent);
   }
+  const turnEnds = events.filter((e): e is Ev<"turn_end"> => e.kind === "turn_end");
+  const endAfter = (seq: number) => turnEnds.find((t) => t.seq > seq);
+  const inputKey = (v: unknown) => {
+    try {
+      return JSON.stringify(v) ?? "";
+    } catch {
+      return "";
+    }
+  };
+  // 断り: ask_resolved(deny) の後の、同じ道具の error の結果を 1 つずつ割り当てる（ask に toolUseId が無いので、道具名と入力の一致で探す）
+  const denied = new Set<string>();
+  for (const r of events) {
+    if (r.kind !== "ask_resolved" || r.decision !== "deny") continue;
+    const ask = events.find((x): x is AskEvent => x.kind === "ask" && x.askId === r.askId);
+    if (!ask) continue;
+    const cands = [...results.values()].filter((x) => x.isError && x.seq > r.seq && !denied.has(x.toolUseId) && calls.get(x.toolUseId)?.name === ask.toolName);
+    cands.sort((a, b) => a.seq - b.seq);
+    const hit = cands.find((x) => inputKey(calls.get(x.toolUseId)!.input) === inputKey(ask.input)) ?? cands[0];
+    if (hit) denied.add(hit.toolUseId);
+  }
+  const endOf = (call: ToolCallEvent, result: ToolResultEvent | undefined): ToolEnd => {
+    const te = endAfter(call.seq);
+    const out: ToolEnd = {};
+    if (te) out.ended = true;
+    if (result?.isError) {
+      if (denied.has(call.toolUseId)) out.outcome = "denied";
+      else {
+        const t = endAfter(result.seq);
+        if (t && t.result === "interrupted") out.outcome = "interrupted";
+      }
+    }
+    return out;
+  };
   const groups = new Map<string, Extract<ConversationRow, { type: "subagent" }>>();
   const rows: ConversationRow[] = [];
   const placeOf = (e: ConversationEvent): ConversationRow[] => {
@@ -90,10 +130,10 @@ export function rowsOf(
     if (e.kind === "tool_call") {
       const result = results.get(e.toolUseId);
       if (parents.has(e.toolUseId) || SUBAGENT_TOOLS.has(e.name)) {
-        const g = { key: `t:${e.toolUseId}`, type: "subagent" as const, call: e, result, children: [], tasks: [] };
+        const g = { key: `t:${e.toolUseId}`, type: "subagent" as const, call: e, result, children: [], tasks: [], ...endOf(e, result) };
         groups.set(e.toolUseId, g);
         into.push(g);
-      } else into.push({ key: `t:${e.toolUseId}`, type: "tool", call: e, result });
+      } else into.push({ key: `t:${e.toolUseId}`, type: "tool", call: e, result, ...endOf(e, result) });
       continue;
     }
     into.push({ key: `e${e.seq}`, type: "event", event: e });
@@ -121,7 +161,16 @@ export function toolStateOf(result: Pick<ToolResultBody, "isError"> | undefined)
   return result.isError ? "error" : "success";
 }
 
-export const TOOL_STATE_LABEL: Record<ToolState, string> = { running: "実行中", success: "成功", error: "error" };
+/** 行の表示の状態: 道具の状態に、断られた / 中断（結果の無いまま turn が終わった物も）を足す。 */
+export type ToolRowState = ToolState | "denied" | "interrupted";
+
+export function toolRowStateOf(it: { result?: Pick<ToolResultBody, "isError">; ended?: boolean; outcome?: "denied" | "interrupted" }): ToolRowState {
+  if (!it.result) return it.ended ? "interrupted" : "running";
+  if (it.result.isError && it.outcome) return it.outcome;
+  return toolStateOf(it.result);
+}
+
+export const TOOL_STATE_LABEL: Record<ToolRowState, string> = { running: "実行中", success: "成功", error: "error", denied: "許可しなかった", interrupted: "中断" };
 
 /** 要約の長さの上限（文字） */
 export const SUMMARY_MAX = 160;

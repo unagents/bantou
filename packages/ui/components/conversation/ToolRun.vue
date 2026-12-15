@@ -2,7 +2,7 @@
 // 続く道具の呼び出しの 1 行（まとめ）。閉じた形は要約（種類ごとの数）。動作中は今の動きと印、失敗は「失敗 N」。
 // 開くと 1 呼び出し 1 行の一覧（各行を押すと今までの詳しい中身）。開閉は親（ConversationView）が session ごとに持つ。
 import type { ConversationRow } from "../../composables/conversationView";
-import { runFailedOf, runRunningOf, runSummaryOf, toolShortLineOf } from "../../composables/toolRun";
+import { runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runRunningOf, runSummaryOf, runToggleKeys, toolShortLineOf } from "../../composables/toolRun";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
 
@@ -10,9 +10,11 @@ type Run = Extract<ConversationRow, { type: "toolrun" }>;
 const props = defineProps<{ row: Run; isOpen: (key: string) => boolean }>();
 const emit = defineEmits<{ (e: "toggle", key: string): void }>();
 
-const open = computed(() => props.isOpen(props.row.key));
+const open = computed(() => runIsOpen(props.row.items, props.isOpen));
 const summary = computed(() => runSummaryOf(props.row.items));
 const failed = computed(() => runFailedOf(props.row.items));
+const denied = computed(() => runDeniedOf(props.row.items));
+const interrupted = computed(() => runInterruptedOf(props.row.items));
 const running = computed(() => runRunningOf(props.row.items));
 </script>
 
@@ -23,12 +25,14 @@ const running = computed(() => runRunningOf(props.row.items));
       class="flex w-full min-w-0 items-center gap-2 text-left"
       :aria-expanded="open"
       data-testid="tool-run-line"
-      @click="emit('toggle', row.key)"
+      @click="runToggleKeys(row.items, isOpen).forEach((k) => emit('toggle', k))"
     >
       <span class="shrink-0 text-(--color-cork-muted)" aria-hidden="true">{{ open ? "▾" : "▸" }}</span>
       <span v-if="running" class="shrink-0 animate-pulse text-(--color-cork-accent-hover)" aria-hidden="true" data-testid="tool-run-spinner">●</span>
       <span class="shrink-0" data-testid="tool-run-summary">{{ summary }}</span>
       <span v-if="failed > 0" class="shrink-0 font-semibold text-(--color-cork-danger-text)" data-testid="tool-run-failed">失敗 {{ failed }}</span>
+      <span v-if="denied > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-denied">許可しなかった {{ denied }}</span>
+      <span v-if="interrupted > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-interrupted">中断</span>
       <span v-if="running" class="min-w-0 flex-1 truncate font-mono text-(--color-cork-muted)" data-testid="tool-run-now">{{ toolShortLineOf(running.call) }}</span>
     </button>
     <div v-if="open" class="mt-1 space-y-1 border-l border-(--color-cork-elevated) pl-3" data-testid="tool-run-list">
@@ -38,6 +42,8 @@ const running = computed(() => runRunningOf(props.row.items));
           v-else
           :call="it.call"
           :result="it.result"
+          :ended="it.ended"
+          :outcome="it.outcome"
           :open="isOpen(it.key)"
           :full="isOpen(`${it.key}:full`)"
           @toggle="emit('toggle', it.key)"

@@ -8,6 +8,8 @@ import {
   contextLabelOf,
   escInterrupts,
   insertNewline,
+  createNewlineGate,
+  NEWLINE_PENDING_MS,
   keyActionOf,
   pastedImagesOf,
   queuedCountOf,
@@ -176,5 +178,60 @@ describe("insertNewline (N1)", () => {
     withDoc((c) => (log.push(c), true), () =>
       assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, () => true, () => log.push("pending")), false));
     assert.deepEqual(log, ["blur", "focus", "pending"]);
+  });
+});
+
+describe("createNewlineGate (I2-3)", () => {
+  function setup() {
+    const timers: { fn: () => void; ms: number; id: number }[] = [];
+    let n = 0;
+    const inserts: string[] = [];
+    const el = {} as HTMLTextAreaElement;
+    const gate = createNewlineGate({
+      el: () => el,
+      insert: (_e, composing, onPending) => {
+        const c = typeof composing === "function" ? composing() : !!composing;
+        if (c) {
+          onPending?.();
+          return false;
+        }
+        inserts.push("nl");
+        return true;
+      },
+      setTimer: (fn, ms) => (timers.push({ fn, ms, id: ++n }), n),
+      clearTimer: (t) => {
+        const i = timers.findIndex((x) => x.id === t);
+        if (i >= 0) timers.splice(i, 1);
+      },
+    });
+    return { gate, timers, inserts };
+  }
+  test("blur で composing が false になる", () => {
+    const { gate } = setup();
+    gate.start();
+    gate.blur();
+    assert.equal(gate.composing, false);
+  });
+  test("compositionend が来なくても保留は 300ms で入る（1 回だけ）", () => {
+    const { gate, timers, inserts } = setup();
+    gate.start();
+    gate.press();
+    assert.equal(gate.pending, true);
+    assert.equal(timers[0]!.ms, NEWLINE_PENDING_MS);
+    timers[0]!.fn();
+    assert.deepEqual(inserts, ["nl"]);
+    assert.equal(gate.pending, false);
+    gate.press();
+    assert.deepEqual(inserts, ["nl", "nl"]);
+  });
+  test("compositionend が先に来れば 1 回だけ入り、300ms の timer は消える", () => {
+    const { gate, timers, inserts } = setup();
+    gate.start();
+    gate.press();
+    gate.end();
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0]!.ms, 0);
+    timers[0]!.fn();
+    assert.deepEqual(inserts, ["nl"]);
   });
 });

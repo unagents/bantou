@@ -2,7 +2,7 @@
 // rowsOf の結果（古い → 新しい）を受け、間に文章が入らず続く tool / subagent の行（thinking を挟む物も）を type "toolrun" の 1 行にする。
 // ask・assistant の文章・利用者の発言・divider・error 等は切れ目になり、そのまま残る。
 import type { ConversationRow, ToolRunItem } from "./conversationView";
-import { toolStateOf } from "./conversationView";
+import { toolRowStateOf } from "./conversationView";
 
 type Row = ConversationRow;
 type Run = Extract<Row, { type: "toolrun" }>;
@@ -84,13 +84,34 @@ export function runSummaryOf(items: readonly ToolRunItem[]): string {
   return KIND_ORDER.filter((k) => count.has(k)).map((k) => KIND_PHRASE[k](count.get(k)!)).join("、");
 }
 
+/** 失敗 = 道具そのものの error だけ（断り・中断は含めない）。 */
 export function runFailedOf(items: readonly ToolRunItem[]): number {
-  return items.filter((it) => toolStateOf(it.result) === "error").length;
+  return items.filter((it) => toolRowStateOf(it) === "error").length;
+}
+/** 利用者が許可しなかった数。 */
+export function runDeniedOf(items: readonly ToolRunItem[]): number {
+  return items.filter((it) => toolRowStateOf(it) === "denied").length;
+}
+/** 中断（利用者の中断・再起動の中断・結果の無いまま turn が終わった物）の数。 */
+export function runInterruptedOf(items: readonly ToolRunItem[]): number {
+  return items.filter((it) => toolRowStateOf(it) === "interrupted").length;
 }
 
+/** 動作中の呼び出し（結果が無く、その後に turn_end が無い最後の物）。 */
 export function runRunningOf(items: readonly ToolRunItem[]): ToolRunItem | null {
-  for (let i = items.length - 1; i >= 0; i--) if (!items[i]!.result) return items[i]!;
+  for (let i = items.length - 1; i >= 0; i--) if (toolRowStateOf(items[i]!) === "running") return items[i]!;
   return null;
+}
+
+/** まとまりの開閉の印: どれかの呼び出しが持てば開いたとみなす（前に足されても、後ろに増えても保たれる）。 */
+export const runOpenKeyOf = (itemKey: string) => `${itemKey}:run`;
+export function runIsOpen(items: readonly ToolRunItem[], isOpen: (key: string) => boolean): boolean {
+  return items.some((it) => isOpen(runOpenKeyOf(it.key)));
+}
+/** 開閉で切り替える key（開いていれば印を持つ全部、閉じていれば先頭）。 */
+export function runToggleKeys(items: readonly ToolRunItem[], isOpen: (key: string) => boolean): string[] {
+  const held = items.filter((it) => isOpen(runOpenKeyOf(it.key))).map((it) => runOpenKeyOf(it.key));
+  return held.length > 0 ? held : items.length > 0 ? [runOpenKeyOf(items[0]!.key)] : [];
 }
 
 const SHORT_MAX = 80;

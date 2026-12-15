@@ -175,3 +175,77 @@ export function insertNewline(el: HTMLTextAreaElement, composing: boolean | (() 
   }
   return true;
 }
+
+/** 変換中に押した改行の保留を取り消して入れるまでの時間（ms）。compositionend が来ない環境でも、釦が効かなくならない。 */
+export const NEWLINE_PENDING_MS = 300;
+
+/**
+ * 改行の釦の状態（composing と保留）。Vue を import しない。
+ * - blur でも composing を false にする（変換中に blur → focus しても compositionend が来ない環境の対策）。
+ * - 保留は NEWLINE_PENDING_MS で取り消し、その時に 1 回だけ入れる（文字を失わない。compositionend が先に来れば、そちらで 1 回だけ入れて timer は消す = 二重に入らない）。
+ *   取り消すだけだと押したのに改行が消える（文字を失う）ので、入れる方を選んだ。
+ */
+export function createNewlineGate(o: {
+  el: () => HTMLTextAreaElement | null;
+  insert?: typeof insertNewline;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+}) {
+  const insert = o.insert ?? insertNewline;
+  const setT = o.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearT = o.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  let composing = false;
+  let pending = false;
+  let timer: unknown = null;
+  const clear = () => {
+    pending = false;
+    if (timer != null) clearT(timer);
+    timer = null;
+  };
+  const flush = () => {
+    clear();
+    const el = o.el();
+    if (el && !composing) insert(el);
+  };
+  return {
+    get composing() {
+      return composing;
+    },
+    get pending() {
+      return pending;
+    },
+    start() {
+      composing = true;
+    },
+    end() {
+      composing = false;
+      if (!pending) return;
+      clear();
+      timer = setT(() => {
+        timer = null;
+        const el = o.el();
+        if (el && !composing) insert(el);
+      }, 0);
+    },
+    blur() {
+      composing = false;
+    },
+    press() {
+      const el = o.el();
+      if (!el || pending) return; // 保留中は二重に入れない
+      insert(
+        el,
+        () => composing,
+        () => {
+          pending = true;
+          timer = setT(() => {
+            if (!pending) return;
+            composing = false;
+            flush();
+          }, NEWLINE_PENDING_MS);
+        },
+      );
+    },
+    cancel: clear,
+  };
+}

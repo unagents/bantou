@@ -4,12 +4,12 @@
 // 開閉の状態は親（ConversationView の ExpandState）が session ごとに持つ。開閉の度に親が行の高さを測り直す。
 import type { ToolCallEvent, ToolResultEvent } from "../../composables/conversationView";
 import { toolShortLineOf } from "../../composables/toolRun";
-import { formatInput, headLines, resultTextOf, toolStateOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
+import { formatInput, headLines, resultTextOf, toolRowStateOf, TOOL_STATE_LABEL, truncationMarkOf } from "../../composables/conversationView";
 
-const props = defineProps<{ call: ToolCallEvent; result?: ToolResultEvent; open: boolean; full?: boolean }>();
+const props = defineProps<{ call: ToolCallEvent; result?: ToolResultEvent; ended?: boolean; outcome?: "denied" | "interrupted"; open: boolean; full?: boolean }>();
 const emit = defineEmits<{ (e: "toggle"): void; (e: "toggleFull"): void }>();
 
-const state = computed(() => toolStateOf(props.result));
+const state = computed(() => toolRowStateOf(props));
 const line = computed(() => toolShortLineOf(props.call));
 const callMark = computed(() => truncationMarkOf(props.call));
 const resultMark = computed(() => (props.result ? truncationMarkOf(props.result) : null));
@@ -17,7 +17,7 @@ const input = computed(() => formatInput(props.call.input));
 const resultText = computed(() => (props.result ? resultTextOf(props.result.content) : ""));
 const head = computed(() => headLines(resultText.value));
 const stateClass = computed(() =>
-  state.value === "error" ? "text-(--color-cork-danger-text)" : state.value === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)",
+  state.value === "error" ? "text-(--color-cork-danger-text)" : state.value === "denied" || state.value === "interrupted" ? "text-(--color-cork-muted)" : state.value === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)",
 );
 </script>
 
@@ -39,7 +39,7 @@ const stateClass = computed(() =>
           {{ full ? "畳む" : `続きを開く（あと ${head.rest} 行）` }}
         </button>
       </template>
-      <div v-else class="text-(--color-cork-muted)">実行中</div>
+      <div v-else class="text-(--color-cork-muted)">{{ TOOL_STATE_LABEL[state] }}</div>
     </div>
   </div>
 </template>

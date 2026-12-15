@@ -7,7 +7,7 @@ import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, escInterrupts, insertNewline, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, commandCandidatesOf, escInterrupts, createNewlineGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -111,7 +111,6 @@ async function send() {
 
 /** 改行の釦（スマホ幅だけ）。caret の位置に改行を入れる。送らない。変換中は確定してから入れる（まだ変換中なら compositionend の直後に 1 回だけ）。 */
 const root = ref<HTMLElement | null>(null);
-const composing = ref(false);
 const PC_QUERY = "(min-width: 1024px)";
 const wide = ref(true);
 let mq: MediaQueryList | null = null;
@@ -122,36 +121,15 @@ onMounted(() => {
   mq.addEventListener("change", onMq);
 });
 const placeholder = computed(() => (wide.value ? "発言（Enter で送る、Shift+Enter で改行、/ で command）" : "メッセージ"));
-let pendingNewline = false;
-let pendingTimer: ReturnType<typeof setTimeout> | null = null;
-function cancelPending() {
-  pendingNewline = false;
-  if (pendingTimer) clearTimeout(pendingTimer);
-  pendingTimer = null;
-}
-onBeforeUnmount(() => {
-  cancelPending();
-  mq?.removeEventListener("change", onMq);
-});
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
 }
-function newline() {
-  const el = textareaEl();
-  if (!el) return;
-  if (pendingNewline) return; // 保留中は二重に入れない
-  insertNewline(el, () => composing.value, () => { pendingNewline = true; });
-}
-function onCompositionEnd() {
-  composing.value = false;
-  if (!pendingNewline) return;
-  pendingNewline = false;
-  pendingTimer = setTimeout(() => {
-    pendingTimer = null;
-    const el = textareaEl();
-    if (el && !composing.value) insertNewline(el);
-  }, 0);
-}
+const gate = createNewlineGate({ el: textareaEl });
+const newline = () => gate.press();
+onBeforeUnmount(() => {
+  gate.cancel();
+  mq?.removeEventListener("change", onMq);
+});
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -219,8 +197,9 @@ function onKeydown(e: KeyboardEvent) {
         data-testid="composer-input"
         @keydown="onKeydown"
         @paste="onPaste"
-        @compositionstart="composing = true"
-        @compositionend="onCompositionEnd"
+        @compositionstart="gate.start()"
+        @compositionend="gate.end()"
+        @blur="gate.blur()"
       />
       <!-- スマホ幅（lg 未満 = PC_WIDTH_QUERY の外）だけ。pointerdown / mousedown で focus を奪わない（keyboard を閉じない） -->
       <UButton
