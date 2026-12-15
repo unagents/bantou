@@ -80,15 +80,31 @@ function terminalRequest(cmd: string, args: Record<string, unknown> | undefined,
   }
 }
 
-async function invoke<T>(cmd: string, args?: Record<string, unknown>, opts?: InvokeOptions): Promise<T> {
-  const term = terminalRequest(cmd, args, opts);
-  if (!term && opts?.body) throw new RpcError(0, `${cmd} は body を送れない`);
+/** 1 回の request の body の上限（中継の 256KiB の手前）。これを越える画像は部分に分けて送る。 */
+export const PART_BYTES = 192 * 1024;
+const PART_PARALLEL = 3;
+const PART_RETRIES = 2;
+/** 画像の失敗の文: 理由が無い時は番号つきの定型。 */
+export const uploadFailText = (status: number) => `画像を送れなかった（HTTP ${status}）。もう一度付けてください`;
+
+/** body の `error`、無ければ h3 の `data.error`、center の断り `data.errors[0]`。 */
+function reasonOf(json: unknown): string | undefined {
+  if (!json || typeof json !== "object") return undefined;
+  const j = json as { error?: unknown; data?: { error?: unknown; errors?: unknown } };
+  if (typeof j.error === "string" && j.error) return j.error;
+  if (typeof j.data?.error === "string" && j.data.error) return j.data.error;
+  const first = Array.isArray(j.data?.errors) ? j.data.errors[0] : undefined;
+  return typeof first === "string" && first ? first : undefined;
+}
+
+/** One request and its answer. `image`: a failed answer is explained in words for an upload (reason, or the HTTP number). */
+async function send<T>(path: string, headers: Record<string, string>, body: BodyInit, image = false): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(term ? term.path : RPC_PATH + encodeURIComponent(cmd), {
+    res = await fetch(path, {
       method: "POST",
-      headers: term ? term.headers : { "content-type": "application/json", ...opts?.headers },
-      body: term ? term.body : JSON.stringify(args ?? {}),
+      headers,
+      body,
       cache: "no-store",
       // An expired Access session answers with a redirect to the login page: keep it visible as an opaque redirect.
       redirect: "manual",
@@ -111,8 +127,8 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>, opts?: Inv
     parsed = false;
   }
   if (!res.ok) {
-    const msg = json && typeof json === "object" && typeof (json as { error?: unknown }).error === "string" ? (json as { error: string }).error : `HTTP ${res.status}`;
-    throw new RpcError(res.status, msg);
+    const reason = reasonOf(json);
+    throw new RpcError(res.status, reason ?? (image ? uploadFailText(res.status) : `HTTP ${res.status}`));
   }
   if (!parsed) {
     // A 2xx that is not JSON is not our backend's answer (the Access login page can come back as a 200): do not hand it on as a value.
@@ -120,6 +136,58 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>, opts?: Inv
     throw new RpcError(res.status, "応答が JSON でない（ログイン画面かもしれない）");
   }
   return json as T;
+}
+
+/** A part may be sent again when the answer never came or was a relay / gateway failure (not when the backend refused it). */
+const retryable = (e: unknown) => e instanceof RpcError && (e.status === 0 || e.status === 408 || e.status === 413 || e.status === 429 || e.status >= 500);
+
+async function withRetry<T>(run: () => Promise<T>): Promise<T> {
+  for (let n = 0; ; n++) {
+    try {
+      return await run();
+    } catch (e) {
+      if (n >= PART_RETRIES || !retryable(e)) throw e;
+    }
+  }
+}
+
+/** An image over PART_BYTES: begin an upload, send the parts (3 at a time, each retried twice), the last one answers like the single route. The session is the one the upload began in. */
+async function uploadInParts<T>(session: string, type: string, headers: Record<string, string>, bytes: Uint8Array): Promise<T> {
+  const begin = await withRetry(() => send<{ id: string; partSize: number; count: number }>(sessionPath(session, "attachments/uploads"), { ...headers, "content-type": "application/json" }, JSON.stringify({ type, size: bytes.length, partSize: PART_BYTES }), true));
+  const base = sessionPath(session, `attachments/uploads/${encodeURIComponent(begin.id)}/parts/`);
+  let next = 0;
+  let final: unknown;
+  let failed: unknown;
+  const worker = async () => {
+    while (failed === undefined) {
+      const i = next++;
+      if (i >= begin.count) return;
+      const part = bytes.subarray(i * begin.partSize, Math.min(bytes.length, (i + 1) * begin.partSize));
+      try {
+        const r = await withRetry(() => send<Record<string, unknown>>(base + i, { ...headers, "content-type": "application/octet-stream" }, part as unknown as BodyInit, true));
+        if (!("received" in r)) final = r;
+      } catch (e) {
+        failed ??= e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PART_PARALLEL, begin.count) }, worker));
+  if (failed !== undefined) throw failed;
+  if (final === undefined) throw new RpcError(0, "画像を送れなかった（最後の応答が無い）。もう一度付けてください");
+  return final as T;
+}
+
+async function invoke<T>(cmd: string, args?: Record<string, unknown>, opts?: InvokeOptions): Promise<T> {
+  const term = terminalRequest(cmd, args, opts);
+  if (!term && opts?.body) throw new RpcError(0, `${cmd} は body を送れない`);
+  if (term) {
+    if (opts!.body!.length > PART_BYTES) {
+      const { "x-bantou-session": session, ...rest } = opts?.headers ?? {};
+      return uploadInParts<T>(String(session ?? ""), term.headers["content-type"]!, rest, opts!.body!);
+    }
+    return send<T>(term.path, term.headers, term.body, true);
+  }
+  return send<T>(RPC_PATH + encodeURIComponent(cmd), { "content-type": "application/json", ...opts?.headers }, JSON.stringify(args ?? {}));
 }
 
 // One EventSource for every listener (the backend fans the center's events out to all browsers; one stream per tab is enough).
