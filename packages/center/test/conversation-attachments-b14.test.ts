@@ -56,6 +56,8 @@ const ctx = {
 const schema = buildSchema();
 const send = async (ids: string[]) =>
   (await execute({ schema, document: parse(`mutation($i: [String!]) { sendMessage(session: "sess", text: "見て", attachmentIds: $i) { result } }`), contextValue: ctx, variableValues: { i: ids } })) as ExecutionResult<Record<string, any>>;
+const sendText = async (text: string, ids: string[]) =>
+  (await execute({ schema, document: parse(`mutation($t: String!, $i: [String!]) { sendMessage(session: "sess", text: $t, attachmentIds: $i) { result } }`), contextValue: ctx, variableValues: { t: text, i: ids } })) as ExecutionResult<Record<string, any>>;
 const userLines = () => (existsSync(USER_OUT) ? readFileSync(USER_OUT, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
 
 test("画像の id 付きの発言は image の content で、画像以外は path の文で書かれ、event に base64 が入らない", async () => {
@@ -75,6 +77,20 @@ test("画像の id 付きの発言は image の content で、画像以外は pa
     { id: "doc.pdf", name: "doc.pdf", mimeType: "application/pdf" },
   ]);
   assert.equal(JSON.stringify(um).includes(PNG.toString("base64")), false);
+  await until(() => sup.state === "ready");
+});
+
+test("I12: 文が空（空白だけ）でも画像が在れば送れ、content は image の block だけ。添付も文も無ければ断る", async () => {
+  const before = userLines().length;
+  const none = await sendText("  ", []);
+  assert.equal(none.errors?.[0]?.extensions?.code, "BAD_USER_INPUT");
+  assert.equal(userLines().length, before);
+  const r = await sendText("  ", ["20261214-100000-01.png"]);
+  assert.equal(r.errors, undefined);
+  assert.equal(r.data!.sendMessage.result, "ok");
+  await until(() => userLines().length >= before + 1);
+  const content = userLines()[before].message.content;
+  assert.deepEqual(content, [{ type: "image", source: { type: "base64", media_type: "image/png", data: PNG.toString("base64") } }]);
   await until(() => sup.state === "ready");
 });
 
@@ -145,4 +161,35 @@ test("R35 L6 添付の symlink（画像・画像以外・dir への物）と dir
     await assert.rejects(resolveAttachments({ workspace: WS, session: "sess", ids: [id] }), /この session の添付に無い/, id);
   const ok = await resolveAttachments({ workspace: WS, session: "sess", ids: ["20261214-100000-01.png"] });
   assert.equal(ok.length, 1, "普通の file は通る");
+});
+
+test("I12 codex: 文が空で画像だけなら input は localImage だけ", async () => {
+  const CODEX = fileURLToPath(new URL("./fixtures/fake-codex-conversation.mjs", import.meta.url));
+  const starts: any[] = [];
+  const driverFactory = (o: CodexAppServerDriverOptions) => {
+    const d = startCodexAppServer(o);
+    const orig = d.turnStart.bind(d);
+    d.turnStart = (p) => {
+      starts.push(p);
+      return orig(p);
+    };
+    return d;
+  };
+  const c = createCodexConversationSupervisor({
+    session: "sess",
+    guard: createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, "clocks2", s)) }),
+    hub: createConversationHub({ budget: createBufferBudget({ epoch: "ep1" }) }),
+    budget: createBufferBudget({ epoch: "ep1" }),
+    codexPath: process.execPath,
+    prefixArgs: [CODEX],
+    cwd: process.cwd(),
+    env: { ...process.env },
+    driverFactory,
+  });
+  stops.push(() => c.stop());
+  assert.deepEqual(await c.start(), { ok: true });
+  const att = await resolveAttachments({ workspace: WS, session: "sess", ids: ["20261214-100000-01.png"] });
+  assert.equal(c.send("", undefined, att), true);
+  await until(() => starts.length >= 1);
+  assert.deepEqual(starts[0].input, [{ type: "localImage", path: join(WS, "sess", "attachments", "20261214-100000-01.png") }]);
 });

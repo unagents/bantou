@@ -83,8 +83,9 @@ export const conversationQueryResolvers: Record<string, Resolver> = {
 export const conversationMutationResolvers: Record<string, Resolver> = {
   sendMessage: async (_p, args, ctx) => {
     const session = sessionArg(args);
-    if (typeof args.text !== "string" || args.text.trim() === "") throw badInput("text: 空でない文字列");
     const ids = Array.isArray(args.attachmentIds) ? args.attachmentIds : [];
+    // 文が空（空白だけ）でも添付が 1 つ以上在れば送れる（画像だけの発言）。どちらも無ければ断る
+    if (typeof args.text !== "string" || (args.text.trim() === "" && ids.length === 0)) throw badInput("text: 空でない文字列");
     if (ids.some((x) => typeof x !== "string")) throw badInput("attachmentIds: 文字列の配列");
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
