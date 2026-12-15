@@ -74,6 +74,20 @@ describe("status bar (UI5)", () => {
     assert.equal(escInterrupts({ key: "Escape" }, "idle", false, 1), true);
     assert.equal(escInterrupts({ key: "Escape" }, "idle", false, 0), false);
   });
+  test("subagent count null/undefined from an old center counts as 0 (callers StatusBar and Composer included)", () => {
+    for (const n of [null, undefined]) {
+      const count = (n as number | null | undefined) ?? 0;
+      assert.equal(canInterrupt("idle", count), false);
+      assert.equal(canInterrupt("working", count), true);
+      assert.equal(escInterrupts({ key: "Escape" }, "idle", false, count), false);
+      assert.equal(canInterrupt("idle", n as unknown as number), false);
+      assert.equal(escInterrupts({ key: "Escape" }, "idle", false, n as unknown as number), false);
+    }
+    const bar = readFileSync(new URL("../components/conversation/StatusBar.vue", import.meta.url), "utf8");
+    const composer = readFileSync(new URL("../components/conversation/Composer.vue", import.meta.url), "utf8");
+    assert.match(bar, /canInterrupt\(status\.work, info\?\.background\?\.subagents \?\? 0\)/);
+    assert.match(composer, /escInterrupts\(e, work\.value, list\.length > 0, props\.info\?\.background\?\.subagents \?\? 0\)/);
+  });
   test("statusOf stops scanning once everything needed is found, same result as a full scan", () => {
     const events: ConversationEvent[] = [
       ev({ kind: "status", state: "running", model: "old", permissionMode: "plan" }),

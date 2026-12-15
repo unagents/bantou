@@ -109,3 +109,23 @@ test("E6: 控えが無い（stoppedBusy 無し）→ 今の判定（text で終�
   put(hub, ab);
   assert.equal(closeOpenTurn(hub, "s", { sessionId: "x", imported: true }), false);
 });
+
+test("400 件より多い event を持つ turn の途中で切れても、turn の始まりの未完の tool_call と ask を閉じる", () => {
+  const { hub } = mkHub();
+  put(hub, { kind: "turn_end", result: "success" });
+  put(hub, um);
+  put(hub, { kind: "tool_call", toolUseId: "old-t", name: "Bash", input: {} });
+  put(hub, { kind: "ask", askId: "old-a", type: "permission", toolName: "Bash", input: {} });
+  for (let i = 0; i < 700; i++) {
+    put(hub, { kind: "tool_call", toolUseId: `t${i}`, name: "Read", input: {} });
+    put(hub, { kind: "tool_result", toolUseId: `t${i}`, content: "ok", isError: false });
+  }
+  put(hub, { kind: "tool_call", toolUseId: "last-t", name: "Bash", input: {} });
+  assert.equal(closeOpenTurn(hub, "s", { sessionId: "x" }), true);
+  const e = hub.page("s", { latest: true }, 5).events;
+  assert.equal(e[e.length - 1]!.kind, "turn_end");
+  const all = hub.page("s", { latest: true }, 3000).events;
+  assert.ok(all.some((x) => x.kind === "tool_result" && x.toolUseId === "last-t" && x.isError));
+  assert.ok(all.some((x) => x.kind === "tool_result" && x.toolUseId === "old-t" && x.isError));
+  assert.ok(all.some((x) => x.kind === "ask_resolved" && x.askId === "old-a" && x.decision === "cancelled"));
+});

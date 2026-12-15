@@ -15,7 +15,7 @@
 | `publicHost` の出どころ | desktop の「接続設定の IP」（`bind`）をそのまま書く。center 自体は `0.0.0.0` で待つ | `packages/desktop/src-tauri/src/center.rs:31,188-190` |
 | 書く側 | tracker は **server の process の中**で worker の実行ごとに 1 個。`ws` の 1 個に繋ぎ、切れたら 5 秒ごとに同じ URL へ繋ぎ直す（上限無し） | `packages/server/server/utils/bantou/tracker.ts:12,56-65,71`、`worker.ts:79` |
 | 宛先の持ち越し | `ws` を worker の `state.json` と `pending-jobs.json` に生で持つ。answer / approve / reject の起こし直しは launch の時の `ws` を使う | `state.ts:17`、`worker.ts:176`、`pending.ts:24` |
-| center の判定 | 最後の書き込みから 60 秒以内 = running。1 回も無ければ stopped | `worker-ws.ts:11,57-60` |
+| center の判定 | worker の ws がつながっている間（切れて 15 秒まで）と、最後の書き込みから 60 秒以内 = running。それ以外・1 回も無ければ stopped | `worker-ws.ts:11,57-60` |
 | 受け口の認証 | 派生 token（`workerTokenOf`）。旧い形（center の token）も `/ws/worker` だけ受ける | `worker-ws.ts:97,147` |
 
 ### 1.2 穴

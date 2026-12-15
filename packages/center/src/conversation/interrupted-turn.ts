@@ -16,10 +16,19 @@ import type { ConversationEvent } from "./types.js";
 export const RESTART_INTERRUPT_REASON = "restart";
 export const RESTART_INTERRUPT_TEXT = "再起動で中断した";
 const CENTER = { kind: "center" } as const;
+/** 1 回に読む件数と、turn の始まり（最後の turn_end）まで戻る時の上限（件）。 */
 const SCAN = 400;
+const SCAN_MAX = 10_000;
 
 export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessionId: string; imported?: boolean; /** E6: center が正しく止まった時に busy だった（SavedSession.turnCut）。在れば assistant の text で終わっていても切れた turn とみなす */ stoppedBusy?: boolean; now?: () => number }): boolean {
-  const events = hub.page(session, { latest: true }, SCAN).events;
+  let page = hub.page(session, { latest: true }, SCAN);
+  let events = page.events;
+  // 最後の turn_end（turn の始まり）が見えるまで、古い方へ頁を足して戻る（上限 SCAN_MAX 件）
+  for (; !events.some((e) => e.kind === "turn_end") && page.hasOlder && page.oldestSeq !== null && events.length < SCAN_MAX; ) {
+    page = hub.page(session, { before: page.oldestSeq }, Math.min(SCAN, SCAN_MAX - events.length));
+    if (page.events.length === 0) break;
+    events = [...page.events, ...events];
+  }
   let last: ConversationEvent | undefined;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;

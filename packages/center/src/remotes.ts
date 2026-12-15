@@ -21,7 +21,7 @@ export const OWNER_PATTERN = /^[A-Za-z0-9_-]+$/;
 export const WAIT_DEFAULT_SEC = 600;
 export const WAIT_MAX_SEC = 1800;
 /**
- * 集計の変化（running の件数）を見直す間隔（ms）。60 秒の無音で「止まっている」へ変わる時は、書き込みの event が無い。
+ * 集計の変化（running の件数）を見直す間隔（ms）。ws が切れて 15 秒・最後の書き込みから 60 秒が過ぎて「止まっている」へ変わる時は、書き込みの event が無い。
  * center の address の変化（`center` の候補）も、この見直しに相乗りで見る（別の間隔は持たない）。
  */
 export const SUMMARY_CHECK_MS = 5_000;

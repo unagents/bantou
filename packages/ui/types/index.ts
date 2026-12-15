@@ -271,7 +271,7 @@ export interface CenterRemoteRecord {
   /** Session (master-cap) that owns this cap. Absent = the old shared cap kept from before. */
   session?: string;
   server: string;
-  /** `running`, or `stopped` (no write from the worker's ws for 60 seconds). */
+  /** `running` (the worker's ws is connected, up to 15 seconds after it drops, or a write within 60 seconds), or `stopped`. */
   state: "running" | "stopped";
   /** Model given when the cap was created (absent = none). */
   model?: string;

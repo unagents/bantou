@@ -17,9 +17,9 @@ export const OUTBOX_MAX_TOTAL = 1000;
 export const OUTBOX_RETRY_MIN_MS = 5_000;
 export const OUTBOX_RETRY_MAX_MS = 60_000;
 export const OUTBOX_VERIFY_MS = 120_000;
-/** broker が名前で預かる最初の版。 */
 /** 同じ理由で送れない時の log の間隔。 */
 export const FAIL_LOG_EVERY_MS = 10 * 60_000;
+/** broker が名前で預かる最初の版。 */
 export const BROKER_HOLDS_FROM = "0.14.2";
 /** 送信・宛先の確かめ・broker の版の取得、それぞれの上限。 */
 export const OUTBOX_OP_TIMEOUT_MS = 30_000;

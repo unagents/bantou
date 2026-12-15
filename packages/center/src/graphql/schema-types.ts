@@ -17,7 +17,7 @@ export const typeDefs = /* GraphQL */ `
   enum AuthState { ok login_required keychain_locked }
   """ 再ログインの失敗の理由の種類（invalid_code = コード不正 / save_failed = ログインを保存できない / other）。 """
   enum LoginFailureKind { invalid_code save_failed other }
-  """ running = worker の ws の最後の書き込みから 60 秒以内 / stopped = 止まっている（60 秒無音）。remote_list の state と同じ 2 値。 """
+  """ running = worker の ws がつながっている間（切れて 15 秒まで）と、最後の書き込みから 60 秒以内 / stopped = 止まっている（ws が切れて 15 秒を越え、書き込みからも 60 秒を越えた）。remote_list の state と同じ 2 値。 """
   enum RemoteState { running stopped }
   enum RemoteIssueKind { failed no_result }
   """ connected = 準備完了（入力を受けて働ける）。遠隔の URL が在る事ではない。 """

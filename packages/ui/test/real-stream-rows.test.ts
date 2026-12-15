@@ -61,6 +61,18 @@ describe("real stream rows", () => {
     assert.deepEqual(tasksOf("interrupt-bash"), []);
     assert.deepEqual(tasksOf("subagent-foreground"), []);
   });
+  test("foreground Bash over 3s: 終わり方が completed / failed / stopped のどれでも、移る前（backgrounded false）の物は「裏の作業が…」を出さない", () => {
+    const evs = eventsOf("interrupt-bash");
+    const note = evs.findIndex((e) => e.kind === "task" && e.phase === "notification");
+    assert.ok(evs.some((e) => e.kind === "task" && e.phase === "started" && e.backgrounded === false), "前景で始まった task が在る");
+    assert.ok(note >= 0);
+    for (const taskStatus of ["completed", "failed", "stopped"]) {
+      const mutated = evs.map((e, i) => (i === note ? ({ ...e, taskStatus } as ConversationEvent) : e));
+      const rows = groupToolRuns(rowsOf(mutated));
+      const texts = rows.flatMap((r) => (r.type === "toolrun" ? (r.tasks ?? []).map((t) => t.text) : r.type === "event" && r.event.kind === "notice" ? [r.event.text] : []));
+      assert.deepEqual(texts.filter((t) => t.startsWith("裏の作業")), [], taskStatus);
+    }
+  });
   test("裏の Bash が終わった（run が続く間）: 裏の作業が終わった、subagent 内の物は出さない", () => {
     const evs = eventsOf("background-bash");
     const start = evs.findIndex((e) => e.kind === "task");

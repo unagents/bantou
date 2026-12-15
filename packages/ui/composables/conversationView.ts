@@ -78,8 +78,14 @@ export function rowsOf(
     const parent = "parentToolUseId" in e ? e.parentToolUseId : undefined;
     if (parent) parents.add(parent);
   }
-  const turnEnds = events.filter((e): e is Ev<"turn_end"> => e.kind === "turn_end");
-  const endAfter = (seq: number) => turnEnds.find((t) => t.seq > seq);
+  // 各 event の後で最初の turn_end（seq 昇順の events を後ろから 1 回走査して求める）
+  const endAfterSeq = new Map<number, Ev<"turn_end">>();
+  for (let i = events.length - 1, next: Ev<"turn_end"> | undefined; i >= 0; i--) {
+    const e = events[i]!;
+    if (next) endAfterSeq.set(e.seq, next);
+    if (e.kind === "turn_end") next = e;
+  }
+  const endAfter = (seq: number) => endAfterSeq.get(seq);
   const inputKey = (v: unknown) => {
     try {
       return JSON.stringify(v) ?? "";
