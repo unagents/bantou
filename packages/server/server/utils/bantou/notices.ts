@@ -56,7 +56,7 @@ async function readNotices(path: string): Promise<FailedNotice[]> {
 
 export async function createNoticeBox(o: {
   workspace: string;
-  send: (to: string, body: { status: "failed"; content: string }) => Promise<void>;
+  send: (to: string, body: { status: "failed"; content: string }, notice: FailedNotice) => Promise<void>;
   log: (msg: string) => void;
   retryMs?: number;
   maxAgeMs?: number;
@@ -104,7 +104,7 @@ export async function createNoticeBox(o: {
         continue;
       }
       try {
-        await o.send(n.to, { status: "failed", content: n.content });
+        await o.send(n.to, { status: "failed", content: n.content }, n);
         o.log(`cap へ返信: to=${n.to} worker_id=${n.worker_id} report status=failed`);
         items.delete(n.key);
         changed = true;

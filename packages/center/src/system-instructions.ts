@@ -129,6 +129,7 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
       "- worker_reply: server へ reply（answer / approve / reject）を送る。session-id は server から届いた質問に付いている。",
       "- remote_stop: server に stop を送り、center の控えも消す。返り値が sent: false, forgotten: true の時は、server が broker の表に居なくて stop を送れず、控えだけ消えた（worker は止めていない。note に訳と今の server の名前と host。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる）。",
       "- worker の結果・report・質問は、server から cap の名前（この session）に直接届く（center は転送しない）。届いたら読んで、必要なら worker_reply か次の remote_send を出す。動きは remote_list で見る。",
+      "- 結果・質問の本文に report-id が在る。同じ report-id の 2 通目は届き直しなので無視する。",
       "",
       ...serversScopeLines(servers),
       "[分担の指示]",
