@@ -159,7 +159,7 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
       await expect(conv.getByTestId("ask-permission")).toBeVisible();
       // black background, same as the 0.1.101 terminal (#020617)
       for (const t of ["conversation-session", "conversation-scroller", "composer"]) {
-        const bg = await conv.getByTestId(t).evaluate((el) => {
+        const bg = await (t === "conversation-session" ? conv : conv.getByTestId(t)).evaluate((el) => {
           let e: Element | null = el;
           while (e && getComputedStyle(e).backgroundColor === "rgba(0, 0, 0, 0)") e = e.parentElement;
           return e ? getComputedStyle(e).backgroundColor : "";
