@@ -8,9 +8,9 @@ import {
   commandCandidatesOf,
   contextLabelOf,
   escInterrupts,
-  insertNewline,
-  createNewlineGate,
-  NEWLINE_PENDING_MS,
+  commitComposition,
+  createCommitGate,
+  COMMIT_PENDING_MS,
   keyActionOf,
   pastedImagesOf,
   queuedCountOf,
@@ -18,6 +18,7 @@ import {
   sendNoticeOf,
   statusOf,
 } from "../composables/conversationInput";
+import { composerOverrideOf, composerVariantOf } from "../composables/composerVariant";
 import type { ConversationEvent } from "../types/conversation";
 
 let seq = 0;
@@ -173,116 +174,111 @@ describe("pastedImagesOf", () => {
   });
 });
 
-describe("insertNewline (N1)", () => {
-  const fake = (over: Record<string, unknown> = {}) => {
-    const el = { disabled: false, readOnly: false, value: "abcd", selectionStart: 2, selectionEnd: 2, focused: 0, events: [] as string[],
-      focus() { this.focused++; },
-      setRangeText(t: string, a: number, b: number) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionStart = this.selectionEnd = a + t.length; },
-      dispatchEvent(e: { type: string }) { this.events.push(e.type); return true; }, ...over };
-    return el;
-  };
-  const withDoc = (exec: (c: string, s: boolean, v: string) => boolean, run: () => void) => {
-    const g = globalThis as unknown as { document?: unknown };
-    const old = g.document;
-    g.document = { execCommand: exec };
-    try { run(); } finally { g.document = old; }
-  };
-  test("uses execCommand insertText first", () => {
-    const calls: string[] = [];
-    const el = fake();
-    withDoc((c, _s, v) => (calls.push(`${c}:${JSON.stringify(v)}`), true), () => assert.equal(insertNewline(el as unknown as HTMLTextAreaElement), true));
-    assert.deepEqual(calls, ['insertText:"\\n"']);
-    assert.equal(el.focused, 1);
-    assert.equal(el.value, "abcd");
+describe("commitComposition (送信の釦, 変換中は確定してから)", () => {
+  const fake = (over: Record<string, unknown> = {}) => ({ disabled: false, readOnly: false, selectionStart: 3, selectionEnd: 3, ...over });
+  test("変換中でなければ何もせず true", () => {
+    const log: string[] = [];
+    const el = fake({ blur() { log.push("blur"); }, focus() { log.push("focus"); } });
+    assert.equal(commitComposition(el as unknown as HTMLTextAreaElement, false), true);
+    assert.deepEqual(log, []);
   });
-  test("falls back to setRangeText + input event (selection replaced)", () => {
-    const el = fake({ selectionStart: 1, selectionEnd: 3 });
-    withDoc(() => false, () => insertNewline(el as unknown as HTMLTextAreaElement));
-    assert.equal(el.value, "a\nd");
-    assert.deepEqual(el.events, ["input"]);
-  });
-  test("a throwing execCommand also falls back", () => {
-    const el = fake();
-    withDoc(() => { throw new Error("x"); }, () => insertNewline(el as unknown as HTMLTextAreaElement));
-    assert.equal(el.value, "ab\ncd");
-  });
-  test("does nothing while disabled", () => {
-    const el = fake();
-    withDoc(() => true, () => assert.equal(insertNewline(fake({ disabled: true }) as unknown as HTMLTextAreaElement), false));
-    assert.equal(el.focused, 0);
-  });
-  test("N2: composing → blur, focus, caret restored, then one newline (order checked)", () => {
+  test("変換中 → blur, focus, caret を戻して true（確定した）", () => {
     const log: string[] = [];
     let comp = true;
-    const el = fake({ selectionStart: 3, selectionEnd: 3,
-      blur() { log.push("blur"); comp = false; },
-      focus() { log.push("focus"); },
-      setSelectionRange(a: number, b: number) { log.push(`sel:${a}-${b}`); } });
-    withDoc((c, _s, v) => (log.push(`${c}:${JSON.stringify(v)}`), true), () =>
-      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, () => comp, () => log.push("pending")), true));
-    assert.deepEqual(log, ["blur", "focus", "sel:3-3", "focus", 'insertText:"\\n"']);
+    const el = fake({ blur() { log.push("blur"); comp = false; }, focus() { log.push("focus"); }, setSelectionRange(a: number, b: number) { log.push(`sel:${a}-${b}`); } });
+    assert.equal(commitComposition(el as unknown as HTMLTextAreaElement, () => comp, () => log.push("pending")), true);
+    assert.deepEqual(log, ["blur", "focus", "sel:3-3"]);
   });
-  test("N2: still composing after the commit → pending once, no newline inserted", () => {
+  test("確定後もまだ変換中 → pending を 1 回、false", () => {
     const log: string[] = [];
     const el = fake({ blur() { log.push("blur"); }, focus() { log.push("focus"); }, setSelectionRange() {} });
-    withDoc((c) => (log.push(c), true), () =>
-      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, () => true, () => log.push("pending")), false));
+    assert.equal(commitComposition(el as unknown as HTMLTextAreaElement, () => true, () => log.push("pending")), false);
     assert.deepEqual(log, ["blur", "focus", "pending"]);
+  });
+  test("disabled は false", () => {
+    assert.equal(commitComposition(fake({ disabled: true }) as unknown as HTMLTextAreaElement), false);
   });
 });
 
-describe("createNewlineGate (I2-3)", () => {
+describe("createCommitGate", () => {
   function setup() {
     const timers: { fn: () => void; ms: number; id: number }[] = [];
     let n = 0;
-    const inserts: string[] = [];
-    const el = {} as HTMLTextAreaElement;
-    const gate = createNewlineGate({
+    const runs: string[] = [];
+    // el が compositionFlag を見る fake: 変換中は blur しても変換中のまま（IME が確定しない環境）
+    const el = { disabled: false, readOnly: false, selectionStart: 0, selectionEnd: 0, blur() {}, focus() {}, setSelectionRange() {} } as unknown as HTMLTextAreaElement;
+    const gate = createCommitGate({
       el: () => el,
-      insert: (_e, composing, onPending) => {
-        const c = typeof composing === "function" ? composing() : !!composing;
-        if (c) {
-          onPending?.();
-          return false;
-        }
-        inserts.push("nl");
-        return true;
-      },
+      run: () => runs.push("run"),
       setTimer: (fn, ms) => (timers.push({ fn, ms, id: ++n }), n),
       clearTimer: (t) => {
         const i = timers.findIndex((x) => x.id === t);
         if (i >= 0) timers.splice(i, 1);
       },
     });
-    return { gate, timers, inserts };
+    return { gate, timers, runs };
   }
+  test("変換中でなければすぐ 1 回 run", () => {
+    const { gate, runs } = setup();
+    gate.press();
+    assert.deepEqual(runs, ["run"]);
+  });
   test("blur で composing が false になる", () => {
     const { gate } = setup();
     gate.start();
     gate.blur();
     assert.equal(gate.composing, false);
   });
-  test("compositionend が来なくても保留は 300ms で入る（1 回だけ）", () => {
-    const { gate, timers, inserts } = setup();
+  test("compositionend が来なくても保留は 300ms で 1 回だけ run（二重に押しても 1 回）", () => {
+    const { gate, timers, runs } = setup();
     gate.start();
     gate.press();
-    assert.equal(gate.pending, true);
-    assert.equal(timers[0]!.ms, NEWLINE_PENDING_MS);
-    timers[0]!.fn();
-    assert.deepEqual(inserts, ["nl"]);
-    assert.equal(gate.pending, false);
     gate.press();
-    assert.deepEqual(inserts, ["nl", "nl"]);
+    assert.equal(gate.pending, true);
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0]!.ms, COMMIT_PENDING_MS);
+    timers[0]!.fn();
+    assert.deepEqual(runs, ["run"]);
+    assert.equal(gate.pending, false);
   });
-  test("compositionend が先に来れば 1 回だけ入り、300ms の timer は消える", () => {
-    const { gate, timers, inserts } = setup();
+  test("compositionend が先に来れば 1 回だけ run し、300ms の timer は消える", () => {
+    const { gate, timers, runs } = setup();
     gate.start();
     gate.press();
     gate.end();
     assert.equal(timers.length, 1);
     assert.equal(timers[0]!.ms, 0);
     timers[0]!.fn();
-    assert.deepEqual(inserts, ["nl"]);
+    assert.deepEqual(runs, ["run"]);
+  });
+  test("cancel で保留が消える", () => {
+    const { gate, timers, runs } = setup();
+    gate.start();
+    gate.press();
+    gate.cancel();
+    assert.equal(gate.pending, false);
+    assert.equal(timers.length, 0);
+    assert.deepEqual(runs, []);
+  });
+});
+
+describe("入力欄の版の判定 (composerVariantOf)", () => {
+  test("既定: Tauri = desktop、ブラウザ = web（PC 幅でも）", () => {
+    assert.equal(composerVariantOf({ desktopApp: true }), "desktop");
+    assert.equal(composerVariantOf({ desktopApp: false }), "web");
+    assert.equal(composerVariantOf({ desktopApp: false, wide: true, hardwareKeyboard: true }), "web");
+  });
+  test("override（test から指定）が先。不正な値は無視", () => {
+    assert.equal(composerVariantOf({ desktopApp: false, override: "desktop" }), "desktop");
+    assert.equal(composerVariantOf({ desktopApp: true, override: "web" }), "web");
+    assert.equal(composerVariantOf({ desktopApp: true, override: "x" }), "desktop");
+    assert.equal(composerOverrideOf("?composer=desktop"), "desktop");
+    assert.equal(composerOverrideOf(""), null);
+  });
+  test("web 版は Enter・Shift+Enter とも送らない、desktop 版は Enter = 送信", () => {
+    assert.equal(keyActionOf({ key: "Enter", shiftKey: false }, "web"), null);
+    assert.equal(keyActionOf({ key: "Enter", shiftKey: true }, "web"), null);
+    assert.equal(keyActionOf({ key: "Enter", shiftKey: false }, "desktop"), "send");
   });
 });
 

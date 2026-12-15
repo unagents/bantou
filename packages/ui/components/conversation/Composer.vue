@@ -1,14 +1,17 @@
 <script setup lang="ts">
-// 入力欄（設計 6、計画 UI5）。複数行、Enter で送る / Shift+Enter で改行（スマホは送る釦）、`/` の command の補完、添付の釦（中身は UI9・C3）。
+// 入力欄（設計 6、計画 UI5、0.1.105 で作り直し）。複数行、`/` の command の補完、添付（クリップ）。版は composables/composerVariant.ts の 1 か所で決める。
+// desktop 版: Enter で送る / Shift+Enter で改行、送信ボタン無し、クリップは枠の中に浮かせる。
+// web 版: keyboard からは送らない（Enter は改行）、送信は右の釦。フォーカス・中身が無い間は 1 段（左にクリップ、右に送信）、在る間は 2 段以上（文字の下の段に両端）。
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { sessionEventsOf } from "../../composables/conversationEvents";
+import { composerOverrideOf, composerVariantOf, type ComposerVariant } from "../../composables/composerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, escInterrupts, createNewlineGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -84,7 +87,9 @@ function detach(id: string) {
 }
 defineExpose({ attachments, attachPaths, attachFiles, detach });
 
-const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length }));
+/** 変換中は v-model がまだ文を持たない事が在るので、送れる物として数える（確定してから送る）。 */
+const composing = ref(false);
+const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
 
 async function send() {
@@ -107,27 +112,47 @@ async function send() {
   }
 }
 
-/** 改行の釦（スマホ幅だけ）。caret の位置に改行を入れる。送らない。変換中は確定してから入れる（まだ変換中なら compositionend の直後に 1 回だけ）。 */
 const root = ref<HTMLElement | null>(null);
-const PC_QUERY = "(min-width: 1024px)";
-const wide = ref(true);
-let mq: MediaQueryList | null = null;
-const onMq = () => { wide.value = !!mq?.matches; };
-onMounted(() => {
-  mq = window.matchMedia(PC_QUERY);
-  onMq();
-  mq.addEventListener("change", onMq);
+/** 版（1 か所の判定 composerVariantOf。test からは URL の ?composer=desktop|web で指定）。 */
+const variant: ComposerVariant = composerVariantOf({
+  desktopApp: !attachesFileObjects(),
+  override: typeof location === "undefined" ? null : composerOverrideOf(location.search),
 });
-const placeholder = computed(() => (wide.value ? "発言（Enter で送る、Shift+Enter で改行、/ で command）" : "メッセージ"));
+const isWeb = variant === "web";
+const placeholder = isWeb ? "メッセージ（/ で command）" : "発言（Enter で送る、Shift+Enter で改行、/ で command）";
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
 }
-const gate = createNewlineGate({ el: textareaEl });
-const newline = () => gate.press();
-onBeforeUnmount(() => {
-  gate.cancel();
-  mq?.removeEventListener("change", onMq);
+/** 送信の釦: 変換中なら確定してから 1 回だけ送る。送った後もフォーカスを保つ。 */
+const gate = createCommitGate({
+  el: textareaEl,
+  run: (el) => {
+    text.value = el.value;
+    void send().then(() => el.focus({ preventScroll: true }));
+  },
 });
+onBeforeUnmount(() => gate.cancel());
+
+/** web 版の形: フォーカスが在る・文や添付が在る間は 2 段以上。ウィンドウごと外れた時（添付の選択の画面など）はフォーカス有りのままにする。 */
+const focused = ref(false);
+function onCompStart() {
+  composing.value = true;
+  gate.start();
+}
+function onCompEnd() {
+  composing.value = false;
+  gate.end();
+}
+function onBlur() {
+  gate.blur();
+  composing.value = false;
+  if (typeof document === "undefined" || document.hasFocus()) focused.value = false;
+}
+const expanded = computed(() => isWeb && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
+const fieldStyle = computed(() => ({
+  gridTemplateColumns: isWeb ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
+  gridTemplateAreas: !isWeb ? '"clip input"' : expanded.value ? '"input input input" "clip . send"' : '"clip input send"',
+}));
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -151,7 +176,7 @@ function onKeydown(e: KeyboardEvent) {
     pick(list[Math.min(picked.value, list.length - 1)]!);
     return;
   }
-  const action = keyActionOf(e);
+  const action = keyActionOf(e, variant);
   if (action === "send") {
     e.preventDefault();
     void send();
@@ -160,7 +185,7 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-2 lg:pb-4" data-testid="composer">
+  <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-3 lg:pb-4 lg:pt-4" data-testid="composer">
     <ul v-if="candidates.length > 0" class="absolute bottom-full left-4 right-4 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
       <li
         v-for="(c, i) in candidates"
@@ -181,48 +206,59 @@ function onKeydown(e: KeyboardEvent) {
         <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
       </li>
     </ul>
-    <div class="flex items-end gap-2">
-      <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" class="max-lg:min-h-11" aria-label="添付" data-testid="composer-attach" @click="attach" />
+    <div
+      class="grid items-end gap-x-1 rounded-2xl border border-slate-700 bg-slate-900 p-1 focus-within:border-slate-500"
+      :class="isWeb && expanded ? 'gap-y-0' : ''"
+      :style="fieldStyle"
+      :data-variant="variant"
+      :data-expanded="expanded ? '' : undefined"
+      data-testid="composer-field"
+    >
       <UTextarea
         v-model="text"
-        class="min-w-0 flex-1"
+        class="min-w-0 [grid-area:input]"
+        variant="none"
         :rows="1"
         autoresize
         :maxrows="10"
         :disabled="locked"
-        :ui="{ base: 'max-sm:text-base max-lg:min-h-11 max-lg:py-2.5 placeholder:text-(--color-cork-muted)' }"
+        :ui="{ base: ['resize-none px-3 py-3 text-base placeholder:text-(--color-cork-muted)', expanded ? 'min-h-[4.5rem]' : ''] }"
         :placeholder="placeholder"
+        :enterkeyhint="isWeb ? 'enter' : undefined"
         data-testid="composer-input"
         @keydown="onKeydown"
         @paste="onPaste"
-        @compositionstart="gate.start()"
-        @compositionend="gate.end()"
-        @blur="gate.blur()"
+        @focus="focused = true"
+        @compositionstart="onCompStart"
+        @compositionend="onCompEnd"
+        @blur="onBlur"
       />
-      <!-- スマホ幅（lg 未満 = PC_WIDTH_QUERY の外）だけ。pointerdown / mousedown で focus を奪わない（keyboard を閉じない） -->
-      <UButton
-        icon="i-lucide-corner-down-left"
-        size="sm"
-        color="neutral"
-        variant="soft"
-        class="min-h-11 min-w-11 justify-center lg:hidden"
-        :disabled="!!locked"
-        aria-label="改行"
-        data-testid="composer-newline"
+      <!-- fab。pointerdown / mousedown で focus を奪わない（keyboard を閉じない・押す前に形が変わらない） -->
+      <button
+        type="button"
+        class="grid size-11 place-items-center self-end rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:clip] hover:bg-slate-700 disabled:text-slate-600"
+        aria-label="画像を添付"
+        data-testid="composer-attach"
         @pointerdown.prevent
         @mousedown.prevent
-        @click="newline"
-      />
-      <UButton
-        icon="i-lucide-send"
-        size="sm"
-        class="min-[360px]:max-lg:ml-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
+        @click="attach"
+      >
+        <UIcon name="i-lucide-paperclip" class="size-5" />
+      </button>
+      <button
+        v-if="isWeb"
+        type="button"
+        class="grid size-11 place-items-center self-end rounded-full shadow-md [grid-area:send]"
+        :class="block ? 'bg-slate-800 text-slate-600' : 'bg-sky-500 text-white hover:bg-sky-400'"
         :disabled="!!block"
-        :loading="sending"
-        aria-label="送る"
+        aria-label="送信"
         data-testid="composer-send"
-        @click="send"
-      />
+        @pointerdown.prevent
+        @mousedown.prevent
+        @click="gate.press()"
+      >
+        <UIcon :name="sending ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending ? 'animate-spin' : ''" />
+      </button>
     </div>
   </div>
 </template>
