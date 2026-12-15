@@ -12,7 +12,7 @@
  *   assistant_block（text・親無し）           → その turn の最後の text を控える
  *   turn_end                                  → turn-ended（lastMessage = 控えた最後の text）
  *   ask / ask_resolved                        → awaiting-user / awaiting-cleared
- *   task                                      → background（subagent でない作業の数。started +1 / notification −1）
+ *   task                                      → background（subagents = Task・Agent の tool_use に結び付く task、tasks = それ以外。id の対で数え、started +1 / notification −1。起こし直しで 0）
  *   context                                   → usage（B10。claude は get_context_usage の答え、codex は thread/tokenUsage/updated）
  * 会話の本文は log に出さない。
  */
@@ -49,6 +49,9 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
   let turnOpen = false;
   const openAsks = new Set<string>();
   const tasks = new Set<string>();
+  const subagents = new Set<string>();
+  /** tool_use id → 道具の名前（task を subagent と background に分ける為。上限つき） */
+  const toolNames = new Map<string, string>();
   const emit = (ev: AgentEvent) => o.publish([ev]);
 
   return {
@@ -73,7 +76,12 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
       lastText = null;
       turnOpen = false;
       openAsks.clear();
-      tasks.clear();
+      toolNames.clear();
+      if (tasks.size > 0 || subagents.size > 0) {
+        tasks.clear();
+        subagents.clear();
+        emit({ type: "background", at: now(), subagents: 0, tasks: 0 });
+      }
     },
     onEvent(ev) {
       const at = ev.at;
@@ -102,11 +110,23 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
           if (!openAsks.delete(ev.askId)) return;
           emit({ type: "awaiting-cleared", at });
           return;
+        case "tool_call":
+          if (!ev.parentToolUseId) {
+            toolNames.set(ev.toolUseId, ev.name);
+            if (toolNames.size > 500) toolNames.delete(toolNames.keys().next().value as string);
+          }
+          return;
         case "task": {
-          const before = tasks.size;
-          if (ev.phase === "started") tasks.add(ev.taskId);
-          else if (ev.phase === "notification") tasks.delete(ev.taskId);
-          if (tasks.size !== before) emit({ type: "background", at, subagents: null, tasks: tasks.size });
+          if (ev.taskId === "") return;
+          const before = tasks.size + subagents.size * 1000;
+          if (ev.phase === "started") {
+            const name = ev.toolUseId ? toolNames.get(ev.toolUseId) : undefined;
+            (name === "Task" || name === "Agent" ? subagents : tasks).add(ev.taskId);
+          } else if (ev.phase === "notification") {
+            tasks.delete(ev.taskId);
+            subagents.delete(ev.taskId);
+          }
+          if (tasks.size + subagents.size * 1000 !== before) emit({ type: "background", at, subagents: subagents.size, tasks: tasks.size });
           return;
         }
         case "context":
