@@ -26,6 +26,7 @@ import { replyPrompt } from "./prompts";
 import { createPendingPersister, takePending, type PendingJob } from "./pending";
 import { clearRunning, createRunningBook, killWorkerGroup, orphanGroupAlive, processAlive, readRunning, type KillResult } from "./running";
 import { createNoticeBox } from "./notices";
+import { createOutbox } from "./outbox";
 import { createWorkQueue, LOAD_FACTOR, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
@@ -279,6 +280,10 @@ export interface DaemonDeps {
   killLeftover?: (pid: number, started: string | undefined, workerId: string) => Promise<KillResult>;
   /** 起動の時に cap へ送れなかった知らせの送り直しの間隔（ms。テストで差し替える）。 */
   noticeRetryMs?: number;
+  /** 送信箱の周回・送り直しの間隔（テストで縮める）。 */
+  outboxTickMs?: number;
+  /** 古い broker の宛先確認までの待ち（テストで縮める）。 */
+  outboxVerifyMs?: number;
 }
 
 /** 待ちに入ってから、起動の時に起こさない長さ（ms）。 */
@@ -362,6 +367,23 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     log,
   });
 
+  // server → cap の送信箱（結果・質問・失敗の知らせは file に書いてから送る）。client は接続の後に使う
+  const outbox = await createOutbox({
+    workspace: config.workspace,
+    send: async (to, text) => {
+      if (closing) throw new Error("停止中");
+      const r = (await client.send(to, text, "pull")) as { to_id?: string };
+      return { to_id: r?.to_id };
+    },
+    brokerVersion: async () => {
+      const reg = client.registry as unknown as { broker?: { health?: () => Promise<{ version?: string } | null> } };
+      return (await reg.broker?.health?.())?.version;
+    },
+    peerAlive: async (id) => (await client.listPeers("all")).some((p) => (p as { id?: string }).id === id),
+    log,
+    ...(deps.outboxTickMs !== undefined ? { tickMs: deps.outboxTickMs, retryMinMs: deps.outboxTickMs, retryMaxMs: deps.outboxTickMs * 4 } : {}),
+    ...(deps.outboxVerifyMs !== undefined ? { verifyMs: deps.outboxVerifyMs } : {}),
+  });
   const workerDeps: WorkerDeps = {
     config,
     centers: {
@@ -372,6 +394,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     },
     runner: deps.runner ?? cliRunner,
     running,
+    outbox,
     mcpUrl: () => mcpUrl,
     // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は pull（本文は受け手が check_messages で読む。push は本文の長さに上限があるので使わない）
     sendToCap: async (to, body) => {
@@ -384,7 +407,11 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const dispatcher = createDispatcher({
     workspace: config.workspace,
     serverVersion,
-    queue,
+    queue: { submit: (j) => queue.submit(j), stop: (parentId) => {
+      // stop: その cap 宛ての、答え待ちの質問は届けない（stop された worker の結果は届ける）
+      void outbox.cancelQuestionsTo(parentId).catch(() => {});
+      return queue.stop(parentId);
+    } },
     makeJob,
     maxParallel: { state: maxParallelState, set: setMaxParallel },
     centers: {
@@ -412,7 +439,11 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // 前の実行が残した物の片付けは、messenger の接続の前に済ませる（接続の後に来た launch の記録を消さない）
   const notices = await createNoticeBox({
     workspace: config.workspace,
-    send: (to, body) => workerDeps.sendToCap(to, body),
+    // 失敗の知らせも送信箱を通す（固定の id。送れなければ送信箱が送り直す）
+    send: async (to, body, n) => {
+      const id = `n-${n.key.replace(/[^A-Za-z0-9_-]/g, "_")}-${Date.parse(n.created_at)}`;
+      await outbox.enqueue({ id, to, worker_id: n.worker_id, body: { ...body, "report-id": id, "worker-id": n.worker_id } });
+    },
     log,
     ...(deps.noticeRetryMs !== undefined ? { retryMs: deps.noticeRetryMs } : {}),
   });
@@ -431,6 +462,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     if (j.kind === "reply" && leftoverIds.has(j.input.workerId) && !skippedReplies.has(j.input.workerId)) skippedReplies.set(j.input.workerId, firstLine(j.input.prompt));
   }
   for (const r of leftover) {
+    // 結果が送信箱に在る worker は、想定外に終わったのではない（結果は送信箱が送る）
+    const hasReport = outbox.has(r.worker_id, r.started_at);
     // 前の実行の worker がまだ居れば止める（結果を返す job が無いので、生かしておかない）。起動時刻が一致した時だけ kill する
     let maybeLeft = false;
     let maybeOrphan = false;
@@ -460,6 +493,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
         maybeLeft = true;
         log(`前の実行の worker の process の起動時刻を確かめられないので止めない（残っているかもしれない）: worker_id=${r.worker_id} pid=${r.pid}`);
       }
+    }
+    if (hasReport) {
+      log(`前の実行の worker の結果は送信箱に在るので、想定外の終わりの知らせは出さない（残った process の後始末は済ませた）: worker_id=${r.worker_id}`);
+      continue;
     }
     const why = r.stop_reason !== undefined ? `server が停止・更新され、worker が止まった（${r.stop_reason}）` : "server が想定外に終わり、worker が止まった";
     log(`${why}ので失敗にした: parent_id=${r.parent_id} worker_id=${r.worker_id} sender=${r.sender ?? "(不明)"} started_at=${r.started_at}`);
@@ -545,6 +582,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   // 前の実行の記録・待ちを、接続の前に読み終えて file を片付けた物を続ける（知らせは送れてから消す。送れなかった物は file に残して送り直す）
   await notices.sendAll();
   notices.start();
+  outbox.start();
+  void outbox.flush().catch(() => {});
   for (const j of restore) {
     log(`列から戻した ${j.kind}: parent_id=${j.input.parentId} worker_id=${j.input.workerId}`);
     const job = makeJob(j.input, j.kind, () => {});
@@ -576,6 +615,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     try {
       setBashWorkspace(undefined);
       notices.close();
+      outbox.close();
       // 先頭で止める: drain 中に停止が来たら「入れ替える」に進ませない（queue を先に閉じるので、drain が抜ける時の resume で worker が起きない）
       queue.close();
       updater?.close();

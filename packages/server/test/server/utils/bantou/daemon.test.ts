@@ -654,7 +654,7 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     assert.ok(ask.meta === null || ask.meta === undefined, "cap への message に meta.protocol は付けない");
     assert.equal(ask.mode, "pull", "cap への message は pull（push は本文の長さに上限がある）");
     const askBody = JSON.parse(ask.text) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(askBody).sort(), ["content", "session-id", "status"]);
+    assert.deepEqual(Object.keys(askBody).sort(), ["content", "report-id", "session-id", "status", "worker-id"]);
     assert.equal(askBody.status, "ask");
     assert.equal(askBody.content, "どちら？");
     const sessionId = askBody["session-id"] as string;
@@ -665,7 +665,9 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     // 2. answer → 同じ session で --resume、cap に report（success、session-id 無し）
     await send({ ...base, callType: "reply", order: "answer", "session-id": sessionId, content: "A案で" });
     const done = await waitFor(() => capGot[1], "report");
-    assert.deepEqual(JSON.parse(done.text), { status: "success", content: "done: A案で" });
+    const doneBody = JSON.parse(done.text) as Record<string, unknown>;
+    assert.deepEqual({ status: doneBody.status, content: doneBody.content }, { status: "success", content: "done: A案で" });
+    assert.match(String(doneBody["report-id"]), /^r-/);
     assert.equal(done.mode, "pull", "cap への report は pull");
     const calls = (await readFile(fakeLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { argv: string[]; prompt: string; sessionId: string; cwd: string; tmpdir: string });
     assert.equal(calls.length, 2);
@@ -1292,14 +1294,15 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
         return { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
       },
     } as unknown as DaemonDeps["runner"];
-    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, noticeRetryMs: 50 });
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
     stopD = () => d.stop();
     await exited;
     assert.ok(logs.some((l) => l.includes("前の実行の worker の process がまだ居るので止める: parent_id=cap-1 worker_id=w-live")));
     const now = await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: Array<{ worker_id: string }> }).workers.map((w) => w.worker_id), () => [] as string[]);
     assert.ok(!now.includes("w-live") && !now.includes("w-dead"), "前の記録は片付ける");
-    const kept = JSON.parse(await readFile(join(ws, "failed-notices.json"), "utf8")) as { notices: Array<{ worker_id: string }> };
-    assert.deepEqual(kept.notices.map((n) => n.worker_id).sort(), ["w-dead", "w-live", "w-nostart", "w-old"], "送れなかった知らせは file に残る");
+    const keptFiles = await readdir(join(ws, "outbox"));
+    const kept = await Promise.all(keptFiles.filter((f) => f.endsWith(".json")).map(async (f) => JSON.parse(await readFile(join(ws, "outbox", f), "utf8")) as { worker_id: string }));
+    assert.deepEqual(kept.map((n) => n.worker_id).filter((w) => w !== "w-new").sort(), ["w-dead", "w-live", "w-nostart", "w-old"], "送れなかった知らせは送信箱の file に残る");
     fail = false;
     for (let i = 0; i < 200 && sent.filter((x) => x.to !== "cap-4").length < 4; i++) await sleep(25);
     for (let i = 0; i < 200 && prompts.length === 0; i++) await sleep(25);
@@ -1318,11 +1321,7 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
     assert.equal(noStart.exitCode, null, "記録に起動時刻が無い process は kill しない");
     assert.equal(noStart.signalCode, null);
     assert.equal(sent.filter((x) => x.to !== "cap-4").length, 4, "知らせは 1 件ずつ（cap-4 は起きた NEW の報告）");
-    for (let i = 0; i < 100; i++) {
-      if (!(await access(join(ws, "failed-notices.json")).then(() => true, () => false))) break;
-      await sleep(25);
-    }
-    await assert.rejects(stat(join(ws, "failed-notices.json")), "送れたら file から消える");
+    await assert.rejects(stat(join(ws, "failed-notices.json")), "知らせは送信箱へ移るので failed-notices.json は残らない");
   } finally {
     await stopD();
     console.log = origLog;
@@ -1465,6 +1464,96 @@ test("daemon 起動: 前の記録の片付けは接続の前に済む（接続�
     assert.deepEqual(recs.map((r) => r.stop_reason), ["SIGTERM"], "止めた訳を残る記録に書く");
   } finally {
     await finish();
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// -- 送信箱（cap が居ない間の report を失わない） ----------------------------------------
+
+/** cap が居ない（send が `Peer "cap-x" not found`）間を作れる偽の client。 */
+function outboxClient(state: { down: boolean; sent: Array<{ to: string; text: string }>; attempts: number; handlers: Array<(m: InboundMessage) => void> }): NonNullable<DaemonDeps["createClient"]> {
+  return (() => ({
+    peer: { id: "fake-id" },
+    registry: { broker: { health: async () => ({ version: "0.14.2" }) } },
+    onMessage: (h: (m: InboundMessage) => void) => void state.handlers.push(h),
+    connect: async () => {},
+    setProtocol: async () => ({ name: "bantou", version: MESSENGER_PROTOCOL.version, hash: "h" }),
+    unsetProtocol: async () => {},
+    listPeers: async () => [],
+    send: async (to: string, text: string) => {
+      state.attempts++;
+      if (state.down) throw new Error(`Peer "${to}" not found`);
+      state.sent.push({ to, text });
+      return {};
+    },
+    close: async () => {},
+  })) as unknown as NonNullable<DaemonDeps["createClient"]>;
+}
+
+const okRunner = { run: async () => ({ ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+
+test("daemon 送信箱 (a): cap が居ない間に終わった結果は、running の記録が消える前に file になり、名前が戻った後に report-id 付きで 1 通届き、file が消える", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-outbox-a-"));
+  const origLog = console.log;
+  console.log = () => {};
+  const state = { down: true, sent: [] as Array<{ to: string; text: string }>, attempts: 0, handlers: [] as Array<(m: InboundMessage) => void> };
+  let stopD = async (): Promise<void> => {};
+  try {
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const ws = join(dir, "ws");
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: okRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
+    stopD = () => d.stop();
+    state.handlers[0]!(msg(launchBody) as never);
+    for (let i = 0; i < 200 && state.attempts < 2; i++) await sleep(25);
+    assert.ok(state.attempts >= 2, "送ろうとして失敗している");
+    const files = (await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json"));
+    assert.equal(files.length, 1, "結果は送信箱の file になっている");
+    const running = await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: unknown[] }).workers, () => []);
+    assert.equal(running.length, 0, "running の記録は消えている（結果は file が持つ）");
+    assert.equal(state.sent.length, 0);
+    state.down = false;
+    for (let i = 0; i < 200 && state.sent.length < 1; i++) await sleep(25);
+    await sleep(300);
+    assert.equal(state.sent.length, 1, "1 通だけ届く");
+    const body = JSON.parse(state.sent[0]!.text) as Record<string, string>;
+    assert.equal(state.sent[0]!.to, "cap-1");
+    assert.equal(body.status, "success");
+    assert.match(body["report-id"]!, /^r-w-/);
+    assert.equal((await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json")).length, 0, "届いたら file が消える");
+  } finally {
+    await stopD();
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("daemon 送信箱 (b): 送れないまま daemon を起こし直しても、結果は届き、「想定外に終わった」は出ない", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-outbox-b-"));
+  const origLog = console.log;
+  console.log = () => {};
+  const state = { down: true, sent: [] as Array<{ to: string; text: string }>, attempts: 0, handlers: [] as Array<(m: InboundMessage) => void> };
+  let stopD = async (): Promise<void> => {};
+  try {
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const ws = join(dir, "ws");
+    const deps = { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: okRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 };
+    const d1 = await startDaemon(configPath, deps);
+    state.handlers[0]!(msg(launchBody) as never);
+    for (let i = 0; i < 200 && state.attempts < 1; i++) await sleep(25);
+    await d1.stop();
+    assert.equal((await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json")).length, 1, "止めても送信箱の file は残る");
+    state.down = false;
+    const d2 = await startDaemon(configPath, deps);
+    stopD = () => d2.stop();
+    for (let i = 0; i < 200 && state.sent.length < 1; i++) await sleep(25);
+    await sleep(300);
+    assert.equal(state.sent.length, 1);
+    assert.equal((JSON.parse(state.sent[0]!.text) as { status: string }).status, "success");
+    assert.ok(!state.sent.some((s) => s.text.includes("想定外に終わり")), "想定外の終わりの知らせは出ない");
+    assert.equal((await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json")).length, 0);
+  } finally {
+    await stopD();
     console.log = origLog;
     await rm(dir, { recursive: true, force: true });
   }
