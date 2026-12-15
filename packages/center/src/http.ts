@@ -1,5 +1,6 @@
 import { CONVERSATION_VIEW_NOTICE } from "./conversation-compat.js";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { attachConnGuard, type ConnGuardOptions } from "./conn-guard.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -196,6 +197,8 @@ export async function startHttpServer(opts: {
   keyRange?: (remote: string | undefined) => boolean;
   /** SSE の keep-alive 間隔（テスト用）。 */
   keepAliveMs?: number;
+  /** 外向けの接続の守り（conn-guard.ts）。既定の値で常に有効。 */
+  connGuard?: ConnGuardOptions;
   port: number;
   bind: string;
   /** Bearer token（MIN_TOKEN_LEN 文字以上）。合わない・無いリクエストは 401。 */
@@ -727,6 +730,7 @@ export async function startHttpServer(opts: {
   allowed = allowedHostsFor(opts.bind, port);
   log(`MCP http 待受: http://${opts.bind.includes(":") ? `[${opts.bind}]` : opts.bind}:${port}${MCP_PATH} (Bearer 認証${allowed ? "" : "、Host 検査なし"})`);
 
+  const guard = attachConnGuard(http, opts.connGuard ?? {}, log);
   const workerWs = opts.workerTracker ? attachWorkerWs(http, { token, tracker: opts.workerTracker, log }) : undefined;
 
   const sweep = setInterval(() => {
@@ -745,6 +749,7 @@ export async function startHttpServer(opts: {
       clearInterval(sweep);
       unsubscribeTokens?.();
       workerWs?.close();
+      guard.close();
       // 接続を切ってから close する。bun の node:http は close() で中の server を手放し、その後の closeAllConnections() は何もしない
       // （開いたままの SSE が残り、close の callback が client の切断まで来ない）。2 つの呼び出しの間に await は無いので、新しい接続は入らない。
       // bun では close の callback に ERR_SERVER_NOT_RUNNING が来る（もう止まっている）ので、error は見ない
