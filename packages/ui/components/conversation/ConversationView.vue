@@ -29,7 +29,17 @@ const follow = new ScrollFollow(virtual, (key) => seqOfKey.get(key));
 const rows = shallowRef<ConversationRow[]>([]);
 const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom: 0, total: 0 });
 const unseen = ref(0);
+/** 窓の高さから、一番下の余白（最後の発言と窓の下の端の間）を引いた物。付いて行く・下寄せの計算はこの高さで行う。 */
 const viewport = ref(0);
+/** 一番下の余白: PC 幅（lg 1024px 以上）24px、スマホ幅 16px */
+const endPad = ref(16);
+function endPadNow(): number {
+  return typeof window !== "undefined" && window.innerWidth >= 1024 ? 24 : 16;
+}
+function viewportOf(el: HTMLElement): number {
+  endPad.value = endPadNow();
+  return Math.max(0, el.clientHeight - endPad.value);
+}
 const older = new OlderLoader();
 const expandVersion = ref(0);
 
@@ -201,9 +211,9 @@ let ro: ResizeObserver | null = null;
 onMounted(() => {
   const el = scroller.value;
   if (el) {
-    viewport.value = el.clientHeight;
+    viewport.value = viewportOf(el);
     ro = new ResizeObserver(() => {
-      viewport.value = el.clientHeight;
+      viewport.value = viewportOf(el);
       void relayout(() => {});
     });
     ro.observe(el);
@@ -234,7 +244,7 @@ onBeforeUnmount(() => {
       @pointerdown.passive="noteInput"
       @keydown="onKey"
     >
-      <div :style="{ paddingTop: `${bottomAlign + range.padTop}px`, paddingBottom: `${range.padBottom}px` }">
+      <div :style="{ paddingTop: `${bottomAlign + range.padTop}px`, paddingBottom: `${range.padBottom + endPad}px` }">
         <div
           v-for="row in visible"
           :key="row.key"

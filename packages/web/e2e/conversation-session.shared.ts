@@ -96,6 +96,43 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 
+  // L3: room between the conversation and the composer's input, and below the last message.
+  test("spacing: the conversation, its last message and the composer's input do not crowd each other", async ({ page, stack }) => {
+    putConversationSession(stack);
+    for (let i = 0; i < 30; i++) stack.conversations[CONV]!.push({ kind: "assistant_block", seq: 3 + i, at: Date.now(), data: { messageId: `s${i}`, index: 0, block: "text", text: `行 ${i}` } });
+    await open(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    const wide = page.viewportSize()!.width >= 1024;
+    const last = conv.getByTestId("message-assistant").filter({ hasText: "行 29" });
+    await expect(last).toBeVisible();
+    const scroller = conv.getByTestId("conversation-scroller");
+    const input = conv.getByTestId("composer-input");
+    const gaps = async () => {
+      const s = (await scroller.boundingBox())!;
+      const i = (await input.boundingBox())!;
+      const l = (await last.boundingBox())!;
+      const c = (await conv.getByTestId("composer").boundingBox())!;
+      return { inputGap: i.y - (s.y + s.height), lastGap: s.y + s.height - (l.y + l.height), left: i.x - s.x, bottom: c.y + c.height - (i.y + i.height) };
+    };
+    const g = await gaps();
+    expect(g.inputGap).toBeGreaterThanOrEqual(wide ? 16 : 12);
+    // the last message's own row padding (6px) counts in the gap: 24 / 16 px of end padding + the row's
+    expect(g.lastGap).toBeGreaterThanOrEqual(wide ? 24 : 16);
+    expect(g.left).toBeGreaterThanOrEqual(16);
+    expect(g.bottom).toBeGreaterThanOrEqual(12);
+    if (process.env.L3_SHOTS) await page.screenshot({ path: `${process.env.L3_SHOTS}/spacing-${process.env.L3_PHASE ?? "after"}-${page.viewportSize()!.width}.png` });
+
+    // the composer grows to 5 lines: the last message stays above it and at the bottom
+    await input.fill(["1", "2", "3", "4", "5"].join("\n"));
+    await expect.poll(async () => {
+      const s = (await scroller.boundingBox())!;
+      const l = (await last.boundingBox())!;
+      return l.y + l.height <= s.y + s.height - (wide ? 24 : 16) + 1 && l.y >= s.y;
+    }).toBe(true);
+    expect((await gaps()).inputGap).toBeGreaterThanOrEqual(wide ? 16 : 12);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+  });
+
   // L1: the conversation area is black whatever the app's colour scheme; consecutive tool calls fold into one line.
   for (const scheme of ["dark", "light"] as const) {
     test(`tool calls fold into one line and the area is black (${scheme} setting)`, async ({ page, stack }) => {

@@ -139,8 +139,8 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="relative border-t border-(--color-cork-border) px-3 py-2" data-testid="composer">
-    <ul v-if="candidates.length > 0" class="absolute bottom-full left-3 right-3 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
+  <div class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-2 lg:pb-4" data-testid="composer">
+    <ul v-if="candidates.length > 0" class="absolute bottom-full left-4 right-4 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
       <li
         v-for="(c, i) in candidates"
         :key="c.name"
