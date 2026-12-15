@@ -179,14 +179,14 @@ function renamed(from: string, to: string) {
       <div
         v-else-if="conversation"
         :key="name"
-        class="flex h-full min-h-0 min-w-0 flex-col"
+        class="chat-surface dark flex h-full min-h-0 min-w-0 flex-col"
         data-testid="conversation-session"
         ref="conversationFrame"
         @dragover="conversationDrop.onDragOver"
         @drop="conversationDrop.onDrop"
       >
         <StatusBar :session="name" :info="row ?? null" />
-        <ConversationView class="min-h-0 flex-1" :session="name" />
+        <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="name" />
         <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" />
       </div>
       <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">

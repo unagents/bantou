@@ -18,7 +18,7 @@ const reason = ref("");
     <div v-if="gate" class="font-medium [overflow-wrap:anywhere]" data-testid="ask-gate">{{ gate.title }}</div>
     <template v-else>
       <div class="font-mono font-medium" data-testid="ask-tool">{{ ask.toolName }}</div>
-      <div class="truncate font-mono text-xs" data-testid="ask-input">{{ summary }}</div>
+      <div class="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs" data-testid="ask-input">{{ summary }}</div>
       <div v-if="ask.description" class="text-xs text-(--color-cork-muted) [overflow-wrap:anywhere]" data-testid="ask-description">{{ ask.description }}</div>
     </template>
     <div v-if="!done" class="mt-2 flex flex-wrap items-center gap-2">

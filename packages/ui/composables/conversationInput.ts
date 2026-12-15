@@ -36,6 +36,8 @@ export function statusOf(session: SessionFields, events: readonly ConversationEv
   const resolved = new Set<string>();
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
+    // 後ろから見て、必要な物（最後の turn の状態・model・permission mode・context）が揃ったら止める。
+    if (turnEnded && model !== null && permissionMode !== null && context !== null) break;
     if (e.kind === "turn_end") turnEnded = true;
     else if (e.kind === "ask_resolved") resolved.add(e.askId);
     else if (e.kind === "ask" && !turnEnded && !resolved.has(e.askId)) openAsk = true;
@@ -57,9 +59,9 @@ export function contextLabelOf(c: StatusView["context"]): string | null {
   return c.percentage === null ? `context ${k}` : `context ${Math.round(c.percentage)}%（${k}）`;
 }
 
-/** 割り込みの釦は作業中だけ出す。 */
-export function canInterrupt(work: WorkState | null): boolean {
-  return work === "working";
+/** 割り込みの釦は、作業中か、待機中でも動いているサブエージェントが 1 以上の時に出す（裏の Bash だけの時は割り込みで止まらないので出さない）。 */
+export function canInterrupt(work: WorkState | null, subagents = 0): boolean {
+  return work === "working" || (work === "idle" && subagents > 0);
 }
 
 /** 送れない理由（null = 送れる）。 */
@@ -88,9 +90,9 @@ export function keyActionOf(e: { key: string; shiftKey: boolean; isComposing?: b
 }
 
 /** Esc で割り込むか: 作業中で、長押し（repeat）でなく、IME の変換中でなく、command の候補を出していない時だけ。 */
-export function escInterrupts(e: { key: string; isComposing?: boolean; keyCode?: number; repeat?: boolean }, work: WorkState | null | undefined, candidatesShown: boolean): boolean {
+export function escInterrupts(e: { key: string; isComposing?: boolean; keyCode?: number; repeat?: boolean }, work: WorkState | null | undefined, candidatesShown: boolean, subagents = 0): boolean {
   if (e.key !== "Escape" || e.isComposing || e.keyCode === 229 || e.repeat || candidatesShown) return false;
-  return canInterrupt(work ?? null);
+  return canInterrupt(work ?? null, subagents);
 }
 
 /**
@@ -140,4 +142,118 @@ export function queuedCountOf(events: readonly ConversationEvent[]): number {
 /** The session's claude needs a re-login (the StatusBar's 「要再ログイン」 shows for these auth states). */
 export function loginNeededOf(auth: string | null | undefined): boolean {
   return auth === "login_required" || auth === "keychain_locked";
+}
+
+/**
+ * 改行の釦: textarea の caret の位置に改行を 1 つ入れる（選んだ文字は置き換える）。送らない。
+ * execCommand("insertText") は browser の undo の履歴に載り（元に戻せる）、input event も出る（v-model が追従する）。
+ * 使えない（false を返す / 例外）時は setRangeText で入れ、input event を自分で出す（この時は undo に載らない）。
+ * 変換中（composing）は、確定（blur → focus）してから入れる。まだ変換中なら onPending を呼んで false（保留）。入れたら true。
+ */
+export function insertNewline(el: HTMLTextAreaElement, composing: boolean | (() => boolean) = false, onPending?: () => void): boolean {
+  const isComposing = () => (typeof composing === "function" ? composing() : composing);
+  if (el.disabled || el.readOnly) return false;
+  if (isComposing()) {
+    // N2: 変換中は、同じ event の中で同期に blur → focus して変換中の文字を今の見た目のまま確定し（keyboard を閉じない）、caret を戻す。
+    const a = el.selectionStart;
+    const b = el.selectionEnd;
+    el.blur();
+    el.focus({ preventScroll: true });
+    try {
+      el.setSelectionRange(a, b);
+    } catch {
+      // 選択を戻せない時は、確定後の caret のまま
+    }
+    if (typeof composing !== "function" || isComposing()) {
+      // まだ変換中: compositionend の直後に 1 回だけ入れる（保留）
+      onPending?.();
+      return false;
+    }
+  }
+  el.focus({ preventScroll: true });
+  let done = false;
+  try {
+    done = document.execCommand("insertText", false, "\n");
+  } catch {
+    done = false;
+  }
+  if (!done) {
+    el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  return true;
+}
+
+/** 変換中に押した改行の保留を取り消して入れるまでの時間（ms）。compositionend が来ない環境でも、釦が効かなくならない。 */
+export const NEWLINE_PENDING_MS = 300;
+
+/**
+ * 改行の釦の状態（composing と保留）。Vue を import しない。
+ * - blur でも composing を false にする（変換中に blur → focus しても compositionend が来ない環境の対策）。
+ * - 保留は NEWLINE_PENDING_MS で取り消し、その時に 1 回だけ入れる（文字を失わない。compositionend が先に来れば、そちらで 1 回だけ入れて timer は消す = 二重に入らない）。
+ *   取り消すだけだと押したのに改行が消える（文字を失う）ので、入れる方を選んだ。
+ */
+export function createNewlineGate(o: {
+  el: () => HTMLTextAreaElement | null;
+  insert?: typeof insertNewline;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+}) {
+  const insert = o.insert ?? insertNewline;
+  const setT = o.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearT = o.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  let composing = false;
+  let pending = false;
+  let timer: unknown = null;
+  const clear = () => {
+    pending = false;
+    if (timer != null) clearT(timer);
+    timer = null;
+  };
+  const flush = () => {
+    clear();
+    const el = o.el();
+    if (el && !composing) insert(el);
+  };
+  return {
+    get composing() {
+      return composing;
+    },
+    get pending() {
+      return pending;
+    },
+    start() {
+      composing = true;
+    },
+    end() {
+      composing = false;
+      if (!pending) return;
+      clear();
+      timer = setT(() => {
+        timer = null;
+        const el = o.el();
+        if (el && !composing) insert(el);
+      }, 0);
+    },
+    blur() {
+      composing = false;
+    },
+    press() {
+      const el = o.el();
+      if (!el || pending) return; // 保留中は二重に入れない
+      insert(
+        el,
+        () => composing,
+        () => {
+          pending = true;
+          timer = setT(() => {
+            if (!pending) return;
+            composing = false;
+            flush();
+          }, NEWLINE_PENDING_MS);
+        },
+      );
+    },
+    cancel: clear,
+  };
 }

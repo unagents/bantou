@@ -2,12 +2,12 @@
 // 入力欄（設計 6、計画 UI5）。複数行、Enter で送る / Shift+Enter で改行（スマホは送る釦）、`/` の command の補完、添付の釦（中身は UI9・C3）。
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, escInterrupts, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, commandCandidatesOf, escInterrupts, createNewlineGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -91,6 +91,7 @@ const candidates = computed(() => commandCandidatesOf(text.value, props.commands
 
 async function send() {
   if (block.value) return;
+  gate.cancel();
   sending.value = true;
   notice.value = null;
   try {
@@ -108,6 +109,28 @@ async function send() {
   }
 }
 
+/** 改行の釦（スマホ幅だけ）。caret の位置に改行を入れる。送らない。変換中は確定してから入れる（まだ変換中なら compositionend の直後に 1 回だけ）。 */
+const root = ref<HTMLElement | null>(null);
+const PC_QUERY = "(min-width: 1024px)";
+const wide = ref(true);
+let mq: MediaQueryList | null = null;
+const onMq = () => { wide.value = !!mq?.matches; };
+onMounted(() => {
+  mq = window.matchMedia(PC_QUERY);
+  onMq();
+  mq.addEventListener("change", onMq);
+});
+const placeholder = computed(() => (wide.value ? "発言（Enter で送る、Shift+Enter で改行、/ で command）" : "メッセージ"));
+function textareaEl() {
+  return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
+}
+const gate = createNewlineGate({ el: textareaEl });
+const newline = () => gate.press();
+onBeforeUnmount(() => {
+  gate.cancel();
+  mq?.removeEventListener("change", onMq);
+});
+
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
   picked.value = 0;
@@ -115,7 +138,7 @@ function pick(c: SlashCommand) {
 
 function onKeydown(e: KeyboardEvent) {
   const list = candidates.value;
-  if (escInterrupts(e, work.value, list.length > 0)) {
+  if (escInterrupts(e, work.value, list.length > 0, props.info?.background?.subagents ?? 0)) {
     e.preventDefault();
     void interruptNow();
     return;
@@ -139,8 +162,8 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="relative border-t border-(--color-cork-border) px-3 py-2" data-testid="composer">
-    <ul v-if="candidates.length > 0" class="absolute bottom-full left-3 right-3 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
+  <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-2 lg:pb-4" data-testid="composer">
+    <ul v-if="candidates.length > 0" class="absolute bottom-full left-4 right-4 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
       <li
         v-for="(c, i) in candidates"
         :key="c.name"
@@ -164,18 +187,44 @@ function onKeydown(e: KeyboardEvent) {
       <UButton icon="i-lucide-paperclip" size="sm" color="neutral" variant="ghost" aria-label="添付" data-testid="composer-attach" @click="attach" />
       <UTextarea
         v-model="text"
-        class="flex-1"
+        class="min-w-0 flex-1"
         :rows="1"
         autoresize
         :maxrows="10"
         :disabled="locked"
-        :ui="{ base: 'max-sm:text-base' }"
-        placeholder="発言（Enter で送る、Shift+Enter で改行、/ で command）"
+        :ui="{ base: 'max-sm:text-base placeholder:text-(--color-cork-muted)' }"
+        :placeholder="placeholder"
         data-testid="composer-input"
         @keydown="onKeydown"
         @paste="onPaste"
+        @compositionstart="gate.start()"
+        @compositionend="gate.end()"
+        @blur="gate.blur()"
       />
-      <UButton icon="i-lucide-send" size="sm" :disabled="!!block" :loading="sending" aria-label="送る" data-testid="composer-send" @click="send" />
+      <!-- スマホ幅（lg 未満 = PC_WIDTH_QUERY の外）だけ。pointerdown / mousedown で focus を奪わない（keyboard を閉じない） -->
+      <UButton
+        icon="i-lucide-corner-down-left"
+        size="sm"
+        color="neutral"
+        variant="soft"
+        class="min-h-11 min-w-11 justify-center lg:hidden"
+        :disabled="!!locked"
+        aria-label="改行"
+        data-testid="composer-newline"
+        @pointerdown.prevent
+        @mousedown.prevent
+        @click="newline"
+      />
+      <UButton
+        icon="i-lucide-send"
+        size="sm"
+        class="max-lg:ml-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
+        :disabled="!!block"
+        :loading="sending"
+        aria-label="送る"
+        data-testid="composer-send"
+        @click="send"
+      />
     </div>
   </div>
 </template>

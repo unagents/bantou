@@ -1,3 +1,4 @@
+import { oneLineOf } from "../composables/conversationView";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
@@ -7,6 +8,9 @@ import {
   commandCandidatesOf,
   contextLabelOf,
   escInterrupts,
+  insertNewline,
+  createNewlineGate,
+  NEWLINE_PENDING_MS,
   keyActionOf,
   pastedImagesOf,
   queuedCountOf,
@@ -61,6 +65,28 @@ describe("status bar (UI5)", () => {
     assert.equal(canInterrupt("idle"), false);
     assert.equal(canInterrupt("waiting_ask"), false);
     assert.equal(canInterrupt(null), false);
+  });
+  test("interrupt button while idle only with running subagents (background Bash alone does not count)", () => {
+    assert.equal(canInterrupt("idle", 1), true);
+    assert.equal(canInterrupt("idle", 0), false);
+    assert.equal(canInterrupt("waiting_ask", 2), false);
+    assert.equal(canInterrupt(null, 2), false);
+    assert.equal(escInterrupts({ key: "Escape" }, "idle", false, 1), true);
+    assert.equal(escInterrupts({ key: "Escape" }, "idle", false, 0), false);
+  });
+  test("statusOf stops scanning once everything needed is found, same result as a full scan", () => {
+    const events: ConversationEvent[] = [
+      ev({ kind: "status", state: "running", model: "old", permissionMode: "plan" }),
+      ev({ kind: "turn_end", result: "success" }),
+      ev({ kind: "status", state: "idle", model: "opus", permissionMode: "default" }),
+      ev({ kind: "context", totalTokens: 9, percentage: 1 }),
+      ev({ kind: "turn_end", result: "success" }),
+    ];
+    const sess = { activity: "idle", contextUsage: null } as const;
+    assert.deepEqual(statusOf(sess, events), { work: "idle", model: "opus", permissionMode: "default", context: { totalTokens: 9, percentage: 1 } });
+    // an old open ask before an ended turn is never waiting
+    const old = [ev({ kind: "ask", askId: "z", type: "permission", toolName: "Bash", input: {} }), ...events];
+    assert.equal(statusOf(sess, old).work, "idle");
   });
   test("queued count is the queued user messages after the last turn_end", () => {
     const u = (queued: boolean) => ev({ kind: "user_message", text: "x", from: { kind: "web" }, queued });
@@ -130,5 +156,126 @@ describe("pastedImagesOf", () => {
   test("文字だけ・何も無い: 空", () => {
     assert.deepEqual(pastedImagesOf({ files: [], getData: () => "hello" }), []);
     assert.deepEqual(pastedImagesOf(null), []);
+  });
+});
+
+describe("insertNewline (N1)", () => {
+  const fake = (over: Record<string, unknown> = {}) => {
+    const el = { disabled: false, readOnly: false, value: "abcd", selectionStart: 2, selectionEnd: 2, focused: 0, events: [] as string[],
+      focus() { this.focused++; },
+      setRangeText(t: string, a: number, b: number) { this.value = this.value.slice(0, a) + t + this.value.slice(b); this.selectionStart = this.selectionEnd = a + t.length; },
+      dispatchEvent(e: { type: string }) { this.events.push(e.type); return true; }, ...over };
+    return el;
+  };
+  const withDoc = (exec: (c: string, s: boolean, v: string) => boolean, run: () => void) => {
+    const g = globalThis as unknown as { document?: unknown };
+    const old = g.document;
+    g.document = { execCommand: exec };
+    try { run(); } finally { g.document = old; }
+  };
+  test("uses execCommand insertText first", () => {
+    const calls: string[] = [];
+    const el = fake();
+    withDoc((c, _s, v) => (calls.push(`${c}:${JSON.stringify(v)}`), true), () => assert.equal(insertNewline(el as unknown as HTMLTextAreaElement), true));
+    assert.deepEqual(calls, ['insertText:"\\n"']);
+    assert.equal(el.focused, 1);
+    assert.equal(el.value, "abcd");
+  });
+  test("falls back to setRangeText + input event (selection replaced)", () => {
+    const el = fake({ selectionStart: 1, selectionEnd: 3 });
+    withDoc(() => false, () => insertNewline(el as unknown as HTMLTextAreaElement));
+    assert.equal(el.value, "a\nd");
+    assert.deepEqual(el.events, ["input"]);
+  });
+  test("a throwing execCommand also falls back", () => {
+    const el = fake();
+    withDoc(() => { throw new Error("x"); }, () => insertNewline(el as unknown as HTMLTextAreaElement));
+    assert.equal(el.value, "ab\ncd");
+  });
+  test("does nothing while disabled", () => {
+    const el = fake();
+    withDoc(() => true, () => assert.equal(insertNewline(fake({ disabled: true }) as unknown as HTMLTextAreaElement), false));
+    assert.equal(el.focused, 0);
+  });
+  test("N2: composing → blur, focus, caret restored, then one newline (order checked)", () => {
+    const log: string[] = [];
+    let comp = true;
+    const el = fake({ selectionStart: 3, selectionEnd: 3,
+      blur() { log.push("blur"); comp = false; },
+      focus() { log.push("focus"); },
+      setSelectionRange(a: number, b: number) { log.push(`sel:${a}-${b}`); } });
+    withDoc((c, _s, v) => (log.push(`${c}:${JSON.stringify(v)}`), true), () =>
+      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, () => comp, () => log.push("pending")), true));
+    assert.deepEqual(log, ["blur", "focus", "sel:3-3", "focus", 'insertText:"\\n"']);
+  });
+  test("N2: still composing after the commit → pending once, no newline inserted", () => {
+    const log: string[] = [];
+    const el = fake({ blur() { log.push("blur"); }, focus() { log.push("focus"); }, setSelectionRange() {} });
+    withDoc((c) => (log.push(c), true), () =>
+      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, () => true, () => log.push("pending")), false));
+    assert.deepEqual(log, ["blur", "focus", "pending"]);
+  });
+});
+
+describe("createNewlineGate (I2-3)", () => {
+  function setup() {
+    const timers: { fn: () => void; ms: number; id: number }[] = [];
+    let n = 0;
+    const inserts: string[] = [];
+    const el = {} as HTMLTextAreaElement;
+    const gate = createNewlineGate({
+      el: () => el,
+      insert: (_e, composing, onPending) => {
+        const c = typeof composing === "function" ? composing() : !!composing;
+        if (c) {
+          onPending?.();
+          return false;
+        }
+        inserts.push("nl");
+        return true;
+      },
+      setTimer: (fn, ms) => (timers.push({ fn, ms, id: ++n }), n),
+      clearTimer: (t) => {
+        const i = timers.findIndex((x) => x.id === t);
+        if (i >= 0) timers.splice(i, 1);
+      },
+    });
+    return { gate, timers, inserts };
+  }
+  test("blur で composing が false になる", () => {
+    const { gate } = setup();
+    gate.start();
+    gate.blur();
+    assert.equal(gate.composing, false);
+  });
+  test("compositionend が来なくても保留は 300ms で入る（1 回だけ）", () => {
+    const { gate, timers, inserts } = setup();
+    gate.start();
+    gate.press();
+    assert.equal(gate.pending, true);
+    assert.equal(timers[0]!.ms, NEWLINE_PENDING_MS);
+    timers[0]!.fn();
+    assert.deepEqual(inserts, ["nl"]);
+    assert.equal(gate.pending, false);
+    gate.press();
+    assert.deepEqual(inserts, ["nl", "nl"]);
+  });
+  test("compositionend が先に来れば 1 回だけ入り、300ms の timer は消える", () => {
+    const { gate, timers, inserts } = setup();
+    gate.start();
+    gate.press();
+    gate.end();
+    assert.equal(timers.length, 1);
+    assert.equal(timers[0]!.ms, 0);
+    timers[0]!.fn();
+    assert.deepEqual(inserts, ["nl"]);
+  });
+});
+
+describe("turn_end の文（中断の意味）", () => {
+  test("再起動の中断と利用者の中断を分ける", () => {
+    assert.equal(oneLineOf(ev({ kind: "turn_end", result: "interrupted", reason: "restart" })), "再起動で中断した");
+    assert.equal(oneLineOf(ev({ kind: "turn_end", result: "interrupted" })), "中断した");
+    assert.equal(oneLineOf(ev({ kind: "turn_end", result: "error", reason: "x" })), "エラーで終わった: x");
   });
 });

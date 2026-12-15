@@ -32,7 +32,7 @@ async function interrupt() {
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center gap-2 px-3 py-1 text-xs text-(--color-cork-muted)" data-testid="status-bar">
+  <div class="flex flex-wrap items-center gap-2 px-4 py-1 text-xs text-(--color-cork-muted)" data-testid="status-bar">
     <UBadge v-if="status.work" size="sm" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
       {{ WORK_LABEL[status.work] }}
     </UBadge>
@@ -56,7 +56,7 @@ async function interrupt() {
       />
     </UTooltip>
     <UButton
-      v-if="canInterrupt(status.work)"
+      v-if="canInterrupt(status.work, info?.background?.subagents ?? 0)"
       class="ml-auto"
       size="xs"
       color="error"

@@ -30,7 +30,11 @@ export function putConversationSession(stack: Stack, ask = false) {
 }
 
 /** No horizontal scroll on the page (nothing wider than the window). */
-export const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+export const noSideScroll = (page: Page) =>
+  page.evaluate(() => {
+    const sc = document.querySelector<HTMLElement>('[data-testid="conversation-scroller"]');
+    return document.documentElement.scrollWidth <= window.innerWidth && (!sc || sc.scrollWidth <= sc.clientWidth);
+  });
 
 /** The tests, with `open` showing a session (PC: the URL picks it on the main screen; phone: its own page). */
 export function conversationTests(open: (page: Page, name: string) => Promise<void>) {
@@ -95,6 +99,98 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     await page.getByTestId("terminal-view-settings").click();
     await expect(page.getByRole("dialog")).toBeVisible();
   });
+
+  // L3: room between the conversation and the composer's input, and below the last message.
+  test("spacing: the conversation, its last message and the composer's input do not crowd each other", async ({ page, stack }) => {
+    putConversationSession(stack);
+    for (let i = 0; i < 30; i++) stack.conversations[CONV]!.push({ kind: "assistant_block", seq: 3 + i, at: Date.now(), data: { messageId: `s${i}`, index: 0, block: "text", text: `行 ${i}` } });
+    await open(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    const wide = page.viewportSize()!.width >= 1024;
+    const last = conv.getByTestId("message-assistant").filter({ hasText: "行 29" });
+    await expect(last).toBeVisible();
+    const scroller = conv.getByTestId("conversation-scroller");
+    const input = conv.getByTestId("composer-input");
+    const gaps = async () => {
+      const s = (await scroller.boundingBox())!;
+      const i = (await input.boundingBox())!;
+      const l = (await last.boundingBox())!;
+      const c = (await conv.getByTestId("composer").boundingBox())!;
+      return { inputGap: i.y - (s.y + s.height), lastGap: s.y + s.height - (l.y + l.height), left: i.x - s.x, bottom: c.y + c.height - (i.y + i.height) };
+    };
+    const g = await gaps();
+    expect(g.inputGap).toBeGreaterThanOrEqual(wide ? 16 : 12);
+    // the last message's own row padding (6px) counts in the gap: 24 / 16 px of end padding + the row's
+    expect(g.lastGap).toBeGreaterThanOrEqual(wide ? 24 : 16);
+    expect(g.left).toBeGreaterThanOrEqual(16);
+    expect(g.bottom).toBeGreaterThanOrEqual(12);
+    if (process.env.L3_SHOTS) await page.screenshot({ path: `${process.env.L3_SHOTS}/spacing-${process.env.L3_PHASE ?? "after"}-${page.viewportSize()!.width}.png` });
+
+    // the composer grows to 5 lines: the last message stays above it and at the bottom
+    await input.fill(["1", "2", "3", "4", "5"].join("\n"));
+    await expect.poll(async () => {
+      const s = (await scroller.boundingBox())!;
+      const l = (await last.boundingBox())!;
+      return l.y + l.height <= s.y + s.height - (wide ? 24 : 16) + 1 && l.y >= s.y;
+    }).toBe(true);
+    expect((await gaps()).inputGap).toBeGreaterThanOrEqual(wide ? 16 : 12);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight)).toBe(true);
+  });
+
+  // L1: the conversation area is black whatever the app's colour scheme; consecutive tool calls fold into one line.
+  for (const scheme of ["dark", "light"] as const) {
+    test(`tool calls fold into one line and the area is black (${scheme} setting)`, async ({ page, stack }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      putConversationSession(stack, true);
+      const at = Date.now();
+      const evs = stack.conversations[CONV]!;
+      evs.push(
+        { kind: "tool_call", seq: 10, at, data: { toolUseId: "t1", name: "Bash", input: { command: "ls", description: "一覧を見る" } } },
+        { kind: "tool_result", seq: 11, at, data: { toolUseId: "t1", content: "a\nb", isError: false } },
+        { kind: "tool_call", seq: 12, at, data: { toolUseId: "t2", name: "Read", input: { file_path: "/x/y.ts" } } },
+        { kind: "tool_result", seq: 13, at, data: { toolUseId: "t2", content: "boom", isError: true } },
+        { kind: "tool_call", seq: 14, at, data: { toolUseId: "t3", name: "Bash", input: { command: "sleep 9" } } },
+      );
+      await open(page, CONV);
+      const conv = page.getByTestId("conversation-session");
+      const run = conv.getByTestId("tool-run");
+      await expect(run).toHaveCount(1);
+      const line = run.getByTestId("tool-run-line");
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンド 2 回、読み取り 1 件");
+      await expect(run.getByTestId("tool-run-failed")).toHaveText("失敗 1");
+      await expect(run.getByTestId("tool-run-now")).toContainText("sleep 9");
+      await expect(conv.getByTestId("ask-permission")).toBeVisible();
+      expect(await noSideScroll(page)).toBe(true);
+      // fold line, closed and finished: the summary + "失敗 N" stay inside the window
+      const m = await conv.getByTestId("conversation-scroller").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
+      console.log(`I3 measure width=${page.viewportSize()!.width} scrollWidth=${m.sw} clientWidth=${m.cw} summary=${(await run.getByTestId("tool-run-summary").boundingBox())?.width}`);
+      // black background, same as the 0.1.101 terminal (#020617)
+      for (const t of ["conversation-session", "conversation-scroller", "composer"]) {
+        const bg = await (t === "conversation-session" ? conv : conv.getByTestId(t)).evaluate((el) => {
+          let e: Element | null = el;
+          while (e && getComputedStyle(e).backgroundColor === "rgba(0, 0, 0, 0)") e = e.parentElement;
+          return e ? getComputedStyle(e).backgroundColor : "";
+        });
+        expect(bg).toBe("rgb(2, 6, 23)");
+      }
+      // open: one line per call; a count grows without a new row
+      await line.focus();
+      await page.keyboard.press("Enter");
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(run.getByTestId("tool-call")).toHaveCount(3);
+      await run.getByTestId("tool-call-line").first().click();
+      await expect(run.getByTestId("tool-call-input")).toBeVisible();
+      if (process.env.L1_SHOTS) await page.screenshot({ path: `${process.env.L1_SHOTS}/after-open-${scheme}-${page.viewportSize()!.width}.png` });
+      stack.conversationPush(CONV, { kind: "tool_call", toolUseId: "t4", name: "Read", input: { file_path: "/z.ts" } });
+      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンド 2 回、読み取り 2 件");
+      await expect(conv.getByTestId("tool-run")).toHaveCount(1);
+      await expect(line).toHaveAttribute("aria-expanded", "true"); // stays open on a new event
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      if (process.env.L1_SHOTS) await page.screenshot({ path: `${process.env.L1_SHOTS}/after-closed-${scheme}-${page.viewportSize()!.width}.png` });
+    });
+  }
 
   // L2: a pasted image is saved and put on the composer as an attachment; an attachment alone can be sent.
   test("a pasted image becomes an attachment", async ({ page, stack }) => {

@@ -6,11 +6,13 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { createRowResize } from "../../composables/conversationRowResize";
-import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
+import { groupToolRuns } from "../../composables/toolRun";
+import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, oneLineDanger, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
+import ToolRun from "./ToolRun.vue";
 import AskCard from "./AskCard.vue";
 
 const props = defineProps<{ session: string }>();
@@ -27,7 +29,17 @@ const follow = new ScrollFollow(virtual, (key) => seqOfKey.get(key));
 const rows = shallowRef<ConversationRow[]>([]);
 const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom: 0, total: 0 });
 const unseen = ref(0);
+/** 窓の高さから、一番下の余白（最後の発言と窓の下の端の間）を引いた物。付いて行く・下寄せの計算はこの高さで行う。 */
 const viewport = ref(0);
+/** 一番下の余白: PC 幅（lg 1024px 以上）24px、スマホ幅 16px */
+const endPad = ref(16);
+function endPadNow(): number {
+  return typeof window !== "undefined" && window.innerWidth >= 1024 ? 24 : 16;
+}
+function viewportOf(el: HTMLElement): number {
+  endPad.value = endPadNow();
+  return Math.max(0, el.clientHeight - endPad.value);
+}
 const older = new OlderLoader();
 const expandVersion = ref(0);
 
@@ -83,13 +95,14 @@ function pinBottom() {
 function rowSeq(r: ConversationRow): number | undefined {
   if (r.type === "event") return r.event.seq;
   if (r.type === "tool" || r.type === "subagent") return r.call.seq;
+  if (r.type === "toolrun") return r.items[0]?.call.seq;
   if (r.type === "ask") return r.ask.seq || undefined;
   return undefined;
 }
 
 function pull() {
   const s = store.get(props.session);
-  const next = s ? rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks) : [];
+  const next = s ? groupToolRuns(rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks)) : [];
   void relayout(() => {
     seqOfKey = new Map(next.flatMap((r) => {
       const seq = rowSeq(r);
@@ -198,9 +211,9 @@ let ro: ResizeObserver | null = null;
 onMounted(() => {
   const el = scroller.value;
   if (el) {
-    viewport.value = el.clientHeight;
+    viewport.value = viewportOf(el);
     ro = new ResizeObserver(() => {
-      viewport.value = el.clientHeight;
+      viewport.value = viewportOf(el);
       void relayout(() => {});
     });
     ro.observe(el);
@@ -219,7 +232,7 @@ onBeforeUnmount(() => {
   <div class="relative h-full min-h-0" data-testid="conversation-view">
     <div
       ref="scroller"
-      class="h-full overflow-y-auto px-4"
+      class="h-full overflow-y-auto overflow-x-hidden overscroll-none px-4"
       style="overflow-anchor: none"
       data-testid="conversation-scroller"
       @scroll.passive="onScroll"
@@ -231,7 +244,7 @@ onBeforeUnmount(() => {
       @pointerdown.passive="noteInput"
       @keydown="onKey"
     >
-      <div :style="{ paddingTop: `${bottomAlign + range.padTop}px`, paddingBottom: `${range.padBottom}px` }">
+      <div :style="{ paddingTop: `${bottomAlign + range.padTop}px`, paddingBottom: `${range.padBottom + endPad}px` }">
         <div
           v-for="row in visible"
           :key="row.key"
@@ -249,10 +262,13 @@ onBeforeUnmount(() => {
           <template v-else-if="row.type === 'partial'">
             <MessageAssistant :text="row.partial.text" streaming />
           </template>
+          <ToolRun v-else-if="row.type === 'toolrun'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <ToolCall
             v-else-if="row.type === 'tool'"
             :call="row.call"
             :result="row.result"
+            :ended="row.ended"
+            :outcome="row.outcome"
             :open="isOpen(row.key)"
             :full="isOpen(`${row.key}:full`)"
             @toggle="toggle(row.key)"
@@ -262,7 +278,7 @@ onBeforeUnmount(() => {
           <AskCard v-else-if="row.type === 'ask'" :session="session" :ask="row.ask" :resolved="row.resolved" />
           <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" />
           <MessageAssistant v-else-if="row.event.kind === 'assistant_block'" :text="row.event.text" :block="row.event.block" />
-          <div v-else class="truncate text-xs text-(--color-cork-muted)" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>
+          <div v-else class="truncate text-xs" :class="oneLineDanger(row.event) ? 'text-(--color-cork-danger-text)' : 'text-(--color-cork-muted)'" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>
         </div>
       </div>
     </div>
