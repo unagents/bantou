@@ -26,7 +26,7 @@ export const WAIT_MAX_SEC = 1800;
  */
 export const SUMMARY_CHECK_MS = 5_000;
 
-/** running = ws の最後の書き込みから 60 秒以内 / stopped = 止まっている（60 秒無音）。 */
+/** running = ws がつながっている・切れて 15 秒以内・最後の書き込みから 60 秒以内 / stopped = 止まっている。 */
 export type RemoteState = "running" | "stopped";
 
 /** session の集計に載せる 1 件（v2 では center が作らない。desktop の型を保つために残す）。 */
@@ -204,7 +204,7 @@ export interface RemoteManager {
   /** session の改名に合わせて控えを付け替える（session と、cap の名前を含む remote_id）。付け替えた件数を返す。 */
   renameSession(oldName: string, newName: string): Promise<number>;
   /**
-   * cap の worker が止まる（ws の最後の書き込みから 60 秒無音）まで待って返す。remote_id・server 省略時は owner の cap のどれかが止まるまで。
+   * cap の worker が止まる（ws が切れて 15 秒・終わった。旧い server は 60 秒無音）まで待って返す。remote_id・server 省略時は owner の cap のどれかが止まるまで。
    * timeout なら state=running のまま返す。
    */
   wait(input: { remote_id?: string; server?: string; owner?: string; timeoutSec?: number }): Promise<RemoteView>;
@@ -581,7 +581,7 @@ export function createRemoteManager(opts: {
       targets = [...targets];
       const has = (t: RemoteRecord): boolean => records.includes(t);
       const check = (): RemoteView | undefined => {
-        // ws の書き込みを 1 回も見ていない間は返らない。1 回見た後、60 秒無音で返る
+        // ws の書き込みを 1 回も見ていない間は返らない。1 回見た後は、つながっている間は返らず、切れて猶予（15 秒）で返る
         for (const t of targets) if (has(t) && tracker.lastAt(parentOf(t)) !== undefined && stateOf(t) === "stopped") return viewOf(t);
         return undefined;
       };
@@ -594,7 +594,7 @@ export function createRemoteManager(opts: {
         const left = deadline - nowMs();
         if (left <= 0) return viewOf(alive[0]!);
         // 次に「止まっている」へ変わる時刻（最後の書き込み + 無音の長さ）か、書き込み・控えの変化か、timeout の早い方まで待つ
-        const nextStop = Math.min(...alive.map((t) => { const last = tracker.lastAt(parentOf(t)); return last === undefined ? Infinity : last + tracker.silentMs - nowMs(); }));
+        const nextStop = Math.min(...alive.map((t) => { const last = tracker.lastAt(parentOf(t)); const at = tracker.stopAt(parentOf(t)); return last === undefined || at === undefined ? Infinity : at - nowMs(); }));
         const waitMs = Math.max(10, Math.min(left, nextStop + 10));
         await new Promise<void>((resolve) => {
           const t = setTimeout(done, waitMs);

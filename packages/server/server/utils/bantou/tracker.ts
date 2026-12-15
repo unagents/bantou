@@ -21,7 +21,7 @@ const RECONNECT_MS = 5000;
 export interface TrackerSocket {
   readonly readyState: number;
   send(data: string): void;
-  close(): void;
+  close(code?: number, reason?: string): void;
   addEventListener(type: "open" | "error" | "close", listener: () => void): void;
 }
 
@@ -85,9 +85,10 @@ export function createTracker(o: TrackerOptions): Tracker {
   /** log に出す文言から、候補の URL（token 付きの生の値）を伏せる。 */
   const redact = (text: string, urls: string[]): string => urls.reduce((t, u) => redactIn(t, u), redactIn(text, o.ws));
 
-  const closeQuietly = (s: TrackerSocket): void => {
+  const closeQuietly = (s: TrackerSocket, done = false): void => {
     try {
-      if (s.readyState === OPEN || s.readyState === CONNECTING) s.close();
+      // 終わりの close だけ code 1000 を付ける（center が「終わった worker」と分かる。繋ぎ直しのための close は付けない）
+      if (s.readyState === OPEN || s.readyState === CONNECTING) done ? s.close(1000, "done") : s.close();
     } catch {
       // 閉じる時の失敗は握る
     }
@@ -146,6 +147,8 @@ export function createTracker(o: TrackerOptions): Tracker {
     if (retry !== undefined) clearTimeout(retry);
     retry = undefined;
     log(`tracker: ws が開いた: ${redactUrl(url)}`);
+    // 開くたび（最初とつなぎ直しの後）にすぐ 1 行書く: 無音でも center が parent-id に ws を結び付けられる（列で待つ時と同じ形）
+    writeLine(s);
     try {
       o.onOpen?.();
     } catch {
@@ -210,20 +213,26 @@ export function createTracker(o: TrackerOptions): Tracker {
   };
   openAll();
 
+  function writeLine(s: TrackerSocket): boolean {
+    try {
+      s.send(JSON.stringify({ "parent-id": o.parentId, at: now().toISOString() }));
+      return true;
+    } catch (e) {
+      log(`tracker: ws へ書けない: ${redact(e instanceof Error ? e.message : String(e), [active?.url ?? o.ws])}`);
+      if (active?.sock === s) active = undefined;
+      closeQuietly(s);
+      schedule();
+      return false;
+    }
+  }
+
   const timer = setInterval(() => {
     if (!output && !waiting) return;
     output = false;
     if (closed) return;
     const s = active?.sock;
     if (s === undefined || s.readyState !== OPEN) return; // 繋がっていない間の書き込みは捨てる
-    try {
-      s.send(JSON.stringify({ "parent-id": o.parentId, at: now().toISOString() }));
-    } catch (e) {
-      log(`tracker: ws へ書けない: ${redact(e instanceof Error ? e.message : String(e), [active?.url ?? o.ws])}`);
-      active = undefined;
-      closeQuietly(s);
-      schedule();
-    }
+    writeLine(s);
   }, o.intervalMs ?? TRACKER_INTERVAL_MS);
   timer.unref?.();
 
@@ -266,7 +275,7 @@ export function createTracker(o: TrackerOptions): Tracker {
       const all = [...(active ? [active.sock] : []), ...pending.values()];
       active = undefined;
       pending.clear();
-      for (const s of all) closeQuietly(s);
+      for (const s of all) closeQuietly(s, true);
     },
   };
 }

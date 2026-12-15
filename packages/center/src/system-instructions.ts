@@ -124,7 +124,7 @@ export const MASTER_CAP_ROLE: SystemInstructionPart = {
       `[道具（center の MCP。${w.tool("bantou", "*")}）]`,
       ...(w.note ? [`- ${w.note}`] : []),
       "- remote_send: server（agent-messenger の名前）に worker の起動（launch）を送る。引数は server・prompt・model（省略可。省くと server は --model を付けない）。返り値は送った事だけ。",
-      "- remote_wait: worker の動きが止まる（ws の最後の書き込みから 60 秒無音）まで待つ（timeout_sec は上限 1800）。長い作業は待ち続けず、server からの message で受ける。",
+      "- remote_wait: worker の動きが止まる（ws が切れて 15 秒。つながっている間は無音でも返らない）まで待つ（timeout_sec は上限 1800）。長い作業は待ち続けず、server からの message で受ける。",
       "- remote_list: この session の cap の控えと、worker の動き（running / 止まっている）。使う server の範囲が決まっている時は、先頭に範囲（scope）が出る。範囲外の server の cap は既定では出ない（include_out_of_scope: true で出す）。",
       "- worker_reply: server へ reply（answer / approve / reject）を送る。session-id は server から届いた質問に付いている。",
       "- remote_stop: server に stop を送り、center の控えも消す。返り値が sent: false, forgotten: true の時は、server が broker の表に居なくて stop を送れず、控えだけ消えた（worker は止めていない。note に訳と今の server の名前と host。server が同じ名前で戻ったら、もう一度 remote_stop を送れば止められる）。",
