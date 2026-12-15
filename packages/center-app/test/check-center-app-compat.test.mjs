@@ -38,11 +38,11 @@ const mkApp = (name, { stub = true } = {}) => {
   return app;
 };
 // 模した app には署名が無く、macOS の本物の codesign は正しく弾く。script の確かめは弱めず、test では PATH の先に置いた偽の codesign（常に成功）で署名の段を通す。
-let fakeBin;
-const run = (app, tag) =>
+let fakeBin, failBin;
+const run = (app, tag, bin = fakeBin) =>
   spawnSync("bash", [join(repo, "packages/desktop/scripts/check-center-app-compat.sh"), app, tag], {
     encoding: "utf8",
-    env: { ...process.env, PATH: `${fakeBin}:${process.env.PATH}` },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
   });
 
 before(() => {
@@ -52,6 +52,10 @@ before(() => {
   mkdirSync(fakeBin, { recursive: true });
   writeFileSync(join(fakeBin, "codesign"), "#!/bin/sh\nexit 0\n");
   chmodSync(join(fakeBin, "codesign"), 0o755);
+  failBin = join(tmp, "failbin");
+  mkdirSync(failBin, { recursive: true });
+  writeFileSync(join(failBin, "codesign"), "#!/bin/sh\nexit 1\n");
+  chmodSync(join(failBin, "codesign"), 0o755);
   mkdirSync(join(repo, "packages/desktop/scripts"), { recursive: true });
   copyFileSync(real, join(repo, "packages/desktop/scripts/check-center-app-compat.sh"));
   git("init", "-q");
@@ -83,4 +87,10 @@ test("揃った app は PASS (rc 0)", () => {
   const r = run(mkApp("a-ok"), "t-good");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /PASS/);
+});
+
+test("codesign が失敗を返す（偽の codesign が exit 1）app は FAIL (rc 1)", () => {
+  const r = run(mkApp("a-badsign"), "t-good", failBin);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /FAIL codesign/);
 });
