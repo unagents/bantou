@@ -22,6 +22,8 @@ import {
 import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./codex-app-server-types.js";
 import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type CodexNormalizer } from "./codex-normalize.js";
 import type { ControlResult } from "./control-channel.js";
+import { appendSent, readSent } from "./sent-log.js";
+import { basename } from "node:path";
 import { codexTurnsOutputs, createAttachmentMatcher, importHistoryIfEmpty } from "./history-import.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import type { BufferBudget } from "./buffer-budget.js";
@@ -63,6 +65,8 @@ export interface CodexConversationSupervisorOptions {
   cwd: string;
   /** 保存済みの添付の dir（<workspace>/<session>/attachments）。前の会話の画像を添付の id に突き合わせる */
   attachmentsDir?: string;
+  /** 送った発言の記録の file（sent-log.ts）。無ければ記録しない */
+  sentLog?: string;
   env: NodeJS.ProcessEnv;
   prefixArgs?: string[];
   extraArgs?: string[];
@@ -252,7 +256,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
     if (resume) {
       try {
         const matcher = o.attachmentsDir ? await createAttachmentMatcher(o.attachmentsDir) : undefined;
-        importHistoryIfEmpty(o.hub, o.session, codexTurnsOutputs((t.result.thread as { turns?: unknown } | undefined)?.turns, sessionId ?? resume, now, matcher));
+        importHistoryIfEmpty(o.hub, o.session, codexTurnsOutputs((t.result.thread as { turns?: unknown } | undefined)?.turns, sessionId ?? resume, now, matcher, readSent(o.sentLog)));
       } catch (e) {
         log(`codex の前の会話の取り込みに失敗: ${o.session} ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -309,6 +313,7 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
     const d = driver;
     const tid = sessionId;
     if (!d || !tid || (state !== "ready" && state !== "busy")) return false;
+    appendSent(o.sentLog, { at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from });
     // event には AttachmentRef だけを入れる（base64 は入れない。codex の userMessage の echo は normalize が捨てる）
     pushEvent({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: state === "busy" });
     if (state === "busy" && turnId) {
