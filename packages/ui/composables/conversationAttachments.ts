@@ -27,3 +27,11 @@ export async function sendWithAttachments<R>(
   const result = await send(session, text, ids.length ? ids : undefined);
   return { result, rest: result === "ok" ? [] : [...list] };
 }
+
+/** 発言の添付の写真の URL（web の server の口）。画像でない・id が file 名の形でない・web でない（desktop）時は null（file 名の印を出す）。 */
+export function attachmentImageUrl(session: string, a: { id: string; mimeType?: string }, web: boolean): string | null {
+  if (!web) return null;
+  if (!/^[A-Za-z0-9_-]+$/.test(session) || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|gif|webp)$/i.test(a.id)) return null;
+  if (a.mimeType !== undefined && !a.mimeType.startsWith("image/")) return null;
+  return `/api/sessions/${session}/attachments/${encodeURIComponent(a.id)}`;
+}

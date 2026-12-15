@@ -94,6 +94,26 @@ export function createAttachmentsHandler(getClient: () => CenterClient): EventHa
   });
 }
 
+/** 保存済みの画像 1 枚を返す（会話の発言の写真）。型は 4 つだけ・nosniff。無ければ 404。 */
+export function createAttachmentReadHandler(getClient: () => CenterClient): EventHandler {
+  return defineEventHandler(async (event) => {
+    const c = getClient();
+    const name = await sessionName(c, event);
+    const file = getRouterParam(event, "file") ?? "";
+    try {
+      const got = await c.attachments.read(name, file);
+      if (!got) throw createError({ statusCode: 404, statusMessage: "not_found" });
+      setResponseHeader(event, "content-type", got.type);
+      setResponseHeader(event, "x-content-type-options", "nosniff");
+      setResponseHeader(event, "cache-control", "private, max-age=3600");
+      return Buffer.from(got.data);
+    } catch (e) {
+      if (e && typeof e === "object" && "statusCode" in e) throw e;
+      throw await toHttpError(c, e);
+    }
+  });
+}
+
 /** output だけは EventSource が読む: text/event-stream で案内を 1 回送り、開いたままにする（JSON を 200 で返すと古い client は閉じて案内が出ない）。 */
 export function createTerminalGoneStreamHandler(): EventHandler {
   return defineEventHandler((event) => {

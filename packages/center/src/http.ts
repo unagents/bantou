@@ -15,7 +15,7 @@ import type { EventHub } from "./events.js";
 import type { SessionTokens } from "./session-auth.js";
 import { attachWorkerWs, type WorkerTracker } from "./worker-ws.js";
 import type { Logger } from "./log.js";
-import { ATTACHMENT_TYPES, AttachmentError, MAX_ATTACHMENT_BYTES, matchesMagic, mediaType, readBytes, saveAttachment } from "./attachments.js";
+import { ATTACHMENT_TYPES, AttachmentError, MAX_ATTACHMENT_BYTES, matchesMagic, mediaType, readBytes, readSavedAttachment, saveAttachment } from "./attachments.js";
 
 export const MCP_PATH = "/mcp";
 /** session（master-cap）向けの MCP 窓口。認証は session ごとの使い捨て token + header X-Bantou-Session。 */
@@ -36,7 +36,7 @@ export function normalizePath(p: string): string {
 
 const STATUS_LINE_PATH = /^\/sessions\/([A-Za-z0-9_-]+)\/status-line$/;
 const HOOK_PATH = /^\/sessions\/([A-Za-z0-9_-]+)\/hook$/;
-const CORE_PATH = /^\/sessions\/([A-Za-z0-9_-]+)\/(output|input|resize|attachments)$/;
+const CORE_PATH = /^\/sessions\/([A-Za-z0-9_-]+)\/(output|input|resize|attachments)(?:\/([^/]+))?$/;
 /** POST ボディの上限。 */
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 /** リクエストが無いまま放置された session を閉じるまでの時間（30 分）。 */
@@ -388,6 +388,25 @@ export async function startHttpServer(opts: {
     }
   };
 
+  /** 保存済みの画像 1 枚を返す（認証済み・session 確認済み）。その session の attachments 直下の画像だけ。 */
+  const handleAttachmentRead = async (req: IncomingMessage, res: ServerResponse, name: string, file: string): Promise<void> => {
+    if (req.method !== "GET") {
+      sendJson(res, 405, { error: "method not allowed" }, { allow: "GET" });
+      return;
+    }
+    if (!opts.workspace) {
+      sendJson(res, 409, { error: "center に workspace が無い" });
+      return;
+    }
+    const got = await readSavedAttachment({ workspace: opts.workspace, session: name, file });
+    if (!got) {
+      sendJson(res, 404, { error: "無い" });
+      return;
+    }
+    res.writeHead(200, { "content-type": got.type, "content-length": got.body.length, "x-content-type-options": "nosniff", "cache-control": "private, max-age=3600" });
+    res.end(got.body);
+  };
+
   /** statusLine / hook の JSON の受信（session token 認証。外向け token は通さない）。 */
   const handleSessionJson = async (
     req: IncomingMessage,
@@ -434,6 +453,7 @@ export async function startHttpServer(opts: {
     name: string,
     kind: "output" | "input" | "resize" | "attachments",
     query: string,
+    file?: string,
   ): Promise<void> => {
     const method = req.method ?? "";
     if (kind === "attachments") {
@@ -442,7 +462,12 @@ export async function startHttpServer(opts: {
         sendJson(res, 404, { error: "未定義の session" });
         return;
       }
-      await handleAttachment(req, res, name);
+      if (file !== undefined) await handleAttachmentRead(req, res, name, file);
+      else await handleAttachment(req, res, name);
+      return;
+    }
+    if (file !== undefined) {
+      sendJson(res, 404, { error: "not found" });
       return;
     }
     // E2-1: 端末の口はどの session にも案内の 1 行だけを返す（古い client が失敗で止まらない様に）
@@ -588,7 +613,7 @@ export async function startHttpServer(opts: {
         sendJson(res, 403, { error: "forbidden host" });
         return;
       }
-      await handleCore(req, res, coreMatch[1], coreMatch[2] as "output" | "input" | "resize" | "attachments", query);
+      await handleCore(req, res, coreMatch[1], coreMatch[2] as "output" | "input" | "resize" | "attachments", query, coreMatch[3]);
       return;
     } else {
       sendJson(res, 404, { error: "not found" });

@@ -3,8 +3,10 @@
 // 開くと 1 呼び出し 1 行の一覧（各行を押すと今までの詳しい中身）。開閉は親（ConversationView）が session ごとに持つ。
 import type { ConversationRow } from "../../composables/conversationView";
 import { runBackgroundOf, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runRunningOf, runSummaryOf, runTaskFailedOf, runToggleKeys, toolShortLineOf } from "../../composables/toolRun";
+import { noticeGroupOpen, noticeGroupToggleKeys } from "../../composables/toolRun";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
+import NoticeGroup from "./NoticeGroup.vue";
 
 type Run = Extract<ConversationRow, { type: "toolrun" }>;
 const props = defineProps<{ row: Run; isOpen: (key: string) => boolean }>();
@@ -36,6 +38,7 @@ const background = computed(() => runBackgroundOf(props.row.items));
       <span v-if="taskFailed > 0" class="shrink-0 font-semibold text-(--color-cork-danger-text)" data-testid="tool-run-task-failed">裏の失敗 {{ taskFailed }}</span>
       <span v-if="denied > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-denied">許可しなかった {{ denied }}</span>
       <span v-if="interrupted > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-interrupted">中断</span>
+      <span v-if="row.checking" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-checking">許可を確認中</span>
       <span v-if="background > 0" class="shrink-0 text-(--color-cork-muted)" data-testid="tool-run-background">裏で {{ background }}</span>
       <span v-if="running" class="min-w-0 flex-1 truncate font-mono" data-testid="tool-run-now">{{ toolShortLineOf(running.call) }}</span>
     </button>
@@ -56,6 +59,7 @@ const background = computed(() => runBackgroundOf(props.row.items));
           @toggle-full="emit('toggle', `${it.key}:full`)"
         />
       </template>
+      <NoticeGroup v-if="row.notices?.length" :notices="row.notices" :open="noticeGroupOpen(isOpen, row.notices)" @toggle="noticeGroupToggleKeys(isOpen, row.notices!).forEach((k) => emit('toggle', k))" />
       <div v-for="t in row.tasks ?? []" :key="t.key" class="[overflow-wrap:anywhere]" :class="t.danger ? 'text-(--color-cork-danger-text)' : 'truncate text-(--color-cork-muted)'" data-testid="tool-run-task">{{ t.text }}</div>
     </div>
   </div>

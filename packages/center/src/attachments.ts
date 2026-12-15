@@ -1,4 +1,5 @@
-import { mkdir, open } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 
 /** 受ける画像の型と拡張子。 */
@@ -120,4 +121,26 @@ export function readBytes(req: import("node:http").IncomingMessage, max: number)
     });
     req.on("error", reject);
   });
+}
+
+const READ_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const EXT_TYPES: Readonly<Record<string, string>> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+
+/** その session の attachments 直下の画像 1 枚を読む。名前の形・拡張子・普通の file（symlink 不可）・先頭 bytes を確かめ、満たさなければ null。 */
+export async function readSavedAttachment(o: { workspace: string; session: string; file: string }): Promise<{ type: string; body: Buffer } | null> {
+  if (!READ_NAME.test(o.file)) return null;
+  const type = EXT_TYPES[o.file.slice(o.file.lastIndexOf(".") + 1).toLowerCase()];
+  if (!type || !o.file.includes(".")) return null;
+  const root = resolve(o.workspace);
+  const dir = resolve(join(root, o.session, "attachments"));
+  if (!dir.startsWith(root + sep)) return null;
+  const path = join(dir, o.file);
+  try {
+    const st = await lstat(path);
+    if (!st.isFile() || st.size > MAX_ATTACHMENT_BYTES) return null;
+    const body = await readFile(path, { flag: constants.O_RDONLY | constants.O_NOFOLLOW });
+    return matchesMagic(type, body) ? { type, body } : null;
+  } catch {
+    return null;
+  }
 }

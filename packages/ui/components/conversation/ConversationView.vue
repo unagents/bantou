@@ -6,13 +6,14 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { createRowResize } from "../../composables/conversationRowResize";
-import { groupToolRuns } from "../../composables/toolRun";
+import { groupToolRuns, noticeGroupOpen, noticeGroupToggleKeys, rowSeqOf } from "../../composables/toolRun";
 import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, oneLineDanger, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
 import ToolRun from "./ToolRun.vue";
+import NoticeGroup from "./NoticeGroup.vue";
 import AskCard from "./AskCard.vue";
 
 const props = defineProps<{ session: string }>();
@@ -92,20 +93,12 @@ function pinBottom() {
   if (el.scrollTop < bottom - 1) el.scrollTop = bottom;
 }
 
-function rowSeq(r: ConversationRow): number | undefined {
-  if (r.type === "event") return r.event.seq;
-  if (r.type === "tool" || r.type === "subagent") return r.call.seq;
-  if (r.type === "toolrun") return r.items[0]?.call.seq;
-  if (r.type === "ask") return r.ask.seq || undefined;
-  return undefined;
-}
-
 function pull() {
   const s = store.get(props.session);
   const next = s ? groupToolRuns(rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks)) : [];
   void relayout(() => {
     seqOfKey = new Map(next.flatMap((r) => {
-      const seq = rowSeq(r);
+      const seq = rowSeqOf(r);
       return seq ? [[r.key, seq] as [string, number]] : [];
     }));
     rows.value = next;
@@ -262,6 +255,7 @@ onBeforeUnmount(() => {
           <template v-else-if="row.type === 'partial'">
             <MessageAssistant :text="row.partial.text" streaming />
           </template>
+          <NoticeGroup v-else-if="row.type === 'notices'" :notices="row.notices" :open="noticeGroupOpen(isOpen, row.notices)" @toggle="noticeGroupToggleKeys(isOpen, row.notices).forEach(toggle)" />
           <ToolRun v-else-if="row.type === 'toolrun'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <ToolCall
             v-else-if="row.type === 'tool'"
@@ -278,7 +272,7 @@ onBeforeUnmount(() => {
           />
           <SubagentGroup v-else-if="row.type === 'subagent'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <AskCard v-else-if="row.type === 'ask'" :session="session" :ask="row.ask" :resolved="row.resolved" />
-          <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" />
+          <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" :session="session" />
           <MessageAssistant v-else-if="row.event.kind === 'assistant_block'" :text="row.event.text" :block="row.event.block" />
           <div v-else class="text-xs" :class="oneLineDanger(row.event) ? 'text-(--color-cork-danger-text) [overflow-wrap:anywhere]' : 'truncate text-(--color-cork-muted)'" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>
         </div>

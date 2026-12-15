@@ -4,6 +4,7 @@
 import { computed, ref } from "vue";
 import { sessionEventsOf } from "../../composables/conversationEvents";
 import { useConversationStore } from "../../composables/useConversationStore";
+import { barPermissionCheckingOf } from "../../composables/toolRun";
 import { backgroundMarksOf, canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
 import type { Session } from "../../types/index";
 
@@ -17,6 +18,7 @@ const status = computed(() => statusOf(props.info, events.value));
 const contextLabel = computed(() => contextLabelOf(status.value.context));
 const bgMarks = computed(() => backgroundMarksOf(props.info?.background));
 const queued = computed(() => queuedCountOf(events.value));
+const permissionChecking = computed(() => barPermissionCheckingOf(events.value));
 const interrupting = ref(false);
 
 async function interrupt() {
@@ -35,6 +37,7 @@ async function interrupt() {
     <UBadge v-if="status.work" size="sm" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
       {{ WORK_LABEL[status.work] }}
     </UBadge>
+    <span v-if="permissionChecking" data-testid="status-permission-checking">許可を確認中</span>
     <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" data-testid="status-background">{{ m }}</span>
     <span v-if="queued > 0" data-testid="status-queued">待ち {{ queued }} 件</span>
     <span v-if="contextLabel" data-testid="status-context">{{ contextLabel }}</span>
