@@ -30,6 +30,8 @@
 @layer base {
   html {
     scroll-behavior: smooth;
+    /* the canvas under the full-screen frame (safe-area, overscroll): same colour as body / .chat-surface, so no other colour edges the screen */
+    background-color: var(--color-cork-bg);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

@@ -10,7 +10,7 @@ export default defineNuxtConfig({
   ssr: false,
   devtools: { enabled: false },
   telemetry: false,
-  app: { head: { title: "bantou", meta: [{ name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }] } },
+  app: { head: { title: "bantou", meta: [{ name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" }, { name: "theme-color", content: "#020617" }] } },
   typescript: { typeCheck: false, strict: true },
   // 依存を全部 server の bundle に入れ、.output/server/node_modules を作らない。nuxt build はそこに symlink（例 @vue/shared →
   // .nitro/@vue/shared@…）を置くが、npm pack / publish は symlink を tgz に入れないので、入れた先で 500 になっていた。

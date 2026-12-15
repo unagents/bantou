@@ -179,7 +179,7 @@ function renamed(from: string, to: string) {
       <div
         v-else-if="conversation"
         :key="name"
-        class="chat-surface dark flex h-full min-h-0 min-w-0 flex-col"
+        class="chat-surface dark flex h-full min-h-0 min-w-0 flex-col pb-[env(safe-area-inset-bottom)]"
         data-testid="conversation-session"
         ref="conversationFrame"
         @dragover="conversationDrop.onDragOver"
