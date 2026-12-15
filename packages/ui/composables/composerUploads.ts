@@ -70,10 +70,10 @@ export function removeLocal(session: string, key: string) {
 export const isUploading = (a: PendingAttachment) => a.status === "uploading";
 export const isFailed = (a: PendingAttachment) => a.status === "failed";
 
-/** 今の upload が全部終わるまで待つ（待っている間に増えた物も待つ。待ちが取り消されたら止める）。 */
-export async function settleUploads(session: string, stillWaiting: () => boolean) {
+/** 今の upload（only があればその id だけ）が全部終わるまで待つ（待ちが取り消されたら止める）。 */
+export async function settleUploads(session: string, stillWaiting: () => boolean, only?: ReadonlySet<string>) {
   while (stillWaiting()) {
-    const ps = (peekComposerDraft(session)?.attachments ?? []).filter(isUploading).map((a) => inflight.get(a.id)).filter((p): p is Promise<void> => !!p);
+    const ps = (peekComposerDraft(session)?.attachments ?? []).filter((a) => isUploading(a) && (!only || only.has(a.id))).map((a) => inflight.get(a.id)).filter((p): p is Promise<void> => !!p);
     if (ps.length === 0) return;
     await Promise.all(ps);
   }

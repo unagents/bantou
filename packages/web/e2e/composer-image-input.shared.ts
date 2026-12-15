@@ -147,6 +147,20 @@ export function imageInputTests(vp: { width: number; height: number }) {
       await expect(page.getByTestId("composer-input")).toHaveValue("");
     });
 
+    test("3b: text typed while waiting is not sent (the pressed text is), and stays in the field", async ({ page, stack }) => {
+      const up = await setup(page, stack);
+      up.hold = true;
+      await pick(page, FILE);
+      await page.getByTestId("composer-input").fill("押した文");
+      await submit(page);
+      await expect(page.getByTestId("composer-notice")).toHaveText("画像を送っています");
+      await page.getByTestId("composer-input").press("End");
+      await page.getByTestId("composer-input").pressSequentially("＋打ち足し");
+      up.release();
+      await expect.poll(() => sendReqs(stack)).toEqual([{ text: "押した文", ids: ["up1.png"] }]);
+      await expect(page.getByTestId("composer-input")).toHaveValue("＋打ち足し");
+    });
+
     test("4: a failed upload stays with its reason, retry and ×; send is stopped; retry works", async ({ page, stack }) => {
       const up = await setup(page, stack);
       up.fail = true;
@@ -190,14 +204,13 @@ export function imageInputTests(vp: { width: number; height: number }) {
       await expect(page.getByTestId("composer-attachment")).toHaveCount(1);
     });
 
-    test("6: paste (text + image), drop and pick behave the same; bad files are refused with a reason", async ({ page, stack }) => {
+    test("6: paste (image only), drop and pick behave the same; bad files are refused with a reason", async ({ page, stack }) => {
       await setup(page, stack);
       const input = page.getByTestId("composer-input");
       await input.click();
       await input.evaluate((el, b64) => {
         const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
         const dt = new DataTransfer();
-        dt.setData("text/plain", "貼った文");
         dt.items.add(new File([bytes], "x.png", { type: "image/png" }));
         el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
       }, png.toString("base64"));

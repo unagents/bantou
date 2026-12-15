@@ -31,8 +31,10 @@ export function dropComposerDraft(session: string) {
 
 /** 一覧に無い session の下書きを捨てる（一覧が確かな時だけ呼ぶ）。 */
 export function pruneComposerDrafts(alive: readonly string[]) {
+  // 空の一覧（読み込み中・再起動直後）では捨てない。送信中・待ち中の下書きも捨てない（送り終わるまで）。
+  if (alive.length === 0) return;
   const keep = new Set(alive);
-  for (const k of Object.keys(drafts)) if (!keep.has(k)) dropComposerDraft(k);
+  for (const k of Object.keys(drafts)) if (!keep.has(k) && !drafts[k]!.sending && !drafts[k]!.waiting) dropComposerDraft(k);
 }
 
 /** 送れた分だけ消す: 文は送った文が先頭に残っていればそこだけ外し（打ち足しは残す）、添付は送った id だけ外す。 */

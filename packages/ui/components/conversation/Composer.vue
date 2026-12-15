@@ -81,11 +81,11 @@ const attachPaths = (paths: string[]) => {
   return take(s, () => sessionAttachPaths(s, paths, true));
 };
 const attachFiles = async (files: File[]) => addFiles(files);
-/** 貼った画像を写真として足す。文字が一緒に在る時は文字を普通に貼り、画像も足す。 */
+/** 貼った画像を写真として足す。文字が在る時は文字だけを貼り、画像は付けない。 */
 function onPaste(e: ClipboardEvent) {
   const files = pastedImagesOf(e.clipboardData);
   if (files.length === 0) return;
-  if ((e.clipboardData?.getData("text/plain") ?? "") === "") e.preventDefault();
+  e.preventDefault();
   addFiles(files);
 }
 async function interruptNow() {
@@ -102,6 +102,10 @@ function detach(id: string) {
 }
 const retry = (id: string) => retryUpload(props.session, id, uploaderOf(props.session));
 const big = ref<string | null>(null);
+// 大きく見ている写真が外された（送れた・外した・session が替わった）時は閉じる（revoke した URL を表示し続けない）
+watch([() => attachments.value.map((a) => a.url), () => props.session], () => {
+  if (big.value && !attachments.value.some((a) => a.url === big.value)) big.value = null;
+});
 const waiting = computed(() => peekComposerDraft(props.session)?.waiting ?? false);
 const thumb = ref(64);
 defineExpose({ attachments, attachPaths, attachFiles, detach });
@@ -111,6 +115,7 @@ const composing = ref(false);
 const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
 
+const peekLocked = (s: string) => (s === props.session ? props.locked : false);
 const FAILED_NOTICE = "送れなかった画像があります";
 const WAITING_NOTICE = "画像を送っています";
 async function send() {
@@ -127,25 +132,28 @@ async function send() {
     d.notice = FAILED_NOTICE;
     return;
   }
+  // 押した時の文と写真を送る（待っている間の打ち足し・足した写真は欄に残す）
+  const pressedText = d.text;
+  const pressedIds = new Set(d.attachments.map((a) => a.id));
   if (d.attachments.some(isUploading)) {
     gate.cancel();
     d.waiting = true;
     d.notice = WAITING_NOTICE;
-    await settleUploads(s, () => !!d.waiting);
+    await settleUploads(s, () => !!d.waiting, pressedIds);
     if (!d.waiting) return;
     d.waiting = false;
-    if (d.attachments.some(isFailed)) {
+    if (d.attachments.some((a) => pressedIds.has(a.id) && isFailed(a))) {
       d.notice = FAILED_NOTICE;
       return;
     }
     d.notice = null;
-    if (sendBlockOf({ text: d.text, locked: !!props.locked, sending: d.sending, attachments: d.attachments.length })) return;
+    if (sendBlockOf({ text: pressedText, locked: !!peekLocked(s), sending: d.sending, attachments: d.attachments.filter((a) => pressedIds.has(a.id)).length })) return;
   }
   if (d.sending) return;
   gate.cancel();
-  const sentRaw = d.text;
+  const sentRaw = pressedText;
   const sentText = sentRaw.trim() === "" ? "" : sentRaw;
-  const sentList = [...d.attachments];
+  const sentList = d.attachments.filter((a) => pressedIds.has(a.id));
   d.sending = true;
   d.notice = null;
   try {
@@ -326,7 +334,7 @@ function onKeydown(e: KeyboardEvent) {
       </li>
     </ul>
     <p v-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
-    <p v-else-if="notice" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
+    <p v-else-if="notice" role="status" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
     <div
       class="grid items-end gap-x-1 rounded-2xl border border-slate-700 bg-slate-900 p-1 focus-within:border-slate-500"
       :class="isWeb && expanded ? 'gap-y-0' : ''"
@@ -374,9 +382,9 @@ function onKeydown(e: KeyboardEvent) {
             >
               <span class="grid size-5 place-items-center rounded-full bg-slate-950/80 text-white"><UIcon name="i-lucide-x" class="size-3.5" /></span>
             </button>
-            <div v-if="a.status === 'failed'" class="mt-0.5 flex items-center gap-1 text-xs text-(--ui-error)" :style="{ maxWidth: `${thumb + 40}px` }" data-testid="composer-attachment-error">
+            <div v-if="a.status === 'failed'" role="alert" class="mt-0.5 flex items-center gap-1 text-xs text-(--ui-error)" :style="{ maxWidth: `${thumb + 40}px` }" data-testid="composer-attachment-error">
               <span class="min-w-0 truncate" :title="a.error">{{ a.error }}</span>
-              <button type="button" class="shrink-0 underline" data-testid="composer-attachment-retry" @pointerdown.prevent @mousedown.prevent @click="retry(a.id)">やり直す</button>
+              <button type="button" class="shrink-0 underline" data-testid="composer-attachment-retry" :aria-label="`${a.name} をやり直す`" @pointerdown.prevent @mousedown.prevent @click="retry(a.id)">やり直す</button>
             </div>
           </template>
           <template v-else>

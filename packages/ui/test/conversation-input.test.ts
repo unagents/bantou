@@ -163,8 +163,8 @@ test("R36 low5 入力欄は添付の数を送れるかの判断に渡す（添�
 describe("pastedImagesOf", () => {
   const img = { type: "image/png" } as File;
   const txt = { type: "text/plain" } as File;
-  test("文字と画像の両方: 画像も返す（文は呼び手が貼る）", () => {
-    assert.deepEqual(pastedImagesOf({ files: [img], getData: (t) => (t === "text/plain" ? "a\tb" : "") }), [img]);
+  test("文字と画像の両方: 空（文だけを貼る）", () => {
+    assert.deepEqual(pastedImagesOf({ files: [img], getData: (t) => (t === "text/plain" ? "a\tb" : "") }), []);
   });
   test("画像だけ: 画像を返す（画像以外は除く）", () => {
     assert.deepEqual(pastedImagesOf({ files: [img, txt], getData: () => "" }), [img]);
@@ -341,6 +341,19 @@ describe("入力欄の下書き（session ごと）", () => {
     assert.equal(peekComposerDraft("A"), undefined);
     assert.ok(peekComposerDraft("B"));
     dropComposerDraft("B");
+  });
+  test("空の一覧・送信中・待ち中の下書きは捨てない", () => {
+    composerDraftOf("X").text = "keep";
+    pruneComposerDrafts([]);
+    assert.equal(peekComposerDraft("X")?.text, "keep");
+    composerDraftOf("W").waiting = true;
+    composerDraftOf("S").sending = true;
+    pruneComposerDrafts(["Y"]);
+    assert.equal(peekComposerDraft("X"), undefined);
+    assert.ok(peekComposerDraft("W"));
+    assert.ok(peekComposerDraft("S"));
+    dropComposerDraft("W");
+    dropComposerDraft("S");
   });
   test("保留が時間切れの時は onTimeout で画面の側の印も戻す", () => {
     const timers: Array<() => void> = [];
