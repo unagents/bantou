@@ -155,11 +155,15 @@ export function createAttachments(terminals: Terminals, opts: AttachmentsOptions
         throw new TerminalError(new CenterUnreachableError(connectKind(e)).message);
       }
       if (!resp.ok) {
+        await resp.body?.cancel().catch(() => {});
         if (resp.status === 404) return undefined;
         throw new TerminalError(fixedStatusText(resp.status) ?? statusText(resp.status), resp.status);
       }
       const type = (resp.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-      if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(type)) return undefined;
+      if (!["image/png", "image/jpeg", "image/gif", "image/webp"].includes(type)) {
+        await resp.body?.cancel().catch(() => {});
+        return undefined;
+      }
       return { type, data: new Uint8Array(await resp.arrayBuffer()) };
     },
     async attachBytes(sessionName: string, sources: ByteSource[]): Promise<AttachOutcome> {

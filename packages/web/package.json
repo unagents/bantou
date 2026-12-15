@@ -39,5 +39,8 @@
     "tsx": "^4.19.0",
     "typescript": "~5.9.0",
     "vue-tsc": "3.2.5"
+  },
+  "dependencies": {
+    "undici": "^8.14.1"
   }
 }
