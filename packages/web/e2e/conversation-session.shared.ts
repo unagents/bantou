@@ -96,6 +96,57 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 
+  // L1: the conversation area is black whatever the app's colour scheme; consecutive tool calls fold into one line.
+  for (const scheme of ["dark", "light"] as const) {
+    test(`tool calls fold into one line and the area is black (${scheme} setting)`, async ({ page, stack }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      putConversationSession(stack, true);
+      const at = Date.now();
+      const evs = stack.conversations[CONV]!;
+      evs.push(
+        { kind: "tool_call", seq: 10, at, data: { toolUseId: "t1", name: "Bash", input: { command: "ls", description: "一覧を見る" } } },
+        { kind: "tool_result", seq: 11, at, data: { toolUseId: "t1", content: "a\nb", isError: false } },
+        { kind: "tool_call", seq: 12, at, data: { toolUseId: "t2", name: "Read", input: { file_path: "/x/y.ts" } } },
+        { kind: "tool_result", seq: 13, at, data: { toolUseId: "t2", content: "boom", isError: true } },
+        { kind: "tool_call", seq: 14, at, data: { toolUseId: "t3", name: "Bash", input: { command: "sleep 9" } } },
+      );
+      await open(page, CONV);
+      const conv = page.getByTestId("conversation-session");
+      const run = conv.getByTestId("tool-run");
+      await expect(run).toHaveCount(1);
+      const line = run.getByTestId("tool-run-line");
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンドを 2 回実行、ファイルを 1 件読み取り");
+      await expect(run.getByTestId("tool-run-failed")).toHaveText("失敗 1");
+      await expect(run.getByTestId("tool-run-now")).toContainText("sleep 9");
+      await expect(conv.getByTestId("ask-permission")).toBeVisible();
+      // black background, same as the 0.1.101 terminal (#020617)
+      for (const t of ["conversation-session", "conversation-scroller", "composer"]) {
+        const bg = await conv.getByTestId(t).evaluate((el) => {
+          let e: Element | null = el;
+          while (e && getComputedStyle(e).backgroundColor === "rgba(0, 0, 0, 0)") e = e.parentElement;
+          return e ? getComputedStyle(e).backgroundColor : "";
+        });
+        expect(bg).toBe("rgb(2, 6, 23)");
+      }
+      // open: one line per call; a count grows without a new row
+      await line.focus();
+      await page.keyboard.press("Enter");
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(run.getByTestId("tool-call")).toHaveCount(3);
+      await run.getByTestId("tool-call-line").first().click();
+      await expect(run.getByTestId("tool-call-input")).toBeVisible();
+      if (process.env.L1_SHOTS) await page.screenshot({ path: `${process.env.L1_SHOTS}/after-open-${scheme}-${page.viewportSize()!.width}.png` });
+      stack.conversationPush(CONV, { kind: "tool_call", toolUseId: "t4", name: "Read", input: { file_path: "/z.ts" } });
+      await expect(run.getByTestId("tool-run-summary")).toHaveText("コマンドを 2 回実行、ファイルを 2 件読み取り");
+      await expect(conv.getByTestId("tool-run")).toHaveCount(1);
+      await expect(line).toHaveAttribute("aria-expanded", "true"); // stays open on a new event
+      await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      if (process.env.L1_SHOTS) await page.screenshot({ path: `${process.env.L1_SHOTS}/after-closed-${scheme}-${page.viewportSize()!.width}.png` });
+    });
+  }
+
   // L2: a pasted image is saved and put on the composer as an attachment; an attachment alone can be sent.
   test("a pasted image becomes an attachment", async ({ page, stack }) => {
     putConversationSession(stack);
