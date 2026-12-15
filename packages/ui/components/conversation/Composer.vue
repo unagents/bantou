@@ -322,6 +322,24 @@ const btnSelf = computed(() => (isWeb.value && (!expanded.value || tight.value) 
 
 /** 文字の範囲の高さ（autoResize は使わない）。上限 = 「10 行」と「残りの高さ（会話の窓に最低 1 行を残す）」の小さい方。越えた文は中で scroll する。 */
 const MIN_VIEW = 48;
+/** 1 段に詰めた時（高さが足りない）は、釦を見える範囲に残すのを優先し、会話の窓の最低は 16px まで譲る。 */
+const viewMin = () => (tight.value ? 16 : MIN_VIEW);
+/**
+ * 2 段の形（文字の段 + 釦・クリップの段）に、釦の段 44px・文字 1 行（最低 72px の枠）・写真の列の最低 48px（+ 上の余白）が、
+ * 会話の窓に最低 MIN_VIEW を残した残りの高さへ入るか。入らなければ 1 段に詰める。WebKit の行の高さの違いに 8px の余裕を持つ。
+ * 枠の外の物（siblings）の高さだけで決め、形（tight）には依らない。
+ */
+function twoRowFits(r: HTMLElement): boolean {
+  const frame = r.parentElement;
+  if (!frame || frame.clientHeight <= 0) return true;
+  const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
+  const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
+  const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
+  const room = frame.clientHeight - used - MIN_VIEW;
+  const hasTop = attachments.value.length > 0 || failedReasons.value.length > 0;
+  const need = 32 + 10 + 44 + 72 + (hasTop ? 48 + 24 : 0) + (notice.value ? 20 : 0) + 8;
+  return room >= need;
+}
 function fit() {
   const ta = textareaEl();
   const r = root.value;
@@ -330,7 +348,7 @@ function fit() {
   const lh = Number.parseFloat(cs.lineHeight) || 24;
   const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
   const fh = r.parentElement?.clientHeight ?? 0;
-  const nowTight = fh > 0 && fh < 120;
+  const nowTight = fh > 0 && (fh < 120 || (expanded.value && !twoRowFits(r)));
   if (nowTight !== tight.value) {
     tight.value = nowTight;
     return; // 形が変わるので、描き直してからもう一度測る（watch で fit が呼ばれる）
@@ -351,17 +369,17 @@ function fit() {
     const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
     const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
     const chrome = r.offsetHeight - ta.offsetHeight;
-    cap = Math.min(cap, frame.clientHeight - used - MIN_VIEW - chrome);
+    cap = Math.min(cap, frame.clientHeight - used - viewMin() - chrome);
   }
   cap = Math.max(cap, one);
   if (frame && frame.clientHeight > 0 && attachments.value.length > 0) {
-    // 詰める順: 失敗の理由は 2 行（残りは中で scroll）→ 文字の範囲は 1 行 → 写真 56px を 48px へ。会話の窓は最低 MIN_VIEW。
+    // 詰める順: 失敗の理由は 2 行（残りは中で scroll）→ 文字の範囲は 1 行 → 写真 56px を 48px へ。会話の窓は最低 viewMin()。
     const base = Math.max(56, thumb.value);
     const withBase = (t: number) => r.offsetHeight - ta.offsetHeight + one - (thumb.value - t);
     const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
     const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
     const used2 = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
-    const room = frame.clientHeight - used2 - MIN_VIEW;
+    const room = frame.clientHeight - used2 - viewMin();
     const next = fh < 460 ? (withBase(base) > room ? 48 : 56) : 64;
     if (next !== thumb.value) thumb.value = next;
   } else {
@@ -372,7 +390,7 @@ function fit() {
   ta.style.overflowY = want > h + 1 ? "auto" : "hidden";
   fitTop(frame);
 }
-/** 写真の列と失敗の行（top）は 1 つの縦 scroll の範囲。高さが足りない時だけ、残りの高さ（会話の窓 MIN_VIEW を残す）に詰める。最低 48px。 */
+/** 写真の列と失敗の行（top）は 1 つの縦 scroll の範囲。高さが足りない時だけ、残りの高さ（会話の窓 viewMin() を残す）に詰める。最低 48px。 */
 function fitTop(frame: HTMLElement | null | undefined) {
   const t = top.value;
   const r = root.value;
@@ -382,7 +400,7 @@ function fitTop(frame: HTMLElement | null | undefined) {
   const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
   const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
   const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
-  const over = r.offsetHeight - (frame.clientHeight - used - MIN_VIEW);
+  const over = r.offsetHeight - (frame.clientHeight - used - viewMin());
   if (over <= 0) return;
   t.style.maxHeight = `${Math.max(48, t.offsetHeight - over)}px`;
   t.style.overflowY = "auto";

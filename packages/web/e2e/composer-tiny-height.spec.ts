@@ -26,7 +26,7 @@ async function open(page: Page, stack: Parameters<typeof putConversationSession>
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
-for (const vp of [{ width: 390, height: 320 }, { width: 390, height: 400 }, { width: 844, height: 200 }]) {
+for (const vp of [{ width: 390, height: 320 }, { width: 390, height: 400 }, { width: 844, height: 170 }, { width: 844, height: 200 }, { width: 844, height: 225 }, { width: 844, height: 240 }, { width: 844, height: 260 }, { width: 844, height: 305 }, { width: 844, height: 390 }]) {
   test.describe(`composer tiny height ${vp.width}x${vp.height}`, () => {
     test.use({ viewport: vp, hasTouch: true, isMobile: true });
     const reach = async (page: Page) => {
