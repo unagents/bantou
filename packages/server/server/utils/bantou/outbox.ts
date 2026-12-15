@@ -110,6 +110,8 @@ export async function createOutbox(o: {
   maxTotal?: number;
   opTimeoutMs?: number;
   questionMaxAgeMs?: number;
+  /** file を書く前の遅れ（ms。テストで書き込みの遅れを作る）。 */
+  writeDelayMs?: number;
 }): Promise<Outbox> {
   const dir = join(o.workspace, OUTBOX_DIR);
   const now = o.now ?? Date.now;
@@ -135,6 +137,7 @@ export async function createOutbox(o: {
   const file = (id: string): string => join(dir, `${id}.json`);
 
   const write = async (it: OutboxItem): Promise<void> => {
+    if (o.writeDelayMs !== undefined && o.writeDelayMs > 0) await new Promise<void>((r) => setTimeout(r, o.writeDelayMs));
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700).catch(() => {});
     const tmp = join(dir, `.${it.id}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`);

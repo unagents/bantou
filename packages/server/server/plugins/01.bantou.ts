@@ -21,7 +21,7 @@ export default defineNitroPlugin((nitro) => {
     const hard = setTimeout(() => {
       log("終了処理タイムアウト");
       process.exit(daemon?.exitCode() ?? 0);
-    }, 5000);
+    }, 10_000); // daemon.stop の中の、結果の書き込みを待つ上限（5 秒）の分を足してある
     void (async () => {
       try {
         await daemon?.stop(signal);
