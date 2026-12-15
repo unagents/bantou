@@ -90,7 +90,7 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
         case "user_message":
           lastText = null;
           turnOpen = true;
-          emit({ type: "turn-started", at, user: { text: ev.text } });
+          emit({ type: "turn-started", at, user: { text: ev.text.trim() === "" && ev.attachments?.length ? "（画像）" : ev.text } });
           return;
         case "assistant_block":
           if (ev.block === "text" && !ev.parentToolUseId && ev.text.trim() !== "") lastText = ev.text;

@@ -293,10 +293,14 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
   };
 
   /** B14: 画像は UserInput の localImage（codex 0.177.4 の型に在る）、それ以外は path を文に足す。 */
-  const input = (text: string, attachments: readonly UserAttachment[] = []): UserInput[] => [
-    ...attachments.filter((a) => a.image).map((a) => ({ type: "localImage" as const, path: a.path })),
-    { type: "text" as const, text: withPathText(text, attachments.filter((a) => !a.image).map((a) => a.path)), text_elements: [] },
-  ];
+  const input = (text: string, attachments: readonly UserAttachment[] = []): UserInput[] => {
+    const body = withPathText(text, attachments.filter((a) => !a.image).map((a) => a.path));
+    return [
+      ...attachments.filter((a) => a.image).map((a) => ({ type: "localImage" as const, path: a.path })),
+      // 文が空（画像だけの発言）なら text は付けない
+      ...(body.trim() !== "" || attachments.length === 0 ? [{ type: "text" as const, text: body, text_elements: [] }] : []),
+    ];
+  };
 
   const sendUser = (text: string, from: ClientRef, attachments: readonly UserAttachment[] = []): boolean => {
     const d = driver;
