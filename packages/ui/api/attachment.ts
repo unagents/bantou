@@ -41,7 +41,9 @@ export const attachesFileObjects = (): boolean => !!browserPick();
 export const ATTACH_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 export const ATTACH_MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 /** Why `f` cannot be attached (the paste's words), or null. */
-export function attachImageProblem(f: { type: string; size: number }): string | null {
+export function attachImageProblem(f: { type: string; size: number; name?: string }): string | null {
+  if (f.size === 0) return "空のファイル（0 byte）は付けられない";
+  if (/^image\/hei[cf]/i.test(f.type) || /\.hei[cf]$/i.test(f.name ?? "")) return "HEIC は付けられない（png / jpeg / gif / webp のみ）";
   if (!ATTACH_IMAGE_TYPES.includes(f.type)) return `画像の型が違う（${f.type}。png / jpeg / gif / webp のみ）`;
   if (f.size > ATTACH_MAX_IMAGE_BYTES) return "20MB を超えている（1 枚 20MB まで）";
   return null;

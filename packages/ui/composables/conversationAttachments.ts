@@ -3,9 +3,24 @@
 import type { AttachOutcome } from "../api/attachment";
 
 export interface PendingAttachment {
+  /** 入力欄の中の鍵。center に保存した file 名（path の添付）、または手元の file の仮の鍵（local-N、upload が終わるまで file 名は無い） */
   id: string;
   name: string;
+  /** center に保存した file 名（upload が済んだ後）。無ければ id が file 名 */
+  fileId?: string;
+  /** 付けた時の手元の data の object URL（外した時・送った後に revoke する） */
+  url?: string;
+  /** 手元の file（やり直しに使う） */
+  file?: File;
+  /** 無い = 保存済み */
+  status?: "uploading" | "failed";
+  error?: string;
 }
+
+export const serverIdOf = (a: PendingAttachment): string => a.fileId ?? a.id;
+export const revokeAttachment = (a: PendingAttachment) => {
+  if (a.url) URL.revokeObjectURL(a.url);
+};
 
 /** 保存の結果の attached を足す（同じ id は 1 つ）。 */
 export function addAttached(list: readonly PendingAttachment[], attached: AttachOutcome["attached"]): PendingAttachment[] {
@@ -23,7 +38,7 @@ export async function sendWithAttachments<R>(
   text: string,
   list: readonly PendingAttachment[],
 ): Promise<{ result: R; rest: PendingAttachment[] }> {
-  const ids = list.map((a) => a.id);
+  const ids = list.map(serverIdOf);
   const result = await send(session, text, ids.length ? ids : undefined);
   return { result, rest: result === "ok" ? [] : [...list] };
 }

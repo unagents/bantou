@@ -52,12 +52,12 @@ export function clipboardTests(url: string, ready: string) {
     expect(ev.filter((e) => e.startsWith("beforeinput:insertFromPaste")).every((e) => e.endsWith(":false"))).toBe(true);
   });
 
-  test("a spreadsheet copy (text + html + image) pastes the text and attaches no image", async ({ page, stack }) => {
+  test("a copy with text and an image pastes the text and attaches the image", async ({ page, stack }) => {
     const input = await open(page, stack, url, ready);
     await setClipboard(page, { "text/plain": "a\tb\n1\t2", "text/html": "<table><tr><td>a</td><td>b</td></tr></table>", "image/png": png });
     await page.keyboard.press(`${MOD}+V`);
     await expect(input).toHaveValue("a\tb\n1\t2");
-    await expect(page.getByTestId("composer-attachment")).toHaveCount(0);
+    await expect(page.getByTestId("composer-attachment")).toHaveCount(1);
   });
 
   test("an image-only paste still attaches the image", async ({ page, stack }) => {

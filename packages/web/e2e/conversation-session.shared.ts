@@ -22,6 +22,7 @@ export function putConversationSession(stack: Stack, ask = false) {
     stack.conversationPendingAsks[CONV] = [{ ...body, at }];
   }
   stack.sendMessageRequests.length = 0;
+  stack.sendMessageAttachments.length = 0;
   stack.answerAskRequests.length = 0;
   stack.center.tools.set("session_list", [
     { name: CONV, state: "connected", view: "conversation" },

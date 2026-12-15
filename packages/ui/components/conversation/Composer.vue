@@ -6,10 +6,11 @@
 // 芯は composables/conversationInput.ts。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Session } from "../../types/index";
-import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
-import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
+import { attachesFileObjects, pickBrowserFiles, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
+import { addAttached, sendWithAttachments } from "../../composables/conversationAttachments";
 import { sessionEventsOf } from "../../composables/conversationEvents";
 import { composerAfterSent, composerDraftOf, peekComposerDraft } from "../../composables/composerDrafts";
+import { addLocalFiles, isFailed, isUploading, removeLocal, retryUpload, settleUploads, type UploadOne } from "../../composables/composerUploads";
 import { composerOverrideOf, composerVariantOf, PC_BROWSER_QUERY, type ComposerVariant } from "../../composables/composerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { applyCommand, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
@@ -51,10 +52,27 @@ async function take(session: string, saving: () => Promise<AttachOutcome>) {
   }
 }
 
+/** 手元の file を写真として足す（版に依らず同じ動き。web は File を upload、desktop の app は bytes を保存）。 */
+function uploaderOf(s: string): UploadOne {
+  if (attachesFileObjects()) return (f) => sessionAttachFiles(s, [f], true);
+  return async (f) => (f.size === 0 ? { saved: [], errors: ["空のファイル（0 byte）は付けられない"] } : sessionAttachBytes(s, new Uint8Array(await f.arrayBuffer())));
+}
+function addFiles(files: File[]) {
+  const s = props.session;
+  const errs = addLocalFiles(s, files, uploaderOf(s));
+  composerDraftOf(s).notice = errs.length ? errs.join("\n") : null;
+}
 /** UI9: 添付の釦。file を選んで center に保存し、返った id を次の発言の添付にする（pty には打たない） */
 async function attach() {
   emit("attach");
   const s = props.session;
+  const picking = pickBrowserFiles();
+  if (picking) {
+    const files = await picking;
+    composerDraftOf(s).notice = null;
+    if (files.length > 0) addFiles(files);
+    return;
+  }
   await take(s, () => sessionAttachPick(s, true));
 }
 /** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
@@ -62,32 +80,13 @@ const attachPaths = (paths: string[]) => {
   const s = props.session;
   return take(s, () => sessionAttachPaths(s, paths, true));
 };
-const attachFiles = (files: File[]) => {
-  const s = props.session;
-  return take(s, () => sessionAttachFiles(s, files, true));
-};
-/** 貼った画像を保存して添付に載せる（文字が在る貼り付けは文字をそのまま貼り、画像は足さない）。web は File を upload、desktop は bytes を保存。 */
-async function onPaste(e: ClipboardEvent) {
+const attachFiles = async (files: File[]) => addFiles(files);
+/** 貼った画像を写真として足す。文字が一緒に在る時は文字を普通に貼り、画像も足す。 */
+function onPaste(e: ClipboardEvent) {
   const files = pastedImagesOf(e.clipboardData);
   if (files.length === 0) return;
-  e.preventDefault();
-  if (attachesFileObjects()) return void (await attachFiles(files));
-  const s = props.session;
-  await take(s, async () => {
-    const out: AttachOutcome = { saved: [], errors: [], attached: [] };
-    for (const f of files) {
-      const bad = attachImageProblem(f);
-      if (bad) {
-        out.errors.push(bad);
-        continue;
-      }
-      const r = await sessionAttachBytes(s, new Uint8Array(await f.arrayBuffer()));
-      out.saved.push(...r.saved);
-      out.attached!.push(...(r.attached ?? []));
-      out.errors.push(...r.errors);
-    }
-    return out;
-  });
+  if ((e.clipboardData?.getData("text/plain") ?? "") === "") e.preventDefault();
+  addFiles(files);
 }
 async function interruptNow() {
   try {
@@ -98,8 +97,13 @@ async function interruptNow() {
 }
 function detach(id: string) {
   const d = composerDraftOf(props.session);
-  d.attachments = removeAttached(d.attachments, id);
+  removeLocal(props.session, id);
+  if (d.attachments.length === 0) d.waiting = false;
 }
+const retry = (id: string) => retryUpload(props.session, id, uploaderOf(props.session));
+const big = ref<string | null>(null);
+const waiting = computed(() => peekComposerDraft(props.session)?.waiting ?? false);
+const thumb = ref(64);
 defineExpose({ attachments, attachPaths, attachFiles, detach });
 
 /** 変換中は v-model がまだ文を持たない事が在るので、送れる物として数える（確定してから送る）。 */
@@ -107,12 +111,40 @@ const composing = ref(false);
 const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
 
+const FAILED_NOTICE = "送れなかった画像があります";
+const WAITING_NOTICE = "画像を送っています";
 async function send() {
-  if (block.value) return;
-  gate.cancel();
   const s = props.session;
   const d = composerDraftOf(s);
-  const sentText = d.text;
+  if (d.waiting) {
+    // もう一度押すと待ちを戻す
+    d.waiting = false;
+    d.notice = null;
+    return;
+  }
+  if (block.value) return;
+  if (d.attachments.some(isFailed)) {
+    d.notice = FAILED_NOTICE;
+    return;
+  }
+  if (d.attachments.some(isUploading)) {
+    gate.cancel();
+    d.waiting = true;
+    d.notice = WAITING_NOTICE;
+    await settleUploads(s, () => !!d.waiting);
+    if (!d.waiting) return;
+    d.waiting = false;
+    if (d.attachments.some(isFailed)) {
+      d.notice = FAILED_NOTICE;
+      return;
+    }
+    d.notice = null;
+    if (sendBlockOf({ text: d.text, locked: !!props.locked, sending: d.sending, attachments: d.attachments.length })) return;
+  }
+  if (d.sending) return;
+  gate.cancel();
+  const sentRaw = d.text;
+  const sentText = sentRaw.trim() === "" ? "" : sentRaw;
   const sentList = [...d.attachments];
   d.sending = true;
   d.notice = null;
@@ -121,7 +153,7 @@ async function send() {
     d.notice = sendNoticeOf(result);
     if (result === "ok") {
       // 送った分だけ消す（送信中に打ち足した文・足した添付は残す）
-      composerAfterSent(d, sentText, sentList.map((a) => a.id));
+      composerAfterSent(d, sentRaw, sentList.map((a) => a.id));
       if (props.session === s) emit("sent");
     }
   } catch (e) {
@@ -212,6 +244,8 @@ function fit() {
   const cs = getComputedStyle(ta);
   const lh = Number.parseFloat(cs.lineHeight) || 24;
   const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
+  const fh = r.parentElement?.clientHeight ?? 0;
+  thumb.value = fh > 0 && fh < 460 ? 44 : 64;
   ta.style.height = "auto";
   ta.style.overflowY = "hidden";
   const want = ta.scrollHeight;
@@ -245,7 +279,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
-watch([text, expanded, variant, () => attachments.value.length, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
+watch([text, expanded, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -301,10 +335,54 @@ function onKeydown(e: KeyboardEvent) {
       :data-expanded="expanded ? '' : undefined"
       data-testid="composer-field"
     >
-      <ul v-if="attachments.length > 0" class="flex min-w-0 gap-1 overflow-x-auto px-2 pb-1 pt-1 [grid-area:chips]" data-testid="composer-attachments">
-        <li v-for="a in attachments" :key="a.id" class="flex max-w-full shrink-0 items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs" data-testid="composer-attachment">
-          <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
-          <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
+      <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-1 overflow-x-auto px-2 pb-1 pt-1 [grid-area:chips]" data-testid="composer-attachments">
+        <li
+          v-for="a in attachments"
+          :key="a.id"
+          :class="a.url ? 'relative shrink-0' : 'flex max-w-full shrink-0 items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs'"
+          :data-status="a.status ?? 'ready'"
+          data-testid="composer-attachment"
+        >
+          <template v-if="a.url">
+            <button
+              type="button"
+              class="relative block overflow-hidden rounded-xl"
+              :class="a.status === 'failed' ? 'ring-2 ring-(--ui-error)' : ''"
+              :style="{ width: `${thumb}px`, height: `${thumb}px` }"
+              :aria-label="`${a.name} を大きく見る`"
+              data-testid="composer-attachment-image"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="big = a.url!"
+            >
+              <img :src="a.url" :alt="a.name" class="size-full object-cover" :class="a.status ? 'opacity-60' : ''" />
+              <span v-if="a.status === 'uploading'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-progress" role="status" aria-label="画像を送っています">
+                <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-white" />
+              </span>
+              <span v-else-if="a.status === 'failed'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-failed" aria-hidden="true">
+                <UIcon name="i-lucide-circle-alert" class="size-6 text-(--ui-error)" />
+              </span>
+            </button>
+            <button
+              type="button"
+              class="absolute -right-1 -top-1 grid size-8 place-items-center"
+              aria-label="画像を外す"
+              data-testid="composer-attachment-remove"
+              @pointerdown.prevent
+              @mousedown.prevent
+              @click="detach(a.id)"
+            >
+              <span class="grid size-5 place-items-center rounded-full bg-slate-950/80 text-white"><UIcon name="i-lucide-x" class="size-3.5" /></span>
+            </button>
+            <div v-if="a.status === 'failed'" class="mt-0.5 flex items-center gap-1 text-xs text-(--ui-error)" :style="{ maxWidth: `${thumb + 40}px` }" data-testid="composer-attachment-error">
+              <span class="min-w-0 truncate" :title="a.error">{{ a.error }}</span>
+              <button type="button" class="shrink-0 underline" data-testid="composer-attachment-retry" @pointerdown.prevent @mousedown.prevent @click="retry(a.id)">やり直す</button>
+            </div>
+          </template>
+          <template v-else>
+            <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
+            <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
+          </template>
         </li>
       </ul>
       <UTextarea
@@ -344,14 +422,19 @@ function onKeydown(e: KeyboardEvent) {
         :class="[btnSelf, block ? 'bg-slate-800 text-slate-600' : 'bg-sky-600 text-white hover:bg-sky-500']"
         :disabled="!!block"
         aria-label="送信"
-        :aria-busy="sending ? 'true' : undefined"
+        :aria-busy="sending || waiting ? 'true' : undefined"
         data-testid="composer-send"
         @pointerdown.prevent
         @mousedown.prevent
         @click="gate.press()"
       >
-        <UIcon :name="sending ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending ? 'animate-spin' : ''" />
+        <UIcon :name="sending || waiting ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending || waiting ? 'animate-spin' : ''" />
       </button>
     </div>
+    <Teleport to="body">
+      <div v-if="big" class="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-2" data-testid="composer-image-big" @click="big = null">
+        <img :src="big" alt="" class="max-h-full max-w-full object-contain" />
+      </div>
+    </Teleport>
   </div>
 </template>

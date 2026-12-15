@@ -163,8 +163,8 @@ test("R36 low5 入力欄は添付の数を送れるかの判断に渡す（添�
 describe("pastedImagesOf", () => {
   const img = { type: "image/png" } as File;
   const txt = { type: "text/plain" } as File;
-  test("文字と画像の両方: 文字を貼る（画像は足さない）", () => {
-    assert.deepEqual(pastedImagesOf({ files: [img], getData: (t) => (t === "text/plain" ? "a\tb" : "") }), []);
+  test("文字と画像の両方: 画像も返す（文は呼び手が貼る）", () => {
+    assert.deepEqual(pastedImagesOf({ files: [img], getData: (t) => (t === "text/plain" ? "a\tb" : "") }), [img]);
   });
   test("画像だけ: 画像を返す（画像以外は除く）", () => {
     assert.deepEqual(pastedImagesOf({ files: [img, txt], getData: () => "" }), [img]);

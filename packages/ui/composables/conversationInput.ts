@@ -106,12 +106,10 @@ export function escInterrupts(e: { key: string; isComposing?: boolean; keyCode?:
 }
 
 /**
- * 貼り付けで添付に足す画像。clipboard に文字（text/plain が空でない）が在る時は文字を貼る（表計算・Word 等のコピー）ので空。
- * 文字が無く画像だけの時だけ画像を返す。
+ * 貼り付けで添付に足す画像。文字が一緒に在る時も画像を返す（文は呼び手が普通に貼り、画像は添付に足す）。
  */
 export function pastedImagesOf(data: { files?: ArrayLike<File> | null; getData?: (type: string) => string } | null | undefined): File[] {
   if (!data) return [];
-  if ((data.getData?.("text/plain") ?? "") !== "") return [];
   return Array.from(data.files ?? []).filter((f) => f.type.startsWith("image/"));
 }
 
