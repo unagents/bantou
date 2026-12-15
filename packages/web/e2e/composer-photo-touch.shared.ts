@@ -39,7 +39,7 @@ export function photoTouchTests(vp: { width: number; height: number }, touch: bo
     test("middle opens (inside the visible area), × removes only one, send stays reachable", async ({ page, stack }) => {
       await setup(page, stack, { fail: false, n: 0 });
       if (visualH !== vp.height) await setVisual(page, visualH);
-      await page.getByTestId("composer-attach").click();
+      await act(page.getByTestId("composer-attach"));
       await page.getByTestId("attach-file-input").setInputFiles(files);
       const photos = page.getByTestId("composer-attachment-image");
       await expect(photos).toHaveCount(3);
@@ -89,7 +89,7 @@ export function photoTouchTests(vp: { width: number; height: number }, touch: bo
       const state = { fail: true, n: 0 };
       await setup(page, stack, state);
       if (visualH !== vp.height) await setVisual(page, visualH);
-      await page.getByTestId("composer-attach").click();
+      await act(page.getByTestId("composer-attach"));
       await page.getByTestId("attach-file-input").setInputFiles(files);
       const err = page.getByTestId("composer-attachment-error");
       await expect(err).toHaveCount(1);
