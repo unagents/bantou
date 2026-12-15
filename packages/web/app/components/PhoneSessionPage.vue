@@ -109,6 +109,7 @@ function renamed(from: string, to: string) {
         color="neutral"
         icon="i-lucide-settings"
         label="設定"
+        class="relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']"
         :disabled="fromConfig(name)"
         data-testid="session-settings-open"
         :data-name="name"
@@ -122,13 +123,14 @@ function renamed(from: string, to: string) {
         icon="i-lucide-moon"
         label="スリープ"
         :aria-label="`${name} をスリープさせる`"
+        class="relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']"
         :disabled="sleepState.disabled"
         :title="sleepState.title"
         data-testid="session-sleep"
         :data-name="name"
         @click="clickSleepHere"
       />
-      <SessionRemoteButton :name="name" size="sm" />
+      <SessionRemoteButton :name="name" size="sm" class="relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']" />
       <UButton
         v-if="loginNeeded"
         size="sm"
@@ -187,7 +189,7 @@ function renamed(from: string, to: string) {
         @dragover="conversationDrop.onDragOver"
         @drop="conversationDrop.onDrop"
       >
-        <StatusBar :session="name" :info="row ?? null" />
+        <StatusBar :session="name" :info="row ?? null" phone />
         <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="name" />
         <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" />
       </div>

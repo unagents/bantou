@@ -8,7 +8,7 @@ const props = defineProps<{
   unreachable?: boolean;
   reason?: string | null;
   instructions?: boolean;
-  /** Phone page: the remote button lives in the tool row, and the context usage is a bar + percent. */
+  /** Phone page: the remote button lives in the tool row, and the context usage is in the status bar under the tabs. */
   phone?: boolean;
   /** W33: the session's agent and model (shown as a small mark; absent: not shown). */
   modelMark?: (Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string }) | null;
@@ -31,7 +31,8 @@ const props = defineProps<{
     </UTooltip>
     <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
     <SessionModelMark v-if="modelMark" class="min-w-7 shrink-[1000]" :session="modelMark" />
-    <ContextUsage :usage="contextUsage" :bar="phone" class="ml-auto" data-scope="header" />
+    <!-- Phone: the ctx bar lives in the conversation's status bar (StatusBar phone); here only back / name / model mark. -->
+    <ContextUsage v-if="!phone" :usage="contextUsage" class="ml-auto" data-scope="header" />
     <SessionRemoteButton v-if="!phone" :class="contextUsage ? '' : 'ml-auto'" :name="name" />
   </div>
 </template>
