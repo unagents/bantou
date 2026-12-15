@@ -216,7 +216,23 @@ export function secretsOf(url: string, token: string | undefined): string[] {
  */
 export function scrub(text: string, url: string, token: string | undefined): string {
   const out = maskSecrets(text, secretsOf(url, token));
-  return out.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s@]*@/gi, "$1");
+  return stripUserinfo(out);
+}
+
+/**
+ * Drop `userinfo@` after `scheme://`. Linear time: find `://` first, then look back at the scheme only
+ * (a regex that starts at every letter of a long lowercase run is quadratic).
+ */
+function stripUserinfo(text: string): string {
+  return text.replace(/:\/\/[^/\s@]*@/g, (m, off: number, str: string) => {
+    let i = off;
+    let letter = false;
+    while (i > 0 && /[a-z0-9+.-]/i.test(str[i - 1]!)) {
+      i--;
+      if (/[a-z]/i.test(str[i]!)) { letter = true; break; }
+    }
+    return letter ? "://" : m;
+  });
 }
 
 function errText(e: unknown): string {

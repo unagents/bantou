@@ -283,3 +283,13 @@ test("ensureNoBrowser: bin dir の権限を 0700 に直し、symlink の file �
   assert.equal((await lstat(f)).isSymbolicLink(), false);
   assert.equal((await stat(other)).mode & 0o777, 0o644);
 });
+
+test("redactTail: hostile long lines finish fast and bare URLs are still hidden", () => {
+  for (const s of ["a".repeat(100_000), "a.".repeat(50_000), "a://".repeat(25_000), "http://" + "b".repeat(100_000)]) {
+    const t = performance.now();
+    redactTail(s);
+    assert.ok(performance.now() - t < 50, "slow");
+  }
+  assert.equal(redactTail("go to auth.example.com/device?x=1 now"), "go to [url] now");
+  assert.equal(redactTail("Auth.Example.COM/x"), "[url]");
+});

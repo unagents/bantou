@@ -132,8 +132,21 @@ const DEVICE_CODE_RE = /\b[A-Z0-9]{4}-[A-Z0-9]{5}\b/;
 const DEVICE_CODE_FALLBACK_RE = /\b[A-Z0-9]{3,8}-[A-Z0-9]{3,8}\b/;
 /** 伏せる時の code（L1: 1 行の中の全部・小文字も）。 */
 const REDACT_CODE_RE = /\b[A-Za-z0-9]{3,8}-[A-Za-z0-9]{3,8}\b/g;
-/** scheme の無い URL（L1）。 */
-const REDACT_BARE_URL_RE = /\b[a-z0-9.-]+\.[a-z]{2,}\/\S*/gi;
+/** scheme の無い URL（L1）。`.tld/…` を先に探し、host の頭は後ろ向きに辿る（host から始める正規表現は、長い連続で 2 乗に遅い）。 */
+const REDACT_BARE_URL_RE = /\.[a-z]{2,}\/\S*/gi;
+function redactBareUrls(l: string): string {
+  let out = "";
+  let last = 0;
+  REDACT_BARE_URL_RE.lastIndex = 0;
+  for (let m = REDACT_BARE_URL_RE.exec(l); m; m = REDACT_BARE_URL_RE.exec(l)) {
+    let i = m.index;
+    while (i > last && /[a-z0-9.-]/i.test(l[i - 1]!)) i--;
+    if (i === m.index) continue; // host が空
+    out += l.slice(last, i) + "[url]";
+    last = m.index + m[0].length;
+  }
+  return out + l.slice(last);
+}
 
 /** 親の env から除く名前（codex の shell の env と同じ。`*` で終わる物は前方一致）。 */
 function excludedByPattern(k: string): boolean {
@@ -175,9 +188,8 @@ export function ensureNoBrowser(dir: string): string {
 export function redactTail(text: string, lines = 3): string {
   const ls = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0).slice(-lines);
   return ls
-    .map((l) => l
-      .replace(/https?:\/\/\S+/g, "[url]")
-      .replace(REDACT_BARE_URL_RE, "[url]")
+    .map((l) => redactBareUrls(l
+      .replace(/https?:\/\/\S+/g, "[url]"))
       .replace(REDACT_CODE_RE, "[code]")
       .replace(/[A-Za-z0-9#_\-.]{20,}/g, "[redacted]"))
     .join(" / ");
