@@ -50,7 +50,8 @@ export interface ConversationSupervisorOptions {
    * 起こし直し（予期しない終了）では呼ばない。signal は stop() で abort する。
    */
   preflight?: (signal: AbortSignal) => Promise<{ ok: true } | { ok: false; reason: string }>;
-  onStateChange?: (state: SupervisorState, prev: SupervisorState) => void;
+  /** cause = "output": user の行も command_lifecycle も無く、claude の出力（assistant・partial）で busy になった（E2-2） */
+  onStateChange?: (state: SupervisorState, prev: SupervisorState, cause?: "output") => void;
   /** claude の session_id が替わった（/clear 等）。prev は前の id（最初は null）。 */
   onSessionId?: (id: string, prev: string | null) => void;
   /** 起こし直した（origin を後の B15 が使う） */
@@ -125,11 +126,11 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   o.askBroker?.bindSessionId(() => sessionId ?? "");
   const canUseTool = o.onCanUseTool ?? o.askBroker?.onCanUseTool;
 
-  const setState = (next: SupervisorState) => {
+  const setState = (next: SupervisorState, cause?: "output") => {
     if (next === state) return;
     const prev = state;
     state = next;
-    o.onStateChange?.(next, prev);
+    o.onStateChange?.(next, prev, cause);
   };
 
   const pushEvent = (body: ConversationEventBody) => {
@@ -179,7 +180,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
     if (state === "ready" && (fresh || lifecycle === "started" || out.some((x) => x.type === "event" && x.event.kind === "user_message"))) {
       selfTurn = true;
-      setState("busy");
+      setState("busy", fresh && lifecycle !== "started" && !out.some((x) => x.type === "event" && x.event.kind === "user_message") ? "output" : undefined);
     } else if (lifecycle === "completed" && selfTurn) {
       // 遅れて来た completed で center の send の busy を消さない（自分で始めた turn の時だけ）
       selfTurn = false;

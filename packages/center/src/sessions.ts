@@ -507,8 +507,8 @@ export function createSessionManager(opts: {
       if (sent) opts.startup?.release(rec.name);
       else opts.startup?.abort(rec.name);
     };
-    const onStateChange = (state: SupervisorState, prev: SupervisorState): void => {
-      bridge.onStateChange(state, prev);
+    const onStateChange = (state: SupervisorState, prev: SupervisorState, cause?: "output"): void => {
+      bridge.onStateChange(state, prev, cause);
       opts.events?.publish({ reason: "changed", name: rec.name });
     };
     const onRestart = (info: { attempt: number; sessionId: string | null }): void => {

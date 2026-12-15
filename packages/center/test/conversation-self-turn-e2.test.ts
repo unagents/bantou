@@ -12,6 +12,8 @@ import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { createConversationSupervisor, type SupervisorState } from "../src/conversation/conversation-supervisor.js";
 import { classifyStreamLine } from "../src/conversation/types.js";
+import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
+import { createSessionActivityTracker } from "../src/session-activity.js";
 import type { ClaudeStreamDriverOptions } from "../src/conversation/claude-stream-driver.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-self-turn-"));
@@ -31,9 +33,23 @@ async function setup() {
   const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, s)) });
   const states: SupervisorState[] = [];
   let feed: (v: unknown) => void = () => {};
+  const startedAt = new Date().toISOString();
+  const tracker = createSessionActivityTracker();
+  const activities: string[] = [];
+  const bridge = createConversationAgentEvents({
+    publish: (evs) => {
+      if (tracker.applyEvents(name, evs, startedAt)) activities.push(tracker.get(name, startedAt, true).activity);
+    },
+  });
+  hub.subscribe(name, hub.page(name, { latest: true }, 1).headSeq, hub.epoch, (item) => {
+    if (item.kind !== "partial") bridge.onEvent(item);
+  });
   const s = createConversationSupervisor({
     session: name, guard, hub, budget, claudePath: "x", cwd: ROOT, env: {}, contextPoll: false,
-    onStateChange: (st) => states.push(st),
+    onStateChange: (st, prev, cause) => {
+      states.push(st);
+      bridge.onStateChange(st, prev, cause);
+    },
     driverFactory: (o: ClaudeStreamDriverOptions) => {
       feed = (v) => o.onLine(classifyStreamLine(v));
       return {
@@ -49,7 +65,7 @@ async function setup() {
     },
   });
   assert.deepEqual(await s.start(), { ok: true });
-  return { s, states, feed: (v: unknown) => feed(v) };
+  return { s, states, activities, tracker, name, startedAt, feed: (v: unknown) => feed(v) };
 }
 const asst = (id: string, content: unknown[] = [{ type: "text", text: "hi" }], extra = {}) => ({ type: "assistant", session_id: "s1", message: { id, role: "assistant", content }, ...extra });
 const result = { type: "result", subtype: "success", session_id: "s1", is_error: false, result: "x" };
@@ -100,4 +116,13 @@ test("center の send の turn は今まで通り（busy → ready）", async ()
   t.feed(asst("m1"));
   t.feed(result);
   assert.deepEqual(t.states, ["ready", "busy", "ready"]);
+});
+
+test("自分で始めた turn は作業状態 working、result の後で idle", async () => {
+  const t = await setup();
+  t.feed(asst("m1"));
+  assert.equal(t.tracker.get(t.name, t.startedAt, true).activity, "working");
+  t.feed(result);
+  await until(() => t.tracker.get(t.name, t.startedAt, true).activity === "idle");
+  assert.deepEqual(t.activities.filter((a, i, arr) => a !== arr[i - 1]), ["idle", "working", "idle"]);
 });

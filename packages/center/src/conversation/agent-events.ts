@@ -29,7 +29,7 @@ export type ConversationAgentEventsOptions = {
 };
 
 export interface ConversationAgentEvents {
-  onStateChange(state: SupervisorState, prev: SupervisorState): void;
+  onStateChange(state: SupervisorState, prev: SupervisorState, cause?: "output"): void;
   onSessionId(id: string, prev: string | null): void;
   onRestart(info: { attempt: number; sessionId: string | null }): void;
   /** hub に入った確定の event（購読で受けた物。partial は渡さない） */
@@ -45,12 +45,20 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
   let origin: "startup" | "resume" = o.resumed ? "resume" : "startup";
   let readySent = false;
   let lastText: string | null = null;
+  /** turn-started を出して turn-ended をまだ出していない（user_message の無い turn の始まりを busy から補う為。E2-2） */
+  let turnOpen = false;
   const openAsks = new Set<string>();
   const tasks = new Set<string>();
   const emit = (ev: AgentEvent) => o.publish([ev]);
 
   return {
-    onStateChange(state, prev) {
+    onStateChange(state, prev, cause) {
+      // claude が自分で始めた turn（user_message も command_lifecycle も無く、出力で busy になった）は turn-started にする
+      if (state === "busy" && prev === "ready" && cause === "output" && !turnOpen) {
+        turnOpen = true;
+        lastText = null;
+        emit({ type: "turn-started", at: now() });
+      }
       if (state === "ready" && (prev === "starting" || !readySent)) {
         readySent = true;
         emit({ type: "ready", at: now(), origin });
@@ -63,6 +71,7 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
       origin = info.sessionId ? "resume" : "startup";
       readySent = false;
       lastText = null;
+      turnOpen = false;
       openAsks.clear();
       tasks.clear();
     },
@@ -71,6 +80,7 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
       switch (ev.kind) {
         case "user_message":
           lastText = null;
+          turnOpen = true;
           emit({ type: "turn-started", at, user: { text: ev.text } });
           return;
         case "assistant_block":
@@ -80,6 +90,7 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
           const outcome = ev.result === "success" ? "complete" : ev.result === "interrupted" ? "aborted" : "error";
           const lastMessage = lastText;
           lastText = null;
+          turnOpen = false;
           emit({ type: "turn-ended", at, outcome, lastMessage, ...(outcome === "error" && ev.reason ? { errorKind: ev.reason, errorClass: errorClassOf(ev.reason) } : {}) });
           return;
         }
