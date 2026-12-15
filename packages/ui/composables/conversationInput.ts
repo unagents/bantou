@@ -135,3 +135,25 @@ export function queuedCountOf(events: readonly ConversationEvent[]): number {
 export function loginNeededOf(auth: string | null | undefined): boolean {
   return auth === "login_required" || auth === "keychain_locked";
 }
+
+/**
+ * 改行の釦: textarea の caret の位置に改行を 1 つ入れる（選んだ文字は置き換える）。送らない。
+ * execCommand("insertText") は browser の undo の履歴に載り（元に戻せる）、input event も出る（v-model が追従する）。
+ * 使えない（false を返す / 例外）時は setRangeText で入れ、input event を自分で出す（この時は undo に載らない）。
+ * 変換中（composing）は何もしない（変換中の文字を壊さない）。入れたら true。
+ */
+export function insertNewline(el: HTMLTextAreaElement, composing = false): boolean {
+  if (composing || el.disabled || el.readOnly) return false;
+  el.focus({ preventScroll: true });
+  let done = false;
+  try {
+    done = document.execCommand("insertText", false, "\n");
+  } catch {
+    done = false;
+  }
+  if (!done) {
+    el.setRangeText("\n", el.selectionStart, el.selectionEnd, "end");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  return true;
+}
