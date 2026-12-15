@@ -26,7 +26,7 @@ import { replyPrompt } from "./prompts";
 import { createPendingPersister, takePending, type PendingJob } from "./pending";
 import { clearRunning, createRunningBook, killWorkerGroup, orphanGroupAlive, processAlive, readRunning, type KillResult } from "./running";
 import { createNoticeBox } from "./notices";
-import { createOutbox } from "./outbox";
+import { createOutbox, peerHeardAfter } from "./outbox";
 import { createWorkQueue, LOAD_FACTOR, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
@@ -378,7 +378,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       return { to_id: r?.to_id };
     },
     brokerVersion: () => brokerVer.version(),
-    peerAlive: async (id) => (await client.listPeers("all")).some((p) => (p as { id?: string }).id === id),
+    peerAlive: async (id, sentAt) => peerHeardAfter((await client.listPeers("all")) as Array<{ id?: string; last_seen?: string }>, id, sentAt),
     log,
     ...(deps.outboxTickMs !== undefined ? { tickMs: deps.outboxTickMs, retryMinMs: deps.outboxTickMs, retryMaxMs: deps.outboxTickMs * 4 } : {}),
     ...(deps.outboxVerifyMs !== undefined ? { verifyMs: deps.outboxVerifyMs } : {}),

@@ -3,7 +3,7 @@
  * 中身のある message（worker の結果・質問・承認の依頼・失敗の知らせ）は、ここに書いてから送る。
  * 保証は「少なくとも 1 回、同じ id」（本文の report-id）。受け手は同じ report-id の 2 通目を無視する。
  * - 送信が error なら残し、5 秒から 60 秒まで間隔を延ばして送り直す（cap ごと。片方が詰まっても他の cap は止めない。同じ cap 宛ては出来た順）。
- * - 送れた後: broker が 0.14.2 以後なら消す（broker が名前で預かる）。古い・不明なら 120 秒後に宛先の登録が在るか見て、在れば消し、無ければ同じ id で送り直す。
+ * - 送れた後: broker が 0.14.2 以後なら消す（broker が名前で預かる）。古い・不明なら 120 秒後に宛先の登録が在るか見て、在り、その最後の heartbeat が送った時刻より後なら消し、無ければ同じ id で送り直す。
  * - 期限 7 日、1 cap 200 件・全体 1000 件（越えたら古い物から捨てて log に残す）。壊れた file は捨てて起動を止めない。
  */
 import { randomBytes } from "node:crypto";
@@ -39,6 +39,8 @@ export interface OutboxItem {
   created_at: string;
   /** 送れた時の宛先の登録 id（古い broker の確かめ用）。 */
   sent_to_id?: string;
+  /** 送れた時刻（ms）。確かめで、宛先の最後の heartbeat がこれより後かを見る。 */
+  sent_at?: number;
   /** この時刻（ms）以後に宛先の登録を確かめる。 */
   verify_at?: number;
   /** 質問の項目: 解けた（答え・stop・時間切れ）時に消す。値は worker_id。 */
@@ -69,6 +71,17 @@ const isStr = (v: unknown): v is string => typeof v === "string" && v.length > 0
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 const ID_OK = /^[A-Za-z0-9_.-]+$/;
 
+/**
+ * 宛先の登録が在り、その最後の heartbeat（listPeers の last_seen、ISO 8601 文字列）が送った時刻（ms）より後か。
+ * last_seen が無い・読めない時は id だけで見る。PC のスリープ等で heartbeat が遅れた時は、送り直して二重に届く側に倒れる。
+ */
+export function peerHeardAfter(peers: ReadonlyArray<{ id?: string; last_seen?: string }>, toId: string, sentAtMs: number): boolean {
+  const p = peers.find((x) => x.id === toId);
+  if (p === undefined) return false;
+  const t = typeof p.last_seen === "string" ? Date.parse(p.last_seen) : Number.NaN;
+  return Number.isNaN(t) ? true : t > sentAtMs;
+}
+
 /** "0.14.2" 以上か。読めない版は false（古い扱い）。 */
 export function brokerHolds(version: string | undefined): boolean {
   if (version === undefined) return false;
@@ -84,8 +97,8 @@ export async function createOutbox(o: {
   send: (to: string, text: string) => Promise<SendOk>;
   /** broker の版（分からなければ undefined）。 */
   brokerVersion: () => Promise<string | undefined>;
-  /** 宛先の登録 id が今も在るか。 */
-  peerAlive: (toId: string) => Promise<boolean>;
+  /** 宛先の登録 id が今も在り、その最後の heartbeat が sentAtMs より後か。 */
+  peerAlive: (toId: string, sentAtMs: number) => Promise<boolean>;
   log: (msg: string) => void;
   now?: () => number;
   retryMinMs?: number;
@@ -224,6 +237,7 @@ export async function createOutbox(o: {
           created_at: d.created_at as string,
           ...(isStr(d.sent_to_id) ? { sent_to_id: d.sent_to_id } : {}),
           ...(typeof d.verify_at === "number" ? { verify_at: d.verify_at } : {}),
+          ...(typeof d.sent_at === "number" ? { sent_at: d.sent_at } : {}),
           ...(isStr(d.question_id) ? { question_id: d.question_id } : {}),
         });
       } catch (e) {
@@ -290,7 +304,8 @@ export async function createOutbox(o: {
       await drop(it, "宛先の登録 id が不明で確かめられない", "消した");
     } else {
       it.sent_to_id = r.to_id;
-      it.verify_at = now() + verifyMs;
+      it.sent_at = now();
+      it.verify_at = it.sent_at + verifyMs;
       await write(it).catch((e: unknown) => o.log(`送信箱: 書けない id=${it.id} ${errMsg(e)}`));
     }
     return true;
@@ -306,17 +321,18 @@ export async function createOutbox(o: {
         if (it.verify_at > now()) continue;
         let alive = false;
         try {
-          alive = await withTimeout(o.peerAlive(it.sent_to_id), "宛先の確かめ");
+          alive = await withTimeout(o.peerAlive(it.sent_to_id, it.sent_at ?? it.verify_at - verifyMs), "宛先の確かめ");
         } catch {
           // 確かめられない: 次の周回で
           continue;
         }
         if (alive) {
-          await drop(it, "宛先の登録が在った", "消した");
+          await drop(it, "宛先の登録が在り、送った後に heartbeat が在った", "消した");
           continue;
         }
         delete it.verify_at;
         delete it.sent_to_id;
+        delete it.sent_at;
         if (!(await sendItem(it, true))) return;
         continue;
       }
