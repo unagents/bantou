@@ -10,7 +10,7 @@ const isThinking = computed(() => props.block === "thinking");
 <template>
   <div class="text-sm" data-testid="message-assistant" :data-streaming="streaming ? 'true' : undefined">
     <details v-if="isThinking" class="text-(--color-cork-muted)">
-      <summary class="cursor-pointer text-xs">thinking</summary>
+      <summary class="cursor-pointer text-xs">考えた事</summary>
       <div class="whitespace-pre-wrap break-words text-xs">{{ text }}</div>
     </details>
     <MarkdownView v-else :source="text" />

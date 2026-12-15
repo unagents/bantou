@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
+import { sessionEventsOf } from "../../composables/conversationEvents";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { applyCommand, commandCandidatesOf, escInterrupts, createNewlineGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
@@ -25,10 +26,7 @@ const text = ref("");
 const sending = ref(false);
 const notice = ref<string | null>(null);
 const picked = ref(0);
-const events = computed(() => {
-  void version.value;
-  return store.get(props.session)?.events ?? [];
-});
+const events = sessionEventsOf(store, version, () => props.session);
 const work = computed(() => statusOf(props.info, events.value).work);
 /** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れたら空にする */
 const attachments = ref<PendingAttachment[]>([]);
@@ -218,7 +216,7 @@ function onKeydown(e: KeyboardEvent) {
       <UButton
         icon="i-lucide-send"
         size="sm"
-        class="max-lg:ml-2 max-[359px]:ml-0 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
+        class="min-[360px]:max-lg:ml-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:justify-center"
         :disabled="!!block"
         :loading="sending"
         aria-label="送る"

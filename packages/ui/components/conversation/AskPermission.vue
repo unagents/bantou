@@ -11,6 +11,15 @@ const gate = computed(() => gateOf(props.ask));
 const summary = computed(() => askInputSummaryOf(props.ask.input));
 const denying = ref(false);
 const reason = ref("");
+// 欄（max-h 168px）から溢れる時だけ「続きは scroll」を出す。
+const box = ref<HTMLElement | null>(null);
+const overflowing = ref(false);
+function measure() {
+  const el = box.value;
+  overflowing.value = !!el && el.scrollHeight > el.clientHeight + 1;
+}
+onMounted(measure);
+watch(summary, () => nextTick(measure));
 </script>
 
 <template>
@@ -18,7 +27,8 @@ const reason = ref("");
     <div v-if="gate" class="font-medium [overflow-wrap:anywhere]" data-testid="ask-gate">{{ gate.title }}</div>
     <template v-else>
       <div class="font-mono font-medium" data-testid="ask-tool">{{ ask.toolName }}</div>
-      <div class="max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-xs" data-testid="ask-input">{{ summary }}</div>
+      <div ref="box" class="max-h-[168px] overflow-auto whitespace-pre-wrap break-all font-mono text-xs" data-testid="ask-input">{{ summary }}</div>
+      <div v-if="overflowing" class="text-xs text-(--color-cork-muted)" data-testid="ask-input-more">全 {{ summary.length }} 文字。続きは scroll</div>
       <div v-if="ask.description" class="text-xs text-(--color-cork-muted) [overflow-wrap:anywhere]" data-testid="ask-description">{{ ask.description }}</div>
     </template>
     <div v-if="!done" class="mt-2 flex flex-wrap items-center gap-2">

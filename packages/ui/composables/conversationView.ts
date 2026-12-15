@@ -121,7 +121,8 @@ export function rowsOf(
       else if (isRestartInterrupt(result.content)) out.outcome = "interrupted";
       else {
         const t = endAfter(result.seq);
-        if (t && t.result === "interrupted") out.outcome = "interrupted";
+        // 中断とみなすのは、その結果が turn の最後（結果と turn_end の間に、他の呼び出し・発言が無い）の時だけ
+        if (t && t.result === "interrupted" && !events.some((x) => x.seq > result.seq && x.seq < t.seq && (x.kind === "tool_call" || x.kind === "assistant_block"))) out.outcome = "interrupted";
       }
     }
     return out;
@@ -194,7 +195,7 @@ export function toolRowStateOf(it: { result?: Pick<ToolResultBody, "isError">; e
   return toolStateOf(it.result);
 }
 
-export const TOOL_STATE_LABEL: Record<ToolRowState, string> = { running: "実行中", success: "成功", error: "error", denied: "許可しなかった", interrupted: "中断", waiting: "許可待ち", background: "実行中（裏）" };
+export const TOOL_STATE_LABEL: Record<ToolRowState, string> = { running: "実行中", success: "成功", error: "失敗", denied: "許可しなかった", interrupted: "中断", waiting: "許可待ち", background: "実行中（裏）" };
 
 export function toolStateClassOf(state: ToolRowState): string {
   return state === "error" ? "text-(--color-cork-danger-text)" : state === "denied" || state === "interrupted" || state === "waiting" || state === "background" ? "text-(--color-cork-muted)" : state === "running" ? "text-(--color-cork-muted) animate-pulse" : "text-(--color-cork-success-text)";
@@ -294,14 +295,15 @@ export function taskStatusText(status: string, taskType?: string): string {
 
 /** subagent の見出しの 1 行: 「subagent: 説明（n 件）」と最後の task の進み。 */
 export function subagentLineOf(row: { call: Pick<ToolCallBody, "name" | "input">; children: readonly unknown[] }): string {
-  return `subagent: ${toolSummaryOf(row.call) || row.call.name}（${row.children.length} 件）`;
+  return `サブエージェント: ${toolSummaryOf(row.call) || row.call.name}（${row.children.length} 件）`;
 }
 
 export function taskProgressOf(tasks: readonly Pick<TaskBody, "phase" | "summary" | "taskStatus" | "taskType">[]): string | null {
   const last = tasks[tasks.length - 1];
   if (!last) return null;
   if (last.phase === "notification" && last.taskStatus) return `${taskStatusText(last.taskStatus, last.taskType)}${last.summary ? `: ${clip(last.summary)}` : ""}`;
-  return last.summary ? `${last.phase}: ${clip(last.summary)}` : last.phase;
+  const phase = last.phase === "started" ? "始めた" : last.phase;
+  return last.summary ? `${phase}: ${clip(last.summary)}` : phase;
 }
 
 /**
@@ -567,10 +569,10 @@ export function oneLineOf(e: ConversationEvent): string {
     case "context":
       return `context: ${Math.round(e.percentage)}%`;
     case "divider":
-      return e.reason === "migrated" ? "— 会話の表示へ移った（前の会話はここより上） —" : e.reason === "compact" ? "— 会話を圧縮した —" : e.reason === "clear" ? "— 会話を新しくした —" : e.reason === "resession" ? "— リセッション —" : `— ${e.reason} —`;
+      return e.reason === "migrated" ? "— 会話の表示へ移った（前の会話はここより上） —" : e.reason === "compact" ? "— 会話を圧縮した —" : e.reason === "clear" ? "— 会話を新しくした —" : e.reason === "resession" ? "— リセッション —" : e.reason === "wake" ? "— 起床 —" : e.reason === "restart" ? "— 再起動 —" : `— ${e.reason} —`;
     case "notice":
       if (e.code === "system:compact") return "— 会話を圧縮した —";
-      return e.level === "info" ? `info: ${e.text}` : e.text;
+      return e.text;
     case "resync":
       return "resync";
     default:

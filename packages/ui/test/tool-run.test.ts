@@ -93,6 +93,11 @@ describe("I2-2 失敗の数え方", () => {
     assert.equal(runFailedOf(items), 0);
     assert.equal(runInterruptedOf(items), 2);
   });
+  test("失敗の後に別の呼び出しが続いて、後で中断した時は、失敗のまま", () => {
+    const items = itemsOf([call("a", "Bash"), res("a", true), call("b", "Bash"), res("b", false), turnEnd("interrupted")]);
+    assert.equal(runFailedOf(items), 1);
+    assert.equal(runInterruptedOf(items), 0);
+  });
   test("再起動の中断の tool_result（文「再起動で中断した」）は失敗でなく中断", () => {
     const r = ev({ kind: "tool_result", toolUseId: "a", content: "再起動で中断した", isError: true });
     const items = itemsOf([call("a", "Bash"), r]);

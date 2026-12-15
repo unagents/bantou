@@ -113,7 +113,7 @@ describe("subagent groups (UI3)", () => {
       [`e${c1.seq}`, "t:cc1"],
     );
     assert.equal((g.children[1] as Extract<ConversationRow, { type: "tool" }>).result, c3);
-    assert.equal(subagentLineOf(g), "subagent: 調べる（2 件）");
+    assert.equal(subagentLineOf(g), "サブエージェント: 調べる（2 件）");
     assert.deepEqual(g.tasks, [task]);
     assert.equal(taskProgressOf(g.tasks), "updated: 半分");
   });

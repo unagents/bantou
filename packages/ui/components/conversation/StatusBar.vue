@@ -2,6 +2,7 @@
 // 状態の帯（設計 6、計画 UI5）。作業状態・context・model・permission mode・割り込みの釦（作業中だけ）。
 // 値の元: 会話の event（status・context）を先に、無ければ Session の field（activity・contextUsage）。芯は composables/conversationInput.ts。
 import { computed, ref } from "vue";
+import { sessionEventsOf } from "../../composables/conversationEvents";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { backgroundMarksOf, canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
 import type { Session } from "../../types/index";
@@ -11,10 +12,7 @@ const emit = defineEmits<{ relogin: [] }>();
 const loginNeeded = computed(() => loginNeededOf(props.auth));
 const { store, version } = useConversationStore();
 
-const events = computed(() => {
-  void version.value;
-  return store.get(props.session)?.events ?? [];
-});
+const events = sessionEventsOf(store, version, () => props.session);
 const status = computed(() => statusOf(props.info, events.value));
 const contextLabel = computed(() => contextLabelOf(status.value.context));
 const bgMarks = computed(() => backgroundMarksOf(props.info?.background));
