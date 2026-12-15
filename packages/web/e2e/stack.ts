@@ -76,6 +76,10 @@ export interface Stack {
   conversationPaged: Record<string, number>;
   /** UI7: `conversation` subscriptions the backend holds open for `session`. */
   conversationStreams(session: string): number;
+  /** The center goes away: every open subscription is cut hard and `/graphql` is cut at once, until `centerUp`. */
+  centerDown(): void;
+  /** The center is back as a new start: a new epoch (the sequence numbers and ids of the conversations are the test's to renew first). */
+  centerUp(epoch: string): void;
   /** UI7: what `sendMessage` / `answerAsk` were asked. */
   sendMessageRequests: { session: unknown; text: unknown }[];
   /** the attachmentIds each sendMessage carried (same order as sendMessageRequests) */
@@ -167,8 +171,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     list.push(e);
     for (const r of conversationSubs.get(session) ?? []) next(r, { conversation: eventOf(session, e) });
   };
+  let epoch = "e2e-epoch";
+  let centerIsDown = false;
   center.override = (_method, req, res) => {
     if ((req.url ?? "").split("?")[0] !== "/graphql") return false;
+    if (centerIsDown) return res.destroy(), true;
     const body = (center.log.at(-1)?.body ?? {}) as { query?: string; variables?: Record<string, unknown> };
     const q = body.query ?? "";
     const v = body.variables ?? {};
@@ -179,7 +186,10 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       if (/conversation\(/.test(q)) {
         const session = String(v.session);
         const after = Number(v.after ?? 0);
-        for (const e of conversations[session] ?? []) if (e.seq > after) next(res, { conversation: eventOf(session, e) });
+        const list = conversations[session] ?? [];
+        // like the center: another epoch (the center started again) gets a resync and then live events only
+        if (v.epoch && v.epoch !== epoch) next(res, { conversation: { kind: "resync", seq: list.at(-1)?.seq ?? 0, at: Date.now(), sessionId: "sid-" + session, data: { epoch } } });
+        else for (const e of list) if (e.seq > after) next(res, { conversation: eventOf(session, e) });
         conversationSubs.set(session, [...(conversationSubs.get(session) ?? []), res]);
         res.on("close", () => conversationSubs.set(session, (conversationSubs.get(session) ?? []).filter((r) => r !== res)));
       } else {
@@ -267,7 +277,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const upto = size ? list.filter((e) => e.seq < before) : list;
       const page = size ? upto.slice(-size) : upto;
       const hasOlder = size ? upto.length > page.length : false;
-      return json({ conversationPage: { events: page.map((e) => eventOf(session, e)), oldestSeq: page[0]?.seq ?? 0, headSeq: list.at(-1)?.seq ?? 0, epoch: "e2e-epoch", hasOlder, truncatedBefore: false, partial: [] } }), true;
+      return json({ conversationPage: { events: page.map((e) => eventOf(session, e)), oldestSeq: page[0]?.seq ?? 0, headSeq: list.at(-1)?.seq ?? 0, epoch, hasOlder, truncatedBefore: false, partial: [] } }), true;
     }
     if (/pendingAsks\(/.test(q)) return json({ pendingAsks: (conversationPendingAsks[String(v.session)] ?? []).map((a) => { const { askId, ...data } = a; return { askId, data }; }) }), true;
     if (/sendMessage\(/.test(q)) {
@@ -544,6 +554,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     conversationPush,
     conversationPaged,
     conversationStreams: (session) => (conversationSubs.get(session) ?? []).length,
+    centerDown: () => {
+      centerIsDown = true;
+      for (const c of conns.splice(0)) c.destroy();
+      for (const l of conversationSubs.values()) for (const r of l.splice(0)) r.destroy();
+    },
+    centerUp: (e) => {
+      epoch = e;
+      centerIsDown = false;
+    },
     sendMessageRequests,
     sendMessageAttachments,
     answerAskRequests,
