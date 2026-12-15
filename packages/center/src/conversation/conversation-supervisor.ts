@@ -103,6 +103,10 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   let restarts = 0;
   /** center の send で無く始まった turn の最中（B22） */
   let selfTurn = false;
+  /** 見た assistant の message id（上限つき）。result の後に遅れて来た同じ turn の断片を、新しい turn と取り違えない為 */
+  const seenMessageIds = new Set<string>();
+  /** stream_event の今の message id（message_start で替わる） */
+  let streamingId: string | null = null;
   const gateAbort = new AbortController();
   /** B12: 最初の turn が始まるまでの入力の lock */
   let inputLocked = true;
@@ -141,18 +145,39 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     o.onSessionId?.(id, prev);
   };
 
+  /** turn の出力の行の message id。出力で無い行・replay は undefined、id の分からない partial は null。 */
+  const turnOutputId = (line: ClassifiedStreamLine): string | null | undefined => {
+    if (line.kind === "assistant") {
+      if ((line.line as { isReplay?: unknown }).isReplay) return undefined;
+      return typeof line.line.message.id === "string" && line.line.message.id ? line.line.message.id : (line.line.uuid ?? null);
+    }
+    if (line.kind === "stream_event") {
+      const ev = line.line.event as { type: string; message?: { id?: unknown } };
+      if (ev.type === "message_start") streamingId = typeof ev.message?.id === "string" ? ev.message.id : null;
+      return streamingId;
+    }
+    return undefined;
+  };
+
   const onLine = (line: ClassifiedStreamLine) => {
     if (channel?.handleLine(line)) return;
     if (line.kind === "system" && line.line.subtype === "init") rememberSessionId(line.line.session_id);
     if (line.kind === "result") rememberSessionId(line.line.session_id);
     const out = normalizer.push(line);
     if (out.length) o.hub.push(o.session, out);
+    // E2-2: claude が自分で始めた turn（assistant の出力・tool の呼び出し・partial）。replay と、終わった turn の遅れた断片は除く
+    const outputId = turnOutputId(line);
+    const fresh = outputId !== undefined && outputId !== null && !seenMessageIds.has(outputId);
+    if (outputId) {
+      seenMessageIds.add(outputId);
+      if (seenMessageIds.size > 500) seenMessageIds.delete(seenMessageIds.values().next().value as string);
+    }
     if (line.kind === "result") selfTurn = false;
     if (line.kind === "result" && state === "busy") setState("ready");
     if (line.kind === "result") contextPoll?.afterTurn();
     // B22: center の send の無い turn（messenger の知らせで claude が自分で始めた turn 等）も状態に出す
     const lifecycle = line.kind === "unknown" && line.line.type === "command_lifecycle" ? (line.line as { state?: unknown }).state : undefined;
-    if (state === "ready" && (lifecycle === "started" || out.some((x) => x.type === "event" && x.event.kind === "user_message"))) {
+    if (state === "ready" && (fresh || lifecycle === "started" || out.some((x) => x.type === "event" && x.event.kind === "user_message"))) {
       selfTurn = true;
       setState("busy");
     } else if (lifecycle === "completed" && selfTurn) {
@@ -173,6 +198,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
   /** 1 つの process を起こして initialize まで。 */
   const launch = async (resume: string | null): Promise<SupervisorStartResult> => {
     normalizer = createNormalizer({ now, sessionId: sessionId ?? "" });
+    streamingId = null;
     let spawnError: Error | null = null;
     const d = factory({
       claudePath: o.claudePath,

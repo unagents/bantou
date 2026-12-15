@@ -1,0 +1,103 @@
+/**
+ * E2-2: claude が自分で始めた turn（center の send も command_lifecycle も user 行も無い。assistant・tool の呼び出し・partial が来る）も作業中（busy）にする。
+ * 偽の driver で行を直接流す。本物の claude は起こさない。
+ */
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createBufferBudget } from "../src/conversation/buffer-budget.js";
+import { createConversationHub } from "../src/conversation/conversation-hub.js";
+import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
+import { createConversationSupervisor, type SupervisorState } from "../src/conversation/conversation-supervisor.js";
+import { classifyStreamLine } from "../src/conversation/types.js";
+import type { ClaudeStreamDriverOptions } from "../src/conversation/claude-stream-driver.js";
+
+const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-self-turn-"));
+after(() => rmSync(ROOT, { recursive: true, force: true }));
+const until = async (f: () => boolean) => {
+  const end = Date.now() + 3000;
+  while (!f()) {
+    if (Date.now() > end) throw new Error("timeout");
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+
+async function setup() {
+  const name = `s-${Math.random().toString(36).slice(2, 8)}`;
+  const budget = createBufferBudget({ epoch: "ep1" });
+  const hub = createConversationHub({ budget });
+  const guard = createProcessGuard({ lockPath: (s) => lockFileIn(join(ROOT, s)) });
+  const states: SupervisorState[] = [];
+  let feed: (v: unknown) => void = () => {};
+  const s = createConversationSupervisor({
+    session: name, guard, hub, budget, claudePath: "x", cwd: ROOT, env: {}, contextPoll: false,
+    onStateChange: (st) => states.push(st),
+    driverFactory: (o: ClaudeStreamDriverOptions) => {
+      feed = (v) => o.onLine(classifyStreamLine(v));
+      return {
+        pid: process.pid,
+        exited: null,
+        send: (v: unknown) => {
+          const r = v as { type?: string; request_id?: string };
+          if (r.type === "control_request") setImmediate(() => feed({ type: "control_response", response: { subtype: "success", request_id: r.request_id, response: { capabilities: [], commands: [] } } }));
+          return true;
+        },
+        stop: async () => ({ code: 0, signal: null }),
+      };
+    },
+  });
+  assert.deepEqual(await s.start(), { ok: true });
+  return { s, states, feed: (v: unknown) => feed(v) };
+}
+const asst = (id: string, content: unknown[] = [{ type: "text", text: "hi" }], extra = {}) => ({ type: "assistant", session_id: "s1", message: { id, role: "assistant", content }, ...extra });
+const result = { type: "result", subtype: "success", session_id: "s1", is_error: false, result: "x" };
+
+test("ready で assistant の出力が来たら busy、result で ready", async () => {
+  const t = await setup();
+  assert.equal(t.s.state, "ready");
+  t.feed(asst("m1"));
+  assert.equal(t.s.state, "busy");
+  t.feed(result);
+  assert.equal(t.s.state, "ready");
+  assert.deepEqual(t.states, ["ready", "busy", "ready"]);
+});
+
+test("tool の呼び出し・partial（message_start）でも busy", async () => {
+  const a = await setup();
+  a.feed(asst("m1", [{ type: "tool_use", id: "tu", name: "Bash", input: {} }]));
+  assert.equal(a.s.state, "busy");
+  const b = await setup();
+  b.feed({ type: "stream_event", session_id: "s1", event: { type: "message_start", message: { id: "m9" } } });
+  assert.equal(b.s.state, "busy");
+  b.feed(result);
+  assert.equal(b.s.state, "ready");
+});
+
+test("result の後に遅れて来た同じ turn の断片・replay・system の行は busy にしない", async () => {
+  const t = await setup();
+  t.feed(asst("m1"));
+  t.feed({ type: "stream_event", session_id: "s1", event: { type: "message_start", message: { id: "m1" } } });
+  t.feed(result);
+  assert.equal(t.s.state, "ready");
+  t.feed(asst("m1"));
+  t.feed({ type: "stream_event", session_id: "s1", event: { type: "message_start", message: { id: "m1" } } });
+  t.feed({ type: "stream_event", session_id: "s1", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "a" } } });
+  assert.equal(t.s.state, "ready");
+  t.feed(asst("old", [{ type: "text", text: "past" }], { isReplay: true }));
+  t.feed({ type: "system", subtype: "init", session_id: "s1" });
+  t.feed({ type: "system", subtype: "status", status: "requesting", session_id: "s1" });
+  assert.equal(t.s.state, "ready");
+  // 新しい message id なら次の turn
+  t.feed(asst("m2"));
+  assert.equal(t.s.state, "busy");
+});
+
+test("center の send の turn は今まで通り（busy → ready）", async () => {
+  const t = await setup();
+  assert.equal(t.s.send("hello"), true);
+  t.feed(asst("m1"));
+  t.feed(result);
+  assert.deepEqual(t.states, ["ready", "busy", "ready"]);
+});
