@@ -22,7 +22,7 @@ import {
 import type { AskForApproval, JsonRpcNotification, SandboxMode, ThreadStartParams, UserInput } from "./codex-app-server-types.js";
 import { askReplyToCodex, codexRequestToAsk, createCodexNormalizer, LEGACY_APPROVAL_METHODS, type CodexNormalizer } from "./codex-normalize.js";
 import type { ControlResult } from "./control-channel.js";
-import { codexTurnsOutputs, importHistoryIfEmpty } from "./history-import.js";
+import { codexTurnsOutputs, createAttachmentMatcher, importHistoryIfEmpty } from "./history-import.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import type { BufferBudget } from "./buffer-budget.js";
 import type { NormalizedOutput } from "./normalize.js";
@@ -61,6 +61,8 @@ export interface CodexConversationSupervisorOptions {
   budget: BufferBudget;
   codexPath: string;
   cwd: string;
+  /** 保存済みの添付の dir（<workspace>/<session>/attachments）。前の会話の画像を添付の id に突き合わせる */
+  attachmentsDir?: string;
   env: NodeJS.ProcessEnv;
   prefixArgs?: string[];
   extraArgs?: string[];
@@ -249,7 +251,8 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
     // E1b: resume で hub に前の会話が無ければ、thread/resume の答えの turns から取り込む
     if (resume) {
       try {
-        importHistoryIfEmpty(o.hub, o.session, codexTurnsOutputs((t.result.thread as { turns?: unknown } | undefined)?.turns, sessionId ?? resume, now));
+        const matcher = o.attachmentsDir ? await createAttachmentMatcher(o.attachmentsDir) : undefined;
+        importHistoryIfEmpty(o.hub, o.session, codexTurnsOutputs((t.result.thread as { turns?: unknown } | undefined)?.turns, sessionId ?? resume, now, matcher));
       } catch (e) {
         log(`codex の前の会話の取り込みに失敗: ${o.session} ${e instanceof Error ? e.message : String(e)}`);
       }

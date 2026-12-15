@@ -5,6 +5,7 @@
 // 芯（行の並び・高さ・付いて行き）は composables/conversationView.ts。
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
+import { waitingSeqsOf } from "../../composables/conversationInput";
 import { createRowResize } from "../../composables/conversationRowResize";
 import { groupToolRuns, noticeGroupOpen, noticeGroupToggleKeys, rowSeqOf } from "../../composables/toolRun";
 import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, oneLineDanger, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
@@ -28,6 +29,8 @@ const virtual = new VirtualRows();
 let seqOfKey = new Map<string, number>();
 const follow = new ScrollFollow(virtual, (key) => seqOfKey.get(key));
 const rows = shallowRef<ConversationRow[]>([]);
+/** まだ待っている発言の seq（turn_end より後の queued だけ。後は「待ち」の印を消す） */
+const waiting = shallowRef<Set<number>>(new Set());
 const range = shallowRef<VirtualRange>({ start: 0, end: 0, padTop: 0, padBottom: 0, total: 0 });
 const unseen = ref(0);
 /** 窓の高さから、一番下の余白（最後の発言と窓の下の端の間）を引いた物。付いて行く・下寄せの計算はこの高さで行う。 */
@@ -96,6 +99,7 @@ function pinBottom() {
 function pull() {
   const s = store.get(props.session);
   const next = s ? groupToolRuns(rowsOf(s.events, s.partials, edgeMarkOf(s), s.pendingAsks)) : [];
+  waiting.value = s ? waitingSeqsOf(s.events) : new Set();
   void relayout(() => {
     seqOfKey = new Map(next.flatMap((r) => {
       const seq = rowSeqOf(r);
@@ -272,7 +276,7 @@ onBeforeUnmount(() => {
           />
           <SubagentGroup v-else-if="row.type === 'subagent'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <AskCard v-else-if="row.type === 'ask'" :session="session" :ask="row.ask" :resolved="row.resolved" />
-          <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event" :session="session" />
+          <MessageUser v-else-if="row.event.kind === 'user_message'" :message="row.event.queued && !waiting.has(row.event.seq) ? { ...row.event, queued: false } : row.event" :session="session" />
           <MessageAssistant v-else-if="row.event.kind === 'assistant_block'" :text="row.event.text" :block="row.event.block" />
           <div v-else class="text-xs" :class="oneLineDanger(row.event) ? 'text-(--color-cork-danger-text) [overflow-wrap:anywhere]' : 'truncate text-(--color-cork-muted)'" data-testid="conversation-oneline">{{ oneLineOf(row.event) }}</div>
         </div>

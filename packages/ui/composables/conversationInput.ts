@@ -148,6 +148,20 @@ export function queuedCountOf(events: readonly ConversationEvent[]): number {
   return n;
 }
 
+/**
+ * まだ待っている発言の seq: 最後の turn_end より後の queued の user_message（queuedCountOf と同じ決まり）。
+ * 発言の「待ち」の印はこれに入っている間だけ出す（turn が終わった後は、event の queued が true のままでも消す）。
+ */
+export function waitingSeqsOf(events: readonly ConversationEvent[]): Set<number> {
+  const out = new Set<number>();
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i]!;
+    if (e.kind === "turn_end") break;
+    if (e.kind === "user_message" && e.queued) out.add(e.seq);
+  }
+  return out;
+}
+
 /** The session's claude needs a re-login (the StatusBar's 「要再ログイン」 shows for these auth states). */
 export function loginNeededOf(auth: string | null | undefined): boolean {
   return auth === "login_required" || auth === "keychain_locked";

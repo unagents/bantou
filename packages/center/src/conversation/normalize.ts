@@ -72,6 +72,17 @@ export const INTERRUPTED_TEXT = "中断した";
 const CALLS_MAX = 2000;
 /** center が送っていない発言（peer 等）の本文として残す先頭の長さ（文字） */
 export const PEER_TEXT_MAX = 2000;
+/**
+ * system 以外で、進み具合・内部の状態だけの行の type（会話に出さない）。claude 2.1.330 の本体の出力の type から:
+ * tool_progress（長い道具の経過・heartbeat）・keep_alive・ping・stream_request_start・compact_progress・sdk_status・session_state_changed・
+ * command_lifecycle・rate_limit_event（account の情報）・prompt_suggestion。UI の表（systemNotice.ts の NON_SYSTEM_LINE_CLASS）と同じ顔ぶれ。
+ * これ以外の知らない type は unknown_line の notice（UI が「通知 N 件」にまとめる）。
+ */
+export const SILENT_LINE_TYPES: ReadonlySet<string> = new Set([
+  "command_lifecycle", "rate_limit_event", "tool_progress", "keep_alive", "ping", "stream_request_start",
+  "compact_progress", "sdk_status", "session_state_changed", "prompt_suggestion",
+]);
+
 /** origin.kind がこれなら利用者（自分）の発言と見る。human は端末で利用者が打った発言（transcript の実測） */
 const OWN_ORIGIN_KINDS = new Set(["center", "user", "sdk", "stdin", "human"]);
 
@@ -507,7 +518,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
         return [];
       case "unknown":
         if (classified.line.type === "conversation_reset") return [ev({ kind: "divider", reason: "clear" })];
-        if (classified.line.type === "command_lifecycle" || classified.line.type === "rate_limit_event") return [];
+        if (typeof classified.line.type === "string" && SILENT_LINE_TYPES.has(classified.line.type)) return [];
         // 生の JSON は出さない（account の利用制限などが入る）。type の名前だけ
         return [notice("info", "unknown_line", typeof classified.line.type === "string" && classified.line.type !== "" ? classified.line.type : "(type 無し)")];
     }

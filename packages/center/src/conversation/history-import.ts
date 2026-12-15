@@ -6,9 +6,10 @@
  * - claude は jsonl（<CLAUDE_CONFIG_DIR>/projects/<cwd の記号を - にした名前>/<id>.jsonl）。codex は thread/resume の答えの turns。
  * - 出すのは新しい側から hub の上限まで（event-log が古い側を捨て、droppedBefore が付く）。transcript は読むだけ。
  */
-import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { AttachmentRef } from "./types.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import { createCodexNormalizer } from "./codex-normalize.js";
@@ -134,16 +135,106 @@ function userPromptText(content: unknown): string | undefined {
   return content.some((b) => isRec(b) && b.type === "image") ? "" : undefined;
 }
 
-/** 画像の block の数（添付の印。保存した file 名は transcript に無いので名前は付けない） */
-function imageRefs(content: unknown): AttachmentRef[] {
-  if (!Array.isArray(content)) return [];
-  const n = content.filter((b) => isRec(b) && b.type === "image").length;
-  return Array.from({ length: n }, (_, i) => ({ id: `history-image-${i + 1}`, name: `image-${i + 1}`, mimeType: "image/*" }));
+const SAVED_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.(png|jpe?g|gif|webp)$/i;
+
+/** session の attachments の直下の保存済みの画像と、transcript の画像（base64）を突き合わせる物。 */
+export interface AttachmentMatcher {
+  /** base64 の画像 → 一致した保存済みの file 名（無ければ undefined） */
+  match(base64: string): string | undefined;
+  /** この path が attachments 直下の保存済みの file か（codex の localImage 用）→ file 名 */
+  byPath(path: string): string | undefined;
 }
 
-function createClaudeTranscriptReader(sessionId: string, now: () => number) {
+/**
+ * attachments の dir を 1 回だけ列挙し（名前・大きさだけ。読まない）、突き合わせる物を作る。
+ * 起動を遅くしない: 大きさが同じ候補だけ読んで sha256 を取り、file ごとに 1 回だけ（結果を使い回す）。dir が無い・読めなければ何も一致しない物。
+ */
+export async function createAttachmentMatcher(dir: string): Promise<AttachmentMatcher> {
+  const root = resolve(dir);
+  const bySize = new Map<number, string[]>();
+  const names = new Set<string>();
+  try {
+    for (const f of await readdir(root)) {
+      if (!SAVED_NAME.test(f)) continue;
+      try {
+        const st = await stat(join(root, f));
+        if (!st.isFile()) continue;
+        names.add(f);
+        const l = bySize.get(st.size);
+        if (l) l.push(f);
+        else bySize.set(st.size, [f]);
+      } catch {
+        // 読めない file は飛ばす
+      }
+    }
+  } catch {
+    // dir が無ければ空
+  }
+  const hashes = new Map<string, string | null>();
+  const hashOf = (f: string): string | null => {
+    let h = hashes.get(f);
+    if (h === undefined) {
+      try {
+        h = createHash("sha256").update(readFileSync(join(root, f))).digest("hex");
+      } catch {
+        h = null;
+      }
+      hashes.set(f, h);
+    }
+    return h;
+  };
+  return {
+    match(base64) {
+      if (bySize.size === 0 || typeof base64 !== "string" || base64 === "") return undefined;
+      const body = Buffer.from(base64, "base64");
+      const cands = bySize.get(body.length);
+      if (!cands) return undefined;
+      const want = createHash("sha256").update(body).digest("hex");
+      return cands.find((f) => hashOf(f) === want);
+    },
+    byPath(path) {
+      const f = basename(path);
+      return names.has(f) && resolve(dirname(path)) === root ? f : undefined;
+    },
+  };
+}
+
+const placeholder = (i: number, mimeType = "image/*"): AttachmentRef => ({ id: `history-image-${i + 1}`, name: `image-${i + 1}`, mimeType });
+const savedRef = (file: string, mimeType: string | undefined): AttachmentRef => ({ id: file, name: file, mimeType: mimeType || "image/*" });
+
+/** 画像の block → 添付の印。保存済みの file と一致すれば file 名を id にする（写真を読む URL が作れる）。一致しなければ仮の印（名前は付けない） */
+function imageRefs(content: unknown, matcher?: AttachmentMatcher): AttachmentRef[] {
+  if (!Array.isArray(content)) return [];
+  const refs: AttachmentRef[] = [];
+  for (const b of content) {
+    if (!isRec(b) || b.type !== "image") continue;
+    const src = isRec(b.source) ? b.source : undefined;
+    const mime = src && typeof src.media_type === "string" ? src.media_type : undefined;
+    const file = matcher && src && src.type === "base64" && typeof src.data === "string" ? matcher.match(src.data) : undefined;
+    refs.push(file ? savedRef(file, mime) : placeholder(refs.length, mime));
+  }
+  return refs;
+}
+
+/** queued_command の発言の出し方: 利用者の発言は user、messenger 等の peer は peer、それ以外（task の知らせ・plugin・hook 等）は出さない */
+function queuedFrom(att: Record<string, unknown>): "user" | "peer" | undefined {
+  if (att.isMeta === true) return undefined;
+  if (typeof att.commandMode === "string" && att.commandMode !== "prompt") return undefined;
+  const origin = att.origin;
+  if (origin === undefined || origin === null) return "user";
+  if (!isRec(origin) || typeof origin.kind !== "string") return undefined;
+  if (origin.kind === "peer") return "peer";
+  return ["center", "user", "sdk", "stdin", "human"].includes(origin.kind) ? "user" : undefined;
+}
+
+/** 文が利用者の発言でなく claude / harness の差し込みの形か */
+const INJECTED_TEXT = /^\s*<(system-reminder|task-notification|local-command-|command-name|user-prompt-submit-hook|bash-)/;
+
+function createClaudeTranscriptReader(sessionId: string, now: () => number, matcher?: AttachmentMatcher) {
   const normalizer = createNormalizer({ now, sessionId });
   const out: NormalizedOutput[] = [];
+  // 動作中に送った発言（queued_command）の文。同じ発言は直後の user の行にも在るので、二重に出さない（assistant の行が来たら捨てる）
+  let pendingQueued: { uuid?: string; text: string }[] = [];
   const line = (raw: string): void => {
     if (!raw.trim()) return;
     let value: unknown;
@@ -152,7 +243,20 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number) {
     } catch {
       return;
     }
+    if (isRec(value) && value.type === "attachment" && isRec(value.attachment) && value.attachment.type === "queued_command") {
+      if (value.isSidechain === true) return;
+      const att = value.attachment;
+      const from = queuedFrom(att);
+      if (!from) return;
+      const t = userPromptText(att.prompt);
+      const imgs = imageRefs(att.prompt, matcher);
+      if (t === undefined || (t.trim() === "" && imgs.length === 0) || INJECTED_TEXT.test(t)) return;
+      pendingQueued.push({ ...(typeof value.uuid === "string" ? { uuid: value.uuid } : {}), text: t.trim() });
+      out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: from }, queued: false, at: now(), sessionId } });
+      return;
+    }
     if (!isRec(value) || (value.type !== "user" && value.type !== "assistant") || !isRec(value.message)) return;
+    if (value.type === "assistant") pendingQueued = [];
     if (value.isMeta === true) return;
     // LOW-1: サブ agent（sidechain）の行は親の無い本文になるので、assistant・user とも取り込まない
     if (value.isSidechain === true) return;
@@ -164,8 +268,11 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number) {
         const tail = typeof value.parent_tool_use_id === "string" && value.parent_tool_use_id !== "";
         // transcript の user は center の echo と区別が付かない（origin が無い）ので、文は全部ここで出す。tool_result は normalize に任せる
         const t = userPromptText(content);
-        const imgs = imageRefs(content);
-        if (!tail && t !== undefined && (t.trim() !== "" || imgs.length > 0)) {
+        const imgs = imageRefs(content, matcher);
+        // queued_command で出した発言と同じ（uuid 一致、または中身が同じで順が前）なら出さない
+        const dupIdx = tail || t === undefined ? -1 : pendingQueued.findIndex((q) => (typeof value.uuid === "string" && q.uuid === value.uuid) || q.text === t.trim());
+        if (dupIdx >= 0) pendingQueued.splice(dupIdx, 1);
+        if (!tail && dupIdx < 0 && t !== undefined && (t.trim() !== "" || imgs.length > 0)) {
           out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: isExternalUserLine(value) ? "peer" : "user" }, queued: false, at: now(), sessionId } });
         }
         out.push(...normalizer.push(c).filter((o) => !(o.type === "event" && o.event.kind === "user_message")));
@@ -181,15 +288,15 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number) {
 }
 
 /** claude の jsonl の本文 → 会話の event（古い → 新しい）。読めない行・会話でない行は飛ばす。 */
-export function claudeTranscriptOutputs(text: string, sessionId: string, now: () => number = Date.now): NormalizedOutput[] {
-  const r = createClaudeTranscriptReader(sessionId, now);
+export function claudeTranscriptOutputs(text: string, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher): NormalizedOutput[] {
+  const r = createClaudeTranscriptReader(sessionId, now, matcher);
   for (const raw of text.split("\n")) r.line(raw);
   return r.result();
 }
 
 /** 非同期版: 一定の行ごとに event loop へ譲る（13 session の移行で loop を数秒止めない）。 */
-export async function claudeTranscriptOutputsAsync(text: string, sessionId: string, now: () => number = Date.now): Promise<NormalizedOutput[]> {
-  const r = createClaudeTranscriptReader(sessionId, now);
+export async function claudeTranscriptOutputsAsync(text: string, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher): Promise<NormalizedOutput[]> {
+  const r = createClaudeTranscriptReader(sessionId, now, matcher);
   let pos = 0;
   let n = 0;
   while (pos < text.length) {
@@ -203,7 +310,7 @@ export async function claudeTranscriptOutputsAsync(text: string, sessionId: stri
 }
 
 /** codex の thread の turns → 会話の event（古い → 新しい）。 */
-export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => number = Date.now): NormalizedOutput[] {
+export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher): NormalizedOutput[] {
   if (!Array.isArray(turns)) return [];
   const n = createCodexNormalizer({ now, sessionId });
   const out: NormalizedOutput[] = [];
@@ -215,7 +322,17 @@ export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => 
         if (item.type === "userMessage") {
           const parts = Array.isArray(item.content) ? item.content : [];
           const t = parts.filter((p) => isRec(p) && p.type === "text" && typeof p.text === "string").map((p) => (p as { text: string }).text).join("\n");
-          const imgs = parts.filter((p) => isRec(p) && (p.type === "image" || p.type === "localImage")).map((_, i) => ({ id: `history-image-${i + 1}`, name: `image-${i + 1}`, mimeType: "image/*" }));
+          const imgs: AttachmentRef[] = [];
+          for (const p of parts) {
+            if (!isRec(p) || (p.type !== "image" && p.type !== "localImage")) continue;
+            let file: string | undefined;
+            if (matcher && p.type === "localImage" && typeof p.path === "string") file = matcher.byPath(p.path);
+            else if (matcher && typeof p.url === "string") {
+              const m = /^data:[^;,]*;base64,(.*)$/s.exec(p.url);
+              if (m) file = matcher.match(m[1]!);
+            }
+            imgs.push(file ? savedRef(file, undefined) : placeholder(imgs.length));
+          }
           if (t.trim() !== "" || imgs.length > 0) out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: "user" }, queued: false, at: now(), sessionId } });
           continue;
         }
