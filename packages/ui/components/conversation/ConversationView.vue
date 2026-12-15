@@ -270,6 +270,7 @@ onBeforeUnmount(() => {
             :ended="row.ended"
             :outcome="row.outcome"
             :background="row.background"
+            :waiting="row.waiting"
             :open="isOpen(row.key)"
             :full="isOpen(`${row.key}:full`)"
             @toggle="toggle(row.key)"

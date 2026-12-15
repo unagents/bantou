@@ -64,6 +64,15 @@ export function canInterrupt(work: WorkState | null, subagents = 0): boolean {
   return work === "working" || (work === "idle" && subagents > 0);
 }
 
+/** 状態の印の隣に出す、裏の作業の数（0・不明・負は出さない）。 */
+export function backgroundMarksOf(bg: { subagents?: number | null; tasks?: number | null } | null | undefined): string[] {
+  const ok = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
+  const out: string[] = [];
+  if (ok(bg?.subagents)) out.push(`サブエージェント ${bg!.subagents}`);
+  if (ok(bg?.tasks)) out.push(`裏の実行 ${bg!.tasks}`);
+  return out;
+}
+
 /** 送れない理由（null = 送れる）。 */
 export type SendBlock = "empty" | "locked" | "sending";
 export function sendBlockOf(o: { text: string; locked: boolean; sending: boolean; attachments?: number }): SendBlock | null {

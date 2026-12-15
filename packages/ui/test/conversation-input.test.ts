@@ -303,3 +303,16 @@ t8("I8: 残る英語", () => {
   assert.equal(oneLineOf(ev({ kind: "turn_end", result: "error", reason: "error_max_turns" })), "エラーで終わった: 回数の上限");
   assert.equal(oneLineOf(ev({ kind: "turn_end", result: "error", reason: "zzz" })), "エラーで終わった: zzz");
 });
+
+import { backgroundMarksOf } from "../composables/conversationInput";
+test("I8-6: 状態の印の隣に 裏の数（0 と不明は出さない）", () => {
+  assert.deepEqual(backgroundMarksOf({ subagents: 2, tasks: 1 }), ["サブエージェント 2", "裏の実行 1"]);
+  assert.deepEqual(backgroundMarksOf({ subagents: 0, tasks: 3 }), ["裏の実行 3"]);
+  assert.deepEqual(backgroundMarksOf({ subagents: 0, tasks: 0 }), []);
+  assert.deepEqual(backgroundMarksOf(null), []);
+  assert.deepEqual(backgroundMarksOf(undefined), []);
+  assert.deepEqual(backgroundMarksOf({ subagents: NaN, tasks: -1 } as never), []);
+  const bar = readFileSync(new URL("../components/conversation/StatusBar.vue", import.meta.url), "utf8");
+  assert.match(bar, /backgroundMarksOf\(props\.info\?\.background\)/);
+  assert.match(bar, /status-background/);
+});

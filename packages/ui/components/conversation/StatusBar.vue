@@ -3,7 +3,7 @@
 // 値の元: 会話の event（status・context）を先に、無ければ Session の field（activity・contextUsage）。芯は composables/conversationInput.ts。
 import { computed, ref } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
+import { backgroundMarksOf, canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
 import type { Session } from "../../types/index";
 
 const props = defineProps<{ session: string; info?: Session | null; auth?: string | null }>();
@@ -17,6 +17,7 @@ const events = computed(() => {
 });
 const status = computed(() => statusOf(props.info, events.value));
 const contextLabel = computed(() => contextLabelOf(status.value.context));
+const bgMarks = computed(() => backgroundMarksOf(props.info?.background));
 const queued = computed(() => queuedCountOf(events.value));
 const interrupting = ref(false);
 
@@ -36,6 +37,7 @@ async function interrupt() {
     <UBadge v-if="status.work" size="sm" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
       {{ WORK_LABEL[status.work] }}
     </UBadge>
+    <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" data-testid="status-background">{{ m }}</span>
     <span v-if="queued > 0" data-testid="status-queued">待ち {{ queued }} 件</span>
     <span v-if="contextLabel" data-testid="status-context">{{ contextLabel }}</span>
     <span v-if="status.model" data-testid="status-model">{{ status.model }}</span>

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
-import { rowsOf } from "../composables/conversationView";
+import { rowsOf, toolRowStateOf } from "../composables/conversationView";
 import { groupToolRuns, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runToggleKeys, runRunningOf, runSummaryOf, runTaskFailedOf, toolShortLineOf } from "../composables/toolRun";
 import type { ConversationEvent } from "../types/conversation";
 
@@ -175,5 +176,32 @@ describe("I8 裏の作業の失敗", () => {
     const t = (rows[0] as R).tasks![0]!;
     assert.equal(t.danger, false);
     assert.match(t.text, /^裏の作業を止めた/);
+  });
+});
+
+describe("I8 開いた一覧の状態", () => {
+  const rd = (f: string) => readFileSync(new URL(`../components/conversation/${f}`, import.meta.url), "utf8");
+  test("許可待ちの呼び出しは waiting（行の状態）", () => {
+    const c = call("w1", "Bash", { command: "ls" });
+    const a = ev({ kind: "ask", askId: "k1", type: "permission", toolName: "Bash", input: { command: "ls" } });
+    const row = rowsOf([c, a]).find((r) => r.type === "tool") as { waiting?: boolean };
+    assert.equal(row.waiting, true);
+  });
+  test("裏で動くサブエージェントは 実行中（裏）、task の notification で成功", () => {
+    const c = call("sg1", "Agent", { description: "d" });
+    const r = ev({ kind: "tool_result", toolUseId: "sg1", content: "x", isError: false, backgrounded: true });
+    const row = rowsOf([c, r]).find((x) => x.type === "subagent") as { background?: boolean; result?: unknown };
+    assert.equal(toolRowStateOf(row as never), "background");
+    const n = ev({ kind: "task", taskId: "tt", toolUseId: "sg1", phase: "notification", taskStatus: "completed" });
+    const row2 = rowsOf([c, r, n]).find((x) => x.type === "subagent") as never;
+    assert.equal(toolRowStateOf(row2), "success");
+  });
+  test("ToolCall の全ての使い所が waiting を渡し、ToolCall が受ける", () => {
+    assert.match(rd("ToolCall.vue"), /waiting\?: boolean/);
+    for (const f of ["ToolRun.vue", "SubagentGroup.vue", "ConversationView.vue"]) {
+      const src = rd(f);
+      const n = (src.match(/<ToolCall/g) ?? []).length;
+      assert.equal((src.match(/:waiting="/g) ?? []).length, n, f);
+    }
   });
 });

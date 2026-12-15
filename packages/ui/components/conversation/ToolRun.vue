@@ -49,6 +49,7 @@ const background = computed(() => runBackgroundOf(props.row.items));
           :ended="it.ended"
           :outcome="it.outcome"
           :background="it.background"
+          :waiting="it.waiting"
           :open="isOpen(it.key)"
           :full="isOpen(`${it.key}:full`)"
           @toggle="emit('toggle', it.key)"
