@@ -33,6 +33,19 @@ describe("status bar (UI5)", () => {
       context: { totalTokens: 12000, percentage: 6 },
     });
   });
+  test("real sequence: status running → assistant → turn_end is idle; next turn working; open ask is waiting_ask", () => {
+    const run = ev({ kind: "status", state: "running", model: "opus" });
+    const end = ev({ kind: "turn_end", result: "success" });
+    const a = ev({ kind: "assistant_block", block: { kind: "text", text: "x" } });
+    const sess = { activity: "idle", contextUsage: null } as const;
+    assert.equal(statusOf(sess, [run, a, end]).work, "idle");
+    assert.equal(statusOf(sess, [run, a, end]).model, "opus");
+    assert.equal(statusOf({ activity: "working", contextUsage: null }, [run, a, end, ev({ kind: "status", state: "running" })]).work, "working");
+    const ask = ev({ kind: "ask", askId: "k1", type: "permission", toolName: "Bash", input: {} });
+    assert.equal(statusOf(sess, [run, ask]).work, "waiting_ask");
+    assert.equal(statusOf(sess, [run, ask, ev({ kind: "ask_resolved", askId: "k1", decision: "allow", by: { kind: "web" } })]).work, "working");
+    assert.equal(statusOf(sess, [run, ask, end]).work, "idle");
+  });
   test("without events, falls back to Session.activity and contextUsage; nothing known → nulls", () => {
     const s = statusOf({ activity: "needs-input", contextUsage: { usedTokens: 500, windowTokens: null, percent: null, updatedAt: null } }, []);
     assert.equal(s.work, "waiting_ask");

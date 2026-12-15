@@ -30,16 +30,22 @@ export function statusOf(session: SessionFields, events: readonly ConversationEv
   let model: string | null = null;
   let permissionMode: string | null = null;
   let context: StatusView["context"] = null;
+  // center が出す status は running だけ。turn_end より前の status は「終わった turn の物」なので作業中の根拠にしない。
+  let turnEnded = false;
+  let openAsk = false;
+  const resolved = new Set<string>();
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!;
+    if (e.kind === "turn_end") turnEnded = true;
+    else if (e.kind === "ask_resolved") resolved.add(e.askId);
+    else if (e.kind === "ask" && !turnEnded && !resolved.has(e.askId)) openAsk = true;
     if (e.kind === "status") {
-      if (state === undefined) state = e.state;
+      if (state === undefined && !turnEnded) state = e.state;
       if (model === null && e.model) model = e.model;
       if (permissionMode === null && e.permissionMode) permissionMode = e.permissionMode;
     } else if (e.kind === "context" && context === null) context = { totalTokens: e.totalTokens, percentage: e.percentage };
-    if (state !== undefined && model !== null && permissionMode !== null && context !== null) break;
   }
-  const work = (state !== undefined ? STATUS_STATE[state] : undefined) ?? (session?.activity ? ACTIVITY[session.activity] : undefined) ?? null;
+  const work = openAsk ? "waiting_ask" : (state !== undefined ? STATUS_STATE[state] : undefined) ?? (session?.activity ? ACTIVITY[session.activity] : undefined) ?? null;
   if (!context && session?.contextUsage) context = { totalTokens: session.contextUsage.usedTokens, percentage: session.contextUsage.percent };
   return { work, model, permissionMode, context };
 }
