@@ -16,6 +16,7 @@ import {
   sniffType,
   type CenterClient,
 } from "bantou-center-client";
+import { PART_MAX_BYTES, UploadError, type UploadStore } from "./uploads";
 
 /** 薄い route の本体。検査は center-client（と center）が行い、ここは HTTP への写しだけ。 */
 
@@ -69,27 +70,76 @@ export function createTerminalGoneHandler(): EventHandler {
   });
 }
 
+function imageType(event: H3Event): string {
+  const type = (getHeader(event, "content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (!IMAGE_TYPES.has(type)) throw createError({ statusCode: 415, statusMessage: "unsupported_media_type", data: { error: "png / jpeg / gif / webp のみ" } });
+  return type;
+}
+
+/** 型の検査（先頭 bytes）と center への中継。1 枚の道も分割の道も、揃った 1 つをここへ渡す。 */
+async function deliver(c: CenterClient, name: string, type: string, body: Buffer) {
+  if (body.length === 0) throw createError({ statusCode: 400, statusMessage: "bad_request", data: { error: "空のファイル" } });
+  const data = new Uint8Array(body);
+  if (sniffType(data) !== type) throw createError({ statusCode: 415, statusMessage: "unsupported_media_type", data: { error: "画像の型が違う" } });
+  try {
+    // 保存した画像は次の発言の添付（attached の id）になる（pty への打鍵は無い）
+    const got = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }]));
+    // 断りの文（center への接続の error の原文が入りうる）は address を含まない形に
+    const out = { saved: got.saved, errors: await Promise.all(got.errors.map((m) => c.safeText(m))), ...(got.attached ? { attached: got.attached } : {}) };
+    if (out.saved.length === 0) throw createError({ statusCode: 502, statusMessage: "center_error", data: out });
+    return out;
+  } catch (e) {
+    if (e && typeof e === "object" && "statusCode" in e) throw e;
+    throw await toHttpError(c, e);
+  }
+}
+
 /** 画像 1 枚（body がそのまま bytes）。型は Content-Type と先頭 bytes の両方で見る。20MB 超は読む途中で 413。 */
 export function createAttachmentsHandler(getClient: () => CenterClient): EventHandler {
   return defineEventHandler(async (event) => {
     const c = getClient();
     const name = await sessionName(c, event);
-    const type = (getHeader(event, "content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-    if (!IMAGE_TYPES.has(type)) throw createError({ statusCode: 415, statusMessage: "unsupported_media_type", data: { error: "png / jpeg / gif / webp のみ" } });
+    const type = imageType(event);
     const body = await readBytes413(event, MAX_ATTACHMENT_BYTES);
-    if (body.length === 0) throw createError({ statusCode: 400, statusMessage: "bad_request", data: { error: "空のファイル" } });
-    const data = new Uint8Array(body);
-    if (sniffType(data) !== type) throw createError({ statusCode: 415, statusMessage: "unsupported_media_type", data: { error: "画像の型が違う" } });
+    return deliver(c, name, type, body);
+  });
+}
+
+/** 認証（守り）は全 route の手前で済んでいる。upload の持ち主は守りが積んだ識別（email）。 */
+const ownerOf = (event: H3Event): string => event.context.access?.email ?? "";
+
+function uploadError(e: unknown) {
+  if (e instanceof UploadError) return createError({ statusCode: e.status, statusMessage: "upload_refused", data: { error: e.message } });
+  return e;
+}
+
+/** 分割 upload の開始: JSON {type, size, partSize} → {id, partSize, count}。session の検査は 1 枚の口と同じ。 */
+export function createUploadBeginHandler(getClient: () => CenterClient, store: UploadStore): EventHandler {
+  return defineEventHandler(async (event) => {
+    const c = getClient();
+    const name = await sessionName(c, event);
+    const spec = await readJsonBody(event);
     try {
-      // 保存した画像は次の発言の添付（attached の id）になる（pty への打鍵は無い）
-      const got = await c.redactor.value(await c.attachments.attachBytes(name, [{ name: "image", data }]));
-      // 断りの文（center への接続の error の原文が入りうる）は address を含まない形に
-      const out = { saved: got.saved, errors: await Promise.all(got.errors.map((m) => c.safeText(m))), ...(got.attached ? { attached: got.attached } : {}) };
-      if (out.saved.length === 0) throw createError({ statusCode: 502, statusMessage: "center_error", data: out });
-      return out;
+      return store.begin(ownerOf(event), name, spec as { type: unknown; size: unknown; partSize: unknown });
     } catch (e) {
-      if (e && typeof e === "object" && "statusCode" in e) throw e;
-      throw await toHttpError(c, e);
+      throw uploadError(e);
+    }
+  });
+}
+
+/** 部分 1 つ（body がそのまま bytes、192KiB まで）。揃った時の応答は 1 枚の口の応答と同じ。 */
+export function createUploadPartHandler(getClient: () => CenterClient, store: UploadStore): EventHandler {
+  return defineEventHandler(async (event) => {
+    const c = getClient();
+    const name = await sessionName(c, event);
+    const id = getRouterParam(event, "id") ?? "";
+    const index = Number(getRouterParam(event, "index"));
+    const body = await readBytes413(event, PART_MAX_BYTES);
+    try {
+      const r = await store.put(ownerOf(event), name, id, index, body, (type, bytes) => deliver(c, name, type, bytes));
+      return r.done ? r.value : { received: r.received, count: r.count };
+    } catch (e) {
+      throw uploadError(e);
     }
   });
 }
