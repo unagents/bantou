@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { useRemoteListPoll } from "../composables/remoteListPoll";
 import type { ContextUsage as Usage, Session } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
@@ -9,24 +8,11 @@ const props = defineProps<{
   unreachable?: boolean;
   reason?: string | null;
   instructions?: boolean;
+  /** Phone page: the remote button lives in the tool row, and the context usage is a bar + percent. */
+  phone?: boolean;
   /** W33: the session's agent and model (shown as a small mark; absent: not shown). */
   modelMark?: (Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string }) | null;
 }>();
-
-const remoteOpen = ref(false);
-// How many of the session's remote-caps are running (shown on the button). Uses the shared read (the dialog reads the same list);
-// a failed read keeps the last list.
-const poll = useRemoteListPoll();
-const running = computed(() => (poll.list.value ?? []).filter((r) => r.session === props.name && r.state === "running").length);
-watch(
-  () => props.name,
-  () => {
-    remoteOpen.value = false;
-    // A read started for the old session may finish late: drop it and read for the new session now.
-    void poll.refresh();
-  },
-);
-onBeforeUnmount(() => poll.release());
 </script>
 
 <template>
@@ -45,21 +31,7 @@ onBeforeUnmount(() => poll.release());
     </UTooltip>
     <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
     <SessionModelMark v-if="modelMark" class="min-w-7 shrink-[1000]" :session="modelMark" />
-    <ContextUsage :usage="contextUsage" class="ml-auto" data-scope="header" />
-    <UButton
-      :class="contextUsage ? '' : 'ml-auto'"
-      size="xs"
-      variant="soft"
-      color="neutral"
-      icon="i-lucide-server"
-      :aria-label="running ? `remote（動いている ${running}）` : 'remote'"
-      data-testid="session-remote-open"
-      :data-running="running"
-      @click="remoteOpen = true"
-    >
-      remote
-      <UBadge v-if="running" color="primary" variant="solid" size="sm" :label="String(running)" data-testid="session-remote-running" />
-    </UButton>
-    <RemoteActivityDialog v-model:open="remoteOpen" :owner="name" />
+    <ContextUsage :usage="contextUsage" :bar="phone" class="ml-auto" data-scope="header" />
+    <SessionRemoteButton v-if="!phone" :class="contextUsage ? '' : 'ml-auto'" :name="name" />
   </div>
 </template>

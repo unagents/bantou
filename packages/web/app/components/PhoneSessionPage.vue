@@ -98,6 +98,7 @@ function renamed(from: string, to: string) {
         :reason="group ? group.reason : centerList.reason"
         :instructions="row?.instructions ?? false"
         :model-mark="row ?? null"
+        phone
       />
     </div>
     <div class="border-cork-border flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" data-testid="phone-session-tools">
@@ -127,6 +128,7 @@ function renamed(from: string, to: string) {
         :data-name="name"
         @click="clickSleepHere"
       />
+      <SessionRemoteButton :name="name" size="sm" />
       <UButton
         v-if="loginNeeded"
         size="sm"

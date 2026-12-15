@@ -201,7 +201,8 @@ for (const w of [320, 800]) {
           expect(b.x + b.w).toBeLessThanOrEqual(w);
         }
         const r = await box(page, "session-remote-open");
-        expect(r.x).toBeGreaterThanOrEqual(m.x + m.w);
+        // remote lives in the tools row (under the bar), not in the bar
+        expect(r.y).toBeGreaterThanOrEqual(bar.y + bar.h - 0.5);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
         if (row.name === "alpha") await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
       });
