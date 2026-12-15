@@ -26,7 +26,10 @@ export type ConversationRow =
   /** 問いと確定（UI4）。key は `a:<askId>`（pendingAsks から来ても、event の ask が来ても、確定しても変わらない）。 */
   | { key: string; type: "ask"; ask: AskEvent; resolved?: AskResolvedEvent }
   /** 間に文章が入らず続く道具の呼び出し（thinking を挟む物も）の 1 つのまとまり（toolRun.ts の groupToolRuns が作る）。key は `r:<先頭の呼び出しの key>`。 */
-  | { key: string; type: "toolrun"; items: ToolRunItem[]; tasks?: RunTask[] };
+  | { key: string; type: "toolrun"; items: ToolRunItem[]; tasks?: RunTask[]; /** まとめの途中に来た「まとめる」通知（まとめを割らずに中へ入れる） */ notices?: NoticeOf[]; /** 許可の判定が続いている（「許可を確認中」を出す） */ checking?: boolean }
+  /** 続く「まとめる」通知の 1 行（「通知 N 件」）。key は `n:<先頭の key>`。 */
+  | { key: string; type: "notices"; notices: NoticeOf[] };
+export type NoticeOf = Extract<ConversationEvent, { kind: "notice" }>;
 /** まとめの中に 1 行で出す裏の作業の終わり。 */
 export type RunTask = { key: string; text: string; danger: boolean };
 

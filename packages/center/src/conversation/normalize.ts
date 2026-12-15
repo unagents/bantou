@@ -64,6 +64,8 @@ export const TRUNCATE_OVER_BYTES = 64 * 1024;
 /** 切り詰めた時に残す先頭 */
 export const TRUNCATE_KEEP_BYTES = 16 * 1024;
 const NOTICE_TEXT_MAX = 512;
+/** 知らない system の通知に添える項目（これ以外は保存も表示もしない） */
+const NOTICE_FIELDS = ["content", "text", "message", "status", "error", "reason", "filename"] as const;
 /** 結果の来ない子の tool_call を閉じる時の本文 */
 export const INTERRUPTED_TEXT = "中断した";
 /** 子の tool_call の対応を覚える上限 */
@@ -388,16 +390,65 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     }
     if (sub.startsWith("hook_")) return [];
     if (sub === "status") {
-      // system/status は notice にしない。permissionMode が在れば status の event、無ければ出さない
-      if (!str(line.permissionMode)) return [];
+      // 圧縮の失敗は独立して出す。成功は compact_boundary の divider だけ（二重に出さない）
+      const out: NormalizedOutput[] = [];
+      const cr = line.compact_result;
+      const crFailed = cr === "failed" || cr === "error" || (isRecord(cr) && (cr.status === "failed" || cr.status === "error" || cr.error !== undefined));
+      const ce = line.compact_error;
+      if ((ce !== undefined && ce !== null && ce !== "") || crFailed) {
+        const why = (typeof ce === "string" ? ce : ce ? short(ce) : undefined) ?? (isRecord(cr) ? str(cr.error) ?? str(cr.reason) ?? str(cr.message) : undefined);
+        out.push(notice("error", "system:compact_failed", short(`会話の圧縮に失敗した${why ? `: ${why}` : ""}`)));
+      }
+      // system/status は他は notice にしない。permissionMode が在れば status の event、無ければ出さない
+      if (!str(line.permissionMode)) return out;
       // turn の途中（plan を抜けた時等）は running。待機中に mode を替えた時にも来るので、その時は idle（running だと次の turn まで作業中と出る）
-      return [ev({ kind: "status", state: inTurn ? "running" : "idle", permissionMode: line.permissionMode as string })];
+      out.push(ev({ kind: "status", state: inTurn ? "running" : "idle", permissionMode: line.permissionMode as string }));
+      return out;
     }
     if (sub === "compact_boundary") {
       afterCompact = true;
       return [ev({ kind: "divider", reason: "compact" })];
     }
-    return [notice("info", `system:${sub}`, sub)];
+    // 許可の判定の途中（checking → done）。text を status にして、画面が「許可を確認中」を出し入れできるようにする（一覧には出ない）。道具の id と agent の id を添える
+    if (sub === "permission_check_status") {
+      const tid = str(line.tool_use_id);
+      const aid = str(line.agent_id);
+      return [ev({ kind: "notice", level: "info", code: "system:permission_check_status", text: str(line.status) ?? sub, ...(tid ? { toolUseId: tid } : {}), ...(aid ? { agentId: aid } : {}) })];
+    }
+    const namesOf = (v: unknown): string[] =>
+      (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]).flatMap((x) => {
+        if (typeof x === "string") return [x];
+        if (isRecord(x)) {
+          const n = str(x.filename) ?? str(x.name) ?? str(x.path) ?? str(x.file);
+          const why = str(x.error) ?? str(x.reason) ?? str(x.message);
+          return n ? [why ? `${n}（${why}）` : n] : [];
+        }
+        return [];
+      });
+    const whyOf = () => str(line.reason) ?? str(line.error) ?? str(line.message);
+    if (sub === "file_attachments_missing") {
+      const names = namesOf(line.missing ?? line.files ?? line.attachments ?? line.filenames ?? line.filename);
+      const why = whyOf();
+      return [notice("warn", `system:${sub}`, short(`添付を claude に渡せなかった${names.length ? `: ${names.join("、")}` : ""}${why ? `（${why}）` : ""}`))];
+    }
+    if (sub === "files_persisted") {
+      const failed = namesOf(line.failed);
+      if (failed.length === 0) return [];
+      return [notice("error", `system:${sub}`, short(`file を保存できなかった: ${failed.join("、")}`))];
+    }
+    // 知らない system: 画面が「通知 N 件」にまとめ、開くと中身が読めるよう、決めた項目だけを text に添える（他の項目は保存も表示もしない）
+    const lv = str(line.level)?.toLowerCase();
+    let level: "info" | "warn" | "error" = lv === "error" ? "error" : lv === "warning" || lv === "warn" ? "warn" : "info";
+    if (sub === "plugin_install" && /^fail/i.test(str(line.status) ?? "")) level = "error";
+    const parts = sub.startsWith("memory_")
+      ? []
+      : NOTICE_FIELDS.flatMap((k) => {
+          const v = line[k];
+          if (v === undefined || v === null || v === "") return [];
+          return [`${k}=${(typeof v === "string" ? v : short(v)).slice(0, 120)}`]; // 1 項目 120 文字まで（後ろの項目が切れない様に）
+        });
+    const text = parts.length > 0 ? `${sub}: ${parts.join(" ")}` : sub;
+    return [notice(level, `system:${sub}`, text.length > NOTICE_TEXT_MAX ? text.slice(0, NOTICE_TEXT_MAX) : text)];
   }
 
   function result(line: Extract<ClassifiedStreamLine, { kind: "result" }>["line"]): NormalizedOutput[] {

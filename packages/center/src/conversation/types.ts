@@ -92,7 +92,7 @@ export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "int
 export type ContextBody = { kind: "context"; totalTokens: number; percentage: number; windowTokens?: number; model?: string };
 export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "compact" | "restart" | "migrated" };
 /** login 切れ = code "auth_required" */
-export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string };
+export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string; /** permission_check_status だけ: 判定中の道具の id と、subagent の中なら agent の id（古い event には無い） */ toolUseId?: string; agentId?: string };
 /** client は覚えている分を捨て latest の頁から取り直す（S4・S5）。`epoch` は今の center の起動の印 */
 export type ResyncBody = { kind: "resync"; epoch: string };
 

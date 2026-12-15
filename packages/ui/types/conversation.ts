@@ -47,7 +47,7 @@ export type StatusBody = { kind: "status"; state: "starting" | "idle" | "running
 export type TurnEndBody = { kind: "turn_end"; result: "success" | "error" | "interrupted"; reason?: string };
 export type ContextBody = { kind: "context"; totalTokens: number; percentage: number };
 export type DividerBody = { kind: "divider"; reason: "resession" | "wake" | "clear" | "compact" | "restart" | "migrated" };
-export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string };
+export type NoticeBody = { kind: "notice"; level: "info" | "warn" | "error"; code: string; text: string; /** permission_check_status だけ: 判定中の道具の id と、subagent の中なら agent の id（古い event には無い） */ toolUseId?: string; agentId?: string };
 export type ResyncBody = { kind: "resync"; epoch: string };
 
 export type ConversationEventBody =
