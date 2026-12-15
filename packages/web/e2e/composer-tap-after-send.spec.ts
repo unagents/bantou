@@ -47,10 +47,17 @@ async function setup(page: Page, stack: Stack, mode: "tail" | "mid") {
     await input.fill("x");
     await page.getByTestId("composer-send")[how]();
     await expect(input).toHaveValue("");
+    // 送るとフォーカスが外れ、空の欄は 1 段に戻る
+    await expect(input).not.toBeFocused();
+    await expect(field).not.toHaveAttribute("data-expanded", "");
+  };
+  // 空の欄にフォーカスだけを置いた形（2 段のまま）
+  const focusOnly = async (how: "tap" | "click") => {
+    await input[how]();
     await expect(input).toBeFocused();
     await expect(field).toHaveAttribute("data-expanded", "");
   };
-  return { conv, photo, tool, group, scroller, input, field, big: page.getByTestId("message-user-image-big"), show, send };
+  return { conv, photo, tool, group, scroller, input, field, big: page.getByTestId("message-user-image-big"), show, send, focusOnly };
 }
 
 for (const vp of [{ width: 390, height: 844 }, { width: 1180, height: 820 }]) {
@@ -58,13 +65,13 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1180, height: 820 }]) {
     for (const how of ["tap", "click"] as const) {
       test.describe(`${how} after send ${mode} ${vp.width}x${vp.height}`, () => {
         test.use({ viewport: vp, hasTouch: true, isMobile: true });
-        test(`one ${how} on a photo (middle, top, bottom edge), a tool line and the notice row works while the empty composer keeps focus`, async ({ page, stack }) => {
+        test(`one ${how} on a photo (middle, top, bottom edge), a tool line and the notice row works after the send blurred and shrank the composer`, async ({ page, stack }) => {
           const t = await setup(page, stack, mode);
           await t.show(t.photo);
           const h = (await t.photo.boundingBox())!.height;
           for (const position of [undefined, { x: 8, y: 8 }, { x: 8, y: h - 6 }]) {
             await t.show(t.photo);
-            await t.send(how);
+            await (position ? t.focusOnly(how) : t.send(how));
             await t.photo[how]({ position });
             await expect(t.big).toBeVisible();
             await t.big[how]();

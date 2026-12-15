@@ -193,15 +193,18 @@ const placeholder = computed(() => isWeb.value ? (expanded.value ? "メッセー
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
 }
-/** 送信の釦: 変換中なら確定してから 1 回だけ送る。送った後もフォーカスを保つ。 */
+/** 送信の釦: 変換中なら確定してから 1 回だけ送る。送れる時は、成功を待たずにすぐ blur する（画面の keyboard が閉じる）。送った後に focus は戻さない。 */
 const gate = createCommitGate({
   el: textareaEl,
   run: (el) => {
     text.value = el.value;
     const s = props.session;
-    void send().then(() => {
-      if (props.session === s) el.focus({ preventScroll: true });
-    });
+    const goes = !block.value && !composerDraftOf(s).waiting;
+    void send();
+    if (goes) {
+      composerDraftOf(s).focused = false;
+      el.blur();
+    }
   },
   onTimeout: () => (composing.value = false),
 });
