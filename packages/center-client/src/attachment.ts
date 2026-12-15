@@ -106,13 +106,13 @@ export async function upload(o: UploadOptions): Promise<Saved> {
     // 401 / 403 / 5xx / 3xx: the fixed sentence of the status, never the body; another 4xx: the center's own shape only
     const fixed = fixedStatusText(resp.status);
     if (fixed !== undefined) {
-      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text)}`, o.target.url, tok));
+      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text, (t) => scrub(t, o.target.url, tok))}`, o.target.url, tok));
       throw new TerminalError(fixed, resp.status);
     }
     const reason = errorReason(text);
     if (reason === undefined) {
       // not the center's own answer (a proxy's text or page): its head goes to the log only
-      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text)}`, o.target.url, tok));
+      o.log?.warn(scrub(`attachment: ${where}: HTTP ${resp.status}: ${clipBody(text, (t) => scrub(t, o.target.url, tok))}`, o.target.url, tok));
       throw new TerminalError(statusText(resp.status), resp.status);
     }
     throw new TerminalError(scrub(`center が ${resp.status} を返した: ${reason}`, o.target.url, tok), resp.status);

@@ -9,7 +9,7 @@ import { CenterSettingsError, type Target } from "./settings.ts";
 export const CONNECT_TIMEOUT_MS = 5_000;
 export const POST_TIMEOUT_MS = 10_000;
 /** Longest response body written to the log. */
-export const LOG_BODY_CHARS = 2000;
+export const LOG_BODY_CHARS = 200;
 
 export interface Logger {
   info(msg: string): void;
@@ -29,10 +29,12 @@ export class TerminalError extends Error {
 
 // -- text helpers ------------------------------------------------------------------------
 
-/** A response body for the log: cut at `LOG_BODY_CHARS`, newlines folded so it stays one line. */
-export function clipBody(body: string): string {
-  const t = [...body].slice(0, LOG_BODY_CHARS).join("").split(/\s+/).filter(Boolean).join(" ");
-  return t === "" ? "(empty body)" : t;
+/** A response body for the log: masked first, then cut at `LOG_BODY_CHARS`, newlines folded so it stays one line. */
+export function clipBody(body: string, mask: (s: string) => string = (s) => s): string {
+  const folded = mask(body).split(/\s+/).filter(Boolean).join(" ");
+  if (folded === "") return "(empty body)";
+  const chars = [...folded];
+  return chars.length <= LOG_BODY_CHARS ? folded : `${chars.slice(0, LOG_BODY_CHARS).join("")}…（全 ${chars.length} 文字）`;
 }
 
 // -- requests ----------------------------------------------------------------------------

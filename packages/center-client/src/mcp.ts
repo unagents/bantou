@@ -19,7 +19,7 @@ export const SHORT_TIMEOUT_MS = 10_000;
 /** `tools/call`: a call can wait for the center for minutes. */
 export const CALL_TIMEOUT_MS = 600_000;
 export { NO_TARGET } from "./unreachable.ts";
-const LOG_BODY_CHARS = 2000;
+const LOG_BODY_CHARS = 200;
 
 /** MCP `tools/call` result as returned by `center_call`. */
 export interface McpToolResult {
@@ -160,10 +160,12 @@ export function toolText(result: unknown, sep = "\n"): string {
     .join(sep);
 }
 
-/** A response body for the log: cut at 2000 chars, whitespace folded to one line. (`clip_body`) */
-export function clipBody(body: string): string {
-  const t = [...body].slice(0, LOG_BODY_CHARS).join("").split(/\s+/).filter(Boolean).join(" ");
-  return t === "" ? "(empty body)" : t;
+/** A response body for the log: masked first, then cut at 200 chars, whitespace folded to one line. (`clip_body`) */
+export function clipBody(body: string, mask: (s: string) => string = (s) => s): string {
+  const folded = mask(body).split(/\s+/).filter(Boolean).join(" ");
+  if (folded === "") return "(empty body)";
+  const chars = [...folded];
+  return chars.length <= LOG_BODY_CHARS ? folded : `${chars.slice(0, LOG_BODY_CHARS).join("")}…（全 ${chars.length} 文字）`;
 }
 
 /**
@@ -348,7 +350,7 @@ export class McpClient {
       throw e;
     }
     const ok = r.status >= 200 && r.status < 300;
-    if (!ok) this.warn(url, token, `center MCP initialize: HTTP ${r.status}: ${clipBody(r.body)}`);
+    if (!ok) this.warn(url, token, `center MCP initialize: HTTP ${r.status}: ${clipBody(r.body, (t) => scrub(t, url, token))}`);
     if (!ok) {
       throw new CenterMcpError(
         scrub(`initialize が HTTP ${r.status} で失敗: ${centerReason(r.status, r.body)}`, url, token),
@@ -371,7 +373,7 @@ export class McpClient {
       throw e;
     }
     if (n.status < 200 || n.status >= 300) {
-      this.warn(url, token, `center MCP notifications/initialized: HTTP ${n.status}: ${clipBody(n.body)}`);
+      this.warn(url, token, `center MCP notifications/initialized: HTTP ${n.status}: ${clipBody(n.body, (t) => scrub(t, url, token))}`);
       throw new CenterMcpError(
         scrub(`initialized 通知が HTTP ${n.status} で失敗: ${centerReason(n.status, n.body)}`, url, token),
       );
@@ -422,7 +424,7 @@ export class McpClient {
       // `ping` runs on every connection probe: only `tools/call` is logged when it works.
       if (method === "tools/call") this.log.info(`center MCP ${what}: HTTP ${r.status}`);
     } else {
-      this.warn(url, token, `center MCP ${what}: HTTP ${r.status}: ${clipBody(r.body)}`);
+      this.warn(url, token, `center MCP ${what}: HTTP ${r.status}: ${clipBody(r.body, (t) => scrub(t, url, token))}`);
     }
     if (r.status === 404 && session.id !== undefined) {
       await this.invalidate(session);
@@ -484,7 +486,7 @@ export class McpClient {
     if (isObj(result) && result.isError === true) {
       const text = scrub(toolText(result), url, token);
       const msg = `${name} が失敗: ${text === "" ? "(no message)" : text}`;
-      this.warn(url, token, `center MCP tools/call ${name}: tool error: ${clipBody(text)}`);
+      this.warn(url, token, `center MCP tools/call ${name}: tool error: ${clipBody(text, (t) => scrub(t, url, token))}`);
       this.lastErr = msg;
       throw new CenterMcpError(msg);
     }

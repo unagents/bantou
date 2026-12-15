@@ -170,7 +170,7 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
           const body = Readable.from([opts.redactor ? await opts.redactor.text(text) : text]);
           return { status: res.status, headers: { "content-type": ct ?? "application/json" }, body, close: () => body.destroy() };
         }
-        opts.log?.warn(scrub(`graphql: HTTP ${res.status} (${ct ?? "no content-type"}): ${clipBody(text)}`, target.url, target.token));
+        opts.log?.warn(scrub(`graphql: HTTP ${res.status} (${ct ?? "no content-type"}): ${clipBody(text, (t) => scrub(t, target.url, target.token))}`, target.url, target.token));
         return jsonReply(ok ? 502 : res.status, fixed ?? statusText(ok ? 502 : res.status));
       }
       const out: Record<string, string> = {};
