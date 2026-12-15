@@ -16,7 +16,7 @@ export const RESTART_INTERRUPT_TEXT = "再起動で中断した";
 const CENTER = { kind: "center" } as const;
 const SCAN = 400;
 
-export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessionId: string; imported?: boolean; now?: () => number }): boolean {
+export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessionId: string; imported?: boolean; /** E6: center が正しく止まった時に busy だった（SavedSession.turnCut）。在れば assistant の text で終わっていても切れた turn とみなす */ stoppedBusy?: boolean; now?: () => number }): boolean {
   const events = hub.page(session, { latest: true }, SCAN).events;
   let last: ConversationEvent | undefined;
   for (let i = events.length - 1; i >= 0; i--) {
@@ -27,7 +27,7 @@ export function closeOpenTurn(hub: ConversationHub, session: string, o: { sessio
     }
   }
   if (!last || last.kind === "turn_end") return false;
-  if (o.imported && last.kind !== "user_message" && last.kind !== "tool_call" && last.kind !== "tool_result") return false;
+  if (o.imported && o.stoppedBusy !== true && last.kind !== "user_message" && last.kind !== "tool_call" && last.kind !== "tool_result") return false;
   // 最後の turn_end より後だけを見る
   let from = 0;
   for (let i = events.length - 1; i >= 0; i--) if (events[i]!.kind === "turn_end") { from = i + 1; break; }

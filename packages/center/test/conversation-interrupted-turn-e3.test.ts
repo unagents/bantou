@@ -82,3 +82,30 @@ test("claude の process が turn の途中で落ちて起こし直されたら�
   assert.ok(e.findIndex((x) => x.kind === "turn_end") < e.findIndex((x) => x.kind === "divider"));
   await s.stop();
 });
+
+// E6: center が正しく止まる時に busy だった印（stoppedBusy）が在れば、取り込んだ会話でも assistant の text で終わった turn に印を付ける
+const ab = { kind: "assistant_block", blockType: "text", text: "では次に", messageId: "m1" };
+test("E6: 文章の後で止めて起こし直す（取り込み・stoppedBusy）→ 印が付き、2 回目は付かない", () => {
+  const { hub } = mkHub();
+  put(hub, um);
+  put(hub, ab);
+  assert.equal(closeOpenTurn(hub, "s", { sessionId: "x", imported: true, stoppedBusy: true }), true);
+  const last = evs(hub)[evs(hub).length - 1]!;
+  assert.equal(last.kind, "turn_end");
+  assert.equal((last as { result: string }).result, "interrupted");
+  assert.equal(closeOpenTurn(hub, "s", { sessionId: "x", imported: true, stoppedBusy: true }), false);
+  assert.equal(evs(hub).filter((x) => x.kind === "turn_end").length, 1);
+});
+test("E6: turn の終わりの後の停止（stoppedBusy でも turn_end が最後）→ 付かない", () => {
+  const { hub } = mkHub();
+  put(hub, um);
+  put(hub, ab);
+  put(hub, { kind: "turn_end", result: "success" });
+  assert.equal(closeOpenTurn(hub, "s", { sessionId: "x", imported: true, stoppedBusy: true }), false);
+});
+test("E6: 控えが無い（stoppedBusy 無し）→ 今の判定（text で終われば付けない）", () => {
+  const { hub } = mkHub();
+  put(hub, um);
+  put(hub, ab);
+  assert.equal(closeOpenTurn(hub, "s", { sessionId: "x", imported: true }), false);
+});

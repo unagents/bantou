@@ -75,6 +75,11 @@ export interface SavedSession {
    * これが残ったまま center が終わった時は、次の center が同じ引継ぎで起こし直す（restore）。
    */
   waking?: boolean;
+  /**
+   * E6: center が正しく止まった時（終わり・更新）に、会話が turn の途中（busy）だった印。次の起き直しで読み、在れば transcript 由来でも
+   * 「assistant の text で終わっていれば正常」の判定を外して interrupted を足し、使ったら消す。無ければ今の判定。古い版の center は未知の項目として無視する。
+   */
+  turnCut?: true;
 }
 
 /** スリープの引継ぎの参照。stored = memory は外部記憶（id で読む）、file は center の引継ぎの file（session ごと。id 一致を確かめて読む）。 */
@@ -768,7 +773,13 @@ export function createSessionManager(opts: {
           }
           if (cancelled()) return abortStart("会話の取り込み");
           // E3-A: 起き直し（restore・更新・起床）で、最後の turn が turn_end なしで切れていれば interrupted を 1 回足す。取り込んだだけの会話は切れた形が確かな時だけ
-          if (resumeId && !migrated && agentOf(rec.agent) !== "codex") closeOpenTurn(conv.hub, name, { sessionId: resumeId, imported: hubWasEmpty });
+          const stoppedBusy = rec.turnCut === true;
+          if (stoppedBusy) {
+            // 使ったら（リセッション等で使わない時も）消す。2 回目の起き直しでは付けない
+            delete rec.turnCut;
+            await persist(false).catch((e) => log(`turn の印を消せない: ${name} ${(e as Error).message}`));
+          }
+          if (resumeId && !migrated && agentOf(rec.agent) !== "codex") closeOpenTurn(conv.hub, name, { sessionId: resumeId, imported: hubWasEmpty, stoppedBusy });
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
           if (migrated) {
@@ -1466,6 +1477,15 @@ export function createSessionManager(opts: {
 
   const manager: SessionManager = {
     async flushPersists(timeoutMs) {
+      // E6: 正しく止まる時、turn の途中（busy）だった会話の印を控えに残す（flush の前に投げ、一緒に待つ）
+      let marked = false;
+      for (const [n, r] of saved) {
+        if (r.sleeping !== true && r.turnCut !== true && conv.sessions.get(n)?.state === "busy") {
+          r.turnCut = true;
+          marked = true;
+        }
+      }
+      if (marked) trackPersist(persist(false).catch((e) => log(`turn の印を保存できない: ${(e as Error).message}`)));
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<void>((r) => (timer = setTimeout(r, timeoutMs)));
       try {
