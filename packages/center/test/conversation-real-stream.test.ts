@@ -12,6 +12,7 @@ import { createAskBroker } from "../src/conversation/ask-broker.js";
 import { createConversationAgentEvents } from "../src/conversation/agent-events.js";
 import { createBufferBudget } from "../src/conversation/buffer-budget.js";
 import { createConversationHub } from "../src/conversation/conversation-hub.js";
+import { claudeTranscriptOutputs } from "../src/conversation/history-import.js";
 import { createConversationSupervisor, type SupervisorState } from "../src/conversation/conversation-supervisor.js";
 import { closeOpenTurn } from "../src/conversation/interrupted-turn.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
@@ -245,6 +246,18 @@ test("#5 再起動で閉じた tool_result にも interrupted が付く", async 
   const t = await play("interrupt-bash", (r) => r.dir === "in" && r.line.request?.subtype === "interrupt");
   assert.equal(closeOpenTurn(t.hub, t.name, { sessionId: "x" }), true);
   assert.deepEqual(t.of("tool_result").map((e) => [e.toolUseId, e.isError, e.outcome]), [["toolu_1", true, "interrupted"]]);
+});
+
+test("#5 transcript から取り込んだ会話（center の起き直し）でも outcome が付く", () => {
+  // 実測した transcript の行の形（stream の tool_result_meta に当たる物が toolDenialKind・permissionDecision で入る）
+  const row = (id: string, extra: Line) => JSON.stringify({ type: "user", isSidechain: false, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "x", is_error: true }] }, ...extra });
+  const text = [
+    row("t1", { toolUseResult: "Error: x", toolDenialKind: "permission-rule", permissionDecision: { decision: "reject", source: "user_reject" } }),
+    row("t2", { toolUseResult: "User rejected tool use", toolDenialKind: "user-rejected", toolCallEnded: "stopped_during_run" }),
+    row("t3", { toolUseResult: "Error: Exit code 1", permissionDecision: { decision: "accept", source: "user_temporary" } }),
+  ].join("\n");
+  const got = claudeTranscriptOutputs(text, "s").flatMap((o) => (o.type === "event" && o.event.kind === "tool_result" ? [[o.event.toolUseId, o.event.isError, o.event.outcome]] : []));
+  assert.deepEqual(got, [["t1", true, "denied"], ["t2", true, "interrupted"], ["t3", true, undefined]]);
 });
 
 // ---- 6: 会話に出さない行 ----

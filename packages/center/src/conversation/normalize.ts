@@ -143,15 +143,18 @@ const TASK_PHASES: Record<string, "started" | "updated" | "notification"> = {
  * 道具が失敗した訳でない tool_result の種類（実測 2.1.347）。
  *   denied      = 許可の問いでの拒否・規則での拒否（permission_decision.decision "reject"、non_execution_kind "permission-rule"）
  *   interrupted = 中断（non_execution_kind "user-rejected"）。background の subagent の中の道具は meta が無く、tool_use_result の文だけで分かる
+ * transcript（履歴の取り込み）の行は同じ事を toolDenialKind・permissionDecision・toolUseResult で持つ。
  * 本当の失敗・成功・知らない形は undefined。
  */
 export function toolOutcomeOf(line: { [key: string]: unknown }, block: { [key: string]: unknown }): "denied" | "interrupted" | undefined {
   if (block.is_error !== true) return undefined;
   const metas = Array.isArray(line.tool_result_meta) ? line.tool_result_meta.filter(isRecord) : [];
   const meta = metas.find((m) => m.id === block.tool_use_id);
-  if (!meta) return line.tool_use_result === "User rejected tool use" ? "interrupted" : undefined;
-  if (meta.non_execution_kind === "user-rejected") return "interrupted";
-  if (meta.non_execution_kind === "permission-rule" || (isRecord(meta.permission_decision) && meta.permission_decision.decision === "reject")) return "denied";
+  const why = meta ? meta.non_execution_kind : line.toolDenialKind;
+  const decision = meta ? meta.permission_decision : line.permissionDecision;
+  if (why === "user-rejected") return "interrupted";
+  if (why === "permission-rule" || (isRecord(decision) && decision.decision === "reject")) return "denied";
+  if (!meta && (line.tool_use_result ?? line.toolUseResult) === "User rejected tool use") return "interrupted";
   return undefined;
 }
 
