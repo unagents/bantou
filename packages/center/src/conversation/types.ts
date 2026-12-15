@@ -37,6 +37,12 @@ export type ConversationEventHead = {
   sessionId: string;
 };
 
+/** 文が空の発言（画像だけ）を、表示・記録の側で出す時の文。event の text 自体は空のまま。 */
+export const IMAGE_ONLY_TEXT = "（画像）";
+export function userMessageDisplayText(text: string): string {
+  return text.trim() === "" ? IMAGE_ONLY_TEXT : text;
+}
+
 export type UserMessageBody = { kind: "user_message"; text: string; attachments?: AttachmentRef[]; from: ClientRef; queued: boolean };
 export type AssistantBlockBody = {
   kind: "assistant_block";

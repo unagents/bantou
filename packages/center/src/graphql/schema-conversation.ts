@@ -62,7 +62,7 @@ export const conversationTypeDefs = /* GraphQL */ `
     conversation(session: String!, after: Int!, epoch: String): ConversationEventGql!
   }
   extend type Mutation {
-    """ 発言を送る（user_message の event は supervisor が入れる）。会話の表示でない session は OPERATION_FAILED。attachmentIds は今は空だけ受ける。 """
+    """ 発言を送る（user_message の event は supervisor が入れる）。会話の表示でない session は OPERATION_FAILED。attachmentIds は attachToSession が返した id（画像）。文が空でも画像が在れば送れる。 """
     sendMessage(session: String!, text: String!, attachmentIds: [String!]): SendResult!
     """ 今の turn を止める（control の interrupt）。届いて claude が受けたら true。 """
     interrupt(session: String!): Boolean!

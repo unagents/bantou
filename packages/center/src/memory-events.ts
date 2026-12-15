@@ -22,6 +22,7 @@ import {
   type MemoryTarget,
 } from "./memory.js";
 import type { AgentEvent } from "./agents/types.js";
+import { userMessageDisplayText } from "./conversation/types.js";
 import { expandEnvRefs, headerOf, memoryDefOf, type McpServerDef } from "./mcp-server-def.js";
 import type { Logger } from "./log.js";
 
@@ -128,7 +129,7 @@ export function createCenterMemoryEvents(opts: {
           e.type === "turn-started" || e.type === "awaiting-cleared"
             ? e.user
             : e.type === "user-message"
-              ? { text: e.text, promptId: e.promptId }
+              ? { text: userMessageDisplayText(e.text), promptId: e.promptId }
               : undefined;
         const kind = user ? "u" : e.type === "turn-ended" && e.outcome === "complete" ? "a" : null;
         if (!kind) continue;

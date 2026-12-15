@@ -89,7 +89,7 @@ describe("UploadStore", () => {
     assert.throws(() => t.begin("6", "x", { type: "image/png", size: UPLOAD_MAX_BYTES, partSize: PART_MAX_BYTES }), refused(503));
   });
 
-  it("center への送信の失敗は再送でも同じ失敗で、送信は 1 回", async () => {
+  it("center への送信の失敗は結果を持たず upload を捨てる（再送は同じ失敗を受け取り続けない）", async () => {
     const { s } = mk();
     const u = s.begin("a", "x", { type: "image/png", size: 10, partSize: P });
     let calls = 0;
@@ -98,7 +98,20 @@ describe("UploadStore", () => {
       throw new Error("boom");
     };
     await assert.rejects(s.put("a", "x", u.id, 0, Buffer.alloc(10), bad), /boom/);
-    await assert.rejects(s.put("a", "x", u.id, 0, Buffer.alloc(10), bad), /boom/);
+    assert.equal(s.active, 0);
+    await assert.rejects(s.put("a", "x", u.id, 0, Buffer.alloc(10), bad), refused(404));
     assert.equal(calls, 1);
+  });
+
+  it("center の返事を待っている間は期限が過ぎても捨てない", async () => {
+    const { s, now } = mk();
+    const u = s.begin("a", "x", { type: "image/png", size: 10, partSize: P });
+    let release!: (v: string) => void;
+    const slow = () => new Promise<string>((r) => (release = r));
+    const p = s.put("a", "x", u.id, 0, Buffer.alloc(10), slow);
+    now.t = UPLOAD_TTL_MS + 1000;
+    assert.equal(s.active, 1);
+    release("ok");
+    assert.deepEqual(await p, { done: true, value: "ok" });
   });
 });

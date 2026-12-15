@@ -9,6 +9,7 @@
 import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { AttachmentRef } from "./types.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import { createCodexNormalizer } from "./codex-normalize.js";
 import { createNormalizer, isExternalUserLine, type NormalizedOutput } from "./normalize.js";
@@ -128,7 +129,16 @@ function userPromptText(content: unknown): string | undefined {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return undefined;
   const parts = content.filter((b) => isRec(b) && b.type === "text" && typeof b.text === "string").map((b) => (b as { text: string }).text);
-  return parts.length ? parts.join("\n") : undefined;
+  if (parts.length) return parts.join("\n");
+  // 画像だけの発言: 文は空のまま（表示・記録の側が「（画像）」にする）
+  return content.some((b) => isRec(b) && b.type === "image") ? "" : undefined;
+}
+
+/** 画像の block の数（添付の印。保存した file 名は transcript に無いので名前は付けない） */
+function imageRefs(content: unknown): AttachmentRef[] {
+  if (!Array.isArray(content)) return [];
+  const n = content.filter((b) => isRec(b) && b.type === "image").length;
+  return Array.from({ length: n }, (_, i) => ({ id: `history-image-${i + 1}`, name: `image-${i + 1}`, mimeType: "image/*" }));
 }
 
 function createClaudeTranscriptReader(sessionId: string, now: () => number) {
@@ -154,8 +164,9 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number) {
         const tail = typeof value.parent_tool_use_id === "string" && value.parent_tool_use_id !== "";
         // transcript の user は center の echo と区別が付かない（origin が無い）ので、文は全部ここで出す。tool_result は normalize に任せる
         const t = userPromptText(content);
-        if (!tail && t !== undefined && t.trim() !== "") {
-          out.push({ type: "event", event: { kind: "user_message", text: t, from: { kind: isExternalUserLine(value) ? "peer" : "user" }, queued: false, at: now(), sessionId } });
+        const imgs = imageRefs(content);
+        if (!tail && t !== undefined && (t.trim() !== "" || imgs.length > 0)) {
+          out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: isExternalUserLine(value) ? "peer" : "user" }, queued: false, at: now(), sessionId } });
         }
         out.push(...normalizer.push(c).filter((o) => !(o.type === "event" && o.event.kind === "user_message")));
       } else {
@@ -204,7 +215,8 @@ export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => 
         if (item.type === "userMessage") {
           const parts = Array.isArray(item.content) ? item.content : [];
           const t = parts.filter((p) => isRec(p) && p.type === "text" && typeof p.text === "string").map((p) => (p as { text: string }).text).join("\n");
-          if (t.trim() !== "") out.push({ type: "event", event: { kind: "user_message", text: t, from: { kind: "user" }, queued: false, at: now(), sessionId } });
+          const imgs = parts.filter((p) => isRec(p) && (p.type === "image" || p.type === "localImage")).map((_, i) => ({ id: `history-image-${i + 1}`, name: `image-${i + 1}`, mimeType: "image/*" }));
+          if (t.trim() !== "" || imgs.length > 0) out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: "user" }, queued: false, at: now(), sessionId } });
           continue;
         }
         out.push(...n.push({ method: "item/completed", params: { item } }));

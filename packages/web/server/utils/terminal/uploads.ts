@@ -30,6 +30,8 @@ interface Upload {
   expires: number;
   /** 揃って assemble 後に走らせる 1 回だけの送信（再送もこの結果を待つ） */
   result?: Promise<unknown>;
+  /** result が終わるまで true。待っている間は期限切れで捨てない */
+  pending?: boolean;
 }
 
 export type Now = () => number;
@@ -40,7 +42,7 @@ export class UploadStore {
 
   private sweep(): void {
     const t = this.now();
-    for (const [id, u] of this.uploads) if (u.expires <= t) this.uploads.delete(id);
+    for (const [id, u] of this.uploads) if (u.expires <= t && !u.pending) this.uploads.delete(id);
   }
 
   /** 保持中の量（宣言した大きさの合計。終わった物は bytes を持たない） */
@@ -98,10 +100,19 @@ export class UploadStore {
     u.parts.clear();
     const run = finish(u.type, whole);
     u.result = run;
-    u.expires = Math.min(u.expires, this.now() + DONE_KEEP_MS);
-    setTimeout(() => this.sweep(), DONE_KEEP_MS + 50).unref();
-    // 失敗も結果として持つ（再送は同じ失敗を受け取り、center へ 2 回は送らない）
-    return { done: true, value: await run };
+    u.pending = true;
+    try {
+      return { done: true, value: await run };
+    } catch (e) {
+      // 失敗は持たない: この upload を捨てる（同時に待っていた物は同じ理由を受け取る。やり直しは新しい upload から）
+      this.uploads.delete(u.id);
+      throw e;
+    } finally {
+      u.pending = false;
+      // 成功した結果は、遅れて届いた同じ部分の再送の為に短い間だけ持つ（終わってから数える）
+      u.expires = this.now() + DONE_KEEP_MS;
+      setTimeout(() => this.sweep(), DONE_KEEP_MS + 50).unref();
+    }
   }
 
   drop(id: string): void {

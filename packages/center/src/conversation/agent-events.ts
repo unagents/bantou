@@ -20,7 +20,7 @@
 import { errorClassOf } from "../agents/codex/rollout.js";
 import type { AgentEvent } from "../agents/types.js";
 import type { SupervisorState } from "./conversation-supervisor.js";
-import type { ConversationEvent } from "./types.js";
+import { userMessageDisplayText, type ConversationEvent } from "./types.js";
 
 export type ConversationAgentEventsOptions = {
   publish: (events: AgentEvent[]) => void;
@@ -90,7 +90,7 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
         case "user_message":
           lastText = null;
           turnOpen = true;
-          emit({ type: "turn-started", at, user: { text: ev.text.trim() === "" && ev.attachments?.length ? "（画像）" : ev.text } });
+          emit({ type: "turn-started", at, user: { text: userMessageDisplayText(ev.text) } });
           return;
         case "assistant_block":
           if (ev.block === "text" && !ev.parentToolUseId && ev.text.trim() !== "") lastText = ev.text;
