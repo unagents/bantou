@@ -40,7 +40,7 @@ export interface GraphqlRelayOptions {
 
 export interface GraphqlRelay {
   /** Forward one POST. `accept` is the browser's (`text/event-stream` for a subscription). Never throws: a failure is a JSON `{ errors }` reply. */
-  forward(body: string, accept: string | undefined): Promise<GraphqlReply>;
+  forward(body: string, accept: string | undefined, signal?: AbortSignal): Promise<GraphqlReply>;
 }
 
 const jsonReply = (status: number, message: string): GraphqlReply => {
@@ -110,7 +110,10 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
         redirect: "manual",
         signal: AbortSignal.timeout(10_000),
       });
-      if (!res.ok) return undefined;
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {});
+        return undefined;
+      }
       const data = ((await res.json()) as { data?: Record<string, unknown> }).data;
       const s = ref.kind === "session" ? data?.sessionSettings : data?.centerSettings;
       return typeof s === "object" && s !== null ? (s as Record<string, unknown>) : undefined;
@@ -120,7 +123,7 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
   }
 
   return {
-    async forward(body, accept) {
+    async forward(body, accept, signal) {
       if (Buffer.byteLength(body) > MAX_GRAPHQL_BYTES) return jsonReply(413, "body が大きすぎる");
       if (opts.guard !== false) {
         // an item sent back as the web was shown it (`***`) is unchanged: drop it before the center-only check
@@ -137,13 +140,17 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
         return jsonReply(502, "center の URL が不正");
       }
       const ac = new AbortController();
+      // the browser went away (or was never read) while the center's headers were pending: end the center's request
+      if (signal?.aborted) return jsonReply(499, "client closed");
+      signal?.addEventListener("abort", () => ac.abort(), { once: true });
       const headers: Record<string, string> = { "content-type": "application/json", accept: accept ?? "application/json" };
       if (target.token) headers.authorization = `Bearer ${target.token}`;
       let res: Response;
       try {
         res = await doFetch(url, { method: "POST", headers, body, signal: ac.signal, redirect: "manual" });
       } catch (e) {
-        opts.log?.warn(scrub(`graphql: ${redactUrl(url.href)} につながらない: ${e instanceof Error ? e.message : String(e)}`, target.url, target.token));
+        // the browser went away: our own abort, not a failure of the center (no log per disconnect)
+        if (!signal?.aborted) opts.log?.warn(scrub(`graphql: ${redactUrl(url.href)} につながらない: ${e instanceof Error ? e.message : String(e)}`, target.url, target.token));
         return jsonReply(502, "center につながらない");
       }
       const ct = res.headers.get("content-type");
@@ -157,7 +164,7 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
       // The head of a body that does not pass goes to the log only.
       const ok = res.status >= 200 && res.status < 300;
       if (!ok || !(res.status === 204 || isJson || isSse || isMultipart)) {
-        const text = await res.text().catch(() => "");
+        const text = await res.text().catch(() => ""); // read to the end: the connection is released
         const fixed = ok ? undefined : fixedStatusText(res.status);
         if (fixed === undefined && !ok && isJson && isCenterGraphqlErrors(text)) {
           const body = Readable.from([opts.redactor ? await opts.redactor.text(text) : text]);
@@ -178,10 +185,10 @@ export function createGraphqlRelay(opts: GraphqlRelayOptions): GraphqlRelay {
       const raw = masked ? maskWhole(upstream, body) : upstream;
       if (masked) raw.on("error", () => {});
       const redact = opts.redactor;
-      if (!redact) return { status: res.status, headers: out, body: raw, close: () => { raw.destroy(); upstream.destroy(); } };
+      if (!redact) return { status: res.status, headers: out, body: raw, close: () => { raw.destroy(); upstream.destroy(); ac.abort(); } };
       const cleaned = (ct ?? "").startsWith("text/event-stream") ? redactFrames(raw, redact) : redactWhole(raw, redact);
       cleaned.on("error", () => {});
-      return { status: res.status, headers: out, body: cleaned, close: () => { cleaned.destroy(); raw.destroy(); upstream.destroy(); } };
+      return { status: res.status, headers: out, body: cleaned, close: () => { cleaned.destroy(); raw.destroy(); upstream.destroy(); ac.abort(); } };
     },
   };
 }
