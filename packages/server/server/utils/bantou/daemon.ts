@@ -285,7 +285,12 @@ export interface DaemonDeps {
   outboxTickMs?: number;
   /** 古い broker の宛先確認までの待ち（テストで縮める）。 */
   outboxVerifyMs?: number;
+  /** 送信箱の file を書く前の遅れ（ms。テストで結果の書き込みの遅れを作る）。 */
+  outboxWriteDelayMs?: number;
 }
+
+/** stop が、終わった worker の結果の書き込みを待つ上限（ms）。 */
+export const SETTLE_WAIT_MS = 5000;
 
 /** 待ちに入ってから、起動の時に起こさない長さ（ms）。 */
 export const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -382,7 +387,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     log,
     ...(deps.outboxTickMs !== undefined ? { tickMs: deps.outboxTickMs, retryMinMs: deps.outboxTickMs, retryMaxMs: deps.outboxTickMs * 4 } : {}),
     ...(deps.outboxVerifyMs !== undefined ? { verifyMs: deps.outboxVerifyMs } : {}),
+    ...(deps.outboxWriteDelayMs !== undefined ? { writeDelayMs: deps.outboxWriteDelayMs } : {}),
   });
+  // 終わった worker の結果の書き込み（enqueue と running の記録の消し）の途中の物。stop が待つ
+  const settling = new Set<Promise<void>>();
   const workerDeps: WorkerDeps = {
     config,
     centers: {
@@ -394,6 +402,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     runner: deps.runner ?? cliRunner,
     running,
     outbox,
+    settling,
     mcpUrl: () => mcpUrl,
     // server → cap は、ふつうの agent-messenger の message（meta.protocol を付けない）。宛先は parent-id の名前、delivery は pull（本文は受け手が check_messages で読む。push は本文の長さに上限があるので使わない）
     sendToCap: async (to, body) => {
@@ -611,16 +620,35 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     log(`自己更新: ${config.update.checkIntervalMs}ms ごとに最新版を見る（待ちの上限 ${config.update.maxWaitMs}ms）`);
   }
 
+  const waitSettling = async (): Promise<void> => {
+    if (settling.size === 0) return;
+    const n = settling.size;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<"timeout">((r) => {
+      timer = setTimeout(() => r("timeout"), SETTLE_WAIT_MS);
+    });
+    const drained = (async (): Promise<"done"> => {
+      // 待つ間に終わった worker の分も待つ
+      while (settling.size > 0) await Promise.allSettled([...settling]);
+      return "done";
+    })();
+    const r = await Promise.race([drained, timedOut]);
+    clearTimeout(timer);
+    if (r === "timeout") log(`終わった worker の結果の書き込みが ${SETTLE_WAIT_MS}ms で済まないので待たずに進む: 残り ${settling.size} 件（待ち始めは ${n} 件）`);
+  };
+
   const stop = async (reason?: string): Promise<void> => {
     if (closing) return;
     closing = true;
     try {
       setBashWorkspace(undefined);
       notices.close();
-      outbox.close();
       // 先頭で止める: drain 中に停止が来たら「入れ替える」に進ませない（queue を先に閉じるので、drain が抜ける時の resume で worker が起きない）
       queue.close();
       updater?.close();
+      // 既に終わった worker の結果の書き込み（送信箱の file と running の記録の消し）が済むまで待つ。送信の終わりは待たない（file が残れば次の起動で続く）。上限 SETTLE_WAIT_MS
+      await waitSettling();
+      outbox.close();
       await Promise.allSettled([...inflight]);
       // 入れ替えの終了なら、待っている間に増えた分も含めて file に持ち直す
       await updater?.flush();

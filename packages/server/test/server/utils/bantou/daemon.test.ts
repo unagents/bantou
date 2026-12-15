@@ -1589,3 +1589,43 @@ test("daemon 送信箱 (c): stop で、送信箱に残る質問は消えて届�
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("daemon 送信箱 (f): 終わった worker の結果の書き込みが遅れても、stop は書き終わるまで待つ（file が在り、running の記録は無く、起こし直すと結果が届き「想定外に終わった」は出ない）", { timeout: 60_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-outbox-c-"));
+  const origLog = console.log;
+  console.log = () => {};
+  const state = { down: true, sent: [] as Array<{ to: string; text: string }>, attempts: 0, handlers: [] as Array<(m: InboundMessage) => void> };
+  let stopD = async (): Promise<void> => {};
+  try {
+    const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+    const ws = join(dir, "ws");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const slowRunner = { run: async () => (await gate, { ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 }) } as unknown as DaemonDeps["runner"];
+    const deps = { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 };
+    const d1 = await startDaemon(configPath, { ...deps, runner: slowRunner, outboxWriteDelayMs: 200 });
+    state.handlers[0]!(msg(launchBody) as never);
+    while (!(await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: unknown[] }).workers.length > 0, () => false))) await sleep(10);
+    release();
+    // worker は終わった（結果の書き込みは遅れている）
+    await sleep(60);
+    await d1.stop();
+    await d1.stop(); // 2 回呼んでも壊れない
+    assert.equal((await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json")).length, 1, "stop が返った時に結果の file が在る");
+    const running = await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: unknown[] }).workers, () => []);
+    assert.equal(running.length, 0, "running の記録は無い");
+    await sleep(400);
+    state.down = false;
+    const d2 = await startDaemon(configPath, { ...deps, runner: okRunner });
+    stopD = () => d2.stop();
+    for (let i = 0; i < 200 && state.sent.length < 1; i++) await sleep(25);
+    await sleep(300);
+    assert.equal(state.sent.length, 1);
+    assert.equal((JSON.parse(state.sent[0]!.text) as { status: string }).status, "success");
+    assert.ok(!state.sent.some((s) => s.text.includes("想定外に終わり")), "想定外の終わりの知らせは出ない");
+  } finally {
+    await stopD();
+    console.log = origLog;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

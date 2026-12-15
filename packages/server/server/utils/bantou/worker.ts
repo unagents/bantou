@@ -47,6 +47,8 @@ export interface WorkerDeps {
   running?: RunningBookWriter;
   /** cap への送信箱（結果は running の記録を消す前にここへ書く）。省略時は sendToCap で 1 回だけ送る。 */
   outbox?: { enqueue(o: { id: string; to: string; worker_id: string; body: Record<string, unknown>; question_id?: string }): Promise<void>; flush(): Promise<void>; cancelQuestion?(workerId: string): Promise<number> };
+  /** 終わった worker の「結果を送信箱に書く・running の記録を消す」の途中の物（daemon の stop が、これが空になるまで待つ）。省略時は持たない。 */
+  settling?: Set<Promise<void>>;
   /** tracker の作り方（テストで差し替える）。 */
   makeTracker?: (o: TrackerOptions) => Tracker;
   log: (msg: string) => void;
@@ -150,6 +152,20 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     if (kind === "reply") void deps.outbox?.cancelQuestion?.(input.workerId).catch(() => {});
     deps.running?.add({ parent_id: input.parentId, worker_id: input.workerId, ...(centerName !== undefined ? { sender: centerName } : {}), started_at: startedAt });
     let state: WorkerState | undefined;
+    // 終わった（claude が返った・実行に失敗した）後の、結果の書き込みと記録の消しを、daemon の stop が待てるようにする
+    let settled: (() => void) | undefined;
+    const beginSettle = (): void => {
+      if (settled !== undefined || deps.settling === undefined) return;
+      const set = deps.settling;
+      let p!: Promise<void>;
+      p = new Promise<void>((r) => {
+        settled = () => {
+          set.delete(p);
+          r();
+        };
+      });
+      set.add(p);
+    };
     try {
       // tracker の用意も try の中（例外でも finally で記録を消す）
       const tracker = ensureTracker();
@@ -218,6 +234,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         onLine: () => tracker.touch(),
       });
       child = undefined;
+      beginSettle();
       state = { ...state, ...(result.ok ? { session_id: result.sessionId } : {}), last_finished_at: new Date().toISOString() };
       await states.put(state).catch((e: unknown) => log(`state を書けない: worker_id=${input.workerId} ${errMsg(e)}`));
       if (aborted) {
@@ -226,12 +243,17 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       }
       await send(interpretResult(result));
     } catch (e) {
+      beginSettle();
       log(`worker の実行に失敗: worker_id=${input.workerId} ${errMsg(e)}`);
       if (!aborted) await send({ status: "failed", content: `server が worker を起こせなかった: ${errMsg(e)}` });
     } finally {
-      deps.running?.remove(input.workerId);
-      closeTracker();
-      onSettled?.();
+      try {
+        deps.running?.remove(input.workerId);
+        closeTracker();
+        onSettled?.();
+      } finally {
+        settled?.();
+      }
     }
   };
 
