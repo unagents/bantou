@@ -288,6 +288,15 @@ test("#7 turn の始まりでない init で busy にならない: model・permi
   assert.deepEqual(r.states, ["ready"]);
 });
 
+test("待機中に permission mode を替えた時の status は idle（作業中と出さない）。turn の途中は running", async () => {
+  const t = await play("failed-background-and-commands", (r) => r.line.message?.content === "/compact");
+  const last = t.of("status").at(-1)!;
+  assert.deepEqual([last.state, last.permissionMode], ["idle", "acceptEdits"]);
+  t.feed({ type: "system", subtype: "init", session_id: "sess-1", permissionMode: "plan" });
+  t.feed({ type: "system", subtype: "status", status: null, permissionMode: "default", session_id: "sess-1" });
+  assert.equal(t.of("status").at(-1)!.state, "running");
+});
+
 // ---- 8: background で起動した道具は、終わりの知らせまで動いている ----
 
 test("#8 background で起動した結果には backgrounded、終わりは同じ toolUseId の task（notification・taskStatus）", async () => {
@@ -327,4 +336,14 @@ test("#8 process が止まったら、動いていた subagent と子の道具�
   await t.sup.stop();
   assert.deepEqual(t.open(), []);
   assert.deepEqual(t.of("task").filter((e) => e.phase === "notification").map((e) => [e.toolUseId, e.taskStatus]), [["toolu_1", "stopped"], ["toolu_2", "stopped"]]);
+});
+
+test("待機中に subagent だけが動いている時に process が落ちて起き直しても、本体の turn を中断にしない", async () => {
+  const t = await play("subagent-background", runningSubagent);
+  t.exit();
+  for (let i = 0; i < 20 && t.sup.state !== "ready"; i++) await tick();
+  assert.equal(t.sup.restarts, 1);
+  assert.deepEqual(t.of("turn_end").map((e) => e.result), ["success"]);
+  assert.deepEqual(t.open(), []);
+  assert.deepEqual(t.view(), { state: "ready", activity: "idle", subagents: 0, tasks: 0 });
 });

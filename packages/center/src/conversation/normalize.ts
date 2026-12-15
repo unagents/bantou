@@ -165,6 +165,8 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   /** "messageId:index" → 進行中の block */
   const open = new Map<string, PartialEvent>();
   let pendingThinkingTokens: number | undefined;
+  /** system/init から result までの間（turn の途中） */
+  let inTurn = false;
   /** 待っている ask の id */
   const pendingAsks = new Set<string>();
   /** 動いている task: task_id → 起こした親の tool_use_id と種類（task_updated には無いので、覚えて埋める）。 */
@@ -318,6 +320,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   function system(line: Extract<ClassifiedStreamLine, { kind: "system" }>["line"]): NormalizedOutput[] {
     const sub = line.subtype;
     if (sub === "init") {
+      inTurn = true;
       return [
         ev({
           kind: "status",
@@ -382,8 +385,8 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     if (sub === "status") {
       // system/status は notice にしない。permissionMode が在れば status の event、無ければ出さない
       if (!str(line.permissionMode)) return [];
-      // system/status は turn の処理中（claude が出力している間）に来るので state は running
-      return [ev({ kind: "status", state: "running", permissionMode: line.permissionMode as string })];
+      // turn の途中（plan を抜けた時等）は running。待機中に mode を替えた時にも来るので、その時は idle（running だと次の turn まで作業中と出る）
+      return [ev({ kind: "status", state: inTurn ? "running" : "idle", permissionMode: line.permissionMode as string })];
     }
     return [notice("info", `system:${sub}`, sub)];
   }
@@ -391,6 +394,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
   function result(line: Extract<ClassifiedStreamLine, { kind: "result" }>["line"]): NormalizedOutput[] {
     open.clear();
     streamingMessageId = undefined;
+    inTurn = false;
     const reasonText = str(line.terminal_reason);
     // 実測: interrupt で止めた turn は subtype "error_during_execution"・terminal_reason "aborted_streaming"（文の途中）か "aborted_tools"（道具の実行中・許可待ち）
     const interrupted = reasonText?.startsWith("aborted_") === true || /interrupt/i.test(reasonText ?? "") || /interrupt/i.test(line.subtype);
