@@ -174,6 +174,7 @@ async function send() {
 }
 
 const root = ref<HTMLElement | null>(null);
+const top = ref<HTMLElement | null>(null);
 /** 版（1 か所の判定 composerVariantOf）。環境（窓の幅・回転・pointer の種類）に追従する。textarea は作り直さない。
  *  ?composer= の上書きは、開発と e2e 用の build（VITE_BANTOU_E2E=1）でだけ効く。 */
 const overrideAllowed = import.meta.env.DEV || import.meta.env.VITE_BANTOU_E2E === "1";
@@ -277,12 +278,14 @@ onBeforeUnmount(() => {
   deferred = null;
 });
 const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
+/** 会話の枠そのものがとても低い（横置きの phone + keyboard など）時は、2 段にせず 1 段の形で、外の余白も詰める（釦を見える範囲に残す）。 */
+const tight = ref(false);
 const fieldStyle = computed(() => ({
   gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
-  gridTemplateAreas: !isWeb.value ? '"chips chips" "fail fail" "clip input"' : expanded.value ? '"chips chips chips" "fail fail fail" "input input input" "clip . send"' : '"clip input send"',
+  gridTemplateAreas: !isWeb.value ? '"top top" "clip input"' : expanded.value && !tight.value ? '"top top top" "input input input" "clip . send"' : '"top top top" "clip input send"',
 }));
 /** 1 段の web 版は釦を上下の中央に置く（枠の中の上下が同じ）。それ以外は下に寄せる。 */
-const btnSelf = computed(() => (isWeb.value && !expanded.value ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
+const btnSelf = computed(() => (isWeb.value && (!expanded.value || tight.value) ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
 
 /** 文字の範囲の高さ（autoResize は使わない）。上限 = 「10 行」と「残りの高さ（会話の窓に最低 1 行を残す）」の小さい方。越えた文は中で scroll する。 */
 const MIN_VIEW = 48;
@@ -294,6 +297,15 @@ function fit() {
   const lh = Number.parseFloat(cs.lineHeight) || 24;
   const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
   const fh = r.parentElement?.clientHeight ?? 0;
+  const nowTight = fh > 0 && fh < 120;
+  if (nowTight !== tight.value) {
+    tight.value = nowTight;
+    return; // 形が変わるので、描き直してからもう一度測る（watch で fit が呼ばれる）
+  }
+  if (top.value) {
+    top.value.style.maxHeight = "";
+    top.value.style.overflowY = "";
+  }
   ta.style.height = "auto";
   ta.style.overflowY = "hidden";
   const want = ta.scrollHeight;
@@ -325,6 +337,22 @@ function fit() {
   const h = Math.min(Math.max(want, min), cap);
   ta.style.height = `${h}px`;
   ta.style.overflowY = want > h + 1 ? "auto" : "hidden";
+  fitTop(frame);
+}
+/** 写真の列と失敗の行（top）は 1 つの縦 scroll の範囲。高さが足りない時だけ、残りの高さ（会話の窓 MIN_VIEW を残す）に詰める。最低 48px。 */
+function fitTop(frame: HTMLElement | null | undefined) {
+  const t = top.value;
+  const r = root.value;
+  if (!t || !r || !frame || frame.clientHeight <= 0) return;
+  t.style.maxHeight = "";
+  t.style.overflowY = "";
+  const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
+  const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
+  const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
+  const over = r.offsetHeight - (frame.clientHeight - used - MIN_VIEW);
+  if (over <= 0) return;
+  t.style.maxHeight = `${Math.max(48, t.offsetHeight - over)}px`;
+  t.style.overflowY = "auto";
 }
 let ro: ResizeObserver | null = null;
 onMounted(() => {
@@ -340,7 +368,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
-watch([text, expanded, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
+watch([text, expanded, tight, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -373,7 +401,8 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-3 lg:pb-4 lg:pt-4" data-testid="composer">
+  <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-3 lg:pb-4 lg:pt-4"
+    :class="tight ? '!pb-1 !pt-1' : ''" data-testid="composer">
     <ul v-if="candidates.length > 0" class="absolute bottom-full left-4 right-4 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
       <li
         v-for="(c, i) in candidates"
@@ -396,54 +425,56 @@ function onKeydown(e: KeyboardEvent) {
       :data-expanded="expanded ? '' : undefined"
       data-testid="composer-field"
     >
-      <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-9 overflow-x-auto overflow-y-hidden pb-1 pl-2 pr-10 pt-5 [grid-area:chips]" data-testid="composer-attachments">
-        <li
-          v-for="a in attachments"
-          :key="a.id"
-          :class="a.url ? 'relative shrink-0' : 'flex max-w-full shrink-0 items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs'"
-          :data-status="a.status ?? 'ready'"
-          data-testid="composer-attachment"
-        >
-          <template v-if="a.url">
-            <button
-              type="button"
-              class="relative block overflow-hidden rounded-xl"
-              :class="a.status === 'failed' ? 'ring-2 ring-(--ui-error)' : ''"
-              :style="{ width: `${thumb}px`, height: `${thumb}px` }"
-              :aria-label="`${a.name} を大きく見る`"
-              data-testid="composer-attachment-image"
-              @mousedown.prevent
-              @click="big = a.url!"
-            >
-              <img :src="a.url" :alt="a.name" class="size-full object-cover" :class="a.status ? 'opacity-60' : ''" />
-              <span v-if="a.status === 'uploading'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-progress" role="status" aria-label="画像を送っています">
-                <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-white" />
-              </span>
-              <span v-else-if="a.status === 'failed'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-failed" aria-hidden="true">
-                <UIcon name="i-lucide-circle-alert" class="size-6 text-(--ui-error)" />
-              </span>
-            </button>
-            <button
-              type="button"
-              class="absolute -top-4 flex size-11 items-start justify-start"
-              :style="{ right: thumb < 56 ? '-34px' : '-30px' }"
-              aria-label="画像を外す"
-              data-testid="composer-attachment-remove"
-              @mousedown.prevent
-              @click="detach(a.id)"
-            >
-              <span class="grid size-6 place-items-center rounded-full bg-slate-950/90 text-white ring-1 ring-white/40"><UIcon name="i-lucide-x" class="size-4" /></span>
-            </button>
-          </template>
-          <template v-else>
-            <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
-            <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
-          </template>
-        </li>
-      </ul>
-      <div v-if="failedReasons.length > 0" role="alert" class="flex min-w-0 items-center gap-2 px-2 pb-1 text-xs text-(--ui-error) [grid-area:fail]" data-testid="composer-attachment-error">
-        <span class="max-h-8 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">{{ failedReasons.join(" / ") }}</span>
-        <button type="button" class="min-h-11 shrink-0 px-3 underline" data-testid="composer-attachment-retry" aria-label="失敗した画像をやり直す" @mousedown.prevent @click="retryAll">やり直す</button>
+      <div v-if="attachments.length > 0 || failedReasons.length > 0" ref="top" class="min-w-0 overflow-x-hidden [grid-area:top]" data-testid="composer-top">
+        <ul v-if="attachments.length > 0" class="flex min-w-0 items-start gap-9 overflow-x-auto overflow-y-hidden pb-1 pl-2 pr-10 pt-5 " data-testid="composer-attachments">
+          <li
+            v-for="a in attachments"
+            :key="a.id"
+            :class="a.url ? 'relative shrink-0' : 'flex max-w-full shrink-0 items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs'"
+            :data-status="a.status ?? 'ready'"
+            data-testid="composer-attachment"
+          >
+            <template v-if="a.url">
+              <button
+                type="button"
+                class="relative block overflow-hidden rounded-xl"
+                :class="a.status === 'failed' ? 'ring-2 ring-(--ui-error)' : ''"
+                :style="{ width: `${thumb}px`, height: `${thumb}px` }"
+                :aria-label="`${a.name} を大きく見る`"
+                data-testid="composer-attachment-image"
+                @mousedown.prevent
+                @click="big = a.url!"
+              >
+                <img :src="a.url" :alt="a.name" class="size-full object-cover" :class="a.status ? 'opacity-60' : ''" />
+                <span v-if="a.status === 'uploading'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-progress" role="status" aria-label="画像を送っています">
+                  <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin text-white" />
+                </span>
+                <span v-else-if="a.status === 'failed'" class="absolute inset-0 grid place-items-center" data-testid="composer-attachment-failed" aria-hidden="true">
+                  <UIcon name="i-lucide-circle-alert" class="size-6 text-(--ui-error)" />
+                </span>
+              </button>
+              <button
+                type="button"
+                class="absolute -top-4 flex size-11 items-start justify-start"
+                :style="{ right: thumb < 56 ? '-34px' : '-30px' }"
+                aria-label="画像を外す"
+                data-testid="composer-attachment-remove"
+                @mousedown.prevent
+                @click="detach(a.id)"
+              >
+                <span class="grid size-6 place-items-center rounded-full bg-slate-950/90 text-white ring-1 ring-white/40"><UIcon name="i-lucide-x" class="size-4" /></span>
+              </button>
+            </template>
+            <template v-else>
+              <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
+              <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
+            </template>
+          </li>
+        </ul>
+        <div v-if="failedReasons.length > 0" role="alert" class="flex min-w-0 items-center gap-2 px-2 pb-1 text-xs text-(--ui-error)" data-testid="composer-attachment-error">
+          <span class="max-h-8 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">{{ failedReasons.join(" / ") }}</span>
+          <button type="button" class="min-h-11 shrink-0 px-3 underline" data-testid="composer-attachment-retry" aria-label="失敗した画像をやり直す" @mousedown.prevent @click="retryAll">やり直す</button>
+        </div>
       </div>
       <UTextarea
         v-model="text"
