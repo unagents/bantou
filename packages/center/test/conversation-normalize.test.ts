@@ -219,7 +219,7 @@ test("system permission_check_status は text に status（checking / done）を
   ];
   assert.deepEqual(
     events(out).map((e) => (e.kind === "notice" ? [e.code, e.text] : e.kind)),
-    [["system:permission_check_status", "checking"], ["system:permission_check_status", "done"], ["system:brand_new_one", 'brand_new_one: {"foo":1}']],
+    [["system:permission_check_status", "checking"], ["system:permission_check_status", "done"], ["system:brand_new_one", "brand_new_one"]],
   );
 });
 
@@ -232,4 +232,47 @@ test("知らない system の level（warning / error）は notice の level に
     ...n.pushText('{"type":"system","subtype":"new_d"}'),
   ];
   assert.deepEqual(events(out).map((e) => (e.kind === "notice" ? e.level : e.kind)), ["warn", "error", "info", "info"]);
+});
+
+test("permission_check_status は tool_use_id・agent_id を添える（無ければ付けない）", () => {
+  const n = createNormalizer({ now: () => 1 });
+  const out = events([
+    ...n.pushText('{"type":"system","subtype":"permission_check_status","tool_use_id":"t1","agent_id":"ag","status":"checking"}'),
+    ...n.pushText('{"type":"system","subtype":"permission_check_status","status":"done"}'),
+  ]);
+  const [a, b] = out as unknown as Array<Record<string, unknown>>;
+  assert.equal(a!.toolUseId, "t1");
+  assert.equal(a!.agentId, "ag");
+  assert.equal("toolUseId" in b!, false);
+});
+
+test("知らない system は決めた項目だけ（512 文字まで）。memory_* は名前だけ", () => {
+  const n = createNormalizer({ now: () => 1 });
+  const out = events([
+    ...n.pushText(JSON.stringify({ type: "system", subtype: "new_x", content: "c", secret: "S", filename: "f.txt", reason: "r".repeat(2000) })),
+    ...n.pushText(JSON.stringify({ type: "system", subtype: "memory_saved", content: "private", text: "t" })),
+  ]) as unknown as Array<{ text: string }>;
+  assert.ok(out[0]!.text.length <= 512);
+  assert.ok(out[0]!.text.includes("content=c") && out[0]!.text.includes("filename=f.txt"));
+  assert.equal(out[0]!.text.includes("S"), false);
+  assert.equal(out[1]!.text, "memory_saved");
+});
+
+test("file_attachments_missing・files_persisted・plugin_install・圧縮の失敗は独立して出る", () => {
+  const n = createNormalizer({ now: () => 1 });
+  const pick = (o: object) => events(n.pushText(JSON.stringify({ type: "system", ...o }))) as unknown as Array<{ kind: string; level?: string; code?: string; text?: string }>;
+  const miss = pick({ subtype: "file_attachments_missing", missing: [{ filename: "a.png", error: "too big" }] });
+  assert.equal(miss[0]!.code, "system:file_attachments_missing");
+  assert.ok(miss[0]!.text!.includes("添付を claude に渡せなかった") && miss[0]!.text!.includes("a.png") && miss[0]!.text!.includes("too big"));
+  assert.deepEqual(pick({ subtype: "files_persisted", files: [{ filename: "ok" }], failed: [] }), []);
+  const fp = pick({ subtype: "files_persisted", failed: [{ filename: "b.txt", error: "denied" }] });
+  assert.equal(fp[0]!.level, "error");
+  assert.ok(fp[0]!.text!.includes("file を保存できなかった") && fp[0]!.text!.includes("b.txt"));
+  assert.equal(pick({ subtype: "plugin_install", status: "failed", error: "e" })[0]!.level, "error");
+  assert.equal(pick({ subtype: "plugin_install", status: "installed" })[0]!.level, "info");
+  const cf = pick({ subtype: "status", compact_error: "too long" });
+  assert.equal(cf[0]!.code, "system:compact_failed");
+  assert.ok(cf[0]!.text!.includes("会話の圧縮に失敗した") && cf[0]!.text!.includes("too long"));
+  assert.equal(pick({ subtype: "status", compact_result: "failed" }).length, 1);
+  assert.deepEqual(pick({ subtype: "status", compact_result: "success" }), []);
 });

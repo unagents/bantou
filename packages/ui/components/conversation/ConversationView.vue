@@ -6,7 +6,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { createRowResize } from "../../composables/conversationRowResize";
-import { groupToolRuns, rowSeqOf } from "../../composables/toolRun";
+import { groupToolRuns, noticeGroupOpen, noticeGroupToggleKeys, rowSeqOf } from "../../composables/toolRun";
 import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, oneLineDanger, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
 import MessageAssistant from "./MessageAssistant.vue";
@@ -255,7 +255,7 @@ onBeforeUnmount(() => {
           <template v-else-if="row.type === 'partial'">
             <MessageAssistant :text="row.partial.text" streaming />
           </template>
-          <NoticeGroup v-else-if="row.type === 'notices'" :notices="row.notices" :open="isOpen(row.key)" @toggle="toggle(row.key)" />
+          <NoticeGroup v-else-if="row.type === 'notices'" :notices="row.notices" :open="noticeGroupOpen(isOpen, row.notices)" @toggle="noticeGroupToggleKeys(isOpen, row.notices).forEach(toggle)" />
           <ToolRun v-else-if="row.type === 'toolrun'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <ToolCall
             v-else-if="row.type === 'tool'"

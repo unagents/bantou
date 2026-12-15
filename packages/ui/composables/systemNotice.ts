@@ -15,14 +15,14 @@ export const SYSTEM_NOTICE_CLASS: Readonly<Record<string, NoticeClass>> = {
   task_started_foreground_shell: "hide", task_notification_foreground_shell: "hide",
   hook_started: "hide", hook_progress: "hide", hook_response: "hide",
   commands_changed: "hide", session_metadata: "hide", session_title_changed: "hide", session_state_changed: "hide",
-  per_turn_effort_changed: "hide", file_attachments_missing: "hide", files_persisted: "hide", file_snapshot: "hide",
+  per_turn_effort_changed: "hide", files_persisted: "hide", file_snapshot: "hide",
   code_change_published: "hide", elicitation_complete: "hide", control_request_progress: "hide", feedback_draft_queued: "hide",
   vcs_state_changed: "hide", shell_cwd: "hide", dev_intent: "hide", turn_preempted: "hide", turn_duration: "hide",
   post_turn_summary: "hide", cloud_session_delta: "hide", upgrade_relay_marker: "hide",
   ui_focus: "hide", ui_invalidate: "hide", ui_log: "hide", ui_notify: "hide", ui_notify_cancel: "hide",
   ui_panes: "hide", ui_placed: "hide", ui_scroll: "hide", ui_status: "hide", ui_toast: "hide",
   // 独立して出す: 拒否・API の再試行と失敗・圧縮・利用者が知る必要が在る物
-  api_retry: "show", api_error: "show", permission_denied: "show", compact: "show", compact_boundary: "show",
+  api_retry: "show", file_attachments_missing: "show", compact_failed: "show", api_error: "show", permission_denied: "show", compact: "show", compact_boundary: "show",
   model_refusal_fallback: "show", model_refusal_no_fallback: "show", session_writes_lost: "show", mirror_error: "show",
   instruction_size_warning: "show", model_fallback: "show", worker_shutting_down: "show", late_allow_not_run: "show", agents_killed: "show",
   // まとめる: 上の 2 つ以外（informational・notification・local_command_output・memory_*・plugin_install・scheduled_task_fire 等と、表に無い物）
@@ -39,10 +39,10 @@ export function noticeClassOf(e: ConversationEvent): NoticeClass | null {
   if (e.kind !== "notice") return null;
   if (!e.code.startsWith(PREFIX)) return "show";
   const sub = e.code.slice(PREFIX.length);
-  if (sub.startsWith("hook_") || sub.startsWith("ui_")) return "hide";
-  const c = SYSTEM_NOTICE_CLASS[sub] ?? "group";
-  // 重さが warn / error の物は、まとめる対象でも独立して出す（hide は変えない）
-  if (c === "group" && (e.level === "warn" || e.level === "error")) return "show";
+  const c: NoticeClass = sub.startsWith("hook_") || sub.startsWith("ui_") ? "hide" : (SYSTEM_NOTICE_CLASS[sub] ?? "group");
+  // 重さが error の物は、出さない種類でも独立して出す。warn はまとめる種類だけ独立して出す（hide の warn は出さない）
+  if (e.level === "error") return "show";
+  if (c === "group" && e.level === "warn") return "show";
   return c;
 }
 

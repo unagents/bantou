@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { rowsOf } from "../composables/conversationView";
-import { barPermissionCheckingOf, groupToolRuns, rowSeqOf } from "../composables/toolRun";
+import { barPermissionCheckingOf, groupToolRuns, noticeGroupOpen, noticeGroupToggleKeys, permissionCheckPlaceOf, rowSeqOf } from "../composables/toolRun";
 import { noticeClassOf } from "../composables/systemNotice";
 import type { ConversationEvent } from "../types/conversation";
 
@@ -93,5 +93,75 @@ describe("system notices", () => {
     const out = rows([user("q"), n1, notice("system:b_new", "b_new")]);
     assert.equal(rowSeqOf(out[1]!), n1.seq);
     assert.equal(out.every((r) => rowSeqOf(r) !== undefined), true);
+  });
+});
+
+const pcsId = (text: string, toolUseId: string, agentId?: string) => ev({ kind: "notice", level: "info", code: "system:permission_check_status", text, toolUseId, ...(agentId ? { agentId } : {}) });
+const checkingRows = (events: ConversationEvent[]) => rows(events).filter((r) => (r as { checking?: boolean }).checking).length;
+
+describe("S5 review fixes", () => {
+  test("1 分類: 添付・保存失敗・plugin 失敗・圧縮失敗は独立、error は hide でも独立、warn の hide は出さない", () => {
+    assert.equal(noticeClassOf(notice("system:file_attachments_missing", "x", "warn")), "show");
+    assert.equal(noticeClassOf(notice("system:files_persisted", "x", "error")), "show");
+    assert.equal(noticeClassOf(notice("system:files_persisted", "x", "info")), "hide");
+    assert.equal(noticeClassOf(notice("system:plugin_install", "x", "error")), "show");
+    assert.equal(noticeClassOf(notice("system:plugin_install", "x", "info")), "group");
+    assert.equal(noticeClassOf(notice("system:compact_failed", "x", "error")), "show");
+    assert.equal(noticeClassOf(notice("system:task_progress", "x", "error")), "show");
+    assert.equal(noticeClassOf(notice("system:task_progress", "x", "warn")), "hide");
+  });
+
+  test("2 tool_use_id ごと: 並列 a・b で done(a) の後も b は出たまま。subagent 内（agentId）は帯", () => {
+    const evs = [user("q"), call("a"), call("b"), pcsId("checking", "a"), pcsId("checking", "b"), pcsId("done", "a")];
+    const p = permissionCheckPlaceOf(evs);
+    assert.deepEqual([...p.toolIds], ["b"]);
+    assert.equal(p.bar, false);
+    assert.equal(checkingRows(evs), 1);
+    const sub = [user("q"), call("a"), pcsId("checking", "x", "ag1")];
+    assert.equal(permissionCheckPlaceOf(sub).bar, true);
+    assert.equal(checkingRows(sub), 0);
+    assert.equal(permissionCheckPlaceOf([user("q"), call("a"), pcs("checking")]).toolIds.has("a"), true);
+  });
+
+  test("3 消える条件: 利用者の発言・assistant の文・ask・その道具の結果・idle", () => {
+    const base = [user("q"), call("a"), pcsId("checking", "a")];
+    const ends = [
+      user("next"),
+      ev({ kind: "assistant_block", messageId: "m", index: 0, block: "text", text: "hi" }),
+      ev({ kind: "ask", askId: "k", type: "permission", toolName: "Bash", input: {} }),
+      result("a"),
+      ev({ kind: "status", state: "idle" }),
+    ];
+    assert.equal(checkingRows(base), 1);
+    for (const end of ends) {
+      const evs = [...base, end];
+      const p = permissionCheckPlaceOf(evs);
+      assert.equal(p.toolIds.size + (p.bar ? 1 : 0), 0, JSON.stringify(end));
+    }
+  });
+
+  test("4 行と帯の片方だけ", () => {
+    for (const evs of [[user("q"), call("a"), pcsId("checking", "a")], [user("q"), pcsId("checking", "zz")], [user("q"), call("a"), pcsId("checking", "a", "ag")], [user("q"), call("a"), call("b"), pcsId("checking", "a"), pcsId("checking", "q", "ag")]]) {
+      const inRow = checkingRows(evs) > 0;
+      const p = permissionCheckPlaceOf(evs);
+      assert.equal(inRow, p.toolIds.size > 0);
+      assert.equal(barPermissionCheckingOf(evs), p.bar);
+    }
+    const one = [user("q"), call("a"), pcsId("checking", "a")];
+    assert.equal(checkingRows(one) > 0 && barPermissionCheckingOf(one), false);
+  });
+
+  test("6 開閉の key は先頭が変わっても保つ", () => {
+    const n = (s: number) => ev({ kind: "notice", level: "info", code: "system:x_new", text: "x" , seq: s }) as never;
+    const a = n(100), b = n(101), c = n(99);
+    const open = new Set<string>();
+    const isOpen = (k: string) => open.has(k);
+    noticeGroupToggleKeys(isOpen, [a, b]).forEach((k) => open.add(k));
+    assert.equal(noticeGroupOpen(isOpen, [a, b]), true);
+    assert.equal(noticeGroupOpen(isOpen, [c, a, b]), true); // 過去を読み足して先頭が替わる
+    const d = n(102);
+    assert.equal(noticeGroupOpen(isOpen, [a, b, d]), true); // 増える
+    noticeGroupToggleKeys(isOpen, [c, a, b]).forEach((k) => open.delete(k));
+    assert.equal(noticeGroupOpen(isOpen, [c, a, b]), false);
   });
 });

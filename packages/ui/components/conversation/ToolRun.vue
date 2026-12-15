@@ -3,6 +3,7 @@
 // 開くと 1 呼び出し 1 行の一覧（各行を押すと今までの詳しい中身）。開閉は親（ConversationView）が session ごとに持つ。
 import type { ConversationRow } from "../../composables/conversationView";
 import { runBackgroundOf, runDeniedOf, runFailedOf, runInterruptedOf, runIsOpen, runRunningOf, runSummaryOf, runTaskFailedOf, runToggleKeys, toolShortLineOf } from "../../composables/toolRun";
+import { noticeGroupOpen, noticeGroupToggleKeys } from "../../composables/toolRun";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
 import NoticeGroup from "./NoticeGroup.vue";
@@ -58,7 +59,7 @@ const background = computed(() => runBackgroundOf(props.row.items));
           @toggle-full="emit('toggle', `${it.key}:full`)"
         />
       </template>
-      <NoticeGroup v-if="row.notices?.length" :notices="row.notices" :open="isOpen(`${row.key}:notices`)" @toggle="emit('toggle', `${row.key}:notices`)" />
+      <NoticeGroup v-if="row.notices?.length" :notices="row.notices" :open="noticeGroupOpen(isOpen, row.notices)" @toggle="noticeGroupToggleKeys(isOpen, row.notices!).forEach((k) => emit('toggle', k))" />
       <div v-for="t in row.tasks ?? []" :key="t.key" class="[overflow-wrap:anywhere]" :class="t.danger ? 'text-(--color-cork-danger-text)' : 'truncate text-(--color-cork-muted)'" data-testid="tool-run-task">{{ t.text }}</div>
     </div>
   </div>

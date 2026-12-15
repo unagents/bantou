@@ -55,18 +55,75 @@ function isHidden(r: Row): boolean {
   return e.kind === "assistant_block" && e.block === "thinking" && !e.text.trim();
 }
 
-/** 許可の判定が今続いているか（最後の印が checking で、その後に turn_end が無い）。一覧の行には出さず、動作中の道具の行か状態の帯に出す。 */
-export function permissionCheckingOf(rows: readonly Row[]): boolean {
-  let checking = false;
-  for (const r of rows) {
-    const e = eventOf(r);
-    if (!e) continue;
-    // turn の終わり・中断・停止・再起動・session の替わりでは、done が来ないまま終わっても印を残さない
-    if (e.kind === "turn_end" || e.kind === "divider" || (e.kind === "status" && (e.state === "stopped" || e.state === "error" || e.state === "starting"))) checking = false;
-    const c = permissionCheckOf(e);
-    if (c) checking = c === "checking";
+type CheckPlace = { toolIds: Set<string>; bar: boolean };
+const LEGACY = "";
+
+/** 行の入れ子（subagent の子）も含めた event（行の順。tool の行の result は seq の位置へ戻す）。 */
+function flatEventsOf(rows: readonly Row[]): ConversationEvent[] {
+  const out: ConversationEvent[] = [];
+  const results: ConversationEvent[] = [];
+  const walk = (rs: readonly Row[]) => {
+    for (const r of rs) {
+      if (r.type === "event") out.push(r.event);
+      else if (r.type === "tool" || r.type === "subagent") {
+        out.push(r.call);
+        if (r.result) results.push(r.result);
+        if (r.type === "subagent") walk(r.children);
+      } else if (r.type === "ask") {
+        out.push(r.ask);
+      } else if (r.type === "toolrun") walk(r.items);
+    }
+  };
+  walk(rows);
+  for (const res of results) {
+    const at = out.findIndex((e) => e.seq > res.seq);
+    if (at < 0) out.push(res);
+    else out.splice(at, 0, res);
   }
-  return checking;
+  return out;
+}
+
+/**
+ * 「許可を確認中」をどこに出すかを 1 か所で決める（行と帯が同時に出ない）。
+ * 判定中の道具（tool_use_id ごと）: 親の道具の行に出す。subagent の中の判定（agent_id 付き・子の道具）、行が無い物は帯。
+ * id の無い古い event は、結果の無い一番新しい道具があればその行、無ければ帯。
+ * 消える条件: done・その道具の結果・利用者の発言・assistant の文・許可の依頼（ask）・status の idle・turn の終わり・中断・停止・再起動。
+ */
+export function permissionCheckPlaceOf(events: readonly ConversationEvent[]): CheckPlace {
+  const pending = new Map<string, { agent?: string }>();
+  const calls = new Map<string, ConversationEvent & { kind: "tool_call" }>();
+  const done = new Set<string>();
+  for (const e of events) {
+    if (e.kind === "tool_call") calls.set(e.toolUseId, e);
+    else if (e.kind === "tool_result") {
+      done.add(e.toolUseId);
+      pending.delete(e.toolUseId);
+    } else if (e.kind === "turn_end" || e.kind === "divider" || e.kind === "user_message" || e.kind === "ask") pending.clear();
+    else if (e.kind === "assistant_block" && e.block === "text" && !e.parentToolUseId && e.text.trim()) pending.clear();
+    else if (e.kind === "status" && (e.state === "idle" || e.state === "stopped" || e.state === "error" || e.state === "starting")) pending.clear();
+    else {
+      const c = permissionCheckOf(e);
+      if (!c || e.kind !== "notice") continue;
+      const key = e.toolUseId ?? LEGACY;
+      if (c === "checking") pending.set(key, e.agentId ? { agent: e.agentId } : {});
+      else pending.delete(key);
+    }
+  }
+  const place: CheckPlace = { toolIds: new Set(), bar: false };
+  for (const [key, v] of pending) {
+    if (v.agent) place.bar = true;
+    else if (key === LEGACY) {
+      const open = [...calls.values()].filter((c) => !done.has(c.toolUseId) && !c.parentToolUseId);
+      const last = open[open.length - 1];
+      if (last) place.toolIds.add(last.toolUseId);
+      else place.bar = true;
+    } else {
+      const c = calls.get(key);
+      if (c && !c.parentToolUseId && !done.has(key)) place.toolIds.add(key);
+      else place.bar = true;
+    }
+  }
+  return place;
 }
 
 /** 行の先頭の seq（位置の保持の基準）。通知の行も返す。 */
@@ -86,7 +143,7 @@ export function groupToolRuns(input: readonly Row[]): Row[] {
   let run: ToolRunItem[] | null = null;
   let tasks: RunTask[] = [];
   let notices: NoticeOf[] = [];
-  const checking = permissionCheckingOf(input);
+  const place = permissionCheckPlaceOf(flatEventsOf(input));
   let pending: Row[] = []; // run の後ろに付いた thinking（次が道具なら吸収、違えば run の外へ）
   const flush = () => {
     if (run) out.push({ key: `r:${run[0]!.key}`, type: "toolrun", items: run, ...(tasks.length ? { tasks } : {}), ...(notices.length ? { notices } : {}) } satisfies Run);
@@ -130,15 +187,11 @@ export function groupToolRuns(input: readonly Row[]): Row[] {
     }
   }
   flush();
-  // 判定が続いている間だけ、動作中の道具の行（無ければ最後のまとめ）に印を付ける。道具の行が無ければ状態の帯が出す（permissionCheckingOf）
-  if (checking) {
-    for (let i = out.length - 1; i >= 0; i--) {
+  // 判定中の道具を含むまとめに印を付ける（置き場の決めは permissionCheckPlaceOf の 1 か所）
+  if (place.toolIds.size > 0) {
+    for (let i = 0; i < out.length; i++) {
       const r = out[i]!;
-      if (r.type === "toolrun") {
-        if (runRunningOf(r.items) || i === out.length - 1) out[i] = { ...r, checking: true };
-        break;
-      }
-      if (r.type !== "notices") break;
+      if (r.type === "toolrun" && r.items.some((it) => place.toolIds.has(it.call.toolUseId))) out[i] = { ...r, checking: true };
     }
   }
   return out;
@@ -269,15 +322,18 @@ export function runBackgroundOf(items: readonly ToolRunItem[]): number {
   return items.filter((it) => toolRowStateOf(it) === "background").length;
 }
 
-/** 状態の帯に「許可を確認中」を出すか: 判定が続いていて、結果の無い道具の呼び出し（= 印を出す行）が無い時。 */
+/** 状態の帯に「許可を確認中」を出すか（行に出さない判定が在る時だけ。置き場の決めは permissionCheckPlaceOf）。 */
 export function barPermissionCheckingOf(events: readonly ConversationEvent[]): boolean {
-  const rows = events.map((event) => ({ key: String(event.seq), type: "event", event }) as Row);
-  if (!permissionCheckingOf(rows)) return false;
-  const open = new Set<string>();
-  for (const e of events) {
-    if (e.kind === "tool_call") open.add(e.toolUseId);
-    else if (e.kind === "tool_result") open.delete(e.toolUseId);
-    else if (e.kind === "turn_end") open.clear();
-  }
-  return open.size === 0;
+  return permissionCheckPlaceOf(events).bar;
+}
+
+/** 「通知 N 件」の開閉。まとめの先頭が変わっても（過去を読み足す・通知が増える）開いたままにする為、通知 1 件ごとの key（nk:<seq>）のどれかが開いていれば開く。 */
+export const noticeKey = (n: NoticeOf): string => `nk:${n.seq}`;
+export function noticeGroupOpen(isOpen: (key: string) => boolean, notices: readonly NoticeOf[]): boolean {
+  return notices.some((n) => isOpen(noticeKey(n)));
+}
+/** 開閉で toggle する key（開いていれば開いている key を全部、閉じていれば先頭の 1 つ）。 */
+export function noticeGroupToggleKeys(isOpen: (key: string) => boolean, notices: readonly NoticeOf[]): string[] {
+  const open = notices.filter((n) => isOpen(noticeKey(n))).map(noticeKey);
+  return open.length > 0 ? open : notices[0] ? [noticeKey(notices[0])] : [];
 }
