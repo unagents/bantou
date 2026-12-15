@@ -18,7 +18,8 @@ import {
   sendNoticeOf,
   statusOf,
 } from "../composables/conversationInput";
-import { composerOverrideOf, composerVariantOf } from "../composables/composerVariant";
+import { composerAfterSent, composerDraftOf, dropComposerDraft, peekComposerDraft, pruneComposerDrafts } from "../composables/composerDrafts";
+import { composerOverrideOf, composerVariantOf, PC_BROWSER_VARIANT } from "../composables/composerVariant";
 import type { ConversationEvent } from "../types/conversation";
 
 let seq = 0;
@@ -266,7 +267,15 @@ describe("入力欄の版の判定 (composerVariantOf)", () => {
   test("既定: Tauri = desktop、ブラウザ = web（PC 幅でも）", () => {
     assert.equal(composerVariantOf({ desktopApp: true }), "desktop");
     assert.equal(composerVariantOf({ desktopApp: false }), "web");
-    assert.equal(composerVariantOf({ desktopApp: false, wide: true, hardwareKeyboard: true }), "web");
+    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: true }), "web");
+    assert.equal(PC_BROWSER_VARIANT, "web");
+  });
+  test("PC のブラウザの扱いは 1 つの定数で選べる（web / desktop の両方）", () => {
+    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: true }, "web"), "web");
+    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: true }, "desktop"), "desktop");
+    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: false }, "desktop"), "web");
+    assert.equal(composerVariantOf({ desktopApp: true, pcBrowser: false }, "web"), "desktop");
+    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: true, override: "web" }, "desktop"), "web");
   });
   test("override（test から指定）が先。不正な値は無視", () => {
     assert.equal(composerVariantOf({ desktopApp: false, override: "desktop" }), "desktop");
@@ -311,4 +320,37 @@ test("I8-6: 状態の印の隣に 裏の数（0 と不明は出さない）", ()
   const bar = readFileSync(new URL("../components/conversation/StatusBar.vue", import.meta.url), "utf8");
   assert.match(bar, /backgroundMarksOf\(props\.info\?\.background\)/);
   assert.match(bar, /status-background/);
+});
+
+describe("入力欄の下書き（session ごと）", () => {
+  test("session ごとに別、戻れば元の下書き、送れた分だけ消す、一覧に無い session は捨てる", () => {
+    const a = composerDraftOf("A");
+    a.text = "hello";
+    a.attachments = [{ id: "1.png", name: "1.png" }];
+    assert.equal(composerDraftOf("B").text, "");
+    assert.deepEqual(composerDraftOf("B").attachments, []);
+    assert.equal(composerDraftOf("A").text, "hello");
+    // 送信中に打ち足した文・添付は残る
+    a.text = "hello world";
+    a.attachments = [...a.attachments, { id: "2.png", name: "2.png" }];
+    composerAfterSent(a, "hello", ["1.png"]);
+    assert.equal(a.text, " world");
+    assert.deepEqual(a.attachments.map((x) => x.id), ["2.png"]);
+    pruneComposerDrafts(["B"]);
+    assert.equal(peekComposerDraft("A"), undefined);
+    assert.ok(peekComposerDraft("B"));
+    dropComposerDraft("B");
+  });
+  test("保留が時間切れの時は onTimeout で画面の側の印も戻す", () => {
+    const timers: Array<() => void> = [];
+    let timedOut = 0;
+    const el = { value: "x", blur() {}, focus() {} } as unknown as HTMLTextAreaElement;
+    const gate = createCommitGate({ el: () => el, run: () => {}, onTimeout: () => timedOut++, setTimer: (fn) => timers.push(fn), clearTimer: () => {} });
+    gate.start();
+    gate.press();
+    assert.equal(gate.pending, true);
+    timers.at(-1)!();
+    assert.equal(timedOut, 1);
+    assert.equal(gate.composing, false);
+  });
 });

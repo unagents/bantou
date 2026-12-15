@@ -1,0 +1,38 @@
+// 入力欄の下書き（文・添付・送信中・知らせ）を session ごとに持つ。送信・upload は始めた session の下書きにだけ書く。
+// 再読み込みを越えては持たない。session が消えたら捨てる（pruneComposerDrafts）。
+import { reactive } from "vue";
+import type { PendingAttachment } from "./conversationAttachments";
+
+export interface ComposerDraft {
+  text: string;
+  attachments: PendingAttachment[];
+  sending: boolean;
+  notice: string | null;
+}
+
+const drafts = reactive<Record<string, ComposerDraft>>({});
+
+/** 読むだけ（作らない）。 */
+export const peekComposerDraft = (session: string): ComposerDraft | undefined => drafts[session];
+
+/** 下書きを返す（無ければ作る）。 */
+export function composerDraftOf(session: string): ComposerDraft {
+  return (drafts[session] ??= { text: "", attachments: [], sending: false, notice: null });
+}
+
+export function dropComposerDraft(session: string) {
+  delete drafts[session];
+}
+
+/** 一覧に無い session の下書きを捨てる（一覧が確かな時だけ呼ぶ）。 */
+export function pruneComposerDrafts(alive: readonly string[]) {
+  const keep = new Set(alive);
+  for (const k of Object.keys(drafts)) if (!keep.has(k)) delete drafts[k];
+}
+
+/** 送れた分だけ消す: 文は送った文が先頭に残っていればそこだけ外し（打ち足しは残す）、添付は送った id だけ外す。 */
+export function composerAfterSent(d: ComposerDraft, sentText: string, sentIds: readonly string[]) {
+  if (d.text.startsWith(sentText)) d.text = d.text.slice(sentText.length);
+  const ids = new Set(sentIds);
+  d.attachments = d.attachments.filter((a) => !ids.has(a.id));
+}

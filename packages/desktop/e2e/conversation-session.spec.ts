@@ -61,7 +61,7 @@ test.describe("conversation session (UI6)", () => {
     await expect.poll(() => withMock(page, (m) => m.subscribed("Conversation"))).toBe(true);
 
     await main.getByTestId("composer-input").fill("こんにちは");
-    await main.getByTestId("composer-send").click();
+    await main.getByTestId("composer-input").press("Enter");
     await expect.poll(() => withMock(page, (m) => m.sendMessageRequests)).toEqual([{ session: CONV, text: "こんにちは" }]);
     await expect(main.getByText("こんにちは")).toBeVisible();
     await withMock(page, (m) => m.conversationPush("talk", { kind: "assistant_block", messageId: "m2", index: 0, block: "text", text: "応答が届いた" }));
@@ -122,7 +122,7 @@ test.describe("conversation session (UI6)", () => {
     await expect(main.getByTestId("composer-attachment")).toHaveText(["one.png", "three.webp"]);
 
     await main.getByTestId("composer-input").fill("この画像を見て");
-    await main.getByTestId("composer-send").click();
+    await main.getByTestId("composer-input").press("Enter");
     await expect.poll(() => withMock(page, (m) => m.sendMessageRequests)).toEqual([
       { session: CONV, text: "この画像を見て", attachmentIds: ["20261104-024500-01.png", "20261104-024500-03.webp"] },
     ]);

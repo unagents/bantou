@@ -2,23 +2,27 @@
 // - desktop 版: Enter = 送信、Shift+Enter = 改行、送信ボタン無し。
 // - web 版: Enter・Shift+Enter とも改行（keyboard からは送らない）、送信は右の釦。
 // 今の既定: Tauri の desktop app = desktop 版、ブラウザ = web 版（PC のブラウザも）。
-// 「PC 幅・物理 keyboard のブラウザは desktop 版」に替える時は、composerVariantOf の中だけを替える（env.wide / env.hardwareKeyboard を使う）。
+// PC のブラウザを desktop 版に替える時は、PC_BROWSER_VARIANT を "desktop" にするだけ。
 export type ComposerVariant = "desktop" | "web";
 
 export interface ComposerVariantEnv {
   /** Tauri の desktop app で動いている */
   desktopApp: boolean;
-  /** PC 幅（min-width: 1024px） */
-  wide?: boolean;
-  /** 物理 keyboard が在る（分かる時だけ） */
-  hardwareKeyboard?: boolean;
+  /** PC のブラウザ（幅 1024px 以上、かつ pointer: fine と hover: hover）。PC_BROWSER_QUERY で測る */
+  pcBrowser?: boolean;
   /** test などからの指定（"desktop" | "web"。他は無視） */
   override?: string | null;
 }
 
-export function composerVariantOf(env: ComposerVariantEnv): ComposerVariant {
+/** PC のブラウザの扱い（ここ 1 つで選ぶ。"web" か "desktop"）。 */
+export const PC_BROWSER_VARIANT: ComposerVariant = "web";
+/** PC のブラウザの判定（matchMedia）。 */
+export const PC_BROWSER_QUERY = "(min-width: 1024px) and (pointer: fine) and (hover: hover)";
+
+export function composerVariantOf(env: ComposerVariantEnv, pcBrowserVariant: ComposerVariant = PC_BROWSER_VARIANT): ComposerVariant {
   if (env.override === "desktop" || env.override === "web") return env.override;
-  return env.desktopApp ? "desktop" : "web";
+  if (env.desktopApp) return "desktop";
+  return env.pcBrowser ? pcBrowserVariant : "web";
 }
 
 /** URL の `?composer=desktop|web`（test から版を指定する）。 */

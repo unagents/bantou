@@ -192,6 +192,8 @@ export const COMMIT_PENDING_MS = 300;
 export function createCommitGate(o: {
   el: () => HTMLTextAreaElement | null;
   run: (el: HTMLTextAreaElement) => void;
+  /** 保留が時間切れで変換中の印を戻した時（画面の側の印も戻す） */
+  onTimeout?: () => void;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
 }) {
@@ -244,6 +246,7 @@ export function createCommitGate(o: {
           timer = setT(() => {
             if (!pending) return;
             composing = false;
+            o.onTimeout?.();
             fire();
           }, COMMIT_PENDING_MS);
         },

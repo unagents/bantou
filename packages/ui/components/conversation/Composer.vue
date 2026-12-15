@@ -9,7 +9,8 @@ import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
 import { sessionEventsOf } from "../../composables/conversationEvents";
-import { composerOverrideOf, composerVariantOf, type ComposerVariant } from "../../composables/composerVariant";
+import { composerAfterSent, composerDraftOf, peekComposerDraft } from "../../composables/composerDrafts";
+import { composerOverrideOf, composerVariantOf, PC_BROWSER_QUERY, type ComposerVariant } from "../../composables/composerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { applyCommand, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
@@ -25,41 +26,54 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void }>();
 
 const { store, version } = useConversationStore();
-const text = ref("");
-const sending = ref(false);
-const notice = ref<string | null>(null);
 const picked = ref(0);
 const events = sessionEventsOf(store, version, () => props.session);
 const work = computed(() => statusOf(props.info, events.value).work);
-/** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れたら空にする */
-const attachments = ref<PendingAttachment[]>([]);
+/** 下書き（文・添付・送信中・知らせ）は session ごと（composables/composerDrafts.ts）。送信・upload は始めた session の下書きにだけ書く。 */
+const text = computed({
+  get: () => peekComposerDraft(props.session)?.text ?? "",
+  set: (v: string) => void (composerDraftOf(props.session).text = v),
+});
+const sending = computed(() => peekComposerDraft(props.session)?.sending ?? false);
+const notice = computed(() => peekComposerDraft(props.session)?.notice ?? null);
+/** UI9: 保存済みの添付（id = 保存した file 名）。次の sendMessage に載せ、送れた分だけ外す */
+const attachments = computed(() => peekComposerDraft(props.session)?.attachments ?? []);
 
-/** 保存の結果を受ける（attached を貯め、断りを知らせに出す）。 */
-async function take(saving: () => Promise<AttachOutcome>) {
+/** 保存の結果を受ける（attached を貯め、断りを知らせに出す）。始めた session の下書きに書く。 */
+async function take(session: string, saving: () => Promise<AttachOutcome>) {
   try {
     const r = await saving();
-    attachments.value = addAttached(attachments.value, r.attached);
-    notice.value = r.errors.length ? r.errors.join("\n") : null;
+    const d = composerDraftOf(session);
+    d.attachments = addAttached(d.attachments, r.attached);
+    d.notice = r.errors.length ? r.errors.join("\n") : null;
   } catch (e) {
-    notice.value = e instanceof Error ? e.message : String(e);
+    composerDraftOf(session).notice = e instanceof Error ? e.message : String(e);
   }
 }
 
 /** UI9: 添付の釦。file を選んで center に保存し、返った id を次の発言の添付にする（pty には打たない） */
 async function attach() {
   emit("attach");
-  await take(() => sessionAttachPick(props.session, true));
+  const s = props.session;
+  await take(s, () => sessionAttachPick(s, true));
 }
 /** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
-const attachPaths = (paths: string[]) => take(() => sessionAttachPaths(props.session, paths, true));
-const attachFiles = (files: File[]) => take(() => sessionAttachFiles(props.session, files, true));
+const attachPaths = (paths: string[]) => {
+  const s = props.session;
+  return take(s, () => sessionAttachPaths(s, paths, true));
+};
+const attachFiles = (files: File[]) => {
+  const s = props.session;
+  return take(s, () => sessionAttachFiles(s, files, true));
+};
 /** 貼った画像を保存して添付に載せる（文字が在る貼り付けは文字をそのまま貼り、画像は足さない）。web は File を upload、desktop は bytes を保存。 */
 async function onPaste(e: ClipboardEvent) {
   const files = pastedImagesOf(e.clipboardData);
   if (files.length === 0) return;
   e.preventDefault();
   if (attachesFileObjects()) return void (await attachFiles(files));
-  await take(async () => {
+  const s = props.session;
+  await take(s, async () => {
     const out: AttachOutcome = { saved: [], errors: [], attached: [] };
     for (const f of files) {
       const bad = attachImageProblem(f);
@@ -67,7 +81,7 @@ async function onPaste(e: ClipboardEvent) {
         out.errors.push(bad);
         continue;
       }
-      const r = await sessionAttachBytes(props.session, new Uint8Array(await f.arrayBuffer()));
+      const r = await sessionAttachBytes(s, new Uint8Array(await f.arrayBuffer()));
       out.saved.push(...r.saved);
       out.attached!.push(...(r.attached ?? []));
       out.errors.push(...r.errors);
@@ -79,11 +93,12 @@ async function interruptNow() {
   try {
     await store.interrupt(props.session);
   } catch (e) {
-    notice.value = e instanceof Error ? e.message : String(e);
+    composerDraftOf(props.session).notice = e instanceof Error ? e.message : String(e);
   }
 }
 function detach(id: string) {
-  attachments.value = removeAttached(attachments.value, id);
+  const d = composerDraftOf(props.session);
+  d.attachments = removeAttached(d.attachments, id);
 }
 defineExpose({ attachments, attachPaths, attachFiles, detach });
 
@@ -95,31 +110,43 @@ const candidates = computed(() => commandCandidatesOf(text.value, props.commands
 async function send() {
   if (block.value) return;
   gate.cancel();
-  sending.value = true;
-  notice.value = null;
+  const s = props.session;
+  const d = composerDraftOf(s);
+  const sentText = d.text;
+  const sentList = [...d.attachments];
+  d.sending = true;
+  d.notice = null;
   try {
-    const { result, rest } = await sendWithAttachments(store.sendMessage, props.session, text.value, attachments.value);
-    notice.value = sendNoticeOf(result);
+    const { result } = await sendWithAttachments(store.sendMessage, s, sentText, sentList);
+    d.notice = sendNoticeOf(result);
     if (result === "ok") {
-      text.value = "";
-      attachments.value = rest;
-      emit("sent");
+      // 送った分だけ消す（送信中に打ち足した文・足した添付は残す）
+      composerAfterSent(d, sentText, sentList.map((a) => a.id));
+      if (props.session === s) emit("sent");
     }
   } catch (e) {
-    notice.value = e instanceof Error ? e.message : String(e);
+    d.notice = e instanceof Error ? e.message : String(e);
   } finally {
-    sending.value = false;
+    d.sending = false;
   }
 }
 
 const root = ref<HTMLElement | null>(null);
-/** 版（1 か所の判定 composerVariantOf。test からは URL の ?composer=desktop|web で指定）。 */
-const variant: ComposerVariant = composerVariantOf({
-  desktopApp: !attachesFileObjects(),
-  override: typeof location === "undefined" ? null : composerOverrideOf(location.search),
-});
-const isWeb = variant === "web";
-const placeholder = isWeb ? "メッセージ（/ で command）" : "発言（Enter で送る、Shift+Enter で改行、/ で command）";
+/** 版（1 か所の判定 composerVariantOf）。環境（窓の幅・回転・pointer の種類）に追従する。textarea は作り直さない。
+ *  ?composer= の上書きは、開発と e2e 用の build（VITE_BANTOU_E2E=1）でだけ効く。 */
+const overrideAllowed = import.meta.env.DEV || import.meta.env.VITE_BANTOU_E2E === "1";
+const override = overrideAllowed && typeof location !== "undefined" ? composerOverrideOf(location.search) : null;
+const pcBrowser = ref(typeof matchMedia === "function" && matchMedia(PC_BROWSER_QUERY).matches);
+let mql: MediaQueryList | null = null;
+const onMedia = () => (pcBrowser.value = !!mql?.matches);
+if (typeof matchMedia === "function") {
+  mql = matchMedia(PC_BROWSER_QUERY);
+  mql.addEventListener("change", onMedia);
+}
+onBeforeUnmount(() => mql?.removeEventListener("change", onMedia));
+const variant = computed<ComposerVariant>(() => composerVariantOf({ desktopApp: !attachesFileObjects(), pcBrowser: pcBrowser.value, override }));
+const isWeb = computed(() => variant.value === "web");
+const placeholder = computed(() => isWeb.value ? "メッセージ（/ で command）" : "発言（Enter で送る、Shift+Enter で改行、/ で command）");
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
 }
@@ -128,8 +155,12 @@ const gate = createCommitGate({
   el: textareaEl,
   run: (el) => {
     text.value = el.value;
-    void send().then(() => el.focus({ preventScroll: true }));
+    const s = props.session;
+    void send().then(() => {
+      if (props.session === s) el.focus({ preventScroll: true });
+    });
   },
+  onTimeout: () => (composing.value = false),
 });
 onBeforeUnmount(() => gate.cancel());
 
@@ -148,10 +179,10 @@ function onBlur() {
   composing.value = false;
   if (typeof document === "undefined" || document.hasFocus()) focused.value = false;
 }
-const expanded = computed(() => isWeb && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
+const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
 const fieldStyle = computed(() => ({
-  gridTemplateColumns: isWeb ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
-  gridTemplateAreas: !isWeb ? '"clip input"' : expanded.value ? '"input input input" "clip . send"' : '"clip input send"',
+  gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
+  gridTemplateAreas: !isWeb.value ? '"clip input"' : expanded.value ? '"input input input" "clip . send"' : '"clip input send"',
 }));
 
 function pick(c: SlashCommand) {
@@ -176,7 +207,7 @@ function onKeydown(e: KeyboardEvent) {
     pick(list[Math.min(picked.value, list.length - 1)]!);
     return;
   }
-  const action = keyActionOf(e, variant);
+  const action = keyActionOf(e, variant.value);
   if (action === "send") {
     e.preventDefault();
     void send();
@@ -252,6 +283,7 @@ function onKeydown(e: KeyboardEvent) {
         :class="block ? 'bg-slate-800 text-slate-600' : 'bg-sky-500 text-white hover:bg-sky-400'"
         :disabled="!!block"
         aria-label="送信"
+        :aria-busy="sending ? 'true' : undefined"
         data-testid="composer-send"
         @pointerdown.prevent
         @mousedown.prevent
