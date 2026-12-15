@@ -162,7 +162,7 @@ describe("I8 裏の作業の失敗", () => {
   type R = { tasks?: { text: string; danger: boolean }[] };
   test("まとめの中の task で失敗した数を数える", () => {
     const rows = groupToolRuns(rowsOf([call("a", "Bash"), ntask("t1", "x", "failed"), ntask("t2", "ok", "completed"), ntask("t3", "y", "failed")]));
-    assert.equal(runTaskFailedOf((rows[0] as R).tasks), 2);
+    assert.equal(runTaskFailedOf((rows[0] as unknown as { tasks: Parameters<typeof runTaskFailedOf>[0] }).tasks), 2);
     assert.equal(runTaskFailedOf(undefined), 0);
   });
   test("taskStatus が在れば、名前に エラー / fail を含んでも成功は失敗にしない", () => {
