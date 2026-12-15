@@ -26,13 +26,14 @@ import { replyPrompt } from "./prompts";
 import { createPendingPersister, takePending, type PendingJob } from "./pending";
 import { clearRunning, createRunningBook, killWorkerGroup, orphanGroupAlive, processAlive, readRunning, type KillResult } from "./running";
 import { createNoticeBox } from "./notices";
-import { createOutbox } from "./outbox";
+import { createOutbox, peerHeardAfter } from "./outbox";
 import { createWorkQueue, LOAD_FACTOR, type Job, type WorkQueue } from "./queue";
 import { createSelfUpdater, type SelfUpdater, type SelfUpdaterDeps } from "./update";
 import { removeReadyFile, writeReadyFile } from "./ready";
 import { cliRunner } from "./runner";
 import { stateStore } from "./state";
 import { createWorkerJob, resumeInput, STOP_GRACE_MS, type WorkerDeps, type WorkerRunInput } from "./worker";
+import { createBrokerVersion } from "./broker-version";
 
 /** center へ返す protocol の message に付ける messenger の meta（bantou protocol の登録と同じ値）。 */
 export const REPLY_META = { protocol: MESSENGER_PROTOCOL.protocol, version: MESSENGER_PROTOCOL.version };
@@ -355,6 +356,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
     return run;
   };
   const serverVersion = deps.serverVersion ?? "unknown";
+  const brokerVer = createBrokerVersion();
   let client!: MessengerClient;
   let protocolSet = false;
   let closing = false;
@@ -375,11 +377,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       const r = (await client.send(to, text, "pull")) as { to_id?: string };
       return { to_id: r?.to_id };
     },
-    brokerVersion: async () => {
-      const reg = client.registry as unknown as { broker?: { health?: () => Promise<{ version?: string } | null> } };
-      return (await reg.broker?.health?.())?.version;
-    },
-    peerAlive: async (id) => (await client.listPeers("all")).some((p) => (p as { id?: string }).id === id),
+    brokerVersion: () => brokerVer.version(),
+    peerAlive: async (id, sentAt) => peerHeardAfter((await client.listPeers("all")) as Array<{ id?: string; last_seen?: string }>, id, sentAt),
     log,
     ...(deps.outboxTickMs !== undefined ? { tickMs: deps.outboxTickMs, retryMinMs: deps.outboxTickMs, retryMaxMs: deps.outboxTickMs * 4 } : {}),
     ...(deps.outboxVerifyMs !== undefined ? { verifyMs: deps.outboxVerifyMs } : {}),
@@ -548,7 +547,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       name,
       summary: `${hostname()} ${config.workspace}`,
       autoStartBroker: false,
-      log: (m) => log(`messenger: ${m}`),
+      log: (m) => {
+        brokerVer.noteLog(m);
+        log(`messenger: ${m}`);
+      },
     });
     client.onMessage((m) => {
       // 入れ替えのための終了中（updater が restarting）は、届いた指示を捨てずに queue へ入れる（stop が file に持ち直す）。それ以外の停止中は受けない

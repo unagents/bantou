@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { brokerHolds, createOutbox } from "../../../../server/utils/bantou/outbox";
+import { brokerHolds, createOutbox, peerHeardAfter } from "../../../../server/utils/bantou/outbox";
 
 const mk = async (over: Record<string, unknown> = {}) => {
   const ws = await mkdtemp(join(tmpdir(), "outbox-"));
@@ -298,5 +298,34 @@ test("O3-7 既にある outbox の dir も 0700 にする", async () => {
   await ob.enqueue(item("r-w1-1"));
   const { stat } = await import("node:fs/promises");
   assert.equal((await stat(join(m.ws, "outbox"))).mode & 0o777, 0o700);
+  await rm(m.ws, { recursive: true });
+});
+
+test("peerHeardAfter: 登録 id が在り last_seen が送った時刻より後の時だけ true。項目が取れない時は id だけで見る", () => {
+  const sent = Date.parse("2026-01-01T00:00:10.000Z");
+  const peers = [
+    { id: "old", last_seen: "2026-01-01T00:00:05.000Z" },
+    { id: "new", last_seen: "2026-01-01T00:00:20.000Z" },
+    { id: "nolast" },
+    { id: "bad", last_seen: "x" },
+  ];
+  assert.equal(peerHeardAfter(peers, "old", sent), false, "id は在るが heartbeat が送る前: 届いていない扱い");
+  assert.equal(peerHeardAfter(peers, "new", sent), true);
+  assert.equal(peerHeardAfter(peers, "gone", sent), false);
+  assert.equal(peerHeardAfter(peers, "nolast", sent), true, "項目が無い: 今の判定（id だけ）");
+  assert.equal(peerHeardAfter(peers, "bad", sent), true);
+});
+
+test("確かめに送った時刻（sent_at）を渡す", async () => {
+  const seen: number[] = [];
+  const m = await mk({ verifyMs: 120_000, peerAlive: async (_id: string, sentAt: number) => (seen.push(sentAt), true) });
+  m.state.ver = "0.10.0";
+  const ob = await m.build();
+  await ob.enqueue(item("r-w1-2"));
+  await ob.flush();
+  const sentAt = m.clock.t;
+  m.clock.t += 120_000;
+  await ob.flush();
+  assert.deepEqual(seen, [sentAt]);
   await rm(m.ws, { recursive: true });
 });
