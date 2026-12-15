@@ -18,6 +18,9 @@ import { startClaudeStream, type ClaudeStreamDriver, type ClaudeStreamDriverOpti
 import type { ConversationHub } from "./conversation-hub.js";
 import { closeOpenTurn } from "./interrupted-turn.js";
 import type { BufferBudget } from "./buffer-budget.js";
+import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import { appendSent } from "./sent-log.js";
 import { createNormalizer, type Normalizer, type NormalizedOutput } from "./normalize.js";
 import type { ProcessGuard, GuardClaim } from "./process-guard.js";
 import type { ClassifiedStreamLine, ClientRef, ConversationEventBody } from "./types.js";
@@ -34,6 +37,8 @@ export interface ConversationSupervisorOptions {
   claudePath: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** 送った発言の記録の file（sent-log.ts）。無ければ記録しない */
+  sentLog?: string;
   /** buildClaudeStreamArgs の引数（resume は supervisor が決める） */
   stream?: Omit<NonNullable<ClaudeStreamDriverOptions["stream"]>, "resume">;
   prefixArgs?: string[];
@@ -293,8 +298,11 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     const d = driver;
     if (!d || (state !== "ready" && state !== "busy")) return false;
     const content = claudeUserContent(text, attachments);
-    const ok = d.send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId ?? "" });
+    const uuid = randomUUID();
+    const ok = d.send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId ?? "", uuid });
     if (!ok) return false;
+    // 起こし直した時の履歴の為に、どの発言にどの画像を付けたか・送り手を記録する（失敗しても発言は止めない）
+    appendSent(o.sentLog, { at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from, uuid });
     // event には AttachmentRef だけを入れる（base64 は入れない）
     pushEvent({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: state === "busy" });
     selfTurn = false;

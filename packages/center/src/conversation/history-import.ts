@@ -14,7 +14,9 @@ import type { AttachmentRef } from "./types.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import { createCodexNormalizer } from "./codex-normalize.js";
 import { createNormalizer, isExternalUserLine, type NormalizedOutput } from "./normalize.js";
-import { classifyStreamLine } from "./types.js";
+import { classifyStreamLine, type ClientRef } from "./types.js";
+import { readImageDims, type ImageDims } from "./image-dims.js";
+import { createSentClaimer, type SentEntry } from "./sent-log.js";
 
 /** 読む jsonl の上限（末尾からこれだけ）。hub の上限（2 MiB・2000 件）より十分大きい */
 export const TRANSCRIPT_MAX_READ_BYTES = 16 * 1024 * 1024;
@@ -143,6 +145,11 @@ export interface AttachmentMatcher {
   match(base64: string): string | undefined;
   /** この path が attachments 直下の保存済みの file か（codex の localImage 用）→ file 名 */
   byPath(path: string): string | undefined;
+  /**
+   * 縮められた画像（sha256 が合わない）の候補: 寸法（向き反映の前後どちらか）が (w,h) で、file の時刻が afterMs より後・beforeMs 以前の file 名（時刻の古い順）。
+   * 寸法は header だけを読み、読んだ結果は使い回す（呼ばれた時だけ読む）。
+   */
+  byDims?(w: number, h: number, afterMs: number, beforeMs: number): string[];
 }
 
 /**
@@ -153,6 +160,7 @@ export async function createAttachmentMatcher(dir: string): Promise<AttachmentMa
   const root = resolve(dir);
   const bySize = new Map<number, string[]>();
   const names = new Set<string>();
+  const mtimes = new Map<string, number>();
   try {
     for (const f of await readdir(root)) {
       if (!SAVED_NAME.test(f)) continue;
@@ -160,6 +168,7 @@ export async function createAttachmentMatcher(dir: string): Promise<AttachmentMa
         const st = await stat(join(root, f));
         if (!st.isFile()) continue;
         names.add(f);
+        mtimes.set(f, st.mtimeMs);
         const l = bySize.get(st.size);
         if (l) l.push(f);
         else bySize.set(st.size, [f]);
@@ -183,7 +192,26 @@ export async function createAttachmentMatcher(dir: string): Promise<AttachmentMa
     }
     return h;
   };
+  const dimCache = new Map<string, ImageDims | null>();
+  const dimsOf = (f: string): ImageDims | null => {
+    let d = dimCache.get(f);
+    if (d === undefined) {
+      d = readImageDims(join(root, f)) ?? null;
+      dimCache.set(f, d);
+    }
+    return d;
+  };
   return {
+    byDims(w, h, afterMs, beforeMs) {
+      const out: string[] = [];
+      for (const [f, t] of mtimes) {
+        if (t <= afterMs || t > beforeMs) continue;
+        const d = dimsOf(f);
+        if (!d) continue;
+        if ((d.width === w && d.height === h) || (d.displayWidth === w && d.displayHeight === h)) out.push(f);
+      }
+      return out.sort((a, b) => mtimes.get(a)! - mtimes.get(b)!);
+    },
     match(base64) {
       if (bySize.size === 0 || typeof base64 !== "string" || base64 === "") return undefined;
       const body = Buffer.from(base64, "base64");
@@ -230,9 +258,61 @@ function queuedFrom(att: Record<string, unknown>): "user" | "peer" | undefined {
 /** 文が利用者の発言でなく claude / harness の差し込みの形か */
 const INJECTED_TEXT = /^\s*<(system-reminder|task-notification|local-command-|command-name|user-prompt-submit-hook|bash-)/;
 
-function createClaudeTranscriptReader(sessionId: string, now: () => number, matcher?: AttachmentMatcher) {
+const ORIGINAL_DIMS = /original (\d+)x(\d+), displayed at/g;
+/** 縮めた時刻の許容: file の保存が発言よりこれだけ後でも同じ発言の物とみなす（時計の丸め） */
+const SAVE_SLACK_MS = 2000;
+
+function blockMimes(content: unknown): (string | undefined)[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter((b) => isRec(b) && b.type === "image").map((b) => (isRec(b) && isRec(b.source) && typeof b.source.media_type === "string" ? b.source.media_type : undefined));
+}
+
+function createClaudeTranscriptReader(sessionId: string, now: () => number, matcher?: AttachmentMatcher, sent?: readonly SentEntry[]) {
   const normalizer = createNormalizer({ now, sessionId });
   const out: NormalizedOutput[] = [];
+  const claimer = sent && sent.length > 0 ? createSentClaimer(sent) : undefined;
+  // 画像に当てた file（記録の file・sha256 が合った file・寸法で決めた file）。同じ file を 2 つの発言に当てない
+  const used = new Set<string>(claimer ? claimer.claimedFiles() : []);
+  let prevUserTs: number | undefined;
+  // 縮められた画像（印のまま）を持つ直近の発言。次の meta の行の「original WxH」で決める
+  let pend: { refs: AttachmentRef[]; idx: number[]; ts: number | undefined; prev: number | undefined; dims: { w: number; h: number }[] } | undefined;
+  const flushPending = (): void => {
+    const p = pend;
+    pend = undefined;
+    if (!p || !matcher?.byDims || p.ts === undefined || p.dims.length !== p.idx.length) return;
+    // 同じ寸法ごと: 前の発言より後・この発言まで（保存の時刻）で未使用の file がちょうど同じ数なら、時刻の順に当てる。違う数（決まらない）は印のまま
+    const groups = new Map<string, number[]>();
+    p.idx.forEach((ri, k) => {
+      const d = p.dims[k]!;
+      const key = `${d.w}x${d.h}`;
+      const l = groups.get(key);
+      if (l) l.push(ri);
+      else groups.set(key, [ri]);
+    });
+    for (const [key, list] of groups) {
+      const [w, h] = key.split("x").map(Number) as [number, number];
+      const cands = matcher.byDims(w, h, p.prev ?? -Infinity, p.ts + SAVE_SLACK_MS).filter((f) => !used.has(f));
+      if (cands.length !== list.length) continue;
+      list.forEach((ri, k) => {
+        used.add(cands[k]!);
+        p.refs[ri] = savedRef(cands[k]!, p.refs[ri]!.mimeType);
+      });
+    }
+  };
+  /** 発言の画像の印と送り手。記録（在れば）→ sha256 → 後で寸法、の順 */
+  const resolve = (content: unknown, text: string, uuids: (string | undefined)[], ts: number | undefined, claimable: boolean): { refs: AttachmentRef[]; from?: ClientRef } => {
+    const n = Array.isArray(content) ? content.filter((b) => isRec(b) && b.type === "image").length : 0;
+    const e = claimable && claimer ? claimer.claim({ text, images: n, uuids, ts }) : undefined;
+    if (e && n > 0) {
+      const mimes = blockMimes(content);
+      return { refs: e.files.map((f, i) => savedRef(f, mimes[i])), from: e.from };
+    }
+    const refs = imageRefs(content, matcher);
+    const idx: number[] = [];
+    refs.forEach((r, i) => (r.id.startsWith("history-image-") ? idx.push(i) : used.add(r.id)));
+    if (idx.length > 0 && matcher?.byDims) pend = { refs, idx, ts, prev: prevUserTs, dims: [] };
+    return { refs, ...(e ? { from: e.from } : {}) };
+  };
   // 動作中に送った発言（queued_command）の文。同じ発言は直後の user の行にも在るので、二重に出さない（assistant の行が来たら捨てる）
   let pendingQueued: { uuid?: string; text: string }[] = [];
   const line = (raw: string): void => {
@@ -243,37 +323,64 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
     } catch {
       return;
     }
+    const tsOf = (v: Record<string, unknown>): number | undefined => {
+      const t = typeof v.timestamp === "string" ? Date.parse(v.timestamp) : NaN;
+      return Number.isFinite(t) ? t : undefined;
+    };
     if (isRec(value) && value.type === "attachment" && isRec(value.attachment) && value.attachment.type === "queued_command") {
       if (value.isSidechain === true) return;
       const att = value.attachment;
       const from = queuedFrom(att);
       if (!from) return;
       const t = userPromptText(att.prompt);
-      const imgs = imageRefs(att.prompt, matcher);
-      if (t === undefined || (t.trim() === "" && imgs.length === 0) || INJECTED_TEXT.test(t)) return;
+      if (t === undefined || INJECTED_TEXT.test(t)) return;
+      const hasImg = Array.isArray(att.prompt) && att.prompt.some((b) => isRec(b) && b.type === "image");
+      if (t.trim() === "" && !hasImg) return;
+      flushPending();
+      const ts = tsOf(value);
+      const uuids = [typeof att.uuid === "string" ? att.uuid : undefined, typeof att.source_uuid === "string" ? att.source_uuid : undefined, typeof value.uuid === "string" ? value.uuid : undefined];
+      const r = resolve(att.prompt, t, uuids, ts, from === "user");
+      if (ts !== undefined) prevUserTs = ts;
       pendingQueued.push({ ...(typeof value.uuid === "string" ? { uuid: value.uuid } : {}), text: t.trim() });
-      out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: from }, queued: false, at: now(), sessionId } });
+      out.push({ type: "event", event: { kind: "user_message", text: t, ...(r.refs.length > 0 ? { attachments: r.refs } : {}), from: r.from ?? { kind: from }, queued: false, at: now(), sessionId } });
       return;
     }
     if (!isRec(value) || (value.type !== "user" && value.type !== "assistant") || !isRec(value.message)) return;
-    if (value.type === "assistant") pendingQueued = [];
-    if (value.isMeta === true) return;
+    if (value.type === "assistant") {
+      pendingQueued = [];
+      flushPending();
+    }
+    if (value.isMeta === true) {
+      // claude が画像を縮めた時の「original WxH, displayed at …」の meta の行（利用者の発言ではない）。直前の発言の縮められた画像に当てる
+      if (pend && value.type === "user") {
+        const mt = userPromptText(value.message.content);
+        if (mt) for (const m of mt.matchAll(ORIGINAL_DIMS)) pend.dims.push({ w: Number(m[1]), h: Number(m[2]) });
+      }
+      return;
+    }
     // LOW-1: サブ agent（sidechain）の行は親の無い本文になるので、assistant・user とも取り込まない
     if (value.isSidechain === true) return;
     try {
       if (value.type === "user") {
+        flushPending();
         const c = classifyStreamLine(value);
         if (c.kind !== "user") return;
         const content = value.message.content;
         const tail = typeof value.parent_tool_use_id === "string" && value.parent_tool_use_id !== "";
         // transcript の user は center の echo と区別が付かない（origin が無い）ので、文は全部ここで出す。tool_result は normalize に任せる
         const t = userPromptText(content);
-        const imgs = imageRefs(content, matcher);
         // queued_command で出した発言と同じ（uuid 一致、または中身が同じで順が前）なら出さない
         const dupIdx = tail || t === undefined ? -1 : pendingQueued.findIndex((q) => (typeof value.uuid === "string" && q.uuid === value.uuid) || q.text === t.trim());
         if (dupIdx >= 0) pendingQueued.splice(dupIdx, 1);
-        if (!tail && dupIdx < 0 && t !== undefined && (t.trim() !== "" || imgs.length > 0)) {
-          out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: isExternalUserLine(value) ? "peer" : "user" }, queued: false, at: now(), sessionId } });
+        if (!tail && dupIdx < 0 && t !== undefined) {
+          const external = isExternalUserLine(value);
+          const ts = tsOf(value);
+          const hasImg = Array.isArray(content) && content.some((b) => isRec(b) && b.type === "image");
+          if (t.trim() !== "" || hasImg) {
+            const r = resolve(content, t, [typeof value.uuid === "string" ? value.uuid : undefined], ts, !external);
+            if (ts !== undefined) prevUserTs = ts;
+            out.push({ type: "event", event: { kind: "user_message", text: t, ...(r.refs.length > 0 ? { attachments: r.refs } : {}), from: r.from ?? { kind: external ? "peer" : "user" }, queued: false, at: now(), sessionId } });
+          }
         }
         out.push(...normalizer.push(c).filter((o) => !(o.type === "event" && o.event.kind === "user_message")));
       } else {
@@ -284,19 +391,25 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
       // 1 行の失敗で全体を捨てない
     }
   };
-  return { line, result: () => out.filter((o) => o.type === "event") };
+  return {
+    line,
+    result: () => {
+      flushPending();
+      return out.filter((o) => o.type === "event");
+    },
+  };
 }
 
 /** claude の jsonl の本文 → 会話の event（古い → 新しい）。読めない行・会話でない行は飛ばす。 */
-export function claudeTranscriptOutputs(text: string, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher): NormalizedOutput[] {
-  const r = createClaudeTranscriptReader(sessionId, now, matcher);
+export function claudeTranscriptOutputs(text: string, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher, sent?: readonly SentEntry[]): NormalizedOutput[] {
+  const r = createClaudeTranscriptReader(sessionId, now, matcher, sent);
   for (const raw of text.split("\n")) r.line(raw);
   return r.result();
 }
 
 /** 非同期版: 一定の行ごとに event loop へ譲る（13 session の移行で loop を数秒止めない）。 */
-export async function claudeTranscriptOutputsAsync(text: string, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher): Promise<NormalizedOutput[]> {
-  const r = createClaudeTranscriptReader(sessionId, now, matcher);
+export async function claudeTranscriptOutputsAsync(text: string, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher, sent?: readonly SentEntry[]): Promise<NormalizedOutput[]> {
+  const r = createClaudeTranscriptReader(sessionId, now, matcher, sent);
   let pos = 0;
   let n = 0;
   while (pos < text.length) {
@@ -310,8 +423,9 @@ export async function claudeTranscriptOutputsAsync(text: string, sessionId: stri
 }
 
 /** codex の thread の turns → 会話の event（古い → 新しい）。 */
-export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher): NormalizedOutput[] {
+export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => number = Date.now, matcher?: AttachmentMatcher, sent?: readonly SentEntry[]): NormalizedOutput[] {
   if (!Array.isArray(turns)) return [];
+  const claimer = sent && sent.length > 0 ? createSentClaimer(sent) : undefined;
   const n = createCodexNormalizer({ now, sessionId });
   const out: NormalizedOutput[] = [];
   for (const turn of turns) {
@@ -333,7 +447,10 @@ export function codexTurnsOutputs(turns: unknown, sessionId: string, now: () => 
             }
             imgs.push(file ? savedRef(file, undefined) : placeholder(imgs.length));
           }
-          if (t.trim() !== "" || imgs.length > 0) out.push({ type: "event", event: { kind: "user_message", text: t, ...(imgs.length > 0 ? { attachments: imgs } : {}), from: { kind: "user" }, queued: false, at: now(), sessionId } });
+          const e = claimer?.claim({ text: t, images: imgs.length });
+          // 記録が在れば、保存した file の順と送り手をそのまま使う
+          const refs = e && imgs.length > 0 ? e.files.map((f) => savedRef(f, undefined)) : imgs;
+          if (t.trim() !== "" || imgs.length > 0) out.push({ type: "event", event: { kind: "user_message", text: t, ...(refs.length > 0 ? { attachments: refs } : {}), from: e?.from ?? { kind: "user" }, queued: false, at: now(), sessionId } });
           continue;
         }
         out.push(...n.push({ method: "item/completed", params: { item } }));
