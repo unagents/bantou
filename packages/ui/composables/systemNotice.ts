@@ -32,11 +32,25 @@ export const SYSTEM_NOTICE_CLASS: Readonly<Record<string, NoticeClass>> = {
   slack_tag_title: "group", tool_host_result: "group",
 };
 
+/**
+ * system でない行の type（center は code "unknown_line"・text = type の名前の notice にする）の分類。表に無い type は group（「通知 N 件」）。
+ * 進み具合・内部の状態だけの物は hide（claude 2.1.330 の本体の出力の type。center の SILENT_LINE_TYPES と同じ顔ぶれ。保存済みの event もこの表で隠す）。
+ */
+export const NON_SYSTEM_LINE_CLASS: Readonly<Record<string, NoticeClass>> = {
+  tool_progress: "hide", keep_alive: "hide", ping: "hide", stream_request_start: "hide", compact_progress: "hide",
+  sdk_status: "hide", session_state_changed: "hide", prompt_suggestion: "hide", command_lifecycle: "hide", rate_limit_event: "hide",
+};
+
 const PREFIX = "system:";
 
 /** notice の event の分類。system 由来でない notice（api_retry・permission_denied・auth_required 等）は show。notice でなければ null。 */
 export function noticeClassOf(e: ConversationEvent): NoticeClass | null {
   if (e.kind !== "notice") return null;
+  if (e.code === "unknown_line") {
+    if (e.level === "error") return "show";
+    const u = NON_SYSTEM_LINE_CLASS[e.text] ?? "group";
+    return u === "group" && e.level === "warn" ? "show" : u;
+  }
   if (!e.code.startsWith(PREFIX)) return "show";
   const sub = e.code.slice(PREFIX.length);
   const c: NoticeClass = sub.startsWith("hook_") || sub.startsWith("ui_") ? "hide" : (SYSTEM_NOTICE_CLASS[sub] ?? "group");

@@ -1,5 +1,5 @@
 import { mkdir, rename } from "node:fs/promises";
-import { claudeTranscriptOutputsAsync, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
+import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
 import { errorClassOf } from "./agents/codex/rollout.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -540,6 +540,7 @@ export function createSessionManager(opts: {
           codexPath: c?.codexPath ?? (spec ? spec.command : "codex"),
           cwd,
           env,
+          ...(config.workspace ? { attachmentsDir: join(config.workspace, rec.name, "attachments") } : {}),
           ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}),
           ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}),
           ...codexThreadOf(spec?.args, rec),
@@ -764,7 +765,9 @@ export function createSessionManager(opts: {
               const d = await dirsOf();
               const file = await findClaudeTranscript(d.home, d.cwd, resumeId);
               const text = file ? await readTranscriptTailAsync(file) : undefined;
-              const outs = text ? await claudeTranscriptOutputsAsync(text, resumeId) : [];
+              // 写真: 発言の画像を、保存済みの添付（<workspace>/<session>/attachments。写真を読む URL の元）と突き合わせて id にする
+              const matcher = text && config.workspace ? await createAttachmentMatcher(join(config.workspace, name, "attachments")) : undefined;
+              const outs = text ? await claudeTranscriptOutputsAsync(text, resumeId, Date.now, matcher) : [];
               const n = outs.length ? importHistoryIfEmpty(conv.hub, name, outs) : 0;
               if (n > 0) log(`前の会話を transcript から取り込んだ: ${name} ${n} 件`);
             } catch (e) {
