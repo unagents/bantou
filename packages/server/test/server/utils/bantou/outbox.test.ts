@@ -186,7 +186,7 @@ test("outbox: 同じ理由（ambiguous など）で送れない状態が続い�
       t += 61_000;
       await box.flush();
     }
-    assert.equal(logs.filter((l) => l.includes("送れない")).length, 4, "30 分で 3 回の間隔 + 最初の 1 回");
+    assert.equal(logs.filter((l) => l.includes("送れない")).length, 3, "30 回（61 秒おき）で、1・11・21 回目の 3 回（10 分に 1 回）");
     reason = 'Peer "cap-x" not found';
     t += 61_000;
     await box.flush();
@@ -195,4 +195,108 @@ test("outbox: 同じ理由（ambiguous など）で送れない状態が続い�
   } finally {
     await rm(ws, { recursive: true, force: true });
   }
+});
+
+test("O3-2 質問: 答えが来たら届かない。送信中だった質問は送り終わった後に消える。stop で cap 宛ての質問が消え、結果は残る", async () => {
+  const m = await mk();
+  const ob = await m.build();
+  m.state.down.add("cap");
+  await ob.enqueue({ ...item("r-w1-1"), body: { status: "ask", content: "?", "session-id": "s", "report-id": "r-w1-1", "worker-id": "w1" }, question_id: "w1" });
+  await ob.enqueue({ ...item("r-w2-1", "cap", "w2"), question_id: "w2" });
+  await ob.enqueue(item("r-w3-1", "cap", "w3"));
+  assert.equal(await ob.cancelQuestion("w1"), 1);
+  assert.equal(await ob.cancelQuestionsTo("cap"), 1);
+  assert.deepEqual(ob.pending().map((i) => i.id), ["r-w3-1"], "結果は stop 後も残る");
+  m.state.down.clear();
+  await ob.flush();
+  assert.deepEqual(m.sent.map((s) => JSON.parse(s.text)["report-id"]), ["r-w3-1"]);
+  await rm(m.ws, { recursive: true });
+});
+
+test("O3-3 送信が終わらなくても 30 秒で打ち切り、他の cap は進み、同じ id で送り直す", async () => {
+  const ws = await mkdtemp(join(tmpdir(), "outbox-"));
+  const sent: string[] = [];
+  let hang = true;
+  const ob = await createOutbox({
+    workspace: ws,
+    send: (to, text) => (hang && to === "slow" ? new Promise(() => {}) : (sent.push(`${to}:${JSON.parse(text)["report-id"]}`), Promise.resolve({ to_id: "p" }))),
+    brokerVersion: async () => "0.14.3",
+    peerAlive: async () => true,
+    log: () => {},
+    opTimeoutMs: 100,
+    retryMinMs: 10,
+    retryMaxMs: 10,
+  });
+  await ob.enqueue(item("r-a-1", "slow", "a"));
+  await ob.enqueue(item("r-b-1", "fast", "b"));
+  const t0 = Date.now();
+  const slow = ob.flush();
+  await new Promise((r) => setTimeout(r, 20));
+  await ob.flush(); // slow の待ちを待たずに進む
+  assert.ok(sent.includes("fast:r-b-1"), "他の cap は slow の待ちの間に進む");
+  await slow;
+  assert.ok(Date.now() - t0 >= 90, "上限で打ち切る");
+  hang = false;
+  await new Promise((r) => setTimeout(r, 30));
+  await ob.flush();
+  assert.ok(sent.includes("slow:r-a-1"), "同じ id で送り直す");
+  await rm(ws, { recursive: true });
+});
+
+test("O3-4 受け付けられない error が 5 回続くと脇に置き、後ろを進め、cap に短い知らせを送る。cap の都合の error は順番を守る", async () => {
+  const ws = await mkdtemp(join(tmpdir(), "outbox-"));
+  const clock = { t: 1_000_000 };
+  const sent: Array<{ to: string; body: Record<string, unknown> }> = [];
+  const ob = await createOutbox({
+    workspace: ws,
+    send: async (to, text) => {
+      const body = JSON.parse(text) as Record<string, unknown>;
+      if (body["report-id"] === "r-bad-1") throw new Error("body too large");
+      sent.push({ to, body });
+      return { to_id: "p" };
+    },
+    brokerVersion: async () => "0.14.3",
+    peerAlive: async () => true,
+    log: () => {},
+    now: () => clock.t,
+  });
+  await ob.enqueue(item("r-bad-1", "cap", "bad"));
+  clock.t += 1000;
+  await ob.enqueue(item("r-ok-1", "cap", "ok"));
+  for (let i = 0; i < 4; i++) {
+    await ob.flush();
+    assert.equal(sent.length, 0, "5 回未満は後ろも待つ");
+    clock.t += 60_000;
+  }
+  await ob.flush();
+  assert.ok(sent.some((s) => s.body["report-id"] === "r-ok-1"), "後ろが進む");
+  clock.t += 1000;
+  await ob.flush();
+  const note = sent.find((s) => String(s.body["report-id"]).startsWith("x-"))!;
+  assert.equal(note.body["worker-id"], "bad");
+  assert.match(String(note.body.content), /r-bad-1/);
+  assert.deepEqual(await readdir(join(ws, "outbox", "rejected")), ["r-bad-1.json"]);
+  assert.ok(!ob.pending().some((i) => i.id === "r-bad-1"));
+  await rm(ws, { recursive: true });
+});
+
+test("O3-5 has は run の単位（worker_id と起動時刻）", async () => {
+  const m = await mk();
+  const ob = await m.build();
+  m.state.down.add("cap");
+  await ob.enqueue(item("r-w1-" + Date.parse("2026-12-10T00:00:00.000Z")));
+  assert.equal(ob.has("w1", "2026-12-10T00:00:00.000Z"), true);
+  assert.equal(ob.has("w1", "2026-12-11T00:00:00.000Z"), false, "同じ worker の次の run は別");
+  assert.equal(ob.has("w1"), true);
+  await rm(m.ws, { recursive: true });
+});
+
+test("O3-7 既にある outbox の dir も 0700 にする", async () => {
+  const m = await mk();
+  await mkdir(join(m.ws, "outbox"), { mode: 0o755 });
+  const ob = await m.build();
+  await ob.enqueue(item("r-w1-1"));
+  const { stat } = await import("node:fs/promises");
+  assert.equal((await stat(join(m.ws, "outbox"))).mode & 0o777, 0o700);
+  await rm(m.ws, { recursive: true });
 });

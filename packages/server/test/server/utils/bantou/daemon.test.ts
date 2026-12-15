@@ -1504,7 +1504,7 @@ test("daemon 送信箱 (a): cap が居ない間に終わった結果は、runnin
     const ws = join(dir, "ws");
     const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: okRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
     stopD = () => d.stop();
-    state.handlers[0]!(msg(launchBody));
+    state.handlers[0]!(msg(launchBody) as never);
     for (let i = 0; i < 200 && state.attempts < 2; i++) await sleep(25);
     assert.ok(state.attempts >= 2, "送ろうとして失敗している");
     const files = (await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json"));
@@ -1539,7 +1539,7 @@ test("daemon 送信箱 (b): 送れないまま daemon を起こし直しても�
     const ws = join(dir, "ws");
     const deps = { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), runner: okRunner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 };
     const d1 = await startDaemon(configPath, deps);
-    state.handlers[0]!(msg(launchBody));
+    state.handlers[0]!(msg(launchBody) as never);
     for (let i = 0; i < 200 && state.attempts < 1; i++) await sleep(25);
     await d1.stop();
     assert.equal((await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json")).length, 1, "止めても送信箱の file は残る");

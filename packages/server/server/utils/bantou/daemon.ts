@@ -407,7 +407,11 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   const dispatcher = createDispatcher({
     workspace: config.workspace,
     serverVersion,
-    queue,
+    queue: { submit: (j) => queue.submit(j), stop: (parentId) => {
+      // stop: その cap 宛ての、答え待ちの質問は届けない（stop された worker の結果は届ける）
+      void outbox.cancelQuestionsTo(parentId).catch(() => {});
+      return queue.stop(parentId);
+    } },
     makeJob,
     maxParallel: { state: maxParallelState, set: setMaxParallel },
     centers: {
@@ -459,10 +463,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
   }
   for (const r of leftover) {
     // 結果が送信箱に在る worker は、想定外に終わったのではない（結果は送信箱が送る）
-    if (outbox.has(r.worker_id)) {
-      log(`前の実行の worker の結果は送信箱に在るので、想定外の終わりの知らせは出さない: worker_id=${r.worker_id}`);
-      continue;
-    }
+    const hasReport = outbox.has(r.worker_id, r.started_at);
     // 前の実行の worker がまだ居れば止める（結果を返す job が無いので、生かしておかない）。起動時刻が一致した時だけ kill する
     let maybeLeft = false;
     let maybeOrphan = false;
@@ -492,6 +493,10 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
         maybeLeft = true;
         log(`前の実行の worker の process の起動時刻を確かめられないので止めない（残っているかもしれない）: worker_id=${r.worker_id} pid=${r.pid}`);
       }
+    }
+    if (hasReport) {
+      log(`前の実行の worker の結果は送信箱に在るので、想定外の終わりの知らせは出さない（残った process の後始末は済ませた）: worker_id=${r.worker_id}`);
+      continue;
     }
     const why = r.stop_reason !== undefined ? `server が停止・更新され、worker が止まった（${r.stop_reason}）` : "server が想定外に終わり、worker が止まった";
     log(`${why}ので失敗にした: parent_id=${r.parent_id} worker_id=${r.worker_id} sender=${r.sender ?? "(不明)"} started_at=${r.started_at}`);

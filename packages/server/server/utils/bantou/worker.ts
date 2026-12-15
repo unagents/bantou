@@ -46,7 +46,7 @@ export interface WorkerDeps {
   /** 動いている worker の記録（server が想定外に終わった時に cap へ知らせるため file に持つ）。省略時は持たない。 */
   running?: RunningBookWriter;
   /** cap への送信箱（結果は running の記録を消す前にここへ書く）。省略時は sendToCap で 1 回だけ送る。 */
-  outbox?: { enqueue(o: { id: string; to: string; worker_id: string; body: Record<string, unknown> }): Promise<void>; flush(): Promise<void> };
+  outbox?: { enqueue(o: { id: string; to: string; worker_id: string; body: Record<string, unknown>; question_id?: string }): Promise<void>; flush(): Promise<void>; cancelQuestion?(workerId: string): Promise<number> };
   /** tracker の作り方（テストで差し替える）。 */
   makeTracker?: (o: TrackerOptions) => Tracker;
   log: (msg: string) => void;
@@ -146,6 +146,8 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
     // 記録は await の前に同期で足す（起こし始めてから記録までの間に server が落ちても、次の起動で知らせられる）
     const startedAt = new Date().toISOString();
     runStartedAt = startedAt;
+    // 答え（reply の起こし直し）が来た: 同じ worker の前の質問は、まだ届いていなくても届けない
+    if (kind === "reply") void deps.outbox?.cancelQuestion?.(input.workerId).catch(() => {});
     deps.running?.add({ parent_id: input.parentId, worker_id: input.workerId, ...(centerName !== undefined ? { sender: centerName } : {}), started_at: startedAt });
     let state: WorkerState | undefined;
     try {
@@ -239,7 +241,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       // 固定の id（worker_id と起動時刻）。送り直しでも変わらない。今の項目は変えず、report-id と worker-id を足す
       const reportId = `r-${input.workerId}-${Date.parse(runStartedAt)}`;
       try {
-        await box.enqueue({ id: reportId, to: input.parentId, worker_id: input.workerId, body: { ...body, "report-id": reportId, "worker-id": input.workerId } });
+        await box.enqueue({ id: reportId, to: input.parentId, worker_id: input.workerId, body: { ...body, "report-id": reportId, "worker-id": input.workerId }, ...("session-id" in body ? { question_id: input.workerId } : {}) });
         log(`cap への返信を送信箱に置いた: to=${input.parentId} worker_id=${input.workerId} report-id=${reportId} ${"session-id" in body ? "message" : "report"} status=${body.status}`);
         void box.flush().catch(() => {});
         return;
