@@ -201,7 +201,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       const mcpConfig = JSON.stringify({ mcpServers });
       if (aborted) return;
       log(`claude 起動: kind=${kind} worker_id=${input.workerId} parent_id=${input.parentId} mode=${input.mode} session=${input.sessionId} cwd=${input.dir}`);
-      const result = await deps.runner.run({
+      const running = deps.runner.run({
         claude: config.session.claude,
         sessionId: input.sessionId,
         mode: input.mode,
@@ -232,7 +232,12 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
           if (aborted) abort();
         },
         onLine: () => tracker.touch(),
+        // 本物の runner は process の終わりを知った所で同期に登録する
+        onExit: beginSettle,
       });
+      // 偽の runner など onExit を呼ばない物のために、promise が解けた同じ checkpoint（await の続きより前）で登録する
+      running.then(beginSettle, beginSettle);
+      const result = await running;
       child = undefined;
       beginSettle();
       state = { ...state, ...(result.ok ? { session_id: result.sessionId } : {}), last_finished_at: new Date().toISOString() };

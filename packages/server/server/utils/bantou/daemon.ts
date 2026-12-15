@@ -647,6 +647,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       queue.close();
       updater?.close();
       // 既に終わった worker の結果の書き込み（送信箱の file と running の記録の消し）が済むまで待つ。送信の終わりは待たない（file が残れば次の起動で続く）。上限 SETTLE_WAIT_MS
+      // 終わった直後の worker の続きがまだ走っていない（settling が空）時のため、1 回 event loop を回す
+      await new Promise<void>((r) => setImmediate(r));
       await waitSettling();
       outbox.close();
       await Promise.allSettled([...inflight]);
@@ -668,6 +670,8 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       // 待ちの job の tracker の ws を閉じる（job は file に持ったので次の起動で続ける）
       for (const j of queue.waiting()) j.release?.();
       // 動いたまま残る worker の記録に止める訳を書く（次の起動の知らせの文）
+      // claude の終わりから log の書き終わりまでの間に stop が来た worker の分
+      await waitSettling();
       if (reason !== undefined) running.setStopReason(reason);
       await running.flush();
       await centers.flush();

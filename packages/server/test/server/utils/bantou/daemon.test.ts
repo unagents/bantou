@@ -1629,3 +1629,51 @@ test("daemon 送信箱 (f): 終わった worker の結果の書き込みが遅�
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// O8: 終わった worker の続きがまだ走らない時に stop が来ても、結果の書き込みを待つ
+const SETTLE_TIMINGS = ["同じ tick（待ち無し）", "stop が先（解けるのは直後の microtask）", "解けた直後の microtask", "解けた直後の setImmediate", "解けた 1ms 後"] as const;
+for (const timing of SETTLE_TIMINGS) {
+  for (const delay of [0, 200]) {
+    test(`daemon 送信箱 (O8): ${timing} に stop が来ても、書き込み遅れ ${delay}ms で file が在り、running は無く、後から file が増えない`, { timeout: 60_000 }, async () => {
+      const dir = await mkdtemp(join(tmpdir(), "bantou-daemon-o8-"));
+      const origLog = console.log;
+      console.log = () => {};
+      const state = { down: true, sent: [] as Array<{ to: string; text: string }>, attempts: 0, handlers: [] as Array<(m: InboundMessage) => void> };
+      try {
+        const configPath = await daemonConfig(dir, { session: { maxParallel: 1 } });
+        const ws = join(dir, "ws");
+        let resolveRun!: () => void;
+        const gate = new Promise<void>((r) => (resolveRun = r));
+        const runner = { run: () => gate.then(() => ({ ok: true as const, sessionId: "33333333-3333-4333-8333-333333333333", resultText: "", structuredOutput: { lastType: "report", status: "success", content: "できた" }, durationMs: 1 })) } as unknown as DaemonDeps["runner"];
+        const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient: outboxClient(state), loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50, runner, outboxWriteDelayMs: delay });
+        state.handlers[0]!(msg(launchBody) as never);
+        while (!(await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: unknown[] }).workers.length > 0, () => false))) await sleep(10);
+        let stopping: Promise<void>;
+        if (timing === SETTLE_TIMINGS[0]) {
+          resolveRun();
+          stopping = d.stop();
+        } else if (timing === SETTLE_TIMINGS[1]) {
+          stopping = d.stop();
+          queueMicrotask(resolveRun);
+        } else {
+          resolveRun();
+          if (timing === SETTLE_TIMINGS[2]) await Promise.resolve();
+          else if (timing === SETTLE_TIMINGS[3]) await new Promise<void>((r) => setImmediate(r));
+          else await sleep(1);
+          stopping = d.stop();
+        }
+        await stopping;
+        const files = async () => (await readdir(join(ws, "outbox"))).filter((f) => f.endsWith(".json")).sort();
+        const atStop = await files();
+        assert.equal(atStop.length, 1, "stop が返った時に結果の file が在る");
+        const running = await readFile(join(ws, "running-workers.json"), "utf8").then((t) => (JSON.parse(t) as { workers: unknown[] }).workers, () => []);
+        assert.equal(running.length, 0, "running の記録は無い");
+        await sleep(100);
+        assert.deepEqual(await files(), atStop, "stop の後に file が増えない");
+      } finally {
+        console.log = origLog;
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+}

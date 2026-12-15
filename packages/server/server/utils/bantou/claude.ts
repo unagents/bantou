@@ -32,6 +32,8 @@ export interface ClaudeRunOptions {
   onSpawn?: (child: ChildProcess) => void;
   /** stdout の空でない 1 行ごとに呼ぶ（activity 用）。例外は握る。 */
   onLine?: (line: string) => void;
+  /** claude の process の終わりを知った最初の所（close、または exit 後の待ちの上限）で、同期に 1 回呼ぶ。await・microtask を挟まない。例外は握る。 */
+  onExit?: () => void;
   /** `--mcp-config <JSON の文字列>`（`{"mcpServers":{...}}` を file にせず直接渡す）。 */
   mcpConfig?: string;
   /** `--append-system-prompt <文>`（file にせず直接渡す）。 */
@@ -335,6 +337,11 @@ export function runClaude(o: ClaudeRunOptions): Promise<ClaudeRunResult> {
     function onClosed(code: number | null, signal: NodeJS.Signals | null): void {
       if (closeHandled) return;
       closeHandled = true;
+      try {
+        o.onExit?.();
+      } catch {
+        // 通知の失敗で実行を壊さない
+      }
       void (async () => {
         const ws = await logStream;
         if (ws) {
