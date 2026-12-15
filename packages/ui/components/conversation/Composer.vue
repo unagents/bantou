@@ -2,7 +2,7 @@
 // 入力欄（設計 6、計画 UI5）。複数行、Enter で送る / Shift+Enter で改行（スマホは送る釦）、`/` の command の補完、添付の釦（中身は UI9・C3）。
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
@@ -91,6 +91,7 @@ const candidates = computed(() => commandCandidatesOf(text.value, props.commands
 
 async function send() {
   if (block.value) return;
+  cancelPending();
   sending.value = true;
   notice.value = null;
   try {
@@ -108,12 +109,48 @@ async function send() {
   }
 }
 
-/** 改行の釦（スマホ幅だけ）。caret の位置に改行を入れる。送らない。変換中は何もしない。 */
+/** 改行の釦（スマホ幅だけ）。caret の位置に改行を入れる。送らない。変換中は確定してから入れる（まだ変換中なら compositionend の直後に 1 回だけ）。 */
 const root = ref<HTMLElement | null>(null);
 const composing = ref(false);
+const PC_QUERY = "(min-width: 1024px)";
+const wide = ref(true);
+let mq: MediaQueryList | null = null;
+const onMq = () => { wide.value = !!mq?.matches; };
+onMounted(() => {
+  mq = window.matchMedia(PC_QUERY);
+  onMq();
+  mq.addEventListener("change", onMq);
+});
+const placeholder = computed(() => (wide.value ? "発言（Enter で送る、Shift+Enter で改行、/ で command）" : "メッセージ"));
+let pendingNewline = false;
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+function cancelPending() {
+  pendingNewline = false;
+  if (pendingTimer) clearTimeout(pendingTimer);
+  pendingTimer = null;
+}
+onBeforeUnmount(() => {
+  cancelPending();
+  mq?.removeEventListener("change", onMq);
+});
+function textareaEl() {
+  return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
+}
 function newline() {
-  const el = root.value?.querySelector<HTMLTextAreaElement>("textarea");
-  if (el) insertNewline(el, composing.value);
+  const el = textareaEl();
+  if (!el) return;
+  if (pendingNewline) return; // 保留中は二重に入れない
+  insertNewline(el, () => composing.value, () => { pendingNewline = true; });
+}
+function onCompositionEnd() {
+  composing.value = false;
+  if (!pendingNewline) return;
+  pendingNewline = false;
+  pendingTimer = setTimeout(() => {
+    pendingTimer = null;
+    const el = textareaEl();
+    if (el && !composing.value) insertNewline(el);
+  }, 0);
 }
 
 function pick(c: SlashCommand) {
@@ -178,12 +215,12 @@ function onKeydown(e: KeyboardEvent) {
         :maxrows="10"
         :disabled="locked"
         :ui="{ base: 'max-sm:text-base' }"
-        placeholder="発言（Enter で送る、Shift+Enter で改行、/ で command）"
+        :placeholder="placeholder"
         data-testid="composer-input"
         @keydown="onKeydown"
         @paste="onPaste"
         @compositionstart="composing = true"
-        @compositionend="composing = false"
+        @compositionend="onCompositionEnd"
       />
       <!-- スマホ幅（lg 未満 = PC_WIDTH_QUERY の外）だけ。pointerdown / mousedown で focus を奪わない（keyboard を閉じない） -->
       <UButton

@@ -140,10 +140,28 @@ export function loginNeededOf(auth: string | null | undefined): boolean {
  * 改行の釦: textarea の caret の位置に改行を 1 つ入れる（選んだ文字は置き換える）。送らない。
  * execCommand("insertText") は browser の undo の履歴に載り（元に戻せる）、input event も出る（v-model が追従する）。
  * 使えない（false を返す / 例外）時は setRangeText で入れ、input event を自分で出す（この時は undo に載らない）。
- * 変換中（composing）は何もしない（変換中の文字を壊さない）。入れたら true。
+ * 変換中（composing）は、確定（blur → focus）してから入れる。まだ変換中なら onPending を呼んで false（保留）。入れたら true。
  */
-export function insertNewline(el: HTMLTextAreaElement, composing = false): boolean {
-  if (composing || el.disabled || el.readOnly) return false;
+export function insertNewline(el: HTMLTextAreaElement, composing: boolean | (() => boolean) = false, onPending?: () => void): boolean {
+  const isComposing = () => (typeof composing === "function" ? composing() : composing);
+  if (el.disabled || el.readOnly) return false;
+  if (isComposing()) {
+    // N2: 変換中は、同じ event の中で同期に blur → focus して変換中の文字を今の見た目のまま確定し（keyboard を閉じない）、caret を戻す。
+    const a = el.selectionStart;
+    const b = el.selectionEnd;
+    el.blur();
+    el.focus({ preventScroll: true });
+    try {
+      el.setSelectionRange(a, b);
+    } catch {
+      // 選択を戻せない時は、確定後の caret のまま
+    }
+    if (typeof composing !== "function" || isComposing()) {
+      // まだ変換中: compositionend の直後に 1 回だけ入れる（保留）
+      onPending?.();
+      return false;
+    }
+  }
   el.focus({ preventScroll: true });
   let done = false;
   try {

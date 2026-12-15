@@ -102,3 +102,22 @@ test.describe("phone: newline button (N1)", () => {
     await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: CONV, text: "hi" }]);
   });
 });
+
+// N2: pressing the button while an IME composition is open commits the composing text as it looks, then inserts one newline after it.
+test.describe("phone: newline button during IME composition (N2)", () => {
+  test("commits the composition, then one newline; nothing lost or doubled; placeholder is short on phone", async ({ page, stack }) => {
+    const { input, nl } = await open(page, stack);
+    await expect(input).toHaveAttribute("placeholder", "メッセージ");
+    await input.click();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.insertText", { text: "あ" });
+    await cdp.send("Input.imeSetComposition", { text: "にほん", selectionStart: 3, selectionEnd: 3 });
+    await expect(input).toHaveValue("あにほん");
+    await nl.click();
+    await expect(input).toHaveValue("あにほん\n");
+    expect(await isFocused(input)).toBe(true);
+    await page.waitForTimeout(200);
+    await expect(input).toHaveValue("あにほん\n");
+    expect(stack.sendMessageRequests).toEqual([]);
+  });
+});

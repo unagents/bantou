@@ -154,12 +154,27 @@ describe("insertNewline (N1)", () => {
     withDoc(() => { throw new Error("x"); }, () => insertNewline(el as unknown as HTMLTextAreaElement));
     assert.equal(el.value, "ab\ncd");
   });
-  test("does nothing while composing / disabled", () => {
+  test("does nothing while disabled", () => {
     const el = fake();
-    withDoc(() => true, () => {
-      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, true), false);
-      assert.equal(insertNewline(fake({ disabled: true }) as unknown as HTMLTextAreaElement), false);
-    });
+    withDoc(() => true, () => assert.equal(insertNewline(fake({ disabled: true }) as unknown as HTMLTextAreaElement), false));
     assert.equal(el.focused, 0);
+  });
+  test("N2: composing → blur, focus, caret restored, then one newline (order checked)", () => {
+    const log: string[] = [];
+    let comp = true;
+    const el = fake({ selectionStart: 3, selectionEnd: 3,
+      blur() { log.push("blur"); comp = false; },
+      focus() { log.push("focus"); },
+      setSelectionRange(a: number, b: number) { log.push(`sel:${a}-${b}`); } });
+    withDoc((c, _s, v) => (log.push(`${c}:${JSON.stringify(v)}`), true), () =>
+      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, () => comp, () => log.push("pending")), true));
+    assert.deepEqual(log, ["blur", "focus", "sel:3-3", "focus", 'insertText:"\\n"']);
+  });
+  test("N2: still composing after the commit → pending once, no newline inserted", () => {
+    const log: string[] = [];
+    const el = fake({ blur() { log.push("blur"); }, focus() { log.push("focus"); }, setSelectionRange() {} });
+    withDoc((c) => (log.push(c), true), () =>
+      assert.equal(insertNewline(el as unknown as HTMLTextAreaElement, () => true, () => log.push("pending")), false));
+    assert.deepEqual(log, ["blur", "focus", "pending"]);
   });
 });
