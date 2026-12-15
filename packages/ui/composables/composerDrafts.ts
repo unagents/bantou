@@ -8,6 +8,8 @@ export interface ComposerDraft {
   attachments: PendingAttachment[];
   sending: boolean;
   notice: string | null;
+  /** 文字の範囲にフォーカスが在った（窓の幅で画面の作りが替わって入力欄が作り直されても、フォーカスを戻す） */
+  focused?: boolean;
 }
 
 const drafts = reactive<Record<string, ComposerDraft>>({});

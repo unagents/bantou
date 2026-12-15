@@ -4,7 +4,7 @@
 // web 版: keyboard からは送らない（Enter は改行）、送信は右の釦。フォーカス・中身が無い間は 1 段（左にクリップ、右に送信）、在る間は 2 段以上（文字の下の段に両端）。
 // 送り先は store.sendMessage。not_running・locked の時は知らせを出し、文は残す。busy の時に送った物は center が queued にして「待ち」で出る。
 // 芯は composables/conversationInput.ts。
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, attachImageProblem, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, removeAttached, sendWithAttachments, type PendingAttachment } from "../../composables/conversationAttachments";
@@ -146,7 +146,7 @@ if (typeof matchMedia === "function") {
 onBeforeUnmount(() => mql?.removeEventListener("change", onMedia));
 const variant = computed<ComposerVariant>(() => composerVariantOf({ desktopApp: !attachesFileObjects(), pcBrowser: pcBrowser.value, override }));
 const isWeb = computed(() => variant.value === "web");
-const placeholder = computed(() => isWeb.value ? "メッセージ（/ で command）" : "発言（Enter で送る、Shift+Enter で改行、/ で command）");
+const placeholder = computed(() => isWeb.value ? (expanded.value ? "メッセージ（/ で command）" : "メッセージ") : "発言（Enter で送る、Shift+Enter で改行、/ で command）");
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
 }
@@ -174,16 +174,78 @@ function onCompEnd() {
   composing.value = false;
   gate.end();
 }
-function onBlur() {
+/** 入力欄が外される途中（blur が来ても、フォーカスは外れていない物として残す） */
+let leaving = false;
+onBeforeUnmount(() => {
+  leaving = true;
+  const d = peekComposerDraft(props.session);
+  if (d) d.focused = textareaEl() === document.activeElement;
+});
+function onFocus() {
+  focused.value = true;
+  composerDraftOf(props.session).focused = true;
+}
+function onBlur(e: FocusEvent) {
   gate.blur();
   composing.value = false;
-  if (typeof document === "undefined" || document.hasFocus()) focused.value = false;
+  if (typeof document === "undefined" || document.hasFocus()) {
+    focused.value = false;
+    // 要素が外される時の blur は数えない（作り直しの後でフォーカスを戻す）
+    const d = peekComposerDraft(props.session);
+    if (d && !leaving && (e.target as HTMLElement).isConnected) d.focused = false;
+  }
 }
 const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
 const fieldStyle = computed(() => ({
   gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
-  gridTemplateAreas: !isWeb.value ? '"clip input"' : expanded.value ? '"input input input" "clip . send"' : '"clip input send"',
+  gridTemplateAreas: !isWeb.value ? '"chips chips" "clip input"' : expanded.value ? '"chips chips chips" "input input input" "clip . send"' : '"clip input send"',
 }));
+/** 1 段の web 版は釦を上下の中央に置く（枠の中の上下が同じ）。それ以外は下に寄せる。 */
+const btnSelf = computed(() => (isWeb.value && !expanded.value ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
+
+/** 文字の範囲の高さ（autoResize は使わない）。上限 = 「10 行」と「残りの高さ（会話の窓に最低 1 行を残す）」の小さい方。越えた文は中で scroll する。 */
+const MIN_VIEW = 48;
+function fit() {
+  const ta = textareaEl();
+  const r = root.value;
+  if (!ta || !r) return;
+  const cs = getComputedStyle(ta);
+  const lh = Number.parseFloat(cs.lineHeight) || 24;
+  const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
+  ta.style.height = "auto";
+  ta.style.overflowY = "hidden";
+  const want = ta.scrollHeight;
+  const one = lh + pad;
+  const min = expanded.value ? Math.max(one, 72) : one;
+  let cap = 10 * lh + pad;
+  const frame = r.parentElement;
+  if (frame && frame.clientHeight > 0) {
+    const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
+    const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
+    const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
+    const chrome = r.offsetHeight - ta.offsetHeight;
+    cap = Math.min(cap, frame.clientHeight - used - MIN_VIEW - chrome);
+  }
+  cap = Math.max(cap, one);
+  const h = Math.min(Math.max(want, min), cap);
+  ta.style.height = `${h}px`;
+  ta.style.overflowY = want > h + 1 ? "auto" : "hidden";
+}
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  if (peekComposerDraft(props.session)?.focused) {
+    focused.value = true;
+    textareaEl()?.focus({ preventScroll: true });
+  }
+  void nextTick(fit);
+  const frame = root.value?.parentElement;
+  if (frame && typeof ResizeObserver === "function") {
+    ro = new ResizeObserver(() => fit());
+    ro.observe(frame);
+  }
+});
+onBeforeUnmount(() => ro?.disconnect());
+watch([text, expanded, variant, () => attachments.value.length, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -231,12 +293,6 @@ function onKeydown(e: KeyboardEvent) {
     </ul>
     <p v-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
     <p v-else-if="notice" class="mb-1 text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
-    <ul v-if="attachments.length > 0" class="mb-1 flex flex-wrap gap-1" data-testid="composer-attachments">
-      <li v-for="a in attachments" :key="a.id" class="flex items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs" data-testid="composer-attachment">
-        <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
-        <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
-      </li>
-    </ul>
     <div
       class="grid items-end gap-x-1 rounded-2xl border border-slate-700 bg-slate-900 p-1 focus-within:border-slate-500"
       :class="isWeb && expanded ? 'gap-y-0' : ''"
@@ -245,21 +301,25 @@ function onKeydown(e: KeyboardEvent) {
       :data-expanded="expanded ? '' : undefined"
       data-testid="composer-field"
     >
+      <ul v-if="attachments.length > 0" class="flex min-w-0 gap-1 overflow-x-auto px-2 pb-1 pt-1 [grid-area:chips]" data-testid="composer-attachments">
+        <li v-for="a in attachments" :key="a.id" class="flex max-w-full shrink-0 items-center gap-1 rounded bg-(--color-cork-elevated) py-0.5 pl-2 text-xs" data-testid="composer-attachment">
+          <span class="max-w-48 truncate" :title="a.name">{{ a.name }}</span>
+          <UButton icon="i-lucide-x" size="xs" color="neutral" variant="link" :aria-label="`${a.name} を外す`" data-testid="composer-attachment-remove" @click="detach(a.id)" />
+        </li>
+      </ul>
       <UTextarea
         v-model="text"
         class="min-w-0 [grid-area:input]"
         variant="none"
         :rows="1"
-        autoresize
-        :maxrows="10"
         :disabled="locked"
-        :ui="{ base: ['resize-none px-3 py-3 text-base placeholder:text-(--color-cork-muted)', expanded ? 'min-h-[4.5rem]' : ''] }"
+        :ui="{ base: 'resize-none px-3 py-3 text-base placeholder:text-(--color-cork-muted)' }"
         :placeholder="placeholder"
         :enterkeyhint="isWeb ? 'enter' : undefined"
         data-testid="composer-input"
         @keydown="onKeydown"
         @paste="onPaste"
-        @focus="focused = true"
+        @focus="onFocus"
         @compositionstart="onCompStart"
         @compositionend="onCompEnd"
         @blur="onBlur"
@@ -267,7 +327,8 @@ function onKeydown(e: KeyboardEvent) {
       <!-- fab。pointerdown / mousedown で focus を奪わない（keyboard を閉じない・押す前に形が変わらない） -->
       <button
         type="button"
-        class="grid size-11 place-items-center self-end rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:clip] hover:bg-slate-700 disabled:text-slate-600"
+        class="grid size-11 place-items-center rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:clip] hover:bg-slate-700 disabled:text-slate-600"
+        :class="btnSelf"
         aria-label="画像を添付"
         data-testid="composer-attach"
         @pointerdown.prevent
@@ -279,8 +340,8 @@ function onKeydown(e: KeyboardEvent) {
       <button
         v-if="isWeb"
         type="button"
-        class="grid size-11 place-items-center self-end rounded-full shadow-md [grid-area:send]"
-        :class="block ? 'bg-slate-800 text-slate-600' : 'bg-sky-500 text-white hover:bg-sky-400'"
+        class="grid size-11 place-items-center rounded-full shadow-md [grid-area:send]"
+        :class="[btnSelf, block ? 'bg-slate-800 text-slate-600' : 'bg-sky-600 text-white hover:bg-sky-500']"
         :disabled="!!block"
         aria-label="送信"
         :aria-busy="sending ? 'true' : undefined"

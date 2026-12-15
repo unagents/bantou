@@ -31,8 +31,9 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     test("Enter and Shift+Enter and Ctrl+Enter are newlines and never send; the button sends once and keeps focus", async ({ page, stack }) => {
       const { input, send } = await open(page, stack);
       await expect(input).toHaveAttribute("enterkeyhint", "enter");
-      await expect(input).toHaveAttribute("placeholder", "メッセージ（/ で command）");
+      await expect(input).toHaveAttribute("placeholder", "メッセージ");
       await input.click();
+      await expect(input).toHaveAttribute("placeholder", "メッセージ（/ で command）");
       await page.keyboard.type("a");
       await page.keyboard.press("Enter");
       await page.keyboard.type("b");
@@ -212,5 +213,149 @@ test.describe("desktop version", () => {
     await expect.poll(() => sendReqs(stack).length).toBe(1);
     stack.conversationPush(CONV, { kind: "status", state: "running" });
     await expect(conv.getByTestId("status-interrupt")).toBeVisible();
+  });
+});
+
+/** WCAG contrast of two sRGB triples. */
+const ratio = (a: number[], b: number[]) => {
+  const lum = (c: number[]) => {
+    const f = c.map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * f[0]! + 0.7152 * f[1]! + 0.0722 * f[2]!;
+  };
+  const [x, y] = [lum(a), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+const LONG = Array.from({ length: 30 }, (_, i) => `line ${i}`).join("\n");
+
+test.describe("web version: long text keeps the send button reachable at any height", () => {
+  for (const vp of [{ width: 390, height: 400 }, { width: 390, height: 320 }, { width: 844, height: 390 }]) {
+    test(`${vp.width}x${vp.height}`, async ({ page, stack }) => {
+      await page.setViewportSize(vp);
+      const { conv, input, field, send } = await open(page, stack);
+      await input.click();
+      await input.fill(LONG);
+      await expect(send).toBeEnabled();
+      const b = await box(send);
+      console.log(`long text ${vp.width}x${vp.height}: send=${JSON.stringify(b)} input=${JSON.stringify(await box(input))} scroller=${JSON.stringify(await box(conv.getByTestId("conversation-scroller")))}`);
+      expect(b.y).toBeGreaterThanOrEqual(0);
+      expect(b.y + b.height).toBeLessThanOrEqual(vp.height);
+      expect(b.x + b.width).toBeLessThanOrEqual(vp.width);
+      expect(await input.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+      expect((await box(input)).height).toBeLessThanOrEqual(10 * 24 + 24 + 1);
+      expect((await box(conv.getByTestId("conversation-scroller"))).height).toBeGreaterThanOrEqual(24);
+      expect(overlap(b, await box(input))).toBe(false);
+      const f = await box(field);
+      expect(f.y + f.height).toBeLessThanOrEqual(vp.height);
+      const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid="composer-send"]') !== null, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+      expect(hit).toBe(true);
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await expect.poll(() => sendReqs(stack).length).toBe(1);
+    });
+  }
+});
+
+test.describe("web version: back to one row", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("type -> send -> blur, and type -> clear -> blur, return to the opening height", async ({ page, stack }) => {
+    const { input, field } = await open(page, stack);
+    const h0 = (await box(field)).height;
+    const i0 = (await box(input)).height;
+    expect(h0).toBeCloseTo(58, 0);
+    await input.click();
+    await page.keyboard.type("abc");
+    await page.locator("[data-testid=composer-send]").click();
+    await expect.poll(() => sendReqs(stack).length).toBe(1);
+    await expect(input).toHaveValue("");
+    await blur(page);
+    await expect(field).not.toHaveAttribute("data-expanded", "");
+    await expect.poll(async () => (await box(field)).height).toBeCloseTo(h0, 0);
+    expect((await box(input)).height).toBeCloseTo(i0, 0);
+    await input.click();
+    await page.keyboard.type("abc\ndef");
+    await input.fill("");
+    await blur(page);
+    await expect.poll(async () => (await box(field)).height).toBeCloseTo(h0, 0);
+    expect((await box(input)).height).toBeCloseTo(i0, 0);
+  });
+});
+
+test.describe("web version: one-row details", () => {
+  for (const width of [320, 360]) {
+    test(`${width}px: the placeholder is one line, the buttons are centred, the send colour has contrast 3+`, async ({ page, stack }) => {
+      await page.setViewportSize({ width, height: 700 });
+      const { input, field, clip, send } = await open(page, stack);
+      expect((await box(field)).height).toBeCloseTo(58, 0);
+      expect(await input.evaluate((el) => el.scrollHeight <= el.clientHeight)).toBe(true);
+      const f = await box(field);
+      const s = await box(send);
+      const c = await box(clip);
+      expect(Math.abs(s.y - f.y - (f.y + f.height - s.y - s.height))).toBeLessThanOrEqual(1);
+      expect(Math.abs(c.y - f.y - (f.y + f.height - c.y - c.height))).toBeLessThanOrEqual(1);
+      await input.fill("x");
+      // computed colours may be oklch(): let a canvas turn them into sRGB
+      const [bg, fg, ground] = await send.evaluate((el) => {
+        const cv = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+        const rgb = (c: string) => {
+          cv.clearRect(0, 0, 1, 1);
+          cv.fillStyle = c;
+          cv.fillRect(0, 0, 1, 1);
+          return Array.from(cv.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        };
+        return [rgb(getComputedStyle(el).backgroundColor), rgb(getComputedStyle(el).color), rgb(getComputedStyle(el.parentElement!).backgroundColor)];
+      });
+      console.log(`send contrast: icon/bg=${ratio(fg!, bg!).toFixed(2)} bg/ground=${ratio(bg!, ground!).toFixed(2)}`);
+      expect(ratio(fg!, bg!)).toBeGreaterThanOrEqual(3);
+      expect(ratio(bg!, ground!)).toBeGreaterThanOrEqual(3);
+    });
+  }
+});
+
+for (const [name, vp, variant] of [["web", { width: 390, height: 844 }, undefined], ["desktop", { width: 1440, height: 900 }, "desktop" as const]] as const) {
+  test.describe(`${name} version: attachment chips sit inside the frame above the text`, () => {
+    test.use({ viewport: vp });
+    test("several images wrap or scroll inside the frame", async ({ page, stack }) => {
+      const { input, field } = await open(page, stack, variant);
+      for (let n = 0; n < 4; n++) {
+        await page.getByTestId("composer-attach").click();
+        await page.getByTestId("attach-file-input").setInputFiles({ name: `long-image-name-${n}.png`, mimeType: "image/png", buffer: png });
+        await page.waitForTimeout(100);
+      }
+      const chips = page.getByTestId("composer-attachment");
+      await expect.poll(() => chips.count()).toBeGreaterThan(0);
+      const f = await box(field);
+      const i = await box(input);
+      const list = await box(page.getByTestId("composer-attachments"));
+      expect(list.x).toBeGreaterThanOrEqual(f.x);
+      expect(list.x + list.width).toBeLessThanOrEqual(f.x + f.width + 0.5);
+      expect(list.y).toBeGreaterThanOrEqual(f.y);
+      expect(list.y + list.height).toBeLessThanOrEqual(i.y + 1);
+      expect(await noSideScroll(page)).toBe(true);
+    });
+  });
+}
+
+test.describe("touch devices stay the web version at any width", () => {
+  test.use({ viewport: { width: 1180, height: 820 } });
+  test("1180x820 touch is the web version", async ({ page, stack }) => {
+    const { field, send } = await open(page, stack);
+    await expect(field).toHaveAttribute("data-variant", "web");
+    await expect(send).toHaveCount(1);
+  });
+});
+
+test.describe("desktop version: back to the opening height after sending", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+  test("type -> Enter returns the frame to its first height", async ({ page, stack }) => {
+    const { input, field } = await open(page, stack, "desktop");
+    const h0 = (await box(field)).height;
+    await input.click();
+    await page.keyboard.type("a");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.type("b");
+    expect((await box(field)).height).toBeGreaterThan(h0);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => sendReqs(stack).length).toBe(1);
+    await blur(page);
+    await expect.poll(async () => (await box(field)).height).toBeCloseTo(h0, 0);
   });
 });

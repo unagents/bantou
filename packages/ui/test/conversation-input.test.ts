@@ -264,11 +264,12 @@ describe("createCommitGate", () => {
 });
 
 describe("入力欄の版の判定 (composerVariantOf)", () => {
-  test("既定: Tauri = desktop、ブラウザ = web（PC 幅でも）", () => {
+  test("既定: Tauri と PC のブラウザ = desktop、スマホ・touch = web", () => {
     assert.equal(composerVariantOf({ desktopApp: true }), "desktop");
     assert.equal(composerVariantOf({ desktopApp: false }), "web");
-    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: true }), "web");
-    assert.equal(PC_BROWSER_VARIANT, "web");
+    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: true }), "desktop");
+    assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: false }), "web");
+    assert.equal(PC_BROWSER_VARIANT, "desktop");
   });
   test("PC のブラウザの扱いは 1 つの定数で選べる（web / desktop の両方）", () => {
     assert.equal(composerVariantOf({ desktopApp: false, pcBrowser: true }, "web"), "web");

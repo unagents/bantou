@@ -6,13 +6,15 @@ const { messages } = useMessageDrawer();
 // PC width (1024px and up): one board for every URL (`/`, `/s/<name>`), so a row picked there only moves the URL
 // (replace) and the board (filter, open dialogs, subscriptions) is not mounted again. Below it, the phone's pages.
 const wide = useMediaQuery("(min-width: 1024px)");
-const route = useRoute();
-const select = computed(() => (route.name === "s-name" ? String(route.params.name ?? "") : null));
+// The router's own current route (a ref), not useRoute(): at PC width no <NuxtPage> is mounted, and then useRoute() is never updated after the first load
+// (a row click moved the URL but `select` stayed the old session, and the next list refresh put the selection back).
+const route = useRouter().currentRoute;
+const select = computed(() => (route.value.name === "s-name" ? String(route.value.params.name ?? "") : null));
 // Only the board (PC width) replaces the URL; on the phone a session page is a step of its own, so the browser's back
 // returns to the list (as from a list row).
 const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(name)}`, { replace: wide.value });
 // The board stands for `/` and `/s/<name>` only; any other URL is left to Nuxt's pages (a 404 when none matches).
-const boardRoute = computed(() => route.path === "/" || route.name === "s-name");
+const boardRoute = computed(() => route.value.path === "/" || route.value.name === "s-name");
 </script>
 
 <template>
