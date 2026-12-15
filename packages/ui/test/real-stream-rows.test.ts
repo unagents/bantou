@@ -42,7 +42,7 @@ describe("real stream rows", () => {
   test("background Bash: 起動の結果の後も「裏で 1」、終わりで 0。終わりの文は「裏の作業が終わった」", () => {
     const evs = eventsOf("background-bash");
     const upToStart = evs.slice(0, evs.findIndex((e) => e.kind === "turn_end") + 1);
-    const items = (groupToolRuns(rowsOf(upToStart)).find((r) => r.type === "toolrun") as { items: never[] }).items;
+    const items = (groupToolRuns(rowsOf(upToStart)).find((r) => r.type === "toolrun") as { items: Extract<ReturnType<typeof groupToolRuns>[number], { type: "toolrun" }>["items"] }).items;
     assert.equal(runBackgroundOf(items), 1);
     assert.equal(runRunningOf(items), null, "前景の動いている印は裏の物で回さない");
     const end = stateOf("background-bash");
