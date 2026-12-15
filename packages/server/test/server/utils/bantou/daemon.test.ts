@@ -665,7 +665,9 @@ test("daemon 通し: launch → ask（message）→ answer → success（report�
     // 2. answer → 同じ session で --resume、cap に report（success、session-id 無し）
     await send({ ...base, callType: "reply", order: "answer", "session-id": sessionId, content: "A案で" });
     const done = await waitFor(() => capGot[1], "report");
-    assert.deepEqual(JSON.parse(done.text), { status: "success", content: "done: A案で" });
+    const doneBody = JSON.parse(done.text) as Record<string, unknown>;
+    assert.deepEqual({ status: doneBody.status, content: doneBody.content }, { status: "success", content: "done: A案で" });
+    assert.match(String(doneBody["report-id"]), /^r-/);
     assert.equal(done.mode, "pull", "cap への report は pull");
     const calls = (await readFile(fakeLog, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { argv: string[]; prompt: string; sessionId: string; cwd: string; tmpdir: string });
     assert.equal(calls.length, 2);
@@ -1292,7 +1294,7 @@ test("daemon 起動: 前の記録の生きている worker を止めて訳の文
         return { ok: false as const, sessionMissing: false, timedOut: false, detail: "x", durationMs: 1 };
       },
     } as unknown as DaemonDeps["runner"];
-    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, noticeRetryMs: 50 });
+    const d = await startDaemon(configPath, { machineId: () => "m", startMcp: stubMcp, createClient, runner, loadavg1: () => 0, outboxTickMs: 50, noticeRetryMs: 50 });
     stopD = () => d.stop();
     await exited;
     assert.ok(logs.some((l) => l.includes("前の実行の worker の process がまだ居るので止める: parent_id=cap-1 worker_id=w-live")));
