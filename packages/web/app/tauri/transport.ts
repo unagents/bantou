@@ -128,7 +128,9 @@ async function send<T>(path: string, headers: Record<string, string>, body: Body
   }
   if (!res.ok) {
     const reason = reasonOf(json);
-    throw new RpcError(res.status, reason ?? (image ? uploadFailText(res.status) : `HTTP ${res.status}`));
+    // 中継が 256KiB を越える body を断った時（理由の文が無い 413）: 文が長すぎた事を言葉にする（入力欄の文は Composer が残す）
+    const tooLong = res.status === 413 && !image ? "文が長すぎて送れなかった（1 回に送れるのは 256KiB まで）。分けて送ってください" : undefined;
+    throw new RpcError(res.status, reason ?? tooLong ?? (image ? uploadFailText(res.status) : `HTTP ${res.status}`));
   }
   if (!parsed) {
     // A 2xx that is not JSON is not our backend's answer (the Access login page can come back as a 200): do not hand it on as a value.

@@ -85,6 +85,10 @@ describe("画像の失敗の文", () => {
   it("理由が無い 413・502・504 は番号つきの定型", async () => {
     for (const s of [413, 502, 504]) await assert.rejects(fail(s, undefined), new RegExp(`^画像を送れなかった（HTTP ${s}）。もう一度付けてください$`));
   });
+  it("256KiB を越える文の発言を中継が断った 413 は「文が長すぎる」と言う（理由の文が無い時）", async () => {
+    handler = (c) => (c.len > 256 * 1024 ? new Response("", { status: 413 }) : json(200, {}));
+    await assert.rejects(getTransport().invoke("some_cmd", { text: "a".repeat(300 * 1024) }), /^文が長すぎて送れなかった/);
+  });
   it("画像以外の失敗の文は変えない", async () => {
     handler = () => new Response("", { status: 502 });
     await assert.rejects(getTransport().invoke("some_cmd", {}), /^HTTP 502$/);

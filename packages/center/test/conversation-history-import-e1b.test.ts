@@ -118,3 +118,16 @@ test("transcript の origin.kind が human の発言は利用者の発言（from
   const evs = hub.page("s", { latest: true }, 40).events as Array<{ kind: string; text: string; from: { kind: string } }>;
   assert.deepEqual(evs.map((e) => [e.text, e.from.kind]), [["端末で打った", "user"], ["他から", "peer"], ["合成", "peer"]]);
 });
+
+test("画像だけの発言も履歴に出る（text は空のまま・添付の印つき。claude・codex）", () => {
+  const img = { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBORw0KGgo=" } };
+  const c = claudeTranscriptOutputs(line({ type: "user", message: { role: "user", content: [img] } }), "sid");
+  const ev = c.flatMap((o) => (o.type === "event" && o.event.kind === "user_message" ? [o.event] : []));
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0]!.text, "");
+  assert.equal(ev[0]!.attachments?.length, 1);
+  const x = codexTurnsOutputs([{ status: "completed", items: [{ type: "userMessage", content: [{ type: "image", url: "data:image/png;base64,AA==" }] }] }], "th");
+  const xe = x.flatMap((o) => (o.type === "event" && o.event.kind === "user_message" ? [o.event] : []));
+  assert.equal(xe.length, 1);
+  assert.equal(xe[0]!.attachments?.length, 1);
+});
