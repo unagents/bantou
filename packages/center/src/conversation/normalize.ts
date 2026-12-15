@@ -397,7 +397,11 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
       afterCompact = true;
       return [ev({ kind: "divider", reason: "compact" })];
     }
-    return [notice("info", `system:${sub}`, sub)];
+    // 許可の判定の途中（checking → done）。text を status にして、画面が「許可を確認中」を出し入れできるようにする（一覧には出ない）
+    if (sub === "permission_check_status") return [notice("info", "system:permission_check_status", str(line.status) ?? sub)];
+    // 知らない system: 画面が「通知 N 件」にまとめ、開くと中身が読めるよう、subtype の他の項目を text に添える
+    const { type: _t, subtype: _s, uuid: _u, session_id: _i, ...rest } = line as Record<string, unknown>;
+    return [notice("info", `system:${sub}`, Object.keys(rest).length > 0 ? `${sub}: ${short(rest)}` : sub)];
   }
 
   function result(line: Extract<ClassifiedStreamLine, { kind: "result" }>["line"]): NormalizedOutput[] {

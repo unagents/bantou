@@ -4,6 +4,8 @@
 import type { ConversationRow, RunTask, ToolRunItem } from "./conversationView";
 import { taskStatusText, toolRowStateOf } from "./conversationView";
 import type { ConversationEvent } from "../types/conversation";
+import { noticeClassOf, permissionCheckOf } from "./systemNotice";
+import type { NoticeOf } from "./conversationView";
 
 type Row = ConversationRow;
 type Run = Extract<Row, { type: "toolrun" }>;
@@ -53,22 +55,53 @@ function isHidden(r: Row): boolean {
   return e.kind === "assistant_block" && e.block === "thinking" && !e.text.trim();
 }
 
+/** 許可の判定が今続いているか（最後の印が checking で、その後に turn_end が無い）。一覧の行には出さず、動作中の道具の行か状態の帯に出す。 */
+export function permissionCheckingOf(rows: readonly Row[]): boolean {
+  let checking = false;
+  for (const r of rows) {
+    const e = eventOf(r);
+    if (!e) continue;
+    if (e.kind === "turn_end") checking = false;
+    const c = permissionCheckOf(e);
+    if (c) checking = c === "checking";
+  }
+  return checking;
+}
+
 export function groupToolRuns(input: readonly Row[]): Row[] {
   const rows = input.filter((r) => !isHidden(r));
   const metas = taskMetaOf(input);
   const out: Row[] = [];
   let run: ToolRunItem[] | null = null;
   let tasks: RunTask[] = [];
+  let notices: NoticeOf[] = [];
+  const checking = permissionCheckingOf(input);
   let pending: Row[] = []; // run の後ろに付いた thinking（次が道具なら吸収、違えば run の外へ）
   const flush = () => {
-    if (run) out.push({ key: `r:${run[0]!.key}`, type: "toolrun", items: run, ...(tasks.length ? { tasks } : {}) } satisfies Run);
+    if (run) out.push({ key: `r:${run[0]!.key}`, type: "toolrun", items: run, ...(tasks.length ? { tasks } : {}), ...(notices.length ? { notices } : {}) } satisfies Run);
     out.push(...pending);
     run = null;
     tasks = [];
+    notices = [];
     pending = [];
   };
   for (const r of rows) {
     const e = eventOf(r);
+    const cls = e ? noticeClassOf(e) : null;
+    if (e && cls === "hide") continue;
+    if (e && cls === "group") {
+      if (run) {
+        notices.push(e as NoticeOf);
+        continue;
+      }
+      const last = out[out.length - 1];
+      if (pending.length === 0 && last?.type === "notices") last.notices.push(e as NoticeOf);
+      else {
+        flush();
+        out.push({ key: `n:${r.key}`, type: "notices", notices: [e as NoticeOf] });
+      }
+      continue;
+    }
     if (isTool(r)) {
       if (run) run.push(r);
       else run = [r];
@@ -86,6 +119,17 @@ export function groupToolRuns(input: readonly Row[]): Row[] {
     }
   }
   flush();
+  // 判定が続いている間だけ、動作中の道具の行（無ければ最後のまとめ）に印を付ける。道具の行が無ければ状態の帯が出す（permissionCheckingOf）
+  if (checking) {
+    for (let i = out.length - 1; i >= 0; i--) {
+      const r = out[i]!;
+      if (r.type === "toolrun") {
+        if (runRunningOf(r.items) || i === out.length - 1) out[i] = { ...r, checking: true };
+        break;
+      }
+      if (r.type !== "notices") break;
+    }
+  }
   return out;
 }
 
@@ -212,4 +256,17 @@ export function toolShortLineOf(call: { name: string; input: unknown }): string 
 /** 裏（background）で動いている数。まとめの「動いている印」は前景（runRunningOf）だけで回し、裏は数で出す。 */
 export function runBackgroundOf(items: readonly ToolRunItem[]): number {
   return items.filter((it) => toolRowStateOf(it) === "background").length;
+}
+
+/** 状態の帯に「許可を確認中」を出すか: 判定が続いていて、結果の無い道具の呼び出し（= 印を出す行）が無い時。 */
+export function barPermissionCheckingOf(events: readonly ConversationEvent[]): boolean {
+  const rows = events.map((event) => ({ key: String(event.seq), type: "event", event }) as Row);
+  if (!permissionCheckingOf(rows)) return false;
+  const open = new Set<string>();
+  for (const e of events) {
+    if (e.kind === "tool_call") open.add(e.toolUseId);
+    else if (e.kind === "tool_result") open.delete(e.toolUseId);
+    else if (e.kind === "turn_end") open.clear();
+  }
+  return open.size === 0;
 }

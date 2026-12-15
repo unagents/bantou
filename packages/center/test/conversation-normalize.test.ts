@@ -209,3 +209,16 @@ test("isExternalUserLine: origin.kind human は自分の発言（外ではない
   assert.equal(isExternalUserLine({ type: "user", origin: { kind: "peer" } }), true);
   assert.equal(isExternalUserLine({ type: "user", isSynthetic: true, origin: { kind: "human" } }), true);
 });
+
+test("system permission_check_status は text に status（checking / done）を入れる。知らない system は他の項目を text に添える", () => {
+  const n = createNormalizer({ now: () => 1000 });
+  const out = [
+    ...n.pushText('{"type":"system","subtype":"permission_check_status","tool_use_id":"t","status":"checking","uuid":"u","session_id":"x"}'),
+    ...n.pushText('{"type":"system","subtype":"permission_check_status","tool_use_id":"t","status":"done"}'),
+    ...n.pushText('{"type":"system","subtype":"brand_new_one","foo":1,"uuid":"u"}'),
+  ];
+  assert.deepEqual(
+    events(out).map((e) => (e.kind === "notice" ? [e.code, e.text] : e.kind)),
+    [["system:permission_check_status", "checking"], ["system:permission_check_status", "done"], ["system:brand_new_one", 'brand_new_one: {"foo":1}']],
+  );
+});

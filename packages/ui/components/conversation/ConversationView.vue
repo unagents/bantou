@@ -13,6 +13,7 @@ import MessageAssistant from "./MessageAssistant.vue";
 import ToolCall from "./ToolCall.vue";
 import SubagentGroup from "./SubagentGroup.vue";
 import ToolRun from "./ToolRun.vue";
+import NoticeGroup from "./NoticeGroup.vue";
 import AskCard from "./AskCard.vue";
 
 const props = defineProps<{ session: string }>();
@@ -262,6 +263,7 @@ onBeforeUnmount(() => {
           <template v-else-if="row.type === 'partial'">
             <MessageAssistant :text="row.partial.text" streaming />
           </template>
+          <NoticeGroup v-else-if="row.type === 'notices'" :notices="row.notices" :open="isOpen(row.key)" @toggle="toggle(row.key)" />
           <ToolRun v-else-if="row.type === 'toolrun'" :row="row" :is-open="isOpen" @toggle="toggle" />
           <ToolCall
             v-else-if="row.type === 'tool'"
