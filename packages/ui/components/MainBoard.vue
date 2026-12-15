@@ -142,7 +142,7 @@ defineExpose({ openCenter, openCenterUpdate });
 </script>
 
 <template>
-  <div class="flex h-screen flex-col overflow-hidden bg-default text-default">
+  <div class="flex h-[var(--app-h,100vh)] flex-col overflow-hidden bg-default text-default">
     <slot name="header" v-bind="header" />
     <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">

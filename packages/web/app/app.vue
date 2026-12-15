@@ -12,6 +12,25 @@ const select = computed(() => (route.name === "s-name" ? String(route.params.nam
 // returns to the list (as from a list row).
 const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(name)}`, { replace: wide.value });
 // The board stands for `/` and `/s/<name>` only; any other URL is left to Nuxt's pages (a 404 when none matches).
+// A touch device at PC width (iPad landscape) is pinned to the visual viewport like the phone page: its keyboard and
+// Safari's bars make 100vh taller than what is seen. The board's height is then the pinned box's (--app-h), and the
+// home bar's safe area is left empty below it (not while the keyboard is in).
+const follow = useKeyboardFollow();
+const frameStyle = computed(() => {
+  const b = follow.value;
+  if (!b || !wide.value) return undefined;
+  return {
+    position: "fixed" as const,
+    left: "0",
+    right: "0",
+    top: `${b.top}px`,
+    height: `${b.height}px`,
+    paddingBottom: b.keyboard ? "0" : "env(safe-area-inset-bottom)",
+    paddingLeft: "env(safe-area-inset-left)",
+    paddingRight: "env(safe-area-inset-right)",
+    "--app-h": "100%",
+  };
+});
 const boardRoute = computed(() => route.path === "/" || route.name === "s-name");
 </script>
 
@@ -19,12 +38,12 @@ const boardRoute = computed(() => route.path === "/" || route.name === "s-name")
   <UApp>
     <!-- the drawer is a column beside the page: opened, the page narrows (below WebHeader, h-12). PC width only: on the
          phone the page takes the whole width. -->
-    <div class="flex">
+    <div class="flex" :style="frameStyle" :data-keyboard-follow="frameStyle ? '' : undefined" data-testid="app-frame">
       <div class="min-w-0 flex-1">
         <WebBoard v-if="wide && boardRoute" :select="select" />
         <NuxtPage v-else />
       </div>
-      <MessageDrawer v-if="wide" class="sticky top-12 h-[calc(100vh-3rem)] self-start" :messages="messages" @select="goSession" />
+      <MessageDrawer v-if="wide" class="sticky top-12 h-[calc(var(--app-h,100vh)-3rem)] self-start" :messages="messages" @select="goSession" />
     </div>
   </UApp>
 </template>

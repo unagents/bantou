@@ -38,8 +38,14 @@ export function keyboardShown(vv: Pick<VisualViewport, "width" | "height">, layo
 /** PC width: the keyboard follow never runs there (nor in the desktop, which never mounts the phone pages). */
 export const PC_WIDTH_QUERY = "(min-width: 1024px)";
 
-/** The box for the visual viewport `vv`, or null when there is nothing to follow (no visualViewport, PC width). */
-export function viewportBox(vv: Pick<VisualViewport, "offsetTop" | "height"> | null | undefined, wide: boolean): ViewportBox | null {
-  if (!vv || wide) return null;
+/** A touch device (finger, no mouse as the main pointer): an iPad in landscape is PC width but still has the keyboard and Safari's bars. */
+export const COARSE_QUERY = "(pointer: coarse)";
+
+/**
+ * The box for the visual viewport `vv`, or null when there is nothing to follow (no visualViewport, or PC width with a
+ * mouse). PC width on a touch device is followed too (`coarse`); the phone width always is.
+ */
+export function viewportBox(vv: Pick<VisualViewport, "offsetTop" | "height"> | null | undefined, wide: boolean, coarse = false): ViewportBox | null {
+  if (!vv || (wide && !coarse)) return null;
   return { top: Math.max(0, Math.round(vv.offsetTop)), height: Math.round(vv.height) };
 }
