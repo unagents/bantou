@@ -133,7 +133,8 @@ export function createConversationStore(api: ConversationApi, opts: Conversation
       return running;
     }
     if (epoch) centerEpoch = epoch;
-    const job: Promise<void> = (async () => {
+    let job!: Promise<void>;
+    job = (async () => {
       const wasShown = shown.has(session);
       const gen = bumpGen(session);
       shown.get(session)?.();
