@@ -218,3 +218,14 @@ export function conversationTests(open: (page: Page, name: string) => Promise<vo
     if ((await page.getByTestId("composer-send").count()) > 0) await expect(page.getByTestId("composer-send")).toBeEnabled();
   });
 }
+
+/**
+ * 利用者の「上へ読む」操作。WebKit の mobile では `mouse.wheel` が使えないので、WheelEvent を送ってから scrollTop を動かす
+ * （ConversationView は @wheel.passive で利用者の操作と数える）。両 engine で使う。
+ */
+export async function userScroll(scroller: import("@playwright/test").Locator, dy: number): Promise<void> {
+  await scroller.evaluate((el, d) => {
+    el.dispatchEvent(new WheelEvent("wheel", { deltaY: d, bubbles: true, cancelable: true }));
+    el.scrollTop = Math.max(0, el.scrollTop + d);
+  }, dy);
+}

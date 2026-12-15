@@ -2,7 +2,7 @@
 // at the tail the view follows. Run at the phone (390x844) and PC (1440x900) sizes.
 import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
-import { CONV, putConversationSession } from "./conversation-session.shared";
+import { CONV, putConversationSession, userScroll } from "./conversation-session.shared";
 
 const SIZES = [
   { name: "phone", width: 390, height: 844, url: `/s/${CONV}` },
@@ -77,9 +77,7 @@ for (const size of SIZES) {
       // pin a line, then older read / new line / group growth must not move it
       // Reading is a user's scroll (a wheel), not a script's scrollTop: a programmatic scroll never leaves the tail, so the view
       // would keep following it and a new line would (rightly) move the line being looked at by its own height.
-      const box = (await sc.boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.wheel(0, -700);
+      await userScroll(sc, -700);
       await page.waitForTimeout(800);
       const pin = await probe(page);
       expect(pin.gap, "pinned in the middle, not at the tail").toBeGreaterThan(100);

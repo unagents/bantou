@@ -66,9 +66,15 @@ for (const vp of [{ width: 390, height: 320 }, { width: 390, height: 400 }, { wi
       await reach(page);
       const top = page.getByTestId("composer-top");
       const tb = (await top.boundingBox())!;
-      expect(tb.height).toBeGreaterThanOrEqual(47.5);
       const one = (await page.getByTestId("composer-input").boundingBox())!;
       expect(one.height).toBeGreaterThanOrEqual(24);
+      if (tb.height < 24) {
+        // 決め（O4）: 足りない高さでは写真の列を 0px にし、クリップの上の枚数の印で付いている事を示す。送信・クリップは reach で確認済み。
+        expect(tb.height).toBe(0);
+        await expect(page.getByTestId("composer-attach-count")).toHaveText("3");
+        return;
+      }
+      expect(tb.height).toBeGreaterThanOrEqual(24);
       const rm = (await page.getByTestId("composer-attachment-remove").first().boundingBox())!;
       expect(rm.width).toBeGreaterThanOrEqual(44);
       expect(rm.height).toBeGreaterThanOrEqual(44);

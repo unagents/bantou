@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import type { Stack } from "./stack";
-import { CONV, putConversationSession } from "./conversation-session.shared";
+import { CONV, putConversationSession, userScroll } from "./conversation-session.shared";
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==", "base64");
 const ATT = [{ id: "20261215-010101-01.png", name: "image", mimeType: "image/png" }];
@@ -37,9 +37,7 @@ async function setup(page: Page, stack: Stack, mode: "tail" | "mid") {
     if (mode === "tail") await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     else {
       // 利用者の wheel で上へ（付いて行く状態を外し、仮想 scroll の行を出す）
-      const sb = (await scroller.boundingBox())!;
-      await page.mouse.move(sb.x + sb.width / 2, sb.y + sb.height / 2);
-      for (let i = 0; i < 40 && (i === 0 || (await loc.count()) === 0); i++) { await page.mouse.wheel(0, -250); await page.waitForTimeout(60); }
+      for (let i = 0; i < 40 && (i === 0 || (await loc.count()) === 0); i++) { await userScroll(scroller, -250); await page.waitForTimeout(60); }
     }
     await expect(loc).toBeVisible();
     await expect.poll(async () => { if (mode === "mid") await loc.evaluate((el) => el.scrollIntoView({ block: "center" })); const b = await loc.boundingBox(); const s = (await scroller.boundingBox())!; return !!b && b.y >= s.y && b.y + b.height <= s.y + s.height; }).toBe(true);

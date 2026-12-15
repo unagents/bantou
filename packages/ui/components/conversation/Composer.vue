@@ -323,7 +323,18 @@ const btnSelf = computed(() => (isWeb.value && (!expanded.value || tight.value) 
 /** 文字の範囲の高さ（autoResize は使わない）。上限 = 「10 行」と「残りの高さ（会話の窓に最低 1 行を残す）」の小さい方。越えた文は中で scroll する。 */
 const MIN_VIEW = 48;
 /** 1 段に詰めた時（高さが足りない）は、釦を見える範囲に残すのを優先し、会話の窓の最低は 16px まで譲る。 */
-const viewMin = () => (tight.value ? 16 : MIN_VIEW);
+const viewMin = () => (ladder() ? 0 : tight.value ? 16 : MIN_VIEW);
+/** 1 段で写真がある時（と、さらに詰めた時）は、会話の窓 0px・写真の列 24px・0px まで譲る。 */
+const ladder = () => squeeze.value || (tight.value && attachments.value.length > 0);
+/** 1 段に詰めても入らない時は、写真の列（top）を 0px にして、クリップの上に枚数の印を出す。 */
+const topHidden = ref(false);
+/** 1 段の形で、写真の列を譲れる下限（scroll の範囲）。 */
+const TIGHT_TOP_MIN = 24;
+/** 外の物を引いた残りの高さが SQUEEZE_BELOW 未満の 1 段（釦 44px だけで残りの余白が入らない）は、外の余白・枠の線・文字の上下の余白を 0 にして釦の段を 44px にする。 */
+const squeeze = ref(false);
+const SQUEEZE_BELOW = 67 + 8;
+/** WebKit の行の高さの違いへの余裕。 */
+const SLACK = 8;
 /**
  * 2 段の形（文字の段 + 釦・クリップの段）に、釦の段 44px・文字 1 行（最低 72px の枠）・写真の列の最低 48px（+ 上の余白）が、
  * 会話の窓に最低 MIN_VIEW を残した残りの高さへ入るか。入らなければ 1 段に詰める。WebKit の行の高さの違いに 8px の余裕を持つ。
@@ -349,6 +360,20 @@ function fit() {
   const pad = (Number.parseFloat(cs.paddingTop) || 0) + (Number.parseFloat(cs.paddingBottom) || 0);
   const fh = r.parentElement?.clientHeight ?? 0;
   const nowTight = fh > 0 && (fh < 120 || (expanded.value && !twoRowFits(r)));
+  r.style.marginTop = "";
+  let nowSqueeze = false;
+  if (nowTight) {
+    const fr = r.parentElement!;
+    const vw = fr.querySelector<HTMLElement>('[data-testid="conversation-view"]');
+    const outs = Array.from(fr.children).filter((c) => c !== r && c !== vw && !(vw && c.contains(vw)));
+    const avail = fh - outs.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) - (vw ? Number.parseFloat(getComputedStyle(vw).marginBottom) || 0 : 0);
+    nowSqueeze = avail < SQUEEZE_BELOW;
+  }
+  if (nowSqueeze !== squeeze.value) {
+    squeeze.value = nowSqueeze;
+    tight.value = nowTight;
+    return;
+  }
   if (nowTight !== tight.value) {
     tight.value = nowTight;
     return; // 形が変わるので、描き直してからもう一度測る（watch で fit が呼ばれる）
@@ -369,7 +394,7 @@ function fit() {
     const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
     const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
     const chrome = r.offsetHeight - ta.offsetHeight;
-    cap = Math.min(cap, frame.clientHeight - used - viewMin() - chrome);
+    cap = Math.min(cap, frame.clientHeight - used - viewMin() - chrome - (ladder() ? SLACK : 0));
   }
   cap = Math.max(cap, one);
   if (frame && frame.clientHeight > 0 && attachments.value.length > 0) {
@@ -380,7 +405,7 @@ function fit() {
     const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
     const used2 = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
     const room = frame.clientHeight - used2 - viewMin();
-    const next = fh < 460 ? (withBase(base) > room ? 48 : 56) : 64;
+    const next = fh < 460 ? (withBase(base) > room ? (ladder() ? 24 : 48) : 56) : 64;
     if (next !== thumb.value) thumb.value = next;
   } else {
     thumb.value = fh > 0 && fh < 460 ? 56 : 64;
@@ -389,6 +414,14 @@ function fit() {
   ta.style.height = `${h}px`;
   ta.style.overflowY = want > h + 1 ? "auto" : "hidden";
   fitTop(frame);
+  if (squeeze.value && frame && frame.clientHeight > 0) {
+    // 外の物（状態の行・窓の下の余白）が高さを食い、釦の段 44px が枠の下へはみ出す時は、空の物の上へ重ねて釦を見える範囲に引き上げる（会話の窓は 0px）。
+    const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
+    const outs = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
+    const u = outs.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
+    const spill = Math.ceil(r.offsetHeight - (frame.clientHeight - u));
+    if (spill > 0 && (view?.offsetHeight ?? 0) < 1) r.style.marginTop = `${-Math.min(spill, u)}px`;
+  }
 }
 /** 写真の列と失敗の行（top）は 1 つの縦 scroll の範囲。高さが足りない時だけ、残りの高さ（会話の窓 viewMin() を残す）に詰める。最低 48px。 */
 function fitTop(frame: HTMLElement | null | undefined) {
@@ -397,11 +430,27 @@ function fitTop(frame: HTMLElement | null | undefined) {
   if (!t || !r || !frame || frame.clientHeight <= 0) return;
   t.style.maxHeight = "";
   t.style.overflowY = "";
+  t.style.visibility = "";
+  if (topHidden.value) topHidden.value = false;
   const view = frame.querySelector<HTMLElement>('[data-testid="conversation-view"]');
   const others = Array.from(frame.children).filter((c) => c !== r && c !== view && !(view && c.contains(view)));
   const used = others.reduce((n, c) => n + (c as HTMLElement).offsetHeight, 0) + (view ? Number.parseFloat(getComputedStyle(view).marginBottom) || 0 : 0);
-  const over = r.offsetHeight - (frame.clientHeight - used - viewMin());
+  const over = r.offsetHeight + (ladder() ? SLACK : 0) - (frame.clientHeight - used - viewMin());
   if (over <= 0) return;
+  if (ladder()) {
+    const h = t.offsetHeight - over;
+    if (h < TIGHT_TOP_MIN) {
+      // それでも入らない: 写真の列を 0px にし、クリップの上の印で付いている事を示す。
+      t.style.maxHeight = "0px";
+      t.style.overflowY = "hidden";
+      t.style.visibility = "hidden";
+      if (attachments.value.length > 0) topHidden.value = true;
+      return;
+    }
+    t.style.maxHeight = `${h}px`;
+    t.style.overflowY = "auto";
+    return;
+  }
   t.style.maxHeight = `${Math.max(48, t.offsetHeight - over)}px`;
   t.style.overflowY = "auto";
 }
@@ -419,7 +468,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
-watch([text, expanded, tight, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
+watch([text, expanded, tight, squeeze, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -453,7 +502,7 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <div ref="root" class="relative border-t border-(--color-cork-border) px-4 pb-3 pt-3 lg:pb-4 lg:pt-4"
-    :class="tight ? '!pb-1 !pt-1' : ''" data-testid="composer">
+    :class="squeeze ? '!border-t-0 !p-0' : tight ? '!pb-1 !pt-1' : ''" data-testid="composer">
     <ul v-if="candidates.length > 0" class="absolute bottom-full left-4 right-4 mb-1 max-h-60 overflow-auto rounded-md bg-(--color-cork-elevated) py-1 text-sm shadow" data-testid="composer-commands">
       <li
         v-for="(c, i) in candidates"
@@ -470,7 +519,7 @@ function onKeydown(e: KeyboardEvent) {
     <p v-else-if="notice" role="status" class="mb-1 max-h-8 overflow-y-auto text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
     <div
       class="grid items-end gap-x-1 rounded-2xl border border-slate-700 bg-slate-900 p-1 focus-within:border-slate-500"
-      :class="isWeb && expanded ? 'gap-y-0' : ''"
+      :class="[isWeb && expanded ? 'gap-y-0' : '', squeeze ? '!border-0 !p-0' : '']"
       :style="fieldStyle"
       :data-variant="variant"
       :data-expanded="expanded ? '' : undefined"
@@ -533,7 +582,7 @@ function onKeydown(e: KeyboardEvent) {
         variant="none"
         :rows="1"
         :disabled="locked"
-        :ui="{ base: 'resize-none px-3 py-3 text-base pointer-coarse:text-base placeholder:text-(--color-cork-muted)' }"
+        :ui="{ base: (squeeze ? 'py-2.5 ' : 'py-3 ') + 'resize-none px-3 text-base pointer-coarse:text-base placeholder:text-(--color-cork-muted)' }"
         :placeholder="placeholder"
         :enterkeyhint="isWeb ? 'enter' : undefined"
         data-testid="composer-input"
@@ -547,7 +596,7 @@ function onKeydown(e: KeyboardEvent) {
       <!-- fab。mousedown で focus を奪わない（keyboard を閉じない・押す前に形が変わらない） -->
       <button
         type="button"
-        class="grid size-11 place-items-center rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:clip] hover:bg-slate-700 disabled:text-slate-600"
+        class="relative grid size-11 place-items-center rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:clip] hover:bg-slate-700 disabled:text-slate-600"
         :class="btnSelf"
         aria-label="画像を添付"
         data-testid="composer-attach"
@@ -555,6 +604,7 @@ function onKeydown(e: KeyboardEvent) {
         @click="attach"
       >
         <UIcon name="i-lucide-paperclip" class="size-5" />
+        <span v-if="topHidden && attachments.length > 0" class="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-sky-600 px-1 text-[10px] font-semibold leading-4 text-white" data-testid="composer-attach-count">{{ attachments.length }}</span>
       </button>
       <button
         v-if="isWeb"
