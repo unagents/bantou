@@ -5,7 +5,7 @@ import ImageBig from "./ImageBig.vue";
 import { attachmentImageUrl } from "../../composables/conversationAttachments";
 import type { UserMessageBody } from "../../types/conversation";
 
-const props = defineProps<{ message: Pick<UserMessageBody, "text" | "from" | "queued"> & { attachments?: UserMessageBody["attachments"] }; session?: string }>();
+const props = defineProps<{ message: Pick<UserMessageBody, "text" | "from" | "queued" | "undelivered"> & { attachments?: UserMessageBody["attachments"] }; session?: string }>();
 const fromLabel = computed(() => props.message.from.label ?? props.message.from.kind);
 const web = attachesFileObjects();
 const items = computed(() =>
@@ -42,6 +42,7 @@ const markBroken = (id: string) => (broken.value = new Set(broken.value).add(id)
         </template>
       </div>
       <div v-if="message.text.trim() !== ''" class="whitespace-pre-wrap break-words">{{ message.text }}</div>
+      <div v-if="message.undelivered" class="mt-1 text-xs text-(--color-cork-muted)" data-testid="message-user-undelivered">再起動で届かなかった</div>
     </div>
     <ImageBig v-if="big" :url="big" testid="message-user-image-big" @close="big = null" />
   </div>

@@ -13,7 +13,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { AttachmentRef } from "./types.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import { createCodexNormalizer } from "./codex-normalize.js";
-import { createNormalizer, isExternalUserLine, type NormalizedOutput } from "./normalize.js";
+import { createNormalizer, IMAGE_META_TEXT, isExternalUserLine, type NormalizedOutput } from "./normalize.js";
 import { classifyStreamLine, type ClientRef } from "./types.js";
 import { readImageDims, type ImageDims } from "./image-dims.js";
 import { alignThreadSent, createSentClaimer, type SentEntry } from "./sent-log.js";
@@ -322,8 +322,19 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
   };
   // 動作中に送った発言（queued_command）の文。同じ発言は直後の user の行にも在るので、二重に出さない（assistant の行が来たら捨てる）
   let pendingQueued: { uuid?: string; text: string }[] = [];
+  // 起こし直しの判定用: transcript に在る uuid、各 event の行の時刻、最初の行の時刻
+  const seen = new Set<string>();
+  const outTs: (number | undefined)[] = [];
+  let firstTs: number | undefined;
   const line = (raw: string): void => {
     if (!raw.trim()) return;
+    curTs = undefined;
+    lineInner(raw);
+    if (curTs !== undefined && firstTs === undefined) firstTs = curTs;
+    while (outTs.length < out.length) outTs.push(curTs);
+  };
+  let curTs: number | undefined;
+  const lineInner = (raw: string): void => {
     let value: unknown;
     try {
       value = JSON.parse(raw);
@@ -334,13 +345,18 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
       const t = typeof v.timestamp === "string" ? Date.parse(v.timestamp) : NaN;
       return Number.isFinite(t) ? t : undefined;
     };
+    if (isRec(value)) {
+      curTs = tsOf(value);
+      if (typeof value.uuid === "string") seen.add(value.uuid);
+      if (isRec(value.attachment) && typeof value.attachment.source_uuid === "string") seen.add(value.attachment.source_uuid);
+    }
     if (isRec(value) && value.type === "attachment" && isRec(value.attachment) && value.attachment.type === "queued_command") {
       if (value.isSidechain === true) return;
       const att = value.attachment;
       const from = queuedFrom(att);
       if (!from) return;
       const t = userPromptText(att.prompt);
-      if (t === undefined || INJECTED_TEXT.test(t)) return;
+      if (t === undefined || INJECTED_TEXT.test(t) || IMAGE_META_TEXT.test(t)) return;
       const hasImg = Array.isArray(att.prompt) && att.prompt.some((b) => isRec(b) && b.type === "image");
       if (t.trim() === "" && !hasImg) return;
       flushPending();
@@ -355,6 +371,14 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
     if (value.type === "assistant") {
       pendingQueued = [];
       flushPending();
+    }
+    // 「[Image: original WxH, displayed at …]」の meta の文は、isMeta でなくても会話に出さない（寸法の突き合わせにだけ使う）
+    if (value.type === "user") {
+      const mt = userPromptText(value.message.content);
+      if (mt !== undefined && IMAGE_META_TEXT.test(mt)) {
+        if (pend) for (const m of mt.matchAll(ORIGINAL_DIMS)) pend.dims.push({ w: Number(m[1]), h: Number(m[2]) });
+        return;
+      }
     }
     if (value.isMeta === true) {
       // claude が画像を縮めた時の「original WxH, displayed at …」の meta の行（利用者の発言ではない）。直前の発言の縮められた画像に当てる
@@ -401,7 +425,20 @@ function createClaudeTranscriptReader(sessionId: string, now: () => number, matc
     result: () => {
       flushPending();
       settleDims();
-      return out.filter((o) => o.type === "event");
+      // 起こし直し: 記録に在って transcript のどこにも uuid が無い発言（今の会話・利用者の発言のみ）を「届いていない」印つきで、時刻の位置へ入れる
+      const missing: SentEntry[] = (sent ?? []).filter(
+        (e) => e.sid === sessionId && e.uuid !== undefined && !seen.has(e.uuid) && e.from.kind !== "center" && e.from.kind !== "peer" && firstTs !== undefined && e.at >= firstTs - SAVE_SLACK_MS,
+      );
+      const items = out.map((o, i) => ({ o, ts: outTs[i] }));
+      for (const e of missing) {
+        const ev: NormalizedOutput = {
+          type: "event",
+          event: { kind: "user_message", text: e.text, ...(e.files.length > 0 ? { attachments: e.files.map((f) => savedRef(f, undefined)) } : {}), from: e.from, queued: false, undelivered: true, at: now(), sessionId },
+        };
+        const at = items.findIndex((x) => x.ts !== undefined && x.ts > e.at);
+        items.splice(at < 0 ? items.length : at, 0, { o: ev, ts: e.at });
+      }
+      return items.map((x) => x.o).filter((o) => o.type === "event");
     },
   };
 }

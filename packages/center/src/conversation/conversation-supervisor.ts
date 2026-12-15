@@ -302,7 +302,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
     const ok = d.send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null, session_id: sessionId ?? "", uuid });
     if (!ok) return false;
     // 起こし直した時の履歴の為に、どの発言にどの画像を付けたか・送り手を記録する（失敗しても発言は止めない）
-    appendSent(o.sentLog, { at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from, uuid });
+    appendSent(o.sentLog, { at: Date.now(), text, files: attachments.filter((a) => a.image).map((a) => basename(a.path)), from, uuid, ...(sessionId ? { sid: sessionId } : {}) });
     // event には AttachmentRef だけを入れる（base64 は入れない）
     pushEvent({ kind: "user_message", text, ...(attachments.length > 0 ? { attachments: attachments.map((a) => ({ ...a.ref })) } : {}), from, queued: state === "busy" });
     selfTurn = false;

@@ -88,6 +88,9 @@ const OWN_ORIGIN_KINDS = new Set(["center", "user", "sdk", "stdin", "human"]);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** claude が画像を縮めた時の meta の文（「[Image: original WxH, displayed at …]」）。会話には出さない */
+export const IMAGE_META_TEXT = /^\s*\[Image: original \d+x\d+, displayed at/;
+
 /**
  * user の行が center の送った発言の echo でなく、外（他の session の messenger の知らせ等）から来た発言か（B22）。
  *   - isSynthetic が true → 外（center は synthetic の発言を書かない）
@@ -257,7 +260,10 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     if (line.error === "authentication_failed") out.push(notice("error", "auth_required", "claude の login が切れている（authentication_failed）"));
     else if (str(line.error)) out.push(notice("error", `assistant:${line.error}`, short(line.error)));
     const blocks: StreamContentBlock[] = typeof msg.content === "string" ? [{ type: "text", text: msg.content }] : (msg.content ?? []);
+    // API の合成の行（model が "<synthetic>"）の「No response requested.」は出さない（error 等の他の合成の行は出す）
+    const hideNoResponse = msg.model === "<synthetic>" && !str(line.error);
     for (const block of blocks) {
+      if (hideNoResponse && block.type === "text" && (str(block.text) ?? "").trim() === "No response requested.") continue;
       const index = blockCounts.get(messageId) ?? 0;
       blockCounts.set(messageId, index + 1);
       open.delete(`${messageId}:${index}`);
@@ -302,7 +308,7 @@ export function createNormalizer(options: NormalizerOptions = {}): Normalizer {
     const content = line.message.content;
     if (isExternalUserLine(line) && !str(line.parent_tool_use_id) && !(afterCompact && line.isSynthetic === true)) {
       const text = userText(content);
-      if (text !== undefined && text.trim() !== "")
+      if (text !== undefined && text.trim() !== "" && !IMAGE_META_TEXT.test(text))
         out.push(ev({ kind: "user_message", text: text.length > PEER_TEXT_MAX ? text.slice(0, PEER_TEXT_MAX) : text, from: peerRef(line.origin), queued: false }));
     }
     if (!Array.isArray(content)) return out;

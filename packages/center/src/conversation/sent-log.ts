@@ -23,6 +23,8 @@ export interface SentEntry {
   uuid?: string;
   /** codex の会話の id（thread の id）。codex の発言は、会話の id と順が合う時だけ使う */
   thread?: string;
+  /** claude の会話の id（session id）。起こし直しで「届かなかった」を判定する時、今の会話の記録だけを使う為。無い行は出さない */
+  sid?: string;
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -84,7 +86,7 @@ export function readSent(path: string | undefined, max = SENT_LOG_MAX): SentEntr
         const from: ClientRef = { kind: v.from.kind };
         if (typeof v.from.id === "string") from.id = v.from.id;
         if (typeof v.from.label === "string") from.label = v.from.label;
-        out.push({ at: v.at, text: v.text, files: v.files as string[], from, ...(typeof v.uuid === "string" ? { uuid: v.uuid } : {}), ...(typeof v.thread === "string" ? { thread: v.thread } : {}) });
+        out.push({ at: v.at, text: v.text, files: v.files as string[], from, ...(typeof v.uuid === "string" ? { uuid: v.uuid } : {}), ...(typeof v.thread === "string" ? { thread: v.thread } : {}), ...(typeof v.sid === "string" && v.sid !== "" ? { sid: v.sid } : {}) });
       } catch {
         // 壊れた行は飛ばす
       }

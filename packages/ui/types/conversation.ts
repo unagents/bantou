@@ -9,7 +9,7 @@ export type AttachmentRef = { id: string; name?: string; mimeType?: string };
 
 export type ConversationEventHead = { seq: number; at: number; sessionId: string };
 
-export type UserMessageBody = { kind: "user_message"; text: string; attachments?: AttachmentRef[]; from: ClientRef; queued: boolean };
+export type UserMessageBody = { kind: "user_message"; text: string; attachments?: AttachmentRef[]; from: ClientRef; queued: boolean; /** 再起動で claude に届かなかった発言（起こし直しの履歴にだけ付く） */ undelivered?: boolean };
 export type AssistantBlockBody = {
   kind: "assistant_block";
   messageId: string;
