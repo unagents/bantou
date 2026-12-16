@@ -51,6 +51,42 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("main の下書き");
   });
 
+  test("back from the temp chat: main's scroll, ask and a message that arrived meanwhile are there; no more open streams than on main alone", async ({ page, stack }) => {
+    putTemp(stack);
+    const at = Date.now();
+    for (let i = 0; i < 40; i++) stack.conversations[CONV]!.push({ kind: "assistant_block", seq: 10 + i, at, data: { messageId: `m${i + 9}`, index: 0, block: "text", text: `行 ${i} `.repeat(30) } });
+    const open = new Set<unknown>();
+    page.on("request", (r) => { if (r.method() === "POST" && (r.postData() ?? "").includes("subscription ")) open.add(r); });
+    page.on("requestfinished", (r) => open.delete(r));
+    page.on("requestfailed", (r) => open.delete(r));
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await expect(conv.getByTestId("message-assistant").first()).toBeVisible();
+    await page.waitForTimeout(800);
+    const mainOnly = open.size;
+    const scroller = conv.getByTestId("conversation-scroller").filter({ visible: true });
+    await scroller.evaluate((el) => { el.scrollTop = 300; });
+    await page.waitForTimeout(300);
+    const before = await scroller.evaluate((el) => el.scrollTop);
+    await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
+    await conv.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await page.waitForTimeout(800);
+    const inTemp = open.size;
+    console.log(`E2E_NUMS mainOnly=${mainOnly} inTemp=${inTemp}`);
+    expect(inTemp).toBeLessThanOrEqual(mainOnly);
+    stack.conversationPush(CONV, { kind: "assistant_block", messageId: "late", index: 0, block: "text", text: "一時チャットの間に届いた発言" });
+    await page.getByTestId("temp-back").click();
+    await expect(page.getByTestId("temp-band")).toHaveCount(0);
+    await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("main の下書き");
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    const after = await scroller.evaluate((el) => el.scrollTop);
+    console.log(`E2E_NUMS mainOnly=${mainOnly} scrollBefore=${before} scrollAfter=${after}`);
+    expect(after).toBeGreaterThanOrEqual(before - 40); // 末尾に居たので、戻ってから届いた分だけ下へ付いて行く
+    await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時チャットの間に届いた発言" })).toBeVisible();
+  });
+
   test("the device back closes it; a reload opens it again without closing", async ({ page, stack }) => {
     putTemp(stack);
     await go(page, CONV);
