@@ -6,7 +6,9 @@
  * 入力の args は stream の形（buildClaudeStreamArgs）でも TUI の形（buildClaudeArgs）でもよい。出力は常に stream の形。
  */
 import { randomUUID } from "node:crypto";
-import { mainOf } from "./types.js";
+import { addTempClaudeSessionId } from "../conversation/history-import.js";
+import { gateHookEntry, type GateHookConfig } from "./tool-gate.js";
+import { mainOf, tempKey } from "./types.js";
 
 export interface MainLaunch {
   command: string;
@@ -23,6 +25,8 @@ export interface TempLaunchInput {
   subToken: string;
   /** 新しい claude の session id。省略時は乱数。 */
   claudeSessionId?: string;
+  /** PreToolUse の関門（第一の関門）。起動の時は必須（省略は test 用: 関門 hook が付かない）。 */
+  gate?: GateHookConfig;
 }
 
 export interface TempLaunch extends MainLaunch {
@@ -68,7 +72,7 @@ export function tempSystemPrompt(session: string): string {
 }
 
 /** --settings の JSON を sub 向けに直す。許可の規則・既定の mode・bypass の道を外す。JSON でなければ undefined（外す）。 */
-export function tempSettings(value: string): string | undefined {
+export function tempSettings(value: string, gate?: GateHookConfig): string | undefined {
   let s: unknown;
   try {
     s = JSON.parse(value);
@@ -84,6 +88,15 @@ export function tempSettings(value: string): string | undefined {
   o.permissions = p;
   delete o.skipDangerousModePermissionPrompt;
   delete o.statusLine;
+  if (gate) {
+    // 関門: 全部の道具の PreToolUse。--settings は user・project・local の設定より強いので、disableAllHooks を false に固定する。
+    o.disableAllHooks = false;
+    delete o.allowManagedHooksOnly;
+    const h = typeof o.hooks === "object" && o.hooks !== null && !Array.isArray(o.hooks) ? { ...(o.hooks as Record<string, unknown>) } : {};
+    const pre = Array.isArray(h.PreToolUse) ? h.PreToolUse : [];
+    h.PreToolUse = [gateHookEntry(gate), ...pre];
+    o.hooks = h;
+  }
   return JSON.stringify(o);
 }
 
@@ -120,6 +133,7 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
   const notes: string[] = [];
   const rest: string[] = [];
   let sysPrompt: string | undefined;
+  let sawSettings = false;
   const userDisallowed: string[] = [];
   const a = input.main.args;
   for (let i = 0; i < a.length; i++) {
@@ -164,9 +178,10 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     }
     if (name === "--settings") {
       const v = inlineVal ?? a[++i];
-      const s = v === undefined ? undefined : tempSettings(v);
+      const s = v === undefined ? undefined : tempSettings(v, input.gate);
       if (s === undefined) notes.push("外した: --settings（JSON でない）");
       else rest.push("--settings", s);
+      sawSettings = true;
       continue;
     }
     if (name === "--mcp-config") {
@@ -178,6 +193,7 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     }
     rest.push(t);
   }
+  if (!sawSettings && input.gate) rest.push("--settings", tempSettings("{}", input.gate) as string);
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--permission-prompt-tool", "stdio",
@@ -198,6 +214,11 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     env[k] = v;
   }
   env.BANTOU_SESSION_TOKEN = input.subToken;
+  if (input.gate) {
+    env.BANTOU_TEMP_GATE_URL = input.gate.url;
+    env.BANTOU_TEMP_GATE_KEY = tempKey(input.session);
+  }
+  addTempClaudeSessionId(id);
   return { command: input.main.command, args, env, cwd: input.main.cwd, claudeSessionId: id, notes };
 }
 
@@ -211,6 +232,15 @@ export function checkTempArgs(args: readonly string[]): string[] {
   const pt = args.flatMap((x, i) => (x === "--permission-prompt-tool" ? [args[i + 1]] : []));
   if (pt.length !== 1 || pt[0] !== "stdio") bad.push("--permission-prompt-tool");
   const di = args.indexOf("--disallowedTools");
+  const si = args.indexOf("--settings");
+  if (si >= 0) {
+    try {
+      const st = JSON.parse(args[si + 1]) as { disableAllHooks?: unknown; hooks?: { PreToolUse?: { matcher?: string; hooks?: { command?: string }[] }[] } };
+      if (st.disableAllHooks !== false || !st.hooks?.PreToolUse?.some((e) => e.matcher === "*" && e.hooks?.some((x) => /gate-hook/.test(x.command ?? "")))) bad.push("gate-hook");
+    } catch {
+      bad.push("gate-hook");
+    }
+  } else bad.push("gate-hook");
   for (const t of ["Edit", "Write", "NotebookEdit"]) if (di < 0 || !args.slice(di + 1).includes(t)) bad.push(`disallowed:${t}`);
   return bad;
 }

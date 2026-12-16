@@ -175,3 +175,10 @@
 ## 4. 利用者に決めてもらう点
 1. **curl など「外へ出るが変えない」command の扱い**: 今の推奨は「毎回 画面で聞く（allow 済みの host だけ通す）」。変わる事: 状況確認で `curl` を使う度に 1 tap の確認が出る。代案は「GET の読みだけ自動で通す」（楽だが外の host へ接続する事は通る）。推奨は聞く（安全側。慣れたら host の許可リストを足せる）。
 2. **利用者が足した MCP の既定**: 読むだけか分からない道具は「画面で聞く」を推奨（`readOnlyHint` は開発者の自己申告なので）。変わる事: wiki 等で初回に確認が出る。代案は hint を信じて自動で通す。
+
+## 2.12 PreToolUse の関門（D2・第一の関門）
+- 実装: `center/src/temp/tool-gate.ts`（judgeTool・handleGate・gateHookEntry）、`temp/gate-hook.mjs`（hook 本体）、`temp/temp-ps.ts`（ps による孤児掃除の道具）。
+- 経路: `--settings` の hooks.PreToolUse（matcher `*`、command hook）→ gate-hook.mjs が env の `BANTOU_TEMP_GATE_URL`・`BANTOU_TEMP_GATE_KEY`・`BANTOU_SESSION_TOKEN`（sub の token）で center へ POST。token は env だけ（argv・log・エラー文に出さない）。
+- fail closed: 届かない・時間切れ(10s)・非 200・壊れた JSON・形違い・env 無し・入力壊れ、全部 exit 2。deny も exit 2（理由は stderr）。allow/ask は JSON（permissionDecision）で exit 0。
+- 外されない事: `--settings` は user・project・local の設定より強いので `disableAllHooks:false` を固定し、permissions.allow は外す（hook の deny は allow 規則より強い）。managed settings の `allowManagedHooksOnly` は center からは外せない（塞げない道として残る）。
+- sub agent: hook は同じ process の子の道具呼び出しにも走る。
