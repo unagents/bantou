@@ -12,7 +12,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { latestClaudeSessionId } from "../src/conversation/history-import.js";
 import { psInspect, psSignal } from "../src/temp/temp-ps.js";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const d = (n: string, i: unknown = {}) => judgeTool(n, i).decision;
@@ -78,7 +78,8 @@ test("起動: --settings に関門が付く・disableAllHooks=false・env・chec
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BIN_DIR = mkdtempSync(join(ROOT, ".tmp-gatebin-"));
 const BIN = join(BIN_DIR, "bantou-center");
-const built = spawnSync(join(process.env.HOME ?? "", ".bun/bin/bun"), ["build", "--compile", join(ROOT, "src", "cli.ts"), "--outfile", BIN], { cwd: ROOT, encoding: "utf8" });
+const BUN = join(process.env.HOME ?? "", ".bun/bin/bun");
+const built = spawnSync(existsSync(BUN) ? BUN : "bun", ["build", "--compile", join(ROOT, "src", "cli.ts"), "--outfile", BIN], { cwd: ROOT, encoding: "utf8" });
 const HOOK_ARGV: string[] = built.status === 0 ? [BIN, "temp-gate-hook"] : [process.execPath, "--import", "tsx", join(ROOT, "src", "cli.ts"), "temp-gate-hook"];
 test("配る形: compile した binary が作れる", () => {
   assert.equal(built.status, 0, built.stderr);
