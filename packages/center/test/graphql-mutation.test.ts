@@ -64,6 +64,10 @@ async function boot(over: Partial<Record<string, unknown>> = {}, workspace?: str
     updateSettings: rec("updateSettings", async (n: unknown, p: unknown) => ({ name: n, settings: p })),
     updateCenterSettings: rec("updateCenterSettings", async (p: unknown) => ({ settings: p })),
     list: rec("list", () => [] as unknown[]),
+    // restartSession は sessions の入口（stop → start / wake）を通る
+    stop: rec("stop", async () => ({})),
+    start: rec("start", async () => ({})),
+    ...((over.sessions as object | undefined) ?? {}),
   };
   // session_sleep と同じ入口（resession.requestSleep）。引継ぎを頼んで受理して即返す形を返す
   const resession = {
@@ -94,6 +98,7 @@ async function boot(over: Partial<Record<string, unknown>> = {}, workspace?: str
     log: () => {},
     ...(workspace ? { workspace } : {}),
     ...over,
+    sessions,
   } as unknown as GraphqlServices;
   const h = await startHttpServer({
     createServer: () => createCenterServer({ config, supervisor: services.supervisor, link: services.link, sessions: services.sessions, remotes: services.remotes }),
