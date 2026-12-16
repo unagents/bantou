@@ -1,0 +1,1671 @@
+// 一時チャットの Bash 判定（純関数・依存なし）。
+// command の文字列を受け、allow（読むだけと全部確定）/ deny（変えると分かる）/ ask（分からない）を返す。
+// 方針: 許可リスト。構文を静的に確定でき、出て来る全 command が読むだけの時だけ allow。例外は投げない（fail closed）。
+// 注意: 文字列の判定だけ。command は実行しない。
+
+export type Decision = "allow" | "deny" | "ask";
+export interface PolicyResult {
+  decision: Decision;
+  reason: string;
+  commands: string[];
+}
+
+interface V {
+  d: Decision;
+  r: string;
+}
+
+const RANK: Record<Decision, number> = { allow: 0, ask: 1, deny: 2 };
+const NEXT = "変える作業はできません。main に頼む時は、その旨を伝えてください。";
+const OK: V = { d: "allow", r: "読むだけの command です" };
+const D = (m: string): V => ({ d: "deny", r: `${m}。${NEXT}` });
+const A = (m: string): V => ({ d: "ask", r: m });
+const worse = (a: V, b: V): V => (RANK[b.d] > RANK[a.d] ? b : a);
+
+const MAX_DEPTH = 6;
+const MAX_LEN = 200_000;
+
+interface Word {
+  t: string; // 引用符を外した本文（展開は \u0001）
+  raw: string;
+  dyn: boolean; // 変数・command 置換・brace 展開などで中身が決まらない
+  glob: boolean;
+  quoted: boolean;
+  assign: string | null; // 先頭が NAME= の時の NAME
+}
+interface Redir {
+  op: string;
+  fd: string;
+  target: Word;
+}
+interface Cmd {
+  words: Word[];
+  assigns: Word[];
+  redirs: Redir[];
+  afterPipe: boolean;
+}
+type Tok = { k: "w"; w: Word } | { k: "op"; v: string } | { k: "r"; op: string; fd: string };
+interface St {
+  depth: number;
+  cmds: string[];
+  remote: boolean;
+}
+interface Acc {
+  v: V;
+  complex: boolean;
+}
+
+class Fail extends Error {}
+const PH = "\u0001";
+const DYNW: Word = { t: PH, raw: PH, dyn: true, glob: false, quoted: false, assign: null };
+
+// ---------------------------------------------------------------- 字句
+
+function findParen(s: string, open: number): number {
+  let depth = 0;
+  let j = open;
+  const n = s.length;
+  while (j < n) {
+    const c = s[j];
+    if (c === "\\") j += 2;
+    else if (c === "'") {
+      const e = s.indexOf("'", j + 1);
+      if (e < 0) return -1;
+      j = e + 1;
+    } else if (c === '"') {
+      j++;
+      for (;;) {
+        if (j >= n) return -1;
+        const d = s[j];
+        if (d === "\\") j += 2;
+        else if (d === '"') {
+          j++;
+          break;
+        } else if (d === "$" && s[j + 1] === "(") {
+          const m = findParen(s, j + 1);
+          if (m < 0) return -1;
+          j = m + 1;
+        } else if (d === "`") {
+          const e = findTick(s, j);
+          if (e < 0) return -1;
+          j = e + 1;
+        } else j++;
+      }
+    } else if (c === "`") {
+      const e = findTick(s, j);
+      if (e < 0) return -1;
+      j = e + 1;
+    } else if (c === "(") {
+      depth++;
+      j++;
+    } else if (c === ")") {
+      depth--;
+      if (depth === 0) return j;
+      j++;
+    } else j++;
+  }
+  return -1;
+}
+function findTick(s: string, open: number): number {
+  let j = open + 1;
+  while (j < s.length) {
+    if (s[j] === "\\") j += 2;
+    else if (s[j] === "`") return j;
+    else j++;
+  }
+  return -1;
+}
+function findBrace(s: string, open: number): number {
+  let depth = 0;
+  let j = open;
+  while (j < s.length) {
+    const c = s[j];
+    if (c === "\\") j += 2;
+    else if (c === "'") {
+      const e = s.indexOf("'", j + 1);
+      if (e < 0) return -1;
+      j = e + 1;
+    } else if (c === '"') {
+      j++;
+      while (j < s.length && s[j] !== '"') j += s[j] === "\\" ? 2 : 1;
+      j++;
+    } else if (c === "$" && s[j + 1] === "(") {
+      const m = findParen(s, j + 1);
+      if (m < 0) return -1;
+      j = m + 1;
+    } else if (c === "{") {
+      depth++;
+      j++;
+    } else if (c === "}") {
+      depth--;
+      if (depth === 0) return j;
+      j++;
+    } else j++;
+  }
+  return -1;
+}
+
+function sub(code: string, st: St, a: Acc): void {
+  a.complex = true;
+  if (st.depth + 1 > MAX_DEPTH) {
+    a.v = worse(a.v, A("入れ子が深すぎて解析できません"));
+    return;
+  }
+  const r = analyze(code, { ...st, depth: st.depth + 1 });
+  a.v = worse(a.v, r.v);
+}
+
+// "…" の中・heredoc の本文・${…} の中にある展開（実行される物）を取り出して判定する。
+function scanExpansions(text: string, st: St, a: Acc): void {
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "\\") i += 2;
+    else if (c === "$") i = dollar(text, i, st, a).next;
+    else if (c === "`") i = tick(text, i, st, a);
+    else i++;
+  }
+}
+function tick(s: string, i: number, st: St, a: Acc): number {
+  const e = findTick(s, i);
+  if (e < 0) throw new Fail("backtick");
+  const inner = s.slice(i + 1, e).replace(/\\([`$\\])/g, "$1");
+  sub(inner, st, a);
+  return e + 1;
+}
+
+const ARITH_OK = /^[\d\s+\-*/%()<>=!^~?:,.]*$/;
+function balanced(x: string): boolean {
+  let d = 0;
+  for (const c of x) {
+    if (c === "(") d++;
+    else if (c === ")" && --d < 0) return false;
+  }
+  return d === 0;
+}
+
+// `$` から始まる展開を 1 つ読む。
+function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: boolean } {
+  const c = s[i + 1];
+  if (c === "(") {
+    const m = findParen(s, i + 1);
+    if (m < 0) throw new Fail("$(");
+    const inner = s.slice(i + 2, m);
+    if (inner.startsWith("(") && inner.endsWith(")")) {
+      const expr = inner.slice(1, -1).replace(/\$\{?[A-Za-z_]\w*\}?/g, "");
+      if (ARITH_OK.test(expr) && balanced(expr)) return { next: m + 1, dyn: true };
+    }
+    sub(inner, st, a);
+    return { next: m + 1, dyn: true };
+  }
+  if (c === "{") {
+    const m = findBrace(s, i + 1);
+    if (m < 0) throw new Fail("${");
+    scanExpansions(s.slice(i + 2, m), st, a);
+    return { next: m + 1, dyn: true };
+  }
+  if (c === "[") {
+    const m = s.indexOf("]", i + 2);
+    if (m < 0) throw new Fail("$[");
+    scanExpansions(s.slice(i + 2, m), st, a);
+    return { next: m + 1, dyn: true };
+  }
+  if (c !== undefined && /[A-Za-z_]/.test(c)) {
+    let j = i + 2;
+    while (j < s.length && /\w/.test(s[j])) j++;
+    return { next: j, dyn: true };
+  }
+  if (c !== undefined && /[0-9@*#?\-$!]/.test(c)) return { next: i + 2, dyn: true };
+  return { next: i + 1, dyn: false };
+}
+
+function ansiC(body: string): string {
+  return body.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|c.|.)/gs, (_m, e: string) => {
+    const k = e[0];
+    if (k === "x") return String.fromCharCode(parseInt(e.slice(1), 16));
+    if (k === "u" || k === "U") return String.fromCodePoint(Math.min(parseInt(e.slice(1), 16), 0x10ffff));
+    if (/[0-7]/.test(k)) return String.fromCharCode(parseInt(e, 8) & 255);
+    if (k === "c") return String.fromCharCode(e.charCodeAt(1) & 31);
+    const map: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v" };
+    return map[k] ?? e;
+  });
+}
+
+const OPS3 = [";;&"];
+const OPS2 = [";;", ";&", "&&", "||", "|&", "(("];
+const REDIR_RE = /(\d*)(&>>|>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)/y;
+
+function tokenize(s: string, st: St, a: Acc): Tok[] {
+  const toks: Tok[] = [];
+  const n = s.length;
+  let i = 0;
+  const pending: { delim: string; quoted: boolean; strip: boolean }[] = [];
+  let expectHere: { strip: boolean } | null = null;
+
+  const readHeredocs = (): void => {
+    for (const h of pending) {
+      let body = "";
+      while (i < n) {
+        const eol = s.indexOf("\n", i);
+        const line = s.slice(i, eol < 0 ? n : eol);
+        i = eol < 0 ? n : eol + 1;
+        if ((h.strip ? line.replace(/^\t+/, "") : line) === h.delim) break;
+        body += line + "\n";
+      }
+      if (!h.quoted && /[$`]/.test(body)) scanExpansions(body, st, a);
+    }
+    pending.length = 0;
+  };
+
+  while (i < n) {
+    const c = s[i];
+    if (c === " " || c === "\t") {
+      i++;
+      continue;
+    }
+    if (c === "\\" && s[i + 1] === "\n") {
+      i += 2;
+      continue;
+    }
+    if (c === "\n") {
+      toks.push({ k: "op", v: "\n" });
+      i++;
+      if (pending.length) readHeredocs();
+      continue;
+    }
+    if (c === "#") {
+      while (i < n && s[i] !== "\n") i++;
+      continue;
+    }
+    // 演算子
+    if (OPS3.includes(s.slice(i, i + 3))) {
+      toks.push({ k: "op", v: s.slice(i, i + 3) });
+      i += 3;
+      continue;
+    }
+    if (c === "&" && s[i + 1] === ">") {
+      REDIR_RE.lastIndex = i;
+      // &> / &>>
+      const m = s.startsWith("&>>", i) ? "&>>" : "&>";
+      toks.push({ k: "r", op: m, fd: "" });
+      i += m.length;
+      continue;
+    }
+    const two = s.slice(i, i + 2);
+    if (OPS2.includes(two)) {
+      toks.push({ k: "op", v: two });
+      i += 2;
+      continue;
+    }
+    if (c === ";" || c === "&" || c === "|" || c === "(" || c === ")") {
+      toks.push({ k: "op", v: c });
+      i++;
+      continue;
+    }
+    if ((c === "<" || c === ">") && s[i + 1] === "(") {
+      // プロセス置換
+      const m = findParen(s, i + 1);
+      if (m < 0) throw new Fail("<(");
+      sub(s.slice(i + 2, m), st, a);
+      toks.push({ k: "w", w: { t: PH, raw: s.slice(i, m + 1), dyn: true, glob: false, quoted: false, assign: null } });
+      i = m + 1;
+      continue;
+    }
+    if (c === "<" || c === ">" || /\d/.test(c)) {
+      REDIR_RE.lastIndex = i;
+      const m = REDIR_RE.exec(s);
+      if (m && (m[1] === "" || /[<>]/.test(s[i + m[1].length]))) {
+        toks.push({ k: "r", op: m[2], fd: m[1] });
+        i += m[0].length;
+        if (m[2] === "<<" || m[2] === "<<-") {
+          a.complex = true;
+          expectHere = { strip: m[2] === "<<-" };
+        }
+        continue;
+      }
+    }
+    // 単語
+    const start = i;
+    let t = "";
+    let unq = "";
+    let dyn = false;
+    let glob = false;
+    let quoted = false;
+    while (i < n) {
+      const ch = s[i];
+      if (ch === " " || ch === "\t" || ch === "\n" || ch === ";" || ch === "&" || ch === "|" || ch === "(" || ch === ")" || ch === "<" || ch === ">") break;
+      if (ch === "\\") {
+        if (s[i + 1] === "\n") {
+          i += 2;
+          continue;
+        }
+        if (i + 1 < n) {
+          t += s[i + 1];
+          unq += PH;
+          quoted = true;
+          i += 2;
+        } else {
+          t += "\\";
+          i++;
+        }
+      } else if (ch === "'") {
+        const e = s.indexOf("'", i + 1);
+        if (e < 0) throw new Fail("'");
+        t += s.slice(i + 1, e);
+        unq += PH;
+        quoted = true;
+        i = e + 1;
+      } else if (ch === '"' || (ch === "$" && s[i + 1] === '"')) {
+        quoted = true;
+        i += ch === "$" ? 2 : 1;
+        let seg = "";
+        for (;;) {
+          if (i >= n) throw new Fail('"');
+          const d = s[i];
+          if (d === '"') {
+            i++;
+            break;
+          }
+          if (d === "\\") {
+            const nx = s[i + 1];
+            if (nx === "\n") i += 2;
+            else if (nx !== undefined && '$`"\\'.includes(nx)) {
+              seg += nx;
+              i += 2;
+            } else {
+              seg += "\\";
+              i++;
+            }
+          } else if (d === "$") {
+            const r = dollar(s, i, st, a);
+            seg += r.dyn ? PH : "$";
+            dyn ||= r.dyn;
+            i = r.next;
+          } else if (d === "`") {
+            i = tick(s, i, st, a);
+            seg += PH;
+            dyn = true;
+          } else {
+            seg += d;
+            i++;
+          }
+        }
+        t += seg;
+        unq += PH;
+      } else if (ch === "$" && s[i + 1] === "'") {
+        quoted = true;
+        let j = i + 2;
+        while (j < n && s[j] !== "'") j += s[j] === "\\" ? 2 : 1;
+        if (j >= n) throw new Fail("$'");
+        t += ansiC(s.slice(i + 2, j));
+        unq += PH;
+        a.complex = true;
+        i = j + 1;
+      } else if (ch === "$") {
+        const r = dollar(s, i, st, a);
+        if (r.dyn) {
+          t += PH;
+          unq += PH;
+          dyn = true;
+        } else {
+          t += "$";
+          unq += "$";
+        }
+        i = r.next;
+      } else if (ch === "`") {
+        i = tick(s, i, st, a);
+        t += PH;
+        unq += PH;
+        dyn = true;
+      } else {
+        if (ch === "*" || ch === "?" || ch === "[") glob = true;
+        t += ch;
+        unq += ch;
+        i++;
+      }
+    }
+    if (/\{[^{}]*(,|\.\.)[^{}]*\}/.test(unq)) dyn = true;
+    if (t === "[" || t === "[[") glob = false;
+    const raw = s.slice(start, i);
+    const am = /^([A-Za-z_]\w*)(\[[^\]\s]*\])?\+?=/.exec(raw);
+    const w: Word = { t, raw, dyn, glob, quoted, assign: am ? am[1] : null };
+    toks.push({ k: "w", w });
+    if (expectHere) {
+      pending.push({ delim: w.t, quoted: w.quoted, strip: expectHere.strip });
+      expectHere = null;
+    }
+  }
+  if (pending.length) readHeredocs();
+  return toks;
+}
+
+// ---------------------------------------------------------------- 構文（command への分解）
+
+const SKIP_KW = new Set(["if", "then", "elif", "else", "while", "until", "do", "!", "{", "fi", "done", "}"]);
+
+function parse(toks: Tok[], st: St, a: Acc): void {
+  let words: Word[] = [];
+  let assigns: Word[] = [];
+  let redirs: Redir[] = [];
+  let atStart = true;
+  let afterPipe = false;
+  let caseDepth = 0;
+  let expectPattern = false;
+  let patFirst = false;
+  let skipHeader = false; // for … の in … ; まで
+  let caseHeader = false;
+  let dbl = false;
+  let fnName = false;
+
+  const flush = (): void => {
+    if (words.length || assigns.length || redirs.length) {
+      const r = evalCmd({ words, assigns, redirs, afterPipe }, st, a);
+      a.v = worse(a.v, r);
+    }
+    words = [];
+    assigns = [];
+    redirs = [];
+    atStart = true;
+    afterPipe = false;
+  };
+
+  for (let i = 0; i < toks.length; i++) {
+    const tk = toks[i];
+    if (dbl) {
+      if (tk.k === "w") {
+        words.push(tk.w);
+        if (tk.w.t === "]]" && !tk.w.quoted) dbl = false;
+      } else if (tk.k === "r") i++;
+      continue;
+    }
+    if (tk.k === "r") {
+      const nx = toks[i + 1];
+      if (!nx || nx.k !== "w") throw new Fail("redirect");
+      i++;
+      if (!skipHeader && !caseHeader && !expectPattern) redirs.push({ op: tk.op, fd: tk.fd, target: nx.w });
+      continue;
+    }
+    if (tk.k === "op") {
+      const v = tk.v;
+      if (v === "((") {
+        a.v = worse(a.v, A("算術文 (( )) は解析しません"));
+        a.complex = true;
+        flush();
+        continue;
+      }
+      if (expectPattern) {
+        if (v === ")") {
+          expectPattern = false;
+          atStart = true;
+        }
+        patFirst = false;
+        continue;
+      }
+      if (v === "(") {
+        a.complex = true;
+        const nx = toks[i + 1];
+        if (!atStart && words.length === 1 && nx && nx.k === "op" && nx.v === ")") {
+          // 関数定義 name ( )。本体は後で読む。
+          words = [];
+          atStart = true;
+          i++;
+          continue;
+        }
+        if (fnName) continue;
+        flush();
+        continue;
+      }
+      if (v === ")") {
+        if (fnName) {
+          fnName = false;
+          continue;
+        }
+        a.complex = true;
+        flush();
+        continue;
+      }
+      skipHeader = false;
+      if (caseHeader) continue;
+      if (v === ";;" || v === ";&" || v === ";;&") {
+        flush();
+        if (caseDepth > 0) {
+          expectPattern = true;
+          patFirst = true;
+        }
+        continue;
+      }
+      if (v === "&" || v === "|&") a.complex = true;
+      flush();
+      if (v === "|" || v === "|&") afterPipe = true;
+      continue;
+    }
+    // 単語
+    const w = tk.w;
+    if (skipHeader) continue;
+    if (caseHeader) {
+      if (w.t === "in" && !w.quoted) {
+        caseHeader = false;
+        caseDepth++;
+        expectPattern = true;
+        patFirst = true;
+      }
+      continue;
+    }
+    if (expectPattern) {
+      if (patFirst && w.t === "esac" && !w.quoted) {
+        expectPattern = false;
+        caseDepth--;
+      }
+      patFirst = false;
+      continue;
+    }
+    if (fnName) {
+      fnName = false;
+      continue;
+    }
+    if (atStart && !w.quoted && !w.dyn) {
+      const k = w.t;
+      if (SKIP_KW.has(k)) {
+        if (k !== "fi" && k !== "done" && k !== "}") a.complex = true;
+        else a.complex = true;
+        continue;
+      }
+      if (k === "esac" && caseDepth > 0) {
+        caseDepth--;
+        continue;
+      }
+      if (k === "for") {
+        a.complex = true;
+        skipHeader = true;
+        continue;
+      }
+      if (k === "select" || k === "coproc") {
+        a.v = worse(a.v, A(`${k} は解析しません`));
+        a.complex = true;
+        skipHeader = true;
+        continue;
+      }
+      if (k === "case") {
+        a.complex = true;
+        caseHeader = true;
+        continue;
+      }
+      if (k === "function") {
+        a.complex = true;
+        fnName = true;
+        continue;
+      }
+      if (k === "[[") {
+        dbl = true;
+        words.push(w);
+        atStart = false;
+        continue;
+      }
+    }
+    if (atStart && w.assign) {
+      assigns.push(w);
+      continue;
+    }
+    words.push(w);
+    atStart = false;
+  }
+  if (dbl) throw new Fail("[[");
+  flush();
+}
+
+// ---------------------------------------------------------------- 解析の入口（再帰）
+
+function crude(code: string): V | null {
+  if (/(^|[^\w.-])(rm|rmdir|mv|cp|touch|mkdir|dd|chmod|chown|kill|pkill|killall|sudo|tee|truncate|ln|shred|mkfs)(?=[^\w.-]|$)/.test(code)) {
+    return D("解析できない構文の中に変える command が見える");
+  }
+  return null;
+}
+
+function analyze(code: string, st: St): { v: V; complex: boolean } {
+  const a: Acc = { v: OK, complex: false };
+  try {
+    if (code.length > MAX_LEN) return { v: A("command が長すぎて解析できません"), complex: true };
+    const toks = tokenize(code, st, a);
+    parse(toks, st, a);
+  } catch (e) {
+    a.complex = true;
+    const c = crude(code);
+    a.v = worse(a.v, c ?? A(e instanceof Fail ? "構文を解析できませんでした" : "解析中に問題が起きました"));
+  }
+  return { v: a.v, complex: a.complex };
+}
+
+// ---------------------------------------------------------------- 個別の判定
+
+const DANGER_ENV =
+  /^(PATH|LD_\w*|DYLD_\w*|BASH_ENV|ENV|GIT_\w*|PAGER|MANPAGER|EDITOR|VISUAL|LESS\w*|IFS|SHELL|PS4|PS1|PROMPT_COMMAND|CDPATH|BASH_FUNC_\w*|NODE_OPTIONS|NODE_PATH|PYTHON\w*|PERL5?OPT|PERL5LIB|RUBYOPT|RUBYLIB|SSH_ASKPASS|HOME|XDG_\w*|TMPDIR|MANOPT|BROWSER|FCEDIT|GCONV_PATH|LOCPATH|NLSPATH|HOSTALIASES|TERMINFO|TERMCAP)$/;
+const BENIGN_ENV = new Set(["LANG", "LANGUAGE", "TZ", "COLUMNS", "LINES", "NO_COLOR", "TERM", "LC_ALL", "LC_CTYPE", "CLICOLOR", "FORCE_COLOR", "CI"]);
+
+const SECRET_RES: RegExp[] = [
+  /(^|\/)id_(rsa|dsa|ecdsa|ed25519|xmss)[\w-]*$/,
+  /(^|\/)\.ssh\/(?!known_hosts|config$)(?![^/]*\.pub$)/,
+  /(^|\/)\.env(\.[\w.-]+)?$/,
+  /credentials?/i,
+  /\.(pem|p12|pfx|jks|keystore)$/i,
+  /(^|\/)\.(netrc|pgpass|git-credentials|npmrc|pypirc|aws\/|gnupg|kube\/config|docker\/config\.json)/,
+  /\/etc\/(shadow|gshadow|sudoers)/,
+  /private[_-]?key/i,
+];
+function isSecretPath(t: string): boolean {
+  if (/^(\.env)\.(example|sample|template|dist)$/.test(t.split("/").pop() ?? "")) return false;
+  return SECRET_RES.some((r) => r.test(t));
+}
+
+function checkRedirect(r: Redir): V {
+  const t = r.target;
+  const op = r.op;
+  if (op === "<" || op === "<<" || op === "<<<" || op === "<<-") return OK;
+  if (op === "<&") return OK;
+  if (op === ">&" && !t.dyn && (/^\d+$/.test(t.t) || t.t === "-")) return OK;
+  if (t.dyn) return D("redirect の先が決まらない書き込み");
+  if (t.t === "/dev/null" || t.t === "/dev/stdout" || t.t === "/dev/stderr") return OK;
+  return D(`file への書き込み（${op} ${t.t}）`);
+}
+
+function evalCmd(c: Cmd, st: St, a: Acc): V {
+  let v = OK;
+  const text = [...c.assigns, ...c.words].map((w) => w.raw).join(" ");
+  if (text) st.cmds.push(text);
+  for (const r of c.redirs) {
+    v = worse(v, checkRedirect(r));
+    if (!r.target.dyn && isSecretPath(r.target.t) && r.op !== ">") v = worse(v, A("秘密の file を読む可能性"));
+  }
+  for (const w of c.assigns) {
+    const name = w.assign ?? "";
+    if (name === "GIT_SSH_COMMAND") v = worse(v, A("GIT_SSH_COMMAND は実行を変える"));
+    else if (DANGER_ENV.test(name)) v = worse(v, D(`環境変数 ${name} の設定は command の実行を変える`));
+    else if (c.words.length > 0 && !BENIGN_ENV.has(name)) v = worse(v, A(`環境変数 ${name} の前置きは影響が分からない`));
+  }
+  if (c.words.length === 0) return v;
+  for (const w of c.words) if (!w.dyn && isSecretPath(w.t)) v = worse(v, A("秘密の file を読む可能性"));
+  void a;
+  return worse(v, evalWords(c.words, st, c.afterPipe));
+}
+
+type Rule = (args: Word[], ctx: { st: St; afterPipe: boolean; name: string }) => V;
+
+function evalWords(words: Word[], st: St, afterPipe: boolean): V {
+  const nameW = words[0];
+  if (!nameW) return OK;
+  if (nameW.dyn || nameW.glob) return A("command 名が静的に決まらない");
+  let name = nameW.t;
+  const m = /^(?:\/usr\/local|\/usr|\/opt\/homebrew)?\/(?:s?bin)\/([^/]+)$/.exec(name);
+  if (m) name = m[1];
+  else if (name.includes("/")) return A(`path 指定の command（${name}）は中身が分からない`);
+  const rule = RULES[name];
+  if (!rule) return A(`「${name}」は判定表に無い command`);
+  try {
+    return rule(words.slice(1), { st, afterPipe, name });
+  } catch {
+    return A("判定中に問題が起きました");
+  }
+}
+
+// -- option の解析
+interface Opt {
+  f: string;
+  v?: string;
+}
+interface Parsed {
+  opts: Opt[];
+  pos: Word[];
+  dyn: boolean;
+}
+function parseOpts(args: Word[], shortVal = "", longVal: string[] = [], stopAtPos = false): Parsed {
+  const opts: Opt[] = [];
+  const pos: Word[] = [];
+  let dyn = false;
+  let end = false;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    const t = w.t;
+    if (w.dyn) dyn = true;
+    if (end || !t.startsWith("-") || t === "-" || w.dyn) {
+      pos.push(w);
+      if (stopAtPos && !end && !(t.startsWith("-") && !w.dyn && t !== "-")) {
+        for (let j = i + 1; j < args.length; j++) {
+          pos.push(args[j]);
+          if (args[j].dyn) dyn = true;
+        }
+        break;
+      }
+      continue;
+    }
+    if (t === "--") {
+      end = true;
+      continue;
+    }
+    if (t.startsWith("--")) {
+      const eq = t.indexOf("=");
+      if (eq > 0) opts.push({ f: t.slice(0, eq), v: t.slice(eq + 1) });
+      else if (longVal.includes(t)) {
+        const nx = args[i + 1];
+        if (nx?.dyn) dyn = true;
+        opts.push({ f: t, v: nx?.t });
+        i++;
+      } else opts.push({ f: t });
+      continue;
+    }
+    for (let k = 1; k < t.length; k++) {
+      const ch = t[k];
+      if (shortVal.includes(ch)) {
+        const rest = t.slice(k + 1);
+        if (rest) opts.push({ f: "-" + ch, v: rest });
+        else {
+          const nx = args[i + 1];
+          if (nx?.dyn) dyn = true;
+          opts.push({ f: "-" + ch, v: nx?.t });
+          i++;
+        }
+        break;
+      }
+      opts.push({ f: "-" + ch });
+    }
+  }
+  return { opts, pos, dyn };
+}
+const has = (p: Parsed, ...names: string[]): boolean => p.opts.some((o) => names.includes(o.f));
+const anyDyn = (args: Word[]): boolean => args.some((w) => w.dyn);
+const texts = (args: Word[]): string[] => args.map((w) => w.t);
+
+// -- 単純な表
+const PURE = new Set(
+  (
+    "ls cat head tail wc grep egrep fgrep echo printf pwd whoami id groups logname date uname hostid uptime df du free ps pgrep pidof pstree " +
+    "ss netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp " +
+    "md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep tree jq nproc arch getconf locale " +
+    "lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois " +
+    "findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo ldconfig lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts " +
+    "dmesg sysctl ping ip ifconfig top crontab hostname mount fdisk tail uniq xxd sort zstdcat nmcli resolvectl networkctl timedatectl hostnamectl loginctl"
+  ).split(" "),
+);
+const PURE_PLAIN = new Set(
+  ("ls cat head wc grep egrep fgrep echo printf pwd whoami id groups logname uname hostid uptime df du free ps pgrep pidof pstree netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep nproc arch getconf locale lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo ldconfig lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts jq").split(" "),
+);
+
+const DENY_CMDS = new Set(
+  (
+    "rm rmdir mv cp mkdir mkfifo mknod touch ln truncate install shred chmod chown chgrp chattr setfacl setfattr patch useradd userdel usermod groupadd groupdel passwd chpasswd " +
+    "umount swapon swapoff parted mkfs fsck losetup modprobe insmod rmmod reboot shutdown halt poweroff init telinit pkill killall skill sudo su doas pkexec " +
+    "mktemp split csplit unlink rename at atrm batch scp sftp ftp ed ex vi vim nvim nano pico emacs view vimdiff gedit code visudo"
+  ).split(" "),
+);
+
+const RULES: Record<string, Rule> = {};
+for (const n of PURE) {
+  RULES[n] = (args) => (PURE_PLAIN.has(n) ? OK : A(`${n} の判定が未定義`));
+}
+for (const n of DENY_CMDS) {
+  RULES[n] = () => D(`「${n}」は file や状態を変える command`);
+}
+const rule = (names: string, fn: Rule): void => {
+  for (const n of names.split(" ")) RULES[n] = fn;
+};
+
+// 引数に左右されない純粋な物以外（上で PURE に入れたが個別規則が要る物）を個別に上書きする。
+rule("tail", (args) => {
+  const p = parseOpts(args, "nc");
+  if (has(p, "-f", "-F", "--follow", "--retry")) return A("tail -f は終わらない");
+  return OK;
+});
+rule("sort", (args) => {
+  const p = parseOpts(args, "oTtkSsx", ["--output", "--temporary-directory", "--compress-program", "--files0-from", "--key"]);
+  if (has(p, "-o", "--output")) return D("sort -o は file に書く");
+  if (has(p, "--compress-program")) return A("sort --compress-program は command を実行する");
+  if (p.dyn) return A("sort の引数が静的に決まらない");
+  return OK;
+});
+rule("uniq", (args) => {
+  const p = parseOpts(args, "fsw", ["--skip-fields", "--skip-chars", "--check-chars"]);
+  if (p.dyn) return A("uniq の引数が静的に決まらない");
+  return p.pos.length > 1 ? D("uniq は 2 つ目の引数の file に書く") : OK;
+});
+rule("xxd", (args) => {
+  const p = parseOpts(args, "cglso");
+  return p.pos.length > 1 || p.dyn ? A("xxd は 2 つ目の引数の file に書く可能性") : OK;
+});
+rule("tree", (args) => (has(parseOpts(args, "oLPI"), "-o") ? D("tree -o は file に書く") : OK));
+rule("date", (args) => {
+  const p = parseOpts(args, "dfrRsuI");
+  return has(p, "-s", "--set") ? D("date -s は時計を変える") : OK;
+});
+rule("hostname", (args) => {
+  const p = parseOpts(args, "F");
+  return p.pos.length > 0 || has(p, "-F", "--file") ? D("hostname の設定は状態を変える") : OK;
+});
+rule("dmesg", (args) => {
+  const p = parseOpts(args, "");
+  if (has(p, "-c", "-C", "--clear", "--read-clear")) return D("dmesg -c は ring buffer を消す");
+  if (has(p, "-w", "--follow", "-W", "--follow-new")) return A("dmesg -w は終わらない");
+  return OK;
+});
+rule("ss", (args) => (has(parseOpts(args, "AFfp"), "-K", "--kill") ? D("ss -K は接続を切る") : OK));
+rule("mount", (args) => (args.length === 0 ? OK : D("mount の引数ありは状態を変える")));
+rule("fdisk", (args) => {
+  const p = parseOpts(args, "bcHsuW");
+  return has(p, "-l", "--list") && p.pos.length === 0 && !has(p, "-w") ? OK : D("fdisk は disk を変える");
+});
+rule("sysctl", (args) => {
+  const p = parseOpts(args, "pwf");
+  if (has(p, "-w", "--write", "-p", "--load") || p.pos.some((w) => w.t.includes("="))) return D("sysctl の書き込みは設定を変える");
+  return OK;
+});
+rule("ping", (args) => {
+  const p = parseOpts(args, "cWwiIsSQtTMp");
+  return has(p, "-c") || has(p, "-w") ? OK : A("ping -c が無いと終わらない");
+});
+rule("top", (args) => (has(parseOpts(args, "ndpuUw"), "-b") ? OK : A("top は対話画面で終わらない（-b なら可）")));
+rule("ifconfig", (args) => {
+  const p = parseOpts(args, "");
+  return p.pos.length <= 1 ? OK : D("ifconfig の設定は network を変える");
+});
+rule("ip", (args) => {
+  const p = parseOpts(args, "nFfBt", ["-netns", "-family"]);
+  const t = texts(p.pos);
+  if (t.some((x) => /^(add|del|delete|change|replace|set|flush|append|prepend|annotate|save|restore|exec|flush|link|netns)$/.test(x) && x !== "link")) return D("ip の変更は network を変える");
+  if (t[0] === "link" && t[1] && /^(add|del|delete|set|change|property)$/.test(t[1])) return D("ip link の変更は network を変える");
+  if (t[0] === "monitor") return A("ip monitor は終わらない");
+  if (p.dyn) return A("ip の引数が静的に決まらない");
+  if (!/^(addr|address|a|route|r|link|l|neigh|n|rule|maddr|tunnel|netns|vrf|-?s?)$/.test(t[0] ?? "")) return A(`ip ${t[0]} は判定表に無い`);
+  if (t[1] && !/^(show|list|ls|get|help|lst|sh)$/.test(t[1])) return A(`ip ${t[0]} ${t[1]} は判定表に無い`);
+  return OK;
+});
+rule("crontab", (args) => {
+  const p = parseOpts(args, "u");
+  if (has(p, "-l") && !has(p, "-e", "-r", "-i") && p.pos.length === 0) return OK;
+  return D("crontab の編集・置き換えは予定を変える");
+});
+rule("nmcli resolvectl networkctl timedatectl hostnamectl loginctl", (args, { name }) => {
+  const t = texts(parseOpts(args, "pHMn").pos);
+  const sub = t[0] ?? "status";
+  if (/^(status|show|list|list-\w+|show-\w+|query|statistics|lldp|dns|domain|monitor)?$/.test(sub) && !/^(monitor)$/.test(sub)) return t.length <= 1 || name !== "nmcli" ? OK : A("nmcli は後ろの語で変わる");
+  if (/^(set-\w+|terminate-\w+|kill-\w+|lock-\w+|unlock-\w+|enable-\w+|disable-\w+|reload|renew|reconfigure|flush-caches|revert|up|down|delete|add|modify|connect)$/.test(sub)) return D(`${name} ${sub} は状態を変える`);
+  return A(`${name} ${sub} は判定表に無い`);
+});
+
+// ---------- 書く・実行する物を持つ「読む command」
+rule("tee", (args) => {
+  const p = parseOpts(args, "", ["--output-error"]);
+  if (p.dyn) return D("tee の書き込み先が決まらない");
+  return p.pos.every((w) => w.t === "/dev/null" || w.t === "/dev/stdout" || w.t === "/dev/stderr") ? OK : D("tee は file に書く");
+});
+rule("dd", (args) => {
+  const of = args.find((w) => w.t.startsWith("of="));
+  if (of && of.t !== "of=/dev/null") return D("dd of= は書き込む");
+  return anyDyn(args) ? A("dd の引数が静的に決まらない") : OK;
+});
+rule("kill", (args) => {
+  const p = parseOpts(args, "sn");
+  return has(p, "-l", "-L") && p.pos.length === 0 ? OK : D("kill は process を止める");
+});
+rule("less more most man pg pager info", (_a, { name }) => A(`${name} は pager で shell を起こせる（! や -P）ため中身が分からない`));
+rule("security", () => A("keychain の秘密を読む可能性"));
+rule("rg", (args) => {
+  const p = parseOpts(args, "ABCgtTjmMdeEfrsS", ["--pre", "--pre-glob", "--hostname-bin", "--sort", "--sortr"]);
+  if (has(p, "--pre", "--hostname-bin")) return A("rg --pre は command を実行する");
+  if (p.dyn) return A("rg の引数が静的に決まらない");
+  return OK;
+});
+
+rule("find", (args, ctx) => {
+  if (anyDyn(args)) return A("find の引数が静的に決まらない");
+  let v = OK;
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].t;
+    if (t === "-delete") return D("find -delete は消す");
+    if (/^-(fprint|fprint0|fprintf|fls)$/.test(t)) return D("find -fprint 系は file に書く");
+    if (/^-(exec|execdir|ok|okdir)$/.test(t)) {
+      let j = i + 1;
+      const inner: Word[] = [];
+      while (j < args.length && !(args[j].t === ";" || args[j].t === "+")) inner.push(args[j++]);
+      if (j >= args.length) return A("find -exec の終わりが見えない");
+      const r = inner.length ? evalWords(inner, ctx.st, false) : A("find -exec の command が空");
+      v = worse(v, r.d === "allow" ? OK : r);
+      i = j;
+    }
+  }
+  return v;
+});
+
+function sedScript(s: string): "ok" | "deny" | "ask" {
+  let i = 0;
+  const n = s.length;
+  const skip = (d: string): boolean => {
+    while (i < n) {
+      if (s[i] === "\\") {
+        i += 2;
+        continue;
+      }
+      if (s[i] === d) {
+        i++;
+        return true;
+      }
+      i++;
+    }
+    return false;
+  };
+  while (i < n) {
+    const c = s[i];
+    if (/[\s;{}!,$\d~+]/.test(c)) {
+      i++;
+      continue;
+    }
+    if (c === "/") {
+      i++;
+      if (!skip("/")) return "ask";
+      continue;
+    }
+    if (c === "\\") {
+      const d = s[i + 1];
+      if (!d) return "ask";
+      i += 2;
+      if (!skip(d)) return "ask";
+      continue;
+    }
+    if (c === "s" || c === "y") {
+      const d = s[i + 1];
+      if (!d || /[\s\\;]/.test(d)) return "ask";
+      i += 2;
+      if (!skip(d) || !skip(d)) return "ask";
+      while (i < n && /[gpiImMe0-9wW]/.test(s[i])) {
+        if (s[i] === "w" || s[i] === "W" || s[i] === "e") return "deny";
+        i++;
+      }
+      continue;
+    }
+    if ("pPdDqQnNgGhHxl=zF".includes(c)) {
+      i++;
+      continue;
+    }
+    if (c === "w" || c === "W" || c === "e") return "deny";
+    if ("aicrR".includes(c)) return c === "r" || c === "R" ? "ask" : (i = s.indexOf("\n", i) < 0 ? n : s.indexOf("\n", i), "ok");
+    if ("btT:".includes(c)) {
+      while (i < n && s[i] !== ";" && s[i] !== "\n") i++;
+      continue;
+    }
+    return "ask";
+  }
+  return "ok";
+}
+rule("sed gsed", (args) => {
+  const p = parseOpts(args, "efl", ["--expression", "--file", "--line-length"]);
+  if (p.opts.some((o) => o.f === "-i" || o.f.startsWith("--in-place"))) return D("sed -i は file を書き換える");
+  if (has(p, "-f", "--file")) return A("sed -f は script file の中身が分からない");
+  if (p.dyn) return A("sed の引数が静的に決まらない");
+  const scripts = p.opts.filter((o) => o.f === "-e" || o.f === "--expression").map((o) => o.v ?? "");
+  if (scripts.length === 0 && p.pos[0]) scripts.push(p.pos[0].t);
+  let v = OK;
+  for (const sc of scripts) {
+    const r = sedScript(sc);
+    if (r === "deny") return D("sed の w / e / s///w は file に書く・実行する");
+    if (r === "ask") v = worse(v, A("sed の script を静的に確かめられない"));
+  }
+  return v;
+});
+rule("awk gawk mawk nawk", (args) => {
+  const p = parseOpts(args, "Fvfi", ["--file", "--include"]);
+  if (has(p, "-f", "--file", "-i", "--include")) return A("awk -f / -i は中身が分からない");
+  if (p.dyn) return A("awk の引数が静的に決まらない");
+  const prog = p.pos[0]?.t ?? "";
+  if (/system\s*\(|\|\s*getline|getline\s*<|\|&|print[^;}]*[>|]|printf[^;}]*[>|]|close\s*\(|fflush/.test(prog)) return D("awk の system / print > / getline は実行・書き込みをする");
+  return OK;
+});
+
+rule("tar bsdtar gtar", (args) => {
+  const t = texts(args);
+  let modes = "";
+  const first = t[0] ?? "";
+  if (first && !first.startsWith("-")) modes += first;
+  for (const x of t) {
+    if (/^-[a-zA-Z]+$/.test(x)) modes += x.slice(1);
+    if (/^--(create|extract|get|append|update|delete|catenate|concatenate)$/.test(x)) modes += "x";
+    if (x === "--list") modes += "t";
+    if (/^--(to-command|checkpoint-action|use-compress-program|rsh-command|info-script|new-volume-script)/.test(x)) return A("tar が command を実行する option");
+  }
+  if (/[xcruA]/.test(modes)) return D("tar の作成・展開は file を作る");
+  if (modes.includes("t")) return anyDyn(args) ? A("tar の引数が静的に決まらない") : OK;
+  return A("tar の動作を決められない");
+});
+rule("unzip", (args) => {
+  const p = parseOpts(args, "dxoP");
+  if (has(p, "-l", "-p", "-t", "-v", "-Z") && !has(p, "-d", "-o")) return OK;
+  return D("unzip の展開は file を作る");
+});
+rule("gzip gunzip bzip2 xz zstd", (args) => {
+  const p = parseOpts(args, "S");
+  if (has(p, "-l", "-t", "--list", "--test") || (has(p, "-c", "--stdout", "-dc") && true)) return has(p, "-c", "--stdout") || has(p, "-l", "-t", "--list", "--test") ? OK : D("圧縮・展開は file を変える");
+  return D("圧縮・展開は file を変える");
+});
+
+// ---------- 実行の wrapper
+const dynTail = [DYNW];
+rule("eval", (args, { st }) => {
+  if (args.length === 0) return OK;
+  if (anyDyn(args)) return A("eval の中身が静的に決まらない");
+  return inner(texts(args).join(" "), st);
+});
+function inner(code: string, st: St): V {
+  if (st.depth + 1 > MAX_DEPTH) return A("入れ子が深すぎて解析できません");
+  return analyze(code, { ...st, depth: st.depth + 1 }).v;
+}
+rule("source .", () => A("source は file の中身が分からない"));
+rule("sh bash zsh dash ksh ash", (args, { st, afterPipe, name }) => {
+  let i = 0;
+  let c = false;
+  while (i < args.length && args[i].t.startsWith("-") && args[i].t !== "--") {
+    const t = args[i].t;
+    if (/^-[a-zA-Z]+$/.test(t) && t.includes("c")) c = true;
+    if (t === "-o" || t === "-O" || t === "--rcfile" || t === "--init-file") i++;
+    if (t === "--rcfile" || t === "--init-file") return A(`${name} の起動 file の中身が分からない`);
+    if (/^--(version|help)$/.test(t) || t === "-version") return OK;
+    i++;
+    if (c) break;
+  }
+  if (args[i]?.t === "--") i++;
+  if (c) {
+    const sc = args[i];
+    if (!sc) return A(`${name} -c の中身が無い`);
+    if (sc.dyn) return A(`${name} -c の中身が静的に決まらない`);
+    return inner(sc.t, st);
+  }
+  if (i >= args.length) return afterPipe ? D("pipe で渡された内容を shell が実行する") : A("shell が stdin の内容を実行する");
+  return A(`${name} <script> は script の中身が分からない`);
+});
+rule("su", () => D("su は権限を変える"));
+rule("command builtin", (args, ctx) => {
+  const p = parseOpts(args, "", [], true);
+  if (has(p, "-v", "-V")) return OK;
+  return p.pos.length ? evalWords(p.pos, ctx.st, ctx.afterPipe) : OK;
+});
+rule("exec", (args, ctx) => {
+  const p = parseOpts(args, "a", [], true);
+  return p.pos.length ? evalWords(p.pos, ctx.st, ctx.afterPipe) : OK;
+});
+rule("nohup setsid stdbuf ionice chrt taskset", (args, ctx) => {
+  const p = parseOpts(args, "oeicnp", [], true);
+  if (ctx.name !== "nohup" && ctx.name !== "setsid" && p.pos.length === 0) return OK;
+  return p.pos.length ? evalWords(p.pos, ctx.st, ctx.afterPipe) : OK;
+});
+rule("nice", (args, ctx) => {
+  const p = parseOpts(args, "n", ["--adjustment"], true);
+  return p.pos.length ? evalWords(p.pos, ctx.st, ctx.afterPipe) : OK;
+});
+rule("time", (args, ctx) => {
+  const p = parseOpts(args, "fo", ["--format", "--output"], true);
+  if (has(p, "-o", "--output")) return D("time -o は file に書く");
+  return p.pos.length ? evalWords(p.pos, ctx.st, ctx.afterPipe) : OK;
+});
+rule("timeout", (args, ctx) => {
+  const p = parseOpts(args, "sk", ["--signal", "--kill-after"], true);
+  const rest = p.pos.slice(1);
+  return rest.length ? evalWords(rest, ctx.st, ctx.afterPipe) : A("timeout の command が見えない");
+});
+rule("watch", (args, ctx) => {
+  const p = parseOpts(args, "ndw", ["--interval", "--differences"], true);
+  if (p.pos.length === 0) return A("watch の command が見えない");
+  if (anyDyn(p.pos)) return A("watch の command が静的に決まらない");
+  return inner(texts(p.pos).join(" "), ctx.st);
+});
+rule("env", (args, ctx) => {
+  let i = 0;
+  let v = OK;
+  while (i < args.length) {
+    const t = args[i].t;
+    if (args[i].dyn) return A("env の引数が静的に決まらない");
+    if (t === "--") {
+      i++;
+      break;
+    }
+    if (t === "-S" || t.startsWith("--split-string") || t === "-C" || t === "--chdir") return A("env -S / -C は中身が分からない");
+    if (t === "-u" || t === "--unset") {
+      i += 2;
+      continue;
+    }
+    if (t.startsWith("-") && t !== "-") {
+      i++;
+      continue;
+    }
+    const am = /^([A-Za-z_]\w*)=/.exec(t);
+    if (am) {
+      if (DANGER_ENV.test(am[1])) return D(`環境変数 ${am[1]} の設定は command の実行を変える`);
+      if (!BENIGN_ENV.has(am[1])) v = worse(v, A(`環境変数 ${am[1]} の前置きは影響が分からない`));
+      i++;
+      continue;
+    }
+    break;
+  }
+  const rest = args.slice(i);
+  return rest.length ? worse(v, evalWords(rest, ctx.st, ctx.afterPipe)) : v;
+});
+rule("xargs", (args, ctx) => {
+  const p = parseOpts(args, "nPILEsadJ", ["--max-args", "--max-procs", "--delimiter", "--arg-file", "--replace", "--max-lines", "--eof"], true);
+  const repl = p.opts.some((o) => o.f === "-I" || o.f === "-J" || o.f === "-i" || o.f.startsWith("--replace"));
+  if (p.pos.length === 0) return OK;
+  const r = evalWords([...p.pos, ...dynTail], ctx.st, false);
+  if (repl && r.d === "allow") return A("xargs -I は置換した先の中身が分からない");
+  return r;
+});
+rule("sudo-placeholder", () => D("sudo は権限を変える"));
+
+// ---------- ssh など
+const SSH_BAD_OPT = /^(ProxyCommand|ProxyJump|LocalCommand|PermitLocalCommand|Include|KnownHostsCommand|LocalForward|RemoteForward|DynamicForward|ControlPath|ControlMaster|ControlPersist|Tunnel|SendEnv|SetEnv|ForwardAgent|ForwardX11|Match|IdentityAgent|PKCS11Provider|SecurityKeyProvider|Tag)$/i;
+rule("ssh", (args, ctx) => {
+  const valOpts = "bcDEeFIiJLlmOopQRSWw";
+  let host: Word | null = null;
+  const rest: Word[] = [];
+  let v = OK;
+  let i = 0;
+  while (i < args.length) {
+    const w = args[i];
+    const t = w.t;
+    if (w.dyn) {
+      if (!host) return A("ssh の host が静的に決まらない");
+      rest.push(...args.slice(i));
+      break;
+    }
+    if (t === "--") {
+      i++;
+      if (!host && args[i]) host = args[i++];
+      rest.push(...args.slice(i));
+      break;
+    }
+    if (t.startsWith("-") && t.length > 1) {
+      for (let k = 1; k < t.length; k++) {
+        const ch = t[k];
+        if (valOpts.includes(ch)) {
+          const val = t.slice(k + 1) || args[++i]?.t;
+          if (val === undefined || args[i]?.dyn) return A("ssh の option の値が静的に決まらない");
+          if ("LRDFJWwSOEIm".includes(ch) && ch !== "I" && ch !== "m") {
+            if (ch === "E") return D("ssh -E は log file に書く");
+            return A(`ssh -${ch} は道を開く・設定や実行を変える`);
+          }
+          if (ch === "o") {
+            const name = val.split(/[= ]/)[0];
+            if (SSH_BAD_OPT.test(name)) return A(`ssh -o ${name} は実行・転送を変える`);
+          }
+          if (ch === "m") return A("ssh -m は MAC の指定");
+          break;
+        }
+        if ("NfMG".includes(ch)) return A(`ssh -${ch} は command 無しの接続や背景化`);
+      }
+      i++;
+      continue;
+    }
+    if (!host) {
+      host = w;
+      i++;
+      continue;
+    }
+    rest.push(...args.slice(i));
+    break;
+  }
+  if (!host) return A("ssh の host が見えない");
+  if (rest.length === 0) return A("command 無しの対話 ssh は判定できない");
+  if (anyDyn(rest) || rest.some((w) => w.glob)) return A("ssh の先の command が静的に決まらない");
+  const code = texts(rest).join(" ");
+  if (ctx.st.depth + 1 > MAX_DEPTH) return A("入れ子が深すぎて解析できません");
+  const r = analyze(code, { ...ctx.st, depth: ctx.st.depth + 1, remote: true });
+  v = worse(v, r.v);
+  if (r.v.d === "allow" && r.complex) v = worse(v, A("ssh の先に複雑な構文（置換・subshell・heredoc など）がある"));
+  return v;
+});
+rule("rsync", (args) => {
+  const p = parseOpts(args, "e", ["--rsh", "--rsync-path", "--exclude", "--include"]);
+  if (has(p, "-e", "--rsh", "--rsync-path")) return A("rsync の -e / --rsh は command を実行する");
+  const dry = has(p, "-n", "--dry-run");
+  return dry ? OK : D("rsync は file を作る・変える（--dry-run なら可）");
+});
+
+// ---------- curl / wget
+rule("curl", (args) => {
+  const p = parseOpts(args, "AbcCdDeEFHKmoPQrtTuUwxXyYz", [
+    "--output", "--request", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--form", "--form-string", "--upload-file", "--config", "--header", "--user", "--cookie", "--cookie-jar", "--dump-header", "--trace", "--trace-ascii", "--stderr", "--output-dir", "--proxy", "--user-agent", "--referer", "--max-time", "--connect-timeout", "--write-out", "--url", "--json", "--etag-save", "--etag-compare", "--libcurl", "--hsts", "--alt-svc", "--retry", "--resolve", "--cacert", "--cert", "--key",
+  ]);
+  if (p.dyn) return A("curl の引数が静的に決まらない");
+  let v = OK;
+  for (const o of p.opts) {
+    const f = o.f;
+    if (f === "-o" || f === "--output") {
+      if (o.v !== "/dev/null" && o.v !== "-") return D("curl -o は file に書く");
+    } else if (f === "-O" || f === "--remote-name" || f === "-J" || f === "--remote-header-name" || f === "--remote-name-all") return D("curl -O は file に書く");
+    else if (f === "-T" || f === "--upload-file") return D("curl -T は送信する");
+    else if (/^(-d|-F|--json|--form|--form-string)$/.test(f) || f.startsWith("--data")) return D("curl の -d / -F は送信する");
+    else if (f === "-X" || f === "--request") {
+      if (!/^(GET|HEAD)$/i.test(o.v ?? "")) return D(`curl -X ${o.v ?? ""} は GET / HEAD 以外`);
+    } else if (f === "-K" || f === "--config") v = worse(v, A("curl -K は設定 file の中身が分からない"));
+    else if (/^(-D|--dump-header|-c|--cookie-jar|--trace|--trace-ascii|--stderr|--output-dir|--etag-save|--libcurl|--hsts|--alt-svc|--create-dirs|--remote-time)$/.test(f)) {
+      if (o.v !== "-" && o.v !== "/dev/null") return D(`curl ${f} は file に書く`);
+    } else if (f === "--next" || f === "-:") v = worse(v, A("curl --next は複数の要求"));
+    else if (f === "-b" && o.v && o.v.includes("=") === false && isSecretPath(o.v)) v = worse(v, A("秘密の file を読む"));
+  }
+  if (p.pos.length === 0 && !p.opts.some((o) => o.f === "--url")) return A("curl の URL が見えない");
+  return v;
+});
+rule("wget", (args) => {
+  const p = parseOpts(args, "OoaPeiUTtwQlIAX", ["--output-document", "--output-file", "--append-output", "--directory-prefix", "--execute", "--input-file", "--post-data", "--post-file", "--body-data", "--body-file", "--method", "--save-cookies", "--user-agent", "--header", "--timeout"]);
+  if (p.dyn) return A("wget の引数が静的に決まらない");
+  let stdout = false;
+  const spider = has(p, "--spider");
+  for (const o of p.opts) {
+    if (o.f === "-O" || o.f === "--output-document") {
+      if (o.v === "-" || o.v === "/dev/null") stdout = true;
+      else return D("wget -O は file に書く");
+    } else if (/^(-o|-a|-P|--output-file|--append-output|--directory-prefix|--save-cookies|--post-data|--post-file|--body-data|--body-file)$/.test(o.f)) return D(`wget ${o.f} は file に書く・送る`);
+    else if (o.f === "--method" && !/^(GET|HEAD)$/i.test(o.v ?? "")) return D("wget --method は GET / HEAD 以外");
+    else if (o.f === "-e" || o.f === "--execute" || o.f === "-i" || o.f === "--input-file") return A("wget -e / -i は中身が分からない");
+  }
+  if (stdout || spider) return OK;
+  return D("wget は file を作る（-O - か --spider なら可）");
+});
+
+// ---------- git
+const GIT_READ = new Set(
+  "status log show diff blame annotate ls-files ls-tree ls-remote rev-parse rev-list describe shortlog whatchanged cat-file grep show-ref show-branch for-each-ref name-rev merge-base diff-tree diff-index diff-files count-objects verify-commit verify-tag check-ignore check-attr var range-diff cherry fsck version check-mailmap get-tar-commit-id mailmap".split(" "),
+);
+const GIT_DENY = new Set(
+  "commit push pull fetch checkout switch restore reset merge rebase add rm mv clean cherry-pick revert apply am init clone gc prune repack pack-refs update-index update-ref write-tree commit-tree mktag mktree replace filter-branch bisect send-email svn format-patch archive difftool mergetool submodule-update".split(" "),
+);
+rule("git", (args) => {
+  let i = 0;
+  while (i < args.length) {
+    const w = args[i];
+    const t = w.t;
+    if (w.dyn) return A("git の引数が静的に決まらない");
+    if (t === "-C" || t === "--git-dir" || t === "--work-tree" || t === "--namespace" || t === "--super-prefix") {
+      i += 2;
+      continue;
+    }
+    if (t === "-c" || (t.startsWith("-c") && !t.startsWith("--")) || t.startsWith("--config-env") || t === "--exec-path" || t.startsWith("--exec-path=")) return A("git -c / --exec-path は設定や実行を変える");
+    if (t.startsWith("-")) {
+      i++;
+      continue;
+    }
+    break;
+  }
+  const sub = args[i]?.t;
+  if (!sub) return OK;
+  const rest = args.slice(i + 1);
+  if (anyDyn(rest)) return A("git の引数が静的に決まらない");
+  const p = parseOpts(rest, "");
+  const t = texts(rest);
+  if (GIT_DENY.has(sub)) return D(`git ${sub} は repo や file を変える`);
+  if (GIT_READ.has(sub)) {
+    for (const o of p.opts) {
+      if (o.f === "--output") return D("git --output は file に書く");
+      if (/^--(ext-diff|textconv|open-files-in-pager|upload-pack|exec|receive-pack)$/.test(o.f) || (sub === "grep" && o.f.startsWith("-O"))) return A(`git ${o.f} は外部 command を実行する`);
+    }
+    return OK;
+  }
+  switch (sub) {
+    case "branch": {
+      if (p.opts.some((o) => /^(-d|-D|-m|-M|-c|-C|-u|-f|-t|--delete|--move|--copy|--set-upstream-to|--unset-upstream|--edit-description|--force|--track|--no-track)$/.test(o.f))) return D("git branch の変更は branch を変える");
+      if (p.pos.length > 0 && !p.opts.some((o) => /^(-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at)$/.test(o.f))) return D("git branch <name> は branch を作る");
+      return OK;
+    }
+    case "remote": {
+      const s = p.pos[0]?.t;
+      if (!s || s === "show" || s === "get-url") return OK;
+      return D(`git remote ${s} は設定を変える`);
+    }
+    case "stash":
+      return p.pos[0]?.t === "list" || p.pos[0]?.t === "show" ? OK : D("git stash は作業を退避・復元する");
+    case "tag": {
+      if (p.opts.some((o) => /^(-d|-a|-s|-u|-f|-m|-F|--delete|--annotate|--sign|--force)$/.test(o.f))) return D("git tag の変更は tag を変える");
+      if (p.pos.length > 0 && !p.opts.some((o) => /^(-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at|-v|--verify)$/.test(o.f))) return D("git tag <name> は tag を作る");
+      return OK;
+    }
+    case "config": {
+      if (p.opts.some((o) => /^(--unset|--unset-all|--add|--replace-all|--edit|-e|--rename-section|--remove-section|--set|--fixed-value)$/.test(o.f))) return D("git config の書き込みは設定を変える");
+      if (p.opts.some((o) => /^(--get|--get-all|--get-regexp|--get-urlmatch|-l|--list|--show-origin|--name-only|--get-color|--get-colorbool)$/.test(o.f))) return OK;
+      if (p.pos.length === 1) return OK;
+      if (p.pos.length >= 2) return D("git config <key> <value> は設定を書く");
+      return A("git config の動作を決められない");
+    }
+    case "worktree":
+      return p.pos[0]?.t === "list" ? OK : D("git worktree の変更は worktree を変える");
+    case "submodule":
+      return !p.pos[0] || p.pos[0].t === "status" || p.pos[0].t === "summary" ? OK : p.pos[0].t === "foreach" ? A("git submodule foreach は command を実行する") : D("git submodule の変更は repo を変える");
+    case "notes":
+      return !p.pos[0] || p.pos[0].t === "list" || p.pos[0].t === "show" ? OK : D("git notes の変更は repo を変える");
+    case "reflog":
+      return OK;
+    case "sparse-checkout":
+      return p.pos[0]?.t === "list" ? OK : D("git sparse-checkout の変更は作業木を変える");
+    case "lfs":
+      return /^(ls-files|status|env|version|locks)$/.test(p.pos[0]?.t ?? "") ? OK : D("git lfs の変更は file を変える");
+    case "bundle":
+      return /^(verify|list-heads)$/.test(p.pos[0]?.t ?? "") ? OK : D("git bundle create は file を作る");
+    case "help":
+      return A("git help は pager / man を起こす");
+    default:
+      void t;
+      return A(`git ${sub} は判定表に無い（alias の可能性）`);
+  }
+});
+
+// ---------- 副 command の表（docker / kubectl / gh / helm / systemctl 等）
+const DENY_VERBS =
+  /^(rm|remove|rmi|prune|create|stop|kill|start|restart|up|down|exec|run|build|pull|push|tag|load|save|import|export|update|connect|disconnect|rename|pause|unpause|cp|commit|init|join|leave|deploy|install|uninstall|enable|disable|set|use|add|apply|delete|edit|patch|scale|login|logout|attach|rollback|upgrade|cordon|uncordon|drain|taint|label|annotate|replace|restore|reset|sync|merge|close|reopen|comment|review|ready|lock|unlock|transfer|fork|clone|checkout|upload|download|rerun|cancel|publish|promote|archive|unarchive|rotate|renew|revoke|trigger|dispatch|reconcile|expose|autoscale|debug|use-context|set-\w+|unset|delete-\w+|reload|reboot|poweroff|halt|mask|unmask|daemon-reload|isolate|link|clean|purge|prune|fix|pin|unpin|edit-\w+|new|kill-\w+|respawn-\w+|send-keys|source-file|run-shell|if-shell)$/;
+interface SubCfg {
+  val: Set<string>;
+  mgmt: Set<string>;
+  read: Set<string>;
+  follow: Set<string>;
+}
+const S = (x: string): Set<string> => new Set(x.split(",").filter(Boolean));
+function subRule(cfg: SubCfg, name: string): Rule {
+  return (args) => {
+    if (anyDyn(args)) return A(`${name} の引数が静的に決まらない`);
+    const pos: string[] = [];
+    let follow = false;
+    for (let i = 0; i < args.length; i++) {
+      const t = args[i].t;
+      if (t === "--") {
+        pos.push(...texts(args.slice(i + 1)));
+        break;
+      }
+      if (t.startsWith("-")) {
+        if (/^(-f|--follow|-w|--watch|-F)$/.test(t)) follow = true;
+        if (cfg.val.has(t)) i++;
+        continue;
+      }
+      pos.push(t);
+    }
+    const [n1, n2] = pos;
+    if (!n1) return OK;
+    const key = cfg.mgmt.has(n1) ? `${n1} ${n2 ?? ""}`.trim() : n1;
+    if (cfg.read.has(key)) {
+      if (follow && cfg.follow.has(key)) return A(`${name} ${key} の follow は終わらない`);
+      return OK;
+    }
+    if (DENY_VERBS.test(n1) || (cfg.mgmt.has(n1) && n2 && DENY_VERBS.test(n2))) return D(`${name} ${key} は状態を変える`);
+    return A(`${name} ${key} は判定表に無い`);
+  };
+}
+RULES["docker"] = subRule(
+  {
+    val: S("-H,--host,-c,--context,--config,-l,--log-level,--tlscacert,--tlscert,--tlskey,--format,-f,--filter,-n,--tail,--since,--until"),
+    mgmt: S("image,container,network,volume,system,context,compose,builder,buildx,node,service,stack,swarm,plugin,secret,config,manifest,trust,checkpoint"),
+    read: S("ps,images,logs,inspect,info,version,top,port,diff,history,search,image ls,image inspect,image history,container ls,container ps,container inspect,container logs,container top,container diff,container port,network ls,network inspect,volume ls,volume inspect,system df,system info,context ls,context inspect,context show,compose ps,compose logs,compose config,compose ls,compose top,compose images,compose version,compose port,buildx ls,node ls,node inspect,service ls,service ps,service logs,service inspect,stack ls,stack ps,plugin ls,manifest inspect"),
+    follow: S("logs,container logs,compose logs,service logs"),
+  },
+  "docker",
+);
+RULES["docker-compose"] = subRule(
+  { val: S("-f,--file,-p,--project-name"), mgmt: S(""), read: S("ps,logs,config,ls,top,images,version,port"), follow: S("logs") },
+  "docker-compose",
+);
+const rd = RULES["docker"];
+RULES["docker"] = (args, c) => {
+  const t = texts(args);
+  if (t.includes("stats") && !t.includes("--no-stream")) return A("docker stats は --no-stream が無いと終わらない");
+  if (t[0] === "stats") return OK;
+  return rd(args, c);
+};
+RULES["kubectl"] = subRule(
+  {
+    val: S("-n,--namespace,--context,--kubeconfig,-s,--server,--cluster,--user,-o,--output,-l,--selector,-c,--container,--token,--as,--tail,--since"),
+    mgmt: S("config,rollout,auth,top,certificate,cluster-info"),
+    read: S("get,describe,logs,version,cluster-info,api-resources,api-versions,explain,events,top,top pod,top node,config view,config get-contexts,config current-context,config get-clusters,config get-users,rollout status,rollout history,auth can-i,diff,wait"),
+    follow: S("logs,get"),
+  },
+  "kubectl",
+);
+RULES["helm"] = subRule(
+  {
+    val: S("-n,--namespace,--kube-context,--kubeconfig,-f,--values,-o,--output"),
+    mgmt: S("repo,plugin,registry,dependency,show,get"),
+    read: S("list,ls,status,history,search,version,template,lint,env,repo list,show all,show chart,show values,show readme,show crds,get all,get values,get manifest,get notes,get hooks,get metadata,plugin list,dependency list"),
+    follow: S(""),
+  },
+  "helm",
+);
+RULES["gh"] = (args, ctx) => {
+  const p = parseOpts(args, "XHfFqtR", ["--method", "--header", "--raw-field", "--field", "--input", "--jq", "--template", "--cache", "--hostname", "--repo"]);
+  if (p.pos[0]?.t === "api") {
+    if (anyDyn(args)) return A("gh api の引数が静的に決まらない");
+    for (const o of p.opts) {
+      if ((o.f === "-X" || o.f === "--method") && !/^(GET|HEAD)$/i.test(o.v ?? "")) return D("gh api -X は GET / HEAD 以外");
+      if (/^(-f|-F|--field|--raw-field|--input)$/.test(o.f)) return D("gh api の -f / -F / --input は送信する");
+    }
+    if (p.pos[1]?.t === "graphql") return D("gh api graphql は POST");
+    return OK;
+  }
+  return subRule(
+    {
+      val: S("-R,--repo,-B,--base,-H,--head,-L,--limit,-s,--state,-a,--assignee,-l,--label,-q,--jq,--json,-t,--template,-b,--branch,-w,--workflow,-u,--user,-e,--event"),
+      mgmt: S("pr,issue,run,repo,release,workflow,auth,gist,secret,variable,label,cache,ruleset,extension,config,alias,codespace,project,search,ssh-key,gpg-key"),
+      read: S("pr view,pr list,pr status,pr diff,pr checks,issue view,issue list,issue status,run view,run list,repo view,repo list,release view,release list,workflow view,workflow list,auth status,gist view,gist list,label list,secret list,variable list,variable get,cache list,config get,config list,extension list,search repos,search issues,search prs,search code,search commits,status,version,ruleset list,ruleset view,project list,project view,ssh-key list,gpg-key list,codespace list"),
+      follow: S(""),
+    },
+    "gh",
+  )(args, ctx);
+};
+RULES["systemctl"] = (args) => {
+  const p = parseOpts(args, "nHMpts", ["--host", "--machine", "--property", "--type", "--state", "--lines"]);
+  const sub = p.pos[0]?.t;
+  if (!sub) return OK;
+  if (/^(status|is-active|is-enabled|is-failed|show|list-units|list-unit-files|list-sockets|list-timers|list-dependencies|list-jobs|list-machines|cat|get-default|help|show-environment)$/.test(sub)) return OK;
+  if (/^(restart|stop|start|enable|disable|daemon-reload|daemon-reexec|reload|try-restart|reload-or-restart|mask|unmask|edit|set-property|kill|reset-failed|reboot|poweroff|halt|suspend|hibernate|isolate|set-default|link|revert|preset|import-environment|set-environment|unset-environment|rescue|emergency|default|switch-root|exit)$/.test(sub)) return D(`systemctl ${sub} は service の状態を変える`);
+  return A(`systemctl ${sub} は判定表に無い`);
+};
+rule("systemd-run", () => D("systemd-run は process を起こす"));
+rule("systemd-analyze", (args) => (/^(blame|time|critical-chain|security|dump|cat-config|calendar|timespan|verify)?$/.test(args.find((w) => !w.t.startsWith("-"))?.t ?? "") ? OK : A("systemd-analyze の動作が分からない")));
+rule("journalctl", (args) => {
+  const p = parseOpts(args, "unpgSUtkMDFNoqmbBPcCe", ["--unit", "--lines", "--priority", "--since", "--until", "--directory", "--file", "--output", "--cursor", "--cursor-file", "--grep", "--machine", "--boot", "--namespace"]);
+  if (p.opts.some((o) => /^--(vacuum-size|vacuum-time|vacuum-files|rotate|flush|sync|relinquish-var|smart-relinquish-var|setup-keys|update-catalog|cursor-file|rotate)$/.test(o.f))) return D("journalctl のこの option は journal を変える");
+  if (has(p, "-f", "--follow")) return A("journalctl -f は終わらない");
+  return OK;
+});
+rule("launchctl", (args) => {
+  const s = args.find((w) => !w.t.startsWith("-"))?.t;
+  if (!s) return OK;
+  if (/^(list|print|print-cache|print-disabled|blame|hostinfo|procinfo|version|error|getenv|managerpid|manageruid|managername|dumpstate)$/.test(s)) return OK;
+  if (/^(load|unload|bootstrap|bootout|enable|disable|kickstart|kill|start|stop|remove|submit|setenv|unsetenv|config|reboot|attach|debug|asuser|bsexec|limit|stdout|stderr)$/.test(s)) return D(`launchctl ${s} は service を変える`);
+  return A(`launchctl ${s} は判定表に無い`);
+});
+rule("tmux", (args) => {
+  const p = parseOpts(args, "LSfcT", [], true);
+  if (has(p, "-f")) return A("tmux -f は設定 file の中身が分からない");
+  const s = p.pos[0]?.t;
+  if (!s) return A("tmux を引数無しで起こすと session を作る");
+  if (/^(ls|list-sessions|list-windows|list-panes|list-clients|list-buffers|list-commands|list-keys|show-options|show|show-window-options|showw|show-environment|showenv|show-messages|has-session|has|info|display-message|display|capture-pane|capturep|show-buffer|showb)$/.test(s)) {
+    if (/^(display-message|display|capture-pane|capturep)$/.test(s)) {
+      const q = parseOpts(args.slice(args.findIndex((w) => w.t === s) + 1), "tFcdlTCs");
+      return has(q, "-p") ? OK : A(`tmux ${s} は -p が無いと状態や buffer を変える`);
+    }
+    return OK;
+  }
+  if (s === "-V") return OK;
+  if (/^(kill-\w+|new|new-\w+|send-keys|send|send-prefix|attach|attach-session|a|set-option|set|set-window-option|setw|set-environment|setenv|source-file|source|run-shell|run|if-shell|if|split-window|splitw|select-\w+|rename-\w+|respawn-\w+|detach|detach-client|bind|bind-key|unbind|unbind-key|load-buffer|loadb|save-buffer|saveb|set-buffer|setb|delete-buffer|deleteb|paste-buffer|pasteb|pipe-pane|pipep|move-\w+|swap-\w+|link-window|unlink-window|resize-\w+|copy-mode|clock-mode|confirm-before|command-prompt|wait-for|lock-\w+|break-pane|join-pane|choose-\w+|clear-history|clearhist|refresh-client|server-access|start-server|start|kill-server)$/.test(s)) return D(`tmux ${s} は session の状態を変える`);
+  return A(`tmux ${s} は判定表に無い`);
+});
+rule("redis-cli", (args) => {
+  const p = parseOpts(args, "hpanusdt", ["--user", "--pass", "--scan", "--bigkeys"], true);
+  if (has(p, "--scan", "--bigkeys", "--rdb", "--pipe")) return A("redis-cli の特殊 mode は判定できない");
+  const c = (p.pos[0]?.t ?? "").toLowerCase();
+  const c2 = (p.pos[1]?.t ?? "").toLowerCase();
+  if (!c) return A("redis-cli の対話 mode は判定できない");
+  if (/^(get|mget|keys|scan|sscan|hscan|zscan|hget|hgetall|hmget|hkeys|hvals|hlen|hexists|llen|lrange|lindex|smembers|sismember|scard|zrange|zrangebyscore|zcard|zscore|zrank|ttl|pttl|type|exists|strlen|dbsize|info|ping|time|echo|lastsave|role|xrange|xlen|xinfo|randomkey|getrange|bitcount|pfcount|zcount|zrevrange|sinter|sunion|sdiff|memory|object|slowlog|client|config|command)$/.test(c)) {
+    if (c === "config" && c2 !== "get") return D("redis-cli config の書き込みは設定を変える");
+    if (c === "client" && !/^(list|getname|info|id)$/.test(c2)) return D("redis-cli client の変更は接続を変える");
+    if (c === "memory" && !/^(usage|stats|doctor)$/.test(c2)) return A("redis-cli memory の動作が分からない");
+    if (c === "slowlog" && c2 === "reset") return D("redis-cli slowlog reset は記録を消す");
+    if (c === "object" && !/^(encoding|freq|idletime|refcount)$/.test(c2)) return A("redis-cli object の動作が分からない");
+    return OK;
+  }
+  if (/^(set|del|unlink|flushall|flushdb|shutdown|debug|slaveof|replicaof|eval|evalsha|script|function|save|bgsave|bgrewriteaof|publish|incr|decr|incrby|lpush|rpush|lpop|rpop|sadd|srem|zadd|zrem|hset|hdel|expire|persist|rename|move|setex|setnx|append|mset|migrate|restore|module|acl|cluster|failover|monitor|subscribe)$/.test(c)) return D(`redis-cli ${c} は DB を変える・実行する`);
+  return A(`redis-cli ${c} は判定表に無い`);
+});
+
+// ---------- DB
+const SQL_WRITE =
+  /\b(insert|update|delete|drop|create|alter|truncate|replace|attach|detach|vacuum|reindex|grant|revoke|copy|call|exec|execute|merge|lock|analyze|comment|set|reset|begin|commit|rollback|savepoint|load_extension|writefile|readfile|pg_read_file|lo_import|lo_export|outfile|dumpfile|do|prepare|refresh|cluster|listen|notify)\b|\\(!|o|copy|i|ir|w|g|gexec|e|lo_\w+|set|\|)|(^|\s|;)\.(write|read|shell|system|import|output|once|save|backup|restore|load|open|excel|clone|cd|log|recover)\b/i;
+const SQL_READ = /^\s*(select|explain|with|show|describe|desc|table|values|pragma\s+(table_info|table_list|index_list|foreign_key_list|database_list)|\\(d|l|dt|conninfo|z|du|dn)\b|\.(tables|schema|databases|indexes|headers|mode|dump|fullschema|help|dbinfo))/i;
+function sqlJudge(sql: string, name: string): V {
+  if (SQL_WRITE.test(sql)) return D(`${name} の SQL は DB を書き換える・外へ出す可能性`);
+  if (SQL_READ.test(sql)) return OK;
+  return A(`${name} の SQL が読むだけと確かめられない`);
+}
+rule("sqlite3", (args) => {
+  const p = parseOpts(args, "", ["-cmd", "-init", "-separator", "-newline", "-nullvalue", "-vfs", "-A"]);
+  if (p.dyn) return A("sqlite3 の引数が静的に決まらない");
+  if (has(p, "-init")) return A("sqlite3 -init は中身が分からない");
+  const sqls = [...p.opts.filter((o) => o.f === "-cmd").map((o) => o.v ?? ""), ...p.pos.slice(1).map((w) => w.t)];
+  if (sqls.length === 0) return A("sqlite3 の対話 mode は判定できない");
+  return sqls.map((q) => sqlJudge(q, "sqlite3")).reduce(worse, OK);
+});
+rule("psql mysql mariadb", (args, { name }) => {
+  const p = parseOpts(args, "hpUdcfeP", ["--command", "--file", "--execute", "--host", "--user", "--dbname"]);
+  if (p.dyn) return A(`${name} の引数が静的に決まらない`);
+  if (has(p, "-f", "--file")) return A(`${name} -f は file の中身が分からない`);
+  const q = p.opts.filter((o) => ["-c", "--command", "-e", "--execute"].includes(o.f)).map((o) => o.v ?? "");
+  if (q.length === 0) return A(`${name} の対話 mode は判定できない`);
+  return q.map((s) => sqlJudge(s, name)).reduce(worse, OK);
+});
+rule("mysqladmin", (args) => {
+  const t = texts(parseOpts(args, "hpuPS").pos);
+  return t.length && t.every((x) => /^(status|ping|processlist|variables|version|extended-status)$/.test(x)) ? OK : A("mysqladmin の動作が分からない");
+});
+
+// ---------- 言語 runtime
+const CODE_BAD: Record<string, RegExp> = {
+  python: /\bos\.(system|popen|remove|unlink|rmdir|rename|mkdir|makedirs|exec\w*|spawn\w*|kill)|subprocess|shutil|\bopen\s*\([^)]*['"][wax+]|\.write(_text|_bytes)?\s*\(|__import__|\beval\s*\(|\bexec\s*\(|socket|urllib|requests|tempfile/,
+  node: /child_process|\bexec(Sync)?\b|spawn|\bfs\b|writeFile|appendFile|unlink|rmSync|mkdirSync|process\.kill|Bun\.write|require\(|import\(|eval\(/,
+  perl: /\bsystem\b|\bexec\b|`|\bunlink\b|\brmdir\b|\brename\b|\bmkdir\b|\bopen\b|\bkill\b|\bqx\b|File::|syswrite|\bprint\s*\w*\s*>/,
+  ruby: /\bsystem\b|\bexec\b|`|%x|File\.|FileUtils|IO\.popen|Kernel|\bopen\b|spawn|rm_rf|unlink|Dir\./,
+};
+function runtime(kind: string, evalFlags: string[], verFlags: string[]): Rule {
+  return (args) => {
+    if (anyDyn(args)) return A(`${kind} の引数が静的に決まらない`);
+    const t = texts(args);
+    if (t.length === 1 && verFlags.includes(t[0])) return OK;
+    const i = t.findIndex((x) => evalFlags.includes(x));
+    if (i >= 0) {
+      const code = t.slice(i + 1).join(" ");
+      if (CODE_BAD[kind]?.test(code)) return D(`${kind} の code が file や process を変える`);
+      return A(`${kind} の code は中身が任意`);
+    }
+    if (kind === "python" && t[0] === "-m" && t[1] === "json.tool" && t.length <= 3) return OK;
+    return A(`${kind} の実行は任意の code`);
+  };
+}
+rule("python python3 python2 pypy pypy3", runtime("python", ["-c"], ["--version", "-V"]));
+rule("node nodejs bun deno", (args, c) => {
+  if (c.name === "bun" || c.name === "deno") return pkgRule(c.name)(args, c);
+  return runtime("node", ["-e", "-p", "--eval", "--print"], ["--version", "-v"])(args, c);
+});
+rule("perl", runtime("perl", ["-e", "-E"], ["--version", "-v"]));
+rule("ruby", runtime("ruby", ["-e"], ["--version", "-v"]));
+
+// ---------- package manager / build
+interface Pkg {
+  read: string;
+  deny: string;
+}
+const PKG: Record<string, Pkg> = {
+  npm: { read: "ls,list,ll,la,view,info,show,v,outdated,audit,root,prefix,bin,ping,whoami,search,explain,why,fund,help,--version,-v,doctor,query,pkg", deny: "install,i,add,ci,uninstall,remove,rm,r,un,update,up,upgrade,publish,pack,link,ln,init,create,exec,x,rebuild,rb,dedupe,ddp,prune,version,cache,login,logout,adduser,token,deprecate,unpublish,dist-tag,owner,team,access,star,unstar,set-script,test,t,tst,build,start,stop,restart,diff,completion,edit,repo,docs,bugs,home,set,get" },
+  pnpm: { read: "ls,list,why,outdated,audit,view,info,--version,-v,root,bin,help", deny: "add,install,i,remove,rm,uninstall,un,update,up,upgrade,publish,pack,link,unlink,init,create,exec,dlx,rebuild,dedupe,prune,store,test,t,build,start,import,patch,fetch,deploy,env,setup" },
+  yarn: { read: "list,info,why,outdated,audit,--version,-v,help,licenses,workspaces", deny: "add,install,remove,upgrade,up,publish,pack,link,unlink,init,create,exec,dlx,rebuild,dedupe,cache,test,build,start,version,import,patch,set,plugin,global,autoclean" },
+  bun: { read: "--version,-v,--revision,help", deny: "install,i,add,a,remove,rm,update,upgrade,test,build,init,create,link,unlink,publish,patch,x,exec,outdated" },
+  deno: { read: "--version,-V,info,doc,lint", deny: "install,uninstall,add,remove,upgrade,test,bench,compile,init,fmt,task,publish,bundle" },
+  pip: { read: "list,show,freeze,check,--version,-V,help,inspect,debug,index,hash", deny: "install,uninstall,download,wheel,lock,cache" },
+  cargo: { read: "tree,metadata,search,version,--version,-V,pkgid,locate-project,verify-project,help", deny: "build,test,run,check,clippy,fmt,install,uninstall,add,remove,update,clean,publish,fetch,bench,doc,new,init,package,vendor,fix,rustc,rustdoc,login,yank,owner" },
+  go: { read: "version,env,list,doc,help,vet-placeholder", deny: "build,test,run,get,install,mod,generate,clean,vet,fmt,work,tool,fix,bug" },
+  gem: { read: "list,ls,env,--version,-v,help,which,contents,spec,search,query,dependency,info,outdated", deny: "install,uninstall,update,build,push,yank,cleanup,fetch,pristine,sources,signin,signout,owner,unpack" },
+  brew: { read: "list,ls,info,search,--version,-v,--prefix,--cellar,--cache,--repository,config,outdated,deps,uses,leaves,desc,cat,tap,help,--caskroom,home-placeholder", deny: "install,uninstall,remove,rm,upgrade,update,tap-new,untap,cleanup,link,unlink,pin,unpin,services,fetch,reinstall,autoremove,bundle,create,edit,doctor,migrate,trace,reset,postinstall,developer,analytics,commands" },
+  apt: { read: "list,show,search,policy,depends,rdepends,showpkg,--version,-v,help,showsrc", deny: "install,remove,purge,update,upgrade,full-upgrade,dist-upgrade,autoremove,autoclean,clean,edit-sources,satisfy,download,reinstall,source,build-dep,mark,hold,unhold" },
+  "apt-get": { read: "--version,-v,help,check", deny: "install,remove,purge,update,upgrade,full-upgrade,dist-upgrade,autoremove,autoclean,clean,source,build-dep,download,reinstall,changelog" },
+  "apt-cache": { read: "search,show,policy,depends,rdepends,showpkg,madison,stats,pkgnames,dump,showsrc,unmet,--version,-v", deny: "gencaches" },
+  dpkg: { read: "-l,--list,-L,--listfiles,-s,--status,-S,--search,-p,--print-avail,--version,-C,--audit,--get-selections,--print-architecture", deny: "-i,--install,-r,--remove,-P,--purge,--configure,--unpack,--set-selections,--add-architecture,--remove-architecture" },
+  "dpkg-query": { read: "-l,--list,-L,-s,--status,-S,-W,--show,-p,--print-avail,--version", deny: "" },
+  dnf: { read: "list,info,search,repolist,provides,deplist,history,check-update,--version,help,repoquery,whatprovides", deny: "install,remove,erase,update,upgrade,downgrade,reinstall,autoremove,clean,makecache,swap,distro-sync,mark,module,group" },
+  yum: { read: "list,info,search,repolist,provides,deplist,history,check-update,--version,help,whatprovides", deny: "install,remove,erase,update,upgrade,downgrade,reinstall,autoremove,clean,makecache,swap,distro-sync,group" },
+  apk: { read: "info,list,search,policy,--version,-V,version,stats", deny: "add,del,update,upgrade,fix,cache,add-placeholder" },
+};
+function pkgRule(name: string): Rule {
+  const cfg = PKG[name];
+  const read = S(cfg.read);
+  const deny = S(cfg.deny);
+  return (args) => {
+    if (anyDyn(args)) return A(`${name} の引数が静的に決まらない`);
+    const t = texts(args);
+    const s = t.find((x, i) => !x.startsWith("-") || i === 0 || ["--version", "-v", "-V"].includes(x)) ?? "";
+    const sub = t[0]?.startsWith("-") ? t[0] : s;
+    const rest = t.slice(t.indexOf(sub) + 1);
+    if (!sub) return OK;
+    if (/^(npm|pnpm|yarn|bun)$/.test(name) && (sub === "run" || sub === "run-script")) {
+      const sc = rest.find((x) => !x.startsWith("-")) ?? "";
+      return /^(test|tests|build|lint|compile|dev|start)$/.test(sc) ? D(`${name} run ${sc} は test / build で file を作る`) : A(`${name} run ${sc} は script の中身が分からない`);
+    }
+    if (name === "npm" && sub === "audit" && rest.includes("fix")) return D("npm audit fix は package を変える");
+    if (name === "npm" && (sub === "config" || sub === "c")) return /^(get|list|ls)$/.test(rest[0] ?? "") ? OK : D("npm config の変更は設定を変える");
+    if (name === "npm" && sub === "pkg") return rest[0] === "get" ? OK : D("npm pkg の変更は package.json を変える");
+    if ((name === "npm" || name === "pnpm" || name === "yarn") && sub === "config") return /^(get|list|ls)$/.test(rest[0] ?? "") ? OK : D(`${name} config の変更は設定を変える`);
+    if (name === "bun" && sub === "pm") return rest[0] === "ls" ? OK : A("bun pm の動作が分からない");
+    if (name === "bun" && sub === "run") return A("bun run は script の中身が分からない");
+    if (name === "go" && sub === "env") return rest.includes("-w") || rest.includes("-u") ? D("go env -w は設定を変える") : OK;
+    if (name === "brew" && sub === "tap") return rest.length === 0 ? OK : D("brew tap <repo> は tap を足す");
+    if (name === "brew" && sub === "services") return rest[0] === "list" ? OK : D("brew services は service を変える");
+    if (name === "pip" && sub === "config") return /^(list|get|debug)$/.test(rest[0] ?? "") ? OK : D("pip config の変更は設定を変える");
+    if (name === "pip" && sub === "cache") return /^(list|dir|info)$/.test(rest[0] ?? "") ? OK : D("pip cache の変更は cache を消す");
+    if (read.has(sub)) return OK;
+    if (deny.has(sub)) return D(`${name} ${sub} は file や環境を変える`);
+    if (name === "dpkg" || name === "dpkg-query") return A(`${name} ${sub} は判定表に無い`);
+    return A(`${name} ${sub} は判定表に無い`);
+  };
+}
+for (const n of Object.keys(PKG)) if (n !== "bun" && n !== "deno") RULES[n] = pkgRule(n);
+RULES["pip3"] = pkgRule("pip");
+RULES["dpkg-query"] = () => OK;
+RULES["npx"] = () => A("npx は package を取って実行する");
+RULES["bunx"] = () => A("bunx は package を取って実行する");
+RULES["uv"] = () => A("uv の動作が分からない");
+rule("pacman", (args) => {
+  const t = args.find((w) => w.t.startsWith("-"))?.t ?? "";
+  if (/^-(Q|Ss|Si|Sl|F)/.test(t) || /^--(query|search)$/.test(t)) return OK;
+  if (/^-[SRUD]/.test(t)) return D("pacman の変更は package を変える");
+  return A("pacman の動作が分からない");
+});
+rule("rpm", (args) => {
+  const t = args.find((w) => w.t.startsWith("-"))?.t ?? "";
+  if (/^-(q|V)/.test(t) || /^--(query|verify|version)$/.test(t)) return OK;
+  if (/^-[iUeF]/.test(t) || /^--(install|upgrade|erase|freshen)$/.test(t)) return D("rpm の変更は package を変える");
+  return A("rpm の動作が分からない");
+});
+rule("make cmake ninja gcc g++ cc clang clang++ rustc javac mvn gradle pytest jest vitest mocha tox nox c++ ld as ar", (_a, { name }) => D(`${name} は build / test で file を作る`));
+rule("tsc", (args) => {
+  const t = texts(args);
+  if (t.includes("--version") || t.includes("-v") || t.includes("--help") || t.includes("-h")) return OK;
+  if (t.includes("--noEmit")) return A("tsc --noEmit は file は作らないが project の設定を実行する");
+  return D("tsc は build で file を作る");
+});
+rule("export declare local readonly typeset", (args) => {
+  for (const w of args) {
+    const m = /^([A-Za-z_]\w*)=/.exec(w.t);
+    if (m && DANGER_ENV.test(m[1])) return D(`環境変数 ${m[1]} の設定は command の実行を変える`);
+  }
+  return OK;
+});
+rule("unset", (args) => (args.some((w) => DANGER_ENV.test(w.t)) ? D("環境変数の解除は command の実行を変える") : OK));
+rule("alias unalias trap set shopt hash enable builtin-placeholder coproc", (_a, { name }) => A(`${name} は shell の動作を変える`));
+rule("umask ulimit", () => OK);
+
+// ---------------------------------------------------------------- 入口
+
+export function judgeBash(command: string): PolicyResult {
+  const st: St = { depth: 0, cmds: [], remote: false };
+  try {
+    if (typeof command !== "string" || command.trim() === "") return { decision: "ask", reason: "command が空です", commands: [] };
+    const r = analyze(command, st);
+    return { decision: r.v.d, reason: r.v.r, commands: st.cmds };
+  } catch {
+    return { decision: "ask", reason: "判定中に問題が起きました", commands: st.cmds };
+  }
+}
