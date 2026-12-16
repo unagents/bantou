@@ -17,7 +17,8 @@ import ToolRun from "./ToolRun.vue";
 import NoticeGroup from "./NoticeGroup.vue";
 import AskCard from "./AskCard.vue";
 
-const props = defineProps<{ session: string }>();
+// paused: 画面は残したまま購読だけを止める（一時チャットの間。http/1.1 の 1 origin 6 本の上限を空ける）。戻ると差分だけ取り直す。
+const props = defineProps<{ session: string; paused?: boolean }>();
 // 道具・subagent の開閉は session ごとに覚える（部品が作り直されても残すため、module に 1 つ）。
 const expand = conversationExpand;
 const emit = defineEmits<{ (e: "loadedOlder", count: number): void }>();
@@ -111,13 +112,30 @@ function pull() {
   });
 }
 
+let savedTop = 0;
 watch(version, pull);
+watch(
+  () => props.paused,
+  (now) => {
+    if (now) {
+      savedTop = scroller.value?.scrollTop ?? 0;
+      store.close(props.session);
+    } else {
+      void openAndFill(props.session);
+      // 畳まれていた間に失われた scroll の位置を戻す（付いて行く状態なら、描き直しが一番下へ置く）
+      void nextTick(() => {
+        const el = scroller.value;
+        if (el && !follow.atBottom && el.scrollTop === 0) el.scrollTop = savedTop;
+      });
+    }
+  },
+);
 watch(
   () => props.session,
   (now, before) => {
     if (before) store.close(before);
     follow.jumpToBottom(viewport.value);
-    void openAndFill(now);
+    if (!props.paused) void openAndFill(now);
     pull();
   },
 );
@@ -210,12 +228,13 @@ onMounted(() => {
   if (el) {
     viewport.value = viewportOf(el);
     ro = new ResizeObserver(() => {
+      if (el.clientHeight === 0) return; // 畳まれている間の 0 では測り直さない
       viewport.value = viewportOf(el);
       void relayout(() => {});
     });
     ro.observe(el);
   }
-  void openAndFill(props.session);
+  if (!props.paused) void openAndFill(props.session);
   pull();
 });
 onBeforeUnmount(() => {
