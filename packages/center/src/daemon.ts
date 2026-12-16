@@ -474,6 +474,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       await sessions.flushPersists?.(PERSIST_FLUSH_MS);
       // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
       remotes.close();
+      // 一時チャット（sub）の claude を止める（main と一緒に center の終了で残さない）
+      await sessions.temp?.closeAll().catch((e) => log(`一時チャットを閉じられない: ${(e as Error).message}`));
       // 身代わりが常に受ける session（codex 等）は除く（身代わりが受けた物は身代わりの側で預かる）
       await handoff.keepOnClose(sessions.list().filter((x) => !x.sleeping && x.capabilities?.messenger !== "stand-in").map((x) => x.name));
       coordChild?.stop();
