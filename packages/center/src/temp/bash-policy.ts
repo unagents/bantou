@@ -867,7 +867,7 @@ function evalWords(words: Word[], st: St, afterPipe: boolean): V {
   if (!rule) return A(`「${name}」は判定表に無い command`);
   try {
     const r = rule(words.slice(1), { st, afterPipe, name });
-    if (r.d !== "allow") return worse(r, extraGate(name, words.slice(1), st));
+    if (r.d !== "allow" || r === OKX) return worse(r, extraGate(name, words.slice(1), st));
     return worse(worse(r, optGate(name, words.slice(1))), extraGate(name, words.slice(1), st));
   } catch {
     return A("判定中に問題が起きました");
@@ -2361,7 +2361,7 @@ function gitGate(args: Word[], st: St): V {
     }
     if (/^(-c|--git-dir|--work-tree|--namespace|--super-prefix|--exec-path|--config-env|--attr-source|--list-cmds)(=|$)/.test(t) || (/^-c./.test(t))) return A(`git ${t} は設定や場所を変える`);
     if (/^(-p|--paginate)$/.test(t)) return A("git -p / --paginate は pager（shell を起こせる）を使う");
-    if (/^(-P|--no-pager|--no-optional-locks|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--bare|--version|--no-lazy-fetch)$/.test(t)) {
+    if (/^(-P|--no-pager|--no-optional-locks|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--bare|--version|--no-lazy-fetch|-v)$/.test(t)) {
       i++;
       continue;
     }
@@ -2580,6 +2580,485 @@ RULES["read"] = readNamed;
     return dockerPrev(args, ctx);
   };
 }
+
+// ---------------------------------------------------------------- D13: 普通の状況確認で止まらない形
+const OKX: V = { d: "allow", r: "読むだけの command です" };
+const d13 = (names: string, fn: (args: Word[], ctx: { st: St; afterPipe: boolean; name: string }) => V | null): void => {
+  for (const n of names.split(" ")) {
+    const prev = RULES[n];
+    RULES[n] = (args, ctx) => fn(args, ctx) ?? (prev ? prev(args, ctx) : A(`「${n}」は判定表に無い command`));
+  }
+};
+const soft = (names: string, pred: (t: string[]) => boolean, why: string): void => {
+  for (const n of names.split(" ")) {
+    const prev = RULES[n];
+    if (!prev) continue;
+    RULES[n] = (args, ctx) => {
+      const r = prev(args, ctx);
+      return r.d === "deny" && !anyDyn(args) && pred(texts(args)) ? A(why) : r;
+    };
+  }
+};
+const firstPos = (t: string[]): string => t.find((x) => !x.startsWith("-")) ?? "";
+const dynOrGlob = (args: Word[]): boolean => args.some((w) => w.dyn || w.glob);
+const AD = (n: string): V => A(`${n} の引数が静的に決まらない`);
+
+// 1. sudo: 中が読むだけなら ask（利用者が 1 回押す）。shell を起こす形は deny。
+RULES["sudo"] = (args, ctx) => {
+  let i = 0;
+  let list = false;
+  for (; i < args.length; i++) {
+    const w = args[i];
+    if (w.dyn) return A("sudo の引数が静的に決まらない");
+    const t = w.t;
+    if (t === "--") {
+      i++;
+      break;
+    }
+    if (!t.startsWith("-") || t === "-") break;
+    if (/^--(login|shell|edit)$/.test(t)) return D("sudo --login / --shell / --edit は shell や editor を起こす");
+    if (t.startsWith("--")) {
+      if (t === "--non-interactive" || t === "--set-home") continue;
+      if (/^--user=[\w.-]+$/.test(t)) continue;
+      if (t === "--user" && args[i + 1] && !args[i + 1].dyn && /^[\w.-]+$/.test(args[i + 1].t)) {
+        i++;
+        continue;
+      }
+      if (t === "--list") {
+        list = true;
+        continue;
+      }
+      return A(`sudo ${t} は許す option の表に無い`);
+    }
+    for (let k = 1; k < t.length; k++) {
+      const ch = t[k];
+      if (ch === "i" || ch === "s" || ch === "e") return D(`sudo -${ch} は shell や editor を起こす`);
+      if (ch === "l") list = true;
+      else if (ch === "n" || ch === "H") continue;
+      else if (ch === "u") {
+        const val = t.slice(k + 1) || (args[++i] && !args[i].dyn ? args[i].t : "");
+        if (!/^[\w.#-]+$/.test(val)) return A("sudo -u の名前が決まらない");
+        break;
+      } else return A(`sudo -${ch} は許す option の表に無い`);
+    }
+  }
+  if (list) return A("sudo -l は権限の一覧を出す");
+  const rest = args.slice(i);
+  if (rest.length === 0) return A("sudo の command が見えない");
+  if (/^[A-Za-z_]\w*=/.test(rest[0].t)) return A("sudo の環境変数の前置きは影響が分からない");
+  const base = rest[0].t.split("/").pop() ?? "";
+  if (/^(ba|z|da|k|a|c|tc|fi)?sh$|^su$/.test(base) && !rest.some((w) => /^-[a-zA-Z]*c$/.test(w.t))) return D("sudo で shell を起こす");
+  const r = evalWords(rest, ctx.st, ctx.afterPipe);
+  return r.d === "deny" ? r : A("sudo は権限を上げる（中の command は読むだけ。利用者が確かめる）");
+};
+
+// 2. macOS の読む command
+const PM_READ = new Set("batt ps live assertions cap cpu sched ups accps adapter sysload therm history ac custom stats log uuid".split(" "));
+d13("sw_vers", (args) => (dynOrGlob(args) ? AD("sw_vers") : args.every((w) => /^-?[A-Za-z]+$/.test(w.t)) ? OKX : A("sw_vers の引数")));
+d13("vm_stat", (args) => {
+  if (dynOrGlob(args)) return AD("vm_stat");
+  const t = texts(args);
+  if (t.length === 0) return OKX;
+  if (t[0] === "-c" && /^[1-5]$/.test(t[1] ?? "") && (t.length === 2 || (t.length === 3 && /^[1-5]$/.test(t[2])))) return OKX;
+  return A("vm_stat は回数 5 まで（回数が無いと終わらない）");
+});
+d13("log", (args) => {
+  if (dynOrGlob(args)) return AD("log");
+  const s = args[0]?.t;
+  if (s === "stream") return A("log stream は終わらない");
+  if (s === "erase" || s === "config" || s === "collect") return D(`log ${s} は log を変える・file を作る`);
+  if (s !== "show") return A("log の動作が分からない");
+  const rest = texts(args.slice(1));
+  for (let i = 0; i < rest.length; i++) {
+    let x = rest[i];
+    let val: string | undefined;
+    const eq = x.indexOf("=");
+    if (x.startsWith("--") && eq > 0) {
+      val = x.slice(eq + 1);
+      x = x.slice(0, eq);
+    }
+    if (x === "--info" || x === "--debug") {
+      if (val !== undefined) return A("log show の option");
+      continue;
+    }
+    if (x === "--last" || x === "--predicate" || x === "--style") {
+      val ??= rest[++i];
+      if (val === undefined) return A("log show の option の値が無い");
+      if (x === "--last" && !/^\d+[smhd]?$/.test(val)) return A("log show --last の値");
+      if (x === "--style" && !/^(default|compact|json|ndjson|syslog)$/.test(val)) return A("log show --style の値");
+      continue;
+    }
+    return A(`log show ${x} は許す option の表に無い`);
+  }
+  return OKX;
+});
+d13("pmset", (args) => {
+  if (dynOrGlob(args)) return AD("pmset");
+  const t = texts(args);
+  if (t[0] === "-g" && t.slice(1).every((x) => PM_READ.has(x))) return OKX;
+  if (/^-([abcu]|ui)$/.test(t[0] ?? "") || t.some((x) => /^(sleepnow|displaysleepnow|schedule|repeat|relative|boot|touch|restoredefaults|disablesleep|sleep|displaysleep|womp|powernap|standby)$/.test(x))) return D("pmset の設定は電源の動作を変える");
+  return A("pmset は -g の読む形だけ通す");
+});
+d13("diskutil", (args) => {
+  if (dynOrGlob(args)) return AD("diskutil");
+  const t = texts(args);
+  const v = (t[0] ?? "").toLowerCase();
+  if (v === "list" || v === "info") return t.slice(1).every((x) => /^-(plist|all)$/.test(x) || (/^[\w./@:-]+$/.test(x) && !x.startsWith("-"))) ? OKX : A("diskutil の引数");
+  if (/^(apfs|corestorage|cs)$/.test(v) && (t[1] ?? "").toLowerCase() === "list") return OKX;
+  if (/^(erase|reformat|partition|split|merge|mount|unmount|umount|eject|apfs|corestorage|cs|repair|secure|resize|zero|random|rename|enable|disable|addpartition|appleraid|ar|image|unlock|lock)/.test(v)) return D(`diskutil ${t[0]} は disk を変える`);
+  return A(`diskutil ${t[0] ?? ""} は判定表に無い`);
+});
+d13("networksetup", (args) => {
+  if (args.some((w) => w.dyn)) return AD("networksetup");
+  const t = args[0]?.t ?? "";
+  if (/^-(get|list)\w*$/i.test(t) && args.slice(1).every((w) => !w.t.startsWith("-") && !w.glob)) return OKX;
+  if (/^-(set|create|remove|delete|order|rename|duplicate|detect|switch|connect|disconnect|import|export|add|move|enable|disable|renew|ver|start|stop)\w*$/i.test(t)) return D(`networksetup ${t} は network の設定を変える`);
+  return A(`networksetup ${t} は判定表に無い`);
+});
+d13("scutil", (args) => {
+  if (dynOrGlob(args)) return AD("scutil");
+  const t = texts(args);
+  if (t.length === 1 && /^--(dns|proxy|nwi)$/.test(t[0])) return OKX;
+  if (t[0] === "--get" && t.length === 2 && /^[\w.-]+$/.test(t[1])) return OKX;
+  if (/^--(set|password|remove|disable)/.test(t[0] ?? "")) return D("scutil の設定は host の設定を変える");
+  return A("scutil は --dns / --proxy / --nwi / --get だけ通す");
+});
+d13("ioreg", (args) => {
+  if (dynOrGlob(args)) return AD("ioreg");
+  const t = texts(args);
+  for (let i = 0; i < t.length; i++) {
+    const x = t[i];
+    if (!/^-[A-Za-z]\w*$/.test(x)) return A("ioreg の位置引数");
+    for (let k = 1; k < x.length; k++) {
+      const ch = x[k];
+      if (ch === "l" || ch === "r") continue;
+      if ("cnwd".includes(ch)) {
+        const val = x.slice(k + 1) || t[++i];
+        if (val === undefined || !(ch === "c" || ch === "n" ? /^[\w:.,-]+$/ : /^\d+$/).test(val)) return A(`ioreg -${ch} の値`);
+        break;
+      }
+      return A(`ioreg -${ch} は許す option の表に無い`);
+    }
+  }
+  return OKX;
+});
+d13("system_profiler", (args) => {
+  if (dynOrGlob(args)) return AD("system_profiler");
+  const t = texts(args);
+  for (let i = 0; i < t.length; i++) {
+    const x = t[i];
+    if (/^SP[A-Za-z0-9]+DataType$/.test(x) || x === "-listDataTypes" || x === "-json") continue;
+    if (x === "-detailLevel" && /^(mini|basic|full)$/.test(t[i + 1] ?? "")) {
+      i++;
+      continue;
+    }
+    if (x === "-timeout" && /^\d{1,3}$/.test(t[i + 1] ?? "")) {
+      i++;
+      continue;
+    }
+    return A(`system_profiler ${x} はデータの名前でない`);
+  }
+  return OKX;
+});
+d13("plutil", (args) => {
+  if (dynOrGlob(args)) return AD("plutil");
+  const t = texts(args);
+  const flags = t.filter((x) => x.startsWith("-") && x !== "-");
+  if (flags.some((f) => /^-(convert|replace|insert|remove|extract|create|type|o|r)$/.test(f))) return D("plutil の変換・書き換えは file を変える");
+  if (flags.every((f) => /^-(p|lint|s)$/.test(f)) && flags.some((f) => f === "-p" || f === "-lint") && t.some((x) => !x.startsWith("-") || x === "-")) return OKX;
+  return A("plutil は -p / -lint だけ通す");
+});
+d13("codesign", (args) => {
+  if (dynOrGlob(args)) return AD("codesign");
+  const t = texts(args);
+  let mode = false;
+  let files = 0;
+  for (const x of t) {
+    if (/^-[dv]+$/.test(x) || x === "--display" || x === "--verify") mode = true;
+    else if (/^--verbose(=\d)?$/.test(x) || x === "--deep" || x === "--strict") continue;
+    else if (/^-(s|f)$|^--(sign|force|remove-signature|extract-certificates)/.test(x)) return D("codesign の署名・書き換えは file を変える");
+    else if (x.startsWith("-")) return A(`codesign ${x} は許す option の表に無い`);
+    else files++;
+  }
+  return mode && files > 0 ? OKX : A("codesign は -dv / --verify と file だけ通す");
+});
+d13("spctl", (args) => {
+  if (dynOrGlob(args)) return AD("spctl");
+  const t = texts(args);
+  if (t.length === 1 && t[0] === "--status") return OKX;
+  if (t.some((x) => /^--(master-(enable|disable)|global-(enable|disable)|enable|disable|add|remove|reset-default|label)/.test(x))) return D("spctl の設定は Gatekeeper を変える");
+  let assess = false;
+  let files = 0;
+  for (let i = 0; i < t.length; i++) {
+    const x = t[i];
+    if (/^-[av]+$/.test(x)) assess ||= x.includes("a");
+    else if (x === "--assess") assess = true;
+    else if ((x === "-t" || x === "--type") && /^(execute|install|open)$/.test(t[i + 1] ?? "")) i++;
+    else if (x.startsWith("-")) return A(`spctl ${x} は許す option の表に無い`);
+    else files++;
+  }
+  return assess && files > 0 ? OKX : A("spctl は -a と --status だけ通す");
+});
+const SECRET_KEYW = /(token|secret|passw|passcode|credential|api[-_ ]?key|private[-_ ]?key|auth|cookie|session|keychain)/i;
+d13("defaults", (args) => {
+  if (dynOrGlob(args)) return AD("defaults");
+  const t = texts(args);
+  let i = 0;
+  if (t[0] === "-currentHost") i++;
+  const verb = t[i];
+  if (/^(write|delete|import|rename|export|remove)$/.test(verb ?? "")) return D(`defaults ${verb} は設定を変える`);
+  if (verb !== "read") return A(`defaults ${verb ?? ""} は判定表に無い`);
+  const rest = t.slice(i + 1);
+  if (rest.length === 0 || rest.length > 2 || rest.some((x) => x === "-app" || (x.startsWith("-") && !/^-(g|globalDomain)$/.test(x)))) return A("defaults read は domain と key を決めた形だけ通す");
+  if (rest.some((x) => SECRET_KEYW.test(x) || isSecretPath(x))) return A("defaults read が秘密かもしれない key・domain を指す");
+  if (rest.length === 1 && !/^(NSGlobalDomain|-g|-globalDomain|com\.apple\.[\w.-]+)$/.test(rest[0])) return A("defaults read <domain> だけは中身が大きく秘密を含み得る（key を決める）");
+  return OKX;
+});
+d13("sysctl", (args) => (has(parseOpts(args, "pwf"), "-f") || args.some((w) => w.t === "--system") ? D("sysctl -f は設定を読んで書く") : null));
+d13("top", (args) => {
+  if (anyDyn(args)) return null;
+  const t = texts(args);
+  if (!t.includes("-l")) return null;
+  let l = 0;
+  let s = 1;
+  for (let i = 0; i < t.length; i++) {
+    const x = t[i];
+    const val = t[i + 1] ?? "";
+    if (x === "-l" && /^[1-5]$/.test(val)) l = Number(val);
+    else if (x === "-s" && /^[1-5]$/.test(val)) s = Number(val);
+    else if ((x === "-n" || x === "-i" || x === "-pid") && /^\d{1,4}$/.test(val)) void 0;
+    else if ((x === "-o" || x === "-O" || x === "-U") && /^[\w-]+$/.test(val)) void 0;
+    else if (x === "-stats" && /^[\w,]+$/.test(val)) void 0;
+    else if (/^-(R|F|S|u)$/.test(x)) continue;
+    else return A(`top ${x} は許す形でない（-l は 1〜5）`);
+    i++;
+  }
+  return l >= 1 && l * s <= 20 ? OKX : A("top -l の回数・間隔が大きい");
+});
+d13("netstat", (args) => (args.some((w) => /^(-c|--continuous)$/.test(w.t) || (w.t === "-w" && /^\d/.test(args[args.indexOf(w) + 1]?.t ?? ""))) ? A("netstat の連続表示は終わらない") : null));
+d13("lsof", (args) => (args.some((w) => /^[-+][nPlhtUNORVwWbBGaAxX]*r/.test(w.t)) ? A("lsof -r は繰り返して終わらない") : null));
+d13("mdls", (args) => {
+  if (dynOrGlob(args)) return AD("mdls");
+  const t = texts(args);
+  const files: string[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === "-raw") continue;
+    if ((t[i] === "-name" || t[i] === "-nullMarker") && t[i + 1] !== undefined) {
+      i++;
+      continue;
+    }
+    if (t[i].startsWith("-")) return A(`mdls ${t[i]} は許す option の表に無い`);
+    files.push(t[i]);
+  }
+  return files.length ? OKX : A("mdls の file が見えない");
+});
+d13("mdfind", (args, { st }) => {
+  if (dynOrGlob(args)) return AD("mdfind");
+  const t = texts(args);
+  let q = 0;
+  for (let i = 0; i < t.length; i++) {
+    if (/^-(count|literal|0|interpret)$/.test(t[i])) continue;
+    if ((t[i] === "-onlyin" || t[i] === "-name") && t[i + 1] !== undefined) {
+      if (t[i] === "-onlyin") {
+        const pv = pathWord(mkWord(t[i + 1]), false, st);
+        if (pv.d !== "allow") return pv;
+      }
+      i++;
+      continue;
+    }
+    if (t[i].startsWith("-")) return A(`mdfind ${t[i]} は許す option の表に無い（-live は終わらない）`);
+    q++;
+  }
+  return q > 0 || t.includes("-name") ? OKX : A("mdfind の query が見えない");
+});
+for (const n of ["plutil", "codesign", "mdls", "nm", "readelf", "objdump", "otool"]) PATH_CONTENT.add(n);
+
+// 3. 版と help
+const DEVTOOLS = "node nodejs bun bunx npm npx pnpm yarn deno python python3 pip pip3 ruby gem perl php go rustc cargo rustup gcc g++ cc c++ clang clang++ make cmake ninja java javac mvn gradle git docker kubectl helm gh claude codex brew tsc terraform swift dotnet".split(" ");
+const V_DASH_V = new Set("node nodejs bun npm pnpm yarn npx ruby perl php git docker make claude codex brew gcc g++ cc c++ clang clang++ tsc".split(" "));
+const V_BIG = new Set("python python3 pip pip3 rustc cargo rustup deno".split(" "));
+const V_JAVA = new Set("java javac cmake".split(" "));
+const V_SUB = new Set("go cargo docker kubectl gh git helm terraform".split(" "));
+const NO_SUBHELP = new Set("node nodejs bun bunx deno python python3 ruby perl php npx claude codex git make cc gcc g++ c++ clang clang++ java javac".split(" "));
+const SUBW = new Set("install add remove update run test build start publish init create list ls view info config cache audit outdated pack login logout exec pull push ps images logs inspect get describe apply delete status log show diff commit checkout branch tag remote fetch merge rebase reset stash clone pr issue release workflow repo api auth check clippy fmt doc new bench clean metadata tree search help".split(" "));
+soft("npm", (t) => /^(test|t|tst|run|run-script|rum|urn)$/.test(firstPos(t)), "npm test / run は script を実行する（利用者が確かめる）");
+soft("bun", (t) => /^(test|run)$/.test(firstPos(t)), "bun test / run は script を実行する（利用者が確かめる）");
+soft("make pytest", () => true, "make / pytest は任意の実行（利用者が確かめる）");
+soft("cargo", (t) => /^(build|test|check)$/.test(firstPos(t)), "cargo build / test / check は build script を実行する（利用者が確かめる）");
+soft("go", (t) => /^(build|test|vet)$/.test(firstPos(t)), "go build / test / vet は任意の実行（利用者が確かめる）");
+d13(DEVTOOLS.join(" "), (args, { name }) => {
+  if (args.length === 0 || dynOrGlob(args)) return null;
+  const t = texts(args);
+  const x = t[0];
+  if (t.length === 1) {
+    if (x === "--version" || x === "--help") return OKX;
+    if (x === "-v" && V_DASH_V.has(name)) return OKX;
+    if (x === "-V" && V_BIG.has(name)) return OKX;
+    if (x === "-version" && V_JAVA.has(name)) return OKX;
+    if (x === "version" && V_SUB.has(name)) return OKX;
+    return null;
+  }
+  if (t.length === 2 && t[1] === "--help" && !NO_SUBHELP.has(name) && SUBW.has(x)) return OKX;
+  return null;
+});
+
+// 4. git の表の足し
+GIT_SHORT["count-objects"] = { s: "vH" };
+GIT_SHORT["ls-tree"] = { s: "rdtlz" };
+GIT_SHORT["cherry"] = { s: "v" };
+GIT_SHORT["merge-base"] = { s: "a" };
+for (const o of "show-current is-ancestor exit-code human-readable recursive refs octopus independent fork-point".split(" ")) OPTS.git.l.add(o);
+OPTS.journalctl.l.add("verify");
+OPTS.journalctl.s += "1";
+OPTS.kubectl.l.add("client");
+OPTS.id.s += "ugGnrz";
+OPTS.rg.s += "c";
+
+// 5. gh
+function ghGraphql(args: Word[]): V | null {
+  const p = parseOpts(args, "XHfFqtR", ["--method", "--header", "--raw-field", "--field", "--input", "--jq", "--template", "--cache", "--hostname", "--repo"]);
+  if (p.pos.length !== 2) return null;
+  let query: string | null = null;
+  for (const o of p.opts) {
+    if (/^(-f|-F|--raw-field|--field)$/.test(o.f)) {
+      const v = o.v ?? "";
+      const eq = v.indexOf("=");
+      if (eq <= 0 || !/^[A-Za-z_]\w*$/.test(v.slice(0, eq))) return A("gh api graphql の field の形");
+      if ((o.f === "-F" || o.f === "--field") && v.slice(eq + 1).startsWith("@")) return A("gh api graphql -F @file は file を読む");
+      if (v.slice(0, eq) === "query") {
+        if (query !== null) return A("gh api graphql の query が 2 つ");
+        query = v.slice(eq + 1);
+      }
+      continue;
+    }
+    if (/^(-q|--jq|--paginate|--slurp)$/.test(o.f)) continue;
+    return A(`gh api graphql ${o.f} は許す option の表に無い`);
+  }
+  if (query === null) return null;
+  const q = query.trim();
+  if (/\bmutation\b/i.test(q)) return D("gh api graphql の mutation は書き込む");
+  if (!/^(query\b|\{)/.test(q)) return A("gh api graphql の query が query か { で始まらない");
+  return OKX;
+}
+d13("gh", (args) => {
+  if (anyDyn(args)) return null;
+  const t = texts(args);
+  const pos = t.filter((x) => !x.startsWith("-"));
+  if (t.includes("--watch") || (pos[0] === "run" && pos[1] === "watch")) return A("gh の --watch は終わらない");
+  if (pos[0] === "api" && pos[1] === "graphql") return ghGraphql(args);
+  return null;
+});
+
+// 6. npm
+const TOKEN_KEY = /token|auth|pass|secret|cert|key|otp|credential/i;
+d13("npm", (args) => {
+  if (anyDyn(args)) return null;
+  const t = texts(args);
+  const pos = t.filter((x) => !x.startsWith("-"));
+  if (pos[0] === "config" || pos[0] === "c") {
+    if (pos[1] === "get") return pos.length === 3 && !TOKEN_KEY.test(pos[2]) ? OKX : A("npm config get は token・認証の key を出し得る");
+    if (pos[1] === "list" || pos[1] === "ls") return A("npm config list は token を含み得る");
+    return null;
+  }
+  if (pos[0] === "dist-tag" || pos[0] === "dist-tags" || pos[0] === "owner" || pos[0] === "author") {
+    if ((pos[1] === "ls" || pos[1] === "list") && pos.slice(2).every((x) => /^[@\w./-]+$/.test(x))) return OKX;
+    return D(`npm ${pos[0]} の変更は registry を変える`);
+  }
+  return null;
+});
+
+// 7. 小さい物
+d13("date", (args) => {
+  const p = parseOpts(args, "dfrRsuI", ["--file", "--date", "--reference"]);
+  if (p.pos.some((w) => w.dyn)) return A("date の引数が静的に決まらない");
+  return p.pos.some((w) => !w.t.startsWith("+")) ? D("date <時刻> は時計を変える") : null;
+});
+d13("man", (args) => {
+  if (args.length === 0 || dynOrGlob(args)) return null;
+  const t = texts(args);
+  const flags = t.filter((x) => x.startsWith("-"));
+  const words = t.filter((x) => !x.startsWith("-"));
+  return flags.length === 1 && /^(-k|-f|-w|--apropos|--whatis|--where)$/.test(flags[0]) && words.length > 0 && words.every((x) => /^[\w.+:*-]+$/.test(x)) ? OKX : null;
+});
+d13("apropos whatis", (args) => (args.length > 0 && !dynOrGlob(args) && args.every((w) => /^-[alwer]$/.test(w.t) || /^[\w.+:*-]+$/.test(w.t)) && args.some((w) => !w.t.startsWith("-")) ? OKX : A("apropos / whatis は語だけ通す")));
+d13("cal", (args) => (!dynOrGlob(args) && args.every((w) => /^-[13ymjhAB]+$/.test(w.t) || /^[A-Za-z0-9]+$/.test(w.t)) ? OKX : A("cal の引数")));
+function binRule(name: string, shortOk: string, valArg: string, longOk: string): Rule {
+  const lo = new Set(longOk.split(" "));
+  return (args) => {
+    if (dynOrGlob(args.filter((w) => w.t.startsWith("-")))) return AD(name);
+    let files = 0;
+    for (let i = 0; i < args.length; i++) {
+      const x = args[i].t;
+      if (x.startsWith("--")) {
+        if (!lo.has(x.split("=")[0].slice(2))) return A(`${name} ${x} は許す option の表に無い`);
+        continue;
+      }
+      if (x.startsWith("-") && x.length > 1) {
+        for (let k = 1; k < x.length; k++) {
+          const ch = x[k];
+          if (valArg.includes(ch)) {
+            if (!x.slice(k + 1)) i++;
+            break;
+          }
+          if (!shortOk.includes(ch)) return A(`${name} -${ch} は許す option の表に無い`);
+        }
+        continue;
+      }
+      files++;
+    }
+    return files > 0 ? OKX : A(`${name} の file が見えない`);
+  };
+}
+RULES["nm"] = binRule("nm", "AaCDgnoPprSsUuxjml", "t", "defined-only undefined-only extern-only demangle dynamic numeric-sort no-sort print-size size-sort reverse-sort print-file-name line-numbers special-syms");
+RULES["readelf"] = binRule("readelf", "aAcdeghHIlnrsStuVWzDCTw", "pxR", "all file-header program-headers segments section-headers sections section-groups section-details headers syms symbols dyn-syms notes relocs unwind dynamic version-info arch-specific use-dynamic histogram wide string-dump hex-dump relocated-dump demangle");
+RULES["objdump"] = binRule("objdump", "dDhxtTsSfprRCaGeWlgH", "Mjbm", "disassemble disassemble-all section-headers headers full-contents syms dynamic-syms reloc dynamic-reloc demangle file-headers private-headers all-headers source wide");
+RULES["otool"] = binRule("otool", "LlhtdDfavVXcj", "", "");
+d13("ethtool", (args) => {
+  if (dynOrGlob(args)) return AD("ethtool");
+  const t = texts(args);
+  if (t.some((x) => /^-[sKEfpGCALNWUrtX]$|^--(set|change|flash|reset|test|identify|config)/.test(x))) return D("ethtool の設定は NIC を変える");
+  const flags = t.filter((x) => x.startsWith("-"));
+  const names = t.filter((x) => !x.startsWith("-"));
+  return flags.every((f) => /^-[iSgkaclTP]$/.test(f)) && flags.length <= 1 && names.length === 1 && /^[\w.:@-]+$/.test(names[0]) ? OKX : A("ethtool は <名前> と読む option だけ通す");
+});
+d13("nc ncat netcat", (args) => {
+  if (dynOrGlob(args)) return AD("nc");
+  let z = false;
+  let w = 0;
+  const pos: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].t;
+    if (t.startsWith("-") && t.length > 1) {
+      for (let k = 1; k < t.length; k++) {
+        const ch = t[k];
+        if (ch === "z") z = true;
+        else if ("vnu46".includes(ch)) continue;
+        else if (ch === "w") {
+          const val = t.slice(k + 1) || args[++i]?.t || "";
+          if (!/^\d{1,2}$/.test(val)) return A("nc -w の値");
+          w = Number(val);
+          break;
+        } else if ("lcek".includes(ch)) return D(`nc -${ch} は待ち受け・実行をする`);
+        else return A(`nc -${ch} は許す option の表に無い`);
+      }
+    } else pos.push(t);
+  }
+  if (!z || w < 1 || w > 10) return A("nc は -z と -w（1〜10 秒）が要る");
+  if (pos.length < 2 || !/^[\w.:-]+$/.test(pos[0])) return A("nc の host と port が見えない");
+  const ports = pos.slice(1);
+  if (!ports.every((x) => /^\d{1,5}(-\d{1,5})?$/.test(x) && (!x.includes("-") || Number(x.split("-")[1]) - Number(x.split("-")[0]) <= 1024))) return A("nc の port の形");
+  return OKX;
+});
+NET_CMDS.add("nc");
+NET_CMDS.add("ncat");
+NET_CMDS.add("netcat");
+const ipPrev = RULES["ip"];
+d13("ip", (args, ctx) => {
+  const lead = args.findIndex((w) => !/^-(4|6|br|brief|j|json|p|pretty|s|stats|d|details|o|oneline|c|color|h|human|r|resolve)$/.test(w.t));
+  if (lead <= 0) return null;
+  const r = ipPrev(args.slice(lead), ctx);
+  return r.d === "allow" ? OKX : r;
+});
 
 // ---------------------------------------------------------------- 入口
 
