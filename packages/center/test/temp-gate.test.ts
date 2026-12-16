@@ -225,7 +225,7 @@ test("POST /temp-gate: sub の token は通り、main の token・無し・別�
   const tk = createSessionTokens();
   const sub = tk.issueSub("p#temp");
   const mainTok = tk.issue("p");
-  const h = await startHttpServer({ port: 0, bind: "127.0.0.1", token: "x".repeat(40), createServer: () => { throw new Error("no"); }, tempGate: (r) => handleGate({ authenticate: (n, t) => tk.authenticate(n, t) }, r) } as never);
+  const h = await startHttpServer({ port: 0, bind: "127.0.0.1", token: "x".repeat(40), log: () => {}, createServer: () => { throw new Error("no"); }, tempGate: (r) => handleGate({ authenticate: (n, t) => tk.authenticate(n, t) }, r) } as never);
   try {
     const post = (tok: string | undefined, key: string) =>
       fetch(`http://127.0.0.1:${h.port}/temp-gate`, { method: "POST", headers: { "content-type": "application/json", "x-bantou-session": key, ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify({ tool_name: "Read", tool_input: {} }) });
