@@ -179,7 +179,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     delete stack.conversationPendingAsks[TEMP];
   });
 
-  test("D15-1: main working with background work shows nothing in the temp band; the temp's own run shows working + interrupt", async ({ page, stack }) => {
+  test("D15-1: main working with background work shows only 待機 in the temp band (no 作業中 / interrupt); the temp's own run shows working + interrupt", async ({ page, stack }) => {
     putTemp(stack);
     stack.center.tools.set("session_list", [
       { name: CONV, state: "connected", view: "conversation", activity: "working", background: { subagents: 2, tasks: 2 } },
@@ -192,11 +192,12 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
     const vis = (id: string) => conv.getByTestId(id).filter({ visible: true });
-    await expect(vis("status-work")).toHaveCount(0);
+    await expect(vis("status-work")).toHaveText("待機");
+    await expect(vis("status-work")).not.toContainText("作業中");
     await expect(vis("status-interrupt")).toHaveCount(0);
     await expect(vis("status-background")).toHaveCount(0);
     stack.conversationPush(TEMP, { kind: "status", state: "running" });
-    await expect(vis("status-work")).toBeVisible();
+    await expect(vis("status-work")).toHaveText("作業中");
     await expect(vis("status-interrupt")).toBeVisible();
     await expect(vis("status-background")).toHaveCount(0);
   });
