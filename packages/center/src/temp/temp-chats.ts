@@ -13,6 +13,7 @@ import type { NormalizedOutput } from "../conversation/normalize.js";
 import { claudeStreamOptsFromArgs } from "../agents/claude/launch.js";
 import { createSendToMain, type SendToMain, type SendToMainAskEvent, type SendToMainResolvedEvent } from "./send-to-main.js";
 import { createTempRegistry, type TempClock, type TempOpenResult, type TempProcess, type TempRegistry, type TempRegistryDeps, type TempTraceStore } from "./temp-registry.js";
+import { judgeTempTool } from "./tool-policy.js";
 import { buildTempLaunch, checkTempArgs } from "./temp-launch.js";
 import { mainOf, tempKey, type SendToMainResult, type TempChatInfo } from "./types.js";
 
@@ -157,6 +158,19 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     const sup = createConversationSupervisor({
       session: key,
       askBroker,
+      // 道具の判定: allow / deny は画面に出さず答え、ask だけ AskBroker（画面）へ
+      onCanUseTool: (req) => {
+        const name = typeof req.request.tool_name === "string" ? req.request.tool_name : "";
+        let p;
+        try {
+          p = judgeTempTool(name, req.request.input);
+        } catch (e) {
+          return { ok: true, response: { behavior: "deny", message: `判定に失敗したので断る: ${(e as Error).message}` } };
+        }
+        if (p.decision === "allow") return { ok: true, response: { behavior: "allow", updatedInput: req.request.input ?? {} } };
+        if (p.decision === "deny") return { ok: true, response: { behavior: "deny", message: p.reason } };
+        return askBroker.onCanUseTool(req);
+      },
       guard: noGuard,
       hub: d.hub,
       budget: d.budget,

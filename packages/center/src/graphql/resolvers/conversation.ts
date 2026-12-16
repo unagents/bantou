@@ -128,7 +128,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     }
     return { result: c.supervisor.send(args.text, clientOf(ctx), attachments) ? "ok" : "not_running" };
   },
-  answerAsk: (_p, args, ctx) => {
+  answerAsk: async (_p, args, ctx) => {
     const session = sessionArg(args);
     if (typeof args.askId !== "string" || args.askId === "") throw badInput("askId: 空でない文字列");
     const c = conv(ctx, session);

@@ -51,7 +51,7 @@ export const conversationTypeDefs = /* GraphQL */ `
     askId: String!
     data: JSON!
   }
-  """ 一時チャット（sub cap）の状態。key は `<session>#temp`（会話の購読・頁・送信・割り込み・answerAsk・pendingAsks の session に渡す）。state: starting | active | parked | closing。 """
+  """ 一時チャット（sub cap）の状態。key は <session>#temp（会話の購読・頁・送信・割り込み・answerAsk・pendingAsks の session に渡す）。state: starting | active | parked | closing。 """
   type TempChatInfo {
     key: String!
     state: String!
