@@ -33,6 +33,10 @@ const ASK: string[] = [
   "until false; do ls; done",
   "for ((;;)); do ls; done",
   "while [ 1 ]; do ls; done",
+  "while /bin/true; do ls; done",
+  "while ! false; do ls; done",
+  "cd ~/.ssh; ls | xargs cat",
+  "cd ~/.ssh && cat id_rsa",
   // 2 DB client
   "mysql -e 'select 1'",
   "mariadb -e 'select 1'",
@@ -148,6 +152,7 @@ const ASK: string[] = [
 ];
 
 const NOT_ALLOW: string[] = [
+  "cd /proc/self/cwd; cat x",
   "cat /proc/self/root/proc/self/environ",
   "cat /proc/1/cwd/x",
   "cat /proc/self/fd/3",

@@ -598,7 +598,7 @@ function parse(toks: Tok[], st: St, a: Acc): void {
           if (q.k !== "w") break;
           cond.push(q.w.t);
         }
-        const c0 = cond[0] === "!" ? cond[1] : cond[0];
+        const c0 = ((cond[0] === "!" ? cond[1] : cond[0]) ?? "").split("/").pop();
         const neg = cond[0] === "!";
         const forever = k === "while" ? (!neg && /^(true|:|yes|sleep)$/.test(c0 ?? "")) || (neg && c0 === "false") : (!neg && c0 === "false") || (neg && /^(true|:)$/.test(c0 ?? ""));
         if (forever || /^\[+$/.test(c0 ?? "") && cond.slice(1).every((x) => /^(\d+|-eq|-ne|=|==|!=|\])$/.test(x)) && cond[1] === "1" && cond[2] === "]") a.v = worse(a.v, A(`${k} ${cond.join(" ")} は終わらない loop`));
@@ -847,6 +847,9 @@ function cdTrack(c: Cmd, st: St): V | null {
     st.x.cwd = abs;
   }
   st.x.unk = false;
+  const pv = pathWord(mkWord(abs), true, st);
+  if (pv.d !== "allow") return pv;
+  if (SECRET_PLACE.test(abs + "/") || SECRET_PLACE.test(st.x.cwd + "/")) return A("cd の先が秘密の場所か /proc");
   return null;
 }
 
