@@ -316,7 +316,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/tempChat\(/.test(q) && !/mutation/.test(q)) return json({ tempChat: tempOpen.has(String(v.session)) ? { key: `${v.session}#temp`, state: "active", claudeSessionId: null } : null }), true;
     if (/openTempChat\(/.test(q)) {
       tempCalls.push(`open:${v.session}`);
-      if (tempOpenError) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: tempOpenError, extensions: { code: "OPERATION_FAILED" } }] })), true;
+      if (tempOpenError) {
+        const fail = () => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: tempOpenError, extensions: { code: "OPERATION_FAILED" } }] }));
+        if (tempOpenDelay > 0) return setTimeout(fail, tempOpenDelay), true;
+        return fail(), true;
+      }
       const answer = () => (tempOpen.add(String(v.session)), json({ openTempChat: { key: `${v.session}#temp`, state: "active", claudeSessionId: null } }));
       if (tempOpenDelay > 0) return setTimeout(answer, tempOpenDelay), true;
       return answer(), true;

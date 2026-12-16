@@ -9,6 +9,7 @@ import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
 import TempChatBand from "./conversation/TempChatBand.vue";
 import TempChatClosed from "./conversation/TempChatClosed.vue";
+import TempChatOpening from "./conversation/TempChatOpening.vue";
 import { useTempChat } from "../composables/useTempChat";
 import { useConversationDrop } from "../composables/useConversationDrop";
 import { useCenterOld, CENTER_OLD_NOTICE, TERMINAL_VIEW_NOTICE } from "../composables/useCenterOld";
@@ -346,11 +347,10 @@ defineExpose({ openCenter, openCenterUpdate });
                 <StatusBar :session="tempChat.key.value" :info="tempInfo" :auth="selectedGroup.auth" />
                 <TempChatClosed v-if="tempChat.closed.value" @reopen="tempChat.reopen" />
                 <ConversationView v-else-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
-                <div v-else class="flex min-h-0 flex-1 items-center justify-center text-sm text-(--color-cork-muted)" data-testid="temp-opening">開いています…</div>
-                <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : null" :info="tempInfo" />
+                <TempChatOpening v-else :failed="tempChat.phase.value === 'failed'" :seconds="tempChat.seconds.value" :reason="tempChat.failure.value?.reason" :retryable="tempChat.failure.value?.retryable" @reopen="tempChat.reopen" @back="tempChat.back" @cancel="tempChat.back" />
+                <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
               </template>
               <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
-                <p v-if="tempChat.error.value" class="shrink-0 bg-amber-950 px-3 py-1 text-xs text-amber-100" role="alert" data-testid="temp-error">{{ tempChat.error.value }}</p>
                 <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
                 <!-- 一時チャットの間は main の画面を残して購読だけを止める（http/1.1 の 1 host 6 本の上限で、送信の POST が待たされる） -->
                 <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="selectedGroup.name" :paused="tempChat.isTemp.value" />
