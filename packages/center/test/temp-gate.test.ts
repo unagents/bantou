@@ -23,7 +23,9 @@ test("judgeTool: 道具の表", () => {
   assert.equal(d("Bash", { command: 5 }), "deny");
   assert.equal(d("Bash", {}), "deny");
   for (const n of ["Edit", "Write", "NotebookEdit", "MultiEdit"]) assert.equal(d(n), "deny");
-  for (const n of ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task", "Agent"]) assert.equal(d(n), "allow");
+  for (const n of ["WebSearch", "Task", "Agent"]) assert.equal(d(n), "allow");
+  for (const n of ["Read", "Grep", "Glob", "LS"]) assert.equal(d(n, { pattern: "x", file_path: "a.ts", path: "." }), "allow");
+  assert.equal(d("WebFetch", { url: "https://example.com/" }), "allow");
   assert.equal(d("mcp__bantou__session_brief"), "deny");
   assert.equal(d("mcp__bantou__main_conversation"), "allow");
   assert.equal(d("mcp__bantou__remote_send"), "deny");
@@ -213,7 +215,9 @@ test("判定の表: 旧 tool-policy の取りこぼしが無い", () => {
   assert.equal(d("Bash", { command: "rm -rf /" }), "deny");
   assert.notEqual(d("Bash", {}), "allow");
   for (const t of ["Edit", "Write", "NotebookEdit", "MultiEdit"]) assert.equal(d(t), "deny");
-  for (const t of ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task"]) assert.equal(d(t), "allow");
+  for (const t of ["WebSearch", "Task"]) assert.equal(d(t), "allow");
+  for (const t of ["Read", "Grep", "Glob", "LS"]) assert.equal(d(t, { pattern: "x", path: "." }), "allow");
+  assert.equal(d("WebFetch", { url: "https://example.com/" }), "allow");
   assert.equal(d("mcp__bantou__send_to_main"), "allow");
   assert.equal(d("mcp__bantou__remote_start"), "deny");
   assert.equal(d("mcp__other__x"), "ask");
