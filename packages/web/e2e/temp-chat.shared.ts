@@ -10,6 +10,7 @@ function putTemp(stack: Stack, on = true, err: string | null = null) {
   putConversationSession(stack);
   stack.setTempChat(on, err);
   stack.tempCalls.length = 0;
+  stack.interruptRequests.length = 0;
   stack.conversations[TEMP] = [{ kind: "assistant_block", seq: 1, at: Date.now(), data: { messageId: "t1", index: 0, block: "text", text: "一時の最初の応答" } }];
 }
 
@@ -197,6 +198,24 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect(vis("status-work")).toBeVisible();
     await expect(vis("status-interrupt")).toBeVisible();
     await expect(vis("status-background")).toHaveCount(0);
+  });
+
+  test("D16: while the temp chat answers, interrupt goes to <name>#temp only, never to main", async ({ page, stack }) => {
+    putTemp(stack);
+    stack.center.tools.set("session_list", [
+      { name: CONV, state: "connected", view: "conversation", activity: "working", background: { subagents: 2, tasks: 2 } },
+      { name: "alpha", state: "connected" },
+    ]);
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await conv.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    stack.conversationPush(TEMP, { kind: "status", state: "running" });
+    const stop = conv.getByTestId("status-interrupt").filter({ visible: true });
+    await expect(stop).toBeVisible();
+    await stop.click();
+    await expect.poll(() => stack.interruptRequests).toEqual([TEMP]);
+    expect(stack.interruptRequests).not.toContain(CONV);
   });
 
   test("D15-2: closed from elsewhere: the notice + reopen; the draft stays; reopen opens a new one", async ({ page, stack }) => {
