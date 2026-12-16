@@ -28,8 +28,8 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
   test.describe(`web version ${vp.width}x${vp.height}`, () => {
     test.use({ viewport: vp });
 
-    test("Enter and Shift+Enter and Ctrl+Enter are newlines and never send; the button sends once and keeps focus", async ({ page, stack }) => {
-      const { input, send } = await open(page, stack);
+    test("Enter and Shift+Enter and Ctrl+Enter are newlines and never send; the button sends once and then blurs (keyboard closes) and returns to one row on a touch device", async ({ page, stack }) => {
+      const { input, field, send } = await open(page, stack);
       await expect(input).toHaveAttribute("enterkeyhint", "enter");
       await expect(input).toHaveAttribute("placeholder", "メッセージ");
       await input.click();
@@ -45,7 +45,8 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       await send.click();
       await expect.poll(() => sendReqs(stack)).toEqual([{ session: CONV, text: "a\nb\nc" }]);
       await expect(input).toHaveValue("");
-      expect(await input.evaluate((el) => document.activeElement === el)).toBe(true);
+      expect(await input.evaluate((el) => document.activeElement === el)).toBe(false);
+      await expect(field).not.toHaveAttribute("data-expanded", "");
       await page.waitForTimeout(300);
       expect(sendReqs(stack).length).toBe(1);
       expect(await noSideScroll(page)).toBe(true);

@@ -115,6 +115,7 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1180, height: 820 }]) {
         const t = await setup(page, stack, mode);
         await t.show(t.tool);
         await t.send("tap");
+        await t.input.focus(); // 送信の後は blur 済み。空の欄にフォーカスを置き直す
         await t.tool.evaluate((el) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 7 })));
         await t.input.evaluate((el) => (el as HTMLElement).blur());
         await page.waitForTimeout(50);
@@ -123,6 +124,7 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1180, height: 820 }]) {
         await expect(t.field).not.toHaveAttribute("data-expanded", "");
         // pointerup の後に click が来ない（400ms）時も縮む
         await t.send("tap");
+        await t.input.focus(); // 送信の後は blur 済み。空の欄にフォーカスを置き直す
         await t.tool.evaluate((el) => el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 8 })));
         await t.tool.evaluate((el) => el.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 8 })));
         await t.input.evaluate((el) => (el as HTMLElement).blur());
