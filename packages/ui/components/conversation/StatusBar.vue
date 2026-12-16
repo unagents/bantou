@@ -2,6 +2,7 @@
 // 状態の帯（設計 6、計画 UI5）。作業状態・context・model・permission mode・割り込みの釦（作業中だけ）。
 // 値の元: 会話の event（status・context）を先に、無ければ Session の field（activity・contextUsage）。芯は composables/conversationInput.ts。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { isTempKey } from "../../composables/tempChat";
 import { sessionEventsOf } from "../../composables/conversationEvents";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { barPermissionCheckingOf } from "../../composables/toolRun";
@@ -134,7 +135,7 @@ async function interrupt() {
       <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
       <span v-if="status.model && !(phone && level >= 5)" :class="phone ? (level >= 4 ? 'min-w-12 shrink truncate' : 'max-w-24 shrink-0 truncate') : ''" data-testid="status-model">{{ status.model }}</span>
       <ContextUsage v-if="phone" class="shrink-0" :usage="barUsage" bar data-scope="status" />
-      <span v-if="status.permissionMode && !(phone && level >= 2)" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
+      <span v-if="status.permissionMode && !isTempKey(session) && !(phone && level >= 2)" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
       <UTooltip
         v-if="loginNeeded"
         :text="auth === 'keychain_locked' ? 'ログインを保存できなかった。ホストの keychain を解錠してから再ログイン' : 'claude の認証が切れた。再ログインが要る'"

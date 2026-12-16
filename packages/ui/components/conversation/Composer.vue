@@ -6,6 +6,7 @@
 // 芯は composables/conversationInput.ts。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ImageBig from "./ImageBig.vue";
+import { realNameOf } from "../../composables/tempChat";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, pickBrowserFiles, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, sendWithAttachments } from "../../composables/conversationAttachments";
@@ -24,8 +25,10 @@ const props = defineProps<{
   info?: Session | null;
   /** session の commands（口が出来るまでは空） */
   commands?: readonly SlashCommand[];
+  /** 一時チャットを開く釦を出す（claude の session で center が temp-chat-v1 を持つ時。一時チャットの中では出さない） */
+  canTemp?: boolean;
 }>();
-const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void }>();
+const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void; (e: "openTemp"): void }>();
 
 const { store, version } = useConversationStore();
 const picked = ref(0);
@@ -54,7 +57,8 @@ async function take(session: string, saving: () => Promise<AttachOutcome>) {
 }
 
 /** 手元の file を写真として足す（版に依らず同じ動き。web は File を upload、desktop の app は bytes を保存）。 */
-function uploaderOf(s: string): UploadOne {
+function uploaderOf(key: string): UploadOne {
+  const s = realNameOf(key); // 添付は実名の置き場に共有（一時チャットでも同じ）
   if (attachesFileObjects()) return (f) => sessionAttachFiles(s, [f], true);
   return async (f) => (f.size === 0 ? { saved: [], errors: ["空のファイル（0 byte）は付けられない"] } : sessionAttachBytes(s, new Uint8Array(await f.arrayBuffer())));
 }
@@ -74,12 +78,12 @@ async function attach() {
     if (files.length > 0) addFiles(files);
     return;
   }
-  await take(s, () => sessionAttachPick(s, true));
+  await take(s, () => sessionAttachPick(realNameOf(s), true));
 }
 /** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
 const attachPaths = (paths: string[]) => {
   const s = props.session;
-  return take(s, () => sessionAttachPaths(s, paths, true));
+  return take(s, () => sessionAttachPaths(realNameOf(s), paths, true));
 };
 const attachFiles = async (files: File[]) => addFiles(files);
 /** 貼った画像を写真として足す。文字が在る時は文字だけを貼り、画像は付けない。 */
@@ -317,8 +321,14 @@ const expanded = computed(() => isWeb.value && (focused.value || text.value !== 
 /** 会話の枠そのものがとても低い（横置きの phone + keyboard など）時は、2 段にせず 1 段の形で、外の余白も詰める（釦を見える範囲に残す）。 */
 const tight = ref(false);
 const fieldStyle = computed(() => ({
-  gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
-  gridTemplateAreas: !isWeb.value ? '"top top" "clip input"' : expanded.value && !tight.value ? '"top top top" "input input input" "clip . send"' : '"top top top" "clip input send"',
+  gridTemplateColumns: (props.canTemp ? "2.75rem " : "") + (isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)"),
+  gridTemplateAreas: (() => {
+    const t = props.canTemp ? " temp" : "";
+    const blank = props.canTemp ? "input input input input" : "input input input";
+    const top = props.canTemp ? "top top top top" : "top top top";
+    if (!isWeb.value) return props.canTemp ? '"top top top" "clip temp input"' : '"top top" "clip input"';
+    return expanded.value && !tight.value ? `"${top}" "${blank}" "clip${t} . send"` : `"${top}" "clip${t} input send"`;
+  })(),
 }));
 /** 1 段の web 版は釦を上下の中央に置く（枠の中の上下が同じ）。それ以外は下に寄せる。 */
 const btnSelf = computed(() => (isWeb.value && (!expanded.value || tight.value) ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
@@ -610,6 +620,18 @@ function onKeydown(e: KeyboardEvent) {
       >
         <UIcon name="i-lucide-paperclip" class="size-5" />
         <span v-if="topHidden && attachments.length > 0" class="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-sky-600 px-1 text-[10px] font-semibold leading-4 text-white" data-testid="composer-attach-count">{{ attachments.length }}</span>
+      </button>
+      <button
+        v-if="canTemp"
+        type="button"
+        class="relative grid size-11 place-items-center rounded-full bg-slate-800 text-amber-300 shadow-md [grid-area:temp] hover:bg-slate-700"
+        :class="btnSelf"
+        aria-label="一時チャットを開く"
+        data-testid="composer-temp"
+        @mousedown.prevent
+        @click="emit('openTemp')"
+      >
+        <UIcon name="i-lucide-message-circle" class="size-5" />
       </button>
       <button
         v-if="isWeb"
