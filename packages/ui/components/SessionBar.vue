@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { ContextUsage as Usage, Session } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
@@ -13,6 +14,28 @@ const props = defineProps<{
   /** W33: the session's agent and model (shown as a small mark; absent: not shown). */
   modelMark?: (Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string }) | null;
 }>();
+
+// Phone: the mark hides whole when it does not fit (wrapped out of its clipped box). A hidden mark must not be tappable nor read aloud: measure, then inert + invisible.
+const markBox = ref<HTMLElement | null>(null);
+const markHidden = ref(false);
+function measure() {
+  const box = markBox.value;
+  const mark = box?.querySelector<HTMLElement>("[data-testid='session-model-mark']");
+  if (!box || !mark) return;
+  const b = box.getBoundingClientRect();
+  const m = mark.getBoundingClientRect();
+  markHidden.value = m.top - b.top > 4 || m.right > b.right + 0.5;
+}
+let ro: ResizeObserver | null = null;
+onMounted(() => {
+  measure();
+  if (typeof ResizeObserver !== "undefined" && markBox.value) {
+    ro = new ResizeObserver(measure);
+    ro.observe(markBox.value);
+  }
+});
+onBeforeUnmount(() => ro?.disconnect());
+watch(() => props.modelMark, () => nextTick(measure), { deep: true });
 </script>
 
 <template>
@@ -32,7 +55,7 @@ const props = defineProps<{
     </UTooltip>
     <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
     <!-- Phone: the short mark only; it hides whole (wraps out of the clipped box) before the name loses a pixel. -->
-    <div v-if="modelMark && phone" class="flex h-5 min-w-0 shrink-[1000] flex-wrap overflow-hidden" data-testid="session-model-mark-box">
+    <div v-if="modelMark && phone" ref="markBox" class="flex h-5 min-w-0 shrink-[1000] flex-wrap overflow-hidden" :class="markHidden ? 'invisible' : ''" :inert="markHidden" :aria-hidden="markHidden ? 'true' : undefined" data-testid="session-model-mark-box">
       <span class="w-0" aria-hidden="true" />
       <SessionModelMark class="shrink-0" :session="modelMark" short />
     </div>

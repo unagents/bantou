@@ -200,12 +200,20 @@ for (const w of [320, 800]) {
         const m = await box(page, "session-model-mark");
         expect(bar.h).toBeLessThanOrEqual(40);
         expect(m.w).toBeGreaterThanOrEqual(20); // at least the icon
-        // the phone mark is shown whole or hidden (wrapped out of its clipped box); when shown it stays inside the bar
-        const mb = await page.getByTestId("session-model-mark-box").boundingBox();
-        if (!mb || m.y < mb.y + 4) {
+        // the phone mark is shown whole (no overlap with the name) or hidden (invisible + inert, not tappable, not read aloud)
+        const mb = (await page.getByTestId("session-model-mark-box").boundingBox())!;
+        const shown = m.y < mb.y + 4 && m.x + m.w <= mb.x + mb.width + 0.5;
+        if (shown) {
+          await expect(mark(page)).toBeVisible();
           expect(m.x + m.w).toBeLessThanOrEqual(bar.x + bar.w);
           const a = await box(page, "session-model-agent");
           expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
+          const n = await box(page, "session-bar-name");
+          expect(n.x + n.w).toBeLessThanOrEqual(m.x + 0.5);
+        } else {
+          await expect(mark(page)).toBeHidden();
+          await expect(page.getByTestId("session-model-mark-box")).toHaveAttribute("inert", "");
+          await expect(page.getByTestId("session-model-mark-box")).toHaveAttribute("aria-hidden", "true");
         }
         await openPhoneActions(page);
         for (const id of ["session-remote-open", "session-settings-open", "phone-tab-changes", "composer-attach"]) {
