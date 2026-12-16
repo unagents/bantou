@@ -34,6 +34,9 @@ function real(p: string): string {
 }
 const inside = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
+export function checkPath(raw: string, o: PathPolicyOptions): PathVerdict {
+  return checkOne(raw, o);
+}
 function checkOne(raw: string, o: PathPolicyOptions): PathVerdict {
   if (raw.includes("\0")) return { decision: "deny", reason: "path に NUL がある" };
   let s = raw;

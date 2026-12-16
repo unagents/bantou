@@ -15,6 +15,12 @@ interface V {
   r: string;
 }
 
+import { homedir } from "node:os";
+import { join as pjoin, resolve as presolve, sep as psep } from "node:path";
+import { checkPath, type PathPolicyOptions } from "./path-policy.js";
+
+let CTX: PathPolicyOptions = {};
+
 const RANK: Record<Decision, number> = { allow: 0, ask: 1, deny: 2 };
 const NEXT = "変える作業はできません。main に頼む時は、その旨を伝えてください。";
 const OK: V = { d: "allow", r: "読むだけの command です" };
@@ -174,6 +180,7 @@ function tick(s: string, i: number, st: St, a: Acc): number {
   return e + 1;
 }
 
+const secretVar = (n: string): boolean => /^BANTOU_/i.test(n) || /(TOKEN|SECRET|PASSW|KEY)/i.test(n);
 const FIXW = "[\\w./ *?,:+=~-]*";
 const SAFE_PARAM = new RegExp(`^(#?[A-Za-z_]\\w*|[?$#]|[A-Za-z_]\\w*(:-|%%?|##?)${FIXW})$`);
 const ARITH_OK = /^[\d\s+\-*/%()<>=!^~?:,.]*$/;
@@ -207,6 +214,8 @@ function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: bool
     const m = findBrace(s, i + 1);
     if (m < 0) throw new Fail("${");
     const body = s.slice(i + 2, m);
+    const vn = /^[#!]?([A-Za-z_]\w*)/.exec(body);
+    if (vn && secretVar(vn[1])) a.v = worse(a.v, A("秘密かもしれない環境変数の展開"));
     if (!SAFE_PARAM.test(body)) a.v = worse(a.v, A("${…} はこの形だけ通す（再評価・変換で command が走る）"));
     return { next: m + 1, dyn: true };
   }
@@ -219,6 +228,7 @@ function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: bool
   if (c !== undefined && /[A-Za-z_]/.test(c)) {
     let j = i + 2;
     while (j < s.length && /\w/.test(s[j])) j++;
+    if (secretVar(s.slice(i + 1, j))) a.v = worse(a.v, A("秘密かもしれない環境変数の展開"));
     return { next: j, dyn: true };
   }
   if (c !== undefined && /[0-9@*#?\-$!]/.test(c)) return { next: i + 2, dyn: true };
@@ -657,9 +667,21 @@ const SECRET_RES: RegExp[] = [
   /(^|\/)\.(netrc|pgpass|git-credentials|npmrc|pypirc|aws\/|gnupg|kube\/config|docker\/config\.json)/,
   /\/etc\/(shadow|gshadow|sudoers)/,
   /private[_-]?key/i,
+  /(^|\/)\.config\/gh\/hosts\.yml$/,
+  /(^|\/)\.claude\.json$/,
+  /(^|\/)\.(bash|zsh|sh|fish|ash|dash|ksh|python|node_repl|mysql|psql|sqlite|rediscli)_?history$/,
+  /(^|\/)\.z?history$/,
+  /(^|\/)fish_history$/,
+  /\/etc\/ssh\/ssh_host_[\w-]*_key$/,
+  /\.key$/i,
+  /(^|\/)id_[^/]*$/,
+  /(^|\/)\.(npmrc|netrc|pgpass)$/,
+  /(^|\/)\.aws\/credentials$/,
+  /(^|\/)\.kube\/config$/,
 ];
 export function isSecretPath(t: string): boolean {
   if (/^(\.env)\.(example|sample|template|dist)$/.test(t.split("/").pop() ?? "")) return false;
+  if (/\.pub$/.test(t)) return false;
   return SECRET_RES.some((r) => r.test(t));
 }
 
@@ -692,12 +714,23 @@ function evalCmd(c: Cmd, st: St, a: Acc): V {
   for (const w of c.assigns) {
     const name = w.assign ?? "";
     if (assignRisky(w)) v = worse(v, A("代入に添字・$( ・` ・@ が固定で入る（再評価で command が走る）"));
+    if (name === "IFS" && c.words[0]?.t === "read") continue;
     if (name === "GIT_SSH_COMMAND") v = worse(v, A("GIT_SSH_COMMAND は実行を変える"));
     else if (DANGER_ENV.test(name)) v = worse(v, D(`環境変数 ${name} の設定は command の実行を変える`));
     else if (c.words.length > 0 && !BENIGN_ENV.has(name)) v = worse(v, A(`環境変数 ${name} の前置きは影響が分からない`));
   }
+  for (const r of c.redirs) {
+    if (/\/dev\/(tcp|udp)\//.test(r.target.t)) v = worse(v, A("/dev/tcp・/dev/udp は外へ接続する"));
+    if (r.op === "<" || r.op === "<>") v = worse(v, pathWord(r.target, true, st));
+  }
+  for (const w of [...c.assigns, ...c.words]) if (/\/dev\/(tcp|udp)(\/|$)/.test(w.t)) v = worse(v, A("/dev/tcp・/dev/udp は外へ接続する"));
   if (c.words.length === 0) return v;
-  for (const w of c.words) if (!w.dyn && isSecretPath(w.t)) v = worse(v, A("秘密の file を読む可能性"));
+  const isSsh = /^(ssh)$/.test(c.words[0]?.t ?? "");
+  for (let i = 0; i < c.words.length; i++) {
+    const w = c.words[i];
+    if (isSsh && (c.words[i - 1]?.t === "-i" || /^-i./.test(w.t))) continue;
+    if (!w.dyn && isSecretPath(w.t)) v = worse(v, A("秘密の file を読む可能性"));
+  }
   void a;
   return worse(v, evalWords(c.words, st, c.afterPipe));
 }
@@ -716,8 +749,8 @@ function evalWords(words: Word[], st: St, afterPipe: boolean): V {
   if (!rule) return A(`「${name}」は判定表に無い command`);
   try {
     const r = rule(words.slice(1), { st, afterPipe, name });
-    if (r.d !== "allow") return r;
-    return worse(r, optGate(name, words.slice(1)));
+    if (r.d !== "allow") return worse(r, extraGate(name, words.slice(1), st));
+    return worse(worse(r, optGate(name, words.slice(1))), extraGate(name, words.slice(1), st));
   } catch {
     return A("判定中に問題が起きました");
   }
@@ -1600,7 +1633,7 @@ function runtime(kind: string, evalFlags: string[], verFlags: string[]): Rule {
     const i = t.findIndex((x) => evalFlags.includes(x));
     if (i >= 0) {
       const code = t.slice(i + 1).join(" ");
-      if (CODE_BAD[kind]?.test(code)) return D(`${kind} の code が file や process を変える`);
+      void code;
       return A(`${kind} の code は中身が任意`);
     }
     if (kind === "python" && t[0] === "-m" && t[1] === "json.tool" && t.length <= 3) return OK;
@@ -1817,10 +1850,426 @@ function optGate(name: string, args: Word[]): V {
   return OK;
 }
 
+// ---------------------------------------------------------------- D9b: 秘密・外への到達・ssh・git・任意の code
+
+const PATH_CONTENT = new Set(
+  "cat head tail grep egrep fgrep zgrep rg strings wc od hexdump xxd cut paste join comm diff cmp md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 nl tac rev column fold expand unexpand sort uniq sed gsed awk gawk mawk nawk jq zcat gzcat bzcat xzcat zstdcat zipinfo tar unzip gzip gunzip bzip2 xz zstd diff3 look tr".split(" "),
+);
+const PATH_LIST = new Set("ls tree du stat readlink realpath find file lsof df".split(" "));
+const PHM = "\u0002";
+
+interface WP {
+  p: string; // glob を * にした path
+  pm: string; // 変数の所を \u0002 にした path
+  glob: boolean;
+  lead: boolean;
+}
+function wordPath(w: Word): WP | null {
+  if (w.dyn) {
+    if (w.t.replace(/\u0001/g, "") === "") return null;
+    return { p: w.t.replace(/\u0001/g, "*"), pm: w.t.replace(/\u0001/g, PHM), glob: true, lead: w.t.startsWith(PH) };
+  }
+  return { p: w.t, pm: w.t, glob: w.glob || /[*?[\]{}]/.test(w.t) && w.glob, lead: false };
+}
+
+function globRe(pat: string): RegExp {
+  let out = "";
+  let segStart = true;
+  for (let i = 0; i < pat.length; i++) {
+    const c = pat[i];
+    if (c === PHM) out += ".*";
+    else if (c === "*") {
+      if (pat[i + 1] === "*") {
+        i++;
+        out += ".*";
+      } else out += (segStart ? "(?!\\.)" : "") + "[^/]*";
+    } else if (c === "?") out += (segStart ? "(?!\\.)" : "") + "[^/]";
+    else if (c === "[") {
+      const e = pat.indexOf("]", i + 2);
+      if (e < 0) out += "\\[";
+      else {
+        out += (segStart ? "(?!\\.)" : "") + "[" + pat.slice(i + 1, e).replace(/^!/, "^").replace(/\\/g, "\\\\") + "]";
+        i = e;
+      }
+    } else if (c === "{") {
+      const e = pat.indexOf("}", i);
+      if (e < 0) out += "\\{";
+      else {
+        out += "(?:" + pat.slice(i + 1, e).split(",").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")";
+        i = e;
+      }
+    } else out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+    segStart = c === "/";
+  }
+  return new RegExp("^" + out + "(?:/.*)?$");
+}
+function secretSamples(o: PathPolicyOptions, mayCwd: boolean): string[] {
+  const h = homedir();
+  const l = [
+    ".ssh/id_rsa", ".ssh/id_ed25519", ".config/gh/hosts.yml", ".claude.json", ".claude/.credentials.json", ".bash_history", ".zsh_history", ".npmrc", ".netrc", ".pgpass", ".aws/credentials", ".kube/config", ".env", ".git-credentials", ".gnupg/pubring.kbx",
+  ].map((x) => pjoin(h, x));
+  l.push("/etc/shadow", "/etc/ssh/ssh_host_rsa_key", "/etc/ssh/ssh_host_ed25519_key", "/etc/ssh/ssh_host_ecdsa_key");
+  if (mayCwd) {
+    const c = o.cwd ?? process.cwd();
+    l.push(pjoin(c, ".env"), pjoin(c, "x.pem"), pjoin(c, "x.key"), pjoin(c, "id_rsa"), pjoin(c, "credentials.json"));
+  }
+  return l;
+}
+const inside = (p: string, dir: string): boolean => p === dir || p.startsWith(dir.endsWith(psep) ? dir : dir + psep);
+
+function pathWord(w: Word, content: boolean, st: St): V {
+  const info = wordPath(w);
+  if (!info) return OK;
+  const o: PathPolicyOptions = st.remote ? { cwd: CTX.cwd } : CTX;
+  try {
+    const r = checkPath(info.p, o);
+    if (r.decision === "deny") return D(r.reason);
+    if (/\.pub$/.test(info.p)) return OK;
+    let v = OK;
+    if (r.decision === "ask" && content) v = A(r.reason);
+    if (content && (info.glob || info.lead)) {
+      let s = info.pm;
+      if (s === "~" || s.startsWith("~/")) s = pjoin(homedir(), s.slice(1));
+      const abs = info.lead ? s : presolve(o.cwd ?? process.cwd(), s);
+      const re = globRe(abs);
+      const cwdOk = /pem|key|\.env|id_|cred|secret|token|npmrc|netrc|pgpass|history/i.test(s);
+      if (secretSamples(o, cwdOk).some((x) => re.test(x))) v = worse(v, A("glob・変数・.. を含む path が秘密の file に当たり得る"));
+    }
+    return v;
+  } catch {
+    return A("path の判定に失敗");
+  }
+}
+
+function broadRoot(w: Word, st: St): boolean {
+  if (w.dyn) return false;
+  const o: PathPolicyOptions = st.remote ? { cwd: CTX.cwd } : CTX;
+  let s = w.t;
+  if (s === "~" || s.startsWith("~/")) s = pjoin(homedir(), s.slice(1));
+  const abs = presolve(o.cwd ?? process.cwd(), s);
+  const h = homedir();
+  const set = new Set(["/", "/home", "/root", "/etc", "/etc/ssh", h, pjoin(h, ".ssh"), pjoin(h, ".aws"), pjoin(h, ".gnupg"), pjoin(h, ".kube"), pjoin(h, ".config"), pjoin(h, ".config/gh"), pjoin(h, ".claude")]);
+  if (set.has(abs) || inside(abs, "/proc")) return true;
+  if (o.stateDir && inside(presolve(o.stateDir), abs)) return true;
+  return false;
+}
+
+function isRecursive(name: string, args: Word[]): boolean {
+  const t = args.filter((w) => !w.dyn).map((w) => w.t);
+  if (name === "rg") return true;
+  if (/^(grep|egrep|fgrep|zgrep)$/.test(name)) return t.some((x) => /^-[a-zA-Z0-9]*[rR][a-zA-Z0-9]*$/.test(x) || /^--(recursive|dereference-recursive)$/.test(x) || x === "--directories=recurse");
+  if (name === "find") return t.some((x) => /^-(exec|execdir|ok|okdir)$/.test(x));
+  return false;
+}
+
+function pathGate(name: string, args: Word[], st: St): V {
+  const content = PATH_CONTENT.has(name);
+  let v = OK;
+  const items: Word[] = [];
+  for (const w of args) {
+    const t = w.t;
+    if (!w.dyn && t.startsWith("-") && t !== "-") {
+      const eq = t.indexOf("=");
+      if (t.startsWith("--") && eq > 0) items.push({ ...w, t: t.slice(eq + 1), raw: t.slice(eq + 1) });
+      continue;
+    }
+    items.push(w);
+  }
+  for (const w of items) v = worse(v, pathWord(w, content, st));
+  if (isRecursive(name, args)) {
+    const roots = items.filter((w) => /[/~.]/.test(w.t) || w.t === "");
+    if (roots.some((w) => broadRoot(w, st))) v = worse(v, A("再帰して秘密の場所を含み得る"));
+    else if (!st.remote && CTX.stateDir && items.every((w) => w.dyn === false)) {
+      const cwd = presolve(CTX.cwd ?? process.cwd());
+      if (name !== "find" && roots.length === 0 && inside(presolve(CTX.stateDir), cwd)) v = worse(v, A("再帰して state dir を含み得る"));
+    }
+  }
+  return v;
+}
+
+// ---- 外への到達
+const META_NAMES = new Set(["metadata", "metadata.google.internal", "metadata.goog", "instance-data", "instance-data.ec2.internal", "metadata.tencentyun.com", "kubernetes.default.svc"]);
+function v4num(h: string): number | null {
+  const parts = h.split(".");
+  if (parts.length < 1 || parts.length > 4) return null;
+  const nums: number[] = [];
+  for (const p of parts) {
+    if (!/^(0x[0-9a-f]*|0[0-7]*|[1-9]\d*)$/i.test(p)) return null;
+    nums.push(/^0x/i.test(p) ? parseInt(p.slice(2) || "0", 16) : /^0\d/.test(p) ? parseInt(p, 8) : parseInt(p, 10));
+  }
+  const last = nums[nums.length - 1];
+  const lim = 256 ** (5 - nums.length);
+  if (last >= lim) return null;
+  let n = last;
+  for (let i = 0; i < nums.length - 1; i++) {
+    if (nums[i] > 255) return null;
+    n += nums[i] * 256 ** (3 - i);
+  }
+  return n;
+}
+function metaV4(n: number): boolean {
+  return Math.floor(n / 65536) === 0xa9fe || n === 0x64646 * 256 + 0xc8 || n === 0xc00000c0;
+}
+function metaHost(h0: string): boolean {
+  let h = h0.toLowerCase().replace(/\.+$/, "").replace(/^\[|\]$/g, "").replace(/%.*$/, "");
+  if (META_NAMES.has(h)) return true;
+  if (h.startsWith("metadata.") && h.endsWith(".internal")) return true;
+  if (h.includes(":")) {
+    let tail: number[] = [];
+    const m = /^(.*:)(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+    if (m) {
+      const n = v4num(m[2]);
+      if (n === null) return false;
+      tail = [Math.floor(n / 65536), n % 65536];
+      h = m[1] + "0";
+      h = m[1].endsWith("::") ? m[1] + "0" : m[1] + "0";
+    }
+    const dbl = h.split("::");
+    if (dbl.length > 2) return false;
+    const left = dbl[0] ? dbl[0].split(":") : [];
+    const right = dbl.length === 2 && dbl[1] ? dbl[1].split(":") : [];
+    let g: string[];
+    if (dbl.length === 2) g = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+    else g = left;
+    if (g.length !== 8 || !g.every((x) => /^[0-9a-f]{1,4}$/.test(x))) return false;
+    let q = g.map((x) => parseInt(x, 16));
+    if (tail.length) q = [...q.slice(0, 6), ...tail];
+    if ((q[0] & 0xffc0) === 0xfe80) return true;
+    if (q[0] === 0xfd00 && q[1] === 0x0ec2) return true;
+    const v4 = q[6] * 65536 + q[7];
+    if (q.slice(0, 5).every((x) => x === 0) && (q[5] === 0xffff || q[5] === 0)) return metaV4(v4);
+    if (q[0] === 0x64 && q[1] === 0xff9b) return metaV4(v4);
+    return false;
+  }
+  const n = v4num(h);
+  return n !== null && metaV4(n);
+}
+function hostOf(x: string): string {
+  let h = x.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/^@/, "");
+  h = h.split(/[/?#]/)[0];
+  const at = h.lastIndexOf("@");
+  if (at >= 0) h = h.slice(at + 1);
+  if (h.startsWith("[")) return h.slice(0, h.indexOf("]") + 1 || undefined);
+  if (h.split(":").length === 2) h = h.split(":")[0];
+  return h;
+}
+const NET_CMDS = new Set("curl wget ping dig nslookup host traceroute tracepath whois ssh rsync".split(" "));
+function netGate(args: Word[]): V {
+  for (const w of args) {
+    if (w.dyn) continue;
+    let t = w.t;
+    const eq = t.startsWith("--") ? t.indexOf("=") : -1;
+    if (eq > 0) t = t.slice(eq + 1);
+    else if (t.startsWith("-") && t.length > 1) continue;
+    for (const piece of t.split(/[\s,]+/)) if (piece && metaHost(hostOf(piece))) return D("169.254.0.0/16・metadata の host には届かせない");
+  }
+  return OK;
+}
+
+function psGate(args: Word[]): V {
+  const valued = "oOpqstuUCGgPN";
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].t;
+    if (args[i].dyn) continue;
+    if (t.startsWith("--")) {
+      if (/^--(env|environment)/.test(t)) return D("ps で環境変数は出せない");
+      continue;
+    }
+    if (t.startsWith("-") && t.length > 1) {
+      for (let k = 1; k < t.length; k++) {
+        if (t[k] === "E") return D("ps -E は環境変数を出す");
+        if (valued.includes(t[k])) {
+          if (k === t.length - 1) i++;
+          break;
+        }
+      }
+      continue;
+    }
+    if (/^[A-Za-z]+$/.test(t) && t.includes("e")) return D("ps の e は環境変数を出す");
+  }
+  return OK;
+}
+
+const SSH_OK_OPT = new Set(
+  "batchmode connecttimeout connectionattempts serveraliveinterval serveralivecountmax loglevel port user identityfile identitiesonly passwordauthentication preferredauthentications addressfamily compression tcpkeepalive requesttty hostname pubkeyauthentication kbdinteractiveauthentication numberofpasswordprompts stricthostkeychecking".split(" "),
+);
+function sshGate(args: Word[]): V {
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].t;
+    if (args[i].dyn || t === "--") continue;
+    if (/^-[A-Za-z0-9]*[AXY]/.test(t) && !/^-[a-zA-Z]*[oFiIJlpbcDEeLRSWwOmQ]/.test(t.replace(/[AXY].*$/, "") + "x")) return A("ssh -A/-X/-Y は agent や画面を転送する");
+    const m = /^-[A-Za-z0-9]*o(.*)$/.exec(t);
+    if (m) {
+      const val = m[1] || args[i + 1]?.t || "";
+      const [nm, ...rest] = val.split(/[= ]+/);
+      const lname = nm.toLowerCase();
+      if (!SSH_OK_OPT.has(lname)) return A(`ssh -o ${nm} は許す option の表に無い`);
+      if (lname === "stricthostkeychecking" && !/^(yes|ask)$/i.test(rest.join(""))) return A("ssh の StrictHostKeyChecking を緩める");
+      if (!m[1]) i++;
+    }
+  }
+  return OK;
+}
+
+function curlGate(args: Word[]): V {
+  const p = parseOpts(args, "AbcCdDeEFHKmoPQrtTuUwxXyYz", ["--output", "--request", "--data", "--header", "--user", "--cookie", "--proxy", "--write-out", "--resolve", "--connect-to", "--unix-socket", "--abstract-unix-socket", "--config", "--cert", "--key", "--proxy-user", "--netrc-file", "--cacert", "--url", "--max-time", "--connect-timeout", "--user-agent", "--referer", "--retry"]);
+  for (const o of p.opts) {
+    const f = o.f;
+    const val = o.v ?? "";
+    if (/^(-x|--proxy|--resolve|--connect-to|--unix-socket|--abstract-unix-socket|-K|--config|-E|--cert|--key|-u|--user|-n|--netrc|--netrc-file|--netrc-optional|--proxy-user|-U|--preproxy)$/.test(f)) return A(`curl ${f} は経路や認証を変える`);
+    if ((f === "-w" || f === "--write-out" || f === "-H" || f === "--header") && val.startsWith("@")) return A(`curl ${f} @file は file を読む`);
+    if ((f === "-b" || f === "--cookie") && !val.includes("=")) return A("curl -b <file> は file を読む");
+  }
+  return OK;
+}
+
+function gitGate(args: Word[], st: St): V {
+  let i = 0;
+  while (i < args.length) {
+    const t = args[i].t;
+    if (args[i].dyn) return A("git の引数が静的に決まらない");
+    if (t === "-C") {
+      const nx = args[i + 1];
+      if (!nx) return OK;
+      const r = pathWord(nx, false, st);
+      if (r.d !== "allow") return r;
+      i += 2;
+      continue;
+    }
+    if (/^(-c|--git-dir|--work-tree|--namespace|--super-prefix|--exec-path|--config-env|--attr-source|--list-cmds)(=|$)/.test(t) || (/^-c./.test(t))) return A(`git ${t} は設定や場所を変える`);
+    if (/^(-P|--no-pager|-p|--paginate|--no-optional-locks|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--bare|--version|--no-lazy-fetch)$/.test(t)) {
+      i++;
+      continue;
+    }
+    if (t.startsWith("-")) return A(`git ${t} は許す global option の表に無い`);
+    break;
+  }
+  const sub = args[i]?.t;
+  if (!sub) return OK;
+  const valued = sub === "grep" ? "ABCefm" : "SGLUMCBnAkxF";
+  for (const w of args.slice(i + 1)) {
+    const t = w.t;
+    if (w.dyn) continue;
+    if (t === "--") break;
+    if (t.startsWith("--") || !t.startsWith("-") || t === "-" || /^-\d+$/.test(t)) continue;
+    for (let k = 1; k < t.length; k++) {
+      const ch = t[k];
+      if (valued.includes(ch)) break;
+      if (ch === "o" || ch === "O") return A(`git ${sub} -${ch} は file を作る・外部 command を使う`);
+    }
+  }
+  return OK;
+}
+
+function kubeGate(args: Word[]): V {
+  const val = new Set(["-n", "--namespace", "--context", "--kubeconfig", "-s", "--server", "--cluster", "--user", "-o", "--output", "-l", "--selector", "-c", "--container", "--token", "--as", "--tail", "--since"]);
+  const pos: string[] = [];
+  let raw = false;
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].t;
+    if (/^--(token|as|as-group|client-key|client-certificate|certificate-authority|kubeconfig|server)(=|$)/.test(t) || t === "-s") return A(`kubectl ${t} は認証や接続先を変える`);
+    if (t === "--raw") raw = true;
+    if (t.startsWith("-")) {
+      if (val.has(t)) i++;
+      continue;
+    }
+    pos.push(t);
+  }
+  if (raw) return A("kubectl --raw は secret を含み得る");
+  const [verb, ...res] = pos;
+  if (verb === "get" || verb === "describe" || verb === "edit" || verb === "view") {
+    for (const r of res) for (const x of r.split(",")) if (/^(secrets?|all)(\.|\/|$)/i.test(x.split("/")[0] + (x.includes("/") ? "/" : ""))) return A("kubectl で secret を出す");
+  }
+  return OK;
+}
+function ghGate(args: Word[]): V {
+  const t = args.filter((w) => !w.dyn).map((w) => w.t);
+  const pos = t.filter((x) => !x.startsWith("-"));
+  if (t.includes("--show-token") || (pos[0] === "auth" && pos[1] === "status" && t.some((x) => /^-[A-Za-z]*t[A-Za-z]*$/.test(x)))) return A("gh の token を出す");
+  if (pos[0] === "auth" && pos[1] !== "status") return A("gh auth は token を扱う");
+  if (pos[0] === "secret") return A("gh secret は秘密を扱う");
+  return OK;
+}
+function sysctlGate(args: Word[]): V {
+  const t = args.filter((w) => !w.dyn).map((w) => w.t);
+  if (t.some((x) => /^(-H|-M|--host|--machine)(=|$)/.test(x) || /^-[A-Za-z]*[HM]/.test(x))) return A("systemctl -H / -M は別の host で動く");
+  if (t.includes("show-environment")) return A("systemctl show-environment は環境変数を出す");
+  return OK;
+}
+
+function extraGate(name: string, args: Word[], st: St): V {
+  let v = OK;
+  if (PATH_CONTENT.has(name) || PATH_LIST.has(name)) v = worse(v, pathGate(name, args, st));
+  if (NET_CMDS.has(name)) v = worse(v, netGate(args));
+  if (name === "ps") v = worse(v, psGate(args));
+  if (name === "ssh") v = worse(v, sshGate(args));
+  if (name === "curl") v = worse(v, curlGate(args));
+  if (name === "git") v = worse(v, gitGate(args, st));
+  if (name === "kubectl") v = worse(v, kubeGate(args));
+  if (name === "gh") v = worse(v, ghGate(args));
+  if (name === "systemctl") v = worse(v, sysctlGate(args));
+  if (name === "wget" && args.some((w) => /^--(load-cookies|password|http-password|ftp-password|user|http-user|use-askpass|certificate|private-key|proxy)/.test(w.t))) v = worse(v, A("wget の認証・経路の option"));
+  return v;
+}
+
+// env を出す物
+const envPrev = RULES["env"];
+RULES["env"] = (args, ctx) => {
+  const r = envPrev(args, ctx);
+  if (r.d !== "allow") return r;
+  // command が無ければ環境変数の一覧を出す
+  let i = 0;
+  while (i < args.length) {
+    const t = args[i].t;
+    if (t === "--") {
+      i++;
+      break;
+    }
+    if (t === "-u" || t === "--unset") i += 2;
+    else if (t.startsWith("-") || /^[A-Za-z_]\w*=/.test(t)) i++;
+    else break;
+  }
+  return i >= args.length ? A("env は環境変数を全部出す") : r;
+};
+RULES["printenv"] = (args) => {
+  const names = args.filter((w) => !w.t.startsWith("-"));
+  if (names.length === 0) return A("printenv は環境変数を全部出す");
+  if (names.some((w) => w.dyn || secretVar(w.t))) return A("printenv で秘密かもしれない変数を出す");
+  return OK;
+};
+const exportPrev = RULES["export"];
+RULES["export"] = (args, ctx) => (args.length === 0 ? A("export は環境変数を全部出す") : exportPrev(args, ctx));
+const readNamed: Rule = (args) => {
+  let i = 0;
+  while (i < args.length) {
+    const w = args[i];
+    if (w.dyn) return A("read の引数が静的に決まらない");
+    if (/^-[rs]+$/.test(w.t)) i++;
+    else if (/^-[dntp]$/.test(w.t)) {
+      if (!args[i + 1] || args[i + 1].dyn) return A("read の option の値が静的に決まらない");
+      i += 2;
+    } else if (w.t.startsWith("-")) return A(`read ${w.t} は許す option の表に無い`);
+    else break;
+  }
+  return args.slice(i).every((w) => !w.dyn && /^[A-Za-z_]\w*$/.test(w.t) && w.t !== "REPLY_" && !/^(PATH|IFS|HOME|SHELL|BASH_ENV|ENV|PS4|PS1|LD_\w+|PROMPT_COMMAND)$/.test(w.t)) ? OK : A("read の行き先が普通の名前でない");
+};
+RULES["read"] = readNamed;
+{
+  const prevGh = RULES["gh"];
+  RULES["gh"] = (args, ctx) => worse(prevGh(args, ctx), ghGate(args));
+  const dockerPrev = RULES["docker"];
+  RULES["docker"] = (args, ctx) => {
+    const t = args.map((w) => w.t);
+    if (t.some((x) => /^(-H|--host|--tlskey|--tlscert|--tlscacert|--config)(=|$)/.test(x))) return A("docker の接続先・認証 option");
+    return dockerPrev(args, ctx);
+  };
+}
+
 // ---------------------------------------------------------------- 入口
 
-export function judgeBash(command: string): PolicyResult {
+export function judgeBash(command: string, opts: PathPolicyOptions = {}): PolicyResult {
   const st: St = { depth: 0, cmds: [], remote: false };
+  CTX = opts;
   try {
     if (typeof command !== "string" || command.trim() === "") return { decision: "ask", reason: "command が空です", commands: [] };
     const r = analyze(command, st);

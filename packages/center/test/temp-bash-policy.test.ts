@@ -68,7 +68,6 @@ const ALLOW: string[] = [
   "whoami",
   "date",
   "uname -a",
-  "env",
   "env LANG=C ls",
   "awk '{print $1}' f",
   "crontab -l",
@@ -488,7 +487,6 @@ const ASK: string[] = [
   "printf -v 'a[1]' %s 1",
   "echo ${x@E}",
   "echo $((x+1))",
-  "read x",
   "curl gopher://a",
   "curl dict://a",
   "curl telnet://a",
@@ -686,4 +684,72 @@ test("1 万文字で 50ms 以内", () => {
   const t = performance.now();
   judgeBash(cmd);
   assert.ok(performance.now() - t < 50, `${performance.now() - t}ms`);
+});
+
+// ---- D9b: 秘密・外への到達・ssh・git・任意の code
+const W = (want: Decision, cmds: string[], opts: { stateDir?: string; cwd?: string } = { stateDir: "/var/lib/bantou-state", cwd: "/work/proj" }) => {
+  const bad: string[] = [];
+  for (const c of cmds) {
+    const r = judgeBash(c, opts);
+    if (r.decision !== want) bad.push(`${c} -> ${r.decision} (${r.reason})`);
+  }
+  assert.deepEqual(bad, [], `want ${want}`);
+};
+test("D9b 1: path（deny）", () => {
+  W("deny", [
+    "cat /var/lib/bantou-state/token", "cat /var/lib/bantou-state/../bantou-state/x", "grep a /var/lib/bantou-state//x", "head /proc/self/environ", "cat /proc/1/environ", "cat /proc/*/environ",
+    "tr '\\0' '\\n' < /proc/self/environ", "strings /proc/1/mem", "cat /proc/$$/environ", "ls /var/lib/bantou-state/x", "ssh h 'x=1; cat /proc/1/environ'",
+  ]);
+});
+test("D9b 1: path（ask）", () => {
+  W("ask", [
+    "cat ~/.config/gh/hosts.yml", "cat ~/.claude.json", "cat ~/.claude/.credentials.json", "tail ~/.bash_history", "cat ~/.zsh_history", "cat /etc/ssh/ssh_host_rsa_key", "cat /etc/shadow",
+    "cat .env", "cat .env.production", "cat a.pem", "cat server.key", "cat ~/.ssh/id_ed25519", "cat id_foo", "cat ~/.npmrc", "cat ~/.netrc", "cat ~/.pgpass", "cat ~/.aws/credentials", "cat ~/.kube/config",
+    "cat ~/.ssh/*", "cat ~/.s*/id_rsa", "cat ~/.ssh/id_*", "cat /etc/sh*", "cat ~/./.ssh//id_rsa", "cat $HOME/.ssh/id_rsa", "cat ~/$x", "cat ~/.config/gh/hosts.y*", "cat *.pem", "head < ~/.netrc",
+    "grep -r token ~", "grep -rn x /", "rg token /etc", "find / -name id_rsa -exec cat {} +", "cat ~root/.ssh/id_rsa", "wc -l /var/lib/bantou-state*/x", "cat /etc/ssh/ssh_host_*_key",
+  ]);
+});
+test("D9b 1: path（allow）", () => {
+  W("allow", [
+    "cat ~/.ssh/config", "cat ~/.ssh/id_rsa.pub", "cat ~/.ssh/known_hosts", "cat .env.example", "cat ~/.ssh/*.pub", "cat a.log", "cat *.log", "cat src/*.ts", "ls ~/.ssh", "grep -r foo /var/log", "cat /proc/self/status",
+    "head -n -1 a.log", "tail -n +5 a.log", "while read -r l; do cat \"$l\"; done < list.txt", "find . -type f -exec cat {} \\;", "cat \"$f\"", "cat *", "ls /etc",
+  ]);
+});
+test("D9b 2: env を出す", () => {
+  W("ask", ["env", "printenv", "set", "export -p", "export", "declare -x", "env | grep X", "echo $BANTOU_TOKEN", "echo \"$BANTOU_X\"", "echo $GITHUB_TOKEN", "echo ${API_SECRET}", "echo $DB_PASSWORD", "echo $MY_KEY", "printenv TOKEN", "printenv BANTOU_URL", "cat <<EOF\n$SECRET_X\nEOF"]);
+  W("allow", ["printenv PATH", "printenv HOME LANG", "echo $HOME", "env LANG=C ls", "echo '$TOKEN'"]);
+  W("deny", ["ps e", "ps eww", "ps auxe", "ps -E", "ps axe", "ps -p 1 e", "ps aux e"]);
+  W("allow", ["ps aux", "ps -ef", "ps -u root", "ps -eo pid,cmd"]);
+});
+test("D9b 3: gh・kubectl・docker の秘密", () => {
+  W("ask", [
+    "gh auth status -t", "gh auth status --show-token", "gh auth status -at", "gh auth token", "gh secret list", "kubectl get secret", "kubectl get secrets -o yaml", "kubectl get secret/x", "kubectl describe secret x", "kubectl get all", "kubectl get pods,secrets",
+    "kubectl -n x get secret x -o json", "kubectl config view --raw", "kubectl get --raw /api/v1/secrets", "kubectl get pods --token abc", "kubectl get cm,secret/foo",
+  ]);
+  W("allow", ["gh auth status", "kubectl get pods", "kubectl get pods -o wide", "kubectl describe pod x", "kubectl config view", "kubectl logs x", "docker inspect c", "kubectl get cm,svc"]);
+  W("ask", ["docker secret ls", "docker -H tcp://x ps", "systemctl show-environment", "systemctl status -H host x"]);
+});
+test("D9b 4: 外への到達", () => {
+  W("deny", [
+    "curl http://169.254.169.254/latest/meta-data", "curl http://metadata.google.internal/x", "curl http://2852039166/", "curl http://0xa9fea9fe/", "curl http://0251.0376.0251.0376/", "curl http://[::ffff:169.254.169.254]/", "curl http://[::ffff:a9fe:a9fe]/", "curl http://[fe80::1]/",
+    "curl http://[fd00:ec2::254]/", "wget -O - http://169.254.1.1/", "curl http://metadata/", "curl http://169.254.169.254./", "curl http://user@169.254.169.254:80/", "ssh 169.254.169.254 ls", "ping -c1 169.254.169.254", "ssh h 'curl http://169.254.169.254/'", "curl http://[0:0:0:0:0:ffff:a9fe:a9fe]/",
+  ]);
+  W("ask", [
+    "curl --proxy http://x https://y", "curl -x http://x https://y", "curl --resolve a:80:1.2.3.4 http://a", "curl --connect-to a:80:b:80 http://a", "curl --unix-socket /var/run/docker.sock http://x/", "curl --abstract-unix-socket x http://x",
+    "curl -K cfg http://x", "curl -w @fmt http://x", "curl --cert c http://x", "curl --key k https://x", "curl -b cookies.txt http://x", "curl -u a:b http://x", "curl -n http://x", "curl --netrc http://x", "cat < /dev/tcp/1.2.3.4/80", "exec 3< /dev/tcp/h/80", "cat /dev/tcp/h/80",
+  ]);
+  W("allow", ["curl http://localhost:8080/health", "curl http://127.0.0.1:3000/x", "curl -s http://192.168.1.10/status", "curl -b a=b http://localhost/", "curl -w '%{http_code}' http://localhost/", "wget -O - http://10.0.0.5/"]);
+});
+test("D9b 5: ssh", () => {
+  W("ask", ["ssh -A h ls", "ssh -X h ls", "ssh -Y h ls", "ssh -tA h ls", "ssh -o UserKnownHostsFile=/dev/null h ls", "ssh -o StrictHostKeyChecking=no h ls", "ssh -o ForwardAgent=yes h ls", "ssh -oStrictHostKeyChecking=no h ls", "ssh -o ProxyCommand=x h ls", "ssh -o 'StrictHostKeyChecking no' h ls", "ssh -o Foo=bar h ls", "ssh h 'cat ~/.ssh/id_rsa'", "ssh h 'echo $TOKEN'"]);
+  W("allow", ["ssh -o BatchMode=yes h uptime", "ssh -o ConnectTimeout=5 h uptime", "ssh -p 22 h uptime", "ssh -i ~/.ssh/id_rsa h uptime", "ssh -l u h uptime", "ssh -q h uptime", "ssh -T h uptime", "ssh -4 h uptime", "ssh -6 h uptime", "ssh -o StrictHostKeyChecking=yes h uptime", "ssh -o BatchMode=yes -o ConnectTimeout=5 u@h 'df -h'"]);
+});
+test("D9b 6: git", () => {
+  W("ask", ["git --git-dir=/x log", "git --git-dir /x log", "git --work-tree=/x status", "git --exec-path=/x log", "git --namespace=x log", "git --super-prefix=x log", "git -c a=b log", "git log -o x", "git ls-files -o", "git diff -O x", "git grep -O less x", "git status -ob", "git -x log", "git branch -o"]);
+  W("allow", ["git -C /repo log", "git -P log", "git --no-pager log", "git -C /repo -P status", "git log -n -1", "git log -n 5", "git log -5 --oneline", "git log -S foo", "git diff -U3", "git status -sb", "git grep -n foo", "git log --oneline -n 3"]);
+  W("allow", ["head -n -1 f", "tail -n +5 f", "tail -n 5 f", "git log -n -1"]);
+});
+test("D9b 7: 任意の code・read", () => {
+  W("ask", ["python -c 'print(1)'", "python3 -c 'import os'", "node -e '1'", "node -p '1'", "node --eval 1", "perl -e 1", "perl -pe 1", "perl -ne 1", "ruby -e 1", "php -r 1", "lua -e 1", "osascript -e 1", "php -e 1", "python script.py", "python -m http.server", "read -a x", "read -r $x", "read -p \"$P\" x", "read PATH", "read -r -u3 x"]);
+  W("allow", ["python -m json.tool", "python -m json.tool < f", "read x", "read -r l", "read -r -d '' x", "read -t 5 -n 1 ans", "while read -r l; do echo $l; done", "while IFS= read -r l; do echo \"$l\"; done < f"]);
 });
