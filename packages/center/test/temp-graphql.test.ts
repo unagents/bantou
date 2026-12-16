@@ -157,3 +157,132 @@ test("2: closeTempChat で process が無くなり、token が無効になり、
   assert.ok(!JSON.stringify(p2.data!.conversationPage.events).includes("hi-temp"));
   await run(CLOSE, { s: "proj" });
 });
+
+const refusal = (r: ExecutionResult<Record<string, any>>) => r.errors?.[0];
+
+test("3: 2 回目の open は同じ物。上限 4 の時の 5 つ目は、古い parked を閉じるか、無ければ理由つきで断る", async () => {
+  for (const n of ["a", "b", "c", "d", "e"]) {
+    mkMain(n);
+    await mainSups.get(n)!.start();
+  }
+  const o1 = (await run(OPEN, { s: "a" })).data!.openTempChat;
+  const o2 = (await run(OPEN, { s: "a" })).data!.openTempChat;
+  assert.equal(o2.claudeSessionId, o1.claudeSessionId);
+  for (const n of ["b", "c", "d"]) assert.equal((await run(OPEN, { s: n })).errors, undefined);
+  // 4 件とも active（購読あり扱いではないが parked でもない）→ 5 つ目は断る
+  const full = await run(OPEN, { s: "e" });
+  const err = refusal(full);
+  assert.ok(err);
+  assert.equal(err!.extensions?.reason, "temp_chat_refused");
+  assert.match(err!.message, /4/);
+  // b を購読して外す → parked。5 つ目はその古い parked を閉じて開く
+  const it = (await subscribe({ schema, document: parse(SUB), contextValue: ctx, variableValues: { s: "b#temp", a: 0 } })) as AsyncIterableIterator<ExecutionResult<Record<string, any>>>;
+  void it.next();
+  await until(() => temp.get("b")?.subscribers === 1);
+  await it.return!();
+  await until(() => temp.get("b")?.state === "parked");
+  const ok = await run(OPEN, { s: "e" });
+  assert.equal(ok.errors, undefined);
+  assert.equal(temp.get("b"), undefined);
+  assert.ok(temp.get("a") && temp.get("c") && temp.get("d") && temp.get("e"));
+  for (const n of ["a", "c", "d", "e"]) await run(CLOSE, { s: n });
+});
+
+test("5: codex の session・止まっている session・無い session は理由つきで断る。setPermissionMode は temp の鍵で断る", async () => {
+  mkMain("cx1");
+  await mainSups.get("cx1")!.start();
+  mkMain("dead");
+  await mainSups.get("dead")!.start();
+  await mainSups.get("dead")!.stop();
+  for (const [s, re] of [["cx1", /codex/], ["dead", /動いている/], ["nosuch", /無い/]] as const) {
+    const e = refusal(await run(OPEN, { s }));
+    assert.ok(e, s);
+    assert.equal(e!.extensions?.reason, "temp_chat_refused");
+    assert.match(e!.message, re);
+  }
+  assert.equal(temp.get("cx1"), undefined);
+  await run(OPEN, { s: "proj" });
+  const pm = refusal(await run(`mutation { setPermissionMode(session: "proj#temp", mode: "acceptEdits") }`));
+  assert.equal(pm?.extensions?.reason, "temp_chat_fixed_mode");
+});
+
+const ASKS = `query($s: String!) { pendingAsks(session: $s) { askId data } }`;
+const ANSWER = `mutation($s: String!, $i: String!, $d: String!) { answerAsk(session: $s, askId: $i, reply: { decision: $d }) { result decision } }`;
+const toolOut = () => (existsSync(TOOL_OUT) ? readFileSync(TOOL_OUT, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { request_id: string; response: { behavior: string } }) : []);
+const callTool = async (name: string, input: unknown) => {
+  const n = toolOut().length;
+  const r = await run(SEND, { s: "proj#temp", t: `tool ${name} ${JSON.stringify(input)}` });
+  assert.equal(r.data!.sendMessage.result, "ok");
+  return n;
+};
+
+test("6: can_use_tool: Edit は断る、ls は通る、rm x は断る、表に無い command は pendingAsks に出て answerAsk で通る・断る", async () => {
+  const cases: [string, unknown, string][] = [
+    ["Edit", { file_path: "/x", old_string: "a", new_string: "b" }, "deny"],
+    ["Bash", { command: "ls" }, "allow"],
+    ["Bash", { command: "rm x" }, "deny"],
+  ];
+  for (const [name, input, want] of cases) {
+    const n = await callTool(name, input);
+    await until(() => toolOut().length > n);
+    assert.equal(toolOut()[n].response.behavior, want, `${name} ${JSON.stringify(input)}`);
+    assert.deepEqual((await run(ASKS, { s: "proj#temp" })).data!.pendingAsks, []);
+  }
+  for (const [decision, want] of [["allow", "allow"], ["deny", "deny"]] as const) {
+    const n = await callTool("Bash", { command: "zzz-unknown-cmd --x" });
+    let asks: { askId: string }[] = [];
+    for (let i = 0; i < 200 && asks.length === 0; i++) {
+      asks = (await run(ASKS, { s: "proj#temp" })).data!.pendingAsks;
+      if (asks.length === 0) await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(asks.length, 1, "表に無い command は pendingAsks に出る");
+    assert.equal(toolOut().length, n);
+    const a = await run(ANSWER, { s: "proj#temp", i: asks[0].askId, d: decision });
+    assert.equal(a.errors, undefined);
+    assert.equal(a.data!.answerAsk.result, "ok");
+    await until(() => toolOut().length > n);
+    assert.equal(toolOut()[n].response.behavior, want);
+  }
+});
+
+test("7: send_to_main: pendingAsks に出て、allow で main に 1 回だけ（from = temp-chat）、deny で入らない、2 回押しても 1 回、main が仕事中なら順番待ち", async () => {
+  const mainEvents = () => (hub.page("proj", { latest: true }, 200).events as { kind: string; data?: { text?: string; from?: { kind: string } }; text?: string; from?: { kind: string } }[]);
+  const userMsgs = (needle: string) => mainEvents().filter((e) => e.kind === "user_message" && JSON.stringify(e).includes(needle));
+  const findAsk = async () => {
+    for (let i = 0; i < 200; i++) {
+      const asks = (await run(ASKS, { s: "proj#temp" })).data!.pendingAsks as { askId: string }[];
+      if (asks.length) return asks[0].askId;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error("no ask");
+  };
+  // deny
+  const pDeny = temp.sendToMain.request({ session: "proj", key: "proj#temp", text: "deny-me" });
+  const id1 = await findAsk();
+  assert.match(id1, /^stm-/);
+  assert.equal((await run(ANSWER, { s: "proj#temp", i: id1, d: "deny" })).data!.answerAsk.decision, "deny");
+  assert.equal((await pDeny).status, "declined");
+  assert.equal(userMsgs("deny-me").length, 0);
+  // allow（2 回押す）
+  const pOk = temp.sendToMain.request({ session: "proj", key: "proj#temp", text: "send-me" });
+  const id2 = await findAsk();
+  const [r1, r2] = await Promise.all([run(ANSWER, { s: "proj#temp", i: id2, d: "allow" }), run(ANSWER, { s: "proj#temp", i: id2, d: "allow" })]);
+  assert.deepEqual([r1.data!.answerAsk.result, r2.data!.answerAsk.result].sort(), ["already_resolved", "ok"]);
+  const out = await pOk;
+  assert.equal(out.status, "sent");
+  await until(() => userMsgs("send-me").length >= 1);
+  await new Promise((r) => setTimeout(r, 100));
+  const got = userMsgs("send-me");
+  assert.equal(got.length, 1);
+  assert.equal(JSON.stringify(got[0]).includes("temp-chat"), true);
+  assert.equal((await run(ASKS, { s: "proj#temp" })).data!.pendingAsks.length, 0);
+  // main が仕事中（turn の途中）なら順番待ち
+  assert.equal((await run(SEND, { s: "proj", t: "midturn" })).data!.sendMessage.result, "ok");
+  await until(() => mainSups.get("proj")!.state === "busy");
+  const pQ = temp.sendToMain.request({ session: "proj", key: "proj#temp", text: "queue-me" });
+  const id3 = await findAsk();
+  await run(ANSWER, { s: "proj#temp", i: id3, d: "allow" });
+  const q = await pQ;
+  assert.equal(q.status, "sent");
+  assert.equal(q.status === "sent" && q.queued, true);
+});
