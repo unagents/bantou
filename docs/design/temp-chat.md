@@ -1,5 +1,13 @@
 # 一時チャット（sub cap）設計
 
+## 今の形（0.1.107 の元。詳しくは下の節）
+3 段で守る。上の段が誤っても下の段が止める。
+1. **関門**（2.12・D18）: claude の PreToolUse hook が、全部の道具の呼び出しを center へ問う。allow / deny / ask を center が決める（Bash は bash-policy で読む）。届かない・壊れた時は止める。`/` で始まる発言（`/model` など）は、送る前に center が断る。断った文は、そのまま画面に出す（「text: 」を付けない）。
+2. **画面で聞く**: 関門が ask と答えた物は、AskBroker が画面に出し、利用者が許すか断る。allow 規則・bypass の道は外している。
+3. **OS の壁**（macOS だけ）: claude の process 全体を sandbox-exec で包み、書ける所を専用の TMPDIR などに絞る。壁で包む時だけ、claude 自身の `sandbox.enabled` を false に固定する（入れ子で Bash が全部失敗するため。外の壁の方が狭いので緩くならない）。壁で包まない OS では、利用者の設定のまま。
+- 書ける所: 一時チャット専用の TMPDIR、claude の session-env、/dev/null など。それ以外の file は止まる。
+- 残る穴: 読み取りと network（手元の service への POST、docker・tmux の socket、ssh、git push・gh）。clipboard・音量・画面。Linux では壁が無く、関門と画面の問いだけで守る。
+
 状態: 設計のみ（実装なし）。基準: `feat/0106` 8ababcca。行番号はその時点。
 
 ## 0. 要点
@@ -234,7 +242,7 @@ Bash の判定は command の文字列を読むので、読み違いが残る（
 
 - `launchctl list` は空になる（何も止めない sandbox でも同じ。launchd の決まり）。`launchctl print gui/$(id -u)` は動く。許すには launchctl を壁の外で走らせるしかなく、任意の command を外で走らせる道になるので許さない。system の指示で claude に伝える。
 - `crontab -l`・`atq`（setuid で、書ける道具）。
-- 利用者が claude 自身の sandbox（settings の `sandbox.enabled`）を使っている時は、入れ子にできず Bash が全部失敗する（exit 71）。利用者の network・読み取りの制限を外す事になるので、center からは切らない。
+- 利用者が claude 自身の sandbox（settings の `sandbox.enabled`）を使っていると、入れ子にできず Bash が全部失敗する（exit 71）。壁で包む時は、`--settings` で `sandbox.enabled: false` に固定する（外側の壁の方が狭いので緩くならない）。
 
 ### 残る穴（判定だけが守る）
 
