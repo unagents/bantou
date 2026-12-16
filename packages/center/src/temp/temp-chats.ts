@@ -136,7 +136,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       if (ev.kind === "ask") {
         const a = ev as SendToMainAskEvent;
         asks.set(a.askId, key);
-        d.hub.push(key, { type: "event", event: { kind: "ask", askId: a.askId, type: a.type, toolName: a.toolName, input: a.input, description: a.description, at, sessionId } } as unknown as NormalizedOutput);
+        d.hub.push(key, { type: "event", event: { kind: "ask", askId: a.askId, type: a.type, toolName: a.toolName, input: a.input, description: a.description, reason: null, at, sessionId } } as unknown as NormalizedOutput);
       } else {
         const r = ev as SendToMainResolvedEvent;
         d.hub.push(key, { type: "event", event: { kind: "ask_resolved", askId: r.askId, decision: r.resolution === "sent" ? "allow" : r.resolution === "declined" || r.resolution === "cancelled" ? "deny" : "cancelled", resolution: r.resolution, ...(r.queued !== undefined ? { queued: r.queued } : {}), by: r.by, at, sessionId } } as unknown as NormalizedOutput);
@@ -180,7 +180,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         }
         if (p.decision === "allow") return { ok: true, response: { behavior: "allow", updatedInput: req.request.input ?? {} } };
         if (p.decision === "deny") return { ok: true, response: { behavior: "deny", message: p.reason } };
-        return askBroker.onCanUseTool(req);
+        return askBroker.onCanUseTool(req, { reason: p.reason });
       },
       guard: noGuard,
       hub: d.hub,
