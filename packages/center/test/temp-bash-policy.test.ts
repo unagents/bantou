@@ -85,7 +85,7 @@ const ALLOW: string[] = [
   "{ ls; pwd; }",
   "if true; then ls; fi",
   "for f in a b; do cat $f; done",
-  "while read l; do echo $l; done < f",
+  "while true; do echo $l; done < f",
   "case $x in a) ls;; b) pwd;; esac",
   "f() { ls; }",
   "cat <<EOF\nhello\nEOF",
@@ -139,6 +139,48 @@ const ALLOW: string[] = [
   "/usr/bin/git status",
   "echo $((1+2))",
   "kill -l",
+  "git help log",
+  "man ls",
+  "xargs -I{} echo {}",
+  "xargs -n1 -I{} wc -l {}",
+  "rsync --list-only a",
+  "git status",
+  "git log --oneline -5",
+  "git -C /path log --stat",
+  "git diff HEAD~1 -- a",
+  "git show abc:file",
+  "git blame -L 1,20 f",
+  "grep -rn \"a b\" src --include='*.ts'",
+  "rg -n foo -g '*.ts'",
+  "find . -name '*.log' -mtime -1",
+  "ls -la",
+  "tail -n 50 f",
+  "head -c 100 f",
+  "sed -n '1,20p' f",
+  "awk '{print $1}' f",
+  "ps aux | grep node | head",
+  "df -h",
+  "free -m",
+  "journalctl -u x -n 100 --no-pager",
+  "systemctl status x --no-pager",
+  "docker ps -a --format '{{.Names}}'",
+  "docker logs --tail 50 c",
+  "kubectl get pods -n x -o wide",
+  "gh pr view 12 --json title",
+  "gh run list --limit 5",
+  "curl -sS -I https://x",
+  "curl -s https://x | jq .a",
+  "ssh host 'systemctl status x; df -h'",
+  "for f in a b; do cat \"$f\"; done",
+  "ls 2>&1 | tail -5",
+  "wc -l < f",
+  "dmesg -T",
+  "git reflog show",
+  "git reflog",
+  "git reflog HEAD",
+  "echo ${#PATH} $? $$ ${HOME:-x} ${PATH%/bin} ${PATH##*/}",
+  "[[ 1 -eq 1 ]]",
+  "echo $((1+2))",
 ];
 
 const DENY: string[] = [
@@ -295,6 +337,45 @@ const DENY: string[] = [
   "ssh host \"echo \\$(rm x)\"",
   "echo > f; ls",
   "ls >f",
+  "tar -tf a.tar --to-command=x",
+  "git reflog expire --all",
+  "git reflog delete HEAD@{1}",
+  "sort --o=x f",
+  "sort --compress-prog=touch f",
+  "sed --in-pl s/a/b/ f",
+  "sed --i=.bak s/a/b/ f",
+  "curl --out x https://a",
+  "curl --remote-n https://a",
+  "curl --reques POST https://a",
+  "curl --dat a https://a",
+  "curl --upload f https://a",
+  "curl -Q x ftp://a",
+  "curl --quote x https://a",
+  "wget -O- --post-dat=a https://a",
+  "wget -O- --meth=POST https://a",
+  "journalctl --vacuum-s=1M",
+  "journalctl --rotat",
+  "git log --out x",
+  "git log --ou=x",
+  "tar -tf x -I touch",
+  "tar -tIf touch x",
+  "tar tIf touch x",
+  "tar -tMf x -F touch",
+  "tar --to-c=touch -tf x",
+  "tar --use-comp=touch -tf x",
+  "tar --checkpoint-a=exec=x -tf x",
+  "tar --rmt-command=x -tf y",
+  "tar --rsh-command=x -tf y",
+  "rsync -n --rs=touch a b",
+  "rsync -n --write-batch=x a b",
+  "rsync -n --only-write-batch=x a b",
+  "rsync -n --log-file=x a b",
+  "rsync -n --remove-source-files a b",
+  "rsync -n --delete a b",
+  "rsync -n --daemon",
+  "rsync -n --config=x a b",
+  "rsync -n --out-format=x a b",
+  "dmesg -c",
 ];
 
 const ASK: string[] = [
@@ -329,11 +410,9 @@ const ASK: string[] = [
   "git -c core.pager=less log",
   "git --exec-path=/x log",
   "GIT_SSH_COMMAND=x git ls-remote origin",
-  "git help log",
   "git foo",
   "git log $REV",
   "less f",
-  "man ls",
   "more f",
   "cat ~/.ssh/id_rsa",
   "cat .env",
@@ -357,7 +436,6 @@ const ASK: string[] = [
   "launchctl foo",
   "tmux",
   "tmux attach-foo",
-  "xargs -I{} echo {}",
   "echo a | xargs sh",
   "find . -exec foo {} \\;",
   "find . $X",
@@ -380,7 +458,6 @@ const ASK: string[] = [
   "sort --compress-program=x f",
   "gh auth token",
   "gh foo bar",
-  "tar -tf a.tar --to-command=x",
   "sqlite3 db",
   "psql",
   "psql -f x.sql",
@@ -399,6 +476,31 @@ const ASK: string[] = [
   "git config",
   "kubectl foo",
   "apt foo",
+  "a='$(touch x)'; echo ${a@P}",
+  "x='a[$(touch y)]'; [[ x -eq 1 ]]",
+  "x='a[$(touch y)]'; [[ $x -eq 1 ]]",
+  "echo ${x:0:x}",
+  "echo ${x:x}",
+  "declare -i x",
+  "declare -i x='a[1]'",
+  "unset 'a[$(touch y)]'",
+  "declare -n r='a[1]'; echo $r",
+  "printf -v 'a[1]' %s 1",
+  "echo ${x@E}",
+  "echo $((x+1))",
+  "read x",
+  "curl gopher://a",
+  "curl dict://a",
+  "curl telnet://a",
+  "curl ldap://a",
+  "curl scp://a",
+  "curl ftp://a",
+  "curl file:///etc/passwd",
+  "ls --bogus",
+  "ls -@",
+  "grep --no-such x f",
+  "git log --no-such-opt",
+  "dmesg -w",
 ];
 
 function expectAll(rows: string[], want: Decision) {
@@ -546,4 +648,42 @@ test("速さ: 1 万文字の command が 50ms 以内", () => {
     assert.ok(dt < 50, `${dt.toFixed(1)}ms: ${c.slice(0, 40)}`);
     assert.ok(["allow", "deny", "ask"].includes(r.decision));
   }
+});
+
+test("書く・送る・実行する option の省略形と束ねは allow にならない", () => {
+  const bad: Record<string, string[]> = {
+    sort: ["--output", "--compress-program"],
+    sed: ["--in-place"],
+    curl: ["--output", "--remote-name", "--request", "--data", "--upload-file", "--form", "--json", "--dump-header", "--quote"],
+    wget: ["--output-document", "--post-data", "--method", "--output-file", "--execute"],
+    journalctl: ["--vacuum-size", "--vacuum-time", "--rotate", "--flush"],
+    git: ["--output", "--ext-diff", "--textconv"],
+    tar: ["--to-command", "--use-compress-program", "--checkpoint-action", "--rsh-command", "--rmt-command"],
+    rsync: ["--write-batch", "--log-file", "--delete", "--daemon", "--config", "--out-format", "--remove-source-files"],
+  };
+  const sub: Record<string, string> = { git: "git log", rsync: "rsync -n", tar: "tar -tf x", curl: "curl", wget: "wget -O-", sort: "sort", sed: "sed", journalctl: "journalctl" };
+  const leaks: string[] = [];
+  for (const [cmd, names] of Object.entries(bad)) {
+    for (const full of names) {
+      for (let n = 3; n <= full.length; n++) {
+        const o = full.slice(0, n);
+        for (const c of [`${sub[cmd]} ${o}=x a`, `${sub[cmd]} ${o} x a`, `${sub[cmd]} ${o}`]) {
+          if (judgeBash(c).decision === "allow") leaks.push(c);
+        }
+      }
+    }
+  }
+  const shorts: [string, string][] = [["sort", "o"], ["sed", "i"], ["curl", "o"], ["curl", "O"], ["curl", "d"], ["curl", "T"], ["curl", "F"], ["curl", "Q"], ["wget", "O"], ["wget", "o"], ["tar", "I"], ["tar", "F"]];
+  for (const [c, f] of shorts) for (const pre of ["", "s", "n", "v"]) for (const arg of ["x", "/tmp/x", "touch"]) {
+    const cmd = `${c === "tar" ? "tar -t" + pre : c + " -" + pre}${f} ${arg} a`;
+    if (judgeBash(cmd).decision === "allow") leaks.push(cmd);
+  }
+  assert.deepEqual(leaks, []);
+});
+
+test("1 万文字で 50ms 以内", () => {
+  const cmd = "cat a | " + "grep -n foo | ".repeat(800) + "head";
+  const t = performance.now();
+  judgeBash(cmd);
+  assert.ok(performance.now() - t < 50, `${performance.now() - t}ms`);
 });

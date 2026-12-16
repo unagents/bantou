@@ -174,6 +174,8 @@ function tick(s: string, i: number, st: St, a: Acc): number {
   return e + 1;
 }
 
+const FIXW = "[\\w./ *?,:+=~-]*";
+const SAFE_PARAM = new RegExp(`^(#?[A-Za-z_]\\w*|[?$#]|[A-Za-z_]\\w*(:-|%%?|##?)${FIXW})$`);
 const ARITH_OK = /^[\d\s+\-*/%()<>=!^~?:,.]*$/;
 function balanced(x: string): boolean {
   let d = 0;
@@ -192,8 +194,11 @@ function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: bool
     if (m < 0) throw new Fail("$(");
     const inner = s.slice(i + 2, m);
     if (inner.startsWith("(") && inner.endsWith(")")) {
-      const expr = inner.slice(1, -1).replace(/\$\{?[A-Za-z_]\w*\}?/g, "");
+      const expr = inner.slice(1, -1);
       if (ARITH_OK.test(expr) && balanced(expr)) return { next: m + 1, dyn: true };
+      a.v = worse(a.v, A("$(( )) は数の固定だけ通す（変数は再評価で command が走る）"));
+      a.complex = true;
+      return { next: m + 1, dyn: true };
     }
     sub(inner, st, a);
     return { next: m + 1, dyn: true };
@@ -201,13 +206,14 @@ function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: bool
   if (c === "{") {
     const m = findBrace(s, i + 1);
     if (m < 0) throw new Fail("${");
-    scanExpansions(s.slice(i + 2, m), st, a);
+    const body = s.slice(i + 2, m);
+    if (!SAFE_PARAM.test(body)) a.v = worse(a.v, A("${…} はこの形だけ通す（再評価・変換で command が走る）"));
     return { next: m + 1, dyn: true };
   }
   if (c === "[") {
     const m = s.indexOf("]", i + 2);
     if (m < 0) throw new Fail("$[");
-    scanExpansions(s.slice(i + 2, m), st, a);
+    a.v = worse(a.v, A("$[ ] は算術として再評価される"));
     return { next: m + 1, dyn: true };
   }
   if (c !== undefined && /[A-Za-z_]/.test(c)) {
@@ -668,6 +674,13 @@ function checkRedirect(r: Redir): V {
   return D(`file への書き込み（${op} ${t.t}）`);
 }
 
+function assignRisky(w: Word): boolean {
+  const eq = w.raw.indexOf("=");
+  if (/\[/.test(w.raw.slice(0, eq < 0 ? 0 : eq))) return true;
+  const eqt = w.t.indexOf("=");
+  return /\$\(|`|\[|@/.test(eqt < 0 ? w.t : w.t.slice(eqt + 1));
+}
+
 function evalCmd(c: Cmd, st: St, a: Acc): V {
   let v = OK;
   const text = [...c.assigns, ...c.words].map((w) => w.raw).join(" ");
@@ -678,6 +691,7 @@ function evalCmd(c: Cmd, st: St, a: Acc): V {
   }
   for (const w of c.assigns) {
     const name = w.assign ?? "";
+    if (assignRisky(w)) v = worse(v, A("代入に添字・$( ・` ・@ が固定で入る（再評価で command が走る）"));
     if (name === "GIT_SSH_COMMAND") v = worse(v, A("GIT_SSH_COMMAND は実行を変える"));
     else if (DANGER_ENV.test(name)) v = worse(v, D(`環境変数 ${name} の設定は command の実行を変える`));
     else if (c.words.length > 0 && !BENIGN_ENV.has(name)) v = worse(v, A(`環境変数 ${name} の前置きは影響が分からない`));
@@ -701,7 +715,9 @@ function evalWords(words: Word[], st: St, afterPipe: boolean): V {
   const rule = RULES[name];
   if (!rule) return A(`「${name}」は判定表に無い command`);
   try {
-    return rule(words.slice(1), { st, afterPipe, name });
+    const r = rule(words.slice(1), { st, afterPipe, name });
+    if (r.d !== "allow") return r;
+    return worse(r, optGate(name, words.slice(1)));
   } catch {
     return A("判定中に問題が起きました");
   }
@@ -781,12 +797,12 @@ const PURE = new Set(
     "ss netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp " +
     "md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep tree jq nproc arch getconf locale " +
     "lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois " +
-    "findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo ldconfig lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts " +
+    "findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts " +
     "dmesg sysctl ping ip ifconfig top crontab hostname mount fdisk tail uniq xxd sort zstdcat nmcli resolvectl networkctl timedatectl hostnamectl loginctl"
   ).split(" "),
 );
 const PURE_PLAIN = new Set(
-  ("ls cat head wc grep egrep fgrep echo printf pwd whoami id groups logname uname hostid uptime df du free ps pgrep pidof pstree netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep nproc arch getconf locale lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo ldconfig lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts jq").split(" "),
+  ("ls cat head wc grep egrep fgrep echo printf pwd whoami id groups logname uname hostid uptime df du free ps pgrep pidof pstree netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep nproc arch getconf locale lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts jq").split(" "),
 );
 
 const DENY_CMDS = new Set(
@@ -804,18 +820,31 @@ for (const n of PURE) {
 for (const n of DENY_CMDS) {
   RULES[n] = () => D(`「${n}」は file や状態を変える command`);
 }
+const NUMCMP = new Set(["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]);
+const isNum = (w: Word | undefined): boolean => !!w && !w.dyn && /^-?\d+$/.test(w.t);
+function testRule(args: Word[]): V {
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (w.dyn) continue;
+    if (NUMCMP.has(w.t) && !(isNum(args[i - 1]) && isNum(args[i + 1]))) return A("数の比較は両辺が数の固定の時だけ通す（変数は算術として再評価される）");
+    if (w.t === "-v" || w.t === "-R") return A("test -v / -R は添字を再評価する");
+  }
+  return OK;
+}
 const rule = (names: string, fn: Rule): void => {
   for (const n of names.split(" ")) RULES[n] = fn;
 };
 
 // 引数に左右されない純粋な物以外（上で PURE に入れたが個別規則が要る物）を個別に上書きする。
+rule("test [ [[", testRule);
+rule("printf", (args) => (args.some((w) => !w.dyn && /^-v/.test(w.t)) ? A("printf -v は変数に代入する（添字が再評価される）") : OK));
 rule("tail", (args) => {
   const p = parseOpts(args, "nc");
   if (has(p, "-f", "-F", "--follow", "--retry")) return A("tail -f は終わらない");
   return OK;
 });
 rule("sort", (args) => {
-  const p = parseOpts(args, "oTtkSsx", ["--output", "--temporary-directory", "--compress-program", "--files0-from", "--key"]);
+  const p = parseOpts(args, "oTtkS", ["--output", "--temporary-directory", "--compress-program", "--files0-from", "--key"]);
   if (has(p, "-o", "--output")) return D("sort -o は file に書く");
   if (has(p, "--compress-program")) return A("sort --compress-program は command を実行する");
   if (p.dyn) return A("sort の引数が静的に決まらない");
@@ -840,7 +869,7 @@ rule("hostname", (args) => {
   return p.pos.length > 0 || has(p, "-F", "--file") ? D("hostname の設定は状態を変える") : OK;
 });
 rule("dmesg", (args) => {
-  const p = parseOpts(args, "");
+  const p = parseOpts(args, "lf");
   if (has(p, "-c", "-C", "--clear", "--read-clear")) return D("dmesg -c は ring buffer を消す");
   if (has(p, "-w", "--follow", "-W", "--follow-new")) return A("dmesg -w は終わらない");
   return OK;
@@ -904,7 +933,8 @@ rule("kill", (args) => {
   const p = parseOpts(args, "sn");
   return has(p, "-l", "-L") && p.pos.length === 0 ? OK : D("kill は process を止める");
 });
-rule("less more most man pg pager info", (_a, { name }) => A(`${name} は pager で shell を起こせる（! や -P）ため中身が分からない`));
+rule("man", (args) => (args.length > 0 && args.every((w) => !w.dyn && !w.glob && /^[\w.+:-]+$/.test(w.t) && !w.t.startsWith("-")) ? OK : A("man の option・引数は確かめられない")));
+rule("less more most pg pager info", (_a, { name }) => A(`${name} は pager で shell を起こせる（! や -P）ため中身が分からない`));
 rule("security", () => A("keychain の秘密を読む可能性"));
 rule("rg", (args) => {
   const p = parseOpts(args, "ABCgtTjmMdeEfrsS", ["--pre", "--pre-glob", "--hostname-bin", "--sort", "--sortr"]);
@@ -1022,13 +1052,20 @@ rule("tar bsdtar gtar", (args) => {
   let modes = "";
   const first = t[0] ?? "";
   if (first && !first.startsWith("-")) modes += first;
+  const DL = (DENY_LONG.tar ?? "").split(" ");
   for (const x of t) {
-    if (/^-[a-zA-Z]+$/.test(x)) modes += x.slice(1);
-    if (/^--(create|extract|get|append|update|delete|catenate|concatenate)$/.test(x)) modes += "x";
-    if (x === "--list") modes += "t";
-    if (/^--(to-command|checkpoint-action|use-compress-program|rsh-command|info-script|new-volume-script)/.test(x)) return A("tar が command を実行する option");
+    if (x === "--") break;
+    if (/^-[a-zA-Z0-9]+$/.test(x)) modes += x.slice(1);
+    if (x.startsWith("--")) {
+      const nm = x.indexOf("=") > 0 ? x.slice(0, x.indexOf("=")) : x;
+      if (nm === "--list") modes += "t";
+      else if (nm.length > 2 && DL.some((d) => d.startsWith(nm))) return /^--(create|extract|get|append|update|delete|catenate|concatenate|one-top-level)/.test(nm) ? D("tar の作成・展開は file を作る") : D("tar が command を実行する option（省略形を含む）");
+      else if (!OPTS.tar.l.has(nm.slice(2))) return A(`tar ${nm} は許す option の表に無い`);
+    }
   }
+  if (/[IFr]/.test(modes.replace(/[^A-Za-z]/g, "")) && /[IF]/.test(modes)) return D("tar が command を実行する option（-I / -F）");
   if (/[xcruA]/.test(modes)) return D("tar の作成・展開は file を作る");
+  if (/[^tvfzjJaOkKpPwWhHnSUXZCbLTVN]/.test(modes)) return A("tar の束ねた option が許す表に無い");
   if (modes.includes("t")) return anyDyn(args) ? A("tar の引数が静的に決まらない") : OK;
   return A("tar の動作を決められない");
 });
@@ -1147,9 +1184,14 @@ rule("xargs", (args, ctx) => {
   const p = parseOpts(args, "nPILEsadJ", ["--max-args", "--max-procs", "--delimiter", "--arg-file", "--replace", "--max-lines", "--eof"], true);
   const repl = p.opts.some((o) => o.f === "-I" || o.f === "-J" || o.f === "-i" || o.f.startsWith("--replace"));
   if (p.pos.length === 0) return OK;
-  const r = evalWords([...p.pos, ...dynTail], ctx.st, false);
-  if (repl && r.d === "allow") return A("xargs -I は置換した先の中身が分からない");
-  return r;
+  if (repl) {
+    const ro = p.opts.find((o) => o.f === "-I" || o.f === "-J" || o.f === "-i" || o.f.startsWith("--replace"));
+    const rs = ro?.v || "{}";
+    if (p.pos[0].t.includes(rs) || p.pos[0].dyn) return A("xargs の置き換えの語が先頭の command になる");
+    const words = p.pos.map((w) => (w.t.includes(rs) ? { ...w, t: PH, dyn: true } : w));
+    return evalWords([words[0], ...words.slice(1).map((w) => w)], ctx.st, false);
+  }
+  return evalWords([...p.pos, ...dynTail], ctx.st, false);
 });
 rule("sudo-placeholder", () => D("sudo は権限を変える"));
 
@@ -1193,6 +1235,7 @@ rule("ssh", (args, ctx) => {
           break;
         }
         if ("NfMG".includes(ch)) return A(`ssh -${ch} は command 無しの接続や背景化`);
+        if (!"46CqTtvVxnkKs".includes(ch)) return A(`ssh -${ch} は許す option の表に無い`);
       }
       i++;
       continue;
@@ -1218,8 +1261,9 @@ rule("ssh", (args, ctx) => {
 rule("rsync", (args) => {
   const p = parseOpts(args, "e", ["--rsh", "--rsync-path", "--exclude", "--include"]);
   if (has(p, "-e", "--rsh", "--rsync-path")) return A("rsync の -e / --rsh は command を実行する");
-  const dry = has(p, "-n", "--dry-run");
-  return dry ? OK : D("rsync は file を作る・変える（--dry-run なら可）");
+  if (p.dyn) return A("rsync の引数が静的に決まらない");
+  const dry = has(p, "-n", "--dry-run") || has(p, "--list-only");
+  return dry ? OK : D("rsync は file を作る・変える（--dry-run か --list-only なら可）");
 });
 
 // ---------- curl / wget
@@ -1244,6 +1288,9 @@ rule("curl", (args) => {
     } else if (f === "--next" || f === "-:") v = worse(v, A("curl --next は複数の要求"));
     else if (f === "-b" && o.v && o.v.includes("=") === false && isSecretPath(o.v)) v = worse(v, A("秘密の file を読む"));
   }
+  if (p.opts.some((o) => o.f === "-Q" || o.f === "--quote")) return D("curl -Q は server に command を送る");
+  const urls = [...p.pos.map((w) => w.t), ...p.opts.filter((o) => o.f === "--url").map((o) => o.v ?? "")];
+  if (urls.some((u) => /^(gopher|gophers|dict|telnet|ldaps?|scp|sftp|ftps?|file|tftp|smb|smbs|imaps?|pop3s?|smtps?|rtsp|rtmp\w*|mqtt|ws|wss|[a-z][a-z0-9+.-]*):\/\//i.test(u) && !/^https?:\/\//i.test(u) || /^(gopher|dict|telnet|ldap|scp|sftp|ftp|file|tftp|smb|imap|pop3|smtp|rtsp|mqtt):/i.test(u))) v = worse(v, A("curl は http / https 以外の scheme を通さない"));
   if (p.pos.length === 0 && !p.opts.some((o) => o.f === "--url")) return A("curl の URL が見えない");
   return v;
 });
@@ -1333,8 +1380,12 @@ rule("git", (args) => {
       return !p.pos[0] || p.pos[0].t === "status" || p.pos[0].t === "summary" ? OK : p.pos[0].t === "foreach" ? A("git submodule foreach は command を実行する") : D("git submodule の変更は repo を変える");
     case "notes":
       return !p.pos[0] || p.pos[0].t === "list" || p.pos[0].t === "show" ? OK : D("git notes の変更は repo を変える");
-    case "reflog":
-      return OK;
+    case "reflog": {
+      const f = p.pos[0]?.t;
+      if (f === "expire" || f === "delete") return D(`git reflog ${f} は履歴を消す`);
+      if (f === "exists" || f === "show" || f === undefined) return OK;
+      return /^[\w./@{}~^-]+$/.test(f) ? OK : A("git reflog の引数が確かめられない");
+    }
     case "sparse-checkout":
       return p.pos[0]?.t === "list" ? OK : D("git sparse-checkout の変更は作業木を変える");
     case "lfs":
@@ -1342,7 +1393,7 @@ rule("git", (args) => {
     case "bundle":
       return /^(verify|list-heads)$/.test(p.pos[0]?.t ?? "") ? OK : D("git bundle create は file を作る");
     case "help":
-      return A("git help は pager / man を起こす");
+      return p.opts.length === 0 && p.pos.length > 0 && p.pos.every((w) => /^[\w-]+$/.test(w.t)) ? OK : A("git help の option は pager / browser を起こす");
     default:
       void t;
       return A(`git ${sub} は判定表に無い（alias の可能性）`);
@@ -1646,16 +1697,125 @@ rule("tsc", (args) => {
   if (t.includes("--noEmit")) return A("tsc --noEmit は file は作らないが project の設定を実行する");
   return D("tsc は build で file を作る");
 });
-rule("export declare local readonly typeset", (args) => {
+rule("export readonly", (args) => {
   for (const w of args) {
     const m = /^([A-Za-z_]\w*)=/.exec(w.t);
     if (m && DANGER_ENV.test(m[1])) return D(`環境変数 ${m[1]} の設定は command の実行を変える`);
+    if (/^-/.test(w.t) || assignRisky(w)) return A("export の option・添字・再評価される値は確かめられない");
   }
   return OK;
 });
-rule("unset", (args) => (args.some((w) => DANGER_ENV.test(w.t)) ? D("環境変数の解除は command の実行を変える") : OK));
+rule("declare typeset local let unset read mapfile readarray", (_a, { name }) => A(`${name} は変数を再評価する（添字の $( ）ため通さない`));
 rule("alias unalias trap set shopt hash enable builtin-placeholder coproc", (_a, { name }) => A(`${name} は shell の動作を変える`));
 rule("umask ulimit", () => OK);
+
+
+// ---------- 許す option の表（表に無い option は ask。書く・送る・実行すると分かっている物の省略形は deny）
+interface OptSpec {
+  s: string; // 値を取らない短い option
+  v: string; // 値を取る短い option
+  l: Set<string>; // 長い option（= の前の完全一致）
+}
+const OS = (s: string, v: string, l: string): OptSpec => ({ s, v, l: new Set(l.split(/[\s,]+/).filter(Boolean)) });
+const LN = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+// 長い option のうち、書く・送る・実行する物（省略形も deny にする）
+const DENY_LONG: Record<string, string> = {
+  sort: "--output --compress-program",
+  sed: "--in-place",
+  curl: "--output --remote-name --remote-name-all --remote-header-name --request --data --data-raw --data-binary --data-urlencode --data-ascii --form --form-string --upload-file --json --dump-header --cookie-jar --trace --trace-ascii --stderr --output-dir --etag-save --libcurl --hsts --alt-svc --create-dirs --config --quote --upload-flags --variable --proxy-header",
+  wget: "--output-document --output-file --append-output --directory-prefix --save-cookies --post-data --post-file --body-data --body-file --method --execute --input-file --rejected-log --save-headers --mirror --recursive --backups --timestamping --warc-file --use-server-timestamps",
+  journalctl: "--vacuum-size --vacuum-time --vacuum-files --rotate --flush --sync --relinquish-var --smart-relinquish-var --setup-keys --update-catalog --cursor-file --interval",
+  git: "--output --ext-diff --textconv --open-files-in-pager --upload-pack --exec --receive-pack --output-indicator-new",
+  tar: "--to-command --checkpoint-action --use-compress-program --rsh-command --rmt-command --info-script --new-volume-script --one-top-level --extract --get --create --append --update --delete --catenate --concatenate",
+  rsync: "--write-batch --only-write-batch --log-file --remove-source-files --delete --delete-before --delete-after --delete-during --delete-delay --delete-excluded --delete-missing-args --daemon --config --out-format --rsh --rsync-path --remove-sent-files --files-from --temp-dir --partial-dir --backup --backup-dir --compare-dest --copy-dest --link-dest --write-devices",
+};
+const DENY_TREE_FALLBACK = "";
+void DENY_TREE_FALLBACK;
+const OPTS: Record<string, OptSpec> = {};
+const defOpt = (names: string, s: string, v: string, l: string): void => {
+  for (const n of names.split(" ")) OPTS[n] = OS(s, v, l);
+};
+const HV = "help version";
+defOpt("ls", "aAbBcCdfFgGhHiklLmnNopqQrRsStuUvxXZ1", "IwT", `${HV} all almost-all human-readable classify color directory dereference inode reverse recursive size time time-style sort group-directories-first full-time numeric-uid-gid hide ignore no-group literal quote-name author si file-type indicator-style width tabsize format escape context zero`);
+defOpt("cat", "AbeEnstTuv", "", `${HV} show-all number-nonblank show-ends number squeeze-blank show-tabs show-nonprinting`);
+defOpt("head", `qvz${LN.slice(52)}`, "nc", `${HV} bytes lines quiet silent verbose zero-terminated`);
+defOpt("tail", `qvz${LN.slice(52)}`, "nc", `${HV} bytes lines quiet silent verbose zero-terminated`);
+defOpt("wc", "clmwL", "", `${HV} bytes chars lines words max-line-length`);
+defOpt("grep egrep fgrep zgrep", "aEFGHhIiLlnoPqRrsTUuVvwxyzZbc", "ABCdDefmX", `${HV} extended-regexp fixed-strings basic-regexp perl-regexp ignore-case no-ignore-case invert-match word-regexp line-regexp count color colour files-without-match files-with-matches max-count byte-offset with-filename no-filename only-matching quiet silent no-messages recursive dereference-recursive include exclude exclude-dir exclude-from line-number initial-tab null null-data text binary-files directories devices after-context before-context context regexp file label line-buffered binary`);
+defOpt("rg", "aEFhHiIlLnNopqsSuUvwxzP.", "ABCgtTjmMdefrE", `${HV} after-context before-context context glob type type-not threads max-count max-depth max-columns regexp file replace encoding ignore-case case-sensitive smart-case fixed-strings word-regexp line-regexp invert-match files-with-matches files-without-matches count count-matches line-number no-line-number only-matching quiet hidden no-ignore unrestricted follow files json heading no-heading color column vimgrep stats no-messages sort sortr type-list pretty with-filename no-filename multiline null text trim glob-case-insensitive iglob line-buffered no-config no-ignore-vcs max-filesize`);
+defOpt("ps", "aAcCdeEfFghHjlLmMnNOpqrsStTuUvVwxXyZ-", "oOpqstuUCGgPxX", `${HV} forest headers no-headers sort format cols columns width lines rows user pid ppid`);
+defOpt("df", "aBhHiklmPTvx", "tBxt", `${HV} all human-readable si inodes local portability print-type total type exclude-type output block-size no-sync sync`);
+defOpt("du", "abchHklmPsSxDL0", "dtBX", `${HV} all apparent-size bytes total dereference-args human-readable si summarize separate-dirs one-file-system max-depth threshold exclude time block-size count-links`);
+defOpt("free", "bhklmstvwcCLV", "sc", `${HV} bytes kilo mega giga tera peta human si lohi total seconds count wide committed line`);
+defOpt("pwd whoami uname uptime hostid logname groups id arch nproc true false : sleep", "LPaimnoprsvIUp", "", `${HV} logical physical all machine nodename kernel-name kernel-release kernel-version operating-system processor hardware-platform since pretty user group name real context zero ignore`);
+defOpt("echo printf", "neE", "", `${HV}`);
+defOpt("stat", "LfcLtZ", "c", `${HV} dereference file-system format printf terse`);
+defOpt("file", "bciIhLlNnsrzZk0", "fmP", `${HV} brief mime mime-type mime-encoding dereference no-dereference keep-going`);
+defOpt("readlink realpath basename dirname", "fenmqszaP", "", `${HV} canonicalize canonicalize-existing canonicalize-missing no-newline relative-to relative-base no-symlinks quiet strip zero multiple suffix`);
+defOpt("which type whereis whois dig nslookup host traceroute tracepath", "a46bfmqsuvx", "tcpqWCRwlMNSi", `${HV}`);
+defOpt("cut tr tac rev nl column fold expand unexpand paste join comm diff cmp od hexdump strings seq base64 xxd md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum", "abcdefghiklmnoqrstuvwxyzABCDEFGHILNPRSTUVWXZ0123456789", "bdfjlnstwEAZ", `${HV} bytes characters fields delimiter complement only-delimited output-delimiter zero-terminated side-by-side unified context brief recursive ignore-case ignore-all-space ignore-space-change ignore-blank-lines show-c-function new-file no-dereference color width tabs separator padding table table-column-names output-separator decode wrap ignore-garbage check status warn quiet tag text binary strict zero check-order nocheck-order total format equal-width number-nonblank number-format number-separator starting-line-number body-numbering header-numbering footer-numbering join-blank-lines no-renumber bytes-read ignore-initial print-bytes skip-bytes verbose read-bytes endian address-radix output-duplicates traditional`);
+defOpt("pgrep pidof pstree", "acdfiLlnoOrstuUvVxFGghHPpAaUZ", "tuUPGgsFNnT", `${HV} count delimiter full ignore-case list-name list-full newest oldest parent runstate session terminal uid euid pgroup group nslist ns pidfile inverse exact lightweight signal`);
+defOpt("lsof", "abcCdDfFgGhHiKlLnNoOpPRsStTuUvVwWxXzZ", "cdDgiopsSuUKrTfFeE", `${HV}`);
+defOpt("netstat", "aAcCdeFgGhilLnNoprsStuvVwxXZ46", "", `${HV} all numeric programs listening statistics route interfaces extend verbose wide symbolic tcp udp raw unix timers continuous groups masquerade`);
+defOpt("ss", "46aAbDefhHilmnoprstuwxZ", "AFfpMNQ", `${HV} all numeric listening processes summary tcp udp raw unix extended info memory options timestamp resolve family no-header oneline`);
+defOpt("w who users last lastb lastlog printenv", "bdfhHilmpqrsTuUwxaFi0", "nftTuUcCpSNtu", `${HV} count heading short idle ip-addr login lookup process users boot dead runlevel time-format since until fulltimes hostlast limit present system file`);
+defOpt("lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar findmnt blkid getent locale getconf", "abBcCdDeEfFgGhHIiJklLmMnNoOpPqrsStTuUvVwWxXyzZ1", "oOtdsTSPpnNuUfFDBIbhcCwx", `${HV} all bytes json list noheadings output output-all paths pairs raw tree topology fs real nodeps sort submounts target source types options evaluate poll verbose kernel fstab mtab`);
+defOpt("zcat gzcat bzcat xzcat zipinfo jq expr factor test [ [[ bc cd pushd popd dirs exit return break continue shift wait jobs getopts ldconfig lsb_release", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "", `${HV} compact-output raw-output slurp null-input exit-status tab indent arg argjson slurpfile rawfile args jsonargs seq stream ascii-output sort-keys color-output monochrome-output join-output raw-output0 unbuffered from-file raw-input`);
+defOpt("sort", "bcCdfghiMmnRrsuVz", "kStTo", `${HV} ignore-leading-blanks check check-silent dictionary-order ignore-case general-numeric-sort human-numeric-sort ignore-nonprinting month-sort merge numeric-sort random-sort reverse sort stable key field-separator unique version-sort zero-terminated parallel batch-size buffer-size debug`);
+defOpt("uniq", "cdDiuz", "fsw", `${HV} count repeated all-repeated ignore-case unique zero-terminated skip-fields skip-chars check-chars group`);
+defOpt("date", "RsuIr", "dfr", `${HV} date file iso-8601 rfc-email rfc-3339 reference utc universal debug resolution`);
+defOpt("dmesg", "Txk", "lf", "ctime human decode kernel level facility");
+defOpt("sed gsed", "nEersuz", "elf", `${HV} quiet silent expression regexp-extended separate null-data unbuffered line-length posix debug sandbox binary`);
+defOpt("rsync", "nvaruhtlpgoDHAXzPcxiqSWdLK", "e", `${HV} dry-run verbose archive recursive update human-readable times links perms group owner devices specials hard-links acls xattrs compress progress checksum one-file-system itemize-changes quiet sparse whole-file dirs copy-links list-only stats exclude include exclude-from include-from filter size-only ignore-times no-motd bwlimit timeout contimeout port numeric-ids info debug`);
+defOpt("curl", "sSIiLvfkg46GNOJ", "mAHeubwYyXoDrKcCtTdFxQ", `${HV} silent show-error head include location verbose fail insecure get compressed no-progress-meter http1.1 http2 http3 ipv4 ipv6 max-time connect-timeout header user-agent url retry retry-delay retry-max-time write-out referer cookie user max-redirs request output dump-header range resolve cacert capath cert key proxy no-buffer fail-with-body location-trusted no-keepalive http1.0 tlsv1.2 tlsv1.3 interface dns-servers show-headers`);
+defOpt("wget", "qvVdnNSTtwcL46", "OoTtwUuQ", `${HV} quiet verbose no-verbose spider server-response timeout tries wait user-agent header output-document no-check-certificate no-cache continue max-redirect no-proxy method content-on-error`);
+defOpt("journalctl", "abekmoqrxlNFfunpgSUtDBCM", "unpgSUtkMDFNoCcm", `${HV} unit user-unit lines priority since until grep boot output no-pager reverse utc system user dmesg kernel catalog quiet all full no-full case-sensitive output-fields list-boots disk-usage field identifier facility no-tail merge directory file machine namespace follow show-cursor after-cursor cursor lines=`);
+defOpt("git", LN, "", `${HV} oneline stat shortstat numstat name-only name-status graph decorate no-decorate all abbrev-commit pretty format date since until after before author committer grep max-count skip reverse follow merges no-merges first-parent patch no-patch color no-color cached staged summary relative diff-filter word-diff color-words check stat-width pickaxe-regex full-history branches tags remotes invert-cherry invert-grep ancestry-path left-right cherry-pick cherry-mark boundary topo-order date-order author-date-order abbrev short long verify show-toplevel git-dir abbrev-ref symbolic-full-name is-inside-work-tree show-prefix show-cdup absolute-git-dir exact-match contains always dirty porcelain branch ignored untracked-files show-stash no-pager paginate no-optional-locks no-replace-objects literal-pathspecs list merged no-merged points-at no-contains sort count verbose quiet name remote heads refs get get-all get-regexp show-origin name-only get-url oneline-abbrev-commit others cached deleted modified ignored exclude-standard full-name stage unmerged killed directory eol recurse-submodules textconv-none minimal patience histogram diff-algorithm ignore-space-change ignore-all-space ignore-blank-lines ignore-space-at-eol no-renames find-renames find-copies indent-heuristic compact-summary dirstat raw numstat src-prefix dst-prefix no-prefix function-context unified inter-hunk-context line-prefix not exclude since-as-filter tags-only null mailmap no-mailmap use-mailmap expand-tabs notes no-notes log-size children parents regexp-ignore-case basic-regexp extended-regexp fixed-strings all-match perl-regexp max-depth and or count show-function heading break column no-index untracked files-with-matches files-without-matches line-number only-matching threads full-tree object-only name-status show-signature encoding input-encoding root no-abbrev format-patch-none lines-ignored first-parent-only`);
+defOpt("gh", "RLslqwbuteaAHSpvwB", "RLslqwbuteaAHSB", `${HV} repo limit state json jq template label author assignee base head branch workflow user event comments patch name-only color status search paginate hostname log log-failed job verbose exit-status attempt include silent slurp cache method mention app draft no-color web-none all fields interval milestone commit created reviewed-by review-requested visibility language topic owner sort order archived source fork`);
+defOpt("docker docker-compose", "aqfnlsdtHcv", "fnlsHctv", `${HV} format filter tail since until no-trunc all quiet size latest last no-stream timestamps details follow digests human no-trunc project-name file services status running filter-name`);
+defOpt("kubectl", "noAlcfpwLRs", "noAlcfpL", `${HV} namespace output selector container all-namespaces show-labels no-headers tail since previous timestamps field-selector sort-by context all-containers watch limit chunk-size show-kind label-columns raw filename recursive for timeout limit-bytes since-time ignore-errors template server-print selector`);
+defOpt("helm", "nofaAqd", "nof", `${HV} namespace output all-namespaces all short date max filter deployed failed pending superseded uninstalled uninstalling reverse revision`);
+defOpt("systemctl", "tlaqnpHMoStTs", "tnpoHMsS", `${HV} type all full no-pager no-legend no-ask-password failed user system state property lines output plain value quiet show-types recursive reverse after before with-dependencies since until job-mode`);
+defOpt("systemd-analyze", "", "", `${HV} no-pager user system order require from-pattern to-pattern fuzz`);
+defOpt("tree", "adfilpsugDFqNQCnxLP", "LPIo", `${HV} dirsfirst noreport charset du si prune filelimit timefmt fromfile gitignore`);
+defOpt("tar", "tvfzjJaOkKpPwWhHnSUxXZ", "fCbLTVNIFM", "list verbose file gzip bzip2 xz zstd wildcards exclude directory numeric-owner no-recursion absolute-names totals help version index-file ignore-case anchored");
+defOpt("ip", "46dhjnorstV", "Ff", "brief details json pretty statistics resolve family oneline numeric color help version");
+defOpt("ifconfig ping top crontab hostname mount fdisk sysctl nmcli resolvectl networkctl timedatectl hostnamectl loginctl", "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "cWwiIsSQtTMpnduUPf", `${HV} brief details json pretty statistics resolve family oneline numeric no-pager no-legend all property value lines output host machine list`);
+defOpt("unzip zip gzip gunzip bzip2 xz zstd", "lptvZ1mCaqcdt", "", "list test verbose stdout decompress quiet");
+defOpt("python python3 node ruby perl", "cVvmeEp", "", `${HV} version`);
+
+function optGate(name: string, args: Word[]): V {
+  const spec = OPTS[name];
+  if (!spec) return OK;
+  const dl = (DENY_LONG[name] ?? "").split(" ").filter(Boolean);
+  const num = spec.s.includes("1") || /[0-9]/.test(spec.s);
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (w.dyn) continue;
+    const t = w.t;
+    if (t === "--") break;
+    if (!t.startsWith("-") || t === "-") continue;
+    if (t.startsWith("--")) {
+      const nm = t.indexOf("=") > 0 ? t.slice(0, t.indexOf("=")) : t;
+      const bare = nm.slice(2);
+      if (spec.l.has(bare) && !(bare === "" )) continue;
+      if (dl.some((d) => d === nm || (nm.length > 2 && d.startsWith(nm)))) return D(`${name} ${nm} は書く・送る・実行する option（省略形を含む）`);
+      return A(`${name} ${nm} は許す option の表に無い`);
+    }
+    // 短い option（束ねも 1 文字ずつ）
+    for (let k = 1; k < t.length; k++) {
+      const ch = t[k];
+      if (spec.v.includes(ch)) {
+        if (k === t.length - 1) i++;
+        break;
+      }
+      if (spec.s.includes(ch)) continue;
+      if (num && /[0-9]/.test(ch)) continue;
+      return A(`${name} -${ch} は許す option の表に無い`);
+    }
+  }
+  return OK;
+}
 
 // ---------------------------------------------------------------- 入口
 
