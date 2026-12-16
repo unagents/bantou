@@ -1990,7 +1990,7 @@ defOpt("df", "aBhHiklmPTvx", "tBxt", `${HV} all human-readable si inodes local p
 defOpt("du", "abchHklmPsSxDL0", "dtBX", `${HV} all apparent-size bytes total dereference-args human-readable si summarize separate-dirs one-file-system max-depth threshold exclude time block-size count-links`);
 defOpt("free", "bhklmstvwcCLV", "sc", `${HV} bytes kilo mega giga tera peta human si lohi total seconds count wide committed line`);
 defOpt("pwd whoami uname uptime hostid logname groups id arch nproc true false : sleep", "LPaimnoprsvIUp", "", `${HV} logical physical all machine nodename kernel-name kernel-release kernel-version operating-system processor hardware-platform since pretty user group name real context zero ignore`);
-defOpt("echo printf", "neE", "", `${HV}`);
+// echo・printf は option の表を持たない（`echo "---branch"` のような区切りの語も文字として通す。printf -v だけは個別の規則で ask）
 defOpt("stat", "LfcLtZ", "c", `${HV} dereference file-system format printf terse`);
 defOpt("file", "bciIhLlNnsrzZk0", "fmP", `${HV} brief mime mime-type mime-encoding dereference no-dereference keep-going`);
 defOpt("readlink realpath basename dirname", "fenmqszaP", "", `${HV} canonicalize canonicalize-existing canonicalize-missing no-newline relative-to relative-base no-symlinks quiet strip zero multiple suffix`);
