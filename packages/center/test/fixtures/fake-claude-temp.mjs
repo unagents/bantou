@@ -4,8 +4,10 @@
 //   発言 "hook <Name> <json>" → --settings の PreToolUse の hook の command を実際に起こし（stdin に tool_name・tool_input、env はそのまま）、{hook:{exit,stderr}} を FAKE_TEMP_OUT へ足して "hook-exit:<n>" と答える。
 //   他の発言 → "temp-reply:<発言>" と result。
 import { createInterface } from "node:readline";
-import { appendFileSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { appendFileSync as appendFs } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+// FAKE_REC_URL があれば、記録を file に書かず test の http へ送る（macOS の本物の壁の中では file に書けない）
+const appendFileSync = (path, line) => (process.env.FAKE_REC_URL ? void execFileSync("curl", ["-s", "--data-binary", "@-", `${process.env.FAKE_REC_URL}/?f=${encodeURIComponent(path)}`], { input: line }) : appendFs(path, line));
 const out = (v) => process.stdout.write(JSON.stringify(v) + "\n");
 if (process.env.FAKE_ARGV_LOG) appendFileSync(process.env.FAKE_ARGV_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid }) + "\n");
 const sid = "temp-sid";

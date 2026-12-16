@@ -106,6 +106,7 @@ const temp: TempChats = createTempChats({
     const queued = s.state === "busy";
     return s.send(text, from) ? { ok: true, queued } : { ok: false, reason: "main へ入れられなかった" };
   },
+  sandbox: { platform: "linux" }, // 偽の claude が test の dir に記録を書くので、OS の壁は掛けない（壁は temp-sandbox.test.ts と temp-daemon.test.ts）
   claudePath: process.execPath,
   prefixArgs: [FAKE_TEMP],
   env: { FAKE_ARGV_LOG: ARGV_LOG, FAKE_TEMP_OUT: TOOL_OUT },

@@ -199,3 +199,46 @@
 - 新しい版でも、権限・関門・設定・接続を変え得る組み込みの command（/permissions /hooks /add-dir /mcp /plugin /config /model /login /agents /allowed-tools ほか）と、会話の操作（/clear /compact など。一時チャットは閉じると残らない）は断る。それ以外（利用者の skill・command）は通す。中の command は走らず、道具は関門を通る。
 - Bash の判定（bash-policy）: `printf` の最初の引数、危ない option（書く・送る・実行する）の在る command の option の位置（`--` の前）に先頭の決まらない展開が来る時は ask。`ls $DIR`・`grep $PAT file` など危ない option の無い物は allow のまま。
 - zsh の構文（macOS では利用者の shell）: 括弧つきの glob・語に続く括弧、`=` で始まる語、`~[…]`、`${(…)}`・`$x[…]`、precommand（noglob・command・builtin・exec・`-`）、repeat・foreach・always・短い for、`&|`・`&!`、history の `!`、`$'…'` の特殊な escape・`$"…"`、`#` の comment に区切りや展開が在る形などは ask。両方の shell で同じに読める物だけを allow にする。
+
+## OS の壁（2 枚目の壁。macOS の sandbox）
+
+Bash の判定は command の文字列を読むので、読み違いが残る（本物の shell で流すと、通した 14,412 個のうち 386 個で file が書かれた）。判定が誤っても、OS が書き込みを止める。
+
+- 実装: `center/src/temp/temp-sandbox.ts`（profile・包む関数・TMPDIR・開く前の確かめ）、結線は `temp-chats.ts` の spawn（`checkTempArgs` の後）。
+- 形: claude の process 全体を `/usr/bin/sandbox-exec -p <profile> <claude> …` で起こす。Bash の道具・sub agent・hook・stdio の MCP は claude の子なので、全部中に入る。sandbox-exec は同じ pid のまま claude に替わるので、停止・孤児掃除は変わらない。
+- **OS ごと**: macOS だけ。ほかの OS は今までどおり判定だけで動く（Linux の sandbox は次の版）。macOS で用意できない時（sandbox-exec が無い・profile が通らない・確かめで外に書けてしまった・state dir が分からない）は、**開かずに理由を返す**。
+- 開く前の確かめ（約 20ms）: 同じ profile で、TMPDIR の外に書けず、TMPDIR に書ける事を見る。
+
+### 書ける所（ほかは全部止まる）
+
+| 場所 | 理由 |
+|---|---|
+| `/dev/null`・`zero`・`tty`・`stdout`・`stderr`・`fd/*` | 出力の捨て場所・fd の複製 |
+| `<state dir>/temp-chat-tmp/<id>/` | 一時チャット専用の TMPDIR（700）。`TMPDIR`・`TMPPREFIX`・`CLAUDE_CODE_TMPDIR`・`npm_config_cache` を向ける（利用者の settings の env で変えられないよう `--settings` でも固定）。閉じる時と center の起動の時に消す |
+| `<claude の設定 dir>/session-env/<id>/`、`…/projects/*/<id>/` | claude が Bash の env・大きい出力を置く。閉じる時に消す |
+| `/private/tmp/sh-thd-<数字>`、`/private/tmp/diff.<英数字>`（普通の file だけ） | bash 3.2（`/bin/sh`・`man`・`brew`）の here-document と `diff <(…) <(…)` が、TMPDIR を見ずに作ってすぐ消す |
+
+増やす時は「そこに書かれた物を、壁の外の別の session が読んで動かないか」を先に見る。次は**わざと許していない**:
+
+- `~/.claude/.oauth_refresh.lock`・`.credentials.json`・keychain の file: 中の claude が token を更新すると、新しい token を保存できず main の login まで切れる。lock を作れない claude は更新を試みない（実測: 更新の host への接続が 0 回）。
+- `~/.claude/shell-snapshots/`: 各 claude が Bash の前に読み込む。書けると main の Bash で走る command を仕込める。その為、一時チャットの Bash は login shell（`zsh -l`）で走り、`.zshrc` の alias・関数と、claude が付ける `rg` は無い（PATH は center が login shell から取って渡すので同じ）。
+- `~/.claude` の settings・skills・commands・plugins・CLAUDE.md・ほかの会話の記録、project の dir、`.git`（`GIT_OPTIONAL_LOCKS=0` で `git status` は index を書きに行かない）、`~/.ssh`（known_hosts）、shell の rc と履歴、LaunchAgents、state dir の残り。
+
+### file の外
+
+- 止める: 外の process・別の一時チャットへの signal、task port、launchd への登録・停止（`launchctl submit・load・bootout・kill・setenv`）、`open`（LaunchServices）、Apple Events（`osascript` で app を動かす）、`defaults write`、管理者の許可の取得、system・nvram を変える側。hard link は TMPDIR の中どうしだけ。
+- 止めない: 読み取りと network（ssh・curl の GET・git の読み取りが要る）。
+- `ps`・`top`・`traceroute` は setuid で、壁の中では起こせない。file を書く道が無いので、この 4 つ（traceroute6 を含む）だけ壁の外で走らせる。
+
+### 動かなくなる command
+
+- `launchctl list` は空になる（何も止めない sandbox でも同じ。launchd の決まり）。`launchctl print gui/$(id -u)` は動く。許すには launchctl を壁の外で走らせるしかなく、任意の command を外で走らせる道になるので許さない。system の指示で claude に伝える。
+- `crontab -l`・`atq`（setuid で、書ける道具）。
+- 利用者が claude 自身の sandbox（settings の `sandbox.enabled`）を使っている時は、入れ子にできず Bash が全部失敗する（exit 71）。利用者の network・読み取りの制限を外す事になるので、center からは切らない。
+
+### 残る穴（判定だけが守る）
+
+- network と socket の先に頼む道: 手元の service への POST、`docker`・`tmux` の socket、`ssh localhost`、`git push`・`gh` などの外の service。
+- clipboard・音量・画面など、file でも process でもない物。
+- access token が切れている時に、main がまだ更新していないと、一時チャットは認証の誤りになる（main に 1 度話しかけると直る）。
+- `/private/tmp` の上の 2 つの形の名前の、ほかの process が使っている瞬間の一時 file。

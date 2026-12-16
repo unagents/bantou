@@ -5,7 +5,8 @@
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer as createHttp } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -68,13 +69,27 @@ const tempOut = join(work, "temp-out.jsonl");
 const tokDir = join(work, "tok");
 mkdirSync(tokDir);
 writeFileSync(rec, "");
+// macOS では一時チャットの claude が本物の壁（sandbox-exec）の中で動き、記録の file に書けない。代わりにここへ送らせる（書くのは work の下だけ）
+const recSrv = createHttp((q, r) => {
+  const u = new URL(q.url ?? "/", "http://x");
+  const f = u.searchParams.get("f") ?? "";
+  const chunks: Buffer[] = [];
+  q.on("data", (d: Buffer) => chunks.push(d));
+  q.on("end", () => {
+    if (f.startsWith(work + "/") && !f.includes("..")) (u.searchParams.has("w") ? writeFileSync : appendFileSync)(f, Buffer.concat(chunks));
+    r.end();
+  });
+});
+await new Promise<void>((r) => recSrv.listen(0, "127.0.0.1", r));
+after(() => void recSrv.close());
+const recEnv: Record<string, string> = process.platform === "darwin" ? { FAKE_REC_URL: `http://127.0.0.1:${(recSrv.address() as { port: number }).port}` } : {};
 const wrapper = join(work, "fake-claude.sh");
 writeFileSync(
   wrapper,
   `#!/bin/sh
 case " $* " in " --version ") echo "2.1.347 (Claude Code)"; exit 0;; esac
 case " $* " in *" --disallowedTools "*) role=temp; fx=${JSON.stringify(fixture("fake-claude-temp.mjs"))};; *) role=main; fx=${JSON.stringify(fixture("fake-claude-supervisor.mjs"))};; esac
-printf '%s' "$BANTOU_SESSION_TOKEN" > ${JSON.stringify(tokDir)}/$role
+if [ "$role" = temp ] && [ -n "$FAKE_REC_URL" ]; then printf '%s' "$BANTOU_SESSION_TOKEN" | curl -s --data-binary @- "$FAKE_REC_URL/?w=1&f="${JSON.stringify(tokDir)}/temp; else printf '%s' "$BANTOU_SESSION_TOKEN" > ${JSON.stringify(tokDir)}/$role; fi
 exec ${JSON.stringify(process.execPath)} "$fx" "$@"
 `,
 );
@@ -97,7 +112,7 @@ async function start(port: number, extraEnv: Record<string, string> = {}): Promi
   const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "--config", cfgPath, "--transport", "http", "--port", String(port), "--bind", "127.0.0.1"], {
     cwd: centerDir,
     stdio: ["ignore", "pipe", "pipe"],
-    env: cleanEnv({ ...brokerEnv(broker), HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), FAKE_ARGV_LOG: rec, FAKE_TEMP_OUT: tempOut, ...extraEnv }),
+    env: cleanEnv({ ...brokerEnv(broker), HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude"), FAKE_ARGV_LOG: rec, FAKE_TEMP_OUT: tempOut, ...recEnv, ...extraEnv }),
   });
   if (child.pid) pids.add(child.pid);
   for (const s of [child.stdout, child.stderr]) {

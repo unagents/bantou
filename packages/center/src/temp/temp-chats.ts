@@ -17,6 +17,7 @@ import { createTempRegistry, type TempClock, type TempOpenResult, type TempProce
 import { judgeTool, type GateOptions } from "./tool-gate.js";
 import { psStartTime } from "./temp-ps.js";
 import { buildTempLaunch, checkTempArgs } from "./temp-launch.js";
+import { checkSandbox, claudeConfigDirFor, makeTempTmpDir, pinSettingsEnv, realPath, removeTempTmpDir, SANDBOX_EXEC, SANDBOX_NOTE, sandboxEnv, sandboxProfile, sandboxSupported, wrapInSandbox } from "./temp-sandbox.js";
 import { judgeSlash, type SlashVerdict } from "./slash.js";
 import { parseClaudeVersion, runVersionLimited } from "../named-agents.js";
 import { mainOf, tempKey, type SendToMainResult, type TempChatInfo } from "./types.js";
@@ -38,7 +39,10 @@ export interface TempChatsDeps {
   gateUrl?: () => string | undefined;
   /** 利用者の MCP の道具が読むだけか（readOnlyHint）。省略時は全部 ask。 */
   mcpReadOnly?: GateOptions["mcpReadOnly"];
+  /** center の state dir。道具の判定（中は読めない）と、一時チャットの TMPDIR の置き場（macOS の sandbox では必須）。 */
   stateDir?: string;
+  /** OS の壁（temp-sandbox.ts）。省略時はこの OS・/usr/bin/sandbox-exec（test で別の OS・無い実行 file の時を見る為）。 */
+  sandbox?: { platform?: string; sandboxExec?: string };
   /** claude の設定 dir（~/.claude）。閉じる時の片付けの場所。省略時は CLAUDE_CONFIG_DIR か ~/.claude */
   claudeConfigDir?: string;
   claudePath?: string;
@@ -132,11 +136,21 @@ export function withKeyHeader(args: string[], key: string): string[] {
   }
 }
 
+/** --append-system-prompt の終わりに 1 文足す。 */
+export function withNote(args: string[], note: string): string[] {
+  const i = args.indexOf("--append-system-prompt");
+  if (i < 0 || args[i + 1] === undefined) return args;
+  const out = [...args];
+  out[i + 1] = `${args[i + 1]}\n${note}`;
+  return out;
+}
+
 export function createTempChats(d: TempChatsDeps): TempChats {
   const log = d.log ?? (() => {});
   const convs = new Map<string, TempConversation>();
   const asks = new Map<string, string>(); // askId → key
   const versions = new Map<string, string | null>(); // key → 起動した claude の版
+  const configDirs = new Map<string, string>(); // key → 起こした claude の設定 dir（片付けの場所）
 
   const sendToMain = createSendToMain({
     deliver: (session, text, from) => d.mainSend(session, text, from),
@@ -181,6 +195,28 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       d.revoke(key);
       throw new Error(`一時チャットの起動の引数が安全でない: ${bad.join(", ")}`);
     }
+    const env: NodeJS.ProcessEnv = { ...l.env, ...d.env };
+    const configDir = d.claudeConfigDir ?? claudeConfigDirFor(env);
+    configDirs.set(key, configDir);
+    let launch = { command: d.claudePath ?? l.command, prefixArgs: d.prefixArgs ?? [], args };
+    // 2 枚目の壁（macOS）: claude の process 全体を sandbox-exec で包む。用意できない時は開かない（素通しにしない）
+    if (sandboxSupported(d.sandbox?.platform)) {
+      try {
+        if (!d.stateDir) throw new Error("center の state dir が分からない");
+        const tmpDir = makeTempTmpDir(d.stateDir, claudeSessionId);
+        const profile = sandboxProfile({ tmpDir, claudeConfigDir: realPath(configDir), claudeSessionId });
+        const exec = d.sandbox?.sandboxExec ?? SANDBOX_EXEC;
+        const why = await checkSandbox(profile, tmpDir, exec);
+        if (why !== undefined) throw new Error(why);
+        const senv = sandboxEnv(tmpDir);
+        Object.assign(env, senv);
+        const w = wrapInSandbox(profile, launch.command, exec);
+        launch = { command: w.command, prefixArgs: [...w.prefixArgs, ...launch.prefixArgs], args: withNote(pinSettingsEnv(args, senv), SANDBOX_NOTE) };
+      } catch (e) {
+        d.revoke(key);
+        throw new Error(`書き込みを止める仕組み（macOS の sandbox）を用意できないので開けない: ${(e as Error).message}`);
+      }
+    }
     const askBroker = createAskBroker({ session: key, hub: d.hub, log });
     let exitCb: (() => void) | undefined;
     let ended = false;
@@ -203,11 +239,11 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       guard: noGuard,
       hub: d.hub,
       budget: d.budget,
-      claudePath: d.claudePath ?? l.command,
+      claudePath: launch.command,
       cwd: l.cwd,
-      env: { ...l.env, ...d.env },
-      stream: claudeStreamOptsFromArgs(args),
-      prefixArgs: [...(d.prefixArgs ?? []), ...extraArgsOf(args)],
+      env,
+      stream: claudeStreamOptsFromArgs(launch.args),
+      prefixArgs: [...launch.prefixArgs, ...extraArgsOf(launch.args)],
       ...(d.driverFactory ? { driverFactory: d.driverFactory } : {}),
       maxRestarts: 0, // 会話の記録を書かないので --resume で戻せない
       onStateChange: (state) => {
@@ -244,7 +280,10 @@ export function createTempChats(d: TempChatsDeps): TempChats {
   const registry = createTempRegistry({
     spawn,
     cleanup: ({ key, claudeSessionId }) => {
-      removeTempClaudeFiles(claudeSessionId, d.claudeConfigDir ? { configDir: d.claudeConfigDir } : { env: { ...process.env, ...d.env } });
+      const configDir = configDirs.get(key) ?? d.claudeConfigDir;
+      configDirs.delete(key);
+      removeTempClaudeFiles(claudeSessionId, configDir ? { configDir } : { env: { ...process.env, ...d.env } });
+      if (d.stateDir) removeTempTmpDir(d.stateDir, claudeSessionId);
       // process を止め（registry が済ませた）、token を無効にし、確認の待ち・許可の待ち・hub の buffer を捨てる
       const c = convs.get(key);
       convs.delete(key);

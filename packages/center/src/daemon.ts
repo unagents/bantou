@@ -71,6 +71,7 @@ import { capSessionName } from "./session-name.js";
 import { launchWorkerArgsOf } from "./worker-args.js";
 import { mainOf } from "./temp/types.js";
 import { removeTempClaudeFiles } from "./temp/temp-files.js";
+import { sweepTempTmpDirs } from "./temp/temp-sandbox.js";
 import { fileTraceStore, reapStaleTemps } from "./temp/temp-registry.js";
 import { psInspect, psSignal } from "./temp/temp-ps.js";
 import { handleGate } from "./temp/tool-gate.js";
@@ -255,8 +256,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     clock: { now: () => Date.now(), setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); } },
     log,
   }).then((r) => { if (r.killed > 0 || r.skipped > 0) log(`一時チャットの孤児を掃除: 止めた ${r.killed} / 触らない ${r.skipped}`); }).catch((e) => log(`一時チャットの孤児掃除に失敗: ${(e as Error).message}`));
+  sweepTempTmpDirs(stateDir); // 前の center が残した一時チャットの TMPDIR
   const sessions = createSessionManager({
     tempTrace,
+    tempStateDir: stateDir,
     tempGateUrl: () => (httpPort === null ? undefined : `http://${centerHostOf(args.bind)}:${httpPort}/temp-gate`),
     // 起動前の関門（B21）の信頼の記録
     conversation: { trustFile: join(stateDir, "conversation-trust.json") },

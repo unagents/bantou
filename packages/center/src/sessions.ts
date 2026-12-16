@@ -379,6 +379,8 @@ export function createSessionManager(opts: {
   tempGateUrl?: () => string | undefined;
   /** 一時チャットの claude の記録（孤児掃除の手がかり。daemon は <state dir>/temp-procs.json）。 */
   tempTrace?: TempTraceStore;
+  /** center の state dir。一時チャットの道具の判定と TMPDIR の置き場に使う。 */
+  tempStateDir?: string;
   /** 利用者の MCP の道具が readOnlyHint === true か（分からなければ undefined）。 */
   tempMcpReadOnly?: (server: string, tool: string) => boolean | undefined;
   /** 会話の表示の session の AgentEvent（B15。daemon は agentEvents.publish に流す）。conversationView が false なら呼ばない。 */
@@ -467,6 +469,7 @@ export function createSessionManager(opts: {
     ...(opts.conversation?.env ? { env: opts.conversation.env } : {}),
     ...(opts.tempGateUrl ? { gateUrl: opts.tempGateUrl } : {}),
     ...(opts.tempTrace ? { trace: opts.tempTrace } : {}),
+    ...(opts.tempStateDir ? { stateDir: opts.tempStateDir } : {}),
     ...(opts.tempMcpReadOnly ? { mcpReadOnly: opts.tempMcpReadOnly } : {}),
     log: (m) => log(m),
   });
