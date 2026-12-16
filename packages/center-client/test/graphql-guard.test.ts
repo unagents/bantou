@@ -207,3 +207,8 @@ test("refusal: the conversation view's setPermissionMode passes from the web (L4
   assert.equal(graphqlRefusal(body('mutation { setPermissionMode(session: "s", mode: "plan") }')), undefined);
   assert.equal(graphqlRefusal(body("mutation M($s: String!, $m: String!) { setPermissionMode(session: $s, mode: $m) }", { s: "s", m: "plan" })), undefined);
 });
+
+test("refusal: the temporary chat's openTempChat / closeTempChat pass from the web", () => {
+  assert.equal(graphqlRefusal(body('mutation { openTempChat(session: "s") { key } }')), undefined);
+  assert.equal(graphqlRefusal(body('mutation { closeTempChat(session: "s") }')), undefined);
+});

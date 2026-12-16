@@ -6,6 +6,9 @@
 // 芯は composables/conversationInput.ts。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ImageBig from "./ImageBig.vue";
+import ComposerEnterToggle from "./ComposerEnterToggle.vue";
+import { COMPOSE_END_GUARD_MS, enterActionOf, useEnterMode, useLandscape } from "../../composables/composerEnterMode";
+import { realNameOf } from "../../composables/tempChat";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, pickBrowserFiles, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, sendWithAttachments } from "../../composables/conversationAttachments";
@@ -24,8 +27,10 @@ const props = defineProps<{
   info?: Session | null;
   /** session の commands（口が出来るまでは空） */
   commands?: readonly SlashCommand[];
+  /** 一時チャットを開く釦を出す（claude の session で center が temp-chat-v1 を持つ時。一時チャットの中では出さない） */
+  canTemp?: boolean;
 }>();
-const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void }>();
+const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void; (e: "openTemp"): void }>();
 
 const { store, version } = useConversationStore();
 const picked = ref(0);
@@ -54,7 +59,8 @@ async function take(session: string, saving: () => Promise<AttachOutcome>) {
 }
 
 /** 手元の file を写真として足す（版に依らず同じ動き。web は File を upload、desktop の app は bytes を保存）。 */
-function uploaderOf(s: string): UploadOne {
+function uploaderOf(key: string): UploadOne {
+  const s = realNameOf(key); // 添付は実名の置き場に共有（一時チャットでも同じ）
   if (attachesFileObjects()) return (f) => sessionAttachFiles(s, [f], true);
   return async (f) => (f.size === 0 ? { saved: [], errors: ["空のファイル（0 byte）は付けられない"] } : sessionAttachBytes(s, new Uint8Array(await f.arrayBuffer())));
 }
@@ -74,12 +80,12 @@ async function attach() {
     if (files.length > 0) addFiles(files);
     return;
   }
-  await take(s, () => sessionAttachPick(s, true));
+  await take(s, () => sessionAttachPick(realNameOf(s), true));
 }
 /** UI9: 外枠で受けた drop（desktop: path、web: File）。 */
 const attachPaths = (paths: string[]) => {
   const s = props.session;
-  return take(s, () => sessionAttachPaths(s, paths, true));
+  return take(s, () => sessionAttachPaths(realNameOf(s), paths, true));
 };
 const attachFiles = async (files: File[]) => addFiles(files);
 /** 貼った画像を写真として足す。文字が在る時は文字だけを貼り、画像は付けない。 */
@@ -189,6 +195,15 @@ if (typeof matchMedia === "function") {
 onBeforeUnmount(() => mql?.removeEventListener("change", onMedia));
 const variant = computed<ComposerVariant>(() => composerVariantOf({ desktopApp: !attachesFileObjects(), pcBrowser: pcBrowser.value, override }));
 const isWeb = computed(() => variant.value === "web");
+/** Enter の動きの切り替え: 横長の browser だけ（desktop の app・縦長には出さず、動きも今のまま）。 */
+const { mode: enterMode, toggle: toggleEnter } = useEnterMode(() => isWeb.value);
+const { landscape, onResize: onLandscapeResize } = useLandscape();
+const showMode = computed(() => attachesFileObjects() && landscape.value);
+/** PC の browser（送信の釦が無い形）は、Enter が改行の間だけ送信の釦を出す。 */
+const showSend = computed(() => !isWeb.value && showMode.value && enterMode.value === "newline");
+let composeEndAt = 0;
+onMounted(() => window.addEventListener("resize", onLandscapeResize));
+onBeforeUnmount(() => window.removeEventListener("resize", onLandscapeResize));
 const placeholder = computed(() => isWeb.value ? (expanded.value ? "メッセージ（/ で command）" : "メッセージ") : "発言（Enter で送る、Shift+Enter で改行、/ で command）");
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
@@ -201,7 +216,8 @@ const gate = createCommitGate({
     const s = props.session;
     const goes = !block.value && !composerDraftOf(s).waiting;
     void send();
-    if (goes) {
+    // PC の送信の釦（改行モード）は focus を保つ。touch の形だけ blur して画面の keyboard を閉じる。
+    if (goes && isWeb.value) {
       composerDraftOf(s).focused = false;
       el.blur();
     }
@@ -217,6 +233,7 @@ function onCompStart() {
   gate.start();
 }
 function onCompEnd() {
+  composeEndAt = performance.now();
   composing.value = false;
   gate.end();
 }
@@ -316,10 +333,25 @@ onBeforeUnmount(() => {
 const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
 /** 会話の枠そのものがとても低い（横置きの phone + keyboard など）時は、2 段にせず 1 段の形で、外の余白も詰める（釦を見える範囲に残す）。 */
 const tight = ref(false);
-const fieldStyle = computed(() => ({
-  gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
-  gridTemplateAreas: !isWeb.value ? '"top top" "clip input"' : expanded.value && !tight.value ? '"top top top" "input input input" "clip . send"' : '"top top top" "clip input send"',
-}));
+/** 左の釦の列（clip・temp・mode）と右の送信を、在るものだけ並べる。 */
+const fieldStyle = computed(() => {
+  const left = ["clip", ...(props.canTemp ? ["temp"] : []), ...(showMode.value ? ["mode"] : [])];
+  const cols = left.map((n) => (n === "mode" ? "auto" : "2.75rem"));
+  const sendInRow = isWeb.value || showSend.value;
+  const oneRow = !isWeb.value || !(expanded.value && !tight.value);
+  const n = left.length + 1 + (sendInRow ? 1 : 0);
+  const top = Array(n).fill("top").join(" ");
+  let rows: string[];
+  if (oneRow) {
+    rows = [top, [...left, "input", ...(sendInRow ? ["send"] : [])].join(" ")];
+    cols.push("minmax(0,1fr)");
+    if (sendInRow) cols.push("2.75rem");
+  } else {
+    rows = [top, Array(n).fill("input").join(" "), [...left, ".", "send"].join(" ")];
+    cols.push("minmax(0,1fr)", "2.75rem");
+  }
+  return { gridTemplateColumns: cols.join(" "), gridTemplateAreas: rows.map((r) => `"${r}"`).join(" ") };
+});
 /** 1 段の web 版は釦を上下の中央に置く（枠の中の上下が同じ）。それ以外は下に寄せる。 */
 const btnSelf = computed(() => (isWeb.value && (!expanded.value || tight.value) ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
 
@@ -473,7 +505,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
-watch([text, expanded, tight, squeeze, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
+watch([text, expanded, tight, squeeze, variant, showMode, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -495,6 +527,13 @@ function onKeydown(e: KeyboardEvent) {
   if (list.length > 0 && e.key === "Tab") {
     e.preventDefault();
     pick(list[Math.min(picked.value, list.length - 1)]!);
+    return;
+  }
+  if (showMode.value) {
+    if (enterActionOf(e, enterMode.value, composing.value || performance.now() - composeEndAt < COMPOSE_END_GUARD_MS) === "send") {
+      e.preventDefault();
+      void send();
+    }
     return;
   }
   const action = keyActionOf(e, variant.value);
@@ -611,8 +650,21 @@ function onKeydown(e: KeyboardEvent) {
         <UIcon name="i-lucide-paperclip" class="size-5" />
         <span v-if="topHidden && attachments.length > 0" class="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-sky-600 px-1 text-[10px] font-semibold leading-4 text-white" data-testid="composer-attach-count">{{ attachments.length }}</span>
       </button>
+      <ComposerEnterToggle v-if="showMode" :mode="enterMode" class="[grid-area:mode]" :class="btnSelf" @toggle="toggleEnter" />
       <button
-        v-if="isWeb"
+        v-if="canTemp"
+        type="button"
+        class="relative grid size-11 place-items-center rounded-full bg-slate-800 text-amber-300 shadow-md [grid-area:temp] hover:bg-slate-700"
+        :class="btnSelf"
+        aria-label="一時チャットを開く"
+        data-testid="composer-temp"
+        @mousedown.prevent
+        @click="emit('openTemp')"
+      >
+        <UIcon name="i-lucide-message-circle" class="size-5" />
+      </button>
+      <button
+        v-if="isWeb || showSend"
         type="button"
         class="grid size-11 place-items-center rounded-full shadow-md [grid-area:send]"
         :class="[btnSelf, block ? 'bg-slate-800 text-slate-600' : 'bg-sky-600 text-white hover:bg-sky-500']"
