@@ -2,6 +2,9 @@
  * 一時チャット（sub）の PreToolUse hook 本体（`bantou-center temp-gate-hook`）。claude が道具を使う前に起動し、center の関門へ問う。
  * center 自身の binary（bun build --compile）を副 command で起こす。node も bun も要らない（status-line / hook と同じ形）。
  * fail closed: center に届かない・時間切れ・答えが壊れている・env が足りない時は、必ず exit 2（道具が止まる）。
+ * center が deny / ask とはっきり答えた時だけ、hook の JSON（permissionDecision と理由）で返し exit 0 にする。
+ * claude の決まり: PreToolUse が exit 0 + permissionDecision:"deny" を返すと、permissions.allow に何が在っても道具は必ず止まり、
+ * 理由が claude に渡る（exit 2 だと「hook error: ['<長い path>' 'temp-gate-hook']: …」の前置きが付き、文が長くなる）。
  * token は env（BANTOU_SESSION_TOKEN）から読み、argv・log・エラーの文には出さない。
  */
 export const GATE_TIMEOUT_MS = 10_000;
@@ -57,11 +60,8 @@ export async function runTempGateHook(io: GateHookIo): Promise<number> {
     }
     if (typeof ans !== "object" || ans === null || (ans.decision !== "allow" && ans.decision !== "deny" && ans.decision !== "ask")) return stop("答えの形が違う");
     const reason = typeof ans.reason === "string" ? ans.reason.slice(0, 2000) : "";
-    if (ans.decision === "deny") {
-      io.err(`${reason || "一時チャットでは使えない"}\n`);
-      return 2;
-    }
-    io.out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: ans.decision, permissionDecisionReason: reason } }));
+    const shown = ans.decision === "deny" && reason === "" ? "一時チャットでは使えない" : reason;
+    io.out(JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: ans.decision, permissionDecisionReason: shown } }));
     return 0;
   } catch {
     return stop("関門の内部の失敗");

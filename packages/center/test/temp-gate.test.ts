@@ -130,8 +130,11 @@ test("hook script: allow / deny(exit 2) / ask と、fail closed（500・壊れ�
     assert.equal(r.code, 0);
     assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "allow");
     r = await runHook(env(real.url), hookIn("Bash", { command: "touch x" }));
-    assert.equal(r.code, 2);
-    assert.ok(r.err.length > 0);
+    assert.equal(r.code, 0, "center がはっきり deny と答えた時は JSON で返し exit 0");
+    const dn = JSON.parse(r.out).hookSpecificOutput;
+    assert.deepEqual([dn.hookEventName, dn.permissionDecision], ["PreToolUse", "deny"]);
+    assert.ok(dn.permissionDecisionReason.length > 0);
+    assert.equal(r.err, "", "長い前置きの付く stderr を出さない");
     r = await runHook(env(real.url), hookIn("CronCreate", {}));
     assert.equal(r.code, 0);
     assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "ask");
@@ -298,9 +301,9 @@ test("Bash の判定に state dir と cwd が渡る（http の道・hook の道�
     assert.equal(await post("ls /var/log"), "allow");
     const env = { BANTOU_TEMP_GATE_URL: l.url, BANTOU_TEMP_GATE_KEY: "p#temp", BANTOU_SESSION_TOKEN: tok };
     let r = await runHook(env, hookIn("Bash", { command: `cat ${SD}/token` }));
-    assert.equal(r.code, 2);
+    assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "deny");
     r = await runHook(env, hookIn("Bash", { command: "cat ../token" }, SD + "/sub"));
-    assert.equal(r.code, 2, "hook の cwd が渡る");
+    assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "deny", "hook の cwd が渡る");
     r = await runHook(env, hookIn("Bash", { command: `grep -r x ${SD}` }));
     assert.notEqual(JSON.parse(r.out || "{}").hookSpecificOutput?.permissionDecision, "allow");
     r = await runHook(env, hookIn("Bash", { command: "ls" }, "/work"));
