@@ -36,7 +36,7 @@ onBeforeUnmount(() => poll.release());
   >
     <span class="inline-flex items-center gap-1 leading-none">
       remote
-      <UBadge v-if="running" color="primary" variant="solid" size="sm" :label="String(running)" data-testid="session-remote-running" />
+      <UBadge v-if="running" color="primary" variant="solid" size="sm" class="-my-1" :label="String(running)" data-testid="session-remote-running" />
     </span>
   </UButton>
   <RemoteActivityDialog v-model:open="remoteOpen" :owner="name" />

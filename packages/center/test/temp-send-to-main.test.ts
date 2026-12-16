@@ -36,5 +36,7 @@ test("送っている途中は、2 件目の確認を断る。終われば通る
   await p1;
   const p3 = s.request({ session: "m", key: "k", text: "three" });
   assert.equal(s.pending("k").length, 1);
-  void p3;
+  s.closeKey("k"); // 5 分の timer を残さない
+  assert.equal((await p3).status, "closed");
+  assert.equal(s.pending("k").length, 0);
 });
