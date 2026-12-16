@@ -16,6 +16,7 @@ import { createCodexConversationSupervisor, type CodexConversationSupervisorOpti
 import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "./conversation/codex-launch.js";
 import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
 import { createTempChats, type TempChats } from "./temp/temp-chats.js";
+import type { TempTraceStore } from "./temp/temp-registry.js";
 import { isTempKey } from "./temp/types.js";
 import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
@@ -374,6 +375,12 @@ export function createSessionManager(opts: {
     codexPrefixArgs?: string[];
     codexDriverFactory?: CodexConversationSupervisorOptions["driverFactory"];
   };
+  /** 一時チャットの関門（POST /temp-gate）の URL（この center の loopback の port。待ち受ける前は undefined）。無ければ一時チャットは開けない。 */
+  tempGateUrl?: () => string | undefined;
+  /** 一時チャットの claude の記録（孤児掃除の手がかり。daemon は <state dir>/temp-procs.json）。 */
+  tempTrace?: TempTraceStore;
+  /** 利用者の MCP の道具が readOnlyHint === true か（分からなければ undefined）。 */
+  tempMcpReadOnly?: (server: string, tool: string) => boolean | undefined;
   /** 会話の表示の session の AgentEvent（B15。daemon は agentEvents.publish に流す）。conversationView が false なら呼ばない。 */
   onConversationAgentEvents?: (name: string, events: AgentEvent[]) => void;
 }): SessionManager {
@@ -458,6 +465,9 @@ export function createSessionManager(opts: {
     ...(opts.conversation?.prefixArgs ? { prefixArgs: opts.conversation.prefixArgs } : {}),
     ...(opts.conversation?.driverFactory ? { driverFactory: opts.conversation.driverFactory } : {}),
     ...(opts.conversation?.env ? { env: opts.conversation.env } : {}),
+    ...(opts.tempGateUrl ? { gateUrl: opts.tempGateUrl } : {}),
+    ...(opts.tempTrace ? { trace: opts.tempTrace } : {}),
+    ...(opts.tempMcpReadOnly ? { mcpReadOnly: opts.tempMcpReadOnly } : {}),
     log: (m) => log(m),
   });
   const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false, preSpec?: Awaited<ReturnType<NonNullable<typeof opts.supervisor.conversationLaunch>>>, gen?: number): Promise<void> => {

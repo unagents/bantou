@@ -335,14 +335,15 @@ export async function reapStaleTemps(deps: ReapDeps): Promise<{ killed: number; 
   for (const r of recs) {
     const p = deps.inspect(r.pid);
     const sameArgs = p !== undefined && p.args.some((a, i) => (a === "--session-id" && p.args[i + 1] === r.claudeSessionId) || a === `--session-id=${r.claudeSessionId}`);
-    const sameTime = r.startTime === undefined || p?.startTime === r.startTime;
+    // 起動時刻の記録が無い・合わない物は止めない（pid の使い回しで別の process を止めない）
+    const sameTime = r.startTime !== undefined && p?.startTime === r.startTime;
     if (p && sameArgs && sameTime) {
       try {
         deps.signal(r.pid, "SIGTERM");
         killed++;
         deps.clock.setTimer(() => {
           const q = deps.inspect(r.pid);
-          if (q && q.args.includes(r.claudeSessionId) && (r.startTime === undefined || q.startTime === r.startTime)) {
+          if (q && q.args.includes(r.claudeSessionId) && q.startTime === r.startTime) {
             try {
               deps.signal(r.pid, "SIGKILL");
             } catch {

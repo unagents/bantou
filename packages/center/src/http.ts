@@ -36,6 +36,8 @@ export function normalizePath(p: string): string {
 }
 
 const STATUS_LINE_PATH = /^\/sessions\/([A-Za-z0-9_-]+)\/status-line$/;
+/** 一時チャット（sub）の PreToolUse hook の関門。認証は sub の token（handleGate）。 */
+export const TEMP_GATE_PATH = "/temp-gate";
 const HOOK_PATH = /^\/sessions\/([A-Za-z0-9_-]+)\/hook$/;
 const CORE_PATH = /^\/sessions\/([A-Za-z0-9_-]+)\/(output|input|resize|attachments)(?:\/([^/]+))?$/;
 /** POST ボディの上限。 */
@@ -183,6 +185,8 @@ export async function startHttpServer(opts: {
   onStatusLine?: (name: string, payload: unknown) => void;
   /** session の claude の hook が渡した JSON（POST /sessions/<name>/hook、session token 認証）。渡すと提供する。sessionAuth と一緒に渡す。 */
   onHook?: (name: string, payload: unknown) => void;
+  /** 一時チャットの関門（POST /temp-gate）。渡すと提供する。認証は handler（sub の token だけ通す。main の token は 401）。 */
+  tempGate?: (req: { session: string | undefined; authorization: string | undefined; body: string }) => { status: number; json: unknown };
   /** guardrail の schema 定義の元。渡すと SCHEMA_MCP_PATH（schema の MCP server。stateless・JSON 応答の POST だけ。Bearer の検査は無い: Authorization の有無を問わず通す。protocol 2.2.0）を提供する。 */
   schemas?: SchemaSource;
   /** セッション増減の通知。渡すと GET /events（外向け token）を提供する。 */
@@ -604,6 +608,17 @@ export async function startHttpServer(opts: {
       return;
     } else if (statusLineMatch) {
       await handleSessionJson(req, res, statusLineMatch[1], "statusLine", opts.onStatusLine!);
+      return;
+    } else if (path === TEMP_GATE_PATH && opts.tempGate) {
+      if (req.method !== "POST") {
+        sendJson(res, 405, { error: "method not allowed" }, { allow: "POST" });
+        return;
+      }
+      const r = await readBody(req, res);
+      if (!r) return;
+      const h = req.headers["x-bantou-session"];
+      const out = opts.tempGate({ session: Array.isArray(h) ? h[0] : h, authorization: req.headers.authorization, body: JSON.stringify(r.body) });
+      sendJson(res, out.status, out.json, { "cache-control": "no-store" });
       return;
     } else if (hookMatch) {
       await handleSessionJson(req, res, hookMatch[1], "hook", opts.onHook!);

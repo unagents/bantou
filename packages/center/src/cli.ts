@@ -23,6 +23,12 @@ if (process.argv[2] === "hook") {
   process.exit(await runHook(process.argv.slice(3)));
 }
 
+if (process.argv[2] === "temp-gate-hook") {
+  // 一時チャットの PreToolUse hook（center の関門へ問う。fail closed = exit 2）。daemon は読み込まない
+  const { runTempGateHook } = await import("./temp/gate-hook.js");
+  process.exit(await runTempGateHook({ env: process.env, stdin: process.stdin, out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s) }));
+}
+
 if (process.argv[2] === "memory") {
   // 外部記憶の設定（center の側だけで扱う。MCP からは変えられない）。daemon は読み込まない
   process.exit(

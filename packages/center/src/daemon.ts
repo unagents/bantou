@@ -70,6 +70,9 @@ import { createApprovalNotifier } from "./approval-notify.js";
 import { capSessionName } from "./session-name.js";
 import { launchWorkerArgsOf } from "./worker-args.js";
 import { mainOf } from "./temp/types.js";
+import { fileTraceStore, reapStaleTemps } from "./temp/temp-registry.js";
+import { psInspect, psSignal } from "./temp/temp-ps.js";
+import { handleGate } from "./temp/tool-gate.js";
 
 /** 終わる時に、未保存の記録（会話の id 等）を待つ上限。 */
 const PERSIST_FLUSH_MS = 2000;
@@ -240,7 +243,19 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       return s?.path ? { hostname: hostname(), cwd: s.path } : undefined;
     },
   });
+  // 一時チャットの記録（孤児掃除の手がかり）。center の起動時に、前の center が残した claude を、記録と照らして止める
+  const tempTrace = fileTraceStore(join(stateDir, "temp-procs.json"));
+  await reapStaleTemps({
+    trace: tempTrace,
+    inspect: psInspect,
+    signal: psSignal,
+    cleanup: () => {},
+    clock: { now: () => Date.now(), setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); } },
+    log,
+  }).then((r) => { if (r.killed > 0 || r.skipped > 0) log(`一時チャットの孤児を掃除: 止めた ${r.killed} / 触らない ${r.skipped}`); }).catch((e) => log(`一時チャットの孤児掃除に失敗: ${(e as Error).message}`));
   const sessions = createSessionManager({
+    tempTrace,
+    tempGateUrl: () => (httpPort === null ? undefined : `http://${centerHostOf(args.bind)}:${httpPort}/temp-gate`),
     // 起動前の関門（B21）の信頼の記録
     conversation: { trustFile: join(stateDir, "conversation-trust.json") },
     // 会話の表示の session（stream）の AgentEvent を今の購読者へ（B15。conversationView が false なら来ない）
@@ -512,6 +527,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       createSessionServer: (owner) => mainOf(owner) !== undefined ? createSessionMcpServer({ remotes, link, owner: mainOf(owner)!, ...(approvals ? { approvals } : {}), wording: wordingFor(sessions.list().find((s) => s.name === mainOf(owner))?.agent), sub: { key: owner, conversations: { page: (s, cursor, limit) => sessions.conversationOf?.(s)?.hub.page(s, cursor, limit) ?? { events: [], oldestSeq: null, headSeq: 0, epoch: "", hasOlder: false, truncatedBefore: false, partial: [] } }, ...(sessions.temp ? { sendToMain: sessions.temp.sendToMain } : {}) } }) : createSessionMcpServer({ remotes, link, owner, resession, approvals, ...(standIn.isStandIn(owner) ? { messenger: { send: (o, to, text) => sleepGate.send(o, to, text), peers: (o) => sleepGate.peers(o) } } : {}), wording: wordingFor(sessions.list().find((s) => s.name === owner)?.agent) }),
       sessionAuth: sessionTokens,
       workerTracker: tracker,
+      tempGate: (r) => handleGate({ authenticate: (n, t) => sessionTokens.authenticate(n, t) }, r),
       onStatusLine: (name, payload) => {
         const s = sessions.list().find((x) => x.name === name);
         // 会話の session は橋の usage だけ（B16。-p では呼ばれないが念のため）

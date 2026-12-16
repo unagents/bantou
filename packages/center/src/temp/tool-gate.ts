@@ -2,9 +2,9 @@
  * 一時チャットの第一の関門（PreToolUse hook の center 側）。全部の道具の呼び出しを 1 つの表で判定する。
  * - judgeTool: 道具名 + 入力 → allow / deny / ask + 理由（純関数・例外を投げない・表に無い物は ask）。
  * - handleGate: http の口の handler（関数だけ。結線は別）。認証は一時チャットの token（役割 sub）。
- * hook 側（gate-hook.mjs）は、このどの失敗でも exit 2 で道具を止める。
+ * hook 側（gate-hook.ts）は、このどの失敗でも exit 2 で道具を止める。
  */
-import { fileURLToPath } from "node:url";
+import { selfCommand } from "../status-line.js";
 import { judgeBash } from "./bash-policy.js";
 import { SUB_ALLOWED_COORDINATOR_TOOLS, SUB_ALLOWED_TOOLS } from "./temp-tools.js";
 import { isTempKey } from "./types.js";
@@ -97,21 +97,19 @@ export function handleGate(deps: GateDeps, req: GateRequest): GateResponse {
   return { status: 200, json: judgeTool(r.tool_name, r.tool_input, deps) };
 }
 
-/** hook script の場所（src でも dist でも同じ dir に置く前提。build が .mjs を写さない時は D1 が path を渡す）。 */
-export const GATE_HOOK_SCRIPT = fileURLToPath(new URL("./gate-hook.mjs", import.meta.url));
-
 export interface GateHookConfig {
   /** center の関門の URL（例 http://127.0.0.1:PORT/temp-gate） */
   url: string;
-  /** node（または bun）の絶対 path。省略時は process.execPath */
-  nodePath?: string;
-  /** script の path。省略時は GATE_HOOK_SCRIPT */
-  scriptPath?: string;
+  /** hook として起こす argv。省略時は center 自身の副 command（selfCommand + temp-gate-hook）。 */
+  command?: string[];
 }
 
 const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** center 自身を `temp-gate-hook` で起こす argv（compiled は実行ファイル 1 本、bun / node は script つき）。 */
+export const gateHookArgv = (): string[] => [...selfCommand(), "temp-gate-hook"];
+
 /** settings の hooks.PreToolUse に足す 1 件。全部の道具（matcher "*"）。 */
 export function gateHookEntry(c: GateHookConfig): { matcher: string; hooks: { type: "command"; command: string; timeout: number }[] } {
-  return { matcher: "*", hooks: [{ type: "command", command: `${shq(c.nodePath ?? process.execPath)} ${shq(c.scriptPath ?? GATE_HOOK_SCRIPT)}`, timeout: 20 }] };
+  return { matcher: "*", hooks: [{ type: "command", command: (c.command ?? gateHookArgv()).map(shq).join(" "), timeout: 20 }] };
 }

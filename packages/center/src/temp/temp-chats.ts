@@ -13,7 +13,8 @@ import type { NormalizedOutput } from "../conversation/normalize.js";
 import { claudeStreamOptsFromArgs } from "../agents/claude/launch.js";
 import { createSendToMain, type SendToMain, type SendToMainAskEvent, type SendToMainResolvedEvent } from "./send-to-main.js";
 import { createTempRegistry, type TempClock, type TempOpenResult, type TempProcess, type TempRegistry, type TempRegistryDeps, type TempTraceStore } from "./temp-registry.js";
-import { judgeTempTool } from "./tool-policy.js";
+import { judgeTool, type GateOptions } from "./tool-gate.js";
+import { psStartTime } from "./temp-ps.js";
 import { buildTempLaunch, checkTempArgs } from "./temp-launch.js";
 import { mainOf, tempKey, type SendToMainResult, type TempChatInfo } from "./types.js";
 
@@ -30,6 +31,10 @@ export interface TempChatsDeps {
   canOpen(session: string): string | undefined;
   /** main の会話へ発言を入れる（main の supervisor の送信）。 */
   mainSend(session: string, text: string, from: ClientRef): SendToMainResult;
+  /** 関門（POST /temp-gate）の URL（この center の loopback の port）。まだ待ち受けていなければ undefined（→ 起動を断る）。 */
+  gateUrl?: () => string | undefined;
+  /** 利用者の MCP の道具が読むだけか（readOnlyHint）。省略時は全部 ask。 */
+  mcpReadOnly?: GateOptions["mcpReadOnly"];
   claudePath?: string;
   prefixArgs?: string[];
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
@@ -145,7 +150,12 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       throw new Error(spec.error);
     }
     const token = spec.env.BANTOU_SESSION_TOKEN ?? "";
-    const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId });
+    const gateUrl = d.gateUrl?.();
+    if (!gateUrl) {
+      d.revoke(key);
+      throw new Error("一時チャットの関門（center の口）が使えないので開けない");
+    }
+    const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId, gate: { url: gateUrl } });
     const args = withKeyHeader(l.args, key);
     const bad = checkTempArgs(args);
     if (bad.length > 0) {
@@ -163,7 +173,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         const name = typeof req.request.tool_name === "string" ? req.request.tool_name : "";
         let p;
         try {
-          p = judgeTempTool(name, req.request.input);
+          p = judgeTool(name, req.request.input, d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {});
         } catch (e) {
           return { ok: true, response: { behavior: "deny", message: `判定に失敗したので断る: ${(e as Error).message}` } };
         }
@@ -198,6 +208,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     }
     const proc: TempProcess = {
       pid: sup.pid ?? 0,
+      ...(sup.pid ? { startTime: psStartTime(sup.pid) } : {}),
       stop: async () => {
         ended = true;
         await sup.stop();

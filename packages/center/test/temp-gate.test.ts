@@ -4,7 +4,12 @@ import { createServer, type Server } from "node:http";
 import { test } from "node:test";
 import { createSessionTokens } from "../src/session-auth.js";
 import { buildTempLaunch, checkTempArgs, tempSettings } from "../src/temp/temp-launch.js";
-import { GATE_HOOK_SCRIPT, gateHookEntry, handleGate, judgeTool } from "../src/temp/tool-gate.js";
+import { gateHookArgv, gateHookEntry, handleGate, judgeTool } from "../src/temp/tool-gate.js";
+import { reapStaleTemps } from "../src/temp/temp-registry.js";
+import { startHttpServer } from "../src/http.js";
+import { spawnSync } from "node:child_process";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { latestClaudeSessionId } from "../src/conversation/history-import.js";
 import { psInspect, psSignal } from "../src/temp/temp-ps.js";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
@@ -66,10 +71,22 @@ test("起動: --settings に関門が付く・disableAllHooks=false・env・chec
   assert.ok(checkTempArgs([...r.args, "--settings", JSON.stringify({ disableAllHooks: true })]).length >= 0);
 });
 
-// ---- 偽の center + 本物の hook script ----
+// ---- 偽の center + 本物の hook（配る形: bun build --compile した binary を副 command で起こす）----
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const BIN_DIR = mkdtempSync(join(ROOT, ".tmp-gatebin-"));
+const BIN = join(BIN_DIR, "bantou-center");
+const built = spawnSync(join(process.env.HOME ?? "", ".bun/bin/bun"), ["build", "--compile", join(ROOT, "src", "cli.ts"), "--outfile", BIN], { cwd: ROOT, encoding: "utf8" });
+const HOOK_ARGV: string[] = built.status === 0 ? [BIN, "temp-gate-hook"] : [process.execPath, "--import", "tsx", join(ROOT, "src", "cli.ts"), "temp-gate-hook"];
+test("配る形: compile した binary が作れる", () => {
+  assert.equal(built.status, 0, built.stderr);
+  assert.ok(gateHookEntry({ url: "u", command: [BIN, "temp-gate-hook"] }).hooks[0].command.includes("temp-gate-hook"));
+  assert.ok(gateHookArgv().includes("temp-gate-hook"));
+});
+test.after(() => rmSync(BIN_DIR, { recursive: true, force: true }));
 function runHook(env: Record<string, string>, input: string): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, [GATE_HOOK_SCRIPT], { env: { PATH: process.env.PATH ?? "", ...env } });
+    const [cmd, ...rest] = HOOK_ARGV;
+    const p = spawn(cmd, rest, { env: { PATH: process.env.PATH ?? "", ...env } });
     let out = "";
     let err = "";
     p.stdout.on("data", (c) => (out += c));
@@ -155,8 +172,8 @@ test("hook script: 時間切れ（返さない center）で止まる", { timeout
 });
 
 test("gateHookEntry: 引用符で path を守る", () => {
-  const e = gateHookEntry({ url: "u", nodePath: "/a b/node", scriptPath: "/x'y/g.mjs" });
-  assert.equal(e.hooks[0].command, `'/a b/node' '/x'\\''y/g.mjs'`);
+  const e = gateHookEntry({ url: "u", command: ["/a b/center", "x'y", "temp-gate-hook"] });
+  assert.equal(e.hooks[0].command, `'/a b/center' 'x'\\''y' 'temp-gate-hook'`);
 });
 
 test("latestClaudeSessionId: 一時チャットの id を除く", () => {
@@ -186,6 +203,62 @@ test("psInspect / psSignal: 本物の process を ps で見て止める", async 
     assert.ok(i.startTime);
     assert.equal(psInspect(999999999), undefined);
     assert.equal(psInspect(1), undefined);
+  } finally {
+    psSignal(p.pid as number, "SIGKILL");
+  }
+});
+
+test("判定の表: 旧 tool-policy の取りこぼしが無い", () => {
+  assert.equal(d("Bash", { command: "ls" }), "allow");
+  assert.equal(d("Bash", { command: "rm -rf /" }), "deny");
+  assert.notEqual(d("Bash", {}), "allow");
+  for (const t of ["Edit", "Write", "NotebookEdit", "MultiEdit"]) assert.equal(d(t), "deny");
+  for (const t of ["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task"]) assert.equal(d(t), "allow");
+  assert.equal(d("mcp__bantou__send_to_main"), "allow");
+  assert.equal(d("mcp__bantou__remote_start"), "deny");
+  assert.equal(d("mcp__other__x"), "ask");
+  assert.equal(judgeTool("mcp__other__x", {}, { mcpReadOnly: () => true }).decision, "allow");
+  assert.equal(d("Unknown"), "ask");
+});
+
+test("POST /temp-gate: sub の token は通り、main の token・無し・別の鍵は 401", async () => {
+  const tk = createSessionTokens();
+  const sub = tk.issueSub("p#temp");
+  const mainTok = tk.issue("p");
+  const h = await startHttpServer({ port: 0, bind: "127.0.0.1", token: "x".repeat(40), createServer: () => { throw new Error("no"); }, tempGate: (r) => handleGate({ authenticate: (n, t) => tk.authenticate(n, t) }, r) } as never);
+  try {
+    const post = (tok: string | undefined, key: string) =>
+      fetch(`http://127.0.0.1:${h.port}/temp-gate`, { method: "POST", headers: { "content-type": "application/json", "x-bantou-session": key, ...(tok ? { authorization: `Bearer ${tok}` } : {}) }, body: JSON.stringify({ tool_name: "Read", tool_input: {} }) });
+    const ok = await post(sub, "p#temp");
+    assert.equal(ok.status, 200);
+    assert.equal(((await ok.json()) as { decision: string }).decision, "allow");
+    assert.equal((await post(mainTok, "p")).status, 401);
+    assert.equal((await post(mainTok, "p#temp")).status, 401);
+    assert.equal((await post(undefined, "p#temp")).status, 401);
+    assert.equal((await post(sub, "q#temp")).status, 401);
+  } finally {
+    await h.close();
+  }
+});
+
+test("reapStaleTemps: 起動時刻が合わない・記録に無い process は止めない", async () => {
+  const p = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)", "--", "--session-id", "sid-1"], { stdio: "ignore", detached: true });
+  const sent: number[] = [];
+  const mk = (startTime: string | undefined) => ({
+    trace: { load: () => [{ key: "p#temp", session: "p", claudeSessionId: "sid-1", pid: p.pid as number, ...(startTime ? { startTime } : {}) }], save() {} },
+    inspect: psInspect,
+    signal: (pid: number) => void sent.push(pid),
+    cleanup() {},
+    clock: { now: () => 0, setTimer: () => () => {} },
+  });
+  try {
+    const st = psInspect(p.pid as number)?.startTime;
+    assert.ok(st);
+    assert.equal((await reapStaleTemps(mk("Mon Jan  1 00:00:00 1990"))).killed, 0, "起動時刻が違う");
+    assert.equal((await reapStaleTemps(mk(undefined))).killed, 0, "起動時刻の記録が無い");
+    assert.deepEqual(sent, []);
+    assert.equal((await reapStaleTemps(mk(st))).killed, 1, "合えば止める");
+    assert.deepEqual(sent, [p.pid]);
   } finally {
     psSignal(p.pid as number, "SIGKILL");
   }
