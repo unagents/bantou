@@ -378,7 +378,7 @@ const tight = ref(false);
 /** 左の釦の列（clip・temp・mode）と右の送信を、在るものだけ並べる。 */
 const fieldStyle = computed(() => {
   const left = ["clip", ...(props.canTemp ? ["temp"] : []), ...(showMode.value ? ["mode"] : [])];
-  const cols = left.map((n) => (n === "mode" ? "auto" : "2.75rem"));
+  const cols: string[] = left.map((n) => (n === "mode" ? "auto" : "2.75rem"));
   const sendInRow = isWeb.value || showSend.value;
   const oneRow = !isWeb.value || !(expanded.value && !tight.value);
   const n = left.length + 1 + (sendInRow ? 1 : 0);
