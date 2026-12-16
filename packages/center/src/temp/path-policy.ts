@@ -40,7 +40,15 @@ export function checkPath(raw: string, o: PathPolicyOptions): PathVerdict {
 /** /proc の中で、環境・memory・address を読む物（environ・mem・maps・smaps）。glob は当たり得る物を全部 deny にする。 */
 const PROC_SECRET = "(environ|mem|maps|smaps)";
 const PROC_RE = new RegExp(`^/proc/[^/]+/(task/[^/]+/)?${PROC_SECRET}$`);
-const PROC_SAMPLES = ["environ", "mem", "maps", "smaps"].flatMap((n) => [`/proc/1/${n}`, `/proc/self/${n}`, `/proc/1/task/1/${n}`, `/proc/self/task/1/${n}`]);
+const PROC_SAMPLES = [
+  ...["environ", "mem", "maps", "smaps"].flatMap((n) => [`/proc/1/${n}`, `/proc/self/${n}`, `/proc/1/task/1/${n}`, `/proc/self/task/1/${n}`]),
+  ...["root", "cwd", "fd", "fdinfo", "task", "map_files"].flatMap((d) => [`/proc/1/${d}`, `/proc/self/${d}`, `/proc/1/${d}/x`, `/proc/self/${d}/x`]),
+];
+/** environ へ回り込める道（root・cwd・fd・task の下）と、/dev/fd・stdin の下の `..` */
+const PROC_DETOUR = /^\/proc\/[^/]+\/(root|cwd|fd|fdinfo|task|map_files)(\/|$)/;
+const DEV_FD_DOTDOT = /(^|\/)dev\/(fd|stdin|stdout|stderr)(\/[^]*)?\/\.\.(\/|$)/;
+const BIG_DEVICE = /^\/dev\/(zero|u?random|full|mem|kmem|port|kmsg|sd[a-z]|nvme|vd[a-z]|hd[a-z]|xvd|mmcblk|loop|dm-|md\d|sr\d)|^\/proc\/kcore$/;
+const SECRET_DIR = /(^|\/)\.(ssh|aws|gnupg|kube)\/?$|(^|\/)\.config\/gh\/?$|^\/etc\/ssh\/?$/;
 function globToRe(pat: string): RegExp {
   let out = "";
   for (let i = 0; i < pat.length; i++) {
@@ -71,7 +79,7 @@ function globToRe(pat: string): RegExp {
 }
 function procSecret(p: string, glob: boolean): boolean {
   if (!/^\/proc(\/|$)/.test(p)) return false;
-  if (PROC_RE.test(p)) return true;
+  if (PROC_RE.test(p) || PROC_DETOUR.test(p)) return true;
   if (!glob) return false;
   try {
     const re = globToRe(p.replace(/\/+$/, ""));
@@ -85,6 +93,7 @@ function checkOne(raw: string, o: PathPolicyOptions): PathVerdict {
   let s = raw;
   if (s === "~" || s.startsWith("~/")) s = join(homedir(), s.slice(1));
   else if (s.startsWith("~")) return { decision: "ask", reason: "他の利用者の home の path" };
+  if (DEV_FD_DOTDOT.test(raw)) return { decision: "deny", reason: "/dev/fd・/dev/stdin の下の .. は /proc/self に回り込む" };
   const abs = resolve(o.cwd ?? process.cwd(), s);
   // glob 文字より前の固定部分で場所を決める
   const gi = abs.search(GLOB_CHARS);
@@ -98,6 +107,9 @@ function checkOne(raw: string, o: PathPolicyOptions): PathVerdict {
     // glob が state dir を含み得る（固定部分が state dir の親）
     if (gi >= 0 && sd.some((d) => inside(d, r) && r !== d)) return { decision: "ask", reason: "glob が center の state dir を含み得る" };
   }
+  if (gi < 0 && /^\/proc(\/(self|thread-self|\d+))?\/?$/.test(abs)) return { decision: "ask", reason: "/proc の中は process の秘密を含み得る" };
+  if (cands.some((c) => BIG_DEVICE.test(c))) return { decision: "ask", reason: "終わらない・巨大な device" };
+  if (cands.some((c) => SECRET_DIR.test(c))) return { decision: "ask", reason: "秘密の dir" };
   if (cands.some((c) => isSecretPath(c))) return { decision: "ask", reason: "秘密の file かもしれない" };
   if (gi >= 0 && /(^|\/)\.(ssh|aws|gnupg|kube)(\/|$)|\/etc$/.test(r + "/")) return { decision: "ask", reason: "glob が秘密の場所を含み得る" };
   return ok;
@@ -161,6 +173,8 @@ export function judgeWebFetch(input: unknown): PathVerdict {
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") return { decision: "deny", reason: "http・https 以外は取れない" };
     const h = url.hostname.toLowerCase().replace(/\.$/, "").replace(/^\[|\]$/g, "");
+    if (/169[.-]254[.-]169[.-]254|a9fea9fe|100[.-]100[.-]100[.-]200|^0x646464c8$|^1684301000$/i.test(h)) return { decision: "deny", reason: "metadata の IP を含む host は取れない" };
+    if (/[^\x00-\x7f]/.test((/^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(u)?.[1] ?? ""))) return { decision: "ask", reason: "ASCII でない文字を含む host" };
     if (META_HOSTS.has(h) || h.endsWith(".internal") && h.startsWith("metadata")) return { decision: "deny", reason: "metadata の host は取れない" };
     const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(h);
     if (v4 && Number(v4[1]) === 169 && Number(v4[2]) === 254) return { decision: "deny", reason: "169.254.0.0/16（link-local・metadata）は取れない" };

@@ -48,8 +48,8 @@ export function judgeTool(name: unknown, input: unknown, opts: GateOptions = {})
       const cmd = typeof input === "object" && input !== null ? (input as { command?: unknown }).command : undefined;
       if (typeof cmd !== "string") return res("deny", "Bash の command が文字列でない");
       const inp = input as Record<string, unknown>;
-      if (inp.dangerouslyDisableSandbox === true) return res("deny", "一時チャットでは sandbox を外せない");
-      if (inp.run_in_background === true) return res("deny", "一時チャットでは裏で流さない");
+      if (inp.dangerouslyDisableSandbox !== undefined && inp.dangerouslyDisableSandbox !== false) return res("deny", "一時チャットでは sandbox を外せない");
+      if (inp.run_in_background !== undefined && inp.run_in_background !== false) return res("deny", "一時チャットでは裏で流さない");
       const r = judgeBash(cmd, { ...(opts.stateDir ? { stateDir: opts.stateDir } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}) });
       const known = new Set(["command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"]);
       if (r.decision === "allow" && Object.keys(inp).some((k) => !known.has(k))) return res("ask", "知らない引数が付いた Bash");

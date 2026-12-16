@@ -15,6 +15,7 @@ interface V {
   r: string;
 }
 
+import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join as pjoin, resolve as presolve, sep as psep } from "node:path";
 import { checkPath, type PathPolicyOptions } from "./path-policy.js";
@@ -51,10 +52,17 @@ interface Cmd {
   afterPipe: boolean;
 }
 type Tok = { k: "w"; w: Word } | { k: "op"; v: string } | { k: "r"; op: string; fd: string };
+interface X {
+  cwd: string | null; // cd で固定した基準（静的に決まる時）
+  unk: boolean; // cd の先が決まらない
+  prevSecret: boolean; // 直前の段が秘密の場所か /proc を含む
+  piped: boolean; // この段に pipe で渡る前の段が秘密の場所か /proc を含む
+}
 interface St {
   depth: number;
   cmds: string[];
   remote: boolean;
+  x: X;
 }
 interface Acc {
   v: V;
@@ -521,7 +529,8 @@ function parse(toks: Tok[], st: St, a: Acc): void {
         a.complex = true;
         const nx = toks[i + 1];
         if (!atStart && words.length === 1 && nx && nx.k === "op" && nx.v === ")") {
-          // 関数定義 name ( )。本体は後で読む。
+          // 関数定義 name ( )。本体は後で読む。fork bomb などがあり得るので ask。
+          a.v = worse(a.v, A("関数の定義は解析しません（再帰して増え続ける形があり得る）"));
           words = [];
           atStart = true;
           i++;
@@ -550,6 +559,7 @@ function parse(toks: Tok[], st: St, a: Acc): void {
         }
         continue;
       }
+      if (v === "&") a.v = worse(a.v, A("& は裏で流す（終わらない・残る可能性）"));
       if (v === "&" || v === "|&") a.complex = true;
       flush();
       if (v === "|" || v === "|&") afterPipe = true;
@@ -581,6 +591,18 @@ function parse(toks: Tok[], st: St, a: Acc): void {
     }
     if (atStart && !w.quoted && !w.dyn) {
       const k = w.t;
+      if (k === "while" || k === "until") {
+        const cond: string[] = [];
+        for (let j = i + 1; j < toks.length; j++) {
+          const q = toks[j];
+          if (q.k !== "w") break;
+          cond.push(q.w.t);
+        }
+        const c0 = cond[0] === "!" ? cond[1] : cond[0];
+        const neg = cond[0] === "!";
+        const forever = k === "while" ? (!neg && /^(true|:|yes|sleep)$/.test(c0 ?? "")) || (neg && c0 === "false") : (!neg && c0 === "false") || (neg && /^(true|:)$/.test(c0 ?? ""));
+        if (forever || /^\[+$/.test(c0 ?? "") && cond.slice(1).every((x) => /^(\d+|-eq|-ne|=|==|!=|\])$/.test(x)) && cond[1] === "1" && cond[2] === "]") a.v = worse(a.v, A(`${k} ${cond.join(" ")} は終わらない loop`));
+      }
       if (SKIP_KW.has(k)) {
         if (k !== "fi" && k !== "done" && k !== "}") a.complex = true;
         else a.complex = true;
@@ -607,6 +629,7 @@ function parse(toks: Tok[], st: St, a: Acc): void {
         continue;
       }
       if (k === "function") {
+        a.v = worse(a.v, A("関数の定義は解析しません（再帰して増え続ける形があり得る）"));
         a.complex = true;
         fnName = true;
         continue;
@@ -661,7 +684,20 @@ const BENIGN_ENV = new Set(["LANG", "LANGUAGE", "TZ", "COLUMNS", "LINES", "NO_CO
 const SECRET_RES: RegExp[] = [
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519|xmss)[\w-]*$/,
   /(^|\/)\.ssh\/(?!known_hosts|config$)(?![^/]*\.pub$)/,
-  /(^|\/)\.env(\.[\w.-]+)?$/,
+  /(^|\/)\.env(rc|\.[\w.-]+)?$/,
+  /\.env$/,
+  /(^|\/)\.envrc$/,
+  /terraform\.tfstate/,
+  /\.tfvars(\.json)?$/,
+  /kubeconfig/i,
+  /(^|\/)\.htpasswd$/,
+  /(^|\/)wp-config\.php$/,
+  /(^|\/)secrets?\.[^/]*$/i,
+  /(^|\/)service[-_]?account[^/]*\.json$/i,
+  /(^|\/)[^/]*token[^/]*\.txt$/i,
+  /(^|\/)api[_-]?keys?/i,
+  /(^|\/)\.git\/config$/,
+  /(^|\/)\.git-credentials$/,
   /credentials?/i,
   /\.(pem|p12|pfx|jks|keystore)$/i,
   /(^|\/)\.(netrc|pgpass|git-credentials|npmrc|pypirc|aws\/|gnupg|kube\/config|docker\/config\.json)/,
@@ -679,9 +715,36 @@ const SECRET_RES: RegExp[] = [
   /(^|\/)\.aws\/credentials$/,
   /(^|\/)\.kube\/config$/,
 ];
+const HIDDEN_SAMPLES = [".env", ".envrc", ".env.local", ".env.production", ".netrc", ".npmrc", ".pgpass", ".pypirc", ".htpasswd", ".git-credentials", ".bash_history", ".zsh_history", ".ssh", ".aws", ".gnupg", ".kube", ".claude.json", ".config"];
+/** `.e*` のように、隠し file の名前に当たり得る glob が秘密の名前に当たるか */
+function hiddenGlobHitsSecret(t: string): boolean {
+  const base = t.split("/").pop() ?? "";
+  if (!base.startsWith(".") || !/[*?[]/.test(base)) return false;
+  let out = "";
+  for (let i = 0; i < base.length; i++) {
+    const c = base[i];
+    if (c === "*") out += ".*";
+    else if (c === "?") out += ".";
+    else if (c === "[") {
+      const e = base.indexOf("]", i + 2);
+      if (e < 0) out += "\\[";
+      else {
+        out += "[" + base.slice(i + 1, e).replace(/^!/, "^").replace(/\\/g, "\\\\") + "]";
+        i = e;
+      }
+    } else out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  try {
+    const re = new RegExp("^" + out + "$");
+    return HIDDEN_SAMPLES.some((x) => re.test(x));
+  } catch {
+    return true;
+  }
+}
 export function isSecretPath(t: string): boolean {
   if (/^(\.env)\.(example|sample|template|dist)$/.test(t.split("/").pop() ?? "")) return false;
   if (/\.pub$/.test(t)) return false;
+  if (hiddenGlobHitsSecret(t)) return true;
   return SECRET_RES.some((r) => r.test(t));
 }
 
@@ -724,7 +787,17 @@ function evalCmd(c: Cmd, st: St, a: Acc): V {
     if (r.op === "<" || r.op === "<>") v = worse(v, pathWord(r.target, true, st));
   }
   for (const w of [...c.assigns, ...c.words]) if (/\/dev\/(tcp|udp)(\/|$)/.test(w.t)) v = worse(v, A("/dev/tcp・/dev/udp は外へ接続する"));
-  if (c.words.length === 0) return v;
+  for (const w of [...c.assigns, ...c.words, ...c.redirs.map((r) => r.target)]) {
+    if (!w.dyn || w.t.replace(/\u0001/g, "") !== "") if (BIG_DEV.test(w.t)) v = worse(v, A("終わらない・巨大な device を読む可能性"));
+  }
+  st.x.piped = c.afterPipe && st.x.prevSecret;
+  const here = [...c.assigns, ...c.words, ...c.redirs.map((r) => r.target)].some((w) => secretPlaceWord(w)) || (st.x.cwd !== null && SECRET_PLACE.test(st.x.cwd + "/")) || (c.afterPipe && st.x.prevSecret);
+  if (c.words.length === 0) {
+    st.x.prevSecret = here;
+    return v;
+  }
+  const cdv = cdTrack(c, st);
+  if (cdv) v = worse(v, cdv);
   const isSsh = /^(ssh)$/.test(c.words[0]?.t ?? "");
   for (let i = 0; i < c.words.length; i++) {
     const w = c.words[i];
@@ -732,7 +805,49 @@ function evalCmd(c: Cmd, st: St, a: Acc): V {
     if (!w.dyn && isSecretPath(w.t)) v = worse(v, A("秘密の file を読む可能性"));
   }
   void a;
-  return worse(v, evalWords(c.words, st, c.afterPipe));
+  const out = worse(v, evalWords(c.words, st, c.afterPipe));
+  st.x.prevSecret = here;
+  return out;
+}
+
+const BIG_DEV = /\/dev\/(zero|u?random|full|mem|kmem|port|kmsg|sd[a-z]|nvme|vd[a-z]|hd[a-z]|xvd|mmcblk|loop|dm-|mapper|md\d|sr\d|disk\/|sd\*|sd\?)|\/proc\/kcore|\/dev\/(sd|vd|hd)\*/;
+const SECRET_PLACE = /(^|\/)\.(ssh|aws|gnupg|kube)(\/|$)|(^|\/)\.config\/gh(\/|$)|^\/proc(\/|$)|\/proc\/|^\/etc\/(shadow|gshadow|sudoers|ssh)(\/|$)|(^|\/)\.claude(\/|\.json|$)|\.git-credentials|(^|\/)\.netrc|(^|\/)\.pgpass|(^|\/)\.npmrc|id_(rsa|dsa|ecdsa|ed25519)|_history$|\/dev\/(fd|stdin|stdout|stderr)(\/|$)/;
+function secretPlaceWord(w: Word): boolean {
+  const t = w.t.replace(/\u0001/g, "*");
+  if (SECRET_PLACE.test(t) || isSecretPath(t)) return true;
+  return false;
+}
+function homeExpand(t: string): string {
+  return t === "~" || t.startsWith("~/") ? pjoin(homedir(), t.slice(1)) : t;
+}
+function effCwd(st: St): string {
+  return st.x.cwd ?? CTX.cwd ?? process.cwd();
+}
+/** cd の先を追う。固定ならそれ以降の相対 path の基準にする。固定でなければ後ろの相対 path を ask にする。 */
+function cdTrack(c: Cmd, st: St): V | null {
+  if (c.words[0]?.t !== "cd" || c.words[0].dyn) return null;
+  const rest = c.words.slice(1).filter((w) => !(!w.dyn && /^-[LPe@]+$/.test(w.t)));
+  const target = rest[0];
+  if (st.remote) {
+    st.x.unk = true;
+    return null;
+  }
+  if (rest.length === 0) {
+    st.x.cwd = homedir();
+    return null;
+  }
+  if (rest.length > 1 || target.dyn || target.glob || target.t === "-" || target.t === "--" || target.t.startsWith("-")) {
+    st.x.unk = true;
+    return null;
+  }
+  const abs = presolve(effCwd(st), homeExpand(target.t));
+  try {
+    st.x.cwd = realpathSync(abs);
+  } catch {
+    st.x.cwd = abs;
+  }
+  st.x.unk = false;
+  return null;
 }
 
 type Rule = (args: Word[], ctx: { st: St; afterPipe: boolean; name: string }) => V;
@@ -988,6 +1103,7 @@ rule("find", (args, ctx) => {
       const inner: Word[] = [];
       while (j < args.length && !(args[j].t === ";" || args[j].t === "+")) inner.push(args[j++]);
       if (j >= args.length) return A("find -exec の終わりが見えない");
+      if (inner.some((w) => /^(ba|z|da|k|a|c|tc|fi)?sh$|^busybox$|^eval$/.test(w.t.split("/").pop() ?? "") || /^\{\}$/.test(w.t) && w === inner[0])) v = worse(v, A("find -exec の先が shell（{} が shell の文字列に入り得る）"));
       const r = inner.length ? evalWords(inner, ctx.st, false) : A("find -exec の command が空");
       v = worse(v, r.d === "allow" ? OK : r);
       i = j;
@@ -1130,6 +1246,7 @@ rule("sh bash zsh dash ksh ash", (args, { st, afterPipe, name }) => {
   let c = false;
   while (i < args.length && args[i].t.startsWith("-") && args[i].t !== "--") {
     const t = args[i].t;
+    if (/^--(login|rcfile|init-file|interactive)/.test(t) || (/^-[a-zA-Z]+$/.test(t) && /[li]/.test(t))) return A(`${name} の -l / -i / --rcfile は起動 file を読む`);
     if (/^-[a-zA-Z]+$/.test(t) && t.includes("c")) c = true;
     if (t === "-o" || t === "-O" || t === "--rcfile" || t === "--init-file") i++;
     if (t === "--rcfile" || t === "--init-file") return A(`${name} の起動 file の中身が分からない`);
@@ -1256,7 +1373,7 @@ rule("ssh", (args, ctx) => {
         if (valOpts.includes(ch)) {
           const val = t.slice(k + 1) || args[++i]?.t;
           if (val === undefined || args[i]?.dyn) return A("ssh の option の値が静的に決まらない");
-          if ("LRDFJWwSOEIm".includes(ch) && ch !== "I" && ch !== "m") {
+          if ("LRDFJWwSOEIm".includes(ch) && ch !== "m") {
             if (ch === "E") return D("ssh -E は log file に書く");
             return A(`ssh -${ch} は道を開く・設定や実行を変える`);
           }
@@ -1606,6 +1723,8 @@ RULES["gh"] = (args, ctx) => {
       if (/^(-f|-F|--field|--raw-field|--input)$/.test(o.f)) return D("gh api の -f / -F / --input は送信する");
     }
     if (p.pos[1]?.t === "graphql") return D("gh api graphql は POST");
+    if (p.opts.some((o) => o.f === "-H" || o.f === "--header" || o.f === "--hostname")) return A("gh api の -H / --hostname は送り先や認証を変える");
+    if (p.pos.slice(1).some((w) => /^([a-z][a-z0-9+.-]*:)?\/\//i.test(w.t) || /^[a-z][a-z0-9+.-]*:/i.test(w.t))) return A("gh api の URL の形の引数は別の host に届く");
     return OK;
   }
   return subRule(
@@ -2007,8 +2126,9 @@ const inside = (p: string, dir: string): boolean => p === dir || p.startsWith(di
 function pathWord(w: Word, content: boolean, st: St): V {
   const info = wordPath(w);
   if (!info) return OK;
-  const o: PathPolicyOptions = st.remote ? { cwd: CTX.cwd } : CTX;
+  const o: PathPolicyOptions = st.remote ? { cwd: CTX.cwd } : { ...CTX, cwd: st.x.cwd ?? CTX.cwd };
   try {
+    if (content && !st.remote && st.x.unk && !/^[/~]/.test(info.p)) return A("cd の先が決まらないので相対 path の指す先が分からない");
     const r = checkPath(info.p, o);
     if (r.decision === "deny") return D(r.reason);
     if (/\.pub$/.test(info.p)) return OK;
@@ -2030,7 +2150,7 @@ function pathWord(w: Word, content: boolean, st: St): V {
 
 function broadRoot(w: Word, st: St): boolean {
   if (w.dyn) return false;
-  const o: PathPolicyOptions = st.remote ? { cwd: CTX.cwd } : CTX;
+  const o: PathPolicyOptions = st.remote ? { cwd: CTX.cwd } : { ...CTX, cwd: st.x.cwd ?? CTX.cwd };
   let s = w.t;
   if (s === "~" || s.startsWith("~/")) s = pjoin(homedir(), s.slice(1));
   const abs = presolve(o.cwd ?? process.cwd(), s);
@@ -2101,7 +2221,7 @@ function v4num(h: string): number | null {
   return n;
 }
 function metaV4(n: number): boolean {
-  return Math.floor(n / 65536) === 0xa9fe || n === 0x64646 * 256 + 0xc8 || n === 0xc00000c0;
+  return Math.floor(n / 65536) === 0xa9fe || n === 0x646464c8 || n === 0xc00000c0;
 }
 function metaHost(h0: string): boolean {
   let h = h0.toLowerCase().replace(/\.+$/, "").replace(/^\[|\]$/g, "").replace(/%.*$/, "");
@@ -2147,8 +2267,13 @@ function hostOf(x: string): string {
   return h;
 }
 const NET_CMDS = new Set("curl wget ping dig nslookup host traceroute tracepath whois ssh rsync".split(" "));
-function netGate(args: Word[]): V {
+const META_IN_NAME = /169[.-]254[.-]169[.-]254|a9fea9fe|100[.-]100[.-]100[.-]200|646464c8|2852039166|1684301000/i;
+function netGate(args: Word[], name = ""): V {
+  let nv: V = OK;
+  if (/^(dig|host|nslookup|ping|traceroute|tracepath|whois)$/.test(name) && args.some((w) => /\$\(|`|<\(/.test(w.raw))) nv = A(`${name} の引数に command の置換がある（行き先が決まらない）`);
   for (const w of args) {
+    if (/[^\x00-\x7f]/.test(hostOf(w.t))) nv = worse(nv, A("ASCII でない文字を含む host（見た目が違う名前に届き得る）"));
+    if (!w.dyn && META_IN_NAME.test(w.t)) return D("metadata の IP を含む名前には届かせない");
     if (w.dyn) continue;
     let t = w.t;
     const eq = t.startsWith("--") ? t.indexOf("=") : -1;
@@ -2156,7 +2281,7 @@ function netGate(args: Word[]): V {
     else if (t.startsWith("-") && t.length > 1) continue;
     for (const piece of t.split(/[\s,]+/)) if (piece && metaHost(hostOf(piece))) return D("169.254.0.0/16・metadata の host には届かせない");
   }
-  return OK;
+  return nv;
 }
 
 function psGate(args: Word[]): V {
@@ -2211,6 +2336,8 @@ function curlGate(args: Word[]): V {
     const val = o.v ?? "";
     if (/^(-x|--proxy|--resolve|--connect-to|--unix-socket|--abstract-unix-socket|-K|--config|-E|--cert|--key|-u|--user|-n|--netrc|--netrc-file|--netrc-optional|--proxy-user|-U|--preproxy)$/.test(f)) return A(`curl ${f} は経路や認証を変える`);
     if ((f === "-w" || f === "--write-out" || f === "-H" || f === "--header") && val.startsWith("@")) return A(`curl ${f} @file は file を読む`);
+    if ((f === "-w" || f === "--write-out") && /%output|%\{stderr\}|%\{stdout\}|@/i.test(val)) return A("curl -w の %output・%{stderr}・@ は file に書く・読む");
+    if ((f === "-H" || f === "--header") && /^\s*x-(http-)?method(-override)?\s*:/i.test(val)) return A("curl -H の method override は GET / HEAD でなくなる");
     if ((f === "-b" || f === "--cookie") && !val.includes("=")) return A("curl -b <file> は file を読む");
   }
   return OK;
@@ -2230,7 +2357,8 @@ function gitGate(args: Word[], st: St): V {
       continue;
     }
     if (/^(-c|--git-dir|--work-tree|--namespace|--super-prefix|--exec-path|--config-env|--attr-source|--list-cmds)(=|$)/.test(t) || (/^-c./.test(t))) return A(`git ${t} は設定や場所を変える`);
-    if (/^(-P|--no-pager|-p|--paginate|--no-optional-locks|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--bare|--version|--no-lazy-fetch)$/.test(t)) {
+    if (/^(-p|--paginate)$/.test(t)) return A("git -p / --paginate は pager（shell を起こせる）を使う");
+    if (/^(-P|--no-pager|--no-optional-locks|--no-replace-objects|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--bare|--version|--no-lazy-fetch)$/.test(t)) {
       i++;
       continue;
     }
@@ -2239,6 +2367,21 @@ function gitGate(args: Word[], st: St): V {
   }
   const sub = args[i]?.t;
   if (!sub) return OK;
+  if (args.some((w) => /(^|[^a-z])ext::/i.test(w.t))) return D("git の ext:: は command を実行する");
+  let gv = OK;
+  const after = args.slice(i + 1);
+  if (sub === "ls-remote" && after.some((w) => !w.t.startsWith("-") && !/^[A-Za-z0-9_-]+$/.test(w.t))) gv = A("git ls-remote の URL は外へ接続する（remote の名前だけ通す）");
+  if (sub === "grep" || sub === "diff" || sub === "log" || sub === "show") {
+    const noIdx = after.some((w) => w.t === "--no-index");
+    if (noIdx || sub === "grep") {
+      for (const w of after) {
+        if (w.dyn || (w.t.startsWith("-") && w.t !== "-")) continue;
+        if (!noIdx && !/[\/~]/.test(w.t)) continue;
+        gv = worse(gv, pathWord(w, true, st));
+        if (secretPlaceWord(w)) gv = worse(gv, A("git が repo の外の秘密の場所を指す"));
+      }
+    }
+  }
   const valued = sub === "grep" ? "ABCefm" : "SGLUMCBnAkxF";
   for (const w of args.slice(i + 1)) {
     const t = w.t;
@@ -2251,7 +2394,7 @@ function gitGate(args: Word[], st: St): V {
       if (ch === "o" || ch === "O") return A(`git ${sub} -${ch} は file を作る・外部 command を使う`);
     }
   }
-  return OK;
+  return gv;
 }
 
 function kubeGate(args: Word[]): V {
@@ -2293,7 +2436,7 @@ function sysctlGate(args: Word[]): V {
 function extraGate(name: string, args: Word[], st: St): V {
   let v = OK;
   if (PATH_CONTENT.has(name) || PATH_LIST.has(name)) v = worse(v, pathGate(name, args, st));
-  if (NET_CMDS.has(name)) v = worse(v, netGate(args));
+  if (NET_CMDS.has(name)) v = worse(v, netGate(args, name));
   if (name === "ps") v = worse(v, psGate(args));
   if (name === "ssh") v = worse(v, sshGate(args));
   if (name === "curl") v = worse(v, curlGate(args));
@@ -2304,6 +2447,83 @@ function extraGate(name: string, args: Word[], st: St): V {
   if (name === "wget" && args.some((w) => /^--(load-cookies|password|http-password|ftp-password|user|http-user|use-askpass|certificate|private-key|proxy)/.test(w.t))) v = worse(v, A("wget の認証・経路の option"));
   return v;
 }
+
+// ---------------------------------------------------------------- D12
+const wrap = (names: string, fn: Rule): void => {
+  for (const n of names.split(" ")) {
+    const prev = RULES[n];
+    RULES[n] = prev ? (args, ctx) => worse(prev(args, ctx), fn(args, ctx)) : fn;
+  }
+};
+const mkWord = (t: string): Word => ({ t, raw: t, dyn: false, glob: /[*?[]/.test(t), quoted: false, assign: null });
+wrap("nohup setsid disown", (_a, { name }) => A(`${name} は裏に残す`));
+for (const n of ["mysql", "mariadb", "psql", "sqlite3", "redis-cli", "mongosh"]) {
+  const prev = RULES[n];
+  RULES[n] = (args, ctx) => (args.length === 1 && args[0].t === "--version" && !args[0].dyn ? OK : worse(prev ? prev(args, ctx) : OK, A(`${n} は DB に接続する（--version のほかは確かめる）`)));
+}
+wrap("sleep", (args) => {
+  let total = 0;
+  for (const w of args) {
+    if (w.dyn) return A("sleep の長さが静的に決まらない");
+    if (w.t.startsWith("-")) continue;
+    const m = /^(\d+(?:\.\d*)?|\.\d+)([smhd]?)$/.exec(w.t);
+    if (!m) return A("sleep の長さを読めない（infinity など）");
+    total += Number(m[1]) * ({ s: 1, "": 1, m: 60, h: 3600, d: 86400 } as Record<string, number>)[m[2]];
+  }
+  return total > 60 ? A("sleep が 60 秒を越える") : OK;
+});
+wrap("seq", (args) => (args.some((w) => w.dyn || /^[+-]?(inf|infinity|nan)$/i.test(w.t) || (/^[+-]?[\d.]+(e[+-]?\d+)?$/i.test(w.t) && Math.abs(Number(w.t)) > 1e6)) ? A("seq の範囲が無限か巨大") : OK));
+wrap("vmstat iostat mpstat sar", (args) => {
+  if (anyDyn(args)) return A("間隔・回数が静的に決まらない");
+  const nums = args.filter((w) => /^\d+(\.\d+)?$/.test(w.t));
+  return nums.length === 1 ? A("間隔だけで回数が無いと終わらない") : OK;
+});
+wrap("ping", (args) => {
+  const p = parseOpts(args, "cWwiIsSQtTMp");
+  const c = Number(p.opts.find((o) => o.f === "-c")?.v ?? "0");
+  const w = Number(p.opts.find((o) => o.f === "-w")?.v ?? "0");
+  return c > 100 || w > 60 || Number.isNaN(c) || Number.isNaN(w) ? A("ping の回数・時間が大きい") : OK;
+});
+wrap("top", (args) => {
+  const p = parseOpts(args, "ndpuUw");
+  return has(p, "-b") && has(p, "-n") ? OK : A("top は -b と -n が無いと終わらない");
+});
+RULES["watch"] = () => A("watch は終わらない");
+RULES["yes"] = () => A("yes は終わらずに出し続ける");
+wrap("dd", (args, { st }) => {
+  let v = OK;
+  for (const w of args) {
+    if (w.t.includes("/dev/") && w.t !== "of=/dev/null") v = worse(v, A("dd が /dev/ の物を読む・書く"));
+    if (w.t.startsWith("if=")) v = worse(v, pathWord(mkWord(w.t.slice(3)), true, st));
+  }
+  return v;
+});
+wrap("date", (args, { st }) => {
+  const p = parseOpts(args, "dfrRsuI", ["--file", "--date", "--reference"]);
+  let v = OK;
+  for (const o of p.opts) if ((o.f === "-f" || o.f === "--file") && o.v !== undefined) v = worse(v, worse(pathWord(mkWord(o.v), true, st), A("date -f は file の中身を error に出す")));
+  return v;
+});
+wrap("xargs", (args, { st }) => {
+  const p = parseOpts(args, "nPILEsadJ", ["--max-args", "--max-procs", "--delimiter", "--arg-file", "--replace", "--max-lines", "--eof"], true);
+  let v = OK;
+  for (const o of p.opts) if ((o.f === "-a" || o.f === "--arg-file") && o.v !== undefined) v = worse(v, worse(pathWord(mkWord(o.v), true, st), SECRET_PLACE.test(o.v) ? A("xargs -a が秘密の場所を読む") : OK));
+  if (st.x.piped) v = worse(v, A("xargs に渡る path は分からない（前の段が秘密の場所か /proc を含む）"));
+  if (args.some((w) => /\/proc\b/.test(w.t))) v = worse(v, A("xargs の先が /proc を指す（渡る path は分からない）"));
+  if (st.x.cwd !== null && SECRET_PLACE.test(st.x.cwd + "/")) v = worse(v, A("xargs が秘密の dir の中で実行される"));
+  return v;
+});
+wrap("jq", (args) => {
+  let v = OK;
+  for (const w of args) {
+    if (w.dyn) return A("jq の program が静的に決まらない");
+    const t = w.t;
+    if (/^--(from-file|library-path)/.test(t) || (t.startsWith("-") && !t.startsWith("--") && /[fL]/.test(t.slice(1)))) return A("jq の -f / -L は file の中身・探す場所が分からない");
+    if (/(^|[^\w$])env\b|\$ENV|\$__prog_args|\binput_filename\b|\bimport\b|\binclude\b|\$__loc__|\binput_line_number\b/.test(t)) v = A("jq の program が環境変数・file 名・module に触れる");
+  }
+  return v;
+});
+wrap("awk gawk mawk nawk", (args) => (args.some((w) => /ENVIRON/.test(w.t)) ? A("awk の ENVIRON は環境変数を出す") : OK));
 
 // env を出す物
 const envPrev = RULES["env"];
@@ -2361,7 +2581,7 @@ RULES["read"] = readNamed;
 // ---------------------------------------------------------------- 入口
 
 export function judgeBash(command: string, opts: PathPolicyOptions = {}): PolicyResult {
-  const st: St = { depth: 0, cmds: [], remote: false };
+  const st: St = { depth: 0, cmds: [], remote: false, x: { cwd: null, unk: false, prevSecret: false, piped: false } };
   CTX = opts;
   try {
     if (typeof command !== "string" || command.trim() === "") return { decision: "ask", reason: "command が空です", commands: [] };
