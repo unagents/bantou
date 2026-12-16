@@ -82,3 +82,54 @@
   color: #f1f5f9;
   color-scheme: dark;
 }
+
+/* iPad 横など「幅 1024px 以上で touch が主」（pointer: coarse）の端末: 指で押す釦の押せる範囲を 44px 以上にする。
+   PC（pointer: fine）と desktop の app は対象外。スマホ・iPad 縦（幅 1024px 未満）は max-lg: 側で別に扱う。
+   見た目の絵と文字の大きさは変えず、min-height / min-width だけで押せる範囲を広げる。行そのものが押せる物は 40px。 */
+@media (min-width: 1024px) and (pointer: coarse) {
+  :is(
+      [data-testid="status-interrupt"],
+      [data-testid="ask-allow"],
+      [data-testid="ask-deny"],
+      [data-testid="ask-always"],
+      [data-testid="ask-deny-send"],
+      [data-testid="ask-option"],
+      [data-testid="ask-answer"],
+      [data-testid="ask-plan-approve"],
+      [data-testid="ask-plan-reject"],
+      [data-testid="ask-plan-reject-send"],
+      [data-testid="ask-stm-send"],
+      [data-testid="ask-stm-cancel"],
+      [data-testid="temp-reopen"],
+      [data-testid="temp-back"],
+      [data-testid="conversation-unseen"],
+      [data-testid="conversation-auth"],
+      [data-testid="composer-attachment-retry"],
+      [data-testid="open-add-session"],
+      [data-testid="updater-control"],
+      [data-testid="open-center-update"],
+      [data-testid="open-approvals"],
+      [data-testid="open-settings"],
+      [data-testid="open-center"],
+      [data-testid="session-remote-open"],
+      [data-testid="tab-server"],
+      [data-testid="terminal-view-settings"],
+      [data-testid="terminal-view-sleep"],
+      [data-testid="session-agent-missing-settings"],
+      [data-testid^="session-activity-summary-"],
+      [data-testid="composer-attachment-remove"]:not(.absolute)
+    ) {
+    min-height: 44px;
+    min-width: 44px;
+    justify-content: center;
+  }
+  [data-testid="side-row"] {
+    min-height: 40px;
+  }
+  [data-testid="session-settings-open"],
+  [data-testid="session-sleep"] {
+    min-width: 44px;
+    min-height: 40px;
+    justify-content: center;
+  }
+}
