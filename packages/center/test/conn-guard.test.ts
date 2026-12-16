@@ -184,3 +184,155 @@ test("10 分ごとの log は address ごとの数を 1 行で出し、半分を
     await h.close();
   }
 });
+
+// ---- 守りだけを素の node:http に付けた test（node と bun の両方で流す: npm run test:bun） ----
+import http from "node:http";
+import { attachConnGuard } from "../src/conn-guard.js";
+import { WebSocketServer, WebSocket } from "ws";
+
+async function plain(guard: ConnGuardOptions, handler: http.RequestListener) {
+  const srv = http.createServer(handler);
+  const g = attachConnGuard(srv, { isLocal: () => false, logMs: 1e9, ...guard }, () => {});
+  const wss = new WebSocketServer({ server: srv });
+  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+  const port = (srv.address() as net.AddressInfo).port;
+  return {
+    port,
+    async close() {
+      g.close();
+      wss.close();
+      srv.closeAllConnections();
+      await new Promise((r) => srv.close(r));
+    },
+  };
+}
+
+/** 生の client。read=false は読まない、delay は 1 回の読みの間（ms）。 */
+function rawGet(port: number, path: string, read: "none" | "all" | { delayMs: number }) {
+  const sock = net.connect(port, "127.0.0.1", () => sock.write(`GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`));
+  let closed = false;
+  let bytes = 0;
+  sock.on("close", () => (closed = true));
+  sock.on("error", () => {});
+  sock.pause();
+  if (read === "all") sock.on("data", (d) => (bytes += d.length)).resume();
+  else if (read !== "none") {
+    const step = () => {
+      if (closed) return;
+      const c = sock.read(4096) as Buffer | null;
+      if (c) bytes += c.length;
+      setTimeout(step, read.delayMs);
+    };
+    sock.on("readable", () => {});
+    setTimeout(step, 50);
+  }
+  return { sock, closed: () => closed, bytes: () => bytes };
+}
+
+const chunk = Buffer.alloc(256 * 1024, 97);
+const sseHead = { "content-type": "text/event-stream" };
+
+test("[plain] 読まれない SSE は stallMs で破棄される", async () => {
+  const h = await plain({ stallMs: 400, checkMs: 40 }, (_q, res) => {
+    res.writeHead(200, sseHead);
+    const t = setInterval(() => res.write(chunk), 10);
+    res.on("close", () => clearInterval(t));
+  });
+  try {
+    const c = rawGet(h.port, "/", "none");
+    for (let i = 0; i < 100 && !c.closed(); i++) {
+      await sleep(30);
+      if (i === 40) c.sock.resume(); // 一時停止の socket は close を出さない
+    }
+    c.sock.resume();
+    await sleep(300);
+    assert.equal(c.closed(), true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("[plain] 少しずつ読む SSE・待機中（書く物が無い）の SSE は切れない", async () => {
+  const h = await plain({ stallMs: 300, checkMs: 40, maxWritable: 1e12 }, (q, res) => {
+    res.writeHead(200, sseHead);
+    res.write(": open\n\n");
+    if (q.url === "/trickle") {
+      const t = setInterval(() => res.write("x".repeat(8192)), 20);
+      res.on("close", () => clearInterval(t));
+    }
+  });
+  try {
+    const trickle = rawGet(h.port, "/trickle", { delayMs: 20 });
+    const idle = rawGet(h.port, "/idle", "all");
+    await sleep(1500);
+    assert.equal(trickle.closed(), false, "少しずつ読む接続が切れた");
+    assert.equal(idle.closed(), false, "待機中の接続が切れた");
+    assert.ok(trickle.bytes() > 8192);
+    trickle.sock.destroy();
+    idle.sock.destroy();
+  } finally {
+    await h.close();
+  }
+});
+
+test("[plain] 大きい応答を読んでいる途中（量が maxWritable を越える）は切れない・keep-alive の次の SSE も守られる", async () => {
+  const h = await plain({ stallMs: 400, checkMs: 40, maxWritable: 64 * 1024 }, (q, res) => {
+    if (q.url === "/big") {
+      res.writeHead(200, { "content-length": String(chunk.length * 40) });
+      for (let i = 0; i < 40; i++) res.write(chunk);
+      res.end();
+    } else res.writeHead(200).end("ok");
+  });
+  try {
+    const c = rawGet(h.port, "/big", { delayMs: 5 });
+    await sleep(1200);
+    assert.equal(c.closed(), false, "読んでいる大きい応答が切れた");
+    assert.ok(c.bytes() > 0);
+    c.sock.destroy();
+  } finally {
+    await h.close();
+  }
+});
+
+test("[plain] keep-alive の 1 つ目の応答が終わった後に、2 つ目が SSE で読まれなければ破棄される", async () => {
+  const h = await plain({ stallMs: 400, checkMs: 40 }, (q, res) => {
+    if (q.url === "/sse") {
+      res.writeHead(200, sseHead);
+      const t = setInterval(() => res.write(chunk), 10);
+      res.on("close", () => clearInterval(t));
+    } else res.writeHead(200).end("ok");
+  });
+  try {
+    const sock = net.connect(h.port, "127.0.0.1");
+    let closed = false;
+    sock.on("close", () => (closed = true));
+    sock.on("error", () => {});
+    await new Promise((r) => sock.once("connect", r));
+    sock.write("GET /a HTTP/1.1\r\nHost: x\r\n\r\n");
+    await sleep(100);
+    sock.pause();
+    sock.write("GET /sse HTTP/1.1\r\nHost: x\r\n\r\n");
+    await sleep(1000);
+    sock.resume();
+    await sleep(300);
+    assert.equal(closed, true);
+  } finally {
+    await h.close();
+  }
+});
+
+test("[plain] ws は読まれなくても守りの外で切れない", async () => {
+  const h = await plain({ stallMs: 100, checkMs: 30, maxWritable: 1 }, (_q, res) => res.writeHead(200).end("ok"));
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${h.port}`);
+    let closed = false;
+    ws.on("close", () => (closed = true));
+    ws.on("error", () => {});
+    await new Promise((r) => ws.once("open", r));
+    await sleep(500);
+    assert.equal(closed, false);
+    ws.terminate();
+  } finally {
+    await h.close();
+  }
+});
