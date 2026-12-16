@@ -17,6 +17,8 @@ import { createTempRegistry, type TempClock, type TempOpenResult, type TempProce
 import { judgeTool, type GateOptions } from "./tool-gate.js";
 import { psStartTime } from "./temp-ps.js";
 import { buildTempLaunch, checkTempArgs } from "./temp-launch.js";
+import { judgeSlash, type SlashVerdict } from "./slash.js";
+import { parseClaudeVersion, runVersionLimited } from "../named-agents.js";
 import { mainOf, tempKey, type SendToMainResult, type TempChatInfo } from "./types.js";
 
 export type TempMainSpec = { ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string };
@@ -40,6 +42,8 @@ export interface TempChatsDeps {
   /** claude の設定 dir（~/.claude）。閉じる時の片付けの場所。省略時は CLAUDE_CONFIG_DIR か ~/.claude */
   claudeConfigDir?: string;
   claudePath?: string;
+  /** 起動する claude の版（`<path> --version`）。分からなければ null（知らない版として扱う）。省略時は実際に走らせる。 */
+  claudeVersion?: (path: string) => Promise<string | null>;
   prefixArgs?: string[];
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
   env?: NodeJS.ProcessEnv;
@@ -72,6 +76,8 @@ export interface TempChats {
   /** 鍵の send_to_main の待ち（pendingAsks に混ぜる）。 */
   pendingSendAsks(key: string): SendToMainAskEvent[];
   registry: TempRegistry;
+  /** 鍵の会話へ送る発言が `/` で始まる時の可否（版が disableSkillShellExecution を知らなければ全部断る）。 */
+  checkUserText(key: string, text: string): SlashVerdict;
   claudeSessionIds(): string[];
 }
 
@@ -130,6 +136,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
   const log = d.log ?? (() => {});
   const convs = new Map<string, TempConversation>();
   const asks = new Map<string, string>(); // askId → key
+  const versions = new Map<string, string | null>(); // key → 起動した claude の版
 
   const sendToMain = createSendToMain({
     deliver: (session, text, from) => d.mainSend(session, text, from),
@@ -159,7 +166,15 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       d.revoke(key);
       throw new Error("一時チャットの関門（center の口）が使えないので開けない");
     }
-    const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId, gate: { url: gateUrl } });
+    const cmd = d.claudePath ?? spec.command;
+    let claudeVersion: string | null = null;
+    try {
+      claudeVersion = await (d.claudeVersion ? d.claudeVersion(cmd) : runVersionLimited(cmd).then(parseClaudeVersion));
+    } catch {
+      claudeVersion = null;
+    }
+    versions.set(key, claudeVersion);
+    const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId, gate: { url: gateUrl }, claudeVersion });
     const args = withKeyHeader(l.args, key);
     const bad = checkTempArgs(args);
     if (bad.length > 0) {
@@ -237,6 +252,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       sendToMain.closeKey(key);
       for (const [id, k] of asks) if (k === key) asks.delete(id);
       d.revoke(key);
+      versions.delete(key);
       d.hub.remove(key);
       d.budget.remove(key);
     },
@@ -268,6 +284,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     sendToMain,
     pendingSendAsks: (key) => sendToMain.pending(key),
     registry,
+    checkUserText: (key, text) => judgeSlash(text, versions.get(key)),
     claudeSessionIds: () => registry.claudeSessionIds(),
   };
 }

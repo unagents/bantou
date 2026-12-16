@@ -115,6 +115,11 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     if (ids.some((x) => typeof x !== "string")) throw badInput("attachmentIds: 文字列の配列");
     const c = conv(ctx, session);
     if (!c) throw notConversation(session);
+    // D18: 一時チャットは「/」で始まる発言（slash command・skill）を、版と command の名前で断る
+    if (isTempKey(session)) {
+      const v = tempOf(ctx)?.checkUserText(session, args.text);
+      if (v && !v.ok) throw badInput(`text: ${v.reason}`);
+    }
     if (!c.supervisor) return { result: "not_running" };
     // B12: 起動の指示を渡している間（最初の turn の前）は client の発言を断る
     if (c.supervisor.inputLocked || ctx.services.sessions.conversationInputLocked?.(session)) return { result: "locked" };

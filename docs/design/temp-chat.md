@@ -191,3 +191,11 @@
 - fail closed: 届かない・時間切れ(10s)・非 200・壊れた JSON・形違い・env 無し・入力壊れ、全部 exit 2。deny も exit 2（理由は stderr）。allow/ask は JSON（permissionDecision）で exit 0。
 - 外されない事: `--settings` は user・project・local の設定より強いので `disableAllHooks:false` を固定し、permissions.allow は外す（hook の deny は allow 規則より強い）。managed settings の `allowManagedHooksOnly` は center からは外せない（塞げない道として残る）。
 - sub agent: hook は同じ process の子の道具呼び出しにも走る。
+
+## D18: skill・slash command の中の command、option の位置の展開、zsh
+
+- **skill・slash command の中の `` !`cmd` `` ・```` ```! ````** は PreToolUse の hook を通らずに走る（Skill の道具でも、発言の先頭の `/probe` でも）。tempSettings が `disableSkillShellExecution: true` を固定し（利用者の値を上書き）、checkTempArgs は無い起動を断る。
+- この設定を知る最小の版は **2.1.347**（CHANGELOG・`--help`・binary の表で確かめられず、指示により「2.1.347 以上」を知っている版とする）。起動の時に `claude --version` を見て、知らない版・読めない版では Skill を `--disallowedTools` に足し、`/` で始まる発言を全部断る（理由を画面に出す。`sendMessage` が badInput）。
+- 新しい版でも、権限・関門・設定・接続を変え得る組み込みの command（/permissions /hooks /add-dir /mcp /plugin /config /model /login /agents /allowed-tools ほか）と、会話の操作（/clear /compact など。一時チャットは閉じると残らない）は断る。それ以外（利用者の skill・command）は通す。中の command は走らず、道具は関門を通る。
+- Bash の判定（bash-policy）: `printf` の最初の引数、危ない option（書く・送る・実行する）の在る command の option の位置（`--` の前）に先頭の決まらない展開が来る時は ask。`ls $DIR`・`grep $PAT file` など危ない option の無い物は allow のまま。
+- zsh の構文（macOS では利用者の shell）: 括弧つきの glob・語に続く括弧、`=` で始まる語、`~[…]`、`${(…)}`・`$x[…]`、precommand（noglob・command・builtin・exec・`-`）、repeat・foreach・always・短い for、`&|`・`&!`、history の `!`、`$'…'` の特殊な escape・`$"…"`、`#` の comment に区切りや展開が在る形などは ask。両方の shell で同じに読める物だけを allow にする。
