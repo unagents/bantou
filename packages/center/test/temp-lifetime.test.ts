@@ -172,3 +172,46 @@ test("寿命: parked から 10 分で閉じる（process が無い・token が�
   const p = await run(PAGE, { s: "proj#temp" });
   assert.deepEqual(p.data!.conversationPage.events, []);
 });
+
+const untilA = async (f: () => Promise<boolean>, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!(await f())) {
+    if (Date.now() > end) throw new Error("timeout");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+};
+const subOf = async (key: string): Promise<It> => (await subscribe({ schema, document: parse(SUB), contextValue: ctx, variableValues: { s: key, a: 0 } })) as It;
+const stateOf = async (s: string) => (await run(`query($s: String!) { tempChat(session: $s) { state } }`, { s })).data!.tempChat?.state;
+
+test("main を止める（restartSession が通る sessions.stop と同じ closeForMain）と、一時チャットを見ている画面の購読へ閉じた事が届く", async () => {
+  mkMain("life-a");
+  assert.deepEqual(await mainSups.get("life-a")!.start(), { ok: true });
+  assert.equal((await run(OPEN, { s: "life-a" })).errors, undefined);
+  const view = await subOf("life-a#temp");
+  assert.equal(await stateOf("life-a"), "active");
+  const ended = (async () => {
+    for (;;) {
+      const r = await Promise.race([view.next(), new Promise<"timeout">((res) => setTimeout(() => res("timeout"), 5000))]);
+      if (r === "timeout") return "timeout";
+      if (r.done) return "done";
+      if (r.value.data?.conversation.kind === "resync") return "resync";
+    }
+  })();
+  await temp.closeForMain("life-a", "main-stop");
+  assert.equal(await ended, "resync", "購読へ閉じた事（resync）が届く");
+  assert.equal(await stateOf("life-a"), undefined);
+});
+
+test("main の claude が自分で落ちて自動で起き直しても、一時チャットは残り、続けて送れる", async () => {
+  const sup = mkMain("life-b");
+  assert.deepEqual(await sup.start(), { ok: true });
+  assert.equal((await run(OPEN, { s: "life-b" })).errors, undefined);
+  assert.equal((await run(SEND, { s: "life-b#temp", t: "before" })).errors, undefined);
+  await untilA(async () => JSON.stringify((await run(PAGE, { s: "life-b#temp" })).data?.conversationPage.events ?? []).includes("temp-reply:before"));
+  sup.send("crash", "user");
+  await until(() => sup.restarts === 1, 8000);
+  await until(() => sup.state === "idle" || sup.state === "busy" || sup.state === "running", 8000).catch(() => {});
+  assert.equal(await stateOf("life-b"), "active", "main が起き直しても一時チャットは閉じない");
+  assert.equal((await run(SEND, { s: "life-b#temp", t: "after" })).errors, undefined);
+  await untilA(async () => JSON.stringify((await run(PAGE, { s: "life-b#temp" })).data?.conversationPage.events ?? []).includes("temp-reply:after"));
+});
