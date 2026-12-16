@@ -325,7 +325,6 @@ function renamed(from: string, to: string) {
           <Composer :session="tempChat.key.value" :locked="inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
         </template>
         <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
-          <p v-if="tempChat.error.value" class="shrink-0 bg-amber-950 px-3 py-1 text-xs text-amber-100" role="alert" data-testid="temp-error">{{ tempChat.error.value }}</p>
           <StatusBar :session="name" :info="row ?? null" phone />
           <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="name" :paused="tempChat.isTemp.value" />
           <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />

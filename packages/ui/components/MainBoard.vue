@@ -351,7 +351,6 @@ defineExpose({ openCenter, openCenterUpdate });
                 <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
               </template>
               <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
-                <p v-if="tempChat.error.value" class="shrink-0 bg-amber-950 px-3 py-1 text-xs text-amber-100" role="alert" data-testid="temp-error">{{ tempChat.error.value }}</p>
                 <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
                 <!-- 一時チャットの間は main の画面を残して購読だけを止める（http/1.1 の 1 host 6 本の上限で、送信の POST が待たされる） -->
                 <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="selectedGroup.name" :paused="tempChat.isTemp.value" />

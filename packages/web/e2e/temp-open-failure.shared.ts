@@ -61,6 +61,7 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     await conv.getByTestId("composer-temp").click();
     await expect(conv.getByTestId("temp-open-failed")).toBeVisible();
     await expect(conv.getByTestId("temp-open-retry")).toHaveCount(0); // known reason: back only
+    await expect(conv.getByTestId("composer-temp-failed")).toContainText("一時チャットが開いていないので送れません");
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("一時の文");
     await page.waitForTimeout(1500);
     await expect(conv.getByTestId("temp-open-failed")).toBeVisible();
@@ -89,5 +90,28 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     await expect.poll(() => stack.tempCalls).toContain(`close:${CONV}`);
     await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("");
     expect(stack.sendMessageRequests).toEqual([]);
+  });
+
+  test("E4: a 600-character reason: 3 lines, 全文を見る opens all of it inside the screen, buttons still 44px+", async ({ page, stack }) => {
+    const long = Array.from({ length: 60 }, (_, i) => `理由${i}の文です。`).join("") + "終わり";
+    put(stack, long);
+    await go(page);
+    const conv = page.getByTestId("conversation-session");
+    await conv.getByTestId("composer-temp").click();
+    const reason = conv.getByTestId("temp-open-failed-reason");
+    await expect(reason).toBeVisible();
+    const before = (await reason.boundingBox())!.height;
+    await conv.getByTestId("temp-open-failed-more").click();
+    await expect(conv.getByTestId("temp-open-failed-more")).toHaveCount(0);
+    const after = (await reason.boundingBox())!.height;
+    expect(after).toBeGreaterThan(before + 10);
+    await expect(reason).toContainText("終わり");
+    const vp = page.viewportSize()!;
+    for (const id of ["temp-open-retry", "temp-open-back"]) {
+      const box = (await conv.getByTestId(id).boundingBox())!;
+      expect(Math.round(box.height)).toBeGreaterThanOrEqual(44);
+      expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
+    }
+    await page.screenshot({ path: test.info().outputPath("long-reason.png") });
   });
 }

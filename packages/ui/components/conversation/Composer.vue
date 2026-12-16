@@ -606,6 +606,7 @@ function onKeydown(e: KeyboardEvent) {
         <span v-if="c.description" class="ml-2 text-xs text-(--color-cork-muted)">{{ c.description }}</span>
       </li>
     </ul>
+    <p v-if="tempState === 'failed'" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-temp-failed">一時チャットが開いていないので送れません</p>
     <p v-if="tempState === 'closed'" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-temp-closed">一時チャットが閉じられているので送れません。「開き直す」で開けます（書いた文は残ります）</p>
     <p v-else-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
     <p v-else-if="notice" role="status" class="mb-1 max-h-8 overflow-y-auto text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>

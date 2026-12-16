@@ -53,7 +53,6 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
   const phase = computed<Phase | null>(() => phases[name()] ?? null);
   const key = computed(() => tempKeyOf(name()));
   const isTemp = computed(() => phase.value !== null);
-  const error = ref<string | null>(null);
   const failure = computed(() => failures[name()] ?? null);
   const seconds = computed(() => elapsed[name()] ?? 0);
   const closed = computed(() => !!closedNames[name()]);
@@ -69,7 +68,6 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
   let pushed = false;
 
   async function openFor(n: string) {
-    error.value = null;
     delete closedNames[n];
     delete failures[n];
     phases[n] = "starting";
@@ -86,7 +84,7 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
       if (attempts[n] !== my || phases[n] !== "starting") return; // やめた・戻った後の遅い失敗は出さない
       // 黙って main に戻らない: 一時チャットの画面のまま、理由と釦を出す
       const reason = openFailureReason(e);
-      failures[n] = { reason, retryable: openRetryable(reason) };
+      failures[n] = { reason, retryable: openRetryable(reason, e) };
       phases[n] = "failed";
     } finally {
       if (attempts[n] === my) stopTimer(n);
@@ -142,8 +140,7 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
   watch(name, (_now, before) => {
     if (before) void closeFor(before);
     pushed = false;
-    error.value = null;
   });
   onBeforeUnmount(() => void closeFor(name()));
-  return { key, isTemp, phase, error, failure, seconds, canOpen, closed, reopen, open, back };
+  return { key, isTemp, phase, failure, seconds, canOpen, closed, reopen, open, back };
 }

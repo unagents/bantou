@@ -28,8 +28,15 @@ export function openFailureText(e: unknown): string {
 export function openFailureReason(e: unknown): string {
   return e instanceof Error ? e.message : String(e ?? "");
 }
-/** 「もう一度開く」に意味が在るか。上限・codex・止まっている session は、待っても同じなので「戻る」だけ。 */
-export function openRetryable(reason: string): boolean {
+/**
+ * 「もう一度開く」に意味が在るか。center の error に code・reason が在ればそれで決める
+ * （temp_chat_refused = 上限・codex・止まっている session など center が断った物、temp_chat_unavailable = 一時チャットの無い center、
+ * BAD_USER_INPUT・NOT_FOUND・FORBIDDEN = 待っても同じ）。無ければ今の文の形で決める。
+ */
+export function openRetryable(reason: string, e?: unknown): boolean {
+  const x = (e ?? {}) as { code?: unknown; reason?: unknown };
+  if (typeof x.reason === "string" && x.reason) return !["temp_chat_refused", "temp_chat_unavailable"].includes(x.reason);
+  if (typeof x.code === "string" && ["BAD_USER_INPUT", "NOT_FOUND", "FORBIDDEN"].includes(x.code)) return false;
   return !/上限|codex|止まっ|止まる|停止|stopped|limit/i.test(reason);
 }
 export const OPEN_SLOW_SEC = 5;
