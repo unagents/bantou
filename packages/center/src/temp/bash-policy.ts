@@ -224,6 +224,7 @@ function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: bool
     const body = s.slice(i + 2, m);
     const vn = /^[#!]?([A-Za-z_]\w*)/.exec(body);
     if (vn && secretVar(vn[1])) a.v = worse(a.v, A("秘密かもしれない環境変数の展開"));
+    if (s[m + 1] === "[") a.v = worse(a.v, A("${…}[…] は zsh の添字"));
     if (!SAFE_PARAM.test(body)) a.v = worse(a.v, A("${…} はこの形だけ通す（再評価・変換で command が走る）"));
     return { next: m + 1, dyn: true };
   }
@@ -237,9 +238,13 @@ function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: bool
     let j = i + 2;
     while (j < s.length && /\w/.test(s[j])) j++;
     if (secretVar(s.slice(i + 1, j))) a.v = worse(a.v, A("秘密かもしれない環境変数の展開"));
+    if (s[j] === "[") a.v = worse(a.v, A("$name[…] は zsh の添字（再評価される）"));
     return { next: j, dyn: true };
   }
-  if (c !== undefined && /[0-9@*#?\-$!]/.test(c)) return { next: i + 2, dyn: true };
+  if (c !== undefined && /[0-9@*#?\-$!]/.test(c)) {
+    if (s[i + 2] === "[") a.v = worse(a.v, A("$n[…] は zsh の添字（再評価される）"));
+    return { next: i + 2, dyn: true };
+  }
   return { next: i + 1, dyn: false };
 }
 
@@ -298,7 +303,10 @@ function tokenize(s: string, st: St, a: Acc): Tok[] {
       continue;
     }
     if (c === "#") {
+      const cs = i;
       while (i < n && s[i] !== "\n") i++;
+      // 対話の zsh（INTERACTIVE_COMMENTS なし）では # が comment にならない。本文に区切り・展開・引用が在る時は ask
+      if (/[;&|<>(){}`$'"\\]/.test(s.slice(cs + 1, i))) a.v = worse(a.v, A("# の comment の中に区切り・展開・引用が在る（zsh では comment にならない事が在る）"));
       continue;
     }
     // 演算子
@@ -320,6 +328,11 @@ function tokenize(s: string, st: St, a: Acc): Tok[] {
       toks.push({ k: "op", v: two });
       i += 2;
       continue;
+    }
+    if (c === "&" && (s[i + 1] === "|" || s[i + 1] === "!")) a.v = worse(a.v, A("&|・&! は zsh の裏流し"));
+    if (c === "(" && i > 0 && toks.length > 0 && toks[toks.length - 1].k === "w" && !/[\s;&|(<>]/.test(s[i - 1])) {
+      a.v = worse(a.v, A("語に続く括弧（zsh の glob 修飾 *(e:…:)・=(…)・関数の定義）は解析しない"));
+      a.complex = true;
     }
     if (c === ";" || c === "&" || c === "|" || c === "(" || c === ")") {
       toks.push({ k: "op", v: c });
@@ -380,6 +393,7 @@ function tokenize(s: string, st: St, a: Acc): Tok[] {
         quoted = true;
         i = e + 1;
       } else if (ch === '"' || (ch === "$" && s[i + 1] === '"')) {
+        if (ch === "$") a.v = worse(a.v, A('$"…" は bash（翻訳）と zsh で読みが違う'));
         quoted = true;
         i += ch === "$" ? 2 : 1;
         let seg = "";
@@ -421,6 +435,7 @@ function tokenize(s: string, st: St, a: Acc): Tok[] {
         let j = i + 2;
         while (j < n && s[j] !== "'") j += s[j] === "\\" ? 2 : 1;
         if (j >= n) throw new Fail("$'");
+        if (/\\(?![ntr\\'"])/.test(s.slice(i + 2, j))) a.v = worse(a.v, A("$'…' の escape は bash と zsh で読みが違う物が在る"));
         t += ansiC(s.slice(i + 2, j));
         unq += PH;
         a.complex = true;
@@ -451,6 +466,9 @@ function tokenize(s: string, st: St, a: Acc): Tok[] {
     if (/\{[^{}]*(,|\.\.)[^{}]*\}/.test(unq)) dyn = true;
     if (t === "[" || t === "[[") glob = false;
     const raw = s.slice(start, i);
+    if (/^=[^=~\s]/.test(raw)) a.v = worse(a.v, A("= で始まる語は zsh で command の path に展開される（=(…) も）"));
+    if (/^~(\[|\d|=)/.test(raw)) a.v = worse(a.v, A("~[…]・~数・~= は zsh の dir stack・名前つき dir の展開"));
+    if (/!(?![=\s]|$)/.test(unq)) a.v = worse(a.v, A("! を含む語は history の展開になり得る"));
     const am = /^([A-Za-z_]\w*)(\[[^\]\s]*\])?\+?=/.exec(raw);
     const w: Word = { t, raw, dyn, glob, quoted, assign: am ? am[1] : null };
     toks.push({ k: "w", w });
@@ -527,6 +545,7 @@ function parse(toks: Tok[], st: St, a: Acc): void {
       }
       if (v === "(") {
         a.complex = true;
+        if (skipHeader) a.v = worse(a.v, A("for x (…) cmd は zsh の短い形（本体が読めない）"));
         const nx = toks[i + 1];
         if (!atStart && words.length === 1 && nx && nx.k === "op" && nx.v === ")") {
           // 関数定義 name ( )。本体は後で読む。fork bomb などがあり得るので ask。
@@ -608,6 +627,8 @@ function parse(toks: Tok[], st: St, a: Acc): void {
         else a.complex = true;
         continue;
       }
+      if (k === "always") a.v = worse(a.v, A("always は zsh の構文（後ろの block が必ず走る）"));
+      if (k === "repeat" || k === "foreach") a.v = worse(a.v, A(`${k} は zsh の構文`));
       if (k === "esac" && caseDepth > 0) {
         caseDepth--;
         continue;
@@ -641,6 +662,7 @@ function parse(toks: Tok[], st: St, a: Acc): void {
         continue;
       }
     }
+    if (!atStart && w.t === "}" && !w.quoted) a.v = worse(a.v, A("command の途中の } は zsh では block の閉じになり得る"));
     if (atStart && w.assign) {
       assigns.push(w);
       continue;
@@ -853,6 +875,28 @@ function cdTrack(c: Cmd, st: St): V | null {
   return null;
 }
 
+const ZSH_PRECMD = new Set(["noglob", "nocorrect", "command", "builtin", "exec", "-", "coproc", "autoload", "zmodload", "zle", "bindkey", "sched", "add-zsh-hook", "precmd", "chpwd", "preexec", "periodic", "print", "vared", "emulate", "setopt", "unsetopt", "alias", "unalias", "typeset", "declare", "local", "integer", "float", "functions", "hash", "rehash", "unhash", "limit", "ulimit", "fc", "r", "zcompile", "zparseopts", "zstyle", "compdef", "compinit"]);
+/** 危ない option（書く・送る・実行する）が無い読むだけの command。これらは option の位置の展開を通す。 */
+const NO_DANGER_OPT = new Set(
+  ("ls cat head wc grep egrep fgrep echo pwd whoami id groups logname uname hostid uptime df du free ps pgrep pidof pstree stat readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp " +
+    "md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : sleep nproc arch locale test [ [[ cd dirs exit return break continue shift jobs getopts zgrep zcat gzcat bzcat xzcat zstdcat uniq printenv").split(" "),
+);
+/** 引数の先頭が展開・glob で、- で始まり得るか。 */
+const leadsUnfixed = (w: Word): boolean => (w.dyn || w.glob) && /^[\u0001{*?[]/.test(w.t);
+/** option の位置（-- より前）に、先頭が決まらない語が在り、その command に危ない option が在る時、その語。printf は先頭の引数だけを見る。 */
+function unfixedOptionWord(name: string, args: Word[]): Word | undefined {
+  if (name === "printf") {
+    const f = args[0];
+    return f && leadsUnfixed(f) ? f : undefined;
+  }
+  if (NO_DANGER_OPT.has(name)) return undefined;
+  for (const w of args) {
+    if (!w.dyn && !w.glob && w.t === "--") return undefined;
+    if (leadsUnfixed(w)) return w;
+  }
+  return undefined;
+}
+
 type Rule = (args: Word[], ctx: { st: St; afterPipe: boolean; name: string }) => V;
 
 function evalWords(words: Word[], st: St, afterPipe: boolean): V {
@@ -863,10 +907,12 @@ function evalWords(words: Word[], st: St, afterPipe: boolean): V {
   const m = /^(?:\/usr\/local|\/usr|\/opt\/homebrew)?\/(?:s?bin)\/([^/]+)$/.exec(name);
   if (m) name = m[1];
   else if (name.includes("/")) return A(`path 指定の command（${name}）は中身が分からない`);
+  if (ZSH_PRECMD.has(name)) return A(`「${name}」は zsh の precommand（後ろの command を別の形で走らせる）`);
   const rule = RULES[name];
   if (!rule) return A(`「${name}」は判定表に無い command`);
+  const lead = unfixedOptionWord(name, words.slice(1)) ? A(`${name} の option の位置に展開が来る（値が - で始まると意味が変わる）`) : OK;
   try {
-    const r = rule(words.slice(1), { st, afterPipe, name });
+    const r = worse(rule(words.slice(1), { st, afterPipe, name }), lead);
     if (r.d !== "allow" || r === OKX) return worse(r, extraGate(name, words.slice(1), st));
     return worse(worse(r, optGate(name, words.slice(1))), extraGate(name, words.slice(1), st));
   } catch {
