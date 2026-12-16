@@ -87,6 +87,8 @@ interface Entry {
   ready: Promise<TempOpenResult>;
   closed: Promise<void>;
   closing?: boolean;
+  /** 起動の途中（spawn の完了待ち）。閉じる側は終わるまで待ち、上限の数にも数える。 */
+  starting?: boolean;
 }
 
 export interface TempRegistry {
@@ -160,6 +162,7 @@ export function createTempRegistry(deps: TempRegistryDeps): TempRegistry {
     void (async () => {
       let cancelT: (() => void) | undefined;
       try {
+        if (e.starting) await e.ready.catch(() => {}); // 起動が終わるまで待つ（その間も表に残り、上限に数える）
         if (e.proc) {
           const p = e.proc;
           const timeout = new Promise<void>((r) => {
@@ -211,9 +214,9 @@ export function createTempRegistry(deps: TempRegistryDeps): TempRegistry {
       }
       return cur.ready;
     }
-    const live = [...entries.values()].filter((e) => !e.closing);
+    const live = [...entries.values()]; // 閉じている途中の物も（起動の途中で閉じた物を含む）まだ数える
     if (live.length >= max) {
-      const parked = live.filter((e) => e.state === "parked").sort((a, b) => (a.parkedAt ?? 0) - (b.parkedAt ?? 0));
+      const parked = live.filter((e) => !e.closing && e.state === "parked").sort((a, b) => (a.parkedAt ?? 0) - (b.parkedAt ?? 0));
       if (parked.length === 0) return { ok: false, reason: `一時チャットは同時に ${max} 件までです。どれかを閉じてから開いてください。` };
       await doClose(parked[0], "evicted");
       return open(session);
@@ -223,6 +226,7 @@ export function createTempRegistry(deps: TempRegistryDeps): TempRegistry {
       session,
       claudeSessionId: (deps.newId ?? uuid)(),
       state: "starting",
+      starting: true,
       subscribers: 0,
       openedAt: deps.clock.now(),
       ready: undefined as unknown as Promise<TempOpenResult>,
@@ -236,21 +240,29 @@ export function createTempRegistry(deps: TempRegistryDeps): TempRegistry {
           try {
             await proc.stop();
           } catch {
-            // 無視
+            try {
+              proc.kill();
+            } catch {
+              // もう居ない
+            }
           }
+          e.starting = false;
           return { ok: false, reason: "開く途中で閉じられました" };
         }
+        e.starting = false;
         e.proc = proc;
         proc.onExit(() => {
           if (!e.closing) void doClose(e, "exit");
         });
         e.state = "active";
-        setIdle(e); // 購読が付くまでの保険（付けば attach で外れる）
+        if (e.subscribers === 0) setIdle(e); // 開く途中に画面がつながっていれば期限は付けない
+        else e.deadline = undefined;
         persist();
         return { ok: true, info: info(e) };
       } catch (err) {
         const msg = err instanceof Error ? err.message : "原因不明";
         log(`一時チャットの起動に失敗: session=${session}`);
+        e.starting = false;
         void doClose(e, "start-failed");
         return { ok: false, reason: `一時チャットを起動できませんでした: ${msg}` };
       }
