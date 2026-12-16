@@ -50,7 +50,7 @@ export function judgeTool(name: unknown, input: unknown, opts: GateOptions = {})
       const inp = input as Record<string, unknown>;
       if (inp.dangerouslyDisableSandbox === true) return res("deny", "一時チャットでは sandbox を外せない");
       if (inp.run_in_background === true) return res("deny", "一時チャットでは裏で流さない");
-      const r = judgeBash(cmd);
+      const r = judgeBash(cmd, { ...(opts.stateDir ? { stateDir: opts.stateDir } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}) });
       const known = new Set(["command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"]);
       if (r.decision === "allow" && Object.keys(inp).some((k) => !known.has(k))) return res("ask", "知らない引数が付いた Bash");
       return res(r.decision, r.reason);

@@ -102,7 +102,7 @@ const listen = (h: Parameters<typeof createServer>[1]): Promise<{ s: Server; url
     const s = createServer(h);
     s.listen(0, "127.0.0.1", () => res({ s, url: `http://127.0.0.1:${(s.address() as { port: number }).port}/g` }));
   });
-const hookIn = (name: string, input: unknown) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: name, tool_input: input });
+const hookIn = (name: string, input: unknown, cwd?: string) => JSON.stringify({ hook_event_name: "PreToolUse", tool_name: name, tool_input: input, ...(cwd ? { cwd } : {}) });
 
 test("hook script: allow / deny(exit 2) / ask と、fail closed（500・壊れた JSON・形違い・時間切れ・居ない・env 無し・入力壊れ）", async () => {
   const tk = createSessionTokens();
@@ -265,5 +265,47 @@ test("reapStaleTemps: 起動時刻が合わない・記録に無い process は�
     assert.deepEqual(sent, [p.pid]);
   } finally {
     psSignal(p.pid as number, "SIGKILL");
+  }
+});
+
+test("Bash の判定に state dir と cwd が渡る（http の道・hook の道・judgeTool）", async () => {
+  const SD = "/var/lib/bantou-state-x";
+  const cmds = [`cat ${SD}/token`, `grep -r x ${SD}`, "cat ../bantou-state-x/token", "cat ../../bantou-state-x/a/b", "head -n1 /proc/self/environ", "git show HEAD:.env", "git log -- .env"];
+  for (const c of cmds) assert.notEqual(judgeTool("Bash", { command: c }, { stateDir: SD, cwd: "/var/lib/bantou-state-x/sub" }).decision, "allow", c);
+  assert.equal(judgeTool("Bash", { command: "cat ../token" }, { stateDir: SD, cwd: SD + "/sub" }).decision, "deny");
+  assert.equal(judgeTool("Bash", { command: "cat ../token" }, { stateDir: SD, cwd: "/work" }).decision !== "deny", true);
+  const tk = createSessionTokens();
+  const tok = tk.issueSub("p#temp");
+  const h = await startHttpServer({ port: 0, bind: "127.0.0.1", token: "x".repeat(40), log: () => {}, createServer: () => { throw new Error("no"); }, tempGate: (r) => handleGate({ authenticate: (n, t) => tk.authenticate(n, t), stateDir: SD }, r) } as never);
+  const l = await listen((rq, rs) => {
+    let b = "";
+    rq.on("data", (c) => (b += c));
+    rq.on("end", () => {
+      const r = handleGate({ authenticate: tk.authenticate, stateDir: SD }, { session: rq.headers["x-bantou-session"] as string, authorization: rq.headers.authorization, body: b });
+      rs.writeHead(r.status).end(JSON.stringify(r.json));
+    });
+  });
+  try {
+    const post = async (command: string, cwd?: string) => {
+      const r = await fetch(`http://127.0.0.1:${h.port}/temp-gate`, { method: "POST", headers: { "content-type": "application/json", "x-bantou-session": "p#temp", authorization: `Bearer ${tok}` }, body: JSON.stringify({ tool_name: "Bash", tool_input: { command }, ...(cwd ? { cwd } : {}) }) });
+      return ((await r.json()) as { decision: string }).decision;
+    };
+    assert.equal(await post(`cat ${SD}/token`), "deny");
+    assert.notEqual(await post(`grep -r x ${SD}`), "allow");
+    assert.equal(await post("cat ../token", SD + "/sub"), "deny", "相対 path で state dir を指す");
+    assert.equal(await post("cat ./token", SD), "deny");
+    assert.equal(await post("ls /var/log"), "allow");
+    const env = { BANTOU_TEMP_GATE_URL: l.url, BANTOU_TEMP_GATE_KEY: "p#temp", BANTOU_SESSION_TOKEN: tok };
+    let r = await runHook(env, hookIn("Bash", { command: `cat ${SD}/token` }));
+    assert.equal(r.code, 2);
+    r = await runHook(env, hookIn("Bash", { command: "cat ../token" }, SD + "/sub"));
+    assert.equal(r.code, 2, "hook の cwd が渡る");
+    r = await runHook(env, hookIn("Bash", { command: `grep -r x ${SD}` }));
+    assert.notEqual(JSON.parse(r.out || "{}").hookSpecificOutput?.permissionDecision, "allow");
+    r = await runHook(env, hookIn("Bash", { command: "ls" }, "/work"));
+    assert.equal(r.code, 0);
+  } finally {
+    l.s.close();
+    await h.close();
   }
 });

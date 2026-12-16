@@ -50,6 +50,15 @@
 - 引数の癖: 「通す」でも引数で書く物（`sed -i`、`find -exec/-delete`、`awk system()`、`git -c core.pager=…`、`curl -o/-X POST/-d`、`tar x`、`sort -o`）は個別の規則で断る。環境変数の前置き（`FOO=1 cmd`、`GIT_EXTERNAL_DIFF=`、`PAGER=`）は断る（聞く）。
 - 結果: 通す = allow、断る = deny + 理由（モデルに返る）、聞く = 既存の許可の依頼（`ask-broker.ts`）を画面に出す。「いつも許可」は temp では**出さない**（この sub の間だけの許可）。
 
+#### 判定の表の今の形（D11）
+- 呼び出し: `judgeBash(command, { stateDir, cwd })`。`judgeTool` が hook の道（`handleGate`、body の `cwd`）と `can_use_tool` の道（`temp-chats.ts`、起動の cwd）の両方で、path の道具と同じ stateDir・cwd を渡す。相対 path（`../token`）も cwd を基準に state dir の中なら deny。
+- path: state dir の中は deny。秘密の file（`.env`・鍵・`.npmrc` など。`.pub`・`.env.example` は除く）は ask。glob・変数・`..` が秘密に当たり得る形は ask。再帰（`grep -r`・`rg`・`find -exec`）が `/`・home・`.ssh` などの広い root や state dir を含み得る時は ask。
+- `/proc`: `status`・`cmdline`・`meminfo`・`loadavg` など環境と memory の外は allow。`/proc/<pid|self|*>/{environ,mem,maps,smaps}`（`task/<tid>/` 経由も）と、それに当たり得る glob（`/proc/*/*`・`/proc/*/e*`・`{environ,x}`・`[0-9]*/m*`）だけを deny。
+- git の短い option は subcommand ごとの表。log（`-p -P -c -m -s -u -q -i -w -b -B -z -R -r` ・`-S -G -L -n -e` は値つき・`-U -M -C` は続けた値）、diff、show、status（`-s -b -v -z`・`-u<mode>`）、blame、branch（`-a -v -r -l -i -q`）、tag（`-l -v -i`・`-n[<num>]`）、remote（`-v`）、stash list、grep、ls-files、rev-parse、describe、shortlog、cat-file、ls-remote、worktree list、config。表に無い option と、表に無い subcommand の短い option は ask（変える option は先に deny）。
+- `git config`: `--list`・`-l`・`--get-regexp`・`--show-origin` は ask（token を含む URL が出得る）。key を 1 つ指した `--get user.name`・`user.email` は allow。key に url・token・helper・password・credential・secret・insteadof・key などを含む物は ask。書く形は deny。
+- repo の中の秘密の path: `git show HEAD:.env`（`<rev>:<path>`）・`git log -p -- .env`・`git blame .env`・`git cat-file -p HEAD:x.key` のように、秘密の file の判定に当たる path を指す形は ask。
+- 外への到達・展開: 従来どおり（curl・wget・ssh・`$()`・変数・glob の展開は静的に決まらなければ ask）。
+
 #### 判定の表（例 36）
 | # | command | 判定 | 理由 |
 |---|---|---|---|

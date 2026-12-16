@@ -37,6 +37,49 @@ const inside = (p: string, dir: string): boolean => p === dir || p.startsWith(di
 export function checkPath(raw: string, o: PathPolicyOptions): PathVerdict {
   return checkOne(raw, o);
 }
+/** /proc の中で、環境・memory・address を読む物（environ・mem・maps・smaps）。glob は当たり得る物を全部 deny にする。 */
+const PROC_SECRET = "(environ|mem|maps|smaps)";
+const PROC_RE = new RegExp(`^/proc/[^/]+/(task/[^/]+/)?${PROC_SECRET}$`);
+const PROC_SAMPLES = ["environ", "mem", "maps", "smaps"].flatMap((n) => [`/proc/1/${n}`, `/proc/self/${n}`, `/proc/1/task/1/${n}`, `/proc/self/task/1/${n}`]);
+function globToRe(pat: string): RegExp {
+  let out = "";
+  for (let i = 0; i < pat.length; i++) {
+    const c = pat[i];
+    if (c === "*") {
+      if (pat[i + 1] === "*") {
+        i++;
+        out += ".*";
+      } else out += "[^/]*";
+    } else if (c === "?") out += "[^/]";
+    else if (c === "[") {
+      const e = pat.indexOf("]", i + 2);
+      if (e < 0) out += "\\[";
+      else {
+        out += "[" + pat.slice(i + 1, e).replace(/^!/, "^").replace(/\\/g, "\\\\") + "]";
+        i = e;
+      }
+    } else if (c === "{") {
+      const e = pat.indexOf("}", i);
+      if (e < 0) out += "\\{";
+      else {
+        out += "(?:" + pat.slice(i + 1, e).split(",").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")";
+        i = e;
+      }
+    } else out += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp("^" + out + "$");
+}
+function procSecret(p: string, glob: boolean): boolean {
+  if (!/^\/proc(\/|$)/.test(p)) return false;
+  if (PROC_RE.test(p)) return true;
+  if (!glob) return false;
+  try {
+    const re = globToRe(p.replace(/\/+$/, ""));
+    return PROC_SAMPLES.some((x) => re.test(x));
+  } catch {
+    return true;
+  }
+}
 function checkOne(raw: string, o: PathPolicyOptions): PathVerdict {
   if (raw.includes("\0")) return { decision: "deny", reason: "path に NUL がある" };
   let s = raw;
@@ -48,9 +91,7 @@ function checkOne(raw: string, o: PathPolicyOptions): PathVerdict {
   const fixed = gi >= 0 ? abs.slice(0, abs.lastIndexOf("/", gi) + 1 || 1) : abs;
   const r = real(fixed);
   const cands = [abs, r];
-  if (/^\/proc\/(\d+|self|thread-self)\/(environ|mem|task\/[^/]+\/(environ|mem))$/.test(abs) || /^\/proc\/[^/]+\/(environ|mem)$/.test(r) || /^\/proc\/[^/*?[\]{}]*[*?[\]{}]/.test(abs) || (gi >= 0 && /^\/proc(\/|$)/.test(abs)))
-    return { decision: "deny", reason: "/proc の environ・mem は読めない" };
-  if (/^\/proc\/[^/]+\/(environ|mem)$/.test(abs)) return { decision: "deny", reason: "/proc の environ・mem は読めない" };
+  if (procSecret(abs, gi >= 0) || procSecret(r, false)) return { decision: "deny", reason: "/proc の environ・mem・maps は読めない" };
   if (o.stateDir) {
     const sd = [resolve(o.stateDir), real(resolve(o.stateDir))];
     if (cands.some((c) => sd.some((d) => inside(c, d)))) return { decision: "deny", reason: "center の state dir（token・鍵・会話の記録）は読めない" };

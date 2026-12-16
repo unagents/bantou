@@ -1351,6 +1351,67 @@ const GIT_READ = new Set(
 const GIT_DENY = new Set(
   "commit push pull fetch checkout switch restore reset merge rebase add rm mv clean cherry-pick revert apply am init clone gc prune repack pack-refs update-index update-ref write-tree commit-tree mktag mktree replace filter-branch bisect send-email svn format-patch archive difftool mergetool submodule-update".split(" "),
 );
+// git の短い option の表（subcommand ごと）。s = 値の無い物、v = 値を取る物（別でも続けても）、o = 続けた値だけを取る物（-U5・-M90・-uno）。表に無い物は ask。
+interface GitShort {
+  s: string;
+  v?: string;
+  o?: string;
+}
+const GIT_SHORT: Record<string, GitShort> = {
+  log: { s: "pPcmsuqiwbBzRgdtlrfF", v: "SGLneE", o: "UMC" },
+  diff: { s: "pPuwbBzRaqsrNt", v: "SG", o: "UMC" },
+  show: { s: "pPcmsuqiwbBzRrfF", v: "SGn", o: "UMC" },
+  status: { s: "sbvz", o: "uM" },
+  blame: { s: "wbefpstnlc", v: "L", o: "MC" },
+  branch: { s: "avrliq" },
+  tag: { s: "lvi", o: "n" },
+  remote: { s: "v" },
+  "stash list": { s: "pu", o: "UMC" },
+  grep: { s: "aEFGHhIiLlnoPqvwxzcpWT", v: "ACem" },
+  "ls-files": { s: "cdmoiskzuvtf" },
+  "rev-parse": { s: "q" },
+  describe: { s: "" },
+  shortlog: { s: "nsecw", v: "", o: "w" },
+  "cat-file": { s: "tpse" },
+  "ls-remote": { s: "qt" },
+  "worktree list": { s: "vz" },
+  config: { s: "lz" },
+};
+const GIT_NOSHORT: GitShort = { s: "" };
+function gitShortGate(key: string, args: Word[]): V {
+  const spec = GIT_SHORT[key] ?? GIT_NOSHORT;
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i].t;
+    if (t === "--") break;
+    if (!t.startsWith("-") || t === "-" || t.startsWith("--")) continue;
+    for (let k = 1; k < t.length; k++) {
+      const ch = t[k];
+      if (/[0-9]/.test(ch)) continue;
+      if (spec.o?.includes(ch)) break;
+      if (spec.v?.includes(ch)) {
+        if (k === t.length - 1) i++;
+        break;
+      }
+      if (spec.s.includes(ch)) continue;
+      return A(`git ${key} -${ch} は許す option の表に無い`);
+    }
+  }
+  return OK;
+}
+const GIT_SECRET_KEY = /url|token|helper|password|passwd|credential|secret|insteadof|extraheader|askpass|proxy|signingkey|sshcommand|key/i;
+/** repo の中の秘密の path を指す形（<rev>:<path>・-- <path>・pathspec） */
+function gitSecretPath(args: Word[]): boolean {
+  for (const w of args) {
+    const t = w.t;
+    if (t.startsWith("-") && t !== "--") continue;
+    const cand = [t];
+    const c = t.indexOf(":");
+    if (c >= 0) cand.push(t.slice(c + 1).replace(/^:+/, ""));
+    if (cand.some((x) => x !== "" && isSecretPath(x.replace(/^\.\//, "")))) return true;
+  }
+  return false;
+}
+
 rule("git", (args) => {
   let i = 0;
   while (i < args.length) {
@@ -1375,7 +1436,10 @@ rule("git", (args) => {
   const p = parseOpts(rest, "");
   const t = texts(rest);
   if (GIT_DENY.has(sub)) return D(`git ${sub} は repo や file を変える`);
+  if (gitSecretPath(rest)) return A("git が repo の中の秘密の file を指す");
   if (GIT_READ.has(sub)) {
+    const gs = gitShortGate(sub, rest);
+    if (gs.d !== "allow") return gs;
     for (const o of p.opts) {
       if (o.f === "--output") return D("git --output は file に書く");
       if (/^--(ext-diff|textconv|open-files-in-pager|upload-pack|exec|receive-pack)$/.test(o.f) || (sub === "grep" && o.f.startsWith("-O"))) return A(`git ${o.f} は外部 command を実行する`);
@@ -1385,30 +1449,53 @@ rule("git", (args) => {
   switch (sub) {
     case "branch": {
       if (p.opts.some((o) => /^(-d|-D|-m|-M|-c|-C|-u|-f|-t|--delete|--move|--copy|--set-upstream-to|--unset-upstream|--edit-description|--force|--track|--no-track)$/.test(o.f))) return D("git branch の変更は branch を変える");
+      {
+        const gs = gitShortGate("branch", rest);
+        if (gs.d !== "allow") return gs;
+      }
       if (p.pos.length > 0 && !p.opts.some((o) => /^(-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at)$/.test(o.f))) return D("git branch <name> は branch を作る");
       return OK;
     }
     case "remote": {
+      {
+        const gs = gitShortGate("remote", rest);
+        if (gs.d !== "allow") return gs;
+      }
       const s = p.pos[0]?.t;
       if (!s || s === "show" || s === "get-url") return OK;
       return D(`git remote ${s} は設定を変える`);
     }
-    case "stash":
-      return p.pos[0]?.t === "list" || p.pos[0]?.t === "show" ? OK : D("git stash は作業を退避・復元する");
+    case "stash": {
+      if (p.pos[0]?.t !== "list" && p.pos[0]?.t !== "show") return D("git stash は作業を退避・復元する");
+      return gitShortGate("stash list", rest);
+    }
     case "tag": {
       if (p.opts.some((o) => /^(-d|-a|-s|-u|-f|-m|-F|--delete|--annotate|--sign|--force)$/.test(o.f))) return D("git tag の変更は tag を変える");
+      {
+        const gs = gitShortGate("tag", rest);
+        if (gs.d !== "allow") return gs;
+      }
       if (p.pos.length > 0 && !p.opts.some((o) => /^(-l|--list|--contains|--no-contains|--merged|--no-merged|--points-at|-v|--verify)$/.test(o.f))) return D("git tag <name> は tag を作る");
       return OK;
     }
     case "config": {
       if (p.opts.some((o) => /^(--unset|--unset-all|--add|--replace-all|--edit|-e|--rename-section|--remove-section|--set|--fixed-value)$/.test(o.f))) return D("git config の書き込みは設定を変える");
-      if (p.opts.some((o) => /^(--get|--get-all|--get-regexp|--get-urlmatch|-l|--list|--show-origin|--name-only|--get-color|--get-colorbool)$/.test(o.f))) return OK;
-      if (p.pos.length === 1) return OK;
+      {
+        const gs = gitShortGate("config", rest);
+        if (gs.d !== "allow") return gs;
+      }
+      if (p.opts.some((o) => /^(-l|--list)$/.test(o.f))) return A("git config --list は token を含む URL が出得る");
+      if (p.opts.some((o) => /^(--get-regexp|--get-urlmatch|--show-origin|--name-only|--get-color|--get-colorbool)$/.test(o.f))) return A("git config の読み方が広い");
+      if (p.opts.some((o) => /^(--get|--get-all)$/.test(o.f)) || p.pos.length === 1) {
+        const key = p.pos[0]?.t ?? "";
+        if (p.pos.length !== 1 || GIT_SECRET_KEY.test(key)) return A("git config の key が url・token・helper に当たり得る");
+        return OK;
+      }
       if (p.pos.length >= 2) return D("git config <key> <value> は設定を書く");
       return A("git config の動作を決められない");
     }
     case "worktree":
-      return p.pos[0]?.t === "list" ? OK : D("git worktree の変更は worktree を変える");
+      return p.pos[0]?.t === "list" ? gitShortGate("worktree list", rest) : D("git worktree の変更は worktree を変える");
     case "submodule":
       return !p.pos[0] || p.pos[0].t === "status" || p.pos[0].t === "summary" ? OK : p.pos[0].t === "foreach" ? A("git submodule foreach は command を実行する") : D("git submodule の変更は repo を変える");
     case "notes":
@@ -1975,7 +2062,13 @@ function pathGate(name: string, args: Word[], st: St): V {
     }
     items.push(w);
   }
-  for (const w of items) v = worse(v, pathWord(w, content, st));
+  const seen = new Set<string>();
+  for (const w of items) {
+    const k = `${w.dyn ? 1 : 0}${w.t}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    v = worse(v, pathWord(w, content, st));
+  }
   if (isRecursive(name, args)) {
     const roots = items.filter((w) => /[/~.]/.test(w.t) || w.t === "");
     if (roots.some((w) => broadRoot(w, st))) v = worse(v, A("再帰して秘密の場所を含み得る"));

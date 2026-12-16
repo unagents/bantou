@@ -174,7 +174,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         const name = typeof req.request.tool_name === "string" ? req.request.tool_name : "";
         let p;
         try {
-          p = judgeTool(name, req.request.input, { ...(d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {}), ...(d.stateDir ? { stateDir: d.stateDir } : {}) });
+          p = judgeTool(name, req.request.input, { ...(d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {}), ...(d.stateDir ? { stateDir: d.stateDir } : {}), ...(l.cwd ? { cwd: l.cwd } : {}) });
         } catch (e) {
           return { ok: true, response: { behavior: "deny", message: `判定に失敗したので断る: ${(e as Error).message}` } };
         }

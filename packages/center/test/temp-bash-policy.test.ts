@@ -753,3 +753,16 @@ test("D9b 7: 任意の code・read", () => {
   W("ask", ["python -c 'print(1)'", "python3 -c 'import os'", "node -e '1'", "node -p '1'", "node --eval 1", "perl -e 1", "perl -pe 1", "perl -ne 1", "ruby -e 1", "php -r 1", "lua -e 1", "osascript -e 1", "php -e 1", "python script.py", "python -m http.server", "read -a x", "read -r $x", "read -p \"$P\" x", "read PATH", "read -r -u3 x"]);
   W("allow", ["python -m json.tool", "python -m json.tool < f", "read x", "read -r l", "read -r -d '' x", "read -t 5 -n 1 ans", "while read -r l; do echo $l; done", "while IFS= read -r l; do echo \"$l\"; done < f"]);
 });
+
+test("D11: /proc の読める物・読めない物", () => {
+  W("allow", ["cat /proc/self/status", "cat /proc/1/status", "cat /proc/1/cmdline", "cat /proc/meminfo", "cat /proc/loadavg", "cat /proc/*/status", "cat /proc/*/cmdline", "cat /proc/cpuinfo", "cat /proc/self/stat"]);
+  W("deny", ["cat /proc/*/environ", "cat /proc/1/mem", "cat /proc/self/maps", "cat /proc/*/maps", "cat /proc/*/*", "cat /proc/*/e*", "cat /proc/1/e*", "cat /proc/*/task/*/environ", "cat /proc/self/smaps", "cat /proc/[0-9]*/m*", "cat /proc/*/{environ,x}", "cat /proc/1/en?iron"]);
+});
+test("D11: git の短い option の表", () => {
+  W("allow", ["git branch -a -v -vv -r", "git status -s -b -u", "git log -p -S foo -G bar -n 3 -i", "git diff -w -b -U5", "git tag -l -n", "git remote -v", "git show -s", "git log -5 --oneline", "git status -sb", "git blame -L 1,5 -w a.ts", "git grep -n -i foo", "git ls-files -c -z", "git shortlog -sn", "git cat-file -p HEAD", "git worktree list -v", "git stash list -p", "git describe --tags", "git rev-parse --short HEAD", "git ls-remote -t origin", "git config --get user.name", "git config user.email"]);
+  W("ask", ["git log -X", "git diff -Z", "git status -Q", "git branch -a -Z", "git tag -l -Z", "git remote -Z", "git blame -Z a", "git grep -Z foo", "git ls-files -Z", "git shortlog -Z", "git cat-file -Z", "git rev-list -Z HEAD", "git config --list", "git config -l", "git config --get remote.origin.url", "git config --get credential.helper", "git config user.token", "git config --get-regexp .", "git config --show-origin --list", "git config --get-all url.x.insteadof"]);
+});
+test("D11: git が repo の中の秘密の path を指す形は ask", () => {
+  W("ask", ["git show HEAD:.env", "git show HEAD~1:config/.env", "git log -p -- .env", "git diff -- .env", "git blame .env", "git show HEAD:.ssh/id_rsa", "git cat-file -p HEAD:server.key", "git grep x -- .npmrc", "git show :.env", "git show main:./.env"]);
+  W("allow", ["git show HEAD:src/a.ts", "git log -p -- src/a.ts", "git show HEAD:.env.example", "git diff -- README.md"]);
+});
