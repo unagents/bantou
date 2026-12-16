@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./fixtures";
+import { test, expect, openPhoneActions } from "./fixtures";
 import type { Stack } from "./stack";
 
 // W44: the session's agent in its settings dialog (setSessionAgent), the same checks as the desktop's e2e/session-agent.spec.ts.
@@ -21,6 +21,7 @@ async function open(page: Page, stack: Stack, phone: boolean, e: Record<string, 
   stack.center.tools.set("agent_list", BOTH);
   stack.setNamedAgents(named as Record<string, unknown>[] | null);
   await page.goto(phone ? "/s/alpha" : "/");
+  if (phone) await openPhoneActions(page);
   await (phone ? page.getByTestId("session-settings-open").first() : page.locator('[data-testid="session-settings-open"][data-name="alpha"]')).click();
   const f = page.getByTestId("settings-agent");
   await expect(f).toBeVisible();

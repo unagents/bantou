@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, openPhoneActions } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 // W33: the session's agent and model in its header (phone width), and the model changed from the settings dialog.
@@ -51,6 +51,7 @@ test.describe("phone: the session's model", () => {
     const bar = await box(page, "session-bar");
     expect(bar.h).toBeLessThanOrEqual(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    await openPhoneActions(page);
     for (const id of ["session-settings-open", "phone-tab-changes", "composer-attach"]) {
       const b = await box(page, id);
       expect(b.x + b.w).toBeLessThanOrEqual(390);
@@ -61,6 +62,7 @@ test.describe("phone: the session's model", () => {
     set(stack, [{ name: "alpha", state: "connected" }]);
     await page.goto("/s/alpha");
     await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
     await d.getByTestId("settings-model-input").fill("claude-opus-4");
@@ -80,6 +82,7 @@ test.describe("phone: the session's model", () => {
   test("R20 M-b: back to the default right after a model, the old model's name does not stay", async ({ page, stack }) => {
     set(stack, [{ name: "alpha", state: "connected" }]);
     await page.goto("/s/alpha");
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
     await d.getByTestId("settings-model-input").fill("claude-sonnet-4");
@@ -94,6 +97,7 @@ test.describe("phone: the session's model", () => {
   test("the header's mark follows a saved model", async ({ page, stack }) => {
     set(stack, [{ name: "alpha", state: "connected" }]);
     await page.goto("/s/alpha");
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
     await d.getByTestId("settings-model-input").fill("claude-sonnet-4");
@@ -108,6 +112,7 @@ test.describe("phone: the session's model", () => {
     set(stack, [{ name: "alpha", state: "connected" }]);
     stack.center.tools.set("set_model_error", "model を保存できなかった: e2e");
     await page.goto("/s/alpha");
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
     await d.getByTestId("settings-model-input").fill("nope");
@@ -128,6 +133,7 @@ test.describe("phone: the session's model (W39)", () => {
     await page.goto("/s/alpha");
     await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
     await expect(mark(page)).toHaveAttribute("title", /center 共通の model 設定/);
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
     await expect(d.getByTestId("settings-model-current")).toHaveText("今: 既定（opus）");
@@ -139,6 +145,7 @@ test.describe("phone: the session's model (W39)", () => {
     await page.goto("/s/old1");
     await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Claude");
     await expect(mark(page).getByTestId("session-model-name")).toHaveCount(0);
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
     await expect(d.getByTestId("settings-model-input")).toBeDisabled();
@@ -148,12 +155,14 @@ test.describe("phone: the session's model (W39)", () => {
   test("not re-launched: 'now' is off on a needs-input row; the center's refusal is shown after a save", async ({ page, stack }) => {
     set(stack, [{ name: "ask1", state: "connected", activity: "needs-input" }, { name: "rf1", state: "connected" }]);
     await page.goto("/s/ask1");
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     let d = page.getByRole("dialog").last();
     await expect(d.getByTestId("settings-model-restart-blocked")).toContainText("今は起こし直せない（許可や問いの返答待ち（needs-input））");
     await page.keyboard.press("Escape");
     stack.center.tools.set("set_model_restart_refusal", "未完了の remote の指示が 1 件ある。終わってから申告する" as unknown as Record<string, unknown>[]);
     await page.goto("/s/rf1");
+    await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     d = page.getByRole("dialog").last();
     await d.getByTestId("settings-model-input").fill("sonnet");
@@ -195,14 +204,16 @@ for (const w of [320, 800]) {
         // the agent's name never spills out of the mark
         const a = await box(page, "session-model-agent");
         expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
+        await openPhoneActions(page);
         for (const id of ["session-remote-open", "session-settings-open", "phone-tab-changes", "composer-attach"]) {
           const b = await box(page, id);
           expect(b.x).toBeGreaterThanOrEqual(0);
           expect(b.x + b.w).toBeLessThanOrEqual(w);
         }
         const r = await box(page, "session-remote-open");
-        // remote lives in the tools row (under the bar), not in the bar
-        expect(r.y).toBeGreaterThanOrEqual(bar.y + bar.h - 0.5);
+        // remote lives in the actions face of the top row (no second row)
+        expect(r.y).toBeGreaterThanOrEqual(0);
+        expect(r.y + r.h).toBeLessThanOrEqual(44.5);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
         if (row.name === "alpha") await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
       });

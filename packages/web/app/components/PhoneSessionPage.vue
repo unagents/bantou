@@ -63,6 +63,76 @@ const keyboardBox = useKeyboardFollow();
 const pageStyle = computed(() =>
   keyboardBox.value ? { position: "fixed" as const, left: "0", right: "0", top: `${keyboardBox.value.top}px`, height: `${keyboardBox.value.height}px` } : undefined,
 );
+
+// Top row: back | slide (name face <-> actions face) | toggle. Always starts on the name face (not remembered; the page
+// is remounted per session by pages/s/[name].vue's key or reset here on a name change).
+const actionsOpen = ref(false);
+watch(name, () => (actionsOpen.value = false));
+function setActions(v: boolean) {
+  actionsOpen.value = v;
+}
+const slideViewport = ref<HTMLElement | null>(null);
+const dragging = ref(false);
+const dragDx = ref(0);
+const trackStyle = computed(() => {
+  const w = slideViewport.value?.clientWidth ?? 0;
+  const base = actionsOpen.value ? -w : 0;
+  const px = Math.min(0, Math.max(-w, base + (dragging.value ? dragDx.value : 0)));
+  return { transform: `translateX(${px}px)` };
+});
+let touch: { x: number; y: number; t: number; mode: "" | "h" | "v" } | null = null;
+let swallowClickUntil = 0;
+function onSlideStart(e: TouchEvent) {
+  const t = e.touches[0];
+  if (!t || e.touches.length !== 1) return;
+  touch = { x: t.clientX, y: t.clientY, t: Date.now(), mode: "" };
+}
+function onSlideMove(e: TouchEvent) {
+  const t = e.touches[0];
+  if (!touch || !t) return;
+  const dx = t.clientX - touch.x;
+  const dy = t.clientY - touch.y;
+  if (touch.mode === "") {
+    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+    touch.mode = Math.abs(dx) > Math.abs(dy) ? "h" : "v";
+    if (touch.mode === "h") dragging.value = true;
+  }
+  if (touch.mode === "h") {
+    dragDx.value = dx;
+    if (e.cancelable) e.preventDefault();
+  }
+}
+function onSlideEnd(e: TouchEvent) {
+  const s = touch;
+  touch = null;
+  if (!s || s.mode !== "h") {
+    dragging.value = false;
+    return;
+  }
+  const w = slideViewport.value?.clientWidth ?? 0;
+  const dx = dragDx.value;
+  const dt = Math.max(1, Date.now() - s.t);
+  const fast = Math.abs(dx) / dt > 0.5 && Math.abs(dx) >= 20;
+  if (Math.abs(dx) >= Math.max(40, w * 0.25) || fast) {
+    if (dx < 0) setActions(true);
+    else if (dx > 0) setActions(false);
+  }
+  dragging.value = false;
+  dragDx.value = 0;
+  swallowClickUntil = Date.now() + 400;
+  if (e.cancelable) e.preventDefault();
+}
+function onSlideCancel() {
+  touch = null;
+  dragging.value = false;
+  dragDx.value = 0;
+}
+function onSlideClick(e: MouseEvent) {
+  if (Date.now() < swallowClickUntil) {
+    e.stopPropagation();
+    e.preventDefault();
+  }
+}
 const changesCount = computed(() => (changes.value.status === "ready" ? changes.value.changes.length : 0));
 
 // Sleeping a session whose background work cannot be counted needs the user's go-ahead (as on the PC width).
@@ -86,61 +156,86 @@ function renamed(from: string, to: string) {
 
 <template>
   <div class="bg-default text-default flex h-dvh flex-col overflow-hidden" :style="pageStyle" data-testid="phone-session-page" :data-keyboard-follow="keyboardBox ? '' : undefined">
-    <div class="border-cork-border flex shrink-0 items-stretch border-b" data-testid="phone-session-top">
+    <div class="after:bg-cork-border relative flex h-11 shrink-0 items-stretch after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:content-['']" data-testid="phone-session-top">
       <NuxtLink to="/" class="hover:bg-cork-elevated flex w-11 shrink-0 items-center justify-center" aria-label="一覧へ戻る" data-testid="web-back">
         <UIcon name="i-lucide-arrow-left" class="size-5" aria-hidden="true" />
       </NuxtLink>
-      <SessionBar
-        class="min-w-0 flex-1 border-b-0"
-        :name="name"
-        :context-usage="row?.contextUsage ?? null"
-        :unreachable="group ? group.unreachable : !centerList.reachable"
-        :reason="group ? group.reason : centerList.reason"
-        :instructions="row?.instructions ?? false"
-        :model-mark="row ?? null"
-        phone
-      />
-    </div>
-    <div class="border-cork-border flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1" data-testid="phone-session-tools">
-      <SessionActivityMark v-if="group?.activity" :activity="group.activity" :waiting-reply="group.remoteWaiting" :issues="group.remoteIssues" data-testid="phone-session-activity" />
-      <UButton
-        size="sm"
-        variant="ghost"
-        color="neutral"
-        icon="i-lucide-settings"
-        label="設定"
-        class="relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']"
-        :disabled="fromConfig(name)"
-        data-testid="session-settings-open"
-        :data-name="name"
-        @click="openSettings(name)"
-      />
-      <UButton
-        v-if="!fromConfig(name)"
-        size="sm"
-        variant="ghost"
-        color="neutral"
-        icon="i-lucide-moon"
-        label="スリープ"
-        :aria-label="`${name} をスリープさせる`"
-        class="relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']"
-        :disabled="sleepState.disabled"
-        :title="sleepState.title"
-        data-testid="session-sleep"
-        :data-name="name"
-        @click="clickSleepHere"
-      />
-      <SessionRemoteButton :name="name" size="sm" class="relative before:absolute before:inset-x-0 before:-inset-y-1 before:content-['']" />
-      <UButton
-        v-if="loginNeeded"
-        size="sm"
-        variant="soft"
-        :color="auth === 'keychain_locked' ? 'error' : 'warning'"
-        icon="i-lucide-key-round"
-        label="再ログイン"
-        data-testid="phone-relogin-open"
-        @click="loginOpen = true"
-      />
+      <div
+        ref="slideViewport"
+        class="relative min-w-0 flex-1 overflow-hidden"
+        style="touch-action: pan-y"
+        data-testid="phone-header-slide"
+        :data-face="actionsOpen ? 'actions' : 'name'"
+        @touchstart.passive="onSlideStart"
+        @touchmove="onSlideMove"
+        @touchend="onSlideEnd"
+        @touchcancel="onSlideCancel"
+        @click.capture="onSlideClick"
+      >
+        <div class="flex h-full w-[200%]" :class="dragging ? '' : 'phone-slide-anim'" :style="trackStyle" data-testid="phone-header-track">
+          <div class="flex h-full w-1/2 min-w-0 items-center" :inert="actionsOpen" data-testid="phone-header-name-face">
+            <SessionActivityMark v-if="group?.activity" class="ml-2 shrink-0" :activity="group.activity" :waiting-reply="group.remoteWaiting" :issues="group.remoteIssues" data-testid="phone-session-activity" />
+            <SessionBar
+              class="min-w-0 flex-1 border-b-0"
+              :name="name"
+              :context-usage="row?.contextUsage ?? null"
+              :unreachable="group ? group.unreachable : !centerList.reachable"
+              :reason="group ? group.reason : centerList.reason"
+              :instructions="row?.instructions ?? false"
+              :model-mark="row ?? null"
+              phone
+            />
+          </div>
+          <div class="flex h-full w-1/2 min-w-0 items-stretch" :inert="!actionsOpen" data-testid="phone-session-tools">
+            <UButton
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-settings"
+              label="設定"
+              class="min-h-11 min-w-11 flex-1 justify-center gap-1 rounded-none px-1 text-xs"
+              :disabled="fromConfig(name)"
+              data-testid="session-settings-open"
+              :data-name="name"
+              @click="openSettings(name)"
+            />
+            <UButton
+              v-if="!fromConfig(name)"
+              variant="ghost"
+              color="neutral"
+              icon="i-lucide-moon"
+              label="スリープ"
+              :aria-label="`${name} をスリープさせる`"
+              class="min-h-11 min-w-11 flex-1 justify-center gap-1 rounded-none px-1 text-xs"
+              :disabled="sleepState.disabled"
+              :title="sleepState.title"
+              data-testid="session-sleep"
+              :data-name="name"
+              @click="clickSleepHere"
+            />
+            <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-11 flex-1 justify-center gap-1 rounded-none px-1 text-xs" />
+            <UButton
+              v-if="loginNeeded"
+              variant="soft"
+              :color="auth === 'keychain_locked' ? 'error' : 'warning'"
+              icon="i-lucide-key-round"
+              label="再ログイン"
+              class="min-h-11 min-w-11 shrink-0 rounded-none px-1 text-xs"
+              data-testid="phone-relogin-open"
+              @click="loginOpen = true"
+            />
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="hover:bg-cork-elevated flex w-11 shrink-0 items-center justify-center"
+        :aria-label="actionsOpen ? '名前に戻す' : '操作を出す'"
+        :aria-expanded="actionsOpen"
+        data-testid="phone-header-toggle"
+        @click="setActions(!actionsOpen)"
+      >
+        <UIcon :name="actionsOpen ? 'i-lucide-chevron-right' : 'i-lucide-chevron-left'" class="size-5" aria-hidden="true" />
+      </button>
     </div>
     <p v-if="centerOld" class="border-cork-border text-cork-muted shrink-0 border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
     <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="phone-session-tabs">
@@ -224,3 +319,14 @@ function renamed(from: string, to: string) {
     <AgentReloginDialog v-if="loginOpen" v-model:open="loginOpen" :session="name" :rows="centerList.sessions" :auth="auth" :login-error="row?.loginError ?? null" @done="onLoggedIn" />
   </div>
 </template>
+
+<style scoped>
+.phone-slide-anim {
+  transition: transform 200ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .phone-slide-anim {
+    transition: none;
+  }
+}
+</style>

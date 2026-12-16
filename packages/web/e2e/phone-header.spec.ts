@@ -1,8 +1,8 @@
-import { test, expect } from "./fixtures";
+import { test, expect, openPhoneActions } from "./fixtures";
 import { CONV, putConversationSession } from "./conversation-session.shared";
 
 // Phone session page: row 1 = back, name, model mark (no ctx); the conversation's status bar = state mark, model, ctx bar + "NN%", interrupt;
-// row 2 = state mark, settings, sleep, remote (tap area 36px tall, look 28px).
+// the top row slides between the name face and the actions face (see phone-header-slide.spec.ts); no second row.
 const usage = (percent: number) => ({ usedTokens: percent * 10, windowTokens: 1000, percent, updatedAt: "2026-11-03T10:00:00.000Z" });
 const LONGNAME = "long-session-name-forty-characters-00040";
 const LONGMODEL = "claude-model-name-that-is-sixty-characters-long-0123456789ab";
@@ -32,8 +32,6 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
       await expect(bar).toBeVisible();
       await expect(bar.getByTestId("context-usage")).toHaveCount(0);
       await expect(bar.getByTestId("session-remote-open")).toHaveCount(0);
-      const tools = page.getByTestId("phone-session-tools");
-      await expect(tools.getByTestId("session-remote-open")).toBeVisible();
       const sb = page.getByTestId("status-bar");
       const ctx = sb.getByTestId("context-usage");
       await expect(ctx).toHaveAttribute("role", "meter");
@@ -53,6 +51,8 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
         expect(b.x + b.width).toBeLessThanOrEqual(w);
       }
       console.log(`RECTS ${w}`, JSON.stringify(rects));
+      await openPhoneActions(page);
+      await expect(page.getByTestId("phone-session-tools").getByTestId("session-remote-open")).toBeVisible();
       expect(await noX(page)).toBeLessThanOrEqual(0);
     });
 
@@ -92,33 +92,6 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
       expect(await noX(page)).toBeLessThanOrEqual(0);
     });
 
-    test("row 2 tap areas are 44px-or-max tall, not over neighbours; look stays 28px", async ({ page, stack }) => {
-      conv(stack, { row: { contextUsage: usage(22) } });
-      await page.goto(`/s/${CONV}`);
-      const tools = page.getByTestId("phone-session-tools");
-      const top = (await page.getByTestId("phone-session-top").boundingBox())!;
-      const tabs = (await page.getByTestId("phone-session-tabs").boundingBox())!;
-      const t = (await tools.boundingBox())!;
-      const out: Record<string, unknown> = {};
-      for (const id of ["session-settings-open", "session-sleep", "session-remote-open"]) {
-        const el = tools.getByTestId(id);
-        await expect(el).toBeVisible();
-        const b = (await el.boundingBox())!;
-        expect(b.height).toBeLessThanOrEqual(30);
-        const area = await el.evaluate((e) => { const s = getComputedStyle(e, "::before"); return { top: parseFloat(s.top), height: parseFloat(s.height) }; });
-        out[id] = { look: Math.round(b.height), area: Math.round(area.height) };
-        expect(area.height).toBeGreaterThanOrEqual(36);
-        expect(b.y - 4).toBeGreaterThanOrEqual(top.y + top.height - 1);
-        expect(b.y + b.height + 4).toBeLessThanOrEqual(tabs.y + 1);
-        // the centre of the upper/lower extension hits the button itself
-        for (const dy of [-2, b.height + 2]) {
-          const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest("button")?.getAttribute("data-testid") ?? null, [b.x + b.width / 2, b.y + dy] as const);
-          expect(hit).toBe(id === "session-remote-open" ? hit : id);
-        }
-      }
-      console.log(`TAP ${w}`, JSON.stringify({ tools: [Math.round(t.y), Math.round(t.height)], ...out }));
-    });
-
     test("a long name is cut in row 1", async ({ page, stack }) => {
       conv(stack);
       stack.center.tools.set("session_list", [{ name: LONGNAME, view: "conversation", state: "connected", model: LONGMODEL }]);
@@ -134,6 +107,7 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
     test("remote opens the same dialog", async ({ page, stack }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/s/alpha");
+      await openPhoneActions(page);
       await page.getByTestId("phone-session-tools").getByTestId("session-remote-open").click();
       await expect(page.getByRole("dialog")).toBeVisible();
     });
