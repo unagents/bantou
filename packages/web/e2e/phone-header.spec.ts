@@ -102,6 +102,7 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
       await expect(btn).toContainText("割り込み");
       const b = (await btn.boundingBox())!;
       expect(b.x + b.width).toBeLessThanOrEqual(w + 0.5);
+      console.log(`RECTS normal ${w}`, JSON.stringify(await page.getByTestId("status-bar").locator("> *").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute("data-testid"), Math.round(r.x), Math.round(r.width)]; }))));
     });
 
     test("interrupt is icon only when crowded (long model + permission check)", async ({ page, stack }) => {
@@ -110,6 +111,8 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
       const btn = page.getByTestId("status-bar").getByTestId("status-interrupt");
       await expect(btn).toBeVisible();
       await expect(btn).toHaveAttribute("aria-label", "割り込み");
+      await expect(btn).not.toContainText("割り込み");
+      expect((await page.getByTestId("status-bar").getByTestId("status-model").boundingBox())!.width).toBeGreaterThanOrEqual(47.5);
       expect(await noX(page)).toBeLessThanOrEqual(0);
     });
 

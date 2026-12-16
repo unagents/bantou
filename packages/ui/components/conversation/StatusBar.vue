@@ -28,26 +28,44 @@ const queued = computed(() => queuedCountOf(events.value));
 const permissionChecking = computed(() => barPermissionCheckingOf(events.value));
 const interrupting = ref(false);
 
-// Phone: 割り込み shows icon + text when it fits; icon only when the band overflows (measured, before paint).
+// Phone: when the band is crowded, things give way in this order (flex-shrink weights in the template):
+// (1) interrupt text -> icon only, (2) permission mode, (3) subagent count / permission check, (4) model name (ellipsis, min 48px).
+// ctx bar + percent, interrupt icon and state mark never shrink.
+// The interrupt text shows only if, with every mark at its natural width (model capped at min(natural, 96px)), the band fits.
+// Measured only when width/content changes (and once after fonts/next frame); 4px of slack is needed to turn the text back on.
 const root = ref<HTMLElement | null>(null);
 const compact = ref(false);
-let measuring = false;
+const measuring = ref(false);
+let running = false;
+let again = false;
 async function fit() {
   const el = root.value;
-  if (!props.phone || !el || measuring) {
-    if (!props.phone) compact.value = false;
+  if (!props.phone || !el) {
+    compact.value = false;
     return;
   }
-  measuring = true;
-  compact.value = false;
-  await nextTick();
-  compact.value = el.scrollWidth > el.clientWidth + 1;
-  measuring = false;
+  if (running) {
+    again = true;
+    return;
+  }
+  running = true;
+  do {
+    again = false;
+    measuring.value = true;
+    await nextTick();
+    const over = el.scrollWidth - el.clientWidth;
+    compact.value = compact.value ? over > -4 : over > 0;
+    measuring.value = false;
+    await nextTick();
+  } while (again);
+  running = false;
 }
 let ro: ResizeObserver | null = null;
 let lastWidth = 0;
 onMounted(() => {
   void fit();
+  void document.fonts?.ready.then(() => fit());
+  requestAnimationFrame(() => void fit());
   if (typeof ResizeObserver === "undefined" || !root.value) return;
   ro = new ResizeObserver(() => {
     const w = root.value?.clientWidth ?? 0;
@@ -87,13 +105,13 @@ async function interrupt() {
     <UBadge v-if="status.work" size="sm" :class="phone ? 'shrink-0' : ''" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
       {{ WORK_LABEL[status.work] }}
     </UBadge>
-    <span v-if="permissionChecking" :class="phone ? 'min-w-0 shrink-[100] truncate' : ''" data-testid="status-permission-checking">許可を確認中</span>
-    <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" :class="phone ? 'min-w-0 shrink-[200] truncate' : 'shrink-0'" data-testid="status-background">{{ m }}</span>
+    <span v-if="permissionChecking" :class="phone ? (measuring ? 'shrink-0 whitespace-nowrap' : 'min-w-8 shrink-[1000] truncate') : ''" data-testid="status-permission-checking">許可を確認中</span>
+    <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" :class="phone ? (measuring ? 'shrink-0' : 'min-w-8 shrink-[1000] truncate') : 'shrink-0'" data-testid="status-background">{{ m }}</span>
     <span v-if="queued > 0" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-queued">待ち {{ queued }} 件</span>
     <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
-    <span v-if="status.model" :class="phone ? 'min-w-0 shrink-[1000] truncate' : ''" data-testid="status-model">{{ status.model }}</span>
+    <span v-if="status.model" :class="phone ? (measuring ? 'max-w-24 shrink-0 truncate' : 'min-w-12 shrink truncate') : ''" data-testid="status-model">{{ status.model }}</span>
     <ContextUsage v-if="phone" :usage="barUsage" bar data-scope="status" />
-    <span v-if="status.permissionMode" :class="phone ? 'min-w-0 shrink-[500] truncate' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
+    <span v-if="status.permissionMode" :class="phone ? (measuring ? 'shrink-0 whitespace-nowrap' : 'min-w-0 shrink-[10000] truncate') : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
     <UTooltip
       v-if="loginNeeded"
       :text="auth === 'keychain_locked' ? 'ログインを保存できなかった。ホストの keychain を解錠してから再ログイン' : 'claude の認証が切れた。再ログインが要る'"
@@ -122,7 +140,7 @@ async function interrupt() {
       data-testid="status-interrupt"
       @click="interrupt"
     >
-      <template v-if="!(phone && compact)">割り込み</template>
+      <template v-if="!(phone && compact && !measuring)">割り込み</template>
     </UButton>
   </div>
 </template>
