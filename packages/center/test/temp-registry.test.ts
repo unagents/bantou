@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createTempRegistry, fileTraceStore, reapStaleTemps, TEMP_PARK_MS, type TempCleanupInfo, type TempProcess, type TempTraceRec } from "../src/temp/temp-registry.js";
 
-function mk(over: { max?: number; spawnFail?: boolean; hang?: boolean } = {}) {
+function mk(over: { max?: number; spawnFail?: boolean; hang?: boolean; gate?: Promise<void> } = {}) {
   let t = 1000;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
   const clock = {
@@ -32,6 +32,7 @@ function mk(over: { max?: number; spawnFail?: boolean; hang?: boolean } = {}) {
     max: over.max,
     newId: () => `id-${++n}`,
     spawn: async () => {
+      if (over.gate) await over.gate;
       if (over.spawnFail) throw new Error("boom");
       const rec = { stopped: 0, killed: 0 } as (typeof procs)[number];
       rec.p = {
@@ -225,4 +226,35 @@ test("fileTraceStore: 600 で書き、壊れた file・不正な行は読まな�
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
+});
+
+test("開く途中で閉じても、起動が終わってから process を止め、後片付けをする。その間も上限に数える", async () => {
+  let release!: () => void;
+  const m = mk({ max: 1, gate: new Promise<void>((r) => (release = r)) });
+  const p = m.reg.open("s");
+  const c = m.reg.close("s");
+  await flush();
+  assert.equal(m.cleaned.length, 0); // 起動が終わるまで待つ
+  assert.equal(m.reg.list().length, 1); // 表に残る（上限に数える）
+  const other = await m.reg.open("t");
+  assert.equal(other.ok, false);
+  release();
+  await c;
+  assert.equal((await p).ok, false);
+  assert.equal(m.procs[0].stopped, 1);
+  assert.ok(m.cleaned.some((x) => x.session === "s"));
+  assert.equal(m.reg.get("s"), undefined);
+});
+
+test("開く途中に画面がつながっていたら、開き終わっても期限は付かない。つながっていなければ付く", async () => {
+  let release!: () => void;
+  const m = mk({ gate: new Promise<void>((r) => (release = r)) });
+  const p = m.reg.open("s");
+  m.reg.attach(m.reg.get("s")!.key);
+  release();
+  const r = await p;
+  assert.equal(r.ok && r.info.parkedUntil, undefined);
+  const m2 = mk();
+  const r2 = await m2.reg.open("s");
+  assert.ok(r2.ok && r2.info.parkedUntil !== undefined);
 });
