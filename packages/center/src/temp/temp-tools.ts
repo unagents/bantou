@@ -69,9 +69,11 @@ export interface MainConversationEntry {
 }
 export interface MainConversationResult {
   session: string;
-  /** 待機 / 作業中 / 不明 */
-  state: "待機" | "作業中" | "不明";
+  /** 待機 / 作業中 / 返事待ち（許可の問いで止まっている）/ 不明 */
+  state: "待機" | "作業中" | "返事待ち" | "不明";
   ctxPercent: number | null;
+  /** 動いている裏の作業（sub agent・shell・remote の worker）の数。最新の頁の中で started のまま終わっていない task */
+  background: number;
   entries: MainConversationEntry[];
   /** もっと古い物が在れば、次の before に渡す seq */
   nextBefore?: number;
@@ -95,7 +97,34 @@ function toolLine(name: string, input: unknown): string {
   return clip(maskSecrets(`${name}${arg ? `: ${arg.replace(/\s+/g, " ")}` : ""}`), 160);
 }
 
-const STATE_OF: Record<string, MainConversationResult["state"]> = { idle: "待機", running: "作業中", waiting_ask: "作業中", starting: "作業中" };
+const STATE_OF: Record<string, MainConversationResult["state"]> = { idle: "待機", running: "作業中", waiting_ask: "返事待ち", starting: "作業中" };
+
+export function backgroundCount(evs: readonly ConversationEvent[]): number {
+  const open = new Set<string>();
+  for (const e of evs) {
+    if (e.kind !== "task") continue;
+    if (e.phase === "notification") open.delete(e.taskId);
+    else open.add(e.taskId);
+  }
+  return open.size;
+}
+
+/**
+ * 画面の statusOf と同じ読み方。center が出す status は running だけで、turn の終わりは turn_end。
+ * 後ろから見て turn_end が先に在れば待機。turn の途中で開いた ask が在れば返事待ち。
+ */
+export function mainStateOf(evs: readonly ConversationEvent[]): MainConversationResult["state"] {
+  const resolved = new Set<string>();
+  let state: MainConversationResult["state"] = "不明";
+  for (let i = evs.length - 1; i >= 0; i--) {
+    const e = evs[i]!;
+    if (e.kind === "turn_end") return state !== "不明" ? state : "待機";
+    if (e.kind === "ask_resolved") resolved.add(e.askId);
+    else if (e.kind === "ask" && !resolved.has(e.askId)) return "返事待ち";
+    else if (e.kind === "status" && state === "不明") state = STATE_OF[e.state] ?? "不明";
+  }
+  return state;
+}
 
 export function readMainConversation(src: ConversationSource, session: string, args: { limit?: number; before?: number; kind?: "messages" | "all" }): MainConversationResult {
   const limit = Math.min(Math.max(Math.trunc(args.limit ?? MAIN_CONVERSATION_DEFAULT_LIMIT), 1), MAIN_CONVERSATION_MAX_LIMIT);
@@ -107,10 +136,12 @@ export function readMainConversation(src: ConversationSource, session: string, a
   // 状態・ctx は最新の頁の中の最後の物（続きの頁では出さない = 不明）
   let state: MainConversationResult["state"] = "不明";
   let ctx: number | null = null;
+  let background = 0;
   if (args.before === undefined) {
-    for (let i = evs.length - 1; i >= 0 && (state === "不明" || ctx === null); i--) {
+    state = mainStateOf(evs);
+    background = backgroundCount(evs);
+    for (let i = evs.length - 1; i >= 0 && ctx === null; i--) {
       const e = evs[i]!;
-      if (state === "不明" && e.kind === "status") state = STATE_OF[e.state] ?? "不明";
       if (ctx === null && e.kind === "context") ctx = Math.round(e.percentage);
     }
   }
@@ -156,6 +187,7 @@ export function readMainConversation(src: ConversationSource, session: string, a
     session,
     state,
     ctxPercent: ctx,
+    background,
     entries: picked,
     ...(more && oldest ? { nextBefore: oldest.seq } : {}),
     truncated,
@@ -180,7 +212,7 @@ export function registerSubTools(server: McpServer, main: string, deps: SubDeps)
     {
       title: "main の会話の直近を読む",
       description:
-        "main の cap の会話の直近を読む（読むだけ）。返り値 { state（待機 / 作業中）, ctxPercent, entries: [{ seq, at, role: user | cap | tool, text }], nextBefore?, truncated }。limit は既定 20・上限 100、before に nextBefore を渡すと続き、kind は messages（発言だけ・既定）/ all（道具の 1 行の要約も）。1 件 2,000 文字・全体 30,000 文字まで。秘密は伏せる",
+        "main の cap の会話の直近を読む（読むだけ）。返り値 { state（待機 / 作業中 / 返事待ち）, ctxPercent, background（動いている裏の作業の数）, entries: [{ seq, at, role: user | cap | tool, text }], nextBefore?, truncated }。limit は既定 20・上限 100、before に nextBefore を渡すと続き、kind は messages（発言だけ・既定）/ all（道具の 1 行の要約も）。1 件 2,000 文字・全体 30,000 文字まで。秘密は伏せる",
       inputSchema: {
         limit: z.number().int().min(1).max(MAIN_CONVERSATION_MAX_LIMIT).optional(),
         before: z.number().int().min(0).optional().describe("この seq より前（nextBefore）"),

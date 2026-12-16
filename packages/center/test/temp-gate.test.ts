@@ -23,7 +23,8 @@ test("judgeTool: 道具の表", () => {
   assert.equal(d("Bash", { command: 5 }), "deny");
   assert.equal(d("Bash", {}), "deny");
   for (const n of ["Edit", "Write", "NotebookEdit", "MultiEdit"]) assert.equal(d(n), "deny");
-  for (const n of ["WebSearch", "Task", "Agent"]) assert.equal(d(n), "allow");
+  for (const n of ["WebSearch", "Task", "Agent", "ToolSearch", "Skill", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "ListMcpResourcesTool", "ReadMcpResourceTool"]) assert.equal(d(n), "allow");
+  assert.equal(d("TaskStop"), "ask");
   for (const n of ["Read", "Grep", "Glob", "LS"]) assert.equal(d(n, { pattern: "x", file_path: "a.ts", path: "." }), "allow");
   assert.equal(d("WebFetch", { url: "https://example.com/" }), "allow");
   assert.equal(d("mcp__bantou__session_brief"), "deny");
@@ -35,7 +36,7 @@ test("judgeTool: 道具の表", () => {
   assert.equal(d("mcp__wiki__search"), "ask");
   assert.equal(judgeTool("mcp__wiki__search", {}, { mcpReadOnly: (s, t) => s === "wiki" && t === "search" }).decision, "allow");
   assert.equal(judgeTool("mcp__wiki__put", {}, { mcpReadOnly: () => false }).decision, "ask");
-  assert.equal(d("TodoWrite"), "ask");
+  assert.equal(d("CronCreate"), "ask");
   assert.equal(d("???"), "ask");
   assert.equal(judgeTool(undefined, {}).decision, "deny");
   assert.equal(judgeTool("", {}).decision, "deny");
@@ -129,9 +130,12 @@ test("hook script: allow / deny(exit 2) / ask と、fail closed（500・壊れ�
     assert.equal(r.code, 0);
     assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "allow");
     r = await runHook(env(real.url), hookIn("Bash", { command: "touch x" }));
-    assert.equal(r.code, 2);
-    assert.ok(r.err.length > 0);
-    r = await runHook(env(real.url), hookIn("TodoWrite", {}));
+    assert.equal(r.code, 0, "center がはっきり deny と答えた時は JSON で返し exit 0");
+    const dn = JSON.parse(r.out).hookSpecificOutput;
+    assert.deepEqual([dn.hookEventName, dn.permissionDecision], ["PreToolUse", "deny"]);
+    assert.ok(dn.permissionDecisionReason.length > 0);
+    assert.equal(r.err, "", "長い前置きの付く stderr を出さない");
+    r = await runHook(env(real.url), hookIn("CronCreate", {}));
     assert.equal(r.code, 0);
     assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "ask");
     r = await runHook(env(real.url, "wrong-token-123"), hookIn("Bash", { command: "ls" }));
@@ -297,9 +301,9 @@ test("Bash の判定に state dir と cwd が渡る（http の道・hook の道�
     assert.equal(await post("ls /var/log"), "allow");
     const env = { BANTOU_TEMP_GATE_URL: l.url, BANTOU_TEMP_GATE_KEY: "p#temp", BANTOU_SESSION_TOKEN: tok };
     let r = await runHook(env, hookIn("Bash", { command: `cat ${SD}/token` }));
-    assert.equal(r.code, 2);
+    assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "deny");
     r = await runHook(env, hookIn("Bash", { command: "cat ../token" }, SD + "/sub"));
-    assert.equal(r.code, 2, "hook の cwd が渡る");
+    assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "deny", "hook の cwd が渡る");
     r = await runHook(env, hookIn("Bash", { command: `grep -r x ${SD}` }));
     assert.notEqual(JSON.parse(r.out || "{}").hookSpecificOutput?.permissionDecision, "allow");
     r = await runHook(env, hookIn("Bash", { command: "ls" }, "/work"));

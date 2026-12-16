@@ -73,7 +73,7 @@ export const conversationQueryResolvers: Record<string, Resolver> = {
     const session = sessionArg(args);
     const c = conv(ctx, session);
     if (!c?.askBroker) return [];
-    const extra = isTempKey(session) ? (tempOf(ctx)?.pendingSendAsks(session) ?? []).map((a) => ({ askId: a.askId, data: { ...a, kind: undefined } })) : [];
+    const extra = isTempKey(session) ? (tempOf(ctx)?.pendingSendAsks(session) ?? []).map((a) => ({ askId: a.askId, data: { ...a, kind: undefined, reason: null } })) : [];
     return [...c.askBroker.pending().map((a) => ({ askId: a.askId, data: a })), ...extra];
   },
   conversationPage: (_p, args, ctx) => {

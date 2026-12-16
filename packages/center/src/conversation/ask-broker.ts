@@ -59,7 +59,7 @@ export interface AskBrokerOptions {
 
 export interface AskBroker {
   /** supervisor の onCanUseTool に繋ぐ handler */
-  readonly onCanUseTool: IncomingControlHandler;
+  readonly onCanUseTool: (req: IncomingControlRequest, opts?: { reason?: string }) => ReturnType<IncomingControlHandler>;
   answer(askId: string, reply: AskReply, by: ClientRef): AnswerResult;
   /** 待ちを全部 cancelled で解く（process の終了・session の停止。返事は書かない） */
   cancelAll(by?: ClientRef): void;
@@ -115,7 +115,7 @@ export function createAskBroker(o: AskBrokerOptions): AskBroker {
     return true;
   };
 
-  const onCanUseTool: IncomingControlHandler = (req: IncomingControlRequest) => {
+  const onCanUseTool: AskBroker["onCanUseTool"] = (req, opts) => {
     const askId = req.requestId;
     const r = req.request;
     const toolName = typeof r.tool_name === "string" ? r.tool_name : "";
@@ -131,6 +131,7 @@ export function createAskBroker(o: AskBrokerOptions): AskBroker {
       input: r.input,
       ...(typeof r.description === "string" && r.description ? { description: r.description } : {}),
       ...(r.permission_suggestions !== undefined ? { suggestions: r.permission_suggestions } : {}),
+      reason: opts?.reason ? opts.reason.slice(0, 300) : null,
       at: now(),
     };
     return new Promise<ControlReply>((resolve) => {

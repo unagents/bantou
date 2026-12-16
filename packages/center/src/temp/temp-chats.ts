@@ -3,6 +3,7 @@
  * sessions.ts が持ち、graphql の resolver が `sessions.temp` 経由で使う。main の会話の記録（rec・hub の main の鍵）には触らない。
  */
 import type { AskBroker } from "../conversation/ask-broker.js";
+import { removeTempClaudeFiles } from "./temp-files.js";
 import { createAskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
@@ -36,6 +37,8 @@ export interface TempChatsDeps {
   /** 利用者の MCP の道具が読むだけか（readOnlyHint）。省略時は全部 ask。 */
   mcpReadOnly?: GateOptions["mcpReadOnly"];
   stateDir?: string;
+  /** claude の設定 dir（~/.claude）。閉じる時の片付けの場所。省略時は CLAUDE_CONFIG_DIR か ~/.claude */
+  claudeConfigDir?: string;
   claudePath?: string;
   prefixArgs?: string[];
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
@@ -136,7 +139,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       if (ev.kind === "ask") {
         const a = ev as SendToMainAskEvent;
         asks.set(a.askId, key);
-        d.hub.push(key, { type: "event", event: { kind: "ask", askId: a.askId, type: a.type, toolName: a.toolName, input: a.input, description: a.description, at, sessionId } } as unknown as NormalizedOutput);
+        d.hub.push(key, { type: "event", event: { kind: "ask", askId: a.askId, type: a.type, toolName: a.toolName, input: a.input, description: a.description, reason: null, at, sessionId } } as unknown as NormalizedOutput);
       } else {
         const r = ev as SendToMainResolvedEvent;
         d.hub.push(key, { type: "event", event: { kind: "ask_resolved", askId: r.askId, decision: r.resolution === "sent" ? "allow" : r.resolution === "declined" || r.resolution === "cancelled" ? "deny" : "cancelled", resolution: r.resolution, ...(r.queued !== undefined ? { queued: r.queued } : {}), by: r.by, at, sessionId } } as unknown as NormalizedOutput);
@@ -180,7 +183,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         }
         if (p.decision === "allow") return { ok: true, response: { behavior: "allow", updatedInput: req.request.input ?? {} } };
         if (p.decision === "deny") return { ok: true, response: { behavior: "deny", message: p.reason } };
-        return askBroker.onCanUseTool(req);
+        return askBroker.onCanUseTool(req, { reason: p.reason });
       },
       guard: noGuard,
       hub: d.hub,
@@ -225,7 +228,8 @@ export function createTempChats(d: TempChatsDeps): TempChats {
 
   const registry = createTempRegistry({
     spawn,
-    cleanup: ({ key }) => {
+    cleanup: ({ key, claudeSessionId }) => {
+      removeTempClaudeFiles(claudeSessionId, d.claudeConfigDir ? { configDir: d.claudeConfigDir } : { env: { ...process.env, ...d.env } });
       // process を止め（registry が済ませた）、token を無効にし、確認の待ち・許可の待ち・hub の buffer を捨てる
       const c = convs.get(key);
       convs.delete(key);

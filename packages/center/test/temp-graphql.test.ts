@@ -229,12 +229,16 @@ test("6: can_use_tool: Edit は断る、ls は通る、rm x は断る、表に�
   }
   for (const [decision, want] of [["allow", "allow"], ["deny", "deny"]] as const) {
     const n = await callTool("Bash", { command: "zzz-unknown-cmd --x" });
-    let asks: { askId: string }[] = [];
+    let asks: { askId: string; data: { reason?: unknown } }[] = [];
     for (let i = 0; i < 200 && asks.length === 0; i++) {
       asks = (await run(ASKS, { s: "proj#temp" })).data!.pendingAsks;
       if (asks.length === 0) await new Promise((r) => setTimeout(r, 10));
     }
     assert.equal(asks.length, 1, "表に無い command は pendingAsks に出る");
+    assert.equal(typeof asks[0].data.reason, "string", "関門が聞く理由が付く");
+    assert.ok((asks[0].data.reason as string).length > 0);
+    const evAsk = (hub.page("proj#temp", { latest: true }, 200).events as { kind: string; data?: { reason?: unknown } }[]).filter((e) => e.kind === "ask").at(-1);
+    assert.equal(typeof (evAsk?.data ?? (evAsk as { reason?: unknown })).reason, "string", "ask の event にも reason");
     assert.equal(toolOut().length, n);
     const a = await run(ANSWER, { s: "proj#temp", i: asks[0].askId, d: decision });
     assert.equal(a.errors, undefined);
@@ -258,6 +262,8 @@ test("7: send_to_main: pendingAsks に出て、allow で main に 1 回だけ（
   // deny
   const pDeny = temp.sendToMain.request({ session: "proj", key: "proj#temp", text: "deny-me" });
   const id1 = await findAsk();
+  const pend = (await run(ASKS, { s: "proj#temp" })).data!.pendingAsks as { data: { reason?: unknown } }[];
+  assert.equal(pend[0].data.reason, null, "send_to_main の問いは reason が null");
   assert.match(id1, /^stm-/);
   assert.equal((await run(ANSWER, { s: "proj#temp", i: id1, d: "deny" })).data!.answerAsk.decision, "deny");
   assert.equal((await pDeny).status, "declined");

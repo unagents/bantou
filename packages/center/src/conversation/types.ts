@@ -69,6 +69,8 @@ export type AskBody = {
   input: unknown;
   description?: string;
   suggestions?: unknown;
+  /** center の関門（一時チャット）が聞く理由の短い文。無ければ null。古い画面は無視する */
+  reason?: string | null;
 };
 export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef };
 /** taskId は task_id（無ければ tool_use_id）。toolUseId は task を起こした親の tool_use の id（task_updated は覚えた対応で埋める）。 */
