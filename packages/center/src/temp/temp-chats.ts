@@ -188,7 +188,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       claudeVersion = null;
     }
     versions.set(key, claudeVersion);
-    const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId, gate: { url: gateUrl }, claudeVersion });
+    const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId, gate: { url: gateUrl }, claudeVersion, wrapped: sandboxSupported(d.sandbox?.platform) });
     const args = withKeyHeader(l.args, key);
     const bad = checkTempArgs(args);
     if (bad.length > 0) {

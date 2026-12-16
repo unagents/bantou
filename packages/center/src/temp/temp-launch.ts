@@ -30,6 +30,8 @@ export interface TempLaunchInput {
   gate?: GateHookConfig;
   /** 起動する claude の版。渡した時、disableSkillShellExecution を知らない版（分からない版も）では Skill を禁止する。省略時は検査しない（test 用）。 */
   claudeVersion?: string | null;
+  /** 外側の壁（macOS の sandbox-exec）で claude を包む時 true。claude 自身の sandbox を切る（入れ子で Bash が全部失敗するため）。 */
+  wrapped?: boolean;
 }
 
 export interface TempLaunch extends MainLaunch {
@@ -120,7 +122,7 @@ export function dropMainStateHooks(hooks: Record<string, unknown>): Record<strin
 }
 
 /** --settings の JSON を sub 向けに直す。許可の規則・既定の mode・bypass の道を外す。JSON でなければ undefined（外す）。 */
-export function tempSettings(value: string, gate?: GateHookConfig, session?: string): string | undefined {
+export function tempSettings(value: string, gate?: GateHookConfig, session?: string, wrapped?: boolean): string | undefined {
   let s: unknown;
   try {
     s = JSON.parse(value);
@@ -138,6 +140,8 @@ export function tempSettings(value: string, gate?: GateHookConfig, session?: str
   delete o.statusLine;
   // skill・slash command の中の !`cmd` は PreToolUse の hook を通らずに走るので、止める設定を固定する（利用者の値で上書きしない）
   o.disableSkillShellExecution = true;
+  // 外側の壁で包む時だけ、claude 自身の sandbox を切る（入れ子になると Bash が全部失敗する。外の壁の方が狭いので緩くならない）
+  if (wrapped) o.sandbox = { enabled: false };
   if (typeof o.hooks === "object" && o.hooks !== null && !Array.isArray(o.hooks)) {
     const kept = dropMainStateHooks(o.hooks as Record<string, unknown>);
     if (Object.keys(kept).length > 0) o.hooks = kept;
@@ -239,7 +243,7 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     }
     if (name === "--settings") {
       const v = inlineVal ?? a[++i];
-      const s = v === undefined ? undefined : tempSettings(v, input.gate, input.session);
+      const s = v === undefined ? undefined : tempSettings(v, input.gate, input.session, input.wrapped);
       if (s === undefined) notes.push("外した: --settings（JSON でない）");
       else rest.push("--settings", s);
       sawSettings = true;
@@ -254,7 +258,7 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     }
     rest.push(t);
   }
-  if (!sawSettings && input.gate) rest.push("--settings", tempSettings("{}", input.gate, input.session) as string);
+  if (!sawSettings && input.gate) rest.push("--settings", tempSettings("{}", input.gate, input.session, input.wrapped) as string);
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--permission-prompt-tool", "stdio",
