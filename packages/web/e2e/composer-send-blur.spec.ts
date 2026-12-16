@@ -1,4 +1,4 @@
-// 送信の釦: web 版（touch）は、押したらすぐ blur（keyboard が閉じる）。空になったら 1 段（58px）に戻り、会話の末尾が見える。desktop 版（1440×900）は送った後もフォーカスが残る。
+// 送信の釦: web 版（touch）は、押したらすぐ blur（keyboard が閉じる）。空になったら 1 段（58px）に戻り、会話の末尾が見える。desktop 版は pc-composer-send-focus.spec.ts。
 import { expect, test } from "./fixtures";
 import { CONV, putConversationSession } from "./conversation-session.shared";
 
@@ -140,16 +140,3 @@ for (const vp of [{ width: 390, height: 844 }, { width: 320, height: 568 }, { wi
     });
   });
 }
-test.describe("send keeps focus on desktop 1440x900", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-  test("Enter sends and focus stays", async ({ page, stack }) => {
-    putConversationSession(stack);
-    await page.goto(`/s/${CONV}`);
-    const input = page.getByTestId("composer-input");
-    await input.click();
-    await input.fill("hi");
-    await input.press("Enter");
-    await expect(input).toHaveValue("");
-    expect(await active(page)).toBe(true);
-  });
-});
