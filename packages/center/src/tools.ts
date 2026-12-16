@@ -11,6 +11,7 @@ import { DEFAULT_WORDING, type AgentWording } from "./agents/wording.js";
 import type { Resessioner } from "./resession.js";
 import { ApprovalError, APPROVAL_STATUSES, DECLINE_REASONS, type Approvals } from "./approvals.js";
 import { buildTaskStatus } from "./task-status.js";
+import { registerSubTools, restrictToSub, type SubDeps } from "./temp/temp-tools.js";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -356,8 +357,19 @@ export function registerTools(
  * session 向けの窓口（/mcp/session）の tool。owner は呼び出し元 session（認証済みの header X-Bantou-Session）で、
  * 引数では受けない（自己申告させない）。
  */
-export function registerSessionTools(server: McpServer, deps: { remotes: RemoteManager; owner: string; link?: Pick<ServerLink, "serverVersionOf">; resession?: Pick<Resessioner, "request">; approvals?: Approvals; messenger?: SessionMessenger; /** この session のエージェントの語（省略 = claude）。 */ wording?: AgentWording }): void {
+export function registerSessionTools(server: McpServer, deps: { remotes: RemoteManager; owner: string; link?: Pick<ServerLink, "serverVersionOf">; resession?: Pick<Resessioner, "request">; approvals?: Approvals; messenger?: SessionMessenger; /** この session のエージェントの語（省略 = claude）。 */ wording?: AgentWording;
+  /** 役割 sub（一時チャット）の窓口にする。owner は main の session 名（remote_list・task_status は main の物を見せる）。許可リストの道具だけを出す。 */
+  sub?: SubDeps }): void {
   const { remotes, owner, link, resession, approvals, messenger } = deps;
+  const registered = new Map<string, import("@modelcontextprotocol/sdk/server/mcp.js").RegisteredTool>();
+  if (deps.sub) {
+    const reg = server.registerTool.bind(server) as (...a: unknown[]) => import("@modelcontextprotocol/sdk/server/mcp.js").RegisteredTool;
+    (server as unknown as { registerTool: unknown }).registerTool = (...a: unknown[]) => {
+      const t = reg(...a);
+      registered.set(a[0] as string, t);
+      return t;
+    };
+  }
   const w = deps.wording ?? DEFAULT_WORDING;
   if (messenger) registerMessengerTools(server, messenger, owner);
   if (approvals) registerApprovalTools(server, approvals, owner);
@@ -457,7 +469,11 @@ export function registerSessionTools(server: McpServer, deps: { remotes: RemoteM
     ({ remote_id, server: srv, timeout_sec }) =>
       guard(async () => json(await remotes.wait({ owner, ...(remote_id ? { remote_id } : {}), ...(srv ? { server: srv } : {}), ...(timeout_sec !== undefined ? { timeoutSec: timeout_sec } : {}) }))),
   );
-}
+
+  if (deps.sub) {
+    registerSubTools(server, owner, deps.sub);
+    restrictToSub(server, registered);
+  }}
 
 /**
  * 身代わりが messenger を受ける session（capabilities.messenger = "stand-in"）にだけ見せる道具。送り手は center が決める（session の `<session>-cap`。引数では受けない）。
