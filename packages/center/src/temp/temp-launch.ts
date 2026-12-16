@@ -1,0 +1,216 @@
+/**
+ * main の claude 起動（引数・環境・MCP）を、一時チャット（sub）の物に変える純粋な関数。
+ * 同じにする: model・effort・agent・作業 dir・追加の指示・利用者の MCP・その他の引数。
+ * 変える: 新しい session id、resume 系を外す、書く道具を禁止、permission は center が答える形に固定、
+ *   bantou の MCP は役割 sub の token、messenger は登録しない、外部記憶は読む側だけ、会話の記録を書かない。
+ * 入力の args は stream の形（buildClaudeStreamArgs）でも TUI の形（buildClaudeArgs）でもよい。出力は常に stream の形。
+ */
+import { randomUUID } from "node:crypto";
+import { mainOf } from "./types.js";
+
+export interface MainLaunch {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+}
+
+export interface TempLaunchInput {
+  /** main の session 名 */
+  session: string;
+  main: MainLaunch;
+  /** 役割 sub の token（作業 C の issueTemp が発行）。BANTOU_SESSION_TOKEN に入る。 */
+  subToken: string;
+  /** 新しい claude の session id。省略時は乱数。 */
+  claudeSessionId?: string;
+}
+
+export interface TempLaunch extends MainLaunch {
+  claudeSessionId: string;
+  /** 外した・直した物の説明（log 用。値は含めない）。 */
+  notes: string[];
+}
+
+/** 禁止する道具（--disallowedTools）。MultiEdit は NotebookEdit と同じ扱い。mcp__bantou-messenger と外部記憶の書く側も。 */
+export const TEMP_DISALLOWED_TOOLS: readonly string[] = ["Edit", "MultiEdit", "Write", "NotebookEdit", "mcp__bantou-messenger", "mcp__memory__event"];
+
+/** 値を 1 つ取る flag のうち、sub では外す物。 */
+const DROP_WITH_VALUE = new Set([
+  "--resume", "-r", "--session-id", "--permission-mode", "--permission-prompt-tool", "--permission-prompts",
+  "--name", "-n", "--input-format", "--output-format", "--fork-from", "--from-pr",
+]);
+/** 値を持たない flag のうち、sub では外す物。 */
+const DROP_BOOL = new Set([
+  "--continue", "-c", "--fork-session", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+  "--verbose", "--include-partial-messages", "-p", "--print", "--no-session-persistence", "--bare",
+]);
+/** 値が省略できる flag（次が flag でなければ値を食う）。 */
+const DROP_OPTIONAL_VALUE = new Set(["--remote-control", "--rc"]);
+/** 値が複数の flag（次の flag まで食う）。disallowed は作り直す。allowed は外す（allow 規則が center の判定を飛ばすため）。 */
+const DROP_VARIADIC = new Set(["--disallowedTools", "--disallowed-tools", "--allowedTools", "--allowed-tools"]);
+
+/** env から外す key（permission を飛ばす道・messenger の登録）。 */
+const DANGEROUS_ENV = /(SKIP_PERMISSION|BYPASS|DANGEROUS|PERMISSION_MODE|ACCEPT_EDITS|AUTO_MODE|ALLOWED_TOOLS|IS_SANDBOX|MESSENGER|REMOTE_CONTROL|RESUME|CONTINUE|SESSION_ID)/i;
+
+const isFlag = (s: string | undefined): boolean => s !== undefined && s.startsWith("-") && s.length > 1;
+
+/** sub の system 指示（日本語）。 */
+export function tempSystemPrompt(session: string): string {
+  return [
+    `あなたは session「${session}」の一時チャット。main の cap の代わりに利用者の問いに答える。`,
+    "できるのは読む・調べる・状況を見る事だけで、file・設定・リモート・外の service を変える作業はしない。",
+    "頼まれた変更は、main へ渡す文にまとめる。",
+    "main の直近の会話は道具 main_conversation で読む。",
+    "send_to_main は、利用者が main へ送るよう頼んだ時だけ使う（1 回に 1 つ）。",
+    "この会話は閉じると残らない。",
+    "cap の system の指示の中の「worker に指示する」「方針を決める」の類の役目は、main の物で、あなたの物ではない。",
+  ].join("\n");
+}
+
+/** --settings の JSON を sub 向けに直す。許可の規則・既定の mode・bypass の道を外す。JSON でなければ undefined（外す）。 */
+export function tempSettings(value: string): string | undefined {
+  let s: unknown;
+  try {
+    s = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  if (typeof s !== "object" || s === null || Array.isArray(s)) return undefined;
+  const o = { ...(s as Record<string, unknown>) };
+  const p = typeof o.permissions === "object" && o.permissions !== null && !Array.isArray(o.permissions) ? { ...(o.permissions as Record<string, unknown>) } : {};
+  delete p.allow; // allow 規則は center の判定（can_use_tool）を飛ばす
+  delete p.defaultMode;
+  p.disableBypassPermissionsMode = "disable";
+  o.permissions = p;
+  delete o.skipDangerousModePermissionPrompt;
+  delete o.statusLine;
+  return JSON.stringify(o);
+}
+
+/** --mcp-config の JSON を sub 向けに直す。messenger を外す。bantou は Authorization を env の token 参照のまま（実値は env）。 */
+export function tempMcpConfig(value: string, session: string): string | undefined {
+  let c: unknown;
+  try {
+    c = JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+  if (typeof c !== "object" || c === null || Array.isArray(c)) return undefined;
+  const o = { ...(c as Record<string, unknown>) };
+  const src = o.mcpServers;
+  if (typeof src !== "object" || src === null || Array.isArray(src)) return JSON.stringify(o);
+  const servers: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(src as Record<string, unknown>)) {
+    if (/messenger/i.test(k)) continue;
+    if (k === "bantou" && typeof v === "object" && v !== null) {
+      const d = v as Record<string, unknown>;
+      const h = typeof d.headers === "object" && d.headers !== null ? { ...(d.headers as Record<string, string>) } : {};
+      h.Authorization = "Bearer ${BANTOU_SESSION_TOKEN}";
+      h["X-Bantou-Session"] = session;
+      servers[k] = { ...d, headers: h };
+    } else servers[k] = v;
+  }
+  o.mcpServers = servers;
+  return JSON.stringify(o);
+}
+
+export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
+  if (mainOf(input.session) !== undefined || input.session.includes("#")) throw new Error("main の session 名が不正");
+  const id = input.claudeSessionId ?? randomUUID();
+  const notes: string[] = [];
+  const rest: string[] = [];
+  let sysPrompt: string | undefined;
+  const userDisallowed: string[] = [];
+  const a = input.main.args;
+  for (let i = 0; i < a.length; i++) {
+    const t = a[i];
+    if (t === "--") {
+      notes.push("起動の指示（-- 以降）を外した");
+      break;
+    }
+    const eq = t.startsWith("--") ? t.indexOf("=") : -1;
+    const name = eq > 0 ? t.slice(0, eq) : t;
+    const inlineVal = eq > 0 ? t.slice(eq + 1) : undefined;
+    if (DROP_BOOL.has(name)) {
+      notes.push(`外した: ${name}`);
+      continue;
+    }
+    if (DROP_WITH_VALUE.has(name)) {
+      if (inlineVal === undefined) i++;
+      notes.push(`外した: ${name}`);
+      continue;
+    }
+    if (DROP_OPTIONAL_VALUE.has(name)) {
+      if (inlineVal === undefined && !isFlag(a[i + 1]) && a[i + 1] !== "--") i++;
+      notes.push(`外した: ${name}`);
+      continue;
+    }
+    if (DROP_VARIADIC.has(name)) {
+      const dis = name.toLowerCase().includes("disallowed");
+      if (inlineVal !== undefined) {
+        if (dis) userDisallowed.push(inlineVal);
+      } else
+        while (i + 1 < a.length && !isFlag(a[i + 1]) && a[i + 1] !== "--") {
+          i++;
+          if (dis) userDisallowed.push(a[i]);
+        }
+      notes.push(`作り直した: ${name}`);
+      continue;
+    }
+    if (name === "--append-system-prompt") {
+      const v = inlineVal ?? a[++i];
+      if (v !== undefined) sysPrompt = sysPrompt === undefined ? v : `${sysPrompt}\n\n${v}`;
+      continue;
+    }
+    if (name === "--settings") {
+      const v = inlineVal ?? a[++i];
+      const s = v === undefined ? undefined : tempSettings(v);
+      if (s === undefined) notes.push("外した: --settings（JSON でない）");
+      else rest.push("--settings", s);
+      continue;
+    }
+    if (name === "--mcp-config") {
+      const v = inlineVal ?? a[++i];
+      const s = v === undefined ? undefined : tempMcpConfig(v, input.session);
+      if (s === undefined) notes.push("外した: --mcp-config（JSON でない）");
+      else rest.push("--mcp-config", s);
+      continue;
+    }
+    rest.push(t);
+  }
+  const args = [
+    "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+    "--permission-prompt-tool", "stdio",
+    "--permission-mode", "default",
+    "--session-id", id,
+    "--no-session-persistence",
+    "--disallowedTools", ...new Set([...TEMP_DISALLOWED_TOOLS, ...userDisallowed]),
+    "--append-system-prompt", sysPrompt === undefined ? tempSystemPrompt(input.session) : `${sysPrompt}\n\n${tempSystemPrompt(input.session)}`,
+    ...rest,
+  ];
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(input.main.env)) {
+    if (k === "BANTOU_SESSION_TOKEN") continue;
+    if (DANGEROUS_ENV.test(k)) {
+      notes.push(`外した env: ${k}`);
+      continue;
+    }
+    env[k] = v;
+  }
+  env.BANTOU_SESSION_TOKEN = input.subToken;
+  return { command: input.main.command, args, env, cwd: input.main.cwd, claudeSessionId: id, notes };
+}
+
+/** 起動の引数に危ない物が残っていないかの検査（受理時の二重の確認）。問題の説明の配列（空 = 安全）。 */
+export function checkTempArgs(args: readonly string[]): string[] {
+  const bad: string[] = [];
+  const has = (n: string) => args.some((x) => x === n || x.startsWith(`${n}=`));
+  for (const f of ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--resume", "-r", "--continue", "-c", "--fork-session", "--remote-control", "--rc", "--allowedTools", "--allowed-tools"]) if (has(f)) bad.push(f);
+  const pm = args.flatMap((x, i) => (x === "--permission-mode" ? [args[i + 1]] : []));
+  if (pm.length !== 1 || pm[0] !== "default") bad.push("--permission-mode");
+  const pt = args.flatMap((x, i) => (x === "--permission-prompt-tool" ? [args[i + 1]] : []));
+  if (pt.length !== 1 || pt[0] !== "stdio") bad.push("--permission-prompt-tool");
+  const di = args.indexOf("--disallowedTools");
+  for (const t of ["Edit", "Write", "NotebookEdit"]) if (di < 0 || !args.slice(di + 1).includes(t)) bad.push(`disallowed:${t}`);
+  return bad;
+}

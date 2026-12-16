@@ -97,7 +97,7 @@ const json = (value: unknown, isError = false): ToolResult => ({ content: [{ typ
 const nameTaken = (name: string, detail: string): boolean => detail.includes(`name が既に使われている: ${name}`);
 
 /** 統括の道具を登録する。呼び手の確認は server の入口（header の Bearer）で済んでいる。 */
-export function registerCoordinatorTools(server: McpServer, deps: CoordinatorDeps): void {
+export function registerCoordinatorTools(server: McpServer, deps: CoordinatorDeps, opts: { role?: "main" | "sub" } = {}): void {
   server.registerTool(
     "session_brief",
     {
@@ -118,6 +118,8 @@ export function registerCoordinatorTools(server: McpServer, deps: CoordinatorDep
       return json(buildSessionBrief(all, "", (deps.now ?? Date.now)(), session !== undefined ? { session } : undefined));
     },
   );
+  // 役割 sub（一時チャット）は読む道具 session_brief だけ。作る・眠らせる道具は登録しない（temp/temp-tools.ts SUB_ALLOWED_COORDINATOR_TOOLS）
+  if (opts.role === "sub") return;
   server.registerTool(
     "coordinator_session_create",
     {
