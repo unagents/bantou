@@ -8,6 +8,7 @@ import ConversationView from "./conversation/ConversationView.vue";
 import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
 import TempChatBand from "./conversation/TempChatBand.vue";
+import TempChatClosed from "./conversation/TempChatClosed.vue";
 import { useTempChat } from "../composables/useTempChat";
 import { useConversationDrop } from "../composables/useConversationDrop";
 import { useCenterOld, CENTER_OLD_NOTICE, TERMINAL_VIEW_NOTICE } from "../composables/useCenterOld";

@@ -12,6 +12,7 @@ import ConversationView from "../../../ui/components/conversation/ConversationVi
 import StatusBar from "../../../ui/components/conversation/StatusBar.vue";
 import Composer from "../../../ui/components/conversation/Composer.vue";
 import TempChatBand from "../../../ui/components/conversation/TempChatBand.vue";
+import TempChatClosed from "../../../ui/components/conversation/TempChatClosed.vue";
 import { useTempChat } from "../../../ui/composables/useTempChat";
 import { useConversationDrop } from "../../../ui/composables/useConversationDrop";
 

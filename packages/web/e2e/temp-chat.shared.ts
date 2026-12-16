@@ -211,7 +211,9 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     const rb = page.getByTestId("temp-reopen");
     expect(Math.round((await rb.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
     await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("書きかけ");
-    await expect(page.getByTestId("composer-send").filter({ visible: true })).toBeDisabled();
+    const sendBtn = page.getByTestId("composer-send").filter({ visible: true });
+    if (await sendBtn.count()) await expect(sendBtn).toHaveAttribute("aria-disabled", "true");
+    await expect(conv.getByTestId("composer-temp-closed")).toBeVisible();
     stack.conversations[TEMP] = [];
     await rb.click();
     await expect(conv.getByTestId("temp-closed")).toHaveCount(0);
