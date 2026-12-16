@@ -6,7 +6,7 @@ import { isTempKey, mainOf, tempKey } from "../src/temp/types.js";
 
 const mcp = JSON.stringify({ mcpServers: { bantou: { type: "http", url: "http://x/mcp", headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": "proj" } }, "bantou-messenger": { command: "m" }, memory: { command: "mem" }, wiki: { command: "w" } } });
 const mainArgs = buildClaudeStreamArgs({ resume: "old-id", permissionMode: "bypassPermissions", model: "opus", appendSystemPrompt: "利用者の指示", pluginDirs: ["/p1"], mcpConfig: mcp, settings: JSON.stringify({ permissions: { allow: ["Bash(*)"], defaultMode: "bypassPermissions" }, hooks: { x: 1 }, skipDangerousModePermissionPrompt: true }) });
-const base = { session: "proj", main: { command: "claude", args: mainArgs, env: { BANTOU_SESSION_TOKEN: "main-tok", FOO: "1" } as NodeJS.ProcessEnv, cwd: "/w" }, subToken: "sub-tok", claudeSessionId: "11111111-1111-4111-8111-111111111111" };
+const base = { session: "proj", main: { command: "claude", args: mainArgs, env: { BANTOU_SESSION_TOKEN: "main-tok", FOO: "1" } as NodeJS.ProcessEnv, cwd: "/w" }, subToken: "sub-tok", gate: { url: "http://127.0.0.1:1/g" }, claudeSessionId: "11111111-1111-4111-8111-111111111111" };
 const val = (a: string[], f: string) => a[a.indexOf(f) + 1];
 
 test("鍵: tempKey / isTempKey / mainOf", () => {
@@ -43,7 +43,9 @@ test("settings: allow 規則・defaultMode・bypass の道が残らない。hook
   assert.equal(s.permissions.defaultMode, undefined);
   assert.equal(s.permissions.disableBypassPermissionsMode, "disable");
   assert.equal(s.skipDangerousModePermissionPrompt, undefined);
-  assert.deepEqual(s.hooks, { x: 1 });
+  assert.equal(s.hooks.x, 1);
+  assert.equal(s.hooks.PreToolUse[0].matcher, "*");
+  assert.equal(s.disableAllHooks, false);
   assert.equal(tempSettings("/path/file.json"), undefined);
 });
 
@@ -63,7 +65,7 @@ test("危ない引数が重複・=形・TUI の形・env で入っても残ら�
   assert.ok(r.args.includes("Foo"), "利用者の禁止は残る");
   assert.ok(!r.args.includes("Bash"));
   assert.equal(r.args.filter((x) => x === "--session-id").length, 1);
-  assert.deepEqual(Object.keys(r.env).sort(), ["BANTOU_SESSION_TOKEN", "KEEP"]);
+  assert.deepEqual(Object.keys(r.env).sort(), ["BANTOU_SESSION_TOKEN", "BANTOU_TEMP_GATE_KEY", "BANTOU_TEMP_GATE_URL", "KEEP"]);
   assert.equal(val(r.args, "--model"), "sonnet");
 });
 

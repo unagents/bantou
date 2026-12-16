@@ -59,14 +59,20 @@ export async function findClaudeTranscript(configDir: string, cwd: string, id: s
 }
 
 /** E1d: cwd の project dir で最新（mtime）の jsonl の id（`claude --continue` と同じ選び方）。無ければ undefined。 */
-export function latestClaudeSessionId(configDir: string, cwd: string): string | undefined {
+/** 一時チャット（sub）の claude の session id。「最新の会話を選ぶ」から除く（main を起こし直した時に掴まない）。 */
+const tempClaudeSessionIds = new Set<string>();
+export const addTempClaudeSessionId = (id: string): void => void tempClaudeSessionIds.add(id);
+export const isTempClaudeSessionId = (id: string): boolean => tempClaudeSessionIds.has(id);
+
+export function latestClaudeSessionId(configDir: string, cwd: string, exclude?: Iterable<string>): string | undefined {
   if (!configDir) return undefined;
+  const ex = new Set([...tempClaudeSessionIds, ...(exclude ?? [])]);
   let best: { id: string; t: number } | undefined;
   for (const r of [join(configDir, "projects"), join(configDir, ".claude", "projects")]) {
     const d = join(r, cwd.replace(/[^a-zA-Z0-9]/g, "-"));
     try {
       for (const f of readdirSync(d)) {
-        if (!f.endsWith(".jsonl")) continue;
+        if (!f.endsWith(".jsonl") || ex.has(f.slice(0, -6))) continue;
         const t = statSync(join(d, f)).mtimeMs;
         if (!best || t > best.t) best = { id: f.slice(0, -6), t };
       }
