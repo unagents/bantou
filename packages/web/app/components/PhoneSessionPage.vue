@@ -216,7 +216,7 @@ function renamed(from: string, to: string) {
               color="neutral"
               icon="i-lucide-settings"
               label="設定"
-              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
               :disabled="fromConfig(name)"
               data-testid="session-settings-open"
               :data-name="name"
@@ -229,14 +229,14 @@ function renamed(from: string, to: string) {
               icon="i-lucide-moon"
               label="スリープ"
               :aria-label="`${name} をスリープさせる`"
-              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
               :disabled="sleepState.disabled"
               :title="sleepState.title"
               data-testid="session-sleep"
               :data-name="name"
               @click="clickSleepHere"
             />
-            <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''" />
+            <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs max-[359px]:flex-col max-[359px]:!gap-0.5 max-[359px]:!text-[10px] max-[359px]:leading-tight" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''" />
             <UButton
               v-if="loginNeeded"
               variant="ghost"
