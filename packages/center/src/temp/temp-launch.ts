@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { addTempClaudeSessionId } from "../conversation/history-import.js";
 import { gateHookEntry, type GateHookConfig } from "./tool-gate.js";
+import { knowsSkillShellSetting } from "./slash.js";
 import { mainOf, tempKey } from "./types.js";
 
 export interface MainLaunch {
@@ -27,6 +28,8 @@ export interface TempLaunchInput {
   claudeSessionId?: string;
   /** PreToolUse の関門（第一の関門）。起動の時は必須（省略は test 用: 関門 hook が付かない）。 */
   gate?: GateHookConfig;
+  /** 起動する claude の版。渡した時、disableSkillShellExecution を知らない版（分からない版も）では Skill を禁止する。省略時は検査しない（test 用）。 */
+  claudeVersion?: string | null;
 }
 
 export interface TempLaunch extends MainLaunch {
@@ -133,6 +136,8 @@ export function tempSettings(value: string, gate?: GateHookConfig, session?: str
   o.permissions = p;
   delete o.skipDangerousModePermissionPrompt;
   delete o.statusLine;
+  // skill・slash command の中の !`cmd` は PreToolUse の hook を通らずに走るので、止める設定を固定する（利用者の値で上書きしない）
+  o.disableSkillShellExecution = true;
   if (typeof o.hooks === "object" && o.hooks !== null && !Array.isArray(o.hooks)) {
     const kept = dropMainStateHooks(o.hooks as Record<string, unknown>);
     if (Object.keys(kept).length > 0) o.hooks = kept;
@@ -256,7 +261,7 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     "--permission-mode", "default",
     "--session-id", id,
     "--no-session-persistence",
-    "--disallowedTools", ...new Set([...TEMP_DISALLOWED_TOOLS, ...userDisallowed]),
+    "--disallowedTools", ...new Set([...TEMP_DISALLOWED_TOOLS, ...(input.claudeVersion !== undefined && !knowsSkillShellSetting(input.claudeVersion) ? ["Skill"] : []), ...userDisallowed]),
     "--append-system-prompt", sysPrompt === undefined ? tempSystemPrompt(input.session) : `${sysPrompt}\n\n${tempSystemPrompt(input.session)}`,
     ...rest,
   ];
@@ -296,7 +301,8 @@ export function checkTempArgs(args: readonly string[]): string[] {
   const si = args.indexOf("--settings");
   if (si >= 0) {
     try {
-      const st = JSON.parse(args[si + 1]) as { disableAllHooks?: unknown; hooks?: { PreToolUse?: { matcher?: string; hooks?: { command?: string }[] }[] } };
+      const st = JSON.parse(args[si + 1]) as { disableAllHooks?: unknown; disableSkillShellExecution?: unknown; hooks?: { PreToolUse?: { matcher?: string; hooks?: { command?: string }[] }[] } };
+      if (st.disableSkillShellExecution !== true) bad.push("disableSkillShellExecution");
       if (st.disableAllHooks !== false || !st.hooks?.PreToolUse?.some((e) => e.matcher === "*" && e.hooks?.some((x) => /gate-hook/.test(x.command ?? "")))) bad.push("gate-hook");
     } catch {
       bad.push("gate-hook");

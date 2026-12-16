@@ -72,6 +72,7 @@ const wrapper = join(work, "fake-claude.sh");
 writeFileSync(
   wrapper,
   `#!/bin/sh
+case " $* " in " --version ") echo "2.1.347 (Claude Code)"; exit 0;; esac
 case " $* " in *" --disallowedTools "*) role=temp; fx=${JSON.stringify(fixture("fake-claude-temp.mjs"))};; *) role=main; fx=${JSON.stringify(fixture("fake-claude-supervisor.mjs"))};; esac
 printf '%s' "$BANTOU_SESSION_TOKEN" > ${JSON.stringify(tokDir)}/$role
 exec ${JSON.stringify(process.execPath)} "$fx" "$@"
