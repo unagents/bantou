@@ -1,4 +1,4 @@
-import { test, expect } from "./fixtures";
+import { test, expect, openPhoneActions } from "./fixtures";
 import type { Page } from "@playwright/test";
 
 // At phone width each dialog stays inside the screen (no part of it off to a side, no sideways scroll).
@@ -30,6 +30,7 @@ test.describe("phone: dialogs fit the screen", () => {
     await page.goto("/s/alpha");
     await expect(page.getByTestId("conversation-session")).toBeVisible();
     for (const id of ["session-settings-open", "session-remote-open"]) {
+      await openPhoneActions(page);
       await page.getByTestId(id).first().click();
       await expectFits(page);
     }

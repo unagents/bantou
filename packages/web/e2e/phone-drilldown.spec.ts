@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./fixtures";
+import { test, expect, openPhoneActions } from "./fixtures";
 
 // Phone width (below 1024px): the drill-down (list → one session's terminal → back). Every operation of the PC width
 // (pc-board.spec.ts) is started from the screen and followed to its result, at 360px and 390px wide.
@@ -35,7 +35,9 @@ for (const width of [360, 390]) {
       await expect(page).toHaveURL(/\/s\/alpha$/);
       await expect(page.getByTestId("session-bar-name")).toHaveText("alpha");
       await expect(page.getByText("alpha", { exact: true }).filter({ visible: true })).toHaveCount(1);
-      for (const id of ["web-back", "session-remote-open", "phone-tab-chat", "phone-tab-changes", "session-settings-open", "session-sleep", "composer-attach"]) await expect(page.getByTestId(id).first()).toBeVisible();
+      for (const id of ["web-back", "phone-header-toggle", "phone-tab-chat", "phone-tab-changes", "composer-attach"]) await expect(page.getByTestId(id).first()).toBeVisible();
+      await openPhoneActions(page);
+      for (const id of ["session-remote-open", "session-settings-open", "session-sleep"]) await expect(page.getByTestId(id).first()).toBeVisible();
       await noSideScroll(page);
       // the session bar and the tools row: nothing overlaps
       const boxes = await page.locator('[data-testid="phone-session-top"] a, [data-testid="session-remote-open"], [data-testid="phone-session-tools"] button').evaluateAll((els) =>
@@ -152,6 +154,7 @@ for (const width of [360, 390]) {
     test("remote: the bar's remote opens the remote dialog", async ({ page, stack }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/s/alpha");
+      await openPhoneActions(page);
       await page.getByTestId("session-remote-open").first().click();
       await expect(page.getByTestId("remote-dialog-body")).toBeVisible();
       await noSideScroll(page);
@@ -168,7 +171,7 @@ for (const width of [360, 390]) {
       await expect(chat).toHaveAttribute("aria-selected", "true");
       await expect(changes).toHaveAttribute("aria-selected", "false");
       // the tabs sit below the tools row and above the terminal
-      const tools = (await page.getByTestId("phone-session-tools").boundingBox())!;
+      const tools = (await page.getByTestId("phone-session-top").boundingBox())!;
       const tabs = (await page.getByTestId("phone-session-tabs").boundingBox())!;
       const term = page.getByTestId("terminal-page");
       await expect(term.getByTestId("conversation-session")).toBeVisible();
@@ -211,6 +214,7 @@ for (const width of [360, 390]) {
     test("session settings: one field is changed and saved", async ({ page, stack }) => {
       stack.setSessions(["alpha"]);
       await page.goto("/s/alpha");
+      await openPhoneActions(page);
       await page.getByTestId("session-settings-open").click();
       const field = page.getByTestId("settings-instructions");
       await expect(field).toBeVisible();
@@ -228,6 +232,7 @@ for (const width of [360, 390]) {
     test("sleep asks first (background unknown), then sleeps", async ({ page, stack }) => {
       stack.center.tools.set("session_list", [{ name: "beta", state: "connected", backgroundKnown: false }]);
       await page.goto("/s/beta");
+      await openPhoneActions(page);
       await page.getByTestId("session-sleep").click();
       await page.getByTestId("sleep-confirm-continue").click();
       await expect.poll(() => stack.mutations.filter((m) => m.name === "sleepSession")).toEqual([{ name: "sleepSession", variables: { name: "beta", ack: true } }]);
@@ -236,6 +241,7 @@ for (const width of [360, 390]) {
     test("re-login: the URL shows and the code is sent", async ({ page, stack }) => {
       stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", auth: "login_required" }]);
       await page.goto("/s/alpha");
+      await openPhoneActions(page);
       await page.getByTestId("phone-relogin-open").click();
       await expect(page.getByTestId("login-dialog")).toBeVisible();
       await noSideScroll(page);

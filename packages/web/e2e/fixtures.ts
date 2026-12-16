@@ -31,3 +31,20 @@ export const test = base.extend<{ baseURL: string; freshMutations: void }, { sta
 });
 
 export { expect };
+
+/** Phone header: bring the actions face (settings / sleep / remote) in. A no-op where there is no toggle (PC width) or it is already open. */
+export async function openPhoneActions(page: import("@playwright/test").Page): Promise<void> {
+  const t = page.getByTestId("phone-header-toggle");
+  if ((await t.count()) === 0 || (await t.getAttribute("aria-expanded")) === "true") return;
+  await t.click();
+  await expect(t).toHaveAttribute("aria-expanded", "true");
+  await page.waitForTimeout(260);
+}
+/** The inverse: back to the name face. */
+export async function openPhoneName(page: import("@playwright/test").Page): Promise<void> {
+  const t = page.getByTestId("phone-header-toggle");
+  if ((await t.count()) === 0 || (await t.getAttribute("aria-expanded")) !== "true") return;
+  await t.click();
+  await expect(t).toHaveAttribute("aria-expanded", "false");
+  await page.waitForTimeout(260);
+}

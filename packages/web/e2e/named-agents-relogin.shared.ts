@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { test, expect } from "./fixtures";
+import { test, expect, openPhoneActions } from "./fixtures";
 import type { Stack } from "./stack";
 
 // W68: a named agent's session that asks for a login opens the agent's login (AgentReloginDialog); after it, its sessions
@@ -27,7 +27,10 @@ const restarts = (stack: Stack) => stack.mutations.filter((m) => m.name === "res
 
 async function openRelogin(page: Page, name: string, phone: boolean) {
   await page.goto(`/s/${name}`);
-  if (phone) await page.getByTestId("phone-relogin-open").click();
+  if (phone) {
+    await openPhoneActions(page);
+    await page.getByTestId("phone-relogin-open").click();
+  }
   else await page.getByTestId("conversation-auth").first().click();
 }
 
