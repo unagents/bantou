@@ -6,6 +6,8 @@
 // 芯は composables/conversationInput.ts。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ImageBig from "./ImageBig.vue";
+import ComposerEnterToggle from "./ComposerEnterToggle.vue";
+import { COMPOSE_END_GUARD_MS, enterActionOf, useEnterMode, useLandscape } from "../../composables/composerEnterMode";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, pickBrowserFiles, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, sendWithAttachments } from "../../composables/conversationAttachments";
@@ -189,6 +191,13 @@ if (typeof matchMedia === "function") {
 onBeforeUnmount(() => mql?.removeEventListener("change", onMedia));
 const variant = computed<ComposerVariant>(() => composerVariantOf({ desktopApp: !attachesFileObjects(), pcBrowser: pcBrowser.value, override }));
 const isWeb = computed(() => variant.value === "web");
+/** Enter の動きの切り替え: 横長の browser だけ（desktop の app・縦長には出さず、動きも今のまま）。 */
+const { mode: enterMode, toggle: toggleEnter } = useEnterMode(() => isWeb.value);
+const { landscape, onResize: onLandscapeResize } = useLandscape();
+const showMode = computed(() => attachesFileObjects() && landscape.value);
+let composeEndAt = 0;
+onMounted(() => window.addEventListener("resize", onLandscapeResize));
+onBeforeUnmount(() => window.removeEventListener("resize", onLandscapeResize));
 const placeholder = computed(() => isWeb.value ? (expanded.value ? "メッセージ（/ で command）" : "メッセージ") : "発言（Enter で送る、Shift+Enter で改行、/ で command）");
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
@@ -217,6 +226,7 @@ function onCompStart() {
   gate.start();
 }
 function onCompEnd() {
+  composeEndAt = performance.now();
   composing.value = false;
   gate.end();
 }
@@ -316,10 +326,16 @@ onBeforeUnmount(() => {
 const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
 /** 会話の枠そのものがとても低い（横置きの phone + keyboard など）時は、2 段にせず 1 段の形で、外の余白も詰める（釦を見える範囲に残す）。 */
 const tight = ref(false);
-const fieldStyle = computed(() => ({
-  gridTemplateColumns: isWeb.value ? "2.75rem minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr)",
-  gridTemplateAreas: !isWeb.value ? '"top top" "clip input"' : expanded.value && !tight.value ? '"top top top" "input input input" "clip . send"' : '"top top top" "clip input send"',
-}));
+const fieldStyle = computed(() => {
+  const m = showMode.value;
+  const cols = isWeb.value ? (m ? "2.75rem auto minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr) 2.75rem") : m ? "2.75rem auto minmax(0,1fr)" : "2.75rem minmax(0,1fr)";
+  const areas = !isWeb.value
+    ? m ? '"top top top" "clip mode input"' : '"top top" "clip input"'
+    : expanded.value && !tight.value
+      ? m ? '"top top top top" "input input input input" "clip mode . send"' : '"top top top" "input input input" "clip . send"'
+      : m ? '"top top top top" "clip mode input send"' : '"top top top" "clip input send"';
+  return { gridTemplateColumns: cols, gridTemplateAreas: areas };
+});
 /** 1 段の web 版は釦を上下の中央に置く（枠の中の上下が同じ）。それ以外は下に寄せる。 */
 const btnSelf = computed(() => (isWeb.value && (!expanded.value || tight.value) ? "self-center" : isWeb.value ? "self-end" : "mb-0.5 self-end"));
 
@@ -473,7 +489,7 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
-watch([text, expanded, tight, squeeze, variant, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
+watch([text, expanded, tight, squeeze, variant, showMode, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
   text.value = applyCommand(c);
@@ -495,6 +511,13 @@ function onKeydown(e: KeyboardEvent) {
   if (list.length > 0 && e.key === "Tab") {
     e.preventDefault();
     pick(list[Math.min(picked.value, list.length - 1)]!);
+    return;
+  }
+  if (showMode.value) {
+    if (enterActionOf(e, enterMode.value, composing.value || performance.now() - composeEndAt < COMPOSE_END_GUARD_MS) === "send") {
+      e.preventDefault();
+      void send();
+    }
     return;
   }
   const action = keyActionOf(e, variant.value);
@@ -611,6 +634,7 @@ function onKeydown(e: KeyboardEvent) {
         <UIcon name="i-lucide-paperclip" class="size-5" />
         <span v-if="topHidden && attachments.length > 0" class="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-sky-600 px-1 text-[10px] font-semibold leading-4 text-white" data-testid="composer-attach-count">{{ attachments.length }}</span>
       </button>
+      <ComposerEnterToggle v-if="showMode" :mode="enterMode" class="[grid-area:mode]" :class="btnSelf" @toggle="toggleEnter" />
       <button
         v-if="isWeb"
         type="button"
