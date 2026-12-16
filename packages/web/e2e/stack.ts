@@ -318,9 +318,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         const failed = allow && stmFail !== null;
         conversationPush(sess, { kind: "ask_resolved", askId: v.askId, decision: allow && !failed ? "allow" : failed ? "cancelled" : "deny", by: { kind: "web", id: "web-1" } });
         if (allow && !failed) conversationPush(sess.replace(/#temp$/, ""), { kind: "user_message", text: `[一時チャットより]\n${text}`, from: { kind: "temp-chat", label: "一時チャット" }, queued: false });
-        return json({ answerAsk: { result: "ok", decision: allow && !failed ? "allow" : "deny", by: null, message: failed ? stmFail : null } }), true;
+        return json({ answerAsk: { result: "ok", decision: allow && !failed ? "allow" : "deny", by: null, message: failed ? stmFail : null, queued: allow && !failed ? false : null, resolution: failed ? "failed" : allow ? "sent" : "cancelled" } }), true;
       }
-      return json({ answerAsk: { result: "ok", decision: null, by: null, message: null } }), true;
+      return json({ answerAsk: { result: "ok", decision: null, by: null, message: null, queued: null, resolution: null } }), true;
     }
     if (/resolveApproval\(|rejectApproval\(/.test(q)) {
       const name = /resolveApproval\(/.test(q) ? "resolveApproval" : "rejectApproval";

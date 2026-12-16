@@ -19,9 +19,6 @@ function put(stack: Stack, text: string, askId = "stm-1") {
 
 export function sendToMainTests(test: typeof import("./fixtures").test, shot: (page: Page, name: string) => Promise<void>) {
   const open = async (page: Page) => {
-    // At PC width the page holds 5 SSE streams + the events stream: Chrome's 6 connections per origin (HTTP/1.1 here, h2 in production) leave the
-    // answerAsk request waiting forever. The message-drawer stream is not what this spec is about, so drop it to free a slot.
-    await page.route("**/api/graphql", (route) => (route.request().postData()?.includes("subscription SessionMessage") ? route.abort() : route.continue()));
     await page.goto(`/s/${CONV}`);
     await page.getByTestId("composer-temp").click();
     await expect(page.getByTestId("temp-band")).toBeVisible();
