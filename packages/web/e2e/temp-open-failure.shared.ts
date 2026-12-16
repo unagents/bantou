@@ -76,6 +76,7 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     await go(page);
     const conv = page.getByTestId("conversation-session");
     await conv.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("待つ文");
     await expect(conv.getByTestId("temp-opening-sec")).toContainText("秒", { timeout: 8000 });
     await expect(conv.getByTestId("temp-open-cancel")).toHaveCount(0);
