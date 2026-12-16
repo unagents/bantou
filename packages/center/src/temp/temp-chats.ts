@@ -138,7 +138,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         d.hub.push(key, { type: "event", event: { kind: "ask", askId: a.askId, type: a.type, toolName: a.toolName, input: a.input, description: a.description, at, sessionId } } as unknown as NormalizedOutput);
       } else {
         const r = ev as SendToMainResolvedEvent;
-        d.hub.push(key, { type: "event", event: { kind: "ask_resolved", askId: r.askId, decision: r.resolution === "sent" ? "allow" : r.resolution === "declined" || r.resolution === "cancelled" ? "deny" : "cancelled", by: r.by, at, sessionId } } as unknown as NormalizedOutput);
+        d.hub.push(key, { type: "event", event: { kind: "ask_resolved", askId: r.askId, decision: r.resolution === "sent" ? "allow" : r.resolution === "declined" || r.resolution === "cancelled" ? "deny" : "cancelled", resolution: r.resolution, ...(r.queued !== undefined ? { queued: r.queued } : {}), by: r.by, at, sessionId } } as unknown as NormalizedOutput);
       }
     },
   });

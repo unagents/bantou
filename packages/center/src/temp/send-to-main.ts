@@ -33,6 +33,8 @@ export interface SendToMainResolvedEvent {
   askId: string;
   type: "send_to_main";
   resolution: SendToMainResolution;
+  /** 送れた時、main が仕事中で順番待ちに入ったか（足しただけの項目。古い画面は無視する） */
+  queued?: boolean;
   by: ClientRef;
 }
 
@@ -105,7 +107,7 @@ export function createSendToMain(o: SendToMainOptions): SendToMain {
           resolved.set(askId, r);
           while (resolved.size > 200) resolved.delete(resolved.keys().next().value as string);
           try {
-            o.publish(key, { kind: "ask_resolved", askId, type: "send_to_main", resolution: r, by });
+            o.publish(key, { kind: "ask_resolved", askId, type: "send_to_main", resolution: r, ...(result?.ok === true ? { queued: result.queued } : {}), by });
           } catch {
             /* 配りの失敗で道具の答えは止めない */
           }

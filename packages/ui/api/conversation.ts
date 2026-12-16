@@ -9,7 +9,7 @@ export const Q_CONVERSATION_PAGE = `query ConversationPage($session: String!, $b
 export const S_CONVERSATION = `subscription Conversation($session: String!, $after: Int!, $epoch: String) { conversation(session: $session, after: $after, epoch: $epoch) { ${EVENT_FIELDS} } }`;
 export const M_SEND_MESSAGE = "mutation SendMessage($session: String!, $text: String!, $attachmentIds: [String!]) { sendMessage(session: $session, text: $text, attachmentIds: $attachmentIds) { result } }";
 export const M_INTERRUPT = "mutation Interrupt($session: String!) { interrupt(session: $session) }";
-export const M_ANSWER_ASK = "mutation AnswerAsk($session: String!, $askId: String!, $reply: AskReplyInput!) { answerAsk(session: $session, askId: $askId, reply: $reply) { result decision by message } }";
+export const M_ANSWER_ASK = "mutation AnswerAsk($session: String!, $askId: String!, $reply: AskReplyInput!) { answerAsk(session: $session, askId: $askId, reply: $reply) { result decision by message queued resolution } }";
 export const Q_PENDING_ASKS = "query PendingAsks($session: String!) { pendingAsks(session: $session) { askId data } }";
 
 /** GraphQL の ConversationEventGql（kind・seq・at・sessionId + data）。partial は seq・at が null。 */
