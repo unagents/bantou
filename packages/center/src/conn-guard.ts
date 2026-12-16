@@ -38,8 +38,11 @@ interface Entry {
   addr: string;
   opened: number;
   sse: number; // SSE になった時刻（0 = まだ）
-  lastBytes: number;
+  /** 最後に見た、相手へ出ていった byte（書いた byte − 待ちの byte）。 */
+  flushed: number;
   lastProgress: number;
+  /** 今の応答（終われば外す）。bun の node:http では socket.writableLength が常に 0 で、待ちの byte は応答の writableLength にだけ出る。 */
+  res?: ServerResponse;
 }
 
 export function attachConnGuard(http: Server, o: ConnGuardOptions, log: (m: string) => void): { close: () => void; count: () => number } {
@@ -55,7 +58,7 @@ export function attachConnGuard(http: Server, o: ConnGuardOptions, log: (m: stri
     s.setKeepAlive(true, o.keepAliveMs ?? 60_000);
     if (local(addr)) return;
     const now = Date.now();
-    entries.set(s, { addr: addr ?? "?", opened: now, sse: 0, lastBytes: 0, lastProgress: now });
+    entries.set(s, { addr: addr ?? "?", opened: now, sse: 0, flushed: 0, lastProgress: now });
     s.once("close", () => entries.delete(s));
   });
   // ws は長い接続なので守りの外に出す
@@ -80,6 +83,13 @@ export function attachConnGuard(http: Server, o: ConnGuardOptions, log: (m: stri
   const markSse = (req: IncomingMessage, res: ServerResponse): void => {
     const e = entries.get(req.socket);
     if (!e) return;
+    // keep-alive の次の要求で付け替え、終われば外す（終わった応答を持ち続けない）
+    e.res = res;
+    const done = (): void => {
+      if (e.res === res) e.res = undefined;
+    };
+    res.once("close", done);
+    res.once("finish", done);
     const wh = res.writeHead.bind(res) as (...a: unknown[]) => ServerResponse;
     (res as { writeHead: unknown }).writeHead = (...a: unknown[]): ServerResponse => {
       const h = a.find((x) => x && typeof x === "object" && !Array.isArray(x)) as Record<string, unknown> | undefined;
@@ -98,13 +108,15 @@ export function attachConnGuard(http: Server, o: ConnGuardOptions, log: (m: stri
   const checkTimer = setInterval(() => {
     const now = Date.now();
     for (const [s, e] of entries) {
-      const w = s.writableLength;
-      if (w > maxWritable) {
+      const w = Math.max(s.writableLength, e.res?.writableLength ?? 0);
+      // 量の上限は購読だけ（画像などの 1 つの大きい応答は、読み始めた時から上限を越えている）
+      if (e.sse > 0 && w > maxWritable) {
         s.destroy();
         continue;
       }
-      if (w === 0 || s.bytesWritten !== e.lastBytes) {
-        e.lastBytes = s.bytesWritten;
+      const flushed = s.bytesWritten - w;
+      if (w === 0 || flushed !== e.flushed) {
+        e.flushed = flushed;
         e.lastProgress = now;
       } else if (now - e.lastProgress >= stallMs) s.destroy();
     }
