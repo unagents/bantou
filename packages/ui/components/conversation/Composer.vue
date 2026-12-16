@@ -616,12 +616,12 @@ function onKeydown(e: KeyboardEvent) {
         type="button"
         class="grid size-11 place-items-center rounded-full shadow-md [grid-area:send]"
         :class="[btnSelf, block ? 'bg-slate-800 text-slate-600' : 'bg-sky-600 text-white hover:bg-sky-500']"
-        :disabled="!!block"
+        :aria-disabled="block ? 'true' : undefined"
         aria-label="送信"
         :aria-busy="sending || waiting ? 'true' : undefined"
         data-testid="composer-send"
         @mousedown.prevent
-        @click="gate.press()"
+        @click="!block && gate.press()"
       >
         <UIcon :name="sending || waiting ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending || waiting ? 'animate-spin' : ''" />
       </button>

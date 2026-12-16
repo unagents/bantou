@@ -92,6 +92,27 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
       expect(await noX(page)).toBeLessThanOrEqual(0);
     });
 
+    test("interrupt shows its text when it fits; icon only when crowded", async ({ page, stack }) => {
+      putConversationSession(stack);
+      const at = Date.now();
+      stack.conversations[CONV]!.push({ kind: "status", seq: 10, at, data: { state: "running", model: "m1", permissionMode: "default" } });
+      stack.center.tools.set("session_list", [{ name: CONV, state: "connected", view: "conversation" }, { name: "alpha", state: "connected" }]);
+      await page.goto(`/s/${CONV}`);
+      const btn = page.getByTestId("status-bar").getByTestId("status-interrupt");
+      await expect(btn).toContainText("割り込み");
+      const b = (await btn.boundingBox())!;
+      expect(b.x + b.width).toBeLessThanOrEqual(w + 0.5);
+    });
+
+    test("interrupt is icon only when crowded (long model + permission check)", async ({ page, stack }) => {
+      conv(stack, { row: { contextUsage: usage(100) }, busy: true });
+      await page.goto(`/s/${CONV}`);
+      const btn = page.getByTestId("status-bar").getByTestId("status-interrupt");
+      await expect(btn).toBeVisible();
+      await expect(btn).toHaveAttribute("aria-label", "割り込み");
+      expect(await noX(page)).toBeLessThanOrEqual(0);
+    });
+
     test("row 2 tap areas are 44px-or-max tall, not over neighbours; look stays 28px", async ({ page, stack }) => {
       conv(stack, { row: { contextUsage: usage(22) } });
       await page.goto(`/s/${CONV}`);

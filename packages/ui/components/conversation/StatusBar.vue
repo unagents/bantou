@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 状態の帯（設計 6、計画 UI5）。作業状態・context・model・permission mode・割り込みの釦（作業中だけ）。
 // 値の元: 会話の event（status・context）を先に、無ければ Session の field（activity・contextUsage）。芯は composables/conversationInput.ts。
-import { computed, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { sessionEventsOf } from "../../composables/conversationEvents";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { barPermissionCheckingOf } from "../../composables/toolRun";
@@ -28,6 +28,43 @@ const queued = computed(() => queuedCountOf(events.value));
 const permissionChecking = computed(() => barPermissionCheckingOf(events.value));
 const interrupting = ref(false);
 
+// Phone: 割り込み shows icon + text when it fits; icon only when the band overflows (measured, before paint).
+const root = ref<HTMLElement | null>(null);
+const compact = ref(false);
+let measuring = false;
+async function fit() {
+  const el = root.value;
+  if (!props.phone || !el || measuring) {
+    if (!props.phone) compact.value = false;
+    return;
+  }
+  measuring = true;
+  compact.value = false;
+  await nextTick();
+  compact.value = el.scrollWidth > el.clientWidth + 1;
+  measuring = false;
+}
+let ro: ResizeObserver | null = null;
+let lastWidth = 0;
+onMounted(() => {
+  void fit();
+  if (typeof ResizeObserver === "undefined" || !root.value) return;
+  ro = new ResizeObserver(() => {
+    const w = root.value?.clientWidth ?? 0;
+    if (w !== lastWidth) {
+      lastWidth = w;
+      void fit();
+    }
+  });
+  ro.observe(root.value);
+});
+onBeforeUnmount(() => ro?.disconnect());
+watch(
+  () => [props.phone, status.value.work, status.value.model, status.value.permissionMode, contextLabel.value, bgMarks.value.join("|"), queued.value, permissionChecking.value, canInterrupt(status.value.work, props.info?.background?.subagents ?? 0)],
+  () => void fit(),
+  { flush: "post" },
+);
+
 async function interrupt() {
   if (interrupting.value) return;
   interrupting.value = true;
@@ -41,6 +78,7 @@ async function interrupt() {
 
 <template>
   <div
+    ref="root"
     class="flex items-center text-xs text-(--color-cork-muted)"
     :class="phone ? 'min-w-0 flex-nowrap gap-1.5 overflow-hidden px-3 py-1' : 'flex-wrap gap-2 px-4 py-1'"
     data-testid="status-bar"
@@ -74,8 +112,8 @@ async function interrupt() {
     <UButton
       v-if="canInterrupt(status.work, info?.background?.subagents ?? 0)"
       class="ml-auto shrink-0 max-lg:min-h-11"
-      :aria-label="phone ? '割り込み' : undefined"
-      :title="phone ? '割り込み' : undefined"
+      :aria-label="phone && compact ? '割り込み' : undefined"
+      :title="phone && compact ? '割り込み' : undefined"
       size="xs"
       color="error"
       variant="soft"
@@ -84,7 +122,7 @@ async function interrupt() {
       data-testid="status-interrupt"
       @click="interrupt"
     >
-      <template v-if="!phone">割り込み</template>
+      <template v-if="!(phone && compact)">割り込み</template>
     </UButton>
   </div>
 </template>
