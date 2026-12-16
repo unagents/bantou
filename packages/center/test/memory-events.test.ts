@@ -319,3 +319,14 @@ test("codex: 利用者の発言（user-message の event）も user_prompt と�
   // 本文なしの turn-started（codex の始まり）では何も書かない
   assert.equal(mem.recorded().filter((r) => r.kind === "user_prompt").length, 2);
 });
+
+test("一時チャットの鍵（<session>#temp）の事象は、共通の設定が在っても外部記憶へ渡さない（普通の session は渡す）", async () => {
+  const m = mk();
+  onHook(m, "pm1#temp", prompt("一時の発言"));
+  onHook(m, "pm1#temp", stop("一時の答え"));
+  onHook(m, "pm1", prompt("main の発言"));
+  await waitFor(() => mem.recorded().length === 1);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.deepEqual(mem.recorded().map((e) => e.body), ["main の発言"]);
+  assert.ok(!JSON.stringify(mem.calls).includes("#temp") && !JSON.stringify(mem.calls).includes("一時の"));
+});

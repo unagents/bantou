@@ -25,6 +25,7 @@ import type { AgentEvent } from "./agents/types.js";
 import { userMessageDisplayText } from "./conversation/types.js";
 import { expandEnvRefs, headerOf, memoryDefOf, type McpServerDef } from "./mcp-server-def.js";
 import type { Logger } from "./log.js";
+import { isTempKey } from "./temp/types.js";
 
 export const CENTER_EVENT_NS = "c1";
 
@@ -111,6 +112,8 @@ export function createCenterMemoryEvents(opts: {
   };
 
   const push = (session: string, make: () => MemoryEvent | undefined): void => {
+    // 一時チャット（<session>#temp）の会話は外部記憶へ渡さない（共通の設定が在っても書かない）
+    if (isTempKey(session)) return;
     try {
       const target = targetOf(session);
       if (!target) return;
