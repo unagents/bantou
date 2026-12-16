@@ -204,7 +204,26 @@ const showSend = computed(() => !isWeb.value && showMode.value && enterMode.valu
 let composeEndAt = 0;
 onMounted(() => window.addEventListener("resize", onLandscapeResize));
 onBeforeUnmount(() => window.removeEventListener("resize", onLandscapeResize));
-const placeholder = computed(() => isWeb.value ? (expanded.value ? "メッセージ（/ で command）" : "メッセージ") : "発言（Enter で送る、Shift+Enter で改行、/ で command）");
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const placeholderLong = computed(() => {
+  if (isWeb.value) return expanded.value ? "メッセージ（/ で command）" : "メッセージ";
+  if (!showMode.value) return "発言（Enter で送る、Shift+Enter で改行、/ で command）";
+  const mod = IS_MAC ? "Cmd" : "Ctrl";
+  return enterMode.value === "send" ? "発言（Enter で送信、Shift+Enter で改行、/ で command）" : `発言（Enter で改行、${mod}+Enter で送信、/ で command）`;
+});
+// 案内が 1 行に入らない幅では短い文にする（枠が 2 行に伸びて 56px から変わるのを防ぐ）
+const placeholderFits = ref(true);
+function measurePlaceholder() {
+  const ta = textareaEl();
+  if (!ta || isWeb.value || !showMode.value) return;
+  const cs = getComputedStyle(ta);
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return;
+  ctx.font = cs.font || `${cs.fontSize} ${cs.fontFamily}`;
+  const avail = ta.clientWidth - (Number.parseFloat(cs.paddingLeft) || 0) - (Number.parseFloat(cs.paddingRight) || 0);
+  placeholderFits.value = avail <= 0 || ctx.measureText(placeholderLong.value).width <= avail - 4;
+}
+const placeholder = computed(() => (isWeb.value || !showMode.value || placeholderFits.value ? placeholderLong.value : "メッセージ"));
 function textareaEl() {
   return root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
 }
@@ -500,11 +519,16 @@ onMounted(() => {
   void nextTick(fit);
   const frame = root.value?.parentElement;
   if (frame && typeof ResizeObserver === "function") {
-    ro = new ResizeObserver(() => fit());
+    ro = new ResizeObserver(() => {
+      fit();
+      measurePlaceholder();
+    });
     ro.observe(frame);
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
+watch([placeholderLong, showMode, variant], () => void nextTick(measurePlaceholder), { flush: "post" });
+onMounted(() => void nextTick(measurePlaceholder));
 watch([text, expanded, tight, squeeze, variant, showMode, () => attachments.value.length, thumb, notice, () => props.session], () => void nextTick(fit), { flush: "post" });
 
 function pick(c: SlashCommand) {
