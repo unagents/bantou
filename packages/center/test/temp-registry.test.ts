@@ -136,7 +136,7 @@ test("main の停止・削除・リセッションで一緒に閉じる", async 
 test("起動の失敗: 日本語の理由・残らない・再 open できる", async () => {
   const m = mk({ spawnFail: true });
   const r = await m.reg.open("s");
-  assert.ok(!r.ok && r.reason.includes("起動できませんでした"));
+  assert.ok(!r.ok && r.reason.includes("起動できませんでした") && r.startFailed === true);
   await flush();
   assert.equal(m.reg.get("s"), undefined);
   assert.equal(m.cleaned.length, 1);

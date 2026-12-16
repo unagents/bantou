@@ -67,7 +67,8 @@ const temp: TempChats = createTempChats({
   gateUrl: () => "http://127.0.0.1:1/temp-gate",
   hub,
   budget,
-  launch: async () => {
+  launch: async (name) => {
+    if (name === "broken") return { ok: false, error: "claude を起動できません" };
     const tok = `tok-${++tokenSeq}`;
     issued.add(tok);
     return { ok: true, command: "claude", args: buildClaudeStreamArgs({ permissionMode: "default" }), env: { BANTOU_SESSION_TOKEN: tok } as NodeJS.ProcessEnv, cwd: process.cwd() };
@@ -204,6 +205,15 @@ test("5: codex の session・止まっている session・無い session は理�
   await run(OPEN, { s: "proj" });
   const pm = refusal(await run(`mutation { setPermissionMode(session: "proj#temp", mode: "acceptEdits") }`));
   assert.equal(pm?.extensions?.reason, "temp_chat_fixed_mode");
+});
+
+test("6: 起動の失敗は、断った物（temp_chat_refused）と別の reason で返す（画面が「もう一度開く」を出す）", async () => {
+  mkMain("broken");
+  await mainSups.get("broken")!.start();
+  const e = refusal(await run(OPEN, { s: "broken" }));
+  assert.equal(e?.extensions?.code, "OPERATION_FAILED");
+  assert.equal(e?.extensions?.reason, "temp_chat_start_failed");
+  assert.match(e!.message, /起動できません/);
 });
 
 const ASKS = `query($s: String!) { pendingAsks(session: $s) { askId data } }`;

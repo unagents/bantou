@@ -317,7 +317,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     if (/openTempChat\(/.test(q)) {
       tempCalls.push(`open:${v.session}`);
       if (tempOpenError) {
-        const fail = () => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: tempOpenError, extensions: { code: "OPERATION_FAILED" } }] }));
+        const fail = () => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: tempOpenError, extensions: { code: "OPERATION_FAILED", reason: /上限/.test(tempOpenError!) ? "temp_chat_refused" : "temp_chat_start_failed" } }] })); // as the center: refused vs. failed to start
         if (tempOpenDelay > 0) return setTimeout(fail, tempOpenDelay), true;
         return fail(), true;
       }

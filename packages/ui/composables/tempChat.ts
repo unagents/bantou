@@ -31,6 +31,7 @@ export function openFailureReason(e: unknown): string {
 /**
  * 「もう一度開く」に意味が在るか。center の error に code・reason が在ればそれで決める
  * （temp_chat_refused = 上限・codex・止まっている session など center が断った物、temp_chat_unavailable = 一時チャットの無い center、
+ * temp_chat_start_failed = 起動の失敗・時間切れ（開き直す意味が在る）、
  * BAD_USER_INPUT・NOT_FOUND・FORBIDDEN = 待っても同じ）。無ければ今の文の形で決める。
  */
 export function openRetryable(reason: string, e?: unknown): boolean {

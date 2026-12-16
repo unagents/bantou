@@ -6,6 +6,7 @@ describe("openRetryable", () => {
     expect(openRetryable("何でも", { code: "OPERATION_FAILED", reason: "temp_chat_refused" })).toBe(false);
     expect(openRetryable("起動に失敗", { code: "OPERATION_FAILED", reason: "temp_chat_refused" })).toBe(false);
     expect(openRetryable("上限", { reason: "temp_chat_unavailable" })).toBe(false);
+    expect(openRetryable("一時チャットを起動できませんでした: claude が止まった", { code: "OPERATION_FAILED", reason: "temp_chat_start_failed" })).toBe(true);
     expect(openRetryable("上限に達した", { reason: "something_transient" })).toBe(true);
     expect(openRetryable("x", { code: "BAD_USER_INPUT" })).toBe(false);
     expect(openRetryable("x", { code: "NOT_FOUND" })).toBe(false);

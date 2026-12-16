@@ -96,7 +96,8 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     const t = tempOf(ctx);
     if (!t) throw new GraphQLError("一時チャットが使えない center", { extensions: { code: "OPERATION_FAILED", reason: "temp_chat_unavailable" } });
     const r = await t.open(session);
-    if (!r.ok) throw new GraphQLError(r.reason, { extensions: { code: "OPERATION_FAILED", reason: "temp_chat_refused" } });
+    // 画面は reason で「もう一度開く」を出すかを決める（packages/ui/composables/tempChat.ts の openRetryable）
+    if (!r.ok) throw new GraphQLError(r.reason, { extensions: { code: "OPERATION_FAILED", reason: r.startFailed ? "temp_chat_start_failed" : "temp_chat_refused" } });
     return tempInfo(r.info);
   },
   closeTempChat: async (_p, args, ctx) => {

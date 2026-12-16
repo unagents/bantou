@@ -71,7 +71,8 @@ export interface TempRegistryDeps {
   log?: (msg: string) => void;
 }
 
-export type TempOpenResult = { ok: true; info: TempChatInfo } | { ok: false; reason: string };
+/** startFailed = center が断った物でなく、起動の失敗・時間切れ（開き直せば開ける事が在る）。 */
+export type TempOpenResult = { ok: true; info: TempChatInfo } | { ok: false; reason: string; startFailed?: true };
 export type TempCloseWhy = "explicit" | "idle" | "evicted" | "main-stop" | "main-delete" | "main-resession" | "exit" | "shutdown" | "start-failed";
 
 interface Entry {
@@ -247,7 +248,7 @@ export function createTempRegistry(deps: TempRegistryDeps): TempRegistry {
             }
           }
           e.starting = false;
-          return { ok: false, reason: "開く途中で閉じられました" };
+          return { ok: false, reason: "開く途中で閉じられました", startFailed: true };
         }
         e.starting = false;
         e.proc = proc;
@@ -264,7 +265,7 @@ export function createTempRegistry(deps: TempRegistryDeps): TempRegistry {
         log(`一時チャットの起動に失敗: session=${session} ${msg.replace(/\s+/g, " ").slice(0, 400)}`);
         e.starting = false;
         void doClose(e, "start-failed");
-        return { ok: false, reason: `一時チャットを起動できませんでした: ${msg}` };
+        return { ok: false, reason: `一時チャットを起動できませんでした: ${msg}`, startFailed: true };
       }
     })();
     entries.set(key, e);
