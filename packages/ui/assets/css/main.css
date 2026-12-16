@@ -123,6 +123,10 @@
     min-width: 44px;
     justify-content: center;
   }
+  /* 行の釦を 44px 幅にした分、左の並びを広げて session の名前の幅を PC と同じ 87px 以上に保つ。 */
+  :root {
+    --side-extra: 44px;
+  }
   [data-testid="side-row"] {
     min-height: 40px;
   }

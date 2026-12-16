@@ -152,8 +152,8 @@ defineExpose({ openCenter, openCenterUpdate });
     <slot name="header" v-bind="header" />
     <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
-      <div class="flex min-h-0 flex-1" :style="{ minWidth: `${pane.rowMin.value + changesWidth}px` }">
-        <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `${pane.side.value}px` }">
+      <div class="flex min-h-0 flex-1" :style="{ minWidth: `calc(${pane.rowMin.value + changesWidth}px + var(--side-extra, 0px))` }">
+        <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `calc(${pane.side.value}px + var(--side-extra, 0px))` }">
           <UTooltip v-if="!centerList.reachable" :text="centerList.reason ?? 'center に問い合わせられなかった'">
             <UBadge
               class="m-2"

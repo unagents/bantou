@@ -48,3 +48,12 @@ test("会話の event だけで 待機→作業中→問い待ち→作業中→
   assert.equal(status.value.work, null); // turn 終端のあとは作業中でなくなる（待機は Session の activity が補う）
   assert.equal(interrupt.value, false);
 });
+
+test("一時チャット: 開いた直後と turn_end の後は待機（main の activity が無くても）", () => {
+  const ev = (e: Record<string, unknown>, seq: number) => ({ seq, at: seq, sessionId: "s", ...e }) as unknown as ConversationEvent;
+  assert.equal(statusOf(null, [], true).work, "idle");
+  assert.equal(statusOf(null, [], false).work, null);
+  const run = [ev({ kind: "status", state: "running" }, 1)];
+  assert.equal(statusOf(null, run, true).work, "working");
+  assert.equal(statusOf(null, [...run, ev({ kind: "turn_end" }, 2)], true).work, "idle");
+});

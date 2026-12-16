@@ -15,7 +15,7 @@ const loginNeeded = computed(() => loginNeededOf(props.auth));
 const { store, version } = useConversationStore();
 
 const events = sessionEventsOf(store, version, () => props.session);
-const status = computed(() => statusOf(props.info, events.value));
+const status = computed(() => statusOf(props.info, events.value, isTempKey(props.session)));
 const contextLabel = computed(() => contextLabelOf(status.value.context));
 // Phone: ctx is a bar + percent (ContextUsage bar). Value: the band's own (conversation event) first, else the session list's.
 const barUsage = computed<ContextUsageT | null>(() => {

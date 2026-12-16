@@ -25,7 +25,7 @@ const STATUS_STATE: Record<string, WorkState> = { running: "working", waiting_as
  * - model・permission mode: 値の在る最後の status。
  * - context: 最後の context の event。無ければ Session.contextUsage。
  */
-export function statusOf(session: SessionFields, events: readonly ConversationEvent[]): StatusView {
+export function statusOf(session: SessionFields, events: readonly ConversationEvent[], isTemp = false): StatusView {
   let state: string | undefined;
   let model: string | null = null;
   let permissionMode: string | null = null;
@@ -47,7 +47,9 @@ export function statusOf(session: SessionFields, events: readonly ConversationEv
       if (permissionMode === null && e.permissionMode) permissionMode = e.permissionMode;
     } else if (e.kind === "context" && context === null) context = { totalTokens: e.totalTokens, percentage: e.percentage };
   }
-  const work = openAsk ? "waiting_ask" : (state !== undefined ? STATUS_STATE[state] : undefined) ?? (session?.activity ? ACTIVITY[session.activity] : undefined) ?? null;
+  // 一時チャットは main の activity が無いので、turn_end の後・開いた直後（何も聞いていない）は待機。
+  const tempIdle = isTemp && state === undefined && !openAsk;
+  const work = openAsk ? "waiting_ask" : (state !== undefined ? STATUS_STATE[state] : undefined) ?? (session?.activity ? ACTIVITY[session.activity] : undefined) ?? (tempIdle ? "idle" : null);
   if (!context && session?.contextUsage) context = { totalTokens: session.contextUsage.usedTokens, percentage: session.contextUsage.percent };
   return { work, model, permissionMode, context };
 }
