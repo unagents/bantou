@@ -46,3 +46,29 @@ for (const vp of [{ width: 1440, height: 900 }, { width: 1024, height: 768 }]) {
     });
   });
 }
+
+// 案内（placeholder）は今のモードに合わせる。どの幅でも、文が空の枠の高さは 56px のまま（案内が 2 行に折れない）。
+test.describe("PC placeholder follows the mode; empty frame stays 56px", () => {
+  test("placeholder text changes with the toggle", async ({ page, stack }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { input, toggle } = await openEnter(page, stack);
+    await expect(toggle).toHaveAttribute("data-mode", "send");
+    await expect(input).toHaveAttribute("placeholder", /Enter で送信、Shift\+Enter で改行/);
+    await toggle.click();
+    await expect(input).toHaveAttribute("placeholder", /Enter で改行、(Cmd|Ctrl)\+Enter で送信/);
+    await toggle.click();
+    await expect(input).toHaveAttribute("placeholder", /Enter で送信、Shift\+Enter で改行/);
+  });
+  for (const width of [1024, 1100, 1280, 1440]) {
+    test(`empty frame is 56px at ${width} in both modes`, async ({ page, stack }) => {
+      await page.setViewportSize({ width, height: 800 });
+      const { toggle, field } = await openEnter(page, stack);
+      for (let i = 0; i < 2; i++) {
+        await page.waitForTimeout(300);
+        const h = (await field.boundingBox())!.height;
+        expect(h, `${width} mode ${await toggle.getAttribute("data-mode")}`).toBe(56);
+        await toggle.click();
+      }
+    });
+  }
+});
