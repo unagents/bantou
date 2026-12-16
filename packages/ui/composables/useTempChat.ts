@@ -66,11 +66,11 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
   watch(
     () => [name(), route.query.temp === "1"] as const,
     ([n, want]) => {
-      const moved = seen !== null && seen !== n; // 別の session へ移った時は、残った ?temp=1 で開き直さない
+      const moved = !!seen && seen !== n; // 別の session へ移った時は、残った ?temp=1 で開き直さない（PC の枠は最初 "" で、選ばれてから実名になる: それは移動でない）
       seen = n;
       if (moved) {
         if (want) void router.replace({ query: { ...route.query, temp: undefined } });
-      } else if (want && !phases[n]) void openFor(n);
+      } else if (want && n && !phases[n]) void openFor(n);
       else if (!want && phases[n]) void closeFor(n);
     },
     { immediate: true },

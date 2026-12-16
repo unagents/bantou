@@ -37,7 +37,9 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect(conv.getByTestId("status-permission").filter({ visible: true })).toHaveCount(0);
     await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("");
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("一時の質問");
-    await page.getByTestId("composer-send").filter({ visible: true }).click();
+    const send = page.getByTestId("composer-send").filter({ visible: true });
+    if (await send.count()) await send.click();
+    else await conv.getByTestId("composer-input").filter({ visible: true }).press("Enter");
     await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: TEMP, text: "一時の質問" }]);
     expect(await noSideScroll(page)).toBe(true);
     const back = page.getByTestId("temp-back");
