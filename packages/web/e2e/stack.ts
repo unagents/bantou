@@ -59,6 +59,8 @@ export interface Stack {
   setTempChat(on: boolean, tempOpenError?: string | null): void;
   /** F1: when set, answering a send_to_main (stm-) ask with allow fails with this reason (main is stopped); null = the text lands in main. */
   setSendToMainFail(reason: string | null): void;
+  /** G4: true = main is busy, so a sent text goes into main's queue (the center's `queued: true`). */
+  setSendToMainQueued(on: boolean): void;
   tempCalls: string[];
   /** W67: when set, `startAgentLogin` fails with this message (the center's refusal). */
   setAgentLoginRefuse(message: string | null): void;
@@ -180,6 +182,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     for (const r of conversationSubs.get(session) ?? []) next(r, { conversation: eventOf(session, e) });
   };
   let stmFail: string | null = null;
+  let stmQueued = false;
   let epoch = "e2e-epoch";
   let centerIsDown = false;
   center.override = (_method, req, res) => {
@@ -317,8 +320,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         const text = String((pend?.input as { text?: string } | undefined)?.text ?? "");
         const failed = allow && stmFail !== null;
         conversationPush(sess, { kind: "ask_resolved", askId: v.askId, decision: allow && !failed ? "allow" : failed ? "cancelled" : "deny", by: { kind: "web", id: "web-1" } });
-        if (allow && !failed) conversationPush(sess.replace(/#temp$/, ""), { kind: "user_message", text: `[一時チャットより]\n${text}`, from: { kind: "temp-chat", label: "一時チャット" }, queued: false });
-        return json({ answerAsk: { result: "ok", decision: allow && !failed ? "allow" : "deny", by: null, message: failed ? stmFail : null, queued: allow && !failed ? false : null, resolution: failed ? "failed" : allow ? "sent" : "cancelled" } }), true;
+        if (allow && !failed) conversationPush(sess.replace(/#temp$/, ""), { kind: "user_message", text: `[一時チャットより]\n${text}`, from: { kind: "temp-chat", label: "一時チャット" }, queued: stmQueued });
+        return json({ answerAsk: { result: "ok", decision: allow && !failed ? "allow" : "deny", by: null, message: failed ? stmFail : null, queued: allow && !failed ? stmQueued : null, resolution: failed ? "failed" : allow ? "sent" : "cancelled" } }), true;
       }
       return json({ answerAsk: { result: "ok", decision: null, by: null, message: null, queued: null, resolution: null } }), true;
     }
@@ -557,6 +560,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setSendToMainFail: (reason) => {
       stmFail = reason;
+    },
+    setSendToMainQueued: (on) => {
+      stmQueued = on;
     },
     setTempChat: (on, err = null) => {
       tempSupported = on;

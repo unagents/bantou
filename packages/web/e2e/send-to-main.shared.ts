@@ -10,6 +10,7 @@ function put(stack: Stack, text: string, askId = "stm-1") {
   putConversationSession(stack);
   stack.setTempChat(true);
   stack.setSendToMainFail(null);
+  stack.setSendToMainQueued(false);
   stack.answerAskRequests.length = 0;
   stack.conversations[TEMP] = [{ kind: "assistant_block", seq: 1, at: Date.now(), data: { messageId: "t1", index: 0, block: "text", text: "一時の応答" } }];
   const body = { askId, type: "send_to_main", toolName: "send_to_main", input: { text }, description: "main の cap へ送る前の確認" };
@@ -26,6 +27,7 @@ export function sendToMainTests(test: typeof import("./fixtures").test, shot: (p
   test.afterEach(({ stack }) => {
     stack.setTempChat(false);
     stack.setSendToMainFail(null);
+    stack.setSendToMainQueued(false);
     delete stack.conversationPendingAsks[TEMP];
   });
 
@@ -85,5 +87,16 @@ export function sendToMainTests(test: typeof import("./fixtures").test, shot: (p
     await expect(page.getByTestId("ask-stm-result")).toHaveText("送れませんでした: main が止まっている");
     await expect(page.getByTestId("ask-stm-send")).toHaveCount(0);
     await shot(page, "failed");
+  });
+
+  test("main busy: the card says it is waiting in main's queue", async ({ page, stack }) => {
+    put(stack, "待たせる文");
+    stack.setSendToMainQueued(true);
+    await open(page);
+    await page.getByTestId("ask-stm-send").click();
+    await expect(page.getByTestId("ask-send-to-main")).toHaveAttribute("data-state", "queued");
+    await expect(page.getByTestId("ask-stm-result")).toHaveText("main の順番待ちに入れました");
+    await expect(page.getByTestId("ask-stm-send")).toHaveCount(0);
+    await shot(page, "queued");
   });
 }

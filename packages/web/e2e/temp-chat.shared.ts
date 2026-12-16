@@ -4,6 +4,7 @@ import type { Stack } from "./stack";
 import { CONV, noSideScroll, putConversationSession } from "./conversation-session.shared";
 
 const TEMP = `${CONV}#temp`;
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
 
 function putTemp(stack: Stack, on = true, err: string | null = null) {
   putConversationSession(stack);
@@ -85,6 +86,54 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     expect(after).toBeGreaterThanOrEqual(before - 40); // 末尾に居たので、戻ってから届いた分だけ下へ付いて行く
     await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時チャットの間に届いた発言" })).toBeVisible();
+  });
+
+  test("back from the temp chat: main's open permission ask is still there and can be answered", async ({ page, stack }) => {
+    putTemp(stack);
+    putConversationSession(stack, true);
+    stack.setTempChat(true);
+    stack.conversations[TEMP] = [{ kind: "assistant_block", seq: 1, at: Date.now(), data: { messageId: "t1", index: 0, block: "text", text: "一時の応答" } }];
+    stack.answerAskRequests.length = 0;
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await expect(conv.getByTestId("ask-permission")).toBeVisible();
+    await conv.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await page.getByTestId("temp-back").click();
+    await expect(page.getByTestId("temp-band")).toHaveCount(0);
+    const ask = conv.getByTestId("ask-permission");
+    await expect(ask).toBeVisible();
+    await ask.getByTestId("ask-allow").click();
+    await expect.poll(() => stack.answerAskRequests.map((r) => ({ session: r.session, askId: r.askId }))).toEqual([{ session: CONV, askId: "ask-1" }]);
+  });
+
+  test("a photo attached to main while the upload is in flight survives going to the temp chat and back, and can be sent", async ({ page, stack }) => {
+    putTemp(stack);
+    await page.addInitScript(() => {
+      HTMLInputElement.prototype.click = function () {};
+    });
+    await page.route("**/api/sessions/*/attachments", async (r) => {
+      await new Promise((res) => setTimeout(res, 1500));
+      await r.fulfill({ json: { saved: ["/saved/p.png"], errors: [], attached: [{ id: "p.png", name: "p.png" }] } });
+    });
+    stack.sendMessageRequests.length = 0;
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await conv.getByTestId("composer-attach").filter({ visible: true }).click();
+    await page.getByTestId("attach-file-input").setInputFiles({ name: "p.png", mimeType: "image/png", buffer: PNG });
+    await conv.getByTestId("composer-temp").filter({ visible: true }).click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await page.waitForTimeout(1800);
+    await page.getByTestId("temp-back").click();
+    await expect(page.getByTestId("temp-band")).toHaveCount(0);
+    await expect(conv.getByTestId("composer-attachment").filter({ visible: true })).toHaveCount(1);
+    await conv.getByTestId("composer-input").filter({ visible: true }).fill("写真つき");
+    const send = page.getByTestId("composer-send").filter({ visible: true });
+    if (await send.count()) await send.click();
+    else await conv.getByTestId("composer-input").filter({ visible: true }).press("Enter");
+    await expect.poll(() => stack.sendMessageRequests.map((r) => r.session)).toEqual([CONV]);
+    expect(stack.sendMessageAttachments.at(-1)).toEqual(["p.png"]);
+    await expect(conv.getByTestId("composer-attachment")).toHaveCount(0);
   });
 
   test("the device back closes it; a reload opens it again without closing", async ({ page, stack }) => {
