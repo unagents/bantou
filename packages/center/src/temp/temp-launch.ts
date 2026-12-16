@@ -85,6 +85,37 @@ export function tempSystemPrompt(session: string): string {
   ].join("\n");
 }
 
+/**
+ * main 用の状態の hook（`<center> hook --url <center>/sessions/<name>/hook`）か。一時チャットの token では 401 になるので外す。
+ * 関門の hook（temp-gate-hook）・利用者の hook・plugin の hook は対象でない。
+ */
+const MAIN_STATE_HOOK = /(^|[\s'"])hook['"]?\s+['"]?--url['"]?\s+['"]?https?:\/\/[^\s'"]*\/sessions\/[^\s'"]*\/hook['"]?\s*$/;
+export const isMainStateHook = (command: unknown): boolean => typeof command === "string" && MAIN_STATE_HOOK.test(command);
+
+/** hooks から center の状態の hook だけを外す。空になった entry・event は消す。他は触らない。 */
+export function dropMainStateHooks(hooks: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [ev, list] of Object.entries(hooks)) {
+    if (!Array.isArray(list)) {
+      out[ev] = list;
+      continue;
+    }
+    const kept: unknown[] = [];
+    for (const entry of list) {
+      const hs = typeof entry === "object" && entry !== null ? (entry as { hooks?: unknown }).hooks : undefined;
+      if (!Array.isArray(hs)) {
+        kept.push(entry);
+        continue;
+      }
+      const rest = hs.filter((x) => !(typeof x === "object" && x !== null && isMainStateHook((x as { command?: unknown }).command)));
+      if (rest.length === hs.length) kept.push(entry);
+      else if (rest.length > 0) kept.push({ ...(entry as object), hooks: rest });
+    }
+    if (kept.length > 0) out[ev] = kept;
+  }
+  return out;
+}
+
 /** --settings の JSON を sub 向けに直す。許可の規則・既定の mode・bypass の道を外す。JSON でなければ undefined（外す）。 */
 export function tempSettings(value: string, gate?: GateHookConfig, session?: string): string | undefined {
   let s: unknown;
@@ -102,6 +133,11 @@ export function tempSettings(value: string, gate?: GateHookConfig, session?: str
   o.permissions = p;
   delete o.skipDangerousModePermissionPrompt;
   delete o.statusLine;
+  if (typeof o.hooks === "object" && o.hooks !== null && !Array.isArray(o.hooks)) {
+    const kept = dropMainStateHooks(o.hooks as Record<string, unknown>);
+    if (Object.keys(kept).length > 0) o.hooks = kept;
+    else delete o.hooks;
+  }
   if (gate) {
     // 関門: 全部の道具の PreToolUse。--settings は user・project・local の設定より強いので、disableAllHooks を false に固定する。
     o.disableAllHooks = false;

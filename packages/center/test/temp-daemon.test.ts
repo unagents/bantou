@@ -204,7 +204,7 @@ test("1+2: 本物の center で open → 発言 → 答え（購読）→ 関門
   await until("hook の結果が 2 つ", 15_000, () => outLines().filter((l) => l.hook).length >= 2);
   const hooks = outLines().filter((l) => l.hook).map((l) => l.hook);
   assert.equal(hooks[0].exit, 0, JSON.stringify(hooks[0]));
-  assert.equal(hooks[1].exit, 2, JSON.stringify(hooks[1]));
+  assert.equal(hooks[1].exit, 0, JSON.stringify(hooks[1])); // deny は JSON の permissionDecision で返し exit 0
   // /temp-gate: sub の token だけ 200
   const subTok = readFileSync(join(tokDir, "temp"), "utf8");
   const mainTok = readFileSync(join(tokDir, "main"), "utf8");

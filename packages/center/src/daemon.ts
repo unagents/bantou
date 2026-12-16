@@ -70,6 +70,7 @@ import { createApprovalNotifier } from "./approval-notify.js";
 import { capSessionName } from "./session-name.js";
 import { launchWorkerArgsOf } from "./worker-args.js";
 import { mainOf } from "./temp/types.js";
+import { removeTempClaudeFiles } from "./temp/temp-files.js";
 import { fileTraceStore, reapStaleTemps } from "./temp/temp-registry.js";
 import { psInspect, psSignal } from "./temp/temp-ps.js";
 import { handleGate } from "./temp/tool-gate.js";
@@ -249,7 +250,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     trace: tempTrace,
     inspect: psInspect,
     signal: psSignal,
-    cleanup: () => {},
+    // 記録に在る id の残り物だけ消す（孤児の掃除）
+    cleanup: ({ claudeSessionId }) => void removeTempClaudeFiles(claudeSessionId),
     clock: { now: () => Date.now(), setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return () => clearTimeout(t); } },
     log,
   }).then((r) => { if (r.killed > 0 || r.skipped > 0) log(`一時チャットの孤児を掃除: 止めた ${r.killed} / 触らない ${r.skipped}`); }).catch((e) => log(`一時チャットの孤児掃除に失敗: ${(e as Error).message}`));

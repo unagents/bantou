@@ -3,6 +3,7 @@
  * sessions.ts が持ち、graphql の resolver が `sessions.temp` 経由で使う。main の会話の記録（rec・hub の main の鍵）には触らない。
  */
 import type { AskBroker } from "../conversation/ask-broker.js";
+import { removeTempClaudeFiles } from "./temp-files.js";
 import { createAskBroker } from "../conversation/ask-broker.js";
 import type { BufferBudget } from "../conversation/buffer-budget.js";
 import type { ConversationHub } from "../conversation/conversation-hub.js";
@@ -36,6 +37,8 @@ export interface TempChatsDeps {
   /** 利用者の MCP の道具が読むだけか（readOnlyHint）。省略時は全部 ask。 */
   mcpReadOnly?: GateOptions["mcpReadOnly"];
   stateDir?: string;
+  /** claude の設定 dir（~/.claude）。閉じる時の片付けの場所。省略時は CLAUDE_CONFIG_DIR か ~/.claude */
+  claudeConfigDir?: string;
   claudePath?: string;
   prefixArgs?: string[];
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
@@ -225,7 +228,8 @@ export function createTempChats(d: TempChatsDeps): TempChats {
 
   const registry = createTempRegistry({
     spawn,
-    cleanup: ({ key }) => {
+    cleanup: ({ key, claudeSessionId }) => {
+      removeTempClaudeFiles(claudeSessionId, d.claudeConfigDir ? { configDir: d.claudeConfigDir } : { env: { ...process.env, ...d.env } });
       // process を止め（registry が済ませた）、token を無効にし、確認の待ち・許可の待ち・hub の buffer を捨てる
       const c = convs.get(key);
       convs.delete(key);
