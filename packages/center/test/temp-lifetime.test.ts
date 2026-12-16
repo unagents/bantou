@@ -202,16 +202,17 @@ test("main を止める（restartSession が通る sessions.stop と同じ close
   assert.equal(await stateOf("life-a"), undefined);
 });
 
-test("main の claude が自分で落ちて自動で起き直しても、一時チャットは残り、続けて送れる", async () => {
+// 起き直しは本物の timer の待ちを含む。遅い host（bun の 5 秒の既定を超える）でも通るよう、時間切れを長くする。
+test("main の claude が自分で落ちて自動で起き直しても、一時チャットは残り、続けて送れる", { timeout: 60_000 }, async () => {
   const sup = mkMain("life-b");
   assert.deepEqual(await sup.start(), { ok: true });
   assert.equal((await run(OPEN, { s: "life-b" })).errors, undefined);
   assert.equal((await run(SEND, { s: "life-b#temp", t: "before" })).errors, undefined);
-  await untilA(async () => JSON.stringify((await run(PAGE, { s: "life-b#temp" })).data?.conversationPage.events ?? []).includes("temp-reply:before"));
+  await untilA(async () => JSON.stringify((await run(PAGE, { s: "life-b#temp" })).data?.conversationPage.events ?? []).includes("temp-reply:before"), 20_000);
   sup.send("crash", "user");
-  await until(() => sup.restarts === 1, 8000);
-  await until(() => sup.state === "idle" || sup.state === "busy" || sup.state === "running", 8000).catch(() => {});
+  await until(() => sup.restarts === 1, 20_000);
+  await until(() => sup.state === "idle" || sup.state === "busy" || sup.state === "running", 20_000).catch(() => {});
   assert.equal(await stateOf("life-b"), "active", "main が起き直しても一時チャットは閉じない");
   assert.equal((await run(SEND, { s: "life-b#temp", t: "after" })).errors, undefined);
-  await untilA(async () => JSON.stringify((await run(PAGE, { s: "life-b#temp" })).data?.conversationPage.events ?? []).includes("temp-reply:after"));
+  await untilA(async () => JSON.stringify((await run(PAGE, { s: "life-b#temp" })).data?.conversationPage.events ?? []).includes("temp-reply:after"), 20_000);
 });
