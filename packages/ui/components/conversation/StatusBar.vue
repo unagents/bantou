@@ -28,20 +28,24 @@ const queued = computed(() => queuedCountOf(events.value));
 const permissionChecking = computed(() => barPermissionCheckingOf(events.value));
 const interrupting = ref(false);
 
-// Phone: when the band is crowded, things give way in this order (flex-shrink weights in the template):
-// (1) interrupt text -> icon only, (2) permission mode, (3) subagent count / permission check, (4) model name (ellipsis, min 48px).
-// ctx bar + percent, interrupt icon and state mark never shrink.
-// The interrupt text shows only if, with every mark at its natural width (model capped at min(natural, 96px)), the band fits.
-// Measured only when width/content changes (and once after fonts/next frame); 4px of slack is needed to turn the text back on.
+// Phone: when the band is crowded it gives way by LEVEL (each level measured with nothing shrinking, except level 4):
+// 0 full -> 1 interrupt text off (icon only) -> 2 permission mode hidden -> 3 marks become icon + number (aria-label/title keep the text)
+// -> 4 model name shrinks (ellipsis, min 48px) -> 5 model name hidden. Level = the first one that fits (deterministic, no hysteresis).
+// The interrupt button lives outside the shrinking group, pinned right, >= 44x44. ctx bar + percent and the state mark never shrink.
+// Measured only when width/content changes (and once after fonts/next frame); all levels are tried inside one microtask run (no paint between).
 const root = ref<HTMLElement | null>(null);
-const compact = ref(false);
-const measuring = ref(false);
+const group = ref<HTMLElement | null>(null);
+const level = ref(0);
+const compact = computed(() => level.value >= 1);
+const short = computed(() => level.value >= 3);
+const bg = computed(() => props.info?.background ?? null);
+const pos = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n > 0;
 let running = false;
 let again = false;
 async function fit() {
-  const el = root.value;
+  const el = group.value;
   if (!props.phone || !el) {
-    compact.value = false;
+    level.value = 0;
     return;
   }
   if (running) {
@@ -51,11 +55,13 @@ async function fit() {
   running = true;
   do {
     again = false;
-    measuring.value = true;
-    await nextTick();
-    const over = el.scrollWidth - el.clientWidth;
-    compact.value = compact.value ? over > -4 : over > 0;
-    measuring.value = false;
+    let l = 0;
+    for (; l <= 5; l++) {
+      level.value = l;
+      await nextTick();
+      if (el.scrollWidth - el.clientWidth <= 0) break;
+    }
+    level.value = Math.min(l, 5);
     await nextTick();
   } while (again);
   running = false;
@@ -98,38 +104,56 @@ async function interrupt() {
   <div
     ref="root"
     class="flex items-center text-xs text-(--color-cork-muted)"
-    :class="phone ? 'min-w-0 flex-nowrap gap-1.5 overflow-hidden px-3 py-1' : 'flex-wrap gap-2 px-4 py-1'"
+    :class="phone ? 'min-w-0 flex-nowrap gap-1 overflow-hidden px-2 py-1' : 'flex-wrap gap-2 px-4 py-1'"
     data-testid="status-bar"
     :data-phone="phone ? '' : undefined"
+    :data-level="phone ? level : undefined"
   >
-    <UBadge v-if="status.work" size="sm" :class="phone ? 'shrink-0' : ''" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
-      {{ WORK_LABEL[status.work] }}
-    </UBadge>
-    <span v-if="permissionChecking" :class="phone ? (measuring ? 'shrink-0 whitespace-nowrap' : 'min-w-8 shrink-[1000] truncate') : ''" data-testid="status-permission-checking">許可を確認中</span>
-    <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" :class="phone ? (measuring ? 'shrink-0' : 'min-w-8 shrink-[1000] truncate') : 'shrink-0'" data-testid="status-background">{{ m }}</span>
-    <span v-if="queued > 0" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-queued">待ち {{ queued }} 件</span>
-    <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
-    <span v-if="status.model" :class="phone ? (measuring ? 'max-w-24 shrink-0 truncate' : 'min-w-12 shrink truncate') : ''" data-testid="status-model">{{ status.model }}</span>
-    <ContextUsage v-if="phone" :usage="barUsage" bar data-scope="status" />
-    <span v-if="status.permissionMode" :class="phone ? (measuring ? 'shrink-0 whitespace-nowrap' : 'min-w-0 shrink-[10000] truncate') : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
-    <UTooltip
-      v-if="loginNeeded"
-      :text="auth === 'keychain_locked' ? 'ログインを保存できなかった。ホストの keychain を解錠してから再ログイン' : 'claude の認証が切れた。再ログインが要る'"
-    >
-      <UButton
-        size="xs"
-        :color="auth === 'keychain_locked' ? 'error' : 'warning'"
-        variant="subtle"
-        icon="i-lucide-key-round"
-        :label="auth === 'keychain_locked' ? 'keychain ロック中' : '要再ログイン'"
-        data-testid="conversation-auth"
-        :data-auth="auth"
-        @click="emit('relogin')"
-      />
-    </UTooltip>
+    <div ref="group" :class="phone ? 'flex min-w-0 flex-1 flex-nowrap items-center gap-1 overflow-hidden' : 'contents'">
+      <UBadge v-if="status.work" size="sm" :class="phone ? 'shrink-0' : ''" variant="subtle" :color="status.work === 'working' ? 'primary' : status.work === 'waiting_ask' ? 'warning' : 'neutral'" data-testid="status-work">
+        {{ WORK_LABEL[status.work] }}
+      </UBadge>
+      <span
+        v-if="permissionChecking && phone && short"
+        class="inline-flex shrink-0 items-center"
+        role="img"
+        aria-label="許可を確認中"
+        title="許可を確認中"
+        data-testid="status-permission-checking"
+      ><UIcon name="i-lucide-shield-check" class="size-4 animate-pulse" /></span>
+      <span v-else-if="permissionChecking" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-permission-checking">許可を確認中</span>
+      <template v-if="phone && short">
+        <span v-if="pos(bg?.subagents)" class="inline-flex shrink-0 items-center gap-0.5" role="img" :aria-label="`サブエージェント ${bg!.subagents}`" :title="`サブエージェント ${bg!.subagents}`" data-testid="status-background"><UIcon name="i-lucide-bot" class="size-4" />{{ bg!.subagents }}</span>
+        <span v-if="pos(bg?.tasks)" class="inline-flex shrink-0 items-center gap-0.5" role="img" :aria-label="`裏の実行 ${bg!.tasks}`" :title="`裏の実行 ${bg!.tasks}`" data-testid="status-background"><UIcon name="i-lucide-terminal" class="size-4" />{{ bg!.tasks }}</span>
+      </template>
+      <template v-else>
+        <span v-for="m in bgMarks" :key="m" class="whitespace-nowrap" :class="phone ? 'shrink-0' : 'shrink-0'" data-testid="status-background">{{ m }}</span>
+      </template>
+      <span v-if="queued > 0 && phone && short" class="inline-flex shrink-0 items-center gap-0.5" role="img" :aria-label="`待ち ${queued} 件`" :title="`待ち ${queued} 件`" data-testid="status-queued"><UIcon name="i-lucide-clock" class="size-4" />{{ queued }}</span>
+      <span v-else-if="queued > 0" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-queued">待ち {{ queued }} 件</span>
+      <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
+      <span v-if="status.model && !(phone && level >= 5)" :class="phone ? (level >= 4 ? 'min-w-12 shrink truncate' : 'max-w-24 shrink-0 truncate') : ''" data-testid="status-model">{{ status.model }}</span>
+      <ContextUsage v-if="phone" class="shrink-0" :usage="barUsage" bar data-scope="status" />
+      <span v-if="status.permissionMode && !(phone && level >= 2)" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
+      <UTooltip
+        v-if="loginNeeded"
+        :text="auth === 'keychain_locked' ? 'ログインを保存できなかった。ホストの keychain を解錠してから再ログイン' : 'claude の認証が切れた。再ログインが要る'"
+      >
+        <UButton
+          size="xs"
+          :color="auth === 'keychain_locked' ? 'error' : 'warning'"
+          variant="subtle"
+          icon="i-lucide-key-round"
+          :label="auth === 'keychain_locked' ? 'keychain ロック中' : '要再ログイン'"
+          data-testid="conversation-auth"
+          :data-auth="auth"
+          @click="emit('relogin')"
+        />
+      </UTooltip>
+    </div>
     <UButton
       v-if="canInterrupt(status.work, info?.background?.subagents ?? 0)"
-      class="ml-auto shrink-0 max-lg:min-h-11"
+      class="ml-auto shrink-0 justify-center max-lg:min-h-11 max-lg:min-w-11"
       :aria-label="phone && compact ? '割り込み' : undefined"
       :title="phone && compact ? '割り込み' : undefined"
       size="xs"
@@ -140,7 +164,7 @@ async function interrupt() {
       data-testid="status-interrupt"
       @click="interrupt"
     >
-      <template v-if="!(phone && compact && !measuring)">割り込み</template>
+      <template v-if="!(phone && compact)">割り込み</template>
     </UButton>
   </div>
 </template>

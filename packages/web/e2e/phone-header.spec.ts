@@ -138,6 +138,105 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
   });
 }
 
+// Matrix: widths x states. Nothing overflows; the interrupt button is >= 44x44, fully visible and taps; only the model name may be cut.
+type St = { name: string; work: boolean; perm: boolean; sub: number; bg: number; queued: number; model?: string; ctx?: number };
+const STATES: St[] = [
+  { name: "idle", work: false, perm: false, sub: 0, bg: 0, queued: 0, ctx: 22 },
+  { name: "working", work: true, perm: false, sub: 0, bg: 0, queued: 0, ctx: 22, model: "m1" },
+  { name: "perm", work: true, perm: true, sub: 0, bg: 0, queued: 0, ctx: 22, model: "m1" },
+  { name: "sub2", work: true, perm: false, sub: 2, bg: 0, queued: 0, ctx: 22, model: "m1" },
+  { name: "bg1", work: true, perm: false, sub: 0, bg: 1, queued: 0, ctx: 22, model: "m1" },
+  { name: "queued1", work: true, perm: false, sub: 0, bg: 0, queued: 1, ctx: 22, model: "m1" },
+  { name: "all-long", work: true, perm: true, sub: 2, bg: 1, queued: 1, ctx: 100, model: LONGMODEL },
+];
+for (const w of [320, 360, 375, 390, 402, 430]) {
+  test.describe(`phone band matrix ${w}px`, () => {
+    test.use({ viewport: { width: w, height: 740 } });
+    for (const st of STATES) {
+      test(`${st.name}`, async ({ page, stack }) => {
+        putConversationSession(stack);
+        const at = Date.now();
+        const log = stack.conversations[CONV]!;
+        let seq = 10;
+        if (st.work) log.push({ kind: "status", seq: seq++, at, data: { state: "running", model: st.model, permissionMode: "default" } });
+        if (st.perm) log.push({ kind: "notice", seq: seq++, at, data: { level: "info", code: "system:permission_check_status", text: "checking", agentId: "a1" } });
+        for (let i = 0; i < st.queued; i++) log.push({ kind: "user_message", seq: seq++, at, data: { text: "q", from: { kind: "desktop" }, queued: true } });
+        if (st.ctx != null) log.push({ kind: "context", seq: seq++, at, data: { totalTokens: st.ctx * 10, percentage: st.ctx } });
+        stack.center.tools.set("session_list", [{ name: CONV, state: "connected", view: "conversation", background: { subagents: st.sub, tasks: st.bg } }, { name: "alpha", state: "connected" }]);
+        await page.goto(`/s/${CONV}`);
+        const sb = page.getByTestId("status-bar");
+        await expect(sb).toBeVisible();
+        if (st.ctx != null) await expect(sb.getByTestId("context-usage")).toBeVisible();
+        const sbBox = (await sb.boundingBox())!;
+        const kids = await sb.evaluate((root) => {
+          const out: { id: string; x: number; y: number; r: number; b: number; cut: boolean; text: string }[] = [];
+          for (const e of root.querySelectorAll<HTMLElement>("[data-testid]")) {
+            if (e === root) continue;
+            const r = e.getBoundingClientRect();
+            out.push({ id: e.getAttribute("data-testid")!, x: r.x, y: r.y, r: r.right, b: r.bottom, cut: e.scrollWidth > e.clientWidth + 0.5, text: e.textContent ?? "" });
+          }
+          return out;
+        });
+        for (const k of kids) {
+          expect(k.x, `${k.id} left`).toBeGreaterThanOrEqual(-0.5);
+          expect(k.r, `${k.id} right`).toBeLessThanOrEqual(w + 0.5);
+          if (k.id !== "status-model") expect(k.cut, `${k.id} cut text "${k.text}"`).toBe(false);
+        }
+        const rows = kids.filter((k) => !["context-usage-bar"].includes(k.id));
+        for (const k of rows) expect(k.b, `${k.id} bottom`).toBeLessThanOrEqual(sbBox.y + sbBox.height + 0.5);
+        // no overlap between siblings that sit on the band's top level
+        const top = await sb.evaluate((root) => {
+          const list: { id: string; x: number; r: number }[] = [];
+          const walk = (el: Element) => {
+            for (const c of Array.from(el.children)) {
+              const h = c as HTMLElement;
+              if (getComputedStyle(h).display === "contents" || h.dataset.testid === undefined && h.children.length) { walk(h); continue; }
+              const r = h.getBoundingClientRect();
+              list.push({ id: h.dataset.testid ?? h.tagName, x: r.x, r: r.right });
+            }
+          };
+          walk(root);
+          return list.sort((a, b) => a.x - b.x);
+        });
+        for (let i = 1; i < top.length; i++) expect(top[i]!.x, `${top[i - 1]!.id} / ${top[i]!.id} overlap`).toBeGreaterThanOrEqual(top[i - 1]!.r - 0.5);
+        if (st.work) {
+          const btn = sb.getByTestId("status-interrupt");
+          await expect(btn).toBeVisible();
+          const b = (await btn.boundingBox())!;
+          expect(b.width).toBeGreaterThanOrEqual(43.5);
+          expect(b.height).toBeGreaterThanOrEqual(43.5);
+          expect(b.x).toBeGreaterThanOrEqual(0);
+          expect(b.x + b.width).toBeLessThanOrEqual(w + 0.5);
+          expect(sbBox.height).toBeLessThanOrEqual(52.5);
+          // tap: the Interrupt mutation is sent (answered here, the fake center has no such field)
+          let sent = false;
+          await page.route((u) => /graphql/.test(u.pathname), async (route) => {
+            if (/mutation Interrupt/.test(route.request().postData() ?? "")) {
+              sent = true;
+              await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { interrupt: true } }) });
+            } else await route.fallback();
+          });
+          await btn.click();
+          await expect.poll(() => sent).toBe(true);
+        } else {
+          expect(sbBox.height).toBeLessThanOrEqual(24.5);
+        }
+        if (st.perm || st.sub || st.bg || st.queued) {
+          for (const id of ["status-permission-checking", "status-background", "status-queued"]) {
+            for (const el of await sb.getByTestId(id).all()) {
+              const t = (await el.textContent())?.trim() ?? "";
+              const label = await el.getAttribute("aria-label");
+              expect(t.length > 2 ? t : label, id).toBeTruthy();
+            }
+          }
+        }
+        expect(await noX(page)).toBeLessThanOrEqual(0);
+        console.log(`MATRIX ${w} ${st.name}`, await sb.getAttribute("data-level"), JSON.stringify(kids.map((k) => [k.id, Math.round(k.x), Math.round(k.r - k.x)])), `h=${Math.round(sbBox.height)}`);
+      });
+    }
+  });
+}
+
 test.describe("PC 1440x900", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   test("the band and header keep their PC look (ctx text in the band, ctx in the header, no bar)", async ({ page, stack }) => {
