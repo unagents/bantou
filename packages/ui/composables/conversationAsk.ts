@@ -1,12 +1,13 @@
 // 問いの 3 種と確定の表示の芯（設計 6・7.1、計画 UI4）。Vue を import しない（test で単独に動かす）。
 import type { AskBody, AskReply, AskResolvedBody, ClientRef } from "../types/conversation";
 
-export type AskKind = "permission" | "question" | "plan";
+export type AskKind = "permission" | "question" | "plan" | "send_to_main";
 
 /** 描く種類。type を正とし、古い形でも道具の名前で分ける。 */
 export function askKindOf(ask: Pick<AskBody, "type" | "toolName">): AskKind {
   if (ask.type === "question" || ask.toolName === "AskUserQuestion") return "question";
   if (ask.type === "plan" || ask.toolName === "ExitPlanMode") return "plan";
+  if ((ask.type as string) === "send_to_main" || ask.toolName === "send_to_main") return "send_to_main";
   return "permission";
 }
 
@@ -167,4 +168,47 @@ export function askInputSummaryOf(input: unknown, max = 20000): string {
     s = String(input);
   }
   return cutMark(s, max);
+}
+
+// ---- main へ送る確認（一時チャットの send_to_main） ----
+
+export const MAIN_PREFIX = "[一時チャットより]";
+
+/** 送る文の全文（input.text。無ければ空）。 */
+export function sendToMainTextOf(input: unknown): string {
+  const t = rec(input).text;
+  return typeof t === "string" ? t : "";
+}
+
+export type SendToMainState = "pending" | "sent" | "queued" | "declined" | "failed";
+
+/** card の状態。決まった後は 1 つの文で示し、釦は戻さない。reason は送れなかった理由（center が返した時）。 */
+export function sendToMainStateOf(o: { decision?: AskResolvedBody["decision"] | null; queued?: boolean }): SendToMainState {
+  if (!o.decision) return "pending";
+  if (o.decision === "allow") return o.queued ? "queued" : "sent";
+  if (o.decision === "deny") return "declined";
+  return "failed";
+}
+
+export function sendToMainLineOf(state: SendToMainState, reason?: string | null): string {
+  switch (state) {
+    case "sent":
+      return "main に送りました";
+    case "queued":
+      return "main の順番待ちに入れました";
+    case "declined":
+      return "送りませんでした";
+    case "failed":
+      return reason ? `送れませんでした: ${reason}` : "送れませんでした（期限切れ、または main が止まっています）";
+    default:
+      return "";
+  }
+}
+
+/** main の会話の「一時チャットから」の発言か。 */
+export const isTempChatFrom = (from: { kind: string } | null | undefined): boolean => from?.kind === "temp-chat";
+
+/** 本文の頭の `[一時チャットより]`（と改行）を画面では出さない。 */
+export function stripTempPrefix(text: string): string {
+  return text.startsWith(MAIN_PREFIX) ? text.slice(MAIN_PREFIX.length).replace(/^\r?\n/, "") : text;
 }

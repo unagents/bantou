@@ -57,6 +57,8 @@ export interface Stack {
   setProtocolFeaturesUnsupported(on: boolean): void;
   /** E1: the center has `temp-chat-v1` (default off = an older center). `tempOpenError` makes `openTempChat` fail with that message. `tempCalls` = "open:<name>" / "close:<name>" in order. */
   setTempChat(on: boolean, tempOpenError?: string | null): void;
+  /** F1: when set, answering a send_to_main (stm-) ask with allow fails with this reason (main is stopped); null = the text lands in main. */
+  setSendToMainFail(reason: string | null): void;
   tempCalls: string[];
   /** W67: when set, `startAgentLogin` fails with this message (the center's refusal). */
   setAgentLoginRefuse(message: string | null): void;
@@ -177,6 +179,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     list.push(e);
     for (const r of conversationSubs.get(session) ?? []) next(r, { conversation: eventOf(session, e) });
   };
+  let stmFail: string | null = null;
   let epoch = "e2e-epoch";
   let centerIsDown = false;
   center.override = (_method, req, res) => {
@@ -305,6 +308,18 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     if (/answerAsk\(/.test(q)) {
       answerAskRequests.push({ session: v.session, askId: v.askId, reply: v.reply });
+      // F1: the center's send_to_main (stm-) confirmation: allow = the text goes to main (with the mark and prefix), anything else = not sent
+      if (String(v.askId).startsWith("stm-")) {
+        const sess = String(v.session);
+        const pend = (conversationPendingAsks[sess] ?? []).find((a) => a.askId === v.askId);
+        const allow = (v.reply as { decision?: string } | undefined)?.decision === "allow";
+        conversationPendingAsks[sess] = (conversationPendingAsks[sess] ?? []).filter((a) => a.askId !== v.askId);
+        const text = String((pend?.input as { text?: string } | undefined)?.text ?? "");
+        const failed = allow && stmFail !== null;
+        conversationPush(sess, { kind: "ask_resolved", askId: v.askId, decision: allow && !failed ? "allow" : failed ? "cancelled" : "deny", by: { kind: "web", id: "web-1" } });
+        if (allow && !failed) conversationPush(sess.replace(/#temp$/, ""), { kind: "user_message", text: `[一時チャットより]\n${text}`, from: { kind: "temp-chat", label: "一時チャット" }, queued: false });
+        return json({ answerAsk: { result: "ok", decision: allow && !failed ? "allow" : "deny", by: null, message: failed ? stmFail : null } }), true;
+      }
       return json({ answerAsk: { result: "ok", decision: null, by: null, message: null } }), true;
     }
     if (/resolveApproval\(|rejectApproval\(/.test(q)) {
@@ -539,6 +554,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setAgentLoginSupported: (on) => {
       agentLoginSupported = on;
+    },
+    setSendToMainFail: (reason) => {
+      stmFail = reason;
     },
     setTempChat: (on, err = null) => {
       tempSupported = on;

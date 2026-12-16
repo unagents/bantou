@@ -175,3 +175,33 @@ test("askInputSummaryOf: 既定の上限は 20000、収まれば印なし", () =
 test("askInputSummaryOf: 他の入力の切りにも印", () => {
   assert.match(askInputSummaryOf({ x: "c".repeat(300) }, 50), /…（残り \d+ 文字）$/);
 });
+
+import { isTempChatFrom, sendToMainLineOf, sendToMainStateOf, sendToMainTextOf, stripTempPrefix } from "../composables/conversationAsk";
+
+test("send_to_main: 種類・全文・card の 5 つの状態", () => {
+  assert.equal(askKindOf({ type: "send_to_main" as never, toolName: "send_to_main" }), "send_to_main");
+  assert.equal(sendToMainTextOf({ text: "a\nb" }), "a\nb");
+  assert.equal(sendToMainTextOf(null), "");
+  assert.equal(sendToMainStateOf({}), "pending");
+  assert.equal(sendToMainStateOf({ decision: "allow" }), "sent");
+  assert.equal(sendToMainStateOf({ decision: "allow", queued: true }), "queued");
+  assert.equal(sendToMainStateOf({ decision: "deny" }), "declined");
+  assert.equal(sendToMainStateOf({ decision: "cancelled" }), "failed");
+  assert.equal(sendToMainLineOf("pending"), "");
+  assert.equal(sendToMainLineOf("sent"), "main に送りました");
+  assert.equal(sendToMainLineOf("queued"), "main の順番待ちに入れました");
+  assert.equal(sendToMainLineOf("declined"), "送りませんでした");
+  assert.equal(sendToMainLineOf("failed", "main が止まっている"), "送れませんでした: main が止まっている");
+  assert.match(sendToMainLineOf("failed"), /期限切れ/);
+});
+
+test("一時チャットから: 印と本文の頭の除去", () => {
+  assert.equal(isTempChatFrom({ kind: "temp-chat" }), true);
+  assert.equal(isTempChatFrom({ kind: "web" }), false);
+  assert.equal(stripTempPrefix("[一時チャットより]\n本文"), "本文");
+  assert.equal(stripTempPrefix("本文 [一時チャットより]"), "本文 [一時チャットより]");
+});
+
+test("知らない type の ask は permission の形に落ちる（古い画面が壊れない）", () => {
+  assert.equal(askKindOf({ type: "future_kind" as never, toolName: "x" }), "permission");
+});
