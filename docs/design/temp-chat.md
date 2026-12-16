@@ -220,7 +220,7 @@ Bash の判定は command の文字列を読むので、読み違いが残る（
 
 増やす時は「そこに書かれた物を、壁の外の別の session が読んで動かないか」を先に見る。次は**わざと許していない**:
 
-- `~/.claude/.oauth_refresh.lock`・`.credentials.json`・keychain の file: 中の claude が token を更新すると、新しい token を保存できず（keychain の file は呼んだ process が書く。実測）、main の login まで切れる恐れがある。lock を作れない claude は更新を試みない（実測: 更新の host への接続が 0 回）。
+- `~/.claude/.oauth_refresh.lock`・`.credentials.json`・keychain の file: 中の claude が token を更新すると、新しい token を保存できず（keychain の file は呼んだ process が書く。実測）、main の login まで切れる恐れがある。lock を作れない claude は更新を試みない（実測: 更新の host への接続が 0 回）。利用者の http の MCP の OAuth も同じ（`mcp-refresh-*.lock`。偽の server で実測: 壁なしは token が替わり、壁の中は更新しに行かない）。その為、切れた token の MCP は、main が更新するまで一時チャットでは繋がらない。
 - `~/.claude/shell-snapshots/`: 各 claude が Bash の前に読み込む。書けると main の Bash で走る command を仕込める。その為、一時チャットの Bash は login shell（`zsh -l`）で走り、`.zshrc` の alias・関数と、claude が付ける `rg` は無い（PATH は center が login shell から取って渡すので同じ）。
 - `~/.claude` の settings・skills・commands・plugins・CLAUDE.md・ほかの会話の記録、project の dir、`.git`（`GIT_OPTIONAL_LOCKS=0` で `git status` は index を書きに行かない）、`~/.ssh`（known_hosts）、shell の rc と履歴、LaunchAgents、state dir の残り。
 
