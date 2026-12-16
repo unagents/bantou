@@ -250,3 +250,11 @@ Bash の判定は command の文字列を読むので、読み違いが残る（
 - clipboard・音量・画面など、file でも process でもない物。
 - access token が切れている時に、main がまだ更新していないと、一時チャットは認証の誤りになる（main が更新すれば直る見込み。実際の期限切れでは見ていない）。
 - `/private/tmp` の上の 2 つの形の名前の、ほかの process が使っている瞬間の一時 file。
+
+## 開くのを遅くする物（0.1.107 で開けなかった件）
+
+- claude は initialize に答える前に、`--plugin-dir` の plugin の SKILL.md などを全部読む。center が渡す plugin（参照フォルダの skill）は symlink で、先が network の mount（NFS・FUSE）だと、読み取りが 30 秒（initialize の上限）を超える事が在る。壁の有無は関係しない（実測）。additionalDirectories に入れるだけなら読まない。
+- 直し: `center/src/temp/temp-refs.ts`。別の process が `*.md`（1 MiB まで）と plugin.json を `<state dir>/temp-chat-refs/` へ写し、一時チャットには写しを渡す。待つのは 3 秒まで。間に合わなければ前の写し、無ければその plugin 無しで開き、system の指示と log に書く。写しは裏で続け（120 秒で諦める）、次に使う。center の起動の時にも写す。置き場は壁の外の state dir なので、一時チャットからは書けない。
+- 一時チャットの起動の組み立ては、参照フォルダに触らない（`ReferencePlugins.current`。mount が止まっていると center ごと止まるため）。
+- つながらない MCP は開くのを止めない（claude が裏でつなぐ）が、最初の答えが接続の上限（既定 30 秒）まで遅れる。一時チャットでは env `MCP_TIMEOUT` を 8 秒にする。
+- 失敗した時は、log に段・秒数・伏せた stderr の終わり・壁の拒否（原因とは限らない）を残す。center の起動の時に「一時チャットの準備: …」を 1 行残す。

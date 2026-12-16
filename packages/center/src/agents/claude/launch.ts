@@ -27,7 +27,7 @@ export interface ClaudeWrapperLaunchInput {
   /** 参照フォルダ（--settings の permissions.additionalDirectories。信頼の確認が出ない）。 */
   addDirs: string[];
   /** 参照フォルダの skill・command・agent を plugin（--plugin-dir）で渡す置き場。無ければ plugin は作らない。 */
-  referencePlugins?: ReferencePlugins;
+  referencePlugins?: Pick<ReferencePlugins, "sync">;
   outputStyle: string;
   memory: MemorySettingDef | null;
   /** 子の env（center の env と設定 file の env を合わせ、claude の除外を済ませた物）。 */

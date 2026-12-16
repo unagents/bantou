@@ -75,6 +75,9 @@ const mcpRefs = (args: readonly string[]): Set<string> => {
   return out;
 };
 
+/** 一時チャットで MCP の接続を待つ上限（claude の env MCP_TIMEOUT）。 */
+export const TEMP_MCP_TIMEOUT_MS = 8000;
+
 const isFlag = (s: string | undefined): boolean => s !== undefined && s.startsWith("-") && s.length > 1;
 
 /** sub の system 指示（日本語）。 */
@@ -284,6 +287,9 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     env[k] = v;
   }
   env.BANTOU_SESSION_TOKEN = input.subToken;
+  // つながらない MCP が在ると、最初の答えが MCP の接続の上限（claude の既定は 30 秒）まで待たされる（実測）。一時チャットでは短くする
+  const mcpMs = Number(env.MCP_TIMEOUT);
+  env.MCP_TIMEOUT = String(mcpMs > 0 && mcpMs < TEMP_MCP_TIMEOUT_MS ? mcpMs : TEMP_MCP_TIMEOUT_MS);
   if (input.gate) {
     env.BANTOU_TEMP_GATE_URL = input.gate.url;
     env.BANTOU_TEMP_GATE_KEY = tempKey(input.session);

@@ -66,7 +66,7 @@ export function createClaudeAdapter(deps: ClaudeAdapterDeps): InteractiveAgentAd
         ...(input.model ? { model: input.model } : {}),
         instructions: input.userInstructions ?? "",
         addDirs: input.addDirs ?? [],
-        ...(deps.referencePlugins ? { referencePlugins: deps.referencePlugins } : {}),
+        ...(deps.referencePlugins ? { referencePlugins: input.refsAsIs ? { sync: deps.referencePlugins.current } : deps.referencePlugins } : {}),
         outputStyle: input.outputStyle ?? "",
         memory: input.memory ?? null,
         env,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildClaudeStreamArgs } from "../src/agents/claude/launch.js";
-import { buildTempLaunch, checkTempArgs, tempSettings, TEMP_DISALLOWED_TOOLS } from "../src/temp/temp-launch.js";
+import { buildTempLaunch, checkTempArgs, TEMP_MCP_TIMEOUT_MS, tempSettings, TEMP_DISALLOWED_TOOLS } from "../src/temp/temp-launch.js";
 import { isTempKey, mainOf, tempKey } from "../src/temp/types.js";
 
 const mcp = JSON.stringify({ mcpServers: { bantou: { type: "http", url: "http://x/mcp", headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": "proj" } }, "bantou-messenger": { command: "m" }, memory: { command: "mem" }, wiki: { command: "w" } } });
@@ -56,6 +56,11 @@ test("MCP: messenger を外し、bantou は env の token 参照。memory・利�
   assert.ok(!JSON.stringify(c).includes("sub-tok"));
 });
 
+test("MCP の接続を待つ上限は短くする。利用者がもっと短くしていればその値", () => {
+  const ms = (v?: string) => buildTempLaunch({ ...base, main: { ...base.main, env: { ...base.main.env, ...(v === undefined ? {} : { MCP_TIMEOUT: v }) } } }).env.MCP_TIMEOUT;
+  assert.deepEqual([ms(), ms("60000"), ms("3000"), ms("x")], [String(TEMP_MCP_TIMEOUT_MS), String(TEMP_MCP_TIMEOUT_MS), "3000", String(TEMP_MCP_TIMEOUT_MS)]);
+});
+
 test("危ない引数が重複・=形・TUI の形・env で入っても残らない", () => {
   const evil = ["--dangerously-skip-permissions", "--permission-mode=bypassPermissions", "--permission-mode", "acceptEdits", "--permission-mode", "auto", "--allow-dangerously-skip-permissions", "--allowedTools", "Bash", "Edit", "--allowed-tools=Bash", "--continue", "--resume=x", "-r", "y", "--session-id", "zzz", "--fork-session", "--remote-control", "cap-name", "--rc", "--name", "n", "--permission-prompt-tool", "none", "--disallowedTools", "Foo", "--", "起動の指示"];
   const r = buildTempLaunch({ ...base, main: { ...base.main, args: ["--model", "sonnet", ...evil], env: { CLAUDE_CODE_DANGEROUSLY_SKIP_PERMISSIONS: "1", IS_SANDBOX: "1", BANTOU_MESSENGER_NAME: "cap", PERMISSION_MODE: "auto", KEEP: "k" } } });
@@ -65,7 +70,7 @@ test("危ない引数が重複・=形・TUI の形・env で入っても残ら�
   assert.ok(r.args.includes("Foo"), "利用者の禁止は残る");
   assert.ok(!r.args.includes("Bash"));
   assert.equal(r.args.filter((x) => x === "--session-id").length, 1);
-  assert.deepEqual(Object.keys(r.env).sort(), ["BANTOU_SESSION_TOKEN", "BANTOU_TEMP_GATE_KEY", "BANTOU_TEMP_GATE_URL", "KEEP"]);
+  assert.deepEqual(Object.keys(r.env).sort(), ["BANTOU_SESSION_TOKEN", "BANTOU_TEMP_GATE_KEY", "BANTOU_TEMP_GATE_URL", "KEEP", "MCP_TIMEOUT"]);
   assert.equal(val(r.args, "--model"), "sonnet");
 });
 
