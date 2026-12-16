@@ -55,6 +55,8 @@ export interface LaunchInput {
   model?: string;
   systemInstructions?: string;
   addDirs?: string[];
+  /** 参照フォルダの plugin の置き場を作り直さず、今在る物を使う（一時チャット）。 */
+  refsAsIs?: boolean;
   /** 変換前の bantou の MCP 定義。 */
   mcp: Record<string, McpServerDef>;
   /** 許可の方式（部品が使う物だけ）。 */

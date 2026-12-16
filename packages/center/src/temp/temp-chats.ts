@@ -17,9 +17,12 @@ import { createTempRegistry, type TempClock, type TempOpenResult, type TempProce
 import { judgeTool, type GateOptions } from "./tool-gate.js";
 import { psStartTime } from "./temp-ps.js";
 import { buildTempLaunch, checkTempArgs } from "./temp-launch.js";
-import { checkSandbox, claudeConfigDirFor, makeTempTmpDir, pinSettingsEnv, realPath, removeTempTmpDir, SANDBOX_EXEC, SANDBOX_NOTE, sandboxEnv, sandboxProfile, sandboxSupported, wrapInSandbox } from "./temp-sandbox.js";
+import { checkSandbox, claudeConfigDirFor, makeTempTmpDir, pinSettingsEnv, realPath, removeTempTmpDir, SANDBOX_EXEC, SANDBOX_NOTE, sandboxEnv, sandboxProfile, sandboxSupported, wrapInSandbox, recentDenials } from "./temp-sandbox.js";
 import { judgeSlash, type SlashVerdict } from "./slash.js";
+import { createTempRefs, pluginDirsOf, withPluginCopies, type TempRefs } from "./temp-refs.js";
+import { redactTail } from "../agent-login.js";
 import { parseClaudeVersion, runVersionLimited } from "../named-agents.js";
+import { randomUUID } from "node:crypto";
 import { mainOf, tempKey, type SendToMainResult, type TempChatInfo } from "./types.js";
 
 export type TempMainSpec = { ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string };
@@ -48,6 +51,10 @@ export interface TempChatsDeps {
   claudePath?: string;
   /** 起動する claude の版（`<path> --version`）。分からなければ null（知らない版として扱う）。省略時は実際に走らせる。 */
   claudeVersion?: (path: string) => Promise<string | null>;
+  /** 参照フォルダの plugin の写し（temp-refs.ts）。省略時は state dir の下。 */
+  refs?: TempRefs;
+  /** claude の initialize の答えを待つ上限（省略時は会話と同じ 30 秒）。 */
+  initializeTimeoutMs?: number;
   prefixArgs?: string[];
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
   env?: NodeJS.ProcessEnv;
@@ -83,6 +90,8 @@ export interface TempChats {
   /** 鍵の会話へ送る発言が `/` で始まる時の可否（版が disableSkillShellExecution を知らなければ全部断る）。 */
   checkUserText(key: string, text: string): SlashVerdict;
   claudeSessionIds(): string[];
+  /** center の起動の時に 1 回: 壁が使えるかを確かめ、参照フォルダを写しておき、結果を log に 1 行残す。投げない。 */
+  selfCheck(pluginsRoot: string): Promise<void>;
 }
 
 const realClock: TempClock = {
@@ -151,6 +160,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
   const asks = new Map<string, string>(); // askId → key
   const versions = new Map<string, string | null>(); // key → 起動した claude の版
   const configDirs = new Map<string, string>(); // key → 起こした claude の設定 dir（片付けの場所）
+  const refs = d.refs ?? (d.stateDir ? createTempRefs({ stateDir: d.stateDir, log }) : undefined);
 
   const sendToMain = createSendToMain({
     deliver: (session, text, from) => d.mainSend(session, text, from),
@@ -189,7 +199,18 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     }
     versions.set(key, claudeVersion);
     const l = buildTempLaunch({ session, main: spec, subToken: token, claudeSessionId, gate: { url: gateUrl }, claudeVersion, wrapped: sandboxSupported(d.sandbox?.platform) });
-    const args = withKeyHeader(l.args, key);
+    let args = withKeyHeader(l.args, key);
+    // 参照フォルダの plugin は写しを渡す（遅い mount を claude に読ませない。initialize の答えがその分だけ遅れるため）
+    const plugins = pluginDirsOf(args);
+    if (refs && plugins.length > 0) {
+      const p = await refs.prepare(plugins);
+      args = withPluginCopies(args, p.map);
+      if (p.stale.length > 0) log(`一時チャット: 参照フォルダの応答が遅いので前の写しを使う: session=${session} ${p.stale.join(", ")}`);
+      if (p.dropped.length > 0) {
+        log(`一時チャット: 参照フォルダの応答が遅いので読まずに開く: session=${session} ${p.dropped.join(", ")}`);
+        args = withNote(args, `参照フォルダの skill・command・agent（${p.dropped.join(", ")}）は、置き場の応答が遅いので今回は読み込んでいない。`);
+      }
+    }
     const bad = checkTempArgs(args);
     if (bad.length > 0) {
       d.revoke(key);
@@ -219,6 +240,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     }
     const askBroker = createAskBroker({ session: key, hub: d.hub, log });
     let exitCb: (() => void) | undefined;
+    let stderrTail = "";
     let ended = false;
     const sup = createConversationSupervisor({
       session: key,
@@ -246,6 +268,8 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       prefixArgs: [...launch.prefixArgs, ...extraArgsOf(launch.args)],
       ...(d.driverFactory ? { driverFactory: d.driverFactory } : {}),
       maxRestarts: 0, // 会話の記録を書かないので --resume で戻せない
+      ...(d.initializeTimeoutMs ? { initializeTimeoutMs: d.initializeTimeoutMs } : {}),
+      onStderr: (t) => void (stderrTail = (stderrTail + t).slice(-4000)),
       onStateChange: (state) => {
         if ((state === "stopped" || state === "failed") && !ended) {
           ended = true;
@@ -255,11 +279,19 @@ export function createTempChats(d: TempChatsDeps): TempChats {
       log,
     });
     convs.set(key, { supervisor: sup, hub: d.hub, budget: d.budget, askBroker });
-    const r = await sup.start();
+    const t0 = Date.now();
+    const starting = sup.start();
+    const pid = sup.pid;
+    const r = await starting;
     if (!r.ok) {
       convs.delete(key);
       d.revoke(key);
-      throw new Error(`${r.reason}${r.message ? ` ${r.message}` : ""}`);
+      const tail = redactTail(stderrTail, 2).slice(0, 300);
+      log(`一時チャットの claude が準備を終えない: session=${session} 段=${r.reason} ${r.message ?? ""} pid=${pid ?? "-"} ${((Date.now() - t0) / 1000).toFixed(1)}s stderr=${tail || "（無し）"}`);
+      if (pid && launch.command === SANDBOX_EXEC) void recentDenials(pid).then((x) => log(`一時チャットの壁の拒否（原因とは限らない）: session=${session} pid=${pid} ${x.length} 種${x.length > 0 ? ` 最後: ${x.slice(-2).join(" | ")}` : ""}`));
+      const timedOut = r.reason === "initialize" && /^\d+ms$/.test(r.message ?? "");
+      const what = r.reason === "spawn" ? "claude を起動できません" : timedOut ? `claude が ${Math.round(parseInt(r.message!, 10) / 1000)} 秒以内に準備を終えませんでした。少し待って開き直してください` : "claude が準備の途中で終わりました";
+      throw new Error(`${what}${tail ? `（${tail}）` : ""}`);
     }
     const proc: TempProcess = {
       pid: sup.pid ?? 0,
@@ -325,6 +357,27 @@ export function createTempChats(d: TempChatsDeps): TempChats {
     registry,
     checkUserText: (key, text) => judgeSlash(text, versions.get(key)),
     claudeSessionIds: () => registry.claudeSessionIds(),
+    async selfCheck(pluginsRoot) {
+      const id = randomUUID();
+      const t0 = Date.now();
+      try {
+        let wall = "無し（この OS は判定だけ）";
+        if (sandboxSupported(d.sandbox?.platform)) {
+          if (!d.stateDir) throw new Error("center の state dir が分からない");
+          const tmpDir = makeTempTmpDir(d.stateDir, id);
+          const why = await checkSandbox(sandboxProfile({ tmpDir, claudeConfigDir: realPath(d.claudeConfigDir ?? claudeConfigDirFor({ ...process.env, ...d.env })), claudeSessionId: id }), tmpDir, d.sandbox?.sandboxExec ?? SANDBOX_EXEC);
+          if (why !== undefined) throw new Error(why);
+          wall = "OK";
+        }
+        const p = await refs?.warm(pluginsRoot);
+        const late = [...(p?.stale ?? []), ...(p?.dropped ?? [])];
+        log(`一時チャットの準備: 壁 ${wall}・参照フォルダの写し ${p?.map.size ?? 0} 件${late.length > 0 ? `（応答が遅い: ${late.join(", ")}）` : ""} ${Date.now() - t0}ms`);
+      } catch (e) {
+        log(`一時チャットの準備: 開けない見込み: ${(e as Error).message}`);
+      } finally {
+        if (d.stateDir) removeTempTmpDir(d.stateDir, id);
+      }
+    },
   };
 }
 

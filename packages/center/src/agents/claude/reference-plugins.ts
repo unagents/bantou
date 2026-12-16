@@ -53,6 +53,8 @@ export interface ReferencePluginDirs {
 export interface ReferencePlugins {
   /** 起動の前に、その session の置き場を作り直す。作れない時は投げずに log に理由を残し、plugin 無しを返す。 */
   sync(session: string, folders: string[]): ReferencePluginDirs;
+  /** 今の置き場をそのまま返す（作り直さず、参照フォルダにも触らない。遅い mount で center を止めない為、一時チャットが使う）。投げない。 */
+  current(session: string, folders: string[]): ReferencePluginDirs;
   /** その session の置き場を片付ける（session を外した時）。投げない。 */
   remove(session: string): void;
 }
@@ -206,6 +208,11 @@ export function createReferencePlugins(root: string, log: Logger): ReferencePlug
         log(`参照フォルダの plugin の置き場を作れない（skill・command・agent 無しで起動）: project=${session} ${(err as Error).message}`);
         return { dir: null, pluginDirs: [] };
       }
+    },
+    current: (session, folders) => {
+      const dir = dirOf(session);
+      const pluginDirs = referencePluginNames(folders).map((n) => join(dir, n)).filter((d) => lstat(join(d, ".claude-plugin", "plugin.json"))?.isFile());
+      return pluginDirs.length ? { dir, pluginDirs } : { dir: null, pluginDirs: [] };
     },
     remove: (session) => {
       try {

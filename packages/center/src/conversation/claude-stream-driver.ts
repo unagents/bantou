@@ -29,6 +29,8 @@ export interface ClaudeStreamDriverOptions {
   onExit?: (exit: ClaudeStreamExit) => void;
   /** 起動の失敗（spawn の error）。 */
   onError?: (err: Error) => void;
+  /** stderr の断片（起動の失敗の理由を呼び側が伏せて出す為。ここでは本文を log に出さない）。 */
+  onStderr?: (text: string) => void;
   log?: (msg: string) => void;
   /** stdin を閉じてから SIGTERM までの猶予（ms）。既定 5000。 */
   closeGraceMs?: number;
@@ -109,7 +111,10 @@ export function startClaudeStream(o: ClaudeStreamDriverOptions): ClaudeStreamDri
     for (const l of splitter.flush()) emit(l);
   });
   // stderr の本文は出さない（秘密が混じりうる）。長さだけ
-  child.stderr?.on("data", (chunk: Buffer) => log(`claude の stderr: ${chunk.length} bytes`));
+  child.stderr?.on("data", (chunk: Buffer) => {
+    log(`claude の stderr: ${chunk.length} bytes`);
+    o.onStderr?.(chunk.toString("utf8"));
+  });
   child.stdin?.on("error", () => {
     stdinOpen = false;
   });

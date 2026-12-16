@@ -261,7 +261,7 @@ export function createTempRegistry(deps: TempRegistryDeps): TempRegistry {
         return { ok: true, info: info(e) };
       } catch (err) {
         const msg = err instanceof Error ? err.message : "原因不明";
-        log(`一時チャットの起動に失敗: session=${session}`);
+        log(`一時チャットの起動に失敗: session=${session} ${msg.replace(/\s+/g, " ").slice(0, 400)}`);
         e.starting = false;
         void doClose(e, "start-failed");
         return { ok: false, reason: `一時チャットを起動できませんでした: ${msg}` };

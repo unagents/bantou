@@ -64,6 +64,8 @@ export interface ConversationSupervisorOptions {
   /** 起こし直した（origin を後の B15 が使う） */
   onRestart?: (info: { attempt: number; sessionId: string | null }) => void;
   initializeTimeoutMs?: number;
+  /** claude の stderr の断片（起動の失敗の理由。伏せるのは受け手）。 */
+  onStderr?: (text: string) => void;
   /** result の後に get_context_usage を聞くか（既定 true。B10） */
   contextPoll?: boolean;
   /** 起こし直しの上限（既定 1） */
@@ -233,6 +235,7 @@ export function createConversationSupervisor(o: ConversationSupervisorOptions): 
       onError: (e) => {
         spawnError = e;
       },
+      ...(o.onStderr ? { onStderr: o.onStderr } : {}),
       log,
     });
     driver = d;

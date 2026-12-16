@@ -167,6 +167,19 @@ export function pinSettingsEnv(args: string[], env: Record<string, string>): str
   }
 }
 
+/** `log show` の出力から、壁の拒否を「操作 path」にして重なりを除く（純関数）。 */
+export function parseDenials(out: string): string[] {
+  const seen = new Set<string>();
+  for (const m of out.matchAll(/Sandbox: [^\n]*?\(\d+\) deny\(\d+\) ([^\n]+)/g)) if (!m[1]!.includes("/dev/dtracehelper")) seen.add(m[1]!.trim().slice(0, 200));
+  return [...seen];
+}
+/** pid が直近の 1 分に受けた壁の拒否（起動の失敗の理由を探す手がかり。claude は普段も幾つか拒まれるので、原因とは限らない）。取れなければ空。 */
+export function recentDenials(pid: number, timeoutMs = 20_000): Promise<string[]> {
+  return new Promise((r) => {
+    execFile("/usr/bin/log", ["show", "--last", "1m", "--style", "compact", "--predicate", `sender == "Sandbox" AND eventMessage CONTAINS "(${pid}) deny"`], { timeout: timeoutMs, maxBuffer: 4 << 20 }, (_e, out) => r(parseDenials(String(out ?? ""))));
+  });
+}
+
 /**
  * 開く前の確かめ。同じ profile で、外（TMPDIR の親）に書けず、TMPDIR に書ける事を見る。
  * 使えない時は理由を返す（sandbox-exec が無い・profile が通らない・壁が効いていない）。使えるなら undefined。

@@ -760,6 +760,7 @@ export function createRemoteControlSupervisor(opts: {
           permissionMode: e.project.permissionMode,
           userInstructions: e.instructions,
           addDirs: e.addDirs,
+          ...(tempKey ? { refsAsIs: true } : {}),
           outputStyle: e.outputStyle,
           memory,
           configEnv,
