@@ -165,3 +165,12 @@ test("B12: 起動の直後（最初の turn の前）の sendMessage は locked�
   const users = hub.page("lock", { latest: true }, 200).events.filter((e) => e.kind === "user_message").map((e) => (e as any).text);
   assert.deepEqual(users, ["起動の指示", "続き"]);
 });
+
+test("D20: 一時チャットで断った「/」の発言の文は「text: 」で始まらない", async () => {
+  const reason = "「/model」は一時チャットでは使えない";
+  const conv = (name: string) => conversationOf(name === "sess#temp" ? "sess" : name);
+  const tctx = { services: { sessions: { conversationOf: conv, temp: { checkUserText: () => ({ ok: false, reason }) } } }, launcher: false, client: { kind: "desktop", id: "d1" } } as unknown as GraphqlContext;
+  const r = (await execute({ schema, document: parse(`mutation { sendMessage(session: "sess#temp", text: "/model") { result } }`), contextValue: tctx })) as ExecutionResult;
+  assert.equal(r.errors?.[0]?.extensions?.code, "BAD_USER_INPUT");
+  assert.equal(r.errors?.[0]?.message, reason);
+});
