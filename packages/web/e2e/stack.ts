@@ -62,6 +62,10 @@ export interface Stack {
   /** G4: true = main is busy, so a sent text goes into main's queue (the center's `queued: true`). */
   setSendToMainQueued(on: boolean): void;
   tempCalls: string[];
+  /** D15: the temp chat of `name` was closed from elsewhere (another screen / the center forgot it): `tempChat(session)` answers null, its conversation is empty, and (live = true) the open streams get a resync. */
+  tempGone(name: string, live?: boolean): void;
+  /** D15: `openTempChat` answers after this many ms (the real one takes 3-6 s). */
+  setTempOpenDelay(ms: number): void;
   /** W67: when set, `startAgentLogin` fails with this message (the center's refusal). */
   setAgentLoginRefuse(message: string | null): void;
   /** W67: the one fake login attempt (null = none); a spec moves its `state` with `patchAgentLogin`. */
@@ -124,6 +128,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let tempSupported = false;
   let tempOpenError: string | null = null;
   const tempCalls: string[] = [];
+  const tempOpen = new Set<string>();
+  let tempOpenDelay = 0;
   let agentLoginRefuse: string | null = null;
   let agentLoginPolls = 0;
   let agentLoginPollFail = false;
@@ -300,13 +306,17 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       conversationPush(String(v.session), { kind: "user_message", text: v.text, ...(ids.length ? { attachments: ids.map((id) => ({ id, name: "image", mimeType: "image/png" })) } : {}), from: { kind: "web", id: "web-1" }, queued: false });
       return json({ sendMessage: { result: "ok" } }), true;
     }
+    if (/tempChat\(/.test(q) && !/mutation/.test(q)) return json({ tempChat: tempOpen.has(String(v.session)) ? { key: `${v.session}#temp`, state: "active", claudeSessionId: null } : null }), true;
     if (/openTempChat\(/.test(q)) {
       tempCalls.push(`open:${v.session}`);
       if (tempOpenError) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: tempOpenError, extensions: { code: "OPERATION_FAILED" } }] })), true;
-      return json({ openTempChat: { key: `${v.session}#temp`, state: "active", claudeSessionId: null } }), true;
+      const answer = () => (tempOpen.add(String(v.session)), json({ openTempChat: { key: `${v.session}#temp`, state: "active", claudeSessionId: null } }));
+      if (tempOpenDelay > 0) return setTimeout(answer, tempOpenDelay), true;
+      return answer(), true;
     }
     if (/closeTempChat\(/.test(q)) {
       tempCalls.push(`close:${v.session}`);
+      tempOpen.delete(String(v.session));
       return json({ closeTempChat: true }), true;
     }
     if (/answerAsk\(/.test(q)) {
@@ -606,6 +616,13 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     centerUp: (e) => {
       epoch = e;
       centerIsDown = false;
+    },
+    setTempOpenDelay: (ms) => void (tempOpenDelay = ms),
+    tempGone: (name, live = true) => {
+      tempOpen.delete(name);
+      const key = `${name}#temp`;
+      conversations[key] = [];
+      if (live) for (const r of conversationSubs.get(key) ?? []) next(r, { conversation: { kind: "resync", seq: 0, at: Date.now(), sessionId: "sid-" + key, data: { epoch } } });
     },
     sendMessageRequests,
     sendMessageAttachments,

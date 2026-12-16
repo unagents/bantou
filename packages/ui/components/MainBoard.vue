@@ -343,9 +343,10 @@ defineExpose({ openCenter, openCenterUpdate });
 <template v-if="tempChat.isTemp.value">
                 <TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" />
                 <StatusBar :session="tempChat.key.value" :info="tempInfo" :auth="selectedGroup.auth" />
-                <ConversationView v-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
-                <div v-else class="min-h-0 flex-1" />
-                <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked || tempChat.phase.value !== 'active'" :info="tempInfo" />
+                <TempChatClosed v-if="tempChat.closed.value" @reopen="tempChat.reopen" />
+                <ConversationView v-else-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
+                <div v-else class="flex min-h-0 flex-1 items-center justify-center text-sm text-(--color-cork-muted)" data-testid="temp-opening">開いています…</div>
+                <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : null" :info="tempInfo" />
               </template>
               <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
                 <p v-if="tempChat.error.value" class="shrink-0 bg-amber-950 px-3 py-1 text-xs text-amber-100" role="alert" data-testid="temp-error">{{ tempChat.error.value }}</p>

@@ -29,6 +29,7 @@ watch(summary, () => nextTick(measure));
       <div class="font-mono font-medium" data-testid="ask-tool">{{ ask.toolName }}</div>
       <div ref="box" class="max-h-[168px] overflow-auto whitespace-pre-wrap break-all font-mono text-xs" data-testid="ask-input">{{ summary }}</div>
       <div v-if="overflowing" class="text-xs text-(--color-cork-muted)" data-testid="ask-input-more">全 {{ summary.length }} 文字。続きは scroll</div>
+      <div v-if="temp && typeof ask.reason === 'string' && ask.reason" class="line-clamp-2 text-xs text-amber-200 [overflow-wrap:anywhere]" data-testid="ask-reason">{{ ask.reason }}</div>
       <div v-if="ask.description" class="text-xs text-(--color-cork-muted) [overflow-wrap:anywhere]" data-testid="ask-description">{{ ask.description }}</div>
     </template>
     <div v-if="!done" class="mt-2 flex flex-wrap items-center gap-2">

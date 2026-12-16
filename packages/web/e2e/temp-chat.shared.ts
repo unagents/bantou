@@ -15,7 +15,7 @@ function putTemp(stack: Stack, on = true, err: string | null = null) {
 
 /** `go` opens the session page (phone: /s/<name>, PC: the board with the session). */
 export function tempChatTests(test: typeof import("./fixtures").test, go: (page: Page, name: string, query?: string) => Promise<void>) {
-  test.afterEach(({ stack }) => stack.setTempChat(false));
+  test.afterEach(({ stack }) => (stack.setTempChat(false), stack.setTempOpenDelay(0)));
 
   test("open, send, back: a different frame; main's draft stays", async ({ page, stack }) => {
     putTemp(stack);
@@ -175,5 +175,105 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect(page.getByTestId("ask-allow")).toBeVisible();
     await expect(page.getByTestId("ask-always")).toHaveCount(0);
     delete stack.conversationPendingAsks[TEMP];
+  });
+
+  test("D15-1: main working with background work shows nothing in the temp band; the temp's own run shows working + interrupt", async ({ page, stack }) => {
+    putTemp(stack);
+    stack.center.tools.set("session_list", [
+      { name: CONV, state: "connected", view: "conversation", activity: "working", background: { subagents: 2, tasks: 2 } },
+      { name: "alpha", state: "connected" },
+    ]);
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await expect(conv.getByTestId("status-work").filter({ visible: true })).toBeVisible();
+    await conv.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
+    const vis = (id: string) => conv.getByTestId(id).filter({ visible: true });
+    await expect(vis("status-work")).toHaveCount(0);
+    await expect(vis("status-interrupt")).toHaveCount(0);
+    await expect(vis("status-background")).toHaveCount(0);
+    stack.conversationPush(TEMP, { kind: "status", state: "running" });
+    await expect(vis("status-work")).toBeVisible();
+    await expect(vis("status-interrupt")).toBeVisible();
+    await expect(vis("status-background")).toHaveCount(0);
+  });
+
+  test("D15-2: closed from elsewhere: the notice + reopen; the draft stays; reopen opens a new one", async ({ page, stack }) => {
+    putTemp(stack);
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await conv.getByTestId("composer-temp").click();
+    await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
+    await conv.getByTestId("composer-input").filter({ visible: true }).fill("書きかけ");
+    stack.tempGone(CONV);
+    await expect(conv.getByTestId("temp-closed")).toContainText("一時チャットは閉じられました");
+    const rb = page.getByTestId("temp-reopen");
+    expect(Math.round((await rb.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+    await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("書きかけ");
+    await expect(page.getByTestId("composer-send").filter({ visible: true })).toBeDisabled();
+    stack.conversations[TEMP] = [];
+    await rb.click();
+    await expect(conv.getByTestId("temp-closed")).toHaveCount(0);
+    await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("書きかけ");
+    await expect.poll(() => stack.tempCalls.filter((c) => c.startsWith("open:")).length).toBe(2);
+  });
+
+  test("D15-2: the center started again and forgot the temp chat", async ({ page, stack }) => {
+    putTemp(stack);
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await conv.getByTestId("composer-temp").click();
+    await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
+    stack.centerDown();
+    stack.tempGone(CONV, false);
+    stack.centerUp("epoch-2");
+    await expect(conv.getByTestId("temp-closed")).toBeVisible({ timeout: 30_000 });
+  });
+
+  test("D15-2: a plain disconnect does not say closed", async ({ page, stack }) => {
+    putTemp(stack);
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await conv.getByTestId("composer-temp").click();
+    await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
+    stack.centerDown();
+    await page.waitForTimeout(1500);
+    await expect(conv.getByTestId("temp-closed")).toHaveCount(0);
+    stack.centerUp("e2e-epoch");
+    await page.waitForTimeout(1500);
+    await expect(conv.getByTestId("temp-closed")).toHaveCount(0);
+  });
+
+  test("D15-3: the permission card shows the reason (none: nothing)", async ({ page, stack }) => {
+    putTemp(stack);
+    const at = Date.now();
+    const a = { askId: "t-r", type: "permission", toolName: "Bash", input: { command: "npx x" }, reason: "判定表に無い command（npx）。変える可能性が在ります" };
+    const b = { askId: "t-n", type: "permission", toolName: "Bash", input: { command: "ls" }, reason: null };
+    stack.conversations[TEMP]!.push({ kind: "ask", seq: 2, at, data: a }, { kind: "ask", seq: 3, at, data: b });
+    stack.conversationPendingAsks[TEMP] = [{ ...a, at }, { ...b, at }];
+    await go(page, CONV);
+    await page.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("ask-reason")).toHaveCount(1);
+    await expect(page.getByTestId("ask-reason")).toContainText("判定表に無い command（npx）");
+    delete stack.conversationPendingAsks[TEMP];
+  });
+
+  test("D15-4: while opening, 開いています… shows and typing works; the send waits for the open", async ({ page, stack }) => {
+    putTemp(stack);
+    stack.setTempOpenDelay(5000);
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    await conv.getByTestId("composer-temp").click();
+    await expect(conv.getByTestId("temp-opening")).toContainText("開いています");
+    const input = conv.getByTestId("composer-input").filter({ visible: true });
+    await expect(input).toBeEnabled();
+    await input.fill("先に打った");
+    const send = page.getByTestId("composer-send").filter({ visible: true });
+    if (await send.count()) await send.click();
+    else await input.press("Enter");
+    expect(stack.sendMessageRequests).toEqual([]);
+    await expect(conv.getByTestId("composer-notice")).toContainText("開いたら送ります");
+    await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: TEMP, text: "先に打った" }]);
   });
 }

@@ -25,7 +25,7 @@ export type ToolCallBody = { kind: "tool_call"; toolUseId: string; name: string;
  * backgrounded は「background で起動した」知らせの結果（作業はまだ続く）。終わりは同じ toolUseId の task の phase "notification"。
  */
 export type ToolResultBody = { kind: "tool_result"; toolUseId: string; content: unknown; isError: boolean; outcome?: "denied" | "interrupted"; backgrounded?: true; parentToolUseId?: string; truncated?: boolean; originalBytes?: number };
-export type AskBody = { kind: "ask"; askId: string; type: "permission" | "question" | "plan"; toolName: string; input: unknown; description?: string; suggestions?: unknown };
+export type AskBody = { kind: "ask"; askId: string; type: "permission" | "question" | "plan"; toolName: string; input: unknown; description?: string; /** なぜ聞くか（center の判定。一時チャットの許可。無ければ null / 無し） */ reason?: string | null; suggestions?: unknown };
 export type AskResolvedBody = { kind: "ask_resolved"; askId: string; decision: "allow" | "deny" | "answered" | "cancelled"; by: ClientRef; /** 一時チャットの「main へ送る」だけ。足した項目（古い center には無い） */ queued?: boolean; resolution?: SendToMainResolution };
 export type SendToMainResolution = "sent" | "declined" | "cancelled" | "expired" | "closed" | "failed";
 /** toolUseId = task を起こした親の tool_use の id（task_id とは別の値。古い event には無い）。 */

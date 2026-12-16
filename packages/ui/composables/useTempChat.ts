@@ -3,11 +3,29 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { graphql } from "../api/graphql";
 import { Q_CENTER_FEATURES } from "../api/center-features";
-import { canOpenTemp, M_CLOSE_TEMP, M_OPEN_TEMP, openFailureText, tempKeyOf } from "./tempChat";
+import { useConversationStore } from "./useConversationStore";
+import { canOpenTemp, isTempKey, M_CLOSE_TEMP, M_OPEN_TEMP, openFailureText, Q_TEMP_CHAT, realNameOf, tempKeyOf } from "./tempChat";
 
 type Phase = "starting" | "active";
 const phases = reactive<Record<string, Phase>>({});
 const features = ref<string[] | null>(null);
+/** 外で閉じられた一時チャット（実名ごと）。center に問い合わせて null だった時だけ立つ（通信が切れただけでは立てない）。 */
+const closedNames = reactive<Record<string, boolean>>({});
+const checking = new Set<string>();
+/** 一時チャットが center に在るか見る。無い（null）と答えた時だけ「閉じられた」にする。失敗（通信切れ）は何もしない。 */
+export async function checkTempClosed(key: string): Promise<void> {
+  const n = realNameOf(key);
+  if (!isTempKey(key) || phases[n] !== "active" || closedNames[n] || checking.has(n)) return;
+  checking.add(n);
+  try {
+    const r = await graphql.request<{ tempChat?: { key: string } | null }>(Q_TEMP_CHAT, { session: n });
+    if (r.tempChat === null && phases[n] === "active") closedNames[n] = true;
+  } catch {
+    // 通信が切れただけかもしれない: 閉じたとは言わない
+  } finally {
+    checking.delete(n);
+  }
+}
 let asked: Promise<void> | null = null;
 function askFeatures() {
   asked ??= graphql
@@ -25,11 +43,21 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
   const key = computed(() => tempKeyOf(name()));
   const isTemp = computed(() => phase.value !== null);
   const error = ref<string | null>(null);
+  const closed = computed(() => !!closedNames[name()]);
+  const { store } = useConversationStore();
+  // 会話が空になった（resync・つなぎ直し）時に、center に在るか見る
+  const off = store.onChange((s) => {
+    if (s !== key.value || phase.value !== "active" || closed.value) return;
+    const st = store.get(s);
+    if (!st || st.events.length === 0) void checkTempClosed(s);
+  });
+  onBeforeUnmount(off);
   const canOpen = computed(() => canOpenTemp(features.value, agent()));
   let pushed = false;
 
   async function openFor(n: string) {
     error.value = null;
+    delete closedNames[n];
     phases[n] = "starting";
     try {
       await graphql.request(M_OPEN_TEMP, { session: n });
@@ -41,6 +69,7 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
     }
   }
   async function closeFor(n: string) {
+    delete closedNames[n];
     if (!phases[n]) return;
     delete phases[n];
     try {
@@ -48,6 +77,11 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
     } catch {
       // 閉じ損ねは center の 10 分の保険に任せる
     }
+  }
+  /** 「開き直す」: 新しい一時チャットを開く（書きかけの文は鍵が同じなので残る）。 */
+  function reopen() {
+    const n = name();
+    if (n) void openFor(n);
   }
   /** 吹き出しの釦: URL に ?temp=1 を pushState（端末の「戻る」で閉じる）。開くのは下の watch。 */
   function open() {
@@ -82,5 +116,5 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
     error.value = null;
   });
   onBeforeUnmount(() => void closeFor(name()));
-  return { key, isTemp, phase, error, canOpen, open, back };
+  return { key, isTemp, phase, error, canOpen, closed, reopen, open, back };
 }

@@ -8,7 +8,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import ImageBig from "./ImageBig.vue";
 import ComposerEnterToggle from "./ComposerEnterToggle.vue";
 import { COMPOSE_END_GUARD_MS, enterActionOf, useEnterMode, useLandscape } from "../../composables/composerEnterMode";
-import { realNameOf } from "../../composables/tempChat";
+import { isTempKey, realNameOf } from "../../composables/tempChat";
+import { checkTempClosed } from "../../composables/useTempChat";
 import type { Session } from "../../types/index";
 import { attachesFileObjects, pickBrowserFiles, sessionAttachBytes, sessionAttachFiles, sessionAttachPaths, sessionAttachPick, type AttachOutcome } from "../../api/attachment";
 import { addAttached, sendWithAttachments } from "../../composables/conversationAttachments";
@@ -29,6 +30,8 @@ const props = defineProps<{
   commands?: readonly SlashCommand[];
   /** 一時チャットを開く釦を出す（claude の session で center が temp-chat-v1 を持つ時。一時チャットの中では出さない） */
   canTemp?: boolean;
+  /** 一時チャットの中: starting = 開く間（打てる。送るのは開いてから）、closed = 閉じられた（文は残し、送れない） */
+  tempState?: "starting" | "closed" | null;
 }>();
 const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void; (e: "openTemp"): void }>();
 
@@ -120,15 +123,33 @@ defineExpose({ attachments, attachPaths, attachFiles, detach });
 
 /** 変換中は v-model がまだ文を持たない事が在るので、送れる物として数える（確定してから送る）。 */
 const composing = ref(false);
-const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked, sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
+const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked || props.tempState === "closed", sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
 
 const peekLocked = (s: string) => (s === props.session ? props.locked : false);
 const FAILED_NOTICE = "送れなかった画像があります";
 const WAITING_NOTICE = "画像を送っています";
+/** 一時チャットが開く前に押された送信: 開いたら送る（開けなかった・閉じられたら送らず、文は残す）。 */
+const sendWhenOpen = ref(false);
+watch(
+  () => props.tempState,
+  (st, before) => {
+    if (!sendWhenOpen.value || before !== "starting") return;
+    sendWhenOpen.value = false;
+    const d = composerDraftOf(props.session);
+    if (st === null) void send();
+    else d.notice = null;
+  },
+);
 async function send() {
   const s = props.session;
   const d = composerDraftOf(s);
+  if (props.tempState === "starting") {
+    if (d.text.trim() === "" && !d.attachments.length) return;
+    sendWhenOpen.value = !sendWhenOpen.value;
+    d.notice = sendWhenOpen.value ? "開いたら送ります" : null;
+    return;
+  }
   if (d.waiting) {
     // もう一度押すと待ちを戻す
     d.waiting = false;
@@ -167,6 +188,7 @@ async function send() {
   try {
     const { result } = await sendWithAttachments(store.sendMessage, s, sentText, sentList);
     d.notice = sendNoticeOf(result);
+    if (result !== "ok" && isTempKey(s)) void checkTempClosed(s);
     if (result === "ok") {
       // 送った分だけ消す（送信中に打ち足した文・足した添付は残す）
       composerAfterSent(d, sentRaw, sentList.map((a) => a.id));
@@ -174,6 +196,7 @@ async function send() {
     }
   } catch (e) {
     d.notice = e instanceof Error ? e.message : String(e);
+    if (isTempKey(s)) void checkTempClosed(s);
   } finally {
     d.sending = false;
   }
@@ -583,7 +606,8 @@ function onKeydown(e: KeyboardEvent) {
         <span v-if="c.description" class="ml-2 text-xs text-(--color-cork-muted)">{{ c.description }}</span>
       </li>
     </ul>
-    <p v-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
+    <p v-if="tempState === 'closed'" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-temp-closed">一時チャットが閉じられているので送れません。「開き直す」で開けます（書いた文は残ります）</p>
+    <p v-else-if="locked" class="mb-1 text-xs text-(--color-cork-muted)" data-testid="composer-locked">{{ LOCKED_TEXT }}</p>
     <p v-else-if="notice" role="status" class="mb-1 max-h-8 overflow-y-auto text-xs text-(--ui-error)" data-testid="composer-notice">{{ notice }}</p>
     <div
       class="grid items-end gap-x-1 rounded-2xl border border-slate-700 bg-slate-900 p-1 focus-within:border-slate-500"

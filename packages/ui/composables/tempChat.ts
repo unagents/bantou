@@ -5,6 +5,9 @@ export const TEMP_NOTE = "戻ると消えます。変える操作はしません
 export const M_OPEN_TEMP = `mutation OpenTempChat($session: String!) { openTempChat(session: $session) { key state claudeSessionId } }`;
 export const M_CLOSE_TEMP = `mutation CloseTempChat($session: String!) { closeTempChat(session: $session) }`;
 
+export const Q_TEMP_CHAT = `query TempChat($session: String!) { tempChat(session: $session) { key state } }`;
+export const TEMP_CLOSED_TEXT = "一時チャットは閉じられました";
+
 export const tempKeyOf = (name: string): string => `${name}${TEMP_SUFFIX}`;
 export const isTempKey = (key: string): boolean => key.endsWith(TEMP_SUFFIX);
 /** 一時チャットの鍵から実名へ（鍵でなければそのまま）。upload など実名を要る所で使う。 */
