@@ -195,6 +195,8 @@ const isWeb = computed(() => variant.value === "web");
 const { mode: enterMode, toggle: toggleEnter } = useEnterMode(() => isWeb.value);
 const { landscape, onResize: onLandscapeResize } = useLandscape();
 const showMode = computed(() => attachesFileObjects() && landscape.value);
+/** PC の browser（送信の釦が無い形）は、Enter が改行の間だけ送信の釦を出す。 */
+const showSend = computed(() => !isWeb.value && showMode.value && enterMode.value === "newline");
 let composeEndAt = 0;
 onMounted(() => window.addEventListener("resize", onLandscapeResize));
 onBeforeUnmount(() => window.removeEventListener("resize", onLandscapeResize));
@@ -210,7 +212,8 @@ const gate = createCommitGate({
     const s = props.session;
     const goes = !block.value && !composerDraftOf(s).waiting;
     void send();
-    if (goes) {
+    // PC の送信の釦（改行モード）は focus を保つ。touch の形だけ blur して画面の keyboard を閉じる。
+    if (goes && isWeb.value) {
       composerDraftOf(s).focused = false;
       el.blur();
     }
@@ -328,9 +331,9 @@ const expanded = computed(() => isWeb.value && (focused.value || text.value !== 
 const tight = ref(false);
 const fieldStyle = computed(() => {
   const m = showMode.value;
-  const cols = isWeb.value ? (m ? "2.75rem auto minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr) 2.75rem") : m ? "2.75rem auto minmax(0,1fr)" : "2.75rem minmax(0,1fr)";
+  const cols = isWeb.value ? (m ? "2.75rem auto minmax(0,1fr) 2.75rem" : "2.75rem minmax(0,1fr) 2.75rem") : m ? (showSend.value ? "2.75rem auto minmax(0,1fr) 2.75rem" : "2.75rem auto minmax(0,1fr)") : "2.75rem minmax(0,1fr)";
   const areas = !isWeb.value
-    ? m ? '"top top top" "clip mode input"' : '"top top" "clip input"'
+    ? m ? (showSend.value ? '"top top top top" "clip mode input send"' : '"top top top" "clip mode input"') : '"top top" "clip input"'
     : expanded.value && !tight.value
       ? m ? '"top top top top" "input input input input" "clip mode . send"' : '"top top top" "input input input" "clip . send"'
       : m ? '"top top top top" "clip mode input send"' : '"top top top" "clip input send"';
@@ -636,7 +639,7 @@ function onKeydown(e: KeyboardEvent) {
       </button>
       <ComposerEnterToggle v-if="showMode" :mode="enterMode" class="[grid-area:mode]" :class="btnSelf" @toggle="toggleEnter" />
       <button
-        v-if="isWeb"
+        v-if="isWeb || showSend"
         type="button"
         class="grid size-11 place-items-center rounded-full shadow-md [grid-area:send]"
         :class="[btnSelf, block ? 'bg-slate-800 text-slate-600' : 'bg-sky-600 text-white hover:bg-sky-500']"
