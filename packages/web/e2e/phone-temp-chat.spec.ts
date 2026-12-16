@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { CONV } from "./conversation-session.shared";
+import { CONV, putConversationSession } from "./conversation-session.shared";
 import { tempChatTests } from "./temp-chat.shared";
 
 for (const [w, h] of [[390, 844], [320, 640], [820, 1180]] as const) {
@@ -10,6 +10,7 @@ for (const [w, h] of [[390, 844], [320, 640], [820, 1180]] as const) {
       await expect(page.getByTestId("conversation-session")).toBeVisible();
     });
     test("the buttons fit in one row", async ({ page, stack }) => {
+      putConversationSession(stack);
       stack.setTempChat(true);
       await page.goto(`/s/${CONV}`);
       const f = page.getByTestId("composer-field");

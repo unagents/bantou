@@ -49,6 +49,9 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "answerAsk",
   // L4: the permission mode of a session (the user's decision: the web does the same as the desktop)
   "setPermissionMode",
+  // the temporary chat (design temp-chat.md): open / close the sub cap of a session (its conversation key is `<name>#temp`)
+  "openTempChat",
+  "closeTempChat",
 ];
 const allowed = new Set(WEB_ALLOWED_MUTATIONS);
 
