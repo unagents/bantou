@@ -13,6 +13,7 @@ import StatusBar from "../../../ui/components/conversation/StatusBar.vue";
 import Composer from "../../../ui/components/conversation/Composer.vue";
 import TempChatBand from "../../../ui/components/conversation/TempChatBand.vue";
 import TempChatClosed from "../../../ui/components/conversation/TempChatClosed.vue";
+import TempChatOpening from "../../../ui/components/conversation/TempChatOpening.vue";
 import { useTempChat } from "../../../ui/composables/useTempChat";
 import { useConversationDrop } from "../../../ui/composables/useConversationDrop";
 
@@ -320,8 +321,8 @@ function renamed(from: string, to: string) {
           <StatusBar :session="tempChat.key.value" :info="tempInfo" phone />
           <TempChatClosed v-if="tempChat.closed.value" @reopen="tempChat.reopen" />
           <ConversationView v-else-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
-          <div v-else class="flex min-h-0 flex-1 items-center justify-center text-sm text-(--color-cork-muted)" data-testid="temp-opening">開いています…</div>
-          <Composer :session="tempChat.key.value" :locked="inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : null" :info="tempInfo" />
+          <TempChatOpening v-else :failed="tempChat.phase.value === 'failed'" :seconds="tempChat.seconds.value" :reason="tempChat.failure.value?.reason" :retryable="tempChat.failure.value?.retryable" @reopen="tempChat.reopen" @back="tempChat.back" @cancel="tempChat.back" />
+          <Composer :session="tempChat.key.value" :locked="inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
         </template>
         <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
           <p v-if="tempChat.error.value" class="shrink-0 bg-amber-950 px-3 py-1 text-xs text-amber-100" role="alert" data-testid="temp-error">{{ tempChat.error.value }}</p>

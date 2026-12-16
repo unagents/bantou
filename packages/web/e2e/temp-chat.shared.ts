@@ -150,13 +150,14 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect.poll(() => stack.tempCalls.at(-1)).toBe(`close:${CONV}`);
   });
 
-  test("a failure shows the reason and stays on main", async ({ page, stack }) => {
+  test("a failure shows the reason in the temp frame (no silent return to main)", async ({ page, stack }) => {
     putTemp(stack, true, "一時チャットは 4 つまで");
     await go(page, CONV);
     await page.getByTestId("composer-temp").click();
-    await expect(page.getByTestId("temp-error")).toContainText("4 つまで");
-    await expect(page.getByTestId("temp-band")).toHaveCount(0);
-    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await expect(page.getByTestId("temp-open-failed-reason")).toContainText("4 つまで");
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await expect(page.getByTestId("temp-open-retry")).toBeVisible();
+    await expect(page.getByTestId("composer-input").filter({ visible: true })).toBeVisible();
   });
 
   test("an older center shows no button", async ({ page, stack }) => {

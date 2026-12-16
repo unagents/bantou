@@ -31,7 +31,7 @@ const props = defineProps<{
   /** 一時チャットを開く釦を出す（claude の session で center が temp-chat-v1 を持つ時。一時チャットの中では出さない） */
   canTemp?: boolean;
   /** 一時チャットの中: starting = 開く間（打てる。送るのは開いてから）、closed = 閉じられた（文は残し、送れない） */
-  tempState?: "starting" | "closed" | null;
+  tempState?: "starting" | "closed" | "failed" | null;
 }>();
 const emit = defineEmits<{ (e: "sent"): void; (e: "attach"): void; (e: "openTemp"): void }>();
 
@@ -123,7 +123,7 @@ defineExpose({ attachments, attachPaths, attachFiles, detach });
 
 /** 変換中は v-model がまだ文を持たない事が在るので、送れる物として数える（確定してから送る）。 */
 const composing = ref(false);
-const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked || props.tempState === "closed", sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
+const block = computed(() => sendBlockOf({ text: text.value, locked: !!props.locked || props.tempState === "closed" || props.tempState === "failed", sending: sending.value, attachments: attachments.value.length + (composing.value ? 1 : 0) }));
 const candidates = computed(() => commandCandidatesOf(text.value, props.commands ?? NO_COMMANDS));
 
 const peekLocked = (s: string) => (s === props.session ? props.locked : false);
@@ -138,7 +138,7 @@ watch(
     sendWhenOpen.value = false;
     const d = composerDraftOf(props.session);
     if (st === null) void send();
-    else d.notice = null;
+    else d.notice = null; // 開けなかった・閉じられた: 送らず、文は欄に残す
   },
 );
 async function send() {

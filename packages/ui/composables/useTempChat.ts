@@ -4,10 +4,21 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { graphql } from "../api/graphql";
 import { Q_CENTER_FEATURES } from "../api/center-features";
 import { useConversationStore } from "./useConversationStore";
-import { canOpenTemp, isTempKey, M_CLOSE_TEMP, M_OPEN_TEMP, openFailureText, Q_TEMP_CHAT, realNameOf, tempKeyOf } from "./tempChat";
+import { canOpenTemp, isTempKey, M_CLOSE_TEMP, M_OPEN_TEMP, openFailureReason, openRetryable, Q_TEMP_CHAT, realNameOf, tempKeyOf } from "./tempChat";
 
-type Phase = "starting" | "active";
+type Phase = "starting" | "active" | "failed";
 const phases = reactive<Record<string, Phase>>({});
+/** 開けなかった理由（実名ごと）。phase が failed の間だけ在る。 */
+const failures = reactive<Record<string, { reason: string; retryable: boolean }>>({});
+/** 開く間の経った秒（実名ごと）。 */
+const elapsed = reactive<Record<string, number>>({});
+const attempts: Record<string, number> = {};
+const timers: Record<string, ReturnType<typeof setInterval>> = {};
+function stopTimer(n: string) {
+  if (timers[n]) clearInterval(timers[n]);
+  delete timers[n];
+  delete elapsed[n];
+}
 const features = ref<string[] | null>(null);
 /** 外で閉じられた一時チャット（実名ごと）。center に問い合わせて null だった時だけ立つ（通信が切れただけでは立てない）。 */
 const closedNames = reactive<Record<string, boolean>>({});
@@ -43,6 +54,8 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
   const key = computed(() => tempKeyOf(name()));
   const isTemp = computed(() => phase.value !== null);
   const error = ref<string | null>(null);
+  const failure = computed(() => failures[name()] ?? null);
+  const seconds = computed(() => elapsed[name()] ?? 0);
   const closed = computed(() => !!closedNames[name()]);
   const { store } = useConversationStore();
   // 会話が空になった（resync・つなぎ直し）時に、center に在るか見る
@@ -58,20 +71,36 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
   async function openFor(n: string) {
     error.value = null;
     delete closedNames[n];
+    delete failures[n];
     phases[n] = "starting";
+    const my = (attempts[n] = (attempts[n] ?? 0) + 1);
+    stopTimer(n);
+    const t0 = Date.now();
+    elapsed[n] = 0;
+    timers[n] = setInterval(() => void (elapsed[n] = Math.floor((Date.now() - t0) / 1000)), 500);
     try {
       await graphql.request(M_OPEN_TEMP, { session: n });
+      if (attempts[n] !== my) return;
       if (phases[n] === "starting") phases[n] = "active";
     } catch (e) {
-      delete phases[n];
-      error.value = openFailureText(e);
-      if (route.query.temp && name() === n) void router.replace({ query: { ...route.query, temp: undefined } });
+      if (attempts[n] !== my || phases[n] !== "starting") return; // やめた・戻った後の遅い失敗は出さない
+      // 黙って main に戻らない: 一時チャットの画面のまま、理由と釦を出す
+      const reason = openFailureReason(e);
+      failures[n] = { reason, retryable: openRetryable(reason) };
+      phases[n] = "failed";
+    } finally {
+      if (attempts[n] === my) stopTimer(n);
     }
   }
   async function closeFor(n: string) {
     delete closedNames[n];
     if (!phases[n]) return;
+    const wasFailed = phases[n] === "failed";
+    attempts[n] = (attempts[n] ?? 0) + 1;
+    stopTimer(n);
+    delete failures[n];
     delete phases[n];
+    if (wasFailed) return;
     try {
       await graphql.request(M_CLOSE_TEMP, { session: n });
     } catch {
@@ -116,5 +145,5 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
     error.value = null;
   });
   onBeforeUnmount(() => void closeFor(name()));
-  return { key, isTemp, phase, error, canOpen, closed, reopen, open, back };
+  return { key, isTemp, phase, error, failure, seconds, canOpen, closed, reopen, open, back };
 }

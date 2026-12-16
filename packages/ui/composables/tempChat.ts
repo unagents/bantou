@@ -23,3 +23,14 @@ export function openFailureText(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e ?? "");
   return m ? `一時チャットを開けませんでした: ${m}` : "一時チャットを開けませんでした";
 }
+
+/** 開けなかった理由（center の文だけ）。無ければ空。 */
+export function openFailureReason(e: unknown): string {
+  return e instanceof Error ? e.message : String(e ?? "");
+}
+/** 「もう一度開く」に意味が在るか。上限・codex・止まっている session は、待っても同じなので「戻る」だけ。 */
+export function openRetryable(reason: string): boolean {
+  return !/上限|codex|止まっ|止まる|停止|stopped|limit/i.test(reason);
+}
+export const OPEN_SLOW_SEC = 5;
+export const OPEN_VERY_SLOW_SEC = 20;
