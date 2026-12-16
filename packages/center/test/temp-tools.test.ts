@@ -262,3 +262,28 @@ test("coordinator: 役割 sub は session_brief だけ", async () => {
   assert.deepEqual(await mk("sub"), ["session_brief"]);
   assert.deepEqual(await mk(), ["coordinator_session_create", "coordinator_session_sleep", "session_brief"]);
 });
+
+test("main_conversation: 状態は turn_end を見る（待機・返事待ち・裏の作業）", async () => {
+  const run = async (evs: ConversationEvent[]) => {
+    const sub = await connect({ sub: { key: "pm1#temp", conversations: source(evs) } });
+    return JSON.parse(text(await sub.callTool({ name: "main_conversation", arguments: {} })));
+  };
+  const ask = (n: number) => ({ ...head(n), kind: "ask", askId: "a1", type: "permission", toolName: "Bash", input: {} }) as ConversationEvent;
+  const idle = await run([user(1, "x"), { ...head(2), kind: "status", state: "running" }, cap(3, "y"), { ...head(4), kind: "turn_end", result: "success" }]);
+  assert.equal(idle.state, "待機");
+  assert.equal(idle.background, 0);
+  const running = await run([{ ...head(1), kind: "turn_end", result: "success" }, { ...head(2), kind: "status", state: "running" }]);
+  assert.equal(running.state, "作業中");
+  const asking = await run([{ ...head(1), kind: "status", state: "running" }, ask(2)]);
+  assert.equal(asking.state, "返事待ち");
+  const answered = await run([{ ...head(1), kind: "status", state: "running" }, ask(2), { ...head(3), kind: "ask_resolved", askId: "a1", decision: "allow", by: { kind: "user" } } as unknown as ConversationEvent]);
+  assert.equal(answered.state, "作業中");
+  const bg = await run([
+    { ...head(1), kind: "task", taskId: "t1", phase: "started" } as ConversationEvent,
+    { ...head(2), kind: "task", taskId: "t2", phase: "started" } as ConversationEvent,
+    { ...head(3), kind: "task", taskId: "t1", phase: "notification" } as ConversationEvent,
+    { ...head(4), kind: "turn_end", result: "success" },
+  ]);
+  assert.equal(bg.state, "待機");
+  assert.equal(bg.background, 1);
+});

@@ -23,7 +23,12 @@ export interface GateOptions {
   cwd?: string;
 }
 
-const ALLOW_TOOLS = new Set(["WebSearch", "Task", "Agent"]);
+// ToolSearch は MCP の道具の定義を読むだけ（呼ぶ時は別に関門を通る）。Skill も中で呼ぶ道具が関門を通る。
+// TodoWrite・Task* は自分の作業の表（画面だけ）。MCP の resource は読むだけ。
+const ALLOW_TOOLS = new Set([
+  "WebSearch", "Task", "Agent", "ToolSearch", "Skill", "TodoWrite",
+  "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "ListMcpResourcesTool", "ReadMcpResourceTool",
+]);
 const DENY_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
 const PATH_TOOLS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
 const BANTOU_MCP = "bantou";

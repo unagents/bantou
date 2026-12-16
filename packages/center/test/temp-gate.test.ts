@@ -23,7 +23,8 @@ test("judgeTool: 道具の表", () => {
   assert.equal(d("Bash", { command: 5 }), "deny");
   assert.equal(d("Bash", {}), "deny");
   for (const n of ["Edit", "Write", "NotebookEdit", "MultiEdit"]) assert.equal(d(n), "deny");
-  for (const n of ["WebSearch", "Task", "Agent"]) assert.equal(d(n), "allow");
+  for (const n of ["WebSearch", "Task", "Agent", "ToolSearch", "Skill", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "ListMcpResourcesTool", "ReadMcpResourceTool"]) assert.equal(d(n), "allow");
+  assert.equal(d("TaskStop"), "ask");
   for (const n of ["Read", "Grep", "Glob", "LS"]) assert.equal(d(n, { pattern: "x", file_path: "a.ts", path: "." }), "allow");
   assert.equal(d("WebFetch", { url: "https://example.com/" }), "allow");
   assert.equal(d("mcp__bantou__session_brief"), "deny");
@@ -35,7 +36,7 @@ test("judgeTool: 道具の表", () => {
   assert.equal(d("mcp__wiki__search"), "ask");
   assert.equal(judgeTool("mcp__wiki__search", {}, { mcpReadOnly: (s, t) => s === "wiki" && t === "search" }).decision, "allow");
   assert.equal(judgeTool("mcp__wiki__put", {}, { mcpReadOnly: () => false }).decision, "ask");
-  assert.equal(d("TodoWrite"), "ask");
+  assert.equal(d("CronCreate"), "ask");
   assert.equal(d("???"), "ask");
   assert.equal(judgeTool(undefined, {}).decision, "deny");
   assert.equal(judgeTool("", {}).decision, "deny");
@@ -131,7 +132,7 @@ test("hook script: allow / deny(exit 2) / ask と、fail closed（500・壊れ�
     r = await runHook(env(real.url), hookIn("Bash", { command: "touch x" }));
     assert.equal(r.code, 2);
     assert.ok(r.err.length > 0);
-    r = await runHook(env(real.url), hookIn("TodoWrite", {}));
+    r = await runHook(env(real.url), hookIn("CronCreate", {}));
     assert.equal(r.code, 0);
     assert.equal(JSON.parse(r.out).hookSpecificOutput.permissionDecision, "ask");
     r = await runHook(env(real.url, "wrong-token-123"), hookIn("Bash", { command: "ls" }));
