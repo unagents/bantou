@@ -74,17 +74,23 @@ function setActions(v: boolean) {
 const slideViewport = ref<HTMLElement | null>(null);
 const dragging = ref(false);
 const dragDx = ref(0);
+// At rest the track sits by a share of its own width (rotation / keyboard / width changes keep the right face);
+// only while a finger moves it is in px (measured when the finger went down).
+let dragW = 0;
 const trackStyle = computed(() => {
-  const w = slideViewport.value?.clientWidth ?? 0;
-  const base = actionsOpen.value ? -w : 0;
-  const px = Math.min(0, Math.max(-w, base + (dragging.value ? dragDx.value : 0)));
+  if (!dragging.value) return { transform: actionsOpen.value ? "translateX(-50%)" : "translateX(0)" };
+  const base = actionsOpen.value ? -dragW : 0;
+  const px = Math.min(0, Math.max(-dragW, base + dragDx.value));
   return { transform: `translateX(${px}px)` };
 });
 let touch: { x: number; y: number; t: number; mode: "" | "h" | "v" } | null = null;
-let swallowClickUntil = 0;
+let swallowClick = false;
+let swallowTimer: ReturnType<typeof setTimeout> | null = null;
 function onSlideStart(e: TouchEvent) {
   const t = e.touches[0];
   if (!t || e.touches.length !== 1) return;
+  swallowClick = false;
+  dragW = slideViewport.value?.clientWidth ?? 0;
   touch = { x: t.clientX, y: t.clientY, t: Date.now(), mode: "" };
 }
 function onSlideMove(e: TouchEvent) {
@@ -119,7 +125,9 @@ function onSlideEnd(e: TouchEvent) {
   }
   dragging.value = false;
   dragDx.value = 0;
-  swallowClickUntil = Date.now() + 400;
+  swallowClick = true;
+  if (swallowTimer) clearTimeout(swallowTimer);
+  swallowTimer = setTimeout(() => (swallowClick = false), 400);
   if (e.cancelable) e.preventDefault();
 }
 function onSlideCancel() {
@@ -128,11 +136,13 @@ function onSlideCancel() {
   dragDx.value = 0;
 }
 function onSlideClick(e: MouseEvent) {
-  if (Date.now() < swallowClickUntil) {
+  if (swallowClick) {
+    swallowClick = false;
     e.stopPropagation();
     e.preventDefault();
   }
 }
+const stacked = computed(() => loginNeeded.value);
 const changesCount = computed(() => (changes.value.status === "ready" ? changes.value.changes.length : 0));
 
 // Sleeping a session whose background work cannot be counted needs the user's go-ahead (as on the PC width).
@@ -161,29 +171,43 @@ function renamed(from: string, to: string) {
         <UIcon name="i-lucide-arrow-left" class="size-5" aria-hidden="true" />
       </NuxtLink>
       <div
-        ref="slideViewport"
-        class="relative min-w-0 flex-1 overflow-hidden"
+        class="flex min-w-0 flex-1 items-stretch"
         style="touch-action: pan-y"
-        data-testid="phone-header-slide"
-        :data-face="actionsOpen ? 'actions' : 'name'"
         @touchstart.passive="onSlideStart"
         @touchmove="onSlideMove"
         @touchend="onSlideEnd"
         @touchcancel="onSlideCancel"
+        @pointerdown.capture="swallowClick = false"
         @click.capture="onSlideClick"
+      >
+      <div
+        ref="slideViewport"
+        class="relative min-w-0 flex-1 overflow-hidden"
+        data-testid="phone-header-slide"
+        :data-face="actionsOpen ? 'actions' : 'name'"
       >
         <div class="flex h-full w-[200%]" :class="dragging ? '' : 'phone-slide-anim'" :style="trackStyle" data-testid="phone-header-track">
           <div class="flex h-full w-1/2 min-w-0 items-center" :inert="actionsOpen" data-testid="phone-header-name-face">
-            <SessionActivityMark v-if="group?.activity" class="ml-2 shrink-0" :activity="group.activity" :waiting-reply="group.remoteWaiting" :issues="group.remoteIssues" data-testid="phone-session-activity" />
+            <SessionActivityMark v-if="group?.activity" class="ml-2 mr-2 shrink-0" :activity="group.activity" :waiting-reply="group.remoteWaiting" :issues="group.remoteIssues" data-testid="phone-session-activity" />
             <SessionBar
-              class="min-w-0 flex-1 border-b-0"
+              class="min-w-0 flex-1"
               :name="name"
               :context-usage="row?.contextUsage ?? null"
               :unreachable="group ? group.unreachable : !centerList.reachable"
               :reason="group ? group.reason : centerList.reason"
               :instructions="row?.instructions ?? false"
-              :model-mark="row ?? null"
+              :model-mark="loginNeeded ? null : (row ?? null)"
               phone
+            />
+            <UButton
+              v-if="loginNeeded"
+              variant="ghost"
+              :color="auth === 'keychain_locked' ? 'error' : 'warning'"
+              icon="i-lucide-key-round"
+              aria-label="再ログイン"
+              class="size-11 shrink-0 justify-center rounded-none p-0"
+              data-testid="phone-relogin-face"
+              @click="loginOpen = true"
             />
           </div>
           <div class="flex h-full w-1/2 min-w-0 items-stretch" :inert="!actionsOpen" data-testid="phone-session-tools">
@@ -192,7 +216,7 @@ function renamed(from: string, to: string) {
               color="neutral"
               icon="i-lucide-settings"
               label="設定"
-              class="min-h-11 min-w-11 flex-1 justify-center gap-1 rounded-none px-1 text-xs"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
               :disabled="fromConfig(name)"
               data-testid="session-settings-open"
               :data-name="name"
@@ -205,21 +229,21 @@ function renamed(from: string, to: string) {
               icon="i-lucide-moon"
               label="スリープ"
               :aria-label="`${name} をスリープさせる`"
-              class="min-h-11 min-w-11 flex-1 justify-center gap-1 rounded-none px-1 text-xs"
+              class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''"
               :disabled="sleepState.disabled"
               :title="sleepState.title"
               data-testid="session-sleep"
               :data-name="name"
               @click="clickSleepHere"
             />
-            <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-11 flex-1 justify-center gap-1 rounded-none px-1 text-xs" />
+            <SessionRemoteButton :name="name" size="sm" class="min-h-11 min-w-0 flex-1 justify-center gap-1 rounded-none px-1 text-xs" :class="stacked ? 'flex-col !gap-0.5 !text-[10px] leading-tight' : ''" />
             <UButton
               v-if="loginNeeded"
-              variant="soft"
+              variant="ghost"
               :color="auth === 'keychain_locked' ? 'error' : 'warning'"
               icon="i-lucide-key-round"
               label="再ログイン"
-              class="min-h-11 min-w-11 shrink-0 rounded-none px-1 text-xs"
+              class="min-h-11 min-w-0 flex-1 flex-col justify-center !gap-0.5 rounded-none px-1 !text-[10px] leading-tight"
               data-testid="phone-relogin-open"
               @click="loginOpen = true"
             />
@@ -236,6 +260,7 @@ function renamed(from: string, to: string) {
       >
         <UIcon :name="actionsOpen ? 'i-lucide-chevron-right' : 'i-lucide-chevron-left'" class="size-5" aria-hidden="true" />
       </button>
+      </div>
     </div>
     <p v-if="centerOld" class="border-cork-border text-cork-muted shrink-0 border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
     <nav class="border-cork-border flex shrink-0 border-b text-sm" role="tablist" data-testid="phone-session-tabs">

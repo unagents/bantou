@@ -7,14 +7,19 @@ const slide = (page: Page) => page.getByTestId("phone-header-slide");
 const face = (page: Page) => slide(page).getAttribute("data-face");
 const rect = async (page: Page, id: string) => { const b = (await page.getByTestId(id).boundingBox())!; return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)]; };
 
-/** A one-finger drag along the slide by dispatching touch events (works in Chromium and WebKit); `up: false` leaves the finger down. */
-async function flick(page: Page, dx: number, dy = 0, opts: { ms?: number } = {}) {
-  await slide(page).evaluate(async (el, { dx, dy, ms }) => {
+/** A one-finger drag by dispatching touch events without `new Touch` (works in Chromium and WebKit). `from` picks the element the finger starts on. */
+async function flick(page: Page, dx: number, dy = 0, opts: { ms?: number; from?: string } = {}) {
+  await page.getByTestId(opts.from ?? "phone-header-slide").evaluate(async (el, { dx, dy, ms }) => {
     const r = el.getBoundingClientRect();
     const x0 = r.left + r.width / 2, y0 = r.top + r.height / 2;
     const mk = (type: string, x: number, y: number) => {
-      const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
-      el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [t], targetTouches: type === "touchend" ? [] : [t], changedTouches: [t] }));
+      const t = { identifier: 1, target: el, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y };
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      const end = type === "touchend";
+      Object.defineProperty(ev, "touches", { value: end ? [] : [t] });
+      Object.defineProperty(ev, "targetTouches", { value: end ? [] : [t] });
+      Object.defineProperty(ev, "changedTouches", { value: [t] });
+      el.dispatchEvent(ev);
     };
     mk("touchstart", x0, y0);
     const steps = 6;
@@ -154,4 +159,55 @@ test.describe("PC and iPad landscape keep their look", () => {
       await expect(page.getByTestId("session-bar").getByTestId("session-remote-open")).toBeVisible();
     });
   }
+});
+
+test.describe("phone header: rotation, names, relogin, flick taps", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  const inView = async (page: Page, id: string, w: number) => {
+    const b = (await page.getByTestId(id).boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(-0.5);
+    expect(b.x + b.width).toBeLessThanOrEqual(w + 0.5);
+  };
+
+  test("rotation keeps the face", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/s/alpha");
+    for (const open of [false, true]) {
+      if (open) await openPhoneActions(page);
+      for (const [w, h] of [[844, 390], [390, 844]] as const) {
+        await page.setViewportSize({ width: w, height: h });
+        await page.waitForTimeout(300);
+        expect(await face(page)).toBe(open ? "actions" : "name");
+        await inView(page, "phone-header-toggle", w);
+        const id = open ? "session-settings-open" : "session-bar-name";
+        const b = (await page.getByTestId(id).boundingBox())!;
+        const vp = (await slide(page).boundingBox())!;
+        expect(b.x).toBeGreaterThanOrEqual(vp.x - 0.5);
+        expect(b.x + b.width).toBeLessThanOrEqual(vp.x + vp.width + 0.5);
+      }
+    }
+  });
+
+  test("names are not cut", async ({ page, stack }) => {
+    for (const n of ["bantou", "bantou-cap", "openspec-mcp", "agent-messenger", "auctioneer"]) {
+      stack.setSessions([n]);
+      for (const w of [320, 360, 375, 390, 402]) {
+        await page.setViewportSize({ width: w, height: 740 });
+        await page.goto(`/s/${n}`);
+        const ok = await page.getByTestId("session-bar-name").evaluate((e) => e.scrollWidth <= e.clientWidth);
+        expect(ok, `${n} @${w}`).toBe(true);
+      }
+    }
+  });
+
+  test("a tap right after a flick works; a flick from the toggle switches", async ({ page, stack }) => {
+    stack.setSessions(["alpha"]);
+    await page.goto("/s/alpha");
+    await flick(page, -Math.round(390 * 0.5));
+    expect(await face(page)).toBe("actions");
+    await page.getByTestId("phone-header-toggle").tap();
+    expect(await face(page)).toBe("name");
+    await flick(page, -Math.round(390 * 0.5), 0, { from: "phone-header-toggle" });
+    expect(await face(page)).toBe("actions");
+  });
 });

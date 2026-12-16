@@ -26,7 +26,7 @@ onBeforeUnmount(() => poll.release());
   <UButton
     v-bind="$attrs"
     :size="size ?? 'xs'"
-    variant="soft"
+    :variant="size === 'sm' ? 'ghost' : 'soft'"
     color="neutral"
     icon="i-lucide-server"
     :aria-label="running ? `remote（動いている ${running}）` : 'remote'"
@@ -34,8 +34,10 @@ onBeforeUnmount(() => poll.release());
     :data-running="running"
     @click="remoteOpen = true"
   >
-    remote
-    <UBadge v-if="running" color="primary" variant="solid" size="sm" :label="String(running)" data-testid="session-remote-running" />
+    <span class="inline-flex items-center gap-1">
+      remote
+      <UBadge v-if="running" color="primary" variant="solid" size="sm" :label="String(running)" data-testid="session-remote-running" />
+    </span>
   </UButton>
   <RemoteActivityDialog v-model:open="remoteOpen" :owner="name" />
 </template>
