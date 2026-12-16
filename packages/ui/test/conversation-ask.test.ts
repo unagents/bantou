@@ -205,3 +205,12 @@ test("一時チャットから: 印と本文の頭の除去", () => {
 test("知らない type の ask は permission の形に落ちる（古い画面が壊れない）", () => {
   assert.equal(askKindOf({ type: "future_kind" as never, toolName: "x" }), "permission");
 });
+
+import { M_ANSWER_ASK } from "../api/conversation";
+
+test("send_to_main: 答えの query は queued を受ける。決まった後の印は queued が true の時だけ「順番待ち」", () => {
+  assert.match(M_ANSWER_ASK, /\bqueued\b/);
+  assert.equal(sendToMainStateOf({ decision: "allow", queued: false }), "sent");
+  assert.equal(sendToMainStateOf({ decision: "allow", queued: true }), "queued");
+  assert.equal(sendToMainStateOf({ decision: "deny", queued: true }), "declined");
+});
