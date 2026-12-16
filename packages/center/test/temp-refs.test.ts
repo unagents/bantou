@@ -29,8 +29,6 @@ function world() {
   const [dir] = rp.sync("Bantou", [folder]).pluginDirs;
   return { state, folder, alpha, rp, dir: dir!, logs, copy: join(state, TEMP_REFS_DIRNAME, "+bantou", "ref-docs") };
 }
-/** 置き場の応答が間に合わない形（本物の遅い mount は reports の台本で見た）。 */
-const noWait = { waitMs: 0 };
 
 test("写し: *.md と plugin.json だけを state dir の下へ写し、引数を写しに替える。元の更新は次の写しに出る", async () => {
   const w = world();
@@ -51,16 +49,22 @@ test("写し: *.md と plugin.json だけを state dir の下へ写し、引数�
   assert.deepEqual(w.logs, []);
 });
 
-test("写し: 間に合わない時は待たずに、写しが無ければ外し、裏の写しが済めば前の写しを渡す。同じ物の process は重ねない", async () => {
+test("写し: 間に合わない時は待たずに、写しが無ければ外し、在れば前の写しを渡す。裏の写しは続き、同じ物の process は重ねない", async () => {
   const w = world();
-  const refs = createTempRefs({ stateDir: w.state, ...noWait });
+  const go = join(w.state, "go"), runs = join(w.state, "runs"), sh = join(w.state, "sh");
+  writeFileSync(sh, `#!/bin/sh\necho x >> "${runs}"\nwhile [ ! -f "${go}" ]; do /bin/sleep 0.05; done\nexec /bin/sh "$@"\n`, { mode: 0o755 });
+  const refs = createTempRefs({ stateDir: w.state, waitMs: 300, sh });
   const a = await refs.prepare([w.dir]);
   assert.deepEqual([a.map.get(w.dir), a.dropped, a.stale], [undefined, ["ref-docs"], []]);
-  // 裏の写しは続いている（同じ写し先の 2 つ目は、走っている物を待つ）
-  const other = createTempRefs({ stateDir: w.state });
-  await other.prepare([w.dir]);
-  const b = await refs.prepare([w.dir]);
-  assert.deepEqual([b.map.get(w.dir), b.dropped, b.stale], [w.copy, [], ["ref-docs"]]);
+  const b = refs.prepare([w.dir]); // まだ走っている物を待つ（2 つ目を起こさない）
+  writeFileSync(go, "");
+  assert.equal((await b).map.get(w.dir), w.copy);
+  assert.equal(readFileSync(runs, "utf8"), "x\n");
+  rmSync(go);
+  const c = await refs.prepare([w.dir]);
+  assert.deepEqual([c.map.get(w.dir), c.dropped, c.stale], [w.copy, [], ["ref-docs"]]);
+  writeFileSync(go, "");
+  await refs.prepare([w.dir]); // 残した process の終わりを待つ
 });
 
 test("写し: 終わらない物は giveUpMs で止めて log に残し、作りかけを消す。消えた plugin も投げない", async () => {
@@ -138,7 +142,7 @@ test("結線: claude に渡る --plugin-dir は写し。遅くて外した時は
   await chats(w, "exit 0", { driverFactory }).open("bantou");
   assert.deepEqual(seen[0]!.pluginDirs, [w.copy]);
   rmSync(join(w.state, TEMP_REFS_DIRNAME), { recursive: true });
-  await chats(w, "exit 0", { driverFactory, refs: createTempRefs({ stateDir: w.state, ...noWait }) }).open("bantou");
+  await chats(w, "exit 0", { driverFactory, refs: createTempRefs({ stateDir: w.state, waitMs: 0, sh: "/usr/bin/false" }) }).open("bantou");
   assert.equal(seen[1]!.pluginDirs, undefined);
   assert.match(seen[1]!.appendSystemPrompt!, /ref-docs.*読み込んでいない/);
   assert.match(w.logs.join("\n"), /読まずに開く: session=bantou ref-docs/);

@@ -35,7 +35,7 @@ export interface TempRefs {
   warm(pluginsRoot: string): Promise<PreparedRefs>;
 }
 
-export function createTempRefs(o: { stateDir: string; log?: (m: string) => void; waitMs?: number; giveUpMs?: number }): TempRefs {
+export function createTempRefs(o: { stateDir: string; log?: (m: string) => void; waitMs?: number; giveUpMs?: number; /** test 用 */ sh?: string }): TempRefs {
   const log = o.log ?? (() => {});
   const root = join(o.stateDir, TEMP_REFS_DIRNAME);
   const running = new Map<string, Promise<boolean>>(); // 写し先 → 写している物（止まった mount に process を重ねない）
@@ -72,7 +72,7 @@ export function createTempRefs(o: { stateDir: string; log?: (m: string) => void;
       let timer: NodeJS.Timeout | undefined;
       try {
         mkdirSync(tmp, { recursive: true, mode: 0o700 });
-        const c = spawn("/bin/sh", ["-c", COPY, "sh", src, tmp], { stdio: "ignore", detached: true, env: { PATH: "/usr/bin:/bin" } });
+        const c = spawn(o.sh ?? "/bin/sh", ["-c", COPY, "sh", src, tmp], { stdio: "ignore", detached: true, env: { PATH: "/usr/bin:/bin" } });
         c.unref();
         timer = setTimeout(() => {
           try {
