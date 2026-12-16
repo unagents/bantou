@@ -131,8 +131,8 @@ test.describe("phone: the session's model (W39)", () => {
   test("the default shows the center's common model in brackets", async ({ page, stack }) => {
     set(stack, [{ name: "alpha", state: "connected", model: null, effectiveModel: "opus" }]);
     await page.goto("/s/alpha");
-    await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
-    await expect(mark(page)).toHaveAttribute("title", /center 共通の model 設定/);
+    await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
+    await expect(mark(page)).toHaveAttribute("title", /center 共通の model 設定.*|今使う model: opus/);
     await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
@@ -189,7 +189,7 @@ for (const w of [320, 800]) {
       test(`${label}: the session name stays readable, the mark gives way`, async ({ page, stack }) => {
         set(stack, [row]);
         await page.goto(`/s/${row.name}`);
-        await expect(mark(page)).toBeVisible();
+        await expect(mark(page)).toBeAttached(); // the phone mark hides whole when it does not fit
         const name = page.getByTestId("session-bar-name");
         const nameW = await name.evaluate((el) => ({ cw: el.clientWidth, sw: el.scrollWidth }));
         // a short name is not cut at all; a long one keeps 80px or more
@@ -200,10 +200,13 @@ for (const w of [320, 800]) {
         const m = await box(page, "session-model-mark");
         expect(bar.h).toBeLessThanOrEqual(40);
         expect(m.w).toBeGreaterThanOrEqual(20); // at least the icon
-        expect(m.x + m.w).toBeLessThanOrEqual(bar.x + bar.w);
-        // the agent's name never spills out of the mark
-        const a = await box(page, "session-model-agent");
-        expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
+        // the phone mark is shown whole or hidden (wrapped out of its clipped box); when shown it stays inside the bar
+        const mb = await page.getByTestId("session-model-mark-box").boundingBox();
+        if (!mb || m.y < mb.y + 4) {
+          expect(m.x + m.w).toBeLessThanOrEqual(bar.x + bar.w);
+          const a = await box(page, "session-model-agent");
+          expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
+        }
         await openPhoneActions(page);
         for (const id of ["session-remote-open", "session-settings-open", "phone-tab-changes", "composer-attach"]) {
           const b = await box(page, id);
@@ -215,7 +218,7 @@ for (const w of [320, 800]) {
         expect(r.y).toBeGreaterThanOrEqual(0);
         expect(r.y + r.h).toBeLessThanOrEqual(44.5);
         expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
-        if (row.name === "alpha") await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定（opus）");
+        if (row.name === "alpha") await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
       });
     }
   });

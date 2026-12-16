@@ -33,6 +33,7 @@ const props = defineProps<{
     <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
     <!-- Phone: the short mark only; it hides whole (wraps out of the clipped box) before the name loses a pixel. -->
     <div v-if="modelMark && phone" class="flex h-5 min-w-0 shrink-[1000] flex-wrap overflow-hidden" data-testid="session-model-mark-box">
+      <span class="w-0" aria-hidden="true" />
       <SessionModelMark class="shrink-0" :session="modelMark" short />
     </div>
     <SessionModelMark v-else-if="modelMark" class="min-w-7 shrink-[1000]" :session="modelMark" />
