@@ -5,7 +5,6 @@ import type { AskEvent, AskResolvedEvent } from "../../composables/conversationV
 import type { AskReply } from "../../types/conversation";
 import { askBusyOf, askKindOf, awaitsResolvedAfter, conflictLineOf, resolvedLineOf } from "../../composables/conversationAsk";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { isTempKey } from "../../composables/tempChat";
 import AskPermission from "./AskPermission.vue";
 import AskQuestion from "./AskQuestion.vue";
 import AskPlan from "./AskPlan.vue";
@@ -45,7 +44,7 @@ async function answer(reply: AskReply) {
   <div class="rounded border border-(--color-cork-elevated) p-2 text-sm" data-testid="ask" :data-kind="kind" :data-resolved="done ? 'true' : undefined">
     <AskQuestion v-if="kind === 'question'" :ask="ask" :done="done" :sending="sending || awaiting" @answer="answer" />
     <AskPlan v-else-if="kind === 'plan'" :ask="ask" :done="done" :sending="sending || awaiting" @answer="answer" />
-    <AskPermission v-else :temp="isTempKey(session)" :ask="ask" :done="done" :sending="sending || awaiting" @answer="answer" />
+    <AskPermission v-else :ask="ask" :done="done" :sending="sending || awaiting" @answer="answer" />
     <div v-if="conflict" class="mt-1 text-xs text-(--color-cork-muted)" data-testid="ask-conflict">{{ conflictLineOf(conflict, kind) }}</div>
     <div v-else-if="resolved" class="mt-1 text-xs text-(--color-cork-muted)" data-testid="ask-resolved">{{ resolvedLineOf(resolved, kind) }}</div>
     <div v-if="error" class="mt-1 text-xs text-red-500" data-testid="ask-error">{{ error }}</div>

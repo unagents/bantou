@@ -5,7 +5,7 @@ import type { AskEvent } from "../../composables/conversationView";
 import type { AskReply } from "../../types/conversation";
 import { askInputSummaryOf, gateOf, permissionReply, REMEMBER_LABEL } from "../../composables/conversationAsk";
 
-const props = defineProps<{ ask: AskEvent; done: boolean; sending: boolean; temp?: boolean }>();
+const props = defineProps<{ ask: AskEvent; done: boolean; sending: boolean }>();
 const emit = defineEmits<{ (e: "answer", reply: AskReply): void }>();
 const gate = computed(() => gateOf(props.ask));
 const summary = computed(() => askInputSummaryOf(props.ask.input));
@@ -37,7 +37,7 @@ watch(summary, () => nextTick(measure));
         <UButton size="xs" class="max-lg:min-h-11" color="neutral" variant="outline" :disabled="sending" data-testid="ask-deny" @click="emit('answer', permissionReply('deny'))">{{ gate.denyLabel }}</UButton>
       </template>
       <template v-else>
-        <UButton v-if="!temp" size="xs" class="max-lg:min-h-11" color="neutral" variant="outline" :disabled="sending" data-testid="ask-always" @click="emit('answer', permissionReply('always'))">{{ REMEMBER_LABEL }}</UButton>
+        <UButton size="xs" class="max-lg:min-h-11" color="neutral" variant="outline" :disabled="sending" data-testid="ask-always" @click="emit('answer', permissionReply('always'))">{{ REMEMBER_LABEL }}</UButton>
         <UButton v-if="!denying" size="xs" class="max-lg:min-h-11" color="error" variant="outline" :disabled="sending" data-testid="ask-deny" @click="denying = true">拒否</UButton>
         <template v-else>
           <UInput v-model="reason" size="xs" placeholder="理由（任意）" data-testid="ask-deny-reason" />

@@ -39,8 +39,7 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
       await page.keyboard.type("b");
       await page.keyboard.press("Shift+Enter");
       await page.keyboard.type("c");
-      // 横長では Cmd/Ctrl+Enter で送る（enter-mode.spec.ts）。ここは縦長だけ
-      if (vp.width < vp.height) await page.keyboard.press("ControlOrMeta+Enter");
+      await page.keyboard.press("ControlOrMeta+Enter");
       await expect(input).toHaveValue("a\nb\nc");
       expect(sendReqs(stack)).toEqual([]);
       await send.click();

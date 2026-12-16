@@ -216,9 +216,10 @@ export const mutationResolvers: Record<string, Resolver> = {
   restartSession: (_p, args, { services }) =>
     run(async () => {
       const { name } = parse({ name: sessionName }, args);
-      await services.supervisor.stop(name);
+      // 会話の session は sessions の入口を通す（生の supervisor は会話の supervisor と一時チャットを止めず、端末の道の起動を拒否する）
+      await services.sessions.stop(name);
       if (services.sessions.list().some((s) => s.name === name && s.sleeping)) await services.sessions.wake(name);
-      else await services.supervisor.start(name, { resume: true });
+      else await services.sessions.start(name, { resume: true });
       return true;
     }),
 

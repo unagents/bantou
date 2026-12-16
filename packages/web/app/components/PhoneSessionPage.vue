@@ -11,8 +11,6 @@
 import ConversationView from "../../../ui/components/conversation/ConversationView.vue";
 import StatusBar from "../../../ui/components/conversation/StatusBar.vue";
 import Composer from "../../../ui/components/conversation/Composer.vue";
-import TempChatBand from "../../../ui/components/conversation/TempChatBand.vue";
-import { useTempChat } from "../../../ui/composables/useTempChat";
 import { useConversationDrop } from "../../../ui/composables/useConversationDrop";
 
 import { TERMINAL_VIEW_NOTICE } from "../../../ui/composables/useCenterOld";
@@ -47,9 +45,6 @@ const agentText = computed(() => agentMarkText(row.value));
 const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 const auth = computed(() => row.value?.auth ?? null);
 const conversation = computed(() => row.value?.view === "conversation");
-// 一時チャット: 中の ctx は一時チャットの値（main の値は出さない）。
-const tempChat = useTempChat(() => name.value, () => row.value?.agent);
-const tempInfo = computed(() => (row.value ? { ...row.value, contextUsage: null } : null));
 const loginNeeded = computed(() => auth.value === "login_required" || auth.value === "keychain_locked");
 // UI9: a file dropped on the conversation goes to the composer's attachments (not typed into the pty).
 const conversationFrame = ref<HTMLElement | null>(null);
@@ -314,19 +309,9 @@ function renamed(from: string, to: string) {
         @dragover="conversationDrop.onDragOver"
         @drop="conversationDrop.onDrop"
       >
-<template v-if="tempChat.isTemp.value">
-          <TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" />
-          <StatusBar :session="tempChat.key.value" :info="tempInfo" phone />
-          <ConversationView v-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
-          <div v-else class="min-h-0 flex-1" />
-          <Composer :session="tempChat.key.value" :locked="inputLocked || tempChat.phase.value !== 'active'" :info="tempInfo" />
-        </template>
-        <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
-          <p v-if="tempChat.error.value" class="shrink-0 bg-amber-950 px-3 py-1 text-xs text-amber-100" role="alert" data-testid="temp-error">{{ tempChat.error.value }}</p>
-          <StatusBar :session="name" :info="row ?? null" phone />
-          <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="name" />
-          <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
-        </div>
+        <StatusBar :session="name" :info="row ?? null" phone />
+        <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="name" />
+        <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" />
       </div>
       <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
         <p role="status" data-testid="terminal-view-notice">{{ TERMINAL_VIEW_NOTICE }}</p>

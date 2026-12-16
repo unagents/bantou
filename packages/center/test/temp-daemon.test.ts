@@ -237,7 +237,7 @@ test("1+2: 本物の center で open → 発言 → 答え（購読）→ 関門
   sc.close();
 });
 
-test("3a: main を止めると temp も止まる（restartSession の口では止まらない。未解決）", { timeout: 40_000, todo: "restartSession 後も temp の process が残る（原因未調査）" }, async () => {
+test("3a: restartSession で main を止めると temp も止まる", { timeout: 40_000 }, async () => {
   const n = tempLaunches().length;
   await gql(c, OPEN, { s: S });
   await until("temp が起きる", 10_000, () => tempLaunches().length === n + 1);

@@ -7,8 +7,6 @@ import { useElementSize } from "@vueuse/core";
 import ConversationView from "./conversation/ConversationView.vue";
 import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
-import TempChatBand from "./conversation/TempChatBand.vue";
-import { useTempChat } from "../composables/useTempChat";
 import { useConversationDrop } from "../composables/useConversationDrop";
 import { useCenterOld, CENTER_OLD_NOTICE, TERMINAL_VIEW_NOTICE } from "../composables/useCenterOld";
 
@@ -61,9 +59,6 @@ watch(
 // (not while loading, nor while the center cannot be asked); no other session is shown in its place.
 /** UI6: the selected session's row from the center (StatusBar reads activity / contextUsage / model from it). */
 const selectedSessionInfo = computed(() => centerList.value.sessions.find((s) => s.name === selectedName.value) ?? null);
-// 一時チャット: 中の ctx は一時チャットの値（main の値は出さない）。
-const tempChat = useTempChat(() => selectedName.value ?? "", () => selectedSessionInfo.value?.agent);
-const tempInfo = computed(() => (selectedSessionInfo.value ? { ...selectedSessionInfo.value, contextUsage: null } : null));
 const selectMissing = computed(
   () => !!props.select && centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === props.select),
 );
@@ -340,19 +335,9 @@ defineExpose({ openCenter, openCenterUpdate });
               @dragover="conversationDrop.onDragOver"
               @drop="conversationDrop.onDrop"
             >
-<template v-if="tempChat.isTemp.value">
-                <TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" />
-                <StatusBar :session="tempChat.key.value" :info="tempInfo" :auth="selectedGroup.auth" />
-                <ConversationView v-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
-                <div v-else class="min-h-0 flex-1" />
-                <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked || tempChat.phase.value !== 'active'" :info="tempInfo" />
-              </template>
-              <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
-                <p v-if="tempChat.error.value" class="shrink-0 bg-amber-950 px-3 py-1 text-xs text-amber-100" role="alert" data-testid="temp-error">{{ tempChat.error.value }}</p>
-                <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
-                <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="selectedGroup.name" />
-                <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" :info="selectedSessionInfo" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
-              </div>
+              <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
+              <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="selectedGroup.name" />
+              <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" :info="selectedSessionInfo" />
             </div>
             <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
               <p role="status" data-testid="terminal-view-notice">{{ TERMINAL_VIEW_NOTICE }}</p>
