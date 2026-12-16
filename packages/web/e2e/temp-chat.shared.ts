@@ -1,7 +1,7 @@
 // E1: the temporary chat (sub cap). Shared by the phone / iPad / PC specs: the fake center gets `temp-chat-v1`.
 import { expect, type Page } from "@playwright/test";
 import type { Stack } from "./stack";
-import { CONV, noSideScroll, putConversationSession, submit } from "./conversation-session.shared";
+import { CONV, noSideScroll, putConversationSession } from "./conversation-session.shared";
 
 const TEMP = `${CONV}#temp`;
 
@@ -26,18 +26,18 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     expect(Math.round(box.width)).toBe(44);
     expect(Math.round(box.height)).toBe(44);
     await expect(btn).toHaveAttribute("aria-label", "一時チャットを開く");
-    await conv.getByTestId("composer-input").fill("main の下書き");
+    await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
     await btn.click();
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await expect(page.getByTestId("temp-band")).toContainText("戻ると消えます。変える操作はしません");
     expect(page).toHaveURL(/temp=1/);
     expect(stack.tempCalls).toEqual([`open:${CONV}`]);
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
-    await expect(conv.getByTestId("composer-temp")).toHaveCount(0);
-    await expect(conv.getByTestId("status-permission")).toHaveCount(0);
-    await expect(conv.getByTestId("composer-input")).toHaveValue("");
-    await conv.getByTestId("composer-input").fill("一時の質問");
-    await submit(page);
+    await expect(conv.getByTestId("composer-temp").filter({ visible: true })).toHaveCount(0);
+    await expect(conv.getByTestId("status-permission").filter({ visible: true })).toHaveCount(0);
+    await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("");
+    await conv.getByTestId("composer-input").filter({ visible: true }).fill("一時の質問");
+    await page.getByTestId("composer-send").filter({ visible: true }).click();
     await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: TEMP, text: "一時の質問" }]);
     expect(await noSideScroll(page)).toBe(true);
     const back = page.getByTestId("temp-back");
@@ -46,7 +46,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect(page.getByTestId("temp-band")).toHaveCount(0);
     expect(page).not.toHaveURL(/temp=1/);
     await expect.poll(() => stack.tempCalls).toEqual([`open:${CONV}`, `close:${CONV}`]);
-    await expect(conv.getByTestId("composer-input")).toHaveValue("main の下書き");
+    await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("main の下書き");
   });
 
   test("the device back closes it; a reload opens it again without closing", async ({ page, stack }) => {
