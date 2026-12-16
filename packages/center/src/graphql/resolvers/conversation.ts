@@ -5,6 +5,7 @@ import type { GraphqlContext } from "../context.js";
 import { listen } from "./subscription.js";
 import { mutationResolvers } from "./mutation.js";
 import type { AskReply } from "../../conversation/ask-broker.js";
+import { isTempKey, mainOf } from "../../temp/types.js";
 import { AttachmentInputError, resolveAttachments, type UserAttachment } from "../../conversation/attachment-input.js";
 
 /** conversationPage の limit の上限（設計 3.2）。越えたら丸める。 */
@@ -60,11 +61,20 @@ export function toAskReply(r: unknown): AskReply | null {
 const controlFailed = (what: string, r: { kind: string; subtype: string; message?: string }): GraphQLError =>
   new GraphQLError(`${what} に失敗: ${r.message ?? r.kind}`, { extensions: { code: "OPERATION_FAILED", reason: r.kind } });
 
+const tempOf = (ctx: GraphqlContext) => ctx.services.sessions.temp;
+const tempInfo = (i: { key: string; state: string; claudeSessionId: string }) => ({ key: i.key, state: i.state, claudeSessionId: i.claudeSessionId });
+
 export const conversationQueryResolvers: Record<string, Resolver> = {
+  tempChat: (_p, args, ctx) => {
+    const i = tempOf(ctx)?.get(sessionArg(args));
+    return i ? tempInfo(i) : null;
+  },
   pendingAsks: (_p, args, ctx) => {
-    const c = conv(ctx, sessionArg(args));
+    const session = sessionArg(args);
+    const c = conv(ctx, session);
     if (!c?.askBroker) return [];
-    return c.askBroker.pending().map((a) => ({ askId: a.askId, data: a }));
+    const extra = isTempKey(session) ? (tempOf(ctx)?.pendingSendAsks(session) ?? []).map((a) => ({ askId: a.askId, data: { ...a, kind: undefined } })) : [];
+    return [...c.askBroker.pending().map((a) => ({ askId: a.askId, data: a })), ...extra];
   },
   conversationPage: (_p, args, ctx) => {
     const session = sessionArg(args);
@@ -81,6 +91,22 @@ export const conversationQueryResolvers: Record<string, Resolver> = {
 };
 
 export const conversationMutationResolvers: Record<string, Resolver> = {
+  openTempChat: async (_p, args, ctx) => {
+    const session = sessionArg(args);
+    const t = tempOf(ctx);
+    if (!t) throw new GraphQLError("一時チャットが使えない center", { extensions: { code: "OPERATION_FAILED", reason: "temp_chat_unavailable" } });
+    const r = await t.open(session);
+    if (!r.ok) throw new GraphQLError(r.reason, { extensions: { code: "OPERATION_FAILED", reason: "temp_chat_refused" } });
+    return tempInfo(r.info);
+  },
+  closeTempChat: async (_p, args, ctx) => {
+    const session = sessionArg(args);
+    const t = tempOf(ctx);
+    if (!t) return false;
+    const had = t.get(session) !== undefined;
+    await t.close(session);
+    return had;
+  },
   sendMessage: async (_p, args, ctx) => {
     const session = sessionArg(args);
     const ids = Array.isArray(args.attachmentIds) ? args.attachmentIds : [];
@@ -95,7 +121,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     // B14: その session の添付だけを引く（他の session の id・大きすぎる画像は断る）
     let attachments: UserAttachment[] = [];
     try {
-      attachments = await resolveAttachments({ workspace: ctx.services.workspace, session, ids: ids as string[] });
+      attachments = await resolveAttachments({ workspace: ctx.services.workspace, session: mainOf(session) ?? session, ids: ids as string[] });
     } catch (e) {
       if (e instanceof AttachmentInputError) throw badInput(`attachmentIds: ${e.message}`);
       throw e;
@@ -110,6 +136,14 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     if (!c.askBroker) return { result: "unknown", decision: null, by: null, message: null };
     const reply = toAskReply(args.reply);
     if (!reply) return { result: "invalid", decision: null, by: null, message: "reply の形が違う（decision: allow | deny | answer）" };
+    // 一時チャットの「main へ送る」確認: allow = 送る、それ以外 = やめる
+    const stm = isTempKey(session) ? tempOf(ctx)?.sendToMain : undefined;
+    if (stm && args.askId.startsWith("stm-")) {
+      const r = await stm.answer(args.askId, reply.decision === "allow" ? "send" : "cancel", clientOf(ctx));
+      if (r.ok) return { result: "ok", decision: reply.decision === "allow" && r.resolution === "sent" ? "allow" : "deny", by: null, message: r.resolution === "failed" && r.result && !r.result.ok ? r.result.reason : null };
+      if (r.reason === "already_resolved") return { result: "already_resolved", decision: r.resolution === "sent" ? "allow" : "deny", by: null, message: null };
+      return { result: "unknown", decision: null, by: null, message: null };
+    }
     const r = c.askBroker.answer(args.askId, reply, clientOf(ctx));
     if (r.ok) return { result: "ok", decision: r.decision, by: null, message: null };
     if (r.reason === "already_resolved") return { result: "already_resolved", decision: r.decision, by: r.by, message: null };
@@ -120,6 +154,7 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     const session = sessionArg(args);
     if (typeof args.mode !== "string" || args.mode === "") throw badInput("mode: 空でない文字列");
     const c = conv(ctx, session);
+    if (isTempKey(session)) throw new GraphQLError("一時チャットでは permission mode を変えられない", { extensions: { code: "OPERATION_FAILED", reason: "temp_chat_fixed_mode" } });
     if (!c) throw notConversation(session);
     if (!c.supervisor) throw controlFailed("set_permission_mode", { kind: "not_running", subtype: "set_permission_mode" });
     const r = await c.supervisor.setPermissionMode(args.mode);
@@ -167,6 +202,18 @@ export const conversationSubscriptionResolvers = {
       if (!c) throw notConversation(session);
       const after = typeof args.after === "number" ? args.after : 0;
       const epoch = typeof args.epoch === "string" ? args.epoch : c.hub.epoch;
+      if (isTempKey(session)) {
+        // 購読が 0 になると parked（10 分で閉じる）、戻れば active
+        const t = tempOf(ctx);
+        return listen<HubDelivery>((emit) => {
+          t?.attach(session);
+          const un = c.hub.subscribe(session, after, epoch, emit);
+          return () => {
+            un();
+            t?.detach(session);
+          };
+        });
+      }
       return listen<HubDelivery>((emit) => c.hub.subscribe(session, after, epoch, emit));
     },
     resolve: (payload: unknown) => toGql(payload as HubDelivery),

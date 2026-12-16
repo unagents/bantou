@@ -172,11 +172,13 @@ export interface RemoteControlSupervisor {
    * 名前つきの agent（実行 file・CLAUDE_CONFIG_DIR 等）、model、MCP、--settings、指示、参照の plugin、env の除外を TUI の launch と同じに組む。
    * 起動はしない（TUI の state も変えない）。引けない時は error。
    */
-  conversationLaunch?(name: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }>;
+  conversationLaunch?(name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }>;
   /** E1d: 前の center が残した同名の孤児（端末の claude・codex）を回収する（会話の道へ移る前に呼ぶ） */
   reapOrphans?(name: string): Promise<unknown>;
   /** 会話の起動（conversationLaunch）で出した BANTOU_SESSION_TOKEN を revoke する（会話を止める・消す・眠らせる時） */
   conversationRevoke?(name: string): void;
+  /** 一時チャット（sub）の token を無効にする（鍵 = `<session>#temp`） */
+  conversationRevokeSub?(key: string): void;
   /** 次の起動で部品へ渡す model（modelFor の結果。W38）。部品の既定に任せる時は null。未登録は undefined。 */
   effectiveModel?(name: string): string | null | undefined;
   stop(project: string): Promise<RcStatus>;
@@ -699,7 +701,7 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
-  const conversationLaunch = async (name: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }> => {
+  const conversationLaunch = async (name: string, tempKey?: string): Promise<{ ok: true; command: string; args: string[]; env: NodeJS.ProcessEnv; cwd: string } | { ok: false; error: string }> => {
     const e = entries.get(name);
     if (!e) return { ok: false, error: `未定義の project: ${name}` };
     const wd = opts.wrapper;
@@ -762,7 +764,7 @@ export function createRemoteControlSupervisor(opts: {
           memory,
           configEnv,
           mcp: (mcp?.servers ?? {}) as Record<string, McpServerDef>,
-          secretEnv: { BANTOU_SESSION_TOKEN: wd.tokens.issue(name), ...(mcp?.env ?? {}) },
+          secretEnv: { BANTOU_SESSION_TOKEN: tempKey ? wd.tokens.issueSub(tempKey) : wd.tokens.issue(name), ...(mcp?.env ?? {}) },
           home: adapter.defaultHome(named?.env ? { ...process.env, ...named.env } : process.env),
           cols: DEFAULT_COLS,
           rows: DEFAULT_ROWS,
@@ -772,11 +774,13 @@ export function createRemoteControlSupervisor(opts: {
         process.env,
       );
     } catch (err) {
-      wd.tokens.revoke(name);
+      if (tempKey) wd.tokens.revokeSub(tempKey);
+      else wd.tokens.revoke(name);
       return { ok: false, error: `組み立てに失敗: ${err instanceof Error ? err.name : "error"}` };
     }
     if (plan.refuse) {
-      wd.tokens.revoke(name);
+      if (tempKey) wd.tokens.revokeSub(tempKey);
+      else wd.tokens.revoke(name);
       return { ok: false, error: plan.refuse };
     }
     const env = { ...plan.env };
@@ -841,6 +845,9 @@ export function createRemoteControlSupervisor(opts: {
     reapOrphans: (name) => reap(name),
     conversationRevoke: (name) => {
       opts.wrapper?.tokens.revoke(name);
+    },
+    conversationRevokeSub: (key) => {
+      opts.wrapper?.tokens.revokeSub(key);
     },
     effectiveModel: (name) => {
       const e = entries.get(name);

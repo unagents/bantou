@@ -339,7 +339,7 @@ export async function startHttpServer(opts: {
       log(`MCP session 数が上限 (${maxSessions}) に達した。終わった session・古い session の接続から閉じて空ける`);
     }
     const cands = [...sessions].filter(([, s]) => s.window === "session" && s.inflight === 0);
-    const ended = cands.filter(([, s]) => !opts.sessionAuth?.has(s.owner ?? ""));
+    const ended = cands.filter(([, s]) => !(opts.sessionAuth?.has(s.owner ?? "") || opts.sessionAuth?.hasSub(s.owner ?? "")));
     const pool = ended.length > 0 ? ended : cands;
     if (pool.length === 0) return false;
     pool.sort((a, b) => a[1].lastActive - b[1].lastActive);
@@ -524,7 +524,8 @@ export async function startHttpServer(opts: {
       const h = req.headers[OWNER_HEADER];
       const name = Array.isArray(h) ? h[0] : h;
       const auth = req.headers.authorization;
-      if (!name || !SESSION_NAME.test(name) || !auth?.startsWith("Bearer ") || !opts.sessionAuth.verify(name, auth.slice("Bearer ".length))) {
+      // 一時チャット（sub）の鍵 `<session>#temp` は SESSION_NAME に合わない。役割は authenticate が決める（sub の表 / main の表）
+      if (!name || !auth?.startsWith("Bearer ") || !opts.sessionAuth.authenticate(name, auth.slice("Bearer ".length))) {
         sendJson(res, 401, { error: "unauthorized" }, { "www-authenticate": "Bearer" });
         return;
       }

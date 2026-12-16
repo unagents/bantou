@@ -15,6 +15,8 @@ import { createConversationAgentEvents } from "./conversation/agent-events.js";
 import { createCodexConversationSupervisor, type CodexConversationSupervisorOptions } from "./conversation/codex-conversation-supervisor.js";
 import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "./conversation/codex-launch.js";
 import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
+import { createTempChats, type TempChats } from "./temp/temp-chats.js";
+import { isTempKey } from "./temp/types.js";
 import { createTrustStore, runLaunchGate, type TrustStore } from "./conversation/launch-gate.js";
 import type { AgentEvent } from "./agents/types.js";
 import type { SupervisorState } from "./conversation/conversation-supervisor.js";
@@ -168,6 +170,8 @@ export interface SessionManager {
   /** 会話の表示（conversationView）で起こした session の supervisor と、center の hub（無効・無ければ undefined）。 */
   /** まだ終わっていない保存（会話の id の persist 等）を、上限 timeoutMs まで待つ（center の終わる道。待ち切れなければ戻る）。 */
   flushPersists?(timeoutMs: number): Promise<void>;
+  /** 一時チャット（sub）。鍵 `<session>#temp` は conversationOf でも引ける。claude の会話の session だけ開ける。 */
+  temp?: TempChats;
   conversationOf?(name: string): { supervisor?: ConversationSupervisor; hub: ConversationHub; budget: BufferBudget; askBroker?: AskBroker } | undefined;
   /** 印の在る claude の session（会話の session。起動の指示を最初の発言で渡す）か（B12）。 */
   isConversationSession?(name: string): boolean;
@@ -428,6 +432,34 @@ export function createSessionManager(opts: {
   /** E1i low: 会話の起動が失敗した理由の種類（supervisor の start の reason。resume の失敗の判定に文言でなくこれを使う）。 */
   const convFailKind = new Map<string, string>();
   /** 新しい claude の session を supervisor で起こす（会話の session だけ。resumeSessionId が在れば --resume でその会話に戻る）。 */
+  /** 一時チャット（sub）。rec・一覧・保存・通知・activity には出ない（center の memory 内だけ）。 */
+  const tempChats: TempChats = createTempChats({
+    hub: conv.hub,
+    budget: conv.budget,
+    launch: async (session, key) => {
+      if (!tui.conversationLaunch) return { ok: false, error: "会話の起動を組めない" };
+      return tui.conversationLaunch(session, key);
+    },
+    revoke: (key) => tui.conversationRevokeSub?.(key),
+    canOpen: (name) => {
+      const rec = saved.get(name);
+      if (!rec) return `session が無い: ${name}`;
+      if (agentOf(rec.agent) === "codex") return "codex の session では一時チャットは使えない（claude の session だけ）";
+      if (rec.conversation !== true || !conv.sessions.get(name)) return `会話の表示で動いている claude の session でない: ${name}`;
+      return undefined;
+    },
+    mainSend: (name, text, from) => {
+      const s = conv.sessions.get(name);
+      if (!s || s.state === "stopped" || s.state === "failed" || s.state === "starting") return { ok: false, reason: "main が動いていない（眠り・停止・起動中）" };
+      const queued = s.state === "busy";
+      return s.send(text, from) ? { ok: true, queued } : { ok: false, reason: "main へ入れられなかった" };
+    },
+    ...(opts.conversation?.claudePath ? { claudePath: opts.conversation.claudePath } : {}),
+    ...(opts.conversation?.prefixArgs ? { prefixArgs: opts.conversation.prefixArgs } : {}),
+    ...(opts.conversation?.driverFactory ? { driverFactory: opts.conversation.driverFactory } : {}),
+    ...(opts.conversation?.env ? { env: opts.conversation.env } : {}),
+    log: (m) => log(m),
+  });
   const startConversation = async (rec: SavedSession, resumeSessionId?: string, firstText?: string, migratedLaunch = false, preSpec?: Awaited<ReturnType<NonNullable<typeof opts.supervisor.conversationLaunch>>>, gen?: number): Promise<void> => {
     if (!conv) throw new Error("conversationView が無効");
     const c = opts.conversation;
@@ -604,6 +636,8 @@ export function createSessionManager(opts: {
   /** 会話の supervisor を止める（在れば）。remove なら buffer も捨て、sleep なら buffer を sleeping に。 */
   const stopConversation = async (name: string, mode: "stop" | "remove" | "sleep", error?: string): Promise<void> => {
     if (!conv) return;
+    // 一時チャットは main と一緒に閉じる（process・token・hub の buffer）
+    await tempChats.closeForMain(name, mode === "remove" ? "main-delete" : "main-stop").catch((e) => log(`一時チャットを閉じられない: ${name} ${(e as Error).message}`));
     convStopSeq.set(name, (convStopSeq.get(name) ?? 0) + 1);
     convError.delete(name);
     convTurnError.delete(name);
@@ -2209,7 +2243,9 @@ export function createSessionManager(opts: {
       if (s.inputLocked) return INPUT_LOCKED_SLEEP_REASON;
       return null;
     },
+    temp: tempChats,
     conversationOf: (name) => {
+      if (isTempKey(name)) return tempChats.conversationOf(name);
       const sup = conv.sessions.get(name);
       const askBroker = conv.brokers.get(name);
       if (sup && askBroker) return { supervisor: sup, hub: conv.hub, budget: conv.budget, askBroker };

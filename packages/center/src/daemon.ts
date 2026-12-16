@@ -69,6 +69,7 @@ import { createApprovals } from "./approvals.js";
 import { createApprovalNotifier } from "./approval-notify.js";
 import { capSessionName } from "./session-name.js";
 import { launchWorkerArgsOf } from "./worker-args.js";
+import { mainOf } from "./temp/types.js";
 
 /** 終わる時に、未保存の記録（会話の id 等）を待つ上限。 */
 const PERSIST_FLUSH_MS = 2000;
@@ -508,7 +509,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       createServer: (launcher) => makeServer(launcher === true),
       ...(launcherKey ? { launcherKey } : {}),
       schemas: schemaSourceFromFile(join(stateDir, "center-settings.json"), log),
-      createSessionServer: (owner) => createSessionMcpServer({ remotes, link, owner, resession, approvals, ...(standIn.isStandIn(owner) ? { messenger: { send: (o, to, text) => sleepGate.send(o, to, text), peers: (o) => sleepGate.peers(o) } } : {}), wording: wordingFor(sessions.list().find((s) => s.name === owner)?.agent) }),
+      createSessionServer: (owner) => mainOf(owner) !== undefined ? createSessionMcpServer({ remotes, link, owner: mainOf(owner)!, ...(approvals ? { approvals } : {}), wording: wordingFor(sessions.list().find((s) => s.name === mainOf(owner))?.agent), sub: { key: owner, conversations: { page: (s, cursor, limit) => sessions.conversationOf?.(s)?.hub.page(s, cursor, limit) ?? { events: [], oldestSeq: null, headSeq: 0, epoch: "", hasOlder: false, truncatedBefore: false, partial: [] } }, ...(sessions.temp ? { sendToMain: sessions.temp.sendToMain } : {}) } }) : createSessionMcpServer({ remotes, link, owner, resession, approvals, ...(standIn.isStandIn(owner) ? { messenger: { send: (o, to, text) => sleepGate.send(o, to, text), peers: (o) => sleepGate.peers(o) } } : {}), wording: wordingFor(sessions.list().find((s) => s.name === owner)?.agent) }),
       sessionAuth: sessionTokens,
       workerTracker: tracker,
       onStatusLine: (name, payload) => {

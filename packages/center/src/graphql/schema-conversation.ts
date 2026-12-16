@@ -51,7 +51,15 @@ export const conversationTypeDefs = /* GraphQL */ `
     askId: String!
     data: JSON!
   }
+  """ 一時チャット（sub cap）の状態。key は `<session>#temp`（会話の購読・頁・送信・割り込み・answerAsk・pendingAsks の session に渡す）。state: starting | active | parked | closing。 """
+  type TempChatInfo {
+    key: String!
+    state: String!
+    claudeSessionId: String
+  }
   extend type Query {
+    """ 一時チャットの状態（無ければ null）。session は main の実名。 """
+    tempChat(session: String!): TempChatInfo
     """ 待っている問いの一覧（AskBroker の pending）。会話の表示でない session は空。 """
     pendingAsks(session: String!): [PendingAskGql!]!
     """ 会話の頁。before 無し = 最新から。limit の既定 40、上限 200（越えたら 200 に丸める）。会話の表示でない session は空の頁（epoch は空文字）。 """
@@ -70,5 +78,9 @@ export const conversationTypeDefs = /* GraphQL */ `
     answerAsk(session: String!, askId: String!, reply: AskReplyInput!): AnswerAskResult!
     """ 会話の表示の session の permission mode を変える（control の set_permission_mode）。会話の表示でない session は OPERATION_FAILED（not_conversation）。 """
     setPermissionMode(session: String!, mode: String!): Boolean!
+    """ 一時チャットを開く（claude の session だけ。同じ session に開いてあれば同じ物を返す。codex・上限（4）超えは理由つきの error）。 """
+    openTempChat(session: String!): TempChatInfo!
+    """ 一時チャットを閉じる（process を止め、token を無効にし、記録を捨てる）。 """
+    closeTempChat(session: String!): Boolean!
   }
 `;

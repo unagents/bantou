@@ -83,7 +83,10 @@ export function createSessionTokens(): SessionTokens {
       if (t === undefined) return false;
       return timingSafeEqual(digest(t), digest(token));
     },
-    revokeSub: (key) => void subTokens.delete(key),
+    revokeSub(key) {
+      if (!subTokens.delete(key)) return;
+      emit(key, gens.get(key) ?? 0); // その鍵の接続を閉じる
+    },
     hasSub: (key) => subTokens.has(key),
     authenticate(name, token) {
       const main = mainOf(name);
