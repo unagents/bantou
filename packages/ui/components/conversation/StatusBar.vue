@@ -132,7 +132,7 @@ async function interrupt() {
       <span v-if="queued > 0 && phone && short" class="inline-flex shrink-0 items-center gap-0.5" role="img" :aria-label="`待ち ${queued} 件`" :title="`待ち ${queued} 件`" data-testid="status-queued"><UIcon name="i-lucide-clock" class="size-4" />{{ queued }}</span>
       <span v-else-if="queued > 0" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-queued">待ち {{ queued }} 件</span>
       <span v-if="contextLabel && !phone" data-testid="status-context">{{ contextLabel }}</span>
-      <span v-if="status.model && !(phone && level >= 5)" :class="phone ? (level >= 4 ? 'min-w-12 shrink truncate' : 'max-w-24 shrink-0 truncate') : ''" data-testid="status-model">{{ status.model }}</span>
+      <span v-if="status.model && !(phone && level >= 5)" :class="phone ? (level >= 4 ? 'min-w-12 shrink truncate' : 'shrink-0 whitespace-nowrap') : ''" data-testid="status-model">{{ status.model }}</span>
       <ContextUsage v-if="phone" class="shrink-0" :usage="barUsage" bar data-scope="status" />
       <span v-if="status.permissionMode && !(phone && level >= 2)" :class="phone ? 'shrink-0 whitespace-nowrap' : ''" data-testid="status-permission">{{ status.permissionMode }}</span>
       <UTooltip
