@@ -36,13 +36,13 @@ export async function runTempGateHook(io: GateHookIo): Promise<number> {
     const token = io.env.BANTOU_SESSION_TOKEN;
     if (!url || !key || !token) return stop("関門の設定が無い");
     if (typeof input !== "object" || input === null || typeof (input as { tool_name?: unknown }).tool_name !== "string") return stop("hook の入力が壊れている");
-    const i = input as { tool_name: string; tool_input?: unknown; agent_id?: unknown };
+    const i = input as { tool_name: string; tool_input?: unknown; agent_id?: unknown; cwd?: unknown };
     let res: Response;
     try {
       res = await (io.fetch ?? fetch)(url, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-bantou-session": key },
-        body: JSON.stringify({ tool_name: i.tool_name, tool_input: i.tool_input ?? null, agent_id: i.agent_id ?? null }),
+        body: JSON.stringify({ tool_name: i.tool_name, tool_input: i.tool_input ?? null, agent_id: i.agent_id ?? null, cwd: typeof i.cwd === "string" ? i.cwd : null }),
         signal: AbortSignal.timeout(io.timeoutMs ?? GATE_TIMEOUT_MS),
       });
     } catch {

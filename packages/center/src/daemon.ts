@@ -529,7 +529,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       createSessionServer: (owner) => mainOf(owner) !== undefined ? createSessionMcpServer({ remotes, link, owner: mainOf(owner)!, ...(approvals ? { approvals } : {}), wording: wordingFor(sessions.list().find((s) => s.name === mainOf(owner))?.agent), sub: { key: owner, conversations: { page: (s, cursor, limit) => sessions.conversationOf?.(s)?.hub.page(s, cursor, limit) ?? { events: [], oldestSeq: null, headSeq: 0, epoch: "", hasOlder: false, truncatedBefore: false, partial: [] } }, ...(sessions.temp ? { sendToMain: sessions.temp.sendToMain } : {}) } }) : createSessionMcpServer({ remotes, link, owner, resession, approvals, ...(standIn.isStandIn(owner) ? { messenger: { send: (o, to, text) => sleepGate.send(o, to, text), peers: (o) => sleepGate.peers(o) } } : {}), wording: wordingFor(sessions.list().find((s) => s.name === owner)?.agent) }),
       sessionAuth: sessionTokens,
       workerTracker: tracker,
-      tempGate: (r) => handleGate({ authenticate: (n, t) => sessionTokens.authenticate(n, t) }, r),
+      tempGate: (r) => handleGate({ authenticate: (n, t) => sessionTokens.authenticate(n, t), stateDir }, r),
       onStatusLine: (name, payload) => {
         const s = sessions.list().find((x) => x.name === name);
         // 会話の session は橋の usage だけ（B16。-p では呼ばれないが念のため）

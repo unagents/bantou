@@ -35,6 +35,7 @@ export interface TempChatsDeps {
   gateUrl?: () => string | undefined;
   /** 利用者の MCP の道具が読むだけか（readOnlyHint）。省略時は全部 ask。 */
   mcpReadOnly?: GateOptions["mcpReadOnly"];
+  stateDir?: string;
   claudePath?: string;
   prefixArgs?: string[];
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
@@ -173,7 +174,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         const name = typeof req.request.tool_name === "string" ? req.request.tool_name : "";
         let p;
         try {
-          p = judgeTool(name, req.request.input, d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {});
+          p = judgeTool(name, req.request.input, { ...(d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {}), ...(d.stateDir ? { stateDir: d.stateDir } : {}) });
         } catch (e) {
           return { ok: true, response: { behavior: "deny", message: `判定に失敗したので断る: ${(e as Error).message}` } };
         }

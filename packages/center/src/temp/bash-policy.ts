@@ -652,7 +652,7 @@ const SECRET_RES: RegExp[] = [
   /\/etc\/(shadow|gshadow|sudoers)/,
   /private[_-]?key/i,
 ];
-function isSecretPath(t: string): boolean {
+export function isSecretPath(t: string): boolean {
   if (/^(\.env)\.(example|sample|template|dist)$/.test(t.split("/").pop() ?? "")) return false;
   return SECRET_RES.some((r) => r.test(t));
 }
