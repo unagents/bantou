@@ -245,6 +245,10 @@ function dollar(s: string, i: number, st: St, a: Acc): { next: number; dyn: bool
     if (s[i + 2] === "[") a.v = worse(a.v, A("$n[…] は zsh の添字（再評価される）"));
     return { next: i + 2, dyn: true };
   }
+  if (c !== undefined && /[=^~+]/.test(c)) {
+    a.v = worse(a.v, A("$= $^ $~ $+ は zsh の展開（語に分かれる・glob になる）"));
+    return { next: i + 2, dyn: true };
+  }
   return { next: i + 1, dyn: false };
 }
 
@@ -497,6 +501,7 @@ function parse(toks: Tok[], st: St, a: Acc): void {
   let skipHeader = false; // for … の in … ; まで
   let caseHeader = false;
   let dbl = false;
+  let dblEnd = false;
   let fnName = false;
 
   const flush = (): void => {
@@ -516,9 +521,16 @@ function parse(toks: Tok[], st: St, a: Acc): void {
     if (dbl) {
       if (tk.k === "w") {
         words.push(tk.w);
-        if (tk.w.t === "]]" && !tk.w.quoted) dbl = false;
+        if (tk.w.t === "]]" && !tk.w.quoted) {
+          dbl = false;
+          dblEnd = true;
+        }
       } else if (tk.k === "r") i++;
       continue;
+    }
+    if (dblEnd) {
+      dblEnd = false;
+      if (tk.k === "w" || (tk.k === "op" && tk.v === "(")) a.v = worse(a.v, A("]] の後に語が続く（zsh はそれを本体として走らせる）"));
     }
     if (tk.k === "r") {
       const nx = toks[i + 1];
@@ -788,6 +800,27 @@ function assignRisky(w: Word): boolean {
   return /\$\(|`|\[|@/.test(eqt < 0 ? w.t : w.t.slice(eqt + 1));
 }
 
+const NUM_SPECIAL = /^(RANDOM|SECONDS|COLUMNS|LINES|HISTSIZE|SAVEHIST|LISTMAX|KEYTIMEOUT|SHLVL|FUNCNEST|UID|EUID|GID|EGID|ERRNO|OPTIND|MAILCHECK|TMOUT|TRY_BLOCK_ERROR|BAUD|HISTFILESIZE|LINENO|PPID|OPTERR|REPORTTIME|DIRSTACKSIZE|LOGCHECK|WATCHFMT_NUM|TTYIDLE|COMP_CWORD|COMP_POINT|BASHPID|EPOCHSECONDS|COPROC_PID|HISTCMD|MATCH|MBEGIN|MEND|ZSH_SUBSHELL|CHILD_MAX)$/;
+const SPECIAL_NAMES = new Set(
+  ("argv path fpath cdpath manpath mailpath module_path psvar watch fignore histchars mail prompt status pipestatus aliases galiases saliases functions commands dis_aliases dis_galiases dis_saliases dis_functions dis_functions_source dis_reswords dis_patchars options parameters modules builtins reswords patchars history historywords dirstack nameddirs userdirs signals jobtexts jobstates jobdirs funcstack functrace funcsourcetrace funcfiletrace precmd_functions chpwd_functions preexec_functions periodic_functions zshaddhistory_functions zshexit_functions zsh_eval_context termcap terminfo langinfo mapfile errnos sysparams zsh_scheduled_events epochtime reply compstate comppostfuncs keymaps widgets match mbegin mend " +
+    "PATH IFS ENV BASH_ENV ZDOTDIR FPATH CDPATH PS1 PS2 PS3 PS4 RPS1 RPS2 RPROMPT RPROMPT2 PROMPT SPROMPT NULLCMD READNULLCMD WORDCHARS FIGNORE GLOBIGNORE SHELLOPTS BASHOPTS POSIXLY_CORRECT PROMPT_COMMAND PROMPT_DIRTRIM HISTFILE HISTCONTROL HISTIGNORE HISTTIMEFORMAT HISTCHARS MAIL MAILPATH MANPATH TIMEFMT WATCH WATCHFMT TMPPREFIX LISTPROMPT MENUPROMPT MENUSCAN ARGV0 REPLY OLDPWD PWD HOME SHELL TERM TERMINFO TERMCAP DISPLAY CORRECT_IGNORE CORRECT_IGNORE_FILE COMPREPLY COMP_WORDS COMP_LINE FCEDIT EDITOR VISUAL PAGER LANG LANGUAGE TZ _ INPUTRC TIMEFORMAT AUTO_RESUME EXECIGNORE MAILCHECK_FILE ZLE_LINE_ABORTED ZLE_REMOVE_SUFFIX_CHARS ZLE_SPACE_SUFFIX_CHARS ZLS_COLORS ZSH_ARGZERO ZSH_NAME ZSH_VERSION ZSH_PATCHLEVEL ZSH_EXECUTION_STRING ZSH_DEBUG_CMD ZSH_HIGHLIGHT_STYLES").split(" "),
+);
+/** shell が意味を持たせている名前への代入。数の変数は数の固定だけ、ほかの特別な名前は ask。意味の無い普通の名前だけが素通り。 */
+function specialAssign(name: string, w: Word): V | null {
+  if (NUM_SPECIAL.test(name)) {
+    const eq = w.t.indexOf("=");
+    const val = eq < 0 ? "" : w.t.slice(eq + 1);
+    if (w.dyn || !/^\d+$/.test(val)) return A(`${name} は shell が意味を持たせる数の変数（数の固定だけ通す。式として読まれる）`);
+    return null;
+  }
+  if (SPECIAL_NAMES.has(name) || /^(BASH_|BASH\w*|COMP\w*|PROMPT|RPS|TRAP|ZSH_|ZLE|LC_|HIST|ZSH|LD_|DYLD_|GIT_)/.test(name) || /^(TRAP|precmd|preexec|chpwd|zsh_)/.test(name)) {
+    if (DANGER_ENV.test(name) || name === "GIT_SSH_COMMAND") return null; // 後ろの規則が deny / ask にする
+    if (BENIGN_ENV.has(name)) return null;
+    return A(`${name} は shell が意味を持たせる名前への代入`);
+  }
+  return null;
+}
+
 function evalCmd(c: Cmd, st: St, a: Acc): V {
   let v = OK;
   const text = [...c.assigns, ...c.words].map((w) => w.raw).join(" ");
@@ -798,6 +831,8 @@ function evalCmd(c: Cmd, st: St, a: Acc): V {
   }
   for (const w of c.assigns) {
     const name = w.assign ?? "";
+    const sp = specialAssign(name, w);
+    if (sp) v = worse(v, sp);
     if (assignRisky(w)) v = worse(v, A("代入に添字・$( ・` ・@ が固定で入る（再評価で command が走る）"));
     if (name === "IFS" && c.words[0]?.t === "read") continue;
     if (name === "GIT_SSH_COMMAND") v = worse(v, A("GIT_SSH_COMMAND は実行を変える"));
@@ -879,7 +914,7 @@ const ZSH_PRECMD = new Set(["noglob", "nocorrect", "command", "builtin", "exec",
 /** 危ない option（書く・送る・実行する）が無い読むだけの command。これらは option の位置の展開を通す。 */
 const NO_DANGER_OPT = new Set(
   ("ls cat head wc grep egrep fgrep echo pwd whoami id groups logname uname hostid uptime df du free ps pgrep pidof pstree stat readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp " +
-    "md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : sleep nproc arch locale test [ [[ cd dirs exit return break continue shift jobs getopts zgrep zcat gzcat bzcat xzcat zstdcat uniq printenv").split(" "),
+    "md5 shasum md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : sleep nproc arch locale test [ [[ cd dirs exit return break continue shift jobs getopts zgrep zcat gzcat bzcat xzcat zstdcat uniq printenv").split(" "),
 );
 /** 引数の先頭が展開・glob で、- で始まり得るか。 */
 const leadsUnfixed = (w: Word): boolean => (w.dyn || w.glob) && /^[\u0001{*?[]/.test(w.t);
@@ -890,8 +925,11 @@ function unfixedOptionWord(name: string, args: Word[]): Word | undefined {
     return f && leadsUnfixed(f) ? f : undefined;
   }
   if (NO_DANGER_OPT.has(name)) return undefined;
-  for (const w of args) {
+  for (let ai = 0; ai < args.length; ai++) {
+    const w = args[ai];
     if (!w.dyn && !w.glob && w.t === "--") return undefined;
+    // jq: 固定の program の後ろの、最後の引用された展開 1 つは、-f -L などが取る相手が無く file として読まれるだけ
+    if (name === "jq" && w.dyn && !w.glob && w.quoted && ai === args.length - 1 && args.slice(0, ai).some((x) => !x.dyn && !x.glob && !x.t.startsWith("-"))) continue;
     if (leadsUnfixed(w)) return w;
   }
   return undefined;
@@ -992,14 +1030,14 @@ const PURE = new Set(
   (
     "ls cat head tail wc grep egrep fgrep echo printf pwd whoami id groups logname date uname hostid uptime df du free ps pgrep pidof pstree " +
     "ss netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp " +
-    "md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep tree jq nproc arch getconf locale " +
+    "md5 shasum md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep tree jq nproc arch getconf locale " +
     "lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois " +
     "findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts " +
     "dmesg sysctl ping ip ifconfig top crontab hostname mount fdisk tail uniq xxd sort zstdcat nmcli resolvectl networkctl timedatectl hostnamectl loginctl"
   ).split(" "),
 );
 const PURE_PLAIN = new Set(
-  ("ls cat head wc grep egrep fgrep echo printf pwd whoami id groups logname uname hostid uptime df du free ps pgrep pidof pstree netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep nproc arch getconf locale lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts jq").split(" "),
+  ("ls cat head wc grep egrep fgrep echo printf pwd whoami id groups logname uname hostid uptime df du free ps pgrep pidof pstree netstat lsof stat file readlink realpath basename dirname which type whereis cut tr tac rev nl column fold expand unexpand paste join comm diff cmp md5 shasum md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 od hexdump strings seq true false : test [ [[ sleep nproc arch getconf locale lscpu lsblk lsmod lspci lsusb vmstat iostat mpstat sar w who users last lastb lastlog printenv dig nslookup host traceroute tracepath whois findmnt blkid getent zcat gzcat bzcat xzcat zgrep zipinfo lsb_release bc expr factor cd pushd popd dirs exit return break continue shift wait jobs read getopts jq").split(" "),
 );
 
 const DENY_CMDS = new Set(
@@ -1019,22 +1057,36 @@ for (const n of DENY_CMDS) {
 }
 const NUMCMP = new Set(["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]);
 const isNum = (w: Word | undefined): boolean => !!w && !w.dyn && /^-?\d+$/.test(w.t);
-function testRule(args: Word[]): V {
+/** 数の固定、または $?（引数を式として読む shell の組み込み command に渡してよい物） */
+const numOrStatus = (w: Word | undefined): boolean => !!w && ((!w.dyn && /^\d+$/.test(w.t)) || w.raw.replace(/["']/g, "") === "$?");
+const testRule: Rule = (args, ctx) => {
+  if (ctx.name === "[" && (args.length === 0 || args[args.length - 1].t !== "]" || args[args.length - 1].quoted)) return A("[ の最後が ] でない（後ろの語が別の意味になり得る）");
   for (let i = 0; i < args.length; i++) {
     const w = args[i];
     if (w.dyn) continue;
-    if (NUMCMP.has(w.t) && !(isNum(args[i - 1]) && isNum(args[i + 1]))) return A("数の比較は両辺が数の固定の時だけ通す（変数は算術として再評価される）");
+    if (w.t === "-t" && args[i + 1] && args[i + 1].t !== "]" && !numOrStatus(args[i + 1])) return A("-t の引数は数の固定と $? だけ通す（式として読まれる）");
+    if (NUMCMP.has(w.t) && !(isNum(args[i - 1]) && isNum(args[i + 1])) && (ctx.name === "[[" || [args[i - 1], args[i + 1]].some((x) => x && (x.dyn || x.glob) && !x.quoted))) return A("数の比較は両辺が数の固定の時だけ通す（変数は算術として再評価される）");
     if (w.t === "-v" || w.t === "-R") return A("test -v / -R は添字を再評価する");
   }
   return OK;
-}
+};
 const rule = (names: string, fn: Rule): void => {
   for (const n of names.split(" ")) RULES[n] = fn;
 };
 
 // 引数に左右されない純粋な物以外（上で PURE に入れたが個別規則が要る物）を個別に上書きする。
 rule("test [ [[", testRule);
-rule("printf", (args) => (args.some((w) => !w.dyn && /^-v/.test(w.t)) ? A("printf -v は変数に代入する（添字が再評価される）") : OK));
+rule("printf", (args) => {
+  if (args.some((w) => !w.dyn && /^-v/.test(w.t))) return A("printf -v は変数に代入する（添字が再評価される）");
+  const k = args[0] && !args[0].dyn && args[0].t === "--" ? 1 : 0;
+  const f = args[k];
+  if (!f) return OK;
+  if (f.dyn || f.glob) return A("printf の書式が静的に決まらない");
+  const specs = f.t.replace(/%%/g, "").match(/%[^a-zA-Z%]*[a-zA-Z]?/g) ?? [];
+  const risky = specs.some((x) => /\*/.test(x) || !/[sbqc]$/.test(x));
+  if (risky && !args.slice(k + 1).every((w) => !w.dyn && !w.glob && /^-?\d+(\.\d+)?$/.test(w.t))) return A("printf の数の書式（%d など・*）の引数は数の固定だけ通す（zsh は式として読む）");
+  return OK;
+});
 rule("tail", (args) => {
   const p = parseOpts(args, "nc");
   if (has(p, "-f", "-F", "--follow", "--retry")) return A("tail -f は終わらない");
@@ -1049,12 +1101,12 @@ rule("sort", (args) => {
 });
 rule("uniq", (args) => {
   const p = parseOpts(args, "fsw", ["--skip-fields", "--skip-chars", "--check-chars"]);
-  if (p.dyn) return A("uniq の引数が静的に決まらない");
+  if (p.dyn || args.some((w) => w.glob)) return A("uniq の引数が静的に決まらない（glob・展開が 2 つ目の出力先になり得る）");
   return p.pos.length > 1 ? D("uniq は 2 つ目の引数の file に書く") : OK;
 });
 rule("xxd", (args) => {
   const p = parseOpts(args, "cglso");
-  return p.pos.length > 1 || p.dyn ? A("xxd は 2 つ目の引数の file に書く可能性") : OK;
+  return p.pos.length > 1 || p.dyn || args.some((w) => w.glob) ? A("xxd は 2 つ目の引数の file に書く可能性") : OK;
 });
 rule("tree", (args) => (has(parseOpts(args, "oLPI"), "-o") ? D("tree -o は file に書く") : OK));
 rule("date", (args) => {
@@ -1140,6 +1192,7 @@ rule("rg", (args) => {
   return OK;
 });
 
+const OUTFILE_CMDS = new Set(["uniq", "xxd", "iconv", "base64", "plutil", "sort"]);
 rule("find", (args, ctx) => {
   if (anyDyn(args)) return A("find の引数が静的に決まらない");
   let v = OK;
@@ -1153,6 +1206,7 @@ rule("find", (args, ctx) => {
       while (j < args.length && !(args[j].t === ";" || args[j].t === "+")) inner.push(args[j++]);
       if (j >= args.length) return A("find -exec の終わりが見えない");
       if (inner.some((w) => /^(ba|z|da|k|a|c|tc|fi)?sh$|^busybox$|^eval$/.test(w.t.split("/").pop() ?? "") || /^\{\}$/.test(w.t) && w === inner[0])) v = worse(v, A("find -exec の先が shell（{} が shell の文字列に入り得る）"));
+      if (args[j].t === "+" && OUTFILE_CMDS.has((inner[0]?.t ?? "").split("/").pop() ?? "")) v = worse(v, A("find -exec … {} + は複数の file を渡す（2 つ目が出力先になる command）"));
       const r = inner.length ? evalWords(inner, ctx.st, false) : A("find -exec の command が空");
       v = worse(v, r.d === "allow" ? OK : r);
       i = j;
@@ -1212,7 +1266,27 @@ function sedScript(s: string): "ok" | "deny" | "ask" {
       continue;
     }
     if (c === "w" || c === "W" || c === "e") return "deny";
-    if ("aicrR".includes(c)) return c === "r" || c === "R" ? "ask" : (i = s.indexOf("\n", i) < 0 ? n : s.indexOf("\n", i), "ok");
+    if ("aic".includes(c)) {
+      // 本文は行の終わりまで。行末が \ なら次の行へ続く。本文の後の行は script の続きとして読む。
+      i++;
+      while (i < n) {
+        const nl = s.indexOf("\n", i);
+        if (nl < 0) {
+          i = n;
+          break;
+        }
+        let k = nl - 1;
+        let bs = 0;
+        while (k >= i && s[k] === "\\") {
+          bs++;
+          k--;
+        }
+        i = nl + 1;
+        if (bs % 2 === 0) break;
+      }
+      continue;
+    }
+    if (c === "r" || c === "R") return "ask";
     if ("btT:".includes(c)) {
       while (i < n && s[i] !== ";" && s[i] !== "\n") i++;
       continue;
@@ -1987,6 +2061,8 @@ rule("tsc", (args) => {
 });
 rule("export readonly", (args) => {
   for (const w of args) {
+    const nm = w.raw.split("=")[0];
+    if (/[$`*?[{~]/.test(nm) || (!w.raw.includes("=") && (w.dyn || w.glob))) return A("export の引数の glob・展開は名前が決まらない");
     const m = /^([A-Za-z_]\w*)=/.exec(w.t);
     if (m && DANGER_ENV.test(m[1])) return D(`環境変数 ${m[1]} の設定は command の実行を変える`);
     if (/^-/.test(w.t) || assignRisky(w)) return A("export の option・添字・再評価される値は確かめられない");
@@ -2041,7 +2117,7 @@ defOpt("stat", "LfcLtZ", "c", `${HV} dereference file-system format printf terse
 defOpt("file", "bciIhLlNnsrzZk0", "fmP", `${HV} brief mime mime-type mime-encoding dereference no-dereference keep-going`);
 defOpt("readlink realpath basename dirname", "fenmqszaP", "", `${HV} canonicalize canonicalize-existing canonicalize-missing no-newline relative-to relative-base no-symlinks quiet strip zero multiple suffix`);
 defOpt("which type whereis whois dig nslookup host traceroute tracepath", "a46bfmqsuvx", "tcpqWCRwlMNSi", `${HV}`);
-defOpt("cut tr tac rev nl column fold expand unexpand paste join comm diff cmp od hexdump strings seq base64 xxd md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum", "abcdefghiklmnoqrstuvwxyzABCDEFGHILNPRSTUVWXZ0123456789", "bdfjlnstwEAZ", `${HV} bytes characters fields delimiter complement only-delimited output-delimiter zero-terminated side-by-side unified context brief recursive ignore-case ignore-all-space ignore-space-change ignore-blank-lines show-c-function new-file no-dereference color width tabs separator padding table table-column-names output-separator decode wrap ignore-garbage check status warn quiet tag text binary strict zero check-order nocheck-order total format equal-width number-nonblank number-format number-separator starting-line-number body-numbering header-numbering footer-numbering join-blank-lines no-renumber bytes-read ignore-initial print-bytes skip-bytes verbose read-bytes endian address-radix output-duplicates traditional`);
+defOpt("cut tr tac rev nl column fold expand unexpand paste join comm diff cmp od hexdump strings seq base64 xxd md5 shasum md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum", "abcdefghiklmnoqrstuvwxyzABCDEFGHILNPRSTUVWXZ0123456789", "bdfjlnstwEAZ", `${HV} bytes characters fields delimiter complement only-delimited output-delimiter zero-terminated side-by-side unified context brief recursive ignore-case ignore-all-space ignore-space-change ignore-blank-lines show-c-function new-file no-dereference color width tabs separator padding table table-column-names output-separator decode wrap ignore-garbage check status warn quiet tag text binary strict zero check-order nocheck-order total format equal-width number-nonblank number-format number-separator starting-line-number body-numbering header-numbering footer-numbering join-blank-lines no-renumber bytes-read ignore-initial print-bytes skip-bytes verbose read-bytes endian address-radix output-duplicates traditional`);
 defOpt("pgrep pidof pstree", "acdfiLlnoOrstuUvVxFGghHPpAaUZ", "tuUPGgsFNnT", `${HV} count delimiter full ignore-case list-name list-full newest oldest parent runstate session terminal uid euid pgroup group nslist ns pidfile inverse exact lightweight signal`);
 defOpt("lsof", "abcCdDfFgGhHiKlLnNoOpPRsStTuUvVwWxXzZ", "cdDgiopsSuUKrTfFeE", `${HV}`);
 defOpt("netstat", "aAcCdeFgGhilLnNoprsStuvVwxXZ46", "", `${HV} all numeric programs listening statistics route interfaces extend verbose wide symbolic tcp udp raw unix timers continuous groups masquerade`);
@@ -2108,7 +2184,7 @@ function optGate(name: string, args: Word[]): V {
 // ---------------------------------------------------------------- D9b: 秘密・外への到達・ssh・git・任意の code
 
 const PATH_CONTENT = new Set(
-  "cat head tail grep egrep fgrep zgrep rg strings wc od hexdump xxd cut paste join comm diff cmp md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 nl tac rev column fold expand unexpand sort uniq sed gsed awk gawk mawk nawk jq zcat gzcat bzcat xzcat zstdcat zipinfo tar unzip gzip gunzip bzip2 xz zstd diff3 look tr".split(" "),
+  "cat head tail grep egrep fgrep zgrep rg strings wc od hexdump xxd cut paste join comm diff cmp md5 shasum md5sum sha1sum sha256sum sha512sum sha224sum sha384sum cksum b2sum base64 nl tac rev column fold expand unexpand sort uniq sed gsed awk gawk mawk nawk jq zcat gzcat bzcat xzcat zstdcat zipinfo tar unzip gzip gunzip bzip2 xz zstd diff3 look tr".split(" "),
 );
 const PATH_LIST = new Set("ls tree du stat readlink realpath find file lsof df".split(" "));
 const PHM = "\u0002";
@@ -2564,14 +2640,24 @@ wrap("xargs", (args, { st }) => {
 });
 wrap("jq", (args) => {
   let v = OK;
-  for (const w of args) {
+  let prog = false;
+  for (let ai = 0; ai < args.length; ai++) {
+    const w = args[ai];
+    // 固定の program の後ろの、最後の引用された展開 1 つは file として読まれるだけ（-f -L などは取る相手が無く、jq が誤りで止まる）
+    if (w.dyn && prog && w.quoted && ai === args.length - 1) continue;
     if (w.dyn) return A("jq の program が静的に決まらない");
+    if (!w.t.startsWith("-")) prog = true;
     const t = w.t;
     if (/^--(from-file|library-path)/.test(t) || (t.startsWith("-") && !t.startsWith("--") && /[fL]/.test(t.slice(1)))) return A("jq の -f / -L は file の中身・探す場所が分からない");
     if (/(^|[^\w$])env\b|\$ENV|\$__prog_args|\binput_filename\b|\bimport\b|\binclude\b|\$__loc__|\binput_line_number\b/.test(t)) v = A("jq の program が環境変数・file 名・module に触れる");
   }
   return v;
 });
+const wrapIf = (names: string, fn: Rule): void => wrap(names.split(" ").filter((n) => RULES[n]).join(" "), fn);
+const SHELL_ARG = /^[A-Za-z0-9_.+-]+$/;
+wrapIf("whereis which type apropos whatis man", (args, { name }) => (args.every((w) => !w.dyn && !w.glob && SHELL_ARG.test(w.t)) ? OK : A(`${name} の引数は固定の英数字だけ通す（shell や正規表現に渡る）`)));
+wrapIf("exit return shift break continue", (args, { name }) => (args.every(numOrStatus) ? OK : A(`${name} の引数は数の固定と $? だけ通す（式として読まれる）`)));
+wrapIf("base64 iconv plutil", (args, { name }) => (args.some((w) => w.dyn || w.glob || /^-[A-Za-z]*o|^--output/.test(w.t)) ? A(`${name} は出力先の file を取る`) : OK));
 wrap("awk gawk mawk nawk", (args) => (args.some((w) => /ENVIRON/.test(w.t)) ? A("awk の ENVIRON は環境変数を出す") : OK));
 
 // env を出す物
