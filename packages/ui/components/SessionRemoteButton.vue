@@ -34,7 +34,7 @@ onBeforeUnmount(() => poll.release());
     :data-running="running"
     @click="remoteOpen = true"
   >
-    <span class="inline-flex items-center gap-1">
+    <span class="inline-flex items-center gap-1 leading-none">
       remote
       <UBadge v-if="running" color="primary" variant="solid" size="sm" :label="String(running)" data-testid="session-remote-running" />
     </span>

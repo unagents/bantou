@@ -1,0 +1,94 @@
+// E1: the temporary chat (sub cap). Shared by the phone / iPad / PC specs: the fake center gets `temp-chat-v1`.
+import { expect, type Page } from "@playwright/test";
+import type { Stack } from "./stack";
+import { CONV, noSideScroll, putConversationSession } from "./conversation-session.shared";
+
+const TEMP = `${CONV}#temp`;
+
+function putTemp(stack: Stack, on = true, err: string | null = null) {
+  putConversationSession(stack);
+  stack.setTempChat(on, err);
+  stack.tempCalls.length = 0;
+  stack.conversations[TEMP] = [{ kind: "assistant_block", seq: 1, at: Date.now(), data: { messageId: "t1", index: 0, block: "text", text: "一時の最初の応答" } }];
+}
+
+/** `go` opens the session page (phone: /s/<name>, PC: the board with the session). */
+export function tempChatTests(test: typeof import("./fixtures").test, go: (page: Page, name: string, query?: string) => Promise<void>) {
+  test.afterEach(({ stack }) => stack.setTempChat(false));
+
+  test("open, send, back: a different frame; main's draft stays", async ({ page, stack }) => {
+    putTemp(stack);
+    await go(page, CONV);
+    const conv = page.getByTestId("conversation-session");
+    const btn = conv.getByTestId("composer-temp");
+    await expect(btn).toBeVisible();
+    const box = (await btn.boundingBox())!;
+    expect(Math.round(box.width)).toBe(44);
+    expect(Math.round(box.height)).toBe(44);
+    await expect(btn).toHaveAttribute("aria-label", "一時チャットを開く");
+    await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
+    await btn.click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await expect(page.getByTestId("temp-band")).toContainText("戻ると消えます。変える操作はしません");
+    expect(page).toHaveURL(/temp=1/);
+    expect(stack.tempCalls).toEqual([`open:${CONV}`]);
+    await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
+    await expect(conv.getByTestId("composer-temp").filter({ visible: true })).toHaveCount(0);
+    await expect(conv.getByTestId("status-permission").filter({ visible: true })).toHaveCount(0);
+    await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("");
+    await conv.getByTestId("composer-input").filter({ visible: true }).fill("一時の質問");
+    const send = page.getByTestId("composer-send").filter({ visible: true });
+    if (await send.count()) await send.click();
+    else await conv.getByTestId("composer-input").filter({ visible: true }).press("Enter");
+    await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: TEMP, text: "一時の質問" }]);
+    expect(await noSideScroll(page)).toBe(true);
+    const back = page.getByTestId("temp-back");
+    expect(Math.round((await back.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+    await back.click();
+    await expect(page.getByTestId("temp-band")).toHaveCount(0);
+    expect(page).not.toHaveURL(/temp=1/);
+    await expect.poll(() => stack.tempCalls).toEqual([`open:${CONV}`, `close:${CONV}`]);
+    await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("main の下書き");
+  });
+
+  test("the device back closes it; a reload opens it again without closing", async ({ page, stack }) => {
+    putTemp(stack);
+    await go(page, CONV);
+    await page.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await expect.poll(() => stack.tempCalls).toEqual([`open:${CONV}`, `open:${CONV}`]);
+    await page.goBack();
+    await expect(page.getByTestId("temp-band")).toHaveCount(0);
+    await expect.poll(() => stack.tempCalls.at(-1)).toBe(`close:${CONV}`);
+  });
+
+  test("a failure shows the reason and stays on main", async ({ page, stack }) => {
+    putTemp(stack, true, "一時チャットは 4 つまで");
+    await go(page, CONV);
+    await page.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("temp-error")).toContainText("4 つまで");
+    await expect(page.getByTestId("temp-band")).toHaveCount(0);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  });
+
+  test("an older center shows no button", async ({ page, stack }) => {
+    putTemp(stack, false);
+    await go(page, CONV);
+    await expect(page.getByTestId("composer")).toBeVisible();
+    await expect(page.getByTestId("composer-temp")).toHaveCount(0);
+  });
+
+  test("the permission ask has no always-allow inside the temp chat", async ({ page, stack }) => {
+    putTemp(stack);
+    const body = { askId: "t-ask", type: "permission", toolName: "Bash", input: { command: "ls" } };
+    stack.conversations[TEMP]!.push({ kind: "ask", seq: 2, at: Date.now(), data: body });
+    stack.conversationPendingAsks[TEMP] = [{ ...body, at: Date.now() }];
+    await go(page, CONV);
+    await page.getByTestId("composer-temp").click();
+    await expect(page.getByTestId("ask-allow")).toBeVisible();
+    await expect(page.getByTestId("ask-always")).toHaveCount(0);
+    delete stack.conversationPendingAsks[TEMP];
+  });
+}

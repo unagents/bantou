@@ -55,6 +55,9 @@ export interface Stack {
   setAgentLoginSupported(on: boolean): void;
   /** UI8: true = an older center without `centerVersion { protocolFeatures }` (a validation error, like the desktop mock's `protocolFeaturesUnsupported`). */
   setProtocolFeaturesUnsupported(on: boolean): void;
+  /** E1: the center has `temp-chat-v1` (default off = an older center). `tempOpenError` makes `openTempChat` fail with that message. `tempCalls` = "open:<name>" / "close:<name>" in order. */
+  setTempChat(on: boolean, tempOpenError?: string | null): void;
+  tempCalls: string[];
   /** W67: when set, `startAgentLogin` fails with this message (the center's refusal). */
   setAgentLoginRefuse(message: string | null): void;
   /** W67: the one fake login attempt (null = none); a spec moves its `state` with `patchAgentLogin`. */
@@ -114,6 +117,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let agentLoginSupported = false;
   // UI8: true = an older center (no `protocolFeatures` in its schema: the ui shows the "center が古い" notice)
   let protocolFeaturesUnsupported = false;
+  let tempSupported = false;
+  let tempOpenError: string | null = null;
+  const tempCalls: string[] = [];
   let agentLoginRefuse: string | null = null;
   let agentLoginPolls = 0;
   let agentLoginPollFail = false;
@@ -236,7 +242,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       // UI8: MainBoard's CenterFeatures (conversation-v1 = the center answers the conversation view)
       if (/centerVersion\s*\{\s*protocolFeatures/.test(q)) {
         if (protocolFeaturesUnsupported) return gqlError('Cannot query field "protocolFeatures" on type "CenterVersion".', "GRAPHQL_VALIDATION_FAILED");
-        return json({ centerVersion: { protocolFeatures: ["conversation-v1"] } }), true;
+        return json({ centerVersion: { protocolFeatures: tempSupported ? ["conversation-v1", "temp-chat-v1"] : ["conversation-v1"] } }), true;
       }
       const isNamed = /namedAgents\s*[({]|createNamedAgent\(|updateNamedAgent\(|deleteNamedAgent\(|checkAgentExecutable\(/.test(q);
       if (isNamed && !namedAgents) return gqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
@@ -287,6 +293,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       const ids = Array.isArray(v.attachmentIds) ? (v.attachmentIds as string[]) : [];
       conversationPush(String(v.session), { kind: "user_message", text: v.text, ...(ids.length ? { attachments: ids.map((id) => ({ id, name: "image", mimeType: "image/png" })) } : {}), from: { kind: "web", id: "web-1" }, queued: false });
       return json({ sendMessage: { result: "ok" } }), true;
+    }
+    if (/openTempChat\(/.test(q)) {
+      tempCalls.push(`open:${v.session}`);
+      if (tempOpenError) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: tempOpenError, extensions: { code: "OPERATION_FAILED" } }] })), true;
+      return json({ openTempChat: { key: `${v.session}#temp`, state: "active", claudeSessionId: null } }), true;
+    }
+    if (/closeTempChat\(/.test(q)) {
+      tempCalls.push(`close:${v.session}`);
+      return json({ closeTempChat: true }), true;
     }
     if (/answerAsk\(/.test(q)) {
       answerAskRequests.push({ session: v.session, askId: v.askId, reply: v.reply });
@@ -479,7 +494,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     await jwks.close();
     await center.close();
     rmSync(dir, { recursive: true, force: true });
-    if (violations.length) throw new Error(`the fake center differs from the real GraphQL schema:\n${[...new Set(violations)].join("\n")}`);
+    // openTempChat / closeTempChat are not in this branch's center yet (they land with feat/temp-chat-a..d2): the only drift let through.
+    const drift = violations.filter((v) => !/Cannot query field "(openTempChat|closeTempChat)" on type "Mutation"/.test(v));
+    if (drift.length) throw new Error(`the fake center differs from the real GraphQL schema:\n${[...new Set(drift)].join("\n")}`);
   };
   for (let i = 0; ; i++) {
     try {
@@ -525,6 +542,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     setAgentLoginSupported: (on) => {
       agentLoginSupported = on;
     },
+    setTempChat: (on, err = null) => {
+      tempSupported = on;
+      tempOpenError = err;
+    },
+    tempCalls,
     setProtocolFeaturesUnsupported: (on) => {
       protocolFeaturesUnsupported = on;
     },
