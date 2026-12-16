@@ -3,10 +3,13 @@
 import { attachesFileObjects } from "../../api/attachment";
 import ImageBig from "./ImageBig.vue";
 import { attachmentImageUrl } from "../../composables/conversationAttachments";
+import { isTempChatFrom, stripTempPrefix } from "../../composables/conversationAsk";
 import type { UserMessageBody } from "../../types/conversation";
 
 const props = defineProps<{ message: Pick<UserMessageBody, "text" | "from" | "queued" | "undelivered"> & { attachments?: UserMessageBody["attachments"] }; session?: string }>();
-const fromLabel = computed(() => props.message.from.label ?? props.message.from.kind);
+const fromTemp = computed(() => isTempChatFrom(props.message.from));
+const fromLabel = computed(() => (fromTemp.value ? "一時チャットから" : (props.message.from.label ?? props.message.from.kind)));
+const bodyText = computed(() => (fromTemp.value ? stripTempPrefix(props.message.text) : props.message.text));
 const web = attachesFileObjects();
 const items = computed(() =>
   (props.message.attachments ?? []).map((a) => ({ id: a.id, label: a.name ?? a.id, url: props.session ? attachmentImageUrl(props.session, a, web) : null })),
@@ -21,7 +24,7 @@ const markBroken = (id: string) => (broken.value = new Set(broken.value).add(id)
   <div class="flex justify-end" data-testid="message-user">
     <div class="max-w-[85%] min-w-0 rounded-lg bg-(--color-cork-elevated) px-3 py-2 text-sm">
       <div class="mb-1 flex items-center gap-2 text-xs text-(--color-cork-muted)">
-        <span data-testid="message-user-from">{{ fromLabel }}</span>
+        <span :class="fromTemp ? 'font-medium' : undefined" :data-from="message.from.kind" data-testid="message-user-from">{{ fromLabel }}</span>
         <UBadge v-if="message.queued" size="sm" variant="subtle" color="neutral" data-testid="message-user-queued">待ち</UBadge>
       </div>
       <div v-if="items.length > 0" class="mb-1 flex flex-wrap gap-1" data-testid="message-user-attachments">
@@ -41,7 +44,7 @@ const markBroken = (id: string) => (broken.value = new Set(broken.value).add(id)
           </span>
         </template>
       </div>
-      <div v-if="message.text.trim() !== ''" class="whitespace-pre-wrap break-words">{{ message.text }}</div>
+      <div v-if="bodyText.trim() !== ''" class="whitespace-pre-wrap break-words">{{ bodyText }}</div>
       <div v-if="message.undelivered" class="mt-1 text-xs text-(--color-cork-muted)" data-testid="message-user-undelivered">再起動で届かなかった</div>
     </div>
     <ImageBig v-if="big" :url="big" testid="message-user-image-big" @close="big = null" />
