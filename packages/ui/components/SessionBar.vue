@@ -60,7 +60,7 @@ watch(() => props.modelMark, () => nextTick(measure), { deep: true });
     </UTooltip>
     <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
     <!-- Phone: the short mark only; it hides whole (wraps out of the clipped box) before the name loses a pixel. -->
-    <div v-if="modelMark && phone" ref="markBox" class="flex h-5 min-w-0 shrink-[1000] flex-wrap overflow-hidden" :class="markHidden ? 'invisible' : ''" :inert="markHidden" :aria-hidden="markHidden ? 'true' : undefined" data-testid="session-model-mark-box">
+    <div v-if="modelMark && phone" ref="markBox" class="flex h-5 min-w-0 shrink-[1000000] flex-wrap overflow-hidden" :class="markHidden ? 'invisible' : ''" :inert="markHidden" :aria-hidden="markHidden ? 'true' : undefined" data-testid="session-model-mark-box">
       <span class="w-0" aria-hidden="true" />
       <SessionModelMark class="shrink-0" :session="modelMark" short />
     </div>
