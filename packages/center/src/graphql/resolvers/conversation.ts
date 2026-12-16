@@ -140,8 +140,8 @@ export const conversationMutationResolvers: Record<string, Resolver> = {
     const stm = isTempKey(session) ? tempOf(ctx)?.sendToMain : undefined;
     if (stm && args.askId.startsWith("stm-")) {
       const r = await stm.answer(args.askId, reply.decision === "allow" ? "send" : "cancel", clientOf(ctx));
-      if (r.ok) return { result: "ok", decision: reply.decision === "allow" && r.resolution === "sent" ? "allow" : "deny", by: null, message: r.resolution === "failed" && r.result && !r.result.ok ? r.result.reason : null };
-      if (r.reason === "already_resolved") return { result: "already_resolved", decision: r.resolution === "sent" ? "allow" : "deny", by: null, message: null };
+      if (r.ok) return { result: "ok", decision: reply.decision === "allow" && r.resolution === "sent" ? "allow" : "deny", by: null, message: r.resolution === "failed" && r.result && !r.result.ok ? r.result.reason : null, queued: r.result?.ok === true ? r.result.queued : null, resolution: r.resolution };
+      if (r.reason === "already_resolved") return { result: "already_resolved", decision: r.resolution === "sent" ? "allow" : "deny", by: null, message: null, queued: null, resolution: r.resolution };
       return { result: "unknown", decision: null, by: null, message: null };
     }
     const r = c.askBroker.answer(args.askId, reply, clientOf(ctx));

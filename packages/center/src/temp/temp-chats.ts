@@ -35,6 +35,7 @@ export interface TempChatsDeps {
   gateUrl?: () => string | undefined;
   /** 利用者の MCP の道具が読むだけか（readOnlyHint）。省略時は全部 ask。 */
   mcpReadOnly?: GateOptions["mcpReadOnly"];
+  stateDir?: string;
   claudePath?: string;
   prefixArgs?: string[];
   driverFactory?: ConversationSupervisorOptions["driverFactory"];
@@ -138,7 +139,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         d.hub.push(key, { type: "event", event: { kind: "ask", askId: a.askId, type: a.type, toolName: a.toolName, input: a.input, description: a.description, at, sessionId } } as unknown as NormalizedOutput);
       } else {
         const r = ev as SendToMainResolvedEvent;
-        d.hub.push(key, { type: "event", event: { kind: "ask_resolved", askId: r.askId, decision: r.resolution === "sent" ? "allow" : r.resolution === "declined" || r.resolution === "cancelled" ? "deny" : "cancelled", by: r.by, at, sessionId } } as unknown as NormalizedOutput);
+        d.hub.push(key, { type: "event", event: { kind: "ask_resolved", askId: r.askId, decision: r.resolution === "sent" ? "allow" : r.resolution === "declined" || r.resolution === "cancelled" ? "deny" : "cancelled", resolution: r.resolution, ...(r.queued !== undefined ? { queued: r.queued } : {}), by: r.by, at, sessionId } } as unknown as NormalizedOutput);
       }
     },
   });
@@ -173,7 +174,7 @@ export function createTempChats(d: TempChatsDeps): TempChats {
         const name = typeof req.request.tool_name === "string" ? req.request.tool_name : "";
         let p;
         try {
-          p = judgeTool(name, req.request.input, d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {});
+          p = judgeTool(name, req.request.input, { ...(d.mcpReadOnly ? { mcpReadOnly: d.mcpReadOnly } : {}), ...(d.stateDir ? { stateDir: d.stateDir } : {}) });
         } catch (e) {
           return { ok: true, response: { behavior: "deny", message: `判定に失敗したので断る: ${(e as Error).message}` } };
         }

@@ -6,6 +6,7 @@
  */
 import { selfCommand } from "../status-line.js";
 import { judgeBash } from "./bash-policy.js";
+import { judgePathTool, judgeWebFetch } from "./path-policy.js";
 import { SUB_ALLOWED_COORDINATOR_TOOLS, SUB_ALLOWED_TOOLS } from "./temp-tools.js";
 import { isTempKey } from "./types.js";
 
@@ -17,10 +18,14 @@ export interface GateResult {
 export interface GateOptions {
   /** 利用者の MCP の道具が readOnlyHint === true か。分からなければ undefined（→ ask）。 */
   mcpReadOnly?(server: string, tool: string): boolean | undefined;
+  /** center の state dir（読めない場所）と相対 path の基準 */
+  stateDir?: string;
+  cwd?: string;
 }
 
-const ALLOW_TOOLS = new Set(["Read", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "Task", "Agent"]);
+const ALLOW_TOOLS = new Set(["WebSearch", "Task", "Agent"]);
 const DENY_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+const PATH_TOOLS = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead"]);
 const BANTOU_MCP = "bantou";
 const COORDINATOR_MCP = "bantou-coordinator";
 
@@ -42,7 +47,20 @@ export function judgeTool(name: unknown, input: unknown, opts: GateOptions = {})
     if (name === "Bash") {
       const cmd = typeof input === "object" && input !== null ? (input as { command?: unknown }).command : undefined;
       if (typeof cmd !== "string") return res("deny", "Bash の command が文字列でない");
+      const inp = input as Record<string, unknown>;
+      if (inp.dangerouslyDisableSandbox === true) return res("deny", "一時チャットでは sandbox を外せない");
+      if (inp.run_in_background === true) return res("deny", "一時チャットでは裏で流さない");
       const r = judgeBash(cmd);
+      const known = new Set(["command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"]);
+      if (r.decision === "allow" && Object.keys(inp).some((k) => !known.has(k))) return res("ask", "知らない引数が付いた Bash");
+      return res(r.decision, r.reason);
+    }
+    if (PATH_TOOLS.has(name)) {
+      const r = judgePathTool(name, input, { ...(opts.stateDir ? { stateDir: opts.stateDir } : {}), ...(opts.cwd ? { cwd: opts.cwd } : {}) });
+      return res(r.decision, r.reason);
+    }
+    if (name === "WebFetch") {
+      const r = judgeWebFetch(input);
       return res(r.decision, r.reason);
     }
     if (ALLOW_TOOLS.has(name)) return res("allow", "読む・調べる道具");
@@ -93,8 +111,8 @@ export function handleGate(deps: GateDeps, req: GateRequest): GateResponse {
     return { status: 400, json: { error: "bad body" } };
   }
   if (typeof b !== "object" || b === null || typeof (b as { tool_name?: unknown }).tool_name !== "string") return { status: 400, json: { error: "bad body" } };
-  const r = b as { tool_name: string; tool_input?: unknown };
-  return { status: 200, json: judgeTool(r.tool_name, r.tool_input, deps) };
+  const r = b as { tool_name: string; tool_input?: unknown; cwd?: unknown };
+  return { status: 200, json: judgeTool(r.tool_name, r.tool_input, typeof r.cwd === "string" && r.cwd.startsWith("/") ? { ...deps, cwd: r.cwd } : deps) };
 }
 
 export interface GateHookConfig {

@@ -56,6 +56,20 @@ const DROP_VARIADIC = new Set(["--disallowedTools", "--disallowed-tools", "--all
 /** env から外す key（permission を飛ばす道・messenger の登録）。 */
 const DANGEROUS_ENV = /(SKIP_PERMISSION|BYPASS|DANGEROUS|PERMISSION_MODE|ACCEPT_EDITS|AUTO_MODE|ALLOWED_TOOLS|IS_SANDBOX|MESSENGER|REMOTE_CONTROL|RESUME|CONTINUE|SESSION_ID)/i;
 
+/** main の秘密らしい env の名前。claude が動くのに要る物（認証・proxy・PATH・HOME）は下の KEEP で残す。 */
+const SECRET_ENV = /(TOKEN|SECRET|PASSW|CREDENTIAL|PRIVATE|APIKEY|API_KEY|_KEY$|^KEY$|AUTH|COOKIE|SESSION_ID)/i;
+const KEEP_ENV = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL|MODEL|[A-Z_]*)|CLAUDE_CODE_[A-Z_]*|CLAUDE_CONFIG_DIR|AWS_(ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|PROFILE|REGION|DEFAULT_REGION)|GOOGLE_APPLICATION_CREDENTIALS|(HTTPS?|ALL|NO)_PROXY|(https?|all|no)_proxy)$/;
+/** mcp-config が `${NAME}` で参照する env の名前。 */
+const mcpRefs = (args: readonly string[]): Set<string> => {
+  const out = new Set<string>();
+  for (let i = 0; i < args.length; i++) {
+    const t = args[i];
+    const v = t === "--mcp-config" ? args[i + 1] : t.startsWith("--mcp-config=") ? t.slice(13) : undefined;
+    if (v) for (const m of v.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)) out.add(m[1]);
+  }
+  return out;
+};
+
 const isFlag = (s: string | undefined): boolean => s !== undefined && s.startsWith("-") && s.length > 1;
 
 /** sub の system 指示（日本語）。 */
@@ -72,7 +86,7 @@ export function tempSystemPrompt(session: string): string {
 }
 
 /** --settings の JSON を sub 向けに直す。許可の規則・既定の mode・bypass の道を外す。JSON でなければ undefined（外す）。 */
-export function tempSettings(value: string, gate?: GateHookConfig): string | undefined {
+export function tempSettings(value: string, gate?: GateHookConfig, session?: string): string | undefined {
   let s: unknown;
   try {
     s = JSON.parse(value);
@@ -91,6 +105,12 @@ export function tempSettings(value: string, gate?: GateHookConfig): string | und
   if (gate) {
     // 関門: 全部の道具の PreToolUse。--settings は user・project・local の設定より強いので、disableAllHooks を false に固定する。
     o.disableAllHooks = false;
+    // 利用者の設定の env が BANTOU_* を上書きして関門の行き先を変える道を塞ぐ（関門の値で固定する）
+    const env = typeof o.env === "object" && o.env !== null && !Array.isArray(o.env) ? { ...(o.env as Record<string, unknown>) } : {};
+    for (const k of Object.keys(env)) if (/^BANTOU_/i.test(k)) delete env[k];
+    env.BANTOU_TEMP_GATE_URL = gate.url;
+    if (session !== undefined) env.BANTOU_TEMP_GATE_KEY = tempKey(session);
+    o.env = env;
     delete o.allowManagedHooksOnly;
     const h = typeof o.hooks === "object" && o.hooks !== null && !Array.isArray(o.hooks) ? { ...(o.hooks as Record<string, unknown>) } : {};
     const pre = Array.isArray(h.PreToolUse) ? h.PreToolUse : [];
@@ -178,7 +198,7 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     }
     if (name === "--settings") {
       const v = inlineVal ?? a[++i];
-      const s = v === undefined ? undefined : tempSettings(v, input.gate);
+      const s = v === undefined ? undefined : tempSettings(v, input.gate, input.session);
       if (s === undefined) notes.push("外した: --settings（JSON でない）");
       else rest.push("--settings", s);
       sawSettings = true;
@@ -193,7 +213,7 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     }
     rest.push(t);
   }
-  if (!sawSettings && input.gate) rest.push("--settings", tempSettings("{}", input.gate) as string);
+  if (!sawSettings && input.gate) rest.push("--settings", tempSettings("{}", input.gate, input.session) as string);
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     "--permission-prompt-tool", "stdio",
@@ -205,8 +225,13 @@ export function buildTempLaunch(input: TempLaunchInput): TempLaunch {
     ...rest,
   ];
   const env: NodeJS.ProcessEnv = {};
+  const refs = mcpRefs(input.main.args);
   for (const [k, v] of Object.entries(input.main.env)) {
     if (k === "BANTOU_SESSION_TOKEN") continue;
+    if (!refs.has(k) && (k.startsWith("BANTOU_") || (SECRET_ENV.test(k) && !KEEP_ENV.test(k)))) {
+      notes.push(`外した env: ${k}`);
+      continue;
+    }
     if (DANGEROUS_ENV.test(k)) {
       notes.push(`外した env: ${k}`);
       continue;

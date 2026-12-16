@@ -190,7 +190,13 @@ export function sendToMainStateOf(o: { decision?: AskResolvedBody["decision"] | 
   return "failed";
 }
 
-export function sendToMainLineOf(state: SendToMainState, reason?: string | null): string {
+/** 閉じた理由（center が足した resolution）。古い center・不明なら null */
+export function sendToMainLineOf(state: SendToMainState, reason?: string | null, resolution?: string | null): string {
+  if (state === "failed" && !reason) {
+    if (resolution === "expired") return "送りませんでした（5 分以内に答えなかったので期限切れです）";
+    if (resolution === "closed") return "送りませんでした（一時チャットが閉じました）";
+    if (resolution === "failed") return "送れませんでした（main が止まっています）";
+  }
   switch (state) {
     case "sent":
       return "main に送りました";

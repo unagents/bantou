@@ -10,6 +10,12 @@ import type { SendToMainResult } from "./types.js";
 export const SEND_TO_MAIN_MAX_CHARS = 8000;
 export const SEND_TO_MAIN_TIMEOUT_MS = 5 * 60_000;
 export const SEND_TO_MAIN_PREFIX = "[一時チャットより]";
+/** 制御文字（改行と tab 以外）・bidi・zero-width・行区切りを取り除く。 */
+const CTRL_RE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]/g;
+/** card に出す文と main に入れる文の元になる、唯一の整形。行の頭の偽の `[一時チャットより]` は `\` を付けて無害にする。 */
+export function sanitizeSendText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(CTRL_RE, "").replace(/^([ \t]*)([[［]\s*一時チャットより\s*[\]］])/gm, "$1\\$2");
+}
 export const TEMP_CHAT_FROM: ClientRef = { kind: "temp-chat", label: "一時チャット" };
 
 /** 画面（確認の card）が受ける event の本文。hub の `ask` と同じ流れで、type と toolName が `send_to_main`。 */
@@ -33,6 +39,8 @@ export interface SendToMainResolvedEvent {
   askId: string;
   type: "send_to_main";
   resolution: SendToMainResolution;
+  /** 送れた時、main が仕事中で順番待ちに入ったか（足しただけの項目。古い画面は無視する） */
+  queued?: boolean;
   by: ClientRef;
 }
 
@@ -80,6 +88,7 @@ export function createSendToMain(o: SendToMainOptions): SendToMain {
   const newId = o.newId ?? (() => `stm-${now().toString(36)}-${(seq++).toString(36)}`);
   const waiting = new Map<string, Waiting>();
   const resolved = new Map<string, SendToMainResolution>();
+  const delivering = new Set<string>(); // 送っている途中の key（終わるまで次の確認を断る）
 
   const outcomeOf = (r: SendToMainResolution, result?: SendToMainResult): SendToMainOutcome => {
     if (r === "sent") return { status: "sent", queued: result?.ok === true && result.queued, message: "main の cap へ送った" };
@@ -90,9 +99,11 @@ export function createSendToMain(o: SendToMainOptions): SendToMain {
   };
 
   return {
-    request({ session, key, text }) {
+    request({ session, key, text: rawText }) {
+      const text = sanitizeSendText(rawText);
       if (text.trim() === "") return Promise.resolve({ status: "rejected", message: "本文が空" });
       if (text.length > SEND_TO_MAIN_MAX_CHARS) return Promise.resolve({ status: "rejected", message: `本文が長すぎる（最大 ${SEND_TO_MAIN_MAX_CHARS} 文字）` });
+      if (delivering.has(key)) return Promise.resolve({ status: "rejected", message: "前の確認の送信の途中。終わるまで次は送れない" });
       for (const w of waiting.values()) if (w.key === key) return Promise.resolve({ status: "rejected", message: "前の送る前の確認が利用者の答え待ち。1 つずつしか送れない" });
       const askId = newId();
       const ask: SendToMainAskEvent = { kind: "ask", askId, type: "send_to_main", toolName: "send_to_main", session, input: { text }, description: "main の cap へ送る前の確認", expiresAt: now() + timeoutMs };
@@ -105,7 +116,7 @@ export function createSendToMain(o: SendToMainOptions): SendToMain {
           resolved.set(askId, r);
           while (resolved.size > 200) resolved.delete(resolved.keys().next().value as string);
           try {
-            o.publish(key, { kind: "ask_resolved", askId, type: "send_to_main", resolution: r, by });
+            o.publish(key, { kind: "ask_resolved", askId, type: "send_to_main", resolution: r, ...(result?.ok === true ? { queued: result.queued } : {}), by });
           } catch {
             /* 配りの失敗で道具の答えは止めない */
           }
@@ -136,10 +147,14 @@ export function createSendToMain(o: SendToMainOptions): SendToMain {
       waiting.delete(askId);
       clearTimeout(w.timer);
       resolved.set(askId, "sent");
+      delivering.add(w.key);
       try {
         result = await o.deliver(ask.session, `${SEND_TO_MAIN_PREFIX}\n${ask.input.text}`, TEMP_CHAT_FROM);
       } catch (e) {
         result = { ok: false, reason: e instanceof Error ? e.message : String(e) };
+      }
+      finally {
+        delivering.delete(w.key);
       }
       const resolution: SendToMainResolution = result.ok ? "sent" : "failed";
       resolved.set(askId, resolution);

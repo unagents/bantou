@@ -45,6 +45,10 @@ export const conversationTypeDefs = /* GraphQL */ `
     decision: String
     by: JSON
     message: String
+    """ 一時チャットの「main へ送る」: 送れた時、main が仕事中で順番待ちに入ったか """
+    queued: Boolean
+    """ 同: 閉じた理由 sent | declined | cancelled | expired | closed | failed """
+    resolution: String
   }
   """ 待っている問い（新しく開いた client が出す用）。中身は center の PendingAsk の JSON。 """
   type PendingAskGql {

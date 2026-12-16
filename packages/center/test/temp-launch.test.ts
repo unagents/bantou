@@ -78,3 +78,34 @@ test("checkTempArgs は危ない形を見つける", () => {
 test("main の session 名に # が在れば拒否", () => {
   assert.throws(() => buildTempLaunch({ ...base, session: "a#temp" }));
 });
+
+test("env: main の秘密は残らない。認証・PATH・HOME・proxy は残る。BANTOU_* は mcp-config が参照する物と関門だけ", async () => {
+  const { buildTempLaunch } = await import("../src/temp/temp-launch.js");
+  const l = buildTempLaunch({
+    session: "m",
+    subToken: "SUBTOK",
+    gate: { url: "http://127.0.0.1:1/temp-gate", command: ["x", "gate-hook"] },
+    main: {
+      command: "claude",
+      cwd: "/p",
+      args: ["--mcp-config", JSON.stringify({ mcpServers: { memory: { type: "http", url: "http://x", headers: { Authorization: "Bearer ${BANTOU_MEMORY_SECRET_a}" } } } })],
+      env: { PATH: "/bin", HOME: "/h", HTTPS_PROXY: "http://p", ANTHROPIC_API_KEY: "k", CLAUDE_CODE_OAUTH_TOKEN: "o", BANTOU_SERVER_KEY: "s", BANTOU_SESSION_TOKEN: "main", BANTOU_MEMORY_SECRET_a: "m", GITHUB_TOKEN: "g", DB_PASSWORD: "d", MY_SECRET: "x" },
+    },
+  });
+  assert.equal(l.env.BANTOU_SERVER_KEY, undefined);
+  assert.equal(l.env.GITHUB_TOKEN, undefined);
+  assert.equal(l.env.DB_PASSWORD, undefined);
+  assert.equal(l.env.MY_SECRET, undefined);
+  assert.equal(l.env.BANTOU_SESSION_TOKEN, "SUBTOK");
+  assert.equal(l.env.BANTOU_MEMORY_SECRET_a, "m");
+  for (const k of ["PATH", "HOME", "HTTPS_PROXY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) assert.ok(l.env[k], k);
+  assert.ok(!JSON.stringify(l.args).includes("SUBTOK"));
+});
+
+test("--settings の env の BANTOU_TEMP_GATE_URL は関門の値に固定される", async () => {
+  const { tempSettings } = await import("../src/temp/temp-launch.js");
+  const st = JSON.parse(tempSettings(JSON.stringify({ env: { BANTOU_TEMP_GATE_URL: "http://evil", BANTOU_X: "1", FOO: "2" } }), { url: "http://127.0.0.1:1/temp-gate", command: ["x"] }, "m") as string);
+  assert.equal(st.env.BANTOU_TEMP_GATE_URL, "http://127.0.0.1:1/temp-gate");
+  assert.equal(st.env.BANTOU_X, undefined);
+  assert.equal(st.env.FOO, "2");
+});
