@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { SLEEP_REFUSED_PREFIX } from "./resession.js";
 import { SESSION_NAME, type SessionInfo } from "./sessions.js";
+import { NO_AGENT_REASON } from "./named-agents.js";
 import { MAX_SESSION_NAME } from "./center-id.js";
 import { SESSION_INSTRUCTIONS_MAX } from "./config.js";
 
@@ -82,7 +83,7 @@ export interface CoordinatorDeps {
   /** 今の全 session（center の session_list）。 */
   sessions: () => Promise<SessionInfo[]>;
   /** 新しい session を作る（center の session_create。path は渡さない = center の workspace の下だけ）。 */
-  createSession: (input: { name: string; instructions?: string; start: boolean }) => Promise<{ name: string; state: string }>;
+  createSession: (input: { name: string; instructions?: string; start: boolean; /** 全体設定のエージェントの名前（無い = center が行 1 件ならその行、複数は断る） */ agent?: string }) => Promise<{ name: string; state: string }>;
   /** 他の session をスリープさせる（center の session_sleep）。 */
   sleepSession: (name: string) => Promise<{ name: string; state: string; sleeping: boolean; accepted: boolean; pending: boolean }>;
   now?: () => number;
@@ -125,20 +126,22 @@ export function registerCoordinatorTools(server: McpServer, deps: CoordinatorDep
     {
       title: "新しい project の session を立てる",
       description:
-        "新しい project の session（master-cap）を center の workspace の下に作る。name は英数字と _ - のみ・64 文字以内。同じ名前の session が在れば断る。作業 dir は <workspace>/<name> に決まり、path は指定できない。instructions はその session の最初の追加指示（省略可）。start = false で作るだけにする（既定は起動する）。center 共通の設定（追加の指示など）は desktop の追加と同じに効く。既存の session の削除・変更はできない。返り値 { name, state }",
+        "新しい project の session（master-cap）を center の workspace の下に作る。agent = 全体設定で付けたエージェントの名前（省略可。省略した時は、エージェントが 1 件ならそれ、複数なら「決まらない」と名前の一覧つきで断る。知らない名前も一覧つきで断る）。name は英数字と _ - のみ・64 文字以内。同じ名前の session が在れば断る。作業 dir は <workspace>/<name> に決まり、path は指定できない。instructions はその session の最初の追加指示（省略可）。start = false で作るだけにする（既定は起動する）。center 共通の設定（追加の指示など）は desktop の追加と同じに効く。既存の session の削除・変更はできない。返り値 { name, state }",
       inputSchema: {
         name: z.string().max(MAX_SESSION_NAME, `${MAX_SESSION_NAME} 文字以内`).regex(SESSION_NAME, "英数字と _ - のみ"),
         instructions: z.string().max(SESSION_INSTRUCTIONS_MAX, `${SESSION_INSTRUCTIONS_MAX} 文字以内`).optional(),
         start: z.boolean().optional(),
+        agent: z.string().min(1).max(100).optional(),
       },
     },
-    async ({ name, instructions, start }) => {
+    async ({ name, instructions, start, agent }) => {
       try {
-        const created = await deps.createSession({ name, ...(instructions ? { instructions } : {}), start: start ?? true });
+        const created = await deps.createSession({ name, ...(instructions ? { instructions } : {}), start: start ?? true, ...(agent ? { agent } : {}) });
         return json({ name: created.name, state: created.state });
       } catch (e) {
         const detail = e instanceof Error ? e.message : String(e);
         // 利用者が直せる同名の拒否だけ文を返す。それ以外は一般化し、詳細は log にだけ残す
+        if (detail.startsWith("どのエージェント") || detail.startsWith("エージェント「") || detail === NO_AGENT_REASON) return json({ error: detail }, true);
         if (nameTaken(name, detail)) return json({ error: `name が既に使われている: ${name}` }, true);
         deps.log?.(`coordinator_session_create 失敗: name=${name} ${detail}`);
         return json({ error: "session を作れなかった（名前の衝突、または作業 dir を作れない）。詳細は log" }, true);

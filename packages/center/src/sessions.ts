@@ -1,6 +1,7 @@
 import { mkdir, rename } from "node:fs/promises";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
+import type { PickResult } from "./named-agents.js";
 import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
 import { errorClassOf } from "./agents/codex/rollout.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -150,6 +151,10 @@ export const sessionCreateSchema = {
   path: z.string().min(1).optional().describe("絶対パス。省略時は <workspace>/<name>（無ければ作る）"),
   permissionMode: z.enum(PERMISSION_MODES).optional().describe("省略時 auto"),
   start: z.boolean().optional().describe("false = 作って保存するだけで起動しない。省略時は起動する"),
+  agent: z.string().optional().describe("エージェントの種類（claude・codex）。省略時は種類と同じ id の行、無ければ行が 1 件だけの時その行"),
+  agentId: z.string().optional().describe("全体設定のエージェントの id。在ればその行"),
+  agentName: z.string().optional().describe("全体設定のエージェントの名前（統括の道具から）。coordinator = true と使う"),
+  coordinator: z.boolean().optional().describe("統括の道具から: 名前が無い時、行が 1 件ならその行・複数は断る（claude の行を黙って選ばない）"),
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
 };
 
@@ -192,7 +197,7 @@ export interface SessionManager {
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -272,6 +277,8 @@ export function createSessionManager(opts: {
   namedLaunch?: (agentId: string) => NamedLaunch | { error: string } | undefined;
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
   namedAgentInfo?: (agentId: string) => { kind: string; name: string } | null;
+  /** session の記録（agentId・agent）→ 使う行（named-agents.ts の pickAgentRow。唯一の引き方）。無い時は旧来（agentId の無い記録は暗黙の既定）。 */
+  pickAgent?: (rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean; coordinator?: { agentName?: string | undefined } }) => PickResult;
   supervisor: RemoteControlSupervisor;
   store: JsonListStore<SavedSession>;
   /** claude 以外の session の保存先（agent-sessions.json）。省略時は読まない。この版の center が使えないエージェントの記録は起こさず、書き換えもしない。 */
@@ -1020,10 +1027,21 @@ export function createSessionManager(opts: {
     if (issues.length) throw new Error(`設定が不正: ${issues.join(" / ")}`);
   };
 
+  /** 記録が agentId の行を使うか（agentId の無い記録は pickAgent で引く。決まらない時は同じ種類の行を使う物として数える = 外せない側）。 */
+  const usesAgent = (r: SavedSession, agentId: string): boolean => {
+    if (r.agentId) return r.agentId === agentId;
+    if (!opts.pickAgent) return (r.agent ?? "claude") === agentId;
+    const p = opts.pickAgent({ agent: r.agent });
+    if (p?.ok) return p.row.id === agentId;
+    const kind = opts.namedAgentInfo?.(agentId)?.kind;
+    return (kind ?? agentId) === agentOf(r.agent);
+  };
   /** 記録の agentId と、画面に出す名前。agentId の無い記録は種類の既定の agent（id = 名前 = 種類）。 */
   const agentIdent = (r: SavedSession | undefined): { agentId: string; agentName: string } => {
     if (!r?.agentId) {
       const k = agentOf(r?.agent);
+      const p = opts.pickAgent?.({ agent: r?.agent });
+      if (p?.ok) return { agentId: p.row.id, agentName: p.row.name };
       return { agentId: k, agentName: k };
     }
     return { agentId: r.agentId, agentName: opts.namedAgentInfo?.(r.agentId)?.name ?? r.agentId };
@@ -1116,11 +1134,21 @@ export function createSessionManager(opts: {
 
   /** supervisor.add に渡す物を 1 か所で組む（agent・agentConfig・instructions 等。項目が増えてもここだけ直す）。 */
   const namedOpt = (s: SavedSession): { named?: NamedLaunch; namedResolve?: NamedResolve } => {
-    if (!s.agentId || !opts.namedLaunch) return {};
+    if (!opts.namedLaunch) return {};
     const launch = opts.namedLaunch;
-    const id = s.agentId;
-    // 実行 file と置き場は起動のたびに引き直す（start の直前）。add の時には固めない
-    return { namedResolve: () => launch(id) };
+    const pick = opts.pickAgent;
+    if (!pick) {
+      if (!s.agentId) return {};
+      const id = s.agentId;
+      return { namedResolve: () => launch(id) };
+    }
+    // 実行 file と置き場・使う行は起動のたびに引き直す（start の直前）。0 件・決まらない・行が無い時は理由つきで断る（記録は触らない）
+    return {
+      namedResolve: () => {
+        const p = pick({ agentId: s.agentId, agent: s.agent });
+        return p.ok ? launch(p.row.id) : { error: p.reason };
+      },
+    };
   };
   const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings), ...namedOpt(s) });
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
@@ -1654,8 +1682,13 @@ export function createSessionManager(opts: {
           kind = na.kind;
           // 新しく作る session には常に agentId を書く
           agentId = input.agentId;
+        } else if (opts.pickAgent) {
+          // agentId の無い指定（古い画面）も同じ引き方。0 件・決まらないは理由つきで断る
+          const p = opts.pickAgent(input.coordinator || input.agentName !== undefined ? { coordinator: { agentName: input.agentName } } : { agent: kind, anyIfSingle: true });
+          if (!p.ok) throw new Error(p.reason);
+          agentId = p.row.id;
+          kind = p.row.kind;
         } else if (opts.namedAgentInfo) {
-          // agentId の無い指定（古い画面）: 種類と同じ id の行、無ければその種類の行が 1 件ならそれ（細かい形は C5）
           const k = agentOf(kind);
           if (opts.namedAgentInfo(k)) agentId = k;
         }
@@ -2430,7 +2463,7 @@ export function createSessionManager(opts: {
         return { info: info(await settle(name, st)), restarted: true, changed: true };
       }),
 
-    sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => (r.agentId ?? r.agent ?? "claude") === agentId).map((r) => r.name))],
+    sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
     start: async (name, o = {}) => info(await supervisor.start(name, o.resume ? { resume: true } : {})),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };

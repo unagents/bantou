@@ -204,14 +204,14 @@ export const MEMORY_USAGE: SystemInstructionPart = {
  */
 export const COORDINATOR_USAGE: SystemInstructionPart = {
   id: "coordinator",
-  version: 4,
+  version: 5,
   title: "統括の MCP の server を設定に書いた session だけ: 各 session の状態を session_brief で読む",
   when: (ctx) => ctx.coordinator === true,
   text: (ctx) =>
     [
       "[統括の session]",
       `- この session には、他の session の状態を見渡す統括の MCP の server が設定に書かれている（道具 session_brief と coordinator_session_create。${wordingOf(ctx).name} の側の名前は ${wordingOf(ctx).tool("<その server の名前>", "<道具名>")}）。自分の project の master-cap でもある。`,
-      "- 新しい project の session を立てる時は coordinator_session_create（name・instructions（省略可）・start（既定は起動する））。作業 dir は center が決める。同じ名前は断られる。既存の session は消せない・変えられない。",
+      "- 新しい project の session を立てる時は coordinator_session_create（name・instructions（省略可）・start（既定は起動する）・agent（全体設定のエージェントの名前。エージェントが複数ある時は指定する。省略して決まらない時は名前の一覧つきで断られる））。作業 dir は center が決める。同じ名前は断られる。既存の session は消せない・変えられない。",
       "- 状態を読む道具は session_brief。各 session の状態（起動の状態・作業状態・context の使用量・remote の件数）を 1 行ずつ読む。件数だけで、report や結果の本文は入らない。",
       "- 他の session の作業の中身には踏み込まない。各 project の進め方はその session の master-cap が決める。他の session の remote-cap や worker に直接は指示しない。",
       "- 他の session の作業 dir と、center の状態 dir の file は Read しない。",

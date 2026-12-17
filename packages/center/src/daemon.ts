@@ -13,7 +13,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { resolveClaude } from "./agents/registry.js";
+import { resolveClaude, setClaudeCheck, claudeExecutableProblem } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -120,6 +120,16 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // GUI 起動（macOS の bantou.app の sidecar）は PATH が最小。center 自身と、子（session・MCP の npx 等）が継承する PATH をここで補う
   process.env.PATH = (await resolveSessionPath(log)).path;
   const claude = await resolveClaude(config.remoteControl.claude, log);
+  // 行ごとの解決: 起動のたびに探す。見つかった結果（PATH 任せ以外）だけ覚える。見つからなければ、次の起動で探し直す（後から入れても center の起こし直しは要らない）
+  let claudeFound: Awaited<ReturnType<typeof resolveClaude>> | undefined = claude.source === "PATH" ? undefined : claude;
+  const claudeNow = async () => {
+    if (claudeFound) return claudeFound;
+    const r = await resolveClaude(config.remoteControl.claude, log);
+    if (r.source !== "PATH") claudeFound = r;
+    return r;
+  };
+  // listAgents の claude: 実行 file が無ければ available: false（起動のたびに探し直すので、後から入れれば使える）
+  setClaudeCheck(() => claudeExecutableProblem((claudeFound ?? claude).path));
   // 起動直後の利用者の入力の停止（center の memory だけ）。events は後で作るので、呼ばれる時に参照する
   const inputLock = createInputLock({ log, onChange: (name) => events.publish({ reason: "changed", name }), onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason) });
   // 起動の指示（引数で渡す）を渡し終えたかの受け手。結果は supervisor が決める（startup-input.ts）
@@ -167,6 +177,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     configPath,
     log,
     claude,
+    resolveClaude: claudeNow,
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
     referencePlugins: createReferencePlugins(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR), log),
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
@@ -302,6 +313,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,
     namedAgentInfo: (agentId) => namedAgents.getSync(agentId),
+    pickAgent: (rec) => namedAgents.pickFor(rec),
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     config,
     events,

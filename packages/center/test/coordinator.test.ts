@@ -60,7 +60,7 @@ test("部品 coordinator: 統括の MCP の server を設定に書いた session
   assert.deepEqual(applicableParts({ ...plain, coordinator: false }).map(partLabel), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2"]);
   assert.equal(buildSystemInstructions({ ...plain, coordinator: false }), buildSystemInstructions(plain));
   const co = buildSystemInstructions({ ...plain, coordinator: true });
-  assert.deepEqual(applicableParts({ ...plain, coordinator: true }).map(partLabel), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2", "coordinator@4"]);
+  assert.deepEqual(applicableParts({ ...plain, coordinator: true }).map(partLabel), ["base-spec@1", "master-cap-role@8", "master-cap-availability@2", "coordinator@5"]);
   assert.ok(co.startsWith(buildSystemInstructions(plain)));
   // 文面はその時点で出す道具（session_brief と coordinator_session_create）だけ。まだ無い道具の名前は出ない
   assert.match(co, /session_brief/);
@@ -499,6 +499,32 @@ test("統括の道具 coordinator_session_sleep: 道具の説明に「他の ses
     assert.match(t!.description ?? "", /新しい会話/);
     assert.match(t!.description ?? "", /pending/);
     await c.close();
+  } finally {
+    await h.close();
+  }
+});
+
+test("coordinator_session_create: agent（名前）を center へ渡す。決まらない・知らない名前の断りは一覧つきの文のまま返る", async () => {
+  const seen: unknown[] = [];
+  const { h, connect } = await boot(fakeBackend({
+    createSession: async (i) => {
+      seen.push(i);
+      if (i.agent === "zzz") throw new Error("エージェント「zzz」は無い。在る名前: claude（claude）、codex-2（codex）");
+      if (i.agent === undefined && i.name === "multi") throw new Error("どのエージェントで作るか決まらない。agent に名前を指定する。在る名前: claude（claude）、codex-2（codex）");
+      return { name: i.name, state: "connected" };
+    },
+  }));
+  try {
+    const c = await connect();
+    const ok = await c.callTool({ name: "coordinator_session_create", arguments: { name: "p1", agent: "codex-2" } });
+    assert.ok(!isError(ok), text(ok));
+    assert.deepEqual(seen[0], { name: "p1", start: true, agent: "codex-2" });
+    const unknown = await c.callTool({ name: "coordinator_session_create", arguments: { name: "p2", agent: "zzz" } });
+    assert.ok(isError(unknown));
+    assert.match(text(unknown), /在る名前: claude（claude）、codex-2（codex）/);
+    const multi = await c.callTool({ name: "coordinator_session_create", arguments: { name: "multi" } });
+    assert.ok(isError(multi));
+    assert.match(text(multi), /決まらない/);
   } finally {
     await h.close();
   }
