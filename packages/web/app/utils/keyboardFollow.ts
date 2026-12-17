@@ -1,8 +1,8 @@
-import { onBeforeUnmount, ref, type Ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from "vue";
 
-import { COARSE_QUERY, isZoomed, keyboardShown, PC_WIDTH_QUERY, viewportBox, type ViewportBase, type ViewportBox } from "./keyboardViewport";
+import { COARSE_QUERY, hideAboveConversation, isZoomed, keyboardDrop, keyboardShown, PC_WIDTH_QUERY, viewportBox, type ViewportBase, type ViewportBox } from "./keyboardViewport";
 
-export { COARSE_QUERY, isZoomed, KEYBOARD_MIN_DROP_PX, keyboardShown, PC_WIDTH_QUERY, viewportBox, type ViewportBase, type ViewportBox } from "./keyboardViewport";
+export { COARSE_QUERY, hideAboveConversation, isZoomed, keyboardDrop, KEYBOARD_HIDE_ENTER_PX, KEYBOARD_HIDE_KEEP_PX, KEYBOARD_MIN_DROP_PX, keyboardShown, PC_WIDTH_QUERY, viewportBox, type ViewportBase, type ViewportBox } from "./keyboardViewport";
 
 /**
  * Follows the on-screen keyboard on the phone width: the returned box is the part of the screen the keyboard leaves
@@ -19,15 +19,20 @@ export function useKeyboardFollow(): Readonly<Ref<ViewportBox | null>> {
   let base: ViewportBase | null = null;
   const update = () => {
     // Pinch zoom: the page keeps its place and height (no rows lost, no resize sent).
-    if (isZoomed(vv)) return;
+    if (isZoomed(vv)) {
+      if (box.value && !box.value.zoomed) box.value = { ...box.value, zoomed: true };
+      return;
+    }
     const next = viewportBox(vv, mq.matches, coarse.matches);
     if (next && vv) {
       next.keyboard = keyboardShown(vv, window.innerHeight, base);
+      next.drop = next.keyboard ? keyboardDrop(vv, window.innerHeight, base) : 0;
+      next.zoomed = false;
       if (!next.keyboard) base = { width: Math.round(vv.width), height: Math.round(vv.height) };
     }
     const cur = box.value;
     // Same box: no new object, so nothing re-renders (no flicker, no refit of the terminal).
-    if (next && cur && next.top === cur.top && next.height === cur.height && next.keyboard === cur.keyboard) return;
+    if (next && cur && next.top === cur.top && next.height === cur.height && next.keyboard === cur.keyboard && next.drop === cur.drop && !cur.zoomed) return;
     box.value = next;
     // The page is pinned, so the document has nothing to scroll; a scroll iOS left behind is put back.
     if (next && window.scrollY !== 0 && next.top === 0) window.scrollTo(0, 0);
@@ -49,4 +54,51 @@ export function useKeyboardFollow(): Readonly<Ref<ViewportBox | null>> {
     coarse.removeEventListener("change", update);
   });
   return box;
+}
+
+const COMPOSER_INPUT = '[data-testid="composer-input"]';
+/** Leaving the input for another control of the composer (or a send's refocus) is not "the keyboard went away": a short grace. */
+const BLUR_GRACE_MS = 150;
+
+/**
+ * Whether the header and the band above the conversation are hidden (on-screen keyboard in + the composer's input focused;
+ * see hideAboveConversation). Built on the box the keyboard follow already makes, not a second reading of the viewport.
+ */
+export function useKeyboardHidden(box: Readonly<Ref<ViewportBox | null>>): ComputedRef<boolean> {
+  const focused = ref(false);
+  const hidden = ref(false);
+  if (!import.meta.client) return computed(() => false);
+  const isInput = (t: EventTarget | null) => t instanceof Element && t.matches(COMPOSER_INPUT);
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const onIn = (e: FocusEvent) => {
+    if (!isInput(e.target)) return;
+    if (timer) clearTimeout(timer);
+    timer = null;
+    focused.value = true;
+  };
+  const onOut = (e: FocusEvent) => {
+    if (!isInput(e.target)) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      focused.value = false;
+    }, BLUR_GRACE_MS);
+  };
+  focused.value = isInput(document.activeElement);
+  document.addEventListener("focusin", onIn);
+  document.addEventListener("focusout", onOut);
+  watch(
+    [box, focused],
+    () => {
+      const next = hideAboveConversation(box.value, focused.value, hidden.value);
+      if (next !== hidden.value) hidden.value = next;
+    },
+    { immediate: true, deep: true },
+  );
+  onBeforeUnmount(() => {
+    document.removeEventListener("focusin", onIn);
+    document.removeEventListener("focusout", onOut);
+    if (timer) clearTimeout(timer);
+  });
+  return computed(() => hidden.value);
 }

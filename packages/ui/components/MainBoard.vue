@@ -150,8 +150,10 @@ defineExpose({ openCenter, openCenterUpdate });
 
 <template>
   <div class="flex h-[var(--app-h,100vh)] flex-col overflow-hidden bg-default text-default">
-    <slot name="header" v-bind="header" />
-    <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
+    <KeyboardCollapse>
+      <slot name="header" v-bind="header" />
+      <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
+    </KeyboardCollapse>
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
       <div class="flex min-h-0 flex-1" :style="{ minWidth: `calc(${pane.rowMin.value + changesWidth}px + var(--side-extra, 0px))` }">
         <nav aria-label="セッション一覧" class="shrink-0 overflow-y-auto" :style="{ width: `calc(${pane.side.value}px + var(--side-extra, 0px))` }">
@@ -299,14 +301,16 @@ defineExpose({ openCenter, openCenterUpdate });
           data-testid="session-main"
           :data-session="selectedGroup.name"
         >
-          <SessionBar
-            :name="selectedGroup.name"
-            :context-usage="selectedGroup.contextUsage"
-            :unreachable="selectedGroup.unreachable"
-            :reason="selectedGroup.reason"
-            :instructions="selectedGroup.instructions"
-            :model-mark="selectedGroup.modelMark"
-          />
+          <KeyboardCollapse>
+            <SessionBar
+              :name="selectedGroup.name"
+              :context-usage="selectedGroup.contextUsage"
+              :unreachable="selectedGroup.unreachable"
+              :reason="selectedGroup.reason"
+              :instructions="selectedGroup.instructions"
+              :model-mark="selectedGroup.modelMark"
+            />
+          </KeyboardCollapse>
           <!-- the session's conversation (a terminal-view session only gets a notice) -->
           <div
             class="min-h-0 min-w-0 flex-1 overflow-hidden"
@@ -344,14 +348,14 @@ defineExpose({ openCenter, openCenterUpdate });
             >
 <template v-if="tempChat.isTemp.value">
                 <TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" />
-                <StatusBar :session="tempChat.key.value" :info="tempInfo" :auth="selectedGroup.auth" />
+                <KeyboardCollapse><StatusBar :session="tempChat.key.value" :info="tempInfo" :auth="selectedGroup.auth" /></KeyboardCollapse>
                 <TempChatClosed v-if="tempChat.closed.value" @reopen="tempChat.reopen" />
                 <ConversationView v-else-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
                 <TempChatOpening v-else :failed="tempChat.phase.value === 'failed'" :seconds="tempChat.seconds.value" :reason="tempChat.failure.value?.reason" :retryable="tempChat.failure.value?.retryable" @reopen="tempChat.reopen" @back="tempChat.back" @cancel="tempChat.back" />
                 <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
               </template>
               <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
-                <StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" />
+                <KeyboardCollapse><StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" /></KeyboardCollapse>
                 <!-- 一時チャットの間は main の画面を残して購読だけを止める（http/1.1 の 1 host 6 本の上限で、送信の POST が待たされる） -->
                 <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="selectedGroup.name" :paused="tempChat.isTemp.value" />
                 <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" :info="selectedSessionInfo" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />

@@ -18,6 +18,10 @@ const goSession = (name: string) => void navigateTo(`/s/${encodeURIComponent(nam
 // Safari's bars make 100vh taller than what is seen. The board's height is then the pinned box's (--app-h), and the
 // home bar's safe area is left empty below it (not while the keyboard is in).
 const follow = useKeyboardFollow();
+// The on-screen keyboard is in and the composer has the focus: the header and the band above the conversation are hidden (the
+// phone page and the board both read this; KeyboardCollapse takes it).
+const keyboardHidden = useKeyboardHidden(follow);
+provide("keyboardHidden", keyboardHidden);
 const frameStyle = computed(() => {
   const b = follow.value;
   if (!b || !wide.value) return undefined;
@@ -27,6 +31,7 @@ const frameStyle = computed(() => {
     right: "0",
     top: `${b.top}px`,
     height: `${b.height}px`,
+    paddingTop: keyboardHidden.value ? "env(safe-area-inset-top)" : undefined,
     paddingBottom: b.keyboard ? "0" : "env(safe-area-inset-bottom)",
     paddingLeft: "env(safe-area-inset-left)",
     paddingRight: "env(safe-area-inset-right)",

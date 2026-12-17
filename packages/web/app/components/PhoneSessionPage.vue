@@ -19,6 +19,8 @@ import { useConversationDrop } from "../../../ui/composables/useConversationDrop
 
 import { TERMINAL_VIEW_NOTICE } from "../../../ui/composables/useCenterOld";
 
+import type { Ref } from "vue";
+
 const props = defineProps<{ name: string }>();
 const name = computed(() => props.name);
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
@@ -67,9 +69,29 @@ watch(name, () => (tab.value = "chat"));
 // the chat's bottom sits right above the keyboard). While the keyboard is in, the terminal keeps its cols / rows (nothing is
 // sent to the pty, so another viewer of the session is not squeezed) and shows its bottom inside the shorter chat.
 const keyboardBox = useKeyboardFollow();
+// While it is in and the composer has the focus, what is above the conversation slides up and out (app.vue decides, one reading
+// of the viewport); the page's top then keeps the device's safe area clear of the conversation's text.
+const kbdHidden = inject<Readonly<Ref<boolean>>>("keyboardHidden", ref(false));
 const pageStyle = computed(() =>
-  keyboardBox.value ? { position: "fixed" as const, left: "0", right: "0", top: `${keyboardBox.value.top}px`, height: `${keyboardBox.value.height}px` } : undefined,
+  keyboardBox.value
+    ? {
+        position: "fixed" as const,
+        left: "0",
+        right: "0",
+        top: `${keyboardBox.value.top}px`,
+        height: `${keyboardBox.value.height}px`,
+        paddingTop: kbdHidden.value ? "env(safe-area-inset-top)" : undefined,
+      }
+    : undefined,
 );
+// A notice that sits above the conversation and may not vanish with the keyboard: one line stays (kept short, tappable for the re-login).
+const hiddenNotice = computed(() => {
+  if (!kbdHidden.value) return null;
+  if (group.value ? group.value.unreachable : !centerList.value.reachable) return { text: "接続が切れている", testid: "kbd-notice-offline" };
+  if (loginNeeded.value) return { text: "再ログインが必要", testid: "kbd-notice-login" };
+  if (centerOld.value) return { text: "center が古い", testid: "kbd-notice-old" };
+  return null;
+});
 
 // Top row: back | slide (name face <-> actions face) | toggle. Always starts on the name face (not remembered; the page
 // is remounted per session by pages/s/[name].vue's key or reset here on a name change).
@@ -78,6 +100,10 @@ watch(name, () => (actionsOpen.value = false));
 function setActions(v: boolean) {
   actionsOpen.value = v;
 }
+// Back from the keyboard, the top row shows the name face (the actions face is not left open).
+watch(kbdHidden, (h) => {
+  if (h) actionsOpen.value = false;
+});
 const slideViewport = ref<HTMLElement | null>(null);
 const dragging = ref(false);
 const dragDx = ref(0);
@@ -173,6 +199,7 @@ function renamed(from: string, to: string) {
 
 <template>
   <div class="bg-default text-default flex h-dvh flex-col overflow-hidden" :style="pageStyle" data-testid="phone-session-page" :data-keyboard-follow="keyboardBox ? '' : undefined">
+    <KeyboardCollapse>
     <div class="after:bg-cork-border relative flex h-11 shrink-0 items-stretch after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:content-['']" data-testid="phone-session-top">
       <NuxtLink to="/" class="hover:bg-cork-elevated flex w-11 shrink-0 items-center justify-center" aria-label="一覧へ戻る" data-testid="web-back">
         <UIcon name="i-lucide-arrow-left" class="size-5" aria-hidden="true" />
@@ -285,6 +312,16 @@ function renamed(from: string, to: string) {
         {{ t[1] }}<span v-if="t[0] === 'changes' && changesCount > 0" class="ml-1 tabular-nums" data-testid="phone-tab-changes-count">{{ changesCount }}</span>
       </button>
     </nav>
+    </KeyboardCollapse>
+    <p
+      v-if="hiddenNotice"
+      class="border-cork-border text-cork-muted flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-xs"
+      role="status"
+      :data-testid="hiddenNotice.testid"
+    >
+      <span>{{ hiddenNotice.text }}</span>
+      <button v-if="hiddenNotice.testid === 'kbd-notice-login'" type="button" class="text-cork-accent min-h-8 px-2 underline" data-testid="kbd-notice-login-open" @click="loginOpen = true">再ログイン</button>
+    </p>
     <div v-if="tab === 'changes'" class="min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="phone-pane-changes">
       <SessionChangesPanel :session="name" :state="changes" fullscreen class="w-full" />
     </div>
@@ -318,14 +355,14 @@ function renamed(from: string, to: string) {
       >
 <template v-if="tempChat.isTemp.value">
           <TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" />
-          <StatusBar :session="tempChat.key.value" :info="tempInfo" phone />
+          <KeyboardCollapse><StatusBar :session="tempChat.key.value" :info="tempInfo" phone /></KeyboardCollapse>
           <TempChatClosed v-if="tempChat.closed.value" @reopen="tempChat.reopen" />
           <ConversationView v-else-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
           <TempChatOpening v-else :failed="tempChat.phase.value === 'failed'" :seconds="tempChat.seconds.value" :reason="tempChat.failure.value?.reason" :retryable="tempChat.failure.value?.retryable" @reopen="tempChat.reopen" @back="tempChat.back" @cancel="tempChat.back" />
           <Composer :session="tempChat.key.value" :locked="inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
         </template>
         <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
-          <StatusBar :session="name" :info="row ?? null" phone />
+          <KeyboardCollapse><StatusBar :session="name" :info="row ?? null" phone /></KeyboardCollapse>
           <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="name" :paused="tempChat.isTemp.value" />
           <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
         </div>

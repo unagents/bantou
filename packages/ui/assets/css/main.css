@@ -137,3 +137,28 @@
     justify-content: center;
   }
 }
+
+/* On-screen keyboard in: what sits above the conversation (header, band) slides up and out; the height goes to the conversation.
+   The wrapper's `data-hidden` is set by the web page (keyboard follow); `inert` is set with it. */
+.kbd-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  flex-shrink: 0;
+  transition: grid-template-rows 200ms ease, opacity 200ms ease, visibility 0s linear 0s;
+}
+.kbd-collapse > .kbd-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+.kbd-collapse[data-hidden] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 200ms ease, opacity 200ms ease, visibility 0s linear 200ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .kbd-collapse,
+  .kbd-collapse[data-hidden] {
+    transition: none;
+  }
+}
