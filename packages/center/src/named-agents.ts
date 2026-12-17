@@ -62,8 +62,18 @@ export const AGENT_UNDECIDED_REASON = "この session のエージェントが�
  * session の記録（agentId・agent）→ 使う行（0.1.111 の唯一の引き方）。
  * agentId が在ればその行だけ。無ければ種類（agent ?? claude）と同じ id の行、無ければその種類の行が 1 件だけの時にその行、それ以外は決まらない。
  */
-export function pickAgentRow(rows: readonly NamedAgentRecord[], rec: { agentId?: string | undefined; agent?: string | undefined; /** 種類の指定が無い新規（統括の道具など）: 行が 1 件ならその行 */ anyIfSingle?: boolean } | undefined): PickResult {
+export function pickAgentRow(rows: readonly NamedAgentRecord[], rec: { agentId?: string | undefined; agent?: string | undefined; /** 種類の指定が無い新規（統括の道具など）: 行が 1 件ならその行 */ anyIfSingle?: boolean; /** 統括の道具: 全体設定で付けた名前（または id）で行を引く。無ければ 1 件ならその行、複数は断る（黙って claude を選ばない） */ coordinator?: { agentName?: string | undefined } } | undefined): PickResult {
   if (rows.length === 0) return { ok: false, why: "none", reason: NO_AGENT_REASON };
+  if (rec?.coordinator) {
+    const list = rows.map((x) => `${x.name}（${x.kind}）`).join("、");
+    const want = rec.coordinator.agentName;
+    if (want !== undefined) {
+      const r = rows.find((x) => x.name === want) ?? rows.find((x) => x.id === want);
+      return r ? { ok: true, row: r } : { ok: false, why: "missing", reason: `エージェント「${want}」は無い。在る名前: ${list}` };
+    }
+    if (rows.length === 1) return { ok: true, row: rows[0]! };
+    return { ok: false, why: "undecided", reason: `どのエージェントで作るか決まらない。agent に名前を指定する。在る名前: ${list}` };
+  }
   if (rec?.agentId) {
     const r = rows.find((x) => x.id === rec.agentId);
     return r ? { ok: true, row: r } : { ok: false, why: "missing", reason: AGENT_UNDECIDED_REASON };
@@ -72,6 +82,8 @@ export function pickAgentRow(rows: readonly NamedAgentRecord[], rec: { agentId?:
   const kind = rec?.agent ?? "claude";
   const same = rows.find((x) => x.id === kind);
   if (same) return { ok: true, row: same };
+  // 種類の指定も agentId も無く、行が複数で id claude の行も無い時は決めない
+  if (rec?.agent === undefined && rows.length > 1) return { ok: false, why: "undecided", reason: AGENT_UNDECIDED_REASON };
   const ofKind = rows.filter((x) => x.kind === kind);
   if (ofKind.length === 1) return { ok: true, row: ofKind[0]! };
   return { ok: false, why: "undecided", reason: AGENT_UNDECIDED_REASON };

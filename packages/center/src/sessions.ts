@@ -151,6 +151,10 @@ export const sessionCreateSchema = {
   path: z.string().min(1).optional().describe("絶対パス。省略時は <workspace>/<name>（無ければ作る）"),
   permissionMode: z.enum(PERMISSION_MODES).optional().describe("省略時 auto"),
   start: z.boolean().optional().describe("false = 作って保存するだけで起動しない。省略時は起動する"),
+  agent: z.string().optional().describe("エージェントの種類（claude・codex）。省略時は種類と同じ id の行、無ければ行が 1 件だけの時その行"),
+  agentId: z.string().optional().describe("全体設定のエージェントの id。在ればその行"),
+  agentName: z.string().optional().describe("全体設定のエージェントの名前（統括の道具から）。coordinator = true と使う"),
+  coordinator: z.boolean().optional().describe("統括の道具から: 名前が無い時、行が 1 件ならその行・複数は断る（claude の行を黙って選ばない）"),
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
 };
 
@@ -193,7 +197,7 @@ export interface SessionManager {
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -274,7 +278,7 @@ export function createSessionManager(opts: {
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
   namedAgentInfo?: (agentId: string) => { kind: string; name: string } | null;
   /** session の記録（agentId・agent）→ 使う行（named-agents.ts の pickAgentRow。唯一の引き方）。無い時は旧来（agentId の無い記録は暗黙の既定）。 */
-  pickAgent?: (rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean }) => PickResult;
+  pickAgent?: (rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean; coordinator?: { agentName?: string | undefined } }) => PickResult;
   supervisor: RemoteControlSupervisor;
   store: JsonListStore<SavedSession>;
   /** claude 以外の session の保存先（agent-sessions.json）。省略時は読まない。この版の center が使えないエージェントの記録は起こさず、書き換えもしない。 */
@@ -1680,7 +1684,7 @@ export function createSessionManager(opts: {
           agentId = input.agentId;
         } else if (opts.pickAgent) {
           // agentId の無い指定（古い画面）も同じ引き方。0 件・決まらないは理由つきで断る
-          const p = opts.pickAgent({ agent: kind, anyIfSingle: true });
+          const p = opts.pickAgent(input.coordinator || input.agentName !== undefined ? { coordinator: { agentName: input.agentName } } : { agent: kind, anyIfSingle: true });
           if (!p.ok) throw new Error(p.reason);
           agentId = p.row.id;
           kind = p.row.kind;

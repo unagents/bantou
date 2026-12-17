@@ -929,7 +929,14 @@ export function createRemoteControlSupervisor(opts: {
         if (e && opts.inputLock?.isLocked(name)) return { queued: false, reason: "input-locked" };
 
         if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
-        const configEnv = { ...rc.env, ...e.project.env, ...(e.named?.env ?? {}) };
+        // 会話の道の session は named でなく namedResolve（行の置き場を起動のたびに引く）を持つ。置き場（CODEX_HOME など）は起動と同じ行から引く
+        let namedEnv: Record<string, string> = e.named?.env ?? {};
+        if (e.namedResolve) {
+          const r = e.namedResolve();
+          if (r && "error" in r) return { queued: false, reason: "not-supported" };
+          namedEnv = r?.env ?? {};
+        }
+        const configEnv = { ...rc.env, ...e.project.env, ...namedEnv };
         const signals = e.signals;
         e.submits?.centerWrote(text);
         return await adapter.enqueueNotice({

@@ -44,3 +44,23 @@ test("listAgents: claude は実行 file が無ければ available: false と理�
     setClaudeCheck(null);
   }
 });
+test("古い画面（agent も agentId も無い）: 行が複数で id claude の行も無ければ決まらない。id claude の行が在ればそれ。1 件だけならその行", () => {
+  const rows = [row("a-1", "claude"), row("a-2", "codex")];
+  assert.ok(!pickAgentRow(rows, { anyIfSingle: true }).ok);
+  const ok = pickAgentRow([...rows, row("claude", "claude")], { anyIfSingle: true });
+  assert.ok(ok.ok && ok.row.id === "claude");
+  const one = pickAgentRow([row("a-1", "codex")], { anyIfSingle: true });
+  assert.ok(one.ok && one.row.id === "a-1");
+});
+test("統括の道具: 名前で引く・1 件ならその行・複数は名前の一覧つきで断る・黙って claude の行を選ばない・0 件は none", () => {
+  const rows = [row("claude", "claude"), row("a-2", "codex")];
+  const byName = pickAgentRow(rows, { coordinator: { agentName: "a-2" } });
+  assert.ok(byName.ok && byName.row.id === "a-2");
+  const unknown = pickAgentRow(rows, { coordinator: { agentName: "zzz" } });
+  assert.ok(!unknown.ok && unknown.why === "missing" && /claude（claude）/.test(unknown.reason) && /a-2（codex）/.test(unknown.reason));
+  const multi = pickAgentRow(rows, { coordinator: {} });
+  assert.ok(!multi.ok && multi.why === "undecided" && /決まらない/.test(multi.reason) && /a-2/.test(multi.reason));
+  const one = pickAgentRow([row("codex", "codex")], { coordinator: {} });
+  assert.ok(one.ok && one.row.id === "codex");
+  assert.deepEqual(pickAgentRow([], { coordinator: {} }), { ok: false, why: "none", reason: NO_AGENT_REASON });
+});
