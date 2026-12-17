@@ -1,4 +1,4 @@
-import type { NamedAgent, NamedAgentLogin } from "../api/center";
+import type { AgentLoginStatus, NamedAgent, NamedAgentLogin } from "../api/center";
 import { namedAgentOf } from "./agentView";
 
 /** The kind as shown (Claude / Codex); an unknown kind as is. */
@@ -8,19 +8,55 @@ export const agentKindLabel = (kind: string): string => (kind === "claude" ? "Cl
 export const agentPathLabel = (a: Pick<NamedAgent, "path" | "version"> & { versionReason?: string | null }): string =>
   `${a.path ?? "既定"} · ${a.version ?? a.versionReason ?? "版は不明"}`;
 
-/** The login state as shown. */
+/** The login state of the old `login` field as shown (a short note after a check). No 「未確認」. */
 export const loginLabel = (login: NamedAgentLogin | string): string =>
-  login === "OK" ? "済み" : login === "NONE" ? "未ログイン" : login === "IN_PROGRESS" ? "ログイン中" : "未確認";
+  login === "OK" ? "ログイン済み" : login === "NONE" ? "ログインが必要" : login === "IN_PROGRESS" ? "ログイン中" : "確認できない";
 
-/** The add dialog's choices: named agents, the defaults first. `available` is the kind's availability from `agents`. */
+/** A.6: what a row shows for its login state, and its button (the button is always there, in every state). */
+export interface LoginView {
+  text: string;
+  reason: string | null;
+  tone: "ok" | "need" | "muted";
+  spinner: boolean;
+  /** The button's label; `primary`: the prominent one (login needed). */
+  button: string;
+  primary: boolean;
+}
+const dateText = (ms: number): string => {
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+};
+export function loginView(a: Pick<NamedAgent, "loginStatus" | "loginReason" | "loginExpiresAt">): LoginView {
+  const st: AgentLoginStatus = a.loginStatus;
+  switch (st) {
+    case "SIGNED_IN":
+      return { text: "ログイン済み（操作は不要）", reason: a.loginExpiresAt ? `${dateText(a.loginExpiresAt)}まで` : null, tone: "ok", spinner: false, button: "ログインし直す", primary: false };
+    case "NEEDS_LOGIN":
+      return { text: "ログインが必要", reason: a.loginReason, tone: "need", spinner: false, button: "ログイン", primary: true };
+    case "IN_PROGRESS":
+      return { text: "ログイン中", reason: null, tone: "muted", spinner: true, button: "続きを開く", primary: false };
+    case "UNAVAILABLE":
+      return { text: "確認できない", reason: a.loginReason, tone: "muted", spinner: false, button: "ログインし直す", primary: false };
+    default:
+      return { text: "確認中", reason: null, tone: "muted", spinner: true, button: "ログインし直す", primary: false };
+  }
+}
+
+/**
+ * What the list read says (A.4): `loading` not answered yet; `old` a center without `namedAgents`; `error` the read failed
+ * (not the first-run screen); `empty` a read that returned 0 rows (first run); `ready` 1 or more.
+ */
+export type AgentsLoad = { kind: "loading" } | { kind: "old" } | { kind: "error"; message: string } | { kind: "empty" } | { kind: "ready"; rows: NamedAgent[] };
+export const agentsLoadOf = (rows: NamedAgent[]): AgentsLoad => (rows.length ? { kind: "ready", rows } : { kind: "empty" });
+
+/** The add dialog's choices: the named agents as the center lists them (all alike). `available` is the kind's availability from `agents`. */
 export const namedAgentChoices = (list: NamedAgent[], available: (kind: string) => { ok: boolean; reason?: string | null }) =>
   list.map((a) => {
     const av = available(a.kind);
     return {
-      label: a.isDefault ? `${agentKindLabel(a.kind)}（既定）` : `${a.name}（${agentKindLabel(a.kind)}）`,
+      label: `${a.name}（${agentKindLabel(a.kind)}）`,
       value: a.id,
       kind: a.kind,
-      isDefault: a.isDefault,
       disabled: !av.ok,
       description: av.ok ? undefined : (av.reason ?? "この center では使えません"),
     };

@@ -1,0 +1,156 @@
+<script setup lang="ts">
+// U1 (named-agents A.4): the one way to add an agent — used by the settings list's 「追加」 and the first run.
+// Steps: kind → name (the kind's name filled in) → login → done. The row is made at 「保存」 of the name step.
+import { fetchAgents, type CenterAgent } from "../api";
+import { agentExecutableCheck, namedAgentCreate, type NamedAgent, type NamedAgentKind } from "../api/center";
+
+const open = defineModel<boolean>("open", { required: true });
+const props = defineProps<{ existing: string[] }>();
+/** `changed`: a row was made (the list reads again). `login`: the new row's login panel is wanted (the list opens it). */
+const emit = defineEmits<{ changed: [agent: NamedAgent]; closed: [] }>();
+
+type Step = "kind" | "name" | "login" | "done";
+const step = ref<Step>("kind");
+const kind = ref<NamedAgentKind>("claude");
+const name = ref("");
+const path = ref("");
+const kinds = ref<CenterAgent[]>([]);
+const created = ref<NamedAgent | null>(null);
+const saving = ref(false);
+const error = ref<string | null>(null);
+const checkResult = ref<{ ok: boolean; text: string } | null>(null);
+const checking = ref(false);
+const loginOk = ref(false);
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
+
+const KINDS: { value: NamedAgentKind; label: string; install: string }[] = [
+  { value: "claude", label: "Claude", install: "Claude の公式の install 手順で入れる" },
+  { value: "codex", label: "Codex", install: "npm i -g @openai/codex で入れる" },
+];
+const kindInfo = (k: string) => kinds.value.find((x) => x.id === k);
+/** A kind whose executable is not found (the center says so); unknown availability counts as found. */
+const missing = (k: string) => kindInfo(k)?.available === false;
+const picked = computed(() => KINDS.find((k) => k.value === kind.value)!);
+const trimmed = computed(() => name.value.trim());
+const nameError = computed(() => (trimmed.value && props.existing.includes(trimmed.value) ? "既に使われている名前" : null));
+const canNext = computed(() => !missing(kind.value) || !!checkResult.value?.ok);
+
+onMounted(() => {
+  fetchAgents().then((l) => (kinds.value = l)).catch(() => (kinds.value = []));
+  name.value = kind.value;
+});
+watch(kind, (k) => {
+  name.value = k;
+  checkResult.value = null;
+  path.value = "";
+});
+watch(path, () => (checkResult.value = null));
+
+async function check() {
+  if (!path.value.trim()) return;
+  checking.value = true;
+  try {
+    const r = await agentExecutableCheck(kind.value, path.value.trim());
+    checkResult.value = r.ok ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}` } : { ok: false, text: r.reason ?? "使えません" };
+  } catch (e) {
+    checkResult.value = { ok: false, text: messageOf(e) };
+  } finally {
+    checking.value = false;
+  }
+}
+
+async function save() {
+  if (!trimmed.value || nameError.value || saving.value) return;
+  saving.value = true;
+  error.value = null;
+  try {
+    created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null);
+    emit("changed", created.value);
+    step.value = "login";
+  } catch (e) {
+    error.value = messageOf(e);
+  } finally {
+    saving.value = false;
+  }
+}
+
+function onLoginDone(ok: boolean) {
+  if (!ok) return;
+  loginOk.value = true;
+  step.value = "done";
+  if (created.value) emit("changed", created.value);
+}
+function close() {
+  open.value = false;
+  emit("closed");
+}
+watch(open, (v) => {
+  if (!v) emit("closed");
+});
+const title = computed(() => ({ kind: "エージェントを追加（1/3 種類）", name: "エージェントを追加（2/3 名前）", login: "エージェントを追加（3/3 ログイン）", done: "追加できた" })[step.value]);
+</script>
+
+<template>
+  <UModal v-model:open="open" :title="title" description="使うエージェントを選び、ログインまで済ませる" :ui="{ content: 'max-w-lg' }">
+    <template #body>
+      <div class="flex flex-col gap-3" data-testid="add-agent-wizard" :data-step="step">
+        <template v-if="step === 'kind'">
+          <div class="flex flex-col gap-2" data-testid="wizard-kinds">
+            <button
+              v-for="k in KINDS"
+              :key="k.value"
+              type="button"
+              class="border-cork-border flex min-h-11 items-center gap-2 rounded border p-2 text-left text-sm"
+              :class="kind === k.value ? 'border-primary bg-cork-surface' : ''"
+              :data-testid="`wizard-kind-${k.value}`"
+              @click="kind = k.value"
+            >
+              <span class="font-medium">{{ k.label }}</span>
+              <span v-if="missing(k.value)" class="text-cork-warning-text text-xs">実行 file が見つからない</span>
+            </button>
+          </div>
+          <div v-if="missing(kind)" class="flex flex-col gap-2" data-testid="wizard-missing">
+            <p class="text-cork-muted text-xs">実行 file が見つからない。{{ picked.install }}。入れた場所が分かる時は path を指定する</p>
+            <div class="flex gap-2">
+              <UInput v-model="path" class="min-w-0 flex-1 font-mono" placeholder="実行 file の path" data-testid="wizard-path" />
+              <UButton size="sm" variant="soft" label="確かめる" :loading="checking" :disabled="!path.trim()" data-testid="wizard-path-check" @click="check" />
+            </div>
+            <p v-if="checkResult" class="text-xs whitespace-pre-wrap" :class="checkResult.ok ? 'text-cork-muted' : 'text-cork-danger-text'" data-testid="wizard-path-result">{{ checkResult.text }}</p>
+          </div>
+          <div class="flex justify-end gap-2">
+            <UButton variant="ghost" color="neutral" label="やめる" data-testid="wizard-cancel" @click="close" />
+            <UButton label="次へ" :disabled="!canNext" data-testid="wizard-next" @click="step = 'name'" />
+          </div>
+        </template>
+
+        <template v-else-if="step === 'name'">
+          <UFormField label="名前" :error="nameError ?? undefined">
+            <UInput v-model="name" class="w-full" data-testid="wizard-name" @keydown.enter="save" />
+          </UFormField>
+          <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
+          <div class="flex justify-end gap-2">
+            <UButton variant="ghost" color="neutral" label="戻る" @click="step = 'kind'" />
+            <UButton label="保存" :loading="saving" :disabled="!trimmed || !!nameError" data-testid="wizard-save" @click="save" />
+          </div>
+        </template>
+
+        <template v-else-if="step === 'login' && created">
+          <AgentLoginPanel :agent-id="created.id" :agent-name="created.name" :auto-start="true" @done="onLoginDone" @close="close" />
+          <!-- U2: the credential paste goes here (next to the browser login) -->
+          <div data-testid="wizard-credential-slot" />
+          <p class="text-cork-muted text-xs">今は閉じても、行は残る。ログインは一覧からいつでも出来る</p>
+          <div class="flex justify-end">
+            <UButton variant="ghost" color="neutral" label="閉じる" data-testid="wizard-close-login" @click="close" />
+          </div>
+        </template>
+
+        <template v-else>
+          <p class="text-sm" data-testid="wizard-done">ログイン済み。使えます</p>
+          <div class="flex justify-end">
+            <UButton label="閉じる" data-testid="wizard-close" @click="close" />
+          </div>
+        </template>
+      </div>
+    </template>
+  </UModal>
+</template>

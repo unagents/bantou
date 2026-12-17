@@ -7,7 +7,7 @@ describe("namedAgents", () => {
     assert.equal(agentKindLabel("codex"), "Codex");
     assert.equal(agentPathLabel({ path: null, version: "1.2" }), "既定 · 1.2");
     assert.equal(agentPathLabel({ path: "/x/claude", version: null, versionReason: "起動できない" }), "/x/claude · 起動できない");
-    assert.equal(loginLabel("UNKNOWN"), "未確認");
+    assert.equal(loginLabel("UNKNOWN"), "確認できない");
   });
   test("choices carry the kind's availability", () => {
     const base = { path: null, version: null, login: "UNKNOWN" as const, sessions: [], sessionCount: 0, loginStatus: "UNAVAILABLE" as const, loginReason: null, loginExpiresAt: null, loginHome: "OWN" as const, loginMethod: null, checkedAt: null };
@@ -18,7 +18,7 @@ describe("namedAgents", () => {
       ],
       (k) => (k === "codex" ? { ok: false, reason: "無い" } : { ok: true }),
     );
-    assert.deepEqual(c.map((x) => x.label), ["Claude（既定）", "work（Codex）"]);
+    assert.deepEqual(c.map((x) => x.label), ["claude（Claude）", "work（Codex）"]);
     assert.equal(c[1]!.disabled, true);
     assert.equal(c[1]!.description, "無い");
   });

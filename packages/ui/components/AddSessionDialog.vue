@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { createSession, createSessionWithAgentId, fetchAgents, sessionPathHints, type CenterAgent } from "../api";
 import { namedAgentList, type NamedAgent } from "../api/center";
+import { isSchemaRejection } from "../api/session-changes-util";
+import { setNamedAgentCount } from "../composables/agentView";
 import { namedAgentChoices } from "../composables/namedAgents";
 import { DEFAULT_AGENT, showAgentPicker } from "../composables/agentView";
 import { draftError, emptyDraft, toCreate } from "../composables/sessionInstructions";
@@ -23,8 +25,21 @@ const picker = computed(() => showAgentPicker(agents.value));
 const agentItems = computed(() =>
   agents.value.map((a) => ({ label: a.label, value: a.id, disabled: !a.available, description: a.available ? undefined : (a.reason ?? "この center では使えません") })),
 );
-// Named agents (a center with `namedAgents`): the choices are them, defaults included; null = an older center (the kinds above).
-const named = ref<NamedAgent[] | null>(null);
+// Named agents (a center with `namedAgents`): the choices are only them (added in the settings). `list`: null = still reading;
+// "old" = a center without `namedAgents` (the kinds above); "error" = the read failed (not the same as 0 rows); an array = the rows (may be empty).
+const list = ref<NamedAgent[] | null | "old" | "error">(null);
+const named = computed(() => (Array.isArray(list.value) ? list.value : null));
+const listProblem = computed(() => (list.value === "error" ? "エージェントの一覧を読めなかった" : null));
+const noAgents = computed(() => Array.isArray(list.value) && list.value.length === 0);
+/** Why create is off for the agent (null: fine). With 2 or more rows nothing is chosen until the user picks one. */
+const agentBlock = computed<string | null>(() => {
+  if (list.value === "old") return null;
+  if (list.value === null) return "エージェントを読み込み中";
+  if (list.value === "error") return listProblem.value;
+  if (list.value.length === 0) return "先にエージェントを追加する（設定 → エージェント）";
+  if (!namedPicked.value) return "エージェントを選ぶ";
+  return null;
+});
 const namedPick = ref("");
 const namedItems = computed(() =>
   namedAgentChoices(named.value ?? [], (kind) => {
@@ -60,10 +75,12 @@ onMounted(async () => {
   fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = []));
   namedAgentList()
     .then((l) => {
-      named.value = l.length ? l : null;
-      namedPick.value = l.find((a) => a.isDefault && a.kind === DEFAULT_AGENT)?.id ?? l[0]?.id ?? "";
+      list.value = l;
+      setNamedAgentCount(l.length);
+      // one agent: chosen for the user; two or more: the user chooses
+      namedPick.value = l.length === 1 ? l[0]!.id : "";
     })
-    .catch(() => (named.value = null));
+    .catch((e) => (list.value = isSchemaRejection(e) ? "old" : "error"));
   try {
     const h = await sessionPathHints();
     workspace.value = h.workspace;
@@ -74,13 +91,13 @@ onMounted(async () => {
 });
 
 async function create() {
-  if (busy.value || !trimmed.value || nameError.value || problem.value) return;
+  if (busy.value || !trimmed.value || nameError.value || problem.value || agentBlock.value) return;
   busy.value = true;
   actionError.value = null;
   try {
     const n = named.value ? namedPicked.value : null;
-    // A default named agent creates as now (by its kind); another one by its id.
-    if (n && !n.isDefault) await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value);
+    // A named agent creates by its id (the center decides by it alone).
+    if (n) await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value);
     else await createSession(trimmed.value, toCreate(draft.value), folder.value, picker.value || n ? agent.value : undefined);
     emit("done", trimmed.value);
     open.value = false;
@@ -109,10 +126,10 @@ async function create() {
         >
           <PathField v-model="folder" :can-pick="canPick" :placeholder="folderPlaceholder" testid="add-folder" @enter="create" @error="actionError = $event" />
         </UFormField>
-        <UFormField v-if="named" label="エージェント" help="設定 → エージェント で足せる">
+        <UFormField v-if="named && named.length" label="エージェント" help="設定 → エージェント で足したものから選ぶ">
           <URadioGroup v-model="namedPick" :items="namedItems" value-key="value" data-testid="add-named-agent" />
         </UFormField>
-        <UFormField v-else-if="picker" label="エージェント">
+        <UFormField v-else-if="picker && list === 'old'" label="エージェント">
           <URadioGroup v-model="agent" :items="agentItems" value-key="value" data-testid="add-agent" />
         </UFormField>
         <ProjectSettingsFields v-model="draft" id-prefix="add" :agent="(picker || named) && picked ? { id: picked.id, label: picked.label, instructions: picked.capabilities?.instructions, outputStyle: picked.capabilities?.outputStyle } : null" :rows="4" :can-pick="canPick" @error="actionError = $event" />
@@ -121,10 +138,11 @@ async function create() {
           class="self-end"
           label="作成"
           :loading="busy"
-          :disabled="!trimmed || !!nameError || !!problem"
+          :disabled="!trimmed || !!nameError || !!problem || !!agentBlock"
           data-testid="add-create"
           @click="create"
         />
+        <p v-if="agentBlock && (trimmed || noAgents || list === 'error')" class="text-cork-muted self-end text-xs" data-testid="add-agent-block">{{ agentBlock }}</p>
         <p v-if="actionError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="add-action-error">
           {{ actionError }}
         </p>
