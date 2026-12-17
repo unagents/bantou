@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test";
 
 import { expect, pickSession, sessionMain, test } from "./fixtures";
 import { boardSeed } from "./seed";
+import { RESESSION_TEXT } from "../../ui/composables/conversationInput";
 
 type Mock = {
   centerSessions: Record<string, unknown>[];
@@ -66,6 +67,33 @@ test.describe("conversation session (UI6)", () => {
     await expect(main.getByText("こんにちは")).toBeVisible();
     await withMock(page, (m) => m.conversationPush("talk", { kind: "assistant_block", messageId: "m2", index: 0, block: "text", text: "応答が届いた" }));
     await expect(main.getByTestId("message-assistant").filter({ hasText: "応答が届いた" })).toBeVisible();
+  });
+
+  test("the resession button asks first: 「やめる」 sends nothing, 「リセッション」 sends the fixed text once to this session and keeps the draft", async ({ page }) => {
+    await page.goto("/");
+    await putConversationSession(page);
+    await pickSession(page, CONV);
+    const main = sessionMain(page, CONV);
+    const sent = () => withMock(page, (m) => m.sendMessageRequests);
+    await main.getByTestId("composer-input").fill("打ちかけ");
+    const button = main.getByTestId("composer-resession");
+    await expect(button).toBeVisible();
+    await expect(button).toHaveAttribute("aria-label", "リセッション");
+
+    await button.click();
+    await expect(page.getByTestId("resession-confirm")).toBeVisible();
+    await expect(page.getByTestId("resession-confirm")).toHaveText("リセッション");
+    await page.getByTestId("resession-cancel").click();
+    await expect(page.getByTestId("resession-confirm")).toHaveCount(0);
+    expect(await sent()).toEqual([]);
+
+    await button.click();
+    await page.getByTestId("resession-confirm").dblclick();
+    await expect.poll(sent).toEqual([{ session: CONV, text: RESESSION_TEXT }]);
+    await expect(page.getByTestId("resession-confirm")).toHaveCount(0);
+    await expect(main.getByText("リセッションの指示（許可済み。改めての確認は要らない）。")).toBeVisible();
+    expect(await sent()).toHaveLength(1);
+    await expect(main.getByTestId("composer-input")).toHaveValue("打ちかけ");
   });
 
   test("answering a permission ask sends answerAsk", async ({ page }) => {
