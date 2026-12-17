@@ -15,6 +15,8 @@ const emit = defineEmits<{ back: [] }>();
 </template>
 
 <style>
-/* 「戻る」の押せる範囲が帯の下へ出る。KeyboardCollapse の overflow:hidden は、畳んでいない間だけ外す */
-.kbd-collapse:not([data-hidden]) > .kbd-collapse-inner:has(> .temp-band) { overflow: visible; }
+/* 「戻る」の押せる範囲が帯の下へ出る。KeyboardCollapse の overflow:hidden は、畳んでいない間だけ外す。
+   出てくる途中（KeyboardCollapse と同じ 200ms）は、帯が下の行へはみ出して見えないように切る */
+.kbd-collapse:not([data-hidden]) > .kbd-collapse-inner:has(> .temp-band) { overflow: visible; animation: temp-band-clip 200ms; }
+@keyframes temp-band-clip { from, to { clip-path: inset(0); } }
 </style>

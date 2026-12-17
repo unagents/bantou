@@ -2,6 +2,7 @@
 import { expect, type Page } from "@playwright/test";
 import type { Stack } from "./stack";
 import { CONV, noSideScroll, openTempChat, putConversationSession, tempButton } from "./conversation-session.shared";
+import { resetVisual, setVisual } from "./viewport-fit.shared";
 
 const TEMP = `${CONV}#temp`;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
@@ -81,6 +82,30 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
       await page.mouse.click(x, bb.y + bb.height + 10);
       await expect(band).toHaveCount(0);
     }
+  });
+
+  test("while the band slides back in (keyboard out) it is clipped to its own row; once in, the back button reaches below it again", async ({ page, stack }) => {
+    putTemp(stack);
+    await go(page, CONV);
+    await (await tempButton(page)).click();
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await expect(page.getByTestId("temp-opening")).toHaveCount(0);
+    test.skip(!(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)), "touch only");
+    const clip = () => page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="temp-band"]')!.parentElement!).clipPath);
+    const input = page.getByTestId("composer-input").filter({ visible: true });
+    await input.focus();
+    await setVisual(page, Math.round(page.viewportSize()!.height * 0.55));
+    await expect(page.getByTestId("temp-band")).toBeHidden();
+    await page.evaluate(() => new Promise<void>((r) => setTimeout(r, 250)));
+    // read the clip in the first frames of the slide
+    const during = page.evaluate(() => new Promise<string>((done) => {
+      const box = document.querySelector('[data-testid="temp-band"]')!.closest('[data-testid="kbd-collapse"]')!;
+      new MutationObserver((_, o) => { if (box.hasAttribute("data-hidden")) return; o.disconnect(); done(getComputedStyle(box.firstElementChild!).clipPath); }).observe(box, { attributes: true });
+    }));
+    await resetVisual(page);
+    expect(await during).toMatch(/^inset/);
+    await expect(page.getByTestId("temp-band")).toBeVisible();
+    await expect.poll(clip).toBe("none");
   });
 
   test("back from the temp chat: main's scroll, ask and a message that arrived meanwhile are there; no more open streams than on main alone", async ({ page, stack }) => {

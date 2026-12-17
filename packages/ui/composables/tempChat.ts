@@ -1,7 +1,6 @@
 // 一時チャット（サブ cap）の芯。鍵・文言・center の答えの読み。Nuxt に依らない（test できる）。設計 docs/design/temp-chat.md 2.6・2.8・2.9。
 export const TEMP_FEATURE = "temp-chat-v1";
 export const TEMP_SUFFIX = "#temp";
-export const TEMP_NOTE = "戻ると消えます。変える操作はしません";
 export const M_OPEN_TEMP = `mutation OpenTempChat($session: String!) { openTempChat(session: $session) { key state claudeSessionId } }`;
 export const M_CLOSE_TEMP = `mutation CloseTempChat($session: String!) { closeTempChat(session: $session) }`;
 
