@@ -21,7 +21,7 @@ let sid = ri >= 0 ? argv[ri + 1] : "s1";
 // FAKE_ARGV_OUT があれば、受けた argv・作業 dir・見たい env をその file に書く（秘密の値は書かず、在るかだけ）
 if (process.env.FAKE_ARGV_OUT) writeFileSync(process.env.FAKE_ARGV_OUT, JSON.stringify({ argv, cwd: process.cwd(), env: { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR ?? null, CLAUDECODE: process.env.CLAUDECODE ?? null, hasToken: !!process.env.BANTOU_SESSION_TOKEN, hasLauncherKey: process.env.BANTOU_CENTER_LAUNCHER_KEY !== undefined } }));
 // FAKE_ARGV_LOG があれば、起動ごとに argv・作業 dir・pid を 1 行足す（通しの test 用）
-if (process.env.FAKE_ARGV_LOG) appendFileSync(process.env.FAKE_ARGV_LOG, JSON.stringify({ argv, cwd: process.cwd(), pid: process.pid }) + "\n");
+if (process.env.FAKE_ARGV_LOG) appendFileSync(process.env.FAKE_ARGV_LOG, JSON.stringify({ argv, cwd: process.cwd(), pid: process.pid, configDir: process.env.CLAUDE_CONFIG_DIR ?? null }) + "\n");
 out({ type: "system", subtype: "init", session_id: sid, argv });
 const echo = process.env.FAKE_ECHO === "1";
 let cmd = 0;

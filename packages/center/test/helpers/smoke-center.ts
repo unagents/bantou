@@ -23,7 +23,13 @@ export interface Running {
 }
 type Row = { name: string; agent: string; state: string; activity: string; sleeping: boolean; inputLocked: boolean };
 
-export async function createSmoke(prefix: string) {
+export interface SmokeOpts {
+  /** false = agents.json を置かない（移行の test が、自分で v1 などを置く）。既定 true */
+  agentsFile?: boolean;
+  /** false = center の env に CLAUDE_CONFIG_DIR を入れない（端末の既定の置き場の形。移行の test が「渡されない」事を見る） */
+  claudeConfigDirEnv?: boolean;
+}
+export async function createSmoke(prefix: string, smokeOpts: SmokeOpts = {}) {
 const centerDir = fileURLToPath(new URL("../..", import.meta.url));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const TOKEN = "smoke-test-token-0123456789";
@@ -92,7 +98,7 @@ const stateDir = join(work, "state");
 mkdirSync(home, { recursive: true });
 mkdirSync(stateDir, { recursive: true });
 // 0.1.111: 暗黙の claude・codex は無い。agents.json に 2 つの行（端末と同じログイン）を置く
-writeFileSync(join(stateDir, "agents.json"), JSON.stringify({ version: 2, agents: ["claude", "codex"].map((k) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal" })) }));
+if (smokeOpts.agentsFile !== false) writeFileSync(join(stateDir, "agents.json"), JSON.stringify({ version: 2, agents: ["claude", "codex"].map((k) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal" })) }));
 const claudeRec = join(work, "claude-rec.jsonl");
 const codexTurns = join(work, "codex-turns.jsonl");
 const claudeUserOut = join(work, "claude-user.jsonl");
@@ -110,8 +116,8 @@ writeFileSync(claudeRec, "");
   // 会話の道は起動前に作業 dir の信頼を確かめる。test の作業 dir（work）を、claude・codex の信頼の記録に入れておく
   mkdirSync(join(home, ".claude"), { recursive: true });
   mkdirSync(join(home, ".codex"), { recursive: true });
-  writeFileSync(join(home, ".claude", ".claude.json"), JSON.stringify({ projects: { [work]: { hasTrustDialogAccepted: true } }, oauthAccount: { accountUuid: "acc-B" } })); // 今の login（持ち主の確かめの test が、別の持ち主の会話の記録と見比べる）
-  writeFileSync(join(home, ".codex", "config.toml"), `[projects."${work}"]\ntrust_level = "trusted"\n`);
+  writeFileSync(join(home, ".claude", ".claude.json"), JSON.stringify({ projects: Object.fromEntries([work, ...trustedProj].map((d) => [d, { hasTrustDialogAccepted: true }])), oauthAccount: { accountUuid: "acc-B" } })); // 今の login（持ち主の確かめの test が、別の持ち主の会話の記録と見比べる）
+  writeFileSync(join(home, ".codex", "config.toml"), [work, ...trustedProj].map((d) => `[projects."${d}"]\ntrust_level = "trusted"\n`).join(""));
   const cfgPath = join(stateDir, "center.json");
   writeFileSync(
     cfgPath,
@@ -132,7 +138,7 @@ writeFileSync(claudeRec, "");
       SMOKE_TRACE: "1",
       HOME: home,
       CODEX_HOME: join(home, ".codex"),
-      CLAUDE_CONFIG_DIR: join(home, ".claude"),
+      ...(smokeOpts.claudeConfigDirEnv === false ? {} : { CLAUDE_CONFIG_DIR: join(home, ".claude") }),
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       FAKE_ARGV_LOG: claudeRec,
       FAKE_USER_OUT: claudeUserOut,
@@ -200,8 +206,10 @@ const setHandoff = (marker: string): void => {
   writeFileSync(join(claudeHome, "fake-handoff.txt"), marker);
   writeFileSync(join(codexHome, "fake-handoff.txt"), marker);
 };
+const trustedProj = new Set<string>(); // projDir で作った dir は信頼済みにする（記録から起こす session が確認の画面で止まらない）
 const projDir = (n: string): string => {
   const p = join(work, "proj", n);
+  trustedProj.add(p);
   mkdirSync(p, { recursive: true });
   return p;
 };
@@ -209,7 +217,7 @@ const projDir = (n: string): string => {
 const codexTurnsText = (): string => (existsSync(codexTurns) ? readFileSync(codexTurns, "utf8") : "");
 /** 偽の claude が受けた user 行 */
 const claudeUserText = (): string => (existsSync(claudeUserOut) ? readFileSync(claudeUserOut, "utf8") : "");
-const claudeLaunches = () => readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; pid: number }).filter((r) => !(r.argv[0] === "auth" && r.argv[1] === "status")); // 0.1.111: 起動時のログイン状態の確認（claude auth status）は session の起動ではない
+const claudeLaunches = () => readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; pid: number; configDir?: string | null }).filter((r) => !(r.argv[0] === "auth" && r.argv[1] === "status")); // 0.1.111: 起動時のログイン状態の確認（claude auth status）は session の起動ではない
 /** 1 行ずつ足された thread/start・thread/resume の記録。codexLaunch は最後の 1 件を、argv（resume なら ["resume", id]、無ければ []）と pid の形で返す */
 const codexLaunches = () => (existsSync(codexRec) ? readFileSync(codexRec, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { method: string; threadId: string | null; pid: number });
 const codexLaunch = () => {
