@@ -95,10 +95,20 @@ export function useKeyboardHidden(box: Readonly<Ref<ViewportBox | null>>): Compu
     if (next !== hidden.value) hidden.value = next;
   };
   watch([box, focused], decide, { immediate: true, deep: true });
+  // The input leaving the DOM with the keyboard in sends no focusout, so something must notice it. Not a watch of the whole
+  // document (a streaming conversation changes the DOM dozens of times a second; on a phone that is heavy): only while the
+  // keyboard is in and the input has the focus, and only the childList (no subtree) of the input's ancestors, since any
+  // ancestor (or the input) being removed is a child removal of the next one up. Otherwise (PC, no keyboard) none runs.
   const mo = new MutationObserver(() => {
-    if (focused.value && !document.activeElement?.matches?.(COMPOSER_INPUT)) decide();
+    if (focused.value && !isInput(document.activeElement)) decide();
   });
-  mo.observe(document.body, { childList: true, subtree: true });
+  const syncWatch = () => {
+    mo.disconnect();
+    const el = document.activeElement;
+    if (!(focused.value && box.value?.keyboard && isInput(el))) return;
+    for (let n: Element | null = el as Element; n?.parentElement; n = n.parentElement) mo.observe(n.parentElement, { childList: true });
+  };
+  watch([focused, () => box.value?.keyboard], syncWatch, { immediate: true });
   onBeforeUnmount(() => {
     document.removeEventListener("focusin", onIn);
     document.removeEventListener("focusout", onOut);
