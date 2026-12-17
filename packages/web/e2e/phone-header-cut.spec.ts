@@ -54,10 +54,11 @@ for (const w of WIDTHS) {
         } else expect(level).toBe(5);
         if (!st.work && !st.relogin && w >= 375) { expect(level).toBeLessThanOrEqual(3); expect(hasModel).toBe(true); }
         if (st.work) {
-          const b = (await sb.getByTestId("status-interrupt").boundingBox())!;
+          await expect(sb.getByTestId("status-interrupt")).toHaveCount(0);
+          const b = (await page.getByTestId("composer-interrupt").boundingBox())!;
           expect(b.width).toBeGreaterThanOrEqual(43.5);
           expect(b.height).toBeGreaterThanOrEqual(43.5);
-          expect(Math.abs(b.x + b.width - (w - 8))).toBeLessThanOrEqual(8.5);
+          expect(b.x + b.width).toBeLessThanOrEqual(w + 0.5);
         }
         const ctx = await widths(page, "context-usage", "status-bar");
         expect(ctx.text).toBeLessThanOrEqual(ctx.box + 0.5);

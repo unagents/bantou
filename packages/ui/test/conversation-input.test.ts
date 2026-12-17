@@ -87,7 +87,7 @@ describe("status bar (UI5)", () => {
     }
     const bar = readFileSync(new URL("../components/conversation/StatusBar.vue", import.meta.url), "utf8");
     const composer = readFileSync(new URL("../components/conversation/Composer.vue", import.meta.url), "utf8");
-    assert.match(bar, /canInterrupt\(status\.work, info\?\.background\?\.subagents \?\? 0\)/);
+    assert.match(bar, /canInterrupt\(status\.value\.work, props\.info\?\.background\?\.subagents \?\? 0\)/);
     assert.match(composer, /escInterrupts\(e, work\.value, list\.length > 0, props\.info\?\.background\?\.subagents \?\? 0\)/);
   });
   test("statusOf stops scanning once everything needed is found, same result as a full scan", () => {

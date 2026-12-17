@@ -1,9 +1,10 @@
 <script setup lang="ts">
-// 状態の帯（設計 6、計画 UI5）。作業状態・context・model・permission mode・割り込みの釦（作業中だけ）。
+// 状態の帯（設計 6、計画 UI5）。作業状態・context・model・permission mode・割り込みの釦（作業中だけ。web 版の入力欄では入力欄の段へ移した）。
 // 値の元: 会話の event（status・context）を先に、無ければ Session の field（activity・contextUsage）。芯は composables/conversationInput.ts。
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { isTempKey } from "../../composables/tempChat";
 import { sessionEventsOf } from "../../composables/conversationEvents";
+import { useComposerVariant } from "../../composables/useComposerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
 import { barPermissionCheckingOf } from "../../composables/toolRun";
 import { backgroundMarksOf, canInterrupt, loginNeededOf, contextLabelOf, queuedCountOf, statusOf, WORK_LABEL } from "../../composables/conversationInput";
@@ -28,9 +29,12 @@ const bgMarks = computed(() => backgroundMarksOf(props.info?.background));
 const queued = computed(() => queuedCountOf(events.value));
 const permissionChecking = computed(() => barPermissionCheckingOf(events.value));
 const interrupting = ref(false);
+/** web 版の入力欄（スマホ・iPad）は、割り込みの釦を入力欄の操作の段に持つ。帯には出さない（PC・desktop は帯のまま）。 */
+const { isWeb } = useComposerVariant();
+const showInterrupt = computed(() => !isWeb.value && canInterrupt(status.value.work, props.info?.background?.subagents ?? 0));
 
 // Phone: when the band is crowded it gives way by LEVEL (each level measured with nothing shrinking, except level 4):
-// 0 full -> 1 interrupt text off (icon only) -> 2 permission mode hidden -> 3 marks become icon + number (aria-label/title keep the text)
+// 0 full -> 1 interrupt text off (icon only; only when the band has the button = not the web composer, which skips this level) -> 2 permission mode hidden -> 3 marks become icon + number (aria-label/title keep the text)
 // -> 4 model name shrinks (ellipsis, min 48px) -> 5 model name hidden. Level = the first one that fits (deterministic, no hysteresis).
 // The interrupt button lives outside the shrinking group, pinned right, >= 44x44. ctx bar + percent and the state mark never shrink.
 // Measured only when width/content changes (and once after fonts/next frame); all levels are tried inside one microtask run (no paint between).
@@ -58,6 +62,7 @@ async function fit() {
     again = false;
     let l = 0;
     for (; l <= 5; l++) {
+      if (l === 1 && !showInterrupt.value) continue;
       level.value = l;
       await nextTick();
       if (el.scrollWidth - el.clientWidth <= 0) break;
@@ -85,7 +90,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => ro?.disconnect());
 watch(
-  () => [props.phone, status.value.work, status.value.model, status.value.permissionMode, contextLabel.value, bgMarks.value.join("|"), queued.value, permissionChecking.value, canInterrupt(status.value.work, props.info?.background?.subagents ?? 0)],
+  () => [props.phone, status.value.work, status.value.model, status.value.permissionMode, contextLabel.value, bgMarks.value.join("|"), queued.value, permissionChecking.value, showInterrupt.value],
   () => void fit(),
   { flush: "post" },
 );
@@ -153,7 +158,7 @@ async function interrupt() {
       </UTooltip>
     </div>
     <UButton
-      v-if="canInterrupt(status.work, info?.background?.subagents ?? 0)"
+      v-if="showInterrupt"
       class="ml-auto shrink-0 justify-center max-lg:min-h-11 max-lg:min-w-11"
       :aria-label="phone && compact ? '割り込み' : undefined"
       :title="phone && compact ? '割り込み' : undefined"
