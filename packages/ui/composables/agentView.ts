@@ -27,7 +27,8 @@ export function agentUnusable(s: Pick<Session, "agent" | "capabilities" | "lastE
  */
 export function agentMissing(s: Pick<Session, "state" | "lastError" | "agent" | "agentId"> | undefined): string | null {
   if (!s || s.state !== "error" || !s.lastError || !s.agentId) return null;
-  if (!s.lastError.includes("agent を選び直す")) return null;
+  // the center says 「session の設定で agent を選び直す」, or (0.1.111, a session whose agent was removed) 「…session の設定で選び直す」
+  if (!/session の設定で(?: agent を)?選び直す/.test(s.lastError)) return null;
   return s.lastError.replace(/^起動失敗:\s*/, "");
 }
 

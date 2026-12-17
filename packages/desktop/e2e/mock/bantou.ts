@@ -253,6 +253,8 @@ export class MockBantou {
    * `namedAgentChanged` are there, and every agent can be logged in. false = an older center: each of them is a validation error.
    */
   agentsV2 = false;
+  /** 0.1.111: how long the center takes to answer `namedAgents` (it asks the versions first). */
+  namedAgentsDelayMs = 0;
   /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
   agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
   /** 0.1.111: `submitAgentCredential` does not answer while true (the center is checking the value). */
@@ -926,6 +928,7 @@ export class MockBantou {
         return { agents: structuredClone(this.centerAgents) };
       case "NamedAgents":
         if (!this.namedAgents) throw new MockGqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        if (this.namedAgentsDelayMs) await new Promise((r) => setTimeout(r, this.namedAgentsDelayMs));
         return { namedAgents: this.namedAgents.map((a) => (this.agentsV2 ? this.v2Agent(a) : structuredClone(a))) };
       case "CreateNamedAgent":
       case "UpdateNamedAgent":

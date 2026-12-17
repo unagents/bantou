@@ -10,6 +10,7 @@ type M = {
   centerReachable: boolean;
   agentsV2: boolean;
   agentLoginSupported: boolean;
+  namedAgentsDelayMs: number;
   namedAgents: Record<string, unknown>[] | null;
   createAgentIds: unknown[];
   centerAgents: Record<string, unknown>[];
@@ -142,4 +143,21 @@ test("add a session with 2 or more agents: none is chosen, and the dialog says w
   await dlg.getByTestId("add-create").click();
   await expect(dlg).toBeHidden();
   expect(await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__.createAgentIds)).toEqual(["a2"]);
+});
+
+test("add a session: Enter before the agents are read is not lost (one agent: created once they are; two: the choice is asked)", async ({ page }) => {
+  for (const [agents, created] of [[[agent("a1", "one")], ["a1"]], [[agent("a1", "one"), agent("a2", "two")], []]] as const) {
+    await seedNamed(page, [...agents], { namedAgentsDelayMs: 1000 });
+    await page.goto("/");
+    await page.getByTestId("open-add-session").click();
+    const dlg = page.getByTestId("add-dialog");
+    await dlg.getByTestId("add-name").evaluate((el) => {
+      (el as HTMLInputElement).value = "pm-fast";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    if (created.length) await expect(dlg).toBeHidden();
+    else await expect(dlg.getByTestId("add-agent-block")).toHaveText("エージェントを選ぶと作成できる");
+    expect(await page.evaluate(() => (window as unknown as { __BANTOU_MOCK__: M }).__BANTOU_MOCK__.createAgentIds)).toEqual(created);
+  }
 });

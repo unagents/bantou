@@ -68,5 +68,8 @@ describe("W54: the session's agent cannot be found", () => {
     assert.equal(agentMissing({ state: "error", lastError: "起動失敗: 別の理由", agent: "claude", agentId: "a-gone1" }), null);
     assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${reason}`, agent: "claude", agentId: "claude" }), reason); // 0.1.111: every agent can be removed
     assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${reason}`, agent: "claude" }), null);
+    // 0.1.111: the record has no agent left (the center's AGENT_UNDECIDED_REASON)
+    const undecided = "この session のエージェントが無い。session の設定で選び直す";
+    assert.equal(agentMissing({ state: "error", lastError: `起動失敗: ${undecided}`, agent: "claude", agentId: "claude" }), undecided);
   });
 });

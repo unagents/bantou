@@ -28,6 +28,8 @@ export function useAgentList(follow: "always" | "empty" = "always") {
   /** Changes that came while the list was being read: newer than that read's answer. */
   let during: Map<string, NamedAgent | null> | null = null;
   let reads = 0;
+  /** When the center last answered the list (a stream that opens right after it is not a reason to ask again). */
+  let answeredAt = 0;
   /** A login succeeded a moment ago: until then the list is read at a short interval (see `agentPollMs`). */
   let soonUntil = 0;
 
@@ -46,6 +48,7 @@ export function useAgentList(follow: "always" | "empty" = "always") {
       const old = await namedAgentsLegacy();
       if (gone || read !== reads) return; // a later read answers
       legacy.value = old;
+      answeredAt = Date.now();
       show(mergeAgentList(list, during));
     } catch (e) {
       if (gone || read !== reads) return;
@@ -119,7 +122,8 @@ export function useAgentList(follow: "always" | "empty" = "always") {
         stopStream = null;
         rejected = false;
       }
-      if (reopened || c.reason === "created") void reload();
+      // the first open of the shared stream comes right after the first read: on http/1.1 every extra request waits for the one free connection
+      if ((reopened && Date.now() - answeredAt > 3_000) || c.reason === "created") void reload();
     });
     document.addEventListener("visibilitychange", onVisible);
     return reload(false);

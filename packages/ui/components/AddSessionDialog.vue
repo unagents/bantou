@@ -33,7 +33,7 @@ const listReason = ref("");
 /** Why create is off for the agent (null: fine). With 2 or more rows nothing is chosen until the user picks one. */
 const agentBlock = computed<string | null>(() => {
   if (list.value === "old") return null;
-  if (list.value === null) return "エージェントを読み込み中";
+  if (list.value === null) return null; // asked for while it is read: waits for it (see `waiting`)
   if (list.value === "error") return `エージェントの一覧を読めない（読み直している）: ${listReason.value}`;
   if (list.value.length === 0) return "先にエージェントを追加する（center の設定 → エージェント）";
   if (!namedPicked.value) return "エージェントを選ぶと作成できる";
@@ -76,6 +76,13 @@ onBeforeUnmount(() => {
   gone = true;
   clearTimeout(retry);
 });
+/** 「作成」 (or Enter) came before the agents were read: created once they are, if there is nothing left to choose. */
+const waiting = ref(false);
+watch(list, (l) => {
+  if (l === null || !waiting.value) return;
+  waiting.value = false;
+  void nextTick(create); // after the one agent is picked
+});
 /** Without the agents nothing can be created: a failed read is tried again while the dialog is open. */
 async function readAgents() {
   try {
@@ -107,6 +114,7 @@ onMounted(async () => {
 
 async function create() {
   if (busy.value || !trimmed.value || nameError.value || problem.value || agentBlock.value) return;
+  if (list.value === null) return void (waiting.value = true);
   busy.value = true;
   actionError.value = null;
   try {
@@ -158,7 +166,7 @@ async function create() {
         <UButton
           class="self-end"
           label="作成"
-          :loading="busy"
+          :loading="busy || waiting"
           :disabled="!trimmed || !!nameError || !!problem || !!agentBlock"
           data-testid="add-create"
           @click="create"
