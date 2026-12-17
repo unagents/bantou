@@ -23,7 +23,7 @@ async function chmodTree(p: string): Promise<void> {
 }
 
 const TOKEN = "sk-ant-oat01-SECRETSECRETSECRETSECRET";
-const FAKE_CLAUDE = `#!/usr/bin/env node
+const FAKE_CLAUDE = `#!${process.execPath}
 const fs = require("fs"); const path = require("path");
 const home = process.env.CLAUDE_CONFIG_DIR; const mark = path.join(home, "logged-in");
 const a = process.argv.slice(2).join(" ");
@@ -36,7 +36,7 @@ if (a === "auth login --claudeai") {
 }
 process.exit(2);
 `;
-const FAKE_CODEX = `#!/usr/bin/env node
+const FAKE_CODEX = `#!${process.execPath}
 const fs = require("fs"); const path = require("path");
 const home = process.env.CODEX_HOME; const mark = path.join(home, "logged-in");
 const a = process.argv.slice(2).join(" ");
