@@ -40,6 +40,11 @@ export function createGraphqlHandler(services: GraphqlServices, log: Logger, opt
     logging: false,
     maskedErrors: {
       maskError: (error, message) => {
+        // 変数の型の誤りの文（graphql-js）は渡された値そのものを含む（貼り付けの値が object・list に包まれた時に漏れる）。値を落として作り直す
+        if (error instanceof GraphQLError && /^Variable "\$[A-Za-z_]\w*" (?:has|got) invalid value/.test(error.message)) {
+          const name = /^Variable "(\$[A-Za-z_]\w*)"/.exec(error.message)?.[1] ?? "$?";
+          return new GraphQLError(`変数 ${name} の値の型が違う（値は文に出さない）`, { extensions: { code: "BAD_USER_INPUT" } });
+        }
         // resolver が意図して投げた GraphQLError（入力の誤り BAD_USER_INPUT・service の失敗 OPERATION_FAILED・NOT_FOUND など）はそのまま client へ返す
         if (isOriginalGraphQLError(error)) return error as Error;
         log(`graphql error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);

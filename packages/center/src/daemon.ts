@@ -3,6 +3,7 @@ import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
 import { createAgentLoginManager } from "./agent-login.js";
+import { createAgentCredential } from "./agent-credential.js";
 import { createAgentAuthState } from "./agent-auth.js";
 import { createBufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub } from "./conversation/conversation-hub.js";
@@ -239,6 +240,18 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     onLoginEnd: (fn) => { agentLogin.onAttemptEnd((id, state) => fn(id, state === "succeeded")); },
     agentIdOf: (session) => { const main = mainOf(session) ?? session; return sessions.list().find((x) => x.name === main)?.agentId; },
     log,
+  });
+  const agentCredential = createAgentCredential({
+    store: namedAgents,
+    dir: stateDir,
+    agentLogin,
+    agentAuth,
+    runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
+    defaultExecutable: (kind) => {
+      if (kind === "claude") return claude.path;
+      codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
+      return codexExe;
+    },
   });
   const convBudget = createBufferBudget();
   const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
@@ -574,7 +587,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
-          namedAgents, namedAgentSessions, agentLogin, agentAuth,
+          namedAgents, namedAgentSessions, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),

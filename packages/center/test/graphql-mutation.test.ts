@@ -719,8 +719,20 @@ test("named agent contract (A.5): new fields derive from the old login; submitAg
     const secret = "sk-ant-oat-SECRET-VALUE-0123456789";
     const r = await t.call(`mutation($a: String!, $c: String!){ submitAgentCredential(agentId: $a, credential: $c){ ok reason agent { id } } }`, { a: t.id, c: secret });
     assert.equal(r.errors, undefined);
-    assert.deepEqual(r.data!.submitAgentCredential, { ok: false, reason: "まだ使えない", agent: null });
+    assert.deepEqual(r.data!.submitAgentCredential, { ok: false, reason: "貼り付けを扱えない center", agent: null });
     assert.ok(!JSON.stringify(r).includes("SECRET-VALUE"));
+    assert.ok(!t.logs.join("\n").includes("SECRET-VALUE"));
+  } finally { await t.close(); }
+});
+
+test("submitAgentCredential: a mis-typed variable (object/list holding the value) never echoes the value in errors or extensions", async () => {
+  const t = await bootAgentLogin();
+  try {
+    const secret = "sk-ant-oat-SECRET-VALUE-0123456789";
+    for (const c of [{ t: secret }, [secret], 12345]) {
+      const r = await t.call(`mutation($a: String!, $c: String!){ submitAgentCredential(agentId: $a, credential: $c){ ok reason } }`, { a: t.id, c });
+      assert.ok(!JSON.stringify(r).includes("SECRET-VALUE"), JSON.stringify(r));
+    }
     assert.ok(!t.logs.join("\n").includes("SECRET-VALUE"));
   } finally { await t.close(); }
 });

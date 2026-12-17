@@ -319,6 +319,14 @@ NEEDS_LOGIN(印) ─ログイン成功 | 後の turn 成功→ SIGNED_IN（確�
 - 新しい claude の行の settings.json の写しは、置き場を**初めて作る時**（ensureHome・launchFor）に 1 回。在る settings.json は上書きしない。
 - フォルダの信頼: center の記録（conversation-trust.json）は **行の id と dir** が key なので、置き場が替わっても同じ行なら再び問われない。claude 自身の記録は `<CLAUDE_CONFIG_DIR>/.claude.json` の `projects[dir].hasTrustDialogAccepted`（terminal の行は `~/.claude.json`）で、置き場には写さない。**claude 自身の記録だけで信頼されていたフォルダ（center で問われた事が無い）は、own に替わった後の最初の起動で一度問われる**。
 
+### A.15c C4 の実装メモ（クレデンシャルの貼り付け）
+
+- 実体: `packages/center/src/agent-credential.ts`。枠は agent-login.ts の `beginPaste`（1 行に 1 つ・ブラウザの試みと排他・開始の上限と同時の数に乗る。枠の間は `hasActiveAttempt` が true = IN_PROGRESS）。形の検査は枠に入る前（形が違う物は上限を使わない）。
+- claude の問い合わせの結果の分け方（`classifyClaudeResult`）: json の `api_error_status` が 401 → 無効、429 → 上限（認証は通った。**保存する**）。状態が無い時は result・stderr の文で、上限の文 → 認証の文 → つながらない文の順に見る。どれでもない → 「確かめられなかった」（保存しない。理由は値と長い列を伏せた 80 文字まで）。実機の文は版で変わりうるので、実機で確かめる（上限・失効の token）。
+- 使い捨ての置き場は `agent-homes/.verify-<乱数>/{config,home,work}`（CLAUDE_CONFIG_DIR・HOME・cwd を全部この中の空の dir に）。center の起動で残りを消す。
+- codex は使い捨ての CODEX_HOME で先に `login --with-…` と `login status` を通してから本番の置き場へ行く。本番の前の auth.json は memory に持ち、失敗したら書き戻す（file に残さない。center が本番の run の最中に落ちると書き戻せない = 残る危険）。
+- 値の守り: server.ts の maskError が、変数の型の誤りの文（graphql-js は値そのものを入れる）を値なしの文に作り直す。
+
 ### A.16 取り消す記述（この章が優先）
 
 - 1 章の「既定の agent は最初から在る 2 つ・消せない」→ **取り消し**。claude・codex は移行で出来る普通の行（A.2）。

@@ -136,8 +136,17 @@ export const mutationResolvers: Record<string, Resolver> = {
       return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
     } catch (e) { throw opFailed(e); }
   },
-  // クレデンシャルの貼り付け（C4 が実体を入れる）。P0: 保存せず、断る。渡された値は読まない・log・error・返事に入れない
-  submitAgentCredential: () => ({ ok: false, reason: "まだ使えない", agent: null }),
+  // クレデンシャルの貼り付け（A.8）。値は agent-credential の中だけで使う。この resolver は値を log・error・返事に出さない（例外の文も使わない）
+  submitAgentCredential: async (_p, args, { services }) => {
+    const m = services.agentCredential;
+    const store = services.namedAgents;
+    if (!m || !store) return { ok: false, reason: "貼り付けを扱えない center", agent: null };
+    const id = String(args.agentId);
+    const r = await m.submit(id, typeof args.credential === "string" ? args.credential : "");
+    let agent = null;
+    if (r.agent) agent = namedAgentView({ ...r.agent, isDefault: false }, services.namedAgentSessions?.(r.agent.id) ?? [], await store.versionOf(r.agent).catch(() => ({ version: null, versionReason: null })), services.agentAuth?.statusOf(r.agent.id), r.agent.method ? r.agent.method.toUpperCase() : null);
+    return { ok: r.ok, reason: r.reason, agent };
+  },
   checkAgentExecutable: async (_p, args) => {
     const kind = String(args.kind);
     if (!isKind(kind)) return { ok: false, kind: null, resolvedPath: null, version: null, reason: `種類が不明（${kind}）`, warning: null };

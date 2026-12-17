@@ -105,8 +105,15 @@ export interface AgentLoginManager {
   checkAgentLogin(agentId: string): Promise<AgentLoginCheck>;
   /** 状態の確かめ（A.7）。覚えを使わず 1 回走らせる。terminal の行は置き場の env を渡さない。同じ行に同時に 1 本（走っている間は同じ結果を待つ）。 */
   probeAgentLogin(agentId: string): Promise<ProbeResult>;
-  /** 動いている login の試みが在るか。 */
+  /** 動いている login の試み（ブラウザ・貼り付けの確かめ）が在るか。 */
   hasActiveAttempt(agentId: string): boolean;
+  /**
+   * 貼り付けの確かめの枠（A.8。1 行に 1 つ）。ブラウザの試み・別の貼り付けが動いていれば断る。center 全体の開始の上限と同時の数に乗る。
+   * 枠の間は hasActiveAttempt が true（状態は IN_PROGRESS）。終えたら必ず end を呼ぶ。
+   */
+  beginPaste(agentId: string): { end(): void };
+  /** 指定の env で `auth status` / `login status` を 1 回流す（置き場を作らない）。 */
+  probeWith(kind: AgentKind, exe: string, env: Record<string, string>): Promise<ProbeResult>;
   /** login の試みが終わった時（成功・失敗・取り消し・時間切れ）。解除関数を返す。 */
   onAttemptEnd(fn: (agentId: string, state: AgentLoginState) => void): () => void;
   /** 一覧の login（process を起こさない。覚えが無ければ UNKNOWN）。 */
@@ -225,6 +232,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   const lastStart = new Map<string, number>();
   const checks = new Map<string, { at: number; v: AgentLoginCheck }>();
   const probing = new Map<string, Promise<ProbeResult>>();
+  const pasting = new Set<string>();
   const endListeners = new Set<(agentId: string, state: AgentLoginState) => void>();
   const checking = new Map<string, Promise<AgentLoginCheck>>();
   let statusActive = 0;
@@ -488,7 +496,24 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       probing.set(agentId, p);
       return p;
     },
+    probeWith: (kind, exe, env) => runProbe(kind, exe, env),
+    beginPaste(agentId) {
+      sweep();
+      const curId = byAgent.get(agentId);
+      const cur = curId ? attempts.get(curId) : undefined;
+      if (cur && !isFinal(cur.state)) throw new AgentLoginError("この agent のブラウザのログインが動いている。終わるか取り消してから貼る");
+      if (pasting.has(agentId)) throw new AgentLoginError("この agent の貼り付けを確かめている。終わってからやり直す");
+      const n = now();
+      globalStarts = globalStarts.filter((x) => n - x < AGENT_LOGIN_GLOBAL_WINDOW_MS);
+      if (globalStarts.length >= AGENT_LOGIN_GLOBAL_MAX_STARTS) throw new AgentLoginError(TOO_MANY_LOGIN_STARTS);
+      if (running() + pasting.size >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
+      globalStarts.push(n);
+      pasting.add(agentId);
+      let ended = false;
+      return { end() { if (ended) return; ended = true; pasting.delete(agentId); checks.delete(agentId); } };
+    },
     hasActiveAttempt(agentId) {
+      if (pasting.has(agentId)) return true;
       const id = byAgent.get(agentId);
       const a = id ? attempts.get(id) : undefined;
       return !!a && !isFinal(a.state);
@@ -496,6 +521,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     onAttemptEnd(fn) { endListeners.add(fn); return () => { endListeners.delete(fn); }; },
     async startAgentLogin(agentId) {
       sweep();
+      if (pasting.has(agentId)) throw new AgentLoginError("この agent の貼り付けを確かめている。終わってからやり直す");
       const curId = byAgent.get(agentId);
       const cur = curId ? attempts.get(curId) : undefined;
       // 1 agent に 1 つ: 動いている attempt が在れば、それを返す
@@ -505,7 +531,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       if (last !== undefined && n - last < t.startIntervalMs) throw new AgentLoginError("login を始めたばかり。少し待ってからやり直す");
       globalStarts = globalStarts.filter((x) => n - x < AGENT_LOGIN_GLOBAL_WINDOW_MS);
       if (globalStarts.length >= AGENT_LOGIN_GLOBAL_MAX_STARTS) throw new AgentLoginError(TOO_MANY_LOGIN_STARTS);
-      if (running() >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
+      if (running() + pasting.size >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
       const tg = await target(agentId, true);
       lastStart.set(agentId, n);
       globalStarts.push(n);
@@ -606,6 +632,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       const curId = byAgent.get(agentId);
       const cur = curId ? attempts.get(curId) : undefined;
       if (cur && !isFinal(cur.state)) return "IN_PROGRESS";
+      if (pasting.has(agentId)) return "IN_PROGRESS";
       const c = checks.get(agentId);
       return c && now() - c.at < t.checkCacheMs ? c.v : "UNKNOWN";
     },
