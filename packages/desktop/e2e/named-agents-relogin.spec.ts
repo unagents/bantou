@@ -103,8 +103,6 @@ test("0.1.111: once claude has a login of its own, its session's re-login is the
   await setup(page);
   await mock(page, (m) => {
     m.namedAgents!.find((a) => a.id === "claude")!.loginHome = "OWN";
-    Object.assign(m.centerSessions.find((e) => e.name === "agent-messenger")!, { agent: "claude", agentId: "claude", agentName: "claude" });
-    m.centerAuth("agent-messenger", "login_required");
   });
   await pickSession(page, "agent-messenger");
   await page.getByTestId("conversation-auth").click();

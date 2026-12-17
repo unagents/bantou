@@ -29,12 +29,12 @@ const agentItems = computed(() =>
 // "old" = a center without `namedAgents` (the kinds above); "error" = the read failed (not the same as 0 rows); an array = the rows (may be empty).
 const list = ref<NamedAgent[] | null | "old" | "error">(null);
 const named = computed(() => (Array.isArray(list.value) ? list.value : null));
-const listProblem = computed(() => (list.value === "error" ? "エージェントの一覧を読めなかった" : null));
+const listReason = ref("");
 /** Why create is off for the agent (null: fine). With 2 or more rows nothing is chosen until the user picks one. */
 const agentBlock = computed<string | null>(() => {
   if (list.value === "old") return null;
   if (list.value === null) return "エージェントを読み込み中";
-  if (list.value === "error") return listProblem.value;
+  if (list.value === "error") return `エージェントの一覧を読めない（読み直している）: ${listReason.value}`;
   if (list.value.length === 0) return "先にエージェントを追加する（center の設定 → エージェント）";
   if (!namedPicked.value) return "エージェントを選ぶと作成できる";
   return null;
@@ -70,16 +70,32 @@ const folderPlaceholder = computed(() => {
   return `${workspace.value.replace(/[\\/]+$/, "")}${sep}${NAME_PATTERN.test(trimmed.value) ? trimmed.value : "<名前>"}`;
 });
 
+let retry: ReturnType<typeof setTimeout> | undefined;
+let gone = false;
+onBeforeUnmount(() => {
+  gone = true;
+  clearTimeout(retry);
+});
+/** Without the agents nothing can be created: a failed read is tried again while the dialog is open. */
+async function readAgents() {
+  try {
+    const l = await namedAgentList();
+    if (gone) return;
+    list.value = l;
+    setNamedAgentCount(l.length);
+    // one agent: chosen for the user; two or more: the user chooses
+    namedPick.value = l.length === 1 ? l[0]!.id : "";
+  } catch (e) {
+    if (gone) return;
+    if (isSchemaRejection(e)) return void (list.value = "old");
+    listReason.value = e instanceof Error ? e.message : String(e);
+    list.value = "error";
+    retry = setTimeout(() => void readAgents(), 3000);
+  }
+}
 onMounted(async () => {
   fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = []));
-  namedAgentList()
-    .then((l) => {
-      list.value = l;
-      setNamedAgentCount(l.length);
-      // one agent: chosen for the user; two or more: the user chooses
-      namedPick.value = l.length === 1 ? l[0]!.id : "";
-    })
-    .catch((e) => (list.value = isSchemaRejection(e) ? "old" : "error"));
+  void readAgents();
   try {
     const h = await sessionPathHints();
     workspace.value = h.workspace;
@@ -147,7 +163,7 @@ async function create() {
           data-testid="add-create"
           @click="create"
         />
-        <p v-if="agentBlock" class="text-cork-muted self-end text-xs" data-testid="add-agent-block">{{ agentBlock }}</p>
+        <p v-if="agentBlock" class="self-end text-xs break-words" :class="list === 'error' ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="add-agent-block">{{ agentBlock }}</p>
         <p v-if="actionError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="add-action-error">
           {{ actionError }}
         </p>

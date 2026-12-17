@@ -20,6 +20,8 @@ export const test = base.extend<{ baseURL: string; freshMutations: void }, { sta
       stack.sessionChangesReads.length = 0;
       // W76: the fake's login (a running attempt of an agent comes back as is on start) and what the relogin tests set
       stack.resetAgentLogin();
+      // 0.1.111: with 2 or more agents a new session needs one chosen: a list left by another test is not seen by the next
+      stack.setNamedAgents(null);
       stack.center.tools.delete("sessions_unreachable");
       stack.center.tools.delete("restart_refusal");
       await use();
