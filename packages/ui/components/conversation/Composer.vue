@@ -382,20 +382,21 @@ const fieldStyle = computed(() => {
   const cols: string[] = left.map((n) => (n === "mode" ? "auto" : "2.75rem"));
   const sendInRow = isWeb.value || showSend.value;
   const oneRow = !isWeb.value || !(expanded.value && !tight.value);
-  const intr = isWeb.value ? ["intr"] : [];
+  // 割り込みと送信の間は 12px（列の間 4px + 間の列 4px + 列の間 4px）。押し間違えない為の、何も起きない場所（下の gap の要素）。
+  const intr = isWeb.value ? ["intr", "gap"] : [];
+  const intrCols = isWeb.value ? ["2.75rem", "0.25rem"] : [];
   const n = left.length + 1 + intr.length + (sendInRow ? 1 : 0);
   const top = Array(n).fill("top").join(" ");
   let rows: string[];
   if (oneRow) {
     rows = [top, [...left, "input", ...intr, ...(sendInRow ? ["send"] : [])].join(" ")];
     cols.push("minmax(0,1fr)");
-    if (intr.length) cols.push("2.75rem");
+    cols.push(...intrCols);
     if (sendInRow) cols.push("2.75rem");
   } else {
     rows = [top, Array(n).fill("input").join(" "), [...left, ".", ...intr, "send"].join(" ")];
     cols.push("minmax(0,1fr)");
-    if (intr.length) cols.push("2.75rem");
-    cols.push("2.75rem");
+    cols.push(...intrCols, "2.75rem");
   }
   return { gridTemplateColumns: cols.join(" "), gridTemplateAreas: rows.map((r) => `"${r}"`).join(" ") };
 });
@@ -717,12 +718,12 @@ function onKeydown(e: KeyboardEvent) {
       >
         <UIcon name="i-lucide-message-circle" class="size-5" />
       </button>
+      <!-- 割り込み。押せない時も disabled は付けない（押すと入力欄の focus が外れて keyboard が閉じる）。aria-disabled と click の中の判定で止める -->
       <button
         v-if="isWeb"
         type="button"
         class="grid size-11 place-items-center rounded-full shadow-md [grid-area:intr]"
         :class="[btnSelf, interruptible ? 'bg-rose-950 text-rose-300 hover:bg-rose-900' : 'bg-slate-800 text-slate-600']"
-        :disabled="!interruptible"
         :aria-disabled="interruptible ? undefined : 'true'"
         :aria-busy="interrupting ? 'true' : undefined"
         aria-label="割り込み"
@@ -732,6 +733,8 @@ function onKeydown(e: KeyboardEvent) {
       >
         <UIcon :name="interrupting ? 'i-lucide-loader-circle' : 'i-lucide-square'" class="size-5" :class="interrupting ? 'animate-spin' : ''" />
       </button>
+      <!-- 割り込みと送信の間: 自分で tap を受けて何もしない（指の近くの釦が代わりに押されない・focus も動かない） -->
+      <span v-if="isWeb" aria-hidden="true" class="-mx-1 h-11 [grid-area:gap]" :class="btnSelf" data-testid="composer-interrupt-gap" @mousedown.prevent @click.stop />
       <button
         v-if="isWeb || showSend"
         type="button"

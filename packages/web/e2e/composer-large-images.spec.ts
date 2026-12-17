@@ -67,13 +67,14 @@ for (const vp of [{ width: 390, height: 844 }, { width: 390, height: 400 }]) {
 
 test.describe("large photos on a touch iPad (1180x820) with the keyboard", () => {
   test.use({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true });
-  test("header, composer and send stay visible and tappable; the end of the conversation stays visible", async ({ page, stack, relay }) => {
+  test("the header is out, composer and send stay visible and tappable; the end of the conversation stays visible", async ({ page, stack, relay }) => {
     await open(page, stack, relay);
     await pick(page, 2);
     await expect(page.getByTestId("composer-attachment")).toHaveCount(2);
     await page.getByTestId("composer-input").fill(Array.from({ length: 30 }, (_, i) => `長い文の ${i} 行目`).join("\n"));
     await setVisual(page, 820 - 400, 0);
-    await expectFits(page, "header", 820 - 400, 0);
+    await expect(page.getByTestId("kbd-collapse").first()).toHaveAttribute("data-hidden", "");
+    await expectFits(page, '[data-testid="composer-field"]', 820 - 400, 0);
     const send = page.getByTestId("composer-send");
     const b = (await send.boundingBox())!;
     expect(b.y).toBeGreaterThanOrEqual(-0.5);
@@ -81,7 +82,18 @@ test.describe("large photos on a touch iPad (1180x820) with the keyboard", () =>
     const tail = (await page.getByTestId("composer-input").boundingBox())!;
     const last = (await page.getByText("最初の応答").last().boundingBox())!;
     expect(last.y + last.height).toBeLessThanOrEqual(tail.y + 1); // the end of the conversation is above the composer, not under it
-    expect(last.y).toBeGreaterThanOrEqual(0);
+    // the conversation keeps one line (its window starts at the top of the screen, no header above): the last line's letters are seen
+    await expect
+      .poll(() =>
+        page.getByText("最初の応答").last().evaluate((el) => {
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          const t = r.getBoundingClientRect();
+          const s = el.closest('[data-testid="conversation-scroller"]')!.getBoundingClientRect();
+          return (Math.min(t.bottom, s.bottom) - Math.max(t.top, s.top)) / t.height;
+        }),
+      )
+      .toBeGreaterThanOrEqual(0.8);
     await send.click(); // tappable (nothing covers it)
     await expect.poll(() => stack.sendMessageRequests.length, { timeout: 45_000 }).toBe(1);
     await resetVisual(page);

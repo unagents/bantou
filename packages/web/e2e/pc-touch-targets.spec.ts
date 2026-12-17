@@ -80,7 +80,7 @@ function scenarios(touch: boolean) {
     putConversationSession(stack);
     working(stack);
     await page.goto(`/s/${CONV}`);
-    await expect(page.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true })).toBeVisible();
+    await expect(page.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([aria-disabled="true"])`).filter({ visible: true })).toBeVisible();
     await check(page, "main-working", touch);
   });
   test("main: question + plan", async ({ page, stack }) => {

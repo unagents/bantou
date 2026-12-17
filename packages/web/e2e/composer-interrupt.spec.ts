@@ -27,8 +27,9 @@ async function geometry(page: Page, stop: Locator, send: Locator, clip: Locator,
   const c = await box(clip);
   expect(s.width).toBeGreaterThanOrEqual(43.5);
   expect(s.height).toBeGreaterThanOrEqual(43.5);
-  expect(s.x + s.width).toBeLessThanOrEqual(e.x + 0.5);
-  expect(e.x - (s.x + s.width)).toBeLessThanOrEqual(8);
+  // right before send, with a gap wide enough not to press the other one
+  expect(e.x - (s.x + s.width)).toBeGreaterThanOrEqual(12);
+  expect(e.x - (s.x + s.width)).toBeLessThanOrEqual(16);
   expect(c.x).toBeGreaterThanOrEqual(-0.5);
   expect(e.x + e.width).toBeLessThanOrEqual(w + 0.5);
   expect(overlap(s, e) || overlap(s, c) || overlap(c, e)).toBe(false);

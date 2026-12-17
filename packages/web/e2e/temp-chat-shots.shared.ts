@@ -1,7 +1,7 @@
 // D17: pictures + sizes of the temp chat's permission card (with reason), interrupt button, band, opening and closed notice.
 import { expect, type Page } from "@playwright/test";
 import type { Stack } from "./stack";
-import { CONV, noSideScroll, putConversationSession } from "./conversation-session.shared";
+import { CONV, noSideScroll, openTempChat, putConversationSession } from "./conversation-session.shared";
 
 const TEMP = `${CONV}#temp`;
 const OUT = process.env.D17_OUT ?? "";
@@ -47,7 +47,7 @@ export function tempShotsTests(test: typeof import("./fixtures").test, tag: stri
     stack.conversations[TEMP]!.push({ kind: "ask", seq: 2, at, data: askBody });
     stack.conversationPendingAsks[TEMP] = [{ ...askBody, at }];
     await go(page, CONV);
-    await page.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await checkCard(page, "card-before");
     delete stack.conversationPendingAsks[TEMP];
   });
@@ -55,7 +55,7 @@ export function tempShotsTests(test: typeof import("./fixtures").test, tag: stri
   test("D17-2: card with reason, ask arrives AFTER opening", async ({ page, stack }) => {
     putTemp(stack);
     await go(page, CONV);
-    await page.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await expect(page.getByTestId("conversation-session").getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
     const at = Date.now();
@@ -70,13 +70,13 @@ export function tempShotsTests(test: typeof import("./fixtures").test, tag: stri
     stack.center.tools.set("session_list", [{ name: CONV, state: "connected", view: "conversation", activity: "working" }, { name: "alpha", state: "connected" }]);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    const mainStop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true });
+    const mainStop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([aria-disabled="true"])`).filter({ visible: true });
     await expect(mainStop).toBeVisible();
     const m = (await mainStop.boundingBox())!;
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     stack.conversationPush(TEMP, { kind: "status", state: "running" });
-    const stop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true });
+    const stop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([aria-disabled="true"])`).filter({ visible: true });
     await expect(stop).toBeVisible();
     const t = (await stop.boundingBox())!;
     console.log(`E2E_NUMS ${tag} interrupt main=${Math.round(m.width)}x${Math.round(m.height)} temp=${Math.round(t.width)}x${Math.round(t.height)}`);
@@ -90,7 +90,7 @@ export function tempShotsTests(test: typeof import("./fixtures").test, tag: stri
     stack.setTempOpenDelay(4000);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(conv.getByTestId("temp-opening")).toContainText("開いています");
     if (OUT) await page.screenshot({ path: `${OUT}/${tag}-opening.png` });
     await expect(page.getByTestId("temp-band")).toBeVisible();

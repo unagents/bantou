@@ -1,7 +1,7 @@
 // E3: the temp chat could not open: no silent return to main; the reason, "もう一度開く" / "戻る"; elapsed seconds; "やめる" after 20 s.
 import { expect, type Page } from "@playwright/test";
 import type { Stack } from "./stack";
-import { CONV, putConversationSession } from "./conversation-session.shared";
+import { CONV, openTempChat, putConversationSession } from "./conversation-session.shared";
 
 const TEMP = `${CONV}#temp`;
 function put(stack: Stack, err: string | null) {
@@ -26,7 +26,7 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     await go(page);
     const conv = page.getByTestId("conversation-session");
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     const input = conv.getByTestId("composer-input").filter({ visible: true });
     await input.fill("今どうなってる？");
     await sendNow(page);
@@ -58,7 +58,7 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     put(stack, "上限に達した");
     await go(page);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(conv.getByTestId("temp-open-failed")).toBeVisible();
     await expect(conv.getByTestId("temp-open-retry")).toHaveCount(0); // known reason: back only
     await expect(conv.getByTestId("composer-temp-failed")).toContainText("一時チャットが開いていないので送れません");
@@ -76,7 +76,7 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     stack.setTempOpenDelay(40000);
     await go(page);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("待つ文");
     await expect(conv.getByTestId("temp-opening-sec")).toContainText("秒", { timeout: 8000 });
@@ -97,7 +97,7 @@ export function tempOpenFailureTests(test: typeof import("./fixtures").test, go:
     put(stack, long);
     await go(page);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     const reason = conv.getByTestId("temp-open-failed-reason");
     await expect(reason).toBeVisible();
     const before = (await reason.boundingBox())!.height;

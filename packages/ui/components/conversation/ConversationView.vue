@@ -7,6 +7,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vu
 import { useConversationStore } from "../../composables/useConversationStore";
 import { waitingSeqsOf } from "../../composables/conversationInput";
 import { createRowResize } from "../../composables/conversationRowResize";
+import { ScreenHold } from "../../composables/conversationScreenHold";
 import { groupToolRuns, noticeGroupOpen, noticeGroupToggleKeys, rowSeqOf } from "../../composables/toolRun";
 import { rowsOf, ScrollFollow, VirtualRows, OlderLoader, edgeMarkOf, oneLineOf, oneLineDanger, conversationExpand, type ConversationRow, type VirtualRange } from "../../composables/conversationView";
 import MessageUser from "./MessageUser.vue";
@@ -55,6 +56,7 @@ function isOpen(key: string): boolean {
 
 /** 開閉: 前の位置を取ってから変える。変わった高さは描き直しの後の measure が直し、anchor の行の位置を保つ。 */
 function toggle(key: string) {
+  hold.clear();
   void relayout(() => {
     expand.toggle(props.session, key);
     expandVersion.value = expand.version;
@@ -74,17 +76,54 @@ function recalc() {
 /** 行や高さが変わる時: 前の位置を取り、変えて、位置を戻す。 */
 async function relayout(change: () => void) {
   const el = scroller.value;
+  if (el) hold.check();
   follow.capture(Math.max(0, (el?.scrollTop ?? 0) - bottomAlign.value));
   change();
   const target = follow.resolve(viewport.value);
   unseen.value = follow.unseen;
   recalc();
   await nextTick();
-  if (el) el.scrollTop = target + bottomAlign.value;
+  if (el) {
+    el.scrollTop = target + bottomAlign.value;
+    hold.sync();
+  }
   recalc();
   await nextTick();
-  pinBottom();
+  if (follow.atBottom) pinBottom();
+  else if (el) hold.place();
 }
+
+/** 画面の上での縦の位置。iOS の keyboard は見える範囲を下へずらす事が在る（offsetTop）ので、その分を引く。拡大中は引かない。 */
+function screenY(el: Element): number {
+  const vv = typeof window !== "undefined" ? window.visualViewport : null;
+  return el.getBoundingClientRect().top - (vv && Math.abs(vv.scale - 1) < 0.01 ? vv.offsetTop : 0);
+}
+/** 上端が動く間（keyboard の出入り）、読んでいる行を画面の同じ所に保つ。一番下に付いている時は pinBottom が置く。 */
+const hold = new ScreenHold({
+  yOf: (key) => {
+    const row = rowResize.elementOf(key);
+    return row ? screenY(row) : null;
+  },
+  pick: (shift) => {
+    const box = scroller.value!.getBoundingClientRect();
+    const top = Math.max(box.top, box.top - shift);
+    let crossing: string | null = null;
+    let any: string | null = null;
+    for (const row of visible.value) {
+      const r = rowResize.elementOf(row.key)?.getBoundingClientRect();
+      if (!r || r.bottom <= box.top || r.top >= box.bottom) continue;
+      any ??= row.key;
+      if (r.bottom <= top) continue;
+      if (r.top >= top) return row.key;
+      crossing ??= row.key;
+    }
+    return crossing ?? any;
+  },
+  scrollTop: () => scroller.value!.scrollTop,
+  scrollTo: (top) => {
+    scroller.value!.scrollTop = top;
+  },
+});
 
 /**
  * 付いて行く状態なら、描いた中身の本当の一番下へ置き直す。仮想行の入れ替え（上の行を外して padding を足す）の途中で
@@ -134,6 +173,7 @@ watch(
   () => props.session,
   (now, before) => {
     if (before) store.close(before);
+    hold.clear();
     follow.jumpToBottom(viewport.value);
     if (!props.paused) void openAndFill(now);
     pull();
@@ -163,6 +203,7 @@ let lastInput = 0;
 const USER_WINDOW = 500;
 function noteInput() {
   lastInput = Date.now();
+  hold.clear();
 }
 function onKey(e: KeyboardEvent) {
   if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) noteInput();
@@ -183,12 +224,16 @@ async function onScroll() {
   const el = scroller.value;
   if (!el) return;
   const user = byUser();
+  hold.check(); // 触った直後の 500ms でも、自分で置いた scroll では捨てない。触った・回した時は noteInput が捨てる
   follow.onScroll(Math.max(0, el.scrollTop - bottomAlign.value), viewport.value, user);
   unseen.value = follow.unseen;
   recalc();
   if (!user && follow.atBottom) {
     await nextTick();
     pinBottom();
+  } else if (!follow.atBottom && hold.active) {
+    await nextTick();
+    hold.place(); // 描く行が入れ替わって、行の本当の高さとの差の分だけずれた時
   }
   // 上の端から 1 画面の所で before の頁を取る（重ねて取らない）。足した後の位置は pull → relayout が anchor で保つ。
   // 基準の行が消えて置き直した後は、利用者が scroll するまで古い頁を取らない
@@ -216,6 +261,7 @@ async function openAndFill(session: string) {
 }
 
 async function toBottom() {
+  hold.clear();
   const target = follow.jumpToBottom(viewport.value);
   unseen.value = 0;
   if (scroller.value) scroller.value.scrollTop = target + bottomAlign.value;
@@ -227,18 +273,18 @@ onMounted(() => {
   const el = scroller.value;
   if (el) {
     viewport.value = viewportOf(el);
-    let lastTop = el.getBoundingClientRect().top;
+    let lastTop = screenY(el);
     ro = new ResizeObserver(() => {
       if (el.clientHeight === 0) return; // 畳まれている間の 0 では測り直さない
       // 上のヘッダーが keyboard で消える/戻る時、会話の上端が画面の上で動く。途中を読んでいる時は、行が画面の同じ所に
-      // 見えるよう、上端が動いた分だけ scrollTop を動かす（一番下に付いている時は pinBottom が置く）。
-      const top = el.getBoundingClientRect().top;
+      // 見えるように置く（relayout の終わりの hold.place）。一番下に付いている時は pinBottom が置く。
+      const top = screenY(el);
       const shift = top - lastTop;
       lastTop = top;
+      if (follow.atBottom) hold.clear();
+      else if (shift !== 0) hold.moved(shift);
       viewport.value = viewportOf(el);
-      void relayout(() => {}).then(() => {
-        if (shift !== 0 && !follow.atBottom) el.scrollTop = Math.max(0, el.scrollTop + shift);
-      });
+      void relayout(() => {});
     });
     ro.observe(el);
   }

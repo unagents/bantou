@@ -16,6 +16,7 @@ export function putConversationSession(stack: Stack, ask = false) {
     { kind: "assistant_block", seq: 2, at, data: { messageId: "m1", index: 0, block: "text", text: "最初の応答" } },
   ];
   delete stack.conversationPendingAsks[CONV];
+  delete stack.conversationPaged[CONV]; // the stack lives for the worker: a test that served pages does not change the next one
   if (ask) {
     const body = { askId: "ask-1", type: "permission", toolName: "Bash", input: { command: "ls" } };
     stack.conversations[CONV].push({ kind: "ask", seq: 3, at, data: body });
@@ -35,6 +36,18 @@ export async function submit(page: Page) {
   const send = page.getByTestId("composer-send");
   if ((await send.count()) > 0) await send.click();
   else await page.getByTestId("composer-input").press("Enter");
+}
+/**
+ * The composer's button that opens the temporary chat. Narrower than 360px the one-row composer has no room for it: the input is
+ * focused first (two rows), as the user does.
+ */
+export async function tempButton(page: Page) {
+  const conv = page.getByTestId("conversation-session");
+  if (page.viewportSize()!.width < 360) await conv.getByTestId("composer-input").filter({ visible: true }).click();
+  return conv.getByTestId("composer-temp").filter({ visible: true });
+}
+export async function openTempChat(page: Page) {
+  await (await tempButton(page)).click();
 }
 /** No horizontal scroll on the page (nothing wider than the window). */
 export const noSideScroll = (page: Page) =>

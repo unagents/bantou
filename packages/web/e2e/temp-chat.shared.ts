@@ -1,7 +1,7 @@
 // E1: the temporary chat (sub cap). Shared by the phone / iPad / PC specs: the fake center gets `temp-chat-v1`.
 import { expect, type Page } from "@playwright/test";
 import type { Stack } from "./stack";
-import { CONV, noSideScroll, putConversationSession } from "./conversation-session.shared";
+import { CONV, noSideScroll, openTempChat, putConversationSession, tempButton } from "./conversation-session.shared";
 
 const TEMP = `${CONV}#temp`;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
@@ -22,7 +22,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     putTemp(stack);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    const btn = conv.getByTestId("composer-temp");
+    const btn = await tempButton(page);
     await expect(btn).toBeVisible();
     const box = (await btn.boundingBox())!;
     expect(Math.round(box.width)).toBe(44);
@@ -33,7 +33,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await expect(page.getByTestId("temp-band")).toContainText("戻ると消えます。変える操作はしません");
     expect(page).toHaveURL(/temp=1/);
-    expect(stack.tempCalls).toEqual([`open:${CONV}`]);
+    await expect.poll(() => stack.tempCalls).toEqual([`open:${CONV}`]); // the band is there before the center is asked
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
     await expect(conv.getByTestId("composer-temp").filter({ visible: true })).toHaveCount(0);
     await expect(conv.getByTestId("status-permission").filter({ visible: true })).toHaveCount(0);
@@ -71,7 +71,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await page.waitForTimeout(300);
     const before = await scroller.evaluate((el) => el.scrollTop);
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await page.waitForTimeout(800);
     const inTemp = open.size;
@@ -98,7 +98,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
     await expect(conv.getByTestId("ask-permission")).toBeVisible();
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await page.getByTestId("temp-back").click();
     await expect(page.getByTestId("temp-band")).toHaveCount(0);
@@ -122,7 +122,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     const conv = page.getByTestId("conversation-session");
     await conv.getByTestId("composer-attach").filter({ visible: true }).click();
     await page.getByTestId("attach-file-input").setInputFiles({ name: "p.png", mimeType: "image/png", buffer: PNG });
-    await conv.getByTestId("composer-temp").filter({ visible: true }).click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await page.waitForTimeout(1800);
     await page.getByTestId("temp-back").click();
@@ -140,7 +140,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
   test("the device back closes it; a reload opens it again without closing", async ({ page, stack }) => {
     putTemp(stack);
     await go(page, CONV);
-    await page.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await page.reload();
     await expect(page.getByTestId("temp-band")).toBeVisible();
@@ -153,7 +153,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
   test("a failure shows the reason in the temp frame (no silent return to main)", async ({ page, stack }) => {
     putTemp(stack, true, "一時チャットは 4 つまで");
     await go(page, CONV);
-    await page.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-open-failed-reason")).toContainText("4 つまで");
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await expect(page.getByTestId("temp-open-retry")).toBeVisible();
@@ -173,7 +173,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     stack.conversations[TEMP]!.push({ kind: "ask", seq: 2, at: Date.now(), data: body });
     stack.conversationPendingAsks[TEMP] = [{ ...body, at: Date.now() }];
     await go(page, CONV);
-    await page.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("ask-allow")).toBeVisible();
     await expect(page.getByTestId("ask-always")).toHaveCount(0);
     delete stack.conversationPendingAsks[TEMP];
@@ -188,10 +188,10 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
     await expect(conv.getByTestId("status-work").filter({ visible: true })).toBeVisible();
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
-    const vis = (id: string) => (id === "interrupt-available" ? conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`) : conv.getByTestId(id)).filter({ visible: true });
+    const vis = (id: string) => (id === "interrupt-available" ? conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([aria-disabled="true"])`) : conv.getByTestId(id)).filter({ visible: true });
     await expect(vis("status-work")).toHaveText("待機");
     await expect(vis("status-work")).not.toContainText("作業中");
     await expect(vis("interrupt-available")).toHaveCount(0);
@@ -210,10 +210,10 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     ]);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("temp-band")).toBeVisible();
     stack.conversationPush(TEMP, { kind: "status", state: "running" });
-    const stop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true });
+    const stop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([aria-disabled="true"])`).filter({ visible: true });
     await expect(stop).toBeVisible();
     await stop.click();
     await expect.poll(() => stack.interruptRequests).toEqual([TEMP]);
@@ -224,7 +224,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     putTemp(stack);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("書きかけ");
     stack.tempGone(CONV);
@@ -246,7 +246,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     putTemp(stack);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
     stack.centerDown();
     stack.tempGone(CONV, false);
@@ -258,7 +258,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     putTemp(stack);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
     stack.centerDown();
     await page.waitForTimeout(1500);
@@ -276,7 +276,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     stack.conversations[TEMP]!.push({ kind: "ask", seq: 2, at, data: a }, { kind: "ask", seq: 3, at, data: b });
     stack.conversationPendingAsks[TEMP] = [{ ...a, at }, { ...b, at }];
     await go(page, CONV);
-    await page.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(page.getByTestId("ask-reason")).toHaveCount(1);
     await expect(page.getByTestId("ask-reason")).toContainText("判定表に無い command（npx）");
     delete stack.conversationPendingAsks[TEMP];
@@ -287,7 +287,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     stack.setTempOpenDelay(5000);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    await conv.getByTestId("composer-temp").click();
+    await openTempChat(page);
     await expect(conv.getByTestId("temp-opening")).toContainText("開いています");
     const input = conv.getByTestId("composer-input").filter({ visible: true });
     await expect(input).toBeEnabled();

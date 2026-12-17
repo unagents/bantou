@@ -22,6 +22,15 @@ export const resetVisual = (page: Page) =>
     window.visualViewport!.dispatchEvent(new Event("resize"));
   });
 
+/** Two frames drawn: a ResizeObserver / a scroll event runs in a frame, so a place read before that is one nobody sees. */
+export const drawn = (page: Page) => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20)))));
+
+/** The header's slide (keyboard in / out) is over and drawn. */
+export async function slideDone(page: Page) {
+  await expect.poll(() => page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="kbd-collapse"]')).every((e) => e.getAnimations().length === 0))).toBe(true);
+  await drawn(page);
+}
+
 /** The header (`top`) and the composer's input are both inside [offsetTop, offsetTop + height], and the page itself does not scroll. */
 export async function expectFits(page: Page, top: string, height: number, offsetTop = 0) {
   await expect

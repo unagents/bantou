@@ -2,7 +2,7 @@
 // above the conversation slide up and out; the conversation and the composer stay. Phone and iPad (portrait / landscape).
 import { test, expect } from "./fixtures";
 import { putConversationSession, CONV } from "./conversation-session.shared";
-import { resetVisual, setVisual } from "./viewport-fit.shared";
+import { drawn, resetVisual, setVisual, slideDone } from "./viewport-fit.shared";
 
 const SIZES = [
   { w: 320, h: 568, top: "phone-session-top" },
@@ -90,6 +90,7 @@ for (const { w, h } of SIZES) {
       await resetVisual(page);
       await expect(page.getByTestId("status-bar").first()).toBeVisible();
       await expect.poll(gap).toBeLessThanOrEqual(24);
+      await slideDone(page);
       // middle: scroll up, remember a row's place against the composer
       // a user's wheel first (a bare scrollTop is not the user's: the view would stay pinned to the bottom)
       await sc.evaluate((el) => {
@@ -97,6 +98,7 @@ for (const { w, h } of SIZES) {
         el.scrollTop = el.scrollTop - 400;
       });
       await page.waitForTimeout(300);
+      await drawn(page);
       const probe = await sc.evaluate((el) => {
         const r = el.getBoundingClientRect();
         for (const n of Array.from(el.querySelectorAll('[data-testid="message-assistant"]'))) {
@@ -111,7 +113,7 @@ for (const { w, h } of SIZES) {
       await input(page).focus();
       await setVisual(page, h - kb);
       await expect(page.getByTestId("status-bar").first()).toBeHidden();
-      await page.waitForTimeout(400);
+      await slideDone(page);
       const after = await sc.evaluate((el, key) => {
         for (const n of Array.from(el.querySelectorAll('[data-testid="message-assistant"]'))) if ((n.textContent ?? "").includes(key)) return n.getBoundingClientRect().top;
         return null;
@@ -124,7 +126,7 @@ for (const { w, h } of SIZES) {
       await input(page).blur();
       await resetVisual(page);
       await expect(page.getByTestId("status-bar").first()).toBeVisible();
-      await page.waitForTimeout(400);
+      await slideDone(page);
       const back = await sc.evaluate((el, key) => {
         for (const n of Array.from(el.querySelectorAll('[data-testid="message-assistant"]'))) {
           if (!(n.textContent ?? "").includes(key)) continue;

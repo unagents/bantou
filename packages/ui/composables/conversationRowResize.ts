@@ -44,6 +44,10 @@ export function createRowResize(
       ro.observe(el);
     },
     untrack,
+    /** 描いている行の要素 */
+    elementOf(key: string): Element | undefined {
+      return elOf.get(key);
+    },
     /** 見ている行の数（test 用） */
     get size() {
       return elOf.size;
