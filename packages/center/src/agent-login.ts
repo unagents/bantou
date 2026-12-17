@@ -460,6 +460,8 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       finish(a, "failed", "login は終わったが、ログイン済みを確かめられない");
       return;
     }
+    // 行が外されていたら、置き場も行も作り直さない
+    if (!(await Promise.resolve(opts.store.get(a.agentId)).catch(() => null))) { finish(a, "cancelled", "agent が外された"); return; }
     // 成功: terminal の行は codex の会話の写し → 行を own に替える（失敗なら替えず、この試みの置き場を消す）
     let undo: (() => Promise<void>) | null = null;
     try {

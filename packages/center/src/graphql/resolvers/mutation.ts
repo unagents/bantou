@@ -90,6 +90,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     const store = services.namedAgents;
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
+      if (services.agentLogin?.hasActiveAttempt(String(args.id))) throw new Error("ログインの途中。終えるかやめてから名前や path を替える");
       const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true });
       if (args.path != null || args.clearPath === true) { services.agentLogin?.forgetAgentLoginCheck?.(a.id); services.agentAuth?.invalidate(a.id); }
       services.agentAuth?.notify(a.id);
@@ -101,6 +102,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     const store = services.namedAgents;
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
+      if (services.agentLogin?.hasActiveAttempt(String(args.id))) throw new Error("ログインの途中。終えるかやめてから外す");
       const removed = await store.remove(String(args.id));
       if (removed) { services.agentAuth?.forget(String(args.id)); services.agentAuth?.notify(String(args.id)); }
       return removed;
