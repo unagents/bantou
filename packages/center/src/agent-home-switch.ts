@@ -169,6 +169,24 @@ async function sizeOf(p: string): Promise<number> {
 
 export class SwitchCopyError extends Error {}
 
+type SqliteMod = { DatabaseSync: new (path: string, o?: { readOnly?: boolean }) => { exec(sql: string): void; close(): void } };
+/** center の runtime で使える sqlite（node:sqlite）。無ければ null（今の写しにする）。 */
+async function loadSqlite(): Promise<SqliteMod | null> {
+  try { return (await import("node:sqlite")) as unknown as SqliteMod; } catch { return null; }
+}
+const SQLITE_MAIN_RE = /^(?:state_.*|thread_history_.*)\.sqlite$/;
+
+/** 端末の codex が書いている最中でも半端にならないよう、readonly で開いて VACUUM INTO で写す。開けない・壊れている時は理由を投げる。 */
+function vacuumCopy(sqlite: SqliteMod, from: string, to: string): void {
+  let db: InstanceType<SqliteMod["DatabaseSync"]> | null = null;
+  try {
+    db = new sqlite.DatabaseSync(from, { readOnly: true });
+    db.exec(`VACUUM INTO '${to.replace(/'/g, "''")}'`);
+  } catch {
+    throw new SwitchCopyError("codex の会話の sqlite を安全に写せなかった（開けない・壊れている・書き込み中）。切り替えない");
+  } finally { try { db?.close(); } catch { /* 閉じられなくても進む */ } }
+}
+
 /**
  * codex の会話と設定を端末の置き場から専用の置き場へ写す（move しない・auth.json は写さない）。非同期。
  * 作業は staging（置き場の中の隠し dir）で行い、全部写せてから名前を付ける。途中の失敗で半端な物を残さない。
@@ -190,9 +208,15 @@ export async function copyCodexHome(srcHome: string, dstHome: string): Promise<{
   const undo = async (): Promise<void> => { for (const p of placed.splice(0)) await rm(p, { recursive: true, force: true }).catch(() => undefined); };
   try {
     await mkdir(stage, { mode: 0o700 });
+    const sqlite = names.some((n) => SQLITE_MAIN_RE.test(n)) ? await loadSqlite() : null;
+    const vacuumed = new Set<string>();
+    if (sqlite) for (const n of names) if (SQLITE_MAIN_RE.test(n)) vacuumed.add(n);
     for (const n of names) {
       const from = join(srcHome, n);
       const to = join(stage, n);
+      // vacuum で写した db の -wal・-shm は、内容が main に入っているので写さない
+      if (!vacuumed.has(n) && [...vacuumed].some((m) => n.startsWith(`${m}-`))) continue;
+      if (vacuumed.has(n)) { vacuumCopy(sqlite!, from, to); continue; }
       if (n === "config.toml") {
         await writeFile(to, sanitizeCodexConfig(await readFile(from, "utf8"), (k) => log(`codex の config.toml の ${k} は写さない（ログインの道を替える為）`)), { mode: 0o600 });
       } else {
@@ -200,6 +224,7 @@ export async function copyCodexHome(srcHome: string, dstHome: string): Promise<{
       }
     }
     for (const n of names) {
+      if (!existsSync(join(stage, n))) continue;
       const final = join(dstHome, n);
       try { await lstat(final); continue; } catch { /* 無い */ }
       await rename(join(stage, n), final);

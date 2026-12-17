@@ -235,7 +235,7 @@ test("codex の terminal の行: 会話と設定を写し、auth.json は写さ�
   await mkdir(join(t, "sessions", "2026"), { recursive: true });
   await writeFile(join(t, "sessions", "2026", "r.jsonl"), "conv");
   await writeFile(join(t, "session_index.jsonl"), "idx");
-  await writeFile(join(t, "state_5.sqlite"), "db"); await writeFile(join(t, "state_5.sqlite-wal"), "wal");
+  { const { DatabaseSync } = await import("node:sqlite"); const d = new DatabaseSync(join(t, "state_5.sqlite")); d.exec("CREATE TABLE t(x)"); d.close(); }
   await writeFile(join(t, "auth.json"), '{"tokens":"SECRET"}');
   await writeFile(join(t, "config.toml"), 'model = "x"\npreferred_auth_method = "apikey"\nexperimental_bearer_token = "SECRET"\n[model_providers.p]\nname = "p"\nenv_key = "K"\n[auth_stuff]\na = 1\n[tui]\ntheme = "d"\n');
   const before = await hashTree(t);
@@ -244,7 +244,7 @@ test("codex の terminal の行: 会話と設定を写し、auth.json は写さ�
   assert.equal(v.state, "succeeded");
   const home = join(e.center, "agent-homes", "codex");
   assert.equal(await readFile(join(home, "sessions", "2026", "r.jsonl"), "utf8"), "conv");
-  assert.equal(await readFile(join(home, "state_5.sqlite-wal"), "utf8"), "wal");
+  assert.ok(existsSync(join(home, "state_5.sqlite")));
   assert.equal(await readFile(join(home, "session_index.jsonl"), "utf8"), "idx");
   const cfg = await readFile(join(home, "config.toml"), "utf8");
   assert.doesNotMatch(cfg, /SECRET|preferred_auth/);
@@ -351,5 +351,25 @@ test("F1-0111 3: token を外す前の settings.json は退避され、落ちた
   await stripOauthToken(home);
   await discardTokenBackup(home);
   assert.ok(!existsSync(join(home, "settings.json.bantou-token-backup")));
+  await rm(base, { recursive: true, force: true });
+});
+
+test("F1-0111 5: codex の sqlite は VACUUM INTO で写す（WAL の中身も入る）。壊れた db は切り替えず理由を出す", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const base = join(process.cwd(), ".test-tmp", `sq-${process.pid}-${Date.now()}`);
+  const src = join(base, "src"); const dst = join(base, "dst");
+  await mkdir(src, { recursive: true });
+  const db = new DatabaseSync(join(src, "state_5.sqlite"));
+  db.exec("PRAGMA journal_mode=WAL; CREATE TABLE t(x); INSERT INTO t VALUES (1),(2);"); // 開いたまま（書き込み中の端末）
+  await copyCodexHome(src, dst);
+  const copy = new DatabaseSync(join(dst, "state_5.sqlite"), { readOnly: true });
+  assert.equal((copy.prepare("SELECT count(*) AS n FROM t").get() as { n: number }).n, 2);
+  copy.close(); db.close();
+  assert.ok(!existsSync(join(dst, "state_5.sqlite-wal")));
+  const src2 = join(base, "src2"); const dst2 = join(base, "dst2");
+  await mkdir(src2, { recursive: true });
+  await writeFile(join(src2, "state_5.sqlite"), "not a database ".repeat(100));
+  await assert.rejects(copyCodexHome(src2, dst2), /sqlite/);
+  assert.ok(!existsSync(join(dst2, "state_5.sqlite")));
   await rm(base, { recursive: true, force: true });
 });
