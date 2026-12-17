@@ -120,6 +120,7 @@ test("claude: 成功 → settings.json（0600・他の key は不変）の env �
   const log = await logOf(c);
   const ask = log.find((l) => (l.argv as string[])[0] === "-p")!;
   assert.deepEqual(ask.argv, ["-p", "ok", "--model", "haiku", "--output-format", "json", "--no-session-persistence", "--tools", ""]);
+  assert.ok((ask.envKeys as string[]).includes("CLAUDE_CODE_MAX_RETRIES"), "つながらない時に、時間切れでなく claude の文が出るよう、やり直しを絞る");
   assert.equal(ask.hasToken, true); // 値は env にだけ
   assert.ok((ask.cfg as string).includes(".verify-"));
   assert.ok((ask.cwd as string).includes(".verify-"));
@@ -303,6 +304,11 @@ test("claude の分類: 状態・文から、無効 / 上限 / つながらな�
   assert.equal(classifyClaudeResult(1, JSON.stringify({ is_error: true, result: "5-hour limit reached ∙ resets 3pm" }), "").cls, "limit");
   assert.equal(classifyClaudeResult(1, "", "OAuth token has expired").cls, "invalid");
   assert.equal(classifyClaudeResult(1, "", "fetch failed").cls, "network");
+  // claude 2.1.347 の実物の文（2026-12-18 に、形だけ合う偽の token と、つながらない env で実測）
+  const real = (status: number | null, result: string) => classifyClaudeResult(1, JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: status, terminal_reason: "api_error", result }), "").cls;
+  assert.equal(real(401, "Failed to authenticate. API Error: 401 OAuth access token is invalid."), "invalid");
+  assert.equal(real(null, "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"), "network");
+  assert.equal(real(null, "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"), "network");
   assert.equal(classifyClaudeResult(1, "", "something odd").cls, "unknown");
   assert.equal(classifyClaudeResult(0, "not json", "").cls, "unknown");
 });

@@ -158,6 +158,8 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
       const env = loginEnv("claude", baseEnv, s.config, ensureNoBrowser(opts.dir));
       env.HOME = s.home;
       env.CLAUDE_CODE_OAUTH_TOKEN = token;
+      // claude の既定のやり直しは 30 秒に収まらず、つながらない時も「時間切れ」になる（2.1.347 の実測）。回数を絞ると、つながらない文が時間内に出る
+      env.CLAUDE_CODE_MAX_RETRIES = "2";
       const out = await runChild(exe, ["-p", "ok", "--model", "haiku", "--output-format", "json", "--no-session-persistence", "--tools", ""], env, s.work, null, timeoutMs, true);
       if (out.spawnError === "missing") return { refuse: new Refuse("実行 file が見つからない"), limit };
       if (out.spawnError === "broken") return { refuse: new Refuse("実行 file が壊れている"), limit };
