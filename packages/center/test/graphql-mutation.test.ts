@@ -679,12 +679,10 @@ test("agent login: start → attempt を poll → code → SUCCEEDED。一覧の
   }
 });
 
-test("agent login: 断る時は OPERATION_FAILED と理由（既定の agent・無い agent・10 秒の間隔・形の違う code）。code は error に出ない", async () => {
+test("agent login: 断る時は OPERATION_FAILED と理由（無い agent・10 秒の間隔・形の違う code）。code は error に出ない", async () => {
   const t = await bootAgentLogin();
   try {
-    const def = await t.call(`mutation{ startAgentLogin(agentId: "claude"){ state } }`);
-    assert.equal(def.errors?.[0]?.extensions.code, "OPERATION_FAILED");
-    assert.match(def.errors![0].message, /端末と同じ/);
+    // terminal の行（claude）の login は C3 で始められる（断らない）。ここでは触らない
     const none = await t.call(`mutation{ startAgentLogin(agentId: "a-none"){ state } }`);
     assert.equal(none.errors?.[0]?.extensions.code, "OPERATION_FAILED");
     assert.match(none.errors![0].message, /見つからない/);

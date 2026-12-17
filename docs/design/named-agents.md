@@ -313,6 +313,12 @@ NEEDS_LOGIN(印) ─ログイン成功 | 後の turn 成功→ SIGNED_IN（確�
 - 未確認のまま: ④ 貼り付けの行で `claude auth logout` が token を無効にするか（流さない決めで足りる）⑥ codex の会話の写しで resume できるか・sqlite の写しの整合 ⑧ codex の `login --with-api-key` の API key が契約の課金とどう違うか（画面の文）。
 - 利用者の判断が要りうる事（承認済みの形から導いて既定を決めた）: 新しい claude の行にも settings.json を写す（A.9。決め: する）／`claude (端末)` の名前の改名（A.3）。
 
+### A.15b C3 の実装メモ（引き継いだ行の切り替え）
+
+- 置き場の印: 試みの間だけ `.bantou-switching`（center が落ちて残った置き場の片付けの目印。次の起動・次の試みで消す）。成功で `.bantou-own-login` に替える。前から在った置き場には `.bantou-switching` を付けず、失敗しても消さない。
+- 新しい claude の行の settings.json の写しは、置き場を**初めて作る時**（ensureHome・launchFor）に 1 回。在る settings.json は上書きしない。
+- フォルダの信頼: center の記録（conversation-trust.json）は **行の id と dir** が key なので、置き場が替わっても同じ行なら再び問われない。claude 自身の記録は `<CLAUDE_CONFIG_DIR>/.claude.json` の `projects[dir].hasTrustDialogAccepted`（terminal の行は `~/.claude.json`）で、置き場には写さない。**claude 自身の記録だけで信頼されていたフォルダ（center で問われた事が無い）は、own に替わった後の最初の起動で一度問われる**。
+
 ### A.16 取り消す記述（この章が優先）
 
 - 1 章の「既定の agent は最初から在る 2 つ・消せない」→ **取り消し**。claude・codex は移行で出来る普通の行（A.2）。
