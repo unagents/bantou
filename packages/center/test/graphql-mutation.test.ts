@@ -756,3 +756,26 @@ test("namedAgentChanged: agentAuth.notify streams the agent; a removed agent com
   assert.equal(b.agent, null);
   await it.return?.();
 });
+
+test("namedAgentChanged の元: 行を作る・名前を変える・外すは、それぞれ notify 1 回だけ（同じ中身が 2 回流れない）", async () => {
+  const { mutationResolvers } = await import("../src/graphql/resolvers/mutation.js");
+  const rows = new Map<string, { id: string; name: string; kind: string; isDefault: boolean; createdAt: string }>();
+  const store = {
+    create: async (i: { name: string; kind: string }) => { const r = { id: "a-1", name: i.name, kind: i.kind, isDefault: false, createdAt: "" }; rows.set(r.id, r); return r; },
+    update: async (id: string, i: { name: string | null }) => { const r = rows.get(id)!; if (i.name) r.name = i.name; return r; },
+    remove: async (id: string) => rows.delete(id),
+    versionOf: async () => ({ version: null, versionReason: null }),
+  };
+  const calls: string[] = [];
+  const agentAuth = { notify: (id: string) => { calls.push(`notify:${id}`); }, forget: () => undefined, invalidate: () => undefined, check: async () => undefined, statusOf: () => ({ status: "UNKNOWN", reason: null, expiresAt: null, checkedAt: null }) };
+  const services = { namedAgents: store, namedAgentSessions: () => [], agentAuth, agentLogin: { hasActiveAttempt: () => false, forgetAgentLoginCheck: () => undefined } };
+  const ctx = { services } as never;
+  await mutationResolvers.createNamedAgent!(null, { name: "x", kind: "claude" }, ctx, null as never);
+  assert.deepEqual(calls, ["notify:a-1"]);
+  calls.length = 0;
+  await mutationResolvers.updateNamedAgent!(null, { id: "a-1", name: "y" }, ctx, null as never);
+  assert.deepEqual(calls, ["notify:a-1"]);
+  calls.length = 0;
+  await mutationResolvers.deleteNamedAgent!(null, { id: "a-1" }, ctx, null as never);
+  assert.deepEqual(calls, ["notify:a-1"]);
+});

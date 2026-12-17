@@ -129,6 +129,8 @@ test("claude: 成功 → settings.json（0600・他の key は不変）の env �
   assert.deepEqual(await scratchLeft(c), []);
   await assertNoValueOutside(c, [TOKEN], [join(home, "settings.json")]);
   assert.ok(c.changed.includes(c.claude));
+  // 貼り付けの成功: 進行中の知らせ 1 回 + 終わりの知らせ 1 回（それ以上は流れない）
+  assert.deepEqual(c.changed, [c.claude, c.claude]);
 });
 
 test("claude: 無効な token は保存せず、前の token・settings.json・行のまま", async () => {
