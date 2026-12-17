@@ -126,7 +126,13 @@ async function create() {
           <PathField v-model="folder" :can-pick="canPick" :placeholder="folderPlaceholder" testid="add-folder" @enter="create" @error="actionError = $event" />
         </UFormField>
         <UFormField v-if="named && named.length" label="エージェント" help="設定 →「エージェント」で追加したものから選ぶ">
-          <URadioGroup v-model="namedPick" :items="namedItems" value-key="value" data-testid="add-named-agent" />
+          <URadioGroup
+            v-model="namedPick"
+            :items="namedItems"
+            value-key="value"
+            :ui="{ container: 'pointer-coarse:h-11', label: 'pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center', description: 'pointer-coarse:-mt-2 pointer-coarse:pb-2' }"
+            data-testid="add-named-agent"
+          />
         </UFormField>
         <UFormField v-else-if="picker && list === 'old'" label="エージェント">
           <URadioGroup v-model="agent" :items="agentItems" value-key="value" data-testid="add-agent" />

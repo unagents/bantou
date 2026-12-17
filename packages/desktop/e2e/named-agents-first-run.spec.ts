@@ -50,7 +50,7 @@ test("U1 first run: 0 agents opens the wizard; left at the login, the agent is i
   await page.getByTestId("open-center").click();
   await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
   const row = page.getByTestId("named-agent-row-claude");
-  await expect(row.getByTestId("named-agent-row-login")).toHaveText("ログインが必要（ログインしていない）");
+  await expect(row.getByTestId("named-agent-row-login")).toHaveText("ログインが必要: ログインしていない");
   await row.getByTestId("named-agent-row-login-button").click();
   await row.getByTestId("agent-login-method-paste").click();
   await row.getByTestId("agent-credential-input").fill("sk-ant-oat01-" + "e2eFAKE".repeat(6));

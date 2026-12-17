@@ -31,6 +31,10 @@ const CHOICES: { value: Method; label: string; icon: string }[] = [
   { value: "browser", label: "ブラウザでログイン", icon: "i-lucide-globe" },
   { value: "paste", label: "クレデンシャルを貼る", icon: "i-lucide-key-round" },
 ];
+/** In a long list the step opens, and its answers come, below what is seen: brought into view. */
+const root = ref<HTMLElement | null>(null);
+const toView = () => void nextTick(() => root.value?.scrollIntoView({ block: "nearest" }));
+onMounted(toView);
 const choices = computed(() => CHOICES.filter((c) => props.paste || c.value === "browser"));
 function choose(m: Method) {
   method.value = m;
@@ -120,6 +124,8 @@ async function restartNow() {
   }
 }
 
+watch([method, sending, error, succeeded, () => now.value.length + later.value.length], toView);
+
 defineExpose({
   cancelPending: () => void panel.value?.cancelPending(),
   pendingId: () => panel.value?.pendingId() ?? null,
@@ -127,7 +133,7 @@ defineExpose({
 </script>
 
 <template>
-  <div class="border-cork-border flex w-full min-w-0 flex-col gap-2 rounded border p-2" data-testid="agent-login-step" :data-method="method ?? ''">
+  <div ref="root" class="border-cork-border flex w-full min-w-0 flex-col gap-2 rounded border p-2" data-testid="agent-login-step" :data-method="method ?? ''">
     <span class="min-w-0 truncate text-sm font-medium">「{{ agent.name }}」のログイン</span>
     <template v-if="!succeeded">
       <div v-if="notes.length" class="text-cork-muted flex flex-col gap-1 text-xs" data-testid="agent-login-inherited">
@@ -169,11 +175,11 @@ defineExpose({
       <div class="text-cork-muted flex flex-col gap-1 text-xs" data-testid="agent-credential-help">
         <p v-for="h in credentialHelp(agent.kind)" :key="h">{{ h }}</p>
       </div>
-      <div class="flex min-w-0 gap-2">
+      <div class="flex min-w-0 flex-wrap justify-end gap-2">
         <UInput
           v-model="secret"
           type="password"
-          class="min-w-0 flex-1 font-mono"
+          class="min-w-32 flex-1 font-mono"
           placeholder="ここに貼る"
           aria-label="クレデンシャル"
           autocomplete="off"
@@ -183,7 +189,7 @@ defineExpose({
           :disabled="sending"
           data-testid="agent-credential-input"
         />
-        <UButton type="submit" label="確かめて保存" :loading="sending" :disabled="sending || !secret.trim()" data-testid="agent-credential-submit" />
+        <UButton type="submit" icon="i-lucide-check" label="確かめて保存" :loading="sending" :disabled="sending || !secret.trim()" data-testid="agent-credential-submit" />
       </div>
       <p v-if="sending" class="text-cork-muted text-xs" role="status" data-testid="agent-credential-checking">確かめている…（30 秒ほどかかる事がある）</p>
       <p v-if="error" class="text-cork-danger-text text-xs break-words whitespace-pre-wrap" role="alert" data-testid="agent-credential-error">ログインできなかった: {{ error }}</p>

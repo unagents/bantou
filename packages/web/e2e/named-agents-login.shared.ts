@@ -104,7 +104,7 @@ export function namedAgentsLoginTests() {
     for (const item of ["ログインし直す", "確認し直す", "変更", "外す"]) await expect(page.getByRole("menuitem", { name: item, exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await menu(page, sec, "ok", "確認し直す");
-    await expect(rowOf(sec, "ok").getByTestId("named-agent-login-note")).toHaveText("確かめた: ログイン済み（操作は不要）");
+    await expect(rowOf(sec, "ok").getByTestId("named-agent-login-note")).toHaveText("確かめた。ログイン済み（操作は不要）");
     expect(loginOps(stack).map((o) => [o.name, o.variables.agentId])).toEqual([["checkAgentLogin", "a3"]]);
   });
 

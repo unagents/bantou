@@ -107,8 +107,7 @@ async function checkLogin(a: NamedAgent) {
   loginNote.value = null;
   try {
     const r = await agentLoginCheck(a.id);
-    const v = loginView(r);
-    loginNote.value = { id: a.id, text: `確かめた: ${v.text}${v.reason ? `（${v.reason}）` : ""}`, error: false };
+    loginNote.value = { id: a.id, text: `確かめた。${loginView(r).line}`, error: false };
     await load(true);
   } catch (e) {
     loginNote.value = { id: a.id, text: messageOf(e), error: true };
@@ -294,7 +293,8 @@ const menuOf = (a: NamedAgent) => [
             <span class="text-cork-muted text-xs">
               <span :class="loginView(a).tone === 'ok' ? 'text-cork-muted' : loginView(a).tone === 'need' ? 'text-cork-warning-text' : ''" data-testid="named-agent-row-login" :data-status="a.loginStatus">
                 <UIcon v-if="loginView(a).spinner" name="i-lucide-loader-circle" class="animate-spin align-middle" />
-                {{ loginView(a).text }}<template v-if="loginView(a).reason">（{{ loginView(a).reason }}）</template>
+                <UIcon v-else-if="loginView(a).icon" :name="loginView(a).icon!" class="align-middle" :class="loginView(a).tone === 'ok' ? 'text-success' : ''" />
+                {{ loginView(a).line }}
               </span>
               · <span data-testid="named-agent-row-sessions">session {{ a.sessionCount }}</span>
             </span>
@@ -315,7 +315,7 @@ const menuOf = (a: NamedAgent) => [
               data-testid="named-agent-row-login-button"
               @click="pressLogin(a)"
             />
-            <UDropdownMenu :items="menuOf(a)">
+            <UDropdownMenu :items="menuOf(a)" :ui="{ item: 'pointer-coarse:min-h-11 pointer-coarse:items-center' }">
               <UButton size="xs" variant="ghost" color="neutral" class="min-h-11 min-w-11" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />
             </UDropdownMenu>
           </div>

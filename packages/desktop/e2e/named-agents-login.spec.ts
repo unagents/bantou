@@ -134,7 +134,7 @@ test("(d) the menu: log in / log in again / check, the same for every agent", as
   await expect(page.getByRole("menuitem", { name: "ログイン", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
   await menu(page, sec, "ok", "確認し直す");
-  await expect(rowOf(sec, "ok").getByTestId("named-agent-login-note")).toHaveText("確かめた: ログイン済み（操作は不要）");
+  await expect(rowOf(sec, "ok").getByTestId("named-agent-login-note")).toHaveText("確かめた。ログイン済み（操作は不要）");
   expect((await loginOps(page)).map((o) => [o.op, o.vars.agentId])).toEqual([["CheckAgentLogin", "a3"]]);
 });
 
@@ -198,7 +198,7 @@ test("(f) a center without the agent logins: no login buttons, and the add ends 
 
 test("(f2) a center before 0.1.111: no paste to choose, 「ログイン」 starts the browser login at once; an agent it cannot log in says why", async ({ page }) => {
   const sec = await openSettings(page, OLD.map((a) => ({ ...a, login: a.id === "a2" ? "NONE" : "UNKNOWN" })), { v2: false });
-  await expect(rowOf(sec, "work").getByTestId("named-agent-row-login")).toHaveText("ログインが必要（ログインしていない）");
+  await expect(rowOf(sec, "work").getByTestId("named-agent-row-login")).toHaveText("ログインが必要: ログインしていない");
   await rowOf(sec, "work").getByTestId("named-agent-row-login-button").click();
   await expect(sec.getByTestId("agent-login-url")).toBeVisible();
   await expect(sec.getByTestId("agent-login-methods")).toHaveCount(0);
@@ -293,10 +293,10 @@ test("(j) every agent has its login button on the card in every state; only 「�
   ]);
   const want: [string, string, string][] = [
     ["claude", "ログイン済み（操作は不要）", "ログインし直す"],
-    ["in", "ログイン済み（操作は不要）（1月15日まで）", "ログインし直す"],
-    ["need", "ログインが必要（期限が切れた（12月1日））", "ログイン"],
+    ["in", "ログイン済み（操作は不要） · 1月15日まで", "ログインし直す"],
+    ["need", "ログインが必要: 期限が切れた（12月1日）", "ログイン"],
     ["checking", "確認中", "ログインし直す"],
-    ["unknown", "確認できない（実行 file が見つからない）", "ログインし直す"],
+    ["unknown", "確認できない: 実行 file が見つからない", "ログインし直す"],
     ["progress", "ログイン中", "続きを開く"],
   ];
   for (const [name, text, button] of want) {

@@ -91,11 +91,12 @@ function onOpen(v: boolean) {
   open.value = v;
 }
 const close = () => onOpen(false);
-const title = computed(() => ({ kind: "エージェントを追加（1/3 種類）", name: "エージェントを追加（2/3 名前）", login: "エージェントを追加（3/3 ログイン）", done: "追加できた" })[step.value]);
+// short: on a 320px wide phone a longer title runs under the ×
+const STEP_TEXT: Record<Step, string | undefined> = { kind: "1/3 使うエージェントを選ぶ", name: "2/3 名前を決める", login: "3/3 ログインする", done: undefined };
 </script>
 
 <template>
-  <UModal :open="open" :title="title" description="使うエージェントを選び、ログインまで済ませる" :ui="{ content: 'max-w-lg' }" @update:open="onOpen">
+  <UModal :open="open" :title="step === 'done' ? '追加できた' : 'エージェントを追加'" :description="STEP_TEXT[step]" :ui="{ content: 'max-w-lg' }" @update:open="onOpen">
     <template #body>
       <div class="flex flex-col gap-3" data-testid="add-agent-wizard" :data-step="step">
         <template v-if="step === 'kind'">
@@ -148,7 +149,7 @@ const title = computed(() => ({ kind: "エージェントを追加（1/3 種類�
         </template>
 
         <template v-else>
-          <p class="text-sm" data-testid="wizard-done">ログイン済み。使えます</p>
+          <p class="text-sm" data-testid="wizard-done">「{{ created?.name }}」にログインできた</p>
           <div class="flex justify-end">
             <UButton label="閉じる" data-testid="wizard-close" @click="close" />
           </div>

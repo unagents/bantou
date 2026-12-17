@@ -206,6 +206,6 @@ test("the list follows the center without being read again, and the open step st
   await mock(page, (m) => m.centerAgentSet("a3", { loginStatus: "SIGNED_IN" }));
   await expect(sec.getByTestId("named-agent-row-cx").getByTestId("named-agent-row-login")).toHaveText("ログイン済み（操作は不要）");
   await mock(page, (m) => m.centerAgentSet("a2", { loginStatus: "NEEDS_LOGIN", loginReason: "会話で認証に失敗した" }));
-  await expect(row.getByTestId("named-agent-row-login")).toHaveText("ログインが必要（会話で認証に失敗した）");
+  await expect(row.getByTestId("named-agent-row-login")).toHaveText("ログインが必要: 会話で認証に失敗した");
   await expect(row.getByTestId("agent-credential-input")).toHaveValue("typing");
 });

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import type { Stack } from "./stack";
+import { drawn, setVisual } from "./viewport-fit.shared";
 
 // U2 (0.1.111, named-agents.md A.4・A.8): pasting a credential and the first run on the web, at PC and phone width
 // (the same checks as the desktop's e2e/named-agents-credential.spec.ts and named-agents-first-run.spec.ts).
@@ -89,6 +90,49 @@ export function namedAgentsCredentialTests(phone: boolean) {
       await expect(page.getByTestId("first-run-note")).toHaveCount(0);
     }
   });
+
+  if (phone)
+    for (const [w, h, visible] of [[390, 844, 464], [320, 568, 315]] as const) {
+      test.describe(`keyboard ${w}x${h}`, () => {
+        test.use({ viewport: { width: w, height: h } });
+        test("with the on-screen keyboard in, the field and its button stay in the visible part (the wizard and the list)", async ({ page, stack }) => {
+          const inView = async (scope: ReturnType<Page["getByTestId"]>, ids: string[]) => {
+            await setVisual(page, visible);
+            await drawn(page);
+            for (const id of ids) {
+              const b = (await scope.getByTestId(id).boundingBox())!;
+              expect(b.y, id).toBeGreaterThanOrEqual(0);
+              expect(b.y + b.height, id).toBeLessThanOrEqual(visible);
+              // not under the dialog's header or cut by its edge: the middle of it is what a finger would hit
+              expect(await scope.getByTestId(id).evaluate((e) => { const r = e.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!t && (e.contains(t) || t.contains(e)); }), id).toBe(true);
+            }
+            await setVisual(page, h);
+            await drawn(page);
+          };
+          seed(stack, []);
+          await page.goto("/");
+          const wiz = page.getByTestId("add-agent-wizard");
+          await wiz.getByTestId("wizard-next").click();
+          await wiz.getByTestId("wizard-name").click();
+          await inView(wiz, ["wizard-name", "wizard-save"]);
+          await wiz.getByTestId("wizard-save").click();
+          await wiz.getByTestId("agent-login-method-paste").click();
+          await wiz.getByTestId("agent-credential-input").click();
+          await inView(wiz, ["agent-credential-input", "agent-credential-submit"]);
+          await wiz.getByTestId("agent-login-method-browser").click();
+          await wiz.getByTestId("agent-login-code").click();
+          await inView(wiz, ["agent-login-code", "agent-login-submit"]);
+          await wiz.getByTestId("wizard-close-login").click();
+          stack.setNamedAgents([...AGENTS, { ...base, id: "a3", name: "last", kind: "codex" }]);
+          const sec = await openAgents(page);
+          const row = sec.getByTestId("named-agent-row-last");
+          await row.getByTestId("named-agent-row-login-button").click();
+          await row.getByTestId("agent-login-method-paste").click();
+          await row.getByTestId("agent-credential-input").click();
+          await inView(row, ["agent-credential-input", "agent-credential-submit"]);
+        });
+      });
+    }
 
   if (!phone)
     test("http/1.1: with a conversation open, the agents' tab keeps no 6th stream, so a login still goes through", async ({ page, stack }) => {

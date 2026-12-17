@@ -16,7 +16,10 @@ export const loginLabel = (login: NamedAgentLogin | string): string =>
 export interface LoginView {
   text: string;
   reason: string | null;
+  /** The two as one line. */
+  line: string;
   tone: "ok" | "need" | "muted";
+  icon: string | null;
   spinner: boolean;
   /** The button's label; `primary`: the prominent one (login needed). */
   button: string;
@@ -28,17 +31,18 @@ const dateText = (ms: number): string => {
 };
 export function loginView(a: Pick<NamedAgent, "loginStatus" | "loginReason" | "loginExpiresAt">): LoginView {
   const st: AgentLoginStatus = a.loginStatus;
+  const view = (text: string, reason: string | null, v: Omit<LoginView, "text" | "reason" | "line">): LoginView => ({ text, reason, line: reason ? `${text}${v.tone === "ok" ? " · " : ": "}${reason}` : text, ...v });
   switch (st) {
     case "SIGNED_IN":
-      return { text: "ログイン済み（操作は不要）", reason: a.loginExpiresAt ? `${dateText(a.loginExpiresAt)}まで` : null, tone: "ok", spinner: false, button: "ログインし直す", primary: false };
+      return view("ログイン済み（操作は不要）", a.loginExpiresAt ? `${dateText(a.loginExpiresAt)}まで` : null, { tone: "ok", icon: "i-lucide-circle-check", spinner: false, button: "ログインし直す", primary: false });
     case "NEEDS_LOGIN":
-      return { text: "ログインが必要", reason: a.loginReason, tone: "need", spinner: false, button: "ログイン", primary: true };
+      return view("ログインが必要", a.loginReason, { tone: "need", icon: "i-lucide-triangle-alert", spinner: false, button: "ログイン", primary: true });
     case "IN_PROGRESS":
-      return { text: "ログイン中", reason: null, tone: "muted", spinner: true, button: "続きを開く", primary: false };
+      return view("ログイン中", null, { tone: "muted", icon: null, spinner: true, button: "続きを開く", primary: false });
     case "UNAVAILABLE":
-      return { text: "確認できない", reason: a.loginReason, tone: "muted", spinner: false, button: "ログインし直す", primary: false };
+      return view("確認できない", a.loginReason, { tone: "muted", icon: null, spinner: false, button: "ログインし直す", primary: false });
     default:
-      return { text: "確認中", reason: null, tone: "muted", spinner: true, button: "ログインし直す", primary: false };
+      return view("確認中", null, { tone: "muted", icon: null, spinner: true, button: "ログインし直す", primary: false });
   }
 }
 
