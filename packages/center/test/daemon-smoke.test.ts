@@ -70,6 +70,8 @@ const home = join(work, "home");
 const stateDir = join(work, "state");
 mkdirSync(home, { recursive: true });
 mkdirSync(stateDir, { recursive: true });
+// 0.1.111: 暗黙の claude・codex は無い。agents.json に 2 つの行（端末と同じログイン）を置く
+writeFileSync(join(stateDir, "agents.json"), JSON.stringify({ version: 2, agents: ["claude", "codex"].map((k) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal" })) }));
 const claudeRec = join(work, "claude-rec.jsonl");
 const codexRec = join(work, "codex-rec.json");
 writeFileSync(claudeRec, "");

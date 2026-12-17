@@ -126,7 +126,7 @@ type NamedAgent {
 
 `login`（古い値）への対応: SIGNED_IN→OK、NEEDS_LOGIN→NONE、IN_PROGRESS→IN_PROGRESS、CHECKING・UNAVAILABLE→UNKNOWN。
 
-**Query**: `namedAgents(refreshVersions: Boolean): [NamedAgent!]!`（引数は同じ）。**返す前に、覚えが 60 秒より古い／無い行の確認を裏で始め（待たない）、その行は `CHECKING` で返す**。確認が済むと `namedAgentChanged` が流れる。
+**Query**: `namedAgents(refreshVersions: Boolean): [NamedAgent!]!`（引数は同じ）。**返す前に、覚えが 60 秒より古い／無い行の確認を裏で始める（待たない）。覚えが一度も無い行だけ `CHECKING` で返し、前の結果が在る行は、裏で確かめている間も前の結果を返す**（60 秒ごとに「確認中」が光って消えるのを避ける。`CHECKING` は結果がまだ無い行と、利用者が「確認し直す」を押した行だけ）。結果が変わった時だけ `namedAgentChanged` が流れる（同じ中身は流さない）。
 
 **Mutation（足す・変える）**:
 
@@ -188,14 +188,16 @@ interface AgentAuthState {                                                     /
 
 ### A.7 自動の確かめと、状態の移り方
 
-**確認の契機**（全行が対象。`isDefault` の除外を無くす）: ① `namedAgents` の読み（覚えが 60 秒より古い行だけ。裏で）② center の起動の後（`checkAll("startup")`。起動を待たせない・同時 3 行まで）③ ログインの成功の後（その行）④ `checkAgentLogin`。**結果が出たら `namedAgentChanged` で配る**。
+**確認の契機**（全行が対象。`isDefault` の除外を無くす）: ① `namedAgents` の読み（覚えが 60 秒より古い行だけ。裏で）② center の起動の後（`checkAll("startup")`。起動を待たせない・同時 3 行まで）③ ログインの試みの終わり（成功・失敗・時間切れ・取り消し。成功なら印を消して確かめ直す）④ `checkAgentLogin`（「確認し直す」。この時だけ CHECKING を見せる）。**結果が前と違う時だけ `namedAgentChanged` で配る**。確かめは 1 行につき同時に 1 本、一覧の読みでは 60 秒に 1 回まで。terminal の行も確かめる（置き場の env を渡さない）。
 
 **確認の中身**:
 - claude: `auth status --json`（env は loginEnv。:4.1）。`loggedIn:false` → NEEDS_LOGIN（「ログインしていない」）。`loggedIn:true` で `loginExpiresAt`（ISO か null。2.1.347 の実測）が過去 → NEEDS_LOGIN（「期限が切れた」）。それ以外 → SIGNED_IN。json が読めない・5 秒の時間切れ・実行 file が無い → UNAVAILABLE（理由つき）。
 - codex: `codex login status` の終了 code（0 = SIGNED_IN、1 = NEEDS_LOGIN）。期限は無い（null）。他は UNAVAILABLE。
 - `home: "terminal"` の行は env を渡さず確かめる（端末のログインを読むだけ）。**確認済み（macOS・claude 2.1.347）**: `CLAUDE_CONFIG_DIR` を渡さない `auth status --json` は端末のログインを読む（loggedIn true、authMethod claude.ai、loginExpiresAt は ISO の時刻）。読めない環境では UNAVAILABLE（「端末のログインを読めない。ログインし直す」）にして釦を出す。
 
-**状態の導出の優先順**: IN_PROGRESS（動いている試み）> 失敗の印（NEEDS_LOGIN「会話で認証に失敗した」）> 確認中（覚え無し・古い）→ CHECKING > 確認の結果。
+**状態の導出の優先順**: IN_PROGRESS（動いている試み）> 失敗の印（NEEDS_LOGIN「会話で認証に失敗した」）> 確認中（覚えが一度も無い・「確認し直す」の間だけ。古い覚えは前の結果のまま）→ CHECKING > 確認の結果。
+
+**印を付ける event の条件（実装）**: center の起動より後に起きた event だけ（会話の記録の読み直しでは付けない）。同じ session の `divider`（起こし直し・切り替え）より前の失敗は付けない。一時チャットは親の session の行に付く。印は、その行の session の「後の turn が成功で終わった」時に消える（失敗した turn の終わりでは消えない）。
 
 **失敗の印（会話の認証失敗）**:
 - 立てる: claude は session の notice `auth_required`（normalize.ts:260）が出た時、**その session の agentId の行に** `markAuthFailed`。codex は `conversation/codex-normalize.ts:205` が codexErrorInfo の unauthorized を notice `auth_required` に変えている（**確認済み**）。**失敗の印は claude・codex の両方に付ける**（その session の agentId の行に `markAuthFailed`）。
@@ -258,7 +260,7 @@ NEEDS_LOGIN(印) ─ログイン成功 | 後の turn 成功→ SIGNED_IN（確�
 
 | 所 | 使う行 |
 |---|---|
-| 統括の `coordinator_session_create`（coordinator.ts:124） | **呼んだ session と同じ agentId の行**。呼んだ session が分からなければ（統括の外）行が 1 件ならその行、複数なら断る。`deps.createSession` に `agentId` を渡す（引数は増やさない） |
+| 統括の `coordinator_session_create`（coordinator.ts:124） | **道具の引数 `agent`（全体設定で付けた名前。名前か id で行を引く）の行**。省略した時は、行が 1 件ならその行。0 件は「エージェントが無い。先に全体設定でエージェントを追加する」、複数で決まらない時は「どのエージェントで作るか決まらない」と在る名前の一覧つきで断る。知らない名前も一覧つきで断る。黙って claude を選ばない（`pickAgentRow` の `coordinator`） |
 | createSession（`agentId` 無し・古い画面） | `agent`（種類）に合う**id が種類と同じ行**（`claude`・`codex`）。無ければ、その種類の行が 1 件ならその行、複数・0 なら断る（古い画面で選び直せ、の文） |
 | 一時チャット（temp）・stand-in（unread-handoff.ts:91） | 親の session の agentId の行。親の行が無ければ使えない（一時チャットは開けない理由つき） |
 | 実行 file の解決（sessions.ts:614・`config.remoteControl.claude`）・context の使用量・リセッション | その session の行の `path`・種類。行の `path` 無しの時の探し方は今のまま（config → login shell → 既定の場所 → PATH） |
@@ -310,6 +312,20 @@ NEEDS_LOGIN(印) ─ログイン成功 | 後の turn 成功→ SIGNED_IN（確�
 - 確認済み（master-cap。2026-12-17）: ① macOS の claude 2.1.347 で、`CLAUDE_CONFIG_DIR` を渡さない `auth status --json` は端末のログインを読む ② `claude -p … --no-session-persistence --output-format json --model haiku` は 2.1.347 で動く ③ 置き場の settings.json の env の `CLAUDE_CODE_OAUTH_TOKEN` は `auth status` に効く ⑤ 専用の置き場へ切り替えても claude の会話は symlink 越しに続く ⑦ codex の認証失敗は `conversation/codex-normalize.ts:205` が notice `auth_required` にする（印は両方に付ける）。外す時の logout は `method` と置き場の token の有無の両方で決める（A.8）。
 - 未確認のまま: ④ 貼り付けの行で `claude auth logout` が token を無効にするか（流さない決めで足りる）⑥ codex の会話の写しで resume できるか・sqlite の写しの整合 ⑧ codex の `login --with-api-key` の API key が契約の課金とどう違うか（画面の文）。
 - 利用者の判断が要りうる事（承認済みの形から導いて既定を決めた）: 新しい claude の行にも settings.json を写す（A.9。決め: する）／`claude (端末)` の名前の改名（A.3）。
+
+### A.15b C3 の実装メモ（引き継いだ行の切り替え）
+
+- 置き場の印: 試みの間だけ `.bantou-switching`（center が落ちて残った置き場の片付けの目印。次の起動・次の試みで消す）。成功で `.bantou-own-login` に替える。前から在った置き場には `.bantou-switching` を付けず、失敗しても消さない。
+- 新しい claude の行の settings.json の写しは、置き場を**初めて作る時**（ensureHome・launchFor）に 1 回。在る settings.json は上書きしない。
+- フォルダの信頼: center の記録（conversation-trust.json）は **行の id と dir** が key なので、置き場が替わっても同じ行なら再び問われない。claude 自身の記録は `<CLAUDE_CONFIG_DIR>/.claude.json` の `projects[dir].hasTrustDialogAccepted`（terminal の行は `~/.claude.json`）で、置き場には写さない。**claude 自身の記録だけで信頼されていたフォルダ（center で問われた事が無い）は、own に替わった後の最初の起動で一度問われる**。
+
+### A.15c C4 の実装メモ（クレデンシャルの貼り付け）
+
+- 実体: `packages/center/src/agent-credential.ts`。枠は agent-login.ts の `beginPaste`（1 行に 1 つ・ブラウザの試みと排他・開始の上限と同時の数に乗る。枠の間は `hasActiveAttempt` が true = IN_PROGRESS）。形の検査は枠に入る前（形が違う物は上限を使わない）。
+- claude の問い合わせの結果の分け方（`classifyClaudeResult`）: json の `api_error_status` が 401 → 無効、429 → 上限（認証は通った。**保存する**）。状態が無い時は result・stderr の文で、上限の文 → 認証の文 → つながらない文の順に見る。どれでもない → 「確かめられなかった」（保存しない。理由は値と長い列を伏せた 80 文字まで）。実機の文は版で変わりうるので、実機で確かめる（上限・失効の token）。
+- 使い捨ての置き場は `agent-homes/.verify-<乱数>/{config,home,work}`（CLAUDE_CONFIG_DIR・HOME・cwd を全部この中の空の dir に）。center の起動で残りを消す。
+- codex は使い捨ての CODEX_HOME で先に `login --with-…` と `login status` を通してから本番の置き場へ行く。本番の前の auth.json は memory に持ち、失敗したら書き戻す（file に残さない。center が本番の run の最中に落ちると書き戻せない = 残る危険）。
+- 値の守り: server.ts の maskError が、変数の型の誤りの文（graphql-js は値そのものを入れる）を値なしの文に作り直す。
 
 ### A.16 取り消す記述（この章が優先）
 
@@ -809,3 +825,20 @@ store は書き換えない。反映の時に以下を当てる。
 ### tasks.md
 
 第 9 章の S1〜S6 に置き換える。
+
+## F1-0111 の直し（review の指摘）
+
+- codex の config.toml の写し: 落とすのは、根と `[profiles.*]` の直下の `forced_login_method`・`forced_chatgpt_workspace_id`・`cli_auth_credentials_store`・`preferred_auth_method` の完全一致だけ（codex 0.174 の設定でログインの道を替える物）。加えて、どの table でも `experimental_bearer_token`（provider に直に書く token の値）を落とす。`model_provider`・`model_providers`（`env_key` は環境変数の「名前」）は利用者の接続先の設定で値の秘密を持たないので残す。名前に token / auth が入るだけの key・table は残す。落とした key は名前だけ log に出す。TOML の複数行の文字列・配列・inline table・注釈は走査して読み飛ばす（`codex-config-sanitize.ts`）。
+- 外した行の記録: 外した claude・codex の id は `agents-removed.json`（0.1.110 は読まない）に残す。v1 → v2 の移行は、その id を使う session の記録（agentId の無い記録は claude）が無い限り足さない。0.1.110 が捨てた行の名前・path・method の復元は見送り。
+- 見送った物（0.1.111）: (1) 0.1.110 が捨てた行の名前・path の復元。(2) codex の貼り付けで、前の auth.json の file への退避（memory に持つだけ。center が run の最中に落ちると戻せない）。
+- ブラウザのログインで外す前の settings.json は、同じ置き場の `settings.json.bantou-token-backup`（0600）に退避し、成功か書き戻しで消す。center の起動で残っていれば token の key だけを今の settings.json に戻す。
+- 失敗の印は付けた時の loginExpiresAt を `exp` として残し、確かめの結果の loginExpiresAt がそれより後なら消す（loggedIn が true なだけでは消さない）。
+- codex の sqlite（state_*・thread_history_*）は node:sqlite で readonly に開いて `VACUUM INTO` で写す。-wal・-shm は写さない。開けない・壊れている時は切り替えず理由を出す。node:sqlite が無い runtime では今の写し。
+- loginMethod は行の method から、method の無い own の行は確かめの時に見た貼り付けの token の有無（TOKEN）から導く。
+- ログインの途中の行は、外す・名前や path の変更を断る。外された行は、終わった試みが作り直さない。
+
+## F2-0111: 信頼の引き継ぎ（claude の行を端末のログインから専用の置き場へ切り替えた時）
+
+- 切り替え（ブラウザのログイン・token の貼り付け）の成功の時だけ、その行を使う session の作業 dir と参照 dir のうち、前の置き場（端末の .claude.json の projects[dir].hasTrustDialogAccepted。祖先を含む、関門と同じ判定）で信頼済みの物を、center の記録（conversation-trust.json、key は行の id と dir）に足す。ほかの行・未信頼の dir には足さない。claude の .claude.json は読むだけで、書かない・写さない。失敗・取り消し・時間切れでは何も書かない。
+- 今の起動の形（-p、stream-json）では `claude --help` のとおり workspace trust dialog が省かれるので、center の記録だけで関門は通り、利用者が問いに答えた時と同じ結果になる。codex の行は、切り替えで写す config.toml の projects の信頼が残る（認証の key だけを除く）。
+- 空の agent-homes/<id>（ログインの途中で center が落ちて残った物）は、置き場を空として扱い（新しい行の設定の写しも入る）、起動の時に、行の無い空の置き場だけを消す。

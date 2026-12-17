@@ -1,3 +1,4 @@
+import { accessSync, constants as fsConstants } from "node:fs";
 import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
 import { CLAUDE_WORDING } from "./claude/wording.js";
 import { CODEX_CAPABILITIES } from "./codex/adapter.js";
@@ -14,8 +15,8 @@ export { CLAUDE_CAPABILITIES };
 export const DEFAULT_AGENT: AgentId = "claude";
 /** 保存に agent が無い（古い記録）は既定。 */
 export const agentOf = (id: AgentId | undefined): AgentId => id ?? DEFAULT_AGENT;
-/** 既定の部品（claude）か。呼び出し側がエージェントの名前を持たないための入口。 */
-export const isDefaultAgent = (id: AgentId | undefined): boolean => agentOf(id) === DEFAULT_AGENT;
+/** 種類が claude か（agent が未指定の古い記録も claude の種類）。行を引く事ではない。 */
+export const isClaudeKind = (id: AgentId | undefined): boolean => agentOf(id) === "claude";
 
 /** center が使えるエージェントの一覧の 1 件（GraphQL の agents query の元）。 */
 export interface AgentAvailability {
@@ -40,6 +41,16 @@ export async function probeAgents(resolve: typeof resolveCodex = resolveCodex): 
   }
 }
 
+/** claude の実行 file の確かめ元（daemon が起動時に渡す。無い間は確かめず available: true）。 */
+let claudeCheck: (() => string | null) | null = null;
+export function setClaudeCheck(f: (() => string | null) | null): void { claudeCheck = f; }
+/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由。 */
+export function claudeExecutableProblem(path: string): string | null {
+  const cands = path.includes("/") ? [path] : (process.env.PATH ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
+  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
+  return `claude の実行 file が見つからない: ${path}`;
+}
+
 /** test 用: 確かめの結果を直接決める。 */
 export function setCodexProbeForTest(p: typeof codexProbe): void {
   codexProbe = p;
@@ -50,14 +61,16 @@ export function setCodexProbeForTest(p: typeof codexProbe): void {
  * 他は確かめた実行 file（無ければ id の名前を PATH 任せにする）。
  */
 export function executableFor(id: AgentId, claude: ResolvedClaude): { path: string; source: string } {
-  if (id === DEFAULT_AGENT) return claude;
+  if (id === "claude") return claude;
   return id === "codex" && codexProbe.ok ? { path: codexProbe.path, source: codexProbe.source } : { path: id, source: "PATH" };
 }
+
+const claudeReason = (): string | null => (claudeCheck ? claudeCheck() : null);
 
 /** この版の center が使えるエージェント。codex は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
   return [
-    { id: "claude", label: CLAUDE_CAPABILITIES.label, available: true, reason: null, capabilities: CLAUDE_CAPABILITIES },
+    { id: "claude", label: CLAUDE_CAPABILITIES.label, available: claudeReason() === null, reason: claudeReason(), capabilities: CLAUDE_CAPABILITIES },
     { id: "codex", label: CODEX_CAPABILITIES.label, available: codexProbe.ok, reason: codexProbe.ok ? null : codexProbe.reason, capabilities: CODEX_CAPABILITIES },
   ];
 }

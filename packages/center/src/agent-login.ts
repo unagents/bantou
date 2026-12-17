@@ -4,12 +4,16 @@
 // URL・code・token は log・file に書かない（attempt の記録は memory だけ）。
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync, chmodSync, lstatSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync, chmodSync, lstatSync, unlinkSync, existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { claudeTrusts, readClaudeJson, type TrustStore } from "./conversation/launch-gate.js";
+import { log as logMsg } from "./log.js";
+import { copyClaudeSettings, copyCodexHome, discardTokenBackup, recoverTokenBackups, finalizeOwn, hasSwitchingMark, markSwitching, restoreSettings, stripOauthToken, SwitchCopyError } from "./agent-home-switch.js";
 import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
 import { LOGIN_CODE } from "./agents/claude/login.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS } from "./agents/codex/mcp.js";
-import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
+import { checkExecutableQuick, homeEnvName, homeOfRecord, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
 
 /** 外す時の logout の上限（L7）。 */
 export const LOGOUT_TIMEOUT_MS = 5000;
@@ -37,6 +41,12 @@ export interface AgentLoginAttemptView {
 }
 
 export class AgentLoginError extends Error {}
+
+/** 確かめの結果（A.7）。claude: auth status --json の loggedIn・loginExpiresAt、codex: login status の終了 code。それ以外は読まない・残さない。 */
+export type ProbeResult =
+  | { state: "in"; expiresAt: number | null }
+  | { state: "out" }
+  | { state: "unavailable"; reason: string };
 
 export interface AgentLoginTimings {
   claudeMs: number;
@@ -73,6 +83,20 @@ export const STATUS_MAX_CONCURRENT = 2;
 const TAIL_BYTES = 4096;
 const NO_BROWSER = "#!/bin/sh\nexit 0\n";
 
+export interface TrustCarry { store: TrustStore; dirsOf: (agentId: string) => string[] }
+
+/** 切り替えの成功の時: 前の置き場（端末のログイン）で信頼済みの dir だけを center の信頼の記録に足す（.claude.json は写さない・読むだけ）。失敗しても切り替えは成功のまま。 */
+export async function carryClaudeTrust(t: TrustCarry | undefined, agentId: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!t) return;
+  try {
+    const prev = readClaudeJson(env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "");
+    if (!prev) return;
+    for (const d of new Set(t.dirsOf(agentId).map((x) => resolve(x)))) {
+      if (claudeTrusts(prev, d)) await t.store.add(agentId, d).catch(() => undefined);
+    }
+  } catch { /* 引き継げなくても問いが出るだけ */ }
+}
+
 export interface AgentLoginOpts {
   store: NamedAgentStore;
   /** center の設定 dir（bin/bantou-no-browser を置く）。 */
@@ -83,6 +107,12 @@ export interface AgentLoginOpts {
   /** path の無い agent の実行 file（既定: 種類の名前を PATH で探す）。 */
   defaultExecutable?: (kind: AgentKind) => string | Promise<string>;
   now?: () => number;
+  /** その行を使っていて動いている session の名前（codex の会話の写しの前に、動いていれば断る）。 */
+  runningSessions?: (agentId: string) => string[];
+  /** 引き継いだ行（terminal）の切り替えに成功した時（行を own に替えた後・試みの終わりの前）。失敗の印を消し、通知を流す。 */
+  onSwitched?: (agentId: string) => void;
+  /** 信頼の引き継ぎ（claude の行の切り替えの成功の時）: center の信頼の記録と、その行を使う session の作業 dir・参照 dir。両方在る時だけ働く。 */
+  trust?: TrustCarry;
 }
 
 export interface AgentLoginManager {
@@ -91,6 +121,19 @@ export interface AgentLoginManager {
   cancelAgentLogin(attemptId: string): Promise<AgentLoginAttemptView>;
   agentLoginAttempt(attemptId: string): AgentLoginAttemptView | null;
   checkAgentLogin(agentId: string): Promise<AgentLoginCheck>;
+  /** 状態の確かめ（A.7）。覚えを使わず 1 回走らせる。terminal の行は置き場の env を渡さない。同じ行に同時に 1 本（走っている間は同じ結果を待つ）。 */
+  probeAgentLogin(agentId: string): Promise<ProbeResult>;
+  /** 動いている login の試み（ブラウザ・貼り付けの確かめ）が在るか。 */
+  hasActiveAttempt(agentId: string): boolean;
+  /**
+   * 貼り付けの確かめの枠（A.8。1 行に 1 つ）。ブラウザの試み・別の貼り付けが動いていれば断る。center 全体の開始の上限と同時の数に乗る。
+   * 枠の間は hasActiveAttempt が true（状態は IN_PROGRESS）。終えたら必ず end を呼ぶ。
+   */
+  beginPaste(agentId: string): { end(): void };
+  /** 指定の env で `auth status` / `login status` を 1 回流す（置き場を作らない）。 */
+  probeWith(kind: AgentKind, exe: string, env: Record<string, string>): Promise<ProbeResult>;
+  /** login の試みが終わった時（成功・失敗・取り消し・時間切れ）。解除関数を返す。 */
+  onAttemptEnd(fn: (agentId: string, state: AgentLoginState) => void): () => void;
   /** 一覧の login（process を起こさない。覚えが無ければ UNKNOWN）。 */
   cachedAgentLogin(agentId: string): AgentLoginListValue;
   /** path を変えた時など: login の状態の覚えを消す（次の確かめで取り直す）。 */
@@ -125,6 +168,8 @@ interface Attempt {
   exited: Promise<number | null>;
   finishing: boolean;
   removeAt: number;
+  /** terminal の行の試み（置き場は試みの間だけの物。created = この試みで置き場を作った）。 */
+  switching: { home: string; created: boolean; srcHome: string; switched: boolean } | null;
 }
 
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g;
@@ -200,10 +245,15 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   const now = opts.now ?? Date.now;
   const baseEnv = opts.baseEnv ?? process.env;
   const defaultExe = opts.defaultExecutable ?? ((k: AgentKind) => k);
+  // 起動の時: 前の center が試みの途中で落ち、外した token の退避が残っていれば戻す
+  void recoverTokenBackups(join(opts.dir, "agent-homes")).then((n) => { if (n > 0) logMsg(`ブラウザのログインの途中で落ちた置き場 ${n} 件の token を戻した`); }).catch(() => undefined);
   const attempts = new Map<string, Attempt>();
   const byAgent = new Map<string, string>();
   const lastStart = new Map<string, number>();
   const checks = new Map<string, { at: number; v: AgentLoginCheck }>();
+  const probing = new Map<string, Promise<ProbeResult>>();
+  const pasting = new Set<string>();
+  const endListeners = new Set<(agentId: string, state: AgentLoginState) => void>();
   const checking = new Map<string, Promise<AgentLoginCheck>>();
   let statusActive = 0;
   const statusWaiters: (() => void)[] = [];
@@ -234,6 +284,28 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     if (a.timer) { clearTimeout(a.timer); a.timer = null; }
     if (a.stepTimer) { clearTimeout(a.stepTimer); a.stepTimer = null; }
     checks.delete(a.agentId);
+    if (a.switching && state !== "succeeded") void a.exited.then(() => discardSwitch(a));
+    for (const fn of [...endListeners]) { try { fn(a.agentId, state); } catch { /* 1 つの購読の失敗で他を止めない */ } }
+  }
+
+  /** 失敗・取り消し・時間切れの試みの置き場を片付ける。この試みで作った置き場だけ消す（前から在った置き場は消さない）。 */
+  async function discardSwitch(a: Attempt): Promise<void> {
+    const sw = a.switching;
+    if (!sw || sw.switched) return;
+    a.switching = null;
+    if (sw.created) await rm(sw.home, { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  /** center が落ちて残った試みの置き場（印 file の `.bantou-switching` が在る terminal の行の置き場）を片付ける。動いている試みの在る行は触らない。 */
+  async function sweepAbandoned(only?: string): Promise<void> {
+    let rows;
+    try { rows = await opts.store.list(); } catch { return; }
+    for (const r of rows) {
+      if (only && r.id !== only) continue;
+      if (homeOfRecord(r) !== "terminal" || mgrRef.hasActiveAttempt(r.id)) continue;
+      const home = join(opts.dir, "agent-homes", r.id);
+      if (hasSwitchingMark(home)) await rm(home, { recursive: true, force: true }).catch(() => undefined);
+    }
   }
 
   function killGroup(a: Attempt, sig: NodeJS.Signals): void {
@@ -299,47 +371,89 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   }
 
   /** `auth status --json` / `login status` を同じ env で流す。 */
-  function runStatus(kind: AgentKind, exe: string, env: Record<string, string>): Promise<AgentLoginCheck> {
-    return withStatusSlot(() => new Promise<AgentLoginCheck>((res) => {
+  function runProbe(kind: AgentKind, exe: string, env: Record<string, string>): Promise<ProbeResult> {
+    return withStatusSlot(() => new Promise<ProbeResult>((res) => {
       const args = kind === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
       let child: ChildProcess;
-      try { child = spawn(exe, args, { env, shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] }); } catch { res("UNKNOWN"); return; }
+      try { child = spawn(exe, args, { env, shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] }); } catch { res({ state: "unavailable", reason: "実行 file が見つからない" }); return; }
       let out = "";
       let done = false;
       const kill = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* 居ない */ } };
-      const tm = setTimeout(() => { if (!done) { done = true; kill(); res("UNKNOWN"); } }, t.statusTimeoutMs);
+      const tm = setTimeout(() => { if (!done) { done = true; kill(); res({ state: "unavailable", reason: "確認が時間切れ" }); } }, t.statusTimeoutMs);
       child.stdout?.on("data", (b: Buffer) => { if (out.length < 65536) out += String(b); });
-      child.on("error", () => { if (!done) { done = true; clearTimeout(tm); res("UNKNOWN"); } });
+      child.on("error", (e: NodeJS.ErrnoException) => { if (!done) { done = true; clearTimeout(tm); res({ state: "unavailable", reason: e.code === "ENOENT" || e.code === "EACCES" ? "実行 file が見つからない" : "実行 file が壊れている" }); } });
       child.on("close", (code) => {
         clearTimeout(tm);
         kill();
         if (done) return;
         done = true;
-        if (kind === "codex") { res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN"); return; }
-        // claude: json の loggedIn だけを読む（他の項目は保持しない）。json が読めなければ終了 code
-        let logged: unknown;
-        try { logged = (JSON.parse(out) as { loggedIn?: unknown }).loggedIn; } catch { logged = undefined; }
-        if (logged === true) res("OK");
-        else if (logged === false) res("NONE");
-        else res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN");
+        if (kind === "codex") { res(code === 0 ? { state: "in", expiresAt: null } : code === 1 ? { state: "out" } : { state: "unavailable", reason: "実行 file が壊れている" }); return; }
+        // claude: json の loggedIn と loginExpiresAt だけを読む（他の項目は保持しない）
+        let j: { loggedIn?: unknown; loginExpiresAt?: unknown } | undefined;
+        try { j = JSON.parse(out) as typeof j; } catch { j = undefined; }
+        if (!j || typeof j !== "object" || typeof j.loggedIn !== "boolean") { res({ state: "unavailable", reason: "確認の結果を読めない" }); return; }
+        if (!j.loggedIn) { res({ state: "out" }); return; }
+        const ms = typeof j.loginExpiresAt === "string" ? Date.parse(j.loginExpiresAt) : NaN;
+        res({ state: "in", expiresAt: Number.isFinite(ms) ? ms : null });
       });
     }));
   }
+  const legacy = (r: ProbeResult): AgentLoginCheck => (r.state === "in" ? "OK" : r.state === "out" ? "NONE" : "UNKNOWN");
+  const runStatus = async (kind: AgentKind, exe: string, env: Record<string, string>): Promise<AgentLoginCheck> => legacy(await runProbe(kind, exe, env));
 
-  async function target(agentId: string): Promise<{ kind: AgentKind; exe: string; env: Record<string, string> }> {
-    if (DEFAULT_AGENT_IDS.includes(agentId)) throw new AgentLoginError("既定の agent の login はここでは扱わない（session の再ログインの道を使う）");
+  /** 確かめの相手。terminal の行は置き場の env を渡さない（端末のログインを読むだけ。置き場も作らない）。 */
+  async function probeTarget(agentId: string): Promise<{ kind: AgentKind; exe: string; env: Record<string, string> } | { reason: string }> {
     const a = await opts.store.get(agentId);
-    if (!a || a.isDefault) throw new AgentLoginError(`agent「${agentId}」が見つからない`);
+    if (!a) return { reason: "agent が見つからない" };
+    let exe: string;
+    if (a.path) {
+      const q = checkExecutableQuick(a.path);
+      if (!q.ok) return { reason: "実行 file が見つからない" };
+      exe = q.resolvedPath;
+    } else {
+      try { exe = await defaultExe(a.kind); } catch { return { reason: "実行 file が見つからない" }; }
+    }
+    const browser = ensureNoBrowser(opts.dir);
+    if (homeOfRecord(a) === "terminal") {
+      const env = loginEnv(a.kind, baseEnv, "", browser);
+      delete env[homeEnvName(a.kind)];
+      return { kind: a.kind, exe, env };
+    }
+    let home: string | null;
+    try { home = await opts.store.ensureHome(agentId); } catch (e) { return { reason: `置き場を作れない（${e instanceof Error ? e.message.slice(0, 80) : "不明"}）` }; }
+    if (!home) return { reason: "置き場を作れない" };
+    return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser) };
+  }
+
+  async function target(agentId: string, forLogin = false): Promise<{ kind: AgentKind; exe: string; env: Record<string, string>; switching: Attempt["switching"] }> {
+    const a = await opts.store.get(agentId);
+    // terminal の行は、ログインの試みの時だけ専用の置き場で扱う（A.9）。確かめは probeAgentLogin（置き場を作らない）
+    if (a && homeOfRecord(a) === "terminal" && !forLogin) throw new AgentLoginError("端末と同じログインの agent の確かめは probeAgentLogin を使う");
+    if (!a) throw new AgentLoginError(`agent「${agentId}」が見つからない`);
     let exe: string;
     if (a.path) {
       const q = checkExecutableQuick(a.path);
       if (!q.ok) throw new AgentLoginError(`agent「${a.name}」の実行 file を使えない: ${q.reason}`);
       exe = q.resolvedPath;
     } else exe = await defaultExe(a.kind);
+    const browser = ensureNoBrowser(opts.dir);
+    if (homeOfRecord(a) === "terminal") {
+      if (a.kind === "codex") {
+        const running = opts.runningSessions?.(agentId) ?? [];
+        if (running.length > 0) throw new AgentLoginError(`動いている codex の session（${running.slice(0, 5).join(", ")}）を先に止める。会話の写しを作る間は止めておく必要が在る`);
+      }
+      await sweepAbandoned(agentId);
+      let prep: { dir: string; created: boolean };
+      try { prep = await opts.store.prepareHome(agentId); } catch (e) { throw new AgentLoginError(`agent「${agentId}」の置き場を作れない（${e instanceof Error ? e.message.slice(0, 80) : "不明"}）`); }
+      // 試みの印（成功で消す）。前から在った置き場には付けない（消さない物なので）
+      if (prep.created) markSwitching(prep.dir);
+      const srcHome = opts.store.defaultHomeFor(a.kind);
+      if (a.kind === "claude") await copyClaudeSettings(srcHome, prep.dir);
+      return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, prep.dir, browser), switching: { home: prep.dir, created: prep.created, srcHome, switched: false } };
+    }
     const home = await opts.store.ensureHome(agentId);
     if (!home) throw new AgentLoginError(`agent「${agentId}」の置き場を作れない`);
-    const browser = ensureNoBrowser(opts.dir);
-    return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser) };
+    return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser), switching: null };
   }
 
   async function verify(a: Attempt, code: number | null): Promise<void> {
@@ -347,11 +461,43 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     a.state = "verifying";
     const tail = redactTail(a.tail);
     if (code !== 0) { finish(a, "failed", readReason(tail) ?? `login が失敗した（終了 code ${String(code)}）`); return; }
+    // claude: 置き場の settings.json に貼り付けの token が残っていると新しいログインが効かない。status の前に外し、通らなければ書き戻す
+    const cfg = a.kind === "claude" ? a.env.CLAUDE_CONFIG_DIR : undefined;
+    let stripped: string | null = null;
+    if (cfg) { try { stripped = await stripOauthToken(cfg); } catch { stripped = null; } }
     const st = await runStatus(a.kind, a.exe, a.env);
-    if (isFinal(a.state)) return;
+    if (isFinal(a.state)) { if (stripped !== null && cfg) await restoreSettings(cfg, stripped).catch(() => undefined); return; }
     checks.set(a.agentId, { at: now(), v: st });
-    if (st === "OK") { finish(a, "succeeded", null); checks.set(a.agentId, { at: now(), v: "OK" }); }
-    else finish(a, "failed", "login は終わったが、ログイン済みを確かめられない");
+    if (st !== "OK") {
+      if (stripped !== null && cfg) {
+        try { await restoreSettings(cfg, stripped); } catch { /* 書き戻せない時も失敗として終える */ }
+        finish(a, "failed", "ブラウザのログインが効かなかった。前の token はそのまま");
+        return;
+      }
+      finish(a, "failed", "login は終わったが、ログイン済みを確かめられない");
+      return;
+    }
+    // 行が外されていたら、置き場も行も作り直さない
+    if (!(await Promise.resolve(opts.store.get(a.agentId)).catch(() => null))) { finish(a, "cancelled", "agent が外された"); return; }
+    // 成功: terminal の行は codex の会話の写し → 行を own に替える（失敗なら替えず、この試みの置き場を消す）
+    let undo: (() => Promise<void>) | null = null;
+    try {
+      if (a.switching && a.kind === "codex") undo = (await copyCodexHome(a.switching.srcHome, a.switching.home)).undo;
+      if (isFinal(a.state)) { await undo?.(); return; }
+      await opts.store.setLogin(a.agentId, { ...(a.switching ? { home: "own" as const } : {}), method: "browser" });
+    } catch (e) {
+      await undo?.().catch(() => undefined);
+      if (stripped !== null && cfg) await restoreSettings(cfg, stripped).catch(() => undefined);
+      finish(a, "failed", e instanceof SwitchCopyError ? e.message : "ログインの置き場への切り替えに失敗した");
+      return;
+    }
+    if (cfg && stripped !== null) await discardTokenBackup(cfg);
+    if (isFinal(a.state)) return;
+    if (a.switching) { a.switching.switched = true; finalizeOwn(a.switching.home); }
+    if (a.switching && a.kind === "claude") await carryClaudeTrust(opts.trust, a.agentId, baseEnv);
+    try { opts.onSwitched?.(a.agentId); } catch { /* 通知の失敗で試みを失敗にしない */ }
+    finish(a, "succeeded", null);
+    checks.set(a.agentId, { at: now(), v: "OK" });
   }
 
   function readReason(tail: string): string | null {
@@ -363,8 +509,43 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
 
   const mgr: AgentLoginManager = {
     forgetAgentLoginCheck(agentId) { checks.delete(agentId); },
+    probeAgentLogin(agentId) {
+      const p0 = probing.get(agentId);
+      if (p0) return p0;
+      const p = (async (): Promise<ProbeResult> => {
+        const tg = await probeTarget(agentId);
+        if ("reason" in tg) return { state: "unavailable", reason: tg.reason };
+        return runProbe(tg.kind, tg.exe, tg.env);
+      })().catch((): ProbeResult => ({ state: "unavailable", reason: "確認できない" })).finally(() => probing.delete(agentId));
+      probing.set(agentId, p);
+      return p;
+    },
+    probeWith: (kind, exe, env) => runProbe(kind, exe, env),
+    beginPaste(agentId) {
+      sweep();
+      const curId = byAgent.get(agentId);
+      const cur = curId ? attempts.get(curId) : undefined;
+      if (cur && !isFinal(cur.state)) throw new AgentLoginError("この agent のブラウザのログインが動いている。終わるか取り消してから貼る");
+      if (pasting.has(agentId)) throw new AgentLoginError("この agent の貼り付けを確かめている。終わってからやり直す");
+      const n = now();
+      globalStarts = globalStarts.filter((x) => n - x < AGENT_LOGIN_GLOBAL_WINDOW_MS);
+      if (globalStarts.length >= AGENT_LOGIN_GLOBAL_MAX_STARTS) throw new AgentLoginError(TOO_MANY_LOGIN_STARTS);
+      if (running() + pasting.size >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
+      globalStarts.push(n);
+      pasting.add(agentId);
+      let ended = false;
+      return { end() { if (ended) return; ended = true; pasting.delete(agentId); checks.delete(agentId); } };
+    },
+    hasActiveAttempt(agentId) {
+      if (pasting.has(agentId)) return true;
+      const id = byAgent.get(agentId);
+      const a = id ? attempts.get(id) : undefined;
+      return !!a && !isFinal(a.state);
+    },
+    onAttemptEnd(fn) { endListeners.add(fn); return () => { endListeners.delete(fn); }; },
     async startAgentLogin(agentId) {
       sweep();
+      if (pasting.has(agentId)) throw new AgentLoginError("この agent の貼り付けを確かめている。終わってからやり直す");
       const curId = byAgent.get(agentId);
       const cur = curId ? attempts.get(curId) : undefined;
       // 1 agent に 1 つ: 動いている attempt が在れば、それを返す
@@ -374,18 +555,22 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       if (last !== undefined && n - last < t.startIntervalMs) throw new AgentLoginError("login を始めたばかり。少し待ってからやり直す");
       globalStarts = globalStarts.filter((x) => n - x < AGENT_LOGIN_GLOBAL_WINDOW_MS);
       if (globalStarts.length >= AGENT_LOGIN_GLOBAL_MAX_STARTS) throw new AgentLoginError(TOO_MANY_LOGIN_STARTS);
-      if (running() >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
-      const tg = await target(agentId);
+      if (running() + pasting.size >= AGENT_LOGIN_MAX_CONCURRENT) throw new AgentLoginError("他の login が動いている。終わってからやり直す");
+      const tg = await target(agentId, true);
       lastStart.set(agentId, n);
       globalStarts.push(n);
       const args = tg.kind === "claude" ? ["auth", "login", "--claudeai"] : ["login", "--device-auth"];
       const limit = tg.kind === "claude" ? t.claudeMs : t.codexMs;
-      const child = spawn(tg.exe, args, { env: tg.env, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      let child: ChildProcess;
+      try { child = spawn(tg.exe, args, { env: tg.env, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] }); } catch (e) {
+        if (tg.switching?.created) await rm(tg.switching.home, { recursive: true, force: true }).catch(() => undefined);
+        throw e;
+      }
       let resolveExit!: (c: number | null) => void;
       const exited = new Promise<number | null>((r) => { resolveExit = r; });
       const a: Attempt = {
         id: randomBytes(16).toString("hex"), agentId, kind: tg.kind, state: "starting", url: null, deviceCode: null, sawPrompt: false, reason: null,
-        startedAt: n, expiresAt: n + limit, child, pgid: child.pid ?? null, tail: "", exe: tg.exe, env: tg.env, timer: null, stepTimer: null, exited, finishing: false, removeAt: Infinity,
+        startedAt: n, expiresAt: n + limit, child, pgid: child.pid ?? null, tail: "", exe: tg.exe, env: tg.env, timer: null, stepTimer: null, exited, finishing: false, removeAt: Infinity, switching: tg.switching,
       };
       attempts.set(a.id, a);
       byAgent.set(agentId, a.id);
@@ -466,15 +651,17 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       return p;
     },
     cachedAgentLogin(agentId) {
-      if (DEFAULT_AGENT_IDS.includes(agentId)) return "UNKNOWN";
+      const row = opts.store.getSync(agentId);
+      if (!row || homeOfRecord(row) === "terminal") return "UNKNOWN";
       const curId = byAgent.get(agentId);
       const cur = curId ? attempts.get(curId) : undefined;
       if (cur && !isFinal(cur.state)) return "IN_PROGRESS";
+      if (pasting.has(agentId)) return "IN_PROGRESS";
       const c = checks.get(agentId);
       return c && now() - c.at < t.checkCacheMs ? c.v : "UNKNOWN";
     },
     async logoutForRemoval(agent, home) {
-      if (DEFAULT_AGENT_IDS.includes(agent.id) || !home) return null;
+      if (homeOfRecord(agent) === "terminal" || !home) return null;
       const curId = byAgent.get(agent.id);
       const cur = curId ? attempts.get(curId) : undefined;
       if (cur && (!isFinal(cur.state) || cur.child)) {
@@ -514,5 +701,8 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       }));
     },
   };
+  const mgrRef = mgr;
+  // center が落ちて残った試みの置き場を片付ける（起動の時。次の試みの前にも行ごとに片付ける）
+  void sweepAbandoned();
   return mgr;
 }

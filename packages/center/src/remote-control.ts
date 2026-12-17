@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { agentOf, createAdapters, isDefaultAgent, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
+import { agentOf, createAdapters, isClaudeKind, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 
 /** 名前つきの agent の起動の差分。executable = 実行 file の path（無ければ今の解決結果）。env = 置き場の env（CLAUDE_CONFIG_DIR / CODEX_HOME）。既定の agent では渡さない。 */
@@ -369,6 +369,8 @@ export function createRemoteControlSupervisor(opts: {
   reap?: (project: string) => Promise<unknown>;
   /** 既定のエージェントの解決済みの実行 file。省略時は config 指定、なければ PATH 任せ。 */
   claude?: ResolvedClaude;
+  /** claude の実行 file を起動のたびに解く（見つかった結果だけ覚える。center を起こし直さず後から入れた claude を使う）。省略時は claude を使う。remote の worker の起動には使わない。 */
+  resolveClaude?: () => Promise<ResolvedClaude>;
   /** 既定以外のエージェントの部品と実行 file（registry に無い部品を渡す。test が使う）。 */
   adapters?: Record<AgentId, InteractiveAgentAdapter>;
   executables?: Record<AgentId, { path: string; source: string }>;
@@ -709,7 +711,7 @@ export function createRemoteControlSupervisor(opts: {
     const adapter = adapterOf(e.agent);
     // X4: claude と codex（codex app-server）。他の部品は会話の表示を持たない
     const isCodex = agentOf(e.agent) === "codex";
-    if (!adapter || !(isDefaultAgent(e.agent) || isCodex)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
+    if (!adapter || !(isClaudeKind(e.agent) || isCodex)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
     const rc = currentRc(name);
     let named = e.named;
     if (e.namedResolve) {
@@ -717,7 +719,14 @@ export function createRemoteControlSupervisor(opts: {
       if (r && "error" in r) return { ok: false, error: r.error };
       named = r && (r.executable || Object.keys(r.env ?? {}).length > 0) ? r : undefined;
     }
-    const exe = named?.executable ? { path: named.executable, source: "named-agent" } : exeOf(e.agent);
+    let exe = named?.executable ? { path: named.executable, source: "named-agent" } : exeOf(e.agent);
+    if (!named?.executable && isClaudeKind(e.agent) && opts.resolveClaude && !opts.executables?.[agentOf(e.agent)]) {
+      try {
+        exe = await opts.resolveClaude();
+      } catch (err) {
+        log(`claude の実行 file を解けない（起動時の結果を使う）: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     let memory: MemorySetting | null = e.memory;
     if (opts.memoryOf) {
       try {
@@ -920,7 +929,14 @@ export function createRemoteControlSupervisor(opts: {
         if (e && opts.inputLock?.isLocked(name)) return { queued: false, reason: "input-locked" };
 
         if (!e || !adapter?.enqueueNotice || !core) return { queued: false, reason: "not-supported" };
-        const configEnv = { ...rc.env, ...e.project.env, ...(e.named?.env ?? {}) };
+        // 会話の道の session は named でなく namedResolve（行の置き場を起動のたびに引く）を持つ。置き場（CODEX_HOME など）は起動と同じ行から引く
+        let namedEnv: Record<string, string> = e.named?.env ?? {};
+        if (e.namedResolve) {
+          const r = e.namedResolve();
+          if (r && "error" in r) return { queued: false, reason: "not-supported" };
+          namedEnv = r?.env ?? {};
+        }
+        const configEnv = { ...rc.env, ...e.project.env, ...namedEnv };
         const signals = e.signals;
         e.submits?.centerWrote(text);
         return await adapter.enqueueNotice({

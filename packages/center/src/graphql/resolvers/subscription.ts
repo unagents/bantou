@@ -173,7 +173,7 @@ const fields: Record<string, SubscriptionField> = {
         void (async () => {
           const a = store ? await store.get(id).catch(() => null) : null;
           if (!a) { emit({ id, removed: true, agent: null }); return; }
-          emit({ id, removed: false, agent: namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], { version: null, versionReason: null }, services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN") });
+          emit({ id, removed: false, agent: namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], { version: null, versionReason: null }, auth?.statusOf(a.id)) });
         })();
       }) ?? null);
     },

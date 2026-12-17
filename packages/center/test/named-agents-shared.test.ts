@@ -35,7 +35,7 @@ test("claude: 既定の側に在る物だけ張り、無い物は張らない。
   const a = await s.create({ name: "c1", kind: "claude" });
   const h = (await s.ensureHome(a.id))!;
   assert.equal(await readlink(join(h, "skills")), join(defClaude, "skills"));
-  assert.equal(existsSync(join(h, "settings.json")), false); // M1・M2: settings.json は agent ごと
+  assert.equal((await lstat(join(h, "settings.json"))).isSymbolicLink(), false); // M1・M2: settings.json は agent ごと（C3: 端末の写し。symlink にしない）
   assert.equal(existsSync(join(h, "commands")), false);
   assert.equal(existsSync(join(h, "projects")), false);
   assert.equal(existsSync(join(h, ".claude.json")), false);
@@ -105,7 +105,9 @@ test("外す時は symlink だけ消え、既定の側の実体は無傷", async
   assert.equal(await readFile(join(defClaude, "settings.json"), "utf8"), "{\"a\":1}");
 });
 
-test("既定の agent は置き場なし（何も張らない）", async () => {
+test("terminal の行は置き場なし（何も張らない）", async () => {
+  await mkdir(join(dir, "state"), { recursive: true });
+  await writeFile(join(dir, "state", "agents.json"), JSON.stringify({ version: 2, agents: ["claude", "codex"].map((k) => ({ id: k, name: k, kind: k, createdAt: "", home: "terminal", method: null })) }));
   await mkdir(join(defClaude, "skills"));
   const s = store();
   assert.equal(await s.ensureHome("claude"), null);
@@ -166,13 +168,16 @@ test("logout が失敗しても外れる。置き場が無ければ流さない"
   assert.equal((await readFile(out, "utf8")).trim().split("\n").length, 1);
 });
 
-test("既定の agent には logout を流さない", async () => {
+test("terminal の行には logout を流さない（外しても置き場・logout に触れない）", async () => {
   const { exe, out } = await fakeLogout(0);
   const mgr = createAgentLoginManager({ store: store(), dir: join(dir, "state"), defaultExecutable: () => exe });
-  assert.equal(await mgr.logoutForRemoval({ id: "claude", name: "claude", kind: "claude", createdAt: "" }, join(dir, "x")), null);
+  assert.equal(await mgr.logoutForRemoval({ id: "claude", name: "claude", kind: "claude", createdAt: "", home: "terminal" }, join(dir, "x")), null);
   assert.equal(await mgr.logoutForRemoval({ id: "a-z1", name: "z", kind: "claude", createdAt: "" }, ""), null);
   assert.equal(existsSync(out), false);
-  await assert.rejects(store().remove("claude"));
+  await mkdir(join(dir, "state"), { recursive: true });
+  await writeFile(join(dir, "state", "agents.json"), JSON.stringify({ version: 2, agents: [{ id: "claude", name: "claude", kind: "claude", createdAt: "", home: "terminal", method: null }] }));
+  assert.equal(await store().remove("claude"), true);
+  assert.equal(existsSync(out), false);
 });
 
 test("M1・M2: 前の版が張った settings.json・config.toml の link は外れ、既定の側の実体は無傷。置き場の実体は触らない", async () => {
@@ -184,6 +189,7 @@ test("M1・M2: 前の版が張った settings.json・config.toml の link は外
   const x = await s.create({ name: "x1", kind: "codex" });
   const hc = (await s.ensureHome(c.id))!;
   const hx = (await s.ensureHome(x.id))!;
+  await rm(join(hc, "settings.json"), { force: true }); // 新しい行の写し（C3）を外してから、前の版の link を再現する
   await symlink(join(defClaude, "settings.json"), join(hc, "settings.json"));
   await symlink(join(defCodex, "config.toml"), join(hx, "config.toml"));
   s.launchFor(c.id);
@@ -211,6 +217,7 @@ test("W74 L1: 利用者が自分で張った別の先の settings.json・config.
   const x = await s.create({ name: "x1", kind: "codex" });
   const hc = (await s.ensureHome(c.id))!;
   const hx = (await s.ensureHome(x.id))!;
+  await rm(join(hc, "settings.json"), { force: true }); // 新しい行の写し（C3）を外してから、前の版の link を再現する
   await symlink(join(own, "settings.json"), join(hc, "settings.json"));
   await symlink(join(own, "config.toml"), join(hx, "config.toml"));
   s.launchFor(c.id);
@@ -221,6 +228,7 @@ test("W74 L1: 利用者が自分で張った別の先の settings.json・config.
   await rm(join(hc, "settings.json"));
   const alias = join(dir, "alias-claude");
   await symlink(defClaude, alias);
+  await rm(join(hc, "settings.json"), { force: true }); // 新しい行の写し（C3）を外してから、前の版の link を再現する
   await symlink(join(alias, "settings.json"), join(hc, "settings.json"));
   s.launchFor(c.id);
   assert.equal(existsSync(join(hc, "settings.json")), false);
@@ -232,6 +240,7 @@ test("W77 L-c: 前の版の link の先が末尾の / 付きでも外す", async
   const s = store();
   const c = await s.create({ name: "c1", kind: "claude" });
   const hc = (await s.ensureHome(c.id))!;
+  await rm(join(hc, "settings.json"), { force: true }); // 新しい行の写し（C3）を外してから、前の版の link を再現する
   await symlink(`${join(defClaude, "settings.json")}/`, join(hc, "settings.json"));
   s.launchFor(c.id);
   assert.equal(existsSync(join(hc, "settings.json")), false);
@@ -244,6 +253,7 @@ test("W77 L-c: 既定の置き場が symlink で、前の版の link がその r
   const s = store({ defaultHomes: { claude: alias, codex: defCodex } });
   const c = await s.create({ name: "c1", kind: "claude" });
   const hc = (await s.ensureHome(c.id))!;
+  await rm(join(hc, "settings.json"), { force: true }); // 新しい行の写し（C3）を外してから、前の版の link を再現する
   await symlink(join(defClaude, "settings.json"), join(hc, "settings.json")); // 先は無い（壊れた link）
   s.launchFor(c.id);
   assert.equal((await lstat(join(hc, "settings.json")).catch(() => null)), null);
@@ -253,6 +263,7 @@ test("W77 L-c: 先が消えた前の版の link（既定の置き場の同じ名
   const s = store();
   const c = await s.create({ name: "c1", kind: "claude" });
   const hc = (await s.ensureHome(c.id))!;
+  await rm(join(hc, "settings.json"), { force: true }); // 新しい行の写し（C3）を外してから、前の版の link を再現する
   await symlink(join(defClaude, "settings.json"), join(hc, "settings.json"));
   const x = await s.create({ name: "x1", kind: "codex" });
   const hx = (await s.ensureHome(x.id))!;
