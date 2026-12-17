@@ -7,6 +7,7 @@ import { useElementSize } from "@vueuse/core";
 import ConversationView from "./conversation/ConversationView.vue";
 import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
+import TempChatKeyMarker from "./conversation/TempChatKeyMarker.vue";
 import TempChatBand from "./conversation/TempChatBand.vue";
 import TempChatClosed from "./conversation/TempChatClosed.vue";
 import TempChatOpening from "./conversation/TempChatOpening.vue";
@@ -347,11 +348,12 @@ defineExpose({ openCenter, openCenterUpdate });
               @drop="conversationDrop.onDrop"
             >
 <template v-if="tempChat.isTemp.value">
-                <TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" />
+                <KeyboardCollapse><TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" /></KeyboardCollapse>
                 <KeyboardCollapse><StatusBar :session="tempChat.key.value" :info="tempInfo" :auth="selectedGroup.auth" /></KeyboardCollapse>
                 <TempChatClosed v-if="tempChat.closed.value" @reopen="tempChat.reopen" />
                 <ConversationView v-else-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
                 <TempChatOpening v-else :failed="tempChat.phase.value === 'failed'" :seconds="tempChat.seconds.value" :reason="tempChat.failure.value?.reason" :retryable="tempChat.failure.value?.retryable" @reopen="tempChat.reopen" @back="tempChat.back" @cancel="tempChat.back" />
+                <TempChatKeyMarker />
                 <Composer :session="tempChat.key.value" :locked="selectedGroup.inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
               </template>
               <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">

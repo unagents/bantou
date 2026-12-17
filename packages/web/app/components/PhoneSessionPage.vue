@@ -11,6 +11,7 @@
 import ConversationView from "../../../ui/components/conversation/ConversationView.vue";
 import StatusBar from "../../../ui/components/conversation/StatusBar.vue";
 import Composer from "../../../ui/components/conversation/Composer.vue";
+import TempChatKeyMarker from "../../../ui/components/conversation/TempChatKeyMarker.vue";
 import TempChatBand from "../../../ui/components/conversation/TempChatBand.vue";
 import TempChatClosed from "../../../ui/components/conversation/TempChatClosed.vue";
 import TempChatOpening from "../../../ui/components/conversation/TempChatOpening.vue";
@@ -354,12 +355,13 @@ function renamed(from: string, to: string) {
         @drop="conversationDrop.onDrop"
       >
 <template v-if="tempChat.isTemp.value">
-          <TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" />
+          <KeyboardCollapse><TempChatBand :starting="tempChat.phase.value === 'starting'" @back="tempChat.back" /></KeyboardCollapse>
           <KeyboardCollapse><StatusBar :session="tempChat.key.value" :info="tempInfo" phone /></KeyboardCollapse>
           <TempChatClosed v-if="tempChat.closed.value" @reopen="tempChat.reopen" />
           <ConversationView v-else-if="tempChat.phase.value === 'active'" class="mb-2 min-h-0 flex-1 lg:mb-3" :session="tempChat.key.value" />
           <TempChatOpening v-else :failed="tempChat.phase.value === 'failed'" :seconds="tempChat.seconds.value" :reason="tempChat.failure.value?.reason" :retryable="tempChat.failure.value?.retryable" @reopen="tempChat.reopen" @back="tempChat.back" @cancel="tempChat.back" />
-          <Composer :session="tempChat.key.value" :locked="inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
+          <TempChatKeyMarker />
+                <Composer :session="tempChat.key.value" :locked="inputLocked" :temp-state="tempChat.closed.value ? 'closed' : tempChat.phase.value === 'starting' ? 'starting' : tempChat.phase.value === 'failed' ? 'failed' : null" :info="tempInfo" />
         </template>
         <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
           <KeyboardCollapse><StatusBar :session="name" :info="row ?? null" phone /></KeyboardCollapse>

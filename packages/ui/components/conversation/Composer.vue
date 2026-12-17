@@ -369,9 +369,16 @@ onBeforeUnmount(() => {
 const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
 /** 会話の枠そのものがとても低い（横置きの phone + keyboard など）時は、2 段にせず 1 段の形で、外の余白も詰める（釦を見える範囲に残す）。 */
 const tight = ref(false);
+/** 幅 360px 未満（320px で 4 つ並ぶと入力が約 88px になる）: 1 段の間は「一時チャットを開く」を隠す（2 段 = focus した時は出す）。 */
+const narrowQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 359.98px)") : null;
+const narrow = ref(!!narrowQuery?.matches);
+const onNarrow = () => (narrow.value = !!narrowQuery?.matches);
+narrowQuery?.addEventListener("change", onNarrow);
+onBeforeUnmount(() => narrowQuery?.removeEventListener("change", onNarrow));
+const showTemp = computed(() => !!props.canTemp && !(narrow.value && (!isWeb.value || !(expanded.value && !tight.value))));
 /** 左の釦の列（clip・temp・mode）と右の送信を、在るものだけ並べる。 */
 const fieldStyle = computed(() => {
-  const left = ["clip", ...(props.canTemp ? ["temp"] : []), ...(showMode.value ? ["mode"] : [])];
+  const left = ["clip", ...(showTemp.value ? ["temp"] : []), ...(showMode.value ? ["mode"] : [])];
   const cols: string[] = left.map((n) => (n === "mode" ? "auto" : "2.75rem"));
   const sendInRow = isWeb.value || showSend.value;
   const oneRow = !isWeb.value || !(expanded.value && !tight.value);
@@ -699,7 +706,7 @@ function onKeydown(e: KeyboardEvent) {
       </button>
       <ComposerEnterToggle v-if="showMode" :mode="enterMode" class="[grid-area:mode]" :class="btnSelf" @toggle="toggleEnter" />
       <button
-        v-if="canTemp"
+        v-if="showTemp"
         type="button"
         class="relative grid size-11 place-items-center rounded-full bg-slate-800 text-amber-300 shadow-md [grid-area:temp] hover:bg-slate-700"
         :class="btnSelf"
