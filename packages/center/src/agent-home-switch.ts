@@ -92,8 +92,12 @@ export function settingsHasToken(home: string): boolean {
   } catch { return false; }
 }
 
+const TOKEN_BACKUP = "settings.json.bantou-token-backup";
+
 /**
- * 置き場の settings.json から貼り付けの token の key だけを外して書く。外した時は元の内容（memory だけに持つ）を返す。
+ * 置き場の settings.json から貼り付けの token の key だけを外して書く。外した時は元の内容を返す。
+ * 外す前の内容は、同じ置き場の別の file（0600・一時 file → rename）に退避する。成功（discardTokenBackup）か書き戻し（restoreSettings）で消す。
+ * center が途中で落ちても、起動の時に recoverTokenBackup が token の key だけを戻す。
  * 無い・読めない・token が無い時は null。
  */
 export async function stripOauthToken(home: string): Promise<string | null> {
@@ -103,15 +107,53 @@ export async function stripOauthToken(home: string): Promise<string | null> {
   let j: { env?: Record<string, unknown> } | null;
   try { j = JSON.parse(original) as typeof j; } catch { return null; }
   if (!j || typeof j !== "object" || Array.isArray(j) || !j.env || typeof j.env !== "object" || !Object.prototype.hasOwnProperty.call(j.env, OAUTH_TOKEN_KEY)) return null;
+  await writeAtomic(join(home, TOKEN_BACKUP), original);
   const env = { ...j.env };
   delete env[OAUTH_TOKEN_KEY];
   await writeAtomic(f, JSON.stringify({ ...j, env }, null, 2) + "\n");
   return original;
 }
 
-/** 外した token を元の内容に書き戻す。 */
+/** 退避した内容の token の key だけを、今の settings.json に戻す（その後の変更は失わない）。戻したら退避を消す。 */
+async function putTokenBack(home: string, original: string): Promise<void> {
+  const f = join(home, "settings.json");
+  let orig = null as { env?: Record<string, unknown> } | null;
+  try { orig = JSON.parse(original) as typeof orig; } catch { orig = null; }
+  const token = orig?.env?.[OAUTH_TOKEN_KEY];
+  type Settings = { env?: Record<string, unknown> };
+  let cur = null as Settings | null;
+  try { cur = JSON.parse(await readFile(f, "utf8")) as Settings | null; } catch { cur = null; }
+  if (token === undefined) { await rm(join(home, TOKEN_BACKUP), { force: true }).catch(() => undefined); return; }
+  const strippedForm = orig && orig.env ? JSON.stringify({ ...orig, env: Object.fromEntries(Object.entries(orig.env).filter(([k]) => k !== OAUTH_TOKEN_KEY)) }) : null;
+  if (!cur || typeof cur !== "object" || Array.isArray(cur) || JSON.stringify(cur) === strippedForm) await writeAtomic(f, original); // 外した後に変わっていなければ元の内容のまま戻す
+  else if (!cur.env || typeof cur.env !== "object" || !Object.prototype.hasOwnProperty.call(cur.env, OAUTH_TOKEN_KEY)) {
+    await writeAtomic(f, JSON.stringify({ ...cur, env: { ...(cur.env && typeof cur.env === "object" ? cur.env : {}), [OAUTH_TOKEN_KEY]: token } }, null, 2) + "\n");
+  }
+  await rm(join(home, TOKEN_BACKUP), { force: true }).catch(() => undefined);
+}
+
+/** 外した token を戻す（その後の変更は失わない）。 */
 export async function restoreSettings(home: string, original: string): Promise<void> {
-  await writeAtomic(join(home, "settings.json"), original);
+  await putTokenBack(home, original);
+}
+
+/** 成功した時: 退避を消す。 */
+export async function discardTokenBackup(home: string): Promise<void> {
+  await rm(join(home, TOKEN_BACKUP), { force: true }).catch(() => undefined);
+}
+
+/** 起動の時: 試みの途中で落ちて退避が残っていれば、token の key を戻す。戻した home の数を返す。 */
+export async function recoverTokenBackups(agentHomesRoot: string): Promise<number> {
+  let n = 0;
+  let names: string[];
+  try { names = await readdir(agentHomesRoot); } catch { return 0; }
+  for (const name of names) {
+    const home = join(agentHomesRoot, name);
+    let original: string;
+    try { original = await readFile(join(home, TOKEN_BACKUP), "utf8"); } catch { continue; }
+    try { await putTokenBack(home, original); n++; } catch { /* 戻せない時は退避を残す */ }
+  }
+  return n;
 }
 
 const CODEX_ITEM_RE = /^(?:sessions|session_index\.jsonl|state_.*\.sqlite.*|thread_history_.*\.sqlite.*|config\.toml)$/;

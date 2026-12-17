@@ -329,3 +329,27 @@ test("外す時: terminal の行は logout も消去も流さない。own で to
   assert.ok(!existsSync(h3));
   assert.equal(await hashTree(e.termClaude), termBefore);
 });
+
+test("F1-0111 3: token を外す前の settings.json は退避され、落ちた後の起動で token の key だけが戻る（その後の変更は残る）。成功で退避は消える", async () => {
+  const { stripOauthToken, recoverTokenBackups, discardTokenBackup, OAUTH_TOKEN_KEY } = await import("../src/agent-home-switch.js");
+  const base = join(process.cwd(), ".test-tmp", `strip-${process.pid}-${Date.now()}`);
+  const home = join(base, "h1");
+  await mkdir(home, { recursive: true });
+  await writeFile(join(home, "settings.json"), JSON.stringify({ env: { [OAUTH_TOKEN_KEY]: "dummy-token", A: "1" }, theme: "x" }));
+  assert.ok(await stripOauthToken(home));
+  assert.ok(existsSync(join(home, "settings.json.bantou-token-backup")));
+  assert.equal((await stat(join(home, "settings.json.bantou-token-backup"))).mode & 0o777, 0o600);
+  // 落ちた後に利用者が設定を変えた
+  await writeFile(join(home, "settings.json"), JSON.stringify({ env: { A: "1" }, theme: "changed" }));
+  assert.equal(await recoverTokenBackups(base), 1);
+  const j = JSON.parse(await readFile(join(home, "settings.json"), "utf8"));
+  assert.equal(j.theme, "changed");
+  assert.equal(j.env[OAUTH_TOKEN_KEY], "dummy-token");
+  assert.ok(!existsSync(join(home, "settings.json.bantou-token-backup")));
+  // 成功: 退避が消える
+  await writeFile(join(home, "settings.json"), JSON.stringify({ env: { [OAUTH_TOKEN_KEY]: "t2" } }));
+  await stripOauthToken(home);
+  await discardTokenBackup(home);
+  assert.ok(!existsSync(join(home, "settings.json.bantou-token-backup")));
+  await rm(base, { recursive: true, force: true });
+});

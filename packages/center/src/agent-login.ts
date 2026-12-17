@@ -7,7 +7,8 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, lstatSync, unlinkSync, existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { copyClaudeSettings, copyCodexHome, finalizeOwn, hasSwitchingMark, markSwitching, restoreSettings, stripOauthToken, SwitchCopyError } from "./agent-home-switch.js";
+import { log as logMsg } from "./log.js";
+import { copyClaudeSettings, copyCodexHome, discardTokenBackup, recoverTokenBackups, finalizeOwn, hasSwitchingMark, markSwitching, restoreSettings, stripOauthToken, SwitchCopyError } from "./agent-home-switch.js";
 import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
 import { LOGIN_CODE } from "./agents/claude/login.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS } from "./agents/codex/mcp.js";
@@ -227,6 +228,8 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   const now = opts.now ?? Date.now;
   const baseEnv = opts.baseEnv ?? process.env;
   const defaultExe = opts.defaultExecutable ?? ((k: AgentKind) => k);
+  // 起動の時: 前の center が試みの途中で落ち、外した token の退避が残っていれば戻す
+  void recoverTokenBackups(join(opts.dir, "agent-homes")).then((n) => { if (n > 0) logMsg(`ブラウザのログインの途中で落ちた置き場 ${n} 件の token を戻した`); }).catch(() => undefined);
   const attempts = new Map<string, Attempt>();
   const byAgent = new Map<string, string>();
   const lastStart = new Map<string, number>();
@@ -469,6 +472,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       finish(a, "failed", e instanceof SwitchCopyError ? e.message : "ログインの置き場への切り替えに失敗した");
       return;
     }
+    if (cfg && stripped !== null) await discardTokenBackup(cfg);
     if (isFinal(a.state)) return;
     if (a.switching) { a.switching.switched = true; finalizeOwn(a.switching.home); }
     try { opts.onSwitched?.(a.agentId); } catch { /* 通知の失敗で試みを失敗にしない */ }
