@@ -8,7 +8,17 @@ import { loginFinished, loginStateText, pollInterval, remainingText, shouldPoll 
  * known, see `started`). `attemptId` takes over an attempt this panel's parent started before (the panel made again):
  * its state is read again, never a new start. With neither, nothing starts until 「やり直す」.
  */
-const props = withDefaults(defineProps<{ agentId: string; agentName: string; autoStart?: boolean; attemptId?: string | null }>(), { autoStart: false, attemptId: null });
+const props = withDefaults(
+  defineProps<{
+    agentId: string;
+    agentName: string;
+    autoStart?: boolean;
+    attemptId?: string | null;
+    /** Inside the login step (it has the frame and the title). */
+    embedded?: boolean;
+  }>(),
+  { autoStart: false, attemptId: null, embedded: false },
+);
 const emit = defineEmits<{ done: [ok: boolean]; close: []; started: [attemptId: string] }>();
 
 const attempt = ref<AgentLoginAttempt | null>(null);
@@ -117,10 +127,13 @@ async function cancel() {
 /**
  * W74 (M1): the user closed the login on purpose (the card's 「ログイン」 again, the dialog's ×・Esc・background).
  * An attempt still starting, or waiting for a claude code, is cancelled; codex's WAITING_DEVICE and VERIFYING are left to finish.
+ * `all`: codex's WAITING_DEVICE too (a credential is pasted instead).
  */
-function cancelPending() {
+async function cancelPending(all = false): Promise<void> {
   const a = attempt.value;
-  if (a && (a.state === "STARTING" || a.state === "WAITING_CODE")) void agentLoginCancel(a.attemptId).catch(() => null);
+  if (!a || !(a.state === "STARTING" || a.state === "WAITING_CODE" || (all && a.state === "WAITING_DEVICE"))) return;
+  const ended = await agentLoginCancel(a.attemptId).catch(() => null);
+  if (ended && open) set(ended);
 }
 /** W77 (L-b): the attempt still starting or waiting for a code (the settings dialog cancels it when closed after a tab switch). */
 function pendingId(): string | null {
@@ -193,9 +206,9 @@ const finished = computed(() => !!state.value && loginFinished(state.value));
 </script>
 
 <template>
-  <div class="border-cork-border flex w-full min-w-0 flex-col gap-2 rounded border p-2" data-testid="agent-login" :data-state="state ?? ''">
-    <div class="flex items-center gap-2">
-      <span class="min-w-0 truncate text-sm font-medium">「{{ agentName }}」のログイン</span>
+  <div class="flex w-full min-w-0 flex-col gap-2" :class="embedded ? '' : 'border-cork-border rounded border p-2'" data-testid="agent-login" :data-state="state ?? ''">
+    <div v-if="!embedded || (attempt && !finished)" class="flex items-center gap-2">
+      <span v-if="!embedded" class="min-w-0 truncate text-sm font-medium">「{{ agentName }}」のログイン</span>
       <span v-if="attempt && !finished" class="text-cork-muted ml-auto text-xs" data-testid="agent-login-remaining">残り {{ remainingText(attempt.expiresAt, now) }}</span>
     </div>
     <p v-if="!attempt && busy" class="text-cork-muted text-xs">ログインを始めている…</p>

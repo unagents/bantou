@@ -30,14 +30,13 @@ const agentItems = computed(() =>
 const list = ref<NamedAgent[] | null | "old" | "error">(null);
 const named = computed(() => (Array.isArray(list.value) ? list.value : null));
 const listProblem = computed(() => (list.value === "error" ? "エージェントの一覧を読めなかった" : null));
-const noAgents = computed(() => Array.isArray(list.value) && list.value.length === 0);
 /** Why create is off for the agent (null: fine). With 2 or more rows nothing is chosen until the user picks one. */
 const agentBlock = computed<string | null>(() => {
   if (list.value === "old") return null;
   if (list.value === null) return "エージェントを読み込み中";
   if (list.value === "error") return listProblem.value;
   if (list.value.length === 0) return "先にエージェントを追加する（設定 → エージェント）";
-  if (!namedPicked.value) return "エージェントを選ぶ";
+  if (!namedPicked.value) return "エージェントを選ぶと作成できる";
   return null;
 });
 const namedPick = ref("");
@@ -126,7 +125,7 @@ async function create() {
         >
           <PathField v-model="folder" :can-pick="canPick" :placeholder="folderPlaceholder" testid="add-folder" @enter="create" @error="actionError = $event" />
         </UFormField>
-        <UFormField v-if="named && named.length" label="エージェント" help="設定 → エージェント で足したものから選ぶ">
+        <UFormField v-if="named && named.length" label="エージェント" help="設定 →「エージェント」で追加したものから選ぶ">
           <URadioGroup v-model="namedPick" :items="namedItems" value-key="value" data-testid="add-named-agent" />
         </UFormField>
         <UFormField v-else-if="picker && list === 'old'" label="エージェント">
@@ -142,7 +141,7 @@ async function create() {
           data-testid="add-create"
           @click="create"
         />
-        <p v-if="agentBlock && (trimmed || noAgents || list === 'error')" class="text-cork-muted self-end text-xs" data-testid="add-agent-block">{{ agentBlock }}</p>
+        <p v-if="agentBlock" class="text-cork-muted self-end text-xs" data-testid="add-agent-block">{{ agentBlock }}</p>
         <p v-if="actionError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="add-action-error">
           {{ actionError }}
         </p>

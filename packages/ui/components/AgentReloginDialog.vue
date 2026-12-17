@@ -3,6 +3,7 @@
 // own home, AgentLoginPanel) and then restart its sessions that wait for a login; otherwise (an older center) the
 // session's re-login as before (LoginDialog: /login in the session's terminal).
 import { agentLoginAttemptGet, refreshSessions, sessionRestart } from "../api";
+import { namedAgentList, type NamedAgent } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { namedAgentOf } from "../composables/agentView";
 import type { CenterAuthState } from "../types";
@@ -24,15 +25,21 @@ watch(liveRow, (r) => {
   if (r) kept.value = r;
 });
 const row = computed(() => kept.value);
-const agentName = computed(() => namedAgentOf(row.value as never));
+/** The agent as the center lists it (null: not read). */
+const agentRow = ref<NamedAgent | null>(null);
+const agentName = computed(() => agentRow.value?.name ?? namedAgentOf(row.value as never));
 /** W77 (M-A): the dialog opened by the user starts one login; a panel made again only reads that attempt again. */
 const attemptId = ref<string | null>(null);
 /** The one automatic start of this opening is used once the panel is mounted (a failed start is not tried again by itself). */
 const autoUsed = ref(false);
-/** null: not known yet; true: the agent's login; false: the session's re-login (a default agent or an older center). */
+/** null: not known yet; true: the agent's login; false: the session's re-login (an agent on the terminal's login, or an older center). */
 const useAgent = ref<boolean | null>(null);
 onMounted(async () => {
-  if (!agentName.value || !row.value?.agentId) return (useAgent.value = false);
+  const id = row.value?.agentId;
+  if (!id) return (useAgent.value = false);
+  // The login is renewed where the session reads it: an agent that has its own login there, one on the terminal's login as before (0.1.111)
+  agentRow.value = (await namedAgentList().catch(() => [] as NamedAgent[])).find((a) => a.id === id) ?? null;
+  if (agentRow.value ? agentRow.value.loginHome === "TERMINAL" : id === (row.value?.agent ?? "claude")) return (useAgent.value = false);
   try {
     await agentLoginAttemptGet("probe");
     useAgent.value = true;

@@ -5,9 +5,10 @@ import { fetchAgents, type CenterAgent } from "../api";
 import { agentExecutableCheck, namedAgentCreate, type NamedAgent, type NamedAgentKind } from "../api/center";
 
 const open = defineModel<boolean>("open", { required: true });
-const props = defineProps<{ existing: string[] }>();
-/** `changed`: a row was made (the list reads again). `login`: the new row's login panel is wanted (the list opens it). */
-const emit = defineEmits<{ changed: [agent: NamedAgent]; closed: [] }>();
+/** `paste`: the center takes a pasted credential (false: an older one). `canLogin`: it can log an agent in at all (a still older one cannot: saved, and closed). */
+const props = withDefaults(defineProps<{ existing: string[]; paste?: boolean; canLogin?: boolean }>(), { paste: true, canLogin: true });
+/** `changed`: an agent was made, or logged in (the list reads again). */
+const emit = defineEmits<{ changed: [agent: NamedAgent] }>();
 
 type Step = "kind" | "name" | "login" | "done";
 const step = ref<Step>("kind");
@@ -20,7 +21,6 @@ const saving = ref(false);
 const error = ref<string | null>(null);
 const checkResult = ref<{ ok: boolean; text: string } | null>(null);
 const checking = ref(false);
-const loginOk = ref(false);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
 
 const KINDS: { value: NamedAgentKind; label: string; install: string }[] = [
@@ -32,7 +32,7 @@ const kindInfo = (k: string) => kinds.value.find((x) => x.id === k);
 const missing = (k: string) => kindInfo(k)?.available === false;
 const picked = computed(() => KINDS.find((k) => k.value === kind.value)!);
 const trimmed = computed(() => name.value.trim());
-const nameError = computed(() => (trimmed.value && props.existing.includes(trimmed.value) ? "既に使われている名前" : null));
+const nameError = computed(() => (trimmed.value && !created.value && props.existing.includes(trimmed.value) ? "既に使われている名前" : null));
 const canNext = computed(() => !missing(kind.value) || !!checkResult.value?.ok);
 
 onMounted(() => {
@@ -66,7 +66,8 @@ async function save() {
   try {
     created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null);
     emit("changed", created.value);
-    step.value = "login";
+    if (props.canLogin) step.value = "login";
+    else close();
   } catch (e) {
     error.value = messageOf(e);
   } finally {
@@ -76,22 +77,25 @@ async function save() {
 
 function onLoginDone(ok: boolean) {
   if (!ok) return;
-  loginOk.value = true;
   step.value = "done";
   if (created.value) emit("changed", created.value);
 }
-function close() {
-  open.value = false;
-  emit("closed");
+const login = ref<{ cancelPending: () => void } | null>(null);
+/** Closed on purpose: a browser login still waiting for a code is cancelled, so the list says 「ログインが必要」 and it can be begun again. */
+function cancelPending() {
+  login.value?.cancelPending();
 }
-watch(open, (v) => {
-  if (!v) emit("closed");
-});
+defineExpose({ cancelPending });
+function onOpen(v: boolean) {
+  if (!v) cancelPending();
+  open.value = v;
+}
+const close = () => onOpen(false);
 const title = computed(() => ({ kind: "エージェントを追加（1/3 種類）", name: "エージェントを追加（2/3 名前）", login: "エージェントを追加（3/3 ログイン）", done: "追加できた" })[step.value]);
 </script>
 
 <template>
-  <UModal v-model:open="open" :title="title" description="使うエージェントを選び、ログインまで済ませる" :ui="{ content: 'max-w-lg' }">
+  <UModal :open="open" :title="title" description="使うエージェントを選び、ログインまで済ませる" :ui="{ content: 'max-w-lg' }" @update:open="onOpen">
     <template #body>
       <div class="flex flex-col gap-3" data-testid="add-agent-wizard" :data-step="step">
         <template v-if="step === 'kind'">
@@ -135,10 +139,8 @@ const title = computed(() => ({ kind: "エージェントを追加（1/3 種類�
         </template>
 
         <template v-else-if="step === 'login' && created">
-          <AgentLoginPanel :agent-id="created.id" :agent-name="created.name" :auto-start="true" @done="onLoginDone" @close="close" />
-          <!-- U2: the credential paste goes here (next to the browser login) -->
-          <div data-testid="wizard-credential-slot" />
-          <p class="text-cork-muted text-xs">今は閉じても、行は残る。ログインは一覧からいつでも出来る</p>
+          <AgentLoginStep ref="login" :agent="created" :paste="paste" @done="onLoginDone" @close="close" />
+          <p class="text-cork-muted text-xs">ここで閉じても「{{ created.name }}」は残る。ログインは設定の「エージェント」からいつでも出来る</p>
           <div class="flex justify-end">
             <UButton variant="ghost" color="neutral" label="閉じる" data-testid="wizard-close-login" @click="close" />
           </div>

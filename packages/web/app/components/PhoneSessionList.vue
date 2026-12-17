@@ -98,7 +98,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
       <ServerCapCards />
     </main>
     <main v-else class="min-h-0 flex-1 overflow-y-auto" data-testid="session-list-page">
-      <AgentsFirstRun v-if="!centerOld && loaded && !denied && !noTarget" />
+      <AgentsFirstRun v-if="!centerOld && loaded && !denied && !noTarget" :active="!centerOpen" />
       <div v-if="denied" class="p-4 text-sm" role="alert" data-testid="access-denied">
         <p class="font-semibold">許可されていません</p>
         <p class="text-cork-muted mt-1">このアカウントではこの web を使えない。管理者に確認してほしい。</p>

@@ -49,6 +49,24 @@ export function loginView(a: Pick<NamedAgent, "loginStatus" | "loginReason" | "l
 export type AgentsLoad = { kind: "loading" } | { kind: "old" } | { kind: "error"; message: string } | { kind: "empty" } | { kind: "ready"; rows: NamedAgent[] };
 export const agentsLoadOf = (rows: NamedAgent[]): AgentsLoad => (rows.length ? { kind: "ready", rows } : { kind: "empty" });
 
+/**
+ * How long until the list is read again without the stream (null: not read). While a login is being checked or is going on: 3 s (A.5).
+ * Otherwise an older center (`rejected`) is not asked again; a newer one that this browser cannot stream is asked every 15 s.
+ */
+export function agentPollMs(rows: Pick<NamedAgent, "loginStatus">[], s: { streaming: boolean; rejected: boolean }): number | null {
+  if (s.streaming) return null;
+  if (rows.some((r) => r.loginStatus === "CHECKING" || r.loginStatus === "IN_PROGRESS")) return 3_000;
+  return s.rejected ? null : 15_000;
+}
+
+/** The list with the changes put in by id (null: the agent is gone; one not in the list goes to its end). */
+export function mergeAgentList(list: NamedAgent[], changes: Map<string, NamedAgent | null>): NamedAgent[] {
+  if (!changes.size) return list;
+  const kept = list.filter((a) => changes.get(a.id) !== null).map((a) => changes.get(a.id) ?? a);
+  const added = [...changes.values()].filter((a): a is NamedAgent => !!a && !list.some((x) => x.id === a.id));
+  return [...kept, ...added];
+}
+
 /** The add dialog's choices: the named agents as the center lists them (all alike). `available` is the kind's availability from `agents`. */
 export const namedAgentChoices = (list: NamedAgent[], available: (kind: string) => { ok: boolean; reason?: string | null }) =>
   list.map((a) => {
@@ -58,7 +76,8 @@ export const namedAgentChoices = (list: NamedAgent[], available: (kind: string) 
       value: a.id,
       kind: a.kind,
       disabled: !av.ok,
-      description: av.ok ? undefined : (av.reason ?? "この center では使えません"),
+      // one that needs a login can be chosen (its session asks for it); the login itself is in the settings
+      description: !av.ok ? (av.reason ?? "この center では使えません") : a.loginStatus === "NEEDS_LOGIN" ? "ログインが必要（設定 → エージェント）" : undefined,
     };
   });
 

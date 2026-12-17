@@ -2,9 +2,9 @@
 import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { useAgentList } from "../composables/agentList";
-import { agentKindLabel, agentPathLabel, loginLabel, loginView } from "../composables/namedAgents";
+import { agentKindLabel, agentPathLabel, loginView } from "../composables/namedAgents";
 
-/** Named agents (the center's `namedAgents`): list, add, change and remove. Read again after every operation (no subscription). */
+/** The agents (the center's `namedAgents`): list, add, log in, change and remove. All are alike (named-agents.md A.6). */
 const props = defineProps<{ active: boolean }>();
 /**
  * W77 (L-b): `left`: the section goes away (a tab switch) with these attempts still starting or waiting for a code; the
@@ -19,74 +19,87 @@ const unsupported = computed(() => list.state.value.kind === "old");
 const loadError = computed(() => (list.state.value.kind === "error" ? list.state.value.message : null));
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
 
-/** `quiet`: read again without hiding the list (an open login panel under a card stays). A change also arrives by `namedAgentChanged`. */
+/** `quiet`: read again without hiding the list (an open login step under a card stays). A change also arrives by `namedAgentChanged`. */
 async function load(quiet = false) {
   await list.reload(quiet);
-  if (loginSupported.value === null && list.state.value.kind !== "old") void probeLogin();
 }
 // --- login (L4) ---
 /** null: not known yet; false: an old center without the agentLogin API (no login buttons). */
 const loginSupported = ref<boolean | null>(null);
-async function probeLogin() {
-  try {
-    await agentLoginAttemptGet("probe");
-    loginSupported.value = true;
-  } catch (e) {
-    loginSupported.value = !isSchemaRejection(e);
-  }
-}
-/** The agent whose login panel is open (under its card, or in place of the add form). */
+// a center with the new fields has it; an older one is asked once
+watch(
+  () => list.state.value.kind === "ready" && list.legacy.value,
+  async (old) => {
+    if (!old) return void (loginSupported.value = list.state.value.kind === "ready" ? true : loginSupported.value);
+    try {
+      await agentLoginAttemptGet("probe");
+      loginSupported.value = true;
+    } catch (e) {
+      loginSupported.value = !isSchemaRejection(e);
+    }
+  },
+);
+/** The agent whose login step is open (under its card). */
 const loginId = ref<string | null>(null);
 const loginNote = ref<{ id: string; text: string; error: boolean } | null>(null);
-/** The open row panel (W74 M1): closing it on purpose cancels a login still waiting for a code. */
-type Panel = { cancelPending: () => void; pendingId: () => string | null };
-const rowPanel = ref<Panel | null>(null);
-function setRowPanel(el: unknown) {
-  rowPanel.value = (el as Panel | null) ?? null;
-}
-/** The panel under the add form (after 保存してログイン). */
-const addedPanel = ref<Panel | null>(null);
-function setAddedPanel(el: unknown) {
-  addedPanel.value = (el as Panel | null) ?? null;
+/** The open row's step (W74 M1): closing it on purpose cancels a login still waiting for a code. */
+type Step = { cancelPending: () => void; pendingId: () => string | null };
+const rowStep = ref<Step | null>(null);
+function setRowStep(el: unknown) {
+  rowStep.value = (el as Step | null) ?? null;
 }
 /**
- * W77 (M-A): a panel starts a login by itself only right after the user's action (「ログイン」「ログインし直す」「続きを開く」
- * 「保存してログイン」); used once when the panel mounts. A panel made again (the list read again) only reads the attempt
- * this section started for that agent.
+ * W77 (M-A): a step starts a login by itself only right after 「続きを開く」 (or 「ログイン」 on an older center, where there is nothing
+ * to choose); used once when the step mounts. A step made again (the list read again) only reads the attempt this section
+ * started for that agent.
  */
-const loginAuto = ref(false);
+const loginDirect = ref(false);
 const attempts = reactive<Record<string, string>>({});
 function onStarted(id: string, attemptId: string) {
   attempts[id] = attemptId;
   emit("resumed", attemptId);
 }
 onBeforeUnmount(() => {
-  const ids = [rowPanel.value?.pendingId(), addedPanel.value?.pendingId()].filter((x): x is string => !!x);
-  if (ids.length) emit("left", ids);
+  const id = rowStep.value?.pendingId();
+  if (id) emit("left", [id]);
 });
+const wizard = ref<{ cancelPending: () => void } | null>(null);
 /** W75: the settings dialog was closed on purpose (× / Esc): cancel a login still starting or waiting for a code. */
 function cancelPending() {
-  rowPanel.value?.cancelPending();
-  addedPanel.value?.cancelPending();
+  rowStep.value?.cancelPending();
+  wizard.value?.cancelPending();
 }
 defineExpose({ cancelPending });
-function openLogin(a: { id: string }) {
+function closeLogin() {
+  rowStep.value?.cancelPending();
+  loginId.value = null;
+}
+function openLogin(a: { id: string }, direct = false) {
+  if (loginId.value === a.id) return;
+  closeLogin();
   loginNote.value = null;
-  if (loginId.value === a.id) rowPanel.value?.cancelPending();
-  else {
-    delete attempts[a.id];
-    loginAuto.value = true;
-  }
-  loginId.value = loginId.value === a.id ? null : a.id;
+  delete attempts[a.id];
+  loginDirect.value = direct || list.legacy.value;
+  loginId.value = a.id;
 }
 /**
- * W77 (L-a): 「ログイン中（続きを開く）」 reads the list again first. Still IN_PROGRESS: open it (start hands back the
- * running attempt). Not any more (the list was old): only the list shows the new state; no new login starts.
+ * W77 (L-a): 「続きを開く」 reads the list again first. Still IN_PROGRESS: open it (start hands back the running attempt).
+ * Not any more (the list was old): only the list shows the new state; no new login starts.
  */
 async function resumeLogin(a: { id: string }) {
   await load(true);
-  if (rows.value.find((r) => r.id === a.id)?.loginStatus === "IN_PROGRESS" && loginId.value !== a.id) openLogin(a);
+  if (rows.value.find((r) => r.id === a.id)?.loginStatus === "IN_PROGRESS") openLogin(a, true);
 }
+/** The card's button, the same in every state: it opens the step, and closes the open one. */
+function pressLogin(a: NamedAgent) {
+  if (loginId.value === a.id) closeLogin();
+  else if (a.loginStatus === "IN_PROGRESS") void resumeLogin(a);
+  else openLogin(a);
+}
+const buttonOf = (a: NamedAgent) => {
+  const v = loginView(a);
+  return loginId.value === a.id ? { label: "閉じる", icon: "i-lucide-x", primary: false } : { label: v.button, icon: "i-lucide-log-in", primary: v.primary };
+};
 function onLoginDone(ok: boolean) {
   if (ok) void load(true);
 }
@@ -94,15 +107,13 @@ async function checkLogin(a: NamedAgent) {
   loginNote.value = null;
   try {
     const r = await agentLoginCheck(a.id);
-    loginNote.value = { id: a.id, text: `ログイン: ${loginView(r).text}`, error: false };
+    const v = loginView(r);
+    loginNote.value = { id: a.id, text: `確かめた: ${v.text}${v.reason ? `（${v.reason}）` : ""}`, error: false };
     await load(true);
   } catch (e) {
     loginNote.value = { id: a.id, text: messageOf(e), error: true };
   }
 }
-/** The add form turned into the login panel of the agent just saved. */
-const addedLogin = ref<NamedAgent | null>(null);
-
 let started = false;
 watch(
   () => props.active,
@@ -110,9 +121,7 @@ watch(
     if (!v) return;
     if (started) return void load(true);
     started = true;
-    void list.start().then(() => {
-      if (loginSupported.value === null && list.state.value.kind !== "old") void probeLogin();
-    });
+    void list.start();
   },
   { immediate: true },
 );
@@ -201,7 +210,7 @@ async function remove() {
 const menuOf = (a: NamedAgent) => [
   ...(loginSupported.value !== false
     ? [
-        { label: loginView(a).button, icon: "i-lucide-log-in", onSelect: () => (a.loginStatus === "IN_PROGRESS" ? void resumeLogin(a) : openLogin(a)) },
+        { label: loginId.value === a.id ? "ログインを閉じる" : loginView(a).button, icon: buttonOf(a).icon, onSelect: () => pressLogin(a) },
         { label: "確認し直す", icon: "i-lucide-shield-check", onSelect: () => void checkLogin(a) },
       ]
     : []),
@@ -236,9 +245,9 @@ const menuOf = (a: NamedAgent) => [
     <p v-if="loading" class="text-cork-muted text-xs" data-testid="named-agents-loading">読み込み中…</p>
     <p v-else-if="unsupported" class="text-cork-muted text-xs" data-testid="named-agents-unsupported">この版の center は名前つきのエージェントを扱えません（center の版が古い）</p>
     <p v-else-if="loadError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-error">{{ loadError }}</p>
-    <p v-if="!loading && !unsupported" class="text-cork-muted text-xs" data-testid="named-agents-note">ログインは agent ごと。どの agent も同じに使える。skill・command・過去の会話は共通</p>
+    <p v-if="!loading && !unsupported" class="text-cork-muted text-xs" data-testid="named-agents-note">ログインはエージェントごと。skill・command・過去の会話は共通</p>
 
-    <AddAgentWizard v-if="wizardOpen" v-model:open="wizardOpen" :existing="rows.map((r) => r.name)" @changed="onWizardChanged" />
+    <AddAgentWizard v-if="wizardOpen" ref="wizard" v-model:open="wizardOpen" :existing="rows.map((r) => r.name)" :paste="!list.legacy.value" :can-login="loginSupported !== false" @changed="onWizardChanged" />
 
     <ul v-if="!loading && !unsupported" class="flex flex-col gap-2" data-testid="named-agent-list">
       <li
@@ -295,30 +304,31 @@ const menuOf = (a: NamedAgent) => [
           </div>
           <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
             <UButton
-              v-if="loginSupported !== false && loginId !== a.id"
+              v-if="loginSupported !== false"
               size="xs"
-              :variant="loginView(a).primary ? 'solid' : 'ghost'"
-              :color="loginView(a).primary ? 'primary' : 'neutral'"
+              :variant="buttonOf(a).primary ? 'solid' : 'ghost'"
+              :color="buttonOf(a).primary ? 'primary' : 'neutral'"
               class="min-h-11 min-w-11"
-              icon="i-lucide-log-in"
-              :label="loginView(a).button"
+              :icon="buttonOf(a).icon"
+              :label="buttonOf(a).label"
+              :aria-expanded="loginId === a.id"
               data-testid="named-agent-row-login-button"
-              @click="a.loginStatus === 'IN_PROGRESS' ? resumeLogin(a) : openLogin(a)"
+              @click="pressLogin(a)"
             />
             <UDropdownMenu :items="menuOf(a)">
               <UButton size="xs" variant="ghost" color="neutral" class="min-h-11 min-w-11" icon="i-lucide-ellipsis" aria-label="操作" data-testid="named-agent-row-menu" />
             </UDropdownMenu>
           </div>
           <p v-if="loginNote?.id === a.id" class="w-full text-xs" :class="loginNote.error ? 'text-cork-danger-text' : 'text-cork-muted'" data-testid="named-agent-login-note">{{ loginNote.text }}</p>
-          <AgentLoginPanel
+          <AgentLoginStep
             v-if="loginId === a.id"
-            :ref="setRowPanel"
+            :ref="setRowStep"
             :key="`row-${a.id}`"
-            :agent-id="a.id"
-            :agent-name="a.name"
-            :auto-start="loginAuto"
+            :agent="a"
+            :paste="!list.legacy.value"
+            :direct="loginDirect"
             :attempt-id="attempts[a.id] ?? null"
-            @vue:mounted="loginAuto = false"
+            @vue:mounted="loginDirect = false"
             @started="(id: string) => onStarted(a.id, id)"
             @done="onLoginDone"
             @close="loginId = null"

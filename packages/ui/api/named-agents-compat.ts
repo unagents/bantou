@@ -41,8 +41,21 @@ export function withLoginFields<T extends { login: string; isDefault?: boolean; 
 }
 
 /**
+ * What was learned per center (`key` = the endpoint's URL): a change of the center in the settings asks the new one afresh.
+ * `resetNamedAgentCompat` forgets everything: the sessions' stream calls it at every (re)open, as the center at the same URL may
+ * have been replaced by another version (updated, or put back).
+ */
+const states = new Map<string, CompatState>();
+export function compatFor(key: string): CompatState {
+  let s = states.get(key);
+  if (!s) states.set(key, (s = { legacy: false }));
+  return s;
+}
+export const resetNamedAgentCompat = (): void => states.clear();
+
+/**
  * Run `run(legacy)` with the full fields; when the center rejects the schema, remember it and run again with the old fields.
- * `state.legacy` is per connection (the caller makes a new state for a new connection).
+ * `state` is the center's (`compatFor`).
  */
 export interface CompatState { legacy: boolean }
 export async function withCompat<T>(state: CompatState, run: (legacy: boolean) => Promise<T>): Promise<T> {
