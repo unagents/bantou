@@ -137,3 +137,44 @@ test("(e) codex の session の記録（agent: codex・agentId 無し）→ code
     healthy(c, "(e)");
   } finally { await stop(c); }
 }));
+
+const OPEN = "mutation($s:String!){openTempChat(session:$s){key}}";
+const openTemp = async (c: Awaited<ReturnType<typeof start>>, name: string): Promise<{ ok: true } | { ok: false; error: string }> => {
+  try { await gql(c, OPEN, { s: name }); return { ok: true }; } catch (e) { return { ok: false, error: String((e as Error).message) }; }
+};
+
+test("(3) 一時チャットの経路（temp の daemon の側）: 0 件・決まらない時は理由つきで断り、own の行の session の一時チャットはその行の置き場を使う", { timeout: 120_000 }, (): Promise<void> => guard(async () => {
+  reset();
+  put("agents.json", { version: 1, agents: [ownRow] });
+  put("sessions.json", [rec("t-own", { agentId: OWN }), rec("t-old")]);
+  const c = await start(await freePort());
+  try {
+    await connected(c, "t-own");
+    await connected(c, "t-old");
+    // own の行の session: 一時チャットが own の置き場で起きる（端末の置き場ではない）
+    const before = launchOf("t-own").length;
+    const o = await openTemp(c, "t-own");
+    assert.ok(o.ok, o.ok ? "" : o.error);
+    await until("一時チャットの claude が起きる", 30_000, () => launchOf("t-own").length > before);
+    const temp = launchOf("t-own").at(-1)!;
+    assert.ok(temp.configDir?.endsWith(`/agent-homes/${OWN}`), `一時チャットは own の置き場: ${temp.configDir}`);
+    // 引き継いだ claude の行の session: 置き場を渡さない
+    const b2 = launchOf("t-old").length;
+    assert.ok((await openTemp(c, "t-old")).ok);
+    await until("t-old の一時チャットが起きる", 30_000, () => launchOf("t-old").length > b2);
+    assert.equal(launchOf("t-old").at(-1)!.configDir ?? null, null);
+    for (const n of ["t-own", "t-old"]) await gql(c, "mutation($s:String!){closeTempChat(session:$s)}", { s: n }).catch(() => undefined);
+    // 0 件（行を全部外した）: 理由つきで断り、起こさない
+    put("agents.json", { version: 2, agents: [] });
+    const n0 = claudeLaunches().length;
+    const none = await openTemp(c, "t-old");
+    assert.ok(!none.ok && /エージェントが無い/.test(none.error), JSON.stringify(none));
+    // 決まらない（claude の行が 2 つ、id claude の行が無い）: 理由つきで断る
+    const r = (id: string) => ({ id, name: id, kind: "claude", createdAt: "2026-01-01T00:00:00.000Z", home: "terminal" });
+    put("agents.json", { version: 2, agents: [r("a-111111"), r("a-222222")] });
+    const und = await openTemp(c, "t-old");
+    assert.ok(!und.ok && /エージェントが無い|選び直す/.test(und.error), JSON.stringify(und));
+    assert.equal(claudeLaunches().length, n0, "断った時は起こさない");
+    healthy(c, "(3)");
+  } finally { await stop(c); }
+}));
