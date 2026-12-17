@@ -74,12 +74,13 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
       conv(stack, { row: { contextUsage: usage(100) }, busy: true });
       await page.goto(`/s/${CONV}`);
       const sb = page.getByTestId("status-bar");
-      await expect(sb.getByTestId("status-interrupt")).toBeVisible();
+      await expect(sb.getByTestId("status-interrupt")).toHaveCount(0);
+      await expect(page.getByTestId("composer-interrupt")).toBeEnabled();
       await expect(sb.getByTestId("status-permission-checking")).toBeVisible();
       const ctx = sb.getByTestId("context-usage");
       await expect(ctx).toHaveText("100%");
       const sbBox = (await sb.boundingBox())!;
-      for (const id of ["status-work", "context-usage", "status-interrupt", "status-model"]) {
+      for (const id of ["status-work", "context-usage", "status-model"]) {
         const b = (await sb.getByTestId(id).boundingBox())!;
         expect(b.x).toBeGreaterThanOrEqual(0);
         expect(b.x + b.width).toBeLessThanOrEqual(w + 0.5);
@@ -98,8 +99,9 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
       stack.conversations[CONV]!.push({ kind: "status", seq: 10, at, data: { state: "running", model: "m1", permissionMode: "default" } });
       stack.center.tools.set("session_list", [{ name: CONV, state: "connected", view: "conversation" }, { name: "alpha", state: "connected" }]);
       await page.goto(`/s/${CONV}`);
-      const btn = page.getByTestId("status-bar").getByTestId("status-interrupt");
-      await expect(btn).toContainText("割り込み");
+      await expect(page.getByTestId("status-bar").getByTestId("status-interrupt")).toHaveCount(0);
+      const btn = page.getByTestId("composer-interrupt");
+      await expect(btn).toBeEnabled();
       const b = (await btn.boundingBox())!;
       expect(b.x + b.width).toBeLessThanOrEqual(w + 0.5);
       console.log(`RECTS normal ${w}`, JSON.stringify(await page.getByTestId("status-bar").locator("> *").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [e.getAttribute("data-testid"), Math.round(r.x), Math.round(r.width)]; }))));
@@ -108,10 +110,10 @@ for (const [w, h] of [[390, 844], [360, 740], [320, 640]] as const) {
     test("interrupt is icon only when crowded (long model + permission check)", async ({ page, stack }) => {
       conv(stack, { row: { contextUsage: usage(100) }, busy: true });
       await page.goto(`/s/${CONV}`);
-      const btn = page.getByTestId("status-bar").getByTestId("status-interrupt");
-      await expect(btn).toBeVisible();
+      const btn = page.getByTestId("composer-interrupt");
+      await expect(btn).toBeEnabled();
       await expect(btn).toHaveAttribute("aria-label", "割り込み");
-      await expect(btn).not.toContainText("割り込み");
+      await expect(page.getByTestId("status-bar").getByTestId("status-interrupt")).toHaveCount(0);
       expect((await page.getByTestId("status-bar").getByTestId("status-model").boundingBox())!.width).toBeGreaterThanOrEqual(47.5);
       expect(await noX(page)).toBeLessThanOrEqual(0);
     });
@@ -200,8 +202,9 @@ for (const w of [320, 360, 375, 390, 402, 430]) {
         });
         for (let i = 1; i < top.length; i++) expect(top[i]!.x, `${top[i - 1]!.id} / ${top[i]!.id} overlap`).toBeGreaterThanOrEqual(top[i - 1]!.r - 0.5);
         if (st.work) {
-          const btn = sb.getByTestId("status-interrupt");
-          await expect(btn).toBeVisible();
+          await expect(sb.getByTestId("status-interrupt")).toHaveCount(0);
+          const btn = page.getByTestId("composer-interrupt");
+          await expect(btn).toBeEnabled();
           const b = (await btn.boundingBox())!;
           expect(b.width).toBeGreaterThanOrEqual(43.5);
           expect(b.height).toBeGreaterThanOrEqual(43.5);

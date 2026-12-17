@@ -12,7 +12,7 @@ const IDS = [
   "status-interrupt", "ask-allow", "ask-deny", "ask-always", "ask-deny-send", "ask-option", "ask-answer", "ask-plan-approve", "ask-plan-reject",
   "temp-back", "temp-reopen", "conversation-unseen", "composer-attachment-remove", "open-add-session", "open-center-update", "open-approvals",
   "open-settings", "open-center", "session-remote-open", "tab-server", "session-settings-open", "session-sleep", "side-row", "session-activity-summary-working",
-  "session-activity-summary-needs-input", "session-activity-summary-idle", "composer-attach", "composer-temp", "composer-send",
+  "session-activity-summary-needs-input", "session-activity-summary-idle", "composer-attach", "composer-temp", "composer-send", "composer-interrupt",
 ];
 const ROWS = new Set(["side-row", "session-settings-open", "session-sleep"]);
 
@@ -80,7 +80,7 @@ function scenarios(touch: boolean) {
     putConversationSession(stack);
     working(stack);
     await page.goto(`/s/${CONV}`);
-    await expect(page.getByTestId("status-interrupt").filter({ visible: true })).toBeVisible();
+    await expect(page.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true })).toBeVisible();
     await check(page, "main-working", touch);
   });
   test("main: question + plan", async ({ page, stack }) => {

@@ -128,8 +128,8 @@ for (const vp of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
     test("the interrupt button stays while working and is not the send button", async ({ page, stack }) => {
       const { conv, send } = await open(page, stack);
       stack.conversationPush(CONV, { kind: "status", state: "running" });
-      const stop = conv.getByTestId("status-interrupt");
-      await expect(stop).toBeVisible();
+      const stop = conv.getByTestId("composer-interrupt");
+      await expect(stop).toBeEnabled();
       expect(overlap(await box(stop), await box(send))).toBe(false);
     });
 

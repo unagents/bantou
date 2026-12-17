@@ -16,9 +16,9 @@ import { addAttached, sendWithAttachments } from "../../composables/conversation
 import { sessionEventsOf } from "../../composables/conversationEvents";
 import { composerAfterSent, composerDraftOf, peekComposerDraft } from "../../composables/composerDrafts";
 import { addLocalFiles, isFailed, isUploading, removeLocal, retryUpload, settleUploads, type UploadOne } from "../../composables/composerUploads";
-import { composerOverrideOf, composerVariantOf, PC_BROWSER_QUERY, type ComposerVariant } from "../../composables/composerVariant";
+import { useComposerVariant } from "../../composables/useComposerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, canInterrupt, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -98,11 +98,17 @@ function onPaste(e: ClipboardEvent) {
   e.preventDefault();
   addFiles(files);
 }
+const interrupting = ref(false);
+const interruptible = computed(() => canInterrupt(work.value, props.info?.background?.subagents ?? 0));
 async function interruptNow() {
+  if (interrupting.value) return;
+  interrupting.value = true;
   try {
     await store.interrupt(props.session);
   } catch (e) {
     composerDraftOf(props.session).notice = e instanceof Error ? e.message : String(e);
+  } finally {
+    interrupting.value = false;
   }
 }
 function detach(id: string) {
@@ -204,20 +210,8 @@ async function send() {
 
 const root = ref<HTMLElement | null>(null);
 const top = ref<HTMLElement | null>(null);
-/** 版（1 か所の判定 composerVariantOf）。環境（窓の幅・回転・pointer の種類）に追従する。textarea は作り直さない。
- *  ?composer= の上書きは、開発と e2e 用の build（VITE_BANTOU_E2E=1）でだけ効く。 */
-const overrideAllowed = import.meta.env.DEV || import.meta.env.VITE_BANTOU_E2E === "1";
-const override = overrideAllowed && typeof location !== "undefined" ? composerOverrideOf(location.search) : null;
-const pcBrowser = ref(typeof matchMedia === "function" && matchMedia(PC_BROWSER_QUERY).matches);
-let mql: MediaQueryList | null = null;
-const onMedia = () => (pcBrowser.value = !!mql?.matches);
-if (typeof matchMedia === "function") {
-  mql = matchMedia(PC_BROWSER_QUERY);
-  mql.addEventListener("change", onMedia);
-}
-onBeforeUnmount(() => mql?.removeEventListener("change", onMedia));
-const variant = computed<ComposerVariant>(() => composerVariantOf({ desktopApp: !attachesFileObjects(), pcBrowser: pcBrowser.value, override }));
-const isWeb = computed(() => variant.value === "web");
+/** 版（1 か所の判定 composerVariantOf。StatusBar と共有）。環境に追従する。textarea は作り直さない。 */
+const { variant, isWeb } = useComposerVariant();
 /** Enter の動きの切り替え: 横長の browser だけ（desktop の app・縦長には出さず、動きも今のまま）。 */
 const { mode: enterMode, toggle: toggleEnter } = useEnterMode(() => isWeb.value);
 const { landscape, onResize: onLandscapeResize } = useLandscape();
@@ -381,16 +375,20 @@ const fieldStyle = computed(() => {
   const cols: string[] = left.map((n) => (n === "mode" ? "auto" : "2.75rem"));
   const sendInRow = isWeb.value || showSend.value;
   const oneRow = !isWeb.value || !(expanded.value && !tight.value);
-  const n = left.length + 1 + (sendInRow ? 1 : 0);
+  const intr = isWeb.value ? ["intr"] : [];
+  const n = left.length + 1 + intr.length + (sendInRow ? 1 : 0);
   const top = Array(n).fill("top").join(" ");
   let rows: string[];
   if (oneRow) {
-    rows = [top, [...left, "input", ...(sendInRow ? ["send"] : [])].join(" ")];
+    rows = [top, [...left, "input", ...intr, ...(sendInRow ? ["send"] : [])].join(" ")];
     cols.push("minmax(0,1fr)");
+    if (intr.length) cols.push("2.75rem");
     if (sendInRow) cols.push("2.75rem");
   } else {
-    rows = [top, Array(n).fill("input").join(" "), [...left, ".", "send"].join(" ")];
-    cols.push("minmax(0,1fr)", "2.75rem");
+    rows = [top, Array(n).fill("input").join(" "), [...left, ".", ...intr, "send"].join(" ")];
+    cols.push("minmax(0,1fr)");
+    if (intr.length) cols.push("2.75rem");
+    cols.push("2.75rem");
   }
   return { gridTemplateColumns: cols.join(" "), gridTemplateAreas: rows.map((r) => `"${r}"`).join(" ") };
 });
@@ -711,6 +709,21 @@ function onKeydown(e: KeyboardEvent) {
         @click="emit('openTemp')"
       >
         <UIcon name="i-lucide-message-circle" class="size-5" />
+      </button>
+      <button
+        v-if="isWeb"
+        type="button"
+        class="grid size-11 place-items-center rounded-full shadow-md [grid-area:intr]"
+        :class="[btnSelf, interruptible ? 'bg-rose-950 text-rose-300 hover:bg-rose-900' : 'bg-slate-800 text-slate-600']"
+        :disabled="!interruptible"
+        :aria-disabled="interruptible ? undefined : 'true'"
+        :aria-busy="interrupting ? 'true' : undefined"
+        aria-label="割り込み"
+        data-testid="composer-interrupt"
+        @mousedown.prevent
+        @click="interruptible && interruptNow()"
+      >
+        <UIcon :name="interrupting ? 'i-lucide-loader-circle' : 'i-lucide-square'" class="size-5" :class="interrupting ? 'animate-spin' : ''" />
       </button>
       <button
         v-if="isWeb || showSend"

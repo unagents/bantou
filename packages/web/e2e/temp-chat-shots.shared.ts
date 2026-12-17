@@ -70,13 +70,13 @@ export function tempShotsTests(test: typeof import("./fixtures").test, tag: stri
     stack.center.tools.set("session_list", [{ name: CONV, state: "connected", view: "conversation", activity: "working" }, { name: "alpha", state: "connected" }]);
     await go(page, CONV);
     const conv = page.getByTestId("conversation-session");
-    const mainStop = conv.getByTestId("status-interrupt").filter({ visible: true });
+    const mainStop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true });
     await expect(mainStop).toBeVisible();
     const m = (await mainStop.boundingBox())!;
     await conv.getByTestId("composer-temp").click();
     await expect(page.getByTestId("temp-band")).toBeVisible();
     stack.conversationPush(TEMP, { kind: "status", state: "running" });
-    const stop = conv.getByTestId("status-interrupt").filter({ visible: true });
+    const stop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true });
     await expect(stop).toBeVisible();
     const t = (await stop.boundingBox())!;
     console.log(`E2E_NUMS ${tag} interrupt main=${Math.round(m.width)}x${Math.round(m.height)} temp=${Math.round(t.width)}x${Math.round(t.height)}`);

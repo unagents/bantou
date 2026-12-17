@@ -191,14 +191,14 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await conv.getByTestId("composer-temp").click();
     await expect(page.getByTestId("temp-band")).toBeVisible();
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
-    const vis = (id: string) => conv.getByTestId(id).filter({ visible: true });
+    const vis = (id: string) => (id === "interrupt-available" ? conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`) : conv.getByTestId(id)).filter({ visible: true });
     await expect(vis("status-work")).toHaveText("待機");
     await expect(vis("status-work")).not.toContainText("作業中");
-    await expect(vis("status-interrupt")).toHaveCount(0);
+    await expect(vis("interrupt-available")).toHaveCount(0);
     await expect(vis("status-background")).toHaveCount(0);
     stack.conversationPush(TEMP, { kind: "status", state: "running" });
     await expect(vis("status-work")).toHaveText("作業中");
-    await expect(vis("status-interrupt")).toBeVisible();
+    await expect(vis("interrupt-available")).toBeVisible();
     await expect(vis("status-background")).toHaveCount(0);
   });
 
@@ -213,7 +213,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await conv.getByTestId("composer-temp").click();
     await expect(page.getByTestId("temp-band")).toBeVisible();
     stack.conversationPush(TEMP, { kind: "status", state: "running" });
-    const stop = conv.getByTestId("status-interrupt").filter({ visible: true });
+    const stop = conv.locator(`[data-testid="status-interrupt"], [data-testid="composer-interrupt"]:not([disabled])`).filter({ visible: true });
     await expect(stop).toBeVisible();
     await stop.click();
     await expect.poll(() => stack.interruptRequests).toEqual([TEMP]);
