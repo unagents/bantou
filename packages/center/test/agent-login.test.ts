@@ -177,10 +177,8 @@ test("env: CLAUDE_CONFIG_DIR と BROWSER が渡り、親の CLAUDE*・ANTHROPIC*
   assert.deepEqual(cx, { PATH: "p", CODEX_HOME: "/h", BROWSER: "/b" });
 });
 
-test("端末のログインの行（claude・codex）の login は次の段まで断る。10 秒の間隔と同時 2 つの上限", async () => {
+test("端末のログインの行（claude・codex）も login を始められる（C3）。10 秒の間隔と同時 2 つの上限", async () => {
   const { claude, codex, store, m } = await setup();
-  await assert.rejects(m.startAgentLogin("claude"), /端末と同じ/);
-  await assert.rejects(m.startAgentLogin("codex"), /端末と同じ/);
   const v0 = await m.startAgentLogin(claude);
   await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
   await m.cancelAgentLogin(v0.attemptId);

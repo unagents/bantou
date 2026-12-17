@@ -6,6 +6,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constan
 import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { copyClaudeSettings, copyClaudeSettingsSync, settingsHasToken } from "./agent-home-switch.js";
 import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/codex/path.js";
 
 export type AgentKind = "claude" | "codex";
@@ -353,6 +354,12 @@ export interface NamedAgentStore {
   remove(id: string): Promise<boolean>;
   /** agent ごとの置き場（既定の agent は null = 今の home のまま）。dir を 0700 で作る。 */
   ensureHome(id: string): Promise<string | null>;
+  /** terminal の行でも置き場の dir を 0700 で作る（引き継いだ行のログインの試み用。行は替えない）。created = この呼びで作った（前から無かった）。 */
+  prepareHome(id: string): Promise<{ dir: string; created: boolean }>;
+  /** 行の home・method を書く（ログインの成功の時。一時 file → rename）。 */
+  setLogin(id: string, patch: { home?: "terminal" | "own"; method?: "browser" | "token" | null }): Promise<NamedAgent>;
+  /** その種類の端末側の置き場（読むだけ）。 */
+  defaultHomeFor(kind: AgentKind): string;
   /**
    * 起動の差分（同期。session の起動の組み立てから呼ぶ）。既定の agent・無い id は null（= 今と同じ起動）。
    * 名前つきの agent は executable（path の指定が在る時だけ）と置き場の env（CLAUDE_CONFIG_DIR / CODEX_HOME）を返し、置き場の dir を 0700 で作る。
@@ -489,7 +496,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         if (!AGENT_ID_RE.test(id)) { log(`agent の id が不正（${id}）なので置き場の logout と削除をしない`); return true; }
         const home = join(opts.dir, "agent-homes", id);
         // 置き場の env で logout（L7。置き場が在る時だけ。失敗しても外す）
-        if (opts.beforeRemoveHome && existsSync(home)) await opts.beforeRemoveHome(rec, home).catch(() => undefined);
+        // method が token か、置き場の settings.json に貼り付けの token が在る時は logout を流さない（token が無効になり得る）
+        const pasted = rec.method === "token" || settingsHasToken(home);
+        if (opts.beforeRemoveHome && !pasted && existsSync(home)) await opts.beforeRemoveHome(rec, home).catch(() => undefined);
         // 置き場を消す（symlink は辿らない: rm は link 自体を消す）
         await rm(home, { recursive: true, force: true }).catch(() => undefined);
         return true;
@@ -503,10 +512,38 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const root = join(opts.dir, "agent-homes");
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
+      const fresh = !existsSync(d);
       await mkdir(d, { recursive: true, mode: 0o700 });
+      // 新しい claude の行の置き場は、端末の settings.json の写し（認証に関わる key を除く。在る物は上書きしない）で始める
+      if (fresh && cur?.kind === "claude") await copyClaudeSettings(homeFor("claude"), d);
       if (cur) linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
       return d;
     },
+    async prepareHome(id) {
+      if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
+      const cur = loadSync().agents.find((x) => x.id === id);
+      if (!cur) throw new NamedAgentError(`agent「${id}」が無い`);
+      const root = join(opts.dir, "agent-homes");
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      const d = join(root, id);
+      let created = false;
+      try { lstatSync(d); } catch { created = true; }
+      await mkdir(d, { recursive: true, mode: 0o700 });
+      linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
+      return { dir: d, created };
+    },
+    setLogin(id, patch) {
+      return serial(async () => {
+        const f = await load();
+        const i = f.agents.findIndex((a) => a.id === id);
+        if (i < 0) throw new NamedAgentError(`agent「${id}」が無い`);
+        const rec: NamedAgentRecord = { ...f.agents[i]!, ...(patch.home ? { home: patch.home } : {}), ...("method" in patch ? { method: patch.method ?? null } : {}) };
+        f.agents[i] = rec;
+        await save({ ...f, version: 2 });
+        return { ...rec, isDefault: false as const };
+      });
+    },
+    defaultHomeFor: (k) => homeFor(k),
     async versionOf(a, refresh) {
       if (!a.path) return { version: null, versionReason: "既定の探し方の実行 file（版はここでは取らない）" };
       // key は kind・入れた path・解いた先の path と mtime・大きさ（symlink の先が替わったら取り直す）
@@ -544,7 +581,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const root = join(opts.dir, "agent-homes");
       mkdirSync(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
+      const fresh = !existsSync(d);
       mkdirSync(d, { recursive: true, mode: 0o700 });
+      if (fresh && a.kind === "claude") copyClaudeSettingsSync(homeFor("claude"), d);
       linkSharedEntries(a.kind, d, homeFor(a.kind), log);
       return { kind: a.kind, ...(executable ? { executable } : {}), env: { [homeEnvName(a.kind)]: d } };
     },

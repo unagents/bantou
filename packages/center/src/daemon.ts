@@ -222,6 +222,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
+    runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
+    onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login"); agentAuth.notify(id); },
     defaultExecutable: (kind) => {
       if (kind === "claude") return claude.path;
       codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
