@@ -63,7 +63,7 @@ export interface AgentsFileV2 {
 /** agent-auth.json（0600）。reason は固定の語だけ（会話の本文・error の文を書かない）。 */
 export interface AgentAuthFile {
   version: 1;
-  failed: Record<string, { at: string; reason: "authentication_failed" }>;
+  failed: Record<string, { at: string; reason: "authentication_failed"; /** 印を付けた時の loginExpiresAt（端末でログインし直した証拠の比べ先）。無い = 貼り付け・codex */ exp?: number }>;
 }
 
 export interface AgentAuthDeps {
@@ -107,7 +107,7 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
     try {
       const j = JSON.parse(readFileSync(file, "utf8")) as Partial<AgentAuthFile>;
       if (j && typeof j.failed === "object" && j.failed) {
-        for (const [id, v] of Object.entries(j.failed)) if (v && typeof v.at === "string" && Number.isFinite(Date.parse(v.at))) failed[id] = { at: v.at, reason: "authentication_failed" };
+        for (const [id, v] of Object.entries(j.failed)) if (v && typeof v.at === "string" && Number.isFinite(Date.parse(v.at))) failed[id] = { at: v.at, reason: "authentication_failed", ...(typeof v.exp === "number" && Number.isFinite(v.exp) ? { exp: v.exp } : {}) };
       }
     } catch { /* 無い・壊れている = 印なし */ }
   }
@@ -149,6 +149,9 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
       try { r = probe ? await probe(id) : { state: "unavailable", reason: "確認できない" }; } catch { r = { state: "unavailable", reason: "確認できない" }; }
       results.set(id, { r, at: now() });
       forced.delete(id);
+      // 印を付けた時より後の loginExpiresAt = ログインし直した証拠。loggedIn が true なだけでは消さない（server で無効な token でも true を返す）
+      const f = failed[id];
+      if (f?.exp !== undefined && r.state === "in" && r.expiresAt !== null && r.expiresAt > f.exp) clear(id, now());
       emitIfChanged(id);
     })().finally(() => { inflight.delete(id); });
     inflight.set(id, p);
@@ -190,7 +193,9 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
     markAuthFailed(id, at) {
       const t = at ?? now();
       floor.set(id, Math.max(floor.get(id) ?? 0, t));
-      failed[id] = { at: new Date(t).toISOString(), reason: "authentication_failed" };
+      const known = results.get(id)?.r;
+      const exp = known && known.state === "in" && known.expiresAt !== null ? known.expiresAt : undefined;
+      failed[id] = { at: new Date(t).toISOString(), reason: "authentication_failed", ...(exp !== undefined ? { exp } : {}) };
       save();
       emitIfChanged(id);
     },

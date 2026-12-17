@@ -259,3 +259,19 @@ test("hub の observe: 入れた event が見られる。観測が投げても�
   assert.deepEqual(seen, ["s:notice"]);
   assert.deepEqual(got, ["notice"]);
 });
+
+test("F1-0111 4: 印を付けた時より後の loginExpiresAt に替われば印を消す。loggedIn が true なだけ・期限が同じでは消さない。期限が無い時は今のまま", async () => {
+  const results: Record<string, ProbeResult> = { a: { state: "in", expiresAt: 2_000_000 }, b: { state: "in", expiresAt: null } };
+  const m = make({ results });
+  await m.auth.check("a", true);
+  await m.auth.check("b", true);
+  m.auth.markAuthFailed("a");
+  m.auth.markAuthFailed("b");
+  await m.auth.check("a", false); // 同じ期限: 消さない
+  await m.auth.check("b", false); // 期限が無い: 消さない
+  assert.equal(m.auth.statusOf("a").status, "NEEDS_LOGIN");
+  assert.equal(m.auth.statusOf("b").status, "NEEDS_LOGIN");
+  results.a = { state: "in", expiresAt: 3_000_000 }; // 端末でログインし直した
+  await m.auth.check("a", false);
+  assert.equal(m.auth.statusOf("a").status, "SIGNED_IN");
+});
