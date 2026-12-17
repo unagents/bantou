@@ -1,5 +1,5 @@
 // 名前つきの agent（docs/design/named-agents.md 第 3 章・7.1）の保存と検査。
-// 既定の agent（id claude・codex）は file に書かず、常に在る物として返す。
+// 0.1.111: claude・codex も普通の行（agents.json version 2）。暗黙の行は無い。
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
@@ -10,7 +10,6 @@ import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/c
 
 export type AgentKind = "claude" | "codex";
 export const AGENT_KINDS: readonly AgentKind[] = ["claude", "codex"];
-export const DEFAULT_AGENT_IDS: readonly string[] = AGENT_KINDS;
 export const VERSION_TIMEOUT_MS = 5000;
 
 export interface NamedAgentRecord {
@@ -20,22 +19,35 @@ export interface NamedAgentRecord {
   /** 指定された実行 file の path。省く = 既定の探し方。 */
   path?: string;
   createdAt: string;
+  /** "terminal" = 端末と同じログイン（env を渡さない）、"own" = agent-homes/<id>/。無い（v1 の名前つきの行）は own。 */
+  home?: "terminal" | "own";
+  /** 最後のログインの方法（外す時の判断だけに使う）。不明は null。 */
+  method?: "browser" | "token" | null;
 }
 
+/** GraphQL の古い画面の為に isDefault を残す（常に false）。 */
 export interface NamedAgent extends NamedAgentRecord {
-  isDefault: boolean;
+  isDefault: false;
 }
 
 interface AgentsFile {
-  version: 1;
+  version: 1 | 2;
   agents: NamedAgentRecord[];
-  /** 既定の agent の path の上書き。 */
-  defaults?: Partial<Record<AgentKind, { path?: string }>>;
+}
+
+/** 行の home（無い = own）。 */
+export const homeOfRecord = (a: Pick<NamedAgentRecord, "home">): "terminal" | "own" => (a.home === "terminal" ? "terminal" : "own");
+
+/** agents.json の 1 行として読める形か。claude・codex の id も捨てない。 */
+function validRow(a: unknown): a is NamedAgentRecord {
+  const r = a as NamedAgentRecord | null;
+  return !!r && typeof r.id === "string" && typeof r.name === "string" && isKind(r.kind);
+}
+function parseRows(j: { agents?: unknown }): NamedAgentRecord[] {
+  return Array.isArray(j.agents) ? (j.agents as unknown[]).filter(validRow).map((a) => ({ ...a })) : [];
 }
 
 export class NamedAgentError extends Error {}
-
-export const DEFAULT_PATH_REFUSAL = "既定の agent の実行 file は変えられない。別の実行 file を使う時は、名前つきの agent を足す";
 
 const NAME_RE = /^[^\s\u0000-\u001f\u007f/\\][^\u0000-\u001f\u007f/\\]{0,38}[^\s\u0000-\u001f\u007f/\\]$|^[^\s\u0000-\u001f\u007f/\\]$/u;
 
@@ -267,8 +279,8 @@ export const FORMER_SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]
 export const MAX_NAMED_AGENTS = 50;
 export const TOO_MANY_AGENTS_REFUSAL = `名前つきの agent は ${MAX_NAMED_AGENTS} 個までしか作れない。使わない agent を外してから作る`;
 
-/** 名前つきの agent の id の形（置き場の操作をしてよい id）。 */
-export const AGENT_ID_RE = /^a-[0-9a-z]+$/;
+/** 行の id の形（置き場の操作をしてよい id）。claude・codex は移行した行の id としてだけ予約。 */
+export const AGENT_ID_RE = /^(?:a-[0-9a-z]+|claude|codex)$/;
 
 /** 既定の置き場（center の env から。今の起動と同じ決め方）。 */
 export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.env): string {
@@ -371,8 +383,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     try { raw = await readFile(file, "utf8"); } catch { return { version: 1, agents: [] }; }
     let j: Partial<AgentsFile>;
     try { j = JSON.parse(raw) as Partial<AgentsFile>; } catch { throw new NamedAgentError("agents.json が壊れている（JSON として読めない）"); }
-    const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
-    return { version: 1, agents, defaults: j.defaults };
+    return { version: j.version === 2 ? 2 : 1, agents: parseRows(j) };
   }
   /** 起動用: 壊れた file は理由つきで投げる（無い file は空）。 */
   function loadStrictSync(): AgentsFile {
@@ -380,16 +391,14 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     try { raw = readFileSync(file, "utf8"); } catch { return { version: 1, agents: [] }; }
     let j: Partial<AgentsFile>;
     try { j = JSON.parse(raw) as Partial<AgentsFile>; } catch { throw new NamedAgentError("agents.json が壊れている（JSON として読めない）"); }
-    const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
-    return { version: 1, agents };
+    return { version: j.version === 2 ? 2 : 1, agents: parseRows(j) };
   }
   function loadSync(): AgentsFile {
     let raw: string;
     try { raw = readFileSync(file, "utf8"); } catch { return { version: 1, agents: [] }; }
     try {
       const j = JSON.parse(raw) as Partial<AgentsFile>;
-      const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
-      return { version: 1, agents, defaults: j.defaults };
+      return { version: j.version === 2 ? 2 : 1, agents: parseRows(j) };
     } catch { return { version: 1, agents: [] }; }
   }
   // 読む → 検査 → 書くを 1 つずつ行う直列の列（同時の create・update・remove で記録が消えないように）
@@ -407,8 +416,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
   }
   function all(f: AgentsFile): NamedAgent[] {
     // 既定の agent の path の上書き（defaults）は起動に効かないので、file に在っても無視する（一覧にも出さない）
-    const defs: NamedAgent[] = AGENT_KINDS.map((k) => ({ id: k, name: k, kind: k, createdAt: "", isDefault: true }));
-    return [...defs, ...f.agents.map((a) => ({ ...a, isDefault: false }))];
+    return f.agents.map((a) => ({ ...a, isDefault: false as const }));
   }
   async function checkPath(kind: AgentKind, p: string): Promise<string> {
     const r = await check(kind, p);
@@ -436,20 +444,15 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       if (all(f).some((a) => a.name === input.name)) throw new NamedAgentError(`名前「${input.name}」は使われている`);
       let id = newId();
       while (all(f).some((a) => a.id === id)) id = newId();
-      const rec: NamedAgentRecord = { id, name: input.name, kind, ...(p ? { path: p } : {}), createdAt: now().toISOString() };
+      const rec: NamedAgentRecord = { id, name: input.name, kind, ...(p ? { path: p } : {}), createdAt: now().toISOString(), home: "own", method: null };
       f.agents.push(rec);
-      await save(f);
+      await save({ ...f, version: 2 });
       return { ...rec, isDefault: false };
       });
     },
     async update(id, input) {
       const first = all(await load()).find((a) => a.id === id);
       if (!first) throw new NamedAgentError(`agent「${id}」が無い`);
-      if (first.isDefault) {
-        if (input.path || input.clearPath) throw new NamedAgentError(DEFAULT_PATH_REFUSAL);
-        if (input.name != null && input.name !== first.name) throw new NamedAgentError("既定の agent の名前は変えられない");
-        return first;
-      }
       const p = input.path ? await checkPath(first.kind, input.path) : undefined;
       return serial(async () => {
         const f = await load();
@@ -462,14 +465,14 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
           if (all(f).some((a) => a.name === input.name)) throw new NamedAgentError(`名前「${input.name}」は使われている`);
         }
         const nextPath = input.clearPath ? undefined : (p || cur.path);
-        const rec: NamedAgentRecord = { id, name: input.name ?? cur.name, kind: cur.kind, createdAt: cur.createdAt, ...(nextPath ? { path: nextPath } : {}) };
+        const rec: NamedAgentRecord = { ...cur, name: input.name ?? cur.name, ...(nextPath ? { path: nextPath } : {}) };
+        if (!nextPath) delete rec.path;
         f.agents[i] = rec;
         await save(f);
         return { ...rec, isDefault: false };
       });
     },
     async remove(id) {
-      if (DEFAULT_AGENT_IDS.includes(id)) throw new NamedAgentError("既定の agent は外せない");
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
@@ -480,6 +483,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         const rec = f.agents[i]!;
         f.agents.splice(i, 1);
         await save(f);
+        // terminal の行は何も流さない・消さない（端末側の file・keychain に触らない。外すのは行だけ）
+        if (homeOfRecord(rec) === "terminal") return true;
         // id の形が合わない記録（L4）は、記録だけ外して置き場の logout・rm を流さない
         if (!AGENT_ID_RE.test(id)) { log(`agent の id が不正（${id}）なので置き場の logout と削除をしない`); return true; }
         const home = join(opts.dir, "agent-homes", id);
@@ -491,14 +496,15 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       });
     },
     async ensureHome(id) {
-      if (DEFAULT_AGENT_IDS.includes(id)) return null;
       if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
+      const cur = loadSync().agents.find((x) => x.id === id);
+      // terminal の行は置き場を持たない（env を渡さない = 端末の ~/.claude・~/.codex）
+      if (cur && homeOfRecord(cur) === "terminal") return null;
       const root = join(opts.dir, "agent-homes");
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
       await mkdir(d, { recursive: true, mode: 0o700 });
-      const a = loadSync().agents.find((x) => x.id === id);
-      if (a) linkSharedEntries(a.kind, d, homeFor(a.kind), log);
+      if (cur) linkSharedEntries(cur.kind, d, homeFor(cur.kind), log);
       return d;
     },
     async versionOf(a, refresh) {
@@ -519,13 +525,13 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       return all(loadSync()).find((a) => a.id === id) ?? null;
     },
     launchFor(id) {
-      // 既定の agent は今の起動のまま（1 byte も変えない）。defaults の path の上書きは次の段で扱う
-      if (DEFAULT_AGENT_IDS.includes(id)) return null;
       const missing = { error: `agent「${id}」が見つからない。session の設定で agent を選び直す` };
       if (!AGENT_ID_RE.test(id)) return missing;
       let a: NamedAgentRecord | undefined;
       try { a = loadStrictSync().agents.find((x) => x.id === id); } catch (e) { return { error: `${(e as Error).message}。session の設定で agent を選び直す` }; }
       if (!a) return missing;
+      // terminal の行で path が無い = 今の既定の起動のまま（env も実行 file も渡さない）
+      if (homeOfRecord(a) === "terminal" && !a.path) return null;
       // 起動の直前の軽い再検査（--version は走らせない）。実行するのは検査で解決した path
       let executable: string | undefined;
       if (a.path) {
@@ -533,6 +539,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         if (!q.ok) return { error: `agent「${a.name}」の実行 file を使えない: ${q.reason}` };
         executable = q.resolvedPath;
       }
+      // terminal の行で path だけ在る: 実行 file だけ渡し、env は渡さない（端末のログイン）
+      if (homeOfRecord(a) === "terminal") return { kind: a.kind, ...(executable ? { executable } : {}), env: {} };
       const root = join(opts.dir, "agent-homes");
       mkdirSync(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);

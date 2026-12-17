@@ -14,8 +14,8 @@ export { CLAUDE_CAPABILITIES };
 export const DEFAULT_AGENT: AgentId = "claude";
 /** 保存に agent が無い（古い記録）は既定。 */
 export const agentOf = (id: AgentId | undefined): AgentId => id ?? DEFAULT_AGENT;
-/** 既定の部品（claude）か。呼び出し側がエージェントの名前を持たないための入口。 */
-export const isDefaultAgent = (id: AgentId | undefined): boolean => agentOf(id) === DEFAULT_AGENT;
+/** 種類が claude か（agent が未指定の古い記録も claude の種類）。行を引く事ではない。 */
+export const isClaudeKind = (id: AgentId | undefined): boolean => agentOf(id) === "claude";
 
 /** center が使えるエージェントの一覧の 1 件（GraphQL の agents query の元）。 */
 export interface AgentAvailability {
@@ -50,7 +50,7 @@ export function setCodexProbeForTest(p: typeof codexProbe): void {
  * 他は確かめた実行 file（無ければ id の名前を PATH 任せにする）。
  */
 export function executableFor(id: AgentId, claude: ResolvedClaude): { path: string; source: string } {
-  if (id === DEFAULT_AGENT) return claude;
+  if (id === "claude") return claude;
   return id === "codex" && codexProbe.ok ? { path: codexProbe.path, source: codexProbe.source } : { path: id, source: "PATH" };
 }
 

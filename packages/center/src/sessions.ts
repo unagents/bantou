@@ -39,7 +39,7 @@ import type { ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
-import { agentAvailability, agentOf, isDefaultAgent, probeAgents, defaultCapabilities } from "./agents/registry.js";
+import { agentAvailability, agentOf, isClaudeKind, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 
@@ -271,7 +271,7 @@ export function createSessionManager(opts: {
   /** 名前つきの agent の起動の差分（agentId から）。無い・既定の agent は undefined = 今と同じ起動。 */
   namedLaunch?: (agentId: string) => NamedLaunch | { error: string } | undefined;
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
-  namedAgentInfo?: (agentId: string) => { kind: string; name: string; isDefault: boolean } | null;
+  namedAgentInfo?: (agentId: string) => { kind: string; name: string } | null;
   supervisor: RemoteControlSupervisor;
   store: JsonListStore<SavedSession>;
   /** claude 以外の session の保存先（agent-sessions.json）。省略時は読まない。この版の center が使えないエージェントの記録は起こさず、書き換えもしない。 */
@@ -739,7 +739,7 @@ export function createSessionManager(opts: {
             const r0 = saved.get(name);
             const st0 = t.status(name).state;
             const termLive = st0 === "starting" || st0 === "connected";
-            if (!conv || !r0 || termLive || !(isDefaultAgent(r0.agent) || agentOf(r0.agent) === "codex")) return t.start(name, o);
+            if (!conv || !r0 || termLive || !(isClaudeKind(r0.agent) || agentOf(r0.agent) === "codex")) return t.start(name, o);
             // R39 M1: 起動の spec を先に組んで確かめる。組めなければ印を付けず、今の道（端末）へ渡す
             if (t.conversationLaunch) {
               const sp = await t.conversationLaunch(name).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
@@ -955,7 +955,7 @@ export function createSessionManager(opts: {
     };
     for (const rec of saved.values()) {
       // agent-sessions.json が読めない間は、claude 以外の session の記録を（読めない file の値で）書き換えない
-      if (src.agentFileUnreadable && !isDefaultAgent(rec.agent)) continue;
+      if (src.agentFileUnreadable && !isClaudeKind(rec.agent)) continue;
       // 改名の保存中は disk がまだ旧い名前（巻き戻しの保存中は新しい名前）なので、diskAlias の名前でも引く（引けないと割り当てが消える）
       const alias = diskAlias.get(rec.name);
       const pick = (m: Map<string, unknown>): unknown => (m.has(rec.name) ? m.get(rec.name) : alias !== undefined ? m.get(alias) : undefined);
@@ -984,7 +984,7 @@ export function createSessionManager(opts: {
   const persist = (adopt = true): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
-    const isClaude = (r: SavedSession): boolean => isDefaultAgent(r.agent);
+    const isClaude = (r: SavedSession): boolean => isClaudeKind(r.agent);
     const mainItems = (): SavedSession[] => {
       const savedNow = new Set(saved.values());
       const pending = [...restorePending].filter((r) => !savedNow.has(r) && isClaude(r) && !(typeof r.name === "string" && foreign.has(r.name)));
@@ -1055,7 +1055,7 @@ export function createSessionManager(opts: {
     startedAt: s.startedAt,
     source: saved.has(s.project) ? "session" : "config",
     ...(s.lastError ? { lastError: s.lastError } : {}),
-    contextUsage: opts.contextUsage?.(s.project, { startedAt: s.startedAt, freshStart: !isDefaultAgent(saved.get(s.project)?.agent) }) ?? null,
+    contextUsage: opts.contextUsage?.(s.project, { startedAt: s.startedAt, freshStart: !isClaudeKind(saved.get(s.project)?.agent) }) ?? null,
     ...(opts.activity?.(s.project, s.startedAt, s.state === "starting" || s.state === "connected") ?? { activity: "unknown" as const, activityAt: null, background: { subagents: 0, tasks: 0 }, backgroundKnown: true }),
     // 起動の途中で止まった印は、SessionStart で待機中になる所より優先する（新しい状態の値は足さない）
     ...(s.startupStall && (s.state === "starting" || s.state === "connected") ? { activity: "needs-input" as const, activityAt: s.startupStall.at, startupStalled: true } : {}),
@@ -1559,7 +1559,7 @@ export function createSessionManager(opts: {
       const list = await store.load();
       const agentList = opts.agentStore ? await opts.agentStore.load() : [];
       // codex の記録は agent-sessions.json に在る。どちらかに claude 以外の記録が在る時だけ、実行 file を確かめる（claude だけの host は待たない）
-      if ([...list, ...agentList].some((r) => r.agent !== undefined && !isDefaultAgent(r.agent))) await probeAgents();
+      if ([...list, ...agentList].some((r) => r.agent !== undefined && !isClaudeKind(r.agent))) await probeAgents();
       rawCommon = await migrateLegacyMcp(rawCommon, list);
       const mem = await migrateLegacyMemory(rawCommon, list);
       rawCommon = mem.raw;
@@ -1574,9 +1574,9 @@ export function createSessionManager(opts: {
       // claude 以外の記録: この版で使えない物は起こさず、消さず、一覧に出す（使える物はまだ無い）
       const holdForeign = (s: SavedSession, inMain: boolean): boolean => {
         const agent = agentOf(s.agent);
-        if (inMain && isDefaultAgent(agent)) return false;
+        if (inMain && isClaudeKind(agent)) return false;
         // 使える agent の記録は起こす（agent-sessions.json にあっても、sessions.json にあっても）
-        if (!isDefaultAgent(agent) && agentAvailability(agent).available) {
+        if (!isClaudeKind(agent) && agentAvailability(agent).available) {
           agentDirty = true;
           return false;
         }
@@ -1652,11 +1652,15 @@ export function createSessionManager(opts: {
           if (!na) throw new Error(`agent「${input.agentId}」が無い`);
           if (input.agent !== undefined && agentOf(input.agent) !== agentOf(na.kind)) throw new Error(`agent の種類が食い違う: 指定 ${input.agent}、agent「${na.name}」は ${na.kind}`);
           kind = na.kind;
-          // 既定の agent は記録に書かない（今の記録と同じ形を保つ）
-          if (!na.isDefault) agentId = input.agentId;
+          // 新しく作る session には常に agentId を書く
+          agentId = input.agentId;
+        } else if (opts.namedAgentInfo) {
+          // agentId の無い指定（古い画面）: 種類と同じ id の行、無ければその種類の行が 1 件ならそれ（細かい形は C5）
+          const k = agentOf(kind);
+          if (opts.namedAgentInfo(k)) agentId = k;
         }
         const agent = agentOf(kind);
-        if (!isDefaultAgent(agent)) await probeAgents();
+        if (!isClaudeKind(agent)) await probeAgents();
         const av = agentAvailability(agent);
         if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
         if (foreign.has(name)) throw new Error(`name が既に使われている（使えないエージェントの session）: ${name}`);
@@ -1688,10 +1692,10 @@ export function createSessionManager(opts: {
           name,
           path,
           permissionMode: input.permissionMode ?? "auto",
-          ...(!isDefaultAgent(agent) ? { agent } : {}),
+          ...(!isClaudeKind(agent) ? { agent } : {}),
           ...(agentId ? { agentId } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
-          ...((isDefaultAgent(agent) || agentOf(agent) === "codex") ? { conversation: true as const } : {}),
+          ...((isClaudeKind(agent) || agentOf(agent) === "codex") ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
         };
         supervisor.add(toProject(rec), addOpts(rec));
@@ -1859,7 +1863,7 @@ export function createSessionManager(opts: {
         // 名前・path の変更は止めて起動し直す操作なので、眠っていた session も起きる
         const wasSleeping = rec.sleeping === true;
         // 眠ったまま付け替えるのは claude 以外（0.1.81 の claude は、改名で起きて元の会話で起動し直す。その動きは変えない）
-        const keepSleep = wasSleeping && !isDefaultAgent(rec.agent);
+        const keepSleep = wasSleeping && !isClaudeKind(rec.agent);
         // 起きている session は前の会話の続き（codex は会話の id を渡す）。眠っている session は眠ったまま、引継ぎの参照も持ち越す（起こすと渡る）
         const liveConversationId = wasSleeping ? undefined : await awaitConversationId(name, rec.agent);
         const newRec: SavedSession = { ...rec, name: newName, path: newPath };
@@ -2347,10 +2351,9 @@ export function createSessionManager(opts: {
         }
         const prev: SavedSession = { ...rec };
         const next: SavedSession = { ...rec };
-        if (na.isDefault) delete next.agentId;
-        else next.agentId = agentId;
+        next.agentId = agentId;
         if (kindChange) {
-          if (isDefaultAgent(toKind)) delete next.agent;
+          if (isClaudeKind(toKind)) delete next.agent;
           else next.agent = toKind;
           delete next.conversationId;
           if (next.agentConfig) {
@@ -2427,7 +2430,7 @@ export function createSessionManager(opts: {
         return { info: info(await settle(name, st)), restarted: true, changed: true };
       }),
 
-    sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => r.agentId === agentId).map((r) => r.name))],
+    sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => (r.agentId ?? r.agent ?? "claude") === agentId).map((r) => r.name))],
     start: async (name, o = {}) => info(await supervisor.start(name, o.resume ? { resume: true } : {})),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };

@@ -20,7 +20,7 @@ export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: 
   return {
     id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null, login, sessions, sessionCount: sessions.length,
     loginStatus, loginReason: loginStatus === "UNAVAILABLE" ? "確認できない" : loginStatus === "NEEDS_LOGIN" ? "ログインしていない" : null,
-    loginExpiresAt: null, loginHome: a.isDefault ? "TERMINAL" : "OWN", loginMethod: null, checkedAt: null,
+    loginExpiresAt: null, loginHome: a.home === "terminal" ? "TERMINAL" : "OWN", loginMethod: null, checkedAt: null,
   };
 }
 /** 古い login の値 → loginStatus（A.5 の対応表の逆。UNKNOWN は確認できない）。 */

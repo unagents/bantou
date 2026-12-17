@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
 import { LOGIN_CODE } from "./agents/claude/login.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS } from "./agents/codex/mcp.js";
-import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
+import { checkExecutableQuick, homeEnvName, homeOfRecord, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
 
 /** 外す時の logout の上限（L7）。 */
 export const LOGOUT_TIMEOUT_MS = 5000;
@@ -327,9 +327,10 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   }
 
   async function target(agentId: string): Promise<{ kind: AgentKind; exe: string; env: Record<string, string> }> {
-    if (DEFAULT_AGENT_IDS.includes(agentId)) throw new AgentLoginError("既定の agent の login はここでは扱わない（session の再ログインの道を使う）");
     const a = await opts.store.get(agentId);
-    if (!a || a.isDefault) throw new AgentLoginError(`agent「${agentId}」が見つからない`);
+    // terminal の行の login は次の段（A.9）。それまでは今と同じく断る
+    if (a && homeOfRecord(a) === "terminal") throw new AgentLoginError("端末と同じログインの agent の login はここでは扱わない（session の再ログインの道を使う）");
+    if (!a) throw new AgentLoginError(`agent「${agentId}」が見つからない`);
     let exe: string;
     if (a.path) {
       const q = checkExecutableQuick(a.path);
@@ -466,7 +467,8 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       return p;
     },
     cachedAgentLogin(agentId) {
-      if (DEFAULT_AGENT_IDS.includes(agentId)) return "UNKNOWN";
+      const row = opts.store.getSync(agentId);
+      if (!row || homeOfRecord(row) === "terminal") return "UNKNOWN";
       const curId = byAgent.get(agentId);
       const cur = curId ? attempts.get(curId) : undefined;
       if (cur && !isFinal(cur.state)) return "IN_PROGRESS";
@@ -474,7 +476,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       return c && now() - c.at < t.checkCacheMs ? c.v : "UNKNOWN";
     },
     async logoutForRemoval(agent, home) {
-      if (DEFAULT_AGENT_IDS.includes(agent.id) || !home) return null;
+      if (homeOfRecord(agent) === "terminal" || !home) return null;
       const curId = byAgent.get(agent.id);
       const cur = curId ? attempts.get(curId) : undefined;
       if (cur && (!isFinal(cur.state) || cur.child)) {

@@ -1,6 +1,7 @@
 import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
+import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
 import { createAgentLoginManager } from "./agent-login.js";
 import { createAgentAuthState } from "./agent-auth.js";
 import { resolveCodex } from "./agents/codex/path.js";
@@ -8,7 +9,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { isDefaultAgent, resolveClaude } from "./agents/registry.js";
+import { resolveClaude } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -206,6 +207,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // （sessions は下で作る。呼ばれるのは作られた後）
   const namedAgentSessions = (id: string): string[] => sessions.sessionsUsingAgent(id);
   // 外す時は置き場を消す前に、置き場の env で logout を流す（L7。agentLogin は下で作る。呼ばれるのは作られた後）
+  // agents.json を version 2 にする（前からの環境だけ。冪等。失敗しても center は起動する）
+  try { migrateAgentsV2({ dir: stateDir, codexExecutableOk: () => codexExecutableExists(), log }); } catch (e) { log(`agents.json の移行に失敗: ${e instanceof Error ? e.message : String(e)}`); }
   const namedAgents = createNamedAgentStore({
     dir: stateDir,
     sessionsUsing: namedAgentSessions,
