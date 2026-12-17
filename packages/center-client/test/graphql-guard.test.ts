@@ -93,6 +93,17 @@ test("refusal: the named-agent login operations pass from the web (same as the d
   assert.equal(graphqlRefusal(body('query { agentLoginAttempt(attemptId: "x") { state loginUrl } }')), undefined);
 });
 
+test("refusal: submitAgentCredential and namedAgentChanged pass, and the refusal text never carries the variables", () => {
+  const q = "mutation M($a: String!, $c: String!) { submitAgentCredential(agentId: $a, credential: $c) { ok reason agent { id } } }";
+  assert.equal(graphqlRefusal(body(q, { a: "a-1", c: "sk-ant-oat-SECRET-VALUE" })), undefined);
+  assert.equal(graphqlRefusal(body('mutation { submitAgentCredential(agentId: "a-1", credential: "x") { ok } }')), undefined);
+  assert.equal(graphqlRefusal(body("subscription { namedAgentChanged { id removed agent { id loginStatus } } }")), undefined);
+  // a refused document that carries a credential variable must not echo it
+  const refused = graphqlRefusal(body("mutation M($c: String!) { deleteSession(name: $c) }", { c: "sk-ant-oat-SECRET-VALUE" }));
+  assert.equal(refused?.status, 403);
+  assert.ok(!JSON.stringify(refused).includes("SECRET-VALUE"));
+});
+
 test("refusal: deleteSessionRequest (a request of the changes list) passes, by name or variable, while a session deletion stays refused", () => {
   assert.equal(graphqlRefusal(body('mutation { deleteSessionRequest(session: "s", id: "r") { id title change } }')), undefined);
   assert.equal(graphqlRefusal(body("mutation M($s: String!, $i: String!) { deleteSessionRequest(session: $s, id: $i) { id } }", { s: "s", i: "r" })), undefined);

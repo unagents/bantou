@@ -248,6 +248,12 @@ export class MockBantou {
   restartFail: string[] = [];
   /** W41: each named-agent mutation and its variables. */
   namedAgentOps: { op: string; vars: Record<string, unknown> }[] = [];
+  /** 0.1.111: the center has `submitAgentCredential` (false = an older center: a validation error). The pasted value is never kept in `namedAgentOps`. */
+  agentCredentialSupported = false;
+  /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). */
+  agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
+  /** 0.1.111: the center has the `namedAgentChanged` subscription (false = an older center: the stream is refused as a validation error). */
+  namedAgentChangedSupported = false;
   /** W41: the `agentId` of each createSession (undefined: not sent). */
   createAgentIds: unknown[] = [];
   /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
@@ -463,6 +469,12 @@ export class MockBantou {
     }
   }
 
+  /** 0.1.111: one agent changed on the center (`namedAgentChanged`); `removed` = the agent is gone. */
+  centerNamedAgentChanged(id: string, removed = false) {
+    const agent = removed ? null : structuredClone((this.namedAgents ?? []).find((a) => a.id === id) ?? null);
+    this.feedSubs("NamedAgentChanged", { namedAgentChanged: { id, removed: removed || !agent, agent } });
+  }
+
   /** The own sidecar center was started (Rust `center::CENTER_RUNNING_EVENT`). */
   centerRunning() {
     this.emitter("bantou://center-running", "running");
@@ -602,7 +614,8 @@ export class MockBantou {
   /** A `Session` as the GraphQL schema answers it: the enum value cannot hold a `-` (`needs-input` → `needs_input`). */
   /** W41: the named-agent mutations, as the center answers them (a duplicate name, a path not found, an agent in use). */
   private namedAgentOp(op: string, v: Record<string, unknown>): unknown {
-    this.namedAgentOps.push({ op, vars: structuredClone(v) });
+    // the pasted value is not kept (as the center does not log it)
+    this.namedAgentOps.push({ op, vars: structuredClone(op === "SubmitAgentCredential" ? { ...v, credential: "<redacted>" } : v) });
     const list = this.namedAgents ?? [];
     const fail = (m: string) => {
       throw new MockGqlError(m, "OPERATION_FAILED");
@@ -631,6 +644,15 @@ export class MockBantou {
       else if (v.code === "bad") Object.assign(at, { state: "FAILED", reason: "コードが違う" });
       else at.state = "VERIFYING";
       return { [op === "CancelAgentLogin" ? "cancelAgentLogin" : "submitAgentLoginCode"]: structuredClone(at) };
+    }
+    if (op === "SubmitAgentCredential") {
+      const ag = list.find((x) => x.id === v.agentId);
+      if (!ag) return { submitAgentCredential: { ok: false, reason: "agent が無い", agent: null } };
+      if (!this.agentCredentialResult.ok) return { submitAgentCredential: { ...this.agentCredentialResult, agent: null } };
+      ag.login = "OK";
+      if ("loginStatus" in ag) Object.assign(ag, { loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "TOKEN" });
+      this.feedSubs("NamedAgentChanged", { namedAgentChanged: { id: ag.id, removed: false, agent: structuredClone(ag) } });
+      return { submitAgentCredential: { ok: true, reason: null, agent: structuredClone(ag) } };
     }
     if (op === "CheckAgentLogin") {
       const ag = list.find((x) => x.id === v.agentId);
@@ -886,6 +908,9 @@ export class MockBantou {
       case "UpdateNamedAgent":
       case "DeleteNamedAgent":
       case "CheckAgentExecutable":
+        return this.namedAgentOp(op, v);
+      case "SubmitAgentCredential":
+        if (!this.agentCredentialSupported) throw new MockGqlError('Cannot query field "submitAgentCredential" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
         return this.namedAgentOp(op, v);
       case "StartAgentLogin":
       case "AgentLoginAttempt":
@@ -1195,6 +1220,13 @@ export class MockBantou {
           const [kind, op] = [m?.[1], m?.[2] ?? ""];
           if (kind === "subscription") {
             const vars = variables ?? {};
+            if (op === "NamedAgentChanged" && !this.namedAgentChangedSupported) {
+              send({ kind: "head", status: 400, contentType: "application/json" });
+              send({ kind: "chunk", text: JSON.stringify({ errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] }) });
+              send({ kind: "end" });
+              this.graphqlLive.delete(id);
+              return;
+            }
             const emit = (event: string, data: unknown) =>
               send({ kind: "chunk", text: `event: ${event}\n${data === undefined ? "" : `data: ${JSON.stringify(data)}\n`}\n` });
             const end = () => {

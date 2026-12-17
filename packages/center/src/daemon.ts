@@ -1,13 +1,19 @@
 import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
+import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
+import { settingsHasToken } from "./agent-home-switch.js";
 import { createAgentLoginManager } from "./agent-login.js";
+import { createAgentCredential } from "./agent-credential.js";
+import { createAgentAuthState } from "./agent-auth.js";
+import { createBufferBudget } from "./conversation/buffer-budget.js";
+import { createConversationHub } from "./conversation/conversation-hub.js";
 import { resolveCodex } from "./agents/codex/path.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { isDefaultAgent, resolveClaude } from "./agents/registry.js";
+import { resolveClaude } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -205,6 +211,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // （sessions は下で作る。呼ばれるのは作られた後）
   const namedAgentSessions = (id: string): string[] => sessions.sessionsUsingAgent(id);
   // 外す時は置き場を消す前に、置き場の env で logout を流す（L7。agentLogin は下で作る。呼ばれるのは作られた後）
+  // agents.json を version 2 にする（前からの環境だけ。冪等。失敗しても center は起動する）
+  try { migrateAgentsV2({ dir: stateDir, codexExecutableOk: () => codexExecutableExists(), log }); } catch (e) { log(`agents.json の移行に失敗: ${e instanceof Error ? e.message : String(e)}`); }
   const namedAgents = createNamedAgentStore({
     dir: stateDir,
     sessionsUsing: namedAgentSessions,
@@ -216,12 +224,39 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
+    runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
+    onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login"); agentAuth.notify(id); },
     defaultExecutable: (kind) => {
       if (kind === "claude") return claude.path;
       codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
       return codexExe;
     },
   });
+  // login の状態の導出・確かめ・失敗の印（A.7）。会話の event は hub の observe から入る（sessions は後で作る。呼ばれるのは作られた後）
+  const agentAuth = createAgentAuthState({
+    dir: stateDir,
+    listIds: async () => (await namedAgents.list()).map((a) => a.id),
+    probe: (id) => agentLogin.probeAgentLogin(id),
+    loginActive: (id) => agentLogin.hasActiveAttempt(id),
+    pastedToken: (id) => settingsHasToken(join(stateDir, "agent-homes", id)),
+    onLoginEnd: (fn) => { agentLogin.onAttemptEnd((id, state) => fn(id, state === "succeeded")); },
+    agentIdOf: (session) => { const main = mainOf(session) ?? session; return sessions.list().find((x) => x.name === main)?.agentId; },
+    log,
+  });
+  const agentCredential = createAgentCredential({
+    store: namedAgents,
+    dir: stateDir,
+    agentLogin,
+    agentAuth,
+    runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
+    defaultExecutable: (kind) => {
+      if (kind === "claude") return claude.path;
+      codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
+      return codexExe;
+    },
+  });
+  const convBudget = createBufferBudget();
+  const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
@@ -262,7 +297,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     tempStateDir: stateDir,
     tempGateUrl: () => (httpPort === null ? undefined : `http://${centerHostOf(args.bind)}:${httpPort}/temp-gate`),
     // 起動前の関門（B21）の信頼の記録
-    conversation: { trustFile: join(stateDir, "conversation-trust.json") },
+    conversation: { trustFile: join(stateDir, "conversation-trust.json"), budget: convBudget, hub: convHub },
     // 会話の表示の session（stream）の AgentEvent を今の購読者へ（B15。conversationView が false なら来ない）
     onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,
@@ -554,7 +589,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
-          namedAgents, namedAgentSessions, agentLogin,
+          namedAgents, namedAgentSessions, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),
@@ -600,6 +635,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // transport を先に繋いでから、控えの復元と autostart をバックグラウンドで進める
   void remotes.restore().catch((e: unknown) => log(`remote 記録の復元失敗: ${e instanceof Error ? e.message : String(e)}`));
   claudeUsage.start();
+  // 全行の login の確かめ（起動を待たせない。同時 3 行まで）
+  agentAuth.checkAll("startup");
   // 一時チャットが開ける状態かを早く知る為に、壁の確かめと参照フォルダの写しを 1 回（log に 1 行）
   void sessions.temp?.selfCheck(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR));
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）

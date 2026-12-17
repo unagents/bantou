@@ -614,15 +614,24 @@ async function bootAgentLogin() {
   const cl = join(bin, "claude");
   await writeFile(cl, FAKE_LOGIN_CLAUDE);
   await chmod(cl, 0o755);
+  { const row = (k: string) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal", method: null }); await (await import("node:fs/promises")).mkdir(join(dir, "center"), { recursive: true }); await (await import("node:fs/promises")).writeFile(join(dir, "center", "agents.json"), JSON.stringify({ version: 2, agents: [row("claude"), row("codex")] })); }
   let i = 0;
   const store = createNamedAgentStore({ dir: join(dir, "center"), defaultHomes: { claude: join(join(dir, "center"), "fake-home-claude"), codex: join(join(dir, "center"), "fake-home-codex") }, check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
   const a = await store.create({ name: "c1", kind: "claude", path: cl });
-  const mgr = createAgentLoginManager({ store, dir: join(dir, "center"), timings: { killStepMs: 300 } });
+  const mgr = createAgentLoginManager({ store, dir: join(dir, "center"), timings: { killStepMs: 300 }, defaultExecutable: () => join(dir, "no-such-exe") });
   const logs: string[] = [];
-  const t = await boot({ namedAgents: store, namedAgentSessions: () => [], agentLogin: mgr, log: (s: string) => logs.push(s) });
+  const { createAgentAuthState } = await import("../src/agent-auth.js");
+  const agentAuth = createAgentAuthState({
+    dir: join(dir, "center"),
+    listIds: async () => (await store.list()).map((x) => x.id),
+    probe: (id) => mgr.probeAgentLogin(id),
+    loginActive: (id) => mgr.hasActiveAttempt(id),
+    onLoginEnd: (fn) => { mgr.onAttemptEnd((id, st) => fn(id, st === "succeeded")); },
+  });
+  const t = await boot({ namedAgents: store, namedAgentSessions: () => [], agentLogin: mgr, agentAuth, log: (s: string) => logs.push(s) });
   return {
     ...t, id: a.id, logs, mgr,
-    close: async () => { await mgr.shutdown(); await t.close(); await rm(dir, { recursive: true, force: true }); },
+    close: async () => { await mgr.shutdown(); await t.close(); await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); },
   };
 }
 
@@ -657,7 +666,8 @@ test("agent login: start → attempt を poll → code → SUCCEEDED。一覧の
     }
     assert.equal(v?.state, "SUCCEEDED");
     assert.equal(v?.loginUrl, null);
-    const l2 = await t.call(`{ namedAgents { id login } }`);
+    let l2 = await t.call(`{ namedAgents { id login } }`);
+    for (let n = 0; n < 250 && l2.data!.namedAgents.find((x: { id: string }) => x.id === t.id).login !== "OK"; n++) { await new Promise((r) => setTimeout(r, 20)); l2 = await t.call(`{ namedAgents { id login } }`); }
     assert.equal(l2.data!.namedAgents.find((x: { id: string }) => x.id === t.id).login, "OK");
     const ck = await t.call(`mutation($id: String!){ checkAgentLogin(agentId: $id){ id login } }`, { id: t.id });
     assert.deepEqual(ck.data!.checkAgentLogin, { id: t.id, login: "OK" });
@@ -669,12 +679,10 @@ test("agent login: start → attempt を poll → code → SUCCEEDED。一覧の
   }
 });
 
-test("agent login: 断る時は OPERATION_FAILED と理由（既定の agent・無い agent・10 秒の間隔・形の違う code）。code は error に出ない", async () => {
+test("agent login: 断る時は OPERATION_FAILED と理由（無い agent・10 秒の間隔・形の違う code）。code は error に出ない", async () => {
   const t = await bootAgentLogin();
   try {
-    const def = await t.call(`mutation{ startAgentLogin(agentId: "claude"){ state } }`);
-    assert.equal(def.errors?.[0]?.extensions.code, "OPERATION_FAILED");
-    assert.match(def.errors![0].message, /既定の agent/);
+    // terminal の行（claude）の login は C3 で始められる（断らない）。ここでは触らない
     const none = await t.call(`mutation{ startAgentLogin(agentId: "a-none"){ state } }`);
     assert.equal(none.errors?.[0]?.extensions.code, "OPERATION_FAILED");
     assert.match(none.errors![0].message, /見つからない/);
@@ -689,10 +697,62 @@ test("agent login: 断る時は OPERATION_FAILED と理由（既定の agent・�
     const again = await t.call(`mutation($id: String!){ startAgentLogin(agentId: $id){ state } }`, { id: t.id });
     assert.equal(again.errors?.[0]?.extensions.code, "OPERATION_FAILED");
     assert.match(again.errors![0].message, /少し待って/);
-    const chkDef = await t.call(`mutation{ checkAgentLogin(agentId: "claude"){ login } }`);
-    assert.equal(chkDef.errors?.[0]?.extensions.code, "OPERATION_FAILED");
+    // terminal の行も確かめる（A.7）。実行 file が無ければ確認できない（UNKNOWN）
+    const chkDef = await t.call(`mutation{ checkAgentLogin(agentId: "claude"){ login loginStatus } }`);
+    assert.equal(chkDef.errors, undefined);
+    assert.equal(chkDef.data!.checkAgentLogin.loginStatus, "UNAVAILABLE");
     assert.equal(t.logs.some((x) => x.includes("secret")), false);
   } finally {
     await t.close();
   }
+});
+
+test("named agent contract (A.5): new fields derive from the old login; submitAgentCredential refuses without echoing the value", async () => {
+  const t = await bootAgentLogin();
+  try {
+    const l = await t.call(`{ namedAgents { id isDefault login loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt } }`);
+    assert.equal(l.errors, undefined);
+    const claude = l.data!.namedAgents.find((x: { id: string }) => x.id === "claude");
+    const own = l.data!.namedAgents.find((x: { id: string }) => x.id === t.id);
+    assert.deepEqual([claude.loginHome, claude.loginStatus, claude.loginMethod, claude.checkedAt, claude.loginExpiresAt], ["TERMINAL", "CHECKING", null, null, null]);
+    assert.equal(own.loginHome, "OWN");
+    const secret = "sk-ant-oat-SECRET-VALUE-0123456789";
+    const r = await t.call(`mutation($a: String!, $c: String!){ submitAgentCredential(agentId: $a, credential: $c){ ok reason agent { id } } }`, { a: t.id, c: secret });
+    assert.equal(r.errors, undefined);
+    assert.deepEqual(r.data!.submitAgentCredential, { ok: false, reason: "貼り付けを扱えない center", agent: null });
+    assert.ok(!JSON.stringify(r).includes("SECRET-VALUE"));
+    assert.ok(!t.logs.join("\n").includes("SECRET-VALUE"));
+  } finally { await t.close(); }
+});
+
+test("submitAgentCredential: a mis-typed variable (object/list holding the value) never echoes the value in errors or extensions", async () => {
+  const t = await bootAgentLogin();
+  try {
+    const secret = "sk-ant-oat-SECRET-VALUE-0123456789";
+    for (const c of [{ t: secret }, [secret], 12345]) {
+      const r = await t.call(`mutation($a: String!, $c: String!){ submitAgentCredential(agentId: $a, credential: $c){ ok reason } }`, { a: t.id, c });
+      assert.ok(!JSON.stringify(r).includes("SECRET-VALUE"), JSON.stringify(r));
+    }
+    assert.ok(!t.logs.join("\n").includes("SECRET-VALUE"));
+  } finally { await t.close(); }
+});
+
+test("namedAgentChanged: agentAuth.notify streams the agent; a removed agent comes as removed=true", async () => {
+  const { createAgentAuthState } = await import("../src/agent-auth.js");
+  const { subscriptionResolvers } = await import("../src/graphql/resolvers/subscription.js");
+  const auth = createAgentAuthState();
+  const present = new Set(["a-1"]);
+  const store = { get: async (id: string) => (present.has(id) ? { id, name: "n", kind: "claude", isDefault: false, createdAt: "" } : null) };
+  const services = { agentAuth: auth, namedAgents: store, namedAgentSessions: () => [] };
+  const it = (await subscriptionResolvers.namedAgentChanged!.subscribe(null, {}, { services } as never))[Symbol.asyncIterator]();
+  auth.notify("a-1");
+  const a = (await it.next()).value as { id: string; removed: boolean; agent: { id: string; loginStatus: string } | null };
+  assert.equal(a.removed, false);
+  assert.equal(a.agent?.id, "a-1");
+  present.clear();
+  auth.notify("a-1");
+  const b = (await it.next()).value as { removed: boolean; agent: unknown };
+  assert.equal(b.removed, true);
+  assert.equal(b.agent, null);
+  await it.return?.();
 });

@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { agentOf, createAdapters, isDefaultAgent, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
+import { agentOf, createAdapters, isClaudeKind, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 
 /** 名前つきの agent の起動の差分。executable = 実行 file の path（無ければ今の解決結果）。env = 置き場の env（CLAUDE_CONFIG_DIR / CODEX_HOME）。既定の agent では渡さない。 */
@@ -709,7 +709,7 @@ export function createRemoteControlSupervisor(opts: {
     const adapter = adapterOf(e.agent);
     // X4: claude と codex（codex app-server）。他の部品は会話の表示を持たない
     const isCodex = agentOf(e.agent) === "codex";
-    if (!adapter || !(isDefaultAgent(e.agent) || isCodex)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
+    if (!adapter || !(isClaudeKind(e.agent) || isCodex)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
     const rc = currentRc(name);
     let named = e.named;
     if (e.namedResolve) {

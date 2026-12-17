@@ -15,5 +15,7 @@ export const subscriptionTypeDefs = /* GraphQL */ `
     approvalsChanged: ApprovalChange!
     """ center の更新の状態の変化。購読した時に今の状態を 1 回出し、以降は変わった時だけ。入れ替えの最中は center が止まって切れる（client は戻ってから centerUpdate を取り直す）。 """
     centerUpdateChanged: CenterUpdate!
+    """ 1 つの agent の状態が変わった時（確認の結果・ログインの進み・失敗の印・追加・変更）。削除は removed=true。 """
+    namedAgentChanged: NamedAgentChange!
   }
 `;
