@@ -4,6 +4,8 @@ import { createNamedAgentStore } from "./named-agents.js";
 import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
 import { createAgentLoginManager } from "./agent-login.js";
 import { createAgentAuthState } from "./agent-auth.js";
+import { createBufferBudget } from "./conversation/buffer-budget.js";
+import { createConversationHub } from "./conversation/conversation-hub.js";
 import { resolveCodex } from "./agents/codex/path.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
@@ -217,7 +219,6 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
   let codexExe: Promise<string> | undefined;
-  const agentAuth = createAgentAuthState();
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
@@ -227,6 +228,18 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       return codexExe;
     },
   });
+  // login の状態の導出・確かめ・失敗の印（A.7）。会話の event は hub の observe から入る（sessions は後で作る。呼ばれるのは作られた後）
+  const agentAuth = createAgentAuthState({
+    dir: stateDir,
+    listIds: async () => (await namedAgents.list()).map((a) => a.id),
+    probe: (id) => agentLogin.probeAgentLogin(id),
+    loginActive: (id) => agentLogin.hasActiveAttempt(id),
+    onLoginEnd: (fn) => { agentLogin.onAttemptEnd((id, state) => fn(id, state === "succeeded")); },
+    agentIdOf: (session) => { const main = mainOf(session) ?? session; return sessions.list().find((x) => x.name === main)?.agentId; },
+    log,
+  });
+  const convBudget = createBufferBudget();
+  const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
@@ -267,7 +280,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     tempStateDir: stateDir,
     tempGateUrl: () => (httpPort === null ? undefined : `http://${centerHostOf(args.bind)}:${httpPort}/temp-gate`),
     // 起動前の関門（B21）の信頼の記録
-    conversation: { trustFile: join(stateDir, "conversation-trust.json") },
+    conversation: { trustFile: join(stateDir, "conversation-trust.json"), budget: convBudget, hub: convHub },
     // 会話の表示の session（stream）の AgentEvent を今の購読者へ（B15。conversationView が false なら来ない）
     onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,
@@ -605,6 +618,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // transport を先に繋いでから、控えの復元と autostart をバックグラウンドで進める
   void remotes.restore().catch((e: unknown) => log(`remote 記録の復元失敗: ${e instanceof Error ? e.message : String(e)}`));
   claudeUsage.start();
+  // 全行の login の確かめ（起動を待たせない。同時 3 行まで）
+  agentAuth.checkAll("startup");
   // 一時チャットが開ける状態かを早く知る為に、壁の確かめと参照フォルダの写しを 1 回（log に 1 行）
   void sessions.temp?.selfCheck(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR));
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）

@@ -38,6 +38,8 @@ export type ConversationHubOptions = {
   pairSlack?: number;
   maxBacklogEvents?: number;
   maxBacklogBytes?: number;
+  /** 入れた event を見る（C2: login の失敗の印）。例外は無視する。 */
+  observe?: (session: string, e: ConversationEvent) => void;
 };
 
 export type ConversationHub = {
@@ -153,6 +155,7 @@ export function createConversationHub(opts: ConversationHubOptions): Conversatio
         if (k !== undefined) s.index.set(k, e.seq);
         prune(s, session);
         appended.push(e);
+        try { opts.observe?.(session, e); } catch { /* 観測の失敗で配りを止めない */ }
         deliver(s, e);
       }
       return appended;

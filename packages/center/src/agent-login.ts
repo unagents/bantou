@@ -38,6 +38,12 @@ export interface AgentLoginAttemptView {
 
 export class AgentLoginError extends Error {}
 
+/** 確かめの結果（A.7）。claude: auth status --json の loggedIn・loginExpiresAt、codex: login status の終了 code。それ以外は読まない・残さない。 */
+export type ProbeResult =
+  | { state: "in"; expiresAt: number | null }
+  | { state: "out" }
+  | { state: "unavailable"; reason: string };
+
 export interface AgentLoginTimings {
   claudeMs: number;
   codexMs: number;
@@ -91,6 +97,12 @@ export interface AgentLoginManager {
   cancelAgentLogin(attemptId: string): Promise<AgentLoginAttemptView>;
   agentLoginAttempt(attemptId: string): AgentLoginAttemptView | null;
   checkAgentLogin(agentId: string): Promise<AgentLoginCheck>;
+  /** 状態の確かめ（A.7）。覚えを使わず 1 回走らせる。terminal の行は置き場の env を渡さない。同じ行に同時に 1 本（走っている間は同じ結果を待つ）。 */
+  probeAgentLogin(agentId: string): Promise<ProbeResult>;
+  /** 動いている login の試みが在るか。 */
+  hasActiveAttempt(agentId: string): boolean;
+  /** login の試みが終わった時（成功・失敗・取り消し・時間切れ）。解除関数を返す。 */
+  onAttemptEnd(fn: (agentId: string, state: AgentLoginState) => void): () => void;
   /** 一覧の login（process を起こさない。覚えが無ければ UNKNOWN）。 */
   cachedAgentLogin(agentId: string): AgentLoginListValue;
   /** path を変えた時など: login の状態の覚えを消す（次の確かめで取り直す）。 */
@@ -204,6 +216,8 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   const byAgent = new Map<string, string>();
   const lastStart = new Map<string, number>();
   const checks = new Map<string, { at: number; v: AgentLoginCheck }>();
+  const probing = new Map<string, Promise<ProbeResult>>();
+  const endListeners = new Set<(agentId: string, state: AgentLoginState) => void>();
   const checking = new Map<string, Promise<AgentLoginCheck>>();
   let statusActive = 0;
   const statusWaiters: (() => void)[] = [];
@@ -234,6 +248,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     if (a.timer) { clearTimeout(a.timer); a.timer = null; }
     if (a.stepTimer) { clearTimeout(a.stepTimer); a.stepTimer = null; }
     checks.delete(a.agentId);
+    for (const fn of [...endListeners]) { try { fn(a.agentId, state); } catch { /* 1 つの購読の失敗で他を止めない */ } }
   }
 
   function killGroup(a: Attempt, sig: NodeJS.Signals): void {
@@ -299,31 +314,58 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   }
 
   /** `auth status --json` / `login status` を同じ env で流す。 */
-  function runStatus(kind: AgentKind, exe: string, env: Record<string, string>): Promise<AgentLoginCheck> {
-    return withStatusSlot(() => new Promise<AgentLoginCheck>((res) => {
+  function runProbe(kind: AgentKind, exe: string, env: Record<string, string>): Promise<ProbeResult> {
+    return withStatusSlot(() => new Promise<ProbeResult>((res) => {
       const args = kind === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
       let child: ChildProcess;
-      try { child = spawn(exe, args, { env, shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] }); } catch { res("UNKNOWN"); return; }
+      try { child = spawn(exe, args, { env, shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] }); } catch { res({ state: "unavailable", reason: "実行 file が見つからない" }); return; }
       let out = "";
       let done = false;
       const kill = () => { try { if (child.pid) process.kill(-child.pid, "SIGKILL"); } catch { /* 居ない */ } };
-      const tm = setTimeout(() => { if (!done) { done = true; kill(); res("UNKNOWN"); } }, t.statusTimeoutMs);
+      const tm = setTimeout(() => { if (!done) { done = true; kill(); res({ state: "unavailable", reason: "確認が時間切れ" }); } }, t.statusTimeoutMs);
       child.stdout?.on("data", (b: Buffer) => { if (out.length < 65536) out += String(b); });
-      child.on("error", () => { if (!done) { done = true; clearTimeout(tm); res("UNKNOWN"); } });
+      child.on("error", (e: NodeJS.ErrnoException) => { if (!done) { done = true; clearTimeout(tm); res({ state: "unavailable", reason: e.code === "ENOENT" || e.code === "EACCES" ? "実行 file が見つからない" : "実行 file が壊れている" }); } });
       child.on("close", (code) => {
         clearTimeout(tm);
         kill();
         if (done) return;
         done = true;
-        if (kind === "codex") { res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN"); return; }
-        // claude: json の loggedIn だけを読む（他の項目は保持しない）。json が読めなければ終了 code
-        let logged: unknown;
-        try { logged = (JSON.parse(out) as { loggedIn?: unknown }).loggedIn; } catch { logged = undefined; }
-        if (logged === true) res("OK");
-        else if (logged === false) res("NONE");
-        else res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN");
+        if (kind === "codex") { res(code === 0 ? { state: "in", expiresAt: null } : code === 1 ? { state: "out" } : { state: "unavailable", reason: "実行 file が壊れている" }); return; }
+        // claude: json の loggedIn と loginExpiresAt だけを読む（他の項目は保持しない）
+        let j: { loggedIn?: unknown; loginExpiresAt?: unknown } | undefined;
+        try { j = JSON.parse(out) as typeof j; } catch { j = undefined; }
+        if (!j || typeof j !== "object" || typeof j.loggedIn !== "boolean") { res({ state: "unavailable", reason: "確認の結果を読めない" }); return; }
+        if (!j.loggedIn) { res({ state: "out" }); return; }
+        const ms = typeof j.loginExpiresAt === "string" ? Date.parse(j.loginExpiresAt) : NaN;
+        res({ state: "in", expiresAt: Number.isFinite(ms) ? ms : null });
       });
     }));
+  }
+  const legacy = (r: ProbeResult): AgentLoginCheck => (r.state === "in" ? "OK" : r.state === "out" ? "NONE" : "UNKNOWN");
+  const runStatus = async (kind: AgentKind, exe: string, env: Record<string, string>): Promise<AgentLoginCheck> => legacy(await runProbe(kind, exe, env));
+
+  /** 確かめの相手。terminal の行は置き場の env を渡さない（端末のログインを読むだけ。置き場も作らない）。 */
+  async function probeTarget(agentId: string): Promise<{ kind: AgentKind; exe: string; env: Record<string, string> } | { reason: string }> {
+    const a = await opts.store.get(agentId);
+    if (!a) return { reason: "agent が見つからない" };
+    let exe: string;
+    if (a.path) {
+      const q = checkExecutableQuick(a.path);
+      if (!q.ok) return { reason: "実行 file が見つからない" };
+      exe = q.resolvedPath;
+    } else {
+      try { exe = await defaultExe(a.kind); } catch { return { reason: "実行 file が見つからない" }; }
+    }
+    const browser = ensureNoBrowser(opts.dir);
+    if (homeOfRecord(a) === "terminal") {
+      const env = loginEnv(a.kind, baseEnv, "", browser);
+      delete env[homeEnvName(a.kind)];
+      return { kind: a.kind, exe, env };
+    }
+    let home: string | null;
+    try { home = await opts.store.ensureHome(agentId); } catch (e) { return { reason: `置き場を作れない（${e instanceof Error ? e.message.slice(0, 80) : "不明"}）` }; }
+    if (!home) return { reason: "置き場を作れない" };
+    return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser) };
   }
 
   async function target(agentId: string): Promise<{ kind: AgentKind; exe: string; env: Record<string, string> }> {
@@ -364,6 +406,23 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
 
   const mgr: AgentLoginManager = {
     forgetAgentLoginCheck(agentId) { checks.delete(agentId); },
+    probeAgentLogin(agentId) {
+      const p0 = probing.get(agentId);
+      if (p0) return p0;
+      const p = (async (): Promise<ProbeResult> => {
+        const tg = await probeTarget(agentId);
+        if ("reason" in tg) return { state: "unavailable", reason: tg.reason };
+        return runProbe(tg.kind, tg.exe, tg.env);
+      })().catch((): ProbeResult => ({ state: "unavailable", reason: "確認できない" })).finally(() => probing.delete(agentId));
+      probing.set(agentId, p);
+      return p;
+    },
+    hasActiveAttempt(agentId) {
+      const id = byAgent.get(agentId);
+      const a = id ? attempts.get(id) : undefined;
+      return !!a && !isFinal(a.state);
+    },
+    onAttemptEnd(fn) { endListeners.add(fn); return () => { endListeners.delete(fn); }; },
     async startAgentLogin(agentId) {
       sweep();
       const curId = byAgent.get(agentId);

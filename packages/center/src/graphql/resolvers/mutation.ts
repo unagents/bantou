@@ -82,7 +82,8 @@ export const mutationResolvers: Record<string, Resolver> = {
     try {
       const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path) });
       services.agentAuth?.notify(a.id);
-      return namedAgentView(a, [], await store.versionOf(a), services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN");
+      void services.agentAuth?.check(a.id, false);
+      return namedAgentView(a, [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
     } catch (e) { throw opFailed(e); }
   },
   updateNamedAgent: async (_p, args, { services }) => {
@@ -90,10 +91,10 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true });
-      if (args.path != null || args.clearPath === true) services.agentLogin?.forgetAgentLoginCheck?.(a.id);
+      if (args.path != null || args.clearPath === true) { services.agentLogin?.forgetAgentLoginCheck?.(a.id); services.agentAuth?.invalidate(a.id); }
       services.agentAuth?.notify(a.id);
       // path を変えた時は版の覚えが別の key になり取り直す。sessions は「次の起動から新しい実行 file を使う」session（動いている物は起こし直さない）
-      return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN");
+      return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
     } catch (e) { throw opFailed(e); }
   },
   deleteNamedAgent: async (_p, args, { services }) => {
@@ -101,7 +102,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       const removed = await store.remove(String(args.id));
-      if (removed) services.agentAuth?.notify(String(args.id));
+      if (removed) { services.agentAuth?.forget(String(args.id)); services.agentAuth?.notify(String(args.id)); }
       return removed;
     } catch (e) { throw opFailed(e); }
   },
@@ -127,11 +128,12 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!m || !store) throw opFailed(new Error("名前つきの agent の login を扱えない center"));
     try {
       const id = String(args.agentId);
-      await m.checkAgentLogin(id);
-      services.agentAuth?.notify(id);
+      if (!(await store.get(id))) throw new Error(`agent「${id}」が見つからない`);
+      // 今すぐ確かめ直す（覚えを使わない。「確認中」を見せる）
+      if (services.agentAuth) await services.agentAuth.check(id, true); else await m.checkAgentLogin(id);
       const a = await store.get(id);
       if (!a) throw new Error(`agent「${id}」が見つからない`);
-      return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), m.cachedAgentLogin(a.id));
+      return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
     } catch (e) { throw opFailed(e); }
   },
   // クレデンシャルの貼り付け（C4 が実体を入れる）。P0: 保存せず、断る。渡された値は読まない・log・error・返事に入れない

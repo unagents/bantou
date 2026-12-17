@@ -126,7 +126,7 @@ type NamedAgent {
 
 `login`（古い値）への対応: SIGNED_IN→OK、NEEDS_LOGIN→NONE、IN_PROGRESS→IN_PROGRESS、CHECKING・UNAVAILABLE→UNKNOWN。
 
-**Query**: `namedAgents(refreshVersions: Boolean): [NamedAgent!]!`（引数は同じ）。**返す前に、覚えが 60 秒より古い／無い行の確認を裏で始め（待たない）、その行は `CHECKING` で返す**。確認が済むと `namedAgentChanged` が流れる。
+**Query**: `namedAgents(refreshVersions: Boolean): [NamedAgent!]!`（引数は同じ）。**返す前に、覚えが 60 秒より古い／無い行の確認を裏で始める（待たない）。覚えが一度も無い行だけ `CHECKING` で返し、前の結果が在る行は、裏で確かめている間も前の結果を返す**（60 秒ごとに「確認中」が光って消えるのを避ける。`CHECKING` は結果がまだ無い行と、利用者が「確認し直す」を押した行だけ）。結果が変わった時だけ `namedAgentChanged` が流れる（同じ中身は流さない）。
 
 **Mutation（足す・変える）**:
 
@@ -188,14 +188,16 @@ interface AgentAuthState {                                                     /
 
 ### A.7 自動の確かめと、状態の移り方
 
-**確認の契機**（全行が対象。`isDefault` の除外を無くす）: ① `namedAgents` の読み（覚えが 60 秒より古い行だけ。裏で）② center の起動の後（`checkAll("startup")`。起動を待たせない・同時 3 行まで）③ ログインの成功の後（その行）④ `checkAgentLogin`。**結果が出たら `namedAgentChanged` で配る**。
+**確認の契機**（全行が対象。`isDefault` の除外を無くす）: ① `namedAgents` の読み（覚えが 60 秒より古い行だけ。裏で）② center の起動の後（`checkAll("startup")`。起動を待たせない・同時 3 行まで）③ ログインの試みの終わり（成功・失敗・時間切れ・取り消し。成功なら印を消して確かめ直す）④ `checkAgentLogin`（「確認し直す」。この時だけ CHECKING を見せる）。**結果が前と違う時だけ `namedAgentChanged` で配る**。確かめは 1 行につき同時に 1 本、一覧の読みでは 60 秒に 1 回まで。terminal の行も確かめる（置き場の env を渡さない）。
 
 **確認の中身**:
 - claude: `auth status --json`（env は loginEnv。:4.1）。`loggedIn:false` → NEEDS_LOGIN（「ログインしていない」）。`loggedIn:true` で `loginExpiresAt`（ISO か null。2.1.347 の実測）が過去 → NEEDS_LOGIN（「期限が切れた」）。それ以外 → SIGNED_IN。json が読めない・5 秒の時間切れ・実行 file が無い → UNAVAILABLE（理由つき）。
 - codex: `codex login status` の終了 code（0 = SIGNED_IN、1 = NEEDS_LOGIN）。期限は無い（null）。他は UNAVAILABLE。
 - `home: "terminal"` の行は env を渡さず確かめる（端末のログインを読むだけ）。**確認済み（macOS・claude 2.1.347）**: `CLAUDE_CONFIG_DIR` を渡さない `auth status --json` は端末のログインを読む（loggedIn true、authMethod claude.ai、loginExpiresAt は ISO の時刻）。読めない環境では UNAVAILABLE（「端末のログインを読めない。ログインし直す」）にして釦を出す。
 
-**状態の導出の優先順**: IN_PROGRESS（動いている試み）> 失敗の印（NEEDS_LOGIN「会話で認証に失敗した」）> 確認中（覚え無し・古い）→ CHECKING > 確認の結果。
+**状態の導出の優先順**: IN_PROGRESS（動いている試み）> 失敗の印（NEEDS_LOGIN「会話で認証に失敗した」）> 確認中（覚えが一度も無い・「確認し直す」の間だけ。古い覚えは前の結果のまま）→ CHECKING > 確認の結果。
+
+**印を付ける event の条件（実装）**: center の起動より後に起きた event だけ（会話の記録の読み直しでは付けない）。同じ session の `divider`（起こし直し・切り替え）より前の失敗は付けない。一時チャットは親の session の行に付く。印は、その行の session の「後の turn が成功で終わった」時に消える（失敗した turn の終わりでは消えない）。
 
 **失敗の印（会話の認証失敗）**:
 - 立てる: claude は session の notice `auth_required`（normalize.ts:260）が出た時、**その session の agentId の行に** `markAuthFailed`。codex は `conversation/codex-normalize.ts:205` が codexErrorInfo の unauthorized を notice `auth_required` に変えている（**確認済み**）。**失敗の印は claude・codex の両方に付ける**（その session の agentId の行に `markAuthFailed`）。
