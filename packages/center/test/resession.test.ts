@@ -392,6 +392,22 @@ test("file にも書けない時: memory に届かなければ断る（引継ぎ
   assert.ok(!ok.logs.some((l) => l.includes("file を書けない")), "memory に保存できた時は file に触らない");
 });
 
+test("受理の返事: 起動し直す前に別の発言が届いたら見送られる事と、もう一度呼ぶ事が書いてある。見送られた後の呼び直しで 1 回だけ起動し直す", async () => {
+  const u = unit();
+  const first = await u.res.request("pm1", HANDOFF);
+  for (const w of ["turn を終えると center が新しい会話で起動し直す", "別の発言や知らせが届いたら、この受理は見送られている", "応じた後に、もう一度 session_resession を呼ぶ"]) assert.ok(first.restart.includes(w), w);
+  onHook(u.res, "pm1", hookOf("UserPromptSubmit")); // 受理の後、turn の終わりの前に別の発言が届く
+  assert.equal(u.res.pending("pm1"), false);
+  onHook(u.res, "pm1", hookOf("Stop"));
+  await sleep(20);
+  assert.equal(u.restarts(), 0);
+  const second = await u.res.request("pm1", `${HANDOFF} 2 回目`);
+  assert.equal(second.restart, first.restart);
+  u.state.info = { ...u.state.info!, activity: "idle" } as SessionInfo;
+  onHook(u.res, "pm1", hookOf("Stop"));
+  await until(() => u.restarts() === 1);
+});
+
 test("再起動は SessionStart を待たず、起動の指示（prompt）を restartFresh へ渡す。貼り付けの入力は送らない。再起動が済めば印は無い（pending = false）", async () => {
   const u = unit();
   await u.res.request("pm1", HANDOFF);

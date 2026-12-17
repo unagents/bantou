@@ -658,7 +658,7 @@ export function createResessioner(deps: ResessionDeps): Resessioner {
       marks.set(session, { kind: "restart", id, stored, phase: "waiting-stop", since: at });
       stopping(session, true);
       log(`リセッション申告を受理: session=${session} id=${id} stored=${stored} bytes=${handoff.length}`);
-      return { accepted: true, handoff_id: id, stored, restart: "このあと turn を終えると center が新しい会話で起動し直す。短く再起動すると言って turn を終える" };
+      return { accepted: true, handoff_id: id, stored, restart: "このあと turn を終えると center が新しい会話で起動し直す。短く再起動すると言って turn を終える。ただし、起動し直す前に別の発言や知らせが届いたら、この受理は見送られている（起動し直さない）。届いた物に応じた後に、もう一度 session_resession を呼ぶ" };
     },
 
     onEvents(session, events) {
