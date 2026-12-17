@@ -271,7 +271,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
           if (!ag) return void json({ submitAgentCredential: { ok: false, reason: "agent が無い", agent: null } });
           if (!agentCredentialResult.ok) return void json({ submitAgentCredential: { ...agentCredentialResult, agent: null } });
           setAgent(String(ag.id), { login: "OK", loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "TOKEN" });
-          json({ submitAgentCredential: { ok: true, reason: null, agent: v2Agent(ag) } });
+          json({ submitAgentCredential: { ...agentCredentialResult, agent: v2Agent(ag) } });
         };
         answer();
         return true;

@@ -113,11 +113,12 @@ test("paste refused: the reason is shown, the field is empty, the agent stays as
   await expect(row.getByTestId("agent-credential-input")).toHaveValue("");
   await expect(row.getByTestId("named-agent-row-login")).toHaveText("ログイン済み（操作は不要）");
   expect(await holds(page, FAKE)).toBe(false);
-  await mock(page, (m) => { m.agentCredentialResult = { ok: true, reason: null }; });
+  await mock(page, (m) => { m.agentCredentialResult = { ok: true, reason: "使用量の上限に当たっているが、token は有効" }; });
   await row.getByTestId("agent-credential-input").fill(FAKE);
   await row.getByTestId("agent-credential-submit").click();
   await expect(row.getByTestId("agent-credential-error")).toHaveCount(0);
   await expect(row.getByTestId("agent-credential-done")).toBeVisible();
+  await expect(row.getByTestId("agent-credential-note")).toHaveText("使用量の上限に当たっているが、token は有効");
 });
 
 test("what is told before: codex's key is billed; an agent on the terminal's login gets its own (codex: the conversations, and its running sessions first)", async ({ page }) => {

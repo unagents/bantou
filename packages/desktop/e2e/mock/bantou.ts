@@ -673,7 +673,7 @@ export class MockBantou {
       if (!ag) return { submitAgentCredential: { ok: false, reason: "agent が無い", agent: null } };
       if (!this.agentCredentialResult.ok) return { submitAgentCredential: { ...this.agentCredentialResult, agent: null } };
       this.centerAgentSet(String(ag.id), { login: "OK", loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "TOKEN" });
-      return { submitAgentCredential: { ok: true, reason: null, agent: this.v2Agent(ag) } };
+      return { submitAgentCredential: { ...this.agentCredentialResult, agent: this.v2Agent(ag) } };
     }
     if (op === "CheckAgentLogin") {
       const ag = list.find((x) => x.id === v.agentId);

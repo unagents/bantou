@@ -52,6 +52,8 @@ const notes = computed(() => inheritedNotes(before, running.value));
 const secret = ref("");
 const sending = ref(false);
 const error = ref<string | null>(null);
+/** What the center tells along with a success (e.g. the plan's limit is reached, the token itself is good). */
+const doneNote = ref<string | null>(null);
 async function submitPaste() {
   if (sending.value) return;
   const value = credentialValue(secret.value);
@@ -63,8 +65,10 @@ async function submitPaste() {
   await panel.value?.cancelPending(true);
   const r = await agentCredentialSubmit(props.agent.id, value);
   sending.value = false;
-  if (r.ok) finish("paste");
-  else error.value = r.reason ?? "理由は分からない";
+  if (r.ok) {
+    doneNote.value = r.reason;
+    finish("paste");
+  } else error.value = r.reason ?? "理由は分からない";
 }
 onBeforeUnmount(() => (secret.value = ""));
 
@@ -187,6 +191,7 @@ defineExpose({
 
     <template v-if="succeeded">
       <p v-if="succeeded === 'paste'" class="text-cork-muted text-xs" data-testid="agent-credential-done">ログインできた</p>
+      <p v-if="doneNote" class="text-cork-muted text-xs break-words" data-testid="agent-credential-note">{{ doneNote }}</p>
       <p v-if="succeeded === 'paste' && pastedOverBrowserNote(before)" class="text-cork-muted text-xs" data-testid="agent-credential-over-browser">{{ pastedOverBrowserNote(before) }}</p>
       <div v-if="now.length || later.length || listUnknown" class="flex flex-col gap-2 text-xs" data-testid="agent-login-after">
         <p>動いている session{{ listUnknown ? "" : `（${[...now, ...later].join("、")}）` }}は、起こし直すまで今のログインのまま</p>

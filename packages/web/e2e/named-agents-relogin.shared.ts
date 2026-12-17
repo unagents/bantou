@@ -6,12 +6,13 @@ import type { Stack } from "./stack";
 // are restarted (the same checks as the desktop's e2e/named-agents-relogin.spec.ts), at PC and phone width.
 const base = { path: null, version: null, versionReason: null, warning: null, login: "NONE", sessions: [], sessionCount: 0 };
 const AGENTS = [
-  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },
+  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: false, loginHome: "TERMINAL" },
   { ...base, id: "a2", name: "work", kind: "claude", isDefault: false },
 ];
 
 function seed(stack: Stack, refusal: Record<string, string> = {}) {
   stack.setNamedAgents(AGENTS);
+  stack.setAgentsV2(true);
   stack.setAgentLoginSupported(true);
   stack.setAgentLoginRefuse(null);
   stack.center.tools.set("restart_refusal", refusal as never);

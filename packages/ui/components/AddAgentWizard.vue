@@ -19,7 +19,7 @@ const kinds = ref<CenterAgent[]>([]);
 const created = ref<NamedAgent | null>(null);
 const saving = ref(false);
 const error = ref<string | null>(null);
-const checkResult = ref<{ ok: boolean; text: string } | null>(null);
+const checkResult = ref<{ ok: boolean; text: string; warning?: string | null } | null>(null);
 const checking = ref(false);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
 
@@ -51,7 +51,7 @@ async function check() {
   checking.value = true;
   try {
     const r = await agentExecutableCheck(kind.value, path.value.trim());
-    checkResult.value = r.ok ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}` } : { ok: false, text: r.reason ?? "使えません" };
+    checkResult.value = r.ok ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}`, warning: r.warning ?? null } : { ok: false, text: r.reason ?? "使えません" };
   } catch (e) {
     checkResult.value = { ok: false, text: messageOf(e) };
   } finally {
@@ -120,6 +120,7 @@ const title = computed(() => ({ kind: "エージェントを追加（1/3 種類�
               <UButton size="sm" variant="soft" label="確かめる" :loading="checking" :disabled="!path.trim()" data-testid="wizard-path-check" @click="check" />
             </div>
             <p v-if="checkResult" class="text-xs whitespace-pre-wrap" :class="checkResult.ok ? 'text-cork-muted' : 'text-cork-danger-text'" data-testid="wizard-path-result">{{ checkResult.text }}</p>
+            <p v-if="checkResult?.warning" class="text-cork-warning-text text-xs whitespace-pre-wrap" data-testid="wizard-path-warning">注意: {{ checkResult.warning }}</p>
           </div>
           <div class="flex justify-end gap-2">
             <UButton variant="ghost" color="neutral" label="やめる" data-testid="wizard-cancel" @click="close" />
