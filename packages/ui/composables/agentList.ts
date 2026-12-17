@@ -28,6 +28,8 @@ export function useAgentList(follow: "always" | "empty" = "always") {
   /** Changes that came while the list was being read: newer than that read's answer. */
   let during: Map<string, NamedAgent | null> | null = null;
   let reads = 0;
+  /** A login succeeded a moment ago: until then the list is read at a short interval (see `agentPollMs`). */
+  let soonUntil = 0;
 
   function show(list: NamedAgent[]) {
     rows.value = list;
@@ -59,6 +61,11 @@ export function useAgentList(follow: "always" | "empty" = "always") {
       }
     }
   }
+  /** After a login: read now, and follow the center's check of it. */
+  function afterLogin(): Promise<void> {
+    soonUntil = Date.now() + 12_000;
+    return reload();
+  }
   const wanted = () => started && !gone && state.value.kind !== "old" && (follow === "always" || state.value.kind === "empty");
   /** Open or close the stream and the interval for what is shown now. */
   function sync() {
@@ -70,7 +77,7 @@ export function useAgentList(follow: "always" | "empty" = "always") {
     }
     if (timer) clearTimeout(timer);
     timer = null;
-    const ms = wanted() ? agentPollMs(rows.value, { streaming, rejected }) : null;
+    const ms = wanted() ? agentPollMs(rows.value, { streaming, rejected, soon: Date.now() < soonUntil }) : null;
     if (ms !== null) timer = setTimeout(tick, ms);
   }
   function tick() {
@@ -124,5 +131,5 @@ export function useAgentList(follow: "always" | "empty" = "always") {
     if (timer) clearTimeout(timer);
     if (started) document.removeEventListener("visibilitychange", onVisible);
   });
-  return { state, rows, legacy, reload, start };
+  return { state, rows, legacy, reload, afterLogin, start };
 }

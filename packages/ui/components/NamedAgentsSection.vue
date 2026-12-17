@@ -101,7 +101,7 @@ const buttonOf = (a: NamedAgent) => {
   return loginId.value === a.id ? { label: "閉じる", icon: "i-lucide-x", primary: false } : { label: v.button, icon: "i-lucide-log-in", primary: v.primary };
 };
 function onLoginDone(ok: boolean) {
-  if (ok) void load(true);
+  if (ok) void list.afterLogin();
 }
 async function checkLogin(a: NamedAgent) {
   loginNote.value = null;
@@ -128,7 +128,7 @@ watch(
 // --- add (the wizard; the same as the first run's) ---
 const wizardOpen = ref(false);
 function onWizardChanged() {
-  void load(true);
+  void list.afterLogin(); // an agent was made, or logged in
 }
 
 // --- change ---

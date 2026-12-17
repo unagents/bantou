@@ -47,7 +47,7 @@ test("(a) the list: every agent is shown alike (no mark of a default one, the sa
   const claude = sec.getByTestId("named-agent-row-claude");
   await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(0);
   await expect(sec).not.toContainText("（既定）");
-  await expect(claude.getByTestId("named-agent-row-path")).toHaveText("既定 · 2.0.0");
+  await expect(claude.getByTestId("named-agent-row-path")).toHaveText("実行 file は既定の場所 · 2.0.0");
   await expect(claude.getByTestId("named-agent-row-login")).toHaveText("ログイン済み（操作は不要）");
   await expect(sec.getByTestId("named-agent-row-menu")).toHaveCount(3);
   const work = sec.getByTestId("named-agent-row-work");

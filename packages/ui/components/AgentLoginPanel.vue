@@ -16,8 +16,10 @@ const props = withDefaults(
     attemptId?: string | null;
     /** Inside the login step (it has the frame and the title). */
     embedded?: boolean;
+    /** It has its own 「閉じる」 (false: what it is in has one). */
+    closable?: boolean;
   }>(),
-  { autoStart: false, attemptId: null, embedded: false },
+  { autoStart: false, attemptId: null, embedded: false, closable: true },
 );
 const emit = defineEmits<{ done: [ok: boolean]; close: []; started: [attemptId: string] }>();
 
@@ -252,7 +254,7 @@ const finished = computed(() => !!state.value && loginFinished(state.value));
       <UButton v-if="!finished && attempt" size="sm" variant="ghost" color="neutral" label="やめる" :disabled="busy" data-testid="agent-login-cancel" @click="cancel" />
       <span v-if="showRetry && retryWait > 0" class="text-cork-muted self-center text-xs" data-testid="agent-login-retry-wait">あと {{ retryWait }} 秒</span>
       <UButton v-if="showRetry" size="sm" label="やり直す" :loading="busy" :disabled="retryWait > 0" data-testid="agent-login-retry" @click="start" />
-      <UButton v-if="finished || (!attempt && error) || (lost && !attempt)" size="sm" variant="ghost" color="neutral" label="閉じる" data-testid="agent-login-close" @click="emit('close')" />
+      <UButton v-if="closable && ((finished && !(embedded && state === 'SUCCEEDED')) || (!attempt && error) || (lost && !attempt))" size="sm" variant="ghost" color="neutral" label="閉じる" data-testid="agent-login-close" @click="emit('close')" />
     </div>
   </div>
 </template>

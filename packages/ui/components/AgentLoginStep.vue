@@ -13,8 +13,10 @@ const props = withDefaults(
     direct?: boolean;
     /** The attempt this step's parent started before (the step made again): read it again, start nothing. */
     attemptId?: string | null;
+    /** It has its own 「閉じる」 (the wizard has one already). */
+    closable?: boolean;
   }>(),
-  { paste: true, direct: false, attemptId: null },
+  { paste: true, direct: false, attemptId: null, closable: true },
 );
 const emit = defineEmits<{ done: [ok: boolean]; close: []; started: [attemptId: string] }>();
 
@@ -162,6 +164,7 @@ defineExpose({
       v-show="method === 'browser'"
       ref="panel"
       embedded
+      :closable="closable"
       :agent-id="agent.id"
       :agent-name="agent.name"
       :auto-start="!attemptId"
@@ -209,7 +212,7 @@ defineExpose({
       </div>
       <p v-if="restarted.length" class="text-cork-muted text-xs" data-testid="agent-login-restarted">起こし直した: {{ restarted.join("、") }}</p>
       <p v-for="e in restartErrors" :key="e.name" class="text-cork-danger-text text-xs break-words" data-testid="agent-login-restart-error">{{ e.name }} を起こし直せなかった: {{ e.reason }}</p>
-      <div v-if="succeeded === 'paste'" class="flex justify-end">
+      <div v-if="closable" class="flex justify-end">
         <UButton size="sm" variant="ghost" color="neutral" label="閉じる" data-testid="agent-login-close" @click="emit('close')" />
       </div>
     </template>

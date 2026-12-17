@@ -5,7 +5,9 @@ import { agentKindLabel, agentPathLabel, loginLabel, namedAgentChoices, namedAge
 describe("namedAgents", () => {
   test("labels", () => {
     assert.equal(agentKindLabel("codex"), "Codex");
-    assert.equal(agentPathLabel({ path: null, version: "1.2" }), "既定 · 1.2");
+    assert.equal(agentPathLabel({ path: null, version: "1.2" }), "実行 file は既定の場所 · 1.2");
+    // what the center sends for every agent without a path: not said twice
+    assert.equal(agentPathLabel({ path: null, version: null, versionReason: "既定の探し方の実行 file（版はここでは取らない）" }), "実行 file は既定の場所");
     assert.equal(agentPathLabel({ path: "/x/claude", version: null, versionReason: "起動できない" }), "/x/claude · 起動できない");
     assert.equal(loginLabel("UNKNOWN"), "確認できない");
   });

@@ -78,6 +78,19 @@ export function namedAgentsLoginTests() {
     await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできた");
   });
 
+  test("agent login (b2): the center still lists the state before the login for a moment; the list follows its check", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    stack.setAgent("a2", { loginStatus: "NEEDS_LOGIN", loginReason: "ログインしていない" });
+    stack.patchAgentLogin({ state: "SUCCEEDED" });
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできた");
+    await expect(rowOf(sec, "work").getByTestId("agent-login-close")).toHaveCount(1);
+    await page.waitForTimeout(1_000);
+    stack.setAgent("a2", { loginStatus: "SIGNED_IN", loginReason: null });
+    await expect(rowOf(sec, "work").getByTestId("named-agent-row-login")).toHaveText("ログイン済み（操作は不要）", { timeout: 4_000 });
+  });
+
   test("agent login (c): a wrong code, a timeout and cancel show the reason and retry", async ({ page, stack }) => {
     const sec = await openSettings(page, stack);
     const panel = await openLogin(page, sec, "work");

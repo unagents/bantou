@@ -4,9 +4,14 @@ import { namedAgentOf } from "./agentView";
 /** The kind as shown (Claude / Codex); an unknown kind as is. */
 export const agentKindLabel = (kind: string): string => (kind === "claude" ? "Claude" : kind === "codex" ? "Codex" : kind);
 
-/** The executable and its version: 「既定」 without a path; the version, or 「版は不明」 without one. */
-export const agentPathLabel = (a: Pick<NamedAgent, "path" | "version"> & { versionReason?: string | null }): string =>
-  `${a.path ?? "既定"} · ${a.version ?? a.versionReason ?? "版は不明"}`;
+/**
+ * The executable and its version. Without a path the center looks for it by itself and does not ask its version: the reason it sends
+ * then only says so again, and is left out (a reason that tells something, e.g. 「版を読めない」, is shown).
+ */
+export const agentPathLabel = (a: Pick<NamedAgent, "path" | "version"> & { versionReason?: string | null }): string => {
+  const version = a.version ?? (a.versionReason?.startsWith("既定の探し方") ? null : a.versionReason) ?? (a.path ? "版は不明" : null);
+  return [a.path ?? "実行 file は既定の場所", version].filter(Boolean).join(" · ");
+};
 
 /** The login state of the old `login` field as shown (a short note after a check). No 「未確認」. */
 export const loginLabel = (login: NamedAgentLogin | string): string =>
@@ -55,10 +60,12 @@ export const agentsLoadOf = (rows: NamedAgent[]): AgentsLoad => (rows.length ? {
 
 /**
  * How long until the list is read again without the stream (null: not read). While a login is being checked or is going on: 3 s (A.5).
+ * `soon`: a login has just succeeded; the center checks it again and may still list the state before it.
  * Otherwise an older center (`rejected`) is not asked again; a newer one that this browser cannot stream is asked every 15 s.
  */
-export function agentPollMs(rows: Pick<NamedAgent, "loginStatus">[], s: { streaming: boolean; rejected: boolean }): number | null {
+export function agentPollMs(rows: Pick<NamedAgent, "loginStatus">[], s: { streaming: boolean; rejected: boolean; soon?: boolean }): number | null {
   if (s.streaming) return null;
+  if (s.soon) return 1_500;
   if (rows.some((r) => r.loginStatus === "CHECKING" || r.loginStatus === "IN_PROGRESS")) return 3_000;
   return s.rejected ? null : 15_000;
 }

@@ -141,7 +141,7 @@ const STEP_TEXT: Record<Step, string | undefined> = { kind: "1/3 使うエージ
         </template>
 
         <template v-else-if="step === 'login' && created">
-          <AgentLoginStep ref="login" :agent="created" :paste="paste" @done="onLoginDone" @close="close" />
+          <AgentLoginStep ref="login" :agent="created" :paste="paste" :closable="false" @done="onLoginDone" @close="close" />
           <p class="text-cork-muted text-xs">ここで閉じても「{{ created.name }}」は残る。ログインはいつでも出来る（center の設定 → エージェント）</p>
           <div class="flex justify-end">
             <UButton variant="ghost" color="neutral" label="閉じる" data-testid="wizard-close-login" @click="close" />

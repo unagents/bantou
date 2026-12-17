@@ -62,6 +62,9 @@ describe("the list without a re-read (A.5)", () => {
     assert.equal(agentPollMs([a("1")], old), null);
     assert.equal(agentPollMs([a("1")], off), 15000);
     assert.equal(agentPollMs([], off), 15000);
+    // right after a login the center may still list the state before it
+    assert.equal(agentPollMs([a("1", "NEEDS_LOGIN")], { ...off, soon: true }), 1500);
+    assert.equal(agentPollMs([a("1", "NEEDS_LOGIN")], { streaming: true, rejected: false, soon: true }), null);
   });
   test("the add dialog's choices: one that needs a login can be chosen and says so", () => {
     const [x, y, z] = namedAgentChoices([a("1"), a("2", "NEEDS_LOGIN"), { ...a("3"), kind: "codex" }], (k) => (k === "codex" ? { ok: false, reason: "実行 file が見つからない" } : { ok: true }));
