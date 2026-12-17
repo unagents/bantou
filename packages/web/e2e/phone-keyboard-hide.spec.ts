@@ -91,8 +91,12 @@ for (const { w, h } of SIZES) {
       await expect(page.getByTestId("status-bar").first()).toBeVisible();
       await expect.poll(gap).toBeLessThanOrEqual(24);
       // middle: scroll up, remember a row's place against the composer
-      await sc.evaluate((el) => (el.scrollTop = el.scrollTop - 400));
-      await page.waitForTimeout(200);
+      // a user's wheel first (a bare scrollTop is not the user's: the view would stay pinned to the bottom)
+      await sc.evaluate((el) => {
+        el.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+        el.scrollTop = el.scrollTop - 400;
+      });
+      await page.waitForTimeout(300);
       const probe = await sc.evaluate((el) => {
         const r = el.getBoundingClientRect();
         for (const n of Array.from(el.querySelectorAll('[data-testid="message-assistant"]'))) {
@@ -113,8 +117,26 @@ for (const { w, h } of SIZES) {
         return null;
       }, probe!.key);
       expect(after).not.toBeNull();
-      // the row the user reads stays where it was on the screen
-      expect(Math.abs((after as number) - probe!.top)).toBeLessThanOrEqual(3);
+      // the row the user reads stays where it was on the screen (reference: the row's own screen position; the header went up,
+      // so the conversation's top went up and the scroller top is not the reference)
+      expect(Math.abs((after as number) - probe!.top)).toBeLessThanOrEqual(4);
+      // keyboard closed: the row is still in view, at its place again
+      await input(page).blur();
+      await resetVisual(page);
+      await expect(page.getByTestId("status-bar").first()).toBeVisible();
+      await page.waitForTimeout(400);
+      const back = await sc.evaluate((el, key) => {
+        for (const n of Array.from(el.querySelectorAll('[data-testid="message-assistant"]'))) {
+          if (!(n.textContent ?? "").includes(key)) continue;
+          const b = n.getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          return { top: b.top, visible: b.bottom > r.top && b.top < r.bottom };
+        }
+        return null;
+      }, probe!.key);
+      expect(back).not.toBeNull();
+      expect(back!.visible).toBe(true);
+      expect(Math.abs(back!.top - probe!.top)).toBeLessThanOrEqual(4);
     });
 
     test("an ask card (in the conversation) stays; a send blurs and restores", async ({ page, stack }) => {

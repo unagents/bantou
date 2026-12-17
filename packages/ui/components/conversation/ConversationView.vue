@@ -227,10 +227,18 @@ onMounted(() => {
   const el = scroller.value;
   if (el) {
     viewport.value = viewportOf(el);
+    let lastTop = el.getBoundingClientRect().top;
     ro = new ResizeObserver(() => {
       if (el.clientHeight === 0) return; // 畳まれている間の 0 では測り直さない
+      // 上のヘッダーが keyboard で消える/戻る時、会話の上端が画面の上で動く。途中を読んでいる時は、行が画面の同じ所に
+      // 見えるよう、上端が動いた分だけ scrollTop を動かす（一番下に付いている時は pinBottom が置く）。
+      const top = el.getBoundingClientRect().top;
+      const shift = top - lastTop;
+      lastTop = top;
       viewport.value = viewportOf(el);
-      void relayout(() => {});
+      void relayout(() => {}).then(() => {
+        if (shift !== 0 && !follow.atBottom) el.scrollTop = Math.max(0, el.scrollTop + shift);
+      });
     });
     ro.observe(el);
   }
