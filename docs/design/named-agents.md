@@ -825,3 +825,13 @@ store は書き換えない。反映の時に以下を当てる。
 ### tasks.md
 
 第 9 章の S1〜S6 に置き換える。
+
+## F1-0111 の直し（review の指摘）
+
+- codex の config.toml の写し: 落とすのは、根と `[profiles.*]` の直下の `forced_login_method`・`forced_chatgpt_workspace_id`・`cli_auth_credentials_store`・`preferred_auth_method` の完全一致だけ（codex 0.174 の設定でログインの道を替える物）。加えて、どの table でも `experimental_bearer_token`（provider に直に書く token の値）を落とす。`model_provider`・`model_providers`（`env_key` は環境変数の「名前」）は利用者の接続先の設定で値の秘密を持たないので残す。名前に token / auth が入るだけの key・table は残す。落とした key は名前だけ log に出す。TOML の複数行の文字列・配列・inline table・注釈は走査して読み飛ばす（`codex-config-sanitize.ts`）。
+- 外した行の記録: 外した claude・codex の id は `agents-removed.json`（0.1.110 は読まない）に残す。v1 → v2 の移行は、その id を使う session の記録（agentId の無い記録は claude）が無い限り足さない。0.1.110 が捨てた行の名前・path・method の復元は見送り。
+- ブラウザのログインで外す前の settings.json は、同じ置き場の `settings.json.bantou-token-backup`（0600）に退避し、成功か書き戻しで消す。center の起動で残っていれば token の key だけを今の settings.json に戻す。
+- 失敗の印は付けた時の loginExpiresAt を `exp` として残し、確かめの結果の loginExpiresAt がそれより後なら消す（loggedIn が true なだけでは消さない）。
+- codex の sqlite（state_*・thread_history_*）は node:sqlite で readonly に開いて `VACUUM INTO` で写す。-wal・-shm は写さない。開けない・壊れている時は切り替えず理由を出す。node:sqlite が無い runtime では今の写し。
+- loginMethod は行の method から、method の無い own の行は確かめの時に見た貼り付けの token の有無（TOKEN）から導く。
+- ログインの途中の行は、外す・名前や path の変更を断る。外された行は、終わった試みが作り直さない。
