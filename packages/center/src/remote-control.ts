@@ -369,6 +369,8 @@ export function createRemoteControlSupervisor(opts: {
   reap?: (project: string) => Promise<unknown>;
   /** 既定のエージェントの解決済みの実行 file。省略時は config 指定、なければ PATH 任せ。 */
   claude?: ResolvedClaude;
+  /** claude の実行 file を起動のたびに解く（見つかった結果だけ覚える。center を起こし直さず後から入れた claude を使う）。省略時は claude を使う。remote の worker の起動には使わない。 */
+  resolveClaude?: () => Promise<ResolvedClaude>;
   /** 既定以外のエージェントの部品と実行 file（registry に無い部品を渡す。test が使う）。 */
   adapters?: Record<AgentId, InteractiveAgentAdapter>;
   executables?: Record<AgentId, { path: string; source: string }>;
@@ -717,7 +719,14 @@ export function createRemoteControlSupervisor(opts: {
       if (r && "error" in r) return { ok: false, error: r.error };
       named = r && (r.executable || Object.keys(r.env ?? {}).length > 0) ? r : undefined;
     }
-    const exe = named?.executable ? { path: named.executable, source: "named-agent" } : exeOf(e.agent);
+    let exe = named?.executable ? { path: named.executable, source: "named-agent" } : exeOf(e.agent);
+    if (!named?.executable && isClaudeKind(e.agent) && opts.resolveClaude && !opts.executables?.[agentOf(e.agent)]) {
+      try {
+        exe = await opts.resolveClaude();
+      } catch (err) {
+        log(`claude の実行 file を解けない（起動時の結果を使う）: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     let memory: MemorySetting | null = e.memory;
     if (opts.memoryOf) {
       try {

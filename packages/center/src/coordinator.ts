@@ -82,7 +82,7 @@ export interface CoordinatorDeps {
   /** 今の全 session（center の session_list）。 */
   sessions: () => Promise<SessionInfo[]>;
   /** 新しい session を作る（center の session_create。path は渡さない = center の workspace の下だけ）。 */
-  createSession: (input: { name: string; instructions?: string; start: boolean }) => Promise<{ name: string; state: string }>;
+  createSession: (input: { name: string; instructions?: string; start: boolean; /** 呼んだ session の行（分かる時だけ。無い = center が行 1 件ならその行、ほかは断る） */ agentId?: string }) => Promise<{ name: string; state: string }>;
   /** 他の session をスリープさせる（center の session_sleep）。 */
   sleepSession: (name: string) => Promise<{ name: string; state: string; sleeping: boolean; accepted: boolean; pending: boolean }>;
   now?: () => number;

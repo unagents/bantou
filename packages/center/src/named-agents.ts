@@ -49,6 +49,33 @@ function parseRows(j: { agents?: unknown }): NamedAgentRecord[] {
 
 export class NamedAgentError extends Error {}
 
+/** 行を引いた結果。none = 行が 0 件、undecided = 決まらない、missing = agentId の行が無い。 */
+export type PickResult =
+  | { ok: true; row: NamedAgentRecord }
+  | { ok: false; why: "none" | "undecided" | "missing"; reason: string };
+
+export const NO_AGENT_REASON = "エージェントが無い。全体設定でエージェントを追加する";
+export const AGENT_UNDECIDED_REASON = "この session のエージェントが無い。session の設定で選び直す";
+
+/**
+ * session の記録（agentId・agent）→ 使う行（0.1.111 の唯一の引き方）。
+ * agentId が在ればその行だけ。無ければ種類（agent ?? claude）と同じ id の行、無ければその種類の行が 1 件だけの時にその行、それ以外は決まらない。
+ */
+export function pickAgentRow(rows: readonly NamedAgentRecord[], rec: { agentId?: string | undefined; agent?: string | undefined; /** 種類の指定が無い新規（統括の道具など）: 行が 1 件ならその行 */ anyIfSingle?: boolean } | undefined): PickResult {
+  if (rows.length === 0) return { ok: false, why: "none", reason: NO_AGENT_REASON };
+  if (rec?.agentId) {
+    const r = rows.find((x) => x.id === rec.agentId);
+    return r ? { ok: true, row: r } : { ok: false, why: "missing", reason: AGENT_UNDECIDED_REASON };
+  }
+  if (rec?.anyIfSingle && rec.agent === undefined && rows.length === 1) return { ok: true, row: rows[0]! };
+  const kind = rec?.agent ?? "claude";
+  const same = rows.find((x) => x.id === kind);
+  if (same) return { ok: true, row: same };
+  const ofKind = rows.filter((x) => x.kind === kind);
+  if (ofKind.length === 1) return { ok: true, row: ofKind[0]! };
+  return { ok: false, why: "undecided", reason: AGENT_UNDECIDED_REASON };
+}
+
 const NAME_RE = /^[^\s\u0000-\u001f\u007f/\\][^\u0000-\u001f\u007f/\\]{0,38}[^\s\u0000-\u001f\u007f/\\]$|^[^\s\u0000-\u001f\u007f/\\]$/u;
 
 export function validateName(name: string): string | null {
@@ -360,6 +387,8 @@ export interface NamedAgentStore {
   launchFor(id: string): { kind: AgentKind; executable?: string; env: Record<string, string> } | { error: string } | null;
   /** 同期の版の get（無い・壊れた file は既定の 2 つだけ）。 */
   getSync(id: string): NamedAgent | null;
+  /** session の記録から使う行を引く（pickAgentRow。file が読めない時は none 扱いでなく undecided）。 */
+  pickFor(rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean } | undefined): PickResult;
   /**
    * 実行 file の版（`--version`）。path ごとに覚えておき、path が変わった時と refresh の時だけ取り直す。
    * path の無い agent（既定の探し方）は null と理由（版は agents query の解決結果を見る）。
@@ -523,6 +552,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     },
     getSync(id) {
       return all(loadSync()).find((a) => a.id === id) ?? null;
+    },
+    pickFor(rec) {
+      try { return pickAgentRow(loadStrictSync().agents, rec); } catch (e) { return { ok: false, why: "undecided", reason: `${(e as Error).message}。session の設定で選び直す` }; }
     },
     launchFor(id) {
       const missing = { error: `agent「${id}」が見つからない。session の設定で agent を選び直す` };

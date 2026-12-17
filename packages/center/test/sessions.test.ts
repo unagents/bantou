@@ -1956,3 +1956,30 @@ test("終わる道: flushPersists は、まだ終わっていない会話の id 
   await mgr.flushPersists!(100);
   assert.ok(Date.now() - t < 1000, "待ち切れない時は上限で戻る");
 });
+
+test("C5: 行が 0 件・決まらない時、create は理由つきで断り、記録は作らない。agentId 無しの記録は使う session に数える", async () => {
+  const { pickAgentRow, NO_AGENT_REASON, AGENT_UNDECIDED_REASON } = await import("../src/named-agents.js");
+  const mk = (rows: { id: string; name: string; kind: "claude" | "codex" }[]) => ({
+    namedAgentInfo: (id: string) => rows.find((r) => r.id === id) ?? null,
+    pickAgent: (rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean }) => pickAgentRow(rows.map((r) => ({ ...r, createdAt: "x" })), rec),
+  });
+  {
+    const { mgr } = setup(mk([]));
+    await assert.rejects(mgr.create({ name: "z0", agent: "claude" }), new RegExp(NO_AGENT_REASON));
+    await assert.rejects(stat(join(dir, "ws", "z0")));
+  }
+  {
+    const { mgr } = setup(mk([{ id: "a-1", name: "a1", kind: "claude" }, { id: "a-2", name: "a2", kind: "claude" }]));
+    await assert.rejects(mgr.create({ name: "z1", agent: "claude" }), new RegExp(AGENT_UNDECIDED_REASON));
+  }
+  {
+    // agentId の無い記録: 行（種類 claude が 1 件）を使う session に数える。0 件でも restore は落ちず記録は消えない
+    await writeFile(join(dir, "sessions.json"), JSON.stringify([rec("old")]));
+    const { mgr } = setup({ ...mk([{ id: "a-1", name: "a1", kind: "claude" }]), namedLaunch: () => undefined });
+    await mgr.restore();
+    assert.deepEqual(mgr.sessionsUsingAgent("a-1"), ["old"]);
+    const { mgr: m0 } = setup(mk([]));
+    await m0.restore();
+    assert.equal((JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[]).length, 1);
+  }
+});

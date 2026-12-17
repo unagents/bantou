@@ -131,7 +131,7 @@ export function centerBackend(opts: { url: string; token: string }): Pick<Coordi
     },
     createSession: async (input) => {
       // path は渡さない（center の workspace の下だけ）
-      const v = (await call("session_create", { name: input.name, start: input.start, ...(input.instructions ? { settings: { instructions: input.instructions } } : {}) })) as { name?: string; state?: string };
+      const v = (await call("session_create", { name: input.name, start: input.start, ...(input.agentId ? { agentId: input.agentId } : {}), ...(input.instructions ? { settings: { instructions: input.instructions } } : {}) })) as { name?: string; state?: string };
       return { name: String(v.name ?? input.name), state: String(v.state ?? "") };
     },
     sleepSession: async (name) => {

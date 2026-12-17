@@ -1,3 +1,4 @@
+import { accessSync, constants as fsConstants } from "node:fs";
 import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
 import { CLAUDE_WORDING } from "./claude/wording.js";
 import { CODEX_CAPABILITIES } from "./codex/adapter.js";
@@ -40,6 +41,16 @@ export async function probeAgents(resolve: typeof resolveCodex = resolveCodex): 
   }
 }
 
+/** claude の実行 file の確かめ元（daemon が起動時に渡す。無い間は確かめず available: true）。 */
+let claudeCheck: (() => string | null) | null = null;
+export function setClaudeCheck(f: (() => string | null) | null): void { claudeCheck = f; }
+/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由。 */
+export function claudeExecutableProblem(path: string): string | null {
+  const cands = path.includes("/") ? [path] : (process.env.PATH ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
+  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
+  return `claude の実行 file が見つからない: ${path}`;
+}
+
 /** test 用: 確かめの結果を直接決める。 */
 export function setCodexProbeForTest(p: typeof codexProbe): void {
   codexProbe = p;
@@ -54,10 +65,12 @@ export function executableFor(id: AgentId, claude: ResolvedClaude): { path: stri
   return id === "codex" && codexProbe.ok ? { path: codexProbe.path, source: codexProbe.source } : { path: id, source: "PATH" };
 }
 
+const claudeReason = (): string | null => (claudeCheck ? claudeCheck() : null);
+
 /** この版の center が使えるエージェント。codex は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
   return [
-    { id: "claude", label: CLAUDE_CAPABILITIES.label, available: true, reason: null, capabilities: CLAUDE_CAPABILITIES },
+    { id: "claude", label: CLAUDE_CAPABILITIES.label, available: claudeReason() === null, reason: claudeReason(), capabilities: CLAUDE_CAPABILITIES },
     { id: "codex", label: CODEX_CAPABILITIES.label, available: codexProbe.ok, reason: codexProbe.ok ? null : codexProbe.reason, capabilities: CODEX_CAPABILITIES },
   ];
 }
