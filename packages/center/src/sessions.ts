@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { projectSchema, PERMISSION_MODES, type Config, type ProjectConfig } from "./config.js";
 import { isLegacyEntry, migrateEntry, type LegacyCtx } from "./mcp-legacy.js";
-import { assertCenterOnly, CENTER_SERVERS_ERROR, composeAddDirs, composeInstructions, composeOutputStyle, composeServers, mergeSettings, projectSettingsPatchSchema, readCenterSettings, readCoordinator, readSettings, settingsIssues, type CenterSettingsPatch, type ProjectSettings, type ProjectSettingsPatch } from "./project-settings.js";
+import { assertCenterOnly, CENTER_SERVERS_ERROR, composeAddDirs, composeAgentProvider, composeInstructions, composeOutputStyle, composeServers, mergeSettings, projectSettingsPatchSchema, readCenterSettings, readCoordinator, readSettings, settingsIssues, type CenterSettingsPatch, type ProjectSettings, type ProjectSettingsPatch } from "./project-settings.js";
 import { connectionsFromSettings, emptyConnections, serverEntryIssues, type ConnectionsData } from "./mcp-connections.js";
 import type { McpSource } from "./mcp-source.js";
 import { memoryDefOf, validMemoryDef, type McpServerDef } from "./mcp-server-def.js";
@@ -306,12 +306,12 @@ export function createSessionManager(opts: {
   const toProject = (s: SavedSession): ProjectConfig =>
     projectSchema.parse({ name: s.name, path: s.path, permissionMode: s.permissionMode });
 
-  /** 共通 + session の settings から supervisor に渡す instructions / addDirs / outputStyle（あれば）。 */
-  const instrOpt = (s: ProjectSettings | undefined): { instructions?: string; addDirs?: string[]; outputStyle?: string } => {
+  /** 共通 + session の settings から次の起動の方式・追加指示を作る。方式が不正なら Claude へ流さず拒否する。 */
+  const instrOpt = (s: ProjectSettings | undefined): { agentProvider: ReturnType<typeof composeAgentProvider>; instructions?: string; addDirs?: string[]; outputStyle?: string } => {
     const i = composeInstructions(common, s);
     const d = composeAddDirs(common, s);
     const o = composeOutputStyle(common, s);
-    return { ...(i ? { instructions: i } : {}), ...(d.length ? { addDirs: d } : {}), ...(o ? { outputStyle: o } : {}) };
+    return { agentProvider: composeAgentProvider(common, s), ...(i ? { instructions: i } : {}), ...(d.length ? { addDirs: d } : {}), ...(o ? { outputStyle: o } : {}) };
   };
 
   /** 接続（URL 取得）か失敗までを少し待つ。待ちきれなければ starting のまま返す。 */
@@ -768,6 +768,8 @@ export function createSessionManager(opts: {
         adoptMcpFromDisk();
         const prev = rec.settings;
         const next = mergeSettings(readSettings(prev), patch);
+        // 保存の前に実効値を検証する。保存済みの未知方式も暗黙に Claude へ戻さない。
+        const agentProvider = composeAgentProvider(common, next);
         if (Object.keys(next).length) rec.settings = next;
         else delete rec.settings;
         try {
@@ -777,6 +779,7 @@ export function createSessionManager(opts: {
           else rec.settings = prev;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
+        supervisor.setAgentProvider(name, agentProvider);
         supervisor.setInstructions(name, composeInstructions(common, next));
         supervisor.setAddDirs(name, composeAddDirs(common, next));
         supervisor.setOutputStyle(name, composeOutputStyle(common, next));
@@ -831,6 +834,8 @@ export function createSessionManager(opts: {
         adoptMcpFromDisk();
         const prev = common;
         const next = readCenterSettings(mergeSettings(prev, patch as ProjectSettingsPatch));
+        // 全 session の実効値を保存前に検証し、途中まで反映されるのを防ぐ。
+        const providers = new Map([...saved.values()].map((rec) => [rec.name, composeAgentProvider(next, rec.settings)]));
         if (opts.centerStore) {
           try {
             await opts.centerStore.save(withLegacyCommon(next));
@@ -841,6 +846,7 @@ export function createSessionManager(opts: {
         common = next;
         // 全 session の次の起動から効く（動いている session は起動し直さない）
         for (const rec of saved.values()) {
+          supervisor.setAgentProvider(rec.name, providers.get(rec.name)!);
           supervisor.setInstructions(rec.name, composeInstructions(common, rec.settings));
           supervisor.setAddDirs(rec.name, composeAddDirs(common, rec.settings));
           supervisor.setOutputStyle(rec.name, composeOutputStyle(common, rec.settings));

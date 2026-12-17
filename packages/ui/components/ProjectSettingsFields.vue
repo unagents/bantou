@@ -89,6 +89,21 @@ async function pickAdd() {
 
 <template>
   <div class="flex flex-col gap-4">
+    <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-agent-provider`">
+      <label class="text-sm font-semibold" :for="`${idPrefix}-agent-provider`">エージェント方式</label>
+      <select
+        :id="`${idPrefix}-agent-provider`"
+        v-model="draft.agentProvider"
+        class="w-full rounded border border-current bg-transparent px-3 py-2 text-sm"
+        :data-testid="`${idPrefix}-agent-provider`"
+      >
+        <option value="">{{ sessionScope ? '共通設定を使う（未設定なら Claude）' : '既定（Claude）' }}</option>
+        <option value="claude">Claude</option>
+        <option value="jai">JAI</option>
+      </select>
+      <p class="text-cork-muted text-xs">session の指定が共通設定より優先する。JAI の接続・起動処理は実装中のため、この選択だけでは JAI を利用できない</p>
+      <p class="text-cork-muted text-xs" :data-testid="`${idPrefix}-agent-provider-note`">{{ INSTRUCTIONS_NOTE }}</p>
+    </section>
     <section class="flex flex-col gap-1" :data-testid="`${idPrefix}-section-instructions`">
       <h3 class="text-sm font-semibold">追加指示</h3>
       <p class="text-cork-muted text-xs">master-cap の system prompt に追記する文（--append-system-prompt）。空なら付けない</p>

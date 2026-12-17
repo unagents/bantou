@@ -10,6 +10,10 @@ export const SERVERS_MAX = 50;
 /** server の名前（agent-messenger の名前）の形式（英数字で始まり、英数字と . _ - のみ。253 文字以内）。 */
 export const HOST_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$/;
 
+/** エージェント方式。未設定は共通設定を継承し、共通にも無ければ従来の Claude を使う。 */
+export const agentProviderSchema = z.enum(["claude", "jai"]);
+export type AgentProvider = z.infer<typeof agentProviderSchema>;
+
 /** 出力スタイル本文の最大文字数。 */
 export const OUTPUT_STYLE_MAX = 32_000;
 
@@ -35,6 +39,8 @@ export interface MemorySetting {
  * 既知の項目は検証し、未知の項目は JSON のまま保持する（将来の項目を足しても古い center が消さない）。
  */
 export interface ProjectSettings {
+  /** 起動するエージェント方式。session の指定が共通より優先。未設定は継承、両方未設定は claude。 */
+  agentProvider?: AgentProvider;
   /** master-cap の追加指示。起動のたびに `--append-system-prompt <値>` で渡す。 */
   instructions?: string;
   /** master-cap が参照してよいフォルダ（絶対パス）。起動のたびに 1 つずつ `--add-dir <path>` で渡す。 */
@@ -191,6 +197,7 @@ export function readCoordinator(raw: unknown): string | null {
 /** 更新の入力。項目ごとに省略可。null はその項目を削除する。未知の項目は素通しする。 */
 export const projectSettingsPatchSchema = z
   .object({
+    agentProvider: agentProviderSchema.nullable().optional(),
     instructions: z.string().max(SESSION_INSTRUCTIONS_MAX, `${SESSION_INSTRUCTIONS_MAX} 文字以内`).nullable().optional(),
     addDirs: z.array(addDirSchema).max(ADD_DIRS_MAX, `参照フォルダは ${ADD_DIRS_MAX} 個以内`).nullable().optional(),
     outputStyle: z.string().max(OUTPUT_STYLE_MAX, `出力スタイルは ${OUTPUT_STYLE_MAX} 文字以内`).nullable().optional(),
@@ -389,6 +396,15 @@ export function readSettings(raw: unknown): ProjectSettings {
     else delete out.guardrailSchemas;
   }
   return out;
+}
+
+/**
+ * 起動するエージェント方式。session → 共通 → claude の順。
+ * 保存済みの不正値は黙って Claude に読み替えない。JAI の会話を別方式で開く事故を避ける。
+ * readSettings は値を保持し、この起動用の合成で検証する。null は旧保存値でも未設定と扱う。
+ */
+export function composeAgentProvider(common: ProjectSettings | undefined, own: ProjectSettings | undefined): AgentProvider {
+  return agentProviderSchema.parse(own?.agentProvider ?? common?.agentProvider ?? "claude");
 }
 
 /** center 共通と session の参照フォルダを 1 つにする（共通が先、重複は除く）。`--add-dir` に 1 つずつ渡す。 */

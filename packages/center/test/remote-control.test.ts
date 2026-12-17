@@ -671,6 +671,50 @@ test("接続後の終了は lastError を付けない", async () => {
   await sup.shutdown();
 });
 
+test("agentProvider: jai は Claude を起動せず、resume でも fallback・再起動しない", async () => {
+  const sup = make();
+  try {
+    sup.add({ name: "jai-session", path: "/tmp/jai-session", spawn: "same-dir", permissionMode: "auto", autostart: false }, { agentProvider: "jai" });
+    const st = await sup.start("jai-session", { resume: true });
+    assert.equal(st.state, "error");
+    assert.match(st.lastError ?? "", /JAI bridge.*未実装/);
+    assert.equal(st.pid, null);
+    assert.equal(st.args, null);
+    assert.equal(st.restarts, 0);
+    await sleep(100);
+    assert.equal(children.length, 0);
+    assert.equal(sup.status("jai-session").state, "error");
+  } finally {
+    await sup.shutdown();
+  }
+});
+
+test("agentProvider: 更新は実行中の Claude に触れず、停止後の次の起動から効く", async () => {
+  const sup = make();
+  try {
+    await sup.start("p1");
+    const child = children[0].child;
+    child.stdout.write("Connected\n");
+    await until(() => sup.status("p1").state === "connected");
+    sup.setAgentProvider("p1", "jai");
+    assert.equal(sup.status("p1").state, "connected");
+    assert.deepEqual(child.signals, []);
+    await sup.start("p1");
+    assert.equal(children.length, 1);
+    await sup.stop("p1");
+    const failed = await sup.start("p1", { resume: true });
+    assert.equal(failed.state, "error");
+    assert.match(failed.lastError ?? "", /JAI bridge.*未実装/);
+    assert.equal(children.length, 1);
+    sup.setAgentProvider("p1", "claude");
+    await sup.start("p1");
+    assert.equal(children.length, 2);
+    assert.equal(sup.status("p1").lastError, undefined);
+  } finally {
+    await sup.shutdown();
+  }
+});
+
 test("rc 直起動（buildRcArgs）は --settings / --mcp-config を渡さない = bantou の MCP が無いので permissions.allow も付けない", () => {
   const args = buildRcArgs(cfg.projects[0], cfg.remoteControl, { continue: false });
   assert.ok(!args.includes("--settings"));

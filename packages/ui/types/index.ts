@@ -152,6 +152,8 @@ export interface SessionPathHints {
  * In an update, `null` removes an item.
  */
 export interface ProjectSettings {
+  /** Session overrides center-wide; absent / null inherits. Both absent means claude. Applied on the next start. */
+  agentProvider?: "claude" | "jai" | null;
   /** Appended to master-cap's system prompt (`claude --append-system-prompt`). */
   instructions?: string | null;
   /** Folders master-cap may read and edit besides its own (`claude --add-dir`, one per entry; absolute paths on the center's host). */

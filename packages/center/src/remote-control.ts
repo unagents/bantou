@@ -7,6 +7,7 @@ import { withoutClaudeParentMarkers } from "./claude-parent-env.js";
 import type { ResolvedClaude } from "./claude-path.js";
 import { loadConfigSync, type Config, type ProjectConfig } from "./config.js";
 import type { Logger } from "./log.js";
+import type { AgentProvider } from "./project-settings.js";
 import { reapOrphans } from "./reap.js";
 import { capSessionName } from "./session-name.js";
 import type { Core } from "./core.js";
@@ -139,11 +140,13 @@ export interface RemoteControlSupervisor {
    * 実行中に project を足す（起動はしない）。同名は拒否。remove で外せるのはこの add で足したものだけ。
    * wrapper: true なら pty wrapper 経由の対話型（`claude --remote-control`）で起動する。省略は従来の `claude remote-control`。
    */
-  add(project: ProjectConfig, opts?: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting }): void;
+  add(project: ProjectConfig, opts?: { wrapper?: boolean; agentProvider?: AgentProvider; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting }): void;
   /** add で足した project を停止して外す。config 由来の project は外せない。 */
   remove(name: string): Promise<void>;
   /** 追加指示（`--append-system-prompt` の値）を差し替える。次の起動から効く（動いている session は起動し直さない）。空で無し。 */
   setInstructions(name: string, instructions: string): void;
+  /** エージェント方式を差し替える。動作中の子には触れず、次の起動から効く。 */
+  setAgentProvider(name: string, agentProvider: AgentProvider): void;
   /** 参照フォルダ（`--add-dir` の値）を差し替える。次の起動から効く。空配列で無し。 */
   setAddDirs(name: string, addDirs: string[]): void;
   /** 出力スタイルの本文を差し替える（次の起動から効く。空で解除）。 */
@@ -312,6 +315,8 @@ interface Entry {
   /** 現在の child が終了済みか。 */
   exited: Promise<void> | null;
   logStream: WriteStream | null;
+  /** 次の起動で使う方式。JAI を Claude の起動経路へ流さない。 */
+  agentProvider: AgentProvider;
   /** pty wrapper 経由で起動する entry か。 */
   wrapper: boolean;
   /** `--append-system-prompt` に渡す追加指示。空なら付けない。再起動・--continue でも同じ値を使う。 */
@@ -434,6 +439,7 @@ export function createRemoteControlSupervisor(opts: {
       gen: 0,
       exited: null,
       logStream: null,
+      agentProvider: "claude",
       wrapper,
       instructions,
       addDirs,
@@ -481,6 +487,13 @@ export function createRemoteControlSupervisor(opts: {
   /** 子プロセスを 1 本起動して監視を付ける。 */
   const launch = (e: Entry, useContinue: boolean, fallback = false): void => {
     const name = e.project.name;
+    // JAI bridge の起動契約が未実装の間は明示的に停止する。
+    // Claude の引数・環境・認証・wrapper 起動へ暗黙に流してはいけない。
+    if (e.agentProvider !== "claude") {
+      e.status.state = "error";
+      e.status.lastError = "起動失敗: JAI bridge の起動は未実装（Claude への fallback は行わない）";
+      return;
+    }
     const rc = currentRc(name);
     const wd = e.wrapper ? opts.wrapper : undefined;
     // 外部記憶は起動のたびに取り直す（CLI で変えた設定が次の起動から効く）。取れなければ add / setMemory の値
@@ -923,16 +936,22 @@ export function createRemoteControlSupervisor(opts: {
     return snapshot(e);
   };
 
-  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting } = {}): void => {
+  const add = (project: ProjectConfig, addOpts: { wrapper?: boolean; agentProvider?: AgentProvider; instructions?: string; addDirs?: string[]; outputStyle?: string; memory?: MemorySetting } = {}): void => {
     if (entries.has(project.name)) throw new Error(`project が既に存在: ${project.name}`);
     if (addOpts.wrapper && !opts.wrapper) throw new Error("wrapper の設定が無いので wrapper 起動の project は足せない");
-    entries.set(project.name, newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null));
+    const entry = newEntry(project, addOpts.wrapper === true, addOpts.instructions, addOpts.addDirs, addOpts.outputStyle, addOpts.memory ?? null);
+    entry.agentProvider = addOpts.agentProvider ?? "claude";
+    entries.set(project.name, entry);
     if (addOpts.wrapper) opts.wrapper?.core.register(project.name);
     dynamic.add(project.name);
   };
 
   const setInstructions = (name: string, instructions: string): void => {
     get(name).instructions = instructions;
+  };
+
+  const setAgentProvider = (name: string, agentProvider: AgentProvider): void => {
+    get(name).agentProvider = agentProvider;
   };
 
   const setAddDirs = (name: string, addDirs: string[]): void => {
@@ -962,6 +981,7 @@ export function createRemoteControlSupervisor(opts: {
     add,
     remove,
     setInstructions,
+    setAgentProvider,
     setAddDirs,
     setOutputStyle,
     setMemory,

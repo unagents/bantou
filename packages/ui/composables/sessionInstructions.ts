@@ -24,6 +24,8 @@ const SERVER_REF = /^(?:[A-Za-z0-9_-]{1,64}|[A-Za-z0-9][A-Za-z0-9._-]{0,252})$/;
  * The same form serves the center-wide settings (same shape on the center).
  */
 export interface SettingsDraft {
+  /** Blank inherits the center-wide provider; both absent means Claude. */
+  agentProvider: "" | "claude" | "jai";
   instructions: string;
   /** Reference folders (`--add-dir`), one per row; blank rows are dropped on save. */
   addDirs: string[];
@@ -37,7 +39,7 @@ export interface SettingsDraft {
   memory: string;
 }
 
-export const emptyDraft = (): SettingsDraft => ({ instructions: "", addDirs: [], outputStyle: "", servers: null, mcpServers: "", memory: "" });
+export const emptyDraft = (): SettingsDraft => ({ agentProvider: "", instructions: "", addDirs: [], outputStyle: "", servers: null, mcpServers: "", memory: "" });
 
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -84,6 +86,7 @@ export function parseMemoryText(text: string): { value: Record<string, unknown> 
 
 /** The form values for the settings the center returned. */
 export const draftOf = (s: ProjectSettings): SettingsDraft => ({
+  agentProvider: s.agentProvider ?? "",
   instructions: s.instructions ?? "",
   addDirs: Array.isArray(s.addDirs) ? s.addDirs.filter((d): d is string => typeof d === "string") : [],
   outputStyle: s.outputStyle ?? "",
@@ -114,6 +117,7 @@ export const cleanDirs = (dirs: string[]): string[] => {
 export const toUpdate = (d: SettingsDraft, opts: { base?: SettingsDraft } = {}): ProjectSettings => {
   const dirs = cleanDirs(d.addDirs);
   const out: ProjectSettings = {
+    agentProvider: d.agentProvider === "" ? null : d.agentProvider,
     instructions: d.instructions.trim() ? d.instructions : null,
     addDirs: dirs.length ? dirs : null,
     outputStyle: d.outputStyle.trim() ? d.outputStyle : null,
@@ -146,6 +150,7 @@ const isAbsolutePath = (p: string): boolean => /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(
 
 /** Problem with the form values, or null. */
 export const draftError = (d: SettingsDraft): string | null => {
+  if (!["", "claude", "jai"].includes(d.agentProvider)) return "エージェント方式は継承・Claude・JAI のいずれかを選ぶ";
   if ([...d.instructions].length > INSTRUCTIONS_MAX) return `追加指示は ${INSTRUCTIONS_MAX} 文字以内`;
   const dirs = cleanDirs(d.addDirs);
   if (dirs.length > ADD_DIRS_MAX) return `参照フォルダは ${ADD_DIRS_MAX} 個以内`;

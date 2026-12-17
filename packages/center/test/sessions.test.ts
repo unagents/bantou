@@ -19,7 +19,7 @@ function fakeSupervisor(initial: ProjectConfig[]) {
   const calls: string[] = [];
   /** start が投げる名前。 */
   const failStart = new Set<string>();
-  const opts: { add: Record<string, unknown>; start: Record<string, unknown>; setInstr: Record<string, string>; setDirs: Record<string, string[]>; setStyle: Record<string, string>; setMem: Record<string, unknown>; setCoord: (string | null)[] } = { add: {}, start: {}, setInstr: {}, setDirs: {}, setStyle: {}, setMem: {} };
+  const opts: { add: Record<string, unknown>; start: Record<string, unknown>; setProvider: Record<string, string>; setInstr: Record<string, string>; setDirs: Record<string, string[]>; setStyle: Record<string, string>; setMem: Record<string, unknown>; setCoord: (string | null)[] } = { add: {}, start: {}, setProvider: {}, setInstr: {}, setDirs: {}, setStyle: {}, setMem: {}, setCoord: [] };
   const mk = (p: ProjectConfig): RcStatus => ({
     project: p.name, path: p.path, state: "stopped", pid: null, sessionUrl: null, environmentUrl: null,
     restarts: 0, lastExit: null, startedAt: null, args: null, instructions: false, claude: { path: "claude", source: "PATH" },
@@ -45,6 +45,9 @@ function fakeSupervisor(initial: ProjectConfig[]) {
       s.state = "connected";
       s.sessionUrl = `https://claude.ai/code/session_${n}`;
       return { ...s };
+    },
+    setAgentProvider: (n: string, v: string) => {
+      opts.setProvider[n] = v;
     },
     setInstructions: (n: string, v: string) => {
       opts.setInstr[n] = v;
@@ -281,6 +284,48 @@ test("restore: 保存済みの settings.instructions を add に渡す。setting
   assert.deepEqual(mgr.getSettings("r2").settings, {});
 });
 
+test("agentProvider: 共通の継承・session の優先・null での解除。設定更新では再起動しない", async () => {
+  const { mgr, opts, calls } = setup();
+  await mgr.restore();
+  await mgr.updateCenterSettings({ agentProvider: "jai" });
+  await mgr.create({ name: "inherited", start: false });
+  await mgr.create({ name: "explicit", settings: { agentProvider: "claude" }, start: false });
+  assert.equal((opts.add.inherited as { agentProvider: string }).agentProvider, "jai");
+  assert.equal((opts.add.explicit as { agentProvider: string }).agentProvider, "claude");
+  assert.deepEqual(mgr.getSettings("inherited").settings, {});
+  await mgr.updateSettings("explicit", { agentProvider: null });
+  assert.equal(opts.setProvider.explicit, "jai");
+  await mgr.updateSettings("inherited", { agentProvider: "jai" });
+  await mgr.updateCenterSettings({ agentProvider: "claude" });
+  assert.equal(opts.setProvider.inherited, "jai");
+  assert.equal(opts.setProvider.explicit, "claude");
+  await mgr.updateSettings("inherited", { agentProvider: null });
+  await mgr.updateCenterSettings({ agentProvider: null });
+  assert.equal(opts.setProvider.inherited, "claude");
+  assert.equal(opts.setProvider.explicit, "claude");
+  assert.deepEqual(mgr.getCenterSettings().settings, {});
+  assert.equal(calls.filter((c) => c.startsWith("start:")).length, 0);
+});
+
+test("agentProvider: 保存・restore・改名で方式を引き継ぎ、未設定には既定値を書き足さない", async () => {
+  const first = setup();
+  await first.mgr.restore();
+  await first.mgr.updateCenterSettings({ agentProvider: "jai" });
+  await first.mgr.create({ name: "inherited", start: false });
+  await first.mgr.create({ name: "explicit", settings: { agentProvider: "claude" }, start: false });
+  const second = setup();
+  await second.mgr.restore();
+  assert.equal((second.opts.add.inherited as { agentProvider: string }).agentProvider, "jai");
+  assert.equal((second.opts.add.explicit as { agentProvider: string }).agentProvider, "claude");
+  assert.deepEqual(second.mgr.getSettings("inherited").settings, {});
+  await second.mgr.update({ name: "explicit", newName: "renamed" });
+  assert.equal((second.opts.add.renamed as { agentProvider: string }).agentProvider, "claude");
+  assert.deepEqual(second.mgr.getSettings("renamed").settings, { agentProvider: "claude" });
+  const records = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
+  assert.equal(records.find((s) => s.name === "inherited")?.settings, undefined);
+  assert.deepEqual(records.find((s) => s.name === "renamed")?.settings, { agentProvider: "claude" });
+});
+
 test("getSettings: 未設定と config 由来は {}。未定義は例外", async () => {
   const { mgr } = setup();
   await mgr.create({ name: "pm1" });
@@ -477,7 +522,7 @@ test("update: 名前と path を同時に変更。settings（instructions / addD
   const np = join(dir, "both");
   const r = await mgr.update({ name: "pm1", newName: "pm2", path: np, move: true });
   assert.equal(r.name, "pm2");
-  assert.deepEqual(opts.add.pm2, { wrapper: true, instructions: "日本語で", addDirs: ["/ref/x"] });
+  assert.deepEqual(opts.add.pm2, { wrapper: true, agentProvider: "claude", instructions: "日本語で", addDirs: ["/ref/x"] });
   assert.deepEqual(mgr.getSettings("pm2").settings, { instructions: "日本語で", addDirs: ["/ref/x"] });
   assert.deepEqual((await savedOf()).map((s) => s.name), ["a", "pm2", "z"]);
 });

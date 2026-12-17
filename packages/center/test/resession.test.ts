@@ -418,7 +418,8 @@ test("再起動に失敗したら、元の会話（--continue）で起動し直�
   await r.res.request("pm1", HANDOFF);
   r.hook(hookOf("Stop"));
   // 新しい会話の起動が失敗 → 元の会話で起動し直す（resume: true の start）
-  await until(() => r.starts.length === 3);
+  // start の呼び出し記録は実際の spawn より先に増えるので、復帰の起動完了まで待つ。
+  await until(() => r.starts.length === 3 && launches.length === 2);
   assert.deepEqual(r.starts, [{ resume: false }, { resume: false }, { resume: true }]);
   assert.equal(w1.stopped(), true);
   assert.equal(launches.length, 2, "元の会話の claude が 1 つ起動している");

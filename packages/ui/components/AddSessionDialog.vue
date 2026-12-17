@@ -76,7 +76,7 @@ async function create() {
         >
           <PathField v-model="folder" :can-pick="canPick" :placeholder="folderPlaceholder" testid="add-folder" @enter="create" @error="actionError = $event" />
         </UFormField>
-        <ProjectSettingsFields v-model="draft" id-prefix="add" :rows="4" :can-pick="canPick" @error="actionError = $event" />
+        <ProjectSettingsFields v-model="draft" id-prefix="add" :rows="4" :can-pick="canPick" session-scope @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="add-problem">{{ problem }}</p>
         <UButton
           class="self-end"
