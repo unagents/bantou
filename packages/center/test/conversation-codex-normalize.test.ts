@@ -100,6 +100,19 @@ test("error unauthorized → notice auth_required。他の error・account/updat
   ]);
 });
 
+test("無効な API key・ログイン無し（codex 0.174.0 の実物の形 = HTTP 401）: やり直しの間は warn、やり直さない error で auth_required。401 でない物は codex_error のまま", () => {
+  const n = mk();
+  const err = (info: unknown, willRetry: boolean, message: string) => ({ method: "error", params: { error: { message, codexErrorInfo: info, additionalDetails: null }, willRetry, threadId: "t1", turnId: "u1" } });
+  const out = run(n, [
+    err({ responseStreamDisconnected: { httpStatusCode: 401 } }, true, "Reconnecting... 5/5"),
+    err({ httpConnectionFailed: { httpStatusCode: 401 } }, false, "unexpected status 401 Unauthorized"),
+    err({ httpConnectionFailed: { httpStatusCode: 500 } }, false, "500"),
+    err({ httpConnectionFailed: { httpStatusCode: null } }, false, "切れた"),
+  ]);
+  assert.deepEqual(out.map((o) => (o as { code?: string }).code), ["codex_error", "auth_required", "codex_error", "codex_error"]);
+  assert.deepEqual(out.map((o) => (o as { level?: string }).level), ["warn", "error", "error", "error"]);
+});
+
 test("未知の通知 → notice info（method の名前だけ。params は出さない）。既知で表示に要らない物は出さない", () => {
   const n = mk();
   const out = run(n, [

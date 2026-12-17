@@ -20,7 +20,7 @@
  *   item/agentMessage/delta              → partial（messageId = itemId、index 0）。completed で消える
  *   item/reasoning/summaryTextDelta 等    → 出さない（thinking の本文は partial にしない）
  *   thread/tokenUsage/updated            → context（total.totalTokens / modelContextWindow）
- *   error（codexErrorInfo unauthorized）  → notice（error, code auth_required）。他の error → notice（error / willRetry なら warn, code codex_error）
+ *   error（codexErrorInfo unauthorized か、やり直さない HTTP 401）  → notice（error, code auth_required）。他の error → notice（error / willRetry なら warn, code codex_error）
  *   account/updated                      → notice（info, code account_updated）
  *   thread/started 等、既知で表示に要らない物 → 出さない
  *   未知の通知                            → notice（info, code unknown_notification, 本文は method + params の先頭 512 文字）
@@ -65,6 +65,16 @@ const IGNORED_METHODS = new Set<string>([
   "account/rateLimits/updated",
   "mcpServer/startupStatus/updated",
 ]);
+
+/**
+ * codexErrorInfo の中の HTTP の状態（`{ httpConnectionFailed: { httpStatusCode: 401 } }` の形）。無ければ undefined。
+ * codex 0.174.0 は、無効な API key・ログイン無しを "unauthorized" でなくこの形で知らせる（実測。やり直しの間は responseStreamDisconnected で willRetry: true）。
+ */
+function httpStatusOf(info: unknown): number | undefined {
+  if (!isRec(info)) return undefined;
+  for (const v of Object.values(info)) if (isRec(v) && typeof v.httpStatusCode === "number") return v.httpStatusCode;
+  return undefined;
+}
 
 export type CodexNotification = { method: string; params?: unknown };
 
@@ -202,7 +212,7 @@ export function createCodexNormalizer(options: CodexNormalizerOptions): CodexNor
         const err = isRec(p.error) ? p.error : {};
         const info = err.codexErrorInfo;
         const message = str(err.message) ?? safeJson(p);
-        if (info === "unauthorized" || (isRec(info) && "unauthorized" in info)) return [notice("error", "auth_required", message)];
+        if (info === "unauthorized" || (isRec(info) && "unauthorized" in info) || (p.willRetry !== true && httpStatusOf(info) === 401)) return [notice("error", "auth_required", message)];
         return [notice(p.willRetry === true ? "warn" : "error", "codex_error", message)];
       }
       case NOTIFICATION_METHODS.accountUpdated:
