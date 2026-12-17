@@ -387,4 +387,9 @@ describe("resessionBlockOf (K-0110)", () => {
     assert.match(resessionBlockOf({ state: "connected" }, true)!, /つながっていない/);
     assert.notEqual(resessionBlockOf(null, false), null);
   });
+
+  test("a center that sent no state (null or undefined): blocked, and the reason shows no raw value", () => {
+    assert.equal(resessionBlockOf({ sleeping: false, state: null }, false), "動いていない");
+    assert.equal(resessionBlockOf({}, false), "動いていない");
+  });
 });
