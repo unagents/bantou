@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import {
+  resessionBlockOf,
   applyCommand,
   canInterrupt,
   commandCandidatesOf,
@@ -373,5 +374,17 @@ describe("入力欄の下書き（session ごと）", () => {
     timers.at(-1)!();
     assert.equal(timedOut, 1);
     assert.equal(gate.composing, false);
+  });
+});
+
+describe("resessionBlockOf (K-0110)", () => {
+  test("only a connected, awake, reachable session can be asked", () => {
+    assert.equal(resessionBlockOf({ sleeping: false, state: "connected" }, false), null);
+    assert.match(resessionBlockOf({ sleeping: true, state: "stopped" }, false)!, /スリープ中/);
+    assert.match(resessionBlockOf({ state: "starting" }, false)!, /起動中/);
+    assert.match(resessionBlockOf({ state: "stopped" }, false)!, /動いていない/);
+    assert.match(resessionBlockOf({ state: "error" }, false)!, /動いていない/);
+    assert.match(resessionBlockOf({ state: "connected" }, true)!, /つながっていない/);
+    assert.notEqual(resessionBlockOf(null, false), null);
   });
 });

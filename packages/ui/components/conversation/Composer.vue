@@ -18,7 +18,7 @@ import { composerAfterSent, composerDraftOf, peekComposerDraft } from "../../com
 import { addLocalFiles, isFailed, isUploading, removeLocal, retryUpload, settleUploads, type UploadOne } from "../../composables/composerUploads";
 import { useComposerVariant } from "../../composables/useComposerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, canInterrupt, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, RESESSION_TEXT, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, canInterrupt, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, RESESSION_TEXT, resessionBlockOf, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -26,6 +26,8 @@ const props = defineProps<{
   locked?: boolean;
   /** Esc の割り込みの判定に使う（StatusBar と同じ元） */
   info?: Session | null;
+  /** center とつながっていない（リセッションの釦を押せなくする） */
+  unreachable?: boolean;
   /** session の commands（口が出来るまでは空） */
   commands?: readonly SlashCommand[];
   /** 一時チャットを開く釦を出す（claude の session で center が temp-chat-v1 を持つ時。一時チャットの中では出さない） */
@@ -405,15 +407,25 @@ watch(resessionOpen, (open) => {
     document.documentElement.style.removeProperty("--rs-vv-top");
   }
 });
-const resessionBlocked = computed(() => !!sendBlockOf({ text: "x", locked: !!props.locked, sending: sending.value || resessionBusy.value }));
+/** 押せない理由（null: 押せる）。眠っている・止まっている・起動中・center とつながらない session では押せない。 */
+const resessionReason = computed<string | null>(() => resessionBlockOf(props.info, !!props.unreachable) ?? (sendBlockOf({ text: "x", locked: !!props.locked, sending: sending.value || resessionBusy.value }) ? (props.locked ? LOCKED_TEXT : "送信中") : null));
+const resessionBlocked = computed(() => resessionReason.value !== null);
+/** 釦を押した時の session。確かめを開いている間に session が替わっても、送り先は変えない（替わったら閉じて送らない）。 */
+const resessionTarget = ref<string | null>(null);
 function askResession() {
   if (resessionBlocked.value) return;
+  resessionTarget.value = props.session;
   resessionOpen.value = true;
 }
+watch([() => props.session, resessionReason, showResession], () => {
+  if (resessionOpen.value && (props.session !== resessionTarget.value || resessionBlocked.value || !showResession.value)) resessionOpen.value = false;
+});
 async function doResession() {
+  const s = resessionTarget.value;
+  const valid = resessionOpen.value && s !== null && s === props.session && !resessionBlocked.value && showResession.value;
   resessionOpen.value = false;
-  if (resessionBlocked.value) return;
-  const s = props.session;
+  resessionTarget.value = null;
+  if (!valid || s === null) return;
   const d = composerDraftOf(s);
   resessionBusy.value = true;
   try {
@@ -762,7 +774,7 @@ function onKeydown(e: KeyboardEvent) {
         :class="[btnSelf, resessionBlocked ? '!text-slate-600' : '']"
         :aria-disabled="resessionBlocked ? 'true' : undefined"
         aria-label="リセッション"
-        title="リセッション"
+        :title="resessionReason ?? 'リセッション'"
         data-testid="composer-resession"
         @mousedown.prevent
         @click="askResession"

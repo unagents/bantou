@@ -157,3 +157,42 @@ for (const [w, h, touch, shot] of [[820, 1180, true, ""], [1180, 820, true, "ipa
     });
   });
 }
+
+test.describe("1440 review fixes (K-0110)", () => {
+  test.use({ viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false });
+
+  test("switching the session with the confirm open closes it and sends to neither", async ({ page, stack }) => {
+    putConversationSession(stack);
+    stack.conversations["talk2"] = [];
+    stack.center.tools.set("session_list", [
+      { name: CONV, state: "connected", view: "conversation" },
+      { name: "talk2", state: "connected", view: "conversation" },
+    ]);
+    await page.goto(`/s/${CONV}`);
+    await expect(btn(page)).toBeVisible();
+    await btn(page).click();
+    await expect(page.getByTestId("resession-confirm")).toBeVisible();
+    await page.evaluate(() => (document.querySelector("#__nuxt") as any).__vue_app__.config.globalProperties.$router.push("/s/talk2"));
+    await expect(page).toHaveURL(/\/s\/talk2/);
+    await expect(page.getByTestId("resession-confirm")).toHaveCount(0);
+    await expect(btn(page)).toBeVisible();
+    expect(stack.sendMessageRequests).toEqual([]);
+  });
+
+  for (const [label, patch, title] of [
+    ["stopped", { state: "stopped" }, "動いていない"],
+    ["starting", { state: "starting" }, "起動中"],
+  ] as const) {
+    test(`disabled while ${label}: titled, no ask`, async ({ page, stack }) => {
+      putConversationSession(stack);
+      stack.center.tools.set("session_list", [{ name: CONV, view: "conversation", ...({ state: "connected", ...patch }) }, { name: "alpha", state: "connected" }]);
+      await page.goto(`/s/${CONV}`);
+      await expect(btn(page)).toBeVisible();
+      await expect(btn(page)).toHaveAttribute("aria-disabled", "true");
+      await expect(btn(page)).toHaveAttribute("title", new RegExp(title));
+      await btn(page).click({ force: true });
+      await expect(page.getByTestId("resession-confirm")).toHaveCount(0);
+      expect(stack.sendMessageRequests).toEqual([]);
+    });
+  }
+});

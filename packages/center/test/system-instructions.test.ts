@@ -165,6 +165,10 @@ test("resession v2: session_resession が付く session（resession: true）だ�
   assert.ok(!applicableParts({ session: "s" }).includes(RESESSION_USAGE));
   assert.ok(applicableParts({ session: "s", resession: true }).includes(RESESSION_USAGE));
   const t = RESESSION_USAGE.text({ session: "s", resession: true, memory: true });
+  assert.ok(t.includes("受理の後、再起動の前に別の発言や知らせが届いたら、その受理は見送られている"));
+  assert.ok(t.includes("自分が起こしたサブエージェントと裏の処理は見ていない"));
+  assert.ok(t.includes("リセッションの指示を受けている事を記録に書く"));
+  assert.ok(t.includes("「リセッションとは何か」などの質問"));
   for (const w of ["session_resession", "handoff", "返事を待っている時", "turn を終える", "center が渡した引継ぎの本文", "取り出せなかった", "スリープの依頼", "スリープから起こした"]) assert.ok(t.includes(w), w);
   for (const w of ["その指示に許可が含まれる", "改めて許可を聞かない", "やる事が残っていても行う", "呼べるようになった時点で呼ぶ", "断られたら、理由が無くなった時点で呼び直す", "新しい作業を始めて先延ばしにしない", "別の許可（公開・削除・権限など）は含まない", "利用者が取り消したら、やめる", "自分から呼ぶのは、やる事が無い時だけ"]) assert.ok(t.includes(w), w);
   assert.ok(!applicableParts({ session: "s" }).includes(RESESSION_USAGE));

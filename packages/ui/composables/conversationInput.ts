@@ -276,3 +276,13 @@ export function createCommitGate(o: {
 export const RESESSION_TEXT = `リセッションの指示（許可済み。改めての確認は要らない）。
 今すぐ区切れるなら、引継ぎを書いて session_resession を呼ぶ。動いている worker・サブエージェント・裏の処理や、worker の返事待ちが残っている時は、それが終わるのを待ち、呼べるようになった時点で呼ぶ。私への未回答の問いは、待たずに引継ぎに書く。断られた時も、理由が無くなった時点で呼び直す。
 待つ間は新しい作業を広げない。途中の作業は、仕掛かりと次の一手を引継ぎに書き、再起動の後に続ける。`;
+
+/** 「リセッション」釦を押せない理由（null: 押せる）。眠っている・止まっている・起動中・center とつながらない session では押せない。 */
+export function resessionBlockOf(info: { sleeping?: boolean; state?: string } | null | undefined, unreachable: boolean): string | null {
+  if (unreachable) return "center とつながっていない";
+  if (!info) return "読み込み中";
+  if (info.sleeping) return "スリープ中（開くと起きる）";
+  if (info.state === "starting") return "起動中";
+  if (info.state !== "connected") return `動いていない（${info.state}）`;
+  return null;
+}

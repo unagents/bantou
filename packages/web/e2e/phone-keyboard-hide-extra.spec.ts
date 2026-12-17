@@ -9,18 +9,30 @@ const input = (page: import("@playwright/test").Page) => page.getByTestId("compo
 test.describe("390x844", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
-  test("tab never lands in the hidden header or band", async ({ page, stack }) => {
+  test("tab never stays in the header or band while it is hidden (it may enter once it is shown again)", async ({ page, stack }) => {
     putConversationSession(stack);
     await page.goto(`/s/${CONV}`);
     await input(page).focus();
     await setVisual(page, 844 - 380);
     await expect(page.getByTestId("kbd-collapse").first()).toHaveAttribute("data-hidden", "");
-    const inside: boolean[] = [];
+    // Focus moving from the input to a header button brings the header back (150ms); entering it is right only if it is really visible then.
+    const insideHidden: boolean[] = [];
     for (let i = 0; i < 25; i++) {
       await page.keyboard.press(i % 2 ? "Tab" : "Shift+Tab");
-      inside.push(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="kbd-collapse"]')));
+      const shown = await page
+        .waitForFunction(
+          () => {
+            const el = document.activeElement?.closest('[data-testid="kbd-collapse"]');
+            if (!el) return true;
+            return !el.hasAttribute("data-hidden") && !el.closest("[inert]") && el.getBoundingClientRect().height > 0;
+          },
+          undefined,
+          { timeout: 1500 },
+        )
+        .then(() => true, () => false);
+      insideHidden.push(!shown);
     }
-    expect(inside.some(Boolean)).toBe(false);
+    expect(insideHidden.some(Boolean)).toBe(false);
   });
 
   test("prefers-reduced-motion: the header does not slide", async ({ page, stack }) => {

@@ -349,7 +349,7 @@ function renamed(from: string, to: string) {
         <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
           <KeyboardCollapse><StatusBar :session="name" :info="row ?? null" phone /></KeyboardCollapse>
           <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="name" :paused="tempChat.isTemp.value" />
-          <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
+          <Composer ref="conversationComposer" :session="name" :locked="inputLocked" :info="row ?? null" :unreachable="group ? group.unreachable : !centerList.reachable" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
         </div>
       </div>
       <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">

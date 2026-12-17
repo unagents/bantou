@@ -362,7 +362,7 @@ defineExpose({ openCenter, openCenterUpdate });
                 <!-- 一時チャットの間は main の画面を残して購読だけを止める（http/1.1 の 1 host 6 本の上限で、送信の POST が待たされる） -->
                 <KeyboardNotice :unreachable="selectedGroup.unreachable" :login-needed="selectedGroup.auth === 'login_required' || selectedGroup.auth === 'keychain_locked'" :center-old="centerOld" @relogin="loginOpen = true" />
                 <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="selectedGroup.name" :paused="tempChat.isTemp.value" />
-                <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" :info="selectedSessionInfo" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
+                <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" :info="selectedSessionInfo" :unreachable="selectedGroup.unreachable" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
               </div>
             </div>
             <div v-else class="text-cork-muted flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm">
