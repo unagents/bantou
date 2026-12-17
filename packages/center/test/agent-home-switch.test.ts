@@ -247,7 +247,9 @@ test("codex の terminal の行: 会話と設定を写し、auth.json は写さ�
   assert.equal(await readFile(join(home, "state_5.sqlite-wal"), "utf8"), "wal");
   assert.equal(await readFile(join(home, "session_index.jsonl"), "utf8"), "idx");
   const cfg = await readFile(join(home, "config.toml"), "utf8");
-  assert.doesNotMatch(cfg, /SECRET|preferred_auth|env_key|auth_stuff/);
+  assert.doesNotMatch(cfg, /SECRET|preferred_auth/);
+  assert.match(cfg, /env_key = "K"/);
+  assert.match(cfg, /\[auth_stuff\]/);
   assert.match(cfg, /model = "x"/);
   assert.match(cfg, /theme = "d"/);
   const names = await readdir(home);
@@ -291,7 +293,7 @@ test("codex の写し: 在る物は上書きせず、失敗した時はこの呼
   await r.undo();
   assert.ok(!existsSync(join(dst, "sessions")));
   assert.ok(existsSync(join(dst, "session_index.jsonl")));
-  assert.equal(sanitizeCodexConfig('a = 1\ntoken = "x"\nnote = """\nline\n"""\nb = 2'), 'a = 1\nnote = """\nline\n"""\nb = 2');
+  assert.equal(sanitizeCodexConfig('a = 1\nforced_login_method = "api"\nnote = """\nline\n"""\nb = 2'), 'a = 1\nnote = """\nline\n"""\nb = 2');
 });
 
 test("外す時: terminal の行は logout も消去も流さない。own で token の行・settings に token の行は logout を流さず置き場だけ消す。browser の行は今のとおり", async () => {

@@ -5,6 +5,9 @@ import { randomBytes } from "node:crypto";
 import { cp, lstat, mkdir, readdir, readFile, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
+import { log } from "./log.js";
+import { sanitizeCodexConfig } from "./codex-config-sanitize.js";
+export { sanitizeCodexConfig };
 
 /** 置き場の「試みの途中」の印。center が落ちて残った置き場の片付けに使う（成功で消す）。 */
 export const SWITCHING_MARK = ".bantou-switching";
@@ -111,31 +114,6 @@ export async function restoreSettings(home: string, original: string): Promise<v
   await writeAtomic(join(home, "settings.json"), original);
 }
 
-/** codex の config.toml から認証に関わる物（table・key）を除く。 */
-export function sanitizeCodexConfig(text: string): string {
-  const AUTH_KEY = /^\s*(?:[\w.-]*(?:token|secret|password|credential|api_key|apikey|bearer|auth)[\w.-]*|env_key|forced_login_method|forced_chatgpt_workspace_id|preferred_auth_method)\s*=/i;
-  const AUTH_TABLE = /^\s*\[\[?[^\]]*(?:auth|token|secret|credential|bearer)[^\]]*\]\]?\s*(?:#.*)?$/i;
-  const lines = text.split("\n");
-  const out: string[] = [];
-  let dropTable = false;
-  let inMulti: string | null = null;
-  let dropMulti = false;
-  for (const line of lines) {
-    if (inMulti) {
-      if (!dropMulti) out.push(line);
-      if (line.includes(inMulti)) { inMulti = null; dropMulti = false; }
-      continue;
-    }
-    if (/^\s*\[/.test(line)) { dropTable = AUTH_TABLE.test(line); if (!dropTable) out.push(line); continue; }
-    if (dropTable) continue;
-    const drop = AUTH_KEY.test(line);
-    const m = /=\s*("""|''')/.exec(line);
-    if (m && line.indexOf(m[1]!, line.indexOf(m[1]!) + 3) < 0) { inMulti = m[1]!; dropMulti = drop; }
-    if (!drop) out.push(line);
-  }
-  return out.join("\n");
-}
-
 const CODEX_ITEM_RE = /^(?:sessions|session_index\.jsonl|state_.*\.sqlite.*|thread_history_.*\.sqlite.*|config\.toml)$/;
 
 async function sizeOf(p: string): Promise<number> {
@@ -174,7 +152,7 @@ export async function copyCodexHome(srcHome: string, dstHome: string): Promise<{
       const from = join(srcHome, n);
       const to = join(stage, n);
       if (n === "config.toml") {
-        await writeFile(to, sanitizeCodexConfig(await readFile(from, "utf8")), { mode: 0o600 });
+        await writeFile(to, sanitizeCodexConfig(await readFile(from, "utf8"), (k) => log(`codex の config.toml の ${k} は写さない（ログインの道を替える為）`)), { mode: 0o600 });
       } else {
         await cp(from, to, { recursive: true, verbatimSymlinks: true, errorOnExist: true, force: false });
       }
