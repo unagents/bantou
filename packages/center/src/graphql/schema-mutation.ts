@@ -15,6 +15,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     cancelAgentLogin(attemptId: String!): AgentLoginAttempt!
     """ login の状態を確かめ直し（status を流す）、新しい login の値の入った agent を返す。既定の agent は OPERATION_FAILED。 """
     checkAgentLogin(agentId: String!): NamedAgent!
+    """ クレデンシャルの貼り付け。値は戻さず・log に出さない。成功した時だけ保存される。 """
+    submitAgentCredential(agentId: String!, credential: String!): AgentCredentialResult!
     """ 保存前の実行 file の検査（版・理由）。 """
     checkAgentExecutable(kind: String!, path: String!): ExecutableCheck!
     createSession(name: String!, path: String, settings: ProjectSettingsInput, agent: String, agentId: String): Session!

@@ -38,6 +38,8 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   "submitAgentLoginCode",
   "cancelAgentLogin",
   "checkAgentLogin",
+  // pasting a credential (the same as the desktop); the center checks the form and the token itself. The value is never logged (variables are not recorded)
+  "submitAgentCredential",
   // switching a session's agent (the same screen as the desktop); the center applies the same safety check
   "setSessionAgent",
   // the request detail of the changes list: deleting one request (and its change) from OpenSpec MCP (not a session deletion)

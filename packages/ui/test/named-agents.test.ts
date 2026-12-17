@@ -10,7 +10,7 @@ describe("namedAgents", () => {
     assert.equal(loginLabel("UNKNOWN"), "未確認");
   });
   test("choices carry the kind's availability", () => {
-    const base = { path: null, version: null, login: "UNKNOWN" as const, sessions: [], sessionCount: 0 };
+    const base = { path: null, version: null, login: "UNKNOWN" as const, sessions: [], sessionCount: 0, loginStatus: "UNAVAILABLE" as const, loginReason: null, loginExpiresAt: null, loginHome: "OWN" as const, loginMethod: null, checkedAt: null };
     const c = namedAgentChoices(
       [
         { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },

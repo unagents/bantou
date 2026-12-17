@@ -15,8 +15,16 @@ import { describeSystemInstructions } from "../../system-instructions.js";
  */
 /** NamedAgent の GraphQL の形（login は manager の覚え。版は検査の時だけ）。 */
 export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null; warning?: string | null } = { version: null, versionReason: null }, login = "UNKNOWN") {
-  return { id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null, login, sessions, sessionCount: sessions.length };
+  // 新しい field（A.5）。P0: 今の login・isDefault から導く。home は今の既定の行 = TERMINAL・ほか = OWN、method は不明（null）、確認の時刻は無い
+  const loginStatus = LOGIN_TO_STATUS[login] ?? "UNAVAILABLE";
+  return {
+    id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null, login, sessions, sessionCount: sessions.length,
+    loginStatus, loginReason: loginStatus === "UNAVAILABLE" ? "確認できない" : loginStatus === "NEEDS_LOGIN" ? "ログインしていない" : null,
+    loginExpiresAt: null, loginHome: a.isDefault ? "TERMINAL" : "OWN", loginMethod: null, checkedAt: null,
+  };
 }
+/** 古い login の値 → loginStatus（A.5 の対応表の逆。UNKNOWN は確認できない）。 */
+const LOGIN_TO_STATUS: Record<string, string> = { OK: "SIGNED_IN", NONE: "NEEDS_LOGIN", IN_PROGRESS: "IN_PROGRESS", UNKNOWN: "UNAVAILABLE" };
 
 type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlContext) => unknown;
 

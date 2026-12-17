@@ -81,6 +81,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path) });
+      services.agentAuth?.notify(a.id);
       return namedAgentView(a, [], await store.versionOf(a), services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN");
     } catch (e) { throw opFailed(e); }
   },
@@ -90,6 +91,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     try {
       const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true });
       if (args.path != null || args.clearPath === true) services.agentLogin?.forgetAgentLoginCheck?.(a.id);
+      services.agentAuth?.notify(a.id);
       // path を変えた時は版の覚えが別の key になり取り直す。sessions は「次の起動から新しい実行 file を使う」session（動いている物は起こし直さない）
       return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN");
     } catch (e) { throw opFailed(e); }
@@ -97,13 +99,17 @@ export const mutationResolvers: Record<string, Resolver> = {
   deleteNamedAgent: async (_p, args, { services }) => {
     const store = services.namedAgents;
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
-    try { return await store.remove(String(args.id)); } catch (e) { throw opFailed(e); }
+    try {
+      const removed = await store.remove(String(args.id));
+      if (removed) services.agentAuth?.notify(String(args.id));
+      return removed;
+    } catch (e) { throw opFailed(e); }
   },
   // 名前つきの agent の login。断る時は理由の文（code・URL を入れない）を OPERATION_FAILED で返す
   startAgentLogin: async (_p, args, { services }) => {
     const m = services.agentLogin;
     if (!m) throw opFailed(new Error("名前つきの agent の login を扱えない center"));
-    try { return await m.startAgentLogin(String(args.agentId)); } catch (e) { throw opFailed(e); }
+    try { const r = await m.startAgentLogin(String(args.agentId)); services.agentAuth?.notify(String(args.agentId)); return r; } catch (e) { throw opFailed(e); }
   },
   submitAgentLoginCode: async (_p, args, { services }) => {
     const m = services.agentLogin;
@@ -113,7 +119,7 @@ export const mutationResolvers: Record<string, Resolver> = {
   cancelAgentLogin: async (_p, args, { services }) => {
     const m = services.agentLogin;
     if (!m) throw opFailed(new Error("名前つきの agent の login を扱えない center"));
-    try { return await m.cancelAgentLogin(String(args.attemptId)); } catch (e) { throw opFailed(e); }
+    try { const r = await m.cancelAgentLogin(String(args.attemptId)); services.agentAuth?.notify(r.agentId); return r; } catch (e) { throw opFailed(e); }
   },
   checkAgentLogin: async (_p, args, { services }) => {
     const m = services.agentLogin;
@@ -122,11 +128,14 @@ export const mutationResolvers: Record<string, Resolver> = {
     try {
       const id = String(args.agentId);
       await m.checkAgentLogin(id);
+      services.agentAuth?.notify(id);
       const a = await store.get(id);
       if (!a) throw new Error(`agent「${id}」が見つからない`);
       return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), m.cachedAgentLogin(a.id));
     } catch (e) { throw opFailed(e); }
   },
+  // クレデンシャルの貼り付け（C4 が実体を入れる）。P0: 保存せず、断る。渡された値は読まない・log・error・返事に入れない
+  submitAgentCredential: () => ({ ok: false, reason: "まだ使えない", agent: null }),
   checkAgentExecutable: async (_p, args) => {
     const kind = String(args.kind);
     if (!isKind(kind)) return { ok: false, kind: null, resolvedPath: null, version: null, reason: `種類が不明（${kind}）`, warning: null };

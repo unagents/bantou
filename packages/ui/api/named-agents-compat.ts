@@ -1,0 +1,61 @@
+/**
+ * Named agents across center versions (docs/design/named-agents.md A.5・A.12).
+ * A center before 0.1.111 does not know `loginStatus` and the rest: its validation error makes the screen ask again with the old
+ * fields only (once per connection), and the new fields are derived from the old `login`.
+ */
+import { isSchemaRejection } from "./session-changes-util";
+
+export type NamedAgentLogin = "OK" | "NONE" | "UNKNOWN" | "IN_PROGRESS";
+export type AgentLoginStatus = "SIGNED_IN" | "NEEDS_LOGIN" | "CHECKING" | "UNAVAILABLE" | "IN_PROGRESS";
+export type AgentLoginHome = "TERMINAL" | "OWN";
+export type AgentLoginMethod = "BROWSER" | "TOKEN";
+
+/** The new fields of a NamedAgent (always present once normalised). */
+export interface NamedAgentLoginFields {
+  loginStatus: AgentLoginStatus;
+  loginReason: string | null;
+  loginExpiresAt: number | null;
+  loginHome: AgentLoginHome;
+  loginMethod: AgentLoginMethod | null;
+  checkedAt: number | null;
+}
+
+/** A.12: OK→SIGNED_IN, NONE→NEEDS_LOGIN, UNKNOWN→UNAVAILABLE (reason: not confirmable), IN_PROGRESS→IN_PROGRESS. */
+export function statusFromLegacyLogin(login: string | null | undefined): { status: AgentLoginStatus; reason: string | null } {
+  switch (login) {
+    case "OK": return { status: "SIGNED_IN", reason: null };
+    case "NONE": return { status: "NEEDS_LOGIN", reason: "ログインしていない" };
+    case "IN_PROGRESS": return { status: "IN_PROGRESS", reason: null };
+    default: return { status: "UNAVAILABLE", reason: "確認できない" };
+  }
+}
+
+/** Fill the new fields of a row from a center that did not send them. A row that has them is returned as it is. */
+export function withLoginFields<T extends { login: string; isDefault?: boolean; loginStatus?: AgentLoginStatus }>(a: T): T & NamedAgentLoginFields {
+  if (a.loginStatus) {
+    const r = a as T & Partial<NamedAgentLoginFields>;
+    return { ...a, loginReason: r.loginReason ?? null, loginExpiresAt: r.loginExpiresAt ?? null, loginHome: r.loginHome ?? "OWN", loginMethod: r.loginMethod ?? null, checkedAt: r.checkedAt ?? null } as T & NamedAgentLoginFields;
+  }
+  const d = statusFromLegacyLogin(a.login);
+  return { ...a, loginStatus: d.status, loginReason: d.reason, loginExpiresAt: null, loginHome: a.isDefault ? "TERMINAL" : "OWN", loginMethod: null, checkedAt: null };
+}
+
+/**
+ * Run `run(legacy)` with the full fields; when the center rejects the schema, remember it and run again with the old fields.
+ * `state.legacy` is per connection (the caller makes a new state for a new connection).
+ */
+export interface CompatState { legacy: boolean }
+export async function withCompat<T>(state: CompatState, run: (legacy: boolean) => Promise<T>): Promise<T> {
+  if (state.legacy) return run(true);
+  try {
+    return await run(false);
+  } catch (e) {
+    if (!isSchemaRejection(e)) throw e;
+    state.legacy = true;
+    return run(true);
+  }
+}
+
+/** The result of a credential paste (never carries the value). */
+export interface AgentCredentialResult { ok: boolean; reason: string | null }
+export const CREDENTIAL_UNSUPPORTED: AgentCredentialResult = { ok: false, reason: "この center は貼り付けに対応していない" };

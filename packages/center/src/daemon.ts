@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { createAgentLoginManager } from "./agent-login.js";
+import { createAgentAuthState } from "./agent-auth.js";
 import { resolveCodex } from "./agents/codex/path.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
@@ -213,6 +214,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
   let codexExe: Promise<string> | undefined;
+  const agentAuth = createAgentAuthState();
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
@@ -554,7 +556,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
-          namedAgents, namedAgentSessions, agentLogin,
+          namedAgents, namedAgentSessions, agentLogin, agentAuth,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),

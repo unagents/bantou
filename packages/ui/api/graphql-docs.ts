@@ -141,10 +141,24 @@ export const Q_SERVER_MAX_PARALLEL = `query ServerMaxParallel { serverMaxParalle
 export const M_SET_SERVER_MAX_PARALLEL = `mutation SetServerMaxParallel($server: String!, $maxParallel: Int) { setServerMaxParallel(server: $server, maxParallel: $maxParallel) { server ok error ${MAX_PARALLEL_FIELDS} } }`;
 
 /** Named agents (docs/design/named-agents.md 5.1). Not used by any screen yet. */
-const NAMED_AGENT_FIELDS = "id name kind isDefault path version versionReason warning login sessions sessionCount";
-export const Q_NAMED_AGENTS = `query NamedAgents { namedAgents { ${NAMED_AGENT_FIELDS} } }`;
-export const M_CREATE_NAMED_AGENT = `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { ${NAMED_AGENT_FIELDS} } }`;
-export const M_UPDATE_NAMED_AGENT = `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { ${NAMED_AGENT_FIELDS} } }`;
+/** The fields an older center (before 0.1.111) knows. `isDefault` / `login` stay for it. */
+export const NAMED_AGENT_FIELDS_LEGACY = "id name kind isDefault path version versionReason warning login sessions sessionCount";
+/** + the equal-footing fields (named-agents.md A.5). An older center rejects them: the screen asks again with `NAMED_AGENT_FIELDS_LEGACY` (A.12). */
+export const NAMED_AGENT_FIELDS = `${NAMED_AGENT_FIELDS_LEGACY} loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt`;
+/** The documents that return a NamedAgent, for the given field list. */
+export const namedAgentDocs = (fields: string) => ({
+  Q_NAMED_AGENTS: `query NamedAgents($refreshVersions: Boolean) { namedAgents(refreshVersions: $refreshVersions) { ${fields} } }`,
+  M_CREATE_NAMED_AGENT: `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { ${fields} } }`,
+  M_UPDATE_NAMED_AGENT: `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { ${fields} } }`,
+  M_CHECK_AGENT_LOGIN: `mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { ${fields} } }`,
+});
+export const Q_NAMED_AGENTS = namedAgentDocs(NAMED_AGENT_FIELDS).Q_NAMED_AGENTS;
+export const M_CREATE_NAMED_AGENT = namedAgentDocs(NAMED_AGENT_FIELDS).M_CREATE_NAMED_AGENT;
+export const M_UPDATE_NAMED_AGENT = namedAgentDocs(NAMED_AGENT_FIELDS).M_UPDATE_NAMED_AGENT;
+/** Pasting a credential. The value goes only in the variables; it is never logged. A center before 0.1.111 rejects it. */
+export const M_SUBMIT_AGENT_CREDENTIAL = "mutation SubmitAgentCredential($agentId: String!, $credential: String!) { submitAgentCredential(agentId: $agentId, credential: $credential) { ok reason agent { id loginStatus loginReason } } }";
+/** One agent's change (named-agents.md A.5). An older center rejects it: the screen polls `namedAgents` every 3 s. */
+export const S_NAMED_AGENT_CHANGED = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS} } } }`;
 export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { deleteNamedAgent(id: $id) }`;
 /** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
 export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;
@@ -155,7 +169,7 @@ export const Q_AGENT_LOGIN_ATTEMPT = `query AgentLoginAttempt($attemptId: String
 export const M_START_AGENT_LOGIN = `mutation StartAgentLogin($agentId: String!) { startAgentLogin(agentId: $agentId) { ${AGENT_LOGIN_ATTEMPT_FIELDS} } }`;
 export const M_SUBMIT_AGENT_LOGIN_CODE = `mutation SubmitAgentLoginCode($attemptId: String!, $code: String!) { submitAgentLoginCode(attemptId: $attemptId, code: $code) { ${AGENT_LOGIN_ATTEMPT_FIELDS} } }`;
 export const M_CANCEL_AGENT_LOGIN = `mutation CancelAgentLogin($attemptId: String!) { cancelAgentLogin(attemptId: $attemptId) { ${AGENT_LOGIN_ATTEMPT_FIELDS} } }`;
-export const M_CHECK_AGENT_LOGIN = `mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { ${NAMED_AGENT_FIELDS} } }`;
+export const M_CHECK_AGENT_LOGIN = namedAgentDocs(NAMED_AGENT_FIELDS).M_CHECK_AGENT_LOGIN;
 // -- request detail (kept apart from every list query: an older center rejects these documents, and that must not touch the others) --
 /** Same as `Q_SESSION_CHANGES` with `requirementId` (the id of each row's request): a center older than it rejects the field, and `fetchSessionChanges` asks again with `Q_SESSION_CHANGES`. */
 export const Q_SESSION_CHANGES_WITH_ID = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status requirementId } }";

@@ -696,3 +696,41 @@ test("agent login: 断る時は OPERATION_FAILED と理由（既定の agent・�
     await t.close();
   }
 });
+
+test("named agent contract (A.5): new fields derive from the old login; submitAgentCredential refuses without echoing the value", async () => {
+  const t = await bootAgentLogin();
+  try {
+    const l = await t.call(`{ namedAgents { id isDefault login loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt } }`);
+    assert.equal(l.errors, undefined);
+    const claude = l.data!.namedAgents.find((x: { id: string }) => x.id === "claude");
+    const own = l.data!.namedAgents.find((x: { id: string }) => x.id === t.id);
+    assert.deepEqual([claude.loginHome, claude.loginStatus, claude.loginMethod, claude.checkedAt, claude.loginExpiresAt], ["TERMINAL", "UNAVAILABLE", null, null, null]);
+    assert.equal(own.loginHome, "OWN");
+    const secret = "sk-ant-oat-SECRET-VALUE-0123456789";
+    const r = await t.call(`mutation($a: String!, $c: String!){ submitAgentCredential(agentId: $a, credential: $c){ ok reason agent { id } } }`, { a: t.id, c: secret });
+    assert.equal(r.errors, undefined);
+    assert.deepEqual(r.data!.submitAgentCredential, { ok: false, reason: "まだ使えない", agent: null });
+    assert.ok(!JSON.stringify(r).includes("SECRET-VALUE"));
+    assert.ok(!t.logs.join("\n").includes("SECRET-VALUE"));
+  } finally { await t.close(); }
+});
+
+test("namedAgentChanged: agentAuth.notify streams the agent; a removed agent comes as removed=true", async () => {
+  const { createAgentAuthState } = await import("../src/agent-auth.js");
+  const { subscriptionResolvers } = await import("../src/graphql/resolvers/subscription.js");
+  const auth = createAgentAuthState();
+  const present = new Set(["a-1"]);
+  const store = { get: async (id: string) => (present.has(id) ? { id, name: "n", kind: "claude", isDefault: false, createdAt: "" } : null) };
+  const services = { agentAuth: auth, namedAgents: store, namedAgentSessions: () => [] };
+  const it = (await subscriptionResolvers.namedAgentChanged!.subscribe(null, {}, { services } as never))[Symbol.asyncIterator]();
+  auth.notify("a-1");
+  const a = (await it.next()).value as { id: string; removed: boolean; agent: { id: string; loginStatus: string } | null };
+  assert.equal(a.removed, false);
+  assert.equal(a.agent?.id, "a-1");
+  present.clear();
+  auth.notify("a-1");
+  const b = (await it.next()).value as { removed: boolean; agent: unknown };
+  assert.equal(b.removed, true);
+  assert.equal(b.agent, null);
+  await it.return?.();
+});

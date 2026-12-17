@@ -53,6 +53,14 @@ export interface Stack {
   setAgentError(message: string | null): void;
   /** W67: the agentLogin API (false = an older center without it: a validation error, like the desktop mock). */
   setAgentLoginSupported(on: boolean): void;
+  /** 0.1.111: the center has `submitAgentCredential` (false = an older center: a validation error). The pasted value is never kept. */
+  setAgentCredentialSupported(on: boolean): void;
+  /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). */
+  setAgentCredentialResult(r: { ok: boolean; reason: string | null }): void;
+  /** 0.1.111: the center has the `namedAgentChanged` subscription (false = refused as a validation error). */
+  setNamedAgentChangedSupported(on: boolean): void;
+  /** 0.1.111: one agent changed on the center (`namedAgentChanged`); `removed` = gone. */
+  feedNamedAgentChanged(id: string, removed?: boolean): void;
   /** UI8: true = an older center without `centerVersion { protocolFeatures }` (a validation error, like the desktop mock's `protocolFeaturesUnsupported`). */
   setProtocolFeaturesUnsupported(on: boolean): void;
   /** E1: the center has `temp-chat-v1` (default off = an older center). `tempOpenError` makes `openTempChat` fail with that message. `tempCalls` = "open:<name>" / "close:<name>" in order. */
@@ -125,6 +133,9 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let namedAgents: Record<string, unknown>[] | null = null;
   // W67: agent login (false = an older center: the 5 fields are not in its schema)
   let agentLoginSupported = false;
+  let agentCredentialSupported = false;
+  let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
+  let namedAgentChangedSupported = false;
   // UI8: true = an older center (no `protocolFeatures` in its schema: the ui shows the "center が古い" notice)
   let protocolFeaturesUnsupported = false;
   let tempSupported = false;
@@ -202,6 +213,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const v = body.variables ?? {};
     const json = (data: unknown) => (check(q, data), res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data })));
     if (/^\s*subscription/.test(q)) {
+      if (/namedAgentChanged/.test(q) && !namedAgentChangedSupported) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
       sse(res);
       queryOf.set(res, q);
       if (/conversation\(/.test(q)) {
@@ -215,7 +227,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         res.on("close", () => conversationSubs.set(session, (conversationSubs.get(session) ?? []).filter((r) => r !== res)));
       } else {
         conns.push(res);
-        kindOf.set(res, /sessionMessage/.test(q) ? "sessionMessage" : /approvalsChanged/.test(q) ? "approvalsChanged" : /sessionsChanged/.test(q) ? "sessionsChanged" : "other");
+        kindOf.set(res, /sessionMessage/.test(q) ? "sessionMessage" : /approvalsChanged/.test(q) ? "approvalsChanged" : /namedAgentChanged/.test(q) ? "namedAgentChanged" : /sessionsChanged/.test(q) ? "sessionsChanged" : "other");
       }
       return true;
     }
@@ -224,6 +236,19 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     // named agents (W43): the query and the 4 mutations, as the center answers them (duplicate name, path not found, in use)
     {
       const gqlError = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      if (/submitAgentCredential\(/.test(q)) {
+        if (!agentCredentialSupported || !namedAgents) return gqlError('Cannot query field "submitAgentCredential" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
+        // the pasted value is not kept: `mutations` holds the variables, so overwrite the credential there
+        const last = mutations.at(-1);
+        if (last?.name === "submitAgentCredential") last.variables = { ...last.variables, credential: "<redacted>" };
+        const ag = namedAgents.find((x) => x.id === v.agentId);
+        if (!ag) return json({ submitAgentCredential: { ok: false, reason: "agent が無い", agent: null } }), true;
+        if (!agentCredentialResult.ok) return json({ submitAgentCredential: { ...agentCredentialResult, agent: null } }), true;
+        ag.login = "OK";
+        if ("loginStatus" in ag) Object.assign(ag, { loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "TOKEN" });
+        for (const c of conns.filter((x) => kindOf.get(x) === "namedAgentChanged")) next(c, { namedAgentChanged: { id: ag.id, removed: false, agent: structuredClone(ag) } });
+        return json({ submitAgentCredential: { ok: true, reason: null, agent: structuredClone(ag) } }), true;
+      }
       if (/startAgentLogin\(|agentLoginAttempt\(|submitAgentLoginCode\(|cancelAgentLogin\(|checkAgentLogin\(/.test(q)) {
         const jsonT = (d: unknown) => (json(d), true);
         const field = /(startAgentLogin|agentLoginAttempt|submitAgentLoginCode|cancelAgentLogin|checkAgentLogin)\(/.exec(q)![1]!;
@@ -578,6 +603,19 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     },
     setAgentLoginSupported: (on) => {
       agentLoginSupported = on;
+    },
+    setAgentCredentialSupported: (on) => {
+      agentCredentialSupported = on;
+    },
+    setAgentCredentialResult: (r) => {
+      agentCredentialResult = r;
+    },
+    setNamedAgentChangedSupported: (on) => {
+      namedAgentChangedSupported = on;
+    },
+    feedNamedAgentChanged: (id, removed = false) => {
+      const agent = removed ? null : structuredClone(namedAgents?.find((a) => a.id === id) ?? null);
+      for (const c of conns.filter((x) => kindOf.get(x) === "namedAgentChanged")) next(c, { namedAgentChanged: { id, removed: removed || !agent, agent } });
     },
     setSendToMainFail: (reason) => {
       stmFail = reason;

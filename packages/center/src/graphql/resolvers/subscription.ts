@@ -3,6 +3,7 @@ import { GraphQLError } from "graphql";
 import { CORE_QUEUE_MAX_BYTES, type CoreEvent } from "../../core.js";
 import { appVersion } from "../../version.js";
 import type { GraphqlContext } from "../context.js";
+import { namedAgentView } from "./query.js";
 
 /**
  * Subscription の resolver（schema-subscription.ts の field と 1 対 1）。
@@ -162,6 +163,20 @@ const fields: Record<string, SubscriptionField> = {
   // center の更新。購読した時に今の状態を 1 回、以降は変わった時だけ（socket の status を見直す。外へ通信しない）。切断で見直しを止める
   centerUpdateChanged: {
     subscribe: (_p, _a, { services }) => listen((emit) => services.centerUpdate.subscribe(emit)),
+  },
+  // agent の状態の変化（A.5）。agent を足す・変える・外す・login の進みで agentAuth.notify が呼ばれる。削除は removed=true
+  namedAgentChanged: {
+    subscribe: (_p, _a, { services }) => {
+      const auth = services.agentAuth;
+      const store = services.namedAgents;
+      return listen((emit) => auth?.onChange((id) => {
+        void (async () => {
+          const a = store ? await store.get(id).catch(() => null) : null;
+          if (!a) { emit({ id, removed: true, agent: null }); return; }
+          emit({ id, removed: false, agent: namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], { version: null, versionReason: null }, services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN") });
+        })();
+      }) ?? null);
+    },
   },
   // center 自身の状態。購読した時点の状態を 1 つ返し、以降は client が切るまで開いておく（center が止まれば接続が切れる）。
   // authRequired は center 単位の認証状態を持たないので null（nullable）。

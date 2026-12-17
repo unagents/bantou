@@ -193,12 +193,12 @@ interface AgentAuthState {                                                     /
 **確認の中身**:
 - claude: `auth status --json`（env は loginEnv。:4.1）。`loggedIn:false` → NEEDS_LOGIN（「ログインしていない」）。`loggedIn:true` で `loginExpiresAt`（ISO か null。2.1.347 の実測）が過去 → NEEDS_LOGIN（「期限が切れた」）。それ以外 → SIGNED_IN。json が読めない・5 秒の時間切れ・実行 file が無い → UNAVAILABLE（理由つき）。
 - codex: `codex login status` の終了 code（0 = SIGNED_IN、1 = NEEDS_LOGIN）。期限は無い（null）。他は UNAVAILABLE。
-- `home: "terminal"` の行は env を渡さず確かめる（端末のログインを読むだけ）。**keychain を使う macOS の claude で、env を渡さない `auth status` が端末の項目を読むか: 未確認**（今の既定の行は確かめていない為）。実装は実機で確かめ、読めない時は UNAVAILABLE（「端末のログインを読めない。ログインし直す」）にして釦を出す。
+- `home: "terminal"` の行は env を渡さず確かめる（端末のログインを読むだけ）。**確認済み（macOS・claude 2.1.347）**: `CLAUDE_CONFIG_DIR` を渡さない `auth status --json` は端末のログインを読む（loggedIn true、authMethod claude.ai、loginExpiresAt は ISO の時刻）。読めない環境では UNAVAILABLE（「端末のログインを読めない。ログインし直す」）にして釦を出す。
 
 **状態の導出の優先順**: IN_PROGRESS（動いている試み）> 失敗の印（NEEDS_LOGIN「会話で認証に失敗した」）> 確認中（覚え無し・古い）→ CHECKING > 確認の結果。
 
 **失敗の印（会話の認証失敗）**:
-- 立てる: claude は session の notice `auth_required`（normalize.ts:260）が出た時、**その session の agentId の行に** `markAuthFailed`。codex は app-server の認証系の error 通知を `auth_required` の notice に変える所（agents/codex の通知の変換）を実装が探し、**見つかった時だけ**同じに結ぶ。見つからなければ codex は印を立てられず、確認（`login status`）だけで判断する（**codex の印は未確認**。画面の文は同じ）。
+- 立てる: claude は session の notice `auth_required`（normalize.ts:260）が出た時、**その session の agentId の行に** `markAuthFailed`。codex は `conversation/codex-normalize.ts:205` が codexErrorInfo の unauthorized を notice `auth_required` に変えている（**確認済み**）。**失敗の印は claude・codex の両方に付ける**（その session の agentId の行に `markAuthFailed`）。
 - 保つ: `agent-auth.json` に書き、center の起こし直しを越えて保つ。**確認が SIGNED_IN でも印が在れば NEEDS_LOGIN**（`auth status` は server で無効になった token を見つけられない）。
 - 消す: ① そのログイン（ブラウザ・貼り付け）の成功 ② その行を使う session の**後の turn が認証の失敗なく終わった**（turn の完了の event が印の `at` より後）③ 行の削除。確認の結果では消さない。
 - 持ち方の理由: 起動のたびに印が消えると、無効な token が「ログイン済み」に戻り、次の turn でまた失敗する。
@@ -216,10 +216,10 @@ panel（行の下か wizard の ③）に 2 つの選択:
 
 **claude の貼り付け（`submitAgentCredential`）**:
 1. 形の検査: `^sk-ant-oat[A-Za-z0-9_-]{20,}$`（長さは上限 512）。合わなければ「token の形が違う」（値は文に入れない）。
-2. **保存の前に 1 回だけ短い問い合わせで確かめる**: 使い捨ての置き場 `agent-homes/.verify-<乱数>/`（0700。作業 dir の外には出さず、終わったら必ず消す）に `CLAUDE_CONFIG_DIR` を向け、env の `CLAUDE_CODE_OAUTH_TOKEN` に値を置き（**引数には出さない**）、`claude -p ok --model haiku --output-format json` に道具なし・記録なしの flag を付けて走らせる（30 秒で時間切れ）。flag の正確な名前（道具を無くす `--tools ""`、記録を残さない `--no-session-persistence`）は **未確認**。実装が `claude --help` で確かめ、無い版では「確かめられない版」として保存の前の確認だけ断る（保存はしない）。成功（終了 code 0 で result が成功）なら次へ。失敗なら**保存せず**理由（「token が無効」「ネットワークに届かない」「時間切れ」。出力の最後の行は token に当たる文字列を伏せて）を返し、前のログインはそのまま。
+2. **保存の前に 1 回だけ短い問い合わせで確かめる**: 使い捨ての置き場 `agent-homes/.verify-<乱数>/`（0700。作業 dir の外には出さず、終わったら必ず消す）に `CLAUDE_CONFIG_DIR` を向け、env の `CLAUDE_CODE_OAUTH_TOKEN` に値を置き（**引数には出さない**）、`claude -p ok --model haiku --output-format json` に道具なし・記録なしの flag を付けて走らせる（30 秒で時間切れ）。flag は **確認済み（2.1.347）**: `claude -p … --no-session-persistence --output-format json --model haiku` が動く（成功は is_error false・subtype success・終了 code 0）。flag が無い版では「確かめられない版」として保存の前の確認だけ断る（保存はしない）。成功（終了 code 0 で result が成功）なら次へ。失敗なら**保存せず**理由（「token が無効」「ネットワークに届かない」「時間切れ」。出力の最後の行は token に当たる文字列を伏せて）を返し、前のログインはそのまま。
 3. 置き場: 行が `own` ならその置き場、`terminal` なら A.9 の手順で `agent-homes/<id>/` を作る（まだ行は切り替えない）。
 4. `agent-homes/<id>/settings.json`（0600。無ければ A.9 の写し）を読み、`env.CLAUDE_CODE_OAUTH_TOKEN` に値を置いて一時 file → rename で書く。**この形は Bash・hook・MCP の子 process に値が渡らない事を実測済み**（利用者の mac の v1 の行も同じ形）。
-5. その置き場で `auth status --json` を流し、`loggedIn:true` を確かめる（**token が env の設定から効くか: 未確認。効かなければ書いた token を戻して失敗にする**）。
+5. その置き場で `auth status --json` を流し、`loggedIn:true` を確かめる（**確認済み**: 置き場の settings.json の env の `CLAUDE_CODE_OAUTH_TOKEN` は `auth status` に効く（loggedIn true、authMethod oauth_token、loginExpiresAt null）。それでも効かない版では書いた token を戻して失敗にする）。
 6. 成功 → 行を `home:"own"`・`method:"token"` にし（terminal からの切り替えはここ。A.9）、印を消し、`namedAgentChanged`。戻り値は `{ ok:true, agent }`（値を含まない）。
 
 **codex の貼り付け**:
@@ -229,7 +229,7 @@ panel（行の下か wizard の ③）に 2 つの選択:
 
 **ブラウザでログインした後（貼り付けが残る時の扱い）**: claude で置き場の settings.json に `env.CLAUDE_CODE_OAUTH_TOKEN` が在る（env の token が優先され新しいログインが効かない）→ **試みの成功の確認（`auth status`）の前に token を外す**。手順: 元の settings.json の内容を memory に持ち（file には残さない）、token の key だけを消して書く → `auth status` が `loggedIn:true` ならそのまま。失敗したら**元の内容に書き戻して**試みを FAILED（「ブラウザのログインが効かなかった。前の token はそのまま」）にする。`method` を `browser` にする。
 **逆（貼り付けた時に前のブラウザのログインが残る）**: 残す（credential の file・keychain の項目は触らない）。token が優先されるので効くのは token。画面に「ブラウザのログインも残っている。もう一度ブラウザでログインすると token を外して戻る」と出す。
-**貼り付けの行を外す時**: `claude auth logout` を**流さない**（token が無効になり得る。未確認）。置き場の dir だけ消す。`method:"browser"` の own の行は今のとおり logout を流してから消す。**`home:"terminal"` の行は logout を流さず、何も消さない**（端末側の file・keychain に触らない。外すのは行だけ）。
+**貼り付けの行を外す時**: `claude auth logout` を**流さない**（token が無効になり得る）。置き場の dir だけ消す。流すかは `method` だけでなく、**置き場の settings.json に `CLAUDE_CODE_OAUTH_TOKEN` が在るか**も見る（`method` の無い行が貼り付けの形の事が在る）。在れば流さない。`method:"browser"` で token が無い own の行は今のとおり logout を流してから消す。**`home:"terminal"` の行は logout を流さず、何も消さない**（端末側の file・keychain に触らない。外すのは行だけ）。
 
 **値の守り**: GraphQL の返事・`namedAgentChanged`・events・log・error の文・記録（agents.json・agent-auth.json）・process の引数に値を出さない。error の例外から値を落とす（catch で文を作り直す）。guard と access log が `variables` を残さない事（B.3 T-S）。center の memory にも、処理の後は参照を残さない。
 
@@ -237,7 +237,7 @@ panel（行の下か wizard の ③）に 2 つの選択:
 
 - 初め（`home:"terminal"`）は env を渡さず端末のログインを**読むだけで使う**。
 - 「ログイン」「ログインし直す」「貼り付け」を押すと、**`agent-homes/<id>/` に作る**（`ensureHome`。0700。`.bantou-own-login` を置く）。ブラウザなら試みはその置き場に env を向けて走らせ、**成功した時だけ**行を `home:"own"` に切り替える（agents.json を一時 file → rename）。失敗・取り消し・時間切れ → 置き場を消し、行は terminal のまま（この試みで作った置き場だけ。印 file が試みの前から在った置き場は消さない）。**端末側の `~/.claude`・`~/.codex`・keychain は書き換えない**。
-- **claude の settings.json の写し**（置き場を作る時に 1 回。同期はしない）: 端末の settings.json を読み、次の key を**除いて**置き場の settings.json（0600）へ写す。除く key: `apiKeyHelper`・`forceLoginMethod`・`forceLoginOrgUUID`・`awsAuthRefresh`・`awsCredentialExport`・`gcpAuthRefresh`・`env` の中の `ANTHROPIC_*`・`CLAUDE_CODE_OAUTH*`・`CLAUDE_CODE_USE_*`・`AWS_*`・`GOOGLE_*`・`VERTEX_*`（`env` の他の key は残す）。会話（`projects/`・`todos/`・`commands/` 等）は 4.4 の共通物の symlink が張られるので続く見込み（**symlink 越しに既存の会話が resume できるか: 未確認**。実装が実機で確かめ、できない時は A.9 の codex と同じ画面の文を出す）。
+- **claude の settings.json の写し**（置き場を作る時に 1 回。同期はしない）: 端末の settings.json を読み、次の key を**除いて**置き場の settings.json（0600）へ写す。除く key: `apiKeyHelper`・`forceLoginMethod`・`forceLoginOrgUUID`・`awsAuthRefresh`・`awsCredentialExport`・`gcpAuthRefresh`・`env` の中の `ANTHROPIC_*`・`CLAUDE_CODE_OAUTH*`・`CLAUDE_CODE_USE_*`・`AWS_*`・`GOOGLE_*`・`VERTEX_*`（`env` の他の key は残す）。会話（`projects/`・`todos/`・`commands/` 等）は 4.4 の共通物の symlink が張られるので続く見込み（**確認済み（2.1.347）**: 専用の置き場へ切り替えても、claude の会話は symlink 越しに続く。既定 → 別 → 既定で同じ会話の id、内容も覚えていた）。
 - **新しく足す claude の行も同じ写しにするか（決め: する）**。利点: 同列で、どの行でも hook・許可・env が同じに効き、移行した行と新しい行で挙動が割れない。欠点: 端末の設定との同期は無く（作った時の写し）、認証以外の key を除き漏らすと認証が混ざる（除く key の一覧の保守）。
 - **codex の切り替え**: 会話は `sessions/` の jsonl に加え `state_*.sqlite`・`thread_history_*.sqlite`・`session_index.jsonl` にも在るので、置き場が空だと resume できない（**未確認。実機で確かめる**）。決め: 切り替えの成功の**後・行を切り替える前**に、端末の `~/.codex` から `sessions/`・`session_index.jsonl`・`state_*.sqlite*`・`thread_history_*.sqlite*`・`config.toml`（`auth.json` と keychain の物は写さない）を置き場へ**写す**（move しない。sqlite は `-wal`・`-shm` も同じ時点で。動いている codex の session が在る間は写さず、先に止めるよう画面で伝える）。写しが失敗したら切り替えず、理由を出す。**押す前に画面で言う文**: 「codex の過去の会話の写しを作って引き継ぐ（確認できていない。続かない時は新しい会話から始まる）。動いている codex の session を先に止める」。会話が続かなかった時の画面は、session の起こし直しで既に在る「新しい会話」の確認（`acknowledgeNewConversation`、setSessionAgent の流れ）に乗せる。
 - 外す時: terminal の行は何も流さない・消さない（A.8）。own に切り替えた行は置き場を消す（端末側は無傷）。
@@ -307,7 +307,8 @@ NEEDS_LOGIN(印) ─ログイン成功 | 後の turn 成功→ SIGNED_IN（確�
 
 ### A.15 未確認・判断の要る事
 
-- 未確認: ① macOS の claude で env を渡さない `auth status` が端末の keychain の項目を読むか（A.7）② `claude -p` の道具なし・記録なしの flag の名前（A.8）③ `CLAUDE_CODE_OAUTH_TOKEN` が settings.json の env から `auth status` に効くか（A.8）④ 貼り付けの行で `claude auth logout` が token を無効にするか ⑤ 専用の置き場への切り替えで claude の既存の会話が resume できるか ⑥ codex の会話の写しで resume できるか・sqlite の写しの整合 ⑦ codex の認証失敗の通知の形（失敗の印）⑧ codex の `login --with-api-key` の API key が契約の課金とどう違うか（画面の文）。
+- 確認済み（master-cap。2026-12-17）: ① macOS の claude 2.1.347 で、`CLAUDE_CONFIG_DIR` を渡さない `auth status --json` は端末のログインを読む ② `claude -p … --no-session-persistence --output-format json --model haiku` は 2.1.347 で動く ③ 置き場の settings.json の env の `CLAUDE_CODE_OAUTH_TOKEN` は `auth status` に効く ⑤ 専用の置き場へ切り替えても claude の会話は symlink 越しに続く ⑦ codex の認証失敗は `conversation/codex-normalize.ts:205` が notice `auth_required` にする（印は両方に付ける）。外す時の logout は `method` と置き場の token の有無の両方で決める（A.8）。
+- 未確認のまま: ④ 貼り付けの行で `claude auth logout` が token を無効にするか（流さない決めで足りる）⑥ codex の会話の写しで resume できるか・sqlite の写しの整合 ⑧ codex の `login --with-api-key` の API key が契約の課金とどう違うか（画面の文）。
 - 利用者の判断が要りうる事（承認済みの形から導いて既定を決めた）: 新しい claude の行にも settings.json を写す（A.9。決め: する）／`claude (端末)` の名前の改名（A.3）。
 
 ### A.16 取り消す記述（この章が優先）
