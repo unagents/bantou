@@ -33,7 +33,8 @@ export interface AgentAuthState {
   check(agentId: string, visible: boolean): Promise<void>;
   /** 会話の認証失敗。agent-auth.json に書く。at = その失敗の event の時刻（既定 now）。 */
   markAuthFailed(agentId: string, at?: number): void;
-  clearAuthFailed(agentId: string, why: "login" | "turn-ok"): void;
+  /** quiet = 通知は流さない（呼ぶ側が notify を 1 回流す時）。 */
+  clearAuthFailed(agentId: string, why: "login" | "turn-ok", quiet?: boolean): void;
   /** agent を外した時: 覚え・印を消す。 */
   forget(agentId: string): void;
   /** path を変えた時など: 覚えを捨てて取り直す（前の結果は返したまま）。 */
@@ -106,6 +107,7 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
   const floor = new Map<string, number>();
   const dividerAt = new Map<string, number>();
   const inTurnFail = new Set<string>();
+  const unresolved = new Map<string, number>();
   let failed: AgentAuthFile["failed"] = {};
   const file = deps.dir ? join(deps.dir, "agent-auth.json") : null;
   if (file) {
@@ -209,9 +211,9 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
       save();
       emitIfChanged(id);
     },
-    clearAuthFailed(id, why) {
+    clearAuthFailed(id, why, quiet) {
       if (!clear(id, now())) return;
-      emitIfChanged(id);
+      if (!quiet) emitIfChanged(id);
       if (why === "login") void check(id, false);
     },
     forget(id) {
@@ -224,10 +226,22 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
       void check(id, false);
     },
     observe(session, e) {
-      if (e.kind === "divider") { dividerAt.set(session, e.at); inTurnFail.delete(session); return; }
+      if (e.kind === "divider") { dividerAt.set(session, e.at); inTurnFail.delete(session); unresolved.delete(session); return; }
       if (e.at < bootAt) return;
       const id = deps.agentIdOf?.(session);
-      if (!id) return;
+      if (!id) {
+        // session がまだ行に結び付いていない間（起動の途中）の本物の失敗は、結び付いた後の最初の event で付ける（取りこぼさない）
+        if (e.kind === "notice" && e.code === "auth_required") {
+          const da = dividerAt.get(session);
+          if (!(da !== undefined && e.at < da)) unresolved.set(session, e.at);
+        }
+        return;
+      }
+      const pend = unresolved.get(session);
+      if (pend !== undefined) {
+        unresolved.delete(session);
+        if (pend > (floor.get(id) ?? 0)) { inTurnFail.add(session); self.markAuthFailed(id, pend); }
+      }
       if (e.kind === "notice" && e.code === "auth_required") {
         const da = dividerAt.get(session);
         if (da !== undefined && e.at < da) return; // 切り替え・起こし直しの前の失敗

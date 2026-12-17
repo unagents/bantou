@@ -3,6 +3,7 @@ import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
 import { settingsHasToken } from "./agent-home-switch.js";
+import { createTrustStore } from "./conversation/launch-gate.js";
 import { createAgentLoginManager } from "./agent-login.js";
 import { createAgentCredential } from "./agent-credential.js";
 import { createAgentAuthState } from "./agent-auth.js";
@@ -224,19 +225,22 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 外す時は置き場を消す前に、置き場の env で logout を流す（L7。agentLogin は下で作る。呼ばれるのは作られた後）
   // agents.json を version 2 にする（前からの環境だけ。冪等。失敗しても center は起動する）
   try { migrateAgentsV2({ dir: stateDir, codexExecutableOk: () => codexExecutableExists(), log }); } catch (e) { log(`agents.json の移行に失敗: ${e instanceof Error ? e.message : String(e)}`); }
+  const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   const namedAgents = createNamedAgentStore({
     dir: stateDir,
     sessionsUsing: namedAgentSessions,
     beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a, home); },
     log,
   });
+  namedAgents.sweepEmptyHomes();
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
   let codexExe: Promise<string> | undefined;
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
     runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
-    onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login"); agentAuth.notify(id); },
+    onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login", true); agentAuth.notify(id); },
+    trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
     defaultExecutable: (kind) => {
       if (kind === "claude") return claudeNow().then((r) => r.path);
       codexExe ??= resolveCodex(undefined, log).then((r) => { if (!r.ok) codexExe = undefined; return r.ok ? r.path : "codex"; });
@@ -259,6 +263,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     dir: stateDir,
     agentLogin,
     agentAuth,
+    trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
     runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
     defaultExecutable: (kind) => {
       if (kind === "claude") return claudeNow().then((r) => r.path);
@@ -308,7 +313,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     tempStateDir: stateDir,
     tempGateUrl: () => (httpPort === null ? undefined : `http://${centerHostOf(args.bind)}:${httpPort}/temp-gate`),
     // 起動前の関門（B21）の信頼の記録
-    conversation: { trustFile: join(stateDir, "conversation-trust.json"), budget: convBudget, hub: convHub },
+    conversation: { trustStore, budget: convBudget, hub: convHub },
     // 会話の表示の session（stream）の AgentEvent を今の購読者へ（B15。conversationView が false なら来ない）
     onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,

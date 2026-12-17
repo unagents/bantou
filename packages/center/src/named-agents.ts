@@ -3,7 +3,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
-import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { copyClaudeSettings, copyClaudeSettingsSync, settingsHasToken } from "./agent-home-switch.js";
@@ -393,6 +393,8 @@ export interface NamedAgentStore {
   remove(id: string): Promise<boolean>;
   /** agent ごとの置き場（既定の agent は null = 今の home のまま）。dir を 0700 で作る。 */
   ensureHome(id: string): Promise<string | null>;
+  /** 起動の時: 行の無い空の置き場（ログインの途中で落ちて残った物）だけを消す。中に何か在る物・行の在る物は消さない。 */
+  sweepEmptyHomes(): void;
   /** terminal の行でも置き場の dir を 0700 で作る（引き継いだ行のログインの試み用。行は替えない）。created = この呼びで作った（前から無かった）。 */
   prepareHome(id: string): Promise<{ dir: string; created: boolean }>;
   /** 行の home・method を書く（ログインの成功の時。一時 file → rename）。 */
@@ -565,6 +567,17 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         return true;
       });
     },
+    sweepEmptyHomes() {
+      try {
+        const root = join(opts.dir, "agent-homes");
+        const ids = new Set(loadSync().agents.map((x) => x.id));
+        for (const n of readdirSync(root)) {
+          if (ids.has(n)) continue;
+          const d = join(root, n);
+          try { if (lstatSync(d).isDirectory()) rmdirSync(d); } catch { /* 空でない・消せない = 残す */ }
+        }
+      } catch { /* 無い */ }
+    },
     async ensureHome(id) {
       if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
       const cur = loadSync().agents.find((x) => x.id === id);
@@ -573,7 +586,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const root = join(opts.dir, "agent-homes");
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
-      const fresh = !existsSync(d);
+      const fresh = isFreshDir(d);
       await mkdir(d, { recursive: true, mode: 0o700 });
       // 新しい claude の行の置き場は、端末の settings.json の写し（認証に関わる key を除く。在る物は上書きしない）で始める
       if (fresh && cur?.kind === "claude") await copyClaudeSettings(homeFor("claude"), d);
@@ -645,13 +658,19 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const root = join(opts.dir, "agent-homes");
       mkdirSync(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
-      const fresh = !existsSync(d);
+      const fresh = isFreshDir(d);
       mkdirSync(d, { recursive: true, mode: 0o700 });
       if (fresh && a.kind === "claude") copyClaudeSettingsSync(homeFor("claude"), d);
       linkSharedEntries(a.kind, d, homeFor(a.kind), log);
       return { kind: a.kind, ...(executable ? { executable } : {}), env: { [homeEnvName(a.kind)]: d } };
     },
   };
+}
+
+/** 置き場が無い・空（作った所で center が落ちた物）なら、新しい置き場として始める。 */
+function isFreshDir(d: string): boolean {
+  if (!existsSync(d)) return true;
+  try { return readdirSync(d).length === 0; } catch { return false; }
 }
 
 /** home の env の名前（種類ごと）。 */

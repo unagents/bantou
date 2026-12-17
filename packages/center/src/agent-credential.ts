@@ -6,7 +6,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { AgentLoginError, ensureNoBrowser, loginEnv, redactTail, type AgentLoginManager } from "./agent-login.js";
+import { AgentLoginError, carryClaudeTrust, ensureNoBrowser, loginEnv, redactTail, type AgentLoginManager, type TrustCarry } from "./agent-login.js";
 import { copyClaudeSettings, copyCodexHome, finalizeOwn, markSwitching, OAUTH_TOKEN_KEY, SwitchCopyError } from "./agent-home-switch.js";
 import type { AgentAuthState } from "./agent-auth.js";
 import { checkExecutableQuick, homeEnvName, homeOfRecord, type AgentKind, type NamedAgent, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
@@ -37,6 +37,8 @@ export interface AgentCredentialOpts {
   defaultExecutable?: (kind: AgentKind) => string | Promise<string>;
   runningSessions?: (agentId: string) => string[];
   timeoutMs?: number;
+  /** 信頼の引き継ぎ（claude の行を own に替えた成功の時）。 */
+  trust?: TrustCarry;
 }
 export interface AgentCredential {
   submit(agentId: string, credential: string): Promise<CredentialResult>;
@@ -204,7 +206,7 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
       const p = await opts.agentLogin.probeWith("claude", exe, loginEnv("claude", baseEnv, h.dir, ensureNoBrowser(opts.dir)));
       if (p.state !== "in") throw new Refuse("保存した token が auth status に効かなかった。前のログインに戻した");
       try { await opts.store.setLogin(a.id, { ...(h.switching ? { home: "own" as const } : {}), method: "token" }); } catch { throw new Refuse("行を更新できなかった。前のログインに戻した"); }
-      if (h.switching) finalizeOwn(h.dir);
+      if (h.switching) { finalizeOwn(h.dir); await carryClaudeTrust(opts.trust, a.id, baseEnv); }
       return { limit: v.limit };
     } catch (e) {
       // 前の token・settings.json・行・置き場を元に戻す（この試みで作った置き場は消す）

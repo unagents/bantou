@@ -253,6 +253,8 @@ export interface SessionManager {
   start(name: string, o?: { resume?: boolean }): Promise<SessionInfo>;
   /** この名前つきの agent を使う session の名前（sessions.json・agent-sessions.json の両方の記録から）。 */
   sessionsUsingAgent(agentId: string): string[];
+  /** この行を使う session の作業 dir と参照の dir（起動の関門が問う dir）。 */
+  launchDirsUsingAgent(agentId: string): string[];
   /**
    * session の agent を入れ替える（docs/design/named-agents.md 6 章。setSessionAgent）。serial の中で行う。
    * refusal = 動いている session を止めてよいかの判定（resession.switchRefusal。理由 = 断る）。断る時は何も変えずに投げる。
@@ -2464,6 +2466,7 @@ export function createSessionManager(opts: {
       }),
 
     sessionsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).map((r) => r.name))],
+    launchDirsUsingAgent: (agentId: string) => [...new Set([...saved.values(), ...foreign.values()].filter((r) => usesAgent(r, agentId)).flatMap((r) => [resolve(r.path), ...composeAddDirs(common, r.settings)]))],
     start: async (name, o = {}) => info(await supervisor.start(name, o.resume ? { resume: true } : {})),
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };

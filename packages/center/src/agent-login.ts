@@ -6,7 +6,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, lstatSync, unlinkSync, existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { claudeTrusts, readClaudeJson, type TrustStore } from "./conversation/launch-gate.js";
 import { log as logMsg } from "./log.js";
 import { copyClaudeSettings, copyCodexHome, discardTokenBackup, recoverTokenBackups, finalizeOwn, hasSwitchingMark, markSwitching, restoreSettings, stripOauthToken, SwitchCopyError } from "./agent-home-switch.js";
 import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
@@ -82,6 +83,20 @@ export const STATUS_MAX_CONCURRENT = 2;
 const TAIL_BYTES = 4096;
 const NO_BROWSER = "#!/bin/sh\nexit 0\n";
 
+export interface TrustCarry { store: TrustStore; dirsOf: (agentId: string) => string[] }
+
+/** 切り替えの成功の時: 前の置き場（端末のログイン）で信頼済みの dir だけを center の信頼の記録に足す（.claude.json は写さない・読むだけ）。失敗しても切り替えは成功のまま。 */
+export async function carryClaudeTrust(t: TrustCarry | undefined, agentId: string, env: NodeJS.ProcessEnv): Promise<void> {
+  if (!t) return;
+  try {
+    const prev = readClaudeJson(env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "");
+    if (!prev) return;
+    for (const d of new Set(t.dirsOf(agentId).map((x) => resolve(x)))) {
+      if (claudeTrusts(prev, d)) await t.store.add(agentId, d).catch(() => undefined);
+    }
+  } catch { /* 引き継げなくても問いが出るだけ */ }
+}
+
 export interface AgentLoginOpts {
   store: NamedAgentStore;
   /** center の設定 dir（bin/bantou-no-browser を置く）。 */
@@ -96,6 +111,8 @@ export interface AgentLoginOpts {
   runningSessions?: (agentId: string) => string[];
   /** 引き継いだ行（terminal）の切り替えに成功した時（行を own に替えた後・試みの終わりの前）。失敗の印を消し、通知を流す。 */
   onSwitched?: (agentId: string) => void;
+  /** 信頼の引き継ぎ（claude の行の切り替えの成功の時）: center の信頼の記録と、その行を使う session の作業 dir・参照 dir。両方在る時だけ働く。 */
+  trust?: TrustCarry;
 }
 
 export interface AgentLoginManager {
@@ -477,6 +494,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     if (cfg && stripped !== null) await discardTokenBackup(cfg);
     if (isFinal(a.state)) return;
     if (a.switching) { a.switching.switched = true; finalizeOwn(a.switching.home); }
+    if (a.switching && a.kind === "claude") await carryClaudeTrust(opts.trust, a.agentId, baseEnv);
     try { opts.onSwitched?.(a.agentId); } catch { /* 通知の失敗で試みを失敗にしない */ }
     finish(a, "succeeded", null);
     checks.set(a.agentId, { at: now(), v: "OK" });

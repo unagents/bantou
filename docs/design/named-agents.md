@@ -836,3 +836,9 @@ store は書き換えない。反映の時に以下を当てる。
 - codex の sqlite（state_*・thread_history_*）は node:sqlite で readonly に開いて `VACUUM INTO` で写す。-wal・-shm は写さない。開けない・壊れている時は切り替えず理由を出す。node:sqlite が無い runtime では今の写し。
 - loginMethod は行の method から、method の無い own の行は確かめの時に見た貼り付けの token の有無（TOKEN）から導く。
 - ログインの途中の行は、外す・名前や path の変更を断る。外された行は、終わった試みが作り直さない。
+
+## F2-0111: 信頼の引き継ぎ（claude の行を端末のログインから専用の置き場へ切り替えた時）
+
+- 切り替え（ブラウザのログイン・token の貼り付け）の成功の時だけ、その行を使う session の作業 dir と参照 dir のうち、前の置き場（端末の .claude.json の projects[dir].hasTrustDialogAccepted。祖先を含む、関門と同じ判定）で信頼済みの物を、center の記録（conversation-trust.json、key は行の id と dir）に足す。ほかの行・未信頼の dir には足さない。claude の .claude.json は読むだけで、書かない・写さない。失敗・取り消し・時間切れでは何も書かない。
+- 今の起動の形（-p、stream-json）では `claude --help` のとおり workspace trust dialog が省かれるので、center の記録だけで関門は通り、利用者が問いに答えた時と同じ結果になる。codex の行は、切り替えで写す config.toml の projects の信頼が残る（認証の key だけを除く）。
+- 空の agent-homes/<id>（ログインの途中で center が落ちて残った物）は、置き場を空として扱い（新しい行の設定の写しも入る）、起動の時に、行の無い空の置き場だけを消す。
