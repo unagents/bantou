@@ -5,6 +5,7 @@
 import { useElementSize } from "@vueuse/core";
 // UI6: a `view: conversation` session is shown as a conversation (the parts are named here: no auto-import prefix guessing).
 import ConversationView from "./conversation/ConversationView.vue";
+import KeyboardNotice from "./KeyboardNotice.vue";
 import StatusBar from "./conversation/StatusBar.vue";
 import Composer from "./conversation/Composer.vue";
 import TempChatKeyMarker from "./conversation/TempChatKeyMarker.vue";
@@ -359,6 +360,7 @@ defineExpose({ openCenter, openCenterUpdate });
               <div v-show="!tempChat.isTemp.value" class="flex min-h-0 flex-1 flex-col" data-testid="main-chat">
                 <KeyboardCollapse><StatusBar :session="selectedGroup.name" :info="selectedSessionInfo" :auth="selectedGroup.auth" @relogin="loginOpen = true" /></KeyboardCollapse>
                 <!-- 一時チャットの間は main の画面を残して購読だけを止める（http/1.1 の 1 host 6 本の上限で、送信の POST が待たされる） -->
+                <KeyboardNotice :unreachable="selectedGroup.unreachable" :login-needed="selectedGroup.auth === 'login_required' || selectedGroup.auth === 'keychain_locked'" :center-old="centerOld" @relogin="loginOpen = true" />
                 <ConversationView class="mb-2 min-h-0 flex-1 lg:mb-3" :session="selectedGroup.name" :paused="tempChat.isTemp.value" />
                 <Composer ref="conversationComposer" :session="selectedGroup.name" :locked="selectedGroup.inputLocked" :info="selectedSessionInfo" :can-temp="tempChat.canOpen.value" @open-temp="tempChat.open" />
               </div>

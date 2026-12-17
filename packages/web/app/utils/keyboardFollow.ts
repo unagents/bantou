@@ -87,17 +87,22 @@ export function useKeyboardHidden(box: Readonly<Ref<ViewportBox | null>>): Compu
   focused.value = isInput(document.activeElement);
   document.addEventListener("focusin", onIn);
   document.addEventListener("focusout", onOut);
-  watch(
-    [box, focused],
-    () => {
-      const next = hideAboveConversation(box.value, focused.value, hidden.value);
-      if (next !== hidden.value) hidden.value = next;
-    },
-    { immediate: true, deep: true },
-  );
+  // The recorded focus can be stale (the input left the DOM with the keyboard in: no focusout comes). So every decision
+  // asks the document what is focused now, and a removed input triggers a new decision.
+  const decide = () => {
+    if (focused.value && !isInput(document.activeElement)) focused.value = false;
+    const next = hideAboveConversation(box.value, focused.value && isInput(document.activeElement), hidden.value);
+    if (next !== hidden.value) hidden.value = next;
+  };
+  watch([box, focused], decide, { immediate: true, deep: true });
+  const mo = new MutationObserver(() => {
+    if (focused.value && !document.activeElement?.matches?.(COMPOSER_INPUT)) decide();
+  });
+  mo.observe(document.body, { childList: true, subtree: true });
   onBeforeUnmount(() => {
     document.removeEventListener("focusin", onIn);
     document.removeEventListener("focusout", onOut);
+    mo.disconnect();
     if (timer) clearTimeout(timer);
   });
   return computed(() => hidden.value);

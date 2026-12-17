@@ -85,15 +85,6 @@ const pageStyle = computed(() =>
       }
     : undefined,
 );
-// A notice that sits above the conversation and may not vanish with the keyboard: one line stays (kept short, tappable for the re-login).
-const hiddenNotice = computed(() => {
-  if (!kbdHidden.value) return null;
-  if (group.value ? group.value.unreachable : !centerList.value.reachable) return { text: "接続が切れている", testid: "kbd-notice-offline" };
-  if (loginNeeded.value) return { text: "再ログインが必要", testid: "kbd-notice-login" };
-  if (centerOld.value) return { text: "center が古い", testid: "kbd-notice-old" };
-  return null;
-});
-
 // Top row: back | slide (name face <-> actions face) | toggle. Always starts on the name face (not remembered; the page
 // is remounted per session by pages/s/[name].vue's key or reset here on a name change).
 const actionsOpen = ref(false);
@@ -314,15 +305,7 @@ function renamed(from: string, to: string) {
       </button>
     </nav>
     </KeyboardCollapse>
-    <p
-      v-if="hiddenNotice"
-      class="border-cork-border text-cork-muted flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-xs"
-      role="status"
-      :data-testid="hiddenNotice.testid"
-    >
-      <span>{{ hiddenNotice.text }}</span>
-      <button v-if="hiddenNotice.testid === 'kbd-notice-login'" type="button" class="text-cork-accent min-h-8 px-2 underline" data-testid="kbd-notice-login-open" @click="loginOpen = true">再ログイン</button>
-    </p>
+    <KeyboardNotice :unreachable="group ? group.unreachable : !centerList.reachable" :login-needed="loginNeeded" :center-old="centerOld" @relogin="loginOpen = true" />
     <div v-if="tab === 'changes'" class="min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="phone-pane-changes">
       <SessionChangesPanel :session="name" :state="changes" fullscreen class="w-full" />
     </div>
