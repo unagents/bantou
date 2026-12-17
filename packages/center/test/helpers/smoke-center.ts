@@ -91,6 +91,8 @@ const home = join(work, "home");
 const stateDir = join(work, "state");
 mkdirSync(home, { recursive: true });
 mkdirSync(stateDir, { recursive: true });
+// 0.1.111: 暗黙の claude・codex は無い。agents.json に 2 つの行（端末と同じログイン）を置く
+writeFileSync(join(stateDir, "agents.json"), JSON.stringify({ version: 2, agents: ["claude", "codex"].map((k) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal" })) }));
 const claudeRec = join(work, "claude-rec.jsonl");
 const codexTurns = join(work, "codex-turns.jsonl");
 const claudeUserOut = join(work, "claude-user.jsonl");
@@ -207,7 +209,7 @@ const projDir = (n: string): string => {
 const codexTurnsText = (): string => (existsSync(codexTurns) ? readFileSync(codexTurns, "utf8") : "");
 /** 偽の claude が受けた user 行 */
 const claudeUserText = (): string => (existsSync(claudeUserOut) ? readFileSync(claudeUserOut, "utf8") : "");
-const claudeLaunches = () => readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; pid: number });
+const claudeLaunches = () => readFileSync(claudeRec, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { argv: string[]; cwd: string; pid: number }).filter((r) => !(r.argv[0] === "auth" && r.argv[1] === "status")); // 0.1.111: 起動時のログイン状態の確認（claude auth status）は session の起動ではない
 /** 1 行ずつ足された thread/start・thread/resume の記録。codexLaunch は最後の 1 件を、argv（resume なら ["resume", id]、無ければ []）と pid の形で返す */
 const codexLaunches = () => (existsSync(codexRec) ? readFileSync(codexRec, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { method: string; threadId: string | null; pid: number });
 const codexLaunch = () => {
