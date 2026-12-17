@@ -31,7 +31,7 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await conv.getByTestId("composer-input").filter({ visible: true }).fill("main の下書き");
     await btn.click();
     await expect(page.getByTestId("temp-band")).toBeVisible();
-    await expect(page.getByTestId("temp-band")).toContainText("戻ると消えます。変える操作はしません");
+    await expect(page.getByTestId("temp-band")).not.toContainText("戻ると消えます");
     expect(page).toHaveURL(/temp=1/);
     await expect.poll(() => stack.tempCalls).toEqual([`open:${CONV}`]); // the band is there before the center is asked
     await expect(conv.getByTestId("message-assistant").filter({ hasText: "一時の最初の応答" })).toBeVisible();
@@ -45,12 +45,42 @@ export function tempChatTests(test: typeof import("./fixtures").test, go: (page:
     await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: TEMP, text: "一時の質問" }]);
     expect(await noSideScroll(page)).toBe(true);
     const back = page.getByTestId("temp-back");
-    expect(Math.round((await back.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+    if (await page.evaluate(() => matchMedia("(pointer: coarse)").matches)) expect(Math.round((await back.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
     await back.click();
     await expect(page.getByTestId("temp-band")).toHaveCount(0);
     expect(page).not.toHaveURL(/temp=1/);
     await expect.poll(() => stack.tempCalls).toEqual([`open:${CONV}`, `close:${CONV}`]);
     await expect(conv.getByTestId("composer-input").filter({ visible: true })).toHaveValue("main の下書き");
+  });
+
+  test("the band is one slim row (28px with its line), without the note; the back button hits 44px down; no overlap", async ({ page, stack }) => {
+    putTemp(stack);
+    stack.setTempOpenDelay(600);
+    await go(page, CONV);
+    await (await tempButton(page)).click();
+    const band = page.getByTestId("temp-band");
+    await expect(band).toBeVisible();
+    await expect(band).not.toContainText("戻ると消えます");
+    await expect(page.getByTestId("temp-starting")).toBeVisible(); // starting: still one row
+    expect((await band.boundingBox())!.height).toBeLessThanOrEqual(28);
+    await expect(page.getByTestId("temp-starting")).toHaveCount(0);
+    const bb = (await band.boundingBox())!;
+    expect(bb.height).toBeLessThanOrEqual(28);
+    const title = (await page.getByTestId("temp-band-title").boundingBox())!;
+    const back = (await page.getByTestId("temp-back").boundingBox())!;
+    expect(title.x + title.width).toBeLessThanOrEqual(back.x + 0.5);
+    const coarse = await page.evaluate(() => matchMedia("(pointer: coarse)").matches);
+    if (coarse) {
+      expect(back.height).toBeGreaterThanOrEqual(44);
+      expect(back.width).toBeGreaterThanOrEqual(44);
+      const x = back.x + back.width / 2;
+      const hit = await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest("[data-testid]")?.getAttribute("data-testid"), [x, bb.y + bb.height + 10]);
+      expect(hit).toBe("temp-back");
+      const above = await page.evaluate(([px, py]) => document.elementFromPoint(px!, py!)?.closest("[data-testid=temp-back]") !== null, [x, bb.y - 2]);
+      expect(above).toBe(false);
+      await page.mouse.click(x, bb.y + bb.height + 10);
+      await expect(band).toHaveCount(0);
+    }
   });
 
   test("back from the temp chat: main's scroll, ask and a message that arrived meanwhile are there; no more open streams than on main alone", async ({ page, stack }) => {
