@@ -614,6 +614,7 @@ async function bootAgentLogin() {
   const cl = join(bin, "claude");
   await writeFile(cl, FAKE_LOGIN_CLAUDE);
   await chmod(cl, 0o755);
+  { const row = (k: string) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal", method: null }); await (await import("node:fs/promises")).mkdir(join(dir, "center"), { recursive: true }); await (await import("node:fs/promises")).writeFile(join(dir, "center", "agents.json"), JSON.stringify({ version: 2, agents: [row("claude"), row("codex")] })); }
   let i = 0;
   const store = createNamedAgentStore({ dir: join(dir, "center"), defaultHomes: { claude: join(join(dir, "center"), "fake-home-claude"), codex: join(join(dir, "center"), "fake-home-codex") }, check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
   const a = await store.create({ name: "c1", kind: "claude", path: cl });
@@ -674,7 +675,7 @@ test("agent login: 断る時は OPERATION_FAILED と理由（既定の agent・�
   try {
     const def = await t.call(`mutation{ startAgentLogin(agentId: "claude"){ state } }`);
     assert.equal(def.errors?.[0]?.extensions.code, "OPERATION_FAILED");
-    assert.match(def.errors![0].message, /既定の agent/);
+    assert.match(def.errors![0].message, /端末と同じ/);
     const none = await t.call(`mutation{ startAgentLogin(agentId: "a-none"){ state } }`);
     assert.equal(none.errors?.[0]?.extensions.code, "OPERATION_FAILED");
     assert.match(none.errors![0].message, /見つからない/);

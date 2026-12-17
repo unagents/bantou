@@ -52,6 +52,7 @@ async function setup(timings: Partial<AgentLoginTimings> = {}, baseEnv: NodeJS.P
   const cl = join(bin, "claude"); const cx = join(bin, "codex");
   await writeFile(cl, FAKE_CLAUDE); await chmod(cl, 0o755);
   await writeFile(cx, FAKE_CODEX); await chmod(cx, 0o755);
+  { const row = (k: string) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal", method: null }); await (await import("node:fs/promises")).mkdir(join(dir, "center"), { recursive: true }); await (await import("node:fs/promises")).writeFile(join(dir, "center", "agents.json"), JSON.stringify({ version: 2, agents: [row("claude"), row("codex")] })); }
   let i = 0;
   const store = createNamedAgentStore({ dir: join(dir, "center"), defaultHomes: { claude: join(join(dir, "center"), "fake-home-claude"), codex: join(join(dir, "center"), "fake-home-codex") }, check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
   const a1 = await store.create({ name: "c1", kind: "claude", path: cl });
@@ -176,10 +177,10 @@ test("env: CLAUDE_CONFIG_DIR と BROWSER が渡り、親の CLAUDE*・ANTHROPIC*
   assert.deepEqual(cx, { PATH: "p", CODEX_HOME: "/h", BROWSER: "/b" });
 });
 
-test("既定の agent は断る。10 秒の間隔と同時 2 つの上限", async () => {
+test("端末のログインの行（claude・codex）の login は次の段まで断る。10 秒の間隔と同時 2 つの上限", async () => {
   const { claude, codex, store, m } = await setup();
-  await assert.rejects(m.startAgentLogin("claude"), /既定/);
-  await assert.rejects(m.startAgentLogin("codex"), /既定/);
+  await assert.rejects(m.startAgentLogin("claude"), /端末と同じ/);
+  await assert.rejects(m.startAgentLogin("codex"), /端末と同じ/);
   const v0 = await m.startAgentLogin(claude);
   await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
   await m.cancelAgentLogin(v0.attemptId);

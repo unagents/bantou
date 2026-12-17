@@ -1279,12 +1279,11 @@ test.skip("create: agentId 無し（古い画面）は今と同じ記録・同�
   assert.equal(namedOf(opts.add.pm1), undefined);
 });
 
-test("create: 既定の agent の id は記録に書かない（agentId 無しと同じ）", async () => {
-  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => ({ executable: "/x" }) });
+test("create: claude の行（terminal）も記録に agentId を書く。起動の差分が無ければ今の既定と同じ起動", async () => {
+  const { mgr } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => undefined });
   await mgr.create({ name: "pm1", agentId: "claude" });
   const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
-  assert.equal(saved[0].agentId, undefined);
-  assert.equal(namedOf(opts.add.pm1), undefined);
+  assert.equal(saved[0].agentId, "claude");
 });
 
 test("create: 名前つきの agent は記録に agentId を書き、起動の差分を add に渡す。名前が Session に出る", async () => {
@@ -1406,11 +1405,10 @@ test.skip("setAgent: 同じ種類の別 agent。動いている session は止�
   assert.equal(saved[0].agentId, "a-work2");
   assert.equal(saved[0].conversationId, "conv-1");
   assert.deepEqual(saved[0].agentConfig, { model: "opus" });
-  // 既定の agent へ戻すと agentId を消す
+  // claude の行へ戻しても agentId を書く（行は全部同列）
   const back = await m2.setAgent("pm1", "claude", { refusal: ok });
   assert.equal(back.info.agentId, "claude");
-  assert.equal((await readSaved())[0].agentId, undefined);
-  assert.equal(namedOf(o2.add.pm1), undefined);
+  assert.equal((await readSaved())[0].agentId, "claude");
   void calls; void opts; void mgr;
 });
 
@@ -1507,7 +1505,7 @@ test("setAgent: 保存に失敗したら記録を元に戻す（起動の登録�
   store.save = orig;
   assert.equal(mgr.list().find((s) => s.name === "pm1")?.agentId, "claude");
   assert.equal(calls.length, n);
-  assert.equal((await readSaved())[0].agentId, undefined);
+  assert.equal((await readSaved())[0].agentId, "claude");
 });
 
 test("create: conversationView が true なら claude の新しい session は会話の supervisor（偽の claude）で起き、TUI の start を呼ばない。delete で止めて buffer を捨てる", async () => {

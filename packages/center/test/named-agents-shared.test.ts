@@ -105,7 +105,9 @@ test("外す時は symlink だけ消え、既定の側の実体は無傷", async
   assert.equal(await readFile(join(defClaude, "settings.json"), "utf8"), "{\"a\":1}");
 });
 
-test("既定の agent は置き場なし（何も張らない）", async () => {
+test("terminal の行は置き場なし（何も張らない）", async () => {
+  await mkdir(join(dir, "state"), { recursive: true });
+  await writeFile(join(dir, "state", "agents.json"), JSON.stringify({ version: 2, agents: ["claude", "codex"].map((k) => ({ id: k, name: k, kind: k, createdAt: "", home: "terminal", method: null })) }));
   await mkdir(join(defClaude, "skills"));
   const s = store();
   assert.equal(await s.ensureHome("claude"), null);
@@ -166,13 +168,16 @@ test("logout が失敗しても外れる。置き場が無ければ流さない"
   assert.equal((await readFile(out, "utf8")).trim().split("\n").length, 1);
 });
 
-test("既定の agent には logout を流さない", async () => {
+test("terminal の行には logout を流さない（外しても置き場・logout に触れない）", async () => {
   const { exe, out } = await fakeLogout(0);
   const mgr = createAgentLoginManager({ store: store(), dir: join(dir, "state"), defaultExecutable: () => exe });
-  assert.equal(await mgr.logoutForRemoval({ id: "claude", name: "claude", kind: "claude", createdAt: "" }, join(dir, "x")), null);
+  assert.equal(await mgr.logoutForRemoval({ id: "claude", name: "claude", kind: "claude", createdAt: "", home: "terminal" }, join(dir, "x")), null);
   assert.equal(await mgr.logoutForRemoval({ id: "a-z1", name: "z", kind: "claude", createdAt: "" }, ""), null);
   assert.equal(existsSync(out), false);
-  await assert.rejects(store().remove("claude"));
+  await mkdir(join(dir, "state"), { recursive: true });
+  await writeFile(join(dir, "state", "agents.json"), JSON.stringify({ version: 2, agents: [{ id: "claude", name: "claude", kind: "claude", createdAt: "", home: "terminal", method: null }] }));
+  assert.equal(await store().remove("claude"), true);
+  assert.equal(existsSync(out), false);
 });
 
 test("M1・M2: 前の版が張った settings.json・config.toml の link は外れ、既定の側の実体は無傷。置き場の実体は触らない", async () => {
