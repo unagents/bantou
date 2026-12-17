@@ -64,6 +64,8 @@ const stateDir = join(work, "state");
 const logDir = join(work, "logs");
 mkdirSync(home, { recursive: true });
 mkdirSync(stateDir, { recursive: true });
+// 0.1.111: 暗黙の claude は無い。agents.json に claude の行（端末と同じログイン）を置く
+writeFileSync(join(stateDir, "agents.json"), JSON.stringify({ version: 2, agents: [{ id: "claude", name: "claude", kind: "claude", createdAt: "2026-01-01T00:00:00.000Z", home: "terminal" }] }));
 const rec = join(work, "rec.jsonl"); // 偽の claude の起動（main・temp 共通）
 const tempOut = join(work, "temp-out.jsonl");
 const tokDir = join(work, "tok");
