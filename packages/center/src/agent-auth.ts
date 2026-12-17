@@ -21,6 +21,8 @@ export interface AgentAuthView {
   reason: string | null;
   expiresAt: number | null;
   checkedAt: number | null;
+  /** 置き場の settings.json の env に貼り付けの token が在る（確かめの時に見た結果。一覧を読むたびに file は読まない）。 */
+  pastedToken?: boolean;
 }
 
 export interface AgentAuthState {
@@ -72,6 +74,8 @@ export interface AgentAuthDeps {
   listIds?: () => Promise<string[]>;
   probe?: (agentId: string) => Promise<ProbeResult>;
   loginActive?: (agentId: string) => boolean;
+  /** 置き場に貼り付けの token が在るか（確かめの時に 1 回見る）。 */
+  pastedToken?: (agentId: string) => boolean;
   /** login の試みが終わった時の購読（成功なら印を消す）。 */
   onLoginEnd?: (fn: (agentId: string, ok: boolean) => void) => void;
   /** 会話の session（一時チャットの鍵も）の agentId。 */
@@ -95,6 +99,7 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
   const listeners = new Set<(id: string) => void>();
   const results = new Map<string, { r: ProbeResult; at: number }>();
   const inflight = new Map<string, Promise<void>>();
+  const pasted = new Map<string, boolean>();
   const queued = new Set<string>();
   const forced = new Set<string>();
   const lastSig = new Map<string, string>();
@@ -121,6 +126,10 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
   }
 
   function statusOf(id: string): AgentAuthView {
+    const v = statusOfBase(id);
+    return pasted.get(id) ? { ...v, pastedToken: true } : v;
+  }
+  function statusOfBase(id: string): AgentAuthView {
     if (deps.loginActive?.(id)) return { status: "IN_PROGRESS", reason: null, expiresAt: null, checkedAt: null };
     const c = results.get(id);
     const expiresAt = c?.r.state === "in" ? c.r.expiresAt : null;
@@ -148,6 +157,7 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
       let r: ProbeResult;
       try { r = probe ? await probe(id) : { state: "unavailable", reason: "確認できない" }; } catch { r = { state: "unavailable", reason: "確認できない" }; }
       results.set(id, { r, at: now() });
+      try { pasted.set(id, deps.pastedToken?.(id) === true); } catch { pasted.set(id, false); }
       forced.delete(id);
       // 印を付けた時より後の loginExpiresAt = ログインし直した証拠。loggedIn が true なだけでは消さない（server で無効な token でも true を返す）
       const f = failed[id];

@@ -2,6 +2,7 @@ import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
+import { settingsHasToken } from "./agent-home-switch.js";
 import { createAgentLoginManager } from "./agent-login.js";
 import { createAgentCredential } from "./agent-credential.js";
 import { createAgentAuthState } from "./agent-auth.js";
@@ -237,6 +238,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     listIds: async () => (await namedAgents.list()).map((a) => a.id),
     probe: (id) => agentLogin.probeAgentLogin(id),
     loginActive: (id) => agentLogin.hasActiveAttempt(id),
+    pastedToken: (id) => settingsHasToken(join(stateDir, "agent-homes", id)),
     onLoginEnd: (fn) => { agentLogin.onAttemptEnd((id, state) => fn(id, state === "succeeded")); },
     agentIdOf: (session) => { const main = mainOf(session) ?? session; return sessions.list().find((x) => x.name === main)?.agentId; },
     log,

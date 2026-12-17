@@ -275,3 +275,14 @@ test("F1-0111 4: 印を付けた時より後の loginExpiresAt に替われば�
   await m.auth.check("a", false);
   assert.equal(m.auth.statusOf("a").status, "SIGNED_IN");
 });
+
+test("F1-0111 6: loginMethod は行の method から導く。method の無い own の行は、確かめの時に貼り付けの token が在れば TOKEN", async () => {
+  const { namedAgentView } = await import("../src/graphql/resolvers/query.js");
+  const m = make({ pastedToken: (id) => id === "a" });
+  await m.auth.check("a", true);
+  await m.auth.check("b", true);
+  const row = (id: string, method?: "browser" | "token" | null) => ({ id, name: id, kind: "claude" as const, isDefault: false, home: "own" as const, method });
+  assert.equal(namedAgentView(row("a"), [], undefined, m.auth.statusOf("a")).loginMethod, "TOKEN");
+  assert.equal(namedAgentView(row("b"), [], undefined, m.auth.statusOf("b")).loginMethod, null);
+  assert.equal(namedAgentView(row("b", "browser"), [], undefined, m.auth.statusOf("b")).loginMethod, "BROWSER");
+});

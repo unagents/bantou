@@ -23,7 +23,7 @@ export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: 
   return {
     id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null,
     login: STATUS_TO_LOGIN[auth.status] ?? "UNKNOWN", sessions, sessionCount: sessions.length,
-    loginStatus: auth.status, loginReason: auth.reason, loginExpiresAt: auth.expiresAt, loginHome: a.home === "terminal" ? "TERMINAL" : "OWN", loginMethod: method, checkedAt: auth.checkedAt,
+    loginStatus: auth.status, loginReason: auth.reason, loginExpiresAt: auth.expiresAt, loginHome: a.home === "terminal" ? "TERMINAL" : "OWN", loginMethod: method ?? (a.method ? a.method.toUpperCase() : a.home !== "terminal" && auth.pastedToken ? "TOKEN" : null), checkedAt: auth.checkedAt,
   };
 }
 
