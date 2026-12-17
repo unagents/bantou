@@ -127,7 +127,7 @@ async function save(acknowledged = false) {
 
 <template>
   <div class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="settings-agent">
-    <UFormField label="エージェント" :help="supported ? '設定の「エージェント」で登録した agent から選ぶ' : loadFailed ? 'エージェントの一覧を読めなかった' : list === null ? undefined : oldReason">
+    <UFormField label="エージェント" :help="supported ? 'center の設定 → エージェント で追加したものから選ぶ' : loadFailed ? 'エージェントの一覧を読めなかった' : list === null ? undefined : oldReason">
       <p class="text-cork-muted text-xs" data-testid="settings-agent-current">今: {{ currentLabel }}</p>
       <p v-if="missing" class="text-cork-danger-text text-xs whitespace-pre-wrap" role="alert" data-testid="settings-agent-missing">今の agent が見つからない。下から選び直して保存する（{{ missing }}）</p>
     </UFormField>

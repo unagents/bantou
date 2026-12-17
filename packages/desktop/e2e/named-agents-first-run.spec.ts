@@ -136,7 +136,7 @@ test("add a session with 2 or more agents: none is chosen, and the dialog says w
   await expect(dlg.getByTestId("add-agent-block")).toHaveText("エージェントを選ぶと作成できる");
   await dlg.getByTestId("add-name").fill("pm-two");
   await expect(dlg.getByTestId("add-create")).toBeDisabled();
-  await expect(dlg.getByTestId("add-named-agent")).toContainText("ログインが必要（設定 → エージェント）");
+  await expect(dlg.getByTestId("add-named-agent")).toContainText("ログインが必要（center の設定 → エージェント）");
   await dlg.getByTestId("add-named-agent").getByText("work（Claude）").click();
   await expect(dlg.getByTestId("add-agent-block")).toHaveCount(0);
   await dlg.getByTestId("add-create").click();

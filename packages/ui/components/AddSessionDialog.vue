@@ -35,7 +35,7 @@ const agentBlock = computed<string | null>(() => {
   if (list.value === "old") return null;
   if (list.value === null) return "エージェントを読み込み中";
   if (list.value === "error") return listProblem.value;
-  if (list.value.length === 0) return "先にエージェントを追加する（設定 → エージェント）";
+  if (list.value.length === 0) return "先にエージェントを追加する（center の設定 → エージェント）";
   if (!namedPicked.value) return "エージェントを選ぶと作成できる";
   return null;
 });
@@ -125,7 +125,7 @@ async function create() {
         >
           <PathField v-model="folder" :can-pick="canPick" :placeholder="folderPlaceholder" testid="add-folder" @enter="create" @error="actionError = $event" />
         </UFormField>
-        <UFormField v-if="named && named.length" label="エージェント" help="設定 →「エージェント」で追加したものから選ぶ">
+        <UFormField v-if="named && named.length" label="エージェント" help="center の設定 → エージェント で追加したものから選ぶ">
           <URadioGroup
             v-model="namedPick"
             :items="namedItems"

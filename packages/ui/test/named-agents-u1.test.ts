@@ -66,7 +66,7 @@ describe("the list without a re-read (A.5)", () => {
   test("the add dialog's choices: one that needs a login can be chosen and says so", () => {
     const [x, y, z] = namedAgentChoices([a("1"), a("2", "NEEDS_LOGIN"), { ...a("3"), kind: "codex" }], (k) => (k === "codex" ? { ok: false, reason: "実行 file が見つからない" } : { ok: true }));
     assert.deepEqual([x!.disabled, x!.description], [false, undefined]);
-    assert.deepEqual([y!.disabled, y!.description], [false, "ログインが必要（設定 → エージェント）"]);
+    assert.deepEqual([y!.disabled, y!.description], [false, "ログインが必要（center の設定 → エージェント）"]);
     assert.deepEqual([z!.disabled, z!.description], [true, "実行 file が見つからない"]);
   });
 });
