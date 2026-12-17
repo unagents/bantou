@@ -368,7 +368,10 @@ onBeforeUnmount(() => {
   if (deferTimer) clearTimeout(deferTimer);
   deferred = null;
 });
-const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value));
+/** 「リセッション」の確かめ。rows = 押した時に 2 段だったか（確かめに focus が移っても、開いている間は段を変えない）。 */
+const resessionOpen = ref(false);
+const resessionRows = ref(false);
+const expanded = computed(() => isWeb.value && (focused.value || text.value !== "" || attachments.value.length > 0 || composing.value || (resessionOpen.value && resessionRows.value)));
 /** 会話の枠そのものがとても低い（横置きの phone + keyboard など）時は、2 段にせず 1 段の形で、外の余白も詰める（釦を見える範囲に残す）。 */
 const tight = ref(false);
 /** 幅 360px 未満（320px で 4 つ並ぶと入力が約 88px になる）: 1 段の間は「一時チャットを開く」を隠す（2 段 = focus した時は出す）。 */
@@ -383,8 +386,8 @@ const resessionNarrow = ref(!!resessionNarrowQuery?.matches);
 const onResessionNarrow = () => (resessionNarrow.value = !!resessionNarrowQuery?.matches);
 resessionNarrowQuery?.addEventListener("change", onResessionNarrow);
 onBeforeUnmount(() => resessionNarrowQuery?.removeEventListener("change", onResessionNarrow));
-const showResession = computed(() => !isTempKey(props.session) && !props.tempState && !(resessionNarrow.value && isWeb.value && (!expanded.value || tight.value)));
-const resessionOpen = ref(false);
+/** 確かめが開いている間は、幅による隠れを効かせない（隠すと、下の watch が確かめを閉じる）。 */
+const showResession = computed(() => !isTempKey(props.session) && !props.tempState && (resessionOpen.value || !(resessionNarrow.value && isWeb.value && (!expanded.value || tight.value))));
 const resessionBusy = ref(false);
 /** 確かめは、画面の keyboard で縮んだ「見える範囲」の中央に置く（出ている間だけ visualViewport を追う）。 */
 function followVisual() {
@@ -415,7 +418,12 @@ const resessionTarget = ref<string | null>(null);
 function askResession() {
   if (resessionBlocked.value) return;
   resessionTarget.value = props.session;
+  resessionRows.value = expanded.value;
   resessionOpen.value = true;
+}
+/** 確かめを閉じた後: touch の形で入力欄が空なら、focus を入力欄へ戻さない（keyboard を出し直さず、1 段に戻る）。 */
+function onResessionCloseFocus(e: Event) {
+  if (isWeb.value && text.value === "" && attachments.value.length === 0) e.preventDefault();
 }
 watch([() => props.session, resessionReason, showResession], () => {
   if (resessionOpen.value && (props.session !== resessionTarget.value || resessionBlocked.value || !showResession.value)) resessionOpen.value = false;
@@ -826,7 +834,7 @@ function onKeydown(e: KeyboardEvent) {
         <UIcon :name="sending || waiting ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending || waiting ? 'animate-spin' : ''" />
       </button>
     </div>
-    <UModal v-model:open="resessionOpen" :ui="{ content: '!top-[calc(var(--rs-vv-top,0px)+var(--rs-vv-h,100dvh)/2)] !max-h-[calc(var(--rs-vv-h,100dvh)-2rem)]' }" title="リセッション" description="リセッションする。途中の作業は引き継ぎ、終わりしだい再起動する。">
+    <UModal v-model:open="resessionOpen" :content="{ onCloseAutoFocus: onResessionCloseFocus }" :ui="{ content: '!top-[calc(var(--rs-vv-top,0px)+var(--rs-vv-h,100dvh)/2)] !max-h-[calc(var(--rs-vv-h,100dvh)-2rem)]' }" title="リセッション" description="リセッションする。途中の作業は引き継ぎ、終わりしだい再起動する。">
       <template #footer>
         <div class="flex w-full justify-end gap-2">
           <UButton variant="ghost" color="neutral" data-testid="resession-cancel" @click="resessionOpen = false">やめる</UButton>

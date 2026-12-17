@@ -139,6 +139,67 @@ test.describe("320 phone", () => {
   });
 });
 
+// The usual way on a phone: tap the empty input, then the button. The confirm takes the focus, which must not fold the composer and close it.
+for (const [w, h] of [[390, 844], [320, 568]] as const) {
+  test.describe(`${w} empty input`, () => {
+    test.use({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true });
+    const field = (page: Page) => page.getByTestId("composer-field").filter({ visible: true });
+    const confirm = (page: Page) => page.getByTestId("resession-confirm");
+
+    /** Tap the empty input (keyboard in), then the button; the confirm stays and the composer keeps its place. */
+    async function ask(page: Page) {
+      await input(page).tap();
+      await setVisual(page, h - Math.round(h * 0.45));
+      await expect(btn(page)).toBeVisible();
+      await drawn(page);
+      const before = (await field(page).boundingBox())!;
+      await btn(page).tap();
+      await expect(confirm(page)).toBeVisible();
+      await page.waitForTimeout(600);
+      await expect(confirm(page)).toBeVisible();
+      await expect(btn(page)).toHaveCount(1);
+      expect((await field(page).boundingBox())!.height).toBeCloseTo(before.height, 0);
+      expect((await field(page).boundingBox())!.y).toBeCloseTo(before.y, 0);
+      // the keyboard goes out because the confirm has the focus
+      await resetVisual(page);
+      await page.waitForTimeout(300);
+      await expect(confirm(page)).toBeVisible();
+      expect((await field(page).boundingBox())!.height).toBeCloseTo(before.height, 0);
+    }
+    /** Back to one row: the button is hidden and the input does not take the focus back. */
+    async function oneRow(page: Page) {
+      await expect(confirm(page)).toHaveCount(0);
+      await expect(btn(page)).toHaveCount(0);
+      await page.waitForTimeout(400);
+      await expect(btn(page)).toHaveCount(0);
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? null)).not.toBe("composer-input");
+    }
+
+    test("the confirm stays and sends once, then the composer is back to one row", async ({ page, stack }) => {
+      await open(page, stack);
+      await ask(page);
+      await confirm(page).tap();
+      await expect.poll(() => stack.sendMessageRequests).toEqual([{ session: CONV, text: RESESSION_TEXT }]);
+      await oneRow(page);
+      expect(stack.sendMessageRequests.length).toBe(1);
+    });
+
+    test("cancel, Esc and a click outside close it, send nothing, and the composer is back to one row each time", async ({ page, stack }) => {
+      await open(page, stack);
+      await ask(page);
+      await page.getByTestId("resession-cancel").tap();
+      await oneRow(page);
+      await ask(page);
+      await page.keyboard.press("Escape");
+      await oneRow(page);
+      await ask(page);
+      await page.mouse.click(w / 2, 12); // not a touch tap: WebKit sends no click for a tap on the plain overlay (the same for any modal)
+      await oneRow(page);
+      expect(stack.sendMessageRequests).toEqual([]);
+    });
+  });
+}
+
 for (const [w, h, touch, shot] of [[820, 1180, true, ""], [1180, 820, true, "ipad-landscape"], [1440, 900, false, "pc-1440"]] as const) {
   test.describe(`${w}`, () => {
     test.use({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch });
