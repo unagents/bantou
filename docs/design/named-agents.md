@@ -260,7 +260,7 @@ NEEDS_LOGIN(印) ─ログイン成功 | 後の turn 成功→ SIGNED_IN（確�
 
 | 所 | 使う行 |
 |---|---|
-| 統括の `coordinator_session_create`（coordinator.ts:124） | **呼んだ session と同じ agentId の行**。呼んだ session が分からなければ（統括の外）行が 1 件ならその行、複数なら断る。`deps.createSession` に `agentId` を渡す（引数は増やさない） |
+| 統括の `coordinator_session_create`（coordinator.ts:124） | **道具の引数 `agent`（全体設定で付けた名前。名前か id で行を引く）の行**。省略した時は、行が 1 件ならその行。0 件は「エージェントが無い。先に全体設定でエージェントを追加する」、複数で決まらない時は「どのエージェントで作るか決まらない」と在る名前の一覧つきで断る。知らない名前も一覧つきで断る。黙って claude を選ばない（`pickAgentRow` の `coordinator`） |
 | createSession（`agentId` 無し・古い画面） | `agent`（種類）に合う**id が種類と同じ行**（`claude`・`codex`）。無ければ、その種類の行が 1 件ならその行、複数・0 なら断る（古い画面で選び直せ、の文） |
 | 一時チャット（temp）・stand-in（unread-handoff.ts:91） | 親の session の agentId の行。親の行が無ければ使えない（一時チャットは開けない理由つき） |
 | 実行 file の解決（sessions.ts:614・`config.remoteControl.claude`）・context の使用量・リセッション | その session の行の `path`・種類。行の `path` 無しの時の探し方は今のまま（config → login shell → 既定の場所 → PATH） |
@@ -830,6 +830,7 @@ store は書き換えない。反映の時に以下を当てる。
 
 - codex の config.toml の写し: 落とすのは、根と `[profiles.*]` の直下の `forced_login_method`・`forced_chatgpt_workspace_id`・`cli_auth_credentials_store`・`preferred_auth_method` の完全一致だけ（codex 0.174 の設定でログインの道を替える物）。加えて、どの table でも `experimental_bearer_token`（provider に直に書く token の値）を落とす。`model_provider`・`model_providers`（`env_key` は環境変数の「名前」）は利用者の接続先の設定で値の秘密を持たないので残す。名前に token / auth が入るだけの key・table は残す。落とした key は名前だけ log に出す。TOML の複数行の文字列・配列・inline table・注釈は走査して読み飛ばす（`codex-config-sanitize.ts`）。
 - 外した行の記録: 外した claude・codex の id は `agents-removed.json`（0.1.110 は読まない）に残す。v1 → v2 の移行は、その id を使う session の記録（agentId の無い記録は claude）が無い限り足さない。0.1.110 が捨てた行の名前・path・method の復元は見送り。
+- 見送った物（0.1.111）: (1) 0.1.110 が捨てた行の名前・path の復元。(2) codex の貼り付けで、前の auth.json の file への退避（memory に持つだけ。center が run の最中に落ちると戻せない）。
 - ブラウザのログインで外す前の settings.json は、同じ置き場の `settings.json.bantou-token-backup`（0600）に退避し、成功か書き戻しで消す。center の起動で残っていれば token の key だけを今の settings.json に戻す。
 - 失敗の印は付けた時の loginExpiresAt を `exp` として残し、確かめの結果の loginExpiresAt がそれより後なら消す（loggedIn が true なだけでは消さない）。
 - codex の sqlite（state_*・thread_history_*）は node:sqlite で readonly に開いて `VACUUM INTO` で写す。-wal・-shm は写さない。開けない・壊れている時は切り替えず理由を出す。node:sqlite が無い runtime では今の写し。

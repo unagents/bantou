@@ -238,8 +238,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
     onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login"); agentAuth.notify(id); },
     defaultExecutable: (kind) => {
-      if (kind === "claude") return claude.path;
-      codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
+      if (kind === "claude") return claudeNow().then((r) => r.path);
+      codexExe ??= resolveCodex(undefined, log).then((r) => { if (!r.ok) codexExe = undefined; return r.ok ? r.path : "codex"; });
       return codexExe;
     },
   });
@@ -261,8 +261,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     agentAuth,
     runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
     defaultExecutable: (kind) => {
-      if (kind === "claude") return claude.path;
-      codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
+      if (kind === "claude") return claudeNow().then((r) => r.path);
+      codexExe ??= resolveCodex(undefined, log).then((r) => { if (!r.ok) codexExe = undefined; return r.ok ? r.path : "codex"; });
       return codexExe;
     },
   });
