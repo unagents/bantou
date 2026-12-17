@@ -2,9 +2,9 @@
 // 端末側（~/.claude・~/.codex・keychain）は読むだけ。書くのは置き場（agent-homes/<id>/）の中だけ。
 // token の値は log・error に出さない（この file の例外の文は固定の語だけ）。
 import { randomBytes } from "node:crypto";
-import { cp, lstat, mkdir, readdir, readFile, rename, rm, statfs, writeFile } from "node:fs/promises";
+import { constants as fsc, copyFile, cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, statfs, writeFile } from "node:fs/promises";
 import { existsSync, lstatSync, readFileSync, unlinkSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { log } from "./log.js";
 import { sanitizeCodexConfig } from "./codex-config-sanitize.js";
 export { sanitizeCodexConfig };
@@ -169,22 +169,68 @@ async function sizeOf(p: string): Promise<number> {
 
 export class SwitchCopyError extends Error {}
 
-type SqliteMod = { DatabaseSync: new (path: string, o?: { readOnly?: boolean }) => { exec(sql: string): void; close(): void } };
+type SqliteMod = { DatabaseSync: new (path: string, o?: { readOnly?: boolean }) => { exec(sql: string): void; prepare(sql: string): { all(): unknown[]; run(...p: string[]): unknown }; close(): void } };
 /** center の runtime で使える sqlite（node:sqlite）。無ければ null（今の写しにする）。 */
 async function loadSqlite(): Promise<SqliteMod | null> {
   try { return (await import("node:sqlite")) as unknown as SqliteMod; } catch { return null; }
 }
 const SQLITE_MAIN_RE = /^(?:state_.*|thread_history_.*)\.sqlite$/;
 
-/** 端末の codex が書いている最中でも半端にならないよう、readonly で開いて VACUUM INTO で写す。開けない・壊れている時は理由を投げる。 */
-function vacuumCopy(sqlite: SqliteMod, from: string, to: string): void {
+const sqliteCopyError = (): SwitchCopyError => new SwitchCopyError("codex の会話の sqlite を安全に写せなかった（開けない・壊れている・書き込み中）。切り替えない");
+
+/** 開いて VACUUM INTO で写す。開けない・壊れている時は投げる。 */
+function vacuumInto(sqlite: SqliteMod, from: string, to: string, readOnly: boolean): void {
   let db: InstanceType<SqliteMod["DatabaseSync"]> | null = null;
   try {
-    db = new sqlite.DatabaseSync(from, { readOnly: true });
+    db = new sqlite.DatabaseSync(from, readOnly ? { readOnly: true } : {});
     db.exec(`VACUUM INTO '${to.replace(/'/g, "''")}'`);
-  } catch {
-    throw new SwitchCopyError("codex の会話の sqlite を安全に写せなかった（開けない・壊れている・書き込み中）。切り替えない");
   } finally { try { db?.close(); } catch { /* 閉じられなくても進む */ } }
+}
+
+/** 大きさと更新の時刻（写しの間に端末の側が替わったかを見る）。無ければ "-"。 */
+async function stampOf(p: string): Promise<string> {
+  try { const st = await lstat(p); return `${st.size}:${st.mtimeMs}:${st.ino}`; } catch { return "-"; }
+}
+
+/**
+ * 端末の codex の sqlite を 1 つ写す。端末の側には何も書かない・作らない。
+ * - まず file（main と -wal・-journal）を作業の dir（raw）へ写し、写しの側を開いて VACUUM INTO。写しの間に端末の側が替わったら写し直す（3 回まで）。
+ * - 書き込みが続いて写せない時だけ、端末の側を readonly で開いて VACUUM INTO（書いている最中でも半端にならない）。
+ * 端末の側を先に開かない理由: 配る center の runtime（bun。macOS では OS の SQLite）は、-wal・-shm の無い WAL の db（codex を止めた後の普通の形）を
+ * readonly で開けない（0.1.111 で実測）。node は開けるが、端末の dir に -wal・-shm を作る。
+ */
+async function copySqlite(sqlite: SqliteMod, from: string, to: string, raw: string): Promise<void> {
+  const sides = ["", "-wal", "-journal"];
+  const stamps = async (): Promise<string> => (await Promise.all(sides.map((x) => stampOf(from + x)))).join("|");
+  for (let i = 0; i < 3; i++) {
+    await rm(raw, { recursive: true, force: true });
+    await mkdir(raw, { mode: 0o700 });
+    const before = await stamps();
+    try {
+      for (const x of sides) if (existsSync(from + x)) await copyFile(from + x, join(raw, `db${x}`), fsc.COPYFILE_FICLONE);
+    } catch { continue; } // 写しの間に -wal が消えた等: 写し直す
+    if ((await stamps()) !== before) continue;
+    try { vacuumInto(sqlite, join(raw, "db"), to, false); } catch { throw sqliteCopyError(); } finally { await rm(raw, { recursive: true, force: true }).catch(() => undefined); }
+    return;
+  }
+  await rm(raw, { recursive: true, force: true }).catch(() => undefined);
+  try { vacuumInto(sqlite, from, to, true); } catch { throw sqliteCopyError(); }
+}
+
+/**
+ * 写した state_*.sqlite の threads.rollout_path（会話の記録の絶対 path）を、端末の置き場から専用の置き場へ向け直す。
+ * そのままだと、codex は再開の時に端末の ~/.codex/sessions の記録を開いて書き足す（codex 0.174.0 で実測。写しの側は使われない）。
+ * その table・列が無い版は何もしない。
+ */
+async function retargetRollouts(sqlite: SqliteMod, db: string, srcHome: string, dstHome: string): Promise<void> {
+  const srcs = new Set([resolve(srcHome)]);
+  try { srcs.add(await realpath(srcHome)); } catch { /* 無い */ }
+  let d: InstanceType<SqliteMod["DatabaseSync"]> | null = null;
+  try {
+    d = new sqlite.DatabaseSync(db);
+    if (!d.prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'rollout_path'").all().length) return;
+    for (const s of srcs) d.prepare("UPDATE threads SET rollout_path = ? || substr(rollout_path, length(?) + 1) WHERE substr(rollout_path, 1, length(?) + 1) = ? || '/'").run(resolve(dstHome), s, s, s);
+  } catch { throw sqliteCopyError(); } finally { try { d?.close(); } catch { /* 閉じられなくても進む */ } }
 }
 
 /**
@@ -196,7 +242,7 @@ export async function copyCodexHome(srcHome: string, dstHome: string): Promise<{
   let names: string[];
   try { names = (await readdir(srcHome)).filter((n) => CODEX_ITEM_RE.test(n)); } catch { return { undo: async () => undefined }; }
   let need = 0;
-  for (const n of names) need += await sizeOf(join(srcHome, n));
+  for (const n of names) need += (await sizeOf(join(srcHome, n))) * (SQLITE_MAIN_RE.test(n) ? 2 : 1); // sqlite は途中の写しの分も
   await mkdir(dstHome, { recursive: true, mode: 0o700 });
   try {
     const fs = await statfs(dstHome);
@@ -216,7 +262,11 @@ export async function copyCodexHome(srcHome: string, dstHome: string): Promise<{
       const to = join(stage, n);
       // vacuum で写した db の -wal・-shm は、内容が main に入っているので写さない
       if (!vacuumed.has(n) && [...vacuumed].some((m) => n.startsWith(`${m}-`))) continue;
-      if (vacuumed.has(n)) { vacuumCopy(sqlite!, from, to); continue; }
+      if (vacuumed.has(n)) {
+        await copySqlite(sqlite!, from, to, join(stage, ".raw"));
+        if (n.startsWith("state_")) await retargetRollouts(sqlite!, to, srcHome, dstHome);
+        continue;
+      }
       if (n === "config.toml") {
         await writeFile(to, sanitizeCodexConfig(await readFile(from, "utf8"), (k) => log(`codex の config.toml の ${k} は写さない（ログインの道を替える為）`)), { mode: 0o600 });
       } else {
