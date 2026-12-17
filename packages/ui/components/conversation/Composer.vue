@@ -18,7 +18,7 @@ import { composerAfterSent, composerDraftOf, peekComposerDraft } from "../../com
 import { addLocalFiles, isFailed, isUploading, removeLocal, retryUpload, settleUploads, type UploadOne } from "../../composables/composerUploads";
 import { useComposerVariant } from "../../composables/useComposerVariant";
 import { useConversationStore } from "../../composables/useConversationStore";
-import { applyCommand, canInterrupt, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, type SlashCommand } from "../../composables/conversationInput";
+import { applyCommand, canInterrupt, commandCandidatesOf, escInterrupts, createCommitGate, keyActionOf, pastedImagesOf, statusOf, LOCKED_TEXT, NO_COMMANDS, sendBlockOf, sendNoticeOf, RESESSION_TEXT, type SlashCommand } from "../../composables/conversationInput";
 
 const props = defineProps<{
   session: string;
@@ -375,10 +375,60 @@ const narrow = ref(!!narrowQuery?.matches);
 const onNarrow = () => (narrow.value = !!narrowQuery?.matches);
 narrowQuery?.addEventListener("change", onNarrow);
 onBeforeUnmount(() => narrowQuery?.removeEventListener("change", onNarrow));
+/** 「リセッション」釦: main の会話だけ。web の 1 段で入力が 120px を切る幅（410px 未満）では隠し、2 段（focus・文が在る時）で出す。 */
+const resessionNarrowQuery = typeof matchMedia === "function" ? matchMedia("(max-width: 409.98px)") : null;
+const resessionNarrow = ref(!!resessionNarrowQuery?.matches);
+const onResessionNarrow = () => (resessionNarrow.value = !!resessionNarrowQuery?.matches);
+resessionNarrowQuery?.addEventListener("change", onResessionNarrow);
+onBeforeUnmount(() => resessionNarrowQuery?.removeEventListener("change", onResessionNarrow));
+const showResession = computed(() => !isTempKey(props.session) && !props.tempState && !(resessionNarrow.value && isWeb.value && (!expanded.value || tight.value)));
+const resessionOpen = ref(false);
+const resessionBusy = ref(false);
+/** 確かめは、画面の keyboard で縮んだ「見える範囲」の中央に置く（出ている間だけ visualViewport を追う）。 */
+function followVisual() {
+  const vv = typeof window !== "undefined" ? window.visualViewport : null;
+  const st = document.documentElement.style;
+  if (!vv) return;
+  st.setProperty("--rs-vv-h", `${vv.height}px`);
+  st.setProperty("--rs-vv-top", `${vv.offsetTop}px`);
+}
+watch(resessionOpen, (open) => {
+  const vv = typeof window !== "undefined" ? window.visualViewport : null;
+  if (open) {
+    followVisual();
+    vv?.addEventListener("resize", followVisual);
+    vv?.addEventListener("scroll", followVisual);
+  } else {
+    vv?.removeEventListener("resize", followVisual);
+    vv?.removeEventListener("scroll", followVisual);
+    document.documentElement.style.removeProperty("--rs-vv-h");
+    document.documentElement.style.removeProperty("--rs-vv-top");
+  }
+});
+const resessionBlocked = computed(() => !!sendBlockOf({ text: "x", locked: !!props.locked, sending: sending.value || resessionBusy.value }));
+function askResession() {
+  if (resessionBlocked.value) return;
+  resessionOpen.value = true;
+}
+async function doResession() {
+  resessionOpen.value = false;
+  if (resessionBlocked.value) return;
+  const s = props.session;
+  const d = composerDraftOf(s);
+  resessionBusy.value = true;
+  try {
+    const result = await store.sendMessage(s, RESESSION_TEXT);
+    d.notice = sendNoticeOf(result);
+  } catch (e) {
+    d.notice = e instanceof Error ? e.message : String(e);
+  } finally {
+    resessionBusy.value = false;
+  }
+}
 const showTemp = computed(() => !!props.canTemp && !(narrow.value && (!isWeb.value || !(expanded.value && !tight.value))));
 /** 左の釦の列（clip・temp・mode）と右の送信を、在るものだけ並べる。 */
 const fieldStyle = computed(() => {
-  const left = ["clip", ...(showTemp.value ? ["temp"] : []), ...(showMode.value ? ["mode"] : [])];
+  const left = ["clip", ...(showTemp.value ? ["temp"] : []), ...(showResession.value ? ["resession"] : []), ...(showMode.value ? ["mode"] : [])];
   const cols: string[] = left.map((n) => (n === "mode" ? "auto" : "2.75rem"));
   const sendInRow = isWeb.value || showSend.value;
   const oneRow = !isWeb.value || !(expanded.value && !tight.value);
@@ -705,6 +755,20 @@ function onKeydown(e: KeyboardEvent) {
         <UIcon name="i-lucide-paperclip" class="size-5" />
         <span v-if="topHidden && attachments.length > 0" class="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-sky-600 px-1 text-[10px] font-semibold leading-4 text-white" data-testid="composer-attach-count">{{ attachments.length }}</span>
       </button>
+      <button
+        v-if="showResession"
+        type="button"
+        class="relative grid size-11 place-items-center rounded-full bg-slate-800 text-slate-100 shadow-md [grid-area:resession] hover:bg-slate-700"
+        :class="[btnSelf, resessionBlocked ? '!text-slate-600' : '']"
+        :aria-disabled="resessionBlocked ? 'true' : undefined"
+        aria-label="リセッション"
+        title="リセッション"
+        data-testid="composer-resession"
+        @mousedown.prevent
+        @click="askResession"
+      >
+        <UIcon name="i-lucide-refresh-cw" class="size-5" />
+      </button>
       <ComposerEnterToggle v-if="showMode" :mode="enterMode" class="[grid-area:mode]" :class="btnSelf" @toggle="toggleEnter" />
       <button
         v-if="showTemp"
@@ -750,6 +814,14 @@ function onKeydown(e: KeyboardEvent) {
         <UIcon :name="sending || waiting ? 'i-lucide-loader-circle' : 'i-lucide-send'" class="size-5" :class="sending || waiting ? 'animate-spin' : ''" />
       </button>
     </div>
+    <UModal v-model:open="resessionOpen" :ui="{ content: '!top-[calc(var(--rs-vv-top,0px)+var(--rs-vv-h,100dvh)/2)] !max-h-[calc(var(--rs-vv-h,100dvh)-2rem)]' }" title="リセッション" description="リセッションする。途中の作業は引き継ぎ、終わりしだい再起動する。">
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton variant="ghost" color="neutral" data-testid="resession-cancel" @click="resessionOpen = false">やめる</UButton>
+          <UButton color="primary" data-testid="resession-confirm" @click="doResession">リセッション</UButton>
+        </div>
+      </template>
+    </UModal>
     <ImageBig v-if="big" :url="big" testid="composer-image-big" @close="big = null" />
   </div>
 </template>
