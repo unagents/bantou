@@ -374,6 +374,24 @@ export interface NamedAgentStore {
   versionOf(a: NamedAgent, refresh?: boolean): Promise<{ version: string | null; versionReason: string | null; warning?: string | null }>;
 }
 
+/** 外した既定の行（claude・codex）の id の記録。agents.json と別の file（0.1.110 は読まない）。 */
+export const REMOVED_DEFAULTS_FILE = "agents-removed.json";
+export function readRemovedDefaults(dir: string): string[] {
+  try {
+    const j = JSON.parse(readFileSync(join(dir, REMOVED_DEFAULTS_FILE), "utf8")) as { removed?: unknown };
+    return Array.isArray(j.removed) ? j.removed.filter((x): x is string => x === "claude" || x === "codex") : [];
+  } catch { return []; }
+}
+async function recordRemovedDefault(dir: string, id: string): Promise<void> {
+  const cur = readRemovedDefaults(dir);
+  if (cur.includes(id)) return;
+  await mkdir(dir, { recursive: true });
+  const f = join(dir, REMOVED_DEFAULTS_FILE);
+  const tmp = `${f}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  await writeFile(tmp, JSON.stringify({ removed: [...cur, id] }) + "\n", { mode: 0o600 });
+  await rename(tmp, f);
+}
+
 export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStore {
   const file = join(opts.dir, "agents.json");
   const check = opts.check ?? ((k, p) => checkExecutable(k, p));
@@ -489,6 +507,8 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
         if (s.length > 0) throw new NamedAgentError(`この agent を使う session が在る: ${s.join(", ")}`);
         const rec = f.agents[i]!;
         f.agents.splice(i, 1);
+        // 外した claude・codex の id は、0.1.110 が読まない別の file に残す（0.1.110 に戻して agent を足した後の移行で、外した行を足し直さない為）
+        if (id === "claude" || id === "codex") await recordRemovedDefault(opts.dir, id);
         await save(f);
         // terminal の行は何も流さない・消さない（端末側の file・keychain に触らない。外すのは行だけ）
         if (homeOfRecord(rec) === "terminal") return true;

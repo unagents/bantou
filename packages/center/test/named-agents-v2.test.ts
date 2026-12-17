@@ -133,3 +133,20 @@ test("T-H: 行が 0 件でも store は落ちない（list は空・get は null
   assert.equal(store.getSync("claude"), null);
   assert.ok("error" in (store.launchFor("claude") as object));
 });
+
+test("F1-0111 2: 外した claude は、0.1.110 に戻して agent を足した後の移行で足し直されない。その id を使う session が在る時だけ足す", async () => {
+  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 2, agents: [{ id: "claude", name: "claude", kind: "claude", createdAt: "2026-01-01T00:00:00.000Z", home: "terminal", method: null }, { id: "a-1", name: "x", kind: "claude", createdAt: "2026-01-01T00:00:00.000Z", home: "own", method: "token" }] }));
+  const store = createNamedAgentStore({ dir, defaultHomes: { claude: join(dir, "h") }, check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1" }) });
+  await store.remove("claude");
+  assert.deepEqual(JSON.parse(await readFile(join(dir, "agents-removed.json"), "utf8")).removed, ["claude"]);
+  // 0.1.110 に戻して agent を足した（version 1 になる）
+  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, agents: [{ id: "a-2", name: "y", kind: "claude", createdAt: "2026-01-01T00:00:00.000Z" }] }));
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([{ name: "s", path: "/w", agentId: "a-2" }]));
+  assert.equal(migrateAgentsV2({ dir, codexExecutableOk: () => false }), "migrated");
+  assert.deepEqual((await readAgents()).agents.map((a) => a.id), ["a-2"]);
+  // claude を使う session（agentId の無い記録）が在る時は足す
+  await writeFile(join(dir, "agents.json"), JSON.stringify({ version: 1, agents: [] }));
+  await writeFile(join(dir, "sessions.json"), JSON.stringify([{ name: "s", path: "/w" }]));
+  assert.equal(migrateAgentsV2({ dir, codexExecutableOk: () => false }), "migrated");
+  assert.deepEqual((await readAgents()).agents.map((a) => a.id), ["claude"]);
+});
