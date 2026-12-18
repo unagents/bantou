@@ -50,7 +50,7 @@ describe("namedAgents", () => {
     ]);
   });
   test("choices show the center's label of a kind", () => {
-    const base = { path: null, version: null, login: "UNKNOWN" as const, sessions: [], sessionCount: 0 };
+    const base = { path: null, version: null, login: "UNKNOWN" as const, sessions: [], sessionCount: 0, loginStatus: "UNAVAILABLE" as const, loginReason: null, loginExpiresAt: null, loginHome: "OWN" as const, loginMethod: null, checkedAt: null };
     const c = namedAgentChoices(
       [
         { ...base, id: "third", name: "third", kind: "third", isDefault: true },
