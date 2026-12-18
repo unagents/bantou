@@ -4,8 +4,9 @@
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { createServer as createHttp } from "node:http";
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { after } from "node:test";
@@ -107,6 +108,18 @@ const codexRec = join(work, "codex-rec.json");
 const gateDir = join(work, "gate");
 mkdirSync(gateDir, { recursive: true });
 writeFileSync(claudeRec, "");
+// macOS の一時チャットの偽の claude は本物の壁（sandbox-exec）の中で動き、記録の file に書けない。ここへ送らせ、起動の記録（claudeRec）だけに足す
+const recSrv = createHttp((q, r) => {
+  const chunks: Buffer[] = [];
+  q.on("data", (d: Buffer) => chunks.push(d));
+  q.on("end", () => {
+    if (new URL(q.url ?? "/", "http://x").searchParams.get("f") === claudeRec) appendFileSync(claudeRec, Buffer.concat(chunks));
+    r.end();
+  });
+});
+await new Promise<void>((r) => recSrv.listen(0, "127.0.0.1", r));
+after(() => void recSrv.close());
+const recUrl = `http://127.0.0.1:${(recSrv.address() as { port: number }).port}`;
 
 
   let lastRunning: Running | undefined;
@@ -141,6 +154,7 @@ writeFileSync(claudeRec, "");
       ...(smokeOpts.claudeConfigDirEnv === false ? {} : { CLAUDE_CONFIG_DIR: join(home, ".claude") }),
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       FAKE_ARGV_LOG: claudeRec,
+      FAKE_REC_URL: recUrl,
       FAKE_USER_OUT: claudeUserOut,
       FAKE_CODEX_TURNS: codexTurns,
       FAKE_CODEX_REC: codexRec,

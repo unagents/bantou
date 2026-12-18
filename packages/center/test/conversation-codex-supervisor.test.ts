@@ -181,6 +181,30 @@ test("resumeSessionId なら thread/resume で始める。stop で lock が外�
   assert.equal(t.s.send("x"), false);
 });
 
+test("thread/resume の答えより先に来た知らせ（codex 0.174.0 の deprecationNotice）が在っても、前の会話が取り込まれ、知らせはその後に出る", async () => {
+  const turns = [{ id: "u1", status: "completed", items: [{ type: "userMessage", id: "i1", content: [{ type: "text", text: "前の発言" }] }, { type: "agentMessage", id: "i2", text: "前の返事" }] }];
+  let opts!: CodexAppServerDriverOptions;
+  const driverFactory = (o: CodexAppServerDriverOptions) => {
+    opts = o;
+    const d = startCodexAppServer(o);
+    (d as unknown as { threadResume: unknown }).threadResume = async () => {
+      opts.onNotification?.({ method: "deprecationNotice", params: {} } as never);
+      return { ok: true, result: { thread: { id: "th-old", turns } } };
+    };
+    return d;
+  };
+  const t = setup({ resumeSessionId: "th-old", driverFactory });
+  assert.equal((await t.s.start()).ok, true);
+  const kinds = t.events().map((e) => e.kind);
+  assert.deepEqual(kinds.slice(0, 2), ["user_message", "assistant_block"]);
+  assert.ok(kinds.indexOf("notice") > 1, kinds.join(" "));
+  // 取り込みの後の知らせは、ためずにそのまま出る
+  const before = t.events().length;
+  opts.onNotification?.({ method: "deprecationNotice", params: {} } as never);
+  assert.equal(t.events().length, before + 1);
+  await t.s.stop();
+});
+
 test("preflight が拒めば process を起こさず stopped", async () => {
   const t = setup({ preflight: async () => ({ ok: false, reason: "no" }) });
   const r = await t.s.start();

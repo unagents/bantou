@@ -15,6 +15,11 @@ export const CLAUDE_TOKEN_RE = /^sk-ant-oat[A-Za-z0-9_-]{20,}$/;
 export const CLAUDE_TOKEN_MAX = 512;
 export const CODEX_API_KEY_RE = /^sk-[A-Za-z0-9_-]{20,}$/;
 export const CODEX_ACCESS_TOKEN_RE = /^eyJ[\w-]+\.[\w-]+\.[\w-]+$/;
+/** codex の personal access token（`at-` で始まる。codex の login 自身が server で確かめる = 偽の物は 403 で断られる。0.174.0 で実測）。 */
+export const CODEX_PAT_RE = /^at-[A-Za-z0-9._~+/=-]{8,}$/;
+const CODEX_SHAPE_REASON = "形が合わない（API key は sk- で始まる物、access token は eyJ… の 3 つの塊か at- で始まる物）";
+/** codex の API key の確かめの問い合わせの model（codex の一覧の「速く安い」物。使えない account でも、認証が通れば 404 で分かる）。 */
+export const CODEX_VERIFY_MODEL = "gpt-6-luna";
 export const CODEX_CREDENTIAL_MAX = 16 * 1024;
 export const VERIFY_TIMEOUT_MS = 30_000;
 const VERIFY_PREFIX = ".verify-";
@@ -71,6 +76,49 @@ export function classifyClaudeResult(code: number | null, stdout: string, stderr
   if (/ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|fetch failed|unable to connect|network|could not resolve/i.test(hay)) return { cls: "network", text };
   return { cls: "unknown", text };
 }
+
+/** codex の確かめの分類。authed = 問い合わせは断られたが認証は通った（model が使えない等）。unstarted = turn まで行かずに終わった（引数・設定の誤り）。 */
+export type CodexVerifyClass = "ok" | "invalid" | "forbidden" | "limit" | "authed" | "network" | "unstarted" | "unknown";
+
+/**
+ * `codex exec --json` の出力（JSONL）を、API key の正否に分ける（codex 0.174.0 の実測）。
+ *  - turn.completed で終了 code 0 → ok。
+ *  - 401・403 は文に "unexpected status <状態>" が出る: 401 → invalid、403 → forbidden（その key では Responses API を使えない）。
+ *  - 429 は "Quota exceeded" 等の文になる → limit（認証は通った）。
+ *  - 404（model が無い・使えない）・400（組織の確認が要る等）は "does not exist or you do not have access" / invalid_request_error の文 → authed（認証は通った）。
+ *  - つながらない: "Connection failed: error sending request"（やり直しを切った時）→ network。
+ *  - turn.started が無い（起動の前の誤り）→ unstarted。どれでもない → unknown。
+ */
+export function classifyCodexExec(code: number | null, stdout: string): { cls: CodexVerifyClass; text: string } {
+  const msgs: string[] = [];
+  let completed = false;
+  let started = false;
+  for (const line of stdout.split("\n")) {
+    type Ev = { type?: unknown; message?: unknown; error?: { message?: unknown } };
+    let v: unknown;
+    try { v = JSON.parse(line); } catch { continue; }
+    if (!v || typeof v !== "object") continue;
+    const j = v as Ev;
+    if (j.type === "turn.started") started = true;
+    if (j.type === "turn.completed") completed = true;
+    if (j.type === "error" && typeof j.message === "string") msgs.push(j.message);
+    if (j.type === "turn.failed" && typeof j.error?.message === "string") msgs.push(j.error.message);
+  }
+  const text = msgs.at(-1) ?? "";
+  if (code === 0 && completed) return { cls: "ok", text: "" };
+  if (!started) return { cls: "unstarted", text: text || stdout.slice(-400) };
+  const hay = msgs.join("\n");
+  const status = /unexpected status (\d{3})/.exec(hay)?.[1];
+  if (status === "401" || /invalid_api_key|Incorrect API key/i.test(hay)) return { cls: "invalid", text };
+  if (status === "403") return { cls: "forbidden", text };
+  if (status === "429" || /quota exceeded|rate limit|too many requests|usage limit/i.test(hay)) return { cls: "limit", text };
+  if (/does not exist or you do not have access|model_not_found|invalid_request_error/i.test(hay)) return { cls: "authed", text };
+  if (/connection failed|error sending request|dns error|connection refused|timed out|network/i.test(hay)) return { cls: "network", text };
+  return { cls: "unknown", text };
+}
+
+/** codex の login（--with-*）が断った時の出力から、つながらないだけかを見る（値は出力に出ない。出力そのものは返さない）。 */
+const codexLoginNetwork = (out: string): boolean => /error sending request|connection (?:failed|refused)|dns error|could not resolve|timed out/i.test(out);
 
 /** 値・値に似た長い列を伏せた、短い理由の断片。 */
 function safeSnippet(text: string, secret: string): string {
@@ -158,6 +206,8 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
       const env = loginEnv("claude", baseEnv, s.config, ensureNoBrowser(opts.dir));
       env.HOME = s.home;
       env.CLAUDE_CODE_OAUTH_TOKEN = token;
+      // claude の既定のやり直しは 30 秒に収まらず、つながらない時も「時間切れ」になる（2.1.347 の実測）。回数を絞ると、つながらない文が時間内に出る
+      env.CLAUDE_CODE_MAX_RETRIES = "2";
       const out = await runChild(exe, ["-p", "ok", "--model", "haiku", "--output-format", "json", "--no-session-persistence", "--tools", ""], env, s.work, null, timeoutMs, true);
       if (out.spawnError === "missing") return { refuse: new Refuse("実行 file が見つからない"), limit };
       if (out.spawnError === "broken") return { refuse: new Refuse("実行 file が壊れている"), limit };
@@ -219,31 +269,71 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
     }
   }
 
-  async function submitCodex(a: NamedAgentRecord, value: string): Promise<void> {
+  /**
+   * API key の確かめ（A.8 の claude と同じ考え）: 使い捨ての置き場（その key だけが auth.json に在る）で `codex exec` を 1 回。
+   * 費用を小さく: 安い model・短い指示（指示の file）・web 検索・権限・環境・apps の指示を切る・sandbox は読むだけ・作業 dir は空・やり直し 0・時間切れつき。
+   * 値は auth.json（stdin で codex が書いた物）からだけ codex が読む。引数・env に出さない。
+   */
+  async function verifyCodexKey(exe: string, s: { dir: string; config: string; home: string; work: string }, value: string): Promise<{ refuse: Refuse | null; note: string | null }> {
+    const instr = join(s.dir, "verify-instructions.md");
+    await writeFile(instr, "Reply with ok.\n", { mode: 0o600 });
+    const env = loginEnv("codex", baseEnv, s.config, ensureNoBrowser(opts.dir));
+    env.HOME = s.home;
+    const q = (v: string): string => JSON.stringify(v);
+    const base = ["exec", "--skip-git-repo-check", "--json", "-s", "read-only",
+      "-c", 'model_provider="bantou-verify"',
+      "-c", `model_providers.bantou-verify={name="OpenAI",base_url="https://api.openai.com/v1",wire_api="responses",requires_openai_auth=true,request_max_retries=0,stream_max_retries=0}`,
+      "-c", "features.unbounded_connection_retries=false"];
+    const small = ["-m", CODEX_VERIFY_MODEL, "-c", 'model_reasoning_effort="low"', "-c", `model_instructions_file=${q(instr)}`, "-c", 'web_search="disabled"',
+      "-c", "include_permissions_instructions=false", "-c", "include_environment_context=false", "-c", "include_apps_instructions=false"];
+    let out = await runChild(exe, [...base, ...small, "ok"], env, s.work, null, timeoutMs, true);
+    let c = out.timedOut || out.spawnError ? null : classifyCodexExec(out.code, out.stdout);
+    // 費用を小さくする設定を受けない版（turn まで行かない）: 設定を足さずにもう 1 回
+    if (c?.cls === "unstarted") { out = await runChild(exe, [...base, "ok"], env, s.work, null, timeoutMs, true); c = out.timedOut || out.spawnError ? null : classifyCodexExec(out.code, out.stdout); }
+    if (out.spawnError) return { refuse: new Refuse("実行 file が見つからない"), note: null };
+    if (out.timedOut || !c) return { refuse: new Refuse("確認が時間切れ（30 秒）。保存していない"), note: null };
+    switch (c.cls) {
+      case "ok": return { refuse: null, note: null };
+      case "limit": return { refuse: null, note: "使用量の上限に当たっているが、API key は有効（認証は通った）。保存した" };
+      case "authed": return { refuse: null, note: "確かめの問い合わせは断られたが、API key の認証は通った。保存した" };
+      case "invalid": return { refuse: new Refuse("API key が無効（期限切れ・取り消し・形だけ合う別の物）。保存していない"), note: null };
+      case "forbidden": return { refuse: new Refuse("この API key では codex を使えない（権限が足りない）。保存していない"), note: null };
+      case "network": return { refuse: new Refuse("OpenAI につながらない。保存していない"), note: null };
+      default: return { refuse: new Refuse(`確かめられなかった。保存していない（${safeSnippet(c.text, value) || `終了 code ${String(out.code)}`}）`), note: null };
+    }
+  }
+
+  async function submitCodex(a: NamedAgentRecord, value: string): Promise<{ note: string | null }> {
     if (value.length > CODEX_CREDENTIAL_MAX) throw new Refuse("値が長すぎる");
-    const flag = CODEX_ACCESS_TOKEN_RE.test(value) ? "--with-access-token" : CODEX_API_KEY_RE.test(value) ? "--with-api-key" : null;
-    if (!flag) throw new Refuse("形が合わない（API key は sk- で始まる物、access token は eyJ… の 3 つの塊）");
+    const flag = CODEX_ACCESS_TOKEN_RE.test(value) || CODEX_PAT_RE.test(value) ? "--with-access-token" : CODEX_API_KEY_RE.test(value) ? "--with-api-key" : null;
+    if (!flag) throw new Refuse(CODEX_SHAPE_REASON);
     const exe = await exeOf(a);
     if (homeOfRecord(a) === "terminal") {
       const running = opts.runningSessions?.(a.id) ?? [];
       if (running.length > 0) throw new Refuse(`動いている codex の session（${running.slice(0, 5).join(", ")}）を先に止める。会話の写しを作る間は止めておく必要が在る`);
     }
+    let loginOut = "";
     const run = async (home: string): Promise<boolean> => {
       const env = loginEnv("codex", baseEnv, home, ensureNoBrowser(opts.dir));
-      const r = await runChild(exe, ["login", flag], env, undefined, `${value}\n`, timeoutMs, false);
+      const r = await runChild(exe, ["login", flag], env, undefined, `${value}\n`, timeoutMs, true);
       if (r.spawnError === "missing") throw new Refuse("実行 file が見つからない");
       if (r.timedOut) throw new Refuse("確認が時間切れ（30 秒）。保存していない");
+      loginOut = `${r.stdout}\n${r.stderr}`;
       if (r.code !== 0) return false;
       const p = await opts.agentLogin.probeWith("codex", exe, env);
       return p.state === "in";
     };
     // 1. 使い捨ての CODEX_HOME で先に通す（codex が auth.json を先に消す・上書きする事が在っても、本番の置き場は無傷）
     const s = await scratch();
+    let note: string | null = null;
     try {
       let ok: boolean;
       try { ok = await run(s.config); } finally { /* 値の参照は run の外に残らない */ }
-      if (!ok) throw new Refuse("codex がこのクレデンシャルを受け付けなかった。前のログインはそのまま");
-    } finally { await dropScratch(s); }
+      // 断った理由の文は返さない（つながらないかだけを見る）
+      if (!ok) throw new Refuse(codexLoginNetwork(loginOut) ? "OpenAI につながらない。保存していない。前のログインはそのまま" : "クレデンシャルが無効（codex が受け付けなかった）。保存していない。前のログインはそのまま");
+      // API key は保存だけで成功と言う（codex 0.174.0 の実測）ので、1 回の短い問い合わせで確かめる。access token は login が server で確かめる
+      if (flag === "--with-api-key") { const v = await verifyCodexKey(exe, s, value); if (v.refuse) throw v.refuse; note = v.note; }
+    } finally { loginOut = ""; await dropScratch(s); }
     // 2. 本番の置き場。前の auth.json は memory に持ち、失敗したら書き戻す（file には残さない）
     let h = null as Awaited<ReturnType<typeof homeFor>> | null;
     let prev: Buffer | null | undefined;
@@ -252,12 +342,13 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
     try {
       try { h = await homeFor(a); } catch (e) { if (e instanceof Refuse) throw e; throw new Refuse("置き場を作れない"); }
       try { await lstat(authFile(h.dir)); prev = await readFile(authFile(h.dir)); } catch { prev = null; }
-      if (!(await run(h.dir))) throw new Refuse("codex がこのクレデンシャルを受け付けなかった。前のログインに戻した");
+      if (!(await run(h.dir))) throw new Refuse("クレデンシャルが無効（codex が受け付けなかった）。前のログインに戻した");
       if (h.switching) {
         try { undoCopy = (await copyCodexHome(opts.store.defaultHomeFor("codex"), h.dir)).undo; } catch (e) { throw new Refuse(e instanceof SwitchCopyError ? e.message : "codex の会話の写しを作れなかった。切り替えない"); }
       }
       try { await opts.store.setLogin(a.id, { ...(h.switching ? { home: "own" as const } : {}), method: "token" }); } catch { throw new Refuse("行を更新できなかった。前のログインに戻した"); }
       if (h.switching) finalizeOwn(h.dir);
+      return { note };
     } catch (e) {
       await undoCopy?.().catch(() => undefined);
       if (h) {
@@ -282,14 +373,14 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
         if (!a) return fail("agent が見つからない");
         // 形の検査は枠に入る前（形が違う物は問い合わせも起こさず、開始の上限も使わない）
         if (a.kind === "claude" && (value.length > CLAUDE_TOKEN_MAX || !CLAUDE_TOKEN_RE.test(value))) return fail("token の形が違う");
-        if (a.kind === "codex" && !CODEX_ACCESS_TOKEN_RE.test(value) && !CODEX_API_KEY_RE.test(value)) return fail("形が合わない（API key は sk- で始まる物、access token は eyJ… の 3 つの塊）");
+        if (a.kind === "codex" && !CODEX_ACCESS_TOKEN_RE.test(value) && !CODEX_PAT_RE.test(value) && !CODEX_API_KEY_RE.test(value)) return fail(CODEX_SHAPE_REASON);
         try { slot = opts.agentLogin.beginPaste(agentId); } catch (e) { return fail(e instanceof AgentLoginError ? e.message : "貼り付けを始められない"); }
         opts.agentAuth?.notify(agentId);
         let note: string | null = null;
         if (a.kind === "claude") {
           const r = await submitClaude(a, value);
           if (r.limit) note = "使用量の上限に当たっているが、token は有効（認証は通った）。保存した";
-        } else await submitCodex(a, value);
+        } else note = (await submitCodex(a, value)).note;
         opts.agentLogin.forgetAgentLoginCheck?.(agentId);
         opts.agentAuth?.clearAuthFailed(agentId, "login");
         slot.end();

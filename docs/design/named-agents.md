@@ -842,3 +842,15 @@ store は書き換えない。反映の時に以下を当てる。
 - 切り替え（ブラウザのログイン・token の貼り付け）の成功の時だけ、その行を使う session の作業 dir と参照 dir のうち、前の置き場（端末の .claude.json の projects[dir].hasTrustDialogAccepted。祖先を含む、関門と同じ判定）で信頼済みの物を、center の記録（conversation-trust.json、key は行の id と dir）に足す。ほかの行・未信頼の dir には足さない。claude の .claude.json は読むだけで、書かない・写さない。失敗・取り消し・時間切れでは何も書かない。
 - 今の起動の形（-p、stream-json）では `claude --help` のとおり workspace trust dialog が省かれるので、center の記録だけで関門は通り、利用者が問いに答えた時と同じ結果になる。codex の行は、切り替えで写す config.toml の projects の信頼が残る（認証の key だけを除く）。
 - 空の agent-homes/<id>（ログインの途中で center が落ちて残った物）は、置き場を空として扱い（新しい行の設定の写しも入る）、起動の時に、行の無い空の置き場だけを消す。
+
+## REL-0111 の直し（macOS・本物の claude 2.1.347・codex 0.174.0 で見つけた物）
+
+- codex の sqlite の写し: 配る center の runtime（bun。macOS では OS の SQLite 3.43）は、`-wal`・`-shm` の無い WAL の db（codex を止めた後の普通の形）を readonly で開けず、切り替えが必ず失敗した。node は開けるが、端末の `~/.codex` に `-wal`・`-shm` を作る。端末の側は開かず、file（main・`-wal`・`-journal`）を作業の dir へ写し、写しの側を開いて `VACUUM INTO` する（写しの間に替わったら 3 回まで写し直し。書き込みが続く時だけ端末の側を readonly で開く）。
+- codex の会話の記録の path: `state_*.sqlite` の `threads.rollout_path` は絶対 path。そのまま写すと、再開の時に端末の `~/.codex/sessions` の記録へ書き足す。写した db の中だけ、専用の置き場の path に向け直す。これで、認証の無い写しだけで過去の会話の一覧と再開が出来る（A.15 の ⑥ は確認済み）。
+- codex の認証の失敗: 無効な API key・ログイン無しの時、codex 0.174.0 は `codexErrorInfo` を `"unauthorized"` でなく `{ httpConnectionFailed: { httpStatusCode: 401 } }` で知らせる（やり直しの間は `responseStreamDisconnected`・`willRetry: true`）。やり直さない 401 も `auth_required` にする。前は印が付かず「ログイン済み」のままだった。
+- codex の前の会話の取り込み: `thread/resume` の答えより先に知らせ（`deprecationNotice`）が来ると hub が空でなくなり、前の会話が画面に出なかった（0.1.110 から）。答えを取り込むまで知らせをためる。
+- claude の貼り付けの確かめ: つながらない時、claude の既定のやり直しは 30 秒に収まらず「時間切れ」になる。`CLAUDE_CODE_MAX_RETRIES=2` で「つながらない」が出る。
+- 動いている own の行の session は、置き場の settings.json の token が替わると、起こし直さなくても次の発言から新しい token を使う（claude 2.1.347 の実測）。起こし直しが要るのは terminal → own の切り替えの時。
+- codex の API key の確かめ（`codex login --with-api-key` は値を確かめずに保存し、`login status` も 0 を返すので）: 使い捨ての置き場で `codex exec` を 1 回。model は `gpt-6-luna`、指示は 1 行の file（`model_instructions_file`）、web 検索・権限・環境・apps の指示を切る、sandbox は読むだけ、作業 dir は空、やり直し 0（専用の provider と `features.unbounded_connection_retries=false`。`--disable` は知らない名前で落ちるので使わない）、30 秒で時間切れ。問い合わせは約 26KB（そのままだと既定の model で約 76KB）。分け方: 401 → 無効（保存しない）、403 → 権限が足りない（保存しない）、429・Quota → 上限（認証は通った。保存）、404・400 の model や組織の断り → 認証は通った（保存）、つながらない・時間切れ・見分けられない → 保存しない。この設定を受けない版（turn まで行かない）は、設定を足さずにもう 1 回流す。
+- codex の access token: `eyJ…`（agent identity の JWT）に加え `at-` で始まる値（personal access token）も通す。どちらも codex の login 自身が確かめ、偽の物はその場で断る（at- は server が 403）。断られた時の理由は「無効」、つながらない時は「つながらない」。
+- 直していない物: (1) 端末の codex のログインが切れていて codex の session が動いている時、切り替えは「先に止める」と断るが、ログインが無いと引継ぎを書けず、スリープで止められない。

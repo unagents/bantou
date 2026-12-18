@@ -219,7 +219,25 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
     return { result: askReplyToCodex(req.method, controlToAskReply(r), req.params) };
   };
 
+  /**
+   * thread/resume の答えを取り込むまでの知らせ。codex 0.174.0 は答えより先に知らせ（deprecationNotice 等）を出すので、そのまま hub に入れると
+   * 「hub が空」でなくなり、前の会話の取り込みが飛ばされる。取り込んだ後（失敗した時も）に、来た順で流す。
+   */
+  let held: JsonRpcNotification[] | null = null;
+  const releaseHeld = (): void => {
+    const list = held;
+    held = null;
+    for (const n of list ?? []) onNotification(n);
+  };
   const launch = async (resume: string | null): Promise<SupervisorStartResult> => {
+    held = resume ? [] : null;
+    try {
+      return await launchOnce(resume);
+    } finally {
+      releaseHeld();
+    }
+  };
+  const launchOnce = async (resume: string | null): Promise<SupervisorStartResult> => {
     turnId = null;
     let spawnError: Error | null = null;
     const d = factory({
@@ -229,7 +247,9 @@ export function createCodexConversationSupervisor(o: CodexConversationSupervisor
       prefixArgs: o.prefixArgs,
       extraArgs: o.extraArgs,
       onNotification: (n) => {
-        if (driver === d) onNotification(n);
+        if (driver !== d) return;
+        if (held) held.push(n);
+        else onNotification(n);
       },
       onServerRequest,
       onExit: (e) => {

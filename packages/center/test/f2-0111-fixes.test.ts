@@ -21,7 +21,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { await mgr?.shutdown(); mgr = null; await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
-const FAKE_CLAUDE = `#!/usr/bin/env node
+const FAKE_CLAUDE = `#!${process.execPath}
 const fs = require("fs"); const path = require("path");
 const home = process.env.CLAUDE_CONFIG_DIR; const mark = path.join(home, "logged-in");
 const a = process.argv.slice(2).join(" ");

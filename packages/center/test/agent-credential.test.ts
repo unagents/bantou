@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { createAgentLoginManager, type AgentLoginManager } from "../src/agent-login.js";
-import { classifyClaudeResult, createAgentCredential, type AgentCredential } from "../src/agent-credential.js";
+import { CODEX_VERIFY_MODEL, classifyCodexExec, classifyClaudeResult, createAgentCredential, type AgentCredential } from "../src/agent-credential.js";
 import { createNamedAgentStore, type NamedAgentStore } from "../src/named-agents.js";
 
 // 偽の値（形だけ合う物）。本物の token・実行 file は使わない。
@@ -49,12 +49,34 @@ const bin = __dirname; const argv = process.argv.slice(2);
 const mode = fs.existsSync(path.join(bin, "mode")) ? fs.readFileSync(path.join(bin, "mode"), "utf8").trim() : "ok";
 const home = process.env.CODEX_HOME; const auth = path.join(home, "auth.json");
 if (argv[0] === "login" && argv[1] === "status") { process.exit(fs.existsSync(auth) ? 0 : 1); }
+if (argv[0] === "exec") {
+  // 確かめの問い合わせ: 動きは <bin>/exec-mode の語（無ければ ok）。auth.json の値が引数・env に無い事を test が見られるよう、受けた物を記録する
+  const em = fs.existsSync(path.join(bin, "exec-mode")) ? fs.readFileSync(path.join(bin, "exec-mode"), "utf8").trim().split(",") : ["ok"];
+  const n = fs.existsSync(path.join(bin, "exec-count")) ? Number(fs.readFileSync(path.join(bin, "exec-count"), "utf8")) : 0;
+  fs.writeFileSync(path.join(bin, "exec-count"), String(n + 1));
+  const m = em[Math.min(n, em.length - 1)];
+  fs.appendFileSync(path.join(bin, "log.jsonl"), JSON.stringify({ argv, envKeys: Object.keys(process.env), env: process.env, codexHome: home, cwd: process.cwd(), cwdFiles: fs.readdirSync(process.cwd()), hasAuth: fs.existsSync(auth) }) + "\\n");
+  const o = (v) => process.stdout.write(JSON.stringify(v) + "\\n");
+  if (m === "unstarted") { process.stderr.write("Error: Unknown feature flag\\n"); process.exit(1); }
+  if (m === "hang") { setInterval(() => {}, 1000); return; }
+  o({ type: "thread.started", thread_id: "t" }); o({ type: "turn.started" });
+  const fail = (msg) => { o({ type: "error", message: msg }); o({ type: "turn.failed", error: { message: msg } }); process.exit(1); };
+  if (m === "ok") { o({ type: "item.completed", item: { type: "agent_message", text: "ok" } }); o({ type: "turn.completed", usage: {} }); process.exit(0); }
+  if (m === "invalid") fail("unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-****abcd. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses");
+  if (m === "forbidden") fail("unexpected status 403 Forbidden: You have insufficient permissions for this operation. Missing scopes: api.responses.write, url: https://api.openai.com/v1/responses");
+  if (m === "limit") fail("Quota exceeded. Check your plan and billing details.");
+  if (m === "nomodel") fail("The model \`gpt-6-luna\` does not exist or you do not have access to it.");
+  if (m === "network") fail("Connection failed: error sending request");
+  fail("We’re currently experiencing high demand, which may cause temporary errors.");
+}
 let buf = ""; process.stdin.on("data", (d) => { buf += d; }); process.stdin.on("end", () => {
   fs.appendFileSync(path.join(bin, "log.jsonl"), JSON.stringify({ argv, envKeys: Object.keys(process.env), codexHome: home, stdinLen: buf.length, stdinHasValue: buf.trim().length > 0 }) + "\\n");
   fs.writeFileSync(path.join(bin, "last-stdin"), buf);
   // 本番の置き場の時だけ、先に前の auth.json を消してから失敗する（壊す codex の模擬）
   if (mode === "wipe" && !path.basename(path.dirname(home)).startsWith(".verify-") && !path.basename(home).startsWith(".verify-") && !home.includes(".verify-")) { try { fs.unlinkSync(auth); } catch {} process.exit(1); }
   if (mode === "reject") process.exit(1);
+  if (mode === "reject-403") { process.stderr.write("Error logging in with access token: personal access token metadata request failed with status 403 Forbidden\\n"); process.exit(1); }
+  if (mode === "reject-net") { process.stderr.write("Error logging in with access token: failed to request personal access token metadata: error sending request for url\\n"); process.exit(1); }
   fs.writeFileSync(auth, JSON.stringify({ fake: true }), { mode: 0o600 }); process.exit(0);
 });
 `;
@@ -120,6 +142,7 @@ test("claude: 成功 → settings.json（0600・他の key は不変）の env �
   const log = await logOf(c);
   const ask = log.find((l) => (l.argv as string[])[0] === "-p")!;
   assert.deepEqual(ask.argv, ["-p", "ok", "--model", "haiku", "--output-format", "json", "--no-session-persistence", "--tools", ""]);
+  assert.ok((ask.envKeys as string[]).includes("CLAUDE_CODE_MAX_RETRIES"), "つながらない時に、時間切れでなく claude の文が出るよう、やり直しを絞る");
   assert.equal(ask.hasToken, true); // 値は env にだけ
   assert.ok((ask.cfg as string).includes(".verify-"));
   assert.ok((ask.cwd as string).includes(".verify-"));
@@ -296,6 +319,101 @@ test("codex: 失敗しても前の auth.json は壊れない（codex が先に�
   assert.equal((await c.store.get(c.codex))?.method ?? null, null);
 });
 
+test("codex の API key: 保存の前に codex exec で 1 回だけ確かめる。費用を小さくする引数・空の作業 dir・値は引数と env に出ない。無効なら保存しない", async () => {
+  const c = await setup();
+  const ex = () => logOf(c).then((l) => l.filter((x) => (x.argv as string[])[0] === "exec"));
+  await writeFile(join(c.bin, "exec-mode"), "invalid");
+  const r = await c.cred.submit(c.codex, API_KEY);
+  assert.equal(r.ok, false);
+  assert.match(r.reason ?? "", /無効/);
+  assert.equal(JSON.stringify(r).includes(API_KEY), false);
+  assert.equal((await c.store.get(c.codex))?.method ?? null, null, "行は替わらない");
+  assert.equal(existsSync(join(c.center, "agent-homes", c.codex, "auth.json")), false, "本番の置き場に保存しない");
+  const [e] = await ex();
+  assert.ok(e, "exec が 1 回流れた");
+  const argv = e.argv as string[];
+  for (const want of [["-s", "read-only"], ["-m", CODEX_VERIFY_MODEL], ["-c", 'web_search="disabled"'], ["-c", "features.unbounded_connection_retries=false"], ["-c", 'model_provider="bantou-verify"']]) {
+    assert.ok(argv.some((a, i) => a === want[0] && argv[i + 1] === want[1]), `引数に ${want.join(" ")}`);
+  }
+  assert.ok(argv.some((a) => /^model_providers\.bantou-verify=\{.*request_max_retries=0,stream_max_retries=0\}$/.test(a)), "やり直し 0");
+  assert.ok(argv.some((a) => /^model_instructions_file=".*verify-instructions\.md"$/.test(a)), "短い指示の file");
+  assert.equal(argv.at(-1), "ok");
+  assert.equal(e.hasAuth, true, "値は使い捨ての置き場の auth.json からだけ読む");
+  assert.ok((e.codexHome as string).includes(".verify-"));
+  assert.ok((e.cwd as string).includes(".verify-"));
+  assert.deepEqual(e.cwdFiles, [], "作業 dir は空");
+  assert.equal(JSON.stringify(e.argv).includes(API_KEY) || JSON.stringify(e.env).includes(API_KEY), false, "引数・env に値が無い");
+  assert.deepEqual(await scratchLeft(c), []);
+  await assertNoValueOutside(c, [API_KEY], [join(c.bin, "last-stdin")]);
+});
+
+test("codex の API key の確かめの結果: 上限・認証は通った（model が使えない）は保存、権限が足りない・つながらない・見分けられない・時間切れは保存しない", async () => {
+  const c = await setup({ timeoutMs: 1500 });
+  const one = async (mode: string) => { await rm(join(c.bin, "exec-count"), { force: true }); await writeFile(join(c.bin, "exec-mode"), mode); return c.cred.submit(c.codex, API_KEY); };
+  const limit = await one("limit");
+  assert.equal(limit.ok, true);
+  assert.match(limit.reason ?? "", /上限/);
+  assert.equal((await c.store.get(c.codex))?.method, "token");
+  const nomodel = await one("nomodel");
+  assert.equal(nomodel.ok, true);
+  assert.match(nomodel.reason ?? "", /認証は通った/);
+  for (const [mode, re] of [["forbidden", /権限が足りない/], ["network", /つながらない/], ["odd", /確かめられなかった/], ["hang", /時間切れ/]] as const) {
+    const home = join(c.center, "agent-homes", c.codex);
+    const before = await readFile(join(home, "auth.json"), "utf8");
+    const r = await one(mode);
+    assert.equal(r.ok, false, mode);
+    assert.match(r.reason ?? "", re, mode);
+    assert.equal(JSON.stringify(r).includes(API_KEY), false);
+    assert.equal(await readFile(join(home, "auth.json"), "utf8"), before, `${mode}: 前の保存はそのまま`);
+  }
+  assert.deepEqual(await scratchLeft(c), []);
+});
+
+test("codex の API key の確かめ: 費用を小さくする設定を受けない版（turn まで行かない）は、設定を足さずにもう 1 回流し、通れば保存", async () => {
+  const c = await setup();
+  await writeFile(join(c.bin, "exec-mode"), "unstarted,ok");
+  const again = await c.cred.submit(c.codex, API_KEY);
+  assert.equal(again.ok, true, JSON.stringify(again));
+  const ex = (await logOf(c)).filter((x) => (x.argv as string[])[0] === "exec").slice(-2).map((x) => x.argv as string[]);
+  assert.ok(ex[0]!.includes("-m") && !ex[1]!.includes("-m"));
+  assert.ok(ex[1]!.includes("features.unbounded_connection_retries=false"));
+  assert.deepEqual(await scratchLeft(c), []);
+});
+
+test("codex の access token: at- で始まる値も通す（--with-access-token・stdin）。codex が断れば「無効」、つながらない時はそう言う。確かめの exec は流さない", async () => {
+  const c = await setup();
+  const PAT = "at-FAKEFAKEFAKEFAKEFAKE_0123456789-abc";
+  const ok = await c.cred.submit(c.codex, PAT);
+  assert.equal(ok.ok, true);
+  const log = (await logOf(c));
+  assert.ok(log.some((l) => (l.argv as string[]).join(" ") === "login --with-access-token" && l.stdinHasValue === true));
+  assert.equal(log.some((l) => (l.argv as string[])[0] === "exec"), false, "access token は login が確かめる");
+  await setMode(c, "reject-403");
+  const bad = await c.cred.submit(c.codex, PAT);
+  assert.equal(bad.ok, false);
+  assert.match(bad.reason ?? "", /無効/);
+  await setMode(c, "reject-net");
+  const net = await c.cred.submit(c.codex, PAT);
+  assert.equal(net.ok, false);
+  assert.match(net.reason ?? "", /つながらない/);
+  for (const r of [ok, bad, net]) assert.equal(JSON.stringify(r).includes(PAT), false);
+  assert.equal((await c.cred.submit(c.codex, "at-short")).ok, false, "短すぎる at- は形で断る");
+  await assertNoValueOutside(c, [PAT], [join(c.bin, "last-stdin")]);
+});
+
+test("codex の確かめの分類: 0.174.0 の実物の出力の形", () => {
+  const out = (...msgs: string[]) => [{ type: "thread.started" }, { type: "turn.started" }, ...msgs.flatMap((m) => [{ type: "error", message: m }]), { type: "turn.failed", error: { message: msgs.at(-1) } }].map((x) => JSON.stringify(x)).join("\n");
+  assert.equal(classifyCodexExec(0, [{ type: "thread.started" }, { type: "turn.started" }, { type: "turn.completed" }].map((x) => JSON.stringify(x)).join("\n")).cls, "ok");
+  assert.equal(classifyCodexExec(1, out("unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-****cDc0. You can find your API key at https://platform.openai.com/account/api-keys., url: https://api.openai.com/v1/responses")).cls, "invalid");
+  assert.equal(classifyCodexExec(1, out("unexpected status 403 Forbidden: You have insufficient permissions for this operation.")).cls, "forbidden");
+  assert.equal(classifyCodexExec(1, out("Quota exceeded. Check your plan and billing details.")).cls, "limit");
+  assert.equal(classifyCodexExec(1, out("The model `gpt-6-luna` does not exist or you do not have access to it.")).cls, "authed");
+  assert.equal(classifyCodexExec(1, out('{"error":{"message":"Your organization must be verified to stream this model.","type":"invalid_request_error","code":"unsupported_value"}}')).cls, "authed");
+  assert.equal(classifyCodexExec(1, out("Connection failed: error sending request")).cls, "network");
+  assert.equal(classifyCodexExec(1, out("We’re currently experiencing high demand, which may cause temporary errors.")).cls, "unknown");
+  assert.equal(classifyCodexExec(1, "Error: Unknown feature flag: x").cls, "unstarted");
+});
+
 test("claude の分類: 状態・文から、無効 / 上限 / つながらない / 見分けられないを分ける", () => {
   assert.equal(classifyClaudeResult(0, JSON.stringify({ is_error: false, result: "ok" }), "").cls, "ok");
   assert.equal(classifyClaudeResult(1, JSON.stringify({ is_error: true, result: "x", api_error_status: 401 }), "").cls, "invalid");
@@ -303,6 +421,11 @@ test("claude の分類: 状態・文から、無効 / 上限 / つながらな�
   assert.equal(classifyClaudeResult(1, JSON.stringify({ is_error: true, result: "5-hour limit reached ∙ resets 3pm" }), "").cls, "limit");
   assert.equal(classifyClaudeResult(1, "", "OAuth token has expired").cls, "invalid");
   assert.equal(classifyClaudeResult(1, "", "fetch failed").cls, "network");
+  // claude 2.1.347 の実物の文（2026-12-18 に、形だけ合う偽の token と、つながらない env で実測）
+  const real = (status: number | null, result: string) => classifyClaudeResult(1, JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: status, terminal_reason: "api_error", result }), "").cls;
+  assert.equal(real(401, "Failed to authenticate. API Error: 401 OAuth access token is invalid."), "invalid");
+  assert.equal(real(null, "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"), "network");
+  assert.equal(real(null, "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"), "network");
   assert.equal(classifyClaudeResult(1, "", "something odd").cls, "unknown");
   assert.equal(classifyClaudeResult(0, "not json", "").cls, "unknown");
 });

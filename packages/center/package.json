@@ -16,7 +16,7 @@
     "build:bin": "node scripts/gen-instructions.mjs && bun scripts/build-bin.ts",
     "dev": "node --import tsx src/cli.ts",
     "test": "node scripts/test.mjs",
-    "test:bun": "bun test --timeout 60000 test/conn-guard.test.ts test/graphql-subscription.test.ts test/graphql-subscription-leak.test.ts",
+    "test:bun": "bun test --timeout 60000 test/conn-guard.test.ts test/graphql-subscription.test.ts test/graphql-subscription-leak.test.ts test/codex-copy-sqlite.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "e2e": "node --import tsx scripts/e2e.ts"
   },
