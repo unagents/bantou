@@ -63,7 +63,7 @@ test("phone list: a row with every mark keeps the marks large and inside the row
   ]);
   await page.goto("/");
   const row = page.locator(`[data-testid="side-row"][data-name="${full}"]`);
-  for (const id of ["session-instructions-mark", "side-auth", "session-activity", "session-progress", "agent-mark", "context-usage"]) {
+  for (const id of ["session-instructions-mark", "side-auth", "session-activity", "session-progress", "context-usage"]) {
     await expect(row.getByTestId(id)).toHaveCount(1);
   }
   const m = await row.evaluate((el) => {

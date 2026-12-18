@@ -69,12 +69,13 @@ test.describe("session model (W33)", () => {
     await expect(dlg.getByTestId("settings-model-done")).not.toContainText("リセッション");
   });
 
-  test("the header shows the agent and the model (the default too); saving a model sends name/model/restart and the header follows", async ({ page }) => {
+  test("the header shows the model (the default too) and no agent name; saving a model sends name/model/restart and the header follows", async ({ page }) => {
     await page.goto("/");
     await putSession(page, { name: "m1", model: null });
     await pickSession(page, "m1");
     const mark = page.getByTestId("session-main").getByTestId("session-model-mark");
-    await expect(mark.getByTestId("session-model-agent")).toHaveText("Claude");
+    await expect(mark.getByTestId("session-model-agent")).toHaveCount(0);
+    await expect(mark).not.toContainText("Claude");
     await expect(mark.getByTestId("session-model-name")).toHaveText("既定");
 
     const dlg = await openSettings(page, "m1");
@@ -139,14 +140,14 @@ test.describe("session model (W33)", () => {
     await expect(dlg.getByTestId("settings-model-current")).toHaveText("今: 既定（opus）");
   });
 
-  test("W38: an older center (no Session.model): the mark is the agent only, the dialog's field is off with the reason", async ({ page }) => {
+  test("W38: an older center (no Session.model): there is no mark (no agent name any more), the dialog's field is off with the reason", async ({ page }) => {
     await page.goto("/");
     await withMock(page, (m) => { m.centerWithoutModel = true; });
     await putSession(page, { name: "old1" });
     await pickSession(page, "old1");
     const mark = page.getByTestId("session-main").getByTestId("session-model-mark");
-    await expect(mark.getByTestId("session-model-agent")).toHaveText("Claude");
-    await expect(mark.getByTestId("session-model-name")).toHaveCount(0);
+    await expect(mark).toHaveCount(0);
+    await expect(page.getByTestId("session-main").getByTestId("session-bar-name")).toHaveText("old1");
     await page.locator('[data-testid=session-settings-open][data-name="old1"]').click();
     const dlg = page.getByTestId("settings-dialog").getByTestId("settings-model");
     await expect(dlg.getByTestId("settings-model-input")).toBeDisabled();
@@ -195,13 +196,11 @@ test.describe("session model header at 800px (W39)", () => {
       else expect(name.cw).toBeGreaterThanOrEqual(80);
       const b = (await bar.boundingBox())!;
       const m = (await mark.boundingBox())!;
-      const a = (await mark.getByTestId("session-model-agent").boundingBox())!;
       const r = (await bar.getByTestId("session-remote-open").boundingBox())!;
       console.log(`desktop 800 ${label}: name=${JSON.stringify(name)} bar=${Math.round(b.width)}x${Math.round(b.height)} mark=${Math.round(m.width)}`);
       expect(b.height).toBeLessThanOrEqual(40);
       expect(m.width).toBeGreaterThanOrEqual(20);
       expect(m.x + m.width).toBeLessThanOrEqual(b.x + b.width);
-      expect(a.x + a.width).toBeLessThanOrEqual(m.x + m.width + 1);
       expect(r.x).toBeGreaterThanOrEqual(m.x + m.width);
       expect(r.x + r.width).toBeLessThanOrEqual(800);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);

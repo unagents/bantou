@@ -95,7 +95,8 @@ test.describe("agents: add dialog (5.1)", () => {
     await dlg.getByTestId("add-create").click();
     await expect(dlg).toBeHidden();
     await pickSession(page, "cx-1");
-    await expect(sideRow(page, "cx-1").getByTestId("agent-mark")).toHaveText("Codex");
+    await expect(sideRow(page, "cx-1").getByTestId("agent-mark")).toHaveCount(0);
+    await expect(sideRow(page, "cx-1")).not.toContainText("Codex");
     // claude picked again: no agent argument
     await page.getByTestId("open-add-session").click();
     await dlg.getByTestId("add-name").fill("cl-1");
@@ -140,14 +141,16 @@ test.describe("agents: add dialog (5.1)", () => {
 test.describe("agents: list and terminal (5.2)", () => {
   test.use({ seed: boardSeed });
 
-  test("only a session of another agent is marked, in the list and the terminal; claude sessions stay unmarked", async ({ page }) => {
+  test("0.1.112: no agent name in the list or the header (the icon's title keeps it for a screen reader)", async ({ page }) => {
     await page.goto("/");
     await putSession(page, { name: "cx-a", agent: "codex", capabilities: CODEX_CAPS });
-    await expect(sideRow(page, "cx-a").getByTestId("agent-mark")).toHaveText("Codex");
-    await expect(sideRow(page, "cx-a").getByTestId("agent-mark")).toHaveAttribute("aria-label", /^エージェント: Codex/);
+    await expect(sideRow(page, "cx-a").getByTestId("agent-mark")).toHaveCount(0);
+    await expect(sideRow(page, "cx-a")).not.toContainText("Codex");
+    await expect(sideRow(page, "cx-a").getByTestId("side-agent-icon")).toHaveAttribute("title", /^エージェント: Codex/);
     await expect(sideRow(page, "careery").getByTestId("agent-mark")).toHaveCount(0);
     await pickSession(page, "cx-a");
-    await expect(page.getByTestId("session-bar").getByTestId("session-model-agent")).toHaveText("Codex");
+    await expect(page.getByTestId("session-bar").getByTestId("session-model-agent")).toHaveCount(0);
+    await expect(page.getByTestId("session-bar")).not.toContainText("Codex");
     await pickSession(page, "careery");
     await expect(page.getByTestId("session-bar").getByTestId("session-model-mark")).toHaveAttribute("data-agent", "claude");
     await page.screenshot({ path: resolve(SHOT_DIR, "agent-list.png"), fullPage: true });
@@ -156,7 +159,7 @@ test.describe("agents: list and terminal (5.2)", () => {
   test("an agent that cannot count background runs: the tooltip says so, no 0 is shown", async ({ page }) => {
     await page.goto("/");
     await putSession(page, { name: "cx-b", agent: "codex", capabilities: CODEX_CAPS, activity: "working", background: { subagents: 0, tasks: 0 } });
-    await expect(sideRow(page, "cx-b").getByTestId("agent-mark")).toHaveAttribute("aria-label", /裏の作業の数は分かりません/);
+    await expect(sideRow(page, "cx-b").getByTestId("side-agent-icon")).toHaveAttribute("title", /裏の作業の数は分かりません/);
     await expect(sideRow(page, "cx-b").getByTestId("session-progress")).toHaveAttribute("aria-label", /裏の作業の数は分かりません/);
     await expect(sideRow(page, "cx-b")).not.toContainText("background の実行 0");
   });
@@ -171,7 +174,7 @@ test.describe("agents: a session this center cannot run (5.2 / 3)", () => {
     const row = sideRow(page, "cx-x");
     await expect(row.getByTestId("side-unusable")).toHaveText("使えない");
     await expect(row.getByTestId("side-unusable")).toHaveAttribute("title", NOT_INSTALLED);
-    await expect(row.getByTestId("agent-mark")).toHaveText("Codex");
+    await expect(row.getByTestId("agent-mark")).toHaveCount(0);
     const wakes = () => withMock(page, (m) => m.calls.filter((c) => c.cmd === "session_wake").length);
     await row.click();
     await expect(page.getByTestId("session-unusable")).toBeVisible();

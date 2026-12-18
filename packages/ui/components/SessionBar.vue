@@ -64,11 +64,11 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
     </UTooltip>
     <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
     <!-- Phone: the short mark only; it hides whole (wraps out of the clipped box) before the name loses a pixel. -->
-    <div v-if="showModel && phone" ref="markBox" class="flex h-5 min-w-0 shrink-[1000000] flex-wrap overflow-hidden" :class="markHidden ? 'invisible' : ''" :inert="markHidden" :aria-hidden="markHidden ? 'true' : undefined" data-testid="session-model-mark-box">
+    <div v-if="modelMark && showModel && phone" ref="markBox" class="flex h-5 min-w-0 shrink-[1000000] flex-wrap overflow-hidden" :class="markHidden ? 'invisible' : ''" :inert="markHidden" :aria-hidden="markHidden ? 'true' : undefined" data-testid="session-model-mark-box">
       <span class="w-0" aria-hidden="true" />
       <SessionModelMark class="shrink-0" :session="modelMark" short />
     </div>
-    <SessionModelMark v-else-if="showModel" class="min-w-7 shrink-[1000]" :session="modelMark" />
+    <SessionModelMark v-else-if="modelMark && showModel" class="min-w-7 shrink-[1000]" :session="modelMark" />
     <!-- Phone: the ctx bar lives in the conversation's status bar (StatusBar phone); here only back / name / model mark. -->
     <ContextUsage v-if="!phone" :usage="contextUsage" class="ml-auto" data-scope="header" />
     <SessionRemoteButton v-if="!phone" :class="contextUsage ? '' : 'ml-auto'" :name="name" />

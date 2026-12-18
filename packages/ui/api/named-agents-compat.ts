@@ -60,12 +60,15 @@ export const resetNamedAgentCompat = (): void => states.clear();
 export interface CompatState { legacy: boolean; /** The center is 0.1.111 (it has the login fields, not the colour and the new-session default). */ noColor: boolean }
 export async function withCompat<T>(state: CompatState, run: (legacy: boolean) => Promise<T>): Promise<T> {
   if (state.legacy) return run(true);
+  // Which document this call asks with is decided now: another call may learn `noColor` while this one is in flight (a rejection of the
+  // full document is then no sign of an older center than 0.1.111).
+  const askedFull = !state.noColor;
   try {
     return await run(false);
   } catch (e) {
     if (!isSchemaRejection(e)) throw e;
     // 0.1.112's fields first: a 0.1.111 center rejects only the colour and the default, then the older still rejects the login fields too
-    if (!state.noColor) {
+    if (askedFull) {
       state.noColor = true;
       try {
         return await run(false);

@@ -51,6 +51,21 @@ describe("named agents compat (A.12)", () => {
     assert.equal(await withCompat(state, run), "ok");
     assert.deepEqual([calls, state.noColor, state.legacy], [2, true, false]);
   });
+  test("two reads at once on a 0.1.111 center: the one whose full document is rejected after the other learned noColor is not taken for an older center", async () => {
+    const state = { legacy: false, noColor: false };
+    const seen: string[] = [];
+    const gate: (() => void)[] = [];
+    // each full request waits for both to be in flight, then both are rejected; the retry (the 0.1.111 document) is answered
+    const run = (id: string) => async () => {
+      const full = !state.noColor;
+      seen.push(`${id}:${full ? "full" : "111"}`);
+      if (full) { await new Promise<void>((r) => { gate.push(r); if (gate.length === 2) gate.forEach((g) => g()); }); throw rejection(); }
+      return id;
+    };
+    const out = await Promise.all([withCompat(state, run("a")), withCompat(state, run("b"))]);
+    assert.deepEqual(out, ["a", "b"]);
+    assert.deepEqual([state.noColor, state.legacy], [true, false]);
+  });
   test("another error is not swallowed and does not switch", async () => {
     const state = { legacy: false, noColor: false };
     await assert.rejects(withCompat(state, async () => { throw new Error("network down"); }), /network down/);

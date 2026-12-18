@@ -208,10 +208,4 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
 .phone-session-rows :deep([data-testid="context-usage"]) {
   font-size: 0.875rem;
 }
-.phone-session-rows :deep([data-testid="agent-mark"]) {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  padding-left: 0.375rem;
-  padding-right: 0.375rem;
-}
 </style>

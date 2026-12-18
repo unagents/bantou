@@ -18,7 +18,8 @@ test.describe("phone: the session's model", () => {
     set(stack, [{ name: "alpha", state: "connected" }, { name: "beta", state: "connected", agent: "codex", capabilities: { label: "Codex", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "none" }, model: "gpt-5" }]);
     await page.goto("/s/alpha");
     await expect(mark(page)).toBeVisible();
-    await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Claude");
+    await expect(mark(page).getByTestId("session-model-agent")).toHaveCount(0);
+    await expect(mark(page)).not.toContainText("Claude");
     await expect(mark(page).getByTestId("session-model-name")).toHaveText("既定");
     const bar = await box(page, "session-bar");
     const name = await box(page, "session-bar-name");
@@ -37,7 +38,7 @@ test.describe("phone: the session's model", () => {
     console.log(`phone header: bar=${JSON.stringify(bar)} tabs=${JSON.stringify(await box(page, "phone-session-tabs"))} attach=${JSON.stringify(await box(page, "composer-attach"))}`);
 
     await page.goto("/s/beta");
-    await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Codex");
+    await expect(mark(page)).not.toContainText("Codex");
     await expect(mark(page).getByTestId("session-model-name")).toHaveText("gpt-5");
   });
 
@@ -139,12 +140,12 @@ test.describe("phone: the session's model (W39)", () => {
     await expect(d.getByTestId("settings-model-current")).toHaveText("今: 既定（opus）");
   });
 
-  test("an older center (no Session.model): the mark is the agent only, the field is off with the reason", async ({ page, stack }) => {
+  test("an older center (no Session.model): there is no model to mark (the agent's name is not written any more), the field is off with the reason", async ({ page, stack }) => {
     stack.center.tools.set("center_without_model", true as unknown as Record<string, unknown>[]);
     set(stack, [{ name: "old1", state: "connected" }]);
     await page.goto("/s/old1");
-    await expect(mark(page).getByTestId("session-model-agent")).toHaveText("Claude");
-    await expect(mark(page).getByTestId("session-model-name")).toHaveCount(0);
+    await expect(mark(page)).toHaveCount(0);
+    await expect(page.getByTestId("session-bar-name")).toHaveText("old1");
     await openPhoneActions(page);
     await page.getByTestId("session-settings-open").first().click();
     const d = page.getByRole("dialog").last();
@@ -206,8 +207,6 @@ for (const w of [320, 800]) {
         if (shown) {
           await expect(mark(page)).toBeVisible();
           expect(m.x + m.w).toBeLessThanOrEqual(bar.x + bar.w);
-          const a = await box(page, "session-model-agent");
-          expect(a.x + a.w).toBeLessThanOrEqual(m.x + m.w + 1);
           const n = await box(page, "session-bar-name");
           expect(n.x + n.w).toBeLessThanOrEqual(m.x + 0.5);
         } else {
