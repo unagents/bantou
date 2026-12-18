@@ -53,7 +53,13 @@ test("session list and header: the icon takes the agent's colour, no agent name 
     await expect(sideRow(page, n).getByTestId("agent-mark")).toHaveCount(0);
     await expect(sideRow(page, n)).not.toContainText(/claude|codex|work/i);
   }
+  // spoken names: the agent's name; a removed agent says so
+  await expect(sideRow(page, "sc").getByTestId("side-agent-icon")).toHaveAttribute("role", "img");
+  await expect(sideRow(page, "sc").getByTestId("side-agent-icon")).toHaveAttribute("aria-label", "エージェント: work");
+  await put(page, { name: "sg", agent: "claude", agentId: "a-gone", agentName: "a-gone" });
+  await expect(sideRow(page, "sg").getByTestId("side-agent-icon")).toHaveAttribute("aria-label", "エージェントが無い");
   await pickSession(page, "sc");
+  await expect(page.getByTestId("session-bar").getByTestId("session-bar-icon")).toHaveAttribute("aria-label", /work/);
   const bar = page.getByTestId("session-bar");
   await expect(bar.getByTestId("session-bar-icon")).toHaveAttribute("data-agent-color", HEX.rose);
   await expect(bar.getByTestId("session-model-mark")).toContainText("既定");
@@ -178,4 +184,19 @@ test("removing the default row leaves no default (nothing else becomes it)", asy
   await page.keyboard.press("Escape");
   await page.getByTestId("open-add-session").click();
   await expect(page.getByTestId("add-dialog").getByTestId("add-named-agent").getByRole("radio", { checked: true })).toHaveCount(0);
+});
+
+test("a default agent that cannot be used (its kind is not available) is not chosen from the start; it is marked and says why", async ({ page }) => {
+  await seedNamed(page, AGENTS.map((a) => ({ ...a, isNewSessionDefault: a.id === "codex" })), { centerAgents: [BOTH[0]!, { ...BOTH[1]!, available: false, reason: "実行 file が見つからない" }] });
+  await page.goto("/");
+  await page.getByTestId("open-add-session").click();
+  const dlg = page.getByTestId("add-dialog");
+  const group = dlg.getByTestId("add-named-agent");
+  await expect(group.getByRole("radio", { name: /codex/ })).toBeDisabled();
+  await expect(group).toContainText("実行 file が見つからない（新しい session の既定）");
+  await expect(group.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(dlg.getByTestId("add-agent-block")).toHaveText("エージェントを選ぶと作成できる");
+  await group.getByText("claude（Claude）").click();
+  await dlg.getByTestId("add-name").fill("chosen");
+  await expect(dlg.getByTestId("add-create")).toBeEnabled();
 });

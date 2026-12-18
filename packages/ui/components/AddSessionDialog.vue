@@ -50,6 +50,18 @@ const namedPicked = computed(() => named.value?.find((a) => a.id === namedPick.v
 watch(namedPicked, (a) => {
   if (a) agent.value = a.kind;
 });
+const agentsReady = ref(false);
+/** The new-session default is chosen from the start unless it cannot be chosen here (its kind is not usable on this center): then the user chooses. */
+function preselect() {
+  const l = named.value;
+  if (!l || namedPick.value || !agentsReady.value) return;
+  const d = l.find((a) => a.isNewSessionDefault);
+  if (!d) return;
+  const k = agents.value.find((x) => x.id === d.kind);
+  if (k && !k.available) return;
+  namedPick.value = d.id;
+}
+watch(agentsReady, preselect);
 const picked = computed(() => agents.value.find((a) => a.id === agent.value));
 const busy = ref(false);
 const actionError = ref<string | null>(null);
@@ -91,8 +103,9 @@ async function readAgents() {
     list.value = l;
     setNamedAgentCount(l.length);
     setAgentColors(l);
-    // one agent: chosen for the user; two or more: the center's "new-session default" if there is one (it can be changed), else the user chooses
-    namedPick.value = l.length === 1 ? l[0]!.id : (l.find((a) => a.isNewSessionDefault)?.id ?? "");
+    // one agent: chosen for the user; two or more: the center's "new-session default" if it can be used (it can be changed), else the user chooses
+    namedPick.value = l.length === 1 ? l[0]!.id : "";
+    preselect();
   } catch (e) {
     if (gone) return;
     if (isSchemaRejection(e)) return void (list.value = "old");
@@ -102,7 +115,7 @@ async function readAgents() {
   }
 }
 onMounted(async () => {
-  fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = []));
+  fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = [])).finally(() => (agentsReady.value = true));
   void readAgents();
   try {
     const h = await sessionPathHints();

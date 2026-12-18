@@ -93,6 +93,12 @@ export function sessionIconColor(s: { agentId?: string | null; agent?: string | 
   return hex ?? AGENT_COLOR_GONE;
 }
 
+/** The spoken name of a session's agent icon: the agent's name, or 「エージェントが無い」 when its agent was removed. */
+export function sessionIconLabel(s: { agentId?: string | null; agent?: string | null; agentName?: string | null } | undefined, fallback = "エージェント"): string {
+  if (agentColors.known && !agentColors.byId[s?.agentId ?? s?.agent ?? DEFAULT_AGENT]) return "エージェントが無い";
+  return s?.agentName ? `エージェント: ${s.agentName}` : fallback;
+}
+
 /** U1 (A.13-5): how many agent rows the center lists (set by the screens that read the list). With 2 or more, every row is named. */
 export const namedAgentCount = shallowReactive({ value: 0, empty: false });
 /** `empty`: the center answered with 0 rows (not: still reading, an old center, a failed read). */

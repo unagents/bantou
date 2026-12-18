@@ -23,7 +23,7 @@ onMounted(() => (stopApprovals = approvals.start()));
 onBeforeUnmount(() => stopApprovals?.());
 
 import { useAgentColors } from "../../../ui/composables/useAgentColors";
-import { sessionIconColor } from "../../../ui/composables/agentView";
+import { sessionIconColor, sessionIconLabel } from "../../../ui/composables/agentView";
 
 const board = useBoard();
 const { centerList, activityCounts } = board;
@@ -151,7 +151,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
           >
             <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3" :class="g.unusable ? 'flex-col items-stretch justify-center gap-y-1.5 px-4' : 'pr-4 pl-4'" data-testid="side-link">
             <div :class="g.unusable ? 'flex w-full min-w-0 items-center gap-2' : 'contents'" data-testid="side-row-line">
-            <UIcon name="i-lucide-terminal-square" class="size-6 shrink-0" :style="{ color: sessionIconColor(g) }" :title="g.agentTip" data-testid="side-agent-icon" :data-agent-color="sessionIconColor(g)" />
+            <UIcon name="i-lucide-terminal-square" class="size-6 shrink-0" :style="{ color: sessionIconColor(g) }" :title="g.agentTip" role="img" :aria-label="sessionIconLabel({ agentId: g.agentId, agent: g.agent, agentName: g.modelMark.agentName }, g.agentTip)" data-testid="side-agent-icon" :data-agent-color="sessionIconColor(g)" />
             <span class="truncate" data-testid="side-row-name">{{ g.name }}</span>
             <UIcon
               v-if="g.instructions"

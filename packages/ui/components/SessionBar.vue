@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { AGENT_COLOR_DEFAULT, sessionIconColor, sessionModelTip } from "../composables/agentView";
+import { AGENT_COLOR_DEFAULT, sessionIconColor, sessionIconLabel, sessionModelTip } from "../composables/agentView";
 import type { ContextUsage as Usage, Session } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
@@ -54,7 +54,7 @@ const showModel = computed(() => !!props.modelMark && props.modelMark.model !== 
     data-testid="session-bar"
     :data-session="name"
   >
-    <UIcon name="i-lucide-terminal-square" class="size-4 shrink-0" :style="{ color: iconColor }" :title="modelMark ? sessionModelTip(modelMark) : undefined" data-testid="session-bar-icon" :data-agent-color="iconColor" />
+    <UIcon name="i-lucide-terminal-square" class="size-4 shrink-0" :style="{ color: iconColor }" :title="modelMark ? sessionModelTip(modelMark) : undefined" role="img" :aria-label="modelMark ? sessionIconLabel(modelMark, sessionModelTip(modelMark)) : undefined" data-testid="session-bar-icon" :data-agent-color="iconColor" />
     <span class="font-display min-w-0 truncate text-sm font-semibold" :class="phone ? 'shrink' : ''" data-testid="session-bar-name">{{ name }}</span>
     <UTooltip v-if="unreachable" :text="reason ?? 'center に問い合わせられなかった'">
       <UBadge color="warning" variant="subtle" label="つながらない" class="shrink-0 whitespace-nowrap" data-testid="session-unreachable" />

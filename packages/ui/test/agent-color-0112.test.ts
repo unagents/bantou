@@ -51,4 +51,10 @@ describe("documents across versions", () => {
     assert.equal(items[0]!.description, "新しい session の既定");
     assert.equal(items[1]!.description, undefined);
   });
+  test("an unusable default keeps its mark and says why", () => {
+    const row = { id: "x", name: "a", kind: "codex", loginStatus: "SIGNED_IN", isNewSessionDefault: true } as never;
+    const items = namedAgentChoices([row], () => ({ ok: false, reason: "実行 file が見つからない" }));
+    assert.equal(items[0]!.disabled, true);
+    assert.equal(items[0]!.description, "実行 file が見つからない（新しい session の既定）");
+  });
 });

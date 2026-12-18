@@ -159,7 +159,7 @@ export function useBoard() {
       g.agentText = agentMarkText(r);
       g.agentTip = agentTip(r);
       g.agentId = r.agentId ?? null;
-      g.modelMark = { agent: r.agent, capabilities: r.capabilities, model: r.model, effectiveModel: r.effectiveModel, agentId: r.agentId };
+      g.modelMark = { agent: r.agent, capabilities: r.capabilities, model: r.model, effectiveModel: r.effectiveModel, agentId: r.agentId, agentName: r.agentName };
       // W41: a named agent (not the kind's default) is shown by its name (the row and the header mark).
       if (namedAgentShown(r)) {
         g.agentText = r.agentName ?? g.agentText;

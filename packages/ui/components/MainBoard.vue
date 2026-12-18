@@ -14,7 +14,7 @@ import TempChatClosed from "./conversation/TempChatClosed.vue";
 import TempChatOpening from "./conversation/TempChatOpening.vue";
 import { useTempChat } from "../composables/useTempChat";
 import { useAgentColors } from "../composables/useAgentColors";
-import { sessionIconColor } from "../composables/agentView";
+import { sessionIconColor, sessionIconLabel } from "../composables/agentView";
 import { useConversationDrop } from "../composables/useConversationDrop";
 import { useCenterOld, CENTER_OLD_NOTICE, TERMINAL_VIEW_NOTICE } from "../composables/useCenterOld";
 
@@ -211,7 +211,7 @@ defineExpose({ openCenter, openCenterUpdate });
               >
                 <!-- 1 段目: 折り返さない箱。名前だけが残りの幅で切れる。claude だけの行は contents（箱を作らない） -->
                 <div :class="g.unusable ? 'flex w-full min-w-0 items-center gap-1' : 'contents'" data-testid="side-row-line">
-                  <UIcon name="i-lucide-terminal-square" class="size-4 shrink-0" :style="{ color: sessionIconColor(g) }" :title="g.agentTip" data-testid="side-agent-icon" :data-agent-color="sessionIconColor(g)" />
+                  <UIcon name="i-lucide-terminal-square" class="size-4 shrink-0" :style="{ color: sessionIconColor(g) }" :title="g.agentTip" role="img" :aria-label="sessionIconLabel({ agentId: g.agentId, agent: g.agent, agentName: g.modelMark.agentName }, g.agentTip)" data-testid="side-agent-icon" :data-agent-color="sessionIconColor(g)" />
                   <span class="truncate">{{ g.name }}</span>
                   <UIcon
                     v-if="g.instructions"
