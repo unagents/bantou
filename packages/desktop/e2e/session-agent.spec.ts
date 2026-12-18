@@ -9,6 +9,7 @@ type Mock = {
   centerSessionsChanged: (reason?: string | null, name?: string | null) => void;
   centerAgents: Record<string, unknown>[];
   namedAgents: Record<string, unknown>[] | null;
+  agentsV2: boolean;
   setAgentRequests: { name: unknown; agentId: unknown; acknowledgeNewConversation: unknown }[];
   setAgentError: string | null;
 };
@@ -19,10 +20,10 @@ const withMock = <T, A = undefined>(page: Page, fn: (m: Mock, a: A) => T, arg?: 
     [fn.toString(), arg] as [string, A | undefined],
   ) as Promise<T>;
 
-const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const base = { path: null, version: null, versionReason: null, warning: null, login: "OK", sessions: [], sessionCount: 0 };
 const AGENTS = [
-  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },
-  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },
+  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: false },
+  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: false },
   { ...base, id: "a2", name: "work", kind: "claude", isDefault: false, path: "/opt/claude" },
 ];
 const BOTH = [
@@ -35,6 +36,7 @@ async function setup(page: Page, e: Record<string, unknown>, named: unknown = AG
   await page.goto("/");
   await withMock(page, (m, a) => {
     m.centerAgents = a.both as Record<string, unknown>[];
+    m.agentsV2 = a.named !== null;
     m.namedAgents = a.named as Record<string, unknown>[] | null;
     m.centerSessions.push({ path: "/x", state: "connected", pid: 1, sessionUrl: null, startedAt: null, source: "session", activity: "idle", agent: "claude", agentId: "claude", agentName: "claude", model: null, capabilities: (a.both as { id: string; capabilities: unknown }[]).find((k) => k.id === ((a.e.agent as string | undefined) ?? "claude"))?.capabilities, ...a.e });
     m.centerSessionsChanged("changed", a.e.name as string);
@@ -54,7 +56,7 @@ test.describe("session agent (W44)", () => {
     await setup(page, { name: "s1" });
     await pickSession(page, "s1");
     const f = await openSettings(page, "s1");
-    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Claude（既定）");
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: claude（Claude）");
     await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
     await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
     await expect(f.getByTestId("settings-agent-note")).toHaveText("session を起こし直して切り替える（会話は続く）");
@@ -84,7 +86,7 @@ test.describe("session agent (W44)", () => {
   test("(c) a kind change asks first; acknowledgeNewConversation is true only after the confirmation", async ({ page }) => {
     await setup(page, { name: "s2", state: "stopped", sleeping: true, pid: null });
     const f = await openSettings(page, "s2");
-    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
     await expect(f.getByTestId("settings-agent-note")).toContainText("会話は引き継がれない");
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-confirm")).toBeVisible();
@@ -100,7 +102,7 @@ test.describe("session agent (W44)", () => {
   test("(d) a running session cannot change kind: the reason, and save stays off", async ({ page }) => {
     await setup(page, { name: "s3" });
     const f = await openSettings(page, "s3");
-    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
     await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
     await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
   });
@@ -112,7 +114,7 @@ test.describe("session agent (W44)", () => {
     await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-error")).toContainText("作業中は入れ替えられない");
-    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Claude（既定）");
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: claude（Claude）");
   });
 
   test("(f) an older center (no namedAgents / agentId): the field is off with the reason", async ({ page }) => {
@@ -128,7 +130,7 @@ test.describe("session agent (W44)", () => {
     const dlg = page.getByTestId("settings-dialog");
     await expect(dlg.getByTestId("settings-model-current")).toContainText("opus");
     await expect(dlg.getByTestId("settings-model-input")).toHaveValue("opus");
-    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
     await expect(f.getByTestId("settings-agent-note")).toContainText("model の設定も既定に戻る");
     await f.getByTestId("settings-agent-save").click();
     await f.getByTestId("settings-agent-confirm-ok").click();

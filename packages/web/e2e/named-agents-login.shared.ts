@@ -3,20 +3,24 @@ import { test, expect } from "./fixtures";
 import type { Stack } from "./stack";
 
 // W67: logging a named agent in on the web (the same checks as the desktop's e2e/named-agents-login.spec.ts), at PC and phone width.
-const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+// 0.1.111: every agent is alike. claude and codex came from the terminal's login (TERMINAL), "work" has a login of its own.
+const base = { path: null, version: null, versionReason: null, warning: null, login: "NONE", isDefault: false, sessions: [], sessionCount: 0 };
 const AGENTS = [
-  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true, version: "2.0.0" },
-  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },
-  { ...base, id: "a2", name: "work", kind: "claude", isDefault: false, path: "/opt/claude", version: "2.1.0", sessions: ["pm-a"], sessionCount: 1 },
+  { ...base, id: "claude", name: "claude", kind: "claude", version: "2.0.0", login: "OK", loginHome: "TERMINAL" },
+  { ...base, id: "codex", name: "codex", kind: "codex", login: "OK", loginHome: "TERMINAL" },
+  { ...base, id: "a2", name: "work", kind: "claude", path: "/opt/claude", version: "2.1.0", sessions: ["pm-a"], sessionCount: 1 },
 ];
+/** A center before the agent logins, with its two default agents. */
+const OLD = AGENTS.map((a) => ({ ...a, isDefault: a.id !== "a2", login: "UNKNOWN" }));
 const URL_ = "https://login.example.invalid/oauth?x=1&padding=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 const loginOps = (stack: Stack) => stack.mutations.filter((m) => /AgentLogin/.test(m.name));
 
-async function openSettings(page: Page, stack: Stack, named: Record<string, unknown>[] = AGENTS, supported = true) {
+async function openSettings(page: Page, stack: Stack, named: Record<string, unknown>[] = AGENTS, center: { v2?: boolean; login?: boolean } = {}) {
   stack.setSessions(["alpha"]);
+  stack.setAgentsV2(center.v2 ?? true);
   stack.setNamedAgents(named);
-  stack.setAgentLoginSupported(supported);
+  stack.setAgentLoginSupported(center.login ?? true);
   stack.setAgentLoginRefuse(null);
   stack.setAgentLoginPollFail(false);
   await page.clock.install(); // W73 L5: 「やり直す」 waits 10 s from the start; the tests move the clock
@@ -28,42 +32,63 @@ async function openSettings(page: Page, stack: Stack, named: Record<string, unkn
   return sec;
 }
 
-async function openLogin(page: Page, sec: ReturnType<Page["getByTestId"]>, row: string) {
-  await sec.getByTestId(`named-agent-row-${row}`).getByTestId("named-agent-row-menu").click();
-  await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+type Scope = ReturnType<Page["getByTestId"]>;
+const rowOf = (sec: Scope, name: string) => sec.getByTestId(`named-agent-row-${name}`);
+async function menu(page: Page, sec: Scope, row: string, item: string) {
+  await rowOf(sec, row).getByTestId("named-agent-row-menu").click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+/** The card's menu 「ログイン」, then the browser login (nothing is started before it is chosen). */
+async function openLogin(page: Page, sec: Scope, row: string) {
+  await menu(page, sec, row, "ログイン");
+  await rowOf(sec, row).getByTestId("agent-login-method-browser").click();
   return sec.getByTestId("agent-login");
 }
 
 export function namedAgentsLoginTests() {
-  test("agent login (a): save and log in → URL and code → send → verifying → logged in → the list says so", async ({ page, stack }) => {
+  test("agent login (a): save → the browser login → URL and code → send → verifying → logged in → the list says so", async ({ page, stack }) => {
     const sec = await openSettings(page, stack);
     await sec.getByTestId("named-agent-add").click();
-    await sec.getByTestId("named-agent-name").fill("w2");
-    await expect(sec.getByTestId("named-agent-save")).toHaveText("保存してログイン");
-    await expect(sec.getByTestId("named-agent-save-only")).toBeVisible();
-    await sec.getByTestId("named-agent-save").click();
-    const panel = sec.getByTestId("agent-login");
-    await expect(sec.getByTestId("named-agent-form")).toHaveCount(0);
+    const wiz = page.getByTestId("add-agent-wizard");
+    await wiz.getByTestId("wizard-next").click();
+    await wiz.getByTestId("wizard-name").fill("w2");
+    await wiz.getByTestId("wizard-save").click();
+    await wiz.getByTestId("agent-login-method-browser").click();
+    const panel = wiz.getByTestId("agent-login");
     await expect(panel.getByTestId("agent-login-url")).toHaveText(URL_);
     await panel.getByTestId("agent-login-code").fill("good-code");
     await panel.getByTestId("agent-login-submit").click();
     await expect(panel.getByTestId("agent-login-state")).toHaveText("確かめている…");
     stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
-    await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできた");
-    await expect(sec.getByTestId("named-agent-row-w2").getByTestId("named-agent-row-login")).toContainText("済み");
+    await expect(wiz.getByTestId("wizard-done")).toBeVisible();
+    await wiz.getByTestId("wizard-close").click();
+    await expect(rowOf(sec, "w2").getByTestId("named-agent-row-login")).toHaveText("ログイン済み（操作は不要）");
     const ops = loginOps(stack);
     expect(ops.map((o) => o.name)).toEqual(["startAgentLogin", "submitAgentLoginCode"]);
     expect(ops[1]!.variables.code).toBe("good-code");
   });
 
   test("agent login (b): codex shows the URL and the device code, no input", async ({ page, stack }) => {
-    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex" }]);
     const panel = await openLogin(page, sec, "cx");
     await expect(panel.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
     await expect(panel.getByTestId("agent-login-url")).toBeVisible();
     await expect(panel.getByTestId("agent-login-code")).toHaveCount(0);
     stack.patchAgentLogin({ state: "SUCCEEDED" }, "OK");
     await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできた");
+  });
+
+  test("agent login (b2): the center still lists the state before the login for a moment; the list follows its check", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack);
+    const panel = await openLogin(page, sec, "work");
+    await expect(panel.getByTestId("agent-login-code")).toBeVisible();
+    stack.setAgent("a2", { loginStatus: "NEEDS_LOGIN", loginReason: "ログインしていない" });
+    stack.patchAgentLogin({ state: "SUCCEEDED" });
+    await expect(panel.getByTestId("agent-login-state")).toHaveText("ログインできた");
+    await expect(rowOf(sec, "work").getByTestId("agent-login-close")).toHaveCount(1);
+    await page.waitForTimeout(1_000);
+    stack.setAgent("a2", { loginStatus: "SIGNED_IN", loginReason: null });
+    await expect(rowOf(sec, "work").getByTestId("named-agent-row-login")).toHaveText("ログイン済み（操作は不要）", { timeout: 4_000 });
   });
 
   test("agent login (c): a wrong code, a timeout and cancel show the reason and retry", async ({ page, stack }) => {
@@ -84,14 +109,15 @@ export function namedAgentsLoginTests() {
     await expect(panel.getByTestId("agent-login-retry")).toBeVisible();
   });
 
-  test("agent login (d): the menu has log in / log in again / check; none on the defaults", async ({ page, stack }) => {
-    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "ok", kind: "claude", isDefault: false, login: "OK" }]);
-    await expect(sec.getByTestId("named-agent-row-claude").getByTestId("named-agent-row-menu")).toHaveCount(0);
-    await expect(sec.getByTestId("named-agent-row-codex").getByTestId("named-agent-row-menu")).toHaveCount(0);
-    await sec.getByTestId("named-agent-row-ok").getByTestId("named-agent-row-menu").click();
-    await expect(page.getByRole("menuitem", { name: "ログインし直す" })).toBeVisible();
-    await page.getByRole("menuitem", { name: "ログインを確かめる" }).click();
-    await expect(sec.getByTestId("named-agent-row-ok").getByTestId("named-agent-login-note")).toHaveText("ログイン: 済み");
+  test("agent login (d): the menu has log in / log in again / check, the same for every agent", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "ok", kind: "claude", login: "OK" }]);
+    await expect(sec.getByTestId("named-agent-row-menu")).toHaveCount(4);
+    await expect(sec.getByTestId("named-agent-row-login-button")).toHaveText(["ログインし直す", "ログインし直す", "ログイン", "ログインし直す"]);
+    await rowOf(sec, "claude").getByTestId("named-agent-row-menu").click();
+    for (const item of ["ログインし直す", "確認し直す", "変更", "外す"]) await expect(page.getByRole("menuitem", { name: item, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await menu(page, sec, "ok", "確認し直す");
+    await expect(rowOf(sec, "ok").getByTestId("named-agent-login-note")).toHaveText("確かめた。ログイン済み（操作は不要）");
     expect(loginOps(stack).map((o) => [o.name, o.variables.agentId])).toEqual([["checkAgentLogin", "a3"]]);
   });
 
@@ -108,9 +134,10 @@ export function namedAgentsLoginTests() {
     await expect(sec.getByTestId("agent-login-error")).toHaveText("ログインの開始が多すぎる。少し待ってからやり直す");
     await sec.getByTestId("agent-login-close").click();
     await sec.getByTestId("named-agent-add").click();
-    await sec.getByTestId("named-agent-name").fill("over-limit");
-    await sec.getByTestId("named-agent-save-only").click();
-    await expect(sec.getByTestId("named-agent-add-error")).toHaveText("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
+    await page.getByTestId("wizard-next").click();
+    await page.getByTestId("wizard-name").fill("over-limit");
+    await page.getByTestId("wizard-save").click();
+    await expect(page.getByTestId("wizard-error")).toHaveText("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
   });
 
   test("agent login (e2): claude without a URL shows retry and still takes a code", async ({ page, stack }) => {
@@ -136,18 +163,28 @@ export function namedAgentsLoginTests() {
 
   test("agent login: the note on what is per agent and what is shared", async ({ page, stack }) => {
     const sec = await openSettings(page, stack);
-    await expect(sec.getByTestId("named-agents-note")).toHaveText("ログインは agent ごと。skill・command・過去の会話は共通。設定（settings.json）は agent ごと");
+    await expect(sec.getByTestId("named-agents-note")).toHaveText("ログインはエージェントごと。skill・command・過去の会話は共通");
   });
 
-  test("agent login (f): an older center shows no login buttons", async ({ page, stack }) => {
-    const sec = await openSettings(page, stack, AGENTS, false);
-    await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
+  test("agent login (f): a center without the agent logins shows no login buttons, and the add ends at the save", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, OLD, { v2: false, login: false });
+    await rowOf(sec, "work").getByTestId("named-agent-row-menu").click();
     await expect(page.getByRole("menuitem", { name: "変更" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: /ログイン/ })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await sec.getByTestId("named-agent-add").click();
-    await expect(sec.getByTestId("named-agent-save")).toHaveText("保存");
-    await expect(sec.getByTestId("named-agent-save-only")).toHaveCount(0);
+    await page.getByTestId("wizard-next").click();
+    await page.getByTestId("wizard-name").fill("w2");
+    await page.getByTestId("wizard-save").click();
+    await expect(page.getByTestId("add-agent-wizard")).toHaveCount(0);
+    await expect(rowOf(sec, "w2")).toBeVisible();
+  });
+
+  test("agent login (f2): a center before 0.1.111 has no paste to choose, and 「ログイン」 starts the browser login at once", async ({ page, stack }) => {
+    const sec = await openSettings(page, stack, OLD.map((a) => ({ ...a, login: "NONE" })), { v2: false });
+    await rowOf(sec, "work").getByTestId("named-agent-row-login-button").click();
+    await expect(sec.getByTestId("agent-login-url")).toHaveText(URL_);
+    await expect(sec.getByTestId("agent-login-methods")).toHaveCount(0);
   });
 }
 
@@ -157,7 +194,7 @@ const leave = (page: Page) => page.getByTestId("center-tabs").getByRole("tab").f
 export function namedAgentsLoginCloseTests() {
   test("agent login (h): a tab switch does not cancel; back, the same attempt goes on. 「やめる」 and closing cancel claude's WAITING_CODE once; codex's WAITING_DEVICE is left", async ({ page, stack }) => {
     const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
-    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex" }]);
     const panel = await openLogin(page, sec, "work");
     await expect(panel.getByTestId("agent-login-code")).toBeVisible();
     const first = stack.agentLogin()!.attemptId;
@@ -165,13 +202,13 @@ export function namedAgentsLoginCloseTests() {
     await page.waitForTimeout(500);
     expect(cancels()).toBe(0);
     await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
-    const back = await openLogin(page, sec, "work");
+    await menu(page, sec, "work", "続きを開く");
+    const back = sec.getByTestId("agent-login");
     await expect(back.getByTestId("agent-login-url")).toHaveText(URL_);
     expect(stack.agentLogin()!.attemptId).toBe(first);
     expect(stack.agentLogin()!.state).toBe("WAITING_CODE");
-    // closing on purpose (the card's 「ログイン」 again) cancels once
-    await sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-menu").click();
-    await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+    // closing on purpose (on the card) cancels once
+    await menu(page, sec, "work", "ログインを閉じる");
     await expect(sec.getByTestId("agent-login")).toHaveCount(0);
     await expect.poll(cancels).toBe(1);
     // 「やめる」 cancels once
@@ -184,8 +221,7 @@ export function namedAgentsLoginCloseTests() {
     // codex: closing WAITING_DEVICE does not cancel
     const p2 = await openLogin(page, sec, "cx");
     await expect(p2.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
-    await sec.getByTestId("named-agent-row-cx").getByTestId("named-agent-row-menu").click();
-    await page.getByRole("menuitem", { name: "ログイン", exact: true }).click();
+    await rowOf(sec, "cx").getByTestId("named-agent-row-login-button").click(); // 「閉じる」
     await expect(sec.getByTestId("agent-login")).toHaveCount(0);
     await leave(page);
     await page.waitForTimeout(500);
@@ -209,7 +245,7 @@ export function namedAgentsLoginCloseTests() {
   });
 
   test("agent login (j): after the panel is closed, no more agentLoginAttempt queries for 4 s", async ({ page, stack }) => {
-    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex" }]);
     const panel = await openLogin(page, sec, "cx");
     await expect(panel.getByTestId("agent-login-device-code")).toHaveText("ABCD-1234");
     await expect.poll(() => stack.agentLoginPolls(), { timeout: 5_000 }).toBeGreaterThan(0);
@@ -225,14 +261,14 @@ export function namedAgentsLoginCloseTests() {
     const sec = await openSettings(page, stack);
     const panel = await openLogin(page, sec, "work");
     await expect(panel.getByTestId("agent-login-code")).toBeVisible();
-    await page.getByRole("dialog").getByRole("button", { name: /^(Close|閉じる)$/ }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByTestId("center-tabs")).toHaveCount(0);
     await expect.poll(cancels).toBe(1);
   });
 
   test("agent login (m1-i): changing another named agent keeps the open login panel and does not cancel", async ({ page, stack }) => {
     const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
-    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex", isDefault: false }]);
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "cx", kind: "codex" }]);
     const panel = await openLogin(page, sec, "work");
     await expect(panel.getByTestId("agent-login-code")).toBeVisible();
     const first = stack.agentLogin()!.attemptId;
@@ -248,17 +284,16 @@ export function namedAgentsLoginCloseTests() {
     expect(cancels()).toBe(0);
   });
 
-  test("agent login (m1-ii): 「ログイン中（続きを開く）」 on an IN_PROGRESS card goes on with the same attempt", async ({ page, stack }) => {
+  test("agent login (m1-ii): 「続きを開く」 on an IN_PROGRESS card goes on with the same attempt", async ({ page, stack }) => {
     const cancels = () => loginOps(stack).filter((o) => o.name === "cancelAgentLogin").length;
     const sec = await openSettings(page, stack);
     const panel = await openLogin(page, sec, "work");
     await expect(panel.getByTestId("agent-login-code")).toBeVisible();
     const first = stack.agentLogin()!.attemptId;
     await leave(page);
-    stack.setNamedAgents(AGENTS.map((a) => (a.id === "a2" ? { ...a, login: "IN_PROGRESS" } : a)));
     await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
-    const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-resume");
-    await expect(resume).toHaveText("ログイン中（続きを開く）");
+    const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-button");
+    await expect(resume).toHaveText("続きを開く");
     await resume.click();
     await expect(sec.getByTestId("agent-login-url")).toHaveText(URL_);
     await expect(sec.getByTestId("agent-login-code")).toBeVisible();
@@ -267,11 +302,11 @@ export function namedAgentsLoginCloseTests() {
     expect(cancels()).toBe(0);
   });
 
-  test("agent login (l-a): W77 「ログイン中（続きを開く）」 on an old IN_PROGRESS reads the list again and starts no new login", async ({ page, stack }) => {
+  test("agent login (l-a): W77 「続きを開く」 on an old IN_PROGRESS reads the list again and starts no new login", async ({ page, stack }) => {
     const starts = () => loginOps(stack).filter((o) => o.name === "startAgentLogin").length;
-    const sec = await openSettings(page, stack, AGENTS.map((a) => (a.id === "a2" ? { ...a, login: "IN_PROGRESS" } : a)));
-    const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-resume");
-    await expect(resume).toBeVisible();
+    const sec = await openSettings(page, stack, AGENTS.map((a) => (a.id === "a2" ? { ...a, loginStatus: "IN_PROGRESS" } : a)));
+    const resume = sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-button");
+    await expect(resume).toHaveText("続きを開く");
     stack.setNamedAgents(AGENTS.map((a) => (a.id === "a2" ? { ...a, login: "OK" } : a)));
     await resume.click();
     await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login")).toContainText(/済/);
@@ -289,7 +324,7 @@ export function namedAgentsLoginCloseTests() {
     await leave(page);
     await page.waitForTimeout(300);
     expect(cancels()).toBe(0);
-    await page.getByRole("dialog").getByRole("button", { name: /^(Close|閉じる)$/ }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByTestId("center-tabs")).toHaveCount(0);
     await expect.poll(cancels).toBe(1);
     expect(loginOps(stack).find((o) => o.name === "cancelAgentLogin")!.variables.attemptId).toBe(first);

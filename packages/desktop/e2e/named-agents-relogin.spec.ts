@@ -11,6 +11,7 @@ type M = {
   centerSessions: Record<string, unknown>[];
   namedAgents: Record<string, unknown>[] | null;
   agentLoginSupported: boolean;
+  agentsV2: boolean;
   agentLogin: Record<string, unknown> | null;
   namedAgentOps: { op: string; vars: Record<string, unknown> }[];
   restartFail: string[];
@@ -27,8 +28,9 @@ async function setup(page: Page, supported = true) {
   await mock(page, (m, a) => {
     m.center.enabled = true;
     m.agentLoginSupported = a;
+    m.agentsV2 = a;
     m.namedAgents = [
-      { path: null, version: null, versionReason: null, warning: null, login: "NONE", sessions: [], sessionCount: 0, id: "claude", name: "claude", kind: "claude", isDefault: true },
+      { path: null, version: null, versionReason: null, warning: null, login: "NONE", sessions: [], sessionCount: 0, id: "claude", name: "claude", kind: "claude", isDefault: false, loginHome: "TERMINAL" },
       { path: null, version: null, versionReason: null, warning: null, login: "NONE", sessions: [], sessionCount: 0, id: "a2", name: "work", kind: "claude", isDefault: false },
     ];
     for (const e of m.centerSessions) if (e.name === "careery" || e.name === "stroke-board") Object.assign(e, { agentId: "a2", agentName: "work" });
@@ -89,12 +91,24 @@ test("W73: a failed restart shows 「やり直す」, which restarts only the fa
   await expect(dlg).toHaveCount(0);
 });
 
-test("a default agent's session keeps the session's re-login (LoginDialog)", async ({ page }) => {
+test("an agent on the terminal's login: its session keeps the session's re-login (LoginDialog), also with 2 agents", async ({ page }) => {
   await setup(page);
   await pickSession(page, "agent-messenger");
   await page.getByTestId("conversation-auth").click();
   await expect(page.getByTestId("login-dialog")).toBeVisible();
   await expect(page.getByTestId("agent-relogin-dialog")).toHaveCount(0);
+});
+
+test("0.1.111: once claude has a login of its own, its session's re-login is the agent's", async ({ page }) => {
+  await setup(page);
+  await mock(page, (m) => {
+    m.namedAgents!.find((a) => a.id === "claude")!.loginHome = "OWN";
+  });
+  await pickSession(page, "agent-messenger");
+  await page.getByTestId("conversation-auth").click();
+  await expect(page.getByTestId("agent-relogin-dialog")).toBeVisible();
+  await expect(page.getByText("agent『claude』のログイン")).toBeVisible();
+  await expect(page.getByTestId("login-dialog")).toHaveCount(0);
 });
 
 test("an older center: a named agent's session keeps LoginDialog", async ({ page }) => {

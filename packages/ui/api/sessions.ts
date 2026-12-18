@@ -5,6 +5,7 @@ import type { ProjectSettings, Session, SessionCapabilities, SessionList, Sessio
 import { centerConnection } from "./center";
 import { DEFAULT_AGENT } from "../composables/agentView";
 import { graphql, targetKey } from "./graphql";
+import { resetNamedAgentCompat } from "./named-agents-compat";
 import { createSessionFieldsFallback } from "./session-fields-util";
 import { subscribeSessionsChanged } from "./sessions-stream";
 import {
@@ -122,7 +123,10 @@ function sharedStream<T>(open: (emit: (p: T) => void) => () => void) {
 export const onSessionsChanged = sharedStream<SessionsChange>((emit) =>
   subscribeSessionsChanged(graphql, (c) => {
     // every (re)open of the stream: the center may have been replaced by another version at the same URL, so try every field again
-    if (c.reason === "changed" && c.name === "") askSession.forget();
+    if (c.reason === "changed" && c.name === "") {
+      askSession.forget();
+      resetNamedAgentCompat();
+    }
     emit(c);
   }),
 );

@@ -53,14 +53,17 @@ export interface Stack {
   setAgentError(message: string | null): void;
   /** W67: the agentLogin API (false = an older center without it: a validation error, like the desktop mock). */
   setAgentLoginSupported(on: boolean): void;
-  /** 0.1.111: the center has `submitAgentCredential` (false = an older center: a validation error). The pasted value is never kept. */
-  setAgentCredentialSupported(on: boolean): void;
-  /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). */
+  /**
+   * 0.1.111: the center treats every agent alike (named-agents.md A.5): the new fields of a NamedAgent, `submitAgentCredential` and
+   * `namedAgentChanged` are there, and every agent can be logged in (default false = an older center: each of them is a validation error).
+   */
+  setAgentsV2(on: boolean): void;
+  /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
   setAgentCredentialResult(r: { ok: boolean; reason: string | null }): void;
-  /** 0.1.111: the center has the `namedAgentChanged` subscription (false = refused as a validation error). */
-  setNamedAgentChangedSupported(on: boolean): void;
-  /** 0.1.111: one agent changed on the center (`namedAgentChanged`); `removed` = gone. */
-  feedNamedAgentChanged(id: string, removed?: boolean): void;
+  /** 0.1.111: `submitAgentCredential` does not answer while true (the center is checking the value). */
+  setAgentCredentialHold(on: boolean): void;
+  /** 0.1.111: an agent's fields on the center, told by `namedAgentChanged`. */
+  setAgent(id: string, patch: Record<string, unknown>): void;
   /** UI8: true = an older center without `centerVersion { protocolFeatures }` (a validation error, like the desktop mock's `protocolFeaturesUnsupported`). */
   setProtocolFeaturesUnsupported(on: boolean): void;
   /** E1: the center has `temp-chat-v1` (default off = an older center). `tempOpenError` makes `openTempChat` fail with that message. `tempCalls` = "open:<name>" / "close:<name>" in order. */
@@ -83,7 +86,7 @@ export interface Stack {
   /** W72: how many `agentLoginAttempt` queries came; `setAgentLoginPollFail(true)` makes them fail. */
   agentLoginPolls(): number;
   setAgentLoginPollFail(on: boolean): void;
-  /** W76: back to the first state of the login (no attempt, no polls, no refusal, polls answer); the stack is shared by the tests of a worker. */
+  /** W76: back to the first state of the login (no attempt, no polls, no refusal, polls answer, an older center); the stack is shared by the tests of a worker. */
   resetAgentLogin(): void;
   /** UI7: the conversation of a `view: conversation` session (oldest first; `data` = the body without kind / seq / at). */
   conversations: Record<string, { kind: string; seq: number; at: number; data: Record<string, unknown> }[]>;
@@ -133,9 +136,27 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
   let namedAgents: Record<string, unknown>[] | null = null;
   // W67: agent login (false = an older center: the 5 fields are not in its schema)
   let agentLoginSupported = false;
-  let agentCredentialSupported = false;
+  let agentsV2 = false;
   let agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
-  let namedAgentChangedSupported = false;
+  let agentCredentialHold = false;
+  let agentLoginBefore: Record<string, unknown> = {};
+  /** 0.1.111: an agent as the 0.1.111 center lists it (a seed may leave the new fields out). */
+  const v2Agent = (a: Record<string, unknown>): Record<string, unknown> => {
+    const ok = a.login === "OK";
+    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...structuredClone(a), isDefault: false };
+  };
+  const agentRow = (a: Record<string, unknown>) => (agentsV2 ? v2Agent(a) : a);
+  const agentChanged = (id: string, removed = false) => {
+    if (!agentsV2) return;
+    const row = removed ? undefined : namedAgents?.find((a) => a.id === id);
+    for (const c of conns.filter((x) => kindOf.get(x) === "namedAgentChanged")) next(c, { namedAgentChanged: { id, removed: !row, agent: row ? v2Agent(row) : null } });
+  };
+  const setAgent = (id: string, patch: Record<string, unknown>) => {
+    const a = namedAgents?.find((x) => x.id === id);
+    if (!a) return;
+    Object.assign(a, patch);
+    agentChanged(id);
+  };
   // UI8: true = an older center (no `protocolFeatures` in its schema: the ui shows the "center が古い" notice)
   let protocolFeaturesUnsupported = false;
   let tempSupported = false;
@@ -213,7 +234,7 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     const v = body.variables ?? {};
     const json = (data: unknown) => (check(q, data), res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data })));
     if (/^\s*subscription/.test(q)) {
-      if (/namedAgentChanged/.test(q) && !namedAgentChangedSupported) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
+      if (/namedAgentChanged/.test(q) && !agentsV2) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] })), true;
       sse(res);
       queryOf.set(res, q);
       if (/conversation\(/.test(q)) {
@@ -236,18 +257,24 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     // named agents (W43): the query and the 4 mutations, as the center answers them (duplicate name, path not found, in use)
     {
       const gqlError = (message: string, code: string) => (res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: null, errors: [{ message, extensions: { code } }] })), true);
+      if (!agentsV2 && namedAgents && /\bloginStatus\b/.test(q) && !/submitAgentCredential\(/.test(q)) return gqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
       if (/submitAgentCredential\(/.test(q)) {
-        if (!agentCredentialSupported || !namedAgents) return gqlError('Cannot query field "submitAgentCredential" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
-        // the pasted value is not kept: `mutations` holds the variables, so overwrite the credential there
+        // the pasted value is not kept: `mutations` (and the center's log) hold the variables, so only its length stays there
+        const credentialLength = String(v.credential).length;
         const last = mutations.at(-1);
-        if (last?.name === "submitAgentCredential") last.variables = { ...last.variables, credential: "<redacted>" };
+        if (last?.name === "submitAgentCredential") last.variables = { agentId: v.agentId, credentialLength };
+        if (body.variables) body.variables = { agentId: v.agentId, credentialLength };
+        if (!agentsV2 || !namedAgents) return gqlError('Cannot query field "submitAgentCredential" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
         const ag = namedAgents.find((x) => x.id === v.agentId);
-        if (!ag) return json({ submitAgentCredential: { ok: false, reason: "agent が無い", agent: null } }), true;
-        if (!agentCredentialResult.ok) return json({ submitAgentCredential: { ...agentCredentialResult, agent: null } }), true;
-        ag.login = "OK";
-        if ("loginStatus" in ag) Object.assign(ag, { loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "TOKEN" });
-        for (const c of conns.filter((x) => kindOf.get(x) === "namedAgentChanged")) next(c, { namedAgentChanged: { id: ag.id, removed: false, agent: structuredClone(ag) } });
-        return json({ submitAgentCredential: { ok: true, reason: null, agent: structuredClone(ag) } }), true;
+        const answer = () => {
+          if (agentCredentialHold) return void setTimeout(answer, 20);
+          if (!ag) return void json({ submitAgentCredential: { ok: false, reason: "agent が無い", agent: null } });
+          if (!agentCredentialResult.ok) return void json({ submitAgentCredential: { ...agentCredentialResult, agent: null } });
+          setAgent(String(ag.id), { login: "OK", loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "TOKEN" });
+          json({ submitAgentCredential: { ...agentCredentialResult, agent: v2Agent(ag) } });
+        };
+        answer();
+        return true;
       }
       if (/startAgentLogin\(|agentLoginAttempt\(|submitAgentLoginCode\(|cancelAgentLogin\(|checkAgentLogin\(/.test(q)) {
         const jsonT = (d: unknown) => (json(d), true);
@@ -256,12 +283,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (field === "startAgentLogin") {
           if (agentLoginRefuse) return gqlError(agentLoginRefuse, "OPERATION_FAILED");
           const ag = namedAgents.find((x) => x.id === v.agentId);
-          if (!ag || ag.isDefault) return gqlError("既定の agent は login できない", "OPERATION_FAILED");
+          if (!ag || (ag.isDefault && !agentsV2)) return gqlError("既定の agent は login できない", "OPERATION_FAILED");
           // W74: like the center, a running attempt of the same agent comes back as is
           if (agentLogin && agentLogin.agentId === ag.id && ["STARTING", "WAITING_CODE", "WAITING_DEVICE", "VERIFYING"].includes(String(agentLogin.state))) return jsonT({ startAgentLogin: structuredClone(agentLogin) });
           const t = Date.now();
           const claude = ag.kind === "claude";
           agentLogin = { attemptId: `t${mutations.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1&padding=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };
+          const { loginStatus, loginReason } = v2Agent(ag);
+          agentLoginBefore = { loginStatus, loginReason };
+          if (agentsV2) setAgent(String(ag.id), { loginStatus: "IN_PROGRESS", loginReason: null });
           return jsonT({ startAgentLogin: structuredClone(agentLogin) });
         }
         if (field === "agentLoginAttempt") agentLoginPolls++;
@@ -273,11 +303,12 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
           if (field === "cancelAgentLogin") Object.assign(at, { state: "CANCELLED", reason: "やめた" });
           else if (v.code === "bad") Object.assign(at, { state: "FAILED", reason: "コードが違う" });
           else at.state = "VERIFYING";
+          if (agentsV2 && at.state !== "VERIFYING") setAgent(String(at.agentId), agentLoginBefore);
           return jsonT({ [field]: structuredClone(at) });
         }
         const ag = namedAgents.find((x) => x.id === v.agentId);
-        if (!ag || ag.isDefault) return gqlError("既定の agent は login を確かめられない", "OPERATION_FAILED");
-        return jsonT({ checkAgentLogin: structuredClone(ag) });
+        if (!ag || (ag.isDefault && !agentsV2)) return gqlError("既定の agent は login を確かめられない", "OPERATION_FAILED");
+        return jsonT({ checkAgentLogin: agentRow(ag) });
       }
       // UI8: MainBoard's CenterFeatures (conversation-v1 = the center answers the conversation view)
       if (/centerVersion\s*\{\s*protocolFeatures/.test(q)) {
@@ -297,7 +328,8 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (String(v.path ?? "").includes("missing")) return gqlError("path の検査に失敗: 実行 file が見つからない", "OPERATION_FAILED");
         const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
         list.push(a);
-        return json({ createNamedAgent: a }), true;
+        agentChanged(a.id);
+        return json({ createNamedAgent: agentRow(a) }), true;
       }
       if (/updateNamedAgent\(|deleteNamedAgent\(/.test(q)) {
         const a = list.find((x) => x.id === v.id);
@@ -305,14 +337,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
         if (/deleteNamedAgent\(/.test(q)) {
           if ((a.sessions as string[]).length) return gqlError(`使っている session が在る: ${(a.sessions as string[]).join(", ")}`, "OPERATION_FAILED");
           list.splice(list.indexOf(a), 1);
+          agentChanged(String(a.id), true);
           return json({ deleteNamedAgent: true }), true;
         }
         if (v.name) a.name = v.name;
         if (v.clearPath) a.path = null;
         else if (v.path) a.path = v.path;
-        return json({ updateNamedAgent: a }), true;
+        return json({ updateNamedAgent: agentRow(a) }), true;
       }
-      if (isNamed) return json({ namedAgents: list }), true;
+      if (isNamed) return json({ namedAgents: list.map(agentRow) }), true;
     }
     if (/conversationPage\(/.test(q)) {
       const session = String(v.session);
@@ -604,19 +637,16 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     setAgentLoginSupported: (on) => {
       agentLoginSupported = on;
     },
-    setAgentCredentialSupported: (on) => {
-      agentCredentialSupported = on;
+    setAgentsV2: (on) => {
+      agentsV2 = on;
     },
     setAgentCredentialResult: (r) => {
       agentCredentialResult = r;
     },
-    setNamedAgentChangedSupported: (on) => {
-      namedAgentChangedSupported = on;
+    setAgentCredentialHold: (on) => {
+      agentCredentialHold = on;
     },
-    feedNamedAgentChanged: (id, removed = false) => {
-      const agent = removed ? null : structuredClone(namedAgents?.find((a) => a.id === id) ?? null);
-      for (const c of conns.filter((x) => kindOf.get(x) === "namedAgentChanged")) next(c, { namedAgentChanged: { id, removed: removed || !agent, agent } });
-    },
+    setAgent,
     setSendToMainFail: (reason) => {
       stmFail = reason;
     },
@@ -644,12 +674,15 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
       agentLoginPolls = 0;
       agentLoginPollFail = false;
       agentLoginRefuse = null;
+      agentsV2 = false;
+      agentCredentialResult = { ok: true, reason: null };
+      agentCredentialHold = false;
     },
     patchAgentLogin: (patch, login) => {
       if (agentLogin) Object.assign(agentLogin, patch);
       if (login && agentLogin) {
         const ag = (namedAgents ?? []).find((x) => x.id === agentLogin!.agentId);
-        if (ag) ag.login = login;
+        if (ag) setAgent(String(ag.id), agentsV2 ? { login, ...(login === "OK" ? { loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "BROWSER" } : {}) } : { login });
       }
     },
     conversations,

@@ -3,11 +3,12 @@ import { test, expect } from "./fixtures";
 import type { Stack } from "./stack";
 
 // W43: named agents on the web (the same checks as the desktop's e2e/named-agents.spec.ts), at PC and phone width.
-const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+// 0.1.111: every agent is alike (no default ones).
+const base = { path: null, version: null, versionReason: null, warning: null, login: "OK", isDefault: false, sessions: [], sessionCount: 0 };
 const AGENTS = [
-  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true, version: "2.0.0" },
-  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true, versionReason: "版を読めない" },
-  { ...base, id: "a2", name: "work", kind: "claude", isDefault: false, path: "/opt/claude", version: "2.1.0", sessions: ["pm-a"], sessionCount: 1 },
+  { ...base, id: "claude", name: "claude", kind: "claude", version: "2.0.0", loginHome: "TERMINAL" },
+  { ...base, id: "codex", name: "codex", kind: "codex", versionReason: "版を読めない", loginHome: "TERMINAL" },
+  { ...base, id: "a2", name: "work", kind: "claude", path: "/opt/claude", version: "2.1.0", sessions: ["pm-a"], sessionCount: 1 },
 ];
 const BOTH = [
   { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } },
@@ -16,9 +17,11 @@ const BOTH = [
 
 const ops = (stack: Stack, name: string) => stack.mutations.filter((m) => m.name === name);
 
-async function openSettings(page: Page, stack: Stack) {
+async function openSettings(page: Page, stack: Stack, named: Record<string, unknown>[] = AGENTS) {
   stack.setSessions(["alpha"]);
-  stack.setNamedAgents(AGENTS);
+  stack.setAgentsV2(true);
+  stack.setAgentLoginSupported(true);
+  stack.setNamedAgents(named);
   await page.goto("/");
   await page.getByTestId("open-center").click();
   await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
@@ -27,63 +30,76 @@ async function openSettings(page: Page, stack: Stack) {
   return sec;
 }
 
+/** The center does not find codex's executable: the wizard asks where it is. */
+const CODEX_MISSING = BOTH.map((k) => (k.id === "codex" ? { ...k, available: false, reason: "実行 file が見つからない" } : k));
+
 async function addFlow(page: Page, stack: Stack) {
   const sec = await openSettings(page, stack);
+  stack.center.tools.set("agent_list", CODEX_MISSING);
   await sec.getByTestId("named-agent-add").click();
-  await sec.getByTestId("named-agent-name").fill("work");
-  await sec.getByTestId("named-agent-kind").getByText("Codex").click();
-  await sec.getByTestId("named-agent-path").fill("/x/missing");
-  await sec.getByTestId("named-agent-check").click();
-  await expect(sec.getByTestId("named-agent-check-result")).toHaveText("実行 file が見つからない");
-  await sec.getByTestId("named-agent-save").click();
-  await expect(sec.getByTestId("named-agent-add-error")).toContainText("名前が重複しています");
-  await sec.getByTestId("named-agent-name").fill("cx");
-  await sec.getByTestId("named-agent-save").click();
-  await expect(sec.getByTestId("named-agent-add-error")).toContainText("path の検査に失敗");
-  await sec.getByTestId("named-agent-path").fill("/x/codex");
-  await sec.getByTestId("named-agent-check").click();
-  await expect(sec.getByTestId("named-agent-check-result")).toContainText("9.9.9");
-  await sec.getByTestId("named-agent-save").click();
+  const wiz = page.getByTestId("add-agent-wizard");
+  await wiz.getByTestId("wizard-kind-codex").click();
+  await expect(wiz.getByTestId("wizard-missing")).toContainText("npm i -g @openai/codex");
+  await expect(wiz.getByTestId("wizard-next")).toBeDisabled();
+  await wiz.getByTestId("wizard-path").fill("/x/missing");
+  await wiz.getByTestId("wizard-path-check").click();
+  await expect(wiz.getByTestId("wizard-path-result")).toHaveText("実行 file が見つからない");
+  await wiz.getByTestId("wizard-path").fill("/x/codex");
+  await wiz.getByTestId("wizard-path-check").click();
+  await expect(wiz.getByTestId("wizard-path-result")).toContainText("9.9.9");
+  await wiz.getByTestId("wizard-next").click();
+  await wiz.getByTestId("wizard-name").fill("work");
+  await expect(wiz).toContainText("既に使われている名前");
+  await expect(wiz.getByTestId("wizard-save")).toBeDisabled();
+  await wiz.getByTestId("wizard-name").fill("over-limit");
+  await wiz.getByTestId("wizard-save").click();
+  await expect(wiz.getByTestId("wizard-error")).toContainText("50 個まで");
+  await wiz.getByTestId("wizard-name").fill("cx");
+  await wiz.getByTestId("wizard-save").click();
+  await expect(wiz).toHaveAttribute("data-step", "login");
+  await wiz.getByTestId("wizard-close-login").click();
+  await expect(wiz).toHaveCount(0);
   await expect(sec.getByTestId("named-agent-row-cx")).toBeVisible();
-  await expect(sec.getByTestId("named-agent-form")).toHaveCount(0);
   expect(ops(stack, "createNamedAgent").at(-1)!.variables).toEqual({ name: "cx", kind: "codex", path: "/x/codex" });
   expect(ops(stack, "checkAgentExecutable").at(-1)!.variables).toEqual({ kind: "codex", path: "/x/codex" });
+  stack.center.tools.delete("agent_list");
   return sec;
 }
 
 export function namedAgentsTests() {
-  test("named agents: the list (2 defaults and a named one; no version shows the reason)", async ({ page, stack }) => {
+  test("named agents: the list (every agent alike; no version shows the reason)", async ({ page, stack }) => {
     const sec = await openSettings(page, stack);
     await expect(sec.locator("li")).toHaveCount(3);
     const claude = sec.getByTestId("named-agent-row-claude");
-    await expect(claude.getByTestId("named-agent-row-default")).toBeVisible();
-    await expect(claude.getByTestId("named-agent-row-path")).toHaveText("既定 · 2.0.0");
-    await expect(claude.getByTestId("named-agent-row-menu")).toHaveCount(0);
-    await expect(sec.getByTestId("named-agent-row-codex").getByTestId("named-agent-row-path")).toHaveText("既定 · 版を読めない");
+    await expect(sec.getByTestId("named-agent-row-default")).toHaveCount(0);
+    await expect(sec).not.toContainText("（既定）");
+    await expect(claude.getByTestId("named-agent-row-path")).toHaveText("実行 file は既定の場所 · 2.0.0");
+    await expect(sec.getByTestId("named-agent-row-menu")).toHaveCount(3);
+    await expect(sec.getByTestId("named-agent-row-login-button")).toHaveCount(3);
+    await expect(sec.getByTestId("named-agent-row-codex").getByTestId("named-agent-row-path")).toHaveText("実行 file は既定の場所 · 版を読めない");
     const work = sec.getByTestId("named-agent-row-work");
     await expect(work.getByTestId("named-agent-row-path")).toHaveText("/opt/claude · 2.1.0");
     await expect(work.getByTestId("named-agent-row-sessions")).toHaveText("session 1");
   });
 
   test("named agents: a warning (group write) shows apart from refusals, in the list and the check", async ({ page, stack }) => {
-    stack.setSessions(["alpha"]);
-    stack.setNamedAgents([...AGENTS, { ...base, id: "a3", name: "gw", kind: "claude", isDefault: false, path: "/opt/groupw/claude", version: "2.1.0", warning: "path の親の dir に group の書き込み権が在る" }]);
-    await page.goto("/");
-    await page.getByTestId("open-center").click();
-    await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
-    const sec = page.getByTestId("named-agents");
-    await expect(sec.getByTestId("named-agent-row-gw").getByTestId("named-agent-row-warning")).toHaveText("注意: path の親の dir に group の書き込み権が在る");
+    const warning = "path の親の dir に group の書き込み権が在る";
+    const sec = await openSettings(page, stack, [...AGENTS, { ...base, id: "a3", name: "gw", kind: "claude", path: "/opt/groupw/claude", version: "2.1.0", warning }]);
+    stack.center.tools.set("agent_list", CODEX_MISSING);
+    await expect(sec.getByTestId("named-agent-row-gw").getByTestId("named-agent-row-warning")).toHaveText(`注意: ${warning}`);
     await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-warning")).toHaveCount(0);
     await sec.getByTestId("named-agent-add").click();
-    await sec.getByTestId("named-agent-path").fill("/x/groupw/claude");
-    await sec.getByTestId("named-agent-check").click();
-    await expect(sec.getByTestId("named-agent-check-result")).toContainText("9.9.9");
-    await expect(sec.getByTestId("named-agent-check-result")).toHaveClass(/text-cork-muted/);
-    await expect(sec.getByTestId("named-agent-check-warning")).toHaveText("注意: path の親の dir に group の書き込み権が在る");
-    await expect(sec.getByTestId("named-agent-check-warning")).toHaveClass(/text-cork-warning-text/);
+    await page.getByTestId("wizard-kind-codex").click();
+    await page.getByTestId("wizard-path").fill("/x/groupw/codex");
+    await page.getByTestId("wizard-path-check").click();
+    await expect(page.getByTestId("wizard-path-result")).toContainText("9.9.9");
+    await expect(page.getByTestId("wizard-path-result")).toHaveClass(/text-cork-muted/);
+    await expect(page.getByTestId("wizard-path-warning")).toHaveText(`注意: ${warning}`);
+    await expect(page.getByTestId("wizard-path-warning")).toHaveClass(/text-cork-warning-text/);
+    stack.center.tools.delete("agent_list");
   });
 
-  test("named agents: add (name → kind → path → check → save) and the center's refusals", async ({ page, stack }) => {
+  test("named agents: add (kind → path → check → name → save) and the refusals", async ({ page, stack }) => {
     await addFlow(page, stack);
   });
 
@@ -112,33 +128,25 @@ export function namedAgentsTests() {
     expect(ops(stack, "deleteNamedAgent").at(-1)!.variables).toEqual({ id: "a2" });
   });
 
-  test("named agents: the add dialog sends the agentId of a named one; a default one creates as before", async ({ page, stack }) => {
+  test("named agents: the add dialog's choices are the agents of the settings; each one is sent by its id", async ({ page, stack }) => {
     stack.setSessions(["alpha"]);
+    stack.setAgentsV2(true);
     stack.setNamedAgents(AGENTS);
     stack.center.tools.set("agent_list", BOTH);
     await page.goto("/");
-    await page.getByTestId("open-add-session").click();
-    let dlg = page.getByTestId("add-dialog");
-    const pick = dlg.getByTestId("add-named-agent");
-    await expect(pick.getByText("work（Claude）")).toBeVisible();
-    await expect(dlg.getByTestId("add-agent")).toHaveCount(0);
-    await pick.getByText("work（Claude）").click();
-    await dlg.getByTestId("add-name").fill("pm-named");
-    await dlg.getByTestId("add-folder").fill("/work/pm-named");
-    await dlg.getByTestId("add-create").click();
-    await expect(dlg).toBeHidden();
-    expect(ops(stack, "createSession").at(-1)!.variables.agentId).toBe("a2");
-
-    await page.getByTestId("open-add-session").click();
-    dlg = page.getByTestId("add-dialog");
-    await dlg.getByTestId("add-named-agent").getByText("Claude（既定）").click();
-    await dlg.getByTestId("add-name").fill("pm-plain");
-    await dlg.getByTestId("add-folder").fill("/work/pm-plain");
-    await dlg.getByTestId("add-create").click();
-    await expect(dlg).toBeHidden();
-    const last = ops(stack, "createSession").at(-1)!.variables;
-    expect(last.agentId ?? undefined).toBeUndefined();
-    expect(last.agent ?? undefined).toBeUndefined();
+    for (const [label, id, name] of [["work（Claude）", "a2", "pm-named"], ["claude（Claude）", "claude", "pm-plain"]] as const) {
+      await page.getByTestId("open-add-session").click();
+      const dlg = page.getByTestId("add-dialog");
+      await expect(dlg.getByTestId("add-agent")).toHaveCount(0);
+      await expect(dlg.getByTestId("add-agent-block")).toHaveText("エージェントを選ぶと作成できる");
+      await dlg.getByTestId("add-name").fill(name);
+      await dlg.getByTestId("add-folder").fill(`/work/${name}`);
+      await expect(dlg.getByTestId("add-create")).toBeDisabled();
+      await dlg.getByTestId("add-named-agent").getByText(label).click();
+      await dlg.getByTestId("add-create").click();
+      await expect(dlg).toBeHidden();
+      expect(ops(stack, "createSession").at(-1)!.variables.agentId).toBe(id);
+    }
     stack.center.tools.delete("agent_list");
   });
 

@@ -346,7 +346,7 @@ test.describe("no center of our own", () => {
     await expect(page.getByTestId("open-settings")).toBeVisible();
   });
 
-  test("the dialog shows the failure when the center does not answer", async ({ page }) => {
+  test("the dialog shows the failure when the center does not answer, and goes on once it does", async ({ page }) => {
     await page.goto("/");
     await withMock(page, (m) => {
       m.center.enabled = true;
@@ -358,7 +358,14 @@ test.describe("no center of our own", () => {
     await page.getByTestId("open-add-session").click();
     await expect(page.getByTestId("side-unreachable")).toBeVisible();
     await page.getByTestId("add-name").fill("pm-y");
+    // 0.1.111: the agents to choose from cannot be read either, so it is said before 「作成」 is pressed
+    await expect(page.getByTestId("add-agent-block")).toContainText("接続できない");
+    await expect(page.getByTestId("add-create")).toBeDisabled();
+    await withMock(page, (m) => {
+      m.centerReachable = true;
+    });
+    await expect(page.getByTestId("add-agent-block")).toHaveCount(0);
     await page.getByTestId("add-create").click();
-    await expect(page.getByTestId("add-action-error")).toContainText("接続できない");
+    await expect(page.getByTestId("add-dialog")).toBeHidden();
   });
 });

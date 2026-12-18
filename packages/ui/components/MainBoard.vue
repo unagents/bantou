@@ -155,6 +155,7 @@ defineExpose({ openCenter, openCenterUpdate });
     <KeyboardCollapse>
       <slot name="header" v-bind="header" />
       <p v-if="centerOld" class="border-cork-border text-cork-muted border-b px-3 py-1 text-xs" data-testid="center-old-notice">{{ CENTER_OLD_NOTICE }}</p>
+      <AgentsFirstRun v-if="!centerOld" :active="!centerOpen && !settingsOpen" />
     </KeyboardCollapse>
       <div ref="paneRow" class="flex min-h-0 min-w-0 flex-1 overflow-x-auto" data-testid="pane-row">
       <div class="flex min-h-0 flex-1" :style="{ minWidth: `calc(${pane.rowMin.value + changesWidth}px + var(--side-extra, 0px))` }">

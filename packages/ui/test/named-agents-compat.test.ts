@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { namedAgentDocs, NAMED_AGENT_FIELDS, NAMED_AGENT_FIELDS_LEGACY, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED } from "../api/graphql-docs";
-import { statusFromLegacyLogin, withCompat, withLoginFields } from "../api/named-agents-compat";
+import { compatFor, resetNamedAgentCompat, statusFromLegacyLogin, withCompat, withLoginFields } from "../api/named-agents-compat";
 
 const OLD = { id: "claude", name: "claude", kind: "claude", isDefault: true, path: null, version: null, sessions: [], sessionCount: 0 };
 const rejection = () => Object.assign(new Error('Cannot query field "loginStatus" on type "NamedAgent".'), { code: "GRAPHQL_VALIDATION_FAILED" });
@@ -47,5 +47,12 @@ describe("named agents compat (A.12)", () => {
     const state = { legacy: false };
     await assert.rejects(withCompat(state, async () => { throw new Error("network down"); }), /network down/);
     assert.equal(state.legacy, false);
+  });
+  test("what was learned is kept per center, and forgotten on a reset (the center may have been updated)", () => {
+    compatFor("http://a/graphql").legacy = true;
+    assert.equal(compatFor("http://a/graphql").legacy, true);
+    assert.equal(compatFor("http://b/graphql").legacy, false);
+    resetNamedAgentCompat();
+    assert.equal(compatFor("http://a/graphql").legacy, false);
   });
 });

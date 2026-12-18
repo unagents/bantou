@@ -138,6 +138,33 @@
   }
 }
 
+/* エージェントの一覧・追加・ログインと、session の追加の中の釦と欄: touch の端末では、どの幅でも押せる範囲を 44px 以上にする（文字の大きさは変えない）。 */
+@media (pointer: coarse) {
+  :is([data-testid="named-agents"], [data-testid="add-agent-wizard"], [data-testid="agent-login"]) :is(button, input) {
+    min-height: 44px;
+  }
+  :is([data-testid="named-agents"], [data-testid="add-agent-wizard"], [data-testid="agent-login"]) button {
+    min-width: 44px;
+    justify-content: center;
+  }
+  :is([data-testid="agent-login-methods"], [data-testid="wizard-kinds"]) button {
+    justify-content: flex-start;
+  }
+  [data-testid="add-dialog"] :is(button, input):not([role="radio"], [role="checkbox"], [type="radio"], [type="checkbox"]) {
+    min-height: 44px;
+  }
+  [data-testid="add-create"] {
+    min-width: 44px;
+    justify-content: center;
+  }
+}
+
+/* 画面の keyboard が出ている時（web の app.vue が印と見えている範囲を置く）: エージェントの dialog を見えている範囲に収める。 */
+html[data-keyboard-in] [role="dialog"]:has([data-testid="add-agent-wizard"], [data-testid="named-agents"]) {
+  top: calc(var(--visible-top) + var(--visible-height) / 2);
+  max-height: calc(var(--visible-height) - 16px);
+}
+
 /* On-screen keyboard in: what sits above the conversation (header, band) slides up and out; the height goes to the conversation.
    The wrapper's `data-hidden` is set by the web page (keyboard follow); `inert` is set with it. */
 .kbd-collapse {

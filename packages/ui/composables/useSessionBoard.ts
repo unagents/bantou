@@ -1,4 +1,5 @@
 import { centerGetSettings, onSessionsChanged, sleepSession, wakeSession } from "#bantou-ui/api";
+import { namedAgentCount } from "./agentView";
 import { addSessionDisabledReasonOf } from "./addSessionTarget";
 import { sleepFailedToast } from "./sleepNotice";
 import type { SessionGroup, useBoard } from "./useBoard";
@@ -142,13 +143,15 @@ export function useSessionBoard(board: Pick<Board, "sessions" | "centerList" | "
   const centerOpen = ref(false);
 
   // "セッション追加" needs a center to talk to (the same rule as the Rust side: enabled, server, remote).
-  const addSessionDisabledReason = ref<string | null>(null);
+  const targetReason = ref<string | null>(null);
+  // U1 (A.4): with no agent at all, adding a session is off, with the reason.
+  const addSessionDisabledReason = computed(() => targetReason.value ?? (namedAgentCount.empty ? "先にエージェントを追加する" : null));
   async function refreshAddTarget() {
     try {
       const s = await centerGetSettings();
-      addSessionDisabledReason.value = addSessionDisabledReasonOf(s);
+      targetReason.value = addSessionDisabledReasonOf(s);
     } catch (e) {
-      addSessionDisabledReason.value = String(e);
+      targetReason.value = String(e);
     }
   }
   onMounted(() => void refreshAddTarget());
