@@ -1,3 +1,4 @@
+import { accessSync, constants as fsConstants } from "node:fs";
 import { CLAUDE_CAPABILITIES, createClaudeAdapter, type ClaudeAdapterDeps } from "./claude/adapter.js";
 import { CLAUDE_WORDING } from "./claude/wording.js";
 import { CODEX_CAPABILITIES } from "./codex/adapter.js";
@@ -27,7 +28,9 @@ export { parseClaudeVersion } from "./claude/named.js";
 export const DEFAULT_AGENT: AgentId = "claude";
 /** 保存に agent が無い（古い記録）は既定。 */
 export const agentOf = (id: AgentId | undefined): AgentId => id ?? DEFAULT_AGENT;
-/** 既定の部品（claude）か。呼び出し側がエージェントの名前を持たないための入口。 */
+/** 種類が claude か（agent が未指定の古い記録も claude の種類）。行を引く事ではない。 */
+export const isClaudeKind = (id: AgentId | undefined): boolean => agentOf(id) === "claude";
+/** 既定の部品か（agent が未指定の古い記録も既定の部品）。 */
 export const isDefaultAgent = (id: AgentId | undefined): boolean => agentOf(id) === DEFAULT_AGENT;
 
 /** center が使えるエージェントの一覧の 1 件（GraphQL の agents query の元）。 */
@@ -98,6 +101,16 @@ export async function probeAgents(resolve?: typeof resolveCodex): Promise<void> 
   );
 }
 
+/** claude の実行 file の確かめ元（daemon が起動時に渡す。無い間は確かめず available: true）。 */
+let claudeCheck: (() => string | null) | null = null;
+export function setClaudeCheck(f: (() => string | null) | null): void { claudeCheck = f; }
+/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由。 */
+export function claudeExecutableProblem(path: string): string | null {
+  const cands = path.includes("/") ? [path] : (process.env.PATH ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
+  for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
+  return `claude の実行 file が見つからない: ${path}`;
+}
+
 /** test 用: 確かめの結果を直接決める。 */
 export function setProbeForTest(id: AgentId, p: AgentProbe): void {
   probes.set(id, p);
@@ -125,11 +138,15 @@ export async function findExecutable(id: AgentId, log: Logger): Promise<string> 
   return r.ok ? r.path : id;
 }
 
-/** この版の center が使えるエージェント。確かめの要る部品（codex）は実行 file が確かめられた時だけ選べる。 */
+const claudeReason = (): string | null => (claudeCheck ? claudeCheck() : null);
+
+/** この版の center が使えるエージェント。確かめの要る部品は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
   return agentDescriptors().map((d) => {
     const p: AgentProbe | null = d.probe ? probeOf(d.id) : null;
-    return { id: d.id, label: d.capabilities.label, available: p ? p.ok : true, reason: p && !p.ok ? p.reason : null, capabilities: d.capabilities, options: d.options };
+    // 確かめの無い部品（既定の部品）は、daemon が渡した確かめ元で見る（渡される前は選べる）
+    const reason = p ? (p.ok ? null : p.reason) : d.id === DEFAULT_AGENT ? claudeReason() : null;
+    return { id: d.id, label: d.capabilities.label, available: reason === null, reason, capabilities: d.capabilities, options: d.options };
   });
 }
 

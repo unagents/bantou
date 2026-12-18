@@ -72,7 +72,7 @@ test("namedResolve: 起動の直前に引き直す（add の後の path の変�
   const r2 = await launchCodex("resolve2", { executable: "/opt/old/codex" }, () => ({ executable: exe, env: { CODEX_HOME: "/state/agent-homes/a-r1" } }));
   assert.equal(r2.cmd, "/opt/new/codex");
   const out: { status?: { state: string; lastError?: string | null }; count?: number } = {};
-  await launchCodex("missing", undefined, () => ({ error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" }), out);
+  await launchCodex("missing", undefined, () => ({ error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" }), out);
   assert.equal(out.ok, false);
-  assert.equal(out.error, "agent「a-gone」が見つからない。session の設定で agent を選び直す");
+  assert.equal(out.error, "そのエージェントは無い（外された）。session の設定でエージェントを選び直す");
 });

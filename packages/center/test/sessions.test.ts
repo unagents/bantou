@@ -1279,12 +1279,11 @@ test.skip("create: agentId 無し（古い画面）は今と同じ記録・同�
   assert.equal(namedOf(opts.add.pm1), undefined);
 });
 
-test("create: 既定の agent の id は記録に書かない（agentId 無しと同じ）", async () => {
-  const { mgr, opts } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => ({ executable: "/x" }) });
+test("create: claude の行（terminal）も記録に agentId を書く。起動の差分が無ければ今の既定と同じ起動", async () => {
+  const { mgr } = setup({ namedAgentInfo: namedInfo, namedLaunch: () => undefined });
   await mgr.create({ name: "pm1", agentId: "claude" });
   const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[];
-  assert.equal(saved[0].agentId, undefined);
-  assert.equal(namedOf(opts.add.pm1), undefined);
+  assert.equal(saved[0].agentId, "claude");
 });
 
 test("create: 名前つきの agent は記録に agentId を書き、起動の差分を add に渡す。名前が Session に出る", async () => {
@@ -1304,7 +1303,7 @@ test("create: 名前つきの agent は記録に agentId を書き、起動の�
 
 test("create: 無い agentId・種類の食い違いは断る（記録も dir も作らない）", async () => {
   const { mgr } = setup({ namedAgentInfo: namedInfo });
-  await assert.rejects(mgr.create({ name: "pm1", agentId: "a-none" }), /a-none」が無い/);
+  await assert.rejects(mgr.create({ name: "pm1", agentId: "a-none" }), /そのエージェントは無い（外された）/);
   await assert.rejects(mgr.create({ name: "pm2", agentId: "a-work", agent: "codex" }), /種類が食い違う/);
   await assert.rejects(stat(join(dir, "ws", "pm1")));
   assert.deepEqual(mgr.sessionsUsingAgent("a-work"), []);
@@ -1345,7 +1344,7 @@ test("store とつないだ形: 使う session が在る agent の削除は断�
   assert.equal(await store.remove("a-w1"), true);
   // 外した agent の置き場は消える。外した後の起動は既定で起こさず理由
   await assert.rejects(stat(home));
-  assert.deepEqual(store.launchFor("a-w1"), { error: "agent「a-w1」が見つからない。session の設定で agent を選び直す" });
+  assert.deepEqual(store.launchFor("a-w1"), { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" });
 });
 
 // ---- agent の入れ替え（setAgent = setSessionAgent。W44）----
@@ -1406,11 +1405,10 @@ test.skip("setAgent: 同じ種類の別 agent。動いている session は止�
   assert.equal(saved[0].agentId, "a-work2");
   assert.equal(saved[0].conversationId, "conv-1");
   assert.deepEqual(saved[0].agentConfig, { model: "opus" });
-  // 既定の agent へ戻すと agentId を消す
+  // claude の行へ戻しても agentId を書く（行は全部同列）
   const back = await m2.setAgent("pm1", "claude", { refusal: ok });
   assert.equal(back.info.agentId, "claude");
-  assert.equal((await readSaved())[0].agentId, undefined);
-  assert.equal(namedOf(o2.add.pm1), undefined);
+  assert.equal((await readSaved())[0].agentId, "claude");
   void calls; void opts; void mgr;
 });
 
@@ -1423,7 +1421,7 @@ test("setAgent: 今と同じ agent は何もしない。無い session・無い 
   assert.equal(r.restarted, false);
   assert.equal(calls.length, n);
   await assert.rejects(mgr.setAgent("nope", "a-work", { refusal: ok }), /未定義の session/);
-  await assert.rejects(mgr.setAgent("pm1", "a-none", { refusal: ok }), /a-none」が無い/);
+  await assert.rejects(mgr.setAgent("pm1", "a-none", { refusal: ok }), /そのエージェントは無い（外された）/);
 });
 
 test("setAgent: 眠っている session は起こさず記録だけ替える（引継ぎの参照は保つ）。止まっている session も起こさない", async () => {
@@ -1445,10 +1443,10 @@ test("setAgent: 眠っている session は起こさず記録だけ替える（�
 
 test("setAgent: 外された agent を指す眠っている session（W54）は理由つきで起こせず、別の agent を選び直すと次の起動から引ける", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("gone"), sleeping: true, agentId: "a-gone" }]));
-  const launch = (id: string) => swLaunch(id) ?? (id === "a-gone" ? { error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" } : undefined);
+  const launch = (id: string) => swLaunch(id) ?? (id === "a-gone" ? { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" } : undefined);
   const { mgr, calls, opts } = setup({ namedAgentInfo: swInfo, namedLaunch: launch });
   await mgr.restore();
-  assert.deepEqual(namedOf(opts.add.gone), { error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" });
+  assert.deepEqual(namedOf(opts.add.gone), { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" });
   assert.equal(mgr.list().find((s) => s.name === "gone")?.agentName, "a-gone");
   calls.length = 0;
   const r = await mgr.setAgent("gone", "a-work", { refusal: ok });
@@ -1507,7 +1505,7 @@ test("setAgent: 保存に失敗したら記録を元に戻す（起動の登録�
   store.save = orig;
   assert.equal(mgr.list().find((s) => s.name === "pm1")?.agentId, "claude");
   assert.equal(calls.length, n);
-  assert.equal((await readSaved())[0].agentId, undefined);
+  assert.equal((await readSaved())[0].agentId, "claude");
 });
 
 test("create: conversationView が true なら claude の新しい session は会話の supervisor（偽の claude）で起き、TUI の start を呼ばない。delete で止めて buffer を捨てる", async () => {
@@ -1957,4 +1955,31 @@ test("終わる道: flushPersists は、まだ終わっていない会話の id 
   const t = Date.now();
   await mgr.flushPersists!(100);
   assert.ok(Date.now() - t < 1000, "待ち切れない時は上限で戻る");
+});
+
+test("C5: 行が 0 件・決まらない時、create は理由つきで断り、記録は作らない。agentId 無しの記録は使う session に数える", async () => {
+  const { pickAgentRow, NO_AGENT_REASON, AGENT_UNDECIDED_REASON } = await import("../src/named-agents.js");
+  const mk = (rows: { id: string; name: string; kind: "claude" | "codex" }[]) => ({
+    namedAgentInfo: (id: string) => rows.find((r) => r.id === id) ?? null,
+    pickAgent: (rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean }) => pickAgentRow(rows.map((r) => ({ ...r, createdAt: "x" })), rec),
+  });
+  {
+    const { mgr } = setup(mk([]));
+    await assert.rejects(mgr.create({ name: "z0", agent: "claude" }), new RegExp(NO_AGENT_REASON));
+    await assert.rejects(stat(join(dir, "ws", "z0")));
+  }
+  {
+    const { mgr } = setup(mk([{ id: "a-1", name: "a1", kind: "claude" }, { id: "a-2", name: "a2", kind: "claude" }]));
+    await assert.rejects(mgr.create({ name: "z1", agent: "claude" }), new RegExp(AGENT_UNDECIDED_REASON));
+  }
+  {
+    // agentId の無い記録: 行（種類 claude が 1 件）を使う session に数える。0 件でも restore は落ちず記録は消えない
+    await writeFile(join(dir, "sessions.json"), JSON.stringify([rec("old")]));
+    const { mgr } = setup({ ...mk([{ id: "a-1", name: "a1", kind: "claude" }]), namedLaunch: () => undefined });
+    await mgr.restore();
+    assert.deepEqual(mgr.sessionsUsingAgent("a-1"), ["old"]);
+    const { mgr: m0 } = setup(mk([]));
+    await m0.restore();
+    assert.equal((JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as SavedSession[]).length, 1);
+  }
 });

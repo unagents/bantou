@@ -21,7 +21,7 @@ const fs = require("fs"); const path = require("path");
 const home = process.env.CLAUDE_CONFIG_DIR; const mark = path.join(home, "logged-in");
 const a = process.argv.slice(2).join(" ");
 if (process.env.FAKE_ENV_OUT) fs.writeFileSync(process.env.FAKE_ENV_OUT, JSON.stringify(process.env));
-if (a === "auth status --json") { const ok = fs.existsSync(mark); process.stdout.write(JSON.stringify({ loggedIn: ok })); process.exit(ok ? 0 : 1); }
+if (a === "auth status --json") { let ok = fs.existsSync(mark); if (ok && process.env.FAKE_FLAKY) { const cf = path.join(home, "flaky-count"); const n = fs.existsSync(cf) ? Number(fs.readFileSync(cf, "utf8")) : 0; fs.writeFileSync(cf, String(n + 1)); if (n < Number(process.env.FAKE_FLAKY)) ok = false; } process.stdout.write(JSON.stringify({ loggedIn: ok })); process.exit(ok ? 0 : 1); }
 if (a === "auth login --claudeai") {
   if (process.env.FAKE_SILENT) { setInterval(() => {}, 1000); return; }
   if (process.env.FAKE_GRANDCHILD) { const c = require("child_process").spawn(process.execPath, ["-e", "fs=require('fs');fs.writeFileSync(process.argv[1], String(process.pid));setInterval(()=>{},1000)", process.env.FAKE_GRANDCHILD], { stdio: "ignore" }); }
@@ -52,6 +52,7 @@ async function setup(timings: Partial<AgentLoginTimings> = {}, baseEnv: NodeJS.P
   const cl = join(bin, "claude"); const cx = join(bin, "codex");
   await writeFile(cl, FAKE_CLAUDE); await chmod(cl, 0o755);
   await writeFile(cx, FAKE_CODEX); await chmod(cx, 0o755);
+  { const row = (k: string) => ({ id: k, name: k, kind: k, createdAt: "2026-01-01T00:00:00.000Z", home: "terminal", method: null }); await (await import("node:fs/promises")).mkdir(join(dir, "center"), { recursive: true }); await (await import("node:fs/promises")).writeFile(join(dir, "center", "agents.json"), JSON.stringify({ version: 2, agents: [row("claude"), row("codex")] })); }
   let i = 0;
   const store = createNamedAgentStore({ dir: join(dir, "center"), defaultHomes: { claude: join(join(dir, "center"), "fake-home-claude"), codex: join(join(dir, "center"), "fake-home-codex") }, check: async () => ({ ok: true, version: "9.9.9", resolvedPath: "" }) as never, newId: () => `a-${++i}` });
   const a1 = await store.create({ name: "c1", kind: "claude", path: cl });
@@ -176,10 +177,8 @@ test("env: CLAUDE_CONFIG_DIR と BROWSER が渡り、親の CLAUDE*・ANTHROPIC*
   assert.deepEqual(cx, { PATH: "p", CODEX_HOME: "/h", BROWSER: "/b" });
 });
 
-test("既定の agent は断る。10 秒の間隔と同時 2 つの上限", async () => {
+test("端末のログインの行（claude・codex）も login を始められる（C3）。10 秒の間隔と同時 2 つの上限", async () => {
   const { claude, codex, store, m } = await setup();
-  await assert.rejects(m.startAgentLogin("claude"), /既定/);
-  await assert.rejects(m.startAgentLogin("codex"), /既定/);
   const v0 = await m.startAgentLogin(claude);
   await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
   await m.cancelAgentLogin(v0.attemptId);
@@ -292,4 +291,24 @@ test("redactTail: hostile long lines finish fast and bare URLs are still hidden"
   }
   assert.equal(redactTail("go to auth.example.com/device?x=1 now"), "go to [url] now");
   assert.equal(redactTail("Auth.Example.COM/x"), "[url]");
+});
+
+test("ブラウザのログインの後の確かめ: 1〜2 回目が false でも間を置いて確かめ直し、succeeded になる", async () => {
+  const { claude, m } = await setup({ confirmGapMs: 20 }, { ...process.env, FAKE_FLAKY: "2" });
+  const v0 = await m.startAgentLogin(claude);
+  await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
+  await m.submitAgentLoginCode(v0.attemptId, "ok");
+  const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x && (x.state === "succeeded" || x.state === "failed") ? x : null; });
+  assert.equal(v.state, "succeeded");
+});
+
+test("ブラウザのログインの後の確かめ: 確かめ直しても false なら failed（回数に上限）", async () => {
+  const { claude, m } = await setup({ confirmGapMs: 20, confirmRetries: 2 }, { ...process.env, FAKE_FLAKY: "99" });
+  const v0 = await m.startAgentLogin(claude);
+  await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
+  await m.submitAgentLoginCode(v0.attemptId, "ok");
+  const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x && (x.state === "succeeded" || x.state === "failed") ? x : null; });
+  assert.equal(v.state, "failed");
+  const home = join(dir, "center", "agent-homes", claude);
+  assert.equal(readFileSync(join(home, "flaky-count"), "utf8"), "3");
 });

@@ -18,6 +18,7 @@ const list = ref<NamedAgent[] | null | "old">(null);
 const kinds = ref<CenterAgent[]>([]);
 /** The kind as shown, by the center's label. */
 const kindLabel = (kind: string) => agentKindLabel(kind, kinds.value);
+const loadFailed = ref(false);
 /** The agent the session has now (updated after a save). */
 const currentId = ref<string | undefined>(props.row?.agentId ?? undefined);
 const currentName = ref<string | undefined>(props.row?.agentName ?? undefined);
@@ -77,7 +78,7 @@ const missing = computed(() => (repicked.value ? null : agentMissing(props.row))
 const currentLabel = computed(() => {
   const k = kindLabel(currentKind.value);
   const c = current.value;
-  if (c) return c.isDefault ? `${k}（既定）` : `${c.name}（${k}）`;
+  if (c) return `${c.name}（${k}）`;
   const n = namedAgentOf({ agent: currentKind.value, agentId: currentId.value, agentName: currentName.value });
   return n ? `${n}（${k}）` : k;
 });
@@ -89,8 +90,11 @@ onMounted(() => {
     return;
   }
   namedAgentList()
-    .then((l) => (list.value = l.length ? l : "old"))
-    .catch(() => (list.value = "old"));
+    .then((l) => (list.value = l))
+    .catch((e) => {
+      if (isSchemaRejection(e)) list.value = "old";
+      else loadFailed.value = true;
+    });
 });
 
 async function save(acknowledged = false) {
@@ -125,7 +129,7 @@ async function save(acknowledged = false) {
 
 <template>
   <div class="border-cork-border flex flex-col gap-2 rounded border p-2" data-testid="settings-agent">
-    <UFormField label="エージェント" :help="supported ? '設定の「エージェント」で登録した agent から選ぶ' : list === null ? undefined : oldReason">
+    <UFormField label="エージェント" :help="supported ? 'center の設定 → エージェント で追加したものから選ぶ' : loadFailed ? 'エージェントの一覧を読めなかった' : list === null ? undefined : oldReason">
       <p class="text-cork-muted text-xs" data-testid="settings-agent-current">今: {{ currentLabel }}</p>
       <p v-if="missing" class="text-cork-danger-text text-xs whitespace-pre-wrap" role="alert" data-testid="settings-agent-missing">今の agent が見つからない。下から選び直して保存する（{{ missing }}）</p>
     </UFormField>

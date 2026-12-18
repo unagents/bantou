@@ -1,14 +1,20 @@
 import { getPlatform, getTransport } from "~/tauri";
-import { graphql } from "./graphql";
-import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, M_CHECK_AGENT_EXECUTABLE, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
+import { graphql, targetKey } from "./graphql";
+import { dropNulls, M_RESTART_SESSION, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_OLD, M_START_SESSION_LOGIN, M_SUBMIT_SESSION_LOGIN_CODE, M_SUBMIT_SESSION_LOGIN_CODE_KIND, M_UPDATE_CENTER_SETTINGS, M_CHECK_CENTER_UPDATE, M_START_CENTER_UPDATE, Q_CENTER_SETTINGS, Q_CENTER_UPDATE, Q_RC_STATUS, Q_REMOTES, Q_REMOTES_SERVERS, Q_SERVER_MAX_PARALLEL, M_SET_SERVER_MAX_PARALLEL, Q_NAMED_AGENTS, M_CREATE_NAMED_AGENT, M_UPDATE_NAMED_AGENT, M_DELETE_NAMED_AGENT, M_CHECK_AGENT_EXECUTABLE, M_SUBMIT_AGENT_CREDENTIAL, S_NAMED_AGENT_CHANGED, namedAgentDocs, NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS, Q_AGENT_LOGIN_ATTEMPT, M_START_AGENT_LOGIN, M_SUBMIT_AGENT_LOGIN_CODE, M_CANCEL_AGENT_LOGIN, M_CHECK_AGENT_LOGIN, toRc, toServer } from "./graphql-docs";
 import { M_SET_SESSION_MODEL_INTERRUPT } from "./graphql-docs";
 import { M_SET_SESSION_AGENT } from "./graphql-docs";
+import { compatFor, resetNamedAgentCompat, withCompat, withLoginFields, CREDENTIAL_UNSUPPORTED, type CompatState, type NamedAgentLogin, type NamedAgentLoginFields, type AgentCredentialResult } from "./named-agents-compat";
+import { isSchemaRejection } from "./session-changes-util";
 import type { CenterUpdate, CenterConnection, CenterConnectSnippets, CenterIpStatus, CenterLoginCode, CenterLoginStart, CenterRcStatus, CenterRemoteRecord, CenterServer, CenterCommonSettings, CenterSettings, CenterStatus } from "../types";
 
 export const centerGetSettings = () => getTransport().invoke<CenterSettings>("center_get_settings");
 
-export const centerSetSettings = (settings: CenterSettings) =>
-  getTransport().invoke<CenterSettings>("center_set_settings", { settings });
+export const centerSetSettings = async (settings: CenterSettings): Promise<CenterSettings> => {
+  const saved = await getTransport().invoke<CenterSettings>("center_set_settings", { settings });
+  // the settings may name another center (the desktop's endpoint keeps the same URL): what was learned about the agents' fields is not its
+  resetNamedAgentCompat();
+  return saved;
+};
 
 /** Mint a new token, store it and restart a running center with it. Returns the token. */
 export const centerRegenerateToken = () => getTransport().invoke<string>("center_regenerate_token");
@@ -198,23 +204,37 @@ export async function serverMaxParallelSet(server: string, maxParallel: number |
   return (await graphql.request<{ setServerMaxParallel: SetServerMaxParallelResult }>(M_SET_SERVER_MAX_PARALLEL, { server, maxParallel })).setServerMaxParallel;
 }
 
-export type NamedAgentLogin = "OK" | "NONE" | "UNKNOWN" | "IN_PROGRESS";
-export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number };
+/** The kind's id as the center lists it (`agents`); not a fixed set. */
+export type NamedAgentKind = string;
+export type { NamedAgentLogin, AgentLoginStatus, AgentLoginHome, AgentLoginMethod, AgentCredentialResult } from "./named-agents-compat";
+export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number } & NamedAgentLoginFields;
+/** A change of one agent (`namedAgentChanged`). `removed`: the agent is gone (`agent` is null). */
+export type NamedAgentChange = { id: string; removed: boolean; agent: NamedAgent | null };
 export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null; warning?: string | null };
 
-/** Named agents, defaults included (`namedAgents`). Throws a validation error from a center without it (see `isSchemaRejection`). */
-export async function namedAgentList(): Promise<NamedAgent[]> {
-  return (await graphql.request<{ namedAgents: NamedAgent[] }>(Q_NAMED_AGENTS)).namedAgents;
+// A center before 0.1.111 rejects the new fields: ask again with the old ones (remembered per center, see `compatFor`).
+const compatNow = async (): Promise<CompatState> => compatFor(await targetKey());
+/** The center in use rejected the new fields (the screen hides the paste choice). Known after a read of the list. */
+export const namedAgentsLegacy = async (): Promise<boolean> => (await compatNow()).legacy;
+const docsFor = (legacy: boolean) => namedAgentDocs(legacy ? NAMED_AGENT_FIELDS_LEGACY : NAMED_AGENT_FIELDS);
+
+/** Named agents (`namedAgents`; no row at all on a fresh environment). Throws a validation error from a center without it (see `isSchemaRejection`). */
+export async function namedAgentList(refreshVersions?: boolean): Promise<NamedAgent[]> {
+  const rows = await withCompat(await compatNow(), async (legacy) =>
+    (await graphql.request<{ namedAgents: NamedAgent[] }>(docsFor(legacy).Q_NAMED_AGENTS, { refreshVersions: refreshVersions ?? null })).namedAgents);
+  return rows.map(withLoginFields);
 }
 /** Create a named agent; the center checks the path (rejects with the reason). */
-export async function namedAgentCreate(name: string, kind: string, path?: string | null): Promise<NamedAgent> {
-  return (await graphql.request<{ createNamedAgent: NamedAgent }>(M_CREATE_NAMED_AGENT, { name, kind, path: path ?? null })).createNamedAgent;
+export async function namedAgentCreate(name: string, kind: NamedAgentKind, path?: string | null): Promise<NamedAgent> {
+  return withLoginFields(await withCompat(await compatNow(), async (legacy) =>
+    (await graphql.request<{ createNamedAgent: NamedAgent }>(docsFor(legacy).M_CREATE_NAMED_AGENT, { name, kind, path: path ?? null })).createNamedAgent));
 }
 /** Rename / change the path (`clearPath` returns to the default lookup). */
 export async function namedAgentUpdate(id: string, patch: { name?: string; path?: string; clearPath?: boolean }): Promise<NamedAgent> {
-  return (await graphql.request<{ updateNamedAgent: NamedAgent }>(M_UPDATE_NAMED_AGENT, { id, name: patch.name ?? null, path: patch.path ?? null, clearPath: patch.clearPath ?? null })).updateNamedAgent;
+  return withLoginFields(await withCompat(await compatNow(), async (legacy) =>
+    (await graphql.request<{ updateNamedAgent: NamedAgent }>(docsFor(legacy).M_UPDATE_NAMED_AGENT, { id, name: patch.name ?? null, path: patch.path ?? null, clearPath: patch.clearPath ?? null })).updateNamedAgent));
 }
-/** Remove a named agent (the center refuses a default one and one in use). */
+/** Remove a named agent (the center refuses one in use). */
 export async function namedAgentDelete(id: string): Promise<boolean> {
   return (await graphql.request<{ deleteNamedAgent: boolean }>(M_DELETE_NAMED_AGENT, { id })).deleteNamedAgent;
 }
@@ -247,7 +267,82 @@ export async function agentLoginCancel(attemptId: string): Promise<AgentLoginAtt
 }
 /** Check the login again; returns the agent with the new login value. */
 export async function agentLoginCheck(agentId: string): Promise<NamedAgent> {
-  return (await graphql.request<{ checkAgentLogin: NamedAgent }>(M_CHECK_AGENT_LOGIN, { agentId })).checkAgentLogin;
+  return withLoginFields(await withCompat(await compatNow(), async (legacy) =>
+    (await graphql.request<{ checkAgentLogin: NamedAgent }>(docsFor(legacy).M_CHECK_AGENT_LOGIN, { agentId })).checkAgentLogin));
+}
+
+/**
+ * Paste a credential (a token / API key). The value goes only in the request variables: it is not logged, not kept, not put in an error.
+ * A center without it answers `CREDENTIAL_UNSUPPORTED` (the screen hides the paste choice).
+ */
+export async function agentCredentialSubmit(agentId: string, credential: string): Promise<AgentCredentialResult> {
+  try {
+    const r = (await graphql.request<{ submitAgentCredential: AgentCredentialResult }>(M_SUBMIT_AGENT_CREDENTIAL, { agentId, credential })).submitAgentCredential;
+    return { ok: r.ok === true, reason: r.reason ?? null };
+  } catch (e) {
+    if (isSchemaRejection(e)) return CREDENTIAL_UNSUPPORTED;
+    // do not pass the original error on: build the text again (the value must not travel in it)
+    return { ok: false, reason: e instanceof Error && e.message && !e.message.includes(credential) ? e.message : "送れなかった" };
+  }
+}
+
+/** `open`: the stream is (re)opened (nothing is replayed: read the list again). `rejected`: the center has no such subscription, or refused it. */
+export type AgentStreamState = "open" | "retrying" | "rejected";
+type AgentChangeListener = (c: NamedAgentChange) => void;
+type AgentStateListener = (state: AgentStreamState) => void;
+const agentListeners = new Set<AgentChangeListener>();
+const agentStateListeners = new Set<AgentStateListener>();
+let agentStream: (() => void) | undefined;
+let agentStreamState: AgentStreamState = "retrying";
+
+function openAgentStream(): () => void {
+  const tell = (s: AgentStreamState) => {
+    agentStreamState = s;
+    [...agentStateListeners].forEach((l) => l(s));
+  };
+  agentStreamState = "retrying";
+  return graphql.subscribe<{ namedAgentChanged: NamedAgentChange }>(S_NAMED_AGENT_CHANGED, () => ({}), {
+    onNext: (d) => {
+      const c = d.namedAgentChanged;
+      const change = { ...c, agent: c.agent ? withLoginFields(c.agent) : null };
+      [...agentListeners].forEach((l) => l(change));
+    },
+    onOpen: () => tell("open"),
+    // a refused document (an older center) comes as "retrying" with the validation error when its HTTP status is not 2xx
+    onStatus: (state, message) => tell(state === "rejected" || isSchemaRejection(message) ? "rejected" : "retrying"),
+  });
+}
+
+/**
+ * Watch the agents' changes (`namedAgentChanged`). One stream for every listener (a browser on http/1.1 has 6 connections per host).
+ * Returns the function that stops it; the last listener closes the stream.
+ */
+export function onNamedAgentChanged(handler: AgentChangeListener, onState?: AgentStateListener): () => void {
+  agentListeners.add(handler);
+  if (onState) agentStateListeners.add(onState);
+  // told after the caller has its stop function
+  if (agentStream) queueMicrotask(() => onState && agentStateListeners.has(onState) && onState(agentStreamState));
+  else agentStream = openAgentStream();
+  return () => {
+    agentListeners.delete(handler);
+    if (onState) agentStateListeners.delete(onState);
+    if (agentListeners.size === 0) {
+      agentStream?.();
+      agentStream = undefined;
+    }
+  };
+}
+
+/**
+ * Whether this screen may keep one more live stream. The desktop's requests go through the app (no limit). A browser allows 6
+ * connections per host on http/1.1, and the PC screen of the web already keeps 5 (the lists, the messages, the approvals, the events
+ * and the conversation): a 6th stops every request. Only http/2 and later may; otherwise the list is read at an interval.
+ */
+export function canStreamAgents(): boolean {
+  if ((getTransport() as { graphqlHost?: unknown }).graphqlHost) return true;
+  if (typeof performance === "undefined") return false;
+  const nav = performance.getEntriesByType?.("navigation")[0] as { nextHopProtocol?: string } | undefined;
+  return /^h[23]/.test(nav?.nextHopProtocol ?? "");
 }
 
 /** The answer of setSessionAgent (the session after the switch). */

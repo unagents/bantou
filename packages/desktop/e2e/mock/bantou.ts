@@ -248,6 +248,19 @@ export class MockBantou {
   restartFail: string[] = [];
   /** W41: each named-agent mutation and its variables. */
   namedAgentOps: { op: string; vars: Record<string, unknown> }[] = [];
+  /**
+   * 0.1.111: the center treats every agent alike (named-agents.md A.5): the new fields of a NamedAgent, `submitAgentCredential` and
+   * `namedAgentChanged` are there, and every agent can be logged in. false = an older center: each of them is a validation error.
+   */
+  agentsV2 = false;
+  /** 0.1.111: how long the center takes to answer `namedAgents` (it asks the versions first). */
+  namedAgentsDelayMs = 0;
+  /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
+  agentCredentialResult: { ok: boolean; reason: string | null } = { ok: true, reason: null };
+  /** 0.1.111: `submitAgentCredential` does not answer while true (the center is checking the value). */
+  agentCredentialHold = false;
+  /** The state an agent had before its login was started (back to it when the login fails or is cancelled). */
+  private agentLoginBefore: Record<string, unknown> = {};
   /** W41: the `agentId` of each createSession (undefined: not sent). */
   createAgentIds: unknown[] = [];
   /** What each `createSession` request carried: the `agent` variable (undefined: no such argument) and whether the document names the argument. */
@@ -463,6 +476,25 @@ export class MockBantou {
     }
   }
 
+  /** 0.1.111: an agent as the 0.1.111 center lists it (a seed may leave the new fields out). */
+  private v2Agent(a: Record<string, unknown>): Record<string, unknown> {
+    const ok = a.login === "OK";
+    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...structuredClone(a), isDefault: false };
+  }
+  /** 0.1.111: an agent's fields on the center, told by `namedAgentChanged`. */
+  centerAgentSet(id: string, patch: Record<string, unknown>) {
+    const a = (this.namedAgents ?? []).find((x) => x.id === id);
+    if (!a) return;
+    Object.assign(a, patch);
+    this.centerNamedAgentChanged(id);
+  }
+  /** 0.1.111: one agent changed on the center (`namedAgentChanged`); `removed` = the agent is gone. */
+  centerNamedAgentChanged(id: string, removed = false) {
+    if (!this.agentsV2) return;
+    const row = removed ? undefined : (this.namedAgents ?? []).find((a) => a.id === id);
+    this.feedSubs("NamedAgentChanged", { namedAgentChanged: { id, removed: !row, agent: row ? this.v2Agent(row) : null } });
+  }
+
   /** The own sidecar center was started (Rust `center::CENTER_RUNNING_EVENT`). */
   centerRunning() {
     this.emitter("bantou://center-running", "running");
@@ -602,8 +634,10 @@ export class MockBantou {
   /** A `Session` as the GraphQL schema answers it: the enum value cannot hold a `-` (`needs-input` → `needs_input`). */
   /** W41: the named-agent mutations, as the center answers them (a duplicate name, a path not found, an agent in use). */
   private namedAgentOp(op: string, v: Record<string, unknown>): unknown {
-    this.namedAgentOps.push({ op, vars: structuredClone(v) });
+    // the pasted value is not kept (as the center does not log it)
+    this.namedAgentOps.push({ op, vars: structuredClone(op === "SubmitAgentCredential" ? { agentId: v.agentId, credentialLength: String(v.credential).length } : v) });
     const list = this.namedAgents ?? [];
+    const rowOf = (a: Record<string, unknown>) => (this.agentsV2 ? this.v2Agent(a) : structuredClone(a));
     const fail = (m: string) => {
       throw new MockGqlError(m, "OPERATION_FAILED");
     };
@@ -614,12 +648,15 @@ export class MockBantou {
     if (op === "StartAgentLogin") {
       if (this.agentLoginRefuse) fail(this.agentLoginRefuse);
       const ag = list.find((x) => x.id === v.agentId);
-      if (!ag || ag.isDefault) return fail("既定の agent は login できない");
+      if (!ag || (ag.isDefault && !this.agentsV2)) return fail("既定の agent は login できない");
       // W75: like the center (and the web's fake), a running attempt of the same agent comes back as is
       if (this.agentLogin && this.agentLogin.agentId === ag.id && ["STARTING", "WAITING_CODE", "WAITING_DEVICE", "VERIFYING"].includes(String(this.agentLogin.state))) return { startAgentLogin: structuredClone(this.agentLogin) };
       const t = Date.now();
       const claude = ag.kind === "claude";
       this.agentLogin = { attemptId: `t${this.namedAgentOps.length}`, agentId: ag.id, kind: ag.kind, state: claude ? "WAITING_CODE" : "WAITING_DEVICE", loginUrl: "https://login.example.invalid/oauth?x=1", deviceCode: claude ? null : "ABCD-1234", reason: null, startedAt: t, expiresAt: t + (claude ? 600_000 : 900_000) };
+      const { loginStatus, loginReason } = this.v2Agent(ag);
+      this.agentLoginBefore = { loginStatus, loginReason };
+      if (this.agentsV2) this.centerAgentSet(String(ag.id), { loginStatus: "IN_PROGRESS", loginReason: null });
       return { startAgentLogin: structuredClone(this.agentLogin) };
     }
     if (op === "AgentLoginAttempt" && this.agentLoginPollFail) fail("center に繋がらない");
@@ -630,12 +667,20 @@ export class MockBantou {
       if (op === "CancelAgentLogin") Object.assign(at, { state: "CANCELLED", reason: "やめた" });
       else if (v.code === "bad") Object.assign(at, { state: "FAILED", reason: "コードが違う" });
       else at.state = "VERIFYING";
+      if (this.agentsV2 && at.state !== "VERIFYING") this.centerAgentSet(String(at.agentId), this.agentLoginBefore);
       return { [op === "CancelAgentLogin" ? "cancelAgentLogin" : "submitAgentLoginCode"]: structuredClone(at) };
+    }
+    if (op === "SubmitAgentCredential") {
+      const ag = list.find((x) => x.id === v.agentId);
+      if (!ag) return { submitAgentCredential: { ok: false, reason: "agent が無い", agent: null } };
+      if (!this.agentCredentialResult.ok) return { submitAgentCredential: { ...this.agentCredentialResult, agent: null } };
+      this.centerAgentSet(String(ag.id), { login: "OK", loginStatus: "SIGNED_IN", loginReason: null, loginHome: "OWN", loginMethod: "TOKEN" });
+      return { submitAgentCredential: { ...this.agentCredentialResult, agent: this.v2Agent(ag) } };
     }
     if (op === "CheckAgentLogin") {
       const ag = list.find((x) => x.id === v.agentId);
-      if (!ag || ag.isDefault) return fail("既定の agent は login を確かめられない");
-      return { checkAgentLogin: structuredClone(ag) };
+      if (!ag || (ag.isDefault && !this.agentsV2)) return fail("既定の agent は login を確かめられない");
+      return { checkAgentLogin: rowOf(ag) };
     }
     if (op === "CreateNamedAgent") {
       if (list.some((a) => a.name === v.name)) fail(`名前が重複しています: ${v.name}`);
@@ -644,13 +689,15 @@ export class MockBantou {
       if (v.name === "over-limit") fail("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
       const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
       list.push(a);
-      return { createNamedAgent: structuredClone(a) };
+      this.centerNamedAgentChanged(a.id);
+      return { createNamedAgent: rowOf(a) };
     }
     const a = list.find((x) => x.id === v.id);
     if (!a) return fail("agent が無い");
     if (op === "DeleteNamedAgent") {
       if ((a.sessions as string[]).length) fail(`使っている session が在る: ${(a.sessions as string[]).join(", ")}`);
       list.splice(list.indexOf(a), 1);
+      this.centerNamedAgentChanged(String(a.id), true);
       return { deleteNamedAgent: true };
     }
     if (v.name) a.name = v.name;
@@ -658,7 +705,7 @@ export class MockBantou {
     else if (v.path) a.path = v.path;
     if (!("versionReason" in a)) a.versionReason = null;
     if (!("warning" in a)) a.warning = null;
-    return { updateNamedAgent: structuredClone(a) };
+    return { updateNamedAgent: rowOf(a) };
   }
 
   private gqlSession(s: unknown): unknown {
@@ -881,11 +928,16 @@ export class MockBantou {
         return { agents: structuredClone(this.centerAgents) };
       case "NamedAgents":
         if (!this.namedAgents) throw new MockGqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
-        return { namedAgents: structuredClone(this.namedAgents) };
+        if (this.namedAgentsDelayMs) await new Promise((r) => setTimeout(r, this.namedAgentsDelayMs));
+        return { namedAgents: this.namedAgents.map((a) => (this.agentsV2 ? this.v2Agent(a) : structuredClone(a))) };
       case "CreateNamedAgent":
       case "UpdateNamedAgent":
       case "DeleteNamedAgent":
       case "CheckAgentExecutable":
+        return this.namedAgentOp(op, v);
+      case "SubmitAgentCredential":
+        if (!this.agentsV2) throw new MockGqlError('Cannot query field "submitAgentCredential" on type "Mutation".', "GRAPHQL_VALIDATION_FAILED");
+        while (this.agentCredentialHold) await new Promise((r) => setTimeout(r, 20));
         return this.namedAgentOp(op, v);
       case "StartAgentLogin":
       case "AgentLoginAttempt":
@@ -1195,6 +1247,13 @@ export class MockBantou {
           const [kind, op] = [m?.[1], m?.[2] ?? ""];
           if (kind === "subscription") {
             const vars = variables ?? {};
+            if (op === "NamedAgentChanged" && !this.agentsV2) {
+              send({ kind: "head", status: 400, contentType: "application/json" });
+              send({ kind: "chunk", text: JSON.stringify({ errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] }) });
+              send({ kind: "end" });
+              this.graphqlLive.delete(id);
+              return;
+            }
             const emit = (event: string, data: unknown) =>
               send({ kind: "chunk", text: `event: ${event}\n${data === undefined ? "" : `data: ${JSON.stringify(data)}\n`}\n` });
             const end = () => {
@@ -1208,6 +1267,9 @@ export class MockBantou {
           }
           let result: { data: unknown } | { errors: { message: string }[] };
           try {
+            if (!this.agentsV2 && this.namedAgents && /\bloginStatus\b/.test(query) && op !== "SubmitAgentCredential") {
+              throw new MockGqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
+            }
             if (op === "SessionChanges" && this.centerWithoutRequirementId && /\brequirementId\b/.test(query)) {
               throw new MockGqlError('Cannot query field "requirementId" on type "SessionChange".', "GRAPHQL_VALIDATION_FAILED");
             }

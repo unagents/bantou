@@ -15,6 +15,6 @@ const run = (cmd, args) => spawnSync(cmd, args, { stdio: "inherit" }).status ===
 const results = [
   run(process.execPath, [...base, ...parallel]),
   run(process.execPath, [...base, "--test-concurrency=1", ...serial]),
-  run("bun", ["test", "--timeout", "60000", "test/conn-guard.test.ts", "test/graphql-subscription.test.ts", "test/graphql-subscription-leak.test.ts"]),
+  run("bun", ["test", "--timeout", "60000", "test/conn-guard.test.ts", "test/graphql-subscription.test.ts", "test/graphql-subscription-leak.test.ts", "test/codex-copy-sqlite.test.ts"]),
 ];
 process.exit(results.every(Boolean) ? 0 : 1);

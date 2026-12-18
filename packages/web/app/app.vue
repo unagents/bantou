@@ -22,6 +22,23 @@ const follow = useKeyboardFollow();
 // phone page and the board both read this; KeyboardCollapse takes it).
 const keyboardHidden = useKeyboardHidden(follow);
 provide("keyboardHidden", keyboardHidden);
+// The same for the agents' dialogs (the login's fields are in them): a dialog sits in the middle of the whole page, half of it under the
+// keyboard. The visible part is told to main.css, which puts them inside it; the field being typed in, with its form's button, is brought into view.
+watch(
+  follow,
+  async (b) => {
+    if (!import.meta.client) return;
+    const root = document.documentElement;
+    root.toggleAttribute("data-keyboard-in", !!b?.keyboard);
+    if (!b?.keyboard) return;
+    root.style.setProperty("--visible-top", `${b.top}px`);
+    root.style.setProperty("--visible-height", `${b.height}px`);
+    await nextTick();
+    const field = document.activeElement;
+    if (field?.matches("input, textarea") && field.closest('[role="dialog"]')) (field.closest("form") ?? field).scrollIntoView({ block: "nearest" });
+  },
+  { immediate: true, flush: "post" },
+);
 const frameStyle = computed(() => {
   const b = follow.value;
   if (!b || !wide.value) return undefined;

@@ -137,10 +137,39 @@ export const typeDefs = /* GraphQL */ `
     versionReason: String
     """ 使えるが気をつける事（group の書き込み権など）。断る理由ではない。 """
     warning: String
+    """ 古い画面の為。loginStatus から導く（OK / NONE / UNKNOWN / IN_PROGRESS）。 """
     login: AgentLoginState!
     """ この agent を使う session の名前。 """
     sessions: [String!]!
     sessionCount: Int!
+    loginStatus: AgentLoginStatus!
+    """ NEEDS_LOGIN・UNAVAILABLE の理由の文。秘密を含まない。 """
+    loginReason: String
+    """ epoch ms。claude の loginExpiresAt があれば。無ければ null。 """
+    loginExpiresAt: Float
+    loginHome: AgentLoginHome!
+    """ 不明は null。 """
+    loginMethod: AgentLoginMethod
+    """ epoch ms。最後に確かめた時刻。確認中・まだ無いは null。 """
+    checkedAt: Float
+  }
+
+  enum AgentLoginStatus { SIGNED_IN NEEDS_LOGIN CHECKING UNAVAILABLE IN_PROGRESS }
+  enum AgentLoginHome { TERMINAL OWN }
+  enum AgentLoginMethod { BROWSER TOKEN }
+
+  """ クレデンシャルの貼り付けの結果。値は含まない。 """
+  type AgentCredentialResult {
+    ok: Boolean!
+    reason: String
+    agent: NamedAgent
+  }
+
+  """ 1 つの agent の変化。削除は removed=true（agent は null）。 """
+  type NamedAgentChange {
+    id: String!
+    removed: Boolean!
+    agent: NamedAgent
   }
 
   enum AgentLoginAttemptState { STARTING WAITING_CODE WAITING_DEVICE VERIFYING SUCCEEDED FAILED CANCELLED TIMEOUT }

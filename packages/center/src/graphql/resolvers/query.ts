@@ -3,6 +3,7 @@ import { GraphQLError } from "graphql";
 import type { ApprovalStatus } from "../../approvals.js";
 import type { GraphqlContext } from "../context.js";
 import type { NamedAgent } from "../../named-agents.js";
+import type { AgentAuthView } from "../../agent-auth.js";
 import { listAgents, probeAgents } from "../../agents/registry.js";
 import { appVersion } from "../../version.js";
 import { SESSION_NAME } from "../../sessions.js";
@@ -13,9 +14,17 @@ import { describeSystemInstructions } from "../../system-instructions.js";
  * center の service（ctx.services）を、MCP の道具（tools.ts）と同じ関数・同じ引数で呼ぶ。
  * 決定 6: launcher 鍵で守っていた項目（memory / mcpServers など）も絞らずに返す（`withoutLauncherKeys` を通さない）。
  */
-/** NamedAgent の GraphQL の形（login は manager の覚え。版は検査の時だけ）。 */
-export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null; warning?: string | null } = { version: null, versionReason: null }, login = "UNKNOWN") {
-  return { id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null, login, sessions, sessionCount: sessions.length };
+/** loginStatus → 古い login の値（A.5 の対応表）。 */
+const STATUS_TO_LOGIN: Record<string, string> = { SIGNED_IN: "OK", NEEDS_LOGIN: "NONE", IN_PROGRESS: "IN_PROGRESS", CHECKING: "UNKNOWN", UNAVAILABLE: "UNKNOWN" };
+const NO_AUTH: AgentAuthView = { status: "UNAVAILABLE", reason: "確かめられなかった", expiresAt: null, checkedAt: null };
+
+/** NamedAgent の GraphQL の形（login 系は agentAuth の導出。版は検査の時だけ）。 */
+export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null; warning?: string | null } = { version: null, versionReason: null }, auth: AgentAuthView = NO_AUTH, method: string | null = null) {
+  return {
+    id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null,
+    login: STATUS_TO_LOGIN[auth.status] ?? "UNKNOWN", sessions, sessionCount: sessions.length,
+    loginStatus: auth.status, loginReason: auth.reason, loginExpiresAt: auth.expiresAt, loginHome: a.home === "terminal" ? "TERMINAL" : "OWN", loginMethod: method ?? (a.method ? a.method.toUpperCase() : a.home !== "terminal" && auth.pastedToken ? "TOKEN" : null), checkedAt: auth.checkedAt,
+  };
 }
 
 type Resolver = (parent: unknown, args: Record<string, unknown>, ctx: GraphqlContext) => unknown;
@@ -42,7 +51,9 @@ export const queryResolvers: Record<string, Resolver> = {
     if (!store) return fail(new Error("名前つきの agent を扱えない center"));
     const refresh = args.refreshVersions === true;
     const list = await store.list();
-    return Promise.all(list.map(async (a) => namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a, refresh), services.agentLogin?.cachedAgentLogin(a.id) ?? "UNKNOWN")));
+    // 覚えが無い・60 秒より古い行の確認を裏で始める（待たない。前の結果が在る行は前の結果のまま返す）
+    services.agentAuth?.checkAll("list");
+    return Promise.all(list.map(async (a) => namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a, refresh), services.agentAuth?.statusOf(a.id))));
   },
 
   agents: async () => {

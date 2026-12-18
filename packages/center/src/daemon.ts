@@ -1,12 +1,19 @@
 import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
+import { migrateAgentsV2, codexExecutableExists } from "./agents-migrate.js";
+import { settingsHasToken } from "./agent-home-switch.js";
+import { createTrustStore } from "./conversation/launch-gate.js";
 import { createAgentLoginManager } from "./agent-login.js";
+import { createAgentCredential } from "./agent-credential.js";
+import { createAgentAuthState } from "./agent-auth.js";
+import { createBufferBudget } from "./conversation/buffer-budget.js";
+import { createConversationHub } from "./conversation/conversation-hub.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { findExecutable, isDefaultAgent, resolveClaude } from "./agents/registry.js";
+import { findExecutable, isClaudeKind, resolveClaude, setClaudeCheck, claudeExecutableProblem } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -113,6 +120,16 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // GUI 起動（macOS の bantou.app の sidecar）は PATH が最小。center 自身と、子（session・MCP の npx 等）が継承する PATH をここで補う
   process.env.PATH = (await resolveSessionPath(log)).path;
   const claude = await resolveClaude(config.remoteControl.claude, log);
+  // 行ごとの解決: 起動のたびに探す。見つかった結果（PATH 任せ以外）だけ覚える。見つからなければ、次の起動で探し直す（後から入れても center の起こし直しは要らない）
+  let claudeFound: Awaited<ReturnType<typeof resolveClaude>> | undefined = claude.source === "PATH" ? undefined : claude;
+  const claudeNow = async () => {
+    if (claudeFound) return claudeFound;
+    const r = await resolveClaude(config.remoteControl.claude, log);
+    if (r.source !== "PATH") claudeFound = r;
+    return r;
+  };
+  // listAgents の claude: 実行 file が無ければ available: false（起動のたびに探し直すので、後から入れれば使える）
+  setClaudeCheck(() => claudeExecutableProblem((claudeFound ?? claude).path));
   // 起動直後の利用者の入力の停止（center の memory だけ）。events は後で作るので、呼ばれる時に参照する
   const inputLock = createInputLock({ log, onChange: (name) => events.publish({ reason: "changed", name }), onUnlocked: (name, reason) => startupInput.onUnlocked(name, reason) });
   // 起動の指示（引数で渡す）を渡し終えたかの受け手。結果は supervisor が決める（startup-input.ts）
@@ -160,6 +177,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     configPath,
     log,
     claude,
+    resolveClaude: claudeNow,
     wrapper: { core, tokens: sessionTokens, mcpUrl: sessionMcpUrl },
     referencePlugins: createReferencePlugins(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR), log),
     onAuthChange: (name) => events.publish({ reason: "changed", name }),
@@ -204,25 +222,63 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // （sessions は下で作る。呼ばれるのは作られた後）
   const namedAgentSessions = (id: string): string[] => sessions.sessionsUsingAgent(id);
   // 外す時は置き場を消す前に、置き場の env で logout を流す（L7。agentLogin は下で作る。呼ばれるのは作られた後）
+  // agents.json を version 2 にする（前からの環境だけ。冪等。失敗しても center は起動する）
+  try { migrateAgentsV2({ dir: stateDir, codexExecutableOk: () => codexExecutableExists(), log }); } catch (e) { log(`agents.json の移行に失敗: ${e instanceof Error ? e.message : String(e)}`); }
+  const trustStore = createTrustStore(join(stateDir, "conversation-trust.json"));
   const namedAgents = createNamedAgentStore({
     dir: stateDir,
     sessionsUsing: namedAgentSessions,
     beforeRemoveHome: async (a, home) => { await agentLogin.logoutForRemoval(a, home); },
     log,
   });
+  namedAgents.sweepEmptyHomes();
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
   const defaultExes = new Map<string, Promise<string>>();
+  /** path の無い agent の実行 file。claude は今の探し方、他の部品は最初に使う時に探して覚える（見つからなかった時は覚えない）。 */
+  const defaultExecutableOf = (kind: string): Promise<string> => {
+    if (isClaudeKind(kind)) return claudeNow().then((r) => r.path);
+    let p = defaultExes.get(kind);
+    if (!p) {
+      const found = findExecutable(kind, log).then((x) => { if (x === kind && defaultExes.get(kind) === found) defaultExes.delete(kind); return x; });
+      p = found;
+      defaultExes.set(kind, p);
+    }
+    return p;
+  };
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
+    runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
+    onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login", true); agentAuth.notify(id); },
+    trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
     defaultExecutable: (kind) => {
-      // 既定の部品は center が起動の時に解いた実行 file。他の部品は最初に使う時に探して覚える
-      if (isDefaultAgent(kind)) return claude.path;
-      let p = defaultExes.get(kind);
-      if (!p) { p = findExecutable(kind, log); defaultExes.set(kind, p); }
-      return p;
+      return defaultExecutableOf(kind);
     },
   });
+  // login の状態の導出・確かめ・失敗の印（A.7）。会話の event は hub の observe から入る（sessions は後で作る。呼ばれるのは作られた後）
+  const agentAuth = createAgentAuthState({
+    dir: stateDir,
+    listIds: async () => (await namedAgents.list()).map((a) => a.id),
+    probe: (id) => agentLogin.probeAgentLogin(id),
+    loginActive: (id) => agentLogin.hasActiveAttempt(id),
+    pastedToken: (id) => settingsHasToken(join(stateDir, "agent-homes", id)),
+    onLoginEnd: (fn) => { agentLogin.onAttemptEnd((id, state) => fn(id, state === "succeeded")); },
+    agentIdOf: (session) => { const main = mainOf(session) ?? session; return sessions.list().find((x) => x.name === main)?.agentId; },
+    log,
+  });
+  const agentCredential = createAgentCredential({
+    store: namedAgents,
+    dir: stateDir,
+    agentLogin,
+    agentAuth,
+    trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
+    runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
+    defaultExecutable: (kind) => {
+      return defaultExecutableOf(kind);
+    },
+  });
+  const convBudget = createBufferBudget();
+  const convHub = createConversationHub({ budget: convBudget, observe: (session, e) => agentAuth.observe(session, e as { kind: string; at: number; code?: string; result?: string }) });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);
   let approvalNotifier: ReturnType<typeof createApprovalNotifier> | undefined;
   const activityTracker = createSessionActivityTracker();
@@ -263,11 +319,12 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     tempStateDir: stateDir,
     tempGateUrl: () => (httpPort === null ? undefined : `http://${centerHostOf(args.bind)}:${httpPort}/temp-gate`),
     // 起動前の関門（B21）の信頼の記録
-    conversation: { trustFile: join(stateDir, "conversation-trust.json") },
+    conversation: { trustStore, budget: convBudget, hub: convHub },
     // 会話の表示の session（stream）の AgentEvent を今の購読者へ（B15。conversationView が false なら来ない）
     onConversationAgentEvents: (name, evs) => agentEvents.publish(name, evs),
     namedLaunch: (agentId) => namedAgents.launchFor(agentId) ?? undefined,
     namedAgentInfo: (agentId) => namedAgents.getSync(agentId),
+    pickAgent: (rec) => namedAgents.pickFor(rec),
     onStopping: (name, stopping) => standIn.delivery.setStopping(name, stopping),
     config,
     events,
@@ -555,7 +612,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       graphql: createGraphqlHandler(
         {
           config, supervisor, link, sessions, resession, remotes, login, core, events, approvals,
-          namedAgents, namedAgentSessions, agentLogin,
+          namedAgents, namedAgentSessions, agentLogin, agentAuth, agentCredential,
           centerUpdate: createCenterUpdate({ currentVersion: appVersion() ?? UNKNOWN_VERSION, working: () => workingSessionsOf(sessions.list()) }),
           ...(config.workspace ? { workspace: config.workspace } : {}), log,
           listSessionChanges: coalesceBySession((session) => listSessionChangesWithStatus(session, { url: sessions.getCenterSettings().settings.openspecUrl, schema: schemaOf() })),
@@ -601,6 +658,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // transport を先に繋いでから、控えの復元と autostart をバックグラウンドで進める
   void remotes.restore().catch((e: unknown) => log(`remote 記録の復元失敗: ${e instanceof Error ? e.message : String(e)}`));
   claudeUsage.start();
+  // 全行の login の確かめ（起動を待たせない。同時 3 行まで）
+  agentAuth.checkAll("startup");
   // 一時チャットが開ける状態かを早く知る為に、壁の確かめと参照フォルダの写しを 1 回（log に 1 行）
   void sessions.temp?.selfCheck(join(dirname(resolve(configPath)), REFERENCE_PLUGINS_DIR));
   // 預かりの file は、session の復帰が済んでから戻す（復帰の前は一覧が空で、全部消えてしまう）

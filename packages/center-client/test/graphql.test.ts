@@ -92,3 +92,23 @@ test("no target, an unreachable center and a too large body are JSON errors, nev
   const big = await none.forward("x".repeat(MAX_GRAPHQL_BYTES + 1), undefined);
   assert.equal(big.status, 413);
 });
+
+test("submitAgentCredential: the pasted value never reaches the relay's log or the answer (center up, down, or answering with a broken body)", async () => {
+  const secret = "sk-ant-oat01-FAKEFAKEFAKEFAKEFAKEFAKE0123456789";
+  const body = JSON.stringify({ query: "mutation($a:String!,$c:String!){ submitAgentCredential(agentId:$a, credential:$c){ ok reason } }", variables: { a: "a-1", c: secret } });
+  const warns: string[] = [];
+  const log = { warn: (m: string) => { warns.push(m); } };
+  // 1. the center answers 500 with an HTML page
+  const c1 = await fakeCenter((_q, res) => { res.writeHead(500, { "content-type": "text/html" }); res.end("<html>boom</html>"); });
+  const r1 = await createGraphqlRelay({ getTarget: async () => ({ url: c1.url, token: TOKEN, source: "remote" }), log }).forward(body, undefined);
+  assert.ok(!(await text(r1)).includes(secret));
+  // 2. the center is not reachable
+  const r2 = await createGraphqlRelay({ getTarget: async () => ({ url: "http://127.0.0.1:1/mcp", token: TOKEN, source: "remote" }), log }).forward(body, undefined);
+  assert.ok(!(await text(r2)).includes(secret));
+  // 3. the center answers 200 normally
+  const c3 = await fakeCenter((_q, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":{"submitAgentCredential":{"ok":false,"reason":"x"}}}'); });
+  const r3 = await createGraphqlRelay({ getTarget: async () => ({ url: c3.url, token: TOKEN, source: "remote" }), log }).forward(body, undefined);
+  assert.ok(!(await text(r3)).includes(secret));
+  assert.equal(c3.seen[0]!.body, body); // forwarded as is (the value goes to the center only)
+  assert.ok(!warns.join("\n").includes(secret), warns.join("\n"));
+});

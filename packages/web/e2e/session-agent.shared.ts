@@ -3,10 +3,10 @@ import { test, expect, openPhoneActions } from "./fixtures";
 import type { Stack } from "./stack";
 
 // W44: the session's agent in its settings dialog (setSessionAgent), the same checks as the desktop's e2e/session-agent.spec.ts.
-const base = { path: null, version: null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+const base = { path: null, version: null, versionReason: null, warning: null, login: "OK", sessions: [], sessionCount: 0 };
 const AGENTS = [
-  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: true },
-  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: true },
+  { ...base, id: "claude", name: "claude", kind: "claude", isDefault: false },
+  { ...base, id: "codex", name: "codex", kind: "codex", isDefault: false },
   { ...base, id: "a2", name: "work", kind: "claude", isDefault: false, path: "/opt/claude" },
 ];
 const BOTH = [
@@ -20,6 +20,7 @@ async function open(page: Page, stack: Stack, phone: boolean, e: Record<string, 
   stack.center.tools.set("session_list", [{ name: "alpha", state: "connected", agent: "claude", agentId: "claude", agentName: "claude", activity: "idle", ...e }]);
   stack.center.tools.set("agent_list", BOTH);
   stack.setNamedAgents(named as Record<string, unknown>[] | null);
+  stack.setAgentsV2(named !== null);
   await page.goto(phone ? "/s/alpha" : "/");
   if (phone) await openPhoneActions(page);
   await (phone ? page.getByTestId("session-settings-open").first() : page.locator('[data-testid="session-settings-open"][data-name="alpha"]')).click();
@@ -31,7 +32,7 @@ async function open(page: Page, stack: Stack, phone: boolean, e: Record<string, 
 export function sessionAgentTests(phone: boolean) {
   test("session agent: the current one; the same kind sends name/agentId and the field follows", async ({ page, stack }) => {
     const f = await open(page, stack, phone);
-    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Claude（既定）");
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: claude（Claude）");
     await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
     await expect(f.getByTestId("settings-agent-note")).toHaveText("session を起こし直して切り替える（会話は続く）");
     await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
@@ -42,17 +43,17 @@ export function sessionAgentTests(phone: boolean) {
 
   test("session agent: a kind change asks first (acknowledgeNewConversation only then); a running session cannot", async ({ page, stack }) => {
     let f = await open(page, stack, phone);
-    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
     await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
     await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
     // stopped, not asleep: opening (selecting) a sleeping session wakes it (useSessionBoard), which makes it running again.
     f = await open(page, stack, phone, { state: "stopped" });
-    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-confirm")).toBeVisible();
     expect(ops(stack)).toEqual([]);
     await f.getByTestId("settings-agent-confirm-ok").click();
-    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Codex（既定）");
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: codex（Codex）");
     expect(ops(stack)).toEqual([{ name: "alpha", agentId: "codex", acknowledgeNewConversation: true }]);
   });
 
@@ -93,11 +94,11 @@ export function sessionAgentTests(phone: boolean) {
     await expect(model.getByTestId("settings-model-stopped-note")).toHaveCount(0);
     f = await open(page, stack, phone, { state: "stopped", model: "opus", effectiveModel: "opus" });
     await expect(model.getByTestId("settings-model-current")).toContainText("opus");
-    await f.getByTestId("settings-agent-pick").getByText("Codex（既定）").click();
+    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
     await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
     await f.getByTestId("settings-agent-save").click();
     await f.getByTestId("settings-agent-confirm-ok").click();
-    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: Codex（既定）");
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: codex（Codex）");
     await expect(model.getByTestId("settings-model-current")).toContainText("既定");
     await expect(model.getByTestId("settings-model-current")).not.toContainText("opus");
     await expect(model.getByTestId("settings-model-input")).toHaveValue("");
