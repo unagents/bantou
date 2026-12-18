@@ -131,3 +131,17 @@ test("pickAgentRow: 統括の道具は agent 省略で既定、既定が無け�
   // 記録の引き直し（anyIfSingle 無し）は既定を使わない
   assert.deepEqual(pickAgentRow(rows, undefined, "a-2"), { ok: true, row: rows[0] });
 });
+
+test("store.pickFor: 統括の道具（agent 省略）と古い画面の createSession は、file の既定の行を使う", async () => {
+  const s = mk();
+  const a = await s.create({ name: "one", kind: "claude" });
+  const b = await s.create({ name: "two", kind: "codex" });
+  assert.equal((s.pickFor({ coordinator: {} } as never) as { row: { id: string } }).row.id, a.id);
+  await s.setDefault(b.id);
+  assert.equal((s.pickFor({ coordinator: {} } as never) as { row: { id: string } }).row.id, b.id);
+  assert.equal((s.pickFor({ anyIfSingle: true }) as { row: { id: string } }).row.id, b.id);
+  assert.equal((s.pickFor({ agentId: a.id, anyIfSingle: true }) as { row: { id: string } }).row.id, a.id);
+  await s.setDefault(null);
+  assert.equal(s.pickFor({ coordinator: {} } as never).ok, false);
+  assert.equal(s.pickFor({ anyIfSingle: true }).ok, false);
+});
