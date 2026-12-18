@@ -145,6 +145,7 @@ test("center-wide settings have no 使う server field: nothing is sent for it, 
     m.centerCommonSettings = { instructions: "共通", servers: ["legacy-host"] };
   });
   await page.getByTestId("open-settings").click();
+  await page.getByTestId("settings-tab-common").click();
   const section = page.getByTestId("center-common-section");
   await expect(page.getByTestId("center-common-instructions")).toHaveValue("共通");
   // the section is not there at all (the other sections are)

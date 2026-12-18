@@ -76,7 +76,7 @@ function patchTemplate(i: number, j: number, p: Partial<GuardrailTemplate>) {
           @click="remove(i)"
         />
       </div>
-      <SchemaStepsField :model-value="r.schema" :id-prefix="`${props.idPrefix}-${i}`" @update:model-value="patch(i, { schema: $event })" @problem="patch(i, { stepsError: $event ?? undefined })" />
+      <SchemaStepsField :model-value="r.schema" :id-prefix="`${props.idPrefix}-${i}`" @change="patch(i, { ...($event.schema === undefined ? {} : { schema: $event.schema }), stepsError: $event.problem ?? undefined })" />
       <h4 class="text-sm font-medium">schema YAML（全体）</h4>
       <UTextarea
         :model-value="r.schema"

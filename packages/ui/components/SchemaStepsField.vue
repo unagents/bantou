@@ -2,7 +2,8 @@
 import { editSchemaStep, schemaStepsOf, type SchemaStepEdit } from "../composables/schemaSteps";
 
 const props = defineProps<{ modelValue: string; idPrefix: string }>();
-const emit = defineEmits<{ "update:modelValue": [value: string]; problem: [value: string | null] }>();
+// One event per change: the parent replaces its rows array on each event, and two events in one tick would make the second overwrite the first with stale rows.
+const emit = defineEmits<{ change: [value: { schema?: string; problem: string | null }] }>();
 const drafts = ref<string[]>([]);
 const errors = ref<Record<number, string>>({});
 const sourceError = ref<string | null>(null);
@@ -14,7 +15,7 @@ watch(() => props.modelValue, (source) => {
   drafts.value = parsed.steps;
   sourceError.value = parsed.error;
   errors.value = {};
-  emit("problem", null);
+  emit("change", { problem: null });
 }, { immediate: true });
 const problem = computed(() => Object.values(errors.value)[0] ?? null);
 function apply(edit: SchemaStepEdit) {
@@ -28,12 +29,11 @@ function apply(edit: SchemaStepEdit) {
     }
     sourceError.value = null;
     emittedSource = next;
-    emit("update:modelValue", next);
-    emit("problem", problem.value);
+    emit("change", { schema: next, problem: problem.value });
   } catch (e) {
     if (edit.type === "replace") errors.value[edit.index] = String(e);
     else sourceError.value = String(e);
-    emit("problem", problem.value);
+    emit("change", { problem: problem.value });
   }
 }
 function edit(index: number, text: string) {

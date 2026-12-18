@@ -10,7 +10,8 @@
 - 調査段階。見えている結果では、実装ソースの変更・テスト実行・planning artifact 作成・承認・apply start／finish の成功を確認していない。
 - 古い会話は省略されている。requirement 本文と元の合意仕様は、現在の可視範囲では取得できていない。題からタブ構成や steps のデータ形式を推測して実装しない。
 - 最新の依頼は「引継ぎを作成」。この文書の更新以外に作業を進める必要はない。
-- 最新の調査結果・結果待ちの操作は末尾の「9. 追加調査と最新の再開地点」を優先する。実装・planning 作成・承認・apply start／finish は、その後の可視結果でも成功を確認していない。
+- **最新の状態は末尾の「10. 2026-12-18 の作業状況」。1〜9 節は 2026-12-06 時点の古い状態で、「調査段階」「実装していない」という記述は現状と合わない。**
+- 2026-12-06 時点の調査結果・結果待ちの操作は「9. 追加調査と最新の再開地点」にある。実装・planning 作成・承認・apply start／finish は、その後の可視結果でも成功を確認していない。
 
 ### 再開時に受け取る結果
 
@@ -308,3 +309,60 @@ OpenSpec の `list(store=bantou)` は 5 requirements を返した。関連しそ
 4. instructions と必要な承認手順に従って planning を揃える。blocked のまま実装しない。
 5. 実装に進む許可・条件が整ったら apply instructions を再確認し、実装ファイル変更前に start を記録する。
 6. 未読の SettingsDialog template・関連設定画面・テストを確認して実装と検証を行う。全 task 完了まで finish としない。
+
+## 10. 2026-12-18 の作業状況（最新）
+
+1〜9 節は 2026-12-06 時点の記録。この節が最新。この節を書いた会話は古い発言が省略されており、省略部分の作業内容はここに含めていない。
+
+### ブランチと作業ツリー
+
+- ブランチ `develop`。worktree は使っていない（`/Users/koube/work/orchestration/bantou` 直下）。
+- HEAD は `e16e16e3 wip(ui): separate OpenSpec settings and add schema step editing`。実装の本体はこの WIP コミットに入っている（設定画面のタブ分割、`SchemaStepsField.vue`、`schemaSteps.ts`、`settings-openspec.spec.ts` など 13 ファイル）。
+- 未コミットの変更（2026-12-18 時点、コミットしていない）:
+  - `packages/ui/components/SchemaStepsField.vue`
+  - `packages/ui/components/GuardrailSchemasField.vue`
+  - `packages/desktop/e2e/session-servers.spec.ts`
+  - `packages/desktop/e2e/settings-remote-center.spec.ts`
+  - `CLAUDE.md`（「作業終了時の引継ぎ（必須）」8 行の追加。この作業の編集ではない。誰の変更かは未確認）
+  - この引継ぎ文書
+- 未追跡の `.codex/`、`.worktrees/`、`AGENTS.md` は以前からのもの。触っていない。
+
+### 実施内容
+
+- step を削除しても欄が 1 つ多く残る不具合（WIP コミットのメッセージにある 1 failed）の修正。`SchemaStepsField.vue` が 1 回の変更で `update:modelValue` と `problem` の 2 つを出していたのを `change` 1 つ（`{ schema?, problem }`）にまとめ、`GuardrailSchemasField.vue` が 1 回の `patch` で受けるようにした。親は event ごとに行の配列を置き換えるため、同じ tick の 2 つ目が古い配列で 1 つ目を上書きしていた。
+- タブ化に合わせた既存 E2E の修正。共通設定の欄は初期非表示になったので、`session-servers.spec.ts`（1 か所）と `settings-remote-center.spec.ts`（複数か所）に `settings-tab-common`／`settings-tab-center` のクリックを足した。
+- `settings-remote-center.spec.ts` の「a port out of range is not saved」を、保存ボタンのクリックから `toBeDisabled()` の確認に変えた。WIP コミットが保存ボタンの disabled 条件に `saving` と `serverPortError` を足したため、クリックが待ち続けて落ちていた。「server が保存されない」の確認は残している。
+
+### 確認できた事実
+
+- 保存ボタンを `serverPortError` で disabled にした意図は、コミットメッセージにもこの文書にも書かれていない。テスト側を合わせたのは、同じ spec の他のテストが入力エラー時に `settings-save` の disabled を確認しているため。意図の確認は取れていない。
+- `packages/ui/test/session-board-sleep-failed.test.ts` は 22 行目の `mock.fn is not a function` で止まる（bun 1.3.13）。そこまでに読むのは `node:assert`・`node:test`・`vue` だけ。このファイルは WIP コミットでも今回の修正でも変更していない。WIP コミットより前の状態で流して確かめてはいない。
+- OpenSpec MCP `http://192.168.1.200:3000/mcp` は 2026-12-18 に curl が 8 秒でタイムアウトした（終了コード 28）。
+
+### テスト・検証の結果（すべて Mac、`--workers=1`）
+
+- `e2e/settings-openspec.spec.ts`: 3 passed。
+- `e2e/session-servers.spec.ts` と `e2e/settings-remote-center.spec.ts`: 修正後に 2 本合わせて 27 passed・1 failed。落ちたのは `settings-remote-center.spec.ts:410` で、上記の `toBeDisabled()` への変更で対応した。
+- `e2e/settings-remote-center.spec.ts`、`e2e/session-instructions.spec.ts`、`e2e/settings-mcp-servers.spec.ts`: 3 本合わせて 55 passed。
+- `e2e/approval.spec.ts` 単独: 22 passed。
+- ui 単体（`cd packages/ui && bun test test`）: 118 pass・1 fail・1 error。落ちているのは `session-board-sleep-failed.test.ts` だけ。
+- desktop typecheck（`cd packages/desktop && bun run typecheck`）: 終了コード 0。出力の末尾に `vue-router/volar/sfc-route-blocks` を解決できないという警告がある。以前からの警告かは未確認。
+
+### 未実施・未確認
+
+- **E2E 全件**: 未実施。Mac で一度流してしまい（5 節の検証制約に反する。繰り返さない）、最初の `approval.spec.ts` で 5 failed、`maxFailures: 5` で打ち切られて 266 件が did not run。その 5 件は単独では通っており、全件実行時に落ちた原因は未確認（そのときは 1 件に 47 秒〜1.3 分かかっていた）。E2E は 30 本あり、単独で流したのは上の 6 本だけ。
+- **requirement 本文**: 未読。MCP に届かない。実装が requirement と合っているかは照合していない。
+- **OpenSpec の planning と apply**: proposal／specs／design／tasks の有無、承認、apply start の状態は、この節を書いた時点で確認していない。9 節の `state: blocked` は 2026-12-06 の値で、その後の状態は不明。finish は記録していない。
+- **screenshot による画面確認**: この節を書いた会話の見える範囲では行っていない。
+- **コミット**: していない。push・release もしていない。
+- `session-board-sleep-failed.test.ts` の修正: していない（本件の範囲外と見ている）。
+
+### 次に再開する手順
+
+1. `git status --short` と `git log --oneline -3` で、上の未コミット 4 ファイルと HEAD が変わっていないか見る。
+2. OpenSpec MCP に届くか確かめ、届けば requirement `58d47f4f-eceb-4bd2-9294-e53339d9cb32` の本文を `show` で読み、`status` と `instructions`（artifact `apply`）で planning と apply の状態を取り直す。届かなければ利用者に本文と状態を確認する。
+3. requirement 本文と実装（タブ構成・schema 一覧・steps 編集）を照合する。保存ボタンを `serverPortError` で disabled にする変更が意図どおりかも、ここで利用者に確認する。
+4. 設定画面の 3 つのタブと steps 編集の screenshot を撮って自分で確認する。
+5. 未コミットの 4 ファイルをコミットする（`CLAUDE.md` と未追跡のものは含めない。`CLAUDE.md` の扱いは利用者に確認する）。
+6. E2E 全件を remote Linux host の worker で 1 回流す。Mac では流さない。
+7. 全 task が完了し、apply start が記録されていることを確かめてから finish を記録する。
