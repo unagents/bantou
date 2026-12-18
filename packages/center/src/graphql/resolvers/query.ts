@@ -16,7 +16,7 @@ import { describeSystemInstructions } from "../../system-instructions.js";
  */
 /** loginStatus → 古い login の値（A.5 の対応表）。 */
 const STATUS_TO_LOGIN: Record<string, string> = { SIGNED_IN: "OK", NEEDS_LOGIN: "NONE", IN_PROGRESS: "IN_PROGRESS", CHECKING: "UNKNOWN", UNAVAILABLE: "UNKNOWN" };
-const NO_AUTH: AgentAuthView = { status: "UNAVAILABLE", reason: "確認できない", expiresAt: null, checkedAt: null };
+const NO_AUTH: AgentAuthView = { status: "UNAVAILABLE", reason: "確かめられなかった", expiresAt: null, checkedAt: null };
 
 /** NamedAgent の GraphQL の形（login 系は agentAuth の導出。版は検査の時だけ）。 */
 export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: string | null; versionReason: string | null; warning?: string | null } = { version: null, versionReason: null }, auth: AgentAuthView = NO_AUTH, method: string | null = null) {

@@ -8,7 +8,7 @@ import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../pro
 import { workerReplySchema } from "../../remotes.js";
 import { MODEL_MAX_LENGTH, SESSION_NAME } from "../../sessions.js";
 import type { GraphqlContext } from "../context.js";
-import { checkExecutable, isKind } from "../../named-agents.js";
+import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
 import { namedAgentView } from "./query.js";
 
 const opFailed = (e: unknown): GraphQLError => new GraphQLError(e instanceof Error ? e.message : String(e), { extensions: { code: "OPERATION_FAILED" } });
@@ -130,11 +130,11 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!m || !store) throw opFailed(new Error("名前つきの agent の login を扱えない center"));
     try {
       const id = String(args.agentId);
-      if (!(await store.get(id))) throw new Error(`agent「${id}」が見つからない`);
+      if (!(await store.get(id))) throw new Error(AGENT_GONE);
       // 今すぐ確かめ直す（覚えを使わない。「確認中」を見せる）
       if (services.agentAuth) await services.agentAuth.check(id, true); else await m.checkAgentLogin(id);
       const a = await store.get(id);
-      if (!a) throw new Error(`agent「${id}」が見つからない`);
+      if (!a) throw new Error(AGENT_GONE);
       return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
     } catch (e) { throw opFailed(e); }
   },

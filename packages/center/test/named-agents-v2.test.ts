@@ -106,7 +106,7 @@ test("T-H: 同列: claude・codex の行も update（名前・path）・remove �
   used = [];
   assert.equal(await store.remove("claude"), true);
   assert.equal(await store.get("claude"), null);
-  assert.deepEqual(store.launchFor("claude"), { error: "agent「claude」が見つからない。session の設定で agent を選び直す" });
+  assert.deepEqual(store.launchFor("claude"), { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" });
 });
 
 test("T-H: 起動の計画: terminal の行（path 無し）は今の既定と同じ（null = env・実行 file・置き場を渡さない・置き場を作らない）。path 在りは実行 file だけ。own は置き場の env", async () => {

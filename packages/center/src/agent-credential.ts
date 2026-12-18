@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { AgentLoginError, carryClaudeTrust, ensureNoBrowser, loginEnv, redactTail, type AgentLoginManager, type TrustCarry } from "./agent-login.js";
 import { copyClaudeSettings, copyCodexHome, finalizeOwn, markSwitching, OAUTH_TOKEN_KEY, SwitchCopyError } from "./agent-home-switch.js";
 import type { AgentAuthState } from "./agent-auth.js";
-import { checkExecutableQuick, homeEnvName, homeOfRecord, type AgentKind, type NamedAgent, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
+import { AGENT_GONE, checkExecutableQuick, homeEnvName, homeOfRecord, type AgentKind, type NamedAgent, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
 
 export const CLAUDE_TOKEN_RE = /^sk-ant-oat[A-Za-z0-9_-]{20,}$/;
 export const CLAUDE_TOKEN_MAX = 512;
@@ -230,7 +230,7 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
       return { dir: prep.dir, created: prep.created, switching: true };
     }
     const d = await opts.store.ensureHome(a.id);
-    if (!d) throw new Refuse("置き場を作れない");
+    if (!d) throw new Refuse("保存場所を作れない");
     return { dir: d, created: false, switching: false };
   }
 
@@ -243,19 +243,19 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
     let original: string | null | undefined; // undefined = まだ触っていない、null = file が無かった
     const f = (d: string): string => join(d, "settings.json");
     try {
-      try { h = await homeFor(a); } catch (e) { if (e instanceof Refuse) throw e; throw new Refuse("置き場を作れない"); }
+      try { h = await homeFor(a); } catch (e) { if (e instanceof Refuse) throw e; throw new Refuse("保存場所を作れない"); }
       let cur: Record<string, unknown> = {};
       try { original = await readFile(f(h.dir), "utf8"); } catch { original = null; }
       if (original !== null) {
-        try { const j = JSON.parse(original) as unknown; if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("x"); cur = j as Record<string, unknown>; } catch { original = undefined; throw new Refuse("置き場の settings.json を読めない。何も変えていない"); }
+        try { const j = JSON.parse(original) as unknown; if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("x"); cur = j as Record<string, unknown>; } catch { original = undefined; throw new Refuse("設定を読めない。何も変えていない"); }
       }
       const envObj = cur.env && typeof cur.env === "object" && !Array.isArray(cur.env) ? { ...(cur.env as Record<string, unknown>) } : {};
       envObj[OAUTH_TOKEN_KEY] = token;
-      try { await writeAtomic(f(h.dir), JSON.stringify({ ...cur, env: envObj }, null, 2) + "\n"); } catch { throw new Refuse("settings.json を書けない。前のログインはそのまま"); }
+      try { await writeAtomic(f(h.dir), JSON.stringify({ ...cur, env: envObj }, null, 2) + "\n"); } catch { throw new Refuse("設定を書けない。前のログインはそのまま"); }
       // 書いた置き場で auth status（env は loginEnv。token は settings.json から claude が読む）
-      const p = await opts.agentLogin.probeWith("claude", exe, loginEnv("claude", baseEnv, h.dir, ensureNoBrowser(opts.dir)));
-      if (p.state !== "in") throw new Refuse("保存した token が auth status に効かなかった。前のログインに戻した");
-      try { await opts.store.setLogin(a.id, { ...(h.switching ? { home: "own" as const } : {}), method: "token" }); } catch { throw new Refuse("行を更新できなかった。前のログインに戻した"); }
+      const p = await opts.agentLogin.confirmWith("claude", exe, loginEnv("claude", baseEnv, h.dir, ensureNoBrowser(opts.dir)));
+      if (p.state !== "in") throw new Refuse("保存した token が効かなかった。前のログインに戻した");
+      try { await opts.store.setLogin(a.id, { ...(h.switching ? { home: "own" as const } : {}), method: "token" }); } catch { throw new Refuse("保存できなかった。前のログインに戻した"); }
       if (h.switching) { finalizeOwn(h.dir); await carryClaudeTrust(opts.trust, a.id, baseEnv); }
       return { limit: v.limit };
     } catch (e) {
@@ -320,7 +320,7 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
       if (r.timedOut) throw new Refuse("確認が時間切れ（30 秒）。保存していない");
       loginOut = `${r.stdout}\n${r.stderr}`;
       if (r.code !== 0) return false;
-      const p = await opts.agentLogin.probeWith("codex", exe, env);
+      const p = await opts.agentLogin.confirmWith("codex", exe, env);
       return p.state === "in";
     };
     // 1. 使い捨ての CODEX_HOME で先に通す（codex が auth.json を先に消す・上書きする事が在っても、本番の置き場は無傷）
@@ -340,13 +340,13 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
     let undoCopy = null as (() => Promise<void>) | null;
     const authFile = (d: string): string => join(d, "auth.json");
     try {
-      try { h = await homeFor(a); } catch (e) { if (e instanceof Refuse) throw e; throw new Refuse("置き場を作れない"); }
+      try { h = await homeFor(a); } catch (e) { if (e instanceof Refuse) throw e; throw new Refuse("保存場所を作れない"); }
       try { await lstat(authFile(h.dir)); prev = await readFile(authFile(h.dir)); } catch { prev = null; }
       if (!(await run(h.dir))) throw new Refuse("クレデンシャルが無効（codex が受け付けなかった）。前のログインに戻した");
       if (h.switching) {
         try { undoCopy = (await copyCodexHome(opts.store.defaultHomeFor("codex"), h.dir)).undo; } catch (e) { throw new Refuse(e instanceof SwitchCopyError ? e.message : "codex の会話の写しを作れなかった。切り替えない"); }
       }
-      try { await opts.store.setLogin(a.id, { ...(h.switching ? { home: "own" as const } : {}), method: "token" }); } catch { throw new Refuse("行を更新できなかった。前のログインに戻した"); }
+      try { await opts.store.setLogin(a.id, { ...(h.switching ? { home: "own" as const } : {}), method: "token" }); } catch { throw new Refuse("保存できなかった。前のログインに戻した"); }
       if (h.switching) finalizeOwn(h.dir);
       return { note };
     } catch (e) {
@@ -370,7 +370,7 @@ export function createAgentCredential(opts: AgentCredentialOpts): AgentCredentia
         if (value.length > CODEX_CREDENTIAL_MAX) return fail("値が長すぎる");
         if (/\s/.test(value)) return fail("値の中に空白・改行が在る");
         const a = await opts.store.get(agentId);
-        if (!a) return fail("agent が見つからない");
+        if (!a) return fail(AGENT_GONE);
         // 形の検査は枠に入る前（形が違う物は問い合わせも起こさず、開始の上限も使わない）
         if (a.kind === "claude" && (value.length > CLAUDE_TOKEN_MAX || !CLAUDE_TOKEN_RE.test(value))) return fail("token の形が違う");
         if (a.kind === "codex" && !CODEX_ACCESS_TOKEN_RE.test(value) && !CODEX_PAT_RE.test(value) && !CODEX_API_KEY_RE.test(value)) return fail(CODEX_SHAPE_REASON);

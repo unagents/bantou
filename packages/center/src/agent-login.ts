@@ -13,7 +13,7 @@ import { copyClaudeSettings, copyCodexHome, discardTokenBackup, recoverTokenBack
 import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
 import { LOGIN_CODE } from "./agents/claude/login.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS } from "./agents/codex/mcp.js";
-import { checkExecutableQuick, homeEnvName, homeOfRecord, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
+import { AGENT_GONE, checkExecutableQuick, homeEnvName, homeOfRecord, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
 
 /** 外す時の logout の上限（L7）。 */
 export const LOGOUT_TIMEOUT_MS = 5000;
@@ -62,6 +62,10 @@ export interface AgentLoginTimings {
   verifyMs: number;
   /** 外す時の logout の上限（L7。省く = 5 秒）。 */
   logoutMs?: number;
+  /** ログイン・貼り付けの後の確かめ直し: 間（ms）・回数（2 回目以降）・合わせての上限（ms）。claude が credential を書き終える前に聞く競り合いの備え。 */
+  confirmGapMs: number;
+  confirmRetries: number;
+  confirmMaxMs: number;
 }
 export const DEFAULT_AGENT_LOGIN_TIMINGS: AgentLoginTimings = {
   claudeMs: 10 * 60_000,
@@ -73,6 +77,9 @@ export const DEFAULT_AGENT_LOGIN_TIMINGS: AgentLoginTimings = {
   killStepMs: 2_000,
   urlMs: 20_000,
   verifyMs: 60_000,
+  confirmGapMs: 1_500,
+  confirmRetries: 3,
+  confirmMaxMs: 10_000,
 };
 export const AGENT_LOGIN_MAX_CONCURRENT = 2;
 /** center 全体の login の開始の上限（M3: 1 分に 6 回まで）。 */
@@ -132,6 +139,8 @@ export interface AgentLoginManager {
   beginPaste(agentId: string): { end(): void };
   /** 指定の env で `auth status` / `login status` を 1 回流す（置き場を作らない）。 */
   probeWith(kind: AgentKind, exe: string, env: Record<string, string>): Promise<ProbeResult>;
+  /** probeWith と同じだが、ログイン済み以外（false・読めない・時間切れ）なら短い間を置いて数回まで確かめ直す（ログイン・貼り付けの直後用）。 */
+  confirmWith(kind: AgentKind, exe: string, env: Record<string, string>): Promise<ProbeResult>;
   /** login の試みが終わった時（成功・失敗・取り消し・時間切れ）。解除関数を返す。 */
   onAttemptEnd(fn: (agentId: string, state: AgentLoginState) => void): () => void;
   /** 一覧の login（process を起こさない。覚えが無ければ UNKNOWN）。 */
@@ -399,6 +408,18 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     }));
   }
   const legacy = (r: ProbeResult): AgentLoginCheck => (r.state === "in" ? "OK" : r.state === "out" ? "NONE" : "UNKNOWN");
+  /** ログイン・貼り付けの直後の確かめ。ログイン済みと読めるまで、間を置いて最大 confirmRetries 回・合わせて confirmMaxMs まで確かめ直す。 */
+  async function confirmProbe(kind: AgentKind, exe: string, env: Record<string, string>, stop?: () => boolean): Promise<ProbeResult> {
+    const t0 = Date.now();
+    let r = await runProbe(kind, exe, env);
+    for (let i = 0; i < t.confirmRetries && r.state !== "in" && !(stop?.() ?? false); i++) {
+      if (Date.now() - t0 + t.confirmGapMs >= t.confirmMaxMs) break;
+      await new Promise<void>((res) => setTimeout(res, t.confirmGapMs));
+      if (stop?.() ?? false) break;
+      r = await runProbe(kind, exe, env);
+    }
+    return r;
+  }
   const runStatus = async (kind: AgentKind, exe: string, env: Record<string, string>): Promise<AgentLoginCheck> => legacy(await runProbe(kind, exe, env));
 
   /** 確かめの相手。terminal の行は置き場の env を渡さない（端末のログインを読むだけ。置き場も作らない）。 */
@@ -420,16 +441,16 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       return { kind: a.kind, exe, env };
     }
     let home: string | null;
-    try { home = await opts.store.ensureHome(agentId); } catch (e) { return { reason: `置き場を作れない（${e instanceof Error ? e.message.slice(0, 80) : "不明"}）` }; }
-    if (!home) return { reason: "置き場を作れない" };
+    try { home = await opts.store.ensureHome(agentId); } catch { return { reason: "保存場所を作れない" }; }
+    if (!home) return { reason: "保存場所を作れない" };
     return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser) };
   }
 
   async function target(agentId: string, forLogin = false): Promise<{ kind: AgentKind; exe: string; env: Record<string, string>; switching: Attempt["switching"] }> {
     const a = await opts.store.get(agentId);
     // terminal の行は、ログインの試みの時だけ専用の置き場で扱う（A.9）。確かめは probeAgentLogin（置き場を作らない）
-    if (a && homeOfRecord(a) === "terminal" && !forLogin) throw new AgentLoginError("端末と同じログインの agent の確かめは probeAgentLogin を使う");
-    if (!a) throw new AgentLoginError(`agent「${agentId}」が見つからない`);
+    if (a && homeOfRecord(a) === "terminal" && !forLogin) throw new AgentLoginError("端末と同じログインのエージェントには使えない操作");
+    if (!a) throw new AgentLoginError(AGENT_GONE);
     let exe: string;
     if (a.path) {
       const q = checkExecutableQuick(a.path);
@@ -444,7 +465,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       }
       await sweepAbandoned(agentId);
       let prep: { dir: string; created: boolean };
-      try { prep = await opts.store.prepareHome(agentId); } catch (e) { throw new AgentLoginError(`agent「${agentId}」の置き場を作れない（${e instanceof Error ? e.message.slice(0, 80) : "不明"}）`); }
+      try { prep = await opts.store.prepareHome(agentId); } catch { throw new AgentLoginError("保存場所を作れない"); }
       // 試みの印（成功で消す）。前から在った置き場には付けない（消さない物なので）
       if (prep.created) markSwitching(prep.dir);
       const srcHome = opts.store.defaultHomeFor(a.kind);
@@ -452,7 +473,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, prep.dir, browser), switching: { home: prep.dir, created: prep.created, srcHome, switched: false } };
     }
     const home = await opts.store.ensureHome(agentId);
-    if (!home) throw new AgentLoginError(`agent「${agentId}」の置き場を作れない`);
+    if (!home) throw new AgentLoginError("保存場所を作れない");
     return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser), switching: null };
   }
 
@@ -465,7 +486,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     const cfg = a.kind === "claude" ? a.env.CLAUDE_CONFIG_DIR : undefined;
     let stripped: string | null = null;
     if (cfg) { try { stripped = await stripOauthToken(cfg); } catch { stripped = null; } }
-    const st = await runStatus(a.kind, a.exe, a.env);
+    const st = legacy(await confirmProbe(a.kind, a.exe, a.env, () => isFinal(a.state)));
     if (isFinal(a.state)) { if (stripped !== null && cfg) await restoreSettings(cfg, stripped).catch(() => undefined); return; }
     checks.set(a.agentId, { at: now(), v: st });
     if (st !== "OK") {
@@ -488,7 +509,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     } catch (e) {
       await undo?.().catch(() => undefined);
       if (stripped !== null && cfg) await restoreSettings(cfg, stripped).catch(() => undefined);
-      finish(a, "failed", e instanceof SwitchCopyError ? e.message : "ログインの置き場への切り替えに失敗した");
+      finish(a, "failed", e instanceof SwitchCopyError ? e.message : "ログインの切り替えに失敗した");
       return;
     }
     if (cfg && stripped !== null) await discardTokenBackup(cfg);
@@ -516,11 +537,12 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
         const tg = await probeTarget(agentId);
         if ("reason" in tg) return { state: "unavailable", reason: tg.reason };
         return runProbe(tg.kind, tg.exe, tg.env);
-      })().catch((): ProbeResult => ({ state: "unavailable", reason: "確認できない" })).finally(() => probing.delete(agentId));
+      })().catch((): ProbeResult => ({ state: "unavailable", reason: "確かめられなかった" })).finally(() => probing.delete(agentId));
       probing.set(agentId, p);
       return p;
     },
     probeWith: (kind, exe, env) => runProbe(kind, exe, env),
+    confirmWith: (kind, exe, env) => confirmProbe(kind, exe, env),
     beginPaste(agentId) {
       sweep();
       const curId = byAgent.get(agentId);

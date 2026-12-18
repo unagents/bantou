@@ -130,7 +130,7 @@ test("launchFor: terminal の行（path 無し）は null = 今の既定と同�
   const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => "a-l1", check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }) });
   assert.equal(store.launchFor("claude"), null);
   assert.equal(store.launchFor("codex"), null);
-  assert.deepEqual(store.launchFor("a-none"), { error: "agent「a-none」が見つからない。session の設定で agent を選び直す" });
+  assert.deepEqual(store.launchFor("a-none"), { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" });
   const exe = await fakeExe("codex-l", "codex-cli 0.180.0");
   await store.create({ name: "cx", kind: "codex", path: exe });
   const l = store.launchFor("a-l1");

@@ -157,7 +157,7 @@ export function createAgentAuthState(deps: AgentAuthDeps = {}): AgentAuthState {
     const probe = deps.probe;
     const p = (async () => {
       let r: ProbeResult;
-      try { r = probe ? await probe(id) : { state: "unavailable", reason: "確認できない" }; } catch { r = { state: "unavailable", reason: "確認できない" }; }
+      try { r = probe ? await probe(id) : { state: "unavailable", reason: "確かめられなかった" }; } catch { r = { state: "unavailable", reason: "確かめられなかった" }; }
       results.set(id, { r, at: now() });
       try { pasted.set(id, deps.pastedToken?.(id) === true); } catch { pasted.set(id, false); }
       forced.delete(id);

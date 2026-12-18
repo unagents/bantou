@@ -1,7 +1,7 @@
 import { mkdir, rename } from "node:fs/promises";
 import { claudeTranscriptOutputsAsync, createAttachmentMatcher, findClaudeTranscript, hubIsEmpty, importHistoryIfEmpty, latestClaudeSessionId, readTranscriptTailAsync } from "./conversation/history-import.js";
 import { readSent } from "./conversation/sent-log.js";
-import type { PickResult } from "./named-agents.js";
+import { AGENT_GONE, type PickResult } from "./named-agents.js";
 import { turnErrorText, type NamedLaunch, type NamedResolve } from "./remote-control.js";
 import { errorClassOf } from "./agents/codex/rollout.js";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -410,7 +410,7 @@ export function createSessionManager(opts: {
           createProcessGuard({
             lockPath: (s) => {
               const path = saved.get(s)?.path;
-              if (!path) throw new Error(`session の置き場が分からない: ${s}`);
+              if (!path) throw new Error(`session の場所が分からない: ${s}`);
               return lockFileIn(path);
             },
             log: (m) => log(m),
@@ -1679,7 +1679,7 @@ export function createSessionManager(opts: {
         let kind = input.agent;
         if (input.agentId !== undefined) {
           const na = opts.namedAgentInfo?.(input.agentId) ?? null;
-          if (!na) throw new Error(`agent「${input.agentId}」が無い`);
+          if (!na) throw new Error(AGENT_GONE);
           if (input.agent !== undefined && agentOf(input.agent) !== agentOf(na.kind)) throw new Error(`agent の種類が食い違う: 指定 ${input.agent}、agent「${na.name}」は ${na.kind}`);
           kind = na.kind;
           // 新しく作る session には常に agentId を書く
@@ -2362,7 +2362,7 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         const na = opts.namedAgentInfo?.(agentId) ?? null;
-        if (!na) throw new Error(`agent「${agentId}」が無い`);
+        if (!na) throw new Error(AGENT_GONE);
         const curId = rec.agentId ?? agentOf(rec.agent);
         const cur = (): SessionInfo => {
           const st = supervisor.list().find((p) => p.project === name);

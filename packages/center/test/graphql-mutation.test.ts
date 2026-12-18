@@ -685,7 +685,7 @@ test("agent login: 断る時は OPERATION_FAILED と理由（無い agent・10 �
     // terminal の行（claude）の login は C3 で始められる（断らない）。ここでは触らない
     const none = await t.call(`mutation{ startAgentLogin(agentId: "a-none"){ state } }`);
     assert.equal(none.errors?.[0]?.extensions.code, "OPERATION_FAILED");
-    assert.match(none.errors![0].message, /見つからない/);
+    assert.match(none.errors![0].message, /エージェントは無い/);
     const s = await t.call(`mutation($id: String!){ startAgentLogin(agentId: $id){ attemptId } }`, { id: t.id });
     const id = s.data!.startAgentLogin.attemptId as string;
     const bad = await t.call(`mutation($a: String!, $c: String!){ submitAgentLoginCode(attemptId: $a, code: $c){ state } }`, { a: id, c: "bad code! secret" });

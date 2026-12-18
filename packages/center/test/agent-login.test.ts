@@ -21,7 +21,7 @@ const fs = require("fs"); const path = require("path");
 const home = process.env.CLAUDE_CONFIG_DIR; const mark = path.join(home, "logged-in");
 const a = process.argv.slice(2).join(" ");
 if (process.env.FAKE_ENV_OUT) fs.writeFileSync(process.env.FAKE_ENV_OUT, JSON.stringify(process.env));
-if (a === "auth status --json") { const ok = fs.existsSync(mark); process.stdout.write(JSON.stringify({ loggedIn: ok })); process.exit(ok ? 0 : 1); }
+if (a === "auth status --json") { let ok = fs.existsSync(mark); if (ok && process.env.FAKE_FLAKY) { const cf = path.join(home, "flaky-count"); const n = fs.existsSync(cf) ? Number(fs.readFileSync(cf, "utf8")) : 0; fs.writeFileSync(cf, String(n + 1)); if (n < Number(process.env.FAKE_FLAKY)) ok = false; } process.stdout.write(JSON.stringify({ loggedIn: ok })); process.exit(ok ? 0 : 1); }
 if (a === "auth login --claudeai") {
   if (process.env.FAKE_SILENT) { setInterval(() => {}, 1000); return; }
   if (process.env.FAKE_GRANDCHILD) { const c = require("child_process").spawn(process.execPath, ["-e", "fs=require('fs');fs.writeFileSync(process.argv[1], String(process.pid));setInterval(()=>{},1000)", process.env.FAKE_GRANDCHILD], { stdio: "ignore" }); }
@@ -291,4 +291,24 @@ test("redactTail: hostile long lines finish fast and bare URLs are still hidden"
   }
   assert.equal(redactTail("go to auth.example.com/device?x=1 now"), "go to [url] now");
   assert.equal(redactTail("Auth.Example.COM/x"), "[url]");
+});
+
+test("ブラウザのログインの後の確かめ: 1〜2 回目が false でも間を置いて確かめ直し、succeeded になる", async () => {
+  const { claude, m } = await setup({ confirmGapMs: 20 }, { ...process.env, FAKE_FLAKY: "2" });
+  const v0 = await m.startAgentLogin(claude);
+  await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
+  await m.submitAgentLoginCode(v0.attemptId, "ok");
+  const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x && (x.state === "succeeded" || x.state === "failed") ? x : null; });
+  assert.equal(v.state, "succeeded");
+});
+
+test("ブラウザのログインの後の確かめ: 確かめ直しても false なら failed（回数に上限）", async () => {
+  const { claude, m } = await setup({ confirmGapMs: 20, confirmRetries: 2 }, { ...process.env, FAKE_FLAKY: "99" });
+  const v0 = await m.startAgentLogin(claude);
+  await until(() => m.agentLoginAttempt(v0.attemptId)?.state === "waiting-code");
+  await m.submitAgentLoginCode(v0.attemptId, "ok");
+  const v = await until(() => { const x = m.agentLoginAttempt(v0.attemptId); return x && (x.state === "succeeded" || x.state === "failed") ? x : null; });
+  assert.equal(v.state, "failed");
+  const home = join(dir, "center", "agent-homes", claude);
+  assert.equal(readFileSync(join(home, "flaky-count"), "utf8"), "3");
 });

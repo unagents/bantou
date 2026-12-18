@@ -5,7 +5,7 @@ import { listAgents, setClaudeCheck, claudeExecutableProblem } from "../src/agen
 
 const row = (id: string, kind: "claude" | "codex"): NamedAgentRecord => ({ id, name: id, kind, createdAt: "2026-01-01T00:00:00Z", home: "terminal" });
 
-test("行 0 件は none（理由は全体設定で追加）", () => {
+test("行 0 件は none（理由は center の設定 → エージェント で追加）", () => {
   const r = pickAgentRow([], { agent: "claude" });
   assert.deepEqual(r, { ok: false, why: "none", reason: NO_AGENT_REASON });
 });

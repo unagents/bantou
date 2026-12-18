@@ -55,8 +55,9 @@ export type PickResult =
   | { ok: true; row: NamedAgentRecord }
   | { ok: false; why: "none" | "undecided" | "missing"; reason: string };
 
-export const NO_AGENT_REASON = "エージェントが無い。全体設定でエージェントを追加する";
-export const AGENT_UNDECIDED_REASON = "この session のエージェントが無い。session の設定で選び直す";
+export const AGENT_GONE = "そのエージェントは無い（外された）";
+export const NO_AGENT_REASON = "エージェントが無い。center の設定 → エージェント で追加する";
+export const AGENT_UNDECIDED_REASON = "この session のエージェントが無い。session の設定でエージェントを選び直す";
 
 /**
  * session の記録（agentId・agent）→ 使う行（0.1.111 の唯一の引き方）。
@@ -520,12 +521,12 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     },
     async update(id, input) {
       const first = all(await load()).find((a) => a.id === id);
-      if (!first) throw new NamedAgentError(`agent「${id}」が無い`);
+      if (!first) throw new NamedAgentError(AGENT_GONE);
       const p = input.path ? await checkPath(first.kind, input.path) : undefined;
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
-        if (i < 0) throw new NamedAgentError(`agent「${id}」が無い`);
+        if (i < 0) throw new NamedAgentError(AGENT_GONE);
         const cur = f.agents[i]!;
         if (input.name != null && input.name !== cur.name) {
           const bad = validateName(input.name);
@@ -544,7 +545,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
-        if (i < 0) throw new NamedAgentError(`agent「${id}」が無い`);
+        if (i < 0) throw new NamedAgentError(AGENT_GONE);
         // 使う session の判定は書く直前（列の中）で行う。session の作成は launchFor・getSync で file を読み直すので、外した後に作られた session は「見つからない」で止まる
         const s = using(id);
         if (s.length > 0) throw new NamedAgentError(`この agent を使う session が在る: ${s.join(", ")}`);
@@ -579,7 +580,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       } catch { /* 無い */ }
     },
     async ensureHome(id) {
-      if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
+      if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`エージェントの指定が不正`);
       const cur = loadSync().agents.find((x) => x.id === id);
       // terminal の行は置き場を持たない（env を渡さない = 端末の ~/.claude・~/.codex）
       if (cur && homeOfRecord(cur) === "terminal") return null;
@@ -594,9 +595,9 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       return d;
     },
     async prepareHome(id) {
-      if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
+      if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`エージェントの指定が不正`);
       const cur = loadSync().agents.find((x) => x.id === id);
-      if (!cur) throw new NamedAgentError(`agent「${id}」が無い`);
+      if (!cur) throw new NamedAgentError(AGENT_GONE);
       const root = join(opts.dir, "agent-homes");
       await mkdir(root, { recursive: true, mode: 0o700 });
       const d = join(root, id);
@@ -610,7 +611,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
-        if (i < 0) throw new NamedAgentError(`agent「${id}」が無い`);
+        if (i < 0) throw new NamedAgentError(AGENT_GONE);
         const rec: NamedAgentRecord = { ...f.agents[i]!, ...(patch.home ? { home: patch.home } : {}), ...("method" in patch ? { method: patch.method ?? null } : {}) };
         f.agents[i] = rec;
         await save({ ...f, version: 2 });
@@ -636,13 +637,13 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       return all(loadSync()).find((a) => a.id === id) ?? null;
     },
     pickFor(rec) {
-      try { return pickAgentRow(loadStrictSync().agents, rec); } catch (e) { return { ok: false, why: "undecided", reason: `${(e as Error).message}。session の設定で選び直す` }; }
+      try { return pickAgentRow(loadStrictSync().agents, rec); } catch (e) { return { ok: false, why: "undecided", reason: `${(e as Error).message}。session の設定でエージェントを選び直す` }; }
     },
     launchFor(id) {
-      const missing = { error: `agent「${id}」が見つからない。session の設定で agent を選び直す` };
+      const missing = { error: `${AGENT_GONE}。session の設定でエージェントを選び直す` };
       if (!AGENT_ID_RE.test(id)) return missing;
       let a: NamedAgentRecord | undefined;
-      try { a = loadStrictSync().agents.find((x) => x.id === id); } catch (e) { return { error: `${(e as Error).message}。session の設定で agent を選び直す` }; }
+      try { a = loadStrictSync().agents.find((x) => x.id === id); } catch (e) { return { error: `${(e as Error).message}。session の設定でエージェントを選び直す` }; }
       if (!a) return missing;
       // terminal の行で path が無い = 今の既定の起動のまま（env も実行 file も渡さない）
       if (homeOfRecord(a) === "terminal" && !a.path) return null;

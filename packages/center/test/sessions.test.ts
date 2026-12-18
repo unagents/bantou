@@ -1303,7 +1303,7 @@ test("create: 名前つきの agent は記録に agentId を書き、起動の�
 
 test("create: 無い agentId・種類の食い違いは断る（記録も dir も作らない）", async () => {
   const { mgr } = setup({ namedAgentInfo: namedInfo });
-  await assert.rejects(mgr.create({ name: "pm1", agentId: "a-none" }), /a-none」が無い/);
+  await assert.rejects(mgr.create({ name: "pm1", agentId: "a-none" }), /そのエージェントは無い（外された）/);
   await assert.rejects(mgr.create({ name: "pm2", agentId: "a-work", agent: "codex" }), /種類が食い違う/);
   await assert.rejects(stat(join(dir, "ws", "pm1")));
   assert.deepEqual(mgr.sessionsUsingAgent("a-work"), []);
@@ -1344,7 +1344,7 @@ test("store とつないだ形: 使う session が在る agent の削除は断�
   assert.equal(await store.remove("a-w1"), true);
   // 外した agent の置き場は消える。外した後の起動は既定で起こさず理由
   await assert.rejects(stat(home));
-  assert.deepEqual(store.launchFor("a-w1"), { error: "agent「a-w1」が見つからない。session の設定で agent を選び直す" });
+  assert.deepEqual(store.launchFor("a-w1"), { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" });
 });
 
 // ---- agent の入れ替え（setAgent = setSessionAgent。W44）----
@@ -1421,7 +1421,7 @@ test("setAgent: 今と同じ agent は何もしない。無い session・無い 
   assert.equal(r.restarted, false);
   assert.equal(calls.length, n);
   await assert.rejects(mgr.setAgent("nope", "a-work", { refusal: ok }), /未定義の session/);
-  await assert.rejects(mgr.setAgent("pm1", "a-none", { refusal: ok }), /a-none」が無い/);
+  await assert.rejects(mgr.setAgent("pm1", "a-none", { refusal: ok }), /そのエージェントは無い（外された）/);
 });
 
 test("setAgent: 眠っている session は起こさず記録だけ替える（引継ぎの参照は保つ）。止まっている session も起こさない", async () => {
@@ -1443,10 +1443,10 @@ test("setAgent: 眠っている session は起こさず記録だけ替える（�
 
 test("setAgent: 外された agent を指す眠っている session（W54）は理由つきで起こせず、別の agent を選び直すと次の起動から引ける", async () => {
   await writeFile(join(dir, "sessions.json"), JSON.stringify([{ ...rec("gone"), sleeping: true, agentId: "a-gone" }]));
-  const launch = (id: string) => swLaunch(id) ?? (id === "a-gone" ? { error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" } : undefined);
+  const launch = (id: string) => swLaunch(id) ?? (id === "a-gone" ? { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" } : undefined);
   const { mgr, calls, opts } = setup({ namedAgentInfo: swInfo, namedLaunch: launch });
   await mgr.restore();
-  assert.deepEqual(namedOf(opts.add.gone), { error: "agent「a-gone」が見つからない。session の設定で agent を選び直す" });
+  assert.deepEqual(namedOf(opts.add.gone), { error: "そのエージェントは無い（外された）。session の設定でエージェントを選び直す" });
   assert.equal(mgr.list().find((s) => s.name === "gone")?.agentName, "a-gone");
   calls.length = 0;
   const r = await mgr.setAgent("gone", "a-work", { refusal: ok });
