@@ -88,7 +88,7 @@ export const namedAgentChoices = (list: NamedAgent[], available: (kind: string) 
       kind: a.kind,
       disabled: !av.ok,
       // one that needs a login can be chosen (its session asks for it); the login itself is in the settings
-      description: !av.ok ? (av.reason ?? "この center では使えません") : a.loginStatus === "NEEDS_LOGIN" ? "ログインが必要（center の設定 → エージェント）" : undefined,
+      description: !av.ok ? (av.reason ?? "この center では使えません") : a.loginStatus === "NEEDS_LOGIN" ? "ログインが必要（center の設定 → エージェント）" : a.isNewSessionDefault ? "新しい session の既定" : undefined,
     };
   });
 

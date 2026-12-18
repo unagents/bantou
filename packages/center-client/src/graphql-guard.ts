@@ -31,6 +31,7 @@ export const WEB_ALLOWED_MUTATIONS: readonly string[] = [
   // named agents: the web does the same as the desktop (decision U1 = B); the center checks the path itself
   "createNamedAgent",
   "updateNamedAgent",
+  "setDefaultAgent",
   "deleteNamedAgent",
   "checkAgentExecutable",
   // a named agent's login (the same as the desktop); the center refuses a default agent and checks the code itself

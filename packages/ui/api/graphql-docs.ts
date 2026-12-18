@@ -144,21 +144,31 @@ export const M_SET_SERVER_MAX_PARALLEL = `mutation SetServerMaxParallel($server:
 /** The fields an older center (before 0.1.111) knows. `isDefault` / `login` stay for it. */
 export const NAMED_AGENT_FIELDS_LEGACY = "id name kind isDefault path version versionReason warning login sessions sessionCount";
 /** + the equal-footing fields (named-agents.md A.5). An older center rejects them: the screen asks again with `NAMED_AGENT_FIELDS_LEGACY` (A.12). */
-export const NAMED_AGENT_FIELDS = `${NAMED_AGENT_FIELDS_LEGACY} loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt`;
-/** The documents that return a NamedAgent, for the given field list. */
-export const namedAgentDocs = (fields: string) => ({
+export const NAMED_AGENT_FIELDS_111 = `${NAMED_AGENT_FIELDS_LEGACY} loginStatus loginReason loginExpiresAt loginHome loginMethod checkedAt`;
+/** + the colour and the new-session default (0.1.112). A 0.1.111 center rejects them: the screen asks again with `NAMED_AGENT_FIELDS_111` (the icon stays purple, no default choice). */
+export const NAMED_AGENT_FIELDS = `${NAMED_AGENT_FIELDS_111} color isNewSessionDefault`;
+/** The documents that return a NamedAgent, for the given field list; `color`: the create / update documents take a `color` argument (0.1.112). */
+export const namedAgentDocs = (fields: string, color = fields === NAMED_AGENT_FIELDS) => ({
   Q_NAMED_AGENTS: `query NamedAgents($refreshVersions: Boolean) { namedAgents(refreshVersions: $refreshVersions) { ${fields} } }`,
-  M_CREATE_NAMED_AGENT: `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { ${fields} } }`,
-  M_UPDATE_NAMED_AGENT: `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { ${fields} } }`,
+  M_CREATE_NAMED_AGENT: color
+    ? `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String, $color: String) { createNamedAgent(name: $name, kind: $kind, path: $path, color: $color) { ${fields} } }`
+    : `mutation CreateNamedAgent($name: String!, $kind: String!, $path: String) { createNamedAgent(name: $name, kind: $kind, path: $path) { ${fields} } }`,
+  M_UPDATE_NAMED_AGENT: color
+    ? `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean, $color: String) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath, color: $color) { ${fields} } }`
+    : `mutation UpdateNamedAgent($id: String!, $name: String, $path: String, $clearPath: Boolean) { updateNamedAgent(id: $id, name: $name, path: $path, clearPath: $clearPath) { ${fields} } }`,
   M_CHECK_AGENT_LOGIN: `mutation CheckAgentLogin($agentId: String!) { checkAgentLogin(agentId: $agentId) { ${fields} } }`,
 });
 export const Q_NAMED_AGENTS = namedAgentDocs(NAMED_AGENT_FIELDS).Q_NAMED_AGENTS;
 export const M_CREATE_NAMED_AGENT = namedAgentDocs(NAMED_AGENT_FIELDS).M_CREATE_NAMED_AGENT;
 export const M_UPDATE_NAMED_AGENT = namedAgentDocs(NAMED_AGENT_FIELDS).M_UPDATE_NAMED_AGENT;
+/** The new-session default (0.1.112; `agentId: null` = none). Returns the rows that changed. A 0.1.111 center rejects it (the screen does not offer it). */
+export const M_SET_DEFAULT_AGENT = `mutation SetDefaultAgent($agentId: String) { setDefaultAgent(agentId: $agentId) { id } }`;
 /** Pasting a credential. The value goes only in the variables; it is never logged. A center before 0.1.111 rejects it. */
 export const M_SUBMIT_AGENT_CREDENTIAL = "mutation SubmitAgentCredential($agentId: String!, $credential: String!) { submitAgentCredential(agentId: $agentId, credential: $credential) { ok reason agent { id loginStatus loginReason } } }";
 /** One agent's change (named-agents.md A.5). An older center rejects it: the screen polls `namedAgents` every 3 s. */
 export const S_NAMED_AGENT_CHANGED = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS} } } }`;
+/** The same for a 0.1.111 center (no colour, no new-session default). */
+export const S_NAMED_AGENT_CHANGED_111 = `subscription NamedAgentChanged { namedAgentChanged { id removed agent { ${NAMED_AGENT_FIELDS_111} } } }`;
 export const M_DELETE_NAMED_AGENT = `mutation DeleteNamedAgent($id: String!) { deleteNamedAgent(id: $id) }`;
 /** Switch a session's agent (setSessionAgent). Refused with the reason (busy, kind change without acknowledgement, ...). */
 export const M_SET_SESSION_AGENT = `mutation SetSessionAgent($name: String!, $agentId: String!, $acknowledgeNewConversation: Boolean) { setSessionAgent(name: $name, agentId: $agentId, acknowledgeNewConversation: $acknowledgeNewConversation) { name agent agentId agentName model state sleeping } }`;

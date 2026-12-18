@@ -28,5 +28,5 @@ watch(() => props.active, (v) => v && void list.reload());
     <p>エージェントが無い。先に追加する</p>
     <UButton icon="i-lucide-plus" label="エージェントを追加する" class="min-h-11" data-testid="first-run-add" @click="open = true" />
   </div>
-  <AddAgentWizard v-if="open" v-model:open="open" :existing="list.rows.value.map((r) => r.name)" :paste="!list.legacy.value" @changed="list.reload()" />
+  <AddAgentWizard v-if="open" v-model:open="open" :existing="list.rows.value.map((r) => r.name)" :existing-colors="list.noColor.value ? null : list.rows.value.map((r) => r.color ?? 'indigo')" :paste="!list.legacy.value" @changed="list.reload()" />
 </template>

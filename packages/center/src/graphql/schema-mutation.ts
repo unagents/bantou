@@ -2,9 +2,11 @@
 export const mutationTypeDefs = /* GraphQL */ `
   type Mutation {
     """ 名前つきの agent を作る（path は省けば既定。center が検査する）。 """
-    createNamedAgent(name: String!, kind: String!, path: String): NamedAgent!
+    createNamedAgent(name: String!, kind: String!, path: String, color: String): NamedAgent!
     """ 名前・path を変える（既定の agent は path だけ）。clearPath で既定の探し方に戻す。 """
-    updateNamedAgent(id: String!, name: String, path: String, clearPath: Boolean): NamedAgent!
+    updateNamedAgent(id: String!, name: String, path: String, clearPath: Boolean, color: String): NamedAgent!
+    """ 0.1.112: 新しい session の既定の行を決める（null = 無し）。変わった行（前と後）を返す。 """
+    setDefaultAgent(agentId: String): [NamedAgent!]!
     """ 外す。既定の agent と、使う session が在る agent は断る（OPERATION_FAILED）。 """
     deleteNamedAgent(id: String!): Boolean!
     """ 名前つきの agent の login を始める（docs/design/named-agents.md の credential の取得）。既定の agent・無い agent・10 秒の間隔・同時の上限は OPERATION_FAILED。動いている login が在ればそれを返す。 """

@@ -2,7 +2,7 @@
 import { createSession, createSessionWithAgentId, fetchAgents, sessionPathHints, type CenterAgent } from "../api";
 import { namedAgentList, type NamedAgent } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
-import { setNamedAgentCount } from "../composables/agentView";
+import { setAgentColors, setNamedAgentCount } from "../composables/agentView";
 import { namedAgentChoices } from "../composables/namedAgents";
 import { DEFAULT_AGENT, showAgentPicker } from "../composables/agentView";
 import { draftError, emptyDraft, toCreate } from "../composables/sessionInstructions";
@@ -90,8 +90,9 @@ async function readAgents() {
     if (gone) return;
     list.value = l;
     setNamedAgentCount(l.length);
-    // one agent: chosen for the user; two or more: the user chooses
-    namedPick.value = l.length === 1 ? l[0]!.id : "";
+    setAgentColors(l);
+    // one agent: chosen for the user; two or more: the center's "new-session default" if there is one (it can be changed), else the user chooses
+    namedPick.value = l.length === 1 ? l[0]!.id : (l.find((a) => a.isNewSessionDefault)?.id ?? "");
   } catch (e) {
     if (gone) return;
     if (isSchemaRejection(e)) return void (list.value = "old");

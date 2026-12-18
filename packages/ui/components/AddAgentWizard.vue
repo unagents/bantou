@@ -2,11 +2,12 @@
 // U1 (named-agents A.4): the one way to add an agent — used by the settings list's 「追加」 and the first run.
 // Steps: kind → name (the kind's name filled in) → login → done. The row is made at 「保存」 of the name step.
 import { fetchAgents, type CenterAgent } from "../api";
+import { nextAgentColor } from "../composables/agentView";
 import { agentExecutableCheck, namedAgentCreate, type NamedAgent, type NamedAgentKind } from "../api/center";
 
 const open = defineModel<boolean>("open", { required: true });
 /** `paste`: the center takes a pasted credential (false: an older one). `canLogin`: it can log an agent in at all (a still older one cannot: saved, and closed). */
-const props = withDefaults(defineProps<{ existing: string[]; paste?: boolean; canLogin?: boolean }>(), { paste: true, canLogin: true });
+const props = withDefaults(defineProps<{ existing: string[]; paste?: boolean; canLogin?: boolean; /** The colours the rows use now (null: a center older than 0.1.112, no colour to choose). */ existingColors?: string[] | null }>(), { paste: true, canLogin: true, existingColors: null });
 /** `changed`: an agent was made, or logged in (the list reads again). */
 const emit = defineEmits<{ changed: [agent: NamedAgent] }>();
 
@@ -16,6 +17,8 @@ const kind = ref<NamedAgentKind>("claude");
 const name = ref("");
 const path = ref("");
 const kinds = ref<CenterAgent[]>([]);
+/** 0.1.112: the colour starts as one no row uses yet (all in use: round again); it can be changed here. */
+const color = ref(nextAgentColor(props.existingColors ?? []));
 const created = ref<NamedAgent | null>(null);
 const saving = ref(false);
 const error = ref<string | null>(null);
@@ -64,7 +67,7 @@ async function save() {
   saving.value = true;
   error.value = null;
   try {
-    created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null);
+    created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null, props.existingColors ? color.value : null);
     emit("changed", created.value);
     if (props.canLogin) step.value = "login";
     else close();
@@ -132,6 +135,9 @@ const STEP_TEXT: Record<Step, string | undefined> = { kind: "1/3 使うエージ
         <template v-else-if="step === 'name'">
           <UFormField label="名前" :error="nameError ?? undefined">
             <UInput v-model="name" class="w-full" data-testid="wizard-name" @keydown.enter="save" />
+          </UFormField>
+          <UFormField v-if="existingColors" label="色" description="session 一覧と見出しのアイコンの色">
+            <AgentColorPicker v-model="color" testid="wizard-color" />
           </UFormField>
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
           <div class="flex justify-end gap-2">

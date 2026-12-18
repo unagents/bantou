@@ -48,7 +48,7 @@ export function withLoginFields<T extends { login: string; isDefault?: boolean; 
 const states = new Map<string, CompatState>();
 export function compatFor(key: string): CompatState {
   let s = states.get(key);
-  if (!s) states.set(key, (s = { legacy: false }));
+  if (!s) states.set(key, (s = { legacy: false, noColor: false }));
   return s;
 }
 export const resetNamedAgentCompat = (): void => states.clear();
@@ -57,13 +57,22 @@ export const resetNamedAgentCompat = (): void => states.clear();
  * Run `run(legacy)` with the full fields; when the center rejects the schema, remember it and run again with the old fields.
  * `state` is the center's (`compatFor`).
  */
-export interface CompatState { legacy: boolean }
+export interface CompatState { legacy: boolean; /** The center is 0.1.111 (it has the login fields, not the colour and the new-session default). */ noColor: boolean }
 export async function withCompat<T>(state: CompatState, run: (legacy: boolean) => Promise<T>): Promise<T> {
   if (state.legacy) return run(true);
   try {
     return await run(false);
   } catch (e) {
     if (!isSchemaRejection(e)) throw e;
+    // 0.1.112's fields first: a 0.1.111 center rejects only the colour and the default, then the older still rejects the login fields too
+    if (!state.noColor) {
+      state.noColor = true;
+      try {
+        return await run(false);
+      } catch (e2) {
+        if (!isSchemaRejection(e2)) throw e2;
+      }
+    }
     state.legacy = true;
     return run(true);
   }

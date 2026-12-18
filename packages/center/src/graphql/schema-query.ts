@@ -7,6 +7,8 @@ export const queryTypeDefs = /* GraphQL */ `
     agents: [AgentInfo!]!
     """ 名前つきの agent の一覧（既定の claude・codex を含む）。version は path ごとに覚えた値（path が変わった時に取り直す）。refreshVersions: true で取り直す（「確かめる」）。 """
     namedAgents(refreshVersions: Boolean): [NamedAgent!]!
+    """ 0.1.112: 新しい session の既定の行の id（無し = null）。 """
+    defaultAgentId: String
     """ 名前つきの agent の login の試み。無い・期限が過ぎた物は null。 """
     agentLoginAttempt(attemptId: String!): AgentLoginAttempt
     """ 1 session（同上）。無ければ null。 """

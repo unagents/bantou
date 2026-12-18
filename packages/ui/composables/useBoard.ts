@@ -42,12 +42,14 @@ export interface SessionGroup {
   sleepBlock: string | null;
   /** The agent of the session (`claude`, `codex`, …). */
   agent: string;
-  /** The agent's name to mark the row with (null: claude, which is not marked). */
+  /** 0.1.112: the named agent's id (its colour is the icon's colour; no text of the agent is shown on the row). */
+  agentId: string | null;
+  /** The agent's name for the "cannot open" message only (null: claude). */
   agentText: string | null;
   /** The agent mark's tooltip. */
   agentTip: string;
   /** W33: what the agent + model mark shows (`model` absent: an older center that does not tell it). */
-  modelMark: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel" | "agentName">;
+  modelMark: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel" | "agentName" | "agentId">;
   /** Why this center cannot run the session's agent (null: it can). Such a session has no terminal and cannot be woken or put to sleep. */
   unusable: string | null;
   /** W54: the session's named agent cannot be found (the reason; null = found). */
@@ -131,6 +133,7 @@ export function useBoard() {
           remoteWaiting: remoteWaiting(name),
           remoteIssues: remoteIssues(name),
           agent: DEFAULT_AGENT,
+          agentId: null,
           agentText: null,
           agentTip: "",
           modelMark: {},
@@ -155,7 +158,8 @@ export function useBoard() {
       g.agent = agentOf(r);
       g.agentText = agentMarkText(r);
       g.agentTip = agentTip(r);
-      g.modelMark = { agent: r.agent, capabilities: r.capabilities, model: r.model, effectiveModel: r.effectiveModel };
+      g.agentId = r.agentId ?? null;
+      g.modelMark = { agent: r.agent, capabilities: r.capabilities, model: r.model, effectiveModel: r.effectiveModel, agentId: r.agentId };
       // W41: a named agent (not the kind's default) is shown by its name (the row and the header mark).
       if (namedAgentShown(r)) {
         g.agentText = r.agentName ?? g.agentText;

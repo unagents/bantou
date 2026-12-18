@@ -146,6 +146,10 @@ export const typeDefs = /* GraphQL */ `
     loginMethod: AgentLoginMethod
     """ epoch ms。最後に確かめた時刻。確認中・まだ無いは null。 """
     checkedAt: Float
+    """ 0.1.112: 色の名前（indigo sky emerald lime amber orange rose fuchsia）。session 一覧・見出しのアイコンの色。 """
+    color: String!
+    """ 0.1.112: 「新しい session の既定」の行（全体で 1 つか無し）。 """
+    isNewSessionDefault: Boolean!
   }
 
   enum AgentLoginStatus { SIGNED_IN NEEDS_LOGIN CHECKING UNAVAILABLE IN_PROGRESS }

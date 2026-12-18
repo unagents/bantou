@@ -1,9 +1,8 @@
 <script setup lang="ts">
-// W33: the agent and the model of a session, small (an icon + "Claude · 既定"). A long model name is cut; the full text is the title.
-// W39: when the header is narrow the model name goes first, then the agent name is cut too (the title keeps the full text).
-// The agent's own pick (claude ⇄ codex) is a later step: this only shows what the session uses.
+// W33: the model of a session, small (an icon + the model, e.g. "既定"). A long model name is cut; the full text is the title.
+// 0.1.112: the agent's name / kind is not written here any more (the icon's colour in the header says which agent; the title keeps the full text).
 import { computed } from "vue";
-import { agentDisplayName, modelLabel, sessionModelTip } from "../composables/agentView";
+import { modelLabel, sessionModelTip } from "../composables/agentView";
 import type { Session } from "../types";
 
 const props = defineProps<{ session: Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentId?: string | null; agentName?: string | null }; short?: boolean }>();
@@ -21,10 +20,6 @@ const tip = computed(() => sessionModelTip(props.session));
     :data-model="session.model ?? ''"
   >
     <UIcon name="i-lucide-cpu" class="size-3 shrink-0" aria-hidden="true" />
-    <span class="min-w-0 truncate" data-testid="session-model-agent">{{ agentDisplayName(session) }}</span>
-    <template v-if="session.model !== undefined">
-      <span aria-hidden="true">·</span>
-      <span class="min-w-0 shrink-[1000] truncate" data-testid="session-model-name">{{ modelLabel(session.model, short ? null : session.effectiveModel) }}</span>
-    </template>
+    <span v-if="session.model !== undefined" class="min-w-0 shrink-[1000] truncate" data-testid="session-model-name">{{ modelLabel(session.model, short ? null : session.effectiveModel) }}</span>
   </span>
 </template>

@@ -17,6 +17,7 @@ import TempChatClosed from "../../../ui/components/conversation/TempChatClosed.v
 import TempChatOpening from "../../../ui/components/conversation/TempChatOpening.vue";
 import { useTempChat } from "../../../ui/composables/useTempChat";
 import { useConversationDrop } from "../../../ui/composables/useConversationDrop";
+import { useAgentColors } from "../../../ui/composables/useAgentColors";
 
 import { TERMINAL_VIEW_NOTICE } from "../../../ui/composables/useCenterOld";
 
@@ -27,6 +28,7 @@ const name = computed(() => props.name);
 // The center's list (kept in step by the shared refresh) says whether input is held right after the session was woken.
 const board = useBoard();
 const { centerList } = board;
+useAgentColors();
 const { centerOld } = useCenterOld(() => centerList.value.reachable);
 const { selectedGroup, openSession, settingsFor, settingsDialogOpen, openSettings, fromConfig, onSessionRenamed, onSessionUpdated, loginOpen, onLoggedIn, sleep } =
   useSessionBoard(board, { pick: () => ({ only: name.value }) });

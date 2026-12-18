@@ -2,10 +2,42 @@
 
 > **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
 
+> **0.1.112**: 下の「0.1.112 の決定」の章（エージェントの色・新しい session の既定・行の文字を消す）が、0.1.111 の章に足される。0.1.111 の決定は変えない。
+
 > **0.1.111**: 下の「0.1.111 の決定」の章が、以降の章より優先する（既定の agent・token を受け取らない事・未確認の状態は取り消し。末尾の A.16）。
 
 状態: 設計（code は未変更）。前提の change: openspec `add-agent-adapters`、`add-agent-logins`（後者は本書の「openspec へ反映する差分」で直す）。
 起点: develop 0726a6b。並行: `feat/session-model-agent-switch`（Session.model・setSessionModel）、`design/conversation-view`（claude を stream-json で動かす作り替え）。
+
+## 0.1.112 の決定（エージェントの色と、新しい session の既定）
+
+起点: develop 6d28b103（0.1.111）。**エージェントは全て同列**（0.1.111）のまま。色は見分けの印、既定は「新しい session を作る時の初めの選び」であり、行に格の違いは付けない。
+
+### B.0 利用者の指示（原文）
+
+- 「使ってるエージェントの文字列表示は不要。エージェントの設定で、設定したエージェント設定に色を設定できるように。今セッション一覧のセッション名前にアイコンが紫で表示されてるが、この色を設定したエージェント設定の色に合わせるように修正」
+- 「全体共通のエージェントで、デフォルトのエージェントを指定しておけるようにする」
+
+### B.1 決めた事
+
+| 論点 | 決め |
+|---|---|
+| 文字 | session 一覧の行と session の見出し（SessionModelMark）から、使っているエージェントの名前・種類の文字（「Claude · 既定」の「Claude ·」、行の 2 段目の札）を消す。model（「既定」など）は残す。どのエージェントかはアイコンの色で分かる。title / aria-label には名前が残る（色だけに頼らない為）。session の設定のエージェントの選択は名前のまま |
+| 色 | 決まった 8 色の名前（`indigo sky emerald lime amber orange rose fuchsia`）。自由な色は置かない。値（hex）は画面が持つ（indigo は今のアイコンの紫 #6366f1）。agents.json の行の `color`。GraphQL `NamedAgent.color`、`updateNamedAgent(color)`、`createNamedAgent(color)` |
+| 初めの色 | 色の無い（不正な）行を読むと、id `claude` は indigo、ほかは使っていない色を file の順に（使われている回数が最も少ない色。同数なら palette の順 = 全部使っていれば順に回る）。新しい行は同じ規則で初めの色を持ち、追加の画面で変えられる。読んだ時に決めるだけで、次に file を書く時に残る |
+| アイコン | session 一覧の名前の左と見出しのアイコンを、その session の `agentId`（無ければ kind の id）の行の色で出す。行が無い（外された）session は灰色（#64748b）。色が変わると `namedAgentChanged`（`color` を含む）で開いたままの画面も替わる。一覧が未読・0.1.111 の center（色が無い）は今の紫 |
+| 既定 | agents.json の上の段に `defaultAgentId`。GraphQL: `NamedAgent.isNewSessionDefault`、`Query.defaultAgentId`、`Mutation.setDefaultAgent(agentId: String)`（null = 無し。変わった行を返し、`namedAgentChanged` を流す）。web の許可: `updateNamedAgent` は元から、`setDefaultAgent` を足す |
+| 既定の効く所 | ① session の追加の画面で初めから選ばれている（変えられる。2 件以上でも作れる）② `coordinator_session_create` の agent 省略 = 既定（既定が無ければ 1 件ならその行、複数は断る = 今の動き）③ 古い画面の createSession（agent も agentId も無い）も既定を先に使う（`pickAgentRow` の `defaultId`。種類や agentId の指定が先） |
+| 既定の決まり | 既定の行を外したら null（無し）。全く新しい環境（行が 0 件・key 無し）では最初に足した行が既定。key が無く行が在る前からの環境（0.1.111 から上げた時）は id `claude` の行が在ればそれ、無ければ無し。**どれも key が無い時に 1 回だけ**: file に `defaultAgentId`（文字か null）が書かれた後は勝手に変えない（key の無い = まだ決めていない、null = 利用者が無しにした） |
+| 一覧の印 | 既定の行に小さな印「新しい session の既定」。「メイン」などの格の違いに見える言葉は使わない。選ぶのは「新しい session の既定」の select（無しも可） |
+| 互換 | agents.json の version は 2 のまま |
+
+### B.2 0.1.111 の center との互換
+
+- 読み手（`parseRows`）は行を `{ ...a }` で写し、書き手は `agents` の行をそのまま書く。**行の `color` は 0.1.111 の center が書き戻しても残る**。
+- 0.1.111 の `load()` は `{ version, agents }` だけを持つので、**上の段の `defaultAgentId` は 0.1.111 が file を書き戻す時（agent の追加・変更・外す・ログインの成功）に消える**。0.1.112 に戻ると key が無いので、前からの環境の規則（id `claude` の行が在ればそれが既定）で既定が入り直るだけで、壊れない（`named-agents-0112.test.ts`）。利用者が選んだ既定は、0.1.111 を挟むと claude の行か無しに戻る。
+- 新しい画面 + 古い center: `color` `isNewSessionDefault` を含む document は検証で断られる。画面は 0.1.111 の field に落として（記憶する）読み直し、アイコンは今の紫、既定の選択・色の選択は出さない。`namedAgentChanged` の document も同じに落とす。更に古い center（0.1.111 より前）は今まで通り 3 段目（古い field）。
+- 古い画面 + 新しい center: 画面は新しい field を頼まないだけで、`createSession` は既定を先に使う。
 
 ## 0.1.111 の決定（エージェントは全て同列）
 
