@@ -8,7 +8,7 @@ const session = (name: string, more: object = {}) =>
 describe("the login step (A.8・A.9)", () => {
   test("what to paste; codex says the API key is billed", () => {
     assert.match(credentialHelp("claude").join(), /claude setup-token で作った長期の token/);
-    assert.match(credentialHelp("codex").join(), /API key.*access token.*API の課金/);
+    assert.match(credentialHelp("codex").join(), /API key.*access token.*API の課金.*1 回だけ短い問い合わせで確かめ/);
   });
   test("white space in a pasted value is dropped", () => {
     assert.equal(credentialValue(" sk-ab\n cd\t"), "sk-abcd");

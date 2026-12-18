@@ -125,7 +125,7 @@ test("what is told before: codex's key is billed; an agent on the terminal's log
   const sec = await openSettings(page, { careery: { agent: "codex", agentId: "codex", agentName: "codex" } });
   const own = "このエージェント専用のログインを作る。端末で使っている claude・codex のログインは変わらない";
   let row = await openPaste(page, sec, "codex");
-  await expect(row.getByTestId("agent-credential-help").locator("p")).toHaveText(["API key（sk- で始まる）か access token を貼る", "API key は API の課金になる（ChatGPT の契約とは別）"]);
+  await expect(row.getByTestId("agent-credential-help").locator("p")).toHaveText(["API key（sk- で始まる）か access token を貼る", "API key は API の課金になる（ChatGPT の契約とは別）。貼った時に 1 回だけ短い問い合わせで確かめ、その分も課金になる"]);
   await expect(row.getByTestId("agent-login-inherited").locator("p")).toHaveText([
     own,
     "過去の会話は写して引き継ぐ（続かない時は新しい会話から始まる）",

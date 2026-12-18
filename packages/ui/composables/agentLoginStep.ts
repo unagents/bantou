@@ -6,7 +6,7 @@ import { sleepBlock } from "./sessionStatus";
 /** What to paste, per kind. */
 export const credentialHelp = (kind: string): string[] =>
   kind === "codex"
-    ? ["API key（sk- で始まる）か access token を貼る", "API key は API の課金になる（ChatGPT の契約とは別）"]
+    ? ["API key（sk- で始まる）か access token を貼る", "API key は API の課金になる（ChatGPT の契約とは別）。貼った時に 1 回だけ短い問い合わせで確かめ、その分も課金になる"]
     : ["claude setup-token で作った長期の token を貼る（sk-ant-oat で始まる）"];
 
 /** A pasted value as sent: a token has no white space (a terminal may have broken it into lines). */
