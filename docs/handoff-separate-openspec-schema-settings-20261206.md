@@ -10,7 +10,7 @@
 - 調査段階。見えている結果では、実装ソースの変更・テスト実行・planning artifact 作成・承認・apply start／finish の成功を確認していない。
 - 古い会話は省略されている。requirement 本文と元の合意仕様は、現在の可視範囲では取得できていない。題からタブ構成や steps のデータ形式を推測して実装しない。
 - 最新の依頼は「引継ぎを作成」。この文書の更新以外に作業を進める必要はない。
-- **最新の状態は末尾の「10. 2026-12-18 の作業状況」。1〜9 節は 2026-12-06 時点の古い状態で、「調査段階」「実装していない」という記述は現状と合わない。**
+- **最新の状態は末尾の「11. 2026-12-18 の結論」。この requirement は origin/develop で実装済みで、この文書がある手元の develop は古い系統。1〜9 節は 2026-12-06 時点、10 節は 11 節の調査より前の記録で、どちらも現状と合わない記述がある。**
 - 2026-12-06 時点の調査結果・結果待ちの操作は「9. 追加調査と最新の再開地点」にある。実装・planning 作成・承認・apply start／finish は、その後の可視結果でも成功を確認していない。
 
 ### 再開時に受け取る結果
@@ -310,7 +310,7 @@ OpenSpec の `list(store=bantou)` は 5 requirements を返した。関連しそ
 5. 実装に進む許可・条件が整ったら apply instructions を再確認し、実装ファイル変更前に start を記録する。
 6. 未読の SettingsDialog template・関連設定画面・テストを確認して実装と検証を行う。全 task 完了まで finish としない。
 
-## 10. 2026-12-18 の作業状況（最新）
+## 10. 2026-12-18 の作業状況（11 節の調査より前）
 
 1〜9 節は 2026-12-06 時点の記録。この節が最新。この節を書いた会話は古い発言が省略されており、省略部分の作業内容はここに含めていない。
 
@@ -366,3 +366,46 @@ OpenSpec の `list(store=bantou)` は 5 requirements を返した。関連しそ
 5. 未コミットの 4 ファイルをコミットする（`CLAUDE.md` と未追跡のものは含めない。`CLAUDE.md` の扱いは利用者に確認する）。
 6. E2E 全件を remote Linux host の worker で 1 回流す。Mac では流さない。
 7. 全 task が完了し、apply start が記録されていることを確かめてから finish を記録する。
+
+## 11. 2026-12-18 の結論（最新）
+
+10 節を書いた後に OpenSpec MCP に届き、git の系統を調べた。10 節の「requirement 本文: 未読」「planning と apply: 未確認」「コミット: していない」は、この節で置き換わる。
+
+### 結論
+
+- requirement `58d47f4f-eceb-4bd2-9294-e53339d9cb32`（change `separate-openspec-schema-settings`）は、OpenSpec の記録では完了している。`instructions`（artifact `apply`）は `state: all_done`、tasks 18 件中 18 件完了。`show` の `apply_start_date` は 2026-12-10T23:14:29Z、`apply_finish_date` は 2026-12-12T09:57:26Z。この finish はこの節を書いた会話が記録したものではない。
+- その実装は `origin/develop` に入っている。tasks 4.3 の `67bacd18` と、`3db9c747`（header の「接続」「center」と center の画面の 4 タブ）、`79a4c2ef` は `origin/develop` の祖先。`origin/develop` には `CenterStatusPanel.vue`・`GuardrailSchemaEditor.vue`・`GuardrailSchemaStepFields.vue`・`guardrailSchemaSteps.ts`・`settings-tabs.spec.ts`・`settings-openspec.spec.ts` がある。
+- 手元の `develop` は古い系統。`origin/develop`（`53c5ea59` bantou 0.1.110 cask）より 2 コミット進み、1112 コミット遅れている。分岐点は `5ff8de13`（bantou 0.1.78、2026-12-06）。進んでいる 2 つは `e16e16e3`（2026-12-06 の WIP）と `230119d2`（2026-12-18）。どちらも `origin/develop` に入っていない。push していない。
+- 手元の系統の実装（1 つの `SettingsDialog` に 3 タブ、`SchemaStepsField.vue`、`schemaSteps.ts`、`GuardrailSchemasField.vue` の変更）は、requirement の「利用者の決定（2026-12-11）」より前の形で、本文（header の釦 2 つ、center の画面の 4 タブ）と合わない。`SchemaStepsField.vue`・`schemaSteps.ts`・`GuardrailSchemasField.vue` は `origin/develop` に無い（tasks 3.1 は `GuardrailSchemasField.vue` を消したとしている）。
+- したがって 10 節の「実施内容」（step 削除の修正、既存 E2E のタブ対応、範囲外 port のテスト）は、古い系統に対する作業。`230119d2` としてコミットしたが、本流には要らないと見ている。本流の部品に同じ不具合があるかは調べていない。
+
+### この節で確認した事実（2026-12-18）
+
+- `git status -sb`: `develop...origin/develop [ahead 2, behind 1112]`。最後の fetch は 2026-12-18 01:40（`.git/FETCH_HEAD` の時刻）。その後の remote の変化は見ていない。
+- worktree `.worktrees/jai-driver`（branch `feat/jai-driver`、`53c5ea59`）に `CenterStatusPanel.vue`・`settings-tabs.spec.ts`・`settings-openspec.spec.ts` がある。この worktree には未コミットの変更（`packages/center/src/` 以下）があり、この作業のものではない。触っていない。
+- `origin/develop` の `docs` にある handoff は `docs/handoff.md` だけ。この文書は `origin/develop` に無い。
+- `origin/develop` の `CLAUDE.md` に「作業終了時の引継ぎ」の文字列は無い。手元の `CLAUDE.md` の未コミットの 8 行は手元だけの変更。
+- `origin/develop` の `packages/desktop/src/components/AppHeader.vue` を `data-testid="open-..."` で grep した結果は 0 件。file の場所か testid の書き方が変わったのかは調べていない。
+- OpenSpec MCP は 2026-12-18 の 2 度目の試行で届いた（1 度目は 8 秒でタイムアウト）。引数は `status` が `{store, requirement}`、`instructions` が `{store, change, requirement, artifact}`、`show` の design は `{store, change, artifact}`。
+- design の本文は読んだ。tasks は `instructions` の一覧で読んだ（5.2 の説明は途中で切れた出力しか見ていない）。proposal と specs の本文は読んでいない。
+
+### コミット
+
+- `230119d2 fix(ui): emit one change event per schema step edit; adapt e2e to settings tabs`: 10 節の未コミット 4 ファイルとこの文書（10 節まで）。
+- この 11 節の追記は別のコミット（下の「次に再開する手順」1 の `git log` で確かめる）。
+- `CLAUDE.md` はコミットしていない。未追跡の `.codex/`・`.worktrees/`・`AGENTS.md` も触っていない。
+
+### 未実施・未確認
+
+- 手元の `develop` を `origin/develop` に合わせる操作（reset・rebase・merge）はしていない。利用者の判断が要る。
+- `origin/develop` の code でのテスト（E2E・unit・typecheck）は、この会話では流していない。tasks 4.1・4.2 の「通過」は OpenSpec の記録で、自分では確かめていない。
+- screenshot による画面確認はしていない。tasks 5.2 は master-cap が mock の PNG で確かめたとしている。
+- E2E 全件は未実施（10 節のとおり）。10 節の「E2E は 30 本」は手元の古い系統の数。
+- 10 節の `session-board-sleep-failed.test.ts` の失敗と typecheck の警告が `origin/develop` にもあるかは調べていない。
+
+### 次に再開する手順
+
+1. `git fetch` の後、`git status -sb` と `git log --oneline -3` で、手元の `develop` がまだ 2 コミットだけ進んだ古い系統かを見る。
+2. 利用者に、手元の `develop` の扱いを確認する。案: 2 コミット（`e16e16e3`・`230119d2` とこの節のコミット）を別名の branch に残してから `develop` を `origin/develop` に合わせる。`CLAUDE.md` の未コミットの 8 行をどうするかも一緒に確認する。確認なしに reset しない。
+3. この requirement に対する追加の作業は、OpenSpec の記録上は残っていない。新しい依頼が無ければ、実装は進めない。
+4. 本流で作業する時は、`origin/develop` から worktree を切る。手元の `develop` 直下で実装を続けない。
