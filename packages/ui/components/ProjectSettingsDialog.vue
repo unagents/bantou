@@ -151,6 +151,7 @@ async function saveAndRestart() {
         />
         <SessionAgentField v-if="row" :key="`agent-${name}`" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
         <SessionModelField v-if="row" :key="name" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
+        <SessionAgentOptionsField v-if="row" :key="`agent-options-${name}`" :name="name" :row="row" :disabled="!!unusable" @updated="emit('updated')" />
         <ProjectSettingsFields v-model="draft" id-prefix="settings" :can-pick="canPick" session-scope :agent="agentScope" @error="actionError = $event" />
         <p v-if="problem" class="text-cork-danger-text text-xs" data-testid="settings-problem">{{ problem }}</p>
         <div class="flex items-center justify-end gap-2">

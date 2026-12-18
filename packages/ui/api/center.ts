@@ -198,7 +198,6 @@ export async function serverMaxParallelSet(server: string, maxParallel: number |
   return (await graphql.request<{ setServerMaxParallel: SetServerMaxParallelResult }>(M_SET_SERVER_MAX_PARALLEL, { server, maxParallel })).setServerMaxParallel;
 }
 
-export type NamedAgentKind = "claude" | "codex";
 export type NamedAgentLogin = "OK" | "NONE" | "UNKNOWN" | "IN_PROGRESS";
 export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number };
 export type AgentExecutableCheck = { ok: boolean; kind: string | null; resolvedPath: string | null; version: string | null; reason: string | null; warning?: string | null };
@@ -208,7 +207,7 @@ export async function namedAgentList(): Promise<NamedAgent[]> {
   return (await graphql.request<{ namedAgents: NamedAgent[] }>(Q_NAMED_AGENTS)).namedAgents;
 }
 /** Create a named agent; the center checks the path (rejects with the reason). */
-export async function namedAgentCreate(name: string, kind: NamedAgentKind, path?: string | null): Promise<NamedAgent> {
+export async function namedAgentCreate(name: string, kind: string, path?: string | null): Promise<NamedAgent> {
   return (await graphql.request<{ createNamedAgent: NamedAgent }>(M_CREATE_NAMED_AGENT, { name, kind, path: path ?? null })).createNamedAgent;
 }
 /** Rename / change the path (`clearPath` returns to the default lookup). */
@@ -220,7 +219,7 @@ export async function namedAgentDelete(id: string): Promise<boolean> {
   return (await graphql.request<{ deleteNamedAgent: boolean }>(M_DELETE_NAMED_AGENT, { id })).deleteNamedAgent;
 }
 /** Check an executable before saving (version or the reason). */
-export async function agentExecutableCheck(kind: NamedAgentKind, path: string): Promise<AgentExecutableCheck> {
+export async function agentExecutableCheck(kind: string, path: string): Promise<AgentExecutableCheck> {
   return (await graphql.request<{ checkAgentExecutable: AgentExecutableCheck }>(M_CHECK_AGENT_EXECUTABLE, { kind, path })).checkAgentExecutable;
 }
 

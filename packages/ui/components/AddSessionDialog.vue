@@ -30,7 +30,7 @@ const namedItems = computed(() =>
   namedAgentChoices(named.value ?? [], (kind) => {
     const a = agents.value.find((x) => x.id === kind);
     return a ? { ok: a.available, reason: a.reason } : { ok: true };
-  }),
+  }, agents.value),
 );
 const namedPicked = computed(() => named.value?.find((a) => a.id === namedPick.value) ?? null);
 watch(namedPicked, (a) => {

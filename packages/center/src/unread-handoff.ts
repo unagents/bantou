@@ -6,6 +6,7 @@
 import { realpathSync } from "node:fs";
 import type { LinkPeer, PeerMark, ServerLink, TakenMessage } from "./server-link.js";
 import type { SleepGate } from "./sleep-gate.js";
+import { isDefaultAgent } from "./agents/registry.js";
 
 /** 止める前に控える物: 渡す先の印と、止める claude の登録（後で同じ名前で現れた別の登録から引き取らない）。 */
 interface TakeCtx {
@@ -76,7 +77,7 @@ export function createUnreadHandoff(deps: {
 
 /**
  * claude の session が準備完了になった時、止める時に引き取った預かり（pending-sleep-messages）が残っていれば渡す（gate.onReady）。
- * codex・stand-in の session は通さない（身代わりが受けた物は身代わりの側で預かる）。眠っている session は gate が起こさない。
+ * 通すのは能力 messenger が in-session の部品だけ。stand-in の session（codex）は通さない（身代わりが受けた物は身代わりの側で預かる）。眠っている session は gate が起こさない。
  * daemon と test が同じ配線を使う。
  */
 export function wireReadyHandoff(o: {
@@ -88,7 +89,10 @@ export function wireReadyHandoff(o: {
   return o.events.subscribe((name, evs) => {
     if (!evs.some((e) => e.type === "ready")) return;
     const s = o.infoOf(name);
-    if (!s || (s.agent ?? "claude") !== "claude" || s.capabilities?.messenger === "stand-in") return;
+    if (!s) return;
+    // 能力 messenger が in-session の部品だけ通す。能力が無い（null・省略）時は既定の部品だけ（前と同じ）
+    const messenger = s.capabilities?.messenger;
+    if (messenger === undefined ? !isDefaultAgent(s.agent) : messenger !== "in-session") return;
     void o.gate().onReady(name).catch((e: unknown) => o.log(`準備完了の受け渡しに失敗: ${name} ${e instanceof Error ? e.message : String(e)}`));
   });
 }

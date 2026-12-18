@@ -22,6 +22,11 @@ export const CLAUDE_CAPABILITIES: AgentCapabilities = {
   instructions: "every-launch",
   conversationId: "caller-assigned",
   messenger: "in-session",
+  conversation: true,
+  tempChat: true,
+  modelExample: "opus、sonnet、claude-sonnet-4-5",
+  launchContext: "self",
+  history: "center-transcript",
 };
 
 /** `--continue` の起動がこの時間内に接続前で終了したら「復帰できなかった」とみなす。 */

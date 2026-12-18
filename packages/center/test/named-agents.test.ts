@@ -53,7 +53,7 @@ test("既定の agent は file が無くても在り、file に書かれない�
   const users = new Map<string, string[]>();
   const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, newId: () => `a-${++n}`, check: async (k, p) => ({ ok: true, kind: k, resolvedPath: p, version: "1.0.0" }), sessionsUsing: (id) => users.get(id) ?? [] });
   const list0 = await store.list();
-  assert.deepEqual(list0.map((a) => [a.id, a.isDefault]), [["claude", true], ["codex", true]]);
+  assert.deepEqual(list0.map((a) => [a.id, a.isDefault]), [["claude", true], ["codex", true], ["jai", true]]);
   const a = await store.create({ name: "work", kind: "claude", path: "/opt/c/claude" });
   assert.equal(a.id, "a-1");
   await assert.rejects(store.create({ name: "work", kind: "codex" }), NamedAgentError);
@@ -73,13 +73,13 @@ test("既定の agent は file が無くても在り、file に書かれない�
   await assert.rejects(store.remove("a-1"), /s1/);
   users.clear();
   assert.equal(await store.remove("a-1"), true);
-  assert.equal((await store.list()).length, 2);
+  assert.equal((await store.list()).length, 3);
 });
 
 test("path の検査に落ちたら保存しない", async () => {
   const store = createNamedAgentStore({ dir: dir, defaultHomes: { claude: join(dir, "fake-home-claude"), codex: join(dir, "fake-home-codex") }, check: async () => ({ ok: false, reason: "path の file が無い" }) });
   await assert.rejects(store.create({ name: "w", kind: "claude", path: "/no/such" }), /path の file が無い/);
-  assert.equal((await store.list()).length, 2);
+  assert.equal((await store.list()).length, 3);
 });
 
 test("agent ごとの置き場は 0700。既定の agent は null", async () => {

@@ -6,17 +6,20 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, lstatSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { findAuthUrl, isAuthUrl } from "./agents/claude/auth-url.js";
 import { LOGIN_CODE } from "./agents/claude/login.js";
 import { SHELL_ENV_EXCLUDE_PATTERNS } from "./agents/codex/mcp.js";
-import { checkExecutableQuick, DEFAULT_AGENT_IDS, homeEnvName, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
+import { agentDescriptors, descriptorOf, type AgentLoginSpec } from "./agents/registry.js";
+import { checkExecutableQuick, isDefaultAgentId, type AgentKind, type NamedAgentRecord, type NamedAgentStore } from "./named-agents.js";
+
+/** 種類ごとの login の記述（記述表から。null = bantou から login を扱わない種類）。 */
+const loginOf = (kind: AgentKind): AgentLoginSpec | null => descriptorOf(kind)?.login ?? null;
 
 /** 外す時の logout の上限（L7）。 */
 export const LOGOUT_TIMEOUT_MS = 5000;
 
 /** logout の引数（L7）。claude: `auth logout`、codex: `logout`。 */
 export function logoutArgs(kind: AgentKind): string[] {
-  return kind === "claude" ? ["auth", "logout"] : ["logout"];
+  return [...(loginOf(kind)?.logoutArgs ?? [])];
 }
 
 export type AgentLoginState = "starting" | "waiting-code" | "waiting-device" | "verifying" | "succeeded" | "failed" | "cancelled" | "timeout";
@@ -152,19 +155,19 @@ function redactBareUrls(l: string): string {
 function excludedByPattern(k: string): boolean {
   return SHELL_ENV_EXCLUDE_PATTERNS.some((p) => (p.endsWith("*") ? k.startsWith(p.slice(0, -1)) : k === p));
 }
-const OPENAI_URL_RE = /https:\/\/(?:[a-z0-9-]+\.)*openai\.com\/[A-Za-z0-9._~\/?=&%-]*/;
 
 /** 親の env から認証に関わる物を除き、置き場と BROWSER を置く。 */
 export function loginEnv(kind: AgentKind, base: NodeJS.ProcessEnv, home: string, browser: string): Record<string, string> {
+  const d = descriptorOf(kind);
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
     if (v === undefined) continue;
     if (/^(CLAUDE|ANTHROPIC)/.test(k)) continue;
     if (excludedByPattern(k)) continue;
-    if (kind === "codex" && (/^CODEX_/.test(k) || k === "OPENAI_API_KEY")) continue;
+    if (d?.login?.stripEnv(k)) continue;
     env[k] = v;
   }
-  env[homeEnvName(kind)] = home;
+  if (d?.home.envName) env[d.home.envName] = home;
   env.BROWSER = browser;
   return env;
 }
@@ -264,18 +267,19 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
   function onOutput(a: Attempt, chunk: string): void {
     if (isFinal(a.state)) return;
     a.tail = (a.tail + chunk.replace(ANSI_RE, "")).slice(-TAIL_BYTES);
-    if (a.kind === "claude") {
-      if (!a.url) {
-        const u = findAuthUrl(a.tail) ?? fallbackVisitUrl(a.tail);
-        if (u) a.url = u;
-      }
+    const spec = loginOf(a.kind);
+    if (!spec) return;
+    if (!a.url) {
+      const u = spec.findUrl(a.tail);
+      if (u) a.url = u;
+    }
+    if (spec.flow === "paste-code") {
       if (a.tail.replace(/\s+/g, "").toLowerCase().includes("pastecodehere")) a.sawPrompt = true;
       // URL が出れば code を待つ（待つ文の無い版でも）
       // code 待ちの文だけで URL が出ない時も code を受ける（loginUrl は null のまま）
       if ((a.url || a.sawPrompt) && a.state === "starting") a.state = "waiting-code";
       if ((a.url || a.sawPrompt) && a.stepTimer && a.state !== "verifying") { clearTimeout(a.stepTimer); a.stepTimer = null; }
     } else {
-      if (!a.url) { const m = OPENAI_URL_RE.exec(a.tail); if (m) a.url = m[0].replace(/[.,)]+$/, ""); }
       if (!a.deviceCode) {
         const rest = a.tail.replace(/https?:\/\/\S+/g, " ");
         const m = DEVICE_CODE_RE.exec(rest) ?? DEVICE_CODE_FALLBACK_RE.exec(rest);
@@ -283,13 +287,6 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       }
       if (a.url && a.deviceCode && a.state === "starting") a.state = "waiting-device";
     }
-  }
-
-  function fallbackVisitUrl(text: string): string | undefined {
-    const i = text.indexOf("visit:");
-    if (i < 0) return undefined;
-    const m = /https:\/\/\S+/.exec(text.slice(i));
-    return m && isAuthUrl(m[0]) ? m[0] : undefined;
   }
 
   function withStatusSlot<T>(fn: () => Promise<T>): Promise<T> {
@@ -300,8 +297,10 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
 
   /** `auth status --json` / `login status` を同じ env で流す。 */
   function runStatus(kind: AgentKind, exe: string, env: Record<string, string>): Promise<AgentLoginCheck> {
+    const spec = loginOf(kind);
+    if (!spec) return Promise.resolve<AgentLoginCheck>("UNKNOWN");
     return withStatusSlot(() => new Promise<AgentLoginCheck>((res) => {
-      const args = kind === "claude" ? ["auth", "status", "--json"] : ["login", "status"];
+      const args = [...spec.statusArgs];
       let child: ChildProcess;
       try { child = spawn(exe, args, { env, shell: false, detached: true, stdio: ["ignore", "pipe", "ignore"] }); } catch { res("UNKNOWN"); return; }
       let out = "";
@@ -315,19 +314,13 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
         kill();
         if (done) return;
         done = true;
-        if (kind === "codex") { res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN"); return; }
-        // claude: json の loggedIn だけを読む（他の項目は保持しない）。json が読めなければ終了 code
-        let logged: unknown;
-        try { logged = (JSON.parse(out) as { loggedIn?: unknown }).loggedIn; } catch { logged = undefined; }
-        if (logged === true) res("OK");
-        else if (logged === false) res("NONE");
-        else res(code === 0 ? "OK" : code === 1 ? "NONE" : "UNKNOWN");
+        res(spec.readStatus(code, out));
       });
     }));
   }
 
-  async function target(agentId: string): Promise<{ kind: AgentKind; exe: string; env: Record<string, string> }> {
-    if (DEFAULT_AGENT_IDS.includes(agentId)) throw new AgentLoginError("既定の agent の login はここでは扱わない（session の再ログインの道を使う）");
+  async function target(agentId: string): Promise<{ kind: AgentKind; login: AgentLoginSpec; exe: string; env: Record<string, string> }> {
+    if (isDefaultAgentId(agentId)) throw new AgentLoginError("既定の agent の login はここでは扱わない（session の再ログインの道を使う）");
     const a = await opts.store.get(agentId);
     if (!a || a.isDefault) throw new AgentLoginError(`agent「${agentId}」が見つからない`);
     let exe: string;
@@ -338,8 +331,10 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     } else exe = await defaultExe(a.kind);
     const home = await opts.store.ensureHome(agentId);
     if (!home) throw new AgentLoginError(`agent「${agentId}」の置き場を作れない`);
+    const login = loginOf(a.kind);
+    if (!login) throw new AgentLoginError(`${a.kind} の login は bantou からは扱わない`);
     const browser = ensureNoBrowser(opts.dir);
-    return { kind: a.kind, exe, env: loginEnv(a.kind, baseEnv, home, browser) };
+    return { kind: a.kind, login, exe, env: loginEnv(a.kind, baseEnv, home, browser) };
   }
 
   async function verify(a: Attempt, code: number | null): Promise<void> {
@@ -378,8 +373,9 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       const tg = await target(agentId);
       lastStart.set(agentId, n);
       globalStarts.push(n);
-      const args = tg.kind === "claude" ? ["auth", "login", "--claudeai"] : ["login", "--device-auth"];
-      const limit = tg.kind === "claude" ? t.claudeMs : t.codexMs;
+      const args = [...tg.login.loginArgs];
+      // 上限は login の形ごと（code を貼る形 = claudeMs、device code の形 = codexMs。設定の名前は今のまま）
+      const limit = tg.login.flow === "paste-code" ? t.claudeMs : t.codexMs;
       const child = spawn(tg.exe, args, { env: tg.env, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] });
       let resolveExit!: (c: number | null) => void;
       const exited = new Promise<number | null>((r) => { resolveExit = r; });
@@ -406,7 +402,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
         void stopGroup(a);
       }, limit);
       a.timer.unref?.();
-      if (tg.kind === "claude") {
+      if (tg.login.flow === "paste-code") {
         // URL も code 待ちの文も出なければ止める
         a.stepTimer = setTimeout(() => {
           a.stepTimer = null;
@@ -421,7 +417,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
     async submitAgentLoginCode(attemptId, code) {
       const a = attempts.get(attemptId);
       if (!a) throw new AgentLoginError("login の試みが見つからない");
-      if (a.kind !== "claude") throw new AgentLoginError("codex の login に code は要らない（画面の code を browser に入れる）");
+      if (loginOf(a.kind)?.flow !== "paste-code") throw new AgentLoginError(`${a.kind} の login に code は要らない（画面の code を browser に入れる）`);
       if (a.state !== "waiting-code") throw new AgentLoginError(`code を受けられる状態ではない（${a.state}）`);
       if (!LOGIN_CODE.test(code)) throw new AgentLoginError("code は英数字と # _ - のみ（512 文字まで）");
       a.state = "verifying";
@@ -466,7 +462,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       return p;
     },
     cachedAgentLogin(agentId) {
-      if (DEFAULT_AGENT_IDS.includes(agentId)) return "UNKNOWN";
+      if (isDefaultAgentId(agentId)) return "UNKNOWN";
       const curId = byAgent.get(agentId);
       const cur = curId ? attempts.get(curId) : undefined;
       if (cur && !isFinal(cur.state)) return "IN_PROGRESS";
@@ -474,7 +470,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       return c && now() - c.at < t.checkCacheMs ? c.v : "UNKNOWN";
     },
     async logoutForRemoval(agent, home) {
-      if (DEFAULT_AGENT_IDS.includes(agent.id) || !home) return null;
+      if (isDefaultAgentId(agent.id) || !home) return null;
       const curId = byAgent.get(agent.id);
       const cur = curId ? attempts.get(curId) : undefined;
       if (cur && (!isFinal(cur.state) || cur.child)) {
@@ -482,6 +478,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
         await stopGroup(cur);
       }
       checks.delete(agent.id);
+      if (!loginOf(agent.kind)) return null;
       let exe: string;
       try {
         if (agent.path) {
@@ -493,8 +490,7 @@ export function createAgentLoginManager(opts: AgentLoginOpts): AgentLoginManager
       let env: Record<string, string>;
       try { env = loginEnv(agent.kind, baseEnv, home, ensureNoBrowser(opts.dir)); } catch { return null; }
       // 種類と実行 file が食い違っても既定の置き場に logout が流れないよう、両方を置き場に向ける
-      env.CLAUDE_CONFIG_DIR = home;
-      env.CODEX_HOME = home;
+      for (const d of agentDescriptors()) if (d.home.envName) env[d.home.envName] = home;
       return new Promise<number | null>((res) => {
         let child: ChildProcess;
         try {

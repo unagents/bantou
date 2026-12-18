@@ -24,7 +24,7 @@ const running = computed(() => !!props.row && !props.row.sleeping && (props.row.
 const working = computed(() => props.row?.activity === "working");
 const next = computed<string | null>(() => input.value.trim() || null);
 const changed = computed(() => next.value !== (current.value ?? null));
-const help = computed(() => `${agentName(props.row)} の model の名前。空 = 既定（${modelDefaultNote(agentOf(props.row))}）。${modelExample(agentOf(props.row))}`);
+const help = computed(() => `${agentName(props.row)} の model の名前。空 = 既定（${modelDefaultNote(agentOf(props.row))}）。${modelExample(agentOf(props.row), props.row?.capabilities?.modelExample)}`);
 /** The model the launch really uses now (W38; absent on an older center). */
 const effective = ref<string | null | undefined>(props.row?.effectiveModel);
 // follow the row (the list is read again after a save or by another client)

@@ -2,12 +2,11 @@ import { hostname } from "node:os";
 import { routeHookEvents } from "./conversation/hook-routing.js";
 import { createNamedAgentStore } from "./named-agents.js";
 import { createAgentLoginManager } from "./agent-login.js";
-import { resolveCodex } from "./agents/codex/path.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { isDefaultAgent, resolveClaude } from "./agents/registry.js";
+import { findExecutable, isDefaultAgent, resolveClaude } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -212,14 +211,16 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     log,
   });
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
-  let codexExe: Promise<string> | undefined;
+  const defaultExes = new Map<string, Promise<string>>();
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
     defaultExecutable: (kind) => {
-      if (kind === "claude") return claude.path;
-      codexExe ??= resolveCodex(undefined, log).then((r) => (r.ok ? r.path : "codex"));
-      return codexExe;
+      // 既定の部品は center が起動の時に解いた実行 file。他の部品は最初に使う時に探して覚える
+      if (isDefaultAgent(kind)) return claude.path;
+      let p = defaultExes.get(kind);
+      if (!p) { p = findExecutable(kind, log); defaultExes.set(kind, p); }
+      return p;
     },
   });
   const approvals = await createApprovals(join(stateDir, "approvals.jsonl"), log);

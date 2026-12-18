@@ -3,13 +3,26 @@ import { CLAUDE_WORDING } from "./claude/wording.js";
 import { CODEX_CAPABILITIES } from "./codex/adapter.js";
 import { createCodexAdapter } from "./codex/adapter.js";
 import { resolveCodex } from "./codex/path.js";
-import { log as defaultLog } from "../log.js";
+import { log as defaultLog, type Logger } from "../log.js";
 import { CODEX_WORDING } from "./codex/wording.js";
 import type { AgentWording } from "./wording.js";
 import type { AgentCapabilities, AgentId, InteractiveAgentAdapter } from "./types.js";
+import { MODEL_OPTION, type AgentDescriptor, type AgentOptionSpec, type AgentProbe } from "./descriptor.js";
 import type { ResolvedClaude } from "./claude/path.js";
+import { CLAUDE_HOME, CLAUDE_LOGIN, CLAUDE_SHARED, CLAUDE_VERSION } from "./claude/named.js";
+import { CODEX_HOME, CODEX_LOGIN, CODEX_SHARED, CODEX_VERSION } from "./codex/named.js";
+import { createClaudeConversation } from "./claude/conversation.js";
+import { codexLaunchTrust, createCodexConversation } from "./codex/conversation.js";
+import { JAI_CAPABILITIES, createJaiAdapter } from "./jai/adapter.js";
+import { createJaiConversation } from "./jai/conversation.js";
+import { JAI_HOME, JAI_SHARED, JAI_VERSION } from "./jai/named.js";
+import { resolveJai } from "./jai/path.js";
+import { JAI_WORDING } from "./jai/wording.js";
+import { JAI_OPTIONS } from "./jai/options.js";
 
 export { CLAUDE_CAPABILITIES };
+export type { AgentDescriptor, AgentLoginSpec, AgentProbe } from "./descriptor.js";
+export { parseClaudeVersion } from "./claude/named.js";
 
 export const DEFAULT_AGENT: AgentId = "claude";
 /** 保存に agent が無い（古い記録）は既定。 */
@@ -25,24 +38,73 @@ export interface AgentAvailability {
   /** 使えない理由（使える時は null）。 */
   reason: string | null;
   capabilities: AgentCapabilities | null;
+  /** 設定画面に出す項目（記述表 options）。知らない id は空。 */
+  options: readonly AgentOptionSpec[];
 }
 
-/** codex の実行 file の確かめの結果（probeAgents が更新する。確かめる前は「未確認」で選べない）。 */
-let codexProbe: { ok: true; path: string; source: string } | { ok: false; reason: string } = { ok: false, reason: "codex の実行 file をまだ確かめていない" };
+/** codex の実行 file の確かめ（版は持たない）。 */
+const codexProbeWith = (resolve: typeof resolveCodex) => async (log: Logger): Promise<AgentProbe> => {
+  const r = await resolve(undefined, log);
+  return r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };
+};
 
-/** codex の実行 file を確かめ直す（遅い host を待たせないよう、API の入口で呼ぶ）。 */
-export async function probeAgents(resolve: typeof resolveCodex = resolveCodex): Promise<void> {
-  try {
-    const r = await resolve(undefined, defaultLog);
-    codexProbe = r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };
-  } catch (e) {
-    codexProbe = { ok: false, reason: `codex の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` };
-  }
+/** JAI の橋（jai-host）の実行 file の確かめ（見つからない・橋を話せない時は理由つきで選べない）。 */
+const jaiProbe = async (log: Logger): Promise<AgentProbe> => {
+  const r = await resolveJai(undefined, log);
+  return r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };
+};
+
+/**
+ * この版の center の部品の記述表（部品を足す所はここだけ）。並びは一覧（agents query）の並び。
+ * 読み込みの順に依らないよう、最初に使う時に作る。
+ */
+let table: readonly AgentDescriptor[] | undefined;
+export function agentDescriptors(): readonly AgentDescriptor[] {
+  table ??= [
+    { id: "claude", capabilities: CLAUDE_CAPABILITIES, wording: CLAUDE_WORDING, createAdapter: (deps) => createClaudeAdapter(deps), probe: null, home: CLAUDE_HOME, shared: CLAUDE_SHARED, version: CLAUDE_VERSION, login: CLAUDE_LOGIN, createConversation: createClaudeConversation, launchTrust: null, options: [MODEL_OPTION] },
+    { id: "codex", capabilities: CODEX_CAPABILITIES, wording: CODEX_WORDING, createAdapter: (deps) => createCodexAdapter({ log: deps.log }), probe: codexProbeWith(resolveCodex), home: CODEX_HOME, shared: CODEX_SHARED, version: CODEX_VERSION, login: CODEX_LOGIN, createConversation: createCodexConversation, launchTrust: codexLaunchTrust, options: [MODEL_OPTION] },
+    { id: "jai", capabilities: JAI_CAPABILITIES, wording: JAI_WORDING, createAdapter: (deps) => createJaiAdapter({ log: deps.log }), probe: jaiProbe, home: JAI_HOME, shared: JAI_SHARED, version: JAI_VERSION, login: null, createConversation: createJaiConversation, launchTrust: null, options: JAI_OPTIONS },
+  ];
+  return table;
+}
+/** id の記述。知らない id は undefined。 */
+export const descriptorOf = (id: AgentId): AgentDescriptor | undefined => agentDescriptors().find((d) => d.id === id);
+/** 会話の道の supervisor の作り方。知らない id・作り方を持たない部品は既定の部品の物（今の動き）。 */
+export function conversationFactoryFor(id: AgentId): NonNullable<AgentDescriptor["createConversation"]> {
+  const f = descriptorOf(id)?.createConversation ?? descriptorOf(DEFAULT_AGENT)?.createConversation;
+  if (!f) throw new Error(`会話の道の作り方が無い: ${id}`);
+  return f;
+}
+
+/** 実行 file の確かめの結果（probeAgents が更新する。確かめる前は「未確認」で選べない）。 */
+const probes = new Map<AgentId, AgentProbe>();
+const probeOf = (id: AgentId): AgentProbe => probes.get(id) ?? { ok: false, reason: `${id} の実行 file をまだ確かめていない` };
+
+/**
+ * 確かめの要る部品の実行 file を確かめ直す（遅い host を待たせないよう、API の入口で呼ぶ）。
+ * resolve = codex の探し方の差し替え（test 用）。
+ */
+export async function probeAgents(resolve?: typeof resolveCodex): Promise<void> {
+  await Promise.all(
+    agentDescriptors().map(async (d) => {
+      const probe = resolve && d.id === "codex" ? codexProbeWith(resolve) : d.probe;
+      if (!probe) return;
+      try {
+        probes.set(d.id, await probe(defaultLog));
+      } catch (e) {
+        probes.set(d.id, { ok: false, reason: `${d.id} の実行 file を確かめられない: ${e instanceof Error ? e.message : String(e)}` });
+      }
+    }),
+  );
 }
 
 /** test 用: 確かめの結果を直接決める。 */
-export function setCodexProbeForTest(p: typeof codexProbe): void {
-  codexProbe = p;
+export function setProbeForTest(id: AgentId, p: AgentProbe): void {
+  probes.set(id, p);
+}
+/** test 用: codex の確かめの結果を直接決める。 */
+export function setCodexProbeForTest(p: AgentProbe): void {
+  setProbeForTest("codex", p);
 }
 
 /**
@@ -51,34 +113,39 @@ export function setCodexProbeForTest(p: typeof codexProbe): void {
  */
 export function executableFor(id: AgentId, claude: ResolvedClaude): { path: string; source: string } {
   if (id === DEFAULT_AGENT) return claude;
-  return id === "codex" && codexProbe.ok ? { path: codexProbe.path, source: codexProbe.source } : { path: id, source: "PATH" };
+  const p = descriptorOf(id)?.probe ? probeOf(id) : undefined;
+  return p?.ok ? { path: p.path, source: p.source } : { path: id, source: "PATH" };
 }
 
-/** この版の center が使えるエージェント。codex は実行 file が確かめられた時だけ選べる。 */
+/** 確かめの要る部品の実行 file を今探す（確かめの覚えは使わず、更新もしない）。見つからない・確かめの無い部品は id の名前（PATH 任せ）。 */
+export async function findExecutable(id: AgentId, log: Logger): Promise<string> {
+  const probe = descriptorOf(id)?.probe;
+  if (!probe) return id;
+  const r = await probe(log);
+  return r.ok ? r.path : id;
+}
+
+/** この版の center が使えるエージェント。確かめの要る部品（codex）は実行 file が確かめられた時だけ選べる。 */
 export function listAgents(): AgentAvailability[] {
-  return [
-    { id: "claude", label: CLAUDE_CAPABILITIES.label, available: true, reason: null, capabilities: CLAUDE_CAPABILITIES },
-    { id: "codex", label: CODEX_CAPABILITIES.label, available: codexProbe.ok, reason: codexProbe.ok ? null : codexProbe.reason, capabilities: CODEX_CAPABILITIES },
-  ];
+  return agentDescriptors().map((d) => {
+    const p: AgentProbe | null = d.probe ? probeOf(d.id) : null;
+    return { id: d.id, label: d.capabilities.label, available: p ? p.ok : true, reason: p && !p.ok ? p.reason : null, capabilities: d.capabilities, options: d.options };
+  });
 }
 
 /** id のエージェントの今の状態。知らない id は使えない（理由つき）。 */
 export function agentAvailability(id: AgentId): AgentAvailability {
-  return listAgents().find((a) => a.id === id) ?? { id, label: id, available: false, reason: `この版の center では使えないエージェント: ${id}`, capabilities: null };
+  return listAgents().find((a) => a.id === id) ?? { id, label: id, available: false, reason: `この版の center では使えないエージェント: ${id}`, capabilities: null, options: [] };
 }
 
-/** この版の center の部品（session ごとに保存されている agent から選ぶ。部品を足す所はここだけ）。 */
+/** この版の center の部品（session ごとに保存されている agent から選ぶ）。 */
 export function createAdapters(claude: ClaudeAdapterDeps): Map<AgentId, InteractiveAgentAdapter> {
-  return new Map<AgentId, InteractiveAgentAdapter>([
-    ["claude", createClaudeAdapter(claude)],
-    ["codex", createCodexAdapter({ log: claude.log })],
-  ]);
+  return new Map<AgentId, InteractiveAgentAdapter>(agentDescriptors().map((d) => [d.id, d.createAdapter(claude)]));
 }
 
-/** 部品ごとの語（部品を足す所はここだけ）。知らない id は claude（今の動き）。 */
-const WORDINGS: Record<AgentId, AgentWording> = { claude: CLAUDE_WORDING, codex: CODEX_WORDING };
+/** 部品ごとの語。知らない id は claude（今の動き）。 */
 export function wordingFor(agent: string | undefined): AgentWording {
-  return (agent !== undefined ? WORDINGS[agent] : undefined) ?? CLAUDE_WORDING;
+  return (agent !== undefined ? descriptorOf(agent)?.wording : undefined) ?? CLAUDE_WORDING;
 }
 
 // agents/ の外は、claude の部品の file を直に import せず、ここを通る（部品を足す・差し替える所をここに集める）。

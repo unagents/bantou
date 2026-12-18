@@ -27,6 +27,19 @@ export interface AgentCapabilities {
    * エージェントごとの設定 agentConfig.model がある時だけ渡し、無ければ部品の既定に任せる）。
    */
   centerModel?: false;
+  /** 会話の表示（会話の道）を持つか。false の部品は端末の道だけ。 */
+  conversation: boolean;
+  /** 一時チャットを使えるか。 */
+  tempChat: boolean;
+  /** model の名前の例（「、」区切り。画面が model の入力欄の助けに出す）。省略 = 例を持たない（画面は一般の文を出す）。 */
+  modelExample?: string;
+  /** 会話の起動で、MCP と system 指示を誰が組むか。self = 部品が自分の起動の引数で持つ。center = center が組んで渡す。 */
+  launchContext: "self" | "center";
+  /**
+   * 前の会話の取り込み・切れた turn の閉じを誰が行うか。center-transcript = center が部品の記録（claude の jsonl）を読む。
+   * self = 部品の supervisor が自分で行う（center は記録を読まない）。
+   */
+  history: "center-transcript" | "self";
 }
 
 /** login の置き場。session ごとに center が決めて渡し、部品は中身を解釈しない（add-agent-logins が選ぶ。今は既定の 1 つだけ）。 */
@@ -53,6 +66,8 @@ export interface LaunchInput {
   /** 最初の turn の入力。無ければ入力なしで待機。 */
   startupPrompt?: string;
   model?: string;
+  /** session のエージェントごとの設定（model 以外の鍵は部品が読む。本体は中身を解釈しない）。 */
+  agentConfig?: Record<string, unknown>;
   systemInstructions?: string;
   addDirs?: string[];
   /** 参照フォルダの plugin の置き場を作り直さず、今在る物を使う（一時チャット）。 */

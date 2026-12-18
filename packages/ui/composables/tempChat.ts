@@ -12,9 +12,14 @@ export const isTempKey = (key: string): boolean => key.endsWith(TEMP_SUFFIX);
 /** 一時チャットの鍵から実名へ（鍵でなければそのまま）。upload など実名を要る所で使う。 */
 export const realNameOf = (key: string): string => (isTempKey(key) ? key.slice(0, -TEMP_SUFFIX.length) : key);
 
-/** 釦を出す条件: center が印を持ち、claude の session（agent 無し = 既定の claude）。codex は出さない。 */
-export function canOpenTemp(features: readonly string[] | null | undefined, agent: string | undefined): boolean {
-  return Array.isArray(features) && features.includes(TEMP_FEATURE) && (agent === undefined || agent === "claude");
+/**
+ * 釦を出す条件: center が印を持ち、その session の agent が一時チャットを使える（capabilities.tempChat）。
+ * tempChat を返さない center（古い版）では今までどおり claude の session だけ（agent 無し = 既定の claude）。
+ */
+export function canOpenTemp(features: readonly string[] | null | undefined, agent: string | undefined, tempChat?: boolean | null): boolean {
+  if (!Array.isArray(features) || !features.includes(TEMP_FEATURE)) return false;
+  if (typeof tempChat === "boolean") return tempChat;
+  return agent === undefined || agent === "claude";
 }
 
 /** 開けなかった理由を利用者の文にする（上限・codex・再ログインは center の文をそのまま出し、無ければ既定の文）。 */

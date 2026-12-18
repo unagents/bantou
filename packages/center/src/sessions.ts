@@ -7,13 +7,11 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { createBufferBudget, type BufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub, type ConversationHub } from "./conversation/conversation-hub.js";
-import { claudeStreamOptsFromArgs } from "./agents/claude/launch.js";
 import { closeOpenTurn } from "./conversation/interrupted-turn.js";
-import { createConversationSupervisor, type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
+import { type ConversationSupervisor, type ConversationSupervisorOptions } from "./conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn, type ProcessGuard } from "./conversation/process-guard.js";
 import { createConversationAgentEvents } from "./conversation/agent-events.js";
-import { createCodexConversationSupervisor, type CodexConversationSupervisorOptions } from "./conversation/codex-conversation-supervisor.js";
-import { codexAppServerFromArgs, codexPermissionOf, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "./conversation/codex-launch.js";
+import { type CodexConversationSupervisorOptions } from "./conversation/codex-conversation-supervisor.js";
 import { createAskBroker, type AskBroker } from "./conversation/ask-broker.js";
 import { createTempChats, type TempChats } from "./temp/temp-chats.js";
 import type { TempTraceStore } from "./temp/temp-registry.js";
@@ -39,11 +37,14 @@ import type { ContextUsage } from "./context-usage.js";
 import type { SessionActivityView, SessionBackground } from "./session-activity.js";
 import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
-import { agentAvailability, agentOf, isDefaultAgent, probeAgents, defaultCapabilities } from "./agents/registry.js";
+import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isDefaultAgent, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
+
+/** 保存の agent の能力（知らない id は null）。本体は種類の名前でなく、これを見て分岐する。 */
+const agentCaps = (agent: string | undefined): AgentCapabilities | null => agentAvailability(agentOf(agent)).capabilities;
 
 /** center が自前で保存する session（config の projects には書かない）。 */
 export interface SavedSession {
@@ -141,6 +142,8 @@ export interface SessionInfo {
   model: string | null;
   /** 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定。W38）。 */
   effectiveModel?: string | null;
+  /** model 以外の、エージェントごとの設定の今の値（記述表 options に在る鍵で、値の在る物だけ）。 */
+  agentOptions?: { key: string; value: string }[];
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
   capabilities: AgentCapabilities | null;
 }
@@ -218,6 +221,11 @@ export interface SessionManager {
    * 眠っている session は起こさない。他の session の値は変えない。
    */
   setModel(name: string, model: string | null, opts?: { restart?: boolean; /** 作業中（working）の session も中断して起こし直す（利用者が確認した時だけ true。R20 M-a）。 */ interrupt?: boolean }): Promise<SessionModelResult>;
+  /**
+   * エージェントごとの設定の 1 項目を保存する（key は記述表 options の鍵。value が null・空 = 既定に戻す）。次の起動から効く。起こし直さない。
+   * model はここでは扱わない（setModel）。その session の部品に無い鍵・選択肢に無い値は断る。
+   */
+  setAgentOption(name: string, key: string, value: string | null): Promise<SessionInfo>;
   delete(name: string): Promise<{ name: string; deleted: true }>;
   /**
    * session を止めて眠らせる primitive（claude の process を止める。設定・remote の記録は残す）。session_create で作った session のみ。眠っている session には何もしない。
@@ -258,6 +266,8 @@ export interface SessionManager {
 
 /** session ごとの model の名前の上限（W38 L2）。 */
 export const MODEL_MAX_LENGTH = 200;
+/** エージェントごとの設定（model 以外）の値の長さの上限。 */
+export const AGENT_OPTION_MAX_LENGTH = 200;
 
 /** setModel の答え（W38）。restart を頼んだ時だけ modelRestarted / modelRestartReason が入る（頼まない時は null）。 */
 export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null; modelRestartReason: string | null };
@@ -453,7 +463,7 @@ export function createSessionManager(opts: {
     canOpen: (name) => {
       const rec = saved.get(name);
       if (!rec) return `session が無い: ${name}`;
-      if (agentOf(rec.agent) === "codex") return "codex の session では一時チャットは使えない（claude の session だけ）";
+      if (agentCaps(rec.agent)?.tempChat === false) return `${agentOf(rec.agent)} の session では一時チャットは使えない（claude の session だけ）`;
       if (rec.conversation !== true || !conv.sessions.get(name)) return `会話の表示で動いている claude の session でない: ${name}`;
       return undefined;
     },
@@ -527,18 +537,17 @@ export function createSessionManager(opts: {
     const env = spec ? { ...spec.env, ...c?.env } : { ...process.env, ...config.remoteControl.env, ...c?.env };
     const cwd = spec ? spec.cwd : rec.path;
     const trust = conv.trust;
-    const codex = agentOf(rec.agent) === "codex";
-    // X4: codex の信頼の記録は CODEX_HOME（無ければ ~/.codex）の config.toml の projects。持ち主は確かめない
-    const codexHome = env.CODEX_HOME || join(env.HOME || process.env.HOME || "", ".codex");
+    // 部品が自分の記録に持つ「信頼した dir」（X4: codex は config.toml の projects。持ち主は確かめない）。読み方は記述表が持つ
+    const launchTrust = descriptorOf(agentOf(rec.agent))?.launchTrust ?? null;
     // B21: 起動前の関門（作業フォルダ・参照フォルダの信頼、resume する会話の持ち主）
     // E1d MED-1: 引き継ぎの session は cwd を center の信頼の記録に足して問わない（端末の道ではその dir で動いていた）
     if (migratedLaunch && trust) await trust.add(rec.agentId ?? rec.agent ?? "claude", resolve(cwd)).catch((e) => log(`信頼の記録に足せない: ${rec.name} ${(e as Error).message}`));
     const preflight = trust
       ? async (signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string }> => {
-          const trusted = codex ? readCodexTrustedProjects(codexHome) : undefined;
+          const own = launchTrust?.(env);
           const g = await runLaunchGate({
             agent: rec.agentId ?? rec.agent ?? "claude",
-            ...(trusted ? { agentTrusts: (d: string) => codexTrusts(trusted, d), checkOwner: false, agentLabel: "codex" } : {}),
+            ...(own ? { agentTrusts: own.trusts, checkOwner: false, agentLabel: own.label } : {}),
             configDir: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "",
             cwd,
             ...(migratedLaunch ? { trustAddDirsWithCwd: true, skipOwnerCheck: true } : {}),
@@ -575,56 +584,29 @@ export function createSessionManager(opts: {
         trackPersist(persist().catch((e) => log(`会話の id を保存できない: ${rec.name} ${(e as Error).message}`)));
       }
     };
-    const s: ConversationSupervisor = codex
-      ? codexConversation({
-          session: rec.name,
-          askBroker,
-          ...(preflight ? { preflight } : {}),
-          guard: conv.guard,
-          hub: conv.hub,
-          budget: conv.budget,
-          codexPath: c?.codexPath ?? (spec ? spec.command : "codex"),
-          cwd,
-          env,
-          ...(config.workspace ? { attachmentsDir: join(config.workspace, rec.name, "attachments"), sentLog: join(config.workspace, rec.name, "sent-messages.jsonl") } : {}),
-          ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}),
-          ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}),
-          ...codexThreadOf(spec?.args, rec),
-          // TUI の `--add-dir`（書ける dir を足す）を app-server の sandbox の書ける root に写す
-          ...(() => {
-            const d = composeAddDirs(common, rec.settings);
-            return d.length ? { writableRoots: d } : {};
-          })(),
-          // R35 L7 permission mode を変えた turn/start の networkAccess は利用者の codex の設定に合わせる（無ければ codex の既定）
-          ...(readCodexWorkspaceWriteNetworkAccess(codexHome) === true ? { workspaceWriteNetworkAccess: true } : {}),
-          ...(resumeSessionId ? { resumeSessionId } : {}),
-          ...(firstText !== undefined ? { firstMessage: { text: firstText } } : {}),
-          onStateChange,
-          onRestart,
-          onSessionId,
-          log: (m) => log(m),
-        }, firstText !== undefined ? onFirstMessage : undefined)
-      : createConversationSupervisor({
+    const s: ConversationSupervisor = conversationFactoryFor(agentOf(rec.agent))({
       session: rec.name,
       askBroker,
       ...(preflight ? { preflight } : {}),
       guard: conv.guard,
       hub: conv.hub,
       budget: conv.budget,
-      claudePath: c?.claudePath ?? (spec ? spec.command : (config.remoteControl.claude ?? "claude")),
+      // 今の TUI の起動と同じ中身（B11b）。引数からの拾い直しは部品が行う
+      ...(spec ? { launch: { command: spec.command, args: spec.args } } : {}),
       cwd,
       env,
-      stream: spec ? claudeStreamOptsFromArgs(spec.args) : { permissionMode: rec.permissionMode },
-      ...(c?.prefixArgs ? { prefixArgs: c.prefixArgs } : {}),
-      ...(c?.driverFactory ? { driverFactory: c.driverFactory } : {}),
+      permissionMode: rec.permissionMode,
+      ...(config.remoteControl.claude != null ? { configuredExecutable: config.remoteControl.claude } : {}),
+      ...(config.workspace ? { sessionDir: join(config.workspace, rec.name) } : {}),
+      addDirs: () => composeAddDirs(common, rec.settings),
       ...(resumeSessionId ? { resumeSessionId } : {}),
-      ...(config.workspace ? { sentLog: join(config.workspace, rec.name, "sent-messages.jsonl") } : {}),
-      // B12: 起動の指示（リセッション・起床の引継ぎ、app 再起動の確認、承認の知らせの足し）は最初の発言（from は center）。引数の上限・transcript 待ちは無い
+      // B12: 起動の指示（リセッション・起床の引継ぎ、app 再起動の確認、承認の知らせの足し）は最初の発言（from は center）
       ...(firstText !== undefined ? { firstMessage: { text: firstText }, onFirstMessage } : {}),
       onStateChange,
       onRestart,
       onSessionId,
       log: (m) => log(m),
+      ...(c ? { overrides: c } : {}),
     });
     conv.sessions.set(rec.name, s);
     if (firstText !== undefined) firstPending.set(rec.name, s);
@@ -739,7 +721,7 @@ export function createSessionManager(opts: {
             const r0 = saved.get(name);
             const st0 = t.status(name).state;
             const termLive = st0 === "starting" || st0 === "connected";
-            if (!conv || !r0 || termLive || !(isDefaultAgent(r0.agent) || agentOf(r0.agent) === "codex")) return t.start(name, o);
+            if (!conv || !r0 || termLive || agentCaps(r0.agent)?.conversation !== true) return t.start(name, o);
             // R39 M1: 起動の spec を先に組んで確かめる。組めなければ印を付けず、今の道（端末）へ渡す
             if (t.conversationLaunch) {
               const sp = await t.conversationLaunch(name).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e) }));
@@ -793,7 +775,7 @@ export function createSessionManager(opts: {
             return { home: env.CLAUDE_CONFIG_DIR || env.HOME || process.env.HOME || "", cwd: sp && sp.ok ? sp.cwd : rec.path };
           };
           // E1d MED-2: id が無い claude は、端末の道の --continue と同じ選び方（cwd の project dir の最新の jsonl）で戻る。codex は新しい会話
-          if (migrated && o.resume === true && !resumeId && agentOf(rec.agent) !== "codex") {
+          if (migrated && o.resume === true && !resumeId && agentCaps(rec.agent)?.history !== "self") {
             try {
               const d = await dirsOf();
               resumeId = latestClaudeSessionId(d.home, d.cwd);
@@ -809,7 +791,7 @@ export function createSessionManager(opts: {
           // E1b: 会話の道で resume する時、hub に前の会話が無ければ transcript（claude の jsonl）から取り込む（codex は supervisor が thread/resume の turns から）
           // MED-3: 読みも解釈も非同期（chunk・一定の行ごとに loop へ譲る）。上限 16 MiB は保つ。探しは cwd の project dir だけ
           const hubWasEmpty = hubIsEmpty(conv.hub, name);
-          if (resumeId && agentOf(rec.agent) !== "codex" && hubWasEmpty) {
+          if (resumeId && agentCaps(rec.agent)?.history !== "self" && hubWasEmpty) {
             try {
               const d = await dirsOf();
               const file = await findClaudeTranscript(d.home, d.cwd, resumeId);
@@ -831,7 +813,7 @@ export function createSessionManager(opts: {
             delete rec.turnCut;
             await persist(false).catch((e) => log(`turn の印を消せない: ${name} ${(e as Error).message}`));
           }
-          if (resumeId && !migrated && agentOf(rec.agent) !== "codex") closeOpenTurn(conv.hub, name, { sessionId: resumeId, imported: hubWasEmpty, stoppedBusy });
+          if (resumeId && !migrated && agentCaps(rec.agent)?.history !== "self") closeOpenTurn(conv.hub, name, { sessionId: resumeId, imported: hubWasEmpty, stoppedBusy });
           // 残した buffer が在れば、区切りを入れる（新しい会話 = resession、眠りから起こした = wake）
           // B13: 区切りはここで 1 つだけ入れる（resession.ts は会話の session に core.push しない）。眠りからの起こしは、引継ぎつき（新しい会話）でも wake
           if (migrated) {
@@ -1069,6 +1051,7 @@ export function createSessionManager(opts: {
     ...agentIdent(saved.get(s.project)),
     model: modelOf(saved.get(s.project)),
     effectiveModel: supervisor.effectiveModel?.(s.project) ?? modelOf(saved.get(s.project)),
+    agentOptions: optionValuesOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
   });
 
@@ -1098,10 +1081,21 @@ export function createSessionManager(opts: {
     ...agentIdent(r),
     model: modelOf(r),
     effectiveModel: modelOf(r),
+    agentOptions: optionValuesOf(r),
     capabilities: null,
   });
 
   const modelOf = (r: SavedSession | undefined): string | null => (typeof r?.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null);
+
+  /** model 以外の、エージェントごとの設定の値（その部品の記述表 options に在る鍵で、値の在る物だけ）。 */
+  const optionValuesOf = (r: SavedSession | undefined): { key: string; value: string }[] => {
+    if (!r?.agentConfig) return [];
+    const cfg = r.agentConfig;
+    return agentAvailability(agentOf(r.agent)).options.flatMap((o) => {
+      const v = cfg[o.key];
+      return o.key !== "model" && typeof v === "string" && v !== "" ? [{ key: o.key, value: v }] : [];
+    });
+  };
 
   const toProject = (s: SavedSession): ProjectConfig =>
     projectSchema.parse({ name: s.name, path: s.path, permissionMode: s.permissionMode });
@@ -1691,7 +1685,7 @@ export function createSessionManager(opts: {
           ...(!isDefaultAgent(agent) ? { agent } : {}),
           ...(agentId ? { agentId } : {}),
           ...(settings && Object.keys(settings).length ? { settings } : {}),
-          ...((isDefaultAgent(agent) || agentOf(agent) === "codex") ? { conversation: true as const } : {}),
+          ...(agentCaps(agent)?.conversation === true ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
         };
         supervisor.add(toProject(rec), addOpts(rec));
@@ -2157,6 +2151,49 @@ export function createSessionManager(opts: {
         return { ...current(), modelRestarted: true, modelRestartReason: null };
       }),
 
+    setAgentOption: (name, key, value) =>
+      serial(async (): Promise<SessionInfo> => {
+        const rec = saved.get(name);
+        if (!rec) {
+          const known = supervisor.list().some((p) => p.project === name);
+          throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
+        }
+        if (key === "model") throw new Error("model は setSessionModel で保存する");
+        const spec = agentAvailability(agentOf(rec.agent)).options.find((o) => o.key === key);
+        if (!spec) throw new Error(`このエージェントに無い設定: ${key.slice(0, 64)}`);
+        const trimmed = value === null ? "" : value.trim();
+        const next = trimmed === "" ? undefined : trimmed;
+        if (next !== undefined) {
+          if (next.length > AGENT_OPTION_MAX_LENGTH) throw new Error(`${spec.label} が長すぎる（${AGENT_OPTION_MAX_LENGTH} 文字まで）`);
+          const control = [...next].some((ch) => {
+            const c = ch.charCodeAt(0);
+            return c < 0x20 || c === 0x7f;
+          });
+          if (control) throw new Error(`${spec.label} に制御文字は使えない`);
+          if (spec.choices && !spec.choices.some((c) => c.value === next)) throw new Error(`${spec.label} に選べない値`);
+        }
+        const prevConfig = rec.agentConfig;
+        const cfg: Record<string, unknown> = { ...(prevConfig ?? {}) };
+        if (next === undefined) delete cfg[key];
+        else cfg[key] = next;
+        const agentConfig = Object.keys(cfg).length > 0 ? cfg : undefined;
+        if (agentConfig) rec.agentConfig = agentConfig;
+        else delete rec.agentConfig;
+        try {
+          await persist();
+        } catch (e) {
+          if (prevConfig) rec.agentConfig = prevConfig;
+          else delete rec.agentConfig;
+          throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
+        }
+        supervisor.setAgentConfig?.(name, agentConfig);
+        opts.events?.publish({ reason: "updated", name });
+        // 値は log に出さない（鍵の名前と、既定に戻したかだけ）
+        log(`session の設定: ${name} ${key} ${next === undefined ? "（既定）" : "を保存"}`);
+        const st = supervisor.list().find((p) => p.project === name);
+        return st ? info(st) : foreignInfo(rec);
+      }),
+
     wake: (name) =>
       serial(async () => {
         const rec = savedOrThrow(name);
@@ -2432,63 +2469,4 @@ export function createSessionManager(opts: {
     list: () => [...supervisor.list().map(info), ...[...foreign.values()].filter((r) => !supervisor.list().some((s) => s.project === r.name)).map(foreignInfo)],
   };
   return manager;
-}
-
-/** X4: codex の thread/start に渡す物（TUI の起動の引数から `-c` の設定と model、permission mode から approvalPolicy・sandbox）。 */
-function codexThreadOf(args: readonly string[] | undefined, rec: Pick<SavedSession, "permissionMode">): Pick<CodexConversationSupervisorOptions, "extraArgs" | "thread"> {
-  const { extraArgs, model } = codexAppServerFromArgs(args ?? []);
-  return { ...(extraArgs.length ? { extraArgs } : {}), thread: { ...(model ? { model } : {}), ...codexPermissionOf(rec.permissionMode) } };
-}
-
-/**
- * X4: codex の会話の supervisor を claude の supervisor の口（ConversationSupervisor）に合わせる。
- * capabilities は無い（null）。inputLocked は最初の turn が始まるまで（firstMessage が無ければ ready まで。止まった・落ちたら解く）。
- * onFirstMessage は最初の turn/start の結果で決める（成功 = 送った、失敗 = 送れなかった）。結果の前に止まった・落ちたら送れなかったとする。
- * busy は turn/start の結果より前に立つので、busy では決めない（R35 M3。失敗した時に引継ぎが「渡った」扱いで失われる）。
- */
-function codexConversation(o: CodexConversationSupervisorOptions, onFirstMessage?: (sent: boolean) => void): ConversationSupervisor {
-  let inputLocked = true;
-  let firstDone = onFirstMessage === undefined;
-  const inner = createCodexConversationSupervisor({
-    ...o,
-    onStateChange: (state, prev) => {
-      if (state === "busy" || (state === "ready" && o.firstMessage === undefined) || state === "stopped" || state === "failed") inputLocked = false;
-      if (!firstDone && (state === "stopped" || state === "failed")) {
-        firstDone = true;
-        onFirstMessage?.(false);
-      }
-      o.onStateChange?.(state, prev);
-    },
-    onTurnStart: (ok) => {
-      if (!firstDone) {
-        firstDone = true;
-        onFirstMessage?.(ok);
-      }
-      o.onTurnStart?.(ok);
-    },
-  });
-  return {
-    start: () => inner.start(),
-    send: (text, from, attachments) => inner.send(text, from, attachments),
-    interrupt: () => inner.interrupt(),
-    setModel: (m) => inner.setModel(m),
-    setPermissionMode: (m) => inner.setPermissionMode(m),
-    stop: () => inner.stop(),
-    get state() {
-      return inner.state;
-    },
-    get sessionId() {
-      return inner.sessionId;
-    },
-    capabilities: null,
-    get pid() {
-      return inner.pid;
-    },
-    get restarts() {
-      return inner.restarts;
-    },
-    get inputLocked() {
-      return inputLocked;
-    },
-  };
 }

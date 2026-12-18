@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentCreate, namedAgentDelete, namedAgentList, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentCreate, namedAgentDelete, namedAgentList, namedAgentUpdate, type NamedAgent } from "../api/center";
+import { fetchAgents, type CenterAgent } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { loginActionLabel } from "../composables/agentLogin";
-import { agentKindLabel, agentPathLabel, loginLabel } from "../composables/namedAgents";
+import { DEFAULT_AGENT } from "../composables/agentView";
+import { agentKindChoices, agentKindLabel, agentPathLabel, loginLabel } from "../composables/namedAgents";
 
 /** Named agents (the center's `namedAgents`): list, add, change and remove. Read again after every operation (no subscription). */
 const props = defineProps<{ active: boolean }>();
@@ -23,6 +25,8 @@ async function load(quiet = false) {
   if (!quiet) loading.value = true;
   try {
     rows.value = await namedAgentList();
+    // the kinds (their labels): a failed read keeps the last ones
+    void fetchAgents().then((l) => (kinds.value = l)).catch(() => undefined);
     unsupported.value = false;
     loadError.value = null;
     if (loginSupported.value === null) void probeLogin();
@@ -124,13 +128,16 @@ watch(
 );
 
 // --- add ---
-const kindItems = [
-  { label: "Claude", value: "claude" },
-  { label: "Codex", value: "codex" },
-];
+/** The center's kinds (`agents`), read with the list. Empty (not read yet / the read failed): the kinds of the default agents in the list. */
+const kinds = ref<CenterAgent[]>([]);
+const kindItems = computed(() => agentKindChoices(kinds.value, rows.value));
 const adding = ref(false);
 const newName = ref("");
-const newKind = ref<NamedAgentKind>("claude");
+const newKind = ref<string>(DEFAULT_AGENT);
+// the picked kind is always one of the choices (a center without the default kind: the first one)
+watch(kindItems, (l) => {
+  if (l.length && !l.some((x) => x.value === newKind.value)) newKind.value = l[0]!.value;
+});
 const newPath = ref("");
 const checkResult = ref<{ ok: boolean; text: string; warning?: string | null } | null>(null);
 const checking = ref(false);
@@ -192,7 +199,7 @@ async function editCheck(a: NamedAgent) {
   if (!editPath.value.trim()) return;
   editChecking.value = true;
   try {
-    const r = await agentExecutableCheck(a.kind as NamedAgentKind, editPath.value.trim());
+    const r = await agentExecutableCheck(a.kind, editPath.value.trim());
     editCheckResult.value = r.ok
       ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}`, warning: r.warning ?? null }
       : { ok: false, text: r.reason ?? "使えません" };
@@ -375,7 +382,7 @@ const menuOf = (a: NamedAgent) => [
           <div class="flex min-w-0 flex-1 flex-col gap-0.5">
             <div class="flex items-center gap-2">
               <span class="truncate text-sm font-medium" data-testid="named-agent-row-name">{{ a.name }}</span>
-              <UBadge :label="agentKindLabel(a.kind)" variant="subtle" color="neutral" size="sm" data-testid="named-agent-row-kind" />
+              <UBadge :label="agentKindLabel(a.kind, kinds)" variant="subtle" color="neutral" size="sm" data-testid="named-agent-row-kind" />
               <UBadge v-if="a.isDefault" label="既定" variant="subtle" color="primary" size="sm" data-testid="named-agent-row-default" />
             </div>
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>

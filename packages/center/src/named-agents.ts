@@ -4,13 +4,32 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile, access, constants as fsc } from "node:fs/promises";
 import { accessSync, constants as fscSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { CODEX_MIN_VERSION, parseCodexVersion, versionAtLeast } from "./agents/codex/path.js";
+import { versionAtLeast } from "./agents/codex/path.js";
+import { agentDescriptors, descriptorOf, isDefaultAgent, type AgentDescriptor } from "./agents/registry.js";
+import type { AgentId } from "./agents/types.js";
 
-export type AgentKind = "claude" | "codex";
-export const AGENT_KINDS: readonly AgentKind[] = ["claude", "codex"];
-export const DEFAULT_AGENT_IDS: readonly string[] = AGENT_KINDS;
+export { parseClaudeVersion } from "./agents/registry.js";
+
+/** 種類 = 部品の id（記述表 agents/registry に在る物）。 */
+export type AgentKind = AgentId;
+// 記述表は呼んだ時に引く（この file の読み込み時には引かない。registry の読み込みの途中でこの file が読まれる循環が在る）
+export function agentKinds(): readonly AgentKind[] {
+  return agentDescriptors().map((d) => d.id);
+}
+/** 既定の agent の id か（種類ごとに 1 つ、id は種類の名前）。 */
+export function isDefaultAgentId(id: string): boolean {
+  return descriptorOf(id) !== undefined;
+}
+/** 種類の名前で引く表（読まれた時に記述表を引く。無い種類は undefined）。 */
+function byKind(pick: (d: AgentDescriptor) => readonly string[]): Readonly<Record<AgentKind, readonly string[]>> {
+  return new Proxy({} as Record<AgentKind, readonly string[]>, {
+    get: (_t, k) => {
+      const d = typeof k === "string" ? descriptorOf(k) : undefined;
+      return d ? pick(d) : undefined;
+    },
+  });
+}
 export const VERSION_TIMEOUT_MS = 5000;
 
 export interface NamedAgentRecord {
@@ -47,8 +66,8 @@ export function validateName(name: string): string | null {
   return null;
 }
 
-export function isKind(k: unknown): k is AgentKind {
-  return k === "claude" || k === "codex";
+export function isKind(k: unknown): boolean {
+  return typeof k === "string" && descriptorOf(k) !== undefined;
 }
 
 /** shell の記号・制御文字・改行・空白以外の空白類を含む path を断る（shell は元から通さないが、記号を含む path は保存しない）。半角の空白は許す。 */
@@ -58,12 +77,6 @@ export function validatePathString(p: string): string | null {
   if (/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(p) || /[^\S ]/u.test(p)) return "path に制御文字・改行・向きを変える文字・空白以外の空白類を含められない";
   if (/[;&|`$<>(){}*?!"'\\[\]~#]/u.test(p)) return "path に shell の記号を含められない";
   return null;
-}
-
-export function parseClaudeVersion(out: string): string | null {
-  if (!out.includes("(Claude Code)")) return null;
-  const m = /(\d+\.\d+\.\d+)/.exec(out);
-  return m ? m[1]! : null;
 }
 
 /**
@@ -208,7 +221,8 @@ export function fileKey(p: string): string {
 
 /** 7.1 の検査: 絶対 path・記号なし・realpath・通常の file・実行権・`--version` で種類と最小の版。 */
 export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDeps = defaultCheckDeps()): Promise<ExecutableCheck> {
-  if (!isKind(kind)) return { ok: false, reason: `種類が不明（${String(kind)}）` };
+  const d = typeof kind === "string" ? descriptorOf(kind) : undefined;
+  if (!d) return { ok: false, reason: `種類が不明（${String(kind)}）` };
   const bad = validatePathString(p);
   if (bad) return { ok: false, reason: bad };
   let resolved: string;
@@ -219,17 +233,23 @@ export async function checkExecutable(kind: AgentKind, p: string, deps: CheckDep
   const own = typeof ownR === "object" && ownR !== null ? ownR.reason : ownR;
   const warning = typeof ownR === "object" && ownR !== null ? ownR.warning : null;
   if (own) return { ok: false, reason: own };
-  let out: string;
-  try { out = await deps.runVersion(resolved); } catch { return { ok: false, reason: "--version が失敗した" }; }
-  if (kind === "claude") {
-    const v = parseClaudeVersion(out);
-    if (!v) return { ok: false, reason: "claude の実行 file ではない（--version に (Claude Code) が無い）" };
-    if (deps.claudeMinVersion && !versionAtLeast(v, deps.claudeMinVersion)) return { ok: false, reason: `claude の版が古い（${v}。${deps.claudeMinVersion} 以上が要る）` };
-    return { ok: true, kind, resolvedPath: resolved, version: v, ...(warning ? { warning } : {}) };
+  let v: string;
+  if (d.version.read) {
+    // `--version` を持たない実行 file（JAI の橋）は、部品が自分で版を読む
+    let r: { ok: true; version: string } | { ok: false; reason: string };
+    try { r = await d.version.read(resolved); } catch { return { ok: false, reason: `${kind} の実行 file を確かめられない` }; }
+    if (!r.ok) return { ok: false, reason: r.reason };
+    v = r.version;
+  } else {
+    let out: string;
+    try { out = await deps.runVersion(resolved); } catch { return { ok: false, reason: "--version が失敗した" }; }
+    const parsed = d.version.parse(out);
+    if (!parsed) return { ok: false, reason: `${kind} の実行 file ではない（--version に ${d.version.marker} が無い）` };
+    v = parsed;
   }
-  const v = out.includes("codex-cli") ? parseCodexVersion(out) : null;
-  if (!v) return { ok: false, reason: "codex の実行 file ではない（--version に codex-cli が無い）" };
-  if (!versionAtLeast(v, CODEX_MIN_VERSION)) return { ok: false, reason: `codex の版が古い（${v}。${CODEX_MIN_VERSION} 以上が要る）` };
+  // 最小の版: 部品が決めた物。決めていない既定の部品（claude）は、呼ぶ側の指定（claudeMinVersion）が在る時だけ
+  const min = d.version.min ?? (isDefaultAgent(kind) ? deps.claudeMinVersion : undefined);
+  if (min && !versionAtLeast(v, min)) return { ok: false, reason: `${kind} の版が古い（${v}。${min} 以上が要る）` };
   return { ok: true, kind, resolvedPath: resolved, version: v, ...(warning ? { warning } : {}) };
 }
 
@@ -249,19 +269,13 @@ export interface NamedAgentStoreOpts {
 }
 
 /** 置き場に既定の置き場への symlink を張る共通物（設計 L5。決まった名前だけ）。 */
-export const SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]>> = {
-  claude: ["skills", "commands", "agents", "plugins", "output-styles", "CLAUDE.md", "projects", "todos"],
-  codex: ["prompts", "skills", "AGENTS.md"],
-};
+export const SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]>> = byKind((d) => d.shared.entries);
 
 /**
  * 前の版が共通物として張っていた物（M1・M2: settings.json・config.toml は agent ごとにした）。
  * 置き場に在るのが symlink の時だけ link を外す（先の実体は消さない。置き場の実体には触らない）。
  */
-export const FORMER_SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]>> = {
-  claude: ["settings.json"],
-  codex: ["config.toml"],
-};
+export const FORMER_SHARED_ENTRIES: Readonly<Record<AgentKind, readonly string[]>> = byKind((d) => d.shared.former);
 
 /** 名前つきの agent の数の上限（M3）。 */
 export const MAX_NAMED_AGENTS = 50;
@@ -272,8 +286,9 @@ export const AGENT_ID_RE = /^a-[0-9a-z]+$/;
 
 /** 既定の置き場（center の env から。今の起動と同じ決め方）。 */
 export function defaultHomeOf(kind: AgentKind, env: NodeJS.ProcessEnv = process.env): string {
-  if (kind === "claude") return env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-  return env.CODEX_HOME || join(homedir(), ".codex");
+  const d = descriptorOf(kind);
+  if (!d) throw new NamedAgentError(`種類が不明（${String(kind)}）`);
+  return d.home.defaultDir(env);
 }
 
 /**
@@ -299,7 +314,7 @@ export function linkSharedEntries(kind: AgentKind, home: string, defaultHome: st
   if (!defaultHome || defaultHome === home) return;
   // 前の版の link を外す（M1・M2）。前の版の bantou が張った物（既定の置き場の同じ名前を指す symlink）の時だけ。
   // 利用者が自分で張った別の先の symlink と実体には触れない（W74 L1）
-  for (const name of FORMER_SHARED_ENTRIES[kind]) {
+  for (const name of FORMER_SHARED_ENTRIES[kind] ?? []) {
     const at = join(home, name);
     try {
       if (lstatSync(at).isSymbolicLink() && isFormerLink(at, defaultHome, name)) unlinkSync(at);
@@ -316,7 +331,7 @@ export function linkSharedEntries(kind: AgentKind, home: string, defaultHome: st
     log(`既定の置き場 ${defaultHome} が名前つきの agent の置き場の下に在るので共通物の symlink を張らない`);
     return;
   }
-  for (const name of SHARED_ENTRIES[kind]) {
+  for (const name of SHARED_ENTRIES[kind] ?? []) {
     const target = join(defaultHome, name);
     if (!existsSync(target)) continue;
     const at = join(home, name);
@@ -371,7 +386,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     try { raw = await readFile(file, "utf8"); } catch { return { version: 1, agents: [] }; }
     let j: Partial<AgentsFile>;
     try { j = JSON.parse(raw) as Partial<AgentsFile>; } catch { throw new NamedAgentError("agents.json が壊れている（JSON として読めない）"); }
-    const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
+    const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !isDefaultAgentId(a.id)) : [];
     return { version: 1, agents, defaults: j.defaults };
   }
   /** 起動用: 壊れた file は理由つきで投げる（無い file は空）。 */
@@ -380,7 +395,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     try { raw = readFileSync(file, "utf8"); } catch { return { version: 1, agents: [] }; }
     let j: Partial<AgentsFile>;
     try { j = JSON.parse(raw) as Partial<AgentsFile>; } catch { throw new NamedAgentError("agents.json が壊れている（JSON として読めない）"); }
-    const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
+    const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !isDefaultAgentId(a.id)) : [];
     return { version: 1, agents };
   }
   function loadSync(): AgentsFile {
@@ -388,7 +403,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     try { raw = readFileSync(file, "utf8"); } catch { return { version: 1, agents: [] }; }
     try {
       const j = JSON.parse(raw) as Partial<AgentsFile>;
-      const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !DEFAULT_AGENT_IDS.includes(a.id)) : [];
+      const agents = Array.isArray(j.agents) ? j.agents.filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind) && !isDefaultAgentId(a.id)) : [];
       return { version: 1, agents, defaults: j.defaults };
     } catch { return { version: 1, agents: [] }; }
   }
@@ -407,7 +422,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
   }
   function all(f: AgentsFile): NamedAgent[] {
     // 既定の agent の path の上書き（defaults）は起動に効かないので、file に在っても無視する（一覧にも出さない）
-    const defs: NamedAgent[] = AGENT_KINDS.map((k) => ({ id: k, name: k, kind: k, createdAt: "", isDefault: true }));
+    const defs: NamedAgent[] = agentKinds().map((k) => ({ id: k, name: k, kind: k, createdAt: "", isDefault: true }));
     return [...defs, ...f.agents.map((a) => ({ ...a, isDefault: false }))];
   }
   async function checkPath(kind: AgentKind, p: string): Promise<string> {
@@ -469,7 +484,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       });
     },
     async remove(id) {
-      if (DEFAULT_AGENT_IDS.includes(id)) throw new NamedAgentError("既定の agent は外せない");
+      if (isDefaultAgentId(id)) throw new NamedAgentError("既定の agent は外せない");
       return serial(async () => {
         const f = await load();
         const i = f.agents.findIndex((a) => a.id === id);
@@ -491,7 +506,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       });
     },
     async ensureHome(id) {
-      if (DEFAULT_AGENT_IDS.includes(id)) return null;
+      if (isDefaultAgentId(id)) return null;
       if (!AGENT_ID_RE.test(id)) throw new NamedAgentError(`agent の id が不正（${id}）`);
       const root = join(opts.dir, "agent-homes");
       await mkdir(root, { recursive: true, mode: 0o700 });
@@ -520,7 +535,7 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
     },
     launchFor(id) {
       // 既定の agent は今の起動のまま（1 byte も変えない）。defaults の path の上書きは次の段で扱う
-      if (DEFAULT_AGENT_IDS.includes(id)) return null;
+      if (isDefaultAgentId(id)) return null;
       const missing = { error: `agent「${id}」が見つからない。session の設定で agent を選び直す` };
       if (!AGENT_ID_RE.test(id)) return missing;
       let a: NamedAgentRecord | undefined;
@@ -538,12 +553,13 @@ export function createNamedAgentStore(opts: NamedAgentStoreOpts): NamedAgentStor
       const d = join(root, id);
       mkdirSync(d, { recursive: true, mode: 0o700 });
       linkSharedEntries(a.kind, d, homeFor(a.kind), log);
-      return { kind: a.kind, ...(executable ? { executable } : {}), env: { [homeEnvName(a.kind)]: d } };
+      const envName = homeEnvName(a.kind);
+      return { kind: a.kind, ...(executable ? { executable } : {}), env: envName ? { [envName]: d } : {} };
     },
   };
 }
 
 /** home の env の名前（種類ごと）。 */
-export function homeEnvName(kind: AgentKind): string {
-  return kind === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+export function homeEnvName(kind: AgentKind): string | null {
+  return descriptorOf(kind)?.home.envName ?? null;
 }

@@ -338,11 +338,30 @@ test("query agents: center が使えるエージェントの一覧（claude と 
     const r = await q("{agents{id label available reason capabilities{label remoteUrl backgroundCount outputStyle instructions}}}");
     const agents = (r.data as { agents: { id: string; label: string; available: boolean; reason: string | null; capabilities: unknown }[] }).agents;
     assert.deepEqual(agents[0], { id: "claude", label: "Claude", available: true, reason: null, capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "every-launch" } });
-    assert.equal(agents.length, 2);
+    assert.equal(agents.length, 3);
+    assert.equal(agents[2].id, "jai");
+    assert.equal(agents[2].label, "JAI");
+    assert.equal(agents[2].available, agents[2].reason === null, "選べない時は理由が出る");
+    assert.deepEqual(agents[2].capabilities, { label: "JAI", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" });
     assert.equal(agents[1].id, "codex");
     assert.equal(agents[1].label, "Codex");
     assert.equal(agents[1].available, agents[1].reason === null, "選べない時は理由が出る");
     assert.deepEqual(agents[1].capabilities, { label: "Codex", remoteUrl: false, backgroundCount: true, outputStyle: false, instructions: "frozen-at-conversation-start" });
+    // 画面が種類の直書きの代わりに読む項目（一時チャット、model の名前の例）
+    const r2 = await q("{agents{id capabilities{tempChat modelExample}}}");
+    assert.equal(r2.errors, undefined);
+    assert.deepEqual((r2.data as { agents: { id: string; capabilities: unknown }[] }).agents, [
+      { id: "claude", capabilities: { tempChat: true, modelExample: "opus、sonnet、claude-sonnet-4-5" } },
+      { id: "codex", capabilities: { tempChat: false, modelExample: "gpt-5-codex、gpt-5" } },
+      { id: "jai", capabilities: { tempChat: false, modelExample: null } },
+    ]);
+    // 設定画面の項目（記述表 options）
+    const r3 = await q("{agents{id options{key label kind choices{value label} help applies}}}");
+    assert.equal(r3.errors, undefined);
+    const optionRows = (r3.data as { agents: { id: string; options: { key: string }[] }[] }).agents;
+    assert.deepEqual(optionRows.map((a) => [a.id, a.options.map((o) => o.key)]), [["claude", ["model"]], ["codex", ["model"]], ["jai", ["model", "agent", "project"]]]);
+    assert.deepEqual(optionRows[2].options[1], { key: "agent", label: "agent", kind: "text", choices: null, help: "JAI の agent の id（必須）", applies: "next-launch" });
+    assert.deepEqual(optionRows[2].options[2], { key: "project", label: "project", kind: "text", choices: null, help: "Studio の project の名前。空 = 利用者の key で話す", applies: "next-launch" });
   } finally {
     await h.close();
   }
