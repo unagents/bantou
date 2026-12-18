@@ -55,7 +55,7 @@ const tip = computed(() => (row.value ? agentTip(row.value) : ""));
 const auth = computed(() => row.value?.auth ?? null);
 const conversation = computed(() => row.value?.view === "conversation");
 // 一時チャット: 中の ctx は一時チャットの値（main の値は出さない）。
-const tempChat = useTempChat(() => name.value, () => row.value?.agent);
+const tempChat = useTempChat(() => name.value, () => row.value?.agent, () => row.value?.capabilities?.tempChat);
 const tempInfo = computed(() => (row.value ? { ...row.value, contextUsage: null, activity: null, activityAt: null, background: null } : null));
 const loginNeeded = computed(() => auth.value === "login_required" || auth.value === "keychain_locked");
 // UI9: a file dropped on the conversation goes to the composer's attachments (not typed into the pty).

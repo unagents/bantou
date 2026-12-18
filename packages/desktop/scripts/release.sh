@@ -104,15 +104,26 @@ fi
 
 step "bump $OLD -> $VERSION"
 OLD_RE="${OLD//./\\.}"
-sed -i '' "s/\"version\": \"$OLD_RE\"/\"version\": \"$VERSION\"/" packages/desktop/package.json
+# desktop・center-app・web は同じ版で出す（版上げは 8 file。bun.lock は 3 行）
+for p in desktop center-app web; do
+  [[ "$(jq -r .version "packages/$p/package.json")" == "$OLD" ]] || { echo "error: packages/$p is not $OLD" >&2; exit 1; }
+  sed -i '' "s/\"version\": \"$OLD_RE\"/\"version\": \"$VERSION\"/" "packages/$p/package.json"
+done
 # bun.lock の packages/desktop の版は古いまま残っていることがあるので、今の値によらず packages/desktop の欄だけ書き換える
-awk -v v="$VERSION" '/^ *"packages\/desktop": \{/ { d = 1 } d && /"version":/ { sub(/"version": "[^"]*"/, "\"version\": \"" v "\""); d = 0 } { print }' bun.lock >bun.lock.new
+awk -v v="$VERSION" '/^ *"packages\/(desktop|center-app|web)": \{/ { d = 1 } d && /"version":/ { sub(/"version": "[^"]*"/, "\"version\": \"" v "\""); d = 0 } { print }' bun.lock >bun.lock.new
 mv bun.lock.new bun.lock
 sed -i '' "s/^version = \"$OLD_RE\"\$/version = \"$VERSION\"/" packages/desktop/src-tauri/Cargo.toml
 # Cargo.lock には同じ版の別 crate があり得る（例: schannel 0.1.30）。name = "bantou" の直後の版だけ書き換える
 awk -v v="$VERSION" '/^name = "bantou"$/ { b = 1; print; next } b && /^version = / { $0 = "version = \"" v "\""; b = 0 } { print }' packages/desktop/src-tauri/Cargo.lock >packages/desktop/src-tauri/Cargo.lock.new
 mv packages/desktop/src-tauri/Cargo.lock.new packages/desktop/src-tauri/Cargo.lock
-for f in bun.lock packages/desktop/package.json packages/desktop/src-tauri/Cargo.toml packages/desktop/src-tauri/Cargo.lock; do
+sed -i '' "s/^version = \"$OLD_RE\"\$/version = \"$VERSION\"/" packages/center-app/src-tauri/Cargo.toml
+awk -v v="$VERSION" '/^name = "bantou-center-app"$/ { b = 1; print; next } b && /^version = / { $0 = "version = \"" v "\""; b = 0 } { print }' packages/center-app/src-tauri/Cargo.lock >packages/center-app/src-tauri/Cargo.lock.new
+mv packages/center-app/src-tauri/Cargo.lock.new packages/center-app/src-tauri/Cargo.lock
+n="$(git diff -U0 bun.lock | grep -c '^+[^+]' || true)"
+[[ "$n" == 3 ]] || { echo "error: bun.lock changed $n lines (expected 3)" >&2; exit 1; }
+for f in packages/desktop/package.json packages/center-app/package.json packages/web/package.json \
+  packages/desktop/src-tauri/Cargo.toml packages/desktop/src-tauri/Cargo.lock \
+  packages/center-app/src-tauri/Cargo.toml packages/center-app/src-tauri/Cargo.lock; do
   n="$(git diff -U0 "$f" | grep -c '^+[^+]' || true)"
   [[ "$n" == 1 ]] || { echo "error: $f changed $n lines (expected 1)" >&2; exit 1; }
 done

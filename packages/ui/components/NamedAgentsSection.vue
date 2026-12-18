@@ -150,7 +150,7 @@ async function editCheck(a: NamedAgent) {
   if (!editPath.value.trim()) return;
   editChecking.value = true;
   try {
-    const r = await agentExecutableCheck(a.kind as NamedAgentKind, editPath.value.trim());
+    const r = await agentExecutableCheck(a.kind, editPath.value.trim());
     editCheckResult.value = r.ok
       ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}`, warning: r.warning ?? null }
       : { ok: false, text: r.reason ?? "使えません" };

@@ -166,6 +166,9 @@ export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "mod
   return `${base} / model: 既定${used}。${modelDefaultNote(agentOf(s))}`;
 }
 
-/** W33: an example of the model name for the input's help (the shape of that agent's names). */
-export const modelExample = (agent: string): string =>
-  agent === "codex" ? "例: gpt-5-codex、gpt-5" : agent === DEFAULT_AGENT ? "例: opus、sonnet、claude-sonnet-4-5" : "例: その agent の model の名前";
+/**
+ * W33: an example of the model name for the input's help (the shape of that agent's names). `example` = the center's
+ * `capabilities.modelExample`; a center that does not tell it (older) gets the texts below.
+ */
+export const modelExample = (agent: string, example?: string | null): string =>
+  example ? `例: ${example}` : agent === "codex" ? "例: gpt-5-codex、gpt-5" : agent === DEFAULT_AGENT ? "例: opus、sonnet、claude-sonnet-4-5" : "例: その agent の model の名前";

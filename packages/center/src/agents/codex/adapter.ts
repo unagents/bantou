@@ -24,6 +24,11 @@ export const CODEX_CAPABILITIES: AgentCapabilities = {
   conversationId: "agent-assigned",
   messenger: "stand-in",
   centerModel: false,
+  conversation: true,
+  tempChat: false,
+  modelExample: "gpt-5-codex、gpt-5",
+  launchContext: "center",
+  history: "self",
 };
 
 /** center の MCP 窓口のうち、codex に付けない物。bantou-messenger は center の身代わり（message_send・message_peers）と名前が重なる。 */

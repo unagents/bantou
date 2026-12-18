@@ -10,13 +10,15 @@ import type { CenterRcStatus, CenterServer, ProjectSettings, Session, SessionCap
 const ISSUE = "server remoteId lastOkAt at kind taskId detail";
 
 const CAPABILITIES_FIELDS = "label remoteUrl backgroundCount outputStyle instructions";
+/** Capabilities a center may not know yet (the `agentExtras` group of the Session fields). */
+const CAPABILITIES_EXTRA_FIELDS = "tempChat modelExample";
 
 /** The Session fields to ask for; a group a center does not know is left out (see `session-fields-util.ts`). */
 export const sessionFields = (f: SessionFieldSet = ALL_SESSION_FIELDS) => `name state sessionUrl source lastError path
   contextUsage { usedTokens windowTokens percent updatedAt }
   instructions activity activityAt background { subagents tasks }
   remote { running waitingReply unreachable { ${ISSUE} } lost { ${ISSUE} } stopped { ${ISSUE} } }
-  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}${f.agentId ? " agentId agentName" : ""}${f.view ? " view" : ""}`;
+  auth loginUrl loginError sleeping${f.inputLocked ? " inputLocked" : ""}${f.agent ? ` agent backgroundKnown capabilities { ${CAPABILITIES_FIELDS}${f.agentExtras ? ` ${CAPABILITIES_EXTRA_FIELDS}` : ""} }` : ""}${f.model ? " model" : ""}${f.effectiveModel ? " effectiveModel" : ""}${f.agentId ? " agentId agentName" : ""}${f.view ? " view" : ""}`;
 
 export const SESSION_FIELDS = sessionFields();
 const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers memory projectMemory mcp mcpConnections mcpSecrets coordinator";
@@ -26,6 +28,11 @@ const SETTINGS_FIELDS = "instructions addDirs outputStyle servers mcpServers mem
 export const qSessions = (f?: SessionFieldSet) => `query Sessions { sessions { reachable reason sessions { ${sessionFields(f)} } } }`;
 /** The agents the center can use (its own request: apart from the session list, so an older center's rejection of it touches nothing else). */
 export const Q_AGENTS = `query Agents { agents { id label available reason capabilities { ${CAPABILITIES_FIELDS} } } }`;
+/** The per-agent setting items (`agents.options`). A request of its own: a center without it rejects only this one (see `api/agent-options.ts`). */
+export const Q_AGENT_OPTIONS = "query AgentOptions { agents { id options { key label kind choices { value label } help applies } } }";
+/** The session's saved values of those items (`Session.agentOptions`). A request of its own for the same reason. */
+export const Q_SESSION_AGENT_OPTIONS = "query SessionAgentOptions($name: String!) { session(name: $name) { name agentOptions { key value } } }";
+export const M_SET_SESSION_AGENT_OPTION = "mutation SetSessionAgentOption($name: String!, $key: String!, $value: String) { setSessionAgentOption(name: $name, key: $key, value: $value) { name agentOptions { key value } } }";
 export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status } }";
 /** Same without `status`: for a center older than the one that returns each change's status (its schema rejects the field). */
 export const Q_SESSION_CHANGES_NO_STATUS = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title } }";

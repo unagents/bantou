@@ -9,12 +9,11 @@ import { createAgentCredential } from "./agent-credential.js";
 import { createAgentAuthState } from "./agent-auth.js";
 import { createBufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub } from "./conversation/conversation-hub.js";
-import { resolveCodex } from "./agents/codex/path.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { resolveClaude, setClaudeCheck, claudeExecutableProblem } from "./agents/registry.js";
+import { findExecutable, isClaudeKind, resolveClaude, setClaudeCheck, claudeExecutableProblem } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -234,7 +233,18 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   namedAgents.sweepEmptyHomes();
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
-  let codexExe: Promise<string> | undefined;
+  const defaultExes = new Map<string, Promise<string>>();
+  /** path の無い agent の実行 file。claude は今の探し方、他の部品は最初に使う時に探して覚える（見つからなかった時は覚えない）。 */
+  const defaultExecutableOf = (kind: string): Promise<string> => {
+    if (isClaudeKind(kind)) return claudeNow().then((r) => r.path);
+    let p = defaultExes.get(kind);
+    if (!p) {
+      const found = findExecutable(kind, log).then((x) => { if (x === kind && defaultExes.get(kind) === found) defaultExes.delete(kind); return x; });
+      p = found;
+      defaultExes.set(kind, p);
+    }
+    return p;
+  };
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
@@ -242,9 +252,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login", true); agentAuth.notify(id); },
     trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
     defaultExecutable: (kind) => {
-      if (kind === "claude") return claudeNow().then((r) => r.path);
-      codexExe ??= resolveCodex(undefined, log).then((r) => { if (!r.ok) codexExe = undefined; return r.ok ? r.path : "codex"; });
-      return codexExe;
+      return defaultExecutableOf(kind);
     },
   });
   // login の状態の導出・確かめ・失敗の印（A.7）。会話の event は hub の observe から入る（sessions は後で作る。呼ばれるのは作られた後）
@@ -266,9 +274,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
     runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
     defaultExecutable: (kind) => {
-      if (kind === "claude") return claudeNow().then((r) => r.path);
-      codexExe ??= resolveCodex(undefined, log).then((r) => { if (!r.ok) codexExe = undefined; return r.ok ? r.path : "codex"; });
-      return codexExe;
+      return defaultExecutableOf(kind);
     },
   });
   const convBudget = createBufferBudget();

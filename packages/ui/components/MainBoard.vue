@@ -69,7 +69,7 @@ watch(
 /** UI6: the selected session's row from the center (StatusBar reads activity / contextUsage / model from it). */
 const selectedSessionInfo = computed(() => centerList.value.sessions.find((s) => s.name === selectedName.value) ?? null);
 // 一時チャット: 中の ctx は一時チャットの値（main の値は出さない）。
-const tempChat = useTempChat(() => selectedName.value ?? "", () => selectedSessionInfo.value?.agent);
+const tempChat = useTempChat(() => selectedName.value ?? "", () => selectedSessionInfo.value?.agent, () => selectedSessionInfo.value?.capabilities?.tempChat);
 const tempInfo = computed(() => (selectedSessionInfo.value ? { ...selectedSessionInfo.value, contextUsage: null, activity: null, activityAt: null, background: null } : null));
 const selectMissing = computed(
   () => !!props.select && centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === props.select),

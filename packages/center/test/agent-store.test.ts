@@ -128,10 +128,14 @@ test("agents の一覧: claude は常に使える。codex は実行 file が確�
   const { probeAgents } = await import("../src/agents/registry.js");
   await probeAgents(async () => ({ ok: false, reason: "codex が見つからない" }));
   let a = listAgents();
-  assert.deepEqual(a.map((x) => [x.id, x.available, x.reason]), [["claude", true, null], ["codex", false, "codex が見つからない"]]);
+  assert.deepEqual(a.slice(0, 2).map((x) => [x.id, x.available, x.reason]), [["claude", true, null], ["codex", false, "codex が見つからない"]]);
+  // jai は host の jai-host を実際に確かめるので、形だけ見る（選べない時は理由が出る）
+  assert.deepEqual(a.map((x) => x.id), ["claude", "codex", "jai"]);
+  assert.equal(a[2].available, a[2].reason === null);
   await probeAgents(async () => ({ ok: true, path: "/x/codex", source: "PATH", version: "9.9.9" }));
   a = listAgents();
-  assert.deepEqual(a.map((x) => [x.id, x.available, x.reason]), [["claude", true, null], ["codex", true, null]]);
+  assert.deepEqual(a.slice(0, 2).map((x) => [x.id, x.available, x.reason]), [["claude", true, null], ["codex", true, null]]);
+  assert.equal(a[2].id, "jai");
   assert.equal(a[0].capabilities?.remoteUrl, true);
   assert.equal(a[1].capabilities?.remoteUrl, false);
   await probeAgents(async () => ({ ok: false, reason: "戻す" }));

@@ -6,7 +6,7 @@ import { CenterUpdateRefused, CenterUpdateUnavailable } from "../../center-updat
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
 import { workerReplySchema } from "../../remotes.js";
-import { MODEL_MAX_LENGTH, SESSION_NAME } from "../../sessions.js";
+import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME } from "../../sessions.js";
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
 import { namedAgentView } from "./query.js";
@@ -191,6 +191,13 @@ export const mutationResolvers: Record<string, Resolver> = {
       const { name, model, restart, interrupt } = parse({ name: sessionName, model: z.string().max(MODEL_MAX_LENGTH).optional(), restart: z.boolean().optional(), interrupt: z.boolean().optional() }, dropNull(args));
       // restart の安全確認・stop / start は sessions の serial の中（W38）。断る・失敗した時も保存は済み、答えの modelRestarted / modelRestartReason で返す
       return services.sessions.setModel(name, model ?? null, { restart: restart === true, interrupt: interrupt === true });
+    }),
+
+  // エージェントごとの設定の 1 項目を保存する（model 以外。次の起動から効く）。鍵と値の検査は sessions の中（記述表 options）
+  setSessionAgentOption: (_p, args, { services }) =>
+    run(async () => {
+      const { name, key, value } = parse({ name: sessionName, key: z.string().min(1).max(64), value: z.string().max(AGENT_OPTION_MAX_LENGTH).optional() }, dropNull(args));
+      return services.sessions.setAgentOption(name, key, value ?? null);
     }),
 
   updateSession: (_p, args, { services }) =>

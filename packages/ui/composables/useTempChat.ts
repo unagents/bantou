@@ -46,7 +46,7 @@ function askFeatures() {
   return asked;
 }
 
-export function useTempChat(name: () => string, agent: () => string | undefined) {
+export function useTempChat(name: () => string, agent: () => string | undefined, tempChat?: () => boolean | null | undefined) {
   const route = useRoute();
   const router = useRouter();
   void askFeatures();
@@ -64,7 +64,7 @@ export function useTempChat(name: () => string, agent: () => string | undefined)
     if (!st || st.events.length === 0) void checkTempClosed(s);
   });
   onBeforeUnmount(off);
-  const canOpen = computed(() => canOpenTemp(features.value, agent()));
+  const canOpen = computed(() => canOpenTemp(features.value, agent(), tempChat?.()));
   let pushed = false;
 
   async function openFor(n: string) {

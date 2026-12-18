@@ -95,6 +95,8 @@ export const typeDefs = /* GraphQL */ `
     model: String
     """ 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定）。 """
     effectiveModel: String
+    """ model 以外の、エージェントごとの設定の今の値（agents の options の key で、値の在る物だけ）。 """
+    agentOptions: [AgentOptionValue!]
     """ setSessionModel の答えだけ: restart を頼んで起こし直したか（true / false）。頼まない時・他の問い合わせでは null。 """
     modelRestarted: Boolean
     """ setSessionModel の答えだけ: 起こし直さなかった・失敗した理由（保存は済み。次の起動から反映）。 """
@@ -114,6 +116,10 @@ export const typeDefs = /* GraphQL */ `
     outputStyle: Boolean!
     """ 常設の指示をいつ変えられるか: every-launch / frozen-at-conversation-start。 """
     instructions: String!
+    """ 一時チャットを使えるか。 """
+    tempChat: Boolean!
+    """ model の名前の例（「、」区切り）。例を持たない時は null。 """
+    modelExample: String
   }
 
   """ 名前つきの agent（docs/design/named-agents.md 5.1）。既定の claude・codex を含む。 """
@@ -209,6 +215,32 @@ export const typeDefs = /* GraphQL */ `
     """ 使えない理由。使える時は null。 """
     reason: String
     capabilities: AgentCapabilities
+    """ 設定画面に出す項目（session の agentConfig の鍵）。 """
+    options: [AgentOption!]!
+  }
+
+  """ session のエージェントごとの設定の 1 項目の今の値。 """
+  type AgentOptionValue {
+    key: String!
+    value: String!
+  }
+
+  type AgentOptionChoice {
+    value: String!
+    label: String!
+  }
+
+  """ エージェントごとの設定の 1 項目。 """
+  type AgentOption {
+    key: String!
+    label: String!
+    """ text | select """
+    kind: String!
+    """ 選べる値。null = 選択肢を持たない（自由入力）。 """
+    choices: [AgentOptionChoice!]
+    help: String
+    """ いつ効くか: next-launch | live """
+    applies: String!
   }
 
   type SessionList {

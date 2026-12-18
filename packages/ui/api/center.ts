@@ -204,7 +204,8 @@ export async function serverMaxParallelSet(server: string, maxParallel: number |
   return (await graphql.request<{ setServerMaxParallel: SetServerMaxParallelResult }>(M_SET_SERVER_MAX_PARALLEL, { server, maxParallel })).setServerMaxParallel;
 }
 
-export type NamedAgentKind = "claude" | "codex";
+/** The kind's id as the center lists it (`agents`); not a fixed set. */
+export type NamedAgentKind = string;
 export type { NamedAgentLogin, AgentLoginStatus, AgentLoginHome, AgentLoginMethod, AgentCredentialResult } from "./named-agents-compat";
 export type NamedAgent = { id: string; name: string; kind: string; isDefault: boolean; /** 0.1.112: absent from a 0.1.111 center (the icon stays purple). */ color?: string; /** 0.1.112: the new-session default row (absent from a 0.1.111 center). */ isNewSessionDefault?: boolean; path: string | null; version: string | null; versionReason?: string | null; warning?: string | null; login: NamedAgentLogin; sessions: string[]; sessionCount: number } & NamedAgentLoginFields;
 /** A change of one agent (`namedAgentChanged`). `removed`: the agent is gone (`agent` is null). */
@@ -247,7 +248,7 @@ export async function namedAgentDelete(id: string): Promise<boolean> {
   return (await graphql.request<{ deleteNamedAgent: boolean }>(M_DELETE_NAMED_AGENT, { id })).deleteNamedAgent;
 }
 /** Check an executable before saving (version or the reason). */
-export async function agentExecutableCheck(kind: NamedAgentKind, path: string): Promise<AgentExecutableCheck> {
+export async function agentExecutableCheck(kind: string, path: string): Promise<AgentExecutableCheck> {
   return (await graphql.request<{ checkAgentExecutable: AgentExecutableCheck }>(M_CHECK_AGENT_EXECUTABLE, { kind, path })).checkAgentExecutable;
 }
 

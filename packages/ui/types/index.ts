@@ -63,6 +63,10 @@ export interface SessionCapabilities {
   outputStyle: boolean;
   /** `every-launch` | `frozen-at-conversation-start` */
   instructions: string;
+  /** The temporary chat can be used (absent: a center that does not tell it). */
+  tempChat?: boolean;
+  /** Examples of the agent's model names, "、"-separated (null / absent: none known). */
+  modelExample?: string | null;
 }
 
 /** `session_list[].background` of the center: subagents and background runs (shell / monitor / workflow …) still going on in the session. */

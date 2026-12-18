@@ -10,19 +10,21 @@ const bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
 /** What each version of the center knows (0.1.80: none, 0.1.81: inputLocked only, 0.1.96: no model yet, newer: all). */
 const VERSIONS = {
-  "0.1.80": { inputLocked: false, agent: false, model: false, effectiveModel: false, agentId: false, view: false },
-  "0.1.81": { inputLocked: true, agent: false, model: false, effectiveModel: false, agentId: false, view: false },
-  "0.1.96": { inputLocked: true, agent: true, model: false, effectiveModel: false, agentId: false, view: false },
-  w32: { inputLocked: true, agent: true, model: true, effectiveModel: false, agentId: false, view: false },
-  w38: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: false, view: false },
-  w37: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true, view: false },
-  new: { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true, view: true },
+  "0.1.80": { inputLocked: false, agent: false, agentExtras: false, model: false, effectiveModel: false, agentId: false, view: false },
+  "0.1.81": { inputLocked: true, agent: false, agentExtras: false, model: false, effectiveModel: false, agentId: false, view: false },
+  "0.1.96": { inputLocked: true, agent: true, agentExtras: false, model: false, effectiveModel: false, agentId: false, view: false },
+  w32: { inputLocked: true, agent: true, agentExtras: false, model: true, effectiveModel: false, agentId: false, view: false },
+  w38: { inputLocked: true, agent: true, agentExtras: false, model: true, effectiveModel: true, agentId: false, view: false },
+  w37: { inputLocked: true, agent: true, agentExtras: false, model: true, effectiveModel: true, agentId: true, view: false },
+  ui6: { inputLocked: true, agent: true, agentExtras: false, model: true, effectiveModel: true, agentId: true, view: true },
+  new: { inputLocked: true, agent: true, agentExtras: true, model: true, effectiveModel: true, agentId: true, view: true },
 };
 /** A center of that version: validation-rejects (in document order) the first field it does not know; otherwise answers. */
 const center = (v: SessionFieldSet, sent: SessionFieldSet[]) => async (f: SessionFieldSet) => {
   sent.push(f);
   if (f.inputLocked && !v.inputLocked) throw rejectField("inputLocked");
   if (f.agent && !v.agent) throw rejectField("agent");
+  if (f.agent && f.agentExtras && !v.agentExtras) throw new GraphqlError('Cannot query field "tempChat" on type "AgentCapabilities".', "GRAPHQL_VALIDATION_FAILED");
   if (f.model && !v.model) throw rejectField("model");
   if (f.effectiveModel && !v.effectiveModel) throw rejectField("effectiveModel");
   if (f.agentId && !v.agentId) throw rejectField("agentId");
@@ -33,7 +35,7 @@ const center = (v: SessionFieldSet, sent: SessionFieldSet[]) => async (f: Sessio
 test("every document that returns a session asks for every optional field, and leaves out a group on request", () => {
   for (const doc of [qSessions(), mCreateSession(), mUpdateSession(), mWakeSession()]) {
     assert.ok(doc.includes(sessionFields()));
-    assert.match(doc, /inputLocked agent backgroundKnown capabilities \{ label remoteUrl backgroundCount outputStyle instructions \} model/);
+    assert.match(doc, /inputLocked agent backgroundKnown capabilities \{ label remoteUrl backgroundCount outputStyle instructions tempChat modelExample \} model/);
   }
   assert.ok(!qSessions({ inputLocked: false, agent: true, model: true }).includes("inputLocked"));
   assert.ok(qSessions({ inputLocked: true, agent: false, model: true }).includes("inputLocked") && !qSessions({ inputLocked: true, agent: false, model: true }).includes(" agent "));
@@ -54,7 +56,7 @@ test("W33: an older center that rejects Session.model drops only the model group
 });
 
 test("every version of the center answers the list, with the fields it knows, and the calls are as few as the unknown groups", async () => {
-  const expected = { "0.1.80": 7, "0.1.81": 6, "0.1.96": 5, w32: 4, w38: 3, w37: 2, new: 1 } as const;
+  const expected = { "0.1.80": 7, "0.1.81": 6, "0.1.96": 6, w32: 5, w38: 4, w37: 3, ui6: 2, new: 1 } as const;
   for (const [name, v] of Object.entries(VERSIONS)) {
     const ask = createSessionFieldsFallback(async () => `c-${name}`);
     const sent: SessionFieldSet[] = [];
@@ -94,7 +96,7 @@ test("any other error is thrown as it is and never sent twice (a mutation may ha
     assert.equal(n, 1);
     const sent: SessionFieldSet[] = [];
     await ask(async (f) => { sent.push(f); return 1; });
-    assert.deepEqual(sent, [{ inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true, view: true }]); // nothing was remembered
+    assert.deepEqual(sent, [{ inputLocked: true, agent: true, agentExtras: true, model: true, effectiveModel: true, agentId: true, view: true }]); // nothing was remembered
   }
 });
 
@@ -117,15 +119,15 @@ test("a validation error for a field of neither group (or a parse error) is not 
 
 test("a center that knows agent but not capabilities.outputStyle drops the agent group; the three versions are unchanged", async () => {
   const rejectCap = new GraphqlError('Cannot query field "outputStyle" on type "AgentCapabilities".', "GRAPHQL_VALIDATION_FAILED");
-  assert.deepEqual(rejectedSessionFields(rejectCap), ["agent"]);
+  assert.deepEqual(rejectedSessionFields(rejectCap), ["agent", "agentExtras"]);
   assert.deepEqual(rejectedSessionFields(rejectField("inputLocked")), ["inputLocked"]);
-  assert.deepEqual(rejectedSessionFields(rejectField("agent")), ["agent"]);
-  assert.deepEqual(rejectedSessionFields(rejectField("capabilities")), ["agent"]);
+  assert.deepEqual(rejectedSessionFields(rejectField("agent")), ["agent", "agentExtras"]);
+  assert.deepEqual(rejectedSessionFields(rejectField("capabilities")), ["agent", "agentExtras"]);
   assert.deepEqual(rejectedSessionFields(rejectField("name")), []);
   // outputStyle is part of the capabilities selection of the agent group, not a group of its own
   assert.ok(qSessions({ inputLocked: true, agent: true, model: true }).includes("outputStyle"));
   assert.ok(!qSessions({ inputLocked: true, agent: false, model: true }).includes("outputStyle"));
-  const old = { inputLocked: true, agent: false, model: true, effectiveModel: true, agentId: true, view: true };
+  const old = { inputLocked: true, agent: false, agentExtras: false, model: true, effectiveModel: true, agentId: true, view: true };
   const sent: SessionFieldSet[] = [];
   const ask = createSessionFieldsFallback(async () => "c-cap");
   const got = await ask(async (f) => {
