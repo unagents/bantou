@@ -82,7 +82,11 @@ echo "== GitHub（gh）"
 if gh auth status >/dev/null 2>&1; then
   ok "gh は認証済み"
   # @jai-tools/agent-sdk（JAI の SDK）は GitHub Packages から入れる（bunfig.toml）。token の値は出さない
-  if [[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${JAI_NPM_TOKEN:-$(gh auth token 2>/dev/null)}" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" == 200 ]]; then ok "GitHub Packages の @jai-tools/agent-sdk を読める"; else ng "GitHub Packages の @jai-tools/agent-sdk を読めない（token に read:packages が要る）"; fi
+  JAI_SDK_VER="$(grep -o '"@jai-tools/agent-sdk@[0-9][^"]*"' "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/bun.lock" 2>/dev/null | head -1 | sed -E 's/.*@([^"@]*)"/\1/')"
+  JAI_SDK_DIR="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}/@jai-tools/agent-sdk@${JAI_SDK_VER}@@npm.pkg.github.com@@@1"
+  if [[ "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${JAI_NPM_TOKEN:-$(gh auth token 2>/dev/null)}" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" == 200 ]]; then ok "GitHub Packages の @jai-tools/agent-sdk を読める"
+  elif compgen -G "$JAI_SDK_DIR/native/*.node" >/dev/null; then ok "GitHub Packages は読めないが、bun の cache に @jai-tools/agent-sdk ${JAI_SDK_VER} が在る（release はこれを使う）"
+  else ng "GitHub Packages の @jai-tools/agent-sdk を読めず、bun の cache（$JAI_SDK_DIR）にも無い（docs/ops/release.md の 1.4 節）"; fi
   if gh release view "v$VERSION" -R "$GH_REPO_NAME" >/dev/null 2>&1; then ng "release v$VERSION が既に在る"; else ok "release v$VERSION はまだ無い"; fi
   if gh api "repos/$GH_REPO_NAME/git/ref/tags/v$VERSION" >/dev/null 2>&1; then ng "tag v$VERSION が既に在る"; else ok "tag v$VERSION はまだ無い"; fi
   if gh api "repos/unagents/homebrew-tap/contents/Casks/bantou.rb?ref=main" --jq .sha >/dev/null 2>&1; then ok "tap（unagents/homebrew-tap）の cask を読める"; else ng "tap（unagents/homebrew-tap）の Casks/bantou.rb を読めない"; fi

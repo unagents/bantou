@@ -6,7 +6,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 
 ## 0. 先に知っておく事
 
-- **JAI は jai-tui の SDK（`@jai-tools/agent-sdk`。native addon と ts）を module として読む。`jai-host` は build にも実行にも使わない。** release で増えた条件は 1 つ: 流す Mac の GitHub の token が、GitHub Packages の `@jai-tools/agent-sdk` を読める事（read:packages）。`release-preflight.sh` が見る。`release.sh` は `JAI_NPM_TOKEN` が空なら `gh auth token` の値を使う。手で足す段は無い。
+- **JAI は jai-tui の SDK（`@jai-tools/agent-sdk`。native addon と ts）を module として読む。`jai-host` は build にも実行にも使わない。** release で増えた条件は 1 つ: 流す利用者が SDK を入れられる事。次のどちらかで足りる: (a) その利用者の GitHub の token が GitHub Packages の `@jai-tools/agent-sdk` を読める、(b) その利用者の bun の cache に `bun.lock` と同じ版の SDK が在る（1.4 節）。`release-preflight.sh` と `release.sh` が両方を見る。**mac200 の `koube` は (b) で、2026-12-20 に置いてある。release をする session が手で足す段は無い。**
 - build は SDK の addon を配布物へ写す（`bantou.app`・`bantou-center.app` の `Contents/Resources/jai-sdk/`）。対象の addon が package に無ければ build が止まる。
 - center の test は偽の子（`packages/center/test/fixtures/fake-jai-session.mjs`）を使い、本物の JAI へは繋がない。
 - SDK の版を上げるかどうかは 1.5 節。上げなければ `bun.lock` の版（2026-12-20 時点は 0.1.13）のまま出る。
@@ -31,6 +31,25 @@ packages/desktop/scripts/release-preflight.sh 0.1.116
 - ssh 越しでは keychain が開かず署名が失敗する事が在る（`desktop-signing.md` の 4 節の注意。未確認）。画面の Terminal で流すのが確実。
 - 確かめた例: `MacBook-Pro2023`（koube）は鍵・道具・gh は ok で、証明書 `bantou code signing` が keychain に無く NG（2026-12-19）。0.1.112・0.1.113 をどの Mac で出したかは、repo に記録が無い。
 
+## 1.4 JAI の SDK を bun の cache へ置く（流す利用者が GitHub Packages を読めない Mac）
+
+**release をする session は、この節では何もしない。** mac200 の `koube` の cache には 2026-12-20 に 0.1.13 を置いてあり、preflight は `ok   GitHub Packages は読めないが、bun の cache に @jai-tools/agent-sdk 0.1.13 が在る` を出す。
+
+- 何故要るか: mac200 の `koube` の gh の token は GitHub Packages の `@jai-tools/agent-sdk` を読めない（2026-12-20 に 401 を見た。release の session の報告では 403）。mac200 で読めるのは `claude-cli` の gh の token。この token は権限が広いので、`koube` へ渡さない・tokenbox へ入れない。
+- 仕組み: bun は、cache に `bun.lock` と同じ版の package が在れば registry を読まずに入れる。mac200（bun 1.4.2）の `koube` で、registry が 401 のまま `bun install` が rc=0・addon 入り・`bun.lock` は同じ、を確かめた（2026-12-20）。
+- 置く場所: `~/.bun/install/cache/@jai-tools/agent-sdk@<版>@@npm.pkg.github.com@@@1/`（`BUN_INSTALL_CACHE_DIR` が在ればその下）。
+- 置き直しが要る時: `bun.lock` の SDK の版が変わった時（1.5 節で上げた時）と、`koube` の bun の cache を消した時。**GitHub Packages を読める利用者**（mac200 では `claude-cli`）が、develop の最新を取った clone の root で 1 回流す:
+
+```bash
+packages/desktop/scripts/jai-sdk-cache.sh --for koube
+```
+
+  - 取るのは `bun.lock` の版だけ。tarball の sha512 が `bun.lock` と違えば置かない。末尾が `jai-sdk-cache: OK（...）` なら済み。
+  - `--for` の利用者へは `sudo -n` で成る（mac200 の `claude-cli` → `koube` は通る。逆は通らない）。
+- release をする session（`koube`）の preflight が `NG   GitHub Packages の @jai-tools/agent-sdk を読めず、bun の cache（...）にも無い` を出した時: `koube` では直せない。`gh auth refresh` は画面の操作が要るので流さない。NG の行を報告して終える。
+- 取り消し: 上の dir を消す（消すと、その利用者の `bun install` は registry を読みに行く）。
+
+
 ## 1.5 JAI の SDK の版を上げる（jai-tui の新しい版へ追従する）
 
 release の前に、develop の最新を取った clone の root で 1 回流す。質問はしない。結果は 3 通りで、どれでも次の節へ進む。
@@ -40,12 +59,14 @@ release の前に、develop の最新を取った clone の root で 1 回流す
 (
 set -u
 export JAI_NPM_TOKEN=${JAI_NPM_TOKEN:-$(gh auth token)}
+[ "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $JAI_NPM_TOKEN" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" = 200 ] || { echo 'jai-sdk: registry を読めない（今の版のまま release する）'; exit 0; }
 (cd packages/center && bun update @jai-tools/agent-sdk) || { echo 'jai-sdk: NG（bun update が失敗。今の版のまま release する）'; git checkout -- bun.lock packages/center/package.json; exit 0; }
 if git diff --quiet -- bun.lock packages/center/package.json; then echo 'jai-sdk: 新しい版は無い'; exit 0; fi
 if (cd packages/center && npm run typecheck && node --import tsx --test test/jai-*.test.ts test/session-agent-option.test.ts test/agent-store.test.ts); then echo 'jai-sdk: OK（下の commit と push をする）'; else git checkout -- bun.lock packages/center/package.json; bun install; echo 'jai-sdk: NG（lock を戻した。今の版のまま release する）'; fi
 )
 ```
 
+- `registry を読めない`: 何もしない。mac200 の `koube` ではこれが出る（正常）。SDK の版を上げるのは GitHub Packages を読める利用者が行い、上げた後に 1.4 節の置き直しをする。
 - `新しい版は無い`: 何もしない。
 - `OK`: `git commit -m 'jai sdk を上げる' bun.lock packages/center/package.json` → `git push origin develop` をしてから 2 節へ。
 - `NG`: lock は戻っている。そのまま 2 節へ進み、落ちた出力を報告に書く。
