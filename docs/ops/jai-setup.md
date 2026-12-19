@@ -41,15 +41,26 @@ cargo --version
 
 「無い」が出た物だけ入れる。
 
-- `tokenbox`（macOS）: `brew install unagents/tap/tokenbox`
-- `tokenbox`（Linux、x86_64 / aarch64）: 下の block。sudo が使えない時は、最後の行の `/usr/local/bin` を PATH に在る自分の dir（`~/.local/bin` など）に変え、`sudo` を外す。
+- `tokenbox`: 下の block（macOS・Linux、x86_64 / aarch64）。release の binary を SHA256SUMS で照合してから `~/.local/bin` に置く（別の場所は `TB_DEST`）。brew は使わない（mac200 では login shell が Intel 用の `/usr/local/bin/brew` を拾い、`brew install unagents/tap/tokenbox` が通らなかった）。
 
 ```bash
-V=0.1.1; T=$(uname -m)-unknown-linux-gnu
-curl -fsSL -o /tmp/tb.tgz https://github.com/unagents/tokenbox/releases/download/v$V/tokenbox-v$V-$T.tar.gz
-curl -fsSL https://github.com/unagents/tokenbox/releases/download/v$V/SHA256SUMS | grep "tokenbox-v$V-$T.tar.gz" | sed 's#  .*#  /tmp/tb.tgz#' | sha256sum -c -
-sudo tar -xzf /tmp/tb.tgz -C /usr/local/bin tokenbox && rm /tmp/tb.tgz
+# jai-setup: tokenbox
+(
+set -u
+V=0.1.1; DEST=${TB_DEST:-$HOME/.local/bin}
+case $(uname -s) in Darwin) OS=apple-darwin;; *) OS=unknown-linux-gnu;; esac
+T=$(uname -m | sed 's/arm64/aarch64/')-$OS; N=tokenbox-v$V-$T.tar.gz; W=$(mktemp -d) || exit 1
+U=https://github.com/unagents/tokenbox/releases/download/v$V
+curl -fsSL -m 120 -o "$W/$N" "$U/$N" || { echo "NG: $N を取得できない"; exit 1; }
+WANT=$(curl -fsSL -m 60 "$U/SHA256SUMS" | awk -v n="$N" '$2==n || $2=="*"n {print $1}')
+GOT=$( (shasum -a 256 "$W/$N" 2>/dev/null || sha256sum "$W/$N") | cut -d' ' -f1)
+[ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || { echo 'NG: sha256 が合わない。置いていない'; exit 1; }
+tar -xzf "$W/$N" -C "$W" && F=$(find "$W" -name tokenbox -type f | head -1) && [ -n "$F" ] && mkdir -p "$DEST" && install -m 755 "$F" "$DEST/tokenbox" || { echo 'NG: 展開できない'; exit 1; }
+echo "ok: $DEST/tokenbox $("$DEST/tokenbox" --version 2>&1 | head -1)"
+)
 ```
+
+- `~/.local/bin` が PATH に無い時は、block を流す shell で `export PATH="$HOME/.local/bin:$PATH"` をしてから 2 節へ進む。
 
 - `cargo`（無い、または 1.88 より古い）: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal`（`~/.cargo/bin` に入る）。1.88 は `v0.1.12` の `jai-host` の `rust-version`。
 - `cc`: macOS は Xcode の command line tools、Linux は distro の C の compiler（Ubuntu なら `build-essential`）。cmake は要らない（macOS で cmake 無しで通った）。
@@ -80,6 +91,7 @@ echo "ok: credentials.enc $S1 byte / secret.key $S2 byte"
 ```
 
 - 置き場所: `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key`（dir は 700、file は 600）。`jai-host` と `jai-tui` はこの 2 件を組で読む。
+- **center を動かす利用者の HOME に置く。** `jai-host` は center の子として動き、その利用者の HOME の 2 件を読む。ssh の利用者と center の利用者が違うマシン（mac200 は ssh が `claude-cli`、center が `koube`）では、この手順の block を center の利用者で流す（block を file に抜き出し、`sudo -n -H -u <利用者> bash -s < <file>`）。流す前に、その shell の `echo $HOME` が center の利用者の HOME かを見る。別の HOME に置くと、bantou で「start: internal 資格情報がない」と出る。
 - 取得は無認証（対応表も store も読める）。Gitea の token は要らない。
 - そのマシンに既に別の認証が在った時は、中身が違う物だけ `*.bak-<日時>` に控えてから置き換える。戻す時は控えを元の名前へ戻す。
 - center の環境に `JAI_API_KEY` と `JAI_USER_ID` の両方が在ると、`jai-host` は file よりそちらを使う。
@@ -157,14 +169,30 @@ install -m 755 "$B" "$DEST/jai-host" && echo "ok: $DEST/jai-host"
 
 ```bash
 # jai-setup: hello
-J=$("${SHELL:-/bin/sh}" -lc 'command -v jai-host' 2>/dev/null | tail -1); [ -x "$J" ] || J=; echo "jai-host: ${J:-見つからない（4 節をやり直す）}"; [ -n "$J" ] &&
+J=$("${SHELL:-/bin/sh}" -lc 'command -v jai-host' 2>/dev/null | grep '^/' | tail -1); [ -x "$J" ] || J=; echo "jai-host: ${J:-見つからない（4 節をやり直す）}"; [ -n "$J" ] &&
 printf '%s\n' '{"protocolVersion":1,"kind":"request","id":"hello","payload":{"method":"hello","params":{"sdkVersion":"bantou","protocolVersions":[1],"capabilities":[]}}}' | "$J" 2>/dev/null | head -1
 ls -l "${XDG_CONFIG_HOME:-$HOME/.config}/jai-tui/credentials.enc" "${XDG_DATA_HOME:-$HOME/.local/share}/jai-tui/secret.key" | awk '{print $1, $5, $NF}'
 ```
 
 - 2 行目に `"ok":true`・`"protocolVersion":1` と、空でない `hostVersion` が在れば、bantou が話せる橋（0.1 節の前提 B）。center が起動時に送るのと同じ形の frame。`hostVersion` の値は問わない（`v0.1.12` で build した物は `0.1.0`）。
 - 3・4 行目は `-rw-------` で、`secret.key` は 32 byte。
-- hello は認証を読まない。認証が通るか（前提 C・D）は、bantou で JAI の agent を足して 1 回話すまで分からない。
+- hello は認証を読まない。認証が読めるかは、下の block（`start`）で見る。center を動かす利用者で流す。
+
+```bash
+# jai-setup: start
+(
+J=$(command -v jai-host || "${SHELL:-/bin/sh}" -lc 'command -v jai-host' 2>/dev/null | grep '^/' | tail -1); [ -x "$J" ] || { echo 'NG: jai-host が見つからない（4 節をやり直す）'; exit 1; }
+echo "user=$(id -un) HOME=$HOME jai-host=$J"; W=$(mktemp -d) || exit 1
+( printf '%s\n' '{"protocolVersion":1,"kind":"request","id":"hello","payload":{"method":"hello","params":{"sdkVersion":"bantou","protocolVersions":[1],"capabilities":[]}}}'; sleep 1
+  printf '%s\n' '{"protocolVersion":1,"kind":"request","id":"start","payload":{"method":"start","params":{"mode":"stream","config":{"agent":"dd9382f2-7e37-44fa-92ad-b73be6fe2e08","cwd":"'"$W"'","builtinTools":true,"mcpServers":{},"subagents":{}},"appTools":[],"hasCanUseTool":true}}}'; sleep 25
+) | "$J" 2>/dev/null | head -2 | sed -E 's/"sessionId":"[^"]*"/"sessionId":"(在る)"/' | cut -c1-240
+rmdir "$W" 2>/dev/null
+)
+```
+
+- 3 行目（`"id":"start"`）が `"ok":true` で `sessionId` が在れば、置いた認証で `start` が通る。center が送るのと同じ形の frame で、会話は送らない。`agent` の値は bantou の固定の id（`packages/center/src/agents/jai/options.ts` の `JAI_DEFAULT_AGENT_ID`）。終わるまで 30 秒ほど掛かる事がある。
+- `資格情報がない` と返る時は、1 行目の `user`・`HOME` が center の利用者の物かを見て、2 節をその利用者でやり直す。
+- 会話の frame（前提 C）は、bantou で JAI の agent を足して 1 回話すまで分からない。
 
 ## 6. bantou で使う
 
@@ -198,10 +226,11 @@ base64 < "$HOME/.local/share/jai-tui/secret.key" | tr -d '\n' | tokenbox -q "$UR
 - この doc の block を file から抜き出して流した: 認証の配置（一時の HOME へ 3 回。同じ中身なら控えを作らず、違う中身なら控えを 1 件作る）。
 - 3 節の block は、`JAI_TUI_REF` 無しで GitHub の latest の release と同じ tag（`v0.1.12`）を選び、一からの取得と build（43 秒。待ちは 10 秒刻み）、置く、hello まで通った。
 - git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで tag の一覧と取得を通した。`JAI_TUI_REF=v0.1.11` の指定と、同じ dir での最新の tag への切り替えも通った（`.git/config` に認証は残らない）。
+- mac200（2026-12-19、arm64、center の利用者 `koube`）: 2 節の block を file から抜き出して `koube` で流し、置いた 2 件はこの Mac の file と sha256 が合った（275 byte と 32 byte、mode 600）。同じ利用者で 5 節の `start` と同じ frame を流し、`"ok":true` と `sessionId` が返った。`tokenbox` と `jai-host` は `~/.local/bin` に既に在った物を使った。置く前は、bantou で「start: internal 資格情報がない」と出ていた。
 
 確かめていない事:
 
-- この Mac 以外（mac200、Linux）でこの手順を通す事。
-- 置いた認証で、別のマシンから JAI と実際に話す事（0.1 節の前提 C・D）。
+- Linux でこの手順を通す事。mac200 では 2 節と 5 節の `start` だけを流した（1・3・4 節は流していない）。
+- 置いた認証で、別のマシンから JAI と実際に話す事（0.1 節の前提 C）。mac200 で `start` は通ったが、会話は送っていない。bantou の画面からの会話も確かめていない。
 - `v0.1.12` より後の release でこの手順を通す事。前提 A・B が保たれているかは、その時の 3・5 節で分かる。
-- rustup の入れ方と Linux の tokenbox の入れ方（この Mac では流していない）。
+- rustup の入れ方（流していない）。1 節の tokenbox の block は、この Mac で一時の dir へ流しただけ（Linux と mac200 では流していない）。
