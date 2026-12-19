@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentSetDefault, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
+import { fetchNoLoginKinds } from "../api/agent-options";
 import { useAgentList } from "../composables/agentList";
 import { agentKindLabel, agentPathLabel, loginView } from "../composables/namedAgents";
 import { agentColorHex, agentColorLabel } from "../composables/agentView";
@@ -43,6 +44,9 @@ watch(
 /** The agent whose login step is open (under its card). */
 const loginId = ref<string | null>(null);
 const loginNote = ref<{ id: string; text: string; error: boolean } | null>(null);
+/** The kinds whose login bantou does not handle (JAI): their rows have no login button and no login items in the menu. */
+const noLoginKinds = ref<string[]>([]);
+onMounted(() => void fetchNoLoginKinds().then((l) => (noLoginKinds.value = l)).catch(() => {}));
 /** The open row's step (W74 M1): closing it on purpose cancels a login still waiting for a code. */
 type Step = { cancelPending: () => void; pendingId: () => string | null };
 const rowStep = ref<Step | null>(null);
@@ -229,7 +233,7 @@ async function remove() {
 }
 
 const menuOf = (a: NamedAgent) => [
-  ...(loginSupported.value !== false
+  ...(loginSupported.value !== false && !noLoginKinds.value.includes(a.kind)
     ? [
         { label: loginId.value === a.id ? "ログインを閉じる" : loginView(a).button, icon: buttonOf(a).icon, onSelect: () => pressLogin(a) },
         { label: "確認し直す", icon: "i-lucide-shield-check", onSelect: () => void checkLogin(a) },
@@ -343,7 +347,8 @@ const menuOf = (a: NamedAgent) => [
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
             <span v-if="a.warning" class="text-cork-warning-text text-xs" data-testid="named-agent-row-warning">注意: {{ a.warning }}</span>
             <span class="text-cork-muted text-xs">
-              <span :class="loginView(a).tone === 'ok' ? 'text-cork-muted' : loginView(a).tone === 'need' ? 'text-cork-warning-text' : ''" data-testid="named-agent-row-login" :data-status="a.loginStatus">
+              <span v-if="noLoginKinds.includes(a.kind)" data-testid="named-agent-row-login" data-status="NO_LOGIN">ログインは bantou では扱わない</span>
+              <span v-else :class="loginView(a).tone === 'ok' ? 'text-cork-muted' : loginView(a).tone === 'need' ? 'text-cork-warning-text' : ''" data-testid="named-agent-row-login" :data-status="a.loginStatus">
                 <UIcon v-if="loginView(a).spinner" name="i-lucide-loader-circle" class="animate-spin align-middle" />
                 <UIcon v-else-if="loginView(a).icon" :name="loginView(a).icon!" class="align-middle" :class="loginView(a).tone === 'ok' ? 'text-success' : ''" />
                 {{ loginView(a).line }}
@@ -356,7 +361,7 @@ const menuOf = (a: NamedAgent) => [
           </div>
           <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
             <UButton
-              v-if="loginSupported !== false"
+              v-if="loginSupported !== false && !noLoginKinds.includes(a.kind)"
               size="xs"
               :variant="buttonOf(a).primary ? 'solid' : 'ghost'"
               :color="buttonOf(a).primary ? 'primary' : 'neutral'"

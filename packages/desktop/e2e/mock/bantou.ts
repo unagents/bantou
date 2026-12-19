@@ -947,6 +947,10 @@ export class MockBantou {
       case "Agents":
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         return { agents: structuredClone(this.centerAgents) };
+      case "AgentLoginKinds":
+        // a row without `login` is a kind with a login (the older specs keep their screen)
+        if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        return { agents: this.centerAgents.map((a) => ({ id: a.id, login: a.login !== false })) };
       case "NamedAgents":
         if (!this.namedAgents) throw new MockGqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         if (this.namedAgentsDelayMs) await new Promise((r) => setTimeout(r, this.namedAgentsDelayMs));

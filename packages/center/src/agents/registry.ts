@@ -43,6 +43,8 @@ export interface AgentAvailability {
   capabilities: AgentCapabilities | null;
   /** 設定画面に出す項目（記述表 options）。知らない id は空。 */
   options: readonly AgentOptionSpec[];
+  /** 画面上の login を bantou から扱う種類か（記述表 login が在るか）。false の種類は、画面が login の段と button を出さない。 */
+  login: boolean;
 }
 
 /** codex の実行 file の確かめ（版は持たない）。 */
@@ -146,13 +148,13 @@ export function listAgents(): AgentAvailability[] {
     const p: AgentProbe | null = d.probe ? probeOf(d.id) : null;
     // 確かめの無い部品（既定の部品）は、daemon が渡した確かめ元で見る（渡される前は選べる）
     const reason = p ? (p.ok ? null : p.reason) : d.id === DEFAULT_AGENT ? claudeReason() : null;
-    return { id: d.id, label: d.capabilities.label, available: reason === null, reason, capabilities: d.capabilities, options: d.options };
+    return { id: d.id, label: d.capabilities.label, available: reason === null, reason, capabilities: d.capabilities, options: d.options, login: d.login !== null };
   });
 }
 
 /** id のエージェントの今の状態。知らない id は使えない（理由つき）。 */
 export function agentAvailability(id: AgentId): AgentAvailability {
-  return listAgents().find((a) => a.id === id) ?? { id, label: id, available: false, reason: `この版の center では使えないエージェント: ${id}`, capabilities: null, options: [] };
+  return listAgents().find((a) => a.id === id) ?? { id, label: id, available: false, reason: `この版の center では使えないエージェント: ${id}`, capabilities: null, options: [], login: false };
 }
 
 /** この版の center の部品（session ごとに保存されている agent から選ぶ）。 */

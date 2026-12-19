@@ -30,6 +30,8 @@ export const qSessions = (f?: SessionFieldSet) => `query Sessions { sessions { r
 export const Q_AGENTS = `query Agents { agents { id label available reason capabilities { ${CAPABILITIES_FIELDS} } } }`;
 /** The per-agent setting items (`agents.options`). A request of its own: a center without it rejects only this one (see `api/agent-options.ts`). */
 export const Q_AGENT_OPTIONS = "query AgentOptions { agents { id options { key label kind choices { value label } help applies } } }";
+/** Whether bantou handles the login of each kind (`agents.login`). A request of its own: a center without it rejects only this one. */
+export const Q_AGENT_LOGIN_KINDS = "query AgentLoginKinds { agents { id login } }";
 /** The session's saved values of those items (`Session.agentOptions`). A request of its own for the same reason. */
 export const Q_SESSION_AGENT_OPTIONS = "query SessionAgentOptions($name: String!) { session(name: $name) { name agentOptions { key value } } }";
 export const M_SET_SESSION_AGENT_OPTION = "mutation SetSessionAgentOption($name: String!, $key: String!, $value: String) { setSessionAgentOption(name: $name, key: $key, value: $value) { name agentOptions { key value } } }";

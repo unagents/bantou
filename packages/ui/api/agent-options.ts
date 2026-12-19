@@ -3,7 +3,7 @@
 // Each request is its own document, so a center older than these answers a validation error for it alone (`null` = not supported).
 // The types and the pure helpers are in `agent-options-util.ts`.
 import { graphql } from "./graphql";
-import { M_SET_SESSION_AGENT_OPTION, Q_AGENT_OPTIONS, Q_SESSION_AGENT_OPTIONS } from "./graphql-docs";
+import { M_SET_SESSION_AGENT_OPTION, Q_AGENT_LOGIN_KINDS, Q_AGENT_OPTIONS, Q_SESSION_AGENT_OPTIONS } from "./graphql-docs";
 import { isSchemaRejection } from "./session-changes-util";
 import type { AgentOptionSpec, AgentOptionValue } from "./agent-options-util";
 
@@ -15,6 +15,20 @@ export async function fetchAgentOptions(): Promise<{ id: string; options: AgentO
     return (await graphql.request<{ agents: { id: string; options: AgentOptionSpec[] }[] }>(Q_AGENT_OPTIONS)).agents;
   } catch (e) {
     if (isSchemaRejection(e)) return null;
+    throw e;
+  }
+}
+
+/**
+ * The kinds whose login bantou does not handle (`agents.login` is false): the screen shows no login step or button for them.
+ * An older center (it rejects the field) or a row without the field: none, so every kind keeps its login as before.
+ */
+export async function fetchNoLoginKinds(): Promise<string[]> {
+  try {
+    const rows = (await graphql.request<{ agents: { id: string; login?: boolean | null }[] }>(Q_AGENT_LOGIN_KINDS)).agents;
+    return rows.filter((a) => a.login === false).map((a) => a.id);
+  } catch (e) {
+    if (isSchemaRejection(e)) return [];
     throw e;
   }
 }

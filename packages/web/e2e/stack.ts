@@ -205,9 +205,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     model: null,
     effectiveModel: null,
     backgroundKnown: true,
-    capabilities: { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" },
     model: null,
     ...s,
+    // The row's own capabilities win; tempChat / modelExample are filled when the row lacks them.
+    // tempChat: claude only, as the screens assume for a center that does not tell it; modelExample: null = the screen's own text
+    capabilities: { tempChat: ((s as { agent?: string }).agent ?? "claude") === "claude", modelExample: null, ...((s as { capabilities?: Record<string, unknown> }).capabilities ?? { label: "Claude", remoteUrl: true, backgroundCount: true, outputStyle: true, instructions: "editable" }) },
     // W58: like the real center, the kind's default agent has agentId / agentName = the kind's id ("claude" / "codex")
     agentId: (s as { agentId?: string }).agentId ?? (s as { agent?: string }).agent ?? "claude",
     agentName: (s as { agentName?: string }).agentName ?? (s as { agent?: string }).agent ?? "claude",
@@ -579,7 +581,11 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     // the add dialog's folder placeholder asks for the center's workspace
     else if (/centerInfo\s*\{\s*clientKind/.test(q)) return json({ centerInfo: { clientKind: "desktop" } }), true;
     else if (/centerInfo\s*\{/.test(q)) return json({ centerInfo: { workspace: "/work" } }), true;
-    else if (/agents\s*\{/.test(q)) return json({ agents: tool("agent_list") ?? [] }), true;
+    // `login`: a kind without a login says false (AgentLoginKinds); the fake's kinds all have one unless the row says otherwise
+    // `options`: the kind's setting items (AgentOptions); none unless the row says otherwise
+    else if (/agents\s*\{/.test(q)) return json({ agents: (tool("agent_list") ?? []).map((a) => ({ login: true, options: [], ...a })) }), true;
+    // the session's saved values of those items (SessionAgentOptions): none here
+    else if (/SessionAgentOptions/.test(q)) return json({ session: { name: String(v.name ?? ""), agentOptions: [] } }), true;
     // The PC-width main screen also asks for the approvals ledger and the session's changes (none here).
     else if (/pendingApprovals/.test(q)) return json({ pendingApprovals: approvals.filter((a) => a.status === "asked"), approvals }), true;
     else if (/sessionChanges/.test(q)) return json({ sessionChanges: (tool("session_changes") ?? []).map((c) => ({ title: null, status: null, requirementId: null, ...c })) }), sessionChangesReads.push(1), true;

@@ -90,6 +90,39 @@ test("(b)(c) add: kind → path → check → name → save; a name in use and t
   expect(ops.filter((o) => o.op === "CheckAgentExecutable").at(-1)!.vars).toEqual({ kind: "codex", path: "/x/codex" });
 });
 
+test("(c2) a kind without a login (JAI): it is among the kinds, the wizard ends at the save, and its row has no login button", async ({ page }) => {
+  const jai = { id: "jai", label: "JAI", available: true, reason: null, capabilities: { label: "JAI", remoteUrl: false, backgroundCount: false, outputStyle: false, instructions: "frozen-at-conversation-start" }, login: false };
+  await page.goto("/");
+  // the kinds are set before the settings open (the list reads which kinds have no login when it is shown)
+  await mock(page, (m, a) => { m.center.enabled = true; m.agentsV2 = true; m.namedAgents = structuredClone(a.named) as Record<string, unknown>[]; m.centerAgents = structuredClone(a.kinds) as Record<string, unknown>[]; }, { named: AGENTS, kinds: [...BOTH, jai] });
+  await page.getByTestId("open-center").click();
+  await page.getByTestId("center-tabs").getByRole("tab", { name: "エージェント" }).click();
+  const sec = page.getByTestId("named-agents");
+  await expect(sec.getByTestId("named-agent-list")).toBeVisible();
+  await sec.getByTestId("named-agent-add").click();
+  const wiz = page.getByTestId("add-agent-wizard");
+  await wiz.getByTestId("wizard-kind-jai").click();
+  await wiz.getByTestId("wizard-next").click();
+  await expect(wiz.getByTestId("wizard-name")).toHaveValue("jai");
+  await wiz.getByTestId("wizard-name").fill("jai1");
+  await wiz.getByTestId("wizard-save").click();
+  await expect(wiz).toHaveAttribute("data-step", "done");
+  await expect(wiz.getByTestId("wizard-done")).toHaveText("「jai1」を追加できた");
+  await wiz.getByTestId("wizard-close").click();
+  await expect(wiz).toHaveCount(0);
+  const row = sec.getByTestId("named-agent-row-jai1");
+  await expect(row).toBeVisible();
+  await expect(row.getByTestId("named-agent-row-kind")).toHaveText("JAI");
+  await expect(row.getByTestId("named-agent-row-login-button")).toHaveCount(0);
+  // the row does not read as a failed check
+  await expect(row.getByTestId("named-agent-row-login")).toHaveText("ログインは bantou では扱わない");
+  // a kind with a login keeps its button
+  await expect(sec.getByTestId("named-agent-row-work").getByTestId("named-agent-row-login-button")).toBeVisible();
+  const ops = await read(page, "namedAgentOps");
+  expect(ops.filter((o) => o.op === "CreateNamedAgent").at(-1)!.vars).toMatchObject({ name: "jai1", kind: "jai" });
+  expect(ops.some((o) => o.op === "StartAgentLogin")).toBe(false);
+});
+
 test("(d) change and remove; an agent in use cannot be removed (the center's reason)", async ({ page }) => {
   const sec = await openSettings(page);
   const work = sec.getByTestId("named-agent-row-work");

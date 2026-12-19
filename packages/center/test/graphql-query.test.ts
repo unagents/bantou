@@ -355,6 +355,10 @@ test("query agents: center が使えるエージェントの一覧（claude と 
       { id: "codex", capabilities: { tempChat: false, modelExample: "gpt-5-codex、gpt-5" } },
       { id: "jai", capabilities: { tempChat: false, modelExample: null } },
     ]);
+    // login を bantou から扱う種類か（画面が login の段を出すかを決める）
+    const r4 = await q("{agents{id login}}");
+    assert.equal(r4.errors, undefined);
+    assert.deepEqual((r4.data as { agents: unknown[] }).agents, [{ id: "claude", login: true }, { id: "codex", login: true }, { id: "jai", login: false }]);
     // 設定画面の項目（記述表 options）
     const r3 = await q("{agents{id options{key label kind choices{value label} help applies}}}");
     assert.equal(r3.errors, undefined);

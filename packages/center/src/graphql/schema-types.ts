@@ -217,6 +217,8 @@ export const typeDefs = /* GraphQL */ `
     capabilities: AgentCapabilities
     """ 設定画面に出す項目（session の agentConfig の鍵）。 """
     options: [AgentOption!]!
+    """ 画面上の login を bantou から扱う種類か。false の種類は、画面が login の段と button を出さない。 """
+    login: Boolean!
   }
 
   """ session のエージェントごとの設定の 1 項目の今の値。 """
