@@ -8,7 +8,7 @@ bantou の JAI agent を、認証と橋（`jai-host`）がまだ無いマシン�
 
 - 要る物は 2 つ: **認証の file 2 件**と、**橋の実行 file `jai-host`**。どちらも center が動くマシン（bantou の desktop を動かすマシン）に置く。
 - 認証は tokenbox の store に入れてある。store の URL と key 名は vault の対応表（`99_System/tokenbox-usage.md` の「JAI の認証 1/2」「JAI の認証 2/2」の行）に在る。**この repo は公開なので、key 名と値をこの repo・log・報告に書かない。** 下の command は対応表から読み、画面に出さない。
-- `jai-host` は配布物に無い（jai-tui の release の tar.gz と Homebrew は `jai-tui` だけ）。非公開の repo `jai-tools/jai-tui` の tag `v0.1.11` から build する。
+- `jai-host` は配布物に無い（jai-tui の release の tar.gz と Homebrew は `jai-tui` だけ）。非公開の repo `jai-tools/jai-tui` の tag `v0.1.12` から build する。`v0.1.12` は 2026-12-19 時点の最新の release（`v0.1.11` との差に `packages/core`・`packages/io`・`packages/sdk/host` の変更は無く、`Cargo.lock` だけが変わった）。
 - desktop の release に `jai-host` は要らない（`docs/ops/release.md` の 0 節）。この手順は JAI agent を**動かす**マシンの用意。
 - 各 block はそれだけで動く（変数を block の間で引き継がない）。`NG:` が出たら、そこで止めて行を読む。
 
@@ -78,13 +78,13 @@ SRC=${JAI_HOST_SRC:-$HOME/.cache/jai-host-build/jai-tui}; LOG=$(dirname "$SRC")/
 REPO=https://github.com/jai-tools/jai-tui.git
 mkdir -p "$(dirname "$SRC")"
 if [ ! -d "$SRC/.git" ]; then
-  GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false clone -q --depth 1 --branch v0.1.11 "$REPO" "$SRC" 2>/dev/null || {
+  GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false clone -q --depth 1 --branch v0.1.12 "$REPO" "$SRC" 2>/dev/null || {
     RAW=http://192.168.1.202/gitea/obsidian/vault/raw/branch/main/99_System/tokenbox-usage.md
     T=$(curl -fsS -m 20 "$RAW")
     TB_URL=$(printf '%s\n' "$T" | grep -m1 -o 'http://[^` ]*tokenbox-store\.git')
     TB_KEY=$(printf '%s\n' "$T" | awk -F'|' 'NF>=5 && index($2,"GitHub の"){print $4}' | tr -d '` ' | head -1)
     export TB_URL TB_KEY
-    GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && { echo username=tamamushi; echo "password=$(tokenbox -q "$TB_URL" get "$TB_KEY")"; }; }; f' clone -q --depth 1 --branch v0.1.11 "$REPO" "$SRC"
+    GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && { echo username=tamamushi; echo "password=$(tokenbox -q "$TB_URL" get "$TB_KEY")"; }; }; f' clone -q --depth 1 --branch v0.1.12 "$REPO" "$SRC"
   } || { echo 'NG: jai-tools/jai-tui を clone できない'; exit 1; }
 fi
 echo "source: $(git -C "$SRC" rev-parse --short HEAD)"
@@ -169,10 +169,10 @@ base64 < "$HOME/.local/share/jai-tui/secret.key" | tr -d '\n' | tokenbox -q "$UR
 
 - store への登録と取り出し: `register` の後、`get` → `base64 -d` で戻した 2 件は、元の file と sha256 が合った（275 byte と 32 byte、mode 600、dir 700）。
 - 対応表（raw の URL）と store は、認証なしで読めた。
-- `v0.1.11` の `cargo build --locked --release -p jai-host` は rustc 1.98.1・cmake 無しで通り、出来た binary は bantou の `jaiHostVersion`（hello の往復）に `0.1.0` で答えた。
+- `v0.1.12` の `cargo build --locked --release -p jai-host` は rustc 1.98.1・cmake 無しで通り、出来た binary は bantou の `jaiHostVersion`（hello の往復）に `0.1.0` で答えた。
 
-- この doc の block を file から抜き出して流した: 認証の配置（一時の HOME へ 3 回。同じ中身なら控えを作らず、違う中身なら控えを 1 件作る）、一からの clone と build（41 秒）、置く、hello。
-- git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで `v0.1.11` を clone できた（clone の `.git/config` に認証は残らない）。
+- この doc の block を file から抜き出して流した: 認証の配置（一時の HOME へ 3 回。同じ中身なら控えを作らず、違う中身なら控えを 1 件作る）、一からの clone と build（`v0.1.12` で 41 秒。待ちは 10 秒刻み）、置く、hello。
+- git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで `v0.1.12` を clone できた（clone の `.git/config` に認証は残らない）。
 
 確かめていない事:
 
