@@ -8,13 +8,13 @@ bantou の JAI agent を、認証と橋（`jai-host`）がまだ無いマシン�
 
 - 要る物は 2 つ: **認証の file 2 件**と、**橋の実行 file `jai-host`**。どちらも center が動くマシン（bantou の desktop を動かすマシン）に置く。
 - 認証は tokenbox の store に入れてある。store の URL と key 名は vault の対応表（`99_System/tokenbox-usage.md` の「JAI の認証 1/2」「JAI の認証 2/2」の行）に在る。**この repo は公開なので、key 名と値をこの repo・log・報告に書かない。** 下の command は対応表から読み、画面に出さない。
-- `jai-host` は、2026-12-19 時点（jai-tui `v0.1.12`）では配布物に無い（release の tar.gz と Homebrew は `jai-tui` だけ）。非公開の repo `jai-tools/jai-tui` の source から build する。既定は**その時の最新の release の tag**で、版は固定しない。この手順が前提にする互換性は 0.1 節。
+- `jai-host` は、2026-12-19 時点（jai-tui `v0.1.13`）では配布物に無い（release の tar.gz と Homebrew は `jai-tui` だけ）。非公開の repo `jai-tools/jai-tui` の source から build する。既定は**その時の最新の release の tag**で、版は固定しない。この手順が前提にする互換性は 0.1 節。
 - desktop の release に `jai-host` は要らない（`docs/ops/release.md` の 0 節）。この手順は JAI agent を**動かす**マシンの用意。
 - 各 block はそれだけで動く（変数を block の間で引き継がない）。`NG:` が出たら、そこで止めて行を読む。
 
 ## 0.1 この手順が前提にする互換性（jai-tui の版を固定しない理由）
 
-3 節は、`jai-tools/jai-tui` の**その時の最新の release の tag**（`vX.Y.Z` の形で、版が最大の物）から build する。2026-12-19 時点では `v0.1.12`。版を固定しないので、手順が成り立つ条件を下に書く。どの版でも、A と B が保たれているかは 3 節の build と 5 節の hello で分かる。
+3 節は、`jai-tools/jai-tui` の**その時の最新の release の tag**（`vX.Y.Z` の形で、版が最大の物）から build する。2026-12-19 時点では `v0.1.13`。版を固定しないので、手順が成り立つ条件を下に書く。どの版でも、A と B が保たれているかは 3 節の build と 5 節の hello で分かる。
 
 | 前提 | bantou が求める根拠 | jai-tui 側の記述（`v0.1.12` で読んだ物） | 崩れた時の出方 |
 |---|---|---|---|
@@ -24,7 +24,7 @@ bantou の JAI agent を、認証と橋（`jai-host`）がまだ無いマシン�
 | D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | README に置き場所の記述が在る。形式を保つ約束は、読んだ範囲（README・`docs/sdk/`）には無い | hello では分からない。JAI の agent と話すと認証の error になる |
 
 - jai-tui の release の版（0.1.12）と、hello の `hostVersion`（`v0.1.12` で build した物は 0.1.0）は別の番号。どちらの値も条件ではない。
-- 最新の release で A か B が崩れた時: 最後に通った tag を `JAI_TUI_REF` で指して 3 節を流す（2026-12-19 に build と hello が通った物は `v0.1.12` と `v0.1.11`）。崩れた前提と版は `docs/jai-integration-handoff.md` に書く。
+- 最新の release で A か B が崩れた時: 最後に通った tag を `JAI_TUI_REF` で指して 3 節を流す（2026-12-19 に build と hello が通った物は `v0.1.13`・`v0.1.12`・`v0.1.11`）。崩れた前提と版は `docs/jai-integration-handoff.md` に書く。
 - B が `protocolVersion` 2 以上だけになった時は、置き直しでは直らない。bantou 側（`path.ts` と driver）の対応が要る。
 - jai-tui が `jai-host` を配布物に入れた時（release の tar.gz・Homebrew など）: 3 節の build の代わりにそれを使ってよい。条件は同じで、4 節のとおり login shell の PATH に在り、5 節の hello が通る事。
 
@@ -273,6 +273,7 @@ base64 < "$HOME/.local/share/jai-tui/secret.key" | tr -d '\n' | tokenbox -q "$UR
 - この doc の block を file から抜き出して流した: 認証の配置（一時の HOME へ 3 回。同じ中身なら控えを作らず、違う中身なら控えを 1 件作る）。
 - 3 節の block は、`JAI_TUI_REF` 無しで GitHub の latest の release と同じ tag（`v0.1.12`）を選び、一からの取得と build（43 秒。待ちは 10 秒刻み）、置く、hello まで通った。
 - git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで tag の一覧と取得を通した。`JAI_TUI_REF=v0.1.11` の指定と、同じ dir での最新の tag への切り替えも通った（`.git/config` に認証は残らない）。
+- `v0.1.13`（`8df0e7d`、2026-12-19 夜）: `v0.1.12` との差に `packages/sdk/host` と `docs/sdk` の変更は無い（io 側で、道具と MCP の子 process を端末から切り離す変更が入った）。`cargo build --locked --release -p jai-host` は通り、center と同じ hello に `ok: true`・`protocolVersion` 1・`hostVersion` 0.1.0 で答えた（MacBook-Pro2023）。mac200 に置いてある `jai-host` も同じ hello に同じ返事を返した（どの tag の build かは確かめていない）。`v0.1.13` の build で会話を流す事はしていない。
 - mac200（2026-12-19、arm64、center の利用者 `koube`）: 2 節の block を file から抜き出して `koube` で流し、置いた 2 件はこの Mac の file と sha256 が合った（275 byte と 32 byte、mode 600）。同じ利用者で 5 節の `start` と同じ frame を流し、`"ok":true` と `sessionId` が返った。`tokenbox` と `jai-host` は `~/.local/bin` に既に在った物を使った。置く前は、bantou で「start: internal 資格情報がない」と出ていた。
 
 - mac200（2026-12-19 22:26 JST、center の利用者 `koube`、動いている center は port 7910）: 6.1 節の script を `koube` で標準入力から流し、`RESULT: OK`・exit 0 だった（起動は `connected`、返事は「OK」、session は消えて `sessions.json` に残らない）。node は `/opt/homebrew/bin/node`（`/usr/local/bin/node` は v16 で使えない）。同じ script は、偽の橋を付けた手元の center でも、file から流す形と標準入力から流す形の両方が通った。 6.1 節の block そのもの（`cd /` を足した後の物）も、mac200 の `claude-cli` で `CENTER_USER=koube` を付け、`claude-cli` だけが読める directory を cwd にして流し、`RESULT: OK`・`exit=0` だった（session は残らない）。`cd /` を足す前の block は、同じ形で node が `EACCES: uv_cwd` で落ちた。
