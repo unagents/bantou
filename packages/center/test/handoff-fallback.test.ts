@@ -21,6 +21,8 @@ import type { ProjectSettings } from "../src/project-settings.js";
 import { createResessioner, firstInputText, SLEEP_REFUSED_PREFIX, ASKING_STALE_MS } from "../src/resession.js";
 import { buildFallbackHandoff, FALLBACK_BODY_MAX, FALLBACK_HANDOFF_MARK, FALLBACK_ITEM_CHARS, FALLBACK_MAX_ITEMS, FALLBACK_WAKE_NOTE } from "../src/handoff-fallback.js";
 import { wordingFor } from "../src/agents/registry.js";
+import { eventsFromHook } from "../src/agents/claude/hook-events.js";
+import type { AgentEvent } from "../src/agents/types.js";
 import { sleepAskText } from "../src/resession.js";
 import { applicableParts, RESESSION_USAGE } from "../src/system-instructions.js";
 import type { ConversationEvent } from "../src/conversation/types.js";
@@ -85,7 +87,7 @@ test("firstInputText: 代替の引継ぎは起こした時の最初の発言に�
 // ---- 2. Resessioner（jai のスリープ・5 分の期限・流れた依頼） ----
 
 const HANDOFF_DIR = join(ROOT, "handoffs");
-function unit(info: Partial<SessionInfo> = {}, over: { events?: ConversationEvent[]; saveFails?: boolean; sleepNowFails?: boolean } = {}) {
+function unit(info: Partial<SessionInfo> = {}, over: { events?: ConversationEvent[]; saveFails?: boolean; sleepNowFails?: boolean; onSave?: () => void } = {}) {
   const state = { info: { name: "pm1", path: "/w/pm1", state: "connected", sleeping: false, source: "session", activity: "idle", agent: "claude", background: { subagents: 0, tasks: 0 }, remote: { running: 0, waitingReply: 0 }, ...info } as unknown as SessionInfo, clock: 1_000_000 };
   const inputs: string[] = [];
   const saved: { id: string; body: string }[] = [];
@@ -97,6 +99,8 @@ function unit(info: Partial<SessionInfo> = {}, over: { events?: ConversationEven
     restartFresh: async () => undefined,
     saveToMemory: async (_s, h) => {
       if (over.saveFails) throw new Error("memory down");
+      over.onSave?.();
+      await sleep(5);
       saved.push(h);
       return "memory";
     },
@@ -113,6 +117,7 @@ function unit(info: Partial<SessionInfo> = {}, over: { events?: ConversationEven
     sleepNow: async (_n, ref) => {
       if (over.sleepNowFails) throw new Error("stop できない");
       slept.push(ref);
+      state.info = { ...state.info, sleeping: true } as SessionInfo;
     },
     notifySleepFailed: (n, reason) => void failures.push(`${n}:${reason}`),
     ...(over.events ? { fallbackEvents: () => over.events } : {}),
@@ -228,7 +233,7 @@ after(async () => {
   for (const c of cleanups) await c().catch(() => {});
 });
 let n = 0;
-function rig(fb: { fail?: boolean; real?: boolean } = {}) {
+function rig(fb: { fail?: boolean; real?: boolean; sleepReal?: boolean } = {}) {
   const dir = join(ROOT, `r${++n}`);
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const logs: string[] = [];
@@ -255,7 +260,7 @@ function rig(fb: { fail?: boolean; real?: boolean } = {}) {
         core: { push: () => undefined, input: () => true },
         dir: join(dir, "handoffs"),
         log,
-        sleepNow: async () => undefined,
+        sleepNow: async (nm, ref) => (fb.sleepReal ? mgr.sleep(nm, ref ? { handoff: ref } : undefined) : undefined),
         fallbackEvents: () => [ev({ kind: "user_message", text: "直前の依頼: 設定を直す", from: { kind: "user" }, queued: false })],
       })
     : undefined;
@@ -300,7 +305,7 @@ function rig(fb: { fail?: boolean; real?: boolean } = {}) {
     await writeFile(join(dir, "agent-sessions.json"), JSON.stringify([{ ...rec("cx"), agent: "codex", sleeping: true }]));
     mkdirSync(join(dir, "ws", "cx"), { recursive: true });
   };
-  return { dir, mgr, rec, saved, seed, fbCalls, wakeCalls, prompts, logs };
+  return { dir, mgr, rec, saved, seed, fbCalls, wakeCalls, prompts, logs, real };
 }
 const withCodex = async <T>(dir: string, fn: () => Promise<T>): Promise<T> => {
   await mkdir(join(dir, "bin"), { recursive: true });
@@ -426,4 +431,196 @@ test("通し（本物の Resessioner）: 止まっている session を種類替
   const moved = (await r.saved("agent-sessions.json")).find((x) => x.name === "pm1")!;
   assert.equal(moved.sleepHandoff?.fallback, true);
   assert.ok(moved.sleepHandoff!.id.length > 0);
+});
+
+// ---- 4. 上限到達・認証切れ（turn が error / aborted で終わる）・M1・M2・M3 ----
+
+/** claude の hook の経路（eventsFromHook）で作った、本物の形の turn の事象。 */
+const hook = (name: string, extra: Record<string, unknown> = {}): AgentEvent[] => eventsFromHook({ hook_event_name: name, ...extra }, () => 1000);
+const claudeAskTurn = (): AgentEvent[] => hook("UserPromptSubmit", { prompt: sleepAskText() });
+const claudeLimitEnd = (): AgentEvent[] => hook("StopFailure", { error: "rate_limit" });
+
+test("B1 claude の hook の経路: 依頼の turn が StopFailure（error）で終わったら、代替で眠らせる。印は外れ、失敗の知らせは出ない", async () => {
+  const u = unit({ agent: "claude" }, { events: [ev({ kind: "notice", level: "error", code: "rate_limit", text: "上限" })] });
+  await u.res.requestSleep("pm1");
+  u.res.onEvents("pm1", claudeAskTurn());
+  assert.ok(claudeLimitEnd().some((e) => e.type === "turn-ended" && e.outcome === "error"), "hook が作る形は outcome error");
+  u.res.onEvents("pm1", claudeLimitEnd());
+  await until(() => u.slept.length === 1);
+  assert.equal(u.slept[0]!.fallback, true);
+  assert.ok(u.saved[0]!.body.includes("rate_limit: 上限"));
+  assert.deepEqual(u.failures, []);
+  assert.equal(u.res.pending("pm1"), false);
+  assert.ok(u.logs.some((l) => l.includes("error で終わった（rate_limit）")));
+});
+
+test("B1 codex の経路: 依頼の turn が error・aborted で終わった時も代替で眠らせる", async () => {
+  for (const outcome of ["error", "aborted"] as const) {
+    const u = unit({ agent: "codex" });
+    await u.res.requestSleep("pm1");
+    u.res.onEvents("pm1", [{ type: "turn-started", at: 1 }, { type: "user-message", at: 2, text: sleepAskText() }]);
+    u.res.onEvents("pm1", [{ type: "turn-ended", at: 3, outcome, lastMessage: null, ...(outcome === "error" ? { errorKind: "usage_limit_exceeded", errorClass: "usage-limit" } : {}) } as AgentEvent]);
+    await until(() => u.slept.length === 1);
+    assert.equal(u.slept[0]!.fallback, true, outcome);
+    assert.deepEqual(u.failures, []);
+  }
+});
+
+test("B1 依頼の turn が始まる前に終わった別の turn の error では動かさない（prompted の前）", async () => {
+  const u = unit({ agent: "claude" });
+  await u.res.requestSleep("pm1");
+  u.res.onEvents("pm1", claudeLimitEnd());
+  await sleep(30);
+  assert.equal(u.slept.length, 0);
+  assert.equal(u.res.pending("pm1"), true);
+});
+
+test("B1 依頼の turn が始まったまま 5 分経ったものも、期限で代替に回す", async () => {
+  const u = unit({ agent: "claude" });
+  await u.res.requestSleep("pm1");
+  u.res.onEvents("pm1", claudeAskTurn());
+  u.state.clock += ASKING_STALE_MS - 1000;
+  u.res.onEvents("pm1", []);
+  await sleep(30);
+  assert.equal(u.slept.length, 0, "期限の前は待つ");
+  u.state.clock += 2000;
+  u.res.onEvents("pm1", []);
+  await until(() => u.slept.length === 1);
+  assert.equal(u.slept[0]!.fallback, true);
+  assert.ok(u.saved[0]!.body.includes("終わらないまま 5 分"));
+  assert.deepEqual(u.failures, []);
+});
+
+test("M1 直近の turn が error で終わった session は、working / needs-input / remote 未完了でも断らず代替で眠らせる。種類替えの断りも外れる", async () => {
+  for (const over of [{ activity: "working" }, { activity: "needs-input" }, { remote: { running: 1, waitingReply: 0 } }, { background: { subagents: 1, tasks: 0 } }] as Partial<SessionInfo>[]) {
+    const u = unit({ agent: "claude", ...over });
+    // 通常の動いている session は今までどおり断る
+    await assert.rejects(u.res.requestSleep("pm1"), (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX));
+    assert.notEqual(u.res.switchRefusal("pm1"), null);
+    u.res.onEvents("pm1", claudeLimitEnd());
+    assert.equal(u.res.switchRefusal("pm1"), null);
+    const r = await u.res.requestSleep("pm1");
+    assert.deepEqual({ sleeping: r.sleeping, pending: r.pending }, { sleeping: true, pending: false });
+    assert.deepEqual(u.inputs, [], "依頼は貼らない");
+    assert.equal(u.slept.length, 1);
+    assert.equal(u.slept[0]!.fallback, true);
+    assert.ok(u.saved[0]!.body.includes("rate_limit"));
+  }
+});
+
+test("M1 error の後に新しい turn が始まった・正常に終わった session は通常の扱いに戻る。動いていない session は眠らせない", async () => {
+  const u = unit({ agent: "claude", activity: "working" });
+  u.res.onEvents("pm1", claudeLimitEnd());
+  assert.equal(u.res.switchRefusal("pm1"), null);
+  u.res.onEvents("pm1", hook("UserPromptSubmit", { prompt: "続き" }));
+  assert.notEqual(u.res.switchRefusal("pm1"), null);
+  await assert.rejects(u.res.requestSleep("pm1"), (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX));
+  u.res.onEvents("pm1", claudeLimitEnd());
+  u.res.onEvents("pm1", hook("Stop", { last_assistant_message: "done" }));
+  assert.notEqual(u.res.switchRefusal("pm1"), null);
+  const s = unit({ agent: "claude", state: "stopped" } as Partial<SessionInfo>);
+  s.res.onEvents("pm1", claudeLimitEnd());
+  await assert.rejects(s.res.requestSleep("pm1"), (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX));
+  assert.equal(s.slept.length, 0);
+});
+
+test("M2 jai の即時スリープの二重実行: 保存の間の 2 回目は断り、代替は 1 本だけ保存・1 回だけ眠る", async () => {
+  const u = unit({ agent: "jai" });
+  const first = u.res.requestSleep("pm1");
+  const second = u.res.requestSleep("pm1");
+  await assert.rejects(second, (e: Error) => e.message.startsWith(SLEEP_REFUSED_PREFIX) && /代替の引継ぎで眠らせている途中/.test(e.message));
+  const r = await first;
+  assert.equal(r.sleeping, true);
+  assert.equal(u.saved.length, 1);
+  assert.equal(u.slept.length, 1);
+});
+
+test("M2 jai: 保存の間に session が眠った・別の印が付いた時は、その代替では眠らせない", async () => {
+  let u!: ReturnType<typeof unit>;
+  u = unit({ agent: "jai" }, { onSave: () => void (u.state.info = { ...u.state.info, sleeping: true } as SessionInfo) });
+  const r = await u.res.requestSleep("pm1");
+  assert.equal(u.slept.length, 0);
+  assert.equal(r.sleeping, true, "眠っているので結果は眠り");
+  assert.equal(u.saved.length, 1, "保存した物は使われないまま残る");
+});
+
+test("M3 期限切れの代替の保存の間に遅れた通常の引継ぎが届けば、通常が勝つ（代替では眠らせない。通常の引継ぎで眠る）", async () => {
+  let u!: ReturnType<typeof unit>;
+  let req: Promise<unknown> | undefined;
+  let fired = false;
+  u = unit({ agent: "claude" }, { onSave: () => {
+    if (fired) return;
+    fired = true;
+    req = u.res.request("pm1", "通常の引継ぎ").catch((e) => e);
+  } });
+  await u.res.requestSleep("pm1");
+  u.res.onEvents("pm1", claudeAskTurn());
+  u.state.clock += ASKING_STALE_MS + 1;
+  u.res.onEvents("pm1", []);
+  await until(() => req !== undefined);
+  const got = (await req) as { accepted?: boolean };
+  assert.equal(got.accepted, true, "通常の引継ぎは受理される");
+  await sleep(30);
+  assert.equal(u.slept.length, 0, "turn の終わりまでは眠らない（代替では眠らない）");
+  u.res.onEvents("pm1", hook("Stop", { last_assistant_message: "眠る" }));
+  await until(() => u.slept.length === 1);
+  assert.notEqual(u.slept[0]!.fallback, true);
+  assert.equal(u.slept[0]!.id, (got as { handoff_id: string }).handoff_id);
+  assert.deepEqual(u.failures, []);
+});
+
+test("M3 代替が先に眠った後に遅れて届いた通常の引継ぎは断る（眠りは代替のまま。上書きしない）", async () => {
+  const u = unit({ agent: "claude" });
+  await u.res.requestSleep("pm1");
+  u.res.onEvents("pm1", claudeAskTurn());
+  u.state.clock += ASKING_STALE_MS + 1;
+  u.res.onEvents("pm1", []);
+  await until(() => u.slept.length === 1);
+  await assert.rejects(u.res.request("pm1", "遅れた引継ぎ"), /動いていない/);
+  assert.equal(u.slept.length, 1);
+  assert.equal(u.slept[0]!.fallback, true);
+});
+
+test("N1 wake: 代替を作れなくても起こす（代替なし・参照なし）。作れた時は参照が記録に残る", async () => {
+  const bad = rig({ fail: true });
+  await bad.seed([bad.rec("pm1", { sleeping: true })]);
+  await withCodex(bad.dir, async () => {
+    await bad.mgr.restore();
+    const info = await bad.mgr.wake("pm1");
+    assert.equal(info.sleeping, false);
+  });
+  assert.equal(bad.fbCalls.length, 1);
+  assert.deepEqual(bad.wakeCalls, [], "代替が無いので引継ぎの指示は作らない");
+  assert.ok(bad.logs.some((l) => l.includes("代替の引継ぎを作れない（引継ぎ無しで起こす）: pm1 保存できない")));
+  assert.equal((await bad.saved("sessions.json")).find((x) => x.name === "pm1")!.sleepHandoff, undefined);
+  const ok = rig();
+  await ok.seed([ok.rec("pm1", { sleeping: true })]);
+  await withCodex(ok.dir, async () => {
+    await ok.mgr.restore();
+    await ok.mgr.wake("pm1");
+  });
+  assert.deepEqual((await ok.saved("sessions.json")).find((x) => x.name === "pm1")!.sleepHandoff, { id: "fb-1", stored: "file", fallback: true }, "渡し終えるまで参照は記録に残る");
+});
+
+test("通し（偽の agent の session + 本物の Resessioner）: 上限で turn が error になった動いている session を代替で眠らせ、種類替えして起こすと代替の引継ぎが渡る", async () => {
+  const r = rig({ real: true, sleepReal: true });
+  await r.seed([r.rec("pm1")]);
+  await withCodex(r.dir, async () => {
+    await r.mgr.restore();
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.state === "connected");
+    const res = r.real!;
+    await res.requestSleep("pm1");
+    res.onEvents("pm1", claudeAskTurn());
+    res.onEvents("pm1", claudeLimitEnd());
+    await until(() => r.mgr.list().find((x) => x.name === "pm1")?.sleeping === true);
+    assert.equal(r.mgr.list().find((x) => x.name === "pm1")!.state, "stopped");
+    const rec1 = (await r.saved("sessions.json")).find((x) => x.name === "pm1")!;
+    assert.equal(rec1.sleepHandoff?.fallback, true);
+    // 眠った後の種類替え（agent が書いた引継ぎの代わりに代替が付いている。作り直さない）
+    await r.mgr.setAgent("pm1", "a-cx", ack);
+    const moved = (await r.saved("agent-sessions.json")).find((x) => x.name === "pm1")!;
+    assert.equal(moved.agent, "codex");
+    assert.equal(moved.sleepHandoff?.id, rec1.sleepHandoff!.id);
+    assert.equal(moved.sleeping, true);
+  });
 });

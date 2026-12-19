@@ -13,6 +13,7 @@ test("stopped / error session: the center prepares a substitute handoff (not wri
     const t = handoffNoteOf({ sleeping: false, state });
     expect(t).toContain("center が直近の履歴から代替の引継ぎを作り");
     expect(t).toContain("agent が書いた物ではない");
+    expect(t).toContain("眠りの状態になり");
   }
 });
 

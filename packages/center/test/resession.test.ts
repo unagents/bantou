@@ -674,15 +674,24 @@ test("asking の期限: 依頼の turn が始まらないまま 5 分過ぎた�
   assert.equal(u.inputs.length, 4, "期限切れの後の依頼は新しく貼る");
 });
 
-test("asking の期限: 依頼の turn が始まった後（prompted）は期限で外れない", async () => {
+test("asking の期限: 依頼の turn が始まった後（prompted）も期限（5 分）までは待ち、その間に届いた引継ぎは受ける。期限を過ぎたら代替で眠らせる", async () => {
   const u = idleUnit();
   await u.res.requestSleep("pm1");
   onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
-  u.state.clock += ASKING_STALE_MS * 10;
+  u.state.clock += ASKING_STALE_MS - 1000;
   assert.equal(u.res.pending("pm1"), true);
   await assert.rejects(u.res.requestSleep("pm1"), /すでに.*途中/);
-  await u.res.request("pm1", HANDOFF); // 長い turn の後でも引継ぎを受けられる
+  await u.res.request("pm1", HANDOFF); // 期限の前なら、長い turn の後でも引継ぎを受けられる
   assert.deepEqual(u.failures, []);
+  const v = idleUnit();
+  await v.res.requestSleep("pm1");
+  onHook(v.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  v.state.clock += ASKING_STALE_MS + 1;
+  assert.equal(v.res.pending("pm1"), false);
+  v.res.onEvents("pm1", []);
+  await until(() => v.slept.length === 1);
+  assert.equal(v.slept[0]!.fallback, true);
+  assert.deepEqual(v.failures, []);
 });
 
 test("sleepFailed: 依頼が流れた（引継ぎを渡さず turn が終わった）時に出る。依頼の turn の前の Stop では出ない", async () => {

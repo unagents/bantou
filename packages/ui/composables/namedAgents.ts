@@ -115,7 +115,7 @@ export const namedAgentShown = (s: { agentId?: string; agentName?: string; agent
 export function handoffNoteOf(row: { sleeping?: boolean | null; state?: string | null } | undefined): string | null {
   if (!row) return null;
   if (row.sleeping) return "眠る時に書いた引継ぎが次に起こした時に渡る（無ければ center が履歴から作った代替が渡る）";
-  if (row.state === "stopped" || row.state === "error") return "center が直近の履歴から代替の引継ぎを作り、次に起こした時に渡す（agent が書いた物ではない）";
+  if (row.state === "stopped" || row.state === "error") return "center が直近の履歴から代替の引継ぎを作り、次に起こした時に渡す（agent が書いた物ではない）。替えると眠りの状態になり、次に開いた時に起きる";
   return null;
 }
 
