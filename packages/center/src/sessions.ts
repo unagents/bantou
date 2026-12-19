@@ -94,6 +94,8 @@ export interface SleepHandoffRef {
   stored: "memory" | "file";
   /** 引継ぎを書いた時の session の名前（置き場の鍵）。眠ったまま改名しても、起こす時はこの名前で取り出す。無ければ今の名前。 */
   session?: string;
+  /** 真 = agent が書いた引継ぎでなく、center が履歴から作った代替。起こす時の最初の発言に、その旨の 1 文が入る。 */
+  fallback?: true;
 }
 
 export interface SessionInfo {
@@ -372,6 +374,11 @@ export function createSessionManager(opts: {
   restoreStartup?: (name: string) => StartupRun | undefined;
   /** 引継ぎつきの眠りを新しい会話で起こす時（起動の前）に呼ぶ: 引継ぎを取り出して起動の指示にする（投げない）。 */
   wakeStartup?: (name: string, handoff: SleepHandoffRef) => Promise<StartupRun>;
+  /**
+   * agent が引継ぎを書けない・書いていない時に、center が履歴から作った代替の引継ぎを保存して参照を返す（resession.makeFallbackHandoff）。保存できなければ投げる。
+   * 使う場面: 引継ぎ無し・会話の id 無しで起こす時（wake）、止まっている・眠っていて引継ぎの無い session の種類替え（setAgent）。
+   */
+  fallbackHandoff?: (name: string, reason: string) => Promise<SleepHandoffRef>;
   /** 止める前に会話の id を待つ上限（ms。既定 3000）。 */
   conversationIdWaitMs?: number;
   /** スリープ・リセッションの途中か（引継ぎを頼んだ後）。真なら setModel は起こし直さない（R20 M-a）。 */
@@ -2087,7 +2094,7 @@ export function createSessionManager(opts: {
         // 引継ぎ無しの眠りは、前の（渡し終えていない）参照を引き継がない
         const prevHandoff = rec.sleepHandoff;
         delete rec.waking;
-        if (sleepOpts?.handoff) rec.sleepHandoff = { id: sleepOpts.handoff.id, stored: sleepOpts.handoff.stored };
+        if (sleepOpts?.handoff) rec.sleepHandoff = { id: sleepOpts.handoff.id, stored: sleepOpts.handoff.stored, ...(sleepOpts.handoff.session ? { session: sleepOpts.handoff.session } : {}), ...(sleepOpts.handoff.fallback ? { fallback: true as const } : {}) };
         else delete rec.sleepHandoff;
         const undo = (): void => {
           delete rec.sleeping;
@@ -2237,7 +2244,16 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         if (rec.sleeping !== true) return info(supervisor.status(name));
-        const handoff = rec.sleepHandoff;
+        let handoff = rec.sleepHandoff;
+        // 引継ぎが無く、続きの会話の id も無い（種類を替えた・id が未着のまま眠った）時は、何も渡さず（直近の会話へ繋ぐ恐れ・jai は resume 不可）に起こさず、代替の引継ぎを渡す
+        if (!handoff && !rec.conversationId && opts.fallbackHandoff) {
+          try {
+            handoff = await opts.fallbackHandoff(name, "引継ぎ無しで起こす");
+            rec.sleepHandoff = handoff;
+          } catch (e) {
+            log(`代替の引継ぎを作れない（引継ぎ無しで起こす）: ${name} ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
         // 引継ぎを取り出して起動の指示にする（身代わりを外す前に。取り出しの間も身代わりが message を預かる。取り出しの上限は memory の読み口が持つ）
         let run: StartupRun | undefined;
         if (handoff && opts.wakeStartup) {
@@ -2424,6 +2440,16 @@ export function createSessionManager(opts: {
         const prev: SavedSession = { ...rec };
         const next: SavedSession = { ...rec };
         next.agentId = agentId;
+        // 種類を替える止まっている・眠っている session: 会話の文章は渡らないので、引継ぎ（agent が書いた物が在ればそれ、無ければ center の代替）を用意してから替える。
+        // 止まっている session は眠りの形にして、次に起こした時に引継ぎが最初の発言で渡る
+        if (kindChange && !running && !next.sleepHandoff && opts.fallbackHandoff) {
+          try {
+            next.sleepHandoff = await opts.fallbackHandoff(name, rec.sleeping === true ? "引継ぎの無い眠りの session の種類替え" : "止まっている session の種類替え");
+          } catch (e) {
+            throw new Error(`代替の引継ぎを作れないので替えない: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          next.sleeping = true;
+        }
         if (kindChange) {
           if (isClaudeKind(toKind)) delete next.agent;
           else next.agent = toKind;
@@ -2458,7 +2484,7 @@ export function createSessionManager(opts: {
           }
           supervisor.add(toProject(next), addOpts(next));
           // 身代わりは種類に従う（眠っていれば置き直し、止まっている session は外す。codex の常駐の身代わりは updated の知らせで置かれる）
-          if (kindChange) await notifySleep(name, rec.sleeping === true);
+          if (kindChange) await notifySleep(name, next.sleeping === true);
           opts.events?.publish({ reason: "updated", name });
           log(`session の agent を入れ替えた（起こさない）: ${name} ${label}`);
           return { info: cur(), restarted: false, changed: true };

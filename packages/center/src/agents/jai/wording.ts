@@ -7,4 +7,6 @@ export const JAI_WORDING: AgentWording = {
   localSubagent: "JAI のサブエージェント",
   background: "JAI の裏の command",
   continueWord: "resume",
+  // center の http MCP（session_resession を含む）は JAI に付かない（supervisor.ts の jaiStdioMcp は stdio だけ）
+  noResession: true,
 };

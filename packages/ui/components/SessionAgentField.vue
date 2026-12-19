@@ -6,7 +6,7 @@
 import { fetchAgents, type CenterAgent } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { namedAgentList, sessionAgentSet, type NamedAgent } from "../api/center";
-import { agentKindLabel, namedAgentChoices } from "../composables/namedAgents";
+import { agentKindLabel, handoffNoteOf, KIND_CHANGE_CONFIRM, namedAgentChoices } from "../composables/namedAgents";
 import { agentMissing, agentOf, namedAgentOf } from "../composables/agentView";
 import type { Session } from "../types";
 
@@ -69,7 +69,7 @@ const blocked = computed(() => {
 });
 const note = computed(() => {
   if (!changed.value || blocked.value) return null;
-  if (kindChange.value) return `${kindLabel(currentKind.value)} から ${kindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。model の設定も既定に戻る。眠る時に書いた引継ぎは次に起こした時に渡る`;
+  if (kindChange.value) return `${kindLabel(currentKind.value)} から ${kindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。model の設定も既定に戻る。${handoffNoteOf(props.row) ?? "引継ぎは次に起こした時に渡る"}`;
   return running.value ? "session を起こし直して切り替える（会話は続く）" : "保存だけする（止まっている・眠っている session は起こさない。次の起動から使う）";
 });
 /** W54: the session's agent cannot be found (the center keeps it in error with the reason); gone once another agent is saved. */
@@ -141,7 +141,7 @@ async function save(acknowledged = false) {
         <UButton label="エージェントを保存" size="sm" :loading="busy" :disabled="disabled || busy || !changed || !!blocked" data-testid="settings-agent-save" @click="save()" />
       </div>
       <div v-if="confirming" class="border-warning flex flex-wrap items-center gap-2 rounded border p-2 text-xs" role="alert" data-testid="settings-agent-confirm">
-        <span class="flex-1">会話は新しく始まる（今の会話は引き継がれない）。替える？</span>
+        <span class="flex-1">{{ KIND_CHANGE_CONFIRM }}</span>
         <UButton size="xs" color="warning" label="新しい会話で替える" data-testid="settings-agent-confirm-ok" @click="save(true)" />
         <UButton size="xs" color="neutral" variant="subtle" label="やめる" data-testid="settings-agent-confirm-cancel" @click="confirming = false" />
       </div>
