@@ -170,7 +170,14 @@ test("7. disk に会話の本文の file が出来ない", () => {
     for (const name of readdirSync(dir)) {
       if (name === "node_modules" || name === ".git") continue;
       const p = join(dir, name);
-      const st = statSync(p);
+      // 走査の間に消える一時 file（agents.json.<pid>.<id>.tmp など）は飛ばす
+      let st;
+      try {
+        st = statSync(p);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw e;
+      }
       if (st.isDirectory()) walk(p);
       else if (st.mtimeMs >= STARTED && st.size < 64 * 1024 * 1024 && readFileSync(p).includes(MARK) && !p.endsWith("graphql-conversation-c4.test.ts"))
         hits.push(p);

@@ -1,6 +1,16 @@
 # JAI 連携：セッション再開時の引継ぎ
 
-## 最新の再開入口（2026-12-19 深夜：bantou の中での JAI の起動の確かめは、session が script で画面なしに行う。以下の全節より優先）
+## 最新の再開入口（2026-12-19 深夜 2：bantou の JAI は道具の許可を auto で動かす。以下の全節より優先）
+
+- **release をする session（mac200）へ: 次の版に、JAI を auto で動かす修正が入る。する事は 2 つだけ。質問はしない。**
+  1. `docs/ops/release.md` のとおりに次の版を公開する（preflight → dry-run → 公開 → 入れ替え）。この修正の為に足す段は無い。
+  2. 入れ替えの後、bantou の repo の root で `export CENTER_USER=koube` をしてから `docs/ops/jai-setup.md` の 6.1 節の `# jai-setup: verify` の block を 1 回流す。末尾が `jai-verify: RESULT: OK` と `exit=0` なら済み。通らない時は 6.1 節の表の手を行い、それでも通らない時は出力を報告して終える。
+  - 中身: session の `permissionMode` が `auto`（省略時の既定）か `bypassPermissions` の時、JAI の道具の許可の問いに、center が broker へ問わずに許可で答える（`packages/center/src/agents/jai/supervisor.ts` の `JAI_AUTO_ALLOW_MODES`）。ほかの mode の時は今までどおり broker に問う。橋（`jai-host`）は変えていない（橋は許可を常に問う。答える側を center にした）。mac200 の `jai-host` と認証は置き直さない。
+  - 画面・center の設定に足した欄は無い。JAI の設定は model だけのまま。
+  - 確かめ: commit の前に center の typecheck と center の test 全件（`npm test`）を流し、fail 0 を commit の条件にした。本物の `jai-host` で道具を使う会話は流していない。
+  - test の直し: `packages/center/test/graphql-conversation-c4.test.ts` の「7. disk に会話の本文の file が出来ない」が全件の中で 1 回落ちた（走査の間に消えた一時 file の `stat` が ENOENT。今回の修正を退避しても、その file だけなら通る）。走査が消えた file を飛ばすように直した。release の test で 1 件だけ落ちた時は、その test の file だけを流し直し、通れば先へ進む。
+
+## 過去の再開入口（2026-12-19 深夜：bantou の中での JAI の起動の確かめは、session が script で画面なしに行う。以下の全節より優先）
 
 - **release をする session（mac200）へ: 「bantou で JAI を 1 回起動して確かめる」は、あなたが `docs/ops/jai-setup.md` の 6.1 節の block で行う。** 利用者に画面の操作を頼まない。誰が行うか・center の鍵を使ってよいかを質問しない。
   - する事は 1 つ: bantou の repo の root で `export CENTER_USER=koube` をしてから、6.1 節の `# jai-setup: verify` の block を流す。末尾が `jai-verify: RESULT: OK` と `exit=0` なら済み。

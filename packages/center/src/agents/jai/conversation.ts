@@ -13,6 +13,7 @@ export function createJaiConversation(i: ConversationCreateInput): ConversationS
   return createJaiConversationSupervisor({
     session: i.session,
     askBroker: i.askBroker,
+    permissionMode: i.permissionMode,
     ...(i.preflight ? { preflight: i.preflight } : {}),
     guard: i.guard,
     hub: i.hub,

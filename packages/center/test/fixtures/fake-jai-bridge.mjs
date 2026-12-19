@@ -52,9 +52,10 @@ function input(id, p) {
   const callId = `c-${n}`;
   if (text === "hold") { holding = true; return; }
   if (text === "die") process.exit(7);
-  if (text === "ask") {
+  if (text === "ask" || text === "ask-nested") {
     runEvent({ type: "approval.required", callId, toolName: "shell", approvalId: `a-${n}`, generation: 1 });
-    const fid = ask("permission.request", { runId: run.id, callId, approvalId: `a-${n}`, generation: 1, toolName: "shell", args: { command: "rm x" }, preview: "rm x" });
+    const args = text === "ask-nested" ? { command: "rm x", options: { a: 1, b: [true, null, { x: "y", z: 2 }] } } : { command: "rm x" };
+    const fid = ask("permission.request", { runId: run.id, callId, approvalId: `a-${n}`, generation: 1, toolName: "shell", args, preview: "rm x" });
     waiting.set(fid, { callId, approvalId: `a-${n}`, generation: 1 });
     return;
   }
@@ -105,6 +106,13 @@ function answer(f) {
   const r = f.payload?.ok === true ? f.payload.result ?? {} : {};
   const matched = r.approvalId === w.approvalId && r.generation === w.generation;
   if (matched && r.behavior === "allow") {
+    // 調査した core と同じく、updatedInput が在れば同値でも実行せずエラーにする。
+    if (mode === "core-approval" && r.updatedInput != null) {
+      runEvent({ type: "tool.finished", callId: w.callId, outcome: "error" });
+      const text = "[エラー] 承認時の引数の変更には未対応のため実行しなかった";
+      say(text);
+      return complete(text);
+    }
     runTool(w.callId, "shell");
     const text = r.updatedInput ? `allowed ${JSON.stringify(r.updatedInput)}` : "allowed";
     say(text);

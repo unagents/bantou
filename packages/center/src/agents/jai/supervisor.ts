@@ -11,6 +11,7 @@
  *   落ちた時: 予期しない終了は start { resume } で 1 回だけ起こし直す（divider restart）。2 回目は failed。橋の出力を読めない時は起こし直さず failed。
  *   過去の会話の取り込みは無い（契約に履歴を返す口が無い）。会話の本文・橋の stderr は log に出さない。
  */
+import { isDeepStrictEqual } from "node:util";
 import type { AskBroker } from "../../conversation/ask-broker.js";
 import { withPathText, type UserAttachment } from "../../conversation/attachment-input.js";
 import type { BufferBudget } from "../../conversation/buffer-budget.js";
@@ -59,6 +60,8 @@ export interface JaiConversationSupervisorOptions {
   /** 最初の発言の結末（run.started が来た = true。来る前に止まった・落ちた・時間切れ = false）。 */
   onFirstMessage?: (sent: boolean) => void;
   askBroker?: AskBroker;
+  /** 道具の許可の方式（center の permissionMode。既定は auto）。JAI_AUTO_ALLOW_MODES の物は broker に問わず許す。無い・他の値は broker に問う。 */
+  permissionMode?: string;
   preflight?: (signal: AbortSignal) => Promise<{ ok: true } | { ok: false; reason: string }>;
   onStateChange?: (state: SupervisorState, prev: SupervisorState) => void;
   onTurnStart?: (ok: boolean) => void;
@@ -87,6 +90,8 @@ const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) 
 /** start のエラーのうち、橋の文を画面に出す code（設定の値を写し得る invalidConfig などは code だけ）。 */
 const SHOWN_CODES: ReadonlySet<string> = new Set(["internal", "resumeFailed", "version"]);
 const RUN_ENDS: ReadonlySet<string> = new Set(["run.completed", "run.failed", "run.cancelled", "run.limitReached"]);
+/** 道具の許可を broker に問わずに許す permissionMode。橋は許可を常に問う（ask 固定）ので、auto は center の側で答える。 */
+export const JAI_AUTO_ALLOW_MODES: ReadonlySet<string> = new Set(["auto", "bypassPermissions"]);
 
 type StdioMcp = { command: string; args?: string[]; env?: Record<string, string> };
 
@@ -136,6 +141,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
   const now = o.now ?? Date.now;
   const maxRestarts = o.maxRestarts ?? 1;
   const factory = o.driverFactory ?? startJaiBridge;
+  const autoAllow = JAI_AUTO_ALLOW_MODES.has(o.permissionMode ?? "");
   let state: SupervisorState = "starting";
   let started = false;
   let sessionId: string | null = o.resumeSessionId ?? null;
@@ -226,6 +232,8 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
       if (driver === d && !d.exited) d.respond(frameId, { approvalId: p.approvalId, generation: p.generation, ...body });
     };
     const deny = (message: string) => answer({ behavior: "deny", message });
+    // auto: broker に問わず許す（道具の呼び出しは上で会話に出している）
+    if (autoAllow) return answer({ behavior: "allow" });
     if (!o.askBroker) return deny("no ask broker");
     const ac = new AbortController();
     asks.set(frameId, ac);
@@ -245,7 +253,13 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
     // 取り消された問いにも答えは 1 回返す（契約 4 章。run が終わっていれば橋が捨てる）
     if (ac.signal.aborted || !r.ok) return deny("cancelled");
     const resp = isRec(r.response) ? r.response : {};
-    if (resp.behavior === "allow") return answer({ behavior: "allow", ...(isRec(resp.updatedInput) ? { updatedInput: resp.updatedInput } : {}) });
+    if (resp.behavior === "allow") {
+      // broker は通常の承認でも元の input を updatedInput に入れる。
+      // core は updatedInput が在るだけで引数変更として拒むため、同値なら省略する。
+      // 実際の変更は省略せず渡す（未対応の core に元の引数を実行させない）。
+      const changed = isRec(resp.updatedInput) && !isDeepStrictEqual(resp.updatedInput, input);
+      return answer({ behavior: "allow", ...(changed ? { updatedInput: resp.updatedInput } : {}) });
+    }
     deny(typeof resp.message === "string" && resp.message ? resp.message : "denied");
   };
 
@@ -362,7 +376,7 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
         },
         ...(resume ? { resume } : {}),
         appTools: [],
-        // 許可の問いは常に受ける（broker が無い時は approve が拒む）
+        // 許可の問いは常に受ける（auto の時は approve がその場で許し、broker が無い時は拒む）
         hasCanUseTool: true,
       },
       { timeoutMs: o.readyTimeoutMs ?? DEFAULT_JAI_READY_TIMEOUT_MS },

@@ -10,6 +10,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 - `docs/jai-integration-handoff.md` の「未実施: 本物の `jai-host` での会話」は JAI 連携の残りの作業で、release の条件ではない。
 - **bantou の中での JAI の起動の確かめは、release をする session が自分で行う（画面なし）。** 入れ替えの後、repo の root で `export CENTER_USER=koube` をしてから `docs/ops/jai-setup.md` の 6.1 節の block（`# jai-setup: verify`）を流す。`RESULT: OK`・`exit=0` で済み。利用者に操作を頼まない・誰が行うかを質問しない。center の鍵は script が読む（許可は取り直さない）。通らない時は 6.1 節の表、それでも通らなければ出力を報告して終える（release は取り消さない）。
 - 今の状態（2026-12-19 19:40 に確かめた）: 0.1.114 は公開済み（GitHub release `v0.1.114` = `b3870e1d`、cask の commit `5e3a9180`、`latest.json` も 0.1.114。tap は見ていない）。次に出す版は 0.1.115 以降。下の例の版は、出す版に読み替える。
+- 次の版には、JAI を auto で動かす修正も入る（session の `permissionMode` が `auto`・`bypassPermissions` の時、道具の許可に center が答える）。release の段は変わらない。`jai-host` と認証は置き直さない。
 - 次の版には、JAI の設定を model だけにする修正が入る（`agent`・`project` の欄を外した）。release の段は変わらない。保存済みの古い項目の見直しと cleanup は `docs/ops/jai-agent-cleanup.md`（release の条件ではない。mac200 は 2026-12-19 に 0 件）。
 - 主 repo は GitHub `unagents/bantou`。Gitea は読み取り専用の mirror で、push しない。
 
@@ -40,6 +41,7 @@ packages/desktop/scripts/release-preflight.sh 0.1.115
 `release.sh` が clone の中で流すのは `build:sidecar`、`cargo test`、（`--skip-e2e` 無しなら）e2e の全件だけ。center・ui の test と typecheck は流さないので、develop の同じ commit で先に通しておく。
 
 - center: `packages/center` で `npm test`（node の組）と `bun run test:bun`（bun の組）、`npm run typecheck`。流し方の期限つきの形は `packages/desktop/CLAUDE.md`。
+  - 前提: clone の直後は `bun install` → `(cd packages/protocol && npm run build)` → `bun install` を先に行う（行わないと `@agent-hand/bantou-protocol` を解決できず落ちる）。bun の組は bun 1.4.2 で通る事を確かめた（mac200、29 pass）。bun 1.3.13 では `node:sqlite` が無い等で bun の組が落ちるが、JAI の修正とは関係しない。
 - desktop: `bun run typecheck`。
 - e2e: review で通った物と同じ中身なら流さない（`--skip-e2e`）。中身が違う時は、関係する spec か全件を先に流す（標準は remote の Linux host。`packages/desktop/CLAUDE.md` の E2E）。
 - bun の版: center の bun の組は bun 1.3.13 では落ち、1.4.4 で通った。`build:sidecar` は 1.4.4 で通り、1.3.13 でも dry-run の build は通った（どちらも 2026-12-19）。repo に bun の版の指定は無い。

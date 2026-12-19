@@ -177,6 +177,36 @@ test("許可の要る道具は broker の ask になり、allow / deny が橋に
   assert.equal(last.outcome, "denied");
 });
 
+test("core 互換の橋で、通常承認と同値の入力の承認は updatedInput を付けず実行できる", async () => {
+  const t = setup({ permissionMode: "default" }, "core-approval");
+  assert.deepEqual(await t.s.start(), { ok: true });
+  const cases = [
+    { text: "ask", reply: { decision: "allow" as const } },
+    { text: "ask", reply: { decision: "allow" as const, updatedInput: { command: "rm x" } } },
+    // オブジェクトのキー順が違っても、配列・null を含め構造が同じなら変更ではない。
+    { text: "ask-nested", reply: { decision: "allow" as const, updatedInput: { options: { b: [true, null, { z: 2, x: "y" }], a: 1 }, command: "rm x" } } },
+  ];
+  for (const [i, c] of cases.entries()) {
+    assert.equal(t.s.send(c.text), true);
+    await until(() => t.broker.pending().length === 1);
+    assert.deepEqual(t.broker.answer(t.broker.pending()[0]!.askId, c.reply, { kind: "center" }), { ok: true, decision: "allow" });
+    await until(() => t.s.state === "ready");
+    assert.equal(t.results().length, i + 1);
+    assert.equal(t.results().at(-1)!.isError, false);
+    assert.equal(t.texts().at(-1), "allowed");
+  }
+  // 本当に違う引数は握りつぶさず橋へ渡す。未対応の core は実行せず拒む。
+  t.s.send("ask");
+  await until(() => t.broker.pending().length === 1);
+  t.broker.answer(t.broker.pending()[0]!.askId, { decision: "allow", updatedInput: { command: "ls" } }, { kind: "center" });
+  await until(() => t.s.state === "ready");
+  assert.equal(t.results().at(-1)!.isError, true);
+  assert.ok(t.texts().at(-1)!.includes("承認時の引数の変更には未対応"));
+  t.s.send("params");
+  await until(() => t.params().length === 1);
+  assert.equal(t.params()[0]!.toolRuns, 3);
+});
+
 test("入力を書き換えた許可は updatedInput が橋に渡る。許可待ちの中断は ask を取り消し、道具を interrupted で閉じる", async () => {
   const t = setup();
   await t.s.start();
@@ -208,6 +238,29 @@ test("許可の要らない道具は ask にせず tool_call と tool_result に
   nb.s.send("ask");
   await until(() => nb.texts().includes("denied no ask broker"));
   assert.equal(nb.results().at(-1)!.outcome, "denied");
+});
+
+test("permissionMode が auto の時は、許可の要る道具を broker に問わず許す（broker が無くても許す）。default は broker に問う", async () => {
+  const t = setup({ permissionMode: "auto" });
+  await t.s.start();
+  t.s.send("ask");
+  await until(() => t.texts().some((x) => x.startsWith("allowed")));
+  await until(() => t.s.state === "ready");
+  assert.equal(t.broker.pending().length, 0);
+  assert.ok(!t.events().some((e) => e.kind === "ask"));
+  assert.ok(t.events().some((e) => e.kind === "tool_call" && e.name === "shell" && e.toolUseId === "c-1"));
+  assert.equal(t.results().at(-1)!.isError, false);
+  const nb = setup({ permissionMode: "auto", askBroker: undefined });
+  await nb.s.start();
+  nb.s.send("ask");
+  await until(() => nb.texts().some((x) => x.startsWith("allowed")));
+  assert.equal(nb.results().at(-1)!.isError, false);
+  const d = setup({ permissionMode: "default" });
+  await d.s.start();
+  d.s.send("ask");
+  await until(() => d.broker.pending().length === 1);
+  await d.s.interrupt();
+  await until(() => d.s.state === "ready");
 });
 
 test("サブエージェント 2 件が並んで動いても文は混ざらず、親の Agent の下に入る。進行中の文は main だけ", async () => {
