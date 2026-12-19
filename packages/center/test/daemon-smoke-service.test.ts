@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { assertNoHostBroker, brokerEnv, cleanEnv, startFakeBroker } from "./helpers/center-env.js";
 import { testTmp } from "./helpers/test-tmp.js";
 
 const centerDir = fileURLToPath(new URL("..", import.meta.url));
+// 検証用の起動切替だけに使い、子の環境には渡さない。指定時は通常の起動・監督・state 排他を compiled binary で通す。
+const compiledBin = process.env.CENTER_TEST_BIN ? resolve(process.env.CENTER_TEST_BIN) : undefined;
 const token = "service-smoke-test-token-0123456789";
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -24,7 +26,7 @@ async function freePort(): Promise<number> {
   });
 }
 
-test("サービス: 明示 PATH・別 port の同一 state 排他・正常停止と SIGKILL 後の再起動", {
+test(`サービス (${compiledBin ? "compiled; 例外注入のみ Node" : "Node"}): 明示 PATH・別 port の同一 state 排他・正常停止と SIGKILL 後の再起動`, {
   skip: process.platform !== "darwin" || process.getuid?.() === 0 || process.geteuid?.() === 0,
   timeout: 60_000,
 }, async () => {
@@ -61,7 +63,11 @@ if (!process.argv.includes("supervise")) {
 }
 `);
     }
-    const child = spawn(process.execPath, ["--import", "tsx", ...(fault ? ["--import", hook] : []), "src/cli.ts", ...(supervised ? ["service", "supervise"] : []), "--service", "--transport", "http", "--bind", "127.0.0.1", "--config", config], {
+    // Node の --import による例外注入は compiled binary には適用しない。
+    // 例外経路は Node のまま維持し、それ以外は指定された binary 自身を起動・自己再実行させる。
+    const executable = !fault && compiledBin ? compiledBin : process.execPath;
+    const prefix = !fault && compiledBin ? [] : ["--import", "tsx", ...(fault ? ["--import", hook] : []), "src/cli.ts"];
+    const child = spawn(executable, [...prefix, ...(supervised ? ["service", "supervise"] : []), "--service", "--transport", "http", "--bind", "127.0.0.1", "--config", config], {
       cwd: centerDir,
       stdio: ["ignore", "pipe", "pipe"],
       env: cleanEnv({
@@ -74,7 +80,8 @@ if (!process.argv.includes("supervise")) {
     child.stderr!.on("data", (chunk: Buffer) => { output += chunk.toString(); });
     const exit = new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
       child.once("error", reject);
-      child.once("exit", (code, signal) => resolve({ code, signal }));
+      // stdio の読み取りも完了してからログと終了分類を検査する。
+      child.once("close", (code, signal) => resolve({ code, signal }));
     });
     // 起動失敗も後の await で報告し、それまでは未処理の rejection にしない。
     void exit.catch(() => {});

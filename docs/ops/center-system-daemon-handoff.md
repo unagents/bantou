@@ -94,3 +94,16 @@
 - 保存前の確認: ブランチは `feat/center-system-daemon`、ステージ済み変更なし、`git diff --check` は指摘なし。`origin` は `https://github.com/unagents/bantou.git`。照会時点で同名の remote branch は列挙されなかった。
 - 次の操作は対象ファイルだけを明示的に stage し、差分検査後に commit、`origin` の `feat/center-system-daemon` へ通常 push する。force push、main / develop の更新、Gitea への push、Release 公開、Cask 更新、稼働サービスの停止・登録変更は行わない。
 - この追記時点では commit / push の実行結果は未確認。実行後にローカル HEAD と remote branch の SHA を照合して結果を確認する。テスト結果・未検証項目・署名と installer の阻害要因は上記の記録を引き継ぎ、今回新たにテストを実施したとは扱わない。
+
+## 2026-12-20: Core 全件テストの失敗 6 件の切り分け（最新）
+
+- ブランチ: `feat/center-system-daemon`。worktree: `/Users/koube/work/orchestration/bantou`。全体は引き続き実装途中・配布不可。
+- push の確認: `git ls-remote origin refs/heads/feat/center-system-daemon` はローカル HEAD と同じ `050560a1e503feca71be9849aa1089b8bfc737b5` を返した。前節の「commit / push の実行結果は未確認」はこの結果で更新する。
+- `packages/center/test/daemon-smoke-service.test.ts` を変更: `CENTER_TEST_BIN` で compiled binary を起動対象にでき、終了判定を `exit` から `close` にした。compiled binary での検証ログは `packages/center/node_modules/.cache/service-compiled-Qg6wuO/`（build / smoke / typecheck / core-tests の各 log。git 管理外）。
+- Core 全件テスト（同 `core-tests.log`）は 6 件失敗。内訳: `graphql-conversation-c4` の 7、`review-agent-codex-flow` の B4、`sessions.test` の 2 件、`stand-in-orphan` の「前の子が生きている」、`temp-sandbox` の「macOS: git の状況確認」。
+- 単独再実行（`env -u BANTOU_SESSION_TOKEN node --import tsx --test --test-concurrency=1 --test-timeout=90000 test/<file>.test.ts`）: `graphql-conversation-c4` は 7/7 成功。残り 4 ファイルは同じ 5 件が失敗（review-agent-codex-flow 1、sessions 2、stand-in-orphan 1、temp-sandbox 1）。
+- 変更前との比較: `git archive 6d28b103 packages/center` を `packages/center/node_modules/.cache/base-6d28b103/` に展開し、同じコマンドで 4 ファイルを実行。同じ 5 件が同じ件数で失敗した。これら test file は `6d28b103` から変更していない。したがって 5 件は今回のサービス変更による回帰ではない。
+- 5 件の根本原因は未特定。観測した症状: sessions は期待 `/var/...` に対し実際 `/private/var/...`、temp-sandbox は git が `xcrun_db-*` の cache を作れず stderr に出力（シェルからは TMPDIR 直下に書けた）、B4 は期待「使えないエージェント」に対し「起動失敗: spawn」、stand-in-orphan は期待 `['late']` に対し `'m-p1'` が余分。`graphql-conversation-c4` が並列実行時だけ `.test-tmp/home-switch-*` の EACCES で落ちた原因も未特定。
+- 今回実施していないもの: 失敗 5 件の修正、全件テストの再実行、実 launchd の検証、署名ビルド、Release 公開、Cask 更新、稼働 Center の停止・登録変更。
+- 残作業・阻害要因は前節までと同じ: installer（pkg）、特権 control helper、system mode の通常更新経路、管理 CLI が未実装。daemon label の不一致（`system/jp.grrow.bantou.center` と予定契約 `system/jp.grrow.bantou-center.daemon`）は未解決。`bantou code signing` の identity が login keychain に見つからない。
+- 次の具体的な手順: (1) 既存の失敗 5 件を今回の作業範囲で直すか別件にするかを利用者と決める。(2) daemon label / manifest / control helper の契約を設計資料で統一する。(3) LaunchDaemon の plist と Center 停止中にも動く管理経路を隔離環境で実装・検証する。
