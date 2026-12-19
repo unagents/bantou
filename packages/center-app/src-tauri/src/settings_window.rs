@@ -4,7 +4,17 @@
 //! commands below (`settings.rs`) and can have the center started again (`center::restart`). The app stays an
 //! accessory (no Dock icon): the window is brought to the front by `set_focus`, which activates the app.
 
-use crate::{center, log, settings, update};
+use crate::{center, log, service, settings, update};
+use std::path::PathBuf;
+
+/// System mode uses only the manifest's config; an invalid manifest never falls back to legacy state.
+fn config_path() -> Result<PathBuf, String> {
+    let uid = unsafe { libc::getuid() };
+    match service::settings_config(service::installed_mode(), uid)? {
+        Some(path) => Ok(path),
+        None => Ok(center::config_path()),
+    }
+}
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -39,14 +49,15 @@ pub fn open(app: &AppHandle) {
 /// The values of the screen (`settings::view`: the token itself is never sent).
 #[tauri::command]
 pub fn settings_load() -> Result<Value, String> {
-    settings::load(&center::config_path())
+    settings::load(&config_path()?)
 }
 
 /// Saves the items the screen sends (the changed ones). The error is `{ fields: { <field>: <message> } }` (the input) or `{ message }` (the file).
 #[tauri::command]
 pub fn settings_save(input: Value) -> Result<(), Value> {
     let input = settings::Input::from_value(&input).map_err(|message| json!({ "message": message }))?;
-    match settings::save(&center::config_path(), &input) {
+    let path = config_path().map_err(|message| json!({ "message": message }))?;
+    match settings::save(&path, &input) {
         Ok(()) => {
             log::line("設定を保存した");
             Ok(())
@@ -63,7 +74,16 @@ pub fn settings_save(input: Value) -> Result<(), Value> {
 #[tauri::command]
 pub async fn center_restart(app: AppHandle) -> Result<(), String> {
     let handle = app.clone();
-    tauri::async_runtime::spawn_blocking(move || center::restart(&handle)).await.map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        if service::managing() {
+            #[cfg(target_os = "macos")]
+            { service::perform(service::Action::Restart).map(|_| ()) }
+            #[cfg(not(target_os = "macos"))]
+            { Err("system LaunchDaemon の管理は macOS のみ".to_string()) }
+        } else {
+            center::restart(&handle)
+        }
+    }).await.map_err(|e| e.to_string())??;
     // The center that came up may be another version (the app on the disk was replaced meanwhile).
     update::learn_center_version(&app);
     Ok(())

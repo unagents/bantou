@@ -14,7 +14,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { resolveClaude, setClaudeCheck, claudeExecutableProblem } from "./agents/registry.js";
+import { resolveClaude, setClaudeCheck, claudeExecutableProblem, disableLoginShellDiscovery } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -31,6 +31,8 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { log, setLogFile } from "./log.js";
 import { watchParent } from "./parent-watch.js";
+import { assertServiceInvocation, sessionPathFor, shouldWatchParent } from "./service-mode.js";
+import { acquireStateLock, type StateLock } from "./state-lock.js";
 import { createRemoteManager } from "./remotes.js";
 import { createWorkerTracker, workerTokenOf, workerWsUrl } from "./worker-ws.js";
 import { centerEndpointOf } from "./center-endpoint.js";
@@ -90,15 +92,26 @@ const HARD_EXIT_MARGIN_MS = 5_000;
 
 /**
  * 起動して常駐する。SIGTERM / SIGINT で後始末して exit 0。
- * stdio では stdin EOF / 切断でも終了する。http では stdin を見ず（親が /dev/null を渡しても落ちない）、親プロセスの死亡で終了する。
+ * stdio では stdin EOF / 切断でも終了する。http は stdin を見ない。
+ * 通常の http sidecar は親の死亡で終了するが、--service は親を監視しない。
  */
 export async function runDaemon(args: CliArgs): Promise<void> {
+  // 設定・状態・ログを読むより前にサービスの実行条件を確認する。
+  assertServiceInvocation(args, { uid: process.getuid?.(), euid: process.geteuid?.(), home: process.env.HOME, path: process.env.PATH });
+  if (args.service === true) disableLoginShellDiscovery();
   // center を起動した所の鍵（desktop が sidecar に渡す。launcher.ts）。最初に読んで自分の env から消す
   // （login shell・claude の解決・session など、この後に起動するどの子 process にも渡さない。remote-control.ts でも消す）
   const launcherKey = takeLauncherKey();
   const configPath = args.config;
-  log(`起動: app の版 ${appVersion() ?? UNKNOWN_VERSION}（center の package ${packageVersion()}）`);
   const config = await loadConfig(configPath, log);
+  // 待受 port: `--port`（test・開発・今の desktop の起動）が無ければ config の port（既定 7910）。別の port には逃げない。
+  // 使用中なら、log dir・state・session・孤児 process・messenger に触れる前に、理由つきで終わる（2 つ目の center が何にも触らない）
+  const listenPort = args.port ?? config.port ?? DEFAULT_PORT;
+  if (args.transport === "http") await assertPortFree(listenPort, args.bind);
+  // 同じ state（config の親）は port が違っても同時に使えない。ログ・state の作成・子・broker より前に取る。失敗しても中身は消さない。
+  const stateDir = dirname(resolve(configPath));
+  const stateLock: StateLock = acquireStateLock(stateDir);
+  log(`起動: app の版 ${appVersion() ?? UNKNOWN_VERSION}（center の package ${packageVersion()}）`);
   if (config.conversationView === false) log("conversationView=false は 0.1.102 から効かない。全 session は会話の表示");
   log(
     `設定読込: ${configPath} (projects=${config.projects.length} servers=${config.servers.length} logDir=${config.logDir})`,
@@ -108,10 +121,6 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   } else if (!config.projects.some((p) => p.autostart)) {
     log(`remote-control は自動起動しない: autostart の project が 0 件 (projects=${config.projects.length}, ${configPath})`);
   }
-  // 待受 port: `--port`（test・開発・今の desktop の起動）が無ければ config の port（既定 7910）。別の port には逃げない。
-  // 使用中なら、log dir・state・session・孤児 process・messenger に触れる前に、理由つきで終わる（2 つ目の center が何にも触らない）
-  const listenPort = args.port ?? config.port ?? DEFAULT_PORT;
-  if (args.transport === "http") await assertPortFree(listenPort, args.bind);
   try {
     await mkdir(config.logDir, { recursive: true });
     setLogFile(join(config.logDir, "center.log"));
@@ -119,7 +128,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     log(`center.log を開けない（stderr のみ）: ${e instanceof Error ? e.message : String(e)}`);
   }
   // GUI 起動（macOS の bantou.app の sidecar）は PATH が最小。center 自身と、子（session・MCP の npx 等）が継承する PATH をここで補う
-  process.env.PATH = (await resolveSessionPath(log)).path;
+  // サービスでは login shell を呼ばず、launchd が明示した PATH だけを使う。
+  process.env.PATH = await sessionPathFor(args, { env: process.env, resolve: () => resolveSessionPath(log) });
   const claude = await resolveClaude(config.remoteControl.claude, log);
   // 行ごとの解決: 起動のたびに探す。見つかった結果（PATH 任せ以外）だけ覚える。見つからなければ、次の起動で探し直す（後から入れても center の起こし直しは要らない）
   let claudeFound: Awaited<ReturnType<typeof resolveClaude>> | undefined = claude.source === "PATH" ? undefined : claude;
@@ -201,8 +211,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   void link.bridgeLegacy();
   // worker の ws（最後の書き込みの時刻から running / 止まっている を出す）。口は http で待ち受ける時だけ
   const tracker = createWorkerTracker();
-  // session / remote の保存先は config と同じ dir（config の projects には書かない）
-  const stateDir = dirname(resolve(configPath));
+  // session / remote の保存先は config と同じ dir（config の projects には書かない）。排他取得時に確定済み。
   /** 身代わりの子が受けた message の控え（peer 名ごとの dir）。 */
   const standInSpoolRoot = join(stateDir, "stand-in-spool");
   const agentEvents = createAgentEventHub();
@@ -515,14 +524,18 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   approvalNotifier = createApprovalNotifier({ approvals, notify: (name, text) => link.notifyPeer(capSessionName(name), text), exists: (name) => sessions.list().some((s) => s.name === name), wordingOf: (name) => wordingFor(sessions.list().find((s) => s.name === name)?.agent), viaNotice: (name, text) => standIn.notify(name, text), blocked: (name) => infoOf(name)?.startupStalled === true, conversationOf: (name) => sessions.conversationOf?.(name)?.supervisor, log });
 
   let closing = false;
+  let shutdownExitCode = 0;
   let http: HttpHandle | null = null;
-  const shutdown = async (reason: string): Promise<void> => {
+  const shutdown = async (reason: string, exitCode = 0): Promise<void> => {
+    // 正常停止の途中に例外が起きても異常終了を保持し、監督側の再起動判定へ渡す。
+    if (exitCode !== 0) shutdownExitCode = exitCode;
     if (closing) return;
     closing = true;
     log(`終了開始: ${reason}`);
     const hard = setTimeout(() => {
       log("終了処理が間に合わず強制終了");
       supervisor.killAllSync("SIGKILL");
+      stateLock.release();
       process.exit(1);
     }, config.remoteControl.stopGraceMs + HARD_EXIT_MARGIN_MS);
     hard.unref();
@@ -532,7 +545,10 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       // 子の停止を最優先にする（http.close が長引いても子に signal が届くように）
       remotes.close();
       // 一時チャット（sub）の claude を止める（main と一緒に center の終了で残さない）
-      await sessions.temp?.closeAll().catch((e) => log(`一時チャットを閉じられない: ${(e as Error).message}`));
+      await sessions.temp?.closeAll().catch((e) => {
+        shutdownExitCode = 1;
+        log(`一時チャットを閉じられない: ${e instanceof Error ? e.message : String(e)}`);
+      });
       // 身代わりが常に受ける session（codex 等）は除く（身代わりが受けた物は身代わりの側で預かる）
       await handoff.keepOnClose(sessions.list().filter((x) => !x.sleeping && x.capabilities?.messenger !== "stand-in").map((x) => x.name));
       coordChild?.stop();
@@ -543,10 +559,13 @@ export async function runDaemon(args: CliArgs): Promise<void> {
         if (r.status === "rejected") throw r.reason;
       }
     } catch (e) {
+      shutdownExitCode = 1;
       log(`終了処理エラー: ${e instanceof Error ? e.message : String(e)}`);
     }
     log("終了");
-    process.exit(0);
+    // 状態の書き込みが終わってから離す。途中で離すと、終了処理中の state を次の center が触る。
+    stateLock.release();
+    process.exit(shutdownExitCode);
   };
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   process.once("SIGINT", () => void shutdown("SIGINT"));
@@ -554,14 +573,17 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   // 例外で落ちる場合も子を残さない
   process.on("uncaughtException", (e) => {
     log(`uncaughtException: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-    void shutdown("uncaughtException");
+    void shutdown("uncaughtException", 1);
   });
   process.on("unhandledRejection", (e) => {
     log(`unhandledRejection: ${e instanceof Error ? (e.stack ?? e.message) : String(e)}`);
-    void shutdown("unhandledRejection");
+    void shutdown("unhandledRejection", 1);
   });
   // どの経路で exit しても、残っている子には SIGKILL を送る（最後の砦。SIGKILL された時は走らない）
-  process.on("exit", () => supervisor.killAllSync("SIGKILL"));
+  process.on("exit", () => {
+    supervisor.killAllSync("SIGKILL");
+    stateLock.release();
+  });
   // 読み手の消えた pipe への書込（EPIPE）で落ちない
   process.stderr.on("error", () => {});
   process.stdout.on("error", () => {});
@@ -637,7 +659,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
       coordState = null;
       log(`統括の MCP の server を起動しない: ${e instanceof Error ? e.message : String(e)}`);
     }
-    watchParent({ onOrphan: (reason) => void shutdown(reason) });
+    if (shouldWatchParent(args)) watchParent({ onOrphan: (reason) => void shutdown(reason) });
   } else {
     // stdio は起動元（stdin / stdout の相手）だけが呼べる
     const server = makeServer(true);

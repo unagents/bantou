@@ -6,7 +6,7 @@
 
 use crate::update_release::{self, Latest, Version};
 use crate::update_run::{self, Phase, Run};
-use crate::{center_query, clock, log, tray, update_socket};
+use crate::{center_query, clock, log, service, tray, update_socket};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::PathBuf;
@@ -182,6 +182,7 @@ impl Updater {
     /// Starts the update to `version`, which must be the one the last look found (the one the user saw).
     /// `working` are the names of the sessions at work, for the record of the run.
     pub fn start(self: &Arc<Self>, version: &str, working: &[String]) -> Result<(), Refusal> {
+        legacy_update_allowed(service::managing()).map_err(|why| refuse("unsupported", why))?;
         let mut s = self.lock();
         let now = self.snapshot_of(&s);
         if now.busy {
@@ -290,8 +291,19 @@ impl Updater {
     }
 }
 
+/// The old DMG helper controls a LaunchAgent and must never replace a system installation.
+/// System updates stay unavailable until the shared management API is connected; no pkg fallback.
+fn legacy_update_allowed(system_service: bool) -> Result<(), String> {
+    if system_service {
+        Err("system service の更新は共通管理 API が未接続のため使えない。旧 DMG 更新・pkg の自動起動は行わない".into())
+    } else {
+        Ok(())
+    }
+}
+
 /// Makes the `Updater` of the app and puts it into the app's state (`of`).
 pub fn setup(app: &AppHandle) -> Result<(), String> {
+    legacy_update_allowed(service::managing())?;
     let version = env!("CARGO_PKG_VERSION");
     let version = Version::parse(version).ok_or_else(|| format!("app の版を読めない: {version}"))?;
     let script = app.path().resource_dir().map_err(|e| e.to_string())?.join(update_run::SCRIPT_NAME);
@@ -352,6 +364,14 @@ pub fn check_from_menu(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn system_installations_never_use_the_legacy_dmg_updater() {
+        assert!(legacy_update_allowed(false).is_ok());
+        let why = legacy_update_allowed(true).unwrap_err();
+        assert!(why.contains("共通管理 API"));
+        assert!(why.contains("旧 DMG 更新・pkg の自動起動は行わない"));
+    }
 
     #[test]
     fn the_exit_code_of_a_silent_updater_tells_why() {

@@ -8,7 +8,7 @@
 //! so a normal end is not restarted. "Settings" opens the settings window (`settings_window.rs`). No status display (#18).
 
 use crate::update_view::{self, Entry, MenuView};
-use crate::{log, settings_window, update, update_window};
+use crate::{log, service, settings_window, update, update_window};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
@@ -23,12 +23,30 @@ const UPDATE_LABEL: &str = "center を更新";
 /// The entries of the menu after the submenu, in order: (id, label).
 pub const ITEMS: [(&str, &str); 2] = [(ID_STOP, "止める"), (ID_SETTINGS, "設定")];
 
+/// Closing the manager is separate from explicitly stopping the system service.
+const SYSTEM_ITEMS: [(&str, &str); 6] = [
+    ("service-status", "サービスの状態を確認"),
+    ("service-start", "center を起動…"),
+    (ID_STOP, "center を停止…"),
+    ("service-restart", "center を再起動…"),
+    (ID_SETTINGS, "設定"),
+    ("quit", "管理アプリを終了"),
+];
+
+fn items_for(system_service: bool) -> &'static [(&'static str, &'static str)] {
+    if system_service { &SYSTEM_ITEMS } else { &ITEMS }
+}
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Action {
     Stop,
     Settings,
     UpdateCheck,
     Update,
+    ServiceStatus,
+    ServiceStart,
+    ServiceRestart,
+    Quit,
 }
 
 /// The action of a menu entry id (None: not one of ours).
@@ -38,6 +56,10 @@ pub fn action_of(id: &str) -> Option<Action> {
         ID_SETTINGS => Some(Action::Settings),
         ID_UPDATE_CHECK => Some(Action::UpdateCheck),
         ID_UPDATE => Some(Action::Update),
+        "service-status" => Some(Action::ServiceStatus),
+        "service-start" => Some(Action::ServiceStart),
+        "service-restart" => Some(Action::ServiceRestart),
+        "quit" => Some(Action::Quit),
         _ => None,
     }
 }
@@ -45,9 +67,31 @@ pub fn action_of(id: &str) -> Option<Action> {
 /// The end status of the app for "stop": 0, so that launchd does not restart it.
 pub const STOP_EXIT_CODE: i32 = 0;
 
+/// Authorization and launchctl must not block the GUI event loop.
+fn run_service_action(action: service::Action) {
+    std::thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        let result = service::perform(action);
+        #[cfg(not(target_os = "macos"))]
+        let result: Result<String, String> = Err("system LaunchDaemon の管理は macOS のみ".into());
+        match result {
+            Ok(message) => log::line(&format!("service {}: {message}", action.arg())),
+            Err(why) => log::line(&format!("service {} を実行できない: {why}", action.arg())),
+        }
+    });
+}
+
 fn run(app: &AppHandle, action: Action) {
     match action {
-        // `exit` ends the runtime: `RunEvent::Exit` then stops the center (`center::stop`).
+        Action::ServiceStatus => run_service_action(service::Action::Status),
+        Action::ServiceStart => run_service_action(service::Action::Start),
+        Action::ServiceRestart => run_service_action(service::Action::Restart),
+        Action::Quit => {
+            log::line("menu: 管理アプリを終了（system service は止めない）");
+            app.exit(STOP_EXIT_CODE);
+        }
+        Action::Stop if service::managing() => run_service_action(service::Action::Stop),
+        // Legacy only: `RunEvent::Exit` stops the app's own child center.
         Action::Stop => {
             log::line("menu: 止める");
             app.exit(STOP_EXIT_CODE);
@@ -128,7 +172,7 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         menu.append(&submenu)?;
         app.manage(UpdateMenu { items, shown: Mutex::new(view) });
     }
-    for (id, label) in ITEMS {
+    for &(id, label) in items_for(service::managing()) {
         menu.append(&MenuItem::with_id(app, id, label, true, None::<&str>)?)?;
     }
     TrayIconBuilder::new()
@@ -154,6 +198,17 @@ mod tests {
         assert_eq!(ids, [ID_STOP, ID_SETTINGS]);
         assert_eq!(ITEMS[0].1, "止める");
         assert_eq!(ITEMS[1].1, "設定");
+    }
+
+    #[test]
+    fn system_menu_separates_service_control_from_gui_exit() {
+        assert_eq!(items_for(false), ITEMS.as_slice());
+        let items = items_for(true);
+        assert_eq!(items.len(), 6);
+        assert!(items.iter().all(|(id, _)| action_of(id).is_some()));
+        assert!(items.iter().any(|(id, _)| action_of(id) == Some(Action::Stop)));
+        assert!(items.iter().any(|(id, _)| action_of(id) == Some(Action::Quit)));
+        assert!(!items.iter().any(|(id, _)| matches!(action_of(id), Some(Action::Update | Action::UpdateCheck))));
     }
 
     #[test]

@@ -57,7 +57,7 @@ export async function resolveCodex(configured: string | undefined, log: Logger, 
       path = await findViaLoginShell("codex", deps, log);
       source = "login-shell";
     }
-    if (!path) return { ok: false, reason: "codex が見つからない（PATH にも login shell の PATH にも無い）" };
+    if (!path) return { ok: false, reason: "codex が見つからない（許可された実行ファイル探索経路に無い）" };
   }
   let out: string;
   try {
