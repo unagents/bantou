@@ -16,10 +16,10 @@ import { appVersion, UNKNOWN_VERSION } from "../src/version.js";
 /** 入れ替え役は生きていて、今は 2026-12-07T00:05Z。 */
 const LIVE: RunProbe = { alive: () => true, now: () => Date.parse("2026-12-07T00:05:00Z") };
 
-// socket の path は 108 byte 未満に収める（作業 dir の直下の短い名前）
+// socket の path は macOS の上限（104 byte）未満に収める。作業 dir が深いとその直下でも超えるので、/tmp の下の短い名前に置く
 let dir = "";
 before(async () => {
-  dir = await mkdtemp(join(process.cwd(), "../../.cu-"));
+  dir = await mkdtemp("/tmp/cu-");
 });
 after(async () => {
   await rm(dir, { recursive: true, force: true });

@@ -91,7 +91,8 @@ writeFileSync(
   `#!/bin/sh
 case " $* " in " --version ") echo "2.1.347 (Claude Code)"; exit 0;; esac
 case " $* " in *" --disallowedTools "*) role=temp; fx=${JSON.stringify(fixture("fake-claude-temp.mjs"))};; *) role=main; fx=${JSON.stringify(fixture("fake-claude-supervisor.mjs"))};; esac
-if [ "$role" = temp ] && [ -n "$FAKE_REC_URL" ]; then printf '%s' "$BANTOU_SESSION_TOKEN" | curl -s --data-binary @- "$FAKE_REC_URL/?w=1&f="${JSON.stringify(tokDir)}/temp; else printf '%s' "$BANTOU_SESSION_TOKEN" > ${JSON.stringify(tokDir)}/$role; fi
+if [ "$role" = temp ] && [ -n "$FAKE_REC_URL" ]; then printf '%s' "$BANTOU_SESSION_TOKEN" | curl -s --data-binary @- "$FAKE_REC_URL/?w=1&f="${JSON.stringify(tokDir)}/temp; elif [ -n "$BANTOU_SESSION_TOKEN" ]; then printf '%s' "$BANTOU_SESSION_TOKEN" > ${JSON.stringify(tokDir)}/$role; fi
+# token を持たない呼び出し（auth status --json など）では書かない。空で上書きすると main の token が消える
 exec ${JSON.stringify(process.execPath)} "$fx" "$@"
 `,
 );
@@ -224,8 +225,10 @@ test("1+2: 本物の center で open → 発言 → 答え（購読）→ 関門
   assert.equal(hooks[0].exit, 0, JSON.stringify(hooks[0]));
   assert.equal(hooks[1].exit, 0, JSON.stringify(hooks[1])); // deny は JSON の permissionDecision で返し exit 0
   // /temp-gate: sub の token だけ 200
-  const subTok = readFileSync(join(tokDir, "temp"), "utf8");
-  const mainTok = readFileSync(join(tokDir, "main"), "utf8");
+  // token の file は偽の claude の起動のたびに書き直される。書いている途中（空）を読まないよう、中身が入るまで待つ
+  const readTok = (role: string) => (existsSync(join(tokDir, role)) ? readFileSync(join(tokDir, role), "utf8") : "");
+  const subTok = await until("temp の token が書かれる", 5000, () => readTok("temp"));
+  const mainTok = await until("main の token が書かれる", 5000, () => readTok("main"));
   assert.ok(subTok && mainTok && subTok !== mainTok);
   assert.equal((await gate(c, subTok, `${S}#temp`, "Bash", { command: "ls" })).status, 200);
   assert.equal((await gate(c, mainTok, `${S}#temp`, "Bash", { command: "ls" })).status, 401);

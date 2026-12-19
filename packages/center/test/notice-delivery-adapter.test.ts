@@ -19,7 +19,8 @@ function rig() {
   const home: AgentHome = { id: "default", env: { CODEX_HOME: dir }, dir };
   const setMode = (m: string): void => writeFileSync(join(dir, "mode"), m);
   const entered = (): string[] => (existsSync(join(dir, "entered.log")) ? readFileSync(join(dir, "entered.log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as string) : []);
-  const runQueue = createCodexQueueRunner({ exe: () => exe, log: () => {}, timeoutMs: 400 });
+  // 打ち切りは 1500ms（偽の queue は本物の node の process。並べて流して重い時、400ms では起動の前に打ち切られて「入らない」回があった）。遅い役（slow-in・slow-out）は 5 秒待つので、打ち切りより長いまま
+  const runQueue = createCodexQueueRunner({ exe: () => exe, log: () => {}, timeoutMs: 1500 });
   const session: NoticeSession = { running: true, state: () => "idle", firstTurnStarted: true, afterAbort: false, write: async () => {} };
   const notice = createCodexEnqueueNotice({ runQueue, confirm: async () => false, log: () => {}, timeoutMs: 10 });
   let t = 1_000_000;

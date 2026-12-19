@@ -317,7 +317,8 @@ test("E2g1-7 wake: 身代わりを外し終えるまで起動せず、待つの�
   rmSync(r.out, { force: true });
   const t0 = Date.now();
   const p = mgr.wake("pm1");
-  await sleep(10);
+  // 身代わりを外す呼び出しが来るまで待つ（固定の 10ms だと、重い時はまだ来ていない）
+  for (let i = 0; i < 400 && releases.length < 1; i++) await sleep(5);
   assert.equal(releases.length, 1);
   assert.ok(!existsSync(r.out), "身代わりを外し終えるまで起動しない");
   await p; // releases は呼ばない → 上限で抜ける

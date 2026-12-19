@@ -88,7 +88,8 @@ test("connectKeeping: broker に届かない時は投げず、間隔を置いて
   assert.equal(calls, 1);
   // 繋がるまで送れない
   await assert.rejects(() => link.stop("srv", "pm1-cap"), /接続していない/);
-  await new Promise((r) => setTimeout(r, 100));
+  // 繋ぎ直しが 3 回目（成功）に届くまで待つ。固定の 100ms だと、並べて流して重い時に 2 回で止まって見える
+  for (let i = 0; i < 500 && calls < 3; i++) await new Promise((r) => setTimeout(r, 10));
   assert.equal(calls, 3);
   assert.ok(logs.some((l) => l.includes("繋ぎ直す")));
   await link.stop("srv", "pm1-cap");

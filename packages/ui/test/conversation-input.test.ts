@@ -337,7 +337,8 @@ describe("入力欄の下書き（session ごと）", () => {
     a.text = "hello";
     a.attachments = [{ id: "1.png", name: "1.png" }];
     assert.equal(composerDraftOf("B").text, "");
-    assert.deepEqual(composerDraftOf("B").attachments, []);
+    // a copy: Bun's deepEqual does not take a reactive array for a plain one
+    assert.deepEqual([...composerDraftOf("B").attachments], []);
     assert.equal(composerDraftOf("A").text, "hello");
     // 送信中に打ち足した文・添付は残る
     a.text = "hello world";

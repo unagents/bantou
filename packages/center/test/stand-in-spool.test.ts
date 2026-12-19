@@ -113,7 +113,8 @@ async function rig() {
     for (const p of procs) if (p.exitCode === null && p.signalCode === null) p.kill("SIGKILL");
     await until(() => !broker.hasPeer("alpha-cap"), 5000);
     await broker.close();
-    rmSync(dir, { recursive: true, force: true });
+    // 止めた子がまだ書いている間は ENOTEMPTY になる回がある。少し待って繰り返す
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   };
   return { parent, send, lines, until, kill, spoolFiles, done, spool };
 }

@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setCodexProbeForTest } from "../src/agents/registry.js";
+import { disableLoginShellDiscovery, setCodexProbeForTest } from "../src/agents/registry.js";
 import { parseConfig, type ProjectConfig } from "../src/config.js";
 import type { RcStatus, RemoteControlSupervisor } from "../src/remote-control.js";
 import { createSessionManager, type SavedSession } from "../src/sessions.js";
@@ -102,6 +102,8 @@ test("B4/再現: codex の実行 file が無くなった host で、記録だけ
   setCodexProbeForTest(DOWN);
   const t = setup("r5");
   await writeFile(join(t.dir, "agent-sessions.json"), `${JSON.stringify([t.rec("cx", { agent: "codex" })])}\n`);
+  // restore は codex の記録を見て確かめ直す。PATH から外しても login shell 経由で host の実物の codex が見つかるので、login shell の探索も止める（この process の間は戻らない。test は file ごとに別 process）
+  disableLoginShellDiscovery();
   // PATH から外す
   const saved = process.env.PATH;
   process.env.PATH = "/nonexistent";

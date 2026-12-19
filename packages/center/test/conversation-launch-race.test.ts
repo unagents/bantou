@@ -27,16 +27,20 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let n = 0;
 let failBuild = false;
+/** 組み立て（buildLaunch）に入った回数。rig ごとに 0 に戻す。 */
+let buildEntered = 0;
 function rig() {
   const dir = join(ROOT, `r${++n}`);
   const out = join(dir, "argv.json");
   failBuild = false;
+  buildEntered = 0;
   const config = parseConfig({ workspace: join(dir, "ws"), projects: [], conversationView: true, remoteControl: { claude: "fake-claude" }, logDir: join(dir, "logs") }, join(dir, "c.json"));
   const log = () => {};
   const real = createClaudeAdapter({ log: () => {}, mcpUrl: () => null });
   const slow: InteractiveAgentAdapter = {
     ...real,
     async buildLaunch(input, exe, env) {
+      buildEntered++;
       await sleep(80);
       if (failBuild) throw new Error("組み立ての失敗");
       return real.buildLaunch(input, exe, env);
@@ -71,7 +75,8 @@ test("組み立ての間に stop: 停止のまま残る（starting・connected �
   const r = rig();
   await r.mgr.restore();
   const a = r.mgr.create({ name: "pm1" });
-  await sleep(20);
+  // 組み立て（80ms かかる）に入るまで待ってから止める。時間（20ms）で待つと、重い時は supervisor への登録の前で、stop が「未定義の project」で落ちる
+  for (let i = 0; i < 400 && !(buildEntered > 0 && r.sup.list().some((s) => s.project === "pm1")); i++) await sleep(5);
   await r.mgr.stop("pm1");
   await a.catch(() => {});
   await sleep(200);

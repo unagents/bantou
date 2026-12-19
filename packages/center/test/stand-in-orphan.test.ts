@@ -3,11 +3,11 @@
  */
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { createProcessStandInClient, spoolWrite } from "../src/stand-in.js";
+import { createProcessStandInClient, procStart, spoolWrite } from "../src/stand-in.js";
 
 // 組ごとに別の dir（.gitignore 済みの .test-tmp の下）。同じ checkout で並べて流しても、互いの dir を消さない
 const tmpBase = join(import.meta.dirname, "..", ".test-tmp");
@@ -71,14 +71,7 @@ function fakeBroker() {
   );
 }
 
-const procStart = (pid: number): string | undefined => {
-  try {
-    const s = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return s.slice(s.lastIndexOf(")") + 2).split(" ")[19];
-  } catch {
-    return undefined;
-  }
-};
+// 起動の時刻は実装と同じ読み方（src の procStart）で記録する。/proc だけで読むと macOS では記録に入らず、「見分けられない」の道に入る
 /** 前の子の代わり（argv に stand-in を持つ、何もしない process）。 */
 function oldChild(): ChildProcess {
   const c = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)", "stand-in"], { stdio: "ignore" });
