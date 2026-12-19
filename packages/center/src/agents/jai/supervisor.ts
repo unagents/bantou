@@ -23,6 +23,7 @@ import type { ClientRef, ConversationEventBody } from "../../conversation/types.
 import { expandEnvRefs } from "../../mcp-server-def.js";
 import { startJaiBridge, type JaiBridgeDriver, type JaiBridgeDriverOptions, type JaiBridgeExit, type JaiRequestResult } from "./driver.js";
 import { createJaiNormalizer, type JaiNormalizer } from "./normalizer.js";
+import { JAI_DEFAULT_AGENT_ID } from "./options.js";
 import type { JaiHello, JaiHostEvent, JaiHostRequest, JaiPermissionParams } from "./protocol.js";
 
 export const DEFAULT_JAI_READY_TIMEOUT_MS = 30_000;
@@ -30,9 +31,10 @@ export const DEFAULT_JAI_TURN_START_TIMEOUT_MS = 30_000;
 
 /** start の config に載せる物（cwd と resume は supervisor が入れる）。 */
 export interface JaiStartParams {
-  /** JAI の agent の id（start の config.agent。必須）。 */
+  /** JAI の agent の id（start の config.agent）。無ければ JAI_DEFAULT_AGENT_ID。今の起動の組み立ては入れない（拡張の余地）。 */
   agent?: string;
   model?: string;
+  /** Studio の project。今の起動の組み立ては入れない（利用者の key で話す）。API の key の都合で要る時のために型だけ残す。 */
   project?: string;
   /** start の config.systemPrompt。 */
   instructions?: string;
@@ -333,8 +335,8 @@ export function createJaiConversationSupervisor(o: JaiConversationSupervisorOpti
       return { ok: false, reason: "initialize", message: what };
     }
     host = hello.hello;
-    const agent = o.start?.agent;
-    if (!agent) return { ok: false, reason: "initialize", message: "start: JAI の agent が未設定" };
+    // agent は固定（指定が無ければ既定の id）。橋の start は config.agent を省けない
+    const agent = o.start?.agent || JAI_DEFAULT_AGENT_ID;
     const { servers, dropped, unresolved } = jaiStdioMcp(o.start?.mcp, o.env);
     const warn = !mcpWarned && (dropped.length > 0 || unresolved.length > 0);
     if (warn) mcpWarned = true;

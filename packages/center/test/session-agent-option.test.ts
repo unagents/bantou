@@ -97,46 +97,36 @@ test("setAgentOption: その部品に無い鍵・model・未定義の session �
   assert.deepEqual(mgr.list().find((s) => s.name === "a")?.agentOptions, []);
 });
 
-test("setAgentOption（jai の project）: 前後の空白を落として保存し、起動の設定に載る。model と互いに消さない。null・空で既定に戻る。起こし直さない", async () => {
-  const { mgr, agentConfig, calls, logs } = setup();
+test("jai は model だけ: agent・project の鍵は断り、何も保存しない。model は setModel で保存され、agentOptions には出ない", async () => {
+  const { mgr, agentConfig, calls } = setup();
   await mgr.create({ name: "j", agent: "jai", start: false } as never);
   calls.length = 0;
-  const r = await mgr.setAgentOption("j", "project", "  p1  ");
-  assert.deepEqual(r.agentOptions, [{ key: "project", value: "p1" }]);
-  assert.deepEqual(agentConfig.get("j"), { project: "p1" });
-  assert.deepEqual(calls, ["setAgentConfig:j"], "start も stop も呼ばない");
-  // 値は log に出さない
-  assert.ok(logs.some((l) => l.includes("j project")) && !logs.some((l) => l.includes("p1")));
-  // model を足しても project は残り、agentOptions に model は出ない
+  await assert.rejects(mgr.setAgentOption("j", "project", "p1"), /このエージェントに無い設定/);
+  await assert.rejects(mgr.setAgentOption("j", "agent", "ag-1"), /このエージェントに無い設定/);
+  await assert.rejects(mgr.setAgentOption("j", "project", "x".repeat(AGENT_OPTION_MAX_LENGTH + 1)), /このエージェントに無い設定/);
+  assert.equal(agentConfig.get("j"), undefined);
+  assert.deepEqual(calls, []);
   await mgr.setModel("j", "jai-a");
-  assert.deepEqual(agentConfig.get("j"), { project: "p1", model: "jai-a" });
+  assert.deepEqual(agentConfig.get("j"), { model: "jai-a" });
   const row = mgr.list().find((s) => s.name === "j");
-  assert.deepEqual(row?.agentOptions, [{ key: "project", value: "p1" }]);
+  assert.deepEqual(row?.agentOptions, []);
   assert.equal(row?.model, "jai-a");
   // 既定でない agent の記録は agent-sessions.json に書かれる（両方を読む）
   const readList = async (f: string): Promise<SavedSession[]> => JSON.parse(await readFile(join(dir, f), "utf8").catch(() => "[]")) as SavedSession[];
   const saved = [...(await readList("sessions.json")), ...(await readList("agent-sessions.json"))];
-  assert.deepEqual(saved.find((s) => s.name === "j")?.agentConfig, { project: "p1", model: "jai-a" });
-  // 断る値。保存は変わらない
-  await assert.rejects(mgr.setAgentOption("j", "project", "x".repeat(AGENT_OPTION_MAX_LENGTH + 1)), /長すぎる/);
-  await assert.rejects(mgr.setAgentOption("j", "project", "a\nb"), /制御文字/);
-  assert.deepEqual(agentConfig.get("j"), { project: "p1", model: "jai-a" });
-  // 既定に戻す（null・空白だけ）。model は残る
-  const back = await mgr.setAgentOption("j", "project", null);
-  assert.deepEqual(back.agentOptions, []);
-  assert.deepEqual(agentConfig.get("j"), { model: "jai-a" });
-  await mgr.setAgentOption("j", "project", "p2");
-  assert.deepEqual((await mgr.setAgentOption("j", "project", "   ")).agentOptions, []);
+  assert.deepEqual(saved.find((s) => s.name === "j")?.agentConfig, { model: "jai-a" });
   await mgr.setModel("j", null);
   assert.equal(agentConfig.get("j"), undefined);
 });
 
-test("setAgentOption: center を起こし直しても残り、起動の設定（agentConfig）に載る", async () => {
+test("jai の model: center を起こし直しても残り、起動の設定（agentConfig）に載る", async () => {
   const first = setup();
   await first.mgr.create({ name: "j", agent: "jai", start: false } as never);
-  await first.mgr.setAgentOption("j", "project", "p1");
+  await first.mgr.setModel("j", "jai-a");
   const second = setup();
   await second.mgr.restore();
-  assert.deepEqual(second.agentConfig.get("j"), { project: "p1" });
-  assert.deepEqual(second.mgr.list().find((s) => s.name === "j")?.agentOptions, [{ key: "project", value: "p1" }]);
+  assert.deepEqual(second.agentConfig.get("j"), { model: "jai-a" });
+  const row = second.mgr.list().find((s) => s.name === "j");
+  assert.deepEqual(row?.agentOptions, []);
+  assert.equal(row?.model, "jai-a");
 });

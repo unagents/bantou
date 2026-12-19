@@ -66,9 +66,10 @@ test("jai adapter: buildLaunch は指示と MCP を start に載せ、display �
   assert.equal(plan.command, "/x/jai-tui");
   const start = jaiStartFromArgs(plan.args);
   assert.equal(start.model, "jai-b");
-  assert.equal(start.agent, "ag-1");
-  assert.equal(start.project, "p1");
-  assert.deepEqual(plan.display, ["/x/jai-tui", "agent=ag-1", "model=jai-b"]);
+  // 保存済みの agentConfig に古い鍵（agent・project）が残っていても読まない（agent は supervisor の固定の id、project は渡さない）
+  assert.equal(start.agent, undefined);
+  assert.equal(start.project, undefined);
+  assert.deepEqual(plan.display, ["/x/jai-tui", "model=jai-b"]);
   assert.equal(start.instructions, "SYSTEM-BODY\n\nUSER-BODY");
   assert.deepEqual(Object.keys(start.mcp ?? {}), ["bantou"]);
   assert.equal(plan.env.BASE, "1");

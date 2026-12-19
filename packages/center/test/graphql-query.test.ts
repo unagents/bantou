@@ -363,9 +363,7 @@ test("query agents: center が使えるエージェントの一覧（claude と 
     const r3 = await q("{agents{id options{key label kind choices{value label} help applies}}}");
     assert.equal(r3.errors, undefined);
     const optionRows = (r3.data as { agents: { id: string; options: { key: string }[] }[] }).agents;
-    assert.deepEqual(optionRows.map((a) => [a.id, a.options.map((o) => o.key)]), [["claude", ["model"]], ["codex", ["model"]], ["jai", ["model", "agent", "project"]]]);
-    assert.deepEqual(optionRows[2].options[1], { key: "agent", label: "agent", kind: "text", choices: null, help: "JAI の agent の id（必須）", applies: "next-launch" });
-    assert.deepEqual(optionRows[2].options[2], { key: "project", label: "project", kind: "text", choices: null, help: "Studio の project の名前。空 = 利用者の key で話す", applies: "next-launch" });
+    assert.deepEqual(optionRows.map((a) => [a.id, a.options.map((o) => o.key)]), [["claude", ["model"]], ["codex", ["model"]], ["jai", ["model"]]]);
   } finally {
     await h.close();
   }

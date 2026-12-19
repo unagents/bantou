@@ -4,17 +4,17 @@ import { extraOptionsOf, optionValueMap, type AgentOptionSpec } from "../api/age
 import { M_SET_SESSION_AGENT_OPTION, Q_AGENT_OPTIONS, Q_SESSION_AGENT_OPTIONS, qSessions } from "../api/graphql-docs";
 
 const model: AgentOptionSpec = { key: "model", label: "model", kind: "text", choices: null, help: null, applies: "next-launch" };
-const project: AgentOptionSpec = { key: "project", label: "project", kind: "text", choices: null, help: "Studio の project の名前", applies: "next-launch" };
+const project: AgentOptionSpec = { key: "project", label: "project", kind: "text", choices: null, help: "an extra item", applies: "next-launch" };
 const all = [
   { id: "claude", options: [model] },
-  { id: "jai", options: [model, project] },
+  { id: "other", options: [model, project] },
 ];
 
 test("extraOptionsOf: the items of the kind without the model; an unknown kind has none", () => {
-  assert.deepEqual(extraOptionsOf(all, "jai"), [project]);
+  assert.deepEqual(extraOptionsOf(all, "other"), [project]);
   assert.deepEqual(extraOptionsOf(all, "claude"), []);
   assert.deepEqual(extraOptionsOf(all, "nope"), []);
-  assert.deepEqual(extraOptionsOf([], "jai"), []);
+  assert.deepEqual(extraOptionsOf([], "other"), []);
 });
 
 test("optionValueMap: key → value; null / undefined is empty", () => {

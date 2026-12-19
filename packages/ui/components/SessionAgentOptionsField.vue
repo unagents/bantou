@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The per-agent setting items of a session other than the model (the center's `agents.options`; e.g. JAI's `project`).
+// The per-agent setting items of a session other than the model (the center's `agents.options`). No agent kind has such an item now (JAI has the model only), so this draws nothing.
 // Each item is saved on its own (`setSessionAgentOption`) and takes effect at the next launch (the session is not re-launched).
 // A center without these items, or an agent kind without any, draws nothing.
 import { extraOptionsOf, fetchAgentOptions, fetchSessionAgentOptions, optionValueMap, sessionSetAgentOption, type AgentOptionSpec } from "../api/agent-options";

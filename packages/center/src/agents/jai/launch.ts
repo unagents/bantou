@@ -6,7 +6,6 @@
  * 許可の方式は橋に口が無いので運ばない。
  */
 import type { LaunchInput, LaunchPlan } from "../types.js";
-import { JAI_AGENT_KEY, JAI_PROJECT_KEY } from "./options.js";
 import type { JaiStartParams } from "./supervisor.js";
 
 export const JAI_START_FLAG = "--bantou-start";
@@ -45,16 +44,15 @@ export function jaiStartFromArgs(args: readonly string[] | undefined): JaiStartP
   return { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(project ? { project } : {}), ...(instructions ? { instructions } : {}), ...(mcp ? { mcp } : {}) };
 }
 
-/** LaunchInput から start の中身を作る（system 指示と利用者の追加指示は 1 つの instructions にする）。 */
+/**
+ * LaunchInput から start の中身を作る（system 指示と利用者の追加指示は 1 つの instructions にする）。
+ * agent と project は入れない（agent は supervisor が固定の id を使い、project は渡さない）。保存済みの agentConfig に古い鍵が残っていても読まない。
+ */
 export function jaiStartOf(input: LaunchInput): JaiStartParams {
   const instructions = [input.systemInstructions, input.userInstructions].filter((s): s is string => typeof s === "string" && s.trim() !== "").join("\n\n");
   const mcp = Object.fromEntries(Object.entries(input.mcp).filter(([name]) => !JAI_EXCLUDED_MCP.includes(name)));
-  const agent = input.agentConfig?.[JAI_AGENT_KEY];
-  const project = input.agentConfig?.[JAI_PROJECT_KEY];
   return {
-    ...(typeof agent === "string" && agent !== "" ? { agent } : {}),
     ...(input.model ? { model: input.model } : {}),
-    ...(typeof project === "string" && project !== "" ? { project } : {}),
     ...(instructions ? { instructions } : {}),
     ...(Object.keys(mcp).length > 0 ? { mcp } : {}),
   };
@@ -66,7 +64,7 @@ export function buildJaiLaunch(input: LaunchInput, exe: { path: string }, baseEn
     command: exe.path,
     args: jaiLaunchArgs(start),
     env: { ...baseEnv, ...input.configEnv, ...input.secretEnv },
-    display: [exe.path, ...(start.agent ? ["agent=" + start.agent] : []), ...(start.model ? ["model=" + start.model] : [])],
+    display: [exe.path, ...(start.model ? ["model=" + start.model] : [])],
     hasInstructions: typeof input.userInstructions === "string" && input.userInstructions.trim() !== "",
   };
 }

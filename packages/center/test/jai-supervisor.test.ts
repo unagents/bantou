@@ -13,6 +13,7 @@ import { createConversationHub } from "../src/conversation/conversation-hub.js";
 import type { SupervisorState } from "../src/conversation/conversation-supervisor.js";
 import { createProcessGuard, lockFileIn } from "../src/conversation/process-guard.js";
 import { createJaiConversationSupervisor, jaiStdioMcp, type JaiConversationSupervisorOptions } from "../src/agents/jai/supervisor.js";
+import { JAI_DEFAULT_AGENT_ID } from "../src/agents/jai/options.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-jai-supervisor-"));
 const FAKE = fileURLToPath(new URL("./fixtures/fake-jai-bridge.mjs", import.meta.url));
@@ -119,7 +120,7 @@ test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待
   );
 });
 
-test("続きの起動は resume を渡す。agent が未設定なら起動に失敗する", async () => {
+test("続きの起動は resume を渡す。agent の指定が無ければ固定の id で起こす", async () => {
   const t = setup({ resumeSessionId: "jc-9" });
   assert.deepEqual(await t.s.start(), { ok: true });
   assert.equal(t.s.sessionId, "jc-9");
@@ -127,11 +128,13 @@ test("続きの起動は resume を渡す。agent が未設定なら起動に失
   await until(() => t.params().length === 1);
   assert.equal(t.params()[0]!.resume, "jc-9");
   assert.equal(t.params()[0]!.model, null);
+  await t.s.stop();
   const none = setup({ start: {} });
-  assert.deepEqual(await none.s.start(), { ok: false, reason: "initialize", message: "start: JAI の agent が未設定" });
-  assert.equal(none.s.state, "failed");
-  assert.ok(none.notices().includes("initialize_failed"));
-  assert.ok(!existsSync(none.lockPath));
+  assert.deepEqual(await none.s.start(), { ok: true });
+  none.s.send("params");
+  await until(() => none.params().length === 1);
+  assert.equal(none.params()[0]!.agent, JAI_DEFAULT_AGENT_ID);
+  assert.equal(none.params()[0]!.project ?? null, null);
 });
 
 test("run 中の発言は queued。interrupt で turn_end interrupted になり ready に戻る", async () => {
