@@ -2,16 +2,17 @@
 
 bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す時は、この file を上から順に行う。ほかの doc と食い違う時は、この file と `packages/desktop/scripts/release.sh` の中身を正とする。
 
-最終更新: 2026-12-19 夕方。
+最終更新: 2026-12-20。
 
 ## 0. 先に知っておく事
 
-- **`jai-host` は release に要らない。** desktop の build・test・署名・公開のどの段も `jai-host` を使わない（`release.sh`・`packages/desktop/scripts/`・e2e・`src-tauri`・`docs/ops/` に参照は無い）。center の test は偽の橋（`packages/center/test/fixtures/fake-jai-bridge.mjs` と、test が PATH に置く偽の `jai-host`）を使う。`jai-host` が PATH に無い Mac で center の test の全体が通っている。`jai-host` が無い Mac では、app の中で JAI の agent が「選べない（理由つき）」と出るだけ。
-- `docs/jai-integration-handoff.md` の「未実施: 本物の `jai-host` での会話」は JAI 連携の残りの作業で、release の条件ではない。
+- **JAI は jai-tui の SDK（`@jai-tools/agent-sdk`。native addon と ts）を module として読む。`jai-host` は build にも実行にも使わない。** release で増えた条件は 1 つ: 流す Mac の GitHub の token が、GitHub Packages の `@jai-tools/agent-sdk` を読める事（read:packages）。`release-preflight.sh` が見る。`release.sh` は `JAI_NPM_TOKEN` が空なら `gh auth token` の値を使う。手で足す段は無い。
+- build は SDK の addon を配布物へ写す（`bantou.app`・`bantou-center.app` の `Contents/Resources/jai-sdk/`）。対象の addon が package に無ければ build が止まる。
+- center の test は偽の子（`packages/center/test/fixtures/fake-jai-session.mjs`）を使い、本物の JAI へは繋がない。
+- SDK の版を上げるかどうかは 1.5 節。上げなければ `bun.lock` の版（2026-12-20 時点は 0.1.13）のまま出る。
 - **bantou の中での JAI の起動の確かめは、release をする session が自分で行う（画面なし）。** 入れ替えの後、repo の root で `export CENTER_USER=koube` をしてから `docs/ops/jai-setup.md` の 6.1 節の block（`# jai-setup: verify`）を流す。`RESULT: OK`・`exit=0` で済み。利用者に操作を頼まない・誰が行うかを質問しない。center の鍵は script が読む（許可は取り直さない）。通らない時は 6.1 節の表、それでも通らなければ出力を報告して終える（release は取り消さない）。
-- 今の状態（2026-12-19 19:40 に確かめた）: 0.1.114 は公開済み（GitHub release `v0.1.114` = `b3870e1d`、cask の commit `5e3a9180`、`latest.json` も 0.1.114。tap は見ていない）。次に出す版は 0.1.115 以降。下の例の版は、出す版に読み替える。
-- 次の版には、JAI を auto で動かす修正も入る（session の `permissionMode` が `auto`・`bypassPermissions` の時、道具の許可に center が答える）。release の段は変わらない。`jai-host` と認証は置き直さない。
-- 次の版には、JAI の設定を model だけにする修正が入る（`agent`・`project` の欄を外した）。release の段は変わらない。保存済みの古い項目の見直しと cleanup は `docs/ops/jai-agent-cleanup.md`（release の条件ではない。mac200 は 2026-12-19 に 0 件）。
+- 今の状態（2026-12-20）: 0.1.115 は公開済み（JAI の設定を model だけにする修正と、auto で動かす修正まで入っている）。次に出す版は 0.1.116 以降。下の例の版は、出す版に読み替える。
+- 次の版には、JAI を SDK で動かす修正が入る（上の 4 項）。認証は置き直さない。
 - 主 repo は GitHub `unagents/bantou`。Gitea は読み取り専用の mirror で、push しない。
 
 ## 1. 流す Mac を決める（preflight）
@@ -19,7 +20,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 release は、次が揃った Mac で流す: bun・node・npm・cargo・jq・gh（認証済み）、updater の鍵 `~/.tauri/bantou-updater.key`、署名の証明書（keychain）。揃っているかは script が 1 回で見る。
 
 ```
-packages/desktop/scripts/release-preflight.sh 0.1.115
+packages/desktop/scripts/release-preflight.sh 0.1.116
 ```
 
 - 読むだけで、repo・remote は変えない。署名の試しは一時 file にだけ行い、消す。
@@ -29,6 +30,26 @@ packages/desktop/scripts/release-preflight.sh 0.1.115
 - **ad-hoc（`APPLE_SIGNING_IDENTITY=-`）では公開しない**（更新のたびにローカルネットワークの許可が外れる。`docs/ops/desktop-signing.md`）。ad-hoc は下の dry-run の試しにだけ使う。
 - ssh 越しでは keychain が開かず署名が失敗する事が在る（`desktop-signing.md` の 4 節の注意。未確認）。画面の Terminal で流すのが確実。
 - 確かめた例: `MacBook-Pro2023`（koube）は鍵・道具・gh は ok で、証明書 `bantou code signing` が keychain に無く NG（2026-12-19）。0.1.112・0.1.113 をどの Mac で出したかは、repo に記録が無い。
+
+## 1.5 JAI の SDK の版を上げる（jai-tui の新しい版へ追従する）
+
+release の前に、develop の最新を取った clone の root で 1 回流す。質問はしない。結果は 3 通りで、どれでも次の節へ進む。
+
+```bash
+# release: jai-sdk-update
+(
+set -u
+export JAI_NPM_TOKEN=${JAI_NPM_TOKEN:-$(gh auth token)}
+(cd packages/center && bun update @jai-tools/agent-sdk) || { echo 'jai-sdk: NG（bun update が失敗。今の版のまま release する）'; git checkout -- bun.lock packages/center/package.json; exit 0; }
+if git diff --quiet -- bun.lock packages/center/package.json; then echo 'jai-sdk: 新しい版は無い'; exit 0; fi
+if (cd packages/center && npm run typecheck && node --import tsx --test test/jai-*.test.ts test/session-agent-option.test.ts test/agent-store.test.ts); then echo 'jai-sdk: OK（下の commit と push をする）'; else git checkout -- bun.lock packages/center/package.json; bun install; echo 'jai-sdk: NG（lock を戻した。今の版のまま release する）'; fi
+)
+```
+
+- `新しい版は無い`: 何もしない。
+- `OK`: `git commit -m 'jai sdk を上げる' bun.lock packages/center/package.json` → `git push origin develop` をしてから 2 節へ。
+- `NG`: lock は戻っている。そのまま 2 節へ進み、落ちた出力を報告に書く。
+- この block は 2026-12-20 時点で流していない（書いた Mac の token が GitHub Packages を読めない）。`bun update` が範囲（`^0.1.13`）の中だけで上げる事も、流して確かめてはいない。
 
 ## 2. 出す中身を決める
 
@@ -49,10 +70,10 @@ packages/desktop/scripts/release-preflight.sh 0.1.115
 ## 4. dry-run（公開しない通し）
 
 ```
-packages/desktop/scripts/release.sh --dry-run --skip-e2e 0.1.115
+packages/desktop/scripts/release.sh --dry-run --skip-e2e 0.1.116
 ```
 
-- `/tmp/bantou-rel-0.1.115` に develop を新しく clone し、版上げ（8 file）→ 署名 build → dmg に `bantou-center.app` を足す → `latest.json` → push と tap の権限の確かめ、までを行う。push・release・cask の更新はしない。終わると clone を消す。
+- `/tmp/bantou-rel-0.1.116` に develop を新しく clone し、版上げ（8 file）→ 署名 build → dmg に `bantou-center.app` を足す → `latest.json` → push と tap の権限の確かめ、までを行う。push・release・cask の更新はしない。終わると clone を消す。
 - 末尾が `dry-run ok: ... nothing was pushed or published` なら通っている。
 - 証明書の無い Mac で流れだけ見る時は、先頭に `APPLE_SIGNING_IDENTITY=-` を付ける（ad-hoc。公開には使わない）。この形は `MacBook-Pro2023` で 0.1.113 に対して通った（約 4 分、cargo test 170 passed）。
 - clone は `https://github.com/unagents/bantou.git` から取る。git の認証が gh に任せてあれば（`gh auth setup-git`）そのまま通る。
@@ -61,7 +82,7 @@ packages/desktop/scripts/release.sh --dry-run --skip-e2e 0.1.115
 ## 5. 公開
 
 ```
-packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.115 2>&1 | tee /tmp/bantou-release-0.1.115.log
+packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.116 2>&1 | tee /tmp/bantou-release-0.1.116.log
 ```
 
 - 時間が掛かるので background で流し、log を見る。e2e を clone の中で流すなら `--skip-e2e` を外す。
@@ -73,10 +94,10 @@ packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.115 2>&1 | tee /tmp
 ## 6. 公開の後の確かめ
 
 ```
-gh release view v0.1.115 -R unagents/bantou --json assets,targetCommitish --jq '{target:.targetCommitish,assets:[.assets[].name]}'
+gh release view v0.1.116 -R unagents/bantou --json assets,targetCommitish --jq '{target:.targetCommitish,assets:[.assets[].name]}'
 curl -fsSL https://github.com/unagents/bantou/releases/latest/download/latest.json | jq -c '{version,pub_date}'
 gh api 'repos/unagents/homebrew-tap/contents/Casks/bantou.rb?ref=main' --jq .content | base64 -d | grep -E '^ *(version|sha256) '
-git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.115
+git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.116
 ```
 
 - 資産が 4 つ（dmg・`bantou.app.tar.gz`・`.sig`・`latest.json`）、`latest.json` と tap の版が出した版、main と tag が版上げの commit、develop がその 1 つ先（cask の commit）である事。
@@ -93,8 +114,9 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.115
 - `publish-cask.sh` は、tap の file が版と sha256 以外で違うと止まる。`Casks/bantou.rb` の行を足し引きした時だけ `--force` で手で流し、出た差分を見る。
 - 公開した版は取り消さない。直しは次の版で出す。
 
-## 9. 確かめていない事（2026-12-19）
+## 9. 確かめていない事（2026-12-20）
 
+- JAI の SDK への載せ替えの後の release の通し（preflight の GitHub Packages の行、dry-run、`tauri build` で出来た app の `Contents/Resources/jai-sdk/`）は流していない。書いた Mac（`MacBook-Pro2023`）の token が GitHub Packages を読めない為。1.5 節の block も流していない。
 - `release.sh` の `--no-swap` の分岐と、証明書つきの署名の段は、dry-run では通らないので、この整備の中では流していない（`bash -n` と dry-run の通しまで）。
 - 0.1.112・0.1.113 を出した Mac と、その署名が証明書つきか。
 - 自己署名の証明書で、ローカルネットワークの許可が更新をまたいで保たれるか（`desktop-signing.md` の 3 節）。

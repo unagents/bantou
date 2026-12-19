@@ -129,7 +129,7 @@ test("agents の一覧: claude は常に使える。codex は実行 file が確�
   await probeAgents(async () => ({ ok: false, reason: "codex が見つからない" }));
   let a = listAgents();
   assert.deepEqual(a.slice(0, 2).map((x) => [x.id, x.available, x.reason]), [["claude", true, null], ["codex", false, "codex が見つからない"]]);
-  // jai は host の jai-host を実際に確かめるので、形だけ見る（選べない時は理由が出る）
+  // jai は host の SDK の addon を実際に確かめるので、形だけ見る（選べない時は理由が出る）
   assert.deepEqual(a.map((x) => x.id), ["claude", "codex", "jai"]);
   assert.equal(a[2].available, a[2].reason === null);
   await probeAgents(async () => ({ ok: true, path: "/x/codex", source: "PATH", version: "9.9.9" }));

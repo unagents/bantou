@@ -52,6 +52,12 @@ if (process.argv[2] === "temp-gate-hook") {
   process.exit(await runTempGateHook({ env: process.env, stdin: process.stdin, out: (s) => void process.stdout.write(s), err: (s) => void process.stderr.write(s) }));
 }
 
+if (process.argv[2] === "jai-session") {
+  // JAI の会話 1 件の子 process（jai-tui の SDK をこの中で動かす。center が子として起動する）。daemon は読み込まない
+  const { runJaiSessionChild } = await import("./agents/jai/session-child.js");
+  process.exit(await runJaiSessionChild());
+}
+
 if (process.argv[2] === "memory") {
   // 外部記憶の設定（center の側だけで扱う。MCP からは変えられない）。daemon は読み込まない
   process.exit(

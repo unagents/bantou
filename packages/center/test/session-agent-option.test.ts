@@ -1,6 +1,6 @@
 // エージェントごとの設定（model 以外）の保存（setAgentOption）。鍵と値の検査・保存・次の起動への反映・起こし直さない事・model と互いに消さない事。
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,21 +56,19 @@ function fakeSupervisor() {
 
 let dir: string;
 let config: Config;
-const oldPath = process.env.PATH;
-const oldJaiHost = process.env.JAI_HOST_PATH;
+const oldJaiAddon = process.env.JAI_ADDON_PATH;
 beforeEach(async () => {
   dir = await mkdtemp(join(process.env.TMPDIR ?? tmpdir(), "center-agent-option-"));
-  // この機械の jai-host に頼らない: create は jai の確かめ（probeAgents）をやり直すので、hello を答えるだけの偽の jai-host を PATH の先頭に足す（JAI_HOST_PATH は外す）
-  await mkdir(join(dir, "bin"), { recursive: true });
-  await writeFile(join(dir, "bin", "jai-host"), '#!/bin/sh\nread l; echo \'{"id":"s-probe","kind":"response","payload":{"ok":true,"result":{"capabilities":[],"hostVersion":"9.9.9","protocolVersion":1}},"protocolVersion":1}\'\n', { mode: 0o755 });
-  process.env.PATH = `${join(dir, "bin")}:${oldPath}`;
-  delete process.env.JAI_HOST_PATH;
+  // probeAgents は addon の存在だけを確かめ、読み込まない。本物の SDK native には依存させない。
+  const addon = join(dir, "jai-addon.node");
+  await writeFile(addon, "test fixture; not a native module\n");
+  await writeFile(join(dir, "jai-addon.version"), "9.9.9\n");
+  process.env.JAI_ADDON_PATH = addon;
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [] }, join(dir, "c.json"));
 });
 afterEach(async () => {
-  process.env.PATH = oldPath;
-  if (oldJaiHost === undefined) delete process.env.JAI_HOST_PATH;
-  else process.env.JAI_HOST_PATH = oldJaiHost;
+  if (oldJaiAddon === undefined) delete process.env.JAI_ADDON_PATH;
+  else process.env.JAI_ADDON_PATH = oldJaiAddon;
   for (const m of mgrs.splice(0)) for (const x of m.list()) await m.stop(x.name).catch(() => {});
   await rm(dir, { recursive: true, force: true });
 });

@@ -1,6 +1,6 @@
 /**
  * JAI の adapter・起動の組み立て・会話の作り方（src/agents/jai/adapter.ts・launch.ts・conversation.ts）と、記述表への登録の test。
- * 起こすのは偽の橋（fixtures/fake-jai-bridge.mjs）だけ。一時の dir は test の dir の中に作り、最後に消す。
+ * 起こすのは偽の会話の子（fixtures/fake-jai-session.mjs）だけ。一時の dir は test の dir の中に作り、最後に消す。
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -18,7 +18,7 @@ import { agentDescriptors, conversationFactoryFor, descriptorOf } from "../src/a
 import type { LaunchInput } from "../src/agents/types.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-jai-adapter-"));
-const FAKE = fileURLToPath(new URL("./fixtures/fake-jai-bridge.mjs", import.meta.url));
+const FAKE = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
 const sups: { stop(): Promise<void> }[] = [];
 after(async () => {
   for (const s of sups) await s.stop();

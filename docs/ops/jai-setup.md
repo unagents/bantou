@@ -1,32 +1,32 @@
 # JAI を別のマシンで使えるようにする手順（tokenbox で認証を置く）
 
-bantou の JAI agent を、認証と橋（`jai-host`）がまだ無いマシンで使えるようにする。上から順に行う。session（agent）が自分で行える。人への依頼は要らない。
+bantou の JAI agent を、認証がまだ無いマシンで使えるようにする。上から順に行う。session（agent）が自分で行える。人への依頼は要らない。
 
-最終更新: 2026-12-19。
+最終更新: 2026-12-20。
 
 ## 0. 先に知っておく事
 
-- 要る物は 2 つ: **認証の file 2 件**と、**橋の実行 file `jai-host`**。どちらも center が動くマシン（bantou の desktop を動かすマシン）に置く。
+- 要る物は 1 つ: **認証の file 2 件**。center が動くマシンの、center を動かす利用者の HOME に置く（2 節）。
+- **橋の実行 file `jai-host` は要らなくなった。** bantou は jai-tui の SDK（npm の package `@jai-tools/agent-sdk`。native addon と ts）を module として読む。addon は bantou の配布物（`bantou.app`・`bantou-center.app`、center の単体 binary の隣）に入れて出す。マシンで build する物・PATH に置く物は無い。前に置いた `jai-host` は使われない（残っていても読まれない。消さなくてよい）。
+- この形は、SDK を読む修正が入った版（0.1.115 より後の版）から。0.1.115 までの版は `jai-host` を使う（その手順は、この file の git の履歴に在る）。
 - 認証は tokenbox の store に入れてある。store の URL と key 名は vault の対応表（`99_System/tokenbox-usage.md` の「JAI の認証 1/2」「JAI の認証 2/2」の行）に在る。**この repo は公開なので、key 名と値をこの repo・log・報告に書かない。** 下の command は対応表から読み、画面に出さない。
-- `jai-host` は、2026-12-19 時点（jai-tui `v0.1.13`）では配布物に無い（release の tar.gz と Homebrew は `jai-tui` だけ）。非公開の repo `jai-tools/jai-tui` の source から build する。既定は**その時の最新の release の tag**で、版は固定しない。この手順が前提にする互換性は 0.1 節。
-- desktop の release に `jai-host` は要らない（`docs/ops/release.md` の 0 節）。この手順は JAI agent を**動かす**マシンの用意。
+- 1 節の道具のうち `cargo`（rustc）は、`jai-host` の build の為の物だったので、もう要らない。1 節で `cargo` だけが無い・古いと出た時は、入れずに先へ進む。
 - 各 block はそれだけで動く（変数を block の間で引き継がない）。`NG:` が出たら、そこで止めて行を読む。
 
-## 0.1 この手順が前提にする互換性（jai-tui の版を固定しない理由）
+## 0.1 この手順が前提にする互換性（SDK の版を固定しない）
 
-3 節は、`jai-tools/jai-tui` の**その時の最新の release の tag**（`vX.Y.Z` の形で、版が最大の物）から build する。2026-12-19 時点では `v0.1.13`。版を固定しないので、手順が成り立つ条件を下に書く。どの版でも、A と B が保たれているかは 3 節の build と 5 節の hello で分かる。
+bantou は `@jai-tools/agent-sdk` を範囲 `^0.1.13`（0.1.13 以上、0.2.0 未満）で指す。実際に入る版は `bun.lock` が決める（2026-12-20 時点は 0.1.13）。版の上げ方は `docs/ops/release.md` の 1.5 節。bantou は橋の frame・hello・`protocolVersion` を自分では持たない（SDK の中の事）。
 
-| 前提 | bantou が求める根拠 | jai-tui 側の記述（`v0.1.12` で読んだ物） | 崩れた時の出方 |
-|---|---|---|---|
-| A. source に package `jai-host`（`packages/sdk/host` の bin）が在り、`cargo build --locked --release -p jai-host` で作れる | center は `jai-host` という名前の実行 file を探す（`packages/center/src/agents/jai/path.ts`） | **約束は無い。** `RELEASE.md` は「リリースでは jai-host の bin をビルドも添付もしない」と書く。SDK 自身は子 process の `jai-host` を使わない | 3 節が `BUILD_EXIT=0` にならない |
-| B. 引数なしで起き、stdin・stdout の 1 行 1 JSON の frame で、hello に `protocolVersion` 1 で答える（`ok: true`、空でない `hostVersion`） | `path.ts` の `JAI_HOST_PROTOCOL_VERSION = 1`。`hostVersion` の値は条件にしない | `docs/sdk/contract-ipc.md` の 7 節「互換の規則（案）」: 同じ `protocolVersion` の中では任意項目の追加だけを行い、必須項目の追加・意味の変更・項目の削除は `protocolVersion` を上げる。**見出しは「案」で、確定した約束ではない** | 5 節の hello に `"ok":true` と `"protocolVersion":1` が出ない。bantou は「橋を話せない」と出す |
-| C. hello の後の会話の frame も、`protocolVersion` 1 のまま意味が変わらない | bantou の JAI の driver（`packages/center/src/agents/jai/`） | B と同じ規則（案） | hello は通るが、JAI の agent と話すと error になる |
-| D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | README に置き場所の記述が在る。形式を保つ約束は、読んだ範囲（README・`docs/sdk/`）には無い | hello では分からない。JAI の agent と話すと認証の error になる |
+| 前提 | bantou の側の根拠 | 崩れた時の出方 |
+|---|---|---|
+| A. `@jai-tools/agent-sdk` が GitHub Packages（`https://npm.pkg.github.com`）に在り、build する Mac の token（read:packages）で入れられる | `bunfig.toml`、`packages/center/package.json` | `release-preflight.sh` が NG を出す。`release.sh` が頭で止まる |
+| B. package の `native/` に、対象の OS・CPU の addon（`jai-addon.<os>-<cpu>.node`）が入っている | `packages/center/scripts/stage-jai-addon.ts`（無ければ build を失敗させる） | `build:sidecar`・`build:bin` が止まる |
+| C. SDK の口（`query()`・`Options`・`JaiEvent`・`canUseTool`）の型と意味が、範囲の中の版で保たれる | `packages/center/src/agents/jai/session-child.ts`、center の typecheck と test | typecheck か test が落ちる。型に出ない意味の変化は、6.1 節の確かめで出る |
+| D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | 6.1 節が `資格情報がない` で NG になる |
 
-- jai-tui の release の版（0.1.12）と、hello の `hostVersion`（`v0.1.12` で build した物は 0.1.0）は別の番号。どちらの値も条件ではない。
-- 最新の release で A か B が崩れた時: 最後に通った tag を `JAI_TUI_REF` で指して 3 節を流す（2026-12-19 に build と hello が通った物は `v0.1.13`・`v0.1.12`・`v0.1.11`）。崩れた前提と版は `docs/jai-integration-handoff.md` に書く。
-- B が `protocolVersion` 2 以上だけになった時は、置き直しでは直らない。bantou 側（`path.ts` と driver）の対応が要る。
-- jai-tui が `jai-host` を配布物に入れた時（release の tar.gz・Homebrew など）: 3 節の build の代わりにそれを使ってよい。条件は同じで、4 節のとおり login shell の PATH に在り、5 節の hello が通る事。
+- A〜C は release を流す Mac の話で、JAI を動かすマシンでは D だけが要る。
+- C が崩れた版が出た時: `bun.lock` を上げずに今の版のまま出す（`docs/ops/release.md` の 1.5 節の block が、test が落ちた時に lock を戻す）。崩れた版と中身は `docs/jai-integration-handoff.md` に書く。
+- 0.2.0 以上へ上げる時は、`packages/center/package.json` の範囲を書き換える修正が要る（自動では上がらない）。
 
 ## 1. 道具を確かめる
 
@@ -90,116 +90,43 @@ echo "ok: credentials.enc $S1 byte / secret.key $S2 byte"
 )
 ```
 
-- 置き場所: `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key`（dir は 700、file は 600）。`jai-host` と `jai-tui` はこの 2 件を組で読む。
-- **center を動かす利用者の HOME に置く。** `jai-host` は center の子として動き、その利用者の HOME の 2 件を読む。ssh の利用者と center の利用者が違うマシン（mac200 は ssh が `claude-cli`、center が `koube`）では、この手順の block を center の利用者で流す（block を file に抜き出し、`sudo -n -H -u <利用者> bash -s < <file>`）。流す前に、その shell の `echo $HOME` が center の利用者の HOME かを見る。別の HOME に置くと、bantou で「start: internal 資格情報がない」と出る。
+- 置き場所: `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key`（dir は 700、file は 600）。JAI の SDK と `jai-tui` はこの 2 件を組で読む。
+- **center を動かす利用者の HOME に置く。** JAI の SDK は center の子 process の中で動き、その利用者の HOME の 2 件を読む。ssh の利用者と center の利用者が違うマシン（mac200 は ssh が `claude-cli`、center が `koube`）では、この手順の block を center の利用者で流す（block を file に抜き出し、`sudo -n -H -u <利用者> bash -s < <file>`）。流す前に、その shell の `echo $HOME` が center の利用者の HOME かを見る。別の HOME に置くと、bantou で「start: internal 資格情報がない」と出る。
 - 取得は無認証（対応表も store も読める）。Gitea の token は要らない。
 - そのマシンに既に別の認証が在った時は、中身が違う物だけ `*.bak-<日時>` に控えてから置き換える。戻す時は控えを元の名前へ戻す。
-- center の環境に `JAI_API_KEY` と `JAI_USER_ID` の両方が在ると、`jai-host` は file よりそちらを使う。
+- center の環境に `JAI_API_KEY` と `JAI_USER_ID` の両方が在ると、file よりそちらが使われる（`jai-host` の時の動き。SDK では確かめていない）。
 
-## 3. `jai-host` を build する
-
-```bash
-# jai-setup: build
-(
-set -u
-SRC=${JAI_HOST_SRC:-$HOME/.cache/jai-host-build/jai-tui}; LOG=$(dirname "$SRC")/build.log
-REPO=https://github.com/jai-tools/jai-tui.git
-G() { GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false "$@"; }
-if ! G ls-remote --tags --refs "$REPO" 'v*' >/dev/null 2>&1; then
-  RAW=http://192.168.1.202/gitea/obsidian/vault/raw/branch/main/99_System/tokenbox-usage.md
-  T=$(curl -fsS -m 20 "$RAW") || { echo 'NG: 対応表を読めない'; exit 1; }
-  TB_URL=$(printf '%s\n' "$T" | grep -m1 -o 'http://[^` ]*tokenbox-store\.git')
-  TB_KEY=$(printf '%s\n' "$T" | awk -F'|' 'NF>=5 && index($2,"GitHub の"){print $4}' | tr -d '` ' | head -1)
-  export TB_URL TB_KEY
-  G() { GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && { echo username=tamamushi; echo "password=$(tokenbox -q "$TB_URL" get "$TB_KEY")"; }; }; f' "$@"; }
-fi
-REF=${JAI_TUI_REF:-}
-if [ -z "$REF" ]; then
-  N=$(G ls-remote --tags --refs "$REPO" 'v*' 2>/dev/null | sed -n 's#.*refs/tags/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
-  [ -n "$N" ] && REF=v$N
-fi
-[ -n "$REF" ] || { echo 'NG: jai-tools/jai-tui の tag を読めない（認証か network）'; exit 1; }
-mkdir -p "$SRC" && { [ -d "$SRC/.git" ] || git init -q "$SRC"; }
-G -C "$SRC" fetch -q --depth 1 "$REPO" "$REF" && G -C "$SRC" checkout -q -f --detach FETCH_HEAD || { echo "NG: $REF を取得できない"; exit 1; }
-echo "source: $REF $(git -C "$SRC" rev-parse --short HEAD)"
-: > "$LOG"
-nohup sh -c 'PATH="$HOME/.cargo/bin:$PATH"; cd "$0" && cargo build --locked --release -p jai-host; echo "BUILD_EXIT=$?"' "$SRC" >> "$LOG" 2>&1 < /dev/null &
-echo "build を背後で始めた。log: $LOG"
-)
-```
-
-- `source:` は選んだ tag と commit（2026-12-19 は `v0.1.12 c0f4efc`）。既定は、`vX.Y.Z` の形の tag のうち版が最大の物。
-- 版を指す時: `export JAI_TUI_REF=v0.1.12` をしてから block を流す（tag でも branch でもよい）。指すのは 0.1 節の「崩れた時」だけ。
-- build 用の dir が既に在る時も同じ block でよい。選んだ ref へ切り替えて build し直す。
-- 認証は、まずそのマシンの物（`gh auth` など）で tag の一覧を試す。通らない時だけ、対応表の「GitHub の `tamamushi` の gh の OAuth token」を tokenbox で取り出して、この block の git にだけ使う（git の設定にも file にも残さない）。
-- build は背後で流す（stdin は `/dev/null`、出力は log）。終わりを待つ:
+## 3. 配布物に SDK の addon が入っているかを見る
 
 ```bash
-# jai-setup: wait
-LOG=$(dirname "${JAI_HOST_SRC:-$HOME/.cache/jai-host-build/jai-tui}")/build.log; S=$(date +%s)
-while ! grep -q 'BUILD_EXIT=' "$LOG" && [ $(( $(date +%s) - S )) -lt 300 ]; do sleep 10; done; tail -3 "$LOG"
+# jai-setup: addon
+for a in /Applications/bantou.app /Applications/bantou-center.app; do [ -d "$a" ] || continue; echo "$a: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$a/Contents/Info.plist" 2>/dev/null)"; ls "$a/Contents/Resources/jai-sdk/" 2>&1; cat "$a/Contents/Resources/jai-sdk/jai-addon.version" 2>/dev/null; echo; done
 ```
 
-- 末尾が `BUILD_EXIT=0` なら次へ。`BUILD_EXIT=` がまだ無ければ、同じ block をもう 1 回流す。0 以外なら log の error を読み、0.1 節の前提 A を見る。
+- `jai-addon.<os>-<cpu>.node`（mac の arm64 は `jai-addon.darwin-arm64.node`）と `jai-addon.version` が出れば、入っている。`jai-addon.version` の中身は SDK の版。
+- 無い時: app の版が、SDK を読む修正より前。app を上げる（`docs/ops/release.md` の 7 節）。上げても無い時は配布物の不備で、マシンの側で直す手は無い。出力を報告する。
+- center が addon を探す順（`packages/center/src/agents/jai/sdk.ts`）: 設定の path > env の `JAI_ADDON_PATH` > 実行 file の隣の `jai-sdk/` > app の `Contents/Resources/jai-sdk/` > 実行 file の真横 > SDK の package の `native/`（repo から動かす時）。
 
-## 4. `jai-host` を PATH に置く
+## 4.（欠番）
 
-```bash
-# jai-setup: install
-(
-set -u
-B=${JAI_HOST_SRC:-$HOME/.cache/jai-host-build/jai-tui}/target/release/jai-host
-[ -x "$B" ] || { echo 'NG: build した jai-host が無い'; exit 1; }
-DEST=${JAI_HOST_DEST:-}
-if [ -z "$DEST" ]; then
-  LP=$("${SHELL:-/bin/sh}" -lc 'printf "%s\n" "$PATH"' 2>/dev/null | tail -1)
-  for d in /usr/local/bin /opt/homebrew/bin "$HOME/.local/bin" "$HOME/bin"; do
-    case ":$LP:" in *":$d:"*) if [ -d "$d" ] && [ -w "$d" ]; then DEST=$d; break; fi;; esac
-  done
-fi
-[ -n "$DEST" ] || { echo 'NG: login shell の PATH に、書ける置き場所が無い'; exit 1; }
-install -m 755 "$B" "$DEST/jai-host" && echo "ok: $DEST/jai-host"
-)
-```
-
-- center は橋を、環境の `JAI_HOST_PATH` > PATH > login shell の PATH の順で探す（`packages/center/src/agents/jai/path.ts`）。だから login shell の PATH に在る dir に置く。
-- `NG: ... 置き場所が無い` の時: `mkdir -p ~/.local/bin` をし、login shell の設定（zsh なら `~/.zprofile`）に `export PATH="$HOME/.local/bin:$PATH"` を足してから、同じ block を流す。
+`jai-host` を PATH に置く段は無くなった。
 
 ## 5. 確かめる
 
 ```bash
-# jai-setup: hello
-J=$("${SHELL:-/bin/sh}" -lc 'command -v jai-host' 2>/dev/null | grep '^/' | tail -1); [ -x "$J" ] || J=; echo "jai-host: ${J:-見つからない（4 節をやり直す）}"; [ -n "$J" ] &&
-printf '%s\n' '{"protocolVersion":1,"kind":"request","id":"hello","payload":{"method":"hello","params":{"sdkVersion":"bantou","protocolVersions":[1],"capabilities":[]}}}' | "$J" 2>/dev/null | head -1
+# jai-setup: creds-check
 ls -l "${XDG_CONFIG_HOME:-$HOME/.config}/jai-tui/credentials.enc" "${XDG_DATA_HOME:-$HOME/.local/share}/jai-tui/secret.key" | awk '{print $1, $5, $NF}'
 ```
 
-- 2 行目に `"ok":true`・`"protocolVersion":1` と、空でない `hostVersion` が在れば、bantou が話せる橋（0.1 節の前提 B）。center が起動時に送るのと同じ形の frame。`hostVersion` の値は問わない（`v0.1.12` で build した物は `0.1.0`）。
-- 3・4 行目は `-rw-------` で、`secret.key` は 32 byte。
-- hello は認証を読まない。認証が読めるかは、下の block（`start`）で見る。center を動かす利用者で流す。
-
-```bash
-# jai-setup: start
-(
-J=$(command -v jai-host || "${SHELL:-/bin/sh}" -lc 'command -v jai-host' 2>/dev/null | grep '^/' | tail -1); [ -x "$J" ] || { echo 'NG: jai-host が見つからない（4 節をやり直す）'; exit 1; }
-echo "user=$(id -un) HOME=$HOME jai-host=$J"; W=$(mktemp -d) || exit 1
-( printf '%s\n' '{"protocolVersion":1,"kind":"request","id":"hello","payload":{"method":"hello","params":{"sdkVersion":"bantou","protocolVersions":[1],"capabilities":[]}}}'; sleep 1
-  printf '%s\n' '{"protocolVersion":1,"kind":"request","id":"start","payload":{"method":"start","params":{"mode":"stream","config":{"agent":"dd9382f2-7e37-44fa-92ad-b73be6fe2e08","cwd":"'"$W"'","builtinTools":true,"mcpServers":{},"subagents":{}},"appTools":[],"hasCanUseTool":true}}}'; sleep 25
-) | "$J" 2>/dev/null | head -2 | sed -E 's/"sessionId":"[^"]*"/"sessionId":"(在る)"/' | cut -c1-240
-rmdir "$W" 2>/dev/null
-)
-```
-
-- 3 行目（`"id":"start"`）が `"ok":true` で `sessionId` が在れば、置いた認証で `start` が通る。center が送るのと同じ形の frame で、会話は送らない。`agent` の値は bantou の固定の id（`packages/center/src/agents/jai/options.ts` の `JAI_DEFAULT_AGENT_ID`）。終わるまで 30 秒ほど掛かる事がある。
-- `資格情報がない` と返る時は、1 行目の `user`・`HOME` が center の利用者の物かを見て、2 節をその利用者でやり直す。
-- 会話の frame（前提 C）は、6.1 節の script で確かめる（画面は要らない）。
+- 2 行とも `-rw-------` で、`secret.key` は 32 byte。center を動かす利用者で流す。
+- 起動と会話まで通るかは、6.1 節の script で確かめる（画面は要らない）。
 
 ## 6. bantou で使う
 
 - bantou の desktop は 0.1.113 以降（JAI を agent の種類に選べる版）。
 - 0.1.114 より後の版では、JAI の設定は model だけ（ほかの agent と同じ）。会話する JAI の agent は jai-tui の既定の agent に固定で、Studio の project は渡さない（利用者の key で話す）。0.1.113・0.1.114 で保存した `agent`・`project` は読まれない（見直しと cleanup は `docs/ops/jai-agent-cleanup.md`）。
-- 道具の許可: JAI を auto で動かす修正が入った版では、session の `permissionMode` が `auto`（省略時の既定）か `bypassPermissions` の時、center が道具の許可の問いに broker へ問わずに許可で答える。ほかの mode の時は broker に問う。`jai-host` の側で足す設定は無い。
-- agent の追加で JAI が選べない・橋が無いと出る時は、5 節の hello を見直し、center（desktop）を起こし直してから見る。
+- 道具の許可: JAI を auto で動かす修正が入った版では、session の `permissionMode` が `auto`（省略時の既定）か `bypassPermissions` の時、center が道具の許可の問いに broker へ問わずに許可で答える。ほかの mode の時は broker に問う。マシンの側で足す設定は無い。
+- agent の追加で JAI が選べないと出る時は、出た理由を読み、3 節の addon を見直し、center（desktop）を起こし直してから見る。
 
 ### 6.1 bantou の中で JAI を 1 回起動して確かめる（画面なし。作業する session が自分で流す）
 
@@ -238,7 +165,7 @@ mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_U
 | `NG:` の理由 | 次の手 |
 |---|---|
 | `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
-| `jai-host が見つからない`・`橋を話せない` | 3〜5 節をやり直す |
+| `JAI の SDK の addon … が見つからない`・`版を読めない` | 3 節の block を流す。addon が無ければ app を上げてから流し直す |
 | `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |
 | `center の config を読めない` | `CENTER_USER` が center の利用者かを見る。center が 1 回も起きていないマシンでは、この確かめは対象外 |
 | `center に繋がらない` | center が動いていない。release の入れ替えの直後なら 60 秒待って流し直す |
@@ -277,6 +204,8 @@ base64 < "$HOME/.local/share/jai-tui/secret.key" | tr -d '\n' | tokenbox -q "$UR
 - mac200（2026-12-19、arm64、center の利用者 `koube`）: 2 節の block を file から抜き出して `koube` で流し、置いた 2 件はこの Mac の file と sha256 が合った（275 byte と 32 byte、mode 600）。同じ利用者で 5 節の `start` と同じ frame を流し、`"ok":true` と `sessionId` が返った。`tokenbox` と `jai-host` は `~/.local/bin` に既に在った物を使った。置く前は、bantou で「start: internal 資格情報がない」と出ていた。
 
 - mac200（2026-12-19 22:26 JST、center の利用者 `koube`、動いている center は port 7910）: 6.1 節の script を `koube` で標準入力から流し、`RESULT: OK`・exit 0 だった（起動は `connected`、返事は「OK」、session は消えて `sessions.json` に残らない）。node は `/opt/homebrew/bin/node`（`/usr/local/bin/node` は v16 で使えない）。同じ script は、偽の橋を付けた手元の center でも、file から流す形と標準入力から流す形の両方が通った。 6.1 節の block そのもの（`cd /` を足した後の物）も、mac200 の `claude-cli` で `CENTER_USER=koube` を付け、`claude-cli` だけが読める directory を cwd にして流し、`RESULT: OK`・`exit=0` だった（session は残らない）。`cd /` を足す前の block は、同じ形で node が `EACCES: uv_cwd` で落ちた。
+
+- SDK への載せ替え（2026-12-20、MacBook-Pro2023）: center の typecheck と test の全件は fail 0。`build:bin` は addon と `jai-addon.version` を binary の隣へ写した。`tauri build` で出来た app の `Contents/Resources/jai-sdk/` は、この Mac では見ていない（GitHub Packages を読める token がこの Mac に無く、release の dry-run を流せない）。
 
 確かめていない事:
 

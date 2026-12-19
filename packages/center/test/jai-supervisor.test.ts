@@ -1,5 +1,5 @@
 /**
- * JAI の会話の supervisor（src/agents/jai/supervisor.ts）と normalizer の test。偽の橋（fixtures/fake-jai-bridge.mjs）だけを起こす。
+ * JAI の会話の supervisor（src/agents/jai/supervisor.ts）と normalizer の test。偽の子 process（fixtures/fake-jai-session.mjs）だけを起こす。
  * 一時の dir（lock）は test の dir の中に作り、最後に消す。
  */
 import { test, after } from "node:test";
@@ -16,7 +16,7 @@ import { createJaiConversationSupervisor, jaiStdioMcp, type JaiConversationSuper
 import { JAI_DEFAULT_AGENT_ID } from "../src/agents/jai/options.js";
 
 const ROOT = mkdtempSync(join(fileURLToPath(new URL("./", import.meta.url)), ".tmp-jai-supervisor-"));
-const FAKE = fileURLToPath(new URL("./fixtures/fake-jai-bridge.mjs", import.meta.url));
+const FAKE = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
 const sups: { stop(): Promise<void> }[] = [];
 after(async () => {
   for (const s of sups) await s.stop();
@@ -45,8 +45,8 @@ function setup(extra: Partial<JaiConversationSupervisorOptions> = {}, mode = "no
     guard,
     hub,
     budget,
-    bridgePath: process.execPath,
-    prefixArgs: [FAKE],
+    command: process.execPath,
+    args: [FAKE],
     cwd: process.cwd(),
     env: { ...process.env, FAKE_MODE: mode },
     start: { agent: "ag-1" },
@@ -70,7 +70,6 @@ test("起動 → hello → start → ready → 最初の発言が流れ、run.co
   assert.equal(t.s.inputLocked, true);
   assert.deepEqual(await t.s.start(), { ok: true });
   assert.equal(t.s.sessionId, "jc-1");
-  assert.equal(t.s.host?.hostVersion, "fake-0.1");
   assert.ok(existsSync(t.lockPath));
   await until(() => t.texts().includes("echo hello"));
   await until(() => t.s.state === "ready");
@@ -94,7 +93,10 @@ test("start の項目が橋に渡る（MCP は stdio だけ）。setModel は待
   assert.ok(t.notices().includes("jai_mcp_unsupported"));
   t.s.send("params");
   await until(() => t.params().length === 1);
-  assert.deepEqual(t.params()[0], { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", cwd: process.cwd(), mcp: ["local"], builtinTools: true, mode: "stream", hasCanUseTool: true, toolRuns: 0 });
+  // addon（JAI_ADDON_PATH）は test の環境で変わるので比べない
+  const firstParams = { ...t.params()[0]! };
+  delete firstParams.addon;
+  assert.deepEqual(firstParams, { agent: "ag-1", model: "jai-a", project: "p1", resume: null, systemPrompt: "inst", cwd: process.cwd(), mcp: ["local"], mcpServers: { local: { command: "node", args: ["x"] } }, builtinTools: true, toolRuns: 0 });
   await until(() => t.s.state === "ready");
   assert.deepEqual(await t.s.setModel("jai-b"), { ok: true, response: { model: "jai-b" } });
   const mode = await t.s.setPermissionMode("default");
@@ -302,7 +304,7 @@ test("橋が落ちたら同じ会話で 1 回だけ起こし直す（過去の�
   assert.equal(t.s.send("x"), false);
 });
 
-test("起動の失敗: start のエラー・話せない版・hello や start の答えが来ない・続けられない会話", async () => {
+test("起動の失敗: start のエラー・start の答えが来ない・続けられない会話", async () => {
   const auth = setup({ firstMessage: { text: "hello" } }, "auth");
   assert.deepEqual(await auth.s.start(), { ok: false, reason: "initialize", message: "start: internal 資格情報がない" });
   assert.equal(auth.s.state, "failed");
@@ -310,12 +312,6 @@ test("起動の失敗: start のエラー・話せない版・hello や start �
   assert.deepEqual(auth.firsts, [false]);
   assert.equal(auth.s.inputLocked, false);
   assert.ok(!existsSync(auth.lockPath));
-  const old = setup({}, "old-protocol");
-  assert.deepEqual(await old.s.start(), { ok: false, reason: "initialize", message: "unsupported protocol" });
-  const wrong = setup({}, "wrong-version");
-  assert.deepEqual(await wrong.s.start(), { ok: false, reason: "initialize", message: "unsupported protocol: 2" });
-  const mute = setup({ helloTimeoutMs: 150 }, "no-hello");
-  assert.deepEqual(await mute.s.start(), { ok: false, reason: "initialize", message: "hello: timeout" });
   const silent = setup({ readyTimeoutMs: 150 }, "silent-start");
   assert.deepEqual(await silent.s.start(), { ok: false, reason: "initialize", message: "start: timeout" });
   assert.equal(silent.s.state, "failed");
@@ -323,7 +319,7 @@ test("起動の失敗: start のエラー・話せない版・hello や start �
   assert.deepEqual(await gone.s.start(), { ok: false, reason: "initialize", message: "start: resumeFailed no such session" });
 });
 
-test("run の失敗・上限・断られた発言は notice と turn_end error。橋は生きたまま ready に戻る", async () => {
+test("run の失敗・上限は notice と turn_end error。子は生きたまま ready に戻る", async () => {
   const t = setup();
   await t.s.start();
   t.s.send("expire");
@@ -336,9 +332,6 @@ test("run の失敗・上限・断られた発言は notice と turn_end error�
   t.s.send("limit");
   await until(() => t.events().some((e) => e.kind === "turn_end" && e.result === "error" && e.reason === "limit"));
   assert.ok(t.notices().includes("jai_limit"));
-  await until(() => t.s.state === "ready");
-  t.s.send("reject");
-  await until(() => t.notices().includes("jai_input_rejected"));
   await until(() => t.s.state === "ready");
   assert.equal(t.s.restarts, 0);
   t.s.send("nodelta");

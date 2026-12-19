@@ -1,6 +1,6 @@
 /**
  * JAI の起動の組み立て。
- * 橋（jai-host）へ渡す物は argv ではなく start の frame に載る。本体は起動の組み立て（LaunchPlan の command・args）だけを会話の作り方へ運ぶので、
+ * SDK の子（jai-session）へ渡す物は argv ではなく start の frame に載る。本体は起動の組み立て（LaunchPlan の command・args）だけを会話の作り方へ運ぶので、
  * start の中身を args に `--bantou-start <JSON>` として入れ、会話の作り方（conversation.ts）が拾い直す。この引数は橋の argv には渡さない。
  * 鍵の実値は env だけ（MCP の定義は env の名前の参照のまま）。display には指示・MCP の中身を出さない。
  * 許可の方式は橋に口が無いので運ばない。

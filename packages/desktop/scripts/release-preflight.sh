@@ -4,7 +4,7 @@
 #   version : これから出す版（例 0.1.113。先頭の v は付けない）
 # 読むだけで、repo・remote・keychain の中身は変えない。署名の試しだけ、一時 dir に写した /usr/bin/true に署名して、その dir を消す。
 # 終了コード: 0 = NG が無い、1 = NG が在る（NG の行を直すか、別の Mac で流す）、2 = 使い方の誤り
-# jai-host は見ない（desktop の build・test・release は jai-host を使わない）。
+# jai-host は見ない（使わない）。JAI の SDK は、GitHub Packages を読めるかだけを見る。
 set -u
 
 VERSION="${1:-}"
@@ -81,6 +81,8 @@ fi
 echo "== GitHub（gh）"
 if gh auth status >/dev/null 2>&1; then
   ok "gh は認証済み"
+  # @jai-tools/agent-sdk（JAI の SDK）は GitHub Packages から入れる（bunfig.toml）。token の値は出さない
+  if [[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${JAI_NPM_TOKEN:-$(gh auth token 2>/dev/null)}" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" == 200 ]]; then ok "GitHub Packages の @jai-tools/agent-sdk を読める"; else ng "GitHub Packages の @jai-tools/agent-sdk を読めない（token に read:packages が要る）"; fi
   if gh release view "v$VERSION" -R "$GH_REPO_NAME" >/dev/null 2>&1; then ng "release v$VERSION が既に在る"; else ok "release v$VERSION はまだ無い"; fi
   if gh api "repos/$GH_REPO_NAME/git/ref/tags/v$VERSION" >/dev/null 2>&1; then ng "tag v$VERSION が既に在る"; else ok "tag v$VERSION はまだ無い"; fi
   if gh api "repos/unagents/homebrew-tap/contents/Casks/bantou.rb?ref=main" --jq .sha >/dev/null 2>&1; then ok "tap（unagents/homebrew-tap）の cask を読める"; else ng "tap（unagents/homebrew-tap）の Casks/bantou.rb を読めない"; fi

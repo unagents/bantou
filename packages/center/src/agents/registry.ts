@@ -17,7 +17,7 @@ import { codexLaunchTrust, createCodexConversation } from "./codex/conversation.
 import { JAI_CAPABILITIES, createJaiAdapter } from "./jai/adapter.js";
 import { createJaiConversation } from "./jai/conversation.js";
 import { JAI_HOME, JAI_SHARED, JAI_VERSION } from "./jai/named.js";
-import { resolveJai } from "./jai/path.js";
+import { resolveJai } from "./jai/sdk.js";
 import { JAI_WORDING } from "./jai/wording.js";
 import { JAI_OPTIONS } from "./jai/options.js";
 
@@ -53,7 +53,7 @@ const codexProbeWith = (resolve: typeof resolveCodex) => async (log: Logger): Pr
   return r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };
 };
 
-/** JAI の橋（jai-host）の実行 file の確かめ（見つからない・橋を話せない時は理由つきで選べない）。 */
+/** JAI の SDK の addon の確かめ（見つからない・版を読めない時は理由つきで選べない）。path = addon の場所。 */
 const jaiProbe = async (log: Logger): Promise<AgentProbe> => {
   const r = await resolveJai(undefined, log);
   return r.ok ? { ok: true, path: r.path, source: r.source } : { ok: false, reason: r.reason };

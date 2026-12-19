@@ -19,10 +19,10 @@
  */
 import { truncateLarge, type NormalizedOutput, type UnsequencedEvent } from "../../conversation/normalize.js";
 import type { ConversationEventBody, PartialEvent } from "../../conversation/types.js";
-import type { JaiHostEvent } from "./protocol.js";
+import type { JaiEvent } from "@jai-tools/agent-sdk";
 
 const NOTICE_TEXT_MAX = 512;
-/** 資格情報が原因の失敗の印（jai-host の is_credential_error と同じ文）。 */
+/** 資格情報が原因の失敗の印（jai-tui の is_credential_error と同じ文）。 */
 const AUTH_MARKS = ["Invalid API key", "User not found", "requires userId"];
 /** subrun の親の道具の名前（画面が subagent の束として描く名前）。 */
 const SUBAGENT_TOOL = "Agent";
@@ -30,7 +30,7 @@ const SUBAGENT_TOOL = "Agent";
 export type JaiNormalizerOptions = { now?: () => number; sessionId: string };
 
 export type JaiNormalizer = {
-  push(e: JaiHostEvent): NormalizedOutput[];
+  push(e: JaiEvent): NormalizedOutput[];
   /** 許可を問う道具（permission.request）。入力つきの tool_call を出す。 */
   toolCall(callId: string, name: string, input: unknown): NormalizedOutput[];
   /** 今の進行中の文（main だけ）。 */
@@ -128,7 +128,6 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
     push(e) {
       switch (e.type) {
         case "query.ready":
-        case "query.closed":
         case "input.delivered":
         case "checkpoint.saved":
           return [];
@@ -163,22 +162,22 @@ export function createJaiNormalizer(options: JaiNormalizerOptions): JaiNormalize
         }
         case "tool.requested":
         case "approval.required":
-          names.set(e.callId, e.toolName);
-          own(e.callId, e.subrunId);
+          names.set(e.toolUseID, e.toolName);
+          own(e.toolUseID, e.subrunId);
           return [];
         case "tool.started":
-          own(e.callId, e.subrunId);
-          return call(e.callId, e.toolName, {});
+          own(e.toolUseID, e.subrunId);
+          return call(e.toolUseID, e.toolName, {});
         case "tool.finished": {
-          own(e.callId, e.subrunId);
+          own(e.toolUseID, e.subrunId);
           // 許可の問いが来る前に拒まれた道具にも、対の tool_call を出す
-          const pre = open.has(e.callId) ? [] : call(e.callId, names.get(e.callId) ?? "unknown", {});
-          const sub = subOf.get(e.callId);
-          open.delete(e.callId);
-          names.delete(e.callId);
-          subOf.delete(e.callId);
+          const pre = open.has(e.toolUseID) ? [] : call(e.toolUseID, names.get(e.toolUseID) ?? "unknown", {});
+          const sub = subOf.get(e.toolUseID);
+          open.delete(e.toolUseID);
+          names.delete(e.toolUseID);
+          subOf.delete(e.toolUseID);
           const outcome = e.outcome === "denied" ? { outcome: "denied" as const } : e.outcome === "unknown" ? { outcome: "interrupted" as const } : {};
-          return [...pre, ev({ kind: "tool_result", toolUseId: tid(e.callId), content: "", isError: e.outcome !== "ok", ...outcome, ...parent(sub) })];
+          return [...pre, ev({ kind: "tool_result", toolUseId: tid(e.toolUseID), content: "", isError: e.outcome !== "ok", ...outcome, ...parent(sub) })];
         }
         case "run.completed": {
           const out = flush();

@@ -7,7 +7,7 @@ import { log as defaultLog } from "../../log.js";
 import type { AgentCapabilities, InteractiveAgentAdapter } from "../types.js";
 import { buildJaiLaunch } from "./launch.js";
 import { jaiDefaultDir } from "./named.js";
-import { resolveJai } from "./path.js";
+import { resolveJai } from "./sdk.js";
 
 export const JAI_CAPABILITIES: AgentCapabilities = {
   label: "JAI",

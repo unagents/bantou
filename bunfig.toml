@@ -1,0 +1,5 @@
+# @jai-tools（jai-tui の SDK。native addon + ts）は GitHub Packages から入れる。ほかの package は既定の registry のまま。
+# token は env の JAI_NPM_TOKEN（read:packages を持つ GitHub の token）。値はこの file に書かない。
+# release.sh は JAI_NPM_TOKEN が空の時、`gh auth token` の値を入れる。
+[install.scopes]
+"@jai-tools" = { url = "https://npm.pkg.github.com", token = "$JAI_NPM_TOKEN" }

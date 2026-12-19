@@ -63,6 +63,10 @@ on_exit() {
 
 [[ -f "$KEY" ]] || { echo "error: signing key not found: $KEY" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.com" >&2; exit 1; }
+# @jai-tools/agent-sdk（JAI の SDK）は GitHub Packages から入れる（bunfig.toml）。token は read:packages が要る。値は出さない
+export JAI_NPM_TOKEN="${JAI_NPM_TOKEN:-$(gh auth token 2>/dev/null || true)}"
+[[ -n "$JAI_NPM_TOKEN" ]] || { echo "error: JAI_NPM_TOKEN is empty and gh auth token returned nothing" >&2; exit 1; }
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $JAI_NPM_TOKEN" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" == 200 ]] || { echo "error: the token cannot read @jai-tools/agent-sdk on GitHub Packages (needs read:packages)" >&2; exit 1; }
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
   echo "error: release v$VERSION already exists" >&2
