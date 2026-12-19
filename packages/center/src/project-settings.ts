@@ -74,6 +74,11 @@ export interface ProjectSettings {
    * launch の時に center が空白で分け（'…'・"…" の囲みは 1 つの引数。worker-args.ts）、launch の `workerArgs` に載せる。server は extraArgs の後ろに付ける。
    */
   workerArgs?: string;
+  /**
+   * エージェントごとの追加指示（エージェントの id → 文）。session の設定だけで持つ（center 共通の設定には無い）。
+   * 起動のたびに、その session が今使っているエージェントの文だけを、共通・session の追加指示の後ろに空行 1 つで足す。
+   */
+  agentInstructions?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -204,6 +209,11 @@ export const projectSettingsPatchSchema = z
     // 中身の検査は settingsIssues（共通と session で null の扱いが違う）
     mcpServers: z.record(z.string(), z.unknown()).nullable().optional(),
     memory: z.record(z.string(), z.unknown()).nullable().optional(),
+    // エージェントの id → 文。id ごとに足す・変える。id の値が null か空文字でその id の文を消す。項目全体の null で全部消す。session の設定だけ（settingsIssues）
+    agentInstructions: z
+      .record(z.string().min(1).max(128), z.string().max(SESSION_INSTRUCTIONS_MAX, `${SESSION_INSTRUCTIONS_MAX} 文字以内`).nullable())
+      .nullable()
+      .optional(),
   })
   .passthrough();
 
@@ -264,6 +274,9 @@ export function settingsIssues(patch: object | undefined, scope: "common" | "ses
   const p = patch as { mcpServers?: unknown; memory?: unknown; guardrailSchemas?: unknown };
   // guardrail の schema 定義は center 共通の設定だけで持つ（session の設定には置かない。null＝削除は無害なので通す）
   if (scope === "session" && p.guardrailSchemas !== undefined && p.guardrailSchemas !== null) out.push("guardrailSchemas は center 共通の設定でだけ書ける");
+  // エージェントごとの追加指示は session の設定だけで持つ（null＝削除は無害なので通す）
+  const agentInstructions = (patch as { agentInstructions?: unknown }).agentInstructions;
+  if (scope === "common" && agentInstructions !== undefined && agentInstructions !== null) out.push("agentInstructions は session の設定でだけ書ける");
   if (p.mcpServers !== undefined && p.mcpServers !== null) {
     if (typeof p.mcpServers !== "object" || Array.isArray(p.mcpServers)) out.push("mcpServers は 名前 → MCP の server の設定 の object");
     else
@@ -322,6 +335,7 @@ export const CENTER_SERVERS_ERROR = "servers は center 共通の設定では持
 export function readCenterSettings(raw: unknown): ProjectSettings {
   const out = readSettings(raw);
   delete out.servers;
+  delete out.agentInstructions;
   // 旧設定の coordinator は読み捨てる（統括の口は mcpServers の bantou-coordinator で割り当てる。移行は sessions.ts の restore）
   delete out.coordinator;
   return out;
@@ -346,6 +360,16 @@ export function mergeSettings(current: ProjectSettings | undefined, patch: Proje
       if (dirs.length) out.addDirs = dirs;
       else delete out.addDirs;
     } else if (k === "servers") out.servers = uniqueDirs(v);
+    // エージェントごとの追加指示は id ごとにマージ（id の値が null・空文字でその id の文を消す。空になれば項目ごと消す）
+    else if (k === "agentInstructions") {
+      const merged: Record<string, string> = { ...agentInstructionsOf(out.agentInstructions) };
+      for (const [id, text] of Object.entries(isRecord(v) ? v : {})) {
+        if (id !== "" && typeof text === "string" && text !== "") merged[id] = text;
+        else delete merged[id];
+      }
+      if (Object.keys(merged).length) out.agentInstructions = merged;
+      else delete out.agentInstructions;
+    }
     // guardrail の schema 定義は名前ごとにマージ（名前の値 null でその schema を消す。空になれば項目ごと消す）
     else if (k === "guardrailSchemas") {
       const patchEntries = Object.entries(isRecord(v) ? v : {}).filter(([name]) => GUARDRAIL_SCHEMA_NAME.test(name));
@@ -370,6 +394,14 @@ export function mergeSettings(current: ProjectSettings | undefined, patch: Proje
   return out;
 }
 
+/** エージェントごとの追加指示（id → 文）を取り出す。空の id・文字でない値・空文字は落とす。object でなければ空。 */
+export function agentInstructionsOf(raw: unknown): Record<string, string> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [id, text] of Object.entries(raw)) if (id !== "" && typeof text === "string" && text !== "") out[id] = text;
+  return out;
+}
+
 /** 文字列の配列から空と重複を除く（先勝ち）。配列でなければ空。 */
 function uniqueDirs(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
@@ -389,6 +421,9 @@ export function readSettings(raw: unknown): ProjectSettings {
   else delete out.addDirs;
   if (typeof out.openspecUrl !== "string" || out.openspecUrl === "") delete out.openspecUrl;
   if (typeof out.workerArgs !== "string" || out.workerArgs === "") delete out.workerArgs;
+  const agentInstructions = agentInstructionsOf(out.agentInstructions);
+  if (Object.keys(agentInstructions).length) out.agentInstructions = agentInstructions;
+  else delete out.agentInstructions;
   // 外部記憶: 普通の MCP の設定の形にする（旧形式 { url, token, agentId } は読み替える）。object でなければ未設定
   const mem = memoryDefOf(out.memory);
   if (mem) out.memory = mem;
@@ -416,8 +451,11 @@ export function composeAddDirs(common: ProjectSettings | undefined, own: Project
  * center 共通の追加指示と session の追加指示を 1 つにする（`--append-system-prompt` の値）。
  * 共通が先、空行 1 つを挟んで session のもの。どちらも無ければ空文字（付けない）。
  */
-export function composeInstructions(common: ProjectSettings | undefined, own: ProjectSettings | undefined): string {
-  return [readSettings(common).instructions, readSettings(own).instructions].filter((x): x is string => typeof x === "string").join("\n\n");
+export function composeInstructions(common: ProjectSettings | undefined, own: ProjectSettings | undefined, agentId?: string): string {
+  // 順は 共通 → session → その session が今使っているエージェントの文（agentId が在る時だけ）
+  const o = readSettings(own);
+  const forAgent = agentId ? o.agentInstructions?.[agentId] : undefined;
+  return [readSettings(common).instructions, o.instructions, forAgent].filter((x): x is string => typeof x === "string").join("\n\n");
 }
 
 /**

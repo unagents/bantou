@@ -35,6 +35,9 @@ export const Q_AGENT_LOGIN_KINDS = "query AgentLoginKinds { agents { id login } 
 /** The session's saved values of those items (`Session.agentOptions`). A request of its own for the same reason. */
 export const Q_SESSION_AGENT_OPTIONS = "query SessionAgentOptions($name: String!) { session(name: $name) { name agentOptions { key value } } }";
 export const M_SET_SESSION_AGENT_OPTION = "mutation SetSessionAgentOption($name: String!, $key: String!, $value: String) { setSessionAgentOption(name: $name, key: $key, value: $value) { name agentOptions { key value } } }";
+/** The session's extra instructions per agent (`agentInstructions`: agent id → text). Requests of their own: a center without the item rejects only these (see `api/agent-instructions.ts`). */
+export const Q_SESSION_AGENT_INSTRUCTIONS = "query SessionAgentInstructions($name: String!) { sessionSettings(name: $name) { agentInstructions } }";
+export const M_SET_SESSION_AGENT_INSTRUCTIONS = "mutation SetSessionAgentInstructions($name: String!, $settings: ProjectSettingsInput!) { updateSessionSettings(name: $name, settings: $settings) { agentInstructions } }";
 export const Q_SESSION_CHANGES = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title status } }";
 /** Same without `status`: for a center older than the one that returns each change's status (its schema rejects the field). */
 export const Q_SESSION_CHANGES_NO_STATUS = "query SessionChanges($session: String!) { sessionChanges(session: $session) { name title } }";

@@ -33,7 +33,8 @@ export function sessionAgentTests(phone: boolean) {
   test("session agent: the current one; the same kind sends name/agentId and the field follows", async ({ page, stack }) => {
     const f = await open(page, stack, phone);
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: claude（Claude）");
-    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
     await expect(f.getByTestId("settings-agent-note")).toHaveText("session を起こし直して切り替える（会話は続く）");
     await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
     await f.getByTestId("settings-agent-save").click();
@@ -43,12 +44,14 @@ export function sessionAgentTests(phone: boolean) {
 
   test("session agent: a kind change asks first (acknowledgeNewConversation only then); a running session cannot", async ({ page, stack }) => {
     let f = await open(page, stack, phone);
-    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
     await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
     // stopped, not asleep: opening (selecting) a sleeping session wakes it (useSessionBoard), which makes it running again.
     f = await open(page, stack, phone, { state: "stopped" });
-    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-confirm")).toBeVisible();
     expect(ops(stack)).toEqual([]);
@@ -68,7 +71,8 @@ export function sessionAgentTests(phone: boolean) {
     await page.getByTestId("session-agent-missing-settings").click();
     const f = page.getByTestId("settings-agent");
     await expect(f.getByTestId("settings-agent-missing")).toContainText("今の agent が見つからない");
-    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
     await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: work（Claude）");
@@ -79,7 +83,8 @@ export function sessionAgentTests(phone: boolean) {
   test("session agent: the center's refusal is shown; an older center turns the field off", async ({ page, stack }) => {
     stack.setAgentError("作業中は入れ替えられない（終わってから）");
     let f = await open(page, stack, phone);
-    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-error")).toContainText("作業中は入れ替えられない");
     stack.setAgentError(null);
@@ -94,7 +99,8 @@ export function sessionAgentTests(phone: boolean) {
     await expect(model.getByTestId("settings-model-stopped-note")).toHaveCount(0);
     f = await open(page, stack, phone, { state: "stopped", model: "opus", effectiveModel: "opus" });
     await expect(model.getByTestId("settings-model-current")).toContainText("opus");
-    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
     await f.getByTestId("settings-agent-save").click();
     await f.getByTestId("settings-agent-confirm-ok").click();
@@ -105,5 +111,39 @@ export function sessionAgentTests(phone: boolean) {
     await model.getByTestId("settings-model-input").fill("gpt-5");
     await model.getByTestId("settings-model-save").click();
     await expect(model.getByTestId("settings-model-current")).toContainText("gpt-5");
+  });
+
+  test("session agent: the picked agent's extra instructions are saved per agent (the other agent's text stays)", async ({ page, stack }) => {
+    let f = await open(page, stack, phone);
+    let area = f.getByTestId("settings-agent-instructions");
+    await expect(area).toHaveValue("");
+    await expect(f.getByTestId("settings-agent-instructions-save")).toBeDisabled();
+    await area.fill("claude の文");
+    await f.getByTestId("settings-agent-instructions-save").click();
+    await expect(f.getByTestId("settings-agent-instructions-done")).toContainText("claude の追加指示を保存した");
+    // another agent picked in the list box: its own text (none yet), with the note that it is not the current agent's
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
+    await expect(area).toHaveValue("");
+    await expect(f.getByTestId("settings-agent-instructions-other")).toBeVisible();
+    await area.fill("work の文");
+    await f.getByTestId("settings-agent-instructions-save").click();
+    await expect(f.getByTestId("settings-agent-instructions-done")).toContainText("work の追加指示を保存した");
+    // saving the text does not switch the agent
+    await expect(f.getByTestId("settings-agent-current")).toHaveText("今: claude（Claude）");
+    expect(ops(stack)).toEqual([]);
+    // opened again: each agent's text is as saved
+    f = await open(page, stack, phone);
+    area = f.getByTestId("settings-agent-instructions");
+    await expect(area).toHaveValue("claude の文");
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
+    await expect(area).toHaveValue("work の文");
+    // a blank text removes that agent's text only
+    await area.fill("");
+    await f.getByTestId("settings-agent-instructions-save").click();
+    await expect(f.getByTestId("settings-agent-instructions-done")).toContainText("work の追加指示を消した");
+    f = await open(page, stack, phone);
+    await expect(f.getByTestId("settings-agent-instructions")).toHaveValue("claude の文");
   });
 }

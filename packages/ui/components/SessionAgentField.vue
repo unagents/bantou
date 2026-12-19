@@ -5,6 +5,8 @@
 // stopped session (a running one has to be put to sleep first; the center refuses it too).
 import { fetchAgents, type CenterAgent } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
+import { fetchSessionAgentInstructions, sessionSetAgentInstructions } from "../api/agent-instructions";
+import { agentInstructionsError } from "../api/agent-instructions-util";
 import { namedAgentList, sessionAgentSet, type NamedAgent } from "../api/center";
 import { agentKindLabel, handoffNoteOf, KIND_CHANGE_CONFIRM, namedAgentChoices } from "../composables/namedAgents";
 import { agentMissing, agentOf, namedAgentOf } from "../composables/agentView";
@@ -29,6 +31,16 @@ const error = ref<string | null>(null);
 const done = ref<string | null>(null);
 /** The "a new conversation starts" confirmation is shown. */
 const confirming = ref(false);
+// Below the list box: the extra instructions of the picked agent for this session (the session settings' `agentInstructions`).
+// Saved on its own; used from the next launch while the session runs that agent (after the center-wide and the session's instructions).
+/** This session's texts per agent (agent id → text). null = not loaded, or the center does not have them (the part is hidden). */
+const instr = ref<Record<string, string> | null>(null);
+/** Unsaved text per agent id (kept while another agent is picked in the list box). */
+const instrDraft = ref<Record<string, string>>({});
+const instrBusy = ref(false);
+const instrLoadFailed = ref(false);
+const instrError = ref<string | null>(null);
+const instrDone = ref<string | null>(null);
 
 const supported = computed(() => Array.isArray(list.value) && currentId.value !== undefined);
 const oldReason = "この center は session ごとの agent の入れ替えに対応していない（center の更新が要る）";
@@ -59,6 +71,28 @@ const items = computed(() =>
 const picked = computed(() => (Array.isArray(list.value) ? list.value.find((a) => a.id === pick.value) : undefined) ?? null);
 const current = computed(() => (Array.isArray(list.value) ? list.value.find((a) => a.id === currentId.value) : undefined) ?? null);
 const changed = computed(() => !!picked.value && picked.value.id !== currentId.value);
+/** The list box's items: label / value / disabled only. A disabled one carries its reason in the label (it cannot be picked to read it below). */
+const selectItems = computed(() => items.value.map((i) => ({ label: i.disabled && i.description ? `${i.label} — ${i.description}` : i.label, value: i.value, disabled: i.disabled })));
+/** The note of the picked item (e.g. it needs a login). */
+const pickedNote = computed(() => items.value.find((i) => i.value === pick.value)?.description ?? null);
+/** The agent whose text the text area edits: the one picked in the list box (the current one until another is picked). */
+const instrTarget = computed(() => picked.value ?? current.value);
+const instrSaved = computed(() => {
+  const id = instrTarget.value?.id;
+  return id ? (instr.value?.[id] ?? "") : "";
+});
+const instrText = computed<string>({
+  get: () => {
+    const id = instrTarget.value?.id;
+    return id ? (instrDraft.value[id] ?? instrSaved.value) : "";
+  },
+  set: (v) => {
+    const id = instrTarget.value?.id;
+    if (id) instrDraft.value = { ...instrDraft.value, [id]: v };
+  },
+});
+const instrProblem = computed(() => agentInstructionsError(instrText.value));
+const instrChanged = computed(() => (instrText.value.trim() ? instrText.value : "") !== instrSaved.value);
 const kindChange = computed(() => !!picked.value && picked.value.kind !== currentKind.value);
 /** Why the save is not possible here (before asking the center). */
 const blocked = computed(() => {
@@ -89,6 +123,9 @@ onMounted(() => {
     list.value = "old";
     return;
   }
+  fetchSessionAgentInstructions(props.name)
+    .then((m) => (instr.value = m))
+    .catch(() => (instrLoadFailed.value = true));
   namedAgentList()
     .then((l) => (list.value = l))
     .catch((e) => {
@@ -125,6 +162,27 @@ async function save(acknowledged = false) {
     busy.value = false;
   }
 }
+
+/** Save the picked agent's text for this session (blank = remove). Used from the next launch; the session is not re-launched. */
+async function saveInstr() {
+  const t = instrTarget.value;
+  if (!t || instrBusy.value || !instrChanged.value || instrProblem.value) return;
+  instrBusy.value = true;
+  instrError.value = null;
+  instrDone.value = null;
+  const text = instrText.value;
+  try {
+    instr.value = await sessionSetAgentInstructions(props.name, t.id, text);
+    const { [t.id]: _saved, ...rest } = instrDraft.value;
+    instrDraft.value = rest;
+    instrDone.value = text.trim() ? `${t.name} の追加指示を保存した（次の起動から使う）` : `${t.name} の追加指示を消した（次の起動から付かない）`;
+    emit("updated");
+  } catch (e) {
+    instrError.value = isSchemaRejection(e) ? "この center はエージェントごとの追加指示に対応していない（center の更新が要る）" : e instanceof Error ? e.message : String(e);
+  } finally {
+    instrBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -134,7 +192,8 @@ async function save(acknowledged = false) {
       <p v-if="missing" class="text-cork-danger-text text-xs whitespace-pre-wrap" role="alert" data-testid="settings-agent-missing">今の agent が見つからない。下から選び直して保存する（{{ missing }}）</p>
     </UFormField>
     <template v-if="supported">
-      <URadioGroup v-model="pick" :items="items" value-key="value" :disabled="disabled || busy" data-testid="settings-agent-pick" />
+      <USelect v-model="pick" :items="selectItems" value-key="value" class="w-full" placeholder="エージェントを選ぶ" :disabled="disabled || busy" data-testid="settings-agent-pick" />
+      <p v-if="pickedNote" class="text-cork-muted text-xs" data-testid="settings-agent-pick-note">{{ pickedNote }}</p>
       <p v-if="blocked" class="text-cork-danger-text text-xs" role="alert" data-testid="settings-agent-blocked">{{ blocked }}</p>
       <p v-else-if="note" class="text-cork-muted text-xs" data-testid="settings-agent-note">{{ note }}</p>
       <div>
@@ -145,6 +204,20 @@ async function save(acknowledged = false) {
         <UButton size="xs" color="warning" label="新しい会話で替える" data-testid="settings-agent-confirm-ok" @click="save(true)" />
         <UButton size="xs" color="neutral" variant="subtle" label="やめる" data-testid="settings-agent-confirm-cancel" @click="confirming = false" />
       </div>
+      <div v-if="instr && instrTarget" class="flex flex-col gap-1" data-testid="settings-agent-instructions-section">
+        <UFormField :label="`${instrTarget.name} の追加指示`" help="この session が上で選んだエージェントで動く時だけ、共通の追加指示・この session の追加指示の後ろに足す文。空なら付けない">
+          <UTextarea v-model="instrText" :rows="4" autoresize :maxrows="14" class="w-full" :disabled="instrBusy" data-testid="settings-agent-instructions" />
+        </UFormField>
+        <p v-if="instrTarget.id !== currentId" class="text-cork-muted text-xs" data-testid="settings-agent-instructions-other">今のエージェントの文ではない。この session を {{ instrTarget.name }} に替えた時から使う</p>
+        <p v-if="instrProblem" class="text-cork-danger-text text-xs" role="alert" data-testid="settings-agent-instructions-problem">{{ instrProblem }}</p>
+        <div>
+          <UButton label="このエージェントの追加指示を保存" size="sm" :loading="instrBusy" :disabled="instrBusy || !instrChanged || !!instrProblem" data-testid="settings-agent-instructions-save" @click="saveInstr" />
+        </div>
+        <p class="text-cork-muted text-xs">保存だけする（次の起動から使う。起こし直さない）</p>
+        <p v-if="instrDone" class="text-cork-muted text-xs" data-testid="settings-agent-instructions-done">{{ instrDone }}</p>
+        <p v-if="instrError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="settings-agent-instructions-error">{{ instrError }}</p>
+      </div>
+      <p v-else-if="instrLoadFailed" class="text-cork-muted text-xs" data-testid="settings-agent-instructions-load-failed">エージェントごとの追加指示を読めなかった</p>
     </template>
     <p v-if="done" class="text-cork-muted text-xs" data-testid="settings-agent-done">{{ done }}</p>
     <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="settings-agent-error">{{ error }}</p>

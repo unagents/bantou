@@ -479,12 +479,20 @@ export async function startStack(extraEnv: (center: FakeCenter) => Record<string
     }
     // session settings (ProjectSettings): every field answered, null when unset; the update keeps what the input leaves out.
     const settingsOf = (name: string) => {
-      const blank = { instructions: null, addDirs: null, outputStyle: null, servers: null, mcpServers: null, memory: null, projectMemory: null, mcp: null, mcpConnections: null, mcpSecrets: null, coordinator: null };
+      const blank = { instructions: null, agentInstructions: null, addDirs: null, outputStyle: null, servers: null, mcpServers: null, memory: null, projectMemory: null, mcp: null, mcpConnections: null, mcpSecrets: null, coordinator: null };
       return { ...blank, ...(sessionSettings.get(name) ?? {}) };
     };
     if (/updateSessionSettings\(/.test(q)) {
       const name = String(v.name);
-      sessionSettings.set(name, { ...(sessionSettings.get(name) ?? {}), ...((v.settings ?? {}) as Record<string, unknown>) });
+      const cur = sessionSettings.get(name) ?? {};
+      const input = (v.settings ?? {}) as Record<string, unknown>;
+      const next: Record<string, unknown> = { ...cur, ...input };
+      // agentInstructions merges by agent id like the center (null / "" removes that agent's text)
+      if (input.agentInstructions && typeof input.agentInstructions === "object") {
+        const merged = { ...((cur.agentInstructions as Record<string, unknown> | null | undefined) ?? {}), ...(input.agentInstructions as Record<string, unknown>) };
+        next.agentInstructions = Object.fromEntries(Object.entries(merged).filter(([, t]) => typeof t === "string" && t !== ""));
+      }
+      sessionSettings.set(name, next);
       return json({ updateSessionSettings: settingsOf(name) }), true;
     }
     // the update merges like the center: guardrailSchemas by name (null removes one), "" / null removes openspecUrl and workerArgs

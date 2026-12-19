@@ -282,6 +282,8 @@ export const typeDefs = /* GraphQL */ `
     addDirs: [String!]
     outputStyle: String
     servers: [String!]
+    """ エージェントごとの追加指示（エージェントの id → 文）。session の設定だけ。入力では id の値が null か空文字でその id の文を消す。 """
+    agentInstructions: JSON
     mcpServers: JSON
     memory: JSON
     projectMemory: JSON
@@ -297,6 +299,8 @@ export const typeDefs = /* GraphQL */ `
     addDirs: [String!]
     outputStyle: String
     servers: [String!]
+    """ エージェントごとの追加指示（エージェントの id → 文）。session の設定だけ。入力では id の値が null か空文字でその id の文を消す。 """
+    agentInstructions: JSON
     mcpServers: JSON
     memory: JSON
     projectMemory: JSON

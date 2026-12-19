@@ -1128,8 +1128,8 @@ export function createSessionManager(opts: {
     projectSchema.parse({ name: s.name, path: s.path, permissionMode: s.permissionMode });
 
   /** 共通 + session の settings から supervisor に渡す instructions / addDirs / outputStyle（あれば）。 */
-  const instrOpt = (s: ProjectSettings | undefined): { instructions?: string; addDirs?: string[]; outputStyle?: string } => {
-    const i = composeInstructions(common, s);
+  const instrOpt = (s: ProjectSettings | undefined, agentId?: string): { instructions?: string; addDirs?: string[]; outputStyle?: string } => {
+    const i = composeInstructions(common, s, agentId);
     const d = composeAddDirs(common, s);
     const o = composeOutputStyle(common, s);
     return { ...(i ? { instructions: i } : {}), ...(d.length ? { addDirs: d } : {}), ...(o ? { outputStyle: o } : {}) };
@@ -1153,7 +1153,7 @@ export function createSessionManager(opts: {
       },
     };
   };
-  const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings), ...namedOpt(s) });
+  const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s) });
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
   const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
 
@@ -1789,7 +1789,7 @@ export function createSessionManager(opts: {
           else rec.settings = prev;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
-        supervisor.setInstructions(name, composeInstructions(common, next));
+        supervisor.setInstructions(name, composeInstructions(common, next, agentIdent(rec).agentId));
         supervisor.setAddDirs(name, composeAddDirs(common, next));
         supervisor.setOutputStyle(name, composeOutputStyle(common, next));
         log(`session の設定を更新: ${name} (項目: ${Object.keys(next).join(",") || "なし"})`);
@@ -1853,7 +1853,7 @@ export function createSessionManager(opts: {
         common = next;
         // 全 session の次の起動から効く（動いている session は起動し直さない）
         for (const rec of saved.values()) {
-          supervisor.setInstructions(rec.name, composeInstructions(common, rec.settings));
+          supervisor.setInstructions(rec.name, composeInstructions(common, rec.settings, agentIdent(rec).agentId));
           supervisor.setAddDirs(rec.name, composeAddDirs(common, rec.settings));
           supervisor.setOutputStyle(rec.name, composeOutputStyle(common, rec.settings));
         }

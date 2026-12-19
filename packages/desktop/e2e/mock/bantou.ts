@@ -921,6 +921,16 @@ export class MockBantou {
         if (op === "CenterUpdate" && this.centerUpdateReadDelayMs > 0) await new Promise((r) => setTimeout(r, this.centerUpdateReadDelayMs));
         return op === "CenterUpdate" ? { centerUpdate: u } : { checkCenterUpdate: u };
       }
+      case "SessionAgentInstructions":
+        return { sessionSettings: { agentInstructions: ((await this.invoke("session_get_settings", { name })) as Record<string, unknown>).agentInstructions ?? null } };
+      case "SetSessionAgentInstructions": {
+        // merges by agent id like the center (null / "" removes that agent's text; an empty map removes the item)
+        const cur = ((await this.invoke("session_get_settings", { name })) as Record<string, unknown>).agentInstructions as Record<string, unknown> | undefined;
+        const input = ((v.settings ?? {}) as { agentInstructions?: Record<string, unknown> | null }).agentInstructions ?? {};
+        const merged = Object.fromEntries(Object.entries({ ...(cur ?? {}), ...input }).filter(([, t]) => typeof t === "string" && t !== ""));
+        const saved = (await this.invoke("session_update_settings", { name, settings: { agentInstructions: Object.keys(merged).length ? merged : null } })) as Record<string, unknown>;
+        return { updateSessionSettings: { agentInstructions: saved.agentInstructions ?? null } };
+      }
       case "SessionSettings":
         return { sessionSettings: await this.invoke("session_get_settings", { name }) };
       case "CenterInfo":

@@ -58,7 +58,8 @@ test.describe("session agent (W44)", () => {
     const f = await openSettings(page, "s1");
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: claude（Claude）");
     await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
-    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
     await expect(f.getByTestId("settings-agent-note")).toHaveText("session を起こし直して切り替える（会話は続く）");
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-done")).toContainText("work にして起こし直した");
@@ -78,7 +79,8 @@ test.describe("session agent (W44)", () => {
     await page.getByTestId("session-agent-missing-settings").click();
     const f = page.getByTestId("settings-dialog").getByTestId("settings-agent");
     await expect(f.getByTestId("settings-agent-missing")).toContainText("今の agent が見つからない");
-    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: work（Claude）");
     await expect(f.getByTestId("settings-agent-missing")).toHaveCount(0);
@@ -88,7 +90,8 @@ test.describe("session agent (W44)", () => {
   test("(c) a kind change asks first; acknowledgeNewConversation is true only after the confirmation", async ({ page }) => {
     await setup(page, { name: "s2", state: "stopped", sleeping: true, pid: null });
     const f = await openSettings(page, "s2");
-    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await expect(f.getByTestId("settings-agent-note")).toContainText("会話は引き継がれない");
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-confirm")).toBeVisible();
@@ -104,7 +107,8 @@ test.describe("session agent (W44)", () => {
   test("(d) a running session cannot change kind: the reason, and save stays off", async ({ page }) => {
     await setup(page, { name: "s3" });
     const f = await openSettings(page, "s3");
-    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await expect(f.getByTestId("settings-agent-blocked")).toContainText("先に session をスリープさせてから替えられる");
     await expect(f.getByTestId("settings-agent-save")).toBeDisabled();
   });
@@ -113,7 +117,8 @@ test.describe("session agent (W44)", () => {
     await setup(page, { name: "s4" });
     await withMock(page, (m) => void (m.setAgentError = "作業中は入れ替えられない（turn・subagent・background が動いている。終わってから）"));
     const f = await openSettings(page, "s4");
-    await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "work（Claude）" }).click();
     await f.getByTestId("settings-agent-save").click();
     await expect(f.getByTestId("settings-agent-error")).toContainText("作業中は入れ替えられない");
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: claude（Claude）");
@@ -132,7 +137,8 @@ test.describe("session agent (W44)", () => {
     const dlg = page.getByTestId("settings-dialog");
     await expect(dlg.getByTestId("settings-model-current")).toContainText("opus");
     await expect(dlg.getByTestId("settings-model-input")).toHaveValue("opus");
-    await f.getByTestId("settings-agent-pick").getByText("codex（Codex）").click();
+    await f.getByTestId("settings-agent-pick").click();
+    await f.page().getByRole("option", { name: "codex（Codex）" }).click();
     await expect(f.getByTestId("settings-agent-note")).toContainText("model の設定も既定に戻る");
     await f.getByTestId("settings-agent-save").click();
     await f.getByTestId("settings-agent-confirm-ok").click();
@@ -162,7 +168,8 @@ test.describe("session agent (W44)", () => {
       const btn = page.locator('[data-testid=session-settings-open][data-name="s6"]');
       if (!(await btn.isVisible())) test.skip(true, "the settings button is not on the phone layout of the desktop");
       const f = await openSettings(page, "s6");
-      await f.getByTestId("settings-agent-pick").getByText("work（Claude）").click();
+      await f.getByTestId("settings-agent-pick").click();
+      await f.page().getByRole("option", { name: "work（Claude）" }).click();
       await f.getByTestId("settings-agent-save").scrollIntoViewIfNeeded();
       await f.getByTestId("settings-agent-save").click();
       await expect(f.getByTestId("settings-agent-current")).toHaveText("今: work（Claude）");

@@ -424,7 +424,8 @@ desktop（bantou-center.app・desktop 版）と web で同じ画面・同じ操�
 ### 2.3 session ごとの設定（ProjectSettingsDialog の「エージェント」節）
 
 - 今の agent の名前・種類・実行 file の版、今の model（feat/session-model-agent-switch の Session.model）を出す。
-- 「エージェントを替える」: agent の一覧から選ぶ。種類が同じか違うかで確認の文が変わる（第 6 章）。
+- 「エージェントを替える」: agent の一覧（リストボックス）から選ぶ。種類が同じか違うかで確認の文が変わる（第 6 章）。使えない agent は選べず、理由を項目の文に出す。
+- 「エージェントごとの追加指示」: リストボックスで選んだ agent の文を、この session の設定（`agentInstructions`: agent の id → 文）に持つ。単独で保存し、起こし直さない。次の起動から、session がその agent で動く時だけ「center 共通の追加指示 → session の追加指示 → その agent の文」の順に足す。他の agent の文は付けない。空で保存するとその agent の文だけ消える。center 共通の設定には置けない。この項目を知らない center では欄を出さない。
 - 「モデルを替える」: setSessionModel（並行 branch）をそのまま使う。agent を替えた時、model は新しい agent の既定に戻す（種類が違えば model の名前の空間が違う。同じ種類なら保つ）。
 - session の一覧の行（board）にも agent の名前を小さく出す（今は種類だけ）。「外から見えない」への答え。
 
