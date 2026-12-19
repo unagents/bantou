@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # desktop の release を mac200（claude-cli）で一通り行う。
-# Usage: packages/desktop/scripts/release.sh [--dry-run] <version>
+# 手順の入口は docs/ops/release.md。先に packages/desktop/scripts/release-preflight.sh <version> で、流す Mac の条件を見る。
+# Usage: packages/desktop/scripts/release.sh [--dry-run] [--skip-e2e] [--no-swap] <version>
+#   --skip-e2e : clone の中で e2e の全件を流さない（review で通った物と同じ中身の時。packages/desktop/CLAUDE.md）
+#   --no-swap  : 公開（release・cask）と後始末までで終わる。末尾の app の入れ替え（sudo -n と koube を使う）をしない
 #   version   : 例 0.1.30（先頭の v は付けない）。develop の今の版と違うこと
 #   --dry-run : 検査・版上げ・署名ビルド・push 可否の確認まで。push・release・cask・入れ替えはしない
 # 流れ: develop を新規 clone → e2e・cargo test → 版上げ commit → 署名ビルド → latest.json
@@ -8,19 +11,24 @@
 #       → develop を push・main を早送り → gh release → cask → cask の commit を push → 後始末 → npm に tarball が出るのを待つ → mac200 の入れ替え
 # 前提（mac200 claude-cli）: gh が GitHub に認証済み、~/.tauri/bantou-updater.key、bun・cargo・jq・/opt/homebrew/bin/brew。
 #   server の publish が要る時は npm にもログイン済み（desktop は packages/server/package.json の版を対の版として埋め込むため、先に公開する）。
-# 署名 identity は ~/.config/bantou/signing-identity（1 行）があれば APPLE_SIGNING_IDENTITY として渡す（無ければ ad-hoc）。
+# 署名 identity は ~/.config/bantou/signing-identity（1 行）があれば APPLE_SIGNING_IDENTITY として渡す。
+#   無ければ環境の APPLE_SIGNING_IDENTITY、それも無ければ tauri.conf.json の signingIdentity で署名する（docs/ops/desktop-signing.md の 5 節）。
 # commit の末尾に足す行があれば ~/.config/bantou/release-trailer に置く（無ければ足さない）。
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 [--dry-run] <version>" >&2
+  echo "Usage: $0 [--dry-run] [--skip-e2e] [--no-swap] <version>" >&2
   exit 1
 }
 
 DRY_RUN=0
+SKIP_E2E=0
+NO_SWAP=0
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --skip-e2e) SKIP_E2E=1 ;;
+    --no-swap) NO_SWAP=1 ;;
     *) usage ;;
   esac
   shift
@@ -96,7 +104,12 @@ bun install
 (cd packages/protocol && npm run build)
 bun install
 git checkout -- bun.lock # bun install が書き換えることがある
-(cd packages/desktop && bun run build:sidecar && bun run e2e)
+if [[ "$SKIP_E2E" == 1 ]]; then
+  echo "skip e2e (--skip-e2e)"
+  (cd packages/desktop && bun run build:sidecar)
+else
+  (cd packages/desktop && bun run build:sidecar && bun run e2e)
+fi
 (cd packages/desktop/src-tauri && cargo test)
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
   (cd packages/server && npm test)
@@ -229,6 +242,11 @@ if [[ "$PUBLISH_SERVER" == 1 ]]; then
     [[ "$i" == 60 ]] && echo "warn: bantou@$SERVER_VERSION is not served by npm yet; the center will retry the update later" >&2
     sleep 20
   done
+fi
+
+if [[ "$NO_SWAP" == 1 ]]; then
+  echo "released $VERSION (sha $SHA, dmg sha256 $DMG_SHA); the app on this Mac was not swapped (--no-swap)"
+  exit 0
 fi
 
 step "swap the app on mac200"

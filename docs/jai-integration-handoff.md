@@ -1,6 +1,15 @@
 # JAI 連携：セッション再開時の引継ぎ
 
-## 最新の再開入口（2026-12-19 午後：0.1.112 は release 済み。JAI の wizard と test の直しを develop に入れた。0.1.113 の release はまだ。以下の全節より優先）
+## 最新の再開入口（2026-12-19 夕方：0.1.113 は release 済み。release の手順は `docs/ops/release.md`。以下の全節より優先）
+
+- **release をする session へ: `jai-host` は release に要らない。** 手順の入口は `docs/ops/release.md`（preflight → dry-run → 公開）。この file の「未実施: 本物の `jai-host` での会話」は JAI 連携の残りで、release の条件ではない。
+- 0.1.113 は別の session が公開した（2026-12-19 16:28。release `v0.1.113` = `496cb501`、cask の commit `ee64ee7c`、tap と `latest.json` も 0.1.113）。JAI の wizard と test の直し（`f796de18`・`84c5962d`）は 0.1.113 に入っている。どの Mac で出たか、署名が証明書つきかは確かめていない。
+- 下の節の「0.1.113 の release はまだ」「develop は `84c5962d`」「main は `ada1efa1`」は古い。
+- この整備で足した物: `docs/ops/release.md`、`packages/desktop/scripts/release-preflight.sh`、`release.sh` の `--skip-e2e`・`--no-swap`。`release.sh --dry-run --skip-e2e 0.1.113` は ad-hoc 署名で公開の手前まで通った（`MacBook-Pro2023`）。`--no-swap` の分岐と証明書つきの署名は流していない。
+- 関係する e2e（named-agents の 5 file・`session-agent`・`agent-color`）は `84c5962d` で通っている。e2e の全件は流していない。
+- JAI 連携そのものの残りは、下の 2026-12-18 夜の節の「次にする事」のまま。
+
+## 過去の再開入口（2026-12-19 午後：0.1.112 は release 済み。JAI の wizard と test の直しを develop に入れた。0.1.113 の release はまだ。上の節より古い）
 
 0.1.112 は release 済み。その後の 2 commit を develop に入れた所で止まっている。0.1.113 の版上げ・署名 build・GitHub release・cask はどれもしていない。下の節の「0.1.112 の release はしていない」「main は `53e39b62`」「develop は `ae758da5`」は古い。JAI 連携そのものの残り（本物の `jai-host` での会話など）は、下の 2026-12-18 夜の節の「次にする事」のまま。
 

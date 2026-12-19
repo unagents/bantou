@@ -54,15 +54,15 @@ env（`playwright.config.ts`）:
 
 ## Release / deploy
 
-公開は master-cap が、この Mac（koube。bun / cargo / gh / npm / updater の鍵が揃っている）で、手順を 1 本の script にして background で流す。ssh・sudo は使わない。`scripts/release.sh` は mac200 に ssh で入っていた頃の物（clone の中で e2e 全件も流す）で、今は入口にしない。手順の参照だけ。
+公開は master-cap が、この Mac（koube。bun / cargo / gh / npm / updater の鍵が揃っている）で、手順を 1 本の script にして background で流す。ssh・sudo は使わない。**手順の入口は `docs/ops/release.md`**（先に `scripts/release-preflight.sh <版>` で流す Mac の条件を見て、`scripts/release.sh --skip-e2e --no-swap <版>` で流す）。下の 2 と食い違う時は `docs/ops/release.md` と `release.sh` の中身が正。`jai-host` は release に要らない。
 
 0. `packages/protocol/messenger/`（`protocol.json` / `PROTOCOL.md`）を変えた時: protocol の `version` を上げ、`versions.json` を足す（`packages/protocol/test/versions.test.mjs` が見る）。center は同じ protocol version の server としか話さないので、server の公開（1）が先、desktop が後。
 1. `packages/server/` を変えた時: desktop は `packages/server/package.json` の version を対の server 版として埋め込む（`build-sidecar.ts`）。develop で `packages/server/package.json` を上げ、`cd packages/server && npm publish` してから desktop を出す（npm に無い版を埋め込むと、center が server に無い版を求めて `failed` になる）。
 2. script の中身（develop の新しい clone で）:
    - `bun install` → `(cd packages/protocol && npm run build)` → `bun install` → `git checkout -- bun.lock`
    - `packages/desktop`: `bun run build:sidecar` → `bun run typecheck` → `(cd src-tauri && cargo test)`。center の test（上の期限つきの形）。**e2e は、review で通った物と同じ中身なら流さない**（中身が違う時は、remote の host で流してから）。
-   - 版上げ（`packages/desktop/package.json`、`bun.lock` の `packages/desktop` 欄、`src-tauri/Cargo.toml`、`Cargo.lock`）→ commit `bantou X.Y.Z`
-   - 署名 build: `TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/bantou-updater.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" CI=true bun run tauri build` → `scripts/make-latest-json.sh`
+   - 版上げ（desktop・center-app・web を同じ版に。8 file: 3 つの `package.json`、`bun.lock` の 3 欄、desktop と center-app の `src-tauri/Cargo.toml`・`Cargo.lock`）→ commit `bantou X.Y.Z`
+   - 署名 build: `TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/bantou-updater.key)" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" CI=true bun run tauri build` → `scripts/bundle-center-app.sh <dmg>`（dmg に `bantou-center.app` を足す）→ `scripts/make-latest-json.sh`
    - develop を push、main を同じ commit へ、GitHub release（dmg、`bantou.app.tar.gz`、`.sig`、`latest.json`）
    - `scripts/publish-cask.sh X.Y.Z <sha256>` → `Casks/bantou.rb` を commit `bantou X.Y.Z cask` → push
    - clone と成果物を消す
