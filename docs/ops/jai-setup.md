@@ -192,13 +192,58 @@ rmdir "$W" 2>/dev/null
 
 - 3 行目（`"id":"start"`）が `"ok":true` で `sessionId` が在れば、置いた認証で `start` が通る。center が送るのと同じ形の frame で、会話は送らない。`agent` の値は bantou の固定の id（`packages/center/src/agents/jai/options.ts` の `JAI_DEFAULT_AGENT_ID`）。終わるまで 30 秒ほど掛かる事がある。
 - `資格情報がない` と返る時は、1 行目の `user`・`HOME` が center の利用者の物かを見て、2 節をその利用者でやり直す。
-- 会話の frame（前提 C）は、bantou で JAI の agent を足して 1 回話すまで分からない。
+- 会話の frame（前提 C）は、6.1 節の script で確かめる（画面は要らない）。
 
 ## 6. bantou で使う
 
 - bantou の desktop は 0.1.113 以降（JAI を agent の種類に選べる版）。
 - 0.1.114 より後の版では、JAI の設定は model だけ（ほかの agent と同じ）。会話する JAI の agent は jai-tui の既定の agent に固定で、Studio の project は渡さない（利用者の key で話す）。0.1.113・0.1.114 で保存した `agent`・`project` は読まれない（見直しと cleanup は `docs/ops/jai-agent-cleanup.md`）。
 - agent の追加で JAI が選べない・橋が無いと出る時は、5 節の hello を見直し、center（desktop）を起こし直してから見る。
+
+### 6.1 bantou の中で JAI を 1 回起動して確かめる（画面なし。作業する session が自分で流す）
+
+**この確かめは、手順を流している session が下の block で行う。利用者に画面の操作を頼まない。誰が行うかを質問しない。**
+
+- script（`packages/center/scripts/jai-verify.mjs`）が、動いている center へ繋ぎ、JAI の session を 1 つ作り、1 回話し、返事を見て、その session を消す。
+- center の鍵は、script が center の利用者の `~/.local/share/bantou/center.json` から読む。表示しない。この読み取りはこの手順の決まった動きで、許可を取り直さない。鍵を手で取り出したり、API を手で呼んだりしない。
+- 流す場所: center が動いているマシンの、bantou の repo の root（この file が在る clone）。
+- 流す利用者: center を動かす利用者。ssh の利用者と違うマシンでは `CENTER_USER` で指す（mac200 は `CENTER_USER=koube`。`sudo -n` が通る）。
+- 要る物: node 18 以降（block が `/opt/homebrew/bin/node` → `/usr/local/bin/node` → PATH の順で探す）。npm の package は要らない。
+- 後に残る物: JAI の agent の行が無かった時に作る 1 行（画面で JAI を選ぶ時に使う。消さない）と、center の log の行。session と一時の directory は消える。
+
+```bash
+# jai-setup: verify
+(
+set -u
+R=${BANTOU_REPO:-$PWD}; S=$R/packages/center/scripts/jai-verify.mjs
+[ -f "$S" ] || { echo "NG: $S が無い（bantou の repo の root で流すか、BANTOU_REPO で指す）"; exit 1; }
+N=; for c in /opt/homebrew/bin/node /usr/local/bin/node "$(command -v node)"; do [ -x "$c" ] && [ "$("$c" -p 'Number(process.versions.node.split(".")[0])>=18' 2>/dev/null)" = true ] && { N=$c; break; }; done
+[ -n "$N" ] || { echo 'NG: node 18 以降が無い'; exit 1; }
+U=${CENTER_USER:-$(id -un)}
+if [ "$U" = "$(id -un)" ]; then "$N" --input-type=module - --timeout 180 < "$S"; else sudo -n -H -u "$U" "$N" --input-type=module - --timeout 180 < "$S"; fi
+echo "exit=$?"
+)
+```
+
+mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_USER=koube` をしてから block を流す）。
+
+結果の読み方:
+
+- 末尾が `jai-verify: RESULT: OK` と `exit=0`: 確かめは済み。bantou の center で JAI が起動し、返事を返した。これで終わり。画面での確かめは足さない。
+- `exit=2`: 確かめは通ったが、session が残った。出力に出た session 名で、block の `--timeout 180` を `--delete <session 名>` に替えて 1 回流す。
+- `exit=1`: `jai-verify: NG:` の行の理由で、下の表の手を 1 回だけ打ち、block を流し直す。
+
+| `NG:` の理由 | 次の手 |
+|---|---|
+| `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
+| `jai-host が見つからない`・`橋を話せない` | 3〜5 節をやり直す |
+| `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |
+| `center の config を読めない` | `CENTER_USER` が center の利用者かを見る。center が 1 回も起きていないマシンでは、この確かめは対象外 |
+| `center に繋がらない` | center が動いていない。release の入れ替えの直後なら 60 秒待って流し直す |
+| `center が鍵を断った（401）` | 60 秒待って流し直す（center の起こし直しの途中） |
+| この script が答えない問いが出た・起動や返事が時間切れ | そのまま流し直す |
+
+- 表の手を打っても通らない時、表に無い理由の時: **質問をせず**、block の出力の全文と、center の log（`~/.local/share/bantou/center-logs/` の中の `jai` を含む末尾 20 行）を報告に書いて、この確かめを「通らなかった」で終える。release の他の段は止めない・取り消さない。
 
 ## 7. 認証を入れ直した時（登録する側のマシン）
 
@@ -228,9 +273,11 @@ base64 < "$HOME/.local/share/jai-tui/secret.key" | tr -d '\n' | tokenbox -q "$UR
 - git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで tag の一覧と取得を通した。`JAI_TUI_REF=v0.1.11` の指定と、同じ dir での最新の tag への切り替えも通った（`.git/config` に認証は残らない）。
 - mac200（2026-12-19、arm64、center の利用者 `koube`）: 2 節の block を file から抜き出して `koube` で流し、置いた 2 件はこの Mac の file と sha256 が合った（275 byte と 32 byte、mode 600）。同じ利用者で 5 節の `start` と同じ frame を流し、`"ok":true` と `sessionId` が返った。`tokenbox` と `jai-host` は `~/.local/bin` に既に在った物を使った。置く前は、bantou で「start: internal 資格情報がない」と出ていた。
 
+- mac200（2026-12-19 22:26 JST、center の利用者 `koube`、動いている center は port 7910）: 6.1 節の script を `koube` で標準入力から流し、`RESULT: OK`・exit 0 だった（起動は `connected`、返事は「OK」、session は消えて `sessions.json` に残らない）。node は `/opt/homebrew/bin/node`（`/usr/local/bin/node` は v16 で使えない）。同じ script は、偽の橋を付けた手元の center でも、file から流す形と標準入力から流す形の両方が通った。
+
 確かめていない事:
 
 - Linux でこの手順を通す事。mac200 では 2 節と 5 節の `start` だけを流した（1・3・4 節は流していない）。
-- 置いた認証で、別のマシンから JAI と実際に話す事（0.1 節の前提 C）。mac200 で `start` は通ったが、会話は送っていない。bantou の画面からの会話も確かめていない。
+- bantou の画面を操作しての会話（6.1 節の script は画面を通さない）。mac200 以外のマシンで 6.1 節を流す事。6.1 節の block そのものを mac200 で流す事（mac200 では同じ中身の command を ssh 越しに流した）。
 - `v0.1.12` より後の release でこの手順を通す事。前提 A・B が保たれているかは、その時の 3・5 節で分かる。
 - rustup の入れ方（流していない）。1 節の tokenbox の block は、この Mac で一時の dir へ流しただけ（Linux と mac200 では流していない）。

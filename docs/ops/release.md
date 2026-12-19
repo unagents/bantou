@@ -8,6 +8,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 
 - **`jai-host` は release に要らない。** desktop の build・test・署名・公開のどの段も `jai-host` を使わない（`release.sh`・`packages/desktop/scripts/`・e2e・`src-tauri`・`docs/ops/` に参照は無い）。center の test は偽の橋（`packages/center/test/fixtures/fake-jai-bridge.mjs` と、test が PATH に置く偽の `jai-host`）を使う。`jai-host` が PATH に無い Mac で center の test の全体が通っている。`jai-host` が無い Mac では、app の中で JAI の agent が「選べない（理由つき）」と出るだけ。
 - `docs/jai-integration-handoff.md` の「未実施: 本物の `jai-host` での会話」は JAI 連携の残りの作業で、release の条件ではない。
+- **bantou の中での JAI の起動の確かめは、release をする session が自分で行う（画面なし）。** 入れ替えの後、repo の root で `export CENTER_USER=koube` をしてから `docs/ops/jai-setup.md` の 6.1 節の block（`# jai-setup: verify`）を流す。`RESULT: OK`・`exit=0` で済み。利用者に操作を頼まない・誰が行うかを質問しない。center の鍵は script が読む（許可は取り直さない）。通らない時は 6.1 節の表、それでも通らなければ出力を報告して終える（release は取り消さない）。
 - 今の状態（2026-12-19 19:40 に確かめた）: 0.1.114 は公開済み（GitHub release `v0.1.114` = `b3870e1d`、cask の commit `5e3a9180`、`latest.json` も 0.1.114。tap は見ていない）。次に出す版は 0.1.115 以降。下の例の版は、出す版に読み替える。
 - 次の版には、JAI の設定を model だけにする修正が入る（`agent`・`project` の欄を外した）。release の段は変わらない。保存済みの古い項目の見直しと cleanup は `docs/ops/jai-agent-cleanup.md`（release の条件ではない。mac200 は 2026-12-19 に 0 件）。
 - 主 repo は GitHub `unagents/bantou`。Gitea は読み取り専用の mirror で、push しない。

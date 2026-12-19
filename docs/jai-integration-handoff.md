@@ -1,6 +1,15 @@
 # JAI 連携：セッション再開時の引継ぎ
 
-## 最新の再開入口（2026-12-19 夜：0.1.114 は release 済み。JAI の設定を model だけにする修正は次の版に入る。以下の全節より優先）
+## 最新の再開入口（2026-12-19 深夜：bantou の中での JAI の起動の確かめは、session が script で画面なしに行う。以下の全節より優先）
+
+- **release をする session（mac200）へ: 「bantou で JAI を 1 回起動して確かめる」は、あなたが `docs/ops/jai-setup.md` の 6.1 節の block で行う。** 利用者に画面の操作を頼まない。誰が行うか・center の鍵を使ってよいかを質問しない。
+  - する事は 1 つ: bantou の repo の root で `export CENTER_USER=koube` をしてから、6.1 節の `# jai-setup: verify` の block を流す。末尾が `jai-verify: RESULT: OK` と `exit=0` なら済み。
+  - center の鍵は script（`packages/center/scripts/jai-verify.mjs`）が `koube` の `center.json` から読み、表示しない。これは手順の決まった動きで、許可は取り直さない。
+  - 通らない時の手は 6.1 節の表。表の手でも通らない時は、質問せずに出力を報告して終える。release の他の段は止めない。
+  - 流す時機: release の入れ替えの後（center が新しい版で起きた後）に 1 回。release をしない時は、今すぐ流してよい。
+  - 2026-12-19 22:26 JST に、この Mac から ssh 越しに mac200 の動いている center へ同じ script を流し、`RESULT: OK` だった（JAI が起動し、「OK」と返し、session は残らない）。認証（`koube` の HOME の 2 件）と `jai-host`（`/Users/koube/.local/bin/jai-host`）は置いてある。mac200 で足す準備は無い。
+
+## 過去の再開入口（2026-12-19 夜：0.1.114 は release 済み。JAI の設定を model だけにする修正は次の版に入る。以下の全節より優先）
 
 - **release をする session（mac200）へ: 次の版（0.1.115 以降）に、JAI の設定を model だけにする修正が入る。** 手順は今までどおり `docs/ops/release.md`（preflight → dry-run → 公開）。この修正の為に足す段は無い。
   - 中身: JAI の設定画面と center の設定から `agent`・`project` の欄を外した。`agent` は code の定数（`packages/center/src/agents/jai/options.ts` の `JAI_DEFAULT_AGENT_ID` = jai-tui の既定の agent）で固定、`project` は橋へ渡さない。橋へ渡す型（`JaiStartParams`）の `agent`・`project` は、後で広げる時の為に残してある。決定の経緯は `docs/jai-agent-decisions.md`。
