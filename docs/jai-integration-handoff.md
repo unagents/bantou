@@ -1,6 +1,44 @@
 # JAI 連携：セッション再開時の引継ぎ
 
-## 最新の再開入口（2026-12-19：develop に入れた後、0.1.112 の release が署名の手前で止まっている。以下の全節より優先）
+## 最新の再開入口（2026-12-19 午後：0.1.112 は release 済み。JAI の wizard と test の直しを develop に入れた。0.1.113 の release はまだ。以下の全節より優先）
+
+0.1.112 は release 済み。その後の 2 commit を develop に入れた所で止まっている。0.1.113 の版上げ・署名 build・GitHub release・cask はどれもしていない。下の節の「0.1.112 の release はしていない」「main は `53e39b62`」「develop は `ae758da5`」は古い。JAI 連携そのものの残り（本物の `jai-host` での会話など）は、下の 2026-12-18 夜の節の「次にする事」のまま。
+
+### 今の状態（2026-12-19 午後。確認した事実）
+
+- GitHub（`unagents/bantou`）: `origin/main` は `ada1efa1`（bantou 0.1.112）、tag `v0.1.112` も同じ commit。GitHub release `v0.1.112` は在る（2026-12-19T02:17:01Z）。`v0.1.113` の release と tag は無い。
+- `origin/develop` と `origin/fix/jai-agent-wizard` は同じ `84c5962d`。main からの並びは `50e870d7`（bantou 0.1.112 cask）→ `f796de18`（login を扱わない種類（JAI）は、追加の wizard を保存で終え、行に login の釦を出さない）→ `84c5962d`（test の直し。center 15 file・ui 2 file、`src` の変更は無い）。develop へは早送りで、force は使っていない。
+- develop の版は desktop・center-app・web とも 0.1.112、server は 0.13.0。`bantou@0.13.0` は npm に在り、main から develop の間に `packages/server`・`packages/protocol` の変更は無い。
+- 0.1.112 がどの Mac のどの手順で出たかは、この節を書いた時には確かめていない。下の節の「release が止まっている理由」（証明書は mac200 の koube にだけ在る、など）が今も当てはまるかも確かめ直していない。
+- この節を足す commit は `feat/jai-driver` だけに push し、develop には入れていない（`feat/jai-driver` は先に `84c5962d` へ早送りした）。
+
+### 検証の結果（2026-12-19 午後。作業した Mac、node v24.16.0）
+
+- center の `npm test`（bun 1.4.4、全体を 2 回）: 並べて流す組 2277 pass・0 fail・68 skip、通しの組 16 pass、bun の組 29 pass。
+- ui の test: 547 pass・0 fail。`packages/ui` に `typecheck` の script は無い。
+- typecheck: center・web・desktop とも exit=0。
+- `packages/desktop`: `bun run build:sidecar` exit=0、`cargo test` は 170 passed・0 failed。
+- e2e: `named-agents.spec.ts` の 1 file だけ（`--workers=1`、`E2E_PORT=1431`）で 7 passed。全件は流していない。
+- center の全体・ui・desktop の typecheck・`cargo test` は、`origin/develop` へ載せ替える前の tree で流した。載せ替えで加わった差は `packages/desktop/Casks/bantou.rb` だけで、流し直していない。
+- 未実施: e2e の全件、署名 build、本物の `jai-host` での会話、画面での操作。
+
+### 言い切れない所
+
+- bun の版: center の bun の組（`test:bun`）は bun 1.3.13 では落ち、1.4.4 で通った（`origin/main` でも同じ）。作業した Mac の `~/.bun` は 1.3.13 のままで、1.4.4 は `/tmp/jai-bun-try/1.4.4` を PATH に置いて使った。release を流す Mac の bun の版は確かめていない。
+- `state-lock.test.ts` の bun の役: bun 1.4.4 で全体を流した 2 回、87 行目で終了コードが `0` でなく `null` になって落ちた。子が `LOCKED` を出す位置を SIGTERM の受け口の後へ移した後、全体の 2 回は通った。単独では直す前も落ちなかった（負荷を掛けた 18 本で失敗 0）ので、直しが効いたとは言い切れない。
+- `daemon-smoke-cut.test.ts` の「turn の途中で SIGTERM」: 全体を流した 1 回だけ `Error: setTypeOfService EINVAL` で落ちた（stack は node の undici の `writeH1`。この時の bun は 1.3.13）。その後の全体 4 回では出ていない。原因は未確定。
+
+### 次にする事
+
+- 0.1.113 の release（対象は develop の `84c5962d`）。server の公開は要らない。手順は `packages/desktop/CLAUDE.md` の「Release / deploy」と `packages/desktop/scripts/release.sh`。`release.sh` は develop を新しく clone し、その中で e2e（`bun run e2e`）と `cargo test` を流す。center の test は流さない。
+- release を流す Mac の bun の版を確かめる。
+
+### 覚えておく事（2026-12-19 午後）
+
+- GitHub への push は、下の節と同じ credential の指定（`gh auth git-credential`、username `tamamushi`）で通った。`.git/config` は変えていない。
+- 手元に残っている物: 作業 tree `.wt-jai-wizard/`（branch `fix/jai-agent-wizard`）、控えの ref `refs/backup/jai-wizard-pre-rebase`（`df03c9f2`。載せ替える前の wizard の commit）と `refs/backup/jai-driver-pre-doc`（`482c6cbe`）、一時 file の `/tmp/jai-*.log`・`/tmp/jai-bun-try/`。下の節の「追跡外で手元に残っている物」（`.release-work/` など）も消していない。
+
+## 過去の再開入口（2026-12-19 午前：develop に入れた後、0.1.112 の release が署名の手前で止まっていた時点。上の節より古い）
 
 JAI の変更は develop に入った。0.1.112 の release はしていない（版上げ・署名 build・GitHub release・cask のどれも公開していない）。下の節の「commit・push はしていない」「HEAD `53c5ea59`」は古い。JAI 連携そのものの残り（本物の `jai-host` での会話など）は、下の 2026-12-18 夜の節の「次にする事」のまま。
 
