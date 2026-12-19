@@ -74,3 +74,21 @@ test("全部だめなら PATH 任せの claude + 警告", async () => {
   assert.deepEqual(r, { path: "claude", source: "PATH" });
   assert.ok(logs.some((l) => l.includes("警告")));
 });
+
+
+test("サービス用の探索は明示 PATH を使い、shell と固定候補を使わない", async () => {
+  const calls: { file: string; args: string[]; timeoutMs: number }[] = [];
+  const d = { ...deps({ calls, exists: [LOCAL, BREW, "/service/bin/claude"], env: { PATH: "/service/bin:/usr/bin" } }), allowLoginShell: false };
+  assert.deepEqual(await resolveClaude(undefined, log, d), { path: "/service/bin/claude", source: "PATH" });
+  assert.equal(calls.length, 0);
+  d.env = { PATH: "/usr/bin" };
+  assert.deepEqual(await resolveClaude(undefined, log, d), { path: "claude", source: "PATH" });
+  assert.equal(calls.length, 0);
+});
+
+test("サービス用でも明示 config を優先し、shell を使わない", async () => {
+  const calls: { file: string; args: string[]; timeoutMs: number }[] = [];
+  const d = { ...deps({ calls }), allowLoginShell: false };
+  assert.deepEqual(await resolveClaude("/configured/claude", log, d), { path: "/configured/claude", source: "config" });
+  assert.equal(calls.length, 0);
+});

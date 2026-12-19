@@ -11,16 +11,22 @@ export interface CliArgs {
   /** `--port` を渡した時だけ入る（test・開発・今の desktop の起動）。無ければ config の `port`（既定 7910）で待ち受ける。 */
   port?: number;
   bind: string;
+  /** GUI・親プロセスから独立したサービス。HOME / PATH は起動元が明示する。 */
+  service?: boolean;
 }
 
 export const USAGE =
-  "usage: bantou-center [--config <path>] [--transport stdio|http] [--port <n>] [--bind <addr>]";
+  "usage: bantou-center [--config <path>] [--transport stdio|http] [--port <n>] [--bind <addr>] [--service]";
 
 /** 引数を解釈する。不正な引数・値は Error を投げる。`--port` / `--bind` は stdio では無視する。 */
 export function parseArgs(argv: string[]): CliArgs {
   const out: CliArgs = { config: DEFAULT_CONFIG, transport: "stdio", bind: DEFAULT_BIND };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
+    if (key === "--service") {
+      out.service = true;
+      continue;
+    }
     if (key !== "--config" && key !== "--transport" && key !== "--port" && key !== "--bind") {
       throw new Error(`不明な引数: ${key}`);
     }

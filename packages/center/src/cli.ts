@@ -10,6 +10,29 @@ import { runMemoryCli } from "./memory-settings.js";
 import { runCoordinatorMcp } from "./coordinator-mcp.js";
 import { watchParent } from "./parent-watch.js";
 import { dirname } from "node:path";
+import { assertServiceInvocation, startupFailureExitCode } from "./service-mode.js";
+import { processStopSignals, spawnServiceChild, superviseService } from "./service-supervisor.js";
+import { selfCommand } from "./status-line.js";
+
+// launchd 向け内部入口。再試行は OS が担当し、恒久エラーは正常終了へ変換する。
+// service の他の操作（status / stop 等）はまだ実装していない。
+if (process.argv[2] === "service" && process.argv[3] === "supervise") {
+  const childArgs = process.argv.slice(4);
+  try {
+    const serviceArgs = parseArgs(childArgs);
+    if (serviceArgs.service !== true) throw new Error("service supervise は --service の明示が必要");
+    assertServiceInvocation(serviceArgs, { uid: process.getuid?.(), euid: process.geteuid?.(), home: process.env.HOME, path: process.env.PATH });
+  } catch (e) {
+    console.error(fatalLine(e instanceof Error ? e.message : String(e)));
+    process.exit(0);
+  }
+  const [command, ...prefix] = selfCommand();
+  process.exit(await superviseService({
+    start: () => spawnServiceChild(command!, [...prefix, ...childArgs], { cwd: process.cwd(), env: { ...process.env } }),
+    onSignal: processStopSignals,
+    log: (line) => console.error(line),
+  }));
+}
 
 if (process.argv[2] === "status-line") {
   // claude の statusLine から呼ばれるサブコマンド（stdin の JSON を center に POST する）。daemon は読み込まない
@@ -86,13 +109,8 @@ try {
   process.exit(2);
 }
 
-runDaemon(args).catch(async (e: unknown) => {
-  const { PortInUseError } = await import("./port-check.js");
-  // port が設定から決まる起動（`--port` 無し。bantou-center の本番）が使用中で終わる時は、正常終了にする（launchd が再起動し続けない。設計書 #16・#32）
-  if (e instanceof PortInUseError && args.port === undefined) {
-    console.error(fatalLine(e.message));
-    process.exit(0);
-  }
+runDaemon(args).catch((e: unknown) => {
   console.error(fatalLine(e instanceof Error ? e.message : String(e)));
-  process.exit(1);
+  // 従来の sidecar の port 競合時の挙動を維持し、サービスでは恒久エラーを区別する。
+  process.exit(startupFailureExitCode(e, args));
 });

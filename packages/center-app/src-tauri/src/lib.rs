@@ -16,6 +16,7 @@ mod center_query;
 mod clock;
 mod log;
 mod login_item;
+mod service;
 mod settings;
 mod settings_window;
 mod tray;
@@ -29,8 +30,14 @@ mod update_window;
 use std::sync::atomic::{AtomicI32, Ordering};
 use tauri::RunEvent;
 
+/// System service mode never starts or stops the center. The GUI only manages the LaunchDaemon.
+fn supervise_center(system_service: bool) -> bool {
+    !system_service
+}
+
 pub fn run() {
-    let launchd_job = login_item::is_launchd_job(std::env::var("XPC_SERVICE_NAME").ok().as_deref());
+    let system_service = service::managing();
+    let launchd_job = !system_service && login_item::is_launchd_job(std::env::var("XPC_SERVICE_NAME").ok().as_deref());
     let mut builder = tauri::Builder::default();
     // A second launch from Finder does nothing (#16). launchd's instance is left out: the plugin exits 0 before
     // `setup` when another instance holds its socket, and the instance started from Finder holds it while it
@@ -53,18 +60,28 @@ pub fn run() {
             // No Dock icon, no menu bar of its own.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            log::line(if launchd_job { "start（launchd の instance）" } else { "start" });
-            let reg = login_item::ensure_registered();
-            if !login_item::should_start_center(launchd_job, reg) && hand_over_to_launchd() {
-                // launchd's instance keeps the center. Not started by this (Finder's) instance, so no double start.
-                std::process::exit(0);
+            if system_service {
+                log::line("start（system service の管理専用。center は起動しない。閉じても止めない）");
+                if let service::Mode::System(mode) = service::installed_mode() {
+                    if let Err(why) = &mode.manifest {
+                        log::line(why);
+                    }
+                }
+            } else {
+                log::line(if launchd_job { "start（launchd の instance）" } else { "start" });
+                let reg = login_item::ensure_registered();
+                if !login_item::should_start_center(launchd_job, reg) && hand_over_to_launchd() {
+                    std::process::exit(0);
+                }
             }
             if let Err(why) = update::setup(app.handle()) {
                 log::line(&format!("center の更新を使えない: {why}"));
             }
             tray::setup(app.handle());
-            center::start(app.handle().clone());
-            update::begin(app.handle());
+            if supervise_center(system_service) {
+                center::start(app.handle().clone());
+                update::begin(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -83,7 +100,13 @@ pub fn run() {
                 remember_exit_code(&EXIT_CODE, code);
             }
         }
-        RunEvent::Exit => center::stop(),
+        RunEvent::Exit => {
+            if supervise_center(service::managing()) {
+                center::stop();
+            } else {
+                log::line("終了する。system service の center は止めない");
+            }
+        }
         _ => {}
     });
     std::process::exit(EXIT_CODE.load(Ordering::SeqCst));
@@ -144,6 +167,12 @@ mod tests {
         assert!(!done);
         assert!(line.contains("exit status: 113 Could not find service"));
         assert!(line.contains("自分で center を起こす"));
+    }
+
+    #[test]
+    fn system_service_does_not_start_or_stop_the_center() {
+        assert!(!supervise_center(true));
+        assert!(supervise_center(false));
     }
 
     #[test]

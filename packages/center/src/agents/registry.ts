@@ -169,7 +169,7 @@ export function wordingFor(agent: string | undefined): AgentWording {
 export { claudeAllowRule, claudeDenyRule, claudeEnvRef, toClaudeEntry } from "./claude/mcp.js";
 export { HOOK_TS_FIELD } from "./claude/hook-config.js";
 export type { ResolvedClaude } from "./claude/path.js";
-export { resolveClaude, defaultClaudeExecutable } from "./claude/path.js";
+export { resolveClaude, defaultClaudeExecutable, disableLoginShellDiscovery } from "./claude/path.js";
 export type { ReferencePlugins } from "./claude/reference-plugins.js";
 export { createReferencePlugins, REFERENCE_PLUGINS_DIR } from "./claude/reference-plugins.js";
 export { createClaudeUsageSource } from "./claude/context-usage.js";

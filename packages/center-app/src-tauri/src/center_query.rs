@@ -4,7 +4,7 @@
 //! (`packages/center/src/daemon.ts`). Through `/usr/bin/curl`, which gets the token on its input, not in its arguments.
 
 use crate::update_release::Version;
-use crate::{center, log};
+use crate::{center, log, service};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::Write;
@@ -29,8 +29,25 @@ pub struct CenterInfo {
 
 /// Asks the center of this app. The error is the reason for the user.
 pub fn ask() -> Result<CenterInfo, String> {
-    let config = fs::read_to_string(center::config_path()).unwrap_or_default();
-    ask_at(center::port_of(&config), &token(&config, &log::state_dir())?)
+    let (config_path, state_dir) = query_paths(service::installed_mode(), unsafe { libc::getuid() })?;
+    let config = match fs::read_to_string(&config_path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("center の設定を読めない: {} ({e})", config_path.display())),
+    };
+    ask_at(center::port_of(&config), &token(&config, &state_dir)?)
+}
+
+/// A present but invalid system manifest never queries the legacy center instead.
+fn query_paths(mode: &service::Mode, uid: u32) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
+    match service::settings_config(mode, uid)? {
+        Some(config) => {
+            let service::Mode::System(system) = mode else { unreachable!() };
+            let manifest = system.manifest.as_ref().map_err(Clone::clone)?;
+            Ok((config, manifest.state_dir.clone()))
+        }
+        None => Ok((center::config_path(), log::state_dir())),
+    }
 }
 
 /// The token the center takes, as the center picks it.
@@ -94,6 +111,23 @@ mod tests {
     use std::net::TcpListener;
 
     const ANSWER: &str = r#"{"data":{"centerUpdate":{"currentVersion":"0.1.80","workingSessions":[{"name":"a","state":"working"},{"name":"b","state":"unknown"}]}}}"#;
+
+    #[test]
+    fn system_queries_use_only_the_manifest_paths() {
+        let manifest = service::Manifest {
+            user: "ada".into(), uid: 501,
+            home: "/Users/ada".into(),
+            state_dir: "/Users/ada/service-state".into(),
+            config_path: "/Users/ada/service-state/center-server.json".into(),
+        };
+        let expected = (manifest.config_path.clone(), manifest.state_dir.clone());
+        let mode = service::Mode::System(service::SystemMode { manifest: Ok(manifest) });
+        assert_eq!(query_paths(&mode, 501).unwrap(), expected);
+        assert!(query_paths(&mode, 502).is_err());
+        let invalid = service::Mode::System(service::SystemMode { manifest: Err("invalid manifest".into()) });
+        assert_eq!(query_paths(&invalid, 501).unwrap_err(), "invalid manifest");
+        assert_eq!(query_paths(&service::Mode::Legacy, 501).unwrap(), (center::config_path(), log::state_dir()));
+    }
 
     #[test]
     fn the_token_is_the_configs_or_the_centers_own() {
