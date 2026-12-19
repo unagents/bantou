@@ -1,6 +1,46 @@
 # JAI 連携：セッション再開時の引継ぎ
 
-## 最新の再開入口（2026-12-18 夜：橋を `jai-host` に替えた後。以下の全節より優先）
+## 最新の再開入口（2026-12-19：develop に入れた後、0.1.112 の release が署名の手前で止まっている。以下の全節より優先）
+
+JAI の変更は develop に入った。0.1.112 の release はしていない（版上げ・署名 build・GitHub release・cask のどれも公開していない）。下の節の「commit・push はしていない」「HEAD `53c5ea59`」は古い。JAI 連携そのものの残り（本物の `jai-host` での会話など）は、下の 2026-12-18 夜の節の「次にする事」のまま。
+
+### 今の状態（2026-12-19。確認した事実）
+
+- `feat/jai-driver` と develop は GitHub（`unagents/bantou`）で同じ `ae758da5`。develop は `6d28b103` からの早送りで 4 commit（`00a02796` JAI の agent、`9c54f0fc` develop の merge、`301ddaec` named-agents の test の直し、`ae758da5` release.sh の版上げの直し）。force は使っていない。この節を足す commit は `feat/jai-driver` だけに push し、develop には入れていない。
+- main は `53e39b62`（bantou 0.1.111）のまま。develop の版も 0.1.111 のまま。`v0.1.112` の release と tag は無い。`origin/feat/0112` は develop に無い commit を 2 つ持つが、版は 0.1.111。
+- `packages/desktop/scripts/release.sh` の版上げを、0.1.111 の版上げ commit `53e39b62` と同じ 8 file に揃えた（desktop・center-app・web の `package.json`、desktop・center-app の `Cargo.toml` と `Cargo.lock`、`bun.lock` は 3 行）。確かめたのは版上げの部分だけ（0.1.111 の develop で流し、8 file の変更になった）。`release.sh` の全体は、直した後 1 度も流していない。
+
+### 検証の結果（2026-12-19）
+
+- 通った: typecheck、desktop の cargo test（170 件）。
+- center の test: 4 file を流し直して 6 件が落ちた。0.1.111 の develop でも同じ 6 件が落ちる（node 24・26 とも）。原因は調べていない。`release.sh` は center の test を流さない。
+- 未実施: e2e（`release.sh` の中で流れる）、署名 build、本物の橋での会話、画面での操作。
+
+### release が止まっている理由（2026-12-19 に確かめた事）
+
+- `tauri.conf.json`（desktop・center-app）は `signingIdentity: "bantou code signing"`。この証明書は mac200（hostname `mcp-server.local`）の koube の login keychain にだけ在る。作業した Mac（`MacBook-Pro2023.local`）と mac200 の `claude-cli` には無い。
+- ssh の `koube@mac200` では流せない。
+  - 署名: 一時 file への `codesign -s 'bantou code signing'` が `errSecInternalComponent` で失敗。`security show-keychain-info` は「User interaction is not allowed」。
+  - gh: `gh auth status` が「The token in default is invalid」。
+  - sudo: `sudo -n true` が「a password is required」。`release.sh` の末尾（mac200 の app の入れ替え）は `sudo -n` を使う。
+  - cargo: `~/.cargo/bin`・`/opt/homebrew/bin`・`/usr/local/bin` に無い（`/opt/homebrew/bin/rustup` と `~/.rustup` は在る）。場所は未確認。
+- mac200 の画面には koube が login している（`/dev/console` の持ち主）。画面側の Terminal なら keychain と gh が通るかは未確認。
+- mac200 に入っている物: `/Applications/bantou.app` は 0.1.72、`/Applications/bantou-center.app` は 0.1.111（どちらも「bantou code signing」の署名）。`~/.tauri/bantou-updater.key` は koube・claude-cli の両方に在る。`~/.config/bantou/signing-identity` は無い。
+
+### 利用者の返事を待っている事
+
+- mac200 の画面の Terminal（koube）で command を 1 行流してもらえるか。
+  - はい: release 用の script を用意して develop に入れ、まず公開の手前（push の dry-run）で止まる 1 行を渡す。`sudo` を使う app の入れ替えは script から外す。
+  - いいえ: 証明書と鍵（.p12）を作業した Mac に入れる案になる（鍵の持ち出し）。
+- ad-hoc 署名では出さない（identity が変わり、`docs/ops/desktop-signing.md` のとおりならローカルネットワークの許可が更新で引き継がれない）。
+
+### 覚えておく事
+
+- この repo の `.git/config` は credential helper を `~/.config/careery/git-credentials`（username `claude.cli`）だけにしている。GitHub への push は、その 1 回だけ `git -c credential.helper= -c credential.helper='!/usr/local/bin/gh auth git-credential' -c credential.username=tamamushi push …` と指定して通した。設定の file は変えていない。
+- `packages/desktop/CLAUDE.md` の「Release / deploy」は「この Mac（koube）で流す・ssh は使わない・`release.sh` は入口にしない・版上げは desktop の 4 file」と書くが、実際の 0.1.111 の版上げは 8 file で、証明書は mac200 の koube にしか無い。文書は直していない。
+- 追跡外で手元に残っている物: `.release-work/`（clone。版上げの commit `6afcc0b9` は clone の中だけ。develop の worktree `base`、log、probe の script）、`.baseline-tmp/`、`tmp-merge-resolve.py`。どれも commit していない。
+
+## 過去の再開入口（2026-12-18 夜：橋を `jai-host` に替えた後。上の節より古い）
 
 JAI 連携は未完了。橋は `jai-tui --host` ではなく、jai-agent-sdk の `jai-host`。下の節の「`jai-tui --host`」「橋は未実装」「本物の jai-tui とはつないでいない」「段 3・4・6: 未着手」は古い。
 
