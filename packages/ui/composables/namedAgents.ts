@@ -106,3 +106,18 @@ export const namedAgentChoices = (list: NamedAgent[], available: (kind: string) 
 /** A session runs a named agent other than its kind's default (its name is shown). */
 export const namedAgentShown = (s: { agentId?: string; agentName?: string; agent?: string | null }): boolean =>
   !!s.agentId && namedAgentOf(s) !== null;
+
+/**
+ * 種類が替わる時（会話の文章は引き継がれない）の、引継ぎの注意。引継ぎは必ず渡る形にしてあるので、出し分けは「誰が作るか」:
+ * 眠っている session = 眠る時に agent が書いた引継ぎ（無ければ center が履歴から作った代替）、止まっている session = center が履歴から作った代替（agent が書いた物ではない）。
+ * 動いている session は替えられない（別の文が出る）ので、ここでは扱わない（null）。
+ */
+export function handoffNoteOf(row: { sleeping?: boolean | null; state?: string | null } | undefined): string | null {
+  if (!row) return null;
+  if (row.sleeping) return "眠る時に書いた引継ぎが次に起こした時に渡る（無ければ center が履歴から作った代替が渡る）";
+  if (row.state === "stopped" || row.state === "error") return "center が直近の履歴から代替の引継ぎを作り、次に起こした時に渡す（agent が書いた物ではない）";
+  return null;
+}
+
+/** 確認の帯の文（種類替え）。会話は新しく始まるが、引継ぎは渡る。 */
+export const KIND_CHANGE_CONFIRM = "会話の文章は引き継がれず、新しい会話で始まる（引継ぎは渡る）。替える？";

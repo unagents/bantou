@@ -391,6 +391,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     undoTaken: (to, taken) => handoff.undoTaken(to, taken),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
     wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
+    // agent が引継ぎを書けない時の代替（center が会話の履歴から作る）。resession は後で作るので、呼ばれる時に参照する
+    fallbackHandoff: (name, reason) => resession.makeFallbackHandoff(name, reason),
     // model の入れ替えの起こし直しで、スリープ・リセッションの途中・起動の確認の画面を切らない（R20 M-a）
     resessionPending,
     startupPending: (name) => startupInput.pending(name),
@@ -476,6 +478,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // B13: 会話の session のスリープの依頼は supervisor の発言（from は center）で入れ、入れられるかは supervisor の状態で見る（pty・画面に触らない）
     conversationSend: (name, text) => sessions.conversationSend?.(name, text) === true,
     conversationBlock: (name) => sessions.conversationBlock?.(name) ?? null,
+    // 代替の引継ぎの材料: hub に残っている直近の会話（止めた・眠った session の buffer も残っていれば使う）
+    fallbackEvents: (name) => sessions.conversationOf?.(name)?.hub.page(name, { latest: true }, 40).events,
     dir: join(stateDir, "handoffs"),
     log,
   });
