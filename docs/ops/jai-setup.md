@@ -8,9 +8,25 @@ bantou の JAI agent を、認証と橋（`jai-host`）がまだ無いマシン�
 
 - 要る物は 2 つ: **認証の file 2 件**と、**橋の実行 file `jai-host`**。どちらも center が動くマシン（bantou の desktop を動かすマシン）に置く。
 - 認証は tokenbox の store に入れてある。store の URL と key 名は vault の対応表（`99_System/tokenbox-usage.md` の「JAI の認証 1/2」「JAI の認証 2/2」の行）に在る。**この repo は公開なので、key 名と値をこの repo・log・報告に書かない。** 下の command は対応表から読み、画面に出さない。
-- `jai-host` は配布物に無い（jai-tui の release の tar.gz と Homebrew は `jai-tui` だけ）。非公開の repo `jai-tools/jai-tui` の tag `v0.1.12` から build する。`v0.1.12` は 2026-12-19 時点の最新の release（`v0.1.11` との差に `packages/core`・`packages/io`・`packages/sdk/host` の変更は無く、`Cargo.lock` だけが変わった）。
+- `jai-host` は、2026-12-19 時点（jai-tui `v0.1.12`）では配布物に無い（release の tar.gz と Homebrew は `jai-tui` だけ）。非公開の repo `jai-tools/jai-tui` の source から build する。既定は**その時の最新の release の tag**で、版は固定しない。この手順が前提にする互換性は 0.1 節。
 - desktop の release に `jai-host` は要らない（`docs/ops/release.md` の 0 節）。この手順は JAI agent を**動かす**マシンの用意。
 - 各 block はそれだけで動く（変数を block の間で引き継がない）。`NG:` が出たら、そこで止めて行を読む。
+
+## 0.1 この手順が前提にする互換性（jai-tui の版を固定しない理由）
+
+3 節は、`jai-tools/jai-tui` の**その時の最新の release の tag**（`vX.Y.Z` の形で、版が最大の物）から build する。2026-12-19 時点では `v0.1.12`。版を固定しないので、手順が成り立つ条件を下に書く。どの版でも、A と B が保たれているかは 3 節の build と 5 節の hello で分かる。
+
+| 前提 | bantou が求める根拠 | jai-tui 側の記述（`v0.1.12` で読んだ物） | 崩れた時の出方 |
+|---|---|---|---|
+| A. source に package `jai-host`（`packages/sdk/host` の bin）が在り、`cargo build --locked --release -p jai-host` で作れる | center は `jai-host` という名前の実行 file を探す（`packages/center/src/agents/jai/path.ts`） | **約束は無い。** `RELEASE.md` は「リリースでは jai-host の bin をビルドも添付もしない」と書く。SDK 自身は子 process の `jai-host` を使わない | 3 節が `BUILD_EXIT=0` にならない |
+| B. 引数なしで起き、stdin・stdout の 1 行 1 JSON の frame で、hello に `protocolVersion` 1 で答える（`ok: true`、空でない `hostVersion`） | `path.ts` の `JAI_HOST_PROTOCOL_VERSION = 1`。`hostVersion` の値は条件にしない | `docs/sdk/contract-ipc.md` の 7 節「互換の規則（案）」: 同じ `protocolVersion` の中では任意項目の追加だけを行い、必須項目の追加・意味の変更・項目の削除は `protocolVersion` を上げる。**見出しは「案」で、確定した約束ではない** | 5 節の hello に `"ok":true` と `"protocolVersion":1` が出ない。bantou は「橋を話せない」と出す |
+| C. hello の後の会話の frame も、`protocolVersion` 1 のまま意味が変わらない | bantou の JAI の driver（`packages/center/src/agents/jai/`） | B と同じ規則（案） | hello は通るが、JAI の agent と話すと error になる |
+| D. 認証は `~/.config/jai-tui/credentials.enc` と `~/.local/share/jai-tui/secret.key` の組で、登録した時の形式のまま読める | この手順の 2 節の置き場所 | README に置き場所の記述が在る。形式を保つ約束は、読んだ範囲（README・`docs/sdk/`）には無い | hello では分からない。JAI の agent と話すと認証の error になる |
+
+- jai-tui の release の版（0.1.12）と、hello の `hostVersion`（`v0.1.12` で build した物は 0.1.0）は別の番号。どちらの値も条件ではない。
+- 最新の release で A か B が崩れた時: 最後に通った tag を `JAI_TUI_REF` で指して 3 節を流す（2026-12-19 に build と hello が通った物は `v0.1.12` と `v0.1.11`）。崩れた前提と版は `docs/jai-integration-handoff.md` に書く。
+- B が `protocolVersion` 2 以上だけになった時は、置き直しでは直らない。bantou 側（`path.ts` と driver）の対応が要る。
+- jai-tui が `jai-host` を配布物に入れた時（release の tar.gz・Homebrew など）: 3 節の build の代わりにそれを使ってよい。条件は同じで、4 節のとおり login shell の PATH に在り、5 節の hello が通る事。
 
 ## 1. 道具を確かめる
 
@@ -35,7 +51,7 @@ curl -fsSL https://github.com/unagents/tokenbox/releases/download/v$V/SHA256SUMS
 sudo tar -xzf /tmp/tb.tgz -C /usr/local/bin tokenbox && rm /tmp/tb.tgz
 ```
 
-- `cargo`（無い、または 1.88 より古い）: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal`（`~/.cargo/bin` に入る）。
+- `cargo`（無い、または 1.88 より古い）: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal`（`~/.cargo/bin` に入る）。1.88 は `v0.1.12` の `jai-host` の `rust-version`。
 - `cc`: macOS は Xcode の command line tools、Linux は distro の C の compiler（Ubuntu なら `build-essential`）。cmake は要らない（macOS で cmake 無しで通った）。
 
 ## 2. 認証を置く（tokenbox）
@@ -76,26 +92,34 @@ echo "ok: credentials.enc $S1 byte / secret.key $S2 byte"
 set -u
 SRC=${JAI_HOST_SRC:-$HOME/.cache/jai-host-build/jai-tui}; LOG=$(dirname "$SRC")/build.log
 REPO=https://github.com/jai-tools/jai-tui.git
-mkdir -p "$(dirname "$SRC")"
-if [ ! -d "$SRC/.git" ]; then
-  GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false clone -q --depth 1 --branch v0.1.12 "$REPO" "$SRC" 2>/dev/null || {
-    RAW=http://192.168.1.202/gitea/obsidian/vault/raw/branch/main/99_System/tokenbox-usage.md
-    T=$(curl -fsS -m 20 "$RAW")
-    TB_URL=$(printf '%s\n' "$T" | grep -m1 -o 'http://[^` ]*tokenbox-store\.git')
-    TB_KEY=$(printf '%s\n' "$T" | awk -F'|' 'NF>=5 && index($2,"GitHub の"){print $4}' | tr -d '` ' | head -1)
-    export TB_URL TB_KEY
-    GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && { echo username=tamamushi; echo "password=$(tokenbox -q "$TB_URL" get "$TB_KEY")"; }; }; f' clone -q --depth 1 --branch v0.1.12 "$REPO" "$SRC"
-  } || { echo 'NG: jai-tools/jai-tui を clone できない'; exit 1; }
+G() { GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false "$@"; }
+if ! G ls-remote --tags --refs "$REPO" 'v*' >/dev/null 2>&1; then
+  RAW=http://192.168.1.202/gitea/obsidian/vault/raw/branch/main/99_System/tokenbox-usage.md
+  T=$(curl -fsS -m 20 "$RAW") || { echo 'NG: 対応表を読めない'; exit 1; }
+  TB_URL=$(printf '%s\n' "$T" | grep -m1 -o 'http://[^` ]*tokenbox-store\.git')
+  TB_KEY=$(printf '%s\n' "$T" | awk -F'|' 'NF>=5 && index($2,"GitHub の"){print $4}' | tr -d '` ' | head -1)
+  export TB_URL TB_KEY
+  G() { GIT_TERMINAL_PROMPT=0 git -c advice.detachedHead=false -c credential.helper= -c 'credential.helper=!f() { test "$1" = get && { echo username=tamamushi; echo "password=$(tokenbox -q "$TB_URL" get "$TB_KEY")"; }; }; f' "$@"; }
 fi
-echo "source: $(git -C "$SRC" rev-parse --short HEAD)"
+REF=${JAI_TUI_REF:-}
+if [ -z "$REF" ]; then
+  N=$(G ls-remote --tags --refs "$REPO" 'v*' 2>/dev/null | sed -n 's#.*refs/tags/v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$#\1#p' | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+  [ -n "$N" ] && REF=v$N
+fi
+[ -n "$REF" ] || { echo 'NG: jai-tools/jai-tui の tag を読めない（認証か network）'; exit 1; }
+mkdir -p "$SRC" && { [ -d "$SRC/.git" ] || git init -q "$SRC"; }
+G -C "$SRC" fetch -q --depth 1 "$REPO" "$REF" && G -C "$SRC" checkout -q -f --detach FETCH_HEAD || { echo "NG: $REF を取得できない"; exit 1; }
+echo "source: $REF $(git -C "$SRC" rev-parse --short HEAD)"
 : > "$LOG"
 nohup sh -c 'PATH="$HOME/.cargo/bin:$PATH"; cd "$0" && cargo build --locked --release -p jai-host; echo "BUILD_EXIT=$?"' "$SRC" >> "$LOG" 2>&1 < /dev/null &
 echo "build を背後で始めた。log: $LOG"
 )
 ```
 
-- `source:` は `32f591a` になる。
-- clone は、まずそのマシンの認証（`gh auth` など）で試す。通らない時だけ、対応表の「GitHub の `tamamushi` の gh の OAuth token」を tokenbox で取り出して、その clone の 1 回にだけ使う（git の設定にも file にも残さない）。
+- `source:` は選んだ tag と commit（2026-12-19 は `v0.1.12 c0f4efc`）。既定は、`vX.Y.Z` の形の tag のうち版が最大の物。
+- 版を指す時: `export JAI_TUI_REF=v0.1.12` をしてから block を流す（tag でも branch でもよい）。指すのは 0.1 節の「崩れた時」だけ。
+- build 用の dir が既に在る時も同じ block でよい。選んだ ref へ切り替えて build し直す。
+- 認証は、まずそのマシンの物（`gh auth` など）で tag の一覧を試す。通らない時だけ、対応表の「GitHub の `tamamushi` の gh の OAuth token」を tokenbox で取り出して、この block の git にだけ使う（git の設定にも file にも残さない）。
 - build は背後で流す（stdin は `/dev/null`、出力は log）。終わりを待つ:
 
 ```bash
@@ -104,7 +128,7 @@ LOG=$(dirname "${JAI_HOST_SRC:-$HOME/.cache/jai-host-build/jai-tui}")/build.log;
 while ! grep -q 'BUILD_EXIT=' "$LOG" && [ $(( $(date +%s) - S )) -lt 300 ]; do sleep 10; done; tail -3 "$LOG"
 ```
 
-- 末尾が `BUILD_EXIT=0` なら次へ。`BUILD_EXIT=` がまだ無ければ、同じ block をもう 1 回流す。0 以外なら log の error を読む。
+- 末尾が `BUILD_EXIT=0` なら次へ。`BUILD_EXIT=` がまだ無ければ、同じ block をもう 1 回流す。0 以外なら log の error を読み、0.1 節の前提 A を見る。
 
 ## 4. `jai-host` を PATH に置く
 
@@ -138,9 +162,9 @@ printf '%s\n' '{"protocolVersion":1,"kind":"request","id":"hello","payload":{"me
 ls -l "${XDG_CONFIG_HOME:-$HOME/.config}/jai-tui/credentials.enc" "${XDG_DATA_HOME:-$HOME/.local/share}/jai-tui/secret.key" | awk '{print $1, $5, $NF}'
 ```
 
-- 2 行目に `"ok":true`・`"hostVersion":"0.1.0"`・`"protocolVersion":1` が在れば、bantou が話せる橋。center が起動時に送るのと同じ frame。
+- 2 行目に `"ok":true`・`"protocolVersion":1` と、空でない `hostVersion` が在れば、bantou が話せる橋（0.1 節の前提 B）。center が起動時に送るのと同じ形の frame。`hostVersion` の値は問わない（`v0.1.12` で build した物は `0.1.0`）。
 - 3・4 行目は `-rw-------` で、`secret.key` は 32 byte。
-- hello は認証を読まない。認証が通るかは、bantou で JAI の agent を足して 1 回話すまで分からない。
+- hello は認証を読まない。認証が通るか（前提 C・D）は、bantou で JAI の agent を足して 1 回話すまで分からない。
 
 ## 6. bantou で使う
 
@@ -169,13 +193,14 @@ base64 < "$HOME/.local/share/jai-tui/secret.key" | tr -d '\n' | tokenbox -q "$UR
 
 - store への登録と取り出し: `register` の後、`get` → `base64 -d` で戻した 2 件は、元の file と sha256 が合った（275 byte と 32 byte、mode 600、dir 700）。
 - 対応表（raw の URL）と store は、認証なしで読めた。
-- `v0.1.12` の `cargo build --locked --release -p jai-host` は rustc 1.98.1・cmake 無しで通り、出来た binary は bantou の `jaiHostVersion`（hello の往復）に `0.1.0` で答えた。
-
-- この doc の block を file から抜き出して流した: 認証の配置（一時の HOME へ 3 回。同じ中身なら控えを作らず、違う中身なら控えを 1 件作る）、一からの clone と build（`v0.1.12` で 41 秒。待ちは 10 秒刻み）、置く、hello。
-- git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで `v0.1.12` を clone できた（clone の `.git/config` に認証は残らない）。
+- `v0.1.12` と `v0.1.11` の `cargo build --locked --release -p jai-host` は rustc 1.98.1・cmake 無しで通り、出来た binary は bantou の `jaiHostVersion`（hello の往復）に `0.1.0` で答えた。
+- この doc の block を file から抜き出して流した: 認証の配置（一時の HOME へ 3 回。同じ中身なら控えを作らず、違う中身なら控えを 1 件作る）。
+- 3 節の block は、`JAI_TUI_REF` 無しで GitHub の latest の release と同じ tag（`v0.1.12`）を選び、一からの取得と build（43 秒。待ちは 10 秒刻み）、置く、hello まで通った。
+- git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで tag の一覧と取得を通した。`JAI_TUI_REF=v0.1.11` の指定と、同じ dir での最新の tag への切り替えも通った（`.git/config` に認証は残らない）。
 
 確かめていない事:
 
 - この Mac 以外（mac200、Linux）でこの手順を通す事。
-- 置いた認証で、別のマシンから JAI と実際に話す事。
+- 置いた認証で、別のマシンから JAI と実際に話す事（0.1 節の前提 C・D）。
+- `v0.1.12` より後の release でこの手順を通す事。前提 A・B が保たれているかは、その時の 3・5 節で分かる。
 - rustup の入れ方と Linux の tokenbox の入れ方（この Mac では流していない）。
