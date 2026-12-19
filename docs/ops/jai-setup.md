@@ -215,11 +215,12 @@ rmdir "$W" 2>/dev/null
 # jai-setup: verify
 (
 set -u
-R=${BANTOU_REPO:-$PWD}; S=$R/packages/center/scripts/jai-verify.mjs
+R=$(cd "${BANTOU_REPO:-$PWD}" && pwd); S=$R/packages/center/scripts/jai-verify.mjs
 [ -f "$S" ] || { echo "NG: $S が無い（bantou の repo の root で流すか、BANTOU_REPO で指す）"; exit 1; }
 N=; for c in /opt/homebrew/bin/node /usr/local/bin/node "$(command -v node)"; do [ -x "$c" ] && [ "$("$c" -p 'Number(process.versions.node.split(".")[0])>=18' 2>/dev/null)" = true ] && { N=$c; break; }; done
 [ -n "$N" ] || { echo 'NG: node 18 以降が無い'; exit 1; }
 U=${CENTER_USER:-$(id -un)}
+cd /  # sudo で替わった利用者が repo の directory を読めないと node が落ちる（EACCES: uv_cwd）。script は標準入力から渡すので cwd は問わない
 if [ "$U" = "$(id -un)" ]; then "$N" --input-type=module - --timeout 180 < "$S"; else sudo -n -H -u "$U" "$N" --input-type=module - --timeout 180 < "$S"; fi
 echo "exit=$?"
 )
@@ -273,11 +274,11 @@ base64 < "$HOME/.local/share/jai-tui/secret.key" | tr -d '\n' | tokenbox -q "$UR
 - git の設定と認証を全部切った環境で、3 節の block が tokenbox の token だけで tag の一覧と取得を通した。`JAI_TUI_REF=v0.1.11` の指定と、同じ dir での最新の tag への切り替えも通った（`.git/config` に認証は残らない）。
 - mac200（2026-12-19、arm64、center の利用者 `koube`）: 2 節の block を file から抜き出して `koube` で流し、置いた 2 件はこの Mac の file と sha256 が合った（275 byte と 32 byte、mode 600）。同じ利用者で 5 節の `start` と同じ frame を流し、`"ok":true` と `sessionId` が返った。`tokenbox` と `jai-host` は `~/.local/bin` に既に在った物を使った。置く前は、bantou で「start: internal 資格情報がない」と出ていた。
 
-- mac200（2026-12-19 22:26 JST、center の利用者 `koube`、動いている center は port 7910）: 6.1 節の script を `koube` で標準入力から流し、`RESULT: OK`・exit 0 だった（起動は `connected`、返事は「OK」、session は消えて `sessions.json` に残らない）。node は `/opt/homebrew/bin/node`（`/usr/local/bin/node` は v16 で使えない）。同じ script は、偽の橋を付けた手元の center でも、file から流す形と標準入力から流す形の両方が通った。
+- mac200（2026-12-19 22:26 JST、center の利用者 `koube`、動いている center は port 7910）: 6.1 節の script を `koube` で標準入力から流し、`RESULT: OK`・exit 0 だった（起動は `connected`、返事は「OK」、session は消えて `sessions.json` に残らない）。node は `/opt/homebrew/bin/node`（`/usr/local/bin/node` は v16 で使えない）。同じ script は、偽の橋を付けた手元の center でも、file から流す形と標準入力から流す形の両方が通った。 6.1 節の block そのもの（`cd /` を足した後の物）も、mac200 の `claude-cli` で `CENTER_USER=koube` を付け、`claude-cli` だけが読める directory を cwd にして流し、`RESULT: OK`・`exit=0` だった（session は残らない）。`cd /` を足す前の block は、同じ形で node が `EACCES: uv_cwd` で落ちた。
 
 確かめていない事:
 
 - Linux でこの手順を通す事。mac200 では 2 節と 5 節の `start` だけを流した（1・3・4 節は流していない）。
-- bantou の画面を操作しての会話（6.1 節の script は画面を通さない）。mac200 以外のマシンで 6.1 節を流す事。6.1 節の block そのものを mac200 で流す事（mac200 では同じ中身の command を ssh 越しに流した）。
+- bantou の画面を操作しての会話（6.1 節の script は画面を通さない）。mac200 以外のマシンで 6.1 節を流す事。
 - `v0.1.12` より後の release でこの手順を通す事。前提 A・B が保たれているかは、その時の 3・5 節で分かる。
 - rustup の入れ方（流していない）。1 節の tokenbox の block は、この Mac で一時の dir へ流しただけ（Linux と mac200 では流していない）。
