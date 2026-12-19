@@ -119,3 +119,15 @@
 - 今回実施していない物: develop・main の更新、release.sh・preflight の実行、全件 test の再実行、署名 build、公開、cask、app の入れ替え、launchd の登録変更。mac200 で指示書の手順が通るかは未確認。
 - 残作業は前節と同じ（installer、control helper、system mode の通常更新、管理 CLI、daemon label の統一、既知の失敗 5 件の原因）。0.1.118 はこれらを含まない。
 - 次の手順: mac200 の session が `docs/ops/release-0.1.118-mac200.md` を上から流す。
+
+## 2026-12-20: 0.1.118 の release 結果（mac200、koube）
+
+- 出した版: `0.1.118`。内容は `origin/feat/center-system-daemon` の `a0a150ad`（develop へ早送り）。版上げ commit `69cea984`（main・tag `v0.1.118`）、cask commit `fab44477`（develop）。
+- test: typecheck は center・desktop とも exit 0。bun の組は 29 pass。node の組は 2379 中 2310 pass・1 fail・68 skip。既知の失敗 5 件は今回落ちなかった。
+- 落ちた 1 件: `packages/center/test/conversation-resession-b13.test.ts` の「B13 リセッション: turn の中の申告 → turn_end → 新しい process に引継ぎが最初の発言で渡り…」（208 行の `first.startsWith("[bantou] リセッションで再起動した")` が false）。単独の再実行は 2 回とも 6/6 pass。**利用者の決定により、0.1.118 に限るリリース判定の例外として扱った。原因は未確定。恒久的な既知の失敗ではない。** 並べて流した時だけ落ちる疑い。
+- preflight: `preflight ok`（証明書 `bantou code signing` で署名可、JAI の SDK 0.1.13 は bun の cache から）。公開: `release.sh --skip-e2e --no-swap 0.1.118` rc=0（証明書つき）。
+- 公開の後の確かめ: 資産 4 つ、`latest.json` 0.1.118、tap 0.1.118、main と tag が `69cea984`、develop が `fab44477`（その 1 つ先）。いずれも期待どおり。
+- 入れ替え: `brew update`・`brew upgrade --cask bantou` は rc=1（`/opt/homebrew is not writable`、`Refusing to load cask … from untrusted tap`）。sudo・chown・`brew trust` は使わず、center の自己更新（control.sock の status → check → start 1 回）で入れ替えた。status.json は succeeded（0.1.117 → 0.1.118）、`bantou-center.app` の版は 0.1.118、3 つの binary とも `disable-library-validation` あり。`jai-sdk/` に addon（SDK 0.1.13）が入っている。`/Applications/bantou.app` は 0.1.72 のまま（古い別 app。今回は対象外）。
+- JAI の確かめ: `CENTER_USER=koube` で `jai-setup.md` 6.1 節の block を 1 回。`RESULT: OK`・`exit=0`。
+- 流していない物: e2e（`--skip-e2e`）、system LaunchDaemon の実 launchd 検証。**system LaunchDaemon 用の installer（pkg）・特権 control helper・system mode の通常更新・管理 CLI は未実装で、この版に入らない。完了ではない。** 残作業は前節と同じ。
+- log: mac200 の `/Users/koube/.bantou/bantou/reports/rel-0118/`。
