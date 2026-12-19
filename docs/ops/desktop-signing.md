@@ -122,3 +122,10 @@ release.sh は署名ビルドの後に `codesign -d -r-` で app の DR を表�
 - この版からの次の更新（新しい code が再起動する）: `bantou.log` に `launch:` の行は出ない（最初から LaunchServices 経由）。同じく LAN がつながる。
 - 責任元の確認: `ps -o pid,ppid,comm -p <bantou の pid>` の親が 1 で、app の子（`bantou-center`）からの LAN 宛ての `curl` 相当が通る事。
 - それでも落ちる時は §1 の「直し方」（許可の OFF→ON）と、header の表示を見る。
+
+## 10. JAI の native addon を読み込めない件（0.1.116 まで）
+
+- 症状: JAI の session が `addonを読み込めない（…/jai-sdk/jai-addon.darwin-arm64.node）: dlopen(…): … code signature … not valid for use in process: mapping process and mapped file (non-platform) have different Team IDs` で起動に失敗する。
+- 原因: 会話の子 process は center 自身（`bantou-center jai-session`）で、hardened runtime（`flags=0x10000(runtime)`）で署名され、entitlement が無い。addon は SDK の build 物（adhoc・linker-signed）。library validation は、platform binary か同じ Team ID の library しか読ませない。自己署名の identity には Team ID が無く、addon を同じ identity で署名し直しても通らない（実測）。
+- 直し: `packages/desktop/src-tauri/Entitlements.plist` と `packages/center-app/src-tauri/Entitlements.plist`（`com.apple.security.cs.disable-library-validation`）を作り、両方の `tauri.conf.json` の `bundle.macOS.entitlements` で指す。tauri が app と sidecar（`bantou-center` など）をこの entitlement つきで署名する。
+- 確かめ: 出来た app で `codesign -d --entitlements - <app>/Contents/MacOS/bantou-center` に `disable-library-validation` が出る事と、docs/ops/jai-setup.md の 6.1 節の verify が OK になる事。

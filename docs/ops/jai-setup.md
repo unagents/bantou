@@ -166,6 +166,7 @@ mac200 では、頭に `CENTER_USER=koube` を付けて流す（`export CENTER_U
 |---|---|
 | `資格情報がない` | 2 節の block を center の利用者で流し直す（HOME がその利用者の物かを見る） |
 | `JAI の SDK の addon … が見つからない`・`版を読めない` | 3 節の block を流す。addon が無ければ app を上げてから流し直す |
+| `addonを読み込めない`（`dlopen(` … `have different Team IDs`） | center の app の署名に `disable-library-validation` の entitlement が無い（0.1.116 以前。自己署名の app は、別署名の addon を hardened runtime の library validation が断る）。マシン側で直す手は無い。0.1.117 以降へ上げてから流し直す（直しは `desktop-signing.md` の 10 節） |
 | `agent の種類に jai を持たない` | center（desktop）の版が古い。0.1.113 以降へ上げてから流す |
 | `center の config を読めない` | `CENTER_USER` が center の利用者かを見る。center が 1 回も起きていないマシンでは、この確かめは対象外 |
 | `center に繋がらない` | center が動いていない。release の入れ替えの直後なら 60 秒待って流し直す |

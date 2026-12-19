@@ -34,6 +34,7 @@
     ],
     "macOS": {
       "signingIdentity": "bantou code signing",
+      "entitlements": "Entitlements.plist",
       "files": {
         "Library/LaunchAgents/jp.grrow.bantou-center.plist": "launchd/jp.grrow.bantou-center.plist"
       }
