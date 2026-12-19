@@ -6,6 +6,7 @@
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { jaiBuildArtifact, stageJaiAddon } from "./stage-jai-addon.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 let target: string | undefined;
@@ -23,8 +24,11 @@ for (let i = 0; i < argv.length; i++) {
   else outfile = value;
 }
 
+// compile の前に対象の native が揃っている事を確かめる。
+const addon = jaiBuildArtifact(target);
 const args = ["build", "--compile", join(root, "src", "cli.ts"), "--outfile", outfile];
 if (target) args.push("--target", target);
 console.error(`bun ${args.join(" ")}`);
 const r = spawnSync("bun", args, { cwd: root, stdio: "inherit" });
-process.exit(r.status ?? 1);
+if (r.status !== 0) process.exit(r.status ?? 1);
+stageJaiAddon(dirname(outfile), addon);

@@ -1,5 +1,5 @@
 import { wrapperStopHow } from "./agents/stop.js";
-import { agentOf, createAdapters, isClaudeKind, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
+import { agentOf, wordingFor, createAdapters, isClaudeKind, defaultClaudeExecutable, executableFor } from "./agents/registry.js";
 import type { AgentEvent, AgentId, InteractiveAgentAdapter, LaunchPlan, NoticeResult, StopStrategy } from "./agents/types.js";
 
 /** 名前つきの agent の起動の差分。executable = 実行 file の path（無ければ今の解決結果）。env = 置き場の env（CLAUDE_CONFIG_DIR / CODEX_HOME）。既定の agent では渡さない。 */
@@ -709,9 +709,9 @@ export function createRemoteControlSupervisor(opts: {
     const wd = opts.wrapper;
     if (!wd) return { ok: false, error: "wrapper の設定が無い" };
     const adapter = adapterOf(e.agent);
-    // X4: claude と codex（codex app-server）。他の部品は会話の表示を持たない
-    const isCodex = agentOf(e.agent) === "codex";
-    if (!adapter || !(isClaudeKind(e.agent) || isCodex)) return { ok: false, error: `使えないエージェント: ${e.agent}` };
+    // 会話の表示を持つ部品だけ（能力 conversation）。centerContext = MCP と system 指示を center が組んで渡す部品（能力 launchContext）
+    const centerContext = adapter?.capabilities.launchContext === "center";
+    if (!adapter || adapter.capabilities.conversation !== true) return { ok: false, error: `使えないエージェント: ${e.agent}` };
     const rc = currentRc(name);
     let named = e.named;
     if (e.namedResolve) {
@@ -740,8 +740,8 @@ export function createRemoteControlSupervisor(opts: {
     const model = modelFor(adapter.capabilities, e.agentConfig, rc.model);
     // X4: codex には TUI の起動と同じく、center が組む MCP（bantou・外部記憶・保存した接続）と system 指示を渡す（鍵の実値は env だけ）
     let mcp: { servers: Record<string, unknown>; env: Record<string, string>; coordinator: boolean } | undefined;
-    const mcpUrl = isCodex ? wd.mcpUrl() : null;
-    if (isCodex) {
+    const mcpUrl = centerContext ? wd.mcpUrl() : null;
+    if (centerContext) {
       const saved = safeMcp(name, mcpUrl);
       mcp = { servers: { ...(saved?.servers ?? {}) } as Record<string, unknown>, env: { ...(saved?.env ?? {}) }, coordinator: saved?.coordinator === true };
       if (mcpUrl) mcp.servers[BANTOU_SERVER_KEY] = { type: "http", url: mcpUrl, headers: { Authorization: "Bearer ${BANTOU_SESSION_TOKEN}", "X-Bantou-Session": name } };
@@ -765,7 +765,8 @@ export function createRemoteControlSupervisor(opts: {
           cwd: e.project.path,
           mode: { kind: "new" },
           ...(model ? { model } : {}),
-          ...(isCodex && opts.systemInstructions ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null }) } : {}),
+          ...(e.agentConfig ? { agentConfig: e.agentConfig } : {}),
+          ...(centerContext && opts.systemInstructions ? { systemInstructions: opts.systemInstructions.build({ session: name, memory: memory !== null, coordinator: mcp?.coordinator === true, resession: mcpUrl !== null && wordingFor(e.agent).noResession !== true }) } : {}),
           permissionMode: e.project.permissionMode,
           userInstructions: e.instructions,
           addDirs: e.addDirs,

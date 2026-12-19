@@ -2,11 +2,13 @@
 // U1 (named-agents A.4): the one way to add an agent — used by the settings list's 「追加」 and the first run.
 // Steps: kind → name (the kind's name filled in) → login → done. The row is made at 「保存」 of the name step.
 import { fetchAgents, type CenterAgent } from "../api";
+import { fetchNoLoginKinds } from "../api/agent-options";
+import { nextAgentColor } from "../composables/agentView";
 import { agentExecutableCheck, namedAgentCreate, type NamedAgent, type NamedAgentKind } from "../api/center";
 
 const open = defineModel<boolean>("open", { required: true });
 /** `paste`: the center takes a pasted credential (false: an older one). `canLogin`: it can log an agent in at all (a still older one cannot: saved, and closed). */
-const props = withDefaults(defineProps<{ existing: string[]; paste?: boolean; canLogin?: boolean }>(), { paste: true, canLogin: true });
+const props = withDefaults(defineProps<{ existing: string[]; paste?: boolean; canLogin?: boolean; /** The colours the rows use now (null: a center older than 0.1.112, no colour to choose). */ existingColors?: string[] | null }>(), { paste: true, canLogin: true, existingColors: null });
 /** `changed`: an agent was made, or logged in (the list reads again). */
 const emit = defineEmits<{ changed: [agent: NamedAgent] }>();
 
@@ -16,6 +18,11 @@ const kind = ref<NamedAgentKind>("claude");
 const name = ref("");
 const path = ref("");
 const kinds = ref<CenterAgent[]>([]);
+/** The kinds whose login bantou does not handle (JAI): no login step; the wizard ends at the save. */
+const noLogin = ref<string[]>([]);
+let noLoginRead: Promise<string[]> = Promise.resolve([]);
+/** 0.1.112: the colour starts as one no row uses yet (all in use: round again); it can be changed here. */
+const color = ref(nextAgentColor(props.existingColors ?? []));
 const created = ref<NamedAgent | null>(null);
 const saving = ref(false);
 const error = ref<string | null>(null);
@@ -23,20 +30,28 @@ const checkResult = ref<{ ok: boolean; text: string; warning?: string | null } |
 const checking = ref(false);
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "");
 
-const KINDS: { value: NamedAgentKind; label: string; install: string }[] = [
+/** The kinds this screen knows how to install. The center's other kinds (`agents`, e.g. JAI) follow them. */
+const KNOWN: { value: NamedAgentKind; label: string; install: string }[] = [
   { value: "claude", label: "Claude", install: "Claude の公式の install 手順で入れる" },
   { value: "codex", label: "Codex", install: "npm i -g @openai/codex で入れる" },
 ];
+const KINDS = computed(() => [
+  ...KNOWN,
+  ...kinds.value.filter((a) => !KNOWN.some((k) => k.value === a.id)).map((a) => ({ value: a.id, label: a.label, install: "center の host に実行 file を入れる" })),
+]);
 const kindInfo = (k: string) => kinds.value.find((x) => x.id === k);
 /** A kind whose executable is not found (the center says so); unknown availability counts as found. */
 const missing = (k: string) => kindInfo(k)?.available === false;
-const picked = computed(() => KINDS.find((k) => k.value === kind.value)!);
+const picked = computed(() => KINDS.value.find((k) => k.value === kind.value) ?? KNOWN[0]!);
 const trimmed = computed(() => name.value.trim());
 const nameError = computed(() => (trimmed.value && !created.value && props.existing.includes(trimmed.value) ? "既に使われている名前" : null));
 const canNext = computed(() => !missing(kind.value) || !!checkResult.value?.ok);
 
 onMounted(() => {
   fetchAgents().then((l) => (kinds.value = l)).catch(() => (kinds.value = []));
+  // a failed read: every kind keeps its login step (as before)
+  noLoginRead = fetchNoLoginKinds().catch(() => []);
+  void noLoginRead.then((l) => (noLogin.value = l));
   name.value = kind.value;
 });
 watch(kind, (k) => {
@@ -64,9 +79,10 @@ async function save() {
   saving.value = true;
   error.value = null;
   try {
-    created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null);
+    created.value = await namedAgentCreate(trimmed.value, kind.value, path.value.trim() || null, props.existingColors ? color.value : null);
     emit("changed", created.value);
-    if (props.canLogin) step.value = "login";
+    if ((await noLoginRead).includes(kind.value)) step.value = "done";
+    else if (props.canLogin) step.value = "login";
     else close();
   } catch (e) {
     error.value = messageOf(e);
@@ -92,7 +108,8 @@ function onOpen(v: boolean) {
 }
 const close = () => onOpen(false);
 // short: on a 320px wide phone a longer title runs under the ×
-const STEP_TEXT: Record<Step, string | undefined> = { kind: "1/3 使うエージェントを選ぶ", name: "2/3 名前を決める", login: "3/3 ログインする", done: undefined };
+const steps = computed(() => (noLogin.value.includes(kind.value) ? 2 : 3));
+const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/${steps.value} 使うエージェントを選ぶ`, name: `2/${steps.value} 名前を決める`, login: "3/3 ログインする", done: undefined }));
 </script>
 
 <template>
@@ -133,6 +150,9 @@ const STEP_TEXT: Record<Step, string | undefined> = { kind: "1/3 使うエージ
           <UFormField label="名前" :error="nameError ?? undefined">
             <UInput v-model="name" class="w-full" data-testid="wizard-name" @keydown.enter="save" />
           </UFormField>
+          <UFormField v-if="existingColors" label="色" description="session 一覧と見出しのアイコンの色">
+            <AgentColorPicker v-model="color" testid="wizard-color" />
+          </UFormField>
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>
           <div class="flex justify-end gap-2">
             <UButton variant="ghost" color="neutral" label="戻る" @click="step = 'kind'" />
@@ -149,7 +169,7 @@ const STEP_TEXT: Record<Step, string | undefined> = { kind: "1/3 使うエージ
         </template>
 
         <template v-else>
-          <p class="text-sm" data-testid="wizard-done">「{{ created?.name }}」にログインできた</p>
+          <p class="text-sm" data-testid="wizard-done">「{{ created?.name }}」{{ created && noLogin.includes(created.kind) ? "を追加できた" : "にログインできた" }}</p>
           <div class="flex justify-end">
             <UButton label="閉じる" data-testid="wizard-close" @click="close" />
           </div>

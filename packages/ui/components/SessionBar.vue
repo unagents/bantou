@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { AGENT_COLOR_DEFAULT, sessionIconColor, sessionIconLabel, sessionModelTip } from "../composables/agentView";
 import type { ContextUsage as Usage, Session } from "../types";
 
 // The bar above a session's terminal: name, context usage, marks, and the "remote" button that opens the session's remote work.
@@ -12,7 +13,7 @@ const props = defineProps<{
   /** Phone page: the remote button lives in the tool row, and the context usage is in the status bar under the tabs. */
   phone?: boolean;
   /** W33: the session's agent and model (shown as a small mark; absent: not shown). */
-  modelMark?: (Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string }) | null;
+  modelMark?: (Pick<Session, "agent" | "capabilities" | "model" | "effectiveModel"> & { agentName?: string; agentId?: string | null }) | null;
 }>();
 
 // Phone: the mark hides whole when it does not fit (wrapped out of its clipped box). A hidden mark must not be tappable nor read aloud: measure, then inert + invisible.
@@ -41,6 +42,9 @@ onBeforeUnmount(() => {
   window.removeEventListener("resize", measure);
 });
 watch(() => props.modelMark, () => nextTick(measure), { deep: true });
+// 0.1.112: the icon's colour is the session's agent's colour (no agent name in the header); the model stays
+const iconColor = computed(() => (props.modelMark ? sessionIconColor(props.modelMark) : AGENT_COLOR_DEFAULT));
+const showModel = computed(() => !!props.modelMark && props.modelMark.model !== undefined);
 </script>
 
 <template>
@@ -50,7 +54,7 @@ watch(() => props.modelMark, () => nextTick(measure), { deep: true });
     data-testid="session-bar"
     :data-session="name"
   >
-    <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
+    <UIcon name="i-lucide-terminal-square" class="size-4 shrink-0" :style="{ color: iconColor }" :title="modelMark ? sessionModelTip(modelMark) : undefined" role="img" :aria-label="modelMark ? sessionIconLabel(modelMark, sessionModelTip(modelMark)) : undefined" data-testid="session-bar-icon" :data-agent-color="iconColor" />
     <span class="font-display min-w-0 truncate text-sm font-semibold" :class="phone ? 'shrink' : ''" data-testid="session-bar-name">{{ name }}</span>
     <UTooltip v-if="unreachable" :text="reason ?? 'center に問い合わせられなかった'">
       <UBadge color="warning" variant="subtle" label="つながらない" class="shrink-0 whitespace-nowrap" data-testid="session-unreachable" />
@@ -60,11 +64,11 @@ watch(() => props.modelMark, () => nextTick(measure), { deep: true });
     </UTooltip>
     <!-- W39: 幅が足りない時は印の側を先に縮める（shrink を重くする）。最小は icon の幅（全文は title） -->
     <!-- Phone: the short mark only; it hides whole (wraps out of the clipped box) before the name loses a pixel. -->
-    <div v-if="modelMark && phone" ref="markBox" class="flex h-5 min-w-0 shrink-[1000000] flex-wrap overflow-hidden" :class="markHidden ? 'invisible' : ''" :inert="markHidden" :aria-hidden="markHidden ? 'true' : undefined" data-testid="session-model-mark-box">
+    <div v-if="modelMark && showModel && phone" ref="markBox" class="flex h-5 min-w-0 shrink-[1000000] flex-wrap overflow-hidden" :class="markHidden ? 'invisible' : ''" :inert="markHidden" :aria-hidden="markHidden ? 'true' : undefined" data-testid="session-model-mark-box">
       <span class="w-0" aria-hidden="true" />
       <SessionModelMark class="shrink-0" :session="modelMark" short />
     </div>
-    <SessionModelMark v-else-if="modelMark" class="min-w-7 shrink-[1000]" :session="modelMark" />
+    <SessionModelMark v-else-if="modelMark && showModel" class="min-w-7 shrink-[1000]" :session="modelMark" />
     <!-- Phone: the ctx bar lives in the conversation's status bar (StatusBar phone); here only back / name / model mark. -->
     <ContextUsage v-if="!phone" :usage="contextUsage" class="ml-auto" data-scope="header" />
     <SessionRemoteButton v-if="!phone" :class="contextUsage ? '' : 'ml-auto'" :name="name" />

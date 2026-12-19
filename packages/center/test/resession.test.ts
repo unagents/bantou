@@ -18,7 +18,7 @@ import { createRemoteControlSupervisor, type ChildLike, type SpawnImpl } from ".
 import { ASKING_STALE_MS, createResessioner, firstInputText, RESESSION_DIVIDER, SLEEP_REFUSED_PREFIX, WAKE_DIVIDER, type Resessioner, type ResessionDeps } from "../src/resession.js";
 import { MEMORY_BODY_MAX } from "../src/memory.js";
 import { canPassPromptAsArg } from "../src/startup-prompt.js";
-import type { SessionInfo } from "../src/sessions.js";
+import type { SessionInfo, SleepHandoffRef } from "../src/sessions.js";
 import { createSessionActivityTracker } from "../src/session-activity.js";
 import { createSessionTokens } from "../src/session-auth.js";
 import { createSessionManager, type SessionManager } from "../src/sessions.js";
@@ -292,6 +292,8 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
   const inputs: string[] = [];
   const saves: string[] = [];
   const failures: string[] = [];
+  /** sleepNow に渡った引継ぎの参照（引継ぎ無しの眠りは undefined）。 */
+  const slept: (SleepHandoffRef | undefined)[] = [];
   let restarts = 0;
   const startups: StartupRun[] = [];
   const res = createResessioner({
@@ -306,14 +308,14 @@ function unit(over: Partial<ResessionDeps> & { info?: Partial<SessionInfo> | nul
     now: () => state.clock,
     submitDelayMs: 1,
     defer: (fn) => fn(),
-    sleepNow: over.sleepNow ?? (async () => undefined),
+    sleepNow: over.sleepNow ?? (async (_n, ref) => void slept.push(ref)),
     notifySleepFailed: (n, reason) => void failures.push(`${n}:${reason}`),
     ...(over.firstInputSuffix ? { firstInputSuffix: over.firstInputSuffix } : {}),
     ...(over.notify ? { notify: over.notify } : {}),
     ...(over.dropNotice ? { dropNotice: over.dropNotice } : {}),
     ...(over.conversation ? { conversation: over.conversation } : {}),
   });
-  return { res, state, logs, inputs, saves, failures, startups, restarts: () => restarts };
+  return { res, state, logs, inputs, saves, failures, slept, startups, restarts: () => restarts };
 }
 
 test("安全確認: session_create で作った session（source=session）以外・存在しない session は断る。保存しない", async () => {
@@ -660,22 +662,36 @@ test("asking の期限: 依頼の turn が始まらないまま 5 分過ぎた�
   assert.deepEqual(u.failures, []);
   u.state.clock += 1;
   assert.equal(u.res.pending("pm1"), false);
+  // 取り消す代わりに、center の代替の引継ぎで眠らせる（失敗の知らせは出さない）
+  u.res.onEvents("pm1", []);
+  await until(() => u.slept.length === 1);
+  assert.equal(u.slept[0]!.fallback, true);
+  assert.equal(u.saves.length, 1);
+  assert.deepEqual(u.failures, []);
+  await sleep(5);
   const again = await u.res.requestSleep("pm1");
   assert.equal(again.pending, true);
   assert.equal(u.inputs.length, 4, "期限切れの後の依頼は新しく貼る");
-  assert.equal(u.failures.length, 1);
-  assert.match(u.failures[0]!, /^pm1:.*5 分/);
 });
 
-test("asking の期限: 依頼の turn が始まった後（prompted）は期限で外れない", async () => {
+test("asking の期限: 依頼の turn が始まった後（prompted）も期限（5 分）までは待ち、その間に届いた引継ぎは受ける。期限を過ぎたら代替で眠らせる", async () => {
   const u = idleUnit();
   await u.res.requestSleep("pm1");
   onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
-  u.state.clock += ASKING_STALE_MS * 10;
+  u.state.clock += ASKING_STALE_MS - 1000;
   assert.equal(u.res.pending("pm1"), true);
   await assert.rejects(u.res.requestSleep("pm1"), /すでに.*途中/);
-  await u.res.request("pm1", HANDOFF); // 長い turn の後でも引継ぎを受けられる
+  await u.res.request("pm1", HANDOFF); // 期限の前なら、長い turn の後でも引継ぎを受けられる
   assert.deepEqual(u.failures, []);
+  const v = idleUnit();
+  await v.res.requestSleep("pm1");
+  onHook(v.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
+  v.state.clock += ASKING_STALE_MS + 1;
+  assert.equal(v.res.pending("pm1"), false);
+  v.res.onEvents("pm1", []);
+  await until(() => v.slept.length === 1);
+  assert.equal(v.slept[0]!.fallback, true);
+  assert.deepEqual(v.failures, []);
 });
 
 test("sleepFailed: 依頼が流れた（引継ぎを渡さず turn が終わった）時に出る。依頼の turn の前の Stop では出ない", async () => {
@@ -685,8 +701,10 @@ test("sleepFailed: 依頼が流れた（引継ぎを渡さず turn が終わっ�
   assert.deepEqual(u.failures, []);
   onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
   onHook(u.res, "pm1", hookOf("Stop"));
-  assert.equal(u.failures.length, 1);
-  assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
+  // 流れた依頼は、center の代替の引継ぎで眠らせる
+  await until(() => u.slept.length === 1);
+  assert.equal(u.slept[0]!.fallback, true);
+  assert.deepEqual(u.failures, []);
 });
 
 test("sleepFailed: Stop で見送った（idle でない）時に出る。sleepNow は呼ばない", async () => {
@@ -735,8 +753,9 @@ test("期限切れの後に遅れて session_resession が来ても restart の�
   await u.res.requestSleep("pm1");
   u.state.clock += ASKING_STALE_MS + 1;
   await assert.rejects(u.res.request("pm1", HANDOFF), LATE);
-  assert.equal(u.saves.length, 0);
+  assert.equal(u.saves.length, 1, "保存は center の代替の引継ぎ 1 つだけ（遅れた申告は保存しない）");
   assert.equal(u.res.pending("pm1"), false);
+  await sleep(5);
   onHook(u.res, "pm1", hookOf("Stop"));
   await sleep(20);
   assert.equal(u.restarts(), 0, "restart にならない");
@@ -751,8 +770,10 @@ test("期限切れの記録は、先に hook で期限切れを検出してい�
   const u = idleUnit();
   await u.res.requestSleep("pm1");
   u.state.clock += ASKING_STALE_MS + 1;
-  onHook(u.res, "pm1", hookOf("Stop")); // 期限切れを検出（外す）
-  assert.equal(u.failures.length, 1);
+  onHook(u.res, "pm1", hookOf("Stop")); // 期限切れを検出（外す。代替の引継ぎで眠らせる）
+  await until(() => u.slept.length === 1);
+  assert.deepEqual(u.failures, []);
+  await sleep(5);
   await u.res.requestSleep("pm1"); // 記録が消える
   onHook(u.res, "pm1", hookOf("UserPromptSubmit", { prompt: "ask" }));
   const r = await u.res.request("pm1", HANDOFF);
@@ -808,9 +829,12 @@ test("asking の期限の timer: 5 分を超えると自分で印を外し sleep
     assert.deepEqual(u.failures, []);
     u.state.clock += ASKING_STALE_MS + 1; // now と timer は同じ時間で進める
     mock.timers.tick(2000);
-    assert.equal(u.failures.length, 1);
-    assert.match(u.failures[0]!, /^pm1:.*5 分/);
     assert.equal(u.res.pending("pm1"), false);
+    mock.timers.reset();
+    await until(() => u.slept.length === 1);
+    assert.equal(u.slept[0]!.fallback, true, "timer の期限切れは代替の引継ぎで眠らせる");
+    assert.deepEqual(u.failures, []);
+    mock.timers.enable({ apis: ["setTimeout"] });
     await assert.rejects(u.res.request("pm1", HANDOFF), LATE);
     // 引継ぎを受けた後は timer が出さない
     const v = idleUnit();
@@ -835,7 +859,8 @@ test("codex: 利用者の発言は user-message で届く。依頼の turn の�
   assert.equal(u.res.pending("pm1"), true);
   u.res.onEvents("pm1", [{ type: "turn-ended", at: 4, outcome: "complete", lastMessage: null }]);
   assert.equal(u.res.pending("pm1"), false);
-  assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
+  await until(() => u.slept.length === 1);
+  assert.equal(u.slept[0]!.fallback, true);
 });
 
 test("codex: 依頼より前に渡った別の turn（起動の指示。待機中と見えた後に遅れて始まる）の発言と終わりでは、依頼は流れない。依頼の発言の後の終わりで流れる", async () => {
@@ -847,7 +872,8 @@ test("codex: 依頼より前に渡った別の turn（起動の指示。待機�
   assert.equal(u.res.pending("pm1"), true);
   u.res.onEvents("pm1", [{ type: "turn-started", at: 4 }, { type: "user-message", at: 5, text: "[bantou] スリープの依頼。引継ぎを渡す" }]);
   u.res.onEvents("pm1", [{ type: "turn-ended", at: 6, outcome: "complete", lastMessage: null }]);
-  assert.match(u.failures[0]!, /^pm1:依頼が流れた/);
+  await until(() => u.slept.length === 1);
+  assert.equal(u.slept[0]!.fallback, true);
 });
 
 test("裏の作業の数が分からない（backgroundKnown=false）時は、裏の作業が在る時と同じく眠らせず断る。分かっていれば通る", async () => {

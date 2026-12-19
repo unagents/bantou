@@ -251,6 +251,8 @@ test("macOS: git の状況確認は動き、index を書かない", MAC, () => {
   git("commit", "-qm", "first");
   writeFileSync(join(w.proj, "a.txt"), "keep\nmore\n");
   const index = readFileSync(join(w.proj, ".git", "index"));
+  // 壁の中と同じ環境変数で、壁の外から一度 git を呼ぶ（/usr/bin/git は xcrun を通る。HOME が新しいと利用者の一時 dir の cache（xcrun_db）を書き直そうとし、壁の中では止められて stderr に error が出る）
+  spawnSync("/usr/bin/git", ["--version"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: w.base, ...sandboxEnv(w.tmp) } });
   const r = w.sh("git status --short && git log --oneline | wc -l && git diff --stat");
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /M a\.txt/);

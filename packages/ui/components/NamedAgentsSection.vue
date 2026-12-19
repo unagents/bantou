@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentSetDefault, namedAgentUpdate, type NamedAgent, type NamedAgentKind } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
+import { fetchNoLoginKinds } from "../api/agent-options";
 import { useAgentList } from "../composables/agentList";
 import { agentKindLabel, agentPathLabel, loginView } from "../composables/namedAgents";
+import { agentColorHex, agentColorLabel } from "../composables/agentView";
 
 /** The agents (the center's `namedAgents`): list, add, log in, change and remove. All are alike (named-agents.md A.6). */
 const props = defineProps<{ active: boolean }>();
@@ -42,6 +44,9 @@ watch(
 /** The agent whose login step is open (under its card). */
 const loginId = ref<string | null>(null);
 const loginNote = ref<{ id: string; text: string; error: boolean } | null>(null);
+/** The kinds whose login bantou does not handle (JAI): their rows have no login button and no login items in the menu. */
+const noLoginKinds = ref<string[]>([]);
+onMounted(() => void fetchNoLoginKinds().then((l) => (noLoginKinds.value = l)).catch(() => {}));
 /** The open row's step (W74 M1): closing it on purpose cancels a login still waiting for a code. */
 type Step = { cancelPending: () => void; pendingId: () => string | null };
 const rowStep = ref<Step | null>(null);
@@ -135,6 +140,7 @@ function onWizardChanged() {
 const editId = ref<string | null>(null);
 const editName = ref("");
 const editPath = ref("");
+const editColor = ref("indigo");
 const editError = ref<string | null>(null);
 const editSaving = ref(false);
 /** The sessions the changed path counts for from their next start (the answer's `sessions`). */
@@ -148,7 +154,7 @@ async function editCheck(a: NamedAgent) {
   if (!editPath.value.trim()) return;
   editChecking.value = true;
   try {
-    const r = await agentExecutableCheck(a.kind as NamedAgentKind, editPath.value.trim());
+    const r = await agentExecutableCheck(a.kind, editPath.value.trim());
     editCheckResult.value = r.ok
       ? { ok: true, text: `${r.version ?? "版は不明"}${r.resolvedPath ? `（${r.resolvedPath}）` : ""}`, warning: r.warning ?? null }
       : { ok: false, text: r.reason ?? "使えません" };
@@ -163,6 +169,7 @@ function startEdit(a: NamedAgent) {
   editId.value = a.id;
   editCheckResult.value = null;
   editName.value = a.name;
+  editColor.value = a.color ?? "indigo";
   editPath.value = a.path ?? "";
   editError.value = null;
 }
@@ -175,6 +182,7 @@ async function saveEdit(a: NamedAgent) {
     const res = await namedAgentUpdate(a.id, {
       ...(editName.value.trim() !== a.name ? { name: editName.value.trim() } : {}),
       ...(pathChanged ? (path ? { path } : { clearPath: true }) : {}),
+      ...(!list.noColor.value && editColor.value !== (a.color ?? "indigo") ? { color: editColor.value } : {}),
     });
     nextStart.value = pathChanged && res.sessions.length ? { id: a.id, sessions: res.sessions } : null;
     editId.value = null;
@@ -183,6 +191,24 @@ async function saveEdit(a: NamedAgent) {
     editError.value = messageOf(e);
   } finally {
     editSaving.value = false;
+  }
+}
+
+// --- the new-session default (0.1.112; a 0.1.111 center has none) ---
+const defaultId = computed(() => rows.value.find((r) => r.isNewSessionDefault)?.id ?? "");
+const defaultSaving = ref(false);
+const defaultError = ref<string | null>(null);
+async function setDefault(id: string) {
+  defaultSaving.value = true;
+  defaultError.value = null;
+  try {
+    await namedAgentSetDefault(id || null);
+    await load(true);
+  } catch (e) {
+    defaultError.value = messageOf(e);
+    await load(true);
+  } finally {
+    defaultSaving.value = false;
   }
 }
 
@@ -207,7 +233,7 @@ async function remove() {
 }
 
 const menuOf = (a: NamedAgent) => [
-  ...(loginSupported.value !== false
+  ...(loginSupported.value !== false && !noLoginKinds.value.includes(a.kind)
     ? [
         { label: loginId.value === a.id ? "ログインを閉じる" : loginView(a).button, icon: buttonOf(a).icon, onSelect: () => pressLogin(a) },
         { label: "確認し直す", icon: "i-lucide-shield-check", onSelect: () => void checkLogin(a) },
@@ -246,7 +272,23 @@ const menuOf = (a: NamedAgent) => [
     <p v-else-if="loadError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-error">{{ loadError }}</p>
     <p v-if="!loading && !unsupported" class="text-cork-muted text-xs" data-testid="named-agents-note">ログインはエージェントごと。skill・command・過去の会話は共通</p>
 
-    <AddAgentWizard v-if="wizardOpen" ref="wizard" v-model:open="wizardOpen" :existing="rows.map((r) => r.name)" :paste="!list.legacy.value" :can-login="loginSupported !== false" @changed="onWizardChanged" />
+    <div v-if="!loading && !unsupported && !list.noColor.value && rows.length" class="flex flex-col gap-1" data-testid="named-agents-default">
+      <label class="text-sm font-medium" for="named-agents-default-select">新しい session の既定</label>
+      <select
+        id="named-agents-default-select"
+        class="border-cork-border bg-cork-surface text-cork-text min-h-11 w-full max-w-sm rounded border px-2 text-sm"
+        :value="defaultId"
+        :disabled="defaultSaving"
+        data-testid="named-agents-default-select"
+        @change="setDefault(($event.target as HTMLSelectElement).value)"
+      >
+        <option value="">無し（session を作る時に選ぶ）</option>
+        <option v-for="r in rows" :key="r.id" :value="r.id">{{ r.name }}</option>
+      </select>
+      <p v-if="defaultError" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="named-agents-default-error">{{ defaultError }}</p>
+    </div>
+
+    <AddAgentWizard v-if="wizardOpen" ref="wizard" v-model:open="wizardOpen" :existing="rows.map((r) => r.name)" :existing-colors="list.noColor.value ? null : rows.map((r) => r.color ?? 'indigo')" :paste="!list.legacy.value" :can-login="loginSupported !== false" @changed="onWizardChanged" />
 
     <ul v-if="!loading && !unsupported" class="flex flex-col gap-2" data-testid="named-agent-list">
       <li
@@ -259,6 +301,9 @@ const menuOf = (a: NamedAgent) => [
           <div class="flex min-w-0 flex-1 flex-col gap-2" data-testid="named-agent-edit">
             <UFormField label="名前">
               <UInput v-model="editName" class="w-full" data-testid="named-agent-edit-name" />
+            </UFormField>
+            <UFormField v-if="!list.noColor.value" label="色">
+              <AgentColorPicker v-model="editColor" testid="named-agent-edit-color" />
             </UFormField>
             <UFormField label="実行 file の path（任意。空なら既定）">
               <div class="flex gap-2">
@@ -284,14 +329,26 @@ const menuOf = (a: NamedAgent) => [
         </template>
         <template v-else>
           <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div class="flex items-center gap-2">
+            <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span
+                v-if="a.color"
+                class="size-3.5 shrink-0 rounded-full"
+                :style="{ backgroundColor: agentColorHex(a.color) ?? undefined }"
+                :title="agentColorLabel(a.color)"
+                role="img"
+                :aria-label="`色: ${agentColorLabel(a.color)}`"
+                data-testid="named-agent-row-color"
+                :data-color="a.color"
+              />
               <span class="truncate text-sm font-medium" data-testid="named-agent-row-name">{{ a.name }}</span>
               <UBadge :label="agentKindLabel(a.kind)" variant="subtle" color="neutral" size="sm" data-testid="named-agent-row-kind" />
+              <UBadge v-if="a.isNewSessionDefault" label="新しい session の既定" variant="outline" color="primary" size="sm" class="whitespace-nowrap" data-testid="named-agent-row-default" />
             </div>
             <span class="text-cork-muted truncate font-mono text-xs" data-testid="named-agent-row-path">{{ agentPathLabel(a) }}</span>
             <span v-if="a.warning" class="text-cork-warning-text text-xs" data-testid="named-agent-row-warning">注意: {{ a.warning }}</span>
             <span class="text-cork-muted text-xs">
-              <span :class="loginView(a).tone === 'ok' ? 'text-cork-muted' : loginView(a).tone === 'need' ? 'text-cork-warning-text' : ''" data-testid="named-agent-row-login" :data-status="a.loginStatus">
+              <span v-if="noLoginKinds.includes(a.kind)" data-testid="named-agent-row-login" data-status="NO_LOGIN">ログインは bantou では扱わない</span>
+              <span v-else :class="loginView(a).tone === 'ok' ? 'text-cork-muted' : loginView(a).tone === 'need' ? 'text-cork-warning-text' : ''" data-testid="named-agent-row-login" :data-status="a.loginStatus">
                 <UIcon v-if="loginView(a).spinner" name="i-lucide-loader-circle" class="animate-spin align-middle" />
                 <UIcon v-else-if="loginView(a).icon" :name="loginView(a).icon!" class="align-middle" :class="loginView(a).tone === 'ok' ? 'text-success' : ''" />
                 {{ loginView(a).line }}
@@ -304,7 +361,7 @@ const menuOf = (a: NamedAgent) => [
           </div>
           <div class="flex items-center gap-1 self-end sm:self-center" data-testid="named-agent-row-actions">
             <UButton
-              v-if="loginSupported !== false"
+              v-if="loginSupported !== false && !noLoginKinds.includes(a.kind)"
               size="xs"
               :variant="buttonOf(a).primary ? 'solid' : 'ghost'"
               :color="buttonOf(a).primary ? 'primary' : 'neutral'"

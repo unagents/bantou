@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # desktop の release を mac200（claude-cli）で一通り行う。
-# Usage: packages/desktop/scripts/release.sh [--dry-run] <version>
+# 手順の入口は docs/ops/release.md。先に packages/desktop/scripts/release-preflight.sh <version> で、流す Mac の条件を見る。
+# Usage: packages/desktop/scripts/release.sh [--dry-run] [--skip-e2e] [--no-swap] <version>
+#   --skip-e2e : clone の中で e2e の全件を流さない（review で通った物と同じ中身の時。packages/desktop/CLAUDE.md）
+#   --no-swap  : 公開（release・cask）と後始末までで終わる。末尾の app の入れ替え（sudo -n と koube を使う）をしない
 #   version   : 例 0.1.30（先頭の v は付けない）。develop の今の版と違うこと
 #   --dry-run : 検査・版上げ・署名ビルド・push 可否の確認まで。push・release・cask・入れ替えはしない
 # 流れ: develop を新規 clone → e2e・cargo test → 版上げ commit → 署名ビルド → latest.json
@@ -8,19 +11,24 @@
 #       → develop を push・main を早送り → gh release → cask → cask の commit を push → 後始末 → npm に tarball が出るのを待つ → mac200 の入れ替え
 # 前提（mac200 claude-cli）: gh が GitHub に認証済み、~/.tauri/bantou-updater.key、bun・cargo・jq・/opt/homebrew/bin/brew。
 #   server の publish が要る時は npm にもログイン済み（desktop は packages/server/package.json の版を対の版として埋め込むため、先に公開する）。
-# 署名 identity は ~/.config/bantou/signing-identity（1 行）があれば APPLE_SIGNING_IDENTITY として渡す（無ければ ad-hoc）。
+# 署名 identity は ~/.config/bantou/signing-identity（1 行）があれば APPLE_SIGNING_IDENTITY として渡す。
+#   無ければ環境の APPLE_SIGNING_IDENTITY、それも無ければ tauri.conf.json の signingIdentity で署名する（docs/ops/desktop-signing.md の 5 節）。
 # commit の末尾に足す行があれば ~/.config/bantou/release-trailer に置く（無ければ足さない）。
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 [--dry-run] <version>" >&2
+  echo "Usage: $0 [--dry-run] [--skip-e2e] [--no-swap] <version>" >&2
   exit 1
 }
 
 DRY_RUN=0
+SKIP_E2E=0
+NO_SWAP=0
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
+    --skip-e2e) SKIP_E2E=1 ;;
+    --no-swap) NO_SWAP=1 ;;
     *) usage ;;
   esac
   shift
@@ -55,6 +63,17 @@ on_exit() {
 
 [[ -f "$KEY" ]] || { echo "error: signing key not found: $KEY" >&2; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "error: gh is not logged in to github.com" >&2; exit 1; }
+# @jai-tools/agent-sdk（JAI の SDK）は GitHub Packages から入れる（bunfig.toml）。token は read:packages が要る。値は出さない
+export JAI_NPM_TOKEN="${JAI_NPM_TOKEN:-$(gh auth token 2>/dev/null || true)}"
+# registry を読めない利用者でも、bun の cache に SDK が在れば bun install は registry を読まずに通る（docs/ops/release.md の 1.4 節）
+JAI_SDK_CACHE="${BUN_INSTALL_CACHE_DIR:-$HOME/.bun/install/cache}/@jai-tools"
+if [[ -n "$JAI_NPM_TOKEN" && "$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $JAI_NPM_TOKEN" https://npm.pkg.github.com/@jai-tools%2fagent-sdk)" == 200 ]]; then
+  echo "jai sdk: GitHub Packages is readable"
+elif compgen -G "$JAI_SDK_CACHE/agent-sdk@*@@npm.pkg.github.com@@@1/native/*.node" >/dev/null; then
+  echo "jai sdk: GitHub Packages is not readable; using the copy in the bun cache ($JAI_SDK_CACHE)"
+else
+  echo "error: cannot read @jai-tools/agent-sdk on GitHub Packages, and the bun cache has no copy ($JAI_SDK_CACHE). See docs/ops/release.md section 1.4" >&2; exit 1
+fi
 [[ -e "$WORK" || -e "$OUT" ]] && { echo "error: $WORK or $OUT already exists (left by an earlier run?)" >&2; exit 1; }
 if gh release view "v$VERSION" -R unagents/bantou >/dev/null 2>&1; then
   echo "error: release v$VERSION already exists" >&2
@@ -96,7 +115,12 @@ bun install
 (cd packages/protocol && npm run build)
 bun install
 git checkout -- bun.lock # bun install が書き換えることがある
-(cd packages/desktop && bun run build:sidecar && bun run e2e)
+if [[ "$SKIP_E2E" == 1 ]]; then
+  echo "skip e2e (--skip-e2e)"
+  (cd packages/desktop && bun run build:sidecar)
+else
+  (cd packages/desktop && bun run build:sidecar && bun run e2e)
+fi
 (cd packages/desktop/src-tauri && cargo test)
 if [[ "$PUBLISH_SERVER" == 1 ]]; then
   (cd packages/server && npm test)
@@ -104,15 +128,26 @@ fi
 
 step "bump $OLD -> $VERSION"
 OLD_RE="${OLD//./\\.}"
-sed -i '' "s/\"version\": \"$OLD_RE\"/\"version\": \"$VERSION\"/" packages/desktop/package.json
+# desktop・center-app・web は同じ版で出す（版上げは 8 file。bun.lock は 3 行）
+for p in desktop center-app web; do
+  [[ "$(jq -r .version "packages/$p/package.json")" == "$OLD" ]] || { echo "error: packages/$p is not $OLD" >&2; exit 1; }
+  sed -i '' "s/\"version\": \"$OLD_RE\"/\"version\": \"$VERSION\"/" "packages/$p/package.json"
+done
 # bun.lock の packages/desktop の版は古いまま残っていることがあるので、今の値によらず packages/desktop の欄だけ書き換える
-awk -v v="$VERSION" '/^ *"packages\/desktop": \{/ { d = 1 } d && /"version":/ { sub(/"version": "[^"]*"/, "\"version\": \"" v "\""); d = 0 } { print }' bun.lock >bun.lock.new
+awk -v v="$VERSION" '/^ *"packages\/(desktop|center-app|web)": \{/ { d = 1 } d && /"version":/ { sub(/"version": "[^"]*"/, "\"version\": \"" v "\""); d = 0 } { print }' bun.lock >bun.lock.new
 mv bun.lock.new bun.lock
 sed -i '' "s/^version = \"$OLD_RE\"\$/version = \"$VERSION\"/" packages/desktop/src-tauri/Cargo.toml
 # Cargo.lock には同じ版の別 crate があり得る（例: schannel 0.1.30）。name = "bantou" の直後の版だけ書き換える
 awk -v v="$VERSION" '/^name = "bantou"$/ { b = 1; print; next } b && /^version = / { $0 = "version = \"" v "\""; b = 0 } { print }' packages/desktop/src-tauri/Cargo.lock >packages/desktop/src-tauri/Cargo.lock.new
 mv packages/desktop/src-tauri/Cargo.lock.new packages/desktop/src-tauri/Cargo.lock
-for f in bun.lock packages/desktop/package.json packages/desktop/src-tauri/Cargo.toml packages/desktop/src-tauri/Cargo.lock; do
+sed -i '' "s/^version = \"$OLD_RE\"\$/version = \"$VERSION\"/" packages/center-app/src-tauri/Cargo.toml
+awk -v v="$VERSION" '/^name = "bantou-center-app"$/ { b = 1; print; next } b && /^version = / { $0 = "version = \"" v "\""; b = 0 } { print }' packages/center-app/src-tauri/Cargo.lock >packages/center-app/src-tauri/Cargo.lock.new
+mv packages/center-app/src-tauri/Cargo.lock.new packages/center-app/src-tauri/Cargo.lock
+n="$(git diff -U0 bun.lock | grep -c '^+[^+]' || true)"
+[[ "$n" == 3 ]] || { echo "error: bun.lock changed $n lines (expected 3)" >&2; exit 1; }
+for f in packages/desktop/package.json packages/center-app/package.json packages/web/package.json \
+  packages/desktop/src-tauri/Cargo.toml packages/desktop/src-tauri/Cargo.lock \
+  packages/center-app/src-tauri/Cargo.toml packages/center-app/src-tauri/Cargo.lock; do
   n="$(git diff -U0 "$f" | grep -c '^+[^+]' || true)"
   [[ "$n" == 1 ]] || { echo "error: $f changed $n lines (expected 1)" >&2; exit 1; }
 done
@@ -218,6 +253,11 @@ if [[ "$PUBLISH_SERVER" == 1 ]]; then
     [[ "$i" == 60 ]] && echo "warn: bantou@$SERVER_VERSION is not served by npm yet; the center will retry the update later" >&2
     sleep 20
   done
+fi
+
+if [[ "$NO_SWAP" == 1 ]]; then
+  echo "released $VERSION (sha $SHA, dmg sha256 $DMG_SHA); the app on this Mac was not swapped (--no-swap)"
+  exit 0
 fi
 
 step "swap the app on mac200"

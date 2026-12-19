@@ -253,6 +253,8 @@ export class MockBantou {
    * `namedAgentChanged` are there, and every agent can be logged in. false = an older center: each of them is a validation error.
    */
   agentsV2 = false;
+  /** 0.1.112: the center has the agents' colour and the new-session default (`color`, `isNewSessionDefault`, `setDefaultAgent`). false = a 0.1.111 center: each is a validation error. Needs `agentsV2`. */
+  agents112 = false;
   /** 0.1.111: how long the center takes to answer `namedAgents` (it asks the versions first). */
   namedAgentsDelayMs = 0;
   /** 0.1.111: what `submitAgentCredential` answers (ok false + reason = the center's refusal). The pasted value is never kept (its length is). */
@@ -479,7 +481,12 @@ export class MockBantou {
   /** 0.1.111: an agent as the 0.1.111 center lists it (a seed may leave the new fields out). */
   private v2Agent(a: Record<string, unknown>): Record<string, unknown> {
     const ok = a.login === "OK";
-    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...structuredClone(a), isDefault: false };
+    return { loginStatus: ok ? "SIGNED_IN" : "NEEDS_LOGIN", loginReason: ok ? null : "ログインしていない", loginExpiresAt: null, loginHome: "OWN", loginMethod: null, checkedAt: 1, ...(this.agents112 ? { color: "indigo", isNewSessionDefault: false } : {}), ...structuredClone(a), isDefault: false };
+  }
+  private static readonly COLORS = ["indigo", "sky", "emerald", "lime", "amber", "orange", "rose", "fuchsia"];
+  private nextAgentColor(): string {
+    const used = (this.namedAgents ?? []).map((a) => a.color);
+    return MockBantou.COLORS.reduce((best, c) => (used.filter((u) => u === c).length < used.filter((u) => u === best).length ? c : best), MockBantou.COLORS[0]!);
   }
   /** 0.1.111: an agent's fields on the center, told by `namedAgentChanged`. */
   centerAgentSet(id: string, patch: Record<string, unknown>) {
@@ -687,10 +694,22 @@ export class MockBantou {
       if (String(v.path ?? "").includes("missing")) fail("path の検査に失敗: 実行 file が見つからない");
       // W73: the center's 50-agent limit (the same as the web's fake: the name "over-limit")
       if (v.name === "over-limit") fail("名前つきの agent は 50 個までしか作れない。使わない agent を外してから作る");
-      const a = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+      const a: Record<string, unknown> = { id: `a${list.length}`, name: v.name, kind: v.kind, isDefault: false, path: v.path ?? null, version: v.path ? "9.9.9" : null, versionReason: null, warning: null, login: "UNKNOWN", sessions: [], sessionCount: 0 };
+      if (this.agents112) Object.assign(a, { color: v.color ?? this.nextAgentColor(), isNewSessionDefault: list.length === 0 });
       list.push(a);
-      this.centerNamedAgentChanged(a.id);
+      this.centerNamedAgentChanged(String(a.id));
       return { createNamedAgent: rowOf(a) };
+    }
+    if (op === "SetDefaultAgent") {
+      const target = v.agentId == null ? null : String(v.agentId);
+      if (target && !list.some((x) => x.id === target)) return fail("そのエージェントは無い（外された）");
+      const changed: string[] = [];
+      for (const x of list) {
+        const on = x.id === target;
+        if (x.isNewSessionDefault !== on) { x.isNewSessionDefault = on; changed.push(String(x.id)); }
+      }
+      changed.forEach((id) => this.centerNamedAgentChanged(id));
+      return { setDefaultAgent: changed.map((id) => ({ id })) };
     }
     const a = list.find((x) => x.id === v.id);
     if (!a) return fail("agent が無い");
@@ -705,6 +724,8 @@ export class MockBantou {
     else if (v.path) a.path = v.path;
     if (!("versionReason" in a)) a.versionReason = null;
     if (!("warning" in a)) a.warning = null;
+    if (this.agents112 && v.color) a.color = v.color;
+    if (this.agents112) this.centerNamedAgentChanged(String(a.id));
     return { updateNamedAgent: rowOf(a) };
   }
 
@@ -926,11 +947,16 @@ export class MockBantou {
       case "Agents":
         if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         return { agents: structuredClone(this.centerAgents) };
+      case "AgentLoginKinds":
+        // a row without `login` is a kind with a login (the older specs keep their screen)
+        if (this.centerWithoutAgents) throw new MockGqlError('Cannot query field "agents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
+        return { agents: this.centerAgents.map((a) => ({ id: a.id, login: a.login !== false })) };
       case "NamedAgents":
         if (!this.namedAgents) throw new MockGqlError('Cannot query field "namedAgents" on type "Query".', "GRAPHQL_VALIDATION_FAILED");
         if (this.namedAgentsDelayMs) await new Promise((r) => setTimeout(r, this.namedAgentsDelayMs));
         return { namedAgents: this.namedAgents.map((a) => (this.agentsV2 ? this.v2Agent(a) : structuredClone(a))) };
       case "CreateNamedAgent":
+      case "SetDefaultAgent":
       case "UpdateNamedAgent":
       case "DeleteNamedAgent":
       case "CheckAgentExecutable":
@@ -1247,7 +1273,7 @@ export class MockBantou {
           const [kind, op] = [m?.[1], m?.[2] ?? ""];
           if (kind === "subscription") {
             const vars = variables ?? {};
-            if (op === "NamedAgentChanged" && !this.agentsV2) {
+            if (op === "NamedAgentChanged" && (!this.agentsV2 || (!this.agents112 && /\bcolor\b/.test(query)))) {
               send({ kind: "head", status: 400, contentType: "application/json" });
               send({ kind: "chunk", text: JSON.stringify({ errors: [{ message: 'Cannot query field "namedAgentChanged" on type "Subscription".', extensions: { code: "GRAPHQL_VALIDATION_FAILED" } }] }) });
               send({ kind: "end" });
@@ -1267,6 +1293,9 @@ export class MockBantou {
           }
           let result: { data: unknown } | { errors: { message: string }[] };
           try {
+            if (!this.agents112 && this.namedAgents && (/\bisNewSessionDefault\b/.test(query) || op === "SetDefaultAgent" || (/\bcolor\b/.test(query) && /NamedAgent|CheckAgentLogin/.test(op)))) {
+              throw new MockGqlError('Cannot query field "color" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
+            }
             if (!this.agentsV2 && this.namedAgents && /\bloginStatus\b/.test(query) && op !== "SubmitAgentCredential") {
               throw new MockGqlError('Cannot query field "loginStatus" on type "NamedAgent".', "GRAPHQL_VALIDATION_FAILED");
             }

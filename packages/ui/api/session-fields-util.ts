@@ -9,6 +9,8 @@ export interface SessionFieldSet {
   inputLocked: boolean;
   /** `agent`, `backgroundKnown` and `capabilities { … }` (the agent adapters come together) */
   agent: boolean;
+  /** `tempChat` and `modelExample` inside `capabilities { … }` (asked only with the agent group; a center that rejects the agent group loses this one too) */
+  agentExtras?: boolean;
   /** `model` (W32: the session's own model; null = the agent's default) */
   model: boolean;
   /** `effectiveModel` (W38: the model a launch really uses; null = the agent's own default) */
@@ -19,7 +21,7 @@ export interface SessionFieldSet {
   view?: boolean;
 }
 
-export const ALL_SESSION_FIELDS: SessionFieldSet = { inputLocked: true, agent: true, model: true, effectiveModel: true, agentId: true, view: true };
+export const ALL_SESSION_FIELDS: SessionFieldSet = { inputLocked: true, agent: true, agentExtras: true, model: true, effectiveModel: true, agentId: true, view: true };
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -33,7 +35,9 @@ export function rejectedSessionFields(e: unknown): (keyof SessionFieldSet)[] {
   const m = message(e);
   const out: (keyof SessionFieldSet)[] = [];
   if (/\binputLocked\b/.test(m)) out.push("inputLocked");
-  if (/"(agent|capabilities|outputStyle|backgroundKnown)"/.test(m)) out.push("agent");
+  // without the agent group there is no `capabilities` selection, so its extras go with it
+  if (/"(agent|capabilities|outputStyle|backgroundKnown)"/.test(m)) out.push("agent", "agentExtras");
+  else if (/"(tempChat|modelExample)" on type "AgentCapabilities"/.test(m)) out.push("agentExtras");
   if (/"model" on type "Session"/.test(m)) out.push("model");
   if (/"effectiveModel" on type "Session"/.test(m)) out.push("effectiveModel");
   if (/"(agentId|agentName)" on type "Session"/.test(m)) out.push("agentId");

@@ -65,7 +65,9 @@ test.describe("session agent (W44)", () => {
     await expect(f.getByTestId("settings-agent-current")).toHaveText("今: work（Claude）");
     expect(await withMock(page, (m) => m.setAgentRequests)).toEqual([{ name: "s1", agentId: "a2", acknowledgeNewConversation: null }]);
     await page.keyboard.press("Escape");
-    await expect(page.getByTestId("session-main").getByTestId("session-model-agent")).toHaveText("work");
+    // 0.1.112: no agent name in the header; the icon's title keeps it
+    await expect(page.getByTestId("session-main").getByTestId("session-model-agent")).toHaveCount(0);
+    await expect(page.getByTestId("session-main").getByTestId("session-bar-icon")).toHaveAttribute("title", /work/);
   });
 
   test("(W54) a session whose agent cannot be found shows the reason where it opens, and the agent field picks another", async ({ page }) => {

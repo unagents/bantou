@@ -6,7 +6,7 @@
 import { fetchAgents, type CenterAgent } from "../api";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { namedAgentList, sessionAgentSet, type NamedAgent } from "../api/center";
-import { agentKindLabel, namedAgentChoices } from "../composables/namedAgents";
+import { agentKindLabel, handoffNoteOf, KIND_CHANGE_CONFIRM, namedAgentChoices } from "../composables/namedAgents";
 import { agentMissing, agentOf, namedAgentOf } from "../composables/agentView";
 import type { Session } from "../types";
 
@@ -16,6 +16,8 @@ const emit = defineEmits<{ updated: [] }>();
 /** Named agents (defaults included). null = not loaded yet; "old" = the center has no named agents / no setSessionAgent. */
 const list = ref<NamedAgent[] | null | "old">(null);
 const kinds = ref<CenterAgent[]>([]);
+/** The kind as shown, by the center's label. */
+const kindLabel = (kind: string) => agentKindLabel(kind, kinds.value);
 const loadFailed = ref(false);
 /** The agent the session has now (updated after a save). */
 const currentId = ref<string | undefined>(props.row?.agentId ?? undefined);
@@ -52,7 +54,7 @@ const items = computed(() =>
   namedAgentChoices(Array.isArray(list.value) ? list.value : [], (kind) => {
     const a = kinds.value.find((x) => x.id === kind);
     return a ? { ok: a.available, reason: a.reason } : { ok: true };
-  }),
+  }, kinds.value),
 );
 const picked = computed(() => (Array.isArray(list.value) ? list.value.find((a) => a.id === pick.value) : undefined) ?? null);
 const current = computed(() => (Array.isArray(list.value) ? list.value.find((a) => a.id === currentId.value) : undefined) ?? null);
@@ -61,20 +63,20 @@ const kindChange = computed(() => !!picked.value && picked.value.kind !== curren
 /** Why the save is not possible here (before asking the center). */
 const blocked = computed(() => {
   if (!changed.value) return null;
-  if (kindChange.value && running.value) return `種類が替わる（${agentKindLabel(currentKind.value)} → ${agentKindLabel(picked.value!.kind)}）入れ替えは、先に session をスリープさせてから替えられる`;
+  if (kindChange.value && running.value) return `種類が替わる（${kindLabel(currentKind.value)} → ${kindLabel(picked.value!.kind)}）入れ替えは、先に session をスリープさせてから替えられる`;
   if (busyReason.value) return `今は入れ替えられない（${busyReason.value}）。終わってから、またはスリープさせてから替える`;
   return null;
 });
 const note = computed(() => {
   if (!changed.value || blocked.value) return null;
-  if (kindChange.value) return `${agentKindLabel(currentKind.value)} から ${agentKindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。model の設定も既定に戻る。眠る時に書いた引継ぎは次に起こした時に渡る`;
+  if (kindChange.value) return `${kindLabel(currentKind.value)} から ${kindLabel(picked.value!.kind)} に替えると、会話は引き継がれない（新しい会話で始まる）。model の設定も既定に戻る。${handoffNoteOf(props.row) ?? "引継ぎは次に起こした時に渡る"}`;
   return running.value ? "session を起こし直して切り替える（会話は続く）" : "保存だけする（止まっている・眠っている session は起こさない。次の起動から使う）";
 });
 /** W54: the session's agent cannot be found (the center keeps it in error with the reason); gone once another agent is saved. */
 const repicked = ref(false);
 const missing = computed(() => (repicked.value ? null : agentMissing(props.row)));
 const currentLabel = computed(() => {
-  const k = agentKindLabel(currentKind.value);
+  const k = kindLabel(currentKind.value);
   const c = current.value;
   if (c) return `${c.name}（${k}）`;
   const n = namedAgentOf({ agent: currentKind.value, agentId: currentId.value, agentName: currentName.value });
@@ -114,7 +116,7 @@ async function save(acknowledged = false) {
     currentKind.value = r.agent;
     pick.value = r.agentId;
     repicked.value = true;
-    const shown = namedAgentOf(r) ?? agentKindLabel(r.agent);
+    const shown = namedAgentOf(r) ?? kindLabel(r.agent);
     done.value = (wasRunning ? `agent を ${shown} にして起こし直した` : `agent を ${shown} にした（起こしていない）`) + (wasKindChange ? "。model の設定は既定に戻った" : "");
     emit("updated");
   } catch (e) {
@@ -139,7 +141,7 @@ async function save(acknowledged = false) {
         <UButton label="エージェントを保存" size="sm" :loading="busy" :disabled="disabled || busy || !changed || !!blocked" data-testid="settings-agent-save" @click="save()" />
       </div>
       <div v-if="confirming" class="border-warning flex flex-wrap items-center gap-2 rounded border p-2 text-xs" role="alert" data-testid="settings-agent-confirm">
-        <span class="flex-1">会話は新しく始まる（今の会話は引き継がれない）。替える？</span>
+        <span class="flex-1">{{ KIND_CHANGE_CONFIRM }}</span>
         <UButton size="xs" color="warning" label="新しい会話で替える" data-testid="settings-agent-confirm-ok" @click="save(true)" />
         <UButton size="xs" color="neutral" variant="subtle" label="やめる" data-testid="settings-agent-confirm-cancel" @click="confirming = false" />
       </div>

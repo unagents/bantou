@@ -89,7 +89,8 @@ async function setup(rows: Record<string, unknown>[] = [], env: NodeJS.ProcessEn
   mgr = m;
   return { store, m, center, termClaude, termCodex, switched, removedLogout, running };
 }
-async function until<T>(fn: () => T | null | undefined | false, ms = 5000): Promise<T> {
+// 上限は 20 秒（並べて流して重い時、5 秒では login の結末が間に合わない回があった）
+async function until<T>(fn: () => T | null | undefined | false, ms = 20_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) throw new Error("until: 時間切れ"); await new Promise((r) => setTimeout(r, 20)); }
 }

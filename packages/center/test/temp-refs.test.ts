@@ -56,7 +56,8 @@ test("写し: 間に合わない時は待たずに、写しが無ければ外し
   const refs = createTempRefs({ stateDir: w.state, waitMs: 300, sh });
   const a = await refs.prepare([w.dir]);
   assert.deepEqual([a.map.get(w.dir), a.dropped, a.stale], [undefined, ["ref-docs"], []]);
-  const b = refs.prepare([w.dir]); // まだ走っている物を待つ（2 つ目を起こさない）
+  // まだ走っている物を待つ（2 つ目を起こさない）。ここは写しの終わりを受け取る側なので上限を長くする（300ms だと、並べて流して重い時に門を開けた後の写しが間に合わない）
+  const b = refs.prepare([w.dir], 10_000);
   writeFileSync(go, "");
   assert.equal((await b).map.get(w.dir), w.copy);
   assert.equal(readFileSync(runs, "utf8"), "x\n");

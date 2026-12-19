@@ -20,7 +20,8 @@
       "../../desktop/src-tauri/binaries/bantou-pty-wrapper"
     ],
     "resources": {
-      "../scripts/update-center.sh": "update-center.sh"
+      "../scripts/update-center.sh": "update-center.sh",
+      "../../desktop/src-tauri/binaries/jai-sdk/": "jai-sdk/"
     },
     "targets": [
       "app"
@@ -33,6 +34,7 @@
     ],
     "macOS": {
       "signingIdentity": "bantou code signing",
+      "entitlements": "Entitlements.plist",
       "files": {
         "Library/LaunchAgents/jp.grrow.bantou-center.plist": "launchd/jp.grrow.bantou-center.plist"
       }

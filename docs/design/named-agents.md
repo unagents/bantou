@@ -2,10 +2,42 @@
 
 > **0.1.102 の注**: 端末の道（pty・pty-wrapper・TerminalView・端末の画面の読み取り・statusLine の受け口を使う起動）は 0.1.102 で消えた。全 session が会話の道（claude は stream-json、codex は app-server）で動く。`packages/pty-wrapper` は外れ、`externalBin` は `bantou-center` だけ。以下の pty・wrapper・端末の画面・TerminalView の記述は、0.1.102 より前の設計の記録であり、今の作りではない。今の決定は `docs/design/conversation-view.md` の「0.1.102 の決定」。
 
+> **0.1.112**: 下の「0.1.112 の決定」の章（エージェントの色・新しい session の既定・行の文字を消す）が、0.1.111 の章に足される。0.1.111 の決定は変えない。
+
 > **0.1.111**: 下の「0.1.111 の決定」の章が、以降の章より優先する（既定の agent・token を受け取らない事・未確認の状態は取り消し。末尾の A.16）。
 
 状態: 設計（code は未変更）。前提の change: openspec `add-agent-adapters`、`add-agent-logins`（後者は本書の「openspec へ反映する差分」で直す）。
 起点: develop 0726a6b。並行: `feat/session-model-agent-switch`（Session.model・setSessionModel）、`design/conversation-view`（claude を stream-json で動かす作り替え）。
+
+## 0.1.112 の決定（エージェントの色と、新しい session の既定）
+
+起点: develop 6d28b103（0.1.111）。**エージェントは全て同列**（0.1.111）のまま。色は見分けの印、既定は「新しい session を作る時の初めの選び」であり、行に格の違いは付けない。
+
+### B.0 利用者の指示（原文）
+
+- 「使ってるエージェントの文字列表示は不要。エージェントの設定で、設定したエージェント設定に色を設定できるように。今セッション一覧のセッション名前にアイコンが紫で表示されてるが、この色を設定したエージェント設定の色に合わせるように修正」
+- 「全体共通のエージェントで、デフォルトのエージェントを指定しておけるようにする」
+
+### B.1 決めた事
+
+| 論点 | 決め |
+|---|---|
+| 文字 | session 一覧の行と session の見出し（SessionModelMark）から、使っているエージェントの名前・種類の文字（「Claude · 既定」の「Claude ·」、行の 2 段目の札）を消す。model（「既定」など）は残す。どのエージェントかはアイコンの色で分かる。title / aria-label には名前が残る（色だけに頼らない為）。session の設定のエージェントの選択は名前のまま |
+| 色 | 決まった 8 色の名前（`indigo sky emerald lime amber orange rose fuchsia`）。自由な色は置かない。値（hex）は画面が持つ（indigo は今のアイコンの紫 #6366f1）。agents.json の行の `color`。GraphQL `NamedAgent.color`、`updateNamedAgent(color)`、`createNamedAgent(color)` |
+| 初めの色 | 色の無い（不正な）行を読むと、id `claude` は indigo、ほかは使っていない色を file の順に（使われている回数が最も少ない色。同数なら palette の順 = 全部使っていれば順に回る）。新しい行は同じ規則で初めの色を持ち、追加の画面で変えられる。読んだ時に決めるだけで、次に file を書く時に残る |
+| アイコン | session 一覧の名前の左と見出しのアイコンを、その session の `agentId`（無ければ kind の id）の行の色で出す。行が無い（外された）session は灰色（#64748b）。色が変わると `namedAgentChanged`（`color` を含む）で開いたままの画面も替わる。一覧が未読・0.1.111 の center（色が無い）は今の紫 |
+| 既定 | agents.json の上の段に `defaultAgentId`。GraphQL: `NamedAgent.isNewSessionDefault`、`Query.defaultAgentId`、`Mutation.setDefaultAgent(agentId: String)`（null = 無し。変わった行を返し、`namedAgentChanged` を流す）。web の許可: `updateNamedAgent` は元から、`setDefaultAgent` を足す |
+| 既定の効く所 | ① session の追加の画面で初めから選ばれている（変えられる。2 件以上でも作れる）② `coordinator_session_create` の agent 省略 = 既定（既定が無ければ 1 件ならその行、複数は断る = 今の動き）③ 古い画面の createSession（agent も agentId も無い）も既定を先に使う（`pickAgentRow` の `defaultId`。種類や agentId の指定が先） |
+| 既定の決まり | 既定の行を外したら null（無し）。全く新しい環境（行が 0 件・key 無し）では最初に足した行が既定。key が無く行が在る前からの環境（0.1.111 から上げた時）は id `claude` の行が在ればそれ、無ければ無し。**どれも key が無い時に 1 回だけ**: file に `defaultAgentId`（文字か null）が書かれた後は勝手に変えない（key の無い = まだ決めていない、null = 利用者が無しにした） |
+| 一覧の印 | 既定の行に小さな印「新しい session の既定」。「メイン」などの格の違いに見える言葉は使わない。選ぶのは「新しい session の既定」の select（無しも可） |
+| 互換 | agents.json の version は 2 のまま |
+
+### B.2 0.1.111 の center との互換
+
+- 読み手（`parseRows`）は行を `{ ...a }` で写し、書き手は `agents` の行をそのまま書く。**行の `color` は 0.1.111 の center が書き戻しても残る**。
+- 0.1.111 の `load()` は `{ version, agents }` だけを持つので、**上の段の `defaultAgentId` は 0.1.111 が file を書き戻す時（agent の追加・変更・外す・ログインの成功）に消える**。0.1.112 に戻ると key が無いので、前からの環境の規則（id `claude` の行が在ればそれが既定）で既定が入り直るだけで、壊れない（`named-agents-0112.test.ts`）。利用者が選んだ既定は、0.1.111 を挟むと claude の行か無しに戻る。
+- 新しい画面 + 古い center: `color` `isNewSessionDefault` を含む document は検証で断られる。画面は 0.1.111 の field に落として（記憶する）読み直し、アイコンは今の紫、既定の選択・色の選択は出さない。`namedAgentChanged` の document も同じに落とす。更に古い center（0.1.111 より前）は今まで通り 3 段目（古い field）。
+- 古い画面 + 新しい center: 画面は新しい field を頼まないだけで、`createSession` は既定を先に使う。
 
 ## 0.1.111 の決定（エージェントは全て同列）
 
@@ -618,7 +650,7 @@ extend type Subscription { namedAgentsChanged: [NamedAgent!]! }
 | 動いていて待機 | 記録の agentId を替え、session を止めて新しい実行 file・home で **resume**（会話の id を保つ） | 確認（`acknowledgeNewConversation: true` が要る）。会話の id を消し、記録を sessions.json ⇄ agent-sessions.json へ移し、新しく起動 |
 | 作業中・利用者の入力待ち | 断る（「作業が終わってから」。sleep と同じ判定を使う） | 同左 |
 | 眠っている | 記録だけ替える。次に起きた時に新しい agent で resume | 記録だけ替え、会話の id を消す。起きた時は新しい会話（引継ぎは渡す） |
-| 止まっている（未起動） | 記録だけ替える | 記録だけ替え、会話の id を消す |
+| 止まっている（未起動） | 記録だけ替える | 記録だけ替え、会話の id を消す。center が代替の引継ぎを作り、眠りの形にして次に起こした時に渡す |
 
 - 同じ種類: 会話を続けるのは「見込み」。claude の版によっては持ち主の確認の画面で止まる（4.2 (c)）。center は答えない。画面に出すだけ。確認の文: 「session を再起動して work-claude で続きから再開する。claude の版によっては、会話の続きを使う前に確認が出る」。
 - 種類が替わる: 確認の文: 「claude から codex に替えると会話は引き継がれない（新しい会話で始まる）。作業の引継ぎ（handoff）は渡す」。替える前に、今の agent に引継ぎを書かせる（sleep の流れの「引継ぎ → turn 終わり → 止める」を使い、止まった後に入れ替える）。未読の引継ぎ（unread-handoff）は session に付いた物なので保つ。stand-in（codex の messenger）は種類に従い、起動の時に付け外しされる。
@@ -853,4 +885,5 @@ store は書き換えない。反映の時に以下を当てる。
 - 動いている own の行の session は、置き場の settings.json の token が替わると、起こし直さなくても次の発言から新しい token を使う（claude 2.1.347 の実測）。起こし直しが要るのは terminal → own の切り替えの時。
 - codex の API key の確かめ（`codex login --with-api-key` は値を確かめずに保存し、`login status` も 0 を返すので）: 使い捨ての置き場で `codex exec` を 1 回。model は `gpt-6-luna`、指示は 1 行の file（`model_instructions_file`）、web 検索・権限・環境・apps の指示を切る、sandbox は読むだけ、作業 dir は空、やり直し 0（専用の provider と `features.unbounded_connection_retries=false`。`--disable` は知らない名前で落ちるので使わない）、30 秒で時間切れ。問い合わせは約 26KB（そのままだと既定の model で約 76KB）。分け方: 401 → 無効（保存しない）、403 → 権限が足りない（保存しない）、429・Quota → 上限（認証は通った。保存）、404・400 の model や組織の断り → 認証は通った（保存）、つながらない・時間切れ・見分けられない → 保存しない。この設定を受けない版（turn まで行かない）は、設定を足さずにもう 1 回流す。
 - codex の access token: `eyJ…`（agent identity の JWT）に加え `at-` で始まる値（personal access token）も通す。どちらも codex の login 自身が確かめ、偽の物はその場で断る（at- は server が 403）。断られた時の理由は「無効」、つながらない時は「つながらない」。
-- 直していない物: (1) 端末の codex のログインが切れていて codex の session が動いている時、切り替えは「先に止める」と断るが、ログインが無いと引継ぎを書けず、スリープで止められない。
+- 引継ぎを agent が書けない時（center の代替。`center/src/handoff-fallback.ts`、`resession.ts`）: 会話の文章が引き継げない切替は許容し、その代わり「引継ぎの用意 → 起こした時に引継ぎを確かめて再開」をどの経路でも同じに働かせる。agent が session_resession で書けない時は、center が会話の履歴（hub の直近の頁。無ければ session の名前・作業 dir・agent・最後の状態）から代替の本文を作り、通常の引継ぎと同じ置き場・同じ形（sleepHandoff。参照に `fallback: true`）で保存する。本文の先頭に「agent が書いたものではなく、center が履歴から作った代替」と書き、起こした時の最初の発言（形は変えない）にも同じ趣旨の 1 文が入る。代替を使う場面は 4 つ。(a) jai のスリープ（jai には center の http MCP が付かず session_resession を呼べない。system 指示からも呼べという記述を外した。`AgentWording.noResession`。依頼を貼らず直ちに代替で眠らせる）。(b) 上限到達・認証切れ・応答無しでスリープの依頼が 5 分で期限切れになる時、または依頼の turn が引継ぎを渡さずに終わった時（取り消す代わりに代替で眠らせる。眠らせられなければ従来どおり画面へ失敗を知らせる）。(c) 引継ぎも会話の id も無いスリープを起こす時（wake。直近の会話へ繋ぐ・jai は resume できない、を避ける）。(d) 止まっている・引継ぎの無い眠りの session の種類替え（代替を作って眠りの形にしてから替える。次に起こした時に渡る）。動いている session の種類替えを断る挙動は変えない（上限で止まった session は (b) で眠った後に替える）。直近の turn が error で終わった session（上限・認証切れとみなす）は、スリープの依頼・入れ替えの安全確認（working / needs-input / remote 未完了）を適用せず、依頼を貼らず代替で直ちに眠らせる。依頼の turn が error / aborted で終わった時、または 5 分経っても引継ぎが来ない時（turn が始まっていても）も代替に回す（遅れて届いた通常の引継ぎが先に受かれば通常が勝つ）。画面の注意は、眠っている session は「眠る時に書いた引継ぎ（無ければ代替）」、止まっている session は「center が作る代替（agent が書いた物ではない）」と出し分ける。
+- 直していない物: (1) 端末の codex のログインが切れていて codex の session が動いている時、スリープの依頼は 5 分待った後に代替の引継ぎで眠らせる（待たずに眠らせる判定は無い。上限・認証切れを session の状態として持たないため）。代替は会話の履歴が無い時（center の再起動の後など）、名前・作業 dir・状態だけになる。

@@ -1,10 +1,10 @@
 // The agent list as one screen reads it (named-agents.md A.5): read once, then kept by `namedAgentChanged`. Without that stream (an older
 // center, or a browser that may not keep one more connection, see `canStreamAgents`) it is read again at an interval.
 import { onBeforeUnmount, ref } from "vue";
-import { canStreamAgents, namedAgentList, namedAgentsLegacy, onNamedAgentChanged, type NamedAgent } from "../api/center";
+import { canStreamAgents, namedAgentList, namedAgentsLegacy, namedAgentsNoColor, onNamedAgentChanged, type NamedAgent } from "../api/center";
 import { onSessionsChanged } from "../api/sessions";
 import { isSchemaRejection } from "../api/session-changes-util";
-import { setNamedAgentCount } from "./agentView";
+import { setAgentColors, setNamedAgentCount } from "./agentView";
 import { agentPollMs, mergeAgentList, type AgentsLoad } from "./namedAgents";
 
 /**
@@ -16,6 +16,8 @@ export function useAgentList(follow: "always" | "empty" = "always") {
   const rows = ref<NamedAgent[]>([]);
   /** The center is older than 0.1.111: no paste. */
   const legacy = ref(false);
+  /** The center is older than 0.1.112: no colour, no new-session default (nothing to choose). */
+  const noColor = ref(false);
   let started = false;
   let gone = false;
   let stopStream: (() => void) | null = null;
@@ -38,6 +40,7 @@ export function useAgentList(follow: "always" | "empty" = "always") {
   function show(list: NamedAgent[]) {
     rows.value = list;
     setNamedAgentCount(list.length);
+    setAgentColors(list);
     state.value = list.length ? { kind: "ready", rows: list } : { kind: "empty" };
   }
   /** `quiet`: keep what is shown while reading again. */
@@ -51,6 +54,7 @@ export function useAgentList(follow: "always" | "empty" = "always") {
       const old = await namedAgentsLegacy();
       if (gone || read !== reads) return; // a later read answers
       legacy.value = old;
+      noColor.value = await namedAgentsNoColor();
       answeredAt = Date.now();
       show(mergeAgentList(list, during));
     } catch (e) {
@@ -58,6 +62,7 @@ export function useAgentList(follow: "always" | "empty" = "always") {
       if (isSchemaRejection(e)) {
         rows.value = [];
         setNamedAgentCount(0, false);
+        setAgentColors(null);
         state.value = { kind: "old" };
       } else if (!quiet || state.value.kind === "loading") state.value = { kind: "error", message: (e instanceof Error ? e.message : String(e)).replace(/^.*?OPERATION_FAILED:?\s*/, "") };
     } finally {
@@ -141,5 +146,5 @@ export function useAgentList(follow: "always" | "empty" = "always") {
     if (timer) clearTimeout(timer);
     if (started) document.removeEventListener("visibilitychange", onVisible);
   });
-  return { state, rows, legacy, reload, afterLogin, start };
+  return { state, rows, legacy, noColor, reload, afterLogin, start };
 }

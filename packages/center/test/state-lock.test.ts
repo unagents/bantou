@@ -20,9 +20,10 @@ function temporary(): string {
 function launch(runtime: "node" | "bun", state: string): { child: ChildProcess; ready: Promise<void>; exit: Promise<{ code: number | null; signal: string | null }>; logs: () => string } {
   const source = `import { acquireStateLock } from ${JSON.stringify(moduleUrl)};
 const lock = acquireStateLock(${JSON.stringify(state)});
-process.stdout.write('LOCKED\\n');
 const timer = setInterval(() => {}, 1000);
-process.once('SIGTERM', () => { lock.release(); lock.release(); clearInterval(timer); process.exit(0); });`;
+process.once('SIGTERM', () => { lock.release(); lock.release(); clearInterval(timer); process.exit(0); });
+// LOCKED は SIGTERM の受け口を付けた後に出す（先に出すと、親の SIGTERM が受け口より先に届き、signal で終わる回が在った）
+process.stdout.write('LOCKED\\n');`;
   const args = runtime === "node" ? ["--import", "tsx", "--input-type=module", "-e", source] : ["--eval", source];
   const child = spawn(runtime, args, { cwd: packageDir, env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";

@@ -24,6 +24,7 @@ export function namedAgentView(a: NamedAgent, sessions: string[], v: { version: 
     id: a.id, name: a.name, kind: a.kind, isDefault: a.isDefault, path: a.path ?? null, version: v.version, versionReason: v.versionReason, warning: v.warning ?? null,
     login: STATUS_TO_LOGIN[auth.status] ?? "UNKNOWN", sessions, sessionCount: sessions.length,
     loginStatus: auth.status, loginReason: auth.reason, loginExpiresAt: auth.expiresAt, loginHome: a.home === "terminal" ? "TERMINAL" : "OWN", loginMethod: method ?? (a.method ? a.method.toUpperCase() : a.home !== "terminal" && auth.pastedToken ? "TOKEN" : null), checkedAt: auth.checkedAt,
+    color: a.color, isNewSessionDefault: a.isNewSessionDefault,
   };
 }
 
@@ -55,6 +56,8 @@ export const queryResolvers: Record<string, Resolver> = {
     services.agentAuth?.checkAll("list");
     return Promise.all(list.map(async (a) => namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a, refresh), services.agentAuth?.statusOf(a.id))));
   },
+
+  defaultAgentId: async (_p, _a, { services }) => (services.namedAgents ? await services.namedAgents.defaultId() : null),
 
   agents: async () => {
     await probeAgents();

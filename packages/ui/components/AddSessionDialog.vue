@@ -2,7 +2,7 @@
 import { createSession, createSessionWithAgentId, fetchAgents, sessionPathHints, type CenterAgent } from "../api";
 import { namedAgentList, type NamedAgent } from "../api/center";
 import { isSchemaRejection } from "../api/session-changes-util";
-import { setNamedAgentCount } from "../composables/agentView";
+import { setAgentColors, setNamedAgentCount } from "../composables/agentView";
 import { namedAgentChoices } from "../composables/namedAgents";
 import { DEFAULT_AGENT, showAgentPicker } from "../composables/agentView";
 import { draftError, emptyDraft, toCreate } from "../composables/sessionInstructions";
@@ -44,12 +44,24 @@ const namedItems = computed(() =>
   namedAgentChoices(named.value ?? [], (kind) => {
     const a = agents.value.find((x) => x.id === kind);
     return a ? { ok: a.available, reason: a.reason } : { ok: true };
-  }),
+  }, agents.value),
 );
 const namedPicked = computed(() => named.value?.find((a) => a.id === namedPick.value) ?? null);
 watch(namedPicked, (a) => {
   if (a) agent.value = a.kind;
 });
+const agentsReady = ref(false);
+/** The new-session default is chosen from the start unless it cannot be chosen here (its kind is not usable on this center): then the user chooses. */
+function preselect() {
+  const l = named.value;
+  if (!l || namedPick.value || !agentsReady.value) return;
+  const d = l.find((a) => a.isNewSessionDefault);
+  if (!d) return;
+  const k = agents.value.find((x) => x.id === d.kind);
+  if (k && !k.available) return;
+  namedPick.value = d.id;
+}
+watch(agentsReady, preselect);
 const picked = computed(() => agents.value.find((a) => a.id === agent.value));
 const busy = ref(false);
 const actionError = ref<string | null>(null);
@@ -90,8 +102,10 @@ async function readAgents() {
     if (gone) return;
     list.value = l;
     setNamedAgentCount(l.length);
-    // one agent: chosen for the user; two or more: the user chooses
+    setAgentColors(l);
+    // one agent: chosen for the user; two or more: the center's "new-session default" if it can be used (it can be changed), else the user chooses
     namedPick.value = l.length === 1 ? l[0]!.id : "";
+    preselect();
   } catch (e) {
     if (gone) return;
     if (isSchemaRejection(e)) return void (list.value = "old");
@@ -101,7 +115,7 @@ async function readAgents() {
   }
 }
 onMounted(async () => {
-  fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = []));
+  fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = [])).finally(() => (agentsReady.value = true));
   void readAgents();
   try {
     const h = await sessionPathHints();

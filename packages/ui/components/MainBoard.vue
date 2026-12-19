@@ -13,6 +13,8 @@ import TempChatBand from "./conversation/TempChatBand.vue";
 import TempChatClosed from "./conversation/TempChatClosed.vue";
 import TempChatOpening from "./conversation/TempChatOpening.vue";
 import { useTempChat } from "../composables/useTempChat";
+import { useAgentColors } from "../composables/useAgentColors";
+import { sessionIconColor, sessionIconLabel } from "../composables/agentView";
 import { useConversationDrop } from "../composables/useConversationDrop";
 import { useCenterOld, CENTER_OLD_NOTICE, TERMINAL_VIEW_NOTICE } from "../composables/useCenterOld";
 
@@ -29,6 +31,7 @@ const emit = defineEmits<{
 
 const board = useBoard();
 const { centerList, sessions, activityCounts } = board;
+useAgentColors();
 // UI8: a center without `protocolFeatures` / `conversation-v1` is old: one notice under the header; terminal sessions work as they are.
 const { centerOld } = useCenterOld(() => unref(centerList).reachable);
 const {
@@ -66,7 +69,7 @@ watch(
 /** UI6: the selected session's row from the center (StatusBar reads activity / contextUsage / model from it). */
 const selectedSessionInfo = computed(() => centerList.value.sessions.find((s) => s.name === selectedName.value) ?? null);
 // 一時チャット: 中の ctx は一時チャットの値（main の値は出さない）。
-const tempChat = useTempChat(() => selectedName.value ?? "", () => selectedSessionInfo.value?.agent);
+const tempChat = useTempChat(() => selectedName.value ?? "", () => selectedSessionInfo.value?.agent, () => selectedSessionInfo.value?.capabilities?.tempChat);
 const tempInfo = computed(() => (selectedSessionInfo.value ? { ...selectedSessionInfo.value, contextUsage: null, activity: null, activityAt: null, background: null } : null));
 const selectMissing = computed(
   () => !!props.select && centerList.value.reachable && centerList.value.rev >= 0 && !centerList.value.sessions.some((s) => s.name === props.select),
@@ -203,12 +206,12 @@ defineExpose({ openCenter, openCenterUpdate });
                 :data-name="g.name"
                 :aria-current="g.name === selectedName ? 'true' : undefined"
                 class="flex min-w-0 flex-1 items-center gap-2 py-2 text-left text-sm hover:bg-cork-elevated"
-                :class="[g.name === selectedName ? 'bg-cork-elevated font-semibold' : '', g.agentText || g.unusable ? 'flex-col items-stretch justify-center gap-y-1 px-2' : 'px-3']"
+                :class="[g.name === selectedName ? 'bg-cork-elevated font-semibold' : '', g.unusable ? 'flex-col items-stretch justify-center gap-y-1 px-2' : 'px-3']"
                 @click="openSession(g.name), emit('open', g.name)"
               >
                 <!-- 1 段目: 折り返さない箱。名前だけが残りの幅で切れる。claude だけの行は contents（箱を作らない） -->
-                <div :class="g.agentText || g.unusable ? 'flex w-full min-w-0 items-center gap-1' : 'contents'" data-testid="side-row-line">
-                  <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-4 shrink-0" />
+                <div :class="g.unusable ? 'flex w-full min-w-0 items-center gap-1' : 'contents'" data-testid="side-row-line">
+                  <UIcon name="i-lucide-terminal-square" class="size-4 shrink-0" :style="{ color: sessionIconColor(g) }" :title="g.agentTip" role="img" :aria-label="sessionIconLabel({ agentId: g.agentId, agent: g.agent, agentName: g.modelMark.agentName }, g.agentTip)" data-testid="side-agent-icon" :data-agent-color="sessionIconColor(g)" />
                   <span class="truncate">{{ g.name }}</span>
                   <UIcon
                     v-if="g.instructions"
@@ -243,8 +246,7 @@ defineExpose({ openCenter, openCenterUpdate });
                   <ContextUsage v-else :usage="g.contextUsage" percent-only :class="g.activity || g.progress ? '' : 'ml-auto'" data-scope="side" />
                 </div>
                 <!-- 札は 2 段目（名前を先に読ませる）。claude だけの行には出ない -->
-                <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-nowrap items-center gap-x-1 overflow-hidden" data-testid="side-row-badges">
-                  <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" shrinkable />
+                <span v-if="g.unusable" class="flex min-w-0 flex-nowrap items-center gap-x-1 overflow-hidden" data-testid="side-row-badges">
                   <UBadge
                     v-if="g.unusable"
                     color="warning"

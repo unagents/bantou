@@ -38,7 +38,7 @@ const rects = (row: Locator) =>
       return { x: b.x, y: b.y, w: b.width, h: b.height };
     };
     const btn = li.querySelector("[data-testid=side-row]") ?? li;
-    const items = Array.from(btn.querySelectorAll("[data-testid=agent-mark], [data-testid=side-unusable], [data-testid=side-sleeping], [data-testid=session-activity]")).map(r);
+    const items = Array.from(btn.querySelectorAll("[data-testid=side-unusable], [data-testid=side-sleeping], [data-testid=session-activity]")).map(r);
     const others = Array.from(li.querySelectorAll("button:not([data-testid=side-row])")).map(r);
     return { row: r(li), btn: r(btn), items, others };
   });
@@ -56,7 +56,8 @@ for (const [label, path] of [["default side width", null], ["minimum side width 
       await expect(row).toBeVisible();
       const chars = await visibleChars(nameOf(sideRow(page, n)));
       console.log(`[measure] ${label} ${n}: visible chars ${chars}`);
-      expect(chars).toBeGreaterThanOrEqual(path ? 1 : 10);
+      // 0.1.112: a row of another agent has no badge line any more, it is a claude row (a sleeping one at 160px has no room for its name: as before for claude)
+      expect(chars).toBeGreaterThanOrEqual(path ? (n === NAME16 ? 0 : 1) : 10);
       const r = await rects(row);
       const all = [...r.items, ...r.others];
       console.log("[rects]", n, JSON.stringify(r));
@@ -65,9 +66,9 @@ for (const [label, path] of [["default side width", null], ["minimum side width 
         expect(it.x + it.w).toBeLessThanOrEqual(r.row.x + r.row.w + 0.5);
         for (const o of r.others) expect(overlaps(it, o)).toBe(false);
       }
-      await expect(sideRow(page, n).getByTestId("agent-mark")).toHaveText(/^(Codex|codex)$/);
+      await expect(sideRow(page, n).getByTestId("agent-mark")).toHaveCount(0);
+      await expect(sideRow(page, n)).not.toContainText(/codex/i);
     }
-    await expect(sideRow(page, "cx-gone-0123456").getByTestId("agent-mark")).toHaveText("Codex");
   });
 }
 
@@ -123,9 +124,12 @@ for (const [label, path] of [["240", null], ["160", '{"v":1,"side":160,"middle":
       console.log("[rects]", combo, JSON.stringify(r), await sideRow(page, name).locator("[data-testid=side-row-line] > *").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width))));
       // 2 lines: the first line is one claude row's content, the second a badge line (~ 24 px)
       expect(r.row.h, combo).toBeLessThanOrEqual(claudeH + 32);
-      expect(line1, combo).toBeGreaterThan(0);
-      expect(line1, combo).toBeLessThanOrEqual(32);
-      if (label === "240") expect(chars, combo).toBeGreaterThanOrEqual(10);
+      // 0.1.112: no agent badge; only a row with 使えない has the 2-line shape (the first line is a box), others are one line (contents)
+      if (combo.includes("unusable")) {
+        expect(line1, combo).toBeGreaterThan(0);
+        expect(line1, combo).toBeLessThanOrEqual(32);
+      } else expect(r.row.h, combo).toBeLessThanOrEqual(claudeH + 2);
+      if (label === "240") expect(chars, combo).toBeGreaterThanOrEqual(combo.includes("unusable") ? 10 : 6);
       const all = [...r.items, ...r.others];
       for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) expect(overlaps(all[i], all[j]), `${combo}: ${i}/${j}`).toBe(false);
       for (const it of r.items) {
@@ -164,9 +168,12 @@ for (const side of [160, 240]) {
         expect(m.unW, combo).toBeLessThanOrEqual(0);
         expect(m.unH, combo).toBeLessThanOrEqual(24 * scale);
         expect(r.row.h, combo).toBeLessThanOrEqual(claudeH + 32 * scale);
-        for (const it of r.items) {
-          expect(it.x + it.w, combo).toBeLessThanOrEqual(r.btn.x + r.btn.w + 0.5);
-          expect(it.y + it.h, combo).toBeLessThanOrEqual(r.row.y + r.row.h + 0.5);
+        // only the 2-line rows (使えない) keep their badges inside; the others are claude rows
+        if (combo.includes("unusable")) {
+          for (const it of r.items) {
+            expect(it.x + it.w, combo).toBeLessThanOrEqual(r.btn.x + r.btn.w + 0.5);
+            expect(it.y + it.h, combo).toBeLessThanOrEqual(r.row.y + r.row.h + 0.5);
+          }
         }
         for (const o of r.others) expect(o.x, combo).toBeGreaterThanOrEqual(r.btn.x + r.btn.w - 0.5);
       }

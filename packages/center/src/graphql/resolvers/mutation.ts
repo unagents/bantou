@@ -6,7 +6,7 @@ import { CenterUpdateRefused, CenterUpdateUnavailable } from "../../center-updat
 import { LOGIN_CODE } from "../../login.js";
 import { centerSettingsPatchSchema, projectSettingsPatchSchema } from "../../project-settings.js";
 import { workerReplySchema } from "../../remotes.js";
-import { MODEL_MAX_LENGTH, SESSION_NAME } from "../../sessions.js";
+import { AGENT_OPTION_MAX_LENGTH, MODEL_MAX_LENGTH, SESSION_NAME } from "../../sessions.js";
 import type { GraphqlContext } from "../context.js";
 import { AGENT_GONE, checkExecutable, isKind } from "../../named-agents.js";
 import { namedAgentView } from "./query.js";
@@ -80,7 +80,7 @@ export const mutationResolvers: Record<string, Resolver> = {
     const store = services.namedAgents;
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
-      const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path) });
+      const a = await store.create({ name: String(args.name), kind: String(args.kind), path: args.path == null ? null : String(args.path), color: args.color == null ? null : String(args.color) });
       services.agentAuth?.notify(a.id);
       void services.agentAuth?.check(a.id, false);
       return namedAgentView(a, [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
@@ -91,11 +91,23 @@ export const mutationResolvers: Record<string, Resolver> = {
     if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
     try {
       if (services.agentLogin?.hasActiveAttempt(String(args.id))) throw new Error("ログインの途中。終えるかやめてから名前や path を替える");
-      const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true });
+      const a = await store.update(String(args.id), { name: args.name == null ? null : String(args.name), path: args.path == null ? null : String(args.path), clearPath: args.clearPath === true, color: args.color == null ? null : String(args.color) });
       if (args.path != null || args.clearPath === true) { services.agentLogin?.forgetAgentLoginCheck?.(a.id); services.agentAuth?.invalidate(a.id); }
       services.agentAuth?.notify(a.id);
       // path を変えた時は版の覚えが別の key になり取り直す。sessions は「次の起動から新しい実行 file を使う」session（動いている物は起こし直さない）
       return namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentAuth?.statusOf(a.id));
+    } catch (e) { throw opFailed(e); }
+  },
+  setDefaultAgent: async (_p, args, { services }) => {
+    const store = services.namedAgents;
+    if (!store) throw opFailed(new Error("名前つきの agent を扱えない center"));
+    try {
+      const r = await store.setDefault(args.agentId == null ? null : String(args.agentId));
+      const ids = [...new Set([r.before, r.after].filter((x): x is string => !!x))];
+      for (const id of ids) services.agentAuth?.notify(id);
+      const out = [];
+      for (const id of ids) { const a = await store.get(id); if (a) out.push(namedAgentView(a, services.namedAgentSessions?.(a.id) ?? [], await store.versionOf(a), services.agentAuth?.statusOf(a.id))); }
+      return out;
     } catch (e) { throw opFailed(e); }
   },
   deleteNamedAgent: async (_p, args, { services }) => {
@@ -179,6 +191,13 @@ export const mutationResolvers: Record<string, Resolver> = {
       const { name, model, restart, interrupt } = parse({ name: sessionName, model: z.string().max(MODEL_MAX_LENGTH).optional(), restart: z.boolean().optional(), interrupt: z.boolean().optional() }, dropNull(args));
       // restart の安全確認・stop / start は sessions の serial の中（W38）。断る・失敗した時も保存は済み、答えの modelRestarted / modelRestartReason で返す
       return services.sessions.setModel(name, model ?? null, { restart: restart === true, interrupt: interrupt === true });
+    }),
+
+  // エージェントごとの設定の 1 項目を保存する（model 以外。次の起動から効く）。鍵と値の検査は sessions の中（記述表 options）
+  setSessionAgentOption: (_p, args, { services }) =>
+    run(async () => {
+      const { name, key, value } = parse({ name: sessionName, key: z.string().min(1).max(64), value: z.string().max(AGENT_OPTION_MAX_LENGTH).optional() }, dropNull(args));
+      return services.sessions.setAgentOption(name, key, value ?? null);
     }),
 
   updateSession: (_p, args, { services }) =>

@@ -44,6 +44,61 @@ type AgentIdent = { agent?: string | null; agentId?: string | null; agentName?: 
  * `agentName` even for the default agent (both the kind's id, "claude" / "codex"): that one is shown by the kind's label.
  * The one place that tells the two apart (the board, the headers, the titles, the session's settings).
  */
+/**
+ * 0.1.112: the eight colours of an agent (the center holds the name; see named-agents.md 「0.1.112 の決定」). Light enough on the dark
+ * background (>= 3:1 for an icon). `indigo` is the icon's colour before 0.1.112 (claude's first colour). The label is what the picker says.
+ */
+export const AGENT_COLORS = [
+  { name: "indigo", hex: "#6366f1", label: "紫" },
+  { name: "sky", hex: "#38bdf8", label: "空色" },
+  { name: "emerald", hex: "#34d399", label: "緑" },
+  { name: "lime", hex: "#a3e635", label: "黄緑" },
+  { name: "amber", hex: "#fbbf24", label: "黄" },
+  { name: "orange", hex: "#fb923c", label: "橙" },
+  { name: "rose", hex: "#fb7185", label: "桃" },
+  { name: "fuchsia", hex: "#e879f9", label: "赤紫" },
+] as const;
+export const AGENT_COLOR_DEFAULT = "#6366f1";
+/** The icon of a session whose agent is gone. */
+export const AGENT_COLOR_GONE = "#64748b";
+export const agentColorHex = (name: string | null | undefined): string | null => AGENT_COLORS.find((c) => c.name === name)?.hex ?? null;
+export const agentColorLabel = (name: string | null | undefined): string => AGENT_COLORS.find((c) => c.name === name)?.label ?? "";
+/** The colour a new row starts with: the one least used (the first of the palette on a tie), as the center chooses. */
+export function nextAgentColor(used: readonly (string | null | undefined)[]): string {
+  let best: string = AGENT_COLORS[0].name;
+  let bestN = Infinity;
+  for (const c of AGENT_COLORS) {
+    const n = used.filter((u) => u === c.name).length;
+    if (n < bestN) { best = c.name; bestN = n; }
+  }
+  return best;
+}
+
+/**
+ * The colours of the center's agents by id, as the screens read them (`useAgentList` fills it, `namedAgentChanged` keeps it). `known`: a list
+ * with colours was read (a 0.1.111 center has none: every icon stays purple). An id not in a known list is an agent that was removed.
+ */
+export const agentColors = shallowReactive({ known: false, byId: {} as Record<string, string> });
+export function setAgentColors(list: readonly { id: string; color?: string | null }[] | null): void {
+  const withColor = list?.filter((a) => !!a.color) ?? [];
+  agentColors.known = !!list && list.length > 0 && withColor.length === list.length;
+  agentColors.byId = Object.fromEntries(withColor.map((a) => [a.id, a.color!]));
+}
+
+/** The icon colour (CSS) of a session: its agent's colour; grey when the agent is gone; purple while unknown / on a 0.1.111 center. */
+export function sessionIconColor(s: { agentId?: string | null; agent?: string | null } | undefined): string {
+  if (!agentColors.known) return AGENT_COLOR_DEFAULT;
+  const id = s?.agentId ?? s?.agent ?? DEFAULT_AGENT;
+  const hex = agentColorHex(agentColors.byId[id]);
+  return hex ?? AGENT_COLOR_GONE;
+}
+
+/** The spoken name of a session's agent icon: the agent's name, or 「エージェントが無い」 when its agent was removed. */
+export function sessionIconLabel(s: { agentId?: string | null; agent?: string | null; agentName?: string | null } | undefined, fallback = "エージェント"): string {
+  if (agentColors.known && !agentColors.byId[s?.agentId ?? s?.agent ?? DEFAULT_AGENT]) return "エージェントが無い";
+  return s?.agentName ? `エージェント: ${s.agentName}` : fallback;
+}
+
 /** U1 (A.13-5): how many agent rows the center lists (set by the screens that read the list). With 2 or more, every row is named. */
 export const namedAgentCount = shallowReactive({ value: 0, empty: false });
 /** `empty`: the center answered with 0 rows (not: still reading, an old center, a failed read). */
@@ -111,6 +166,9 @@ export function sessionModelTip(s: Pick<Session, "agent" | "capabilities" | "mod
   return `${base} / model: 既定${used}。${modelDefaultNote(agentOf(s))}`;
 }
 
-/** W33: an example of the model name for the input's help (the shape of that agent's names). */
-export const modelExample = (agent: string): string =>
-  agent === "codex" ? "例: gpt-5-codex、gpt-5" : agent === DEFAULT_AGENT ? "例: opus、sonnet、claude-sonnet-4-5" : "例: その agent の model の名前";
+/**
+ * W33: an example of the model name for the input's help (the shape of that agent's names). `example` = the center's
+ * `capabilities.modelExample`; a center that does not tell it (older) gets the texts below.
+ */
+export const modelExample = (agent: string, example?: string | null): string =>
+  example ? `例: ${example}` : agent === "codex" ? "例: gpt-5-codex、gpt-5" : agent === DEFAULT_AGENT ? "例: opus、sonnet、claude-sonnet-4-5" : "例: その agent の model の名前";

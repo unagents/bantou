@@ -2,7 +2,7 @@
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync, mkdirSync, constants as fsc } from "node:fs";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { checkExecutableQuick, readRemovedDefaults, type AgentKind, type NamedAgentRecord } from "./named-agents.js";
+import { checkExecutableQuick, isKind, readRemovedDefaults, type AgentKind, type NamedAgentRecord } from "./named-agents.js";
 
 export interface MigrateOpts {
   /** center の設定 dir（agents.json・sessions.json・agent-sessions.json・agent-homes/）。 */
@@ -49,7 +49,7 @@ export function migrateAgentsV2(opts: MigrateOpts): MigrateResult {
   const previous = hasAgentsFile || sessionFiles.some((f) => existsSync(join(opts.dir, f)));
   if (!previous) return "fresh";
   const rows: NamedAgentRecord[] = Array.isArray(cur?.agents)
-    ? (cur!.agents as NamedAgentRecord[]).filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && (a.kind === "claude" || a.kind === "codex")).map((a) => ({ ...a }))
+    ? (cur!.agents as NamedAgentRecord[]).filter((a) => a && typeof a.id === "string" && typeof a.name === "string" && isKind(a.kind)).map((a) => ({ ...a }))
     : [];
   if (hasAgentsFile) {
     const bak = `${file}.v1.bak`;

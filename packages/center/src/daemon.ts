@@ -9,12 +9,11 @@ import { createAgentCredential } from "./agent-credential.js";
 import { createAgentAuthState } from "./agent-auth.js";
 import { createBufferBudget } from "./conversation/buffer-budget.js";
 import { createConversationHub } from "./conversation/conversation-hub.js";
-import { resolveCodex } from "./agents/codex/path.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_PORT, type CliArgs } from "./args.js";
 import { createClientKeys, createRangeCheck, ensureInternalToken } from "./client-keys.js";
 import { assertPortFree, PortInUseError, portInUseMessage } from "./port-check.js";
-import { resolveClaude, setClaudeCheck, claudeExecutableProblem, disableLoginShellDiscovery } from "./agents/registry.js";
+import { findExecutable, isClaudeKind, resolveClaude, setClaudeCheck, claudeExecutableProblem, disableLoginShellDiscovery } from "./agents/registry.js";
 import { resolveSessionPath } from "./path-env.js";
 import { createCenterUpdate, workingSessionsOf } from "./center-update.js";
 import { centerName } from "./center-name.js";
@@ -243,7 +242,18 @@ export async function runDaemon(args: CliArgs): Promise<void> {
   });
   namedAgents.sweepEmptyHomes();
   // 名前つきの agent の login（path の無い agent は session の起動と同じ探し方。codex は最初に使う時に探す）
-  let codexExe: Promise<string> | undefined;
+  const defaultExes = new Map<string, Promise<string>>();
+  /** path の無い agent の実行 file。claude は今の探し方、他の部品は最初に使う時に探して覚える（見つからなかった時は覚えない）。 */
+  const defaultExecutableOf = (kind: string): Promise<string> => {
+    if (isClaudeKind(kind)) return claudeNow().then((r) => r.path);
+    let p = defaultExes.get(kind);
+    if (!p) {
+      const found = findExecutable(kind, log).then((x) => { if (x === kind && defaultExes.get(kind) === found) defaultExes.delete(kind); return x; });
+      p = found;
+      defaultExes.set(kind, p);
+    }
+    return p;
+  };
   const agentLogin = createAgentLoginManager({
     store: namedAgents,
     dir: stateDir,
@@ -251,9 +261,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     onSwitched: (id) => { agentAuth.clearAuthFailed(id, "login", true); agentAuth.notify(id); },
     trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
     defaultExecutable: (kind) => {
-      if (kind === "claude") return claudeNow().then((r) => r.path);
-      codexExe ??= resolveCodex(undefined, log).then((r) => { if (!r.ok) codexExe = undefined; return r.ok ? r.path : "codex"; });
-      return codexExe;
+      return defaultExecutableOf(kind);
     },
   });
   // login の状態の導出・確かめ・失敗の印（A.7）。会話の event は hub の observe から入る（sessions は後で作る。呼ばれるのは作られた後）
@@ -275,9 +283,7 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     trust: { store: trustStore, dirsOf: (id) => sessions.launchDirsUsingAgent(id) },
     runningSessions: (id) => sessions.list().filter((x) => x.agentId === id && x.state !== "stopped").map((x) => x.name),
     defaultExecutable: (kind) => {
-      if (kind === "claude") return claudeNow().then((r) => r.path);
-      codexExe ??= resolveCodex(undefined, log).then((r) => { if (!r.ok) codexExe = undefined; return r.ok ? r.path : "codex"; });
-      return codexExe;
+      return defaultExecutableOf(kind);
     },
   });
   const convBudget = createBufferBudget();
@@ -385,6 +391,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     undoTaken: (to, taken) => handoff.undoTaken(to, taken),
     // 引継ぎつきの眠りを新しい会話で起こす時: 引継ぎを取り出して起動の指示にする。resession は後で作るので、呼ばれる時に参照する
     wakeStartup: (name, handoff) => resession.prepareWake(name, handoff),
+    // agent が引継ぎを書けない時の代替（center が会話の履歴から作る）。resession は後で作るので、呼ばれる時に参照する
+    fallbackHandoff: (name, reason) => resession.makeFallbackHandoff(name, reason),
     // model の入れ替えの起こし直しで、スリープ・リセッションの途中・起動の確認の画面を切らない（R20 M-a）
     resessionPending,
     startupPending: (name) => startupInput.pending(name),
@@ -470,6 +478,8 @@ export async function runDaemon(args: CliArgs): Promise<void> {
     // B13: 会話の session のスリープの依頼は supervisor の発言（from は center）で入れ、入れられるかは supervisor の状態で見る（pty・画面に触らない）
     conversationSend: (name, text) => sessions.conversationSend?.(name, text) === true,
     conversationBlock: (name) => sessions.conversationBlock?.(name) ?? null,
+    // 代替の引継ぎの材料: hub に残っている直近の会話（止めた・眠った session の buffer も残っていれば使う）
+    fallbackEvents: (name) => sessions.conversationOf?.(name)?.hub.page(name, { latest: true }, 40).events,
     dir: join(stateDir, "handoffs"),
     log,
   });

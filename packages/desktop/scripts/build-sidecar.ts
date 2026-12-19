@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { jaiBuildArtifact, stageJaiAddon } from "../../center/scripts/stage-jai-addon.js";
 
 // Compiles `packages/center` into a single binary, staging it as a Tauri sidecar.
 // Tauri requires the `-<target-triple>` suffix (see tauri.conf.json `bundle.externalBin`),
@@ -77,6 +78,7 @@ function main() {
     throw new Error(`unsupported target triple: ${triple} (supported: ${Object.keys(BUN_TARGETS).join(", ")})`);
   }
 
+  const addon = jaiBuildArtifact(bunTarget);
   const protocolDir = join(packagesDir, "protocol");
   console.log("Building packages/protocol...");
   execFileSync("npm", ["run", "build"], { cwd: protocolDir, stdio: "inherit" });
@@ -105,6 +107,7 @@ function main() {
   chmodSync(dest, 0o755);
 
   console.log(`Sidecar staged: ${dest}`);
+  stageJaiAddon(join(binariesDir, "jai-sdk"), addon);
 
   buildLegacyWrapperStub(triple, binariesDir);
 }

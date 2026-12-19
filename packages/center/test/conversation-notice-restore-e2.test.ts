@@ -245,7 +245,7 @@ test("E2g3-h 会話の道の restore: claude の記録を先に起こし、codex
     const r = w.make();
     const restoring = r.mgr.restore();
     // 門が閉じている間（codex は起動できない）に claude が準備完了になる = claude は codex を待たない
-    await until(() => r.mgr.conversationOf?.("hc")?.supervisor.state === "ready", 15000);
+    await until(() => r.mgr.conversationOf?.("hc")?.supervisor?.state === "ready", 15000);
     assert.ok(!existsSync(gate), "claude の準備完了は codex の門が開く前");
     writeFileSync(gate, "1");
     await restoring;

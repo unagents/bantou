@@ -126,7 +126,7 @@ export function registerCoordinatorTools(server: McpServer, deps: CoordinatorDep
     {
       title: "新しい project の session を立てる",
       description:
-        "新しい project の session（master-cap）を center の workspace の下に作る。agent = center の設定 → エージェント で付けた名前（省略可。省略した時は、エージェントが 1 件ならそれ、複数なら「決まらない」と名前の一覧つきで断る。知らない名前も一覧つきで断る）。name は英数字と _ - のみ・64 文字以内。同じ名前の session が在れば断る。作業 dir は <workspace>/<name> に決まり、path は指定できない。instructions はその session の最初の追加指示（省略可）。start = false で作るだけにする（既定は起動する）。center 共通の設定（追加の指示など）は desktop の追加と同じに効く。既存の session の削除・変更はできない。返り値 { name, state }",
+        "新しい project の session（master-cap）を center の workspace の下に作る。agent = center の設定 → エージェント で付けた名前（省略可。省略した時は、center の設定の「新しい session の既定」のエージェントで作る（既定が無ければ、エージェントが 1 件ならそれ、複数なら「決まらない」と名前の一覧つきで断る）。知らない名前も一覧つきで断る）。name は英数字と _ - のみ・64 文字以内。同じ名前の session が在れば断る。作業 dir は <workspace>/<name> に決まり、path は指定できない。instructions はその session の最初の追加指示（省略可）。start = false で作るだけにする（既定は起動する）。center 共通の設定（追加の指示など）は desktop の追加と同じに効く。既存の session の削除・変更はできない。返り値 { name, state }",
       inputSchema: {
         name: z.string().max(MAX_SESSION_NAME, `${MAX_SESSION_NAME} 文字以内`).regex(SESSION_NAME, "英数字と _ - のみ"),
         instructions: z.string().max(SESSION_INSTRUCTIONS_MAX, `${SESSION_INSTRUCTIONS_MAX} 文字以内`).optional(),

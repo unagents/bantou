@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { parseConnections } from "../src/mcp-connections.js";
 import { tmpdir } from "node:os";
@@ -81,7 +81,8 @@ let dir: string;
 let config: Config;
 const project = (name: string, path: string): ProjectConfig => ({ name, path, spawn: "same-dir", permissionMode: "auto", autostart: true });
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "center-sess-"));
+  // 実 path にする（macOS の tmpdir は /var → /private/var の symlink で、center は実行 file・cwd を実 path で返す）
+  dir = await realpath(await mkdtemp(join(tmpdir(), "center-sess-")));
   config = parseConfig({ conversationView: false, workspace: join(dir, "ws"), projects: [{ name: "cfg", path: join(dir, "cfgproj") }] }, join(dir, "c.json"));
 });
 afterEach(async () => {
@@ -953,6 +954,9 @@ test("coordinator 移行: 旧 center-settings.json の coordinator を、その 
   assert.deepEqual(data.sessions.main, { "bantou-coordinator": COORD });
   assert.deepEqual(data.common, {});
   // 2 回目の起動: 旧設定が無いので何も変わらない
+  // 会話の id の保存は restore の戻りを待たせない。全部の記録に id が入り、保存が終わるのを待ってから比べる元を読む（待たないと、比べる間に id が増える回がある）
+  for (let i = 0; i < 200 && !(await readJson("sessions.json")).every((r: { conversationId?: string }) => r.conversationId); i++) await new Promise((r) => setTimeout(r, 10));
+  await mgr.flushPersists!(2000);
   const before = await readFile(join(dir, "sessions.json"), "utf8");
   const { mgr: mgr2 } = setup({ legacyMcp });
   await mgr2.restore();
@@ -1009,6 +1013,9 @@ test("旧設定の移行（起動時）: builtin は統括の MCP の server の
   assert.ok(logs.some((l) => /移行失敗/.test(l) && /pre/.test(l)));
   assert.ok(!logs.join("\n").includes("ENV-KEY-VALUE"), "log に鍵の値を出さない");
   // 冪等
+  // 会話の id の保存は restore の戻りを待たせない。全部の記録に id が入り、保存が終わるのを待ってから比べる元を読む（待たないと、比べる間に id が増える回がある）
+  for (let i = 0; i < 200 && !(await readJson("sessions.json")).every((r: { conversationId?: string }) => r.conversationId); i++) await new Promise((r) => setTimeout(r, 10));
+  await mgr.flushPersists!(2000);
   const before = await readFile(join(dir, "sessions.json"), "utf8");
   const { mgr: mgr2 } = setup({ legacyMcp });
   await mgr2.restore();
@@ -1062,6 +1069,9 @@ test("mcp-connections.json 移行: common は center 共通の設定、session �
   assert.ok((await readJson("center-settings.json")).mcpServers.shared);
   assert.ok((await readJson("sessions.json"))[0].settings.mcpServers.extra);
   // 2 回目: file が無いので何も変わらない
+  // 会話の id の保存は restore の戻りを待たせない。全部の記録に id が入り、保存が終わるのを待ってから比べる元を読む（待たないと、比べる間に id が増える回がある）
+  for (let i = 0; i < 200 && !(await readJson("sessions.json")).every((r: { conversationId?: string }) => r.conversationId); i++) await new Promise((r) => setTimeout(r, 10));
+  await mgr.flushPersists!(2000);
   const before = await readFile(join(dir, "sessions.json"), "utf8");
   const { mgr: m2 } = setup({ legacyConnections });
   await m2.restore();
@@ -1904,7 +1914,10 @@ test("R35 L3 会話の session の引継ぎの無い wake が関門で拒まれ�
   const info = mgr.list().find((s) => s.name === "ow3") as { sleeping?: boolean; state?: string; lastError?: string | null };
   assert.notEqual(info.state, "error");
   assert.equal(mgr.conversationOf?.("ow3")?.budget.state("ow3"), "sleeping");
-  const saved = JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as { name: string; sleeping?: boolean }[];
+  // 一覧が sleeping になっても、file への保存はまだ終わっていない回がある。file に sleeping が入るのを待ってから確かめる
+  const readSaved = async () => JSON.parse(await readFile(join(dir, "sessions.json"), "utf8")) as { name: string; sleeping?: boolean }[];
+  for (let i = 0; i < 200 && (await readSaved()).find((s) => s.name === "ow3")?.sleeping !== true; i++) await new Promise((r) => setTimeout(r, 10));
+  const saved = await readSaved();
   assert.equal(saved.find((s) => s.name === "ow3")?.sleeping, true);
   await mgr.delete("ow3");
 });
@@ -1935,6 +1948,8 @@ test("E2-3g3 persist: 保存の途中（書く直前）に外から sessions.jso
   for (let i = 0; i < 200 && !(await readJson("sessions.json"))[0]?.conversationId; i++) await new Promise((r) => setTimeout(r, 10));
   injectAt = n;
   await mgr.create({ name: "b" }); // 保存（persist(adopt)）の始めと書く直前の間に、a の memory が外から書かれる
+  // 狙った保存（会話の id の保存）は create の戻りを待たせない。終わりを待ってから読む（待たないと、外からの書き込みより前の file を読む回がある）
+  await mgr.flushPersists!(2000);
   const rec = (await readJson("sessions.json")).find((r: { name: string }) => r.name === "a");
   assert.deepEqual(rec.settings?.memory, MEM, "外から書かれた memory が消えない");
 });

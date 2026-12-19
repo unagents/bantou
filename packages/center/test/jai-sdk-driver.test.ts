@@ -1,0 +1,145 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { startJaiSdkChild, type JaiSdkDriverOptions } from "../src/agents/jai/sdk-driver.js";
+
+const fixture = fileURLToPath(new URL("./fixtures/fake-jai-session.mjs", import.meta.url));
+const options = { agent: "test-agent", cwd: process.cwd(), builtinTools: true };
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+async function until(predicate: () => boolean): Promise<void> {
+  const end = Date.now() + 3000;
+  while (!predicate()) {
+    assert.ok(Date.now() < end, "event timeout");
+    await delay(10);
+  }
+}
+function create(extra: Partial<JaiSdkDriverOptions> = {}, mode = "normal") {
+  return startJaiSdkChild({
+    command: process.execPath, args: [fixture], cwd: process.cwd(),
+    env: { ...process.env, FAKE_MODE: mode }, closeGraceMs: 50, killGraceMs: 100,
+    ...extra,
+  });
+}
+
+test("SDK driver: query.ready を待ち、二重 start を送らない", async (t) => {
+  const d = create(); t.after(() => d.stop());
+  assert.deepEqual(await d.start(options), { ok: true, sessionId: "jc-1" });
+  assert.equal(typeof d.pid, "number");
+  assert.equal(d.writable, true);
+  assert.deepEqual(await d.start(options), { ok: false, kind: "not_sent" });
+});
+
+test("SDK driver: resume と発言を渡し、SDK event を受け取る", async (t) => {
+  const events: any[] = [];
+  const d = create({ onEvent: (e) => events.push(e) }); t.after(() => d.stop());
+  assert.deepEqual(await d.start({ ...options, resume: "saved-session" }), { ok: true, sessionId: "saved-session" });
+  assert.equal(d.input("input-1", "hello"), true);
+  await until(() => events.some((e) => e.type === "run.completed"));
+  assert.deepEqual(events.find((e) => e.type === "run.started").inputIds, ["input-1"]);
+  assert.equal(events.find((e) => e.type === "run.completed").text, "echo hello");
+});
+
+test("SDK driver: 許可の入れ子の input を保ち、allow に updatedInput を足さない", async (t) => {
+  const events: any[] = [];
+  const asks: any[] = [];
+  const d = create({ onEvent: (e) => events.push(e), onPermission: (p) => { asks.push(p); d.permit(p.id, { behavior: "allow" }); } }, "core-approval");
+  t.after(() => d.stop());
+  assert.equal((await d.start(options)).ok, true);
+  d.input("input-1", "ask-nested");
+  await until(() => events.some((e) => e.type === "run.completed"));
+  assert.equal(asks.length, 1);
+  assert.deepEqual(asks[0].input, { command: "rm x", options: { a: 1, b: [true, null, { x: "y", z: 2 }] } });
+  assert.equal(asks[0].toolUseID, "c-1");
+  assert.equal(events.find((e) => e.type === "run.completed").text, "allowed");
+  assert.equal(events.filter((e) => e.type === "tool.started").length, 1);
+});
+
+test("SDK driver: 許可の受け手が無ければ拒否する", async (t) => {
+  const events: any[] = [];
+  const d = create({ onEvent: (e) => events.push(e) }); t.after(() => d.stop());
+  await d.start(options); d.input("input-1", "ask");
+  await until(() => events.some((e) => e.type === "run.completed"));
+  assert.equal(events.find((e) => e.type === "run.completed").text, "denied no handler");
+  assert.equal(events.some((e) => e.type === "tool.started"), false);
+});
+
+test("SDK driver: interrupt の答えと許可の取り消しを受け取る", async (t) => {
+  const asks: string[] = []; const cancelled: string[] = [];
+  const d = create({ onPermission: (p) => asks.push(p.id), onCancel: (id) => cancelled.push(id) });
+  t.after(() => d.stop());
+  await d.start(options); d.input("input-1", "ask");
+  await until(() => asks.length === 1);
+  assert.deepEqual(await d.interrupt(), { ok: true });
+  assert.deepEqual(cancelled, asks);
+});
+
+test("SDK driver: setModel の成功と失敗を返す", async (t) => {
+  const good = create(); const bad = create({}, "model-fail");
+  t.after(() => good.stop()); t.after(() => bad.stop());
+  await good.start(options); await bad.start(options);
+  assert.deepEqual(await good.setModel("model-a"), { ok: true });
+  assert.deepEqual(await good.setModel(undefined), { ok: true });
+  assert.deepEqual(await bad.setModel("model-a"), { ok: false, kind: "error", code: "invalidConfig", message: "bad model" });
+});
+
+for (const [text, code] of [["bad", "invalid_json"], ["badframe", "invalid_object"]] as const) {
+  test(`SDK driver: ${code} では fail closed で子を止める`, async (t) => {
+    const errors: string[] = [];
+    const d = create({ onProtocolError: (e) => errors.push(e) }); t.after(() => d.stop());
+    await d.start(options); d.input("input-1", text);
+    await until(() => d.exited !== null);
+    assert.deepEqual(errors, [code]);
+    assert.equal(d.writable, false);
+  });
+}
+
+test("SDK driver: 知らない行は読み飛ばし、後の event を受け取る", async (t) => {
+  const events: any[] = [];
+  const d = create({ onEvent: (e) => events.push(e) }); t.after(() => d.stop());
+  await d.start(options); d.input("input-1", "unknown");
+  await until(() => events.some((e) => e.type === "run.completed"));
+  assert.equal(events.find((e) => e.type === "run.completed").text, "echo unknown");
+  assert.equal(d.exited, null);
+});
+
+test("SDK driver: 起動の SDK error を結果で返す", async (t) => {
+  const d = create({}, "auth"); t.after(() => d.stop());
+  assert.deepEqual(await d.start(options), { ok: false, kind: "error", hostKind: "protocol", code: "internal", message: "資格情報がない" });
+});
+
+test("SDK driver: ready が来ない時は timeout を返す", async (t) => {
+  const d = create({}, "silent-start"); t.after(() => d.stop());
+  assert.deepEqual(await d.start(options, { timeoutMs: 100 }), { ok: false, kind: "timeout" });
+});
+
+test("SDK driver: 起動中の終了と終了後の操作は exited を返す", async (t) => {
+  const d = create({}, "exit-soon"); t.after(() => d.stop());
+  assert.deepEqual(await d.start(options, { timeoutMs: 2000 }), { ok: true, sessionId: "jc-1" });
+  await until(() => d.exited !== null);
+  assert.equal(d.exited?.code, 3);
+  assert.deepEqual(await d.interrupt(), { ok: false, kind: "exited" });
+  assert.deepEqual(await d.setModel("x"), { ok: false, kind: "exited" });
+  assert.equal(d.input("late", "hello"), false);
+  assert.equal(d.permit("late", { behavior: "allow" }), false);
+});
+
+test("SDK driver: 存在しない実行 file は例外でなく exited を返す", async (t) => {
+  const d = create({ command: "/nonexistent/jai-sdk-driver-test", args: [] }); t.after(() => d.stop());
+  assert.deepEqual(await d.start(options), { ok: false, kind: "exited" });
+});
+
+test("SDK driver: 起動後の致命の失敗を通知する", async (t) => {
+  const failures: any[] = [];
+  const d = create({ onFatal: (f) => failures.push(f) }); t.after(() => d.stop());
+  await d.start(options); d.input("input-1", "fatal");
+  await until(() => failures.length === 1);
+  assert.deepEqual(failures, [{ kind: "exited", message: "host exited" }]);
+});
+
+test("SDK driver: close と SIGTERM を無視する子は SIGKILL で止める", async (t) => {
+  const d = create({}, "ignore-term"); t.after(() => d.stop());
+  await d.start(options);
+  const result = await d.stop();
+  assert.equal(result.signal, "SIGKILL");
+  assert.deepEqual(await d.stop(), result);
+});

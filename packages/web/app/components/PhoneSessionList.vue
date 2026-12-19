@@ -22,8 +22,12 @@ let stopApprovals: (() => void) | undefined;
 onMounted(() => (stopApprovals = approvals.start()));
 onBeforeUnmount(() => stopApprovals?.());
 
+import { useAgentColors } from "../../../ui/composables/useAgentColors";
+import { sessionIconColor, sessionIconLabel } from "../../../ui/composables/agentView";
+
 const board = useBoard();
 const { centerList, activityCounts } = board;
+useAgentColors();
 const { centerOld } = useCenterOld(() => centerList.value.reachable);
 const { sideRows, activityFilter, toggleFilter, addSessionDisabledReason, onSessionCreated } = useSessionBoard(board, { pick: () => "none" });
 
@@ -145,9 +149,9 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             data-testid="side-row"
             :data-name="g.name"
           >
-            <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3" :class="g.agentText || g.unusable ? 'flex-col items-stretch justify-center gap-y-1.5 px-4' : 'pr-4 pl-4'" data-testid="side-link">
-            <div :class="g.agentText || g.unusable ? 'flex w-full min-w-0 items-center gap-2' : 'contents'" data-testid="side-row-line">
-            <UIcon name="i-lucide-terminal-square" class="text-cork-accent size-6 shrink-0" />
+            <NuxtLink :to="`/s/${encodeURIComponent(g.name)}`" class="flex min-h-18 min-w-0 flex-1 items-center gap-3 py-3" :class="g.unusable ? 'flex-col items-stretch justify-center gap-y-1.5 px-4' : 'pr-4 pl-4'" data-testid="side-link">
+            <div :class="g.unusable ? 'flex w-full min-w-0 items-center gap-2' : 'contents'" data-testid="side-row-line">
+            <UIcon name="i-lucide-terminal-square" class="size-6 shrink-0" :style="{ color: sessionIconColor(g) }" :title="g.agentTip" role="img" :aria-label="sessionIconLabel({ agentId: g.agentId, agent: g.agent, agentName: g.modelMark.agentName }, g.agentTip)" data-testid="side-agent-icon" :data-agent-color="sessionIconColor(g)" />
             <span class="truncate" data-testid="side-row-name">{{ g.name }}</span>
             <UIcon
               v-if="g.instructions"
@@ -181,8 +185,7 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
             />
             <ContextUsage v-else :usage="g.contextUsage" percent-only :class="g.activity || g.progress ? '' : 'ml-auto'" data-scope="side" />
             </div>
-            <span v-if="g.agentText || g.unusable" class="flex min-w-0 flex-nowrap items-center gap-x-2 overflow-hidden" data-testid="side-row-badges">
-              <AgentMark v-if="g.agentText" :text="g.agentText" :tip="g.agentTip" shrinkable />
+            <span v-if="g.unusable" class="flex min-w-0 flex-nowrap items-center gap-x-2 overflow-hidden" data-testid="side-row-badges">
               <UBadge v-if="g.unusable" color="warning" variant="subtle" size="lg" label="使えない" class="shrink-0 whitespace-nowrap" :title="g.unusable" :aria-label="`使えない: ${g.unusable}`" data-testid="side-unusable" />
             </span>
             </NuxtLink>
@@ -204,11 +207,5 @@ const reason = computed(() => health.value?.reason ?? centerList.value.reason);
 }
 .phone-session-rows :deep([data-testid="context-usage"]) {
   font-size: 0.875rem;
-}
-.phone-session-rows :deep([data-testid="agent-mark"]) {
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  padding-left: 0.375rem;
-  padding-right: 0.375rem;
 }
 </style>

@@ -2,9 +2,11 @@
 export const mutationTypeDefs = /* GraphQL */ `
   type Mutation {
     """ 名前つきの agent を作る（path は省けば既定。center が検査する）。 """
-    createNamedAgent(name: String!, kind: String!, path: String): NamedAgent!
+    createNamedAgent(name: String!, kind: String!, path: String, color: String): NamedAgent!
     """ 名前・path を変える（既定の agent は path だけ）。clearPath で既定の探し方に戻す。 """
-    updateNamedAgent(id: String!, name: String, path: String, clearPath: Boolean): NamedAgent!
+    updateNamedAgent(id: String!, name: String, path: String, clearPath: Boolean, color: String): NamedAgent!
+    """ 0.1.112: 新しい session の既定の行を決める（null = 無し）。変わった行（前と後）を返す。 """
+    setDefaultAgent(agentId: String): [NamedAgent!]!
     """ 外す。既定の agent と、使う session が在る agent は断る（OPERATION_FAILED）。 """
     deleteNamedAgent(id: String!): Boolean!
     """ 名前つきの agent の login を始める（docs/design/named-agents.md の credential の取得）。既定の agent・無い agent・10 秒の間隔・同時の上限は OPERATION_FAILED。動いている login が在ればそれを返す。 """
@@ -36,6 +38,8 @@ export const mutationTypeDefs = /* GraphQL */ `
     restartSession(name: String!): Boolean!
     """ session ごとの model を保存する（null・空 = 既定）。center の再起動後も残る。restart: true で動いている session を起こし直して反映する（会話は続き）。省略・false は次の起動から効く。眠っている session は起こさない。他の session は変わらない。 """
     setSessionModel(name: String!, model: String, restart: Boolean, interrupt: Boolean): Session!
+    """ session のエージェントごとの設定の 1 項目を保存する（key は agents の options の key。value が null・空 = 既定に戻す）。次の起動から効く（起こし直さない）。model は setSessionModel で保存する。 """
+    setSessionAgentOption(name: String!, key: String!, value: String): Session!
     """ server の同時実行数を変える（protocol 2.4.0 max-parallel）。maxParallel は 1〜32 の整数か null（既定に戻す）。省くと OPERATION_FAILED（既定に戻すなら null を明示する）。broker に一覧を聞けない時も OPERATION_FAILED（「broker に聞けない: <訳>」）。範囲外・つながっていない・対応していない server には送らず OPERATION_FAILED。答えを 15 秒まで待ち、越えたら OPERATION_FAILED（時間切れ）。server が断った時は ok: false と server の error（maxParallel は変わらない状態）。 """
     setServerMaxParallel(server: String!, maxParallel: Int): SetServerMaxParallelResult!
     """ worker_reply と同じ。server の名前と worker の session-id を指して reply を送る。order は answer / approve / reject（answer は content が本文）。送れたら true。 """

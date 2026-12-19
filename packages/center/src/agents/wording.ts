@@ -13,6 +13,8 @@ export interface AgentWording {
   background: string;
   /** 続きの起動（会話を引き継ぐ起動）の言い方。「<これ> 無し」で新しい会話を表す。 */
   continueWord: string;
+  /** 真 = この agent には session_resession（center の http MCP）が付かない。引継ぎは center が履歴から作る代替で担う（handoff-fallback.ts）。system 指示も呼べと書かない。 */
+  noResession?: boolean;
   /** そのエージェントだけの添え書き（system 指示の道具の節に 1 行足す）。 */
   note?: string;
 }
