@@ -1,6 +1,12 @@
 # JAI 連携：セッション再開時の引継ぎ
 
-## 最新の再開入口（2026-12-19 夕方：0.1.113 は release 済み。release の手順は `docs/ops/release.md`。以下の全節より優先）
+## 最新の再開入口（2026-12-19 夜：0.1.114 は release 済み。JAI の設定を model だけにする修正は次の版に入る。以下の全節より優先）
+
+- **release をする session（mac200）へ: 次の版（0.1.115 以降）に、JAI の設定を model だけにする修正が入る。** 手順は今までどおり `docs/ops/release.md`（preflight → dry-run → 公開）。この修正の為に足す段は無い。
+  - 中身: JAI の設定画面と center の設定から `agent`・`project` の欄を外した。`agent` は code の定数（`packages/center/src/agents/jai/options.ts` の `JAI_DEFAULT_AGENT_ID` = jai-tui の既定の agent）で固定、`project` は橋へ渡さない。橋へ渡す型（`JaiStartParams`）の `agent`・`project` は、後で広げる時の為に残してある。決定の経緯は `docs/jai-agent-decisions.md`。
+  - 保存済みの設定: 古い `agent`・`project` が残っていても、新しい center は読まない。mac200 は 2026-12-19 に読み取りだけで見て 0 件だった。release の前の見直しと、残っていた時の cleanup は `docs/ops/jai-agent-cleanup.md`（cleanup は release の条件ではない）。
+  - 通した確かめ（develop `5e3a9180` に修正を載せた tree、`MacBook-Pro2023`）: center の JAI まわりの test 68 件、ui の test 551 件、center・web・desktop の typecheck、e2e の `named-agents.spec.ts`・`session-agent.spec.ts` 16 件。e2e の全件は流していない。本物の `jai-host` で、bantou の画面から話す確かめはしていない。
+- 0.1.114 は別の session が公開した（release `v0.1.114` = `b3870e1d`、2026-12-19 18:40 JST。`latest.json` も 0.1.114。develop は cask の commit `5e3a9180`）。下の項の「0.1.113」は、その時点の記録。
 
 - **JAI を別のマシンで動かす session へ: 手順は `docs/ops/jai-setup.md`。** tokenbox で認証の file 2 件を置き、`jai-host` を `jai-tools/jai-tui` のその時の最新の release の tag（2026-12-19 時点は `v0.1.12`。版は固定しない）から build して PATH に置く。手順が前提にする互換性は `docs/ops/jai-setup.md` の 0.1 節。認証は store に登録済みで、key 名は vault の対応表（`99_System/tokenbox-usage.md`、vault の commit `652bb2c0`）に在る。
 - **release をする session へ: `jai-host` は release に要らない。** 手順の入口は `docs/ops/release.md`（preflight → dry-run → 公開）。この file の「未実施: 本物の `jai-host` での会話」は JAI 連携の残りで、release の条件ではない。

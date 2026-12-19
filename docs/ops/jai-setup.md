@@ -169,6 +169,7 @@ ls -l "${XDG_CONFIG_HOME:-$HOME/.config}/jai-tui/credentials.enc" "${XDG_DATA_HO
 ## 6. bantou で使う
 
 - bantou の desktop は 0.1.113 以降（JAI を agent の種類に選べる版）。
+- 0.1.114 より後の版では、JAI の設定は model だけ（ほかの agent と同じ）。会話する JAI の agent は jai-tui の既定の agent に固定で、Studio の project は渡さない（利用者の key で話す）。0.1.113・0.1.114 で保存した `agent`・`project` は読まれない（見直しと cleanup は `docs/ops/jai-agent-cleanup.md`）。
 - agent の追加で JAI が選べない・橋が無いと出る時は、5 節の hello を見直し、center（desktop）を起こし直してから見る。
 
 ## 7. 認証を入れ直した時（登録する側のマシン）

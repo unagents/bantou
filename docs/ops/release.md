@@ -8,7 +8,8 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 
 - **`jai-host` は release に要らない。** desktop の build・test・署名・公開のどの段も `jai-host` を使わない（`release.sh`・`packages/desktop/scripts/`・e2e・`src-tauri`・`docs/ops/` に参照は無い）。center の test は偽の橋（`packages/center/test/fixtures/fake-jai-bridge.mjs` と、test が PATH に置く偽の `jai-host`）を使う。`jai-host` が PATH に無い Mac で center の test の全体が通っている。`jai-host` が無い Mac では、app の中で JAI の agent が「選べない（理由つき）」と出るだけ。
 - `docs/jai-integration-handoff.md` の「未実施: 本物の `jai-host` での会話」は JAI 連携の残りの作業で、release の条件ではない。
-- 今の状態（2026-12-19 16:30 に確かめた）: 0.1.113 は公開済み（GitHub release `v0.1.113` = `496cb501`、cask の commit `ee64ee7c`、tap と `latest.json` も 0.1.113）。次に出す版は 0.1.114 以降。
+- 今の状態（2026-12-19 19:40 に確かめた）: 0.1.114 は公開済み（GitHub release `v0.1.114` = `b3870e1d`、cask の commit `5e3a9180`、`latest.json` も 0.1.114。tap は見ていない）。次に出す版は 0.1.115 以降。下の例の版は、出す版に読み替える。
+- 次の版には、JAI の設定を model だけにする修正が入る（`agent`・`project` の欄を外した）。release の段は変わらない。保存済みの古い項目の見直しと cleanup は `docs/ops/jai-agent-cleanup.md`（release の条件ではない。mac200 は 2026-12-19 に 0 件）。
 - 主 repo は GitHub `unagents/bantou`。Gitea は読み取り専用の mirror で、push しない。
 
 ## 1. 流す Mac を決める（preflight）
@@ -16,7 +17,7 @@ bantou の desktop（`bantou.app`・`bantou-center.app`・web の版）を出す
 release は、次が揃った Mac で流す: bun・node・npm・cargo・jq・gh（認証済み）、updater の鍵 `~/.tauri/bantou-updater.key`、署名の証明書（keychain）。揃っているかは script が 1 回で見る。
 
 ```
-packages/desktop/scripts/release-preflight.sh 0.1.114
+packages/desktop/scripts/release-preflight.sh 0.1.115
 ```
 
 - 読むだけで、repo・remote は変えない。署名の試しは一時 file にだけ行い、消す。
@@ -45,10 +46,10 @@ packages/desktop/scripts/release-preflight.sh 0.1.114
 ## 4. dry-run（公開しない通し）
 
 ```
-packages/desktop/scripts/release.sh --dry-run --skip-e2e 0.1.114
+packages/desktop/scripts/release.sh --dry-run --skip-e2e 0.1.115
 ```
 
-- `/tmp/bantou-rel-0.1.114` に develop を新しく clone し、版上げ（8 file）→ 署名 build → dmg に `bantou-center.app` を足す → `latest.json` → push と tap の権限の確かめ、までを行う。push・release・cask の更新はしない。終わると clone を消す。
+- `/tmp/bantou-rel-0.1.115` に develop を新しく clone し、版上げ（8 file）→ 署名 build → dmg に `bantou-center.app` を足す → `latest.json` → push と tap の権限の確かめ、までを行う。push・release・cask の更新はしない。終わると clone を消す。
 - 末尾が `dry-run ok: ... nothing was pushed or published` なら通っている。
 - 証明書の無い Mac で流れだけ見る時は、先頭に `APPLE_SIGNING_IDENTITY=-` を付ける（ad-hoc。公開には使わない）。この形は `MacBook-Pro2023` で 0.1.113 に対して通った（約 4 分、cargo test 170 passed）。
 - clone は `https://github.com/unagents/bantou.git` から取る。git の認証が gh に任せてあれば（`gh auth setup-git`）そのまま通る。
@@ -57,7 +58,7 @@ packages/desktop/scripts/release.sh --dry-run --skip-e2e 0.1.114
 ## 5. 公開
 
 ```
-packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.114 2>&1 | tee /tmp/bantou-release-0.1.114.log
+packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.115 2>&1 | tee /tmp/bantou-release-0.1.115.log
 ```
 
 - 時間が掛かるので background で流し、log を見る。e2e を clone の中で流すなら `--skip-e2e` を外す。
@@ -69,10 +70,10 @@ packages/desktop/scripts/release.sh --skip-e2e --no-swap 0.1.114 2>&1 | tee /tmp
 ## 6. 公開の後の確かめ
 
 ```
-gh release view v0.1.114 -R unagents/bantou --json assets,targetCommitish --jq '{target:.targetCommitish,assets:[.assets[].name]}'
+gh release view v0.1.115 -R unagents/bantou --json assets,targetCommitish --jq '{target:.targetCommitish,assets:[.assets[].name]}'
 curl -fsSL https://github.com/unagents/bantou/releases/latest/download/latest.json | jq -c '{version,pub_date}'
 gh api 'repos/unagents/homebrew-tap/contents/Casks/bantou.rb?ref=main' --jq .content | base64 -d | grep -E '^ *(version|sha256) '
-git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.114
+git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.115
 ```
 
 - 資産が 4 つ（dmg・`bantou.app.tar.gz`・`.sig`・`latest.json`）、`latest.json` と tap の版が出した版、main と tag が版上げの commit、develop がその 1 つ先（cask の commit）である事。
@@ -102,3 +103,4 @@ git ls-remote origin refs/heads/develop refs/heads/main refs/tags/v0.1.114
 - `packages/desktop/scripts/bundle-center-app.sh`・`make-latest-json.sh`・`publish-cask.sh`: `release.sh` が呼ぶ。
 - `docs/ops/desktop-signing.md`: 署名の証明書。
 - `packages/desktop/CLAUDE.md`: E2E、review、release の決まり。
+- `docs/ops/jai-agent-cleanup.md`: JAI の保存済みの `agent`・`project` の見直しと cleanup（release の条件ではない）。
