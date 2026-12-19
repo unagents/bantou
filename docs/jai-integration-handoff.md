@@ -2,7 +2,7 @@
 
 ## 最新の再開入口（2026-12-19 夕方：0.1.113 は release 済み。release の手順は `docs/ops/release.md`。以下の全節より優先）
 
-- **JAI を別のマシンで動かす session へ: 手順は `docs/ops/jai-setup.md`。** tokenbox で認証の file 2 件を置き、`jai-host` を `jai-tools/jai-tui` の `v0.1.11` から build して PATH に置く。認証は store に登録済みで、key 名は vault の対応表（`99_System/tokenbox-usage.md`、vault の commit `652bb2c0`）に在る。
+- **JAI を別のマシンで動かす session へ: 手順は `docs/ops/jai-setup.md`。** tokenbox で認証の file 2 件を置き、`jai-host` を `jai-tools/jai-tui` のその時の最新の release の tag（2026-12-19 時点は `v0.1.12`。版は固定しない）から build して PATH に置く。手順が前提にする互換性は `docs/ops/jai-setup.md` の 0.1 節。認証は store に登録済みで、key 名は vault の対応表（`99_System/tokenbox-usage.md`、vault の commit `652bb2c0`）に在る。
 - **release をする session へ: `jai-host` は release に要らない。** 手順の入口は `docs/ops/release.md`（preflight → dry-run → 公開）。この file の「未実施: 本物の `jai-host` での会話」は JAI 連携の残りで、release の条件ではない。
 - 0.1.113 は別の session が公開した（2026-12-19 16:28。release `v0.1.113` = `496cb501`、cask の commit `ee64ee7c`、tap と `latest.json` も 0.1.113）。JAI の wizard と test の直し（`f796de18`・`84c5962d`）は 0.1.113 に入っている。どの Mac で出たか、署名が証明書つきかは確かめていない。
 - 下の節の「0.1.113 の release はまだ」「develop は `84c5962d`」「main は `ada1efa1`」は古い。
