@@ -107,3 +107,15 @@
 - 今回実施していないもの: 失敗 5 件の修正、全件テストの再実行、実 launchd の検証、署名ビルド、Release 公開、Cask 更新、稼働 Center の停止・登録変更。
 - 残作業・阻害要因は前節までと同じ: installer（pkg）、特権 control helper、system mode の通常更新経路、管理 CLI が未実装。daemon label の不一致（`system/jp.grrow.bantou.center` と予定契約 `system/jp.grrow.bantou-center.daemon`）は未解決。`bantou code signing` の identity が login keychain に見つからない。
 - 次の具体的な手順: (1) 既存の失敗 5 件を今回の作業範囲で直すか別件にするかを利用者と決める。(2) daemon label / manifest / control helper の契約を設計資料で統一する。(3) LaunchDaemon の plist と Center 停止中にも動く管理経路を隔離環境で実装・検証する。
+
+## 2026-12-20: mac200 向けの release 指示の追加（最新）
+
+- ブランチ: `feat/center-system-daemon`。worktree: `/Users/koube/work/orchestration/bantou`（`MacBook-Pro2023`）。
+- 利用者の指示: 判断をこちらへ戻さず、mac200 の session が質問なしで release を流せる指示を push に含めて remote へ同期する。
+- 確認した事実（2026-12-20）: 最新の公開は `v0.1.117`。`origin/develop` は `8476a181`（`bantou 0.1.117 cask`）、`origin/main` は `b0cc324f`。この branch は `origin/develop` を merge 済み（`a6a74e0c`）。merge 後の develop との差は本引継ぎと `packages/center/test/daemon-smoke-service.test.ts` だけだった（この節の commit で指示書が加わる）。service の部分実装（`service-mode.ts`・`service-supervisor.ts`・`state-lock.ts`・center-app の `service.rs`）は `origin/develop` の tree に既に在る。
+- 追加した file: `docs/ops/release-0.1.118-mac200.md`。版（0.1.118）、develop への取り込み、test の判定（既知の失敗の一覧）、`--skip-e2e --no-swap`、報告して終える条件を決めて書いた。手順の正本は `docs/ops/release.md`。
+- この Mac では release を流さない: `bantou code signing` の証明書が keychain に無く、`release.md` 1 節でも preflight NG の記録が在る。
+- この Mac の push: repo の local 設定（`credential.username=claude.cli` と careery の store helper）のままでは `git push --dry-run` が認証で落ちた。設定は変えず、push の時だけ gh の認証（tamamushi）を `-c` で指定する。
+- 今回実施していない物: develop・main の更新、release.sh・preflight の実行、全件 test の再実行、署名 build、公開、cask、app の入れ替え、launchd の登録変更。mac200 で指示書の手順が通るかは未確認。
+- 残作業は前節と同じ（installer、control helper、system mode の通常更新、管理 CLI、daemon label の統一、既知の失敗 5 件の原因）。0.1.118 はこれらを含まない。
+- 次の手順: mac200 の session が `docs/ops/release-0.1.118-mac200.md` を上から流す。
