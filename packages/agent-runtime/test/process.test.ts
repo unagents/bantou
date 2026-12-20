@@ -40,4 +40,15 @@ describe("process utils", () => {
     killGroup(fake(undefined), "SIGTERM", { mode: "lenient" });
     assert.deepEqual(calls, ["SIGTERM"]);
   });
+  it("killGroup lenient does nothing for pid 0 and 1 (never signals own group / all processes)", () => {
+    const calls: string[] = [];
+    const orig = process.kill;
+    process.kill = ((pid: number) => { calls.push(`kill${pid}`); return true; }) as typeof process.kill;
+    try {
+      const fake = (pid: number) => ({ pid, kill: () => { calls.push("child"); return true; } });
+      killGroup(fake(0), "SIGTERM", { mode: "lenient" });
+      killGroup(fake(1), "SIGTERM", { mode: "lenient" });
+    } finally { process.kill = orig; }
+    assert.deepEqual(calls, []);
+  });
 });
