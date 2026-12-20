@@ -58,7 +58,10 @@ export function releasedCenterTests(sizes: readonly (readonly [string, { width: 
       await page.clock.install();
       await page.goto("/");
       await expect(page.getByTestId("side-row")).toHaveCount(1);
-      await page.clock.runFor(5_000);
+      // The sessions' stream's open forgets what was learned about the center's fields (api/sessions.ts, resetNamedAgentCompat), and the list's
+      // first poll (agentPollMs: 15 s, no agent stream on http/1.1) asks the full document once more (refused once, then learned again). Let
+      // that one probe pass (20 s), then count: from there on the refusals must not grow.
+      await page.clock.runFor(20_000);
       const before = JSON.stringify([...stack.refused]);
       const was = new Map(stack.refused);
       await page.clock.runFor(60_000);
