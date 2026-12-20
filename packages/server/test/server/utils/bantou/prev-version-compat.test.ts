@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -18,24 +17,21 @@ const base = (o: Partial<WorkerState>): WorkerState => ({
   last_started_at: "2026-12-01T00:00:00.000Z", last_finished_at: null, ...o,
 });
 
+const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
+
 test("前の版との行き来: Claude の worker は前の版が読み書きしても壊れない。Codex の worker は前の版が読み飛ばす（Claude として再開しない）", async (t) => {
-  let oldDir: string;
-  try {
+  const oldDir = join(pkgDir, "test/fixtures/prev-3e58eeed"); // 前の公開版の写し（git の無い写しでも動く）
     oldDir = await mkdtemp(join(pkgDir, ".prev-compat-"));
   } catch { return t.skip("作業 dir を作れない"); }
   const ws = await mkdtemp(join(tmpdir(), "bantou-prev-ws-"));
   try {
-    for (const f of ["state", "paths"]) {
-      const src = execFileSync("git", ["show", `${PREV}:packages/server/server/utils/bantou/${f}.ts`], { cwd: pkgDir, encoding: "utf8" });
-      await writeFile(join(oldDir, `${f}.ts`), src);
-    }
     const prev = (await import(pathToFileURL(join(oldDir, "state.ts")).href)) as { createStateStore(ws: string): { put(s: unknown): Promise<void>; list(c: string): Promise<Array<{ worker_id: string }>>; flush(): Promise<void> } };
 
     // 新しい版が書く: Claude（plugin_id あり・なし）と Codex
     const nu = createStateStore(ws);
-    await nu.put(base({ worker_id: "w-claude", plugin_id: "claude", model_id: "opus" }));
+    await nu.put(base({ worker_id: "w-claude", agent_selection: sel("claude", "opus") }));
     await nu.put(base({ worker_id: "w-plain" }));
-    await nu.put(base({ worker_id: "w-codex", plugin_id: "codex", model_id: "m1", provider_session_id: "th-1", session_id: "22222222-2222-4222-8222-222222222222" }));
+    await nu.put(base({ worker_id: "w-codex", agent_selection: sel("codex", "m1"), provider_session_id: "th-1", session_id: "22222222-2222-4222-8222-222222222222" }));
     await nu.flush();
     // 新しい版は自分で読み戻せる（Codex の session_id も元のまま）
     const back = await createStateStore(ws).list("cap-a");
@@ -53,7 +49,6 @@ test("前の版との行き来: Claude の worker は前の版が読み書きし
     assert.equal(after?.session_id, "11111111-1111-4111-8111-111111111111");
     assert.match(await readFile(capStateFile(capDir(ws, "cap-a")), "utf8"), /w-plain/);
   } finally {
-    await rm(oldDir, { recursive: true, force: true });
     await rm(ws, { recursive: true, force: true });
   }
 });

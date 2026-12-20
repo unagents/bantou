@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { centerWsUrls, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import { centerWsUrls, type AgentSelection, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
 import { killGroup, type RunMode } from "./claude";
 import { stripNpxEnv } from "./child-env";
 import type { AgentHandle, McpServerDef, RunResult } from "@agent-hand/bantou-agent-bridge/runtime";
@@ -86,10 +86,8 @@ export interface WorkerRunInput {
   model?: string;
   /** launch の workerArgs（claude の extraArgs の後ろに付ける）。reply の起こし直しでは state の物。省略されたら付けない。 */
   workerArgs?: string[];
-  /** 2.5.0: この worker を動かす plugin。無ければ今までの Claude の経路。 */
-  pluginId?: string;
-  /** 2.5.0: catalog の model id（launch の時。reply の起こし直しでは state の物）。 */
-  modelId?: string;
+  /** 2.5.0: この worker の agent と model（launch の agentSelection。reply の起こし直しでは記録の物）。無ければ今までの Claude の経路（model / workerArgs）。 */
+  agentSelection?: AgentSelection;
   /** 再開に使う provider の会話の id（plugin の worker。state の物）。 */
   providerSessionId?: string;
   mode: RunMode;
@@ -271,14 +269,15 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
       tracker.setWaiting(false);
       // plugin の指定（2.5.0）: 許可・使えるか・model を、worker を起こす前に確かめる。通らなければ、起こさずに理由つきの failed を 1 回だけ返す
       let modelValue: string | undefined = input.model;
-      const plug = input.pluginId;
-      if (plug !== undefined) {
-        const chk = deps.agents.check(plug, kind === "launch" ? input.modelId : undefined, { requireModel: kind === "launch" && plug !== "claude" });
+      const selection = input.agentSelection;
+      const plug = selection?.pluginId;
+      if (plug !== undefined && selection !== undefined) {
+        const chk = deps.agents.check(plug, selection.modelId, { requireModel: true });
         if (!chk.ok) {
           log(`plugin の launch / reply を断る: worker_id=${input.workerId} plugin=${plug} kind=${kind}`);
           // 失敗の知らせも他の経路と同じく、server の停止の待ち（settling）に入れる
           beginSettle();
-          if (!aborted) await send({ status: "failed", content: `worker を起こさなかった: ${chk.message}` });
+          if (!aborted) await send({ status: "failed", content: `worker を起こさなかった（unavailable-plugin）: ${chk.message}` });
           return;
         }
         if (chk.modelValue !== undefined) modelValue = chk.modelValue;
@@ -293,8 +292,7 @@ export function createWorkerJob(deps: WorkerDeps, input: WorkerRunInput, kind: "
         ...(input.schema !== undefined ? { schema: input.schema } : {}),
         model: modelValue,
         ...(input.workerArgs !== undefined ? { worker_args: input.workerArgs } : {}),
-        ...(plug !== undefined ? { plugin_id: plug } : {}),
-        ...(input.modelId !== undefined ? { model_id: input.modelId } : {}),
+        ...(selection !== undefined ? { agent_selection: selection } : {}),
         ...(input.providerSessionId !== undefined ? { provider_session_id: input.providerSessionId } : {}),
         last_started_at: startedAt,
         last_finished_at: null,
@@ -419,8 +417,7 @@ export function resumeInput(hit: WorkerHit, prompt: string, sender?: string): Wo
     ...(st.model !== undefined ? { model: st.model } : {}),
     // 起こし直しでも launch の時の workerArgs を付ける（launch の後に画面の値を変えても、その worker の引数は変えない）
     ...(st.worker_args !== undefined ? { workerArgs: st.worker_args } : {}),
-    ...(st.plugin_id !== undefined ? { pluginId: st.plugin_id } : {}),
-    ...(st.model_id !== undefined ? { modelId: st.model_id } : {}),
+    ...(st.agent_selection !== undefined ? { agentSelection: st.agent_selection } : {}),
     ...(st.provider_session_id !== undefined ? { providerSessionId: st.provider_session_id } : {}),
     mode: "resume",
     sessionId: st.session_id,

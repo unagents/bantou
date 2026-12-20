@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
+import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, parseAgentSelection, type AgentSelection, type CenterEndpoint, type SchemaDiscovery } from "@agent-hand/bantou-protocol";
+const isAgentSelection = (v: unknown): v is AgentSelection => parseAgentSelection(v).ok;
 import { capDir, capPluginStateFile, capStateFile, isValidCapName, isValidWorkerId, workerDir } from "./paths";
 
 /**
@@ -26,10 +27,8 @@ export interface WorkerState {
   model?: string;
   /** launch の workerArgs（reply の起こし直しで同じ引数を付ける）。launch に無ければ無し。 */
   worker_args?: string[];
-  /** この worker を動かす plugin（2.5.0）。無ければ Claude（旧い記録・旧い launch）。旧い版の server は無視して読める。 */
-  plugin_id?: string;
-  /** launch の catalog の model id（plugin の launch）。 */
-  model_id?: string;
+  /** launch の agentSelection（2.5.0。版・pluginId・modelId・空の option）。無ければ旧い形（Claude の model / worker_args）。旧い記録は読み替えない。旧い版の server は無視して読める。 */
+  agent_selection?: AgentSelection;
   /** provider 側の会話の id（再開に使う。無ければ session_id）。 */
   provider_session_id?: string;
   last_started_at: string | null;
@@ -46,7 +45,7 @@ export interface WorkerHit {
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === "string";
 
-const isPluginRecord = (st: WorkerState): boolean => st.plugin_id !== undefined && st.plugin_id !== "claude";
+const isPluginRecord = (st: WorkerState): boolean => st.agent_selection !== undefined && st.agent_selection.pluginId !== "claude";
 
 /** 記録 1 つの形を確かめる。合わなければ undefined。 */
 export function parseWorkerState(d: unknown): WorkerState | undefined {
@@ -62,8 +61,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     (o.model !== undefined && !isString(o.model)) ||
     (o.worker_args !== undefined && !isWorkerArgs(o.worker_args)) ||
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
-    (o.plugin_id !== undefined && !isString(o.plugin_id)) ||
-    (o.model_id !== undefined && !isString(o.model_id)) ||
+    (o.agent_selection !== undefined && !isAgentSelection(o.agent_selection)) ||
     (o.provider_session_id !== undefined && !isString(o.provider_session_id)) ||
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
@@ -80,8 +78,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     ...(o.schema !== undefined ? { schema: o.schema } : {}),
     ...(o.model !== undefined ? { model: o.model } : {}),
     ...(o.worker_args !== undefined ? { worker_args: o.worker_args } : {}),
-    ...(o.plugin_id !== undefined ? { plugin_id: o.plugin_id } : {}),
-    ...(o.model_id !== undefined ? { model_id: o.model_id } : {}),
+    ...(o.agent_selection !== undefined ? { agent_selection: o.agent_selection } : {}),
     ...(o.provider_session_id !== undefined ? { provider_session_id: o.provider_session_id } : {}),
     last_started_at: o.last_started_at,
     last_finished_at: o.last_finished_at,

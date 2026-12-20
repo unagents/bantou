@@ -4,7 +4,7 @@ import { isAbsolute } from "node:path";
 import { defaultExecutableResolveDeps, findInPath } from "@agent-hand/bantou-agent-bridge/runtime/executable";
 import { createBuiltinRegistry, type BuiltinRegistryOptions } from "@agent-hand/bantou-agent-bridge/plugins";
 import type { AgentDeps, AgentRegistry, CliProcess, ProbeResult, RunErrorCode } from "@agent-hand/bantou-agent-bridge/runtime";
-import type { PluginInfo } from "@agent-hand/bantou-protocol";
+import { isValidModelId, isValidPluginId, type WorkerCapabilities } from "@agent-hand/bantou-protocol";
 import { DEFAULT_AGENTS_ALLOWED, type Config } from "./config";
 
 /** probe を取り直す間隔（ms）。probe は重いので、答える度には行わない。 */
@@ -64,9 +64,9 @@ export interface AgentHost {
   /** 起動の時の probe を済ませ、一定の間隔で取り直す。失敗しても投げない。 */
   start(): Promise<void>;
   stop(): void;
-  /** server-info の plugins（キャッシュから。probe は行わない）。 */
-  plugins(): PluginInfo[];
-  /** launch / reply の plugin・model の検査。worker を起こす前に使う。 */
+  /** server-info の workerCapabilities（キャッシュから。probe は行わない）。今「使える」と答えた物だけ。古い答えは載せない。 */
+  workerCapabilities(): WorkerCapabilities;
+  /** launch / reply の plugin・model の検査（起動の時点）。worker を起こす前に使う。 */
   check(pluginId: string, modelId: string | undefined, opts: { requireModel: boolean }): LaunchCheck;
 }
 
@@ -77,6 +77,8 @@ export interface AgentHostOptions {
   registry?: AgentRegistry;
   builtin?: BuiltinRegistryOptions;
   intervalMs?: number;
+  /** 時計（テスト用）。 */
+  now?: () => number;
 }
 
 /** config.session.claude（実行 file を決める口）を、実際にある file にする。無ければ null（probe は executable_missing）。 */
@@ -94,21 +96,29 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
   const deps = makeAgentDeps(log);
   const allowed = new Set(config.agents?.allowed ?? DEFAULT_AGENTS_ALLOWED);
   const instances = new Map<string, ReturnType<AgentRegistry["create"]>>();
-  const probes = new Map<string, ProbeResult>();
+  const probes = new Map<string, { r: ProbeResult; at: number }>();
+  const interval = o.intervalMs ?? PROBE_INTERVAL_MS;
+  const now = o.now ?? Date.now;
+  let probing = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let stopped = false;
 
   const probeAll = async (): Promise<void> => {
+    if (probing) return; // 遅い probe に次の probe を重ねない
+    probing = true;
+    try { await probeEach(); } finally { probing = false; }
+  };
+  const probeEach = async (): Promise<void> => {
     await Promise.all(registry.ids().filter((id) => allowed.has(id)).map(async (id) => {
       try {
         let inst = instances.get(id);
         if (!inst) { inst = registry.create(id, deps); instances.set(id, inst); }
         const r = await inst.probe({ platform: process.platform, env: { ...process.env, ...config.session.env } });
-        if (!stopped) probes.set(id, r);
+        if (!stopped) probes.set(id, { r, at: now() });
       } catch (e) {
         // probe の失敗で server は止めない
         log(`agent の probe に失敗（使えない物として扱う）: id=${id} ${e instanceof Error ? clip(e.message, 100) : "error"}`);
-        probes.set(id, { available: false, code: "crashed", reason: "probe failed" });
+        probes.set(id, { r: { available: false, code: "crashed", reason: "probe failed" }, at: now() });
       }
     }));
   };
@@ -118,8 +128,10 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
     if (!allowed.has(id)) return { available: false, code: "not_allowed", text: REASON_TEXT.not_allowed };
     const m = registry.manifest(id);
     if (m.catalog === null) return { available: false, code: "catalog_unavailable", text: REASON_TEXT.catalog_unavailable };
-    const p = probes.get(id);
-    if (!p) return { available: false, code: "probing", text: REASON_TEXT.probing };
+    const e = probes.get(id);
+    // 取り直しが 2 回分の間隔を過ぎても済んでいない（遅い・止まっている）なら、前の答えは「今使える」と言わない
+    if (!e || now() - e.at > 2 * interval) return { available: false, code: "probing", text: REASON_TEXT.probing };
+    const p = e.r;
     return p.available ? { available: true } : { available: false, code: p.code, text: REASON_TEXT[p.code] ?? REASON_TEXT.provider_error };
   };
 
@@ -127,18 +139,19 @@ export function createAgentHost(o: AgentHostOptions): AgentHost {
     registry,
     deps,
     async start() {
-      await probeAll();
+      await Promise.race([probeAll(), new Promise<void>((r) => { const t = setTimeout(r, 15_000); t.unref?.(); })]);
       timer = setInterval(() => { void probeAll(); }, o.intervalMs ?? PROBE_INTERVAL_MS);
       timer.unref?.();
     },
     stop() { stopped = true; if (timer) clearInterval(timer); },
-    plugins() {
-      return registry.ids().slice(0, 16).map((id): PluginInfo => {
-        const m = registry.manifest(id);
-        const models = (m.catalog?.models ?? []).slice(0, 64).map((x) => ({ id: x.id, label: clip(x.label, 100) }));
-        const s = state(id);
-        return s.available ? { id, available: true, models } : { id, available: false, reason: { code: s.code.replaceAll("_", "-"), message: clip(s.text, 200) }, models: [] };
+    workerCapabilities() {
+      const agents = [...registry.ids()].sort().filter(isValidPluginId).slice(0, 16).flatMap((id) => {
+        if (!state(id).available) return [];
+        const cat = registry.manifest(id).catalog;
+        const models = (cat?.models ?? []).filter((x) => isValidModelId(x.id) && x.label.length > 0).slice(0, 64).map((x) => ({ modelId: x.id, label: clip(x.label, 200) }));
+        return models.length === 0 ? [] : [{ pluginId: id, models }];
       });
+      return { launchSchemaVersion: 1, agents };
     },
     check(pluginId, modelId, opts) {
       const s = state(pluginId);

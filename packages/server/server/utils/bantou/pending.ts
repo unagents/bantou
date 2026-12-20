@@ -1,7 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs } from "@agent-hand/bantou-protocol";
+import { isCenterEndpoint, isSchemaDiscovery, isWorkerArgs, parseAgentSelection } from "@agent-hand/bantou-protocol";
+const isAgentSelection = (v: unknown): boolean => parseAgentSelection(v).ok;
 import { isValidCapName, isValidWorkerId, workerDir } from "./paths";
 import type { Job } from "./queue";
 import type { WorkerRunInput } from "./worker";
@@ -30,8 +31,7 @@ function parseJob(v: unknown): PendingJob | undefined {
     (i.mode !== "new" && i.mode !== "resume") ||
     (i.model !== undefined && !isStr(i.model)) ||
     (i.workerArgs !== undefined && !isWorkerArgs(i.workerArgs)) ||
-    (i.pluginId !== undefined && !isStr(i.pluginId)) ||
-    (i.modelId !== undefined && !isStr(i.modelId)) ||
+    (i.agentSelection !== undefined && !isAgentSelection(i.agentSelection)) ||
     (i.providerSessionId !== undefined && !isStr(i.providerSessionId)) ||
     (i.schema !== undefined && !isSchemaDiscovery(i.schema)) ||
     (i.centerName !== undefined && !isStr(i.centerName)) ||
@@ -62,7 +62,7 @@ export async function writePending(workspace: string, jobs: Job[]): Promise<numb
   const plain: PendingJob[] = [];
   const plugin: Array<PendingJob & { seq: number }> = [];
   for (const j of items) {
-    if (j.input.pluginId !== undefined) plugin.push({ ...j, seq: plain.length });
+    if (j.input.agentSelection !== undefined) plugin.push({ ...j, seq: plain.length });
     else plain.push(j);
   }
   await mkdir(workspace, { recursive: true });

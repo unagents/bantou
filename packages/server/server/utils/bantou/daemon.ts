@@ -11,9 +11,10 @@ import {
   SERVER_VERSION_PATTERN,
   parseServerMessage,
   isCenterEndpoint,
-  launchPluginProblem,
+  parseLaunch,
+  checkAgentSelection,
   type CenterEndpoint,
-  type PluginInfo,
+  type WorkerCapabilities,
   type MaxParallelState,
   type ServerMessage,
 } from "@agent-hand/bantou-protocol";
@@ -100,8 +101,8 @@ export interface DispatchDeps {
    * 同時実行数（session.maxParallel）の見方と変え方。set は config.json を書き換えて queue に効かせ、新しい状態を返す（範囲の確かめは dispatcher がする）。
    * 省略時は server-info に maxParallel を入れず、max-parallel には ok: false で答える。
    */
-  /** server-info の plugins（キャッシュから。答える度に probe しない）。省略時は載せない。 */
-  plugins?: () => PluginInfo[];
+  /** server-info の workerCapabilities（キャッシュから。答える度に probe しない）。省略時は載せず、選択つきの launch は断る。 */
+  capabilities?: () => WorkerCapabilities;
   maxParallel?: {
     state(): MaxParallelState;
     set(value: number | null): Promise<MaxParallelState>;
@@ -113,20 +114,6 @@ export interface DispatchDeps {
   log: (msg: string) => void;
 }
 
-/** launch の形（plugin の指定を除く）が整っていて、plugin の指定だけが崩れている時の理由。そうでなければ undefined。 */
-function brokenPluginLaunch(text: string): string | undefined {
-  let v: unknown;
-  try { v = JSON.parse(text); } catch { return undefined; }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return undefined;
-  const o = v as Record<string, unknown>;
-  if (o.protocol !== PROTOCOL_NAME || o.callType !== "invoke" || o.order !== "launch") return undefined;
-  const problem = launchPluginProblem(o);
-  if (problem === undefined) return undefined;
-  // plugin の指定を外した形が launch として読める時だけ（他の項目が壊れた物は今まで通り無視する）
-  const { pluginId: _p, modelId: _m, ...rest } = o;
-  return parseServerMessage(JSON.stringify(rest)) !== undefined ? problem : undefined;
-}
-
 export interface Dispatcher {
   /** center → server の 1 通を処理する。guard に通らない物（exec を含む）は無視する。 */
   handle(m: Pick<InboundMessage, "text" | "meta" | "from_id" | "from_name" | "mode">): Promise<void>;
@@ -134,6 +121,11 @@ export interface Dispatcher {
 
 /** center → server の message を処理する。server は断らない（空きが無ければ queue で待たせる）。 */
 export function createDispatcher(d: DispatchDeps): Dispatcher {
+  const rejectLaunch = async (parentId: string, reason: string, detail: string): Promise<void> => {
+    // parent-id が cap の名前として読める時だけ送る。読めなければ log だけ
+    if (!isValidCapName(parentId) || d.sendToCap === undefined) { d.log(`断りの送り先（parent-id）が読めない: reason=${reason}`); return; }
+    await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: ${detail}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
+  };
   const handle: Dispatcher["handle"] = async (m) => {
     if (m.mode === "ping") return;
     const from = `${m.from_name}(${m.from_id})`;
@@ -141,22 +133,15 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
       d.log(`無視(他 protocol): from=${from} protocol=${String(m.meta?.protocol)}`);
       return;
     }
+    // agentSelection が不正な launch は、待ちに入れる前に、親へ理由つきの失敗を 1 回だけ返す（worker は起こさない）
+    const cl = parseLaunch(m.text);
+    if (cl.kind === "invalid-selection") {
+      d.log(`launch を断る（agentSelection が不正）: from=${from} reason=${cl.reason}`);
+      await rejectLaunch(cl.parentId, cl.reason, `agentSelection が不正（${cl.reason}）`);
+      return;
+    }
     const msg = parseServerMessage(m.text);
     if (!msg) {
-      // launch の形だが plugin の指定（pluginId / modelId）だけが崩れている時は、guard で落ちて答えが無いままにならないよう、送り手へ error を返す
-      const bad = brokenPluginLaunch(m.text);
-      if (bad !== undefined) {
-        d.log(`launch を断る（plugin の指定が崩れている）: from=${from} ${bad}`);
-        // 新しい形の status は作らない。parent-id が読めるなら、ほかの断りと同じ failed の report を 1 回送る。読めない時だけ log に残す
-        let parentId: unknown;
-        try { parentId = (JSON.parse(m.text) as Record<string, unknown>)["parent-id"]; } catch { parentId = undefined; }
-        if (isValidCapName(parentId) && d.sendToCap !== undefined) {
-          await d.sendToCap(parentId, { status: "failed", content: `worker を起こさなかった: launch の plugin の指定が崩れている: ${bad}` }).catch((e: unknown) => d.log(`断りの report を送れない: ${e instanceof Error ? e.message : String(e)}`));
-        } else {
-          d.log(`断りの送り先（parent-id）が読めない: from=${from}`);
-        }
-        return;
-      }
       d.log(`無視: from=${from} text=${ignoreText(m.text)}`);
       return;
     }
@@ -170,6 +155,17 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
         if (!isValidCapName(msg["parent-id"])) {
           d.log(`無視(parent-id が cap の名前の形でない): from=${from} parent-id=${ignoreText(msg["parent-id"])}`);
           return;
+        }
+        // 2.5.0: agentSelection は自分の今の能力で確かめ、知らない plugin / model は待ちに入れる前に断る（別のモデルには替えない）。能力に載せた後で使えなくなった物は起動の時点で断る
+        const sel = msg.agentSelection;
+        if (sel !== undefined) {
+          const chk = d.capabilities === undefined ? ({ ok: false, reason: "unsupported-server" } as const) : checkAgentSelection(d.capabilities(), sel);
+          if (!chk.ok) {
+            const reason = chk.reason === "unsupported-server" ? "unavailable-plugin" : chk.reason;
+            d.log(`launch を断る（agentSelection が今の能力に無い）: from=${from} reason=${reason} plugin=${sel.pluginId}`);
+            await rejectLaunch(msg["parent-id"], reason, `agentSelection を受けられない（${reason}）: plugin=${sel.pluginId} model=${sel.modelId}`);
+            return;
+          }
         }
         const workerId = newWorkerId();
         // center の居場所: launch に `center` が在れば覚えを置き換える。無ければ旧い center（2.0.0）なので覚えを消し、ws 1 個で動く。
@@ -191,9 +187,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           ...(msg.schema !== undefined ? { schema: msg.schema } : {}),
           ...(msg.model !== undefined ? { model: msg.model } : {}),
           ...(msg.workerArgs !== undefined ? { workerArgs: msg.workerArgs } : {}),
-          // 2.5.0: plugin の指定は protocol の guard を通った形。許可・使えるか・model は worker を起こす前に job が確かめる
-          ...(msg.pluginId !== undefined ? { pluginId: msg.pluginId } : {}),
-          ...(msg.modelId !== undefined ? { modelId: msg.modelId } : {}),
+          ...(sel !== undefined ? { agentSelection: { version: 1 as const, pluginId: sel.pluginId, modelId: sel.modelId, agentOptions: {} } } : {}),
           mode: "new",
           sessionId: randomUUID(),
           prompt: msg.prompt,
@@ -237,7 +231,7 @@ export function createDispatcher(d: DispatchDeps): Dispatcher {
           order: "server-info",
           version: d.serverVersion,
           ...(d.maxParallel !== undefined ? { maxParallel: d.maxParallel.state() } : {}),
-          ...(d.plugins !== undefined ? { plugins: d.plugins() } : {}),
+          ...(d.capabilities !== undefined ? { workerCapabilities: d.capabilities() } : {}),
         };
         try {
           await d.replyToSender(sender, JSON.stringify(body));
@@ -463,7 +457,7 @@ export async function startDaemon(configPath: string, deps: DaemonDeps): Promise
       return queue.stop(parentId);
     } },
     makeJob,
-    plugins: () => agents.plugins(),
+    capabilities: () => agents.workerCapabilities(),
     maxParallel: { state: maxParallelState, set: setMaxParallel },
     centers: {
       set: (n, c) => {
