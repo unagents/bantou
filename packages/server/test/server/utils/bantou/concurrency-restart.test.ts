@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { ctlDaemon, sleep } from "../../../helpers/ctl-daemon";
 const sel = (pluginId: string, modelId: string) => ({ version: 1 as const, pluginId, modelId, agentOptions: {} });
 
-const P = (id: string) => ({ pluginId: id, modelId: "m1" });
+const P = (id: string) => ({ agentSelection: { version: 1 as const, pluginId: id, modelId: "m1", agentOptions: {} as Record<string, never> } });
 const withDir = async (f: (dir: string) => Promise<void>): Promise<void> => {
   const dir = await mkdtemp(join(tmpdir(), "bantou-ctl-"));
   try { await f(dir); } finally { await rm(dir, { recursive: true, force: true }); }
