@@ -197,4 +197,36 @@ describe("jai plugin", () => {
     text = null;
     assert.equal(createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) }).manifest.catalog, null);
   });
+  test("probe: catalog は置いた直後の probe で出る・壊れた時は無し。Studio の判定（設定が在る / 名前が無い / 形が崩れている）が probe から返る", async () => {
+    let models: string | null = null;
+    const sdkFiles = new Map<string, string>([
+      [`/d/${JAI_SDK_PINNED_VERSION}/${JAI_SDK_STAMP}`, "a".repeat(64)], [`/d/${JAI_SDK_PINNED_VERSION}/package.json`, JSON.stringify({ version: JAI_SDK_PINNED_VERSION })],
+      [`/d/${JAI_SDK_PINNED_VERSION}/dist/index.js`, ""], [`/d/${JAI_SDK_PINNED_VERSION}/native/${jaiAddonName()}`, ""],
+    ]);
+    const sdk = { env: {}, execPath: "/x", dataRoot: () => "/d", exists: (p: string) => p.endsWith("models.json") ? models !== null : [...sdkFiles.keys()].some((k) => k === p || k.startsWith(p + "/")), readText: (p: string) => (p.endsWith("models.json") ? models : sdkFiles.get(p) ?? null), listDir: () => [JAI_SDK_PINNED_VERSION], packageDir: () => null };
+    const probe = async (home: Record<string, string>) => {
+      const plugin = createJaiPlugin({ sdk, launch: { command: "x", args: [], env: {} }, catalog: () => jaiCatalogNow(sdk) });
+      const fs = { readFile: async (p: string) => home[p] ?? "", writeFile: async () => undefined, exists: async (p: string) => p in home };
+      return createRegistry([plugin]).create("jai", { ...testDeps(), fs }).probe({ platform: process.platform, env: { HOME: "/h" } });
+    };
+    const tui = (project: string) => ({ "/h/.config/jai-tui/config.json": JSON.stringify({ project }) });
+    const studio = (profiles: unknown) => ({ "/h/.config/jai-studio/config.json": JSON.stringify({ profiles }) });
+    const withAuth = { "/h/.config/jai-tui/credentials.enc": "x", "/h/.local/share/jai-tui/secret.key": "x" };
+    // catalog
+    const r0 = await probe(withAuth);
+    assert.equal(r0.available, true);
+    assert.equal(r0.available && r0.catalog, undefined, "models.json が無い間は一覧が出ない");
+    models = JSON.stringify(catalog);
+    const r1 = await probe(withAuth);
+    assert.equal(r1.available && r1.catalog?.models[0].id, "m", "置いた直後の probe で一覧が出る");
+    models = "{bad";
+    const r2 = await probe(withAuth);
+    assert.equal(r2.available && r2.catalog, undefined, "壊れた時は一覧が無い（probe は使える）");
+    // Studio（個人の認証が無い host）
+    assert.equal((await probe({ ...tui("proj"), ...studio({ proj: { k: 1 } }) })).available, true, "project の設定が在る");
+    const noName = await probe({ ...tui("proj"), ...studio({ other: {} }) });
+    assert.equal(noName.available === false && noName.code, "auth_missing", "名前が無い");
+    const bad = await probe({ ...tui("proj"), "/h/.config/jai-studio/config.json": "{not json" });
+    assert.equal(bad.available, true, "形が崩れていて分からない時は止めない");
+  });
 });
