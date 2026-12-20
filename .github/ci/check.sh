@@ -28,7 +28,7 @@ contracts() {
   done
 }
 center_typecheck() {
-  if [[ -f "$DIR/packages/center/tsconfig.public.json" ]]; then in_pkg center npx --no-install tsc --noEmit -p tsconfig.public.json; else in_pkg center npm run typecheck; fi
+  if [[ -f "$DIR/packages/center/tsconfig.public.json" ]]; then in_pkg center node_modules/.bin/tsc --noEmit -p tsconfig.public.json; else in_pkg center npm run typecheck; fi
 }
 
 step() {
