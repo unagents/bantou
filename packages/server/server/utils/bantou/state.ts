@@ -26,6 +26,12 @@ export interface WorkerState {
   model?: string;
   /** launch の workerArgs（reply の起こし直しで同じ引数を付ける）。launch に無ければ無し。 */
   worker_args?: string[];
+  /** この worker を動かす plugin（2.5.0）。無ければ Claude（旧い記録・旧い launch）。旧い版の server は無視して読める。 */
+  plugin_id?: string;
+  /** launch の catalog の model id（plugin の launch）。 */
+  model_id?: string;
+  /** provider 側の会話の id（再開に使う。無ければ session_id）。 */
+  provider_session_id?: string;
   last_started_at: string | null;
   last_finished_at: string | null;
 }
@@ -40,13 +46,23 @@ export interface WorkerHit {
 const isString = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 const isNullableString = (v: unknown): v is string | null => v === null || typeof v === "string";
 
+/**
+ * file に書く形。Claude 以外の plugin の worker は、前の版の server（plugin_id を知らず、session_id を Claude の会話として --resume する）が
+ * Claude として誤って再開しないよう、session_id を null にして plugin_session_id へ移す（前の版は読み飛ばす）。読む側（parseWorkerState）が戻す。
+ */
+function toStored(st: WorkerState): Record<string, unknown> {
+  if (st.plugin_id === undefined || st.plugin_id === "claude") return st as unknown as Record<string, unknown>;
+  const { session_id, ...rest } = st;
+  return { ...rest, session_id: null, plugin_session_id: session_id };
+}
+
 /** 記録 1 つの形を確かめる。合わなければ undefined。 */
 export function parseWorkerState(d: unknown): WorkerState | undefined {
   const o = d as Record<string, unknown> | null;
   if (
     typeof o !== "object" || o === null || Array.isArray(o) ||
     !isString(o.worker_id) || !isValidWorkerId(o.worker_id) ||
-    !isString(o.session_id) ||
+    !(isString(o.session_id) || (o.session_id === null && isString(o.plugin_session_id) && isString(o.plugin_id) && o.plugin_id !== "claude")) ||
     !isString(o.parent_id) ||
     !isString(o.ws) ||
     (o.center_name !== undefined && !isString(o.center_name)) ||
@@ -54,6 +70,9 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     (o.model !== undefined && !isString(o.model)) ||
     (o.worker_args !== undefined && !isWorkerArgs(o.worker_args)) ||
     (o.schema !== undefined && !isSchemaDiscovery(o.schema)) ||
+    (o.plugin_id !== undefined && !isString(o.plugin_id)) ||
+    (o.model_id !== undefined && !isString(o.model_id)) ||
+    (o.provider_session_id !== undefined && !isString(o.provider_session_id)) ||
     !isNullableString(o.last_started_at) ||
     !isNullableString(o.last_finished_at)
   ) {
@@ -61,7 +80,7 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
   }
   return {
     worker_id: o.worker_id,
-    session_id: o.session_id,
+    session_id: o.session_id === null ? (o.plugin_session_id as string) : o.session_id,
     parent_id: o.parent_id,
     ws: o.ws,
     ...(o.center_name !== undefined ? { center_name: o.center_name } : {}),
@@ -69,6 +88,9 @@ export function parseWorkerState(d: unknown): WorkerState | undefined {
     ...(o.schema !== undefined ? { schema: o.schema } : {}),
     ...(o.model !== undefined ? { model: o.model } : {}),
     ...(o.worker_args !== undefined ? { worker_args: o.worker_args } : {}),
+    ...(o.plugin_id !== undefined ? { plugin_id: o.plugin_id } : {}),
+    ...(o.model_id !== undefined ? { model_id: o.model_id } : {}),
+    ...(o.provider_session_id !== undefined ? { provider_session_id: o.provider_session_id } : {}),
     last_started_at: o.last_started_at,
     last_finished_at: o.last_finished_at,
   };
@@ -194,7 +216,7 @@ export function createStateStore(workspace: string, log: (msg: string) => void =
       const b = await book(capName);
       b.records.set(state.worker_id, { ...state });
       // 書く中身は、置き換えた時点のメモリの写し（後の put の写しが後に書かれる）
-      const text = JSON.stringify({ workers: [...b.records.values()] }, null, 2) + "\n";
+      const text = JSON.stringify({ workers: [...b.records.values()].map(toStored) }, null, 2) + "\n";
       const p = b.chain.then(() => write(capName, text));
       b.chain = p.catch(() => {});
       return p;

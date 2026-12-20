@@ -127,3 +127,15 @@ Session login (`session_login` `{ name }` → `{ name, loginUrl }`, `session_log
 types `/login` into the session's pty and waits for the URL, then for the result; see `packages/center/README.md`.
 The center's `GET /events` reports `{"reason":"changed","name"}` when `auth` / `loginUrl` / `loginError` change.
 
+
+### 2.5.0: `pluginId` / `modelId` of launch, `plugins` of server-info
+
+Adds only optional items. Spec of record: `packages/protocol/messenger/PROTOCOL.md`; types, guards and `pluginSupport` in `packages/protocol/src`.
+
+- launch `pluginId` (optional): the plugin that runs the worker. `^[a-z][a-z0-9-]*$` (the id of an agent-bridge runtime manifest), at most 64 characters. Absent = the Claude path as before.
+- launch `modelId` (optional): a model id of the plugin's catalog (the characters of `model`, at most 200). It needs `pluginId` and is not given together with `model`.
+- `model` and `workerArgs` keep their meaning and checks (Claude's model name and Claude's arguments). With `pluginId: "claude"` they work as before. With a `pluginId` other than `claude` they must be absent.
+- These launches are refused (not a launch; no worker starts): `pluginId` / `modelId` present in another shape; `modelId` without `pluginId`; `modelId` together with `model`; a `pluginId` other than `claude` together with `model` or `workerArgs`.
+- server-info `plugins` (optional, same place as `maxParallel`): the plugins the server can run, at most 16. Each: `id`, `available`, `reason: {code, message}` (only when not available; code up to 64, message up to 200 characters), `models: [{id, label}]` (at most 64; label 1-100 characters). No value, path or credential. Over a limit, duplicated ids or any other shape = the list is malformed and read as "unknown"; the server-info answer itself is still read (its `version` and `maxParallel` are used).
+- Reading it: `pluginSupport(info, pluginId)` returns `supported` / `unavailable(reason)` / `unknown`. A server without a usable list (older than 2.5.0): `claude` is `supported` (send the old form of launch, no new items), any other plugin is `unknown`. Do not send `unknown` or `unavailable`.
+- Compatibility: **a server older than 2.5.0 does not refuse a launch that has `pluginId` / `modelId`: it takes it as a launch, ignores the new items and runs Claude** (with `model` if any). So the sender must look at server-info before sending a non-Claude launch, and refuse itself when the server has no `plugins` or does not list the plugin as available. A Claude launch is sent without the new items, so every server version runs it as before. An older reader of server-info ignores `plugins`. `packages/protocol/test/compat.test.mjs` checks the pairs with `test/fixtures/v2.4.0` (and `v2.3.0`).

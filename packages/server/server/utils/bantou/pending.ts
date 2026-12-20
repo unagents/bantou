@@ -28,6 +28,9 @@ function parseJob(v: unknown): PendingJob | undefined {
     (i.mode !== "new" && i.mode !== "resume") ||
     (i.model !== undefined && !isStr(i.model)) ||
     (i.workerArgs !== undefined && !isWorkerArgs(i.workerArgs)) ||
+    (i.pluginId !== undefined && !isStr(i.pluginId)) ||
+    (i.modelId !== undefined && !isStr(i.modelId)) ||
+    (i.providerSessionId !== undefined && !isStr(i.providerSessionId)) ||
     (i.schema !== undefined && !isSchemaDiscovery(i.schema)) ||
     (i.centerName !== undefined && !isStr(i.centerName)) ||
     (i.center !== undefined && !isCenterEndpoint(i.center))
@@ -40,11 +43,19 @@ function parseJob(v: unknown): PendingJob | undefined {
 /** 待っている Job を file に書く（原子的）。ws の token（2.1.0 の center から来た launch では schema の Authorization の値も）が生で入るので本人だけが読める mode（0600）。 */
 export async function writePending(workspace: string, jobs: Job[]): Promise<number> {
   const items: PendingJob[] = jobs.flatMap((j) => (j.input !== undefined ? [{ kind: j.kind, input: j.input, ...(j.queuedAt !== undefined ? { queuedAt: j.queuedAt } : {}) }] : []));
+  // plugin を指した物（pluginId 在り）は `jobs` に入れない。前の版は `jobs` を全部 Claude として起こすため、別の key `pluginJobs` に置いて読み飛ばさせる。
+  // seq = その物の前に在る `jobs` の件数（元の順に戻す為）
+  const plain: PendingJob[] = [];
+  const plugin: Array<PendingJob & { seq: number }> = [];
+  for (const j of items) {
+    if (j.input.pluginId !== undefined) plugin.push({ ...j, seq: plain.length });
+    else plain.push(j);
+  }
   const path = join(workspace, PENDING_FILE);
   await mkdir(dirname(path), { recursive: true });
   // 一時 file の名前は書くたびに変える（変化のたびの持ち出しと、自己更新の持ち出しが重なっても互いに壊さない）
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  await writeFile(tmp, JSON.stringify({ jobs: items }) + "\n", { mode: 0o600 });
+  await writeFile(tmp, JSON.stringify({ jobs: plain, ...(plugin.length > 0 ? { pluginJobs: plugin } : {}) }) + "\n", { mode: 0o600 });
   await rename(tmp, path);
   return items.length;
 }
@@ -60,8 +71,18 @@ export async function takePending(workspace: string): Promise<{ jobs: PendingJob
   }
   let list: unknown[] = [];
   try {
-    const d = JSON.parse(raw) as { jobs?: unknown };
-    if (Array.isArray(d.jobs)) list = d.jobs;
+    const d = JSON.parse(raw) as { jobs?: unknown; pluginJobs?: unknown };
+    if (Array.isArray(d.jobs)) list = [...d.jobs];
+    // plugin を指した待ち（seq の位置へ戻す）。`jobs` の方に pluginId が混ざっていても、そのまま読む
+    if (Array.isArray(d.pluginJobs)) {
+      const extra = d.pluginJobs.filter((x): x is Record<string, unknown> => typeof x === "object" && x !== null);
+      let shift = 0;
+      for (const x of [...extra].sort((a, b) => (typeof a.seq === "number" ? a.seq : Infinity) - (typeof b.seq === "number" ? b.seq : Infinity))) {
+        const at = typeof x.seq === "number" && x.seq >= 0 ? Math.min(x.seq + shift, list.length) : list.length;
+        list.splice(at, 0, x);
+        shift++;
+      }
+    }
   } catch {
     return { jobs: [], skipped: 1 };
   }
