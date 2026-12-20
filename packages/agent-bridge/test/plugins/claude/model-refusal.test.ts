@@ -51,7 +51,7 @@ test("漏れ: 入力の語のうち、決まった文とモデルの値に無い
 });
 
 test("漏れ: 入力に決まった文の語・モデルの値が混ざっても、出るのは決まった文だけ", () => {
-  const out = modelRefusalText(`model ${M} not found\nsk-ant-FAKEFAKE12345678 and ${M}2`, M)!;
+  const out = modelRefusalText(`model ${M} does not exist\nsk-ant-FAKEFAKE12345678 and ${M}2`, M)!;
   assert.equal(out, sentence(M, "見つからない"));
 });
 
@@ -59,10 +59,9 @@ test("種類: 提供元の 404 / 400 / 403 の JSON・selected model の文・�
   const cases: [string, string, string][] = [
     ["404 JSON", `API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: ${M}"}}`, "見つからない"],
     ["issue with the selected model（not exist）", `There's an issue with the selected model (${M}). It may not exist or you may not have access to it.`, "見つからない"],
-    ["400 JSON（目印なし・model の断り）", `{"type":"error","error":{"type":"invalid_request_error","message":"invalid model ${M}"}}`, "分からない"],
+    ["400 JSON（model の断り）", `{"type":"error","error":{"type":"invalid_request_error","message":"invalid model ${M}"}}`, "分からない"],
     ["selected model だけ", `There's an issue with the selected model (${M}).`, "分からない"],
     ["403 JSON", `API Error: 403 {"type":"error","error":{"type":"permission_error","message":"model access denied"}}`, "権限が無い"],
-    ["forbidden", `Forbidden: model ${M}`, "権限が無い"],
     ["地域", `model ${M} is not available in your region`, "この地域では使えない"],
     ["country", `Model is not available in your country`, "この地域では使えない"],
     ["codex not supported", `The '${M}' model is not supported when using Codex with a ChatGPT account.`, "この使い方では使えない"],
@@ -81,10 +80,10 @@ test("D119: モデルと関係ない文は、種類の目印があっても決�
   for (const t of unrelated) assert.equal(modelRefusalText(t, M), undefined, t);
 });
 
-test("D119: 起動の値が文に在れば文脈あり（model の語が無くても）", () => {
-  assert.equal(modelRefusalText(`403 permission_error for ${M}`, M), sentence(M, "権限が無い"));
-  assert.equal(modelRefusalText("403 permission_error for opus", "opus"), sentence("opus", "権限が無い"));
-  assert.equal(modelRefusalText("403 permission_error for something", "opus"), undefined);
+test("D125: 起動の値が文に在るだけでは文脈にしない", () => {
+  assert.equal(modelRefusalText(`403 permission_error for ${M}`, M), undefined);
+  assert.equal(modelRefusalText("403 permission_error for opus", "opus"), undefined);
+  assert.equal(modelRefusalText(`${M} not found`, M), undefined);
 });
 
 test("種類: 別名（opus）で起動して完全な名前が出る時も、出すのは起動の値", () => {
@@ -95,10 +94,10 @@ test("種類: 別名（opus）で起動して完全な名前が出る時も、�
 
 test("モデルの値: 制御文字を除いて 60 字まで / 値が無ければ何も出さない", () => {
   const v = `a\u0007b${"x".repeat(100)}`;
-  const out = modelRefusalText(`${"ab" + "x".repeat(58)} not found`, v)!;
+  const out = modelRefusalText(`model ${"ab" + "x".repeat(58)} does not exist`, v)!;
   assert.equal(out, sentence(`ab${"x".repeat(58)}`, "見つからない"));
-  assert.equal(modelRefusalText("invalid model x", null), undefined);
-  assert.equal(modelRefusalText("invalid model x", ""), undefined);
+  assert.equal(modelRefusalText("model x does not exist", null), undefined);
+  assert.equal(modelRefusalText("model x does not exist", ""), undefined);
 });
 
 test("目印の無い失敗は何も足さない（undefined）", () => {
@@ -135,12 +134,12 @@ test("D120: 見直しの入力の形は、決まった文を出さない", () =>
 
 test("D120: 同じ行の中で文脈と種類が合う時だけ（別の行の目印は拾わない）", () => {
   assert.equal(modelRefusalText(`model ${M} ok\nEACCES: permission denied`, M), undefined);
-  assert.equal(modelRefusalText(`not found\nusing ${M}`, M), undefined);
-  assert.equal(modelRefusalText(`${M} not found`, M), sentence(M, "見つからない"));
+  assert.equal(modelRefusalText(`does not exist\nusing model ${M}`, M), undefined);
+  assert.equal(modelRefusalText(`model ${M} does not exist`, M), sentence(M, "見つからない"));
 });
 
 test("D120: 値の整形", () => {
-  const f = (v: string) => modelRefusalText(`invalid model`, v);
+  const f = (v: string) => modelRefusalText(`There's an issue with the selected model`, v);
   assert.equal(f("\u001b[31mopus\u001b[0m"), sentence("opus", "分からない"));
   assert.equal(f("op\u200bus"), sentence("opus", "分からない"));
   assert.equal(f("a\u202eb"), sentence("ab", "分からない"));
@@ -153,10 +152,9 @@ test("D120: 値の整形", () => {
 test("D120: 正しい形は今の種類のまま", () => {
   assert.equal(modelRefusalText(`API Error: 404 {"type":"error","error":{"type":"not_found_error","message":"model: ${M}"}}`, M), sentence(M, "見つからない"));
   assert.equal(modelRefusalText(`403 {"error":{"type":"permission_error","message":"model access"}}`, M), sentence(M, "権限が無い"));
-  assert.equal(modelRefusalText(`403 permission_error for opus`, "opus"), sentence("opus", "権限が無い"));
   assert.equal(modelRefusalText(`model ${M} is not available in your region`, M), sentence(M, "この地域では使えない"));
-  assert.equal(modelRefusalText(`The '${M}' model is not supported when using Codex`, M), sentence(M, "この使い方では使えない"));
-  assert.equal(modelRefusalText(`invalid model ${M}`, M), sentence(M, "分からない"));
+  assert.equal(modelRefusalText(`The '${M}' model is not supported when using Codex with a ChatGPT account`, M), sentence(M, "この使い方では使えない"));
+  assert.equal(modelRefusalText(`invalid model ${M}`, M), undefined);
 });
 
 // D122: result 行の文は normalize が種類の token にする。提供元の文は reason・event に載らない
@@ -212,4 +210,42 @@ test("D122 漏れ: result 行の道でも、提供元の文の語は reason・ev
     }
   }
   assert.ok(n >= 144, String(n));
+});
+
+// D125: 断りと見なすのは、提供元の既知のモデルの断りの形だけ（語の近さ・起動の値が在るだけは文脈にしない）
+test("D125: 誤判定の形は、決まった文を出さない（stderr の道・result の道）", () => {
+  const bad = [
+    "model: tool Read failed: permission denied /etc/shadow, model not available for this tool",
+    "The model's context window is not available; permission denied to write file",
+    "Error: invalid model name in your config; file not found",
+  ];
+  for (const t of bad) {
+    assert.equal(modelRefusalText(t, M), undefined, t);
+    assert.equal(resultReasonToken(t), "is_error", t);
+  }
+  const enoent = "ENOENT: file not found /tmp/claude-sonnet-4-5.json";
+  assert.equal(modelRefusalText(enoent, "claude-sonnet-4-5"), undefined);
+  assert.equal(resultReasonToken(enoent), "is_error");
+});
+
+test("D125: 既知の形 → 種類", () => {
+  const cases: [string, string][] = [
+    [`There's an issue with the selected model (${M}). It may not exist.`, "見つからない"],
+    [`There's an issue with the selected model (${M}). It may not have access to it.`, "権限が無い"],
+    [`There's an issue with the selected model (${M}).`, "分からない"],
+    [`{"type":"error","error":{"type":"not_found_error","message":"model: ${M}"}}`, "見つからない"],
+    [`{"type":"error","error":{"message":"model: ${M}","type":"not_found_error"}}`, "見つからない"],
+    [`{"type":"error","error":{"type":"permission_error","message":"model: ${M}"}}`, "権限が無い"],
+    [`{"type":"error","error":{"type":"invalid_request_error","message":"model: ${M}"}}`, "分からない"],
+    [`The '${M}' model is not supported when using Codex with a ChatGPT account.`, "この使い方では使えない"],
+    [`model ${M} does not exist`, "見つからない"],
+    [`The model '${M}' does not exist`, "見つからない"],
+    [`model ${M} is not available in your region`, "この地域では使えない"],
+    [`Model is not available in your country`, "この地域では使えない"],
+  ];
+  for (const [t, kind] of cases) assert.equal(modelRefusalText(t, M), sentence(M, kind), t);
+  // 一時的な障害の行は除く
+  assert.equal(modelRefusalText(`529 {"type":"error","error":{"type":"invalid_request_error","message":"model: ${M} overloaded"}}`, M), undefined);
+  // JSON でも、モデルを名指さない message は断りにしない
+  assert.equal(modelRefusalText(`{"error":{"type":"permission_error","message":"tool Read denied"}}`, M), undefined);
 });
