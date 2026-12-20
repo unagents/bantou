@@ -37,6 +37,11 @@ export interface ConversationAgentEvents {
   onEvent(ev: ConversationEvent): void;
   /** 使用量（B10 が値を入れる口） */
   usage(u: { usedTokens: number | null; windowTokens: number | null; percent: number | null; model?: string }): void;
+  /**
+   * JAI の使用量の知らせ（agent-bridge の JaiUsageReport）。使用量の経路（AgentEvent の usage）だけへ出す。会話の hub（stream・履歴・保存）には入れない。
+   * 時刻は Center が受け取った時刻（別の process の時計は使わない）。測れない = 前の値を消す。窓・％ は null。
+   */
+  jaiUsage(r: { measured: boolean; usedTokens?: number; runModel?: string; runAgeMs?: number }): void;
 }
 
 const ASK_KIND = { permission: "permission", question: "question", plan: "plan" } as const;
@@ -141,6 +146,11 @@ export function createConversationAgentEvents(o: ConversationAgentEventsOptions)
     },
     usage(u) {
       emit({ type: "usage", at: now(), ...u });
+    },
+    jaiUsage(r) {
+      const meta = { ...(r.runModel !== undefined ? { runModel: r.runModel } : {}), ...(r.runAgeMs !== undefined ? { runAgeMs: r.runAgeMs } : {}) };
+      if (r.measured && typeof r.usedTokens === "number") emit({ type: "usage", at: now(), usedTokens: r.usedTokens, windowTokens: null, percent: null, ...meta });
+      else emit({ type: "usage", at: now(), usedTokens: null, windowTokens: null, percent: null, clear: true, ...meta });
     },
   };
 }
