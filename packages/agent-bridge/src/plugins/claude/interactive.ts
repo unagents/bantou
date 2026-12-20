@@ -168,10 +168,10 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   /** 最初の子の control の口が開くまで（実行 file を確かめる間）。準備（initialize）の答えは待たない */
   let channelOpen!: () => void;
   const channelReady = new Promise<void>((r) => { channelOpen = r; });
-  const order = createSendOrder();
+  const order = createSendOrder((waiting) => emit({ kind: "send_wait", waiting }));
   /** 操作を claude へ渡す。口が開く前・終わった後は run_closed */
   const operate = (subtype: string, body: () => Record<string, unknown>): Promise<ControlResult> =>
-    order.op(() => control(subtype, body()), channelReady);
+    order.op(() => control(subtype, body()), { open: channelReady });
   const contextPoll = createContextPoll({ request: (st) => control(st), onContext: (b) => emit(b), log: (m) => deps.logger.debug(m) });
 
   const turnOutputId = (line: ClassifiedStreamLine): string | null | undefined => {
@@ -458,7 +458,7 @@ export function startInteractive(deps: InteractiveDeps, request: RunRequest, sig
   const sendUser = async (input: RunInput): Promise<SendReceipt> => {
     // 添付の不正（読めない・大きすぎる・多すぎる）は invalid_request で断る（center が今、送る前に断っている物）
     const content = await claudeContentOf(input.text, input.attachments, deps.maxImageBytes);
-    const w = state === "ready" || state === "busy" ? "ready" : await order.peer(awaitReady());
+    const w = state === "ready" || state === "busy" ? "ready" : await order.peer(awaitReady(), !launched);
     if (w === "closed") return { accepted: false, code: "crashed", reason: "claude の process が終わっている" };
     if (w === "timeout") return { accepted: false, code: "timed_out", reason: "claude の起動を待ちきれない" };
     const d = driver;

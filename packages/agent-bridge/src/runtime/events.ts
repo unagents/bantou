@@ -75,5 +75,12 @@ export type ProviderSessionBody = { kind: "provider_session"; id: string; prev: 
  */
 export type AskOrderMark = { kind: "ask_order"; askId: string };
 
-/** plugin が流し、handle.events に出る物（ask_order は包みが取る）。 */
-export type RuntimeEvent = ConversationEventBody | ProviderSessionBody | AskOrderMark | RunEnd;
+/**
+ * 送信（send）が、まだ相手へ書かずに相手を待っている間の印（waiting: true で始まり、false で終わる。前の発言の返事・準備・起こし直しを待つ）。
+ * 包みは、送信の返事を待つ間の event を返事の後まで溜めるが、この印の間に来た event はその発言が原因ではないので、溜めずに渡す（画面の文が止まらない）。
+ * plugin は、発言を相手へ書く前に必ず false を流す。host の events には出ない。
+ */
+export type SendWaitMark = { kind: "send_wait"; waiting: boolean };
+
+/** plugin が流し、handle.events に出る物（ask_order・send_wait は包みが取る）。 */
+export type RuntimeEvent = ConversationEventBody | ProviderSessionBody | AskOrderMark | SendWaitMark | RunEnd;

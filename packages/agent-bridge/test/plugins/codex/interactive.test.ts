@@ -35,9 +35,13 @@ async function until(it: AsyncIterator<RuntimeEvent>, seen: RuntimeEvent[], pred
   }
 }
 const text = (t: string) => (e: RuntimeEvent) => e.kind === "assistant_block" && e.text === t;
+/** begin で起こした物。落ちた test の子も、最後に必ず止める */
+const begun: { close(): Promise<void> }[] = [];
+after(async () => { await Promise.all(begun.map((h) => h.close())); });
 /** 起動して最初の発言を送る（interactive の start は発言を受けない） */
 function begin(d: CodexInteractiveDeps, r: RunRequest, first = "hi", signal = new AbortController().signal) {
   const h = startInteractive(d, r, signal);
+  begun.push(h);
   const rc = h.send({ text: first });
   rc.catch(() => {});
   return { h, rc };
@@ -113,7 +117,9 @@ describe("codex interactive", () => {
       assert.ok(r1.accepted);
       await r1.started;
       await until(it, seen, (x) => x.kind === "status" && x.state === "running");
-      return { e, h };
+      /** turn の終わりの知らせが届くまで待つ */
+      const idle = () => until(it, seen, (x) => x.kind === "status" && x.state === "idle");
+      return { e, h, it, idle };
     }
 
     it("はっきり断られたら、turn/start で 1 回だけ送り直す。受け取り・started は 1 回で ok", async () => {
@@ -146,6 +152,59 @@ describe("codex interactive", () => {
       const rs = await Promise.all(["REFUSE", "b", "c"].map((text) => h.send({ text })));
       for (const r of rs) { assert.ok(r.accepted && r.started); assert.deepEqual(await r.started, { ok: true }); }
       assert.deepEqual(starts(e.log), ["SLOW", "REFUSE", "b", "c"]);
+      await h.close();
+    });
+
+    for (const count of [1, 2, 3]) it(`3 つの追加の発言のうち、最初の ${count} つだけ断られたら、断られた物だけを頼んだ順に 1 回ずつ送り直す。どの発言も、届くのは 1 回`, async () => {
+      const { e, h } = await busy({ FAKE_REFUSE_COUNT: String(count) });
+      const names = ["a", "b", "c"];
+      const rs = await Promise.all(names.map((text) => h.send({ text })));
+      for (const r of rs) { assert.ok(r.accepted && r.started); assert.deepEqual(await r.started, { ok: true }); }
+      assert.deepEqual(steers(e.log), names);
+      assert.deepEqual(starts(e.log), ["SLOW", ...names.slice(0, count)]);
+      await h.close();
+    });
+
+    it("追加の発言に答えないまま turn が終わったら、次の発言は、返事を 2 秒だけ待ってから出る。答えの無い発言は送り直さない", async () => {
+      const { e, h, idle } = await busy({}, { rpcTimeoutMs: 10_000 }); // 返事を待ち続ければ、下の上限を越える長さ
+      const silent = ["SILENT", "SILENT", "SILENT_END"].map((text) => h.send({ text }));
+      for (const r of await Promise.all(silent)) assert.ok(r.accepted);
+      await idle();
+      const t0 = Date.now();
+      const r = await h.send({ text: "next" });
+      const ms = Date.now() - t0;
+      assert.ok(r.accepted && r.started);
+      assert.deepEqual(await r.started, { ok: true });
+      assert.ok(ms >= 1_500 && ms < 8_000, `${ms}ms`);
+      assert.deepEqual(steers(e.log), ["SILENT", "SILENT", "SILENT_END"]);
+      assert.deepEqual(starts(e.log), ["SLOW", "next"]);
+      await h.close();
+    });
+
+    it("追加の発言のすぐ後に中断したら、その発言が断られても、新しい turn で送り直さない", async () => {
+      const { e, h } = await busy();
+      const sent = h.send({ text: "REFUSE" });
+      const stopped = h.interrupt();
+      const r = await sent;
+      await stopped;
+      assert.ok(r.accepted && r.started);
+      assert.equal((await r.started as { ok: boolean }).ok, false);
+      assert.deepEqual(starts(e.log), ["SLOW"]);
+      await h.close();
+    });
+
+    it("次の発言が前の返事を待つ間（走る turn は無い）に中断したら、待っていた発言は出さず、断りとして返す。中断の後の発言は待たずに出る", async () => {
+      const { e, h, it, idle } = await busy({}, { rpcTimeoutMs: 600_000 });
+      assert.ok((await h.send({ text: "SILENT_END" })).accepted);
+      await idle();
+      const waiting = ["next", "next2"].map((text) => h.send({ text }));
+      await until(it, [], (x) => x.kind === "send_wait" && x.waiting); // 返事を待ち始めた
+      await assert.rejects(h.interrupt(), (err: unknown) => err instanceof AgentRuntimeError && err.code === "not_running");
+      for (const r of await Promise.all(waiting)) assert.equal(r.accepted, false);
+      const r = await h.send({ text: "after" });
+      assert.ok(r.accepted && r.started);
+      assert.deepEqual(await r.started, { ok: true });
+      assert.deepEqual(starts(e.log), ["SLOW", "after"]);
       await h.close();
     });
 
@@ -184,6 +243,21 @@ describe("codex interactive", () => {
     for (const r of await Promise.all(sends)) assert.ok(r.accepted);
     const order = lines(e.log).filter((l) => /^turn\//.test(l.method ?? "")).map((l) => (l.method === "turn/interrupt" ? l.method : `${l.method}:${l.params.input[0].text}`));
     assert.deepEqual(order, ["turn/start:SLOW", "turn/steer:SILENT", "turn/steer:b", "turn/steer:c", "turn/interrupt"]);
+    await h.close();
+  });
+
+  it("turn/start に答えが来なくても、turn/started で turn が分かれば、追加の発言を待たずに出す。画面の文も出る", async () => {
+    const e = env();
+    const { h, rc } = begin(deps({ rpcTimeoutMs: 5_000 }), request({ env: e.env }), "STARTED_ONLY"); // 答えを待てば、turn/start の時間切れの後の別の turn になる
+    const it = h.events[Symbol.asyncIterator](); const seen: RuntimeEvent[] = [];
+    assert.ok((await rc).accepted);
+    const more = h.send({ text: "more" });
+    await until(it, seen, text("途中の文"));
+    const r = await more;
+    assert.ok(r.accepted && r.started);
+    assert.deepEqual(await r.started, { ok: true }); // 相手が受けた
+    const order = lines(e.log).filter((l) => /^turn\//.test(l.method ?? "")).map((l) => `${l.method}:${l.params.input[0].text}`);
+    assert.deepEqual(order, ["turn/start:STARTED_ONLY", "turn/steer:more"]);
     await h.close();
   });
 
