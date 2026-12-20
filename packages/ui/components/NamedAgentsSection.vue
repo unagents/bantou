@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { deleteCanPress, deleteConfirmLines, deleteDifferenceText, deleteResultText, type DeletePhase } from "../api/agent-delete-util";
 import { agentExecutableCheck, agentLoginAttemptGet, agentLoginCheck, namedAgentDelete, namedAgentDeleteConfirmed, namedAgentDeleteEstimate, namedAgentSetDefault, namedAgentUpdate, agentErrorText, fetchKindModels, type AgentDeleteEstimate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
+import { kindModelsOf } from "../api/agent-model-logic";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { fetchNoLoginKinds } from "../api/agent-options";
 import { useAgentList } from "../composables/agentList";
@@ -144,14 +145,17 @@ const editPath = ref("");
 const editColor = ref("indigo");
 const editError = ref<string | null>(null);
 const editSaving = ref(false);
+/** What the form started with: only what the user changed from it is sent (another screen's change in the meantime is not put back). */
+const editBase = ref({ name: "", path: "", color: "", model: null as string | null });
 /** The model picked in the form (null: not picked / untouched; only a picked one is sent). */
 const editModel = ref<string | null>(null);
 /** null: an older center (no lists). undefined: not read yet. */
 const kindModels = ref<KindModels[] | null | undefined>(undefined);
-const kindModelOf = (kind: string) => (kindModels.value ? kindModels.value.find((k) => k.id === kind) ?? null : kindModels.value);
+const kindModelOf = (kind: string) => kindModelsOf(kindModels.value, kind);
 /** The rows and the removal confirmation say a model by its listed name, so the lists are read with the section (not first at 「変更」). */
 async function loadKindModels() {
-  if (kindModels.value !== undefined) return;
+  // read once; a failed read (`[]`) is tried again at the next 「変更」
+  if (kindModels.value === null || kindModels.value?.length) return;
   kindModels.value = await fetchKindModels().catch(() => []);
 }
 watch(() => list.state.value.kind === "ready" && !list.noModel.value, (ok) => ok && void loadKindModels(), { immediate: true });
@@ -186,6 +190,7 @@ function startEdit(a: NamedAgent) {
   editPath.value = a.path ?? "";
   editError.value = null;
   editModel.value = a.defaultModelUsable ? (a.defaultModelId ?? null) : null;
+  editBase.value = { name: editName.value, path: editPath.value, color: editColor.value, model: editModel.value };
   if (!list.noModel.value) void loadKindModels();
 }
 async function saveEdit(a: NamedAgent) {
@@ -194,12 +199,13 @@ async function saveEdit(a: NamedAgent) {
   editError.value = null;
   try {
     const path = editPath.value.trim();
-    const pathChanged = path !== (a.path ?? "");
+    const base = editBase.value;
+    const pathChanged = path !== base.path;
     const res = await namedAgentUpdate(a.id, {
-      ...(editName.value.trim() !== a.name ? { name: editName.value.trim() } : {}),
+      ...(editName.value.trim() !== base.name ? { name: editName.value.trim() } : {}),
       ...(pathChanged ? (path ? { path } : { clearPath: true }) : {}),
-      ...(!list.noColor.value && editColor.value !== (a.color ?? "indigo") ? { color: editColor.value } : {}),
-      ...(editModel.value && editModel.value !== a.defaultModelId ? { defaultModelId: editModel.value } : {}),
+      ...(!list.noColor.value && editColor.value !== base.color ? { color: editColor.value } : {}),
+      ...(editModel.value && editModel.value !== base.model ? { defaultModelId: editModel.value } : {}),
     });
     nextStart.value = pathChanged && res.sessions.length ? { id: a.id, sessions: res.sessions } : null;
     editId.value = null;
@@ -369,6 +375,7 @@ const menuOf = (a: NamedAgent) => [
               <AgentModelSelect
                 v-model="editModel"
                 :kind="kindModelOf(a.kind)"
+                :loading="kindModels === undefined"
                 :current="{ id: a.defaultModelId, usable: a.defaultModelUsable }"
                 testid="named-agent-edit-model"
               />

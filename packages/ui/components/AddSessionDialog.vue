@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { createSession, createSessionWithAgentId, fetchAgents, sessionPathHints, type CenterAgent } from "../api";
 import { fetchKindModels, namedAgentList, sessionSetModel, type KindModels, type NamedAgent } from "../api/center";
-import { createRefusalText } from "../api/session-model-text";
+import { createErrorText, createRefusalText } from "../api/session-model-text";
+import { kindModelsOf, modelForCreate } from "../api/agent-model-logic";
 import { isSchemaRejection } from "../api/session-changes-util";
 import { setAgentColors, setNamedAgentCount } from "../composables/agentView";
 import { namedAgentChoices } from "../composables/namedAgents";
@@ -51,9 +52,9 @@ const namedPicked = computed(() => named.value?.find((a) => a.id === namedPick.v
 // The model of the picked agent: starts at its default model; another agent -> that agent's default again.
 const kinds = ref<KindModels[] | null | undefined>(undefined);
 const modelPick = ref<string | null>(null);
-const kindOfPicked = computed(() => (kinds.value ? (kinds.value.find((k) => k.id === namedPicked.value?.kind) ?? undefined) : kinds.value));
+const kindOfPicked = computed(() => kindModelsOf(kinds.value, namedPicked.value?.kind));
 const modelChoices = computed(() => (kinds.value === null ? null : (kindOfPicked.value?.models ?? [])));
-const modelReason = computed(() => (kinds.value && kindOfPicked.value && !kindOfPicked.value.catalogAvailable ? (kindOfPicked.value.catalogReason ?? "モデルの一覧を用意できません") : null));
+const modelReason = computed(() => (kindOfPicked.value && !kindOfPicked.value.catalogAvailable ? (kindOfPicked.value.catalogReason ?? "モデルの一覧を用意できません") : null));
 watch(namedPicked, (a) => {
   if (a) agent.value = a.kind;
   modelPick.value = a?.defaultModelId ?? null;
@@ -71,6 +72,7 @@ function preselect() {
 }
 watch(agentsReady, preselect);
 const picked = computed(() => agents.value.find((a) => a.id === agent.value));
+const toast = useToast();
 const busy = ref(false);
 const actionError = ref<string | null>(null);
 /** The reason is under the create button, the dialog's end: without this a refused create looks like nothing happened. */
@@ -126,7 +128,7 @@ async function readAgents() {
   }
 }
 onMounted(async () => {
-  fetchKindModels().then((k) => (kinds.value = k)).catch(() => (kinds.value = null));
+  fetchKindModels().then((k) => (kinds.value = k)).catch(() => (kinds.value = []));
   fetchAgents().then((l) => (agents.value = l)).catch(() => (agents.value = [])).finally(() => (agentsReady.value = true));
   void readAgents();
   try {
@@ -147,24 +149,23 @@ async function create() {
     const n = named.value ? namedPicked.value : null;
     // A named agent creates by its id (the center decides by it alone).
     // The chosen model goes with the create (`model`); a center without that argument creates first, then the model is set below.
-    const wanted = n && modelPick.value && modelPick.value !== (n.defaultModelId ?? null) ? modelPick.value : null;
+    const wanted = n ? modelForCreate(modelPick.value, n) : null;
     let modelPassed = false;
-    if (n) modelPassed = (await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value, modelPick.value)).modelPassed;
+    if (n) modelPassed = (await createSessionWithAgentId(trimmed.value, n.id, toCreate(draft.value), folder.value, wanted)).modelPassed;
     else await createSession(trimmed.value, toCreate(draft.value), folder.value, picker.value || n ? agent.value : undefined);
     // A model other than the agent's default (the center's create has no model field: it is set right after, as the session setting)
     if (wanted && !modelPassed) {
       try {
-        await sessionSetModel(trimmed.value, modelPick.value, false);
+        await sessionSetModel(trimmed.value, wanted, false);
       } catch (e) {
-        emit("done", trimmed.value);
-        open.value = false;
-        throw new Error(`セッションは作りましたが、モデルは設定できませんでした（セッションの設定で選び直してください）: ${createRefusalText(e)}`);
+        // the session is there and this dialog closes: said outside of it
+        toast.add({ title: `${trimmed.value} は作りましたが、モデルは設定できませんでした`, description: `セッションの設定で選び直してください（${createRefusalText(e)}）`, color: "warning", duration: 15_000 });
       }
     }
     emit("done", trimmed.value);
     open.value = false;
   } catch (e) {
-    actionError.value = createRefusalText(e);
+    actionError.value = createErrorText(e);
   } finally {
     busy.value = false;
   }

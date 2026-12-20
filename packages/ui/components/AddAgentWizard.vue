@@ -3,6 +3,7 @@
 // Steps: kind → name (the kind's name filled in) → login → done. The row is made at 「保存」 of the name step.
 import { fetchAgents, type CenterAgent } from "../api";
 import { fetchNoLoginKinds } from "../api/agent-options";
+import { kindModelsOf } from "../api/agent-model-logic";
 import { nextAgentColor } from "../composables/agentView";
 import { agentErrorText, agentExecutableCheck, fetchKindModels, namedAgentCreate, type KindModels, type NamedAgent, type NamedAgentKind } from "../api/center";
 
@@ -21,7 +22,7 @@ const kinds = ref<CenterAgent[]>([]);
 /** null: the center has no lists (older). undefined: not read yet. */
 const kindModels = ref<KindModels[] | null | undefined>(undefined);
 const modelId = ref<string | null>(null);
-const kindModel = computed(() => (kindModels.value ? kindModels.value.find((k) => k.id === kind.value) ?? null : kindModels.value));
+const kindModel = computed(() => kindModelsOf(kindModels.value, kind.value));
 /** The model choice is there and needed: a list that is ready. */
 const modelNeeded = computed(() => props.models && kindModels.value !== null);
 const modelMissing = computed(() => modelNeeded.value && !modelId.value);
@@ -170,7 +171,7 @@ const STEP_TEXT = computed<Record<Step, string | undefined>>(() => ({ kind: `1/$
             <AgentColorPicker v-model="color" testid="wizard-color" />
           </UFormField>
           <UFormField label="既定のモデル" :description="kindModels === null || !models ? undefined : '選んだモデルで session が始まる（session ごとに替えられる）'">
-            <AgentModelSelect v-model="modelId" :kind="models ? kindModel : null" testid="wizard-model" />
+            <AgentModelSelect v-model="modelId" :kind="models ? kindModel : null" :loading="models && kindModels === undefined" testid="wizard-model" />
           </UFormField>
           <p v-if="modelMissing && !modelBlocked" class="text-cork-muted text-xs" data-testid="wizard-model-needed">既定のモデルを選ぶと追加できます</p>
           <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="wizard-error">{{ error }}</p>

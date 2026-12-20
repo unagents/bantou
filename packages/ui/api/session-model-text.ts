@@ -1,4 +1,6 @@
 // What the user reads when the center refuses a session's model (`extensions.agentCode` of createSession / setSessionModel).
+import { isCut } from "./remote-agent-text";
+
 const REFUSAL: Record<string, string> = {
   unknown_model: "そのモデルは、いま選べるモデルの一覧にありません。選び直してください",
   wrong_plugin: "そのモデルは、このエージェントでは使えません。選び直してください",
@@ -12,6 +14,11 @@ export function createRefusalText(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   return m.replace(/^Error:\s*/, "").replace(/^.*?OPERATION_FAILED:?\s*/, "");
 }
+
+/** A failed create. A lost connection: it is not known whether the session was made (the dialog keeps what was typed). */
+export const createErrorText = (e: unknown): string => (isCut(e) ? "center につながらず、作れたか分かりません。一覧に無ければ、もう一度作成してください" : createRefusalText(e));
+/** A failed change of a session's model. A lost connection: it is not known whether it was saved (the choice stays, to save again). */
+export const modelSaveErrorText = (e: unknown): string => (isCut(e) ? "center につながらず、保存できたか分かりません。もう一度保存してください" : createRefusalText(e));
 
 /** The model line of a session's settings: the display name, and whose choice it is. null: the center did not tell (older). */
 export function sessionModelLine(s: { modelId?: string | null; modelLabel?: string | null; modelListed?: boolean | null; modelSource?: "OVERRIDE" | "DEFAULT" | null }): { text: string; unlisted: boolean } | null {

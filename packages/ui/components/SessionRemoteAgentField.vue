@@ -27,6 +27,16 @@ const busy = ref(false);
 const error = ref<string | null>(null);
 const done = ref<string | null>(null);
 
+// An answer that was asked for before a save (or before a later read) is older than what is shown: dropped, else the old choice comes back on the screen.
+let reads = 0;
+/** The saved choices changed while a save was on its way (or the save got no answer): read them after it. */
+let readAfter = false;
+async function readSaved() {
+  const n = ++reads;
+  const sel = await fetchSessionRemoteAgents(props.name);
+  if (sel && alive && n === reads) saved.value = sel;
+}
+
 async function load() {
   servers.value = null;
   loadError.value = null;
@@ -69,13 +79,12 @@ async function pollOnce() {
   polls++;
   if (!busy.value) {
     try {
-      const [s, sel] = await Promise.all([fetchRemoteAgentServers(), fetchSessionRemoteAgents(props.name)]);
+      const [s] = await Promise.all([fetchRemoteAgentServers(), readSaved()]);
       if (!alive) return;
       if (s) {
         servers.value = s.servers;
         brokerDown.value = !!s.brokerError;
       }
-      if (sel) saved.value = sel;
     } catch {
       // keep what is shown; the next round tries again
     }
@@ -108,15 +117,24 @@ onBeforeUnmount(() => {
   stopPoll();
 });
 // the center tells a change by sessionsChanged (the row is replaced): read the saved selections again
-watch(() => props.row, async () => {
-  if (servers.value === "old" || busy.value) return;
-  try {
-    const sel = await fetchSessionRemoteAgents(props.name);
-    if (sel) saved.value = sel;
-  } catch {
-    // keep what is shown
-  }
+watch(() => props.row, () => {
+  if (servers.value === "old") return;
+  if (busy.value) readAfter = true;
+  else void readSaved().catch(() => {}); // a failed read keeps what is shown
 });
+/** Around a save / removal: the reads already on their way are older than its answer. */
+function begin() {
+  busy.value = true;
+  error.value = null;
+  done.value = null;
+  reads++;
+}
+function end() {
+  busy.value = false;
+  if (!readAfter) return;
+  readAfter = false;
+  void readSaved().catch(() => {});
+}
 
 const toneClass = (t: Tone) => (t === "muted" ? "text-cork-muted" : "text-cork-warning-text");
 const visible = computed(() => servers.value !== "old");
@@ -150,9 +168,7 @@ function onServer(e: Event) {
 }
 async function save() {
   if (!canSave.value || busy.value) return;
-  busy.value = true;
-  error.value = null;
-  done.value = null;
+  begin();
   try {
     const r = await setRemoteAgent(props.name, serverId.value!, agentId.value!, modelId.value!);
     saved.value = Array.isArray(r) ? r : saved.value;
@@ -160,15 +176,14 @@ async function save() {
     emit("updated");
   } catch (e) {
     error.value = saveErrorText(e);
+    readAfter = true; // refused or no answer: the list shows what the center has
   } finally {
-    busy.value = false;
+    end();
   }
 }
 async function remove(sv: string) {
   if (busy.value) return;
-  busy.value = true;
-  error.value = null;
-  done.value = null;
+  begin();
   try {
     const rest = await removeRemoteAgent(props.name, sv);
     saved.value = Array.isArray(rest) ? rest : saved.value.filter((x) => x.server !== sv);
@@ -176,8 +191,9 @@ async function remove(sv: string) {
     emit("updated");
   } catch (e) {
     error.value = removeErrorText(e);
+    readAfter = true;
   } finally {
-    busy.value = false;
+    end();
   }
 }
 </script>
@@ -237,7 +253,7 @@ async function remove(sv: string) {
         <p v-if="loaded && !server && choices.length" class="text-cork-muted text-xs" data-testid="settings-remote-agent-pick-first">先に対象の server を選ぶと、その server のエージェントとモデルを選べる</p>
         <div v-if="loaded" class="flex flex-wrap items-center gap-2">
           <UButton label="リモート実行の選択を保存" size="sm" :loading="busy" :disabled="disabled || busy || !canSave || unchanged" data-testid="settings-remote-agent-save" @click="save" />
-          <span v-if="agentId && !modelId" class="text-cork-muted text-xs" data-testid="settings-remote-agent-need-model">この server に既定のモデルが無い。モデルを選ぶと保存できる</span>
+          <span v-if="agentId && !modelId && agents.some((a) => a.id === agentId && a.models?.length)" class="text-cork-muted text-xs" data-testid="settings-remote-agent-need-model">この server に既定のモデルが無い。モデルを選ぶと保存できる</span>
         </div>
         <p v-if="done" class="text-cork-muted text-xs" data-testid="settings-remote-agent-done">{{ done }}</p>
         <p v-if="error" class="text-cork-danger-text text-xs whitespace-pre-wrap" data-testid="settings-remote-agent-error">{{ error }}</p>

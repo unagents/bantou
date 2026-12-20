@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { agentDeletedNotice, createRefusalText, sessionModelLine } from "../api/session-model-text";
+import { agentDeletedNotice, createErrorText, createRefusalText, modelSaveErrorText, sessionModelLine } from "../api/session-model-text";
 import { S_SESSIONS_CHANGED, S_SESSIONS_CHANGED_NO_CAUSE } from "../api/graphql-docs";
 
 test("a refusal is told in a plain sentence for each of the three codes, never the raw center text", () => {
@@ -23,4 +23,15 @@ test("the automatic-move notice", () => {
 
 test("the stream document asks for cause, and has an older one without it", () => {
   assert.ok(S_SESSIONS_CHANGED.includes("cause") && !S_SESSIONS_CHANGED_NO_CAUSE.includes("cause"));
+});
+
+test("a lost connection is told as not known, in Japanese; the center's refusal stays its own sentence", () => {
+  const cut = new Error("つながらない: Failed to fetch");
+  for (const t of [createErrorText(cut), modelSaveErrorText(cut)]) {
+    assert.match(t, /分かりません/);
+    assert.doesNotMatch(t, /Failed|fetch/);
+  }
+  const refused = Object.assign(new Error("raw"), { agentCode: "unknown_model", code: "OPERATION_FAILED" });
+  assert.equal(createErrorText(refused), createRefusalText(refused));
+  assert.equal(modelSaveErrorText(refused), createRefusalText(refused));
 });

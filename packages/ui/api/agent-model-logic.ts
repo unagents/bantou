@@ -13,6 +13,26 @@ export function modelItems(list: ModelChoice[], recommended: string | null | und
   return list.map((m) => ({ label: `${m.label}${m.id === recommended ? "（推奨）" : ""}${m.disabled ? `（選べない: ${m.reason ?? "使えない"}）` : ""}`, value: m.id, disabled: !!m.disabled }));
 }
 
+/**
+ * The list of one kind. undefined: still read; null: the center has no lists (older). A list that could not be read (`[]`) or a kind that is
+ * not on it is "not usable now" with the reason, never "the center is old".
+ */
+export function kindModelsOf(kinds: KindModels[] | null | undefined, id: string | null | undefined): KindModels | null | undefined {
+  if (!kinds) return kinds;
+  const found = kinds.find((k) => k.id === id);
+  if (found) return found;
+  const catalogReason = kinds.length ? "このエージェントのモデルの一覧がありません" : "モデルの一覧を読めませんでした。画面を開き直してください";
+  return { id: id ?? "", label: id ?? "", models: [], recommendedModelId: null, catalogAvailable: false, catalogReason };
+}
+
+/**
+ * The model a new session is created with: only one the user chose. The agent's own default goes without (null), so the center keeps the
+ * session as "既定" and not as its own choice. A default that is not on the list any more is sent: the center refuses the create with the
+ * reason, not the launch afterwards.
+ */
+export const modelForCreate = (pick: string | null, agent: { defaultModelId?: string | null; defaultModelUsable?: boolean | null }): string | null =>
+  pick && (pick !== (agent.defaultModelId ?? null) || agent.defaultModelUsable === false) ? pick : null;
+
 /** The notice under the select (null: none). `viaModels`: plain list (session screens); otherwise the center's `kind`. */
 export function modelNotice(o: { viaModels: boolean; available: boolean; value: string | null | undefined; list: ModelChoice[]; kind?: KindModels | null; current?: CurrentModel | null }): string | null {
   const c = o.current;

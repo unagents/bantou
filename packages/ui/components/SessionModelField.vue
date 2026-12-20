@@ -5,7 +5,8 @@
 import { sessionSetModel } from "../api";
 import { fetchKindModels, type KindModels } from "../api/center";
 import { agentName, agentOf, modelDefaultNote, modelLabel } from "../composables/agentView";
-import { createRefusalText, sessionModelLine } from "../api/session-model-text";
+import { modelSaveErrorText, sessionModelLine } from "../api/session-model-text";
+import { isCut } from "../api/remote-agent-text";
 import type { Session } from "../types";
 
 const props = defineProps<{ name: string; row?: Session; disabled?: boolean }>();
@@ -85,6 +86,9 @@ watch(restartBlocked, (b) => {
   if (b && when.value === "now") when.value = "next";
 });
 
+// the question was about the choice at that press: another choice (or another time) asks again
+watch([input, when], () => (confirming.value = null));
+
 async function send(model: string | null, force = false) {
   if (busy.value) return;
   const restart = running.value && when.value === "now" && !restartBlocked.value;
@@ -111,9 +115,9 @@ async function send(model: string | null, force = false) {
         : `モデルを ${modelLabel(nameOf(r.model))} にした（保存だけ。止まっている・眠っている session は次の起動から使う）`;
     emit("updated");
   } catch (e) {
-    // refused: the shown choice goes back to what the session has
-    input.value = current.value ?? null;
-    error.value = createRefusalText(e);
+    // refused: the shown choice goes back to what the session has. No answer (it may or may not be saved): the choice stays, to save again
+    if (!isCut(e)) input.value = current.value ?? null;
+    error.value = modelSaveErrorText(e);
   } finally {
     busy.value = false;
   }

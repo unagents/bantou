@@ -45,6 +45,7 @@ const noticeId = useId();
       {{ viaModels ? "一覧を取れません（center が古い）。center を更新すると選べます" : "center を更新すると選べます" }}
     </p>
     <p v-else-if="!available" class="text-cork-warning-text text-xs" :data-testid="`${testid}-unavailable`">選べません。{{ reason }}</p>
+    <p v-else-if="!items.length && !value" class="text-cork-warning-text text-xs" :data-testid="`${testid}-empty`">選べるモデルがありません</p>
     <template v-else>
       <select
         :id="selectId"
