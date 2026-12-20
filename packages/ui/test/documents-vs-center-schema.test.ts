@@ -1,7 +1,8 @@
 // Every GraphQL document the screens send (packages/ui/api, composables) is validated against the real Center schema (the SDL of
 // packages/center/src/graphql/schema-*.ts), so a document that the Center would reject is found here, not on a real center.
-// The documents are read from the sources (template literals starting with query / mutation / subscription; `${NAME}` is resolved from
-// the consts of the same file). A document that cannot be resolved statically is listed as "unchecked" (the test fails when one appears).
+// The documents are read from the sources (template literals and "..." strings starting with query / mutation / subscription; `${NAME}` is
+// resolved from the consts of the same file). One that is built from local pieces cannot be read that way: it is checked by calling what
+// builds it (`built` below), and the test fails when one is in neither.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -20,10 +21,20 @@ type Gql = {
 const gql = req("graphql") as Gql;
 
 import {
+  NAMED_AGENT_FIELDS, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS_112, NAMED_AGENT_FIELDS_LEGACY, namedAgentDocs,
   SESSION_FIELDS, mCreateSession, mCreateSessionWithAgentId, mWakeSession, M_SET_SESSION_MODEL, M_SET_SESSION_MODEL_INTERRUPT,
   qSessions, S_SESSIONS_CHANGED,
 } from "../api/graphql-docs";
+import { Q_CONVERSATION_PAGE, Q_CONVERSATION_PAGE_OLD } from "../api/conversation";
 import { ALL_SESSION_FIELDS } from "../api/session-fields-util";
+
+const nameOf = (text: string): string => text.match(/^\s*(?:query|mutation|subscription)\s+(\w+)/)?.[1] ?? "";
+/** The documents built from local pieces, as they are sent (for this Center and for the older ones: all are still valid on it). */
+const built = [
+  ...[NAMED_AGENT_FIELDS_LEGACY, NAMED_AGENT_FIELDS_111, NAMED_AGENT_FIELDS_112, NAMED_AGENT_FIELDS].flatMap((f) => Object.values(namedAgentDocs(f))),
+  Q_CONVERSATION_PAGE,
+  Q_CONVERSATION_PAGE_OLD,
+];
 
 async function sdl(): Promise<string> {
   const dir = join(root, "center", "src", "graphql");
@@ -42,7 +53,8 @@ const walk = (dir: string): string[] =>
 
 type Doc = { file: string; text: string };
 function collect(): { docs: Doc[]; unchecked: string[] } {
-  const docs: Doc[] = [];
+  const docs: Doc[] = built.map((text) => ({ file: "(built)", text }));
+  const builtNames = new Set(built.map(nameOf));
   const unchecked: string[] = [];
   const uiDir = join(root, "ui");
   for (const file of [...walk(join(uiDir, "api")), ...walk(join(uiDir, "composables")), ...walk(join(uiDir, "components"))]) {
@@ -65,9 +77,10 @@ function collect(): { docs: Doc[]; unchecked: string[] } {
       });
       return bad ? null : out;
     };
-    for (const m of src.matchAll(/`\s*((?:query|mutation|subscription)\b[^`]*)`/g)) {
-      const body = m[1] as string;
+    for (const m of src.matchAll(/`\s*((?:query|mutation|subscription)\b[^`]*)`|"((?:query|mutation|subscription) \w+ ?[({][^"\n]*)"/g)) {
+      const body = (m[1] ?? m[2]) as string;
       const r = resolve(body);
+      if (r === null && builtNames.has(nameOf(body))) continue;
       if (r === null) unchecked.push(`${file.slice(root.length + 1)}: ${body.slice(0, 60)}`);
       else docs.push({ file: file.slice(root.length + 1), text: r });
     }
@@ -79,7 +92,7 @@ describe("the screens' documents against the Center's schema", () => {
   test("every query / mutation / subscription is valid", async () => {
     const schema = gql.buildASTSchema(gql.parse(await sdl()), { assumeValidSDL: true });
     const { docs, unchecked } = collect();
-    assert.ok(docs.length > 30, `found ${docs.length} documents`);
+    assert.ok(docs.length > 80, `found ${docs.length} documents`);
     const bad: string[] = [];
     for (const d of docs) {
       let errs: readonly Error[];
@@ -91,14 +104,17 @@ describe("the screens' documents against the Center's schema", () => {
       if (errs.length) bad.push(`${d.file}: ${d.text.slice(0, 70)}…\n    ${errs.map((e) => e.message).join("\n    ")}`);
     }
     assert.deepEqual(bad, [], `documents the Center would reject:\n${bad.join("\n")}`);
-    // Documents built from function-local pieces cannot be resolved statically: listed, not failed (the ones found stay checked).
-    if (unchecked.length) console.warn(`not checked (built from local pieces):\n${unchecked.join("\n")}`);
-    assert.ok(unchecked.length <= 7, "the number of documents that cannot be resolved statically grew");
+    assert.deepEqual(unchecked, [], "a document that is not checked: add what builds it to `built`");
   });
 
   test("the remote agent documents are among them, in the Center's shape (session(name), setRemoteAgent returns a list)", () => {
-    const names = collect().docs.map((d) => d.text.match(/^\s*(?:query|mutation|subscription)\s+(\w+)/)?.[1]);
+    const names = collect().docs.map((d) => nameOf(d.text));
     for (const n of ["RemoteAgentServers", "SessionRemoteAgents", "SetRemoteAgent", "RemoveRemoteAgent"]) assert.ok(names.includes(n), n);
+  });
+
+  test('a document written as "..." is among them too (the model lists, the agent options, sending a message)', () => {
+    const names = collect().docs.map((d) => nameOf(d.text));
+    for (const n of ["AgentModels", "AgentOptions", "SetSessionModel", "SleepSessionAck", "SendMessage", "AnswerAsk", "NamedAgents", "UpdateNamedAgent", "ConversationPage"]) assert.ok(names.includes(n), n);
   });
 
   // The documents the former docs-center-schema.test.ts checked, built by calling the document functions (model display, create with a
