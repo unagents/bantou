@@ -68,7 +68,7 @@ export interface Center {
   link: any; manager: any; createClient: (n: string, log: (m: string) => void, url?: string) => any; capSessionName: (p: string) => string;
 }
 /** root の checkout の Center の module を、test の中で直に使う（本物の process は Linux では起きない）。 */
-export async function loadCenter(root: string, brokerUrl: string, opts: { selection?: (owner: string) => { server: string; pluginId: string; modelId: string } | undefined } = {}): Promise<Center> {
+export async function loadCenter(root: string, brokerUrl: string, opts: { selection?: (owner: string) => { server: string; pluginId: string; modelId: string } | undefined; wsUrl?: string; tracker?: unknown } = {}): Promise<Center> {
   const m = async (f: string): Promise<any> => import(pathToFileURL(join(root, "packages/center/src", f)).href);
   const [sl, rm_, wk, sn] = await Promise.all([m("server-link.ts"), m("remotes.ts"), m("worker-ws.ts"), m("session-name.ts")]);
   const log = (_: string): void => {};
@@ -82,9 +82,9 @@ export async function loadCenter(root: string, brokerUrl: string, opts: { select
     agentSelections = (owner) => { const s = opts.selection!(owner); return readRemoteAgents(s === undefined ? undefined : [s]); };
   }
   const manager = rm_.createRemoteManager({
-    link, log, tracker: wk.createWorkerTracker({ now: () => 1, silentMs: 60_000 }),
+    link, log, tracker: (opts.tracker as any) ?? wk.createWorkerTracker({ now: () => 1, silentMs: 60_000 }),
     store: { load: async () => structuredClone(saved), save: async (x: unknown[]) => void (saved = structuredClone(x)) },
-    wsUrl: () => "ws://127.0.0.1:9/ws/worker?token=t", workerArgs: () => [], ...(agentSelections !== undefined ? { agentSelections } : {}), summaryCheckMs: 0,
+    wsUrl: () => opts.wsUrl ?? "ws://127.0.0.1:9/ws/worker?token=t", workerArgs: () => [], ...(agentSelections !== undefined ? { agentSelections } : {}), summaryCheckMs: 0,
   });
   // manager は定期の確認の timer（setInterval）を持つ。link.close と一緒に閉じる（閉じないと test の process が終わらない）
   const linkClose = link.close.bind(link);
