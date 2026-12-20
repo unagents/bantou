@@ -10,6 +10,7 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   AgentRuntimeError,
+  DEFAULT_CLOSE_GRACE_MS,
   type AgentHandle,
   type AgentInstance,
   type ApprovalDecision,
@@ -25,7 +26,7 @@ import type { BufferBudget } from "./buffer-budget.js";
 import type { ControlResult } from "./control-channel.js";
 import type { ConversationHub } from "./conversation-hub.js";
 import type { SupervisorStartResult, SupervisorState } from "./conversation-supervisor.js";
-import { closeOpenTurn } from "./interrupted-turn.js";
+import { closeOpenTurn, RESTART_INTERRUPT_TEXT, STOP_INTERRUPT_TEXT } from "./interrupted-turn.js";
 import type { NormalizedOutput } from "./normalize.js";
 import type { GuardClaim, ProcessGuard } from "./process-guard.js";
 import { appendSent } from "./sent-log.js";
@@ -55,7 +56,7 @@ export type AgentConversationOptions = {
   log?: (msg: string) => void;
   /** 起動（最初の status: idle まで）を待つ上限。既定は今の initialize の上限と同じ 30 秒 */
   startTimeoutMs?: number;
-  /** stop で plugin の close を待つ上限。既定 5 秒 */
+  /** stop で、終端を読み切るのを待つ上限。既定は包みの上限（5 秒。ここで必ず終端が来る）+ 1 秒 */
   closeTimeoutMs?: number;
   /** 最初の発言の started を待つ上限（plugin が上限を持つので、取りこぼしへの保険）。既定 60 秒 */
   firstStartedCapMs?: number;
@@ -118,7 +119,7 @@ export function approvalBridge(broker: AskBroker | undefined, reasonOf?: () => s
 
 const STATE_OF: Record<string, SupervisorState> = { starting: "starting", idle: "ready", running: "busy", waiting_ask: "busy", stopped: "stopped", error: "failed" };
 const DEFAULT_START_TIMEOUT_MS = 30_000;
-const DEFAULT_CLOSE_TIMEOUT_MS = 5_000;
+const DEFAULT_CLOSE_TIMEOUT_MS = DEFAULT_CLOSE_GRACE_MS + 1_000;
 
 export function createAgentConversation(o: AgentConversationOptions): AgentConversation {
   const log = o.log ?? (() => {});
@@ -138,6 +139,7 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   const gateAbort = new AbortController();
   const runAbort = new AbortController();
   let readyWaiter: ((r: SupervisorStartResult) => void) | null = null;
+  const isDead = (): boolean => state === "stopped" || state === "failed";
   o.askBroker?.bindSessionId(() => sessionId ?? "");
 
   /** callback の例外で会話を落とさない（log に残す） */
@@ -176,18 +178,48 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     setState(next);
   };
   const resolveReady = (r: SupervisorStartResult) => { const w = readyWaiter; readyWaiter = null; w?.(r); };
-  const interruptOpenTurn = () => closeOpenTurn(o.hub, o.session, { sessionId: sessionId ?? "", now });
+  /**
+   * この run で始まり、終わりの知らせの来ていない道具と task。閉じるのは plugin の責任だが、close が上限で切れた・plugin が落ちた時に
+   * 枠が「実行中」のまま残らない様に、run の終わりに残った物だけをここで閉じる。
+   */
+  const openCalls = new Map<string, string | undefined>();
+  const openTasks = new Map<string, Extract<ConversationEventBody, { kind: "task" }>>();
+  const track = (e: ConversationEventBody) => {
+    if (e.kind === "turn_end") { for (const [id, parent] of openCalls) if (!parent) openCalls.delete(id); } // 本体の道具は turn と一緒に終わる
+    else if (e.kind === "tool_call") openCalls.set(e.toolUseId, e.parentToolUseId);
+    else if (e.kind === "tool_result") openCalls.delete(e.toolUseId);
+    else if (e.kind === "task" && e.taskId !== "") {
+      if (e.phase === "notification") openTasks.delete(e.taskId);
+      else openTasks.set(e.taskId, { ...openTasks.get(e.taskId), ...e });
+    }
+  };
+  const closeLeftovers = (text: string) => {
+    for (const [id, parent] of openCalls) stamp({ kind: "tool_result", toolUseId: id, content: text, isError: true, outcome: "interrupted", ...(parent ? { parentToolUseId: parent } : {}) });
+    for (const [id, t] of openTasks) stamp({ kind: "task", taskId: id, phase: "notification", ...(t.toolUseId ? { toolUseId: t.toolUseId } : {}), ...(t.taskType ? { taskType: t.taskType } : {}), ...(t.ownedBySubagent ? { ownedBySubagent: true as const } : {}), taskStatus: "stopped" });
+    openCalls.clear();
+    openTasks.clear();
+  };
+  const interruptOpenTurn = (stopped = false) => {
+    closeLeftovers(stopped ? STOP_INTERRUPT_TEXT : RESTART_INTERRUPT_TEXT);
+    closeOpenTurn(o.hub, o.session, { sessionId: sessionId ?? "", now, ...(stopped ? { stopped } : {}) });
+  };
+  /** 止めた為の終わり。turn の途中（busy）だった時だけ中断の印を付ける（待機中に動いていた subagent だけの時は、本体の turn を中断にしない） */
+  const finishStopped = () => {
+    if (state === "busy") interruptOpenTurn(true);
+    else closeLeftovers(STOP_INTERRUPT_TEXT);
+    finishRun("stopped");
+  };
 
   const onEvent = (e: RuntimeEvent) => {
+    if (isDead()) return; // 止まった・落ちたと決めた後に遅れて来た物は、会話に足さない
     switch (e.kind) {
       case "provider_session":
         rememberSessionId(e.id);
         return;
       case "run_end": {
-        if (state === "stopped" || state === "failed") return;
         const err = e.result.error;
         if (stopping) {
-          finishRun("stopped");
+          finishStopped();
           resolveReady({ ok: false, reason: "state" });
           return;
         }
@@ -219,18 +251,20 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
         const next = STATE_OF[e.state];
         // 起動・起こし直しの最中（starting）に来る running は、stream の init の表示用の記録（Claude の normalizer）。状態は ready の status で動かす
         const recordOnly = e.record === true || (state === "starting" && (e.state === "running" || e.state === "waiting_ask"));
-        if (next && next !== "stopped" && next !== "failed" && !recordOnly) {
+        // 止めている間の status は状態を動かさない（終わりの event が流れて来る間に ready へ戻り、待っていた発言が送られない様に）
+        if (next && next !== "stopped" && next !== "failed" && !recordOnly && !stopping) {
           setState(next, e.cause);
           if ((next === "ready" || next === "busy") && readyWaiter) resolveReady({ ok: true });
         }
         // hub へは今の 3 者の normalizer と同じ物だけ流す（running と、permissionMode を運ぶ物）。待機・起動の知らせは流さない
-        if (e.state === "running" || e.permissionMode !== undefined) {
-          const { cause: _cause, record: _record, ...body } = e;
+        if (!e.stateOnly && (e.state === "running" || e.permissionMode !== undefined)) {
+          const { cause: _cause, record: _record, stateOnly: _stateOnly, ...body } = e;
           stamp(body);
         }
         return;
       }
       default:
+        track(e);
         stamp(e);
     }
   };
@@ -243,7 +277,8 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
     } catch (err) {
       log(`agent-conversation: events が例外 (${o.session}) ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (state !== "stopped" && state !== "failed") {
+    if (stopping && !isDead()) finishStopped();
+    if (!isDead()) {
       const starting = readyWaiter !== null;
       interruptOpenTurn();
       if (!starting) stamp({ kind: "notice", level: "error", code: "process_exited", text: "agent の process が止まりました" });
@@ -278,7 +313,6 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
   let ended!: () => void;
   const endedP = new Promise<void>((r) => { ended = r; });
   const FIRST_STARTED_CAP_MS = 60_000; // 契約の started は plugin が上限を持つ。ここは取りこぼしへの最後の保険
-  const isDead = (): boolean => state === "stopped" || state === "failed";
   let sendChain: Promise<unknown> = Promise.resolve();
 
   /**
@@ -328,18 +362,19 @@ export function createAgentConversation(o: AgentConversationOptions): AgentConve
 
   const stopNow = async () => {
     gateAbort.abort();
+    // 開いた問いは終端を待たず、すぐ取り消しとして届ける。続けて（同じ tick で）plugin を閉じ始めるので、その答えは止めている相手へ書かれない
     o.askBroker?.cancelAll();
-    const h = handle;
-    if (h) {
+    const closed = handle?.close().catch(() => undefined);
+    if (closed) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<void>((r) => { timer = setTimeout(r, o.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS); });
-      // close の中で plugin が出す終わりの event（動いていた subagent・子の道具を閉じる物）を読み切ってから片付ける
-      try { await Promise.race([h.close().catch(() => undefined).then(() => pumped), limit]); } finally { clearTimeout(timer); }
+      // close の間に plugin が出す終わりの event（動いていた subagent・道具を閉じる物）と終端を読み切ってから「止まった」とする
+      try { await Promise.race([closed.then(() => pumped), limit]); } finally { clearTimeout(timer); }
     }
     runAbort.abort();
     ended();
-    // close が返らなくても、lock・budget・待っている問いを片付けて返る
-    if (state !== "stopped" && state !== "failed") finishRun("stopped");
+    // 終端が来なくても、開いた枠・lock・budget・待っている問いを片付けて返る
+    if (!isDead()) finishStopped();
     o.askBroker?.cancelAll();
     resolveReady({ ok: false, reason: "state" });
   };

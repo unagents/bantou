@@ -3,12 +3,14 @@
  * sessions.ts に在った codexThreadOf・codexConversation と組み立てを移した物で、動きは同じ。
  */
 import { join } from "node:path";
-import { startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/codex";
+import { createRegistry } from "@agent-hand/bantou-agent-bridge/runtime";
+import { createCodexPlugin, startInteractive } from "@agent-hand/bantou-agent-bridge/plugins/codex";
 import { createAgentConversation } from "../../conversation/agent-conversation.js";
 import { createAttachmentMatcher, codexTurnsOutputs, importHistoryIfEmpty } from "../../conversation/history-import.js";
 import { readSent } from "../../conversation/sent-log.js";
 import { codexAppServerFromArgs, codexTrusts, readCodexTrustedProjects, readCodexWorkspaceWriteNetworkAccess } from "../../conversation/codex-launch.js";
 import type { ConversationSupervisor } from "../../conversation/conversation-supervisor.js";
+import { hostDeps } from "../claude/conversation.js";
 import type { ConversationCreateInput } from "../descriptor.js";
 
 /** X4: codex の設定の置き場。CODEX_HOME（無ければ ~/.codex）。 */
@@ -44,6 +46,14 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
       log(`codex の前の会話の取り込みに失敗: ${i.session} ${e instanceof Error ? e.message : String(e)}`);
     }
   };
+  // 契約の包み（registry）を通す。終端 1 回・閉じる上限・event の順は包みが守る（Claude・一時チャットと同じ）
+  const reg = createRegistry([{
+    manifest: createCodexPlugin().manifest,
+    create: (deps) => ({
+      probe: async () => ({ available: true }),
+      start: (req, signal) => startInteractive({ approval: deps.approval, codexPath, ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}), ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}), log }, req, signal),
+    }),
+  }]);
   const conv = createAgentConversation({
     session: i.session,
     guard: i.guard,
@@ -51,10 +61,7 @@ export function createCodexConversation(i: ConversationCreateInput): Conversatio
     budget: i.budget,
     askBroker: i.askBroker,
     ...(i.preflight ? { preflight: i.preflight } : {}),
-    agent: (approval) => ({
-      probe: async () => ({ available: true }),
-      start: (req, signal) => startInteractive({ approval, codexPath, ...(c?.codexPrefixArgs ? { prefixArgs: c.codexPrefixArgs } : {}), ...(c?.codexDriverFactory ? { driverFactory: c.codexDriverFactory } : {}), log }, req, signal),
-    }),
+    agent: (approval) => reg.create("codex", { ...hostDeps(log), approval }),
     request: {
       cwd: i.cwd,
       profileRef: "",
