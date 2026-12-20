@@ -260,3 +260,28 @@ process.stdout.write(JSON.stringify({type:"result",subtype:"success",is_error:fa
   });
 });
 
+
+test("runClaude: onExit は run の終わりに 1 回呼ばれる", async () => {
+  const script = `process.stdout.write(JSON.stringify({type:"result",subtype:"success",is_error:false,session_id:"s",result:"ok"}) + "\\n");`;
+  await withFake(script, async (exe, dir) => {
+    let n = 0;
+    const r = await runClaude({ ...base, claude: exe, cwd: dir, onExit: () => { n++; } });
+    assert.equal(r.ok, true);
+    assert.equal(n, 1);
+  });
+});
+
+test("runClaude: exit の後も pipe を握る孫がいれば、closeGraceMs の後に pipe を破棄する", async () => {
+  const script = `const g=require("child_process").spawn("sleep",["30"],{stdio:["ignore","inherit","inherit"]});process.stdout.write(JSON.stringify({type:"result",subtype:"success",is_error:false,session_id:"s",result:"ok"}) + "\\n");process.on("exit",()=>{});setTimeout(()=>process.exit(0),20);`;
+  await withFake(script, async (exe, dir) => {
+    let child: import("node:child_process").ChildProcess | undefined;
+    const r = await runClaude({ ...base, claude: exe, cwd: dir, closeGraceMs: 200, onSpawn: (c) => { child = c; } });
+    try {
+      assert.equal(r.ok, true);
+      assert.equal(child?.stdout?.destroyed, true);
+      assert.equal(child?.stderr?.destroyed, true);
+    } finally {
+      try { process.kill(-(child?.pid ?? 0), "SIGKILL"); } catch { /* 既に無い */ }
+    }
+  });
+});
