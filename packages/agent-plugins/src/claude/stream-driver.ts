@@ -7,10 +7,10 @@
  * - 子の終了（code・signal）を onExit で 1 回知らせる。
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { buildClaudeStreamArgs } from "./stream-args.ts";
+import { buildClaudeStreamArgs } from "./stream-args.js";
 import { isGroupAlive, killGroup as killGroupShared, LineSplitter } from "@agent-hand/bantou-agent-runtime/process";
 import { withoutClaudeParentMarkers } from "@agent-hand/bantou-agent-runtime/process";
-import { classifyStreamLine, type ClassifiedStreamLine } from "./stream-types.ts";
+import { classifyStreamLine, type ClassifiedStreamLine } from "./stream-types.js";
 
 export type ClaudeStreamExit = { code: number | null; signal: NodeJS.Signals | null };
 

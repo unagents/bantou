@@ -36,7 +36,7 @@ import {
   type UnsequencedEvent,
 } from "@agent-hand/bantou-agent-runtime/normalize";
 import type { ClientRef, ConversationEventBody } from "@agent-hand/bantou-agent-runtime/events";
-import { parseStreamLine, type ClassifiedStreamLine, type PartialEvent, type StreamContentBlock } from "./stream-types.ts";
+import { parseStreamLine, type ClassifiedStreamLine, type PartialEvent, type StreamContentBlock } from "./stream-types.js";
 
 // 共通の部分（UnsequencedEvent・truncateLarge）の本体は agent-runtime の `./normalize`。
 export { TRUNCATE_KEEP_BYTES, TRUNCATE_OVER_BYTES, truncateLarge, type UnsequencedEvent };

@@ -18,8 +18,8 @@
  *
  * 使い方: driver の onLine で `handleLine(line)`（control の行なら true）、onExit で `close()`。
  */
-import type { ClassifiedStreamLine, StreamControlRequestLine } from "./stream-types.ts";
-import { parseInitializeResponse, type ClaudeCapabilities } from "./capabilities.ts";
+import type { ClassifiedStreamLine, StreamControlRequestLine } from "./stream-types.js";
+import { parseInitializeResponse, type ClaudeCapabilities } from "./capabilities.js";
 
 type Loose = { [key: string]: unknown };
 
