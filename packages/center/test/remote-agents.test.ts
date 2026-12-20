@@ -1110,3 +1110,72 @@ test("控えを引く道具: id で指しても名前の控えを引く。選択
   assert.deepEqual(a.replies.at(-1), ["p1", { capId: "p1-cap@s2", workerId: "w2", text: "reject" }]);
   await a.link.close();
 });
+
+// ---- 送る間に選択を保存した時（#43・#40）: 選択なしで・古い選択で送らない ----
+type Step = "save" | "list" | "info";
+const ORDERS: Step[][] = [["save", "list", "info"], ["save", "info", "list"], ["list", "save", "info"], ["list", "info", "save"], ["info", "save", "list"], ["info", "list", "save"]];
+const SAVES: [string, { pluginId: string; modelId: string } | null][] = [["同じ", { pluginId: "claude", modelId: "sonnet" }], ["別のエージェント", { pluginId: "claude", modelId: "opus" }], ["消す", null]];
+const START = { pluginId: "claude", modelId: "sonnet" };
+const selOf = (a: { sessions: { remoteAgentsOf(n: string): { pluginId: string; modelId: string }[] } }): string => {
+  const r = a.sessions.remoteAgentsOf("p1")[0];
+  return r === undefined ? "選択なし" : r.modelId;
+};
+/** broker の一覧の答え・server-info の答え・選択の保存を 1 つずつ止め、order の順に放す。送った物と断りの理由を返す。 */
+async function raceOnce(order: Step[], start: boolean, save: { pluginId: string; modelId: string } | null): Promise<{ sent: string[]; refused: string | null; atSend: string[] }> {
+  const a = await scene([{ id: "i1", name: "s1", caps: CAPS }]);
+  await a.sessions.create({ name: "p1" });
+  if (start) await a.sessions.setRemoteAgent("p1", "s1", START);
+  const gate = (): { open: () => void; wait: Promise<void> } => {
+    let open!: () => void;
+    const wait = new Promise<void>((r) => (open = r));
+    return { open, wait };
+  };
+  const list = gate();
+  const info = gate();
+  let listCalls = 0;
+  a.broker.onList = () => (++listCalls === 1 ? list.wait : undefined);
+  const real = a.broker.inbound;
+  let infoHeld = 0;
+  a.broker.inbound = (m) => {
+    // 最初の server-info の答えだけ止める
+    if (++infoHeld === 1) void info.wait.then(() => real(m));
+    else real(m);
+  };
+  const atSend: string[] = [];
+  a.broker.beforeLaunch = () => void atSend.push(selOf(a));
+  let result: "ok" | string = "";
+  const p = a.remotes.send({ owner: "p1", server: "s1", prompt: "go" }).then(
+    () => (result = "ok"),
+    (e: unknown) => (result = e instanceof RemoteAgentRefusal ? e.kind : `error:${e instanceof Error ? e.message : String(e)}`),
+  );
+  // 先に着いている待ちへ進める。止まった所（list・info の答え）の手前で足踏みしない
+  await flush();
+  for (const step of order) {
+    if (step === "save") await a.sessions.setRemoteAgent("p1", "s1", save);
+    else if (step === "list") list.open();
+    else info.open();
+    await flush();
+  }
+  list.open();
+  info.open();
+  await until("送る・断るのどちらかで終わる", () => result !== "", () => `order=${order.join(">")}`);
+  await p;
+  await a.link.close();
+  return { sent: a.launched().map((l) => String((l.sel as { modelId?: string } | undefined)?.modelId ?? "選択なし")), refused: result === "ok" ? null : result, atSend };
+}
+
+for (const start of [false, true]) {
+  test(`送る間の保存（始めの選択 ${start ? "在り" : "無し"}）× 保存の中身 × 終わる順 6 通り: 選択なしで・古い選択で送らない`, async () => {
+    const rows: string[] = [];
+    for (const [what, save] of SAVES) {
+      for (const order of ORDERS) {
+        const r = await raceOnce(order, start, save);
+        rows.push(`始め=${start ? "在り" : "無し"} 保存=${what} 順=${order.join(">")} → 送った=${JSON.stringify(r.sent)} 断り=${r.refused ?? "-"}`);
+        assert.equal(r.sent.length, r.atSend.length);
+        for (let i = 0; i < r.sent.length; i++) assert.equal(r.sent[i], r.atSend[i], `送った時に保存されていた選択と違う（選択なし・古い選択で送った）: ${rows.at(-1)}`);
+        assert.ok(r.sent.length <= 1, `2 通以上送った: ${rows.at(-1)}`);
+      }
+    }
+    console.log(rows.join("\n"));
+  });
+}
