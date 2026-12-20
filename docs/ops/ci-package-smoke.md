@@ -21,6 +21,10 @@ gh workflow run package-smoke.yml -R unagents/bantou --ref <branch>
 
 どちらも、成果物に鍵・token・認証の file・非公開の SDK が入っていない事を先に調べる（`check-artifact.mjs`。見つけた場所と種類だけを出し、値は出さない）。
 
+- symlink は先の中身を確かめられないので、在れば落ちる。今の成果物には 1 つも無い。正しい symlink が増えた時は、理由を付けて名指しで許す。
+- SDK の名前だけ（定数・説明の文）は通す。import / require・module の path・addon が在れば落ちる。
+- 形で探すので、知らない形の秘密は見つけられない。
+
 ### 起動の判定
 
 設定・HOME・port は毎回作る合成の物。broker は script の中の偽物（loopback）で、外の broker を探しに行かせない。claude は起こさない。
@@ -45,10 +49,12 @@ gh workflow run package-smoke.yml -R unagents/bantou --ref <branch>
 ```bash
 bash .github/smoke/run.sh server
 bash .github/smoke/run.sh macos
+node --test .github/smoke/smoke.test.mjs   # 検査の script だけの確かめ（build しない）
 ```
 
 - 要る物: node 22 系と bun 1.4.2。macos は Rust と Xcode の command line tools も要る。
 - `server` は commit 済みの中身を `$TMPDIR/bantou-smoke` に写して流す。
+- build の前に、自分の出力先（`$TMPDIR/bantou-smoke` の中、`dist-bin`、`src-tauri` の `binaries` と `target/release/bundle`）を消す。前の実行の成果物は見ない。
 - `macos` は今の checkout の中で build する。重いので、稼働中の center や app が在る Mac では流さず、Actions の結果を見る。
 
 ## 戻し方
