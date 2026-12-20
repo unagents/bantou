@@ -166,6 +166,7 @@ export function migrateRow(before: SessionRow, from: { agentId: string; kind: st
   const cfg = { ...((before.agentConfig as Record<string, unknown> | undefined) ?? {}) };
   delete cfg.model;
   delete after.modelId;
+  delete after.modelOverride;
   if (target.defaultModelId) { after.modelId = target.defaultModelId; cfg.model = target.defaultModelValue ?? target.defaultModelId; }
   if (Object.keys(cfg).length) after.agentConfig = cfg;
   else delete after.agentConfig;

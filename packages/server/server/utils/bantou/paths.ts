@@ -35,6 +35,11 @@ export function workerDir(workspace: string, capName: string, id: string): strin
   return join(capDir(workspace, capName), id);
 }
 
+/** Claude 以外の plugin の worker の記録の file。前の版の server は読まず・書き直さない（state.json に混ぜると、前の版が弾いて次の書き込みで消す）。 */
+export function capPluginStateFile(cap: string): string {
+  return join(cap, "plugin-state.json");
+}
+
 /** cap の state.json（その cap の worker の記録を並べる）。 */
 export function capStateFile(cap: string): string {
   return join(cap, "state.json");

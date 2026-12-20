@@ -1,16 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { ClaudeRunResult } from "../../../../server/utils/bantou/claude";
-import { WORKER_SCHEMA, WORKER_SCHEMA_JSON, interpretResult } from "../../../../server/utils/bantou/result";
+import type { RunResult } from "@agent-hand/bantou-agent-bridge/runtime";
+import { WORKER_SCHEMA, WORKER_SCHEMA_JSON, interpretClaudeResult } from "../../../../server/utils/bantou/result";
 
-const ok = (structuredOutput: unknown, sessionId = "sess-1"): ClaudeRunResult => ({
-  ok: true,
-  sessionId,
-  resultText: "",
-  ...(structuredOutput !== undefined ? { structuredOutput } : {}),
-  durationMs: 1,
-});
-const ng = (detail: string): ClaudeRunResult => ({ ok: false, sessionMissing: false, timedOut: false, detail, durationMs: 1 });
+const ok = (structuredOutput: unknown, sessionId = "sess-1"): { r: RunResult; sid: string } => ({ r: { outcome: "ok", providerSessionId: sessionId, finalText: "", ...(structuredOutput !== undefined ? { structuredOutput } : {}), durationMs: 1 } as RunResult, sid: sessionId });
+const interpretResult = (x: { r: RunResult; sid: string }) => interpretClaudeResult(x.r, x.sid);
+const ng = (detail: string, timedOut = false): { r: RunResult; sid: string } => ({ r: { outcome: "error", timedOut, error: { code: timedOut ? "timed_out" : "crashed", message: detail } } as RunResult, sid: "sess-1" });
 
 test("schema: lastType / status / content が全部必須で、それ以外は持てない", () => {
   assert.deepEqual([...WORKER_SCHEMA.required].sort(), ["content", "lastType", "status"]);
@@ -21,7 +16,7 @@ test("schema: lastType / status / content が全部必須で、それ以外は�
   assert.deepEqual(JSON.parse(WORKER_SCHEMA_JSON), JSON.parse(JSON.stringify(WORKER_SCHEMA)));
 });
 
-test("interpretResult: message（ask / request_approve）は session-id を最後の result から取って付ける", () => {
+test("interpretClaudeResult: message（ask / request_approve）は session-id を最後の result から取って付ける", () => {
   assert.deepEqual(interpretResult(ok({ lastType: "message", status: "ask", content: "どちら？" }, "s-77")), {
     "session-id": "s-77",
     status: "ask",
@@ -34,7 +29,7 @@ test("interpretResult: message（ask / request_approve）は session-id を最�
   });
 });
 
-test("interpretResult: report（success / failed）は session-id を付けない", () => {
+test("interpretClaudeResult: report（success / failed）は session-id を付けない", () => {
   const s = interpretResult(ok({ lastType: "report", status: "success", content: "完了" }));
   assert.deepEqual(s, { status: "success", content: "完了" });
   assert.ok(!("session-id" in s));
@@ -43,17 +38,17 @@ test("interpretResult: report（success / failed）は session-id を付けな�
   assert.ok(!("session-id" in f));
 });
 
-test("interpretResult: process が落ちた（最後の出力が無い）時は failed を付ける", () => {
+test("interpretClaudeResult: process が落ちた（最後の出力が無い）時は failed を付ける", () => {
   const r = interpretResult(ng("終了コード 1"));
   assert.equal(r.status, "failed");
   assert.match(r.content, /終了コード 1/);
   assert.ok(!("session-id" in r));
-  const t = interpretResult({ ok: false, sessionMissing: false, timedOut: true, detail: "タイムアウト (1000ms)", durationMs: 1 });
+  const t = interpretResult(ng("タイムアウト (1000ms)", true));
   assert.equal(t.status, "failed");
   assert.match(t.content, /タイムアウト/);
 });
 
-test("interpretResult: structured_output が無い・形が不正・組が不正なら failed", () => {
+test("interpretClaudeResult: structured_output が無い・形が不正・組が不正なら failed", () => {
   for (const bad of [
     undefined,
     null,

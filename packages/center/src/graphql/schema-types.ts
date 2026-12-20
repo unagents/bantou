@@ -62,6 +62,11 @@ export const typeDefs = /* GraphQL */ `
     terminal
   }
 
+  enum SessionModelSource {
+    OVERRIDE
+    DEFAULT
+  }
+
   type Session {
     name: String!
     """ 会話の表示の session は conversation、端末（TUI）の session は terminal（C3）。 """
@@ -97,6 +102,14 @@ export const typeDefs = /* GraphQL */ `
     effectiveModel: String
     """ model 以外の、エージェントごとの設定の今の値（agents の options の key で、値の在る物だけ）。 """
     agentOptions: [AgentOptionValue!]
+    """ 使っているモデルの一覧の id（一覧の無い種類・旧い記録専用の値は値のまま）。決まっていない時は null。 """
+    modelId: String
+    """ 使っているモデルの表示名（一覧に在る時だけ）。 """
+    modelLabel: String
+    """ 使っているモデルが、この版の一覧に在るか。false = 今は一覧に無い（記録は残す。起動は理由つきで断る）。null = 一覧を取れない・一覧の無い種類で分からない。 """
+    modelListed: Boolean
+    """ モデルが session の上書きか、エージェントの定義の既定か。 """
+    modelSource: SessionModelSource
     """ setSessionModel の答えだけ: restart を頼んで起こし直したか（true / false）。頼まない時・他の問い合わせでは null。 """
     modelRestarted: Boolean
     """ setSessionModel の答えだけ: 起こし直さなかった・失敗した理由（保存は済み。次の起動から反映）。 """
@@ -528,6 +541,8 @@ export const typeDefs = /* GraphQL */ `
     name: String!
     """ reason = sleepFailed の時だけ: スリープに至らなかった理由（短い日本語）。 """
     detail: String
+    """ 利用者の操作でなく、エージェントの削除の引き継ぎによる自動の変更の時だけ "agent-deleted"。利用者が替えた時は null。旧い画面は無視してよい。 """
+    cause: String
   }
 
   type SessionMessage {

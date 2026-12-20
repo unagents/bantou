@@ -41,6 +41,7 @@ import type { RemoteSummary } from "./remotes.js";
 import { STAND_IN_STOP_TIMEOUT_MS } from "./stand-in.js";
 import { agentAvailability, agentOf, conversationFactoryFor, descriptorOf, isClaudeKind, probeAgents, defaultCapabilities } from "./agents/registry.js";
 import type { AgentCapabilities } from "./agents/types.js";
+import { SessionModelError, resolveExplicit, describeStored, launchRefusal } from "./session-model.js";
 import { INPUT_LOCKED_SLEEP_REASON, restartBlockReason } from "./restart-safety.js";
 
 export const SESSION_NAME = /^[A-Za-z0-9_-]+$/;
@@ -84,6 +85,8 @@ export interface SavedSession {
   unassignedBy?: { agentId: string; at: string; wasSleeping?: boolean };
   /** モデルの一覧の id（agentConfig.model は実行に渡す値）。 */
   modelId?: string;
+  /** モデルを session で選んだ（真）。無い = 定義の既定。同じ定義の中では保ち、別の定義へ替えたら外して新しい既定に戻す。前の版は無視する。 */
+  modelOverride?: true;
   /**
    * 引継ぎつきで起こしたが、まだ渡ったと分からない（確認の画面で止まっている等）。渡し終えた・渡せたか分からない・眠りに戻した時に外す。
    * これが残ったまま center が終わった時は、次の center が同じ引継ぎで起こし直す（restore）。
@@ -153,6 +156,11 @@ export interface SessionInfo {
   model: string | null;
   /** 次の起動で実際に使う model（session の model > center 共通の model（claude だけ）> null = 部品の既定。W38）。 */
   effectiveModel?: string | null;
+  /** 使っているモデルの一覧の id・表示名・この版の一覧に在るか（null = 分からない）・上書きか既定か。モデルが決まっていない session は全部 null。 */
+  modelId?: string | null;
+  modelLabel?: string | null;
+  modelListed?: boolean | null;
+  modelSource?: "OVERRIDE" | "DEFAULT" | null;
   /** model 以外の、エージェントごとの設定の今の値（記述表 options に在る鍵で、値の在る物だけ）。 */
   agentOptions?: { key: string; value: string }[];
   /** そのエージェントのできる事。この版の center が使えないエージェントの session は null。 */
@@ -166,6 +174,7 @@ export const sessionCreateSchema = {
   start: z.boolean().optional().describe("false = 作って保存するだけで起動しない。省略時は起動する"),
   agent: z.string().optional().describe("エージェントの種類（claude・codex）。省略時は種類と同じ id の行、無ければ行が 1 件だけの時その行"),
   agentId: z.string().optional().describe("全体設定のエージェントの id。在ればその行"),
+  model: z.string().max(200).optional().describe("モデルの一覧の id（そのエージェントの種類の一覧で照らす。一覧に無い・別の種類の物は断る）。省略時はそのエージェントの定義の既定モデル"),
   agentName: z.string().optional().describe("全体設定のエージェントの名前（統括の道具から）。coordinator = true と使う"),
   coordinator: z.boolean().optional().describe("統括の道具から: 名前が無い時、行が 1 件ならその行・複数は断る（claude の行を黙って選ばない）"),
   settings: projectSettingsPatchSchema.optional().describe("プロジェクトごとの設定（{ instructions?: string, addDirs?: string[], outputStyle?: string, servers?: string[], … }）。instructions は --append-system-prompt、addDirs（参照フォルダ。絶対パス）は --settings の permissions.additionalDirectories で渡し（中の .claude の skill・command・agent も使える）、outputStyle（claude の output style の markdown 本文）は session のフォルダの .claude/output-styles/bantou.md に書いて --settings で選ぶ（再起動・--continue でも付く）。servers（server の名前）はこの session が使う server の範囲（未設定 = 全部、空配列 = 使わない）。mcpServers（追加の MCP の server。Claude Code の mcp.json の mcpServers と同じ形）と memory（外部記憶の MCP の server）は center を起動した所からだけ書ける（他からは error）"),
@@ -210,7 +219,7 @@ export interface SessionManager {
   restore(): Promise<void>;
   /** 今の接続の設定（center 共通 + 各 session の mcpServers から呼ぶたびに作る。割り当ての判定と --mcp-config が使う。書く経路は無い）。 */
   mcpConnections(): { data: ConnectionsData; problems: string[] };
-  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
+  create(input: { name: string; path?: string; /** 省略 = claude。center が使えないエージェントは理由つきで断る。 */ agent?: string; /** 統括の道具から: エージェントの名前（全体設定で付けた名前。在る時はこの名前の行、無ければ行が 1 件ならその行・複数は断る）。 */ agentName?: string; coordinator?: boolean; /** 名前つきの agent の id。省く = 種類の既定。在る時は種類をその agent に合わせ、食い違う agent の指定・無い id は断る。 */ agentId?: string; /** モデルの一覧の id。省略 = 定義の既定モデル。 */ model?: string; permissionMode?: ProjectConfig["permissionMode"]; settings?: ProjectSettingsPatch; /** false = 作って保存するだけで起動しない。省略 = 起動する。 */ start?: boolean }): Promise<SessionInfo>;
   /** session の settings を返す（未設定・config 由来の project は `{}`。未定義の name は例外）。 */
   getSettings(name: string): { name: string; settings: ProjectSettings };
   /**
@@ -311,6 +320,8 @@ export type SessionModelResult = SessionInfo & { modelRestarted: boolean | null;
  */
 export function createSessionManager(opts: {
   config: Config;
+  /** test 用の差し替え: 保存の列（persist）を受け取る（直列の外からの保存を起こす test の為。本番は渡さない）。 */
+  testPersistProbe?: (persist: () => Promise<void>) => void;
   /** 名前つきの agent の起動の差分（agentId から）。無い・既定の agent は undefined = 今と同じ起動。 */
   namedLaunch?: (agentId: string) => NamedLaunch | { error: string } | undefined;
   /** 削除の引き継ぎ（agent-delete-handover）。restore / persist で 2 つの file の重なりを畳み、送信の前に保留の切り替えを行う。 */
@@ -321,7 +332,7 @@ export function createSessionManager(opts: {
     settle?(): Promise<void>;
   };
   /** 名前つきの agent を引く（無い id は null）。createSession の agentId の検査と、Session の agentName に使う。 */
-  namedAgentInfo?: (agentId: string) => { kind: string; name: string } | null;
+  namedAgentInfo?: (agentId: string) => { kind: string; name: string; defaultModelId?: string } | null;
   /** session の記録（agentId・agent）→ 使う行（named-agents.ts の pickAgentRow。唯一の引き方）。無い時は旧来（agentId の無い記録は暗黙の既定）。 */
   pickAgent?: (rec: { agentId?: string | undefined; agent?: string | undefined; anyIfSingle?: boolean; coordinator?: { agentName?: string | undefined } }) => PickResult;
   supervisor: RemoteControlSupervisor;
@@ -1060,6 +1071,7 @@ export function createSessionManager(opts: {
       }
     }
   };
+  opts.testPersistProbe?.(() => persist());
   const persistNow = (adopt: boolean): Promise<void> => {
     if (adopt) adoptMcpFromDisk();
     // claude の記録は sessions.json、それ以外（使える物）は agent-sessions.json（前の版の center が claude として起こさない為）
@@ -1169,6 +1181,7 @@ export function createSessionManager(opts: {
     ...agentIdent(saved.get(s.project)),
     model: modelOf(saved.get(s.project)),
     effectiveModel: supervisor.effectiveModel?.(s.project) ?? modelOf(saved.get(s.project)),
+    ...modelView(saved.get(s.project)),
     agentOptions: optionValuesOf(saved.get(s.project)),
     capabilities: agentAvailability(agentOf(saved.get(s.project)?.agent)).capabilities ?? defaultCapabilities(),
   });
@@ -1199,10 +1212,58 @@ export function createSessionManager(opts: {
     ...agentIdent(r),
     model: modelOf(r),
     effectiveModel: modelOf(r),
+    ...modelView(r),
     agentOptions: optionValuesOf(r),
     capabilities: null,
   });
 
+  /** 定義の既定モデルの id（無い = 旧い定義。今までどおり CLI の既定）。 */
+  const defaultModelOf = (agentId: string | undefined): string | undefined => (agentId ? opts.namedAgentInfo?.(agentId)?.defaultModelId || undefined : undefined);
+  /** 記録に、使うモデルを書く（上書きの無い所は定義の既定。同じ記録に既に在れば触らない）。変えたら true。 */
+  const applyModelDefault = (r: SavedSession): boolean => {
+    const def = defaultModelOf(agentIdent(r).agentId);
+    if (!def) return false;
+    const d = describeStored(agentOf(r.agent), def, null);
+    if (!d) return false;
+    const cfg = { ...(r.agentConfig ?? {}) };
+    r.modelId = def;
+    delete r.modelOverride;
+    if (d.listed !== false) cfg.model = d.value;
+    else delete cfg.model;
+    r.agentConfig = cfg;
+    return true;
+  };
+  /** 起動の時: 旧い記録（モデルの記録なし）に解決した値を書いて固定する。前の版が agentConfig.model を替えて食い違えば agentConfig.model を正とする。変えたら true。 */
+  const pinModel = (r: SavedSession): boolean => {
+    const kind = agentOf(r.agent);
+    const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : undefined;
+    if (r.modelId) {
+      if (val === undefined) return false;
+      const d = describeStored(kind, r.modelId, null);
+      if (d && d.value === val) return false;
+      // 食い違い（前の版が替えた）: agentConfig.model を正として、id を引き直す。一覧に無ければ id を外す（値は残す）
+      const f = describeStored(kind, null, val);
+      if (f && f.listed) r.modelId = f.id;
+      else delete r.modelId;
+      r.modelOverride = true;
+      return true;
+    }
+    if (val !== undefined) {
+      const f = describeStored(kind, null, val);
+      if (f?.listed) { r.modelId = f.id; r.modelOverride = true; return true; }
+      return false;
+    }
+    return applyModelDefault(r);
+  };
+  const modelView = (r: SavedSession | undefined): Pick<SessionInfo, "modelId" | "modelLabel" | "modelListed" | "modelSource"> => {
+    const none = { modelId: null, modelLabel: null, modelListed: null, modelSource: null };
+    if (!r) return none;
+    const val = typeof r.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null;
+    const id = r.modelId ?? (val ? null : defaultModelOf(agentIdent(r).agentId)) ?? null;
+    const d = describeStored(agentOf(r.agent), id, val);
+    if (!d) return none;
+    return { modelId: r.modelId || (id ?? (d.listed ? d.id : null)), modelLabel: d.label, modelListed: d.listed, modelSource: r.modelOverride === true || (!r.modelId && val) ? "OVERRIDE" as const : "DEFAULT" as const };
+  };
   const modelOf = (r: SavedSession | undefined): string | null => (typeof r?.agentConfig?.model === "string" && r.agentConfig.model !== "" ? r.agentConfig.model : null);
 
   /** model 以外の、エージェントごとの設定の値（その部品の記述表 options に在る鍵で、値の在る物だけ）。 */
@@ -1244,7 +1305,7 @@ export function createSessionManager(opts: {
       },
     };
   };
-  const addOpts = (s: SavedSession) => ({ wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s) });
+  const addOpts = (s: SavedSession) => (pinModel(s), { wrapper: true as const, agent: agentOf(s.agent), ...(s.agentConfig ? { agentConfig: s.agentConfig } : {}), ...instrOpt(s.settings, agentIdent(s).agentId), ...namedOpt(s) });
   /** 元の会話で起こす start の引数（claude は --continue、codex は会話の id を渡す）。 */
   const resumeOpts = (s: Pick<SavedSession, "conversationId">, conversationId: string | undefined = s.conversationId): { resume: true; conversationId?: string } => ({ resume: true, ...(conversationId ? { conversationId } : {}) });
 
@@ -1619,7 +1680,7 @@ export function createSessionManager(opts: {
       Object.assign(cur, fresh);
     }
     // 移った session ごとに、今ある session の変更の知らせを 1 回出す（journal の続きで起動時に移った物も）
-    for (const name of movedNames) opts.events?.publish({ reason: "updated", name });
+    for (const name of movedNames) opts.events?.publish({ reason: "updated", name, cause: "agent-deleted" });
   };
   /** 未割当（削除で定義が無くなった）session は Claude として起動せず断る。 */
   const unassignedReason = (name: string): string | null => {
@@ -1820,7 +1881,7 @@ export function createSessionManager(opts: {
         let kind = input.agent;
         if (input.agentId !== undefined) {
           const na = opts.namedAgentInfo?.(input.agentId) ?? null;
-          if (!na) throw new Error(AGENT_GONE);
+          if (!na) throw new SessionModelError("unknown_agent", AGENT_GONE);
           if (input.agent !== undefined && agentOf(input.agent) !== agentOf(na.kind)) throw new Error(`agent の種類が食い違う: 指定 ${input.agent}、agent「${na.name}」は ${na.kind}`);
           kind = na.kind;
           // 新しく作る session には常に agentId を書く
@@ -1836,6 +1897,8 @@ export function createSessionManager(opts: {
           if (opts.namedAgentInfo(k)) agentId = k;
         }
         const agent = agentOf(kind);
+        // モデル: 明示 → 定義の既定。一覧に無い・別の種類は Center の側で断る（別の物に替えない）
+        const explicitModel = input.model !== undefined && input.model !== "" ? resolveExplicit(agent, input.model) : undefined;
         if (!isClaudeKind(agent)) await probeAgents();
         const av = agentAvailability(agent);
         if (!av.available) throw new Error(`エージェント ${agent} は使えない: ${av.reason ?? "理由不明"}`);
@@ -1874,6 +1937,11 @@ export function createSessionManager(opts: {
           ...(agentCaps(agent)?.conversation === true ? { conversation: true as const } : {}),
           createdAt: new Date().toISOString(),
         };
+        if (explicitModel) {
+          rec.modelId = explicitModel.id;
+          rec.modelOverride = true;
+          rec.agentConfig = { ...(rec.agentConfig ?? {}), model: explicitModel.value };
+        } else applyModelDefault(rec);
         supervisor.add(toProject(rec), addOpts(rec));
         // 設定 file の値を記録へ写してから足す（新しい記録の mcpServers / memory は disk に無いので、写した後に入れる）
         adoptMcpFromDisk();
@@ -2283,21 +2351,38 @@ export function createSessionManager(opts: {
           const known = supervisor.list().some((p) => p.project === name);
           throw new Error(known ? `session_create で作ったものではない（config 由来）: ${name}` : `未定義の session: ${name}`);
         }
-        const next = model === null || model === "" ? undefined : model;
-        if (next !== undefined && !MODEL_PATTERN.test(next)) throw new Error("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
-        if (next !== undefined && next.length > MODEL_MAX_LENGTH) throw new Error(`model の名前が長すぎる（${MODEL_MAX_LENGTH} 文字まで）`);
+        const wanted = model === null || model === "" ? undefined : model;
+        if (wanted !== undefined && !MODEL_PATTERN.test(wanted)) throw new Error("model は英数字と . _ [ ] - のみ（先頭は - 不可）");
+        if (wanted !== undefined && wanted.length > MODEL_MAX_LENGTH) throw new Error(`model の名前が長すぎる（${MODEL_MAX_LENGTH} 文字まで）`);
+        // 一覧の id で選ぶ。一覧に無い・別の種類は断る（保存しない）。一覧の無い種類は値のまま通す（CLI に判定させる）
+        const picked = wanted !== undefined ? resolveExplicit(agentOf(rec.agent), wanted) : undefined;
         const prevConfig = rec.agentConfig;
+        const prevModelId = rec.modelId;
+        const prevOverride = rec.modelOverride;
         const cfg: Record<string, unknown> = { ...(prevConfig ?? {}) };
-        if (next === undefined) delete cfg.model;
-        else cfg.model = next;
-        const agentConfig = Object.keys(cfg).length > 0 ? cfg : undefined;
-        if (agentConfig) rec.agentConfig = agentConfig;
-        else delete rec.agentConfig;
+        const next = picked?.value;
+        if (picked) {
+          cfg.model = picked.value;
+          rec.modelId = picked.id;
+          rec.modelOverride = true;
+          rec.agentConfig = cfg;
+        } else {
+          // 既定へ戻す: 定義の既定モデル（無ければ消して今までどおり）
+          delete cfg.model;
+          delete rec.modelId;
+          delete rec.modelOverride;
+          rec.agentConfig = cfg;
+          applyModelDefault(rec);
+          if (Object.keys(rec.agentConfig ?? {}).length === 0) delete rec.agentConfig;
+        }
+        const agentConfig = rec.agentConfig;
         try {
           await persist();
         } catch (e) {
           if (prevConfig) rec.agentConfig = prevConfig;
           else delete rec.agentConfig;
+          if (prevModelId) rec.modelId = prevModelId; else delete rec.modelId;
+          if (prevOverride) rec.modelOverride = prevOverride; else delete rec.modelOverride;
           throw new Error(`状態ファイルに保存できない: ${(e as Error).message}`);
         }
         supervisor.setAgentConfig?.(name, agentConfig);
@@ -2558,7 +2643,7 @@ export function createSessionManager(opts: {
       serial(async () => {
         const rec = savedOrThrow(name);
         const na = opts.namedAgentInfo?.(agentId) ?? null;
-        if (!na) throw new Error(AGENT_GONE);
+        if (!na) throw new SessionModelError("unknown_agent", AGENT_GONE);
         const curId = rec.agentId ?? agentOf(rec.agent);
         const cur = (): SessionInfo => {
           const st = supervisor.list().find((p) => p.project === name);
@@ -2594,16 +2679,30 @@ export function createSessionManager(opts: {
           }
           next.sleeping = true;
         }
-        if (kindChange) {
-          if (isClaudeKind(toKind)) delete next.agent;
-          else next.agent = toKind;
-          delete next.conversationId;
+        // 別の定義へ替えたら（同じ種類でも）モデルの上書きを消し、新しい定義の既定に戻す
+        {
+          delete next.modelId;
+          delete next.modelOverride;
           if (next.agentConfig) {
             const cfg = { ...next.agentConfig };
             delete cfg.model;
             if (Object.keys(cfg).length) next.agentConfig = cfg;
             else delete next.agentConfig;
           }
+          const kindOfNext = toKind;
+          const def = na.defaultModelId || undefined;
+          if (def) {
+            const d = describeStored(agentOf(kindOfNext), def, null);
+            if (d) {
+              next.modelId = def;
+              next.agentConfig = { ...(next.agentConfig ?? {}), ...(d.listed !== false ? { model: d.value } : {}) };
+            }
+          }
+        }
+        if (kindChange) {
+          if (isClaudeKind(toKind)) delete next.agent;
+          else next.agent = toKind;
+          delete next.conversationId;
         }
         // 動いている session は今の会話の id を控えて resume する（会話は続く）
         const liveConversationId = running ? await awaitConversationId(name, rec.agent) : undefined;
@@ -2755,6 +2854,24 @@ export function createSessionManager(opts: {
     manager.wake = async (name) => { await applyFirst(name); return wake(name); };
     manager.restartFresh = async (name, startup) => { await applyFirst(name); return restartFresh(name, startup); };
     manager.setModel = async (name, model, o) => { if (o?.restart) await applyFirst(name); return setModel(name, model, o); };
+  }
+  // 起動の入口（start・wake・restartFresh・モデル変更の起こし直し）: 旧い記録にモデルを書いて固定し、一覧に無いと分かった物は理由つきで断る（一覧を取れない・旧い記録専用の値は断らない）
+  {
+    const guardModel = (name: string): void => {
+      const rec = saved.get(name);
+      if (!rec) return;
+      if (pinModel(rec)) {
+        supervisor.setAgentConfig?.(name, rec.agentConfig);
+        void persist().catch((e) => log(`モデルの固定を保存できない: ${name} ${(e as Error).message}`));
+      }
+      const why = launchRefusal(agentOf(rec.agent), rec.modelId, typeof rec.agentConfig?.model === "string" ? rec.agentConfig.model : null);
+      if (why) throw new Error(why);
+    };
+    const { wake, restartFresh, start, setModel } = manager;
+    manager.start = async (name, o) => { guardModel(name); return start(name, o); };
+    manager.wake = async (name) => { guardModel(name); return wake(name); };
+    manager.restartFresh = async (name, startup) => { guardModel(name); return restartFresh(name, startup); };
+    manager.setModel = async (name, model, o) => { const r = await setModel(name, model, o); return r; };
   }
   return manager;
 }
