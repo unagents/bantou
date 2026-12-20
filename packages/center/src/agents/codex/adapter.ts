@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { log as defaultLog } from "../../log.js";
 import { canPassPromptAsArg } from "../../startup-prompt.js";
-import type { AgentCapabilities, AgentHost, AgentSignals, InteractiveAgentAdapter, LaunchInput, NoticeResult } from "../types.js";
+import type { AgentCapabilityTable, AgentHost, AgentSignals, InteractiveAgentAdapter, LaunchInput, NoticeResult } from "../types.js";
 import { CODEX_EXCLUDED_MCP, matchesCodexSession } from "@agent-hand/bantou-agent-bridge/plugins/codex/tui";
 import { buildCodexLaunch, deliveredPrompt, guardPrompt } from "./launch.js";
 import { codexSendText, createCodexEnqueueNotice, NOTICE_DELIVERY_TIMEOUT_MS } from "./notice.js";
@@ -16,8 +16,7 @@ import { createCodexQueueRunner } from "./queue.js";
 import { codexCanResume } from "./resume.js";
 import { createCodexSignals } from "./signals.js";
 
-export const CODEX_CAPABILITIES: AgentCapabilities = {
-  label: "Codex",
+export const CODEX_CAPABILITIES: AgentCapabilityTable = {
   remoteUrl: false,
   backgroundCount: true,
   outputStyle: false,

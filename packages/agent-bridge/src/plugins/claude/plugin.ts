@@ -26,14 +26,14 @@ export type ClaudePluginOptions = {
 };
 
 export const claudeManifest: AgentManifest = {
-  schemaVersion: 1, id: "claude", label: "Claude Code", transport: "cli",
+  schemaVersion: 1, id: "claude", label: "Claude", transport: "cli",
   capabilities: { interactive: true, worker: true, resume: true, interrupt: true, approval: true, usage: true },
   catalog: claudeCatalog,
 };
 
 export { buildMcpConfig };
 
-/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由（Claude の「使えるか」の判定の 1 か所。probe の light と Center が呼ぶ）。 */
+/** PATH・指定 path から実行 file が見つかるか。見つからない時は理由（Claude の「使えるか」の判定の 1 か所。Center が呼ぶ）。 */
 export function claudeExecutableProblem(path: string, searchPath: string | undefined = process.env.PATH): string | null {
   const cands = path.includes("/") ? [path] : (searchPath ?? "").split(":").filter(Boolean).map((d) => `${d}/${path}`);
   for (const c of cands) { try { accessSync(c, fsConstants.X_OK); return null; } catch { /* 次 */ } }
@@ -178,10 +178,6 @@ export function createClaudePlugin(opts: ClaudePluginOptions = {}): AgentPlugin 
         async probe(host: ProbeHost): Promise<ProbeResult> {
           const exe = await find(host.env);
           if (!exe) return { available: false, code: "executable_missing", reason: "claude の実行 file が見つからない" };
-          if (host.light) {
-            const problem = claudeExecutableProblem(exe, host.env.PATH);
-            return problem ? { available: false, code: "executable_missing", reason: problem } : { available: true };
-          }
           try {
             const p = await deps.cli.launch(exe, ["--version"], { cwd: host.env.HOME ?? "/" });
             let out = "";

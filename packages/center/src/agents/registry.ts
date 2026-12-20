@@ -46,12 +46,9 @@ export const sharedRegistry = (): AgentRegistry => (shared ??= createBuiltinRegi
 /** 共有 registry の作り方を差し替える（JAI の plugin を載せる口。次の読みから効く）。 */
 export function setSharedRegistryOptions(o: BuiltinRegistryOptions): void { sharedOpts = o; shared = undefined; }
 
-/** 画面に今出ている名前が、manifest の label と違う種類（利用者に見える値は変えない。違いは報告する）。 */
-const LABEL_KEPT: Readonly<Record<string, string>> = { claude: "Claude" };
-/** 一覧に出す名前: 今の画面の値を正とし、無ければ共有の manifest の label、無ければ能力表の label。 */
-function labelOf(id: AgentId, fallback: string): string {
-  if (LABEL_KEPT[id]) return LABEL_KEPT[id];
-  try { return sharedRegistry().manifest(id).label; } catch { return fallback; }
+/** 一覧に出す名前: 共有の manifest の label（claude の manifest の label が画面の値「Claude」）。manifest が無い部品は能力表の label、無ければ id。 */
+function labelOf(id: AgentId, fallback: string | undefined): string {
+  try { return sharedRegistry().manifest(id).label; } catch { return fallback ?? id; }
 }
 
 /** center が使えるエージェントの一覧の 1 件（GraphQL の agents query の元）。 */
@@ -164,7 +161,7 @@ async function runProbes(resolve?: typeof resolveCodex): Promise<void> {
 /** claude の実行 file の確かめ元（daemon が起動時に渡す。無い間は確かめず available: true）。 */
 let claudeCheck: (() => string | null) | null = null;
 export function setClaudeCheck(f: (() => string | null) | null): void { claudeCheck = f; }
-/** PATH・指定 path から実行 file が見つかるか（判定は agent-bridge の claude plugin の 1 か所。probe の light と同じ）。 */
+/** PATH・指定 path から実行 file が見つかるか（判定は agent-bridge の claude plugin の 1 か所。Center が呼ぶ）。 */
 export { claudeExecutableProblem } from "@agent-hand/bantou-agent-bridge/plugins/claude";
 
 /** test 用: 確かめの結果を直接決める。 */
@@ -201,7 +198,9 @@ const claudeReason = (): string | null => (claudeCheck ? claudeCheck() : null);
  * 残る項目（remoteUrl・messenger・history・options・login・wording 等）は Center の GraphQL の約束なので記述表のまま。
  */
 function capabilitiesOf(d: AgentDescriptor): AgentCapabilities {
-  try { return { ...d.capabilities, conversation: sharedRegistry().manifest(d.id).capabilities.interactive }; } catch { return d.capabilities; }
+  const { label: _own, ...rest } = d.capabilities;
+  const label = labelOf(d.id, _own); // label を先頭に置く（画面・golden の項目の並びは変えない）
+  try { return { label, ...rest, conversation: sharedRegistry().manifest(d.id).capabilities.interactive }; } catch { return { label, ...rest }; }
 }
 
 /** この版の center が使えるエージェント。確かめの要る部品は実行 file が確かめられた時だけ選べる。 */
@@ -242,4 +241,4 @@ export { eventsFromHook } from "./claude/hook-events.js";
 
 export { DEFAULT_WORDING } from "./wording.js";
 /** 部品の能力が分からない時の既定（今の動き = claude）。読み込みの順に依らないよう関数にする。 */
-export const defaultCapabilities = (): AgentCapabilities => CLAUDE_CAPABILITIES;
+export const defaultCapabilities = (): AgentCapabilities => ({ ...CLAUDE_CAPABILITIES, label: labelOf(DEFAULT_AGENT, undefined) });

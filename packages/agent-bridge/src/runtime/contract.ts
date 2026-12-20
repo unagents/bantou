@@ -44,8 +44,7 @@ export type AgentDeps = {
   resolveExecutable?(name: string): Promise<string | null>;
 };
 
-/** light = 実行 file が在るかだけ見る軽い確かめ（process を起こさない）。省略 = 今の確かめ。 */
-export type ProbeHost = { platform: string; env: Record<string, string | undefined>; light?: boolean };
+export type ProbeHost = { platform: string; env: Record<string, string | undefined> };
 /** 使えない理由は結果の error と同じ code。 */
 export type ProbeResult = { available: true; version?: string; /** 実行時に変わるモデルの一覧。在れば manifest の一覧より優先。形は validateCatalog（#4）を通す */ catalog?: ModelCatalog | null } | { available: false; code: RunErrorCode; reason: string };
 
